@@ -39,7 +39,7 @@ type Relation struct {
 
 // link is a reference from an entity to another, with the relation type in each direction.
 type link struct {
-	fwd, rev, target string
+	field, fwd, rev, target string
 }
 
 // Ref returns the full entity ref, kind:namespace/name.
@@ -249,7 +249,7 @@ func (e *Entity) expandRefs() []string {
 				continue
 			}
 			out = append(out, ref)
-			e.links = append(e.links, link{f.fwd, f.rev, ref})
+			e.links = append(e.links, link{f.name, f.fwd, f.rev, ref})
 		}
 		if bad && len(out) == 0 {
 			continue // leave the field as written
