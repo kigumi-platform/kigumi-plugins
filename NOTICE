@@ -1,0 +1,8 @@
+kigumi-plugins
+Copyright 2026 Sadman Ahmed
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+It includes third-party components under their own licenses, kept in
+LICENSE files beside them (such as ui-shell/web/LICENSE-fonts and
+ui-shell/web/LICENSE-icons).
