@@ -1,0 +1,13 @@
+{{define "title"}}Problems{{end}}
+{{define "content"}}
+<h1>Problems</h1>
+{{if .Problems}}
+<table>
+<thead><tr><th>Source</th><th>Line</th><th>Message</th></tr></thead>
+<tbody>
+{{range .Problems}}<tr><td>{{if .Source}}{{.Source}}{{else}}<span class="muted">(root)</span>{{end}}</td><td>{{if .Line}}{{.Line}}{{end}}</td><td>{{.Message}}</td></tr>
+{{end}}
+</tbody>
+</table>
+{{else}}<p class="muted">No problems.</p>{{end}}
+{{end}}

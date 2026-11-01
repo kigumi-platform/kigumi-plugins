@@ -1,0 +1,203 @@
+package main
+
+import (
+	"reflect"
+	"strings"
+	"testing"
+)
+
+const relFixture = `apiVersion: kigumi/v1
+kind: Domain
+metadata: {name: commerce}
+spec: {owner: team-a}
+---
+apiVersion: kigumi/v1
+kind: System
+metadata: {name: shop}
+spec: {owner: team-a, domain: commerce}
+---
+apiVersion: kigumi/v1
+kind: Component
+metadata: {name: payments, title: Payments Service, description: Handles Cards, labels: {tier: gold, env: prod}}
+spec:
+  type: service
+  owner: team-a
+  system: shop
+  dependsOn: [ledger, resource:default/pg]
+  providesApis: [pay-api]
+  consumesApis: [bank-api]
+---
+apiVersion: kigumi/v1
+kind: Component
+metadata: {name: ledger, labels: {tier: silver}}
+spec: {owner: user:alice}
+---
+apiVersion: kigumi/v1
+kind: Resource
+metadata: {name: pg}
+spec: {owner: team-a}
+---
+apiVersion: kigumi/v1
+kind: API
+metadata: {name: pay-api}
+spec: {owner: team-a}
+---
+apiVersion: kigumi/v1
+kind: API
+metadata: {name: bank-api, namespace: ext}
+spec: {owner: team-a}
+---
+apiVersion: kigumi/v1
+kind: Group
+metadata: {name: team-a}
+spec: {parent: org, members: [alice]}
+---
+apiVersion: kigumi/v1
+kind: Group
+metadata: {name: org}
+---
+apiVersion: kigumi/v1
+kind: User
+metadata: {name: alice}
+spec: {memberOf: [team-a], profile: {displayName: Alice}}
+---
+apiVersion: kigumi/v1
+kind: User
+metadata: {name: bob}
+spec: {memberOf: [team-a]}
+`
+
+func fixtureIndex(t *testing.T) *index {
+	t.Helper()
+	root := t.TempDir()
+	writeFile(t, root, "all.yaml", relFixture)
+	return loadAll(root, []string{"**/*.yaml"})
+}
+
+func rels(x *index, ref string) []Relation {
+	e := x.get(ref)
+	if e == nil {
+		return nil
+	}
+	return e.Relations
+}
+
+func TestRelationsBothDirections(t *testing.T) {
+	x := fixtureIndex(t)
+	// bank-api is in namespace ext, so the short consumesApis ref dangles.
+	want := map[string][]Relation{
+		"component:default/payments": {
+			{"consumesApi", "api:default/bank-api"},
+			{"dependsOn", "component:default/ledger"},
+			{"dependsOn", "resource:default/pg"},
+			{"ownedBy", "group:default/team-a"},
+			{"partOf", "system:default/shop"},
+			{"providesApi", "api:default/pay-api"},
+		},
+		"component:default/ledger": {
+			{"dependencyOf", "component:default/payments"},
+			{"ownedBy", "user:default/alice"},
+		},
+		"resource:default/pg": {
+			{"dependencyOf", "component:default/payments"},
+			{"ownedBy", "group:default/team-a"},
+		},
+		"api:default/pay-api": {
+			{"apiProvidedBy", "component:default/payments"},
+			{"ownedBy", "group:default/team-a"},
+		},
+		"system:default/shop": {
+			{"hasPart", "component:default/payments"},
+			{"ownedBy", "group:default/team-a"},
+			{"partOf", "domain:default/commerce"},
+		},
+		"domain:default/commerce": {
+			{"hasPart", "system:default/shop"},
+			{"ownedBy", "group:default/team-a"},
+		},
+		"group:default/team-a": {
+			{"childOf", "group:default/org"},
+			{"hasMember", "user:default/alice"}, // declared on both sides: listed once
+			{"hasMember", "user:default/bob"},
+			{"ownerOf", "api:default/pay-api"},
+			{"ownerOf", "api:ext/bank-api"},
+			{"ownerOf", "component:default/payments"},
+			{"ownerOf", "domain:default/commerce"},
+			{"ownerOf", "resource:default/pg"},
+			{"ownerOf", "system:default/shop"},
+		},
+		"group:default/org": {{"parentOf", "group:default/team-a"}},
+		"user:default/alice": {
+			{"memberOf", "group:default/team-a"},
+			{"ownerOf", "component:default/ledger"},
+		},
+		"user:default/bob": {{"memberOf", "group:default/team-a"}},
+	}
+	for ref, w := range want {
+		if got := rels(x, ref); !reflect.DeepEqual(got, w) {
+			t.Errorf("%s relations:\n got %v\nwant %v", ref, got, w)
+		}
+	}
+	// ext/bank-api exists but has no incoming consumer, because the ref was default/bank-api.
+	if got := rels(x, "api:ext/bank-api"); !reflect.DeepEqual(got, []Relation{{"ownedBy", "group:default/team-a"}}) {
+		t.Errorf("ext bank-api: %v", got)
+	}
+}
+
+func TestDanglingRefsAreProblemsAndStillListed(t *testing.T) {
+	x := fixtureIndex(t)
+	var got []string
+	for _, p := range x.problems {
+		got = append(got, p.Source+":"+itoa(p.Line)+" "+p.Message)
+	}
+	if len(got) != 1 || !strings.Contains(got[0], "all.yaml:11 ") || !strings.Contains(got[0], "api:default/bank-api") {
+		t.Fatalf("problems: %v", got)
+	}
+}
+
+func TestEntitiesSortedByKindNamespaceName(t *testing.T) {
+	x := fixtureIndex(t)
+	var got []string
+	for _, e := range x.entities {
+		got = append(got, e.Ref())
+	}
+	if got[0] != "api:default/pay-api" || got[1] != "api:ext/bank-api" || got[2] != "component:default/ledger" || got[3] != "component:default/payments" {
+		t.Fatalf("%v", got)
+	}
+}
+
+func refs(es []*Entity) []string {
+	var out []string
+	for _, e := range es {
+		out = append(out, e.Ref())
+	}
+	return out
+}
+
+func TestQueryFilters(t *testing.T) {
+	x := fixtureIndex(t)
+	cases := []struct {
+		name string
+		f    Filter
+		want []string
+	}{
+		{"kind case-insensitive", Filter{Kind: "COMPONENT"}, []string{"component:default/ledger", "component:default/payments"}},
+		{"namespace", Filter{Namespace: "ext"}, []string{"api:ext/bank-api"}},
+		{"owner", Filter{Owner: "user:default/alice"}, []string{"component:default/ledger"}},
+		{"owner and kind", Filter{Owner: "group:default/team-a", Kind: "api"}, []string{"api:default/pay-api", "api:ext/bank-api"}},
+		{"label", Filter{Labels: [][2]string{{"tier", "gold"}}}, []string{"component:default/payments"}},
+		{"two labels AND", Filter{Labels: [][2]string{{"tier", "gold"}, {"env", "dev"}}}, nil},
+		{"q name", Filter{Q: "LEDG"}, []string{"component:default/ledger"}},
+		{"q title", Filter{Q: "payments service"}, []string{"component:default/payments"}},
+		{"q description", Filter{Q: "cards"}, []string{"component:default/payments"}},
+		{"no match", Filter{Kind: "domain", Q: "zzz"}, nil},
+	}
+	for _, c := range cases {
+		if got := refs(x.query(c.f)); !reflect.DeepEqual(got, c.want) {
+			t.Errorf("%s: got %v, want %v", c.name, got, c.want)
+		}
+	}
+	if n := len(x.query(Filter{})); n != 11 {
+		t.Errorf("unfiltered: %d", n)
+	}
+}

@@ -1,0 +1,145 @@
+package main
+
+import (
+	"slices"
+	"sort"
+	"strings"
+)
+
+// index is an immutable snapshot of the catalog. A new one is built on every
+// load and swapped in whole.
+type index struct {
+	entities  []*Entity // sorted by kind, namespace, name
+	byRef     map[string]*Entity
+	problems  []Problem // sorted by source, line, message
+	rootError bool      // root missing or unreadable
+}
+
+func (x *index) get(ref string) *Entity { return x.byRef[ref] }
+
+// buildIndex registers entities (given in file-path order, so the first
+// definition of a ref wins) and sorts everything.
+func buildIndex(ents []*Entity, probs []Problem, rootError bool) *index {
+	x := &index{byRef: map[string]*Entity{}, rootError: rootError}
+	for _, e := range ents {
+		ref := e.Ref()
+		if first, dup := x.byRef[ref]; dup {
+			probs = append(probs, Problem{e.Source, e.Line, "duplicate entity " + ref + ", already defined in " + first.Source + ":" + itoa(first.Line)})
+			continue
+		}
+		x.byRef[ref] = e
+		x.entities = append(x.entities, e)
+	}
+	x.addRelations(&probs)
+	sort.Slice(x.entities, func(i, j int) bool {
+		a, b := x.entities[i], x.entities[j]
+		if a.Kind != b.Kind {
+			return a.Kind < b.Kind
+		}
+		if a.Metadata.Namespace != b.Metadata.Namespace {
+			return a.Metadata.Namespace < b.Metadata.Namespace
+		}
+		return a.Metadata.Name < b.Metadata.Name
+	})
+	sort.SliceStable(probs, func(i, j int) bool {
+		a, b := probs[i], probs[j]
+		if a.Source != b.Source {
+			return a.Source < b.Source
+		}
+		if a.Line != b.Line {
+			return a.Line < b.Line
+		}
+		return a.Message < b.Message
+	})
+	x.problems = probs
+	if x.problems == nil {
+		x.problems = []Problem{}
+	}
+	return x
+}
+
+// addRelations computes relations in both directions from the entities' links.
+// A link to a missing entity keeps its forward relation and is a problem.
+func (x *index) addRelations(probs *[]Problem) {
+	for _, e := range x.entities {
+		for _, l := range e.links {
+			e.Relations = append(e.Relations, Relation{l.fwd, l.target})
+			t := x.byRef[l.target]
+			if t == nil {
+				*probs = append(*probs, Problem{e.Source, e.Line, "spec." + l.field + " of " + e.Ref() + " refers to missing entity " + l.target})
+				continue
+			}
+			t.Relations = append(t.Relations, Relation{l.rev, e.Ref()})
+		}
+	}
+	for _, e := range x.entities {
+		sort.Slice(e.Relations, func(i, j int) bool {
+			a, b := e.Relations[i], e.Relations[j]
+			if a.Type != b.Type {
+				return a.Type < b.Type
+			}
+			return a.TargetRef < b.TargetRef
+		})
+		e.Relations = slices.Compact(e.Relations)
+	}
+}
+
+// Filter selects entities; all set fields must match.
+type Filter struct {
+	Kind        string // case-insensitive
+	Namespace   string
+	Owner       string      // full ref
+	Labels      [][2]string // key, value pairs; all must match
+	Q           string      // case-insensitive substring of name, title or description
+	Email       string      // case-insensitive match on spec.profile.email
+	Annotations [][2]string // key, value pairs (exact); all must match
+}
+
+// query returns the matching entities in index order.
+func (x *index) query(f Filter) []*Entity {
+	q := strings.ToLower(f.Q)
+	out := []*Entity{}
+	for _, e := range x.entities {
+		if f.Kind != "" && !strings.EqualFold(e.Kind, f.Kind) {
+			continue
+		}
+		if f.Namespace != "" && e.Metadata.Namespace != f.Namespace {
+			continue
+		}
+		if f.Owner != "" && !slices.Contains(e.Relations, Relation{"ownedBy", f.Owner}) {
+			continue
+		}
+		if !labelsMatch(e.Metadata.Labels, f.Labels) {
+			continue
+		}
+		if !labelsMatch(e.Metadata.Annotations, f.Annotations) {
+			continue
+		}
+		if f.Email != "" && !strings.EqualFold(profileEmail(e), f.Email) {
+			continue
+		}
+		if q != "" && !strings.Contains(strings.ToLower(e.Metadata.Name), q) &&
+			!strings.Contains(strings.ToLower(e.Metadata.Title), q) &&
+			!strings.Contains(strings.ToLower(e.Metadata.Description), q) {
+			continue
+		}
+		out = append(out, e)
+	}
+	return out
+}
+
+func labelsMatch(have map[string]string, want [][2]string) bool {
+	for _, kv := range want {
+		if got, ok := have[kv[0]]; !ok || got != kv[1] {
+			return false
+		}
+	}
+	return true
+}
+
+// profileEmail returns spec.profile.email, or "" when absent or not a string.
+func profileEmail(e *Entity) string {
+	p, _ := e.Spec["profile"].(map[string]any)
+	s, _ := p["email"].(string)
+	return s
+}

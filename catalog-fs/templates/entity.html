@@ -1,0 +1,33 @@
+{{define "title"}}{{.Entity.Metadata.Name}}{{end}}
+{{define "content"}}
+{{with .Entity}}
+<p><a href="{{$.Prefix}}/">Entities</a> / {{.Kind}}</p>
+<h1>{{if .Metadata.Title}}{{.Metadata.Title}}{{else}}{{.Metadata.Name}}{{end}}</h1>
+{{if .Metadata.Description}}<p>{{.Metadata.Description}}</p>{{end}}
+<h2>Metadata</h2>
+<dl>
+<dt>Kind</dt><dd>{{.Kind}}</dd>
+<dt>Name</dt><dd>{{.Metadata.Name}}</dd>
+<dt>Namespace</dt><dd>{{.Metadata.Namespace}}</dd>
+<dt>apiVersion</dt><dd>{{.APIVersion}}</dd>
+<dt>Source</dt><dd>{{.Source}}:{{.Line}}</dd>
+{{if .Metadata.Tags}}<dt>Tags</dt><dd>{{range .Metadata.Tags}}{{.}} {{end}}</dd>{{end}}
+</dl>
+{{if .Metadata.Labels}}<h3>Labels</h3>
+<dl>{{range $k, $v := .Metadata.Labels}}<dt>{{$k}}</dt><dd>{{$v}}</dd>{{end}}</dl>{{end}}
+{{if .Metadata.Annotations}}<h3>Annotations</h3>
+<dl>{{range $k, $v := .Metadata.Annotations}}<dt>{{$k}}</dt><dd>{{$v}}</dd>{{end}}</dl>{{end}}
+{{end}}
+<h2>Spec</h2>
+<pre>{{.SpecYAML}}</pre>
+<h2>Relations</h2>
+{{if .Relations}}
+<table>
+<thead><tr><th>Type</th><th>Target</th></tr></thead>
+<tbody>
+{{range .Relations}}<tr><td>{{.Type}}</td><td>{{if .Href}}<a href="{{.Href}}">{{.Target}}</a>{{else}}{{.Target}} <span class="muted">(not in catalog)</span>{{end}}</td></tr>
+{{end}}
+</tbody>
+</table>
+{{else}}<p class="muted">No relations.</p>{{end}}
+{{end}}
