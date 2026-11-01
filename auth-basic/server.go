@@ -71,9 +71,7 @@ func newServer(token, dataDir string) (*server, error) {
 	s.mux.HandleFunc("GET /_kigumi/health", s.handleHealth)
 	s.mux.HandleFunc("PUT /_kigumi/config", s.handleConfig)
 	s.mux.HandleFunc("POST /_kigumi/cap/auth.v1/authenticate", s.handleAuthenticate)
-	s.mux.HandleFunc("GET /auth/login", s.handleLoginForm)
-	s.mux.HandleFunc("POST /auth/login", s.handleLoginSubmit)
-	s.mux.HandleFunc("POST /auth/logout", s.handleLogout)
+	s.mux.HandleFunc("/", s.serveUI)
 	return s, nil
 }
 

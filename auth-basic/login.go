@@ -82,6 +82,36 @@ func (s *server) renderLogin(w http.ResponseWriter, r *http.Request, code int, v
 	loginTmpl.Execute(w, v)
 }
 
+// serveUI routes UI requests by their path relative to the mount, so the
+// plugin works under any mount; core forwards paths unchanged.
+func (s *server) serveUI(w http.ResponseWriter, r *http.Request) {
+	rest, ok := strings.CutPrefix(r.URL.Path, mountPrefix(r))
+	var allowed string
+	var h http.HandlerFunc
+	switch {
+	case !ok:
+	case rest == "/login" && r.Method == http.MethodGet:
+		h = s.handleLoginForm
+	case rest == "/login" && r.Method == http.MethodPost:
+		h = s.handleLoginSubmit
+	case rest == "/logout" && r.Method == http.MethodPost:
+		h = s.handleLogout
+	case rest == "/login":
+		allowed = "GET, POST"
+	case rest == "/logout":
+		allowed = http.MethodPost
+	}
+	switch {
+	case h != nil:
+		h(w, r)
+	case allowed != "":
+		w.Header().Set("Allow", allowed)
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+	default:
+		http.NotFound(w, r)
+	}
+}
+
 func (s *server) handleLoginForm(w http.ResponseWriter, r *http.Request) {
 	if s.config() == nil {
 		http.Error(w, "not configured", http.StatusServiceUnavailable)

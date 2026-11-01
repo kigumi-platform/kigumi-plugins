@@ -64,7 +64,7 @@ func TestLoginFormRenders(t *testing.T) {
 
 func TestLoginFormUsesForwardedPrefixAndFallback(t *testing.T) {
 	env := newTestEnv(t)
-	rec := env.do("GET", "/auth/login", "", map[string]string{"X-Forwarded-Prefix": "/sso"})
+	rec := env.do("GET", "/sso/login", "", map[string]string{"X-Forwarded-Prefix": "/sso"})
 	if !strings.Contains(rec.Body.String(), `action="/sso/login"`) {
 		t.Errorf("prefix ignored: %s", rec.Body.String())
 	}
@@ -200,5 +200,44 @@ func TestLogout(t *testing.T) {
 	}
 	if rec := env.do("GET", "/auth/logout", "", nil); rec.Code == 303 {
 		t.Error("logout works on GET")
+	}
+}
+
+func TestUIUnderCustomMount(t *testing.T) {
+	env := newTestEnv(t)
+	sso := map[string]string{"X-Forwarded-Prefix": "/sso"}
+
+	rec := env.do("GET", "/sso/login?next=/catalog/x", "", sso)
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `action="/sso/login"`) {
+		t.Fatalf("GET login: %d %s", rec.Code, rec.Body.String())
+	}
+
+	form := url.Values{"username": {"alice"}, "password": {"wonderland1"}, "next": {"/catalog/x"}}
+	h := map[string]string{"Content-Type": "application/x-www-form-urlencoded", "X-Forwarded-Prefix": "/sso"}
+	rec = env.do("POST", "/sso/login", form.Encode(), h)
+	if rec.Code != 303 || rec.Header().Get("Location") != "/catalog/x" {
+		t.Fatalf("POST login: %d %v", rec.Code, rec.Header())
+	}
+	var got bool
+	for _, c := range rec.Result().Cookies() {
+		got = got || (c.Name == "kigumi_session" && c.Value != "")
+	}
+	if !got {
+		t.Fatal("no session cookie")
+	}
+
+	rec = env.do("POST", "/sso/logout", "", sso)
+	if rec.Code != 303 || !strings.Contains(strings.Join(rec.Header().Values("Set-Cookie"), ";"), "Max-Age=0") {
+		t.Fatalf("POST logout: %d %v", rec.Code, rec.Header())
+	}
+
+	// Paths outside the mount, and unknown or wrong-method paths under it, are not served.
+	for _, c := range []struct{ method, path string }{{"GET", "/auth/login"}, {"GET", "/sso/other"}, {"GET", "/sso/loginx"}} {
+		if rec := env.do(c.method, c.path, "", sso); rec.Code != 404 {
+			t.Errorf("%s %s: %d", c.method, c.path, rec.Code)
+		}
+	}
+	if rec := env.do("GET", "/sso/logout", "", sso); rec.Code != 405 {
+		t.Errorf("GET logout: %d", rec.Code)
 	}
 }
