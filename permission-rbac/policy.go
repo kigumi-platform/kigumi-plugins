@@ -338,9 +338,9 @@ func (v *validator) patterns(f map[string]*yaml.Node, key string, parent *yaml.N
 	if len(list) == 0 {
 		v.add(n.Line, "%s: %s must not be empty", what, key)
 	}
-	for _, p := range list {
+	for i, p := range list {
 		if !ValidPattern(p) {
-			v.add(n.Line, "invalid permission pattern %q", p)
+			v.add(n.Content[i].Line, "invalid permission pattern %q", p)
 		}
 	}
 	return list
@@ -369,7 +369,7 @@ func (v *validator) subjects(f map[string]*yaml.Node, parent *yaml.Node, what st
 		}
 		m := subjectRE.FindStringSubmatch(s)
 		if m == nil {
-			v.add(n.Line, "invalid subject %q (want user:<ns>/<name>, group:<ns>/<name> or *)", s)
+			v.add(n.Content[i].Line, "invalid subject %q (want user:<ns>/<name>, group:<ns>/<name> or *)", s)
 			continue
 		}
 		list[i] = strings.ToLower(m[1]) + ":" + m[2] + "/" + m[3]

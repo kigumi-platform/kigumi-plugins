@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -13,6 +14,9 @@ import (
 	"sync/atomic"
 	"time"
 )
+
+// maxFileSize is the largest policy file the loader reads.
+const maxFileSize = 1 << 20
 
 // fileInfo identifies a policy file and its state, used to detect changes.
 type fileInfo struct {
@@ -30,17 +34,23 @@ func isPolicyFile(name string) bool {
 	return strings.HasSuffix(name, ".yaml") || strings.HasSuffix(name, ".yml")
 }
 
-// scanFiles lists the *.yaml and *.yml regular files under root, recursively.
-// Symlinks (files or directories) are never followed or read, and hidden
-// directories are skipped. The error is non-nil only when root is unusable.
-func scanFiles(root string) (scanResult, error) {
-	st, err := os.Stat(root)
+// resolveRoot resolves symlinks of the configured directory itself. The
+// operator-configured root is trusted; symlinks inside it are still skipped.
+func resolveRoot(dir string) (string, error) {
+	st, err := os.Stat(dir)
 	if err != nil {
-		return scanResult{}, err
+		return "", err
 	}
 	if !st.IsDir() {
-		return scanResult{}, fmt.Errorf("%s: not a directory", root)
+		return "", fmt.Errorf("%s: not a directory", dir)
 	}
+	return filepath.EvalSymlinks(dir)
+}
+
+// scanFiles lists the *.yaml and *.yml regular files under root (already
+// resolved), recursively. Symlinks (files or directories) are never followed
+// or read. The error is non-nil only when root is unusable.
+func scanFiles(root string) (scanResult, error) {
 	var res scanResult
 	walkErr := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
 		rel, _ := filepath.Rel(root, p)
@@ -58,13 +68,7 @@ func scanFiles(root string) (scanResult, error) {
 		if d.Type()&fs.ModeSymlink != 0 {
 			return nil // never follow symlinks
 		}
-		if d.IsDir() {
-			if p != root && strings.HasPrefix(d.Name(), ".") {
-				return fs.SkipDir
-			}
-			return nil
-		}
-		if !isPolicyFile(d.Name()) {
+		if d.IsDir() || !isPolicyFile(d.Name()) {
 			return nil
 		}
 		info, err := d.Info()
@@ -93,82 +97,188 @@ func sameFiles(a, b []fileInfo) bool {
 	return true
 }
 
-// loadDir reads and parses every policy file of a scan into one PolicySet. The
-// set is nil when there are any problems.
-func loadDir(root string, res scanResult) (*PolicySet, []Problem) {
-	probs := append([]Problem(nil), res.problems...)
-	var docs []any
-	for _, f := range res.files {
-		data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(f.rel)))
-		if err != nil {
-			probs = append(probs, Problem{Source: f.rel, Message: "cannot read: " + err.Error()})
-			continue
-		}
-		d, p := ParseDocuments(f.rel, data)
-		docs = append(docs, d...)
-		probs = append(probs, p...)
+// beforeRead, when set by tests, runs after a file is scanned and before it is
+// read, to exercise the window between scan and read.
+var beforeRead func(path string)
+
+// readPolicyFile reads one scanned file, refusing anything that is not a
+// regular file (a symlink swapped in after the scan) or that is too large.
+func readPolicyFile(path string) ([]byte, string) {
+	if beforeRead != nil {
+		beforeRead(path)
 	}
-	set, bp := Build(docs)
-	probs = append(probs, bp...)
-	sortProblems(probs)
-	if len(probs) > 0 {
-		return nil, probs
+	st, err := os.Lstat(path)
+	if err != nil {
+		return nil, "cannot read: " + err.Error()
 	}
-	return set, nil
+	if !st.Mode().IsRegular() {
+		return nil, "not a regular file"
+	}
+	if st.Size() > maxFileSize {
+		return nil, "file too large"
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, "cannot read: " + err.Error()
+	}
+	defer f.Close()
+	// The limit is enforced on the read too, in case the file grew since Lstat.
+	data, err := io.ReadAll(io.LimitReader(f, maxFileSize+1))
+	if err != nil {
+		return nil, "cannot read: " + err.Error()
+	}
+	if len(data) > maxFileSize {
+		return nil, "file too large"
+	}
+	return data, ""
 }
 
-// loader keeps the policy set of a directory current. A reload that produces
-// any problem is rejected: the previous snapshot stays in force and the
-// problems are kept for display.
+// source is one scanned directory: its resolved root and the label that
+// prefixes its files in problem sources ("" when it is the only directory).
+type source struct {
+	root   string
+	label  string
+	result scanResult
+}
+
+func (s source) name(rel string) string {
+	if s.label == "" {
+		return rel
+	}
+	return s.label + "/" + rel
+}
+
+// gather reads and parses every file of the sources into documents. Further
+// document sources (such as the catalog) add to the same slice before Build.
+func gather(srcs []source) ([]any, []Problem) {
+	var docs []any
+	var probs []Problem
+	for _, s := range srcs {
+		for _, p := range s.result.problems {
+			p.Source = s.name(p.Source)
+			probs = append(probs, p)
+		}
+		for _, f := range s.result.files {
+			name := s.name(f.rel)
+			data, msg := readPolicyFile(filepath.Join(s.root, filepath.FromSlash(f.rel)))
+			if msg != "" {
+				probs = append(probs, Problem{Source: name, Message: msg})
+				continue
+			}
+			d, p := ParseDocuments(name, data)
+			docs = append(docs, d...)
+			probs = append(probs, p...)
+		}
+	}
+	return docs, probs
+}
+
+// snapshot is what readers see: the active set with the problems of the latest
+// attempt, published together so they never disagree.
+type snapshot struct {
+	set      *PolicySet // nil until the first successful load
+	problems []Problem
+	loadedAt time.Time // of the active set
+}
+
+// loader keeps the policy set of one or more directories current, built as one
+// set so names are unique across them. A reload that produces any problem is
+// rejected: the previous snapshot stays in force and the problems are kept for
+// display.
 type loader struct {
-	dir string
+	dirs []string
 
 	mu       sync.Mutex // serializes reloads
-	lastScan []fileInfo
+	lastScan [][]fileInfo
 	scanned  bool
 
-	set   atomic.Pointer[PolicySet] // nil until the first successful load
-	probs atomic.Pointer[[]Problem]
+	snap atomic.Pointer[snapshot]
 }
 
-func newLoader(dir string) *loader { return &loader{dir: dir} }
+func newLoader(dirs ...string) *loader { return &loader{dirs: dirs} }
 
-// Current returns the active snapshot, or nil before the first successful load.
-func (l *loader) Current() *PolicySet { return l.set.Load() }
+func (l *loader) load() *snapshot {
+	if s := l.snap.Load(); s != nil {
+		return s
+	}
+	return &snapshot{}
+}
+
+// Current returns the active set, or nil before the first successful load.
+func (l *loader) Current() *PolicySet { return l.load().set }
 
 // Problems returns the problems of the latest load attempt.
 func (l *loader) Problems() []Problem {
-	if p := l.probs.Load(); p != nil {
-		return append([]Problem(nil), *p...)
-	}
-	return nil
+	return append([]Problem(nil), l.load().problems...)
 }
 
-// Reload rescans the directory and, when any file's path, size or mtime
-// changed since the last attempt, loads it again. It reports whether a load
+// LoadedAt returns when the active set was loaded; zero before the first
+// successful load.
+func (l *loader) LoadedAt() time.Time { return l.load().loadedAt }
+
+// fail publishes problems while keeping the active set.
+func (l *loader) fail(probs []Problem) {
+	old := l.load()
+	l.snap.Store(&snapshot{set: old.set, problems: probs, loadedAt: old.loadedAt})
+}
+
+func sameScans(a, b [][]fileInfo) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if !sameFiles(a[i], b[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+// Reload rescans the directories and, when any file's path, size or mtime
+// changed since the last attempt, loads them again. It reports whether a load
 // was attempted.
 func (l *loader) Reload() bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	res, err := scanFiles(l.dir)
-	if err != nil {
-		msg := "cannot read directory: " + err.Error()
-		if errors.Is(err, fs.ErrNotExist) {
-			msg = "directory not found: " + l.dir
+	var srcs []source
+	var scans [][]fileInfo
+	scanProblems := false
+	for _, dir := range l.dirs {
+		root, err := resolveRoot(dir)
+		var res scanResult
+		if err == nil {
+			res, err = scanFiles(root)
 		}
-		l.scanned, l.lastScan = false, nil // retry on the next poll
-		l.probs.Store(&[]Problem{{Message: msg}})
-		return true
+		if err != nil {
+			msg := "cannot read directory: " + err.Error()
+			if errors.Is(err, fs.ErrNotExist) {
+				msg = "directory not found: " + dir
+			}
+			l.scanned, l.lastScan = false, nil // retry on the next poll
+			l.fail([]Problem{{Message: msg}})
+			return true
+		}
+		s := source{root: root, result: res}
+		if len(l.dirs) > 1 {
+			s.label = dir
+		}
+		srcs = append(srcs, s)
+		scans = append(scans, res.files)
+		scanProblems = scanProblems || len(res.problems) > 0
 	}
-	if l.scanned && sameFiles(l.lastScan, res.files) && len(res.problems) == 0 {
+	if l.scanned && sameScans(l.lastScan, scans) && !scanProblems {
 		return false
 	}
-	l.scanned, l.lastScan = true, res.files
-	set, probs := loadDir(l.dir, res)
-	l.probs.Store(&probs)
-	if set != nil {
-		l.set.Store(set)
+	l.scanned, l.lastScan = true, scans
+	docs, probs := gather(srcs)
+	set, bp := Build(docs)
+	probs = append(probs, bp...)
+	sortProblems(probs)
+	if len(probs) > 0 {
+		l.fail(probs)
+		return true
 	}
+	l.snap.Store(&snapshot{set: set, loadedAt: time.Now()})
 	return true
 }
 

@@ -92,6 +92,8 @@ func TestParseProblems(t *testing.T) {
 		{"missing spec", "apiVersion: kigumi/v1\nkind: Role\nmetadata: {name: x}\n", 0, "missing spec"},
 		{"role empty permissions", hdr("Role", "  permissions: []\n"), 5, "must not be empty"},
 		{"role missing permissions", hdr("Role", "  {}\n"), 0, "missing permissions"},
+		{"role invalid pattern item line", hdr("Role", "  permissions:\n    - a.b\n    - 'a..b'\n"), 7, `invalid permission pattern "a..b"`},
+		{"binding invalid subject item line", hdr("RoleBinding", "  role: r\n  subjects:\n    - 'user:default/a'\n    - bob\n"), 8, `invalid subject "bob"`},
 		{"role invalid pattern", hdr("Role", "  permissions: [a.b, 'a..b']\n"), 5, `invalid permission pattern "a..b"`},
 		{"role partial wildcard", hdr("Role", "  permissions: ['a.*b']\n"), 5, "invalid permission pattern"},
 		{"role single segment", hdr("Role", "  permissions: [catalog]\n"), 5, "invalid permission pattern"},

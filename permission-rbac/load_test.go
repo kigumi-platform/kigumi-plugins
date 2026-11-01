@@ -2,9 +2,11 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -28,7 +30,7 @@ func TestLoaderRecursiveAndExtensions(t *testing.T) {
 	write(t, filepath.Join(dir, "a.yaml"), roleDoc("one"))
 	write(t, filepath.Join(dir, "sub", "deep", "b.yml"), roleDoc("two"))
 	write(t, filepath.Join(dir, "notes.txt"), "not yaml: [")
-	write(t, filepath.Join(dir, ".hidden", "c.yaml"), "garbage: [")
+	write(t, filepath.Join(dir, ".hidden", "c.yaml"), roleDoc("three"))
 	l := newLoader(dir)
 	if l.Current() != nil {
 		t.Fatal("snapshot before load")
@@ -38,7 +40,7 @@ func TestLoaderRecursiveAndExtensions(t *testing.T) {
 	if set == nil {
 		t.Fatalf("no snapshot; problems %v", l.Problems())
 	}
-	if len(set.Roles) != 2 || set.Roles["one"] == nil || set.Roles["two"] == nil {
+	if len(set.Roles) != 3 || set.Roles["one"] == nil || set.Roles["two"] == nil || set.Roles["three"] == nil {
 		t.Errorf("roles = %v", set.Roles)
 	}
 	if set.Roles["two"].Source != "sub/deep/b.yml" {
@@ -240,5 +242,141 @@ func TestParseConfig(t *testing.T) {
 				t.Fatalf("err=%v cfg=%+v", err, c)
 			}
 		})
+	}
+}
+
+func TestLoaderSymlinkedRoot(t *testing.T) {
+	real := t.TempDir()
+	write(t, filepath.Join(real, "a.yaml"), roleDoc("one"))
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(real, link); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	l := newLoader(link)
+	l.Reload()
+	if set := l.Current(); set == nil || set.Roles["one"] == nil {
+		t.Errorf("symlinked root not loaded: %v", l.Problems())
+	}
+}
+
+func TestLoaderTwoDirsMerged(t *testing.T) {
+	d1, d2 := t.TempDir(), t.TempDir()
+	write(t, filepath.Join(d1, "a.yaml"), roleDoc("one"))
+	write(t, filepath.Join(d2, "a.yaml"), roleDoc("two"))
+	write(t, filepath.Join(d2, "b.yaml"), "apiVersion: kigumi/v1\nkind: RoleBinding\nmetadata: {name: b}\nspec:\n  role: one\n  subjects: ['*']\n")
+	l := newLoader(d1, d2)
+	l.Reload()
+	set := l.Current()
+	if set == nil {
+		t.Fatalf("no snapshot: %v", l.Problems())
+	}
+	if len(set.Roles) != 2 || len(set.Bindings) != 1 {
+		t.Errorf("roles=%d bindings=%d", len(set.Roles), len(set.Bindings))
+	}
+}
+
+func TestLoaderDuplicateAcrossDirs(t *testing.T) {
+	d1, d2 := t.TempDir(), t.TempDir()
+	write(t, filepath.Join(d1, "a.yaml"), roleDoc("dup"))
+	write(t, filepath.Join(d2, "a.yaml"), roleDoc("dup"))
+	l := newLoader(d1, d2)
+	l.Reload()
+	probs := l.Problems()
+	if l.Current() != nil || len(probs) != 1 || !strings.Contains(probs[0].Message, "dup") {
+		t.Errorf("current=%v problems=%v", l.Current(), probs)
+	}
+	if !strings.HasPrefix(probs[0].Source, d2) {
+		t.Errorf("source = %q, want prefixed with %s", probs[0].Source, d2)
+	}
+}
+
+func TestLoaderConcurrentReaders(t *testing.T) {
+	dir := t.TempDir()
+	write(t, filepath.Join(dir, "a.yaml"), roleDoc("one"))
+	l := newLoader(dir)
+	l.Reload()
+	var wg sync.WaitGroup
+	stop := make(chan struct{})
+	for i := 0; i < 4; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+				}
+				// A good set never comes with problems in the same snapshot.
+				s := l.load()
+				if s.set != nil && s.loadedAt.IsZero() {
+					t.Error("set without loadedAt")
+				}
+				l.Current()
+				l.Problems()
+				l.LoadedAt()
+			}
+		}()
+	}
+	for i := 0; i < 50; i++ {
+		write(t, filepath.Join(dir, "b.yaml"), roleDoc(fmt.Sprintf("r%d", i)))
+		if i%2 == 0 {
+			write(t, filepath.Join(dir, "c.yaml"), "kind: [")
+		} else {
+			os.Remove(filepath.Join(dir, "c.yaml"))
+		}
+		later := time.Now().Add(time.Duration(i+1) * time.Minute)
+		os.Chtimes(filepath.Join(dir, "b.yaml"), later, later)
+		l.Reload()
+	}
+	close(stop)
+	wg.Wait()
+}
+
+func TestLoaderLoadedAt(t *testing.T) {
+	dir := t.TempDir()
+	l := newLoader(dir)
+	if !l.LoadedAt().IsZero() {
+		t.Error("loadedAt before load")
+	}
+	write(t, filepath.Join(dir, "a.yaml"), "kind: [")
+	l.Reload()
+	if !l.LoadedAt().IsZero() {
+		t.Error("loadedAt after failed load")
+	}
+	write(t, filepath.Join(dir, "a.yaml"), roleDoc("one"))
+	l.Reload()
+	if l.LoadedAt().IsZero() {
+		t.Error("loadedAt not set")
+	}
+}
+
+func TestLoaderSwappedForSymlink(t *testing.T) {
+	outside := t.TempDir()
+	write(t, filepath.Join(outside, "secret.yaml"), roleDoc("outside"))
+	dir := t.TempDir()
+	p := filepath.Join(dir, "a.yaml")
+	write(t, p, roleDoc("one"))
+	beforeRead = func(path string) {
+		os.Remove(path)
+		os.Symlink(filepath.Join(outside, "secret.yaml"), path)
+	}
+	defer func() { beforeRead = nil }()
+	l := newLoader(dir)
+	l.Reload()
+	probs := l.Problems()
+	if l.Current() != nil || len(probs) != 1 || probs[0].Message != "not a regular file" {
+		t.Errorf("current=%v problems=%v", l.Current(), probs)
+	}
+}
+
+func TestLoaderFileTooLarge(t *testing.T) {
+	dir := t.TempDir()
+	write(t, filepath.Join(dir, "big.yaml"), "# "+strings.Repeat("x", maxFileSize)+"\n"+roleDoc("one"))
+	l := newLoader(dir)
+	l.Reload()
+	probs := l.Problems()
+	if l.Current() != nil || len(probs) != 1 || probs[0].Message != "file too large" {
+		t.Errorf("current=%v problems=%v", l.Current(), probs)
 	}
 }
