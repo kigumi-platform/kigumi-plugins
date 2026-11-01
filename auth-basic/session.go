@@ -68,7 +68,9 @@ type signer struct {
 
 type sessionPayload struct {
 	Sub string `json:"sub"`
+	Iat int64  `json:"iat"` // issued at, unix seconds
 	Exp int64  `json:"exp"`
+	Pwf string `json:"pwf"` // password fingerprint, see fingerprint
 }
 
 var b64 = base64.RawURLEncoding
@@ -79,47 +81,54 @@ func (s *signer) mac(payload []byte) []byte {
 	return h.Sum(nil)
 }
 
-func (s *signer) sign(sub string, ttl time.Duration) string {
-	payload, _ := json.Marshal(sessionPayload{Sub: sub, Exp: s.now().Add(ttl).Unix()})
+// fingerprint binds a session to one password hash: the first 16 bytes of
+// HMAC-SHA256(key, hash), so changing the password invalidates the session.
+func (s *signer) fingerprint(passwordHash string) string {
+	return b64.EncodeToString(s.mac([]byte(passwordHash))[:16])
+}
+
+func (s *signer) sign(sub, passwordHash string, ttl time.Duration) string {
+	now := s.now()
+	payload, _ := json.Marshal(sessionPayload{Sub: sub, Iat: now.Unix(), Exp: now.Add(ttl).Unix(), Pwf: s.fingerprint(passwordHash)})
 	return b64.EncodeToString(payload) + "." + b64.EncodeToString(s.mac(payload))
 }
 
-// verify returns the subject of a valid, unexpired token.
-func (s *signer) verify(token string) (string, bool) {
+// verify returns the payload of a correctly signed, unexpired token.
+func (s *signer) verify(token string) (sessionPayload, bool) {
+	var sp sessionPayload
 	p, sig, ok := strings.Cut(token, ".")
 	if !ok || strings.Contains(sig, ".") {
-		return "", false
+		return sessionPayload{}, false
 	}
 	payload, err := b64.DecodeString(p)
 	if err != nil {
-		return "", false
+		return sessionPayload{}, false
 	}
 	got, err := b64.DecodeString(sig)
 	if err != nil || !hmac.Equal(got, s.mac(payload)) {
-		return "", false
+		return sessionPayload{}, false
 	}
-	var sp sessionPayload
 	if err := json.Unmarshal(payload, &sp); err != nil || sp.Sub == "" {
-		return "", false
+		return sessionPayload{}, false
 	}
 	if s.now().Unix() >= sp.Exp {
-		return "", false
+		return sessionPayload{}, false
 	}
-	return sp.Sub, true
+	return sp, true
 }
 
 // fromCookies finds a valid session in the values of Cookie request headers.
-func (s *signer) fromCookies(headers []string) (string, bool) {
+func (s *signer) fromCookies(headers []string) (sessionPayload, bool) {
 	r := http.Request{Header: http.Header{"Cookie": headers}}
 	for _, c := range r.Cookies() {
 		if c.Name != cookieName {
 			continue
 		}
-		if sub, ok := s.verify(c.Value); ok {
-			return sub, true
+		if sp, ok := s.verify(c.Value); ok {
+			return sp, true
 		}
 	}
-	return "", false
+	return sessionPayload{}, false
 }
 
 func sessionCookie(value string, ttl time.Duration, secure bool) *http.Cookie {

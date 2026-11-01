@@ -137,7 +137,7 @@ func (s *server) handleLoginSubmit(w http.ResponseWriter, r *http.Request) {
 		s.renderLogin(w, r, http.StatusUnauthorized, loginView{Next: next, Username: username, Error: true})
 		return
 	}
-	http.SetCookie(w, sessionCookie(s.signer.sign(u.Username, cfg.SessionTTL), cfg.SessionTTL, cfg.SecureCookie))
+	http.SetCookie(w, sessionCookie(s.signer.sign(u.Username, u.PasswordHash, cfg.SessionTTL), cfg.SessionTTL, cfg.SecureCookie))
 	w.Header().Set("Location", next)
 	w.WriteHeader(http.StatusSeeOther)
 }

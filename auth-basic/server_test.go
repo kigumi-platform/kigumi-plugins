@@ -337,6 +337,50 @@ func TestAuthenticateExpiredSession(t *testing.T) {
 	}
 }
 
+func TestAuthenticatePasswordChangeInvalidatesSession(t *testing.T) {
+	env := newTestEnv(t)
+	cookie := env.loginCookie()
+	hash, err := bcrypt.GenerateFromPassword([]byte("new-password1"), bcryptCost)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := updateUsers(env.dir, func(f *userFile) error { f.Users[0].PasswordHash = string(hash); return nil }); err != nil {
+		t.Fatal(err)
+	}
+	env.now = env.now.Add(2 * time.Second)
+	_, r, _ := env.authenticate(map[string][]string{"Cookie": {cookie}})
+	if r.Identity != nil {
+		t.Fatal("session survived a password change")
+	}
+}
+
+func TestAuthenticateLoweredTTLInvalidatesSession(t *testing.T) {
+	env := newTestEnv(t)
+	cookie := env.loginCookie()
+	env.now = env.now.Add(2 * time.Hour)
+	if _, r, _ := env.authenticate(map[string][]string{"Cookie": {cookie}}); r.Identity == nil {
+		t.Fatal("valid session rejected")
+	}
+	if err := env.s.applyConfig([]byte(`{"sessionTTL":"1h"}`)); err != nil {
+		t.Fatal(err)
+	}
+	if _, r, _ := env.authenticate(map[string][]string{"Cookie": {cookie}}); r.Identity != nil {
+		t.Fatal("session older than the lowered TTL accepted")
+	}
+}
+
+func TestAuthenticateOldFormatCookieRejected(t *testing.T) {
+	env := newTestEnv(t)
+	payload, _ := json.Marshal(map[string]any{"sub": "alice", "exp": env.now.Add(time.Hour).Unix()})
+	tok := b64.EncodeToString(payload) + "." + b64.EncodeToString(env.s.signer.mac(payload))
+	if _, ok := env.s.signer.verify(tok); !ok {
+		t.Fatal("test cookie should be correctly signed")
+	}
+	if _, r, _ := env.authenticate(map[string][]string{"Cookie": {"kigumi_session=" + tok}}); r.Identity != nil {
+		t.Fatal("cookie without iat and pwf accepted")
+	}
+}
+
 func TestNoUsersFileIsEmptyStore(t *testing.T) {
 	s, err := newServer(testToken, t.TempDir())
 	if err != nil {

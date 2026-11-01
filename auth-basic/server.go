@@ -233,9 +233,9 @@ func (s *server) identify(headers map[string][]string) *User {
 			authz = append(authz, v...)
 		}
 	}
-	if sub, ok := s.signer.fromCookies(cookies); ok {
+	if sp, ok := s.signer.fromCookies(cookies); ok {
 		// Groups come from the store now, so removal and group changes apply quickly.
-		if u, ok := s.store.lookup(sub); ok {
+		if u, ok := s.store.lookup(sp.Sub); ok && s.sessionCurrent(sp, u) {
 			return &u
 		}
 	}
@@ -246,6 +246,20 @@ func (s *server) identify(headers map[string][]string) *User {
 		}
 	}
 	return nil
+}
+
+// sessionCurrent reports whether a signed session still matches the user's current
+// password and the configured TTL, so a password change or a lowered sessionTTL
+// ends sessions already issued.
+func (s *server) sessionCurrent(sp sessionPayload, u User) bool {
+	cfg := s.config()
+	if cfg == nil || sp.Iat == 0 || sp.Pwf == "" {
+		return false
+	}
+	if subtle.ConstantTimeCompare([]byte(sp.Pwf), []byte(s.signer.fingerprint(u.PasswordHash))) != 1 {
+		return false
+	}
+	return s.signer.now().Unix() < sp.Iat+int64(cfg.SessionTTL/time.Second)
 }
 
 // checkPassword verifies credentials, applying the failed-login limiter. bcrypt

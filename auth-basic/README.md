@@ -31,7 +31,7 @@ auth-basic users list                      # username, groups, created; never ha
 - Passwords need at least 8 characters.
 - Usernames are stored lowercase and match `^[a-z0-9._@-]{1,64}$`. Groups match `^[a-z0-9._-]{1,64}$`.
 - Errors print a message and exit with status 1.
-- Removing a user or changing groups takes effect within a second, including for sessions already issued.
+- Removing a user, changing groups or changing a password takes effect within a second, including for sessions already issued: a password change or removal ends that user's existing sessions.
 
 ## Configuration
 
@@ -55,8 +55,9 @@ plugins:
 
 ## Login, logout and API clients
 
-- Login: `/auth/login?next=<path>`. After a successful login the browser is redirected to `next`, which must be a local path (anything else, such as `//host` or `https://host`, becomes `/`).
-- Logout: `POST /auth/logout` clears the cookie and redirects to `/`.
+- Login: `<mount>/login?next=<path>` (default `/auth/login`; the mount is whatever kigumi mounts the plugin at). After a successful login the browser is redirected to `next`, which must be a local path (anything else, such as `//host` or `https://host`, becomes `/`).
+- Logout: `POST <mount>/logout` clears the cookie in the browser and redirects to `/`. Sessions are stateless, so a copied cookie stays valid until it expires or the user's password changes.
+- A session also ends when `sessionTTL` is lowered below its age, or when the user is removed.
 - The session cookie is `kigumi_session` with `Path=/`, `HttpOnly` and `SameSite=Lax`.
 - API and CLI clients can send HTTP Basic credentials instead: `curl -u alice:secret https://host/api/...`. Core forwards the `Authorization` header to this plugin to resolve them.
 

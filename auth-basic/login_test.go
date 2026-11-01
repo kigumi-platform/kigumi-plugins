@@ -100,8 +100,8 @@ func TestLoginSuccess(t *testing.T) {
 	if c == nil || !c.HttpOnly || c.Path != "/" || c.SameSite != http.SameSiteLaxMode || c.Secure || c.MaxAge != 12*3600 {
 		t.Fatalf("cookie %+v", c)
 	}
-	if sub, ok := env.s.signer.verify(c.Value); !ok || sub != "alice" {
-		t.Fatalf("cookie value invalid: %q %v", sub, ok)
+	if sp, ok := env.s.signer.verify(c.Value); !ok || sp.Sub != "alice" {
+		t.Fatalf("cookie value invalid: %q %v", sp.Sub, ok)
 	}
 }
 

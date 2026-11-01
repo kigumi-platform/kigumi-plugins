@@ -38,10 +38,13 @@ func testSigner() *signer {
 
 func TestSessionSignVerify(t *testing.T) {
 	s := testSigner()
-	tok := s.sign("alice", time.Hour)
-	sub, ok := s.verify(tok)
-	if !ok || sub != "alice" {
-		t.Fatalf("%q %v", sub, ok)
+	tok := s.sign("alice", "hash1", time.Hour)
+	sp, ok := s.verify(tok)
+	if !ok || sp.Sub != "alice" || sp.Iat != 1_000_000 || sp.Exp != 1_000_000+3600 || sp.Pwf != s.fingerprint("hash1") {
+		t.Fatalf("%+v %v", sp, ok)
+	}
+	if s.fingerprint("hash1") == s.fingerprint("hash2") {
+		t.Error("fingerprint ignores the hash")
 	}
 	if strings.Count(tok, ".") != 1 {
 		t.Errorf("token format %q", tok)
@@ -50,9 +53,9 @@ func TestSessionSignVerify(t *testing.T) {
 
 func TestSessionTamper(t *testing.T) {
 	s := testSigner()
-	tok := s.sign("alice", time.Hour)
+	tok := s.sign("alice", "hash1", time.Hour)
 	parts := strings.Split(tok, ".")
-	forged := s.sign("mallory", time.Hour)
+	forged := s.sign("mallory", "hash1", time.Hour)
 	fp := strings.Split(forged, ".")
 	for name, bad := range map[string]string{
 		"payload swapped": fp[0] + "." + parts[1],
@@ -74,7 +77,7 @@ func TestSessionTamper(t *testing.T) {
 
 func TestSessionExpiry(t *testing.T) {
 	s := testSigner()
-	tok := s.sign("alice", time.Hour)
+	tok := s.sign("alice", "hash1", time.Hour)
 	s.now = func() time.Time { return time.Unix(1_000_000, 0).Add(59 * time.Minute) }
 	if _, ok := s.verify(tok); !ok {
 		t.Fatal("rejected before expiry")
@@ -87,15 +90,15 @@ func TestSessionExpiry(t *testing.T) {
 
 func TestSessionFromCookieHeader(t *testing.T) {
 	s := testSigner()
-	tok := s.sign("alice", time.Hour)
+	tok := s.sign("alice", "hash1", time.Hour)
 	for _, h := range [][]string{
 		{"kigumi_session=" + tok},
 		{"a=b; kigumi_session=" + tok + "; c=d"},
 		{"a=b", "kigumi_session=" + tok},
 	} {
-		sub, ok := s.fromCookies(h)
-		if !ok || sub != "alice" {
-			t.Errorf("%v -> %q %v", h, sub, ok)
+		sp, ok := s.fromCookies(h)
+		if !ok || sp.Sub != "alice" {
+			t.Errorf("%v -> %q %v", h, sp.Sub, ok)
 		}
 	}
 	for _, h := range [][]string{nil, {"other=1"}, {"kigumi_session=bad"}} {
