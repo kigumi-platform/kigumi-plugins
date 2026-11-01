@@ -1,0 +1,29 @@
+{{define "title"}}Entities{{end}}
+{{define "content"}}
+<h1>Entities</h1>
+<p class="kinds">
+{{if .Kind}}<a href="{{.Prefix}}/">All</a>{{else}}<strong>All</strong>{{end}}
+{{range .Kinds}}<a href="{{$.Prefix}}/?kind={{.Name}}">{{.Name}} ({{.Count}})</a>{{end}}
+</p>
+<form class="search" method="get" action="{{.Prefix}}/">
+{{if .Kind}}<input type="hidden" name="kind" value="{{.Kind}}">{{end}}
+<input type="search" name="q" value="{{.Q}}" placeholder="Search name, title, description">
+<button type="submit">Search</button>
+</form>
+{{if .Entities}}
+<table>
+<thead><tr><th>Name</th><th>Kind</th><th>Namespace</th><th>Description</th></tr></thead>
+<tbody>
+{{range .Entities}}<tr>
+<td><a href="{{$.Href .}}">{{if .Metadata.Title}}{{.Metadata.Title}}{{else}}{{.Metadata.Name}}{{end}}</a>{{if .Metadata.Title}} <span class="muted">{{.Metadata.Name}}</span>{{end}}</td>
+<td>{{.Kind}}</td>
+<td>{{.Metadata.Namespace}}</td>
+<td>{{.Metadata.Description}}</td>
+</tr>
+{{end}}
+</tbody>
+</table>
+{{else}}
+<p class="muted">No entities found.</p>
+{{end}}
+{{end}}
