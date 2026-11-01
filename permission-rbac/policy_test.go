@@ -1,0 +1,190 @@
+package main
+
+import (
+	"reflect"
+	"strings"
+	"testing"
+)
+
+const validDocs = `apiVersion: kigumi/v1
+kind: Role
+metadata: { name: catalog-editor, description: edits }
+spec:
+  permissions: [catalog.entity.read, catalog.entity.update]
+---
+apiVersion: kigumi/v1
+kind: RoleBinding
+metadata: { name: dev-editors }
+spec:
+  role: catalog-editor
+  subjects: [Group:default/dev, user:default/alice]
+  resources:
+    types: [catalog-entity]
+    refs: [component:default/payments]
+    kinds: [Component, api]
+    namespaces: [default]
+  when: resource.spec.lifecycle != "production"
+---
+apiVersion: kigumi/v1
+kind: Policy
+metadata: { name: prod-protection }
+spec:
+  rules:
+    - effect: deny
+      subjects: ["*"]
+      permissions: [catalog.entity.delete]
+      resources: { types: [catalog-entity] }
+      when: 'resource.metadata.labels["tier"] == "prod"'
+    - effect: allow
+      permissions: ["*"]
+`
+
+func TestParseValid(t *testing.T) {
+	docs, probs := ParseDocuments("a.yaml", []byte(validDocs))
+	if len(probs) != 0 {
+		t.Fatalf("problems: %v", probs)
+	}
+	if len(docs) != 3 {
+		t.Fatalf("docs = %d", len(docs))
+	}
+	role := docs[0].(*Role)
+	if role.Name != "catalog-editor" || role.Description != "edits" || role.Source != "a.yaml" || role.Line != 1 {
+		t.Errorf("role = %+v", role)
+	}
+	b := docs[1].(*RoleBinding)
+	if b.Line != 7 || b.When == "" || b.Role != "catalog-editor" {
+		t.Errorf("binding = %+v", b)
+	}
+	if want := []string{"group:default/dev", "user:default/alice"}; !reflect.DeepEqual(b.Subjects, want) {
+		t.Errorf("subjects = %v", b.Subjects)
+	}
+	if want := []string{"component", "api"}; !reflect.DeepEqual(b.Resources.Kinds, want) {
+		t.Errorf("kinds = %v", b.Resources.Kinds)
+	}
+	p := docs[2].(*Policy)
+	if len(p.Rules) != 2 || p.Rules[0].Effect != "deny" || p.Rules[1].Subjects != nil {
+		t.Errorf("policy = %+v", p)
+	}
+	set, probs := Build(docs)
+	if len(probs) != 0 || len(set.Roles) != 1 || len(set.Bindings) != 1 || len(set.Policies) != 1 {
+		t.Errorf("set = %+v probs = %v", set, probs)
+	}
+}
+
+func TestParseProblems(t *testing.T) {
+	hdr := func(kind, spec string) string {
+		return "apiVersion: kigumi/v1\nkind: " + kind + "\nmetadata: {name: x}\nspec:\n" + spec
+	}
+	tests := []struct {
+		name string
+		doc  string
+		line int // 0 = don't check
+		msg  string
+	}{
+		{"unknown kind", "apiVersion: kigumi/v1\nkind: Thing\nmetadata: {name: x}\nspec: {}\n", 2, `unknown kind "Thing"`},
+		{"missing kind", "apiVersion: kigumi/v1\nmetadata: {name: x}\nspec: {}\n", 1, "missing kind"},
+		{"bad apiVersion", "apiVersion: kigumi/v2\nkind: Role\nmetadata: {name: x}\nspec:\n  permissions: [a.b]\n", 1, "unsupported apiVersion"},
+		{"missing apiVersion", "kind: Role\nmetadata: {name: x}\nspec:\n  permissions: [a.b]\n", 1, "missing apiVersion"},
+		{"bad name upper", "apiVersion: kigumi/v1\nkind: Role\nmetadata: {name: Bad}\nspec:\n  permissions: [a.b]\n", 3, "invalid metadata.name"},
+		{"bad name leading dash", "apiVersion: kigumi/v1\nkind: Role\nmetadata: {name: -x}\nspec:\n  permissions: [a.b]\n", 3, "invalid metadata.name"},
+		{"bad name too long", "apiVersion: kigumi/v1\nkind: Role\nmetadata: {name: " + strings.Repeat("a", 64) + "}\nspec:\n  permissions: [a.b]\n", 3, "invalid metadata.name"},
+		{"missing name", "apiVersion: kigumi/v1\nkind: Role\nmetadata: {}\nspec:\n  permissions: [a.b]\n", 0, "missing metadata.name"},
+		{"missing spec", "apiVersion: kigumi/v1\nkind: Role\nmetadata: {name: x}\n", 0, "missing spec"},
+		{"role empty permissions", hdr("Role", "  permissions: []\n"), 5, "must not be empty"},
+		{"role missing permissions", hdr("Role", "  {}\n"), 0, "missing permissions"},
+		{"role invalid pattern", hdr("Role", "  permissions: [a.b, 'a..b']\n"), 5, `invalid permission pattern "a..b"`},
+		{"role partial wildcard", hdr("Role", "  permissions: ['a.*b']\n"), 5, "invalid permission pattern"},
+		{"role single segment", hdr("Role", "  permissions: [catalog]\n"), 5, "invalid permission pattern"},
+		{"unknown field top", hdr("Role", "  permissions: [a.b]\n") + "extra: 1\n", 6, `unknown field "extra"`},
+		{"unknown field spec", hdr("Role", "  permissions: [a.b]\n  nope: 1\n"), 6, `unknown field "nope"`},
+		{"unknown field metadata", "apiVersion: kigumi/v1\nkind: Role\nmetadata:\n  name: x\n  labels: {}\nspec:\n  permissions: [a.b]\n", 5, `unknown field "labels"`},
+		{"unknown field selector", hdr("RoleBinding", "  role: r\n  subjects: ['*']\n  resources:\n    colour: red\n"), 8, `unknown field "colour"`},
+		{"binding missing role", hdr("RoleBinding", "  subjects: ['*']\n"), 0, "missing role"},
+		{"binding empty subjects", hdr("RoleBinding", "  role: r\n  subjects: []\n"), 6, "subjects must not be empty"},
+		{"binding missing subjects", hdr("RoleBinding", "  role: r\n"), 0, "missing subjects"},
+		{"short subject alice", hdr("RoleBinding", "  role: r\n  subjects: [alice]\n"), 6, `invalid subject "alice"`},
+		{"short subject dev", hdr("RoleBinding", "  role: r\n  subjects: ['group:dev']\n"), 6, "invalid subject"},
+		{"bad subject kind", hdr("RoleBinding", "  role: r\n  subjects: ['component:default/x']\n"), 6, "invalid subject"},
+		{"empty selector list", hdr("RoleBinding", "  role: r\n  subjects: ['*']\n  resources:\n    types: []\n"), 8, "types must not be empty"},
+		{"selector not mapping", hdr("RoleBinding", "  role: r\n  subjects: ['*']\n  resources: [a]\n"), 7, "must be a mapping"},
+		{"when not string", hdr("RoleBinding", "  role: r\n  subjects: ['*']\n  when: 5\n"), 7, "when must be a string"},
+		{"policy empty rules", hdr("Policy", "  rules: []\n"), 5, "rules must not be empty"},
+		{"policy missing rules", hdr("Policy", "  {}\n"), 0, "missing rules"},
+		{"rule invalid effect", hdr("Policy", "  rules:\n    - effect: permit\n      permissions: [a.b]\n"), 6, `invalid effect "permit"`},
+		{"rule missing effect", hdr("Policy", "  rules:\n    - permissions: [a.b]\n"), 0, "missing effect"},
+		{"rule empty permissions", hdr("Policy", "  rules:\n    - effect: allow\n      permissions: []\n"), 7, "must not be empty"},
+		{"rule missing permissions", hdr("Policy", "  rules:\n    - effect: allow\n"), 0, "missing permissions"},
+		{"rule invalid pattern", hdr("Policy", "  rules:\n    - effect: allow\n      permissions: ['Bad.x']\n"), 7, "invalid permission pattern"},
+		{"rule short subject", hdr("Policy", "  rules:\n    - effect: allow\n      subjects: [bob]\n      permissions: [a.b]\n"), 7, "invalid subject"},
+		{"rule empty subjects", hdr("Policy", "  rules:\n    - effect: allow\n      subjects: []\n      permissions: [a.b]\n"), 7, "subjects must not be empty"},
+		{"rule unknown field", hdr("Policy", "  rules:\n    - effect: allow\n      permissions: [a.b]\n      why: no\n"), 8, `unknown field "why"`},
+		{"invalid yaml", "kind: [\n", 0, "invalid YAML"},
+		{"not a mapping", "- a\n- b\n", 1, "document must be a mapping"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			docs, probs := ParseDocuments("f.yaml", []byte(tt.doc))
+			if len(docs) != 0 {
+				t.Errorf("docs returned despite problems: %v", docs)
+			}
+			var hit *Problem
+			for i := range probs {
+				if strings.Contains(probs[i].Message, tt.msg) {
+					hit = &probs[i]
+					break
+				}
+			}
+			if hit == nil {
+				t.Fatalf("no problem containing %q in %v", tt.msg, probs)
+			}
+			if hit.Source != "f.yaml" {
+				t.Errorf("source = %q", hit.Source)
+			}
+			if tt.line != 0 && hit.Line != tt.line {
+				t.Errorf("line = %d, want %d (%s)", hit.Line, tt.line, hit.Message)
+			}
+		})
+	}
+}
+
+func TestParseLineInSecondDocument(t *testing.T) {
+	src := "apiVersion: kigumi/v1\nkind: Role\nmetadata: {name: ok}\nspec:\n  permissions: [a.b]\n---\napiVersion: kigumi/v1\nkind: Nope\nmetadata: {name: x}\nspec: {}\n"
+	docs, probs := ParseDocuments("f.yaml", []byte(src))
+	if len(docs) != 1 || len(probs) != 1 || probs[0].Line != 8 {
+		t.Errorf("docs=%d probs=%v", len(docs), probs)
+	}
+}
+
+func TestBuildProblems(t *testing.T) {
+	role := func(name string, line int) *Role {
+		return &Role{Meta: Meta{Name: name, Source: "r.yaml", Line: line}, Permissions: []string{"a.b"}}
+	}
+	tests := []struct {
+		name string
+		docs []any
+		line int
+		msg  string
+	}{
+		{"duplicate role", []any{role("x", 1), role("x", 9)}, 9, `duplicate Role name "x"`},
+		{"duplicate binding", []any{role("r", 1),
+			&RoleBinding{Meta: Meta{Name: "b", Source: "b.yaml", Line: 2}, Role: "r"},
+			&RoleBinding{Meta: Meta{Name: "b", Source: "b.yaml", Line: 12}, Role: "r"}}, 12, "duplicate RoleBinding"},
+		{"duplicate policy", []any{
+			&Policy{Meta: Meta{Name: "p", Source: "p.yaml", Line: 1}},
+			&Policy{Meta: Meta{Name: "p", Source: "p.yaml", Line: 4}}}, 4, "duplicate Policy"},
+		{"missing role", []any{&RoleBinding{Meta: Meta{Name: "b", Source: "b.yaml", Line: 3}, Role: "ghost"}}, 3, `missing role "ghost"`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, probs := Build(tt.docs)
+			if len(probs) != 1 || !strings.Contains(probs[0].Message, tt.msg) || probs[0].Line != tt.line {
+				t.Errorf("probs = %v", probs)
+			}
+		})
+	}
+	// Same name across different kinds is fine.
+	_, probs := Build([]any{role("x", 1), &Policy{Meta: Meta{Name: "x", Source: "p", Line: 1}}})
+	if len(probs) != 0 {
+		t.Errorf("cross-kind name flagged: %v", probs)
+	}
+}
