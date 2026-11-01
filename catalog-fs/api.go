@@ -21,7 +21,7 @@ func (s *server) ready(w http.ResponseWriter) *index {
 }
 
 func badRequest(w http.ResponseWriter, msg string) {
-	writeError(w, http.StatusBadRequest, "invalid_query", msg)
+	writeError(w, http.StatusBadRequest, "bad_filter", msg)
 }
 
 func (s *server) handleEntities(w http.ResponseWriter, r *http.Request) {

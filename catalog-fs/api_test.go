@@ -154,7 +154,7 @@ func TestListBadQueries(t *testing.T) {
 			Error struct{ Code, Message string }
 		}
 		json.Unmarshal(rec.Body.Bytes(), &e)
-		if rec.Code != 400 || e.Error.Code != "invalid_query" || e.Error.Message == "" {
+		if rec.Code != 400 || e.Error.Code != "bad_filter" || e.Error.Message == "" {
 			t.Errorf("%s: %d %s", q, rec.Code, rec.Body)
 		}
 	}
