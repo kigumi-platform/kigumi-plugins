@@ -86,11 +86,13 @@ func (x *index) addRelations(probs *[]Problem) {
 
 // Filter selects entities; all set fields must match.
 type Filter struct {
-	Kind      string // case-insensitive
-	Namespace string
-	Owner     string      // full ref
-	Labels    [][2]string // key, value pairs; all must match
-	Q         string      // case-insensitive substring of name, title or description
+	Kind        string // case-insensitive
+	Namespace   string
+	Owner       string      // full ref
+	Labels      [][2]string // key, value pairs; all must match
+	Q           string      // case-insensitive substring of name, title or description
+	Email       string      // case-insensitive match on spec.profile.email
+	Annotations [][2]string // key, value pairs (exact); all must match
 }
 
 // query returns the matching entities in index order.
@@ -110,6 +112,12 @@ func (x *index) query(f Filter) []*Entity {
 		if !labelsMatch(e.Metadata.Labels, f.Labels) {
 			continue
 		}
+		if !labelsMatch(e.Metadata.Annotations, f.Annotations) {
+			continue
+		}
+		if f.Email != "" && !strings.EqualFold(profileEmail(e), f.Email) {
+			continue
+		}
 		if q != "" && !strings.Contains(strings.ToLower(e.Metadata.Name), q) &&
 			!strings.Contains(strings.ToLower(e.Metadata.Title), q) &&
 			!strings.Contains(strings.ToLower(e.Metadata.Description), q) {
@@ -127,4 +135,11 @@ func labelsMatch(have map[string]string, want [][2]string) bool {
 		}
 	}
 	return true
+}
+
+// profileEmail returns spec.profile.email, or "" when absent or not a string.
+func profileEmail(e *Entity) string {
+	p, _ := e.Spec["profile"].(map[string]any)
+	s, _ := p["email"].(string)
+	return s
 }

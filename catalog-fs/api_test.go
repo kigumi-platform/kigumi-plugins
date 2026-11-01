@@ -204,3 +204,74 @@ func TestProblemsEndpoint(t *testing.T) {
 		t.Errorf("%s", body)
 	}
 }
+
+const identityFixture = `apiVersion: kigumi/v1
+kind: User
+metadata:
+  name: alice
+  annotations: {github.com/user-login: alice-gh, corp/id: "42"}
+spec: {profile: {email: Alice@Example.com}}
+---
+apiVersion: kigumi/v1
+kind: User
+metadata:
+  name: bob
+  annotations: {github.com/user-login: bob-gh, corp/id: "42"}
+spec: {profile: {email: bob@example.com}}
+---
+apiVersion: kigumi/v1
+kind: Group
+metadata:
+  name: team
+  annotations: {note: "a=b=c"}
+spec: {profile: {email: TEAM@example.com}}
+---
+apiVersion: kigumi/v1
+kind: User
+metadata: {name: noprofile}
+spec: {profile: "oops"}
+`
+
+func TestListEmailAndAnnotationFilters(t *testing.T) {
+	s, _ := newTestServer(t)
+	root := t.TempDir()
+	writeFile(t, root, "p.yaml", identityFixture)
+	configure(t, s, root, "")
+	cases := []struct {
+		query string
+		want  []string
+	}{
+		{"?email=alice@example.com", []string{"user:default/alice"}},
+		{"?email=ALICE@EXAMPLE.COM", []string{"user:default/alice"}},
+		{"?email=team@example.com", []string{"group:default/team"}},
+		{"?email=team@example.com&kind=user", nil},
+		{"?email=nobody@example.com", nil},
+		{"?annotation=github.com/user-login=bob-gh", []string{"user:default/bob"}},
+		{"?annotation=github.com/user-login=BOB-GH", nil}, // values are exact
+		{"?annotation=corp/id=42", []string{"user:default/alice", "user:default/bob"}},
+		{"?annotation=corp/id=42&annotation=github.com/user-login=alice-gh", []string{"user:default/alice"}},
+		{"?annotation=corp/id=42&annotation=corp/id=43", nil},
+		{"?annotation=note=a=b=c", []string{"group:default/team"}}, // split on the first =
+		{"?annotation=corp/id=42&email=bob@example.com", []string{"user:default/bob"}},
+		{"?annotation=corp/id=", nil},
+	}
+	for _, c := range cases {
+		got := itemRefs(list(t, s, c.query))
+		if len(c.want) == 0 {
+			c.want = []string{}
+		}
+		if !reflect.DeepEqual(got, c.want) {
+			t.Errorf("%s: got %v, want %v", c.query, got, c.want)
+		}
+	}
+	for _, q := range []string{"?annotation=novalue", "?annotation==v", "?annotation=ok=1&annotation=bad", "?annotation="} {
+		rec := call(s, "GET", "/_kigumi/cap/catalog.v1/entities"+q, "", testToken)
+		var e struct {
+			Error struct{ Code, Message string }
+		}
+		json.Unmarshal(rec.Body.Bytes(), &e)
+		if rec.Code != 400 || e.Error.Code != "bad_filter" || e.Error.Message == "" {
+			t.Errorf("%s: %d %s", q, rec.Code, rec.Body)
+		}
+	}
+}

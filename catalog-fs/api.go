@@ -47,6 +47,15 @@ func (s *server) handleEntities(w http.ResponseWriter, r *http.Request) {
 		}
 		f.Labels = append(f.Labels, [2]string{k, v})
 	}
+	f.Email = q.Get("email")
+	for _, a := range q["annotation"] {
+		k, v, ok := strings.Cut(a, "=")
+		if !ok || k == "" {
+			writeError(w, http.StatusBadRequest, "bad_filter", "annotation must be key=value, got "+strconv.Quote(a))
+			return
+		}
+		f.Annotations = append(f.Annotations, [2]string{k, v})
+	}
 	limit, offset := defaultLimit, 0
 	if v := q.Get("limit"); v != "" {
 		n, err := strconv.Atoi(v)
