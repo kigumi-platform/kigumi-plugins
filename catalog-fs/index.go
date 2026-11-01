@@ -88,9 +88,9 @@ func (x *index) addRelations(probs *[]Problem) {
 type Filter struct {
 	Kind      string // case-insensitive
 	Namespace string
-	Owner     string            // full ref
-	Labels    map[string]string // all must match
-	Q         string            // case-insensitive substring of name, title or description
+	Owner     string      // full ref
+	Labels    [][2]string // key, value pairs; all must match
+	Q         string      // case-insensitive substring of name, title or description
 }
 
 // query returns the matching entities in index order.
@@ -120,9 +120,9 @@ func (x *index) query(f Filter) []*Entity {
 	return out
 }
 
-func labelsMatch(have, want map[string]string) bool {
-	for k, v := range want {
-		if got, ok := have[k]; !ok || got != v {
+func labelsMatch(have map[string]string, want [][2]string) bool {
+	for _, kv := range want {
+		if got, ok := have[kv[0]]; !ok || got != kv[1] {
 			return false
 		}
 	}
