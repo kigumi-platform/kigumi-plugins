@@ -576,6 +576,20 @@ func TestAuthzMissingGetFailsLikeExistingOnOutage(t *testing.T) {
 	}
 }
 
+func TestAuthzEmptyListFailsLikeNonEmptyOnOutage(t *testing.T) {
+	s, f := authzServer(t, authzFixture, "")
+	f.status = 503
+	for _, q := range []string{"?kind=group", "?q=no-such-entity-anywhere"} {
+		if rec := userCall(s, "/_kigumi/cap/catalog.v1/entities"+q); rec.Code != 503 {
+			t.Fatalf("%s: %d", q, rec.Code)
+		}
+	}
+	f.status = 0
+	if rec := userCall(s, "/_kigumi/cap/catalog.v1/entities?q=no-such-entity-anywhere"); rec.Code != 200 {
+		t.Fatalf("healthy empty list: %d", rec.Code)
+	}
+}
+
 func TestAuthzUIProblemsLinkNeedsPermission(t *testing.T) {
 	s, f := authzServer(t, authzFixture, "")
 	for _, p := range []string{"/catalog/", "/catalog/group/default/g1", "/catalog/group/default/nope", "/catalog/problems"} {

@@ -202,7 +202,9 @@ func (s *server) readable(ctx context.Context, identity string, x *index, entiti
 		checks = append(checks, authzCheck{Permission: g})
 	}
 	if len(checks) == 0 {
-		return rs, nil
+		// Nothing to decide, but ask anyway so that an empty match set shows an
+		// outage the same way a non-empty one does; the answer is ignored.
+		checks = append(checks, authzCheck{Permission: permEntityRead})
 	}
 	allow, enforced, err := s.authorize(ctx, identity, checks)
 	if err != nil {
