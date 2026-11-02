@@ -1,19 +1,304 @@
 # permission-rbac
 
 kigumi plugin providing `permission.v1`: roles, role bindings and allow/deny
-policies, loaded from YAML files. Skeleton only; completed together with the
-HTTP server.
+policies with CEL conditions, loaded from YAML files. Other plugins (and core,
+for `plugin.access`) ask it whether the current user may do something; it
+answers batched `authorize` calls. Default is deny, a matching deny always
+wins, and anything that cannot be evaluated never grants access.
+
+Identity comes only from the core-signed `X-Kigumi-Identity` JWT (EdDSA,
+`iss` `kigumi`, `aud` this plugin's name), verified against core's JWKS at
+`<KIGUMI_CORE>/_kigumi/jwks`. A request body can never name the user. Resources
+are described by the caller (type, ref, attributes), so the plugin needs no
+catalog access to decide.
 
 ## Policy documents
 
-YAML files (`*.yaml`, `*.yml`, recursive, multi-document) under the configured
-directory. Kinds: `Role`, `RoleBinding`, `Policy`, all with
-`apiVersion: kigumi/v1` and `metadata.name`. Symlinks are never followed. If any
-document has a problem the whole reload is rejected and the previous policy set
-stays in force.
+YAML files (`*.yaml`, `*.yml`, recursive, multi-document) under each configured
+directory. Symlinks are never followed. Every document has
+`apiVersion: kigumi/v1`, `kind`, `metadata.name` (`^[a-z0-9][a-z0-9-]{0,62}$`,
+unique per kind) and optional `metadata.description`. Unknown fields are
+problems. If any document has a problem the whole reload is rejected and the
+previous policy set stays in force; problems are listed in the UI.
+
+### Role
+
+A named set of permission patterns.
+
+```yaml
+apiVersion: kigumi/v1
+kind: Role
+metadata: { name: catalog-editor }
+spec:
+  permissions: [catalog.entity.read, catalog.entity.update]
+```
+
+`permissions` may be empty: such a role is a handle that resources grant to
+through `metadata.access` (see below).
+
+Permission names are dot-separated lowercase segments
+(`^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)+$`). Patterns use `*` as a whole segment:
+a `*` segment matches exactly one segment, except a final `*`, which matches one
+or more remaining segments; a pattern of only `*` matches every permission.
+`catalog.entity.*` matches `catalog.entity.read`; `*.read` matches `catalog.read`
+but not `catalog.entity.read`; `catalog.*` matches `catalog.entity.read`.
+
+### RoleBinding
+
+Grants a role to subjects, optionally scoped to resources and conditional.
+
+```yaml
+apiVersion: kigumi/v1
+kind: RoleBinding
+metadata: { name: dev-editors }
+spec:
+  role: catalog-editor                  # must name an existing Role
+  subjects: [group:default/dev, user:default/alice]   # at least one
+  resources:                            # optional scope
+    types: [catalog-entity]
+    refs: [component:default/payments]
+    kinds: [component, api]
+    namespaces: [default]
+  when: resource.spec.lifecycle != "production"       # optional CEL
+```
+
+Subjects are full entity refs (`user:<namespace>/<name>`,
+`group:<namespace>/<name>`; the kind is lowercased on load) or `*` for any
+identity, guests included. Short forms like `alice` are problems.
+
+`resources` is a selector. All present fields must match (AND); values within a
+field are alternatives (OR). `types` matches the resource type, `refs` the
+resource ref exactly, `kinds` the kind part of the ref (case-insensitive) and
+`namespaces` its namespace part. A rule or binding with a selector never matches
+a check that has no resource.
+
+### Policy
+
+An ordered list of allow or deny rules.
+
+```yaml
+apiVersion: kigumi/v1
+kind: Policy
+metadata: { name: prod-protection }
+spec:
+  rules:
+    - effect: deny                       # allow | deny
+      subjects: ["*"]                    # optional; omitted = any identity
+      permissions: [catalog.entity.delete]   # patterns, at least one
+      resources: { types: [catalog-entity] }  # optional, same selector
+      when: resource.?metadata.?labels[?"tier"].orValue("") == "prod"
+```
+
+### Resource-side grants: `metadata.access`
+
+A resource can hand out permissions itself. If the attributes the caller sends
+(for a catalog entity, the whole entity) contain `metadata.access`, each entry
+of that list may grant:
+
+```yaml
+metadata:
+  name: payments
+  access:
+    - role: owner-handle
+      permissions: [catalog.entity.update]
+```
+
+An entry applies when all of these hold:
+
+- the caller holds that role through a RoleBinding that has **no** `resources`
+  selector (subjects match and its `when`, evaluated for this check, is absent
+  or true);
+- the entry's `permissions` (required, non-empty patterns) match the permission
+  being checked;
+- the permission also matches one of `resourceGrants.allowedPermissions` in the
+  plugin config.
+
+Malformed entries are ignored. The role's own `permissions` do not matter here:
+use a role with empty permissions as a handle (`permissions: []`) bound to the
+people who may receive grants.
+
+### Why `resourceGrants.allowedPermissions` exists
+
+Anyone who can edit an entity can write `metadata.access`. Without a limit, an
+editor could grant themselves, or anyone holding a handle role, any permission
+on that entity. `allowedPermissions` is the operator's cap: only permissions
+matching one of its patterns can ever be granted from the resource side. It
+defaults to `[]`, which switches resource-side grants off. Keep it narrow, for
+example `[catalog.entity.read]`, and never put `*` in it unless entity editors
+are fully trusted.
+
+## Decision order
+
+For one check:
+
+1. **Deny pass.** Every Policy rule with `effect: deny` whose subjects,
+   permissions and resource selector match: if `when` is absent, true **or
+   errors**, the answer is deny (`policy/<name>#<index>`).
+2. **Allow pass**, first match wins in this order. A `when` that errors counts
+   as false.
+   1. RoleBindings whose subjects match, whose role has a matching pattern,
+      whose selector matches and whose `when` is absent or true
+      (`rolebinding/<name>`).
+   2. Policy rules with `effect: allow`, same matching (`policy/<name>#<index>`).
+   3. Resource-side grants (`resource-access#<index>`).
+3. Otherwise deny (`default-deny`).
+
+The `reason` in each result names the deciding rule.
+
+## Conditions (CEL)
+
+`when` is a [CEL](https://cel.dev) expression that must return a bool. It is
+compiled when policies load; a compile error is a problem with file and line.
+Evaluation is limited to a cost of 10000. A `when` that is empty or only
+whitespace means no condition.
+
+Variables:
+
+| Name | Value |
+|---|---|
+| `user` | map with `sub`, `groups` (list), `guest` (bool), `name`, `email` |
+| `permission` | the permission being checked |
+| `resource` | the resource attributes map (`{}` with no resource or no attributes) |
+| `resourceType`, `resourceRef` | strings, `""` without a resource |
+
+`ref(s, defaultKind)` normalizes an entity ref the way catalog.v1 does:
+`ref("team-a", "group")` and `ref("group:team-a", "group")` give
+`group:default/team-a`; a full ref gets a lowercased kind; empty input gives `""`.
+Example: `ref(resource.spec.owner, "group") in user.groups`.
+
+Optional types are enabled. Reading a field that is not there is an error, not
+`null`. Write conditions that survive missing data:
+
+```cel
+has(resource.spec) && has(resource.spec.lifecycle) && resource.spec.lifecycle == "production"
+resource.?metadata.?labels[?"tier"].orValue("") == "prod"
+```
+
+An erroring `when` on a **deny** rule denies; on anything that grants it
+grants nothing. So a sloppy deny condition fails closed, a sloppy allow
+condition fails closed too.
+
+**Warning:** a deny rule without a `resources` scope whose `when` reads
+`resource.*` denies every resource-less check for its permissions: with no
+resource the attribute map is empty, the read errors, and an erroring deny
+condition denies. Scope such rules (`resources: { types: [...] }`) or use the
+optional-chaining forms above, which yield a value instead of an error.
+
+## Well-known permissions
+
+| Permission | Resource | Used by |
+|---|---|---|
+| `plugin.access` | type `plugin`, ref = plugin name | core, before serving a plugin |
+| `catalog.entity.read` | type `catalog-entity`, ref = entity ref, attributes = the full entity | catalog plugins |
+| `permission.policy.read` | none | this plugin's UI and API |
+
+## Starter policy set
+
+Members of `group:default/admins` can do everything; everyone (guests included)
+can open plugins and read catalog entities. The same files live in
+`examples/policies/`.
+
+```yaml
+apiVersion: kigumi/v1
+kind: Role
+metadata: { name: admin }
+spec:
+  permissions: ["*"]
+---
+apiVersion: kigumi/v1
+kind: Role
+metadata: { name: viewer }
+spec:
+  permissions: [plugin.access, catalog.entity.read]
+---
+apiVersion: kigumi/v1
+kind: RoleBinding
+metadata: { name: admins }
+spec:
+  role: admin
+  subjects: [group:default/admins]
+---
+apiVersion: kigumi/v1
+kind: RoleBinding
+metadata: { name: everyone-views }
+spec:
+  role: viewer
+  subjects: ["*"]
+```
 
 ## Config
 
-- `sources`: array with at least one `{"files": {"dir": "<path>"}}`
-- `pollInterval`: duration string, default `10s`, minimum `1s`
-- `resourceGrants.allowedPermissions`: array of permission patterns, default `[]`
+- `sources`: array with at least one `{"files": {"dir": "<path>"}}`. A relative
+  `dir` is relative to the plugin's working directory.
+- `pollInterval`: duration string, default `10s`, minimum `1s`. Files are
+  reloaded when any path, size or mtime changed.
+- `resourceGrants.allowedPermissions`: array of permission patterns, default
+  `[]`. See above.
+
+A new config push replaces the old one: the old poll loop stops and a new loader
+starts. Health is `503` until the new loader has a policy snapshot.
+
+`kigumi.yml`:
+
+```yaml
+apiVersion: kigumi/v1
+
+plugins:
+  - name: permission-rbac
+    run: ./kigumi-plugins/permission-rbac/bin/permission-rbac
+    config:
+      sources:
+        - files: { dir: /etc/kigumi/policies }
+      pollInterval: 10s
+      resourceGrants:
+        allowedPermissions: [catalog.entity.read]
+
+permissions:
+  pluginAccess: true
+```
+
+## API
+
+`POST /_kigumi/cap/permission.v1/authorize` with
+`{"checks": [{"permission": "catalog.entity.read", "resource": {"type": "catalog-entity", "ref": "component:default/payments", "attributes": {...}}}]}`
+(1 to 1000 checks, body at most 1 MiB; `resource` optional) returns
+`{"results": [{"allow": true, "reason": "rolebinding/everyone-views"}]}` in the
+same order.
+
+| Status | Code | When |
+|---|---|---|
+| 400 | `identity_required` | no `X-Kigumi-Identity` |
+| 400 | `bad_request` | malformed body, 0 or more than 1000 checks, invalid permission name (the message names the index) |
+| 401 | `invalid_identity` | bad signature, `alg` not EdDSA, wrong `iss` or `aud`, expired or no `exp` |
+| 503 | `identity_unavailable` | core's keys cannot be fetched and none are cached |
+| 503 | `policies_unavailable` | no policy snapshot loaded yet |
+
+Keys are cached by `kid`; an unknown `kid` triggers a JWKS refetch at most once
+per 30 s (fetch timeout 2 s). Entity kinds in `sub` and `groups` are lowercased
+before matching, because policy subjects are stored with lowercased kinds.
+
+`GET /api/permissions/policies` returns
+`{"roles", "bindings", "policies", "problems", "loadedAt"}`. Both it and the UI
+need the caller to be allowed `permission.policy.read` (no resource) by the
+current policies, otherwise `403 forbidden`. Errors look like
+`{"error": {"code": "...", "message": "..."}}`.
+
+## UI
+
+Server-rendered HTML with no JavaScript at `/permissions/` (links are built from
+`X-Forwarded-Prefix`): current problems, roles, role bindings, policy rules and
+when policies were last loaded.
+
+## Build and test
+
+```sh
+make build   # bin/permission-rbac
+make test    # go vet and go test
+```
+
+Environment (set by core for managed plugins): `KIGUMI_TOKEN`, `KIGUMI_CORE`
+(core's local URL, used for JWKS), `KIGUMI_PLUGIN_NAME`, `KIGUMI_LISTEN`,
+`KIGUMI_CONFIG`.
+
+Dependencies: Go standard library, `gopkg.in/yaml.v3`, `cel.dev/cel-go` and
+`github.com/golang-jwt/jwt/v5`.
