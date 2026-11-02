@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/google/cel-go/cel"
 	"gopkg.in/yaml.v3"
 )
 
@@ -46,13 +47,16 @@ type Role struct {
 }
 
 // RoleBinding grants a role to subjects, optionally scoped and conditional.
-// When is the raw CEL source; Task 2 compiles it.
+// When is the raw CEL source (kept for display); WhenProg is its compiled form,
+// nil when there is no condition.
 type RoleBinding struct {
 	Meta
 	Role      string
 	Subjects  []string // full refs (kind lowercased) or "*"
 	Resources *Selector
 	When      string
+	WhenLine  int
+	WhenProg  cel.Program
 }
 
 // Rule is one allow or deny statement of a Policy.
@@ -63,6 +67,8 @@ type Rule struct {
 	Permissions []string
 	Resources   *Selector
 	When        string
+	WhenLine    int
+	WhenProg    cel.Program
 }
 
 // Policy is an ordered list of rules.
@@ -168,6 +174,24 @@ func Build(docs []any) (*PolicySet, []Problem) {
 	for _, b := range set.Bindings {
 		if _, ok := set.Roles[b.Role]; !ok {
 			probs = append(probs, Problem{b.Source, b.Line, fmt.Sprintf("RoleBinding %q references missing role %q", b.Name, b.Role)})
+		}
+	}
+	compile := func(m Meta, what, src string, line int) cel.Program {
+		if strings.TrimSpace(src) == "" {
+			return nil
+		}
+		prog, err := compileWhen(src)
+		if err != nil {
+			probs = append(probs, Problem{m.Source, line, fmt.Sprintf("%s: invalid when: %v", what, err)})
+		}
+		return prog
+	}
+	for _, b := range set.Bindings {
+		b.WhenProg = compile(b.Meta, fmt.Sprintf("RoleBinding %q", b.Name), b.When, b.WhenLine)
+	}
+	for _, p := range set.Policies {
+		for i, r := range p.Rules {
+			r.WhenProg = compile(p.Meta, fmt.Sprintf("Policy %q rule %d", p.Name, i), r.When, r.WhenLine)
 		}
 	}
 	sortProblems(probs)
@@ -409,13 +433,14 @@ func (v *validator) selector(n *yaml.Node, what string) *Selector {
 	return sel
 }
 
-func (v *validator) when(f map[string]*yaml.Node) string {
+// when reads the optional CEL condition and the line it is on.
+func (v *validator) when(f map[string]*yaml.Node) (string, int) {
 	n, ok := f["when"]
 	if !ok {
-		return ""
+		return "", 0
 	}
 	s, _ := v.str(n, "when")
-	return s
+	return s, n.Line
 }
 
 func (v *validator) role(meta Meta, spec *yaml.Node) any {
@@ -440,7 +465,7 @@ func (v *validator) binding(meta Meta, spec *yaml.Node) any {
 	if rn, ok := f["resources"]; ok {
 		b.Resources = v.selector(rn, "resources")
 	}
-	b.When = v.when(f)
+	b.When, b.WhenLine = v.when(f)
 	return b
 }
 
@@ -480,7 +505,7 @@ func (v *validator) policy(meta Meta, spec *yaml.Node) any {
 		if sn, ok := rf["resources"]; ok {
 			r.Resources = v.selector(sn, what+" resources")
 		}
-		r.When = v.when(rf)
+		r.When, r.WhenLine = v.when(rf)
 		p.Rules = append(p.Rules, r)
 	}
 	return p
