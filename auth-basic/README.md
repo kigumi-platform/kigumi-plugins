@@ -6,7 +6,7 @@ Use it for small teams and homelabs. For an organisation with an identity provid
 
 ## Where user data lives
 
-Users are kept in the plugin's data directory, never in `kigumi.yml`. In managed mode core creates the directory (mode `0700`) and passes it as `KIGUMI_DATA_DIR`. Once a catalog plugin exists, profile and group membership will come from catalog `User` and `Group` entities; credentials stay here.
+Users are kept in the plugin's data directory, never in `kigumi.yml`. In managed mode core creates the directory (mode `0700`) and passes it as `KIGUMI_DATA_DIR`. With `auth.users: catalog` in `kigumi.yml`, profile and group membership come from catalog `User` and `Group` entities instead (see catalog-fs); credentials always stay here.
 
 | File | Purpose |
 |---|---|
@@ -74,6 +74,15 @@ In managed mode core sets everything through `KIGUMI_*` environment variables. F
 - Deleting `session.key` logs everyone out (a new key is generated on the next start).
 - The failed-login limiter is in memory only.
 - Passwords are hashed with bcrypt at cost 12; unknown usernames are checked against a dummy hash so response time does not reveal which users exist.
+
+## Example
+
+`examples/kigumi.yml` is the smallest setup: login only, users and groups kept
+by auth-basic. After `make build`, `examples/seed-users.sh` creates `alice`
+(group `admins`) and `bob` (group `dev`) in `examples/data/auth-basic`; then
+run `kigumi run -c examples/kigumi.yml` and open
+http://127.0.0.1:8080/auth/login. For groups from a catalog, see
+`../examples/demo`.
 
 ## Build and test
 
