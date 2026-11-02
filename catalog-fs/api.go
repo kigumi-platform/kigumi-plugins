@@ -97,7 +97,7 @@ func (s *server) handleEntities(w http.ResponseWriter, r *http.Request) {
 		page = all[offset:min(offset+limit, len(all))]
 	}
 	if rs != nil {
-		page = append([]*Entity(nil), page...)
+		page = append(make([]*Entity, 0, len(page)), page...)
 		for i, e := range page {
 			page[i] = rs.redact(x, e)
 		}

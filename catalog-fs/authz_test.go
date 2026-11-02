@@ -211,6 +211,33 @@ func TestAuthzSendsFullEntityAsAttributes(t *testing.T) {
 	}
 }
 
+func TestAuthzSendsMetadataAccess(t *testing.T) {
+	doc := "apiVersion: kigumi/v1\nkind: Component\nmetadata:\n  name: granted\n  access:\n    - role: handle\n      permissions: [catalog.entity.read]\nspec: {}\n"
+	s, f := authzServer(t, doc, "")
+	var got map[string]any
+	f.deny = func(c map[string]any) bool {
+		got = c
+		return false
+	}
+	userCall(s, "/_kigumi/cap/catalog.v1/entities")
+	md := got["resource"].(map[string]any)["attributes"].(map[string]any)["metadata"].(map[string]any)
+	acc, _ := md["access"].([]any)
+	if len(acc) != 1 || acc[0].(map[string]any)["role"] != "handle" {
+		t.Fatalf("metadata = %v", md)
+	}
+}
+
+func TestAuthzFilteredToEmptyIsEmptyArray(t *testing.T) {
+	s, f := authzServer(t, authzFixture, "")
+	f.deny = func(map[string]any) bool { return true }
+	for _, path := range []string{"/_kigumi/cap/catalog.v1/entities", "/_kigumi/cap/catalog.v1/entities?offset=99"} {
+		rec := userCall(s, path)
+		if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"items":[]`) {
+			t.Fatalf("%s: %d %s", path, rec.Code, rec.Body)
+		}
+	}
+}
+
 func TestAuthzGetDeniedIs404(t *testing.T) {
 	s, f := authzServer(t, authzFixture, "")
 	f.deny = denyRefs("group:default/g2")

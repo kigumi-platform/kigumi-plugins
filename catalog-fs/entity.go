@@ -30,6 +30,8 @@ type Metadata struct {
 	Labels      map[string]string `json:"labels"`
 	Annotations map[string]string `json:"annotations"`
 	Tags        []string          `json:"tags"`
+	// Access is kept verbatim: permission providers read resource-side grants from it.
+	Access any `json:"access,omitempty"`
 }
 
 type Relation struct {
@@ -120,6 +122,7 @@ func decodeEntity(doc *yaml.Node, extra []string) (*Entity, []string) {
 			Labels      map[string]string `yaml:"labels"`
 			Annotations map[string]string `yaml:"annotations"`
 			Tags        []string          `yaml:"tags"`
+			Access      any               `yaml:"access"`
 		} `yaml:"metadata"`
 		Spec any `yaml:"spec"`
 	}
@@ -187,6 +190,7 @@ func decodeEntity(doc *yaml.Node, extra []string) (*Entity, []string) {
 		Metadata: Metadata{
 			Name: name, Namespace: ns, Title: raw.Metadata.Title, Description: raw.Metadata.Description,
 			Labels: raw.Metadata.Labels, Annotations: raw.Metadata.Annotations, Tags: raw.Metadata.Tags,
+			Access: sanitize(raw.Metadata.Access),
 		},
 		Spec:      spec,
 		Relations: []Relation{},
