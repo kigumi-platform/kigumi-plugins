@@ -1,0 +1,255 @@
+package main
+
+import (
+	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/base64"
+	"encoding/json"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/golang-jwt/jwt/v5"
+)
+
+const (
+	testToken  = "test-token"
+	testPlugin = "permission-rbac"
+	testKid    = "k1"
+)
+
+func TestMain(m *testing.M) {
+	slog.SetDefault(slog.New(slog.NewTextHandler(io.Discard, nil)))
+	os.Exit(m.Run())
+}
+
+// fakeCore serves a JWKS like core's /_kigumi/jwks.
+type fakeCore struct {
+	srv  *httptest.Server
+	hits atomic.Int32
+
+	mu   sync.Mutex
+	keys map[string]ed25519.PublicKey
+	down bool
+}
+
+func newFakeCore(t *testing.T) *fakeCore {
+	t.Helper()
+	f := &fakeCore{keys: map[string]ed25519.PublicKey{}}
+	f.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		f.hits.Add(1)
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		if f.down || r.URL.Path != "/_kigumi/jwks" {
+			http.Error(w, "down", http.StatusInternalServerError)
+			return
+		}
+		var ks []map[string]string
+		for kid, pub := range f.keys {
+			ks = append(ks, map[string]string{"kty": "OKP", "crv": "Ed25519", "kid": kid, "x": base64.RawURLEncoding.EncodeToString(pub), "use": "sig", "alg": "EdDSA"})
+		}
+		// Junk entries must be ignored.
+		ks = append(ks, map[string]string{"kty": "RSA", "kid": "rsa", "n": "AQAB"}, map[string]string{"kty": "OKP", "crv": "Ed25519", "kid": "short", "x": "AAAA"})
+		json.NewEncoder(w).Encode(map[string]any{"keys": ks})
+	}))
+	t.Cleanup(f.srv.Close)
+	return f
+}
+
+func (f *fakeCore) jwksURL() string { return f.srv.URL + "/_kigumi/jwks" }
+
+// addKey generates a key pair and publishes the public half under kid.
+func (f *fakeCore) addKey(kid string) ed25519.PrivateKey {
+	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
+	f.mu.Lock()
+	f.keys[kid] = pub
+	f.mu.Unlock()
+	return priv
+}
+
+func (f *fakeCore) setDown(d bool) { f.mu.Lock(); f.down = d; f.mu.Unlock() }
+
+// claims describes a token to mint; zero values mean a valid default.
+type tokenSpec struct {
+	sub, aud, iss string
+	groups        []string
+	guest         bool
+	name          string
+	exp           time.Duration // relative to now; 0 = +5m
+	kid           string
+	method        jwt.SigningMethod
+	key           any
+	noExp         bool
+}
+
+func mint(t *testing.T, spec tokenSpec) string {
+	t.Helper()
+	if spec.aud == "" {
+		spec.aud = testPlugin
+	}
+	if spec.iss == "" {
+		spec.iss = "kigumi"
+	}
+	if spec.exp == 0 {
+		spec.exp = 5 * time.Minute
+	}
+	if spec.kid == "" {
+		spec.kid = testKid
+	}
+	if spec.method == nil {
+		spec.method = jwt.SigningMethodEdDSA
+	}
+	c := jwt.MapClaims{
+		"iss": spec.iss, "aud": spec.aud, "sub": spec.sub,
+		"iat": time.Now().Unix(),
+	}
+	if !spec.noExp {
+		c["exp"] = time.Now().Add(spec.exp).Unix()
+	}
+	if spec.groups != nil {
+		c["groups"] = spec.groups
+	}
+	if spec.guest {
+		c["guest"] = true
+	}
+	if spec.name != "" {
+		c["name"] = spec.name
+	}
+	tok := jwt.NewWithClaims(spec.method, c)
+	tok.Header["kid"] = spec.kid
+	s, err := tok.SignedString(spec.key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+// fakeTicks lets tests drive the poll loop without sleeping.
+type fakeTicks struct {
+	ch       chan time.Time
+	interval time.Duration
+}
+
+func (f *fakeTicks) newTicker(d time.Duration) (<-chan time.Time, func()) {
+	f.interval = d
+	return f.ch, func() {}
+}
+
+// rig is a server wired to a fake core with one signing key.
+type rig struct {
+	s    *server
+	core *fakeCore
+	key  ed25519.PrivateKey
+}
+
+func newRig(t *testing.T) *rig {
+	t.Helper()
+	core := newFakeCore(t)
+	key := core.addKey(testKid)
+	s := newServer(testPlugin, testToken, core.jwksURL(), nil)
+	s.newTicker = (&fakeTicks{ch: make(chan time.Time)}).newTicker
+	t.Cleanup(s.Close)
+	return &rig{s, core, key}
+}
+
+// token mints a valid token for sub (and groups) signed with the rig's key.
+func (r *rig) token(t *testing.T, sub string, groups ...string) string {
+	t.Helper()
+	return mint(t, tokenSpec{sub: sub, groups: groups, key: r.key})
+}
+
+// configure writes files into a fresh directory and pushes a config for it.
+func (r *rig) configure(t *testing.T, files map[string]string, extra string) string {
+	t.Helper()
+	dir := t.TempDir()
+	for name, content := range files {
+		write(t, dir+"/"+name, content)
+	}
+	r.push(t, dir, extra)
+	return dir
+}
+
+func (r *rig) push(t *testing.T, dir, extra string) {
+	t.Helper()
+	b, _ := json.Marshal(dir)
+	if err := r.s.applyConfig([]byte(`{"sources":[{"files":{"dir":` + string(b) + `}}]` + extra + `}`)); err != nil {
+		t.Fatalf("applyConfig: %v", err)
+	}
+}
+
+func call(h http.Handler, method, path, body, token string, hdr ...string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(method, path, strings.NewReader(body))
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	for i := 0; i+1 < len(hdr); i += 2 {
+		req.Header.Set(hdr[i], hdr[i+1])
+	}
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	return rec
+}
+
+func errCode(t *testing.T, rec *httptest.ResponseRecorder) string {
+	t.Helper()
+	var e struct {
+		Error struct{ Code string } `json:"error"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &e); err != nil {
+		t.Fatalf("not an error body: %q", rec.Body.String())
+	}
+	return e.Error.Code
+}
+
+// Starter policies used by server tests: admins can do anything; alice reads
+// policies; everyone reads catalog entities.
+const testPolicies = `apiVersion: kigumi/v1
+kind: Role
+metadata: {name: admin}
+spec: {permissions: ["*"]}
+---
+apiVersion: kigumi/v1
+kind: Role
+metadata: {name: policy-reader, description: "reads policies"}
+spec: {permissions: [permission.policy.read]}
+---
+apiVersion: kigumi/v1
+kind: RoleBinding
+metadata: {name: admins}
+spec: {role: admin, subjects: [group:default/admins]}
+---
+apiVersion: kigumi/v1
+kind: RoleBinding
+metadata: {name: alice-reads, description: "x"}
+spec: {role: policy-reader, subjects: [user:default/alice]}
+---
+apiVersion: kigumi/v1
+kind: Role
+metadata: {name: viewer}
+spec: {permissions: [catalog.entity.read]}
+---
+apiVersion: kigumi/v1
+kind: RoleBinding
+metadata: {name: everyone-views}
+spec: {role: viewer, subjects: ["*"]}
+---
+apiVersion: kigumi/v1
+kind: Policy
+metadata: {name: lockdown}
+spec:
+  rules:
+    - effect: deny
+      subjects: [user:default/mallory]
+      permissions: [catalog.entity.read]
+      resources: {kinds: [component]}
+      when: 'resource.spec.lifecycle == "production"'
+`
+
+func jwtHS256() jwt.SigningMethod { return jwt.SigningMethodHS256 }

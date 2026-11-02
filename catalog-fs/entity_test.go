@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"reflect"
 	"strings"
 	"testing"
@@ -40,7 +41,7 @@ func decode(t *testing.T, src string) (*Entity, []string) {
 	if err := yaml.Unmarshal([]byte(src), &n); err != nil {
 		t.Fatal(err)
 	}
-	return decodeEntity(n.Content[0])
+	return decodeEntity(n.Content[0], nil)
 }
 
 func TestDecodeEntityDefaultsAndCanonicalKind(t *testing.T) {
@@ -53,6 +54,25 @@ func TestDecodeEntityDefaultsAndCanonicalKind(t *testing.T) {
 	}
 	if e.Metadata.Labels["tier"] != "gold" || e.Metadata.Annotations == nil || e.Metadata.Tags == nil || e.Spec["type"] != "service" {
 		t.Fatalf("%+v", e)
+	}
+}
+
+func TestDecodeEntityKeepsMetadataAccess(t *testing.T) {
+	e, probs := decode(t, "apiVersion: kigumi/v1\nkind: Component\nmetadata:\n  name: payments\n  access:\n    - role: handle\n      permissions: [catalog.entity.read]\nspec: {}\n")
+	if len(probs) != 0 {
+		t.Fatalf("problems: %v", probs)
+	}
+	want := []any{map[string]any{"role": "handle", "permissions": []any{"catalog.entity.read"}}}
+	if !reflect.DeepEqual(e.Metadata.Access, want) {
+		t.Fatalf("access = %#v", e.Metadata.Access)
+	}
+	b, _ := json.Marshal(e)
+	if !strings.Contains(string(b), `"access":[{"permissions":["catalog.entity.read"],"role":"handle"}]`) {
+		t.Fatalf("not served: %s", b)
+	}
+	e, _ = decode(t, "apiVersion: kigumi/v1\nkind: Component\nmetadata:\n  name: plain\nspec: {}\n")
+	if b, _ := json.Marshal(e); strings.Contains(string(b), "access") {
+		t.Fatalf("unexpected access: %s", b)
 	}
 }
 

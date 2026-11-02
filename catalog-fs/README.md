@@ -91,6 +91,7 @@ Set in `kigumi.yml` under the plugin's `config`.
 | `root` | string, required | | Directory to read. A relative path resolves against the plugin's working directory, so use an absolute path. |
 | `include` | array of globs | `["**/*.yaml", "**/*.yml"]` | Patterns relative to `root`. `**` matches any number of directories, including none. Other segments use `*`, `?` and `[...]`. |
 | `pollInterval` | string (Go duration) | `5s` | How often to check for changes. Minimum `1s`. |
+| `extraKinds` | array of kind names | `[]` | Extra kinds to load, each matching `^[A-Z][A-Za-z0-9]*$` (for example `Role`, `RoleBinding`, `Policy`). They are served like any other entity but get no kind-specific validation and no relations. Their refs use the lowercased kind (`rolebinding:kigumi-system/dev-editors`), and the `kind` filter is case-insensitive. |
 
 Hidden directories (names starting with `.`) are skipped.
 
@@ -138,6 +139,24 @@ Served under `/_kigumi/cap/catalog.v1/`; core calls it for other plugins and bro
 - `GET problems` returns `{"items": [{"source", "line", "message"}]}`.
 
 Errors look like `{"error": {"code": "...", "message": "..."}}`.
+
+## Permissions
+
+The plugin lists `permission.v1` under `optional` in its manifest and needs `KIGUMI_CORE` (set by core) to use it. For every UI request, and every API call that carries `X-Kigumi-Identity`, it asks the permission provider through core (`POST /_kigumi/cap/permission.v1/authorize`, forwarding the identity unchanged):
+
+- `catalog.entity.read` on resource type `catalog-entity`, ref = the entity ref, attributes = the full entity JSON, one check per entity, in chunks of 1000. The entities list hides unreadable entities, and `total` and paging (`offset`, `limit`) apply to the readable matches. A single entity that is not readable is `404 entity_not_found`, the same as a missing one. The UI list, kind counts and detail pages follow the same rule. For a get with an identity, a ref that does not exist is also put to the provider (one `catalog.entity.read` check on the ref, without attributes, answer ignored), so a provider outage gives `503` for missing and existing refs alike instead of revealing which exist.
+- Relations never reveal unreadable entities: in the same batch the plugin also checks `catalog.entity.read` on every relation target that exists in the catalog (attributes = that target's full entity), and leaves out relations to targets the user may not read, in API responses and as rows or links in the UI. Targets that are not in the catalog stay listed.
+- `catalog.problems.read` (no resource) for the problems endpoint and page (`403` when denied). The UI header shows the Problems link and count only when it is allowed.
+
+`metadata.access` is kept as written and served in the API (and sent in the attributes above), so a permission provider can grant read access from the entity itself; see the permission-rbac README. It is visible to everyone who can read the entity.
+
+A list request checks every matching entity and every relation target of those, not only the requested page, in sequential batches of 1000 checks (each up to 2 seconds). That is fine for a homelab-sized catalog; very large catalogs with a slow provider will list slowly.
+
+A change to the permission provider's policies applies after the provider's own `pollInterval` (default 10 s); policies kept in this catalog also wait for this plugin's `pollInterval`. Core also caches `plugin.access` answers for 10 s, so that permission lags by up to about 20 s with the defaults. Entity reads here are not cached.
+
+Capability calls without `X-Kigumi-Identity` are system calls (core resolving users, permission-rbac reading policies) and are never filtered.
+
+If no plugin provides `permission.v1` (core answers `404 capability_not_found`) nothing is filtered; the plugin remembers this for 10 seconds (a provider may be installed later) and for no longer than the next config push, which asks again. The same applies when `KIGUMI_CORE` is empty, with one warning at startup. Any other failure (core errors, a timeout of 2 seconds, a malformed answer) fails closed: `503 permission_unavailable` from the API and a 503 page in the UI. Entities are never shown when a check cannot be completed.
 
 ## UI
 

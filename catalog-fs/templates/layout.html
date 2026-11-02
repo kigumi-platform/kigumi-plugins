@@ -28,7 +28,7 @@ dt { color: var(--muted); }
 <body>
 <header>
 <a class="brand" href="{{.Prefix}}/">Catalog</a>
-<a href="{{.Prefix}}/problems">Problems{{if .NProbs}} ({{.NProbs}}){{end}}</a>
+{{if .ShowProblems}}<a href="{{.Prefix}}/problems">Problems{{if .NProbs}} ({{.NProbs}}){{end}}</a>{{end}}
 {{if .Identity}}<span class="who">{{.Identity}}</span>{{end}}
 </header>
 <main>

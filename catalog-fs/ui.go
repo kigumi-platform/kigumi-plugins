@@ -23,7 +23,7 @@ const fallbackPrefix = "/catalog"
 // pages are parsed once; each is the layout plus one page template.
 var pages = func() map[string]*template.Template {
 	m := map[string]*template.Template{}
-	for _, name := range []string{"list", "entity", "problems", "notfound"} {
+	for _, name := range []string{"list", "entity", "problems", "notfound", "forbidden", "unavailable"} {
 		m[name] = template.Must(template.ParseFS(templateFS, "templates/layout.html", "templates/"+name+".html"))
 	}
 	return m
@@ -44,6 +44,8 @@ type view struct {
 	Identity string
 	Problems []Problem
 	NProbs   int
+	// ShowProblems is false when the user may not read problems.
+	ShowProblems bool
 
 	Kind, Q   string
 	Kinds     []kindCount
@@ -107,7 +109,8 @@ func (s *server) serveUI(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	prefix := mountPrefix(r)
-	v := &view{Prefix: prefix, Identity: identityLabel(r.Header.Get("X-Kigumi-Identity")), NProbs: len(x.problems)}
+	identity := r.Header.Get("X-Kigumi-Identity") // UI requests always come through core with a user
+	v := &view{Prefix: prefix, Identity: identityLabel(identity), NProbs: len(x.problems), ShowProblems: !s.enforcing()}
 
 	rest, ok := strings.CutPrefix(r.URL.Path, prefix)
 	if ok && rest == "" {
@@ -120,17 +123,42 @@ func (s *server) serveUI(w http.ResponseWriter, r *http.Request) {
 	}
 	switch segs := strings.Split(strings.Trim(rest, "/"), "/"); {
 	case rest == "/":
-		s.listPage(w, r, x, v)
+		s.listPage(w, r, x, v, identity)
 	case rest == "/problems":
+		ok, err := s.allowed(r.Context(), identity, permProblemsRead)
+		if err != nil {
+			render(w, http.StatusServiceUnavailable, "unavailable", v)
+			return
+		}
+		if !ok {
+			render(w, http.StatusForbidden, "forbidden", v)
+			return
+		}
+		v.ShowProblems = true
 		v.Problems = x.problems
 		render(w, http.StatusOK, "problems", v)
 	case len(segs) == 3:
 		ref := strings.ToLower(segs[0] + ":" + segs[1] + "/" + segs[2])
 		e := x.get(ref)
+		var asked []*Entity
+		probe := ref
+		if e != nil {
+			asked, probe = []*Entity{e}, ""
+		}
+		rs, err := s.readable(r.Context(), identity, x, asked, probe, permProblemsRead)
+		if err != nil {
+			render(w, http.StatusServiceUnavailable, "unavailable", v)
+			return
+		}
+		v.ShowProblems = rs.allows(permProblemsRead)
+		if e != nil && !rs.can(e) {
+			e = nil // same page as a missing entity
+		}
 		if e == nil {
 			render(w, http.StatusNotFound, "notfound", v)
 			return
 		}
+		e = rs.redact(x, e)
 		v.Entity = e
 		spec, err := yaml.Marshal(e.Spec)
 		if err != nil {
@@ -154,17 +182,28 @@ func entityHref(prefix string, e *Entity) string {
 	return prefix + "/" + strings.ToLower(e.Kind) + "/" + e.Metadata.Namespace + "/" + e.Metadata.Name
 }
 
-func (s *server) listPage(w http.ResponseWriter, r *http.Request, x *index, v *view) {
+func (s *server) listPage(w http.ResponseWriter, r *http.Request, x *index, v *view, identity string) {
 	v.Kind, v.Q = r.URL.Query().Get("kind"), r.URL.Query().Get("q")
+	rs, err := s.readable(r.Context(), identity, x, x.entities, "", permProblemsRead)
+	if err != nil {
+		render(w, http.StatusServiceUnavailable, "unavailable", v)
+		return
+	}
+	v.ShowProblems = rs.allows(permProblemsRead)
 	counts := map[string]int{}
-	for _, e := range x.entities {
+	for _, e := range rs.filter(x.entities) {
 		counts[e.Kind]++
 	}
 	for k, n := range counts {
 		v.Kinds = append(v.Kinds, kindCount{k, n})
 	}
 	sort.Slice(v.Kinds, func(i, j int) bool { return v.Kinds[i].Name < v.Kinds[j].Name })
-	v.Entities = x.query(Filter{Kind: v.Kind, Q: v.Q})
+	v.Entities = []*Entity{}
+	for _, e := range x.query(Filter{Kind: v.Kind, Q: v.Q}) {
+		if rs.can(e) {
+			v.Entities = append(v.Entities, e)
+		}
+	}
 	render(w, http.StatusOK, "list", v)
 }
 

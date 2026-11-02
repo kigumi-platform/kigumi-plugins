@@ -71,7 +71,7 @@ func fixtureIndex(t *testing.T) *index {
 	t.Helper()
 	root := t.TempDir()
 	writeFile(t, root, "all.yaml", relFixture)
-	return loadAll(root, []string{"**/*.yaml"})
+	return loadAll(root, []string{"**/*.yaml"}, nil)
 }
 
 func rels(x *index, ref string) []Relation {

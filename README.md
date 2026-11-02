@@ -7,7 +7,8 @@ First-party plugins for [kigumi](https://github.com/kigumi/kigumi), a minimal, p
 | Plugin | Provides | Status | Description |
 |---|---|---|---|
 | `auth-basic` | `auth.v1` | in development | Username and password login. Users are kept in the plugin's data directory and managed with its `auth-basic users ...` CLI. Login form at `/auth/login` with a session cookie; HTTP Basic for API clients. |
-| `catalog-fs` | `catalog.v1` | in development | Software catalog read from Backstage-compatible YAML files in a directory, with a read-only UI at `/catalog`. |
+| `catalog-fs` | `catalog.v1` | in development | Software catalog read from Backstage-compatible YAML files in a directory, with a read-only UI at `/catalog`. Filters reads through `permission.v1` when a provider is installed. |
+| [`permission-rbac`](permission-rbac/README.md) | `permission.v1` | in development | Roles, role bindings and allow/deny policies with CEL conditions, read from YAML files. Default deny; read-only policy UI at `/permissions`. |
 
 More plugins will be added here as they are written.
 
@@ -19,7 +20,7 @@ Authentication plugins are named `auth-<method>`, one plugin per login method:
 - `auth-sso`: generic OIDC (planned)
 - `auth-ms-entra`: Microsoft Entra ID (planned)
 
-You install one auth plugin per deployment. Credentials stay with the auth plugin, in its own data directory. User profile and group membership will come from catalog `User` and `Group` entities once a catalog plugin exists; until then, the auth plugin is the only source of identity.
+You install one auth plugin per deployment. Credentials stay with the auth plugin, in its own data directory. User profile and group membership will come from catalog `User` and `Group` entities from `catalog-fs`; if no catalog is installed, the auth plugin is the only source of identity.
 
 ## Layout
 
@@ -52,7 +53,7 @@ Core creates a private data directory for each managed plugin and passes it as `
 
 A plugin is an HTTP server that speaks the kigumi plugin protocol. The full protocol is in sections 5 and 6 of the [kigumi specification](https://github.com/kigumi/kigumi/blob/main/SPEC.md). In short:
 
-- In managed mode, core starts the process with these environment variables: `KIGUMI_PLUGIN_NAME`, `KIGUMI_LISTEN` (`unix:<absolute socket path>`), `KIGUMI_CORE`, `KIGUMI_TOKEN`, `KIGUMI_CONFIG` (JSON) and `KIGUMI_DATA_DIR`.
+- In managed mode, core starts the process with these environment variables: `KIGUMI_PLUGIN_NAME`, `KIGUMI_LISTEN` (`unix:<absolute socket path>`), `KIGUMI_CORE` (core's local URL, for capability calls and the identity JWKS at `/_kigumi/jwks`), `KIGUMI_BASE_URL` (core's public URL, for links shown to users), `KIGUMI_TOKEN`, `KIGUMI_CONFIG` (JSON) and `KIGUMI_DATA_DIR`.
 - `GET /_kigumi/manifest` returns the plugin manifest.
 - `GET /_kigumi/health` returns 200 when ready and 503 before config is applied.
 - `PUT /_kigumi/config` receives the validated JSON config.

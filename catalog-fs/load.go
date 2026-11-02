@@ -130,7 +130,7 @@ var yamlLineRE = regexp.MustCompile(`line (\d+)`)
 
 // parseDocuments decodes every YAML document in data. Documents that cannot be
 // used become problems; the others are returned in order.
-func parseDocuments(rel string, data []byte) ([]*Entity, []Problem) {
+func parseDocuments(rel string, data []byte, extra []string) ([]*Entity, []Problem) {
 	var ents []*Entity
 	var probs []Problem
 	dec := yaml.NewDecoder(bytes.NewReader(data))
@@ -155,7 +155,7 @@ func parseDocuments(rel string, data []byte) ([]*Entity, []Problem) {
 		if doc.Kind == yaml.ScalarNode && doc.Tag == "!!null" {
 			continue // empty document
 		}
-		e, msgs := decodeEntity(doc)
+		e, msgs := decodeEntity(doc, extra)
 		for _, m := range msgs {
 			probs = append(probs, Problem{rel, doc.Line, m})
 		}
@@ -168,13 +168,13 @@ func parseDocuments(rel string, data []byte) ([]*Entity, []Problem) {
 }
 
 // loadAll scans root and builds a complete index from it.
-func loadAll(root string, include []string) *index {
+func loadAll(root string, include, extra []string) *index {
 	res, err := scanFiles(root, include)
-	return loadScanned(root, res, err)
+	return loadScanned(root, res, err, extra)
 }
 
 // loadScanned builds an index from a scan result.
-func loadScanned(root string, res scanResult, scanErr error) *index {
+func loadScanned(root string, res scanResult, scanErr error, extra []string) *index {
 	if scanErr != nil {
 		msg := "cannot read root: " + scanErr.Error()
 		if errors.Is(scanErr, fs.ErrNotExist) {
@@ -190,7 +190,7 @@ func loadScanned(root string, res scanResult, scanErr error) *index {
 			probs = append(probs, Problem{Source: f.rel, Message: "cannot read: " + err.Error()})
 			continue
 		}
-		e, p := parseDocuments(f.rel, data)
+		e, p := parseDocuments(f.rel, data, extra)
 		ents = append(ents, e...)
 		probs = append(probs, p...)
 	}

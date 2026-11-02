@@ -24,6 +24,15 @@ func badRequest(w http.ResponseWriter, msg string) {
 	writeError(w, http.StatusBadRequest, "bad_filter", msg)
 }
 
+func permissionUnavailable(w http.ResponseWriter) {
+	writeError(w, http.StatusServiceUnavailable, "permission_unavailable", "cannot check permissions right now")
+}
+
+// callerIdentity returns the forwarded user identity of a capability call. A
+// call without one is a system call (core, another plugin acting for itself)
+// and is never filtered.
+func callerIdentity(r *http.Request) string { return r.Header.Get("X-Kigumi-Identity") }
+
 func (s *server) handleEntities(w http.ResponseWriter, r *http.Request) {
 	x := s.ready(w)
 	if x == nil {
@@ -74,9 +83,24 @@ func (s *server) handleEntities(w http.ResponseWriter, r *http.Request) {
 		offset = n
 	}
 	all := x.query(f)
+	var rs *readSet
+	if id := callerIdentity(r); id != "" {
+		var err error
+		if rs, err = s.readable(r.Context(), id, x, all, ""); err != nil {
+			permissionUnavailable(w)
+			return
+		}
+		all = rs.filter(all)
+	}
 	page := []*Entity{}
 	if offset < len(all) {
 		page = all[offset:min(offset+limit, len(all))]
+	}
+	if rs != nil {
+		page = append(make([]*Entity, 0, len(page)), page...)
+		for i, e := range page {
+			page[i] = rs.redact(x, e)
+		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": page, "total": len(all)})
 }
@@ -88,6 +112,27 @@ func (s *server) handleEntity(w http.ResponseWriter, r *http.Request) {
 	}
 	ref := strings.ToLower(r.PathValue("kind") + ":" + r.PathValue("namespace") + "/" + r.PathValue("name"))
 	e := x.get(ref)
+	if id := callerIdentity(r); id != "" {
+		// A missing ref is still put to the provider, so that an outage looks
+		// the same whether or not the entity exists.
+		var asked []*Entity
+		probe := ref
+		if e != nil {
+			asked, probe = []*Entity{e}, ""
+		}
+		rs, err := s.readable(r.Context(), id, x, asked, probe)
+		if err != nil {
+			permissionUnavailable(w)
+			return
+		}
+		if e != nil {
+			if rs.can(e) {
+				e = rs.redact(x, e)
+			} else {
+				e = nil // same answer as a missing entity
+			}
+		}
+	}
 	if e == nil {
 		writeError(w, http.StatusNotFound, "entity_not_found", "no entity "+ref)
 		return
@@ -99,6 +144,17 @@ func (s *server) handleProblems(w http.ResponseWriter, r *http.Request) {
 	x := s.ready(w)
 	if x == nil {
 		return
+	}
+	if id := callerIdentity(r); id != "" {
+		ok, err := s.allowed(r.Context(), id, permProblemsRead)
+		if err != nil {
+			permissionUnavailable(w)
+			return
+		}
+		if !ok {
+			writeError(w, http.StatusForbidden, "forbidden", "not allowed to read problems")
+			return
+		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": x.problems})
 }
