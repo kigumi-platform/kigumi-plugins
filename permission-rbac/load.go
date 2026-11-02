@@ -254,8 +254,9 @@ func sameScans(a, b [][]fileInfo) bool {
 
 // Reload rescans the directories and, when any file's path, size or mtime
 // changed since the last attempt, loads them again. It reports whether a load
-// was attempted.
-func (l *loader) Reload() bool {
+// was attempted. ctx bounds the catalog fetches, so a loader that has been
+// replaced stops fetching promptly.
+func (l *loader) Reload(ctx context.Context) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	var srcs []source
@@ -289,13 +290,27 @@ func (l *loader) Reload() bool {
 	catHash := ""
 	if l.catalog != nil {
 		// The catalog has no mtime, so it is fetched on every poll and compared.
+		var fp []Problem
 		var err error
-		catEntities, err = l.catalog.fetch(context.Background())
+		catEntities, fp, err = l.catalog.fetch(ctx)
+		if ctx.Err() != nil {
+			return false // superseded; leave the snapshot and problems alone
+		}
 		if err != nil {
 			l.scanned, l.lastScan = false, nil // retry on the next poll
 			// No provider, an outage or a bad answer all leave the active set
 			// as it is; the problem is shown and health follows the set.
-			l.fail([]Problem{{Source: catalogSource, Message: err.Error()}})
+			msg := err.Error()
+			if errors.Is(err, errProviderUnavailable) && l.load().set == nil {
+				msg = "catalog provider not available yet; if this persists at startup, list requires: [catalog.v1] for this plugin in kigumi.yml"
+			}
+			l.fail([]Problem{{Source: catalogSource, Message: msg}})
+			return true
+		}
+		if len(fp) > 0 {
+			l.scanned, l.lastScan = false, nil // retry on the next poll
+			sortProblems(fp)
+			l.fail(fp)
 			return true
 		}
 		catHash = catalogHash(catEntities)
@@ -329,7 +344,7 @@ func (l *loader) Run(ctx context.Context, ticks <-chan time.Time) {
 		case <-ctx.Done():
 			return
 		case <-ticks:
-			l.Reload()
+			l.Reload(ctx)
 		}
 	}
 }

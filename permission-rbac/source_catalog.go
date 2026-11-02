@@ -61,27 +61,47 @@ func (e *catalogEntity) ref() string {
 	return strings.ToLower(e.Kind) + ":" + e.Metadata.Namespace + "/" + e.Metadata.Name
 }
 
+// errProviderUnavailable means core answered 503 provider_unavailable.
+var errProviderUnavailable = errors.New("catalog fetch failed: core answered 503 (provider_unavailable)")
+
 // fetch returns every policy entity of the configured namespaces, sorted by
-// kind, namespace and name as the catalog returns them.
-func (f *catalogFetcher) fetch(ctx context.Context) ([]catalogEntity, error) {
+// kind, namespace and name as the catalog returns them. An entity of another
+// kind or namespace than the one requested is a problem, not silently dropped:
+// the reload is rejected. A listing whose total changes while paging, or that
+// needs more pages than its first total allows, is an error.
+func (f *catalogFetcher) fetch(ctx context.Context) ([]catalogEntity, []Problem, error) {
 	client := f.core.client
 	if client == nil {
 		client = &http.Client{}
 	}
-	allowed := map[string]bool{}
-	for _, ns := range f.namespaces {
-		allowed[ns] = true
-	}
 	var out []catalogEntity
+	var probs []Problem
 	for _, ns := range f.namespaces {
 		for _, kind := range catalogKinds {
+			firstTotal, pages := 0, 0
 			for offset := 0; ; {
+				// One page more than the total needs, for a provider that
+				// returns a short page; beyond that it is not honouring offset.
+				if pages > 0 && pages >= (firstTotal+catalogPageSize-1)/catalogPageSize+1 {
+					return nil, nil, fmt.Errorf("catalog fetch failed: %s in %s needs more pages than its total of %d allows", kind, ns, firstTotal)
+				}
 				items, total, err := f.page(ctx, client, kind, ns, offset)
 				if err != nil {
-					return nil, err
+					return nil, nil, err
 				}
+				if pages == 0 {
+					firstTotal = total
+				} else if total != firstTotal {
+					return nil, nil, fmt.Errorf("catalog fetch failed: total of %s in %s changed while paging (%d, then %d)", kind, ns, firstTotal, total)
+				}
+				pages++
 				for _, e := range items {
-					if allowed[e.Metadata.Namespace] { // defence in depth
+					switch {
+					case e.Metadata.Namespace != ns:
+						probs = append(probs, Problem{Source: catalogSource + ":" + e.ref(), Message: "entity outside the configured namespaces"})
+					case !strings.EqualFold(e.Kind, kind):
+						probs = append(probs, Problem{Source: catalogSource + ":" + e.ref(), Message: fmt.Sprintf("entity kind %q does not match the requested kind %q", e.Kind, kind)})
+					default:
 						out = append(out, e)
 					}
 				}
@@ -92,7 +112,7 @@ func (f *catalogFetcher) fetch(ctx context.Context) ([]catalogEntity, error) {
 			}
 		}
 	}
-	return out, nil
+	return out, probs, nil
 }
 
 func (f *catalogFetcher) page(ctx context.Context, client *http.Client, kind, ns string, offset int) ([]catalogEntity, int, error) {
@@ -122,6 +142,9 @@ func (f *catalogFetcher) page(ctx context.Context, client *http.Client, kind, ns
 		json.Unmarshal(body, &e)
 		if resp.StatusCode == http.StatusNotFound && e.Error.Code == "capability_not_found" {
 			return nil, 0, errNoCatalogProvider
+		}
+		if resp.StatusCode == http.StatusServiceUnavailable && e.Error.Code == "provider_unavailable" {
+			return nil, 0, errProviderUnavailable
 		}
 		return nil, 0, fmt.Errorf("catalog fetch failed: core answered %d", resp.StatusCode)
 	}

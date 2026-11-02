@@ -248,18 +248,21 @@ its `kind`, `metadata.name` (and `description`) and `spec`; problems and the UI
 show its source as `catalog:<entity ref>` with line `0`.
 
 Only the listed `namespaces` are requested (kinds `role`, `rolebinding`,
-`policy`, 1000 per page), and entities from any other namespace are dropped.
-This restriction matters: a catalog is writable by many people, and if any
+`policy`, 1000 per page; namespaces are lowercase, as in catalog.v1). An entity
+that comes back from another namespace or of another kind than requested is a
+problem (`entity outside the configured namespaces`) and rejects the reload. So
+does a listing whose total changes while paging. This restriction matters: a catalog is writable by many people, and if any
 namespace counted, whoever can create a Role or RoleBinding entity anywhere
 could grant themselves access. List only namespaces that few trusted people
 can write to, such as `kigumi-system`.
 
 The plugin reads the catalog as a system call (no user identity), so catalog
 read permissions do not hide these entities from it. If core answers
-`404 capability_not_found`, the reload is rejected with the problem "catalog
-source configured but no catalog.v1 provider". If the catalog is unavailable
-(`503`, timeout, other errors) the active policies stay in force and the
-problem is shown. Until a first full load succeeds, health is `503`.
+`404 capability_not_found`, the reload is rejected and the active policies stay
+in force, with the problem "catalog source configured but no catalog.v1
+provider". If the catalog is unavailable (`503`, timeout, other errors) the
+active policies stay in force and the problem is shown. Until a first full load
+succeeds, health is `503`.
 
 A new config push replaces the old one: the old poll loop stops and a new loader
 starts. Health is `503` until the new loader has a policy snapshot.
@@ -275,8 +278,14 @@ Check the plugin log: every load problem is logged at `WARN` with its `source`,
 apiVersion: kigumi/v1
 
 plugins:
+  - name: catalog-fs
+    run: ./kigumi-plugins/catalog-fs/bin/catalog-fs
+    config:
+      extraKinds: [Role, RoleBinding, Policy]
+      # ... your other catalog-fs settings
   - name: permission-rbac
     run: ./kigumi-plugins/permission-rbac/bin/permission-rbac
+    requires: [catalog.v1]
     config:
       sources:
         - files: { dir: /etc/kigumi/policies }
@@ -289,9 +298,13 @@ permissions:
   pluginAccess: true
 ```
 
-`catalog.v1` is optional for this plugin, so `kigumi.yml` needs no `requires`
-for it; add the catalog plugin with `extraKinds: [Role, RoleBinding, Policy]`
-when you use the catalog source.
+With a catalog source, list `requires: [catalog.v1]` for permission-rbac. Core
+configures plugins one at a time in dependency order, and an optional
+capability does not order anything. Without `requires`, permission-rbac may be
+configured before the catalog provider; its catalog fetch then gets `503`, its
+health stays `503`, and core fails to start. Until the first good load that
+`503` shows as "catalog provider not available yet; if this persists at
+startup, list requires: [catalog.v1] for this plugin in kigumi.yml".
 
 ## API
 

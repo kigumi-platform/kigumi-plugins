@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -109,7 +110,7 @@ func TestUIPolicyProblemsShown(t *testing.T) {
 	r := uiRig(t)
 	dir := r.s.current().cfg.Dirs[0]
 	write(t, dir+"/bad.yaml", "kind: Nope\n")
-	r.s.current().loader.Reload()
+	r.s.current().loader.Reload(context.Background())
 	rec := call(r.s, "GET", "/permissions/", "", testToken, "X-Kigumi-Identity", r.token(t, "user:default/olga", "group:default/ops"))
 	if rec.Code != 200 || !strings.Contains(rec.Body.String(), "bad.yaml") {
 		t.Errorf("%d %s", rec.Code, rec.Body)

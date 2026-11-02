@@ -153,8 +153,8 @@ func (s *server) applyConfig(raw []byte) error {
 		}
 		l.catalog = &catalogFetcher{core: s.core, namespaces: c.CatalogNamespaces}
 	}
-	l.Reload()
 	ctx, cancel := context.WithCancel(context.Background())
+	l.Reload(ctx)
 	s.mu.Lock()
 	if s.cancel != nil {
 		s.cancel()

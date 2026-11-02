@@ -1,12 +1,15 @@
 package main
 
-import "testing"
+import (
+	"context"
+	"testing"
+)
 
 // The starter policy set in examples/policies must load cleanly and behave as
 // the README says.
 func TestExamplesLoad(t *testing.T) {
 	l := newLoader("examples/policies")
-	l.Reload()
+	l.Reload(context.Background())
 	if probs := l.Problems(); len(probs) != 0 {
 		t.Fatalf("problems: %v", probs)
 	}

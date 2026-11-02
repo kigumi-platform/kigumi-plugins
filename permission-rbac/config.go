@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"time"
 )
@@ -13,6 +14,10 @@ const (
 	defaultPollInterval = 10 * time.Second
 	minPollInterval     = time.Second
 )
+
+// namespaceName is the form of a catalog namespace: lowercase, as catalog.v1
+// stores them.
+var namespaceName = regexp.MustCompile(`^[a-z0-9]([a-z0-9._-]{0,62}[a-z0-9])?$`)
 
 // config is the validated plugin configuration.
 type config struct {
@@ -65,6 +70,9 @@ func parseConfig(raw []byte) (*config, error) {
 			for _, ns := range s.Catalog.Namespaces {
 				if ns == "" {
 					return nil, fmt.Errorf("invalid config: sources[%d] catalog.namespaces must not contain an empty name", i)
+				}
+				if !namespaceName.MatchString(ns) {
+					return nil, fmt.Errorf("invalid config: sources[%d] catalog.namespaces: invalid namespace %q (lowercase letters, digits, '.', '_' and '-')", i, ns)
 				}
 				if !slices.Contains(c.CatalogNamespaces, ns) {
 					c.CatalogNamespaces = append(c.CatalogNamespaces, ns)

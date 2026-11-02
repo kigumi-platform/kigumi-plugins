@@ -38,7 +38,7 @@ func TestLoaderRecursiveAndExtensions(t *testing.T) {
 	if l.Current() != nil {
 		t.Fatal("snapshot before load")
 	}
-	l.Reload()
+	l.Reload(context.Background())
 	set := l.Current()
 	if set == nil {
 		t.Fatalf("no snapshot; problems %v", l.Problems())
@@ -55,7 +55,7 @@ func TestLoaderBadFileKeepsPrevious(t *testing.T) {
 	dir := t.TempDir()
 	write(t, filepath.Join(dir, "a.yaml"), roleDoc("one"))
 	l := newLoader(dir)
-	l.Reload()
+	l.Reload(context.Background())
 	first := l.Current()
 	if first == nil {
 		t.Fatal("no snapshot")
@@ -64,7 +64,7 @@ func TestLoaderBadFileKeepsPrevious(t *testing.T) {
 	// Adding a new valid file and a bad file: whole reload is rejected.
 	write(t, filepath.Join(dir, "b.yaml"), roleDoc("two"))
 	write(t, filepath.Join(dir, "bad.yaml"), "apiVersion: kigumi/v1\nkind: Nope\nmetadata: {name: x}\nspec: {}\n")
-	if !l.Reload() {
+	if !l.Reload(context.Background()) {
 		t.Error("change not detected")
 	}
 	if l.Current() != first {
@@ -77,7 +77,7 @@ func TestLoaderBadFileKeepsPrevious(t *testing.T) {
 
 	// Fixing it (different size) applies both files and clears problems.
 	write(t, filepath.Join(dir, "bad.yaml"), roleDoc("three"))
-	l.Reload()
+	l.Reload(context.Background())
 	if l.Current() == first || len(l.Current().Roles) != 3 {
 		t.Errorf("not reloaded: %v", l.Current())
 	}
@@ -90,7 +90,7 @@ func TestLoaderFirstLoadBadNeverReady(t *testing.T) {
 	dir := t.TempDir()
 	write(t, filepath.Join(dir, "a.yaml"), "kind: [")
 	l := newLoader(dir)
-	l.Reload()
+	l.Reload(context.Background())
 	if l.Current() != nil || len(l.Problems()) == 0 {
 		t.Errorf("current=%v problems=%v", l.Current(), l.Problems())
 	}
@@ -102,7 +102,7 @@ func TestLoaderCrossFileProblems(t *testing.T) {
 	write(t, filepath.Join(dir, "b.yaml"), roleDoc("dup"))
 	write(t, filepath.Join(dir, "c.yaml"), "apiVersion: kigumi/v1\nkind: RoleBinding\nmetadata: {name: b}\nspec:\n  role: ghost\n  subjects: ['*']\n")
 	l := newLoader(dir)
-	l.Reload()
+	l.Reload(context.Background())
 	if l.Current() != nil {
 		t.Fatal("loaded")
 	}
@@ -116,11 +116,11 @@ func TestLoaderUnchangedSkipsReload(t *testing.T) {
 	dir := t.TempDir()
 	write(t, filepath.Join(dir, "a.yaml"), roleDoc("one"))
 	l := newLoader(dir)
-	if !l.Reload() {
+	if !l.Reload(context.Background()) {
 		t.Error("first reload skipped")
 	}
 	first := l.Current()
-	if l.Reload() {
+	if l.Reload(context.Background()) {
 		t.Error("unchanged dir reloaded")
 	}
 	if l.Current() != first {
@@ -132,7 +132,7 @@ func TestLoaderUnchangedSkipsReload(t *testing.T) {
 	if err := os.Chtimes(p, later, later); err != nil {
 		t.Fatal(err)
 	}
-	if !l.Reload() {
+	if !l.Reload(context.Background()) {
 		t.Error("mtime change not detected")
 	}
 	if l.Current() == first {
@@ -142,7 +142,7 @@ func TestLoaderUnchangedSkipsReload(t *testing.T) {
 	if err := os.Remove(p); err != nil {
 		t.Fatal(err)
 	}
-	if !l.Reload() || len(l.Current().Roles) != 0 {
+	if !l.Reload(context.Background()) || len(l.Current().Roles) != 0 {
 		t.Error("removal not applied")
 	}
 }
@@ -165,7 +165,7 @@ func TestLoaderSymlinks(t *testing.T) {
 		}
 	}
 	l := newLoader(dir)
-	l.Reload()
+	l.Reload(context.Background())
 	set := l.Current()
 	if set == nil {
 		t.Fatalf("no snapshot: %v", l.Problems())
@@ -182,13 +182,13 @@ func TestLoaderSymlinks(t *testing.T) {
 func TestLoaderMissingDirThenCreated(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "later")
 	l := newLoader(dir)
-	l.Reload()
+	l.Reload(context.Background())
 	probs := l.Problems()
 	if l.Current() != nil || len(probs) != 1 || !strings.Contains(probs[0].Message, "directory not found") {
 		t.Errorf("current=%v problems=%v", l.Current(), probs)
 	}
 	write(t, filepath.Join(dir, "a.yaml"), roleDoc("one"))
-	l.Reload()
+	l.Reload(context.Background())
 	if l.Current() == nil {
 		t.Errorf("not loaded: %v", l.Problems())
 	}
@@ -256,7 +256,7 @@ func TestLoaderSymlinkedRoot(t *testing.T) {
 		t.Skipf("symlinks unavailable: %v", err)
 	}
 	l := newLoader(link)
-	l.Reload()
+	l.Reload(context.Background())
 	if set := l.Current(); set == nil || set.Roles["one"] == nil {
 		t.Errorf("symlinked root not loaded: %v", l.Problems())
 	}
@@ -268,7 +268,7 @@ func TestLoaderTwoDirsMerged(t *testing.T) {
 	write(t, filepath.Join(d2, "a.yaml"), roleDoc("two"))
 	write(t, filepath.Join(d2, "b.yaml"), "apiVersion: kigumi/v1\nkind: RoleBinding\nmetadata: {name: b}\nspec:\n  role: one\n  subjects: ['*']\n")
 	l := newLoader(d1, d2)
-	l.Reload()
+	l.Reload(context.Background())
 	set := l.Current()
 	if set == nil {
 		t.Fatalf("no snapshot: %v", l.Problems())
@@ -283,7 +283,7 @@ func TestLoaderDuplicateAcrossDirs(t *testing.T) {
 	write(t, filepath.Join(d1, "a.yaml"), roleDoc("dup"))
 	write(t, filepath.Join(d2, "a.yaml"), roleDoc("dup"))
 	l := newLoader(d1, d2)
-	l.Reload()
+	l.Reload(context.Background())
 	probs := l.Problems()
 	if l.Current() != nil || len(probs) != 1 || !strings.Contains(probs[0].Message, "dup") {
 		t.Errorf("current=%v problems=%v", l.Current(), probs)
@@ -297,7 +297,7 @@ func TestLoaderConcurrentReaders(t *testing.T) {
 	dir := t.TempDir()
 	write(t, filepath.Join(dir, "a.yaml"), roleDoc("one"))
 	l := newLoader(dir)
-	l.Reload()
+	l.Reload(context.Background())
 	var wg sync.WaitGroup
 	stop := make(chan struct{})
 	for i := 0; i < 4; i++ {
@@ -330,7 +330,7 @@ func TestLoaderConcurrentReaders(t *testing.T) {
 		}
 		later := time.Now().Add(time.Duration(i+1) * time.Minute)
 		os.Chtimes(filepath.Join(dir, "b.yaml"), later, later)
-		l.Reload()
+		l.Reload(context.Background())
 	}
 	close(stop)
 	wg.Wait()
@@ -343,12 +343,12 @@ func TestLoaderLoadedAt(t *testing.T) {
 		t.Error("loadedAt before load")
 	}
 	write(t, filepath.Join(dir, "a.yaml"), "kind: [")
-	l.Reload()
+	l.Reload(context.Background())
 	if !l.LoadedAt().IsZero() {
 		t.Error("loadedAt after failed load")
 	}
 	write(t, filepath.Join(dir, "a.yaml"), roleDoc("one"))
-	l.Reload()
+	l.Reload(context.Background())
 	if l.LoadedAt().IsZero() {
 		t.Error("loadedAt not set")
 	}
@@ -366,7 +366,7 @@ func TestLoaderSwappedForSymlink(t *testing.T) {
 	}
 	defer func() { beforeRead = nil }()
 	l := newLoader(dir)
-	l.Reload()
+	l.Reload(context.Background())
 	probs := l.Problems()
 	if l.Current() != nil || len(probs) != 1 || probs[0].Message != "not a regular file" {
 		t.Errorf("current=%v problems=%v", l.Current(), probs)
@@ -377,7 +377,7 @@ func TestLoaderFileTooLarge(t *testing.T) {
 	dir := t.TempDir()
 	write(t, filepath.Join(dir, "big.yaml"), "# "+strings.Repeat("x", maxFileSize)+"\n"+roleDoc("one"))
 	l := newLoader(dir)
-	l.Reload()
+	l.Reload(context.Background())
 	probs := l.Problems()
 	if l.Current() != nil || len(probs) != 1 || probs[0].Message != "file too large" {
 		t.Errorf("current=%v problems=%v", l.Current(), probs)
@@ -393,7 +393,7 @@ func TestReloadLogsEveryProblem(t *testing.T) {
 	dir := t.TempDir()
 	write(t, dir+"/bad.yaml", "apiVersion: nope\nkind: Role\n")
 	l := newLoader(dir)
-	l.Reload()
+	l.Reload(context.Background())
 	probs := l.Problems()
 	if len(probs) == 0 {
 		t.Fatal("no problems")
@@ -411,7 +411,7 @@ func TestViewIsOneSnapshot(t *testing.T) {
 	dir := t.TempDir()
 	write(t, dir+"/p.yaml", "apiVersion: nope\nkind: Role\n")
 	l := newLoader(dir)
-	l.Reload()
+	l.Reload(context.Background())
 	v := l.View()
 	if v.set != nil || len(v.problems) == 0 || !v.loadedAt.IsZero() {
 		t.Errorf("view before a good load: %+v", v)
