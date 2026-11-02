@@ -157,23 +157,23 @@ var errForbidden = errors.New("forbidden")
 // authorizePolicyRead verifies the request's identity and checks it may read
 // policies. The error is errForbidden, errInvalidIdentity, errKeysUnavailable
 // or errNotReady.
-func (s *server) authorizePolicyRead(r *http.Request) (Identity, *PolicySet, *running, error) {
+func (s *server) authorizePolicyRead(r *http.Request) (Identity, snapshot, *running, error) {
 	tok := r.Header.Get(identityHeader)
 	if tok == "" {
-		return Identity{}, nil, nil, errForbidden
+		return Identity{}, snapshot{}, nil, errForbidden
 	}
 	id, err := s.verifier.Verify(r.Context(), tok)
 	if err != nil {
-		return id, nil, nil, err
+		return id, snapshot{}, nil, err
 	}
-	ps, run := s.policies()
-	if ps == nil {
-		return id, nil, nil, errNotReady
+	snap, run := s.policies()
+	if snap.set == nil {
+		return id, snapshot{}, nil, errNotReady
 	}
-	if !ps.Decide(id, Check{Permission: policyReadPerm}, run.cfg.AllowedGrantPermissions).Allow {
-		return id, nil, nil, errForbidden
+	if !snap.set.Decide(id, Check{Permission: policyReadPerm}, run.cfg.AllowedGrantPermissions).Allow {
+		return id, snapshot{}, nil, errForbidden
 	}
-	return id, ps, run, nil
+	return id, snap, run, nil
 }
 
 var errNotReady = errors.New("policies not loaded")
@@ -189,10 +189,10 @@ func (s *server) serveAPI(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusMethodNotAllowed, "method_not_allowed", "use GET")
 		return
 	}
-	_, ps, run, err := s.authorizePolicyRead(r)
+	_, snap, _, err := s.authorizePolicyRead(r)
 	switch {
 	case err == nil:
-		writeJSON(w, http.StatusOK, buildView(ps, run.loader.Problems(), run.loader.LoadedAt()))
+		writeJSON(w, http.StatusOK, buildView(snap.set, snap.problems, snap.loadedAt))
 	case errors.Is(err, errForbidden):
 		writeError(w, http.StatusForbidden, "forbidden", "you may not read policies")
 	case errors.Is(err, errKeysUnavailable):
@@ -239,11 +239,11 @@ func (s *server) serveUI(w http.ResponseWriter, r *http.Request) {
 		render(w, http.StatusNotFound, "notfound", &page{Prefix: prefix})
 		return
 	}
-	id, ps, run, err := s.authorizePolicyRead(r)
+	id, snap, _, err := s.authorizePolicyRead(r)
 	p := &page{Prefix: prefix, Identity: identityLabel(id)}
 	switch {
 	case err == nil:
-		p.Data = buildView(ps, run.loader.Problems(), run.loader.LoadedAt())
+		p.Data = buildView(snap.set, snap.problems, snap.loadedAt)
 		render(w, http.StatusOK, "policies", p)
 	case errors.Is(err, errForbidden):
 		render(w, http.StatusForbidden, "forbidden", p)

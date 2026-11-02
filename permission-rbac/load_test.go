@@ -1,10 +1,13 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -378,5 +381,39 @@ func TestLoaderFileTooLarge(t *testing.T) {
 	probs := l.Problems()
 	if l.Current() != nil || len(probs) != 1 || probs[0].Message != "file too large" {
 		t.Errorf("current=%v problems=%v", l.Current(), probs)
+	}
+}
+
+func TestReloadLogsEveryProblem(t *testing.T) {
+	var buf bytes.Buffer
+	old := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
+	defer slog.SetDefault(old)
+
+	dir := t.TempDir()
+	write(t, dir+"/bad.yaml", "apiVersion: nope\nkind: Role\n")
+	l := newLoader(dir)
+	l.Reload()
+	probs := l.Problems()
+	if len(probs) == 0 {
+		t.Fatal("no problems")
+	}
+	out := buf.String()
+	for _, p := range probs {
+		if !strings.Contains(out, "level=WARN") || !strings.Contains(out, "source="+p.Source) ||
+			!strings.Contains(out, "line="+strconv.Itoa(p.Line)) || !strings.Contains(out, strconv.Quote(p.Message)) {
+			t.Errorf("problem %+v not logged in:\n%s", p, out)
+		}
+	}
+}
+
+func TestViewIsOneSnapshot(t *testing.T) {
+	dir := t.TempDir()
+	write(t, dir+"/p.yaml", "apiVersion: nope\nkind: Role\n")
+	l := newLoader(dir)
+	l.Reload()
+	v := l.View()
+	if v.set != nil || len(v.problems) == 0 || !v.loadedAt.IsZero() {
+		t.Errorf("view before a good load: %+v", v)
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"sort"
@@ -216,8 +217,19 @@ func (l *loader) Problems() []Problem {
 // successful load.
 func (l *loader) LoadedAt() time.Time { return l.load().loadedAt }
 
-// fail publishes problems while keeping the active set.
+// View returns the active set, the latest problems and the load time from one
+// snapshot, so they always belong together.
+func (l *loader) View() snapshot {
+	s := l.load()
+	return snapshot{set: s.set, problems: append([]Problem(nil), s.problems...), loadedAt: s.loadedAt}
+}
+
+// fail publishes problems while keeping the active set, and logs each one so an
+// operator can find them without the UI.
 func (l *loader) fail(probs []Problem) {
+	for _, p := range probs {
+		slog.Warn("policy load problem", "source", p.Source, "line", p.Line, "message", p.Message)
+	}
 	old := l.load()
 	l.snap.Store(&snapshot{set: old.set, problems: probs, loadedAt: old.loadedAt})
 }

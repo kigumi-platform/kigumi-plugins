@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -297,5 +299,38 @@ spec: {role: handle, subjects: [user:default/bob]}
 	got := fmt.Sprint(out["results"])
 	if !strings.Contains(got, "map[allow:true reason:resource-access#0]") || !strings.Contains(got, "map[allow:false reason:default-deny]") {
 		t.Errorf("results = %s", got)
+	}
+}
+
+func TestRepushNeverOpensUnavailableWindow(t *testing.T) {
+	r := newRig(t)
+	dir := r.configure(t, map[string]string{"p.yaml": testPolicies}, "")
+	tok := r.token(t, "user:default/alice")
+	stop := make(chan struct{})
+	var wg sync.WaitGroup
+	var bad atomic.Int32
+	for i := 0; i < 4; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+				}
+				if code, _ := authorize(r, tok, `{"checks":[{"permission":"catalog.entity.read"}]}`); code == 503 {
+					bad.Add(1)
+				}
+			}
+		}()
+	}
+	for i := 0; i < 50; i++ {
+		r.push(t, dir, "")
+	}
+	close(stop)
+	wg.Wait()
+	if bad.Load() != 0 {
+		t.Errorf("%d authorize calls answered 503 during re-push", bad.Load())
 	}
 }

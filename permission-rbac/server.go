@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
@@ -84,14 +83,15 @@ func (s *server) current() *running {
 	return s.cur
 }
 
-// policies returns the active policy set and its config, or nil before the
-// first successful load.
-func (s *server) policies() (*PolicySet, *running) {
+// policies returns one snapshot of the active policies (set nil before the
+// first successful load) and the config they belong to; run is nil before the
+// first config push.
+func (s *server) policies() (snapshot, *running) {
 	r := s.current()
 	if r == nil {
-		return nil, nil
+		return snapshot{}, nil
 	}
-	return r.loader.Current(), r
+	return r.loader.View(), r
 }
 
 // ServeHTTP checks the bearer token on every request before routing.
@@ -141,7 +141,12 @@ func (s *server) applyConfig(raw []byte) error {
 	if err != nil {
 		return err
 	}
+	// The first load happens before the swap, so a good new config never opens
+	// a window where authorize sees no snapshot. Problems are logged by the
+	// loader; a config without a snapshot is swapped in anyway so health tells
+	// the truth.
 	l := newLoader(c.Dirs...)
+	l.Reload()
 	ctx, cancel := context.WithCancel(context.Background())
 	s.mu.Lock()
 	if s.cancel != nil {
@@ -152,10 +157,6 @@ func (s *server) applyConfig(raw []byte) error {
 	s.wg.Add(1)
 	s.mu.Unlock()
 
-	l.Reload()
-	if probs := l.Problems(); len(probs) > 0 {
-		slog.Warn("policies have problems", "count", len(probs))
-	}
 	go func() {
 		defer s.wg.Done()
 		defer stop()
@@ -181,7 +182,7 @@ func (s *server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case run == nil:
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"status": "not configured"})
-	case ps == nil:
+	case ps.set == nil:
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"status": "policies not loaded"})
 	default:
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
@@ -314,7 +315,8 @@ func (s *server) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 			checks[i].Resource = &Resource{Type: c.Resource.Type, Ref: c.Resource.Ref, Attributes: c.Resource.Attributes}
 		}
 	}
-	ps, run := s.policies()
+	snap, run := s.policies()
+	ps := snap.set
 	if ps == nil {
 		writeError(w, http.StatusServiceUnavailable, "policies_unavailable", "policies are not loaded")
 		return
