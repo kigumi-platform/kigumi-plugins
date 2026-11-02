@@ -1,8 +1,10 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"strings"
 	"sync"
@@ -363,5 +365,34 @@ func TestRepushNeverOpensUnavailableWindow(t *testing.T) {
 	wg.Wait()
 	if bad.Load() != 0 {
 		t.Errorf("%d authorize calls answered 503 during re-push", bad.Load())
+	}
+}
+
+func TestStartupEmptyConfigWaitsQuietly(t *testing.T) {
+	capture := func(raw string) (*rig, string) {
+		r := newRig(t)
+		var logs bytes.Buffer
+		old := slog.Default()
+		slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+		defer slog.SetDefault(old)
+		applyStartupConfig(r.s, raw)
+		return r, logs.String()
+	}
+	for _, raw := range []string{"", "  ", "{}", " {} \n"} {
+		r, logs := capture(raw)
+		if strings.Contains(logs, "level=ERROR") {
+			t.Errorf("%q logged an error: %s", raw, logs)
+		}
+		if code := call(r.s, "GET", "/_kigumi/health", "", testToken).Code; code != 503 {
+			t.Errorf("%q: health %d before config", raw, code)
+		}
+		r.configure(t, map[string]string{"p.yaml": testPolicies}, "")
+		if code := call(r.s, "GET", "/_kigumi/health", "", testToken).Code; code != 200 {
+			t.Errorf("%q: health %d after config", raw, code)
+		}
+	}
+	// A non-empty invalid config is still an error.
+	if _, logs := capture(`{"sources":`); !strings.Contains(logs, "level=ERROR") {
+		t.Errorf("invalid config not logged: %q", logs)
 	}
 }

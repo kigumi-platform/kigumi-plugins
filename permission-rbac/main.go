@@ -79,11 +79,7 @@ func runServer(addr, name, token, core, rawConfig string) error {
 	s := newServer(name, token, strings.TrimRight(core, "/")+jwksPathOnCore, nil)
 	defer s.Close()
 	s.core = &coreClient{base: strings.TrimRight(core, "/"), token: token}
-	if strings.TrimSpace(rawConfig) != "" {
-		if err := s.applyConfig([]byte(rawConfig)); err != nil {
-			slog.Error("ignoring invalid KIGUMI_CONFIG; waiting for config from core", "err", err)
-		}
-	}
+	applyStartupConfig(s, rawConfig)
 
 	ln, cleanup, err := listen(addr)
 	if err != nil {
@@ -128,4 +124,18 @@ func listen(addr string) (net.Listener, func(), error) {
 		return nil, nil, err
 	}
 	return ln, func() { os.Remove(path) }, nil
+}
+
+// applyStartupConfig applies KIGUMI_CONFIG. Core starts managed plugins with
+// "{}" and pushes the real config over HTTP moments later, so an unset, empty
+// or "{}" value just waits; only a non-empty invalid one is an error.
+func applyStartupConfig(s *server, rawConfig string) {
+	raw := strings.TrimSpace(rawConfig)
+	if raw == "" || raw == "{}" {
+		slog.Info("waiting for configuration from core")
+		return
+	}
+	if err := s.applyConfig([]byte(raw)); err != nil {
+		slog.Error("ignoring invalid KIGUMI_CONFIG; waiting for config from core", "err", err)
+	}
 }
