@@ -7,7 +7,7 @@ First-party plugins for [kigumi](https://github.com/kigumi/kigumi), a minimal, p
 | Plugin | Provides | Status | Description |
 |---|---|---|---|
 | `auth-basic` | `auth.v1` | in development | Username and password login. Users are kept in the plugin's data directory and managed with its `auth-basic users ...` CLI. Login form at `/auth/login` with a session cookie; HTTP Basic for API clients. |
-| `catalog-fs` | `catalog.v1` | in development | Software catalog read from Backstage-compatible YAML files in a directory, with a read-only UI at `/catalog`. |
+| `catalog-fs` | `catalog.v1` | in development | Software catalog read from Backstage-compatible YAML files in a directory, with a read-only UI at `/catalog`. Filters reads through `permission.v1` when a provider is installed. |
 | [`permission-rbac`](permission-rbac/README.md) | `permission.v1` | in development | Roles, role bindings and allow/deny policies with CEL conditions, read from YAML files. Default deny; read-only policy UI at `/permissions`. |
 
 More plugins will be added here as they are written.
@@ -20,7 +20,7 @@ Authentication plugins are named `auth-<method>`, one plugin per login method:
 - `auth-sso`: generic OIDC (planned)
 - `auth-ms-entra`: Microsoft Entra ID (planned)
 
-You install one auth plugin per deployment. Credentials stay with the auth plugin, in its own data directory. User profile and group membership will come from catalog `User` and `Group` entities once a catalog plugin exists; until then, the auth plugin is the only source of identity.
+You install one auth plugin per deployment. Credentials stay with the auth plugin, in its own data directory. User profile and group membership will come from catalog `User` and `Group` entities from `catalog-fs`; if no catalog is installed, the auth plugin is the only source of identity.
 
 ## Layout
 
