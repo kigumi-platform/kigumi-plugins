@@ -12,6 +12,31 @@ First-party plugins for [kigumi](https://github.com/kigumi/kigumi), a minimal, p
 
 More plugins will be added here as they are written.
 
+## Try it
+
+`examples/demo` runs all three plugins together: login with auth-basic, users,
+groups and software from the catalog-fs example catalog, and permission-rbac
+policies from files and from the catalog. Build core (`make build` in the
+kigumi repo), then:
+
+```sh
+KIGUMI=/path/to/kigumi/bin/kigumi examples/demo/run.sh
+```
+
+`run.sh` builds the plugins, creates the users and starts core on
+http://127.0.0.1:8080. Log in as `alice` / `alicepass` (admins: sees everything)
+or `bob` / `bobpass1` (dev: no `/permissions` page, no `tier: restricted`
+components, no policy entities). Runtime data goes to `examples/demo/data/`;
+delete it to start over.
+
+Each plugin also has its own `examples/` directory:
+
+| Path | What it is |
+|---|---|
+| `auth-basic/examples/` | Smallest setup: login only, users and groups kept by auth-basic, and a script that creates two users. |
+| `catalog-fs/examples/catalog/` | Example catalog: groups, users, a system, components, and Role/RoleBinding/Policy entities in `kigumi-system` for the permission-rbac catalog source. |
+| `permission-rbac/examples/policies/` | Starter policy set. |
+
 ## Naming
 
 Authentication plugins are named `auth-<method>`, one plugin per login method:

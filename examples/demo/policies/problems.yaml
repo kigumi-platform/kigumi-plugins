@@ -1,0 +1,14 @@
+# Lets developers see catalog problems as well as admins (the starter set gives
+# admins everything already).
+apiVersion: kigumi/v1
+kind: RoleBinding
+metadata: {name: dev-problem-readers}
+spec:
+  role: problem-reader
+  subjects: [group:default/dev]
+---
+apiVersion: kigumi/v1
+kind: Role
+metadata: {name: problem-reader}
+spec:
+  permissions: [catalog.problems.read]
