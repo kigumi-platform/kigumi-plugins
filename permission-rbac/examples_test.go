@@ -1,8 +1,13 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"io"
+	"os"
 	"testing"
+
+	"gopkg.in/yaml.v3"
 )
 
 // The starter policy set in examples/policies must load cleanly and behave as
@@ -41,6 +46,68 @@ func TestExamplesLoad(t *testing.T) {
 	for _, tc := range cases {
 		if got := ps.Decide(tc.id, Check{Permission: tc.perm}, nil); got.Allow != tc.allow {
 			t.Errorf("%s %s = %+v, want allow=%v", tc.id.Sub, tc.perm, got, tc.allow)
+		}
+	}
+}
+
+// The policy entities in catalog-fs's example catalog must convert cleanly
+// through the catalog source and, together with the starter set, decide as
+// their comments say.
+func TestCatalogExampleLoads(t *testing.T) {
+	data, err := os.ReadFile("../catalog-fs/examples/catalog/kigumi-system/policies.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var es []catalogEntity
+	dec := yaml.NewDecoder(bytes.NewReader(data))
+	for {
+		var e catalogEntity
+		if err := dec.Decode(&e); err == io.EOF {
+			break
+		} else if err != nil {
+			t.Fatal(err)
+		}
+		es = append(es, e)
+	}
+	docs, probs := catalogDocuments(es)
+	starter, err := os.ReadFile("examples/policies/starter.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, p := ParseDocuments("starter.yaml", starter)
+	docs, probs = append(docs, d...), append(probs, p...)
+	ps, p := Build(docs)
+	if probs = append(probs, p...); len(probs) != 0 {
+		t.Fatalf("problems: %v", probs)
+	}
+
+	alice := Identity{Sub: "user:default/alice", Groups: []string{"group:default/admins"}}
+	bob := Identity{Sub: "user:default/bob", Groups: []string{"group:default/dev"}}
+	ledger := &Resource{Type: "catalog-entity", Ref: "component:default/ledger", Attributes: map[string]any{
+		"metadata": map[string]any{"name": "ledger", "labels": map[string]any{"tier": "restricted"}},
+	}}
+	payments := &Resource{Type: "catalog-entity", Ref: "component:default/payments", Attributes: map[string]any{
+		"metadata": map[string]any{"name": "payments", "access": []any{
+			map[string]any{"role": "payments-maintainer", "permissions": []any{"catalog.entity.update"}},
+		}},
+	}}
+	update := []string{"catalog.entity.update"}
+	cases := []struct {
+		name   string
+		id     Identity
+		check  Check
+		grants []string
+		allow  bool
+	}{
+		{"admin reads restricted", alice, Check{"catalog.entity.read", ledger}, nil, true},
+		{"dev reads restricted", bob, Check{"catalog.entity.read", ledger}, nil, false},
+		{"dev reads unlabelled", bob, Check{"catalog.entity.read", payments}, nil, true},
+		{"dev updates through metadata.access", bob, Check{"catalog.entity.update", payments}, update, true},
+		{"grant outside allowedPermissions", bob, Check{"catalog.entity.update", payments}, nil, false},
+	}
+	for _, tc := range cases {
+		if got := ps.Decide(tc.id, tc.check, tc.grants); got.Allow != tc.allow {
+			t.Errorf("%s: %+v, want allow=%v", tc.name, got, tc.allow)
 		}
 	}
 }

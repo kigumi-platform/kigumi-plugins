@@ -197,7 +197,9 @@ optional-chaining forms above, which yield a value instead of an error.
 
 Members of `group:default/admins` can do everything; everyone (guests included)
 can open plugins and read catalog entities. The same files live in
-`examples/policies/`.
+`examples/policies/`. For policies stored as catalog entities, see
+`../catalog-fs/examples/catalog/kigumi-system/`; `../examples/demo` runs both
+together.
 
 ```yaml
 apiVersion: kigumi/v1
