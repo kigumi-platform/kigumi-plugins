@@ -4,8 +4,14 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"encoding/base64"
+	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"reflect"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -32,6 +38,9 @@ func TestVerify(t *testing.T) {
 			want: &Identity{Sub: "user:default/guest", Guest: true}},
 		{name: "expired beyond leeway", spec: tokenSpec{sub: "user:default/a", exp: -2 * time.Minute, key: key}},
 		{name: "expired within leeway", spec: tokenSpec{sub: "user:default/a", exp: -10 * time.Second, key: key},
+			want: &Identity{Sub: "user:default/a"}},
+		{name: "exp too far ahead", spec: tokenSpec{sub: "user:default/a", exp: 6 * time.Minute, key: key}},
+		{name: "exp at the limit", spec: tokenSpec{sub: "user:default/a", exp: 5*time.Minute + 20*time.Second, key: key},
 			want: &Identity{Sub: "user:default/a"}},
 		{name: "no exp", spec: tokenSpec{sub: "user:default/a", noExp: true, key: key}},
 		{name: "wrong audience", spec: tokenSpec{sub: "user:default/a", aud: "catalog-fs", key: key}},
@@ -104,15 +113,23 @@ func TestKeyStoreFetchFailure(t *testing.T) {
 	ks := newKeyStore(core.jwksURL(), nil)
 	ctx := context.Background()
 
-	// Nothing cached: unavailable, and retried on the next call (no gap).
+	now := time.Now()
+	ks.now = func() time.Time { return now }
+
+	// Nothing cached: unavailable, and not retried during the backoff.
 	for i := 0; i < 2; i++ {
 		if _, err := ks.key(ctx, "a"); !errors.Is(err, errKeysUnavailable) {
 			t.Fatalf("err = %v", err)
 		}
 	}
-	if core.hits.Load() != 2 {
-		t.Errorf("hits = %d, want a retry per call while nothing is cached", core.hits.Load())
+	if core.hits.Load() != 1 {
+		t.Errorf("hits = %d, want no retry within the backoff", core.hits.Load())
 	}
+	now = now.Add(jwksRetryBackoff + time.Millisecond)
+	if _, err := ks.key(ctx, "a"); !errors.Is(err, errKeysUnavailable) || core.hits.Load() != 2 {
+		t.Fatalf("after backoff: err %v hits %d", err, core.hits.Load())
+	}
+	now = now.Add(jwksRetryBackoff + time.Millisecond)
 	core.setDown(false)
 	if _, err := ks.key(ctx, "a"); err != nil {
 		t.Fatalf("recovery: %v", err)
@@ -139,5 +156,116 @@ func TestLowerKind(t *testing.T) {
 		if got := lowerKind(in); got != want {
 			t.Errorf("lowerKind(%q) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+func TestKeyStoreConcurrentFetchesCollapse(t *testing.T) {
+	core := newFakeCore(t)
+	core.addKey("a")
+	var hits atomic.Int32
+	release := make(chan struct{})
+	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		<-release
+		core.srv.Config.Handler.ServeHTTP(w, r)
+	}))
+	defer slow.Close()
+	ks := newKeyStore(slow.URL+"/_kigumi/jwks", nil)
+
+	const n = 10
+	var wg sync.WaitGroup
+	errs := make(chan error, n)
+	for i := 0; i < n; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, err := ks.key(context.Background(), "a")
+			errs <- err
+		}()
+	}
+	// Let every caller reach the store before the fetch completes.
+	time.Sleep(100 * time.Millisecond)
+	close(release)
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		if err != nil {
+			t.Error(err)
+		}
+	}
+	if hits.Load() != 1 {
+		t.Errorf("fetches = %d, want 1", hits.Load())
+	}
+}
+
+func TestVerifyJWKSDownBackoff(t *testing.T) {
+	core := newFakeCore(t)
+	key := core.addKey(testKid)
+	core.setDown(true)
+	r := newRig(t)
+	r.s.verifier.keys = newKeyStore(core.jwksURL(), nil)
+	tok := mint(t, tokenSpec{sub: "user:default/a", key: key})
+
+	for i := 0; i < 2; i++ {
+		rec := call(r.s, "POST", "/_kigumi/cap/permission.v1/authorize", `{"checks":[{"permission":"x.y"}]}`, testToken, identityHeader, tok)
+		if rec.Code != 503 || errCode(t, rec) != errIdentityDown {
+			t.Fatalf("request %d: %d %s", i, rec.Code, rec.Body)
+		}
+	}
+	if core.hits.Load() != 1 {
+		t.Errorf("hits = %d, want 1 (second request inside the 2 s backoff)", core.hits.Load())
+	}
+}
+
+func TestCachedKeyNotBlockedByRefetch(t *testing.T) {
+	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
+	var block atomic.Bool
+	started := make(chan struct{}, 1)
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if block.Load() {
+			started <- struct{}{}
+			<-release
+		}
+		json.NewEncoder(w).Encode(map[string]any{"keys": []map[string]string{
+			{"kty": "OKP", "crv": "Ed25519", "kid": testKid, "x": base64.RawURLEncoding.EncodeToString(pub)},
+		}})
+	}))
+	defer srv.Close()
+	now := time.Now()
+	ks := newKeyStore(srv.URL, nil)
+	ks.now = func() time.Time { return now }
+	v := &verifier{keys: ks, audience: testPlugin}
+	ctx := context.Background()
+	if _, err := v.Verify(ctx, mint(t, tokenSpec{sub: "user:default/a", key: priv})); err != nil {
+		t.Fatal(err)
+	}
+
+	// An unknown kid after the gap starts a refetch that hangs.
+	block.Store(true)
+	now = now.Add(time.Minute)
+	done := make(chan error, 1)
+	go func() {
+		_, err := ks.key(ctx, "other")
+		done <- err
+	}()
+	<-started
+
+	verified := make(chan error, 1)
+	go func() {
+		_, err := v.Verify(ctx, mint(t, tokenSpec{sub: "user:default/a", key: priv}))
+		verified <- err
+	}()
+	select {
+	case err := <-verified:
+		if err != nil {
+			t.Errorf("cached key: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Error("cached-key verification waited on the refetch")
+	}
+	close(release)
+	if err := <-done; !errors.Is(err, errInvalidIdentity) {
+		t.Errorf("unknown kid: %v", err)
 	}
 }
