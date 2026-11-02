@@ -81,12 +81,16 @@ func (f *fakeCatalog) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	// A misbehaving catalog may also return entities of other namespaces.
 	for _, e := range f.entities {
-		if e["leak"] == true && strings.EqualFold(e["kind"].(string), q.Get("kind")) {
+		md := e["metadata"].(map[string]any)
+		if e["leak"] == true && strings.EqualFold(e["kind"].(string), q.Get("kind")) && md["namespace"] != q.Get("namespace") {
 			match = append(match, e)
 		}
 	}
 	offset, _ := strconv.Atoi(q.Get("offset"))
 	limit, _ := strconv.Atoi(q.Get("limit"))
+	if f.pageSize > 0 && limit > f.pageSize {
+		limit = f.pageSize
+	}
 	items := []map[string]any{}
 	for i := offset; i < len(match) && i < offset+limit; i++ {
 		items = append(items, match[i])
@@ -186,6 +190,21 @@ func TestCatalogPaging(t *testing.T) {
 	l.Reload(context.Background())
 	set := l.Current()
 	if set == nil || len(set.Roles) != 2500 {
+		t.Fatalf("set = %+v problems %v", set, l.Problems())
+	}
+}
+
+func TestCatalogPagingSmallPages(t *testing.T) {
+	f := newFakeCatalog(t)
+	f.pageSize = 2
+	var es []map[string]any
+	for i := 0; i < 7; i++ { // four pages of up to 2
+		es = append(es, roleEnt("ns", "r"+strconv.Itoa(i)))
+	}
+	f.set(es...)
+	l := catLoader(f, []string{"ns"})
+	l.Reload(context.Background())
+	if set := l.Current(); set == nil || len(set.Roles) != 7 {
 		t.Fatalf("set = %+v problems %v", set, l.Problems())
 	}
 }
@@ -372,8 +391,8 @@ func TestCatalogPagingIgnoringOffsetTerminates(t *testing.T) {
 	if err == nil {
 		t.Fatal("no error")
 	}
-	if n > 6 {
-		t.Errorf("%d requests, want at most 6", n)
+	if n > 2 {
+		t.Errorf("%d requests, want at most 2", n)
 	}
 }
 

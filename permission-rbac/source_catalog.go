@@ -19,6 +19,7 @@ import (
 
 const (
 	catalogPageSize       = 1000
+	catalogMaxPages       = 1000 // per kind and namespace, whatever the provider's page size
 	catalogRequestTimeout = 2 * time.Second
 	maxCatalogResponse    = 16 << 20
 	catalogSource         = "catalog"
@@ -78,11 +79,13 @@ func (f *catalogFetcher) fetch(ctx context.Context) ([]catalogEntity, []Problem,
 	var probs []Problem
 	for _, ns := range f.namespaces {
 		for _, kind := range catalogKinds {
-			firstTotal, pages := 0, 0
+			firstTotal, pages, maxPages := 0, 0, 0
+			seen := map[string]bool{}
 			for offset := 0; ; {
-				// One page more than the total needs, for a provider that
-				// returns a short page; beyond that it is not honouring offset.
-				if pages > 0 && pages >= (firstTotal+catalogPageSize-1)/catalogPageSize+1 {
+				// The first page's size sets the page count the total needs, plus
+				// one for a short page; beyond that the provider is not honouring
+				// offset. Providers may page smaller than catalogPageSize.
+				if pages > 0 && pages >= maxPages {
 					return nil, nil, fmt.Errorf("catalog fetch failed: %s in %s needs more pages than its total of %d allows", kind, ns, firstTotal)
 				}
 				items, total, err := f.page(ctx, client, kind, ns, offset)
@@ -91,6 +94,9 @@ func (f *catalogFetcher) fetch(ctx context.Context) ([]catalogEntity, []Problem,
 				}
 				if pages == 0 {
 					firstTotal = total
+					if n := len(items); n > 0 {
+						maxPages = min((total+n-1)/n+1, catalogMaxPages)
+					}
 				} else if total != firstTotal {
 					return nil, nil, fmt.Errorf("catalog fetch failed: total of %s in %s changed while paging (%d, then %d)", kind, ns, firstTotal, total)
 				}
@@ -101,7 +107,11 @@ func (f *catalogFetcher) fetch(ctx context.Context) ([]catalogEntity, []Problem,
 						probs = append(probs, Problem{Source: catalogSource + ":" + e.ref(), Message: "entity outside the configured namespaces"})
 					case !strings.EqualFold(e.Kind, kind):
 						probs = append(probs, Problem{Source: catalogSource + ":" + e.ref(), Message: fmt.Sprintf("entity kind %q does not match the requested kind %q", e.Kind, kind)})
+					case seen[e.ref()]:
+						// A ref seen on an earlier page means offset is not honoured.
+						return nil, nil, fmt.Errorf("catalog fetch failed: %s in %s repeated %s while paging", kind, ns, e.ref())
 					default:
+						seen[e.ref()] = true
 						out = append(out, e)
 					}
 				}
