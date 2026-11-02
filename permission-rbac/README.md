@@ -238,6 +238,11 @@ spec:
 A new config push replaces the old one: the old poll loop stops and a new loader
 starts. Health is `503` until the new loader has a policy snapshot.
 
+Before the first successful policy load the UI and `/api/.../policies` answer
+`503`, because `permission.policy.read` cannot be evaluated without policies.
+Check the plugin log: every load problem is logged at `WARN` with its `source`,
+`line` and `message` each time a reload fails.
+
 `kigumi.yml`:
 
 ```yaml
