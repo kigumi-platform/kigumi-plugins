@@ -190,6 +190,7 @@ optional-chaining forms above, which yield a value instead of an error.
 |---|---|---|
 | `plugin.access` | type `plugin`, ref = plugin name | core, before serving a plugin |
 | `catalog.entity.read` | type `catalog-entity`, ref = entity ref, attributes = the full entity | catalog plugins |
+| `catalog.problems.read` | none | catalog plugins, for the problems endpoint and page |
 | `permission.policy.read` | none | this plugin's UI and API |
 
 ## Starter policy set
@@ -224,7 +225,20 @@ metadata: { name: everyone-views }
 spec:
   role: viewer
   subjects: ["*"]
+---
+apiVersion: kigumi/v1
+kind: Policy
+metadata: { name: hide-policy-entities }
+spec:
+  rules:
+    - effect: deny
+      permissions: [catalog.entity.read]
+      resources: { types: [catalog-entity], kinds: [role, rolebinding, policy] }
+      when: '!("group:default/admins" in user.groups)'
 ```
+
+The last policy is only relevant with the catalog source: see the note under
+"Catalog source" on who can read policy entities.
 
 ## Config
 
@@ -237,6 +251,19 @@ spec:
   on every poll and reloaded when its documents changed.
 - `resourceGrants.allowedPermissions`: array of permission patterns, default
   `[]`. See above.
+
+### When changes apply
+
+No restart is needed. A change to the policy files (or the catalog documents)
+is picked up at the next poll, so a decision made by this plugin lags by up to
+`pollInterval` (default 10 s). With the catalog source add the catalog
+provider's own poll interval (catalog-fs `pollInterval`, default 5 s) before
+the change reaches this plugin.
+
+Core caches `plugin.access` answers for 10 s on top of that. A change to
+`plugin.access` therefore takes up to `pollInterval` + 10 s (about 20 s with the
+defaults). Permissions that plugins check on every request, such as
+`catalog.entity.read`, are not cached by core and take up to `pollInterval`.
 
 ### Catalog source
 
@@ -255,6 +282,12 @@ does a listing whose total changes while paging. This restriction matters: a cat
 namespace counted, whoever can create a Role or RoleBinding entity anywhere
 could grant themselves access. List only namespaces that few trusted people
 can write to, such as `kigumi-system`.
+
+Role, RoleBinding and Policy entities are ordinary catalog entities: under the
+starter policy anyone with `catalog.entity.read` can read them, which shows who
+holds which role. Restrict them to admins with a deny rule like the one in the
+starter set (`kinds: [role, rolebinding, policy]`, `when` the user is not in your
+admin group).
 
 The plugin reads the catalog as a system call (no user identity), so catalog
 read permissions do not hide these entities from it. If core answers
