@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 )
 
@@ -16,6 +17,7 @@ const (
 // config is the validated plugin configuration.
 type config struct {
 	Dirs                    []string // files sources, in order
+	CatalogNamespaces       []string // catalog source namespaces; nil without a catalog source
 	PollInterval            time.Duration
 	AllowedGrantPermissions []string // resourceGrants.allowedPermissions
 }
@@ -27,6 +29,9 @@ func parseConfig(raw []byte) (*config, error) {
 			Files *struct {
 				Dir string `json:"dir"`
 			} `json:"files"`
+			Catalog *struct {
+				Namespaces []string `json:"namespaces"`
+			} `json:"catalog"`
 		} `json:"sources"`
 		PollInterval  *string `json:"pollInterval"`
 		ResourceGrant *struct {
@@ -46,10 +51,30 @@ func parseConfig(raw []byte) (*config, error) {
 		return nil, errors.New("invalid config: sources must have at least one item")
 	}
 	for i, s := range in.Sources {
-		if s.Files == nil || s.Files.Dir == "" {
-			return nil, fmt.Errorf("invalid config: sources[%d] needs files.dir", i)
+		switch {
+		case s.Files != nil && s.Catalog != nil:
+			return nil, fmt.Errorf("invalid config: sources[%d] must be either files or catalog", i)
+		case s.Catalog != nil:
+			if c.CatalogNamespaces != nil {
+				return nil, errors.New("invalid config: at most one catalog source")
+			}
+			if len(s.Catalog.Namespaces) == 0 {
+				return nil, fmt.Errorf("invalid config: sources[%d] catalog.namespaces must have at least one item", i)
+			}
+			c.CatalogNamespaces = []string{}
+			for _, ns := range s.Catalog.Namespaces {
+				if ns == "" {
+					return nil, fmt.Errorf("invalid config: sources[%d] catalog.namespaces must not contain an empty name", i)
+				}
+				if !slices.Contains(c.CatalogNamespaces, ns) {
+					c.CatalogNamespaces = append(c.CatalogNamespaces, ns)
+				}
+			}
+		case s.Files != nil && s.Files.Dir != "":
+			c.Dirs = append(c.Dirs, s.Files.Dir)
+		default:
+			return nil, fmt.Errorf("invalid config: sources[%d] needs files.dir or catalog.namespaces", i)
 		}
-		c.Dirs = append(c.Dirs, s.Files.Dir)
 	}
 	if in.PollInterval != nil {
 		d, err := time.ParseDuration(*in.PollInterval)

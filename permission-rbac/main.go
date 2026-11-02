@@ -78,6 +78,7 @@ func runServer(addr, name, token, core, rawConfig string) error {
 	}
 	s := newServer(name, token, strings.TrimRight(core, "/")+jwksPathOnCore, nil)
 	defer s.Close()
+	s.core = &coreClient{base: strings.TrimRight(core, "/"), token: token}
 	if strings.TrimSpace(rawConfig) != "" {
 		if err := s.applyConfig([]byte(rawConfig)); err != nil {
 			slog.Error("ignoring invalid KIGUMI_CONFIG; waiting for config from core", "err", err)

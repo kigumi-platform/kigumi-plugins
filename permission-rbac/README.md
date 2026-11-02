@@ -228,12 +228,38 @@ spec:
 
 ## Config
 
-- `sources`: array with at least one `{"files": {"dir": "<path>"}}`. A relative
-  `dir` is relative to the plugin's working directory.
+- `sources`: array with at least one item: `{"files": {"dir": "<path>"}}` or
+  `{"catalog": {"namespaces": ["<ns>", ...]}}` (see below, at most one). A
+  relative `dir` is relative to the plugin's working directory. All sources feed
+  one policy set, so names must be unique across them.
 - `pollInterval`: duration string, default `10s`, minimum `1s`. Files are
-  reloaded when any path, size or mtime changed.
+  reloaded when any path, size or mtime changed; the catalog source is fetched
+  on every poll and reloaded when its documents changed.
 - `resourceGrants.allowedPermissions`: array of permission patterns, default
   `[]`. See above.
+
+### Catalog source
+
+The optional catalog source reads Role, RoleBinding and Policy documents as
+entities from `catalog.v1`, so policies can be managed in the catalog. The
+catalog provider must load these kinds; with catalog-fs set
+`extraKinds: [Role, RoleBinding, Policy]`. An entity becomes the document with
+its `kind`, `metadata.name` (and `description`) and `spec`; problems and the UI
+show its source as `catalog:<entity ref>` with line `0`.
+
+Only the listed `namespaces` are requested (kinds `role`, `rolebinding`,
+`policy`, 1000 per page), and entities from any other namespace are dropped.
+This restriction matters: a catalog is writable by many people, and if any
+namespace counted, whoever can create a Role or RoleBinding entity anywhere
+could grant themselves access. List only namespaces that few trusted people
+can write to, such as `kigumi-system`.
+
+The plugin reads the catalog as a system call (no user identity), so catalog
+read permissions do not hide these entities from it. If core answers
+`404 capability_not_found`, the reload is rejected with the problem "catalog
+source configured but no catalog.v1 provider". If the catalog is unavailable
+(`503`, timeout, other errors) the active policies stay in force and the
+problem is shown. Until a first full load succeeds, health is `503`.
 
 A new config push replaces the old one: the old poll loop stops and a new loader
 starts. Health is `503` until the new loader has a policy snapshot.
@@ -254,6 +280,7 @@ plugins:
     config:
       sources:
         - files: { dir: /etc/kigumi/policies }
+        - catalog: { namespaces: [kigumi-system] }
       pollInterval: 10s
       resourceGrants:
         allowedPermissions: [catalog.entity.read]
@@ -261,6 +288,10 @@ plugins:
 permissions:
   pluginAccess: true
 ```
+
+`catalog.v1` is optional for this plugin, so `kigumi.yml` needs no `requires`
+for it; add the catalog plugin with `extraKinds: [Role, RoleBinding, Policy]`
+when you use the catalog source.
 
 ## API
 

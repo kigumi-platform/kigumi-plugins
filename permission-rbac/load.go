@@ -188,11 +188,13 @@ type snapshot struct {
 // rejected: the previous snapshot stays in force and the problems are kept for
 // display.
 type loader struct {
-	dirs []string
+	dirs    []string
+	catalog *catalogFetcher // nil without a catalog source
 
 	mu       sync.Mutex // serializes reloads
 	lastScan [][]fileInfo
 	scanned  bool
+	lastCat  string // hash of the catalog entities of the last attempt
 
 	snap atomic.Pointer[snapshot]
 }
@@ -257,6 +259,7 @@ func (l *loader) Reload() bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	var srcs []source
+	var catEntities []catalogEntity
 	var scans [][]fileInfo
 	scanProblems := false
 	for _, dir := range l.dirs {
@@ -282,11 +285,32 @@ func (l *loader) Reload() bool {
 		scans = append(scans, res.files)
 		scanProblems = scanProblems || len(res.problems) > 0
 	}
-	if l.scanned && sameScans(l.lastScan, scans) && !scanProblems {
+	changed := !l.scanned || !sameScans(l.lastScan, scans) || scanProblems
+	catHash := ""
+	if l.catalog != nil {
+		// The catalog has no mtime, so it is fetched on every poll and compared.
+		var err error
+		catEntities, err = l.catalog.fetch(context.Background())
+		if err != nil {
+			l.scanned, l.lastScan = false, nil // retry on the next poll
+			// No provider, an outage or a bad answer all leave the active set
+			// as it is; the problem is shown and health follows the set.
+			l.fail([]Problem{{Source: catalogSource, Message: err.Error()}})
+			return true
+		}
+		catHash = catalogHash(catEntities)
+		changed = changed || catHash != l.lastCat
+	}
+	if !changed {
 		return false
 	}
-	l.scanned, l.lastScan = true, scans
+	l.scanned, l.lastScan, l.lastCat = true, scans, catHash
 	docs, probs := gather(srcs)
+	if l.catalog != nil {
+		cd, cp := catalogDocuments(catEntities)
+		docs = append(docs, cd...)
+		probs = append(probs, cp...)
+	}
 	set, bp := Build(docs)
 	probs = append(probs, bp...)
 	sortProblems(probs)

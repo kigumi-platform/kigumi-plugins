@@ -31,6 +31,7 @@ type server struct {
 	name     string
 	token    [sha256.Size]byte // sha256 of the bearer token, compared in constant time
 	verifier *verifier
+	core     *coreClient // for the catalog source; nil = not available
 	api      *http.ServeMux
 	// newTicker is replaceable so tests can drive polling without sleeping.
 	newTicker func(time.Duration) (<-chan time.Time, func())
@@ -146,6 +147,12 @@ func (s *server) applyConfig(raw []byte) error {
 	// loader; a config without a snapshot is swapped in anyway so health tells
 	// the truth.
 	l := newLoader(c.Dirs...)
+	if c.CatalogNamespaces != nil {
+		if s.core == nil {
+			return errors.New("invalid config: a catalog source needs KIGUMI_CORE")
+		}
+		l.catalog = &catalogFetcher{core: s.core, namespaces: c.CatalogNamespaces}
+	}
 	l.Reload()
 	ctx, cancel := context.WithCancel(context.Background())
 	s.mu.Lock()
@@ -196,6 +203,7 @@ func (s *server) handleManifest(w http.ResponseWriter, r *http.Request) {
 		"version":     pluginVersion,
 		"description": "Role-based permissions: roles, role bindings and allow/deny policies with CEL conditions",
 		"provides":    []string{"permission.v1"},
+		"optional":    []string{"catalog.v1"},
 		"mount":       fallbackPrefix,
 		"runtime":     map[string]any{"localFs": true},
 		"ui":          map[string]any{"entry": "/", "nav": map[string]any{"label": "Permissions", "icon": "shield", "order": 90}},
@@ -207,12 +215,21 @@ func (s *server) handleManifest(w http.ResponseWriter, r *http.Request) {
 				"sources": map[string]any{
 					"type":        "array",
 					"minItems":    1,
-					"description": "Where policy documents are read from",
+					"description": "Where policy documents are read from: files directories and at most one catalog source",
 					"items": map[string]any{
 						"type":                 "object",
 						"additionalProperties": false,
-						"required":             []string{"files"},
+						"minProperties":        1,
+						"maxProperties":        1,
 						"properties": map[string]any{
+							"catalog": map[string]any{
+								"type":                 "object",
+								"additionalProperties": false,
+								"required":             []string{"namespaces"},
+								"properties": map[string]any{
+									"namespaces": map[string]any{"type": "array", "minItems": 1, "items": map[string]any{"type": "string", "minLength": 1}, "description": "Catalog namespaces to read Role, RoleBinding and Policy entities from; no other namespace is requested. The catalog needs extraKinds: [Role, RoleBinding, Policy]"},
+								},
+							},
 							"files": map[string]any{
 								"type":                 "object",
 								"additionalProperties": false,
