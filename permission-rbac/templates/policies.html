@@ -1,0 +1,51 @@
+{{define "title"}}Policies{{end}}
+{{define "content"}}
+{{with .Data}}
+<h1>Permissions</h1>
+<p class="muted">Last loaded at {{if .LoadedAt.IsZero}}never{{else}}{{.LoadedAt.UTC.Format "2006-01-02 15:04:05 MST"}}{{end}}</p>
+
+<h2>Problems</h2>
+{{if .Problems}}
+<table>
+<thead><tr><th>Source</th><th>Line</th><th>Message</th></tr></thead>
+<tbody>
+{{range .Problems}}<tr><td>{{if .Source}}{{.Source}}{{else}}<span class="muted">(root)</span>{{end}}</td><td>{{if .Line}}{{.Line}}{{end}}</td><td>{{.Message}}</td></tr>
+{{end}}
+</tbody>
+</table>
+{{else}}<p class="muted">No problems.</p>{{end}}
+
+<h2>Roles</h2>
+{{if .Roles}}
+<table>
+<thead><tr><th>Name</th><th>Permissions</th></tr></thead>
+<tbody>
+{{range .Roles}}<tr><td>{{.Name}}{{if .Description}}<br><span class="muted">{{.Description}}</span>{{end}}</td><td>{{range .Permissions}}<code>{{.}}</code> {{else}}<span class="muted">(none)</span>{{end}}</td></tr>
+{{end}}
+</tbody>
+</table>
+{{else}}<p class="muted">No roles.</p>{{end}}
+
+<h2>Role bindings</h2>
+{{if .Bindings}}
+<table>
+<thead><tr><th>Name</th><th>Role</th><th>Subjects</th><th>Scope</th><th>Condition</th></tr></thead>
+<tbody>
+{{range .Bindings}}<tr><td>{{.Name}}</td><td>{{.Role}}</td><td>{{range .Subjects}}<code>{{.}}</code> {{end}}</td><td>{{with .Scope}}{{.}}{{else}}<span class="muted">any</span>{{end}}</td><td>{{if .When}}<code>{{.When}}</code>{{end}}</td></tr>
+{{end}}
+</tbody>
+</table>
+{{else}}<p class="muted">No role bindings.</p>{{end}}
+
+<h2>Policies</h2>
+{{if .Policies}}
+<table>
+<thead><tr><th>Policy</th><th>Rule</th><th>Effect</th><th>Subjects</th><th>Permissions</th><th>Scope</th><th>Condition</th></tr></thead>
+<tbody>
+{{range $p := .Policies}}{{range .Rules}}<tr><td>{{$p.Name}}</td><td>#{{.Index}}</td><td>{{.Effect}}</td><td>{{range .Subjects}}<code>{{.}}</code> {{end}}</td><td>{{range .Permissions}}<code>{{.}}</code> {{end}}</td><td>{{with .Scope}}{{.}}{{else}}<span class="muted">any</span>{{end}}</td><td>{{if .When}}<code>{{.When}}</code>{{end}}</td></tr>
+{{end}}{{end}}
+</tbody>
+</table>
+{{else}}<p class="muted">No policies.</p>{{end}}
+{{end}}
+{{end}}

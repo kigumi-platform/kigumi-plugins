@@ -1,0 +1,328 @@
+package main
+
+import (
+	"context"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"net/http"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+const (
+	pluginVersion  = "0.1.0"
+	maxBodyBytes   = 1 << 20
+	maxChecks      = 1000
+	policyReadPerm = "permission.policy.read"
+)
+
+// running is one applied configuration: its loader and the goroutine polling it.
+type running struct {
+	cfg    *config
+	loader *loader
+}
+
+type server struct {
+	name     string
+	token    [sha256.Size]byte // sha256 of the bearer token, compared in constant time
+	verifier *verifier
+	api      *http.ServeMux
+	// newTicker is replaceable so tests can drive polling without sleeping.
+	newTicker func(time.Duration) (<-chan time.Time, func())
+
+	mu     sync.Mutex
+	cur    *running
+	cancel context.CancelFunc // stops the current poll loop
+	wg     sync.WaitGroup
+}
+
+// newServer builds a server for plugin name. jwksURL is core's JWKS endpoint;
+// client fetches it (nil = default with a 2 s timeout).
+func newServer(name, token, jwksURL string, client *http.Client) *server {
+	s := &server{
+		name:      name,
+		token:     sha256.Sum256([]byte(token)),
+		verifier:  &verifier{keys: newKeyStore(jwksURL, client), audience: name},
+		newTicker: realTicker,
+	}
+	s.api = http.NewServeMux()
+	s.api.HandleFunc("GET /_kigumi/manifest", s.handleManifest)
+	s.api.HandleFunc("GET /_kigumi/health", s.handleHealth)
+	s.api.HandleFunc("PUT /_kigumi/config", s.handleConfig)
+	s.api.HandleFunc("POST /_kigumi/cap/permission.v1/authorize", s.handleAuthorize)
+	s.api.HandleFunc("/_kigumi/", func(w http.ResponseWriter, r *http.Request) {
+		writeError(w, http.StatusNotFound, "not_found", "no such endpoint")
+	})
+	return s
+}
+
+func realTicker(d time.Duration) (<-chan time.Time, func()) {
+	t := time.NewTicker(d)
+	return t.C, t.Stop
+}
+
+// Close stops the poll loop.
+func (s *server) Close() {
+	s.mu.Lock()
+	if s.cancel != nil {
+		s.cancel()
+	}
+	s.mu.Unlock()
+	s.wg.Wait()
+}
+
+// current returns the applied configuration, or nil before the first push.
+func (s *server) current() *running {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.cur
+}
+
+// policies returns the active policy set and its config, or nil before the
+// first successful load.
+func (s *server) policies() (*PolicySet, *running) {
+	r := s.current()
+	if r == nil {
+		return nil, nil
+	}
+	return r.loader.Current(), r
+}
+
+// ServeHTTP checks the bearer token on every request before routing.
+func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if !s.tokenOK(r) {
+		w.Header().Set("WWW-Authenticate", "Bearer")
+		writeError(w, http.StatusUnauthorized, "unauthorized", "missing or invalid plugin token")
+		return
+	}
+	switch {
+	case strings.HasPrefix(r.URL.Path, "/_kigumi/"):
+		s.api.ServeHTTP(w, r)
+	case strings.HasPrefix(r.URL.Path, "/api/"):
+		s.serveAPI(w, r)
+	default:
+		s.serveUI(w, r)
+	}
+}
+
+func (s *server) tokenOK(r *http.Request) bool {
+	h := r.Header.Get("Authorization")
+	const prefix = "Bearer "
+	if len(h) <= len(prefix) || !strings.EqualFold(h[:len(prefix)], prefix) {
+		return false
+	}
+	got := sha256.Sum256([]byte(h[len(prefix):]))
+	return subtle.ConstantTimeCompare(got[:], s.token[:]) == 1
+}
+
+func writeJSON(w http.ResponseWriter, code int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(code)
+	json.NewEncoder(w).Encode(v)
+}
+
+func writeError(w http.ResponseWriter, code int, errCode, msg string) {
+	writeJSON(w, code, map[string]any{"error": map[string]string{"code": errCode, "message": msg}})
+}
+
+// ---- config ----
+
+// applyConfig validates raw and starts a loader for it, stopping the previous
+// one. Until the new loader has a snapshot the plugin is not ready. An invalid
+// config changes nothing.
+func (s *server) applyConfig(raw []byte) error {
+	c, err := parseConfig(raw)
+	if err != nil {
+		return err
+	}
+	l := newLoader(c.Dirs...)
+	ctx, cancel := context.WithCancel(context.Background())
+	s.mu.Lock()
+	if s.cancel != nil {
+		s.cancel()
+	}
+	s.cur, s.cancel = &running{cfg: c, loader: l}, cancel
+	ticks, stop := s.newTicker(c.PollInterval)
+	s.wg.Add(1)
+	s.mu.Unlock()
+
+	l.Reload()
+	if probs := l.Problems(); len(probs) > 0 {
+		slog.Warn("policies have problems", "count", len(probs))
+	}
+	go func() {
+		defer s.wg.Done()
+		defer stop()
+		l.Run(ctx, ticks)
+	}()
+	return nil
+}
+
+func (s *server) handleConfig(w http.ResponseWriter, r *http.Request) {
+	raw, err := io.ReadAll(io.LimitReader(r.Body, maxBodyBytes))
+	if err == nil {
+		err = s.applyConfig(raw)
+	}
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_config", err.Error())
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *server) handleHealth(w http.ResponseWriter, r *http.Request) {
+	ps, run := s.policies()
+	switch {
+	case run == nil:
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"status": "not configured"})
+	case ps == nil:
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"status": "policies not loaded"})
+	default:
+		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+	}
+}
+
+func (s *server) handleManifest(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]any{
+		"apiVersion":  "kigumi/v1",
+		"name":        s.name,
+		"version":     pluginVersion,
+		"description": "Role-based permissions: roles, role bindings and allow/deny policies with CEL conditions",
+		"provides":    []string{"permission.v1"},
+		"mount":       fallbackPrefix,
+		"runtime":     map[string]any{"localFs": true},
+		"ui":          map[string]any{"entry": "/", "nav": map[string]any{"label": "Permissions", "icon": "shield", "order": 90}},
+		"configSchema": map[string]any{
+			"type":                 "object",
+			"additionalProperties": false,
+			"required":             []string{"sources"},
+			"properties": map[string]any{
+				"sources": map[string]any{
+					"type":        "array",
+					"minItems":    1,
+					"description": "Where policy documents are read from",
+					"items": map[string]any{
+						"type":                 "object",
+						"additionalProperties": false,
+						"required":             []string{"files"},
+						"properties": map[string]any{
+							"files": map[string]any{
+								"type":                 "object",
+								"additionalProperties": false,
+								"required":             []string{"dir"},
+								"properties": map[string]any{
+									"dir": map[string]any{"type": "string", "minLength": 1, "description": "Directory with Role, RoleBinding and Policy YAML files, read recursively; relative to the plugin's working directory"},
+								},
+							},
+						},
+					},
+				},
+				"pollInterval": map[string]any{"type": "string", "default": "10s", "description": "How often to check for changed files, as a Go duration of at least 1s"},
+				"resourceGrants": map[string]any{
+					"type":                 "object",
+					"additionalProperties": false,
+					"properties": map[string]any{
+						"allowedPermissions": map[string]any{
+							"type":        "array",
+							"items":       map[string]any{"type": "string"},
+							"default":     []string{},
+							"description": "Permission patterns a resource may grant itself through metadata.access; empty disables resource-side grants",
+						},
+					},
+				},
+			},
+		},
+	})
+}
+
+// ---- authorize ----
+
+type authorizeRequest struct {
+	Checks []struct {
+		Permission string `json:"permission"`
+		Resource   *struct {
+			Type       string         `json:"type"`
+			Ref        string         `json:"ref"`
+			Attributes map[string]any `json:"attributes"`
+		} `json:"resource"`
+	} `json:"checks"`
+}
+
+type authorizeResult struct {
+	Allow  bool   `json:"allow"`
+	Reason string `json:"reason"`
+}
+
+// identityFrom verifies the request's identity token and writes the error
+// response itself when it cannot. ok is false after a response was written.
+func (s *server) identityFrom(w http.ResponseWriter, r *http.Request) (id Identity, ok bool) {
+	tok := r.Header.Get(identityHeader)
+	if tok == "" {
+		writeError(w, http.StatusBadRequest, errNoIdentity, "a permission check needs X-Kigumi-Identity")
+		return id, false
+	}
+	id, err := s.verifier.Verify(r.Context(), tok)
+	switch {
+	case err == nil:
+		return id, true
+	case errors.Is(err, errKeysUnavailable):
+		writeError(w, http.StatusServiceUnavailable, errIdentityDown, "cannot fetch core's identity keys")
+	default:
+		writeError(w, http.StatusUnauthorized, errBadIdentity, "the identity token is not valid")
+	}
+	return id, false
+}
+
+func (s *server) handleAuthorize(w http.ResponseWriter, r *http.Request) {
+	id, ok := s.identityFrom(w, r)
+	if !ok {
+		return
+	}
+	var req authorizeRequest
+	body := http.MaxBytesReader(w, r.Body, maxBodyBytes)
+	dec := json.NewDecoder(body)
+	if err := dec.Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "bad_request", "malformed request body")
+		return
+	}
+	if dec.More() {
+		writeError(w, http.StatusBadRequest, "bad_request", "malformed request body: trailing data")
+		return
+	}
+	if n := len(req.Checks); n < 1 || n > maxChecks {
+		writeError(w, http.StatusBadRequest, "bad_request", "checks must have 1 to 1000 items")
+		return
+	}
+	checks := make([]Check, len(req.Checks))
+	for i, c := range req.Checks {
+		if !ValidPermission(c.Permission) {
+			writeError(w, http.StatusBadRequest, "bad_request", "checks["+strconv.Itoa(i)+"]: invalid permission name")
+			return
+		}
+		checks[i].Permission = c.Permission
+		if c.Resource != nil {
+			if c.Resource.Type == "" || c.Resource.Ref == "" {
+				writeError(w, http.StatusBadRequest, "bad_request", "checks["+strconv.Itoa(i)+"]: resource needs type and ref")
+				return
+			}
+			checks[i].Resource = &Resource{Type: c.Resource.Type, Ref: c.Resource.Ref, Attributes: c.Resource.Attributes}
+		}
+	}
+	ps, run := s.policies()
+	if ps == nil {
+		writeError(w, http.StatusServiceUnavailable, "policies_unavailable", "policies are not loaded")
+		return
+	}
+	results := make([]authorizeResult, len(checks))
+	for i, c := range checks {
+		d := ps.Decide(id, c, run.cfg.AllowedGrantPermissions)
+		results[i] = authorizeResult{d.Allow, d.Reason}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"results": results})
+}

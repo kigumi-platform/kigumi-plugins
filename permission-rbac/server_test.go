@@ -1,0 +1,301 @@
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+)
+
+func configured(t *testing.T) *rig {
+	t.Helper()
+	r := newRig(t)
+	r.configure(t, map[string]string{"p.yaml": testPolicies}, "")
+	return r
+}
+
+func TestTokenRequiredOnEveryRoute(t *testing.T) {
+	r := configured(t)
+	routes := [][2]string{
+		{"GET", "/_kigumi/manifest"}, {"GET", "/_kigumi/health"}, {"PUT", "/_kigumi/config"},
+		{"POST", "/_kigumi/cap/permission.v1/authorize"}, {"GET", "/_kigumi/nothing"},
+		{"GET", "/permissions/"}, {"GET", "/permissions"}, {"GET", "/api/permissions/policies"},
+		{"POST", "/api/permissions/policies"}, {"GET", "/other"},
+	}
+	for _, rt := range routes {
+		for _, tok := range []string{"", "wrong"} {
+			rec := call(r.s, rt[0], rt[1], "{}", tok)
+			if rec.Code != 401 || errCode(t, rec) != "unauthorized" {
+				t.Errorf("%s %s token %q: %d %s", rt[0], rt[1], tok, rec.Code, rec.Body)
+			}
+		}
+	}
+	// A bearer token without the scheme or with a bad scheme.
+	rec := call(r.s, "GET", "/_kigumi/health", "", "", "Authorization", testToken)
+	if rec.Code != 401 {
+		t.Errorf("no scheme: %d", rec.Code)
+	}
+}
+
+func TestManifest(t *testing.T) {
+	r := newRig(t)
+	rec := call(r.s, "GET", "/_kigumi/manifest", "", testToken)
+	if rec.Code != 200 {
+		t.Fatal(rec.Code)
+	}
+	var m struct {
+		Name     string
+		Provides []string
+		Mount    string
+		Runtime  struct{ LocalFs bool }
+		UI       struct {
+			Entry string
+			Nav   struct{ Label string }
+		}
+		ConfigSchema map[string]any
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &m); err != nil {
+		t.Fatal(err)
+	}
+	if m.Name != testPlugin || len(m.Provides) != 1 || m.Provides[0] != "permission.v1" || m.Mount != "/permissions" ||
+		!m.Runtime.LocalFs || m.UI.Entry != "/" || m.UI.Nav.Label != "Permissions" || m.ConfigSchema["type"] != "object" {
+		t.Errorf("manifest = %+v", m)
+	}
+	// The name follows KIGUMI_PLUGIN_NAME.
+	s := newServer("rbac-2", testToken, "http://x", nil)
+	var m2 struct{ Name string }
+	json.Unmarshal(call(s, "GET", "/_kigumi/manifest", "", testToken).Body.Bytes(), &m2)
+	if m2.Name != "rbac-2" {
+		t.Errorf("name = %q", m2.Name)
+	}
+}
+
+func TestHealthAndConfig(t *testing.T) {
+	r := newRig(t)
+	health := func() int { return call(r.s, "GET", "/_kigumi/health", "", testToken).Code }
+	if health() != 503 {
+		t.Fatal("healthy before config")
+	}
+	for _, bad := range []string{`{}`, `{"sources":[]}`, `not json`, `{"sources":[{"files":{"dir":"/x"}}],"extra":1}`} {
+		rec := call(r.s, "PUT", "/_kigumi/config", bad, testToken)
+		if rec.Code != 400 || errCode(t, rec) != "invalid_config" {
+			t.Errorf("%q: %d %s", bad, rec.Code, rec.Body)
+		}
+	}
+	if health() != 503 {
+		t.Fatal("healthy after only invalid configs")
+	}
+	// A directory that does not exist: configured but no snapshot, so 503.
+	rec := call(r.s, "PUT", "/_kigumi/config", `{"sources":[{"files":{"dir":"/nonexistent-dir-xyz"}}]}`, testToken)
+	if rec.Code != 204 || health() != 503 {
+		t.Fatalf("missing dir: %d health %d", rec.Code, health())
+	}
+	dir := t.TempDir()
+	write(t, dir+"/p.yaml", testPolicies)
+	rec = call(r.s, "PUT", "/_kigumi/config", fmt.Sprintf(`{"sources":[{"files":{"dir":%q}}]}`, dir), testToken)
+	if rec.Code != 204 || health() != 200 {
+		t.Fatalf("good dir: %d health %d", rec.Code, health())
+	}
+}
+
+// A new config stops the old poll loop, starts a new one, and the plugin is not
+// ready until the new loader has a snapshot.
+func TestConfigRestart(t *testing.T) {
+	r := newRig(t)
+	ft := &fakeTicks{ch: make(chan time.Time)}
+	r.s.newTicker = ft.newTicker
+	good, bad := t.TempDir(), t.TempDir()
+	write(t, good+"/p.yaml", roleDoc("one"))
+	write(t, bad+"/p.yaml", "kind: Nope\n")
+	health := func() int { return call(r.s, "GET", "/_kigumi/health", "", testToken).Code }
+
+	r.push(t, good, `,"pollInterval":"3s"`)
+	if health() != 200 || ft.interval != 3*time.Second {
+		t.Fatalf("health %d interval %v", health(), ft.interval)
+	}
+	oldLoader := r.s.current().loader
+	// Restart onto a directory that never loads: not ready again.
+	r.push(t, bad, "")
+	if health() != 503 {
+		t.Fatal("ready with a new config whose policies do not load")
+	}
+	if r.s.current().loader == oldLoader {
+		t.Fatal("loader not replaced")
+	}
+	// The old loop is gone: ticks reach only the new loader. Make the old
+	// directory change and tick; the new loader must stay without a snapshot.
+	write(t, good+"/q.yaml", roleDoc("two"))
+	ft.ch <- time.Now()
+	ft.ch <- time.Now()
+	if health() != 503 {
+		t.Fatal("old directory leaked into the new loader")
+	}
+	// Fixing the new directory and ticking makes it ready.
+	write(t, bad+"/p.yaml", roleDoc("fixed"))
+	ft.ch <- time.Now()
+	ft.ch <- time.Now()
+	if health() != 200 {
+		t.Fatal("not ready after fix")
+	}
+}
+
+type checkJSON = map[string]any
+
+func authorize(r *rig, tok, body string) (int, map[string]any) {
+	var hdr []string
+	if tok != "" {
+		hdr = []string{"X-Kigumi-Identity", tok}
+	}
+	rec := call(r.s, "POST", "/_kigumi/cap/permission.v1/authorize", body, testToken, hdr...)
+	var out map[string]any
+	json.Unmarshal(rec.Body.Bytes(), &out)
+	return rec.Code, out
+}
+
+func codeOf(out map[string]any) string {
+	e, _ := out["error"].(map[string]any)
+	c, _ := e["code"].(string)
+	return c
+}
+
+func TestAuthorize(t *testing.T) {
+	r := configured(t)
+	admin := r.token(t, "User:default/root", "Group:default/admins")
+	plain := r.token(t, "user:default/bob")
+	mallory := r.token(t, "user:default/mallory")
+
+	prod := `{"type":"catalog-entity","ref":"component:default/pay","attributes":{"spec":{"lifecycle":"production"}}}`
+	dev := `{"type":"catalog-entity","ref":"component:default/pay","attributes":{"spec":{"lifecycle":"dev"}}}`
+	cases := []struct {
+		name   string
+		tok    string
+		body   string
+		want   []authorizeResult
+		status int
+	}{
+		{"admin group gets everything", admin, `{"checks":[{"permission":"anything.at.all"}]}`,
+			[]authorizeResult{{true, "rolebinding/admins"}}, 200},
+		{"plain user reads, nothing else, in order", plain,
+			`{"checks":[{"permission":"catalog.entity.read","resource":` + dev + `},{"permission":"catalog.entity.delete"},{"permission":"catalog.entity.read"}]}`,
+			[]authorizeResult{{true, "rolebinding/everyone-views"}, {false, "default-deny"}, {true, "rolebinding/everyone-views"}}, 200},
+		{"deny rule with condition", mallory, `{"checks":[{"permission":"catalog.entity.read","resource":` + prod + `},{"permission":"catalog.entity.read","resource":` + dev + `}]}`,
+			[]authorizeResult{{false, "policy/lockdown#0"}, {true, "rolebinding/everyone-views"}}, 200},
+		{"resource attributes optional", plain, `{"checks":[{"permission":"catalog.entity.read","resource":{"type":"catalog-entity","ref":"component:default/x"}}]}`,
+			[]authorizeResult{{true, "rolebinding/everyone-views"}}, 200},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := call(r.s, "POST", "/_kigumi/cap/permission.v1/authorize", tc.body, testToken, "X-Kigumi-Identity", tc.tok, "X-Kigumi-Caller", "kigumi")
+			if rec.Code != tc.status {
+				t.Fatalf("%d %s", rec.Code, rec.Body)
+			}
+			var out struct{ Results []authorizeResult }
+			if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+				t.Fatal(err)
+			}
+			if fmt.Sprint(out.Results) != fmt.Sprint(tc.want) {
+				t.Errorf("results = %v, want %v", out.Results, tc.want)
+			}
+		})
+	}
+}
+
+func TestAuthorizeErrors(t *testing.T) {
+	r := configured(t)
+	good := r.token(t, "user:default/bob")
+	expired := mint(t, tokenSpec{sub: "user:default/bob", exp: -time.Hour, key: r.key})
+	wrongAud := mint(t, tokenSpec{sub: "user:default/bob", aud: "catalog-fs", key: r.key})
+	wrongAlg := mint(t, tokenSpec{sub: "user:default/bob", method: jwtHS256(), key: []byte("k")})
+	unknownKid := mint(t, tokenSpec{sub: "user:default/bob", kid: "rotated-away", key: r.key})
+
+	many := func(n int) string {
+		return `{"checks":[` + strings.TrimSuffix(strings.Repeat(`{"permission":"a.b"},`, n), ",") + `]}`
+	}
+	ok := `{"checks":[{"permission":"a.b"}]}`
+	cases := []struct {
+		name   string
+		tok    string
+		body   string
+		status int
+		code   string
+	}{
+		{"no identity", "", ok, 400, "identity_required"},
+		{"garbage identity", "xyz", ok, 401, "invalid_identity"},
+		{"expired", expired, ok, 401, "invalid_identity"},
+		{"wrong aud", wrongAud, ok, 401, "invalid_identity"},
+		{"wrong alg", wrongAlg, ok, 401, "invalid_identity"},
+		{"unknown kid after refetch", unknownKid, ok, 401, "invalid_identity"},
+		{"not json", good, `nope`, 400, "bad_request"},
+		{"trailing data", good, ok + ` {}`, 400, "bad_request"},
+		{"no checks", good, `{"checks":[]}`, 400, "bad_request"},
+		{"missing checks", good, `{}`, 400, "bad_request"},
+		{"1001 checks", good, many(1001), 400, "bad_request"},
+		{"1000 checks", good, many(1000), 200, ""},
+		{"bad permission names the index", good, `{"checks":[{"permission":"a.b"},{"permission":"Bad_Name"}]}`, 400, "bad_request"},
+		{"single segment permission", good, `{"checks":[{"permission":"read"}]}`, 400, "bad_request"},
+		{"resource without ref", good, `{"checks":[{"permission":"a.b","resource":{"type":"x"}}]}`, 400, "bad_request"},
+		{"body over 1 MiB", good, `{"checks":[{"permission":"a.b","resource":{"type":"x","ref":"y","attributes":{"a":"` + strings.Repeat("x", 1<<20) + `"}}}]}`, 400, "bad_request"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			code, out := authorize(r, tc.tok, tc.body)
+			if code != tc.status || codeOf(out) != tc.code {
+				t.Errorf("%d %v, want %d %s", code, out, tc.status, tc.code)
+			}
+		})
+	}
+	if _, out := authorize(r, good, `{"checks":[{"permission":"a.b"},{"permission":"Bad_Name"}]}`); !strings.Contains(fmt.Sprint(out), "checks[1]") {
+		t.Errorf("message does not name the index: %v", out)
+	}
+
+	t.Run("identity keys unavailable", func(t *testing.T) {
+		r2 := newRig(t)
+		r2.configure(t, map[string]string{"p.yaml": testPolicies}, "")
+		r2.core.setDown(true)
+		code, out := authorize(r2, r2.token(t, "user:default/bob"), ok)
+		if code != 503 || codeOf(out) != "identity_unavailable" {
+			t.Errorf("%d %v", code, out)
+		}
+	})
+	t.Run("policies not loaded", func(t *testing.T) {
+		r2 := newRig(t)
+		code, out := authorize(r2, r2.token(t, "user:default/bob"), ok)
+		if code != 503 || codeOf(out) != "policies_unavailable" {
+			t.Errorf("not configured: %d %v", code, out)
+		}
+		r2.push(t, "/nonexistent-dir-xyz", "")
+		code, out = authorize(r2, r2.token(t, "user:default/bob"), ok)
+		if code != 503 || codeOf(out) != "policies_unavailable" {
+			t.Errorf("no snapshot: %d %v", code, out)
+		}
+	})
+	t.Run("wrong method", func(t *testing.T) {
+		if rec := call(r.s, "GET", "/_kigumi/cap/permission.v1/authorize", "", testToken); rec.Code != http.StatusNotFound {
+			t.Errorf("GET: %d", rec.Code)
+		}
+	})
+}
+
+func TestResourceGrantsFromConfig(t *testing.T) {
+	r := newRig(t)
+	r.configure(t, map[string]string{"p.yaml": testPolicies + `---
+apiVersion: kigumi/v1
+kind: Role
+metadata: {name: handle}
+spec: {permissions: []}
+---
+apiVersion: kigumi/v1
+kind: RoleBinding
+metadata: {name: bob-handle}
+spec: {role: handle, subjects: [user:default/bob]}
+`}, `,"resourceGrants":{"allowedPermissions":["catalog.entity.update"]}`)
+	tok := r.token(t, "user:default/bob")
+	res := `{"type":"catalog-entity","ref":"component:default/x","attributes":{"metadata":{"access":[{"role":"handle","permissions":["catalog.entity.*"]}]}}}`
+	_, out := authorize(r, tok, `{"checks":[{"permission":"catalog.entity.update","resource":`+res+`},{"permission":"catalog.entity.delete","resource":`+res+`}]}`)
+	got := fmt.Sprint(out["results"])
+	if !strings.Contains(got, "map[allow:true reason:resource-access#0]") || !strings.Contains(got, "map[allow:false reason:default-deny]") {
+		t.Errorf("results = %s", got)
+	}
+}
