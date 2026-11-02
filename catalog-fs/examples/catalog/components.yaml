@@ -1,0 +1,35 @@
+# Software owned by the teams in org.yaml.
+apiVersion: kigumi/v1
+kind: System
+metadata: {name: billing, description: Everything that takes money}
+spec:
+  owner: dev
+---
+apiVersion: kigumi/v1
+kind: Component
+metadata:
+  name: payments
+  description: Card payment service
+  # Resource-side grant (permission-rbac): holders of the payments-maintainer
+  # role may update this entity. Only applies when the permission matches
+  # resourceGrants.allowedPermissions in the permission-rbac config.
+  access:
+    - role: payments-maintainer
+      permissions: [catalog.entity.update]
+spec:
+  type: service
+  lifecycle: production
+  owner: dev
+  system: billing
+---
+apiVersion: kigumi/v1
+kind: Component
+metadata:
+  name: ledger
+  description: Internal ledger, admins only
+  labels: {tier: restricted}  # hidden from non-admins by the restricted-admins-only policy
+spec:
+  type: service
+  lifecycle: production
+  owner: admins
+  system: billing

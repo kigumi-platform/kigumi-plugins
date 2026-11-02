@@ -1,0 +1,44 @@
+# End-to-end demo: auth-basic login, users and groups from the catalog-fs
+# example catalog, permission-rbac with policies from files and from the
+# catalog, and the plugin access check on. Start it with ./run.sh, which builds
+# the plugins, creates the users and runs core from this directory.
+#
+# `run` paths are relative to this file; plugin config paths (`root`, `dir`)
+# are relative to the working directory, which run.sh sets to this directory.
+apiVersion: kigumi/v1
+
+server:
+  listen: 127.0.0.1:8080
+  dataDir: data                  # relative to this file
+
+auth:
+  guest: false
+  users: catalog                 # groups and profile from the User entity; auth-basic only checks passwords
+
+permissions:
+  pluginAccess: true             # ask permission-rbac before opening each plugin
+
+plugins:
+  - name: auth-basic
+    run: ../../auth-basic/bin/auth-basic
+    config:
+      secureCookie: false        # plain HTTP on localhost
+
+  - name: catalog-fs
+    run: ../../catalog-fs/bin/catalog-fs
+    config:
+      root: ../../catalog-fs/examples/catalog
+      extraKinds: [Role, RoleBinding, Policy]   # serve policy entities for permission-rbac
+      pollInterval: 2s
+
+  - name: permission-rbac
+    run: ../../permission-rbac/bin/permission-rbac
+    requires: [catalog.v1]       # the catalog source needs catalog.v1 before it starts
+    config:
+      pollInterval: 2s
+      sources:
+        - files: {dir: ../../permission-rbac/examples/policies}   # starter set
+        - files: {dir: policies}                                  # demo additions
+        - catalog: {namespaces: [kigumi-system]}                  # catalog-fs examples/catalog/kigumi-system
+      resourceGrants:
+        allowedPermissions: [catalog.entity.update]   # what metadata.access may grant

@@ -172,6 +172,17 @@ The header shows the signed-in user, read from the `X-Kigumi-Identity` token for
 
 Bad input never stops the plugin; it is reported at `/catalog/problems` and by the `problems` operation, each with the file (`source`, relative to `root`), the `line` where the YAML document starts (`0` if unknown) and a message. Reported: invalid YAML, a document that is not a mapping, missing or unsupported `apiVersion`, missing or unknown `kind`, missing or invalid `metadata.name` and `namespace`, malformed refs, duplicate entities (the first file in path order wins) and refs to entities that do not exist (the relation is still listed).
 
+## Example
+
+`examples/catalog/` is a small catalog: groups `admins` and `dev`, users
+`alice` and `bob`, system `billing` with components `payments` (with a
+`metadata.access` grant) and `ledger` (`tier: restricted`), and in
+`kigumi-system/` the Role, RoleBinding and Policy entities that the
+permission-rbac catalog source reads. Load it with
+`extraKinds: [Role, RoleBinding, Policy]`; without those kinds the policy files
+show up as problems. A test keeps it loading cleanly. `../examples/demo` runs
+it with auth-basic and permission-rbac.
+
 ## Build and test
 
 ```sh
