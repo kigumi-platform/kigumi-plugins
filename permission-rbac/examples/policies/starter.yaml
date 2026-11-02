@@ -26,3 +26,16 @@ metadata: {name: everyone-views}
 spec:
   role: viewer
   subjects: ["*"]
+---
+# Role, RoleBinding and Policy entities served by a catalog show who is an
+# admin; keep them readable by admins only. Harmless when the catalog does not
+# serve those kinds.
+apiVersion: kigumi/v1
+kind: Policy
+metadata: {name: hide-policy-entities}
+spec:
+  rules:
+    - effect: deny
+      permissions: [catalog.entity.read]
+      resources: {types: [catalog-entity], kinds: [role, rolebinding, policy]}
+      when: '!("group:default/admins" in user.groups)'

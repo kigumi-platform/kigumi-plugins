@@ -303,6 +303,36 @@ spec: {role: handle, subjects: [user:default/bob]}
 	}
 }
 
+// An entity as catalog-fs serves it, with metadata.access, grants through a
+// handle role the way the README describes.
+func TestCatalogShapedEntityAccessGrants(t *testing.T) {
+	r := newRig(t)
+	r.configure(t, map[string]string{"p.yaml": `apiVersion: kigumi/v1
+kind: Role
+metadata: {name: handle}
+spec: {permissions: []}
+---
+apiVersion: kigumi/v1
+kind: RoleBinding
+metadata: {name: bob-handle}
+spec: {role: handle, subjects: [user:default/bob]}
+`}, `,"resourceGrants":{"allowedPermissions":["catalog.entity.read"]}`)
+	entity := `{"apiVersion":"kigumi/v1","kind":"Component","metadata":{"name":"granted-svc","namespace":"default",` +
+		`"labels":{},"annotations":{},"tags":[],"access":[{"role":"handle","permissions":["catalog.entity.read"]}]},` +
+		`"spec":{"type":"service"},"relations":[]}`
+	res := `{"type":"catalog-entity","ref":"component:default/granted-svc","attributes":` + entity + `}`
+	body := `{"checks":[{"permission":"catalog.entity.read","resource":` + res + `},{"permission":"catalog.entity.update","resource":` + res + `}]}`
+	_, out := authorize(r, r.token(t, "user:default/bob"), body)
+	got := fmt.Sprint(out["results"])
+	if !strings.Contains(got, "map[allow:true reason:resource-access#0]") || !strings.Contains(got, "map[allow:false reason:default-deny]") {
+		t.Errorf("results = %s", got)
+	}
+	_, out = authorize(r, r.token(t, "user:default/alice"), body)
+	if got := fmt.Sprint(out["results"]); strings.Contains(got, "allow:true") {
+		t.Errorf("alice has no handle role: %s", got)
+	}
+}
+
 func TestRepushNeverOpensUnavailableWindow(t *testing.T) {
 	r := newRig(t)
 	dir := r.configure(t, map[string]string{"p.yaml": testPolicies}, "")
