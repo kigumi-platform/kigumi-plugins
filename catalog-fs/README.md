@@ -144,12 +144,13 @@ Errors look like `{"error": {"code": "...", "message": "..."}}`.
 
 The plugin lists `permission.v1` under `optional` in its manifest and needs `KIGUMI_CORE` (set by core) to use it. For every UI request, and every API call that carries `X-Kigumi-Identity`, it asks the permission provider through core (`POST /_kigumi/cap/permission.v1/authorize`, forwarding the identity unchanged):
 
-- `catalog.entity.read` on resource type `catalog-entity`, ref = the entity ref, attributes = the full entity JSON, one check per entity, in chunks of 1000. The entities list hides unreadable entities, and `total` and paging (`offset`, `limit`) apply to the readable matches. A single entity that is not readable is `404 entity_not_found`, the same as a missing one. The UI list, kind counts and detail pages follow the same rule.
-- `catalog.problems.read` (no resource) for the problems endpoint and page (`403` when denied).
+- `catalog.entity.read` on resource type `catalog-entity`, ref = the entity ref, attributes = the full entity JSON, one check per entity, in chunks of 1000. The entities list hides unreadable entities, and `total` and paging (`offset`, `limit`) apply to the readable matches. A single entity that is not readable is `404 entity_not_found`, the same as a missing one. The UI list, kind counts and detail pages follow the same rule. For a get with an identity, a ref that does not exist is also put to the provider (one `catalog.entity.read` check on the ref, without attributes, answer ignored), so a provider outage gives `503` for missing and existing refs alike instead of revealing which exist.
+- Relations never reveal unreadable entities: in the same batch the plugin also checks `catalog.entity.read` on every relation target that exists in the catalog (attributes = that target's full entity), and leaves out relations to targets the user may not read, in API responses and as rows or links in the UI. Targets that are not in the catalog stay listed.
+- `catalog.problems.read` (no resource) for the problems endpoint and page (`403` when denied). The UI header shows the Problems link and count only when it is allowed.
 
 Capability calls without `X-Kigumi-Identity` are system calls (core resolving users, permission-rbac reading policies) and are never filtered.
 
-If no plugin provides `permission.v1` (core answers `404 capability_not_found`) nothing is filtered; the plugin remembers this until the next config push. The same applies when `KIGUMI_CORE` is empty, with one warning at startup. Any other failure (core errors, a timeout of 2 seconds, a malformed answer) fails closed: `503 permission_unavailable` from the API and a 503 page in the UI. Entities are never shown when a check cannot be completed.
+If no plugin provides `permission.v1` (core answers `404 capability_not_found`) nothing is filtered; the plugin remembers this for 10 seconds (a provider may be installed later) and for no longer than the next config push, which asks again. The same applies when `KIGUMI_CORE` is empty, with one warning at startup. Any other failure (core errors, a timeout of 2 seconds, a malformed answer) fails closed: `503 permission_unavailable` from the API and a 503 page in the UI. Entities are never shown when a check cannot be completed.
 
 ## UI
 

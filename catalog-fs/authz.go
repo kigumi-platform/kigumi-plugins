@@ -20,6 +20,10 @@ const (
 	authorizeChunk   = 1000 // most checks core accepts in one call
 	authorizeTimeout = 2 * time.Second
 	maxAuthzResponse = 4 << 20
+
+	// noProviderTTL is how long "nobody provides permission.v1" is believed; a
+	// provider may be installed later without a config push reaching us.
+	noProviderTTL = 10 * time.Second
 )
 
 var errPermissionUnavailable = errors.New("permission check unavailable")
@@ -41,7 +45,8 @@ type authzCheck struct {
 // case permissions are off. Every other failure is an error and must be treated
 // as a denial.
 func (s *server) authorize(ctx context.Context, identity string, checks []authzCheck) (allow []bool, enforced bool, err error) {
-	if s.core == "" || s.noProvider.Load() {
+	cached, gen := s.noProviderState()
+	if s.core == "" || cached {
 		return nil, false, nil
 	}
 	allow = make([]bool, 0, len(checks))
@@ -55,7 +60,7 @@ func (s *server) authorize(ctx context.Context, identity string, checks []authzC
 			if start > 0 {
 				return nil, true, fmt.Errorf("%w: provider disappeared mid-request", errPermissionUnavailable)
 			}
-			s.noProvider.Store(true)
+			s.setNoProvider(gen)
 			return nil, false, nil
 		}
 		allow = append(allow, res...)
@@ -119,15 +124,85 @@ func (s *server) authorizeChunk(ctx context.Context, identity string, chunk []au
 	return allow, true, nil
 }
 
-// filterReadable returns the entities the user may read, in order. Without a
-// permission provider it returns them all.
-func (s *server) filterReadable(ctx context.Context, identity string, entities []*Entity) ([]*Entity, error) {
-	if s.core == "" || s.noProvider.Load() || len(entities) == 0 {
-		return entities, nil
+// noProviderState reports whether a recent answer said nobody provides
+// permission.v1, and the generation that answer would belong to.
+func (s *server) noProviderState() (cached bool, gen uint64) {
+	s.npMu.Lock()
+	defer s.npMu.Unlock()
+	return s.now().Before(s.npUntil), s.npGen
+}
+
+// setNoProvider remembers the answer for noProviderTTL, unless a config push
+// (which bumps the generation) happened since the request that got it began.
+func (s *server) setNoProvider(gen uint64) {
+	s.npMu.Lock()
+	defer s.npMu.Unlock()
+	if s.npGen == gen {
+		s.npUntil = s.now().Add(noProviderTTL)
 	}
-	checks := make([]authzCheck, len(entities))
-	for i, e := range entities {
-		checks[i] = authzCheck{permEntityRead, &authzResource{typeEntity, e.Ref(), e}}
+}
+
+// resetNoProvider forgets the cached answer and invalidates in-flight ones.
+func (s *server) resetNoProvider() {
+	s.npMu.Lock()
+	defer s.npMu.Unlock()
+	s.npGen++
+	s.npUntil = time.Time{}
+}
+
+// enforcing reports whether permission checks may be on, so callers can skip
+// work that only matters then.
+func (s *server) enforcing() bool {
+	cached, _ := s.noProviderState()
+	return s.core != "" && !cached
+}
+
+// readSet is the answer to one authorize batch: which entities (and relation
+// targets) the user may read, and the global permissions asked about.
+type readSet struct {
+	enforced bool
+	ok       map[string]bool // entity ref -> readable
+	global   map[string]bool
+}
+
+// readable checks entity.read for entities and for every relation target that
+// exists in x, in one batch with the optional global permissions. probe, when
+// set, is a ref that does not exist: it is asked about only so that an outage
+// shows the same as for an existing ref; its answer is ignored. Without a
+// permission provider nothing is asked and everything is readable.
+func (s *server) readable(ctx context.Context, identity string, x *index, entities []*Entity, probe string, globals ...string) (*readSet, error) {
+	rs := &readSet{ok: map[string]bool{}, global: map[string]bool{}}
+	if !s.enforcing() {
+		return rs, nil
+	}
+	var checks []authzCheck
+	var refs []string
+	seen := map[string]bool{}
+	add := func(e *Entity) {
+		if ref := e.Ref(); !seen[ref] {
+			seen[ref] = true
+			refs = append(refs, ref)
+			checks = append(checks, authzCheck{permEntityRead, &authzResource{typeEntity, ref, e}})
+		}
+	}
+	for _, e := range entities {
+		add(e)
+	}
+	for _, e := range entities {
+		for _, rel := range e.Relations {
+			if t := x.get(rel.TargetRef); t != nil {
+				add(t)
+			}
+		}
+	}
+	if probe != "" {
+		checks = append(checks, authzCheck{permEntityRead, &authzResource{Type: typeEntity, Ref: probe}})
+	}
+	for _, g := range globals {
+		checks = append(checks, authzCheck{Permission: g})
+	}
+	if len(checks) == 0 {
+		return rs, nil
 	}
 	allow, enforced, err := s.authorize(ctx, identity, checks)
 	if err != nil {
@@ -135,15 +210,63 @@ func (s *server) filterReadable(ctx context.Context, identity string, entities [
 		return nil, err
 	}
 	if !enforced {
-		return entities, nil
+		return rs, nil
+	}
+	rs.enforced = true
+	for i, ref := range refs {
+		rs.ok[ref] = allow[i]
+	}
+	for i, g := range globals {
+		rs.global[g] = allow[len(allow)-len(globals)+i]
+	}
+	return rs, nil
+}
+
+// can reports whether e may be read.
+func (rs *readSet) can(e *Entity) bool { return !rs.enforced || rs.ok[e.Ref()] }
+
+// allows reports whether a global permission asked for in readable is held.
+func (rs *readSet) allows(permission string) bool { return !rs.enforced || rs.global[permission] }
+
+// filter returns the readable entities, in order.
+func (rs *readSet) filter(entities []*Entity) []*Entity {
+	if !rs.enforced {
+		return entities
 	}
 	out := make([]*Entity, 0, len(entities))
-	for i, e := range entities {
-		if allow[i] {
+	for _, e := range entities {
+		if rs.can(e) {
 			out = append(out, e)
 		}
 	}
-	return out, nil
+	return out
+}
+
+// redact returns e without relations to indexed entities the user may not
+// read. Targets missing from the index stay. It copies rather than editing e,
+// which is shared through the index.
+func (rs *readSet) redact(x *index, e *Entity) *Entity {
+	if !rs.enforced {
+		return e
+	}
+	var kept []Relation
+	for i, rel := range e.Relations {
+		if t := x.get(rel.TargetRef); t != nil && !rs.ok[t.Ref()] {
+			if kept == nil {
+				kept = append(make([]Relation, 0, len(e.Relations)), e.Relations[:i]...)
+			}
+			continue
+		}
+		if kept != nil {
+			kept = append(kept, rel)
+		}
+	}
+	if kept == nil {
+		return e
+	}
+	c := *e
+	c.Relations = kept
+	return &c
 }
 
 // allowed reports whether the user holds a global permission (no resource).

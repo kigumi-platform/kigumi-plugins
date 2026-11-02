@@ -44,6 +44,8 @@ type view struct {
 	Identity string
 	Problems []Problem
 	NProbs   int
+	// ShowProblems is false when the user may not read problems.
+	ShowProblems bool
 
 	Kind, Q   string
 	Kinds     []kindCount
@@ -108,7 +110,7 @@ func (s *server) serveUI(w http.ResponseWriter, r *http.Request) {
 	}
 	prefix := mountPrefix(r)
 	identity := r.Header.Get("X-Kigumi-Identity") // UI requests always come through core with a user
-	v := &view{Prefix: prefix, Identity: identityLabel(identity), NProbs: len(x.problems)}
+	v := &view{Prefix: prefix, Identity: identityLabel(identity), NProbs: len(x.problems), ShowProblems: !s.enforcing()}
 
 	rest, ok := strings.CutPrefix(r.URL.Path, prefix)
 	if ok && rest == "" {
@@ -132,25 +134,31 @@ func (s *server) serveUI(w http.ResponseWriter, r *http.Request) {
 			render(w, http.StatusForbidden, "forbidden", v)
 			return
 		}
+		v.ShowProblems = true
 		v.Problems = x.problems
 		render(w, http.StatusOK, "problems", v)
 	case len(segs) == 3:
 		ref := strings.ToLower(segs[0] + ":" + segs[1] + "/" + segs[2])
 		e := x.get(ref)
+		var asked []*Entity
+		probe := ref
 		if e != nil {
-			vis, err := s.filterReadable(r.Context(), identity, []*Entity{e})
-			if err != nil {
-				render(w, http.StatusServiceUnavailable, "unavailable", v)
-				return
-			}
-			if len(vis) == 0 {
-				e = nil // same page as a missing entity
-			}
+			asked, probe = []*Entity{e}, ""
+		}
+		rs, err := s.readable(r.Context(), identity, x, asked, probe, permProblemsRead)
+		if err != nil {
+			render(w, http.StatusServiceUnavailable, "unavailable", v)
+			return
+		}
+		v.ShowProblems = rs.allows(permProblemsRead)
+		if e != nil && !rs.can(e) {
+			e = nil // same page as a missing entity
 		}
 		if e == nil {
 			render(w, http.StatusNotFound, "notfound", v)
 			return
 		}
+		e = rs.redact(x, e)
 		v.Entity = e
 		spec, err := yaml.Marshal(e.Spec)
 		if err != nil {
@@ -176,16 +184,15 @@ func entityHref(prefix string, e *Entity) string {
 
 func (s *server) listPage(w http.ResponseWriter, r *http.Request, x *index, v *view, identity string) {
 	v.Kind, v.Q = r.URL.Query().Get("kind"), r.URL.Query().Get("q")
-	readable, err := s.filterReadable(r.Context(), identity, x.entities)
+	rs, err := s.readable(r.Context(), identity, x, x.entities, "", permProblemsRead)
 	if err != nil {
 		render(w, http.StatusServiceUnavailable, "unavailable", v)
 		return
 	}
+	v.ShowProblems = rs.allows(permProblemsRead)
 	counts := map[string]int{}
-	ok := make(map[*Entity]bool, len(readable))
-	for _, e := range readable {
+	for _, e := range rs.filter(x.entities) {
 		counts[e.Kind]++
-		ok[e] = true
 	}
 	for k, n := range counts {
 		v.Kinds = append(v.Kinds, kindCount{k, n})
@@ -193,7 +200,7 @@ func (s *server) listPage(w http.ResponseWriter, r *http.Request, x *index, v *v
 	sort.Slice(v.Kinds, func(i, j int) bool { return v.Kinds[i].Name < v.Kinds[j].Name })
 	v.Entities = []*Entity{}
 	for _, e := range x.query(Filter{Kind: v.Kind, Q: v.Q}) {
-		if ok[e] {
+		if rs.can(e) {
 			v.Entities = append(v.Entities, e)
 		}
 	}

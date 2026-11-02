@@ -45,6 +45,8 @@ type fakeCore struct {
 	delay    time.Duration // before answering
 	deny     func(check map[string]any) bool
 	badToken bool
+	raw      int    // answers with this status and body verbatim when set
+	hook     func() // runs at the start of every request, before it is answered
 }
 
 func newFakeCore(t *testing.T) *fakeCore {
@@ -56,6 +58,9 @@ func newFakeCore(t *testing.T) *fakeCore {
 }
 
 func (f *fakeCore) handle(w http.ResponseWriter, r *http.Request) {
+	if f.hook != nil {
+		f.hook()
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if r.URL.Path != "/_kigumi/cap/permission.v1/authorize" || r.Method != "POST" {
@@ -74,6 +79,11 @@ func (f *fakeCore) handle(w http.ResponseWriter, r *http.Request) {
 		f.perms = append(f.perms, c["permission"].(string))
 	}
 	time.Sleep(f.delay)
+	if f.raw != 0 {
+		w.WriteHeader(f.raw)
+		w.Write([]byte(f.body))
+		return
+	}
 	if f.status == 404 {
 		w.WriteHeader(404)
 		w.Write([]byte(`{"error":{"code":"capability_not_found","message":"x"}}`))
@@ -386,5 +396,230 @@ func TestManifestOptionalPermission(t *testing.T) {
 	json.Unmarshal(rec.Body.Bytes(), &m)
 	if o, _ := m["optional"].([]any); len(o) != 1 || o[0] != "permission.v1" {
 		t.Fatalf("%v", m["optional"])
+	}
+}
+
+// fakeClock is a settable clock for the no-provider cache.
+type fakeClock struct {
+	mu sync.Mutex
+	t  time.Time
+}
+
+func (c *fakeClock) now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.t
+}
+
+func (c *fakeClock) advance(d time.Duration) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.t = c.t.Add(d)
+}
+
+func TestAuthzNoProviderExpiresAfterTTL(t *testing.T) {
+	s, f := authzServer(t, authzFixture, "")
+	clk := &fakeClock{t: time.Unix(1000, 0)}
+	s.now = clk.now
+	f.status = 404
+	for i := 0; i < 3; i++ {
+		clk.advance(3 * time.Second)
+		if rec := userCall(s, "/_kigumi/cap/catalog.v1/entities"); rec.Code != 200 {
+			t.Fatal(rec.Code)
+		}
+	}
+	if n, _ := f.stats(); n != 1 {
+		t.Fatalf("%d calls within 10s, want 1", n)
+	}
+	// A provider appears; the next call after the TTL notices.
+	f.status = 0
+	f.deny = denyRefs("group:default/g2")
+	clk.advance(5 * time.Second)
+	rec := userCall(s, "/_kigumi/cap/catalog.v1/entities")
+	var l listResp
+	json.Unmarshal(rec.Body.Bytes(), &l)
+	if n, _ := f.stats(); n != 2 || l.Total != 3 {
+		t.Fatalf("%d calls, total %d: %s", n, l.Total, rec.Body)
+	}
+}
+
+func TestAuthzInFlightNoProviderDoesNotOutliveConfigPush(t *testing.T) {
+	s, f := authzServer(t, authzFixture, "")
+	f.status = 404
+	root := s.cur.cfg.Root
+	pushed := false
+	f.hook = func() {
+		if !pushed {
+			pushed = true
+			configure(t, s, root, "") // lands while the 404 is on its way back
+		}
+	}
+	if rec := userCall(s, "/_kigumi/cap/catalog.v1/entities"); rec.Code != 200 {
+		t.Fatal(rec.Code)
+	}
+	userCall(s, "/_kigumi/cap/catalog.v1/entities")
+	if n, _ := f.stats(); n != 2 {
+		t.Fatalf("%d calls: stale 404 was cached across the config push", n)
+	}
+}
+
+func TestAuthz404WithoutCodeIsAnError(t *testing.T) {
+	s, f := authzServer(t, authzFixture, "")
+	f.raw, f.body = 404, `{"error":{"code":"not_found","message":"x"}}`
+	rec := userCall(s, "/_kigumi/cap/catalog.v1/entities")
+	if rec.Code != 503 || !strings.Contains(rec.Body.String(), "permission_unavailable") {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+	f.body = `not json`
+	if rec := userCall(s, "/_kigumi/cap/catalog.v1/entities"); rec.Code != 503 {
+		t.Fatalf("%d", rec.Code)
+	}
+}
+
+func TestAuthzDenyInLaterChunks(t *testing.T) {
+	var sb strings.Builder
+	for i := 0; i < 2500; i++ {
+		sb.WriteString("---\napiVersion: kigumi/v1\nkind: Group\nmetadata: {name: g" + itoa(i) + "}\nspec: {}\n")
+	}
+	s, f := authzServer(t, sb.String(), "")
+	denied := map[string]bool{"group:default/g1500": true, "group:default/g2200": true}
+	f.deny = func(c map[string]any) bool { return denied[refOf(c)] }
+	seen := map[string]bool{}
+	for off := 0; off < 2500; off += 1000 {
+		rec := userCall(s, "/_kigumi/cap/catalog.v1/entities?limit=1000&offset="+itoa(off))
+		var l listResp
+		json.Unmarshal(rec.Body.Bytes(), &l)
+		if rec.Code != 200 || l.Total != 2498 {
+			t.Fatalf("%d total %d", rec.Code, l.Total)
+		}
+		for _, r := range itemRefs(l) {
+			seen[r] = true
+		}
+	}
+	if len(seen) != 2498 || seen["group:default/g1500"] || seen["group:default/g2200"] || !seen["group:default/g1499"] || !seen["group:default/g2201"] {
+		t.Fatalf("%d distinct readable refs", len(seen))
+	}
+}
+
+const relHideFixture = `apiVersion: kigumi/v1
+kind: Group
+metadata: {name: g1}
+spec: {}
+---
+apiVersion: kigumi/v1
+kind: Component
+metadata: {name: c}
+spec: {type: service, owner: g1, dependsOn: [ghost]}
+`
+
+func TestAuthzRelationsDoNotRevealUnreadable(t *testing.T) {
+	s, f := authzServer(t, relHideFixture, "")
+	f.deny = denyRefs("component:default/c")
+	const c = "component:default/c"
+	pages := func() map[string]string {
+		return map[string]string{
+			"get":  userCall(s, "/_kigumi/cap/catalog.v1/entities/group/default/g1").Body.String(),
+			"list": userCall(s, "/_kigumi/cap/catalog.v1/entities").Body.String(),
+			"ui":   get(s, "/catalog/group/default/g1", userHdr, "a.b.c").Body.String(),
+		}
+	}
+	for name, body := range pages() {
+		if strings.Contains(body, c) || strings.Contains(body, "ownerOf") || !strings.Contains(body, "g1") {
+			t.Fatalf("%s leaks or is empty: %s", name, body)
+		}
+	}
+	// The shared index entry is untouched.
+	if g := s.index().get("group:default/g1"); len(g.Relations) != 1 {
+		t.Fatalf("index mutated: %v", g.Relations)
+	}
+	// Relations to refs that are not in the index stay.
+	f.deny = nil
+	rec := get(s, "/catalog/component/default/c", userHdr, "a.b.c")
+	if !strings.Contains(rec.Body.String(), "component:default/ghost") {
+		t.Fatalf("dangling ref dropped: %s", rec.Body)
+	}
+	f.deny = denyRefs("group:default/g1")
+	rec = userCall(s, "/_kigumi/cap/catalog.v1/entities/component/default/c")
+	var e Entity
+	json.Unmarshal(rec.Body.Bytes(), &e)
+	if len(e.Relations) != 1 || e.Relations[0].TargetRef != "component:default/ghost" {
+		t.Fatalf("%s", rec.Body)
+	}
+	f.deny = nil
+	for name, body := range pages() {
+		if !strings.Contains(body, c) {
+			t.Fatalf("%s lacks readable relation: %s", name, body)
+		}
+	}
+	if !strings.Contains(get(s, "/catalog/group/default/g1", userHdr, "a.b.c").Body.String(), `href="/catalog/component/default/c"`) {
+		t.Fatal("link missing")
+	}
+}
+
+func TestAuthzMissingGetFailsLikeExistingOnOutage(t *testing.T) {
+	s, f := authzServer(t, authzFixture, "")
+	f.status = 503
+	for _, p := range []string{"/entities/group/default/g1", "/entities/group/default/nope"} {
+		if rec := userCall(s, "/_kigumi/cap/catalog.v1"+p); rec.Code != 503 {
+			t.Fatalf("%s: %d", p, rec.Code)
+		}
+	}
+	for _, p := range []string{"/catalog/group/default/g1", "/catalog/group/default/nope"} {
+		if rec := get(s, p, userHdr, "a.b.c"); rec.Code != 503 {
+			t.Fatalf("%s: %d", p, rec.Code)
+		}
+	}
+	f.status = 0
+	f.deny = func(map[string]any) bool { return true }
+	if rec := userCall(s, "/_kigumi/cap/catalog.v1/entities/group/default/nope"); rec.Code != 404 {
+		t.Fatalf("%d", rec.Code)
+	}
+}
+
+func TestAuthzUIProblemsLinkNeedsPermission(t *testing.T) {
+	s, f := authzServer(t, authzFixture, "")
+	for _, p := range []string{"/catalog/", "/catalog/group/default/g1", "/catalog/group/default/nope", "/catalog/problems"} {
+		if !strings.Contains(get(s, p, userHdr, "a.b.c").Body.String(), "/catalog/problems") {
+			t.Fatalf("%s: link missing when allowed", p)
+		}
+	}
+	f.deny = func(c map[string]any) bool { return c["permission"] == "catalog.problems.read" }
+	for _, p := range []string{"/catalog/", "/catalog/group/default/g1", "/catalog/group/default/nope", "/catalog/problems"} {
+		if strings.Contains(get(s, p, userHdr, "a.b.c").Body.String(), "/catalog/problems") {
+			t.Fatalf("%s: link shown when denied", p)
+		}
+	}
+	// Without a provider the link stays.
+	s2, f2 := authzServer(t, authzFixture, "")
+	f2.status = 404
+	if !strings.Contains(get(s2, "/catalog/", userHdr, "a.b.c").Body.String(), "/catalog/problems") {
+		t.Fatal("link missing without provider")
+	}
+}
+
+func TestAuthzUISearchAndKindFilterUnderDeny(t *testing.T) {
+	s, f := authzServer(t, authzFixture+`---
+apiVersion: kigumi/v1
+kind: User
+metadata: {name: alice}
+spec: {}
+`, "")
+	f.deny = denyRefs("group:default/g2", "user:default/alice")
+	for path, want := range map[string]string{
+		"/catalog/?q=g":            ">g1<,>g3<,>g4<",
+		"/catalog/?q=g2":           "No entities found",
+		"/catalog/?kind=Group":     ">g1<,>g4<",
+		"/catalog/?kind=User":      "No entities found",
+		"/catalog/?kind=Group&q=2": "No entities found",
+	} {
+		body := get(s, path, userHdr, "a.b.c").Body.String()
+		for _, w := range strings.Split(want, ",") {
+			if !strings.Contains(body, w) {
+				t.Fatalf("%s lacks %q: %s", path, w, body)
+			}
+		}
+		if strings.Contains(body, ">g2<") || strings.Contains(body, ">alice<") {
+			t.Fatalf("%s leaks a denied entity", path)
+		}
 	}
 }

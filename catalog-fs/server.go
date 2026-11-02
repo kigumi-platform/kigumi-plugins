@@ -57,12 +57,16 @@ type server struct {
 	idx atomic.Pointer[index] // nil until configured and first load done
 
 	// core is core's local URL for capability calls; empty means permissions
-	// cannot be enforced. noProvider remembers core's answer that nobody
-	// provides permission.v1, until the next config push.
-	core       string
-	coreToken  string
-	client     *http.Client
-	noProvider atomic.Bool
+	// cannot be enforced. The npMu fields remember core's answer that nobody
+	// provides permission.v1 for a short while (see authz.go); a config push
+	// resets them.
+	core      string
+	coreToken string
+	client    *http.Client
+	now       func() time.Time // replaceable for tests
+	npMu      sync.Mutex
+	npGen     uint64
+	npUntil   time.Time
 
 	mu     sync.Mutex
 	cur    *loader
@@ -71,7 +75,7 @@ type server struct {
 }
 
 func newServer(token string) *server {
-	s := &server{token: sha256.Sum256([]byte(token)), newTicker: realTicker, coreToken: token, client: &http.Client{Timeout: authorizeTimeout}}
+	s := &server{token: sha256.Sum256([]byte(token)), newTicker: realTicker, coreToken: token, now: time.Now, client: &http.Client{Timeout: authorizeTimeout}}
 	s.api = http.NewServeMux()
 	s.api.HandleFunc("GET /_kigumi/manifest", s.handleManifest)
 	s.api.HandleFunc("GET /_kigumi/health", s.handleHealth)
@@ -204,7 +208,7 @@ func (s *server) applyConfig(raw []byte) error {
 	}
 	l := &loader{cfg: c}
 	idx := s.reload(l)
-	s.noProvider.Store(false) // ask core again whether permission.v1 is provided
+	s.resetNoProvider() // ask core again whether permission.v1 is provided
 
 	ctx, cancel := context.WithCancel(context.Background())
 	s.mu.Lock()

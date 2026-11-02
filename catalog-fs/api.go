@@ -83,16 +83,24 @@ func (s *server) handleEntities(w http.ResponseWriter, r *http.Request) {
 		offset = n
 	}
 	all := x.query(f)
+	var rs *readSet
 	if id := callerIdentity(r); id != "" {
 		var err error
-		if all, err = s.filterReadable(r.Context(), id, all); err != nil {
+		if rs, err = s.readable(r.Context(), id, x, all, ""); err != nil {
 			permissionUnavailable(w)
 			return
 		}
+		all = rs.filter(all)
 	}
 	page := []*Entity{}
 	if offset < len(all) {
 		page = all[offset:min(offset+limit, len(all))]
+	}
+	if rs != nil {
+		page = append([]*Entity(nil), page...)
+		for i, e := range page {
+			page[i] = rs.redact(x, e)
+		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": page, "total": len(all)})
 }
@@ -104,14 +112,23 @@ func (s *server) handleEntity(w http.ResponseWriter, r *http.Request) {
 	}
 	ref := strings.ToLower(r.PathValue("kind") + ":" + r.PathValue("namespace") + "/" + r.PathValue("name"))
 	e := x.get(ref)
-	if e != nil {
-		if id := callerIdentity(r); id != "" {
-			vis, err := s.filterReadable(r.Context(), id, []*Entity{e})
-			if err != nil {
-				permissionUnavailable(w)
-				return
-			}
-			if len(vis) == 0 {
+	if id := callerIdentity(r); id != "" {
+		// A missing ref is still put to the provider, so that an outage looks
+		// the same whether or not the entity exists.
+		var asked []*Entity
+		probe := ref
+		if e != nil {
+			asked, probe = []*Entity{e}, ""
+		}
+		rs, err := s.readable(r.Context(), id, x, asked, probe)
+		if err != nil {
+			permissionUnavailable(w)
+			return
+		}
+		if e != nil {
+			if rs.can(e) {
+				e = rs.redact(x, e)
+			} else {
 				e = nil // same answer as a missing entity
 			}
 		}
