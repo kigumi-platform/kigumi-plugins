@@ -1,0 +1,397 @@
+/* kigumi kit.css: tokens and classless base styles for kigumi pages.
+   Served by the ui-shell plugin; the accent line below is filled from config. */
+
+:root {
+  --k-bg: #fafafa;
+  --k-fg: #18181b;
+  --k-muted: #6b6b76;
+  --k-line: #e4e4e7;
+  --k-soft: #f1f1f3;
+  --k-accent: #2457c5;
+  --k-accent-fg: #ffffff;
+  --k-danger: #c62828;
+  --k-ok: #1a7f4b;
+  --k-radius: 8px;
+  --k-gap: 1rem;
+  --k-font: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --k-mono: ui-monospace, SFMono-Regular, Menlo, monospace;
+  --k-surface: #ffffff;
+  --k-shadow: 0 1px 2px rgb(0 0 0 / 0.04), 0 1px 1px rgb(0 0 0 / 0.03);
+  color-scheme: light dark;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --k-bg: #0c0c0e;
+    --k-fg: #ececf0;
+    --k-muted: #9a9aa6;
+    --k-line: #26262b;
+    --k-soft: #19191d;
+    --k-surface: #131316;
+    --k-accent: color-mix(in oklab, var(--k-accent) 70%, white);
+    --k-accent-fg: #0c0c0e;
+    --k-danger: #ff7b72;
+    --k-ok: #4cc38a;
+    --k-shadow: none;
+  }
+}
+
+:root[data-theme="dark"] {
+  --k-bg: #0c0c0e;
+  --k-fg: #ececf0;
+  --k-muted: #9a9aa6;
+  --k-line: #26262b;
+  --k-soft: #19191d;
+  --k-surface: #131316;
+  --k-accent: color-mix(in oklab, var(--k-accent) 70%, white);
+  --k-accent-fg: #0c0c0e;
+  --k-danger: #ff7b72;
+  --k-ok: #4cc38a;
+  --k-shadow: none;
+  color-scheme: dark;
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+/* ---- base ---- */
+
+body {
+  margin: 0 auto;
+  max-width: 1200px;
+  padding: 2rem 1.5rem 4rem;
+  background: var(--k-bg);
+  color: var(--k-fg);
+  font: 15px/1.6 var(--k-font);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+h1,
+h2,
+h3 {
+  margin: 1.6em 0 0.5em;
+  line-height: 1.25;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+}
+
+h1 { margin-top: 0.4em; font-size: 1.75rem; letter-spacing: -0.025em; }
+h2 { font-size: 1.25rem; }
+h3 { font-size: 1.05rem; }
+
+p {
+  margin: 0 0 var(--k-gap);
+}
+
+a {
+  color: var(--k-accent);
+  text-decoration: none;
+  text-underline-offset: 3px;
+}
+
+a:hover {
+  text-decoration: underline;
+}
+
+hr {
+  border: 0;
+  border-top: 1px solid var(--k-line);
+  margin: 2rem 0;
+}
+
+::selection {
+  background: color-mix(in oklab, var(--k-accent) 25%, transparent);
+}
+
+:focus-visible {
+  outline: 2px solid var(--k-accent);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+/* ---- tables ---- */
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 0 0 var(--k-gap);
+  font-size: 0.9rem;
+  font-variant-numeric: tabular-nums;
+}
+
+th,
+td {
+  padding: 0.6rem 0.9rem;
+  text-align: left;
+  vertical-align: top;
+  border-bottom: 1px solid var(--k-line);
+}
+
+th {
+  color: var(--k-muted);
+  font-size: 0.75rem;
+  font-weight: 500;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  border-bottom-color: color-mix(in oklab, var(--k-line) 70%, var(--k-muted));
+}
+
+tbody tr:hover {
+  background: var(--k-soft);
+}
+
+tr:last-child > td {
+  border-bottom: 0;
+}
+
+/* ---- forms ---- */
+
+form {
+  display: grid;
+  gap: 0.9rem;
+  max-width: 28rem;
+  margin: 0 0 var(--k-gap);
+}
+
+label {
+  display: grid;
+  gap: 0.35rem;
+  font-size: 0.85rem;
+  font-weight: 500;
+}
+
+input,
+select,
+textarea {
+  width: 100%;
+  padding: 0.5rem 0.7rem;
+  font: inherit;
+  color: var(--k-fg);
+  background: var(--k-surface);
+  border: 1px solid var(--k-line);
+  border-radius: var(--k-radius);
+  transition: border-color 0.12s, box-shadow 0.12s;
+}
+
+input::placeholder,
+textarea::placeholder {
+  color: var(--k-muted);
+  opacity: 0.7;
+}
+
+input:hover,
+select:hover,
+textarea:hover {
+  border-color: color-mix(in oklab, var(--k-line) 60%, var(--k-muted));
+}
+
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+  outline: none;
+  border-color: var(--k-accent);
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--k-accent) 25%, transparent);
+}
+
+input[type="checkbox"],
+input[type="radio"] {
+  width: auto;
+  accent-color: var(--k-accent);
+}
+
+textarea {
+  min-height: 6rem;
+  resize: vertical;
+}
+
+input:disabled,
+select:disabled,
+textarea:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+button,
+input[type="submit"] {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4rem;
+  width: auto;
+  padding: 0.5rem 0.95rem;
+  font: inherit;
+  font-weight: 500;
+  line-height: 1.4;
+  color: var(--k-accent-fg);
+  background: var(--k-accent);
+  border: 1px solid transparent;
+  border-radius: var(--k-radius);
+  cursor: pointer;
+  transition: filter 0.12s, background 0.12s, border-color 0.12s;
+}
+
+button:hover,
+input[type="submit"]:hover {
+  filter: brightness(1.1);
+}
+
+button:active,
+input[type="submit"]:active {
+  filter: brightness(0.95);
+}
+
+button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+  filter: none;
+}
+
+button.secondary {
+  color: var(--k-fg);
+  background: var(--k-surface);
+  border-color: var(--k-line);
+  box-shadow: var(--k-shadow);
+}
+
+button.secondary:hover {
+  background: var(--k-soft);
+  filter: none;
+}
+
+/* ---- code and lists ---- */
+
+code,
+pre {
+  font-family: var(--k-mono);
+  font-size: 0.85em;
+}
+
+code {
+  padding: 0.12em 0.4em;
+  background: var(--k-soft);
+  border: 1px solid var(--k-line);
+  border-radius: 5px;
+}
+
+pre {
+  margin: 0 0 var(--k-gap);
+  padding: 0.9rem 1rem;
+  overflow-x: auto;
+  line-height: 1.5;
+  background: var(--k-soft);
+  border: 1px solid var(--k-line);
+  border-radius: var(--k-radius);
+}
+
+pre code {
+  padding: 0;
+  background: none;
+  border: 0;
+  font-size: inherit;
+}
+
+dl {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 0.5rem 1.5rem;
+  margin: 0 0 var(--k-gap);
+}
+
+dt {
+  color: var(--k-muted);
+}
+
+dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* ---- classes ---- */
+
+.k-card {
+  padding: 1.1rem 1.25rem;
+  background: var(--k-surface);
+  border: 1px solid var(--k-line);
+  border-radius: var(--k-radius);
+  box-shadow: var(--k-shadow);
+}
+
+a.k-card {
+  display: block;
+  color: inherit;
+  transition: border-color 0.12s, transform 0.12s;
+}
+
+a.k-card:hover {
+  text-decoration: none;
+  border-color: color-mix(in oklab, var(--k-accent) 55%, var(--k-line));
+}
+
+.k-card > :first-child { margin-top: 0; }
+.k-card > :last-child { margin-bottom: 0; }
+
+.k-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr));
+  gap: var(--k-gap);
+  margin: 0 0 var(--k-gap);
+}
+
+.k-badge {
+  display: inline-block;
+  padding: 0.1rem 0.55rem;
+  font-size: 0.75rem;
+  font-weight: 500;
+  line-height: 1.5;
+  color: var(--k-muted);
+  background: var(--k-soft);
+  border: 1px solid var(--k-line);
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
+.k-muted {
+  color: var(--k-muted);
+}
+
+.k-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.6rem;
+  margin: 0 0 var(--k-gap);
+}
+
+.k-toolbar input,
+.k-toolbar select {
+  width: auto;
+}
+
+.k-error {
+  margin: 0 0 var(--k-gap);
+  padding: 0.75rem 1rem;
+  color: var(--k-danger);
+  background: color-mix(in oklab, var(--k-danger) 8%, var(--k-surface));
+  border: 1px solid color-mix(in oklab, var(--k-danger) 35%, var(--k-line));
+  border-radius: var(--k-radius);
+}
+
+@media (max-width: 640px) {
+  body { padding: 1.25rem 1rem 3rem; }
+  dl { grid-template-columns: 1fr; gap: 0.15rem; }
+  dd { margin-bottom: 0.6rem; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * { transition: none !important; }
+}
