@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -227,10 +228,13 @@ func (l *loader) View() snapshot {
 // fail publishes problems while keeping the active set, and logs each one so an
 // operator can find them without the UI.
 func (l *loader) fail(probs []Problem) {
-	for _, p := range probs {
-		slog.Warn("policy load problem", "source", p.Source, "line", p.Line, "message", p.Message)
-	}
 	old := l.load()
+	// A problem that persists across polls is logged once, not on every poll.
+	if !slices.Equal(probs, old.problems) {
+		for _, p := range probs {
+			slog.Warn("policy load problem", "source", p.Source, "line", p.Line, "message", p.Message)
+		}
+	}
 	l.snap.Store(&snapshot{set: old.set, problems: probs, loadedAt: old.loadedAt})
 }
 
