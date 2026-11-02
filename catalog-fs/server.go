@@ -11,6 +11,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -25,12 +26,15 @@ const (
 	minPollInterval     = time.Second
 )
 
+var extraKindRE = regexp.MustCompile(`^[A-Z][A-Za-z0-9]*$`)
+
 var defaultInclude = []string{"**/*.yaml", "**/*.yml"}
 
 type config struct {
 	Root         string
 	Include      []string
 	PollInterval time.Duration
+	ExtraKinds   []string
 }
 
 // loader holds the state of one applied configuration. Reloads for it are
@@ -52,6 +56,14 @@ type server struct {
 
 	idx atomic.Pointer[index] // nil until configured and first load done
 
+	// core is core's local URL for capability calls; empty means permissions
+	// cannot be enforced. noProvider remembers core's answer that nobody
+	// provides permission.v1, until the next config push.
+	core       string
+	coreToken  string
+	client     *http.Client
+	noProvider atomic.Bool
+
 	mu     sync.Mutex
 	cur    *loader
 	cancel context.CancelFunc // stops the current poll loop
@@ -59,7 +71,7 @@ type server struct {
 }
 
 func newServer(token string) *server {
-	s := &server{token: sha256.Sum256([]byte(token)), newTicker: realTicker}
+	s := &server{token: sha256.Sum256([]byte(token)), newTicker: realTicker, coreToken: token, client: &http.Client{Timeout: authorizeTimeout}}
 	s.api = http.NewServeMux()
 	s.api.HandleFunc("GET /_kigumi/manifest", s.handleManifest)
 	s.api.HandleFunc("GET /_kigumi/health", s.handleHealth)
@@ -132,6 +144,7 @@ func parseConfig(raw []byte) (*config, error) {
 		Root         *string   `json:"root"`
 		Include      *[]string `json:"include"`
 		PollInterval *string   `json:"pollInterval"`
+		ExtraKinds   *[]string `json:"extraKinds"`
 	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
@@ -166,6 +179,19 @@ func parseConfig(raw []byte) (*config, error) {
 		}
 		c.PollInterval = d
 	}
+	if in.ExtraKinds != nil {
+		seen := map[string]bool{}
+		for _, k := range *in.ExtraKinds {
+			if !extraKindRE.MatchString(k) {
+				return nil, fmt.Errorf("invalid extraKinds entry %q: want a name such as Role (letters and digits, starting with a capital)", k)
+			}
+			if seen[strings.ToLower(k)] {
+				return nil, fmt.Errorf("invalid extraKinds: %q is listed twice (kinds are case-insensitive)", k)
+			}
+			seen[strings.ToLower(k)] = true
+		}
+		c.ExtraKinds = *in.ExtraKinds
+	}
 	return c, nil
 }
 
@@ -178,6 +204,7 @@ func (s *server) applyConfig(raw []byte) error {
 	}
 	l := &loader{cfg: c}
 	idx := s.reload(l)
+	s.noProvider.Store(false) // ask core again whether permission.v1 is provided
 
 	ctx, cancel := context.WithCancel(context.Background())
 	s.mu.Lock()
@@ -224,7 +251,7 @@ func (s *server) reload(l *loader) *index {
 	}
 	l.loaded, l.lastOK, l.lastScan = true, ok, res.files
 	slog.Info("loading catalog", "root", l.cfg.Root, "files", len(res.files))
-	idx := loadScanned(l.cfg.Root, res, err)
+	idx := loadScanned(l.cfg.Root, res, err, l.cfg.ExtraKinds)
 	if len(idx.problems) > 0 {
 		slog.Warn("catalog has problems", "count", len(idx.problems))
 	}
@@ -262,6 +289,7 @@ func (s *server) handleManifest(w http.ResponseWriter, r *http.Request) {
 		"version":     pluginVersion,
 		"description": "Software catalog read from Backstage-compatible YAML files in a directory",
 		"provides":    []string{"catalog.v1"},
+		"optional":    []string{"permission.v1"},
 		"mount":       "/catalog",
 		"runtime":     map[string]any{"localFs": true},
 		"ui":          map[string]any{"entry": "/", "nav": map[string]any{"label": "Catalog", "icon": "list", "order": 10}},
@@ -273,6 +301,7 @@ func (s *server) handleManifest(w http.ResponseWriter, r *http.Request) {
 				"root":         map[string]any{"type": "string", "description": "Directory to read catalog files from; an absolute path is recommended"},
 				"include":      map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "default": defaultInclude, "minItems": 1, "description": "Glob patterns relative to root; ** matches any number of directories"},
 				"pollInterval": map[string]any{"type": "string", "default": "5s", "description": "How often to check for changed files, as a Go duration of at least 1s"},
+				"extraKinds":   map[string]any{"type": "array", "items": map[string]any{"type": "string", "pattern": extraKindRE.String()}, "default": []string{}, "description": "Additional entity kinds to load and serve as-is, without kind-specific validation or relations"},
 			},
 		},
 	})

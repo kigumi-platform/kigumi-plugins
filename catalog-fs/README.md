@@ -91,6 +91,7 @@ Set in `kigumi.yml` under the plugin's `config`.
 | `root` | string, required | | Directory to read. A relative path resolves against the plugin's working directory, so use an absolute path. |
 | `include` | array of globs | `["**/*.yaml", "**/*.yml"]` | Patterns relative to `root`. `**` matches any number of directories, including none. Other segments use `*`, `?` and `[...]`. |
 | `pollInterval` | string (Go duration) | `5s` | How often to check for changes. Minimum `1s`. |
+| `extraKinds` | array of kind names | `[]` | Extra kinds to load, each matching `^[A-Z][A-Za-z0-9]*$` (for example `Role`, `RoleBinding`, `Policy`). They are served like any other entity but get no kind-specific validation and no relations. Their refs use the lowercased kind (`rolebinding:kigumi-system/dev-editors`), and the `kind` filter is case-insensitive. |
 
 Hidden directories (names starting with `.`) are skipped.
 
@@ -138,6 +139,17 @@ Served under `/_kigumi/cap/catalog.v1/`; core calls it for other plugins and bro
 - `GET problems` returns `{"items": [{"source", "line", "message"}]}`.
 
 Errors look like `{"error": {"code": "...", "message": "..."}}`.
+
+## Permissions
+
+The plugin lists `permission.v1` under `optional` in its manifest and needs `KIGUMI_CORE` (set by core) to use it. For every UI request, and every API call that carries `X-Kigumi-Identity`, it asks the permission provider through core (`POST /_kigumi/cap/permission.v1/authorize`, forwarding the identity unchanged):
+
+- `catalog.entity.read` on resource type `catalog-entity`, ref = the entity ref, attributes = the full entity JSON, one check per entity, in chunks of 1000. The entities list hides unreadable entities, and `total` and paging (`offset`, `limit`) apply to the readable matches. A single entity that is not readable is `404 entity_not_found`, the same as a missing one. The UI list, kind counts and detail pages follow the same rule.
+- `catalog.problems.read` (no resource) for the problems endpoint and page (`403` when denied).
+
+Capability calls without `X-Kigumi-Identity` are system calls (core resolving users, permission-rbac reading policies) and are never filtered.
+
+If no plugin provides `permission.v1` (core answers `404 capability_not_found`) nothing is filtered; the plugin remembers this until the next config push. The same applies when `KIGUMI_CORE` is empty, with one warning at startup. Any other failure (core errors, a timeout of 2 seconds, a malformed answer) fails closed: `503 permission_unavailable` from the API and a 503 page in the UI. Entities are never shown when a check cannot be completed.
 
 ## UI
 

@@ -40,7 +40,7 @@ func decode(t *testing.T, src string) (*Entity, []string) {
 	if err := yaml.Unmarshal([]byte(src), &n); err != nil {
 		t.Fatal(err)
 	}
-	return decodeEntity(n.Content[0])
+	return decodeEntity(n.Content[0], nil)
 }
 
 func TestDecodeEntityDefaultsAndCanonicalKind(t *testing.T) {

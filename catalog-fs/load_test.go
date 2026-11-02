@@ -116,7 +116,7 @@ apiVersion: nope
 kind: Group
 metadata: {name: three}
 `
-	ents, probs := parseDocuments("f.yaml", []byte(src))
+	ents, probs := parseDocuments("f.yaml", []byte(src), nil)
 	if len(ents) != 2 || ents[0].Metadata.Name != "one" || ents[1].Metadata.Name != "two" {
 		t.Fatalf("%+v", ents)
 	}
@@ -130,7 +130,7 @@ metadata: {name: three}
 
 func TestParseDocumentsBadYAML(t *testing.T) {
 	src := "apiVersion: kigumi/v1\nkind: Group\nmetadata: {name: ok}\n---\nkind: [unclosed\n"
-	ents, probs := parseDocuments("bad.yaml", []byte(src))
+	ents, probs := parseDocuments("bad.yaml", []byte(src), nil)
 	if len(ents) != 1 {
 		t.Fatalf("entities before the error should load: %+v", ents)
 	}
@@ -145,7 +145,7 @@ func TestLoadAllDuplicatesFirstByPathWins(t *testing.T) {
 	writeFile(t, root, "b/x.yaml", strings.Replace(dup, "%s", "second", 1))
 	writeFile(t, root, "a/x.yaml", strings.Replace(dup, "%s", "first", 1))
 	writeFile(t, root, "a/y.yaml", "kind: [broken\n")
-	idx := loadAll(root, []string{"**/*.yaml"})
+	idx := loadAll(root, []string{"**/*.yaml"}, nil)
 	e := idx.get("component:default/svc")
 	if e == nil || e.Metadata.Title != "first" || e.Source != "a/x.yaml" {
 		t.Fatalf("%+v", e)

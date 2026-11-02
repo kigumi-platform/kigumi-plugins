@@ -105,7 +105,7 @@ var refFields = []refField{
 
 // decodeEntity turns one YAML document into an entity. It returns the entity
 // (nil when it cannot be used) and a message for each problem found.
-func decodeEntity(doc *yaml.Node) (*Entity, []string) {
+func decodeEntity(doc *yaml.Node, extra []string) (*Entity, []string) {
 	if doc.Kind != yaml.MappingNode {
 		return nil, []string{"document is not a mapping"}
 	}
@@ -133,6 +133,13 @@ func decodeEntity(doc *yaml.Node) (*Entity, []string) {
 		probs = append(probs, fmt.Sprintf("unsupported apiVersion %q", raw.APIVersion))
 	}
 	kind, knownKind := kinds[strings.ToLower(raw.Kind)]
+	if !knownKind {
+		for _, k := range extra { // loaded as-is: no kind-specific rules
+			if strings.EqualFold(k, raw.Kind) {
+				kind, knownKind = k, true
+			}
+		}
+	}
 	if raw.Kind == "" {
 		probs = append(probs, "missing kind")
 	} else if !knownKind {

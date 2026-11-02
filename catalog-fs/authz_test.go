@@ -1,0 +1,390 @@
+package main
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+const authzFixture = `apiVersion: kigumi/v1
+kind: Group
+metadata: {name: g1}
+spec: {}
+---
+apiVersion: kigumi/v1
+kind: Group
+metadata: {name: g2}
+spec: {}
+---
+apiVersion: kigumi/v1
+kind: Group
+metadata: {name: g3}
+spec: {}
+---
+apiVersion: kigumi/v1
+kind: Group
+metadata: {name: g4}
+spec: {}
+`
+
+// fakeCore stands in for core's capability endpoint.
+type fakeCore struct {
+	srv *httptest.Server
+
+	mu       sync.Mutex
+	calls    int
+	chunks   []int
+	idents   []string
+	perms    []string
+	status   int           // 0 means 200
+	body     string        // overrides the answer when set
+	delay    time.Duration // before answering
+	deny     func(check map[string]any) bool
+	badToken bool
+}
+
+func newFakeCore(t *testing.T) *fakeCore {
+	t.Helper()
+	f := &fakeCore{}
+	f.srv = httptest.NewServer(http.HandlerFunc(f.handle))
+	t.Cleanup(f.srv.Close)
+	return f
+}
+
+func (f *fakeCore) handle(w http.ResponseWriter, r *http.Request) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if r.URL.Path != "/_kigumi/cap/permission.v1/authorize" || r.Method != "POST" {
+		http.NotFound(w, r)
+		return
+	}
+	f.badToken = f.badToken || r.Header.Get("Authorization") != "Bearer "+testToken
+	f.calls++
+	f.idents = append(f.idents, r.Header.Get("X-Kigumi-Identity"))
+	var req struct {
+		Checks []map[string]any `json:"checks"`
+	}
+	json.NewDecoder(r.Body).Decode(&req)
+	f.chunks = append(f.chunks, len(req.Checks))
+	for _, c := range req.Checks {
+		f.perms = append(f.perms, c["permission"].(string))
+	}
+	time.Sleep(f.delay)
+	if f.status == 404 {
+		w.WriteHeader(404)
+		w.Write([]byte(`{"error":{"code":"capability_not_found","message":"x"}}`))
+		return
+	}
+	if f.status != 0 {
+		w.WriteHeader(f.status)
+		w.Write([]byte(`{"error":{"code":"provider_unavailable","message":"x"}}`))
+		return
+	}
+	if f.body != "" {
+		w.Write([]byte(f.body))
+		return
+	}
+	results := make([]map[string]any, len(req.Checks))
+	for i, c := range req.Checks {
+		results[i] = map[string]any{"allow": f.deny == nil || !f.deny(c), "reason": "test"}
+	}
+	json.NewEncoder(w).Encode(map[string]any{"results": results})
+}
+
+func (f *fakeCore) stats() (calls int, chunks []int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.calls, append([]int(nil), f.chunks...)
+}
+
+func refOf(c map[string]any) string {
+	r, _ := c["resource"].(map[string]any)
+	s, _ := r["ref"].(string)
+	return s
+}
+
+// denyRefs denies the entity.read checks for the given refs.
+func denyRefs(refs ...string) func(map[string]any) bool {
+	return func(c map[string]any) bool {
+		for _, r := range refs {
+			if refOf(c) == r {
+				return true
+			}
+		}
+		return false
+	}
+}
+
+func authzServer(t *testing.T, doc string, extra string) (*server, *fakeCore) {
+	t.Helper()
+	s, _ := newTestServer(t)
+	f := newFakeCore(t)
+	s.core = f.srv.URL
+	root := t.TempDir()
+	writeFile(t, root, "all.yaml", doc)
+	configure(t, s, root, extra)
+	return s, f
+}
+
+const userHdr = "X-Kigumi-Identity"
+
+func userCall(s *server, path string) *httptest.ResponseRecorder {
+	return call(s, "GET", path, "", testToken, userHdr, "tok.en.sig")
+}
+
+func TestAuthzNoProviderUnfilteredAndCached(t *testing.T) {
+	s, f := authzServer(t, authzFixture, "")
+	f.status = 404
+	for i := 0; i < 3; i++ {
+		rec := userCall(s, "/_kigumi/cap/catalog.v1/entities")
+		var l listResp
+		json.Unmarshal(rec.Body.Bytes(), &l)
+		if rec.Code != 200 || l.Total != 4 {
+			t.Fatalf("%d %s", rec.Code, rec.Body)
+		}
+	}
+	if n, _ := f.stats(); n != 1 {
+		t.Fatalf("404 not cached: %d calls", n)
+	}
+	// A config push asks again.
+	configure(t, s, s.cur.cfg.Root, "")
+	userCall(s, "/_kigumi/cap/catalog.v1/entities")
+	if n, _ := f.stats(); n != 2 {
+		t.Fatalf("%d calls after config push", n)
+	}
+}
+
+func TestAuthzNoCoreURLIsUnfiltered(t *testing.T) {
+	s, f := authzServer(t, authzFixture, "")
+	s.core = ""
+	rec := userCall(s, "/_kigumi/cap/catalog.v1/entities")
+	if rec.Code != 200 {
+		t.Fatal(rec.Code)
+	}
+	if n, _ := f.stats(); n != 0 {
+		t.Fatal("core called")
+	}
+}
+
+func TestAuthzListHidesDeniedWithTotalAndPaging(t *testing.T) {
+	s, f := authzServer(t, authzFixture, "")
+	f.deny = denyRefs("group:default/g2")
+	rec := userCall(s, "/_kigumi/cap/catalog.v1/entities?limit=2&offset=1")
+	var l listResp
+	json.Unmarshal(rec.Body.Bytes(), &l)
+	if rec.Code != 200 || l.Total != 3 || strings.Join(itemRefs(l), ",") != "group:default/g3,group:default/g4" {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.badToken || f.idents[0] != "tok.en.sig" || f.perms[0] != "catalog.entity.read" {
+		t.Fatalf("bad call: %v %v %v", f.badToken, f.idents, f.perms)
+	}
+}
+
+func TestAuthzSendsFullEntityAsAttributes(t *testing.T) {
+	s, f := authzServer(t, authzFixture, "")
+	var got map[string]any
+	f.deny = func(c map[string]any) bool {
+		got = c
+		return false
+	}
+	userCall(s, "/_kigumi/cap/catalog.v1/entities?q=g1")
+	res := got["resource"].(map[string]any)
+	attrs := res["attributes"].(map[string]any)
+	if res["type"] != "catalog-entity" || res["ref"] != "group:default/g1" || attrs["kind"] != "Group" || attrs["metadata"].(map[string]any)["name"] != "g1" {
+		t.Fatalf("%v", got)
+	}
+}
+
+func TestAuthzGetDeniedIs404(t *testing.T) {
+	s, f := authzServer(t, authzFixture, "")
+	f.deny = denyRefs("group:default/g2")
+	if rec := userCall(s, "/_kigumi/cap/catalog.v1/entities/group/default/g1"); rec.Code != 200 {
+		t.Fatal(rec.Code)
+	}
+	rec := userCall(s, "/_kigumi/cap/catalog.v1/entities/group/default/g2")
+	if rec.Code != 404 || !strings.Contains(rec.Body.String(), "entity_not_found") {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+}
+
+func TestAuthzSystemCallUnfiltered(t *testing.T) {
+	s, f := authzServer(t, authzFixture, "")
+	f.deny = func(map[string]any) bool { return true }
+	for _, p := range []string{"/entities", "/entities/group/default/g1", "/problems"} {
+		rec := call(s, "GET", "/_kigumi/cap/catalog.v1"+p, "", testToken, "X-Kigumi-Caller", "permission-rbac")
+		if rec.Code != 200 {
+			t.Fatalf("%s: %d", p, rec.Code)
+		}
+	}
+	if n, _ := f.stats(); n != 0 {
+		t.Fatalf("core called %d times for system calls", n)
+	}
+}
+
+func TestAuthzProviderErrorsAre503(t *testing.T) {
+	cases := map[string]func(f *fakeCore){
+		"503":       func(f *fakeCore) { f.status = 503 },
+		"500":       func(f *fakeCore) { f.status = 500 },
+		"malformed": func(f *fakeCore) { f.body = `{nope` },
+		"short":     func(f *fakeCore) { f.body = `{"results":[{"allow":true},{"allow":true}]}` },
+		"no allow":  func(f *fakeCore) { f.body = `{"results":[{},{},{},{}]}` },
+	}
+	for name, setup := range cases {
+		t.Run(name, func(t *testing.T) {
+			s, f := authzServer(t, authzFixture, "")
+			setup(f)
+			for _, p := range []string{"/entities", "/entities/group/default/g1", "/problems"} {
+				rec := userCall(s, "/_kigumi/cap/catalog.v1"+p)
+				if rec.Code != 503 || !strings.Contains(rec.Body.String(), `"permission_unavailable"`) {
+					t.Fatalf("%s: %d %s", p, rec.Code, rec.Body)
+				}
+			}
+			rec := get(s, "/catalog/", userHdr, "a.b.c")
+			if rec.Code != 503 || strings.Contains(rec.Body.String(), "g1") {
+				t.Fatalf("ui: %d", rec.Code)
+			}
+		})
+	}
+}
+
+func TestAuthzTimeout(t *testing.T) {
+	s, f := authzServer(t, authzFixture, "")
+	s.client.Timeout = 50 * time.Millisecond
+	f.delay = 300 * time.Millisecond
+	rec := userCall(s, "/_kigumi/cap/catalog.v1/entities")
+	if rec.Code != 503 {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+}
+
+func TestAuthzChunking(t *testing.T) {
+	var sb strings.Builder
+	for i := 0; i < 2500; i++ {
+		sb.WriteString("---\napiVersion: kigumi/v1\nkind: Group\nmetadata: {name: g" + itoa(i) + "}\nspec: {}\n")
+	}
+	s, f := authzServer(t, sb.String(), "")
+	f.deny = func(c map[string]any) bool { return refOf(c) == "group:default/g0" }
+	rec := userCall(s, "/_kigumi/cap/catalog.v1/entities?limit=1")
+	var l listResp
+	json.Unmarshal(rec.Body.Bytes(), &l)
+	if rec.Code != 200 || l.Total != 2499 {
+		t.Fatalf("%d total %d", rec.Code, l.Total)
+	}
+	if _, chunks := f.stats(); len(chunks) != 3 || chunks[0] != 1000 || chunks[1] != 1000 || chunks[2] != 500 {
+		t.Fatalf("chunks %v", chunks)
+	}
+}
+
+func TestAuthzProblemsNeedPermission(t *testing.T) {
+	s, f := authzServer(t, authzFixture, "")
+	f.deny = func(c map[string]any) bool { return c["permission"] == "catalog.problems.read" }
+	rec := userCall(s, "/_kigumi/cap/catalog.v1/problems")
+	if rec.Code != 403 {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+	if rec := get(s, "/catalog/problems", userHdr, "a.b.c"); rec.Code != 403 {
+		t.Fatalf("ui %d", rec.Code)
+	}
+	f.deny = nil
+	if rec := userCall(s, "/_kigumi/cap/catalog.v1/problems"); rec.Code != 200 {
+		t.Fatal(rec.Code)
+	}
+	if rec := get(s, "/catalog/problems", userHdr, "a.b.c"); rec.Code != 200 {
+		t.Fatal(rec.Code)
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.perms[0] != "catalog.problems.read" {
+		t.Fatal(f.perms)
+	}
+}
+
+func TestAuthzUI(t *testing.T) {
+	s, f := authzServer(t, authzFixture, "")
+	f.deny = denyRefs("group:default/g2")
+	rec := get(s, "/catalog/", userHdr, "a.b.c")
+	if rec.Code != 200 || strings.Contains(rec.Body.String(), ">g2<") || !strings.Contains(rec.Body.String(), ">g1<") {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+	if !strings.Contains(rec.Body.String(), "Group") {
+		t.Fatal("kind counts missing")
+	}
+	if rec := get(s, "/catalog/group/default/g2", userHdr, "a.b.c"); rec.Code != 404 {
+		t.Fatalf("detail %d", rec.Code)
+	}
+	if rec := get(s, "/catalog/group/default/g1", userHdr, "a.b.c"); rec.Code != 200 {
+		t.Fatalf("detail %d", rec.Code)
+	}
+}
+
+func TestExtraKinds(t *testing.T) {
+	doc := authzFixture + `---
+apiVersion: kigumi/v1
+kind: RoleBinding
+metadata: {name: dev-editors, namespace: kigumi-system}
+spec: {role: editor, subjects: [group:default/g1]}
+---
+apiVersion: kigumi/v1
+kind: Widget
+metadata: {name: w}
+spec: {}
+`
+	s, _ := newTestServer(t)
+	root := t.TempDir()
+	writeFile(t, root, "all.yaml", doc)
+	configure(t, s, root, `,"extraKinds":["RoleBinding","Role"]`)
+
+	rec := call(s, "GET", "/_kigumi/cap/catalog.v1/entities/rolebinding/kigumi-system/dev-editors", "", testToken)
+	var e Entity
+	json.Unmarshal(rec.Body.Bytes(), &e)
+	if rec.Code != 200 || e.Kind != "RoleBinding" || e.Ref() != "rolebinding:kigumi-system/dev-editors" || len(e.Relations) != 0 {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+	if e.Spec["subjects"].([]any)[0] != "group:default/g1" {
+		t.Fatalf("spec rewritten: %v", e.Spec)
+	}
+	for _, k := range []string{"kind=RoleBinding", "kind=rolebinding"} {
+		rec := call(s, "GET", "/_kigumi/cap/catalog.v1/entities?"+k, "", testToken)
+		var l listResp
+		json.Unmarshal(rec.Body.Bytes(), &l)
+		if l.Total != 1 {
+			t.Fatalf("%s: %s", k, rec.Body)
+		}
+	}
+	// Kinds not listed are still unknown.
+	rec = call(s, "GET", "/_kigumi/cap/catalog.v1/problems", "", testToken)
+	if !strings.Contains(rec.Body.String(), `unknown kind \"Widget\"`) {
+		t.Fatalf("%s", rec.Body)
+	}
+	if rec := get(s, "/catalog/rolebinding/kigumi-system/dev-editors"); rec.Code != 200 {
+		t.Fatal(rec.Code)
+	}
+}
+
+func TestExtraKindsConfigValidation(t *testing.T) {
+	for _, bad := range []string{`["role"]`, `["Role-X"]`, `[""]`, `["Role","ROLE"]`, `"Role"`} {
+		if _, err := parseConfig([]byte(`{"root":"/x","extraKinds":` + bad + `}`)); err == nil {
+			t.Errorf("%s accepted", bad)
+		}
+	}
+	c, err := parseConfig([]byte(`{"root":"/x"}`))
+	if err != nil || len(c.ExtraKinds) != 0 {
+		t.Fatal(err, c)
+	}
+}
+
+func TestManifestOptionalPermission(t *testing.T) {
+	s, _ := newTestServer(t)
+	rec := call(s, "GET", "/_kigumi/manifest", "", testToken)
+	var m map[string]any
+	json.Unmarshal(rec.Body.Bytes(), &m)
+	if o, _ := m["optional"].([]any); len(o) != 1 || o[0] != "permission.v1" {
+		t.Fatalf("%v", m["optional"])
+	}
+}
