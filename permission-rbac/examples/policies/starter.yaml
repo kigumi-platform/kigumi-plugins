@@ -1,0 +1,28 @@
+# Starter policy set: members of group admins can do anything; everyone can
+# open plugins and read catalog entities. Replace "default/admins" with your
+# own admin group.
+apiVersion: kigumi/v1
+kind: Role
+metadata: {name: admin}
+spec:
+  permissions: ["*"]
+---
+apiVersion: kigumi/v1
+kind: Role
+metadata: {name: viewer}
+spec:
+  permissions: [plugin.access, catalog.entity.read]
+---
+apiVersion: kigumi/v1
+kind: RoleBinding
+metadata: {name: admins}
+spec:
+  role: admin
+  subjects: [group:default/admins]
+---
+apiVersion: kigumi/v1
+kind: RoleBinding
+metadata: {name: everyone-views}
+spec:
+  role: viewer
+  subjects: ["*"]
