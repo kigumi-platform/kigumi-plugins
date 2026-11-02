@@ -1,0 +1,30 @@
+# Policy documents stored as catalog entities, for the permission-rbac catalog
+# source. Needs catalog-fs `extraKinds: [Role, RoleBinding, Policy]` and
+# permission-rbac `sources: [{catalog: {namespaces: [kigumi-system]}}]`.
+# Keep this namespace writable by few people: whoever can add a RoleBinding
+# here can grant any role.
+apiVersion: kigumi/v1
+kind: Role
+metadata: {name: payments-maintainer, namespace: kigumi-system, description: Handle role; payments grants to it through metadata.access}
+spec:
+  permissions: []
+---
+apiVersion: kigumi/v1
+kind: RoleBinding
+metadata: {name: dev-payments-maintainers, namespace: kigumi-system}
+spec:
+  role: payments-maintainer
+  subjects: [group:default/dev]
+---
+apiVersion: kigumi/v1
+kind: Policy
+metadata: {name: restricted-admins-only, namespace: kigumi-system}
+spec:
+  rules:
+    # A condition that errors denies, so read optional fields with `?`.
+    - effect: deny
+      permissions: [catalog.entity.read]
+      resources: {types: [catalog-entity]}
+      when: >-
+        resource.?metadata.?labels[?"tier"].orValue("") == "restricted" &&
+        !("group:default/admins" in user.groups)
