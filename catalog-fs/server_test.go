@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -346,5 +347,36 @@ func TestReloadSwapIsAtomic(t *testing.T) {
 	case m := <-bad:
 		t.Fatal(m)
 	default:
+	}
+}
+
+func TestStartupEmptyConfigWaitsQuietly(t *testing.T) {
+	for _, raw := range []string{"", "  ", "{}", " {} \n"} {
+		var logs bytes.Buffer
+		old := slog.Default()
+		slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+		s, _ := newTestServer(t)
+		applyStartupConfig(s, raw)
+		slog.SetDefault(old)
+		if strings.Contains(logs.String(), "level=ERROR") {
+			t.Errorf("%q logged an error: %s", raw, logs.String())
+		}
+		if code := call(s, "GET", "/_kigumi/health", "", testToken).Code; code != 503 {
+			t.Errorf("%q: health %d before config", raw, code)
+		}
+		configure(t, s, t.TempDir(), "")
+		eventually(t, "healthy after PUT", func() bool {
+			return call(s, "GET", "/_kigumi/health", "", testToken).Code == 200
+		})
+	}
+	// A non-empty invalid config is still an error.
+	var logs bytes.Buffer
+	old := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	s, _ := newTestServer(t)
+	applyStartupConfig(s, `{"root":`)
+	slog.SetDefault(old)
+	if !strings.Contains(logs.String(), "level=ERROR") {
+		t.Errorf("invalid config not logged: %q", logs.String())
 	}
 }
