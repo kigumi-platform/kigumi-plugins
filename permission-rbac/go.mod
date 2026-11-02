@@ -3,7 +3,7 @@ module github.com/kigumi/kigumi-plugins/permission-rbac
 go 1.27
 
 require (
-	github.com/google/cel-go v0.31.0
+	cel.dev/cel-go v0.33.2
 	gopkg.in/yaml.v3 v3.0.1
 )
 
