@@ -349,17 +349,21 @@ func (v *validator) document(root *yaml.Node) any {
 	}
 }
 
-func (v *validator) patterns(f map[string]*yaml.Node, key string, parent *yaml.Node, what string) []string {
+// patterns validates a permission pattern list. allowEmpty permits an absent or
+// empty list (roles may be pure handles for resource-side grants).
+func (v *validator) patterns(f map[string]*yaml.Node, key string, parent *yaml.Node, what string, allowEmpty bool) []string {
 	n, ok := f[key]
 	if !ok {
-		v.add(parent.Line, "%s: missing %s", what, key)
+		if !allowEmpty {
+			v.add(parent.Line, "%s: missing %s", what, key)
+		}
 		return nil
 	}
 	list, ok := v.strList(n, what+" "+key)
 	if !ok {
 		return nil
 	}
-	if len(list) == 0 {
+	if len(list) == 0 && !allowEmpty {
 		v.add(n.Line, "%s: %s must not be empty", what, key)
 	}
 	for i, p := range list {
@@ -446,7 +450,7 @@ func (v *validator) when(f map[string]*yaml.Node) (string, int) {
 func (v *validator) role(meta Meta, spec *yaml.Node) any {
 	f := v.checkKeys(spec, roleKeys, "Role spec")
 	r := &Role{Meta: meta}
-	r.Permissions = v.patterns(f, "permissions", spec, "Role")
+	r.Permissions = v.patterns(f, "permissions", spec, "Role", true)
 	return r
 }
 
@@ -501,7 +505,7 @@ func (v *validator) policy(meta Meta, spec *yaml.Node) any {
 			r.Effect = s
 		}
 		r.Subjects = v.subjects(rf, m, what, false)
-		r.Permissions = v.patterns(rf, "permissions", m, what)
+		r.Permissions = v.patterns(rf, "permissions", m, what, false)
 		if sn, ok := rf["resources"]; ok {
 			r.Resources = v.selector(sn, what+" resources")
 		}

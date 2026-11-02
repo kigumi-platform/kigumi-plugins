@@ -94,24 +94,18 @@ func (ps *PolicySet) resourceGrant(id Identity, c Check, grants []string) int {
 		if role == nil {
 			continue
 		}
-		perms := role.Permissions
-		if rawPerms, has := entry["permissions"]; has {
-			list, ok := rawPerms.([]any)
+		list, _ := entry["permissions"].([]any)
+		perms := make([]string, 0, len(list))
+		for _, p := range list {
+			s, ok := p.(string)
 			if !ok {
-				continue // malformed
+				perms = nil
+				break
 			}
-			perms = perms[:0:0]
-			for _, p := range list {
-				s, ok := p.(string)
-				if !ok {
-					perms = nil
-					break
-				}
-				perms = append(perms, s)
-			}
-			if perms == nil {
-				continue // malformed
-			}
+			perms = append(perms, s)
+		}
+		if len(perms) == 0 {
+			continue // absent, empty or malformed
 		}
 		if !matchesAny(perms, c.Permission) || !ps.holdsUnscoped(name, id, c) {
 			continue

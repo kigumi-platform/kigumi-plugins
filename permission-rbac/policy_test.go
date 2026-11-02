@@ -90,8 +90,6 @@ func TestParseProblems(t *testing.T) {
 		{"bad name too long", "apiVersion: kigumi/v1\nkind: Role\nmetadata: {name: " + strings.Repeat("a", 64) + "}\nspec:\n  permissions: [a.b]\n", 3, "invalid metadata.name"},
 		{"missing name", "apiVersion: kigumi/v1\nkind: Role\nmetadata: {}\nspec:\n  permissions: [a.b]\n", 0, "missing metadata.name"},
 		{"missing spec", "apiVersion: kigumi/v1\nkind: Role\nmetadata: {name: x}\n", 0, "missing spec"},
-		{"role empty permissions", hdr("Role", "  permissions: []\n"), 5, "must not be empty"},
-		{"role missing permissions", hdr("Role", "  {}\n"), 0, "missing permissions"},
 		{"role invalid pattern item line", hdr("Role", "  permissions:\n    - a.b\n    - 'a..b'\n"), 7, `invalid permission pattern "a..b"`},
 		{"binding invalid subject item line", hdr("RoleBinding", "  role: r\n  subjects:\n    - 'user:default/a'\n    - bob\n"), 8, `invalid subject "bob"`},
 		{"role invalid pattern", hdr("Role", "  permissions: [a.b, 'a..b']\n"), 5, `invalid permission pattern "a..b"`},
@@ -188,5 +186,14 @@ func TestBuildProblems(t *testing.T) {
 	_, probs := Build([]any{role("x", 1), &Policy{Meta: Meta{Name: "x", Source: "p", Line: 1}}})
 	if len(probs) != 0 {
 		t.Errorf("cross-kind name flagged: %v", probs)
+	}
+}
+
+func TestParseEmptyPermissionRole(t *testing.T) {
+	for _, spec := range []string{"  permissions: []\n", "  {}\n"} {
+		docs, probs := ParseDocuments("a.yaml", []byte("apiVersion: kigumi/v1\nkind: Role\nmetadata: { name: handle }\nspec:\n"+spec))
+		if len(probs) != 0 || len(docs) != 1 || len(docs[0].(*Role).Permissions) != 0 {
+			t.Errorf("spec %q: docs=%v problems=%v", spec, docs, probs)
+		}
 	}
 }

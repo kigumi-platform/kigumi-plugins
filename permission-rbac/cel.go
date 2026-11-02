@@ -52,7 +52,7 @@ func compileWhen(src string) (cel.Program, error) {
 
 // NormalizeRef normalizes an entity ref like catalog.v1: the kind is lowercased,
 // a missing kind takes defaultKind and a missing namespace becomes "default".
-// An empty input yields "".
+// An empty input or empty name yields "".
 func NormalizeRef(s, defaultKind string) string {
 	s = strings.TrimSpace(s)
 	if s == "" {
@@ -60,11 +60,17 @@ func NormalizeRef(s, defaultKind string) string {
 	}
 	kind := defaultKind
 	if k, rest, ok := strings.Cut(s, ":"); ok {
-		kind, s = k, rest
+		if k != "" {
+			kind = k
+		}
+		s = rest
 	}
 	ns, name, ok := strings.Cut(s, "/")
 	if !ok {
 		ns, name = "default", s
+	}
+	if name == "" {
+		return ""
 	}
 	return strings.ToLower(kind) + ":" + ns + "/" + name
 }

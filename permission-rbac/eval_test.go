@@ -150,25 +150,6 @@ func TestDecidePolicies(t *testing.T) {
 	})
 }
 
-const bindAll = `
-apiVersion: kigumi/v1
-kind: RoleBinding
-metadata: { name: all }
-spec: { role: editor, subjects: ['*'] }
----
-apiVersion: kigumi/v1
-kind: Policy
-metadata: { name: allow-all }
-spec:
-  rules:
-    - { effect: allow, permissions: ['*'] }
----
-apiVersion: kigumi/v1
-kind: RoleBinding
-metadata: { name: reader-all }
-spec: { role: reader, subjects: ['*'] }
-`
-
 // A matching deny beats every allow source.
 func TestDenyBeatsEachAllowSource(t *testing.T) {
 	deny := `
@@ -180,18 +161,23 @@ spec:
   rules:
     - { effect: deny, permissions: ['catalog.entity.read'] }
 `
-	access := map[string]any{"metadata": map[string]any{"access": []any{map[string]any{"role": "reader"}}}}
+	access := map[string]any{"metadata": map[string]any{"access": []any{map[string]any{"role": "handle", "permissions": []any{"catalog.entity.read"}}}}}
 	check := Check{Permission: "catalog.entity.read", Resource: entity("component:default/x", access)}
 	grants := []string{"catalog.entity.read"}
-	sources := map[string]string{
-		"rolebinding": "apiVersion: kigumi/v1\nkind: RoleBinding\nmetadata: { name: b }\nspec: { role: editor, subjects: ['*'] }\n",
-		"policy":      "apiVersion: kigumi/v1\nkind: Policy\nmetadata: { name: a }\nspec:\n  rules:\n    - { effect: allow, permissions: ['*'] }\n",
-		"resource":    "apiVersion: kigumi/v1\nkind: RoleBinding\nmetadata: { name: b }\nspec: { role: reader, subjects: ['*'] }\n",
+	handle := "apiVersion: kigumi/v1\nkind: Role\nmetadata: { name: handle }\nspec: { permissions: [] }\n---\n"
+	sources := map[string]struct {
+		src  string
+		want Result
+	}{
+		"rolebinding": {"apiVersion: kigumi/v1\nkind: RoleBinding\nmetadata: { name: b }\nspec: { role: editor, subjects: ['*'] }\n", Result{true, "rolebinding/b"}},
+		"policy":      {"apiVersion: kigumi/v1\nkind: Policy\nmetadata: { name: a }\nspec:\n  rules:\n    - { effect: allow, permissions: ['*'] }\n", Result{true, "policy/a#0"}},
+		"resource":    {handle + "apiVersion: kigumi/v1\nkind: RoleBinding\nmetadata: { name: b }\nspec: { role: handle, subjects: ['*'] }\n", Result{true, "resource-access#0"}},
 	}
-	for name, src := range sources {
+	for name, tc := range sources {
+		src := tc.src
 		t.Run(name, func(t *testing.T) {
-			if got := mustSet(t, baseDocs+"---\n"+src).Decide(alice, check, grants); !got.Allow {
-				t.Fatalf("precondition: want allow without deny, got %+v", got)
+			if got := mustSet(t, baseDocs+"---\n"+src).Decide(alice, check, grants); got != tc.want {
+				t.Fatalf("precondition: want %+v without deny, got %+v", tc.want, got)
 			}
 			got := mustSet(t, baseDocs+"---\n"+src+deny).Decide(alice, check, grants)
 			if got != (Result{false, "policy/deny#0"}) {
@@ -213,6 +199,11 @@ apiVersion: kigumi/v1
 kind: Role
 metadata: { name: wide }
 spec: { permissions: [catalog.entity.read] }
+---
+apiVersion: kigumi/v1
+kind: Role
+metadata: { name: handle }
+spec: { permissions: [] }
 `
 	bind := func(role, extra string) string {
 		return "apiVersion: kigumi/v1\nkind: RoleBinding\nmetadata: { name: " + role + "-b }\nspec:\n  role: " + role + "\n  subjects: ['group:default/dev']\n" + extra
@@ -245,8 +236,9 @@ spec: { permissions: [catalog.entity.read] }
 		{"scope that matches is not an unscoped holding", bind("base", "  resources: { kinds: [component] }\n"), access(entry("base", read)), read, g, defaultDeny},
 		{"identity lacks role", bind("base", ""), access(entry("wide", read)), read, g, defaultDeny},
 		{"subject mismatch", strings.Replace(bind("base", ""), "group:default/dev", "group:default/ops", 1), access(entry("base", read)), read, g, defaultDeny},
-		{"omitted permissions use role permissions", bind("base", ""), access(entry("base")), read, g, defaultDeny},
-		{"omitted permissions: role permission allowed by binding first", bind("base", ""), access(entry("base")), "other.thing.use", []string{"other.*"}, Result{true, "rolebinding/base-b"}},
+		{"entry without permissions ignored", bind("base", ""), access(entry("base")), read, g, defaultDeny},
+		{"entry with empty permissions ignored", bind("base", ""), access(entry("base", []any{}...)), read, g, defaultDeny},
+		{"resource-side grant allowed (role with empty permissions)", bind("handle", ""), access(entry("handle", read)), read, g, Result{true, "resource-access#0"}},
 		{"entry permissions must match permission", bind("base", ""), access(entry("base", "catalog.entity.update")), read, g, defaultDeny},
 		{"entry permission pattern", bind("base", ""), access(entry("base", "catalog.entity.*")), read, g, Result{true, "resource-access#0"}},
 		{"malformed permissions ignored", bind("base", ""), access(map[string]any{"role": "base", "permissions": read}), read, g, defaultDeny},
@@ -277,6 +269,9 @@ func TestNormalizeRef(t *testing.T) {
 		{"prod/team-a", "group", "group:prod/team-a"},
 		{"USER:default/alice", "group", "user:default/alice"},
 		{"", "group", ""},
+		{":x", "group", "group:default/x"},
+		{"group:", "user", ""},
+		{"group:ns/", "user", ""},
 	}
 	for _, tc := range cases {
 		if got := NormalizeRef(tc.in, tc.kind); got != tc.want {
@@ -291,6 +286,9 @@ func TestRefFunctionInCEL(t *testing.T) {
 		{`ref("group:team-a", "user")`, "group:default/team-a"},
 		{`ref("Group:x/y", "user")`, "group:x/y"},
 		{`ref("", "group")`, ""},
+		{`ref(":x", "group")`, "group:default/x"},
+		{`ref("group:", "user")`, ""},
+		{`ref("group:ns/", "user")`, ""},
 	} {
 		prog, err := compileWhen(tc.expr + ` == "` + tc.want + `"`)
 		if err != nil {
