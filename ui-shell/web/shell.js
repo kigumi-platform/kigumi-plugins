@@ -249,25 +249,31 @@ svg, svg * { pointer-events: none; }
 [hidden] { display: none !important; }
 a { color: inherit; text-decoration: none; }
 button { font: inherit; color: inherit; background: none; border: 1px solid transparent; border-radius: var(--k-radius); cursor: pointer; }
-:focus-visible { outline: 2px solid var(--k-accent); outline-offset: 2px; }
+:focus-visible { outline: 2px solid var(--k-primary); outline-offset: 2px; }
 .icon { width: 1.1rem; height: 1.1rem; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8;
   stroke-linecap: round; stroke-linejoin: round; }
 .skip { position: absolute; left: 0.75rem; top: -3rem; z-index: 50; padding: 0.4rem 0.8rem; border-radius: var(--k-radius);
-  background: var(--k-accent); color: var(--k-accent-fg); }
+  background: var(--k-primary); color: var(--k-primary-fg); }
 .skip:focus { top: 0.6rem; }
 
+/* The top bar takes --k-header-bg and --k-header-fg when set (colors.header);
+   unset, each rule falls back to the plain look. The user menu inside it
+   goes back to the page's colours. */
 header { min-width: 0; position: sticky; top: 0; z-index: 30; display: flex; align-items: center; gap: 0.35rem; height: var(--bar);
-  padding: 0 0.9rem; border-bottom: 1px solid var(--k-line);
-  background: color-mix(in oklab, var(--k-bg) 82%, transparent); backdrop-filter: saturate(1.5) blur(12px); }
+  padding: 0 0.9rem; border-bottom: 1px solid var(--k-header-bg, var(--k-line)); color: var(--k-header-fg, var(--k-fg));
+  background: var(--k-header-bg, color-mix(in oklab, var(--k-bg) 82%, transparent)); backdrop-filter: saturate(1.5) blur(12px); }
+header :focus-visible { outline-color: var(--k-header-fg, var(--k-primary)); }
 .brand { display: flex; align-items: center; gap: 0.6rem; padding: 0.25rem 0.4rem; margin-right: auto;
   border-radius: var(--k-radius); font-weight: 600; letter-spacing: -0.015em; min-width: 0; }
 .brand span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .logo { display: block; flex: none; height: var(--k-logo-height, 1.6rem); width: auto; max-width: 10rem; object-fit: contain; }
 .mark { display: grid; place-items: center; width: 1.6rem; height: 1.6rem; flex: none; border-radius: max(0px, var(--k-radius, 8px) - 1px);
-  font-size: 0.8rem; color: var(--k-accent-fg); background: var(--k-accent);
+  font-size: 0.8rem; color: var(--k-primary-fg); background: var(--k-primary);
   box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.12), 0 1px 2px rgb(0 0 0 / 0.15); }
-.ibtn { display: inline-grid; place-items: center; width: 2.15rem; height: 2.15rem; color: var(--k-muted); }
-.ibtn:hover, .ubtn:hover, .ubtn[aria-expanded="true"] { color: var(--k-fg); background: var(--k-soft); }
+.ibtn { display: inline-grid; place-items: center; width: 2.15rem; height: 2.15rem; color: var(--k-header-fg, var(--k-muted)); }
+/* Unset, both fallbacks are --k-soft, so the mix is plain --k-soft. */
+.ibtn:hover, .ubtn:hover, .ubtn[aria-expanded="true"] { color: var(--k-header-fg, var(--k-fg));
+  background: color-mix(in oklab, var(--k-header-fg, var(--k-soft)) 16%, var(--k-header-bg, var(--k-soft))); }
 #menu-btn, #rail-btn { margin-left: -0.3rem; }
 #menu-btn { display: none; }
 
@@ -275,19 +281,20 @@ header { min-width: 0; position: sticky; top: 0; z-index: 30; display: flex; ali
 .ubtn { display: flex; align-items: center; gap: 0.5rem; height: 2.15rem; padding: 0 0.45rem 0 0.25rem;
   font-size: 0.875rem; font-weight: 500; max-width: 14rem; }
 .ubtn .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ubtn .icon { width: 0.9rem; color: var(--k-muted); }
+.ubtn .icon { width: 0.9rem; color: var(--k-header-fg, var(--k-muted)); }
 .avatar { display: grid; place-items: center; width: 1.6rem; height: 1.6rem; flex: none; border-radius: 50%;
-  font-size: 0.72rem; font-weight: 600; color: var(--k-accent);
-  background: color-mix(in oklab, var(--k-accent) 14%, var(--k-surface, var(--k-bg))); }
-.pop { position: absolute; right: 0; top: calc(100% + 0.4rem); width: 17rem; padding: 0.4rem; z-index: 40;
+  font-size: 0.72rem; font-weight: 600; color: var(--k-primary);
+  background: color-mix(in oklab, var(--k-primary) 14%, var(--k-surface, var(--k-bg))); }
+.pop { position: absolute; right: 0; top: calc(100% + 0.4rem); width: 17rem; padding: 0.4rem; z-index: 40; color: var(--k-fg);
   background: var(--k-surface, var(--k-bg)); border: 1px solid var(--k-line); border-radius: calc(var(--k-radius) + 2px);
   box-shadow: 0 12px 32px -8px rgb(0 0 0 / 0.22), 0 2px 6px rgb(0 0 0 / 0.06); }
 .who { display: grid; gap: 0.1rem; padding: 0.55rem 0.65rem 0.65rem; overflow-wrap: anywhere; }
 .who strong { font-weight: 600; font-size: 0.9rem; }
 .who .muted { color: var(--k-muted); font-size: 0.8rem; }
 .chips { display: flex; flex-wrap: wrap; gap: 0.3rem; margin-top: 0.45rem; }
-.chip { padding: 0 0.5rem; font-size: 0.72rem; line-height: 1.6; color: var(--k-muted); background: var(--k-soft);
-  border: 1px solid var(--k-line); border-radius: 999px; }
+.chip { padding: 0 0.5rem; font-size: 0.72rem; line-height: 1.6; color: var(--k-secondary-fg, var(--k-muted));
+  background: var(--k-secondary, var(--k-soft)); border: 1px solid var(--k-secondary, var(--k-line)); border-radius: 999px; }
+.pop :focus-visible { outline-color: var(--k-primary); }
 .pop form { margin: 0; }
 .pop .acts { padding-top: 0.35rem; border-top: 1px solid var(--k-line); }
 .pop .acts form { padding-top: 0; border-top: 0; }
@@ -295,9 +302,9 @@ header { min-width: 0; position: sticky; top: 0; z-index: 30; display: flex; ali
 .pop .acts button:hover { background: var(--k-soft); }
 .pop .acts:not(:has(> :not([hidden]))) { display: none; }
 .signin { padding: 0.3rem 0.8rem; font-size: 0.875rem; font-weight: 500; border-radius: var(--k-radius);
-  color: var(--k-accent-fg); background: var(--k-accent); }
+  color: var(--k-primary-fg); background: var(--k-primary); }
 .signin:hover { filter: brightness(1.1); }
-.guest { font-size: 0.8rem; color: var(--k-muted); }
+.guest { font-size: 0.8rem; color: var(--k-header-fg, var(--k-muted)); }
 
 .frame { display: grid; min-width: 0; grid-template-columns: var(--side) minmax(0, 1fr); transition: grid-template-columns 0.18s ease; }
 nav { position: sticky; top: var(--bar); align-self: start; height: calc(100dvh - var(--bar)); overflow-y: auto;
@@ -306,7 +313,7 @@ nav a { display: flex; align-items: center; gap: 0.65rem; padding: 0.4rem 0.6rem
   color: var(--k-muted); font-size: 0.875rem; font-weight: 500; }
 nav a:hover { color: var(--k-fg); background: var(--k-soft); }
 nav a[aria-current="page"] { color: var(--k-fg); background: var(--k-soft); }
-nav a[aria-current="page"] .icon, nav a[aria-current="page"] .letter { color: var(--k-accent); }
+nav a[aria-current="page"] .icon, nav a[aria-current="page"] .letter { color: var(--k-primary); }
 nav a span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .letter { display: grid; place-items: center; width: 1.1rem; height: 1.1rem; flex: none; border-radius: 4px;
   font-size: 0.65rem; font-weight: 700; border: 1.5px solid currentColor; }
@@ -331,7 +338,7 @@ main { width: 100%; max-width: var(--max); margin: 0 auto; padding: 2rem 2.5rem 
 .toast { display: flex; align-items: center; gap: 0.6rem; max-width: 24rem; padding: 0.65rem 0.95rem; font-size: 0.875rem;
   background: var(--k-surface, var(--k-bg)); border: 1px solid var(--k-line); border-radius: var(--k-radius);
   box-shadow: 0 10px 28px -10px rgb(0 0 0 / 0.3); animation: rise 0.18s ease-out; }
-.toast::before { content: ""; width: 0.5rem; height: 0.5rem; flex: none; border-radius: 50%; background: var(--k-accent); }
+.toast::before { content: ""; width: 0.5rem; height: 0.5rem; flex: none; border-radius: 50%; background: var(--k-primary); }
 .toast.ok::before { background: var(--k-ok); }
 .toast.error::before { background: var(--k-danger); }
 @keyframes rise { from { opacity: 0; transform: translateY(6px); } }

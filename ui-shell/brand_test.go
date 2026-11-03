@@ -24,7 +24,7 @@ func TestStylesValidation(t *testing.T) {
 	good := []string{
 		`{"styles":{}}`,
 		`{"styles":{"base":{"radius":"4px","font":"\"Acme Sans\", sans-serif"}}}`,
-		`{"styles":{"light":{"accent":"#123456","bg":"rgb(250 250 250 / 1)"},"dark":{"accent":"color-mix(in oklab, #123456 70%, white)"}}}`,
+		`{"styles":{"light":{"primary":"#123456","bg":"rgb(250 250 250 / 1)"},"dark":{"primary":"color-mix(in oklab, #123456 70%, white)"}}}`,
 		`{"styles":{"base":{"mono":"'Acme Mono', monospace","shadow":"0 1px 2px rgb(0 0 0 / 0.1)","gap":"calc(1rem + 2px)"}}}`,
 		`{"styles":{"base":{"bg":"` + strings.Repeat("a", maxTokenValue) + `"}}}`,
 	}
@@ -69,10 +69,10 @@ func TestStylesValidation(t *testing.T) {
 }
 
 func TestStylesInKitCSS(t *testing.T) {
-	c, err := parseConfig([]byte(`{"accent":"#aa0000","styles":{
-		"base":{"radius":"2px","accent":"#00aa00"},
+	c, err := parseConfig([]byte(`{"colors":{"primary":"#aa0000"},"styles":{
+		"base":{"radius":"2px","primary":"#00aa00"},
 		"light":{"bg":"#fffff0"},
-		"dark":{"bg":"#000010","accent":"#55ff55"}}}`))
+		"dark":{"bg":"#000010","primary":"#55ff55"}}}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -87,7 +87,7 @@ func TestStylesInKitCSS(t *testing.T) {
 		t.Fatalf("overrides missing or before the defaults:\n%s", css)
 	}
 	tail := css[at:]
-	if got := block(tail, ":root:root {"); !strings.Contains(got, "--k-accent: #00aa00;") || !strings.Contains(got, "--k-radius: 2px;") || strings.Contains(got, "--k-bg") {
+	if got := block(tail, ":root:root {"); !strings.Contains(got, "--k-primary: #00aa00;") || !strings.Contains(got, "--k-radius: 2px;") || strings.Contains(got, "--k-bg") {
 		t.Errorf("base block: %q", got)
 	}
 	light := block(tail, "@media (prefers-color-scheme: light) {")
@@ -98,19 +98,19 @@ func TestStylesInKitCSS(t *testing.T) {
 		t.Errorf("light data-theme block: %q", got)
 	}
 	dark := block(tail, "@media (prefers-color-scheme: dark) {")
-	if !strings.Contains(dark, `:root:not([data-theme="light"])`) || !strings.Contains(dark, "--k-bg: #000010;") || !strings.Contains(dark, "--k-accent: #55ff55;") {
+	if !strings.Contains(dark, `:root:not([data-theme="light"])`) || !strings.Contains(dark, "--k-bg: #000010;") || !strings.Contains(dark, "--k-primary: #55ff55;") {
 		t.Errorf("dark media block: %q", dark)
 	}
-	if got := block(tail, `:root[data-theme="dark"] {`); !strings.Contains(got, "--k-accent: #55ff55;") || strings.Contains(got, "#fffff0") {
+	if got := block(tail, `:root[data-theme="dark"] {`); !strings.Contains(got, "--k-primary: #55ff55;") || strings.Contains(got, "#fffff0") {
 		t.Errorf("dark data-theme block: %q", got)
 	}
 	// Base comes before the per-theme blocks, so they win over it.
 	if strings.Index(tail, ":root:root {") > strings.Index(tail, "@media (prefers-color-scheme: light)") {
 		t.Error("base block after the light block")
 	}
-	// The accent shortcut is still applied; the overrides win by order.
-	if !strings.Contains(css, "--k-accent: #aa0000; --k-accent-src: #aa0000;") {
-		t.Error("accent shortcut missing")
+	// colors.primary is still applied; the overrides win by order.
+	if !strings.Contains(css, "--k-primary: #aa0000; --k-primary-src: #aa0000;") {
+		t.Error("colors.primary missing")
 	}
 }
 
@@ -139,7 +139,7 @@ func TestNoBrandingLeavesKitCSSAsShipped(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := strings.Replace(string(shipped), accentLine, "--k-accent: #2457c5; --k-accent-src: #2457c5;", 1)
+	want := strings.Replace(string(shipped), primaryLine, "--k-primary: #2457c5; --k-primary-src: #2457c5;", 1)
 	if got := string((*set)["kit.css"].body); got != want {
 		t.Error("kit.css differs from the shipped file without branding")
 	}

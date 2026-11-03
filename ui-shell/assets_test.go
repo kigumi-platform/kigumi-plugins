@@ -8,16 +8,16 @@ import (
 )
 
 func TestRender(t *testing.T) {
-	set, err := render(config{Title: "x", Accent: "#ff0000"})
+	set, err := render(config{Title: "x", Colors: colors{Primary: "#ff0000"}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	css := string((*set)["kit.css"].body)
-	if n := strings.Count(css, "--k-accent: #ff0000;"); n != 1 {
-		t.Errorf("accent line count = %d", n)
+	if n := strings.Count(css, "--k-primary: #ff0000;"); n != 1 {
+		t.Errorf("primary line count = %d", n)
 	}
 	if strings.Contains(css, "#2457c5;") {
-		t.Error("default accent left in css")
+		t.Error("default primary left in css")
 	}
 	if js := string((*set)["shell.js"].body); !strings.Contains(js, `const CONFIG = {"title":"x"};`) {
 		t.Errorf("shell.js config: %q", js)
@@ -37,13 +37,13 @@ func TestRenderDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string((*set)["kit.css"].body), "--k-accent: #2457c5;") {
-		t.Error("default accent missing")
+	if !strings.Contains(string((*set)["kit.css"].body), "--k-primary: #2457c5;") {
+		t.Error("default primary missing")
 	}
 }
 
 func TestRenderEscapesTitle(t *testing.T) {
-	set, err := render(config{Title: "</script><b>&", Accent: "#2457c5"})
+	set, err := render(config{Title: "</script><b>&"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -59,7 +59,7 @@ func TestRenderEscapesTitle(t *testing.T) {
 func TestRenderFailsWithoutMarker(t *testing.T) {
 	good := func() fstest.MapFS {
 		return fstest.MapFS{
-			"web/kit.css":              {Data: []byte(":root {\n  --k-accent: #2457c5;\n}\n")},
+			"web/kit.css":              {Data: []byte(":root {\n  --k-primary: #2457c5;\n}\n")},
 			"web/shell.js":             {Data: []byte("const CONFIG = {};\nexport {};\n")},
 			"web/icons.svg":            {Data: []byte("<svg/>")},
 			"web/inter.woff2":          {Data: []byte("wOF2")},
@@ -80,7 +80,7 @@ func TestRenderFailsWithoutMarker(t *testing.T) {
 		fsys := good()
 		switch file {
 		case "dup":
-			fsys["web/kit.css"] = &fstest.MapFile{Data: []byte("  --k-accent: #2457c5;\n  --k-accent: #2457c5;\n")}
+			fsys["web/kit.css"] = &fstest.MapFile{Data: []byte("  --k-primary: #2457c5;\n  --k-primary: #2457c5;\n")}
 		case "web/icons.svg", "web/inter.woff2":
 			delete(fsys, file)
 		default:
@@ -98,9 +98,9 @@ func TestEmbeddedKitCSSHasTokens(t *testing.T) {
 		t.Fatal(err)
 	}
 	css := string((*set)["kit.css"].body)
-	for _, want := range []string{"--k-bg", "--k-fg", "--k-muted", "--k-line", "--k-soft", "--k-accent-fg", "--k-danger", "--k-ok",
+	for _, want := range []string{"--k-bg", "--k-fg", "--k-muted", "--k-line", "--k-soft", "--k-primary-fg", "--k-danger", "--k-ok",
 		"--k-radius: 8px", "--k-gap: 1rem", "--k-mono", "color-scheme: light dark",
-		`:root[data-theme="dark"]`, `:root:not([data-theme="light"])`, "color-mix(in oklab, var(--k-accent-src, #2457c5) 70%, white)",
+		`:root[data-theme="dark"]`, `:root:not([data-theme="light"])`, "color-mix(in oklab, var(--k-primary-src, #2457c5) 70%, white)",
 		"repeat(auto-fill, minmax(14rem, 1fr))", ".k-card", ".k-badge", ".k-muted", ".k-toolbar", ".k-error", ":focus-visible"} {
 		if !strings.Contains(css, want) {
 			t.Errorf("kit.css lacks %q", want)

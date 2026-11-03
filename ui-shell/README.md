@@ -12,7 +12,8 @@ plugins:
     run: ./kigumi-plugins/ui-shell/bin/ui-shell
     config:
       title: Acme Platform
-      accent: "#2457c5"
+      colors:
+        primary: "#2457c5"
 ```
 
 The plugin stays at health `503` until it has a config; core pushes `{}` or your values at start.
@@ -26,16 +27,44 @@ With `permissions.pluginAccess: true`, users need `plugin.access` on `ui-shell`;
 | Key | Type | Default | Description |
 |---|---|---|---|
 | `title` | string, 1 to 64 characters | `kigumi` | Name shown in the top bar |
-| `accent` | `#rrggbb` hex colour | `#2457c5` | Accent colour; the dark theme lightens it automatically |
+| `colors` | object `{primary, secondary, header}` of `#rrggbb` or `#rgb` colours, each optional | `primary: "#2457c5"` | Brand colours; the dark theme and the text on each are derived. See [Colours](#colours) |
 | `logo` | path to an SVG, PNG or WebP file, at most 512 KiB | none | Shown in the top bar instead of the letter mark, also on the login page |
 | `logoDark` | path, same rules | `logo` | The logo in the dark theme; needs `logo` |
 | `favicon` | path to an ICO, PNG, SVG or WebP file, at most 512 KiB | `logo` | The pages' icon; without either, pages have none |
-| `styles` | object `{base, light, dark}` of token values | none | Overrides of `kit.css` tokens; see [Branding](#branding) |
-| `css` | path to a file, at most 256 KiB | none | A stylesheet appended to `kit.css`; see [Branding](#branding) |
+| `styles` | object `{base, light, dark}` of token values | none | Overrides of `kit.css` tokens; see [Tokens](#tokens-and-stylesheet) |
+| `css` | path to a file, at most 256 KiB | none | A stylesheet appended to `kit.css`; see [Tokens](#tokens-and-stylesheet) |
 
 Unknown keys are rejected. Environment: `KIGUMI_TOKEN` (required), `KIGUMI_PLUGIN_NAME`, `KIGUMI_LISTEN` (`unix:<path>`), `KIGUMI_CONFIG`. Default `-listen` is `127.0.0.1:9103`.
 
 ## Branding
+
+### Colours
+
+Most installations need only this:
+
+```yaml
+    config:
+      colors:
+        primary: "#0b6e4f"    # links, buttons, focus rings, the current nav item
+        secondary: "#f59e0b"  # secondary buttons, badges and chips, the current tab's underline
+        header: "#0b3d2e"     # top bar background
+```
+
+Each key is optional and takes `#rrggbb` or `#rgb`; unknown keys are rejected. Each colour sets two tokens, the colour and the text on it (see the [token table](#tokens-and-stylesheet)):
+
+| Key | Tokens | Light theme | Dark theme |
+|---|---|---|---|
+| `primary` | `primary`, `primary-fg` | the colour | the colour mixed 70 % with white (in oklab) |
+| `secondary` | `secondary`, `secondary-fg` | the colour | the colour mixed 70 % with white (in oklab) |
+| `header` | `header-bg`, `header-fg` | the colour | the same colour |
+
+The dark theme lightens `primary` and `secondary` so links and fills stay visible on a dark page. The header keeps its colour: a brand bar usually stays the same whatever the theme, and a dark bar already suits a dark page. To have it differ, set `styles.dark.header-bg` (and `header-fg`).
+
+The text on each colour (`*-fg`) is white or near-black (`#0c0c0e`), whichever has the higher WCAG contrast ratio against that theme's colour; it is worked out when the config is applied, for each theme. Inside the top bar the title, icons, theme toggle, user button and nav toggle use `header-fg`, and so does the focus ring, so they stay visible on any bar colour; the user menu that opens from it keeps the page's colours.
+
+Without `secondary` and `header` the page looks as it does by default: secondary buttons on the surface colour, grey badges and chips, the current tab underlined in `primary`, and a translucent top bar in the page colour.
+
+### Logo and favicon
 
 `logo` replaces the letter mark at the left of the top bar, next to the title, in the full and the `bare` (login) shell. It is drawn `var(--k-logo-height)` high (1.6rem by default, the mark's size) and at most 10rem wide (7rem below 768 px), keeping its aspect ratio; give an SVG a `viewBox`. With `logoDark` the shell swaps the image whenever the theme in effect changes, chosen or from the system. The shell adds `<link rel="icon">` for `favicon` (or the logo) unless the page has one; core serves nothing at `/favicon.ico`.
 
@@ -43,14 +72,18 @@ The files are checked by content, not name: PNG, WebP and (favicon only) ICO by 
 
 `examples/` has a sample `logo.svg`, `logo-dark.svg` and `brand.css` to try it out (`logo: ./kigumi-plugins/ui-shell/examples/logo.svg`, relative to core's directory).
 
-`styles` sets `kit.css` tokens by name, without the `--k-` prefix: `accent` sets `--k-accent`. `base` applies to both themes, `light` and `dark` to one theme and win over `base`. The values are baked into the served `kit.css` after its defaults, for both ways a theme is chosen (the system setting and `<html data-theme>`), so they cost no extra request and the page never flashes the default look.
+### Tokens and stylesheet
+
+`styles` sets `kit.css` tokens by name, without the `--k-` prefix: `primary` sets `--k-primary`. `base` applies to both themes, `light` and `dark` to one theme and win over `base`. The values are baked into the served `kit.css` after its defaults, for both ways a theme is chosen (the system setting and `<html data-theme>`), so they cost no extra request and the page never flashes the default look.
 
 ```yaml
   - name: ui-shell
     run: ./kigumi-plugins/ui-shell/bin/ui-shell
     config:
       title: Acme Platform
-      accent: "#c2410c"
+      colors:
+        primary: "#c2410c"
+        header: "#1c1917"
       logo: /etc/kigumi/acme-logo.svg
       logoDark: /etc/kigumi/acme-logo-dark.svg
       favicon: /etc/kigumi/acme.ico      # default: the logo
@@ -62,7 +95,7 @@ The files are checked by content, not name: PNG, WebP and (favicon only) ICO by 
           bg: "#fffbf5"
         dark:
           bg: "#140f0a"
-          accent: "#fb923c"
+          primary: "#fb923c"
       css: /etc/kigumi/acme.css     # @font-face for Acme Sans, one-off rules
 ```
 
@@ -74,8 +107,12 @@ The files are checked by content, not name: PNG, WebP and (favicon only) ICO by 
 | `line` | `#e4e4e7` | `#26262b` | Borders and rules |
 | `soft` | `#f1f1f3` | `#19191d` | Hover and code backgrounds |
 | `surface` | `#ffffff` | `#131316` | Cards, inputs, menus |
-| `accent` | `accent` (`#2457c5`) | `accent` mixed 70 % with white | Links, buttons, focus rings, the current nav item |
-| `accent-fg` | `#ffffff` | `#0c0c0e` | Text on the accent |
+| `primary` | `colors.primary` (`#2457c5`) | `colors.primary` mixed 70 % with white | Links, buttons, focus rings, the current nav item |
+| `primary-fg` | `#ffffff`, or derived from `colors.primary` | `#0c0c0e`, or derived | Text on the primary colour |
+| `secondary` | unset: secondary buttons use `surface`, badges and chips `soft` (border `line`), the current tab `primary` | unset, likewise | Secondary buttons, `.k-badge`, the user menu's group chips, the current `.k-tabs` underline; badges a plugin colours itself (the catalog's kinds) keep their colours |
+| `secondary-fg` | unset: `fg` on secondary buttons, `muted` on badges and chips | unset, likewise | Text on the secondary colour |
+| `header-bg` | unset: `bg` at 82 % over the page, blurred, with a `line` border | unset, likewise | Top bar background (also its bottom border) |
+| `header-fg` | unset: `fg` for the title, `muted` for the icons, `primary` focus rings | unset, likewise | Text, icons and focus rings in the top bar |
 | `danger` | `#c62828` | `#ff7b72` | Errors |
 | `ok` | `#1a7f4b` | `#4cc38a` | Success toasts |
 | `shadow` | `0 1px 2px rgb(0 0 0 / 0.04), 0 1px 1px rgb(0 0 0 / 0.03)` | `none` | Cards and secondary buttons |
@@ -85,7 +122,17 @@ The files are checked by content, not name: PNG, WebP and (favicon only) ICO by 
 | `mono` | `"JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace` | same | Code |
 | `logo-height` | `1.6rem` | same | Height of the `logo` in the top bar |
 
-Accent precedence, last wins: the `accent` key (sets the light accent and, lightened, the dark one), then `styles.base.accent` (both themes, used as given), then `styles.light.accent` or `styles.dark.accent`. The same order holds for every token: kit.css's default, `base`, then the theme's own value. An unknown token is a config error that lists the valid names; the `--k-shell-*` geometry cannot be set.
+Precedence, last wins: kit.css's defaults, then the tokens derived from `colors`, then `styles.base` (both themes, used as given), then `styles.light` or `styles.dark`, then the `css` file. So with
+
+```yaml
+      colors:
+        primary: "#0b6e4f"
+      styles:
+        dark:
+          primary: "#34d399"
+```
+
+the light theme uses `#0b6e4f` and the dark theme `#34d399` instead of the computed mix; `primary-fg` is still derived from `colors.primary` in both, so set `styles.dark.primary-fg` too if the text on it needs to change. A `styles.base.primary` would replace both themes' colour. The unset tokens (`secondary`, `header-bg` and their `-fg`) can be set through `styles` as well; set a colour and its `-fg` together, since only `colors` derives the text. An unknown token is a config error that lists the valid names; the `--k-shell-*` geometry cannot be set.
 
 Values are checked so they stay inside one declaration: at most 200 characters, no line breaks or control characters, none of `;` `{` `}` `<` `>` `\` `!` `@`, no `/*`, `*/`, `url(`, `src(`, `image-set(` or `expression(`, and quotes and brackets must close.
 
@@ -107,7 +154,7 @@ Add the three tags to any page. Keep `blocking="render"` on the script: the brow
 </kigumi-shell>
 ```
 
-Plain HTML (headings, tables, form controls, buttons, `code`, `pre`, `dl`) is styled by `kit.css` with no classes. Forms do not stack by default: add `.k-form` to stack full-width fields, or `.k-toolbar` to lay controls out inline. Extra classes: `.k-card`, `.k-grid`, `.k-badge`, `.k-muted`, `.k-form`, `.k-toolbar`, `.k-error`, `.k-title` (heading with actions on the right), `.k-tabs` (links as tabs; mark the current one `aria-current="page"`) and `.k-menu` (a `<details>` dropdown: `<details class="k-menu"><summary aria-label="More">…</summary><div>links or buttons</div></details>`; the shell closes it on an outside click or Escape). A button with `data-k-copy="<id>"` copies that element's text and shows a toast. A `<form data-k-autosubmit>` submits itself (`requestSubmit()`) when one of its `<select>`s changes; keep a submit button in it for pages seen without JavaScript. Text is set in Inter and code in JetBrains Mono, both bundled. Colours are CSS variables (`--k-bg`, `--k-fg`, `--k-muted`, `--k-line`, `--k-soft`, `--k-accent`, `--k-accent-fg`, `--k-danger`, `--k-ok`). Light and dark follow the system, or `<html data-theme="light|dark">`.
+Plain HTML (headings, tables, form controls, buttons, `code`, `pre`, `dl`) is styled by `kit.css` with no classes. Forms do not stack by default: add `.k-form` to stack full-width fields, or `.k-toolbar` to lay controls out inline. Extra classes: `.k-card`, `.k-grid`, `.k-badge`, `.k-muted`, `.k-form`, `.k-toolbar`, `.k-error`, `.k-title` (heading with actions on the right), `.k-tabs` (links as tabs; mark the current one `aria-current="page"`) and `.k-menu` (a `<details>` dropdown: `<details class="k-menu"><summary aria-label="More">…</summary><div>links or buttons</div></details>`; the shell closes it on an outside click or Escape). A button with `data-k-copy="<id>"` copies that element's text and shows a toast. A `<form data-k-autosubmit>` submits itself (`requestSubmit()`) when one of its `<select>`s changes; keep a submit button in it for pages seen without JavaScript. Text is set in Inter and code in JetBrains Mono, both bundled. Colours are CSS variables (`--k-bg`, `--k-fg`, `--k-muted`, `--k-line`, `--k-soft`, `--k-primary`, `--k-primary-fg`, `--k-danger`, `--k-ok`; `--k-secondary`, `--k-secondary-fg`, `--k-header-bg` and `--k-header-fg` only when configured, so use them with a fallback). Light and dark follow the system, or `<html data-theme="light|dark">`.
 
 ## JavaScript API
 

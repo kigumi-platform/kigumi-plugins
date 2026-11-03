@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"regexp"
 	"strings"
 	"sync"
 	"unicode/utf8"
@@ -23,7 +22,7 @@ const (
 
 type config struct {
 	Title  string `json:"title"`
-	Accent string `json:"accent"`
+	Colors colors `json:"colors"`
 	Styles styles `json:"styles"`
 	// Paths of files on the host, read by parseConfig.
 	Logo     string `json:"logo"`
@@ -35,9 +34,7 @@ type config struct {
 	css                     []byte
 }
 
-func defaultConfig() config { return config{Title: "kigumi", Accent: "#2457c5"} }
-
-var accentRe = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
+func defaultConfig() config { return config{Title: "kigumi"} }
 
 // parseConfig decodes and validates a config document and reads the files it
 // names; absent keys take defaults.
@@ -57,8 +54,8 @@ func parseConfig(raw []byte) (config, error) {
 	if n := utf8.RuneCountInString(c.Title); n < 1 || n > 64 {
 		return c, errors.New("invalid config: title must be 1 to 64 characters")
 	}
-	if !accentRe.MatchString(c.Accent) {
-		return c, errors.New("invalid config: accent must be a hex colour like #2457c5")
+	if err := c.Colors.normalize(); err != nil {
+		return c, err
 	}
 	if err := c.Styles.validate(); err != nil {
 		return c, err
@@ -218,7 +215,7 @@ func (s *server) handleManifest(w http.ResponseWriter, r *http.Request) {
 			"additionalProperties": false,
 			"properties": map[string]any{
 				"title":    map[string]any{"type": "string", "minLength": 1, "maxLength": 64, "default": "kigumi", "description": "Name shown in the top bar"},
-				"accent":   map[string]any{"type": "string", "pattern": "^#[0-9a-fA-F]{6}$", "default": "#2457c5", "description": "Accent colour as a #rrggbb hex value"},
+				"colors":   colorsSchema(),
 				"styles":   stylesSchema(),
 				"logo":     map[string]any{"type": "string", "description": "Path of an SVG, PNG or WebP logo shown in the top bar (at most 512 KiB)"},
 				"logoDark": map[string]any{"type": "string", "description": "Path of the logo for the dark theme; needs logo"},

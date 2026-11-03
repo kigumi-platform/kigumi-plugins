@@ -109,11 +109,11 @@ func TestAssetsAfterConfig(t *testing.T) {
 		t.Errorf("traversal gave 200")
 	}
 
-	if rec := do(s, "PUT", "/_kigumi/config", `{"accent":"#00ff00","title":"Acme"}`); rec.Code != 204 {
+	if rec := do(s, "PUT", "/_kigumi/config", `{"colors":{"primary":"#00ff00"},"title":"Acme"}`); rec.Code != 204 {
 		t.Fatalf("config2: %d", rec.Code)
 	}
 	if et := do(s, "GET", "/_kigumi/cap/ui.v1/kit.css", "").Header().Get("ETag"); et == etags["kit.css"] {
-		t.Error("kit.css etag unchanged after accent change")
+		t.Error("kit.css etag unchanged after colors change")
 	}
 	if et := do(s, "GET", "/_kigumi/cap/ui.v1/shell.js", "").Header().Get("ETag"); et == etags["shell.js"] {
 		t.Error("shell.js etag unchanged after title change")
@@ -132,11 +132,13 @@ func TestConfigDefaultsAndValidation(t *testing.T) {
 	if !strings.Contains(body, `{"title":"kigumi"}`) {
 		t.Errorf("default title missing: %q", body)
 	}
-	if !strings.Contains(do(s, "GET", "/_kigumi/cap/ui.v1/kit.css", "").Body.String(), "--k-accent: #2457c5;") {
-		t.Error("default accent missing")
+	if !strings.Contains(do(s, "GET", "/_kigumi/cap/ui.v1/kit.css", "").Body.String(), "--k-primary: #2457c5;") {
+		t.Error("default primary missing")
 	}
 	bad := []string{
-		`{"accent":"red"}`, `{"accent":"#12345"}`, `{"accent":"#12345g"}`, `{"title":""}`,
+		`{"accent":"#2457c5"}`, `{"colors":{"primary":"red"}}`, `{"colors":{"primary":"#12345"}}`,
+		`{"colors":{"secondary":"#12345g"}}`, `{"colors":{"header":"#1234"}}`, `{"colors":{"accent":"#123456"}}`,
+		`{"colors":"#123456"}`, `{"title":""}`,
 		`{"title":"` + strings.Repeat("a", 65) + `"}`, `{"nope":1}`, `not json`, `[]`, `null`, `{"title":5}`, `{} {}`,
 	}
 	for _, b := range bad {
@@ -149,7 +151,7 @@ func TestConfigDefaultsAndValidation(t *testing.T) {
 	if !strings.Contains(do(s, "GET", "/_kigumi/cap/ui.v1/shell.js", "").Body.String(), `"kigumi"`) {
 		t.Error("state changed by bad config")
 	}
-	if rec := do(s, "PUT", "/_kigumi/config", `{"title":"`+strings.Repeat("a", 64)+`","accent":"#AbCdEf"}`); rec.Code != 204 {
+	if rec := do(s, "PUT", "/_kigumi/config", `{"title":"`+strings.Repeat("a", 64)+`","colors":{"primary":"#AbCdEf"}}`); rec.Code != 204 {
 		t.Errorf("valid boundary config: %d %s", rec.Code, rec.Body)
 	}
 }
@@ -210,12 +212,21 @@ func TestManifest(t *testing.T) {
 	}
 	props, _ := cs["properties"].(map[string]any)
 	title, _ := props["title"].(map[string]any)
-	accent, _ := props["accent"].(map[string]any)
 	if title["type"] != "string" || title["minLength"] != float64(1) || title["maxLength"] != float64(64) || title["default"] != "kigumi" {
 		t.Errorf("title: %v", title)
 	}
-	if accent["pattern"] != "^#[0-9a-fA-F]{6}$" || accent["default"] != "#2457c5" {
-		t.Errorf("accent: %v", accent)
+	if _, ok := props["accent"]; ok {
+		t.Error("schema still has accent")
+	}
+	cols, _ := props["colors"].(map[string]any)
+	cprops, _ := cols["properties"].(map[string]any)
+	if cols["additionalProperties"] != false || len(cprops) != 3 {
+		t.Errorf("colors: %v", cols)
+	}
+	for _, k := range []string{"primary", "secondary", "header"} {
+		if p, _ := cprops[k].(map[string]any); p["pattern"] != hexPattern {
+			t.Errorf("colors.%s: %v", k, p)
+		}
 	}
 }
 

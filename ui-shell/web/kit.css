@@ -1,8 +1,10 @@
 /* kigumi kit.css: tokens and classless base styles for kigumi pages.
-   Served by the ui-shell plugin; the accent line below is filled from config,
-   and the config's token overrides and extra stylesheet are appended at the
-   end. Smaller corners (code, menu items, the shell's nav links and mark) are
-   derived from --k-radius, so overriding it rounds everything alike. */
+   Served by the ui-shell plugin; the primary line below is filled from config,
+   and the config's colours, token overrides and extra stylesheet are appended
+   at the end. Smaller corners (code, menu items, the shell's nav links and
+   mark) are derived from --k-radius, so overriding it rounds everything alike.
+   --k-secondary, --k-secondary-fg, --k-header-bg and --k-header-fg are unset
+   by default: each use falls back to the look it had before they existed. */
 
 /* Type: Inter for text, JetBrains Mono for code, both bundled (SIL OFL, see
    LICENSE-fonts) so pages look the same on every machine. The fallbacks name
@@ -30,8 +32,8 @@
   --k-muted: #6b6b76;
   --k-line: #e4e4e7;
   --k-soft: #f1f1f3;
-  --k-accent: #2457c5;
-  --k-accent-fg: #ffffff;
+  --k-primary: #2457c5;
+  --k-primary-fg: #ffffff;
   --k-danger: #c62828;
   --k-ok: #1a7f4b;
   --k-radius: 8px;
@@ -64,8 +66,8 @@
     --k-line: #26262b;
     --k-soft: #19191d;
     --k-surface: #131316;
-    --k-accent: color-mix(in oklab, var(--k-accent-src, #2457c5) 70%, white);
-    --k-accent-fg: #0c0c0e;
+    --k-primary: color-mix(in oklab, var(--k-primary-src, #2457c5) 70%, white);
+    --k-primary-fg: #0c0c0e;
     --k-danger: #ff7b72;
     --k-ok: #4cc38a;
     --k-shadow: none;
@@ -79,8 +81,8 @@
   --k-line: #26262b;
   --k-soft: #19191d;
   --k-surface: #131316;
-  --k-accent: color-mix(in oklab, var(--k-accent-src, #2457c5) 70%, white);
-  --k-accent-fg: #0c0c0e;
+  --k-primary: color-mix(in oklab, var(--k-primary-src, #2457c5) 70%, white);
+  --k-primary-fg: #0c0c0e;
   --k-danger: #ff7b72;
   --k-ok: #4cc38a;
   --k-shadow: none;
@@ -136,7 +138,7 @@ p {
 }
 
 a {
-  color: var(--k-accent);
+  color: var(--k-primary);
   text-decoration: none;
   text-underline-offset: 3px;
 }
@@ -152,11 +154,11 @@ hr {
 }
 
 ::selection {
-  background: color-mix(in oklab, var(--k-accent) 25%, transparent);
+  background: color-mix(in oklab, var(--k-primary) 25%, transparent);
 }
 
 :focus-visible {
-  outline: 2px solid var(--k-accent);
+  outline: 2px solid var(--k-primary);
   outline-offset: 2px;
   border-radius: 4px;
 }
@@ -253,13 +255,13 @@ input:focus-visible,
 select:focus-visible,
 textarea:focus-visible {
   outline: none;
-  border-color: var(--k-accent);
-  box-shadow: 0 0 0 3px color-mix(in oklab, var(--k-accent) 25%, transparent);
+  border-color: var(--k-primary);
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--k-primary) 25%, transparent);
 }
 
 input[type="checkbox"],
 input[type="radio"] {
-  accent-color: var(--k-accent);
+  accent-color: var(--k-primary);
 }
 
 textarea {
@@ -284,8 +286,8 @@ input[type="submit"] {
   font: inherit;
   font-weight: 500;
   line-height: 1.4;
-  color: var(--k-accent-fg);
-  background: var(--k-accent);
+  color: var(--k-primary-fg);
+  background: var(--k-primary);
   border: 1px solid transparent;
   border-radius: var(--k-radius);
   cursor: pointer;
@@ -309,14 +311,15 @@ button:disabled {
 }
 
 button.secondary {
-  color: var(--k-fg);
-  background: var(--k-surface);
-  border-color: var(--k-line);
+  color: var(--k-secondary-fg, var(--k-fg));
+  background: var(--k-secondary, var(--k-surface));
+  border-color: var(--k-secondary, var(--k-line));
   box-shadow: var(--k-shadow);
 }
 
+/* Unset, both fallbacks are --k-soft, so the mix is plain --k-soft. */
 button.secondary:hover {
-  background: var(--k-soft);
+  background: color-mix(in oklab, var(--k-secondary, var(--k-soft)) 88%, var(--k-secondary-fg, var(--k-soft)));
   filter: none;
 }
 
@@ -387,7 +390,7 @@ a.k-card {
 
 a.k-card:hover {
   text-decoration: none;
-  border-color: color-mix(in oklab, var(--k-accent) 55%, var(--k-line));
+  border-color: color-mix(in oklab, var(--k-primary) 55%, var(--k-line));
 }
 
 .k-card > :first-child { margin-top: 0; }
@@ -406,9 +409,9 @@ a.k-card:hover {
   font-size: 0.75rem;
   font-weight: 500;
   line-height: 1.5;
-  color: var(--k-muted);
-  background: var(--k-soft);
-  border: 1px solid var(--k-line);
+  color: var(--k-secondary-fg, var(--k-muted));
+  background: var(--k-secondary, var(--k-soft));
+  border: 1px solid var(--k-secondary, var(--k-line));
   border-radius: 999px;
   white-space: nowrap;
 }
@@ -533,7 +536,7 @@ a.k-card:hover {
 }
 
 .k-tabs > a:hover { color: var(--k-fg); text-decoration: none; }
-.k-tabs > a[aria-current="page"] { color: var(--k-fg); border-bottom-color: var(--k-accent); }
+.k-tabs > a[aria-current="page"] { color: var(--k-fg); border-bottom-color: var(--k-secondary, var(--k-primary)); }
 
 @media (max-width: 640px) {
   body { padding: 1.25rem 1rem 3rem; }

@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"crypto/sha256"
 	"embed"
 	"encoding/hex"
@@ -16,10 +17,10 @@ import (
 var webFS embed.FS
 
 const (
-	// The replacement also sets --k-accent-src: the dark themes derive their
-	// lighter accent from it, since --k-accent cannot refer to itself.
-	accentLine = "--k-accent: #2457c5;"
-	configLine = "const CONFIG = {};"
+	// The replacement also sets --k-primary-src: the dark themes derive their
+	// lighter primary from it, since --k-primary cannot refer to itself.
+	primaryLine = "--k-primary: " + defaultPrimary + ";"
+	configLine  = "const CONFIG = {};"
 
 	// uiURL is where core serves the files to browsers.
 	uiURL = "/_kigumi/ui/"
@@ -68,13 +69,16 @@ func renderFrom(files fs.FS, cfg config) (*assetSet, error) {
 	if err != nil {
 		return nil, err
 	}
-	if n := bytes.Count(css, []byte(accentLine)); n != 1 {
-		return nil, fmt.Errorf("render: kit.css must contain %q exactly once, found %d", accentLine, n)
+	if n := bytes.Count(css, []byte(primaryLine)); n != 1 {
+		return nil, fmt.Errorf("render: kit.css must contain %q exactly once, found %d", primaryLine, n)
 	}
-	css = bytes.Replace(css, []byte(accentLine), []byte("--k-accent: "+cfg.Accent+"; --k-accent-src: "+cfg.Accent+";"), 1)
-	// Branding goes last so it wins over the defaults above: token overrides,
-	// then the operator's own stylesheet.
-	css = append(css, tokenCSS(cfg.Styles)...)
+	primary := cmp.Or(cfg.Colors.Primary, defaultPrimary)
+	css = bytes.Replace(css, []byte(primaryLine), []byte("--k-primary: "+primary+"; --k-primary-src: "+primary+";"), 1)
+	// Branding goes last so it wins over the defaults above, each part over
+	// the one before: tokens derived from colors, the styles overrides, then
+	// the operator's own stylesheet.
+	css = append(css, tokenCSS("tokens derived from the ui-shell config (colors)", colorTokens(cfg.Colors))...)
+	css = append(css, tokenCSS("token overrides from the ui-shell config (styles)", cfg.Styles)...)
 	if len(cfg.css) > 0 {
 		css = append(css, "\n/* ---- branding: stylesheet from the ui-shell config (css) ---- */\n\n"...)
 		css = append(css, cfg.css...)

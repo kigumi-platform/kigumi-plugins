@@ -48,7 +48,7 @@ func TestListenUnixAndTCP(t *testing.T) {
 
 func TestStartupConfig(t *testing.T) {
 	s := newServer("ui-shell", "t")
-	for _, raw := range []string{"", "{}", "  {}  ", `{"accent":"red"}`, "garbage"} {
+	for _, raw := range []string{"", "{}", "  {}  ", `{"colors":{"primary":"red"}}`, "garbage"} {
 		applyStartupConfig(s, raw)
 		if s.current() != nil {
 			t.Errorf("%q should wait", raw)

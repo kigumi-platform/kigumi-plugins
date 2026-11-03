@@ -25,7 +25,8 @@ const (
 // the --k- prefix. The --k-shell-* geometry is left out: shell.js and kit.css's
 // placeholder rules must change it together.
 var tokens = []string{
-	"bg", "fg", "muted", "line", "soft", "surface", "accent", "accent-fg", "danger", "ok",
+	"bg", "fg", "muted", "line", "soft", "surface", "primary", "primary-fg",
+	"secondary", "secondary-fg", "header-bg", "header-fg", "danger", "ok",
 	"shadow", "radius", "gap", "font", "mono", "logo-height",
 }
 
@@ -121,13 +122,14 @@ func sortedKeys(m map[string]string) []string {
 	return keys
 }
 
-// tokenCSS renders the overrides as rules that go after kit.css's own. Each
+// tokenCSS renders the overrides as rules that go after kit.css's own, under
+// a comment naming the config key they come from (what). Each
 // selector has the specificity of kit.css's dark rules (0,2,0), so a later
 // rule wins: base beats the default dark values too, and light and dark beat
 // base. Light and dark each cover both ways a theme is chosen, the system
 // setting (unless <html data-theme> picks the other) and data-theme itself,
 // exactly like kit.css's dark rules.
-func tokenCSS(s styles) string {
+func tokenCSS(what string, s styles) string {
 	if s.empty() {
 		return ""
 	}
@@ -139,7 +141,7 @@ func tokenCSS(s styles) string {
 		return b.String()
 	}
 	var b strings.Builder
-	b.WriteString("\n/* ---- branding: token overrides from the ui-shell config (styles) ---- */\n")
+	fmt.Fprintf(&b, "\n/* ---- branding: %s ---- */\n", what)
 	if len(s.Base) > 0 {
 		fmt.Fprintf(&b, "\n:root:root {\n%s}\n", decls(s.Base, "  "))
 	}

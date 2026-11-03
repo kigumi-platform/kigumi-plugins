@@ -67,7 +67,7 @@ plugins:
     #   title: kigumi demo
     #   logo: ../../ui-shell/examples/logo.svg
     #   logoDark: ../../ui-shell/examples/logo-dark.svg
+    #   colors: {primary: "#0b6e4f", secondary: "#f59e0b", header: "#0b3d2e"}
     #   styles:
-    #     base: {accent: "#c2410c", radius: 4px}
-    #     dark: {accent: "#fb923c"}
+    #     base: {radius: 4px}
     #   css: ../../ui-shell/examples/brand.css
