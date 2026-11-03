@@ -30,11 +30,11 @@ Unknown keys are rejected. Environment: `KIGUMI_TOKEN` (required), `KIGUMI_PLUGI
 
 ## Using it in a plugin page
 
-Add the three tags to any page:
+Add the three tags to any page. Keep `blocking="render"` on the script: the browser then waits for the shell before the first paint, so the top bar and sidebar are there when the page (or a view transition into it) is shown:
 
 ```html
 <link rel="stylesheet" href="/_kigumi/ui/kit.css">
-<script type="module" src="/_kigumi/ui/shell.js"></script>
+<script type="module" blocking="render" src="/_kigumi/ui/shell.js"></script>
 <kigumi-shell>
   ...the plugin's page...
 </kigumi-shell>
@@ -74,10 +74,10 @@ When `/_kigumi/nav` answers `401` and core knows a login page, the shell redirec
 
 Every link is a normal full page load; the shell only makes it look smooth:
 
-- **Chrome from cache.** The last `/_kigumi/me` and `/_kigumi/nav` answers are kept in `sessionStorage` under `kigumi.shell.v1` as `{me, nav}` (the user's name, email, groups, the login/logout paths and the nav items; per tab, gone when the tab closes). On the next page the top bar and sidebar are drawn from it at once, then redrawn only if the fresh answers differ. The cache is cleared on Sign out, when a fresh `me` shows another user or no user, and when `nav` answers `401`. `user` and `nav` on the element always resolve to the fresh answers. The banner shows only when there is nothing usable: a fresh request failed and the cache has no valid copy.
+- **Chrome from cache.** The last `/_kigumi/me` and `/_kigumi/nav` answers are kept in `sessionStorage` under `kigumi.shell.v1` as `{me, nav}` (the user's name, email, groups, the login/logout paths and the nav items; per tab, gone when the tab closes). On the next page the top bar and sidebar are drawn from it at once, then redrawn only if the fresh answers differ. The cache is cleared on Sign out, on any `bare` page (the login page), when a fresh `me` shows another user or no user, and when `me` or `nav` answers `401`. `user` and `nav` on the element always resolve to the fresh answers. The banner shows only when there is nothing usable: a fresh request failed and the cache has no valid copy.
 - **No layout shift.** Until `shell.js` defines the element, `kit.css` reserves the top bar, sidebar and content padding (`kigumi-shell:not(:defined)`, with a `bare` variant), using the `--k-shell-bar`, `--k-shell-side` and `--k-shell-max` tokens the chrome also uses.
 - **View transitions.** `kit.css` opts into cross-document view transitions (`@view-transition`), unless the user prefers reduced motion. The content cross-fades for 150 ms; the top bar and the desktop sidebar (exposed as `::part(header)` and `::part(nav)`) keep their place. Browsers without support navigate as before.
-- **Hover prefetch.** Outside `bare` mode the shell adds Speculation Rules that prefetch same-origin links on hover (`eagerness: "moderate"`), except `/_kigumi/*`, `/api/*` and the auth provider's mount (the first segment of `login`/`logout`). Skipped where the browser does not support them.
+- **Hover prefetch.** Outside `bare` mode the shell adds Speculation Rules that prefetch same-origin links on hover (`eagerness: "moderate"`), except `/_kigumi`, `/api` and the auth provider's mount (the first segment of `login`/`logout`), each with everything below it. Skipped where the browser does not support them or when `/_kigumi/me` could not be read. Prefetching issues ordinary `GET` requests for pages the user may never open, so plugin pages must not change state on `GET`.
 
 ## Home page
 

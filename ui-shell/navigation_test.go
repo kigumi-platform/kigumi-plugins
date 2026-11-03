@@ -1,6 +1,7 @@
 package main
 
 import (
+	"os"
 	"regexp"
 	"strings"
 	"testing"
@@ -149,5 +150,58 @@ func TestThemeToggle(t *testing.T) {
 		if strings.Contains(js, bad) {
 			t.Errorf("shell.js still has %q", bad)
 		}
+	}
+}
+
+const shellTag = `<script type="module" blocking="render" src="/_kigumi/ui/shell.js"></script>`
+
+func TestShellTagRenderBlockingInDocs(t *testing.T) {
+	for _, f := range []string{"README.md", "../docs/plans/ui-shell-design.md", "web/home.html"} {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(b), shellTag) {
+			t.Errorf("%s does not load shell.js render-blocking", f)
+		}
+		if strings.Contains(string(b), `<script type="module" src="/_kigumi/ui/shell.js">`) {
+			t.Errorf("%s still has the non-blocking shell tag", f)
+		}
+	}
+}
+
+func TestViewTransitionKeepsOldChrome(t *testing.T) {
+	_, css := renderedFiles(t)
+	motion := block(css, "@media (prefers-reduced-motion: no-preference)")
+	// Hiding the old snapshot blanks the chrome when the new page is revealed
+	// before the shell upgrades (a page without blocking="render").
+	if strings.Contains(motion, "opacity: 0") {
+		t.Error("old header/nav snapshot is hidden during the view transition")
+	}
+}
+
+func TestShellReviewFixes(t *testing.T) {
+	js, _ := renderedFiles(t)
+	bare := block(js, `if (this.hasAttribute("bare")) {`)
+	if !strings.Contains(bare, "clearCache()") {
+		t.Error("bare mode does not clear the chrome cache")
+	}
+	if !strings.Contains(js, `me.reason?.status === 401`) {
+		t.Error("a 401 from /_kigumi/me does not invalidate the cache")
+	}
+	if !strings.Contains(js, "writeCache(info, cleanNav(nav.value))") {
+		t.Error("writeCache does not store the cleaned nav")
+	}
+	spec := block(js, "#speculate(")
+	gi := strings.Index(spec, "if (!me) return;")
+	fi := strings.Index(spec, "speculated = true;")
+	if gi < 0 || fi < 0 || gi > fi {
+		t.Error("#speculate must return before setting the flag when me is unknown")
+	}
+	if !strings.Contains(spec, `"/api", "/api/*"`) {
+		t.Error("#speculate does not exclude bare /api")
+	}
+	if strings.Contains(js, "Before shell.js loads the page keeps kit.css's padding") {
+		t.Error("stale body padding comment")
 	}
 }

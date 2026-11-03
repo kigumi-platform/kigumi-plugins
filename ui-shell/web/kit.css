@@ -488,22 +488,22 @@ kigumi-shell[bare]:not(:defined) {
     }
   }
 
+  /* Everything uses the default cross-fade, kept short. The header and
+     sidebar stay put: they sit at the same place on both pages, so their
+     groups do not move, and the cross-fade (plus-lighter blending) leaves
+     identical pixels unchanged; only what differs, such as the current nav
+     item, fades. The old snapshot is never hidden outright: if the new page
+     shows before its shell is drawn (a page without blocking="render"), the
+     old chrome fades out instead of vanishing on the first frame. */
+  ::view-transition-group(root),
   ::view-transition-old(root),
-  ::view-transition-new(root) {
-    animation-duration: 150ms;
-  }
-
-  /* The chrome swaps in place: no fade, no move. */
+  ::view-transition-new(root),
   ::view-transition-group(kigumi-header),
-  ::view-transition-group(kigumi-nav),
-  ::view-transition-new(kigumi-header),
-  ::view-transition-new(kigumi-nav) {
-    animation: none;
-  }
-
   ::view-transition-old(kigumi-header),
-  ::view-transition-old(kigumi-nav) {
-    animation: none;
-    opacity: 0;
+  ::view-transition-new(kigumi-header),
+  ::view-transition-group(kigumi-nav),
+  ::view-transition-old(kigumi-nav),
+  ::view-transition-new(kigumi-nav) {
+    animation-duration: 150ms;
   }
 }

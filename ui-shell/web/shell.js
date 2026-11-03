@@ -101,11 +101,11 @@ function clearCache() {
 const subOf = (me) => (me?.user && typeof me.user === "object" ? String(me.user.sub ?? "") : null);
 
 // The shell owns the full viewport, so kit.css's centred, padded body is
-// relaxed while a shell is on the page. Before shell.js loads the page keeps
-// kit.css's padding, so content never sits against the window edge.
+// relaxed while a shell is on the page. kit.css does the same before shell.js
+// loads (and reserves the chrome's space on the not-yet-defined element);
+// this copy covers pages that load shell.js without kit.css.
 try {
   const page = new CSSStyleSheet();
-  // kit.css carries the same rule; this copy covers pages without kit.css.
   page.replaceSync("body:has(> kigumi-shell) { max-width: none; margin: 0; padding: 0; }");
   document.adoptedStyleSheets = [...document.adoptedStyleSheets, page];
 } catch {
@@ -346,6 +346,9 @@ class KigumiShell extends HTMLElement {
     this.#started = true;
     if (!this.#root) this.#render();
     if (this.hasAttribute("bare")) {
+      // A bare page (the login page) is unauthenticated: whoever signs in next
+      // must not see the previous user's chrome from this tab's cache.
+      clearCache();
       this.#me.resolve(null);
       this.#nav.resolve([]);
       return;
@@ -428,8 +431,9 @@ class KigumiShell extends HTMLElement {
     const info = me.status === "fulfilled" && me.value && typeof me.value === "object" ? me.value : null;
     const login = isPath(info?.login) ? info.login : null;
     const navDenied = nav.status === "rejected" && nav.reason?.status === 401;
+    const meDenied = me.status === "rejected" && me.reason?.status === 401;
     // The cache is stale when the user changed, signed out, or the session ended.
-    if (cached && (navDenied || (info && (subOf(info) === null || subOf(info) !== subOf(cached.me))))) {
+    if (cached && (navDenied || meDenied || (info && (subOf(info) === null || subOf(info) !== subOf(cached.me))))) {
       clearCache();
       cached = null;
     }
@@ -440,7 +444,7 @@ class KigumiShell extends HTMLElement {
     const meData = info ?? cached?.me ?? null;
     const items = nav.status === "fulfilled" ? await this.#items : cached ? cleanNav(cached.nav) : [];
     this.#paint(meData, items);
-    if (info && nav.status === "fulfilled" && subOf(info) !== null) writeCache(info, nav.value);
+    if (info && nav.status === "fulfilled" && subOf(info) !== null) writeCache(info, cleanNav(nav.value));
     else if (info && subOf(info) === null) clearCache();
     const usable = meData && (nav.status === "fulfilled" || cached);
     this.#root.banner.textContent = usable ? "" : UNAVAILABLE;
@@ -450,12 +454,14 @@ class KigumiShell extends HTMLElement {
 
   // Hover prefetch for same-site page links (Speculation Rules, "moderate":
   // on hover or pointer down). Core's own routes, APIs and the auth mount
-  // are never prefetched. Browsers without support skip it.
+  // are never prefetched. Browsers without support skip it, and so does a
+  // page that does not know me (it cannot tell where the auth mount is).
   #speculate(me) {
     if (speculated) return;
+    if (!me) return;
     if (!HTMLScriptElement.supports?.("speculationrules")) return;
     speculated = true;
-    const skip = ["/_kigumi/*", "/api/*"];
+    const skip = ["/_kigumi", "/_kigumi/*", "/api", "/api/*"];
     for (const seg of new Set([firstSegment(me?.login), firstSegment(me?.logout)])) {
       if (seg) skip.push(`/${seg}`, `/${seg}/*`);
     }
