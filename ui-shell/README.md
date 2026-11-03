@@ -83,7 +83,7 @@ Every link is a normal full page load; the shell only makes it look smooth:
 
 ## Home page
 
-`GET /` (the mount, `/home/` by default) greets the user and shows a card for every nav item except Home itself. Other paths answer an HTML `404` page in the shell. Links use `X-Forwarded-Prefix` when it is a clean absolute path, else `/home`.
+`GET /` (the mount, `/home/` by default) greets the user and shows a card (icon and label) for every nav item except Home itself. Other paths answer an HTML `404` page in the shell. Links use `X-Forwarded-Prefix` when it is a clean absolute path, else `/home`.
 
 ## Icons
 

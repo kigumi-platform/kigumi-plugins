@@ -17,9 +17,7 @@
     font-weight: 600;
   }
   .app-icon svg { width: 1.15rem; height: 1.15rem; }
-  .app-text { display: grid; min-width: 0; }
-  .app-label { font-weight: 500; }
-  .app-path { color: var(--k-muted); font: 0.8rem var(--k-mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .app-label { min-width: 0; font-weight: 500; overflow-wrap: anywhere; }
 </style>
 </head>
 <body>
@@ -66,16 +64,10 @@
       const label = document.createElement("span");
       label.className = "app-label";
       label.textContent = String(it.label ?? it.path);
-      const path = document.createElement("span");
-      path.className = "app-path";
-      path.textContent = it.path;
-      const text = document.createElement("span");
-      text.className = "app-text";
-      text.append(label, path);
       const card = document.createElement("a");
       card.className = "k-card app";
       card.href = it.path;
-      card.append(icon, text);
+      card.append(icon, label);
       apps.append(card);
     }
     document.getElementById("empty").hidden = items.length > 0;
