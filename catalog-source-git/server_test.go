@@ -1,0 +1,477 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+const testToken = "test-token"
+
+func TestMain(m *testing.M) {
+	slog.SetDefault(slog.New(slog.NewTextHandler(io.Discard, nil)))
+	os.Exit(m.Run())
+}
+
+// fakeTicks lets tests drive the fetch loop without sleeping.
+type fakeTicks struct {
+	ch       chan time.Time
+	interval time.Duration
+}
+
+func (f *fakeTicks) newTicker(d time.Duration) (<-chan time.Time, func()) {
+	f.interval = d
+	return f.ch, func() {}
+}
+
+// tick delivers a tick and waits until the fetch it triggered has finished:
+// the loop only accepts the second tick after completing the first.
+func (f *fakeTicks) tick() {
+	f.ch <- time.Now()
+	f.ch <- time.Now()
+}
+
+func newTestServer(t *testing.T) (*server, *fakeTicks) {
+	t.Helper()
+	s := newServer(testToken, filepath.Join(t.TempDir(), "data"))
+	ft := &fakeTicks{ch: make(chan time.Time)}
+	s.newTicker = ft.newTicker
+	t.Cleanup(s.Close)
+	return s, ft
+}
+
+func needGit(t *testing.T) {
+	t.Helper()
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not on PATH")
+	}
+}
+
+// git runs git in dir with a fixed identity and fails the test on error.
+func git(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	cmd := exec.Command("git", args...)
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@example.com",
+		"GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@example.com", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1")
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("git %v: %v\n%s", args, err, out)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+// newRemote makes a repository with files committed on branch main and
+// returns its directory and file:// URL.
+func newRemote(t *testing.T, files map[string]string) (dir, url string) {
+	t.Helper()
+	needGit(t)
+	dir = t.TempDir()
+	git(t, dir, "init", "--quiet", "--initial-branch=main")
+	commit(t, dir, files)
+	return dir, "file://" + dir
+}
+
+// commit writes files ("" removes one) and commits them.
+func commit(t *testing.T, dir string, files map[string]string) string {
+	t.Helper()
+	for rel, content := range files {
+		if content == "" {
+			os.Remove(filepath.Join(dir, rel))
+			continue
+		}
+		writeFile(t, dir, rel, content)
+	}
+	git(t, dir, "add", "-A")
+	git(t, dir, "commit", "--quiet", "--allow-empty", "-m", "change")
+	return git(t, dir, "rev-parse", "HEAD")
+}
+
+// configure pushes a config and waits for the first clone to be tried.
+func configure(t *testing.T, s *server, url string, extra string) {
+	t.Helper()
+	cfg := `{"url":` + jsonString(url) + extra + `}`
+	if err := s.applyConfig([]byte(cfg)); err != nil {
+		t.Fatalf("applyConfig: %v", err)
+	}
+	eventually(t, "first clone", func() bool { return s.current().tried() })
+}
+
+func jsonString(s string) string {
+	b, _ := json.Marshal(s)
+	return string(b)
+}
+
+func call(s http.Handler, method, path, body, token string, hdr ...string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(method, path, strings.NewReader(body))
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	for i := 0; i+1 < len(hdr); i += 2 {
+		req.Header.Set(hdr[i], hdr[i+1])
+	}
+	rec := httptest.NewRecorder()
+	s.ServeHTTP(rec, req)
+	return rec
+}
+
+func eventually(t *testing.T, what string, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for !cond() {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for %s", what)
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+const documentsPath = "/_kigumi/cap/catalog-source.v1/documents"
+
+type documentsResp struct {
+	Items    []Document
+	Problems []Problem
+}
+
+func documents(t *testing.T, s *server, hdr ...string) (*httptest.ResponseRecorder, documentsResp) {
+	t.Helper()
+	rec := call(s, "GET", documentsPath, "", testToken, hdr...)
+	var out documentsResp
+	if rec.Code == 200 {
+		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+			t.Fatalf("%v: %s", err, rec.Body)
+		}
+		if out.Items == nil || out.Problems == nil {
+			t.Fatalf("items and problems must be arrays: %s", rec.Body)
+		}
+	}
+	return rec, out
+}
+
+func locations(d documentsResp) string {
+	var out []string
+	for _, it := range d.Items {
+		out = append(out, it.Location)
+	}
+	return strings.Join(out, " ")
+}
+
+const groupDoc = "apiVersion: kigumi/v1\nkind: Group\nmetadata: {name: %s}\n"
+
+func group(name string) string { return strings.Replace(groupDoc, "%s", name, 1) }
+
+func TestTokenRequiredOnEveryPath(t *testing.T) {
+	s, _ := newTestServer(t)
+	paths := []struct{ method, path string }{
+		{"GET", "/_kigumi/manifest"}, {"GET", "/_kigumi/health"}, {"PUT", "/_kigumi/config"},
+		{"GET", documentsPath}, {"GET", "/_kigumi/nothing"}, {"GET", "/"},
+	}
+	for _, p := range paths {
+		for _, tok := range []string{"", "wrong", testToken + "x", "Bearer"} {
+			if rec := call(s, p.method, p.path, "{}", tok); rec.Code != http.StatusUnauthorized {
+				t.Errorf("%s %s with token %q: %d", p.method, p.path, tok, rec.Code)
+			}
+		}
+		if rec := call(s, p.method, p.path, "{}", testToken); rec.Code == http.StatusUnauthorized {
+			t.Errorf("%s %s rejected a valid token", p.method, p.path)
+		}
+	}
+}
+
+func TestManifest(t *testing.T) {
+	s, _ := newTestServer(t)
+	rec := call(s, "GET", "/_kigumi/manifest", "", testToken)
+	var m map[string]any
+	if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &m) != nil {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+	if m["name"] != "catalog-source-git" || m["mount"] != nil || m["ui"] != nil {
+		t.Fatalf("%v", m)
+	}
+	if p := m["provides"].([]any); len(p) != 1 || p[0] != "catalog-source.v1" {
+		t.Fatalf("%v", m["provides"])
+	}
+	if m["runtime"].(map[string]any)["localFs"] != true {
+		t.Fatalf("%v", m["runtime"])
+	}
+	schema := m["configSchema"].(map[string]any)
+	props := schema["properties"].(map[string]any)
+	for _, k := range []string{"url", "branch", "include", "exclude", "interval"} {
+		if props[k] == nil {
+			t.Errorf("no %s in schema", k)
+		}
+	}
+	if req := schema["required"].([]any); len(req) != 1 || req[0] != "url" {
+		t.Fatalf("%v", req)
+	}
+}
+
+func TestConfigValidation(t *testing.T) {
+	s, _ := newTestServer(t)
+	bad := []string{
+		`{}`, `{"url":""}`, `not json`, `{"url":"https://x/y","extra":1}`,
+		`{"url":"http://x/y"}`, `{"url":"/srv/repo"}`, `{"url":"-uhttps://x"}`, `{"url":"https://"}`, `{"url":"ext::sh -c x"}`,
+		`{"url":"https://x/y","branch":"-x"}`, `{"url":"https://x/y","branch":"a..b"}`, `{"url":"https://x/y","branch":"a b"}`,
+		`{"url":"https://x/y","interval":"1s"}`, `{"url":"https://x/y","interval":"soon"}`,
+		`{"url":"https://x/y","include":[]}`, `{"url":"https://x/y","include":["[a"]}`, `{"url":"https://x/y","exclude":[""]}`,
+	}
+	for _, b := range bad {
+		if rec := call(s, "PUT", "/_kigumi/config", b, testToken); rec.Code != 400 {
+			t.Errorf("config %s: %d", b, rec.Code)
+		}
+	}
+	if rec := call(s, "PUT", "/_kigumi/config", `{"url":"https://alice:s3cret@x/y","interval":"1s"}`, testToken); strings.Contains(rec.Body.String(), "s3cret") {
+		t.Errorf("error repeats the URL: %s", rec.Body)
+	}
+	for _, good := range []string{"https://git.example.com/a/b.git", "ssh://git@host/a.git", "git@github.com:org/repo.git", "file:///srv/repo"} {
+		if _, err := parseConfig([]byte(`{"url":` + jsonString(good) + `}`)); err != nil {
+			t.Errorf("%s: %v", good, err)
+		}
+	}
+	c, err := parseConfig([]byte(`{"url":"file:///r","branch":"release/1.x"}`))
+	if err != nil || c.Interval != time.Minute || c.Branch != "release/1.x" || len(c.Include) != 2 || len(c.Exclude) != 0 {
+		t.Fatalf("%v %+v", err, c)
+	}
+}
+
+func TestHealthAndDocumentsBeforeConfig(t *testing.T) {
+	s, _ := newTestServer(t)
+	if rec := call(s, "GET", "/_kigumi/health", "", testToken); rec.Code != 503 {
+		t.Fatalf("health %d", rec.Code)
+	}
+	rec := call(s, "GET", documentsPath, "", testToken)
+	if rec.Code != 503 || !strings.Contains(rec.Body.String(), "source_unavailable") {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+}
+
+func TestCloneAndDocuments(t *testing.T) {
+	_, url := newRemote(t, map[string]string{
+		"teams/org.yaml":        "# org\n" + group("dev"),
+		"services/payments.yml": "apiVersion: kigumi/v1\nkind: Component\nmetadata: {name: payments}\n",
+		"drafts/x.yaml":         group("draft"),
+		"broken.yaml":           "kind: [unclosed\n",
+		"README.md":             "hello",
+	})
+	s, ft := newTestServer(t)
+	configure(t, s, url, `,"exclude":["drafts/**"],"interval":"30s"`)
+	if ft.interval != 30*time.Second {
+		t.Fatalf("interval %v", ft.interval)
+	}
+	if rec := call(s, "GET", "/_kigumi/health", "", testToken); rec.Code != 200 {
+		t.Fatalf("health %d", rec.Code)
+	}
+	rec, d := documents(t, s)
+	if rec.Code != 200 || locations(d) != "services/payments.yml teams/org.yaml" {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+	if d.Items[1].Line != 2 || string(d.Items[1].Document) != `{"apiVersion":"kigumi/v1","kind":"Group","metadata":{"name":"dev"}}` {
+		t.Fatalf("%+v", d.Items[1])
+	}
+	if len(d.Problems) != 1 || d.Problems[0].Location != "broken.yaml" {
+		t.Fatalf("%+v", d.Problems)
+	}
+	// The checkout is in the data directory, named by a hash.
+	if _, err := os.Stat(filepath.Join(s.current().dir, ".git")); err != nil || filepath.Dir(s.current().dir) != s.dataDir {
+		t.Fatalf("checkout %s: %v", s.current().dir, err)
+	}
+}
+
+func TestFetchPicksUpNewCommitsAndETag(t *testing.T) {
+	dir, url := newRemote(t, map[string]string{"a.yaml": group("one")})
+	s, ft := newTestServer(t)
+	configure(t, s, url, "")
+	rec, _ := documents(t, s)
+	tag := rec.Header().Get("ETag")
+	head := git(t, dir, "rev-parse", "HEAD")
+	if !strings.HasPrefix(tag, `"`+head+"-") {
+		t.Fatalf("ETag %q does not start with the commit %s", tag, head)
+	}
+
+	// Nothing new: same tag, 304.
+	ft.tick()
+	if rec := call(s, "GET", documentsPath, "", testToken, "If-None-Match", tag); rec.Code != 304 {
+		t.Fatalf("%d", rec.Code)
+	}
+
+	commit(t, dir, map[string]string{"b.yaml": group("two"), "a.yaml": ""})
+	ft.tick()
+	rec = call(s, "GET", documentsPath, "", testToken, "If-None-Match", tag)
+	if rec.Code != 200 || rec.Header().Get("ETag") == tag || !strings.Contains(rec.Body.String(), `"two"`) || strings.Contains(rec.Body.String(), `"one"`) {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+
+	// Another include gives another tag on the same commit.
+	tag = rec.Header().Get("ETag")
+	configure(t, s, url, `,"include":["*.yml"]`)
+	if rec, d := documents(t, s); rec.Header().Get("ETag") == tag || len(d.Items) != 0 {
+		t.Fatalf("%s %s", rec.Header().Get("ETag"), rec.Body)
+	}
+}
+
+func TestBranch(t *testing.T) {
+	dir, url := newRemote(t, map[string]string{"a.yaml": group("main")})
+	git(t, dir, "checkout", "--quiet", "-b", "other")
+	commit(t, dir, map[string]string{"a.yaml": group("other")})
+	git(t, dir, "checkout", "--quiet", "main")
+
+	s, ft := newTestServer(t)
+	configure(t, s, url, `,"branch":"other"`)
+	if _, d := documents(t, s); len(d.Items) != 1 || !strings.Contains(string(d.Items[0].Document), `"other"`) {
+		t.Fatalf("%+v", d)
+	}
+	git(t, dir, "checkout", "--quiet", "other")
+	commit(t, dir, map[string]string{"b.yaml": group("later")})
+	ft.tick()
+	if _, d := documents(t, s); locations(d) != "a.yaml b.yaml" {
+		t.Fatalf("%s", locations(d))
+	}
+
+	// Without a branch, the remote's default (its HEAD, now other).
+	s2, _ := newTestServer(t)
+	configure(t, s2, url, "")
+	if _, d := documents(t, s2); locations(d) != "a.yaml b.yaml" {
+		t.Fatalf("default branch: %s", locations(d))
+	}
+}
+
+func TestFailedFetchKeepsLastCheckout(t *testing.T) {
+	dir, url := newRemote(t, map[string]string{"a.yaml": group("one")})
+	s, ft := newTestServer(t)
+	configure(t, s, url, "")
+	if err := os.RemoveAll(dir); err != nil {
+		t.Fatal(err)
+	}
+	ft.tick()
+	rec, d := documents(t, s)
+	if rec.Code != 200 || locations(d) != "a.yaml" {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+	if len(d.Problems) != 1 || d.Problems[0].Location != "" || !strings.Contains(d.Problems[0].Message, "git fetch failed, serving commit") {
+		t.Fatalf("%+v", d.Problems)
+	}
+
+	// The repository comes back: the problem goes.
+	_, url2 := newRemote(t, map[string]string{"a.yaml": group("one")})
+	os.Rename(strings.TrimPrefix(url2, "file://"), dir)
+	ft.tick()
+	if _, d := documents(t, s); len(d.Problems) != 0 {
+		t.Fatalf("%+v", d.Problems)
+	}
+}
+
+func TestBadURLIs503AndHealthy(t *testing.T) {
+	needGit(t)
+	s, _ := newTestServer(t)
+	missing := "file://" + filepath.Join(t.TempDir(), "nope")
+	configure(t, s, missing, "")
+	if rec := call(s, "GET", "/_kigumi/health", "", testToken); rec.Code != 200 {
+		t.Fatalf("health %d after a failed clone", rec.Code)
+	}
+	rec := call(s, "GET", documentsPath, "", testToken)
+	if rec.Code != 503 || !strings.Contains(rec.Body.String(), "source_unavailable") || !strings.Contains(rec.Body.String(), "git clone") {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+	if entries, _ := os.ReadDir(s.dataDir); len(entries) != 0 {
+		t.Fatalf("failed clone left %v", entries)
+	}
+}
+
+func TestCredentialsNeverShown(t *testing.T) {
+	needGit(t)
+	var logs bytes.Buffer
+	old := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	defer slog.SetDefault(old)
+
+	s, _ := newTestServer(t)
+	// Nothing listens on port 1, so the clone fails fast and git's message
+	// names the URL.
+	configure(t, s, "https://alice:s3cret-token@127.0.0.1:1/repo.git", "")
+	rec := call(s, "GET", documentsPath, "", testToken)
+	if rec.Code != 503 {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+	for what, text := range map[string]string{"answer": rec.Body.String(), "logs": logs.String()} {
+		if strings.Contains(text, "s3cret") || strings.Contains(text, "alice") {
+			t.Errorf("%s shows credentials: %s", what, text)
+		}
+	}
+	if !strings.Contains(logs.String(), "https://***@127.0.0.1:1/repo.git") {
+		t.Errorf("logs do not name the redacted URL: %s", logs.String())
+	}
+}
+
+func TestRedact(t *testing.T) {
+	cases := map[string]string{
+		"https://user:pass@host/x.git":                  "https://***@host/x.git",
+		"fatal: unable to access 'https://tok@h/r/': x": "fatal: unable to access 'https://***@h/r/': x",
+		"ssh://git@host/x.git":                          "ssh://***@host/x.git",
+		"git@github.com:org/repo.git":                   "git@github.com:org/repo.git",
+		"https://host/x.git":                            "https://host/x.git",
+		"file:///srv/r":                                 "file:///srv/r",
+	}
+	for in, want := range cases {
+		if got := redact(in); got != want {
+			t.Errorf("redact(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestRestartReusesCheckout(t *testing.T) {
+	dir, url := newRemote(t, map[string]string{"a.yaml": group("one")})
+	data := filepath.Join(t.TempDir(), "data")
+	s1 := newServer(testToken, data)
+	s1.newTicker = (&fakeTicks{ch: make(chan time.Time)}).newTicker
+	configure(t, s1, url, "")
+	marker := filepath.Join(s1.current().dir, ".git", "kept")
+	os.WriteFile(marker, []byte("x"), 0o600)
+	s1.Close()
+
+	commit(t, dir, map[string]string{"b.yaml": group("two")})
+	s2 := newServer(testToken, data)
+	s2.newTicker = (&fakeTicks{ch: make(chan time.Time)}).newTicker
+	t.Cleanup(s2.Close)
+	configure(t, s2, url, "")
+	if _, err := os.Stat(marker); err != nil {
+		t.Fatal("checkout was cloned again instead of fetched")
+	}
+	if _, d := documents(t, s2); locations(d) != "a.yaml b.yaml" {
+		t.Fatalf("%s", locations(d))
+	}
+}
+
+func TestStartupEmptyConfigWaitsQuietly(t *testing.T) {
+	for _, raw := range []string{"", "  ", "{}", " {} \n"} {
+		var logs bytes.Buffer
+		old := slog.Default()
+		slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+		s, _ := newTestServer(t)
+		applyStartupConfig(s, raw)
+		slog.SetDefault(old)
+		if strings.Contains(logs.String(), "level=ERROR") {
+			t.Errorf("%q logged an error: %s", raw, logs.String())
+		}
+		if code := call(s, "GET", "/_kigumi/health", "", testToken).Code; code != 503 {
+			t.Errorf("%q: health %d before config", raw, code)
+		}
+	}
+	var logs bytes.Buffer
+	old := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	s, _ := newTestServer(t)
+	applyStartupConfig(s, `{"url":`)
+	slog.SetDefault(old)
+	if !strings.Contains(logs.String(), "level=ERROR") {
+		t.Errorf("invalid config not logged: %q", logs.String())
+	}
+}
