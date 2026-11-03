@@ -352,7 +352,8 @@ func TestAuthzUI(t *testing.T) {
 	if !strings.Contains(rec.Body.String(), "Group") {
 		t.Fatal("kind counts missing")
 	}
-	for _, p := range []string{"/catalog/group/default/g2", "/catalog/group/default/g2/source", "/catalog/group/default/g2/source?format=json&raw=1"} {
+	for _, p := range []string{"/catalog/group/default/g2", "/catalog/group/default/g2/source", "/catalog/group/default/g2/source?format=json&raw=1",
+		"/catalog/group/default/g2/relations", "/catalog/group/default/g2/dependencies"} {
 		if rec := get(s, p, userHdr, "a.b.c"); rec.Code != 404 || strings.Contains(rec.Body.String(), "g2") {
 			t.Fatalf("%s: %d %s", p, rec.Code, rec.Body)
 		}
@@ -551,6 +552,8 @@ func TestAuthzRelationsDoNotRevealUnreadable(t *testing.T) {
 			"list":   userCall(s, "/_kigumi/cap/catalog.v1/entities").Body.String(),
 			"ui":     get(s, "/catalog/group/default/g1", userHdr, "a.b.c").Body.String(),
 			"source": get(s, "/catalog/group/default/g1/source", userHdr, "a.b.c").Body.String(),
+			"graph":  get(s, "/catalog/group/default/g1/relations", userHdr, "a.b.c").Body.String(),
+			"graph2": get(s, "/catalog/group/default/g1/relations?depth=2", userHdr, "a.b.c").Body.String(),
 			"raw":    get(s, "/catalog/group/default/g1/source?format=json&raw=1", userHdr, "a.b.c").Body.String(),
 		}
 	}
@@ -666,5 +669,29 @@ spec: {}
 		if strings.Contains(body, ">g2<") || strings.Contains(body, ">alice<") {
 			t.Fatalf("%s leaks a denied entity", path)
 		}
+	}
+}
+
+func TestAuthzDependenciesHideUnreadable(t *testing.T) {
+	s, f := authzServer(t, relHideFixture+`---
+apiVersion: kigumi/v1
+kind: Component
+metadata: {name: d}
+spec: {type: service, dependsOn: [c]}
+`, "")
+	f.deny = denyRefs("component:default/c")
+	body := get(s, "/catalog/component/default/d/dependencies", userHdr, "a.b.c").Body.String()
+	if strings.Contains(body, `href="/catalog/component/default/c"`) || strings.Contains(body, "Depends on") ||
+		!strings.Contains(body, "No dependencies or APIs.") {
+		t.Fatalf("unreadable dependency shown: %s", body)
+	}
+	for _, p := range []string{"/catalog/component/default/d/relations", "/catalog/component/default/d/relations?depth=2"} {
+		if strings.Contains(get(s, p, userHdr, "a.b.c").Body.String(), "component:default/c") {
+			t.Fatalf("%s shows c", p)
+		}
+	}
+	f.deny = nil
+	if body := get(s, "/catalog/component/default/d/dependencies", userHdr, "a.b.c").Body.String(); !strings.Contains(body, `href="/catalog/component/default/c"`) {
+		t.Fatal("readable dependency missing")
 	}
 }

@@ -22,8 +22,12 @@ const fallbackPrefix = "/catalog"
 // pages are parsed once; each is the layout plus one page template.
 var pages = func() map[string]*template.Template {
 	m := map[string]*template.Template{}
-	for _, name := range []string{"list", "entity", "source", "problems", "notfound", "forbidden", "unavailable"} {
-		m[name] = template.Must(template.ParseFS(templateFS, "templates/layout.html", "templates/"+name+".html"))
+	for _, name := range []string{"list", "entity", "source", "relations", "dependencies", "problems", "notfound", "forbidden", "unavailable"} {
+		files := []string{"templates/layout.html", "templates/" + name + ".html"}
+		if name == "entity" || name == "relations" || name == "dependencies" {
+			files = append(files, "templates/entityhead.html")
+		}
+		m[name] = template.Must(template.ParseFS(templateFS, files...))
 	}
 	return m
 }()
@@ -54,6 +58,14 @@ type view struct {
 
 	// Format is "yaml" or "json" and Source the entity in it, on the source page.
 	Format, Source string
+
+	// Tab is the entity tab shown: "" (overview), "relations" or "dependencies".
+	Tab   string
+	Graph *graphView
+	Depth int
+	Deps  []depSection
+
+	reads *readSet
 }
 
 var prefixRE = regexp.MustCompile(`^(/[A-Za-z0-9._~-]+)+$`)
@@ -109,7 +121,7 @@ func (s *server) serveUI(w http.ResponseWriter, r *http.Request) {
 		v.Problems = x.problems
 		render(w, http.StatusOK, "problems", v)
 	case len(segs) == 3:
-		e := s.uiEntity(w, r, x, v, identity, segs)
+		e := s.uiEntity(w, r, x, v, identity, segs, 0)
 		if e == nil {
 			return
 		}
@@ -128,6 +140,10 @@ func (s *server) serveUI(w http.ResponseWriter, r *http.Request) {
 		render(w, http.StatusOK, "entity", v)
 	case len(segs) == 4 && segs[3] == "source":
 		s.sourcePage(w, r, x, v, identity, segs[:3])
+	case len(segs) == 4 && segs[3] == "relations":
+		s.relationsPage(w, r, x, v, identity, segs[:3])
+	case len(segs) == 4 && segs[3] == "dependencies":
+		s.dependenciesPage(w, r, x, v, identity, segs[:3])
 	default:
 		render(w, http.StatusNotFound, "notfound", v)
 	}
@@ -135,14 +151,16 @@ func (s *server) serveUI(w http.ResponseWriter, r *http.Request) {
 
 // uiEntity looks up the entity named by kind, namespace and name in segs,
 // redacted for the user. When there is none to show it renders the error page
-// and returns nil; an entity the user may not read looks missing.
-func (s *server) uiEntity(w http.ResponseWriter, r *http.Request, x *index, v *view, identity string, segs []string) *Entity {
+// and returns nil; an entity the user may not read looks missing. Readability
+// is asked in one batch for the entity, the entities up to hops relations
+// away and their relation targets; v.reads keeps the answer.
+func (s *server) uiEntity(w http.ResponseWriter, r *http.Request, x *index, v *view, identity string, segs []string, hops int) *Entity {
 	ref := strings.ToLower(segs[0] + ":" + segs[1] + "/" + segs[2])
 	e := x.get(ref)
 	var asked []*Entity
 	probe := ref
 	if e != nil {
-		asked, probe = []*Entity{e}, ""
+		asked, probe = neighbourhood(x, e, hops, maxAsked), ""
 	}
 	rs, err := s.readable(r.Context(), identity, x, asked, probe, permProblemsRead)
 	if err != nil {
@@ -150,6 +168,7 @@ func (s *server) uiEntity(w http.ResponseWriter, r *http.Request, x *index, v *v
 		return nil
 	}
 	v.ShowProblems = rs.allows(permProblemsRead)
+	v.reads = rs
 	if e != nil && !rs.can(e) {
 		e = nil // same page as a missing entity
 	}
@@ -173,7 +192,7 @@ func (s *server) sourcePage(w http.ResponseWriter, r *http.Request, x *index, v 
 		render(w, http.StatusNotFound, "notfound", v)
 		return
 	}
-	e := s.uiEntity(w, r, x, v, identity, segs)
+	e := s.uiEntity(w, r, x, v, identity, segs, 0)
 	if e == nil {
 		return
 	}
@@ -210,6 +229,74 @@ func (s *server) sourcePage(w http.ResponseWriter, r *http.Request, x *index, v 
 	}
 	v.Format, v.Source = format, string(body)
 	render(w, http.StatusOK, "source", v)
+}
+
+// maxAsked bounds the entities one page asks about.
+const maxAsked = 500
+
+// relationsPage draws the entity and its neighbours as a graph, one relation
+// deep or with ?depth=2 two.
+func (s *server) relationsPage(w http.ResponseWriter, r *http.Request, x *index, v *view, identity string, segs []string) {
+	depth := 1
+	switch r.URL.Query().Get("depth") {
+	case "", "1":
+	case "2":
+		depth = 2
+	default:
+		render(w, http.StatusNotFound, "notfound", v)
+		return
+	}
+	// Readability of everything within depth hops: the neighbourhood one hop
+	// short of it plus its relation targets.
+	e := s.uiEntity(w, r, x, v, identity, segs, depth-1)
+	if e == nil {
+		return
+	}
+	v.Tab, v.Depth = "relations", depth
+	v.Graph = buildGraph(x, v.reads, x.get(e.Ref()), depth, v.Prefix)
+	render(w, http.StatusOK, "relations", v)
+}
+
+// depGroups are the sections of the dependencies tab, by relation type.
+var depGroups = []struct{ typ, title string }{
+	{"dependsOn", "Depends on"},
+	{"dependencyOf", "Depended on by"},
+	{"providesApi", "Provides APIs"},
+	{"consumesApi", "Consumes APIs"},
+	{"apiProvidedBy", "Provided by"},
+	{"apiConsumedBy", "Consumed by"},
+}
+
+type depRow struct {
+	Ref    string
+	Entity *Entity // nil when the target is not in the catalog
+}
+
+type depSection struct {
+	Title string
+	Rows  []depRow
+}
+
+// dependenciesPage lists what the entity depends on, what depends on it and
+// the APIs between them.
+func (s *server) dependenciesPage(w http.ResponseWriter, r *http.Request, x *index, v *view, identity string, segs []string) {
+	e := s.uiEntity(w, r, x, v, identity, segs, 0)
+	if e == nil {
+		return
+	}
+	v.Tab = "dependencies"
+	for _, g := range depGroups {
+		sec := depSection{Title: g.title}
+		for _, rel := range e.Relations { // redacted: unreadable targets are gone
+			if rel.Type == g.typ {
+				sec.Rows = append(sec.Rows, depRow{rel.TargetRef, x.get(rel.TargetRef)})
+			}
+		}
+		if len(sec.Rows) > 0 {
+			v.Deps = append(v.Deps, sec)
+		}
+	}
+	render(w, http.StatusOK, "dependencies", v)
 }
 
 func entityHref(prefix string, e *Entity) string {
@@ -256,3 +343,21 @@ func render(w http.ResponseWriter, code int, page string, v *view) {
 
 // href returns the link for an entity; used by templates.
 func (v *view) Href(e *Entity) string { return entityHref(v.Prefix, e) }
+
+// knownKinds have their own colour; any other kind is drawn grey.
+var knownKinds = map[string]bool{"component": true, "api": true, "resource": true, "system": true,
+	"domain": true, "group": true, "user": true}
+
+// KindClass is the CSS class that colours an entity of kind.
+func (v *view) KindClass(kind string) string {
+	if k := strings.ToLower(kind); knownKinds[k] {
+		return "kind-" + k
+	}
+	return "kind-other"
+}
+
+// SpecStr returns a string field of the entity's spec, or "".
+func (v *view) SpecStr(e *Entity, key string) string {
+	s, _ := e.Spec[key].(string)
+	return s
+}

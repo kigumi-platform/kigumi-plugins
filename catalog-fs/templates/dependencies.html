@@ -1,0 +1,23 @@
+{{define "title"}}{{.Entity.Metadata.Name}} dependencies{{end}}
+{{define "content"}}
+{{template "entityhead" .}}
+{{range .Deps}}
+<h2>{{.Title}}</h2>
+<table>
+<thead><tr><th>Name</th><th>Kind</th><th>Type</th><th>Lifecycle</th><th>Owner</th><th>Description</th></tr></thead>
+<tbody>
+{{range .Rows}}{{with .Entity}}<tr>
+<td><a href="{{$.Href .}}">{{if .Metadata.Title}}{{.Metadata.Title}}{{else}}{{.Metadata.Name}}{{end}}</a></td>
+<td><span class="k-badge kind {{$.KindClass .Kind}}">{{.Kind}}</span></td>
+<td>{{$.SpecStr . "type"}}</td>
+<td>{{$.SpecStr . "lifecycle"}}</td>
+<td>{{$.SpecStr . "owner"}}</td>
+<td>{{.Metadata.Description}}</td>
+</tr>{{else}}<tr><td>{{.Ref}}</td><td colspan="5" class="k-muted">Not in the catalog</td></tr>{{end}}
+{{end}}
+</tbody>
+</table>
+{{else}}
+<p class="k-muted">No dependencies or APIs.</p>
+{{end}}
+{{end}}

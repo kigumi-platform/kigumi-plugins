@@ -1,9 +1,16 @@
 # Software owned by the teams in org.yaml.
 apiVersion: kigumi/v1
+kind: Domain
+metadata: {name: commerce, description: Selling things online}
+spec:
+  owner: dev
+---
+apiVersion: kigumi/v1
 kind: System
 metadata: {name: billing, description: Everything that takes money}
 spec:
   owner: dev
+  domain: commerce
 ---
 apiVersion: kigumi/v1
 kind: Component
@@ -21,6 +28,9 @@ spec:
   lifecycle: production
   owner: dev
   system: billing
+  dependsOn: [ledger, resource:payments-db]
+  providesApis: [payments-api]
+  consumesApis: [ledger-api]
 ---
 apiVersion: kigumi/v1
 kind: Component
@@ -32,4 +42,42 @@ spec:
   type: service
   lifecycle: production
   owner: admins
+  system: billing
+  providesApis: [ledger-api]
+---
+apiVersion: kigumi/v1
+kind: Component
+metadata: {name: checkout, title: Checkout, description: Web checkout pages}
+spec:
+  type: website
+  lifecycle: production
+  owner: dev
+  system: billing
+  dependsOn: [payments]
+  consumesApis: [payments-api]
+---
+apiVersion: kigumi/v1
+kind: API
+metadata: {name: payments-api, description: Take and refund card payments}
+spec:
+  type: openapi
+  lifecycle: production
+  owner: dev
+  system: billing
+---
+apiVersion: kigumi/v1
+kind: API
+metadata: {name: ledger-api, description: Post and query ledger entries}
+spec:
+  type: grpc
+  lifecycle: production
+  owner: admins
+  system: billing
+---
+apiVersion: kigumi/v1
+kind: Resource
+metadata: {name: payments-db, description: Payments PostgreSQL database}
+spec:
+  type: database
+  owner: dev
   system: billing

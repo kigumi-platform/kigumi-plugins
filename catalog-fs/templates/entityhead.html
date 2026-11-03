@@ -1,0 +1,24 @@
+{{define "entityhead"}}
+{{with .Entity}}
+<p><a href="{{$.Prefix}}/">Entities</a> / <span class="k-badge kind {{$.KindClass .Kind}}">{{.Kind}}</span></p>
+<div class="k-title">
+<h1>{{if .Metadata.Title}}{{.Metadata.Title}}{{else}}{{.Metadata.Name}}{{end}}</h1>
+<details class="k-menu">
+<summary aria-label="More actions" title="More actions"><svg aria-hidden="true"><use href="/_kigumi/ui/icons.svg#i-more"/></svg></summary>
+<div>
+<a href="{{$.Href .}}/source"><svg aria-hidden="true"><use href="/_kigumi/ui/icons.svg#i-file"/></svg>View YAML</a>
+<a href="{{$.Href .}}/source?format=json"><svg aria-hidden="true"><use href="/_kigumi/ui/icons.svg#i-braces"/></svg>View JSON</a>
+<a href="{{$.Href .}}/source?raw=1" download="{{.Metadata.Name}}.yaml"><svg aria-hidden="true"><use href="/_kigumi/ui/icons.svg#i-download"/></svg>Download YAML</a>
+<button type="button" data-k-copy="entity-ref"><svg aria-hidden="true"><use href="/_kigumi/ui/icons.svg#i-copy"/></svg>Copy entity ref</button>
+</div>
+</details>
+</div>
+<span id="entity-ref" hidden>{{.Ref}}</span>
+{{if .Metadata.Description}}<p>{{.Metadata.Description}}</p>{{end}}
+<nav class="k-tabs" aria-label="Entity">
+<a href="{{$.Href .}}"{{if eq $.Tab ""}} aria-current="page"{{end}}>Overview</a>
+<a href="{{$.Href .}}/relations"{{if eq $.Tab "relations"}} aria-current="page"{{end}}>Relations</a>
+<a href="{{$.Href .}}/dependencies"{{if eq $.Tab "dependencies"}} aria-current="page"{{end}}>Dependencies</a>
+</nav>
+{{end}}
+{{end}}
