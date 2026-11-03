@@ -18,9 +18,10 @@ spec: {owner: team-a, domain: commerce}
 ---
 apiVersion: kigumi/v1
 kind: Component
-metadata: {name: payments, title: Payments Service, description: Handles Cards, labels: {tier: gold, env: prod}}
+metadata: {name: payments, title: Payments Service, description: Handles Cards, labels: {tier: gold, env: prod}, tags: [java, pci]}
 spec:
   type: service
+  lifecycle: production
   owner: team-a
   system: shop
   dependsOn: [ledger, resource:default/pg]
@@ -29,8 +30,8 @@ spec:
 ---
 apiVersion: kigumi/v1
 kind: Component
-metadata: {name: ledger, labels: {tier: silver}}
-spec: {owner: user:alice}
+metadata: {name: ledger, labels: {tier: silver}, tags: [java]}
+spec: {owner: user:alice, type: Library, lifecycle: Experimental}
 ---
 apiVersion: kigumi/v1
 kind: Resource
@@ -187,6 +188,13 @@ func TestQueryFilters(t *testing.T) {
 		{"owner and kind", Filter{Owner: "group:default/team-a", Kind: "api"}, []string{"api:default/pay-api", "api:ext/bank-api"}},
 		{"label", Filter{Labels: [][2]string{{"tier", "gold"}}}, []string{"component:default/payments"}},
 		{"two labels AND", Filter{Labels: [][2]string{{"tier", "gold"}, {"env", "dev"}}}, nil},
+		{"type case-insensitive", Filter{Type: "SERVICE"}, []string{"component:default/payments"}},
+		{"type and kind", Filter{Type: "library", Kind: "api"}, nil},
+		{"lifecycle case-insensitive", Filter{Lifecycle: "experimental"}, []string{"component:default/ledger"}},
+		{"lifecycle exact, not substring", Filter{Lifecycle: "prod"}, nil},
+		{"tag", Filter{Tag: "java"}, []string{"component:default/ledger", "component:default/payments"}},
+		{"tag exact", Filter{Tag: "JAVA"}, nil},
+		{"tag and type", Filter{Tag: "java", Type: "service"}, []string{"component:default/payments"}},
 		{"q name", Filter{Q: "LEDG"}, []string{"component:default/ledger"}},
 		{"q title", Filter{Q: "payments service"}, []string{"component:default/payments"}},
 		{"q description", Filter{Q: "cards"}, []string{"component:default/payments"}},

@@ -39,7 +39,8 @@ func (s *server) handleEntities(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	q := r.URL.Query()
-	f := Filter{Kind: q.Get("kind"), Namespace: strings.ToLower(q.Get("namespace")), Q: q.Get("q")}
+	f := Filter{Kind: q.Get("kind"), Namespace: strings.ToLower(q.Get("namespace")), Q: q.Get("q"),
+		Type: q.Get("type"), Lifecycle: q.Get("lifecycle"), Tag: q.Get("tag")}
 	if o := q.Get("owner"); o != "" {
 		ref, err := parseRef(o, "group")
 		if err != nil {

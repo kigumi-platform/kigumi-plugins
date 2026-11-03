@@ -89,6 +89,9 @@ type Filter struct {
 	Kind        string // case-insensitive
 	Namespace   string
 	Owner       string      // full ref
+	Type        string      // case-insensitive match on spec.type
+	Lifecycle   string      // case-insensitive match on spec.lifecycle
+	Tag         string      // one of metadata.tags (exact)
 	Labels      [][2]string // key, value pairs; all must match
 	Q           string      // case-insensitive substring of name, title or description
 	Email       string      // case-insensitive match on spec.profile.email
@@ -107,6 +110,15 @@ func (x *index) query(f Filter) []*Entity {
 			continue
 		}
 		if f.Owner != "" && !slices.Contains(e.Relations, Relation{"ownedBy", f.Owner}) {
+			continue
+		}
+		if f.Type != "" && !strings.EqualFold(specString(e, "type"), f.Type) {
+			continue
+		}
+		if f.Lifecycle != "" && !strings.EqualFold(specString(e, "lifecycle"), f.Lifecycle) {
+			continue
+		}
+		if f.Tag != "" && !slices.Contains(e.Metadata.Tags, f.Tag) {
 			continue
 		}
 		if !labelsMatch(e.Metadata.Labels, f.Labels) {
@@ -135,6 +147,12 @@ func labelsMatch(have map[string]string, want [][2]string) bool {
 		}
 	}
 	return true
+}
+
+// specString returns a string field of the spec, or "" when absent or not a string.
+func specString(e *Entity, key string) string {
+	s, _ := e.Spec[key].(string)
+	return s
 }
 
 // profileEmail returns spec.profile.email, or "" when absent or not a string.
