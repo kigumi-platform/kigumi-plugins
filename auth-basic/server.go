@@ -178,7 +178,7 @@ func (s *server) handleManifest(w http.ResponseWriter, r *http.Request) {
 		"provides":    []string{"auth.v1"},
 		"mount":       "/auth",
 		"runtime":     map[string]any{"localFs": true},
-		"ui":          map[string]any{"entry": "/login"},
+		"ui":          map[string]any{"entry": "/login", "logout": "/logout"},
 		"configSchema": map[string]any{
 			"type":                 "object",
 			"additionalProperties": false,

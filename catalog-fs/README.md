@@ -2,6 +2,8 @@
 
 Software catalog for [kigumi](https://github.com/kigumi/kigumi), read from YAML files in a directory. It provides the `catalog.v1` capability (components, APIs, resources, systems, domains, groups and users) and serves a small read-only web UI at its mount, `/catalog`.
 
+Pages use the kigumi shell when `ui-shell` is installed.
+
 It reads Backstage-style `catalog-info.yaml` files, so existing files work unchanged. Keep the files in git next to your code or in one catalog repository, and point `root` at the checkout.
 
 ## File format

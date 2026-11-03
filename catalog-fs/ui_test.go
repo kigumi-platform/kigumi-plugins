@@ -51,8 +51,16 @@ func TestUIList(t *testing.T) {
 			t.Errorf("missing %q", want)
 		}
 	}
-	if strings.Contains(body, "<script") {
-		t.Error("<script in output")
+	if strings.Contains(body, "<script>") {
+		t.Error("<script> in output")
+	}
+	for _, want := range []string{`href="/_kigumi/ui/kit.css"`, `src="/_kigumi/ui/shell.js"`, "<kigumi-shell>", "</kigumi-shell>"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("shell: missing %q", want)
+		}
+	}
+	if strings.Contains(body, "<header") || strings.Contains(body, "--accent") {
+		t.Error("own header or token CSS still present")
 	}
 
 	body = get(s, "/catalog/?kind=group").Body.String()
@@ -149,37 +157,6 @@ func TestUIForwardedPrefix(t *testing.T) {
 		body := rec.Body.String()
 		if rec.Code != 200 || strings.Contains(body, "evil.example") || strings.Contains(body, "onmouseover") || strings.Contains(body, "javascript") || !strings.Contains(body, `href="/catalog/problems"`) {
 			t.Errorf("prefix %q: %d, not rejected", bad, rec.Code)
-		}
-	}
-}
-
-func TestUIIdentity(t *testing.T) {
-	s := uiServer(t)
-	cases := []struct {
-		hdr  string
-		want []string
-		not  string
-	}{
-		{jwt(`{"sub":"alice","name":"Alice A"}`), []string{"Alice A", "alice"}, "guest"},
-		{jwt(`{"sub":"bob"}`), []string{"bob"}, "guest"},
-		{jwt(`{"sub":"anon","guest":true}`), []string{"guest"}, "anon"},
-		{jwt(`{"sub":"<b>x</b>","name":"<i>n</i>"}`), []string{"&lt;i&gt;n&lt;/i&gt;"}, "<i>n</i>"},
-		{"garbage", nil, "garbage"},
-		{"a.!!!.c", nil, "a.!!!"},
-	}
-	for _, c := range cases {
-		rec := get(s, "/catalog/", "X-Kigumi-Identity", c.hdr)
-		if rec.Code != 200 {
-			t.Fatalf("%s: %d", c.hdr, rec.Code)
-		}
-		body := rec.Body.String()
-		for _, w := range c.want {
-			if !strings.Contains(body, w) {
-				t.Errorf("identity %s: missing %q", c.hdr, w)
-			}
-		}
-		if strings.Contains(body, c.not) {
-			t.Errorf("identity %s: should not contain %q", c.hdr, c.not)
 		}
 	}
 }

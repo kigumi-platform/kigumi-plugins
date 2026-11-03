@@ -1,5 +1,7 @@
 # permission-rbac
 
+Pages use the kigumi shell when `ui-shell` is installed.
+
 kigumi plugin providing `permission.v1`: roles, role bindings and allow/deny
 policies with CEL conditions, loaded from YAML files. Other plugins (and core,
 for `plugin.access`) ask it whether the current user may do something; it

@@ -25,9 +25,9 @@
 <table>
 <thead><tr><th>Type</th><th>Target</th></tr></thead>
 <tbody>
-{{range .Relations}}<tr><td>{{.Type}}</td><td>{{if .Href}}<a href="{{.Href}}">{{.Target}}</a>{{else}}{{.Target}} <span class="muted">(not in catalog)</span>{{end}}</td></tr>
+{{range .Relations}}<tr><td>{{.Type}}</td><td>{{if .Href}}<a href="{{.Href}}">{{.Target}}</a>{{else}}{{.Target}} <span class="k-muted">(not in catalog)</span>{{end}}</td></tr>
 {{end}}
 </tbody>
 </table>
-{{else}}<p class="muted">No relations.</p>{{end}}
+{{else}}<p class="k-muted">No relations.</p>{{end}}
 {{end}}

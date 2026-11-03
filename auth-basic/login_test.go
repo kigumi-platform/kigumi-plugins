@@ -52,10 +52,13 @@ func TestLoginFormRenders(t *testing.T) {
 	if rec.Code != 200 || !strings.HasPrefix(rec.Header().Get("Content-Type"), "text/html") {
 		t.Fatalf("%d %v", rec.Code, rec.Header())
 	}
-	for _, want := range []string{`action="/auth/login"`, `name="username"`, `name="password"`, `type="password"`, `name="next" value="/catalog/x"`} {
+	for _, want := range []string{`action="/auth/login"`, `name="username"`, `name="password"`, `type="password"`, `name="next" value="/catalog/x"`, `src="/_kigumi/ui/shell.js"`, `href="/_kigumi/ui/kit.css"`, "<kigumi-shell bare>", "</kigumi-shell>"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("missing %s in %s", want, body)
 		}
+	}
+	if strings.Contains(body, "<style") {
+		t.Error("inline CSS still present")
 	}
 	if strings.Contains(body, "invalid username or password") {
 		t.Error("error shown on first render")

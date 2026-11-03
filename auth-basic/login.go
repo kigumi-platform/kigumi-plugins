@@ -14,20 +14,14 @@ var loginTmpl = template.Must(template.New("login").Parse(`<!doctype html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Sign in</title>
-<style>
-body{font:16px/1.4 system-ui,sans-serif;background:#f4f4f5;margin:0;display:grid;place-items:center;min-height:100vh}
-form{background:#fff;padding:2rem;border-radius:8px;box-shadow:0 1px 4px #0003;width:min(20rem,90vw)}
-h1{font-size:1.25rem;margin:0 0 1rem}
-label{display:block;margin:.75rem 0 .25rem}
-input:not([type=hidden]){width:100%;box-sizing:border-box;padding:.5rem;font:inherit}
-button{margin-top:1.25rem;width:100%;padding:.6rem;font:inherit;cursor:pointer}
-.error{color:#b00020;margin:0 0 .5rem}
-</style>
+<link rel="stylesheet" href="/_kigumi/ui/kit.css">
+<script type="module" src="/_kigumi/ui/shell.js"></script>
 </head>
 <body>
+<kigumi-shell bare>
 <form method="post" action="{{.Action}}">
 <h1>Sign in</h1>
-{{if .Error}}<p class="error" role="alert">invalid username or password</p>{{end}}
+{{if .Error}}<p class="k-error" role="alert">invalid username or password</p>{{end}}
 <label for="username">Username</label>
 <input id="username" name="username" value="{{.Username}}" autocomplete="username" autofocus required>
 <label for="password">Password</label>
@@ -35,6 +29,7 @@ button{margin-top:1.25rem;width:100%;padding:.6rem;font:inherit;cursor:pointer}
 <input type="hidden" name="next" value="{{.Next}}">
 <button type="submit">Sign in</button>
 </form>
+</kigumi-shell>
 </body>
 </html>
 `))
@@ -77,7 +72,7 @@ func (s *server) renderLogin(w http.ResponseWriter, r *http.Request, code int, v
 	h.Set("Content-Type", "text/html; charset=utf-8")
 	h.Set("Cache-Control", "no-store")
 	h.Set("X-Frame-Options", "DENY")
-	h.Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'")
+	h.Set("Content-Security-Policy", "default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' data:; connect-src 'self'; form-action 'self'; frame-ancestors 'none'")
 	w.WriteHeader(code)
 	loginTmpl.Execute(w, v)
 }

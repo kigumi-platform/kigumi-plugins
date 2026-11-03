@@ -28,7 +28,7 @@ KIGUMI=/path/to/kigumi/bin/kigumi examples/demo/run.sh
 http://127.0.0.1:8080. Log in as `alice` / `alicepass` (admins: sees everything)
 or `bob` / `bobpass1` (dev: no `/permissions` page, no `tier: restricted`
 components, no policy entities). Runtime data goes to `examples/demo/data/`;
-delete it to start over.
+delete it to start over. `/` now opens the shell home page (`ui-shell`), which lists every plugin UI.
 
 Each plugin also has its own `examples/` directory:
 

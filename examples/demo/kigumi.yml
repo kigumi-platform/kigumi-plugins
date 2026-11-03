@@ -42,3 +42,7 @@ plugins:
         - catalog: {namespaces: [kigumi-system]}                  # catalog-fs examples/catalog/kigumi-system
       resourceGrants:
         allowedPermissions: [catalog.entity.update]   # what metadata.access may grant
+
+  - name: ui-shell
+    run: ../../ui-shell/bin/ui-shell
+    config: {title: kigumi demo}
