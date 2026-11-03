@@ -201,6 +201,9 @@ func TestManifest(t *testing.T) {
 	if ui["entry"] != "/" || nav["label"] != "Home" || nav["icon"] != "home" || nav["order"] != float64(0) {
 		t.Errorf("ui: %v", ui)
 	}
+	if rt, _ := m["runtime"].(map[string]any); rt["localFs"] != true {
+		t.Errorf("runtime: %v", m["runtime"])
+	}
 	cs, _ := m["configSchema"].(map[string]any)
 	if cs["type"] != "object" || cs["additionalProperties"] != false {
 		t.Errorf("schema: %v", cs)

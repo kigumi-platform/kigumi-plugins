@@ -65,6 +65,13 @@ func renderFrom(files fs.FS, cfg config) (*assetSet, error) {
 		return nil, fmt.Errorf("render: kit.css must contain %q exactly once, found %d", accentLine, n)
 	}
 	css = bytes.Replace(css, []byte(accentLine), []byte("--k-accent: "+cfg.Accent+"; --k-accent-src: "+cfg.Accent+";"), 1)
+	// Branding goes last so it wins over the defaults above: token overrides,
+	// then the operator's own stylesheet.
+	css = append(css, tokenCSS(cfg.Styles)...)
+	if len(cfg.css) > 0 {
+		css = append(css, "\n/* ---- branding: stylesheet from the ui-shell config (css) ---- */\n\n"...)
+		css = append(css, cfg.css...)
+	}
 
 	js, err := read("shell.js")
 	if err != nil {

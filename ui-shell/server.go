@@ -24,13 +24,18 @@ const (
 type config struct {
 	Title  string `json:"title"`
 	Accent string `json:"accent"`
+	Styles styles `json:"styles"`
+	CSS    string `json:"css"` // path of a stylesheet appended to kit.css
+
+	css []byte // the css file's content, read by parseConfig
 }
 
 func defaultConfig() config { return config{Title: "kigumi", Accent: "#2457c5"} }
 
 var accentRe = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
 
-// parseConfig decodes and validates a config document; absent keys take defaults.
+// parseConfig decodes and validates a config document and reads the files it
+// names; absent keys take defaults.
 func parseConfig(raw []byte) (config, error) {
 	c := defaultConfig()
 	if bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
@@ -49,6 +54,17 @@ func parseConfig(raw []byte) (config, error) {
 	}
 	if !accentRe.MatchString(c.Accent) {
 		return c, errors.New("invalid config: accent must be a hex colour like #2457c5")
+	}
+	if err := c.Styles.validate(); err != nil {
+		return c, err
+	}
+	// Files last, so a config with a bad value does not touch the disk.
+	if c.CSS != "" {
+		b, err := readCSS(c.CSS)
+		if err != nil {
+			return c, err
+		}
+		c.css = b
 	}
 	return c, nil
 }
@@ -172,13 +188,17 @@ func (s *server) handleManifest(w http.ResponseWriter, r *http.Request) {
 		"description": "Page chrome, styles and home page for kigumi UIs",
 		"provides":    []string{"ui.v1"},
 		"mount":       "/home",
-		"ui":          map[string]any{"entry": "/", "nav": map[string]any{"label": "Home", "icon": "home", "order": 0}},
+		// Branding files (css, logo, favicon) are read from the host.
+		"runtime": map[string]any{"localFs": true},
+		"ui":      map[string]any{"entry": "/", "nav": map[string]any{"label": "Home", "icon": "home", "order": 0}},
 		"configSchema": map[string]any{
 			"type":                 "object",
 			"additionalProperties": false,
 			"properties": map[string]any{
 				"title":  map[string]any{"type": "string", "minLength": 1, "maxLength": 64, "default": "kigumi", "description": "Name shown in the top bar"},
 				"accent": map[string]any{"type": "string", "pattern": "^#[0-9a-fA-F]{6}$", "default": "#2457c5", "description": "Accent colour as a #rrggbb hex value"},
+				"styles": stylesSchema(),
+				"css":    map[string]any{"type": "string", "description": "Path of a stylesheet appended to kit.css (at most 256 KiB)"},
 			},
 		},
 	})

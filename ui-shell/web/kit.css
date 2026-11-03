@@ -1,5 +1,8 @@
 /* kigumi kit.css: tokens and classless base styles for kigumi pages.
-   Served by the ui-shell plugin; the accent line below is filled from config. */
+   Served by the ui-shell plugin; the accent line below is filled from config,
+   and the config's token overrides and extra stylesheet are appended at the
+   end. Smaller corners (code, menu items, the shell's nav links and mark) are
+   derived from --k-radius, so overriding it rounds everything alike. */
 
 /* Type: Inter for text, JetBrains Mono for code, both bundled (SIL OFL, see
    LICENSE-fonts) so pages look the same on every machine. The fallbacks name
@@ -328,7 +331,7 @@ code {
   padding: 0.12em 0.4em;
   background: var(--k-soft);
   border: 1px solid var(--k-line);
-  border-radius: 5px;
+  border-radius: max(0px, var(--k-radius) - 3px);
 }
 
 pre {

@@ -17,6 +17,8 @@ plugins:
 
 The plugin stays at health `503` until it has a config; core pushes `{}` or your values at start.
 
+The manifest declares `runtime.localFs`, since branding files are read from the host, so the plugin runs as a managed child; run externally it needs `sharedFs: true` and the files on its own host.
+
 With `permissions.pluginAccess: true`, users need `plugin.access` on `ui-shell`; otherwise `/` redirects to a 403 landing page.
 
 ## Config
@@ -25,8 +27,60 @@ With `permissions.pluginAccess: true`, users need `plugin.access` on `ui-shell`;
 |---|---|---|---|
 | `title` | string, 1 to 64 characters | `kigumi` | Name shown in the top bar |
 | `accent` | `#rrggbb` hex colour | `#2457c5` | Accent colour; the dark theme lightens it automatically |
+| `styles` | object `{base, light, dark}` of token values | none | Overrides of `kit.css` tokens; see [Branding](#branding) |
+| `css` | path to a file, at most 256 KiB | none | A stylesheet appended to `kit.css`; see [Branding](#branding) |
 
 Unknown keys are rejected. Environment: `KIGUMI_TOKEN` (required), `KIGUMI_PLUGIN_NAME`, `KIGUMI_LISTEN` (`unix:<path>`), `KIGUMI_CONFIG`. Default `-listen` is `127.0.0.1:9103`.
+
+## Branding
+
+`styles` sets `kit.css` tokens by name, without the `--k-` prefix: `accent` sets `--k-accent`. `base` applies to both themes, `light` and `dark` to one theme and win over `base`. The values are baked into the served `kit.css` after its defaults, for both ways a theme is chosen (the system setting and `<html data-theme>`), so they cost no extra request and the page never flashes the default look.
+
+```yaml
+  - name: ui-shell
+    run: ./kigumi-plugins/ui-shell/bin/ui-shell
+    config:
+      title: Acme Platform
+      accent: "#c2410c"
+      styles:
+        base:
+          radius: 4px
+          font: '"Acme Sans", "Inter", sans-serif'
+        light:
+          bg: "#fffbf5"
+        dark:
+          bg: "#140f0a"
+          accent: "#fb923c"
+      css: /etc/kigumi/acme.css     # @font-face for Acme Sans, one-off rules
+```
+
+| Token | Light default | Dark default | Used for |
+|---|---|---|---|
+| `bg` | `#fafafa` | `#0c0c0e` | Page background |
+| `fg` | `#18181b` | `#ececf0` | Text |
+| `muted` | `#6b6b76` | `#9a9aa6` | Secondary text, table headings |
+| `line` | `#e4e4e7` | `#26262b` | Borders and rules |
+| `soft` | `#f1f1f3` | `#19191d` | Hover and code backgrounds |
+| `surface` | `#ffffff` | `#131316` | Cards, inputs, menus |
+| `accent` | `accent` (`#2457c5`) | `accent` mixed 70 % with white | Links, buttons, focus rings, the current nav item |
+| `accent-fg` | `#ffffff` | `#0c0c0e` | Text on the accent |
+| `danger` | `#c62828` | `#ff7b72` | Errors |
+| `ok` | `#1a7f4b` | `#4cc38a` | Success toasts |
+| `shadow` | `0 1px 2px rgb(0 0 0 / 0.04), 0 1px 1px rgb(0 0 0 / 0.03)` | `none` | Cards and secondary buttons |
+| `radius` | `8px` | same | Corners of cards, inputs, buttons and menus; code, menu items and the shell's nav links and mark use a little less. Badges and chips stay pills |
+| `gap` | `1rem` | same | Space below blocks and between grid cards |
+| `font` | `"Inter", -apple-system, "Segoe UI", Roboto, "Noto Sans", "Helvetica Neue", Arial, sans-serif` | same | Text |
+| `mono` | `"JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace` | same | Code |
+
+Accent precedence, last wins: the `accent` key (sets the light accent and, lightened, the dark one), then `styles.base.accent` (both themes, used as given), then `styles.light.accent` or `styles.dark.accent`. The same order holds for every token: kit.css's default, `base`, then the theme's own value. An unknown token is a config error that lists the valid names; the `--k-shell-*` geometry cannot be set.
+
+Values are checked so they stay inside one declaration: at most 200 characters, no line breaks or control characters, none of `;` `{` `}` `<` `>` `\` `!` `@`, no `/*`, `*/`, `url(`, `src(`, `image-set(` or `expression(`, and quotes and brackets must close.
+
+`css` is read and appended after the token overrides, so its rules win over everything else in `kit.css`. Use it for `@font-face` (a custom `font` needs one) and small one-off rules. A `url()` in it loads from the page's origin, so it is subject to the pages' CSPs: the login page (auth-basic) allows `'self'` and `data:` for images and `'self'` for fonts. Inline fonts as `data:` URLs or reference files served by a plugin; external URLs are blocked there and would make every page depend on another host.
+
+Files are read when a config is applied: a missing, unreadable, oversized or non-UTF-8 file makes the config invalid, which changes nothing. Editing a file later has no effect until core pushes the config again or the plugin restarts. Relative paths resolve against the plugin's working directory; absolute paths are recommended. Since the plugin reads host files it declares `runtime.localFs` (see [Install](#install)).
+
+Everything branding produces is public: `kit.css` (with the token values and the `css` file) is served to anyone, signed in or not, because the login page loads it. Put nothing secret in these files.
 
 ## Using it in a plugin page
 

@@ -248,7 +248,7 @@ header { min-width: 0; position: sticky; top: 0; z-index: 30; display: flex; ali
 .brand { display: flex; align-items: center; gap: 0.6rem; padding: 0.25rem 0.4rem; margin-right: auto;
   border-radius: var(--k-radius); font-weight: 600; letter-spacing: -0.015em; min-width: 0; }
 .brand span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.mark { display: grid; place-items: center; width: 1.6rem; height: 1.6rem; flex: none; border-radius: 7px;
+.mark { display: grid; place-items: center; width: 1.6rem; height: 1.6rem; flex: none; border-radius: max(0px, var(--k-radius, 8px) - 1px);
   font-size: 0.8rem; color: var(--k-accent-fg); background: var(--k-accent);
   box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.12), 0 1px 2px rgb(0 0 0 / 0.15); }
 .ibtn { display: inline-grid; place-items: center; width: 2.15rem; height: 2.15rem; color: var(--k-muted); }
@@ -287,7 +287,7 @@ header { min-width: 0; position: sticky; top: 0; z-index: 30; display: flex; ali
 .frame { display: grid; min-width: 0; grid-template-columns: var(--side) minmax(0, 1fr); transition: grid-template-columns 0.18s ease; }
 nav { position: sticky; top: var(--bar); align-self: start; height: calc(100dvh - var(--bar)); overflow-y: auto;
   display: grid; align-content: start; gap: 1px; padding: 0.85rem 0.6rem; border-right: 1px solid var(--k-line); }
-nav a { display: flex; align-items: center; gap: 0.65rem; padding: 0.4rem 0.6rem; border-radius: 6px;
+nav a { display: flex; align-items: center; gap: 0.65rem; padding: 0.4rem 0.6rem; border-radius: max(0px, var(--k-radius, 8px) - 2px);
   color: var(--k-muted); font-size: 0.875rem; font-weight: 500; }
 nav a:hover { color: var(--k-fg); background: var(--k-soft); }
 nav a[aria-current="page"] { color: var(--k-fg); background: var(--k-soft); }
