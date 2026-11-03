@@ -24,7 +24,7 @@ func TestHomePage(t *testing.T) {
 	body := rec.Body.String()
 	for _, want := range []string{
 		"<!doctype html>", `lang="en"`, `name="viewport"`,
-		"/_kigumi/ui/kit.css", "/_kigumi/ui/shell.js", "<kigumi-shell>",
+		"/_kigumi/ui/kit.css", `<script type="module" blocking="render" src="/_kigumi/ui/shell.js"></script>`, "<kigumi-shell>",
 		`id="greeting"`, `id="apps"`, "No plugins available to you.",
 		`"/home"`, "<title>Acme &lt;Platform&gt;</title>", pathCheck,
 	} {

@@ -15,7 +15,7 @@ var loginTmpl = template.Must(template.New("login").Parse(`<!doctype html>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Sign in</title>
 <link rel="stylesheet" href="/_kigumi/ui/kit.css">
-<script type="module" src="/_kigumi/ui/shell.js"></script>
+<script type="module" blocking="render" src="/_kigumi/ui/shell.js"></script>
 </head>
 <body>
 <kigumi-shell bare>

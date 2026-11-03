@@ -67,7 +67,7 @@ func TestUI(t *testing.T) {
 				t.Errorf("missing %q", want)
 			}
 		}
-		for _, want := range []string{`href="/_kigumi/ui/kit.css"`, `src="/_kigumi/ui/shell.js"`, "<kigumi-shell>", "</kigumi-shell>"} {
+		for _, want := range []string{`href="/_kigumi/ui/kit.css"`, `<script type="module" blocking="render" src="/_kigumi/ui/shell.js"></script>`, "<kigumi-shell>", "</kigumi-shell>"} {
 			if !strings.Contains(body, want) {
 				t.Errorf("shell: missing %q", want)
 			}

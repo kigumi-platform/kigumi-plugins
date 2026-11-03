@@ -52,7 +52,7 @@ func TestLoginFormRenders(t *testing.T) {
 	if rec.Code != 200 || !strings.HasPrefix(rec.Header().Get("Content-Type"), "text/html") {
 		t.Fatalf("%d %v", rec.Code, rec.Header())
 	}
-	for _, want := range []string{`action="/auth/login"`, `name="username"`, `name="password"`, `type="password"`, `name="next" value="/catalog/x"`, `src="/_kigumi/ui/shell.js"`, `href="/_kigumi/ui/kit.css"`, `<form class="k-form"`, "<kigumi-shell bare>", "</kigumi-shell>"} {
+	for _, want := range []string{`action="/auth/login"`, `name="username"`, `name="password"`, `type="password"`, `name="next" value="/catalog/x"`, `<script type="module" blocking="render" src="/_kigumi/ui/shell.js"></script>`, `href="/_kigumi/ui/kit.css"`, `<form class="k-form"`, "<kigumi-shell bare>", "</kigumi-shell>"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("missing %s in %s", want, body)
 		}
