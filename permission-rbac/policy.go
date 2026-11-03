@@ -14,7 +14,10 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-const apiVersion = "kigumi/v1"
+const (
+	apiVersion      = "kigumi/v1"
+	maxInheritDepth = 10
+)
 
 // Problem is a file or document that could not be loaded cleanly.
 type Problem struct {
@@ -51,24 +54,28 @@ type Role struct {
 // nil when there is no condition.
 type RoleBinding struct {
 	Meta
-	Role      string
-	Subjects  []string // full refs (kind lowercased) or "*"
-	Resources *Selector
-	When      string
-	WhenLine  int
-	WhenProg  cel.Program
+	Role         string
+	Subjects     []string   // full refs (kind lowercased) or "*"
+	InheritDepth int        // levels of descendant groups a group subject also covers
+	Expanded     *expansion // set by expandInherited before the set is published
+	Resources    *Selector
+	When         string
+	WhenLine     int
+	WhenProg     cel.Program
 }
 
 // Rule is one allow or deny statement of a Policy.
 type Rule struct {
-	Line        int
-	Effect      string // "allow" or "deny"
-	Subjects    []string
-	Permissions []string
-	Resources   *Selector
-	When        string
-	WhenLine    int
-	WhenProg    cel.Program
+	Line         int
+	Effect       string // "allow" or "deny"
+	Subjects     []string
+	InheritDepth int
+	Expanded     *expansion
+	Permissions  []string
+	Resources    *Selector
+	When         string
+	WhenLine     int
+	WhenProg     cel.Program
 }
 
 // Policy is an ordered list of rules.
@@ -95,9 +102,9 @@ var (
 	topKeys      = []string{"apiVersion", "kind", "metadata", "spec"}
 	metaKeys     = []string{"name", "description"}
 	roleKeys     = []string{"permissions"}
-	bindingKeys  = []string{"role", "subjects", "resources", "when"}
+	bindingKeys  = []string{"role", "subjects", "inheritDepth", "resources", "when"}
 	policyKeys   = []string{"rules"}
-	ruleKeys     = []string{"effect", "subjects", "permissions", "resources", "when"}
+	ruleKeys     = []string{"effect", "subjects", "inheritDepth", "permissions", "resources", "when"}
 	selectorKeys = []string{"types", "refs", "kinds", "namespaces"}
 )
 
@@ -405,6 +412,20 @@ func (v *validator) subjects(f map[string]*yaml.Node, parent *yaml.Node, what st
 	return list
 }
 
+// inheritDepth reads the optional inherit depth; absent is 0.
+func (v *validator) inheritDepth(f map[string]*yaml.Node, what string) int {
+	n, ok := f["inheritDepth"]
+	if !ok {
+		return 0
+	}
+	d, err := strconv.Atoi(n.Value)
+	if n.Kind != yaml.ScalarNode || n.Tag != "!!int" || err != nil || d < 0 || d > maxInheritDepth {
+		v.add(n.Line, "%s: inheritDepth must be an integer from 0 to %d", what, maxInheritDepth)
+		return 0
+	}
+	return d
+}
+
 func (v *validator) selector(n *yaml.Node, what string) *Selector {
 	m := v.mapping(n, what)
 	if m == nil {
@@ -466,6 +487,7 @@ func (v *validator) binding(meta Meta, spec *yaml.Node) any {
 		b.Role = s
 	}
 	b.Subjects = v.subjects(f, spec, "RoleBinding", true)
+	b.InheritDepth = v.inheritDepth(f, "RoleBinding")
 	if rn, ok := f["resources"]; ok {
 		b.Resources = v.selector(rn, "resources")
 	}
@@ -505,6 +527,7 @@ func (v *validator) policy(meta Meta, spec *yaml.Node) any {
 			r.Effect = s
 		}
 		r.Subjects = v.subjects(rf, m, what, false)
+		r.InheritDepth = v.inheritDepth(rf, what)
 		r.Permissions = v.patterns(rf, "permissions", m, what, false)
 		if sn, ok := rf["resources"]; ok {
 			r.Resources = v.selector(sn, what+" resources")

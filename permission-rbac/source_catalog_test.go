@@ -67,7 +67,7 @@ func (f *fakeCatalog) serve(w http.ResponseWriter, r *http.Request) {
 	var match []map[string]any
 	for _, e := range f.entities {
 		md := e["metadata"].(map[string]any)
-		if !strings.EqualFold(e["kind"].(string), q.Get("kind")) || md["namespace"] != q.Get("namespace") {
+		if !strings.EqualFold(e["kind"].(string), q.Get("kind")) || (q.Has("namespace") && md["namespace"] != q.Get("namespace")) {
 			continue
 		}
 		match = append(match, e)
@@ -82,7 +82,7 @@ func (f *fakeCatalog) serve(w http.ResponseWriter, r *http.Request) {
 	// A misbehaving catalog may also return entities of other namespaces.
 	for _, e := range f.entities {
 		md := e["metadata"].(map[string]any)
-		if e["leak"] == true && strings.EqualFold(e["kind"].(string), q.Get("kind")) && md["namespace"] != q.Get("namespace") {
+		if e["leak"] == true && q.Has("namespace") && strings.EqualFold(e["kind"].(string), q.Get("kind")) && md["namespace"] != q.Get("namespace") {
 			match = append(match, e)
 		}
 	}

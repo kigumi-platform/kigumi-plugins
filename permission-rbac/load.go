@@ -190,11 +190,14 @@ type snapshot struct {
 type loader struct {
 	dirs    []string
 	catalog *catalogFetcher // nil without a catalog source
+	core    *coreClient     // reads the group hierarchy for inheritDepth; nil = unavailable
 
-	mu       sync.Mutex // serializes reloads
-	lastScan [][]fileInfo
-	scanned  bool
-	lastCat  string // hash of the catalog entities of the last attempt
+	mu         sync.Mutex // serializes reloads
+	lastScan   [][]fileInfo
+	scanned    bool
+	lastCat    string // hash of the catalog entities of the last attempt
+	needGroups bool   // the last attempted set uses inheritDepth
+	lastGroups string // hash of the group hierarchy of the last attempt, or its error
 
 	snap atomic.Pointer[snapshot]
 }
@@ -231,13 +234,34 @@ func (l *loader) View() snapshot {
 // operator can find them without the UI.
 func (l *loader) fail(probs []Problem) {
 	old := l.load()
-	// A problem that persists across polls is logged once, not on every poll.
-	if !slices.Equal(probs, old.problems) {
-		for _, p := range probs {
-			slog.Warn("policy load problem", "source", p.Source, "line", p.Line, "message", p.Message)
-		}
-	}
+	l.logNew(old, probs)
 	l.snap.Store(&snapshot{set: old.set, problems: probs, loadedAt: old.loadedAt})
+}
+
+// logNew logs probs unless they are the ones already published: a problem that
+// persists across polls is logged once, not on every poll.
+func (l *loader) logNew(old *snapshot, probs []Problem) {
+	if slices.Equal(probs, old.problems) {
+		return
+	}
+	for _, p := range probs {
+		slog.Warn("policy load problem", "source", p.Source, "line", p.Line, "message", p.Message)
+	}
+}
+
+// groups fetches the group hierarchy. When it is unavailable the tree is nil,
+// the problem says what that means, and key names the error so a persisting
+// failure does not count as a change.
+func (l *loader) groups(ctx context.Context) (tree groupTree, probs []Problem, key string) {
+	err := errors.New("no catalog.v1 client (KIGUMI_CORE unset)")
+	if l.core != nil {
+		tree, err = l.core.groupTree(ctx)
+	}
+	if err != nil {
+		msg := "group hierarchy unavailable; inheritDepth is ignored and deny rules with an inheritDepth match every group member: " + err.Error()
+		return nil, []Problem{{Source: groupsSource, Message: msg}}, "error: " + msg
+	}
+	return tree, nil, tree.hash()
 }
 
 func sameScans(a, b [][]fileInfo) bool {
@@ -316,6 +340,23 @@ func (l *loader) Reload(ctx context.Context) bool {
 		catHash = catalogHash(catEntities)
 		changed = changed || catHash != l.lastCat
 	}
+	// The group hierarchy is fetched only while some binding or rule has an
+	// inheritDepth. Unlike the documents, an unavailable hierarchy does not
+	// reject the reload: the set falls back to direct membership and says so.
+	var tree groupTree
+	var groupProbs []Problem
+	groupKey, fetchedGroups := "", false
+	fetchGroups := func() bool {
+		fetchedGroups = true
+		tree, groupProbs, groupKey = l.groups(ctx)
+		return ctx.Err() == nil
+	}
+	if l.needGroups {
+		if !fetchGroups() {
+			return false // superseded
+		}
+		changed = changed || groupKey != l.lastGroups
+	}
 	if !changed {
 		return false
 	}
@@ -328,12 +369,26 @@ func (l *loader) Reload(ctx context.Context) bool {
 	}
 	set, bp := Build(docs)
 	probs = append(probs, bp...)
+	// While the documents are rejected the active set keeps the hierarchy it
+	// was built with, as it keeps everything else.
+	l.needGroups = set.usesInheritDepth()
+	if l.needGroups && !fetchedGroups && !fetchGroups() {
+		return false // superseded
+	}
+	if !l.needGroups {
+		tree, groupProbs, groupKey = nil, nil, "" // fetched for the previous set only
+	}
+	l.lastGroups = groupKey
+	probs = append(probs, groupProbs...)
 	sortProblems(probs)
-	if len(probs) > 0 {
+	if len(probs) > len(groupProbs) {
 		l.fail(probs)
 		return true
 	}
-	l.snap.Store(&snapshot{set: set, loadedAt: time.Now()})
+	set.expandInherited(tree)
+	old := l.load()
+	l.logNew(old, probs)
+	l.snap.Store(&snapshot{set: set, problems: probs, loadedAt: time.Now()})
 	return true
 }
 

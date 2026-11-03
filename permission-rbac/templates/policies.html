@@ -31,7 +31,7 @@
 <table>
 <thead><tr><th>Name</th><th>Role</th><th>Subjects</th><th>Scope</th><th>Condition</th></tr></thead>
 <tbody>
-{{range .Bindings}}<tr><td>{{.Name}}</td><td>{{.Role}}</td><td>{{range .Subjects}}<code>{{.}}</code> {{end}}</td><td>{{with .Scope}}{{.}}{{else}}<span class="k-muted">any</span>{{end}}</td><td>{{if .When}}<code>{{.When}}</code>{{end}}</td></tr>
+{{range .Bindings}}<tr><td>{{.Name}}</td><td>{{.Role}}</td><td>{{range .Subjects}}<code>{{.}}</code> {{end}}{{if .InheritDepth}}<br><span class="k-muted">inherited {{.InheritDepth}} level{{if ne .InheritDepth 1}}s{{end}} down</span>{{end}}</td><td>{{with .Scope}}{{.}}{{else}}<span class="k-muted">any</span>{{end}}</td><td>{{if .When}}<code>{{.When}}</code>{{end}}</td></tr>
 {{end}}
 </tbody>
 </table>
@@ -42,7 +42,7 @@
 <table>
 <thead><tr><th>Policy</th><th>Rule</th><th>Effect</th><th>Subjects</th><th>Permissions</th><th>Scope</th><th>Condition</th></tr></thead>
 <tbody>
-{{range $p := .Policies}}{{range .Rules}}<tr><td>{{$p.Name}}</td><td>#{{.Index}}</td><td>{{.Effect}}</td><td>{{range .Subjects}}<code>{{.}}</code> {{end}}</td><td>{{range .Permissions}}<code>{{.}}</code> {{end}}</td><td>{{with .Scope}}{{.}}{{else}}<span class="k-muted">any</span>{{end}}</td><td>{{if .When}}<code>{{.When}}</code>{{end}}</td></tr>
+{{range $p := .Policies}}{{range .Rules}}<tr><td>{{$p.Name}}</td><td>#{{.Index}}</td><td>{{.Effect}}</td><td>{{range .Subjects}}<code>{{.}}</code> {{end}}{{if .InheritDepth}}<br><span class="k-muted">inherited {{.InheritDepth}} level{{if ne .InheritDepth 1}}s{{end}} down</span>{{end}}</td><td>{{range .Permissions}}<code>{{.}}</code> {{end}}</td><td>{{with .Scope}}{{.}}{{else}}<span class="k-muted">any</span>{{end}}</td><td>{{if .When}}<code>{{.When}}</code>{{end}}</td></tr>
 {{end}}{{end}}
 </tbody>
 </table>
