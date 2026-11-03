@@ -296,12 +296,15 @@ nav a span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: 
 .letter { display: grid; place-items: center; width: 1.1rem; height: 1.1rem; flex: none; border-radius: 4px;
   font-size: 0.65rem; font-weight: 700; border: 1.5px solid currentColor; }
 .scrim { display: none; }
-/* The rail, on wide screens only (the phone drawer always shows labels):
-   icons only, labels kept for screen readers and shown as tooltips. */
+/* The rail, on wide screens only (the phone drawer always shows labels).
+   Nothing moves: the rail is exactly as wide as the icons' padding
+   (--k-shell-side in kit.css), so as the column narrows the labels are
+   clipped and fade, and the icons stay put. Labels stay for screen readers
+   and show as tooltips. */
 @media (min-width: 768px) {
-  .rail nav { padding: 0.85rem 0.45rem; }
-  .rail nav a { justify-content: center; padding: 0.5rem 0; }
-  .rail nav a span:last-child { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  nav { overflow-x: hidden; }
+  nav a span:last-child { transition: opacity 0.15s ease; }
+  .rail nav a span:last-child { opacity: 0; }
 }
 main { width: 100%; max-width: var(--max); margin: 0 auto; padding: 2rem 2.5rem 4rem; outline: none; min-width: 0; }
 .banner { display: flex; gap: 0.6rem; align-items: center; margin: 0 0 1.25rem; padding: 0.65rem 0.9rem; font-size: 0.875rem;

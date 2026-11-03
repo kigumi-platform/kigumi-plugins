@@ -45,9 +45,11 @@
   color-scheme: light dark;
 }
 
-/* The sidebar collapsed to icons (shell.js sets this from the user's choice). */
+/* The sidebar collapsed to icons (shell.js sets this from the user's choice).
+   3.5rem is the nav's and the link's padding (0.6rem each, both sides) around
+   the 1.1rem icon, so the icons do not move when it collapses. */
 :root[data-k-nav="rail"] {
-  --k-shell-side: 3.6rem;
+  --k-shell-side: 3.5rem;
 }
 
 @media (prefers-color-scheme: dark) {
