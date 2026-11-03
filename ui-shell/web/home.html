@@ -47,7 +47,7 @@
 
     const apps = document.getElementById("apps");
     const items = (await shell.nav).filter((it) =>
-      typeof it.path === "string" && /^\/(?!\/)/.test(it.path) &&
+      typeof it.path === "string" && /^\/(?![\/\\\x00-\x20])/.test(it.path) &&
       it.path !== prefix && it.path !== prefix + "/");
     for (const it of items) {
       const icon = document.createElement("span");

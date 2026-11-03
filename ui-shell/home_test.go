@@ -1,6 +1,7 @@
 package main
 
 import (
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -25,7 +26,7 @@ func TestHomePage(t *testing.T) {
 		"<!doctype html>", `lang="en"`, `name="viewport"`,
 		"/_kigumi/ui/kit.css", "/_kigumi/ui/shell.js", "<kigumi-shell>",
 		`id="greeting"`, `id="apps"`, "No plugins available to you.",
-		`"/home"`, "<title>Acme &lt;Platform&gt;</title>",
+		`"/home"`, "<title>Acme &lt;Platform&gt;</title>", pathCheck,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("home page lacks %q", want)
@@ -97,14 +98,75 @@ func TestShellJSSanity(t *testing.T) {
 	if strings.Contains(js, "innerHTML") {
 		t.Errorf("shell.js uses innerHTML")
 	}
-	// Every icon in the sprite is known to the shell, and vice versa.
+	// The sprite, the shell's icon list and knownIcons hold the same names.
 	icons := string((*set)["icons.svg"].body)
+	sprite := map[string]bool{}
+	for _, m := range regexp.MustCompile(`id="i-([a-z-]+)"`).FindAllStringSubmatch(icons, -1) {
+		sprite[m[1]] = true
+	}
+	listRE := regexp.MustCompile(`(?s)const ICON_NAMES = new Set\(\[(.*?)\]\)`)
+	lm := listRE.FindStringSubmatch(js)
+	if lm == nil {
+		t.Fatal("shell.js has no ICON_NAMES set")
+	}
+	shellNames := map[string]bool{}
+	for _, m := range regexp.MustCompile(`"([^"]+)"`).FindAllStringSubmatch(lm[1], -1) {
+		shellNames[m[1]] = true
+	}
+	known := map[string]bool{}
 	for _, name := range knownIcons {
-		if !strings.Contains(icons, `id="i-`+name+`"`) {
+		known[name] = true
+		if !sprite[name] {
 			t.Errorf("sprite lacks i-%s", name)
 		}
-		if !strings.Contains(js, `"`+name+`"`) {
+		if !shellNames[name] {
 			t.Errorf("shell.js icon list lacks %q", name)
+		}
+	}
+	for name := range sprite {
+		if !known[name] {
+			t.Errorf("sprite has unknown icon i-%s", name)
+		}
+	}
+	for name := range shellNames {
+		if !known[name] {
+			t.Errorf("shell.js lists unknown icon %q", name)
+		}
+	}
+}
+
+// pathCheck is the same-site path test used for nav, login and logout paths:
+// a leading "/" not followed by "/", "\\" or an ASCII control or space, which
+// browsers would turn into a network-path reference ("//host").
+const pathCheck = `/^\/(?![\/\\\x00-\x20])/`
+
+func TestPathCheck(t *testing.T) {
+	set, err := render(defaultConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+	js := string((*set)["shell.js"].body)
+	if !strings.Contains(js, pathCheck) || !strings.Contains(homeHTML, pathCheck) {
+		t.Errorf("shell.js or home.html lacks the path check %s", pathCheck)
+	}
+	if strings.Contains(js, `/^\/(?!\/)/`) || strings.Contains(homeHTML, `/^\/(?!\/)/`) {
+		t.Errorf("the old, looser path check is still used")
+	}
+	// Mirror the JS regex in Go (RE2 has no lookahead) to pin its meaning.
+	re := regexp.MustCompile(`^/([^/\\\x00-\x20]|$)`)
+	for p, want := range map[string]bool{
+		"/catalog": true, "/": true, "/auth/login": true,
+		"//evil.com": false, "/\\evil.com": false, "/\t/evil.com": false, "/ x": false,
+		"/\x00x": false, "javascript:alert(1)": false, "evil": false, "": false,
+	} {
+		if got := re.MatchString(p); got != want {
+			t.Errorf("path %q: got %v, want %v", p, got, want)
+		}
+	}
+	// login and logout go through the same check, and next joins with & when needed.
+	for _, want := range []string{"isPath(info?.login)", "isPath(me.logout)", `login.includes("?") ? "&" : "?"`} {
+		if !strings.Contains(js, want) {
+			t.Errorf("shell.js lacks %q", want)
 		}
 	}
 }

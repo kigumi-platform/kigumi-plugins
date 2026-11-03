@@ -109,10 +109,13 @@ function navIcon(item) {
   return h("span", { class: "letter", "aria-hidden": "true" }, String(item.label ?? "?").charAt(0).toUpperCase() || "?");
 }
 
-// Only same-site absolute paths become links (no "//host", no "javascript:").
-const isPath = (p) => typeof p === "string" && /^\/(?!\/)/.test(p);
+// Only same-site absolute paths become links or form targets: no scheme
+// ("javascript:"), and no "/" followed by "/", "\\" or an ASCII control or space,
+// which browsers normalise to a network-path reference ("//host").
+const isPath = (p) => typeof p === "string" && /^\/(?![\/\\\x00-\x20])/.test(p);
 
-const signInURL = (login) => login + "?next=" + encodeURIComponent(location.pathname + location.search);
+const signInURL = (login) =>
+  login + (login.includes("?") ? "&" : "?") + "next=" + encodeURIComponent(location.pathname + location.search);
 
 async function fetchJSON(url) {
   const res = await fetch(url, { credentials: "same-origin", headers: { Accept: "application/json" } });
@@ -336,7 +339,7 @@ class KigumiShell extends HTMLElement {
   async #load(meP, navP) {
     const [me, nav] = await Promise.allSettled([meP, navP]);
     const info = me.status === "fulfilled" && me.value && typeof me.value === "object" ? me.value : null;
-    const login = typeof info?.login === "string" ? info.login : null;
+    const login = isPath(info?.login) ? info.login : null;
     if (nav.status === "rejected" && nav.reason?.status === 401 && login) {
       location.assign(signInURL(login)); // anonymous and the platform needs a login
       return;
@@ -372,7 +375,7 @@ class KigumiShell extends HTMLElement {
         u.email ? h("span", { class: "muted" }, String(u.email)) : null,
         u.name && u.sub ? h("span", { class: "muted" }, String(u.sub)) : null,
         groups.length ? h("div", { class: "chips", "aria-label": "Groups" }, ...groups.map((g) => h("span", { class: "chip" }, String(g)))) : null),
-      typeof me.logout === "string"
+      isPath(me.logout)
         ? h("form", { method: "post", action: me.logout }, h("button", { type: "submit" }, "Sign out"))
         : null);
     const btn = h("button", { class: "ubtn", type: "button", "aria-expanded": "false", "aria-controls": "user-menu",
