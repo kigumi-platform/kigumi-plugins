@@ -19,7 +19,7 @@ func TestBuiltBinaryEndToEnd(t *testing.T) {
 	if testing.Short() {
 		t.Skip("builds and runs the binary")
 	}
-	bin := filepath.Join(t.TempDir(), "catalog-fs")
+	bin := filepath.Join(t.TempDir(), "catalog-source-fs")
 	if out, err := exec.Command("go", "build", "-o", bin, ".").CombinedOutput(); err != nil {
 		t.Fatalf("build: %v\n%s", err, out)
 	}
@@ -34,7 +34,7 @@ func TestBuiltBinaryEndToEnd(t *testing.T) {
 
 	var stderr strings.Builder
 	srv := exec.Command(bin)
-	srv.Env = append(os.Environ(), "KIGUMI_LISTEN=unix:"+sock, "KIGUMI_TOKEN=secret-token", "KIGUMI_PLUGIN_NAME=catalog-fs", "KIGUMI_CONFIG=")
+	srv.Env = append(os.Environ(), "KIGUMI_LISTEN=unix:"+sock, "KIGUMI_TOKEN=secret-token", "KIGUMI_PLUGIN_NAME=catalog-source-fs", "KIGUMI_CONFIG=")
 	srv.Stderr = &stderr
 	if err := srv.Start(); err != nil {
 		t.Fatal(err)

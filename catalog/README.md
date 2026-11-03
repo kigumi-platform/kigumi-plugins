@@ -1,6 +1,6 @@
 # catalog
 
-Software catalog for [kigumi](https://github.com/kigumi/kigumi). It merges the YAML documents of every catalog source (plugins providing `catalog-source.v1`, such as `catalog-fs` for a directory and `catalog-git` for a git repository) into one catalog, provides the `catalog.v1` capability (components, APIs, resources, systems, domains, groups and users) and serves a small read-only web UI at its mount, `/catalog`.
+Software catalog for [kigumi](https://github.com/kigumi/kigumi). It merges the YAML documents of every catalog source (plugins providing `catalog-source.v1`, such as `catalog-source-fs` for a directory and `catalog-source-git` for a git repository) into one catalog, provides the `catalog.v1` capability (components, APIs, resources, systems, domains, groups and users) and serves a small read-only web UI at its mount, `/catalog`.
 
 Pages use the kigumi shell when `ui-shell` is installed.
 
@@ -101,12 +101,12 @@ plugins:
     run: ./kigumi-plugins/catalog/bin/catalog
     config:
       refresh: 10s
-  - name: catalog-fs
-    run: ./kigumi-plugins/catalog-fs/bin/catalog-fs
+  - name: catalog-source-fs
+    run: ./kigumi-plugins/catalog-source-fs/bin/catalog-source-fs
     config:
       root: /srv/catalog
-  - name: catalog-git
-    run: ./kigumi-plugins/catalog-git/bin/catalog-git
+  - name: catalog-source-git
+    run: ./kigumi-plugins/catalog-source-git/bin/catalog-source-git
     config:
       url: https://git.example.com/platform/catalog.git
 ```
@@ -120,7 +120,7 @@ On start and every `refresh` the plugin asks core for the providers of `catalog-
 - A source that is no longer listed is dropped with its entities. If the list itself cannot be fetched, the sources already known keep being polled and a `cannot list catalog sources` problem is shown.
 - The plugin is healthy (`200`) once the sources are listed and each has answered once, successfully or with an error turned into a problem, so the first page is not half empty. Until its first poll the API answers `503 not_configured`.
 
-Each entity remembers where it came from, shown as `Source` on its page: `<plugin>:<location>` and the line, for example `catalog-git:services/payments.yaml:12`.
+Each entity remembers where it came from, shown as `Source` on its page: `<plugin>:<location>` and the line, for example `catalog-source-git:services/payments.yaml:12`.
 
 ## Using it for sign-in
 
@@ -135,8 +135,8 @@ plugins:
     run: ./kigumi-plugins/auth-basic/bin/auth-basic
   - name: catalog
     run: ./kigumi-plugins/catalog/bin/catalog
-  - name: catalog-fs
-    run: ./kigumi-plugins/catalog-fs/bin/catalog-fs
+  - name: catalog-source-fs
+    run: ./kigumi-plugins/catalog-source-fs/bin/catalog-source-fs
     config:
       root: /srv/catalog
 ```
@@ -165,7 +165,7 @@ The plugin lists `permission.v1` under `optional` in its manifest and needs `KIG
 
 A list request checks every matching entity and every relation target of those, not only the requested page, in sequential batches of 1000 checks (each up to 2 seconds). That is fine for a homelab-sized catalog; very large catalogs with a slow provider will list slowly.
 
-A change to the permission provider's policies applies after the provider's own `pollInterval` (default 10 s); policies kept in this catalog also wait for this plugin's `refresh` (and the source's own interval, for catalog-git). Core also caches `plugin.access` answers for 10 s, so that permission lags by up to about 20 s with the defaults. Entity reads here are not cached.
+A change to the permission provider's policies applies after the provider's own `pollInterval` (default 10 s); policies kept in this catalog also wait for this plugin's `refresh` (and the source's own interval, for catalog-source-git). Core also caches `plugin.access` answers for 10 s, so that permission lags by up to about 20 s with the defaults. Entity reads here are not cached.
 
 Capability calls without `X-Kigumi-Identity` are system calls (core resolving users, permission-rbac reading policies) and are never filtered.
 
@@ -195,4 +195,4 @@ make build   # bin/catalog
 make test    # go vet and go test
 ```
 
-Dependencies: Go standard library and `gopkg.in/yaml.v3`. A test loads `../catalog-fs/examples/catalog`, the example catalog the demo serves.
+Dependencies: Go standard library and `gopkg.in/yaml.v3`. A test loads `../catalog-source-fs/examples/catalog`, the example catalog the demo serves.

@@ -8,7 +8,7 @@ Use it for small teams and homelabs. For an organisation with an identity provid
 
 ## Where user data lives
 
-Users are kept in the plugin's data directory, never in `kigumi.yml`. In managed mode core creates the directory (mode `0700`) and passes it as `KIGUMI_DATA_DIR`. With `auth.users: catalog` in `kigumi.yml`, profile and group membership come from catalog `User` and `Group` entities instead (see catalog-fs); credentials always stay here.
+Users are kept in the plugin's data directory, never in `kigumi.yml`. In managed mode core creates the directory (mode `0700`) and passes it as `KIGUMI_DATA_DIR`. With `auth.users: catalog` in `kigumi.yml`, profile and group membership come from catalog `User` and `Group` entities instead (see the catalog plugin); credentials always stay here.
 
 | File | Purpose |
 |---|---|

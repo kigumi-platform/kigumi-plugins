@@ -262,7 +262,7 @@ func (s *server) handleManifest(w http.ResponseWriter, r *http.Request) {
 	include["minItems"] = 1
 	writeJSON(w, http.StatusOK, map[string]any{
 		"apiVersion":  "kigumi/v1",
-		"name":        "catalog-fs",
+		"name":        "catalog-source-fs",
 		"version":     pluginVersion,
 		"description": "Catalog source: Backstage-compatible YAML files in a directory",
 		"provides":    []string{"catalog-source.v1"},

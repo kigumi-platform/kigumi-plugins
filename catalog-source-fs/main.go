@@ -1,4 +1,4 @@
-// Command catalog-fs is a kigumi catalog source: it provides
+// Command catalog-source-fs is a kigumi catalog source: it provides
 // catalog-source.v1 with the YAML documents of files in a directory, for the
 // catalog plugin to merge.
 package main
@@ -21,8 +21,8 @@ import (
 )
 
 const usage = `usage:
-  catalog-fs [-listen ADDR]   run the plugin server
-  catalog-fs -h               show this help
+  catalog-source-fs [-listen ADDR]   run the plugin server
+  catalog-source-fs -h               show this help
 
 Environment: KIGUMI_TOKEN (required), KIGUMI_LISTEN (unix:<path>, overrides
 -listen), KIGUMI_CONFIG (JSON config; core also pushes it over HTTP).
@@ -33,7 +33,7 @@ func main() {
 }
 
 func realMain(args []string, getenv func(string) string, stdout, stderr io.Writer) int {
-	flags := flag.NewFlagSet("catalog-fs", flag.ContinueOnError)
+	flags := flag.NewFlagSet("catalog-source-fs", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	listenAddr := flags.String("listen", "127.0.0.1:9104", "listen address (external mode)")
 	if err := flags.Parse(args); err != nil {
@@ -41,11 +41,11 @@ func realMain(args []string, getenv func(string) string, stdout, stderr io.Write
 			fmt.Fprint(stdout, usage)
 			return 0
 		}
-		fmt.Fprintf(stderr, "catalog-fs: %v\n\n%s", err, usage)
+		fmt.Fprintf(stderr, "catalog-source-fs: %v\n\n%s", err, usage)
 		return 2
 	}
 	if flags.NArg() > 0 {
-		fmt.Fprintf(stderr, "catalog-fs: unexpected argument %q\n\n%s", flags.Arg(0), usage)
+		fmt.Fprintf(stderr, "catalog-source-fs: unexpected argument %q\n\n%s", flags.Arg(0), usage)
 		return 2
 	}
 	slog.SetDefault(slog.New(slog.NewTextHandler(stderr, nil)))
@@ -55,7 +55,7 @@ func realMain(args []string, getenv func(string) string, stdout, stderr io.Write
 		addr = l
 	}
 	if err := runServer(addr, getenv("KIGUMI_TOKEN"), getenv("KIGUMI_CONFIG")); err != nil {
-		fmt.Fprintf(stderr, "catalog-fs: %v\n", err)
+		fmt.Fprintf(stderr, "catalog-source-fs: %v\n", err)
 		return 1
 	}
 	return 0

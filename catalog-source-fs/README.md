@@ -1,8 +1,8 @@
-# catalog-fs
+# catalog-source-fs
 
-Catalog source for [kigumi](https://github.com/kigumi/kigumi): it reads Backstage-style YAML files from a directory and hands their documents to the [`catalog`](../catalog/README.md) plugin through the `catalog-source.v1` capability. It has no mount, UI, API of its own or permissions; the catalog validates the documents, merges them with other sources (such as `catalog-git`), computes relations and serves them.
+Catalog source for [kigumi](https://github.com/kigumi/kigumi): it reads Backstage-style YAML files from a directory and hands their documents to the [`catalog`](../catalog/README.md) plugin through the `catalog-source.v1` capability. It has no mount, UI, API of its own or permissions; the catalog validates the documents, merges them with other sources (such as `catalog-source-git`), computes relations and serves them.
 
-Keep the files in git next to your code or in one catalog repository, and point `root` at the checkout (or let `catalog-git` keep the checkout for you).
+Keep the files in git next to your code or in one catalog repository, and point `root` at the checkout (or let `catalog-source-git` keep the checkout for you).
 
 ## Configuration
 
@@ -22,8 +22,8 @@ apiVersion: kigumi/v1
 plugins:
   - name: catalog
     run: ./kigumi-plugins/catalog/bin/catalog
-  - name: catalog-fs
-    run: ./kigumi-plugins/catalog-fs/bin/catalog-fs
+  - name: catalog-source-fs
+    run: ./kigumi-plugins/catalog-source-fs/bin/catalog-source-fs
     config:
       root: /srv/catalog
       include: ["**/catalog-info.yaml", "people/*.yaml"]
@@ -57,12 +57,12 @@ permission-rbac catalog source reads. Serve it with the catalog's
 `extraKinds: [Role, RoleBinding, Policy]`; without those kinds the policy files
 show up as problems. Tests here keep it readable, and the catalog's tests keep
 it loading cleanly. `../examples/demo` runs it with auth-basic,
-permission-rbac and catalog-git.
+permission-rbac and catalog-source-git.
 
 ## Build and test
 
 ```sh
-make build   # bin/catalog-fs
+make build   # bin/catalog-source-fs
 make test    # go vet and go test
 ```
 

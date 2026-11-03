@@ -62,11 +62,11 @@ func TestExamplesLoad(t *testing.T) {
 	}
 }
 
-// The policy entities in catalog-fs's example catalog must convert cleanly
+// The policy entities in catalog-source-fs's example catalog must convert cleanly
 // through the catalog source and, together with the starter set, decide as
 // their comments say.
 func TestCatalogExampleLoads(t *testing.T) {
-	data, err := os.ReadFile("../catalog-fs/examples/catalog/kigumi-system/policies.yaml")
+	data, err := os.ReadFile("../catalog-source-fs/examples/catalog/kigumi-system/policies.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}

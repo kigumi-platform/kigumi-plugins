@@ -8,7 +8,7 @@ import (
 
 // examples is the example catalog kept with catalog-source-fs, which the demo
 // serves through this plugin.
-const examples = "../catalog-fs/examples/catalog"
+const examples = "../catalog-source-fs/examples/catalog"
 
 // The example catalog must load cleanly, with the policy kinds the
 // permission-rbac catalog source reads.

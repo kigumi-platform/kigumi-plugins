@@ -200,7 +200,7 @@ optional-chaining forms above, which yield a value instead of an error.
 Members of `group:default/admins` can do everything; everyone (guests included)
 can open plugins and read catalog entities. The same files live in
 `examples/policies/`. For policies stored as catalog entities, see
-`../catalog-fs/examples/catalog/kigumi-system/`; `../examples/demo` runs both
+`../catalog-source-fs/examples/catalog/kigumi-system/`; `../examples/demo` runs both
 together.
 
 ```yaml
@@ -276,7 +276,7 @@ The `hide-policy-entities` policy is only relevant with the catalog source: see 
 No restart is needed. A change to the policy files (or the catalog documents)
 is picked up at the next poll, so a decision made by this plugin lags by up to
 `pollInterval` (default 10 s). With the catalog source add the catalog
-provider's own poll interval (catalog-fs `pollInterval`, default 5 s) before
+provider's own poll interval (the catalog plugin's `refresh`, default 10 s) before
 the change reaches this plugin.
 
 Core caches `plugin.access` answers for 10 s on top of that. A change to
@@ -288,7 +288,7 @@ defaults). Permissions that plugins check on every request, such as
 
 The optional catalog source reads Role, RoleBinding and Policy documents as
 entities from `catalog.v1`, so policies can be managed in the catalog. The
-catalog provider must load these kinds; with catalog-fs set
+catalog provider must load these kinds; with the catalog plugin set
 `extraKinds: [Role, RoleBinding, Policy]`. An entity becomes the document with
 its `kind`, `metadata.name` (and `description`) and `spec`; problems and the UI
 show its source as `catalog:<entity ref>` with line `0`.
@@ -330,11 +330,11 @@ Check the plugin log: every load problem is logged at `WARN` with its `source`,
 apiVersion: kigumi/v1
 
 plugins:
-  - name: catalog-fs
-    run: ./kigumi-plugins/catalog-fs/bin/catalog-fs
+  - name: catalog
+    run: ./kigumi-plugins/catalog/bin/catalog
     config:
       extraKinds: [Role, RoleBinding, Policy]
-      # ... your other catalog-fs settings
+  # ... and the catalog sources (catalog-source-fs, catalog-source-git)
   - name: permission-rbac
     run: ./kigumi-plugins/permission-rbac/bin/permission-rbac
     requires: [catalog.v1]
