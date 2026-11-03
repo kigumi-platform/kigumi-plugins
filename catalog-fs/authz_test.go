@@ -626,23 +626,33 @@ func TestAuthzEmptyListFailsLikeNonEmptyOnOutage(t *testing.T) {
 }
 
 func TestAuthzUIProblemsLinkNeedsPermission(t *testing.T) {
-	s, f := authzServer(t, authzFixture, "")
-	for _, p := range []string{"/catalog/", "/catalog/group/default/g1", "/catalog/group/default/nope", "/catalog/problems"} {
-		if !strings.Contains(get(s, p, userHdr, "a.b.c").Body.String(), "/catalog/problems") {
-			t.Fatalf("%s: link missing when allowed", p)
+	// One problem: a group whose parent does not exist.
+	doc := authzFixture + "---\napiVersion: kigumi/v1\nkind: Group\nmetadata: {name: g5}\nspec: {parent: nope}\n"
+	link := `href="/catalog/problems">⚠ 1 problem</a>`
+	s, f := authzServer(t, doc, "")
+	if !strings.Contains(get(s, "/catalog/", userHdr, "a.b.c").Body.String(), link) {
+		t.Fatal("link missing when allowed")
+	}
+	// Only the entity list links to the problems page.
+	for _, p := range []string{"/catalog/group/default/g1", "/catalog/group/default/nope", "/catalog/problems"} {
+		if strings.Contains(get(s, p, userHdr, "a.b.c").Body.String(), `href="/catalog/problems"`) {
+			t.Fatalf("%s links to problems", p)
 		}
 	}
 	f.deny = func(c map[string]any) bool { return c["permission"] == "catalog.problems.read" }
-	for _, p := range []string{"/catalog/", "/catalog/group/default/g1", "/catalog/group/default/nope", "/catalog/problems"} {
-		if strings.Contains(get(s, p, userHdr, "a.b.c").Body.String(), "/catalog/problems") {
-			t.Fatalf("%s: link shown when denied", p)
-		}
+	if strings.Contains(get(s, "/catalog/", userHdr, "a.b.c").Body.String(), "/catalog/problems") {
+		t.Fatal("link shown when denied")
 	}
 	// Without a provider the link stays.
-	s2, f2 := authzServer(t, authzFixture, "")
+	s2, f2 := authzServer(t, doc, "")
 	f2.status = 404
-	if !strings.Contains(get(s2, "/catalog/", userHdr, "a.b.c").Body.String(), "/catalog/problems") {
+	if !strings.Contains(get(s2, "/catalog/", userHdr, "a.b.c").Body.String(), link) {
 		t.Fatal("link missing without provider")
+	}
+	// No problems, no link.
+	s3, _ := authzServer(t, authzFixture, "")
+	if strings.Contains(get(s3, "/catalog/", userHdr, "a.b.c").Body.String(), "/catalog/problems") {
+		t.Fatal("link shown with no problems")
 	}
 }
 

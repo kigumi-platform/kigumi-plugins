@@ -41,11 +41,13 @@ in brackets when the title is more than a change of case of it. */}}
 .graph a:focus { outline: none; }
 .legend .k-badge { margin-right: .35rem; }
 h1 .aka { font-size: .6em; font-weight: 400; letter-spacing: 0; }
+.k-badge.warn { color: color-mix(in oklab, var(--k-danger) 80%, var(--k-fg)); background: color-mix(in oklab, var(--k-danger) 10%, var(--k-surface));
+  border-color: color-mix(in oklab, var(--k-danger) 35%, var(--k-line)); }
+a.k-badge.warn:hover { text-decoration: none; border-color: var(--k-danger); }
 </style>
 </head>
 <body>
 <kigumi-shell>
-{{if .ShowProblems}}<p class="k-toolbar"><a href="{{.Prefix}}/problems">Problems{{if .NProbs}} ({{.NProbs}}){{end}}</a></p>{{end}}
 <div class="page">
 {{template "content" .}}
 </div>

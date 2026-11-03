@@ -1,6 +1,9 @@
 {{define "title"}}Entities{{end}}
 {{define "content"}}
+<div class="k-title">
 <h1>Entities</h1>
+{{if and .ShowProblems .NProbs}}<a class="k-badge warn" href="{{.Prefix}}/problems">⚠ {{.NProbs}} {{if eq .NProbs 1}}problem{{else}}problems{{end}}</a>{{end}}
+</div>
 <p class="kinds">
 {{if .Kind}}<a href="{{.Prefix}}/">All</a>{{else}}<strong>All</strong>{{end}}
 {{range .Kinds}}<a href="{{$.Prefix}}/?kind={{.Name}}">{{.Name}} ({{.Count}})</a>{{end}}
