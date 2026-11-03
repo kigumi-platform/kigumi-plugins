@@ -11,7 +11,7 @@ func TestHomePage(t *testing.T) {
 	if rec := do(s, "PUT", "/_kigumi/config", `{"title":"Acme <Platform>"}`); rec.Code != 204 {
 		t.Fatalf("config: %d %s", rec.Code, rec.Body)
 	}
-	rec := do(s, "GET", "/", "", "X-Forwarded-Prefix", "/home")
+	rec := do(s, "GET", "/home/", "", "X-Forwarded-Prefix", "/home")
 	if rec.Code != 200 {
 		t.Fatalf("home: %d %s", rec.Code, rec.Body)
 	}
@@ -37,7 +37,7 @@ func TestHomePage(t *testing.T) {
 func TestHomePrefixFallback(t *testing.T) {
 	s := newTestServer(t)
 	for _, p := range []string{"//evil", "/a/../b", "", "https://evil", "/a b", "/./x"} {
-		rec := do(s, "GET", "/", "", "X-Forwarded-Prefix", p)
+		rec := do(s, "GET", "/home/", "", "X-Forwarded-Prefix", p)
 		body := rec.Body.String()
 		if rec.Code != 200 || !strings.Contains(body, `"/home"`) {
 			t.Errorf("prefix %q: %d, no /home fallback", p, rec.Code)
@@ -46,15 +46,50 @@ func TestHomePrefixFallback(t *testing.T) {
 			t.Errorf("prefix %q leaked into page", p)
 		}
 	}
-	rec := do(s, "GET", "/", "", "X-Forwarded-Prefix", "/portal/home/")
-	if !strings.Contains(rec.Body.String(), `"/portal/home"`) {
-		t.Errorf("clean nested prefix not used")
+	rec := do(s, "GET", "/portal/home/", "", "X-Forwarded-Prefix", "/portal/home/")
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"/portal/home"`) {
+		t.Errorf("clean nested prefix not used: %d", rec.Code)
+	}
+}
+
+// Core forwards the full request path; the plugin matches its own mount.
+func TestHomeMountPaths(t *testing.T) {
+	s := newTestServer(t)
+	for _, c := range []struct {
+		path, prefix string
+		code         int
+	}{
+		{"/home/", "/home", 200},
+		{"/home", "/home", 200},
+		{"/iam/", "/iam", 200},
+		{"/iam", "/iam", 200},
+		{"/home/", "/iam", 404},
+		{"/", "/home", 404},
+		{"/home/x", "/home", 404},
+		{"/homex", "/home", 404},
+		{"/home/", "//evil", 200},
+		{"/home/", "", 200},
+	} {
+		rec := do(s, "GET", c.path, "", "X-Forwarded-Prefix", c.prefix)
+		if rec.Code != c.code || !strings.Contains(rec.Body.String(), "<kigumi-shell>") {
+			t.Errorf("GET %s prefix %q: %d, want %d", c.path, c.prefix, rec.Code, c.code)
+		}
+		if got := strings.Contains(rec.Body.String(), `id="apps"`); got != (c.code == 200) {
+			t.Errorf("GET %s prefix %q: home page shown = %v", c.path, c.prefix, got)
+		}
+	}
+	rec := do(s, "HEAD", "/iam/", "", "X-Forwarded-Prefix", "/iam")
+	if rec.Code != 200 || rec.Body.Len() != 0 {
+		t.Errorf("HEAD home: %d body %d", rec.Code, rec.Body.Len())
+	}
+	if rec := do(s, "POST", "/home/", "", "X-Forwarded-Prefix", "/home"); rec.Code != 404 || errCode(t, rec) != "not_found" {
+		t.Errorf("POST home: %d %s", rec.Code, rec.Body)
 	}
 }
 
 func TestHomeNotFound(t *testing.T) {
 	s := newTestServer(t)
-	rec := do(s, "GET", "/x", "", "X-Forwarded-Prefix", "/home")
+	rec := do(s, "GET", "/home/x", "", "X-Forwarded-Prefix", "/home")
 	body := rec.Body.String()
 	if rec.Code != 404 || !strings.Contains(body, "<kigumi-shell>") || !strings.Contains(body, "Not found") {
 		t.Errorf("not found page: %d %s", rec.Code, body)
@@ -74,7 +109,7 @@ func TestHomeNotFound(t *testing.T) {
 
 func TestHomeBeforeConfig(t *testing.T) {
 	s := newTestServer(t)
-	rec := do(s, "GET", "/", "")
+	rec := do(s, "GET", "/home/", "")
 	if rec.Code != 200 || !strings.Contains(rec.Body.String(), "<title>kigumi</title>") {
 		t.Errorf("home before config: %d %s", rec.Code, rec.Body)
 	}

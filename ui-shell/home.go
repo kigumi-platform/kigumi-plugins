@@ -42,13 +42,15 @@ type homeData struct {
 	NotFound bool
 }
 
-// home serves the plugin's page at its mount.
-func (s *server) home(w http.ResponseWriter, r *http.Request) {
-	s.renderHome(w, r, http.StatusOK, false)
-}
-
-// notFound answers unknown browser paths with an HTML page in the shell.
-func (s *server) notFound(w http.ResponseWriter, r *http.Request) {
+// page serves browser GET and HEAD requests. Core forwards the full request
+// path, so the home page is at the mount itself (prefix or prefix + "/");
+// any other path is an HTML "Not found" page in the shell.
+func (s *server) page(w http.ResponseWriter, r *http.Request) {
+	prefix := mountPrefix(r)
+	if r.URL.Path == prefix || r.URL.Path == prefix+"/" {
+		s.renderHome(w, r, http.StatusOK, false)
+		return
+	}
 	s.renderHome(w, r, http.StatusNotFound, true)
 }
 

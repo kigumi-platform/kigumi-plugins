@@ -67,11 +67,11 @@ func newServer(name, token string) *server {
 	s.api.HandleFunc("GET /_kigumi/health", s.handleHealth)
 	s.api.HandleFunc("PUT /_kigumi/config", s.handleConfig)
 	s.api.HandleFunc("GET "+capPath+"{file}", s.handleAsset) // also matches HEAD
-	s.api.HandleFunc("GET /{$}", s.home)
 	s.api.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
-		// Browser paths get an HTML page; the plugin protocol keeps JSON errors.
+		// Browser paths (the home page and HTML 404s) arrive with the full
+		// mount path; the plugin protocol keeps its JSON errors.
 		if (r.Method == http.MethodGet || r.Method == http.MethodHead) && !strings.HasPrefix(r.URL.Path, "/_kigumi/") {
-			s.notFound(w, r)
+			s.page(w, r)
 			return
 		}
 		writeError(w, http.StatusNotFound, "not_found", "no such endpoint")

@@ -215,7 +215,7 @@ func TestManifest(t *testing.T) {
 
 func TestHomeStub(t *testing.T) {
 	s := newTestServer(t)
-	rec := do(s, "GET", "/", "")
+	rec := do(s, "GET", "/home/", "")
 	if rec.Code != 200 || !strings.Contains(rec.Header().Get("Content-Type"), "text/html") {
 		t.Errorf("home: %d %q", rec.Code, rec.Header().Get("Content-Type"))
 	}
