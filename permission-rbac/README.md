@@ -12,7 +12,8 @@ Identity comes only from the core-signed `X-Kigumi-Identity` JWT (EdDSA,
 `iss` `kigumi`, `aud` this plugin's name), verified against core's JWKS at
 `<KIGUMI_CORE>/_kigumi/jwks`. A request body can never name the user. Resources
 are described by the caller (type, ref, attributes), so the plugin needs no
-catalog access to decide.
+catalog access to decide; only `inheritDepth` (below) reads the group hierarchy
+from `catalog.v1`.
 
 ## Policy documents
 
@@ -56,6 +57,7 @@ metadata: { name: dev-editors }
 spec:
   role: catalog-editor                  # must name an existing Role
   subjects: [group:default/dev, user:default/alice]   # at least one
+  inheritDepth: 0                       # optional, 0 to 10; see below
   resources:                            # optional scope
     types: [catalog-entity]
     refs: [component:default/payments]
@@ -67,6 +69,56 @@ spec:
 Subjects are full entity refs (`user:<namespace>/<name>`,
 `group:<namespace>/<name>`; the kind is lowercased on load) or `*` for any
 identity, guests included. Short forms like `alice` are problems.
+
+### Group inheritance: `inheritDepth`
+
+A group subject matches users whose identity lists that group, that is its
+direct members (`memberOf`). Core keeps membership direct-only; it never adds
+the parents of a user's groups. `inheritDepth` lets sub-groups inherit a
+binding: a group subject also matches members of groups below it, up to that
+many levels down.
+
+```yaml
+apiVersion: kigumi/v1
+kind: RoleBinding
+metadata: { name: engineering-viewers }
+spec:
+  role: catalog-viewer
+  subjects: [group:default/engineering]
+  inheritDepth: 2
+```
+
+- `0` (the default): direct members of `engineering` only.
+- `1`: also members of its child groups (`spec.parent: engineering`).
+- `2`: also members of its grandchildren.
+- At most `10`. A negative, larger or non-integer value is a problem.
+
+It only widens `group:` subjects; `user:` subjects and `*` are unaffected. A
+group with several parents is reached through any of them, and a cycle in the
+hierarchy is followed only once.
+
+The hierarchy comes from `catalog.v1`: every Group entity of every namespace,
+through its `childOf` relations (what catalog-fs computes from `spec.parent`).
+It is fetched on every poll, together with the catalog source, and only while
+some binding or rule has an `inheritDepth` above 0; a changed parent applies at
+the next poll, swapped in with the rest of the policy set. Whoever can set a
+Group's `parent` in the catalog decides who inherits, just as whoever can set
+`memberOf` decides who is a direct member.
+
+If the hierarchy is unavailable (no `catalog.v1` provider, an outage, a bad
+answer) the policy set still loads, and the problem `group hierarchy
+unavailable` is shown in the UI and logged. It never widens access:
+
+- role bindings and allow rules match direct members only, as with
+  `inheritDepth: 0`;
+- a deny rule cannot tell who is below its groups, so its group subjects match
+  every identity that is in any group, the way a deny condition that errors
+  denies. Its `user:` subjects and `*` behave as usual.
+
+This problem is the only one that does not reject a reload. permission-rbac
+lists `catalog.v1` as optional; with `inheritDepth` and no catalog source, add
+`requires: [catalog.v1]` too, or the first polls after startup run without the
+hierarchy.
 
 `resources` is a selector. All present fields must match (AND); values within a
 field are alternatives (OR). `types` matches the resource type, `refs` the
@@ -90,6 +142,8 @@ spec:
       resources: { types: [catalog-entity] }  # optional, same selector
       when: resource.?metadata.?labels[?"tier"].orValue("") == "prod"
 ```
+
+A rule may also have `inheritDepth`, which works as for a RoleBinding.
 
 ### Resource-side grants: `metadata.access`
 
@@ -379,7 +433,8 @@ per 30 s (fetch timeout 2 s). Entity kinds in `sub` and `groups` are lowercased
 before matching, because policy subjects are stored with lowercased kinds.
 
 `GET /api/permissions/policies` returns
-`{"roles", "bindings", "policies", "problems", "loadedAt"}`. Both it and the UI
+`{"roles", "bindings", "policies", "problems", "loadedAt"}`; bindings and
+rules carry `inheritDepth` when it is above 0. Both it and the UI
 need the caller to be allowed `permission.policy.read` (no resource) by the
 current policies, otherwise `403 forbidden`. Errors look like
 `{"error": {"code": "...", "message": "..."}}`.
@@ -388,7 +443,8 @@ current policies, otherwise `403 forbidden`. Errors look like
 
 Server-rendered HTML with no JavaScript at `/permissions/` (links are built from
 `X-Forwarded-Prefix`): current problems, roles, role bindings, policy rules and
-when policies were last loaded.
+when policies were last loaded. A binding or rule with an `inheritDepth` shows
+it under its subjects, as "inherited 2 levels down".
 
 ## Build and test
 

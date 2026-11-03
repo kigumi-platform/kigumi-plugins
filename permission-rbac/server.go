@@ -147,6 +147,7 @@ func (s *server) applyConfig(raw []byte) error {
 	// loader; a config without a snapshot is swapped in anyway so health tells
 	// the truth.
 	l := newLoader(c.Dirs...)
+	l.core = s.core
 	if c.CatalogNamespaces != nil {
 		if s.core == nil {
 			return errors.New("invalid config: a catalog source needs KIGUMI_CORE")

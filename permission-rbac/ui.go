@@ -79,22 +79,24 @@ type RoleView struct {
 }
 
 type BindingView struct {
-	Name     string     `json:"name"`
-	Role     string     `json:"role"`
-	Subjects []string   `json:"subjects"`
-	Scope    *ScopeView `json:"scope,omitempty"`
-	When     string     `json:"when,omitempty"`
-	Source   string     `json:"source"`
-	Line     int        `json:"line"`
+	Name         string     `json:"name"`
+	Role         string     `json:"role"`
+	Subjects     []string   `json:"subjects"`
+	InheritDepth int        `json:"inheritDepth,omitempty"`
+	Scope        *ScopeView `json:"scope,omitempty"`
+	When         string     `json:"when,omitempty"`
+	Source       string     `json:"source"`
+	Line         int        `json:"line"`
 }
 
 type RuleView struct {
-	Index       int        `json:"index"`
-	Effect      string     `json:"effect"`
-	Subjects    []string   `json:"subjects"`
-	Permissions []string   `json:"permissions"`
-	Scope       *ScopeView `json:"scope,omitempty"`
-	When        string     `json:"when,omitempty"`
+	Index        int        `json:"index"`
+	Effect       string     `json:"effect"`
+	Subjects     []string   `json:"subjects"`
+	InheritDepth int        `json:"inheritDepth,omitempty"`
+	Permissions  []string   `json:"permissions"`
+	Scope        *ScopeView `json:"scope,omitempty"`
+	When         string     `json:"when,omitempty"`
 }
 
 type PolicyView struct {
@@ -132,7 +134,7 @@ func buildView(ps *PolicySet, probs []Problem, loadedAt time.Time) *PoliciesView
 	}
 	sort.Slice(v.Roles, func(i, j int) bool { return v.Roles[i].Name < v.Roles[j].Name })
 	for _, b := range ps.Bindings {
-		v.Bindings = append(v.Bindings, BindingView{b.Name, b.Role, nonNil(b.Subjects), scopeView(b.Resources), b.When, b.Source, b.Line})
+		v.Bindings = append(v.Bindings, BindingView{b.Name, b.Role, nonNil(b.Subjects), b.InheritDepth, scopeView(b.Resources), b.When, b.Source, b.Line})
 	}
 	sort.Slice(v.Bindings, func(i, j int) bool { return v.Bindings[i].Name < v.Bindings[j].Name })
 	for _, p := range ps.Policies {
@@ -142,7 +144,7 @@ func buildView(ps *PolicySet, probs []Problem, loadedAt time.Time) *PoliciesView
 			if len(subjects) == 0 {
 				subjects = []string{"*"} // omitted subjects mean any identity
 			}
-			pv.Rules = append(pv.Rules, RuleView{i, r.Effect, subjects, nonNil(r.Permissions), scopeView(r.Resources), r.When})
+			pv.Rules = append(pv.Rules, RuleView{i, r.Effect, subjects, r.InheritDepth, nonNil(r.Permissions), scopeView(r.Resources), r.When})
 		}
 		v.Policies = append(v.Policies, pv)
 	}
