@@ -96,7 +96,7 @@ func TestEmbeddedKitCSSHasTokens(t *testing.T) {
 	css := string((*set)["kit.css"].body)
 	for _, want := range []string{"--k-bg", "--k-fg", "--k-muted", "--k-line", "--k-soft", "--k-accent-fg", "--k-danger", "--k-ok",
 		"--k-radius: 8px", "--k-gap: 1rem", "--k-mono", "color-scheme: light dark",
-		`:root[data-theme="dark"]`, `:root:not([data-theme="light"])`, "color-mix(in oklab, var(--k-accent) 70%, white)",
+		`:root[data-theme="dark"]`, `:root:not([data-theme="light"])`, "color-mix(in oklab, var(--k-accent-src, #2457c5) 70%, white)",
 		"repeat(auto-fill, minmax(14rem, 1fr))", ".k-card", ".k-badge", ".k-muted", ".k-toolbar", ".k-error", ":focus-visible"} {
 		if !strings.Contains(css, want) {
 			t.Errorf("kit.css lacks %q", want)

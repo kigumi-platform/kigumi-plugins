@@ -16,6 +16,8 @@ import (
 var webFS embed.FS
 
 const (
+	// The replacement also sets --k-accent-src: the dark themes derive their
+	// lighter accent from it, since --k-accent cannot refer to itself.
 	accentLine = "--k-accent: #2457c5;"
 	configLine = "const CONFIG = {};"
 )
@@ -59,7 +61,7 @@ func renderFrom(files fs.FS, cfg config) (*assetSet, error) {
 	if n := bytes.Count(css, []byte(accentLine)); n != 1 {
 		return nil, fmt.Errorf("render: kit.css must contain %q exactly once, found %d", accentLine, n)
 	}
-	css = bytes.Replace(css, []byte(accentLine), []byte("--k-accent: "+cfg.Accent+";"), 1)
+	css = bytes.Replace(css, []byte(accentLine), []byte("--k-accent: "+cfg.Accent+"; --k-accent-src: "+cfg.Accent+";"), 1)
 
 	js, err := read("shell.js")
 	if err != nil {

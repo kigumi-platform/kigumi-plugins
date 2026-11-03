@@ -28,7 +28,7 @@
     --k-line: #26262b;
     --k-soft: #19191d;
     --k-surface: #131316;
-    --k-accent: color-mix(in oklab, var(--k-accent) 70%, white);
+    --k-accent: color-mix(in oklab, var(--k-accent-src, #2457c5) 70%, white);
     --k-accent-fg: #0c0c0e;
     --k-danger: #ff7b72;
     --k-ok: #4cc38a;
@@ -43,7 +43,7 @@
   --k-line: #26262b;
   --k-soft: #19191d;
   --k-surface: #131316;
-  --k-accent: color-mix(in oklab, var(--k-accent) 70%, white);
+  --k-accent: color-mix(in oklab, var(--k-accent-src, #2457c5) 70%, white);
   --k-accent-fg: #0c0c0e;
   --k-danger: #ff7b72;
   --k-ok: #4cc38a;
