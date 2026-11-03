@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -693,5 +694,50 @@ spec: {type: service, dependsOn: [c]}
 	f.deny = nil
 	if body := get(s, "/catalog/component/default/d/dependencies", userHdr, "a.b.c").Body.String(); !strings.Contains(body, `href="/catalog/component/default/c"`) {
 		t.Fatal("readable dependency missing")
+	}
+}
+
+func TestAuthzSpecRefsHideUnreadable(t *testing.T) {
+	s, f := authzServer(t, relHideFixture+`---
+apiVersion: kigumi/v1
+kind: Component
+metadata: {name: d}
+spec: {type: service, owner: g1, dependsOn: [c, ghost]}
+`, "")
+	f.deny = denyRefs("component:default/c", "group:default/g1")
+	surfaces := map[string]string{
+		"get":      "/_kigumi/cap/catalog.v1/entities/component/default/d",
+		"list":     "/_kigumi/cap/catalog.v1/entities",
+		"overview": "/catalog/component/default/d",
+		"source":   "/catalog/component/default/d/source",
+		"raw":      "/catalog/component/default/d/source?format=json&raw=1",
+	}
+	for name, p := range surfaces {
+		var body string
+		if strings.HasPrefix(p, "/_kigumi") {
+			body = userCall(s, p).Body.String()
+		} else {
+			body = get(s, p, userHdr, "a.b.c").Body.String()
+		}
+		if strings.Contains(body, "component:default/c") || strings.Contains(body, "group:default/g1") {
+			t.Errorf("%s names an unreadable entity: %s", name, body)
+		}
+		if !strings.Contains(body, "component:default/ghost") {
+			t.Errorf("%s dropped a ref that is not in the catalog: %s", name, body)
+		}
+	}
+	var e Entity
+	json.Unmarshal(userCall(s, surfaces["get"]).Body.Bytes(), &e)
+	if _, ok := e.Spec["owner"]; ok || fmt.Sprint(e.Spec["dependsOn"]) != "[component:default/ghost]" || e.Spec["type"] != "service" {
+		t.Errorf("spec = %v", e.Spec)
+	}
+	// The shared index entry is untouched, and readable refs come back.
+	if d := s.index().get("component:default/d"); d.Spec["owner"] != "group:default/g1" || len(d.Spec["dependsOn"].([]any)) != 2 {
+		t.Fatalf("index mutated: %v", d.Spec)
+	}
+	f.deny = nil
+	json.Unmarshal(userCall(s, surfaces["get"]).Body.Bytes(), &e)
+	if e.Spec["owner"] != "group:default/g1" || len(e.Spec["dependsOn"].([]any)) != 2 {
+		t.Errorf("readable spec = %v", e.Spec)
 	}
 }
