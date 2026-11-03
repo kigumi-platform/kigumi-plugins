@@ -318,6 +318,32 @@ func TestFetchPicksUpNewCommitsAndETag(t *testing.T) {
 	}
 }
 
+// Commits a fetch moved away from are removed from the checkout, so it does
+// not grow with every change.
+func TestFetchDropsOldCommits(t *testing.T) {
+	dir, url := newRemote(t, map[string]string{"a.yaml": group("one")})
+	s, ft := newTestServer(t)
+	configure(t, s, url, "")
+	first := git(t, dir, "rev-parse", "HEAD")
+	commit(t, dir, map[string]string{"a.yaml": group("two")})
+	ft.tick()
+	commit(t, dir, map[string]string{"a.yaml": group("three")})
+	ft.tick()
+	if _, d := documents(t, s); len(d.Items) != 1 || !strings.Contains(string(d.Items[0].Document), `"three"`) {
+		t.Fatalf("not updated: %v", d.Items)
+	}
+
+	checkout := s.current().dir
+	if n := git(t, checkout, "rev-list", "--all", "--count"); n != "1" {
+		t.Fatalf("checkout holds %s commits, want 1", n)
+	}
+	cmd := exec.Command("git", "cat-file", "-e", first)
+	cmd.Dir = checkout
+	if cmd.Run() == nil {
+		t.Fatalf("first commit %s still in the checkout", first)
+	}
+}
+
 func TestBranch(t *testing.T) {
 	dir, url := newRemote(t, map[string]string{"a.yaml": group("main")})
 	git(t, dir, "checkout", "--quiet", "-b", "other")

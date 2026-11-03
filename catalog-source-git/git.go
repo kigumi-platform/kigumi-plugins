@@ -120,6 +120,7 @@ func (r *repo) update(ctx context.Context) (string, error) {
 	if ref == "" {
 		ref = "HEAD" // the remote's default branch
 	}
+	before, _ := gitOut(ctx, r.dir, "rev-parse", "HEAD")
 	if _, err := gitOut(ctx, r.dir, "fetch", "--depth", "1", "--no-tags", "--quiet", "origin", ref); err != nil {
 		return "", err
 	}
@@ -129,7 +130,40 @@ func (r *repo) update(ctx context.Context) (string, error) {
 	if _, err := gitOut(ctx, r.dir, "clean", "-ffdxq"); err != nil {
 		return "", err
 	}
-	return gitOut(ctx, r.dir, "rev-parse", "HEAD")
+	after, err := gitOut(ctx, r.dir, "rev-parse", "HEAD")
+	if err == nil && after != before {
+		r.compact(ctx)
+	}
+	return after, err
+}
+
+// compact drops the commits a fetch moved away from. Each fetch adds the new
+// commit's objects, and the reflog and the remote-tracking refs left by the
+// clone (fetches only update FETCH_HEAD) keep the old ones reachable, so
+// without this a checkout of a busy repository grows with every change. A
+// failure only costs disk space: it is logged and retried after the next
+// change.
+func (r *repo) compact(ctx context.Context) {
+	refs, err := gitOut(ctx, r.dir, "for-each-ref", "--format=%(refname)", "refs/remotes")
+	if err != nil {
+		slog.Warn("cannot compact catalog checkout", "dir", r.dir, "err", err.Error())
+		return
+	}
+	for _, ref := range strings.Fields(refs) {
+		if _, err := gitOut(ctx, r.dir, "update-ref", "--no-deref", "-d", ref); err != nil {
+			slog.Warn("cannot compact catalog checkout", "dir", r.dir, "err", err.Error())
+			return
+		}
+	}
+	for _, args := range [][]string{
+		{"reflog", "expire", "--expire=now", "--all"},
+		{"gc", "--prune=now", "--quiet"},
+	} {
+		if _, err := gitOut(ctx, r.dir, args...); err != nil {
+			slog.Warn("cannot compact catalog checkout", "dir", r.dir, "err", err.Error())
+			return
+		}
+	}
 }
 
 // reusable reports whether dir holds a checkout of the configured URL.

@@ -42,7 +42,7 @@ Nothing secret goes in `kigumi.yml`. The plugin runs `git` with core's allowlist
 The plugin needs a data directory: `KIGUMI_DATA_DIR`, which core creates for each managed plugin, or `-data-dir`. It declares `runtime.localFs`, so it runs as a managed child.
 
 - On config it clones the repository with `git clone --depth 1` into `<data dir>/<hash of url and branch>` (cloning next to it and renaming, so a failed clone leaves nothing behind). A checkout from an earlier run with the same URL and branch is reused and fetched instead.
-- Every `interval` it runs `git fetch --depth 1 origin <branch>` (or the remote's `HEAD`), `git reset --hard FETCH_HEAD` and `git clean -ffdx`, then reads the files again.
+- Every `interval` it runs `git fetch --depth 1 origin <branch>` (or the remote's `HEAD`), `git reset --hard FETCH_HEAD` and `git clean -ffdx`, then reads the files again. When the commit changed it removes the old one (`git reflog expire --expire=now --all`, deletes the remote-tracking refs and runs `git gc --prune=now`), so the checkout stays the size of one commit however often the repository changes.
 - Each git command has a 2 minute timeout. A failed fetch keeps the last checkout and its documents and adds a problem (`git fetch failed, serving commit <hash>: <git's message>`) until a fetch works again.
 - A new config stops the fetch loop, waits for a running git command to stop and starts over.
 
