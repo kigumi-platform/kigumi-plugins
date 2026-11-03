@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -48,7 +49,7 @@ func TestUIList(t *testing.T) {
 	for _, want := range []string{
 		`href="/catalog/component/default/payments"`, `href="/catalog/api/ext/bank-api"`,
 		`href="/catalog/?kind=Group"`, `href="/catalog/problems"`, `name="q"`, `action="/catalog/"`,
-		"Payments Service",
+		`>Payments Service</a> <span class="k-muted aka">(payments)</span>`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("missing %q", want)
@@ -56,6 +57,9 @@ func TestUIList(t *testing.T) {
 	}
 	if strings.Contains(body, "<script>") {
 		t.Error("<script> in output")
+	}
+	if strings.Contains(body, `>ledger</a> <span class="k-muted aka">`) {
+		t.Error("name repeated for an entity without a title")
 	}
 	if strings.Contains(body, "<main") {
 		t.Error("nested <main> inside the shell")
@@ -93,7 +97,7 @@ func TestUIDetail(t *testing.T) {
 	}
 	body := rec.Body.String()
 	for _, want := range []string{
-		"Payments Service", "Handles Cards", "tier", "gold",
+		`<h1>Payments Service <span class="k-muted aka">(payments)</span></h1>`, "Handles Cards", "tier", "gold",
 		"type: service", "owner: group:default/team-a", // spec as YAML
 		"ownedBy", `href="/catalog/group/default/team-a"`,
 		"dependsOn", `href="/catalog/component/default/ledger"`,
@@ -145,8 +149,10 @@ func TestUISource(t *testing.T) {
 			t.Errorf("yaml page missing %q", want)
 		}
 	}
-	if strings.Contains(body, "Source:") || strings.Contains(body, "line:") {
-		t.Error("internal fields in the source")
+	code := body[strings.Index(body, `<code id="entity-source">`):]
+	code = code[:strings.Index(code, "</code>")]
+	if regexp.MustCompile(`(?mi)^\s*(source|line):`).MatchString(code) {
+		t.Errorf("internal fields in the source: %s", code)
 	}
 
 	body = get(s, "/catalog/component/default/payments/source?format=json").Body.String()
@@ -184,6 +190,82 @@ func TestUISource(t *testing.T) {
 		if rec := get(s, p); rec.Code != 404 {
 			t.Errorf("%s: %d", p, rec.Code)
 		}
+	}
+}
+
+func TestUIEntityTabs(t *testing.T) {
+	s := uiServer(t)
+	base := "/catalog/component/default/payments"
+	for path, current := range map[string]string{base: "Overview", base + "/relations": "Relations", base + "/dependencies": "Dependencies"} {
+		rec := get(s, path)
+		if rec.Code != 200 {
+			t.Fatalf("%s: %d", path, rec.Code)
+		}
+		body := rec.Body.String()
+		for _, want := range []string{`<nav class="k-tabs" aria-label="Entity">`, `aria-current="page">` + current + `</a>`,
+			`<details class="k-menu">`, `<span class="k-badge kind kind-component">Component</span>`} {
+			if !strings.Contains(body, want) {
+				t.Errorf("%s missing %q", path, want)
+			}
+		}
+	}
+}
+
+func TestUIRelations(t *testing.T) {
+	s := uiServer(t)
+	body := get(s, "/catalog/component/default/payments/relations").Body.String()
+	for _, want := range []string{
+		`<svg viewBox=`, `role="img" aria-label="Relations of component:default/payments"`,
+		`<g class="node center kind-component"`, `<a href="/catalog/group/default/team-a/relations"><g class="node kind-group"`,
+		`<g class="node missing kind-api"`, `<title>api:default/bank-api (not in catalog)</title>`,
+		`>ownedBy</text>`, `>dependsOn</text>`, `marker-end="url(#arrow)"`,
+		`<a href="/catalog/component/default/payments/relations" aria-current="page">1 hop</a>`,
+		`<span class="k-badge kind kind-resource">Resource</span>`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("relations missing %q", want)
+		}
+	}
+	if strings.Contains(body, "ZgotmplZ") {
+		t.Error("template rejected a value")
+	}
+	body = get(s, "/catalog/component/default/payments/relations?depth=2").Body.String()
+	for _, want := range []string{`aria-current="page">2 hops</a>`, `<title>group:default/org</title>`,
+		`<a href="/catalog/group/default/team-a/relations?depth=2">`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("depth 2 missing %q", want)
+		}
+	}
+	if rec := get(s, "/catalog/component/default/payments/relations?depth=3"); rec.Code != 404 {
+		t.Errorf("depth 3: %d", rec.Code)
+	}
+	if body := get(s, "/catalog/group/default/org/relations").Body.String(); !strings.Contains(body, "<svg") {
+		t.Error("org has a child group: want a graph")
+	}
+}
+
+func TestUIDependencies(t *testing.T) {
+	s := uiServer(t)
+	body := get(s, "/catalog/component/default/payments/dependencies").Body.String()
+	for _, want := range []string{
+		"<h2>Depends on</h2>", `<a href="/catalog/component/default/ledger">ledger</a>`, `<a href="/catalog/resource/default/pg">pg</a>`,
+		"<h2>Provides APIs</h2>", `<a href="/catalog/api/default/pay-api">pay-api</a>`,
+		"<h2>Consumes APIs</h2>", `<td>api:default/bank-api</td><td colspan="5" class="k-muted">Not in the catalog</td>`,
+		"<td>group:default/team-a</td>", // owner
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("dependencies missing %q", want)
+		}
+	}
+	if strings.Contains(body, "Depended on by") {
+		t.Error("empty section shown")
+	}
+	body = get(s, "/catalog/component/default/ledger/dependencies").Body.String()
+	if !strings.Contains(body, "<h2>Depended on by</h2>") || !strings.Contains(body, `<a href="/catalog/component/default/payments">Payments Service</a>`) {
+		t.Errorf("ledger dependents: %s", body)
+	}
+	if body := get(s, "/catalog/group/default/org/dependencies").Body.String(); !strings.Contains(body, "No dependencies or APIs.") {
+		t.Error("empty state")
 	}
 }
 

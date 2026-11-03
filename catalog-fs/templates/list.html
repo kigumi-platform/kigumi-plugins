@@ -15,8 +15,8 @@
 <thead><tr><th>Name</th><th>Kind</th><th>Namespace</th><th>Description</th></tr></thead>
 <tbody>
 {{range .Entities}}<tr>
-<td><a href="{{$.Href .}}">{{if .Metadata.Title}}{{.Metadata.Title}}{{else}}{{.Metadata.Name}}{{end}}</a>{{if .Metadata.Title}} <span class="k-muted">{{.Metadata.Name}}</span>{{end}}</td>
-<td>{{.Kind}}</td>
+<td><a href="{{$.Href .}}">{{template "label" .}}</a>{{template "aka" .}}</td>
+<td><span class="k-badge kind {{$.KindClass .Kind}}">{{.Kind}}</span></td>
 <td>{{.Metadata.Namespace}}</td>
 <td>{{.Metadata.Description}}</td>
 </tr>

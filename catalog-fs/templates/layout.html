@@ -1,3 +1,7 @@
+{{/* label is an entity's title, or its name without one; aka adds the name
+in brackets when the title differs from it. */}}
+{{define "label"}}{{if .Metadata.Title}}{{.Metadata.Title}}{{else}}{{.Metadata.Name}}{{end}}{{end}}
+{{define "aka"}}{{if and .Metadata.Title (ne .Metadata.Title .Metadata.Name)}} <span class="k-muted aka">({{.Metadata.Name}})</span>{{end}}{{end}}
 {{define "layout"}}<!doctype html>
 <html lang="en">
 <head>
@@ -8,6 +12,35 @@
 <script type="module" blocking="render" src="/_kigumi/ui/shell.js"></script>
 <style>
 .kinds a, .kinds strong { margin-right: .9rem; }
+/* One fixed colour per kind; the graph, badges and legend all use it. */
+.kind-component { --c: #2563eb; }
+.kind-api { --c: #7c3aed; }
+.kind-resource { --c: #ea580c; }
+.kind-system { --c: #059669; }
+.kind-domain { --c: #0891b2; }
+.kind-group { --c: #db2777; }
+.kind-user { --c: #ca8a04; }
+.kind-other { --c: #6b7280; }
+.k-badge.kind { color: color-mix(in oklab, var(--c) 72%, var(--k-fg)); background: color-mix(in oklab, var(--c) 12%, var(--k-surface));
+  border-color: color-mix(in oklab, var(--c) 40%, var(--k-line)); }
+.graph-depth a { padding: .15rem .6rem; border-radius: 999px; font-size: .875rem; }
+.graph-depth a[aria-current] { color: var(--k-accent-fg); background: var(--k-accent); text-decoration: none; }
+.graph { overflow-x: auto; margin: 0 0 var(--k-gap); padding: .5rem; background: var(--k-surface); border: 1px solid var(--k-line); border-radius: var(--k-radius); }
+.graph svg { display: block; width: 100%; height: auto; font-family: var(--k-font); }
+.graph .edges line { stroke: color-mix(in oklab, var(--k-muted) 70%, var(--k-line)); stroke-width: 1.5; }
+.graph marker path { fill: color-mix(in oklab, var(--k-muted) 70%, var(--k-line)); }
+.graph .labels text { font-size: 11px; fill: var(--k-muted); text-anchor: middle; dominant-baseline: middle;
+  paint-order: stroke; stroke: var(--k-surface); stroke-width: 5px; stroke-linejoin: round; }
+.graph .node rect { fill: color-mix(in oklab, var(--c) 10%, var(--k-surface)); stroke: var(--c); stroke-width: 1.5; }
+.graph .node.center rect { fill: color-mix(in oklab, var(--c) 24%, var(--k-surface)); stroke-width: 3; }
+.graph .node.missing rect { fill: var(--k-surface); stroke-dasharray: 5 4; }
+.graph .node text { text-anchor: middle; dominant-baseline: middle; }
+.graph .node .k { font-size: 10.5px; font-weight: 600; letter-spacing: .02em; fill: color-mix(in oklab, var(--c) 72%, var(--k-fg)); }
+.graph .node .n { font-size: 13px; font-weight: 500; fill: var(--k-fg); }
+.graph a:hover rect, .graph a:focus-visible rect { stroke-width: 3; }
+.graph a:focus { outline: none; }
+.legend .k-badge { margin-right: .35rem; }
+h1 .aka { font-size: .6em; font-weight: 400; letter-spacing: 0; }
 </style>
 </head>
 <body>

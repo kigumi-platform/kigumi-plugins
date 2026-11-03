@@ -244,16 +244,23 @@ func (rs *readSet) filter(entities []*Entity) []*Entity {
 	return out
 }
 
-// redact returns e without relations to indexed entities the user may not
-// read. Targets missing from the index stay. It copies rather than editing e,
-// which is shared through the index.
+// redact returns e without references to indexed entities the user may not
+// read: not in its relations, nor in the ref fields of its spec (an owner the
+// user may not read is dropped, a dependsOn list loses those items), so such
+// an entity looks the same as one that does not exist. Targets missing from
+// the index stay. It copies rather than editing e, which is shared through
+// the index.
 func (rs *readSet) redact(x *index, e *Entity) *Entity {
 	if !rs.enforced {
 		return e
 	}
+	hidden := func(ref string) bool {
+		t := x.get(ref)
+		return t != nil && !rs.ok[t.Ref()]
+	}
 	var kept []Relation
 	for i, rel := range e.Relations {
-		if t := x.get(rel.TargetRef); t != nil && !rs.ok[t.Ref()] {
+		if hidden(rel.TargetRef) {
 			if kept == nil {
 				kept = append(make([]Relation, 0, len(e.Relations)), e.Relations[:i]...)
 			}
@@ -263,12 +270,66 @@ func (rs *readSet) redact(x *index, e *Entity) *Entity {
 			kept = append(kept, rel)
 		}
 	}
-	if kept == nil {
+	spec := redactSpec(e, hidden)
+	if kept == nil && spec == nil {
 		return e
 	}
 	c := *e
-	c.Relations = kept
+	if kept != nil {
+		c.Relations = kept
+	}
+	if spec != nil {
+		c.Spec = spec
+	}
 	return &c
+}
+
+// redactSpec returns a copy of e's spec without the refs hidden reports in
+// its ref fields, or nil when there are none. Ref fields hold full refs once
+// loaded; anything else in them is left alone.
+func redactSpec(e *Entity, hidden func(ref string) bool) map[string]any {
+	var out map[string]any
+	edit := func(k string, v any) {
+		if out == nil {
+			out = make(map[string]any, len(e.Spec))
+			for k, v := range e.Spec {
+				out[k] = v
+			}
+		}
+		if v == nil {
+			delete(out, k)
+		} else {
+			out[k] = v
+		}
+	}
+	for _, f := range refFields {
+		if !contains(f.onKinds, e.Kind) {
+			continue
+		}
+		switch v := e.Spec[f.name].(type) {
+		case string:
+			if hidden(v) {
+				edit(f.name, nil)
+			}
+		case []any:
+			var keep []any
+			drop := false
+			for _, item := range v {
+				if s, ok := item.(string); ok && hidden(s) {
+					drop = true
+					continue
+				}
+				keep = append(keep, item)
+			}
+			if drop {
+				if keep == nil {
+					keep = []any{}
+				}
+				edit(f.name, keep)
+			}
+		}
+	}
+	return out
 }
 
 // allowed reports whether the user holds a global permission (no resource).

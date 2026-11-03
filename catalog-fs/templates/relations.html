@@ -1,0 +1,31 @@
+{{define "title"}}{{.Entity.Metadata.Name}} relations{{end}}
+{{define "content"}}
+{{template "entityhead" .}}
+{{with .Graph}}
+<p class="k-toolbar graph-depth">
+<span class="k-muted">Depth</span>
+<a href="{{$.Href $.Entity}}/relations"{{if eq $.Depth 1}} aria-current="page"{{end}}>1 hop</a>
+<a href="{{$.Href $.Entity}}/relations?depth=2"{{if eq $.Depth 2}} aria-current="page"{{end}}>2 hops</a>
+</p>
+{{if eq (len .Nodes) 1}}<p class="k-muted">No relations.</p>{{else}}
+<div class="graph">
+<svg viewBox="{{.ViewBox}}" style="min-width: {{.MinWidth}}px" role="img" aria-label="Relations of {{$.Entity.Ref}}">
+<defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z"/></marker></defs>
+<g class="edges">
+{{range .Edges}}<line x1="{{.X1}}" y1="{{.Y1}}" x2="{{.X2}}" y2="{{.Y2}}" marker-end="url(#arrow)"/>
+{{end}}</g>
+<g class="labels">
+{{range .Edges}}<text x="{{.LX}}" y="{{.LY}}">{{.Type}}</text>
+{{end}}</g>
+{{range .Nodes}}{{if .Missing}}<g class="node missing {{$.KindClass .Kind}}" transform="translate({{.X}} {{.Y}})"><title>{{.Ref}} (not in catalog)</title>
+<rect x="-84" y="-24" width="168" height="48" rx="8"/><text class="k" y="-5">{{if .Kind}}{{.Kind}} · {{end}}not in catalog</text><text class="n" y="13">{{.Label}}</text></g>
+{{else}}<a href="{{.Href}}/relations{{if eq $.Depth 2}}?depth=2{{end}}"><g class="node{{if .Center}} center{{end}} {{$.KindClass .Kind}}" transform="translate({{.X}} {{.Y}})"><title>{{.Ref}}</title>
+<rect x="-84" y="-24" width="168" height="48" rx="8"/><text class="k" y="-5">{{.Kind}}{{if .Type}} · {{.Type}}{{end}}</text><text class="n" y="13">{{.Label}}</text></g></a>
+{{end}}{{end}}
+</svg>
+</div>
+{{if .Hidden}}<p class="k-muted">{{.Hidden}} more not shown; open an entity to explore from there.</p>{{end}}
+<p class="legend">{{range .Kinds}}<span class="k-badge kind {{$.KindClass .}}">{{.}}</span> {{end}}</p>
+{{end}}
+{{end}}
+{{end}}
