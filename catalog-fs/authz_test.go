@@ -352,8 +352,10 @@ func TestAuthzUI(t *testing.T) {
 	if !strings.Contains(rec.Body.String(), "Group") {
 		t.Fatal("kind counts missing")
 	}
-	if rec := get(s, "/catalog/group/default/g2", userHdr, "a.b.c"); rec.Code != 404 {
-		t.Fatalf("detail %d", rec.Code)
+	for _, p := range []string{"/catalog/group/default/g2", "/catalog/group/default/g2/source", "/catalog/group/default/g2/source?format=json&raw=1"} {
+		if rec := get(s, p, userHdr, "a.b.c"); rec.Code != 404 || strings.Contains(rec.Body.String(), "g2") {
+			t.Fatalf("%s: %d %s", p, rec.Code, rec.Body)
+		}
 	}
 	if rec := get(s, "/catalog/group/default/g1", userHdr, "a.b.c"); rec.Code != 200 {
 		t.Fatalf("detail %d", rec.Code)
@@ -545,9 +547,11 @@ func TestAuthzRelationsDoNotRevealUnreadable(t *testing.T) {
 	const c = "component:default/c"
 	pages := func() map[string]string {
 		return map[string]string{
-			"get":  userCall(s, "/_kigumi/cap/catalog.v1/entities/group/default/g1").Body.String(),
-			"list": userCall(s, "/_kigumi/cap/catalog.v1/entities").Body.String(),
-			"ui":   get(s, "/catalog/group/default/g1", userHdr, "a.b.c").Body.String(),
+			"get":    userCall(s, "/_kigumi/cap/catalog.v1/entities/group/default/g1").Body.String(),
+			"list":   userCall(s, "/_kigumi/cap/catalog.v1/entities").Body.String(),
+			"ui":     get(s, "/catalog/group/default/g1", userHdr, "a.b.c").Body.String(),
+			"source": get(s, "/catalog/group/default/g1/source", userHdr, "a.b.c").Body.String(),
+			"raw":    get(s, "/catalog/group/default/g1/source?format=json&raw=1", userHdr, "a.b.c").Body.String(),
 		}
 	}
 	for name, body := range pages() {

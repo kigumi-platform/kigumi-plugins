@@ -1,0 +1,17 @@
+{{define "title"}}{{.Entity.Metadata.Name}} source{{end}}
+{{define "content"}}
+{{with .Entity}}
+<p><a href="{{$.Prefix}}/">Entities</a> / {{.Kind}} / <a href="{{$.Href .}}">{{.Metadata.Name}}</a></p>
+<div class="k-title">
+<h1>Source</h1>
+<button type="button" class="secondary" data-k-copy="entity-source"><svg aria-hidden="true" width="16" height="16"><use href="/_kigumi/ui/icons.svg#i-copy"/></svg>Copy</button>
+<a href="{{$.Href .}}/source?format={{$.Format}}&amp;raw=1" download="{{.Metadata.Name}}.{{$.Format}}">Download</a>
+</div>
+<nav class="k-tabs" aria-label="Format">
+<a href="{{$.Href .}}/source"{{if eq $.Format "yaml"}} aria-current="page"{{end}}>YAML</a>
+<a href="{{$.Href .}}/source?format=json"{{if eq $.Format "json"}} aria-current="page"{{end}}>JSON</a>
+</nav>
+<pre><code id="entity-source">{{$.Source}}</code></pre>
+<p class="k-muted">As served by the catalog API{{if .Relations}}, relations included{{end}}. Defined in {{.Source}}:{{.Line}}.</p>
+{{end}}
+{{end}}
