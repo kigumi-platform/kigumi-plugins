@@ -62,3 +62,12 @@ plugins:
   - name: ui-shell
     run: ../../ui-shell/bin/ui-shell
     config: {title: kigumi demo}
+    # Branding (see ui-shell/README.md), off so the demo keeps the default look:
+    # config:
+    #   title: kigumi demo
+    #   logo: ../../ui-shell/examples/logo.svg
+    #   logoDark: ../../ui-shell/examples/logo-dark.svg
+    #   styles:
+    #     base: {accent: "#c2410c", radius: 4px}
+    #     dark: {accent: "#fb923c"}
+    #   css: ../../ui-shell/examples/brand.css

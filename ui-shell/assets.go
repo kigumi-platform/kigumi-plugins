@@ -20,6 +20,12 @@ const (
 	// lighter accent from it, since --k-accent cannot refer to itself.
 	accentLine = "--k-accent: #2457c5;"
 	configLine = "const CONFIG = {};"
+
+	// uiURL is where core serves the files to browsers.
+	uiURL = "/_kigumi/ui/"
+	// svgCSP goes on configured SVG images in case one is opened as a page:
+	// no scripts, nothing loaded but its own inline styles and data: images.
+	svgCSP = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; sandbox"
 )
 
 // asset is one rendered file ready to serve.
@@ -30,6 +36,7 @@ type asset struct {
 	// cache is the Cache-Control value: pages revalidate kit.css and the like
 	// on every load, fonts are kept for a week since they rarely change.
 	cache string
+	csp   string // Content-Security-Policy, if any
 }
 
 // assetSet maps a served file name to its rendered content.
@@ -80,8 +87,20 @@ func renderFrom(files fs.FS, cfg config) (*assetSet, error) {
 	if n := bytes.Count(js, []byte(configLine)); n != 1 {
 		return nil, fmt.Errorf("render: shell.js must contain %q exactly once, found %d", configLine, n)
 	}
+	// The shell learns the branding images' URLs; the favicon defaults to the
+	// logo. Absent keys mean none.
+	shellConf := map[string]string{"title": cfg.Title}
+	images := map[string]*brandImage{"logo": cfg.logo, "logo-dark": cfg.logoDark, "favicon": cfg.favicon}
+	for key, name := range map[string]string{"logo": "logo", "logoDark": "logo-dark", "favicon": "favicon"} {
+		if images[name] != nil {
+			shellConf[key] = uiURL + name
+		}
+	}
+	if cfg.favicon == nil && cfg.logo != nil {
+		shellConf["favicon"] = uiURL + "logo"
+	}
 	// json.Marshal escapes <, > and &, so the title cannot end a script block.
-	conf, err := json.Marshal(map[string]string{"title": cfg.Title})
+	conf, err := json.Marshal(shellConf)
 	if err != nil {
 		return nil, err
 	}
@@ -95,6 +114,16 @@ func renderFrom(files fs.FS, cfg config) (*assetSet, error) {
 		"kit.css":   newAsset(css, "text/css; charset=utf-8"),
 		"shell.js":  newAsset(js, "text/javascript; charset=utf-8"),
 		"icons.svg": newAsset(icons, "image/svg+xml"),
+	}
+	for name, img := range images {
+		if img == nil {
+			continue
+		}
+		a := newAsset(img.body, img.contentType)
+		if img.contentType == "image/svg+xml" {
+			a.csp = svgCSP
+		}
+		set[name] = a
 	}
 	for _, name := range fontFiles {
 		b, err := read(name)
@@ -143,6 +172,9 @@ func (s *server) handleAsset(w http.ResponseWriter, r *http.Request) {
 	h.Set("Content-Type", a.contentType)
 	h.Set("Cache-Control", a.cache)
 	h.Set("ETag", a.etag)
+	if a.csp != "" {
+		h.Set("Content-Security-Policy", a.csp)
+	}
 	if inm := r.Header.Get("If-None-Match"); inm != "" && matchesETag(inm, a.etag) {
 		w.WriteHeader(http.StatusNotModified)
 		return

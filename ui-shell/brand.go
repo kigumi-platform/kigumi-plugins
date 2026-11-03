@@ -1,6 +1,9 @@
 package main
 
 import (
+	"bytes"
+	"encoding/xml"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -9,8 +12,8 @@ import (
 	"unicode/utf8"
 )
 
-// Branding from config: token overrides and an extra stylesheet baked into
-// kit.css. Files named in the config are read when the config is applied, so a
+// Branding from config: a logo and favicon served next to kit.css, and token
+// overrides and an extra stylesheet baked into kit.css. Files named in the config are read when the config is applied, so a
 // changed file needs a new config push (or a restart) to show.
 
 const (
@@ -23,7 +26,7 @@ const (
 // placeholder rules must change it together.
 var tokens = []string{
 	"bg", "fg", "muted", "line", "soft", "surface", "accent", "accent-fg", "danger", "ok",
-	"shadow", "radius", "gap", "font", "mono",
+	"shadow", "radius", "gap", "font", "mono", "logo-height",
 }
 
 // styles holds token overrides: base for both themes, light and dark for one.
@@ -211,5 +214,154 @@ func stylesSchema() map[string]any {
 			"light": section("Tokens for the light theme; win over base"),
 			"dark":  section("Tokens for the dark theme; win over base"),
 		},
+	}
+}
+
+const maxImageBytes = 512 << 10 // logo, logoDark and favicon files
+
+// brandImage is a logo or favicon read from the host.
+type brandImage struct {
+	body        []byte
+	contentType string
+}
+
+// readImage reads an image file named in the config and checks its type from
+// its content: SVG, PNG or WebP, and ICO too when ico is set (favicons).
+func readImage(key, path string, ico bool) (*brandImage, error) {
+	b, err := readHostFile(key, path, maxImageBytes)
+	if err != nil {
+		return nil, err
+	}
+	ct, err := sniffImage(b, ico)
+	if err != nil {
+		return nil, fmt.Errorf("invalid config: %s: %s: %v", key, path, err)
+	}
+	return &brandImage{body: b, contentType: ct}, nil
+}
+
+func sniffImage(b []byte, ico bool) (string, error) {
+	switch {
+	case bytes.HasPrefix(b, []byte("\x89PNG\r\n\x1a\n")):
+		return "image/png", nil
+	case len(b) >= 12 && string(b[:4]) == "RIFF" && string(b[8:12]) == "WEBP":
+		return "image/webp", nil
+	case ico && bytes.HasPrefix(b, []byte("\x00\x00\x01\x00")):
+		return "image/x-icon", nil
+	case bytes.HasPrefix(bytes.TrimLeft(bytes.TrimPrefix(b, []byte("\xef\xbb\xbf")), " \t\r\n"), []byte("<")):
+		if err := checkSVG(b); err != nil {
+			return "", err
+		}
+		return "image/svg+xml", nil
+	}
+	if ico {
+		return "", errors.New("not an SVG, PNG, WebP or ICO image")
+	}
+	return "", errors.New("not an SVG, PNG or WebP image")
+}
+
+// svgBanned are elements that run code or embed other documents.
+var svgBanned = []string{"script", "foreignobject", "iframe", "embed", "object", "handler", "listener"}
+
+// checkSVG accepts a well-formed SVG document that runs no code and loads
+// nothing: no scripts, event handler attributes or javascript: values, no
+// links or url() other than to fragments of itself (and data:image for
+// embedded bitmaps), no stylesheet imports and no entity declarations. Pages
+// show the logo with <img>, where none of this would run anyway; the check is
+// for someone opening the file's URL directly, since core passes no CSP
+// header for public files.
+func checkSVG(b []byte) error {
+	if !utf8.Valid(b) {
+		return errors.New("SVG is not UTF-8 text")
+	}
+	d := xml.NewDecoder(bytes.NewReader(b))
+	d.Strict = true
+	root, style := false, 0
+	for {
+		tok, err := d.Token()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("SVG is not well-formed XML: %v", err)
+		}
+		switch t := tok.(type) {
+		case xml.StartElement:
+			name := strings.ToLower(t.Name.Local)
+			if !root {
+				if name != "svg" {
+					return fmt.Errorf("root element is <%s>, not <svg>", t.Name.Local)
+				}
+				root = true
+			}
+			if slices.Contains(svgBanned, name) {
+				return fmt.Errorf("SVG contains <%s>", t.Name.Local)
+			}
+			if name == "style" {
+				style++
+			}
+			for _, a := range t.Attr {
+				if err := checkSVGAttr(a); err != nil {
+					return err
+				}
+			}
+		case xml.EndElement:
+			if strings.EqualFold(t.Name.Local, "style") && style > 0 {
+				style--
+			}
+		case xml.CharData:
+			if style > 0 {
+				if err := checkSVGStyle(string(t)); err != nil {
+					return err
+				}
+			}
+		case xml.Directive:
+			if bytes.Contains(bytes.ToUpper(t), []byte("ENTITY")) {
+				return errors.New("SVG declares entities")
+			}
+		case xml.ProcInst:
+			if t.Target != "xml" {
+				return fmt.Errorf("SVG has a <?%s?> instruction", t.Target)
+			}
+		}
+	}
+	if !root {
+		return errors.New("SVG has no <svg> element")
+	}
+	return nil
+}
+
+func checkSVGAttr(a xml.Attr) error {
+	name := strings.ToLower(a.Name.Local)
+	if strings.HasPrefix(name, "on") {
+		return fmt.Errorf("SVG has an event handler attribute %s", a.Name.Local)
+	}
+	v := strings.ToLower(strings.Join(strings.Fields(a.Value), ""))
+	for _, bad := range []string{"javascript:", "vbscript:", "data:text", "data:application"} {
+		if strings.Contains(v, bad) {
+			return fmt.Errorf("SVG attribute %s contains %q", a.Name.Local, bad)
+		}
+	}
+	if name == "href" && !strings.HasPrefix(v, "#") && !strings.HasPrefix(v, "data:image/") {
+		return fmt.Errorf("SVG links to %q; only #fragments and data:image are allowed", a.Value)
+	}
+	return checkSVGStyle(v)
+}
+
+// checkSVGStyle rejects CSS (a <style> element or an attribute value) that
+// imports or loads anything but a fragment of the SVG itself.
+func checkSVGStyle(css string) error {
+	v := strings.ToLower(strings.Join(strings.Fields(css), ""))
+	if strings.Contains(v, "@import") || strings.Contains(v, "expression(") || strings.Contains(v, "javascript:") {
+		return errors.New("SVG style imports or runs code")
+	}
+	for rest := v; ; {
+		i := strings.Index(rest, "url(")
+		if i < 0 {
+			return nil
+		}
+		rest = strings.TrimLeft(rest[i+len("url("):], `"'`)
+		if !strings.HasPrefix(rest, "#") {
+			return errors.New("SVG style has a url() that is not a #fragment")
+		}
 	}
 }

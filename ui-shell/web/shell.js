@@ -8,6 +8,11 @@ const ICONS = "/_kigumi/ui/icons.svg";
 // attributes, never parsed as HTML.
 
 const TITLE = CONFIG.title ?? "kigumi";
+// Branding images from config, as URLs under /_kigumi/ui/; unset means none.
+// The favicon is the logo unless one is configured.
+const LOGO = CONFIG.logo;
+const LOGO_DARK = CONFIG.logoDark;
+const FAVICON = CONFIG.favicon;
 const THEME_KEY = "kigumi.theme";
 const NAV_KEY = "kigumi.nav";
 const CACHE_KEY = "kigumi.shell.v1";
@@ -70,6 +75,9 @@ const darkQuery = (() => {
 // "light" or "dark": the theme in effect, from the stored choice or the OS.
 const effectiveTheme = () =>
   currentTheme === "system" ? (darkQuery?.matches ? "dark" : "light") : currentTheme;
+
+// The logo URL for a theme: the dark variant when there is one.
+const logoFor = (theme) => (theme === "dark" && LOGO_DARK) || LOGO;
 
 // ---- sidebar: on wide screens it can collapse to a rail of icons. Kept in
 // localStorage and set on <html> at module load, where kit.css narrows
@@ -141,6 +149,12 @@ try {
   document.adoptedStyleSheets = [...document.adoptedStyleSheets, page];
 } catch {
   // Older browsers: the chrome renders inside the padded body instead.
+}
+
+// The configured favicon, unless the page names its own icon. Module scripts
+// run after the document is parsed, so every <link> in <head> is there.
+if (FAVICON && !document.querySelector('link[rel~="icon" i]')) {
+  document.head?.append(h("link", { rel: "icon", href: FAVICON }));
 }
 
 // ---- helpers ----
@@ -248,6 +262,7 @@ header { min-width: 0; position: sticky; top: 0; z-index: 30; display: flex; ali
 .brand { display: flex; align-items: center; gap: 0.6rem; padding: 0.25rem 0.4rem; margin-right: auto;
   border-radius: var(--k-radius); font-weight: 600; letter-spacing: -0.015em; min-width: 0; }
 .brand span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.logo { display: block; flex: none; height: var(--k-logo-height, 1.6rem); width: auto; max-width: 10rem; object-fit: contain; }
 .mark { display: grid; place-items: center; width: 1.6rem; height: 1.6rem; flex: none; border-radius: max(0px, var(--k-radius, 8px) - 1px);
   font-size: 0.8rem; color: var(--k-accent-fg); background: var(--k-accent);
   box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.12), 0 1px 2px rgb(0 0 0 / 0.15); }
@@ -336,6 +351,7 @@ main { width: 100%; max-width: var(--max); margin: 0 auto; padding: 2rem 2.5rem 
   .open .scrim { display: block; position: fixed; inset: var(--bar) 0 0; z-index: 34; background: rgb(0 0 0 / 0.35); }
   main { padding: 1.25rem 1rem 3rem; }
   .ubtn .name, .ubtn > .icon { display: none; }
+  .logo { max-width: 7rem; }
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
 `;
@@ -432,8 +448,11 @@ class KigumiShell extends HTMLElement {
     r.theme = h("button", { class: "ibtn", type: "button", onclick: () => this.#toggleTheme() });
     r.main = h("main", { id: "main", tabindex: "-1" });
     r.toasts = h("div", { class: "toasts", role: "status", "aria-live": "polite" });
+    // The logo replaces the letter mark; the title next to it names the link,
+    // so the image itself is decorative. #syncTheme swaps in the dark logo.
+    r.logo = LOGO ? h("img", { class: "logo", src: logoFor(effectiveTheme()), alt: "" }) : null;
     const brand = h("a", { class: "brand", href: "/" },
-      h("span", { class: "mark", "aria-hidden": "true" }, TITLE.charAt(0).toUpperCase()), h("span", {}, TITLE));
+      r.logo ?? h("span", { class: "mark", "aria-hidden": "true" }, TITLE.charAt(0).toUpperCase()), h("span", {}, TITLE));
     const skip = h("a", { class: "skip", href: "#main", onclick: (e) => { e.preventDefault(); r.main.focus(); } }, "Skip to content");
     shadow.replaceChildren(h("style", {}, STYLE));
 
@@ -668,9 +687,10 @@ class KigumiShell extends HTMLElement {
   // The toggle shows the theme in effect (sun or moon); the user menu offers
   // "Match system theme" only while an explicit choice is stored.
   #syncTheme() {
-    const { theme: btn, reset } = this.#root ?? {};
+    const { theme: btn, reset, logo } = this.#root ?? {};
     if (!btn) return;
     const shown = effectiveTheme();
+    if (logo && logo.getAttribute("src") !== logoFor(shown)) logo.setAttribute("src", logoFor(shown));
     const label = shown === "dark" ? "Switch to light theme" : "Switch to dark theme";
     btn.setAttribute("aria-label", label);
     btn.title = label;

@@ -25,9 +25,14 @@ type config struct {
 	Title  string `json:"title"`
 	Accent string `json:"accent"`
 	Styles styles `json:"styles"`
-	CSS    string `json:"css"` // path of a stylesheet appended to kit.css
+	// Paths of files on the host, read by parseConfig.
+	Logo     string `json:"logo"`
+	LogoDark string `json:"logoDark"`
+	Favicon  string `json:"favicon"`
+	CSS      string `json:"css"` // appended to kit.css
 
-	css []byte // the css file's content, read by parseConfig
+	logo, logoDark, favicon *brandImage
+	css                     []byte
 }
 
 func defaultConfig() config { return config{Title: "kigumi", Accent: "#2457c5"} }
@@ -58,7 +63,24 @@ func parseConfig(raw []byte) (config, error) {
 	if err := c.Styles.validate(); err != nil {
 		return c, err
 	}
+	if c.LogoDark != "" && c.Logo == "" {
+		return c, errors.New("invalid config: logoDark needs logo")
+	}
 	// Files last, so a config with a bad value does not touch the disk.
+	for _, img := range []struct {
+		key, path string
+		ico       bool
+		dst       **brandImage
+	}{{"logo", c.Logo, false, &c.logo}, {"logoDark", c.LogoDark, false, &c.logoDark}, {"favicon", c.Favicon, true, &c.favicon}} {
+		if img.path == "" {
+			continue
+		}
+		b, err := readImage(img.key, img.path, img.ico)
+		if err != nil {
+			return c, err
+		}
+		*img.dst = b
+	}
 	if c.CSS != "" {
 		b, err := readCSS(c.CSS)
 		if err != nil {
@@ -195,10 +217,13 @@ func (s *server) handleManifest(w http.ResponseWriter, r *http.Request) {
 			"type":                 "object",
 			"additionalProperties": false,
 			"properties": map[string]any{
-				"title":  map[string]any{"type": "string", "minLength": 1, "maxLength": 64, "default": "kigumi", "description": "Name shown in the top bar"},
-				"accent": map[string]any{"type": "string", "pattern": "^#[0-9a-fA-F]{6}$", "default": "#2457c5", "description": "Accent colour as a #rrggbb hex value"},
-				"styles": stylesSchema(),
-				"css":    map[string]any{"type": "string", "description": "Path of a stylesheet appended to kit.css (at most 256 KiB)"},
+				"title":    map[string]any{"type": "string", "minLength": 1, "maxLength": 64, "default": "kigumi", "description": "Name shown in the top bar"},
+				"accent":   map[string]any{"type": "string", "pattern": "^#[0-9a-fA-F]{6}$", "default": "#2457c5", "description": "Accent colour as a #rrggbb hex value"},
+				"styles":   stylesSchema(),
+				"logo":     map[string]any{"type": "string", "description": "Path of an SVG, PNG or WebP logo shown in the top bar (at most 512 KiB)"},
+				"logoDark": map[string]any{"type": "string", "description": "Path of the logo for the dark theme; needs logo"},
+				"favicon":  map[string]any{"type": "string", "description": "Path of an ICO, PNG, SVG or WebP favicon; default: the logo"},
+				"css":      map[string]any{"type": "string", "description": "Path of a stylesheet appended to kit.css (at most 256 KiB)"},
 			},
 		},
 	})

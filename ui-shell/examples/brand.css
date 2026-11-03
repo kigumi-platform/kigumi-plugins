@@ -1,0 +1,6 @@
+/* Example for the ui-shell `css` key: one-off rules appended to kit.css.
+   A custom font would go here as @font-face with a data: or same-origin
+   src; this file only tweaks the top bar. */
+kigumi-shell::part(header) {
+  border-bottom-width: 2px;
+}

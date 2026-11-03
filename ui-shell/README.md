@@ -27,12 +27,21 @@ With `permissions.pluginAccess: true`, users need `plugin.access` on `ui-shell`;
 |---|---|---|---|
 | `title` | string, 1 to 64 characters | `kigumi` | Name shown in the top bar |
 | `accent` | `#rrggbb` hex colour | `#2457c5` | Accent colour; the dark theme lightens it automatically |
+| `logo` | path to an SVG, PNG or WebP file, at most 512 KiB | none | Shown in the top bar instead of the letter mark, also on the login page |
+| `logoDark` | path, same rules | `logo` | The logo in the dark theme; needs `logo` |
+| `favicon` | path to an ICO, PNG, SVG or WebP file, at most 512 KiB | `logo` | The pages' icon; without either, pages have none |
 | `styles` | object `{base, light, dark}` of token values | none | Overrides of `kit.css` tokens; see [Branding](#branding) |
 | `css` | path to a file, at most 256 KiB | none | A stylesheet appended to `kit.css`; see [Branding](#branding) |
 
 Unknown keys are rejected. Environment: `KIGUMI_TOKEN` (required), `KIGUMI_PLUGIN_NAME`, `KIGUMI_LISTEN` (`unix:<path>`), `KIGUMI_CONFIG`. Default `-listen` is `127.0.0.1:9103`.
 
 ## Branding
+
+`logo` replaces the letter mark at the left of the top bar, next to the title, in the full and the `bare` (login) shell. It is drawn `var(--k-logo-height)` high (1.6rem by default, the mark's size) and at most 10rem wide (7rem below 768 px), keeping its aspect ratio; give an SVG a `viewBox`. With `logoDark` the shell swaps the image whenever the theme in effect changes, chosen or from the system. The shell adds `<link rel="icon">` for `favicon` (or the logo) unless the page has one; core serves nothing at `/favicon.ico`.
+
+The files are checked by content, not name: PNG, WebP and (favicon only) ICO by their signature, SVG by parsing it. An SVG must be well-formed XML with an `<svg>` root and must not run code or load anything: no `<script>`, `<foreignObject>` or other embedding elements, no `on*` attributes or `javascript:` values, no links or `url()` except to `#fragments` of itself (and `data:image` in `href`), no `@import`, entity declarations or processing instructions other than `<?xml?>`. Pages show it with `<img>`, where scripts never run; the check covers someone opening its URL directly. SVGs are also sent with a restrictive `Content-Security-Policy`, but core's public file route drops that header, so the check is what protects.
+
+`examples/` has a sample `logo.svg`, `logo-dark.svg` and `brand.css` to try it out (`logo: ./kigumi-plugins/ui-shell/examples/logo.svg`, relative to core's directory).
 
 `styles` sets `kit.css` tokens by name, without the `--k-` prefix: `accent` sets `--k-accent`. `base` applies to both themes, `light` and `dark` to one theme and win over `base`. The values are baked into the served `kit.css` after its defaults, for both ways a theme is chosen (the system setting and `<html data-theme>`), so they cost no extra request and the page never flashes the default look.
 
@@ -42,6 +51,9 @@ Unknown keys are rejected. Environment: `KIGUMI_TOKEN` (required), `KIGUMI_PLUGI
     config:
       title: Acme Platform
       accent: "#c2410c"
+      logo: /etc/kigumi/acme-logo.svg
+      logoDark: /etc/kigumi/acme-logo-dark.svg
+      favicon: /etc/kigumi/acme.ico      # default: the logo
       styles:
         base:
           radius: 4px
@@ -71,6 +83,7 @@ Unknown keys are rejected. Environment: `KIGUMI_TOKEN` (required), `KIGUMI_PLUGI
 | `gap` | `1rem` | same | Space below blocks and between grid cards |
 | `font` | `"Inter", -apple-system, "Segoe UI", Roboto, "Noto Sans", "Helvetica Neue", Arial, sans-serif` | same | Text |
 | `mono` | `"JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace` | same | Code |
+| `logo-height` | `1.6rem` | same | Height of the `logo` in the top bar |
 
 Accent precedence, last wins: the `accent` key (sets the light accent and, lightened, the dark one), then `styles.base.accent` (both themes, used as given), then `styles.light.accent` or `styles.dark.accent`. The same order holds for every token: kit.css's default, `base`, then the theme's own value. An unknown token is a config error that lists the valid names; the `--k-shell-*` geometry cannot be set.
 
@@ -78,9 +91,9 @@ Values are checked so they stay inside one declaration: at most 200 characters, 
 
 `css` is read and appended after the token overrides, so its rules win over everything else in `kit.css`. Use it for `@font-face` (a custom `font` needs one) and small one-off rules. A `url()` in it loads from the page's origin, so it is subject to the pages' CSPs: the login page (auth-basic) allows `'self'` and `data:` for images and `'self'` for fonts. Inline fonts as `data:` URLs or reference files served by a plugin; external URLs are blocked there and would make every page depend on another host.
 
-Files are read when a config is applied: a missing, unreadable, oversized or non-UTF-8 file makes the config invalid, which changes nothing. Editing a file later has no effect until core pushes the config again or the plugin restarts. Relative paths resolve against the plugin's working directory; absolute paths are recommended. Since the plugin reads host files it declares `runtime.localFs` (see [Install](#install)).
+Files are read when a config is applied: a missing, unreadable, oversized or wrongly typed file makes the config invalid, which changes nothing. Editing a file later has no effect until core pushes the config again or the plugin restarts. Relative paths resolve against the plugin's working directory; absolute paths are recommended. Since the plugin reads host files it declares `runtime.localFs` (see [Install](#install)).
 
-Everything branding produces is public: `kit.css` (with the token values and the `css` file) is served to anyone, signed in or not, because the login page loads it. Put nothing secret in these files.
+Everything branding produces is public: `kit.css` (with the token values and the `css` file) and the logo and favicon are served to anyone, signed in or not, because the login page loads them. Put nothing secret in these files.
 
 ## Using it in a plugin page
 
@@ -145,7 +158,7 @@ Icon names for `ui.nav.icon`: `home`, `list`, `shield`, `users`, `user`, `settin
 
 ## Served files
 
-`GET|HEAD /_kigumi/cap/ui.v1/{kit.css,shell.js,icons.svg,inter.woff2,jetbrains-mono.woff2}` with a strong `ETag`; a matching `If-None-Match` gives `304`. The fonts are sent with `Cache-Control: public, max-age=604800`, the rest with `no-cache`. A page whose CSP sets `default-src` needs `font-src 'self'`.
+`GET|HEAD /_kigumi/cap/ui.v1/{kit.css,shell.js,icons.svg,inter.woff2,jetbrains-mono.woff2}`, plus `logo`, `logo-dark` and `favicon` when configured (with the type found in the file), each with a strong `ETag`; a matching `If-None-Match` gives `304`. The fonts are sent with `Cache-Control: public, max-age=604800`, the rest with `no-cache`. A page whose CSP sets `default-src` needs `font-src 'self'`.
 
 ## Licence
 

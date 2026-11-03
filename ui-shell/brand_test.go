@@ -259,3 +259,213 @@ func TestManifestStylesSchema(t *testing.T) {
 		t.Error("css schema")
 	}
 }
+
+var (
+	pngData  = []byte("\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x06\x00\x00\x00")
+	webpData = []byte("RIFF\x1a\x00\x00\x00WEBPVP8L\x0d\x00\x00\x00")
+	icoData  = []byte("\x00\x00\x01\x00\x01\x00\x10\x10\x00\x00")
+	svgData  = []byte(`<?xml version="1.0" encoding="UTF-8"?>
+<!-- Acme -->
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 32 32">
+  <defs><linearGradient id="g"><stop offset="0" stop-color="#c2410c"/></linearGradient></defs>
+  <style>.a { fill: url(#g); }</style>
+  <rect class="a" width="32" height="32" rx="6" style="fill: url('#g')"/>
+  <use xlink:href="#g"/>
+  <image href="data:image/png;base64,iVBORw0KGgo="/>
+</svg>
+`)
+)
+
+func TestImageValidation(t *testing.T) {
+	for _, tc := range []struct {
+		key  string
+		data []byte
+	}{{"logo", svgData}, {"logo", pngData}, {"logo", webpData}, {"favicon", icoData}, {"favicon", svgData}, {"favicon", pngData},
+		{"logo", append([]byte("\xef\xbb\xbf\n"), svgData...)}} {
+		b := `{"` + tc.key + `":` + writeFile(t, "img", tc.data) + `}`
+		if _, err := parseConfig([]byte(b)); err != nil {
+			t.Errorf("%s %.12q: %v", tc.key, tc.data, err)
+		}
+	}
+	svg := func(body string) []byte {
+		return []byte(`<svg xmlns="http://www.w3.org/2000/svg">` + body + `</svg>`)
+	}
+	bad := []struct {
+		key  string
+		data []byte
+		want string
+	}{
+		{"logo", icoData, "logo: " /* path follows */},
+		{"logo", []byte("GIF89a......"), "not an SVG, PNG or WebP image"},
+		{"favicon", []byte("\xff\xd8\xff\xe0"), "not an SVG, PNG, WebP or ICO image"},
+		{"logo", []byte(strings.Repeat("\x89PNG\r\n\x1a\n", maxImageBytes/8+1)), "larger than 512 KiB"},
+		{"logo", nil, "is empty"},
+		{"logo", []byte("<html><body/></html>"), "root element is <html>, not <svg>"},
+		{"logo", []byte("<svg><g></svg>"), "not well-formed XML"},
+		{"logo", []byte("<svg>&nbsp;</svg>"), "not well-formed XML"},
+		{"logo", []byte("<svg>\xff</svg>"), "not UTF-8"},
+		{"logo", svg(`<script>alert(1)</script>`), "contains <script>"},
+		{"logo", svg(`<foreignObject><div/></foreignObject>`), "contains <foreignObject>"},
+		{"logo", svg(`<rect onload="alert(1)"/>`), "event handler attribute onload"},
+		{"logo", []byte(`<svg xmlns="http://www.w3.org/2000/svg" onLoad="x()"/>`), "event handler attribute onLoad"},
+		{"logo", svg(`<a href="javascript:alert(1)"><rect/></a>`), `contains "javascript:"`},
+		{"logo", svg(`<a href=" java&#x09;script:alert(1)"><rect/></a>`), `contains "javascript:"`},
+		{"logo", svg(`<set attributeName="href" to="javascript:alert(1)"/>`), `contains "javascript:"`},
+		{"logo", svg(`<image href="https://evil.example/x.png"/>`), "only #fragments and data:image"},
+		{"logo", []byte(`<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"><use xlink:href="other.svg#a"/></svg>`), "only #fragments"},
+		{"logo", svg(`<style>@import "https://evil.example/x.css";</style>`), "imports or runs code"},
+		{"logo", svg(`<style><![CDATA[rect { fill: url(https://evil.example/x) }]]></style>`), "url() that is not a #fragment"},
+		{"logo", svg(`<rect style="background: URL( 'https://evil.example/x')"/>`), "url() that is not a #fragment"},
+		{"logo", []byte(`<!DOCTYPE svg [<!ENTITY x "y">]><svg/>`), "declares entities"},
+		{"logo", []byte(`<?xml-stylesheet href="https://evil.example/x.css"?><svg/>`), "<?xml-stylesheet?> instruction"},
+		{"logo", []byte(`<?xml version="1.0"?><!-- only a comment -->`), "no <svg> element"},
+	}
+	for _, tc := range bad {
+		b := `{"` + tc.key + `":` + writeFile(t, "img", tc.data) + `}`
+		_, err := parseConfig([]byte(b))
+		if err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s %.40q: error %v, want %q", tc.key, tc.data, err, tc.want)
+		}
+	}
+	for b, want := range map[string]string{
+		`{"logo":"/nonexistent/logo.svg"}`:                                          "logo: open /nonexistent/logo.svg",
+		`{"favicon":"/nonexistent/f.ico"}`:                                          "favicon: open",
+		`{"logo":` + writeFile(t, "l.svg", svgData) + `,"logoDark":"/nonexistent"}`: "logoDark: open",
+		`{"logoDark":` + writeFile(t, "d.svg", svgData) + `}`:                       "logoDark needs logo",
+		`{"logo":5}`: "cannot unmarshal",
+	} {
+		_, err := parseConfig([]byte(b))
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: error %v, want %q", b, err, want)
+		}
+	}
+	if _, err := parseConfig([]byte(`{"logo":` + writeFile(t, "cap.png", append(pngData, make([]byte, maxImageBytes-len(pngData))...)) + `}`)); err != nil {
+		t.Errorf("logo at the cap: %v", err)
+	}
+}
+
+func TestLogoAndFaviconServed(t *testing.T) {
+	s := newTestServer(t)
+	logo, dark, fav := writeFile(t, "logo.svg", svgData), writeFile(t, "dark.png", pngData), writeFile(t, "f.ico", icoData)
+	if rec := do(s, "PUT", "/_kigumi/config", `{"logo":`+logo+`,"logoDark":`+dark+`,"favicon":`+fav+`}`); rec.Code != 204 {
+		t.Fatalf("config: %d %s", rec.Code, rec.Body)
+	}
+	for name, want := range map[string]struct {
+		ct, csp string
+		body    []byte
+	}{
+		"logo":      {"image/svg+xml", svgCSP, svgData},
+		"logo-dark": {"image/png", "", pngData},
+		"favicon":   {"image/x-icon", "", icoData},
+	} {
+		p := "/_kigumi/cap/ui.v1/" + name
+		rec := do(s, "GET", p, "")
+		if rec.Code != 200 || rec.Header().Get("Content-Type") != want.ct || rec.Body.String() != string(want.body) {
+			t.Errorf("%s: %d %q", name, rec.Code, rec.Header().Get("Content-Type"))
+		}
+		if got := rec.Header().Get("Content-Security-Policy"); got != want.csp {
+			t.Errorf("%s csp %q", name, got)
+		}
+		if rec.Header().Get("Cache-Control") != "no-cache" {
+			t.Errorf("%s cache-control %q", name, rec.Header().Get("Cache-Control"))
+		}
+		et := rec.Header().Get("ETag")
+		if len(et) != 18 {
+			t.Errorf("%s etag %q", name, et)
+		}
+		if r := do(s, "GET", p, "", "If-None-Match", et); r.Code != 304 || r.Body.Len() != 0 {
+			t.Errorf("%s inm: %d", name, r.Code)
+		}
+		if h := do(s, "HEAD", p, ""); h.Code != 200 || h.Body.Len() != 0 || h.Header().Get("ETag") != et {
+			t.Errorf("%s head: %d", name, h.Code)
+		}
+	}
+	js := do(s, "GET", "/_kigumi/cap/ui.v1/shell.js", "").Body.String()
+	if !strings.Contains(js, `const CONFIG = {"favicon":"/_kigumi/ui/favicon","logo":"/_kigumi/ui/logo","logoDark":"/_kigumi/ui/logo-dark","title":"kigumi"};`) {
+		t.Errorf("shell.js config: %q", js[:200])
+	}
+	logoETag := do(s, "GET", "/_kigumi/cap/ui.v1/logo", "").Header().Get("ETag")
+
+	// Without a favicon the logo stands in; without logoDark there is none.
+	other := writeFile(t, "other.png", pngData)
+	if rec := do(s, "PUT", "/_kigumi/config", `{"logo":`+other+`}`); rec.Code != 204 {
+		t.Fatalf("config2: %d %s", rec.Code, rec.Body)
+	}
+	js = do(s, "GET", "/_kigumi/cap/ui.v1/shell.js", "").Body.String()
+	if !strings.Contains(js, `const CONFIG = {"favicon":"/_kigumi/ui/logo","logo":"/_kigumi/ui/logo","title":"kigumi"};`) {
+		t.Errorf("shell.js config: %q", js[:200])
+	}
+	rec := do(s, "GET", "/_kigumi/cap/ui.v1/logo", "")
+	if rec.Header().Get("ETag") == logoETag || rec.Header().Get("Content-Type") != "image/png" || rec.Header().Get("Content-Security-Policy") != "" {
+		t.Errorf("new logo: etag %q type %q", rec.Header().Get("ETag"), rec.Header().Get("Content-Type"))
+	}
+	for _, name := range []string{"logo-dark", "favicon"} {
+		if rec := do(s, "GET", "/_kigumi/cap/ui.v1/"+name, ""); rec.Code != 404 {
+			t.Errorf("%s after removal: %d", name, rec.Code)
+		}
+	}
+
+	// No branding: no images and the shell config as before.
+	do(s, "PUT", "/_kigumi/config", `{}`)
+	if rec := do(s, "GET", "/_kigumi/cap/ui.v1/logo", ""); rec.Code != 404 {
+		t.Errorf("logo without config: %d", rec.Code)
+	}
+	if js := do(s, "GET", "/_kigumi/cap/ui.v1/shell.js", "").Body.String(); !strings.Contains(js, `const CONFIG = {"title":"kigumi"};`) {
+		t.Error("shell.js config changed without branding")
+	}
+}
+
+func TestShellBranding(t *testing.T) {
+	js, css := renderedFiles(t)
+	render := block(js, "#render() {")
+	if render == "" {
+		t.Fatal("shell.js has no #render")
+	}
+	// One brand element, used by both the bare and the full header; the logo
+	// replaces the letter mark and keeps the title.
+	for _, want := range []string{
+		`r.logo = LOGO ? h("img", { class: "logo", src: logoFor(effectiveTheme()), alt: "" }) : null;`,
+		`r.logo ?? h("span", { class: "mark", "aria-hidden": "true" }, TITLE.charAt(0).toUpperCase()), h("span", {}, TITLE));`,
+		`h("header", { part: "header" }, brand, r.theme)`,
+		`h("header", { part: "header" }, r.menu, r.rail, brand, r.theme, r.user)`,
+	} {
+		if !strings.Contains(render, want) {
+			t.Errorf("#render lacks %q", want)
+		}
+	}
+	if strings.Count(render, "const brand") != 1 {
+		t.Error("expected exactly one brand element")
+	}
+	// The dark logo follows the theme in effect.
+	if !strings.Contains(js, `const logoFor = (theme) => (theme === "dark" && LOGO_DARK) || LOGO;`) {
+		t.Error("shell.js has no logoFor")
+	}
+	if sync := block(js, "#syncTheme() {"); !strings.Contains(sync, `logo.setAttribute("src", logoFor(shown))`) {
+		t.Errorf("#syncTheme does not switch the logo: %q", sync)
+	}
+	// The favicon is added only when configured and the page has none.
+	if !strings.Contains(js, `if (FAVICON && !document.querySelector('link[rel~="icon" i]')) {`) ||
+		!strings.Contains(js, `document.head?.append(h("link", { rel: "icon", href: FAVICON }));`) {
+		t.Error("shell.js does not set the favicon")
+	}
+	for _, want := range []string{"const LOGO = CONFIG.logo;", "const LOGO_DARK = CONFIG.logoDark;", "const FAVICON = CONFIG.favicon;",
+		".logo { display: block; flex: none; height: var(--k-logo-height, 1.6rem);"} {
+		if !strings.Contains(js, want) {
+			t.Errorf("shell.js lacks %q", want)
+		}
+	}
+	if !strings.Contains(block(css, ":root {"), "--k-logo-height: 1.6rem;") {
+		t.Error("kit.css lacks the logo-height default")
+	}
+}
+
+// The examples named in the README must be accepted.
+func TestExamplesAreValid(t *testing.T) {
+	c, err := parseConfig([]byte(`{"logo":"examples/logo.svg","logoDark":"examples/logo-dark.svg","css":"examples/brand.css"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.logo.contentType != "image/svg+xml" || c.logoDark.contentType != "image/svg+xml" || len(c.css) == 0 {
+		t.Errorf("examples: %q %q %d", c.logo.contentType, c.logoDark.contentType, len(c.css))
+	}
+}
