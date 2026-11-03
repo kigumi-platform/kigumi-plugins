@@ -45,6 +45,11 @@
   color-scheme: light dark;
 }
 
+/* The sidebar collapsed to icons (shell.js sets this from the user's choice). */
+:root[data-k-nav="rail"] {
+  --k-shell-side: 3.6rem;
+}
+
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     --k-bg: #0c0c0e;
