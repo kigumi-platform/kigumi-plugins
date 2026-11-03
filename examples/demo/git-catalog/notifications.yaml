@@ -1,0 +1,17 @@
+# Served by catalog-source-git from a repository run.sh makes from this
+# directory. Its owner, system and dependencies live in the catalog-source-fs
+# example catalog, so the relations cross sources.
+apiVersion: kigumi/v1
+kind: Component
+metadata:
+  name: notifications
+  title: Notifications
+  description: Sends payment receipts by email
+  tags: [go]
+spec:
+  type: service
+  lifecycle: experimental
+  owner: dev
+  system: billing
+  dependsOn: [payments]
+  consumesApis: [payments-api]

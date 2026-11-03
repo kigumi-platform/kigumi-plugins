@@ -41,3 +41,39 @@ func TestExamplesLoad(t *testing.T) {
 		t.Errorf("without extraKinds: %d problems, want 3: %v", len(x.problems), x.problems)
 	}
 }
+
+// The demo's git catalog refers to entities of the example catalog; merged,
+// with the example catalog first as in the demo, they load cleanly and the
+// relations cross sources.
+func TestDemoCatalogsMerge(t *testing.T) {
+	const gitCatalog = "../examples/demo/git-catalog"
+	for _, dir := range []string{examples, gitCatalog} {
+		if _, err := os.Stat(dir); err != nil {
+			t.Skip("demo catalog not found:", err)
+		}
+	}
+	var sources []*sourceState
+	for _, src := range [][2]string{{"catalog-source-fs", examples}, {"catalog-source-git", gitCatalog}} {
+		docs, probs, err := parseDocuments(src[0], readSourceDir(src[1]))
+		if err != nil {
+			t.Fatal(err)
+		}
+		sources = append(sources, &sourceState{name: src[0], docs: docs, problems: probs})
+	}
+	x := buildFromSources("", sources, []string{"Role", "RoleBinding", "Policy"})
+	if len(x.problems) != 0 {
+		t.Fatalf("problems: %v", x.problems)
+	}
+	n := x.get("component:default/notifications")
+	if n == nil || n.Source != "catalog-source-git:notifications.yaml" {
+		t.Fatalf("%+v", n)
+	}
+	for _, want := range []Relation{{"ownedBy", "group:default/dev"}, {"dependsOn", "component:default/payments"}, {"partOf", "system:default/billing"}} {
+		if !slices.Contains(n.Relations, want) {
+			t.Errorf("notifications lacks %v: %v", want, n.Relations)
+		}
+	}
+	if p := x.get("component:default/payments"); !slices.Contains(p.Relations, Relation{"dependencyOf", "component:default/notifications"}) {
+		t.Errorf("payments relations: %v", p.Relations)
+	}
+}
