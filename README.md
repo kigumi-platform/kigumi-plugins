@@ -7,7 +7,9 @@ First-party plugins for [kigumi](https://github.com/kigumi/kigumi), a minimal, p
 | Plugin | Provides | Status | Description |
 |---|---|---|---|
 | `auth-basic` | `auth.v1` | in development | Username and password login. Users are kept in the plugin's data directory and managed with its `auth-basic users ...` CLI. Login form at `/auth/login` with a session cookie; HTTP Basic for API clients. |
-| `catalog-fs` | `catalog.v1` | in development | Software catalog read from Backstage-compatible YAML files in a directory, with a read-only UI at `/catalog`. Filters reads through `permission.v1` when a provider is installed. |
+| [`catalog`](catalog/README.md) | `catalog.v1` | in development | Software catalog merged from every catalog source, with a read-only UI at `/catalog`: entities, relations across sources, filters, graph and problems. Filters reads through `permission.v1` when a provider is installed. Requires `catalog-source.v1`. |
+| [`catalog-source-fs`](catalog-source-fs/README.md) | `catalog-source.v1` | in development | Catalog source: Backstage-compatible YAML files in a directory. |
+| [`catalog-source-git`](catalog-source-git/README.md) | `catalog-source.v1` | in development | Catalog source: Backstage-compatible YAML files in a git repository, cloned and fetched with the `git` CLI. |
 | [`permission-rbac`](permission-rbac/README.md) | `permission.v1` | in development | Roles, role bindings and allow/deny policies with CEL conditions, read from YAML files. Default deny; read-only policy UI at `/permissions`. |
 | [`ui-shell`](ui-shell/README.md) | `ui.v1` | in development | Page chrome (`<kigumi-shell>`), `kit.css` styles, icons and a home page at `/home/`. Optional; without it every plugin page still works, unstyled. |
 
@@ -15,16 +17,20 @@ More plugins will be added here as they are written.
 
 ## Try it
 
-`examples/demo` runs all four plugins together (auth-basic, catalog-fs, permission-rbac and ui-shell): login with auth-basic, users,
-groups and software from the catalog-fs example catalog, and permission-rbac
-policies from files and from the catalog. Build core (`make build` in the
-kigumi repo), then:
+`examples/demo` runs all the plugins together (auth-basic, catalog with
+catalog-source-fs and catalog-source-git, permission-rbac and ui-shell): login
+with auth-basic, users, groups and software from the catalog-source-fs example
+catalog plus a component from a local git repository that refers to them, and
+permission-rbac policies from files and from the catalog. Build core (`make
+build` in the kigumi repo), then:
 
 ```sh
 KIGUMI=/path/to/kigumi/bin/kigumi examples/demo/run.sh
 ```
 
-`run.sh` builds the plugins, creates the users and starts core on
+`run.sh` needs `git`. It builds the plugins, creates the users, commits
+`examples/demo/git-catalog/` to a repository in `examples/demo/data/` for
+catalog-source-git, and starts core on
 http://127.0.0.1:8080. Log in as `alice` / `alicepass` (admins: sees everything)
 or `bob` / `bobpass1` (dev: no `/permissions` page, no `tier: restricted`
 components, no policy entities). Runtime data goes to `examples/demo/data/`;
@@ -35,7 +41,7 @@ Each plugin also has its own `examples/` directory:
 | Path | What it is |
 |---|---|
 | `auth-basic/examples/` | Smallest setup: login only, users and groups kept by auth-basic, and a script that creates two users. |
-| `catalog-fs/examples/catalog/` | Example catalog: groups, users, a system, components, and Role/RoleBinding/Policy entities in `kigumi-system` for the permission-rbac catalog source. |
+| `catalog-source-fs/examples/catalog/` | Example catalog: groups, users, a system, components, and Role/RoleBinding/Policy entities in `kigumi-system` for the permission-rbac catalog source. |
 | `permission-rbac/examples/policies/` | Starter policy set. |
 
 ## Naming
@@ -46,7 +52,9 @@ Authentication plugins are named `auth-<method>`, one plugin per login method:
 - `auth-sso`: generic OIDC (planned)
 - `auth-ms-entra`: Microsoft Entra ID (planned)
 
-You install one auth plugin per deployment. Credentials stay with the auth plugin, in its own data directory. User profile and group membership will come from catalog `User` and `Group` entities from `catalog-fs`; if no catalog is installed, the auth plugin is the only source of identity.
+You install one auth plugin per deployment. Credentials stay with the auth plugin, in its own data directory. With `auth.users: catalog`, user profile and group membership come from catalog `User` and `Group` entities instead; if no catalog is installed, the auth plugin is the only source of identity.
+
+Catalog sources are named `catalog-source-<where>` (`catalog-source-fs`, `catalog-source-git`): they provide `catalog-source.v1`, and the one `catalog` plugin merges all of them.
 
 ## Layout
 
