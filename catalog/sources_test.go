@@ -1,0 +1,296 @@
+package main
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"strings"
+	"testing"
+)
+
+// twoSources configures s with sources a (groups) and b (a component owned
+// by a group in a and depending on a component in a).
+func twoSources(t *testing.T, s *server) (rootA, rootB string) {
+	t.Helper()
+	rootA, rootB = t.TempDir(), t.TempDir()
+	writeFile(t, rootA, "org.yaml", group("team-a")+"---\napiVersion: kigumi/v1\nkind: Component\nmetadata: {name: ledger}\nspec: {owner: team-a}\n")
+	writeFile(t, rootB, "services/payments.yaml", "apiVersion: kigumi/v1\nkind: Component\nmetadata: {name: payments}\nspec: {owner: team-a, dependsOn: [ledger]}\n")
+	coreOf(s).setSources("catalog-source-fs", rootA, "catalog-source-git", rootB)
+	applyAndWait(t, s, `{}`)
+	return rootA, rootB
+}
+
+func problemTexts(x *index) []string {
+	var out []string
+	for _, p := range x.problems {
+		out = append(out, p.Source+":"+itoa(p.Line)+" "+p.Message)
+	}
+	return out
+}
+
+func TestSourcesMergedWithCrossSourceRelations(t *testing.T) {
+	s, _ := newTestServer(t)
+	twoSources(t, s)
+	x := s.index()
+	if len(x.problems) != 0 {
+		t.Fatalf("problems: %v", problemTexts(x))
+	}
+	p := x.get("component:default/payments")
+	if p == nil || p.Source != "catalog-source-git:services/payments.yaml" || p.Line != 1 {
+		t.Fatalf("%+v", p)
+	}
+	if g := x.get("group:default/team-a"); g == nil || g.Source != "catalog-source-fs:org.yaml" {
+		t.Fatalf("%+v", g)
+	}
+	if !slices.Contains(p.Relations, Relation{"ownedBy", "group:default/team-a"}) || !slices.Contains(p.Relations, Relation{"dependsOn", "component:default/ledger"}) {
+		t.Fatalf("payments relations: %v", p.Relations)
+	}
+	if l := x.get("component:default/ledger"); !slices.Contains(l.Relations, Relation{"dependencyOf", "component:default/payments"}) {
+		t.Fatalf("ledger relations: %v", l.Relations)
+	}
+	if g := x.get("group:default/team-a"); !slices.Contains(g.Relations, Relation{"ownerOf", "component:default/payments"}) {
+		t.Fatalf("group relations: %v", g.Relations)
+	}
+	if bad := coreOf(s).bad; len(bad) != 0 {
+		t.Fatalf("calls without the plugin token or with an identity: %v", bad)
+	}
+
+	// The UI says where each entity came from.
+	body := get(s, "/catalog/component/default/payments").Body.String()
+	if !strings.Contains(body, "catalog-source-git:services/payments.yaml:1") {
+		t.Errorf("entity page does not show the source")
+	}
+	if body := get(s, "/catalog/component/default/payments/source").Body.String(); !strings.Contains(body, "catalog-source-git:services/payments.yaml:1") {
+		t.Errorf("source page does not show the source")
+	}
+}
+
+func TestDuplicateAcrossSourcesFirstSourceWins(t *testing.T) {
+	s, _ := newTestServer(t)
+	rootA, rootB := t.TempDir(), t.TempDir()
+	writeFile(t, rootA, "z.yaml", group("dup"))
+	writeFile(t, rootB, "a.yaml", "# leading comment\n"+group("dup"))
+	coreOf(s).setSources("first", rootA, "second", rootB)
+	applyAndWait(t, s, `{}`)
+	x := s.index()
+	if e := x.get("group:default/dup"); e == nil || e.Source != "first:z.yaml" {
+		t.Fatalf("%+v", e)
+	}
+	got := problemTexts(x)
+	if len(got) != 1 || got[0] != "second:a.yaml:2 duplicate entity group:default/dup, already defined in first:z.yaml:1" {
+		t.Fatalf("%v", got)
+	}
+}
+
+func TestDuplicateWithinSourceFirstLocationWins(t *testing.T) {
+	s, _ := newTestServer(t)
+	root := t.TempDir()
+	dup := "apiVersion: kigumi/v1\nkind: Component\nmetadata: {name: svc, title: %s}\n"
+	writeFile(t, root, "b/x.yaml", strings.Replace(dup, "%s", "second", 1))
+	writeFile(t, root, "a/x.yaml", strings.Replace(dup, "%s", "first", 1))
+	configure(t, s, root, "")
+	x := s.index()
+	if e := x.get("component:default/svc"); e == nil || e.Metadata.Title != "first" {
+		t.Fatalf("%+v", e)
+	}
+	if got := problemTexts(x); len(got) != 1 || !strings.Contains(got[0], testSource+":b/x.yaml:1 duplicate") || !strings.Contains(got[0], testSource+":a/x.yaml:1") {
+		t.Fatalf("%v", got)
+	}
+}
+
+func TestFailingSourceKeepsLastDocuments(t *testing.T) {
+	s, ft := newTestServer(t)
+	twoSources(t, s)
+	c := coreOf(s)
+	c.setFail("catalog-source-git", 503)
+	ft.tick()
+	x := s.index()
+	if x.get("component:default/payments") == nil {
+		t.Fatal("documents of a failing source dropped")
+	}
+	if got := problemTexts(x); len(got) != 1 || got[0] != "catalog-source-git:0 source catalog-source-git unavailable: 503 provider_unavailable: x" {
+		t.Fatalf("%v", got)
+	}
+	// Still failing the same way: nothing to rebuild.
+	ft.tick()
+	if s.index() != x {
+		t.Fatal("rebuilt without a change")
+	}
+	c.setFail("catalog-source-git", 0)
+	ft.tick()
+	if got := problemTexts(s.index()); len(got) != 0 {
+		t.Fatalf("problem kept after recovery: %v", got)
+	}
+}
+
+func TestSourceNeverAnsweredIsProblemAndHealthy(t *testing.T) {
+	s, _ := newTestServer(t)
+	c := coreOf(s)
+	c.setSources("down", t.TempDir())
+	c.setFail("down", 502)
+	applyAndWait(t, s, `{}`)
+	if got := problemTexts(s.index()); len(got) != 1 || !strings.Contains(got[0], "source down unavailable: 502") {
+		t.Fatalf("%v", got)
+	}
+	// It answered, with an error: the catalog is ready, without it.
+	if code := call(s, "GET", "/_kigumi/health", "", testToken).Code; code != 200 {
+		t.Fatalf("health %d", code)
+	}
+}
+
+func TestBadAnswerIsProblem(t *testing.T) {
+	s, _ := newTestServer(t)
+	bad := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/_kigumi/providers/") {
+			w.Write([]byte(`{"items":[{"name":"odd","status":"ready"}]}`))
+			return
+		}
+		w.Write([]byte(`{"items": [`))
+	}))
+	t.Cleanup(bad.Close)
+	s.sourceCore = bad.URL
+	applyAndWait(t, s, `{}`)
+	if got := problemTexts(s.index()); len(got) != 1 || !strings.Contains(got[0], "source odd unavailable: malformed answer") {
+		t.Fatalf("%v", got)
+	}
+}
+
+func TestSourceRemovedFromListIsDropped(t *testing.T) {
+	s, ft := newTestServer(t)
+	rootA, _ := twoSources(t, s)
+	coreOf(s).setSources("catalog-source-fs", rootA)
+	ft.tick()
+	x := s.index()
+	if x.get("component:default/payments") != nil || x.get("component:default/ledger") == nil {
+		t.Fatal("entities of a removed source still listed")
+	}
+}
+
+func TestUnchangedSourceAnswers304AndNothingIsRebuilt(t *testing.T) {
+	s, ft := newTestServer(t)
+	root := t.TempDir()
+	writeFile(t, root, "a.yaml", group("one"))
+	configure(t, s, root, "")
+	first := s.index()
+	ft.tick()
+	ft.tick()
+	if s.index() != first {
+		t.Fatal("rebuilt without a change")
+	}
+	calls, full := coreOf(s).counts(testSource)
+	if calls < 3 || full != 1 {
+		t.Fatalf("%d calls, %d full answers: If-None-Match not sent", calls, full)
+	}
+}
+
+func TestNotHealthyUntilEverySourceAnswered(t *testing.T) {
+	s, _ := newTestServer(t)
+	c := coreOf(s)
+	c.setSources("slow", t.TempDir())
+	hold := make(chan struct{})
+	c.mu.Lock()
+	c.hold = hold
+	c.mu.Unlock()
+	if err := s.applyConfig([]byte(`{}`)); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "documents call", func() bool { n, _ := c.counts("slow"); return n == 1 })
+	if code := call(s, "GET", "/_kigumi/health", "", testToken).Code; code != 503 {
+		t.Fatalf("health %d while a source has not answered", code)
+	}
+	if code := call(s, "GET", "/_kigumi/cap/catalog.v1/entities", "", testToken).Code; code != 503 {
+		t.Fatalf("entities %d before the first poll", code)
+	}
+	close(hold)
+	eventually(t, "healthy", func() bool { return call(s, "GET", "/_kigumi/health", "", testToken).Code == 200 })
+}
+
+func TestProviderListFailure(t *testing.T) {
+	s, ft := newTestServer(t)
+	c := coreOf(s)
+	root := t.TempDir()
+	writeFile(t, root, "a.yaml", group("one"))
+	c.setSources(testSource, root)
+	c.mu.Lock()
+	c.listStatus = 503
+	c.mu.Unlock()
+	applyAndWait(t, s, `{}`)
+	if got := problemTexts(s.index()); len(got) != 1 || !strings.Contains(got[0], ":0 cannot list catalog sources: 503 starting") {
+		t.Fatalf("%v", got)
+	}
+	if code := call(s, "GET", "/_kigumi/health", "", testToken).Code; code != 503 {
+		t.Fatalf("health %d before the sources were listed", code)
+	}
+	c.mu.Lock()
+	c.listStatus = 0
+	c.mu.Unlock()
+	ft.tick()
+	if s.index().get("group:default/one") == nil || len(s.index().problems) != 0 {
+		t.Fatalf("%v", problemTexts(s.index()))
+	}
+	if code := call(s, "GET", "/_kigumi/health", "", testToken).Code; code != 200 {
+		t.Fatalf("health %d", code)
+	}
+
+	// A later failure keeps the sources it knew.
+	c.mu.Lock()
+	c.listStatus = 503
+	c.mu.Unlock()
+	ft.tick()
+	if s.index().get("group:default/one") == nil || len(s.index().problems) != 1 {
+		t.Fatalf("%v", problemTexts(s.index()))
+	}
+}
+
+func TestSourceProblemsAreListed(t *testing.T) {
+	s, _ := newTestServer(t)
+	root := t.TempDir()
+	writeFile(t, root, "ok.yaml", group("one"))
+	writeFile(t, root, "broken.yaml", "kind: [unclosed\n")
+	configure(t, s, root, "")
+	got := problemTexts(s.index())
+	if len(got) != 1 || !strings.HasPrefix(got[0], testSource+":broken.yaml:0 invalid YAML") {
+		t.Fatalf("%v", got)
+	}
+}
+
+func TestNoCoreIsProblem(t *testing.T) {
+	s, _ := newTestServer(t)
+	s.sourceCore = ""
+	applyAndWait(t, s, `{}`)
+	if got := problemTexts(s.index()); len(got) != 1 || !strings.Contains(got[0], "KIGUMI_CORE is not set") {
+		t.Fatalf("%v", got)
+	}
+}
+
+func TestDocumentsKeepYAMLTypes(t *testing.T) {
+	raw := `{"items":[
+	  {"location":"a.yaml","line":3,"document":{"apiVersion":"kigumi/v1","kind":"Component","metadata":{"name":"x","labels":{"n":"1"}},"spec":{"replicas":3,"ratio":0.5,"big":12345678901234567,"on":true,"owner":"team-a"}}},
+	  {"location":"a.yaml","line":9,"document":null},
+	  {"location":"b.yaml","line":1,"document":["not","a","mapping"]},
+	  {"location":"c.yaml","line":1,"document":{"apiVersion":"kigumi/v1","kind":"Group","metadata":{"name":["x"]}}}
+	],"problems":[{"location":"d.yaml","line":2,"message":"invalid YAML: bad"}]}`
+	docs, probs, err := parseDocuments("src", []byte(raw))
+	if err != nil || len(docs) != 3 || len(probs) != 1 || probs[0] != (Problem{"src:d.yaml", 2, "invalid YAML: bad"}) {
+		t.Fatalf("%v %d %v", err, len(docs), probs)
+	}
+	x := buildFromSources("", []*sourceState{{name: "src", docs: docs, problems: probs}}, nil)
+	e := x.get("component:default/x")
+	if e == nil || e.Line != 3 || e.Source != "src:a.yaml" {
+		t.Fatalf("%+v", e)
+	}
+	if e.Spec["replicas"] != 3 || e.Spec["ratio"] != 0.5 || e.Spec["big"] != 12345678901234567 || e.Spec["on"] != true || e.Spec["owner"] != "group:default/team-a" {
+		t.Fatalf("spec types: %#v", e.Spec)
+	}
+	got := strings.Join(problemTexts(x), "\n")
+	for _, want := range []string{"src:b.yaml:1 document is not a mapping", "src:c.yaml:1 invalid entity: unmarshal errors:\n  cannot unmarshal !!seq into string"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("missing %q in\n%s", want, got)
+		}
+	}
+	b, _ := json.Marshal(e)
+	if !strings.Contains(string(b), `"replicas":3}`) {
+		t.Errorf("%s", b)
+	}
+}

@@ -1,0 +1,272 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"regexp"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+)
+
+const (
+	pluginVersion  = "0.1.0"
+	maxBodyBytes   = 1 << 20
+	defaultRefresh = 10 * time.Second
+	minRefresh     = time.Second
+)
+
+var extraKindRE = regexp.MustCompile(`^[A-Z][A-Za-z0-9]*$`)
+
+type config struct {
+	Refresh    time.Duration
+	ExtraKinds []string
+}
+
+type server struct {
+	token [sha256.Size]byte // sha256 of the bearer token, compared in constant time
+	api   *http.ServeMux
+	// newTicker is replaceable so tests can drive polling without sleeping.
+	newTicker func(time.Duration) (<-chan time.Time, func())
+
+	idx          atomic.Pointer[index] // nil until configured and the first poll done
+	sourcesReady atomic.Bool           // every source listed at start has answered once
+
+	// core is core's local URL for capability calls; empty means permissions
+	// cannot be enforced. The npMu fields remember core's answer that nobody
+	// provides permission.v1 for a short while (see authz.go); a config push
+	// resets them.
+	core      string
+	coreToken string
+	client    *http.Client
+	now       func() time.Time // replaceable for tests
+	npMu      sync.Mutex
+	npGen     uint64
+	npUntil   time.Time
+
+	// sourceCore is core's local URL for listing and calling catalog-source.v1
+	// providers (see sources.go). It is the same URL as core; tests set them
+	// apart to read sources without enforcing permissions.
+	sourceCore   string
+	sourceClient *http.Client
+
+	mu     sync.Mutex
+	cur    *poller
+	cancel context.CancelFunc // stops the current poll loop
+	wg     sync.WaitGroup
+}
+
+func newServer(token string) *server {
+	s := &server{token: sha256.Sum256([]byte(token)), newTicker: realTicker, coreToken: token, now: time.Now,
+		client: &http.Client{Timeout: authorizeTimeout}, sourceClient: &http.Client{Timeout: sourceTimeout}}
+	s.api = http.NewServeMux()
+	s.api.HandleFunc("GET /_kigumi/manifest", s.handleManifest)
+	s.api.HandleFunc("GET /_kigumi/health", s.handleHealth)
+	s.api.HandleFunc("PUT /_kigumi/config", s.handleConfig)
+	s.api.HandleFunc("GET /_kigumi/cap/catalog.v1/entities", s.handleEntities)
+	s.api.HandleFunc("GET /_kigumi/cap/catalog.v1/entities/{kind}/{namespace}/{name}", s.handleEntity)
+	s.api.HandleFunc("GET /_kigumi/cap/catalog.v1/problems", s.handleProblems)
+	s.api.HandleFunc("/_kigumi/", func(w http.ResponseWriter, r *http.Request) {
+		writeError(w, http.StatusNotFound, "not_found", "no such endpoint")
+	})
+	return s
+}
+
+func realTicker(d time.Duration) (<-chan time.Time, func()) {
+	t := time.NewTicker(d)
+	return t.C, t.Stop
+}
+
+// Close stops the poll loop and waits for it.
+func (s *server) Close() {
+	s.mu.Lock()
+	if s.cancel != nil {
+		s.cancel()
+	}
+	s.mu.Unlock()
+	s.wg.Wait()
+}
+
+// index returns the current snapshot, or nil before configuration.
+func (s *server) index() *index { return s.idx.Load() }
+
+// ServeHTTP checks the bearer token on every request before routing.
+func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if !s.tokenOK(r) {
+		w.Header().Set("WWW-Authenticate", "Bearer")
+		writeError(w, http.StatusUnauthorized, "unauthorized", "missing or invalid plugin token")
+		return
+	}
+	if strings.HasPrefix(r.URL.Path, "/_kigumi/") {
+		s.api.ServeHTTP(w, r)
+		return
+	}
+	s.serveUI(w, r)
+}
+
+func (s *server) tokenOK(r *http.Request) bool {
+	h := r.Header.Get("Authorization")
+	const prefix = "Bearer "
+	if len(h) <= len(prefix) || !strings.EqualFold(h[:len(prefix)], prefix) {
+		return false
+	}
+	got := sha256.Sum256([]byte(h[len(prefix):]))
+	return subtle.ConstantTimeCompare(got[:], s.token[:]) == 1
+}
+
+func writeJSON(w http.ResponseWriter, code int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(code)
+	json.NewEncoder(w).Encode(v)
+}
+
+func writeError(w http.ResponseWriter, code int, errCode, msg string) {
+	writeJSON(w, code, map[string]any{"error": map[string]string{"code": errCode, "message": msg}})
+}
+
+// ---- config ----
+
+func parseConfig(raw []byte) (*config, error) {
+	var in struct {
+		Refresh    *string   `json:"refresh"`
+		ExtraKinds *[]string `json:"extraKinds"`
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&in); err != nil {
+		return nil, fmt.Errorf("invalid config: %w", err)
+	}
+	if dec.More() {
+		return nil, errors.New("invalid config: trailing data")
+	}
+	c := &config{Refresh: defaultRefresh}
+	if in.Refresh != nil {
+		d, err := time.ParseDuration(*in.Refresh)
+		if err != nil || d < minRefresh {
+			return nil, fmt.Errorf("invalid refresh %q: want a Go duration of at least 1s, such as 10s", *in.Refresh)
+		}
+		c.Refresh = d
+	}
+	if in.ExtraKinds != nil {
+		seen := map[string]bool{}
+		for _, k := range *in.ExtraKinds {
+			if !extraKindRE.MatchString(k) {
+				return nil, fmt.Errorf("invalid extraKinds entry %q: want a name such as Role (letters and digits, starting with a capital)", k)
+			}
+			if seen[strings.ToLower(k)] {
+				return nil, fmt.Errorf("invalid extraKinds: %q is listed twice (kinds are case-insensitive)", k)
+			}
+			seen[strings.ToLower(k)] = true
+		}
+		c.ExtraKinds = *in.ExtraKinds
+	}
+	return c, nil
+}
+
+// applyConfig validates raw and starts polling the sources with it: once
+// straight away, then every refresh. A config replaces any earlier one (whose
+// index keeps being served until the new one has polled once); an invalid one
+// changes nothing.
+func (s *server) applyConfig(raw []byte) error {
+	c, err := parseConfig(raw)
+	if err != nil {
+		return err
+	}
+	p := &poller{cfg: c}
+	s.resetNoProvider() // ask core again whether permission.v1 is provided
+
+	ctx, cancel := context.WithCancel(context.Background())
+	s.mu.Lock()
+	if s.cancel != nil {
+		s.cancel()
+	}
+	s.cur, s.cancel = p, cancel
+	ticks, stop := s.newTicker(c.Refresh)
+	s.wg.Add(1)
+	s.mu.Unlock()
+
+	go func() {
+		defer s.wg.Done()
+		defer stop()
+		s.poll(ctx, p)
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticks:
+				s.poll(ctx, p)
+			}
+		}
+	}()
+	return nil
+}
+
+// poll runs one round for p and publishes its result while p is still the
+// current poller.
+func (s *server) poll(ctx context.Context, p *poller) {
+	idx, listed := s.round(ctx, p)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.cur != p || ctx.Err() != nil {
+		return
+	}
+	if idx != nil {
+		s.idx.Store(idx)
+	}
+	if listed {
+		s.sourcesReady.Store(true)
+	}
+}
+
+func (s *server) handleConfig(w http.ResponseWriter, r *http.Request) {
+	raw, err := io.ReadAll(io.LimitReader(r.Body, maxBodyBytes))
+	if err == nil {
+		err = s.applyConfig(raw)
+	}
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_config", err.Error())
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *server) handleHealth(w http.ResponseWriter, r *http.Request) {
+	switch {
+	case s.index() == nil:
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"status": "not configured"})
+	case !s.sourcesReady.Load():
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"status": "waiting for sources"})
+	default:
+		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+	}
+}
+
+func (s *server) handleManifest(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]any{
+		"apiVersion":  "kigumi/v1",
+		"name":        "catalog",
+		"version":     pluginVersion,
+		"description": "Software catalog merged from every catalog-source.v1 provider, with a read-only UI",
+		"provides":    []string{"catalog.v1"},
+		"requires":    []string{"catalog-source.v1"},
+		"optional":    []string{"permission.v1"},
+		"mount":       "/catalog",
+		"ui":          map[string]any{"entry": "/", "nav": map[string]any{"label": "Catalog", "icon": "list", "order": 10}},
+		"configSchema": map[string]any{
+			"type":                 "object",
+			"additionalProperties": false,
+			"properties": map[string]any{
+				"refresh":    map[string]any{"type": "string", "default": "10s", "description": "How often to poll the sources, as a Go duration of at least 1s"},
+				"extraKinds": map[string]any{"type": "array", "items": map[string]any{"type": "string", "pattern": extraKindRE.String()}, "default": []string{}, "description": "Additional entity kinds to load and serve as-is, without kind-specific validation or relations"},
+			},
+		},
+	})
+}

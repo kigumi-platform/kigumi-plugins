@@ -1,5 +1,6 @@
-// Command catalog-fs is a kigumi plugin providing catalog.v1 from
-// Backstage-compatible YAML files in a directory, with a small read-only UI.
+// Command catalog-fs is a kigumi catalog source: it provides
+// catalog-source.v1 with the YAML documents of files in a directory, for the
+// catalog plugin to merge.
 package main
 
 import (
@@ -24,8 +25,7 @@ const usage = `usage:
   catalog-fs -h               show this help
 
 Environment: KIGUMI_TOKEN (required), KIGUMI_LISTEN (unix:<path>, overrides
--listen), KIGUMI_CONFIG (JSON config; core also pushes it over HTTP), KIGUMI_CORE
-(core's local URL, used to ask permission.v1 which entities a user may read).
+-listen), KIGUMI_CONFIG (JSON config; core also pushes it over HTTP).
 `
 
 func main() {
@@ -35,7 +35,7 @@ func main() {
 func realMain(args []string, getenv func(string) string, stdout, stderr io.Writer) int {
 	flags := flag.NewFlagSet("catalog-fs", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
-	listenAddr := flags.String("listen", "127.0.0.1:9101", "listen address (external mode)")
+	listenAddr := flags.String("listen", "127.0.0.1:9104", "listen address (external mode)")
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			fmt.Fprint(stdout, usage)
@@ -54,23 +54,18 @@ func realMain(args []string, getenv func(string) string, stdout, stderr io.Write
 	if l := getenv("KIGUMI_LISTEN"); l != "" {
 		addr = l
 	}
-	if err := runServer(addr, getenv("KIGUMI_TOKEN"), getenv("KIGUMI_CONFIG"), getenv("KIGUMI_CORE")); err != nil {
+	if err := runServer(addr, getenv("KIGUMI_TOKEN"), getenv("KIGUMI_CONFIG")); err != nil {
 		fmt.Fprintf(stderr, "catalog-fs: %v\n", err)
 		return 1
 	}
 	return 0
 }
 
-func runServer(addr, token, rawConfig, core string) error {
+func runServer(addr, token, rawConfig string) error {
 	if token == "" {
 		return errors.New("KIGUMI_TOKEN is required")
 	}
 	s := newServer(token)
-	s.core = strings.TrimRight(core, "/")
-	if s.core == "" {
-		slog.Warn("KIGUMI_CORE is not set; permissions are not enforced")
-	}
-	defer s.Close()
 	applyStartupConfig(s, rawConfig)
 
 	ln, cleanup, err := listen(addr)

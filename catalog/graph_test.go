@@ -11,7 +11,7 @@ func relIndex(t *testing.T, extra string) *index {
 	t.Helper()
 	root := t.TempDir()
 	writeFile(t, root, "all.yaml", relFixture+extra)
-	return loadAll(root, defaultInclude, nil)
+	return loadAll(root, nil, nil)
 }
 
 func nodeRefs(g *graphView) map[string]*graphNode {

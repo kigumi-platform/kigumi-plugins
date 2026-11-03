@@ -196,7 +196,7 @@ func TestProblemsEndpoint(t *testing.T) {
 	if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &out) != nil || len(out.Items) != 3 {
 		t.Fatalf("%d %s", rec.Code, rec.Body)
 	}
-	if out.Items[0].Source != "x.yaml" || out.Items[0].Line != 1 || !strings.Contains(out.Items[0].Message, "group:default/ghost") {
+	if out.Items[0].Source != testSource+":x.yaml" || out.Items[0].Line != 1 || !strings.Contains(out.Items[0].Message, "group:default/ghost") {
 		t.Errorf("%+v", out.Items[0])
 	}
 	if out.Items[1].Line != 6 || !strings.Contains(out.Items[1].Message, "apiVersion") || !strings.Contains(out.Items[2].Message, "metadata.name") {

@@ -2,110 +2,63 @@ package main
 
 import (
 	"bytes"
-	"context"
 	"crypto/sha256"
 	"crypto/subtle"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
-	"regexp"
+	"os"
 	"slices"
 	"strings"
 	"sync"
-	"sync/atomic"
-	"time"
 )
 
 const (
-	pluginVersion       = "0.1.0"
-	maxBodyBytes        = 1 << 20
-	defaultPollInterval = 5 * time.Second
-	minPollInterval     = time.Second
+	pluginVersion = "0.1.0"
+	maxBodyBytes  = 1 << 20
 )
-
-var extraKindRE = regexp.MustCompile(`^[A-Z][A-Za-z0-9]*$`)
 
 var defaultInclude = []string{"**/*.yaml", "**/*.yml"}
 
 type config struct {
-	Root         string
-	Include      []string
-	PollInterval time.Duration
-	ExtraKinds   []string
+	Root    string
+	Include []string
+	Exclude []string
 }
 
-// loader holds the state of one applied configuration. Reloads for it are
-// serialised; results are published only while it is still the current one.
-type loader struct {
-	cfg *config
-
-	mu       sync.Mutex
-	loaded   bool
-	lastOK   bool // root was readable at the last load
-	lastScan []fileInfo
+// answer is a documents answer as sent: the JSON body and its ETag.
+type answer struct {
+	body []byte
+	etag string
 }
 
 type server struct {
 	token [sha256.Size]byte // sha256 of the bearer token, compared in constant time
 	api   *http.ServeMux
-	// newTicker is replaceable so tests can drive polling without sleeping.
-	newTicker func(time.Duration) (<-chan time.Time, func())
 
-	idx atomic.Pointer[index] // nil until configured and first load done
-
-	// core is core's local URL for capability calls; empty means permissions
-	// cannot be enforced. The npMu fields remember core's answer that nobody
-	// provides permission.v1 for a short while (see authz.go); a config push
-	// resets them.
-	core      string
-	coreToken string
-	client    *http.Client
-	now       func() time.Time // replaceable for tests
-	npMu      sync.Mutex
-	npGen     uint64
-	npUntil   time.Time
-
-	mu     sync.Mutex
-	cur    *loader
-	cancel context.CancelFunc // stops the current poll loop
-	wg     sync.WaitGroup
+	// mu serialises reads of root; the fields below belong to the current config.
+	mu       sync.Mutex
+	cfg      *config
+	lastScan []fileInfo // the scan last read in full
+	last     *answer    // the answer for lastScan; nil until root was read once
 }
 
 func newServer(token string) *server {
-	s := &server{token: sha256.Sum256([]byte(token)), newTicker: realTicker, coreToken: token, now: time.Now, client: &http.Client{Timeout: authorizeTimeout}}
+	s := &server{token: sha256.Sum256([]byte(token))}
 	s.api = http.NewServeMux()
 	s.api.HandleFunc("GET /_kigumi/manifest", s.handleManifest)
 	s.api.HandleFunc("GET /_kigumi/health", s.handleHealth)
 	s.api.HandleFunc("PUT /_kigumi/config", s.handleConfig)
-	s.api.HandleFunc("GET /_kigumi/cap/catalog.v1/entities", s.handleEntities)
-	s.api.HandleFunc("GET /_kigumi/cap/catalog.v1/entities/{kind}/{namespace}/{name}", s.handleEntity)
-	s.api.HandleFunc("GET /_kigumi/cap/catalog.v1/problems", s.handleProblems)
-	s.api.HandleFunc("/_kigumi/", func(w http.ResponseWriter, r *http.Request) {
+	s.api.HandleFunc("GET /_kigumi/cap/catalog-source.v1/documents", s.handleDocuments)
+	s.api.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "not_found", "no such endpoint")
 	})
 	return s
 }
-
-func realTicker(d time.Duration) (<-chan time.Time, func()) {
-	t := time.NewTicker(d)
-	return t.C, t.Stop
-}
-
-// Close stops the poll loop.
-func (s *server) Close() {
-	s.mu.Lock()
-	if s.cancel != nil {
-		s.cancel()
-	}
-	s.mu.Unlock()
-	s.wg.Wait()
-}
-
-// index returns the current snapshot, or nil before configuration.
-func (s *server) index() *index { return s.idx.Load() }
 
 // ServeHTTP checks the bearer token on every request before routing.
 func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -114,11 +67,7 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnauthorized, "unauthorized", "missing or invalid plugin token")
 		return
 	}
-	if strings.HasPrefix(r.URL.Path, "/_kigumi/") {
-		s.api.ServeHTTP(w, r)
-		return
-	}
-	s.serveUI(w, r)
+	s.api.ServeHTTP(w, r)
 }
 
 func (s *server) tokenOK(r *http.Request) bool {
@@ -145,10 +94,9 @@ func writeError(w http.ResponseWriter, code int, errCode, msg string) {
 
 func parseConfig(raw []byte) (*config, error) {
 	var in struct {
-		Root         *string   `json:"root"`
-		Include      *[]string `json:"include"`
-		PollInterval *string   `json:"pollInterval"`
-		ExtraKinds   *[]string `json:"extraKinds"`
+		Root    *string   `json:"root"`
+		Include *[]string `json:"include"`
+		Exclude *[]string `json:"exclude"`
 	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
@@ -161,105 +109,52 @@ func parseConfig(raw []byte) (*config, error) {
 	if in.Root == nil || *in.Root == "" {
 		return nil, errors.New("invalid config: root is required")
 	}
-	c := &config{Root: *in.Root, Include: defaultInclude, PollInterval: defaultPollInterval}
+	c := &config{Root: *in.Root, Include: defaultInclude, Exclude: []string{}}
 	if in.Include != nil {
 		if len(*in.Include) == 0 {
 			return nil, errors.New("invalid config: include must not be empty")
 		}
-		for _, p := range *in.Include {
-			if p == "" {
-				return nil, errors.New("invalid config: include patterns must not be empty")
-			}
-			if err := validateGlob(p); err != nil {
-				return nil, fmt.Errorf("invalid config: %w", err)
-			}
+		if err := validatePatterns("include", *in.Include); err != nil {
+			return nil, err
 		}
 		c.Include = *in.Include
 	}
-	if in.PollInterval != nil {
-		d, err := time.ParseDuration(*in.PollInterval)
-		if err != nil || d < minPollInterval {
-			return nil, fmt.Errorf("invalid pollInterval %q: want a Go duration of at least 1s, such as 5s", *in.PollInterval)
+	if in.Exclude != nil {
+		if err := validatePatterns("exclude", *in.Exclude); err != nil {
+			return nil, err
 		}
-		c.PollInterval = d
-	}
-	if in.ExtraKinds != nil {
-		seen := map[string]bool{}
-		for _, k := range *in.ExtraKinds {
-			if !extraKindRE.MatchString(k) {
-				return nil, fmt.Errorf("invalid extraKinds entry %q: want a name such as Role (letters and digits, starting with a capital)", k)
-			}
-			if seen[strings.ToLower(k)] {
-				return nil, fmt.Errorf("invalid extraKinds: %q is listed twice (kinds are case-insensitive)", k)
-			}
-			seen[strings.ToLower(k)] = true
-		}
-		c.ExtraKinds = *in.ExtraKinds
+		c.Exclude = *in.Exclude
 	}
 	return c, nil
 }
 
-// applyConfig validates raw, does the first load and starts polling. A config
-// replaces any earlier one; an invalid one changes nothing.
+func validatePatterns(key string, patterns []string) error {
+	for _, p := range patterns {
+		if p == "" {
+			return fmt.Errorf("invalid config: %s patterns must not be empty", key)
+		}
+		if err := validateGlob(p); err != nil {
+			return fmt.Errorf("invalid config: %w", err)
+		}
+	}
+	return nil
+}
+
+// applyConfig validates raw and makes it current. A config replaces any
+// earlier one; an invalid one changes nothing. Root is read on each
+// documents call, not here.
 func (s *server) applyConfig(raw []byte) error {
 	c, err := parseConfig(raw)
 	if err != nil {
 		return err
 	}
-	l := &loader{cfg: c}
-	idx := s.reload(l)
-	s.resetNoProvider() // ask core again whether permission.v1 is provided
-
-	ctx, cancel := context.WithCancel(context.Background())
 	s.mu.Lock()
-	if s.cancel != nil {
-		s.cancel()
-	}
-	s.cur, s.cancel = l, cancel
-	s.idx.Store(idx)
-	ticks, stop := s.newTicker(c.PollInterval)
-	s.wg.Add(1)
+	s.cfg, s.lastScan, s.last = c, nil, nil
 	s.mu.Unlock()
-
-	go func() {
-		defer s.wg.Done()
-		defer stop()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-ticks:
-				if idx := s.reload(l); idx != nil {
-					s.mu.Lock()
-					if s.cur == l {
-						s.idx.Store(idx)
-					}
-					s.mu.Unlock()
-				}
-			}
-		}
-	}()
+	if _, err := os.Stat(c.Root); err != nil {
+		slog.Warn("catalog root is not readable yet", "root", c.Root, "err", err)
+	}
 	return nil
-}
-
-// reload rescans l's root and, if the matched files changed since the last
-// load (or this is the first), returns a freshly built index. It returns nil
-// when nothing changed. The returned index is complete; callers swap it in.
-func (s *server) reload(l *loader) *index {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	res, err := scanFiles(l.cfg.Root, l.cfg.Include)
-	ok := err == nil
-	if l.loaded && ok == l.lastOK && slices.Equal(res.files, l.lastScan) {
-		return nil
-	}
-	l.loaded, l.lastOK, l.lastScan = true, ok, res.files
-	slog.Info("loading catalog", "root", l.cfg.Root, "files", len(res.files))
-	idx := loadScanned(l.cfg.Root, res, err, l.cfg.ExtraKinds)
-	if len(idx.problems) > 0 {
-		slog.Warn("catalog has problems", "count", len(idx.problems))
-	}
-	return idx
 }
 
 func (s *server) handleConfig(w http.ResponseWriter, r *http.Request) {
@@ -274,38 +169,112 @@ func (s *server) handleConfig(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func (s *server) handleHealth(w http.ResponseWriter, r *http.Request) {
-	x := s.index()
-	switch {
-	case x == nil:
-		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"status": "not configured"})
-	case x.rootError:
-		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"status": "root unavailable"})
-	default:
-		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+// ---- documents ----
+
+// documents returns the answer for the current state of root. Files are read
+// again only when the scan (paths, sizes, modification times) changed. When
+// root is unusable after an earlier read, the last documents are kept and the
+// failure is a problem; before any read it is an error.
+func (s *server) documents() (*answer, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.cfg == nil {
+		return nil, errors.New("not configured yet")
 	}
+	c := s.cfg
+	res, err := scanFiles(c.Root, c.Include, c.Exclude)
+	if err != nil {
+		msg := rootError(c.Root, err)
+		if s.last == nil {
+			return nil, errors.New(msg)
+		}
+		var prev struct {
+			Items    []Document `json:"items"`
+			Problems []Problem  `json:"problems"`
+		}
+		json.Unmarshal(s.last.body, &prev)
+		return encodeAnswer(prev.Items, []Problem{{Location: "", Line: 0, Message: msg}}), nil
+	}
+	if s.last != nil && slices.Equal(res.files, s.lastScan) {
+		return s.last, nil
+	}
+	docs, probs := readScanned(c.Root, res)
+	slog.Info("read catalog files", "root", c.Root, "files", len(res.files), "documents", len(docs), "problems", len(probs))
+	s.lastScan, s.last = res.files, encodeAnswer(docs, probs)
+	return s.last, nil
+}
+
+// encodeAnswer builds the body and its strong ETag, a hash of the body.
+func encodeAnswer(docs []Document, probs []Problem) *answer {
+	if docs == nil {
+		docs = []Document{}
+	}
+	if probs == nil {
+		probs = []Problem{}
+	}
+	body, _ := json.Marshal(map[string]any{"items": docs, "problems": probs})
+	body = append(body, '\n')
+	sum := sha256.Sum256(body)
+	return &answer{body: body, etag: `"` + hex.EncodeToString(sum[:16]) + `"`}
+}
+
+func (s *server) handleDocuments(w http.ResponseWriter, r *http.Request) {
+	a, err := s.documents()
+	if err != nil {
+		writeError(w, http.StatusServiceUnavailable, "source_unavailable", err.Error())
+		return
+	}
+	w.Header().Set("ETag", a.etag)
+	if etagMatches(r.Header.Get("If-None-Match"), a.etag) {
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Write(a.body)
+}
+
+// etagMatches reports whether an If-None-Match header names etag.
+func etagMatches(header, etag string) bool {
+	for _, t := range strings.Split(header, ",") {
+		if t = strings.TrimSpace(t); t == etag || t == "*" {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *server) handleHealth(w http.ResponseWriter, r *http.Request) {
+	s.mu.Lock()
+	configured := s.cfg != nil
+	s.mu.Unlock()
+	if !configured {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"status": "not configured"})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
 
 func (s *server) handleManifest(w http.ResponseWriter, r *http.Request) {
+	patterns := func(def []string, desc string) map[string]any {
+		return map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "default": def, "description": desc}
+	}
+	include := patterns(defaultInclude, "Glob patterns relative to root; ** matches any number of directories")
+	include["minItems"] = 1
 	writeJSON(w, http.StatusOK, map[string]any{
 		"apiVersion":  "kigumi/v1",
 		"name":        "catalog-fs",
 		"version":     pluginVersion,
-		"description": "Software catalog read from Backstage-compatible YAML files in a directory",
-		"provides":    []string{"catalog.v1"},
-		"optional":    []string{"permission.v1"},
-		"mount":       "/catalog",
+		"description": "Catalog source: Backstage-compatible YAML files in a directory",
+		"provides":    []string{"catalog-source.v1"},
 		"runtime":     map[string]any{"localFs": true},
-		"ui":          map[string]any{"entry": "/", "nav": map[string]any{"label": "Catalog", "icon": "list", "order": 10}},
 		"configSchema": map[string]any{
 			"type":                 "object",
 			"additionalProperties": false,
 			"required":             []string{"root"},
 			"properties": map[string]any{
-				"root":         map[string]any{"type": "string", "description": "Directory to read catalog files from; an absolute path is recommended"},
-				"include":      map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "default": defaultInclude, "minItems": 1, "description": "Glob patterns relative to root; ** matches any number of directories"},
-				"pollInterval": map[string]any{"type": "string", "default": "5s", "description": "How often to check for changed files, as a Go duration of at least 1s"},
-				"extraKinds":   map[string]any{"type": "array", "items": map[string]any{"type": "string", "pattern": extraKindRE.String()}, "default": []string{}, "description": "Additional entity kinds to load and serve as-is, without kind-specific validation or relations"},
+				"root":    map[string]any{"type": "string", "description": "Directory to read catalog files from; an absolute path is recommended"},
+				"include": include,
+				"exclude": patterns([]string{}, "Glob patterns relative to root for files to skip even when included"),
 			},
 		},
 	})

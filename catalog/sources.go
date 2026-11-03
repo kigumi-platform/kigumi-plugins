@@ -1,0 +1,373 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"math"
+	"net/http"
+	"net/url"
+	"slices"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"gopkg.in/yaml.v3"
+)
+
+const (
+	sourceCapability  = "catalog-source.v1"
+	listTimeout       = 5 * time.Second
+	sourceTimeout     = 30 * time.Second
+	maxListResponse   = 1 << 20
+	maxSourceResponse = 64 << 20
+)
+
+// sourceDoc is one document a source returned, ready to decode as an entity.
+type sourceDoc struct {
+	location string
+	line     int
+	node     *yaml.Node
+}
+
+// sourceState is what the catalog knows about one catalog-source.v1 provider:
+// its last good answer, and why the last poll failed, if it did.
+type sourceState struct {
+	name     string
+	etag     string
+	docs     []sourceDoc // sorted by location, then position
+	problems []Problem   // reported by the source, Source already "<plugin>:<location>"
+	err      string      // why the last poll failed; "" when it succeeded
+}
+
+// poller holds the state of one applied configuration. Its rounds are
+// serialised; results are published only while it is still the current one.
+type poller struct {
+	cfg *config
+
+	mu      sync.Mutex
+	built   bool           // a round has built an index
+	listed  bool           // discovery has answered once
+	listErr string         // why the last discovery failed; "" when it succeeded
+	sources []*sourceState // in the order core lists them
+}
+
+// round lists the sources, asks each one (in parallel) for its documents and
+// returns a freshly built index when anything changed since the last round,
+// or nil when nothing did. listed reports whether every source core listed
+// has now answered at least once.
+func (s *server) round(ctx context.Context, p *poller) (idx *index, listed bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	changed := !p.built
+
+	names, err := s.listSources(ctx)
+	listErr := ""
+	if err != nil {
+		listErr = err.Error()
+	} else {
+		p.listed = true
+		cur := make([]string, len(p.sources))
+		known := map[string]*sourceState{}
+		for i, src := range p.sources {
+			cur[i] = src.name
+			known[src.name] = src
+		}
+		if !slices.Equal(cur, names) {
+			changed = true
+			next := make([]*sourceState, 0, len(names))
+			for _, n := range names {
+				src := known[n]
+				if src == nil {
+					src = &sourceState{name: n}
+				}
+				next = append(next, src)
+			}
+			p.sources = next
+		}
+	}
+	if listErr != p.listErr {
+		changed = true
+		p.listErr = listErr
+		if listErr != "" {
+			slog.Warn("cannot list catalog sources", "err", listErr)
+		}
+	}
+
+	var wg sync.WaitGroup
+	updated := make([]bool, len(p.sources))
+	for i, src := range p.sources {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			updated[i] = s.refreshSource(ctx, src)
+		}()
+	}
+	wg.Wait()
+	for _, u := range updated {
+		changed = changed || u
+	}
+	if !changed {
+		return nil, p.listed
+	}
+	p.built = true
+	idx = buildFromSources(p.listErr, p.sources, p.cfg.ExtraKinds)
+	slog.Info("catalog loaded", "sources", len(p.sources), "entities", len(idx.entities))
+	if len(idx.problems) > 0 {
+		slog.Warn("catalog has problems", "count", len(idx.problems))
+	}
+	return idx, p.listed
+}
+
+// refreshSource asks one source for its documents, sending the tag of its last
+// good answer. It reports whether anything the index is built from changed.
+func (s *server) refreshSource(ctx context.Context, src *sourceState) bool {
+	docs, probs, etag, err := s.fetchDocuments(ctx, src.name, src.etag)
+	switch {
+	case err != nil:
+		if ctx.Err() != nil {
+			return false // shutting down or replaced: not the source's fault
+		}
+		msg := err.Error()
+		if msg == src.err {
+			return false
+		}
+		slog.Warn("catalog source unavailable", "source", src.name, "err", msg)
+		src.err = msg
+		return true
+	case docs == nil && probs == nil: // 304: unchanged
+		was := src.err
+		src.err = ""
+		return was != ""
+	default:
+		src.docs, src.problems, src.etag, src.err = docs, probs, etag, ""
+		return true
+	}
+}
+
+// coreGet sends a system call (no identity) to core.
+func (s *server) coreGet(ctx context.Context, path string, hdr http.Header) (*http.Response, error) {
+	if s.sourceCore == "" {
+		return nil, errors.New("KIGUMI_CORE is not set")
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.sourceCore+path, nil)
+	if err != nil {
+		return nil, err
+	}
+	for k, v := range hdr {
+		req.Header[k] = v
+	}
+	req.Header.Set("Authorization", "Bearer "+s.coreToken)
+	resp, err := s.sourceClient.Do(req)
+	if err != nil {
+		var ue *url.Error
+		if errors.As(err, &ue) { // drop the URL, which says nothing to people
+			err = ue.Err
+		}
+		return nil, err
+	}
+	return resp, nil
+}
+
+// listSources asks core for the catalog-source.v1 providers, in kigumi.yml order.
+func (s *server) listSources(ctx context.Context) ([]string, error) {
+	ctx, cancel := context.WithTimeout(ctx, listTimeout)
+	defer cancel()
+	resp, err := s.coreGet(ctx, "/_kigumi/providers/"+sourceCapability, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxListResponse))
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode != http.StatusOK {
+		return nil, answerError(resp.StatusCode, raw)
+	}
+	var out struct {
+		Items []struct {
+			Name string `json:"name"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return nil, fmt.Errorf("malformed provider list: %v", err)
+	}
+	names := []string{}
+	for _, it := range out.Items {
+		if it.Name != "" && !slices.Contains(names, it.Name) {
+			names = append(names, it.Name)
+		}
+	}
+	return names, nil
+}
+
+// fetchDocuments calls the documents operation of the source named name.
+// With etag set and the answer unchanged it returns all nils.
+func (s *server) fetchDocuments(ctx context.Context, name, etag string) (docs []sourceDoc, probs []Problem, newTag string, err error) {
+	ctx, cancel := context.WithTimeout(ctx, sourceTimeout)
+	defer cancel()
+	hdr := http.Header{}
+	if etag != "" {
+		hdr.Set("If-None-Match", etag)
+	}
+	resp, err := s.coreGet(ctx, "/_kigumi/cap/"+sourceCapability+"@"+url.PathEscape(name)+"/documents", hdr)
+	if err != nil {
+		return nil, nil, "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusNotModified && etag != "" {
+		return nil, nil, "", nil
+	}
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxSourceResponse+1))
+	if err != nil {
+		return nil, nil, "", err
+	}
+	if resp.StatusCode != http.StatusOK {
+		return nil, nil, "", answerError(resp.StatusCode, raw)
+	}
+	if len(raw) > maxSourceResponse {
+		return nil, nil, "", fmt.Errorf("answer larger than %d MiB", maxSourceResponse>>20)
+	}
+	docs, probs, err = parseDocuments(name, raw)
+	if err != nil {
+		return nil, nil, "", err
+	}
+	return docs, probs, resp.Header.Get("ETag"), nil
+}
+
+// parseDocuments reads a documents answer from the source named name. Problems
+// it reports, and documents that cannot be read, become problems at
+// "<name>:<location>".
+func parseDocuments(name string, raw []byte) ([]sourceDoc, []Problem, error) {
+	var out struct {
+		Items []struct {
+			Location string          `json:"location"`
+			Line     int             `json:"line"`
+			Document json.RawMessage `json:"document"`
+		} `json:"items"`
+		Problems []struct {
+			Location string `json:"location"`
+			Line     int    `json:"line"`
+			Message  string `json:"message"`
+		} `json:"problems"`
+	}
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return nil, nil, fmt.Errorf("malformed answer: %v", err)
+	}
+	docs, probs := []sourceDoc{}, []Problem{}
+	for _, p := range out.Problems {
+		probs = append(probs, Problem{name + ":" + p.Location, p.Line, p.Message})
+	}
+	for _, it := range out.Items {
+		n, err := jsonToNode(it.Document)
+		if err != nil {
+			probs = append(probs, Problem{name + ":" + it.Location, it.Line, "unreadable document: " + err.Error()})
+			continue
+		}
+		if n != nil {
+			docs = append(docs, sourceDoc{it.Location, it.Line, n})
+		}
+	}
+	sort.SliceStable(docs, func(i, j int) bool { return docs[i].location < docs[j].location })
+	return docs, probs, nil
+}
+
+// answerError describes a non-200 answer, using core's error shape when present.
+func answerError(code int, raw []byte) error {
+	var e struct {
+		Error struct {
+			Code    string `json:"code"`
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	if json.Unmarshal(raw, &e) == nil && e.Error.Code != "" {
+		if e.Error.Message != "" {
+			return fmt.Errorf("%d %s: %s", code, e.Error.Code, e.Error.Message)
+		}
+		return fmt.Errorf("%d %s", code, e.Error.Code)
+	}
+	return fmt.Errorf("answered %d", code)
+}
+
+// jsonToNode turns a document as JSON into the YAML node a file would have
+// given, so entities are decoded by the same rules whatever the source. A
+// null document is nil.
+func jsonToNode(raw json.RawMessage) (*yaml.Node, error) {
+	if len(raw) == 0 {
+		return nil, nil
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	var v any
+	if err := dec.Decode(&v); err != nil {
+		return nil, err
+	}
+	if v == nil {
+		return nil, nil
+	}
+	var n yaml.Node
+	if err := n.Encode(numbers(v)); err != nil {
+		return nil, err
+	}
+	return &n, nil
+}
+
+// numbers replaces JSON numbers by int64 when whole and in range, else
+// float64, the types YAML decoding gives.
+func numbers(v any) any {
+	switch x := v.(type) {
+	case map[string]any:
+		for k, val := range x {
+			x[k] = numbers(val)
+		}
+	case []any:
+		for i, val := range x {
+			x[i] = numbers(val)
+		}
+	case json.Number:
+		if i, err := x.Int64(); err == nil {
+			return i
+		}
+		if f, err := x.Float64(); err == nil && !math.IsInf(f, 0) {
+			return f
+		}
+		return x.String()
+	}
+	return v
+}
+
+// buildFromSources decodes every source's documents, in source order then
+// location order, and builds the merged index. Each entity's Source is
+// "<plugin>:<location>".
+func buildFromSources(listErr string, sources []*sourceState, extra []string) *index {
+	var ents []*Entity
+	var probs []Problem
+	if listErr != "" {
+		probs = append(probs, Problem{"", 0, "cannot list catalog sources: " + listErr})
+	}
+	for _, src := range sources {
+		probs = append(probs, src.problems...)
+		if src.err != "" {
+			probs = append(probs, Problem{src.name, 0, "source " + src.name + " unavailable: " + src.err})
+		}
+		for _, d := range src.docs {
+			where := src.name + ":" + d.location
+			e, msgs := decodeEntity(d.node, extra)
+			for _, m := range msgs {
+				// The node came from JSON, so YAML errors know no line of their own.
+				probs = append(probs, Problem{where, d.line, strings.ReplaceAll(m, "line 0: ", "")})
+			}
+			if e != nil {
+				e.Source, e.Line = where, d.line
+				ents = append(ents, e)
+			}
+		}
+	}
+	return buildIndex(ents, probs)
+}

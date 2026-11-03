@@ -6,7 +6,7 @@
 <table>
 <thead><tr><th>Source</th><th>Line</th><th>Message</th></tr></thead>
 <tbody>
-{{range .Problems}}<tr><td>{{if .Source}}{{.Source}}{{else}}<span class="k-muted">(root)</span>{{end}}</td><td>{{if .Line}}{{.Line}}{{end}}</td><td>{{.Message}}</td></tr>
+{{range .Problems}}<tr><td>{{if .Source}}{{.Source}}{{else}}<span class="k-muted">(catalog)</span>{{end}}</td><td>{{if .Line}}{{.Line}}{{end}}</td><td>{{.Message}}</td></tr>
 {{end}}
 </tbody>
 </table>

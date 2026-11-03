@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -18,11 +19,18 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// Problem is a file or entity that could not be loaded cleanly.
+// Problem is something under root that could not be read.
 type Problem struct {
-	Source  string `json:"source"`
-	Line    int    `json:"line"`
-	Message string `json:"message"`
+	Location string `json:"location"`
+	Line     int    `json:"line"`
+	Message  string `json:"message"`
+}
+
+// Document is one YAML document, parsed to a JSON-compatible value.
+type Document struct {
+	Location string          `json:"location"`
+	Line     int             `json:"line"`
+	Document json.RawMessage `json:"document"`
 }
 
 // fileInfo identifies a matched file and its state, used to detect changes.
@@ -77,9 +85,10 @@ func validateGlob(pattern string) error {
 	return nil
 }
 
-// scanFiles lists the files under root matching any include pattern, skipping
-// hidden directories. The error is non-nil only when root itself is unusable.
-func scanFiles(root string, include []string) (scanResult, error) {
+// scanFiles lists the files under root matching any include pattern and no
+// exclude pattern, skipping hidden directories. The error is non-nil only when
+// root itself is unusable.
+func scanFiles(root string, include, exclude []string) (scanResult, error) {
 	st, err := os.Stat(root)
 	if err != nil {
 		return scanResult{}, err
@@ -95,7 +104,7 @@ func scanFiles(root string, include []string) (scanResult, error) {
 			if p == root {
 				return err
 			}
-			res.problems = append(res.problems, Problem{Source: rel, Message: "cannot read: " + err.Error()})
+			res.problems = append(res.problems, Problem{Location: rel, Message: "cannot read: " + err.Error()})
 			if d != nil && d.IsDir() {
 				return fs.SkipDir
 			}
@@ -106,6 +115,11 @@ func scanFiles(root string, include []string) (scanResult, error) {
 				return fs.SkipDir
 			}
 			return nil
+		}
+		for _, pat := range exclude {
+			if matchGlob(pat, rel) {
+				return nil
+			}
 		}
 		for _, pat := range include {
 			if matchGlob(pat, rel) {
@@ -128,10 +142,10 @@ func scanFiles(root string, include []string) (scanResult, error) {
 
 var yamlLineRE = regexp.MustCompile(`line (\d+)`)
 
-// parseDocuments decodes every YAML document in data. Documents that cannot be
-// used become problems; the others are returned in order.
-func parseDocuments(rel string, data []byte, extra []string) ([]*Entity, []Problem) {
-	var ents []*Entity
+// parseDocuments decodes every YAML document in data, in order. Empty
+// documents are skipped; what cannot be read becomes a problem.
+func parseDocuments(rel string, data []byte) ([]Document, []Problem) {
+	var docs []Document
 	var probs []Problem
 	dec := yaml.NewDecoder(bytes.NewReader(data))
 	for {
@@ -155,46 +169,65 @@ func parseDocuments(rel string, data []byte, extra []string) ([]*Entity, []Probl
 		if doc.Kind == yaml.ScalarNode && doc.Tag == "!!null" {
 			continue // empty document
 		}
-		e, msgs := decodeEntity(doc, extra)
-		for _, m := range msgs {
-			probs = append(probs, Problem{rel, doc.Line, m})
+		var v any
+		if err := doc.Decode(&v); err != nil {
+			probs = append(probs, Problem{rel, doc.Line, "invalid YAML: " + strings.TrimPrefix(err.Error(), "yaml: ")})
+			continue
 		}
-		if e != nil {
-			e.Source, e.Line = rel, doc.Line
-			ents = append(ents, e)
+		raw, err := json.Marshal(sanitize(v))
+		if err != nil {
+			probs = append(probs, Problem{rel, doc.Line, "cannot convert to JSON: " + err.Error()})
+			continue
 		}
+		docs = append(docs, Document{rel, doc.Line, raw})
 	}
-	return ents, probs
+	return docs, probs
 }
 
-// loadAll scans root and builds a complete index from it.
-func loadAll(root string, include, extra []string) *index {
-	res, err := scanFiles(root, include)
-	return loadScanned(root, res, err, extra)
-}
-
-// loadScanned builds an index from a scan result.
-func loadScanned(root string, res scanResult, scanErr error, extra []string) *index {
-	if scanErr != nil {
-		msg := "cannot read root: " + scanErr.Error()
-		if errors.Is(scanErr, fs.ErrNotExist) {
-			msg = "root not found: " + root
-		}
-		return buildIndex(nil, []Problem{{Source: "", Line: 0, Message: msg}}, true)
-	}
-	var ents []*Entity
-	probs := append([]Problem(nil), res.problems...)
+// readScanned reads the files of a scan, in path order.
+func readScanned(root string, res scanResult) ([]Document, []Problem) {
+	docs := []Document{}
+	probs := append([]Problem{}, res.problems...)
 	for _, f := range res.files {
 		data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(f.rel)))
 		if err != nil {
-			probs = append(probs, Problem{Source: f.rel, Message: "cannot read: " + err.Error()})
+			probs = append(probs, Problem{Location: f.rel, Message: "cannot read: " + err.Error()})
 			continue
 		}
-		e, p := parseDocuments(f.rel, data, extra)
-		ents = append(ents, e...)
+		d, p := parseDocuments(f.rel, data)
+		docs = append(docs, d...)
 		probs = append(probs, p...)
 	}
-	return buildIndex(ents, probs, false)
+	return docs, probs
 }
 
-func itoa(n int) string { return strconv.Itoa(n) }
+// rootError describes an unusable root for people.
+func rootError(root string, err error) string {
+	if errors.Is(err, fs.ErrNotExist) {
+		return "root not found: " + root
+	}
+	return "cannot read root: " + err.Error()
+}
+
+// sanitize converts YAML-decoded values into JSON-encodable ones (maps with non-string keys).
+func sanitize(v any) any {
+	switch x := v.(type) {
+	case map[string]any:
+		for k, val := range x {
+			x[k] = sanitize(val)
+		}
+		return x
+	case map[any]any:
+		m := make(map[string]any, len(x))
+		for k, val := range x {
+			m[fmt.Sprint(k)] = sanitize(val)
+		}
+		return m
+	case []any:
+		for i, val := range x {
+			x[i] = sanitize(val)
+		}
+		return x
+	}
+	return v
+}

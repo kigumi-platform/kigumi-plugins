@@ -3,6 +3,7 @@ bin/
 .superpowers/
 # binaries from a bare "go build" inside a plugin directory
 /*/auth-basic
+/*/catalog
 /*/catalog-fs
 /*/permission-rbac
 /*/ui-shell

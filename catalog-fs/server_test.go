@@ -3,7 +3,6 @@ package main
 import (
 	"bytes"
 	"encoding/json"
-	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -11,7 +10,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 )
@@ -23,31 +21,9 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-// fakeTicks lets tests drive the poll loop without sleeping.
-type fakeTicks struct {
-	ch       chan time.Time
-	interval time.Duration
-}
-
-func (f *fakeTicks) newTicker(d time.Duration) (<-chan time.Time, func()) {
-	f.interval = d
-	return f.ch, func() {}
-}
-
-// tick delivers a tick and waits until the poll it triggered has finished: the
-// loop only accepts the second tick after completing the first.
-func (f *fakeTicks) tick() {
-	f.ch <- time.Now()
-	f.ch <- time.Now()
-}
-
-func newTestServer(t *testing.T) (*server, *fakeTicks) {
+func newTestServer(t *testing.T) *server {
 	t.Helper()
-	s := newServer(testToken)
-	ft := &fakeTicks{ch: make(chan time.Time)}
-	s.newTicker = ft.newTicker
-	t.Cleanup(s.Close)
-	return s, ft
+	return newServer(testToken)
 }
 
 func configure(t *testing.T, s *server, root string, extra string) {
@@ -87,17 +63,47 @@ func eventually(t *testing.T, what string, cond func() bool) {
 	}
 }
 
+const documentsPath = "/_kigumi/cap/catalog-source.v1/documents"
+
+type documentsResp struct {
+	Items    []Document
+	Problems []Problem
+}
+
+// documents calls the documents operation and decodes a 200 answer.
+func documents(t *testing.T, s *server, hdr ...string) (*httptest.ResponseRecorder, documentsResp) {
+	t.Helper()
+	rec := call(s, "GET", documentsPath, "", testToken, hdr...)
+	var out documentsResp
+	if rec.Code == 200 {
+		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+			t.Fatalf("%v: %s", err, rec.Body)
+		}
+		if out.Items == nil || out.Problems == nil {
+			t.Fatalf("items and problems must be arrays: %s", rec.Body)
+		}
+	}
+	return rec, out
+}
+
+func locations(d documentsResp) string {
+	var out []string
+	for _, it := range d.Items {
+		out = append(out, it.Location)
+	}
+	return strings.Join(out, " ")
+}
+
+const groupDoc = "apiVersion: kigumi/v1\nkind: Group\nmetadata: {name: %s}\n"
+
+func group(name string) string { return strings.Replace(groupDoc, "%s", name, 1) }
+
 func TestTokenRequiredOnEveryPath(t *testing.T) {
-	s, _ := newTestServer(t)
-	root := t.TempDir()
-	configure(t, s, root, "")
+	s := newTestServer(t)
+	configure(t, s, t.TempDir(), "")
 	paths := []struct{ method, path string }{
 		{"GET", "/_kigumi/manifest"}, {"GET", "/_kigumi/health"}, {"PUT", "/_kigumi/config"},
-		{"GET", "/_kigumi/cap/catalog.v1/entities"},
-		{"GET", "/_kigumi/cap/catalog.v1/entities/component/default/x"},
-		{"GET", "/_kigumi/cap/catalog.v1/problems"},
-		{"GET", "/_kigumi/nothing"}, {"GET", "/catalog/"}, {"GET", "/catalog/problems"},
-		{"GET", "/catalog/component/default/x"}, {"GET", "/"}, {"POST", "/catalog/"},
+		{"GET", documentsPath}, {"GET", "/_kigumi/nothing"}, {"GET", "/catalog/"}, {"GET", "/"},
 	}
 	for _, p := range paths {
 		for _, tok := range []string{"", "wrong", testToken + "x", "Bearer"} {
@@ -114,10 +120,16 @@ func TestTokenRequiredOnEveryPath(t *testing.T) {
 			t.Errorf("%s %s rejected a valid token", p.method, p.path)
 		}
 	}
+	// No UI and no other API.
+	for _, p := range []string{"/catalog/", "/", "/_kigumi/cap/catalog.v1/entities"} {
+		if rec := call(s, "GET", p, "", testToken); rec.Code != 404 {
+			t.Errorf("%s: %d", p, rec.Code)
+		}
+	}
 }
 
 func TestManifest(t *testing.T) {
-	s, _ := newTestServer(t)
+	s := newTestServer(t)
 	rec := call(s, "GET", "/_kigumi/manifest", "", testToken)
 	if rec.Code != 200 {
 		t.Fatal(rec.Code)
@@ -126,23 +138,21 @@ func TestManifest(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &m); err != nil {
 		t.Fatal(err)
 	}
-	if m["apiVersion"] != "kigumi/v1" || m["name"] != "catalog-fs" || m["version"] != "0.1.0" || m["mount"] != "/catalog" {
+	if m["apiVersion"] != "kigumi/v1" || m["name"] != "catalog-fs" || m["version"] != "0.1.0" || m["mount"] != nil || m["ui"] != nil {
 		t.Fatalf("%v", m)
 	}
-	if p := m["provides"].([]any); len(p) != 1 || p[0] != "catalog.v1" {
+	if p := m["provides"].([]any); len(p) != 1 || p[0] != "catalog-source.v1" {
 		t.Fatalf("%v", m["provides"])
+	}
+	if m["requires"] != nil || m["optional"] != nil {
+		t.Fatalf("%v %v", m["requires"], m["optional"])
 	}
 	if m["runtime"].(map[string]any)["localFs"] != true {
 		t.Fatalf("%v", m["runtime"])
 	}
-	ui := m["ui"].(map[string]any)
-	nav := ui["nav"].(map[string]any)
-	if ui["entry"] != "/" || nav["label"] != "Catalog" || nav["icon"] != "list" || nav["order"] != float64(10) {
-		t.Fatalf("%v", ui)
-	}
 	schema := m["configSchema"].(map[string]any)
 	props := schema["properties"].(map[string]any)
-	if schema["additionalProperties"] != false || props["root"] == nil || props["include"] == nil || props["pollInterval"] == nil {
+	if schema["additionalProperties"] != false || props["root"] == nil || props["include"] == nil || props["exclude"] == nil || len(props) != 3 {
 		t.Fatalf("%v", schema)
 	}
 	if req := schema["required"].([]any); len(req) != 1 || req[0] != "root" {
@@ -151,18 +161,19 @@ func TestManifest(t *testing.T) {
 }
 
 func TestHealthAndConfig(t *testing.T) {
-	s, ft := newTestServer(t)
+	s := newTestServer(t)
 	if rec := call(s, "GET", "/_kigumi/health", "", testToken); rec.Code != 503 {
 		t.Fatalf("before config: %d", rec.Code)
 	}
-	if rec := call(s, "GET", "/_kigumi/cap/catalog.v1/entities", "", testToken); rec.Code != 503 {
-		t.Fatalf("api before config: %d", rec.Code)
+	rec := call(s, "GET", documentsPath, "", testToken)
+	if rec.Code != 503 || !strings.Contains(rec.Body.String(), "source_unavailable") {
+		t.Fatalf("documents before config: %d %s", rec.Code, rec.Body)
 	}
 	bad := []string{
 		`{}`, `{"root":""}`, `{"root":3}`, `not json`, `{"root":"/x"} {"root":"/y"}`,
-		`{"root":"/x","extra":1}`,
-		`{"root":"/x","pollInterval":"500ms"}`, `{"root":"/x","pollInterval":"soon"}`, `{"root":"/x","pollInterval":5}`,
+		`{"root":"/x","extra":1}`, `{"root":"/x","pollInterval":"5s"}`, `{"root":"/x","extraKinds":["Role"]}`,
 		`{"root":"/x","include":[]}`, `{"root":"/x","include":["[a"]}`, `{"root":"/x","include":[""]}`,
+		`{"root":"/x","exclude":["[a"]}`, `{"root":"/x","exclude":[""]}`, `{"root":"/x","exclude":"x"}`,
 	}
 	for _, b := range bad {
 		rec := call(s, "PUT", "/_kigumi/config", b, testToken)
@@ -173,16 +184,13 @@ func TestHealthAndConfig(t *testing.T) {
 			t.Errorf("config %s left server ready", b)
 		}
 	}
-	root := t.TempDir()
-	rec := call(s, "PUT", "/_kigumi/config", `{"root":`+jsonString(root)+`,"pollInterval":"2s"}`, testToken)
+	rec = call(s, "PUT", "/_kigumi/config", `{"root":`+jsonString(t.TempDir())+`,"exclude":[]}`, testToken)
 	if rec.Code != 204 {
 		t.Fatalf("%d %s", rec.Code, rec.Body)
 	}
 	if rec := call(s, "GET", "/_kigumi/health", "", testToken); rec.Code != 200 {
 		t.Fatalf("after config: %d", rec.Code)
 	}
-	eventually(t, "ticker", func() bool { return ft.interval == 2*time.Second })
-
 	// An invalid config later does not unconfigure a running server.
 	if rec := call(s, "PUT", "/_kigumi/config", `{}`, testToken); rec.Code != 400 {
 		t.Fatal(rec.Code)
@@ -192,161 +200,132 @@ func TestHealthAndConfig(t *testing.T) {
 	}
 }
 
-func TestDefaultPollInterval(t *testing.T) {
-	s, ft := newTestServer(t)
-	configure(t, s, t.TempDir(), "")
-	eventually(t, "ticker", func() bool { return ft.interval == 5*time.Second })
-}
+func TestDocuments(t *testing.T) {
+	s := newTestServer(t)
+	root := t.TempDir()
+	writeFile(t, root, "teams/org.yaml", "# the org\n"+group("dev")+"---\n"+group("ops"))
+	writeFile(t, root, "a.yml", "apiVersion: kigumi/v1\nkind: Component\nmetadata: {name: svc}\nspec: {replicas: 2}\n")
+	writeFile(t, root, "drafts/x.yaml", group("draft"))
+	writeFile(t, root, "broken.yaml", "a: 1\n---\nkind: [unclosed\n")
+	writeFile(t, root, ".hidden/h.yaml", group("hidden"))
+	writeFile(t, root, "notes.txt", "hello")
+	configure(t, s, root, `,"exclude":["drafts/**"]`)
 
-func TestRootMissingKeepsHealth503AndRecovers(t *testing.T) {
-	s, ft := newTestServer(t)
-	root := filepath.Join(t.TempDir(), "later")
-	configure(t, s, root, "")
-	if rec := call(s, "GET", "/_kigumi/health", "", testToken); rec.Code != 503 {
-		t.Fatalf("health %d", rec.Code)
+	rec, d := documents(t, s)
+	if rec.Code != 200 || rec.Header().Get("Content-Type") != "application/json" {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
 	}
-	rec := call(s, "GET", "/_kigumi/cap/catalog.v1/problems", "", testToken)
-	var out struct{ Items []Problem }
-	json.Unmarshal(rec.Body.Bytes(), &out)
-	if len(out.Items) != 1 || out.Items[0] != (Problem{"", 0, "root not found: " + root}) {
+	if got := locations(d); got != "a.yml broken.yaml teams/org.yaml teams/org.yaml" {
+		t.Fatalf("%s", got)
+	}
+	if it := d.Items[2]; it.Line != 2 || string(it.Document) != `{"apiVersion":"kigumi/v1","kind":"Group","metadata":{"name":"dev"}}` {
+		t.Fatalf("%+v %s", it, it.Document)
+	}
+	if it := d.Items[3]; it.Line != 6 {
+		t.Fatalf("%+v", it)
+	}
+	if !strings.Contains(string(d.Items[0].Document), `"replicas":2`) {
+		t.Fatalf("%s", d.Items[0].Document)
+	}
+	if len(d.Problems) != 1 || d.Problems[0].Location != "broken.yaml" || d.Problems[0].Line == 0 || !strings.Contains(d.Problems[0].Message, "invalid YAML") {
+		t.Fatalf("%+v", d.Problems)
+	}
+	// Problems use location, not source.
+	if !strings.Contains(rec.Body.String(), `"location":"broken.yaml"`) {
 		t.Fatalf("%s", rec.Body)
 	}
-
-	writeFile(t, root, "a.yaml", "apiVersion: kigumi/v1\nkind: Group\nmetadata: {name: g}\n")
-	ft.tick()
-	if rec := call(s, "GET", "/_kigumi/health", "", testToken); rec.Code != 200 {
-		t.Fatalf("after root appears: %d", rec.Code)
-	}
-	if n := len(s.index().entities); n != 1 {
-		t.Fatalf("entities: %d", n)
-	}
 }
 
-func TestRootAppearsEmpty(t *testing.T) {
-	s, ft := newTestServer(t)
-	root := filepath.Join(t.TempDir(), "later")
-	configure(t, s, root, "")
-	os.Mkdir(root, 0o755)
-	ft.tick()
-	if rec := call(s, "GET", "/_kigumi/health", "", testToken); rec.Code != 200 {
-		t.Fatalf("empty root should be healthy: %d", rec.Code)
-	}
-}
-
-const groupDoc = "apiVersion: kigumi/v1\nkind: Group\nmetadata: {name: %s}\n"
-
-func group(name string) string { return strings.Replace(groupDoc, "%s", name, 1) }
-
-func TestReloadOnChange(t *testing.T) {
-	s, ft := newTestServer(t)
+func TestDocumentsETag(t *testing.T) {
+	s := newTestServer(t)
 	root := t.TempDir()
 	writeFile(t, root, "a.yaml", group("one"))
 	configure(t, s, root, "")
-	first := s.index()
-	if len(first.entities) != 1 {
-		t.Fatal("initial load")
+
+	rec, _ := documents(t, s)
+	tag := rec.Header().Get("ETag")
+	if len(tag) < 3 || tag[0] != '"' || tag[len(tag)-1] != '"' || strings.HasPrefix(tag, "W/") {
+		t.Fatalf("want a strong ETag, got %q", tag)
+	}
+	if rec, _ := documents(t, s); rec.Header().Get("ETag") != tag {
+		t.Fatal("ETag changed without a change")
+	}
+	rec = call(s, "GET", documentsPath, "", testToken, "If-None-Match", tag)
+	if rec.Code != 304 || rec.Body.Len() != 0 || rec.Header().Get("ETag") != tag {
+		t.Fatalf("%d %q", rec.Code, rec.Body)
+	}
+	if rec := call(s, "GET", documentsPath, "", testToken, "If-None-Match", `"other", `+tag); rec.Code != 304 {
+		t.Fatalf("list: %d", rec.Code)
+	}
+	if rec := call(s, "GET", documentsPath, "", testToken, "If-None-Match", `"other"`); rec.Code != 200 {
+		t.Fatalf("other tag: %d", rec.Code)
 	}
 
-	ft.tick()
-	if s.index() != first {
-		t.Fatal("index rebuilt without any change")
-	}
-
-	writeFile(t, root, "b.yaml", group("two"))
-	ft.tick()
-	if len(s.index().entities) != 2 {
-		t.Fatalf("added file not picked up: %d", len(s.index().entities))
-	}
-
-	// Same size, new modification time.
-	writeFile(t, root, "b.yaml", group("tww"))
+	// Same size, new content: the new modification time shows the change.
+	writeFile(t, root, "a.yaml", group("two"))
 	future := time.Now().Add(time.Hour)
-	os.Chtimes(filepath.Join(root, "b.yaml"), future, future)
-	ft.tick()
-	if s.index().get("group:default/tww") == nil || s.index().get("group:default/two") != nil {
-		t.Fatal("modified file not picked up")
+	os.Chtimes(filepath.Join(root, "a.yaml"), future, future)
+	rec = call(s, "GET", documentsPath, "", testToken, "If-None-Match", tag)
+	if rec.Code != 200 || rec.Header().Get("ETag") == tag || !strings.Contains(rec.Body.String(), `"two"`) {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
 	}
 
-	// Same mtime, new size.
-	writeFile(t, root, "b.yaml", group("longer-name"))
-	os.Chtimes(filepath.Join(root, "b.yaml"), future, future)
-	ft.tick()
-	if s.index().get("group:default/longer-name") == nil {
-		t.Fatal("size change not picked up")
-	}
-
-	os.Remove(filepath.Join(root, "a.yaml"))
-	ft.tick()
-	if s.index().get("group:default/one") != nil || len(s.index().entities) != 1 {
-		t.Fatal("removed file not picked up")
-	}
-
-	// A file outside the include patterns does not trigger a rebuild.
-	cur := s.index()
+	// A file the patterns do not match changes nothing.
+	tag = rec.Header().Get("ETag")
 	writeFile(t, root, "notes.txt", "hello")
-	ft.tick()
-	if s.index() != cur {
-		t.Fatal("unmatched file caused a rebuild")
+	if rec := call(s, "GET", documentsPath, "", testToken, "If-None-Match", tag); rec.Code != 304 {
+		t.Fatalf("%d", rec.Code)
+	}
+
+	// A new config reads again and may answer differently.
+	configure(t, s, root, `,"include":["*.txt"]`)
+	if rec := call(s, "GET", documentsPath, "", testToken, "If-None-Match", tag); rec.Code != 200 {
+		t.Fatalf("after reconfig: %d", rec.Code)
 	}
 }
 
-func TestReloadSwapIsAtomic(t *testing.T) {
-	s, ft := newTestServer(t)
+func TestDocumentsFollowChanges(t *testing.T) {
+	s := newTestServer(t)
 	root := t.TempDir()
-	// Version A has two entities, version B has four, each with relations.
-	versions := []string{
-		"apiVersion: kigumi/v1\nkind: Group\nmetadata: {name: a1}\n---\napiVersion: kigumi/v1\nkind: User\nmetadata: {name: u1}\nspec: {memberOf: [a1]}\n",
-		"apiVersion: kigumi/v1\nkind: Group\nmetadata: {name: b1}\n---\napiVersion: kigumi/v1\nkind: Group\nmetadata: {name: b2}\n---\napiVersion: kigumi/v1\nkind: User\nmetadata: {name: u2}\nspec: {memberOf: [b1, b2]}\n---\napiVersion: kigumi/v1\nkind: User\nmetadata: {name: u3}\nspec: {memberOf: [b1]}\n",
-	}
-	writeFile(t, root, "c.yaml", versions[0])
+	writeFile(t, root, "a.yaml", group("one"))
 	configure(t, s, root, "")
+	writeFile(t, root, "b.yaml", group("two"))
+	if _, d := documents(t, s); locations(d) != "a.yaml b.yaml" {
+		t.Fatalf("added: %s", locations(d))
+	}
+	writeFile(t, root, "b.yaml", group("longer-name"))
+	if _, d := documents(t, s); !strings.Contains(string(d.Items[1].Document), "longer-name") {
+		t.Fatalf("modified: %s", d.Items[1].Document)
+	}
+	os.Remove(filepath.Join(root, "a.yaml"))
+	if _, d := documents(t, s); locations(d) != "b.yaml" {
+		t.Fatalf("removed: %s", locations(d))
+	}
+}
 
-	stop := make(chan struct{})
-	var wg sync.WaitGroup
-	bad := make(chan string, 8)
-	for i := 0; i < 4; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for {
-				select {
-				case <-stop:
-					return
-				default:
-				}
-				// 0 is allowed: a directory scan can briefly miss a file being replaced
-				// by rename. Any other count would be a half-built index.
-				x := s.index()
-				if n := len(x.entities); n != 0 && n != 2 && n != 4 {
-					bad <- "half-built index, entities: " + fmt.Sprint(len(x.entities))
-					return
-				}
-				for _, e := range x.entities {
-					for _, r := range e.Relations {
-						if x.get(r.TargetRef) == nil {
-							bad <- "relation to entity missing from the same snapshot"
-							return
-						}
-					}
-				}
-				call(s, "GET", "/_kigumi/cap/catalog.v1/entities?kind=user", "", testToken)
-			}
-		}()
+func TestRootMissingIs503UntilFirstRead(t *testing.T) {
+	s := newTestServer(t)
+	root := filepath.Join(t.TempDir(), "later")
+	configure(t, s, root, "")
+	if rec := call(s, "GET", "/_kigumi/health", "", testToken); rec.Code != 200 {
+		t.Fatalf("health %d: a missing root is reported through documents", rec.Code)
 	}
-	for i := 0; i < 40; i++ {
-		// Replace the file atomically so a scan never sees it half-written.
-		writeFile(t, root, "c.tmp", versions[(i+1)%2])
-		mt := time.Now().Add(time.Duration(i+1) * time.Minute)
-		os.Chtimes(filepath.Join(root, "c.tmp"), mt, mt)
-		os.Rename(filepath.Join(root, "c.tmp"), filepath.Join(root, "c.yaml"))
-		ft.tick()
+	rec := call(s, "GET", documentsPath, "", testToken)
+	if rec.Code != 503 || !strings.Contains(rec.Body.String(), "source_unavailable") || !strings.Contains(rec.Body.String(), "root not found: "+root) {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
 	}
-	close(stop)
-	wg.Wait()
-	select {
-	case m := <-bad:
-		t.Fatal(m)
-	default:
+
+	writeFile(t, root, "a.yaml", group("g"))
+	_, d := documents(t, s)
+	if locations(d) != "a.yaml" || len(d.Problems) != 0 {
+		t.Fatalf("after root appears: %+v", d)
+	}
+
+	// Gone again: the last documents stay, with a problem.
+	os.RemoveAll(root)
+	rec, d = documents(t, s)
+	if rec.Code != 200 || locations(d) != "a.yaml" || len(d.Problems) != 1 || d.Problems[0] != (Problem{"", 0, "root not found: " + root}) {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
 	}
 }
 
@@ -355,7 +334,7 @@ func TestStartupEmptyConfigWaitsQuietly(t *testing.T) {
 		var logs bytes.Buffer
 		old := slog.Default()
 		slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
-		s, _ := newTestServer(t)
+		s := newTestServer(t)
 		applyStartupConfig(s, raw)
 		slog.SetDefault(old)
 		if strings.Contains(logs.String(), "level=ERROR") {
@@ -373,7 +352,7 @@ func TestStartupEmptyConfigWaitsQuietly(t *testing.T) {
 	var logs bytes.Buffer
 	old := slog.Default()
 	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
-	s, _ := newTestServer(t)
+	s := newTestServer(t)
 	applyStartupConfig(s, `{"root":`)
 	slog.SetDefault(old)
 	if !strings.Contains(logs.String(), "level=ERROR") {

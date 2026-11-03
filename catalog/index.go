@@ -3,24 +3,33 @@ package main
 import (
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 )
+
+// Problem is a document or entity that could not be loaded cleanly, or a
+// source that could not be read. Source is "<plugin>:<location>" for a
+// document, the plugin name for a whole source, or empty for the catalog.
+type Problem struct {
+	Source  string `json:"source"`
+	Line    int    `json:"line"`
+	Message string `json:"message"`
+}
 
 // index is an immutable snapshot of the catalog. A new one is built on every
 // load and swapped in whole.
 type index struct {
-	entities  []*Entity // sorted by kind, namespace, name
-	byRef     map[string]*Entity
-	problems  []Problem // sorted by source, line, message
-	rootError bool      // root missing or unreadable
+	entities []*Entity // sorted by kind, namespace, name
+	byRef    map[string]*Entity
+	problems []Problem // sorted by source, line, message
 }
 
 func (x *index) get(ref string) *Entity { return x.byRef[ref] }
 
-// buildIndex registers entities (given in file-path order, so the first
-// definition of a ref wins) and sorts everything.
-func buildIndex(ents []*Entity, probs []Problem, rootError bool) *index {
-	x := &index{byRef: map[string]*Entity{}, rootError: rootError}
+// buildIndex registers entities (given in source order, then location order,
+// so the first definition of a ref wins) and sorts everything.
+func buildIndex(ents []*Entity, probs []Problem) *index {
+	x := &index{byRef: map[string]*Entity{}}
 	for _, e := range ents {
 		ref := e.Ref()
 		if first, dup := x.byRef[ref]; dup {
@@ -161,3 +170,5 @@ func profileEmail(e *Entity) string {
 	s, _ := p["email"].(string)
 	return s
 }
+
+func itoa(n int) string { return strconv.Itoa(n) }

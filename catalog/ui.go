@@ -87,7 +87,7 @@ func (s *server) serveUI(w http.ResponseWriter, r *http.Request) {
 	}
 	x := s.index()
 	if x == nil {
-		http.Error(w, "catalog-fs is not configured yet", http.StatusServiceUnavailable)
+		http.Error(w, "catalog is not configured yet", http.StatusServiceUnavailable)
 		return
 	}
 	prefix := mountPrefix(r)

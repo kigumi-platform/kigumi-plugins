@@ -1,6 +1,6 @@
 # Entity kinds
 
-catalog-fs loads seven kinds, the same ones Backstage uses. This page says what each is for, which `spec` fields mean something, and gives an example. For the file format, refs and relations in general, see the [README](../README.md#file-format).
+The catalog loads seven kinds, the same ones Backstage uses. This page says what each is for, which `spec` fields mean something, and gives an example. For the file format, refs and relations in general, see the [README](../README.md#file-format).
 
 Only the fields that refer to other entities are checked: each must be a ref (a string) or a list of refs, as the tables below say. Every other `spec` field is free-form and kept as written, so the `type` and `lifecycle` values listed here are conventions, not a fixed set. Using the common ones keeps catalogs comparable and makes the kind filter and graph easier to read.
 
@@ -59,7 +59,7 @@ A boundary between components: what one offers and others call. Link it from bot
 | `lifecycle` | | as for Component |
 | `owner` | Group (or User) | |
 | `system` | System | |
-| `definition` | | The spec document, inline. Backstage requires it; catalog-fs keeps it but does not need it. |
+| `definition` | | The spec document, inline. Backstage requires it; the catalog keeps it but does not need it. |
 
 ```yaml
 apiVersion: kigumi/v1

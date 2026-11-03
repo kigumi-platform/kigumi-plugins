@@ -162,7 +162,7 @@ func TestAuthzNoProviderUnfilteredAndCached(t *testing.T) {
 		t.Fatalf("404 not cached: %d calls", n)
 	}
 	// A config push asks again.
-	configure(t, s, s.cur.cfg.Root, "")
+	applyAndWait(t, s, `{}`)
 	userCall(s, "/_kigumi/cap/catalog.v1/entities")
 	if n, _ := f.stats(); n != 2 {
 		t.Fatalf("%d calls after config push", n)
@@ -413,11 +413,11 @@ spec: {}
 
 func TestExtraKindsConfigValidation(t *testing.T) {
 	for _, bad := range []string{`["role"]`, `["Role-X"]`, `[""]`, `["Role","ROLE"]`, `"Role"`} {
-		if _, err := parseConfig([]byte(`{"root":"/x","extraKinds":` + bad + `}`)); err == nil {
+		if _, err := parseConfig([]byte(`{"extraKinds":` + bad + `}`)); err == nil {
 			t.Errorf("%s accepted", bad)
 		}
 	}
-	c, err := parseConfig([]byte(`{"root":"/x"}`))
+	c, err := parseConfig([]byte(`{}`))
 	if err != nil || len(c.ExtraKinds) != 0 {
 		t.Fatal(err, c)
 	}
@@ -480,12 +480,11 @@ func TestAuthzNoProviderExpiresAfterTTL(t *testing.T) {
 func TestAuthzInFlightNoProviderDoesNotOutliveConfigPush(t *testing.T) {
 	s, f := authzServer(t, authzFixture, "")
 	f.status = 404
-	root := s.cur.cfg.Root
 	pushed := false
 	f.hook = func() {
 		if !pushed {
 			pushed = true
-			configure(t, s, root, "") // lands while the 404 is on its way back
+			applyAndWait(t, s, `{}`) // lands while the 404 is on its way back
 		}
 	}
 	if rec := userCall(s, "/_kigumi/cap/catalog.v1/entities"); rec.Code != 200 {

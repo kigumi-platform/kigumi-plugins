@@ -1,0 +1,250 @@
+package main
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"io"
+	"io/fs"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"gopkg.in/yaml.v3"
+)
+
+// testSource is the name tests give a source unless they say otherwise.
+const testSource = "catalog-source-fs"
+
+// testCore stands in for core's provider list and catalog-source.v1 calls.
+// Each source reads the YAML files of a directory the way catalog-source-fs
+// does, so tests can keep writing catalog files.
+type testCore struct {
+	srv *httptest.Server
+
+	mu         sync.Mutex
+	names      []string          // provider list, in order
+	roots      map[string]string // source name -> directory
+	fail       map[string]int    // source name -> status to answer documents with
+	listStatus int               // answers the provider list with this status when set
+	calls      map[string]int    // documents calls per source
+	full       map[string]int    // 200 answers per source
+	bad        []string          // requests that broke the rules
+	hold       chan struct{}     // when set, documents calls wait for it to close
+}
+
+var (
+	testCoresMu sync.Mutex
+	testCores   = map[*server]*testCore{}
+)
+
+func newTestCore(t *testing.T) *testCore {
+	t.Helper()
+	c := &testCore{roots: map[string]string{}, fail: map[string]int{}, calls: map[string]int{}, full: map[string]int{}}
+	c.srv = httptest.NewServer(http.HandlerFunc(c.handle))
+	t.Cleanup(c.srv.Close)
+	return c
+}
+
+// coreOf returns the test core that s reads its sources from.
+func coreOf(s *server) *testCore {
+	testCoresMu.Lock()
+	defer testCoresMu.Unlock()
+	return testCores[s]
+}
+
+// setSources replaces the provider list: name, dir, name, dir, ...
+func (c *testCore) setSources(pairs ...string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.names = nil
+	c.roots = map[string]string{}
+	for i := 0; i+1 < len(pairs); i += 2 {
+		c.names = append(c.names, pairs[i])
+		c.roots[pairs[i]] = pairs[i+1]
+	}
+}
+
+func (c *testCore) setFail(name string, status int) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.fail[name] = status
+}
+
+func (c *testCore) counts(name string) (calls, full int) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.calls[name], c.full[name]
+}
+
+func (c *testCore) handle(w http.ResponseWriter, r *http.Request) {
+	c.mu.Lock()
+	if r.Header.Get("Authorization") != "Bearer "+testToken || r.Header.Get("X-Kigumi-Identity") != "" || r.Method != "GET" {
+		c.bad = append(c.bad, r.Method+" "+r.URL.Path)
+	}
+	if r.URL.Path == "/_kigumi/providers/catalog-source.v1" {
+		defer c.mu.Unlock()
+		if c.listStatus != 0 {
+			w.WriteHeader(c.listStatus)
+			w.Write([]byte(`{"error":{"code":"starting","message":"x"}}`))
+			return
+		}
+		items := []map[string]string{}
+		for _, n := range c.names {
+			items = append(items, map[string]string{"name": n, "status": "ready"})
+		}
+		json.NewEncoder(w).Encode(map[string]any{"items": items})
+		return
+	}
+	rest, ok := strings.CutPrefix(r.URL.Path, "/_kigumi/cap/catalog-source.v1@")
+	name, ok2 := strings.CutSuffix(rest, "/documents")
+	root, known := c.roots[name]
+	if !ok || !ok2 || !known {
+		c.mu.Unlock()
+		w.WriteHeader(404)
+		w.Write([]byte(`{"error":{"code":"capability_not_found","message":"x"}}`))
+		return
+	}
+	c.calls[name]++
+	status, hold := c.fail[name], c.hold
+	c.mu.Unlock()
+	if hold != nil {
+		<-hold
+	}
+	if status != 0 {
+		w.WriteHeader(status)
+		w.Write([]byte(`{"error":{"code":"provider_unavailable","message":"x"}}`))
+		return
+	}
+	body := readSourceDir(root)
+	sum := sha256.Sum256(body)
+	etag := `"` + hex.EncodeToString(sum[:16]) + `"`
+	w.Header().Set("ETag", etag)
+	if r.Header.Get("If-None-Match") == etag {
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
+	c.mu.Lock()
+	c.full[name]++
+	c.mu.Unlock()
+	w.Header().Set("Content-Type", "application/json")
+	w.Write(body)
+}
+
+// readSourceDir answers the documents operation for the .yaml and .yml files
+// under root, sorted by path. A missing root has no documents.
+func readSourceDir(root string) []byte {
+	type item struct {
+		Location string `json:"location"`
+		Line     int    `json:"line"`
+		Document any    `json:"document"`
+	}
+	type problem struct {
+		Location string `json:"location"`
+		Line     int    `json:"line"`
+		Message  string `json:"message"`
+	}
+	out := struct {
+		Items    []item    `json:"items"`
+		Problems []problem `json:"problems"`
+	}{Items: []item{}, Problems: []problem{}}
+	var files []string
+	filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+		if err == nil && !d.IsDir() && (strings.HasSuffix(p, ".yaml") || strings.HasSuffix(p, ".yml")) {
+			rel, _ := filepath.Rel(root, p)
+			files = append(files, filepath.ToSlash(rel))
+		}
+		return nil
+	})
+	sort.Strings(files)
+	for _, rel := range files {
+		data, err := os.ReadFile(filepath.Join(root, rel))
+		if err != nil {
+			continue // replaced while reading
+		}
+		dec := yaml.NewDecoder(bytes.NewReader(data))
+		for {
+			var n yaml.Node
+			err := dec.Decode(&n)
+			if errors.Is(err, io.EOF) {
+				break
+			}
+			if err != nil {
+				out.Problems = append(out.Problems, problem{rel, 0, "invalid YAML: " + err.Error()})
+				break
+			}
+			if len(n.Content) == 0 || n.Content[0].Tag == "!!null" {
+				continue
+			}
+			var v any
+			n.Content[0].Decode(&v)
+			out.Items = append(out.Items, item{rel, n.Content[0].Line, sanitize(v)})
+		}
+	}
+	body, _ := json.Marshal(out)
+	return body
+}
+
+// loadAll builds an index from the files under root, as the catalog would
+// from one source reading them.
+func loadAll(root string, _ []string, extra []string) *index {
+	docs, probs, err := parseDocuments(testSource, readSourceDir(root))
+	if err != nil {
+		panic(err)
+	}
+	return buildFromSources("", []*sourceState{{name: testSource, docs: docs, problems: probs}}, extra)
+}
+
+func writeFile(t *testing.T, root, rel, content string) {
+	t.Helper()
+	p := filepath.Join(root, filepath.FromSlash(rel))
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// configure makes root the only source and pushes a config (extra is more
+// JSON fields, each starting with a comma), then waits for the first poll.
+func configure(t *testing.T, s *server, root string, extra string) {
+	t.Helper()
+	coreOf(s).setSources(testSource, root)
+	applyAndWait(t, s, "{"+strings.TrimPrefix(extra, ",")+"}")
+}
+
+// applyAndWait pushes cfg and waits until the poll it starts has published
+// an index.
+func applyAndWait(t *testing.T, s *server, cfg string) {
+	t.Helper()
+	before := s.index()
+	if err := s.applyConfig([]byte(cfg)); err != nil {
+		t.Fatalf("applyConfig: %v", err)
+	}
+	eventually(t, "first poll", func() bool { return s.index() != before })
+}
+
+func jsonString(s string) string {
+	b, _ := json.Marshal(s)
+	return string(b)
+}
+
+func eventually(t *testing.T, what string, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for !cond() {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for %s", what)
+		}
+		time.Sleep(time.Millisecond)
+	}
+}

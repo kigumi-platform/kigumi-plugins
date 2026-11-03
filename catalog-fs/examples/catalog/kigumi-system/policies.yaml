@@ -1,5 +1,5 @@
 # Policy documents stored as catalog entities, for the permission-rbac catalog
-# source. Needs catalog-fs `extraKinds: [Role, RoleBinding, Policy]` and
+# source. Needs the catalog plugin's `extraKinds: [Role, RoleBinding, Policy]` and
 # permission-rbac `sources: [{catalog: {namespaces: [kigumi-system]}}]`.
 # Keep this namespace writable by few people: whoever can add a RoleBinding
 # here can grant any role.

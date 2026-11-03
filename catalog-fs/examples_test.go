@@ -1,35 +1,32 @@
 package main
 
 import (
-	"slices"
+	"strings"
 	"testing"
 )
 
-// The example catalog in examples/catalog must load cleanly, with the policy
-// kinds the permission-rbac catalog source reads.
-func TestExamplesLoad(t *testing.T) {
-	x := loadAll("examples/catalog", defaultInclude, []string{"Role", "RoleBinding", "Policy"})
-	if len(x.problems) != 0 {
-		t.Fatalf("problems: %v", x.problems)
+// The example catalog in examples/catalog must read without problems. The
+// catalog plugin's tests check that its entities load and relate cleanly.
+func TestExamplesRead(t *testing.T) {
+	res, err := scanFiles("examples/catalog", defaultInclude, nil)
+	if err != nil {
+		t.Fatal(err)
 	}
-	for _, ref := range []string{
-		"group:default/admins", "group:default/dev", "user:default/alice", "user:default/bob",
-		"system:default/billing", "component:default/payments", "component:default/ledger",
-		"role:kigumi-system/payments-maintainer", "rolebinding:kigumi-system/dev-payments-maintainers",
-		"policy:kigumi-system/restricted-admins-only",
-	} {
-		if x.get(ref) == nil {
-			t.Errorf("missing %s", ref)
+	docs, probs := readScanned("examples/catalog", res)
+	if len(probs) != 0 {
+		t.Fatalf("problems: %v", probs)
+	}
+	kinds := map[string]int{}
+	for _, d := range docs {
+		for _, k := range []string{"Group", "User", "System", "Component", "Role", "RoleBinding", "Policy"} {
+			if strings.Contains(string(d.Document), `"kind":"`+k+`"`) {
+				kinds[k]++
+			}
 		}
 	}
-	if alice := x.get("user:default/alice"); alice != nil && !slices.Contains(alice.Relations, Relation{"memberOf", "group:default/admins"}) {
-		t.Errorf("alice relations = %v, want memberOf group:default/admins", alice.Relations)
-	}
-	if p := x.get("component:default/payments"); p != nil && p.Metadata.Access == nil {
-		t.Error("payments lost metadata.access")
-	}
-	// Without extraKinds the policy documents are problems, not silently dropped.
-	if x := loadAll("examples/catalog", defaultInclude, nil); len(x.problems) != 3 {
-		t.Errorf("without extraKinds: %d problems, want 3: %v", len(x.problems), x.problems)
+	for _, k := range []string{"Group", "User", "System", "Component", "Role", "RoleBinding", "Policy"} {
+		if kinds[k] == 0 {
+			t.Errorf("no %s in the example catalog", k)
+		}
 	}
 }

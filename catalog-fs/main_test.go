@@ -30,7 +30,7 @@ func TestBuiltBinaryEndToEnd(t *testing.T) {
 	defer os.RemoveAll(sockDir)
 	sock := filepath.Join(sockDir, "s.sock")
 	catalog := t.TempDir()
-	writeFile(t, catalog, "svc/catalog-info.yaml", relFixture)
+	writeFile(t, catalog, "svc/catalog-info.yaml", group("dev")+"---\n"+group("ops"))
 
 	var stderr strings.Builder
 	srv := exec.Command(bin)
@@ -81,28 +81,24 @@ func TestBuiltBinaryEndToEnd(t *testing.T) {
 	if code, _ := do("GET", "/_kigumi/health", "", "secret-token"); code != 503 {
 		t.Fatalf("health before config: %d", code)
 	}
-	cfg, _ := json.Marshal(map[string]any{"root": catalog, "pollInterval": "1s"})
+	cfg, _ := json.Marshal(map[string]any{"root": catalog})
 	if code, body := do("PUT", "/_kigumi/config", string(cfg), "secret-token"); code != 204 {
 		t.Fatalf("config: %d %s", code, body)
 	}
 	if code, _ := do("GET", "/_kigumi/health", "", "secret-token"); code != 200 {
 		t.Fatalf("health after config: %d", code)
 	}
-	code, body := do("GET", "/_kigumi/cap/catalog.v1/entities?kind=user", "", "secret-token")
-	var l listResp
-	if code != 200 || json.Unmarshal([]byte(body), &l) != nil || l.Total != 2 {
-		t.Fatalf("entities: %d %s", code, body)
-	}
-	if code, body := do("GET", "/catalog/component/default/payments", "", "secret-token"); code != 200 || !strings.Contains(body, "Payments Service") {
-		t.Fatalf("ui: %d", code)
+	code, body := do("GET", "/_kigumi/cap/catalog-source.v1/documents", "", "secret-token")
+	var d documentsResp
+	if code != 200 || json.Unmarshal([]byte(body), &d) != nil || len(d.Items) != 2 || d.Items[0].Location != "svc/catalog-info.yaml" {
+		t.Fatalf("documents: %d %s", code, body)
 	}
 
-	// A new file shows up through the real 1s poll.
+	// A new file shows up on the next call.
 	writeFile(t, catalog, "new.yaml", group("fresh"))
-	eventually(t, "reload", func() bool {
-		code, body := do("GET", "/_kigumi/cap/catalog.v1/entities/group/default/fresh", "", "secret-token")
-		return code == 200 && strings.Contains(body, "fresh")
-	})
+	if code, body := do("GET", "/_kigumi/cap/catalog-source.v1/documents", "", "secret-token"); code != 200 || !strings.Contains(body, "fresh") {
+		t.Fatalf("after a new file: %d %s", code, body)
+	}
 
 	srv.Process.Signal(syscall.SIGTERM)
 	select {

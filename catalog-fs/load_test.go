@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -70,7 +71,7 @@ func TestScanFilesGlobsHiddenAndOrder(t *testing.T) {
 	for _, f := range []string{"b.yaml", "a/c.yml", "a/d.txt", ".git/x.yaml", "a/.hidden/y.yaml", "z/deep/er/e.yaml"} {
 		writeFile(t, root, f, "x")
 	}
-	res, err := scanFiles(root, []string{"**/*.yaml", "**/*.yml"})
+	res, err := scanFiles(root, []string{"**/*.yaml", "**/*.yml"}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -82,20 +83,25 @@ func TestScanFilesGlobsHiddenAndOrder(t *testing.T) {
 		t.Fatalf("%+v", res.files[0])
 	}
 
-	res, _ = scanFiles(root, []string{"a/*.yml"})
+	res, _ = scanFiles(root, []string{"a/*.yml"}, nil)
 	if !reflect.DeepEqual(names(res.files), []string{"a/c.yml"}) {
 		t.Fatalf("%v", names(res.files))
+	}
+
+	res, _ = scanFiles(root, defaultInclude, []string{"z/**", "b.yaml"})
+	if !reflect.DeepEqual(names(res.files), []string{"a/c.yml"}) {
+		t.Fatalf("exclude: %v", names(res.files))
 	}
 }
 
 func TestScanFilesRootErrors(t *testing.T) {
 	root := t.TempDir()
-	_, err := scanFiles(filepath.Join(root, "nope"), []string{"**"})
+	_, err := scanFiles(filepath.Join(root, "nope"), []string{"**"}, nil)
 	if !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("missing root: %v", err)
 	}
 	writeFile(t, root, "f", "x")
-	if _, err := scanFiles(filepath.Join(root, "f"), []string{"**"}); err == nil || !strings.Contains(err.Error(), "not a directory") {
+	if _, err := scanFiles(filepath.Join(root, "f"), []string{"**"}, nil); err == nil || !strings.Contains(err.Error(), "not a directory") {
 		t.Fatalf("file root: %v", err)
 	}
 }
@@ -104,62 +110,73 @@ func TestParseDocuments(t *testing.T) {
 	src := `apiVersion: kigumi/v1
 kind: Component
 metadata: {name: one}
+spec: {replicas: 3, 1: numeric key}
 ---
 ---
 # only a comment
 ---
-apiVersion: kigumi/v1
-kind: Group
-metadata: {name: two}
+- not
+- a mapping
 ---
-apiVersion: nope
-kind: Group
-metadata: {name: three}
+just text
 `
-	ents, probs := parseDocuments("f.yaml", []byte(src), nil)
-	if len(ents) != 2 || ents[0].Metadata.Name != "one" || ents[1].Metadata.Name != "two" {
-		t.Fatalf("%+v", ents)
-	}
-	if ents[0].Source != "f.yaml" || ents[0].Line != 1 || ents[1].Line != 8 {
-		t.Fatalf("source/line: %s:%d %s:%d", ents[0].Source, ents[0].Line, ents[1].Source, ents[1].Line)
-	}
-	if len(probs) != 1 || probs[0].Source != "f.yaml" || probs[0].Line != 12 || !strings.Contains(probs[0].Message, "unsupported apiVersion") {
+	docs, probs := parseDocuments("f.yaml", []byte(src))
+	if len(probs) != 0 {
 		t.Fatalf("%+v", probs)
+	}
+	var got []string
+	for _, d := range docs {
+		got = append(got, d.Location+":"+strconv.Itoa(d.Line)+" "+string(d.Document))
+	}
+	want := []string{
+		`f.yaml:1 {"apiVersion":"kigumi/v1","kind":"Component","metadata":{"name":"one"},"spec":{"1":"numeric key","replicas":3}}`,
+		`f.yaml:9 ["not","a mapping"]`,
+		`f.yaml:12 "just text"`,
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
 }
 
 func TestParseDocumentsBadYAML(t *testing.T) {
 	src := "apiVersion: kigumi/v1\nkind: Group\nmetadata: {name: ok}\n---\nkind: [unclosed\n"
-	ents, probs := parseDocuments("bad.yaml", []byte(src), nil)
-	if len(ents) != 1 {
-		t.Fatalf("entities before the error should load: %+v", ents)
+	docs, probs := parseDocuments("bad.yaml", []byte(src))
+	if len(docs) != 1 {
+		t.Fatalf("documents before the error should be read: %+v", docs)
 	}
-	if len(probs) != 1 || probs[0].Source != "bad.yaml" || probs[0].Line == 0 || !strings.Contains(probs[0].Message, "invalid YAML") {
+	if len(probs) != 1 || probs[0].Location != "bad.yaml" || probs[0].Line == 0 || !strings.Contains(probs[0].Message, "invalid YAML") {
 		t.Fatalf("%+v", probs)
+	}
+	// Duplicate keys only show when decoding the document.
+	docs, probs = parseDocuments("dup.yaml", []byte("a: 1\na: 2\n---\nb: 1\n"))
+	if len(docs) != 1 || len(probs) != 1 || probs[0].Line != 1 || !strings.Contains(probs[0].Message, "already defined") {
+		t.Fatalf("%+v %+v", docs, probs)
+	}
+	// Values JSON cannot hold are a problem, not a broken answer.
+	docs, probs = parseDocuments("nan.yaml", []byte("x: .nan\n"))
+	if len(docs) != 0 || len(probs) != 1 || !strings.Contains(probs[0].Message, "cannot convert to JSON") {
+		t.Fatalf("%+v %+v", docs, probs)
 	}
 }
 
-func TestLoadAllDuplicatesFirstByPathWins(t *testing.T) {
+func TestReadScannedOrderAndProblems(t *testing.T) {
 	root := t.TempDir()
-	dup := "apiVersion: kigumi/v1\nkind: Component\nmetadata: {name: svc, title: %s}\n"
-	writeFile(t, root, "b/x.yaml", strings.Replace(dup, "%s", "second", 1))
-	writeFile(t, root, "a/x.yaml", strings.Replace(dup, "%s", "first", 1))
+	writeFile(t, root, "b/x.yaml", "a: 1\n---\nb: 2\n")
+	writeFile(t, root, "a/x.yaml", "c: 3\n")
 	writeFile(t, root, "a/y.yaml", "kind: [broken\n")
-	idx := loadAll(root, []string{"**/*.yaml"}, nil)
-	e := idx.get("component:default/svc")
-	if e == nil || e.Metadata.Title != "first" || e.Source != "a/x.yaml" {
-		t.Fatalf("%+v", e)
+	res, err := scanFiles(root, defaultInclude, nil)
+	if err != nil {
+		t.Fatal(err)
 	}
-	var dupProb *Problem
-	for i, p := range idx.problems {
-		if strings.Contains(p.Message, "duplicate") {
-			dupProb = &idx.problems[i]
-		}
+	docs, probs := readScanned(root, res)
+	var got []string
+	for _, d := range docs {
+		got = append(got, d.Location+":"+strconv.Itoa(d.Line))
 	}
-	if dupProb == nil || dupProb.Source != "b/x.yaml" || dupProb.Line != 1 || !strings.Contains(dupProb.Message, "a/x.yaml") {
-		t.Fatalf("%+v", idx.problems)
+	if strings.Join(got, " ") != "a/x.yaml:1 b/x.yaml:1 b/x.yaml:3" {
+		t.Fatalf("%v", got)
 	}
-	if len(idx.problems) != 2 {
-		t.Fatalf("%+v", idx.problems)
+	if len(probs) != 1 || probs[0].Location != "a/y.yaml" {
+		t.Fatalf("%+v", probs)
 	}
 }
