@@ -210,8 +210,15 @@ func TestNonDefaultMount(t *testing.T) {
 	h := []string{"X-Forwarded-Prefix", "/iam", "X-Kigumi-Identity", ops}
 
 	rec := call(r.s, "GET", "/iam/", "", testToken, h...)
+	if strings.Contains(rec.Body.String(), "<main") {
+		t.Error("nested <main> inside the shell")
+	}
 	if rec.Code != 200 || !strings.Contains(rec.Body.String(), "<kigumi-shell>") || strings.Contains(rec.Body.String(), "/permissions") {
 		t.Errorf("ui: %d %s", rec.Code, rec.Body)
+	}
+	// The only prefixed link the page emits is on the not-found page.
+	if rec := call(r.s, "GET", "/iam/nope", "", testToken, h...); rec.Code != 404 || !strings.Contains(rec.Body.String(), `href="/iam/"`) {
+		t.Errorf("prefixed link: %d %s", rec.Code, rec.Body)
 	}
 	if rec := call(r.s, "GET", "/iam", "", testToken, h...); rec.Code != 302 || rec.Header().Get("Location") != "/iam/" {
 		t.Errorf("redirect: %d %s", rec.Code, rec.Header().Get("Location"))

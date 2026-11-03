@@ -54,6 +54,12 @@ func TestUIList(t *testing.T) {
 	if strings.Contains(body, "<script>") {
 		t.Error("<script> in output")
 	}
+	if strings.Contains(body, "<main") {
+		t.Error("nested <main> inside the shell")
+	}
+	if !strings.Contains(body, `<form class="k-toolbar"`) {
+		t.Error("search form is not a k-toolbar")
+	}
 	for _, want := range []string{`href="/_kigumi/ui/kit.css"`, `src="/_kigumi/ui/shell.js"`, "<kigumi-shell>", "</kigumi-shell>"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("shell: missing %q", want)

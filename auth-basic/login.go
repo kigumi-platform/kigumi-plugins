@@ -19,7 +19,7 @@ var loginTmpl = template.Must(template.New("login").Parse(`<!doctype html>
 </head>
 <body>
 <kigumi-shell bare>
-<form method="post" action="{{.Action}}">
+<form class="k-form" method="post" action="{{.Action}}">
 <h1>Sign in</h1>
 {{if .Error}}<p class="k-error" role="alert">invalid username or password</p>{{end}}
 <label for="username">Username</label>

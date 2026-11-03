@@ -8,16 +8,14 @@
 <script type="module" src="/_kigumi/ui/shell.js"></script>
 <style>
 .kinds a, .kinds strong { margin-right: .9rem; }
-form.search { margin: 1rem 0; }
-input[type=search] { min-width: 16rem; }
 </style>
 </head>
 <body>
 <kigumi-shell>
 {{if .ShowProblems}}<p class="k-toolbar"><a href="{{.Prefix}}/problems">Problems{{if .NProbs}} ({{.NProbs}}){{end}}</a></p>{{end}}
-<main>
+<div class="page">
 {{template "content" .}}
-</main>
+</div>
 </kigumi-shell>
 </body>
 </html>{{end}}

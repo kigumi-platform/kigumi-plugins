@@ -5,7 +5,7 @@
 {{if .Kind}}<a href="{{.Prefix}}/">All</a>{{else}}<strong>All</strong>{{end}}
 {{range .Kinds}}<a href="{{$.Prefix}}/?kind={{.Name}}">{{.Name}} ({{.Count}})</a>{{end}}
 </p>
-<form class="search" method="get" action="{{.Prefix}}/">
+<form class="k-toolbar" method="get" action="{{.Prefix}}/">
 {{if .Kind}}<input type="hidden" name="kind" value="{{.Kind}}">{{end}}
 <input type="search" name="q" value="{{.Q}}" placeholder="Search name, title, description">
 <button type="submit">Search</button>
