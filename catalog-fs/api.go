@@ -92,6 +92,11 @@ func (s *server) handleEntities(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		all = rs.filter(all)
+		// Filtering by an owner the user may not read would show what it owns.
+		// The owner is a relation target of every match, so it was asked about.
+		if o := x.get(f.Owner); f.Owner != "" && o != nil && !rs.can(o) {
+			all = nil
+		}
 	}
 	page := []*Entity{}
 	if offset < len(all) {

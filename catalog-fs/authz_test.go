@@ -807,3 +807,16 @@ metadata: {name: g2, title: Secret Team}
 		t.Errorf("type secret-type: %s", body)
 	}
 }
+
+func TestAuthzAPIOwnerFilterHidesUnreadableOwner(t *testing.T) {
+	s, f := authzServer(t, relHideFixture, "")
+	const q = "/_kigumi/cap/catalog.v1/entities?owner=group:default/g1"
+	f.deny = denyRefs("group:default/g1")
+	if body := userCall(s, q).Body.String(); !strings.Contains(body, `"total":0`) || strings.Contains(body, "component:default/c") {
+		t.Fatalf("owner filter reveals what an unreadable group owns: %s", body)
+	}
+	f.deny = nil
+	if body := userCall(s, q).Body.String(); !strings.Contains(body, `"total":1`) {
+		t.Fatalf("readable owner: %s", body)
+	}
+}
