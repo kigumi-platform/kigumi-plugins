@@ -754,3 +754,56 @@ spec: {type: service, owner: g1, dependsOn: [c, ghost]}
 		t.Errorf("readable spec = %v", e.Spec)
 	}
 }
+
+func TestAuthzUIListFiltersHideUnreadable(t *testing.T) {
+	s, f := authzServer(t, `apiVersion: kigumi/v1
+kind: Component
+metadata: {name: pub, tags: [shared]}
+spec: {type: service, lifecycle: production, owner: g1}
+---
+apiVersion: kigumi/v1
+kind: Component
+metadata: {name: mixed}
+spec: {type: service, owner: g2}
+---
+apiVersion: kigumi/v1
+kind: Component
+metadata: {name: sec, namespace: hush, tags: [shared, covert]}
+spec: {type: secret-type, lifecycle: sunset, owner: g1}
+---
+apiVersion: kigumi/v1
+kind: Group
+metadata: {name: g1}
+---
+apiVersion: kigumi/v1
+kind: Group
+metadata: {name: g2, title: Secret Team}
+`, "")
+	f.deny = denyRefs("component:hush/sec", "group:default/g2")
+	body := get(s, "/catalog/", userHdr, "a.b.c").Body.String()
+	for _, w := range []string{
+		`<option value="Component">Component (2)</option>`, `<option value="Group">Group (1)</option>`,
+		`<option value="service">service (2)</option>`, `<option value="production">production (1)</option>`,
+		`<option value="shared">shared (1)</option>`, `<option value="group:default/g1">g1 (1)</option>`,
+	} {
+		if !strings.Contains(body, w) {
+			t.Errorf("missing %q", w)
+		}
+	}
+	// Values only an unreadable entity has, the unreadable owner, and the
+	// second namespace (only the unreadable entity is in it) are not offered.
+	for _, bad := range []string{"secret-type", "sunset", "covert", "g2", "Secret Team", `name="namespace"`, "hush"} {
+		if strings.Contains(body, bad) {
+			t.Errorf("leaks %q", bad)
+		}
+	}
+	// Filtering by the unreadable owner finds nothing, and does not name it.
+	body = get(s, "/catalog/?owner=group:default/g2", userHdr, "a.b.c").Body.String()
+	if !strings.Contains(body, "No entities found") || strings.Contains(body, ">mixed<") || strings.Contains(body, "Secret Team") {
+		t.Errorf("owner g2: %s", body)
+	}
+	body = get(s, "/catalog/?type=secret-type", userHdr, "a.b.c").Body.String()
+	if !strings.Contains(body, "No entities found") || !strings.Contains(body, `<option value="secret-type" selected>secret-type (0)</option>`) {
+		t.Errorf("type secret-type: %s", body)
+	}
+}

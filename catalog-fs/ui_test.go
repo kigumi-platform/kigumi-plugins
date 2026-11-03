@@ -49,7 +49,7 @@ func TestUIList(t *testing.T) {
 	body := rec.Body.String()
 	for _, want := range []string{
 		`href="/catalog/component/default/payments"`, `href="/catalog/api/ext/bank-api"`,
-		`href="/catalog/?kind=Group"`, `href="/catalog/problems"`, `name="q"`, `action="/catalog/"`,
+		`<select name="kind">`, `<option value="Group">Group (2)</option>`, `href="/catalog/problems"`, `name="q"`, `action="/catalog/"`,
 		`>Payments Service</a> <span class="k-muted aka">(payments)</span>`,
 	} {
 		if !strings.Contains(body, want) {
@@ -66,6 +66,9 @@ func TestUIList(t *testing.T) {
 		if got := (Metadata{Name: "payments", Title: title}).TitleDiffers(); got != want {
 			t.Errorf("TitleDiffers(%q) = %v", title, got)
 		}
+	}
+	if strings.Contains(body, `class="kinds"`) || strings.Contains(body, `href="/catalog/?kind=`) {
+		t.Error("kind links row still present")
 	}
 	if strings.Contains(body, "<main") {
 		t.Error("nested <main> inside the shell")
@@ -358,7 +361,7 @@ func TestUIListPages(t *testing.T) {
 	root := t.TempDir()
 	var b strings.Builder
 	for i := range 120 {
-		fmt.Fprintf(&b, "---\napiVersion: kigumi/v1\nkind: Component\nmetadata: {name: c%03d}\nspec: {}\n", i)
+		fmt.Fprintf(&b, "---\napiVersion: kigumi/v1\nkind: Component\nmetadata: {name: c%03d, tags: [t]}\nspec: {type: service, lifecycle: production, owner: g}\n", i)
 	}
 	b.WriteString("---\napiVersion: kigumi/v1\nkind: Group\nmetadata: {name: g}\nspec: {}\n")
 	writeFile(t, root, "all.yaml", b.String())
@@ -388,8 +391,133 @@ func TestUIListPages(t *testing.T) {
 		!strings.Contains(body, `href="/catalog/?kind=Component&amp;page=3&amp;q=c" rel="next"`) {
 		t.Errorf("filtered page 2:\n%s", body)
 	}
+	// Every filter carries over, escaped in the href.
+	body = get(s, "/catalog/?kind=Component&type=Service&owner=g&lifecycle=production&tag=t&namespace=default&q=c&page=2").Body.String()
+	if !strings.Contains(body, "51–100 of 120") ||
+		!strings.Contains(body, `href="/catalog/?kind=Component&amp;lifecycle=production&amp;namespace=default&amp;owner=g&amp;page=3&amp;q=c&amp;tag=t&amp;type=Service" rel="next"`) {
+		t.Errorf("all filters page 2:\n%s", body)
+	}
 	// A single page has no page links.
 	if body := get(s, "/catalog/?kind=Group").Body.String(); !strings.Contains(body, "1–1 of 1") || strings.Contains(body, "Previous") {
 		t.Error("single page")
+	}
+}
+
+const filterFixture = `apiVersion: kigumi/v1
+kind: Component
+metadata: {name: a, tags: [go, web]}
+spec: {type: service, lifecycle: production, owner: dev}
+---
+apiVersion: kigumi/v1
+kind: Component
+metadata: {name: b, tags: [go, go]}
+spec: {type: Service, lifecycle: experimental, owner: ops}
+---
+apiVersion: kigumi/v1
+kind: Component
+metadata: {name: c}
+spec: {type: library, owner: dev}
+---
+apiVersion: kigumi/v1
+kind: API
+metadata: {name: d}
+spec: {type: openapi, lifecycle: production, owner: dev}
+---
+apiVersion: kigumi/v1
+kind: Group
+metadata: {name: dev, title: Developers}
+---
+apiVersion: kigumi/v1
+kind: Group
+metadata: {name: ops}
+`
+
+// listed returns the names of the entities in the list table.
+func listed(body string) []string {
+	var out []string
+	for _, m := range regexp.MustCompile(`<tr>\n<td><a href="/catalog/[^/]+/[^/]+/([^"]+)">`).FindAllStringSubmatch(body, -1) {
+		out = append(out, m[1])
+	}
+	return out
+}
+
+func TestUIListFilters(t *testing.T) {
+	s, _ := newTestServer(t)
+	root := t.TempDir()
+	writeFile(t, root, "all.yaml", filterFixture)
+	configure(t, s, root, "")
+	cases := []struct {
+		path   string
+		rows   string
+		want   []string
+		absent []string
+	}{
+		{"/catalog/", "d,a,b,c,dev,ops", []string{
+			"<summary>Filters</summary>", `data-k-autosubmit`, `<button type="submit" class="secondary">Apply</button>`,
+			`<select name="kind">`, `<option value="">All</option>`,
+			`<option value="API">API (1)</option>`, `<option value="Component">Component (3)</option>`, `<option value="Group">Group (2)</option>`,
+			// type is one option per value ignoring case, spelt as first seen
+			`<option value="library">library (1)</option>`, `<option value="openapi">openapi (1)</option>`, `<option value="service">service (2)</option>`,
+			`<option value="group:default/dev">Developers (3)</option>`, `<option value="group:default/ops">ops (1)</option>`,
+			`<option value="experimental">experimental (1)</option>`, `<option value="production">production (2)</option>`,
+			`<option value="go">go (2)</option>`, `<option value="web">web (1)</option>`,
+		}, []string{`name="namespace"`, "Clear filters", `class="kinds"`, " selected>"}},
+		// Type, lifecycle and tag options narrow to the kind; kind counts do not.
+		{"/catalog/?kind=api", "d", []string{
+			`<option value="API" selected>API (1)</option>`, `<option value="Component">Component (3)</option>`,
+			`<option value="openapi">openapi (1)</option>`, `<option value="group:default/dev">Developers (1)</option>`,
+			"<summary>Filters (1)</summary>", `<a href="/catalog/">Clear filters</a>`,
+		}, []string{`value="service"`, `name="tag"`, "ops ("}},
+		{"/catalog/?type=SERVICE&tag=web", "a", []string{
+			`<option value="service" selected>service (2)</option>`, `<option value="web" selected>web (1)</option>`,
+			"<summary>Filters (2)</summary>",
+			`<input type="hidden" name="type" value="SERVICE">`, `<input type="hidden" name="tag" value="web">`,
+		}, nil},
+		{"/catalog/?lifecycle=Production&q=a", "a", []string{
+			`<input type="hidden" name="q" value="a">`, `<a href="/catalog/?q=a">Clear filters</a>`,
+		}, nil},
+		// A short owner selects the full ref.
+		{"/catalog/?owner=dev&kind=component", "a,c", []string{`<option value="group:default/dev" selected>Developers (2)</option>`}, nil},
+		// A selected value without matches stays selected.
+		{"/catalog/?type=gizmo", "", []string{`<option value="gizmo" selected>gizmo (0)</option>`, "No entities found"}, nil},
+		{"/catalog/?kind=domain", "", []string{`<option value="domain" selected>domain (0)</option>`}, []string{`name="type"`, `name="owner"`}},
+		{"/catalog/?owner=group:default/nobody", "", []string{`<option value="group:default/nobody" selected>nobody (0)</option>`}, nil},
+		// An owner that is not a ref matches nothing; it is not an error.
+		{"/catalog/?owner=Not+A+Ref!", "", []string{"No entities found", `<option value="Not A Ref!" selected>Not A Ref! (0)</option>`}, nil},
+	}
+	for _, c := range cases {
+		rec := get(s, c.path)
+		body := rec.Body.String()
+		if rec.Code != 200 {
+			t.Errorf("%s: %d", c.path, rec.Code)
+			continue
+		}
+		if got := strings.Join(listed(body), ","); got != c.rows {
+			t.Errorf("%s: rows %q, want %q", c.path, got, c.rows)
+		}
+		for _, w := range c.want {
+			if !strings.Contains(body, w) {
+				t.Errorf("%s: missing %q", c.path, w)
+			}
+		}
+		for _, a := range c.absent {
+			if strings.Contains(body, a) {
+				t.Errorf("%s: unexpected %q", c.path, a)
+			}
+		}
+	}
+}
+
+func TestUIListNamespaceFilter(t *testing.T) {
+	s := uiServer(t) // default and ext
+	body := get(s, "/catalog/").Body.String()
+	for _, w := range []string{`<select name="namespace">`, `<option value="default">default (11)</option>`, `<option value="ext">ext (1)</option>`} {
+		if !strings.Contains(body, w) {
+			t.Errorf("missing %q", w)
+		}
+	}
+	body = get(s, "/catalog/?namespace=EXT").Body.String()
+	if got := strings.Join(listed(body), ","); got != "bank-api" || !strings.Contains(body, `<option value="ext" selected>ext (1)</option>`) {
+		t.Errorf("namespace=EXT: rows %q", got)
 	}
 }

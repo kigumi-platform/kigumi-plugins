@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
-	"sort"
 	"strconv"
 	"strings"
 
@@ -34,11 +33,6 @@ var pages = func() map[string]*template.Template {
 	return m
 }()
 
-type kindCount struct {
-	Name  string
-	Count int
-}
-
 type relView struct {
 	Type, Target, Href string
 }
@@ -51,8 +45,10 @@ type view struct {
 	// ShowProblems is false when the user may not read problems.
 	ShowProblems bool
 
-	Kind, Q   string
-	Kinds     []kindCount
+	Q         string
+	Filters   []filterSelect // the entity list's sidebar
+	Active    []param        // the list filters set
+	ClearHref string         // the list without filters, keeping the search
 	Entities  []*Entity
 	Pager     pager
 	Entity    *Entity
@@ -307,25 +303,31 @@ func entityHref(prefix string, e *Entity) string {
 }
 
 func (s *server) listPage(w http.ResponseWriter, r *http.Request, x *index, v *view, identity string) {
-	v.Kind, v.Q = r.URL.Query().Get("kind"), r.URL.Query().Get("q")
+	f := listFilter(r.URL.Query())
+	v.Q = r.URL.Query().Get("q")
 	rs, err := s.readable(r.Context(), identity, x, x.entities, "", permProblemsRead)
 	if err != nil {
 		render(w, http.StatusServiceUnavailable, "unavailable", v)
 		return
 	}
 	v.ShowProblems = rs.allows(permProblemsRead)
-	counts := map[string]int{}
-	for _, e := range rs.filter(x.entities) {
-		counts[e.Kind]++
+	v.Filters = listFilters(x, rs, rs.filter(x.entities), f)
+	v.Active = activeFilters(f)
+	v.ClearHref = v.Prefix + "/"
+	if v.Q != "" {
+		v.ClearHref += "?" + url.Values{"q": {v.Q}}.Encode()
 	}
-	for k, n := range counts {
-		v.Kinds = append(v.Kinds, kindCount{k, n})
-	}
-	sort.Slice(v.Kinds, func(i, j int) bool { return v.Kinds[i].Name < v.Kinds[j].Name })
 	var matches []*Entity
-	for _, e := range x.query(Filter{Kind: v.Kind, Q: v.Q}) {
-		if rs.can(e) {
-			matches = append(matches, e)
+	qf, ok := queryFilter(f, v.Q)
+	// An owner the user may not read matches nothing, as if it did not exist.
+	if t := x.get(qf.Owner); t != nil && !rs.can(t) {
+		ok = false
+	}
+	if ok {
+		for _, e := range x.query(qf) {
+			if rs.can(e) {
+				matches = append(matches, e)
+			}
 		}
 	}
 	v.paginate(matches, r.URL.Query().Get("page"))
@@ -336,7 +338,7 @@ func (s *server) listPage(w http.ResponseWriter, r *http.Request, x *index, v *v
 const pageSize = 50
 
 // pager is the position of the list page shown, with links to its neighbours
-// that keep the kind filter and search.
+// that keep the filters and search.
 type pager struct {
 	Total, From, To    int
 	PrevHref, NextHref string
@@ -356,8 +358,8 @@ func (v *view) paginate(matches []*Entity, page string) {
 	v.Pager = pager{Total: len(matches), From: from + 1, To: to}
 	href := func(p int) string {
 		q := url.Values{}
-		if v.Kind != "" {
-			q.Set("kind", v.Kind)
+		for _, p := range v.Active {
+			q.Set(p.Name, p.Value)
 		}
 		if v.Q != "" {
 			q.Set("q", v.Q)
