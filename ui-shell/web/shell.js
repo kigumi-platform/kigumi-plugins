@@ -357,6 +357,7 @@ class KigumiShell extends HTMLElement {
   #shown = { me: null, nav: null }; // JSON of the me/nav data the chrome currently shows
   #onKey = (e) => this.#key(e);
   #onClick = (e) => { this.#outside(e); this.#pageClick(e); };
+  #onChange = (e) => this.#pageChange(e);
   #onScheme = () => this.#syncTheme();
 
   constructor() {
@@ -384,6 +385,7 @@ class KigumiShell extends HTMLElement {
   connectedCallback() {
     document.addEventListener("keydown", this.#onKey);
     document.addEventListener("click", this.#onClick);
+    document.addEventListener("change", this.#onChange);
     darkQuery?.addEventListener?.("change", this.#onScheme);
     this.#syncTheme(); // the OS setting may have changed while disconnected
     if (this.#started) return; // moved in the DOM: keep the chrome and data
@@ -411,6 +413,7 @@ class KigumiShell extends HTMLElement {
   disconnectedCallback() {
     document.removeEventListener("keydown", this.#onKey);
     document.removeEventListener("click", this.#onClick);
+    document.removeEventListener("change", this.#onChange);
     darkQuery?.removeEventListener?.("change", this.#onScheme);
   }
 
@@ -637,6 +640,14 @@ class KigumiShell extends HTMLElement {
     }
     const btn = t?.closest("[data-k-copy]");
     if (btn) this.#copy(document.getElementById(btn.getAttribute("data-k-copy"))?.textContent ?? "");
+  }
+
+  // Page helper: a <form data-k-autosubmit> submits itself when one of its
+  // <select>s changes, so filter forms need no Apply click. The form keeps
+  // its submit button for when this script is not running.
+  #pageChange(e) {
+    const form = e.target instanceof HTMLSelectElement ? e.target.form : null;
+    if (form?.hasAttribute("data-k-autosubmit")) form.requestSubmit();
   }
 
   async #copy(text) {
