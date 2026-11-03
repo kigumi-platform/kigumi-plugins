@@ -3,8 +3,6 @@ package main
 import (
 	"bytes"
 	"embed"
-	"encoding/base64"
-	"encoding/json"
 	"html/template"
 	"log/slog"
 	"net/http"
@@ -41,7 +39,6 @@ type relView struct {
 // view is the data for every page.
 type view struct {
 	Prefix   string
-	Identity string
 	Problems []Problem
 	NProbs   int
 	// ShowProblems is false when the user may not read problems.
@@ -67,36 +64,6 @@ func mountPrefix(r *http.Request) string {
 	return fallbackPrefix
 }
 
-// identityLabel renders the X-Kigumi-Identity JWT payload for display only. The
-// signature is not checked because nothing here depends on who the user is.
-func identityLabel(h string) string {
-	parts := strings.Split(h, ".")
-	if len(parts) < 2 {
-		return ""
-	}
-	raw, err := base64.RawURLEncoding.DecodeString(strings.TrimRight(parts[1], "="))
-	if err != nil {
-		return ""
-	}
-	var c struct {
-		Sub   string `json:"sub"`
-		Name  string `json:"name"`
-		Guest bool   `json:"guest"`
-	}
-	if json.Unmarshal(raw, &c) != nil {
-		return ""
-	}
-	switch {
-	case c.Guest:
-		return "guest"
-	case c.Name != "" && c.Sub != "":
-		return c.Name + " (" + c.Sub + ")"
-	case c.Name != "":
-		return c.Name
-	}
-	return c.Sub
-}
-
 func (s *server) serveUI(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		w.Header().Set("Allow", "GET, HEAD")
@@ -110,7 +77,7 @@ func (s *server) serveUI(w http.ResponseWriter, r *http.Request) {
 	}
 	prefix := mountPrefix(r)
 	identity := r.Header.Get("X-Kigumi-Identity") // UI requests always come through core with a user
-	v := &view{Prefix: prefix, Identity: identityLabel(identity), NProbs: len(x.problems), ShowProblems: !s.enforcing()}
+	v := &view{Prefix: prefix, NProbs: len(x.problems), ShowProblems: !s.enforcing()}
 
 	rest, ok := strings.CutPrefix(r.URL.Path, prefix)
 	if ok && rest == "" {
