@@ -145,7 +145,7 @@ function deferred() {
 // ---- styles ----
 
 const STYLE = `
-:host { display: block; min-height: 100vh; min-height: 100dvh; color: var(--k-fg); background: var(--k-bg);
+:host { display: block; min-width: 0; overflow-x: clip; min-height: 100vh; min-height: 100dvh; color: var(--k-fg); background: var(--k-bg);
   font: 15px/1.6 var(--k-font); -webkit-font-smoothing: antialiased; --bar: 3.5rem; --side: 15rem; }
 *, *::before, *::after { box-sizing: border-box; }
 [hidden] { display: none !important; }
@@ -158,7 +158,7 @@ button { font: inherit; color: inherit; background: none; border: 1px solid tran
   background: var(--k-accent); color: var(--k-accent-fg); }
 .skip:focus { top: 0.6rem; }
 
-header { position: sticky; top: 0; z-index: 30; display: flex; align-items: center; gap: 0.35rem; height: var(--bar);
+header { min-width: 0; position: sticky; top: 0; z-index: 30; display: flex; align-items: center; gap: 0.35rem; height: var(--bar);
   padding: 0 0.9rem; border-bottom: 1px solid var(--k-line);
   background: color-mix(in oklab, var(--k-bg) 82%, transparent); backdrop-filter: saturate(1.5) blur(12px); }
 .brand { display: flex; align-items: center; gap: 0.6rem; padding: 0.25rem 0.4rem; margin-right: auto;
@@ -196,7 +196,7 @@ header { position: sticky; top: 0; z-index: 30; display: flex; align-items: cent
 .signin:hover { filter: brightness(1.1); }
 .guest { font-size: 0.8rem; color: var(--k-muted); }
 
-.frame { display: grid; grid-template-columns: var(--side) minmax(0, 1fr); }
+.frame { display: grid; min-width: 0; grid-template-columns: var(--side) minmax(0, 1fr); }
 nav { position: sticky; top: var(--bar); align-self: start; height: calc(100dvh - var(--bar)); overflow-y: auto;
   display: grid; align-content: start; gap: 1px; padding: 0.85rem 0.6rem; border-right: 1px solid var(--k-line); }
 nav a { display: flex; align-items: center; gap: 0.65rem; padding: 0.4rem 0.6rem; border-radius: 6px;
@@ -229,7 +229,7 @@ main { width: 100%; max-width: 1200px; margin: 0 auto; padding: 2rem 2.5rem 4rem
 
 @media (max-width: 767.98px) {
   #menu-btn { display: inline-grid; }
-  .frame { display: block; }
+  .frame { display: block; min-width: 0; }
   nav { position: fixed; z-index: 35; left: 0; top: var(--bar); bottom: 0; width: min(18rem, 85vw); height: auto;
     background: var(--k-bg); transform: translateX(-100%); visibility: hidden;
     transition: transform 0.2s ease, visibility 0s linear 0.2s; }
@@ -378,7 +378,7 @@ class KigumiShell extends HTMLElement {
       isPath(me.logout)
         ? h("form", { method: "post", action: me.logout }, h("button", { type: "submit" }, "Sign out"))
         : null);
-    const btn = h("button", { class: "ubtn", type: "button", "aria-expanded": "false", "aria-controls": "user-menu",
+    const btn = h("button", { class: "ubtn", type: "button", "aria-expanded": "false", "aria-controls": "user-menu", "aria-label": name,
       onclick: () => this.#userMenu(pop.hidden) },
       h("span", { class: "avatar", "aria-hidden": "true" }, name.charAt(0).toUpperCase()), h("span", { class: "name" }, name), glyph("chevron"));
     this.#root.userBtn = btn;

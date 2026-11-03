@@ -156,10 +156,21 @@ tr:last-child > td {
 /* ---- forms ---- */
 
 form {
+  margin: 0 0 var(--k-gap);
+}
+
+/* A vertical form: fields stack and fill the column. */
+.k-form {
   display: grid;
   gap: 0.9rem;
   max-width: 28rem;
-  margin: 0 0 var(--k-gap);
+}
+
+.k-form input:not([type="checkbox"], [type="radio"]),
+.k-form select,
+.k-form textarea,
+.k-form button {
+  width: 100%;
 }
 
 label {
@@ -172,7 +183,7 @@ label {
 input,
 select,
 textarea {
-  width: 100%;
+  max-width: 100%;
   padding: 0.5rem 0.7rem;
   font: inherit;
   color: var(--k-fg);
@@ -204,7 +215,6 @@ textarea:focus-visible {
 
 input[type="checkbox"],
 input[type="radio"] {
-  width: auto;
   accent-color: var(--k-accent);
 }
 
@@ -226,7 +236,6 @@ input[type="submit"] {
   align-items: center;
   justify-content: center;
   gap: 0.4rem;
-  width: auto;
   padding: 0.5rem 0.95rem;
   font: inherit;
   font-weight: 500;
@@ -372,9 +381,13 @@ a.k-card:hover {
   margin: 0 0 var(--k-gap);
 }
 
-.k-toolbar input,
-.k-toolbar select {
-  width: auto;
+.k-toolbar {
+  max-width: none;
+}
+
+.k-toolbar input:not([type="hidden"], [type="checkbox"], [type="radio"]) {
+  flex: 1 1 14rem;
+  min-width: 0;
 }
 
 .k-error {
@@ -390,6 +403,15 @@ a.k-card:hover {
   body { padding: 1.25rem 1rem 3rem; }
   dl { grid-template-columns: 1fr; gap: 0.15rem; }
   dd { margin-bottom: 0.6rem; }
+}
+
+/* Wide tables scroll inside their own box instead of the page. */
+@media (max-width: 767.98px) {
+  table {
+    display: block;
+    max-width: 100%;
+    overflow-x: auto;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

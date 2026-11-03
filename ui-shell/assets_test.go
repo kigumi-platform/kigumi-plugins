@@ -1,6 +1,7 @@
 package main
 
 import (
+	"regexp"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -101,5 +102,33 @@ func TestEmbeddedKitCSSHasTokens(t *testing.T) {
 		if !strings.Contains(css, want) {
 			t.Errorf("kit.css lacks %q", want)
 		}
+	}
+}
+
+var fullWidth = regexp.MustCompile(`(^|[\s;])width: 100%`)
+
+func TestKitLayoutRules(t *testing.T) {
+	set, err := render(defaultConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+	css := string((*set)["kit.css"].body)
+	// form controls must not be forced to full width by default
+	for _, m := range regexp.MustCompile(`(?s)\n([^{}@]+)\{([^}]*)\}`).FindAllStringSubmatch(css, -1) {
+		if fullWidth.MatchString(m[2]) &&
+			(strings.Contains(m[1], "input") || strings.Contains(m[1], "button") || strings.Contains(m[1], "select")) &&
+			!strings.Contains(m[1], ".k-form") {
+			t.Errorf("%q forces width: 100%%", strings.TrimSpace(m[1]))
+		}
+	}
+	if !strings.Contains(css, ".k-form") {
+		t.Error("kit.css has no .k-form")
+	}
+	if !regexp.MustCompile(`(?s)@media \(max-width: [^)]+\)\s*\{[^@]*table\s*\{[^}]*overflow-x: auto`).MatchString(css) {
+		t.Error("no narrow-width table scroll rule")
+	}
+	js := string((*set)["shell.js"].body)
+	if !strings.Contains(js, `"aria-label": name`) {
+		t.Error("user button has no aria-label")
 	}
 }
