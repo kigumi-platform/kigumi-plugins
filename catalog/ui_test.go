@@ -453,7 +453,7 @@ func TestUIListFilters(t *testing.T) {
 		absent []string
 	}{
 		{"/catalog/", "d,a,b,c,dev,ops", []string{
-			"<summary>Filters</summary>", `data-k-autosubmit`, `<button type="submit" class="secondary">Apply</button>`,
+			"<summary>Filters</summary>", `data-k-autosubmit`, `<noscript><button type="submit" class="secondary">Apply</button></noscript>`,
 			`<select name="kind">`, `<option value="">All</option>`,
 			`<option value="API">API (1)</option>`, `<option value="Component">Component (3)</option>`, `<option value="Group">Group (2)</option>`,
 			// type is one option per value ignoring case, spelt as first seen
