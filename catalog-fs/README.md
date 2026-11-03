@@ -10,7 +10,7 @@ It reads Backstage-style `catalog-info.yaml` files, so existing files work uncha
 
 Any file matching `include` may hold several YAML documents separated by `---`. Empty documents are skipped.
 
-Accepted `apiVersion`: `kigumi/v1`, `backstage.io/v1alpha1`, `backstage.io/v1beta1`. Kinds: `Component`, `API`, `Resource`, `System`, `Domain`, `Group`, `User` (case-insensitive in the file, canonical in the output).
+Accepted `apiVersion`: `kigumi/v1`, `backstage.io/v1alpha1`, `backstage.io/v1beta1`. Kinds: `Component`, `API`, `Resource`, `System`, `Domain`, `Group`, `User` (case-insensitive in the file, canonical in the output). [docs/kinds.md](docs/kinds.md) describes each kind, its spec fields and the usual `type` and `lifecycle` values, with an example.
 
 ```yaml
 apiVersion: backstage.io/v1alpha1

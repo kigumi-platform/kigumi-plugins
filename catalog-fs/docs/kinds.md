@@ -1,0 +1,169 @@
+# Entity kinds
+
+catalog-fs loads seven kinds, the same ones Backstage uses. This page says what each is for, which `spec` fields mean something, and gives an example. For the file format, refs and relations in general, see the [README](../README.md#file-format).
+
+Only the fields that refer to other entities are checked: each must be a ref (a string) or a list of refs, as the tables below say. Every other `spec` field is free-form and kept as written, so the `type` and `lifecycle` values listed here are conventions, not a fixed set. Using the common ones keeps catalogs comparable and makes the kind filter and graph easier to read.
+
+Every kind takes the same `metadata`: `name` (required), `namespace` (default `default`), `title`, `description`, `labels`, `annotations` and `tags`. Pages show the title, followed by the name in brackets when the two differ by more than letter case.
+
+| Kind | What it is | Colour in the UI |
+|---|---|---|
+| [Component](#component) | A piece of software you build and run | blue |
+| [API](#api) | An interface a component offers to others | violet |
+| [Resource](#resource) | Infrastructure a component needs at run time | orange |
+| [System](#system) | A group of components, APIs and resources that work together | green |
+| [Domain](#domain) | A business area that groups systems | cyan |
+| [Group](#group) | A team or other unit of people | pink |
+| [User](#user) | A person | amber |
+
+Any other kind loaded through `extraKinds` (such as the permission-rbac `Role`, `RoleBinding` and `Policy`) is shown in grey and gets no relations.
+
+## Component
+
+Software that is built, deployed and owned: a service, a website, a library.
+
+| Field | Ref to | Notes |
+|---|---|---|
+| `type` | | `service`, `website`, `library`; also seen: `worker`, `cli`, `job` |
+| `lifecycle` | | `experimental`, `production`, `deprecated` |
+| `owner` | Group (or User) | Who is responsible for it. |
+| `system` | System | The system it belongs to. |
+| `dependsOn` | list of Components or Resources | Default kind `component`; write `resource:name` for a resource. |
+| `providesApis` | list of APIs | APIs it serves. |
+| `consumesApis` | list of APIs | APIs it calls. |
+
+```yaml
+apiVersion: kigumi/v1
+kind: Component
+metadata:
+  name: payments
+  title: Payments Service
+  description: Card payment service
+spec:
+  type: service
+  lifecycle: production
+  owner: dev
+  system: billing
+  dependsOn: [ledger, resource:payments-db]
+  providesApis: [payments-api]
+  consumesApis: [ledger-api]
+```
+
+## API
+
+A boundary between components: what one offers and others call. Link it from both sides with `providesApis` and `consumesApis` on the components.
+
+| Field | Ref to | Notes |
+|---|---|---|
+| `type` | | `openapi`, `asyncapi`, `graphql`, `grpc` |
+| `lifecycle` | | as for Component |
+| `owner` | Group (or User) | |
+| `system` | System | |
+| `definition` | | The spec document, inline. Backstage requires it; catalog-fs keeps it but does not need it. |
+
+```yaml
+apiVersion: kigumi/v1
+kind: API
+metadata: {name: payments-api, description: Take and refund card payments}
+spec:
+  type: openapi
+  lifecycle: production
+  owner: dev
+  system: billing
+```
+
+## Resource
+
+Something a component needs to run but you do not build: a database, a bucket, a queue, a cluster.
+
+| Field | Ref to | Notes |
+|---|---|---|
+| `type` | | `database`, `s3-bucket`, `queue`, `cluster` |
+| `owner` | Group (or User) | |
+| `system` | System | |
+| `dependsOn` | list of Components or Resources | For example a database on a cluster. |
+
+```yaml
+apiVersion: kigumi/v1
+kind: Resource
+metadata: {name: payments-db, description: Payments PostgreSQL database}
+spec:
+  type: database
+  owner: dev
+  system: billing
+```
+
+## System
+
+A set of components, APIs and resources that together provide one capability. Members point at it with `system`; it does not list them.
+
+| Field | Ref to | Notes |
+|---|---|---|
+| `owner` | Group (or User) | |
+| `domain` | Domain | The domain it belongs to. |
+
+```yaml
+apiVersion: kigumi/v1
+kind: System
+metadata: {name: billing, description: Everything that takes money}
+spec:
+  owner: dev
+  domain: commerce
+```
+
+## Domain
+
+A business area that groups related systems. Systems point at it with `domain`.
+
+| Field | Ref to | Notes |
+|---|---|---|
+| `owner` | Group (or User) | |
+
+```yaml
+apiVersion: kigumi/v1
+kind: Domain
+metadata: {name: commerce, description: Selling things online}
+spec:
+  owner: dev
+```
+
+## Group
+
+A team, department or any other set of people. Groups nest with `parent`; membership can be declared on the group (`members`), on the user (`memberOf`) or both.
+
+| Field | Ref to | Notes |
+|---|---|---|
+| `type` | | `team`, `department`, `organization` |
+| `profile` | | `displayName`, `email`, `picture` |
+| `parent` | Group | The group it is part of. |
+| `members` | list of Users | |
+
+Backstage's `children` is not read: the child side comes from `parent`.
+
+```yaml
+apiVersion: kigumi/v1
+kind: Group
+metadata: {name: dev, description: Product developers}
+spec:
+  type: team
+  profile: {displayName: Dev}
+  parent: engineering
+```
+
+## User
+
+A person. With `auth.users: catalog` in `kigumi.yml`, core looks up the User for the signed-in user's ref (for auth-basic, `user:default/<login name>`) and takes their groups from `memberOf` relations and their name and email from `profile`.
+
+| Field | Ref to | Notes |
+|---|---|---|
+| `profile` | | `displayName`, `email`, `picture`; the API's `email` filter matches `profile.email` |
+| `memberOf` | list of Groups | |
+
+```yaml
+apiVersion: kigumi/v1
+kind: User
+metadata: {name: alice}
+spec:
+  profile: {displayName: Alice, email: alice@example.com}
+  memberOf: [admins]
+```
