@@ -195,6 +195,7 @@ function deferred() {
 // ---- styles ----
 
 const STYLE = `
+svg, svg * { pointer-events: none; }
 :host { display: block; min-width: 0; overflow-x: clip; min-height: 100vh; min-height: 100dvh; color: var(--k-fg); background: var(--k-bg);
   font: 15px/1.6 var(--k-font); -webkit-font-smoothing: antialiased;
   /* Shared with kit.css's kigumi-shell:not(:defined) placeholder: change both together. */

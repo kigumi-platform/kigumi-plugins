@@ -86,6 +86,14 @@
   box-sizing: border-box;
 }
 
+/* Icons never take the click: it goes to the link or button around them.
+   Some browsers otherwise hit-test into a <use> element's referenced tree
+   and the click misses the link. */
+:where(a, button, summary, label) svg,
+:where(a, button, summary, label) svg * {
+  pointer-events: none;
+}
+
 /* ---- base ---- */
 
 body {
