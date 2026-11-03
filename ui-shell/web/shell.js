@@ -9,6 +9,7 @@ const ICONS = "/_kigumi/ui/icons.svg";
 
 const TITLE = CONFIG.title ?? "kigumi";
 const THEME_KEY = "kigumi.theme";
+const NAV_KEY = "kigumi.nav";
 const CACHE_KEY = "kigumi.shell.v1";
 const THEMES = ["system", "light", "dark"];
 const LEVELS = ["info", "ok", "error"];
@@ -25,6 +26,7 @@ const GLYPHS = {
   chevron: "m6 9 6 6 6-6",
   light: "M12 8a4 4 0 1 0 0 8 4 4 0 1 0 0-8zM12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41",
   dark: "M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9z",
+  panel: "M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM9 3v18",
 };
 
 // ---- theme: applied at module load so the page does not flash ----
@@ -68,6 +70,35 @@ const darkQuery = (() => {
 // "light" or "dark": the theme in effect, from the stored choice or the OS.
 const effectiveTheme = () =>
   currentTheme === "system" ? (darkQuery?.matches ? "dark" : "light") : currentTheme;
+
+// ---- sidebar: on wide screens it can collapse to a rail of icons. Kept in
+// localStorage and set on <html> at module load, where kit.css narrows
+// --k-shell-side from it, so pages open at the chosen width. ----
+
+function readRail() {
+  try {
+    return localStorage.getItem(NAV_KEY) === "rail";
+  } catch {
+    return false;
+  }
+}
+
+function applyRail(rail) {
+  if (rail) document.documentElement.dataset.kNav = "rail";
+  else delete document.documentElement.dataset.kNav;
+}
+
+function saveRail(rail) {
+  try {
+    if (rail) localStorage.setItem(NAV_KEY, "rail");
+    else localStorage.removeItem(NAV_KEY);
+  } catch {
+    // Storage blocked: the choice lasts for this page only.
+  }
+}
+
+let currentRail = readRail();
+applyRail(currentRail);
 
 // ---- chrome cache: the last me/nav answers, so the next page draws its chrome
 // at once instead of after two requests. sessionStorage is per tab and cleared
@@ -222,7 +253,8 @@ header { min-width: 0; position: sticky; top: 0; z-index: 30; display: flex; ali
   box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.12), 0 1px 2px rgb(0 0 0 / 0.15); }
 .ibtn { display: inline-grid; place-items: center; width: 2.15rem; height: 2.15rem; color: var(--k-muted); }
 .ibtn:hover, .ubtn:hover, .ubtn[aria-expanded="true"] { color: var(--k-fg); background: var(--k-soft); }
-#menu-btn { display: none; margin-left: -0.3rem; }
+#menu-btn, #rail-btn { margin-left: -0.3rem; }
+#menu-btn { display: none; }
 
 .user { position: relative; display: flex; align-items: center; gap: 0.5rem; }
 .ubtn { display: flex; align-items: center; gap: 0.5rem; height: 2.15rem; padding: 0 0.45rem 0 0.25rem;
@@ -252,7 +284,7 @@ header { min-width: 0; position: sticky; top: 0; z-index: 30; display: flex; ali
 .signin:hover { filter: brightness(1.1); }
 .guest { font-size: 0.8rem; color: var(--k-muted); }
 
-.frame { display: grid; min-width: 0; grid-template-columns: var(--side) minmax(0, 1fr); }
+.frame { display: grid; min-width: 0; grid-template-columns: var(--side) minmax(0, 1fr); transition: grid-template-columns 0.18s ease; }
 nav { position: sticky; top: var(--bar); align-self: start; height: calc(100dvh - var(--bar)); overflow-y: auto;
   display: grid; align-content: start; gap: 1px; padding: 0.85rem 0.6rem; border-right: 1px solid var(--k-line); }
 nav a { display: flex; align-items: center; gap: 0.65rem; padding: 0.4rem 0.6rem; border-radius: 6px;
@@ -264,6 +296,13 @@ nav a span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: 
 .letter { display: grid; place-items: center; width: 1.1rem; height: 1.1rem; flex: none; border-radius: 4px;
   font-size: 0.65rem; font-weight: 700; border: 1.5px solid currentColor; }
 .scrim { display: none; }
+/* The rail, on wide screens only (the phone drawer always shows labels):
+   icons only, labels kept for screen readers and shown as tooltips. */
+@media (min-width: 768px) {
+  .rail nav { padding: 0.85rem 0.45rem; }
+  .rail nav a { justify-content: center; padding: 0.5rem 0; }
+  .rail nav a span:last-child { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+}
 main { width: 100%; max-width: var(--max); margin: 0 auto; padding: 2rem 2.5rem 4rem; outline: none; min-width: 0; }
 .banner { display: flex; gap: 0.6rem; align-items: center; margin: 0 0 1.25rem; padding: 0.65rem 0.9rem; font-size: 0.875rem;
   color: var(--k-fg); background: color-mix(in oklab, var(--k-danger) 7%, var(--k-surface, var(--k-bg)));
@@ -285,6 +324,7 @@ main { width: 100%; max-width: var(--max); margin: 0 auto; padding: 2rem 2.5rem 
 
 @media (max-width: 767.98px) {
   #menu-btn { display: inline-grid; }
+  #rail-btn { display: none; }
   .frame { display: block; min-width: 0; }
   nav { position: fixed; z-index: 35; left: 0; top: var(--bar); bottom: 0; width: min(18rem, 85vw); height: auto;
     background: var(--k-bg); transform: translateX(-100%); visibility: hidden;
@@ -399,13 +439,16 @@ class KigumiShell extends HTMLElement {
     } else {
       r.menu = h("button", { id: "menu-btn", class: "ibtn", type: "button", "aria-controls": "nav", "aria-expanded": "false",
         "aria-label": "Navigation", onclick: () => this.#drawer(!r.frame.classList.contains("open")) }, glyph("menu"));
+      r.rail = h("button", { id: "rail-btn", class: "ibtn", type: "button", "aria-controls": "nav",
+        onclick: () => this.#setRail(!currentRail) }, glyph("panel"));
       r.user = h("div", { class: "user" });
       r.nav = h("nav", { id: "nav", part: "nav", "aria-label": "Main" });
       r.nav.addEventListener("click", (e) => { if (e.target.closest("a")) this.#drawer(false); });
       r.banner = h("div", { class: "banner", role: "alert", hidden: true });
       r.main.append(r.banner, h("slot"));
       r.frame = h("div", { class: "frame" }, r.nav, h("div", { class: "scrim", onclick: () => this.#drawer(false) }), r.main);
-      shadow.append(skip, h("header", { part: "header" }, r.menu, brand, r.theme, r.user), r.frame, r.toasts);
+      shadow.append(skip, h("header", { part: "header" }, r.menu, r.rail, brand, r.theme, r.user), r.frame, r.toasts);
+      this.#syncRail();
     }
     this.#syncTheme();
   }
@@ -483,6 +526,31 @@ class KigumiShell extends HTMLElement {
     this.#root.nav.replaceChildren(...items.map((item) =>
       h("a", { href: item.path, "aria-current": item === current ? "page" : null },
         navIcon(item), h("span", {}, String(item.label ?? item.path)))));
+    this.#syncRail();
+  }
+
+  // Collapses the sidebar to a rail of icons, or expands it, and remembers it.
+  #setRail(rail) {
+    currentRail = rail;
+    applyRail(rail);
+    saveRail(rail);
+    this.#syncRail();
+  }
+
+  // Matches the chrome to currentRail: the frame class, the button's label and
+  // the nav links' tooltips, which only the rail needs.
+  #syncRail() {
+    const { frame, rail: btn, nav } = this.#root ?? {};
+    if (!frame) return;
+    frame.classList.toggle("rail", currentRail);
+    const label = currentRail ? "Expand sidebar" : "Collapse sidebar";
+    btn.setAttribute("aria-label", label);
+    btn.setAttribute("aria-expanded", String(!currentRail));
+    btn.title = label;
+    for (const a of nav.querySelectorAll("a")) {
+      if (currentRail) a.title = a.textContent;
+      else a.removeAttribute("title");
+    }
   }
 
   #renderUser(me) {

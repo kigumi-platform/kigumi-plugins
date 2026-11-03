@@ -66,6 +66,8 @@ On the element:
 </script>
 ```
 
+On screens 768 px and wider, the sidebar button at the left of the top bar collapses the sidebar to a rail of icons, with each label as a tooltip, and expands it again. The choice is kept in `localStorage` key `kigumi.nav` and applied as `<html data-k-nav="rail">` before the page draws. On narrower screens that button is replaced by the menu button, which opens the sidebar as a drawer with full labels.
+
 The theme button switches between light and dark: its icon shows the theme in effect (sun or moon), whether chosen or taken from the system setting, and follows the system live while nothing is chosen. A click stores the opposite theme. While a choice is stored, the user menu offers "Match system theme", which clears it. In `bare` mode the toggle works the same, without the reset item.
 
 When `/_kigumi/nav` answers `401` and core knows a login page, the shell redirects there with `?next=` set to the current page. When `/_kigumi/me` or `/_kigumi/nav` is unavailable, the shell shows a banner and the page itself still works.
