@@ -33,6 +33,9 @@ var accentRe = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
 // parseConfig decodes and validates a config document; absent keys take defaults.
 func parseConfig(raw []byte) (config, error) {
 	c := defaultConfig()
+	if bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
+		return c, errors.New("invalid config: a JSON object is required")
+	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&c); err != nil {

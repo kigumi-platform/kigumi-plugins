@@ -2,8 +2,6 @@ package main
 
 import (
 	"encoding/json"
-	"io"
-	"net/http"
 	"net/http/httptest"
 	"regexp"
 	"strings"
@@ -134,7 +132,7 @@ func TestConfigDefaultsAndValidation(t *testing.T) {
 	}
 	bad := []string{
 		`{"accent":"red"}`, `{"accent":"#12345"}`, `{"accent":"#12345g"}`, `{"title":""}`,
-		`{"title":"` + strings.Repeat("a", 65) + `"}`, `{"nope":1}`, `not json`, `[]`, `{"title":5}`, `{} {}`,
+		`{"title":"` + strings.Repeat("a", 65) + `"}`, `{"nope":1}`, `not json`, `[]`, `null`, `{"title":5}`, `{} {}`,
 	}
 	for _, b := range bad {
 		rec := do(s, "PUT", "/_kigumi/config", b)
@@ -219,5 +217,4 @@ func TestHomeStub(t *testing.T) {
 	if rec.Code != 200 || !strings.Contains(rec.Header().Get("Content-Type"), "text/html") {
 		t.Errorf("home: %d %q", rec.Code, rec.Header().Get("Content-Type"))
 	}
-	_, _ = io.Discard, http.StatusOK
 }
