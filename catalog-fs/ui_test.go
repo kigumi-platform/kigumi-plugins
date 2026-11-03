@@ -61,6 +61,11 @@ func TestUIList(t *testing.T) {
 	if strings.Contains(body, `>ledger</a> <span class="k-muted aka">`) {
 		t.Error("name repeated for an entity without a title")
 	}
+	for title, want := range map[string]bool{"": false, "Payments": false, "PAYMENTS": false, "Payments Service": true} {
+		if got := (Metadata{Name: "payments", Title: title}).TitleDiffers(); got != want {
+			t.Errorf("TitleDiffers(%q) = %v", title, got)
+		}
+	}
 	if strings.Contains(body, "<main") {
 		t.Error("nested <main> inside the shell")
 	}

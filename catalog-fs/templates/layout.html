@@ -1,7 +1,7 @@
 {{/* label is an entity's title, or its name without one; aka adds the name
-in brackets when the title differs from it. */}}
+in brackets when the title is more than a change of case of it. */}}
 {{define "label"}}{{if .Metadata.Title}}{{.Metadata.Title}}{{else}}{{.Metadata.Name}}{{end}}{{end}}
-{{define "aka"}}{{if and .Metadata.Title (ne .Metadata.Title .Metadata.Name)}} <span class="k-muted aka">({{.Metadata.Name}})</span>{{end}}{{end}}
+{{define "aka"}}{{if .Metadata.TitleDiffers}} <span class="k-muted aka">({{.Metadata.Name}})</span>{{end}}{{end}}
 {{define "layout"}}<!doctype html>
 <html lang="en">
 <head>

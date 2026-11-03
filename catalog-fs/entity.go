@@ -34,6 +34,12 @@ type Metadata struct {
 	Access any `json:"access,omitempty" yaml:"access,omitempty"`
 }
 
+// TitleDiffers reports whether the title says more than the name, so that
+// pages show both; "Checkout" for checkout does not.
+func (m Metadata) TitleDiffers() bool {
+	return m.Title != "" && !strings.EqualFold(m.Title, m.Name)
+}
+
 type Relation struct {
 	Type      string `json:"type" yaml:"type"`
 	TargetRef string `json:"targetRef" yaml:"targetRef"`
