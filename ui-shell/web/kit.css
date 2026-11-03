@@ -17,6 +17,11 @@
   --k-mono: ui-monospace, SFMono-Regular, Menlo, monospace;
   --k-surface: #ffffff;
   --k-shadow: 0 1px 2px rgb(0 0 0 / 0.04), 0 1px 1px rgb(0 0 0 / 0.03);
+  /* <kigumi-shell> geometry, read by shell.js (var(--k-shell-*, same fallback))
+     and by the :not(:defined) placeholder below: change them together. */
+  --k-shell-bar: 3.5rem;
+  --k-shell-side: 15rem;
+  --k-shell-max: 1200px;
   color-scheme: light dark;
 }
 
@@ -416,4 +421,89 @@ a.k-card:hover {
 
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; }
+}
+
+/* ---- <kigumi-shell> before it upgrades ----
+   Until shell.js defines the element, its children render as plain light DOM.
+   These rules reserve the space the chrome will take (top bar, desktop
+   sidebar, the content area's padding and max width), so the page does not
+   jump when the chrome appears. Coupled with STYLE in shell.js: --k-shell-*
+   above, main's padding (2rem 2.5rem 4rem; 1.25rem 1rem 3rem below 768px),
+   the bare card (26rem wide, 2rem padding, main padding 2rem 1rem) and the
+   768px breakpoint. If shell.js never loads the reserved space stays. */
+
+body:has(> kigumi-shell) {
+  max-width: none;
+  margin: 0;
+  padding: 0;
+}
+
+kigumi-shell:not(:defined) {
+  display: block;
+  min-height: 100vh;
+  padding: calc(var(--k-shell-bar) + 1.25rem) 1rem 3rem;
+}
+
+@media (min-width: 768px) {
+  /* 100% here is the body width: the content column is centred in what is
+     left of it beside the sidebar. */
+  kigumi-shell:not(:defined) {
+    padding: calc(var(--k-shell-bar) + 2rem)
+      calc(max(0px, (100% - var(--k-shell-side) - var(--k-shell-max)) / 2) + 2.5rem)
+      4rem
+      calc(var(--k-shell-side) + max(0px, (100% - var(--k-shell-side) - var(--k-shell-max)) / 2) + 2.5rem);
+  }
+}
+
+/* bare: the page sits centred in a card below the top bar. */
+kigumi-shell[bare]:not(:defined) {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-height: 100vh;
+  min-height: 100dvh;
+  padding: calc(var(--k-shell-bar) + 4rem) calc(max(1rem, (100% - 26rem) / 2) + 2rem) 4rem;
+}
+
+/* ---- page-to-page navigation ----
+   Same-origin full page loads cross-fade the content while the top bar and
+   sidebar stay put. The names go on the shell's ::part()s so they are set
+   from the document's tree scope, which is what document view transitions
+   look up. Browsers without cross-document view transitions navigate as
+   usual; reduced motion turns it off. */
+
+@media (prefers-reduced-motion: no-preference) {
+  @view-transition {
+    navigation: auto;
+  }
+
+  kigumi-shell::part(header) {
+    view-transition-name: kigumi-header;
+  }
+
+  /* Below 768px the sidebar is an off-screen drawer: leave it out. */
+  @media (min-width: 768px) {
+    kigumi-shell::part(nav) {
+      view-transition-name: kigumi-nav;
+    }
+  }
+
+  ::view-transition-old(root),
+  ::view-transition-new(root) {
+    animation-duration: 150ms;
+  }
+
+  /* The chrome swaps in place: no fade, no move. */
+  ::view-transition-group(kigumi-header),
+  ::view-transition-group(kigumi-nav),
+  ::view-transition-new(kigumi-header),
+  ::view-transition-new(kigumi-nav) {
+    animation: none;
+  }
+
+  ::view-transition-old(kigumi-header),
+  ::view-transition-old(kigumi-nav) {
+    animation: none;
+    opacity: 0;
+  }
 }

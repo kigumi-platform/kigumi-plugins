@@ -44,7 +44,7 @@ Plain HTML (headings, tables, form controls, buttons, `code`, `pre`, `dl`) is st
 
 ## JavaScript API
 
-`<kigumi-shell>` draws the top bar (title, theme toggle, user menu or Sign in link), the sidebar from `/_kigumi/nav` (a drawer below 768 px) and puts the page in its content area. With the `bare` attribute it shows only the title and theme toggle and centres the page in a card, without fetching anything; use it for a login page.
+`<kigumi-shell>` draws the top bar (title, light/dark toggle, user menu or Sign in link), the sidebar from `/_kigumi/nav` (a drawer below 768 px) and puts the page in its content area. With the `bare` attribute it shows only the title and theme toggle and centres the page in a card, without fetching anything; use it for a login page.
 
 On the element:
 
@@ -66,7 +66,18 @@ On the element:
 </script>
 ```
 
+The theme button switches between light and dark: its icon shows the theme in effect (sun or moon), whether chosen or taken from the system setting, and follows the system live while nothing is chosen. A click stores the opposite theme. While a choice is stored, the user menu offers "Match system theme", which clears it. In `bare` mode the toggle works the same, without the reset item.
+
 When `/_kigumi/nav` answers `401` and core knows a login page, the shell redirects there with `?next=` set to the current page. When `/_kigumi/me` or `/_kigumi/nav` is unavailable, the shell shows a banner and the page itself still works.
+
+## Navigation
+
+Every link is a normal full page load; the shell only makes it look smooth:
+
+- **Chrome from cache.** The last `/_kigumi/me` and `/_kigumi/nav` answers are kept in `sessionStorage` under `kigumi.shell.v1` as `{me, nav}` (the user's name, email, groups, the login/logout paths and the nav items; per tab, gone when the tab closes). On the next page the top bar and sidebar are drawn from it at once, then redrawn only if the fresh answers differ. The cache is cleared on Sign out, when a fresh `me` shows another user or no user, and when `nav` answers `401`. `user` and `nav` on the element always resolve to the fresh answers. The banner shows only when there is nothing usable: a fresh request failed and the cache has no valid copy.
+- **No layout shift.** Until `shell.js` defines the element, `kit.css` reserves the top bar, sidebar and content padding (`kigumi-shell:not(:defined)`, with a `bare` variant), using the `--k-shell-bar`, `--k-shell-side` and `--k-shell-max` tokens the chrome also uses.
+- **View transitions.** `kit.css` opts into cross-document view transitions (`@view-transition`), unless the user prefers reduced motion. The content cross-fades for 150 ms; the top bar and the desktop sidebar (exposed as `::part(header)` and `::part(nav)`) keep their place. Browsers without support navigate as before.
+- **Hover prefetch.** Outside `bare` mode the shell adds Speculation Rules that prefetch same-origin links on hover (`eagerness: "moderate"`), except `/_kigumi/*`, `/api/*` and the auth provider's mount (the first segment of `login`/`logout`). Skipped where the browser does not support them.
 
 ## Home page
 

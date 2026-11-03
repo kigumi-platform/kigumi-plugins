@@ -9,6 +9,7 @@ const ICONS = "/_kigumi/ui/icons.svg";
 
 const TITLE = CONFIG.title ?? "kigumi";
 const THEME_KEY = "kigumi.theme";
+const CACHE_KEY = "kigumi.shell.v1";
 const THEMES = ["system", "light", "dark"];
 const LEVELS = ["info", "ok", "error"];
 const ICON_NAMES = new Set(["home", "list", "shield", "users", "user", "settings", "box", "book", "code",
@@ -22,7 +23,6 @@ const GLYPHS = {
   menu: "M4 6h16M4 12h16M4 18h16",
   close: "M18 6 6 18M6 6l12 12",
   chevron: "m6 9 6 6 6-6",
-  system: "M4 4h16a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1zM8 21h8M12 16v5",
   light: "M12 8a4 4 0 1 0 0 8 4 4 0 1 0 0-8zM12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41",
   dark: "M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9z",
 };
@@ -56,11 +56,56 @@ function saveTheme(theme) {
 let currentTheme = readTheme();
 applyTheme(currentTheme);
 
+// The OS preference, used while the theme is "system".
+const darkQuery = (() => {
+  try {
+    return matchMedia("(prefers-color-scheme: dark)");
+  } catch {
+    return null;
+  }
+})();
+
+// "light" or "dark": the theme in effect, from the stored choice or the OS.
+const effectiveTheme = () =>
+  currentTheme === "system" ? (darkQuery?.matches ? "dark" : "light") : currentTheme;
+
+// ---- chrome cache: the last me/nav answers, so the next page draws its chrome
+// at once instead of after two requests. sessionStorage is per tab and cleared
+// with it; failures (blocked storage, bad JSON) just mean no cache. ----
+
+function readCache() {
+  try {
+    const v = JSON.parse(sessionStorage.getItem(CACHE_KEY));
+    return v && typeof v === "object" && v.me && typeof v.me === "object" && Array.isArray(v.nav) ? v : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeCache(me, nav) {
+  try {
+    sessionStorage.setItem(CACHE_KEY, JSON.stringify({ me, nav }));
+  } catch {
+    // Storage blocked or full: the next page fetches before drawing.
+  }
+}
+
+function clearCache() {
+  try {
+    sessionStorage.removeItem(CACHE_KEY);
+  } catch {
+    // Nothing stored or storage blocked.
+  }
+}
+
+const subOf = (me) => (me?.user && typeof me.user === "object" ? String(me.user.sub ?? "") : null);
+
 // The shell owns the full viewport, so kit.css's centred, padded body is
 // relaxed while a shell is on the page. Before shell.js loads the page keeps
 // kit.css's padding, so content never sits against the window edge.
 try {
   const page = new CSSStyleSheet();
+  // kit.css carries the same rule; this copy covers pages without kit.css.
   page.replaceSync("body:has(> kigumi-shell) { max-width: none; margin: 0; padding: 0; }");
   document.adoptedStyleSheets = [...document.adoptedStyleSheets, page];
 } catch {
@@ -136,6 +181,11 @@ function currentItem(items, pathname) {
   return best;
 }
 
+const cleanNav = (n) => (Array.isArray(n) ? n.filter((i) => isPath(i?.path)) : []);
+
+// The first path segment of p ("/auth/login" → "auth"), or null.
+const firstSegment = (p) => (isPath(p) ? p.slice(1).split(/[/?#]/)[0] || null : null);
+
 function deferred() {
   let resolve;
   const promise = new Promise((r) => { resolve = r; });
@@ -146,7 +196,9 @@ function deferred() {
 
 const STYLE = `
 :host { display: block; min-width: 0; overflow-x: clip; min-height: 100vh; min-height: 100dvh; color: var(--k-fg); background: var(--k-bg);
-  font: 15px/1.6 var(--k-font); -webkit-font-smoothing: antialiased; --bar: 3.5rem; --side: 15rem; }
+  font: 15px/1.6 var(--k-font); -webkit-font-smoothing: antialiased;
+  /* Shared with kit.css's kigumi-shell:not(:defined) placeholder: change both together. */
+  --bar: var(--k-shell-bar, 3.5rem); --side: var(--k-shell-side, 15rem); --max: var(--k-shell-max, 1200px); }
 *, *::before, *::after { box-sizing: border-box; }
 [hidden] { display: none !important; }
 a { color: inherit; text-decoration: none; }
@@ -188,9 +240,12 @@ header { min-width: 0; position: sticky; top: 0; z-index: 30; display: flex; ali
 .chips { display: flex; flex-wrap: wrap; gap: 0.3rem; margin-top: 0.45rem; }
 .chip { padding: 0 0.5rem; font-size: 0.72rem; line-height: 1.6; color: var(--k-muted); background: var(--k-soft);
   border: 1px solid var(--k-line); border-radius: 999px; }
-.pop form { margin: 0; padding-top: 0.35rem; border-top: 1px solid var(--k-line); }
-.pop form button { width: 100%; text-align: left; padding: 0.42rem 0.65rem; font-size: 0.875rem; }
-.pop form button:hover { background: var(--k-soft); }
+.pop form { margin: 0; }
+.pop .acts { padding-top: 0.35rem; border-top: 1px solid var(--k-line); }
+.pop .acts form { padding-top: 0; border-top: 0; }
+.pop .acts button { display: block; width: 100%; text-align: left; padding: 0.42rem 0.65rem; font-size: 0.875rem; }
+.pop .acts button:hover { background: var(--k-soft); }
+.pop .acts:not(:has(> :not([hidden]))) { display: none; }
 .signin { padding: 0.3rem 0.8rem; font-size: 0.875rem; font-weight: 500; border-radius: var(--k-radius);
   color: var(--k-accent-fg); background: var(--k-accent); }
 .signin:hover { filter: brightness(1.1); }
@@ -208,7 +263,7 @@ nav a span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: 
 .letter { display: grid; place-items: center; width: 1.1rem; height: 1.1rem; flex: none; border-radius: 4px;
   font-size: 0.65rem; font-weight: 700; border: 1.5px solid currentColor; }
 .scrim { display: none; }
-main { width: 100%; max-width: 1200px; margin: 0 auto; padding: 2rem 2.5rem 4rem; outline: none; min-width: 0; }
+main { width: 100%; max-width: var(--max); margin: 0 auto; padding: 2rem 2.5rem 4rem; outline: none; min-width: 0; }
 .banner { display: flex; gap: 0.6rem; align-items: center; margin: 0 0 1.25rem; padding: 0.65rem 0.9rem; font-size: 0.875rem;
   color: var(--k-fg); background: color-mix(in oklab, var(--k-danger) 7%, var(--k-surface, var(--k-bg)));
   border: 1px solid color-mix(in oklab, var(--k-danger) 30%, var(--k-line)); border-radius: var(--k-radius); }
@@ -243,6 +298,9 @@ main { width: 100%; max-width: 1200px; margin: 0 auto; padding: 2rem 2.5rem 4rem
 
 // ---- the element ----
 
+// Speculation rules are per document; one set is enough for any number of shells.
+let speculated = false;
+
 class KigumiShell extends HTMLElement {
   static icons = ICON_NAMES;
 
@@ -252,14 +310,17 @@ class KigumiShell extends HTMLElement {
   #items;
   #root = null; // shadow root parts, set on first render
   #started = false;
+  #shown = { me: null, nav: null }; // JSON of the me/nav data the chrome currently shows
   #onKey = (e) => this.#key(e);
   #onClick = (e) => this.#outside(e);
+  #onScheme = () => this.#syncTheme();
 
   constructor() {
     super();
     // Created here so pages can await them before the element connects.
+    // Both always come from the fresh requests, never from the chrome cache.
     this.#user = this.#me.promise.then((m) => m?.user ?? null, () => null);
-    this.#items = this.#nav.promise.then((n) => (Array.isArray(n) ? n.filter((i) => isPath(i?.path)) : []), () => []);
+    this.#items = this.#nav.promise.then(cleanNav, () => []);
   }
 
   /** Promise of the signed-in user ({sub, name?, email?, groups, guest}) or null. */
@@ -279,6 +340,8 @@ class KigumiShell extends HTMLElement {
   connectedCallback() {
     document.addEventListener("keydown", this.#onKey);
     document.addEventListener("click", this.#onClick);
+    darkQuery?.addEventListener?.("change", this.#onScheme);
+    this.#syncTheme(); // the OS setting may have changed while disconnected
     if (this.#started) return; // moved in the DOM: keep the chrome and data
     this.#started = true;
     if (!this.#root) this.#render();
@@ -287,16 +350,21 @@ class KigumiShell extends HTMLElement {
       this.#nav.resolve([]);
       return;
     }
+    // Draw the chrome from the last answers at once; the fresh ones replace
+    // it below only when they differ.
+    const cached = readCache();
+    if (cached) this.#paint(cached.me, cleanNav(cached.nav));
     const meP = fetchJSON("/_kigumi/me");
     const navP = fetchJSON("/_kigumi/nav");
     this.#me.resolve(meP);
     this.#nav.resolve(navP);
-    this.#load(meP, navP);
+    this.#load(meP, navP, cached);
   }
 
   disconnectedCallback() {
     document.removeEventListener("keydown", this.#onKey);
     document.removeEventListener("click", this.#onClick);
+    darkQuery?.removeEventListener?.("change", this.#onScheme);
   }
 
   /** Shows a toast; level is "info", "ok" or "error". Hidden after 5 s. */
@@ -311,7 +379,7 @@ class KigumiShell extends HTMLElement {
     const shadow = this.shadowRoot ?? this.attachShadow({ mode: "open" });
     const bare = this.hasAttribute("bare");
     const r = (this.#root = {});
-    r.theme = h("button", { class: "ibtn", type: "button", onclick: () => this.#cycleTheme() });
+    r.theme = h("button", { class: "ibtn", type: "button", onclick: () => this.#toggleTheme() });
     r.main = h("main", { id: "main", tabindex: "-1" });
     r.toasts = h("div", { class: "toasts", role: "status", "aria-live": "polite" });
     const brand = h("a", { class: "brand", href: "/" },
@@ -319,37 +387,88 @@ class KigumiShell extends HTMLElement {
     const skip = h("a", { class: "skip", href: "#main", onclick: (e) => { e.preventDefault(); r.main.focus(); } }, "Skip to content");
     shadow.replaceChildren(h("style", {}, STYLE));
 
+    // header and nav are exposed as parts so kit.css can name them for
+    // cross-document view transitions from the document's own tree scope.
     if (bare) {
       r.main.append(h("div", { class: "card" }, h("slot")));
-      shadow.append(h("header", {}, brand, r.theme), r.main, r.toasts);
+      shadow.append(h("header", { part: "header" }, brand, r.theme), r.main, r.toasts);
     } else {
       r.menu = h("button", { id: "menu-btn", class: "ibtn", type: "button", "aria-controls": "nav", "aria-expanded": "false",
         "aria-label": "Navigation", onclick: () => this.#drawer(!r.frame.classList.contains("open")) }, glyph("menu"));
       r.user = h("div", { class: "user" });
-      r.nav = h("nav", { id: "nav", "aria-label": "Main" });
+      r.nav = h("nav", { id: "nav", part: "nav", "aria-label": "Main" });
       r.nav.addEventListener("click", (e) => { if (e.target.closest("a")) this.#drawer(false); });
       r.banner = h("div", { class: "banner", role: "alert", hidden: true });
       r.main.append(r.banner, h("slot"));
       r.frame = h("div", { class: "frame" }, r.nav, h("div", { class: "scrim", onclick: () => this.#drawer(false) }), r.main);
-      shadow.append(skip, h("header", {}, r.menu, brand, r.theme, r.user), r.frame, r.toasts);
+      shadow.append(skip, h("header", { part: "header" }, r.menu, brand, r.theme, r.user), r.frame, r.toasts);
     }
     this.#syncTheme();
   }
 
-  async #load(meP, navP) {
+  // Shows me (or no user part when null) and the nav items, redrawing each
+  // part only when its data differs from what is on screen.
+  #paint(me, items) {
+    const meJSON = JSON.stringify(me ?? null);
+    if (meJSON !== this.#shown.me) {
+      this.#shown.me = meJSON;
+      this.#renderUser(me);
+    }
+    const navJSON = JSON.stringify(items);
+    if (navJSON !== this.#shown.nav) {
+      this.#shown.nav = navJSON;
+      this.#renderNav(items);
+    }
+  }
+
+  // Applies the fresh answers. The banner shows only when there is no usable
+  // data: a fresh answer failed and the cache has nothing valid to stand in.
+  async #load(meP, navP, cached) {
     const [me, nav] = await Promise.allSettled([meP, navP]);
     const info = me.status === "fulfilled" && me.value && typeof me.value === "object" ? me.value : null;
     const login = isPath(info?.login) ? info.login : null;
-    if (nav.status === "rejected" && nav.reason?.status === 401 && login) {
+    const navDenied = nav.status === "rejected" && nav.reason?.status === 401;
+    // The cache is stale when the user changed, signed out, or the session ended.
+    if (cached && (navDenied || (info && (subOf(info) === null || subOf(info) !== subOf(cached.me))))) {
+      clearCache();
+      cached = null;
+    }
+    if (navDenied && login) {
       location.assign(signInURL(login)); // anonymous and the platform needs a login
       return;
     }
-    if (info) this.#renderUser(info, login);
-    this.#renderNav(await this.#items);
-    if (!info || nav.status === "rejected") {
-      this.#root.banner.textContent = UNAVAILABLE;
-      this.#root.banner.hidden = false;
+    const meData = info ?? cached?.me ?? null;
+    const items = nav.status === "fulfilled" ? await this.#items : cached ? cleanNav(cached.nav) : [];
+    this.#paint(meData, items);
+    if (info && nav.status === "fulfilled" && subOf(info) !== null) writeCache(info, nav.value);
+    else if (info && subOf(info) === null) clearCache();
+    const usable = meData && (nav.status === "fulfilled" || cached);
+    this.#root.banner.textContent = usable ? "" : UNAVAILABLE;
+    this.#root.banner.hidden = Boolean(usable);
+    this.#speculate(meData);
+  }
+
+  // Hover prefetch for same-site page links (Speculation Rules, "moderate":
+  // on hover or pointer down). Core's own routes, APIs and the auth mount
+  // are never prefetched. Browsers without support skip it.
+  #speculate(me) {
+    if (speculated) return;
+    if (!HTMLScriptElement.supports?.("speculationrules")) return;
+    speculated = true;
+    const skip = ["/_kigumi/*", "/api/*"];
+    for (const seg of new Set([firstSegment(me?.login), firstSegment(me?.logout)])) {
+      if (seg) skip.push(`/${seg}`, `/${seg}/*`);
     }
+    const rules = {
+      prefetch: [{
+        source: "document",
+        where: { and: [{ href_matches: "/*" }, ...skip.map((p) => ({ not: { href_matches: p } }))] },
+        eagerness: "moderate",
+      }],
+    };
+    const script = h("script", { type: "speculationrules" });
+    script.textContent = JSON.stringify(rules);
+    document.head.append(script);
   }
 
   #renderNav(items) {
@@ -359,9 +478,13 @@ class KigumiShell extends HTMLElement {
         navIcon(item), h("span", {}, String(item.label ?? item.path)))));
   }
 
-  #renderUser(me, login) {
-    const u = me.user && typeof me.user === "object" ? me.user : null;
+  #renderUser(me) {
     const box = this.#root.user;
+    this.#root.userBtn = this.#root.userPop = this.#root.reset = null;
+    box.replaceChildren();
+    if (!me) return;
+    const login = isPath(me.login) ? me.login : null;
+    const u = me.user && typeof me.user === "object" ? me.user : null;
     if (!u || u.guest) {
       if (u) box.append(h("span", { class: "guest" }, "Guest"));
       if (login) box.append(h("a", { class: "signin", href: signInURL(login) }, "Sign in"));
@@ -369,21 +492,24 @@ class KigumiShell extends HTMLElement {
     }
     const name = String(u.name || u.sub || "");
     const groups = Array.isArray(u.groups) ? u.groups : [];
+    const reset = h("button", { type: "button", onclick: () => { this.theme = "system"; } }, "Match system theme");
     const pop = h("div", { class: "pop", id: "user-menu", hidden: true },
       h("div", { class: "who" },
         h("strong", {}, name),
         u.email ? h("span", { class: "muted" }, String(u.email)) : null,
         u.name && u.sub ? h("span", { class: "muted" }, String(u.sub)) : null,
         groups.length ? h("div", { class: "chips", "aria-label": "Groups" }, ...groups.map((g) => h("span", { class: "chip" }, String(g)))) : null),
-      isPath(me.logout)
-        ? h("form", { method: "post", action: me.logout }, h("button", { type: "submit" }, "Sign out"))
-        : null);
+      h("div", { class: "acts" },
+        reset,
+        isPath(me.logout)
+          ? h("form", { method: "post", action: me.logout, onsubmit: clearCache }, h("button", { type: "submit" }, "Sign out"))
+          : null));
     const btn = h("button", { class: "ubtn", type: "button", "aria-expanded": "false", "aria-controls": "user-menu", "aria-label": name,
       onclick: () => this.#userMenu(pop.hidden) },
       h("span", { class: "avatar", "aria-hidden": "true" }, name.charAt(0).toUpperCase()), h("span", { class: "name" }, name), glyph("chevron"));
-    this.#root.userBtn = btn;
-    this.#root.userPop = pop;
+    Object.assign(this.#root, { userBtn: btn, userPop: pop, reset });
     box.append(btn, pop);
+    this.#syncTheme();
   }
 
   #userMenu(open) {
@@ -420,17 +546,22 @@ class KigumiShell extends HTMLElement {
     if (userPop && !userPop.hidden && !e.composedPath().includes(user)) this.#userMenu(false);
   }
 
-  #cycleTheme() {
-    this.theme = THEMES[(THEMES.indexOf(this.theme) + 1) % THEMES.length];
+  // Two states: switch to the opposite of the theme in effect.
+  #toggleTheme() {
+    this.theme = effectiveTheme() === "dark" ? "light" : "dark";
   }
 
+  // The toggle shows the theme in effect (sun or moon); the user menu offers
+  // "Match system theme" only while an explicit choice is stored.
   #syncTheme() {
-    const btn = this.#root?.theme;
+    const { theme: btn, reset } = this.#root ?? {};
     if (!btn) return;
-    const theme = currentTheme;
-    btn.setAttribute("aria-label", `Theme: ${theme}`);
-    btn.title = `Theme: ${theme}`;
-    btn.replaceChildren(glyph(theme));
+    const shown = effectiveTheme();
+    const label = shown === "dark" ? "Switch to light theme" : "Switch to dark theme";
+    btn.setAttribute("aria-label", label);
+    btn.title = label;
+    btn.replaceChildren(glyph(shown));
+    if (reset) reset.hidden = currentTheme === "system";
   }
 }
 
