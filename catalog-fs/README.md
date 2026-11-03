@@ -164,7 +164,7 @@ If no plugin provides `permission.v1` (core answers `404 capability_not_found`) 
 
 Server-rendered HTML with no JavaScript of its own (the ui-shell plugin, when present, adds the frame and the copy buttons). Links are built from `X-Forwarded-Prefix` (fallback `/catalog`).
 
-- `/catalog/` lists entities. Filter by kind with the links on top (`?kind=Component`) and search with the box (`?q=`).
+- `/catalog/` lists entities, 50 a page (`?page=2`; Previous and Next links keep the filter and search). Filter by kind with the links on top (`?kind=Component`) and search with the box (`?q=`).
 - `/catalog/<kind>/<namespace>/<name>` shows an entity: metadata, spec as YAML and relations as links. Tabs lead to its relations graph and dependencies. The `⋮` menu by the title views the source, downloads it or copies the entity ref.
 - `/catalog/<kind>/<namespace>/<name>/relations` draws the entity and its neighbours as a graph, one relation deep or two with `?depth=2`. Each node is coloured by kind (Component blue, API violet, Resource orange, System green, Domain cyan, Group pink, User amber, any other kind grey) and shows its `spec.type`; one arrow joins each node to the one it was reached from, labelled with the relation between them in its forward form (`ownedBy` for an `ownedBy`/`ownerOf` pair). Click a node to explore from it. Refs that are not in the catalog show dashed; past 40 entities the rest are counted, not drawn.
 - `/catalog/<kind>/<namespace>/<name>/dependencies` lists what the entity depends on, what depends on it, and the APIs it provides and consumes (or, for an API, its providers and consumers), with kind, type, lifecycle and owner.

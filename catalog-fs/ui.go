@@ -7,8 +7,10 @@ import (
 	"html/template"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -52,6 +54,7 @@ type view struct {
 	Kind, Q   string
 	Kinds     []kindCount
 	Entities  []*Entity
+	Pager     pager
 	Entity    *Entity
 	SpecYAML  string
 	Relations []relView
@@ -319,13 +322,60 @@ func (s *server) listPage(w http.ResponseWriter, r *http.Request, x *index, v *v
 		v.Kinds = append(v.Kinds, kindCount{k, n})
 	}
 	sort.Slice(v.Kinds, func(i, j int) bool { return v.Kinds[i].Name < v.Kinds[j].Name })
-	v.Entities = []*Entity{}
+	var matches []*Entity
 	for _, e := range x.query(Filter{Kind: v.Kind, Q: v.Q}) {
 		if rs.can(e) {
-			v.Entities = append(v.Entities, e)
+			matches = append(matches, e)
 		}
 	}
+	v.paginate(matches, r.URL.Query().Get("page"))
 	render(w, http.StatusOK, "list", v)
+}
+
+// pageSize is the number of entities on one page of the list.
+const pageSize = 50
+
+// pager is the position of the list page shown, with links to its neighbours
+// that keep the kind filter and search.
+type pager struct {
+	Total, From, To    int
+	PrevHref, NextHref string
+}
+
+// paginate keeps the matches on the page asked for (1-based). A page that is
+// not a number or is out of range shows the nearest page instead.
+func (v *view) paginate(matches []*Entity, page string) {
+	pages := max(1, (len(matches)+pageSize-1)/pageSize)
+	n, err := strconv.Atoi(page)
+	if err != nil || n < 1 {
+		n = 1
+	}
+	n = min(n, pages)
+	from, to := (n-1)*pageSize, min(n*pageSize, len(matches))
+	v.Entities = append([]*Entity{}, matches[from:to]...)
+	v.Pager = pager{Total: len(matches), From: from + 1, To: to}
+	href := func(p int) string {
+		q := url.Values{}
+		if v.Kind != "" {
+			q.Set("kind", v.Kind)
+		}
+		if v.Q != "" {
+			q.Set("q", v.Q)
+		}
+		if p > 1 {
+			q.Set("page", strconv.Itoa(p))
+		}
+		if len(q) == 0 {
+			return v.Prefix + "/"
+		}
+		return v.Prefix + "/?" + q.Encode()
+	}
+	if n > 1 {
+		v.Pager.PrevHref = href(n - 1)
+	}
+	if n < pages {
+		v.Pager.NextHref = href(n + 1)
+	}
 }
 
 // render executes into a buffer first so a template error never sends half a page.

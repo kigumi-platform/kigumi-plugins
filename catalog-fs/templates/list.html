@@ -26,6 +26,13 @@
 {{end}}
 </tbody>
 </table>
+{{with .Pager}}<nav class="k-toolbar pager" aria-label="Pages">
+<span class="k-muted">{{.From}}–{{.To}} of {{.Total}}</span>
+{{if or .PrevHref .NextHref}}<span class="pager-links">
+{{if .PrevHref}}<a href="{{.PrevHref}}" rel="prev">← Previous</a>{{else}}<span class="k-muted">← Previous</span>{{end}}
+{{if .NextHref}}<a href="{{.NextHref}}" rel="next">Next →</a>{{else}}<span class="k-muted">Next →</span>{{end}}
+</span>{{end}}
+</nav>{{end}}
 {{else}}
 <p class="k-muted">No entities found.</p>
 {{end}}

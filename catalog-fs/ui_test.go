@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"regexp"
@@ -349,5 +350,46 @@ func TestUIEscapesEntityContent(t *testing.T) {
 	// The search term is reflected into the page; it must be escaped too.
 	if body := get(s, `/catalog/?q=%22%3E%3Cscript%3Ex`).Body.String(); strings.Contains(body, "<script>x") {
 		t.Error("search term reflected unescaped")
+	}
+}
+
+func TestUIListPages(t *testing.T) {
+	s, _ := newTestServer(t)
+	root := t.TempDir()
+	var b strings.Builder
+	for i := range 120 {
+		fmt.Fprintf(&b, "---\napiVersion: kigumi/v1\nkind: Component\nmetadata: {name: c%03d}\nspec: {}\n", i)
+	}
+	b.WriteString("---\napiVersion: kigumi/v1\nkind: Group\nmetadata: {name: g}\nspec: {}\n")
+	writeFile(t, root, "all.yaml", b.String())
+	configure(t, s, root, "")
+	rows := func(body string) int { return strings.Count(body, "<tr>\n<td>") }
+
+	body := get(s, "/catalog/").Body.String()
+	if rows(body) != 50 || !strings.Contains(body, "1–50 of 121") || !strings.Contains(body, `<a href="/catalog/?page=2" rel="next">`) ||
+		strings.Contains(body, `rel="prev"`) {
+		t.Fatalf("page 1: %d rows\n%s", rows(body), body)
+	}
+	body = get(s, "/catalog/?page=3").Body.String()
+	if rows(body) != 21 || !strings.Contains(body, "101–121 of 121") || !strings.Contains(body, `<a href="/catalog/?page=2" rel="prev">`) ||
+		strings.Contains(body, `rel="next"`) {
+		t.Fatalf("page 3: %d rows", rows(body))
+	}
+	// Out of range or not a number: the nearest page.
+	if body := get(s, "/catalog/?page=99").Body.String(); !strings.Contains(body, "101–121 of 121") {
+		t.Error("page 99 should show the last page")
+	}
+	if body := get(s, "/catalog/?page=x").Body.String(); !strings.Contains(body, "1–50 of 121") {
+		t.Error("page x should show the first page")
+	}
+	// Filters carry over to the page links; page 1 drops the page parameter.
+	body = get(s, "/catalog/?kind=Component&q=c&page=2").Body.String()
+	if !strings.Contains(body, "51–100 of 120") || !strings.Contains(body, `href="/catalog/?kind=Component&amp;q=c" rel="prev"`) ||
+		!strings.Contains(body, `href="/catalog/?kind=Component&amp;page=3&amp;q=c" rel="next"`) {
+		t.Errorf("filtered page 2:\n%s", body)
+	}
+	// A single page has no page links.
+	if body := get(s, "/catalog/?kind=Group").Body.String(); !strings.Contains(body, "1–1 of 1") || strings.Contains(body, "Previous") {
+		t.Error("single page")
 	}
 }

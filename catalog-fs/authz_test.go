@@ -353,6 +353,9 @@ func TestAuthzUI(t *testing.T) {
 	if !strings.Contains(rec.Body.String(), "Group") {
 		t.Fatal("kind counts missing")
 	}
+	if !strings.Contains(rec.Body.String(), "1–3 of 3") {
+		t.Fatal("page count includes unreadable entities")
+	}
 	for _, p := range []string{"/catalog/group/default/g2", "/catalog/group/default/g2/source", "/catalog/group/default/g2/source?format=json&raw=1",
 		"/catalog/group/default/g2/relations", "/catalog/group/default/g2/dependencies"} {
 		if rec := get(s, p, userHdr, "a.b.c"); rec.Code != 404 || strings.Contains(rec.Body.String(), "g2") {
