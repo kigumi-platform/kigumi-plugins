@@ -48,6 +48,18 @@ func TestExamplesLoad(t *testing.T) {
 			t.Errorf("%s %s = %+v, want allow=%v", tc.id.Sub, tc.perm, got, tc.allow)
 		}
 	}
+	// Non-admins must not see (or open) this plugin; other plugins stay open.
+	self := Check{Permission: "plugin.access", Resource: &Resource{Type: "plugin", Ref: "permission-rbac"}}
+	other := Check{Permission: "plugin.access", Resource: &Resource{Type: "plugin", Ref: "catalog-fs"}}
+	if got := ps.Decide(user, self, nil); got.Allow {
+		t.Errorf("user opens the permission-rbac plugin: %+v", got)
+	}
+	if got := ps.Decide(user, other, nil); !got.Allow {
+		t.Errorf("user cannot open catalog-fs: %+v", got)
+	}
+	if got := ps.Decide(admin, self, nil); !got.Allow {
+		t.Errorf("admin cannot open the permission-rbac plugin: %+v", got)
+	}
 }
 
 // The policy entities in catalog-fs's example catalog must convert cleanly
