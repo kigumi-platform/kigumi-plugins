@@ -11,7 +11,26 @@ in brackets when the title is more than a change of case of it. */}}
 <link rel="stylesheet" href="/_kigumi/ui/kit.css">
 <script type="module" blocking="render" src="/_kigumi/ui/shell.js"></script>
 <style>
-.kinds a, .kinds strong { margin-right: .9rem; }
+/* Entity list: filters in a panel beside the table on wide screens, a
+   collapsed "Filters" block above it on narrow ones. */
+.entity-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--k-gap); align-items: start; }
+.list-main { min-width: 0; }
+.filters { min-width: 0; padding: .55rem .9rem; background: var(--k-surface); border: 1px solid var(--k-line); border-radius: var(--k-radius); }
+.filters > summary { cursor: pointer; font-size: .875rem; font-weight: 500; }
+.filters form { display: grid; gap: .7rem; margin: .7rem 0 .35rem; }
+.filters label { min-width: 0; font-size: .8rem; color: var(--k-muted); }
+.filters select { width: 100%; min-width: 0; padding: .35rem .5rem; font-size: .875rem; }
+.filter-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .6rem; font-size: .875rem; }
+.filter-actions button { padding: .3rem .8rem; font-size: .875rem; }
+@media (min-width: 900px) {
+  .entity-list { grid-template-columns: 14.5rem minmax(0, 1fr); }
+  .filters { padding: .9rem; }
+  .filters > summary { cursor: default; pointer-events: none; list-style: none; color: var(--k-muted);
+    font-size: .75rem; letter-spacing: .04em; text-transform: uppercase; }
+  .filters > summary::-webkit-details-marker { display: none; }
+  /* Always open beside the table, whatever the <details> state. */
+  .filters::details-content { display: block; content-visibility: visible; }
+}
 /* One fixed colour per kind; the graph, badges and legend all use it. */
 .kind-component { --c: #2563eb; }
 .kind-api { --c: #7c3aed; }

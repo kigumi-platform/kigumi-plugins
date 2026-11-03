@@ -4,13 +4,27 @@
 <h1>Entities</h1>
 {{if and .ShowProblems .NProbs}}<a class="k-badge warn" href="{{.Prefix}}/problems">⚠ {{.NProbs}} {{if eq .NProbs 1}}problem{{else}}problems{{end}}</a>{{end}}
 </div>
-<p class="kinds">
-{{if .Kind}}<a href="{{.Prefix}}/">All</a>{{else}}<strong>All</strong>{{end}}
-{{range .Kinds}}<a href="{{$.Prefix}}/?kind={{.Name}}">{{.Name}} ({{.Count}})</a>{{end}}
-</p>
+<div class="entity-list">
+<details class="filters">
+<summary>Filters{{with .Active}} ({{len .}}){{end}}</summary>
+<form method="get" action="{{.Prefix}}/" data-k-autosubmit>
+{{if .Q}}<input type="hidden" name="q" value="{{.Q}}">{{end}}
+{{range .Filters}}<label>{{.Label}}
+<select name="{{.Name}}">
+<option value="">All</option>
+{{range .Options}}<option value="{{.Value}}"{{if .Selected}} selected{{end}}>{{.Label}} ({{.Count}})</option>
+{{end}}</select>
+</label>
+{{end}}<div class="filter-actions">
+<button type="submit" class="secondary">Apply</button>
+{{if .Active}}<a href="{{.ClearHref}}">Clear filters</a>{{end}}
+</div>
+</form>
+</details>
+<div class="list-main">
 <form class="k-toolbar" method="get" action="{{.Prefix}}/">
-{{if .Kind}}<input type="hidden" name="kind" value="{{.Kind}}">{{end}}
-<input type="search" name="q" value="{{.Q}}" placeholder="Search name, title, description">
+{{range .Active}}<input type="hidden" name="{{.Name}}" value="{{.Value}}">
+{{end}}<input type="search" name="q" value="{{.Q}}" placeholder="Search name, title, description">
 <button type="submit">Search</button>
 </form>
 {{if .Entities}}
@@ -36,4 +50,6 @@
 {{else}}
 <p class="k-muted">No entities found.</p>
 {{end}}
+</div>
+</div>
 {{end}}

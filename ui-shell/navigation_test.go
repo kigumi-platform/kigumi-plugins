@@ -135,6 +135,25 @@ func TestKitNavigationRules(t *testing.T) {
 	}
 }
 
+func TestShellAutosubmitHelper(t *testing.T) {
+	js, _ := renderedFiles(t)
+	for _, want := range []string{`document.addEventListener("change", this.#onChange)`,
+		`document.removeEventListener("change", this.#onChange)`} {
+		if !strings.Contains(js, want) {
+			t.Errorf("shell.js lacks %q", want)
+		}
+	}
+	body := block(js, "#pageChange(e) {")
+	if body == "" {
+		t.Fatal("shell.js has no #pageChange method")
+	}
+	for _, want := range []string{"HTMLSelectElement", `hasAttribute("data-k-autosubmit")`, "form.requestSubmit()"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("#pageChange lacks %q", want)
+		}
+	}
+}
+
 func TestThemeToggle(t *testing.T) {
 	js, _ := renderedFiles(t)
 	for _, want := range []string{

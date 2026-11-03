@@ -39,7 +39,8 @@ func (s *server) handleEntities(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	q := r.URL.Query()
-	f := Filter{Kind: q.Get("kind"), Namespace: strings.ToLower(q.Get("namespace")), Q: q.Get("q")}
+	f := Filter{Kind: q.Get("kind"), Namespace: strings.ToLower(q.Get("namespace")), Q: q.Get("q"),
+		Type: q.Get("type"), Lifecycle: q.Get("lifecycle"), Tag: q.Get("tag")}
 	if o := q.Get("owner"); o != "" {
 		ref, err := parseRef(o, "group")
 		if err != nil {
@@ -91,6 +92,11 @@ func (s *server) handleEntities(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		all = rs.filter(all)
+		// Filtering by an owner the user may not read would show what it owns.
+		// The owner is a relation target of every match, so it was asked about.
+		if o := x.get(f.Owner); f.Owner != "" && o != nil && !rs.can(o) {
+			all = nil
+		}
 	}
 	page := []*Entity{}
 	if offset < len(all) {
