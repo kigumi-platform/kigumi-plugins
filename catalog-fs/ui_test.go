@@ -49,7 +49,7 @@ func TestUIList(t *testing.T) {
 	for _, want := range []string{
 		`href="/catalog/component/default/payments"`, `href="/catalog/api/ext/bank-api"`,
 		`href="/catalog/?kind=Group"`, `href="/catalog/problems"`, `name="q"`, `action="/catalog/"`,
-		"Payments Service",
+		`>Payments Service</a> <span class="k-muted aka">(payments)</span>`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("missing %q", want)
@@ -57,6 +57,9 @@ func TestUIList(t *testing.T) {
 	}
 	if strings.Contains(body, "<script>") {
 		t.Error("<script> in output")
+	}
+	if strings.Contains(body, `>ledger</a> <span class="k-muted aka">`) {
+		t.Error("name repeated for an entity without a title")
 	}
 	if strings.Contains(body, "<main") {
 		t.Error("nested <main> inside the shell")
@@ -94,7 +97,7 @@ func TestUIDetail(t *testing.T) {
 	}
 	body := rec.Body.String()
 	for _, want := range []string{
-		"Payments Service", "Handles Cards", "tier", "gold",
+		`<h1>Payments Service <span class="k-muted aka">(payments)</span></h1>`, "Handles Cards", "tier", "gold",
 		"type: service", "owner: group:default/team-a", // spec as YAML
 		"ownedBy", `href="/catalog/group/default/team-a"`,
 		"dependsOn", `href="/catalog/component/default/ledger"`,

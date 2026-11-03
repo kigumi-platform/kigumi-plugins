@@ -2,7 +2,7 @@
 {{with .Entity}}
 <p><a href="{{$.Prefix}}/">Entities</a> / <span class="k-badge kind {{$.KindClass .Kind}}">{{.Kind}}</span></p>
 <div class="k-title">
-<h1>{{if .Metadata.Title}}{{.Metadata.Title}}{{else}}{{.Metadata.Name}}{{end}}</h1>
+<h1>{{template "label" .}}{{template "aka" .}}</h1>
 <details class="k-menu">
 <summary aria-label="More actions" title="More actions"><svg aria-hidden="true"><use href="/_kigumi/ui/icons.svg#i-more"/></svg></summary>
 <div>

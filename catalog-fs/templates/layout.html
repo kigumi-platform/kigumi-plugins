@@ -1,3 +1,7 @@
+{{/* label is an entity's title, or its name without one; aka adds the name
+in brackets when the title differs from it. */}}
+{{define "label"}}{{if .Metadata.Title}}{{.Metadata.Title}}{{else}}{{.Metadata.Name}}{{end}}{{end}}
+{{define "aka"}}{{if and .Metadata.Title (ne .Metadata.Title .Metadata.Name)}} <span class="k-muted aka">({{.Metadata.Name}})</span>{{end}}{{end}}
 {{define "layout"}}<!doctype html>
 <html lang="en">
 <head>
@@ -36,6 +40,7 @@
 .graph a:hover rect, .graph a:focus-visible rect { stroke-width: 3; }
 .graph a:focus { outline: none; }
 .legend .k-badge { margin-right: .35rem; }
+h1 .aka { font-size: .6em; font-weight: 400; letter-spacing: 0; }
 </style>
 </head>
 <body>
