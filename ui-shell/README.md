@@ -42,7 +42,33 @@ Plain HTML (headings, tables, forms, buttons, `code`, `pre`, `dl`) is styled by 
 
 ## JavaScript API
 
-`<kigumi-shell>` offers `user`, `nav`, `notify(message, level)` and `theme`. The element and this section are filled in with the shell itself (next step).
+`<kigumi-shell>` draws the top bar (title, theme toggle, user menu or Sign in link), the sidebar from `/_kigumi/nav` (a drawer below 768 px) and puts the page in its content area. With the `bare` attribute it shows only the title and theme toggle and centres the page in a card, without fetching anything; use it for a login page.
+
+On the element:
+
+| Member | Description |
+|---|---|
+| `user` | Promise of the signed-in user `{sub, name?, email?, groups, guest}`, or `null` (no user, `bare`, or `/_kigumi/me` failed) |
+| `nav` | Promise of the nav items `[{label, icon, order, path}]` in core's order, or `[]` on failure or with `bare` |
+| `notify(message, level)` | Shows a toast; `level` is `info` (default), `ok` or `error`; hidden after 5 s |
+| `theme` | `"system"`, `"light"` or `"dark"`; settable, stored in `localStorage` key `kigumi.theme` and applied as `<html data-theme>` |
+
+`user` and `nav` exist as soon as the element is defined:
+
+```html
+<script type="module">
+  await customElements.whenDefined("kigumi-shell");
+  const shell = document.querySelector("kigumi-shell");
+  const user = await shell.user;
+  shell.notify(user ? `Hello, ${user.name ?? user.sub}` : "Not signed in", "ok");
+</script>
+```
+
+When `/_kigumi/nav` answers `401` and core knows a login page, the shell redirects there with `?next=` set to the current page. When `/_kigumi/me` or `/_kigumi/nav` is unavailable, the shell shows a banner and the page itself still works.
+
+## Home page
+
+`GET /` (the mount, `/home/` by default) greets the user and shows a card for every nav item except Home itself. Other paths answer an HTML `404` page in the shell. Links use `X-Forwarded-Prefix` when it is a clean absolute path, else `/home`.
 
 ## Icons
 

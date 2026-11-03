@@ -57,10 +57,11 @@ type server struct {
 
 	mu  sync.Mutex
 	set *assetSet // nil until the first config push
+	cfg config    // the applied config, defaults before the first push
 }
 
 func newServer(name, token string) *server {
-	s := &server{name: name, token: sha256.Sum256([]byte(token))}
+	s := &server{name: name, token: sha256.Sum256([]byte(token)), cfg: defaultConfig()}
 	s.api = http.NewServeMux()
 	s.api.HandleFunc("GET /_kigumi/manifest", s.handleManifest)
 	s.api.HandleFunc("GET /_kigumi/health", s.handleHealth)
@@ -68,6 +69,11 @@ func newServer(name, token string) *server {
 	s.api.HandleFunc("GET "+capPath+"{file}", s.handleAsset) // also matches HEAD
 	s.api.HandleFunc("GET /{$}", s.home)
 	s.api.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		// Browser paths get an HTML page; the plugin protocol keeps JSON errors.
+		if (r.Method == http.MethodGet || r.Method == http.MethodHead) && !strings.HasPrefix(r.URL.Path, "/_kigumi/") {
+			s.notFound(w, r)
+			return
+		}
 		writeError(w, http.StatusNotFound, "not_found", "no such endpoint")
 	})
 	return s
@@ -101,6 +107,13 @@ func (s *server) assets() *assetSet {
 // current returns the applied asset set, or nil before the first config.
 func (s *server) current() *assetSet { return s.assets() }
 
+// title is the configured product name, "kigumi" before the first config.
+func (s *server) title() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.cfg.Title
+}
+
 func writeJSON(w http.ResponseWriter, code int, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(code)
@@ -123,7 +136,7 @@ func (s *server) applyConfig(raw []byte) error {
 		return err
 	}
 	s.mu.Lock()
-	s.set = set
+	s.set, s.cfg = set, c
 	s.mu.Unlock()
 	return nil
 }
