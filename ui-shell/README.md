@@ -9,13 +9,15 @@ Go standard library only; the web files are embedded, there is no build step for
 ```yaml
 plugins:
   - name: ui-shell
-    command: ./ui-shell/bin/ui-shell
+    run: ./kigumi-plugins/ui-shell/bin/ui-shell
     config:
       title: Acme Platform
       accent: "#2457c5"
 ```
 
 The plugin stays at health `503` until it has a config; core pushes `{}` or your values at start.
+
+With `permissions.pluginAccess: true`, users need `plugin.access` on `ui-shell`; otherwise `/` redirects to a 403 landing page.
 
 ## Config
 
@@ -38,7 +40,7 @@ Add the three tags to any page:
 </kigumi-shell>
 ```
 
-Plain HTML (headings, tables, forms, buttons, `code`, `pre`, `dl`) is styled by `kit.css` with no classes. Extra classes: `.k-card`, `.k-grid`, `.k-badge`, `.k-muted`, `.k-toolbar`, `.k-error`. Colours are CSS variables (`--k-bg`, `--k-fg`, `--k-muted`, `--k-line`, `--k-soft`, `--k-accent`, `--k-accent-fg`, `--k-danger`, `--k-ok`). Light and dark follow the system, or `<html data-theme="light|dark">`.
+Plain HTML (headings, tables, form controls, buttons, `code`, `pre`, `dl`) is styled by `kit.css` with no classes. Forms do not stack by default: add `.k-form` to stack full-width fields, or `.k-toolbar` to lay controls out inline. Extra classes: `.k-card`, `.k-grid`, `.k-badge`, `.k-muted`, `.k-form`, `.k-toolbar`, `.k-error`. Colours are CSS variables (`--k-bg`, `--k-fg`, `--k-muted`, `--k-line`, `--k-soft`, `--k-accent`, `--k-accent-fg`, `--k-danger`, `--k-ok`). Light and dark follow the system, or `<html data-theme="light|dark">`.
 
 ## JavaScript API
 

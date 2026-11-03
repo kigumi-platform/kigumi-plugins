@@ -15,7 +15,7 @@ More plugins will be added here as they are written.
 
 ## Try it
 
-`examples/demo` runs all three plugins together: login with auth-basic, users,
+`examples/demo` runs all four plugins together (auth-basic, catalog-fs, permission-rbac and ui-shell): login with auth-basic, users,
 groups and software from the catalog-fs example catalog, and permission-rbac
 policies from files and from the catalog. Build core (`make build` in the
 kigumi repo), then:
