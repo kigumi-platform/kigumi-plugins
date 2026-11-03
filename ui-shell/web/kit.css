@@ -1,6 +1,26 @@
 /* kigumi kit.css: tokens and classless base styles for kigumi pages.
    Served by the ui-shell plugin; the accent line below is filled from config. */
 
+/* Type: Inter for text, JetBrains Mono for code, both bundled (SIL OFL, see
+   LICENSE-fonts) so pages look the same on every machine. The fallbacks name
+   real sans-serif fonts rather than system-ui, which some desktops map to a
+   monospace font. */
+@font-face {
+  font-family: "Inter";
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("/_kigumi/ui/inter.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "JetBrains Mono";
+  font-style: normal;
+  font-weight: 100 800;
+  font-display: swap;
+  src: url("/_kigumi/ui/jetbrains-mono.woff2") format("woff2");
+}
+
 :root {
   --k-bg: #fafafa;
   --k-fg: #18181b;
@@ -13,8 +33,8 @@
   --k-ok: #1a7f4b;
   --k-radius: 8px;
   --k-gap: 1rem;
-  --k-font: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-  --k-mono: ui-monospace, SFMono-Regular, Menlo, monospace;
+  --k-font: "Inter", -apple-system, "Segoe UI", Roboto, "Noto Sans", "Helvetica Neue", Arial, sans-serif;
+  --k-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   --k-surface: #ffffff;
   --k-shadow: 0 1px 2px rgb(0 0 0 / 0.04), 0 1px 1px rgb(0 0 0 / 0.03);
   /* <kigumi-shell> geometry, read by shell.js (var(--k-shell-*, same fallback))
@@ -403,6 +423,98 @@ a.k-card:hover {
   border: 1px solid color-mix(in oklab, var(--k-danger) 35%, var(--k-line));
   border-radius: var(--k-radius);
 }
+
+/* A dropdown built on <details>: the summary is the button, the rest the
+   panel. <details class="k-menu"><summary aria-label="More">…</summary>
+   <div><a href>…</a><button>…</button></div></details> */
+.k-menu {
+  position: relative;
+  display: inline-block;
+}
+
+.k-menu > summary {
+  display: inline-grid;
+  place-items: center;
+  width: 2.1rem;
+  height: 2.1rem;
+  color: var(--k-muted);
+  border: 1px solid transparent;
+  border-radius: var(--k-radius);
+  cursor: pointer;
+  list-style: none;
+}
+
+.k-menu > summary::-webkit-details-marker { display: none; }
+.k-menu > summary:hover,
+.k-menu[open] > summary { color: var(--k-fg); background: var(--k-soft); border-color: var(--k-line); }
+.k-menu > summary svg { width: 1.1rem; height: 1.1rem; }
+
+.k-menu > div {
+  position: absolute;
+  z-index: 20;
+  top: calc(100% + 0.3rem);
+  right: 0;
+  min-width: 12rem;
+  padding: 0.3rem;
+  background: var(--k-surface);
+  border: 1px solid var(--k-line);
+  border-radius: var(--k-radius);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.12);
+}
+
+.k-menu > div > a,
+.k-menu > div > button {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 0.55rem;
+  width: 100%;
+  padding: 0.42rem 0.65rem;
+  font: inherit;
+  font-size: 0.875rem;
+  line-height: 1.5;
+  filter: none;
+  text-align: left;
+  color: var(--k-fg);
+  background: none;
+  border: 0;
+  border-radius: calc(var(--k-radius) - 2px);
+  cursor: pointer;
+}
+
+.k-menu > div > a:hover,
+.k-menu > div > button:hover { text-decoration: none; background: var(--k-soft); }
+.k-menu > div svg { width: 1rem; height: 1rem; color: var(--k-muted); flex: none; }
+
+/* Page heading with actions on the right: <div class="k-title"><h1>…</h1>…</div> */
+.k-title {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  margin: 0.4em 0 0.6em;
+}
+
+.k-title > h1 { flex: 1; min-width: 0; margin: 0; overflow-wrap: anywhere; }
+
+/* Links styled as tabs; mark the current one aria-current="page". */
+.k-tabs {
+  display: flex;
+  gap: 0.25rem;
+  margin: 0 0 var(--k-gap);
+  border-bottom: 1px solid var(--k-line);
+}
+
+.k-tabs > a {
+  margin-bottom: -1px;
+  padding: 0.45rem 0.8rem;
+  font-size: 0.875rem;
+  font-weight: 500;
+  color: var(--k-muted);
+  border-bottom: 2px solid transparent;
+}
+
+.k-tabs > a:hover { color: var(--k-fg); text-decoration: none; }
+.k-tabs > a[aria-current="page"] { color: var(--k-fg); border-bottom-color: var(--k-accent); }
 
 @media (max-width: 640px) {
   body { padding: 1.25rem 1rem 3rem; }

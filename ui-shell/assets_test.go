@@ -59,9 +59,11 @@ func TestRenderEscapesTitle(t *testing.T) {
 func TestRenderFailsWithoutMarker(t *testing.T) {
 	good := func() fstest.MapFS {
 		return fstest.MapFS{
-			"web/kit.css":   {Data: []byte(":root {\n  --k-accent: #2457c5;\n}\n")},
-			"web/shell.js":  {Data: []byte("const CONFIG = {};\nexport {};\n")},
-			"web/icons.svg": {Data: []byte("<svg/>")},
+			"web/kit.css":              {Data: []byte(":root {\n  --k-accent: #2457c5;\n}\n")},
+			"web/shell.js":             {Data: []byte("const CONFIG = {};\nexport {};\n")},
+			"web/icons.svg":            {Data: []byte("<svg/>")},
+			"web/inter.woff2":          {Data: []byte("wOF2")},
+			"web/jetbrains-mono.woff2": {Data: []byte("wOF2")},
 		}
 	}
 	if _, err := renderFrom(good(), defaultConfig()); err != nil {
@@ -72,13 +74,14 @@ func TestRenderFailsWithoutMarker(t *testing.T) {
 		"js missing marker":  "web/shell.js",
 		"css marker twice":   "dup",
 		"missing icons":      "web/icons.svg",
+		"missing font":       "web/inter.woff2",
 	}
 	for name, file := range cases {
 		fsys := good()
 		switch file {
 		case "dup":
 			fsys["web/kit.css"] = &fstest.MapFile{Data: []byte("  --k-accent: #2457c5;\n  --k-accent: #2457c5;\n")}
-		case "web/icons.svg":
+		case "web/icons.svg", "web/inter.woff2":
 			delete(fsys, file)
 		default:
 			fsys[file] = &fstest.MapFile{Data: []byte("nothing here")}
@@ -117,7 +120,7 @@ func TestKitLayoutRules(t *testing.T) {
 	for _, m := range regexp.MustCompile(`(?s)\n([^{}@]+)\{([^}]*)\}`).FindAllStringSubmatch(css, -1) {
 		if fullWidth.MatchString(m[2]) &&
 			(strings.Contains(m[1], "input") || strings.Contains(m[1], "button") || strings.Contains(m[1], "select")) &&
-			!strings.Contains(m[1], ".k-form") {
+			!strings.Contains(m[1], ".k-form") && !strings.Contains(m[1], ".k-menu") {
 			t.Errorf("%q forces width: 100%%", strings.TrimSpace(m[1]))
 		}
 	}

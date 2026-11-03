@@ -312,7 +312,7 @@ class KigumiShell extends HTMLElement {
   #started = false;
   #shown = { me: null, nav: null }; // JSON of the me/nav data the chrome currently shows
   #onKey = (e) => this.#key(e);
-  #onClick = (e) => this.#outside(e);
+  #onClick = (e) => { this.#outside(e); this.#pageClick(e); };
   #onScheme = () => this.#syncTheme();
 
   constructor() {
@@ -537,7 +537,11 @@ class KigumiShell extends HTMLElement {
   #key(e) {
     if (e.key !== "Escape" || !this.#root) return;
     const { userPop, userBtn, frame, menu } = this.#root;
-    if (userPop && !userPop.hidden) {
+    const page = document.querySelector("details.k-menu[open]");
+    if (page) {
+      page.open = false;
+      page.querySelector("summary")?.focus();
+    } else if (userPop && !userPop.hidden) {
       this.#userMenu(false);
       userBtn.focus();
     } else if (frame?.classList.contains("open")) {
@@ -550,6 +554,27 @@ class KigumiShell extends HTMLElement {
   #outside(e) {
     const { user, userPop } = this.#root ?? {};
     if (userPop && !userPop.hidden && !e.composedPath().includes(user)) this.#userMenu(false);
+  }
+
+  // Page helpers from kit.css: an open .k-menu closes on a click outside it or
+  // on one of its items; a [data-k-copy="id"] button copies that element's text.
+  #pageClick(e) {
+    const t = e.target instanceof Element ? e.target : null;
+    for (const m of document.querySelectorAll("details.k-menu[open]")) {
+      if (!t || !m.contains(t) || t.closest(".k-menu > div > :is(a, button)")) m.open = false;
+    }
+    const btn = t?.closest("[data-k-copy]");
+    if (btn) this.#copy(document.getElementById(btn.getAttribute("data-k-copy"))?.textContent ?? "");
+  }
+
+  async #copy(text) {
+    try {
+      // navigator.clipboard exists only on secure origins (https, localhost).
+      await navigator.clipboard.writeText(text);
+      this.notify("Copied to clipboard", "ok");
+    } catch {
+      this.notify("Copy is not available here; select the text instead.", "error");
+    }
   }
 
   // Two states: switch to the opposite of the theme in effect.

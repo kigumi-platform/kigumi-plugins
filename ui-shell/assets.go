@@ -27,6 +27,9 @@ type asset struct {
 	body        []byte
 	etag        string
 	contentType string
+	// cache is the Cache-Control value: pages revalidate kit.css and the like
+	// on every load, fonts are kept for a week since they rarely change.
+	cache string
 }
 
 // assetSet maps a served file name to its rendered content.
@@ -37,8 +40,8 @@ func render(cfg config) (*assetSet, error) {
 	return renderFrom(webFS, cfg)
 }
 
-// renderFrom is render over any file system holding kit.css, shell.js and
-// icons.svg, either at its root or under web/.
+// renderFrom is render over any file system holding kit.css, shell.js,
+// icons.svg and the fonts, either at its root or under web/.
 func renderFrom(files fs.FS, cfg config) (*assetSet, error) {
 	if st, err := fs.Stat(files, "web"); err == nil && st.IsDir() {
 		sub, err := fs.Sub(files, "web")
@@ -81,16 +84,29 @@ func renderFrom(files fs.FS, cfg config) (*assetSet, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &assetSet{
+	set := assetSet{
 		"kit.css":   newAsset(css, "text/css; charset=utf-8"),
 		"shell.js":  newAsset(js, "text/javascript; charset=utf-8"),
 		"icons.svg": newAsset(icons, "image/svg+xml"),
-	}, nil
+	}
+	for _, name := range fontFiles {
+		b, err := read(name)
+		if err != nil {
+			return nil, err
+		}
+		a := newAsset(b, "font/woff2")
+		a.cache = "public, max-age=604800"
+		set[name] = a
+	}
+	return &set, nil
 }
+
+// fontFiles are served as is; kit.css declares them with @font-face.
+var fontFiles = []string{"inter.woff2", "jetbrains-mono.woff2"}
 
 func newAsset(body []byte, contentType string) *asset {
 	sum := sha256.Sum256(body)
-	return &asset{body: body, etag: `"` + hex.EncodeToString(sum[:])[:16] + `"`, contentType: contentType}
+	return &asset{body: body, etag: `"` + hex.EncodeToString(sum[:])[:16] + `"`, contentType: contentType, cache: "no-cache"}
 }
 
 // matchesETag reports whether an If-None-Match header value matches etag.
@@ -118,7 +134,7 @@ func (s *server) handleAsset(w http.ResponseWriter, r *http.Request) {
 	}
 	h := w.Header()
 	h.Set("Content-Type", a.contentType)
-	h.Set("Cache-Control", "no-cache")
+	h.Set("Cache-Control", a.cache)
 	h.Set("ETag", a.etag)
 	if inm := r.Header.Get("If-None-Match"); inm != "" && matchesETag(inm, a.etag) {
 		w.WriteHeader(http.StatusNotModified)

@@ -40,7 +40,7 @@ Add the three tags to any page. Keep `blocking="render"` on the script: the brow
 </kigumi-shell>
 ```
 
-Plain HTML (headings, tables, form controls, buttons, `code`, `pre`, `dl`) is styled by `kit.css` with no classes. Forms do not stack by default: add `.k-form` to stack full-width fields, or `.k-toolbar` to lay controls out inline. Extra classes: `.k-card`, `.k-grid`, `.k-badge`, `.k-muted`, `.k-form`, `.k-toolbar`, `.k-error`. Colours are CSS variables (`--k-bg`, `--k-fg`, `--k-muted`, `--k-line`, `--k-soft`, `--k-accent`, `--k-accent-fg`, `--k-danger`, `--k-ok`). Light and dark follow the system, or `<html data-theme="light|dark">`.
+Plain HTML (headings, tables, form controls, buttons, `code`, `pre`, `dl`) is styled by `kit.css` with no classes. Forms do not stack by default: add `.k-form` to stack full-width fields, or `.k-toolbar` to lay controls out inline. Extra classes: `.k-card`, `.k-grid`, `.k-badge`, `.k-muted`, `.k-form`, `.k-toolbar`, `.k-error`, `.k-title` (heading with actions on the right), `.k-tabs` (links as tabs; mark the current one `aria-current="page"`) and `.k-menu` (a `<details>` dropdown: `<details class="k-menu"><summary aria-label="More">…</summary><div>links or buttons</div></details>`; the shell closes it on an outside click or Escape). A button with `data-k-copy="<id>"` copies that element's text and shows a toast. Text is set in Inter and code in JetBrains Mono, both bundled. Colours are CSS variables (`--k-bg`, `--k-fg`, `--k-muted`, `--k-line`, `--k-soft`, `--k-accent`, `--k-accent-fg`, `--k-danger`, `--k-ok`). Light and dark follow the system, or `<html data-theme="light|dark">`.
 
 ## JavaScript API
 
@@ -89,8 +89,8 @@ Icon names for `ui.nav.icon`: `home`, `list`, `shield`, `users`, `user`, `settin
 
 ## Served files
 
-`GET|HEAD /_kigumi/cap/ui.v1/{kit.css,shell.js,icons.svg}` with a strong `ETag` and `Cache-Control: no-cache`; a matching `If-None-Match` gives `304`.
+`GET|HEAD /_kigumi/cap/ui.v1/{kit.css,shell.js,icons.svg,inter.woff2,jetbrains-mono.woff2}` with a strong `ETag`; a matching `If-None-Match` gives `304`. The fonts are sent with `Cache-Control: public, max-age=604800`, the rest with `no-cache`. A page whose CSP sets `default-src` needs `font-src 'self'`.
 
 ## Licence
 
-Icons are from [Lucide](https://lucide.dev) (ISC); the licence text is in `web/LICENSE-icons`.
+Icons are from [Lucide](https://lucide.dev) (ISC); the licence text is in `web/LICENSE-icons`. Besides the nav icons the sprite has `more`, `braces`, `copy` and `download` for pages (`<svg><use href="/_kigumi/ui/icons.svg#i-more"/></svg>`). Inter and JetBrains Mono (latin subsets) are under the SIL Open Font License; see `web/LICENSE-fonts`.

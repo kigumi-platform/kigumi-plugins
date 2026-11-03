@@ -59,7 +59,8 @@ func TestAssetsAfterConfig(t *testing.T) {
 	if rec := do(s, "GET", "/_kigumi/health", ""); rec.Code != 200 || !strings.Contains(rec.Body.String(), `"ok"`) {
 		t.Errorf("health: %d %s", rec.Code, rec.Body)
 	}
-	types := map[string]string{"kit.css": "text/css; charset=utf-8", "shell.js": "text/javascript; charset=utf-8", "icons.svg": "image/svg+xml"}
+	types := map[string]string{"kit.css": "text/css; charset=utf-8", "shell.js": "text/javascript; charset=utf-8", "icons.svg": "image/svg+xml",
+		"inter.woff2": "font/woff2", "jetbrains-mono.woff2": "font/woff2"}
 	etagRe := regexp.MustCompile(`^"[0-9a-f]{16}"$`)
 	etags := map[string]string{}
 	for name, ct := range types {
@@ -71,7 +72,11 @@ func TestAssetsAfterConfig(t *testing.T) {
 		if got := rec.Header().Get("Content-Type"); got != ct {
 			t.Errorf("%s type %q", name, got)
 		}
-		if rec.Header().Get("Cache-Control") != "no-cache" {
+		wantCache := "no-cache"
+		if strings.HasSuffix(name, ".woff2") {
+			wantCache = "public, max-age=604800"
+		}
+		if rec.Header().Get("Cache-Control") != wantCache {
 			t.Errorf("%s cache-control %q", name, rec.Header().Get("Cache-Control"))
 		}
 		et := rec.Header().Get("ETag")

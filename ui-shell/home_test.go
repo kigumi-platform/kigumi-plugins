@@ -133,7 +133,7 @@ func TestShellJSSanity(t *testing.T) {
 	if strings.Contains(js, "innerHTML") {
 		t.Errorf("shell.js uses innerHTML")
 	}
-	// The sprite, the shell's icon list and knownIcons hold the same names.
+	// The sprite holds knownIcons, which the shell lists, plus pageIcons.
 	icons := string((*set)["icons.svg"].body)
 	sprite := map[string]bool{}
 	for _, m := range regexp.MustCompile(`id="i-([a-z-]+)"`).FindAllStringSubmatch(icons, -1) {
@@ -157,6 +157,15 @@ func TestShellJSSanity(t *testing.T) {
 		if !shellNames[name] {
 			t.Errorf("shell.js icon list lacks %q", name)
 		}
+	}
+	for _, name := range pageIcons {
+		if !sprite[name] {
+			t.Errorf("sprite lacks page icon i-%s", name)
+		}
+		if shellNames[name] {
+			t.Errorf("shell.js lists page icon %q as a nav icon", name)
+		}
+		known[name] = true
 	}
 	for name := range sprite {
 		if !known[name] {
@@ -208,3 +217,7 @@ func TestPathCheck(t *testing.T) {
 
 var knownIcons = []string{"home", "list", "shield", "users", "user", "settings", "box", "book", "code",
 	"database", "git-branch", "rocket", "chart", "key", "lock", "search", "server", "cloud", "file", "layers"}
+
+// pageIcons are in the sprite for pages to use, as in
+// <svg><use href="/_kigumi/ui/icons.svg#i-more"/></svg>, but are not nav icons.
+var pageIcons = []string{"more", "braces", "copy", "download"}
