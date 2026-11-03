@@ -62,11 +62,18 @@ func TestUI(t *testing.T) {
 			"Last loaded at", "Roles", "Role bindings", "Problems", "No problems.",
 			"<code>permission.policy.read</code>", "<code>group:default/ops</code>",
 			"types: catalog-entity; kinds: component", "deny", "catalog.entity.delete", "guard", "readers",
-			"user:default/olga",
 		} {
 			if !strings.Contains(body, want) {
 				t.Errorf("missing %q", want)
 			}
+		}
+		for _, want := range []string{`href="/_kigumi/ui/kit.css"`, `<script type="module" blocking="render" src="/_kigumi/ui/shell.js"></script>`, "<kigumi-shell>", "</kigumi-shell>"} {
+			if !strings.Contains(body, want) {
+				t.Errorf("shell: missing %q", want)
+			}
+		}
+		if strings.Contains(body, "<header") || strings.Contains(body, "--accent") {
+			t.Error("own header or token CSS still present")
 		}
 		// Template output is escaped.
 		for _, bad := range []string{"<script>alert", "<img src=x"} {
@@ -203,8 +210,15 @@ func TestNonDefaultMount(t *testing.T) {
 	h := []string{"X-Forwarded-Prefix", "/iam", "X-Kigumi-Identity", ops}
 
 	rec := call(r.s, "GET", "/iam/", "", testToken, h...)
-	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `href="/iam/"`) || strings.Contains(rec.Body.String(), "/permissions") {
+	if strings.Contains(rec.Body.String(), "<main") {
+		t.Error("nested <main> inside the shell")
+	}
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), "<kigumi-shell>") || strings.Contains(rec.Body.String(), "/permissions") {
 		t.Errorf("ui: %d %s", rec.Code, rec.Body)
+	}
+	// The only prefixed link the page emits is on the not-found page.
+	if rec := call(r.s, "GET", "/iam/nope", "", testToken, h...); rec.Code != 404 || !strings.Contains(rec.Body.String(), `href="/iam/"`) {
+		t.Errorf("prefixed link: %d %s", rec.Code, rec.Body)
 	}
 	if rec := call(r.s, "GET", "/iam", "", testToken, h...); rec.Code != 302 || rec.Header().Get("Location") != "/iam/" {
 		t.Errorf("redirect: %d %s", rec.Code, rec.Header().Get("Location"))

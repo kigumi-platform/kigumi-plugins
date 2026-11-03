@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{if .NotFound}}Not found · {{end}}{{.Title}}</title>
+<link rel="stylesheet" href="/_kigumi/ui/kit.css">
+<script type="module" blocking="render" src="/_kigumi/ui/shell.js"></script>
+<style>
+  .lede { margin-top: -0.25rem; }
+  .app { display: flex; align-items: center; gap: 0.85rem; }
+  .app-icon {
+    display: grid; place-items: center; flex: none;
+    width: 2.25rem; height: 2.25rem;
+    color: var(--k-accent); background: var(--k-soft);
+    border: 1px solid var(--k-line); border-radius: var(--k-radius);
+    font-weight: 600;
+  }
+  .app-icon svg { width: 1.15rem; height: 1.15rem; }
+  .app-text { display: grid; min-width: 0; }
+  .app-label { font-weight: 500; }
+  .app-path { color: var(--k-muted); font: 0.8rem var(--k-mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+</style>
+</head>
+<body>
+<kigumi-shell>
+{{- if .NotFound}}
+  <h1>Not found</h1>
+  <p class="k-muted">There is no page at this address.</p>
+  <p><a href="{{.Prefix}}/">Back to home</a></p>
+{{- else}}
+  <h1 id="greeting">Welcome</h1>
+  <p class="k-muted lede">Everything available to you on {{.Title}}.</p>
+  <div class="k-grid" id="apps"></div>
+  <p class="k-muted" id="empty" hidden>No plugins available to you.</p>
+  <script type="module">
+    const prefix = {{.Prefix}};
+    const SVG = "http://www.w3.org/2000/svg";
+    await customElements.whenDefined("kigumi-shell");
+    const shell = document.querySelector("kigumi-shell");
+    const known = customElements.get("kigumi-shell").icons ?? new Set();
+
+    const user = await shell.user;
+    if (user && !user.guest) {
+      document.getElementById("greeting").textContent = "Welcome, " + (user.name || user.sub);
+    }
+
+    const apps = document.getElementById("apps");
+    const items = (await shell.nav).filter((it) =>
+      typeof it.path === "string" && /^\/(?![\/\\\x00-\x20])/.test(it.path) &&
+      it.path !== prefix && it.path !== prefix + "/");
+    for (const it of items) {
+      const icon = document.createElement("span");
+      icon.className = "app-icon";
+      if (known.has(it.icon)) {
+        const svg = document.createElementNS(SVG, "svg");
+        svg.setAttribute("aria-hidden", "true");
+        const use = document.createElementNS(SVG, "use");
+        use.setAttribute("href", "/_kigumi/ui/icons.svg#i-" + it.icon);
+        svg.append(use);
+        icon.append(svg);
+      } else {
+        icon.setAttribute("aria-hidden", "true");
+        icon.textContent = String(it.label ?? "?").charAt(0).toUpperCase();
+      }
+      const label = document.createElement("span");
+      label.className = "app-label";
+      label.textContent = String(it.label ?? it.path);
+      const path = document.createElement("span");
+      path.className = "app-path";
+      path.textContent = it.path;
+      const text = document.createElement("span");
+      text.className = "app-text";
+      text.append(label, path);
+      const card = document.createElement("a");
+      card.className = "k-card app";
+      card.href = it.path;
+      card.append(icon, text);
+      apps.append(card);
+    }
+    document.getElementById("empty").hidden = items.length > 0;
+  </script>
+{{- end}}
+</kigumi-shell>
+</body>
+</html>

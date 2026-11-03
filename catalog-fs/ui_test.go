@@ -2,10 +2,13 @@ package main
 
 import (
 	"encoding/base64"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"gopkg.in/yaml.v3"
 )
 
 func jwt(payload string) string {
@@ -51,8 +54,22 @@ func TestUIList(t *testing.T) {
 			t.Errorf("missing %q", want)
 		}
 	}
-	if strings.Contains(body, "<script") {
-		t.Error("<script in output")
+	if strings.Contains(body, "<script>") {
+		t.Error("<script> in output")
+	}
+	if strings.Contains(body, "<main") {
+		t.Error("nested <main> inside the shell")
+	}
+	if !strings.Contains(body, `<form class="k-toolbar"`) {
+		t.Error("search form is not a k-toolbar")
+	}
+	for _, want := range []string{`href="/_kigumi/ui/kit.css"`, `<script type="module" blocking="render" src="/_kigumi/ui/shell.js"></script>`, "<kigumi-shell>", "</kigumi-shell>"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("shell: missing %q", want)
+		}
+	}
+	if strings.Contains(body, "<header") || strings.Contains(body, "--accent") {
+		t.Error("own header or token CSS still present")
 	}
 
 	body = get(s, "/catalog/?kind=group").Body.String()
@@ -91,6 +108,82 @@ func TestUIDetail(t *testing.T) {
 	}
 	if rec := get(s, "/catalog/Component/default/PAYMENTS"); rec.Code != 200 {
 		t.Errorf("case-insensitive lookup: %d", rec.Code)
+	}
+}
+
+func TestUIEntityMenu(t *testing.T) {
+	body := get(uiServer(t), "/catalog/component/default/payments").Body.String()
+	for _, want := range []string{
+		`<details class="k-menu">`, `href="/_kigumi/ui/icons.svg#i-more"`,
+		`href="/catalog/component/default/payments/source"`,
+		`href="/catalog/component/default/payments/source?format=json"`,
+		`href="/catalog/component/default/payments/source?raw=1" download="payments.yaml"`,
+		`data-k-copy="entity-ref"`, `<span id="entity-ref" hidden>component:default/payments</span>`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("missing %q", want)
+		}
+	}
+}
+
+func TestUISource(t *testing.T) {
+	s := uiServer(t)
+	rec := get(s, "/catalog/component/default/payments/source")
+	if rec.Code != 200 || !strings.HasPrefix(rec.Header().Get("Content-Type"), "text/html") {
+		t.Fatalf("yaml page: %d %s", rec.Code, rec.Header().Get("Content-Type"))
+	}
+	body := rec.Body.String()
+	for _, want := range []string{
+		"apiVersion: kigumi/v1\nkind: Component\nmetadata:\n  name: payments\n",
+		"relations:", "targetRef: group:default/team-a",
+		`<a href="/catalog/component/default/payments/source" aria-current="page">YAML</a>`,
+		`data-k-copy="entity-source"`, `<code id="entity-source">`,
+		`href="/catalog/component/default/payments/source?format=yaml&amp;raw=1" download="payments.yaml"`,
+		`<kigumi-shell>`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("yaml page missing %q", want)
+		}
+	}
+	if strings.Contains(body, "Source:") || strings.Contains(body, "line:") {
+		t.Error("internal fields in the source")
+	}
+
+	body = get(s, "/catalog/component/default/payments/source?format=json").Body.String()
+	for _, want := range []string{`&#34;apiVersion&#34;: &#34;kigumi/v1&#34;`, `&#34;targetRef&#34;: &#34;group:default/team-a&#34;`,
+		`<a href="/catalog/component/default/payments/source?format=json" aria-current="page">JSON</a>`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("json page missing %q", want)
+		}
+	}
+
+	rec = get(s, "/catalog/component/default/payments/source?format=json&raw=1")
+	var e Entity
+	if rec.Code != 200 || rec.Header().Get("Content-Type") != "application/json" || json.Unmarshal(rec.Body.Bytes(), &e) != nil || e.Metadata.Name != "payments" {
+		t.Fatalf("json raw: %d %s %s", rec.Code, rec.Header().Get("Content-Type"), rec.Body)
+	}
+	if rec.Header().Get("X-Content-Type-Options") != "nosniff" || rec.Header().Get("Content-Disposition") != `inline; filename="payments.json"` {
+		t.Errorf("json raw headers: %v", rec.Header())
+	}
+	rec = get(s, "/catalog/component/default/payments/source?raw=1")
+	var m map[string]any
+	if rec.Code != 200 || rec.Header().Get("Content-Type") != "application/yaml; charset=utf-8" || yaml.Unmarshal(rec.Body.Bytes(), &m) != nil || m["kind"] != "Component" {
+		t.Fatalf("yaml raw: %d %s %s", rec.Code, rec.Header().Get("Content-Type"), rec.Body)
+	}
+
+	// The escaping fixture stays escaped in the page and verbatim in raw output.
+	body = get(s, "/catalog/component/default/evil/source").Body.String()
+	if strings.Contains(body, "<script>") || !strings.Contains(body, "&lt;script&gt;") {
+		t.Error("source page not escaped")
+	}
+	if raw := get(s, "/catalog/component/default/evil/source?format=json&raw=1").Body.String(); !strings.Contains(raw, `\u003cscript\u003e`) {
+		t.Errorf("raw json: %s", raw)
+	}
+
+	for _, p := range []string{"/catalog/component/default/payments/source?format=xml", "/catalog/component/default/nope/source", "/catalog/component/default/payments/other"} {
+		if rec := get(s, p); rec.Code != 404 {
+			t.Errorf("%s: %d", p, rec.Code)
+		}
 	}
 }
 
@@ -149,37 +242,6 @@ func TestUIForwardedPrefix(t *testing.T) {
 		body := rec.Body.String()
 		if rec.Code != 200 || strings.Contains(body, "evil.example") || strings.Contains(body, "onmouseover") || strings.Contains(body, "javascript") || !strings.Contains(body, `href="/catalog/problems"`) {
 			t.Errorf("prefix %q: %d, not rejected", bad, rec.Code)
-		}
-	}
-}
-
-func TestUIIdentity(t *testing.T) {
-	s := uiServer(t)
-	cases := []struct {
-		hdr  string
-		want []string
-		not  string
-	}{
-		{jwt(`{"sub":"alice","name":"Alice A"}`), []string{"Alice A", "alice"}, "guest"},
-		{jwt(`{"sub":"bob"}`), []string{"bob"}, "guest"},
-		{jwt(`{"sub":"anon","guest":true}`), []string{"guest"}, "anon"},
-		{jwt(`{"sub":"<b>x</b>","name":"<i>n</i>"}`), []string{"&lt;i&gt;n&lt;/i&gt;"}, "<i>n</i>"},
-		{"garbage", nil, "garbage"},
-		{"a.!!!.c", nil, "a.!!!"},
-	}
-	for _, c := range cases {
-		rec := get(s, "/catalog/", "X-Kigumi-Identity", c.hdr)
-		if rec.Code != 200 {
-			t.Fatalf("%s: %d", c.hdr, rec.Code)
-		}
-		body := rec.Body.String()
-		for _, w := range c.want {
-			if !strings.Contains(body, w) {
-				t.Errorf("identity %s: missing %q", c.hdr, w)
-			}
-		}
-		if strings.Contains(body, c.not) {
-			t.Errorf("identity %s: should not contain %q", c.hdr, c.not)
 		}
 	}
 }

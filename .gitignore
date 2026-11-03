@@ -5,6 +5,7 @@ bin/
 /*/auth-basic
 /*/catalog-fs
 /*/permission-rbac
+/*/ui-shell
 # runtime data from the examples
 /examples/*/data/
 /*/examples/data/

@@ -1,0 +1,600 @@
+const CONFIG = {};
+const ICONS = "/_kigumi/ui/icons.svg";
+
+// <kigumi-shell>: the shared page chrome for kigumi plugin pages. The page's
+// own markup stays in the light DOM (styled by kit.css) and is shown through a
+// slot; the chrome lives in a shadow root and themes itself with the kit tokens.
+// All data from core (names, labels, paths) is set with textContent or
+// attributes, never parsed as HTML.
+
+const TITLE = CONFIG.title ?? "kigumi";
+const THEME_KEY = "kigumi.theme";
+const CACHE_KEY = "kigumi.shell.v1";
+const THEMES = ["system", "light", "dark"];
+const LEVELS = ["info", "ok", "error"];
+const ICON_NAMES = new Set(["home", "list", "shield", "users", "user", "settings", "box", "book", "code",
+  "database", "git-branch", "rocket", "chart", "key", "lock", "search", "server", "cloud", "file", "layers"]);
+const UNAVAILABLE = "Navigation unavailable. The page still works; try reloading in a moment.";
+const SVG_NS = "http://www.w3.org/2000/svg";
+
+// Glyphs for the chrome itself (Lucide shapes, ISC), kept inline so the
+// controls draw even if the sprite fails to load.
+const GLYPHS = {
+  menu: "M4 6h16M4 12h16M4 18h16",
+  close: "M18 6 6 18M6 6l12 12",
+  chevron: "m6 9 6 6 6-6",
+  light: "M12 8a4 4 0 1 0 0 8 4 4 0 1 0 0-8zM12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41",
+  dark: "M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9z",
+};
+
+// ---- theme: applied at module load so the page does not flash ----
+
+function readTheme() {
+  try {
+    const v = localStorage.getItem(THEME_KEY);
+    return v === "light" || v === "dark" ? v : "system";
+  } catch {
+    return "system";
+  }
+}
+
+function applyTheme(theme) {
+  if (theme === "light" || theme === "dark") document.documentElement.dataset.theme = theme;
+  else delete document.documentElement.dataset.theme;
+}
+
+function saveTheme(theme) {
+  try {
+    if (theme === "system") localStorage.removeItem(THEME_KEY);
+    else localStorage.setItem(THEME_KEY, theme);
+  } catch {
+    // Storage blocked (private mode, policy): the choice lasts for this page only.
+  }
+}
+
+// Kept in memory too, so the choice holds for this page when storage is blocked.
+let currentTheme = readTheme();
+applyTheme(currentTheme);
+
+// The OS preference, used while the theme is "system".
+const darkQuery = (() => {
+  try {
+    return matchMedia("(prefers-color-scheme: dark)");
+  } catch {
+    return null;
+  }
+})();
+
+// "light" or "dark": the theme in effect, from the stored choice or the OS.
+const effectiveTheme = () =>
+  currentTheme === "system" ? (darkQuery?.matches ? "dark" : "light") : currentTheme;
+
+// ---- chrome cache: the last me/nav answers, so the next page draws its chrome
+// at once instead of after two requests. sessionStorage is per tab and cleared
+// with it; failures (blocked storage, bad JSON) just mean no cache. ----
+
+function readCache() {
+  try {
+    const v = JSON.parse(sessionStorage.getItem(CACHE_KEY));
+    return v && typeof v === "object" && v.me && typeof v.me === "object" && Array.isArray(v.nav) ? v : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeCache(me, nav) {
+  try {
+    sessionStorage.setItem(CACHE_KEY, JSON.stringify({ me, nav }));
+  } catch {
+    // Storage blocked or full: the next page fetches before drawing.
+  }
+}
+
+function clearCache() {
+  try {
+    sessionStorage.removeItem(CACHE_KEY);
+  } catch {
+    // Nothing stored or storage blocked.
+  }
+}
+
+const subOf = (me) => (me?.user && typeof me.user === "object" ? String(me.user.sub ?? "") : null);
+
+// The shell owns the full viewport, so kit.css's centred, padded body is
+// relaxed while a shell is on the page. kit.css does the same before shell.js
+// loads (and reserves the chrome's space on the not-yet-defined element);
+// this copy covers pages that load shell.js without kit.css.
+try {
+  const page = new CSSStyleSheet();
+  page.replaceSync("body:has(> kigumi-shell) { max-width: none; margin: 0; padding: 0; }");
+  document.adoptedStyleSheets = [...document.adoptedStyleSheets, page];
+} catch {
+  // Older browsers: the chrome renders inside the padded body instead.
+}
+
+// ---- helpers ----
+
+// h builds an element. Strings among children become text nodes; attributes
+// starting with "on" become listeners; null/false attributes are skipped.
+function h(tag, attrs = {}, ...children) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (v == null || v === false) continue;
+    if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
+    else el.setAttribute(k, v === true ? "" : String(v));
+  }
+  el.append(...children.filter((c) => c != null && c !== false));
+  return el;
+}
+
+function svg(build) {
+  const el = document.createElementNS(SVG_NS, "svg");
+  el.setAttribute("class", "icon");
+  el.setAttribute("aria-hidden", "true");
+  el.setAttribute("viewBox", "0 0 24 24");
+  build(el);
+  return el;
+}
+
+const glyph = (name) => svg((el) => {
+  const p = document.createElementNS(SVG_NS, "path");
+  p.setAttribute("d", GLYPHS[name]);
+  el.append(p);
+});
+
+const spriteIcon = (name) => svg((el) => {
+  const use = document.createElementNS(SVG_NS, "use");
+  use.setAttribute("href", `${ICONS}#i-${name}`);
+  el.append(use);
+});
+
+// A nav icon: the sprite symbol when known, else the label's first letter.
+function navIcon(item) {
+  if (ICON_NAMES.has(item.icon)) return spriteIcon(item.icon);
+  return h("span", { class: "letter", "aria-hidden": "true" }, String(item.label ?? "?").charAt(0).toUpperCase() || "?");
+}
+
+// Only same-site absolute paths become links or form targets: no scheme
+// ("javascript:"), and no "/" followed by "/", "\\" or an ASCII control or space,
+// which browsers normalise to a network-path reference ("//host").
+const isPath = (p) => typeof p === "string" && /^\/(?![\/\\\x00-\x20])/.test(p);
+
+const signInURL = (login) =>
+  login + (login.includes("?") ? "&" : "?") + "next=" + encodeURIComponent(location.pathname + location.search);
+
+async function fetchJSON(url) {
+  const res = await fetch(url, { credentials: "same-origin", headers: { Accept: "application/json" } });
+  if (!res.ok) throw Object.assign(new Error(`${url}: HTTP ${res.status}`), { status: res.status });
+  return res.json();
+}
+
+// The nav item whose path (trailing "/" trimmed) is the longest prefix of
+// pathname at a segment boundary.
+function currentItem(items, pathname) {
+  let best = null;
+  let bestLen = -1;
+  for (const item of items) {
+    const p = item.path.replace(/\/+$/, "");
+    const hit = pathname === p || pathname.startsWith(p + "/");
+    if (hit && p.length > bestLen) [best, bestLen] = [item, p.length];
+  }
+  return best;
+}
+
+const cleanNav = (n) => (Array.isArray(n) ? n.filter((i) => isPath(i?.path)) : []);
+
+// The first path segment of p ("/auth/login" → "auth"), or null.
+const firstSegment = (p) => (isPath(p) ? p.slice(1).split(/[/?#]/)[0] || null : null);
+
+function deferred() {
+  let resolve;
+  const promise = new Promise((r) => { resolve = r; });
+  return { promise, resolve };
+}
+
+// ---- styles ----
+
+const STYLE = `
+svg, svg * { pointer-events: none; }
+:host { display: block; min-width: 0; overflow-x: clip; min-height: 100vh; min-height: 100dvh; color: var(--k-fg); background: var(--k-bg);
+  font: 15px/1.6 var(--k-font); -webkit-font-smoothing: antialiased;
+  /* Shared with kit.css's kigumi-shell:not(:defined) placeholder: change both together. */
+  --bar: var(--k-shell-bar, 3.5rem); --side: var(--k-shell-side, 15rem); --max: var(--k-shell-max, 1200px); }
+*, *::before, *::after { box-sizing: border-box; }
+[hidden] { display: none !important; }
+a { color: inherit; text-decoration: none; }
+button { font: inherit; color: inherit; background: none; border: 1px solid transparent; border-radius: var(--k-radius); cursor: pointer; }
+:focus-visible { outline: 2px solid var(--k-accent); outline-offset: 2px; }
+.icon { width: 1.1rem; height: 1.1rem; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8;
+  stroke-linecap: round; stroke-linejoin: round; }
+.skip { position: absolute; left: 0.75rem; top: -3rem; z-index: 50; padding: 0.4rem 0.8rem; border-radius: var(--k-radius);
+  background: var(--k-accent); color: var(--k-accent-fg); }
+.skip:focus { top: 0.6rem; }
+
+header { min-width: 0; position: sticky; top: 0; z-index: 30; display: flex; align-items: center; gap: 0.35rem; height: var(--bar);
+  padding: 0 0.9rem; border-bottom: 1px solid var(--k-line);
+  background: color-mix(in oklab, var(--k-bg) 82%, transparent); backdrop-filter: saturate(1.5) blur(12px); }
+.brand { display: flex; align-items: center; gap: 0.6rem; padding: 0.25rem 0.4rem; margin-right: auto;
+  border-radius: var(--k-radius); font-weight: 600; letter-spacing: -0.015em; min-width: 0; }
+.brand span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mark { display: grid; place-items: center; width: 1.6rem; height: 1.6rem; flex: none; border-radius: 7px;
+  font-size: 0.8rem; color: var(--k-accent-fg); background: var(--k-accent);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.12), 0 1px 2px rgb(0 0 0 / 0.15); }
+.ibtn { display: inline-grid; place-items: center; width: 2.15rem; height: 2.15rem; color: var(--k-muted); }
+.ibtn:hover, .ubtn:hover, .ubtn[aria-expanded="true"] { color: var(--k-fg); background: var(--k-soft); }
+#menu-btn { display: none; margin-left: -0.3rem; }
+
+.user { position: relative; display: flex; align-items: center; gap: 0.5rem; }
+.ubtn { display: flex; align-items: center; gap: 0.5rem; height: 2.15rem; padding: 0 0.45rem 0 0.25rem;
+  font-size: 0.875rem; font-weight: 500; max-width: 14rem; }
+.ubtn .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ubtn .icon { width: 0.9rem; color: var(--k-muted); }
+.avatar { display: grid; place-items: center; width: 1.6rem; height: 1.6rem; flex: none; border-radius: 50%;
+  font-size: 0.72rem; font-weight: 600; color: var(--k-accent);
+  background: color-mix(in oklab, var(--k-accent) 14%, var(--k-surface, var(--k-bg))); }
+.pop { position: absolute; right: 0; top: calc(100% + 0.4rem); width: 17rem; padding: 0.4rem; z-index: 40;
+  background: var(--k-surface, var(--k-bg)); border: 1px solid var(--k-line); border-radius: calc(var(--k-radius) + 2px);
+  box-shadow: 0 12px 32px -8px rgb(0 0 0 / 0.22), 0 2px 6px rgb(0 0 0 / 0.06); }
+.who { display: grid; gap: 0.1rem; padding: 0.55rem 0.65rem 0.65rem; overflow-wrap: anywhere; }
+.who strong { font-weight: 600; font-size: 0.9rem; }
+.who .muted { color: var(--k-muted); font-size: 0.8rem; }
+.chips { display: flex; flex-wrap: wrap; gap: 0.3rem; margin-top: 0.45rem; }
+.chip { padding: 0 0.5rem; font-size: 0.72rem; line-height: 1.6; color: var(--k-muted); background: var(--k-soft);
+  border: 1px solid var(--k-line); border-radius: 999px; }
+.pop form { margin: 0; }
+.pop .acts { padding-top: 0.35rem; border-top: 1px solid var(--k-line); }
+.pop .acts form { padding-top: 0; border-top: 0; }
+.pop .acts button { display: block; width: 100%; text-align: left; padding: 0.42rem 0.65rem; font-size: 0.875rem; }
+.pop .acts button:hover { background: var(--k-soft); }
+.pop .acts:not(:has(> :not([hidden]))) { display: none; }
+.signin { padding: 0.3rem 0.8rem; font-size: 0.875rem; font-weight: 500; border-radius: var(--k-radius);
+  color: var(--k-accent-fg); background: var(--k-accent); }
+.signin:hover { filter: brightness(1.1); }
+.guest { font-size: 0.8rem; color: var(--k-muted); }
+
+.frame { display: grid; min-width: 0; grid-template-columns: var(--side) minmax(0, 1fr); }
+nav { position: sticky; top: var(--bar); align-self: start; height: calc(100dvh - var(--bar)); overflow-y: auto;
+  display: grid; align-content: start; gap: 1px; padding: 0.85rem 0.6rem; border-right: 1px solid var(--k-line); }
+nav a { display: flex; align-items: center; gap: 0.65rem; padding: 0.4rem 0.6rem; border-radius: 6px;
+  color: var(--k-muted); font-size: 0.875rem; font-weight: 500; }
+nav a:hover { color: var(--k-fg); background: var(--k-soft); }
+nav a[aria-current="page"] { color: var(--k-fg); background: var(--k-soft); }
+nav a[aria-current="page"] .icon, nav a[aria-current="page"] .letter { color: var(--k-accent); }
+nav a span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.letter { display: grid; place-items: center; width: 1.1rem; height: 1.1rem; flex: none; border-radius: 4px;
+  font-size: 0.65rem; font-weight: 700; border: 1.5px solid currentColor; }
+.scrim { display: none; }
+main { width: 100%; max-width: var(--max); margin: 0 auto; padding: 2rem 2.5rem 4rem; outline: none; min-width: 0; }
+.banner { display: flex; gap: 0.6rem; align-items: center; margin: 0 0 1.25rem; padding: 0.65rem 0.9rem; font-size: 0.875rem;
+  color: var(--k-fg); background: color-mix(in oklab, var(--k-danger) 7%, var(--k-surface, var(--k-bg)));
+  border: 1px solid color-mix(in oklab, var(--k-danger) 30%, var(--k-line)); border-radius: var(--k-radius); }
+.banner::before { content: ""; width: 0.5rem; height: 0.5rem; flex: none; border-radius: 50%; background: var(--k-danger); }
+
+.toasts { position: fixed; right: 1rem; bottom: 1rem; z-index: 60; display: grid; gap: 0.5rem; justify-items: end; }
+.toast { display: flex; align-items: center; gap: 0.6rem; max-width: 24rem; padding: 0.65rem 0.95rem; font-size: 0.875rem;
+  background: var(--k-surface, var(--k-bg)); border: 1px solid var(--k-line); border-radius: var(--k-radius);
+  box-shadow: 0 10px 28px -10px rgb(0 0 0 / 0.3); animation: rise 0.18s ease-out; }
+.toast::before { content: ""; width: 0.5rem; height: 0.5rem; flex: none; border-radius: 50%; background: var(--k-accent); }
+.toast.ok::before { background: var(--k-ok); }
+.toast.error::before { background: var(--k-danger); }
+@keyframes rise { from { opacity: 0; transform: translateY(6px); } }
+
+:host([bare]) main { display: grid; place-items: center; min-height: calc(100dvh - var(--bar)); max-width: none; padding: 2rem 1rem; }
+.card { width: min(100%, 26rem); padding: 2rem; background: var(--k-surface, var(--k-bg)); border: 1px solid var(--k-line);
+  border-radius: calc(var(--k-radius) + 4px); box-shadow: 0 1px 2px rgb(0 0 0 / 0.04), 0 16px 40px -20px rgb(0 0 0 / 0.18); }
+
+@media (max-width: 767.98px) {
+  #menu-btn { display: inline-grid; }
+  .frame { display: block; min-width: 0; }
+  nav { position: fixed; z-index: 35; left: 0; top: var(--bar); bottom: 0; width: min(18rem, 85vw); height: auto;
+    background: var(--k-bg); transform: translateX(-100%); visibility: hidden;
+    transition: transform 0.2s ease, visibility 0s linear 0.2s; }
+  .open nav { transform: none; visibility: visible; transition: transform 0.2s ease; box-shadow: 0 0 40px rgb(0 0 0 / 0.25); }
+  .open .scrim { display: block; position: fixed; inset: var(--bar) 0 0; z-index: 34; background: rgb(0 0 0 / 0.35); }
+  main { padding: 1.25rem 1rem 3rem; }
+  .ubtn .name, .ubtn > .icon { display: none; }
+}
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+`;
+
+// ---- the element ----
+
+// Speculation rules are per document; one set is enough for any number of shells.
+let speculated = false;
+
+class KigumiShell extends HTMLElement {
+  static icons = ICON_NAMES;
+
+  #me = deferred();
+  #nav = deferred();
+  #user;
+  #items;
+  #root = null; // shadow root parts, set on first render
+  #started = false;
+  #shown = { me: null, nav: null }; // JSON of the me/nav data the chrome currently shows
+  #onKey = (e) => this.#key(e);
+  #onClick = (e) => { this.#outside(e); this.#pageClick(e); };
+  #onScheme = () => this.#syncTheme();
+
+  constructor() {
+    super();
+    // Created here so pages can await them before the element connects.
+    // Both always come from the fresh requests, never from the chrome cache.
+    this.#user = this.#me.promise.then((m) => m?.user ?? null, () => null);
+    this.#items = this.#nav.promise.then(cleanNav, () => []);
+  }
+
+  /** Promise of the signed-in user ({sub, name?, email?, groups, guest}) or null. */
+  get user() { return this.#user; }
+  /** Promise of the nav items [{label, icon, order, path}], [] when unavailable. */
+  get nav() { return this.#items; }
+
+  /** "system", "light" or "dark"; setting it saves and applies the choice. */
+  get theme() { return currentTheme; }
+  set theme(value) {
+    currentTheme = THEMES.includes(value) ? value : "system";
+    saveTheme(currentTheme);
+    applyTheme(currentTheme);
+    this.#syncTheme();
+  }
+
+  connectedCallback() {
+    document.addEventListener("keydown", this.#onKey);
+    document.addEventListener("click", this.#onClick);
+    darkQuery?.addEventListener?.("change", this.#onScheme);
+    this.#syncTheme(); // the OS setting may have changed while disconnected
+    if (this.#started) return; // moved in the DOM: keep the chrome and data
+    this.#started = true;
+    if (!this.#root) this.#render();
+    if (this.hasAttribute("bare")) {
+      // A bare page (the login page) is unauthenticated: whoever signs in next
+      // must not see the previous user's chrome from this tab's cache.
+      clearCache();
+      this.#me.resolve(null);
+      this.#nav.resolve([]);
+      return;
+    }
+    // Draw the chrome from the last answers at once; the fresh ones replace
+    // it below only when they differ.
+    const cached = readCache();
+    if (cached) this.#paint(cached.me, cleanNav(cached.nav));
+    const meP = fetchJSON("/_kigumi/me");
+    const navP = fetchJSON("/_kigumi/nav");
+    this.#me.resolve(meP);
+    this.#nav.resolve(navP);
+    this.#load(meP, navP, cached);
+  }
+
+  disconnectedCallback() {
+    document.removeEventListener("keydown", this.#onKey);
+    document.removeEventListener("click", this.#onClick);
+    darkQuery?.removeEventListener?.("change", this.#onScheme);
+  }
+
+  /** Shows a toast; level is "info", "ok" or "error". Hidden after 5 s. */
+  notify(message, level = "info") {
+    if (!this.#root) this.#render();
+    const toast = h("div", { class: `toast ${LEVELS.includes(level) ? level : "info"}` }, String(message));
+    this.#root.toasts.append(toast);
+    setTimeout(() => toast.remove(), 5000);
+  }
+
+  #render() {
+    const shadow = this.shadowRoot ?? this.attachShadow({ mode: "open" });
+    const bare = this.hasAttribute("bare");
+    const r = (this.#root = {});
+    r.theme = h("button", { class: "ibtn", type: "button", onclick: () => this.#toggleTheme() });
+    r.main = h("main", { id: "main", tabindex: "-1" });
+    r.toasts = h("div", { class: "toasts", role: "status", "aria-live": "polite" });
+    const brand = h("a", { class: "brand", href: "/" },
+      h("span", { class: "mark", "aria-hidden": "true" }, TITLE.charAt(0).toUpperCase()), h("span", {}, TITLE));
+    const skip = h("a", { class: "skip", href: "#main", onclick: (e) => { e.preventDefault(); r.main.focus(); } }, "Skip to content");
+    shadow.replaceChildren(h("style", {}, STYLE));
+
+    // header and nav are exposed as parts so kit.css can name them for
+    // cross-document view transitions from the document's own tree scope.
+    if (bare) {
+      r.main.append(h("div", { class: "card" }, h("slot")));
+      shadow.append(h("header", { part: "header" }, brand, r.theme), r.main, r.toasts);
+    } else {
+      r.menu = h("button", { id: "menu-btn", class: "ibtn", type: "button", "aria-controls": "nav", "aria-expanded": "false",
+        "aria-label": "Navigation", onclick: () => this.#drawer(!r.frame.classList.contains("open")) }, glyph("menu"));
+      r.user = h("div", { class: "user" });
+      r.nav = h("nav", { id: "nav", part: "nav", "aria-label": "Main" });
+      r.nav.addEventListener("click", (e) => { if (e.target.closest("a")) this.#drawer(false); });
+      r.banner = h("div", { class: "banner", role: "alert", hidden: true });
+      r.main.append(r.banner, h("slot"));
+      r.frame = h("div", { class: "frame" }, r.nav, h("div", { class: "scrim", onclick: () => this.#drawer(false) }), r.main);
+      shadow.append(skip, h("header", { part: "header" }, r.menu, brand, r.theme, r.user), r.frame, r.toasts);
+    }
+    this.#syncTheme();
+  }
+
+  // Shows me (or no user part when null) and the nav items, redrawing each
+  // part only when its data differs from what is on screen.
+  #paint(me, items) {
+    const meJSON = JSON.stringify(me ?? null);
+    if (meJSON !== this.#shown.me) {
+      this.#shown.me = meJSON;
+      this.#renderUser(me);
+    }
+    const navJSON = JSON.stringify(items);
+    if (navJSON !== this.#shown.nav) {
+      this.#shown.nav = navJSON;
+      this.#renderNav(items);
+    }
+  }
+
+  // Applies the fresh answers. The banner shows only when there is no usable
+  // data: a fresh answer failed and the cache has nothing valid to stand in.
+  async #load(meP, navP, cached) {
+    const [me, nav] = await Promise.allSettled([meP, navP]);
+    const info = me.status === "fulfilled" && me.value && typeof me.value === "object" ? me.value : null;
+    const login = isPath(info?.login) ? info.login : null;
+    const navDenied = nav.status === "rejected" && nav.reason?.status === 401;
+    const meDenied = me.status === "rejected" && me.reason?.status === 401;
+    // The cache is stale when the user changed, signed out, or the session ended.
+    if (cached && (navDenied || meDenied || (info && (subOf(info) === null || subOf(info) !== subOf(cached.me))))) {
+      clearCache();
+      cached = null;
+    }
+    if (navDenied && login) {
+      location.assign(signInURL(login)); // anonymous and the platform needs a login
+      return;
+    }
+    const meData = info ?? cached?.me ?? null;
+    const items = nav.status === "fulfilled" ? await this.#items : cached ? cleanNav(cached.nav) : [];
+    this.#paint(meData, items);
+    if (info && nav.status === "fulfilled" && subOf(info) !== null) writeCache(info, cleanNav(nav.value));
+    else if (info && subOf(info) === null) clearCache();
+    const usable = meData && (nav.status === "fulfilled" || cached);
+    this.#root.banner.textContent = usable ? "" : UNAVAILABLE;
+    this.#root.banner.hidden = Boolean(usable);
+    this.#speculate(meData);
+  }
+
+  // Hover prefetch for same-site page links (Speculation Rules, "moderate":
+  // on hover or pointer down). Core's own routes, APIs and the auth mount
+  // are never prefetched. Browsers without support skip it, and so does a
+  // page that does not know me (it cannot tell where the auth mount is).
+  #speculate(me) {
+    if (speculated) return;
+    if (!me) return;
+    if (!HTMLScriptElement.supports?.("speculationrules")) return;
+    speculated = true;
+    const skip = ["/_kigumi", "/_kigumi/*", "/api", "/api/*"];
+    for (const seg of new Set([firstSegment(me?.login), firstSegment(me?.logout)])) {
+      if (seg) skip.push(`/${seg}`, `/${seg}/*`);
+    }
+    const rules = {
+      prefetch: [{
+        source: "document",
+        where: { and: [{ href_matches: "/*" }, ...skip.map((p) => ({ not: { href_matches: p } }))] },
+        eagerness: "moderate",
+      }],
+    };
+    const script = h("script", { type: "speculationrules" });
+    script.textContent = JSON.stringify(rules);
+    document.head.append(script);
+  }
+
+  #renderNav(items) {
+    const current = currentItem(items, location.pathname);
+    this.#root.nav.replaceChildren(...items.map((item) =>
+      h("a", { href: item.path, "aria-current": item === current ? "page" : null },
+        navIcon(item), h("span", {}, String(item.label ?? item.path)))));
+  }
+
+  #renderUser(me) {
+    const box = this.#root.user;
+    this.#root.userBtn = this.#root.userPop = this.#root.reset = null;
+    box.replaceChildren();
+    if (!me) return;
+    const login = isPath(me.login) ? me.login : null;
+    const u = me.user && typeof me.user === "object" ? me.user : null;
+    if (!u || u.guest) {
+      if (u) box.append(h("span", { class: "guest" }, "Guest"));
+      if (login) box.append(h("a", { class: "signin", href: signInURL(login) }, "Sign in"));
+      return;
+    }
+    const name = String(u.name || u.sub || "");
+    const groups = Array.isArray(u.groups) ? u.groups : [];
+    const reset = h("button", { type: "button", onclick: () => { this.theme = "system"; } }, "Match system theme");
+    const pop = h("div", { class: "pop", id: "user-menu", hidden: true },
+      h("div", { class: "who" },
+        h("strong", {}, name),
+        u.email ? h("span", { class: "muted" }, String(u.email)) : null,
+        u.name && u.sub ? h("span", { class: "muted" }, String(u.sub)) : null,
+        groups.length ? h("div", { class: "chips", "aria-label": "Groups" }, ...groups.map((g) => h("span", { class: "chip" }, String(g)))) : null),
+      h("div", { class: "acts" },
+        reset,
+        isPath(me.logout)
+          ? h("form", { method: "post", action: me.logout, onsubmit: clearCache }, h("button", { type: "submit" }, "Sign out"))
+          : null));
+    const btn = h("button", { class: "ubtn", type: "button", "aria-expanded": "false", "aria-controls": "user-menu", "aria-label": name,
+      onclick: () => this.#userMenu(pop.hidden) },
+      h("span", { class: "avatar", "aria-hidden": "true" }, name.charAt(0).toUpperCase()), h("span", { class: "name" }, name), glyph("chevron"));
+    Object.assign(this.#root, { userBtn: btn, userPop: pop, reset });
+    box.append(btn, pop);
+    this.#syncTheme();
+  }
+
+  #userMenu(open) {
+    const { userBtn, userPop } = this.#root;
+    if (!userBtn) return;
+    userPop.hidden = !open;
+    userBtn.setAttribute("aria-expanded", String(open));
+  }
+
+  #drawer(open) {
+    const { frame, menu } = this.#root;
+    if (!frame) return;
+    frame.classList.toggle("open", open);
+    menu.setAttribute("aria-expanded", String(open));
+    menu.replaceChildren(glyph(open ? "close" : "menu"));
+    if (open) this.#root.nav.querySelector("a")?.focus();
+  }
+
+  #key(e) {
+    if (e.key !== "Escape" || !this.#root) return;
+    const { userPop, userBtn, frame, menu } = this.#root;
+    const page = document.querySelector("details.k-menu[open]");
+    if (page) {
+      page.open = false;
+      page.querySelector("summary")?.focus();
+    } else if (userPop && !userPop.hidden) {
+      this.#userMenu(false);
+      userBtn.focus();
+    } else if (frame?.classList.contains("open")) {
+      this.#drawer(false);
+      menu.focus();
+    }
+  }
+
+  // Closes the user menu on a click anywhere outside it.
+  #outside(e) {
+    const { user, userPop } = this.#root ?? {};
+    if (userPop && !userPop.hidden && !e.composedPath().includes(user)) this.#userMenu(false);
+  }
+
+  // Page helpers from kit.css: an open .k-menu closes on a click outside it or
+  // on one of its items; a [data-k-copy="id"] button copies that element's text.
+  #pageClick(e) {
+    const t = e.target instanceof Element ? e.target : null;
+    for (const m of document.querySelectorAll("details.k-menu[open]")) {
+      if (!t || !m.contains(t) || t.closest(".k-menu > div > :is(a, button)")) m.open = false;
+    }
+    const btn = t?.closest("[data-k-copy]");
+    if (btn) this.#copy(document.getElementById(btn.getAttribute("data-k-copy"))?.textContent ?? "");
+  }
+
+  async #copy(text) {
+    try {
+      // navigator.clipboard exists only on secure origins (https, localhost).
+      await navigator.clipboard.writeText(text);
+      this.notify("Copied to clipboard", "ok");
+    } catch {
+      this.notify("Copy is not available here; select the text instead.", "error");
+    }
+  }
+
+  // Two states: switch to the opposite of the theme in effect.
+  #toggleTheme() {
+    this.theme = effectiveTheme() === "dark" ? "light" : "dark";
+  }
+
+  // The toggle shows the theme in effect (sun or moon); the user menu offers
+  // "Match system theme" only while an explicit choice is stored.
+  #syncTheme() {
+    const { theme: btn, reset } = this.#root ?? {};
+    if (!btn) return;
+    const shown = effectiveTheme();
+    const label = shown === "dark" ? "Switch to light theme" : "Switch to dark theme";
+    btn.setAttribute("aria-label", label);
+    btn.title = label;
+    btn.replaceChildren(glyph(shown));
+    if (reset) reset.hidden = currentTheme === "system";
+  }
+}
+
+if (!customElements.get("kigumi-shell")) customElements.define("kigumi-shell", KigumiShell);

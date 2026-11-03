@@ -2,6 +2,8 @@
 
 Username and password login for [kigumi](https://github.com/kigumi/kigumi). It provides the `auth.v1` capability: core asks it "who is this request?" for every proxied request, and it answers from a signed session cookie (browsers) or HTTP Basic credentials (API and CLI clients).
 
+Pages use the kigumi shell when `ui-shell` is installed.
+
 Use it for small teams and homelabs. For an organisation with an identity provider, use an `auth-sso`-style plugin instead.
 
 ## Where user data lives

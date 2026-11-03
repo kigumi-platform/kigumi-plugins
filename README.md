@@ -9,12 +9,13 @@ First-party plugins for [kigumi](https://github.com/kigumi/kigumi), a minimal, p
 | `auth-basic` | `auth.v1` | in development | Username and password login. Users are kept in the plugin's data directory and managed with its `auth-basic users ...` CLI. Login form at `/auth/login` with a session cookie; HTTP Basic for API clients. |
 | `catalog-fs` | `catalog.v1` | in development | Software catalog read from Backstage-compatible YAML files in a directory, with a read-only UI at `/catalog`. Filters reads through `permission.v1` when a provider is installed. |
 | [`permission-rbac`](permission-rbac/README.md) | `permission.v1` | in development | Roles, role bindings and allow/deny policies with CEL conditions, read from YAML files. Default deny; read-only policy UI at `/permissions`. |
+| [`ui-shell`](ui-shell/README.md) | `ui.v1` | in development | Page chrome (`<kigumi-shell>`), `kit.css` styles, icons and a home page at `/home/`. Optional; without it every plugin page still works, unstyled. |
 
 More plugins will be added here as they are written.
 
 ## Try it
 
-`examples/demo` runs all three plugins together: login with auth-basic, users,
+`examples/demo` runs all four plugins together (auth-basic, catalog-fs, permission-rbac and ui-shell): login with auth-basic, users,
 groups and software from the catalog-fs example catalog, and permission-rbac
 policies from files and from the catalog. Build core (`make build` in the
 kigumi repo), then:
@@ -27,7 +28,7 @@ KIGUMI=/path/to/kigumi/bin/kigumi examples/demo/run.sh
 http://127.0.0.1:8080. Log in as `alice` / `alicepass` (admins: sees everything)
 or `bob` / `bobpass1` (dev: no `/permissions` page, no `tier: restricted`
 components, no policy entities). Runtime data goes to `examples/demo/data/`;
-delete it to start over.
+delete it to start over. `/` now opens the shell home page (`ui-shell`), which lists every plugin UI.
 
 Each plugin also has its own `examples/` directory:
 

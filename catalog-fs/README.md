@@ -2,6 +2,8 @@
 
 Software catalog for [kigumi](https://github.com/kigumi/kigumi), read from YAML files in a directory. It provides the `catalog.v1` capability (components, APIs, resources, systems, domains, groups and users) and serves a small read-only web UI at its mount, `/catalog`.
 
+Pages use the kigumi shell when `ui-shell` is installed.
+
 It reads Backstage-style `catalog-info.yaml` files, so existing files work unchanged. Keep the files in git next to your code or in one catalog repository, and point `root` at the checkout.
 
 ## File format
@@ -160,10 +162,11 @@ If no plugin provides `permission.v1` (core answers `404 capability_not_found`) 
 
 ## UI
 
-Server-rendered HTML with no JavaScript. Links are built from `X-Forwarded-Prefix` (fallback `/catalog`).
+Server-rendered HTML with no JavaScript of its own (the ui-shell plugin, when present, adds the frame and the copy buttons). Links are built from `X-Forwarded-Prefix` (fallback `/catalog`).
 
 - `/catalog/` lists entities. Filter by kind with the links on top (`?kind=Component`) and search with the box (`?q=`).
-- `/catalog/<kind>/<namespace>/<name>` shows an entity: metadata, spec as YAML and relations as links.
+- `/catalog/<kind>/<namespace>/<name>` shows an entity: metadata, spec as YAML and relations as links. The `⋮` menu by the title views the source, downloads it or copies the entity ref.
+- `/catalog/<kind>/<namespace>/<name>/source` shows the whole entity as the API returns it (relations included, redacted like the API), as YAML or with `?format=json` as JSON. Add `raw=1` for the bare document (`application/yaml` or `application/json`).
 - `/catalog/problems` lists problems.
 
 The header shows the signed-in user, read from the `X-Kigumi-Identity` token for display only (nothing is decided from it), or `guest`.

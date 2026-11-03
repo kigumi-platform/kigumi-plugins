@@ -10,33 +10,33 @@ import (
 
 // Entity is a catalog entity in the Backstage shape.
 type Entity struct {
-	APIVersion string         `json:"apiVersion"`
-	Kind       string         `json:"kind"`
-	Metadata   Metadata       `json:"metadata"`
-	Spec       map[string]any `json:"spec"`
-	Relations  []Relation     `json:"relations"`
+	APIVersion string         `json:"apiVersion" yaml:"apiVersion"`
+	Kind       string         `json:"kind" yaml:"kind"`
+	Metadata   Metadata       `json:"metadata" yaml:"metadata"`
+	Spec       map[string]any `json:"spec" yaml:"spec"`
+	Relations  []Relation     `json:"relations" yaml:"relations"`
 
 	// Where the entity was defined and the references it makes; not part of the API.
-	Source string `json:"-"`
-	Line   int    `json:"-"`
+	Source string `json:"-" yaml:"-"`
+	Line   int    `json:"-" yaml:"-"`
 	links  []link
 }
 
 type Metadata struct {
-	Name        string            `json:"name"`
-	Namespace   string            `json:"namespace"`
-	Title       string            `json:"title,omitempty"`
-	Description string            `json:"description,omitempty"`
-	Labels      map[string]string `json:"labels"`
-	Annotations map[string]string `json:"annotations"`
-	Tags        []string          `json:"tags"`
+	Name        string            `json:"name" yaml:"name"`
+	Namespace   string            `json:"namespace" yaml:"namespace"`
+	Title       string            `json:"title,omitempty" yaml:"title,omitempty"`
+	Description string            `json:"description,omitempty" yaml:"description,omitempty"`
+	Labels      map[string]string `json:"labels" yaml:"labels"`
+	Annotations map[string]string `json:"annotations" yaml:"annotations"`
+	Tags        []string          `json:"tags" yaml:"tags"`
 	// Access is kept verbatim: permission providers read resource-side grants from it.
-	Access any `json:"access,omitempty"`
+	Access any `json:"access,omitempty" yaml:"access,omitempty"`
 }
 
 type Relation struct {
-	Type      string `json:"type"`
-	TargetRef string `json:"targetRef"`
+	Type      string `json:"type" yaml:"type"`
+	TargetRef string `json:"targetRef" yaml:"targetRef"`
 }
 
 // link is a reference from an entity to another, with the relation type in each direction.

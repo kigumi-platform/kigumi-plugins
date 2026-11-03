@@ -1,5 +1,7 @@
 # permission-rbac
 
+Pages use the kigumi shell when `ui-shell` is installed.
+
 kigumi plugin providing `permission.v1`: roles, role bindings and allow/deny
 policies with CEL conditions, loaded from YAML files. Other plugins (and core,
 for `plugin.access`) ask it whether the current user may do something; it
@@ -237,9 +239,24 @@ spec:
       permissions: [catalog.entity.read]
       resources: { types: [catalog-entity], kinds: [role, rolebinding, policy] }
       when: '!("group:default/admins" in user.groups)'
+---
+apiVersion: kigumi/v1
+kind: Policy
+metadata: { name: hide-permissions-plugin }
+spec:
+  rules:
+    - effect: deny
+      permissions: [plugin.access]
+      resources: { types: [plugin], refs: [permission-rbac] }
+      when: '!("group:default/admins" in user.groups)'
 ```
 
-The last policy is only relevant with the catalog source: see the note under
+Core uses `plugin.access` both to list a plugin in the nav and to let users open
+it, so deny it for plugins a group should not see. `refs` must match the
+plugin's `name` in `kigumi.yml`; the policy above hides this plugin from
+non-admins.
+
+The `hide-policy-entities` policy is only relevant with the catalog source: see the note under
 "Catalog source" on who can read policy entities.
 
 ## Config

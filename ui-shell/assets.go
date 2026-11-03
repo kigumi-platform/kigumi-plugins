@@ -1,0 +1,148 @@
+package main
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"embed"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"io/fs"
+	"net/http"
+	"strings"
+)
+
+//go:embed web
+var webFS embed.FS
+
+const (
+	// The replacement also sets --k-accent-src: the dark themes derive their
+	// lighter accent from it, since --k-accent cannot refer to itself.
+	accentLine = "--k-accent: #2457c5;"
+	configLine = "const CONFIG = {};"
+)
+
+// asset is one rendered file ready to serve.
+type asset struct {
+	body        []byte
+	etag        string
+	contentType string
+	// cache is the Cache-Control value: pages revalidate kit.css and the like
+	// on every load, fonts are kept for a week since they rarely change.
+	cache string
+}
+
+// assetSet maps a served file name to its rendered content.
+type assetSet map[string]*asset
+
+// render builds the served files for cfg from the embedded web directory.
+func render(cfg config) (*assetSet, error) {
+	return renderFrom(webFS, cfg)
+}
+
+// renderFrom is render over any file system holding kit.css, shell.js,
+// icons.svg and the fonts, either at its root or under web/.
+func renderFrom(files fs.FS, cfg config) (*assetSet, error) {
+	if st, err := fs.Stat(files, "web"); err == nil && st.IsDir() {
+		sub, err := fs.Sub(files, "web")
+		if err != nil {
+			return nil, err
+		}
+		files = sub
+	}
+	read := func(name string) ([]byte, error) {
+		b, err := fs.ReadFile(files, name)
+		if err != nil {
+			return nil, fmt.Errorf("render: %w", err)
+		}
+		return b, nil
+	}
+	css, err := read("kit.css")
+	if err != nil {
+		return nil, err
+	}
+	if n := bytes.Count(css, []byte(accentLine)); n != 1 {
+		return nil, fmt.Errorf("render: kit.css must contain %q exactly once, found %d", accentLine, n)
+	}
+	css = bytes.Replace(css, []byte(accentLine), []byte("--k-accent: "+cfg.Accent+"; --k-accent-src: "+cfg.Accent+";"), 1)
+
+	js, err := read("shell.js")
+	if err != nil {
+		return nil, err
+	}
+	if n := bytes.Count(js, []byte(configLine)); n != 1 {
+		return nil, fmt.Errorf("render: shell.js must contain %q exactly once, found %d", configLine, n)
+	}
+	// json.Marshal escapes <, > and &, so the title cannot end a script block.
+	conf, err := json.Marshal(map[string]string{"title": cfg.Title})
+	if err != nil {
+		return nil, err
+	}
+	js = bytes.Replace(js, []byte(configLine), []byte("const CONFIG = "+string(conf)+";"), 1)
+
+	icons, err := read("icons.svg")
+	if err != nil {
+		return nil, err
+	}
+	set := assetSet{
+		"kit.css":   newAsset(css, "text/css; charset=utf-8"),
+		"shell.js":  newAsset(js, "text/javascript; charset=utf-8"),
+		"icons.svg": newAsset(icons, "image/svg+xml"),
+	}
+	for _, name := range fontFiles {
+		b, err := read(name)
+		if err != nil {
+			return nil, err
+		}
+		a := newAsset(b, "font/woff2")
+		a.cache = "public, max-age=604800"
+		set[name] = a
+	}
+	return &set, nil
+}
+
+// fontFiles are served as is; kit.css declares them with @font-face.
+var fontFiles = []string{"inter.woff2", "jetbrains-mono.woff2"}
+
+func newAsset(body []byte, contentType string) *asset {
+	sum := sha256.Sum256(body)
+	return &asset{body: body, etag: `"` + hex.EncodeToString(sum[:])[:16] + `"`, contentType: contentType, cache: "no-cache"}
+}
+
+// matchesETag reports whether an If-None-Match header value matches etag.
+func matchesETag(header, etag string) bool {
+	for _, part := range strings.Split(header, ",") {
+		part = strings.TrimSpace(part)
+		if part == "*" || strings.TrimPrefix(part, "W/") == etag {
+			return true
+		}
+	}
+	return false
+}
+
+// handleAsset serves GET and HEAD /_kigumi/cap/ui.v1/{file}.
+func (s *server) handleAsset(w http.ResponseWriter, r *http.Request) {
+	set := s.assets()
+	if set == nil {
+		writeError(w, http.StatusServiceUnavailable, "not_configured", "the plugin has not received its configuration yet")
+		return
+	}
+	a := (*set)[r.PathValue("file")]
+	if a == nil {
+		writeError(w, http.StatusNotFound, "not_found", "no such file")
+		return
+	}
+	h := w.Header()
+	h.Set("Content-Type", a.contentType)
+	h.Set("Cache-Control", a.cache)
+	h.Set("ETag", a.etag)
+	if inm := r.Header.Get("If-None-Match"); inm != "" && matchesETag(inm, a.etag) {
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
+	h.Set("Content-Length", fmt.Sprint(len(a.body)))
+	w.WriteHeader(http.StatusOK)
+	if r.Method != http.MethodHead {
+		w.Write(a.body)
+	}
+}

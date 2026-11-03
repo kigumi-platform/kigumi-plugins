@@ -1,0 +1,185 @@
+package main
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"regexp"
+	"strings"
+	"sync"
+	"unicode/utf8"
+)
+
+const (
+	pluginVersion = "0.1.0"
+	maxBodyBytes  = 1 << 20
+	capPath       = "/_kigumi/cap/ui.v1/"
+)
+
+type config struct {
+	Title  string `json:"title"`
+	Accent string `json:"accent"`
+}
+
+func defaultConfig() config { return config{Title: "kigumi", Accent: "#2457c5"} }
+
+var accentRe = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
+
+// parseConfig decodes and validates a config document; absent keys take defaults.
+func parseConfig(raw []byte) (config, error) {
+	c := defaultConfig()
+	if bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
+		return c, errors.New("invalid config: a JSON object is required")
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&c); err != nil {
+		return c, fmt.Errorf("invalid config: %v", err)
+	}
+	if dec.More() {
+		return c, errors.New("invalid config: trailing data")
+	}
+	if n := utf8.RuneCountInString(c.Title); n < 1 || n > 64 {
+		return c, errors.New("invalid config: title must be 1 to 64 characters")
+	}
+	if !accentRe.MatchString(c.Accent) {
+		return c, errors.New("invalid config: accent must be a hex colour like #2457c5")
+	}
+	return c, nil
+}
+
+type server struct {
+	name  string
+	token [sha256.Size]byte // sha256 of the bearer token, compared in constant time
+	api   *http.ServeMux
+
+	mu  sync.Mutex
+	set *assetSet // nil until the first config push
+	cfg config    // the applied config, defaults before the first push
+}
+
+func newServer(name, token string) *server {
+	s := &server{name: name, token: sha256.Sum256([]byte(token)), cfg: defaultConfig()}
+	s.api = http.NewServeMux()
+	s.api.HandleFunc("GET /_kigumi/manifest", s.handleManifest)
+	s.api.HandleFunc("GET /_kigumi/health", s.handleHealth)
+	s.api.HandleFunc("PUT /_kigumi/config", s.handleConfig)
+	s.api.HandleFunc("GET "+capPath+"{file}", s.handleAsset) // also matches HEAD
+	s.api.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		// Browser paths (the home page and HTML 404s) arrive with the full
+		// mount path; the plugin protocol keeps its JSON errors.
+		if (r.Method == http.MethodGet || r.Method == http.MethodHead) && !strings.HasPrefix(r.URL.Path, "/_kigumi/") {
+			s.page(w, r)
+			return
+		}
+		writeError(w, http.StatusNotFound, "not_found", "no such endpoint")
+	})
+	return s
+}
+
+func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if !s.tokenOK(r) {
+		w.Header().Set("WWW-Authenticate", "Bearer")
+		writeError(w, http.StatusUnauthorized, "unauthorized", "missing or invalid plugin token")
+		return
+	}
+	s.api.ServeHTTP(w, r)
+}
+
+func (s *server) tokenOK(r *http.Request) bool {
+	h := r.Header.Get("Authorization")
+	const prefix = "Bearer "
+	if len(h) <= len(prefix) || !strings.EqualFold(h[:len(prefix)], prefix) {
+		return false
+	}
+	got := sha256.Sum256([]byte(h[len(prefix):]))
+	return subtle.ConstantTimeCompare(got[:], s.token[:]) == 1
+}
+
+func (s *server) assets() *assetSet {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.set
+}
+
+// current returns the applied asset set, or nil before the first config.
+func (s *server) current() *assetSet { return s.assets() }
+
+// title is the configured product name, "kigumi" before the first config.
+func (s *server) title() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.cfg.Title
+}
+
+func writeJSON(w http.ResponseWriter, code int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(code)
+	json.NewEncoder(w).Encode(v)
+}
+
+func writeError(w http.ResponseWriter, code int, errCode, msg string) {
+	writeJSON(w, code, map[string]any{"error": map[string]string{"code": errCode, "message": msg}})
+}
+
+// applyConfig validates raw, renders the assets and swaps them in. An invalid
+// config changes nothing.
+func (s *server) applyConfig(raw []byte) error {
+	c, err := parseConfig(raw)
+	if err != nil {
+		return err
+	}
+	set, err := render(c)
+	if err != nil {
+		return err
+	}
+	s.mu.Lock()
+	s.set, s.cfg = set, c
+	s.mu.Unlock()
+	return nil
+}
+
+func (s *server) handleConfig(w http.ResponseWriter, r *http.Request) {
+	raw, err := io.ReadAll(io.LimitReader(r.Body, maxBodyBytes))
+	if err == nil {
+		err = s.applyConfig(raw)
+	}
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_config", err.Error())
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *server) handleHealth(w http.ResponseWriter, r *http.Request) {
+	if s.assets() == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"status": "not configured"})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+func (s *server) handleManifest(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]any{
+		"apiVersion":  "kigumi/v1",
+		"name":        s.name,
+		"version":     pluginVersion,
+		"description": "Page chrome, styles and home page for kigumi UIs",
+		"provides":    []string{"ui.v1"},
+		"mount":       "/home",
+		"ui":          map[string]any{"entry": "/", "nav": map[string]any{"label": "Home", "icon": "home", "order": 0}},
+		"configSchema": map[string]any{
+			"type":                 "object",
+			"additionalProperties": false,
+			"properties": map[string]any{
+				"title":  map[string]any{"type": "string", "minLength": 1, "maxLength": 64, "default": "kigumi", "description": "Name shown in the top bar"},
+				"accent": map[string]any{"type": "string", "pattern": "^#[0-9a-fA-F]{6}$", "default": "#2457c5", "description": "Accent colour as a #rrggbb hex value"},
+			},
+		},
+	})
+}

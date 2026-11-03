@@ -122,7 +122,7 @@ func TestManifest(t *testing.T) {
 		t.Errorf("runtime %v", m["runtime"])
 	}
 	ui, _ := m["ui"].(map[string]any)
-	if ui["entry"] != "/login" || ui["nav"] != nil {
+	if ui["entry"] != "/login" || ui["nav"] != nil || ui["logout"] != "/logout" {
 		t.Errorf("ui %v", m["ui"])
 	}
 	if m["description"] == "" || m["description"] == nil {

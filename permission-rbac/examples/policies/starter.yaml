@@ -39,3 +39,17 @@ spec:
       permissions: [catalog.entity.read]
       resources: {types: [catalog-entity], kinds: [role, rolebinding, policy]}
       when: '!("group:default/admins" in user.groups)'
+---
+# Core lists a plugin in the nav, and lets users open it, only when
+# plugin.access is allowed. Non-admins cannot use this plugin (it needs
+# permission.policy.read), so hide it. `refs` must match the plugin's `name` in
+# kigumi.yml; add more refs to hide other plugins from non-admins.
+apiVersion: kigumi/v1
+kind: Policy
+metadata: {name: hide-permissions-plugin}
+spec:
+  rules:
+    - effect: deny
+      permissions: [plugin.access]
+      resources: {types: [plugin], refs: [permission-rbac]}
+      when: '!("group:default/admins" in user.groups)'

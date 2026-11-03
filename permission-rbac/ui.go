@@ -206,21 +206,8 @@ func (s *server) serveAPI(w http.ResponseWriter, r *http.Request) {
 
 // page is the data for every template.
 type page struct {
-	Prefix   string
-	Identity string
-	Data     *PoliciesView
-}
-
-func identityLabel(id Identity) string {
-	switch {
-	case id.Guest:
-		return "guest"
-	case id.Name != "" && id.Sub != "":
-		return id.Name + " (" + id.Sub + ")"
-	case id.Name != "":
-		return id.Name
-	}
-	return id.Sub
+	Prefix string
+	Data   *PoliciesView
 }
 
 func (s *server) serveUI(w http.ResponseWriter, r *http.Request) {
@@ -239,8 +226,8 @@ func (s *server) serveUI(w http.ResponseWriter, r *http.Request) {
 		render(w, http.StatusNotFound, "notfound", &page{Prefix: prefix})
 		return
 	}
-	id, snap, _, err := s.authorizePolicyRead(r)
-	p := &page{Prefix: prefix, Identity: identityLabel(id)}
+	_, snap, _, err := s.authorizePolicyRead(r)
+	p := &page{Prefix: prefix}
 	switch {
 	case err == nil:
 		p.Data = buildView(snap.set, snap.problems, snap.loadedAt)
