@@ -55,7 +55,14 @@ type catalogEntity struct {
 		Namespace   string `json:"namespace"`
 		Description string `json:"description"`
 	} `json:"metadata"`
-	Spec any `json:"spec"`
+	Spec      any        `json:"spec"`
+	Relations []relation `json:"relations,omitempty"`
+}
+
+// relation is one catalog relation of an entity.
+type relation struct {
+	Type      string `json:"type"`
+	TargetRef string `json:"targetRef"`
 }
 
 func (e *catalogEntity) ref() string {
@@ -68,72 +75,97 @@ var errProviderUnavailable = errors.New("catalog fetch failed: core answered 503
 // fetch returns every policy entity of the configured namespaces, sorted by
 // kind, namespace and name as the catalog returns them. An entity of another
 // kind or namespace than the one requested is a problem, not silently dropped:
-// the reload is rejected. A listing whose total changes while paging, or that
-// needs more pages than its first total allows, is an error.
+// the reload is rejected.
 func (f *catalogFetcher) fetch(ctx context.Context) ([]catalogEntity, []Problem, error) {
-	client := f.core.client
-	if client == nil {
-		client = &http.Client{}
-	}
 	var out []catalogEntity
 	var probs []Problem
 	for _, ns := range f.namespaces {
 		for _, kind := range catalogKinds {
-			firstTotal, pages, maxPages := 0, 0, 0
-			seen := map[string]bool{}
-			for offset := 0; ; {
-				// The first page's size sets the page count the total needs, plus
-				// one for a short page; beyond that the provider is not honouring
-				// offset. Providers may page smaller than catalogPageSize.
-				if pages > 0 && pages >= maxPages {
-					return nil, nil, fmt.Errorf("catalog fetch failed: %s in %s needs more pages than its total of %d allows", kind, ns, firstTotal)
-				}
-				items, total, err := f.page(ctx, client, kind, ns, offset)
-				if err != nil {
-					return nil, nil, err
-				}
-				if pages == 0 {
-					firstTotal = total
-					if n := len(items); n > 0 {
-						maxPages = min((total+n-1)/n+1, catalogMaxPages)
-					}
-				} else if total != firstTotal {
-					return nil, nil, fmt.Errorf("catalog fetch failed: total of %s in %s changed while paging (%d, then %d)", kind, ns, firstTotal, total)
-				}
-				pages++
-				for _, e := range items {
-					switch {
-					case e.Metadata.Namespace != ns:
-						probs = append(probs, Problem{Source: catalogSource + ":" + e.ref(), Message: "entity outside the configured namespaces"})
-					case !strings.EqualFold(e.Kind, kind):
-						probs = append(probs, Problem{Source: catalogSource + ":" + e.ref(), Message: fmt.Sprintf("entity kind %q does not match the requested kind %q", e.Kind, kind)})
-					case seen[e.ref()]:
-						// A ref seen on an earlier page means offset is not honoured.
-						return nil, nil, fmt.Errorf("catalog fetch failed: %s in %s repeated %s while paging", kind, ns, e.ref())
-					default:
-						seen[e.ref()] = true
-						out = append(out, e)
-					}
-				}
-				offset += len(items)
-				if len(items) == 0 || offset >= total {
-					break
-				}
+			es, p, err := f.core.list(ctx, kind, ns)
+			if err != nil {
+				return nil, nil, err
 			}
+			for _, e := range es {
+				e.Relations = nil // not part of the document
+				out = append(out, e)
+			}
+			probs = append(probs, p...)
 		}
 	}
 	return out, probs, nil
 }
 
-func (f *catalogFetcher) page(ctx context.Context, client *http.Client, kind, ns string, offset int) ([]catalogEntity, int, error) {
-	q := url.Values{"kind": {kind}, "namespace": {ns}, "limit": {strconv.Itoa(catalogPageSize)}, "offset": {strconv.Itoa(offset)}}
+// list returns every entity of kind in namespace ns ("" = all namespaces). An
+// entity of another kind or namespace is a problem and left out. A listing
+// whose total changes while paging, or that needs more pages than its first
+// total allows, is an error.
+func (c *coreClient) list(ctx context.Context, kind, ns string) ([]catalogEntity, []Problem, error) {
+	client := c.client
+	if client == nil {
+		client = &http.Client{}
+	}
+	in := "all namespaces"
+	if ns != "" {
+		in = ns
+	}
+	var out []catalogEntity
+	var probs []Problem
+	firstTotal, pages, maxPages := 0, 0, 0
+	seen := map[string]bool{}
+	for offset := 0; ; {
+		// The first page's size sets the page count the total needs, plus
+		// one for a short page; beyond that the provider is not honouring
+		// offset. Providers may page smaller than catalogPageSize.
+		if pages > 0 && pages >= maxPages {
+			return nil, nil, fmt.Errorf("catalog fetch failed: %s in %s needs more pages than its total of %d allows", kind, in, firstTotal)
+		}
+		items, total, err := c.page(ctx, client, kind, ns, offset)
+		if err != nil {
+			return nil, nil, err
+		}
+		if pages == 0 {
+			firstTotal = total
+			if n := len(items); n > 0 {
+				maxPages = min((total+n-1)/n+1, catalogMaxPages)
+			}
+		} else if total != firstTotal {
+			return nil, nil, fmt.Errorf("catalog fetch failed: total of %s in %s changed while paging (%d, then %d)", kind, in, firstTotal, total)
+		}
+		pages++
+		for _, e := range items {
+			switch {
+			case ns != "" && e.Metadata.Namespace != ns:
+				probs = append(probs, Problem{Source: catalogSource + ":" + e.ref(), Message: "entity outside the configured namespaces"})
+			case !strings.EqualFold(e.Kind, kind):
+				probs = append(probs, Problem{Source: catalogSource + ":" + e.ref(), Message: fmt.Sprintf("entity kind %q does not match the requested kind %q", e.Kind, kind)})
+			case seen[e.ref()]:
+				// A ref seen on an earlier page means offset is not honoured.
+				return nil, nil, fmt.Errorf("catalog fetch failed: %s in %s repeated %s while paging", kind, in, e.ref())
+			default:
+				seen[e.ref()] = true
+				out = append(out, e)
+			}
+		}
+		offset += len(items)
+		if len(items) == 0 || offset >= total {
+			break
+		}
+	}
+	return out, probs, nil
+}
+
+func (c *coreClient) page(ctx context.Context, client *http.Client, kind, ns string, offset int) ([]catalogEntity, int, error) {
+	q := url.Values{"kind": {kind}, "limit": {strconv.Itoa(catalogPageSize)}, "offset": {strconv.Itoa(offset)}}
+	if ns != "" {
+		q.Set("namespace", ns)
+	}
 	ctx, cancel := context.WithTimeout(ctx, catalogRequestTimeout)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, f.core.base+"/_kigumi/cap/catalog.v1/entities?"+q.Encode(), nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"/_kigumi/cap/catalog.v1/entities?"+q.Encode(), nil)
 	if err != nil {
 		return nil, 0, err
 	}
-	req.Header.Set("Authorization", "Bearer "+f.core.token)
+	req.Header.Set("Authorization", "Bearer "+c.token)
 	resp, err := client.Do(req)
 	if err != nil {
 		return nil, 0, fmt.Errorf("catalog fetch failed: %w", err)
