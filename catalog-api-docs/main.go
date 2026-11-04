@@ -54,18 +54,22 @@ func realMain(args []string, getenv func(string) string, stdout, stderr io.Write
 	if l := getenv("KIGUMI_LISTEN"); l != "" {
 		addr = l
 	}
-	if err := runServer(addr, getenv("KIGUMI_TOKEN"), getenv("KIGUMI_CONFIG")); err != nil {
+	if err := runServer(addr, getenv("KIGUMI_TOKEN"), getenv("KIGUMI_CONFIG"), getenv("KIGUMI_CORE")); err != nil {
 		fmt.Fprintf(stderr, "catalog-api-docs: %v\n", err)
 		return 1
 	}
 	return 0
 }
 
-func runServer(addr, token, rawConfig string) error {
+func runServer(addr, token, rawConfig, core string) error {
 	if token == "" {
 		return errors.New("KIGUMI_TOKEN is required")
 	}
 	s := newServer(token)
+	s.core = strings.TrimRight(core, "/")
+	if s.core == "" {
+		slog.Warn("KIGUMI_CORE is not set; API summaries are unavailable")
+	}
 	if strings.TrimSpace(rawConfig) != "" {
 		if err := s.applyConfig([]byte(rawConfig)); err != nil {
 			slog.Error("ignoring invalid KIGUMI_CONFIG; waiting for config from core", "err", err)

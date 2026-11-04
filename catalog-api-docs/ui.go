@@ -63,6 +63,10 @@ func (s *server) serveUI(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
+	if r.URL.Path == "/api"+mountPrefix(r)+"/summary" {
+		s.handleSummary(w, r)
+		return
+	}
 	rest, ok := strings.CutPrefix(r.URL.Path, mountPrefix(r)+"/assets/")
 	a, found := assets[rest]
 	if !ok || !found {

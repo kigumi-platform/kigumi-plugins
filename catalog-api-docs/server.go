@@ -23,14 +23,26 @@ const (
 
 // extensions is the catalog-entity-ui.v1 answer: the Definition tab on API
 // entities with an OpenAPI definition.
-var extensions = mustJSON(map[string]any{"items": []any{map[string]any{
-	"id":        "definition",
-	"title":     "Definition",
-	"placement": "tab",
-	"module":    "/assets/definition.js",
-	"element":   "catalog-api-docs-definition",
-	"match":     map[string]any{"kinds": []string{"api"}, "types": []string{"openapi"}},
-}}})
+var openAPIMatch = map[string]any{"kinds": []string{"api"}, "types": []string{"openapi"}}
+
+var extensions = mustJSON(map[string]any{"items": []any{
+	map[string]any{
+		"id":        "summary",
+		"title":     "API summary",
+		"placement": "card",
+		"module":    "/assets/summary.js",
+		"element":   "catalog-api-docs-summary",
+		"match":     openAPIMatch,
+	},
+	map[string]any{
+		"id":        "definition",
+		"title":     "Definition",
+		"placement": "tab",
+		"module":    "/assets/definition.js",
+		"element":   "catalog-api-docs-definition",
+		"match":     openAPIMatch,
+	},
+}})
 
 var extensionsTag = func() string {
 	sum := sha256.Sum256(extensions)
@@ -49,10 +61,15 @@ type server struct {
 	token      [sha256.Size]byte // sha256 of the bearer token, compared in constant time
 	mux        *http.ServeMux
 	configured atomic.Bool
+
+	// core is core's local URL for catalog.v1 calls; coreToken our token.
+	core      string
+	coreToken string
+	client    *http.Client
 }
 
 func newServer(token string) *server {
-	s := &server{token: sha256.Sum256([]byte(token))}
+	s := &server{token: sha256.Sum256([]byte(token)), coreToken: token, client: &http.Client{Timeout: catalogTimeout}}
 	s.mux = http.NewServeMux()
 	s.mux.HandleFunc("GET /_kigumi/manifest", s.handleManifest)
 	s.mux.HandleFunc("GET /_kigumi/health", s.handleHealth)
@@ -149,10 +166,11 @@ func (s *server) handleManifest(w http.ResponseWriter, r *http.Request) {
 		"apiVersion":  "kigumi/v1",
 		"name":        "catalog-api-docs",
 		"version":     pluginVersion,
-		"description": "Definition tab on catalog API entities, rendering their OpenAPI definition",
+		"description": "API summary card and Definition tab on catalog API entities with an OpenAPI definition",
 		"provides":    []string{capability},
 		"requires":    []string{"catalog.v1"},
 		"mount":       defaultPrefix,
+		"public":      []string{"/assets/"}, // the element and Scalar, loaded by sandboxed frames
 		"configSchema": map[string]any{
 			"type":                 "object",
 			"additionalProperties": false,

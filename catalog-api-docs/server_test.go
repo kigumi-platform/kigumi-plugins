@@ -41,15 +41,16 @@ func TestTokenRequired(t *testing.T) {
 func TestManifestConfigHealth(t *testing.T) {
 	s := newServer(testToken)
 	var m struct {
-		Name, Mount        string
-		Provides, Requires []string
-		UI                 any
+		Name, Mount                string
+		Provides, Requires, Public []string
+		UI                         any
 	}
 	if err := json.Unmarshal(call(s, "GET", "/_kigumi/manifest", "").Body.Bytes(), &m); err != nil {
 		t.Fatal(err)
 	}
 	if m.Name != "catalog-api-docs" || m.Mount != "/catalog-api-docs" || m.UI != nil ||
-		len(m.Provides) != 1 || m.Provides[0] != "catalog-entity-ui.v1" || len(m.Requires) != 1 || m.Requires[0] != "catalog.v1" {
+		len(m.Provides) != 1 || m.Provides[0] != "catalog-entity-ui.v1" || len(m.Requires) != 1 || m.Requires[0] != "catalog.v1" ||
+		len(m.Public) != 1 || m.Public[0] != "/assets/" {
 		t.Errorf("manifest = %+v", m)
 	}
 	if rec := call(s, "GET", "/_kigumi/health", ""); rec.Code != 503 {
@@ -80,10 +81,13 @@ func TestExtensions(t *testing.T) {
 			Match                                 struct{ Kinds, Types []string }
 		}
 	}
-	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil || len(out.Items) != 1 {
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil || len(out.Items) != 2 {
 		t.Fatal(err, rec.Body)
 	}
-	x := out.Items[0]
+	if c := out.Items[0]; c.ID != "summary" || c.Placement != "card" || c.Element != "catalog-api-docs-summary" {
+		t.Errorf("%+v", c)
+	}
+	x := out.Items[1]
 	if x.ID != "definition" || x.Placement != "tab" || x.Element != "catalog-api-docs-definition" ||
 		!regexp.MustCompile(`^catalog-api-docs-`).MatchString(x.Element) ||
 		strings.Join(x.Match.Kinds, ",") != "api" || strings.Join(x.Match.Types, ",") != "openapi" {

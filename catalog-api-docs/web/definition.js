@@ -1,19 +1,13 @@
 // The Definition tab of catalog API entities (catalog-entity-ui.v1): the
-// catalog puts <catalog-api-docs-definition> in the page, and the element
-// reads the entity from catalog.v1 and renders spec.definition with Scalar.
+// catalog creates <catalog-api-docs-definition>, gives it its kigumi
+// context and the element renders the entity's spec.definition with Scalar.
 // The definition is written by whoever can edit the catalog, so nothing in
-// it is trusted: requests from the page are off (no "Test Request"), the
-// catalog page's CSP allows scripts from the site only and Scalar sanitises
-// the Markdown it renders.
+// it is trusted: requests are off (no "Test Request"), scripts run only from
+// the site (CSP) and Scalar sanitises the Markdown it renders. In a frame
+// (the default isolation) it cannot reach the page at all.
 
 const TAG = "catalog-api-docs-definition";
-const darkQuery = matchMedia("(prefers-color-scheme: dark)");
 
-// dark follows the shell: an explicit data-theme on <html>, else the system.
-const dark = () => {
-  const t = document.documentElement.dataset.theme;
-  return t ? t === "dark" : darkQuery.matches;
-};
 
 // Scalar's standalone build only comes as a classic script that sets
 // window.Scalar. It is loaded once and the global put back as it was, so
@@ -46,19 +40,21 @@ function addStyles(base) {
   document.head.append(link);
 }
 
-// Scalar picks light or dark from a class on <body>.
-function syncTheme() {
-  const d = dark();
-  document.body.classList.toggle("dark-mode", d);
-  document.body.classList.toggle("light-mode", !d);
+// Scalar picks light or dark from a class on <body>. Scalar's
+// updateConfiguration would replace the whole configuration (turning the assistant
+// and developer tools back on), so only the class is swapped.
+function setTheme(theme) {
+  document.body.classList.toggle("dark-mode", theme === "dark");
+  document.body.classList.toggle("light-mode", theme !== "dark");
 }
 
 class Definition extends HTMLElement {
   #started = false;
 
   connectedCallback() {
-    if (this.#started) return;
+    if (this.#started || !this.kigumi) return;
     this.#started = true;
+    this.addEventListener("kigumi:theme", (e) => setTheme(e.detail.theme));
     this.#render().catch((err) => {
       console.error(`${TAG}:`, err);
       this.#note(`The definition could not be shown (${err.message}).`);
@@ -73,16 +69,11 @@ class Definition extends HTMLElement {
   }
 
   async #render() {
-    const base = this.getAttribute("base-path") ?? "";
-    const m = /^([^:/]+):([^:/]+)\/([^:/]+)$/.exec(this.getAttribute("entity-ref") ?? "");
-    if (!m) throw new Error("no entity");
+    const { basePath: base, entity, theme, isolation } = this.kigumi;
     addStyles(base);
-    this.#note("Loading the definition…");
-
-    const path = m.slice(1).map(encodeURIComponent).join("/");
-    const r = await fetch(`/api/_cap/catalog.v1/entities/${path}`, { headers: { Accept: "application/json" } });
-    if (!r.ok) throw new Error(`catalog answered ${r.status}`);
-    let definition = (await r.json())?.spec?.definition;
+    // A frame has no shell bar above it for Scalar to keep clear of.
+    if (isolation === "frame") this.style.setProperty("--scalar-custom-header-height", "0px");
+    let definition = entity?.spec?.definition;
     if (definition && typeof definition === "object") definition = JSON.stringify(definition);
     if (typeof definition !== "string" || definition.trim() === "") {
       this.#note("This API has no definition (spec.definition).");
@@ -92,7 +83,7 @@ class Definition extends HTMLElement {
     const Scalar = await loadScalar(base);
     const mount = document.createElement("div");
     this.replaceChildren(mount);
-    syncTheme();
+    setTheme(theme);
     Scalar.createApiReference(mount, {
       content: definition,
       theme: "none",
@@ -101,17 +92,11 @@ class Definition extends HTMLElement {
       agent: { disabled: true },
       showDeveloperTools: "never",
       hideDarkModeToggle: true,
-      forceDarkModeState: dark() ? "dark" : "light",
+      forceDarkModeState: theme === "dark" ? "dark" : "light",
       persistAuth: false,
       hideTestRequestButton: true,
     });
   }
 }
 
-if (!customElements.get(TAG)) {
-  customElements.define(TAG, Definition);
-  // Follow the shell's theme switch. Scalar's updateConfiguration would
-  // replace the whole configuration, so only the mode class is swapped.
-  new MutationObserver(syncTheme).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
-  darkQuery.addEventListener("change", syncTheme);
-}
+if (!customElements.get(TAG)) customElements.define(TAG, Definition);
