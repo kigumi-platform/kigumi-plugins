@@ -6,35 +6,47 @@ First-party plugins for [kigumi](https://github.com/kigumi/kigumi), a minimal, p
 
 | Plugin | Provides | Status | Description |
 |---|---|---|---|
-| `auth-basic` | `auth.v1` | in development | Username and password login. Users are kept in the plugin's data directory and managed with its `auth-basic users ...` CLI. Login form at `/auth/login` with a session cookie; HTTP Basic for API clients. |
+| [`auth-basic`](auth-basic/README.md) | `auth.v1` | in development | Username and password login. Users are kept in the plugin's data directory and managed with its `auth-basic users ...` CLI. Login form at `/auth/login` with a session cookie; HTTP Basic for API clients. |
+| [`auth-guest`](auth-guest/README.md) | `auth.v1` | in development | Guest access: "Continue as guest" on the sign-in page (`mode: optional`), or everyone not signed in (`mode: auto`). Core signs the guest identity (`group:default/guest`); policies decide what guests may do. |
+| [`auth-oidc`](auth-oidc/README.md) | `auth.v1` | in development | Single sign-on with any OpenID Connect provider (Keycloak, Authentik, Entra ID, Google, Dex): authorization code flow with PKCE, ID tokens verified with the standard library, server-side sessions. |
 | [`catalog`](catalog/README.md) | `catalog.v1` | in development | Software catalog merged from every catalog source, with a read-only UI at `/catalog`: entities, relations across sources, filters, graph and problems. Filters reads through `permission.v1` when a provider is installed. Requires `catalog-source.v1`. |
 | [`catalog-source-fs`](catalog-source-fs/README.md) | `catalog-source.v1` | in development | Catalog source: Backstage-compatible YAML files in a directory. |
 | [`catalog-source-git`](catalog-source-git/README.md) | `catalog-source.v1` | in development | Catalog source: Backstage-compatible YAML files in a git repository, cloned and fetched with the `git` CLI. |
 | [`permission-rbac`](permission-rbac/README.md) | `permission.v1` | in development | Roles, role bindings and allow/deny policies with CEL conditions, read from YAML files. Default deny; read-only policy UI at `/permissions`. |
-| [`ui-shell`](ui-shell/README.md) | `ui.v1` | in development | Page chrome (`<kigumi-shell>`), `kit.css` styles, icons and a home page at `/home/`. Optional; without it every plugin page still works, unstyled. |
+| [`ui-shell`](ui-shell/README.md) | `ui.v1` | in development | Page chrome (`<kigumi-shell>`), `kit.css` styles, icons, a home page at `/home/` and the sign-in chooser at `/home/login` when there are several ways to sign in. Optional; without it every plugin page still works, unstyled. |
 
 More plugins will be added here as they are written.
 
 ## Try it
 
-`examples/demo` runs all the plugins together (auth-basic, catalog with
-catalog-source-fs and catalog-source-git, permission-rbac and ui-shell): login
-with auth-basic, users, groups and software from the catalog-source-fs example
-catalog plus a component from a local git repository that refers to them, and
-permission-rbac policies from files and from the catalog. Build core (`make
-build` in the kigumi repo), then:
+`examples/demo` runs all the plugins together: three ways to sign in (single
+sign-on through [Dex](https://dexidp.io) with auth-oidc, passwords with
+auth-basic, guests with auth-guest) on ui-shell's sign-in page, users, groups
+and software from the catalog-source-fs example catalog plus a component from
+a local git repository that refers to them, and permission-rbac policies from
+files and from the catalog. It needs only Go and git. Build core (`make build`
+in the kigumi repo), then:
 
 ```sh
 KIGUMI=/path/to/kigumi/bin/kigumi examples/demo/run.sh
 ```
 
-`run.sh` needs `git`. It builds the plugins, creates the users, commits
+`run.sh` builds the plugins and Dex (pinned in `examples/demo/tools/go.mod`;
+the first build takes a while), creates the users, commits
 `examples/demo/git-catalog/` to a repository in `examples/demo/data/` for
-catalog-source-git, and starts core on
-http://127.0.0.1:8080. Log in as `alice` / `alicepass` (admins: sees everything)
-or `bob` / `bobpass1` (dev: no `/permissions` page, no `tier: restricted`
-components, no policy entities). Runtime data goes to `examples/demo/data/`;
-delete it to start over. `/` now opens the shell home page (`ui-shell`), which lists every plugin UI.
+catalog-source-git, starts Dex on 127.0.0.1:5556 and core on
+http://127.0.0.1:8080, and stops Dex again when core exits. The sign-in page
+offers:
+
+| Button | Sign in as | Sees |
+|---|---|---|
+| Sign in with Dex | `carol@example.com` / `carolpass` (Dex asks for the email) | group dev, like bob |
+| Username and password | `alice` / `alicepass` | group admins: everything, including `/permissions` |
+| | `bob` / `bobpass1` | group dev: no `/permissions`, no `tier: restricted` components, no policy entities |
+| Continue as guest | nobody | components, APIs, systems and domains in the catalog, nothing else |
+
+Runtime data goes to `examples/demo/data/`; delete it to start over. `/`
+opens the shell home page (`ui-shell`), which lists every plugin UI.
 
 Each plugin also has its own `examples/` directory:
 
@@ -49,10 +61,10 @@ Each plugin also has its own `examples/` directory:
 Authentication plugins are named `auth-<method>`, one plugin per login method:
 
 - `auth-basic`: local username and password (in development)
-- `auth-sso`: generic OIDC (planned)
-- `auth-ms-entra`: Microsoft Entra ID (planned)
+- `auth-oidc`: generic OpenID Connect single sign-on (in development)
+- `auth-guest`: guest access (in development)
 
-You install one auth plugin per deployment. Credentials stay with the auth plugin, in its own data directory. With `auth.users: catalog`, user profile and group membership come from catalog `User` and `Group` entities instead; if no catalog is installed, the auth plugin is the only source of identity.
+Install as many as you need: core asks each `auth.v1` provider in `kigumi.yml` order (those whose cookies the request carries first), and with two or more login pages it sends people who are not signed in to ui-shell's chooser. List `auth-guest` last. Credentials stay with each auth plugin, in its own data directory or the identity provider. With `auth.users: catalog`, user profile and group membership come from catalog `User` and `Group` entities instead; if no catalog is installed, the auth plugin is the only source of identity.
 
 Catalog sources are named `catalog-source-<where>` (`catalog-source-fs`, `catalog-source-git`): they provide `catalog-source.v1`, and the one `catalog` plugin merges all of them.
 
@@ -91,7 +103,7 @@ A plugin is an HTTP server that speaks the kigumi plugin protocol. The full prot
 - `GET /_kigumi/manifest` returns the plugin manifest.
 - `GET /_kigumi/health` returns 200 when ready and 503 before config is applied.
 - `PUT /_kigumi/config` receives the validated JSON config.
-- Capability endpoints live under `/_kigumi/cap/<capability>/*`. For example, `auth.v1` is `POST /_kigumi/cap/auth.v1/authenticate`, which returns `{"identity": {"sub": "...", "groups": [...]}}` or `{"identity": null}`. Capability contracts are OpenAPI files under `spec/capabilities/` in the kigumi repository.
+- Capability endpoints live under `/_kigumi/cap/<capability>/*`. For example, `auth.v1` is `POST /_kigumi/cap/auth.v1/authenticate`, which returns `{"identity": {"sub": "...", "groups": [...]}}`, `{"identity": null}` or `{"guest": true}` (core signs the guest identity). An auth provider's manifest also has an `auth` section: `label` (its button on the sign-in chooser), `cookies` (the session cookies it sets; core asks it about requests carrying them and strips them from requests to other plugins) and `anonymous` (whether to ask it about requests nobody else recognised). Capability contracts are OpenAPI files under `spec/capabilities/` in the kigumi repository.
 - Every request from core carries `Authorization: Bearer <KIGUMI_TOKEN>`. Reject requests without it with 401.
 - User data never goes in `kigumi.yml`; keep durable state in `KIGUMI_DATA_DIR`.
 

@@ -1,0 +1,43 @@
+# Dex, the demo's OpenID Connect provider for auth-oidc. run.sh builds it from
+# tools/ (a pinned Dex release) and runs `dex serve dex.yml` next to kigumi.
+# Demo only: everything is in memory, over plain HTTP on 127.0.0.1, and the
+# client secret below is a fixed, public value. run.sh writes the same value
+# to data/oidc-client-secret, which kigumi.yml passes to auth-oidc as
+# clientSecretFile; a real deployment keeps the secret out of git.
+issuer: http://127.0.0.1:5556/dex
+
+storage:
+  type: memory
+
+web:
+  http: 127.0.0.1:5556
+
+logger:
+  level: warn
+
+oauth2:
+  skipApprovalScreen: true
+
+# Local users kept by Dex itself (no upstream identity provider).
+enablePasswordDB: true
+
+staticClients:
+  - id: kigumi
+    name: kigumi demo
+    secret: kigumi-demo-client-secret
+    # auth-oidc's callback: kigumi's server.baseUrl + the plugin mount + /callback.
+    redirectURIs:
+      - http://127.0.0.1:8080/oidc/callback
+
+# Sign in as carol@example.com / carolpass (Dex's password database asks for
+# the email address). preferredUsername becomes the preferred_username claim,
+# which auth-oidc uses as the kigumi user name: user:default/carol, whose
+# catalog User entity (catalog-source-fs examples/catalog/org.yaml) puts her
+# in group dev. The hash is bcrypt (cost 10).
+staticPasswords:
+  - email: carol@example.com
+    username: carol
+    preferredUsername: carol
+    name: Carol
+    userID: 7d4b8d1e-3c1a-4f2e-9a43-2f6c0b1d5e7a
+    hash: "$2a$10$9sTv4cLdraGecBuVcvtlj.M6bxynTDFKEcmPpGniTAZofBJPIuGam"
