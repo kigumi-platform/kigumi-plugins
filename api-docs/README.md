@@ -3,8 +3,7 @@
 Documentation of [kigumi](https://kigumi.sadman.xyz/kigumi)'s own APIs, at `/api-docs`. It shows:
 
 - **core:** the `/_kigumi` endpoints browsers and UI shells use;
-- **Catalog API:** the catalog as browsers and scripts call it, at `/api/_cap/catalog.v1` (shown when a catalog is installed);
-- **plugins:** every plugin that publishes an OpenAPI document (manifest `api.openapi`) and that the user may use;
+- **plugins:** the APIs of the plugins the user may use: their own (manifest `api.openapi`, such as Permissions), and the catalog's, which browsers and scripts call at `/api/_cap/catalog.v1` so that any catalog plugin answers;
 - **capabilities:** the specifications of the shared capabilities (`catalog.v1`, `permission.v1`, ...), read-only because they describe the plugin-facing calls.
 
 The list comes from core's `GET /_kigumi/apis`, so a new plugin with an API document shows up without configuring anything here. With `permissions.pluginAccess`, users see only the plugins they may open.
