@@ -101,8 +101,8 @@ func extServer(t *testing.T) (*server, *extCore) {
 	c := newExtCore(t, s)
 	c.set(func(c *extCore) {
 		c.providers = []map[string]string{
-			{"name": "argo", "status": "ready", "mount": "/argo"},
-			{"name": "docs", "status": "ready", "mount": "/tools/docs"},
+			{"name": "argo", "status": "ready", "mount": "/argo", "isolation": "native"},
+			{"name": "docs", "status": "ready", "mount": "/tools/docs", "isolation": "frame"},
 		}
 		c.answers["argo"], c.answers["docs"] = argoExtensions, docsExtensions
 	})
@@ -179,7 +179,8 @@ func TestExtensionTabsAndCards(t *testing.T) {
 		for _, want := range []string{
 			`<script type="module" src="/catalog/assets/extensions.js">`,
 			`<h2>Argo status</h2>`,
-			`data-k-module="/argo/assets/card.js"><argo-status entity-ref="component:default/payments" base-path="/argo" api-base="/api/argo"></argo-status>`,
+			`<div class="ext" data-k-ext data-plugin="argo" data-title="Argo status" data-module="/argo/assets/card.js" data-element="argo-status" data-base="/argo" data-api="/api/argo" data-isolation="native"></div>`,
+			`<script type="application/json" id="k-entity" data-ref="component:default/payments" data-catalog="/catalog">{"apiVersion":"kigumi/v1","kind":"Component",`,
 		} {
 			if !strings.Contains(b, want) {
 				t.Errorf("missing %q", want)
@@ -197,7 +198,7 @@ func TestExtensionTabsAndCards(t *testing.T) {
 			if !strings.Contains(b, `<a href="/catalog/api/ext/bank-api/-/docs/definition">Definition</a>`) {
 				t.Errorf("%s: no tab", p)
 			}
-			if strings.Contains(b, "extensions.js") {
+			if strings.Contains(b, "extensions.js") || strings.Contains(b, "k-entity") {
 				t.Errorf("%s: loader without extensions to load", p)
 			}
 		}
@@ -207,7 +208,8 @@ func TestExtensionTabsAndCards(t *testing.T) {
 		for _, want := range []string{
 			`<a href="/catalog/api/ext/bank-api/-/docs/definition" aria-current="page">Definition</a>`,
 			`<script type="module" src="/catalog/assets/extensions.js">`,
-			`data-k-module="/tools/docs/def.js"><docs-definition entity-ref="api:ext/bank-api" base-path="/tools/docs" api-base="/api/tools/docs"></docs-definition>`,
+			`data-plugin="docs" data-title="Definition" data-module="/tools/docs/def.js" data-element="docs-definition" data-base="/tools/docs" data-api="/api/tools/docs" data-isolation="frame"></div>`,
+			`id="k-entity" data-ref="api:ext/bank-api" data-catalog="/catalog">`,
 		} {
 			if !strings.Contains(b, want) {
 				t.Errorf("missing %q", want)
@@ -259,10 +261,26 @@ func TestExtensionTabsAndCards(t *testing.T) {
 			t.Errorf("csp %q", csp)
 		}
 	})
-	t.Run("loader script", func(t *testing.T) {
-		rec := get(s, "/catalog/assets/extensions.js")
-		if rec.Code != 200 || !strings.HasPrefix(rec.Header().Get("Content-Type"), "text/javascript") || !strings.Contains(rec.Body.String(), "import(url)") {
-			t.Fatalf("%d %s", rec.Code, rec.Header().Get("Content-Type"))
+	t.Run("loader and frame scripts", func(t *testing.T) {
+		for path, want := range map[string]string{"/catalog/assets/extensions.js": "mountFrame", "/catalog/assets/frame.js": "kigumi:ready"} {
+			rec := get(s, path)
+			if rec.Code != 200 || !strings.HasPrefix(rec.Header().Get("Content-Type"), "text/javascript") || !strings.Contains(rec.Body.String(), want) {
+				t.Errorf("%s: %d %s", path, rec.Code, rec.Header().Get("Content-Type"))
+			}
+		}
+	})
+	t.Run("isolation is framed unless core says native", func(t *testing.T) {
+		s.extensions = extensionCache{}
+		c.set(func(c *extCore) { c.providers[0]["isolation"] = "" })
+		defer c.set(func(c *extCore) { c.providers[0]["isolation"] = "native" })
+		if b := body(t, "/catalog/component/default/payments"); !strings.Contains(b, `data-element="argo-status" data-base="/argo" data-api="/api/argo" data-isolation="frame"`) {
+			t.Error("not framed")
+		}
+	})
+	t.Run("entity data cannot break out of its script element", func(t *testing.T) {
+		b := body(t, "/catalog/component/default/evil")
+		if strings.Contains(b, "<script>alert") || strings.Contains(b, "<img src=x") {
+			t.Error("entity markup in the page")
 		}
 	})
 }

@@ -11,6 +11,7 @@ in brackets when the title is more than a change of case of it. */}}
 <link rel="stylesheet" href="/_kigumi/ui/kit.css">
 <script type="module" blocking="render" src="/_kigumi/ui/shell.js"></script>
 {{if or .Cards .Ext}}<script type="module" src="{{.Prefix}}/assets/extensions.js"></script>
+<script type="application/json" id="k-entity" data-ref="{{.Entity.Ref}}" data-catalog="{{.Prefix}}">{{.Entity}}</script>
 {{end}}<style>
 /* Entity list: filters in a panel beside the table on wide screens, a
    collapsed "Filters" block above it on narrow ones. */
@@ -71,6 +72,7 @@ a.k-badge.warn:hover { text-decoration: none; border-color: var(--k-danger); }
 .ext-card { min-width: 0; padding: .9rem 1rem; background: var(--k-surface); border: 1px solid var(--k-line); border-radius: var(--k-radius); }
 .ext-card h2 { margin: 0 0 .6rem; font-size: 1rem; }
 .ext { min-width: 0; }
+.ext-frame { display: block; width: 100%; height: 0; border: 0; background: transparent; }
 .ext-failed { color: var(--k-muted); font-size: .875rem; }
 </style>
 </head>

@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"html/template"
 	"io"
 	"log/slog"
 	"net/http"
@@ -42,9 +41,10 @@ type extensionMatch struct {
 	Annotations map[string]string `json:"annotations"`
 }
 
-// extension is one tab or card, with the plugin and mount it comes from.
+// extension is one tab or card, with the plugin, mount and isolation
+// ("frame" or "native") it comes from.
 type extension struct {
-	Plugin, Mount string
+	Plugin, Mount, Isolation string
 	ID            string         `json:"id"`
 	Title         string         `json:"title"`
 	Placement     string         `json:"placement"`
@@ -74,17 +74,11 @@ func (x *extension) matches(e *Entity) bool {
 	return true
 }
 
-// Element is the extension's custom element for the entity ref, with its
-// attributes. The name was checked against elementRE, so it is safe to
-// write unescaped; the attribute values are escaped.
-func (x *extension) Element(ref string) template.HTML {
-	esc := template.HTMLEscapeString
-	return template.HTML("<" + x.Tag + ` entity-ref="` + esc(ref) + `" base-path="` + esc(strings.TrimRight(x.Mount, "/")) +
-		`" api-base="` + esc(x.APIBase()) + `"></` + x.Tag + ">")
-}
-
 // ModuleURL is where the browser imports the extension's module from.
 func (x *extension) ModuleURL() string { return strings.TrimRight(x.Mount, "/") + x.Module }
+
+// BasePath is the plugin's mount without a trailing slash.
+func (x *extension) BasePath() string { return strings.TrimRight(x.Mount, "/") }
 
 // APIBase is the plugin's API prefix.
 func (x *extension) APIBase() string { return "/api" + strings.TrimRight(x.Mount, "/") }
@@ -117,9 +111,10 @@ func (c *extensionCache) entry(plugin string) *extensionEntry {
 }
 
 type extensionProvider struct {
-	Name   string `json:"name"`
-	Status string `json:"status"`
-	Mount  string `json:"mount"`
+	Name      string `json:"name"`
+	Status    string `json:"status"`
+	Mount     string `json:"mount"`
+	Isolation string `json:"isolation"`
 }
 
 // extensionsFor returns the extensions that apply to e for the user whose
@@ -226,10 +221,15 @@ func (s *server) providerExtensions(ctx context.Context, p extensionProvider) []
 			c.items, c.etag, c.fetched = items, etag, now
 		}
 	}
-	// A copy, with the mount core reported for this page.
+	// A copy, with the mount and isolation core reported for this page.
+	// Anything but an explicit "native" is framed.
+	iso := "frame"
+	if p.Isolation == "native" {
+		iso = "native"
+	}
 	out := slices.Clone(c.items)
 	for i := range out {
-		out[i].Mount = p.Mount
+		out[i].Mount, out[i].Isolation = p.Mount, iso
 	}
 	return out
 }

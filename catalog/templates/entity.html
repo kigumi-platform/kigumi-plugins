@@ -5,7 +5,7 @@
 {{if $.Cards}}<div class="ext-cards">
 {{range $.Cards}}<section class="ext-card" aria-label="{{.Title}}">
 <h2>{{.Title}}</h2>
-<div class="ext" data-k-module="{{.ModuleURL}}">{{.Element $.Entity.Ref}}</div>
+{{template "ext" .}}
 </section>
 {{end}}</div>
 {{end}}<h2>Metadata</h2>

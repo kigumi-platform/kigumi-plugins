@@ -18,8 +18,22 @@ import (
 //go:embed templates/*.html
 var templateFS embed.FS
 
-//go:embed web/extensions.js
-var extensionsJS []byte
+//go:embed web/*.js
+var webFS embed.FS
+
+// webAssets are the scripts under /assets/, public (see the manifest).
+var webAssets = map[string][]byte{
+	"/assets/extensions.js": mustRead(webFS, "web/extensions.js"),
+	"/assets/frame.js":      mustRead(webFS, "web/frame.js"),
+}
+
+func mustRead(fsys embed.FS, name string) []byte {
+	b, err := fsys.ReadFile(name)
+	if err != nil {
+		panic(err)
+	}
+	return b
+}
 
 // pageCSP lets pages run scripts from the site only: no inline scripts or
 // event handlers, so markup an extension renders from entity data cannot run
@@ -160,11 +174,12 @@ func (s *server) serveUI(w http.ResponseWriter, r *http.Request) {
 		s.dependenciesPage(w, r, x, v, identity, segs[:3])
 	case len(segs) == 6 && segs[3] == "-":
 		s.extensionPage(w, r, x, v, identity, segs)
-	case rest == "/assets/extensions.js":
+	case webAssets[rest] != nil:
 		h := w.Header()
 		h.Set("Content-Type", "text/javascript; charset=utf-8")
+		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Cache-Control", "no-cache")
-		w.Write(extensionsJS)
+		w.Write(webAssets[rest])
 	default:
 		render(w, http.StatusNotFound, "notfound", v)
 	}

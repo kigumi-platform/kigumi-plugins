@@ -23,3 +23,5 @@
 {{end}}</nav>
 {{end}}
 {{end}}
+{{/* ext is the place of an extension; web/extensions.js mounts it. */}}
+{{define "ext"}}<div class="ext" data-k-ext data-plugin="{{.Plugin}}" data-title="{{.Title}}" data-module="{{.ModuleURL}}" data-element="{{.Tag}}" data-base="{{.BasePath}}" data-api="{{.APIBase}}" data-isolation="{{.Isolation}}"></div>{{end}}

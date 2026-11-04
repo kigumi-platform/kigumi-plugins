@@ -1,5 +1,5 @@
 {{define "title"}}{{.Entity.Metadata.Name}} {{.Ext.Title}}{{end}}
 {{define "content"}}
 {{template "entityhead" $}}
-<div class="ext" data-k-module="{{.Ext.ModuleURL}}">{{.Ext.Element .Entity.Ref}}</div>
+{{template "ext" .Ext}}
 {{end}}

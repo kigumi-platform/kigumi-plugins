@@ -261,6 +261,7 @@ func (s *server) handleManifest(w http.ResponseWriter, r *http.Request) {
 		"requires":    []string{"catalog-source.v1"},
 		"optional":    []string{"permission.v1", extensionCapability},
 		"mount":       "/catalog",
+		"public":      []string{"/assets/"}, // the extension loader and frame script, loaded by sandboxed frames
 		"ui":          map[string]any{"entry": "/", "nav": map[string]any{"label": "Catalog", "icon": "list", "order": 10}},
 		"configSchema": map[string]any{
 			"type":                 "object",

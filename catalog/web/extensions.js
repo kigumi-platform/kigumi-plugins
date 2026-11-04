@@ -1,24 +1,225 @@
-// Loads the script modules of the entity extensions on the page (tabs and
-// cards that other plugins add, see catalog-entity-ui.v1). Each module is
-// imported on its own, so one that fails to load only leaves a note in its
-// own place and the others still work.
-const failed = (el) => {
+// Mounts the entity extensions on the page: tabs and cards that other plugins
+// add (catalog-entity-ui.v1). Each extension gets a kigumi context (entity,
+// fetch to its plugin's API, navigate, theme) and runs either in the page
+// ("native", for plugins the operator trusts) or in a sandboxed frame
+// ("frame") whose only way out is that context, bridged over a
+// MessageChannel. Each extension is mounted on its own, so one that fails
+// leaves a note in its place only.
+
+const MOUNT_TIMEOUT = 20000;
+const MAX_BODY = 10 << 20;
+const MAX_HEIGHT = 100000;
+const METHODS = new Set(["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"]);
+const HEADERS = ["accept", "content-type"];
+const SANDBOX = "allow-scripts allow-popups allow-popups-to-escape-sandbox allow-downloads";
+
+const darkQuery = matchMedia("(prefers-color-scheme: dark)");
+
+// theme follows the shell: an explicit data-theme on <html>, else the system.
+function theme() {
+  const t = document.documentElement.dataset.theme;
+  if (t === "dark" || t === "light") return t;
+  return darkQuery.matches ? "dark" : "light";
+}
+
+const themeListeners = new Set();
+let lastTheme = theme();
+function themeChanged() {
+  const t = theme();
+  if (t === lastTheme) return;
+  lastTheme = t;
+  for (const f of themeListeners) f(t);
+}
+new MutationObserver(themeChanged).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+darkQuery.addEventListener("change", themeChanged);
+
+// sitePath accepts a path on this site: absolute, not protocol-relative.
+function sitePath(p) {
+  return typeof p === "string" && p.startsWith("/") && !p.startsWith("//") && !p.startsWith("/\\");
+}
+
+// apiURL is apiBase + path, refusing anything that could leave the
+// plugin's API: dot segments, empty segments, backslashes and their
+// percent-encoded forms.
+function apiURL(apiBase, path) {
+  if (typeof path !== "string" || !path.startsWith("/")) throw new TypeError("path must start with /");
+  const p = path.split(/[?#]/, 1)[0];
+  if (/(^|\/)\.\.?(\/|$)|\/\/|\\|%2e|%2f|%5c/i.test(p)) throw new TypeError("path must stay under the plugin's API");
+  return apiBase + path;
+}
+
+// request performs one context fetch for an extension: req is
+// {path, method, headers, body}. The answer is plain data so it can cross
+// into a frame: {status, statusText, headers, body}.
+async function request(apiBase, req) {
+  const method = String(req.method ?? "GET").toUpperCase();
+  if (!METHODS.has(method)) throw new TypeError(`method ${method} is not allowed`);
+  const headers = {};
+  for (const [k, v] of Object.entries(req.headers ?? {})) {
+    if (HEADERS.includes(k.toLowerCase())) headers[k] = String(v);
+  }
+  const body = req.body == null || method === "GET" || method === "HEAD" ? undefined : String(req.body);
+  const r = await fetch(apiURL(apiBase, req.path), { method, headers, body, credentials: "same-origin", redirect: "error" });
+  const text = await r.text();
+  if (text.length > MAX_BODY) throw new Error("response too large");
+  const ct = r.headers.get("content-type");
+  return { status: r.status, statusText: r.statusText, headers: ct ? { "content-type": ct } : {}, body: text };
+}
+
+// toRequest turns fetch(path, init) arguments into a request.
+function toRequest(path, init = {}) {
+  const headers = {};
+  new Headers(init.headers ?? {}).forEach((v, k) => (headers[k] = v));
+  return { path, method: init.method ?? "GET", headers, body: init.body ?? null };
+}
+
+// toResponse builds a Response from a request's answer.
+function toResponse(a) {
+  const noBody = [101, 204, 205, 304].includes(a.status);
+  return new Response(noBody ? null : a.body, { status: a.status, statusText: a.statusText, headers: a.headers });
+}
+
+// entityPath is the page of the entity ref, or of one of its extension tabs
+// ("<plugin>/<id>"). frame.js has the same function.
+function entityPath(catalogPath, ref, extension) {
+  const m = /^([^:/]+):([^:/]+)\/([^:/]+)$/.exec(String(ref));
+  if (!m) throw new TypeError("not an entity ref");
+  const [kind, ns, name] = m.slice(1).map(encodeURIComponent);
+  let p = `${catalogPath}/${kind.toLowerCase()}/${ns}/${name}`;
+  if (extension != null) {
+    const x = /^([a-z0-9-]+)\/([a-z0-9-]+)$/.exec(String(extension));
+    if (!x) throw new TypeError("extension must be <plugin>/<id>");
+    p += `/-/${x[1]}/${x[2]}`;
+  }
+  return p;
+}
+
+function navigate(path) {
+  if (!sitePath(path)) throw new TypeError("navigate takes a path on this site");
+  location.assign(path);
+}
+
+function failed(slot, err) {
+  console.error(`entity extension ${slot.dataset.plugin}/${slot.dataset.element}:`, err);
   const note = document.createElement("p");
   note.className = "ext-failed";
   note.textContent = "This extension could not be loaded.";
-  el.replaceChildren(note);
-};
-
-const byModule = new Map();
-for (const el of document.querySelectorAll("[data-k-module]")) {
-  const url = el.dataset.kModule;
-  if (!byModule.has(url)) byModule.set(url, []);
-  byModule.get(url).push(el);
+  slot.replaceChildren(note);
 }
 
-for (const [url, els] of byModule) {
-  import(url).catch((err) => {
-    console.error(`entity extension ${url}:`, err);
-    els.forEach(failed);
+function withTimeout(promise, what) {
+  let timer;
+  return Promise.race([
+    promise,
+    new Promise((_, reject) => (timer = setTimeout(() => reject(new Error(`${what} timed out`)), MOUNT_TIMEOUT))),
+  ]).finally(() => clearTimeout(timer));
+}
+
+async function mountNative(slot, d, data) {
+  await withTimeout(import(d.module), "loading the module");
+  await withTimeout(customElements.whenDefined(d.element), "defining the element");
+  const el = document.createElement(d.element);
+  const ctx = {
+    ...data,
+    theme: theme(),
+    isolation: "native",
+    fetch: async (path, init) => toResponse(await request(d.api, toRequest(path, init))),
+    navigate,
+    entityPath: (ref, extension) => entityPath(data.catalogPath, ref, extension),
+  };
+  themeListeners.add((t) => {
+    ctx.theme = t;
+    el.dispatchEvent(new CustomEvent("kigumi:theme", { detail: { theme: t } }));
   });
+  el.kigumi = ctx;
+  slot.replaceChildren(el);
+}
+
+// frameDocument is the sandboxed frame's document: kit.css and the frame
+// script, which asks the page for its extension once it listens.
+function frameDocument() {
+  const kit = new URL("/_kigumi/ui/kit.css", location.origin).href;
+  const script = new URL("frame.js", import.meta.url).href;
+  return `<!doctype html><html data-theme="${theme()}"><head><meta charset="utf-8">` +
+    `<link rel="stylesheet" href="${kit}">` +
+    `<style>html,body{margin:0;padding:0;max-width:none;background:transparent}</style>` +
+    `<script type="module" src="${script}"></script></head><body></body></html>`;
+}
+
+function mountFrame(slot, d, data) {
+  return new Promise((resolve, reject) => {
+    const frame = document.createElement("iframe");
+    frame.className = "ext-frame";
+    frame.title = d.title;
+    frame.setAttribute("sandbox", SANDBOX);
+    frame.srcdoc = frameDocument();
+
+    let port;
+    const timer = setTimeout(() => fail(new Error("the frame did not start")), MOUNT_TIMEOUT);
+    const fail = (err) => {
+      clearTimeout(timer);
+      removeEventListener("message", onReady);
+      port?.close();
+      reject(err);
+    };
+    // The frame has an opaque origin, so it is known by its window only.
+    const onReady = (e) => {
+      if (e.source !== frame.contentWindow || e.data?.type !== "kigumi:ready") return;
+      removeEventListener("message", onReady);
+      const ch = new MessageChannel();
+      port = ch.port1;
+      port.onmessage = (m) => onFrameMessage(m.data);
+      frame.contentWindow.postMessage(
+        { type: "kigumi:init", module: d.module, element: d.element, context: { ...data, theme: theme(), isolation: "frame" } },
+        "*",
+        [ch.port2],
+      );
+      themeListeners.add((t) => port.postMessage({ type: "theme", theme: t }));
+    };
+    const onFrameMessage = (m) => {
+      switch (m?.type) {
+        case "mounted":
+          clearTimeout(timer);
+          resolve();
+          break;
+        case "error":
+          fail(new Error(String(m.message)));
+          break;
+        case "resize": {
+          const h = Math.min(Math.max(0, Math.ceil(Number(m.height) || 0)), MAX_HEIGHT);
+          frame.style.height = `${h}px`;
+          break;
+        }
+        case "navigate":
+          try {
+            navigate(m.path);
+          } catch (err) {
+            console.warn(err);
+          }
+          break;
+        case "fetch":
+          request(d.api, m.request ?? {}).then(
+            (answer) => port.postMessage({ type: "fetch", id: m.id, answer }),
+            (err) => port.postMessage({ type: "fetch", id: m.id, error: String(err?.message ?? err) }),
+          );
+          break;
+      }
+    };
+    addEventListener("message", onReady);
+    slot.replaceChildren(frame);
+  });
+}
+
+const dataEl = document.getElementById("k-entity");
+const data = {
+  entity: dataEl ? JSON.parse(dataEl.textContent) : null,
+  entityRef: dataEl?.dataset.ref ?? "",
+  catalogPath: dataEl?.dataset.catalog ?? "",
+};
+
+for (const slot of document.querySelectorAll("[data-k-ext]")) {
+  const d = slot.dataset;
+  const ctxData = { ...data, plugin: d.plugin, basePath: d.base, apiBase: d.api };
+  const mount = d.isolation === "native" ? mountNative : mountFrame;
+  mount(slot, d, ctxData).catch((err) => failed(slot, err));
 }
