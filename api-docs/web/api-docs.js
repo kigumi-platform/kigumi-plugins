@@ -12,7 +12,7 @@ function dark() {
 }
 
 function title(d) {
-  if (d.group === "capability") return `Contract: ${d.title}`;
+  if (d.group === "capability") return `Capability: ${d.title}`;
   if (d.group === "plugin") return `Plugin: ${d.title}`;
   return d.title;
 }
