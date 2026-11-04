@@ -7,6 +7,7 @@ bin/
 /*/auth-guest
 /*/auth-oidc
 /*/catalog
+/*/catalog-api-docs
 /*/catalog-fs
 /*/catalog-source-fs
 /*/catalog-source-git

@@ -1,0 +1,51 @@
+/* Scalar takes its colours and fonts from the shell's tokens (kit.css), so the
+   organisation's branding and the light/dark switch apply to it too. The
+   selectors outrank Scalar's own, which it injects after this file. */
+html body .light-mode,
+html body .dark-mode,
+html body.light-mode,
+html body.dark-mode {
+  --scalar-font: var(--k-font);
+  --scalar-font-code: var(--k-mono);
+  --scalar-radius: calc(var(--k-radius) * 0.75);
+  --scalar-radius-lg: var(--k-radius);
+  --scalar-radius-xl: calc(var(--k-radius) * 1.5);
+  --scalar-color-1: var(--k-fg);
+  --scalar-color-2: var(--k-muted);
+  --scalar-color-3: color-mix(in oklab, var(--k-muted) 75%, transparent);
+  --scalar-color-accent: var(--k-primary);
+  --scalar-background-1: var(--k-surface);
+  --scalar-background-2: var(--k-bg);
+  --scalar-background-3: var(--k-soft);
+  --scalar-background-accent: color-mix(in oklab, var(--k-primary) 12%, transparent);
+  --scalar-border-color: var(--k-line);
+  --scalar-sidebar-background-1: var(--k-surface);
+  --scalar-sidebar-color-1: var(--k-fg);
+  --scalar-sidebar-color-2: var(--k-muted);
+  --scalar-sidebar-border-color: var(--k-line);
+  --scalar-sidebar-item-active-background: color-mix(in oklab, var(--k-primary) 12%, transparent);
+  --scalar-sidebar-color-active: var(--k-primary);
+  --scalar-sidebar-search-background: var(--k-bg);
+  --scalar-sidebar-search-border-color: var(--k-line);
+  --scalar-sidebar-search-color: var(--k-muted);
+  --scalar-button-1: var(--k-primary);
+  --scalar-button-1-color: var(--k-primary-fg);
+  --scalar-button-1-hover: color-mix(in oklab, var(--k-primary) 85%, black);
+  --scalar-color-green: var(--k-ok);
+  --scalar-color-red: var(--k-danger);
+}
+
+/* Below the shell's top bar. */
+catalog-api-docs-definition {
+  --scalar-custom-header-height: var(--k-shell-bar);
+  display: block;
+  min-height: 40vh;
+}
+
+/* Scalar's links to its hosted products (SDK and MCP generation) have no
+   setting; they lead off this site, so hide them. */
+catalog-api-docs-definition .explore-scalar-card,
+catalog-api-docs-definition .generate-sdk-button,
+catalog-api-docs-definition .selected-client-action {
+  display: none !important;
+}
