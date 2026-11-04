@@ -22,7 +22,7 @@ func TestExamplesLoad(t *testing.T) {
 	}
 	for _, ref := range []string{
 		"group:default/admins", "group:default/dev", "user:default/alice", "user:default/bob",
-		"system:default/billing", "component:default/payments", "component:default/ledger",
+		"user:default/carol", "system:default/billing", "component:default/payments", "component:default/ledger",
 		"role:kigumi-system/payments-maintainer", "rolebinding:kigumi-system/dev-payments-maintainers",
 		"policy:kigumi-system/restricted-admins-only",
 	} {
@@ -32,6 +32,9 @@ func TestExamplesLoad(t *testing.T) {
 	}
 	if alice := x.get("user:default/alice"); alice != nil && !slices.Contains(alice.Relations, Relation{"memberOf", "group:default/admins"}) {
 		t.Errorf("alice relations = %v, want memberOf group:default/admins", alice.Relations)
+	}
+	if carol := x.get("user:default/carol"); carol != nil && !slices.Contains(carol.Relations, Relation{"memberOf", "group:default/dev"}) {
+		t.Errorf("carol relations = %v, want memberOf group:default/dev", carol.Relations)
 	}
 	if p := x.get("component:default/payments"); p != nil && p.Metadata.Access == nil {
 		t.Error("payments lost metadata.access")
@@ -72,6 +75,9 @@ func TestDemoCatalogsMerge(t *testing.T) {
 		if !slices.Contains(n.Relations, want) {
 			t.Errorf("notifications lacks %v: %v", want, n.Relations)
 		}
+	}
+	if carol := x.get("user:default/carol"); carol != nil && !slices.Contains(carol.Relations, Relation{"memberOf", "group:default/dev"}) {
+		t.Errorf("carol relations = %v, want memberOf group:default/dev", carol.Relations)
 	}
 	if p := x.get("component:default/payments"); !slices.Contains(p.Relations, Relation{"dependencyOf", "component:default/notifications"}) {
 		t.Errorf("payments relations: %v", p.Relations)

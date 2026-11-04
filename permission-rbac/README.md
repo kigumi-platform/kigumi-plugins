@@ -313,6 +313,16 @@ non-admins.
 The `hide-policy-entities` policy is only relevant with the catalog source: see the note under
 "Catalog source" on who can read policy entities.
 
+### Guests
+
+Guest access is an auth plugin (`auth-guest`): core gives guests the identity
+`user:default/guest` in `group:default/guest`, with `user.guest` true. Write
+guest rules against that group (or `user.guest` in a `when`). The starter
+set's `everyone-views` (`subjects: ["*"]`) includes guests, and a binding can
+only add, so narrowing what guests see takes a deny rule. The demo does that in
+`../examples/demo/policies/guests.yaml`: guests read Components, APIs, Systems
+and Domains, and nothing else.
+
 ## Config
 
 - `sources`: array with at least one item: `{"files": {"dir": "<path>"}}` or
