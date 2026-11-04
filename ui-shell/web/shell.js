@@ -448,8 +448,30 @@ class KigumiShell extends HTMLElement {
     setTimeout(() => toast.remove(), 5000);
   }
 
+  // The shadow root styles itself with a <style> tag, so any sheet adopted
+  // into it belongs to a library inside a page that found its style root
+  // through the slot (CodeMirror does). Those rules cannot reach the slotted
+  // page, so every such sheet is adopted into the document as well.
+  #attach() {
+    const shadow = this.attachShadow({ mode: "open" });
+    const own = Object.getOwnPropertyDescriptor(ShadowRoot.prototype, "adoptedStyleSheets");
+    if (own?.get && own.set) {
+      Object.defineProperty(shadow, "adoptedStyleSheets", {
+        configurable: true,
+        get: () => own.get.call(shadow),
+        set: (sheets) => {
+          own.set.call(shadow, sheets);
+          const doc = document.adoptedStyleSheets;
+          const add = [...sheets].filter((s) => !doc.includes(s));
+          if (add.length) document.adoptedStyleSheets = [...doc, ...add];
+        },
+      });
+    }
+    return shadow;
+  }
+
   #render() {
-    const shadow = this.shadowRoot ?? this.attachShadow({ mode: "open" });
+    const shadow = this.shadowRoot ?? this.#attach();
     const bare = this.hasAttribute("bare");
     const r = (this.#root = {});
     r.theme = h("button", { class: "ibtn", type: "button", onclick: () => this.#toggleTheme() });
