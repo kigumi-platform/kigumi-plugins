@@ -529,18 +529,24 @@ class KigumiShell extends HTMLElement {
   }
 
   // Hover prefetch for same-site page links (Speculation Rules, "moderate":
-  // on hover or pointer down). Core's own routes, APIs and the auth mount
-  // are never prefetched. Browsers without support skip it, and so does a
-  // page that does not know me (it cannot tell where the auth mount is).
+  // on hover or pointer down). Core's own routes, APIs, the auth providers'
+  // mounts and the login page are never prefetched. Browsers without support
+  // skip it, and so does a page that does not know me (it cannot tell where
+  // the auth mounts are).
   #speculate(me) {
     if (speculated) return;
     if (!me) return;
     if (!HTMLScriptElement.supports?.("speculationrules")) return;
     speculated = true;
     const skip = ["/_kigumi", "/_kigumi/*", "/api", "/api/*"];
-    for (const seg of new Set([firstSegment(me?.login), firstSegment(me?.logout)])) {
+    // Every auth provider's mount (from its login page and the logout path),
+    // and the login page itself, which may be the ui.v1 chooser under a mount
+    // that must stay prefetchable (/home/login).
+    const logins = Array.isArray(me?.logins) ? me.logins.map((l) => l?.href) : [];
+    for (const seg of new Set([...logins, me?.logout].map(firstSegment))) {
       if (seg) skip.push(`/${seg}`, `/${seg}/*`);
     }
+    if (isPath(me?.login)) skip.push(me.login.split(/[?#]/)[0]);
     const rules = {
       prefetch: [{
         source: "document",

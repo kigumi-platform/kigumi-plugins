@@ -44,9 +44,14 @@ type homeData struct {
 
 // page serves browser GET and HEAD requests. Core forwards the full request
 // path, so the home page is at the mount itself (prefix or prefix + "/");
-// any other path is an HTML "Not found" page in the shell.
+// <prefix>/login is the login chooser; any other path is an HTML "Not found"
+// page in the shell.
 func (s *server) page(w http.ResponseWriter, r *http.Request) {
 	prefix := mountPrefix(r)
+	if r.URL.Path == prefix+"/login" {
+		s.renderLogin(w, r)
+		return
+	}
 	if r.URL.Path == prefix || r.URL.Path == prefix+"/" {
 		s.renderHome(w, r, http.StatusOK, false)
 		return

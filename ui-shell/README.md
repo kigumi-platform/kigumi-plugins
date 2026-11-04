@@ -1,6 +1,6 @@
 # ui-shell
 
-Provides `ui.v1` for [kigumi](https://github.com/kigumi/kigumi): the shared page chrome (`<kigumi-shell>`), base styles (`kit.css`), an icon sprite and a home page at `/home/`. Core serves these files publicly under `/_kigumi/ui/` so every plugin page can use them. Without this plugin all pages still work, just unstyled.
+Provides `ui.v1` for [kigumi](https://github.com/kigumi/kigumi): the shared page chrome (`<kigumi-shell>`), base styles (`kit.css`), an icon sprite a home page at `/home/` and a login chooser at `/home/login`. Core serves these files publicly under `/_kigumi/ui/` so every plugin page can use them. Without this plugin all pages still work, just unstyled.
 
 Go standard library only; the web files are embedded, there is no build step for the front end.
 
@@ -184,20 +184,33 @@ On screens 768 px and wider, the sidebar button at the left of the top bar colla
 
 The theme button switches between light and dark: its icon shows the theme in effect (sun or moon), whether chosen or taken from the system setting, and follows the system live while nothing is chosen. A click stores the opposite theme. While a choice is stored, the user menu offers "Match system theme", which clears it. In `bare` mode the toggle works the same, without the reset item.
 
-When `/_kigumi/nav` answers `401` and core knows a login page, the shell redirects there with `?next=` set to the current page. When `/_kigumi/me` or `/_kigumi/nav` is unavailable, the shell shows a banner and the page itself still works.
+The top bar reads `/_kigumi/me`: `user`, `login` (where to sign in: the chooser below when there are several ways, else the one login page) and `logout` (the sign-out path of the provider that signed this user in). Signed-in users get a user menu with Sign out, a `POST` to `logout`; guests see "Guest" and a Sign in link to `login` with `?next=` set to the current page, and no Sign out. When `/_kigumi/nav` answers `401` and `login` is set, the shell redirects there with `?next=` set to the current page. When `/_kigumi/me` or `/_kigumi/nav` is unavailable, the shell shows a banner and the page itself still works.
 
 ## Navigation
 
 Every link is a normal full page load; the shell only makes it look smooth:
 
-- **Chrome from cache.** The last `/_kigumi/me` and `/_kigumi/nav` answers are kept in `sessionStorage` under `kigumi.shell.v1` as `{me, nav}` (the user's name, email, groups, the login/logout paths and the nav items; per tab, gone when the tab closes). On the next page the top bar and sidebar are drawn from it at once, then redrawn only if the fresh answers differ. The cache is cleared on Sign out, on any `bare` page (the login page), when a fresh `me` shows another user or no user, and when `me` or `nav` answers `401`. `user` and `nav` on the element always resolve to the fresh answers. The banner shows only when there is nothing usable: a fresh request failed and the cache has no valid copy.
+- **Chrome from cache.** The last `/_kigumi/me` and `/_kigumi/nav` answers are kept in `sessionStorage` under `kigumi.shell.v1` as `{me, nav}` (the user's name, email, groups, the login paths (`logins`, `login`), the logout path and the nav items; per tab, gone when the tab closes). On the next page the top bar and sidebar are drawn from it at once, then redrawn only if the fresh answers differ. The cache is cleared on Sign out, on any `bare` page (the login page), when a fresh `me` shows another user or no user, and when `me` or `nav` answers `401`. `user` and `nav` on the element always resolve to the fresh answers. The banner shows only when there is nothing usable: a fresh request failed and the cache has no valid copy.
 - **No layout shift.** Until `shell.js` defines the element, `kit.css` reserves the top bar, sidebar and content padding (`kigumi-shell:not(:defined)`, with a `bare` variant), using the `--k-shell-bar`, `--k-shell-side` and `--k-shell-max` tokens the chrome also uses.
 - **View transitions.** `kit.css` opts into cross-document view transitions (`@view-transition`), unless the user prefers reduced motion. The content cross-fades for 150 ms; the top bar and the desktop sidebar (exposed as `::part(header)` and `::part(nav)`) keep their place. Browsers without support navigate as before.
-- **Hover prefetch.** Outside `bare` mode the shell adds Speculation Rules that prefetch same-origin links on hover (`eagerness: "moderate"`), except `/_kigumi`, `/api` and the auth provider's mount (the first segment of `login`/`logout`), each with everything below it. Skipped where the browser does not support them or when `/_kigumi/me` could not be read. Prefetching issues ordinary `GET` requests for pages the user may never open, so plugin pages must not change state on `GET`.
+- **Hover prefetch.** Outside `bare` mode the shell adds Speculation Rules that prefetch same-origin links on hover (`eagerness: "moderate"`), except `/_kigumi`, `/api` and every auth provider's mount (the first segment of each `logins[].href` and of `logout`), each with everything below it, and the `login` page itself. Only the exact `login` path is skipped, since it may be the chooser under the shell's own mount (`/home/login`), and `/home` must stay prefetchable. Skipped where the browser does not support them or when `/_kigumi/me` could not be read. Prefetching issues ordinary `GET` requests for pages the user may never open, so plugin pages must not change state on `GET`.
 
 ## Home page
 
-`GET /` (the mount, `/home/` by default) greets the user and shows a card (icon and label) for every nav item except Home itself. Other paths answer an HTML `404` page in the shell. Links use `X-Forwarded-Prefix` when it is a clean absolute path, else `/home`.
+`GET /` (the mount, `/home/` by default) greets the user and shows a card (icon and label) for every nav item except Home itself. Other paths, except `login` (the [login chooser](#login-chooser)), answer an HTML `404` page in the shell. Links use `X-Forwarded-Prefix` when it is a clean absolute path, else `/home`.
+
+## Login chooser
+
+`GET <mount>/login` (`/home/login` by default) is the sign-in page when kigumi has more than one way in (SSO, password, guest, ...). Core sends unauthenticated users to it, as `login?next=<path>`, when `ui.v1` is installed and at least two auth providers have a login page; with one, core sends them straight to that provider's page. Core lets everyone reach it without signing in.
+
+It is a `bare` shell page, so the title, logo and colours of the branding apply. Its script reads `/_kigumi/me` and:
+
+- takes `next` from the query when it is a same-site path (a leading `/` not followed by `/`, `\` or a space or control character, and no control characters anywhere), else `/`;
+- sends a signed-in user (not a guest) straight to `next`; a guest sees the choices, so they can sign in for real;
+- lists one link per entry of `logins` (`{name, label, href}`), labelled with `label`, to `href?next=<next>`; entries whose `href` is not a same-site path are dropped. The first link has focus;
+- with exactly one entry, goes straight to it; with none, says that no sign-in methods are configured; if `/_kigumi/me` fails, says so with a Try again link.
+
+The response has `Cache-Control: no-store`, `X-Frame-Options: DENY` and a CSP like auth-basic's login page (`default-src 'none'`, `connect-src 'self'` for `/_kigumi/me`, `frame-ancestors 'none'`). Its one inline script is static, kept in `web/login.js`, and allowed by its SHA-256 hash in `script-src`, so nothing else inline can run. Without JavaScript the page says it needs it. Other methods on the path get the plugin's JSON `404`.
 
 ## Icons
 

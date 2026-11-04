@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sign in · {{.Title}}</title>
+<link rel="stylesheet" href="/_kigumi/ui/kit.css">
+<script type="module" blocking="render" src="/_kigumi/ui/shell.js"></script>
+<style>
+  .chooser { min-width: min(20rem, 80vw); }
+  .chooser h1 { margin-top: 0; }
+  .logins { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.6rem; }
+  a.login {
+    display: flex; align-items: center; justify-content: center;
+    padding: 0.55rem 0.95rem; font-weight: 500; line-height: 1.4; text-align: center;
+    color: var(--k-primary-fg); background: var(--k-primary);
+    border: 1px solid transparent; border-radius: var(--k-radius);
+    text-decoration: none; overflow-wrap: anywhere;
+  }
+  a.login:hover { filter: brightness(1.1); text-decoration: none; }
+  a.login:focus-visible { outline: 2px solid var(--k-primary); outline-offset: 2px; }
+</style>
+</head>
+<body>
+<kigumi-shell bare>
+<div class="chooser">
+<h1>Sign in</h1>
+<p class="k-muted" id="status" role="status" aria-live="polite"></p>
+<ul class="logins" id="logins" aria-label="Ways to sign in" hidden></ul>
+<noscript><p class="k-error">This page needs JavaScript to list the ways to sign in.</p></noscript>
+</div>
+</kigumi-shell>
+<script type="module">{{.Script}}</script>
+</body>
+</html>
