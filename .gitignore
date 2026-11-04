@@ -2,6 +2,7 @@ bin/
 *.sock
 .superpowers/
 # binaries from a bare "go build" inside a plugin directory
+/*/api-docs
 /*/auth-basic
 /*/auth-guest
 /*/auth-oidc

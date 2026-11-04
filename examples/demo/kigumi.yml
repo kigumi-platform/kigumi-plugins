@@ -84,6 +84,9 @@ plugins:
       resourceGrants:
         allowedPermissions: [catalog.entity.update]   # what metadata.access may grant
 
+  - name: api-docs               # kigumi's own APIs, rendered with Scalar
+    run: ../../api-docs/bin/api-docs
+
   - name: ui-shell
     run: ../../ui-shell/bin/ui-shell
     config: {title: kigumi demo}

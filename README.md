@@ -6,6 +6,7 @@ First-party plugins for [kigumi](https://kigumi.sadman.xyz/kigumi), a minimal, p
 
 | Plugin | Provides | Status | Description |
 |---|---|---|---|
+| [`api-docs`](api-docs/README.md) | none | in development | Documentation of kigumi's own APIs at `/api-docs`: core, every plugin that publishes an OpenAPI document (manifest `api.openapi`) and the capability contracts, rendered with a bundled [Scalar](https://scalar.com). Requests can be tried with the signed-in session. |
 | [`auth-basic`](auth-basic/README.md) | `auth.v1` | in development | Username and password login. Users are kept in the plugin's data directory and managed with its `auth-basic users ...` CLI. Login form at `/auth/login` with a session cookie; HTTP Basic for API clients. |
 | [`auth-guest`](auth-guest/README.md) | `auth.v1` | in development | Guest access: "Continue as guest" on the sign-in page (`mode: optional`), or everyone not signed in (`mode: auto`). Core signs the guest identity (`group:default/guest`); policies decide what guests may do. |
 | [`auth-oidc`](auth-oidc/README.md) | `auth.v1` | in development | Single sign-on with any OpenID Connect provider (Keycloak, Authentik, Entra ID, Google, Dex): authorization code flow with PKCE, ID tokens verified with the standard library, server-side sessions. |
