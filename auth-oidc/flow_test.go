@@ -532,7 +532,8 @@ func TestCustomMount(t *testing.T) {
 	for _, c := range []struct {
 		method, path string
 		code         int
-	}{{"GET", "/oidc/login", 404}, {"GET", "/sso/other", 404}, {"POST", "/sso/login", 405}, {"POST", "/sso/callback", 405}, {"GET", "/sso/logout", 405}} {
+	}{{"GET", "/oidc/login", 404}, {"GET", "/sso/other", 404}, {"POST", "/sso/login", 405}, {"POST", "/sso/callback", 405}, {"GET", "/sso/logout", 405},
+		{"HEAD", "/sso/login", 405}, {"HEAD", "/sso/callback", 405}} {
 		if rec := env.do(c.method, c.path, nil, sso); rec.Code != c.code {
 			t.Errorf("%s %s: %d, want %d", c.method, c.path, rec.Code, c.code)
 		}

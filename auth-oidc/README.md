@@ -6,7 +6,7 @@ Go standard library only, including the JOSE parts (ID token signatures are chec
 
 ## How it works
 
-1. `GET <mount>/login?next=<path>` (the manifest's `ui.entry`, default mount `/oidc`) reads the provider's discovery document, remembers a fresh `state`, `nonce` and PKCE verifier (S256) for this sign-in, sets the short-lived `kigumi_oidc_flow` cookie that ties them to this browser, and redirects to the provider.
+1. `GET <mount>/login?next=<path>` (the manifest's `ui.entry`, default mount `/oidc`; `GET` only, like `/callback`) reads the provider's discovery document, remembers a fresh `state`, `nonce` and PKCE verifier (S256) for this sign-in, sets the short-lived `kigumi_oidc_flow` cookie that ties them to this browser, and redirects to the provider.
 2. The provider sends the browser back to `<mount>/callback`. The plugin checks that `state` belongs to a sign-in started by this same browser (one use only, within 10 minutes), redeems the code at the token endpoint with the PKCE verifier and the client credentials, and verifies the ID token:
    - signature with a key from the provider's JWKS (`RS256`, `RS384`, `RS512`, `PS256`, `PS384`, `PS512`, `ES256`, `ES384`, `ES512`; never `none` or HMAC), and an algorithm the provider announces;
    - `iss` equal to the discovered issuer, `aud` containing `clientId` (and `azp` equal to it when present or when there are several audiences);

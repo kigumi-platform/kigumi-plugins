@@ -1,6 +1,6 @@
 # ui-shell
 
-Provides `ui.v1` for [kigumi](https://github.com/kigumi/kigumi): the shared page chrome (`<kigumi-shell>`), base styles (`kit.css`), an icon sprite a home page at `/home/` and a login chooser at `/home/login`. Core serves these files publicly under `/_kigumi/ui/` so every plugin page can use them. Without this plugin all pages still work, just unstyled.
+Provides `ui.v1` for [kigumi](https://github.com/kigumi/kigumi): the shared page chrome (`<kigumi-shell>`), base styles (`kit.css`), an icon sprite, a home page at `/home/` and a login chooser at `/home/login`. Core serves these files publicly under `/_kigumi/ui/` so every plugin page can use them. Without this plugin all pages still work, just unstyled.
 
 Go standard library only; the web files are embedded, there is no build step for the front end.
 

@@ -100,7 +100,8 @@ func redirect(w http.ResponseWriter, loc string, code int) {
 // works under any mount; core forwards paths unchanged.
 func (s *server) serveUI(w http.ResponseWriter, r *http.Request) {
 	rest, ok := strings.CutPrefix(r.URL.Path, mountPrefix(r))
-	get := r.Method == http.MethodGet || r.Method == http.MethodHead
+	// GET only, not HEAD: each request starts or finishes a sign-in.
+	get := r.Method == http.MethodGet
 	switch {
 	case ok && rest == "/login" && get:
 		s.handleLogin(w, r)
@@ -109,7 +110,7 @@ func (s *server) serveUI(w http.ResponseWriter, r *http.Request) {
 	case ok && rest == "/logout" && r.Method == http.MethodPost:
 		s.handleLogout(w, r)
 	case ok && (rest == "/login" || rest == "/callback"):
-		w.Header().Set("Allow", "GET, HEAD")
+		w.Header().Set("Allow", http.MethodGet)
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 	case ok && rest == "/logout":
 		w.Header().Set("Allow", http.MethodPost)
