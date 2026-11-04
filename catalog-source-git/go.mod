@@ -1,4 +1,4 @@
-module github.com/kigumi/kigumi-plugins/catalog-source-git
+module kigumi.sadman.xyz/kigumi-plugins/catalog-source-git
 
 go 1.27
 

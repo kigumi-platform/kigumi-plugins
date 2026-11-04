@@ -1,6 +1,6 @@
 # auth-basic
 
-Username and password login for [kigumi](https://github.com/kigumi/kigumi). It provides the `auth.v1` capability: core asks it "who is this request?" for every proxied request, and it answers from a signed session cookie (browsers) or HTTP Basic credentials (API and CLI clients).
+Username and password login for [kigumi](https://kigumi.sadman.xyz/kigumi). It provides the `auth.v1` capability: core asks it "who is this request?" for every proxied request, and it answers from a signed session cookie (browsers) or HTTP Basic credentials (API and CLI clients).
 
 Pages use the kigumi shell when `ui-shell` is installed.
 

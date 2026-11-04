@@ -1,6 +1,6 @@
 # auth-guest
 
-Guest access for [kigumi](https://github.com/kigumi/kigumi). It provides `auth.v1`, but it never names a user: when it vouches for a request it answers `{"guest": true}`, and core signs the one canonical guest identity (`user:default/guest` in `group:default/guest`, with the `guest` claim). Plugins see that claim and decide what guests may do, so installing this plugin never opens everything; with permission-rbac, bind roles to `group:default/guest`.
+Guest access for [kigumi](https://kigumi.sadman.xyz/kigumi). It provides `auth.v1`, but it never names a user: when it vouches for a request it answers `{"guest": true}`, and core signs the one canonical guest identity (`user:default/guest` in `group:default/guest`, with the `guest` claim). Plugins see that claim and decide what guests may do, so installing this plugin never opens everything; with permission-rbac, bind roles to `group:default/guest`.
 
 Install it next to a real login (`auth-basic`, `auth-oidc`) and list it **last** in `kigumi.yml`: core asks the providers whose cookies a request carries in `kigumi.yml` order, so a signed-in user's session is found before a leftover guest cookie.
 

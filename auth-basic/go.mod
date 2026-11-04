@@ -1,4 +1,4 @@
-module github.com/kigumi/kigumi-plugins/auth-basic
+module kigumi.sadman.xyz/kigumi-plugins/auth-basic
 
 go 1.27
 

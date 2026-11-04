@@ -1,4 +1,4 @@
-module github.com/kigumi/kigumi-plugins/permission-rbac
+module kigumi.sadman.xyz/kigumi-plugins/permission-rbac
 
 go 1.27
 

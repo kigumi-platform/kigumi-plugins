@@ -1,6 +1,6 @@
 # auth-oidc
 
-Single sign-on for [kigumi](https://github.com/kigumi/kigumi) with any OpenID Connect provider (Keycloak, Authentik, Microsoft Entra ID, Google, Dex, ...). It provides `auth.v1`: users sign in at the provider with the authorization code flow, and the plugin keeps a server-side session that answers core's "who is this request?".
+Single sign-on for [kigumi](https://kigumi.sadman.xyz/kigumi) with any OpenID Connect provider (Keycloak, Authentik, Microsoft Entra ID, Google, Dex, ...). It provides `auth.v1`: users sign in at the provider with the authorization code flow, and the plugin keeps a server-side session that answers core's "who is this request?".
 
 Go standard library only, including the JOSE parts (ID token signatures are checked with `crypto/rsa` and `crypto/ecdsa`). Pages use the kigumi shell when `ui-shell` is installed.
 

@@ -3,7 +3,7 @@
 // with `CGO_ENABLED=0 go build github.com/dexidp/dex/cmd/dex` from this
 // directory. github.com/dexidp/dex/api/v2 must stay at the same commit as
 // dex itself, or the build fails.
-module github.com/kigumi/kigumi-plugins/examples/demo/tools
+module kigumi.sadman.xyz/kigumi-plugins/examples/demo/tools
 
 go 1.27.2
 

@@ -1,6 +1,6 @@
 # catalog-source-fs
 
-Catalog source for [kigumi](https://github.com/kigumi/kigumi): it reads Backstage-style YAML files from a directory and hands their documents to the [`catalog`](../catalog/README.md) plugin through the `catalog-source.v1` capability. It has no mount, UI, API of its own or permissions; the catalog validates the documents, merges them with other sources (such as `catalog-source-git`), computes relations and serves them.
+Catalog source for [kigumi](https://kigumi.sadman.xyz/kigumi): it reads Backstage-style YAML files from a directory and hands their documents to the [`catalog`](../catalog/README.md) plugin through the `catalog-source.v1` capability. It has no mount, UI, API of its own or permissions; the catalog validates the documents, merges them with other sources (such as `catalog-source-git`), computes relations and serves them.
 
 Keep the files in git next to your code or in one catalog repository, and point `root` at the checkout (or let `catalog-source-git` keep the checkout for you).
 

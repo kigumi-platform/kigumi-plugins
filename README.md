@@ -1,6 +1,6 @@
 # kigumi-plugins
 
-First-party plugins for [kigumi](https://github.com/kigumi/kigumi), a minimal, plugin-first internal developer platform. Core stays small (routing, config, plugin lifecycle, identity signing); everything else, including login, is a plugin. This repository holds the plugins maintained alongside core.
+First-party plugins for [kigumi](https://kigumi.sadman.xyz/kigumi), a minimal, plugin-first internal developer platform. Core stays small (routing, config, plugin lifecycle, identity signing); everything else, including login, is a plugin. This repository holds the plugins maintained alongside core.
 
 ## Plugins
 
@@ -70,7 +70,7 @@ Catalog sources are named `catalog-source-<where>` (`catalog-source-fs`, `catalo
 
 ## Layout
 
-One directory per plugin at the repository root, named after the plugin. Each plugin is its own Go module (`github.com/kigumi/kigumi-plugins/<plugin>`) with its own `README.md`, `Makefile` and tests. Plugins share no code with each other or with core; they talk to core only over the plugin protocol.
+One directory per plugin at the repository root, named after the plugin. Each plugin is its own Go module (`kigumi.sadman.xyz/kigumi-plugins/<plugin>`) with its own `README.md`, `Makefile` and tests. Plugins share no code with each other or with core; they talk to core only over the plugin protocol.
 
 The root `Makefile` runs the same target in every plugin directory that has a `Makefile`:
 
@@ -97,7 +97,7 @@ Core creates a private data directory for each managed plugin and passes it as `
 
 ## Writing a plugin
 
-A plugin is an HTTP server that speaks the kigumi plugin protocol. The full protocol is in sections 5 and 6 of the [kigumi specification](https://github.com/kigumi/kigumi/blob/main/SPEC.md). In short:
+A plugin is an HTTP server that speaks the kigumi plugin protocol. The full protocol is in sections 5 and 6 of the [kigumi specification](https://kigumi.sadman.xyz/kigumi) (`SPEC.md`). In short:
 
 - In managed mode, core starts the process with these environment variables: `KIGUMI_PLUGIN_NAME`, `KIGUMI_LISTEN` (`unix:<absolute socket path>`), `KIGUMI_CORE` (core's local URL, for capability calls and the identity JWKS at `/_kigumi/jwks`), `KIGUMI_BASE_URL` (core's public URL, for links shown to users), `KIGUMI_TOKEN`, `KIGUMI_CONFIG` (JSON) and `KIGUMI_DATA_DIR`.
 - `GET /_kigumi/manifest` returns the plugin manifest.

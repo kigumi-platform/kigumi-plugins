@@ -1,6 +1,6 @@
 # catalog-source-git
 
-Catalog source for [kigumi](https://github.com/kigumi/kigumi): it keeps a shallow clone of a git repository and hands the documents of its Backstage-style YAML files to the [`catalog`](../catalog/README.md) plugin through the `catalog-source.v1` capability. Like [`catalog-source-fs`](../catalog-source-fs/README.md) it has no mount, UI, API of its own or permissions; the catalog validates, merges and serves the documents, so entities here can refer to entities from other sources.
+Catalog source for [kigumi](https://kigumi.sadman.xyz/kigumi): it keeps a shallow clone of a git repository and hands the documents of its Backstage-style YAML files to the [`catalog`](../catalog/README.md) plugin through the `catalog-source.v1` capability. Like [`catalog-source-fs`](../catalog-source-fs/README.md) it has no mount, UI, API of its own or permissions; the catalog validates, merges and serves the documents, so entities here can refer to entities from other sources.
 
 **Runtime requirement:** the `git` command line on `PATH`. The plugin refuses to start without it.
 

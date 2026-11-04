@@ -1,6 +1,6 @@
 # catalog
 
-Software catalog for [kigumi](https://github.com/kigumi/kigumi). It merges the YAML documents of every catalog source (plugins providing `catalog-source.v1`, such as `catalog-source-fs` for a directory and `catalog-source-git` for a git repository) into one catalog, provides the `catalog.v1` capability (components, APIs, resources, systems, domains, groups and users) and serves a small read-only web UI at its mount, `/catalog`.
+Software catalog for [kigumi](https://kigumi.sadman.xyz/kigumi). It merges the YAML documents of every catalog source (plugins providing `catalog-source.v1`, such as `catalog-source-fs` for a directory and `catalog-source-git` for a git repository) into one catalog, provides the `catalog.v1` capability (components, APIs, resources, systems, domains, groups and users) and serves a small read-only web UI at its mount, `/catalog`.
 
 Pages use the kigumi shell when `ui-shell` is installed.
 

@@ -1,4 +1,4 @@
-module github.com/kigumi/kigumi-plugins/catalog-source-fs
+module kigumi.sadman.xyz/kigumi-plugins/catalog-source-fs
 
 go 1.27
 
