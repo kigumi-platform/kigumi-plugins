@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"golang.org/x/crypto/bcrypt"
 )
@@ -21,12 +22,14 @@ import (
 const (
 	pluginVersion = "0.1.0"
 	defaultTTL    = 12 * time.Hour
+	defaultLabel  = "Username and password"
 	maxBodyBytes  = 1 << 20
 )
 
 type config struct {
 	SessionTTL   time.Duration
 	SecureCookie bool
+	Label        string
 }
 
 type server struct {
@@ -107,6 +110,7 @@ func parseConfig(raw []byte) (*config, error) {
 	var in struct {
 		SessionTTL   *string `json:"sessionTTL"`
 		SecureCookie *bool   `json:"secureCookie"`
+		Label        *string `json:"label"`
 	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
@@ -116,7 +120,7 @@ func parseConfig(raw []byte) (*config, error) {
 	if dec.More() {
 		return nil, errors.New("invalid config: trailing data")
 	}
-	c := &config{SessionTTL: defaultTTL}
+	c := &config{SessionTTL: defaultTTL, Label: defaultLabel}
 	if in.SessionTTL != nil {
 		d, err := time.ParseDuration(*in.SessionTTL)
 		if err != nil || d <= 0 {
@@ -126,6 +130,12 @@ func parseConfig(raw []byte) (*config, error) {
 	}
 	if in.SecureCookie != nil {
 		c.SecureCookie = *in.SecureCookie
+	}
+	if in.Label != nil {
+		if n := utf8.RuneCountInString(*in.Label); n < 1 || n > 64 {
+			return nil, errors.New("invalid label: want 1 to 64 characters")
+		}
+		c.Label = *in.Label
 	}
 	return c, nil
 }
@@ -169,7 +179,14 @@ func (s *server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
 
+// handleManifest serves the manifest. auth.label follows the applied config,
+// which in managed mode is KIGUMI_CONFIG, applied before the server listens,
+// so core sees the configured label when it first reads the manifest.
 func (s *server) handleManifest(w http.ResponseWriter, r *http.Request) {
+	label := defaultLabel
+	if cfg := s.config(); cfg != nil {
+		label = cfg.Label
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"apiVersion":  "kigumi/v1",
 		"name":        "auth-basic",
@@ -179,12 +196,17 @@ func (s *server) handleManifest(w http.ResponseWriter, r *http.Request) {
 		"mount":       "/auth",
 		"runtime":     map[string]any{"localFs": true},
 		"ui":          map[string]any{"entry": "/login", "logout": "/logout"},
+		// Core asks this plugin about requests that carry its cookie, or an
+		// Authorization header (HTTP Basic), and strips the cookie from
+		// requests to other plugins.
+		"auth": map[string]any{"label": label, "cookies": []string{cookieName}, "anonymous": false},
 		"configSchema": map[string]any{
 			"type":                 "object",
 			"additionalProperties": false,
 			"properties": map[string]any{
 				"sessionTTL":   map[string]any{"type": "string", "default": "12h", "description": "Session lifetime as a Go duration, e.g. 12h"},
 				"secureCookie": map[string]any{"type": "boolean", "default": false, "description": "Mark the session cookie Secure; set true behind HTTPS"},
+				"label":        map[string]any{"type": "string", "minLength": 1, "maxLength": 64, "default": defaultLabel, "description": "Text of this login's button on the sign-in chooser"},
 			},
 		},
 	})

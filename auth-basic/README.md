@@ -4,7 +4,7 @@ Username and password login for [kigumi](https://github.com/kigumi/kigumi). It p
 
 Pages use the kigumi shell when `ui-shell` is installed.
 
-Use it for small teams and homelabs. For an organisation with an identity provider, use an `auth-sso`-style plugin instead.
+Use it for small teams and homelabs. For an organisation with an identity provider, use `auth-oidc` instead, or next to it: core asks every installed `auth.v1` provider in turn, so password users, SSO users and guests (`auth-guest`) can share one deployment, and with two or more logins the shell's sign-in page (`ui-shell`, `/home/login`) lets the user pick one.
 
 ## Where user data lives
 
@@ -43,6 +43,7 @@ Set in `kigumi.yml` under the plugin's `config`. There is nothing about users he
 |---|---|---|---|
 | `sessionTTL` | string (Go duration) | `12h` | How long a login stays valid. |
 | `secureCookie` | boolean | `false` | Mark the cookie `Secure`. Set `true` behind HTTPS. |
+| `label` | string, 1 to 64 characters | `Username and password` | Text of this login's button on the sign-in chooser. |
 
 ```yaml
 apiVersion: kigumi/v1
@@ -60,7 +61,8 @@ plugins:
 - Login: `<mount>/login?next=<path>` (default `/auth/login`; the mount is whatever kigumi mounts the plugin at). After a successful login the browser is redirected to `next`, which must be a local path (anything else, such as `//host` or `https://host`, becomes `/`).
 - Logout: `POST <mount>/logout` clears the cookie in the browser and redirects to `/`. Sessions are stateless, so a copied cookie stays valid until it expires or the user's password changes.
 - A session also ends when `sessionTTL` is lowered below its age, or when the user is removed.
-- The session cookie is `kigumi_session` with `Path=/`, `HttpOnly` and `SameSite=Lax`.
+- The session cookie is `kigumi_session` with `Path=/`, `HttpOnly` and `SameSite=Lax`. The manifest declares it (`auth.cookies`), so core asks this plugin about requests that carry it and strips it from requests to every other plugin. Core also asks this plugin about any request with an `Authorization` header (HTTP Basic below); it is not asked about anonymous requests (`auth.anonymous: false`).
+- The manifest's `auth.label` is the configured `label`. In managed mode core passes the config as `KIGUMI_CONFIG` before it reads the manifest, so the label applies at once. Core reads an external plugin's manifest before it pushes the config, so there the default label is shown.
 - API and CLI clients can send HTTP Basic credentials instead: `curl -u alice:secret https://host/api/...`. Core forwards the `Authorization` header to this plugin to resolve them.
 
 After 5 failed logins for a username within 15 minutes, that username is locked for 1 minute: form and Basic attempts fail, and the form shows the same "invalid username or password" error. A successful login resets the count. The counters are in memory and reset when the plugin restarts.

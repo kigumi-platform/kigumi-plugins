@@ -135,8 +135,35 @@ func TestManifest(t *testing.T) {
 	props, _ := schema["properties"].(map[string]any)
 	ttl, _ := props["sessionTTL"].(map[string]any)
 	sec, _ := props["secureCookie"].(map[string]any)
-	if ttl["type"] != "string" || ttl["default"] != "12h" || sec["type"] != "boolean" || sec["default"] != false || len(props) != 2 {
+	label, _ := props["label"].(map[string]any)
+	if ttl["type"] != "string" || ttl["default"] != "12h" || sec["type"] != "boolean" || sec["default"] != false || len(props) != 3 {
 		t.Errorf("props %v", props)
+	}
+	if label["type"] != "string" || label["default"] != "Username and password" || label["maxLength"] != float64(64) {
+		t.Errorf("label schema %v", label)
+	}
+	auth, _ := m["auth"].(map[string]any)
+	cookies, _ := auth["cookies"].([]any)
+	if auth["label"] != "Username and password" || auth["anonymous"] != false || len(cookies) != 1 || cookies[0] != "kigumi_session" {
+		t.Errorf("auth %v", m["auth"])
+	}
+}
+
+// The manifest's auth.label follows the applied config, so a label from
+// KIGUMI_CONFIG is what core reads.
+func TestManifestLabelFromConfig(t *testing.T) {
+	env := newUnconfiguredEnv(t)
+	if err := env.s.applyConfig([]byte(`{"label":"Staff password"}`)); err != nil {
+		t.Fatal(err)
+	}
+	var m struct {
+		Auth struct{ Label string } `json:"auth"`
+	}
+	if err := json.Unmarshal(env.do("GET", "/_kigumi/manifest", "", nil).Body.Bytes(), &m); err != nil {
+		t.Fatal(err)
+	}
+	if m.Auth.Label != "Staff password" {
+		t.Fatalf("label %q", m.Auth.Label)
 	}
 }
 
@@ -145,7 +172,7 @@ func TestHealthAndConfig(t *testing.T) {
 	if rec := env.do("GET", "/_kigumi/health", "", nil); rec.Code != 503 {
 		t.Fatalf("health before config: %d", rec.Code)
 	}
-	for _, bad := range []string{`{"sessionTTL":"soon"}`, `{"sessionTTL":"-1h"}`, `{"sessionTTL":"0s"}`, `{"sessionTTL":12}`, `{"secureCookie":"yes"}`, `{"users":[]}`, `not json`, `[]`, ``} {
+	for _, bad := range []string{`{"sessionTTL":"soon"}`, `{"sessionTTL":"-1h"}`, `{"sessionTTL":"0s"}`, `{"sessionTTL":12}`, `{"secureCookie":"yes"}`, `{"label":""}`, `{"label":"` + strings.Repeat("x", 65) + `"}`, `{"label":5}`, `{"users":[]}`, `not json`, `[]`, ``} {
 		if rec := env.do("PUT", "/_kigumi/config", bad, nil); rec.Code != 400 {
 			t.Errorf("config %q: %d", bad, rec.Code)
 		}
@@ -168,7 +195,7 @@ func TestHealthAndConfig(t *testing.T) {
 	if err := env.s.applyConfig([]byte(`{}`)); err != nil {
 		t.Fatal(err)
 	}
-	if c := env.s.config(); c.SessionTTL != 12*time.Hour || c.SecureCookie {
+	if c := env.s.config(); c.SessionTTL != 12*time.Hour || c.SecureCookie || c.Label != "Username and password" {
 		t.Fatalf("defaults %+v", c)
 	}
 }
