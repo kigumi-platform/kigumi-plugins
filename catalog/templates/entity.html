@@ -2,7 +2,13 @@
 {{define "content"}}
 {{with .Entity}}
 {{template "entityhead" $}}
-<h2>Metadata</h2>
+{{if $.Cards}}<div class="ext-cards">
+{{range $.Cards}}<section class="ext-card" aria-label="{{.Title}}">
+<h2>{{.Title}}</h2>
+<div class="ext" data-k-module="{{.ModuleURL}}">{{.Element $.Entity.Ref}}</div>
+</section>
+{{end}}</div>
+{{end}}<h2>Metadata</h2>
 <dl>
 <dt>Kind</dt><dd>{{.Kind}}</dd>
 <dt>Name</dt><dd>{{.Metadata.Name}}</dd>

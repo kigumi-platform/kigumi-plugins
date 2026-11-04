@@ -18,14 +18,23 @@ import (
 //go:embed templates/*.html
 var templateFS embed.FS
 
+//go:embed web/extensions.js
+var extensionsJS []byte
+
+// pageCSP lets pages run scripts from the site only: no inline scripts or
+// event handlers, so markup an extension renders from entity data cannot run
+// code. shell.js adds inline speculation rules.
+const pageCSP = "default-src 'self'; script-src 'self' 'inline-speculation-rules'; style-src 'self' 'unsafe-inline'; " +
+	"img-src 'self' data:; font-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+
 const fallbackPrefix = "/catalog"
 
 // pages are parsed once; each is the layout plus one page template.
 var pages = func() map[string]*template.Template {
 	m := map[string]*template.Template{}
-	for _, name := range []string{"list", "entity", "source", "relations", "dependencies", "problems", "notfound", "forbidden", "unavailable"} {
+	for _, name := range []string{"list", "entity", "source", "relations", "dependencies", "extension", "problems", "notfound", "forbidden", "unavailable"} {
 		files := []string{"templates/layout.html", "templates/" + name + ".html"}
-		if name == "entity" || name == "relations" || name == "dependencies" {
+		if name == "entity" || name == "relations" || name == "dependencies" || name == "extension" {
 			files = append(files, "templates/entityhead.html")
 		}
 		m[name] = template.Must(template.ParseFS(templateFS, files...))
@@ -58,11 +67,16 @@ type view struct {
 	// Format is "yaml" or "json" and Source the entity in it, on the source page.
 	Format, Source string
 
-	// Tab is the entity tab shown: "" (overview), "relations" or "dependencies".
-	Tab   string
-	Graph *graphView
-	Depth int
-	Deps  []depSection
+	// Tab is the entity tab shown: "" (overview), "relations", "dependencies"
+	// or an extension's "<plugin>/<id>".
+	Tab string
+	// ExtTabs are the extension tabs, Cards the extension cards on the
+	// Overview tab and Ext the extension the page shows (see extensions.go).
+	ExtTabs, Cards []*extension
+	Ext            *extension
+	Graph          *graphView
+	Depth          int
+	Deps           []depSection
 
 	reads *readSet
 }
@@ -129,6 +143,7 @@ func (s *server) serveUI(w http.ResponseWriter, r *http.Request) {
 			spec = []byte(err.Error())
 		}
 		v.SpecYAML = string(spec)
+		s.addExtensions(r, v, identity)
 		for _, rel := range e.Relations {
 			rv := relView{Type: rel.Type, Target: rel.TargetRef}
 			if t := x.get(rel.TargetRef); t != nil {
@@ -143,6 +158,13 @@ func (s *server) serveUI(w http.ResponseWriter, r *http.Request) {
 		s.relationsPage(w, r, x, v, identity, segs[:3])
 	case len(segs) == 4 && segs[3] == "dependencies":
 		s.dependenciesPage(w, r, x, v, identity, segs[:3])
+	case len(segs) == 6 && segs[3] == "-":
+		s.extensionPage(w, r, x, v, identity, segs)
+	case rest == "/assets/extensions.js":
+		h := w.Header()
+		h.Set("Content-Type", "text/javascript; charset=utf-8")
+		h.Set("Cache-Control", "no-cache")
+		w.Write(extensionsJS)
 	default:
 		render(w, http.StatusNotFound, "notfound", v)
 	}
@@ -252,6 +274,7 @@ func (s *server) relationsPage(w http.ResponseWriter, r *http.Request, x *index,
 		return
 	}
 	v.Tab, v.Depth = "relations", depth
+	s.addExtensions(r, v, identity)
 	v.Graph = buildGraph(x, v.reads, x.get(e.Ref()), depth, v.Prefix)
 	render(w, http.StatusOK, "relations", v)
 }
@@ -284,6 +307,7 @@ func (s *server) dependenciesPage(w http.ResponseWriter, r *http.Request, x *ind
 		return
 	}
 	v.Tab = "dependencies"
+	s.addExtensions(r, v, identity)
 	for _, g := range depGroups {
 		sec := depSection{Title: g.title}
 		for _, rel := range e.Relations { // redacted: unreadable targets are gone
@@ -389,8 +413,44 @@ func render(w http.ResponseWriter, code int, page string, v *view) {
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Content-Security-Policy", pageCSP)
 	w.WriteHeader(code)
 	w.Write(buf.Bytes())
+}
+
+// addExtensions puts the extensions that apply to the page's entity into v.
+func (s *server) addExtensions(r *http.Request, v *view, identity string) {
+	for _, x := range s.extensionsFor(r.Context(), identity, v.Entity) {
+		if x.Placement == "tab" {
+			v.ExtTabs = append(v.ExtTabs, x)
+		} else {
+			v.Cards = append(v.Cards, x)
+		}
+	}
+}
+
+// extensionPage shows an extension tab: segs are kind, namespace, name, "-",
+// plugin and extension id.
+func (s *server) extensionPage(w http.ResponseWriter, r *http.Request, x *index, v *view, identity string, segs []string) {
+	if s.uiEntity(w, r, x, v, identity, segs[:3], 0) == nil {
+		return
+	}
+	s.addExtensions(r, v, identity)
+	for _, t := range v.ExtTabs {
+		if t.Plugin == segs[4] && t.ID == segs[5] {
+			v.Ext, v.Tab = t, t.Plugin+"/"+t.ID
+		}
+	}
+	if v.Ext == nil {
+		render(w, http.StatusNotFound, "notfound", v)
+		return
+	}
+	render(w, http.StatusOK, "extension", v)
+}
+
+// ExtHref is the link to an extension tab of e.
+func (v *view) ExtHref(e *Entity, x *extension) string {
+	return entityHref(v.Prefix, e) + "/-/" + x.Plugin + "/" + x.ID
 }
 
 // href returns the link for an entity; used by templates.

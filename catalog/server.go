@@ -58,6 +58,8 @@ type server struct {
 	sourceCore   string
 	sourceClient *http.Client
 
+	extensions extensionCache // catalog-entity-ui.v1 answers (see extensions.go)
+
 	mu     sync.Mutex
 	cur    *poller
 	cancel context.CancelFunc // stops the current poll loop
@@ -257,7 +259,7 @@ func (s *server) handleManifest(w http.ResponseWriter, r *http.Request) {
 		"description": "Software catalog merged from every catalog-source.v1 provider, with a read-only UI",
 		"provides":    []string{"catalog.v1"},
 		"requires":    []string{"catalog-source.v1"},
-		"optional":    []string{"permission.v1"},
+		"optional":    []string{"permission.v1", extensionCapability},
 		"mount":       "/catalog",
 		"ui":          map[string]any{"entry": "/", "nav": map[string]any{"label": "Catalog", "icon": "list", "order": 10}},
 		"configSchema": map[string]any{

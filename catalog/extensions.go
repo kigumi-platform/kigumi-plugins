@@ -1,0 +1,307 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"html/template"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/url"
+	"regexp"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+	"unicode/utf8"
+)
+
+// Entity extensions: tabs and Overview cards that catalog-entity-ui.v1
+// providers add to entity pages. The providers the user may access are
+// listed through core on each page; each provider's extension list is cached
+// and asked again with If-None-Match once it is extensionTTL old.
+
+const (
+	extensionCapability = "catalog-entity-ui.v1"
+	extensionTTL        = 10 * time.Second
+	extensionTimeout    = 2 * time.Second
+	maxExtensions       = 16
+	maxExtensionAnswer  = 1 << 20
+)
+
+var (
+	extensionIDRE = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
+	elementRE     = regexp.MustCompile(`^[a-z][a-z0-9]*(-[a-z0-9]+)+$`)
+)
+
+type extensionMatch struct {
+	Kinds       []string          `json:"kinds"`
+	Types       []string          `json:"types"`
+	Annotations map[string]string `json:"annotations"`
+}
+
+// extension is one tab or card, with the plugin and mount it comes from.
+type extension struct {
+	Plugin, Mount string
+	ID            string         `json:"id"`
+	Title         string         `json:"title"`
+	Placement     string         `json:"placement"`
+	Module        string         `json:"module"`
+	Tag           string         `json:"element"`
+	Match         extensionMatch `json:"match"`
+}
+
+// matches reports whether the extension applies to e.
+func (x *extension) matches(e *Entity) bool {
+	m := x.Match
+	if len(m.Kinds) > 0 && !slices.ContainsFunc(m.Kinds, func(k string) bool { return strings.EqualFold(k, e.Kind) }) {
+		return false
+	}
+	if len(m.Types) > 0 {
+		t, _ := e.Spec["type"].(string)
+		if !slices.Contains(m.Types, t) {
+			return false
+		}
+	}
+	for k, want := range m.Annotations {
+		got, ok := e.Metadata.Annotations[k]
+		if !ok || want != "*" && got != want {
+			return false
+		}
+	}
+	return true
+}
+
+// Element is the extension's custom element for the entity ref, with its
+// attributes. The name was checked against elementRE, so it is safe to
+// write unescaped; the attribute values are escaped.
+func (x *extension) Element(ref string) template.HTML {
+	esc := template.HTMLEscapeString
+	return template.HTML("<" + x.Tag + ` entity-ref="` + esc(ref) + `" base-path="` + esc(strings.TrimRight(x.Mount, "/")) +
+		`" api-base="` + esc(x.APIBase()) + `"></` + x.Tag + ">")
+}
+
+// ModuleURL is where the browser imports the extension's module from.
+func (x *extension) ModuleURL() string { return strings.TrimRight(x.Mount, "/") + x.Module }
+
+// APIBase is the plugin's API prefix.
+func (x *extension) APIBase() string { return "/api" + strings.TrimRight(x.Mount, "/") }
+
+// extensionCache holds each provider's last good extension list.
+type extensionCache struct {
+	mu   sync.Mutex
+	byPl map[string]*extensionEntry
+}
+
+type extensionEntry struct {
+	mu      sync.Mutex // one refresh at a time per provider
+	etag    string
+	items   []extension
+	fetched time.Time
+}
+
+func (c *extensionCache) entry(plugin string) *extensionEntry {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.byPl == nil {
+		c.byPl = map[string]*extensionEntry{}
+	}
+	e := c.byPl[plugin]
+	if e == nil {
+		e = &extensionEntry{}
+		c.byPl[plugin] = e
+	}
+	return e
+}
+
+type extensionProvider struct {
+	Name   string `json:"name"`
+	Status string `json:"status"`
+	Mount  string `json:"mount"`
+}
+
+// extensionsFor returns the extensions that apply to e for the user whose
+// X-Kigumi-Identity is identity, tabs and cards in provider order. Failures
+// only leave extensions out; the entity page always renders.
+func (s *server) extensionsFor(ctx context.Context, identity string, e *Entity) []*extension {
+	if s.core == "" {
+		return nil
+	}
+	providers, err := s.extensionProviders(ctx, identity)
+	if err != nil {
+		slog.Warn("cannot list entity extensions", "err", err)
+		return nil
+	}
+	lists := make([][]extension, len(providers))
+	var wg sync.WaitGroup
+	for i, p := range providers {
+		if p.Mount == "" || p.Status != "ready" && p.Status != "degraded" {
+			continue
+		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			lists[i] = s.providerExtensions(ctx, p)
+		}()
+	}
+	wg.Wait()
+	var out []*extension
+	for _, l := range lists {
+		for i := range l {
+			if l[i].matches(e) {
+				out = append(out, &l[i])
+			}
+		}
+	}
+	return out
+}
+
+// extensionGet calls core with the catalog's token and, when identity is
+// set, the user's identity.
+func (s *server) extensionGet(ctx context.Context, path, identity string, hdr http.Header) (*http.Response, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.core+path, nil)
+	if err != nil {
+		return nil, err
+	}
+	for k, v := range hdr {
+		req.Header[k] = v
+	}
+	req.Header.Set("Authorization", "Bearer "+s.coreToken)
+	if identity != "" {
+		req.Header.Set("X-Kigumi-Identity", identity)
+	}
+	resp, err := s.client.Do(req)
+	if err != nil {
+		var ue *url.Error
+		if errors.As(err, &ue) {
+			err = ue.Err
+		}
+		return nil, err
+	}
+	return resp, nil
+}
+
+// extensionProviders lists the providers the user may access.
+func (s *server) extensionProviders(ctx context.Context, identity string) ([]extensionProvider, error) {
+	ctx, cancel := context.WithTimeout(ctx, extensionTimeout)
+	defer cancel()
+	resp, err := s.extensionGet(ctx, "/_kigumi/providers/"+extensionCapability, identity, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxListResponse))
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode != http.StatusOK {
+		return nil, answerError(resp.StatusCode, raw)
+	}
+	var out struct {
+		Items []extensionProvider `json:"items"`
+	}
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return nil, fmt.Errorf("malformed provider list: %v", err)
+	}
+	return out.Items, nil
+}
+
+// providerExtensions returns p's extensions, from the cache while fresh.
+// When asking fails the last good list is kept.
+func (s *server) providerExtensions(ctx context.Context, p extensionProvider) []extension {
+	c := s.extensions.entry(p.Name)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	now := s.now()
+	if c.fetched.IsZero() || now.Sub(c.fetched) >= extensionTTL {
+		items, etag, err := s.fetchExtensions(ctx, p, c.etag)
+		switch {
+		case err != nil:
+			slog.Warn("entity extensions unavailable", "plugin", p.Name, "err", err)
+		case items == nil: // 304
+			c.fetched = now
+		default:
+			c.items, c.etag, c.fetched = items, etag, now
+		}
+	}
+	// A copy, with the mount core reported for this page.
+	out := slices.Clone(c.items)
+	for i := range out {
+		out[i].Mount = p.Mount
+	}
+	return out
+}
+
+// fetchExtensions asks p for its extensions. With etag set and the answer
+// unchanged it returns nil items and no error. Invalid entries are left out.
+func (s *server) fetchExtensions(ctx context.Context, p extensionProvider, etag string) ([]extension, string, error) {
+	ctx, cancel := context.WithTimeout(ctx, extensionTimeout)
+	defer cancel()
+	hdr := http.Header{}
+	if etag != "" {
+		hdr.Set("If-None-Match", etag)
+	}
+	resp, err := s.extensionGet(ctx, "/_kigumi/cap/"+extensionCapability+"@"+url.PathEscape(p.Name)+"/extensions", "", hdr)
+	if err != nil {
+		return nil, "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusNotModified && etag != "" {
+		return nil, "", nil
+	}
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxExtensionAnswer+1))
+	if err != nil {
+		return nil, "", err
+	}
+	if resp.StatusCode != http.StatusOK {
+		return nil, "", answerError(resp.StatusCode, raw)
+	}
+	if len(raw) > maxExtensionAnswer {
+		return nil, "", errors.New("answer too large")
+	}
+	var out struct {
+		Items []extension `json:"items"`
+	}
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return nil, "", fmt.Errorf("malformed extension list: %v", err)
+	}
+	items := []extension{}
+	for i, x := range out.Items {
+		if len(items) == maxExtensions {
+			slog.Warn("entity extensions beyond the limit ignored", "plugin", p.Name, "limit", maxExtensions)
+			break
+		}
+		x.Plugin = p.Name
+		if msg := x.problem(); msg != "" {
+			slog.Warn("entity extension ignored", "plugin", p.Name, "index", i, "problem", msg)
+			continue
+		}
+		if slices.ContainsFunc(items, func(y extension) bool { return y.ID == x.ID }) {
+			slog.Warn("entity extension ignored", "plugin", p.Name, "index", i, "problem", "duplicate id "+x.ID)
+			continue
+		}
+		items = append(items, x)
+	}
+	return items, resp.Header.Get("ETag"), nil
+}
+
+// problem says what is wrong with an extension the provider sent, or "".
+func (x *extension) problem() string {
+	n := utf8.RuneCountInString(x.Title)
+	switch {
+	case !extensionIDRE.MatchString(x.ID):
+		return "malformed id"
+	case n < 1 || n > 40:
+		return "title must be 1 to 40 characters"
+	case x.Placement != "tab" && x.Placement != "card":
+		return "placement must be tab or card"
+	case !elementRE.MatchString(x.Tag) || !strings.HasPrefix(x.Tag, x.Plugin+"-"):
+		return "element must be a custom element name starting with " + x.Plugin + "-"
+	case !strings.HasPrefix(x.Module, "/") || strings.ContainsAny(x.Module, "?#\\") ||
+		slices.ContainsFunc(strings.Split(x.Module[1:], "/"), func(seg string) bool { return seg == "" || seg == "." || seg == ".." }):
+		return "module must be a path under the mount"
+	}
+	return ""
+}

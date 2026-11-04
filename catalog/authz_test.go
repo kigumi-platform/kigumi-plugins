@@ -428,7 +428,7 @@ func TestManifestOptionalPermission(t *testing.T) {
 	rec := call(s, "GET", "/_kigumi/manifest", "", testToken)
 	var m map[string]any
 	json.Unmarshal(rec.Body.Bytes(), &m)
-	if o, _ := m["optional"].([]any); len(o) != 1 || o[0] != "permission.v1" {
+	if o, _ := m["optional"].([]any); len(o) != 2 || o[0] != "permission.v1" || o[1] != "catalog-entity-ui.v1" {
 		t.Fatalf("%v", m["optional"])
 	}
 }

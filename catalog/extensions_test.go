@@ -1,0 +1,310 @@
+package main
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+// extCore stands in for core's catalog-entity-ui.v1 provider list and calls.
+type extCore struct {
+	srv *httptest.Server
+
+	mu        sync.Mutex
+	providers []map[string]string // as listed, before access filtering
+	denied    map[string]bool     // providers the user may not access
+	answers   map[string]string   // plugin -> extensions answer
+	status    map[string]int      // plugin -> status to answer with
+	calls     map[string]int      // extensions calls per plugin
+	identity  []string            // X-Kigumi-Identity of each provider listing
+}
+
+func newExtCore(t *testing.T, s *server) *extCore {
+	t.Helper()
+	c := &extCore{denied: map[string]bool{}, answers: map[string]string{}, status: map[string]int{}, calls: map[string]int{}}
+	c.srv = httptest.NewServer(http.HandlerFunc(c.handle))
+	t.Cleanup(c.srv.Close)
+	s.core = c.srv.URL
+	return c
+}
+
+func (c *extCore) handle(w http.ResponseWriter, r *http.Request) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if r.Header.Get("Authorization") != "Bearer "+testToken {
+		w.WriteHeader(401)
+		return
+	}
+	switch {
+	case r.URL.Path == "/_kigumi/providers/catalog-entity-ui.v1":
+		id := r.Header.Get("X-Kigumi-Identity")
+		c.identity = append(c.identity, id)
+		items := []map[string]string{}
+		for _, p := range c.providers {
+			if id == "" || !c.denied[p["name"]] {
+				items = append(items, p)
+			}
+		}
+		json.NewEncoder(w).Encode(map[string]any{"items": items})
+	case strings.HasPrefix(r.URL.Path, "/_kigumi/cap/catalog-entity-ui.v1@"):
+		name := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/_kigumi/cap/catalog-entity-ui.v1@"), "/extensions")
+		c.calls[name]++
+		if r.Header.Get("X-Kigumi-Identity") != "" {
+			w.WriteHeader(400) // extension lists are asked as the catalog itself
+			return
+		}
+		if st := c.status[name]; st != 0 {
+			w.WriteHeader(st)
+			w.Write([]byte(`{"error":{"code":"provider_unavailable","message":"x"}}`))
+			return
+		}
+		body := c.answers[name]
+		etag := `"` + string(rune('a'+len(body)%26)) + `"`
+		w.Header().Set("ETag", etag)
+		if r.Header.Get("If-None-Match") == etag {
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
+		w.Write([]byte(body))
+	default:
+		w.WriteHeader(404)
+		w.Write([]byte(`{"error":{"code":"capability_not_found","message":"x"}}`))
+	}
+}
+
+func (c *extCore) set(f func(c *extCore)) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	f(c)
+}
+
+const argoExtensions = `{"items": [
+  {"id": "deploys", "title": "Deployments", "placement": "tab", "module": "/assets/tab.js", "element": "argo-deploys",
+   "match": {"kinds": ["component"], "annotations": {"argo/app": "*"}}},
+  {"id": "status", "title": "Argo status", "placement": "card", "module": "/assets/card.js", "element": "argo-status",
+   "match": {"kinds": ["Component"]}},
+  {"id": "bad", "title": "Bad", "placement": "card", "module": "/x.js", "element": "other-plugin-el", "match": {}}
+]}`
+
+const docsExtensions = `{"items": [
+  {"id": "definition", "title": "Definition", "placement": "tab", "module": "/def.js", "element": "docs-definition",
+   "match": {"kinds": ["api"]}}
+]}`
+
+func extServer(t *testing.T) (*server, *extCore) {
+	t.Helper()
+	s := uiServer(t)
+	c := newExtCore(t, s)
+	c.set(func(c *extCore) {
+		c.providers = []map[string]string{
+			{"name": "argo", "status": "ready", "mount": "/argo"},
+			{"name": "docs", "status": "ready", "mount": "/tools/docs"},
+		}
+		c.answers["argo"], c.answers["docs"] = argoExtensions, docsExtensions
+	})
+	return s, c
+}
+
+func TestExtensionMatch(t *testing.T) {
+	e := &Entity{Kind: "Component", Spec: map[string]any{"type": "service"}}
+	e.Metadata.Annotations = map[string]string{"argo/app": "pay", "tier": "1"}
+	for _, tt := range []struct {
+		name string
+		m    extensionMatch
+		want bool
+	}{
+		{"empty", extensionMatch{}, true},
+		{"kind without case", extensionMatch{Kinds: []string{"api", "component"}}, true},
+		{"other kind", extensionMatch{Kinds: []string{"api"}}, false},
+		{"type", extensionMatch{Types: []string{"service"}}, true},
+		{"type is exact", extensionMatch{Types: []string{"Service"}}, false},
+		{"annotation present", extensionMatch{Annotations: map[string]string{"argo/app": "*"}}, true},
+		{"annotation value", extensionMatch{Annotations: map[string]string{"tier": "1"}}, true},
+		{"annotation other value", extensionMatch{Annotations: map[string]string{"tier": "2"}}, false},
+		{"annotation missing", extensionMatch{Annotations: map[string]string{"x": "*"}}, false},
+		{"all fields", extensionMatch{Kinds: []string{"component"}, Types: []string{"service"}, Annotations: map[string]string{"tier": "1"}}, true},
+		{"one field fails", extensionMatch{Kinds: []string{"component"}, Types: []string{"website"}}, false},
+	} {
+		x := &extension{Match: tt.m}
+		if got := x.matches(e); got != tt.want {
+			t.Errorf("%s: %v", tt.name, got)
+		}
+	}
+}
+
+func TestExtensionProblems(t *testing.T) {
+	ok := extension{Plugin: "argo", ID: "a", Title: "T", Placement: "tab", Module: "/m.js", Tag: "argo-x"}
+	if msg := ok.problem(); msg != "" {
+		t.Fatal(msg)
+	}
+	for name, f := range map[string]func(x *extension){
+		"id":              func(x *extension) { x.ID = "A" },
+		"empty title":     func(x *extension) { x.Title = "" },
+		"long title":      func(x *extension) { x.Title = strings.Repeat("x", 41) },
+		"placement":       func(x *extension) { x.Placement = "side" },
+		"foreign element": func(x *extension) { x.Tag = "docs-x" },
+		"bad element":     func(x *extension) { x.Tag = "argo-x><script" },
+		"no hyphen":       func(x *extension) { x.Tag = "argo" },
+		"relative module": func(x *extension) { x.Module = "m.js" },
+		"dot segment":     func(x *extension) { x.Module = "/a/../m.js" },
+		"scheme-relative": func(x *extension) { x.Module = "//evil.example/m.js" },
+		"query":           func(x *extension) { x.Module = "/m.js?x" },
+		"backslash":       func(x *extension) { x.Module = `/\evil.example/m.js` },
+	} {
+		x := ok
+		f(&x)
+		if x.problem() == "" {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+}
+
+func TestExtensionTabsAndCards(t *testing.T) {
+	s, c := extServer(t)
+	body := func(t *testing.T, path string) string {
+		t.Helper()
+		rec := get(s, path, "X-Kigumi-Identity", "user-token")
+		if rec.Code != 200 {
+			t.Fatalf("%s: %d", path, rec.Code)
+		}
+		return rec.Body.String()
+	}
+
+	t.Run("component overview gets the card, not the unmatched tab", func(t *testing.T) {
+		b := body(t, "/catalog/component/default/payments")
+		for _, want := range []string{
+			`<script type="module" src="/catalog/assets/extensions.js">`,
+			`<h2>Argo status</h2>`,
+			`data-k-module="/argo/assets/card.js"><argo-status entity-ref="component:default/payments" base-path="/argo" api-base="/api/argo"></argo-status>`,
+		} {
+			if !strings.Contains(b, want) {
+				t.Errorf("missing %q", want)
+			}
+		}
+		for _, unwanted := range []string{"Deployments", "other-plugin-el", "Definition"} {
+			if strings.Contains(b, unwanted) {
+				t.Errorf("has %q", unwanted)
+			}
+		}
+	})
+	t.Run("api gets a tab on every entity tab page", func(t *testing.T) {
+		for _, p := range []string{"", "/relations", "/dependencies"} {
+			b := body(t, "/catalog/api/ext/bank-api"+p)
+			if !strings.Contains(b, `<a href="/catalog/api/ext/bank-api/-/docs/definition">Definition</a>`) {
+				t.Errorf("%s: no tab", p)
+			}
+			if strings.Contains(b, "extensions.js") {
+				t.Errorf("%s: loader without extensions to load", p)
+			}
+		}
+	})
+	t.Run("tab page", func(t *testing.T) {
+		b := body(t, "/catalog/api/ext/bank-api/-/docs/definition")
+		for _, want := range []string{
+			`<a href="/catalog/api/ext/bank-api/-/docs/definition" aria-current="page">Definition</a>`,
+			`<script type="module" src="/catalog/assets/extensions.js">`,
+			`data-k-module="/tools/docs/def.js"><docs-definition entity-ref="api:ext/bank-api" base-path="/tools/docs" api-base="/api/tools/docs"></docs-definition>`,
+		} {
+			if !strings.Contains(b, want) {
+				t.Errorf("missing %q", want)
+			}
+		}
+	})
+	t.Run("tab that does not apply or does not exist", func(t *testing.T) {
+		for _, p := range []string{
+			"/catalog/component/default/payments/-/docs/definition",
+			"/catalog/api/ext/bank-api/-/docs/nope",
+			"/catalog/api/ext/bank-api/-/ghost/definition",
+		} {
+			if rec := get(s, p, "X-Kigumi-Identity", "user-token"); rec.Code != 404 {
+				t.Errorf("%s: %d", p, rec.Code)
+			}
+		}
+	})
+	t.Run("providers are listed with the user's identity", func(t *testing.T) {
+		c.set(func(c *extCore) { c.identity = nil })
+		body(t, "/catalog/api/ext/bank-api")
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		if len(c.identity) != 1 || c.identity[0] != "user-token" {
+			t.Fatalf("%v", c.identity)
+		}
+	})
+	t.Run("plugins the user may not access are left out", func(t *testing.T) {
+		c.set(func(c *extCore) { c.denied["docs"] = true })
+		defer c.set(func(c *extCore) { delete(c.denied, "docs") })
+		if b := body(t, "/catalog/api/ext/bank-api"); strings.Contains(b, "Definition") {
+			t.Error("tab of a denied plugin")
+		}
+		if rec := get(s, "/catalog/api/ext/bank-api/-/docs/definition", "X-Kigumi-Identity", "user-token"); rec.Code != 404 {
+			t.Errorf("denied tab page: %d", rec.Code)
+		}
+	})
+	t.Run("a failing provider leaves the page and other extensions alone", func(t *testing.T) {
+		s.extensions = extensionCache{}
+		c.set(func(c *extCore) { c.status["argo"] = 503 })
+		defer c.set(func(c *extCore) { delete(c.status, "argo") })
+		b := body(t, "/catalog/api/ext/bank-api")
+		if !strings.Contains(b, "Definition") {
+			t.Error("other provider's tab missing")
+		}
+	})
+	t.Run("pages send a strict CSP", func(t *testing.T) {
+		csp := get(s, "/catalog/api/ext/bank-api").Header().Get("Content-Security-Policy")
+		if !strings.Contains(csp, "script-src 'self' 'inline-speculation-rules';") || strings.Contains(csp, "unsafe-eval") {
+			t.Errorf("csp %q", csp)
+		}
+	})
+	t.Run("loader script", func(t *testing.T) {
+		rec := get(s, "/catalog/assets/extensions.js")
+		if rec.Code != 200 || !strings.HasPrefix(rec.Header().Get("Content-Type"), "text/javascript") || !strings.Contains(rec.Body.String(), "import(url)") {
+			t.Fatalf("%d %s", rec.Code, rec.Header().Get("Content-Type"))
+		}
+	})
+}
+
+func TestExtensionCache(t *testing.T) {
+	s, c := extServer(t)
+	now := time.Unix(1_000_000, 0)
+	s.now = func() time.Time { return now }
+	page := func() string { return get(s, "/catalog/api/ext/bank-api", "X-Kigumi-Identity", "u").Body.String() }
+	calls := func() int {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		return c.calls["docs"]
+	}
+
+	page()
+	page()
+	if n := calls(); n != 1 {
+		t.Fatalf("calls within the TTL: %d", n)
+	}
+	now = now.Add(extensionTTL)
+	page()
+	if n := calls(); n != 2 {
+		t.Fatalf("calls after the TTL: %d", n)
+	}
+	c.set(func(c *extCore) {
+		c.answers["docs"] = strings.Replace(docsExtensions, `"Definition"`, `"Spec viewer"`, 1)
+	})
+	now = now.Add(extensionTTL)
+	if b := page(); !strings.Contains(b, "Spec viewer") {
+		t.Error("change not picked up")
+	}
+	c.set(func(c *extCore) { c.status["docs"] = 503 })
+	now = now.Add(extensionTTL)
+	if b := page(); !strings.Contains(b, "Spec viewer") {
+		t.Error("last good answer dropped on failure")
+	}
+}
+
+func TestExtensionsWithoutCore(t *testing.T) {
+	s := uiServer(t) // s.core is empty
+	if b := get(s, "/catalog/api/ext/bank-api").Body.String(); strings.Contains(b, "/-/") {
+		t.Error("extension tab without core")
+	}
+}

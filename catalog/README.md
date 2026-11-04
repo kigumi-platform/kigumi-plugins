@@ -173,14 +173,24 @@ If no plugin provides `permission.v1` (core answers `404 capability_not_found`) 
 
 ## UI
 
-Server-rendered HTML with no JavaScript of its own (the ui-shell plugin, when present, adds the frame and the copy buttons). Links are built from `X-Forwarded-Prefix` (fallback `/catalog`).
+Server-rendered HTML (the ui-shell plugin, when present, adds the frame and the copy buttons). Its only script loads other plugins' entity extensions (below). Links are built from `X-Forwarded-Prefix` (fallback `/catalog`). Pages send a `Content-Security-Policy` that allows scripts from the site only, with no inline scripts or event handlers.
 
 - `/catalog/` lists entities, 50 a page (`?page=2`; Previous and Next links keep the filters and search). A filter panel beside the table (a collapsed "Filters" block above it on narrow screens) narrows the list by kind, type, owner, lifecycle, tag and, when entities span more than one namespace, namespace (`?kind=Component&type=service&owner=group:default/dev&lifecycle=production&tag=java&namespace=default`, matched like the API's filters; an owner that is not a valid ref matches nothing). Each dropdown counts the readable entities per value, within the chosen kind (Kind counts all readable entities), and offers only owners the user may read; a dropdown with no values is left out. With the ui-shell a change applies at once (`data-k-autosubmit`); without JavaScript an Apply button submits them (it is hidden in a `<noscript>` when scripts run). The box above the table searches (`?q=`) within the filters; "Clear filters" keeps the search.
 - `/catalog/<kind>/<namespace>/<name>` shows an entity: metadata, spec as YAML and relations as links. Tabs lead to its relations graph and dependencies. The `⋮` menu by the title views the source, downloads it or copies the entity ref.
 - `/catalog/<kind>/<namespace>/<name>/relations` draws the entity and its neighbours as a graph, one relation deep or two with `?depth=2`. Each node is coloured by kind (Component blue, API violet, Resource orange, System green, Domain cyan, Group pink, User amber, any other kind grey) and shows its `spec.type`; one arrow joins each node to the one it was reached from, labelled with the relation between them in its forward form (`ownedBy` for an `ownedBy`/`ownerOf` pair). Click a node to explore from it. Refs that are not in the catalog show dashed; past 40 entities the rest are counted, not drawn.
 - `/catalog/<kind>/<namespace>/<name>/dependencies` lists what the entity depends on, what depends on it, and the APIs it provides and consumes (or, for an API, its providers and consumers), with kind, type, lifecycle and owner.
 - `/catalog/<kind>/<namespace>/<name>/source` shows the whole entity as the API returns it (relations included, redacted like the API), as YAML or with `?format=json` as JSON. Add `raw=1` for the bare document (`application/yaml` or `application/json`).
+- `/catalog/<kind>/<namespace>/<name>/-/<plugin>/<id>` is a tab another plugin adds (below).
 - `/catalog/problems` lists problems. When there are any and the user may read them, the entity list shows their count as a badge by its title, linking here.
+
+### Entity extensions
+
+Other plugins add tabs and Overview cards to entity pages by providing `catalog-entity-ui.v1` ([contract](https://kigumi.sadman.xyz/kigumi/spec/capabilities/catalog-entity-ui.v1/openapi.yml)); installing such a plugin is all it takes. On each entity page the catalog asks core for the providers the user may access, takes each one's extension list (cached, asked again with `If-None-Match` every 10 s; on failure the last good list stays) and keeps those whose `match` selects the entity:
+
+- a `tab` is listed after Dependencies and opens its own page with the entity header;
+- a `card` is a titled box on the Overview tab, beside other plugins' cards.
+
+The page imports the extension's module from `<mount><module>` and places its custom element with `entity-ref`, `base-path` and `api-base`. Each module is imported on its own: one that fails shows "This extension could not be loaded." in its place only. Extensions with a malformed `id`, `title`, `placement` or `module`, or an `element` not starting with `<plugin>-`, are ignored and logged; at most 16 per plugin.
 
 The header shows the signed-in user, read from the `X-Kigumi-Identity` token for display only (nothing is decided from it), or `guest`.
 
