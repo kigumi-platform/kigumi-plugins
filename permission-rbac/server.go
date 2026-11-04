@@ -208,6 +208,7 @@ func (s *server) handleManifest(w http.ResponseWriter, r *http.Request) {
 		"mount":       fallbackPrefix,
 		"runtime":     map[string]any{"localFs": true},
 		"ui":          map[string]any{"entry": "/", "nav": map[string]any{"label": "Permissions", "icon": "shield", "order": 90}},
+		"api":         map[string]any{"openapi": "/openapi.yml"},
 		"configSchema": map[string]any{
 			"type":                 "object",
 			"additionalProperties": false,

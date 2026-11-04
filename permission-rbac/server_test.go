@@ -60,9 +60,13 @@ func TestManifest(t *testing.T) {
 			Nav   struct{ Label string }
 		}
 		ConfigSchema map[string]any
+		API          struct{ OpenAPI string }
 	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &m); err != nil {
 		t.Fatal(err)
+	}
+	if m.API.OpenAPI != "/openapi.yml" {
+		t.Errorf("api.openapi = %q", m.API.OpenAPI)
 	}
 	if m.Name != testPlugin || len(m.Provides) != 1 || m.Provides[0] != "permission.v1" || len(m.Optional) != 1 || m.Optional[0] != "catalog.v1" || m.Mount != "/permissions" ||
 		!m.Runtime.LocalFs || m.UI.Entry != "/" || m.UI.Nav.Label != "Permissions" || m.ConfigSchema["type"] != "object" {
@@ -394,5 +398,18 @@ func TestStartupEmptyConfigWaitsQuietly(t *testing.T) {
 	// A non-empty invalid config is still an error.
 	if _, logs := capture(`{"sources":`); !strings.Contains(logs, "level=ERROR") {
 		t.Errorf("invalid config not logged: %q", logs)
+	}
+}
+
+// The OpenAPI document named by api.openapi is served under the API prefix,
+// without a permission check, and describes the policies endpoint.
+func TestOpenAPIDocument(t *testing.T) {
+	r := configured(t)
+	rec := call(r.s, "GET", "/api/permissions/openapi.yml", "", testToken, "X-Forwarded-Prefix", "/permissions")
+	if rec.Code != 200 || rec.Header().Get("Content-Type") != "application/yaml" || !strings.Contains(rec.Body.String(), "/policies:") {
+		t.Errorf("openapi: %d %q %.80s", rec.Code, rec.Header().Get("Content-Type"), rec.Body)
+	}
+	if rec := call(r.s, "POST", "/api/permissions/openapi.yml", "", testToken, "X-Forwarded-Prefix", "/permissions"); rec.Code == 200 {
+		t.Errorf("POST openapi: %d", rec.Code)
 	}
 }

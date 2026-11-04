@@ -1,0 +1,113 @@
+openapi: 3.1.0
+info:
+  title: permission-rbac
+  version: 0.1.0
+  description: >
+    The plugin's own API, under `/api<mount>` (`/api/permissions` by default).
+    Permission checks themselves are the permission.v1 capability, which only
+    core and plugins may call.
+paths:
+  /policies:
+    get:
+      operationId: getPolicies
+      summary: Loaded policies
+      description: >
+        The roles, role bindings and policies in effect, with the problems found
+        while loading them. Requires permission.policy.read.
+      responses:
+        "200":
+          description: The policies.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Policies" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+components:
+  responses:
+    Error:
+      description: An error.
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [error]
+            properties:
+              error:
+                type: object
+                required: [code, message]
+                properties:
+                  code: { type: string, examples: [forbidden] }
+                  message: { type: string }
+  schemas:
+    Origin:
+      type: object
+      required: [source, line]
+      properties:
+        source: { type: string, description: File or catalog entity the document came from. }
+        line: { type: integer }
+    Scope:
+      type: object
+      properties:
+        types: { type: array, items: { type: string } }
+        refs: { type: array, items: { type: string } }
+        kinds: { type: array, items: { type: string } }
+        namespaces: { type: array, items: { type: string } }
+    Role:
+      allOf:
+        - $ref: "#/components/schemas/Origin"
+        - type: object
+          required: [name, permissions]
+          properties:
+            name: { type: string }
+            description: { type: string }
+            permissions: { type: array, items: { type: string } }
+    Binding:
+      allOf:
+        - $ref: "#/components/schemas/Origin"
+        - type: object
+          required: [name, role, subjects]
+          properties:
+            name: { type: string }
+            role: { type: string }
+            subjects: { type: array, items: { type: string } }
+            inheritDepth: { type: integer, minimum: 0, maximum: 10 }
+            scope: { $ref: "#/components/schemas/Scope" }
+            when: { type: string, description: CEL condition. }
+    Rule:
+      type: object
+      required: [index, effect, subjects, permissions]
+      properties:
+        index: { type: integer }
+        effect: { type: string, enum: [allow, deny] }
+        subjects: { type: array, items: { type: string } }
+        inheritDepth: { type: integer, minimum: 0, maximum: 10 }
+        permissions: { type: array, items: { type: string } }
+        scope: { $ref: "#/components/schemas/Scope" }
+        when: { type: string, description: CEL condition. }
+    Policy:
+      allOf:
+        - $ref: "#/components/schemas/Origin"
+        - type: object
+          required: [name, rules]
+          properties:
+            name: { type: string }
+            description: { type: string }
+            rules: { type: array, items: { $ref: "#/components/schemas/Rule" } }
+    Policies:
+      type: object
+      required: [roles, bindings, policies, problems, loadedAt]
+      properties:
+        roles: { type: array, items: { $ref: "#/components/schemas/Role" } }
+        bindings: { type: array, items: { $ref: "#/components/schemas/Binding" } }
+        policies: { type: array, items: { $ref: "#/components/schemas/Policy" } }
+        problems:
+          type: array
+          items:
+            allOf:
+              - $ref: "#/components/schemas/Origin"
+              - type: object
+                required: [message]
+                properties:
+                  message: { type: string }
+        loadedAt: { type: string, format: date-time }

@@ -16,6 +16,11 @@ import (
 //go:embed templates/*.html
 var templateFS embed.FS
 
+// openapiDoc documents serveAPI; the manifest points core at it (api.openapi).
+//
+//go:embed openapi.yml
+var openapiDoc []byte
+
 const fallbackPrefix = "/permissions"
 
 // pages are parsed once; each is the layout plus one page template.
@@ -182,6 +187,12 @@ var errNotReady = errors.New("policies not loaded")
 
 // serveAPI handles /api<mount>/policies.
 func (s *server) serveAPI(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path == "/api"+mountPrefix(r)+"/openapi.yml" && r.Method == http.MethodGet {
+		w.Header().Set("Content-Type", "application/yaml")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Write(openapiDoc)
+		return
+	}
 	if r.URL.Path != "/api"+mountPrefix(r)+"/policies" {
 		writeError(w, http.StatusNotFound, "not_found", "no such endpoint")
 		return

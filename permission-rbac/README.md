@@ -449,6 +449,10 @@ need the caller to be allowed `permission.policy.read` (no resource) by the
 current policies, otherwise `403 forbidden`. Errors look like
 `{"error": {"code": "...", "message": "..."}}`.
 
+The API is described in [`openapi.yml`](openapi.yml), served at
+`GET /api/permissions/openapi.yml` and named in the manifest (`api.openapi`),
+so the `api-docs` plugin lists it.
+
 ## UI
 
 Server-rendered HTML with no JavaScript at `/permissions/` (links are built from
