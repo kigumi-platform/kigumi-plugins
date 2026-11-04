@@ -87,6 +87,9 @@ plugins:
   - name: api-docs               # kigumi's own APIs, rendered with Scalar
     run: ../../api-docs/bin/api-docs
 
+  - name: catalog-api-docs       # Definition tab on catalog APIs (payments-api), rendered with Scalar
+    run: ../../catalog-api-docs/bin/catalog-api-docs
+
   - name: ui-shell
     run: ../../ui-shell/bin/ui-shell
     config: {title: kigumi demo}

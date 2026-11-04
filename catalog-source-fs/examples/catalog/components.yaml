@@ -64,6 +64,78 @@ spec:
   lifecycle: production
   owner: dev
   system: billing
+  definition: |
+    openapi: 3.1.0
+    info:
+      title: Payments API
+      version: 1.2.0
+      description: Take card payments and refund them, in full or in part.
+    servers:
+      - url: https://payments.example.com/v1
+    paths:
+      /payments:
+        post:
+          operationId: createPayment
+          summary: Take a payment
+          requestBody:
+            required: true
+            content:
+              application/json:
+                schema: { $ref: "#/components/schemas/NewPayment" }
+          responses:
+            "201":
+              description: The payment was taken.
+              content:
+                application/json:
+                  schema: { $ref: "#/components/schemas/Payment" }
+            "402":
+              description: The card was declined.
+      /payments/{id}:
+        get:
+          operationId: getPayment
+          summary: Get a payment
+          parameters:
+            - { name: id, in: path, required: true, schema: { type: string } }
+          responses:
+            "200":
+              description: The payment.
+              content:
+                application/json:
+                  schema: { $ref: "#/components/schemas/Payment" }
+            "404":
+              description: No such payment.
+      /payments/{id}/refunds:
+        post:
+          operationId: refundPayment
+          summary: Refund a payment
+          parameters:
+            - { name: id, in: path, required: true, schema: { type: string } }
+          requestBody:
+            content:
+              application/json:
+                schema:
+                  type: object
+                  properties:
+                    amount: { type: integer, description: Minor units; the whole payment when left out. }
+          responses:
+            "201":
+              description: The refund was made.
+    components:
+      schemas:
+        NewPayment:
+          type: object
+          required: [amount, currency, card]
+          properties:
+            amount: { type: integer, description: Minor units (cents). }
+            currency: { type: string, examples: [EUR] }
+            card: { type: string, description: Card token from the card vault. }
+        Payment:
+          type: object
+          properties:
+            id: { type: string }
+            amount: { type: integer }
+            currency: { type: string }
+            status: { type: string, enum: [pending, captured, refunded, failed] }
 ---
 apiVersion: kigumi/v1
 kind: API
