@@ -11,11 +11,13 @@
 // Keys are written as modifiers and a key joined by "+": "mod+k",
 // "ctrl+shift+p", "/". "mod" is Cmd on Apple systems and Ctrl elsewhere. A
 // shortcut with no Ctrl, Cmd or Alt is left alone while the user types in
-// a field. Shift is part of a symbol ("?", not "shift+/").
+// a field. Shift is part of a symbol ("?", not "shift+/"). Escape and Tab
+// are not an extension's to take: Escape closes whatever is on top (a menu,
+// a dialog) and Tab moves the focus.
 
 const MAC = /Mac|iPhone|iPad/.test(navigator.platform);
 const MODS = ["ctrl", "alt", "shift", "meta"];
-const NAMED = /^(escape|enter|tab|space|backspace|delete|insert|home|end|pageup|pagedown|arrow(up|down|left|right)|f([1-9]|1[0-2]))$/;
+const NAMED = /^(enter|space|backspace|delete|insert|home|end|pageup|pagedown|arrow(up|down|left|right)|f([1-9]|1[0-2]))$/;
 const bindings = new Map(); // combo -> Set of {owner, f, page}
 
 const join = (mods, key) => {
@@ -35,6 +37,7 @@ export function combo(keys) {
     if (!MODS.includes(m)) throw new TypeError(`keymap: ${p} is not a modifier`);
     mods.add(m);
   }
+  if (key === "escape" || key === "esc" || key === "tab") throw new TypeError(`keymap: ${key} is the page's`);
   if (!(key.length === 1 || NAMED.test(key))) throw new TypeError(`keymap: ${key} is not a key`);
   return join(mods, key === " " ? "space" : key);
 }
