@@ -114,7 +114,9 @@ The files are checked by content, not name: PNG, WebP and (favicon only) ICO by 
 | `header-bg` | unset: `bg` at 82 % over the page, blurred, with a `line` border | unset, likewise | Top bar background (also its bottom border) |
 | `header-fg` | unset: `fg` for the title, `muted` for the icons, `primary` focus rings | unset, likewise | Text, icons and focus rings in the top bar |
 | `danger` | `#c62828` | `#ff7b72` | Errors |
-| `ok` | `#1a7f4b` | `#4cc38a` | Success toasts |
+| `ok` | `#1a7f4b` | `#4cc38a` | Success toasts, the `ok` tone |
+| `warning` | `#b45309` | `#f0b429` | The `warning` tone |
+| `info` | `#0b6bcb` | `#6cb6ff` | The `info` tone |
 | `shadow` | `0 1px 2px rgb(0 0 0 / 0.04), 0 1px 1px rgb(0 0 0 / 0.03)` | `none` | Cards and secondary buttons |
 | `radius` | `8px` | same | Corners of cards, inputs, buttons and menus; code, menu items and the shell's nav links and mark use a little less. Badges and chips stay pills |
 | `gap` | `1rem` | same | Space below blocks and between grid cards |
@@ -154,11 +156,11 @@ Add the three tags to any page. Keep `blocking="render"` on the script: the brow
 </kigumi-shell>
 ```
 
-Plain HTML (headings, tables, form controls, buttons, `code`, `pre`, `dl`) is styled by `kit.css` with no classes. Forms do not stack by default: add `.k-form` to stack full-width fields, or `.k-toolbar` to lay controls out inline. Extra classes: `.k-card`, `.k-grid`, `.k-badge`, `.k-muted`, `.k-form`, `.k-toolbar`, `.k-error`, `.k-title` (heading with actions on the right), `.k-tabs` (links as tabs; mark the current one `aria-current="page"`) and `.k-menu` (a `<details>` dropdown: `<details class="k-menu"><summary aria-label="More">…</summary><div>links or buttons</div></details>`; the shell closes it on an outside click or Escape). A button with `data-k-copy="<id>"` copies that element's text and shows a toast. A `<form data-k-autosubmit>` submits itself (`requestSubmit()`) when one of its `<select>`s changes; keep a submit button in it for pages seen without JavaScript. Text is set in Inter and code in JetBrains Mono, both bundled. Colours are CSS variables (`--k-bg`, `--k-fg`, `--k-muted`, `--k-line`, `--k-soft`, `--k-primary`, `--k-primary-fg`, `--k-danger`, `--k-ok`; `--k-secondary`, `--k-secondary-fg`, `--k-header-bg` and `--k-header-fg` only when configured, so use them with a fallback). Light and dark follow the system, or `<html data-theme="light|dark">`.
+Plain HTML (headings, tables, form controls, buttons, `code`, `pre`, `dl`) is styled by `kit.css` with no classes. Forms do not stack by default: add `.k-form` to stack full-width fields, or `.k-toolbar` to lay controls out inline. Extra classes: `.k-card`, `.k-grid`, `.k-badge`, `.k-banner` (a notice about the page), `.k-muted`, `.k-form`, `.k-toolbar`, `.k-error`, `.k-title` (heading with actions on the right), `.k-tabs` (links as tabs; mark the current one `aria-current="page"`) and `.k-menu` (a `<details>` dropdown: `<details class="k-menu"><summary aria-label="More">…</summary><div>links or buttons</div></details>`; the shell closes it on an outside click or Escape). A button with `data-k-copy="<id>"` copies that element's text and shows a toast. A `<form data-k-autosubmit>` submits itself (`requestSubmit()`) when one of its `<select>`s changes; keep a submit button in it for pages seen without JavaScript. Text is set in Inter and code in JetBrains Mono, both bundled. Tones colour a thing by what it means: `.k-tone-info`, `.k-tone-ok`, `.k-tone-warning` or `.k-tone-danger` sets `--k-tone`, which `.k-badge` and `.k-banner` take (`<span class="k-badge k-tone-danger">deprecated</span>`). Colours are CSS variables (`--k-bg`, `--k-fg`, `--k-muted`, `--k-line`, `--k-soft`, `--k-primary`, `--k-primary-fg`, `--k-danger`, `--k-ok`, `--k-warning`, `--k-info`; `--k-secondary`, `--k-secondary-fg`, `--k-header-bg` and `--k-header-fg` only when configured, so use them with a fallback). Light and dark follow the system, or `<html data-theme="light|dark">`.
 
 ## JavaScript API
 
-`<kigumi-shell>` draws the top bar (title, light/dark toggle, user menu or Sign in link), the sidebar from `/_kigumi/nav` (a drawer below 768 px) and puts the page in its content area. With the `bare` attribute it shows only the title and theme toggle and centres the page in a card, without fetching anything; use it for a login page.
+`<kigumi-shell>` draws the top bar (title, light/dark toggle, user menu or Sign in link), the sidebar from `/_kigumi/nav` (a drawer below 768 px) and puts the page in its content area. With the `bare` attribute it shows only the title and theme toggle and centres the page in a card, without fetching anything; use it for a login page. With `tone="info|ok|warning|danger"` the top bar takes that tone's colour, strong and the same in both themes, with white text, so a page tells at a glance where one is (an entity in production, say).
 
 On the element:
 

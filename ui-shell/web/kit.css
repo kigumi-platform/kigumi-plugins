@@ -36,6 +36,8 @@
   --k-primary-fg: #ffffff;
   --k-danger: #c62828;
   --k-ok: #1a7f4b;
+  --k-warning: #b45309;
+  --k-info: #0b6bcb;
   --k-radius: 8px;
   --k-gap: 1rem;
   --k-font: "Inter", -apple-system, "Segoe UI", Roboto, "Noto Sans", "Helvetica Neue", Arial, sans-serif;
@@ -70,6 +72,8 @@
     --k-primary-fg: #0c0c0e;
     --k-danger: #ff7b72;
     --k-ok: #4cc38a;
+    --k-warning: #f0b429;
+    --k-info: #6cb6ff;
     --k-shadow: none;
   }
 }
@@ -85,6 +89,8 @@
   --k-primary-fg: #0c0c0e;
   --k-danger: #ff7b72;
   --k-ok: #4cc38a;
+  --k-warning: #f0b429;
+  --k-info: #6cb6ff;
   --k-shadow: none;
   color-scheme: dark;
 }
@@ -435,6 +441,64 @@ a.k-card:hover {
 .k-toolbar input:not([type="hidden"], [type="checkbox"], [type="radio"]) {
   flex: 1 1 14rem;
   min-width: 0;
+}
+
+/* Tones: what a thing means, coloured for it. A k-tone-* class sets --k-tone
+   for the element; .k-badge and .k-banner (and anything using --k-tone) take
+   it. */
+.k-tone-info {
+  --k-tone: var(--k-info);
+}
+
+.k-tone-ok {
+  --k-tone: var(--k-ok);
+}
+
+.k-tone-warning {
+  --k-tone: var(--k-warning);
+}
+
+.k-tone-danger {
+  --k-tone: var(--k-danger);
+}
+
+.k-badge:is(.k-tone-info, .k-tone-ok, .k-tone-warning, .k-tone-danger) {
+  color: color-mix(in oklab, var(--k-tone) 78%, var(--k-fg));
+  background: color-mix(in oklab, var(--k-tone) 12%, var(--k-surface));
+  border-color: color-mix(in oklab, var(--k-tone) 40%, var(--k-line));
+}
+
+/* A notice about the page: <p class="k-banner k-tone-warning">. */
+.k-banner {
+  margin: 0 0 var(--k-gap);
+  padding: 0.6rem 0.9rem;
+  background: color-mix(in oklab, var(--k-tone, var(--k-muted)) 9%, var(--k-surface));
+  border: 1px solid color-mix(in oklab, var(--k-tone, var(--k-muted)) 30%, var(--k-line));
+  border-left: 4px solid var(--k-tone, var(--k-muted));
+  border-radius: var(--k-radius);
+}
+
+/* <kigumi-shell tone="..."> paints the top bar for the page, to tell at a
+   glance where one is (production, a deprecated thing). The colours are
+   strong and the same in both themes, as a brand bar's. */
+kigumi-shell[tone] {
+  --k-header-fg: #ffffff;
+}
+
+kigumi-shell[tone="info"] {
+  --k-header-bg: #0b5cad;
+}
+
+kigumi-shell[tone="ok"] {
+  --k-header-bg: #17703f;
+}
+
+kigumi-shell[tone="warning"] {
+  --k-header-bg: #9a4a06;
+}
+
+kigumi-shell[tone="danger"] {
+  --k-header-bg: #b42318;
 }
 
 .k-error {
