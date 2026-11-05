@@ -125,13 +125,36 @@ func (m *layoutMatch) matches(e *Entity) bool {
 	}
 	switch {
 	case !(&extension{Match: m.extensionMatch}).matches(e),
-		len(m.Namespaces) > 0 && !slices.Contains(m.Namespaces, e.Metadata.Namespace),
+		len(m.Namespaces) > 0 && !slices.ContainsFunc(m.Namespaces, func(n string) bool { return glob(n, e.Metadata.Namespace) }),
 		len(m.Lifecycles) > 0 && !slices.ContainsFunc(m.Lifecycles, func(l string) bool { return strings.EqualFold(l, specString(e, "lifecycle")) }),
 		len(m.Tags) > 0 && !slices.ContainsFunc(m.Tags, func(t string) bool { return slices.Contains(e.Metadata.Tags, t) }),
 		!keyed(m.Labels, e.Metadata.Labels),
 		len(m.Owners) > 0 && !related("ownedBy", m.Owners),
 		len(m.Systems) > 0 && !related("partOf", m.Systems):
 		return false
+	}
+	return true
+}
+
+// glob reports whether s matches pattern, where each * stands for any run
+// of characters and the rest must be equal: "*-prod" matches "payments-prod"
+// but not "payments-prod-eu".
+func glob(pattern, s string) bool {
+	parts := strings.Split(pattern, "*")
+	if len(parts) == 1 {
+		return pattern == s
+	}
+	first, last := parts[0], parts[len(parts)-1]
+	if len(s) < len(first)+len(last) || !strings.HasPrefix(s, first) || !strings.HasSuffix(s, last) {
+		return false
+	}
+	s = s[len(first) : len(s)-len(last)]
+	for _, p := range parts[1 : len(parts)-1] {
+		i := strings.Index(s, p)
+		if i < 0 {
+			return false
+		}
+		s = s[i+len(p):]
 	}
 	return true
 }

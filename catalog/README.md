@@ -259,7 +259,7 @@ config:
 ```
 
 - The first layout whose `match` selects the entity is used. Every field given must hold, and a field holds when any of its values does:
-  - `kinds` (any case), `types` (`spec.type`), `lifecycles` (`spec.lifecycle`, any case), `namespaces`, `tags`;
+  - `kinds` (any case), `types` (`spec.type`), `lifecycles` (`spec.lifecycle`, any case), `namespaces` (`*` stands for any run of characters, so `*-prod` matches every team's prod namespace such as `payments-prod`, but not `payments-prod-eu`), `tags`;
   - `owners` and `systems`: entity refs, with the kind `group` or `system` and the namespace `default` when left out (`team-a`, `user:alice`, `ops/platform`), held by the entity's `ownedBy` or `partOf` relation;
   - `labels` and `annotations`: `{key: value}`, `"*"` for any value.
 

@@ -205,17 +205,19 @@ func TestLayoutMatch(t *testing.T) {
 		match          string
 		payments, ledg bool
 	}{
-		"empty":                {`{}`, true, true},
-		"namespace":            {`{"namespaces": ["default"]}`, true, true},
-		"other namespace":      {`{"namespaces": ["ext"]}`, false, false},
-		"lifecycle, any case":  {`{"lifecycles": ["PRODUCTION"]}`, true, false},
-		"tag":                  {`{"tags": ["pci", "go"]}`, true, false},
-		"label value":          {`{"labels": {"tier": "silver"}}`, false, true},
-		"label present":        {`{"labels": {"tier": "*"}}`, true, true},
-		"owner, short ref":     {`{"owners": ["team-a"]}`, true, false},
-		"owner, user ref":      {`{"owners": ["user:alice"]}`, false, true},
-		"system":               {`{"systems": ["shop"]}`, true, false},
-		"all fields must hold": {`{"kinds": ["component"], "owners": ["team-a"], "tags": ["go"]}`, false, false},
+		"empty":                 {`{}`, true, true},
+		"namespace":             {`{"namespaces": ["default"]}`, true, true},
+		"other namespace":       {`{"namespaces": ["ext"]}`, false, false},
+		"namespace glob":        {`{"namespaces": ["def*"]}`, true, true},
+		"namespace glob, whole": {`{"namespaces": ["*faul"]}`, false, false},
+		"lifecycle, any case":   {`{"lifecycles": ["PRODUCTION"]}`, true, false},
+		"tag":                   {`{"tags": ["pci", "go"]}`, true, false},
+		"label value":           {`{"labels": {"tier": "silver"}}`, false, true},
+		"label present":         {`{"labels": {"tier": "*"}}`, true, true},
+		"owner, short ref":      {`{"owners": ["team-a"]}`, true, false},
+		"owner, user ref":       {`{"owners": ["user:alice"]}`, false, true},
+		"system":                {`{"systems": ["shop"]}`, true, false},
+		"all fields must hold":  {`{"kinds": ["component"], "owners": ["team-a"], "tags": ["go"]}`, false, false},
 	} {
 		cfg, err := parseConfig([]byte(`{"entityPage": {"layouts": [{"name": "a", "match": ` + tt.match + `}]}}`))
 		if err != nil {
@@ -354,6 +356,32 @@ func TestTones(t *testing.T) {
 		_, err := parseConfig([]byte(`{"entityPage": {` + tt.cfg + `}}`))
 		if err == nil || !strings.Contains(err.Error(), tt.want) {
 			t.Errorf("%s: %v, want %q", name, err, tt.want)
+		}
+	}
+}
+
+func TestGlob(t *testing.T) {
+	for _, tt := range []struct {
+		pattern, s string
+		want       bool
+	}{
+		{"payments-prod", "payments-prod", true},
+		{"payments-prod", "payments-dev", false},
+		{"*-prod", "payments-prod", true},
+		{"*-prod", "payments-prod-eu", false},
+		{"*-prod", "product", false},
+		{"*-prod*", "payments-prod-eu", true},
+		{"payments-*", "payments-dev", true},
+		{"payments-*", "billing-dev", false},
+		{"a*b*c", "abc", true},
+		{"a*b*c", "axxbyyc", true},
+		{"a*b*c", "acb", false},
+		{"ab*ba", "aba", false},
+		{"*", "", true},
+		{"*", "anything", true},
+	} {
+		if got := glob(tt.pattern, tt.s); got != tt.want {
+			t.Errorf("glob(%q, %q) = %v", tt.pattern, tt.s, got)
 		}
 	}
 }
