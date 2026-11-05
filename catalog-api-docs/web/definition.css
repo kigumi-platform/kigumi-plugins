@@ -42,6 +42,42 @@ catalog-api-docs-definition {
   min-height: 40vh;
 }
 
+/* In a frame, 100vh and 100dvh are the frame's height, which follows the
+   content, so Scalar sized by them would only ever grow it. Its full height
+   is the part in view instead, and the sidebar, sticky in a page, is moved
+   down to that part. */
+catalog-api-docs-definition[data-framed] {
+  min-height: 0;
+}
+catalog-api-docs-definition[data-framed] .scalar-api-reference {
+  min-height: 0 !important;
+}
+catalog-api-docs-definition[data-framed] .references-layout {
+  --full-height: var(--kigumi-viewport-height, 100dvh) !important;
+}
+catalog-api-docs-definition[data-framed] .t-doc__sidebar {
+  position: relative !important;
+  top: var(--kigumi-viewport-top, 0px) !important;
+  align-self: start;
+}
+catalog-api-docs-definition[data-framed] .full-size-styles::after {
+  display: none !important;
+}
+/* Scalar's dialogs and toasts are fixed to the window, which in a frame is
+   all of it; they are mounted outside the element. */
+html:has(catalog-api-docs-definition[data-framed]) .scalar-modal-layout {
+  top: var(--kigumi-viewport-top, 0px) !important;
+  height: var(--kigumi-viewport-height, 100dvh) !important;
+}
+html:has(catalog-api-docs-definition[data-framed]) .scalar-modal {
+  margin-top: calc(var(--kigumi-viewport-height, 100vh) * 0.15) !important;
+  max-height: calc(var(--kigumi-viewport-height, 100vh) * 0.6) !important;
+}
+html:has(catalog-api-docs-definition[data-framed]) .scalar-toaster {
+  top: auto !important;
+  bottom: calc(100vh - var(--kigumi-viewport-top, 0px) - var(--kigumi-viewport-height, 100vh)) !important;
+}
+
 /* Scalar's links to its hosted products (SDK and MCP generation) have no
    setting; they lead off this site, so hide them. */
 catalog-api-docs-definition .explore-scalar-card,
