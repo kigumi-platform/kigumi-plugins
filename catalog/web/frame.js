@@ -286,25 +286,120 @@ function switchAt(time, f) {
 const unseen = document.createElement("style");
 unseen.textContent = ':modal, :modal::backdrop, [aria-modal="true"] { opacity: 0 !important; }';
 
+// overWindow returns the frame's part of lying over the window, made ready
+// ahead (it reads the document's styles, which takes time), so that it can
+// be made on the agreed frame: box is the frame's former place (left, top,
+// width, the room below it and its part in view, shownTop to shownBottom),
+// or null to put everything back.
+let overUndo = [];
 function overWindow(box) {
-  unseen.remove();
-  const s = document.documentElement.style;
   if (!box) {
-    for (const p of ["marginLeft", "marginTop", "marginBottom", "width"]) s[p] = "";
-    if (gutter) s.scrollbarGutter = "stable";
-    return;
+    return () => {
+      unseen.remove();
+      for (const undo of overUndo.splice(0)) undo();
+    };
   }
   const n = (v) => (Number.isFinite(Number(v)) ? Number(v) : 0);
+  const left = n(box.left);
+  const top = n(box.top);
+  const width = n(box.width);
+  const below = Math.max(0, n(box.below));
   // The document keeps its width beside the scrollbar it had, whether or
   // not the dialog has hidden the scrollbar.
   const bar = Math.max(gutter, innerWidth - document.documentElement.clientWidth);
-  s.marginLeft = `${n(box.left)}px`;
-  s.marginTop = `${n(box.top)}px`;
-  s.marginBottom = `${Math.max(0, n(box.below))}px`;
-  s.width = `${Math.max(0, n(box.width) - bar)}px`;
-  // The window's edge, not the document's, is where a scrollbar would be:
-  // dialogs centred in the window must not make room for it.
-  s.scrollbarGutter = "auto";
+  // Parts held to the frame's window stay where they were, at their size.
+  const dialogs = openDialogs();
+  const held = heldToWindow({ top, bottom: below, left, right: innerWidth - left - width }, dialogs);
+  // The document shows only where the frame showed it (not over the page's
+  // top bar, say), all but the open dialog: the document moves by left and
+  // top, which the shown part is measured against.
+  const shown = { left, top: n(box.shownTop), right: left + width, bottom: n(box.shownBottom) };
+  const cuts = [];
+  for (const el of outsideDialogs(dialogs)) {
+    const r = el.getBoundingClientRect();
+    const x = r.left + left;
+    const y = r.top + top;
+    const [l, t, ri, b] = [shown.left - x, shown.top - y, shown.right - x, shown.bottom - y];
+    cuts.push([el, `polygon(${l}px ${t}px, ${ri}px ${t}px, ${ri}px ${b}px, ${l}px ${b}px)`]);
+  }
+  return () => {
+    unseen.remove();
+    for (const undo of overUndo.splice(0)) undo();
+    const s = document.documentElement.style;
+    s.marginLeft = `${left}px`;
+    s.marginTop = `${top}px`;
+    s.marginBottom = `${below}px`;
+    s.width = `${Math.max(0, width - bar)}px`;
+    // The window's edge, not the document's, is where a scrollbar would be:
+    // dialogs centred in the window must not make room for it.
+    s.scrollbarGutter = "auto";
+    overUndo.push(() => {
+      for (const p of ["marginLeft", "marginTop", "marginBottom", "width"]) s[p] = "";
+      s.scrollbarGutter = gutter ? "stable" : "";
+    });
+    for (const [el, prop, value] of held) overUndo.push(setImportant(el, prop, value));
+    for (const [el, path] of cuts) overUndo.push(setImportant(el, "clip-path", path));
+  };
+}
+
+// setImportant sets a style property on el and returns how to undo it.
+function setImportant(el, prop, value) {
+  const was = el.style.getPropertyValue(prop);
+  const priority = el.style.getPropertyPriority(prop);
+  el.style.setProperty(prop, value, "important");
+  return () => (was ? el.style.setProperty(prop, was, priority) : el.style.removeProperty(prop));
+}
+
+// openDialogs lists the open dialogs not in the top layer.
+function openDialogs() {
+  return [...document.querySelectorAll('[aria-modal="true"]')].filter(
+    (el) => !el.closest(":modal") && el.checkVisibility({ visibilityProperty: true }),
+  );
+}
+
+// outsideDialogs is what to cut to the frame's former place: the document
+// when the dialogs are in the top layer, which a cut does not reach, or else
+// the body's children that hold no open dialog.
+function outsideDialogs(dialogs) {
+  if (!dialogs.length) return [document.documentElement];
+  return [...document.body.children].filter((el) => !dialogs.some((d) => el.contains(d)));
+}
+
+// heldToWindow lists the parts held to the frame's window, outside the open
+// dialogs: fixed ones, and sticky ones stuck to it rather than to a box that
+// scrolls inside it. Each keeps its size, with its offsets moved by by[side].
+function heldToWindow(by, dialogs) {
+  const out = [];
+  const each = function* (root) {
+    for (const el of root.querySelectorAll("*")) {
+      yield el;
+      if (el.shadowRoot) yield* each(el.shadowRoot);
+    }
+  };
+  const up = (el) => el.parentElement ?? el.getRootNode().host;
+  const isPage = (el) => !el || el === document.body || el === document.documentElement;
+  const scrolls = (cs) => !/^(visible|clip)$/.test(cs.overflowX) || !/^(visible|clip)$/.test(cs.overflowY);
+  // A transform, filter or containment makes a box hold its fixed parts.
+  const holds = (cs) =>
+    cs.transform !== "none" ||
+    cs.perspective !== "none" ||
+    cs.filter !== "none" ||
+    cs.backdropFilter !== "none" ||
+    /paint|layout|strict|content/.test(cs.contain);
+  for (const el of each(document)) {
+    const cs = getComputedStyle(el);
+    if (cs.position !== "sticky" && cs.position !== "fixed") continue;
+    if (el.closest(":modal") || dialogs.some((d) => d.contains(el))) continue;
+    const test = cs.position === "sticky" ? scrolls : holds;
+    let p = up(el);
+    while (!isPage(p) && !test(getComputedStyle(p))) p = up(p);
+    if (!isPage(p)) continue;
+    for (const side of ["top", "bottom", "left", "right"]) {
+      if (cs[side].endsWith("px") && by[side]) out.push([el, side, `${parseFloat(cs[side]) + by[side]}px`]);
+    }
+    out.push([el, "width", cs.width], [el, "height", cs.height]);
+  }
+  return out;
 }
 
 // watchModals tells the page when a modal dialog opens or closes in the
@@ -321,7 +416,7 @@ function watchModals(port) {
     open = now;
     if (open) document.head.append(unseen);
     else unseen.remove();
-    port.postMessage({ type: "modal", open });
+    port.postMessage({ type: "modal", open, at: performance.timeOrigin + performance.now() });
   };
   new MutationObserver(check).observe(document, { subtree: true, childList: true, attributes: true, attributeFilter: ["open", "aria-modal", "style", "class", "hidden"] });
 }
@@ -455,7 +550,7 @@ function start(init, port) {
     } else if (m?.type === "page" || m?.type === "key" || m?.type === "wheel") {
       fillMessage(m);
     } else if (m?.type === "over") {
-      switchAt(Number(m.at), () => overWindow(m.box));
+      switchAt(Number(m.at), overWindow(m.box));
     } else if (m?.type === "viewport") {
       setViewport({ top: Number(m.viewport?.top) || 0, height: Number(m.viewport?.height) || 0 });
       el?.dispatchEvent(new CustomEvent("kigumi:viewport", { detail: { viewport: context.viewport } }));

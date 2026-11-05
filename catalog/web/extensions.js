@@ -128,6 +128,20 @@ function checkViewports() {
   });
 }
 addEventListener("scroll", checkViewports, { passive: true });
+
+// pageScrolls holds the page's latest scrolls: when each was (as
+// performance.timeOrigin + now, the same in every frame) and where from.
+const pageScrolls = [];
+let pageAt = [scrollX, scrollY];
+addEventListener(
+  "scroll",
+  () => {
+    pageScrolls.push({ at: performance.timeOrigin + performance.now(), from: pageAt });
+    if (pageScrolls.length > 20) pageScrolls.shift();
+    pageAt = [scrollX, scrollY];
+  },
+  { passive: true },
+);
 addEventListener("resize", checkViewports);
 const boxObserver = new ResizeObserver(checkViewports);
 function watchViewport(box, f) {
@@ -301,9 +315,26 @@ function switchAt(time, f) {
 // a page and its backdrop covers the page. The frame keeps its content
 // where it was (frame.js), and a spacer keeps the frame's place in the page.
 // It returns a function that puts the frame back.
-function overWindow(frame, send) {
+function overWindow(frame, send, since) {
+  // Opening a dialog focuses it, and the browser may scroll the page to show
+  // it in the frame's box, as it is until the frame is over the window. A
+  // page does not move for its dialogs: put it back, and hold it there.
+  // A scroll is told on the next frame, so the latest may not be logged yet.
+  const [left, top] = pageScrolls.find((s) => s.at >= since)?.from ?? pageAt;
+  if (scrollX !== left || scrollY !== top) scrollTo({ left, top, behavior: "instant" });
+  const [x, y] = [scrollX, scrollY];
+  const hold = () => (scrollX !== x || scrollY !== y) && scrollTo({ left: x, top: y, behavior: "instant" });
+  addEventListener("scroll", hold);
   const r = frame.getBoundingClientRect();
-  const box = { left: r.left, top: r.top, width: r.width, below: innerHeight - r.bottom };
+  const box = {
+    left: r.left,
+    top: r.top,
+    width: r.width,
+    below: innerHeight - r.bottom,
+    // The part of it in view, not under the top bar or past the window.
+    shownTop: Math.max(r.top, coveredTop()),
+    shownBottom: Math.min(r.bottom, innerHeight),
+  };
   const spacer = document.createElement("div");
   spacer.style.height = `${r.height}px`;
   spacer.style.marginBottom = frame.style.marginBottom;
@@ -320,6 +351,7 @@ function overWindow(frame, send) {
     const at = performance.timeOrigin + performance.now() + SWITCH_AHEAD;
     send({ type: "over", box: null, at });
     switchAt(at, () => {
+      removeEventListener("scroll", hold);
       frame.classList.remove("ext-frame-over");
       spacer.remove();
       checkViewports();
@@ -395,7 +427,7 @@ function mountFrame(slot, d, data) {
           break;
         case "modal":
           if (!m.open === !restore) break;
-          if (m.open) restore = overWindow(frame, (x) => port.postMessage(x));
+          if (m.open) restore = overWindow(frame, (x) => port.postMessage(x), Number(m.at));
           else {
             restore();
             restore = null;
