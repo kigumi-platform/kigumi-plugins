@@ -118,6 +118,8 @@ function checkViewports() {
   requestAnimationFrame(() => {
     viewportQueued = false;
     for (const [box, w] of viewportWatchers) {
+      // A frame over the window keeps its content, and so its viewport.
+      if (box.classList.contains("ext-frame-over")) continue;
       const v = visiblePart(box);
       if (v.top === w.last?.top && v.height === w.last?.height) continue;
       w.last = v;
@@ -284,41 +286,25 @@ function scrollsItself(el, dy) {
   return false;
 }
 
-// dimAround dims the page around frame while a modal dialog is open in it,
-// in the frame's backdrop colour, so the two look like one backdrop over the
-// window. A click on it is Escape in the frame. It returns a function that
-// takes the dimming away.
-function dimAround(frame, colour, send) {
-  const parts = ["top", "bottom", "left", "right"].map(() => {
-    const d = document.createElement("div");
-    d.className = "ext-dim";
-    d.style.background = colour;
-    d.addEventListener("click", () => send({ type: "dismiss" }));
-    d.addEventListener("wheel", (e) => e.preventDefault(), { passive: false });
-    document.body.append(d);
-    return d;
-  });
-  const place = () => {
-    const r = frame.getBoundingClientRect();
-    const [top, bottom, left, right] = parts;
-    Object.assign(top.style, { left: "0", top: "0", width: "100vw", height: `${Math.max(0, r.top)}px` });
-    Object.assign(bottom.style, { left: "0", top: `${r.bottom}px`, width: "100vw", height: `${Math.max(0, innerHeight - r.bottom)}px` });
-    Object.assign(left.style, { left: "0", top: `${r.top}px`, width: `${Math.max(0, r.left)}px`, height: `${r.height}px` });
-    Object.assign(right.style, { left: `${r.right}px`, top: `${r.top}px`, width: `${Math.max(0, innerWidth - r.right)}px`, height: `${r.height}px` });
-  };
-  place();
-  addEventListener("scroll", place, { passive: true });
-  addEventListener("resize", place);
+// overWindow lays frame over the whole window while a dialog is open in it,
+// so that the dialog, fixed to the frame's window, is where it would be on
+// a page and its backdrop covers the page. The frame keeps its content
+// where it was (frame.js), and a spacer keeps the frame's place in the page.
+// It returns a function that puts the frame back.
+function overWindow(frame, send) {
+  const r = frame.getBoundingClientRect();
+  const spacer = document.createElement("div");
+  spacer.style.height = `${r.height}px`;
+  spacer.style.marginBottom = frame.style.marginBottom;
+  frame.before(spacer);
+  frame.classList.add("ext-frame-over");
+  send({ type: "over", box: { left: r.left, top: r.top, width: r.width, below: innerHeight - r.bottom } });
   return () => {
-    removeEventListener("scroll", place);
-    removeEventListener("resize", place);
-    for (const d of parts) d.remove();
+    frame.classList.remove("ext-frame-over");
+    spacer.remove();
+    send({ type: "over", box: null });
+    checkViewports();
   };
-}
-
-// cssColour accepts a plain rgb()/rgba() colour from a frame.
-function cssColour(c) {
-  return typeof c === "string" && /^rgba?\([\d.,\s%]+\)$/.test(c) ? c : "rgba(0, 0, 0, 0.4)";
 }
 
 function mountFrame(slot, d, data) {
@@ -337,7 +323,7 @@ function mountFrame(slot, d, data) {
     frame.src = new URL("frame.html", import.meta.url).href + (fill ? location.hash : "");
     let port;
     let page;
-    let undim = null;
+    let restore = null;
     const timer = setTimeout(() => fail(new Error("the frame did not start")), MOUNT_TIMEOUT);
     const fail = (err) => {
       clearTimeout(timer);
@@ -388,8 +374,12 @@ function mountFrame(slot, d, data) {
           page?.scrolled(m.scrolled);
           break;
         case "modal":
-          undim?.();
-          undim = m.open ? dimAround(frame, cssColour(m.colour), (x) => port.postMessage(x)) : null;
+          if (!m.open === !restore) break;
+          if (m.open) restore = overWindow(frame, (x) => port.postMessage(x));
+          else {
+            restore();
+            restore = null;
+          }
           break;
         case "pin":
           // The frame scrolled itself (to a fragment, say): bring it fully

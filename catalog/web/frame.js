@@ -189,11 +189,18 @@ if (NativeIntersectionObserver) {
 // or while it is scrolled down, so that scrolling first moves the page, as
 // on a page of one piece, and scrolling back up returns to it.
 let fillMessage = () => {};
+// gutter is the width the frame's scrollbar takes beside its document.
+let gutter = 0;
 function startFill(port, onScroll) {
   let pageAtEnd = false;
   const html = document.documentElement;
   html.style.scrollbarGutter = "stable";
   html.style.scrollbarWidth = "thin";
+  const probe = document.createElement("div");
+  probe.style.cssText = "position:absolute;visibility:hidden;width:100px;overflow-y:scroll;scrollbar-width:thin";
+  document.body.append(probe);
+  gutter = probe.offsetWidth - probe.clientWidth;
+  probe.remove();
   const update = () => {
     html.style.overflowY = pageAtEnd || scrollY > 0 ? "auto" : "hidden";
   };
@@ -263,9 +270,32 @@ function keyDelta(key, shift, height) {
   return null;
 }
 
-// watchModals tells the page when a modal dialog opens or closes in the frame
-// (a modal <dialog>, or anything marked aria-modal), with the colour of its
-// backdrop, so that the page dims around the frame to match.
+// overWindow keeps the document where it was on the page while the frame
+// lies over the whole window (box, the frame's former place: left, top,
+// width and the room below it), and puts it back when box is null.
+function overWindow(box) {
+  const s = document.documentElement.style;
+  if (!box) {
+    for (const p of ["marginLeft", "marginTop", "marginBottom", "width"]) s[p] = "";
+    if (gutter) s.scrollbarGutter = "stable";
+    return;
+  }
+  const n = (v) => (Number.isFinite(Number(v)) ? Number(v) : 0);
+  // The document keeps its width beside the scrollbar it had, whether or
+  // not the dialog has hidden the scrollbar.
+  const bar = Math.max(gutter, innerWidth - document.documentElement.clientWidth);
+  s.marginLeft = `${n(box.left)}px`;
+  s.marginTop = `${n(box.top)}px`;
+  s.marginBottom = `${Math.max(0, n(box.below))}px`;
+  s.width = `${Math.max(0, n(box.width) - bar)}px`;
+  // The window's edge, not the document's, is where a scrollbar would be:
+  // dialogs centred in the window must not make room for it.
+  s.scrollbarGutter = "auto";
+}
+
+// watchModals tells the page when a modal dialog opens or closes in the
+// frame (a modal <dialog>, or anything marked aria-modal), so that the frame
+// can lie over the window while it is open.
 function watchModals(port) {
   let open = false;
   let queued = false;
@@ -275,18 +305,7 @@ function watchModals(port) {
     const now = !!document.querySelector("dialog:modal") || [...document.querySelectorAll('[aria-modal="true"]')].some(visible);
     if (now === open) return;
     open = now;
-    let colour = "";
-    if (open) {
-      // The backdrop is what covers the frame's corner.
-      for (let el = document.elementFromPoint(1, 1); el && el !== document.body && el !== document.documentElement; el = el.parentElement) {
-        const c = getComputedStyle(el).backgroundColor;
-        if (c && c !== "transparent" && !/rgba\(.*,\s*0\)$/.test(c)) {
-          colour = c;
-          break;
-        }
-      }
-    }
-    port.postMessage({ type: "modal", open, colour });
+    port.postMessage({ type: "modal", open });
   };
   new MutationObserver(() => {
     if (queued) return;
@@ -423,12 +442,8 @@ function start(init, port) {
       if (typeof m.hash === "string" && m.hash !== location.hash) location.hash = m.hash;
     } else if (m?.type === "page" || m?.type === "key" || m?.type === "wheel") {
       fillMessage(m);
-    } else if (m?.type === "dismiss") {
-      // A click on the page's dimming: Escape, as for a click on a backdrop.
-      const target = document.activeElement ?? document.body;
-      for (const type of ["keydown", "keyup"]) {
-        target.dispatchEvent(new KeyboardEvent(type, { key: "Escape", code: "Escape", keyCode: 27, bubbles: true, cancelable: true, composed: true }));
-      }
+    } else if (m?.type === "over") {
+      overWindow(m.box);
     } else if (m?.type === "viewport") {
       setViewport({ top: Number(m.viewport?.top) || 0, height: Number(m.viewport?.height) || 0 });
       el?.dispatchEvent(new CustomEvent("kigumi:viewport", { detail: { viewport: context.viewport } }));
