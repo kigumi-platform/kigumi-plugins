@@ -184,6 +184,76 @@ if (NativeIntersectionObserver) {
   window.IntersectionObserver.prototype = NativeIntersectionObserver.prototype;
 }
 
+// The fill layout (a tab): the frame is the size of the area in view and
+// scrolls its own document, but only once the page is at its end (pageAtEnd)
+// or while it is scrolled down, so that scrolling first moves the page, as
+// on a page of one piece, and scrolling back up returns to it.
+let fillMessage = () => {};
+function startFill(port, onScroll) {
+  let pageAtEnd = false;
+  const html = document.documentElement;
+  html.style.scrollbarGutter = "stable";
+  html.style.scrollbarWidth = "thin";
+  const update = () => {
+    html.style.overflowY = pageAtEnd || scrollY > 0 ? "auto" : "hidden";
+  };
+  update();
+  addEventListener(
+    "scroll",
+    () => {
+      // Scrolled by code (a fragment, scrollIntoView) with the page short
+      // of its end: the page brings the frame fully into view.
+      if (scrollY > 0 && !pageAtEnd) port.postMessage({ type: "pin" });
+      update();
+      onScroll();
+    },
+    { passive: true },
+  );
+  // Scroll keys the frame cannot use, while it may not scroll or at its
+  // ends, move the page.
+  addEventListener("keydown", (e) => {
+    if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || !SCROLL_KEYS.has(e.key)) return;
+    if (e.target?.closest?.("input, textarea, select, [contenteditable]:not([contenteditable=false])")) return;
+    const dy = keyDelta(e.key, e.shiftKey, innerHeight);
+    const canScroll = html.style.overflowY === "auto";
+    const atTop = scrollY <= 0;
+    const atBottom = scrollY >= html.scrollHeight - innerHeight - 1;
+    const up = dy != null ? dy < 0 : e.key === "Home";
+    if (canScroll && !(up ? atTop : atBottom)) return; // the browser scrolls the frame
+    e.preventDefault();
+    port.postMessage({ type: "keyscroll", dy: dy ?? (up ? -1e6 : 1e6) });
+  });
+  fillMessage = (m) => {
+    if (m.type === "page") {
+      pageAtEnd = !!m.atEnd;
+      update();
+    } else if (m.type === "key") {
+      const dy = keyDelta(m.key, m.shift, innerHeight);
+      scrollBy({ top: dy ?? (m.key === "End" ? html.scrollHeight : 0), behavior: "smooth" });
+    }
+  };
+}
+
+const SCROLL_KEYS = new Set(["ArrowDown", "ArrowUp", "PageDown", "PageUp", " ", "Home", "End"]);
+
+// keyDelta is how far a scroll key moves a window of the given height, or
+// null for one that moves to an end. extensions.js has the same function.
+function keyDelta(key, shift, height) {
+  switch (key) {
+    case "ArrowDown":
+      return 40;
+    case "ArrowUp":
+      return -40;
+    case "PageDown":
+      return height * 0.875;
+    case "PageUp":
+      return -height * 0.875;
+    case " ":
+      return (shift ? -1 : 1) * height * 0.875;
+  }
+  return null;
+}
+
 let started = false;
 
 function start(init, port) {
@@ -226,17 +296,22 @@ function start(init, port) {
     port.postMessage({ type: "scroll", top, smooth: !!smooth });
   };
   const scrollArgs = (a, b) => (a && typeof a === "object" ? [Number(a.top), a.behavior === "smooth"] : [Number(b), false]);
-  window.scrollTo = window.scroll = (a, b) => pageScroll(...scrollArgs(a, b));
-  window.scrollBy = (a, b) => {
-    const [dy, smooth] = scrollArgs(a, b);
-    pageScroll(context.viewport.top + dy, smooth);
-  };
-  const ownScrollIntoView = Element.prototype.scrollIntoView;
-  Element.prototype.scrollIntoView = function (arg) {
-    if (scrollerAbove(this)) ownScrollIntoView.call(this, arg);
-    const top = scrollTarget(this, arg, context.viewport);
-    if (top != null) pageScroll(top, arg?.behavior === "smooth");
-  };
+  const fill = init.layout === "fill";
+  if (fill) {
+    startFill(port, () => setViewport(visible));
+  } else {
+    window.scrollTo = window.scroll = (a, b) => pageScroll(...scrollArgs(a, b));
+    window.scrollBy = (a, b) => {
+      const [dy, smooth] = scrollArgs(a, b);
+      pageScroll(context.viewport.top + dy, smooth);
+    };
+    const ownScrollIntoView = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = function (arg) {
+      if (scrollerAbove(this)) ownScrollIntoView.call(this, arg);
+      const top = scrollTarget(this, arg, context.viewport);
+      if (top != null) pageScroll(top, arg?.behavior === "smooth");
+    };
+  }
 
   let lastHash = location.hash;
   const reportHash = () => {
@@ -283,14 +358,19 @@ function start(init, port) {
     }
   }
 
-  const setViewport = (v) => {
+  // visible is the part of the frame in view, in the frame's box, as the
+  // page reports it; the viewport is that part of the document.
+  let visible = init.context.viewport ?? { top: 0, height: 0 };
+  const setViewport = (vis) => {
+    visible = vis;
+    const v = { top: Math.round(scrollY) + vis.top, height: vis.height };
     context.viewport = v;
     viewportNow = v;
     queueIntersections();
     document.documentElement.style.setProperty("--kigumi-viewport-top", `${v.top}px`);
     document.documentElement.style.setProperty("--kigumi-viewport-height", `${v.height}px`);
   };
-  setViewport(init.context.viewport ?? { top: 0, height: 0 });
+  setViewport(visible);
 
   port.onmessage = ({ data: m }) => {
     if (m?.type === "fetch") {
@@ -298,6 +378,10 @@ function start(init, port) {
       if (!p) return;
       pending.delete(m.id);
       m.error ? p.reject(new TypeError(m.error)) : p.resolve(m.answer);
+    } else if (m?.type === "hash") {
+      if (typeof m.hash === "string" && m.hash !== location.hash) location.hash = m.hash;
+    } else if (m?.type === "page" || m?.type === "key") {
+      fillMessage(m);
     } else if (m?.type === "viewport") {
       setViewport({ top: Number(m.viewport?.top) || 0, height: Number(m.viewport?.height) || 0 });
       el?.dispatchEvent(new CustomEvent("kigumi:viewport", { detail: { viewport: context.viewport } }));
@@ -311,6 +395,7 @@ function start(init, port) {
   document.documentElement.dataset.theme = context.theme;
   let queued = false;
   new ResizeObserver(() => {
+    if (fill) return queueIntersections();
     if (queued) return;
     queued = true;
     queueIntersections();

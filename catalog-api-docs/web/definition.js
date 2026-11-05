@@ -71,12 +71,8 @@ class Definition extends HTMLElement {
   async #render() {
     const { basePath: base, entity, theme, isolation } = this.kigumi;
     addStyles(base);
-    // A frame has no shell bar above it for Scalar to keep clear of, and
-    // sizes itself from the part in view (definition.css).
-    if (isolation === "frame") {
-      this.style.setProperty("--scalar-custom-header-height", "0px");
-      this.toggleAttribute("data-framed", true);
-    }
+    // A frame has no shell bar above it for Scalar to keep clear of.
+    if (isolation === "frame") this.style.setProperty("--scalar-custom-header-height", "0px");
     let definition = entity?.spec?.definition;
     if (definition && typeof definition === "object") definition = JSON.stringify(definition);
     if (typeof definition !== "string" || definition.trim() === "") {

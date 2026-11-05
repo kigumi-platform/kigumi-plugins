@@ -12,6 +12,7 @@ const MAX_HEIGHT = 100000;
 const METHODS = new Set(["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"]);
 const HEADERS = ["accept", "content-type"];
 const SANDBOX = "allow-scripts allow-popups allow-popups-to-escape-sandbox allow-downloads";
+const SCROLL_KEYS = new Set(["ArrowDown", "ArrowUp", "PageDown", "PageUp", " ", "Home", "End"]);
 
 const darkQuery = matchMedia("(prefers-color-scheme: dark)");
 
@@ -186,15 +187,71 @@ async function mountNative(slot, d, data) {
   });
 }
 
-// frameDocument is the sandboxed frame's document: kit.css and the frame
-// script, which asks the page for its extension once it listens.
-function frameDocument() {
-  const kit = new URL("/_kigumi/ui/kit.css", location.origin).href;
-  const script = new URL("frame.js", import.meta.url).href;
-  return `<!doctype html><html data-theme="${theme()}"><head><meta charset="utf-8">` +
-    `<link rel="stylesheet" href="${kit}">` +
-    `<style>html,body{margin:0;padding:0;max-width:none;background:transparent}</style>` +
-    `<script type="module" src="${script}"></script></head><body></body></html>`;
+// isEditable reports whether keys typed at el are text, not scrolling.
+function isEditable(el) {
+  return !!el?.closest?.("input, textarea, select, [contenteditable]:not([contenteditable=false])");
+}
+
+// keyDelta is how far a scroll key moves a window of the given height, or
+// null for one that moves to an end.
+function keyDelta(key, shift, height) {
+  switch (key) {
+    case "ArrowDown":
+      return 40;
+    case "ArrowUp":
+      return -40;
+    case "PageDown":
+      return height * 0.875;
+    case "PageUp":
+      return -height * 0.875;
+    case " ":
+      return (shift ? -1 : 1) * height * 0.875;
+  }
+  return null;
+}
+
+// fillPage lays out a framed tab: it fills the window below the top bar and
+// ends the page. The page scrolls until the frame reaches the bar; then it
+// is at its end and the frame, told so, scrolls its own document; scrolling
+// up past the frame's top goes back to the page, as the browser chains
+// scrolls. Inside, the frame is an ordinary window the size of the area in
+// view, so sticky and fixed parts, vh and scroll events work as on a page.
+function fillPage(frame, send) {
+  document.documentElement.classList.add("k-ext-fill");
+  let atEnd = null;
+  // The frame is the window's height below the bar and reaches over what
+  // follows it (padding) to the page's end, measured with the frame that
+  // tall so that a page's minimum height does not count.
+  const size = () => {
+    frame.style.height = `${Math.max(200, innerHeight - coveredTop())}px`;
+    frame.style.marginBottom = "0px";
+    const below = document.documentElement.scrollHeight - (frame.getBoundingClientRect().bottom + scrollY);
+    frame.style.marginBottom = `${-Math.max(0, below)}px`;
+  };
+  const check = () => {
+    const end = scrollY >= document.documentElement.scrollHeight - innerHeight - 1;
+    if (end === atEnd) return;
+    atEnd = end;
+    send({ type: "page", atEnd: end });
+  };
+  size();
+  check();
+  addEventListener("resize", () => {
+    size();
+    check();
+  });
+  addEventListener("scroll", check, { passive: true });
+  // At the page's end, the scroll keys the page can no longer use scroll
+  // the frame.
+  addEventListener("keydown", (e) => {
+    if (!atEnd || e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey) return;
+    if (!SCROLL_KEYS.has(e.key) || isEditable(e.target) || e.key === "ArrowUp" || e.key === "PageUp" || e.key === "Home" || (e.key === " " && e.shiftKey)) return;
+    e.preventDefault();
+    send({ type: "key", key: e.key, shift: e.shiftKey });
+  });
+  return {
+    pin: () => scrollTo({ top: document.documentElement.scrollHeight, behavior: "instant" }),
+  };
 }
 
 function mountFrame(slot, d, data) {
@@ -203,9 +260,16 @@ function mountFrame(slot, d, data) {
     frame.className = "ext-frame";
     frame.title = d.title;
     frame.setAttribute("sandbox", SANDBOX);
-    frame.srcdoc = frameDocument();
 
+    // A tab owns the page: it fills it and shares its fragment. Cards, as
+    // many as there are, grow to their content in the page's flow.
+    const fill = d.placement === "tab";
+    if (fill) frame.classList.add("ext-frame-fill");
+    // frame.html loads kit.css and frame.js, which asks the page for its
+    // extension once it listens. A tab's frame starts at the page's fragment.
+    frame.src = new URL("frame.html", import.meta.url).href + (fill ? location.hash : "");
     let port;
+    let page;
     const timer = setTimeout(() => fail(new Error("the frame did not start")), MOUNT_TIMEOUT);
     const fail = (err) => {
       clearTimeout(timer);
@@ -220,16 +284,22 @@ function mountFrame(slot, d, data) {
       const ch = new MessageChannel();
       port = ch.port1;
       port.onmessage = (m) => onFrameMessage(m.data);
-      // A tab owns the page, so it shares the page's fragment.
-      const hash = d.placement === "tab" ? location.hash : "";
+      const hash = fill ? location.hash : "";
+      const layout = fill ? "fill" : "grow";
       const context = { ...data, theme: theme(), isolation: "frame", viewport: visiblePart(frame) };
       frame.contentWindow.postMessage(
-        { type: "kigumi:init", module: d.module, element: d.element, hash, context },
+        { type: "kigumi:init", module: d.module, element: d.element, layout, hash, context },
         "*",
         [ch.port2],
       );
       themeListeners.add((t) => port.postMessage({ type: "theme", theme: t }));
       watchViewport(frame, (v) => port.postMessage({ type: "viewport", viewport: v }));
+      if (fill) {
+        page = fillPage(frame, (m) => port.postMessage(m));
+        // The page's fragment changed (a link, the address bar): the frame
+        // follows.
+        addEventListener("hashchange", () => port.postMessage({ type: "hash", hash: location.hash }));
+      }
     };
     const onFrameMessage = (m) => {
       switch (m?.type) {
@@ -241,15 +311,27 @@ function mountFrame(slot, d, data) {
           fail(new Error(String(m.message)));
           break;
         case "resize": {
+          if (fill) break;
           const h = Math.min(Math.max(0, Math.ceil(Number(m.height) || 0)), MAX_HEIGHT);
           frame.style.height = `${h}px`;
+          break;
+        }
+        case "pin":
+          // The frame scrolled itself (to a fragment, say): bring it fully
+          // into view.
+          page?.pin();
+          break;
+        case "keyscroll": {
+          // A scroll key the frame cannot use, for the page.
+          const dy = Number(m.dy);
+          if (Number.isFinite(dy)) scrollBy({ top: Math.max(-innerHeight * 2, Math.min(dy, innerHeight * 2)), behavior: "instant" });
           break;
         }
         case "scroll": {
           // Bring frame offset top to the top of the visible part; the
           // frame can only scroll the page within its own box.
           const y = Number(m.top);
-          if (!Number.isFinite(y)) break;
+          if (fill || !Number.isFinite(y)) break;
           const r = frame.getBoundingClientRect();
           const top = scrollY + r.top + Math.min(Math.max(0, y), r.height) - coveredTop();
           scrollTo({ top, behavior: m.smooth ? "smooth" : "instant" });

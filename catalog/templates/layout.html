@@ -73,6 +73,9 @@ a.k-badge.warn:hover { text-decoration: none; border-color: var(--k-danger); }
 .ext-card h2 { margin: 0 0 .6rem; font-size: 1rem; }
 .ext { min-width: 0; }
 .ext-frame { display: block; width: 100%; height: 0; border: 0; background: transparent; }
+/* A filling tab's frame does the scrolling once the page is at its end; the
+   page's own short scroll has no bar of its own. */
+html.k-ext-fill { scrollbar-width: none; }
 .ext-failed { color: var(--k-muted); font-size: .875rem; }
 </style>
 </head>

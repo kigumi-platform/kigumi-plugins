@@ -18,13 +18,14 @@ import (
 //go:embed templates/*.html
 var templateFS embed.FS
 
-//go:embed web/*.js
+//go:embed web/*.js web/*.html
 var webFS embed.FS
 
-// webAssets are the scripts under /assets/, public (see the manifest).
+// webAssets are the files under /assets/, public (see the manifest).
 var webAssets = map[string][]byte{
 	"/assets/extensions.js": mustRead(webFS, "web/extensions.js"),
 	"/assets/frame.js":      mustRead(webFS, "web/frame.js"),
+	"/assets/frame.html":    mustRead(webFS, "web/frame.html"),
 }
 
 func mustRead(fsys embed.FS, name string) []byte {
@@ -40,6 +41,11 @@ func mustRead(fsys embed.FS, name string) []byte {
 // code. shell.js adds inline speculation rules.
 const pageCSP = "default-src 'self'; script-src 'self' 'inline-speculation-rules'; style-src 'self' 'unsafe-inline'; " +
 	"img-src 'self' data:; font-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+
+// frameCSP is pageCSP for the sandboxed document entity extensions run in
+// (web/frame.html), which only the site's own pages may frame.
+const frameCSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; " +
+	"img-src 'self' data:; font-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'"
 
 const fallbackPrefix = "/catalog"
 
@@ -176,7 +182,12 @@ func (s *server) serveUI(w http.ResponseWriter, r *http.Request) {
 		s.extensionPage(w, r, x, v, identity, segs)
 	case webAssets[rest] != nil:
 		h := w.Header()
-		h.Set("Content-Type", "text/javascript; charset=utf-8")
+		if strings.HasSuffix(rest, ".html") {
+			h.Set("Content-Type", "text/html; charset=utf-8")
+			h.Set("Content-Security-Policy", frameCSP)
+		} else {
+			h.Set("Content-Type", "text/javascript; charset=utf-8")
+		}
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Cache-Control", "no-cache")
 		w.Write(webAssets[rest])

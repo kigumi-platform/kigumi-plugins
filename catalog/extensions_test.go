@@ -269,6 +269,16 @@ func TestExtensionTabsAndCards(t *testing.T) {
 			}
 		}
 	})
+	t.Run("frame document", func(t *testing.T) {
+		rec := get(s, "/catalog/assets/frame.html")
+		h := rec.Header()
+		if rec.Code != 200 || !strings.HasPrefix(h.Get("Content-Type"), "text/html") || !strings.Contains(rec.Body.String(), `src="frame.js"`) {
+			t.Fatalf("%d %s", rec.Code, h.Get("Content-Type"))
+		}
+		if csp := h.Get("Content-Security-Policy"); !strings.Contains(csp, "frame-ancestors 'self'") || !strings.Contains(csp, "script-src 'self';") {
+			t.Errorf("csp %q", csp)
+		}
+	})
 	t.Run("isolation is framed unless core says native", func(t *testing.T) {
 		s.extensions = extensionCache{}
 		c.set(func(c *extCore) { c.providers[0]["isolation"] = "" })

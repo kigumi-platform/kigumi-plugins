@@ -45,12 +45,12 @@ type extensionMatch struct {
 // ("frame" or "native") it comes from.
 type extension struct {
 	Plugin, Mount, Isolation string
-	ID            string         `json:"id"`
-	Title         string         `json:"title"`
-	Placement     string         `json:"placement"`
-	Module        string         `json:"module"`
-	Tag           string         `json:"element"`
-	Match         extensionMatch `json:"match"`
+	ID                       string         `json:"id"`
+	Title                    string         `json:"title"`
+	Placement                string         `json:"placement"`
+	Module                   string         `json:"module"`
+	Tag                      string         `json:"element"`
+	Match                    extensionMatch `json:"match"`
 }
 
 // matches reports whether the extension applies to e.
