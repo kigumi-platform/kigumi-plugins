@@ -6,7 +6,6 @@ apiVersion: kigumi/v1
 kind: Component
 metadata:
   name: receipts
-  title: Receipts
   description: Stores payment receipts, in production
   labels: {env: prod}
 spec:
@@ -20,7 +19,6 @@ apiVersion: kigumi/v1
 kind: Component
 metadata:
   name: receipts-dev
-  title: Receipts (dev)
   description: Stores payment receipts, the development deployment
   labels: {env: dev}
 spec:
@@ -56,7 +54,6 @@ apiVersion: kigumi/v1
 kind: Component
 metadata:
   name: invoices
-  title: Invoices
   description: Old invoice PDFs, replaced by notifications
 spec:
   type: service
