@@ -93,6 +93,7 @@ Set in `kigumi.yml` under the plugin's `config`. Sources are not configured here
 | `refresh` | string (Go duration) | `10s` | How often to poll the sources. Minimum `1s`. |
 | `extraKinds` | array of kind names | `[]` | Extra kinds to load, each matching `^[A-Z][A-Za-z0-9]*$` (for example `Role`, `RoleBinding`, `Policy`). They are served like any other entity but get no kind-specific validation and no relations. Their refs use the lowercased kind (`rolebinding:kigumi-system/dev-editors`), and the `kind` filter is case-insensitive. |
 | `entityPage.layouts` | array | `[]` | How entity pages arrange their tabs and Overview cards; see [Entity page layout](#entity-page-layout). |
+| `entityPage.tones` | array | `[]` | How entity pages are coloured; see [Entity tones](#entity-tones). |
 
 ```yaml
 apiVersion: kigumi/v1
@@ -247,18 +248,12 @@ config:
           - { ref: argocd/*, size: full }
       - name: services
         match: { kinds: [component], types: [service], lifecycles: [production] }
-        tone: danger                 # production: a red header and top bar
-        toneBar: true
         cardHeight: content
         cards:
           - { ref: argocd/status, size: large }
           - { ref: catalog/metadata, size: small, height: row }
           - { ref: pagerduty/oncall, tone: warning }
         others: hide
-      - name: deprecated
-        match: { lifecycles: [deprecated] }
-        tone: warning
-        banner: Deprecated. Do not build anything new on this.
       - name: default
         hide: [catalog/spec]
 ```
@@ -276,12 +271,38 @@ config:
 - `others` is what happens to tabs and cards the layout does not list: `append` (the default) shows them after the listed ones, in the default order, so a newly installed plugin's appear; `hide` shows only the listed ones.
 - `hide` lists tabs and cards never to show. A hidden tab's page is not found.
 - `cardHeight`: `row` (the default) makes the cards in a row as tall as the tallest, `content` each as tall as its own content.
-- `tone` (`info`, `ok`, `warning` or `danger`) colours the entity's pages by what the entity is: a line over the header, the lifecycle badge, the current tab and the banner. Tones are kit.css colours (`--k-info`, `--k-ok`, `--k-warning`, `--k-danger`), with their light and dark values; a layout cannot set a colour of its own.
-- `toneBar: true` paints the site's top bar in the tone too, on every tab of the entity, so that it cannot be missed: production against dev, say (`match: {labels: {env: prod}}`). Without it the top bar keeps its colour.
-- `banner` (up to 200 characters of plain text) is a notice under the entity's title, in the tone.
 - A layout never shows what the user could not see otherwise: the tabs and cards of a plugin the user may not access, that is down or whose `match` does not select the entity are left out wherever the layout puts them. So one layout serves every user, and naming a plugin that is not installed is not an error.
 
 Cards have no fixed height. Something too big for a card belongs in a tab, or in a dialog the card opens. A malformed layout keeps the config from being applied, with a message naming the layout and entry.
+
+### Entity tones
+
+`entityPage.tones` colours entity pages by what the entity is, whatever layout arranges them, so that a production database or a deprecated API reads as such at a glance. The first rule whose `match` (as for layouts) selects the entity applies:
+
+```yaml
+config:
+  entityPage:
+    tones:
+      - name: prod
+        match: { labels: { env: prod } }
+        tone: danger
+        bar: true
+        banner: Production. Changes here page the on-call.
+      - name: dev
+        match: { labels: { env: dev } }
+        tone: ok
+        bar: true
+      - name: deprecated
+        match: { lifecycles: [deprecated] }
+        tone: warning
+        banner: Deprecated. Do not build anything new on this.
+```
+
+- `tone` (`info`, `ok`, `warning` or `danger`) colours a line over the entity's header, its lifecycle badge, the current tab and the banner, on every tab of the entity. Tones are kit.css colours (`--k-info`, `--k-ok`, `--k-warning`, `--k-danger`) with their light and dark values; a rule cannot set a colour of its own.
+- `bar: true` paints the site's top bar in the tone too, so that it cannot be missed: production against dev, say. Without it the top bar keeps its colour.
+- `banner` (up to 200 characters of plain text) is a notice under the entity's title, in the tone.
+
+Environments are not lifecycles: `spec.lifecycle` says where a thing is in its life (`experimental`, `production`, `deprecated`), so mark the environment with a label (`env: prod`) and match on that.
 
 ## Problems
 

@@ -71,6 +71,33 @@ plugins:
     config:
       extraKinds: [Role, RoleBinding, Policy]   # serve policy entities for permission-rbac
       refresh: 2s
+      entityPage:
+        layouts:
+          - name: apis                   # the definition first, its summary beside the metadata
+            match: { kinds: [api] }
+            tabs: [catalog-api-docs/definition]
+            cards: [catalog-api-docs/summary, catalog/metadata]
+          - name: services
+            match: { kinds: [component], types: [service] }
+            cardHeight: content
+            cards: [{ ref: catalog/metadata, size: small }, { ref: catalog/related, size: large }]
+        tones:                           # environments by label, then lifecycles
+          - name: prod
+            match: { labels: { env: prod } }
+            tone: danger
+            bar: true
+            banner: Production. Changes here page the on-call.
+          - name: dev
+            match: { labels: { env: dev } }
+            tone: ok
+            bar: true
+          - name: deprecated
+            match: { lifecycles: [deprecated] }
+            tone: warning
+            banner: Deprecated. Do not build anything new on this.
+          - name: experimental
+            match: { lifecycles: [experimental] }
+            tone: info
 
   - name: permission-rbac
     run: ../../permission-rbac/bin/permission-rbac

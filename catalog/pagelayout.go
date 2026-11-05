@@ -77,11 +77,18 @@ type pageLayout struct {
 	Others     string       `json:"others"`     // "append" (default) or "hide"
 	Hide       []string     `json:"hide"`       // refs never to show
 	CardHeight string       `json:"cardHeight"` // "row" (default) or "content"
-	// Tone colours the entity's header (a line, its lifecycle badge, the
-	// current tab) and Banner and, with ToneBar, the site's top bar.
-	Tone    string `json:"tone"`
-	ToneBar *bool  `json:"toneBar"`
-	Banner  string `json:"banner"` // a notice under the entity's title
+}
+
+// toneRule colours the pages of the entities its Match selects, whatever
+// layout arranges them: Tone colours the entity's header (a line, its
+// lifecycle badge, the current tab) and Banner and, with Bar, the site's
+// top bar. The first rule that selects an entity applies.
+type toneRule struct {
+	Name   string      `json:"name"`
+	Match  layoutMatch `json:"match"`
+	Tone   string      `json:"tone"`
+	Bar    bool        `json:"bar"`
+	Banner string      `json:"banner"` // a notice under the entity's title
 }
 
 // layoutMatch selects entities: every field given must match, and a field
@@ -192,17 +199,8 @@ func checkLayouts(ls []pageLayout) error {
 		if i > 0 && ls[i-1].Match.everything() {
 			return fmt.Errorf("%s: can never be used, layout %s before it matches every entity", where, ls[i-1].Name)
 		}
-		for _, f := range []struct {
-			name, defKind string
-			refs          []string
-		}{{"owners", "group", l.Match.Owners}, {"systems", "system", l.Match.Systems}} {
-			for j, s := range f.refs {
-				ref, err := parseRef(s, f.defKind)
-				if err != nil {
-					return fmt.Errorf("%s.match.%s: %v", where, f.name, err)
-				}
-				f.refs[j] = ref
-			}
+		if err := l.Match.readRefs(where); err != nil {
+			return err
 		}
 		if l.Others != "" && l.Others != "append" && l.Others != "hide" {
 			return fmt.Errorf("%s.others: must be append or hide, got %q", where, l.Others)
@@ -210,15 +208,7 @@ func checkLayouts(ls []pageLayout) error {
 		if l.CardHeight != "" && !slices.Contains(cardHeights, l.CardHeight) {
 			return fmt.Errorf("%s.cardHeight: must be row or content, got %q", where, l.CardHeight)
 		}
-		if l.Tone != "" && !slices.Contains(tones, l.Tone) {
-			return fmt.Errorf("%s.tone: must be info, ok, warning or danger, got %q", where, l.Tone)
-		}
-		if l.ToneBar != nil && *l.ToneBar && l.Tone == "" {
-			return fmt.Errorf("%s.toneBar: needs a tone", where)
-		}
-		if n := utf8.RuneCountInString(l.Banner); n > maxBanner {
-			return fmt.Errorf("%s.banner: longer than %d characters", where, maxBanner)
-		}
+
 		if err := checkItems(where+".tabs", l.Tabs, builtinTabs, false); err != nil {
 			return err
 		}
@@ -229,6 +219,66 @@ func checkLayouts(ls []pageLayout) error {
 			if err := checkRef(where+".hide", ref, append(slices.Clone(builtinTabs), builtinCards...)); err != nil {
 				return err
 			}
+		}
+	}
+	return nil
+}
+
+// readRefs turns the match's owners and systems into full refs.
+func (m *layoutMatch) readRefs(where string) error {
+	for _, f := range []struct {
+		name, defKind string
+		refs          []string
+	}{{"owners", "group", m.Owners}, {"systems", "system", m.Systems}} {
+		for j, s := range f.refs {
+			ref, err := parseRef(s, f.defKind)
+			if err != nil {
+				return fmt.Errorf("%s.match.%s: %v", where, f.name, err)
+			}
+			f.refs[j] = ref
+		}
+	}
+	return nil
+}
+
+// checkTones says what is wrong with the configured tone rules, or nil, and
+// reads the refs in their matches.
+func checkTones(rs []toneRule) error {
+	if len(rs) > maxLayouts {
+		return fmt.Errorf("at most %d tones", maxLayouts)
+	}
+	names := map[string]bool{}
+	for i := range rs {
+		r := &rs[i]
+		if !layoutNameRE.MatchString(r.Name) {
+			return fmt.Errorf("entityPage.tones[%d].name: want a name such as production (lower-case letters, digits and hyphens)", i)
+		}
+		where := "entityPage tone " + r.Name
+		if names[r.Name] {
+			return fmt.Errorf("%s: the name is used twice", where)
+		}
+		names[r.Name] = true
+		if i > 0 && rs[i-1].Match.everything() {
+			return fmt.Errorf("%s: can never be used, tone %s before it matches every entity", where, rs[i-1].Name)
+		}
+		if err := r.Match.readRefs(where); err != nil {
+			return err
+		}
+		if !slices.Contains(tones, r.Tone) {
+			return fmt.Errorf("%s.tone: must be info, ok, warning or danger, got %q", where, r.Tone)
+		}
+		if n := utf8.RuneCountInString(r.Banner); n > maxBanner {
+			return fmt.Errorf("%s.banner: longer than %d characters", where, maxBanner)
+		}
+	}
+	return nil
+}
+
+// toneFor is the first tone rule that selects e, or nil.
+func toneFor(rs []toneRule, e *Entity) *toneRule {
+	for i := range rs {
+		if rs[i].Match.matches(e) {
+			return &rs[i]
 		}
 	}
 	return nil
@@ -270,15 +320,6 @@ func resolveExtends(ls []pageLayout, names map[string]int) error {
 		}
 		if l.CardHeight == "" {
 			l.CardHeight = p.CardHeight
-		}
-		if l.Tone == "" {
-			l.Tone = p.Tone
-		}
-		if l.ToneBar == nil {
-			l.ToneBar = p.ToneBar
-		}
-		if l.Banner == "" {
-			l.Banner = p.Banner
 		}
 		done[i] = true
 		return nil
@@ -509,13 +550,20 @@ var entityPageSchema = func() map[string]any {
 	}
 	strs := map[string]any{"type": "array", "items": map[string]any{"type": "string"}}
 	keyed := map[string]any{"type": "object", "additionalProperties": map[string]any{"type": "string"}}
+	match := map[string]any{
+		"type": "object", "additionalProperties": false,
+		"properties": map[string]any{
+			"kinds": strs, "types": strs, "namespaces": strs, "lifecycles": strs, "tags": strs,
+			"owners": strs, "systems": strs, "annotations": keyed, "labels": keyed,
+		},
+	}
 	list := func(items map[string]any) map[string]any {
 		return map[string]any{"type": "array", "maxItems": maxLayoutItems, "items": items}
 	}
 	return map[string]any{
 		"type":                 "object",
 		"additionalProperties": false,
-		"description":          "How entity pages arrange their tabs and Overview cards",
+		"description":          "How entity pages arrange their tabs and Overview cards, and their tones",
 		"properties": map[string]any{
 			"layouts": map[string]any{
 				"type": "array", "maxItems": maxLayouts, "default": []any{},
@@ -523,30 +571,28 @@ var entityPageSchema = func() map[string]any {
 				"items": map[string]any{
 					"type": "object", "additionalProperties": false, "required": []string{"name"},
 					"properties": map[string]any{
-						"name":    str(layoutNameRE.String()),
-						"extends": str(layoutNameRE.String()),
-						"match": map[string]any{
-							"type": "object", "additionalProperties": false,
-							"properties": map[string]any{
-								"kinds":       strs,
-								"types":       strs,
-								"namespaces":  strs,
-								"lifecycles":  strs,
-								"tags":        strs,
-								"owners":      strs,
-								"systems":     strs,
-								"annotations": keyed,
-								"labels":      keyed,
-							},
-						},
+						"name":       str(layoutNameRE.String()),
+						"extends":    str(layoutNameRE.String()),
+						"match":      match,
 						"cardHeight": map[string]any{"enum": cardHeights, "default": "row"},
-						"tone":       map[string]any{"enum": tones},
-						"toneBar":    map[string]any{"type": "boolean", "default": false},
-						"banner":     text(maxBanner),
 						"tabs":       list(entry(false)),
 						"cards":      list(entry(true)),
 						"others":     map[string]any{"enum": []string{"append", "hide"}, "default": "append"},
 						"hide":       list(ref),
+					},
+				},
+			},
+			"tones": map[string]any{
+				"type": "array", "maxItems": maxLayouts, "default": []any{},
+				"description": "The first tone whose match selects an entity colours its pages",
+				"items": map[string]any{
+					"type": "object", "additionalProperties": false, "required": []string{"name", "tone"},
+					"properties": map[string]any{
+						"name":   str(layoutNameRE.String()),
+						"match":  match,
+						"tone":   map[string]any{"enum": tones},
+						"bar":    map[string]any{"type": "boolean", "default": false},
+						"banner": text(maxBanner),
 					},
 				},
 			},

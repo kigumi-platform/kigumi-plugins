@@ -1,7 +1,7 @@
 {{define "entityhead"}}
 {{with .Entity}}
-{{with $.Layout.Tone}}<div class="tone-line k-tone-{{.}}"></div>
-{{end}}<p><a href="{{$.Prefix}}/">Entities</a> / <span class="k-badge kind {{$.KindClass .Kind}}">{{.Kind}}</span>{{with $.SpecStr . "lifecycle"}} <span class="k-badge{{with $.Layout.Tone}} k-tone-{{.}}{{end}}" title="Lifecycle">{{.}}</span>{{end}}</p>
+{{with $.Tone.Tone}}<div class="tone-line k-tone-{{.}}"></div>
+{{end}}<p><a href="{{$.Prefix}}/">Entities</a> / <span class="k-badge kind {{$.KindClass .Kind}}">{{.Kind}}</span>{{with $.SpecStr . "lifecycle"}} <span class="k-badge{{with $.Tone.Tone}} k-tone-{{.}}{{end}}" title="Lifecycle">{{.}}</span>{{end}}</p>
 <div class="k-title">
 <h1>{{template "label" .}}{{template "aka" .}}</h1>
 <details class="k-menu">
@@ -16,8 +16,8 @@
 </div>
 <span id="entity-ref" hidden>{{.Ref}}</span>
 {{if .Metadata.Description}}<p>{{.Metadata.Description}}</p>{{end}}
-{{with $.Layout.Banner}}<p class="k-banner{{with $.Layout.Tone}} k-tone-{{.}}{{end}}" role="note">{{.}}</p>
-{{end}}<nav class="k-tabs{{with $.Layout.Tone}} k-tone-{{.}}{{end}}" aria-label="Entity">
+{{with $.Tone.Banner}}<p class="k-banner{{with $.Tone.Tone}} k-tone-{{.}}{{end}}" role="note">{{.}}</p>
+{{end}}<nav class="k-tabs{{with $.Tone.Tone}} k-tone-{{.}}{{end}}" aria-label="Entity">
 <a href="{{$.Href .}}"{{if eq $.Tab ""}} aria-current="page"{{end}}>Overview</a>
 {{range $.Tabs}}<a href="{{$.TabHref $.Entity .}}"{{if eq $.Tab .Ref}} aria-current="page"{{end}}>{{.Title}}</a>
 {{end}}</nav>

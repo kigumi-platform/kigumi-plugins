@@ -1,0 +1,41 @@
+# Deployments of the receipts service, labelled env: prod or env: dev, and a
+# deprecated service, so the demo's entity tones colour them (see the
+# catalog's entityPage in kigumi.yml). Components, so guests see them too.
+apiVersion: kigumi/v1
+kind: Component
+metadata:
+  name: receipts
+  title: Receipts
+  description: Stores payment receipts, in production
+  labels: {env: prod}
+spec:
+  type: service
+  lifecycle: production
+  owner: dev
+  system: billing
+---
+apiVersion: kigumi/v1
+kind: Component
+metadata:
+  name: receipts-dev
+  title: Receipts (dev)
+  description: Stores payment receipts, the development deployment
+  labels: {env: dev}
+spec:
+  type: service
+  lifecycle: production
+  owner: dev
+  system: billing
+---
+apiVersion: kigumi/v1
+kind: Component
+metadata:
+  name: invoices
+  title: Invoices
+  description: Old invoice PDFs, replaced by notifications
+spec:
+  type: service
+  lifecycle: deprecated
+  owner: dev
+  system: billing
+  dependsOn: [receipts]

@@ -30,6 +30,7 @@ type config struct {
 	Refresh    time.Duration
 	ExtraKinds []string
 	Layouts    []pageLayout
+	Tones      []toneRule
 }
 
 type server struct {
@@ -40,6 +41,7 @@ type server struct {
 
 	idx          atomic.Pointer[index]        // nil until configured and the first poll done
 	layouts      atomic.Pointer[[]pageLayout] // entity page layouts (config entityPage)
+	tones        atomic.Pointer[[]toneRule]   // entity page tones (config entityPage)
 	sourcesReady atomic.Bool                  // every source listed at start has answered once
 
 	// core is core's local URL for capability calls; empty means permissions
@@ -144,6 +146,7 @@ func parseConfig(raw []byte) (*config, error) {
 		ExtraKinds *[]string `json:"extraKinds"`
 		EntityPage *struct {
 			Layouts []pageLayout `json:"layouts"`
+			Tones   []toneRule   `json:"tones"`
 		} `json:"entityPage"`
 	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
@@ -179,7 +182,10 @@ func parseConfig(raw []byte) (*config, error) {
 		if err := checkLayouts(in.EntityPage.Layouts); err != nil {
 			return nil, fmt.Errorf("invalid %w", err)
 		}
-		c.Layouts = in.EntityPage.Layouts
+		if err := checkTones(in.EntityPage.Tones); err != nil {
+			return nil, fmt.Errorf("invalid %w", err)
+		}
+		c.Layouts, c.Tones = in.EntityPage.Layouts, in.EntityPage.Tones
 	}
 	return c, nil
 }
@@ -195,6 +201,7 @@ func (s *server) applyConfig(raw []byte) error {
 	}
 	p := &poller{cfg: c}
 	s.layouts.Store(&c.Layouts)
+	s.tones.Store(&c.Tones)
 	s.resetNoProvider() // ask core again whether permission.v1 is provided
 
 	ctx, cancel := context.WithCancel(context.Background())

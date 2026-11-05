@@ -100,9 +100,10 @@ type view struct {
 	// as the entity's layout arranges them (see pagelayout.go); Ext is the
 	// extension tab the page shows.
 	Tabs, Cards []item
-	// Layout is the entity's page layout: CardHeight, Tone, ToneBar and
-	// Banner are what the page draws from it.
+	// Layout is the entity's page layout, Tone its tone rule (the zero one
+	// when none applies).
 	Layout pageLayout
+	Tone   toneRule
 	Ext    *extension
 	Graph  *graphView
 	Depth  int
@@ -475,6 +476,11 @@ func (s *server) addItems(r *http.Request, v *view, identity string) bool {
 		}
 	}
 	v.Tabs, v.Cards, v.Layout = pageItems(ls, match, s.extensionsFor(r.Context(), identity, v.Entity))
+	if p := s.tones.Load(); p != nil {
+		if t := toneFor(*p, match); t != nil {
+			v.Tone = *t
+		}
+	}
 	if v.Tab == "" {
 		return true
 	}
@@ -489,8 +495,8 @@ func (s *server) addItems(r *http.Request, v *view, identity string) bool {
 
 // ShellTone is the tone for the site's top bar (<kigumi-shell tone>), or "".
 func (v *view) ShellTone() string {
-	if v.Layout.ToneBar != nil && *v.Layout.ToneBar {
-		return v.Layout.Tone
+	if v.Tone.Bar {
+		return v.Tone.Tone
 	}
 	return ""
 }
