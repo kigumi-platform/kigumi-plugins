@@ -5,7 +5,6 @@ apiVersion: kigumi/v1
 kind: Component
 metadata:
   name: notifications
-  title: Notifications
   description: Sends payment receipts by email
   tags: [go]
 spec:

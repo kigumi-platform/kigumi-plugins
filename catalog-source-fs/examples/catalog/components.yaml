@@ -47,7 +47,7 @@ spec:
 ---
 apiVersion: kigumi/v1
 kind: Component
-metadata: {name: checkout, title: Checkout, description: Web checkout pages}
+metadata: {name: checkout, description: Web checkout pages}
 spec:
   type: website
   lifecycle: production
