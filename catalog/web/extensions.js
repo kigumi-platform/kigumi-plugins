@@ -286,6 +286,16 @@ function scrollsItself(el, dy) {
   return false;
 }
 
+// The page and a frame draw in different processes, so a change they make
+// together (a frame going over the window, say) is agreed for a time a
+// little ahead, and each side makes its part on its first animation frame
+// at or after it: both land in the same frame on screen.
+const SWITCH_AHEAD = 50;
+function switchAt(time, f) {
+  const step = (ts) => (performance.timeOrigin + ts >= time ? f() : requestAnimationFrame(step));
+  requestAnimationFrame(step);
+}
+
 // overWindow lays frame over the whole window while a dialog is open in it,
 // so that the dialog, fixed to the frame's window, is where it would be on
 // a page and its backdrop covers the page. The frame keeps its content
@@ -293,17 +303,27 @@ function scrollsItself(el, dy) {
 // It returns a function that puts the frame back.
 function overWindow(frame, send) {
   const r = frame.getBoundingClientRect();
+  const box = { left: r.left, top: r.top, width: r.width, below: innerHeight - r.bottom };
   const spacer = document.createElement("div");
   spacer.style.height = `${r.height}px`;
   spacer.style.marginBottom = frame.style.marginBottom;
-  frame.before(spacer);
-  frame.classList.add("ext-frame-over");
-  send({ type: "over", box: { left: r.left, top: r.top, width: r.width, below: innerHeight - r.bottom } });
+  let back = false;
+  const at = performance.timeOrigin + performance.now() + SWITCH_AHEAD;
+  send({ type: "over", box, at });
+  switchAt(at, () => {
+    if (back) return;
+    frame.before(spacer);
+    frame.classList.add("ext-frame-over");
+  });
   return () => {
-    frame.classList.remove("ext-frame-over");
-    spacer.remove();
-    send({ type: "over", box: null });
-    checkViewports();
+    back = true;
+    const at = performance.timeOrigin + performance.now() + SWITCH_AHEAD;
+    send({ type: "over", box: null, at });
+    switchAt(at, () => {
+      frame.classList.remove("ext-frame-over");
+      spacer.remove();
+      checkViewports();
+    });
   };
 }
 

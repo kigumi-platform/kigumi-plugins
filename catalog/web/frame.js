@@ -273,7 +273,21 @@ function keyDelta(key, shift, height) {
 // overWindow keeps the document where it was on the page while the frame
 // lies over the whole window (box, the frame's former place: left, top,
 // width and the room below it), and puts it back when box is null.
+// switchAt is the page's (extensions.js): it makes f the frame's part of a
+// change made together with the page at time.
+function switchAt(time, f) {
+  if (!Number.isFinite(time)) return f();
+  const step = (ts) => (performance.timeOrigin + ts >= time ? f() : requestAnimationFrame(step));
+  requestAnimationFrame(step);
+}
+
+// Until the frame lies over the window, a dialog opening in it is kept
+// unseen, rather than shown in the frame's box first.
+const unseen = document.createElement("style");
+unseen.textContent = ':modal, :modal::backdrop, [aria-modal="true"] { opacity: 0 !important; }';
+
 function overWindow(box) {
+  unseen.remove();
   const s = document.documentElement.style;
   if (!box) {
     for (const p of ["marginLeft", "marginTop", "marginBottom", "width"]) s[p] = "";
@@ -305,6 +319,8 @@ function watchModals(port) {
     const now = !!document.querySelector("dialog:modal") || [...document.querySelectorAll('[aria-modal="true"]')].some(visible);
     if (now === open) return;
     open = now;
+    if (open) document.head.append(unseen);
+    else unseen.remove();
     port.postMessage({ type: "modal", open });
   };
   new MutationObserver(check).observe(document, { subtree: true, childList: true, attributes: true, attributeFilter: ["open", "aria-modal", "style", "class", "hidden"] });
@@ -439,7 +455,7 @@ function start(init, port) {
     } else if (m?.type === "page" || m?.type === "key" || m?.type === "wheel") {
       fillMessage(m);
     } else if (m?.type === "over") {
-      overWindow(m.box);
+      switchAt(Number(m.at), () => overWindow(m.box));
     } else if (m?.type === "viewport") {
       setViewport({ top: Number(m.viewport?.top) || 0, height: Number(m.viewport?.height) || 0 });
       el?.dispatchEvent(new CustomEvent("kigumi:viewport", { detail: { viewport: context.viewport } }));
