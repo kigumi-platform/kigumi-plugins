@@ -113,7 +113,8 @@ The files are checked by content, not name: PNG, WebP and (favicon only) ICO by 
 | `secondary-fg` | unset: `fg` on secondary buttons, `muted` on badges and chips | unset, likewise | Text on the secondary colour |
 | `header-bg` | unset: `bg` at 82 % over the page, blurred, with a `line` border | unset, likewise | Top bar background (also its bottom border) |
 | `header-fg` | unset: `fg` for the title, `muted` for the icons, `primary` focus rings | unset, likewise | Text, icons and focus rings in the top bar |
-| `danger` | `#c62828` | `#ff7b72` | Errors |
+| `danger` | `#c62828` | `#ff7b72` | Errors, `button.danger` |
+| `danger-fg` | `#ffffff` | `#0c0c0e` | Text on `button.danger` |
 | `ok` | `#1a7f4b` | `#4cc38a` | Success toasts, the `ok` tone |
 | `warning` | `#b45309` | `#f0b429` | The `warning` tone |
 | `info` | `#0b6bcb` | `#6cb6ff` | The `info` tone |
@@ -156,7 +157,7 @@ Add the three tags to any page. Keep `blocking="render"` on the script: the brow
 </kigumi-shell>
 ```
 
-Plain HTML (headings, tables, form controls, buttons, `code`, `pre`, `dl`) is styled by `kit.css` with no classes. Forms do not stack by default: add `.k-form` to stack full-width fields, or `.k-toolbar` to lay controls out inline. Extra classes: `.k-card`, `.k-grid`, `.k-badge`, `.k-banner` (a notice about the page), `.k-muted`, `.k-form`, `.k-toolbar`, `.k-error`, `.k-title` (heading with actions on the right), `.k-tabs` (links as tabs; mark the current one `aria-current="page"`) and `.k-menu` (a `<details>` dropdown: `<details class="k-menu"><summary aria-label="More">…</summary><div>links or buttons</div></details>`; the shell closes it on an outside click or Escape). A button with `data-k-copy="<id>"` copies that element's text and shows a toast. A `<form data-k-autosubmit>` submits itself (`requestSubmit()`) when one of its `<select>`s changes; keep a submit button in it for pages seen without JavaScript. Text is set in Inter and code in JetBrains Mono, both bundled. Tones colour a thing by what it means: `.k-tone-info`, `.k-tone-ok`, `.k-tone-warning` or `.k-tone-danger` sets `--k-tone`, which `.k-badge` and `.k-banner` take (`<span class="k-badge k-tone-danger">deprecated</span>`). Colours are CSS variables (`--k-bg`, `--k-fg`, `--k-muted`, `--k-line`, `--k-soft`, `--k-primary`, `--k-primary-fg`, `--k-danger`, `--k-ok`, `--k-warning`, `--k-info`; `--k-secondary`, `--k-secondary-fg`, `--k-header-bg` and `--k-header-fg` only when configured, so use them with a fallback). Light and dark follow the system, or `<html data-theme="light|dark">`.
+Plain HTML (headings, tables, form controls, buttons, `code`, `pre`, `dl`) is styled by `kit.css` with no classes. Forms do not stack by default: add `.k-form` to stack full-width fields, or `.k-toolbar` to lay controls out inline. Extra classes: `.k-card`, `.k-grid`, `.k-badge`, `button.secondary`, `button.danger` (for what destroys or cannot be undone), `.k-banner` (a notice about the page), `.k-muted`, `.k-form`, `.k-toolbar`, `.k-error`, `.k-title` (heading with actions on the right), `.k-tabs` (links as tabs; mark the current one `aria-current="page"`) and `.k-menu` (a `<details>` dropdown: `<details class="k-menu"><summary aria-label="More">…</summary><div>links or buttons</div></details>`; the shell closes it on an outside click or Escape). A button with `data-k-copy="<id>"` copies that element's text and shows a toast. A `<form data-k-autosubmit>` submits itself (`requestSubmit()`) when one of its `<select>`s changes; keep a submit button in it for pages seen without JavaScript. Text is set in Inter and code in JetBrains Mono, both bundled. Tones colour a thing by what it means: `.k-tone-info`, `.k-tone-ok`, `.k-tone-warning` or `.k-tone-danger` sets `--k-tone`, which `.k-badge` and `.k-banner` take (`<span class="k-badge k-tone-danger">deprecated</span>`). Colours are CSS variables (`--k-bg`, `--k-fg`, `--k-muted`, `--k-line`, `--k-soft`, `--k-primary`, `--k-primary-fg`, `--k-danger`, `--k-ok`, `--k-warning`, `--k-info`; `--k-secondary`, `--k-secondary-fg`, `--k-header-bg` and `--k-header-fg` only when configured, so use them with a fallback). Light and dark follow the system, or `<html data-theme="light|dark">`.
 
 ## JavaScript API
 
@@ -168,7 +169,7 @@ On the element:
 |---|---|
 | `user` | Promise of the signed-in user `{sub, name?, email?, groups, guest}`, or `null` (no user, `bare`, or `/_kigumi/me` failed) |
 | `nav` | Promise of the nav items `[{label, icon, order, path}]` in core's order, or `[]` on failure or with `bare` |
-| `notify(message, level)` | Shows a toast; `level` is `info` (default), `ok` or `error`; hidden after 5 s |
+| `notify(message, level)` | Shows a toast; `level` is `info` (default), `ok`, `warning` or `error` (or `danger`); hidden after 5 s |
 | `theme` | `"system"`, `"light"` or `"dark"`; settable, stored in `localStorage` key `kigumi.theme` and applied as `<html data-theme>` |
 
 `user` and `nav` exist as soon as the element is defined:

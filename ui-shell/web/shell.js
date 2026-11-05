@@ -17,7 +17,7 @@ const THEME_KEY = "kigumi.theme";
 const NAV_KEY = "kigumi.nav";
 const CACHE_KEY = "kigumi.shell.v1";
 const THEMES = ["system", "light", "dark"];
-const LEVELS = ["info", "ok", "error"];
+const LEVELS = ["info", "ok", "warning", "error"];
 const ICON_NAMES = new Set(["home", "list", "shield", "users", "user", "settings", "box", "book", "code",
   "database", "git-branch", "rocket", "chart", "key", "lock", "search", "server", "cloud", "file", "layers"]);
 const UNAVAILABLE = "Navigation unavailable. The page still works; try reloading in a moment.";
@@ -345,6 +345,7 @@ main { width: 100%; max-width: var(--max); margin: 0 auto; padding: 2rem 2.5rem 
   box-shadow: 0 10px 28px -10px rgb(0 0 0 / 0.3); animation: rise 0.18s ease-out; }
 .toast::before { content: ""; width: 0.5rem; height: 0.5rem; flex: none; border-radius: 50%; background: var(--k-primary); }
 .toast.ok::before { background: var(--k-ok); }
+.toast.warning::before { background: var(--k-warning); }
 .toast.error::before { background: var(--k-danger); }
 @keyframes rise { from { opacity: 0; transform: translateY(6px); } }
 
@@ -445,9 +446,11 @@ class KigumiShell extends HTMLElement {
     darkQuery?.removeEventListener?.("change", this.#onScheme);
   }
 
-  /** Shows a toast; level is "info", "ok" or "error". Hidden after 5 s. */
+  /** Shows a toast; level is "info", "ok", "warning" or "error" ("danger"
+   * too, as the tone). Hidden after 5 s. */
   notify(message, level = "info") {
     if (!this.#root) this.#render();
+    if (level === "danger") level = "error";
     const toast = h("div", { class: `toast ${LEVELS.includes(level) ? level : "info"}` }, String(message));
     this.#root.toasts.append(toast);
     setTimeout(() => toast.remove(), 5000);

@@ -35,6 +35,7 @@
   --k-primary: #2457c5;
   --k-primary-fg: #ffffff;
   --k-danger: #c62828;
+  --k-danger-fg: #ffffff;
   --k-ok: #1a7f4b;
   --k-warning: #b45309;
   --k-info: #0b6bcb;
@@ -71,6 +72,7 @@
     --k-primary: color-mix(in oklab, var(--k-primary-src, #2457c5) 70%, white);
     --k-primary-fg: #0c0c0e;
     --k-danger: #ff7b72;
+    --k-danger-fg: #0c0c0e;
     --k-ok: #4cc38a;
     --k-warning: #f0b429;
     --k-info: #6cb6ff;
@@ -88,6 +90,7 @@
   --k-primary: color-mix(in oklab, var(--k-primary-src, #2457c5) 70%, white);
   --k-primary-fg: #0c0c0e;
   --k-danger: #ff7b72;
+  --k-danger-fg: #0c0c0e;
   --k-ok: #4cc38a;
   --k-warning: #f0b429;
   --k-info: #6cb6ff;
@@ -327,6 +330,12 @@ button.secondary {
 button.secondary:hover {
   background: color-mix(in oklab, var(--k-secondary, var(--k-soft)) 88%, var(--k-secondary-fg, var(--k-soft)));
   filter: none;
+}
+
+/* A button that destroys or cannot be undone. */
+button.danger {
+  color: var(--k-danger-fg);
+  background: var(--k-danger);
 }
 
 /* ---- code and lists ---- */

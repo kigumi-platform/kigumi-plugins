@@ -26,7 +26,7 @@ const (
 // placeholder rules must change it together.
 var tokens = []string{
 	"bg", "fg", "muted", "line", "soft", "surface", "primary", "primary-fg",
-	"secondary", "secondary-fg", "header-bg", "header-fg", "danger", "ok", "warning", "info",
+	"secondary", "secondary-fg", "header-bg", "header-fg", "danger", "danger-fg", "ok", "warning", "info",
 	"shadow", "radius", "gap", "font", "mono", "logo-height",
 }
 
