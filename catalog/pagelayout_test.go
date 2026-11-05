@@ -292,7 +292,7 @@ func TestTones(t *testing.T) {
 	cfg, err := parseConfig([]byte(`{"entityPage": {
 	  "layouts": [{"name": "a", "cards": [{"ref": "catalog/metadata", "tone": "warning"}]}],
 	  "tones": [
-	    {"name": "prod", "match": {"lifecycles": ["production"]}, "tone": "danger", "bar": true,
+	    {"name": "prod", "match": {"lifecycles": ["production"]}, "tone": "danger", "bar": true, "badge": "env: prod",
 	     "banner": "Production: <changes> page someone."},
 	    {"name": "rest", "tone": "info"}
 	  ]}}`))
@@ -308,7 +308,7 @@ func TestTones(t *testing.T) {
 	b := page("/catalog/component/default/payments") // production
 	for _, want := range []string{
 		`<kigumi-shell tone="danger">`,
-		`<span class="k-badge k-tone-danger" title="Lifecycle">production</span>`,
+		`<span class="k-badge" title="Lifecycle">production</span> <span class="k-badge k-tone-danger">env: prod</span>`,
 		`<p class="k-banner k-tone-danger" role="note">Production: &lt;changes&gt; page someone.</p>`,
 		`<nav class="k-tabs k-tone-danger" aria-label="Entity">`,
 		`<section class="card card-medium k-tone-warning" aria-label="Metadata">`, // the layout's, independent of the tone
@@ -346,6 +346,7 @@ func TestTones(t *testing.T) {
 		"unreachable": {`"tones": [{"name": "a", "tone": "ok"}, {"name": "b", "tone": "ok"}]`, "tone b: can never be used"},
 		"owner":       {`"tones": [{"name": "a", "tone": "ok", "match": {"owners": ["nokind:x"]}}]`, "tone a.match.owners"},
 		"banner":      {`"tones": [{"name": "a", "tone": "ok", "banner": "` + strings.Repeat("x", 201) + `"}]`, "banner: longer than 200"},
+		"badge":       {`"tones": [{"name": "a", "tone": "ok", "badge": "` + strings.Repeat("x", 31) + `"}]`, "badge: longer than 30"},
 		"layout tone": {`"layouts": [{"name": "a", "tone": "ok"}]`, "unknown field"},
 		"card tone":   {`"layouts": [{"name": "a", "cards": [{"ref": "argo/x", "tone": "red"}]}]`, "tone must be info"},
 		"tab tone":    {`"layouts": [{"name": "a", "tabs": [{"ref": "argo/x", "tone": "ok"}]}]`, "tabs have no tone"},

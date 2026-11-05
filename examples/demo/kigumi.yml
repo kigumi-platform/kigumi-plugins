@@ -89,11 +89,13 @@ plugins:
             match: { labels: { env: prod } }
             tone: danger
             bar: true
+            badge: "env: prod"
             banner: Production environment. Make changes with care.
           - name: dev
             match: { labels: { env: dev } }
             tone: ok
             bar: true
+            badge: "env: dev"
           - name: deprecated
             match: { lifecycles: [deprecated] }
             tone: warning

@@ -287,19 +287,22 @@ config:
         match: { labels: { env: prod } }
         tone: danger
         bar: true
+        badge: "env: prod"
         banner: Production environment. Make changes with care.
       - name: dev
         match: { labels: { env: dev } }
         tone: ok
         bar: true
+        badge: "env: dev"
       - name: deprecated
         match: { lifecycles: [deprecated] }
         tone: warning
         banner: Deprecated. Do not build anything new on this.
 ```
 
-- `tone` (`info`, `ok`, `warning` or `danger`) colours a line over the entity's header, its lifecycle badge, the current tab and the banner, on every tab of the entity. Tones are kit.css colours (`--k-info`, `--k-ok`, `--k-warning`, `--k-danger`) with their light and dark values; a rule cannot set a colour of its own.
+- `tone` (`info`, `ok`, `warning` or `danger`) colours a line over the entity's header, the current tab, the badge and the banner, on every tab of the entity. Tones are kit.css colours (`--k-info`, `--k-ok`, `--k-warning`, `--k-danger`) with their light and dark values; a rule cannot set a colour of its own.
 - `bar: true` paints the site's top bar in the tone instead of the line, so that it cannot be missed: production against dev, say. Without it the top bar keeps its colour.
+- `badge` (up to 30 characters of plain text) is a badge in the tone beside the entity's kind and lifecycle, to say why the page is coloured: `env: prod`, say. The lifecycle badge itself is never coloured, so that it is not taken for the environment.
 - `banner` (up to 200 characters of plain text) is a notice under the entity's title, in the tone.
 
 Environments are not lifecycles: `spec.lifecycle` says where a thing is in its life (`experimental`, `production`, `deprecated`), so mark the environment with a label (`env: prod`) and match on that.

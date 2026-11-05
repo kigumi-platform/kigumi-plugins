@@ -34,7 +34,10 @@ var cardHeights = []string{"row", "content"}
 // Tones colour a page or card by what it means (kit.css k-tone-*).
 var tones = []string{"info", "ok", "warning", "danger"}
 
-const maxBanner = 200
+const (
+	maxBanner = 200
+	maxBadge  = 30
+)
 
 // The catalog's own cards and tabs, in their default order and size.
 var (
@@ -80,14 +83,15 @@ type pageLayout struct {
 }
 
 // toneRule colours the pages of the entities its Match selects, whatever
-// layout arranges them: Tone colours the entity's header (a line, its
-// lifecycle badge, the current tab) and Banner and, with Bar, the site's
-// top bar. The first rule that selects an entity applies.
+// layout arranges them: Tone colours the entity's header (a line, the
+// current tab), Badge and Banner and, with Bar, the site's top bar. The
+// first rule that selects an entity applies.
 type toneRule struct {
 	Name   string      `json:"name"`
 	Match  layoutMatch `json:"match"`
 	Tone   string      `json:"tone"`
 	Bar    bool        `json:"bar"`
+	Badge  string      `json:"badge"`  // a badge by the entity's kind
 	Banner string      `json:"banner"` // a notice under the entity's title
 }
 
@@ -269,6 +273,9 @@ func checkTones(rs []toneRule) error {
 		}
 		if n := utf8.RuneCountInString(r.Banner); n > maxBanner {
 			return fmt.Errorf("%s.banner: longer than %d characters", where, maxBanner)
+		}
+		if n := utf8.RuneCountInString(r.Badge); n > maxBadge {
+			return fmt.Errorf("%s.badge: longer than %d characters", where, maxBadge)
 		}
 	}
 	return nil
@@ -592,6 +599,7 @@ var entityPageSchema = func() map[string]any {
 						"match":  match,
 						"tone":   map[string]any{"enum": tones},
 						"bar":    map[string]any{"type": "boolean", "default": false},
+						"badge":  text(maxBadge),
 						"banner": text(maxBanner),
 					},
 				},
