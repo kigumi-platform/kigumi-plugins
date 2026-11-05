@@ -3,8 +3,8 @@
 // imports its module and creates its element with a kigumi context bridged
 // to the page. Then, by the layout the page asks for:
 //
-// - "fill" (a framed tab): the frame is the area below the page's top bar
-//   and scrolls its own document; a tab's fragment is kept in step with the
+// - "fill" (a framed tab): the frame fills the rest of the window and
+//   scrolls its own document; a tab's fragment is kept in step with the
 //   page's.
 // - "grow" (a framed card): the frame is as tall as its content, the page
 //   does the scrolling, and the frame is told which part of it is in view.
@@ -258,12 +258,7 @@ async function start(init, port) {
     const id = decodeURIComponent(location.hash.slice(1));
     return id ? document.getElementById(id) : null;
   };
-  // Going to a fragment in a framed tab brings the frame fully into view
-  // first, as the fragment is somewhere in it.
-  const toFragment = (t) => {
-    if (layout === "fill") port.postMessage({ type: "pin" });
-    t.scrollIntoView();
-  };
+  const toFragment = (t) => t.scrollIntoView();
   addEventListener("hashchange", () => {
     reportHash();
     const t = fragmentTarget();
