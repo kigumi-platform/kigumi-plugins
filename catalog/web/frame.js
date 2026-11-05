@@ -198,12 +198,18 @@ function startFill(port, onScroll) {
     html.style.overflowY = pageAtEnd || scrollY > 0 ? "auto" : "hidden";
   };
   update();
+  let scrolled = false;
   addEventListener(
     "scroll",
     () => {
       // Scrolled by code (a fragment, scrollIntoView) with the page short
       // of its end: the page brings the frame fully into view.
       if (scrollY > 0 && !pageAtEnd) port.postMessage({ type: "pin" });
+      // The page sends scrolling up here while the frame is scrolled down.
+      if (scrollY > 0 !== scrolled) {
+        scrolled = scrollY > 0;
+        port.postMessage({ type: "scrolled", scrolled });
+      }
       update();
       onScroll();
     },
@@ -227,6 +233,9 @@ function startFill(port, onScroll) {
     if (m.type === "page") {
       pageAtEnd = !!m.atEnd;
       update();
+    } else if (m.type === "wheel") {
+      const dy = Number(m.dy);
+      if (Number.isFinite(dy)) scrollBy({ top: dy, behavior: "instant" });
     } else if (m.type === "key") {
       const dy = keyDelta(m.key, m.shift, innerHeight);
       scrollBy({ top: dy ?? (m.key === "End" ? html.scrollHeight : 0), behavior: "smooth" });
@@ -252,6 +261,38 @@ function keyDelta(key, shift, height) {
       return (shift ? -1 : 1) * height * 0.875;
   }
   return null;
+}
+
+// watchModals tells the page when a modal dialog opens or closes in the frame
+// (a modal <dialog>, or anything marked aria-modal), with the colour of its
+// backdrop, so that the page dims around the frame to match.
+function watchModals(port) {
+  let open = false;
+  let queued = false;
+  const visible = (el) => (el.checkVisibility ? el.checkVisibility({ visibilityProperty: true }) : el.isConnected);
+  const check = () => {
+    queued = false;
+    const now = !!document.querySelector("dialog:modal") || [...document.querySelectorAll('[aria-modal="true"]')].some(visible);
+    if (now === open) return;
+    open = now;
+    let colour = "";
+    if (open) {
+      // The backdrop is what covers the frame's corner.
+      for (let el = document.elementFromPoint(1, 1); el && el !== document.body && el !== document.documentElement; el = el.parentElement) {
+        const c = getComputedStyle(el).backgroundColor;
+        if (c && c !== "transparent" && !/rgba\(.*,\s*0\)$/.test(c)) {
+          colour = c;
+          break;
+        }
+      }
+    }
+    port.postMessage({ type: "modal", open, colour });
+  };
+  new MutationObserver(() => {
+    if (queued) return;
+    queued = true;
+    requestAnimationFrame(check);
+  }).observe(document, { subtree: true, childList: true, attributes: true, attributeFilter: ["open", "aria-modal", "style", "class", "hidden"] });
 }
 
 let started = false;
@@ -380,8 +421,14 @@ function start(init, port) {
       m.error ? p.reject(new TypeError(m.error)) : p.resolve(m.answer);
     } else if (m?.type === "hash") {
       if (typeof m.hash === "string" && m.hash !== location.hash) location.hash = m.hash;
-    } else if (m?.type === "page" || m?.type === "key") {
+    } else if (m?.type === "page" || m?.type === "key" || m?.type === "wheel") {
       fillMessage(m);
+    } else if (m?.type === "dismiss") {
+      // A click on the page's dimming: Escape, as for a click on a backdrop.
+      const target = document.activeElement ?? document.body;
+      for (const type of ["keydown", "keyup"]) {
+        target.dispatchEvent(new KeyboardEvent(type, { key: "Escape", code: "Escape", keyCode: 27, bubbles: true, cancelable: true, composed: true }));
+      }
     } else if (m?.type === "viewport") {
       setViewport({ top: Number(m.viewport?.top) || 0, height: Number(m.viewport?.height) || 0 });
       el?.dispatchEvent(new CustomEvent("kigumi:viewport", { detail: { viewport: context.viewport } }));
@@ -391,6 +438,8 @@ function start(init, port) {
       el?.dispatchEvent(new CustomEvent("kigumi:theme", { detail: { theme: m.theme } }));
     }
   };
+
+  watchModals(port);
 
   document.documentElement.dataset.theme = context.theme;
   let queued = false;

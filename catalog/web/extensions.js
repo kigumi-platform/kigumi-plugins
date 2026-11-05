@@ -241,17 +241,84 @@ function fillPage(frame, send) {
     check();
   });
   addEventListener("scroll", check, { passive: true });
-  // At the page's end, the scroll keys the page can no longer use scroll
-  // the frame.
+  // With the frame at the bar, scrolling anywhere on the page scrolls the
+  // frame, as one document would: down always, up until the frame is at its
+  // top, after which the page comes back. Parts of the page that scroll
+  // themselves (the shell's menu) keep their scrolling.
+  let frameScrolled = false;
+  const toFrame = (up) => atEnd && (!up || frameScrolled);
+  addEventListener(
+    "wheel",
+    (e) => {
+      if (e.defaultPrevented || e.ctrlKey || e.deltaY === 0 || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
+      const dy = e.deltaY * (e.deltaMode === 1 ? 40 : e.deltaMode === 2 ? innerHeight : 1);
+      if (!toFrame(dy < 0) || scrollsItself(e.composedPath()[0], dy)) return;
+      e.preventDefault();
+      send({ type: "wheel", dy });
+    },
+    { passive: false },
+  );
   addEventListener("keydown", (e) => {
-    if (!atEnd || e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey) return;
-    if (!SCROLL_KEYS.has(e.key) || isEditable(e.target) || e.key === "ArrowUp" || e.key === "PageUp" || e.key === "Home" || (e.key === " " && e.shiftKey)) return;
+    if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || !SCROLL_KEYS.has(e.key)) return;
+    const dy = keyDelta(e.key, e.shiftKey, innerHeight);
+    const up = dy != null ? dy < 0 : e.key === "Home";
+    if (!toFrame(up) || isEditable(e.target)) return;
     e.preventDefault();
     send({ type: "key", key: e.key, shift: e.shiftKey });
   });
   return {
     pin: () => scrollTo({ top: document.documentElement.scrollHeight, behavior: "instant" }),
+    scrolled: (v) => (frameScrolled = !!v),
   };
+}
+
+// scrollsItself reports whether el is in a box of the page that can still
+// scroll by dy itself.
+function scrollsItself(el, dy) {
+  for (let n = el; n && n !== document.body && n !== document.documentElement; n = n.parentElement ?? n.getRootNode?.().host) {
+    if (!(n instanceof Element)) continue;
+    const o = getComputedStyle(n).overflowY;
+    if (o !== "auto" && o !== "scroll") continue;
+    if (dy > 0 ? n.scrollTop + n.clientHeight < n.scrollHeight - 1 : n.scrollTop > 0) return true;
+  }
+  return false;
+}
+
+// dimAround dims the page around frame while a modal dialog is open in it,
+// in the frame's backdrop colour, so the two look like one backdrop over the
+// window. A click on it is Escape in the frame. It returns a function that
+// takes the dimming away.
+function dimAround(frame, colour, send) {
+  const parts = ["top", "bottom", "left", "right"].map(() => {
+    const d = document.createElement("div");
+    d.className = "ext-dim";
+    d.style.background = colour;
+    d.addEventListener("click", () => send({ type: "dismiss" }));
+    d.addEventListener("wheel", (e) => e.preventDefault(), { passive: false });
+    document.body.append(d);
+    return d;
+  });
+  const place = () => {
+    const r = frame.getBoundingClientRect();
+    const [top, bottom, left, right] = parts;
+    Object.assign(top.style, { left: "0", top: "0", width: "100vw", height: `${Math.max(0, r.top)}px` });
+    Object.assign(bottom.style, { left: "0", top: `${r.bottom}px`, width: "100vw", height: `${Math.max(0, innerHeight - r.bottom)}px` });
+    Object.assign(left.style, { left: "0", top: `${r.top}px`, width: `${Math.max(0, r.left)}px`, height: `${r.height}px` });
+    Object.assign(right.style, { left: `${r.right}px`, top: `${r.top}px`, width: `${Math.max(0, innerWidth - r.right)}px`, height: `${r.height}px` });
+  };
+  place();
+  addEventListener("scroll", place, { passive: true });
+  addEventListener("resize", place);
+  return () => {
+    removeEventListener("scroll", place);
+    removeEventListener("resize", place);
+    for (const d of parts) d.remove();
+  };
+}
+
+// cssColour accepts a plain rgb()/rgba() colour from a frame.
+function cssColour(c) {
+  return typeof c === "string" && /^rgba?\([\d.,\s%]+\)$/.test(c) ? c : "rgba(0, 0, 0, 0.4)";
 }
 
 function mountFrame(slot, d, data) {
@@ -270,6 +337,7 @@ function mountFrame(slot, d, data) {
     frame.src = new URL("frame.html", import.meta.url).href + (fill ? location.hash : "");
     let port;
     let page;
+    let undim = null;
     const timer = setTimeout(() => fail(new Error("the frame did not start")), MOUNT_TIMEOUT);
     const fail = (err) => {
       clearTimeout(timer);
@@ -316,6 +384,13 @@ function mountFrame(slot, d, data) {
           frame.style.height = `${h}px`;
           break;
         }
+        case "scrolled":
+          page?.scrolled(m.scrolled);
+          break;
+        case "modal":
+          undim?.();
+          undim = m.open ? dimAround(frame, cssColour(m.colour), (x) => port.postMessage(x)) : null;
+          break;
         case "pin":
           // The frame scrolled itself (to a fragment, say): bring it fully
           // into view.
