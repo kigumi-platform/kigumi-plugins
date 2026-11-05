@@ -299,7 +299,7 @@ config:
 ```
 
 - `tone` (`info`, `ok`, `warning` or `danger`) colours a line over the entity's header, its lifecycle badge, the current tab and the banner, on every tab of the entity. Tones are kit.css colours (`--k-info`, `--k-ok`, `--k-warning`, `--k-danger`) with their light and dark values; a rule cannot set a colour of its own.
-- `bar: true` paints the site's top bar in the tone too, so that it cannot be missed: production against dev, say. Without it the top bar keeps its colour.
+- `bar: true` paints the site's top bar in the tone instead of the line, so that it cannot be missed: production against dev, say. Without it the top bar keeps its colour.
 - `banner` (up to 200 characters of plain text) is a notice under the entity's title, in the tone.
 
 Environments are not lifecycles: `spec.lifecycle` says where a thing is in its life (`experimental`, `production`, `deprecated`), so mark the environment with a label (`env: prod`) and match on that.

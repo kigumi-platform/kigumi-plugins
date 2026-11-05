@@ -308,7 +308,6 @@ func TestTones(t *testing.T) {
 	b := page("/catalog/component/default/payments") // production
 	for _, want := range []string{
 		`<kigumi-shell tone="danger">`,
-		`<div class="tone-line k-tone-danger"></div>`,
 		`<span class="k-badge k-tone-danger" title="Lifecycle">production</span>`,
 		`<p class="k-banner k-tone-danger" role="note">Production: &lt;changes&gt; page someone.</p>`,
 		`<nav class="k-tabs k-tone-danger" aria-label="Entity">`,
@@ -317,6 +316,9 @@ func TestTones(t *testing.T) {
 		if !strings.Contains(b, want) {
 			t.Errorf("production: missing %q", want)
 		}
+	}
+	if strings.Contains(b, `class="tone-line`) {
+		t.Error("production: a line under a toned bar")
 	}
 	for _, tab := range []string{"/relations", "/dependencies"} {
 		if b := page("/catalog/component/default/payments" + tab); !strings.Contains(b, `<kigumi-shell tone="danger">`) || !strings.Contains(b, `role="note"`) {

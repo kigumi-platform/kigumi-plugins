@@ -1,7 +1,7 @@
 {{define "entityhead"}}
 {{with .Entity}}
-{{with $.Tone.Tone}}<div class="tone-line k-tone-{{.}}"></div>
-{{end}}<p><a href="{{$.Prefix}}/">Entities</a> / <span class="k-badge kind {{$.KindClass .Kind}}">{{.Kind}}</span>{{with $.SpecStr . "lifecycle"}} <span class="k-badge{{with $.Tone.Tone}} k-tone-{{.}}{{end}}" title="Lifecycle">{{.}}</span>{{end}}</p>
+{{if not $.Tone.Bar}}{{with $.Tone.Tone}}<div class="tone-line k-tone-{{.}}"></div>
+{{end}}{{end}}<p><a href="{{$.Prefix}}/">Entities</a> / <span class="k-badge kind {{$.KindClass .Kind}}">{{.Kind}}</span>{{with $.SpecStr . "lifecycle"}} <span class="k-badge{{with $.Tone.Tone}} k-tone-{{.}}{{end}}" title="Lifecycle">{{.}}</span>{{end}}</p>
 <div class="k-title">
 <h1>{{template "label" .}}{{template "aka" .}}</h1>
 <details class="k-menu">
