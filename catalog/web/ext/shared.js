@@ -28,9 +28,11 @@ function themeChanged() {
 new MutationObserver(themeChanged).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
 darkQuery.addEventListener("change", themeChanged);
 
-// onTheme calls f with the theme whenever it changes.
+// onTheme calls f with the theme whenever it changes, until the function
+// it returns is called.
 export function onTheme(f) {
   themeListeners.add(f);
+  return () => themeListeners.delete(f);
 }
 
 // request performs one context fetch for an extension: req is
@@ -92,7 +94,8 @@ export function scrollToOffset(box, top, smooth) {
   scrollTo({ top: y, behavior: smooth ? "smooth" : "instant" });
 }
 
-// watchViewport calls f with box's visible part whenever it changes.
+// watchViewport calls f with box's visible part whenever it changes, until
+// the function it returns is called.
 const viewportWatchers = new Map();
 let viewportQueued = false;
 function checkViewports() {
@@ -114,6 +117,10 @@ const boxObserver = new ResizeObserver(checkViewports);
 export function watchViewport(box, f) {
   viewportWatchers.set(box, { f, last: visiblePart(box) });
   boxObserver.observe(box);
+  return () => {
+    viewportWatchers.delete(box);
+    boxObserver.unobserve(box);
+  };
 }
 
 // setViewportVars mirrors a viewport into CSS custom properties on el.

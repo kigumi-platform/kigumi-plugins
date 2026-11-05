@@ -287,6 +287,7 @@ func TestExtensionTabsAndCards(t *testing.T) {
 			"/catalog/assets/ext/frame.js":       "openSandbox",
 			"/catalog/assets/ext/remote.js":      "class Mirror",
 			"/catalog/assets/ext/bridge.js":      "kigumi:init",
+			"/catalog/assets/ext/dialog.js":      "export function openDialog",
 			"/catalog/assets/sandbox/sandbox.js": "kigumi:ready",
 			"/catalog/assets/sandbox/mirror.js":  "startMirror",
 		} {

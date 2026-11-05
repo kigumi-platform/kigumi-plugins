@@ -10,6 +10,8 @@
 //   does the scrolling, and the frame is told which part of it is in view.
 // - "remote": the frame is out of sight, and the page draws the element's
 //   tree itself (mirror.js), playing what the user does back here.
+//
+// A dialog's frame (kigumi.dialog.open) fills the dialog the page draws.
 
 import { entityPath } from "../ext/paths.js";
 
@@ -184,19 +186,49 @@ async function start(init, port) {
   let nextID = 0;
   let el;
 
-  const call = (request) =>
+  // ask sends the page a request of the given type and resolves with its
+  // answer.
+  const ask = (type, payload) =>
     new Promise((resolve, reject) => {
       const id = ++nextID;
       pending.set(id, { resolve, reject });
-      port.postMessage({ type: "fetch", id, request });
+      try {
+        port.postMessage({ type, id, ...payload });
+      } catch (err) {
+        pending.delete(id);
+        reject(err);
+      }
     });
+
+  // An extension opens dialogs; a dialog's element has the data it was
+  // opened with and closes itself.
+  const dialog = init.dialog
+    ? {
+        data: init.dialog.data ?? null,
+        close(result) {
+          port.postMessage({ type: "dialog-close", result });
+        },
+      }
+    : {
+        async open(options) {
+          return (await ask("dialog-open", { options })).result;
+        },
+      };
+  if (init.dialog) {
+    // A dialog's box is padded, as a card's is.
+    document.body.style.padding = "1rem";
+    // Escape in the frame dismisses the dialog, as it does on the page.
+    addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && !e.defaultPrevented) dialog.close();
+    });
+  }
 
   const context = {
     ...init.context,
     async fetch(path, opts = {}) {
       const headers = {};
       new Headers(opts.headers ?? {}).forEach((v, k) => (headers[k] = v));
-      const a = await call({ path, method: opts.method ?? "GET", headers, body: opts.body ?? null });
+      const { answer: a } = await ask("fetch", { request: { path, method: opts.method ?? "GET", headers, body: opts.body ?? null } });
       const noBody = [101, 204, 205, 304].includes(a.status);
       return new Response(noBody ? null : a.body, { status: a.status, statusText: a.statusText, headers: a.headers });
     },
@@ -206,6 +238,7 @@ async function start(init, port) {
     entityPath(ref, extension) {
       return entityPath(init.context.catalogPath, ref, extension);
     },
+    dialog,
   };
 
   const layout = init.layout;
@@ -303,11 +336,11 @@ async function start(init, port) {
   if (layout === "fill") addEventListener("scroll", () => setViewport(visible), { passive: true });
 
   port.onmessage = ({ data: m }) => {
-    if (m?.type === "fetch") {
+    if (m?.type === "fetch" || m?.type === "dialog") {
       const p = pending.get(m.id);
       if (!p) return;
       pending.delete(m.id);
-      m.error ? p.reject(new TypeError(m.error)) : p.resolve(m.answer);
+      m.error ? p.reject(m.type === "fetch" ? new TypeError(m.error) : new Error(m.error)) : p.resolve(m);
     } else if (m?.type === "hash") {
       if (typeof m.hash === "string" && m.hash !== location.hash) location.hash = m.hash;
     } else if (m?.type === "event") {

@@ -1,9 +1,10 @@
 // The page's side of a sandboxed extension (the frame and remote modes): a
 // frame with an opaque origin runs ../sandbox/sandbox.js, which asks for the
 // extension once it listens. Its only way out is the kigumi context bridged
-// over a MessageChannel: fetch to its plugin's API, navigate, the theme, the
-// part in view and, for a tab, the page's fragment.
+// over a MessageChannel: fetch to its plugin's API, navigate, dialogs, the
+// theme, the part in view and, for a tab, the page's fragment.
 
+import { dialogOptions, openDialog } from "./dialog.js";
 import { MOUNT_TIMEOUT, navigate, onTheme, request, theme, visiblePart, watchViewport } from "./shared.js";
 
 const SANDBOX = "allow-scripts allow-popups allow-popups-to-escape-sandbox allow-downloads";
@@ -12,7 +13,9 @@ const SANDBOX = "allow-scripts allow-popups allow-popups-to-escape-sandbox allow
 // the extension d in it with the given layout and resolves with the port
 // once its element is mounted. viewportBox is the box whose part in view the
 // extension is told; onMessage gets what the bridge does not handle itself.
-export function openSandbox({ frame, place, d, data, layout, viewportBox, onMessage }) {
+// dialog is {data} when the frame is a dialog's (its element closes it);
+// the bridge stops when signal aborts.
+export function openSandbox({ frame, place, d, data, layout, viewportBox, onMessage, dialog = null, signal }) {
   return new Promise((resolve, reject) => {
     const tab = d.placement === "tab";
     frame.title = d.title;
@@ -36,14 +39,19 @@ export function openSandbox({ frame, place, d, data, layout, viewportBox, onMess
       port.onmessage = (m) => handle(m.data);
       const context = { ...data, theme: theme(), isolation: layout === "remote" ? "remote" : "frame", viewport: visiblePart(viewportBox) };
       frame.contentWindow.postMessage(
-        { type: "kigumi:init", module: d.module, element: d.element, layout, hash: tab ? location.hash : "", context },
+        { type: "kigumi:init", module: d.module, element: d.element, layout, hash: tab ? location.hash : "", dialog, context },
         "*",
         [ch.port2],
       );
-      onTheme((t) => port.postMessage({ type: "theme", theme: t }));
-      watchViewport(viewportBox, (v) => port.postMessage({ type: "viewport", viewport: v }));
+      const offTheme = onTheme((t) => port.postMessage({ type: "theme", theme: t }));
+      const unwatch = watchViewport(viewportBox, (v) => port.postMessage({ type: "viewport", viewport: v }));
       // The page's fragment changed (a link, the address bar): a tab follows.
-      if (tab) addEventListener("hashchange", () => port.postMessage({ type: "hash", hash: location.hash }));
+      if (tab) addEventListener("hashchange", () => port.postMessage({ type: "hash", hash: location.hash }), { signal });
+      signal?.addEventListener("abort", () => {
+        offTheme();
+        unwatch();
+        port.close();
+      });
     };
     const handle = (m) => {
       switch (m?.type) {
@@ -73,11 +81,52 @@ export function openSandbox({ frame, place, d, data, layout, viewportBox, onMess
             (err) => port.postMessage({ type: "fetch", id: m.id, error: String(err?.message ?? err) }),
           );
           break;
+        case "dialog-open":
+          openFramedDialog(d, data, m.options).then(
+            (result) => port.postMessage({ type: "dialog", id: m.id, result }),
+            (err) => port.postMessage({ type: "dialog", id: m.id, error: String(err?.message ?? err) }),
+          );
+          break;
         default:
-          onMessage(m, port);
+          onMessage?.(m, port);
       }
     };
     addEventListener("message", onReady);
     place(frame);
+  });
+}
+
+// openFramedDialog opens the dialog a sandboxed extension d asks for, its
+// element sandboxed in a frame that fills the dialog's box, and resolves
+// with its result.
+function openFramedDialog(d, data, options) {
+  let o;
+  try {
+    o = dialogOptions(d, options);
+  } catch (err) {
+    return Promise.reject(err);
+  }
+  return openDialog(o, async (body, close) => {
+    const stop = new AbortController();
+    const frame = document.createElement("iframe");
+    frame.className = "ext-dialog-frame";
+    try {
+      await openSandbox({
+        frame,
+        d: { ...d, element: o.element, title: o.title, placement: "dialog" },
+        data,
+        layout: "fill",
+        viewportBox: frame,
+        dialog: { data: o.data },
+        signal: stop.signal,
+        place: (f) => body.replaceChildren(f),
+        onMessage: (m) => m?.type === "dialog-close" && close(m.result),
+      });
+    } catch (err) {
+      stop.abort();
+      throw err;
+    }
+    frame.focus();
+    return () => stop.abort();
   });
 }
