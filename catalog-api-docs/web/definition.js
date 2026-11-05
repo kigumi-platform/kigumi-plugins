@@ -55,6 +55,12 @@ class Definition extends HTMLElement {
     if (this.#started || !this.kigumi) return;
     this.#started = true;
     this.addEventListener("kigumi:theme", (e) => setTheme(e.detail.theme));
+    // Scalar opens its search on Ctrl+K (Cmd+K) pressed in its document.
+    // The page holds the shortcut, so that it works wherever the focus is
+    // and the browser does not take it; it is played to Scalar here.
+    this.kigumi.keymap?.set("mod+k", (key) => {
+      document.dispatchEvent(new KeyboardEvent("keydown", { ...key, bubbles: true, cancelable: true }));
+    });
     this.#render().catch((err) => {
       console.error(`${TAG}:`, err);
       this.#note(`The definition could not be shown (${err.message}).`);
