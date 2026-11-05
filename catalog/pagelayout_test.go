@@ -286,3 +286,62 @@ func TestCardHeight(t *testing.T) {
 		t.Error("default height")
 	}
 }
+
+func TestLayoutTone(t *testing.T) {
+	s, _ := extServer(t)
+	cfg, err := parseConfig([]byte(`{"entityPage": {"layouts": [
+	  {"name": "prod", "extends": "base", "match": {"lifecycles": ["production"]}, "toneBar": true},
+	  {"name": "base", "tone": "danger", "banner": "Production: <changes> page someone.",
+	   "cards": [{"ref": "catalog/metadata", "tone": "warning"}]}
+	]}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.layouts.Store(&cfg.Layouts)
+	page := func(path string) string {
+		return get(s, path, "X-Kigumi-Identity", "user-token").Body.String()
+	}
+
+	b := page("/catalog/component/default/payments") // production
+	for _, want := range []string{
+		`<kigumi-shell tone="danger">`,
+		`<div class="tone-line k-tone-danger"></div>`,
+		`<span class="k-badge k-tone-danger" title="Lifecycle">production</span>`,
+		`<p class="k-banner k-tone-danger" role="note">Production: &lt;changes&gt; page someone.</p>`,
+		`<nav class="k-tabs k-tone-danger" aria-label="Entity">`,
+		`<section class="card card-medium k-tone-warning" aria-label="Metadata">`,
+	} {
+		if !strings.Contains(b, want) {
+			t.Errorf("production: missing %q", want)
+		}
+	}
+	for _, tab := range []string{"/relations", "/dependencies"} {
+		if b := page("/catalog/component/default/payments" + tab); !strings.Contains(b, `<kigumi-shell tone="danger">`) || !strings.Contains(b, "k-banner") {
+			t.Errorf("%s: tone not on every tab", tab)
+		}
+	}
+
+	b = page("/catalog/component/default/ledger") // experimental: base, no bar
+	if !strings.Contains(b, "<kigumi-shell>") || !strings.Contains(b, `<div class="tone-line k-tone-danger">`) {
+		t.Error("base layout: tone without the bar")
+	}
+
+	s.layouts.Store(&[]pageLayout{})
+	b = page("/catalog/component/default/payments")
+	if strings.Contains(b, `class="tone-line`) || strings.Contains(b, `role="note"`) || strings.Contains(b, `k-tabs k-tone`) || !strings.Contains(b, `<span class="k-badge" title="Lifecycle">production</span>`) {
+		t.Error("default page: no tone, plain lifecycle badge")
+	}
+
+	for name, tt := range map[string]struct{ layouts, want string }{
+		"tone":         {`[{"name": "a", "tone": "red"}]`, "tone: must be info, ok, warning or danger"},
+		"bar, no tone": {`[{"name": "a", "toneBar": true}]`, "toneBar: needs a tone"},
+		"banner":       {`[{"name": "a", "banner": "` + strings.Repeat("x", 201) + `"}]`, "banner: longer than 200"},
+		"card tone":    {`[{"name": "a", "cards": [{"ref": "argo/x", "tone": "red"}]}]`, "tone must be info"},
+		"tab tone":     {`[{"name": "a", "tabs": [{"ref": "argo/x", "tone": "ok"}]}]`, "tabs have no tone"},
+	} {
+		_, err := parseConfig([]byte(`{"entityPage": {"layouts": ` + tt.layouts + `}}`))
+		if err == nil || !strings.Contains(err.Error(), tt.want) {
+			t.Errorf("%s: %v, want %q", name, err, tt.want)
+		}
+	}
+}

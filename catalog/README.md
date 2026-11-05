@@ -177,7 +177,7 @@ If no plugin provides `permission.v1` (core answers `404 capability_not_found`) 
 Server-rendered HTML (the ui-shell plugin, when present, adds the frame and the copy buttons). Its only script loads other plugins' entity extensions (below). Links are built from `X-Forwarded-Prefix` (fallback `/catalog`). Pages send a `Content-Security-Policy` that allows scripts from the site only, with no inline scripts or event handlers.
 
 - `/catalog/` lists entities, 50 a page (`?page=2`; Previous and Next links keep the filters and search). A filter panel beside the table (a collapsed "Filters" block above it on narrow screens) narrows the list by kind, type, owner, lifecycle, tag and, when entities span more than one namespace, namespace (`?kind=Component&type=service&owner=group:default/dev&lifecycle=production&tag=java&namespace=default`, matched like the API's filters; an owner that is not a valid ref matches nothing). Each dropdown counts the readable entities per value, within the chosen kind (Kind counts all readable entities), and offers only owners the user may read; a dropdown with no values is left out. With the ui-shell a change applies at once (`data-k-autosubmit`); without JavaScript an Apply button submits them (it is hidden in a `<noscript>` when scripts run). The box above the table searches (`?q=`) within the filters; "Clear filters" keeps the search.
-- `/catalog/<kind>/<namespace>/<name>` shows an entity: metadata, spec as YAML and relations as links. Tabs lead to its relations graph and dependencies. The `⋮` menu by the title views the source, downloads it or copies the entity ref.
+- `/catalog/<kind>/<namespace>/<name>` shows an entity: its kind and lifecycle as badges, then cards with its metadata, relations as links and spec as YAML, arranged as its [layout](#entity-page-layout) says. Tabs lead to its relations graph and dependencies. The `⋮` menu by the title views the source, downloads it or copies the entity ref.
 - `/catalog/<kind>/<namespace>/<name>/relations` draws the entity and its neighbours as a graph, one relation deep or two with `?depth=2`. Each node is coloured by kind (Component blue, API violet, Resource orange, System green, Domain cyan, Group pink, User amber, any other kind grey) and shows its `spec.type`; one arrow joins each node to the one it was reached from, labelled with the relation between them in its forward form (`ownedBy` for an `ownedBy`/`ownerOf` pair). Click a node to explore from it. Refs that are not in the catalog show dashed; past 40 entities the rest are counted, not drawn.
 - `/catalog/<kind>/<namespace>/<name>/dependencies` lists what the entity depends on, what depends on it, and the APIs it provides and consumes (or, for an API, its providers and consumers), with kind, type, lifecycle and owner.
 - `/catalog/<kind>/<namespace>/<name>/source` shows the whole entity as the API returns it (relations included, redacted like the API), as YAML or with `?format=json` as JSON. Add `raw=1` for the bare document (`application/yaml` or `application/json`).
@@ -247,11 +247,18 @@ config:
           - { ref: argocd/*, size: full }
       - name: services
         match: { kinds: [component], types: [service], lifecycles: [production] }
+        tone: danger                 # production: a red header and top bar
+        toneBar: true
         cardHeight: content
         cards:
           - { ref: argocd/status, size: large }
           - { ref: catalog/metadata, size: small, height: row }
+          - { ref: pagerduty/oncall, tone: warning }
         others: hide
+      - name: deprecated
+        match: { lifecycles: [deprecated] }
+        tone: warning
+        banner: Deprecated. Do not build anything new on this.
       - name: default
         hide: [catalog/spec]
 ```
@@ -264,11 +271,14 @@ config:
   The entity is matched as the catalog has it, not as the user may read it, so every user gets the same layout. A layout without `match` selects every entity, so it goes last. An entity no layout selects gets the default page.
 - `extends: <layout>` takes every field the layout leaves out, but `match`, from that layout (which may extend another). A list given replaces the other layout's, it is not added to it.
 - Tabs and cards are named `<plugin>/<id>`, or `<plugin>/*` for all of a plugin's, in their own order. The catalog's own are the tabs `catalog/relations` and `catalog/dependencies` and the cards `catalog/metadata`, `catalog/related` (the relations table) and `catalog/spec`. Overview is always the first tab.
-- An entry is a name or `{ref, size, height, title}`. `size` (cards only) is `small`, `medium`, `large` or `full`, a third, half, two thirds or all of a row on a wide screen; it overrides the card's own. `height` (cards only) overrides the layout's `cardHeight` for the card. `title` (1 to 40 characters) replaces the tab's or card's.
+- An entry is a name or `{ref, size, height, tone, title}`. `size` (cards only) is `small`, `medium`, `large` or `full`, a third, half, two thirds or all of a row on a wide screen; it overrides the card's own. `height` (cards only) overrides the layout's `cardHeight` for the card. `tone` (cards only) gives the card a coloured edge, to point to it. `title` (1 to 40 characters) replaces the tab's or card's.
 - `{heading: ...}` in `cards` starts a new row under a heading; a heading with no card under it is left out.
 - `others` is what happens to tabs and cards the layout does not list: `append` (the default) shows them after the listed ones, in the default order, so a newly installed plugin's appear; `hide` shows only the listed ones.
 - `hide` lists tabs and cards never to show. A hidden tab's page is not found.
 - `cardHeight`: `row` (the default) makes the cards in a row as tall as the tallest, `content` each as tall as its own content.
+- `tone` (`info`, `ok`, `warning` or `danger`) colours the entity's pages by what the entity is: a line over the header, the lifecycle badge, the current tab and the banner. Tones are kit.css colours (`--k-info`, `--k-ok`, `--k-warning`, `--k-danger`), with their light and dark values; a layout cannot set a colour of its own.
+- `toneBar: true` paints the site's top bar in the tone too, on every tab of the entity, so that it cannot be missed: production against dev, say (`match: {labels: {env: prod}}`). Without it the top bar keeps its colour.
+- `banner` (up to 200 characters of plain text) is a notice under the entity's title, in the tone.
 - A layout never shows what the user could not see otherwise: the tabs and cards of a plugin the user may not access, that is down or whose `match` does not select the entity are left out wherever the layout puts them. So one layout serves every user, and naming a plugin that is not installed is not an error.
 
 Cards have no fixed height. Something too big for a card belongs in a tab, or in a dialog the card opens. A malformed layout keeps the config from being applied, with a message naming the layout and entry.

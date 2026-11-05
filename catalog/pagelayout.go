@@ -31,6 +31,11 @@ var cardSizes = []string{sizeSmall, sizeMedium, sizeLarge, sizeFull}
 // as tall as its own content.
 var cardHeights = []string{"row", "content"}
 
+// Tones colour a page or card by what it means (kit.css k-tone-*).
+var tones = []string{"info", "ok", "warning", "danger"}
+
+const maxBanner = 200
+
 // The catalog's own cards and tabs, in their default order and size.
 var (
 	builtinCards = []item{
@@ -72,6 +77,11 @@ type pageLayout struct {
 	Others     string       `json:"others"`     // "append" (default) or "hide"
 	Hide       []string     `json:"hide"`       // refs never to show
 	CardHeight string       `json:"cardHeight"` // "row" (default) or "content"
+	// Tone colours the entity's header (a line, its lifecycle badge, the
+	// current tab) and Banner and, with ToneBar, the site's top bar.
+	Tone    string `json:"tone"`
+	ToneBar *bool  `json:"toneBar"`
+	Banner  string `json:"banner"` // a notice under the entity's title
 }
 
 // layoutMatch selects entities: every field given must match, and a field
@@ -126,6 +136,7 @@ type layoutItem struct {
 	Ref     string `json:"ref"`
 	Size    string `json:"size"`
 	Height  string `json:"height"`
+	Tone    string `json:"tone"`
 	Title   string `json:"title"`
 	Heading string `json:"heading"`
 }
@@ -199,6 +210,15 @@ func checkLayouts(ls []pageLayout) error {
 		if l.CardHeight != "" && !slices.Contains(cardHeights, l.CardHeight) {
 			return fmt.Errorf("%s.cardHeight: must be row or content, got %q", where, l.CardHeight)
 		}
+		if l.Tone != "" && !slices.Contains(tones, l.Tone) {
+			return fmt.Errorf("%s.tone: must be info, ok, warning or danger, got %q", where, l.Tone)
+		}
+		if l.ToneBar != nil && *l.ToneBar && l.Tone == "" {
+			return fmt.Errorf("%s.toneBar: needs a tone", where)
+		}
+		if n := utf8.RuneCountInString(l.Banner); n > maxBanner {
+			return fmt.Errorf("%s.banner: longer than %d characters", where, maxBanner)
+		}
 		if err := checkItems(where+".tabs", l.Tabs, builtinTabs, false); err != nil {
 			return err
 		}
@@ -251,6 +271,15 @@ func resolveExtends(ls []pageLayout, names map[string]int) error {
 		if l.CardHeight == "" {
 			l.CardHeight = p.CardHeight
 		}
+		if l.Tone == "" {
+			l.Tone = p.Tone
+		}
+		if l.ToneBar == nil {
+			l.ToneBar = p.ToneBar
+		}
+		if l.Banner == "" {
+			l.Banner = p.Banner
+		}
 		done[i] = true
 		return nil
 	}
@@ -276,7 +305,7 @@ func checkItems(where string, items []layoutItem, builtins []item, cards bool) e
 			if !cards {
 				return fmt.Errorf("%s: tabs have no headings", where)
 			}
-			if it.Ref != "" || it.Size != "" || it.Height != "" || it.Title != "" {
+			if it.Ref != "" || it.Size != "" || it.Height != "" || it.Tone != "" || it.Title != "" {
 				return fmt.Errorf("%s: a heading entry has only a heading", where)
 			}
 			if n := utf8.RuneCountInString(it.Heading); n > maxHeading {
@@ -302,6 +331,12 @@ func checkItems(where string, items []layoutItem, builtins []item, cards bool) e
 				return fmt.Errorf("%s: %s: tabs have no height", where, it.Ref)
 			}
 			return fmt.Errorf("%s: %s: height must be row or content, got %q", where, it.Ref, it.Height)
+		}
+		if it.Tone != "" && (!cards || !slices.Contains(tones, it.Tone)) {
+			if !cards {
+				return fmt.Errorf("%s: %s: tabs have no tone", where, it.Ref)
+			}
+			return fmt.Errorf("%s: %s: tone must be info, ok, warning or danger, got %q", where, it.Ref, it.Tone)
 		}
 		if it.Title != "" {
 			if wildcard(it.Ref) {
@@ -342,8 +377,8 @@ func layoutFor(ls []pageLayout, e *Entity) *pageLayout {
 // item is a tab or card on the page: one of the catalog's own (Ext nil) or
 // an extension's. Heading set makes it the heading of a row of cards.
 type item struct {
-	Ref, Title, Size, Height, Heading string
-	Ext                               *extension
+	Ref, Title, Size, Height, Tone, Heading string
+	Ext                                     *extension
 }
 
 // Is reports whether the item is the catalog's own ref; for templates.
@@ -371,7 +406,7 @@ func arrange(available []item, entries []layoutItem, others string, hide []strin
 		if en.Size != "" {
 			it.Size = en.Size
 		}
-		it.Height = en.Height
+		it.Height, it.Tone = en.Height, en.Tone
 		if en.Title != "" {
 			it.Title = en.Title
 			if it.Ext != nil {
@@ -438,19 +473,18 @@ func defaultItems(exts []*extension) (tabs, cards []item) {
 }
 
 // pageItems are e's tabs and cards as the layout for e arranges them, and
-// the cards' height (cardHeights). match is e as the catalog has it, which
-// layouts select by.
-func pageItems(ls []pageLayout, match *Entity, exts []*extension) (tabs, cards []item, height string) {
+// that layout (the zero one when none selects e). match is e as the catalog
+// has it, which layouts select by.
+func pageItems(ls []pageLayout, match *Entity, exts []*extension) (tabs, cards []item, l pageLayout) {
 	tabs, cards = defaultItems(exts)
-	l := layoutFor(ls, match)
-	if l == nil {
-		return tabs, cards, "row"
+	if p := layoutFor(ls, match); p != nil {
+		l = *p
+		tabs, cards = arrange(tabs, l.Tabs, l.Others, l.Hide), arrange(cards, l.Cards, l.Others, l.Hide)
 	}
-	height = l.CardHeight
-	if height == "" {
-		height = "row"
+	if l.CardHeight == "" {
+		l.CardHeight = "row"
 	}
-	return arrange(tabs, l.Tabs, l.Others, l.Hide), arrange(cards, l.Cards, l.Others, l.Hide), height
+	return tabs, cards, l
 }
 
 // entityPageSchema is the config's entityPage in the manifest's
@@ -467,6 +501,7 @@ var entityPageSchema = func() map[string]any {
 		if cards {
 			props["size"] = map[string]any{"enum": cardSizes}
 			props["height"] = map[string]any{"enum": cardHeights}
+			props["tone"] = map[string]any{"enum": tones}
 			props["heading"] = text(maxHeading)
 		}
 		return map[string]any{"type": []string{"string", "object"}, "pattern": itemRefRE.String(),
@@ -505,6 +540,9 @@ var entityPageSchema = func() map[string]any {
 							},
 						},
 						"cardHeight": map[string]any{"enum": cardHeights, "default": "row"},
+						"tone":       map[string]any{"enum": tones},
+						"toneBar":    map[string]any{"type": "boolean", "default": false},
+						"banner":     text(maxBanner),
 						"tabs":       list(entry(false)),
 						"cards":      list(entry(true)),
 						"others":     map[string]any{"enum": []string{"append", "hide"}, "default": "append"},

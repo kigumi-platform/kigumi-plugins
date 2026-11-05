@@ -1,9 +1,9 @@
 {{define "title"}}{{.Entity.Metadata.Name}}{{end}}
 {{define "content"}}
 {{template "entityhead" $}}
-{{if $.Cards}}<div class="cards cards-{{$.CardHeight}}">
+{{if $.Cards}}<div class="cards cards-{{$.Layout.CardHeight}}">
 {{range $.Cards}}{{if .Heading}}<h2 class="cards-heading">{{.Heading}}</h2>
-{{else}}<section class="card card-{{.Size}}{{if .Height}} card-{{.Height}}{{end}}" aria-label="{{.Title}}">
+{{else}}<section class="card card-{{.Size}}{{if .Height}} card-{{.Height}}{{end}}{{if .Tone}} k-tone-{{.Tone}}{{end}}" aria-label="{{.Title}}">
 <h2>{{.Title}}</h2>
 {{if .Ext}}{{template "ext" .Ext}}
 {{else if .Is "catalog/metadata"}}{{template "metadata" $.Entity}}

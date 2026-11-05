@@ -80,7 +80,12 @@ a.k-badge.warn:hover { text-decoration: none; border-color: var(--k-danger); }
 .cards-content { align-items: start; }
 .card-content { align-self: start; }
 .card-row { align-self: stretch; }
+.card[class*="k-tone-"] { border-left: 4px solid var(--k-tone); }
 .card-full, .cards-heading { grid-column: 1 / -1; }
+/* The entity's tone (its layout's): a line over the header, its lifecycle
+   badge and the current tab. */
+.tone-line { height: 4px; margin: 0 0 .75rem; background: var(--k-tone); border-radius: 2px; }
+.k-tabs[class*="k-tone-"] > a[aria-current="page"] { border-bottom-color: var(--k-tone); }
 .cards-heading { margin: .75rem 0 0; color: var(--k-muted); font-size: .75rem; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; }
 @media (min-width: 700px) {
   .cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -121,7 +126,7 @@ a.k-badge.warn:hover { text-decoration: none; border-color: var(--k-danger); }
 </style>
 </head>
 <body>
-<kigumi-shell>
+<kigumi-shell{{with .ShellTone}} tone="{{.}}"{{end}}>
 <div class="page">
 {{template "content" .}}
 </div>
