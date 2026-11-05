@@ -29,6 +29,7 @@ var extraKindRE = regexp.MustCompile(`^[A-Z][A-Za-z0-9]*$`)
 type config struct {
 	Refresh    time.Duration
 	ExtraKinds []string
+	Layouts    []pageLayout
 }
 
 type server struct {
@@ -37,8 +38,9 @@ type server struct {
 	// newTicker is replaceable so tests can drive polling without sleeping.
 	newTicker func(time.Duration) (<-chan time.Time, func())
 
-	idx          atomic.Pointer[index] // nil until configured and the first poll done
-	sourcesReady atomic.Bool           // every source listed at start has answered once
+	idx          atomic.Pointer[index]        // nil until configured and the first poll done
+	layouts      atomic.Pointer[[]pageLayout] // entity page layouts (config entityPage)
+	sourcesReady atomic.Bool                  // every source listed at start has answered once
 
 	// core is core's local URL for capability calls; empty means permissions
 	// cannot be enforced. The npMu fields remember core's answer that nobody
@@ -140,6 +142,9 @@ func parseConfig(raw []byte) (*config, error) {
 	var in struct {
 		Refresh    *string   `json:"refresh"`
 		ExtraKinds *[]string `json:"extraKinds"`
+		EntityPage *struct {
+			Layouts []pageLayout `json:"layouts"`
+		} `json:"entityPage"`
 	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
@@ -170,6 +175,12 @@ func parseConfig(raw []byte) (*config, error) {
 		}
 		c.ExtraKinds = *in.ExtraKinds
 	}
+	if in.EntityPage != nil {
+		if err := checkLayouts(in.EntityPage.Layouts); err != nil {
+			return nil, fmt.Errorf("invalid %w", err)
+		}
+		c.Layouts = in.EntityPage.Layouts
+	}
 	return c, nil
 }
 
@@ -183,6 +194,7 @@ func (s *server) applyConfig(raw []byte) error {
 		return err
 	}
 	p := &poller{cfg: c}
+	s.layouts.Store(&c.Layouts)
 	s.resetNoProvider() // ask core again whether permission.v1 is provided
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -269,6 +281,7 @@ func (s *server) handleManifest(w http.ResponseWriter, r *http.Request) {
 			"properties": map[string]any{
 				"refresh":    map[string]any{"type": "string", "default": "10s", "description": "How often to poll the sources, as a Go duration of at least 1s"},
 				"extraKinds": map[string]any{"type": "array", "items": map[string]any{"type": "string", "pattern": extraKindRE.String()}, "default": []string{}, "description": "Additional entity kinds to load and serve as-is, without kind-specific validation or relations"},
+				"entityPage": entityPageSchema,
 			},
 		},
 	})

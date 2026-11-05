@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -92,16 +93,17 @@ type view struct {
 	// Format is "yaml" or "json" and Source the entity in it, on the source page.
 	Format, Source string
 
-	// Tab is the entity tab shown: "" (overview), "relations", "dependencies"
-	// or an extension's "<plugin>/<id>".
+	// Tab is the ref of the entity tab shown ("catalog/relations", an
+	// extension's "<plugin>/<id>"), or "" for Overview.
 	Tab string
-	// ExtTabs are the extension tabs, Cards the extension cards on the
-	// Overview tab and Ext the extension the page shows (see extensions.go).
-	ExtTabs, Cards []*extension
-	Ext            *extension
-	Graph          *graphView
-	Depth          int
-	Deps           []depSection
+	// Tabs are the entity tabs after Overview and Cards the Overview cards,
+	// as the entity's layout arranges them (see pagelayout.go); Ext is the
+	// extension tab the page shows.
+	Tabs, Cards []item
+	Ext         *extension
+	Graph       *graphView
+	Depth       int
+	Deps        []depSection
 
 	reads *readSet
 }
@@ -180,7 +182,7 @@ func (s *server) serveUI(w http.ResponseWriter, r *http.Request) {
 			spec = []byte(err.Error())
 		}
 		v.SpecYAML = string(spec)
-		s.addExtensions(r, v, identity)
+		s.addItems(r, v, identity)
 		for _, rel := range e.Relations {
 			rv := relView{Type: rel.Type, Target: rel.TargetRef}
 			if t := x.get(rel.TargetRef); t != nil {
@@ -305,8 +307,11 @@ func (s *server) relationsPage(w http.ResponseWriter, r *http.Request, x *index,
 	if e == nil {
 		return
 	}
-	v.Tab, v.Depth = "relations", depth
-	s.addExtensions(r, v, identity)
+	v.Tab, v.Depth = "catalog/relations", depth
+	if !s.addItems(r, v, identity) {
+		render(w, http.StatusNotFound, "notfound", v)
+		return
+	}
 	v.Graph = buildGraph(x, v.reads, x.get(e.Ref()), depth, v.Prefix)
 	render(w, http.StatusOK, "relations", v)
 }
@@ -338,8 +343,11 @@ func (s *server) dependenciesPage(w http.ResponseWriter, r *http.Request, x *ind
 	if e == nil {
 		return
 	}
-	v.Tab = "dependencies"
-	s.addExtensions(r, v, identity)
+	v.Tab = "catalog/dependencies"
+	if !s.addItems(r, v, identity) {
+		render(w, http.StatusNotFound, "notfound", v)
+		return
+	}
 	for _, g := range depGroups {
 		sec := depSection{Title: g.title}
 		for _, rel := range e.Relations { // redacted: unreadable targets are gone
@@ -450,15 +458,30 @@ func render(w http.ResponseWriter, code int, page string, v *view) {
 	w.Write(buf.Bytes())
 }
 
-// addExtensions puts the extensions that apply to the page's entity into v.
-func (s *server) addExtensions(r *http.Request, v *view, identity string) {
-	for _, x := range s.extensionsFor(r.Context(), identity, v.Entity) {
-		if x.Placement == "tab" {
-			v.ExtTabs = append(v.ExtTabs, x)
-		} else {
-			v.Cards = append(v.Cards, x)
+// addItems puts the page's tabs and cards into v, as the entity's layout
+// arranges them, and reports whether the tab v shows (v.Tab) is one of them.
+func (s *server) addItems(r *http.Request, v *view, identity string) bool {
+	var ls []pageLayout
+	if p := s.layouts.Load(); p != nil {
+		ls = *p
+	}
+	v.Tabs, v.Cards = pageItems(ls, v.Entity, s.extensionsFor(r.Context(), identity, v.Entity))
+	if v.Tab == "" {
+		return true
+	}
+	for _, t := range v.Tabs {
+		if t.Ref == v.Tab {
+			v.Ext = t.Ext
+			return true
 		}
 	}
+	return false
+}
+
+// Loader reports whether the page has extensions for web/extensions.js to
+// mount.
+func (v *view) Loader() bool {
+	return v.Ext != nil || slices.ContainsFunc(v.Cards, func(c item) bool { return c.Ext != nil })
 }
 
 // extensionPage shows an extension tab: segs are kind, namespace, name, "-",
@@ -467,22 +490,20 @@ func (s *server) extensionPage(w http.ResponseWriter, r *http.Request, x *index,
 	if s.uiEntity(w, r, x, v, identity, segs[:3], 0) == nil {
 		return
 	}
-	s.addExtensions(r, v, identity)
-	for _, t := range v.ExtTabs {
-		if t.Plugin == segs[4] && t.ID == segs[5] {
-			v.Ext, v.Tab = t, t.Plugin+"/"+t.ID
-		}
-	}
-	if v.Ext == nil {
+	v.Tab = segs[4] + "/" + segs[5]
+	if !s.addItems(r, v, identity) || v.Ext == nil {
 		render(w, http.StatusNotFound, "notfound", v)
 		return
 	}
 	render(w, http.StatusOK, "extension", v)
 }
 
-// ExtHref is the link to an extension tab of e.
-func (v *view) ExtHref(e *Entity, x *extension) string {
-	return entityHref(v.Prefix, e) + "/-/" + x.Plugin + "/" + x.ID
+// TabHref is the link to tab t of e.
+func (v *view) TabHref(e *Entity, t item) string {
+	if t.Ext == nil {
+		return entityHref(v.Prefix, e) + "/" + strings.TrimPrefix(t.Ref, "catalog/")
+	}
+	return entityHref(v.Prefix, e) + "/-/" + t.Ext.Plugin + "/" + t.Ext.ID
 }
 
 // href returns the link for an entity; used by templates.

@@ -54,6 +54,8 @@ type extension struct {
 	// Kit says the element is made of the page's UI kit, so the page can
 	// draw it (the kit mode).
 	Kit bool `json:"kit"`
+	// Size is a card's size unless a layout sets one (see pagelayout.go).
+	Size string `json:"size"`
 }
 
 // matches reports whether the extension applies to e.
@@ -311,6 +313,8 @@ func (x *extension) problem() string {
 		return "title must be 1 to 40 characters"
 	case x.Placement != "tab" && x.Placement != "card":
 		return "placement must be tab or card"
+	case x.Size != "" && !slices.Contains(cardSizes, x.Size):
+		return "size must be small, medium, large or full"
 	case !elementRE.MatchString(x.Tag) || !strings.HasPrefix(x.Tag, x.Plugin+"-"):
 		return "element must be a custom element name starting with " + x.Plugin + "-"
 	case !strings.HasPrefix(x.Module, "/") || strings.ContainsAny(x.Module, "?#\\") ||

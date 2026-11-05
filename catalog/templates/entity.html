@@ -1,15 +1,18 @@
 {{define "title"}}{{.Entity.Metadata.Name}}{{end}}
 {{define "content"}}
-{{with .Entity}}
 {{template "entityhead" $}}
-{{if $.Cards}}<div class="ext-cards">
-{{range $.Cards}}<section class="ext-card" aria-label="{{.Title}}">
+{{if $.Cards}}<div class="cards">
+{{range $.Cards}}{{if .Heading}}<h2 class="cards-heading">{{.Heading}}</h2>
+{{else}}<section class="card card-{{.Size}}" aria-label="{{.Title}}">
 <h2>{{.Title}}</h2>
-{{template "ext" .}}
-</section>
-{{end}}</div>
-{{end}}<h2>Metadata</h2>
-<dl>
+{{if .Ext}}{{template "ext" .Ext}}
+{{else if .Is "catalog/metadata"}}{{template "metadata" $.Entity}}
+{{else if .Is "catalog/spec"}}<pre>{{$.SpecYAML}}</pre>
+{{else if .Is "catalog/related"}}{{template "related" $}}
+{{end}}</section>
+{{end}}{{end}}</div>
+{{end}}{{end}}
+{{define "metadata"}}<dl>
 <dt>Kind</dt><dd>{{.Kind}}</dd>
 <dt>Name</dt><dd>{{.Metadata.Name}}</dd>
 <dt>Namespace</dt><dd>{{.Metadata.Namespace}}</dd>
@@ -22,10 +25,7 @@
 {{if .Metadata.Annotations}}<h3>Annotations</h3>
 <dl>{{range $k, $v := .Metadata.Annotations}}<dt>{{$k}}</dt><dd>{{$v}}</dd>{{end}}</dl>{{end}}
 {{end}}
-<h2>Spec</h2>
-<pre>{{.SpecYAML}}</pre>
-<h2>Relations</h2>
-{{if .Relations}}
+{{define "related"}}{{if .Relations}}
 <table>
 <thead><tr><th>Type</th><th>Target</th></tr></thead>
 <tbody>
@@ -33,5 +33,4 @@
 {{end}}
 </tbody>
 </table>
-{{else}}<p class="k-muted">No relations.</p>{{end}}
-{{end}}
+{{else}}<p class="k-muted">No relations.</p>{{end}}{{end}}

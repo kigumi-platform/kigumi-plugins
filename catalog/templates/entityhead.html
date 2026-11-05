@@ -17,9 +17,7 @@
 {{if .Metadata.Description}}<p>{{.Metadata.Description}}</p>{{end}}
 <nav class="k-tabs" aria-label="Entity">
 <a href="{{$.Href .}}"{{if eq $.Tab ""}} aria-current="page"{{end}}>Overview</a>
-<a href="{{$.Href .}}/relations"{{if eq $.Tab "relations"}} aria-current="page"{{end}}>Relations</a>
-<a href="{{$.Href .}}/dependencies"{{if eq $.Tab "dependencies"}} aria-current="page"{{end}}>Dependencies</a>
-{{range $.ExtTabs}}<a href="{{$.ExtHref $.Entity .}}"{{if eq $.Tab (printf "%s/%s" .Plugin .ID)}} aria-current="page"{{end}}>{{.Title}}</a>
+{{range $.Tabs}}<a href="{{$.TabHref $.Entity .}}"{{if eq $.Tab .Ref}} aria-current="page"{{end}}>{{.Title}}</a>
 {{end}}</nav>
 {{end}}
 {{end}}
