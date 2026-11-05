@@ -287,7 +287,7 @@ config:
         match: { labels: { env: prod } }
         tone: danger
         bar: true
-        banner: Production. Changes here affect live users.
+        banner: Production environment. Make changes with care.
       - name: dev
         match: { labels: { env: dev } }
         tone: ok
