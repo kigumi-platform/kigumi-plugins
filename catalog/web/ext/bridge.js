@@ -89,7 +89,8 @@ export function openSandbox({ frame, place, d, data, layout, viewportBox, onMess
           try {
             keys.get(m.id)?.();
             // The extension's own box holds it: a remote one's is not the frame.
-            keys.set(m.id, setKey(viewportBox, m.keys, (key) => port.postMessage({ type: "key", id: m.id, key })));
+            const page = d.placement === "tab" || d.placement === "dialog";
+            keys.set(m.id, setKey(viewportBox, m.keys, (key) => port.postMessage({ type: "key", id: m.id, key }), page));
           } catch (err) {
             port.postMessage({ type: "keymap", id: m.id, error: String(err?.message ?? err) });
           }

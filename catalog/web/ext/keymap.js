@@ -1,18 +1,22 @@
 // Keyboard shortcuts extensions ask for (kigumi.keymap.set): the page
-// listens, so a shortcut works wherever the focus is on the page, and keeps
-// the browser from acting on one an extension claims (Ctrl+K) at once,
-// which a sandboxed extension, answering a moment later, could not.
+// listens, so a shortcut works without the focus in the extension, and keeps
+// the browser from acting on one an extension holds (Ctrl+K) at once, which
+// a sandboxed extension, answering a moment later, could not.
+//
+// Which extension a key goes to depends on where the user is, never on
+// which asked first: the one the focus is in; else, while a modal dialog is
+// open, the dialog's; else the page's tab (at most one), whose shortcuts are
+// the page's. A card's shortcuts work only while the focus is in it.
 //
 // Keys are written as modifiers and a key joined by "+": "mod+k",
 // "ctrl+shift+p", "/". "mod" is Cmd on Apple systems and Ctrl elsewhere. A
 // shortcut with no Ctrl, Cmd or Alt is left alone while the user types in
-// a field. Shift is part of a symbol ("?", not "shift+/"). One extension
-// holds a shortcut at a time.
+// a field. Shift is part of a symbol ("?", not "shift+/").
 
 const MAC = /Mac|iPhone|iPad/.test(navigator.platform);
 const MODS = ["ctrl", "alt", "shift", "meta"];
 const NAMED = /^(escape|enter|tab|space|backspace|delete|insert|home|end|pageup|pagedown|arrow(up|down|left|right)|f([1-9]|1[0-2]))$/;
-const bindings = new Map(); // combo -> {owner, f}
+const bindings = new Map(); // combo -> Set of {owner, f, page}
 
 const join = (mods, key) => {
   if (key.length === 1 && !/[a-z0-9]/.test(key)) mods.delete("shift");
@@ -45,14 +49,24 @@ function editing(e) {
   return t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement || t instanceof HTMLSelectElement || !!t?.isContentEditable;
 }
 
+// holder is the binding of list the key goes to, by the rules above.
+function holder(list, e) {
+  const live = [...list].filter((b) => b.owner.isConnected);
+  const path = e.composedPath();
+  const focused = live.find((b) => path.includes(b.owner));
+  if (focused) return focused;
+  const modal = document.querySelector("dialog:modal");
+  if (modal) return live.find((b) => b.page && modal.contains(b.owner));
+  return live.find((b) => b.page && !b.owner.closest("dialog"));
+}
+
 function onKey(e) {
   if (e.defaultPrevented || e.isComposing || !e.key) return;
-  const b = bindings.get(eventCombo(e));
-  if (!b?.owner.isConnected) return;
+  const list = bindings.get(eventCombo(e));
+  if (!list) return;
   if (!(e.ctrlKey || e.metaKey || e.altKey) && editing(e)) return;
-  // Behind a modal dialog only what is in it takes keys.
-  const modal = document.querySelector("dialog:modal");
-  if (modal && !modal.contains(b.owner)) return;
+  const b = holder(list, e);
+  if (!b) return;
   e.preventDefault();
   e.stopImmediatePropagation();
   b.f({ key: e.key, code: e.code, ctrlKey: e.ctrlKey, metaKey: e.metaKey, altKey: e.altKey, shiftKey: e.shiftKey, repeat: e.repeat });
@@ -61,13 +75,14 @@ addEventListener("keydown", onKey, true);
 
 // setKey binds keys for the extension in owner (its box or frame) to f,
 // which gets the key's fields, and returns the function that unbinds them.
-export function setKey(owner, keys, f) {
+// page says the shortcut is the page's (a tab's, or a dialog's while it is
+// open); otherwise it works only while the focus is in owner.
+export function setKey(owner, keys, f, page) {
   const c = combo(keys);
-  const held = bindings.get(c);
-  if (held && held.owner !== owner && held.owner.isConnected) throw new Error(`keymap: ${keys} is taken`);
-  const b = { owner, f };
-  bindings.set(c, b);
-  return () => {
-    if (bindings.get(c) === b) bindings.delete(c);
-  };
+  if (!bindings.has(c)) bindings.set(c, new Set());
+  const list = bindings.get(c);
+  for (const b of list) if (b.owner === owner) list.delete(b);
+  const b = { owner, f, page: !!page };
+  list.add(b);
+  return () => list.delete(b);
 }

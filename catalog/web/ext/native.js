@@ -19,7 +19,9 @@ function place(box, d, data, tag, dialog) {
     navigate,
     entityPath: (ref, extension) => entityPath(data.catalogPath, ref, extension),
     dialog,
-    keymap: { set: (keys, f) => setKey(el, keys, f) },
+    // A tab's or a dialog's shortcuts are the page's; a card's work while
+    // the focus is in it.
+    keymap: { set: (keys, f) => setKey(el, keys, f, d.placement === "tab" || !!dialog?.close) },
   };
   const offTheme = onTheme((t) => {
     ctx.theme = t;
