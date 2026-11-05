@@ -86,25 +86,29 @@ export function visiblePart(box) {
 }
 
 // scrollToOffset scrolls the page so that offset top of box is at the top
-// of the area in view.
+// of the area in view. The box's own scroll offset is how far its top is
+// above that area, so asking for the offset it is at (0 while its top is
+// in view) leaves the page where it is.
 export function scrollToOffset(box, top, smooth) {
   if (!Number.isFinite(top)) return;
   const r = box.getBoundingClientRect();
-  const y = scrollY + r.top + Math.min(Math.max(0, top), r.height) - coveredTop();
+  const to = Math.min(Math.max(0, top), r.height);
+  if (Math.abs(to - Math.max(0, coveredTop() - r.top)) < 1) return;
+  const y = scrollY + r.top + to - coveredTop();
   scrollTo({ top: y, behavior: smooth ? "smooth" : "instant" });
 }
 
 // watchViewport calls f with box's visible part whenever it changes, until
 // the function it returns is called.
-const viewportWatchers = new Map();
+const viewportWatchers = new Set(); // {box, f, last}
 let viewportQueued = false;
 function checkViewports() {
   if (viewportQueued) return;
   viewportQueued = true;
   requestAnimationFrame(() => {
     viewportQueued = false;
-    for (const [box, w] of viewportWatchers) {
-      const v = visiblePart(box);
+    for (const w of viewportWatchers) {
+      const v = visiblePart(w.box);
       if (v.top === w.last?.top && v.height === w.last?.height) continue;
       w.last = v;
       w.f(v);
@@ -115,11 +119,12 @@ addEventListener("scroll", checkViewports, { passive: true });
 addEventListener("resize", checkViewports);
 const boxObserver = new ResizeObserver(checkViewports);
 export function watchViewport(box, f) {
-  viewportWatchers.set(box, { f, last: visiblePart(box) });
+  const w = { box, f, last: visiblePart(box) };
+  viewportWatchers.add(w);
   boxObserver.observe(box);
   return () => {
-    viewportWatchers.delete(box);
-    boxObserver.unobserve(box);
+    viewportWatchers.delete(w);
+    if (![...viewportWatchers].some((o) => o.box === box)) boxObserver.unobserve(box);
   };
 }
 

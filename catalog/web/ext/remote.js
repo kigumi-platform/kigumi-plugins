@@ -1,15 +1,17 @@
 // The remote mode: the element runs in a sandboxed frame out of sight
 // (../sandbox/mirror.js), and the page draws a copy of its tree, light and
 // shadow, in the extension's place, so that it is part of the page: its
-// styles, scrolling, focus and dialogs are the page's own. The copy keeps to
-// what this file allows, whatever the frame sends: plain HTML and SVG
-// elements and the plugin's own custom elements, no scripts, frames, event
-// handler attributes or unsafe URLs, styles only inside shadow roots. What
-// the user does to the copy is sent to the frame and played back on the
-// element's nodes; a link the element lets through is then followed here.
+// scrolling, focus and dialogs are the page's own. The copy is in a shadow
+// root of its own, with the frame's document styles scoped to it, so its
+// ids and styles never reach the rest of the page. It keeps to what this
+// file allows, whatever the frame sends: plain HTML and SVG elements and the
+// plugin's own custom elements, no scripts, frames, event handler
+// attributes or unsafe URLs. What the user does to the copy is sent to the
+// frame and played back on the element's nodes; a link the element lets
+// through is then followed here.
 
 import { openSandbox } from "./bridge.js";
-import { scrollToOffset } from "./shared.js";
+import { scrollToOffset, visiblePart, watchViewport } from "./shared.js";
 
 const HTML = new Set(
   (
@@ -31,6 +33,26 @@ const URL_ATTRS = new Set(["href", "src", "xlink:href", "action", "formaction", 
 const DROPPED_ATTRS = new Set(["srcdoc", "srcset", "autofocus", "contenteditable", "is", "ping", "nonce"]);
 const CALLS = new Set(["focus", "blur", "scrollIntoView", "select", "show", "showModal", "close", "showPopover", "hidePopover", "togglePopover"]);
 const MAX_NODES = 50000;
+const MAX_CSS = 8 << 20;
+// What the copy's stand-ins for <html> and <body> take of theirs: of their
+// styles only custom properties and color-scheme, not what locks or pads
+// the frame's own scrolling.
+const DOC_ATTR = /^(class|style|dir|lang|data-[a-z0-9-]+)$/;
+// .k-view holds what libraries put on <body>: over the part of the
+// extension in view, which is its window as a frame's is, so a fixed dialog
+// or menu in it is where the user looks.
+const SCOPE = `.k-doc, .k-body { display: block; }
+.k-doc { container-type: inline-size; }
+.k-view { position: absolute; left: 0; right: 0; top: 0; height: 0; contain: layout paint; container-type: size; pointer-events: none; z-index: 1; }
+.k-view > * { pointer-events: auto; }`;
+
+function docStyle(v) {
+  const from = document.createElement("div").style;
+  from.cssText = v;
+  const keep = [];
+  for (const p of from) if (p.startsWith("--") || p === "color-scheme") keep.push(`${p}: ${from.getPropertyValue(p)}`);
+  return keep.join("; ");
+}
 // What the user does that the element may listen for.
 const EVENTS = [
   "click",
@@ -88,6 +110,66 @@ function safeURL(name, value, tag) {
   return v.startsWith("//") || v.startsWith("\\") ? null : v;
 }
 
+// The frame's window is the extension's box, the page's is not: viewport
+// units and width media queries in the copy's styles are made to measure
+// the copy's containers instead (.k-doc for its width, .k-view for the part
+// in view; elsewhere a height unit falls back to the window's, as in the
+// frame, which is as tall as the window).
+const VIEWPORT_UNIT = /(\d|\.)[dsl]?v(w|h|i|b|min|max)\b/g;
+const toContainerUnits = (v) => v.replace(VIEWPORT_UNIT, "$1cq$2");
+const WIDTH_MEDIA = /@media\s+(?:(?:only\s+)?screen\s+and\s+)?(\((?:min-|max-)?width\b[^)]*\)(?:\s+and\s+\((?:min-|max-)?width\b[^)]*\))*)\s*\{/g;
+
+// scopeSelector points selectors for the document's top at the copy's
+// stand-ins: :root and html at .k-doc, body at .k-body.
+function scopeSelector(sel) {
+  return sel.replace(/(^|[\s>+~,(])(?::root|html)(?![\w-])/g, "$1.k-doc").replace(/(^|[\s>+~,(])body(?![\w-])/g, "$1.k-body");
+}
+
+function scopeRules(rules) {
+  for (const r of rules) {
+    if (r instanceof CSSStyleRule) {
+      r.selectorText = scopeSelector(r.selectorText);
+      for (const p of [...r.style]) {
+        const v = r.style.getPropertyValue(p);
+        const to = toContainerUnits(v);
+        if (to !== v) r.style.setProperty(p, to, r.style.getPropertyPriority(p));
+      }
+    }
+    if (r.cssRules) scopeRules(r.cssRules);
+  }
+}
+
+// Sheets are made once and shared by every copy that uses them (kit.css).
+const sheets = new Map(); // base + css -> CSSStyleSheet
+function toSheet(css, base, media) {
+  const key = `${base}\n${media}\n${css}`;
+  let s = sheets.get(key);
+  if (!s) {
+    s = new CSSStyleSheet({ baseURL: base, media });
+    // replaceSync leaves out @import: a sheet brings nothing else in.
+    s.replaceSync(css.replace(WIDTH_MEDIA, "@container $1 {"));
+    scopeRules(s.cssRules);
+    sheets.set(key, s);
+  }
+  return s;
+}
+
+// A linked sheet is read here, from this site only.
+const linked = new Map(); // href -> Promise<css>
+function loadCSS(href) {
+  const u = new URL(href, location.href);
+  if (u.origin !== location.origin) return Promise.resolve("");
+  if (!linked.has(u.href)) {
+    linked.set(
+      u.href,
+      fetch(u.href, { credentials: "omit", redirect: "error" })
+        .then((r) => (r.ok && /^text\/css\b/.test(r.headers.get("content-type") ?? "") ? r.text() : ""))
+        .catch(() => ""),
+    );
+  }
+  return linked.get(u.href);
+}
+
 class Mirror {
   #ids = new WeakMap(); // page node -> id
   #nodes = new Map(); // id -> page node
@@ -95,14 +177,21 @@ class Mirror {
   #plugin;
   #send;
   #host;
+  #scope;
+  #docVersion = 0;
   #link = null; // the link last clicked, until the frame says to follow it
   #labelled = null; // the control a label click is about to click
 
-  constructor(host, plugin, send) {
+  // host is the copy's top, in the shadow root scope under the stand-ins
+  // for <html> and <body>.
+  constructor(scope, host, view, plugin, send) {
+    this.#scope = scope;
     this.#host = host;
     this.#plugin = plugin;
     this.#send = send;
+    this.#nodes.set("body", view);
     this.#listen(host);
+    this.#listen(view);
   }
 
   apply(records) {
@@ -119,25 +208,28 @@ class Mirror {
     }
   }
 
-  #record([kind, a, b, c]) {
+  #record([kind, a, b, c, d]) {
     switch (kind) {
+      case "doc":
+        this.#doc(a);
+        break;
       case "root":
         this.#nodes.set("root", this.#host);
-        this.#setKids(this.#host, a, false);
-        if (Array.isArray(b)) this.#setKids(this.#shadow(this.#host), b, true);
+        for (const [name, value] of Object.entries(d ?? {})) this.#setAttr(this.#host, name, value);
+        this.#setKids(this.#host, a);
+        if (Array.isArray(b)) this.#setKids(this.#shadow(this.#host), b);
         break;
       case "kids": {
         const id = String(a);
         const shadow = id.endsWith("#s");
         const el = this.#nodes.get(shadow ? id.slice(0, -2) : id);
         if (!el) break;
-        const inShadow = shadow || el.getRootNode() instanceof ShadowRoot;
-        this.#setKids(shadow ? this.#shadow(el) : el, b, inShadow);
+        this.#setKids(shadow ? this.#shadow(el) : el, b);
         break;
       }
       case "attr": {
         const el = this.#nodes.get(String(a));
-        if (el instanceof Element && el !== this.#host) this.#setAttr(el, String(b), c, el.getRootNode() instanceof ShadowRoot);
+        if (el instanceof Element) this.#setAttr(el, String(b), c);
         break;
       }
       case "text": {
@@ -158,6 +250,47 @@ class Mirror {
     }
   }
 
+  // doc takes what changed of the frame's document state: <html>'s and
+  // <body>'s attributes onto their stand-ins, and its style sheets, scoped
+  // to the copy. Sheets still loading leave the ones before in place.
+  #doc(state) {
+    const html = this.#scope.querySelector(".k-doc");
+    const body = this.#scope.querySelector(".k-body");
+    for (const [el, base, attrs] of [[html, "k-doc", state?.html], [body, "k-body", state?.body]]) {
+      if (!attrs) continue;
+      for (const a of [...el.attributes]) el.removeAttribute(a.name);
+      for (const [name, value] of Object.entries(attrs ?? {})) {
+        if (!DOC_ATTR.test(name)) continue;
+        el.setAttribute(name, name === "style" ? docStyle(String(value)) : String(value));
+      }
+      el.classList.add(base);
+    }
+    if (!Array.isArray(state?.sheets)) return;
+    const version = ++this.#docVersion;
+    const list = state.sheets;
+    Promise.all(
+      list.map(async (x) => {
+        const media = typeof x?.media === "string" ? x.media : "";
+        if (typeof x?.href === "string") return { css: await loadCSS(x.href), base: new URL(x.href, location.href).href, media };
+        return { css: typeof x?.css === "string" ? x.css : "", base: location.href, media };
+      }),
+    ).then((got) => {
+      if (version !== this.#docVersion) return;
+      let size = 0;
+      const out = [toSheet(SCOPE, location.href, "")];
+      for (const g of got) {
+        size += g.css.length;
+        if (size > MAX_CSS) break;
+        try {
+          out.push(toSheet(g.css, g.base, g.media));
+        } catch (err) {
+          console.warn("remote extension:", err);
+        }
+      }
+      this.#scope.adoptedStyleSheets = out;
+    });
+  }
+
   // shadow is el's shadow root in the copy, made on first use.
   #shadow(el) {
     if (el.shadowRoot) return el.shadowRoot;
@@ -173,12 +306,12 @@ class Mirror {
   // setKids makes parent's children those listed, moving the nodes the copy
   // has and building new ones, touching no child already in its place (so
   // that focus and typing in it carry on).
-  #setKids(parent, list, inShadow) {
+  #setKids(parent, list) {
     if (!Array.isArray(list)) return;
     const svg = parent instanceof SVGElement && !(parent instanceof SVGForeignObjectElement);
     const want = [];
     for (const item of list) {
-      const n = item && "tag" in item ? this.#build(item, inShadow, svg) : item && "text" in item ? this.#text(item) : this.#nodes.get(String(item?.id));
+      const n = item && "tag" in item ? this.#build(item, svg) : item && "text" in item ? this.#text(item) : this.#nodes.get(String(item?.id));
       if (n && n !== this.#host && !n.contains(parent)) want.push(n);
     }
     want.forEach((n, i) => {
@@ -199,33 +332,30 @@ class Mirror {
     this.#nodes.set(String(id), n);
   }
 
-  #allowed(tag, svg, inShadow) {
+  #allowed(tag, svg) {
     if (svg) return SVG.has(tag);
-    if (tag === "style") return inShadow;
     if (HTML.has(tag)) return true;
     // The plugin's own custom elements, by the name it owns: drawn as
     // unknown elements here, never as an element the page defines.
     return tag.startsWith(`${this.#plugin}-`) && /^[a-z][a-z0-9]*(-[a-z0-9]+)+$/.test(tag) && !customElements.get(tag);
   }
 
-  #build(item, inShadow, svgParent) {
+  #build(item, svgParent) {
     const tag = String(item.tag);
     const svg = !!item.svg && (svgParent || tag === "svg");
-    if (!this.#allowed(tag, svg, inShadow)) return null;
+    if (!this.#allowed(tag, svg)) return null;
     const el = svg ? document.createElementNS(SVG_NS, tag) : document.createElement(tag);
     this.#keep(item.id, el);
-    for (const [name, value] of Object.entries(item.attrs ?? {})) this.#setAttr(el, name, value, inShadow);
-    this.#setKids(el, item.kids, inShadow);
-    if (Array.isArray(item.shadow)) this.#setKids(this.#shadow(el), item.shadow, true);
+    for (const [name, value] of Object.entries(item.attrs ?? {})) this.#setAttr(el, name, value);
+    this.#setKids(el, item.kids);
+    if (Array.isArray(item.shadow)) this.#setKids(this.#shadow(el), item.shadow);
     for (const [name, value] of Object.entries(item.props ?? {})) this.#setProp(el, name, value);
     return el;
   }
 
-  #setAttr(el, name, value, inShadow) {
+  #setAttr(el, name, value) {
     const lower = name.toLowerCase();
     if (lower.startsWith("on") || DROPPED_ATTRS.has(lower)) return;
-    // Ids outside shadow roots would be the page's.
-    if (lower === "id" && !inShadow) return;
     // A dialog opens by the calls that open it, modal or not.
     if (lower === "open" && el instanceof HTMLDialogElement) return;
     if (value == null) {
@@ -233,6 +363,7 @@ class Mirror {
       return;
     }
     let v = String(value);
+    if (lower === "style") v = toContainerUnits(v);
     if (URL_ATTRS.has(lower)) {
       v = safeURL(lower, v, el.localName);
       if (v == null) return el.removeAttribute(name);
@@ -353,8 +484,25 @@ class Mirror {
 export async function mount(slot, d, data) {
   const box = document.createElement("div");
   box.className = "ext-remote";
-  const host = document.createElement("div");
-  box.append(host);
+  // The copy's own scope: stand-ins for the frame's <html> and <body>, and
+  // the element's copy in them.
+  const scope = box.attachShadow({ mode: "open" });
+  scope.adoptedStyleSheets = [toSheet(SCOPE, location.href, "")];
+  const html = document.createElement("div");
+  html.className = "k-doc";
+  const body = document.createElement("div");
+  body.className = "k-body";
+  // The element's copy, by its own name where the page does not define it.
+  const host = document.createElement(customElements.get(d.element) ? "div" : d.element);
+  const view = document.createElement("div");
+  view.className = "k-view";
+  body.append(host, view);
+  const placeView = (v) => {
+    view.style.top = `${v.top}px`;
+    view.style.height = `${v.height}px`;
+  };
+  html.append(body);
+  scope.append(html);
   const frame = document.createElement("iframe");
   frame.className = "ext-sandbox";
   frame.setAttribute("aria-hidden", "true");
@@ -368,13 +516,15 @@ export async function mount(slot, d, data) {
     viewportBox: box,
     place: (f) => {
       slot.replaceChildren(box, f);
+      placeView(visiblePart(box));
+      watchViewport(box, placeView);
       // The frame lays the element out at the width it has here.
       new ResizeObserver(() => (f.style.width = `${box.clientWidth}px`)).observe(box);
     },
     onMessage: (m, port) => {
       switch (m?.type) {
         case "mutate":
-          mirror ??= new Mirror(host, data.plugin, (x) => port.postMessage(x));
+          mirror ??= new Mirror(scope, host, view, data.plugin, (x) => port.postMessage(x));
           mirror.apply(m.records);
           break;
         case "follow":

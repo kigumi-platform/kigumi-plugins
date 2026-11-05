@@ -253,6 +253,7 @@ async function start(init, port) {
     port.postMessage({ type: "resize", height: height() });
     port.postMessage({ type: "scroll", top, smooth: !!smooth });
   };
+  let ownScrollTo = null;
   const scrollArgs = (a, b) => (a && typeof a === "object" ? [Number(a.top), a.behavior === "smooth"] : [Number(b), false]);
   let mirror = null;
   if (layout === "grow") {
@@ -268,9 +269,11 @@ async function start(init, port) {
       if (top != null) pageScroll(top, arg?.behavior === "smooth");
     };
   } else if (layout === "remote") {
+    ownScrollTo = window.scrollTo.bind(window);
     mirror = (await import("./mirror.js")).startMirror(port);
-    window.scrollTo = window.scroll = (a, b) => port.postMessage({ type: "scroll", top: scrollArgs(a, b)[0] });
-    window.scrollBy = (a, b) => port.postMessage({ type: "scroll", top: context.viewport.top + scrollArgs(a, b)[0] });
+    const remoteScroll = (top) => mirror.active() && port.postMessage({ type: "scroll", top });
+    window.scrollTo = window.scroll = (a, b) => remoteScroll(scrollArgs(a, b)[0]);
+    window.scrollBy = (a, b) => remoteScroll(context.viewport.top + scrollArgs(a, b)[0]);
   }
 
   let lastHash = location.hash;
@@ -323,8 +326,17 @@ async function start(init, port) {
   // visible is the part of the extension in view, in its own box, as the
   // page reports it; the viewport is that part of the document. A framed tab
   // is its own window, all of it in view.
+  // In the remote layout the frame follows the page: its document is
+  // scrolled to the part of the element in view, so that code reading
+  // scroll positions or what is in view sees what the user does.
   const setViewport = (vis) => {
-    const v = layout === "fill" ? { top: Math.round(scrollY), height: innerHeight } : { top: Math.round(scrollY) + vis.top, height: vis.height };
+    const v =
+      layout === "fill"
+        ? { top: Math.round(scrollY), height: innerHeight }
+        : layout === "remote"
+          ? { top: vis.top, height: vis.height }
+          : { top: Math.round(scrollY) + vis.top, height: vis.height };
+    if (ownScrollTo && Math.round(scrollY) !== v.top) ownScrollTo({ top: v.top, behavior: "instant" });
     context.viewport = v;
     viewportNow = v;
     queueIntersections();
@@ -342,7 +354,10 @@ async function start(init, port) {
       pending.delete(m.id);
       m.error ? p.reject(m.type === "fetch" ? new TypeError(m.error) : new Error(m.error)) : p.resolve(m);
     } else if (m?.type === "hash") {
-      if (typeof m.hash === "string" && m.hash !== location.hash) location.hash = m.hash;
+      if (typeof m.hash === "string" && m.hash !== location.hash) {
+        mirror?.activate();
+        location.hash = m.hash;
+      }
     } else if (m?.type === "event") {
       mirror?.replay(m);
     } else if (m?.type === "viewport") {
@@ -374,8 +389,19 @@ async function start(init, port) {
     el = document.createElement(init.element);
     el.kigumi = context;
     document.body.append(el);
-    mirror?.observe(el);
+    // Room below the element, so that the frame can scroll as far as the
+    // page does. It is not the element's, so the page does not draw it.
+    let room = null;
+    if (layout === "remote") {
+      room = document.createElement("div");
+      room.style.height = "100vh";
+      document.body.append(room);
+    }
+    mirror?.observe(el, room);
     port.postMessage({ type: "mounted" });
+    // The page was opened at a fragment: the element may take a while to
+    // render and go there.
+    if (init.hash) mirror?.activate(5000);
     scrollToFragment();
   })().catch((err) => port.postMessage({ type: "error", message: String(err?.message ?? err) }));
 }

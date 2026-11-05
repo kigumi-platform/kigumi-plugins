@@ -6,6 +6,9 @@
 // plays back on the element's own nodes what the user does to the copy, so
 // that the element's code runs as it would on the page. Calls the copy must
 // make itself (focus, scrolling into view, showing a dialog) go to the page.
+// So do the document's styles, which the tree uses but is not part of, and
+// the attributes of <html> and <body> they select on, and what libraries put
+// on <body> beside the element (dialogs, menus, tooltips).
 const SVG_NS = "http://www.w3.org/2000/svg";
 
 export function startMirror(port) {
@@ -14,6 +17,7 @@ export function startMirror(port) {
   const known = new Set(); // ids the page has
   const shadows = new WeakMap(); // element -> its shadow root, open or closed
   let root = null;
+  let room = null; // the frame's own node beside the element, never sent
   let nextId = 0;
 
   const ownAttachShadow = Element.prototype.attachShadow;
@@ -74,12 +78,102 @@ export function startMirror(port) {
     const id = ids.get(n);
     return id != null && known.has(id) ? { id } : serialize(n);
   };
-  const kidsOf = (parent) => [...parent.childNodes].map(ref).filter(Boolean);
-  // inTree reports whether n is still in the element's tree.
+  // <body>'s children are sent but for the element, which is the root.
+  const kidsOf = (parent) =>
+    [...parent.childNodes]
+      .filter((n) => parent !== document.body || (n !== root && n !== room))
+      .map(ref)
+      .filter(Boolean);
+  // inTree reports whether n is still in what is sent: the element's tree
+  // or <body>'s other children.
   const inTree = (n) => {
-    for (let p = n; p; p = p instanceof ShadowRoot ? p.host : p.parentNode) if (p === root) return true;
+    for (let p = n; p; p = p instanceof ShadowRoot ? p.host : p.parentNode) if (p === root || p === document.body) return true;
     return false;
   };
+  // The document's state the copy needs: its style sheets, each as its
+  // text, or as its address when it is a link (whose rules a frame with an
+  // opaque origin cannot read), and <html>'s and <body>'s attributes.
+  const attrsOf = (el) => Object.fromEntries([...(el?.attributes ?? [])].map((a) => [a.name, a.value]));
+  const sheet = (s) => {
+    const media = s.media?.mediaText ?? "";
+    if (s.ownerNode instanceof HTMLLinkElement) return { href: s.ownerNode.href, media };
+    try {
+      return { css: [...s.cssRules].map((r) => r.cssText).join("\n"), media };
+    } catch {
+      return null;
+    }
+  };
+  const sheetsNow = () => {
+    const sheets = [];
+    for (const s of [...document.styleSheets, ...document.adoptedStyleSheets]) {
+      if (s.disabled || (s.ownerNode && root && inTree(s.ownerNode))) continue;
+      const x = sheet(s);
+      if (x) sheets.push(x);
+    }
+    return sheets;
+  };
+  // The sheets are read again only when something may have changed them;
+  // the attributes change more often (the viewport's properties).
+  let lastSheets = "";
+  let lastAttrs = "";
+  let sheetsDirty = true;
+  let attrsDirty = true;
+  const docChanged = () => {
+    sheetsDirty = true;
+    queue();
+  };
+  const docAttrsChanged = () => {
+    attrsDirty = true;
+    queue();
+  };
+  new MutationObserver(docChanged).observe(document.head, { subtree: true, childList: true, attributes: true, characterData: true });
+  new MutationObserver(docAttrsChanged).observe(document.documentElement, { attributes: true });
+  // Sheets can change without a mutation: rules put in by code, sheets
+  // adopted, a link that has loaded.
+  for (const name of ["insertRule", "deleteRule", "replace", "replaceSync"]) {
+    const own = CSSStyleSheet.prototype[name];
+    CSSStyleSheet.prototype[name] = function (...args) {
+      const r = own.apply(this, args);
+      docChanged();
+      return r;
+    };
+  }
+  const adopted = Object.getOwnPropertyDescriptor(Document.prototype, "adoptedStyleSheets");
+  if (adopted?.set) {
+    Object.defineProperty(Document.prototype, "adoptedStyleSheets", {
+      ...adopted,
+      set(v) {
+        adopted.set.call(this, v);
+        docChanged();
+      },
+    });
+  }
+  addEventListener("load", docChanged, true);
+  // docRecord is what changed of the document's state, sheets left out
+  // when they did not.
+  const docRecord = () => {
+    const state = {};
+    if (sheetsDirty) {
+      sheetsDirty = false;
+      const sheets = sheetsNow();
+      const key = JSON.stringify(sheets);
+      if (key !== lastSheets) {
+        lastSheets = key;
+        state.sheets = sheets;
+      }
+    }
+    if (attrsDirty || state.sheets) {
+      attrsDirty = false;
+      const attrs = { html: attrsOf(document.documentElement), body: attrsOf(document.body) };
+      const key = JSON.stringify(attrs);
+      if (key !== lastAttrs || state.sheets) {
+        lastAttrs = key;
+        Object.assign(state, attrs);
+      }
+    }
+    return Object.keys(state).length ? ["doc", state] : null;
+  };
+
   const forget = (n) => {
     const id = ids.get(n);
     if (id == null || !known.has(id)) return;
@@ -104,7 +198,7 @@ export function startMirror(port) {
     queued = true;
     queueMicrotask(flush);
   };
-  const observer = new MutationObserver((records) => {
+  const note = (records) => {
     for (const r of records) {
       if (r.type === "childList") {
         dirty.add(r.target);
@@ -116,6 +210,9 @@ export function startMirror(port) {
         texts.add(r.target);
       }
     }
+  };
+  const observer = new MutationObserver((records) => {
+    note(records);
     queue();
   });
   const watched = new WeakSet();
@@ -127,11 +224,13 @@ export function startMirror(port) {
 
   const flush = () => {
     queued = false;
-    for (const r of observer.takeRecords()) {
-      // Seen on the next round instead; takeRecords keeps order simple.
-      void r;
-    }
+    // Changes not yet delivered go with this round, so that a call on a
+    // node just added (focusing it) finds it sent.
+    note(observer.takeRecords());
     const records = [];
+    // Styles first, so the copy is never drawn without them.
+    const doc = root && (sheetsDirty || attrsDirty) ? docRecord() : null;
+    if (doc) records.push(doc);
     for (const parent of dirty) {
       const id = idOf(parent);
       if (id == null || !known.has(id.replace(/#s$/, "")) || !inTree(parent)) continue;
@@ -145,7 +244,7 @@ export function startMirror(port) {
     }
     for (const [n, names] of attrs) {
       const id = ids.get(n);
-      if (id == null || !known.has(id) || n === root) continue;
+      if (id == null || !known.has(id) || n === document.body) continue;
       for (const name of names) records.push(["attr", id, name, n.getAttribute(name)]);
     }
     for (const n of texts) {
@@ -194,6 +293,16 @@ export function startMirror(port) {
   onProp(HTMLSelectElement.prototype, "value");
   onProp(HTMLSelectElement.prototype, "selectedIndex");
 
+  // The element moves the page (scrolling) only for the user: shortly after
+  // something they did to the copy, or a fragment they went to. Left to
+  // itself, an app that scrolls to where it starts on load would move the
+  // page away from the entity's header.
+  let activeUntil = 0;
+  const activate = (ms = 1500) => {
+    activeUntil = Math.max(activeUntil, performance.now() + ms);
+  };
+  const active = () => performance.now() < activeUntil;
+
   // Calls the page makes on its copy. Focus stays with the page: the
   // element's own focus() would only move it into this hidden frame.
   const onCall = (proto, method, own) => {
@@ -201,7 +310,8 @@ export function startMirror(port) {
     if (typeof f !== "function") return;
     proto[method] = function (...args) {
       const r = own ? f.apply(this, args) : undefined;
-      if (ids.has(this)) {
+      // A node just added is sent by the time the call is.
+      if (root && (ids.has(this) || inTree(this)) && (method !== "scrollIntoView" || active())) {
         calls.push([this, method, args.map((a) => (a && typeof a === "object" ? { ...a } : a)).slice(0, 1)]);
         queue();
       }
@@ -260,6 +370,7 @@ export function startMirror(port) {
   const replay = (m) => {
     const n = nodes.get(String(m.id));
     if (!n) return;
+    activate();
     const state = m.state ?? {};
     if (m.event === "toggle") {
       if (n instanceof HTMLDetailsElement) n.open = !!state.open;
@@ -301,16 +412,27 @@ export function startMirror(port) {
   };
 
   return {
-    observe(el) {
+    // observe starts sending el, and <body>'s children but for it and
+    // spacer, a node of the frame's own.
+    observe(el, spacer = null) {
       root = el;
+      room = spacer;
       ids.set(el, "root");
       nodes.set("root", el);
       known.add("root");
+      ids.set(document.body, "body");
+      nodes.set("body", document.body);
+      known.add("body");
       watch(el);
+      watch(document.body);
       const sr = shadows.get(el) ?? el.shadowRoot;
       if (sr) watch(sr);
-      port.postMessage({ type: "mutate", records: [["root", kidsOf(el), sr ? kidsOf(sr) : null]] });
+      new MutationObserver(docAttrsChanged).observe(document.body, { attributes: true });
+      const records = [docRecord(), ["root", kidsOf(el), sr ? kidsOf(sr) : null, attrsOf(el)], ["kids", "body", kidsOf(document.body)]];
+      port.postMessage({ type: "mutate", records: records.filter(Boolean) });
     },
     replay,
+    activate,
+    active,
   };
 }
