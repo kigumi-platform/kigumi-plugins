@@ -22,8 +22,8 @@ const (
 )
 
 // extensions is the catalog-entity-ui.v1 answer for API entities with an
-// OpenAPI definition: the summary card, plain markup the page can draw
-// itself (remote), and the Definition tab, Scalar's own document.
+// OpenAPI definition: the summary card and the Definition tab (Scalar),
+// both of which the page can draw itself (remote).
 var openAPIMatch = map[string]any{"kinds": []string{"api"}, "types": []string{"openapi"}}
 
 var extensions = mustJSON(map[string]any{"items": []any{
@@ -43,6 +43,7 @@ var extensions = mustJSON(map[string]any{"items": []any{
 		"module":    "/assets/definition.js",
 		"element":   "catalog-api-docs-definition",
 		"match":     openAPIMatch,
+		"remote":    true,
 	},
 }})
 
