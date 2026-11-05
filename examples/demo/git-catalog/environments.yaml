@@ -23,7 +23,7 @@ metadata:
   labels: {env: dev}
 spec:
   type: service
-  lifecycle: production
+  lifecycle: experimental
   owner: dev
   system: billing
   dependsOn: [resource:receipts-db-dev]
