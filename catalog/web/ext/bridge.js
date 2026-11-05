@@ -1,10 +1,12 @@
 // The page's side of a sandboxed extension (the frame and remote modes): a
 // frame with an opaque origin runs ../sandbox/sandbox.js, which asks for the
 // extension once it listens. Its only way out is the kigumi context bridged
-// over a MessageChannel: fetch to its plugin's API, navigate, dialogs, the
-// theme, the part in view and, for a tab, the page's fragment.
+// over a MessageChannel: fetch to its plugin's API, navigate, dialogs,
+// keyboard shortcuts, the theme, the part in view and, for a tab, the page's
+// fragment.
 
 import { dialogOptions, openDialog } from "./dialog.js";
+import { setKey } from "./keymap.js";
 import { MOUNT_TIMEOUT, navigate, onTheme, request, theme, visiblePart, watchViewport } from "./shared.js";
 
 const SANDBOX = "allow-scripts allow-popups allow-popups-to-escape-sandbox allow-downloads";
@@ -23,6 +25,7 @@ export function openSandbox({ frame, place, d, data, layout, viewportBox, onMess
     // A tab's extension starts at the page's fragment.
     frame.src = new URL("../sandbox/sandbox.html", import.meta.url).href + (tab ? location.hash : "");
     let port;
+    const keys = new Map(); // id -> unbind
     const timer = setTimeout(() => fail(new Error("the frame did not start")), MOUNT_TIMEOUT);
     const fail = (err) => {
       clearTimeout(timer);
@@ -50,6 +53,7 @@ export function openSandbox({ frame, place, d, data, layout, viewportBox, onMess
       signal?.addEventListener("abort", () => {
         offTheme();
         unwatch();
+        for (const unbind of keys.values()) unbind();
         port.close();
       });
     };
@@ -80,6 +84,19 @@ export function openSandbox({ frame, place, d, data, layout, viewportBox, onMess
             (answer) => port.postMessage({ type: "fetch", id: m.id, answer }),
             (err) => port.postMessage({ type: "fetch", id: m.id, error: String(err?.message ?? err) }),
           );
+          break;
+        case "keymap-set":
+          try {
+            keys.get(m.id)?.();
+            // The extension's own box holds it: a remote one's is not the frame.
+            keys.set(m.id, setKey(viewportBox, m.keys, (key) => port.postMessage({ type: "key", id: m.id, key })));
+          } catch (err) {
+            port.postMessage({ type: "keymap", id: m.id, error: String(err?.message ?? err) });
+          }
+          break;
+        case "keymap-unset":
+          keys.get(m.id)?.();
+          keys.delete(m.id);
           break;
         case "dialog-open":
           openFramedDialog(d, data, m.options).then(

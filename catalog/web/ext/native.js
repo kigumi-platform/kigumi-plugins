@@ -2,6 +2,7 @@
 // full session, for plugins the operator trusts.
 
 import { dialogOptions, openDialog } from "./dialog.js";
+import { setKey } from "./keymap.js";
 import { entityPath } from "./paths.js";
 import { navigate, onTheme, request, setViewportVars, theme, toRequest, toResponse, visiblePart, watchViewport, withTimeout } from "./shared.js";
 
@@ -18,6 +19,7 @@ function place(box, d, data, tag, dialog) {
     navigate,
     entityPath: (ref, extension) => entityPath(data.catalogPath, ref, extension),
     dialog,
+    keymap: { set: (keys, f) => setKey(el, keys, f) },
   };
   const offTheme = onTheme((t) => {
     ctx.theme = t;

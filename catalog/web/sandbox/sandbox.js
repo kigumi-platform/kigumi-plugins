@@ -183,6 +183,7 @@ let started = false;
 
 async function start(init, port) {
   const pending = new Map();
+  const bound = new Map(); // keymap id -> f
   let nextID = 0;
   let el;
 
@@ -239,6 +240,18 @@ async function start(init, port) {
       return entityPath(init.context.catalogPath, ref, extension);
     },
     dialog,
+    // Keyboard shortcuts the page listens for: keys as in "mod+k", f is
+    // called with the key's fields. Returns the function that unbinds it.
+    keymap: {
+      set(keys, f) {
+        const id = ++nextID;
+        bound.set(id, f);
+        port.postMessage({ type: "keymap-set", id, keys: String(keys) });
+        return () => {
+          if (bound.delete(id)) port.postMessage({ type: "keymap-unset", id });
+        };
+      },
+    },
   };
 
   const layout = init.layout;
@@ -358,6 +371,15 @@ async function start(init, port) {
         mirror?.activate();
         location.hash = m.hash;
       }
+    } else if (m?.type === "key") {
+      const f = bound.get(m.id);
+      if (f) {
+        // A key the user pressed: the element may scroll the page for it.
+        mirror?.activate();
+        f(m.key);
+      }
+    } else if (m?.type === "keymap") {
+      console.warn(m.error);
     } else if (m?.type === "event") {
       mirror?.replay(m);
     } else if (m?.type === "viewport") {
