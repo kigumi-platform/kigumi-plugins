@@ -2,7 +2,7 @@
 // (catalog-entity-ui.v1). It asks this plugin's API, through the kigumi
 // context, for a summary of the entity's definition and links to the
 // Definition tab. It is plain markup in its own light DOM, drawn with the
-// kit, so the page can draw it (remote).
+// kit, so the page can draw it (kit mode).
 
 const TAG = "catalog-api-docs-summary";
 

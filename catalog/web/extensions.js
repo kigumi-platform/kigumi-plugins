@@ -4,7 +4,7 @@
 // navigate, theme, viewport):
 //
 // - native (ext/native.js): in the page, for plugins the operator trusts;
-// - remote (ext/remote.js): sandboxed, drawn by the page as its own;
+// - kit (ext/kit.js): sandboxed, drawn by the page with its UI kit;
 // - frame (ext/frame.js): sandboxed, in a frame of its own.
 //
 // Each is mounted on its own, so one that fails leaves a note in its place
@@ -12,7 +12,7 @@
 
 const modes = {
   native: () => import("./ext/native.js"),
-  remote: () => import("./ext/remote.js"),
+  kit: () => import("./ext/kit.js"),
   frame: () => import("./ext/frame.js"),
 };
 

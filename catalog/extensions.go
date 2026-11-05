@@ -42,7 +42,7 @@ type extensionMatch struct {
 }
 
 // extension is one tab or card, with the plugin and mount it comes from and
-// the isolation mode it runs in on this page: "native", "remote" or "frame".
+// the isolation mode it runs in on this page: "native", "kit" or "frame".
 type extension struct {
 	Plugin, Mount, Isolation string
 	ID                       string         `json:"id"`
@@ -51,8 +51,9 @@ type extension struct {
 	Module                   string         `json:"module"`
 	Tag                      string         `json:"element"`
 	Match                    extensionMatch `json:"match"`
-	// Remote says the element can be drawn by the page (the remote mode).
-	Remote bool `json:"remote"`
+	// Kit says the element is made of the page's UI kit, so the page can
+	// draw it (the kit mode).
+	Kit bool `json:"kit"`
 }
 
 // matches reports whether the extension applies to e.
@@ -227,23 +228,23 @@ func (s *server) providerExtensions(ctx context.Context, p extensionProvider) []
 	// in on this page.
 	out := slices.Clone(c.items)
 	for i := range out {
-		out[i].Mount, out[i].Isolation = p.Mount, isolationOf(p.Isolation, out[i].Remote)
+		out[i].Mount, out[i].Isolation = p.Mount, isolationOf(p.Isolation, out[i].Kit)
 	}
 	return out
 }
 
 // isolationOf is the mode an extension runs in, given the plugin's isolation
-// in kigumi.yml and whether the extension can run remote. Only an explicit
-// "native" runs in the page; remote falls back to frame for an extension
-// that cannot be drawn by the page, which keeps it as isolated.
-func isolationOf(configured string, remote bool) string {
+// in kigumi.yml and whether the extension is made of the kit. Only an
+// explicit "native" runs in the page; kit falls back to frame for an
+// extension that is not made of the kit, which keeps it as isolated.
+func isolationOf(configured string, kit bool) string {
 	switch {
 	case configured == "native":
 		return "native"
-	case configured == "frame" || !remote:
+	case configured == "frame" || !kit:
 		return "frame"
 	default:
-		return "remote"
+		return "kit"
 	}
 }
 

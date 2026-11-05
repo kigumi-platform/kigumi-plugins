@@ -86,7 +86,7 @@ const argoExtensions = `{"items": [
   {"id": "deploys", "title": "Deployments", "placement": "tab", "module": "/assets/tab.js", "element": "argo-deploys",
    "match": {"kinds": ["component"], "annotations": {"argo/app": "*"}}},
   {"id": "status", "title": "Argo status", "placement": "card", "module": "/assets/card.js", "element": "argo-status",
-   "match": {"kinds": ["Component"]}, "remote": true},
+   "match": {"kinds": ["Component"]}, "kit": true},
   {"id": "bad", "title": "Bad", "placement": "card", "module": "/x.js", "element": "other-plugin-el", "match": {}}
 ]}`
 
@@ -112,18 +112,18 @@ func extServer(t *testing.T) (*server, *extCore) {
 func TestIsolationOf(t *testing.T) {
 	for _, tt := range []struct {
 		configured string
-		remote     bool
+		kit        bool
 		want       string
 	}{
-		{"", true, "remote"},
-		{"remote", true, "remote"},
-		{"remote", false, "frame"},
+		{"", true, "kit"},
+		{"kit", true, "kit"},
+		{"kit", false, "frame"},
 		{"frame", true, "frame"},
 		{"native", false, "native"},
-		{"other", true, "remote"},
+		{"other", true, "kit"},
 	} {
-		if got := isolationOf(tt.configured, tt.remote); got != tt.want {
-			t.Errorf("isolationOf(%q, %v) = %q, want %q", tt.configured, tt.remote, got, tt.want)
+		if got := isolationOf(tt.configured, tt.kit); got != tt.want {
+			t.Errorf("isolationOf(%q, %v) = %q, want %q", tt.configured, tt.kit, got, tt.want)
 		}
 	}
 }
@@ -282,10 +282,10 @@ func TestExtensionTabsAndCards(t *testing.T) {
 	})
 	t.Run("loader and sandbox scripts", func(t *testing.T) {
 		for path, want := range map[string]string{
-			"/catalog/assets/extensions.js":      "./ext/remote.js",
+			"/catalog/assets/extensions.js":      "./ext/kit.js",
 			"/catalog/assets/ext/native.js":      "isolation: \"native\"",
 			"/catalog/assets/ext/frame.js":       "openSandbox",
-			"/catalog/assets/ext/remote.js":      "class Mirror",
+			"/catalog/assets/ext/kit.js":         "class Mirror",
 			"/catalog/assets/ext/bridge.js":      "kigumi:init",
 			"/catalog/assets/ext/dialog.js":      "export function openDialog",
 			"/catalog/assets/ext/keymap.js":      "export function setKey",
@@ -310,7 +310,7 @@ func TestExtensionTabsAndCards(t *testing.T) {
 	})
 	t.Run("isolation by kigumi.yml and what the extension can do", func(t *testing.T) {
 		defer c.set(func(c *extCore) { c.providers[0]["isolation"] = "native" })
-		for configured, want := range map[string]string{"": "remote", "remote": "remote", "frame": "frame", "native": "native"} {
+		for configured, want := range map[string]string{"": "kit", "kit": "kit", "frame": "frame", "native": "native"} {
 			s.extensions = extensionCache{}
 			c.set(func(c *extCore) { c.providers[0]["isolation"] = configured })
 			b := body(t, "/catalog/component/default/payments")

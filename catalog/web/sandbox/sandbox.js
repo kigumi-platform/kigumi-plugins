@@ -1,5 +1,5 @@
 // Runs inside the sandboxed frame of an entity extension (the page side is
-// ../ext/frame.js or ../ext/remote.js). It asks the page for the extension,
+// ../ext/frame.js or ../ext/kit.js). It asks the page for the extension,
 // imports its module and creates its element with a kigumi context bridged
 // to the page. Then, by the layout the page asks for:
 //
@@ -8,7 +8,7 @@
 //   page's.
 // - "grow" (a framed card): the frame is as tall as its content, the page
 //   does the scrolling, and the frame is told which part of it is in view.
-// - "remote": the frame is out of sight, and the page draws the element's
+// - "kit": the frame is out of sight, and the page draws the element's
 //   tree itself (mirror.js), playing what the user does back here.
 //
 // A dialog's frame (kigumi.dialog.open) fills the dialog the page draws.
@@ -280,11 +280,11 @@ async function start(init, port) {
       const top = scrollTarget(this, arg, context.viewport);
       if (top != null) pageScroll(top, arg?.behavior === "smooth");
     };
-  } else if (layout === "remote") {
+  } else if (layout === "kit") {
     mirror = (await import("./mirror.js")).startMirror(port);
-    const remoteScroll = (top) => mirror.active() && port.postMessage({ type: "scroll", top });
-    window.scrollTo = window.scroll = (a, b) => remoteScroll(scrollArgs(a, b)[0]);
-    window.scrollBy = (a, b) => remoteScroll(context.viewport.top + scrollArgs(a, b)[0]);
+    const pageScroll = (top) => mirror.active() && port.postMessage({ type: "scroll", top });
+    window.scrollTo = window.scroll = (a, b) => pageScroll(scrollArgs(a, b)[0]);
+    window.scrollBy = (a, b) => pageScroll(context.viewport.top + scrollArgs(a, b)[0]);
   }
 
   let lastHash = location.hash;

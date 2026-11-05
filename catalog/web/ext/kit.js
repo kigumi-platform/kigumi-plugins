@@ -1,4 +1,4 @@
-// The remote mode: the element runs in a sandboxed frame out of sight
+// The kit mode: the element runs in a sandboxed frame out of sight
 // (../sandbox/mirror.js), and the page draws a copy of its light DOM in the
 // extension's place with its own UI kit, as Atlassian's UI Kit or Slack's
 // Block Kit do: the page's styles, scrolling, focus and dialogs. The copy
@@ -114,7 +114,7 @@ class Mirror {
       try {
         this.#record(r);
       } catch (err) {
-        console.warn("remote extension:", err);
+        console.warn("kit extension:", err);
       }
     }
     // Nodes no longer in the copy are let go.
@@ -268,7 +268,7 @@ class Mirror {
           el[method]();
       }
     } catch (err) {
-      console.warn("remote extension:", err);
+      console.warn("kit extension:", err);
     }
   }
 
@@ -337,7 +337,7 @@ class Mirror {
 
 export async function mount(slot, d, data) {
   const box = document.createElement("div");
-  box.className = "ext-remote";
+  box.className = "ext-kit";
   const host = document.createElement("div");
   box.append(host);
   const frame = document.createElement("iframe");
@@ -349,7 +349,7 @@ export async function mount(slot, d, data) {
     frame,
     d,
     data,
-    layout: "remote",
+    layout: "kit",
     viewportBox: box,
     place: (f) => {
       slot.replaceChildren(box, f);

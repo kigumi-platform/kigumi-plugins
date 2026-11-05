@@ -1,4 +1,4 @@
-// The page's side of a sandboxed extension (the frame and remote modes): a
+// The page's side of a sandboxed extension (the frame and kit modes): a
 // frame with an opaque origin runs ../sandbox/sandbox.js, which asks for the
 // extension once it listens. Its only way out is the kigumi context bridged
 // over a MessageChannel: fetch to its plugin's API, navigate, dialogs,
@@ -40,7 +40,7 @@ export function openSandbox({ frame, place, d, data, layout, viewportBox, onMess
       const ch = new MessageChannel();
       port = ch.port1;
       port.onmessage = (m) => handle(m.data);
-      const context = { ...data, theme: theme(), isolation: layout === "remote" ? "remote" : "frame", viewport: visiblePart(viewportBox) };
+      const context = { ...data, theme: theme(), isolation: layout === "kit" ? "kit" : "frame", viewport: visiblePart(viewportBox) };
       frame.contentWindow.postMessage(
         { type: "kigumi:init", module: d.module, element: d.element, layout, hash: tab ? location.hash : "", dialog, context },
         "*",
@@ -88,7 +88,7 @@ export function openSandbox({ frame, place, d, data, layout, viewportBox, onMess
         case "keymap-set":
           try {
             keys.get(m.id)?.();
-            // The extension's own box holds it: a remote one's is not the frame.
+            // The extension's own box holds it: a kit one's is not the frame.
             const page = d.placement === "tab" || d.placement === "dialog";
             keys.set(m.id, setKey(viewportBox, m.keys, (key) => port.postMessage({ type: "key", id: m.id, key }), page));
           } catch (err) {

@@ -1,7 +1,7 @@
-// The page side is ../ext/remote.js.
+// The page side is ../ext/kit.js.
 
-// The remote layout: the element lives here, out of sight, and the page
-// draws a copy of its tree with its own UI kit (ext/remote.js), keeping to
+// The kit layout: the element lives here, out of sight, and the page
+// draws a copy of its tree with its own UI kit (ext/kit.js), keeping to
 // what it allows. startMirror sends the element's light DOM and every change
 // to it, and plays back on the element's own nodes what the user does to the
 // copy, so that the element's code runs as it would on the page. Calls the
