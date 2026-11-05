@@ -9,7 +9,7 @@
 #   Sign in with Dex (auth-oidc)       carol@example.com / carolpass   group dev
 #   Username and password (auth-basic) alice / alicepass               group admins: everything, including /permissions
 #                                      bob   / bobpass1                group dev: no /permissions, no restricted components
-#   Continue as guest (auth-guest)     no password                     catalog software only
+#   Continue as guest (auth-guest)     no password                     the home page only
 set -eu
 cd "$(dirname "$0")"
 kigumi=${KIGUMI:-kigumi}

@@ -320,8 +320,8 @@ Guest access is an auth plugin (`auth-guest`): core gives guests the identity
 guest rules against that group (or `user.guest` in a `when`). The starter
 set's `everyone-views` (`subjects: ["*"]`) includes guests, and a binding can
 only add, so narrowing what guests see takes a deny rule. The demo does that in
-`../examples/demo/policies/guests.yaml`: guests read Components, APIs, Systems
-and Domains, and nothing else.
+`../examples/demo/policies/guests.yaml`: guests may open the home page and the
+sign-in plugins, and nothing else.
 
 ## Config
 

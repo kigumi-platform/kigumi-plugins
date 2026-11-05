@@ -10,7 +10,7 @@
 #
 #   Sign in with Dex         carol@example.com / carolpass  (group dev)
 #   Username and password    alice / alicepass (admins), bob / bobpass1 (dev)
-#   Continue as guest        reads catalog software only (policies/guests.yaml)
+#   Continue as guest        the home page only (policies/guests.yaml)
 #
 # `run` paths are relative to this file; plugin config paths (`root`, `dir`,
 # `clientSecretFile`) are relative to the working directory, which run.sh sets
@@ -81,6 +81,9 @@ plugins:
             match: { kinds: [component], types: [service] }
             cardHeight: content
             cards: [{ ref: catalog/metadata, size: small }, { ref: catalog/related, size: large }]
+          - name: resources
+            match: { kinds: [resource] }
+            cards: [{ ref: catalog/metadata, size: medium }, { ref: catalog/related, size: medium }]
         tones:                           # environments by label, then lifecycles
           - name: prod
             match: { labels: { env: prod } }

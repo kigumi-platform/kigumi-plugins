@@ -1,6 +1,7 @@
-# Deployments of the receipts service, labelled env: prod or env: dev, and a
-# deprecated service, so the demo's entity tones colour them (see the
-# catalog's entityPage in kigumi.yml). Components, so guests see them too.
+# The receipts service and its database, each deployed to production
+# (env: prod) and development (env: dev), and a deprecated service, so the
+# demo's entity tones colour them (see the catalog's entityPage in
+# kigumi.yml).
 apiVersion: kigumi/v1
 kind: Component
 metadata:
@@ -13,6 +14,7 @@ spec:
   lifecycle: production
   owner: dev
   system: billing
+  dependsOn: [resource:receipts-db]
 ---
 apiVersion: kigumi/v1
 kind: Component
@@ -24,6 +26,29 @@ metadata:
 spec:
   type: service
   lifecycle: production
+  owner: dev
+  system: billing
+  dependsOn: [resource:receipts-db-dev]
+---
+apiVersion: kigumi/v1
+kind: Resource
+metadata:
+  name: receipts-db
+  description: Receipts PostgreSQL database
+  labels: {env: prod}
+spec:
+  type: database
+  owner: dev
+  system: billing
+---
+apiVersion: kigumi/v1
+kind: Resource
+metadata:
+  name: receipts-db-dev
+  description: Receipts PostgreSQL database for development
+  labels: {env: dev}
+spec:
+  type: database
   owner: dev
   system: billing
 ---

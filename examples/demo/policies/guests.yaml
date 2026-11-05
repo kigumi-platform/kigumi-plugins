@@ -1,33 +1,17 @@
 # Guests (auth-guest in kigumi.yml; core's guest identity is user:default/guest
-# in group:default/guest) may browse the software in the catalog: components,
-# APIs, systems and domains. Nothing else: no users, groups or resources, no
-# catalog problems and no /permissions page.
-apiVersion: kigumi/v1
-kind: Role
-metadata: {name: software-reader}
-spec:
-  permissions: [catalog.entity.read]
----
-apiVersion: kigumi/v1
-kind: RoleBinding
-metadata: {name: guests-read-software}
-spec:
-  role: software-reader
-  subjects: [group:default/guest]
-  resources: {types: [catalog-entity], kinds: [component, api, system, domain]}
----
-# The starter set's everyone-views binding lets every identity, guests
-# included, read all entities, and a binding can only add. This deny takes the
-# other kinds away from guests again. Catalog refs have a lowercase kind.
+# in group:default/guest) get nothing: they may open the home page (ui-shell)
+# and the sign-in plugins, to sign in properly or out, but no other plugin and
+# no catalog entity. The starter set's everyone-views binding lets every
+# identity, guests included, open plugins and read entities, and a binding can
+# only add, so this deny takes all of that away from guests again.
 apiVersion: kigumi/v1
 kind: Policy
-metadata: {name: guests-software-only}
+metadata: {name: guests-nothing}
 spec:
   rules:
     - effect: deny
       subjects: [group:default/guest]
-      permissions: [catalog.entity.read]
-      resources: {types: [catalog-entity]}
+      permissions: ["*"]
       when: >-
-        !(resourceRef.startsWith("component:") || resourceRef.startsWith("api:") ||
-        resourceRef.startsWith("system:") || resourceRef.startsWith("domain:"))
+        !(permission == "plugin.access" &&
+        resourceRef in ["ui-shell", "auth-oidc", "auth-basic", "auth-guest"])

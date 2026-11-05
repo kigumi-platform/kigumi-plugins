@@ -124,8 +124,8 @@ func TestCatalogExampleLoads(t *testing.T) {
 	}
 }
 
-// The demo's guest policies, on top of the starter set: guests read software
-// entities and nothing else; signed-in users are unaffected.
+// The demo's guest policies, on top of the starter set: guests may open the
+// home page and sign in, nothing else; signed-in users are unaffected.
 func TestDemoGuestPolicies(t *testing.T) {
 	var docs []any
 	var probs []Problem
@@ -146,24 +146,27 @@ func TestDemoGuestPolicies(t *testing.T) {
 	entity := func(ref string) Check {
 		return Check{Permission: "catalog.entity.read", Resource: &Resource{Type: "catalog-entity", Ref: ref}}
 	}
+	plugin := func(name string) Check {
+		return Check{Permission: "plugin.access", Resource: &Resource{Type: "plugin", Ref: name}}
+	}
 	cases := []struct {
 		name  string
 		id    Identity
 		check Check
 		allow bool
 	}{
-		{"guest reads a component", guest, entity("component:default/payments"), true},
-		{"guest reads an API", guest, entity("api:default/payments-api"), true},
-		{"guest reads a system", guest, entity("system:default/billing"), true},
-		{"guest reads a domain", guest, entity("domain:default/commerce"), true},
-		{"guest reads a user", guest, entity("user:default/alice"), false},
-		{"guest reads a group", guest, entity("group:default/dev"), false},
+		{"guest reads a component", guest, entity("component:default/payments"), false},
+		{"guest reads an API", guest, entity("api:default/payments-api"), false},
 		{"guest reads a resource", guest, entity("resource:default/payments-db"), false},
-		{"guest reads a rolebinding", guest, entity("rolebinding:kigumi-system/dev-payments-maintainers"), false},
+		{"guest reads a user", guest, entity("user:default/alice"), false},
 		{"guest reads problems", guest, Check{Permission: "catalog.problems.read"}, false},
-		{"guest updates a component", guest, Check{Permission: "catalog.entity.update", Resource: entity("component:default/payments").Resource}, false},
-		{"guest opens the catalog", guest, Check{Permission: "plugin.access", Resource: &Resource{Type: "plugin", Ref: "catalog"}}, true},
-		{"guest opens permission-rbac", guest, Check{Permission: "plugin.access", Resource: &Resource{Type: "plugin", Ref: "permission-rbac"}}, false},
+		{"guest opens the catalog", guest, plugin("catalog"), false},
+		{"guest opens the API docs", guest, plugin("api-docs"), false},
+		{"guest opens permission-rbac", guest, plugin("permission-rbac"), false},
+		{"guest opens the home page", guest, plugin("ui-shell"), true},
+		{"guest opens a sign-in plugin", guest, plugin("auth-basic"), true},
+		{"dev opens the catalog", bob, plugin("catalog"), true},
+		{"dev reads a resource", bob, entity("resource:default/payments-db"), true},
 		{"dev reads a user", bob, entity("user:default/alice"), true},
 		{"dev reads problems", bob, Check{Permission: "catalog.problems.read"}, true},
 	}
