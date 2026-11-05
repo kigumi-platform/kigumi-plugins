@@ -73,12 +73,13 @@ a.k-badge.warn:hover { text-decoration: none; border-color: var(--k-danger); }
 .ext-card h2 { margin: 0 0 .6rem; font-size: 1rem; }
 .ext { min-width: 0; }
 .ext-frame { display: block; width: 100%; height: 0; border: 0; background: transparent; }
-/* A remote extension's sandbox: laid out at the extension's width and the
-   window's height (so vh is the page's), out of sight, but in view so that
-   the browser keeps it running. */
-.ext-sandbox { position: fixed; left: 0; top: 0; height: 100vh; border: 0; opacity: 0; pointer-events: none; z-index: -1; }
+/* A remote extension's sandbox: laid out at the extension's width, out of
+   sight, but in view so that the browser keeps it running. */
+.ext-sandbox { position: fixed; left: 0; bottom: 0; height: 1px; border: 0; opacity: 0; pointer-events: none; z-index: -1; }
 /* A remote extension draws inside its own box, under the page. */
 .ext-remote { display: block; min-width: 0; contain: paint; }
+.ext-remote > * > :first-child { margin-top: 0; }
+.ext-remote > * > :last-child { margin-bottom: 0; }
 .ext-dialog { width: min(var(--w), calc(100vw - 2rem)); height: min(var(--h), calc(100dvh - 2rem)); max-width: none; max-height: none;
   padding: 0; overflow: hidden; color: var(--k-fg); background: var(--k-surface); border: 1px solid var(--k-line);
   border-radius: var(--k-radius); box-shadow: 0 12px 40px rgb(0 0 0 / .25); }

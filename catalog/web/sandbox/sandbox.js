@@ -266,7 +266,6 @@ async function start(init, port) {
     port.postMessage({ type: "resize", height: height() });
     port.postMessage({ type: "scroll", top, smooth: !!smooth });
   };
-  let ownScrollTo = null;
   const scrollArgs = (a, b) => (a && typeof a === "object" ? [Number(a.top), a.behavior === "smooth"] : [Number(b), false]);
   let mirror = null;
   if (layout === "grow") {
@@ -282,7 +281,6 @@ async function start(init, port) {
       if (top != null) pageScroll(top, arg?.behavior === "smooth");
     };
   } else if (layout === "remote") {
-    ownScrollTo = window.scrollTo.bind(window);
     mirror = (await import("./mirror.js")).startMirror(port);
     const remoteScroll = (top) => mirror.active() && port.postMessage({ type: "scroll", top });
     window.scrollTo = window.scroll = (a, b) => remoteScroll(scrollArgs(a, b)[0]);
@@ -339,17 +337,8 @@ async function start(init, port) {
   // visible is the part of the extension in view, in its own box, as the
   // page reports it; the viewport is that part of the document. A framed tab
   // is its own window, all of it in view.
-  // In the remote layout the frame follows the page: its document is
-  // scrolled to the part of the element in view, so that code reading
-  // scroll positions or what is in view sees what the user does.
   const setViewport = (vis) => {
-    const v =
-      layout === "fill"
-        ? { top: Math.round(scrollY), height: innerHeight }
-        : layout === "remote"
-          ? { top: vis.top, height: vis.height }
-          : { top: Math.round(scrollY) + vis.top, height: vis.height };
-    if (ownScrollTo && Math.round(scrollY) !== v.top) ownScrollTo({ top: v.top, behavior: "instant" });
+    const v = layout === "fill" ? { top: Math.round(scrollY), height: innerHeight } : { top: Math.round(scrollY) + vis.top, height: vis.height };
     context.viewport = v;
     viewportNow = v;
     queueIntersections();
@@ -411,15 +400,7 @@ async function start(init, port) {
     el = document.createElement(init.element);
     el.kigumi = context;
     document.body.append(el);
-    // Room below the element, so that the frame can scroll as far as the
-    // page does. It is not the element's, so the page does not draw it.
-    let room = null;
-    if (layout === "remote") {
-      room = document.createElement("div");
-      room.style.height = "100vh";
-      document.body.append(room);
-    }
-    mirror?.observe(el, room);
+    mirror?.observe(el);
     port.postMessage({ type: "mounted" });
     // The page was opened at a fragment: the element may take a while to
     // render and go there.
