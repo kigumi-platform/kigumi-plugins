@@ -86,7 +86,7 @@ const argoExtensions = `{"items": [
   {"id": "deploys", "title": "Deployments", "placement": "tab", "module": "/assets/tab.js", "element": "argo-deploys",
    "match": {"kinds": ["component"], "annotations": {"argo/app": "*"}}},
   {"id": "status", "title": "Argo status", "placement": "card", "module": "/assets/card.js", "element": "argo-status",
-   "match": {"kinds": ["Component"]}},
+   "match": {"kinds": ["Component"]}, "remote": true},
   {"id": "bad", "title": "Bad", "placement": "card", "module": "/x.js", "element": "other-plugin-el", "match": {}}
 ]}`
 
@@ -107,6 +107,25 @@ func extServer(t *testing.T) (*server, *extCore) {
 		c.answers["argo"], c.answers["docs"] = argoExtensions, docsExtensions
 	})
 	return s, c
+}
+
+func TestIsolationOf(t *testing.T) {
+	for _, tt := range []struct {
+		configured string
+		remote     bool
+		want       string
+	}{
+		{"", true, "remote"},
+		{"remote", true, "remote"},
+		{"remote", false, "frame"},
+		{"frame", true, "frame"},
+		{"native", false, "native"},
+		{"other", true, "remote"},
+	} {
+		if got := isolationOf(tt.configured, tt.remote); got != tt.want {
+			t.Errorf("isolationOf(%q, %v) = %q, want %q", tt.configured, tt.remote, got, tt.want)
+		}
+	}
 }
 
 func TestExtensionMatch(t *testing.T) {
@@ -261,30 +280,41 @@ func TestExtensionTabsAndCards(t *testing.T) {
 			t.Errorf("csp %q", csp)
 		}
 	})
-	t.Run("loader and frame scripts", func(t *testing.T) {
-		for path, want := range map[string]string{"/catalog/assets/extensions.js": "mountFrame", "/catalog/assets/frame.js": "kigumi:ready"} {
+	t.Run("loader and sandbox scripts", func(t *testing.T) {
+		for path, want := range map[string]string{
+			"/catalog/assets/extensions.js":      "./ext/remote.js",
+			"/catalog/assets/ext/native.js":      "isolation: \"native\"",
+			"/catalog/assets/ext/frame.js":       "openSandbox",
+			"/catalog/assets/ext/remote.js":      "class Mirror",
+			"/catalog/assets/ext/bridge.js":      "kigumi:init",
+			"/catalog/assets/sandbox/sandbox.js": "kigumi:ready",
+			"/catalog/assets/sandbox/mirror.js":  "startMirror",
+		} {
 			rec := get(s, path)
 			if rec.Code != 200 || !strings.HasPrefix(rec.Header().Get("Content-Type"), "text/javascript") || !strings.Contains(rec.Body.String(), want) {
 				t.Errorf("%s: %d %s", path, rec.Code, rec.Header().Get("Content-Type"))
 			}
 		}
 	})
-	t.Run("frame document", func(t *testing.T) {
-		rec := get(s, "/catalog/assets/frame.html")
+	t.Run("sandbox document", func(t *testing.T) {
+		rec := get(s, "/catalog/assets/sandbox/sandbox.html")
 		h := rec.Header()
-		if rec.Code != 200 || !strings.HasPrefix(h.Get("Content-Type"), "text/html") || !strings.Contains(rec.Body.String(), `src="frame.js"`) {
+		if rec.Code != 200 || !strings.HasPrefix(h.Get("Content-Type"), "text/html") || !strings.Contains(rec.Body.String(), `src="sandbox.js"`) {
 			t.Fatalf("%d %s", rec.Code, h.Get("Content-Type"))
 		}
 		if csp := h.Get("Content-Security-Policy"); !strings.Contains(csp, "frame-ancestors 'self'") || !strings.Contains(csp, "script-src 'self';") {
 			t.Errorf("csp %q", csp)
 		}
 	})
-	t.Run("isolation is framed unless core says native", func(t *testing.T) {
-		s.extensions = extensionCache{}
-		c.set(func(c *extCore) { c.providers[0]["isolation"] = "" })
+	t.Run("isolation by kigumi.yml and what the extension can do", func(t *testing.T) {
 		defer c.set(func(c *extCore) { c.providers[0]["isolation"] = "native" })
-		if b := body(t, "/catalog/component/default/payments"); !strings.Contains(b, `data-element="argo-status" data-base="/argo" data-api="/api/argo" data-isolation="frame"`) {
-			t.Error("not framed")
+		for configured, want := range map[string]string{"": "remote", "remote": "remote", "frame": "frame", "native": "native"} {
+			s.extensions = extensionCache{}
+			c.set(func(c *extCore) { c.providers[0]["isolation"] = configured })
+			b := body(t, "/catalog/component/default/payments")
+			if !strings.Contains(b, `data-element="argo-status" data-base="/argo" data-api="/api/argo" data-isolation="`+want+`"`) {
+				t.Errorf("%q: card not %s", configured, want)
+			}
 		}
 	})
 	t.Run("entity data cannot break out of its script element", func(t *testing.T) {

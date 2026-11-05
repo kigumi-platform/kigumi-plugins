@@ -5,6 +5,7 @@ import (
 	"embed"
 	"encoding/json"
 	"html/template"
+	"io/fs"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -18,23 +19,27 @@ import (
 //go:embed templates/*.html
 var templateFS embed.FS
 
-//go:embed web/*.js web/*.html
+//go:embed web
 var webFS embed.FS
 
-// webAssets are the files under /assets/, public (see the manifest).
-var webAssets = map[string][]byte{
-	"/assets/extensions.js": mustRead(webFS, "web/extensions.js"),
-	"/assets/frame.js":      mustRead(webFS, "web/frame.js"),
-	"/assets/frame.html":    mustRead(webFS, "web/frame.html"),
-}
-
-func mustRead(fsys embed.FS, name string) []byte {
-	b, err := fsys.ReadFile(name)
+// webAssets are the files under web/, served at /assets/ (public, see the
+// manifest): the page's extensions.js and ext/ modules, and the sandbox/
+// document extensions run in.
+var webAssets = func() map[string][]byte {
+	m := map[string][]byte{}
+	err := fs.WalkDir(webFS, "web", func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		b, err := webFS.ReadFile(p)
+		m["/assets"+strings.TrimPrefix(p, "web")] = b
+		return err
+	})
 	if err != nil {
 		panic(err)
 	}
-	return b
-}
+	return m
+}()
 
 // pageCSP lets pages run scripts from the site only: no inline scripts or
 // event handlers, so markup an extension renders from entity data cannot run
@@ -43,7 +48,7 @@ const pageCSP = "default-src 'self'; script-src 'self' 'inline-speculation-rules
 	"img-src 'self' data:; font-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
 
 // frameCSP is pageCSP for the sandboxed document entity extensions run in
-// (web/frame.html), which only the site's own pages may frame.
+// (web/sandbox/sandbox.html), which only the site's own pages may frame.
 const frameCSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; " +
 	"img-src 'self' data:; font-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'"
 
@@ -140,6 +145,18 @@ func (s *server) serveUI(w http.ResponseWriter, r *http.Request) {
 	switch segs := strings.Split(strings.Trim(rest, "/"), "/"); {
 	case rest == "/":
 		s.listPage(w, r, x, v, identity)
+	// Before entity pages, which /assets/ext/<file> would look like.
+	case webAssets[rest] != nil:
+		h := w.Header()
+		if strings.HasSuffix(rest, ".html") {
+			h.Set("Content-Type", "text/html; charset=utf-8")
+			h.Set("Content-Security-Policy", frameCSP)
+		} else {
+			h.Set("Content-Type", "text/javascript; charset=utf-8")
+		}
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("Cache-Control", "no-cache")
+		w.Write(webAssets[rest])
 	case rest == "/problems":
 		ok, err := s.allowed(r.Context(), identity, permProblemsRead)
 		if err != nil {
@@ -180,17 +197,6 @@ func (s *server) serveUI(w http.ResponseWriter, r *http.Request) {
 		s.dependenciesPage(w, r, x, v, identity, segs[:3])
 	case len(segs) == 6 && segs[3] == "-":
 		s.extensionPage(w, r, x, v, identity, segs)
-	case webAssets[rest] != nil:
-		h := w.Header()
-		if strings.HasSuffix(rest, ".html") {
-			h.Set("Content-Type", "text/html; charset=utf-8")
-			h.Set("Content-Security-Policy", frameCSP)
-		} else {
-			h.Set("Content-Type", "text/javascript; charset=utf-8")
-		}
-		h.Set("X-Content-Type-Options", "nosniff")
-		h.Set("Cache-Control", "no-cache")
-		w.Write(webAssets[rest])
 	default:
 		render(w, http.StatusNotFound, "notfound", v)
 	}

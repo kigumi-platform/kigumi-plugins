@@ -2,7 +2,7 @@
 
 Adds a **Definition** tab and an **API summary** card on the Overview to catalog `API` entities of type `openapi` in [kigumi](https://kigumi.sadman.xyz/kigumi), rendering the entity's `spec.definition` (an OpenAPI 3 document, YAML or JSON) with [Scalar](https://scalar.com). It is the catalog's counterpart of `api-docs`, which documents kigumi's own APIs.
 
-It provides `catalog-entity-ui.v1`, so the catalog finds it on its own: the tab and card appear on matching entities for users who may read them and use this plugin (`plugin.access`). The plugin serves its modules and Scalar from `/catalog-api-docs/assets/`; the card asks `/api/catalog-api-docs/summary?ref=<entity ref>`, which reads the entity from the catalog as the user and returns its title, version, format, operation count and servers. Both work in either isolation mode the operator picks.
+It provides `catalog-entity-ui.v1`, so the catalog finds it on its own: the tab and card appear on matching entities for users who may read them and use this plugin (`plugin.access`). The plugin serves its modules and Scalar from `/catalog-api-docs/assets/`; the card asks `/api/catalog-api-docs/summary?ref=<entity ref>`, which reads the entity from the catalog as the user and returns its title, version, format, operation count and servers. The card declares `remote`, so by default the page draws it as its own; the Definition tab, Scalar's own document, runs in a frame. Under `native` both run in the page.
 
 ```yaml
 apiVersion: kigumi/v1

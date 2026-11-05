@@ -1,0 +1,83 @@
+// The page's side of a sandboxed extension (the frame and remote modes): a
+// frame with an opaque origin runs ../sandbox/sandbox.js, which asks for the
+// extension once it listens. Its only way out is the kigumi context bridged
+// over a MessageChannel: fetch to its plugin's API, navigate, the theme, the
+// part in view and, for a tab, the page's fragment.
+
+import { MOUNT_TIMEOUT, navigate, onTheme, request, theme, visiblePart, watchViewport } from "./shared.js";
+
+const SANDBOX = "allow-scripts allow-popups allow-popups-to-escape-sandbox allow-downloads";
+
+// openSandbox puts frame (an iframe not yet in the page) in place, starts
+// the extension d in it with the given layout and resolves with the port
+// once its element is mounted. viewportBox is the box whose part in view the
+// extension is told; onMessage gets what the bridge does not handle itself.
+export function openSandbox({ frame, place, d, data, layout, viewportBox, onMessage }) {
+  return new Promise((resolve, reject) => {
+    const tab = d.placement === "tab";
+    frame.title = d.title;
+    frame.setAttribute("sandbox", SANDBOX);
+    // A tab's extension starts at the page's fragment.
+    frame.src = new URL("../sandbox/sandbox.html", import.meta.url).href + (tab ? location.hash : "");
+    let port;
+    const timer = setTimeout(() => fail(new Error("the frame did not start")), MOUNT_TIMEOUT);
+    const fail = (err) => {
+      clearTimeout(timer);
+      removeEventListener("message", onReady);
+      port?.close();
+      reject(err);
+    };
+    // The frame has an opaque origin, so it is known by its window only.
+    const onReady = (e) => {
+      if (e.source !== frame.contentWindow || e.data?.type !== "kigumi:ready") return;
+      removeEventListener("message", onReady);
+      const ch = new MessageChannel();
+      port = ch.port1;
+      port.onmessage = (m) => handle(m.data);
+      const context = { ...data, theme: theme(), isolation: layout === "remote" ? "remote" : "frame", viewport: visiblePart(viewportBox) };
+      frame.contentWindow.postMessage(
+        { type: "kigumi:init", module: d.module, element: d.element, layout, hash: tab ? location.hash : "", context },
+        "*",
+        [ch.port2],
+      );
+      onTheme((t) => port.postMessage({ type: "theme", theme: t }));
+      watchViewport(viewportBox, (v) => port.postMessage({ type: "viewport", viewport: v }));
+      // The page's fragment changed (a link, the address bar): a tab follows.
+      if (tab) addEventListener("hashchange", () => port.postMessage({ type: "hash", hash: location.hash }));
+    };
+    const handle = (m) => {
+      switch (m?.type) {
+        case "mounted":
+          clearTimeout(timer);
+          resolve(port);
+          break;
+        case "error":
+          fail(new Error(String(m.message)));
+          break;
+        case "hash": {
+          const h = m.hash;
+          if (!tab || typeof h !== "string" || h.length > 1024 || (h !== "" && !h.startsWith("#"))) break;
+          if (h !== location.hash) history.replaceState(history.state, "", location.pathname + location.search + h);
+          break;
+        }
+        case "navigate":
+          try {
+            navigate(m.path);
+          } catch (err) {
+            console.warn(err);
+          }
+          break;
+        case "fetch":
+          request(d.api, m.request ?? {}).then(
+            (answer) => port.postMessage({ type: "fetch", id: m.id, answer }),
+            (err) => port.postMessage({ type: "fetch", id: m.id, error: String(err?.message ?? err) }),
+          );
+          break;
+        default:
+          onMessage(m, port);
+      }
+    };
+    addEventListener("message", onReady);
+    place(frame);
+  });
+}

@@ -89,7 +89,6 @@ plugins:
 
   - name: catalog-api-docs       # Definition tab and summary card on catalog APIs (payments-api)
     run: ../../catalog-api-docs/bin/catalog-api-docs
-    isolation: native              # first-party, trusted like the catalog; plugins default to frame
 
   - name: ui-shell
     run: ../../ui-shell/bin/ui-shell

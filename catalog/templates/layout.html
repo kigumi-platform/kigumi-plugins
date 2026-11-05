@@ -73,11 +73,11 @@ a.k-badge.warn:hover { text-decoration: none; border-color: var(--k-danger); }
 .ext-card h2 { margin: 0 0 .6rem; font-size: 1rem; }
 .ext { min-width: 0; }
 .ext-frame { display: block; width: 100%; height: 0; border: 0; background: transparent; }
-/* A filling tab's frame does the scrolling once the page is at its end; the
-   page's own short scroll has no bar of its own. */
-html.k-ext-fill { scrollbar-width: none; }
-/* A frame over the window while a dialog is open in it. */
-.ext-frame.ext-frame-over { position: fixed; inset: 0; width: 100vw; height: 100vh !important; margin: 0 !important; z-index: 1000; }
+/* A remote extension's sandbox: laid out at the extension's width, out of
+   sight, but in view so that the browser keeps it running. */
+.ext-sandbox { position: fixed; left: 0; bottom: 0; height: 1px; border: 0; opacity: 0; pointer-events: none; z-index: -1; }
+/* A remote extension draws inside its own box, under the page. */
+.ext-remote { display: block; min-width: 0; contain: paint; }
 .ext-failed { color: var(--k-muted); font-size: .875rem; }
 </style>
 </head>

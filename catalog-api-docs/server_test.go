@@ -79,12 +79,13 @@ func TestExtensions(t *testing.T) {
 		Items []struct {
 			ID, Title, Placement, Module, Element string
 			Match                                 struct{ Kinds, Types []string }
+			Remote                                bool
 		}
 	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil || len(out.Items) != 2 {
 		t.Fatal(err, rec.Body)
 	}
-	if c := out.Items[0]; c.ID != "summary" || c.Placement != "card" || c.Element != "catalog-api-docs-summary" {
+	if c := out.Items[0]; c.ID != "summary" || c.Placement != "card" || c.Element != "catalog-api-docs-summary" || !c.Remote {
 		t.Errorf("%+v", c)
 	}
 	x := out.Items[1]

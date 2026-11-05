@@ -1,0 +1,360 @@
+// Runs inside the sandboxed frame of an entity extension (the page side is
+// ../ext/frame.js or ../ext/remote.js). It asks the page for the extension,
+// imports its module and creates its element with a kigumi context bridged
+// to the page. Then, by the layout the page asks for:
+//
+// - "fill" (a framed tab): the frame is the area below the page's top bar
+//   and scrolls its own document; a tab's fragment is kept in step with the
+//   page's.
+// - "grow" (a framed card): the frame is as tall as its content, the page
+//   does the scrolling, and the frame is told which part of it is in view.
+// - "remote": the frame is out of sight, and the page draws the element's
+//   tree itself (mirror.js), playing what the user does back here.
+
+import { entityPath } from "../ext/paths.js";
+
+// The frame has an opaque origin, where Web Storage throws. Libraries that
+// expect it get a store that lasts as long as the frame.
+function memoryStorage() {
+  const m = new Map();
+  return {
+    get length() {
+      return m.size;
+    },
+    key: (i) => [...m.keys()][i] ?? null,
+    getItem: (k) => (m.has(String(k)) ? m.get(String(k)) : null),
+    setItem: (k, v) => void m.set(String(k), String(v)),
+    removeItem: (k) => void m.delete(String(k)),
+    clear: () => m.clear(),
+  };
+}
+for (const name of ["localStorage", "sessionStorage"]) {
+  try {
+    void window[name];
+  } catch {
+    try {
+      Object.defineProperty(window, name, { value: memoryStorage(), configurable: true });
+    } catch {
+      // Left as it is: the library has to cope.
+    }
+  }
+}
+
+// scrollerAbove reports whether el sits in a scrolling box inside the frame.
+function scrollerAbove(el) {
+  let p = el.parentElement ?? el.getRootNode().host;
+  while (p && p !== document.body && p !== document.documentElement) {
+    const o = getComputedStyle(p).overflowY;
+    if ((o === "auto" || o === "scroll") && p.scrollHeight > p.clientHeight) return true;
+    p = p.parentElement ?? p.getRootNode().host;
+  }
+  return false;
+}
+
+// scrollTarget is the frame offset that scrollIntoView(arg) brings to the top
+// of the visible part v, or null when nothing has to move.
+function scrollTarget(el, arg, v) {
+  const r = el.getBoundingClientRect();
+  const top = r.top + window.scrollY;
+  const bottom = top + r.height;
+  const block = arg === false ? "end" : arg && typeof arg === "object" ? (arg.block ?? "start") : "start";
+  switch (block) {
+    case "end":
+      return bottom - v.height;
+    case "center":
+      return top + r.height / 2 - v.height / 2;
+    case "nearest":
+      if (top >= v.top && bottom <= v.top + v.height) return null;
+      return top < v.top || r.height > v.height ? top : bottom - v.height;
+    default:
+      return top;
+  }
+}
+
+// ViewportObserver is an IntersectionObserver on the window (no root),
+// worked out from the viewport the page reports. In a cross-origin frame the
+// browser's own ignores rootMargin for the window, and the frame's window is
+// all of the frame, so scroll spies and lazy loading would see every part as
+// in view.
+const NativeIntersectionObserver = window.IntersectionObserver;
+const viewportObservers = new Set();
+
+function marginPx(v, size) {
+  return v.endsWith("%") ? (parseFloat(v) / 100) * size : parseFloat(v) || 0;
+}
+
+class ViewportObserver {
+  #callback;
+  #margin;
+  #targets = new Map(); // target -> last {crossed, intersecting}
+
+  constructor(callback, options = {}) {
+    this.#callback = callback;
+    this.root = null;
+    this.rootMargin = String(options.rootMargin ?? "0px");
+    const [t, r = t, b = t, l = r] = this.rootMargin.trim().split(/\s+/);
+    this.#margin = [t, r, b, l];
+    const th = options.threshold ?? 0;
+    this.thresholds = (Array.isArray(th) ? th : [th]).map(Number).sort((a, b) => a - b);
+  }
+
+  observe(target) {
+    if (this.#targets.has(target)) return;
+    this.#targets.set(target, null);
+    viewportObservers.add(this);
+    queueIntersections();
+  }
+
+  unobserve(target) {
+    this.#targets.delete(target);
+    if (!this.#targets.size) viewportObservers.delete(this);
+  }
+
+  disconnect() {
+    this.#targets.clear();
+    viewportObservers.delete(this);
+  }
+
+  takeRecords() {
+    return [];
+  }
+
+  check(v) {
+    const width = document.documentElement.clientWidth;
+    const [mt, mr, mb, ml] = this.#margin;
+    // The root is the part in view, in document coordinates, grown or
+    // shrunk by rootMargin.
+    const root = {
+      top: v.top - marginPx(mt, v.height),
+      bottom: v.top + v.height + marginPx(mb, v.height),
+      left: -marginPx(ml, width),
+      right: width + marginPx(mr, width),
+    };
+    const entries = [];
+    for (const [target, last] of this.#targets) {
+      const r = target.getBoundingClientRect();
+      const top = Math.max(r.top + scrollY, root.top);
+      const bottom = Math.min(r.bottom + scrollY, root.bottom);
+      const left = Math.max(r.left + scrollX, root.left);
+      const right = Math.min(r.right + scrollX, root.right);
+      const intersecting = target.isConnected && bottom >= top && right >= left;
+      const area = r.width * r.height;
+      const ratio = !intersecting ? 0 : area ? ((right - left) * (bottom - top)) / area : 1;
+      const crossed = intersecting ? this.thresholds.filter((th) => ratio >= th).length : 0;
+      if (last && last.crossed === crossed && last.intersecting === intersecting) continue;
+      this.#targets.set(target, { crossed, intersecting });
+      entries.push({
+        target,
+        time: performance.now(),
+        isIntersecting: intersecting,
+        intersectionRatio: ratio,
+        boundingClientRect: r,
+        intersectionRect: intersecting
+          ? new DOMRect(left - scrollX, top - scrollY, right - left, bottom - top)
+          : new DOMRect(),
+        rootBounds: new DOMRect(root.left - scrollX, root.top - scrollY, root.right - root.left, root.bottom - root.top),
+      });
+    }
+    if (entries.length) this.#callback(entries, this);
+  }
+}
+
+let viewportNow = { top: 0, height: 0 };
+let intersectionsQueued = false;
+function queueIntersections() {
+  if (intersectionsQueued) return;
+  intersectionsQueued = true;
+  requestAnimationFrame(() => {
+    intersectionsQueued = false;
+    for (const o of viewportObservers) o.check(viewportNow);
+  });
+}
+
+if (NativeIntersectionObserver) {
+  window.IntersectionObserver = function IntersectionObserver(callback, options) {
+    return options?.root ? new NativeIntersectionObserver(callback, options) : new ViewportObserver(callback, options);
+  };
+  window.IntersectionObserver.prototype = NativeIntersectionObserver.prototype;
+}
+
+let started = false;
+
+async function start(init, port) {
+  const pending = new Map();
+  let nextID = 0;
+  let el;
+
+  const call = (request) =>
+    new Promise((resolve, reject) => {
+      const id = ++nextID;
+      pending.set(id, { resolve, reject });
+      port.postMessage({ type: "fetch", id, request });
+    });
+
+  const context = {
+    ...init.context,
+    async fetch(path, opts = {}) {
+      const headers = {};
+      new Headers(opts.headers ?? {}).forEach((v, k) => (headers[k] = v));
+      const a = await call({ path, method: opts.method ?? "GET", headers, body: opts.body ?? null });
+      const noBody = [101, 204, 205, 304].includes(a.status);
+      return new Response(noBody ? null : a.body, { status: a.status, statusText: a.statusText, headers: a.headers });
+    },
+    navigate(path) {
+      port.postMessage({ type: "navigate", path });
+    },
+    entityPath(ref, extension) {
+      return entityPath(init.context.catalogPath, ref, extension);
+    },
+  };
+
+  const layout = init.layout;
+  // scrollHeight is rounded down, which leaves a fraction of a pixel to
+  // scroll; the box's own height is not.
+  const height = () => Math.ceil(document.documentElement.getBoundingClientRect().height);
+  // In a card the page does the scrolling: scrolling here asks it to bring
+  // that offset of the frame to the top of the area in view. The height goes
+  // first so that the page can scroll to content just laid out.
+  const pageScroll = (top, smooth) => {
+    if (!Number.isFinite(top)) return;
+    port.postMessage({ type: "resize", height: height() });
+    port.postMessage({ type: "scroll", top, smooth: !!smooth });
+  };
+  const scrollArgs = (a, b) => (a && typeof a === "object" ? [Number(a.top), a.behavior === "smooth"] : [Number(b), false]);
+  let mirror = null;
+  if (layout === "grow") {
+    window.scrollTo = window.scroll = (a, b) => pageScroll(...scrollArgs(a, b));
+    window.scrollBy = (a, b) => {
+      const [dy, smooth] = scrollArgs(a, b);
+      pageScroll(context.viewport.top + dy, smooth);
+    };
+    const ownScrollIntoView = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = function (arg) {
+      if (scrollerAbove(this)) ownScrollIntoView.call(this, arg);
+      const top = scrollTarget(this, arg, context.viewport);
+      if (top != null) pageScroll(top, arg?.behavior === "smooth");
+    };
+  } else if (layout === "remote") {
+    mirror = (await import("./mirror.js")).startMirror(port);
+    window.scrollTo = window.scroll = (a, b) => port.postMessage({ type: "scroll", top: scrollArgs(a, b)[0] });
+    window.scrollBy = (a, b) => port.postMessage({ type: "scroll", top: context.viewport.top + scrollArgs(a, b)[0] });
+  }
+
+  let lastHash = location.hash;
+  const reportHash = () => {
+    if (location.hash === lastHash) return;
+    lastHash = location.hash;
+    port.postMessage({ type: "hash", hash: location.hash });
+  };
+  for (const name of ["pushState", "replaceState"]) {
+    const own = history[name];
+    history[name] = function (...args) {
+      const r = own.apply(this, args);
+      reportHash();
+      return r;
+    };
+  }
+  const fragmentTarget = () => {
+    const id = decodeURIComponent(location.hash.slice(1));
+    return id ? document.getElementById(id) : null;
+  };
+  // Going to a fragment in a framed tab brings the frame fully into view
+  // first, as the fragment is somewhere in it.
+  const toFragment = (t) => {
+    if (layout === "fill") port.postMessage({ type: "pin" });
+    t.scrollIntoView();
+  };
+  addEventListener("hashchange", () => {
+    reportHash();
+    const t = fragmentTarget();
+    if (t) toFragment(t);
+  });
+  // The page was opened at a fragment: scroll to it once the extension has
+  // rendered it, as a browser does, unless the extension handled it itself.
+  const scrollToFragment = () => {
+    if (!location.hash) return;
+    const found = () => {
+      const t = fragmentTarget();
+      if (t && location.hash === init.hash) toFragment(t);
+      return !!t || location.hash !== init.hash;
+    };
+    if (found()) return;
+    const mo = new MutationObserver(() => found() && mo.disconnect());
+    mo.observe(document.body, { childList: true, subtree: true });
+    setTimeout(() => mo.disconnect(), 5000);
+  };
+  if (init.hash) {
+    try {
+      history.replaceState(history.state, "", init.hash);
+      lastHash = location.hash;
+    } catch {
+      // The fragment stays the page's own.
+    }
+  }
+
+  // visible is the part of the extension in view, in its own box, as the
+  // page reports it; the viewport is that part of the document. A framed tab
+  // is its own window, all of it in view.
+  const setViewport = (vis) => {
+    const v = layout === "fill" ? { top: Math.round(scrollY), height: innerHeight } : { top: Math.round(scrollY) + vis.top, height: vis.height };
+    context.viewport = v;
+    viewportNow = v;
+    queueIntersections();
+    document.documentElement.style.setProperty("--kigumi-viewport-top", `${v.top}px`);
+    document.documentElement.style.setProperty("--kigumi-viewport-height", `${v.height}px`);
+  };
+  let visible = init.context.viewport ?? { top: 0, height: 0 };
+  setViewport(visible);
+  if (layout === "fill") addEventListener("scroll", () => setViewport(visible), { passive: true });
+
+  port.onmessage = ({ data: m }) => {
+    if (m?.type === "fetch") {
+      const p = pending.get(m.id);
+      if (!p) return;
+      pending.delete(m.id);
+      m.error ? p.reject(new TypeError(m.error)) : p.resolve(m.answer);
+    } else if (m?.type === "hash") {
+      if (typeof m.hash === "string" && m.hash !== location.hash) location.hash = m.hash;
+    } else if (m?.type === "event") {
+      mirror?.replay(m);
+    } else if (m?.type === "viewport") {
+      visible = { top: Number(m.viewport?.top) || 0, height: Number(m.viewport?.height) || 0 };
+      setViewport(visible);
+      el?.dispatchEvent(new CustomEvent("kigumi:viewport", { detail: { viewport: context.viewport } }));
+    } else if (m?.type === "theme") {
+      document.documentElement.dataset.theme = m.theme;
+      context.theme = m.theme;
+      el?.dispatchEvent(new CustomEvent("kigumi:theme", { detail: { theme: m.theme } }));
+    }
+  };
+
+  document.documentElement.dataset.theme = context.theme;
+  let queued = false;
+  new ResizeObserver(() => {
+    queueIntersections();
+    if (layout !== "grow" || queued) return;
+    queued = true;
+    requestAnimationFrame(() => {
+      queued = false;
+      port.postMessage({ type: "resize", height: height() });
+    });
+  }).observe(document.body);
+
+  (async () => {
+    await import(init.module);
+    await customElements.whenDefined(init.element);
+    el = document.createElement(init.element);
+    el.kigumi = context;
+    document.body.append(el);
+    mirror?.observe(el);
+    port.postMessage({ type: "mounted" });
+    scrollToFragment();
+  })().catch((err) => port.postMessage({ type: "error", message: String(err?.message ?? err) }));
+}
+
+addEventListener("message", (e) => {
+  if (started || e.source !== parent || e.data?.type !== "kigumi:init" || !e.ports[0]) return;
+  started = true;
+  start(e.data, e.ports[0]).catch((err) => e.ports[0].postMessage({ type: "error", message: String(err?.message ?? err) }));
+});
+parent.postMessage({ type: "kigumi:ready" }, "*");

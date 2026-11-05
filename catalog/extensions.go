@@ -41,8 +41,8 @@ type extensionMatch struct {
 	Annotations map[string]string `json:"annotations"`
 }
 
-// extension is one tab or card, with the plugin, mount and isolation
-// ("frame" or "native") it comes from.
+// extension is one tab or card, with the plugin and mount it comes from and
+// the isolation mode it runs in on this page: "native", "remote" or "frame".
 type extension struct {
 	Plugin, Mount, Isolation string
 	ID                       string         `json:"id"`
@@ -51,6 +51,8 @@ type extension struct {
 	Module                   string         `json:"module"`
 	Tag                      string         `json:"element"`
 	Match                    extensionMatch `json:"match"`
+	// Remote says the element can be drawn by the page (the remote mode).
+	Remote bool `json:"remote"`
 }
 
 // matches reports whether the extension applies to e.
@@ -221,17 +223,28 @@ func (s *server) providerExtensions(ctx context.Context, p extensionProvider) []
 			c.items, c.etag, c.fetched = items, etag, now
 		}
 	}
-	// A copy, with the mount and isolation core reported for this page.
-	// Anything but an explicit "native" is framed.
-	iso := "frame"
-	if p.Isolation == "native" {
-		iso = "native"
-	}
+	// A copy, with the mount core reported and the isolation mode each runs
+	// in on this page.
 	out := slices.Clone(c.items)
 	for i := range out {
-		out[i].Mount, out[i].Isolation = p.Mount, iso
+		out[i].Mount, out[i].Isolation = p.Mount, isolationOf(p.Isolation, out[i].Remote)
 	}
 	return out
+}
+
+// isolationOf is the mode an extension runs in, given the plugin's isolation
+// in kigumi.yml and whether the extension can run remote. Only an explicit
+// "native" runs in the page; remote falls back to frame for an extension
+// that cannot be drawn by the page, which keeps it as isolated.
+func isolationOf(configured string, remote bool) string {
+	switch {
+	case configured == "native":
+		return "native"
+	case configured == "frame" || !remote:
+		return "frame"
+	default:
+		return "remote"
+	}
 }
 
 // fetchExtensions asks p for its extensions. With etag set and the answer
