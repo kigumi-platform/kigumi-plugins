@@ -145,7 +145,12 @@ const subOf = (me) => (me?.user && typeof me.user === "object" ? String(me.user.
 // this copy covers pages that load shell.js without kit.css.
 try {
   const page = new CSSStyleSheet();
-  page.replaceSync("body:has(> kigumi-shell) { max-width: none; margin: 0; padding: 0; }");
+  // scroll-padding-top keeps anchors clear of the sticky top bar and tells
+  // the page how much of the top the bar covers.
+  page.replaceSync(
+    "body:has(> kigumi-shell) { max-width: none; margin: 0; padding: 0; }" +
+      "html:has(> body > kigumi-shell) { scroll-padding-top: var(--k-shell-bar, 3.5rem); }",
+  );
   document.adoptedStyleSheets = [...document.adoptedStyleSheets, page];
 } catch {
   // Older browsers: the chrome renders inside the padded body instead.

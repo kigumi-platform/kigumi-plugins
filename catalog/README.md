@@ -190,9 +190,9 @@ Other plugins add tabs and Overview cards to entity pages by providing `catalog-
 - a `tab` is listed after Dependencies and opens its own page with the entity header;
 - a `card` is a titled box on the Overview tab, beside other plugins' cards.
 
-Each extension's element gets a `kigumi` context before it is added: the entity, `entityRef`, its plugin's name and paths, `fetch` to the plugin's own API as the user, `navigate`, `entityPath` and the theme. Where it runs is the operator's choice per plugin (`isolation` in `kigumi.yml`):
+Each extension's element gets a `kigumi` context before it is added: the entity, `entityRef`, its plugin's name and paths, `fetch` to the plugin's own API as the user, `navigate`, `entityPath`, the theme and the part of the element in view (`viewport`). Where it runs is the operator's choice per plugin (`isolation` in `kigumi.yml`):
 
-- `frame` (default): in a sandboxed iframe with no origin of its own, so it has no cookies and cannot touch the page; the context is bridged to it, and the frame takes the height of its content. Its module is loaded from the plugin's public `/assets/` path.
+- `frame` (default): in a sandboxed iframe with no origin of its own, so it has no cookies and cannot touch the page; the context is bridged to it, and the frame takes the height of its content. The page does the scrolling: scrolling inside the frame moves the page, and a tab's `#fragment` stays the same as the page's. Its module is loaded from the plugin's public `/assets/` path.
 - `native`: in the page itself, for plugins the operator trusts as much as the catalog.
 
 Each extension is mounted on its own: one that fails or does not start within 20 s shows "This extension could not be loaded." in its place only. Extensions with a malformed `id`, `title`, `placement` or `module`, or an `element` not starting with `<plugin>-`, are ignored and logged; at most 16 per plugin. Pages with extensions are served with a Content-Security-Policy that only runs scripts from this site.

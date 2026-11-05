@@ -1,6 +1,6 @@
 // Mounts the entity extensions on the page: tabs and cards that other plugins
 // add (catalog-entity-ui.v1). Each extension gets a kigumi context (entity,
-// fetch to its plugin's API, navigate, theme) and runs either in the page
+// fetch to its plugin's API, navigate, theme, viewport) and runs either in the page
 // ("native", for plugins the operator trusts) or in a sandboxed frame
 // ("frame") whose only way out is that context, bridged over a
 // MessageChannel. Each extension is mounted on its own, so one that fails
@@ -94,6 +94,50 @@ function entityPath(catalogPath, ref, extension) {
   return p;
 }
 
+// coveredTop is how much of the top of the window a sticky bar covers, as
+// the page declares it with scroll-padding-top.
+function coveredTop() {
+  return parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop) || 0;
+}
+
+// visiblePart is the part of box in view, in box coordinates: {top, height}.
+function visiblePart(box) {
+  const r = box.getBoundingClientRect();
+  const top = Math.min(Math.max(0, coveredTop() - r.top), r.height);
+  const bottom = Math.min(r.height, innerHeight - r.top);
+  return { top: Math.round(top), height: Math.max(0, Math.round(bottom - top)) };
+}
+
+// watchViewport calls f with box's visible part whenever it changes.
+const viewportWatchers = new Map();
+let viewportQueued = false;
+function checkViewports() {
+  if (viewportQueued) return;
+  viewportQueued = true;
+  requestAnimationFrame(() => {
+    viewportQueued = false;
+    for (const [box, w] of viewportWatchers) {
+      const v = visiblePart(box);
+      if (v.top === w.last?.top && v.height === w.last?.height) continue;
+      w.last = v;
+      w.f(v);
+    }
+  });
+}
+addEventListener("scroll", checkViewports, { passive: true });
+addEventListener("resize", checkViewports);
+const boxObserver = new ResizeObserver(checkViewports);
+function watchViewport(box, f) {
+  viewportWatchers.set(box, { f, last: visiblePart(box) });
+  boxObserver.observe(box);
+}
+
+// setViewportVars mirrors a viewport into CSS custom properties on el.
+function setViewportVars(el, v) {
+  el.style.setProperty("--kigumi-viewport-top", `${v.top}px`);
+  el.style.setProperty("--kigumi-viewport-height", `${v.height}px`);
+}
+
 function navigate(path) {
   if (!sitePath(path)) throw new TypeError("navigate takes a path on this site");
   location.assign(path);
@@ -133,6 +177,13 @@ async function mountNative(slot, d, data) {
   });
   el.kigumi = ctx;
   slot.replaceChildren(el);
+  ctx.viewport = visiblePart(el);
+  setViewportVars(el, ctx.viewport);
+  watchViewport(el, (v) => {
+    ctx.viewport = v;
+    setViewportVars(el, v);
+    el.dispatchEvent(new CustomEvent("kigumi:viewport", { detail: { viewport: v } }));
+  });
 }
 
 // frameDocument is the sandboxed frame's document: kit.css and the frame
@@ -169,12 +220,16 @@ function mountFrame(slot, d, data) {
       const ch = new MessageChannel();
       port = ch.port1;
       port.onmessage = (m) => onFrameMessage(m.data);
+      // A tab owns the page, so it shares the page's fragment.
+      const hash = d.placement === "tab" ? location.hash : "";
+      const context = { ...data, theme: theme(), isolation: "frame", viewport: visiblePart(frame) };
       frame.contentWindow.postMessage(
-        { type: "kigumi:init", module: d.module, element: d.element, context: { ...data, theme: theme(), isolation: "frame" } },
+        { type: "kigumi:init", module: d.module, element: d.element, hash, context },
         "*",
         [ch.port2],
       );
       themeListeners.add((t) => port.postMessage({ type: "theme", theme: t }));
+      watchViewport(frame, (v) => port.postMessage({ type: "viewport", viewport: v }));
     };
     const onFrameMessage = (m) => {
       switch (m?.type) {
@@ -188,6 +243,22 @@ function mountFrame(slot, d, data) {
         case "resize": {
           const h = Math.min(Math.max(0, Math.ceil(Number(m.height) || 0)), MAX_HEIGHT);
           frame.style.height = `${h}px`;
+          break;
+        }
+        case "scroll": {
+          // Bring frame offset top to the top of the visible part; the
+          // frame can only scroll the page within its own box.
+          const y = Number(m.top);
+          if (!Number.isFinite(y)) break;
+          const r = frame.getBoundingClientRect();
+          const top = scrollY + r.top + Math.min(Math.max(0, y), r.height) - coveredTop();
+          scrollTo({ top, behavior: m.smooth ? "smooth" : "instant" });
+          break;
+        }
+        case "hash": {
+          const h = m.hash;
+          if (d.placement !== "tab" || typeof h !== "string" || h.length > 1024 || (h !== "" && !h.startsWith("#"))) break;
+          if (h !== location.hash) history.replaceState(history.state, "", location.pathname + location.search + h);
           break;
         }
         case "navigate":

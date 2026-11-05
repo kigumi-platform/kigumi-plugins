@@ -1,7 +1,9 @@
 // Runs inside the sandboxed frame of an entity extension (see
 // extensions.js). It asks the page for the extension, imports its module,
 // creates its element with a kigumi context bridged to the page, and keeps
-// the frame as tall as its content.
+// the frame as tall as its content. As the frame never scrolls (the page
+// does), it is told which part of it is in view, scrolling requests go to
+// the page and a tab's fragment is kept in step with the page's.
 
 // The frame has an opaque origin, where Web Storage throws. Libraries that
 // expect it get a store that lasts as long as the frame.
@@ -45,6 +47,37 @@ function entityPath(catalogPath, ref, extension) {
   return p;
 }
 
+// scrollerAbove reports whether el sits in a scrolling box inside the frame.
+function scrollerAbove(el) {
+  let p = el.parentElement ?? el.getRootNode().host;
+  while (p && p !== document.body && p !== document.documentElement) {
+    const o = getComputedStyle(p).overflowY;
+    if ((o === "auto" || o === "scroll") && p.scrollHeight > p.clientHeight) return true;
+    p = p.parentElement ?? p.getRootNode().host;
+  }
+  return false;
+}
+
+// scrollTarget is the frame offset that scrollIntoView(arg) brings to the top
+// of the visible part v, or null when nothing has to move.
+function scrollTarget(el, arg, v) {
+  const r = el.getBoundingClientRect();
+  const top = r.top + window.scrollY;
+  const bottom = top + r.height;
+  const block = arg === false ? "end" : arg && typeof arg === "object" ? (arg.block ?? "start") : "start";
+  switch (block) {
+    case "end":
+      return bottom - v.height;
+    case "center":
+      return top + r.height / 2 - v.height / 2;
+    case "nearest":
+      if (top >= v.top && bottom <= v.top + v.height) return null;
+      return top < v.top || r.height > v.height ? top : bottom - v.height;
+    default:
+      return top;
+  }
+}
+
 let started = false;
 
 function start(init, port) {
@@ -76,12 +109,90 @@ function start(init, port) {
     },
   };
 
+  // scrollHeight is rounded down, which leaves a fraction of a pixel to
+  // scroll; the box's own height is not.
+  const height = () => Math.ceil(document.documentElement.getBoundingClientRect().height);
+  // The height goes first so the page can scroll to content that has only
+  // just been laid out.
+  const pageScroll = (top, smooth) => {
+    if (!Number.isFinite(top)) return;
+    port.postMessage({ type: "resize", height: height() });
+    port.postMessage({ type: "scroll", top, smooth: !!smooth });
+  };
+  const scrollArgs = (a, b) => (a && typeof a === "object" ? [Number(a.top), a.behavior === "smooth"] : [Number(b), false]);
+  window.scrollTo = window.scroll = (a, b) => pageScroll(...scrollArgs(a, b));
+  window.scrollBy = (a, b) => {
+    const [dy, smooth] = scrollArgs(a, b);
+    pageScroll(context.viewport.top + dy, smooth);
+  };
+  const ownScrollIntoView = Element.prototype.scrollIntoView;
+  Element.prototype.scrollIntoView = function (arg) {
+    if (scrollerAbove(this)) ownScrollIntoView.call(this, arg);
+    const top = scrollTarget(this, arg, context.viewport);
+    if (top != null) pageScroll(top, arg?.behavior === "smooth");
+  };
+
+  let lastHash = location.hash;
+  const reportHash = () => {
+    if (location.hash === lastHash) return;
+    lastHash = location.hash;
+    port.postMessage({ type: "hash", hash: location.hash });
+  };
+  for (const name of ["pushState", "replaceState"]) {
+    const own = history[name];
+    history[name] = function (...args) {
+      const r = own.apply(this, args);
+      reportHash();
+      return r;
+    };
+  }
+  const fragmentTarget = () => {
+    const id = decodeURIComponent(location.hash.slice(1));
+    return id ? document.getElementById(id) : null;
+  };
+  addEventListener("hashchange", () => {
+    reportHash();
+    fragmentTarget()?.scrollIntoView();
+  });
+  // The page was opened at a fragment: scroll to it once the extension has
+  // rendered it, as a browser does, unless the extension handled it itself.
+  const scrollToFragment = () => {
+    if (!location.hash) return;
+    const found = () => {
+      const t = fragmentTarget();
+      if (t && location.hash === init.hash) t.scrollIntoView();
+      return !!t || location.hash !== init.hash;
+    };
+    if (found()) return;
+    const mo = new MutationObserver(() => found() && mo.disconnect());
+    mo.observe(document.body, { childList: true, subtree: true });
+    setTimeout(() => mo.disconnect(), 5000);
+  };
+  if (init.hash) {
+    try {
+      history.replaceState(history.state, "", init.hash);
+      lastHash = location.hash;
+    } catch {
+      // The fragment stays the page's own.
+    }
+  }
+
+  const setViewport = (v) => {
+    context.viewport = v;
+    document.documentElement.style.setProperty("--kigumi-viewport-top", `${v.top}px`);
+    document.documentElement.style.setProperty("--kigumi-viewport-height", `${v.height}px`);
+  };
+  setViewport(init.context.viewport ?? { top: 0, height: 0 });
+
   port.onmessage = ({ data: m }) => {
     if (m?.type === "fetch") {
       const p = pending.get(m.id);
       if (!p) return;
       pending.delete(m.id);
       m.error ? p.reject(new TypeError(m.error)) : p.resolve(m.answer);
+    } else if (m?.type === "viewport") {
+      setViewport({ top: Number(m.viewport?.top) || 0, height: Number(m.viewport?.height) || 0 });
+      el?.dispatchEvent(new CustomEvent("kigumi:viewport", { detail: { viewport: context.viewport } }));
     } else if (m?.type === "theme") {
       document.documentElement.dataset.theme = m.theme;
       context.theme = m.theme;
@@ -96,10 +207,7 @@ function start(init, port) {
     queued = true;
     requestAnimationFrame(() => {
       queued = false;
-      // scrollHeight is rounded down, which leaves a fraction of a pixel
-      // to scroll; the box's own height is not.
-      const height = Math.ceil(document.documentElement.getBoundingClientRect().height);
-      port.postMessage({ type: "resize", height });
+      port.postMessage({ type: "resize", height: height() });
     });
   }).observe(document.body);
 
@@ -110,6 +218,7 @@ function start(init, port) {
     el.kigumi = context;
     document.body.append(el);
     port.postMessage({ type: "mounted" });
+    scrollToFragment();
   })().catch((err) => port.postMessage({ type: "error", message: String(err?.message ?? err) }));
 }
 

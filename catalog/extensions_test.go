@@ -179,7 +179,7 @@ func TestExtensionTabsAndCards(t *testing.T) {
 		for _, want := range []string{
 			`<script type="module" src="/catalog/assets/extensions.js">`,
 			`<h2>Argo status</h2>`,
-			`<div class="ext" data-k-ext data-plugin="argo" data-title="Argo status" data-module="/argo/assets/card.js" data-element="argo-status" data-base="/argo" data-api="/api/argo" data-isolation="native"></div>`,
+			`<div class="ext" data-k-ext data-plugin="argo" data-title="Argo status" data-module="/argo/assets/card.js" data-element="argo-status" data-base="/argo" data-api="/api/argo" data-isolation="native" data-placement="card"></div>`,
 			`<script type="application/json" id="k-entity" data-ref="component:default/payments" data-catalog="/catalog">{"apiVersion":"kigumi/v1","kind":"Component",`,
 		} {
 			if !strings.Contains(b, want) {
@@ -208,7 +208,7 @@ func TestExtensionTabsAndCards(t *testing.T) {
 		for _, want := range []string{
 			`<a href="/catalog/api/ext/bank-api/-/docs/definition" aria-current="page">Definition</a>`,
 			`<script type="module" src="/catalog/assets/extensions.js">`,
-			`data-plugin="docs" data-title="Definition" data-module="/tools/docs/def.js" data-element="docs-definition" data-base="/tools/docs" data-api="/api/tools/docs" data-isolation="frame"></div>`,
+			`data-plugin="docs" data-title="Definition" data-module="/tools/docs/def.js" data-element="docs-definition" data-base="/tools/docs" data-api="/api/tools/docs" data-isolation="frame" data-placement="tab"></div>`,
 			`id="k-entity" data-ref="api:ext/bank-api" data-catalog="/catalog">`,
 		} {
 			if !strings.Contains(b, want) {
