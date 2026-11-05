@@ -99,6 +99,9 @@ class Definition extends HTMLElement {
       forceDarkModeState: theme === "dark" ? "dark" : "light",
       persistAuth: false,
       hideTestRequestButton: true,
+      // Its link opens the hosted client at client.scalar.com with this
+      // page's address.
+      hideClientButton: true,
     });
   }
 }
