@@ -218,16 +218,23 @@ Without a layout for the entity, the page is the default one, the same as this l
     # then the extensions' cards, in the same order, at the size each asks for (medium if none)
     - { ref: catalog/related, size: full }   # the relations table
     - { ref: catalog/spec, size: full }
+  cardHeight: row                            # cards in a row as tall as the tallest
 ```
 
 Cards fill rows left to right in that order. A wide screen (1100 px and up) has six columns: `small` takes two, `medium` three, `large` four and `full` all six. A tablet (700 px and up) has two columns: `small` and `medium` take one, `large` and `full` both. A phone has one column.
 
-An example with three layouts:
+An example:
 
 ```yaml
 config:
   entityPage:
     layouts:
+      - name: payments-apis
+        extends: apis                # everything but match from apis, then...
+        match: { kinds: [api], owners: [team-payments] }
+        cards:                       # ...its own cards instead
+          - { ref: pagerduty/oncall, size: small }
+          - catalog-api-docs/summary
       - name: apis
         match: { kinds: [api] }
         tabs:
@@ -239,24 +246,32 @@ config:
           - { heading: Operations }
           - { ref: argocd/*, size: full }
       - name: services
-        match: { kinds: [component], types: [service] }
+        match: { kinds: [component], types: [service], lifecycles: [production] }
+        cardHeight: content
         cards:
           - { ref: argocd/status, size: large }
-          - { ref: catalog/metadata, size: small }
+          - { ref: catalog/metadata, size: small, height: row }
         others: hide
       - name: default
         hide: [catalog/spec]
 ```
 
-- The first layout whose `match` selects the entity is used: `kinds`, `types` (`spec.type`) and `annotations`, as in an extension's `match`. A layout without `match` selects every entity, so it goes last. An entity no layout selects gets the default page.
+- The first layout whose `match` selects the entity is used. Every field given must hold, and a field holds when any of its values does:
+  - `kinds` (any case), `types` (`spec.type`), `lifecycles` (`spec.lifecycle`, any case), `namespaces`, `tags`;
+  - `owners` and `systems`: entity refs, with the kind `group` or `system` and the namespace `default` when left out (`team-a`, `user:alice`, `ops/platform`), held by the entity's `ownedBy` or `partOf` relation;
+  - `labels` and `annotations`: `{key: value}`, `"*"` for any value.
+
+  The entity is matched as the catalog has it, not as the user may read it, so every user gets the same layout. A layout without `match` selects every entity, so it goes last. An entity no layout selects gets the default page.
+- `extends: <layout>` takes every field the layout leaves out, but `match`, from that layout (which may extend another). A list given replaces the other layout's, it is not added to it.
 - Tabs and cards are named `<plugin>/<id>`, or `<plugin>/*` for all of a plugin's, in their own order. The catalog's own are the tabs `catalog/relations` and `catalog/dependencies` and the cards `catalog/metadata`, `catalog/related` (the relations table) and `catalog/spec`. Overview is always the first tab.
-- An entry is a name or `{ref, size, title}`. `size` (cards only) is `small`, `medium`, `large` or `full`, a third, half, two thirds or all of a row on a wide screen; it overrides the card's own. `title` (1 to 40 characters) replaces the tab's or card's.
+- An entry is a name or `{ref, size, height, title}`. `size` (cards only) is `small`, `medium`, `large` or `full`, a third, half, two thirds or all of a row on a wide screen; it overrides the card's own. `height` (cards only) overrides the layout's `cardHeight` for the card. `title` (1 to 40 characters) replaces the tab's or card's.
 - `{heading: ...}` in `cards` starts a new row under a heading; a heading with no card under it is left out.
 - `others` is what happens to tabs and cards the layout does not list: `append` (the default) shows them after the listed ones, in the default order, so a newly installed plugin's appear; `hide` shows only the listed ones.
 - `hide` lists tabs and cards never to show. A hidden tab's page is not found.
+- `cardHeight`: `row` (the default) makes the cards in a row as tall as the tallest, `content` each as tall as its own content.
 - A layout never shows what the user could not see otherwise: the tabs and cards of a plugin the user may not access, that is down or whose `match` does not select the entity are left out wherever the layout puts them. So one layout serves every user, and naming a plugin that is not installed is not an error.
 
-Cards are as tall as their content, and cards in a row as tall as the tallest. Something too big for a card belongs in a tab, or in a dialog the card opens. A malformed layout keeps the config from being applied, with a message naming the layout and entry.
+Cards have no fixed height. Something too big for a card belongs in a tab, or in a dialog the card opens. A malformed layout keeps the config from being applied, with a message naming the layout and entry.
 
 ## Problems
 

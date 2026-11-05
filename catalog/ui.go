@@ -100,6 +100,7 @@ type view struct {
 	// as the entity's layout arranges them (see pagelayout.go); Ext is the
 	// extension tab the page shows.
 	Tabs, Cards []item
+	CardHeight  string // "row" or "content"
 	Ext         *extension
 	Graph       *graphView
 	Depth       int
@@ -465,7 +466,13 @@ func (s *server) addItems(r *http.Request, v *view, identity string) bool {
 	if p := s.layouts.Load(); p != nil {
 		ls = *p
 	}
-	v.Tabs, v.Cards = pageItems(ls, v.Entity, s.extensionsFor(r.Context(), identity, v.Entity))
+	match := v.Entity
+	if x := s.index(); x != nil {
+		if e := x.get(v.Entity.Ref()); e != nil {
+			match = e
+		}
+	}
+	v.Tabs, v.Cards, v.CardHeight = pageItems(ls, match, s.extensionsFor(r.Context(), identity, v.Entity))
 	if v.Tab == "" {
 		return true
 	}

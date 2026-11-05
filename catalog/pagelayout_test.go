@@ -192,3 +192,97 @@ func TestEntityPageLayout(t *testing.T) {
 		}
 	})
 }
+
+func TestLayoutMatch(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, root, "all.yaml", relFixture)
+	x := loadAll(root, nil, nil)
+	payments, ledger := x.get("component:default/payments"), x.get("component:default/ledger")
+	if payments == nil || ledger == nil {
+		t.Fatal("fixture")
+	}
+	for name, tt := range map[string]struct {
+		match          string
+		payments, ledg bool
+	}{
+		"empty":                {`{}`, true, true},
+		"namespace":            {`{"namespaces": ["default"]}`, true, true},
+		"other namespace":      {`{"namespaces": ["ext"]}`, false, false},
+		"lifecycle, any case":  {`{"lifecycles": ["PRODUCTION"]}`, true, false},
+		"tag":                  {`{"tags": ["pci", "go"]}`, true, false},
+		"label value":          {`{"labels": {"tier": "silver"}}`, false, true},
+		"label present":        {`{"labels": {"tier": "*"}}`, true, true},
+		"owner, short ref":     {`{"owners": ["team-a"]}`, true, false},
+		"owner, user ref":      {`{"owners": ["user:alice"]}`, false, true},
+		"system":               {`{"systems": ["shop"]}`, true, false},
+		"all fields must hold": {`{"kinds": ["component"], "owners": ["team-a"], "tags": ["go"]}`, false, false},
+	} {
+		cfg, err := parseConfig([]byte(`{"entityPage": {"layouts": [{"name": "a", "match": ` + tt.match + `}]}}`))
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		m := cfg.Layouts[0].Match
+		if got := m.matches(payments); got != tt.payments {
+			t.Errorf("%s: payments %v", name, got)
+		}
+		if got := m.matches(ledger); got != tt.ledg {
+			t.Errorf("%s: ledger %v", name, got)
+		}
+	}
+	if _, err := parseConfig([]byte(`{"entityPage": {"layouts": [{"name": "a", "match": {"owners": ["nokind:x"]}}]}}`)); err == nil ||
+		!strings.Contains(err.Error(), "layout a.match.owners") {
+		t.Errorf("bad owner: %v", err)
+	}
+}
+
+func TestLayoutExtends(t *testing.T) {
+	cfg, err := parseConfig([]byte(`{"entityPage": {"layouts": [
+	  {"name": "apis", "extends": "team", "match": {"kinds": ["api"]}, "cards": ["docs/summary"]},
+	  {"name": "team", "extends": "base", "match": {"owners": ["team-a"]}, "others": "hide"},
+	  {"name": "base", "cards": ["catalog/metadata"], "tabs": ["catalog/relations"], "hide": ["catalog/spec"], "cardHeight": "content"}
+	]}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	apis, team := cfg.Layouts[0], cfg.Layouts[1]
+	if len(apis.Cards) != 1 || apis.Cards[0].Ref != "docs/summary" || len(apis.Tabs) != 1 || apis.Others != "hide" ||
+		apis.CardHeight != "content" || len(apis.Hide) != 1 || len(apis.Match.Kinds) != 1 || len(apis.Match.Owners) != 0 {
+		t.Errorf("apis %+v", apis)
+	}
+	if len(team.Cards) != 1 || team.Cards[0].Ref != "catalog/metadata" || team.Match.Owners[0] != "group:default/team-a" {
+		t.Errorf("team %+v", team)
+	}
+	for name, tt := range map[string]struct{ layouts, want string }{
+		"unknown":     {`[{"name": "a", "extends": "b"}]`, "extends b, which is not a layout"},
+		"cycle":       {`[{"name": "a", "extends": "b", "match": {"kinds": ["api"]}}, {"name": "b", "extends": "a"}]`, "extends itself (a > b > a)"},
+		"height":      {`[{"name": "a", "cardHeight": "auto"}]`, "must be row or content"},
+		"card height": {`[{"name": "a", "cards": [{"ref": "argo/x", "height": "auto"}]}]`, "height must be row or content"},
+		"tab height":  {`[{"name": "a", "tabs": [{"ref": "argo/x", "height": "row"}]}]`, "tabs have no height"},
+	} {
+		_, err := parseConfig([]byte(`{"entityPage": {"layouts": ` + tt.layouts + `}}`))
+		if err == nil || !strings.Contains(err.Error(), tt.want) {
+			t.Errorf("%s: %v, want %q", name, err, tt.want)
+		}
+	}
+}
+
+func TestCardHeight(t *testing.T) {
+	s, _ := extServer(t)
+	cfg, err := parseConfig([]byte(`{"entityPage": {"layouts": [{"name": "a", "cardHeight": "content",
+	  "cards": [{"ref": "catalog/metadata", "height": "row"}]}]}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.layouts.Store(&cfg.Layouts)
+	b := get(s, "/catalog/component/default/payments", "X-Kigumi-Identity", "user-token").Body.String()
+	for _, want := range []string{`<div class="cards cards-content">`, `<section class="card card-medium card-row" aria-label="Metadata">`,
+		`<section class="card card-full" aria-label="Spec">`} {
+		if !strings.Contains(b, want) {
+			t.Errorf("missing %q", want)
+		}
+	}
+	s.layouts.Store(&[]pageLayout{})
+	if b := get(s, "/catalog/component/default/payments").Body.String(); !strings.Contains(b, `<div class="cards cards-row">`) {
+		t.Error("default height")
+	}
+}

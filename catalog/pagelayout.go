@@ -27,6 +27,10 @@ const (
 
 var cardSizes = []string{sizeSmall, sizeMedium, sizeLarge, sizeFull}
 
+// Card heights: as tall as the tallest card in its row (the default), or
+// as tall as its own content.
+var cardHeights = []string{"row", "content"}
+
 // The catalog's own cards and tabs, in their default order and size.
 var (
 	builtinCards = []item{
@@ -56,14 +60,64 @@ var (
 	itemRefRE    = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}/([a-z0-9][a-z0-9-]{0,62}|\*)$`)
 )
 
-// pageLayout arranges the pages of the entities its Match selects.
+// pageLayout arranges the pages of the entities its Match selects. With
+// Extends it takes the fields it leaves unset (all but Match) from that
+// layout; a list it sets replaces the other's.
 type pageLayout struct {
-	Name   string         `json:"name"`
-	Match  extensionMatch `json:"match"`
-	Tabs   []layoutItem   `json:"tabs"`
-	Cards  []layoutItem   `json:"cards"`
-	Others string         `json:"others"` // "append" (default) or "hide"
-	Hide   []string       `json:"hide"`
+	Name       string       `json:"name"`
+	Extends    string       `json:"extends"`
+	Match      layoutMatch  `json:"match"`
+	Tabs       []layoutItem `json:"tabs"`
+	Cards      []layoutItem `json:"cards"`
+	Others     string       `json:"others"`     // "append" (default) or "hide"
+	Hide       []string     `json:"hide"`       // refs never to show
+	CardHeight string       `json:"cardHeight"` // "row" (default) or "content"
+}
+
+// layoutMatch selects entities: every field given must match, and a field
+// matches when any of its values does. Owners and Systems hold full refs
+// once checkLayouts has read them.
+type layoutMatch struct {
+	extensionMatch
+	Namespaces []string          `json:"namespaces"`
+	Lifecycles []string          `json:"lifecycles"`
+	Tags       []string          `json:"tags"`
+	Labels     map[string]string `json:"labels"`
+	Owners     []string          `json:"owners"`
+	Systems    []string          `json:"systems"`
+}
+
+// matches reports whether m selects e. e is the entity as the catalog has
+// it, not as one user may see it, so a layout is the same for everyone.
+func (m *layoutMatch) matches(e *Entity) bool {
+	related := func(typ string, refs []string) bool {
+		return slices.ContainsFunc(refs, func(ref string) bool { return slices.Contains(e.Relations, Relation{typ, ref}) })
+	}
+	keyed := func(want, got map[string]string) bool {
+		for k, v := range want {
+			g, ok := got[k]
+			if !ok || v != "*" && g != v {
+				return false
+			}
+		}
+		return true
+	}
+	switch {
+	case !(&extension{Match: m.extensionMatch}).matches(e),
+		len(m.Namespaces) > 0 && !slices.Contains(m.Namespaces, e.Metadata.Namespace),
+		len(m.Lifecycles) > 0 && !slices.ContainsFunc(m.Lifecycles, func(l string) bool { return strings.EqualFold(l, specString(e, "lifecycle")) }),
+		len(m.Tags) > 0 && !slices.ContainsFunc(m.Tags, func(t string) bool { return slices.Contains(e.Metadata.Tags, t) }),
+		!keyed(m.Labels, e.Metadata.Labels),
+		len(m.Owners) > 0 && !related("ownedBy", m.Owners),
+		len(m.Systems) > 0 && !related("partOf", m.Systems):
+		return false
+	}
+	return true
+}
+
+func (m *layoutMatch) everything() bool {
+	return everything(m.extensionMatch) && len(m.Namespaces) == 0 && len(m.Lifecycles) == 0 && len(m.Tags) == 0 &&
+		len(m.Labels) == 0 && len(m.Owners) == 0 && len(m.Systems) == 0
 }
 
 // layoutItem is one entry of a layout's tabs or cards: a ref, written alone
@@ -71,6 +125,7 @@ type pageLayout struct {
 type layoutItem struct {
 	Ref     string `json:"ref"`
 	Size    string `json:"size"`
+	Height  string `json:"height"`
 	Title   string `json:"title"`
 	Heading string `json:"heading"`
 }
@@ -100,27 +155,49 @@ func builtin(list []item, ref string) bool {
 	return slices.ContainsFunc(list, func(it item) bool { return it.Ref == ref })
 }
 
-// checkLayouts says what is wrong with the configured layouts, or nil.
+// checkLayouts says what is wrong with the configured layouts, or nil. It
+// resolves extends and reads the refs in matches, in place.
 func checkLayouts(ls []pageLayout) error {
 	if len(ls) > maxLayouts {
 		return fmt.Errorf("at most %d layouts", maxLayouts)
 	}
-	names := map[string]bool{}
+	names := map[string]int{}
 	for i, l := range ls {
 		where := fmt.Sprintf("entityPage.layouts[%d]", i)
 		if !layoutNameRE.MatchString(l.Name) {
 			return fmt.Errorf("%s.name: want a name such as apis (lower-case letters, digits and hyphens)", where)
 		}
-		where = fmt.Sprintf("entityPage layout %s", l.Name)
-		if names[l.Name] {
-			return fmt.Errorf("%s: the name is used twice", where)
+		if _, ok := names[l.Name]; ok {
+			return fmt.Errorf("entityPage layout %s: the name is used twice", l.Name)
 		}
-		names[l.Name] = true
-		if i > 0 && everything(ls[i-1].Match) {
+		names[l.Name] = i
+	}
+	if err := resolveExtends(ls, names); err != nil {
+		return err
+	}
+	for i := range ls {
+		l := &ls[i]
+		where := fmt.Sprintf("entityPage layout %s", l.Name)
+		if i > 0 && ls[i-1].Match.everything() {
 			return fmt.Errorf("%s: can never be used, layout %s before it matches every entity", where, ls[i-1].Name)
+		}
+		for _, f := range []struct {
+			name, defKind string
+			refs          []string
+		}{{"owners", "group", l.Match.Owners}, {"systems", "system", l.Match.Systems}} {
+			for j, s := range f.refs {
+				ref, err := parseRef(s, f.defKind)
+				if err != nil {
+					return fmt.Errorf("%s.match.%s: %v", where, f.name, err)
+				}
+				f.refs[j] = ref
+			}
 		}
 		if l.Others != "" && l.Others != "append" && l.Others != "hide" {
 			return fmt.Errorf("%s.others: must be append or hide, got %q", where, l.Others)
+		}
+		if l.CardHeight != "" && !slices.Contains(cardHeights, l.CardHeight) {
+			return fmt.Errorf("%s.cardHeight: must be row or content, got %q", where, l.CardHeight)
 		}
 		if err := checkItems(where+".tabs", l.Tabs, builtinTabs, false); err != nil {
 			return err
@@ -132,6 +209,54 @@ func checkLayouts(ls []pageLayout) error {
 			if err := checkRef(where+".hide", ref, append(slices.Clone(builtinTabs), builtinCards...)); err != nil {
 				return err
 			}
+		}
+	}
+	return nil
+}
+
+// resolveExtends fills each layout's unset fields from the layout it
+// extends, following chains.
+func resolveExtends(ls []pageLayout, names map[string]int) error {
+	done := make([]bool, len(ls))
+	var resolve func(i int, seen []string) error
+	resolve = func(i int, seen []string) error {
+		l := &ls[i]
+		if done[i] || l.Extends == "" {
+			done[i] = true
+			return nil
+		}
+		if slices.Contains(seen, l.Name) {
+			return fmt.Errorf("entityPage layout %s: extends itself (%s)", l.Name, strings.Join(append(seen, l.Name), " > "))
+		}
+		j, ok := names[l.Extends]
+		if !ok {
+			return fmt.Errorf("entityPage layout %s: extends %s, which is not a layout", l.Name, l.Extends)
+		}
+		if err := resolve(j, append(seen, l.Name)); err != nil {
+			return err
+		}
+		p := ls[j]
+		if l.Tabs == nil {
+			l.Tabs = p.Tabs
+		}
+		if l.Cards == nil {
+			l.Cards = p.Cards
+		}
+		if l.Hide == nil {
+			l.Hide = p.Hide
+		}
+		if l.Others == "" {
+			l.Others = p.Others
+		}
+		if l.CardHeight == "" {
+			l.CardHeight = p.CardHeight
+		}
+		done[i] = true
+		return nil
+	}
+	for i := range ls {
+		if err := resolve(i, nil); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -151,7 +276,7 @@ func checkItems(where string, items []layoutItem, builtins []item, cards bool) e
 			if !cards {
 				return fmt.Errorf("%s: tabs have no headings", where)
 			}
-			if it.Ref != "" || it.Size != "" || it.Title != "" {
+			if it.Ref != "" || it.Size != "" || it.Height != "" || it.Title != "" {
 				return fmt.Errorf("%s: a heading entry has only a heading", where)
 			}
 			if n := utf8.RuneCountInString(it.Heading); n > maxHeading {
@@ -171,6 +296,12 @@ func checkItems(where string, items []layoutItem, builtins []item, cards bool) e
 				return fmt.Errorf("%s: %s: tabs have no size", where, it.Ref)
 			}
 			return fmt.Errorf("%s: %s: size must be small, medium, large or full, got %q", where, it.Ref, it.Size)
+		}
+		if it.Height != "" && (!cards || !slices.Contains(cardHeights, it.Height)) {
+			if !cards {
+				return fmt.Errorf("%s: %s: tabs have no height", where, it.Ref)
+			}
+			return fmt.Errorf("%s: %s: height must be row or content, got %q", where, it.Ref, it.Height)
 		}
 		if it.Title != "" {
 			if wildcard(it.Ref) {
@@ -201,7 +332,7 @@ func checkRef(where, ref string, builtins []item) error {
 // layoutFor is the first layout whose match selects e, or nil.
 func layoutFor(ls []pageLayout, e *Entity) *pageLayout {
 	for i := range ls {
-		if (&extension{Match: ls[i].Match}).matches(e) {
+		if ls[i].Match.matches(e) {
 			return &ls[i]
 		}
 	}
@@ -211,8 +342,8 @@ func layoutFor(ls []pageLayout, e *Entity) *pageLayout {
 // item is a tab or card on the page: one of the catalog's own (Ext nil) or
 // an extension's. Heading set makes it the heading of a row of cards.
 type item struct {
-	Ref, Title, Size, Heading string
-	Ext                       *extension
+	Ref, Title, Size, Height, Heading string
+	Ext                               *extension
 }
 
 // Is reports whether the item is the catalog's own ref; for templates.
@@ -240,6 +371,7 @@ func arrange(available []item, entries []layoutItem, others string, hide []strin
 		if en.Size != "" {
 			it.Size = en.Size
 		}
+		it.Height = en.Height
 		if en.Title != "" {
 			it.Title = en.Title
 			if it.Ext != nil {
@@ -305,14 +437,20 @@ func defaultItems(exts []*extension) (tabs, cards []item) {
 	return tabs, append(cards, builtinCards[cardsBefore:]...)
 }
 
-// pageItems are e's tabs and cards as the layout for e arranges them.
-func pageItems(ls []pageLayout, e *Entity, exts []*extension) (tabs, cards []item) {
+// pageItems are e's tabs and cards as the layout for e arranges them, and
+// the cards' height (cardHeights). match is e as the catalog has it, which
+// layouts select by.
+func pageItems(ls []pageLayout, match *Entity, exts []*extension) (tabs, cards []item, height string) {
 	tabs, cards = defaultItems(exts)
-	l := layoutFor(ls, e)
+	l := layoutFor(ls, match)
 	if l == nil {
-		return tabs, cards
+		return tabs, cards, "row"
 	}
-	return arrange(tabs, l.Tabs, l.Others, l.Hide), arrange(cards, l.Cards, l.Others, l.Hide)
+	height = l.CardHeight
+	if height == "" {
+		height = "row"
+	}
+	return arrange(tabs, l.Tabs, l.Others, l.Hide), arrange(cards, l.Cards, l.Others, l.Hide), height
 }
 
 // entityPageSchema is the config's entityPage in the manifest's
@@ -328,11 +466,14 @@ var entityPageSchema = func() map[string]any {
 		props := map[string]any{"ref": ref, "title": text(maxTitle)}
 		if cards {
 			props["size"] = map[string]any{"enum": cardSizes}
+			props["height"] = map[string]any{"enum": cardHeights}
 			props["heading"] = text(maxHeading)
 		}
 		return map[string]any{"type": []string{"string", "object"}, "pattern": itemRefRE.String(),
 			"minProperties": 1, "additionalProperties": false, "properties": props}
 	}
+	strs := map[string]any{"type": "array", "items": map[string]any{"type": "string"}}
+	keyed := map[string]any{"type": "object", "additionalProperties": map[string]any{"type": "string"}}
 	list := func(items map[string]any) map[string]any {
 		return map[string]any{"type": "array", "maxItems": maxLayoutItems, "items": items}
 	}
@@ -347,19 +488,27 @@ var entityPageSchema = func() map[string]any {
 				"items": map[string]any{
 					"type": "object", "additionalProperties": false, "required": []string{"name"},
 					"properties": map[string]any{
-						"name": str(layoutNameRE.String()),
+						"name":    str(layoutNameRE.String()),
+						"extends": str(layoutNameRE.String()),
 						"match": map[string]any{
 							"type": "object", "additionalProperties": false,
 							"properties": map[string]any{
-								"kinds":       map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
-								"types":       map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
-								"annotations": map[string]any{"type": "object", "additionalProperties": map[string]any{"type": "string"}},
+								"kinds":       strs,
+								"types":       strs,
+								"namespaces":  strs,
+								"lifecycles":  strs,
+								"tags":        strs,
+								"owners":      strs,
+								"systems":     strs,
+								"annotations": keyed,
+								"labels":      keyed,
 							},
 						},
-						"tabs":   list(entry(false)),
-						"cards":  list(entry(true)),
-						"others": map[string]any{"enum": []string{"append", "hide"}, "default": "append"},
-						"hide":   list(ref),
+						"cardHeight": map[string]any{"enum": cardHeights, "default": "row"},
+						"tabs":       list(entry(false)),
+						"cards":      list(entry(true)),
+						"others":     map[string]any{"enum": []string{"append", "hide"}, "default": "append"},
+						"hide":       list(ref),
 					},
 				},
 			},

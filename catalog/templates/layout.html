@@ -70,12 +70,16 @@ a.k-badge.warn:hover { text-decoration: none; border-color: var(--k-danger); }
 /* Overview cards, the catalog's and extensions', in the order and sizes the
    entity's layout gives: one column on phones, two on tablets, and on wide
    screens six, of which a small card takes two, medium three, large four
-   and full all. Cards in a row are as tall as the tallest. */
+   and full all. Cards in a row are as tall as the tallest (row) or as their
+   own content (content), as the layout or the card says. */
 .cards { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--k-gap); margin: var(--k-gap) 0; }
 .card { min-width: 0; padding: .9rem 1rem; background: var(--k-surface); border: 1px solid var(--k-line); border-radius: var(--k-radius); }
 .card > h2 { margin: 0 0 .6rem; font-size: 1rem; }
 .card > :last-child { margin-bottom: 0; }
 .card pre { overflow: auto; max-height: 32rem; }
+.cards-content { align-items: start; }
+.card-content { align-self: start; }
+.card-row { align-self: stretch; }
 .card-full, .cards-heading { grid-column: 1 / -1; }
 .cards-heading { margin: .75rem 0 0; color: var(--k-muted); font-size: .75rem; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; }
 @media (min-width: 700px) {
