@@ -4,7 +4,8 @@
 // The definition is written by whoever can edit the catalog, so nothing in
 // it is trusted: requests are off (no "Test Request"), scripts run only from
 // the site (CSP) and Scalar sanitises the Markdown it renders. In a frame
-// or remote (the page draws it, the default) it cannot reach the page at all.
+// (where it runs unless the operator trusts it as native) it cannot reach
+// the page at all.
 
 const TAG = "catalog-api-docs-definition";
 
@@ -77,8 +78,8 @@ class Definition extends HTMLElement {
   async #render() {
     const { basePath: base, entity, theme, isolation } = this.kigumi;
     addStyles(base);
-    // Scalar's sticky parts keep clear of the shell's bar, which a frame
-    // does not have above it.
+    // Scalar's sticky parts keep clear of the shell's bar (native), which a
+    // frame does not have above it.
     this.style.setProperty("--scalar-custom-header-height", isolation === "frame" ? "0px" : "var(--k-shell-bar, 0px)");
     let definition = entity?.spec?.definition;
     if (definition && typeof definition === "object") definition = JSON.stringify(definition);

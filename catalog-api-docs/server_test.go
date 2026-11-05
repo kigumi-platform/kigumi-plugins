@@ -89,7 +89,7 @@ func TestExtensions(t *testing.T) {
 		t.Errorf("%+v", c)
 	}
 	x := out.Items[1]
-	if x.ID != "definition" || x.Placement != "tab" || x.Element != "catalog-api-docs-definition" || !x.Remote ||
+	if x.ID != "definition" || x.Placement != "tab" || x.Element != "catalog-api-docs-definition" || x.Remote ||
 		!regexp.MustCompile(`^catalog-api-docs-`).MatchString(x.Element) ||
 		strings.Join(x.Match.Kinds, ",") != "api" || strings.Join(x.Match.Types, ",") != "openapi" {
 		t.Errorf("%+v", x)

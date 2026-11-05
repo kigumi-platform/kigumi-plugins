@@ -1,20 +1,10 @@
 // The API summary card on the Overview tab of catalog API entities
 // (catalog-entity-ui.v1). It asks this plugin's API, through the kigumi
 // context, for a summary of the entity's definition and links to the
-// Definition tab.
+// Definition tab. It is plain markup in its own light DOM, drawn with the
+// kit, so the page can draw it (remote).
 
 const TAG = "catalog-api-docs-summary";
-
-const STYLE = `
-:host { display: block; font-size: .9rem; }
-dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: .35rem 1rem; margin: 0; }
-dt { color: var(--k-muted); }
-dd { margin: 0; overflow-wrap: anywhere; }
-code { font-family: var(--k-mono); font-size: .85em; }
-p { margin: 0; color: var(--k-muted); }
-a { color: var(--k-primary); cursor: pointer; }
-.more { margin-top: .8rem; }
-`;
 
 function el(tag, text, attrs = {}) {
   const e = document.createElement(tag);
@@ -24,19 +14,16 @@ function el(tag, text, attrs = {}) {
 }
 
 class Summary extends HTMLElement {
-  #root = this.attachShadow({ mode: "open" });
+  #started = false;
 
   connectedCallback() {
-    if (this.#root.childElementCount || !this.kigumi) return;
-    this.#show(el("p", "Loading…"));
+    if (this.#started || !this.kigumi) return;
+    this.#started = true;
+    this.replaceChildren(el("p", "Loading…", { class: "k-muted" }));
     this.#render().catch((err) => {
       console.error(`${TAG}:`, err);
-      this.#show(el("p", `No summary (${err.message}).`));
+      this.replaceChildren(el("p", `No summary (${err.message}).`, { class: "k-muted" }));
     });
-  }
-
-  #show(...nodes) {
-    this.#root.replaceChildren(el("style", STYLE), ...nodes);
   }
 
   async #render() {
@@ -57,14 +44,14 @@ class Summary extends HTMLElement {
     row("Operations", String(body.operations));
     if (body.servers?.length) row("Servers", ...body.servers.flatMap((s, i) => [i ? el("br") : "", el("code", s)]));
 
-    const more = el("p", null, { class: "more" });
+    const more = el("p");
     const link = el("a", "View the definition", { href: "#" });
     link.addEventListener("click", (e) => {
       e.preventDefault();
       k.navigate(k.entityPath(k.entityRef, `${k.plugin}/definition`));
     });
     more.append(link);
-    this.#show(dl, more);
+    this.replaceChildren(dl, more);
   }
 }
 
