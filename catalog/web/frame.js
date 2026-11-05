@@ -78,6 +78,112 @@ function scrollTarget(el, arg, v) {
   }
 }
 
+// ViewportObserver is an IntersectionObserver on the window (no root),
+// worked out from the viewport the page reports. In a cross-origin frame the
+// browser's own ignores rootMargin for the window, and the frame's window is
+// all of the frame, so scroll spies and lazy loading would see every part as
+// in view.
+const NativeIntersectionObserver = window.IntersectionObserver;
+const viewportObservers = new Set();
+
+function marginPx(v, size) {
+  return v.endsWith("%") ? (parseFloat(v) / 100) * size : parseFloat(v) || 0;
+}
+
+class ViewportObserver {
+  #callback;
+  #margin;
+  #targets = new Map(); // target -> last {crossed, intersecting}
+
+  constructor(callback, options = {}) {
+    this.#callback = callback;
+    this.root = null;
+    this.rootMargin = String(options.rootMargin ?? "0px");
+    const [t, r = t, b = t, l = r] = this.rootMargin.trim().split(/\s+/);
+    this.#margin = [t, r, b, l];
+    const th = options.threshold ?? 0;
+    this.thresholds = (Array.isArray(th) ? th : [th]).map(Number).sort((a, b) => a - b);
+  }
+
+  observe(target) {
+    if (this.#targets.has(target)) return;
+    this.#targets.set(target, null);
+    viewportObservers.add(this);
+    queueIntersections();
+  }
+
+  unobserve(target) {
+    this.#targets.delete(target);
+    if (!this.#targets.size) viewportObservers.delete(this);
+  }
+
+  disconnect() {
+    this.#targets.clear();
+    viewportObservers.delete(this);
+  }
+
+  takeRecords() {
+    return [];
+  }
+
+  check(v) {
+    const width = document.documentElement.clientWidth;
+    const [mt, mr, mb, ml] = this.#margin;
+    // The root is the part in view, in document coordinates, grown or
+    // shrunk by rootMargin.
+    const root = {
+      top: v.top - marginPx(mt, v.height),
+      bottom: v.top + v.height + marginPx(mb, v.height),
+      left: -marginPx(ml, width),
+      right: width + marginPx(mr, width),
+    };
+    const entries = [];
+    for (const [target, last] of this.#targets) {
+      const r = target.getBoundingClientRect();
+      const top = Math.max(r.top + scrollY, root.top);
+      const bottom = Math.min(r.bottom + scrollY, root.bottom);
+      const left = Math.max(r.left + scrollX, root.left);
+      const right = Math.min(r.right + scrollX, root.right);
+      const intersecting = target.isConnected && bottom >= top && right >= left;
+      const area = r.width * r.height;
+      const ratio = !intersecting ? 0 : area ? ((right - left) * (bottom - top)) / area : 1;
+      const crossed = intersecting ? this.thresholds.filter((th) => ratio >= th).length : 0;
+      if (last && last.crossed === crossed && last.intersecting === intersecting) continue;
+      this.#targets.set(target, { crossed, intersecting });
+      entries.push({
+        target,
+        time: performance.now(),
+        isIntersecting: intersecting,
+        intersectionRatio: ratio,
+        boundingClientRect: r,
+        intersectionRect: intersecting
+          ? new DOMRect(left - scrollX, top - scrollY, right - left, bottom - top)
+          : new DOMRect(),
+        rootBounds: new DOMRect(root.left - scrollX, root.top - scrollY, root.right - root.left, root.bottom - root.top),
+      });
+    }
+    if (entries.length) this.#callback(entries, this);
+  }
+}
+
+let viewportNow = { top: 0, height: 0 };
+let intersectionsQueued = false;
+function queueIntersections() {
+  if (intersectionsQueued) return;
+  intersectionsQueued = true;
+  requestAnimationFrame(() => {
+    intersectionsQueued = false;
+    for (const o of viewportObservers) o.check(viewportNow);
+  });
+}
+
+if (NativeIntersectionObserver) {
+  window.IntersectionObserver = function IntersectionObserver(callback, options) {
+    return options?.root ? new NativeIntersectionObserver(callback, options) : new ViewportObserver(callback, options);
+  };
+  window.IntersectionObserver.prototype = NativeIntersectionObserver.prototype;
+}
+
 let started = false;
 
 function start(init, port) {
@@ -179,6 +285,8 @@ function start(init, port) {
 
   const setViewport = (v) => {
     context.viewport = v;
+    viewportNow = v;
+    queueIntersections();
     document.documentElement.style.setProperty("--kigumi-viewport-top", `${v.top}px`);
     document.documentElement.style.setProperty("--kigumi-viewport-height", `${v.height}px`);
   };
@@ -205,6 +313,7 @@ function start(init, port) {
   new ResizeObserver(() => {
     if (queued) return;
     queued = true;
+    queueIntersections();
     requestAnimationFrame(() => {
       queued = false;
       port.postMessage({ type: "resize", height: height() });
