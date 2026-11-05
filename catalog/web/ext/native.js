@@ -1,8 +1,10 @@
 // The native mode: the element is put in the page itself, with the user's
 // full session, for plugins the operator trusts.
 
-import { dialogOptions, openDialog } from "./dialog.js";
+import { setAction } from "./actions.js";
+import { confirmOptions, dialogOptions, openConfirm, openDialog } from "./dialog.js";
 import { setKey } from "./keymap.js";
+import { notifier } from "./notify.js";
 import { entityPath } from "./paths.js";
 import { navigate, onTheme, request, setViewportVars, theme, toRequest, toResponse, visiblePart, watchViewport, withTimeout } from "./shared.js";
 
@@ -22,7 +24,18 @@ function place(box, d, data, tag, dialog) {
     // A tab's or a dialog's shortcuts are the page's; a card's work while
     // the focus is in it.
     keymap: { set: (keys, f) => setKey(el, keys, f, d.placement === "tab" || !!dialog?.close) },
+    notify: notifier(),
+    confirm: async (options) => openConfirm(confirmOptions(d, options)),
   };
+  // Tabs and cards add actions to the entity's menu; dialogs do not.
+  if (!dialog?.close) {
+    ctx.actions = {
+      register(action, run) {
+        if (typeof run !== "function") throw new TypeError("actions: run must be a function");
+        return setAction(el, action, run);
+      },
+    };
+  }
   const offTheme = onTheme((t) => {
     ctx.theme = t;
     el.dispatchEvent(new CustomEvent("kigumi:theme", { detail: { theme: t } }));

@@ -2,11 +2,13 @@
 // frame with an opaque origin runs ../sandbox/sandbox.js, which asks for the
 // extension once it listens. Its only way out is the kigumi context bridged
 // over a MessageChannel: fetch to its plugin's API, navigate, dialogs,
-// keyboard shortcuts, the theme, the part in view and, for a tab, the page's
-// fragment.
+// questions, notices, actions, keyboard shortcuts, the theme, the part in
+// view and, for a tab, the page's fragment.
 
-import { dialogOptions, openDialog } from "./dialog.js";
+import { setAction } from "./actions.js";
+import { confirmOptions, dialogOptions, openConfirm, openDialog } from "./dialog.js";
 import { setKey } from "./keymap.js";
+import { notifier } from "./notify.js";
 import { MOUNT_TIMEOUT, navigate, onTheme, request, theme, visiblePart, watchViewport } from "./shared.js";
 
 const SANDBOX = "allow-scripts allow-popups allow-popups-to-escape-sandbox allow-downloads";
@@ -26,6 +28,8 @@ export function openSandbox({ frame, place, d, data, layout, viewportBox, onMess
     frame.src = new URL("../sandbox/sandbox.html", import.meta.url).href + (tab ? location.hash : "");
     let port;
     const keys = new Map(); // id -> unbind
+    const actions = new Map(); // action id -> remove
+    const notify = notifier();
     const timer = setTimeout(() => fail(new Error("the frame did not start")), MOUNT_TIMEOUT);
     const fail = (err) => {
       clearTimeout(timer);
@@ -54,6 +58,7 @@ export function openSandbox({ frame, place, d, data, layout, viewportBox, onMess
         offTheme();
         unwatch();
         for (const unbind of keys.values()) unbind();
+        for (const remove of actions.values()) remove();
         port.close();
       });
     };
@@ -98,6 +103,32 @@ export function openSandbox({ frame, place, d, data, layout, viewportBox, onMess
         case "keymap-unset":
           keys.get(m.id)?.();
           keys.delete(m.id);
+          break;
+        case "notify":
+          try {
+            notify(m.message, { tone: m.tone });
+          } catch (err) {
+            console.warn(err);
+          }
+          break;
+        case "confirm":
+          (async () => openConfirm(confirmOptions(d, m.options)))().then(
+            (result) => port.postMessage({ type: "confirm", id: m.id, result }),
+            (err) => port.postMessage({ type: "confirm", id: m.id, error: String(err?.message ?? err) }),
+          );
+          break;
+        case "action-set":
+          try {
+            if (d.placement === "dialog") throw new TypeError("actions: a dialog has none");
+            const id = String(m.action?.id ?? "");
+            actions.set(id, setAction(frame, m.action, () => port.postMessage({ type: "action", id })));
+          } catch (err) {
+            port.postMessage({ type: "actions", error: String(err?.message ?? err) });
+          }
+          break;
+        case "action-unset":
+          actions.get(String(m.id))?.();
+          actions.delete(String(m.id));
           break;
         case "dialog-open":
           openFramedDialog(d, data, m.options).then(

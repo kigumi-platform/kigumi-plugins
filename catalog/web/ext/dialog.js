@@ -1,4 +1,5 @@
-// The dialogs extensions open with kigumi.dialog.open: a modal box the page
+// The dialogs extensions open with kigumi.dialog.open, and the questions
+// they ask with kigumi.confirm. A dialog is a modal box the page
 // draws over the whole window, as the shell's own dialogs are, so a dialog
 // is never cut to the box of the card or frame that opened it. It holds one
 // element of the opener's plugin (sandboxed in a frame of its own that fills
@@ -103,5 +104,82 @@ export function openDialog(o, mountBody) {
         reject(err);
       },
     );
+  });
+}
+
+// A question an extension asks with kigumi.confirm: plain text and two
+// buttons, drawn by the page. It may come over an open dialog (to ask
+// before discarding what is in it); one question is asked at a time.
+let asking = false;
+const MAX_MESSAGE = 1000;
+const MAX_LABEL = 40;
+
+// confirmOptions checks what extension d asks: {title, message, confirm,
+// tone}. The title is the extension's by default, the button "OK".
+export function confirmOptions(d, o) {
+  const message = String(o?.message ?? "").trim();
+  if (!message || message.length > MAX_MESSAGE) throw new TypeError(`confirm: message must be 1 to ${MAX_MESSAGE} characters`);
+  const confirm = String(o?.confirm || "OK").trim().slice(0, MAX_LABEL);
+  const tone = o?.tone;
+  if (tone !== undefined && tone !== "danger") throw new TypeError("confirm: tone must be danger or left out");
+  return { title: String(o?.title || d.title || "").slice(0, MAX_TITLE), message, confirm, tone };
+}
+
+// openConfirm asks question o and resolves with whether the user agreed:
+// false for Cancel, the close button or Escape. A dangerous question starts
+// on Cancel, so that Enter does not agree to it.
+export function openConfirm(o) {
+  if (asking) return Promise.reject(new Error("a question is already asked"));
+  asking = true;
+  return new Promise((resolve) => {
+    const dlg = document.createElement("dialog");
+    dlg.className = "ext-dialog ext-dialog-small ext-confirm";
+    dlg.setAttribute("role", "alertdialog");
+    const bar = document.createElement("header");
+    bar.className = "ext-dialog-bar";
+    const title = document.createElement("h2");
+    title.id = "ext-confirm-title";
+    title.textContent = o.title;
+    const shut = document.createElement("button");
+    shut.type = "button";
+    shut.className = "ext-dialog-close";
+    shut.setAttribute("aria-label", "Close");
+    shut.textContent = "×";
+    bar.append(title, shut);
+    const text = document.createElement("p");
+    text.id = "ext-confirm-message";
+    text.className = "ext-confirm-message";
+    text.textContent = o.message;
+    const no = document.createElement("button");
+    no.type = "button";
+    no.className = "secondary";
+    no.textContent = "Cancel";
+    const yes = document.createElement("button");
+    yes.type = "button";
+    if (o.tone) yes.className = o.tone;
+    yes.textContent = o.confirm;
+    const buttons = document.createElement("footer");
+    buttons.className = "ext-confirm-buttons";
+    buttons.append(no, yes);
+    dlg.append(bar, text, buttons);
+    dlg.setAttribute("aria-labelledby", title.id);
+    dlg.setAttribute("aria-describedby", text.id);
+
+    const answer = (v) => {
+      asking = false;
+      dlg.close();
+      dlg.remove();
+      resolve(v);
+    };
+    no.addEventListener("click", () => answer(false));
+    shut.addEventListener("click", () => answer(false));
+    yes.addEventListener("click", () => answer(true));
+    dlg.addEventListener("cancel", (e) => {
+      e.preventDefault();
+      answer(false);
+    });
+    document.body.append(dlg);
+    dlg.showModal();
+    (o.tone === "danger" ? no : yes).focus();
   });
 }

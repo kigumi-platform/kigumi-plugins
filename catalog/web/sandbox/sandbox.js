@@ -13,6 +13,8 @@
 //
 // A dialog's frame (kigumi.dialog.open) fills the dialog the page draws.
 
+import { actionOptions } from "../ext/actions.js";
+import { notifyOptions } from "../ext/notify.js";
 import { entityPath } from "../ext/paths.js";
 
 // The frame has an opaque origin, where Web Storage throws. Libraries that
@@ -184,6 +186,7 @@ let started = false;
 async function start(init, port) {
   const pending = new Map();
   const bound = new Map(); // keymap id -> f
+  const actions = new Map(); // action id -> run
   let nextID = 0;
   let el;
 
@@ -252,7 +255,32 @@ async function start(init, port) {
         };
       },
     },
+    // A notice in the page's toasts.
+    notify(message, options) {
+      const n = notifyOptions(message, options);
+      port.postMessage({ type: "notify", message: n.message, tone: n.tone });
+    },
+    // A question the page asks: resolves with whether the user agreed.
+    async confirm(options) {
+      return (await ask("confirm", { options: { ...options } })).result === true;
+    },
   };
+  // Tabs and cards add actions to the entity's menu; dialogs do not.
+  if (!init.dialog) {
+    context.actions = {
+      register(action, run) {
+        const a = actionOptions(action);
+        if (typeof run !== "function") throw new TypeError("actions: run must be a function");
+        actions.set(a.id, run);
+        port.postMessage({ type: "action-set", action: a });
+        return () => {
+          if (actions.get(a.id) !== run) return;
+          actions.delete(a.id);
+          port.postMessage({ type: "action-unset", id: a.id });
+        };
+      },
+    };
+  }
 
   const layout = init.layout;
   // scrollHeight is rounded down, which leaves a fraction of a pixel to
@@ -350,7 +378,7 @@ async function start(init, port) {
   if (layout === "fill") addEventListener("scroll", () => setViewport(visible), { passive: true });
 
   port.onmessage = ({ data: m }) => {
-    if (m?.type === "fetch" || m?.type === "dialog") {
+    if (m?.type === "fetch" || m?.type === "dialog" || m?.type === "confirm") {
       const p = pending.get(m.id);
       if (!p) return;
       pending.delete(m.id);
@@ -367,8 +395,15 @@ async function start(init, port) {
         mirror?.activate();
         f(m.key);
       }
-    } else if (m?.type === "keymap") {
+    } else if (m?.type === "keymap" || m?.type === "actions") {
       console.warn(m.error);
+    } else if (m?.type === "action") {
+      const run = actions.get(m.id);
+      if (run) {
+        // The user chose it: the element may scroll the page for it.
+        mirror?.activate();
+        run();
+      }
     } else if (m?.type === "event") {
       mirror?.replay(m);
     } else if (m?.type === "viewport") {
