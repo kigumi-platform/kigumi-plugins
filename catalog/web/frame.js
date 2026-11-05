@@ -298,20 +298,16 @@ function overWindow(box) {
 // can lie over the window while it is open.
 function watchModals(port) {
   let open = false;
-  let queued = false;
   const visible = (el) => (el.checkVisibility ? el.checkVisibility({ visibilityProperty: true }) : el.isConnected);
+  // Checked as the document changes, not on the next frame: the frame must
+  // be over the window before the dialog is first painted.
   const check = () => {
-    queued = false;
     const now = !!document.querySelector("dialog:modal") || [...document.querySelectorAll('[aria-modal="true"]')].some(visible);
     if (now === open) return;
     open = now;
     port.postMessage({ type: "modal", open });
   };
-  new MutationObserver(() => {
-    if (queued) return;
-    queued = true;
-    requestAnimationFrame(check);
-  }).observe(document, { subtree: true, childList: true, attributes: true, attributeFilter: ["open", "aria-modal", "style", "class", "hidden"] });
+  new MutationObserver(check).observe(document, { subtree: true, childList: true, attributes: true, attributeFilter: ["open", "aria-modal", "style", "class", "hidden"] });
 }
 
 let started = false;
