@@ -29,6 +29,23 @@ A label whose template names a field the entity does not have is left out; an en
 
 The entity is read from the catalog as the signed-in user, so only users who may read it see its runs, and the labels asked for come from the entity alone.
 
+## Permissions
+
+With a `permission.v1` provider installed (permission-rbac), a user sees an
+entity's runs only when allowed `workflow.run.read` on it: resource type
+`catalog-entity`, ref the entity ref, attributes the entity. Reading the
+entity itself still needs `catalog.entity.read`. Without a provider, everyone
+who may read the entity sees its runs.
+
+```yaml
+apiVersion: kigumi/v1
+kind: RoleBinding
+metadata: {name: dev-workflow-viewers}
+spec:
+  role: workflow-viewer          # a Role with permissions: ["workflow.*.read"]
+  subjects: [group:default/dev]
+```
+
 ## Configuration
 
 ```yaml

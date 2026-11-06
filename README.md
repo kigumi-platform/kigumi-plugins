@@ -75,7 +75,7 @@ Catalog sources are named `catalog-source-<where>` (`catalog-source-fs`, `catalo
 
 ## Layout
 
-One directory per plugin at the repository root, named after the plugin. Each plugin is its own Go module (`kigumi.sadman.xyz/kigumi-plugins/<plugin>`) with its own `README.md`, `Makefile` and tests. Plugins share no code with each other or with core; they talk to core only over the plugin protocol.
+One directory per plugin at the repository root, named after the plugin. Each plugin is its own Go module (`kigumi.sadman.xyz/kigumi-plugins/<plugin>`) with its own `README.md`, `Makefile` and tests. Plugins share no code with each other or with core; they talk to core only over the plugin protocol. The one exception is [`sdk/`](sdk/README.md), libraries for plugins (one directory per language), which Go plugins here use through a `replace` directive.
 
 The root `Makefile` runs the same target in every plugin directory that has a `Makefile`:
 
@@ -111,6 +111,7 @@ A plugin is an HTTP server that speaks the kigumi plugin protocol. The full prot
 - Capability endpoints live under `/_kigumi/cap/<capability>/*`. For example, `auth.v1` is `POST /_kigumi/cap/auth.v1/authenticate`, which returns `{"identity": {"sub": "...", "groups": [...]}}`, `{"identity": null}` or `{"guest": true}` (core signs the guest identity). An auth provider's manifest also has an `auth` section: `label` (its button on the sign-in chooser), `cookies` (the session cookies it sets; core asks it about requests carrying them and strips them from requests to other plugins) and `anonymous` (whether to ask it about requests nobody else recognised). Capability contracts are OpenAPI files under `spec/capabilities/` in the kigumi repository.
 - Every request from core carries `Authorization: Bearer <KIGUMI_TOKEN>`. Reject requests without it with 401.
 - User data never goes in `kigumi.yml`; keep durable state in `KIGUMI_DATA_DIR`.
+- A plugin that restricts what users may do lists `permission.v1` in `optional`, declares the permissions it checks in the manifest's `permissions`, and asks `POST /_kigumi/cap/permission.v1/authorize` with the user's identity (the Go SDK's `authz` package does this). No provider means permissions are off; any other failure denies.
 
 Checklist for a new plugin:
 
@@ -118,6 +119,7 @@ Checklist for a new plugin:
 - [ ] Health endpoint (503 until configured)
 - [ ] Config endpoint and `KIGUMI_CONFIG` handling
 - [ ] Bearer token check on every request
+- [ ] Declared and checked permissions, if users may be restricted
 - [ ] `README.md` describing configuration and behaviour
 - [ ] `Makefile` with `build` (to `bin/<plugin>`) and `test`
 - [ ] Tests, with `go vet ./...` and `go test ./...` clean
