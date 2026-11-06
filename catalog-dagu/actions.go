@@ -36,12 +36,16 @@ var actions = map[string]struct {
 	perm   string
 	method string
 	path   string // after /api/v1/dag-runs/<dag>/<id>
-	body   func(id string) any
+	body   func(req actionRequest) any
 }{
 	"stop":   {permRunStop, http.MethodPost, "/stop", nil},
 	"cancel": {permRunStop, http.MethodGet, "/dequeue", nil}, // a queued run
-	"retry":  {permRunStart, http.MethodPost, "/retry", func(id string) any { return map[string]string{"dagRunId": id} }},
-	"rerun":  {permRunStart, http.MethodPost, "/reschedule", func(string) any { return map[string]any{} }},
+	"retry":  {permRunStart, http.MethodPost, "/retry", func(req actionRequest) any { return map[string]string{"dagRunId": req.ID} }},
+	// Dagu's reschedule: a new run with the same parameters, of the DAG as
+	// it was for that run, or as its file is now.
+	"rerun": {permRunStart, http.MethodPost, "/reschedule", func(req actionRequest) any {
+		return map[string]bool{"useCurrentDagFile": req.Current}
+	}},
 	"delete": {permRunDelete, http.MethodDelete, "", nil},
 }
 
@@ -98,8 +102,9 @@ func (s *server) handlePermissions(w http.ResponseWriter, r *http.Request) {
 }
 
 // handleAction serves POST /api<mount>/actions with
-// {"ref", "dag", "id", "action"}: stop, cancel (a queued run), retry, rerun
-// (a new run with the same parameters) or delete one of the entity's runs.
+// {"ref", "dag", "id", "action", "current"}: stop, cancel (a queued run),
+// retry, rerun (a new run with the same parameters, of the current DAG file
+// with current) or delete one of the entity's runs.
 // The run must be one the entity's labels select, so a permission on one
 // entity never reaches another's runs.
 func (s *server) handleAction(w http.ResponseWriter, r *http.Request) {
@@ -112,16 +117,11 @@ func (s *server) handleAction(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	var req struct {
-		Ref    string `json:"ref"`
-		DAG    string `json:"dag"`
-		ID     string `json:"id"`
-		Action string `json:"action"`
-	}
+	var req actionRequest
 	dec := json.NewDecoder(io.LimitReader(r.Body, maxActionBody))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "bad_request", "the body must be {ref, dag, id, action}")
+		writeError(w, http.StatusBadRequest, "bad_request", "the body must be {ref, dag, id, action, current}")
 		return
 	}
 	act, known := actions[req.Action]
@@ -132,6 +132,9 @@ func (s *server) handleAction(w http.ResponseWriter, r *http.Request) {
 		return
 	case m == nil:
 		writeError(w, http.StatusBadRequest, "bad_ref", "ref must be kind:namespace/name")
+		return
+	case req.Current && req.Action != "rerun":
+		writeError(w, http.StatusBadRequest, "bad_request", "current is for rerun only")
 		return
 	case !dagRE.MatchString(req.DAG) || !runIDRE.MatchString(req.ID):
 		writeError(w, http.StatusBadRequest, "bad_run", "malformed workflow name or run id")
@@ -175,7 +178,7 @@ func (s *server) handleAction(w http.ResponseWriter, r *http.Request) {
 	}
 	var body any
 	if act.body != nil {
-		body = act.body(req.ID)
+		body = act.body(req)
 	}
 	path := "/api/v1/dag-runs/" + url.PathEscape(req.DAG) + "/" + url.PathEscape(req.ID) + act.path
 	status, msg, err := s.dagu(r.Context(), st.cfg, act.method, path, st.cfg.ActionsTokenFile, body)
@@ -192,6 +195,16 @@ func (s *server) handleAction(w http.ResponseWriter, r *http.Request) {
 	default:
 		writeError(w, http.StatusBadGateway, "dagu_error", "Dagu answered "+http.StatusText(status))
 	}
+}
+
+// actionRequest is the body of POST /api<mount>/actions. Current, for
+// rerun, runs the DAG as its file is now rather than as it was.
+type actionRequest struct {
+	Ref     string `json:"ref"`
+	DAG     string `json:"dag"`
+	ID      string `json:"id"`
+	Action  string `json:"action"`
+	Current bool   `json:"current"`
 }
 
 // begin checks what every run endpoint needs: a config and a user.

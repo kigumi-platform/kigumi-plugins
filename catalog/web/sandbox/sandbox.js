@@ -260,9 +260,14 @@ async function start(init, port) {
       const n = notifyOptions(message, options);
       port.postMessage({ type: "notify", message: n.message, tone: n.tone });
     },
-    // A question the page asks: resolves with whether the user agreed.
+    // A question the page asks: resolves with whether the user agreed, or
+    // with {confirmed, checked} when it has a checkbox.
     async confirm(options) {
-      return (await ask("confirm", { options: { ...options } })).result === true;
+      const o = { ...options };
+      if (o.checkbox != null) o.checkbox = { ...o.checkbox };
+      const r = (await ask("confirm", { options: o })).result;
+      if (o.checkbox == null) return r === true;
+      return { confirmed: r?.confirmed === true, checked: r?.checked === true };
     },
   };
   // Tabs and cards add actions to the entity's menu; dialogs do not.

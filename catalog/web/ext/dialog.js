@@ -115,19 +115,28 @@ const MAX_MESSAGE = 1000;
 const MAX_LABEL = 40;
 
 // confirmOptions checks what extension d asks: {title, message, confirm,
-// tone}. The title is the extension's by default, the button "OK".
+// tone, checkbox}. The title is the extension's by default, the button
+// "OK". checkbox, {label, checked}, is one option asked with the question;
+// anything more is a dialog's (dialog.open).
 export function confirmOptions(d, o) {
   const message = String(o?.message ?? "").trim();
   if (!message || message.length > MAX_MESSAGE) throw new TypeError(`confirm: message must be 1 to ${MAX_MESSAGE} characters`);
   const confirm = String(o?.confirm || "OK").trim().slice(0, MAX_LABEL);
   const tone = o?.tone;
   if (tone !== undefined && tone !== "danger") throw new TypeError("confirm: tone must be danger or left out");
-  return { title: String(o?.title || d.title || "").slice(0, MAX_TITLE), message, confirm, tone };
+  let checkbox;
+  if (o?.checkbox != null) {
+    const label = String(o.checkbox.label ?? "").trim();
+    if (!label || label.length > MAX_TITLE) throw new TypeError(`confirm: checkbox label must be 1 to ${MAX_TITLE} characters`);
+    checkbox = { label, checked: o.checkbox.checked === true };
+  }
+  return { title: String(o?.title || d.title || "").slice(0, MAX_TITLE), message, confirm, tone, checkbox };
 }
 
 // openConfirm asks question o and resolves with whether the user agreed:
-// false for Cancel, the close button or Escape. A dangerous question starts
-// on Cancel, so that Enter does not agree to it.
+// false for Cancel, the close button or Escape. With a checkbox it resolves
+// with {confirmed, checked} instead. A dangerous question starts on Cancel,
+// so that Enter does not agree to it.
 export function openConfirm(o) {
   if (asking) return Promise.reject(new Error("a question is already asked"));
   asking = true;
@@ -161,7 +170,18 @@ export function openConfirm(o) {
     const buttons = document.createElement("footer");
     buttons.className = "ext-confirm-buttons";
     buttons.append(no, yes);
-    dlg.append(bar, text, buttons);
+    let box = null;
+    if (o.checkbox) {
+      box = document.createElement("input");
+      box.type = "checkbox";
+      box.checked = o.checkbox.checked;
+      const check = document.createElement("label");
+      check.className = "ext-confirm-check";
+      check.append(box, o.checkbox.label);
+      dlg.append(bar, text, check, buttons);
+    } else {
+      dlg.append(bar, text, buttons);
+    }
     dlg.setAttribute("aria-labelledby", title.id);
     dlg.setAttribute("aria-describedby", text.id);
 
@@ -169,7 +189,7 @@ export function openConfirm(o) {
       asking = false;
       dlg.close();
       dlg.remove();
-      resolve(v);
+      resolve(box ? { confirmed: v, checked: box.checked } : v);
     };
     no.addEventListener("click", () => answer(false));
     shut.addEventListener("click", () => answer(false));

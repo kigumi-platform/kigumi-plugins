@@ -78,7 +78,8 @@ const ACTIONS = [
   { action: "retry", title: "Retry", perm: "start", when: (s) => RETRYABLE.has(s),
     ask: { title: "Retry this run?", message: "Dagu runs it again under the same run id, with the same parameters.", confirm: "Retry" }, done: "Retry started" },
   { action: "rerun", title: "Run again", perm: "start", when: (s) => !ACTIVE.has(s),
-    ask: { title: "Run this workflow again?", message: "A new run starts with the same parameters.", confirm: "Run again" }, done: "New run started" },
+    ask: { title: "Run this workflow again?", message: "A new run starts with the same parameters (Dagu's reschedule), of the workflow as it was for this run.", confirm: "Run again",
+      checkbox: { label: "Use the workflow file as it is now", checked: false } }, done: "New run started" },
   { action: "delete", title: "Delete", perm: "delete", when: (s) => !ACTIVE.has(s),
     ask: { title: "Delete this run?", message: "Its record and logs are removed from Dagu. This cannot be undone.", confirm: "Delete", tone: "danger" }, done: "Run deleted" },
 ];
@@ -216,12 +217,18 @@ class Runs extends HTMLElement {
   async #act(a, r) {
     const k = this.kigumi;
     for (const d of this.querySelectorAll("details.k-menu[open]")) d.open = false;
-    if (!(await k.confirm({ ...a.ask }))) return;
+    // With a checkbox the answer is {confirmed, checked}; a page that does
+    // not know checkboxes answers a boolean, the box left unticked.
+    const answer = await k.confirm({ ...a.ask });
+    const { confirmed, checked } = typeof answer === "boolean" ? { confirmed: answer, checked: false } : answer;
+    if (!confirmed) return;
+    const req = { ref: k.entityRef, dag: r.dag, id: r.id, action: a.action };
+    if (a.ask.checkbox && checked) req.current = true;
     try {
       const res = await k.fetch("/actions", {
         method: "POST",
         headers: { "Content-Type": "application/json", Accept: "application/json" },
-        body: JSON.stringify({ ref: k.entityRef, dag: r.dag, id: r.id, action: a.action }),
+        body: JSON.stringify(req),
       });
       if (!res.ok) {
         const body = await res.json().catch(() => ({}));

@@ -86,6 +86,13 @@ func TestActions(t *testing.T) {
 	}
 	// Dagu's refusal comes back as a conflict with its message; retry
 	// names the run.
+	if lastReschedule != `{"useCurrentDagFile":false}` {
+		t.Errorf("rerun asked %s", lastReschedule)
+	}
+	// Run again from the current DAG file.
+	if code, body := act("id", strings.Replace(run("rerun"), `}`, `,"current":true}`, 1)); code != 204 || lastReschedule != `{"useCurrentDagFile":true}` {
+		t.Errorf("rerun current: %d %s, asked %s", code, body, lastReschedule)
+	}
 	if code, body := act("id", run("retry")); code != 409 || !strings.Contains(body, "still running") {
 		t.Errorf("retry: %d %s", code, body)
 	}
@@ -102,6 +109,7 @@ func TestActions(t *testing.T) {
 		{"bad id", "id", strings.Replace(run("stop"), `"r1"`, `"../x"`, 1), 400},
 		{"bad dag", "id", strings.Replace(run("stop"), "deploy receipts", "a/b", 1), 400},
 		{"bad ref", "id", strings.Replace(run("stop"), "component:default/receipts", "nope", 1), 400},
+		{"current on stop", "id", strings.Replace(run("stop"), `}`, `,"current":true}`, 1), 400},
 		{"extra field", "id", `{"ref":"component:default/receipts","dag":"d","id":"r1","action":"stop","x":1}`, 400},
 		{"missing", "id", strings.Replace(run("stop"), "receipts\"", "missing\"", 1), 404},
 		{"no identity", "", run("stop"), 401},

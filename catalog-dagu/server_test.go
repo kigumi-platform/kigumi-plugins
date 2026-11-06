@@ -147,6 +147,9 @@ func TestAssets(t *testing.T) {
 	}
 }
 
+// lastReschedule is the body of the last reschedule the fake Dagu got.
+var lastReschedule string
+
 // fakes starts a catalog that knows two entities and a Dagu that answers
 // the runs it is asked for, recording the request.
 func fakes(t *testing.T) (s *server, dagu *[]*http.Request) {
@@ -222,6 +225,10 @@ func fakes(t *testing.T) (s *server, dagu *[]*http.Request) {
 				}
 				w.WriteHeader(409)
 				w.Write([]byte(`{"code":"conflict","message":"the run is still running"}`))
+			case strings.HasSuffix(r.URL.Path, "/reschedule"):
+				b, _ := io.ReadAll(r.Body)
+				lastReschedule = string(b)
+				w.Write([]byte(`{}`))
 			case r.Method == "DELETE":
 				w.WriteHeader(204)
 			default:
