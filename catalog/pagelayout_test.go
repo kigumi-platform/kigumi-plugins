@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -12,8 +13,8 @@ func pageRefs(items []item) string {
 		switch {
 		case it.Heading != "":
 			out = append(out, "#"+it.Heading)
-		case it.Size != "":
-			out = append(out, it.Ref+":"+it.Size)
+		case it.Width != "":
+			out = append(out, it.Ref+":"+it.Width)
 		default:
 			out = append(out, it.Ref)
 		}
@@ -25,7 +26,7 @@ func TestLayoutConfig(t *testing.T) {
 	ok := `{"entityPage": {"layouts": [
 	  {"name": "apis", "match": {"kinds": ["api"]},
 	   "tabs": ["docs/definition", {"ref": "catalog/relations", "title": "Consumers"}],
-	   "cards": ["catalog/metadata", {"heading": "Operations"}, {"ref": "argo/*", "size": "full"}],
+	   "cards": ["catalog/metadata", {"heading": "Operations"}, {"ref": "argo/*", "width": "full"}],
 	   "others": "hide", "hide": ["argo/old"]},
 	  {"name": "default", "cards": ["catalog/*"], "hide": ["catalog/dependencies"]}
 	]}}`
@@ -46,13 +47,14 @@ func TestLayoutConfig(t *testing.T) {
 		"unknown catalog":    {`[{"name": "a", "cards": ["catalog/nope"]}]`, "not one of the catalog's (catalog/metadata"},
 		"catalog tab card":   {`[{"name": "a", "cards": ["catalog/relations"]}]`, "not one of the catalog's"},
 		"twice":              {`[{"name": "a", "cards": ["argo/x", "argo/x"]}]`, "listed twice"},
-		"size":               {`[{"name": "a", "cards": [{"ref": "argo/x", "size": "huge"}]}]`, "size must be small"},
-		"tab size":           {`[{"name": "a", "tabs": [{"ref": "argo/x", "size": "full"}]}]`, "tabs have no size"},
+		"width":              {`[{"name": "a", "cards": [{"ref": "argo/x", "width": "huge"}]}]`, "width must be small"},
+		"tab width":          {`[{"name": "a", "tabs": [{"ref": "argo/x", "width": "full"}]}]`, "tabs have no width"},
+		"card width":         {`[{"name": "a", "cardWidth": "wide"}]`, "cardWidth: must be small"},
 		"tab heading":        {`[{"name": "a", "tabs": [{"heading": "X"}]}]`, "tabs have no headings"},
 		"heading and ref":    {`[{"name": "a", "cards": [{"heading": "X", "ref": "argo/x"}]}]`, "only a heading"},
 		"wildcard title":     {`[{"name": "a", "cards": [{"ref": "argo/*", "title": "X"}]}]`, "names one tab or card"},
 		"long title":         {`[{"name": "a", "cards": [{"ref": "argo/x", "title": "` + strings.Repeat("x", 41) + `"}]}]`, "longer than 40"},
-		"unknown item field": {`[{"name": "a", "cards": [{"ref": "argo/x", "width": 3}]}]`, "unknown field"},
+		"unknown item field": {`[{"name": "a", "cards": [{"ref": "argo/x", "size": 3}]}]`, "unknown field"},
 		"bad hide":           {`[{"name": "a", "hide": ["catalog/nope"]}]`, "hide: catalog/nope"},
 	} {
 		_, err := parseConfig([]byte(`{"entityPage": {"layouts": ` + tt.layouts + `}}`))
@@ -64,11 +66,11 @@ func TestLayoutConfig(t *testing.T) {
 
 func TestArrange(t *testing.T) {
 	avail := []item{
-		{Ref: "catalog/metadata", Size: "medium"},
-		{Ref: "argo/status", Size: "medium"},
-		{Ref: "argo/history", Size: "small"},
-		{Ref: "docs/summary", Size: "large"},
-		{Ref: "catalog/spec", Size: "full"},
+		{Ref: "catalog/metadata", Width: "medium"},
+		{Ref: "argo/status", Width: "medium"},
+		{Ref: "argo/history", Width: "small"},
+		{Ref: "docs/summary", Width: "large"},
+		{Ref: "catalog/spec", Width: "full"},
 	}
 	entries := func(s string) []layoutItem {
 		var out []layoutItem
@@ -81,23 +83,63 @@ func TestArrange(t *testing.T) {
 		entries, others string
 		hide            []string
 		want            string
+		cardWidth       string
 	}{
 		"nothing listed keeps the default": {`[]`, "", nil,
-			"catalog/metadata:medium argo/status:medium argo/history:small docs/summary:large catalog/spec:full"},
-		"listed first, others after": {`["docs/summary", {"ref": "catalog/metadata", "size": "small"}]`, "", nil,
-			"docs/summary:large catalog/metadata:small argo/status:medium argo/history:small catalog/spec:full"},
+			"catalog/metadata:medium argo/status:medium argo/history:small docs/summary:large catalog/spec:full", ""},
+		"listed first, others after": {`["docs/summary", {"ref": "catalog/metadata", "width": "small"}]`, "", nil,
+			"docs/summary:large catalog/metadata:small argo/status:medium argo/history:small catalog/spec:full", ""},
 		"others hidden": {`["argo/history", "catalog/spec"]`, "hide", nil,
-			"argo/history:small catalog/spec:full"},
-		"wildcard, an explicit ref keeps its place": {`[{"ref": "argo/*", "size": "full"}, "docs/summary", {"ref": "argo/history", "size": "small"}]`, "hide", nil,
-			"argo/status:full docs/summary:large argo/history:small"},
-		"hidden never shows": {`["argo/status"]`, "", []string{"argo/status", "catalog/*"},
-			"argo/history:small docs/summary:large"},
-		"missing refs are skipped": {`["ghost/x", "docs/summary"]`, "hide", nil, "docs/summary:large"},
+			"argo/history:small catalog/spec:full", ""},
+		"wildcard, an explicit ref keeps its place": {`[{"ref": "argo/*", "width": "full"}, "docs/summary", {"ref": "argo/history", "width": "small"}]`, "hide", nil,
+			"argo/status:full docs/summary:large argo/history:small", ""},
+		"hidden never shows": {`["argo/status"]`, "", []string{"argo/status", "catalog/*", ""},
+			"argo/history:small docs/summary:large", ""},
+		"missing refs are skipped": {`["ghost/x", "docs/summary"]`, "hide", nil, "docs/summary:large", ""},
 		"headings without cards dropped": {`[{"heading": "A"}, {"heading": "B"}, "argo/status", {"heading": "C"}, "ghost/x"]`, "hide", nil,
-			"#B argo/status:medium"},
+			"#B argo/status:medium", ""},
+		"cardWidth for cards not given one": {`["docs/summary", {"ref": "argo/status", "width": "fill"}]`, "", nil,
+			"docs/summary:small argo/status:fill catalog/metadata:small argo/history:small catalog/spec:small", "small"},
 	} {
-		if got := pageRefs(arrange(avail, entries(tt.entries), tt.others, tt.hide)); got != tt.want {
+		if got := pageRefs(arrange(avail, entries(tt.entries), tt.others, tt.cardWidth, tt.hide)); got != tt.want {
 			t.Errorf("%s:\n got %s\nwant %s", name, got, tt.want)
+		}
+	}
+}
+
+func TestFillRows(t *testing.T) {
+	for name, tt := range map[string]struct {
+		widths string // the cards' widths, # a heading
+		want   string // each fill card's columns, tablet/wide
+	}{
+		"after a medium":              {"medium fill", "1/3"},
+		"after a small":               {"small fill", "1/4"},
+		"after small and medium":      {"small medium fill", "2/1"},
+		"starting a row":              {"fill", "2/6"},
+		"after a full row":            {"full fill", "2/6"},
+		"after a large":               {"large fill", "2/2"},
+		"a card that does not fit":    {"medium large fill", "2/2"},
+		"a heading starts a row":      {"small # fill", "2/6"},
+		"two fills":                   {"small fill fill", "1/4 2/6"},
+		"tablet row of two then fill": {"small small fill", "2/2"},
+	} {
+		var cards []item
+		for _, w := range strings.Fields(tt.widths) {
+			if w == "#" {
+				cards = append(cards, item{Heading: "h"})
+				continue
+			}
+			cards = append(cards, item{Width: w})
+		}
+		fillRows(cards)
+		var got []string
+		for _, c := range cards {
+			if c.Width == widthFill {
+				got = append(got, fmt.Sprintf("%d/%d", c.Fill[0], c.Fill[1]))
+			}
+		}
+		if g := strings.Join(got, " "); g != tt.want {
+			t.Errorf("%s: %s, want %s", name, g, tt.want)
 		}
 	}
 }
@@ -106,7 +148,7 @@ func TestDefaultItems(t *testing.T) {
 	tabs, cards := defaultItems([]*extension{
 		{Plugin: "argo", ID: "status", Placement: "card"},
 		{Plugin: "docs", ID: "definition", Placement: "tab"},
-		{Plugin: "docs", ID: "summary", Placement: "card", Size: "full"},
+		{Plugin: "docs", ID: "summary", Placement: "card", Width: "full"},
 	})
 	if got := pageRefs(tabs); got != "catalog/relations catalog/dependencies docs/definition" {
 		t.Errorf("tabs %s", got)
@@ -119,13 +161,13 @@ func TestDefaultItems(t *testing.T) {
 func TestEntityPageLayout(t *testing.T) {
 	s, c := extServer(t)
 	c.set(func(c *extCore) {
-		c.answers["argo"] = strings.Replace(argoExtensions, `"kit": true}`, `"kit": true, "size": "small"}`, 1)
+		c.answers["argo"] = strings.Replace(argoExtensions, `"kit": true}`, `"kit": true, "width": "small"}`, 1)
 	})
 	cfg, err := parseConfig([]byte(`{"entityPage": {"layouts": [
 	  {"name": "apis", "match": {"kinds": ["api"]},
 	   "tabs": [{"ref": "docs/definition", "title": "API"}, "catalog/relations"], "hide": ["catalog/dependencies"]},
 	  {"name": "components", "match": {"kinds": ["component"]},
-	   "cards": [{"heading": "Operations"}, {"ref": "argo/status", "title": "Deploy state"}, {"heading": "About"}, "catalog/metadata"],
+	   "cards": [{"heading": "Operations"}, {"ref": "argo/status", "title": "Deploy state"}, {"heading": "About"}, {"ref": "catalog/metadata", "width": "fill"}],
 	   "others": "hide"}
 	]}}`))
 	if err != nil {
@@ -165,7 +207,7 @@ func TestEntityPageLayout(t *testing.T) {
 			`<h2>Deploy state</h2>`,
 			`data-title="Deploy state"`,
 			`<h2 class="cards-heading">About</h2>`,
-			`<section class="card card-medium" aria-label="Metadata">`,
+			`<section class="card card-fill fill-m2 fill-w6" aria-label="Metadata">`,
 		}
 		at := 0
 		for _, w := range want {

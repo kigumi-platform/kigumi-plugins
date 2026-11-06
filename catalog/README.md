@@ -190,7 +190,7 @@ Server-rendered HTML (the ui-shell plugin, when present, adds the frame and the 
 Other plugins add tabs and Overview cards to entity pages by providing `catalog-entity-ui.v1` ([contract](https://kigumi.sadman.xyz/kigumi/spec/capabilities/catalog-entity-ui.v1/openapi.yml)); installing such a plugin is all it takes. On each entity page the catalog asks core for the providers the user may access, takes each one's extension list (cached, asked again with `If-None-Match` every 10 s; on failure the last good list stays) and keeps those whose `match` selects the entity:
 
 - a `tab` is listed after Dependencies and opens its own page with the entity header;
-- a `card` is a titled box on the Overview tab, beside other plugins' cards. Its optional `size` (`small`, `medium`, the default, `large` or `full`) is how wide it asks to be; a layout can change it.
+- a `card` is a titled box on the Overview tab, beside other plugins' cards. Its optional `width` (`small`, `medium`, the default, `large`, `full` or `fill`) is how wide it asks to be; a layout can change it.
 
 Each extension's element gets a `kigumi` context before it is added: the entity, `entityRef`, its plugin's name and paths, `fetch` to the plugin's own API as the user, `navigate`, `entityPath`, `dialog.open` (a dialog over the whole page with another of the plugin's elements, which closes it with a result), `keymap.set` (a keyboard shortcut the page listens for, such as `mod+k`), `notify` (a short notice), `confirm` (a yes or no question in a dialog the page draws, optionally with one checkbox), `actions.register` (an item in the entity's ⋮ menu), the theme and the part of the element in view (`viewport`). Where it runs is the operator's choice per plugin (`isolation` in `kigumi.yml`):
 
@@ -204,7 +204,7 @@ The header shows the signed-in user, read from the `X-Kigumi-Identity` token for
 
 ### Entity page layout
 
-`entityPage.layouts` sets, per kind of entity, which tabs and Overview cards an entity page shows, in which order, at which size and under which title.
+`entityPage.layouts` sets, per kind of entity, which tabs and Overview cards an entity page shows, in which order, at which width and under which title.
 
 Without a layout for the entity, the page is the default one, the same as this layout:
 
@@ -215,14 +215,14 @@ Without a layout for the entity, the page is the default one, the same as this l
     - catalog/dependencies
     # then the extensions' tabs, in kigumi.yml plugin order, each plugin's in its own order
   cards:
-    - { ref: catalog/metadata, size: medium }
-    # then the extensions' cards, in the same order, at the size each asks for (medium if none)
-    - { ref: catalog/related, size: full }   # the relations table
-    - { ref: catalog/spec, size: full }
+    - { ref: catalog/metadata, width: medium }
+    # then the extensions' cards, in the same order, at the width each asks for (medium if none)
+    - { ref: catalog/related, width: full }   # the relations table
+    - { ref: catalog/spec, width: full }
   cardHeight: row                            # cards in a row as tall as the tallest
 ```
 
-Cards fill rows left to right in that order. A wide screen (1100 px and up) has six columns: `small` takes two, `medium` three, `large` four and `full` all six. A tablet (700 px and up) has two columns: `small` and `medium` take one, `large` and `full` both. A phone has one column.
+Cards fill rows left to right in that order. A wide screen (1100 px and up) has six columns: `small` takes two, `medium` three, `large` four and `full` all six. A tablet (700 px and up) has two columns: `small` and `medium` take one, `large` and `full` both. A phone has one column. `fill` takes what the cards before it in its row leave, or the whole row when it starts one.
 
 An example:
 
@@ -234,7 +234,7 @@ config:
         extends: apis                # everything but match from apis, then...
         match: { kinds: [api], owners: [team-payments] }
         cards:                       # ...its own cards instead
-          - { ref: pagerduty/oncall, size: small }
+          - { ref: pagerduty/oncall, width: small }
           - catalog-api-docs/summary
       - name: apis
         match: { kinds: [api] }
@@ -245,13 +245,13 @@ config:
           - catalog/metadata
           - catalog-api-docs/summary
           - { heading: Operations }
-          - { ref: argocd/*, size: full }
+          - { ref: argocd/*, width: full }
       - name: services
         match: { kinds: [component], types: [service], lifecycles: [production] }
         cardHeight: content
         cards:
-          - { ref: argocd/status, size: large }
-          - { ref: catalog/metadata, size: small, height: row }
+          - { ref: argocd/status, width: large }
+          - { ref: catalog/metadata, width: fill, height: row }
           - { ref: pagerduty/oncall, tone: warning }
         others: hide
       - name: default
@@ -268,10 +268,11 @@ config:
   The entity is matched as the catalog has it, not as the user may read it, so every user gets the same layout. A layout without `match` selects every entity, so it goes last. An entity no layout selects gets the default page.
 - `extends: <layout>` takes every field the layout leaves out, but `match`, from that layout (which may extend another). A list given replaces the other layout's, it is not added to it.
 - Tabs and cards are named `<plugin>/<id>`, or `<plugin>/*` for all of a plugin's, in their own order. The catalog's own are the tabs `catalog/relations` and `catalog/dependencies` and the cards `catalog/metadata`, `catalog/related` (the relations table) and `catalog/spec`. Overview is always the first tab.
-- An entry is a name or `{ref, size, height, tone, title}`. `size` (cards only) is `small`, `medium`, `large` or `full`, a third, half, two thirds or all of a row on a wide screen; it overrides the card's own. `height` (cards only) overrides the layout's `cardHeight` for the card. `tone` (cards only) gives the card a coloured edge, to point to it. `title` (1 to 40 characters) replaces the tab's or card's.
+- An entry is a name or `{ref, width, height, tone, title}`. `width` (cards only) is `small`, `medium`, `large`, `full` or `fill`; it overrides the layout's `cardWidth` and the card's own. `height` (cards only) overrides the layout's `cardHeight` for the card. `tone` (cards only) gives the card a coloured edge, to point to it. `title` (1 to 40 characters) replaces the tab's or card's.
 - `{heading: ...}` in `cards` starts a new row under a heading; a heading with no card under it is left out.
 - `others` is what happens to tabs and cards the layout does not list: `append` (the default) shows them after the listed ones, in the default order, so a newly installed plugin's appear; `hide` shows only the listed ones.
 - `hide` lists tabs and cards never to show. A hidden tab's page is not found.
+- `cardWidth`: the width of the cards the layout gives none, in place of their own.
 - `cardHeight`: `row` (the default) makes the cards in a row as tall as the tallest, `content` each as tall as its own content.
 - A layout never shows what the user could not see otherwise: the tabs and cards of a plugin the user may not access, that is down or whose `match` does not select the entity are left out wherever the layout puts them. So one layout serves every user, and naming a plugin that is not installed is not an error.
 

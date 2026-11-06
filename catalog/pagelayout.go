@@ -12,20 +12,21 @@ import (
 
 // Entity page layouts: the operator's choice (config entityPage) of which
 // tabs and Overview cards an entity page shows, in which order and at which
-// size. The catalog's own sections are tabs and cards like the extensions'
+// width. The catalog's own sections are tabs and cards like the extensions'
 // ("catalog/<id>"), so a layout places both. Layouts only arrange what the
 // user may see: an extension of a plugin the user may not access, or whose
 // plugin is down, is left out wherever a layout puts it.
 
-// Card sizes, the share of a row a card takes on a wide screen.
+// Card widths, the share of a row a card takes on a wide screen.
 const (
-	sizeSmall  = "small"  // a third
-	sizeMedium = "medium" // a half
-	sizeLarge  = "large"  // two thirds
-	sizeFull   = "full"   // the whole row
+	widthSmall  = "small"  // a third
+	widthMedium = "medium" // a half
+	widthLarge  = "large"  // two thirds
+	widthFull   = "full"   // the whole row
+	widthFill   = "fill"   // what the cards before it in its row leave
 )
 
-var cardSizes = []string{sizeSmall, sizeMedium, sizeLarge, sizeFull}
+var cardWidths = []string{widthSmall, widthMedium, widthLarge, widthFull, widthFill}
 
 // Card heights: as tall as the tallest card in its row (the default), or
 // as tall as its own content.
@@ -39,12 +40,12 @@ const (
 	maxBadge  = 30
 )
 
-// The catalog's own cards and tabs, in their default order and size.
+// The catalog's own cards and tabs, in their default order and width.
 var (
 	builtinCards = []item{
-		{Ref: "catalog/metadata", Title: "Metadata", Size: sizeMedium},
-		{Ref: "catalog/related", Title: "Relations", Size: sizeFull},
-		{Ref: "catalog/spec", Title: "Spec", Size: sizeFull},
+		{Ref: "catalog/metadata", Title: "Metadata", Width: widthMedium},
+		{Ref: "catalog/related", Title: "Relations", Width: widthFull},
+		{Ref: "catalog/spec", Title: "Spec", Width: widthFull},
 	}
 	builtinTabs = []item{
 		{Ref: "catalog/relations", Title: "Relations"},
@@ -79,6 +80,7 @@ type pageLayout struct {
 	Cards      []layoutItem `json:"cards"`
 	Others     string       `json:"others"`     // "append" (default) or "hide"
 	Hide       []string     `json:"hide"`       // refs never to show
+	CardWidth  string       `json:"cardWidth"`  // the width of cards it does not give one
 	CardHeight string       `json:"cardHeight"` // "row" (default) or "content"
 }
 
@@ -169,10 +171,10 @@ func (m *layoutMatch) everything() bool {
 }
 
 // layoutItem is one entry of a layout's tabs or cards: a ref, written alone
-// or with a size and title, or a heading that starts a row of cards.
+// or with a width and title, or a heading that starts a row of cards.
 type layoutItem struct {
 	Ref     string `json:"ref"`
-	Size    string `json:"size"`
+	Width    string `json:"width"`
 	Height  string `json:"height"`
 	Tone    string `json:"tone"`
 	Title   string `json:"title"`
@@ -235,6 +237,9 @@ func checkLayouts(ls []pageLayout) error {
 		}
 		if l.Others != "" && l.Others != "append" && l.Others != "hide" {
 			return fmt.Errorf("%s.others: must be append or hide, got %q", where, l.Others)
+		}
+		if l.CardWidth != "" && !slices.Contains(cardWidths, l.CardWidth) {
+			return fmt.Errorf("%s.cardWidth: must be small, medium, large, full or fill, got %q", where, l.CardWidth)
 		}
 		if l.CardHeight != "" && !slices.Contains(cardHeights, l.CardHeight) {
 			return fmt.Errorf("%s.cardHeight: must be row or content, got %q", where, l.CardHeight)
@@ -372,6 +377,9 @@ func resolveExtends(ls []pageLayout, names map[string]int) error {
 		if l.Others == "" {
 			l.Others = p.Others
 		}
+		if l.CardWidth == "" {
+			l.CardWidth = p.CardWidth
+		}
 		if l.CardHeight == "" {
 			l.CardHeight = p.CardHeight
 		}
@@ -400,7 +408,7 @@ func checkItems(where string, items []layoutItem, builtins []item, cards bool) e
 			if !cards {
 				return fmt.Errorf("%s: tabs have no headings", where)
 			}
-			if it.Ref != "" || it.Size != "" || it.Height != "" || it.Tone != "" || it.Title != "" {
+			if it.Ref != "" || it.Width != "" || it.Height != "" || it.Tone != "" || it.Title != "" {
 				return fmt.Errorf("%s: a heading entry has only a heading", where)
 			}
 			if n := utf8.RuneCountInString(it.Heading); n > maxHeading {
@@ -415,11 +423,11 @@ func checkItems(where string, items []layoutItem, builtins []item, cards bool) e
 			return fmt.Errorf("%s: %s is listed twice", where, it.Ref)
 		}
 		seen[it.Ref] = true
-		if it.Size != "" && (!cards || !slices.Contains(cardSizes, it.Size)) {
+		if it.Width != "" && (!cards || !slices.Contains(cardWidths, it.Width)) {
 			if !cards {
-				return fmt.Errorf("%s: %s: tabs have no size", where, it.Ref)
+				return fmt.Errorf("%s: %s: tabs have no width", where, it.Ref)
 			}
-			return fmt.Errorf("%s: %s: size must be small, medium, large or full, got %q", where, it.Ref, it.Size)
+			return fmt.Errorf("%s: %s: width must be small, medium, large, full or fill, got %q", where, it.Ref, it.Width)
 		}
 		if it.Height != "" && (!cards || !slices.Contains(cardHeights, it.Height)) {
 			if !cards {
@@ -470,21 +478,24 @@ func layoutFor(ls []pageLayout, e *Entity) *pageLayout {
 }
 
 // item is a tab or card on the page: one of the catalog's own (Ext nil) or
-// an extension's. Heading set makes it the heading of a row of cards.
+// an extension's. Heading set makes it the heading of a row of cards. Fill
+// is how many columns a fill card takes, on a tablet's two and on a wide
+// screen's six (see fillRows).
 type item struct {
-	Ref, Title, Size, Height, Tone, Heading string
-	Ext                                     *extension
+	Ref, Title, Width, Height, Tone, Heading string
+	Fill                                     [2]int
+	Ext                                      *extension
 }
 
 // Is reports whether the item is the catalog's own ref; for templates.
 func (it item) Is(ref string) bool { return it.Ref == ref }
 
 // arrange orders the available items (in their default order) as entries
-// say. Listed items come first, in the order listed, with the size and title
-// given; with others "hide" the rest are left out, otherwise they follow in
+// say. Listed items come first, in the order listed, with the width (else
+// cardWidth, when set) and title given; with others "hide" the rest are left out, otherwise they follow in
 // their default order. Hidden ones never show. A heading is kept only when a
 // card follows it before the next heading.
-func arrange(available []item, entries []layoutItem, others string, hide []string) []item {
+func arrange(available []item, entries []layoutItem, others, cardWidth string, hide []string) []item {
 	hidden := func(ref string) bool {
 		return slices.ContainsFunc(hide, func(p string) bool { return covers(p, ref) })
 	}
@@ -498,8 +509,11 @@ func arrange(available []item, entries []layoutItem, others string, hide []strin
 	var out []item
 	place := func(it item, en layoutItem) {
 		used[it.Ref] = true
-		if en.Size != "" {
-			it.Size = en.Size
+		switch {
+		case en.Width != "":
+			it.Width = en.Width
+		case cardWidth != "":
+			it.Width = cardWidth
 		}
 		it.Height, it.Tone = en.Height, en.Tone
 		if en.Title != "" {
@@ -558,9 +572,9 @@ func defaultItems(exts []*extension) (tabs, cards []item) {
 			tabs = append(tabs, it)
 			continue
 		}
-		it.Size = x.Size
-		if it.Size == "" {
-			it.Size = sizeMedium
+		it.Width = x.Width
+		if it.Width == "" {
+			it.Width = widthMedium
 		}
 		cards = append(cards, it)
 	}
@@ -574,12 +588,41 @@ func pageItems(ls []pageLayout, match *Entity, exts []*extension) (tabs, cards [
 	tabs, cards = defaultItems(exts)
 	if p := layoutFor(ls, match); p != nil {
 		l = *p
-		tabs, cards = arrange(tabs, l.Tabs, l.Others, l.Hide), arrange(cards, l.Cards, l.Others, l.Hide)
+		tabs, cards = arrange(tabs, l.Tabs, l.Others, "", l.Hide), arrange(cards, l.Cards, l.Others, l.CardWidth, l.Hide)
 	}
+	fillRows(cards)
 	if l.CardHeight == "" {
 		l.CardHeight = "row"
 	}
 	return tabs, cards, l
+}
+
+// fillRows sets how many columns each fill card takes: what the cards before
+// it in its row leave, or the whole row when it starts one. Cards are placed
+// as the grid places them: in order, a card that does not fit in what is
+// left of a row starting the next, a heading taking a row of its own.
+func fillRows(cards []item) {
+	cols := [2]int{2, 6} // a tablet's, a wide screen's
+	spans := map[string][2]int{widthSmall: {1, 2}, widthMedium: {1, 3}, widthLarge: {2, 4}, widthFull: {2, 6}}
+	var used [2]int
+	for i := range cards {
+		c := &cards[i]
+		for k, n := range cols {
+			if c.Heading != "" {
+				used[k] = 0
+				continue
+			}
+			span := spans[c.Width][k]
+			if c.Width == widthFill {
+				span = n - used[k]
+				c.Fill[k] = span
+			}
+			if used[k]+span > n {
+				used[k] = 0
+			}
+			used[k] = (used[k] + span) % n
+		}
+	}
 }
 
 // entityPageSchema is the config's entityPage in the manifest's
@@ -594,7 +637,7 @@ var entityPageSchema = func() map[string]any {
 	entry := func(cards bool) map[string]any {
 		props := map[string]any{"ref": ref, "title": text(maxTitle)}
 		if cards {
-			props["size"] = map[string]any{"enum": cardSizes}
+			props["width"] = map[string]any{"enum": cardWidths}
 			props["height"] = map[string]any{"enum": cardHeights}
 			props["tone"] = map[string]any{"enum": tones}
 			props["heading"] = text(maxHeading)
@@ -628,6 +671,7 @@ var entityPageSchema = func() map[string]any {
 						"name":       str(layoutNameRE.String()),
 						"extends":    str(layoutNameRE.String()),
 						"match":      match,
+						"cardWidth":  map[string]any{"enum": cardWidths},
 						"cardHeight": map[string]any{"enum": cardHeights, "default": "row"},
 						"tabs":       list(entry(false)),
 						"cards":      list(entry(true)),

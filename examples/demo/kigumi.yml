@@ -81,10 +81,10 @@ plugins:
             cards: [catalog-api-docs/summary, catalog/metadata]
           - name: services
             match: { kinds: [component], types: [service] }
-            cards: [{ ref: catalog/metadata, size: small }, { ref: catalog/related, size: large }]
+            cards: [{ ref: catalog/metadata, width: small }, { ref: catalog/related, width: large }, { ref: catalog-dagu/runs, width: fill }]
           - name: resources
             match: { kinds: [resource] }
-            cards: [{ ref: catalog/metadata, size: medium }, { ref: catalog/related, size: medium }]
+            cards: [{ ref: catalog/metadata, width: medium }, { ref: catalog/related, width: medium }]
         tones:                           # environments by label, then lifecycles
           - name: prod
             match: { labels: { env: prod } }
