@@ -12,6 +12,7 @@ First-party plugins for [kigumi](https://kigumi.sadman.xyz/kigumi), a minimal, p
 | [`auth-oidc`](auth-oidc/README.md) | `auth.v1` | in development | Single sign-on with any OpenID Connect provider (Keycloak, Authentik, Entra ID, Google, Dex): authorization code flow with PKCE, ID tokens verified with the standard library, server-side sessions. |
 | [`catalog`](catalog/README.md) | `catalog.v1` | in development | Software catalog merged from every catalog source, with a read-only UI at `/catalog`: entities, relations across sources, filters, graph and problems. Filters reads through `permission.v1` when a provider is installed. Requires `catalog-source.v1`. |
 | [`catalog-api-docs`](catalog-api-docs/README.md) | `catalog-entity-ui.v1` | in development | Definition tab on catalog `API` entities of type `openapi`, rendering `spec.definition` with a bundled [Scalar](https://scalar.com), read-only. |
+| [`catalog-dagu`](catalog-dagu/README.md) | `catalog-entity-ui.v1` | in development | Workflow runs card and Workflows tab on catalog entities, listing [Dagu](https://github.com/dagucloud/dagu) runs matched by labels built from the entity's fields, read-only. |
 | [`catalog-source-fs`](catalog-source-fs/README.md) | `catalog-source.v1` | in development | Catalog source: Backstage-compatible YAML files in a directory. |
 | [`catalog-source-git`](catalog-source-git/README.md) | `catalog-source.v1` | in development | Catalog source: Backstage-compatible YAML files in a git repository, cloned and fetched with the `git` CLI. |
 | [`permission-rbac`](permission-rbac/README.md) | `permission.v1` | in development | Roles, role bindings and allow/deny policies with CEL conditions, read from YAML files. Default deny; read-only policy UI at `/permissions`. |
@@ -26,7 +27,9 @@ sign-on through [Dex](https://dexidp.io) with auth-oidc, passwords with
 auth-basic, guests with auth-guest) on ui-shell's sign-in page, users, groups
 and software from the catalog-source-fs example catalog plus a component from
 a local git repository that refers to them, and permission-rbac policies from
-files and from the catalog. It needs only Go and git. Build core (`make build`
+files and from the catalog, and [Dagu](https://github.com/dagucloud/dagu)
+workflow runs on components with catalog-dagu. It needs only Go, git and curl.
+Build core (`make build`
 in the kigumi repo), then:
 
 ```sh

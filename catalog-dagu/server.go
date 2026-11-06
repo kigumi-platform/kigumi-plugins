@@ -1,0 +1,301 @@
+package main
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"regexp"
+	"sort"
+	"strings"
+	"sync/atomic"
+	"time"
+)
+
+const (
+	pluginVersion = "0.1.0"
+	defaultPrefix = "/catalog-dagu"
+	maxBodyBytes  = 1 << 20
+	capability    = "catalog-entity-ui.v1"
+	maxLabels     = 10
+	daguTimeout   = 5 * time.Second
+)
+
+// Dagu's own rules for label keys (at most 63 characters); values are
+// checked when an entity's labels are built (see labels.go).
+var labelKeyRE = regexp.MustCompile(`^[a-z0-9][a-z0-9_.-]{0,62}$`)
+
+// config is the plugin's configuration from kigumi.yml.
+type config struct {
+	// URL is Dagu's base URL, for its API; UIURL is where links to runs go,
+	// URL when not set.
+	URL   string `json:"url"`
+	UIURL string `json:"uiUrl"`
+	// TokenFile holds a Dagu API key, read on each request so it can be
+	// rotated in place. A viewer key is enough.
+	TokenFile string `json:"tokenFile"`
+	// Labels are the Dagu labels an entity's runs carry, each a template of
+	// the entity's fields (see labels.go).
+	Labels map[string]string `json:"labels"`
+	// Match selects the entities that get the card and tab, as an extension
+	// match of catalog-entity-ui.v1. Components when not set.
+	Match *match `json:"match"`
+
+	labels []label // Labels, read and sorted by key
+}
+
+type match struct {
+	Kinds       []string          `json:"kinds,omitempty"`
+	Types       []string          `json:"types,omitempty"`
+	Annotations map[string]string `json:"annotations,omitempty"`
+}
+
+// readConfig checks raw and reads its templates.
+func readConfig(raw []byte) (*config, error) {
+	if t := bytes.TrimSpace(raw); len(t) == 0 || t[0] != '{' {
+		return nil, errors.New("invalid config: a JSON object is required")
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	var c config
+	if err := dec.Decode(&c); err != nil {
+		return nil, fmt.Errorf("invalid config: %w", err)
+	}
+	if dec.More() {
+		return nil, errors.New("invalid config: trailing data")
+	}
+	var err error
+	if c.URL, err = baseURL("url", c.URL); err != nil {
+		return nil, err
+	}
+	if c.UIURL == "" {
+		c.UIURL = c.URL
+	} else if c.UIURL, err = baseURL("uiUrl", c.UIURL); err != nil {
+		return nil, err
+	}
+	switch n := len(c.Labels); {
+	case n == 0:
+		return nil, errors.New("invalid config: labels: at least one label is required")
+	case n > maxLabels:
+		return nil, fmt.Errorf("invalid config: labels: at most %d", maxLabels)
+	}
+	for key, tmpl := range c.Labels {
+		if !labelKeyRE.MatchString(key) {
+			return nil, fmt.Errorf("invalid config: labels: %q is not a Dagu label key (lowercase letters, digits, '_', '.', '-', at most 63)", key)
+		}
+		parts, err := parseTemplate(tmpl)
+		if err != nil {
+			return nil, fmt.Errorf("invalid config: labels.%s: %v", key, err)
+		}
+		c.labels = append(c.labels, label{key, parts})
+	}
+	sort.Slice(c.labels, func(i, j int) bool { return c.labels[i].key < c.labels[j].key })
+	if c.Match == nil {
+		c.Match = &match{Kinds: []string{"component"}}
+	}
+	return &c, nil
+}
+
+// baseURL checks an http(s) URL without query or fragment and drops its
+// trailing slash.
+func baseURL(field, s string) (string, error) {
+	u, err := url.Parse(s)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+		return "", fmt.Errorf("invalid config: %s: an http or https URL without query or fragment is required", field)
+	}
+	return strings.TrimRight(s, "/"), nil
+}
+
+// extensionsFor is the catalog-entity-ui.v1 answer for c: the runs card,
+// and the Workflows tab with every run. Both are plain markup, drawn with
+// the page's kit.
+func extensionsFor(c *config) []byte {
+	return mustJSON(map[string]any{"items": []any{
+		map[string]any{
+			"id":        "runs",
+			"title":     "Workflow runs",
+			"placement": "card",
+			"module":    "/assets/runs.js",
+			"element":   "catalog-dagu-runs",
+			"match":     c.Match,
+			"kit":       true,
+		},
+		map[string]any{
+			"id":        "workflows",
+			"title":     "Workflows",
+			"placement": "tab",
+			"module":    "/assets/runs.js",
+			"element":   "catalog-dagu-workflows",
+			"match":     c.Match,
+			"kit":       true,
+		},
+	}})
+}
+
+func mustJSON(v any) []byte {
+	b, err := json.Marshal(v)
+	if err != nil {
+		panic(err)
+	}
+	return b
+}
+
+// state is what the current config makes: the config and the extension
+// answer with its ETag.
+type state struct {
+	cfg        *config
+	extensions []byte
+	etag       string
+}
+
+type server struct {
+	token [sha256.Size]byte // sha256 of the bearer token, compared in constant time
+	mux   *http.ServeMux
+	state atomic.Pointer[state]
+
+	// core is core's local URL for catalog.v1 calls; coreToken our token.
+	core      string
+	coreToken string
+	client    *http.Client
+}
+
+func newServer(token string) *server {
+	s := &server{token: sha256.Sum256([]byte(token)), coreToken: token, client: &http.Client{Timeout: daguTimeout}}
+	s.mux = http.NewServeMux()
+	s.mux.HandleFunc("GET /_kigumi/manifest", s.handleManifest)
+	s.mux.HandleFunc("GET /_kigumi/health", s.handleHealth)
+	s.mux.HandleFunc("PUT /_kigumi/config", s.handleConfig)
+	s.mux.HandleFunc("GET /_kigumi/cap/"+capability+"/extensions", s.handleExtensions)
+	s.mux.HandleFunc("/_kigumi/", func(w http.ResponseWriter, r *http.Request) {
+		writeError(w, http.StatusNotFound, "not_found", "no such endpoint")
+	})
+	s.mux.HandleFunc("/", s.serveUI)
+	return s
+}
+
+// ServeHTTP checks the bearer token on every request before routing.
+func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if !s.tokenOK(r) {
+		w.Header().Set("WWW-Authenticate", "Bearer")
+		writeError(w, http.StatusUnauthorized, "unauthorized", "missing or invalid plugin token")
+		return
+	}
+	s.mux.ServeHTTP(w, r)
+}
+
+func (s *server) tokenOK(r *http.Request) bool {
+	h := r.Header.Get("Authorization")
+	const prefix = "Bearer "
+	if len(h) <= len(prefix) || !strings.EqualFold(h[:len(prefix)], prefix) {
+		return false
+	}
+	got := sha256.Sum256([]byte(h[len(prefix):]))
+	return subtle.ConstantTimeCompare(got[:], s.token[:]) == 1
+}
+
+func writeJSON(w http.ResponseWriter, code int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(code)
+	json.NewEncoder(w).Encode(v)
+}
+
+func writeError(w http.ResponseWriter, code int, errCode, msg string) {
+	writeJSON(w, code, map[string]any{"error": map[string]string{"code": errCode, "message": msg}})
+}
+
+// applyConfig checks raw and makes it the current config.
+func (s *server) applyConfig(raw []byte) error {
+	c, err := readConfig(raw)
+	if err != nil {
+		return err
+	}
+	ext := extensionsFor(c)
+	sum := sha256.Sum256(ext)
+	s.state.Store(&state{cfg: c, extensions: ext, etag: `"` + hex.EncodeToString(sum[:8]) + `"`})
+	return nil
+}
+
+func (s *server) handleConfig(w http.ResponseWriter, r *http.Request) {
+	raw, err := io.ReadAll(io.LimitReader(r.Body, maxBodyBytes))
+	if err == nil {
+		err = s.applyConfig(raw)
+	}
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_config", err.Error())
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *server) handleHealth(w http.ResponseWriter, r *http.Request) {
+	if s.state.Load() == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"status": "not configured"})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+// handleExtensions answers with no extensions until the plugin is
+// configured.
+func (s *server) handleExtensions(w http.ResponseWriter, r *http.Request) {
+	st := s.state.Load()
+	if st == nil {
+		writeJSON(w, http.StatusOK, map[string]any{"items": []any{}})
+		return
+	}
+	h := w.Header()
+	h.Set("ETag", st.etag)
+	if r.Header.Get("If-None-Match") == st.etag {
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
+	h.Set("Content-Type", "application/json")
+	w.Write(st.extensions)
+}
+
+var stringList = map[string]any{"type": "array", "items": map[string]any{"type": "string"}}
+
+func (s *server) handleManifest(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]any{
+		"apiVersion":  "kigumi/v1",
+		"name":        "catalog-dagu",
+		"version":     pluginVersion,
+		"description": "Dagu workflow runs on catalog entities: a card on the Overview and a Workflows tab",
+		"provides":    []string{capability},
+		"requires":    []string{"catalog.v1"},
+		"mount":       defaultPrefix,
+		"public":      []string{"/assets/"}, // the elements, loaded by sandboxed frames
+		"configSchema": map[string]any{
+			"type":                 "object",
+			"additionalProperties": false,
+			"required":             []string{"url", "labels"},
+			"properties": map[string]any{
+				"url":       map[string]any{"type": "string", "pattern": "^https?://"},
+				"uiUrl":     map[string]any{"type": "string", "pattern": "^https?://"},
+				"tokenFile": map[string]any{"type": "string", "minLength": 1},
+				"labels": map[string]any{
+					"type":                 "object",
+					"minProperties":        1,
+					"maxProperties":        maxLabels,
+					"propertyNames":        map[string]any{"pattern": labelKeyRE.String()},
+					"additionalProperties": map[string]any{"type": "string", "minLength": 1},
+				},
+				"match": map[string]any{
+					"type":                 "object",
+					"additionalProperties": false,
+					"properties": map[string]any{
+						"kinds":       stringList,
+						"types":       stringList,
+						"annotations": map[string]any{"type": "object", "additionalProperties": map[string]any{"type": "string"}},
+					},
+				},
+			},
+		},
+	})
+}
