@@ -46,28 +46,41 @@ function duration(start, end) {
   return `${Math.floor(secs / 3600)}h ${Math.floor((secs % 3600) / 60)}m`;
 }
 
-function row(r) {
+// row draws a run. clocks gets what tick keeps current: how long ago it
+// started and, until it ends, how long it has run.
+function row(r, clocks) {
   const start = date(r.startedAt);
   const end = date(r.finishedAt);
   const link = el("a", r.dag, { href: r.url, target: "_blank", rel: "noopener" });
   const status = el("span", r.status.replaceAll("_", " "), { class: `k-badge ${TONES[r.status] ?? ""}`.trim() });
   const started = start ? el("time", ago(start), { datetime: start.toISOString(), title: start.toLocaleString() }) : "";
+  const took = el("td", duration(start, end), end ? { title: `Ended ${end.toLocaleString()}` } : {});
   const tr = el("tr");
-  for (const cell of [link, status, started, duration(start, end)]) {
+  for (const cell of [link, status, started]) {
     const td = el("td");
     td.append(cell);
     tr.append(td);
   }
+  tr.append(took);
+  if (start) clocks?.push({ started, took: end ? null : took, start });
   return tr;
 }
 
-function table(runs) {
+// tick brings the clocks up to date, changing only text that differs.
+function tick(clocks) {
+  const set = (node, text) => node.textContent !== text && (node.textContent = text);
+  for (const c of clocks) {
+    set(c.started, ago(c.start));
+    if (c.took) set(c.took, duration(c.start, null));
+  }
+}
+
+function table() {
   const head = el("tr");
   for (const h of ["Workflow", "Status", "Started", "Duration"]) head.append(el("th", h));
   const thead = el("thead");
   thead.append(head);
   const tbody = el("tbody");
-  tbody.append(...runs.map(row));
   const t = el("table");
   t.append(thead, tbody);
   return [t, tbody];
@@ -83,6 +96,8 @@ class Runs extends HTMLElement {
   #none = null;
   #refresh = { idle: 0, running: 0 };
   #timer = 0;
+  #clocks = [];
+  #clock = 0;
 
   // limit is how many runs a page holds; more says whether to page.
   get limit() {
@@ -96,6 +111,7 @@ class Runs extends HTMLElement {
     if (!this.kigumi) return;
     if (this.#started) {
       this.#schedule();
+      this.#startClock();
       return;
     }
     this.#started = true;
@@ -108,6 +124,8 @@ class Runs extends HTMLElement {
 
   disconnectedCallback() {
     clearTimeout(this.#timer);
+    clearInterval(this.#clock);
+    this.#clock = 0;
   }
 
   async #page(cursor) {
@@ -130,7 +148,7 @@ class Runs extends HTMLElement {
     const labels = el("p", null, { class: "k-muted" });
     labels.append("Runs labelled ", el("code", first.selector.replaceAll(",", ", ")));
     this.#runs = first.runs;
-    const [t, tbody] = table([]);
+    const [t, tbody] = table();
     this.#tbody = tbody;
     this.#none = el("p", "No runs yet.", { class: "k-muted" });
     const parts = [this.#none, t];
@@ -157,11 +175,20 @@ class Runs extends HTMLElement {
   #draw() {
     this.#none.hidden = this.#runs.length > 0;
     this.#tbody.closest("table").hidden = this.#runs.length === 0;
-    this.#tbody.replaceChildren(...this.#runs.map(row));
+    this.#clocks = [];
+    this.#tbody.replaceChildren(...this.#runs.map((r) => row(r, this.#clocks)));
+    this.#startClock();
+  }
+
+  // startClock keeps the times shown current, in the page alone: it never
+  // asks the API.
+  #startClock() {
+    if (this.#clock || !this.#tbody) return;
+    this.#clock = setInterval(() => tick(this.#clocks), 1000);
   }
 
   // schedule asks again after the configured time, sooner while a shown
-  // run is not over; never while the page is hidden.
+  // run is not over.
   #schedule() {
     clearTimeout(this.#timer);
     const active = this.#runs.some((r) => ACTIVE.has(r.status));
@@ -172,10 +199,6 @@ class Runs extends HTMLElement {
 
   async #tick() {
     if (!this.isConnected) return;
-    if (document.visibilityState === "hidden") {
-      document.addEventListener("visibilitychange", () => this.#tick(), { once: true });
-      return;
-    }
     try {
       const page = await this.#page();
       // The newest page replaces the runs it covers; older ones loaded
