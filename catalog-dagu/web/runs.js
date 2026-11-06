@@ -119,7 +119,7 @@ function row(r, clocks, actions) {
   }
   tr.append(took);
   if (actions) {
-    const td = el("td");
+    const td = el("td", null, { class: "k-actions" });
     td.append(actions(r));
     tr.append(td);
   }
@@ -139,7 +139,7 @@ function tick(clocks) {
 function table() {
   const head = el("tr");
   for (const h of ["Workflow", "Status", "Started", "Duration"]) head.append(el("th", h));
-  head.append(el("th", null, { "aria-label": "Actions" }));
+  head.append(el("th", null, { class: "k-actions", "aria-label": "Actions" }));
   const thead = el("thead");
   thead.append(head);
   const tbody = el("tbody");

@@ -208,6 +208,17 @@ tr:last-child > td {
   border-bottom: 0;
 }
 
+/* A row's actions, such as its .k-menu: the last column, as narrow as its
+   content and at the row's end. <th class="k-actions"> and <td class="k-actions"> */
+th.k-actions,
+td.k-actions {
+  width: 1%;
+  padding-block: 0.25rem;
+  padding-inline-end: 0.4rem;
+  text-align: right;
+  white-space: nowrap;
+}
+
 /* ---- forms ---- */
 
 form {
