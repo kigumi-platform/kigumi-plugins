@@ -58,9 +58,9 @@ catalog-dagu-run { display: block; }
 .stage { position: relative; display: grid; min-height: 0; }
 .zoom { position: absolute; right: .75rem; bottom: .75rem; display: inline-flex; align-items: center; background: var(--k-surface, var(--k-bg)); border: 1px solid var(--k-line); border-radius: var(--k-radius); box-shadow: 0 2px 8px rgb(0 0 0 / .12); overflow: hidden; }
 .zoom button { min-width: 2rem; margin: 0; padding: .3rem .55rem; font: inherit; font-size: .85rem; color: var(--k-fg); background: none; border: 0; border-radius: 0; cursor: pointer; filter: none; }
-.zoom button:hover { background: var(--k-soft); }
-.zoom button[aria-pressed="true"] { color: var(--k-primary); }
-.zoom .level { min-width: 3.4rem; color: var(--k-muted); font-variant-numeric: tabular-nums; }
+.zoom button:hover:enabled { background: var(--k-soft); }
+.zoom button:disabled { color: var(--k-muted); opacity: .6; cursor: default; }
+.zoom .level { min-width: 3.4rem; font-variant-numeric: tabular-nums; }
 .zoom[hidden] { display: none; }
 .run-canvas.panning { cursor: grabbing; user-select: none; }
 .run-canvas { position: relative; display: flex; overflow: auto; min-height: 0; background-image: radial-gradient(color-mix(in oklab, var(--k-line) 80%, transparent) 1px, transparent 1px); background-size: 18px 18px; border-radius: var(--k-radius); }
@@ -358,7 +358,9 @@ class Run extends HTMLElement {
     };
     const fit = zbtn("Fit", "Fit to the pane", () => this.#setZoom(0));
     level.addEventListener("click", () => this.#setZoom(1));
-    zoom.append(zbtn("−", "Zoom out", () => this.#zoomBy(-1)), level, zbtn("+", "Zoom in", () => this.#zoomBy(1)), fit);
+    const out = zbtn("−", "Zoom out", () => this.#zoomBy(-1));
+    const into = zbtn("+", "Zoom in", () => this.#zoomBy(1));
+    zoom.append(out, level, into, fit);
     const stage = el("div", null, { class: "stage" });
     stage.append(canvas, zoom);
     const side = el("aside", null, { class: "side", id: "run-side", "aria-live": "polite" });
@@ -375,7 +377,7 @@ class Run extends HTMLElement {
       this.#select(null);
     });
     this.replaceChildren(style, root);
-    this.#parts = { head, error, canvas, side, body, toggle, zoom, level, fit };
+    this.#parts = { head, error, canvas, side, body, toggle, zoom, level, fit, out, into };
     this.#showSide(this.#open);
     this.#render();
     this.#clock = setInterval(() => this.#tickClock(), 1000);
@@ -443,7 +445,7 @@ class Run extends HTMLElement {
   // fit scales the graph: to #zoom, or, at 0, down to fit the pane (never
   // up). It is kept as the pane is resized.
   #fit() {
-    const { canvas, zoom, level, fit } = this.#parts;
+    const { canvas, zoom, level, fit, out, into } = this.#parts;
     const g = canvas.querySelector(".fit");
     zoom.hidden = !g?.querySelector(".graph");
     if (!g) return;
@@ -454,8 +456,12 @@ class Run extends HTMLElement {
       z = Math.max(ZOOM_MIN, Math.min(1, room[0] / g.scrollWidth, room[1] / g.scrollHeight));
     }
     g.style.zoom = String(z);
+    // A button that would change nothing is off.
     level.textContent = `${Math.round(z * 100)}%`;
-    fit.setAttribute("aria-pressed", String(!this.#zoom));
+    level.disabled = z === 1;
+    fit.disabled = !this.#zoom;
+    out.disabled = z <= ZOOM_MIN;
+    into.disabled = z >= ZOOM_MAX;
     if (!this.#resize) {
       this.#resize = new ResizeObserver(() => {
         if (!this.#zoom) this.#fit();
@@ -473,7 +479,7 @@ class Run extends HTMLElement {
     x ??= canvas.clientWidth / 2;
     y ??= canvas.clientHeight / 2;
     const at = [(canvas.scrollLeft + x) / was, (canvas.scrollTop + y) / was];
-    this.#zoom = z && Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, z));
+    this.#zoom = z && Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, Math.round(z * 100) / 100));
     this.#fit();
     const now = Number(g?.style.zoom) || 1;
     canvas.scrollLeft = at[0] * now - x;
