@@ -1,0 +1,6 @@
+# Labelled for no entity: catalog-dagu shows it nowhere.
+description: Clean up old artifacts
+labels: [team=platform]
+steps:
+  - name: clean
+    command: echo cleaning

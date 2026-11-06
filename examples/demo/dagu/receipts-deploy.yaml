@@ -1,0 +1,13 @@
+# Builds, tests and deploys receipts to production. Its labels are the ones
+# catalog-dagu builds for the receipts entity (kigumi.yml): service from the
+# name, env from the env label.
+description: Build, test and deploy receipts to production
+labels: [service=receipts, env=prod]
+schedule: "*/10 * * * *"
+steps:
+  - name: build
+    command: sh -c 'echo building receipts; sleep 2'
+  - name: test
+    command: sh -c 'echo running tests; sleep 3'
+  - name: deploy
+    command: sh -c 'echo deploying to prod; sleep 2'

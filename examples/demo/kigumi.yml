@@ -4,9 +4,10 @@
 # (catalog-source-fs reading the example catalog and catalog-source-git
 # following a local repository that run.sh creates), permission-rbac with
 # policies from files and from the catalog, and the plugin access check on.
-# Start it with ./run.sh, which builds the plugins and Dex, creates the users,
-# the repository and the OIDC client secret file, starts Dex and runs core
-# from this directory. It needs only Go and git (and the kigumi binary).
+# Start it with ./run.sh, which builds the plugins, Dex and Dagu, creates the
+# users, the repository and the OIDC client secret file, starts Dex and Dagu
+# (whose workflow runs catalog-dagu shows) and runs core from this directory.
+# It needs only Go, git and curl (and the kigumi binary).
 #
 #   Sign in with Dex         carol@example.com / carolpass  (group dev)
 #   Username and password    alice / alicepass (admins), bob / bobpass1 (dev)
@@ -121,6 +122,15 @@ plugins:
 
   - name: catalog-api-docs       # Definition tab and summary card on catalog APIs (payments-api)
     run: ../../catalog-api-docs/bin/catalog-api-docs
+
+  - name: catalog-dagu           # Dagu workflow runs on components (receipts, receipts-dev)
+    run: ../../catalog-dagu/bin/catalog-dagu
+    config:
+      url: http://127.0.0.1:8090  # Dagu, started by run.sh with the DAGs in dagu/
+      tokenFile: data/dagu-token  # a viewer API key, created by run.sh
+      labels:                     # the Dagu labels an entity's runs carry
+        service: "{name}"
+        env: "{labels.env}"
 
   - name: ui-shell
     run: ../../ui-shell/bin/ui-shell

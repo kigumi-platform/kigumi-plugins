@@ -1,0 +1,8 @@
+# Runs the integration tests against the dev environment: the runs of the
+# receipts-dev entity.
+description: Integration tests on dev
+labels: [service=receipts-dev, env=dev]
+schedule: "*/15 * * * *"
+steps:
+  - name: test
+    command: sh -c 'echo integration tests; sleep 2'
