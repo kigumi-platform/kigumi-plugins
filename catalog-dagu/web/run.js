@@ -97,12 +97,6 @@ catalog-dagu-run { display: block; }
 @media (max-width: 52rem) { .run-body, .run-body.closed { grid-template-columns: 1fr; grid-template-rows: minmax(16rem, 1fr) auto; } .run-main { border-right: 0; border-bottom: 1px solid var(--k-line); } .side { padding-left: 0; } }
 `;
 
-// sideOpen is whether the details pane starts shown: when there is room.
-// The frame cannot keep the user's choice: it has no storage of its own.
-function sideOpen() {
-  return matchMedia("(min-width: 64rem)").matches;
-}
-
 function el(tag, text, attrs = {}) {
   const e = document.createElement(tag);
   if (text != null) e.textContent = text;
@@ -257,7 +251,7 @@ class Run extends HTMLElement {
   #outputs = new Map(); // step name -> outputs answer
   #parts = null;
   #resize = null;
-  #open = sideOpen(); // whether the details pane is shown
+  #open = false; // whether the details pane is shown: at first not
 
   connectedCallback() {
     if (!this.kigumi || this.#parts) return;
