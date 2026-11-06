@@ -24,8 +24,8 @@ const ACTIVE = new Set(["running", "queued", "waiting", "not_started", "retrying
 const HANDLERS = { init: "On init", success: "On success", failure: "On failure", abort: "On abort", exit: "On exit", wait: "On wait" };
 
 // Graph geometry, in pixels.
-const NODE_W = 176;
-const NODE_H = 58;
+const NODE_W = 200;
+const NODE_H = 42;
 const GAP_X = 56;
 const GAP_Y = 18;
 const WAY_H = 10; // the room an edge takes passing a column
@@ -67,21 +67,27 @@ catalog-dagu-run { display: block; }
 .run-canvas:focus-visible { outline: 2px solid var(--k-primary); outline-offset: -2px; }
 .fit { margin: auto; }
 .graph { position: relative; }
-.graph svg { position: absolute; inset: 0; overflow: visible; pointer-events: none; }
+.graph > svg { position: absolute; inset: 0; overflow: visible; pointer-events: none; }
 .edge { fill: none; stroke: color-mix(in oklab, var(--k-muted) 55%, transparent); stroke-width: 1.5; }
 .edge.done { stroke: color-mix(in oklab, var(--k-ok) 70%, transparent); }
 .edge.lit { stroke: var(--k-primary); stroke-width: 2; }
-.node { position: absolute; box-sizing: border-box; width: ${NODE_W}px; height: ${NODE_H}px; display: flex; flex-direction: column; justify-content: center; align-items: stretch; gap: .1rem; margin: 0; padding: .5rem .7rem; text-align: left; font: inherit; color: var(--k-fg); background: var(--k-surface, var(--k-bg)); border: 1px solid var(--k-line); border-left: 4px solid var(--tone); border-radius: var(--k-radius); box-shadow: 0 1px 2px rgb(0 0 0 / .08); cursor: pointer; filter: none; transition: box-shadow .15s, border-color .15s; }
-.node:hover { box-shadow: 0 4px 14px rgb(0 0 0 / .14); }
-.node[aria-pressed="true"] { border-color: var(--k-primary); border-left-color: var(--tone); box-shadow: 0 0 0 2px color-mix(in oklab, var(--k-primary) 45%, transparent); }
-.node .name { overflow: hidden; text-align: left; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
-.node .sub { overflow: hidden; text-align: left; text-overflow: ellipsis; white-space: nowrap; color: var(--k-muted); font-size: .78rem; }
-.node.active { animation: pulse 1.2s ease-in-out infinite; }
-.node.faded { opacity: .55; }
-@keyframes pulse { 50% { border-left-color: color-mix(in oklab, var(--tone) 35%, transparent); } }
+.node { position: absolute; box-sizing: border-box; width: ${NODE_W}px; height: ${NODE_H}px; display: flex; align-items: center; gap: .55rem; margin: 0; padding: 0 .75rem; text-align: left; font: inherit; font-size: .875rem; color: var(--k-fg); background: light-dark(var(--k-surface, var(--k-bg)), color-mix(in oklab, var(--k-surface, var(--k-bg)), white 5%)); border: 1px solid light-dark(color-mix(in oklab, var(--k-fg) 13%, transparent), color-mix(in oklab, var(--k-fg) 16%, transparent)); border-radius: 8px; box-shadow: 0 1px 2px light-dark(rgb(0 0 0 / .06), rgb(0 0 0 / .4)); cursor: pointer; filter: none; transition: box-shadow .15s, border-color .15s; }
+.node:hover { border-color: color-mix(in oklab, var(--k-fg) 28%, transparent); box-shadow: 0 4px 12px light-dark(rgb(0 0 0 / .1), rgb(0 0 0 / .5)); }
+.node.t-danger { border-color: color-mix(in oklab, var(--k-danger) 50%, transparent); }
+.node.spin { border-color: color-mix(in oklab, var(--k-info) 55%, transparent); }
+.node[aria-pressed="true"] { border-color: var(--k-primary); box-shadow: 0 0 0 3px color-mix(in oklab, var(--k-primary) 22%, transparent); }
+.node .icon { flex: none; width: 16px; height: 16px; color: var(--tone); }
+.node .name { flex: 1; min-width: 0; overflow: hidden; text-align: left; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+.node .time { flex: none; color: var(--k-muted); font-size: .75rem; font-variant-numeric: tabular-nums; }
+.node.t-danger .name { color: var(--k-danger); }
+.node.spin .icon { animation: spin 1s linear infinite; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.node.faded { opacity: .6; }
+.node.faded .name { font-weight: 400; color: var(--k-muted); }
+@keyframes spin { to { transform: rotate(360deg); } }
 .t-info { --tone: var(--k-info); } .t-ok { --tone: var(--k-ok); } .t-danger { --tone: var(--k-danger); } .t-warning { --tone: var(--k-warning); } .t-muted { --tone: color-mix(in oklab, var(--k-muted) 60%, transparent); }
 .handlers { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; padding: 0 0 1rem ${PAD}px; color: var(--k-muted); font-size: .8rem; }
-.handlers .node { position: static; height: auto; width: auto; max-width: ${NODE_W}px; }
+.handlers .node { position: static; width: auto; max-width: ${NODE_W}px; }
 .timeline { flex: 1; align-self: start; display: grid; grid-template-columns: minmax(8rem, 12rem) 1fr; align-items: center; gap: .35rem 1rem; padding: .5rem 1rem 1rem 0; }
 .timeline .axis { grid-column: 2; position: relative; height: 1.2rem; color: var(--k-muted); font-size: .75rem; border-bottom: 1px solid var(--k-line); }
 .timeline .axis span { position: absolute; transform: translateX(-50%); white-space: nowrap; }
@@ -108,6 +114,30 @@ catalog-dagu-run { display: block; }
 .side .out .k { font-family: var(--k-mono, monospace); font-size: .8rem; }
 @media (max-width: 52rem) { .run-body, .run-body.closed { grid-template-columns: 1fr; grid-template-rows: minmax(16rem, 1fr) auto; } .run-main { border-right: 0; border-bottom: 1px solid var(--k-line); } .side { padding-left: 0; } }
 `;
+
+// ICONS draw a status in a 16px circle: a shape for each, so it does not
+// rest on colour alone.
+const ICONS = {
+  ok: '<circle cx="8" cy="8" r="7.5" fill="currentColor"/><path d="M4.8 8.2l2.1 2.1 4.3-4.5" fill="none" stroke="#fff" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>',
+  danger: '<circle cx="8" cy="8" r="7.5" fill="currentColor"/><path d="M5.6 5.6l4.8 4.8M10.4 5.6l-4.8 4.8" stroke="#fff" stroke-width="1.7" stroke-linecap="round"/>',
+  warning: '<circle cx="8" cy="8" r="7.5" fill="currentColor"/><path d="M8 4.4v4.4" stroke="#fff" stroke-width="1.7" stroke-linecap="round"/><circle cx="8" cy="11.2" r="1" fill="#fff"/>',
+  running: '<circle cx="8" cy="8" r="6.5" fill="none" stroke="currentColor" stroke-opacity=".25" stroke-width="2"/><path d="M8 1.5a6.5 6.5 0 0 1 6.5 6.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>',
+  waiting: '<circle cx="8" cy="8" r="6.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-dasharray="2.6 2.4"/>',
+  skipped: '<circle cx="8" cy="8" r="6.5" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M4 12L12 4" stroke="currentColor" stroke-width="1.6"/>',
+  idle: '<circle cx="8" cy="8" r="6.5" fill="none" stroke="currentColor" stroke-width="1.6"/>',
+};
+
+function icon(status) {
+  const kind =
+    { running: "running", retrying: "running", queued: "waiting", waiting: "waiting", skipped: "skipped", not_started: "idle" }[status] ??
+    (tone(status) === "muted" ? "idle" : tone(status));
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("viewBox", "0 0 16 16");
+  svg.setAttribute("class", "icon");
+  svg.setAttribute("aria-hidden", "true");
+  svg.innerHTML = ICONS[kind] ?? ICONS.idle;
+  return svg;
+}
 
 function el(tag, text, attrs = {}) {
   const e = document.createElement(tag);
@@ -538,16 +568,17 @@ class Run extends HTMLElement {
     const start = date(s.startedAt);
     const end = date(s.finishedAt);
     const active = ACTIVE.has(s.status);
-    const sub = start ? `${label(s.status)} · ${duration(start, end)}` : label(s.status);
     const b = el("button", null, {
       type: "button",
-      class: `node t-${tone(s.status)}${active ? " active" : ""}${s.status === "skipped" || s.status === "not_started" ? " faded" : ""} ${extra}`.trim(),
+      class: `node t-${tone(s.status)}${s.status === "running" || s.status === "retrying" ? " spin" : ""}${s.status === "skipped" || s.status === "not_started" ? " faded" : ""} ${extra}`.trim(),
       "aria-pressed": String(this.#selected === key),
       "data-key": key,
-      title: s.description || s.name,
     });
-    const subEl = el("span", sub, { class: "sub", "data-clock": active && start ? key : null });
-    b.append(el("span", s.name, { class: "name" }), subEl);
+    // The icon says how the step went (its name in the tooltip), the end
+    // how long it took. The clock keeps a running step's time current.
+    b.title = `${s.name}: ${label(s.status)}${s.description ? ` · ${s.description}` : ""}`;
+    const time = el("span", start ? duration(start, end) : "", { class: "time", "data-clock": active && start ? key : null });
+    b.append(icon(s.status), el("span", s.name, { class: "name" }), el("span", label(s.status), { class: "sr" }), time);
     b.addEventListener("click", (e) => {
       e.stopPropagation();
       this.#select(this.#selected === key ? null : key);
