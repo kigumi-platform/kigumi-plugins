@@ -250,9 +250,8 @@ config:
         match: { kinds: [component], types: [service], lifecycles: [production] }
         cardHeight: content
         cards:
-          - { ref: argocd/status, width: large }
-          - { ref: catalog/metadata, width: fill, height: row }
-          - { ref: pagerduty/oncall, tone: warning }
+          - [{ ref: argocd/status, width: large }, { ref: catalog/metadata, height: row }]
+          - [{ ref: pagerduty/oncall, tone: warning }, argocd/history]
         others: hide
       - name: default
         hide: [catalog/spec]
@@ -269,6 +268,7 @@ config:
 - `extends: <layout>` takes every field the layout leaves out, but `match`, from that layout (which may extend another). A list given replaces the other layout's, it is not added to it.
 - Tabs and cards are named `<plugin>/<id>`, or `<plugin>/*` for all of a plugin's, in their own order. The catalog's own are the tabs `catalog/relations` and `catalog/dependencies` and the cards `catalog/metadata`, `catalog/related` (the relations table) and `catalog/spec`. Overview is always the first tab.
 - An entry is a name or `{ref, width, height, tone, title}`. `width` (cards only) is `small`, `medium`, `large`, `full` or `fill`; it overrides the layout's `cardWidth` and the card's own. `height` (cards only) overrides the layout's `cardHeight` for the card. `tone` (cards only) gives the card a coloured edge, to point to it. `title` (1 to 40 characters) replaces the tab's or card's.
+- A list in `cards` is a row: its cards share a row of their own, and the next card starts a new one. A card given a width takes its columns and the others share what is left, so `[a, b]` is half and half and `[{ref: a, width: small}, b]` a third and two thirds; the card's own width and `cardWidth` do not apply. A row has 1 to 6 cards, which must fit in a wide screen's six columns. On a tablet a row's cards wrap two to a row, and a card alone in a row takes all of it.
 - `{heading: ...}` in `cards` starts a new row under a heading; a heading with no card under it is left out.
 - `others` is what happens to tabs and cards the layout does not list: `append` (the default) shows them after the listed ones, in the default order, so a newly installed plugin's appear; `hide` shows only the listed ones.
 - `hide` lists tabs and cards never to show. A hidden tab's page is not found.

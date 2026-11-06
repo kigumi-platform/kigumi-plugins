@@ -49,6 +49,13 @@ func TestLayoutConfig(t *testing.T) {
 		"twice":              {`[{"name": "a", "cards": ["argo/x", "argo/x"]}]`, "listed twice"},
 		"width":              {`[{"name": "a", "cards": [{"ref": "argo/x", "width": "huge"}]}]`, "width must be small"},
 		"tab width":          {`[{"name": "a", "tabs": [{"ref": "argo/x", "width": "full"}]}]`, "tabs have no width"},
+		"row in tabs":        {`[{"name": "a", "tabs": [["argo/x"]]}]`, "tabs have no rows"},
+		"empty row":          {`[{"name": "a", "cards": [[]]}]`, "a row has 1 to 6 cards"},
+		"row in a row":       {`[{"name": "a", "cards": [[["argo/x"]]]}]`, "not rows"},
+		"heading in a row":   {`[{"name": "a", "cards": [[{"heading": "X"}]]}]`, "a row has no headings"},
+		"row too wide":       {`[{"name": "a", "cards": [[{"ref": "argo/x", "width": "large"}, {"ref": "argo/y", "width": "medium"}]]}]`, "take 7 columns"},
+		"no room in a row":   {`[{"name": "a", "cards": [[{"ref": "argo/x", "width": "full"}, "argo/y"]]}]`, "take 7 columns"},
+		"twice across rows":  {`[{"name": "a", "cards": [["argo/x"], ["argo/x"]]}]`, "listed twice"},
 		"card width":         {`[{"name": "a", "cardWidth": "wide"}]`, "cardWidth: must be small"},
 		"tab heading":        {`[{"name": "a", "tabs": [{"heading": "X"}]}]`, "tabs have no headings"},
 		"heading and ref":    {`[{"name": "a", "cards": [{"heading": "X", "ref": "argo/x"}]}]`, "only a heading"},
@@ -98,6 +105,10 @@ func TestArrange(t *testing.T) {
 		"missing refs are skipped": {`["ghost/x", "docs/summary"]`, "hide", nil, "docs/summary:large", ""},
 		"headings without cards dropped": {`[{"heading": "A"}, {"heading": "B"}, "argo/status", {"heading": "C"}, "ghost/x"]`, "hide", nil,
 			"#B argo/status:medium", ""},
+		"a row keeps only the widths given": {`[["docs/summary", {"ref": "argo/status", "width": "small"}], "argo/history"]`, "hide", nil,
+			"docs/summary argo/status:small argo/history:large", "large"},
+		"a row's wildcard": {`[["argo/*", "catalog/metadata"]]`, "hide", nil,
+			"argo/status argo/history catalog/metadata", ""},
 		"cardWidth for cards not given one": {`["docs/summary", {"ref": "argo/status", "width": "fill"}]`, "", nil,
 			"docs/summary:small argo/status:fill catalog/metadata:small argo/history:small catalog/spec:small", "small"},
 	} {
@@ -107,36 +118,65 @@ func TestArrange(t *testing.T) {
 	}
 }
 
-func TestFillRows(t *testing.T) {
+func TestLayoutRows(t *testing.T) {
 	for name, tt := range map[string]struct {
-		widths string // the cards' widths, # a heading
-		want   string // each fill card's columns, tablet/wide
+		cards string // widths, - for none, # a heading, [ ] around a layout's row
+		want  string // each card's columns on a tablet/a wide screen, or . when
+		// its width says, ^ when it starts a row
 	}{
-		"after a medium":              {"medium fill", "1/3"},
-		"after a small":               {"small fill", "1/4"},
-		"after small and medium":      {"small medium fill", "2/1"},
-		"starting a row":              {"fill", "2/6"},
-		"after a full row":            {"full fill", "2/6"},
-		"after a large":               {"large fill", "2/2"},
-		"a card that does not fit":    {"medium large fill", "2/2"},
-		"a heading starts a row":      {"small # fill", "2/6"},
-		"two fills":                   {"small fill fill", "1/4 2/6"},
-		"tablet row of two then fill": {"small small fill", "2/2"},
+		"widths alone":                 {"medium small", ". ."},
+		"fill after a medium":          {"medium fill", ". 1/3"},
+		"fill after a small":           {"small fill", ". 1/4"},
+		"fill after small and medium":  {"small medium fill", ". . 2/1"},
+		"fill starting a row":          {"fill", "2/6"},
+		"fill after a full row":        {"full fill", ". 2/6"},
+		"fill after a large":           {"large fill", ". 2/2"},
+		"fill after a card that wraps": {"medium large fill", ". . 2/2"},
+		"fill after a heading":         {"small # fill", ". # 2/6"},
+		"two fills":                    {"small fill fill", ". 1/4 2/6"},
+		"fill after a tablet's row":    {"small small fill", ". . 2/2"},
+		"a row shares its columns":     {"[- -]", "^1/3 1/3"},
+		"three share":                  {"[- - -]", "^1/2 1/2 1/2"},
+		"four share unevenly":          {"[- - - -]", "^1/2 1/2 1/1 1/1"},
+		"widths in a row":              {"[small -]", "^1/2 1/4"},
+		"fill in a row":                {"[small fill]", "^1/2 1/4"},
+		"a card alone in a row":        {"[-]", "^2/6"},
+		"a small card alone":           {"[small]", "^2/2"},
+		"rows one after another":       {"[- -] [-]", "^1/3 1/3 ^2/6"},
+		"the card after a row":         {"[small] medium small", "^2/2 ^. ."},
+		"fill after a row":             {"[small] fill", "^2/2 ^2/6"},
+		"a row after cards":            {"small [-]", ". ^2/6"},
 	} {
 		var cards []item
-		for _, w := range strings.Fields(tt.widths) {
-			if w == "#" {
+		row := 0
+		for i, w := range strings.Fields(strings.NewReplacer("[", " [ ", "]", " ] ").Replace(tt.cards)) {
+			switch w {
+			case "[":
+				row = i + 1
+			case "]":
+				row = 0
+			case "#":
 				cards = append(cards, item{Heading: "h"})
-				continue
+			case "-":
+				cards = append(cards, item{row: row})
+			default:
+				cards = append(cards, item{Width: w, row: row})
 			}
-			cards = append(cards, item{Width: w})
 		}
-		fillRows(cards)
+		layoutRows(cards)
 		var got []string
 		for _, c := range cards {
-			if c.Width == widthFill {
-				got = append(got, fmt.Sprintf("%d/%d", c.Fill[0], c.Fill[1]))
+			g := "."
+			switch {
+			case c.Heading != "":
+				g = "#"
+			case c.Span[1] != 0:
+				g = fmt.Sprintf("%d/%d", c.Span[0], c.Span[1])
 			}
+			if c.Start {
+				g = "^" + g
+			}
+			got = append(got, g)
 		}
 		if g := strings.Join(got, " "); g != tt.want {
 			t.Errorf("%s: %s, want %s", name, g, tt.want)
@@ -207,7 +247,7 @@ func TestEntityPageLayout(t *testing.T) {
 			`<h2>Deploy state</h2>`,
 			`data-title="Deploy state"`,
 			`<h2 class="cards-heading">About</h2>`,
-			`<section class="card card-fill fill-m2 fill-w6" aria-label="Metadata">`,
+			`<section class="card span-m2 span-w6" aria-label="Metadata">`,
 		}
 		at := 0
 		for _, w := range want {

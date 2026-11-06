@@ -81,7 +81,9 @@ plugins:
             cards: [catalog-api-docs/summary, catalog/metadata]
           - name: services
             match: { kinds: [component], types: [service] }
-            cards: [{ ref: catalog/metadata, width: small }, { ref: catalog/related, width: large }, { ref: catalog-dagu/runs, width: fill }]
+            cards:
+              - [{ ref: catalog/metadata, width: small }, catalog/related]
+              - [catalog-dagu/runs]
           - name: resources
             match: { kinds: [resource] }
             cards: [{ ref: catalog/metadata, width: medium }, { ref: catalog/related, width: medium }]

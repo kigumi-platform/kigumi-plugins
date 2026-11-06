@@ -28,6 +28,18 @@ const (
 
 var cardWidths = []string{widthSmall, widthMedium, widthLarge, widthFull, widthFill}
 
+// The columns of a tablet and of a wide screen, and how many of each a card
+// of a width takes. A row of cards has at most maxRow.
+var (
+	cols  = [2]int{2, wideCols}
+	spans = map[string][2]int{widthSmall: {1, 2}, widthMedium: {1, 3}, widthLarge: {2, 4}, widthFull: {2, 6}}
+)
+
+const (
+	wideCols = 6
+	maxRow   = 6
+)
+
 // Card heights: as tall as the tallest card in its row (the default), or
 // as tall as its own content.
 var cardHeights = []string{"row", "content"}
@@ -171,19 +183,26 @@ func (m *layoutMatch) everything() bool {
 }
 
 // layoutItem is one entry of a layout's tabs or cards: a ref, written alone
-// or with a width and title, or a heading that starts a row of cards.
+// or with a width and title, a heading that starts a row of cards, or a row
+// of cards, written as a list of entries.
 type layoutItem struct {
-	Ref     string `json:"ref"`
-	Width    string `json:"width"`
-	Height  string `json:"height"`
-	Tone    string `json:"tone"`
-	Title   string `json:"title"`
-	Heading string `json:"heading"`
+	Ref     string       `json:"ref"`
+	Width   string       `json:"width"`
+	Height  string       `json:"height"`
+	Tone    string       `json:"tone"`
+	Title   string       `json:"title"`
+	Heading string       `json:"heading"`
+	Row     []layoutItem `json:"-"`
 }
 
 func (it *layoutItem) UnmarshalJSON(b []byte) error {
-	if s := bytes.TrimSpace(b); len(s) > 0 && s[0] == '"' {
+	s := bytes.TrimSpace(b)
+	if len(s) > 0 && s[0] == '"' {
 		return json.Unmarshal(b, &it.Ref)
+	}
+	if len(s) > 0 && s[0] == '[' {
+		it.Row = []layoutItem{} // an empty row is still a row, for checkRow
+		return json.Unmarshal(b, &it.Row)
 	}
 	type plain layoutItem
 	dec := json.NewDecoder(bytes.NewReader(b))
@@ -402,11 +421,25 @@ func checkItems(where string, items []layoutItem, builtins []item, cards bool) e
 	if len(items) > maxLayoutItems {
 		return fmt.Errorf("%s: at most %d entries", where, maxLayoutItems)
 	}
-	seen := map[string]bool{}
+	return checkEntries(where, items, builtins, cards, map[string]bool{}, false)
+}
+
+// checkEntries checks the entries of a layout's tabs or cards or, inRow, of
+// a row of cards. seen holds the refs met so far.
+func checkEntries(where string, items []layoutItem, builtins []item, cards bool, seen map[string]bool, inRow bool) error {
 	for _, it := range items {
+		if it.Row != nil {
+			if err := checkRow(where, it.Row, builtins, cards, seen, inRow); err != nil {
+				return err
+			}
+			continue
+		}
 		if it.Heading != "" {
 			if !cards {
 				return fmt.Errorf("%s: tabs have no headings", where)
+			}
+			if inRow {
+				return fmt.Errorf("%s: a row has no headings", where)
 			}
 			if it.Ref != "" || it.Width != "" || it.Height != "" || it.Tone != "" || it.Title != "" {
 				return fmt.Errorf("%s: a heading entry has only a heading", where)
@@ -453,6 +486,30 @@ func checkItems(where string, items []layoutItem, builtins []item, cards bool) e
 	return nil
 }
 
+// checkRow checks a row of cards: 1 to maxRow cards that fit in a wide
+// screen's columns, a card without a width or with fill taking at least one.
+func checkRow(where string, row []layoutItem, builtins []item, cards bool, seen map[string]bool, inRow bool) error {
+	switch {
+	case !cards:
+		return fmt.Errorf("%s: tabs have no rows", where)
+	case inRow:
+		return fmt.Errorf("%s: a row holds cards, not rows", where)
+	case len(row) == 0 || len(row) > maxRow:
+		return fmt.Errorf("%s: a row has 1 to %d cards", where, maxRow)
+	}
+	if err := checkEntries(where, row, builtins, cards, seen, true); err != nil {
+		return err
+	}
+	cols := 0
+	for _, it := range row {
+		cols += max(spans[it.Width][1], 1)
+	}
+	if cols > wideCols {
+		return fmt.Errorf("%s: a row's cards take %d columns, more than a wide screen's %d", where, cols, wideCols)
+	}
+	return nil
+}
+
 func checkRef(where, ref string, builtins []item) error {
 	if !itemRefRE.MatchString(ref) {
 		return fmt.Errorf("%s: %q: want <plugin>/<id> or <plugin>/*", where, ref)
@@ -478,13 +535,17 @@ func layoutFor(ls []pageLayout, e *Entity) *pageLayout {
 }
 
 // item is a tab or card on the page: one of the catalog's own (Ext nil) or
-// an extension's. Heading set makes it the heading of a row of cards. Fill
-// is how many columns a fill card takes, on a tablet's two and on a wide
-// screen's six (see fillRows).
+// an extension's. Heading set makes it the heading of a row of cards. Span
+// is how many columns a card takes on a tablet and on a wide screen when the
+// layout works it out (a fill card's, a row's cards), else zero; Start makes
+// a card start a new row (see layoutRows). row is the row of the layout the
+// card is in, if any.
 type item struct {
 	Ref, Title, Width, Height, Tone, Heading string
-	Fill                                     [2]int
+	Span                                     [2]int
+	Start                                    bool
 	Ext                                      *extension
+	row                                      int
 }
 
 // Is reports whether the item is the catalog's own ref; for templates.
@@ -492,25 +553,30 @@ func (it item) Is(ref string) bool { return it.Ref == ref }
 
 // arrange orders the available items (in their default order) as entries
 // say. Listed items come first, in the order listed, with the width (else
-// cardWidth, when set) and title given; with others "hide" the rest are left out, otherwise they follow in
-// their default order. Hidden ones never show. A heading is kept only when a
-// card follows it before the next heading.
+// cardWidth, when set; in a row, only the width given) and title given;
+// with others "hide" the rest are left out, otherwise they follow in their
+// default order. Hidden ones never show. A heading is kept only when a card
+// follows it before the next heading.
 func arrange(available []item, entries []layoutItem, others, cardWidth string, hide []string) []item {
 	hidden := func(ref string) bool {
 		return slices.ContainsFunc(hide, func(p string) bool { return covers(p, ref) })
 	}
 	explicit := map[string]bool{}
 	for _, en := range entries {
-		if en.Heading == "" && !wildcard(en.Ref) {
-			explicit[en.Ref] = true
+		for _, e := range append([]layoutItem{en}, en.Row...) {
+			if e.Ref != "" && !wildcard(e.Ref) {
+				explicit[e.Ref] = true
+			}
 		}
 	}
 	used := map[string]bool{}
 	var out []item
+	row, rows := 0, 0 // the row being placed, the rows so far
 	place := func(it item, en layoutItem) {
 		used[it.Ref] = true
+		it.row = row
 		switch {
-		case en.Width != "":
+		case en.Width != "" || row > 0:
 			it.Width = en.Width
 		case cardWidth != "":
 			it.Width = cardWidth
@@ -526,8 +592,16 @@ func arrange(available []item, entries []layoutItem, others, cardWidth string, h
 		}
 		out = append(out, it)
 	}
-	for _, en := range entries {
+	var add func(en layoutItem)
+	add = func(en layoutItem) {
 		switch {
+		case en.Row != nil:
+			rows++
+			row = rows
+			for _, e := range en.Row {
+				add(e)
+			}
+			row = 0
 		case en.Heading != "":
 			out = append(out, item{Heading: en.Heading})
 		case wildcard(en.Ref):
@@ -541,6 +615,9 @@ func arrange(available []item, entries []layoutItem, others, cardWidth string, h
 				place(available[i], en)
 			}
 		}
+	}
+	for _, en := range entries {
+		add(en)
 	}
 	if others != "hide" {
 		for _, it := range available {
@@ -590,38 +667,92 @@ func pageItems(ls []pageLayout, match *Entity, exts []*extension) (tabs, cards [
 		l = *p
 		tabs, cards = arrange(tabs, l.Tabs, l.Others, "", l.Hide), arrange(cards, l.Cards, l.Others, l.CardWidth, l.Hide)
 	}
-	fillRows(cards)
+	layoutRows(cards)
 	if l.CardHeight == "" {
 		l.CardHeight = "row"
 	}
 	return tabs, cards, l
 }
 
-// fillRows sets how many columns each fill card takes: what the cards before
-// it in its row leave, or the whole row when it starts one. Cards are placed
-// as the grid places them: in order, a card that does not fit in what is
-// left of a row starting the next, a heading taking a row of its own.
-func fillRows(cards []item) {
-	cols := [2]int{2, 6} // a tablet's, a wide screen's
-	spans := map[string][2]int{widthSmall: {1, 2}, widthMedium: {1, 3}, widthLarge: {2, 4}, widthFull: {2, 6}}
-	var used [2]int
-	for i := range cards {
+// layoutRows works out the columns the layout decides, as the grid places
+// cards: in order, a card that does not fit in what is left of a row
+// starting the next, a heading taking a row of its own. A fill card takes
+// what the cards before it in its row leave, or the whole row when it
+// starts one. A layout's row starts a row, and so does the card after it.
+func layoutRows(cards []item) {
+	var used [2]int // of the current row, on a tablet and on a wide screen
+	for i := 0; i < len(cards); {
 		c := &cards[i]
-		for k, n := range cols {
-			if c.Heading != "" {
-				used[k] = 0
-				continue
+		switch {
+		case c.Heading != "":
+			used = [2]int{}
+			i++
+		case c.row != 0:
+			j := i + 1
+			for j < len(cards) && cards[j].row == c.row {
+				j++
 			}
-			span := spans[c.Width][k]
-			if c.Width == widthFill {
-				span = n - used[k]
-				c.Fill[k] = span
+			rowSpans(cards[i:j])
+			c.Start, used = true, [2]int{}
+			i = j
+		default:
+			if i > 0 && cards[i-1].row != 0 {
+				c.Start = true
 			}
-			if used[k]+span > n {
-				used[k] = 0
+			for k, n := range cols {
+				span := spans[c.Width][k]
+				if c.Width == widthFill {
+					span = n - used[k]
+					c.Span[k] = span
+				}
+				if used[k]+span > n {
+					used[k] = 0
+				}
+				used[k] = (used[k] + span) % n
 			}
-			used[k] = (used[k] + span) % n
+			i++
 		}
+	}
+}
+
+// rowSpans shares the columns among the cards of a layout's row. On a wide
+// screen a card with a width takes its columns and the others (no width, or
+// fill) share the rest, the first ones taking a column more when they do not
+// divide evenly. On a tablet the row wraps as cards do, but a card alone
+// takes the whole row and a fill or unsized card what is left of it.
+func rowSpans(row []item) {
+	fixed, flex := 0, 0
+	for _, c := range row {
+		if s, ok := spans[c.Width]; ok {
+			fixed += s[1]
+		} else {
+			flex++
+		}
+	}
+	left := max(wideCols-fixed, 0)
+	used := 0 // on a tablet
+	for i := range row {
+		c := &row[i]
+		if s, ok := spans[c.Width]; ok {
+			c.Span = s
+		} else {
+			c.Span[1] = max(left/flex, 1)
+			if flex--; left%(flex+1) > 0 {
+				c.Span[1]++
+			}
+			left -= c.Span[1]
+			c.Span[0] = cols[0] - used
+			if len(row) > 1 && c.Width == "" {
+				c.Span[0] = 1
+			}
+		}
+		if len(row) == 1 {
+			c.Span[0] = cols[0]
+		}
+		if used+c.Span[0] > cols[0] {
+			used = 0
+		}
+		used = (used + c.Span[0]) % cols[0]
 	}
 }
 
@@ -674,9 +805,10 @@ var entityPageSchema = func() map[string]any {
 						"cardWidth":  map[string]any{"enum": cardWidths},
 						"cardHeight": map[string]any{"enum": cardHeights, "default": "row"},
 						"tabs":       list(entry(false)),
-						"cards":      list(entry(true)),
-						"others":     map[string]any{"enum": []string{"append", "hide"}, "default": "append"},
-						"hide":       list(ref),
+						"cards": list(map[string]any{"anyOf": []any{entry(true),
+							map[string]any{"type": "array", "minItems": 1, "maxItems": maxRow, "items": entry(true)}}}),
+						"others": map[string]any{"enum": []string{"append", "hide"}, "default": "append"},
+						"hide":   list(ref),
 					},
 				},
 			},

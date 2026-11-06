@@ -70,8 +70,9 @@ a.k-badge.warn:hover { text-decoration: none; border-color: var(--k-danger); }
 /* Overview cards, the catalog's and extensions', in the order and sizes the
    entity's layout gives: one column on phones, two on tablets, and on wide
    screens six, of which a small card takes two, medium three, large four,
-   full all and fill what the cards before it in its row leave (fill-m<n>
-   on tablets, fill-w<n> on wide screens, from fillRows). Cards in a row are as tall as the tallest (row) or as their
+   full all. The columns the layout works out (fill cards, a layout's rows)
+   are span-m<n> on tablets and span-w<n> on wide screens, and row-start
+   starts a row (layoutRows). Cards in a row are as tall as the tallest (row) or as their
    own content (content), as the layout or the card says. */
 .cards { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--k-gap); margin: var(--k-gap) 0; }
 .card { min-width: 0; padding: .9rem 1rem; background: var(--k-surface); border: 1px solid var(--k-line); border-radius: var(--k-radius); }
@@ -91,20 +92,22 @@ a.k-badge.warn:hover { text-decoration: none; border-color: var(--k-danger); }
 @media (min-width: 700px) {
   .cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .card-large { grid-column: 1 / -1; }
-  .fill-m1 { grid-column: span 1; }
-  .fill-m2 { grid-column: span 2; }
+  .span-m1 { grid-column: auto / span 1; }
+  .span-m2 { grid-column: auto / span 2; }
+  .row-start { grid-column-start: 1; }
 }
 @media (min-width: 1100px) {
   .cards { grid-template-columns: repeat(6, minmax(0, 1fr)); }
-  .card-small { grid-column: span 2; }
-  .card-medium { grid-column: span 3; }
-  .card-large { grid-column: span 4; }
-  .fill-w1 { grid-column: span 1; }
-  .fill-w2 { grid-column: span 2; }
-  .fill-w3 { grid-column: span 3; }
-  .fill-w4 { grid-column: span 4; }
-  .fill-w5 { grid-column: span 5; }
-  .fill-w6 { grid-column: span 6; }
+  .card-small { grid-column: auto / span 2; }
+  .card-medium { grid-column: auto / span 3; }
+  .card-large { grid-column: auto / span 4; }
+  .span-w1 { grid-column: auto / span 1; }
+  .span-w2 { grid-column: auto / span 2; }
+  .span-w3 { grid-column: auto / span 3; }
+  .span-w4 { grid-column: auto / span 4; }
+  .span-w5 { grid-column: auto / span 5; }
+  .span-w6 { grid-column: auto / span 6; }
+  .row-start { grid-column-start: 1; }
 }
 .ext { min-width: 0; }
 .ext-frame { display: block; width: 100%; height: 0; border: 0; background: transparent; }
