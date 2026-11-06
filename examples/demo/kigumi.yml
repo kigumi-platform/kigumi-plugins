@@ -81,7 +81,6 @@ plugins:
             cards: [catalog-api-docs/summary, catalog/metadata]
           - name: services
             match: { kinds: [component], types: [service] }
-            cardHeight: content
             cards: [{ ref: catalog/metadata, size: small }, { ref: catalog/related, size: large }]
           - name: resources
             match: { kinds: [resource] }
