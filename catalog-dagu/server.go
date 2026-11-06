@@ -33,10 +33,10 @@ var labelKeyRE = regexp.MustCompile(`^[a-z0-9][a-z0-9_.-]{0,62}$`)
 
 // config is the plugin's configuration from kigumi.yml.
 type config struct {
-	// URL is Dagu's base URL, for its API; UIURL is where links to runs go,
-	// URL when not set.
-	URL   string `json:"url"`
-	UIURL string `json:"uiUrl"`
+	// URL is where the plugin reaches Dagu's API; ExternalURL is where users
+	// reach Dagu, for links to runs, URL when not set.
+	URL         string `json:"url"`
+	ExternalURL string `json:"externalUrl"`
 	// TokenFile holds a Dagu API key, read on each request so it can be
 	// rotated in place. A viewer key is enough.
 	TokenFile string `json:"tokenFile"`
@@ -74,9 +74,9 @@ func readConfig(raw []byte) (*config, error) {
 	if c.URL, err = baseURL("url", c.URL); err != nil {
 		return nil, err
 	}
-	if c.UIURL == "" {
-		c.UIURL = c.URL
-	} else if c.UIURL, err = baseURL("uiUrl", c.UIURL); err != nil {
+	if c.ExternalURL == "" {
+		c.ExternalURL = c.URL
+	} else if c.ExternalURL, err = baseURL("externalUrl", c.ExternalURL); err != nil {
 		return nil, err
 	}
 	switch n := len(c.Labels); {
@@ -276,9 +276,9 @@ func (s *server) handleManifest(w http.ResponseWriter, r *http.Request) {
 			"additionalProperties": false,
 			"required":             []string{"url", "labels"},
 			"properties": map[string]any{
-				"url":       map[string]any{"type": "string", "pattern": "^https?://"},
-				"uiUrl":     map[string]any{"type": "string", "pattern": "^https?://"},
-				"tokenFile": map[string]any{"type": "string", "minLength": 1},
+				"url":         map[string]any{"type": "string", "pattern": "^https?://"},
+				"externalUrl": map[string]any{"type": "string", "pattern": "^https?://"},
+				"tokenFile":   map[string]any{"type": "string", "minLength": 1},
 				"labels": map[string]any{
 					"type":                 "object",
 					"minProperties":        1,

@@ -196,7 +196,7 @@ func (s *server) daguRuns(ctx context.Context, c *config, sel string, limit int,
 			StartedAt:  d.StartedAt,
 			FinishedAt: d.FinishedAt,
 			Trigger:    d.TriggerType,
-			URL:        c.UIURL + "/dag-runs/" + url.PathEscape(d.Name) + "/" + url.PathEscape(d.DAGRunID),
+			URL:        c.ExternalURL + "/dag-runs/" + url.PathEscape(d.Name) + "/" + url.PathEscape(d.DAGRunID),
 		})
 	}
 	return ans, nil

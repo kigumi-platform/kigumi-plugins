@@ -48,7 +48,7 @@ plugins:
 | `url` | required | Dagu's base URL, for its API. |
 | `labels` | required | Dagu label key to template, 1 to 10. Keys are Dagu label keys: lowercase letters, digits, `_`, `.`, `-`. |
 | `tokenFile` | none | A file holding a Dagu API key, read on each request, so it can be rotated in place. A key with the `viewer` role is enough: it lists runs but cannot start them. |
-| `uiUrl` | `url` | Where links to runs go, when users reach Dagu at another address. |
+| `externalUrl` | `url` | The address users reach Dagu at, for links to runs, when it is not `url` (an internal address, say). |
 | `match` | `{kinds: [component]}` | The entities that get the card and tab: `kinds`, `types` and `annotations`, as in a `catalog-entity-ui.v1` extension. |
 
 Create the key in Dagu under API keys, or with its API: `POST /api/v1/api-keys` with `{"name": "kigumi", "role": "viewer", "allowedSurfaces": ["rest_api"], "attributionClass": "service_account"}`.

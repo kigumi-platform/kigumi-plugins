@@ -64,15 +64,15 @@ func TestManifestConfigHealth(t *testing.T) {
 		`{"x":1}`:                     "unknown field",
 		"{} {}":                       "trailing data",
 		`{"labels": {"a": "{name}"}}`: "url",
-		`{"url": "ftp://x", "labels": {"a": "{name}"}}`:           "url",
-		`{"url": "http://x?y", "labels": {"a": "{name}"}}`:        "url",
-		`{"url": "http://x", "uiUrl": "x", "labels": {"a": "b"}}`: "uiUrl",
-		`{"url": "http://x"}`:                                     "at least one label",
-		`{"url": "http://x", "labels": {"Bad Key": "{name}"}}`:    "not a Dagu label key",
-		`{"url": "http://x", "labels": {"a": "{nope}"}}`:          "unknown field {nope}",
-		`{"url": "http://x", "labels": {"a": "{name"}}`:           "without '}'",
-		`{"url": "http://x", "labels": {"a": "name}"}}`:           "without '{'",
-		`{"url": "http://x", "labels": {"a": ""}}`:                "empty",
+		`{"url": "ftp://x", "labels": {"a": "{name}"}}`:                 "url",
+		`{"url": "http://x?y", "labels": {"a": "{name}"}}`:              "url",
+		`{"url": "http://x", "externalUrl": "x", "labels": {"a": "b"}}`: "externalUrl",
+		`{"url": "http://x"}`: "at least one label",
+		`{"url": "http://x", "labels": {"Bad Key": "{name}"}}`: "not a Dagu label key",
+		`{"url": "http://x", "labels": {"a": "{nope}"}}`:       "unknown field {nope}",
+		`{"url": "http://x", "labels": {"a": "{name"}}`:        "without '}'",
+		`{"url": "http://x", "labels": {"a": "name}"}}`:        "without '{'",
+		`{"url": "http://x", "labels": {"a": ""}}`:             "empty",
 	} {
 		if rec := call(s, "PUT", "/_kigumi/config", bad); rec.Code != 400 || !strings.Contains(rec.Body.String(), want) {
 			t.Errorf("config %q: %d %s", bad, rec.Code, rec.Body)
@@ -85,7 +85,7 @@ func TestManifestConfigHealth(t *testing.T) {
 		t.Errorf("health: %d", rec.Code)
 	}
 	c := s.state.Load().cfg
-	if c.URL != "http://dagu:8090" || c.UIURL != "http://dagu:8090" || len(c.labels) != 2 || c.labels[0].key != "env" {
+	if c.URL != "http://dagu:8090" || c.ExternalURL != "http://dagu:8090" || len(c.labels) != 2 || c.labels[0].key != "env" {
 		t.Errorf("config = %+v", c)
 	}
 }
@@ -170,7 +170,7 @@ func fakes(t *testing.T) (s *server, dagu *[]*http.Request) {
 	os.WriteFile(tokenFile, []byte("dagu-key\n"), 0o600)
 	s = newServer(testToken)
 	s.core = catalog.URL
-	cfg := `{"url": "` + d.URL + `", "uiUrl": "https://dagu.example.com/", "tokenFile": "` + tokenFile + `",
+	cfg := `{"url": "` + d.URL + `", "externalUrl": "https://dagu.example.com/", "tokenFile": "` + tokenFile + `",
 		"labels": {"service": "{name}", "env": "{labels.env}", "team": "team-{spec.owner}"}}`
 	if rec := call(s, "PUT", "/_kigumi/config", cfg); rec.Code != 204 {
 		t.Fatalf("config: %s", rec.Body)
