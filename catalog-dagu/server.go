@@ -323,6 +323,7 @@ func (s *server) handleManifest(w http.ResponseWriter, r *http.Request) {
 			{"name": permRunStart, "description": "Retry a workflow run of a catalog entity, or run it again", "resource": "catalog-entity"},
 			{"name": permRunStop, "description": "Stop a running workflow run of a catalog entity, or cancel a queued one", "resource": "catalog-entity"},
 			{"name": permRunDelete, "description": "Delete a finished workflow run of a catalog entity", "resource": "catalog-entity"},
+			{"name": permLogRead, "description": "Read the logs of a workflow run of a catalog entity", "resource": "catalog-entity"},
 		},
 		"configSchema": map[string]any{
 			"type":                 "object",

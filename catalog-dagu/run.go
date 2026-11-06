@@ -33,6 +33,8 @@ type runDetail struct {
 	Handlers     map[string]step   `json:"handlers"`
 	Outputs      map[string]string `json:"outputs"`
 	Refresh      refresh           `json:"refresh"`
+	// Logs says whether the user may read the run's logs.
+	Logs bool `json:"logs"`
 }
 
 // step is a node of the run: what the DAG says the step does, and how it
@@ -150,6 +152,7 @@ type runTarget struct {
 	st       *state
 	identity string
 	ref      string
+	raw      json.RawMessage // the entity, for permission checks
 	dag, id  string
 }
 
@@ -209,7 +212,7 @@ func (s *server) target(w http.ResponseWriter, r *http.Request) (*runTarget, boo
 		return nil, false
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	return &runTarget{st: st, identity: identity, ref: m[0], dag: dag, id: id}, true
+	return &runTarget{st: st, identity: identity, ref: m[0], raw: raw, dag: dag, id: id}, true
 }
 
 // handleRun serves GET /api<mount>/run?ref=&dag=&id=: one of the entity's
@@ -266,6 +269,7 @@ func (s *server) handleRun(w http.ResponseWriter, r *http.Request) {
 			ans.Handlers[name] = n.step()
 		}
 	}
+	ans.Logs, _ = s.mayReadLogs(r.Context(), t) // no logs when it cannot be told
 	// Outputs are a bonus: a run without them, or a Dagu that cannot say,
 	// still shows.
 	var outs struct {
@@ -346,33 +350,46 @@ func daguFailed(w http.ResponseWriter, err error) {
 
 // daguGet reads path from Dagu with the read token into v.
 func (s *server) daguGet(ctx context.Context, c *config, path string, v any) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.URL+path, nil)
+	body, err := s.daguRead(ctx, c, path, "application/json")
 	if err != nil {
 		return err
 	}
-	req.Header.Set("Accept", "application/json")
+	defer body.Close()
+	if err := json.NewDecoder(io.LimitReader(body, maxDaguAnswer)).Decode(v); err != nil {
+		return errors.New("malformed answer from Dagu")
+	}
+	return nil
+}
+
+// daguRead asks Dagu for path with the read token, and returns the body of
+// an OK answer, which the caller closes.
+func (s *server) daguRead(ctx context.Context, c *config, path, accept string) (io.ReadCloser, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.URL+path, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Accept", accept)
 	if c.TokenFile != "" {
 		tok, err := os.ReadFile(c.TokenFile)
 		if err != nil {
-			return errors.New("cannot read the Dagu token file")
+			return nil, errors.New("cannot read the Dagu token file")
 		}
 		req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(string(tok)))
 	}
 	resp, err := s.client.Do(req)
 	if err != nil {
-		return errors.New("Dagu cannot be reached")
+		return nil, errors.New("Dagu cannot be reached")
 	}
-	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		resp.Body.Close()
+	}
 	switch {
 	case resp.StatusCode == http.StatusNotFound:
-		return errDaguNotFound
+		return nil, errDaguNotFound
 	case resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden:
-		return errors.New("Dagu refused the plugin's token")
+		return nil, errors.New("Dagu refused the plugin's token")
 	case resp.StatusCode != http.StatusOK:
-		return errors.New("Dagu answered " + resp.Status)
+		return nil, errors.New("Dagu answered " + resp.Status)
 	}
-	if err := json.NewDecoder(io.LimitReader(resp.Body, maxDaguAnswer)).Decode(v); err != nil {
-		return errors.New("malformed answer from Dagu")
-	}
-	return nil
+	return resp.Body, nil
 }

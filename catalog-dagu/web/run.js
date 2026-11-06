@@ -1,8 +1,10 @@
 // One Dagu run, shown in a dialog over the entity page (kigumi.dialog.open
-// with {dag, id}): its steps as a graph or a timeline, and the details of
-// the step picked, or of the run when none is. The dialog's element runs in
+// with {dag, id}): its steps as a graph or a timeline, or their logs (see
+// logs.js), and the details of the step picked, or of the run when none is. The dialog's element runs in
 // a frame of its own, so it brings its own styles, built on the kit's
 // colours.
+
+import { LOG_STYLE, LogView } from "./logs.js";
 
 export const RUN = "catalog-dagu-run";
 
@@ -56,6 +58,17 @@ catalog-dagu-run { display: block; }
 .run-tools .toggle[aria-expanded="true"] { color: var(--k-fg); background: var(--k-soft); }
 .run-tools .toggle svg { width: 1rem; height: 1rem; fill: none; stroke: currentColor; stroke-width: 1.6; }
 .stage { position: relative; display: grid; min-height: 0; }
+.stage[hidden] { display: none; }
+/* The hint is hidden but keeps its room, so Details stays put. */
+.run-tools .legend[hidden] { display: inline; visibility: hidden; }
+.run-main > .logs { margin: 0 1rem 1rem 0; }
+.run-body.closed .run-main > .logs { margin-right: 0; }
+.side .title-row { display: flex; align-items: center; gap: .5rem; }
+.side .title-row h3 { flex: 1; margin: 0; }
+.side .logs-link { display: inline-flex; align-items: center; gap: .35rem; margin: 0; padding: .2rem .55rem; font: inherit; font-size: .8rem; color: var(--k-fg); background: none; border: 1px solid var(--k-line); border-radius: var(--k-radius); cursor: pointer; filter: none; }
+.side .logs-link:hover { background: var(--k-soft); }
+.side .logs-link svg { width: 1rem; height: 1rem; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+
 .zoom { position: absolute; right: .75rem; bottom: .75rem; display: inline-flex; align-items: center; background: var(--k-surface, var(--k-bg)); border: 1px solid var(--k-line); border-radius: var(--k-radius); box-shadow: 0 2px 8px rgb(0 0 0 / .12); overflow: hidden; }
 .zoom button { min-width: 2rem; margin: 0; padding: .3rem .55rem; font: inherit; font-size: .85rem; color: var(--k-fg); background: none; border: 0; border-radius: 0; cursor: pointer; filter: none; }
 .zoom button:hover:enabled { background: var(--k-soft); }
@@ -112,8 +125,11 @@ catalog-dagu-run { display: block; }
 .side .err { padding: .6rem .7rem; color: var(--k-danger); background: color-mix(in oklab, var(--k-danger) 10%, transparent); border-radius: var(--k-radius); white-space: pre-wrap; overflow-wrap: anywhere; }
 .side .out { display: grid; gap: .5rem; }
 .side .out .k { font-family: var(--k-mono, monospace); font-size: .8rem; }
+${LOG_STYLE}
 @media (max-width: 52rem) { .run-body, .run-body.closed { grid-template-columns: 1fr; grid-template-rows: minmax(16rem, 1fr) auto; } .run-main { border-right: 0; border-bottom: 1px solid var(--k-line); } .side { padding-left: 0; } }
 `;
+
+const TERMINAL = '<svg class="term" viewBox="0 0 16 16" aria-hidden="true"><rect x="1.5" y="2.5" width="13" height="11" rx="1.5"/><path d="M4.5 6.5L6.5 8l-2 1.5M8 10h3.5"/></svg>';
 
 // ICONS draw a status in a 16px circle: a shape for each, so it does not
 // rest on colour alone.
@@ -295,6 +311,7 @@ class Run extends HTMLElement {
   #resize = null;
   #zoom = 0; // the graph's scale; 0 fits it to the pane
   #open = false; // whether the details pane is shown: at first not
+  #logs = null; // the LogView, for users who may read logs
 
   connectedCallback() {
     if (!this.kigumi || this.#parts) return;
@@ -305,6 +322,7 @@ class Run extends HTMLElement {
   }
 
   disconnectedCallback() {
+    this.#logs?.stop();
     clearTimeout(this.#timer);
     clearInterval(this.#clock);
     this.#resize?.disconnect();
@@ -316,12 +334,22 @@ class Run extends HTMLElement {
   }
 
   async #get(path, params) {
-    const k = this.kigumi;
-    const q = new URLSearchParams({ ref: k.entityRef, dag: this.#data.dag, id: this.#data.id, ...params });
-    const r = await k.fetch(`${path}?${q}`, { headers: { Accept: "application/json" } });
+    const r = await this.#ask(path, params, "application/json");
     const body = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(body?.error?.message ?? `HTTP ${r.status}`);
     return body;
+  }
+
+  async #text(path, params) {
+    const r = await this.#ask(path, params, "text/plain");
+    if (!r.ok) throw new Error((await r.json().catch(() => ({})))?.error?.message ?? `HTTP ${r.status}`);
+    return r.text();
+  }
+
+  #ask(path, params, accept) {
+    const k = this.kigumi;
+    const q = new URLSearchParams({ ref: k.entityRef, dag: this.#data.dag, id: this.#data.id, ...params });
+    return k.fetch(`${path}?${q}`, { headers: { Accept: accept } });
   }
 
   async #load() {
@@ -342,6 +370,7 @@ class Run extends HTMLElement {
         this.#run = await this.#get("/run");
         if (was !== this.#run.status || ACTIVE.has(this.#run.status)) this.#outputs.clear();
         this.#render();
+        this.#logs?.refresh();
       } catch (err) {
         console.warn(`${RUN}: refresh failed:`, err);
       }
@@ -356,13 +385,11 @@ class Run extends HTMLElement {
     const error = el("div");
     const tools = el("div", null, { class: "run-tools" });
     const seg = el("div", null, { class: "seg", role: "group", "aria-label": "View" });
-    for (const [v, t] of [["graph", "Graph"], ["timeline", "Timeline"]]) {
+    const views = [["graph", "Graph"], ["timeline", "Timeline"]];
+    if (this.#run.logs) views.push(["logs", "Logs"]);
+    for (const [v, t] of views) {
       const b = el("button", t, { type: "button", "aria-pressed": String(this.#view === v), "data-view": v });
-      b.addEventListener("click", () => {
-        this.#view = v;
-        for (const x of seg.children) x.setAttribute("aria-pressed", String(x.dataset.view === v));
-        this.#renderMain();
-      });
+      b.addEventListener("click", () => this.#setView(v));
       seg.append(b);
     }
     const legend = el("span", "Click a step for its details", { class: "legend" });
@@ -371,6 +398,24 @@ class Run extends HTMLElement {
     toggle.append("Details");
     toggle.addEventListener("click", () => this.#showSide(!this.#open));
     tools.append(seg, legend, toggle);
+    if (this.#run.logs) {
+      this.#logs = new LogView({
+        get: (path, params) => this.#get(path, params),
+        text: (path, params) => this.#text(path, params),
+        run: () => this.#run,
+        entries: () => [
+          ...this.#run.steps.map((s) => [s.name, s, s.name]),
+          ...Object.entries(this.#run.handlers).map(([kind, s]) => [`handler:${kind}`, s, HANDLERS[kind] ?? s.name]),
+        ],
+        icon,
+        label,
+        tone,
+        duration,
+        active: (status) => ACTIVE.has(status),
+        pick: (key) => this.#select(key),
+        fileName: `${this.#data.dag}-${this.#data.id}`.replace(/[^A-Za-z0-9._-]+/g, "_"),
+      });
+    }
     const canvas = el("div", null, { class: "run-canvas", tabindex: "0", "aria-label": "Steps" });
     canvas.addEventListener("click", (e) => {
       if (e.target === canvas || e.target.classList?.contains("graph")) this.#select(null);
@@ -395,6 +440,7 @@ class Run extends HTMLElement {
     const side = el("aside", null, { class: "side", id: "run-side", "aria-live": "polite" });
     const main = el("section", null, { class: "run-main" });
     main.append(tools, stage);
+    if (this.#logs) main.append(this.#logs.element);
     const body = el("div", null, { class: "run-body" });
     body.append(main, side);
     const root = el("div", null, { class: "run" });
@@ -406,7 +452,7 @@ class Run extends HTMLElement {
       this.#select(null);
     });
     this.replaceChildren(style, root);
-    this.#parts = { head, error, canvas, side, body, toggle, zoom, level, fit, out, into };
+    this.#parts = { head, error, canvas, side, body, toggle, zoom, level, fit, out, into, seg, legend, stage };
     this.#showSide(this.#open);
     this.#render();
     this.#clock = setInterval(() => this.#tickClock(), 1000);
@@ -456,7 +502,25 @@ class Run extends HTMLElement {
     return this.#run.steps.find((s) => s.name === name);
   }
 
+  // setView shows the graph, the timeline or the logs.
+  #setView(v) {
+    this.#view = v;
+    const { seg, legend, stage } = this.#parts;
+    for (const x of seg.children) x.setAttribute("aria-pressed", String(x.dataset.view === v));
+    legend.hidden = stage.hidden = v === "logs";
+    if (v === "logs") this.#logs.setSource(this.#selected ?? (this.#logs.source === "run" ? "run" : "all"));
+    this.#logs?.show(v === "logs");
+    if (v !== "logs") this.#renderMain();
+  }
+
+  // showLogs shows the logs of step key (null: all).
+  #showLogs(key) {
+    this.#logs.setSource(key ?? "all");
+    this.#setView("logs");
+  }
+
   #renderMain() {
+    if (this.#view === "logs") return;
     const { canvas } = this.#parts;
     const keep = [canvas.scrollLeft, canvas.scrollTop];
     // Redrawing drops the focused step; it is given back, so the keys keep
@@ -682,8 +746,9 @@ class Run extends HTMLElement {
 
   #select(key) {
     this.#selected = key;
-    // Picking a step shows its details.
+    // Picking a step shows its details, and its logs when they show.
     if (key && !this.#open) this.#showSide(true);
+    if (this.#view === "logs" && (key || this.#logs.source !== "run")) this.#logs.setSource(key ?? "all");
     this.#renderMain();
     this.#renderSide();
   }
@@ -769,7 +834,16 @@ class Run extends HTMLElement {
     back.addEventListener("click", () => this.#select(null));
     const title = el("h3", key.startsWith("handler:") ? HANDLERS[key.slice(8)] : s.name);
     title.append(badge(s.status));
-    const out = [back, title];
+    const row = el("div", null, { class: "title-row" });
+    row.append(title);
+    if (this.#logs) {
+      const logs = el("button", null, { type: "button", class: "logs-link", title: `The logs of ${s.name}` });
+      logs.innerHTML = TERMINAL;
+      logs.append("Logs");
+      logs.addEventListener("click", () => this.#showLogs(key));
+      row.append(logs);
+    }
+    const out = [back, row];
     if (s.description) out.push(el("p", s.description, { class: "k-muted" }));
     let deps = null;
     if (s.depends?.length) {

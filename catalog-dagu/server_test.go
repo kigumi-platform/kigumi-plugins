@@ -161,8 +161,9 @@ func fakes(t *testing.T) (s *server, dagu *[]*http.Request) {
 		}
 		switch r.URL.Path {
 		case "/_kigumi/cap/permission.v1/authorize":
-			// Identity "nobody" is denied, "noperm" finds no provider,
-			// "down" a provider that cannot answer; anyone else may.
+			// Identity "nobody" is denied, "nologs" may do all but read
+			// logs, "noperm" finds no provider, "down" a provider that
+			// cannot answer; anyone else may.
 			var body struct {
 				Checks []struct {
 					Permission string
@@ -174,7 +175,7 @@ func fakes(t *testing.T) (s *server, dagu *[]*http.Request) {
 			}
 			json.NewDecoder(r.Body).Decode(&body)
 			for _, c := range body.Checks {
-				if !strings.HasPrefix(c.Permission, "workflow.run.") || c.Resource.Type != "catalog-entity" ||
+				if !strings.HasPrefix(c.Permission, "workflow.run.") && c.Permission != permLogRead || c.Resource.Type != "catalog-entity" ||
 					!strings.HasSuffix(c.Resource.Ref, "/"+c.Resource.Attributes.Metadata.Name) {
 					http.Error(w, "bad checks", 400)
 					return
@@ -182,8 +183,8 @@ func fakes(t *testing.T) (s *server, dagu *[]*http.Request) {
 			}
 			answer := func(allow bool) {
 				res := make([]map[string]bool, len(body.Checks))
-				for i := range res {
-					res[i] = map[string]bool{"allow": allow}
+				for i, c := range body.Checks {
+					res[i] = map[string]bool{"allow": allow && (c.Permission != permLogRead || r.Header.Get("X-Kigumi-Identity") != "nologs")}
 				}
 				json.NewEncoder(w).Encode(map[string]any{"results": res})
 			}

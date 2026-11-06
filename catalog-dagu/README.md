@@ -4,6 +4,8 @@ Shows the [Dagu](https://github.com/dagucloud/dagu) workflow runs of catalog ent
 
 Clicking a run's workflow name shows the run without leaving the page (a modified or middle click opens it in Dagu): its steps as a graph of their dependencies or as a timeline, live while the run is going. **Details** opens a side pane with the run's parameters, labels and outputs; picking a step opens it on what the step ran (command or script, preconditions, the workflow it called), when, the steps before and after it, its error and the values it published. The graph zooms with its − + Fit buttons or Ctrl and the wheel, and pans by dragging. The arrow keys move between steps. Seeing a run needs `workflow.run.read`, like the list.
 
+**Logs** shows the run's logs in place of the graph: all steps' output one after another, the run's own log, or one step's (a step's **Logs** button opens on it). Dagu keeps a step's stdout and stderr apart, so they are shown one after the other, stderr marked. Lines are numbered and keep their colours; the search highlights matches as you type, goes from one to the next with Enter, takes a regular expression and can hide the other lines. The lines shown can be copied and the whole log downloaded. While a step runs its new lines appear as they are written, and the view follows them until you scroll up. A log opens on its last 5000 lines, with earlier ones on request. Reading logs needs `workflow.log.read`.
+
 It provides `catalog-entity-ui.v1`, so the catalog finds it on its own: the card and tab appear on matching entities for users who may read them and use this plugin (`plugin.access`). Both are plain markup and declare `kit`, so the page draws them with its own kit.
 
 ## Matching runs to entities
@@ -45,6 +47,7 @@ may do everything below.
 | `workflow.run.start` | Retry and Run again |
 | `workflow.run.stop` | Stop and Cancel |
 | `workflow.run.delete` | Delete |
+| `workflow.log.read` | Reading the logs of the entity's runs |
 
 An action reaches only a run the entity's labels select, so a permission on
 one entity never acts on another's runs. The menu shows only the actions the
