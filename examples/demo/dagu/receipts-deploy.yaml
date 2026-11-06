@@ -1,26 +1,62 @@
 # Builds, tests and deploys receipts to production. Its labels are the ones
 # catalog-dagu builds for the receipts entity (kigumi.yml): service from the
 # name, env from the env label. A graph, so the run page has branches to
-# draw: lint runs beside the build, the two test suites beside each other.
+# draw, and steps that print enough to read in the logs: checks beside the
+# build, test suites beside each other, a canary before the rollout.
 description: Build, test and deploy receipts to production
 labels: [service=receipts, env=prod]
 schedule: "*/10 * * * *"
 type: graph
+shell: bash
 params:
   - VERSION: "1.4.2"
 steps:
   - name: checkout
     description: Fetch the release tag
-    command: sh -c 'echo checking out v${VERSION}; sleep 1'
+    script: |
+      echo "fetching origin"
+      sleep 0.5
+      echo "HEAD is now at 3f9c2ab release: v${VERSION}"
+      printf '\033[2m 42 files changed, 1318 insertions(+), 207 deletions(-)\033[0m\n'
+
   - name: lint
     description: Static checks
     depends: [checkout]
-    command: sh -c 'echo linting; sleep 1'
+    script: |
+      for pkg in api billing export ledger store; do
+        printf 'golangci-lint ./%s/...  \033[32mok\033[0m\n' $pkg
+        sleep 0.2
+      done
+      echo "store/cache.go:88:2: S1008: should use 'return ok' (gosimple)" >&2
+      echo "0 errors, 1 warning"
+
+  - name: security-scan
+    description: Scan dependencies for known vulnerabilities
+    depends: [checkout]
+    script: |
+      echo "scanning go.sum (184 modules)"
+      sleep 1
+      printf '\033[33mLOW\033[0m      golang.org/x/text v0.14.0  GO-2024-2611  fixed in v0.15.0\n'
+      printf '\033[33mLOW\033[0m      github.com/rs/cors v1.10.0 GO-2024-2883  fixed in v1.11.0\n'
+      echo "2 low, 0 medium, 0 high, 0 critical"
+
   - name: build
     description: Build the container image
     depends: [checkout]
-    command: sh -c 'echo building receipts >&2; sleep 2; echo registry.local/receipts:${VERSION}'
+    script: |
+      step=1
+      for l in "FROM golang:1.24 AS build" "COPY go.mod go.sum ./" "RUN go mod download" \
+               "COPY . ." "RUN go build -o /receipts ./cmd/receipts" \
+               "FROM gcr.io/distroless/static" "COPY --from=build /receipts /"; do
+        printf '\033[34m#%d\033[0m [%d/7] %s\n' $step $step "$l" >&2
+        sleep 0.3
+        step=$((step + 1))
+      done
+      echo "exporting layers" >&2
+      echo "writing image sha256:9b1e4c0d7a2f done" >&2
+      echo registry.local/receipts:${VERSION}
     output: IMAGE
+
   - name: unit-tests
     description: Unit tests
     depends: [build]
@@ -33,6 +69,8 @@ steps:
         i=$((i + 1))
       done
       printf '\n\033[1;32m40 passed\033[0m in 2.0s\n'
+      echo "coverage: 81.4% of statements"
+
   - name: integration-tests
     description: Integration tests against a throwaway database
     depends: [build]
@@ -47,14 +85,86 @@ steps:
         i=$((i + 1))
       done
       echo "20 cases, 0 failures"
-  - name: deploy
-    description: Roll the new image out to production
-    depends: [lint, unit-tests, integration-tests]
-    command: sh -c 'echo deploying ${IMAGE}; sleep 2'
+
+  # Fails its first try, as a busy registry would, so a run shows a retry.
+  - name: push-image
+    description: Push the image to the registry
+    depends: [unit-tests, integration-tests, security-scan]
+    retry_policy:
+      limit: 2
+      interval_sec: 2
+    script: |
+      mark=/tmp/receipts-push-${DAG_RUN_ID}
+      echo "pushing ${IMAGE}"
+      sleep 0.5
+      if [ ! -e "$mark" ]; then
+        touch "$mark"
+        printf '\033[31merror\033[0m: 503 Service Unavailable from registry.local, retrying\n' >&2
+        exit 1
+      fi
+      rm -f "$mark"
+      for layer in 4f1a 9b1e c27d; do
+        echo "${layer}: pushed"
+        sleep 0.2
+      done
+      echo "${VERSION}: digest: sha256:9b1e4c0d7a2f size: 1784"
+
+  - name: migrate-db
+    description: Apply the release's database migrations
+    depends: [push-image, lint]
+    script: |
+      echo "current version: 41"
+      for m in "042_add_receipt_currency" "043_index_receipts_created_at"; do
+        echo "applying ${m}"
+        sleep 0.6
+        printf '  \033[32mdone\033[0m in %dms\n' $((RANDOM % 400 + 100))
+      done
+      echo "now at version: 43"
+
+  - name: deploy-canary
+    description: Send 10% of traffic to the new version
+    depends: [migrate-db]
+    script: |
+      echo "deployment receipts-canary image ${IMAGE}"
+      sleep 1
+      echo "1/1 replicas ready"
+      echo "traffic split: stable 90%, canary 10%"
+
+  - name: canary-checks
+    description: Watch the canary's error rate and latency
+    depends: [deploy-canary]
+    script: |
+      i=1
+      while [ $i -le 6 ]; do
+        printf 'check %d/6  errors %s%%  p99 %dms  \033[32mhealthy\033[0m\n' $i "0.0$((RANDOM % 5))" $((180 + RANDOM % 40))
+        sleep 0.5
+        i=$((i + 1))
+      done
+      echo "canary healthy for 3m, promoting"
+
+  - name: rollout
+    description: Roll the new version out to every replica
+    depends: [canary-checks]
+    script: |
+      i=1
+      while [ $i -le 6 ]; do
+        echo "replica receipts-${i}: ${IMAGE} ready (${i}/6)"
+        sleep 0.4
+        i=$((i + 1))
+      done
+      echo "traffic split: stable 0%, new 100%"
+
   - name: smoke-test
     description: Check the live service answers
-    depends: [deploy]
-    command: sh -c 'echo smoke testing; sleep 1'
+    depends: [rollout]
+    script: |
+      for path in /healthz /v1/receipts /v1/receipts/export; do
+        printf 'GET %-22s \033[32m200\033[0m %dms\n' $path $((20 + RANDOM % 60))
+        sleep 0.3
+      done
+
 handler_on:
   success:
-    command: echo deployed
+    command: echo "receipts ${VERSION} deployed to production"
+  failure:
+    command: echo "receipts ${VERSION} deploy failed, production unchanged"
