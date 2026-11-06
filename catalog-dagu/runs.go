@@ -47,6 +47,8 @@ type runsAnswer struct {
 	Runs     []run  `json:"runs"`
 	// Next asks for the next page of older runs.
 	Next string `json:"next,omitempty"`
+	// Refresh says how often to ask again.
+	Refresh refresh `json:"refresh"`
 }
 
 // handleRuns serves GET /api<mount>/runs?ref=<entity ref>&limit=&cursor=:
@@ -102,7 +104,7 @@ func (s *server) handleRuns(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	if !ok {
-		writeJSON(w, http.StatusOK, runsAnswer{Runs: []run{}})
+		writeJSON(w, http.StatusOK, runsAnswer{Runs: []run{}, Refresh: st.cfg.refresh})
 		return
 	}
 	ans, err := s.daguRuns(r.Context(), st.cfg, sel, limit, cursor)
@@ -187,7 +189,7 @@ func (s *server) daguRuns(ctx context.Context, c *config, sel string, limit int,
 	if err := json.NewDecoder(io.LimitReader(resp.Body, maxDaguAnswer)).Decode(&out); err != nil {
 		return nil, errors.New("malformed answer from Dagu")
 	}
-	ans := &runsAnswer{Selector: sel, Runs: []run{}, Next: out.NextCursor}
+	ans := &runsAnswer{Selector: sel, Runs: []run{}, Next: out.NextCursor, Refresh: c.refresh}
 	for _, d := range out.DAGRuns {
 		ans.Runs = append(ans.Runs, run{
 			DAG:        d.Name,

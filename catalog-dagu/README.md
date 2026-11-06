@@ -1,6 +1,6 @@
 # catalog-dagu
 
-Shows the [Dagu](https://github.com/dagucloud/dagu) workflow runs of catalog entities in [kigumi](https://kigumi.sadman.xyz/kigumi): a **Workflow runs** card on the Overview with the latest runs, and a **Workflows** tab with every run, newest first, page by page. Each run links to Dagu's own page for it.
+Shows the [Dagu](https://github.com/dagucloud/dagu) workflow runs of catalog entities in [kigumi](https://kigumi.sadman.xyz/kigumi): a **Workflow runs** card on the Overview with the latest runs, and a **Workflows** tab with every run, newest first, page by page. Each run links to Dagu's own page for it. Both ask again on their own while the page is in view, more often while a run is going.
 
 It provides `catalog-entity-ui.v1`, so the catalog finds it on its own: the card and tab appear on matching entities for users who may read them and use this plugin (`plugin.access`). Both are plain markup and declare `kit`, so the page draws them with its own kit.
 
@@ -49,6 +49,8 @@ plugins:
 | `labels` | required | Dagu label key to template, 1 to 10. Keys are Dagu label keys: lowercase letters, digits, `_`, `.`, `-`. |
 | `tokenFile` | none | A file holding a Dagu API key, read on each request, so it can be rotated in place. A key with the `viewer` role is enough: it lists runs but cannot start them. |
 | `externalUrl` | `url` | The address users reach Dagu at, for links to runs, when it is not `url` (an internal address, say). |
+| `refresh` | `15s` | How often the card and tab ask again for runs while the page is in view, as a duration from `1s` to `1h` (`30s`, `5m`); `0s` never. |
+| `runningRefresh` | `5s` | The same while a run they show is running, queued or waiting, so it is followed closely; `0s` uses `refresh`. |
 | `match` | `{kinds: [component]}` | The entities that get the card and tab: `kinds`, `types` and `annotations`, as in a `catalog-entity-ui.v1` extension. |
 
 Create the key in Dagu under API keys, or with its API: `POST /api/v1/api-keys` with `{"name": "kigumi", "role": "viewer", "allowedSurfaces": ["rest_api"], "attributionClass": "service_account"}`.

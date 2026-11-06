@@ -73,8 +73,16 @@ function table(runs) {
   return [t, tbody];
 }
 
+// Runs not yet over: while one is shown the list is asked for more often.
+const ACTIVE = new Set(["running", "queued", "waiting", "not_started"]);
+
 class Runs extends HTMLElement {
   #started = false;
+  #runs = []; // shown, newest first
+  #tbody = null;
+  #none = null;
+  #refresh = { idle: 0, running: 0 };
+  #timer = 0;
 
   // limit is how many runs a page holds; more says whether to page.
   get limit() {
@@ -85,13 +93,21 @@ class Runs extends HTMLElement {
   }
 
   connectedCallback() {
-    if (this.#started || !this.kigumi) return;
+    if (!this.kigumi) return;
+    if (this.#started) {
+      this.#schedule();
+      return;
+    }
     this.#started = true;
     this.replaceChildren(el("p", "Loading…", { class: "k-muted" }));
     this.#render().catch((err) => {
       console.error(`${this.localName}:`, err);
       this.replaceChildren(el("p", `No workflow runs (${err.message}).`, { class: "k-muted" }));
     });
+  }
+
+  disconnectedCallback() {
+    clearTimeout(this.#timer);
   }
 
   async #page(cursor) {
@@ -106,21 +122,21 @@ class Runs extends HTMLElement {
 
   async #render() {
     const first = await this.#page();
+    this.#refresh = first.refresh ?? this.#refresh;
     if (!first.selector) {
       this.replaceChildren(el("p", "This entity has none of the fields its Dagu labels are made of.", { class: "k-muted" }));
       return;
     }
     const labels = el("p", null, { class: "k-muted" });
     labels.append("Runs labelled ", el("code", first.selector.replaceAll(",", ", ")));
-    if (!first.runs.length) {
-      this.replaceChildren(labels, el("p", "No runs yet.", { class: "k-muted" }));
-      return;
-    }
-    const [t, tbody] = table(first.runs);
-    const parts = [t];
+    this.#runs = first.runs;
+    const [t, tbody] = table([]);
+    this.#tbody = tbody;
+    this.#none = el("p", "No runs yet.", { class: "k-muted" });
+    const parts = [this.#none, t];
     if (this.more) {
       parts.unshift(labels);
-      if (first.next) parts.push(this.#loadMore(tbody, first.next));
+      if (first.next) parts.push(this.#loadMore(first.next));
     } else {
       const all = el("p");
       const link = el("a", "All runs", { href: "#" });
@@ -133,16 +149,58 @@ class Runs extends HTMLElement {
       parts.push(all);
     }
     this.replaceChildren(...parts);
+    this.#draw();
+    this.#schedule();
   }
 
-  #loadMore(tbody, next) {
+  // draw shows #runs, or says there are none.
+  #draw() {
+    this.#none.hidden = this.#runs.length > 0;
+    this.#tbody.closest("table").hidden = this.#runs.length === 0;
+    this.#tbody.replaceChildren(...this.#runs.map(row));
+  }
+
+  // schedule asks again after the configured time, sooner while a shown
+  // run is not over; never while the page is hidden.
+  #schedule() {
+    clearTimeout(this.#timer);
+    const active = this.#runs.some((r) => ACTIVE.has(r.status));
+    const secs = active && this.#refresh.running ? this.#refresh.running : this.#refresh.idle;
+    if (!secs || !this.#tbody) return;
+    this.#timer = setTimeout(() => this.#tick(), secs * 1000);
+  }
+
+  async #tick() {
+    if (!this.isConnected) return;
+    if (document.visibilityState === "hidden") {
+      document.addEventListener("visibilitychange", () => this.#tick(), { once: true });
+      return;
+    }
+    try {
+      const page = await this.#page();
+      // The newest page replaces the runs it covers; older ones loaded
+      // with Load more stay below it.
+      const ids = new Set(page.runs.map((r) => r.id));
+      const oldest = page.runs.at(-1)?.startedAt ?? "";
+      const older = this.more ? this.#runs.filter((r) => !ids.has(r.id) && (r.startedAt ?? "") < oldest) : [];
+      this.#runs = [...page.runs, ...older];
+      this.#draw();
+    } catch (err) {
+      console.warn(`${this.localName}: refresh failed:`, err);
+    }
+    this.#schedule();
+  }
+
+  #loadMore(next) {
     const p = el("p");
     const button = el("button", "Load more", { type: "button", class: "secondary" });
     button.addEventListener("click", async () => {
       button.disabled = true;
       try {
         const page = await this.#page(next);
-        tbody.append(...page.runs.map(row));
+        const seen = new Set(this.#runs.map((r) => r.id));
+        this.#runs.push(...page.runs.filter((r) => !seen.has(r.id)));
+        this.#draw();
         next = page.next;
         if (!next) p.remove();
       } catch (err) {

@@ -25,6 +25,9 @@ const (
 	capability    = "catalog-entity-ui.v1"
 	maxLabels     = 10
 	daguTimeout   = 5 * time.Second
+
+	defaultRefresh        = 15 * time.Second
+	defaultRunningRefresh = 5 * time.Second
 )
 
 // Dagu's own rules for label keys (at most 63 characters); values are
@@ -46,8 +49,20 @@ type config struct {
 	// Match selects the entities that get the card and tab, as an extension
 	// match of catalog-entity-ui.v1. Components when not set.
 	Match *match `json:"match"`
+	// Refresh is how often the card and tab ask again for runs, and
+	// RunningRefresh how often while one they show is running or waiting;
+	// 0 never. Go durations: "15s", "5m".
+	Refresh        *string `json:"refresh"`
+	RunningRefresh *string `json:"runningRefresh"`
 
-	labels []label // Labels, read and sorted by key
+	labels  []label // Labels, read and sorted by key
+	refresh refresh
+}
+
+// refresh holds Refresh and RunningRefresh in seconds, for the elements.
+type refresh struct {
+	Idle    int `json:"idle"`
+	Running int `json:"running"`
 }
 
 type match struct {
@@ -96,10 +111,28 @@ func readConfig(raw []byte) (*config, error) {
 		c.labels = append(c.labels, label{key, parts})
 	}
 	sort.Slice(c.labels, func(i, j int) bool { return c.labels[i].key < c.labels[j].key })
+	if c.refresh.Idle, err = seconds("refresh", c.Refresh, defaultRefresh); err != nil {
+		return nil, err
+	}
+	if c.refresh.Running, err = seconds("runningRefresh", c.RunningRefresh, defaultRunningRefresh); err != nil {
+		return nil, err
+	}
 	if c.Match == nil {
 		c.Match = &match{Kinds: []string{"component"}}
 	}
 	return &c, nil
+}
+
+// seconds reads a refresh interval: 0, or from a second to an hour.
+func seconds(field string, s *string, def time.Duration) (int, error) {
+	d := def
+	if s != nil {
+		var err error
+		if d, err = time.ParseDuration(*s); err != nil || d != 0 && (d < time.Second || d > time.Hour) {
+			return 0, fmt.Errorf("invalid config: %s: want 0s, or a duration from 1s to 1h such as \"15s\" or \"5m\"", field)
+		}
+	}
+	return int(d / time.Second), nil
 }
 
 // baseURL checks an http(s) URL without query or fragment and drops its
@@ -276,9 +309,11 @@ func (s *server) handleManifest(w http.ResponseWriter, r *http.Request) {
 			"additionalProperties": false,
 			"required":             []string{"url", "labels"},
 			"properties": map[string]any{
-				"url":         map[string]any{"type": "string", "pattern": "^https?://"},
-				"externalUrl": map[string]any{"type": "string", "pattern": "^https?://"},
-				"tokenFile":   map[string]any{"type": "string", "minLength": 1},
+				"url":            map[string]any{"type": "string", "pattern": "^https?://"},
+				"externalUrl":    map[string]any{"type": "string", "pattern": "^https?://"},
+				"tokenFile":      map[string]any{"type": "string", "minLength": 1},
+				"refresh":        map[string]any{"type": "string", "minLength": 1},
+				"runningRefresh": map[string]any{"type": "string", "minLength": 1},
 				"labels": map[string]any{
 					"type":                 "object",
 					"minProperties":        1,

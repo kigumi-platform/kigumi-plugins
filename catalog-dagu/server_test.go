@@ -68,11 +68,14 @@ func TestManifestConfigHealth(t *testing.T) {
 		`{"url": "http://x?y", "labels": {"a": "{name}"}}`:              "url",
 		`{"url": "http://x", "externalUrl": "x", "labels": {"a": "b"}}`: "externalUrl",
 		`{"url": "http://x"}`: "at least one label",
-		`{"url": "http://x", "labels": {"Bad Key": "{name}"}}`: "not a Dagu label key",
-		`{"url": "http://x", "labels": {"a": "{nope}"}}`:       "unknown field {nope}",
-		`{"url": "http://x", "labels": {"a": "{name"}}`:        "without '}'",
-		`{"url": "http://x", "labels": {"a": "name}"}}`:        "without '{'",
-		`{"url": "http://x", "labels": {"a": ""}}`:             "empty",
+		`{"url": "http://x", "labels": {"Bad Key": "{name}"}}`:              "not a Dagu label key",
+		`{"url": "http://x", "labels": {"a": "{nope}"}}`:                    "unknown field {nope}",
+		`{"url": "http://x", "labels": {"a": "{name"}}`:                     "without '}'",
+		`{"url": "http://x", "labels": {"a": "name}"}}`:                     "without '{'",
+		`{"url": "http://x", "labels": {"a": ""}}`:                          "empty",
+		`{"url": "http://x", "labels": {"a": "b"}, "refresh": "soon"}`:      "refresh: want",
+		`{"url": "http://x", "labels": {"a": "b"}, "refresh": "500ms"}`:     "refresh: want",
+		`{"url": "http://x", "labels": {"a": "b"}, "runningRefresh": "2h"}`: "runningRefresh: want",
 	} {
 		if rec := call(s, "PUT", "/_kigumi/config", bad); rec.Code != 400 || !strings.Contains(rec.Body.String(), want) {
 			t.Errorf("config %q: %d %s", bad, rec.Code, rec.Body)
@@ -85,6 +88,15 @@ func TestManifestConfigHealth(t *testing.T) {
 		t.Errorf("health: %d", rec.Code)
 	}
 	c := s.state.Load().cfg
+	if c.refresh != (refresh{Idle: 15, Running: 5}) {
+		t.Errorf("default refresh = %+v", c.refresh)
+	}
+	call(s, "PUT", "/_kigumi/config", `{"url": "http://x", "labels": {"a": "b"}, "refresh": "5m", "runningRefresh": "0s"}`)
+	if r := s.state.Load().cfg.refresh; r != (refresh{Idle: 300, Running: 0}) {
+		t.Errorf("refresh = %+v", r)
+	}
+	call(s, "PUT", "/_kigumi/config", goodConfig)
+	c = s.state.Load().cfg
 	if c.URL != "http://dagu:8090" || c.ExternalURL != "http://dagu:8090" || len(c.labels) != 2 || c.labels[0].key != "env" {
 		t.Errorf("config = %+v", c)
 	}
@@ -187,7 +199,7 @@ func TestRuns(t *testing.T) {
 	var ans runsAnswer
 	json.Unmarshal(rec.Body.Bytes(), &ans)
 	if ans.Selector != "env=prod,service=receipts,team=team-team-a" || ans.Next != "abc=" || len(ans.Runs) != 1 ||
-		ans.Runs[0].Status != "succeeded" || ans.Runs[0].URL != "https://dagu.example.com/dag-runs/deploy%20receipts/r1" {
+		ans.Refresh != (refresh{Idle: 15, Running: 5}) || ans.Runs[0].Status != "succeeded" || ans.Runs[0].URL != "https://dagu.example.com/dag-runs/deploy%20receipts/r1" {
 		t.Errorf("answer = %+v", ans)
 	}
 	q := (*seen)[0].URL.Query()
