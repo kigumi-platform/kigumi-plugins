@@ -212,6 +212,15 @@ func fakes(t *testing.T) (s *server, dagu *[]*http.Request) {
 	var seen []*http.Request
 	d := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		seen = append(seen, r)
+		if r.Method == "GET" && strings.HasPrefix(r.URL.Path, "/api/v1/dag-runs/") && r.Header.Get("Authorization") == "Bearer dagu-key" {
+			// A run read, with the read key.
+			if body, ok := runReads[strings.TrimPrefix(r.URL.Path, "/api/v1/dag-runs/")]; ok {
+				w.Write([]byte(body))
+			} else {
+				http.NotFound(w, r)
+			}
+			return
+		}
 		if r.URL.Path != "/api/v1/dag-runs" {
 			// A run action, with the actions key. Retrying r1 is refused
 			// as Dagu refuses a retry of a running run.

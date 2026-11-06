@@ -7,4 +7,5 @@ steps:
   - name: dump
     command: sh -c 'echo dumping receipts-db; sleep 1'
   - name: upload
+    depends: [dump]
     command: sh -c 'sleep 1; test $(( $(od -An -N1 -tu1 /dev/urandom) % 3 )) -ne 0 || { echo upload failed >&2; exit 1; }'

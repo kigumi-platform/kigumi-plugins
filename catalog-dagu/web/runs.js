@@ -4,6 +4,8 @@
 // context and are plain markup in their own light DOM, drawn with the kit,
 // so the page can draw them (kit mode).
 
+import { RUN } from "./run.js";
+
 const CARD = "catalog-dagu-runs";
 const TAB = "catalog-dagu-workflows";
 
@@ -103,12 +105,22 @@ function menu(r, allowed, act) {
 }
 
 // row draws a run. clocks gets what tick keeps current: how long ago it
-// started and, until it ends, how long it has run. actions, when given,
-// draws the run's menu cell.
-function row(r, clocks, actions) {
+// started and, until it ends, how long it has run. open, when given, shows
+// the run when its name is clicked (else the name links to Dagu); actions,
+// when given, draws the run's menu cell.
+function row(r, clocks, actions, open) {
   const start = date(r.startedAt);
   const end = date(r.finishedAt);
-  const link = el("a", r.dag, { href: r.url, target: "_blank", rel: "noopener" });
+  const link = open ? el("a", r.dag, { href: r.url, title: "Show the run's steps" }) : el("a", r.dag, { href: r.url, target: "_blank", rel: "noopener" });
+  // A plain click shows the run here; with a modifier the browser opens
+  // Dagu's page as for any link.
+  if (open) {
+    link.addEventListener("click", (e) => {
+      if (e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+      e.preventDefault();
+      open(r);
+    });
+  }
   const status = el("span", r.status.replaceAll("_", " "), { class: `k-badge ${TONES[r.status] ?? ""}`.trim() });
   const started = start ? el("time", ago(start), { datetime: start.toISOString(), title: start.toLocaleString() }) : "";
   const took = el("td", duration(start, end), end ? { title: `Ended ${end.toLocaleString()}` } : {});
@@ -214,6 +226,13 @@ class Runs extends HTMLElement {
     }
   }
 
+  // open shows run r's steps in a dialog over the page.
+  #open(r) {
+    this.kigumi.dialog
+      .open({ element: RUN, title: r.dag, size: "full", data: { dag: r.dag, id: r.id } })
+      .catch((err) => this.kigumi.notify?.(`Cannot show the run: ${err.message}`, { tone: "danger" }));
+  }
+
   async #act(a, r) {
     const k = this.kigumi;
     for (const d of this.querySelectorAll("details.k-menu[open]")) d.open = false;
@@ -284,7 +303,8 @@ class Runs extends HTMLElement {
     this.#tbody.closest("table").hidden = this.#runs.length === 0;
     this.#clocks = [];
     const actions = (r) => menu(r, this.#allowed, (a, run) => this.#act(a, run));
-    this.#tbody.replaceChildren(...this.#runs.map((r) => row(r, this.#clocks, actions)));
+    const open = this.kigumi.dialog?.open ? (r) => this.#open(r) : null;
+    this.#tbody.replaceChildren(...this.#runs.map((r) => row(r, this.#clocks, actions, open)));
     this.#startClock();
   }
 

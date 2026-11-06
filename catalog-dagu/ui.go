@@ -68,6 +68,12 @@ func (s *server) serveUI(w http.ResponseWriter, r *http.Request) {
 	case "/api" + mountPrefix(r) + "/actions":
 		s.handleAction(w, r)
 		return
+	case "/api" + mountPrefix(r) + "/run":
+		s.handleRun(w, r)
+		return
+	case "/api" + mountPrefix(r) + "/step-outputs":
+		s.handleStepOutputs(w, r)
+		return
 	}
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		w.Header().Set("Allow", "GET, HEAD")

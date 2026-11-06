@@ -1,0 +1,698 @@
+// One Dagu run, shown in a dialog over the entity page (kigumi.dialog.open
+// with {dag, id}): its steps as a graph or a timeline, and the details of
+// the step picked, or of the run when none is. The dialog's element runs in
+// a frame of its own, so it brings its own styles, built on the kit's
+// colours.
+
+export const RUN = "catalog-dagu-run";
+
+const TONES = {
+  running: "info",
+  retrying: "info",
+  queued: "info",
+  waiting: "info",
+  succeeded: "ok",
+  failed: "danger",
+  partially_succeeded: "warning",
+  aborted: "warning",
+  rejected: "warning",
+  skipped: "muted",
+  not_started: "muted",
+};
+const ACTIVE = new Set(["running", "queued", "waiting", "not_started", "retrying"]);
+
+const HANDLERS = { init: "On init", success: "On success", failure: "On failure", abort: "On abort", exit: "On exit", wait: "On wait" };
+
+// Graph geometry, in pixels.
+const NODE_W = 176;
+const NODE_H = 58;
+const GAP_X = 56;
+const GAP_Y = 18;
+const WAY_H = 10; // the room an edge takes passing a column
+const PAD = 24;
+
+const STYLE = `
+catalog-dagu-run { display: block; }
+/* The dialog's frame is the viewport; its body is padded 1rem. */
+.run { display: grid; grid-template-rows: auto auto 1fr; height: calc(100vh - 2rem); min-height: 0; font-size: .9rem; }
+.run-head { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1.25rem; padding: .25rem 0 .9rem; border-bottom: 1px solid var(--k-line); }
+.run-head .facts { display: flex; flex-wrap: wrap; gap: .25rem 1.25rem; color: var(--k-muted); }
+.run-head .facts b { color: var(--k-fg); font-weight: 500; }
+.run-head .spacer { flex: 1; }
+.run-error { margin: .75rem 0 0; }
+.run-body { display: grid; grid-template-columns: minmax(0, 1fr) 22rem; min-height: 0; }
+.run-main { display: grid; grid-template-rows: auto 1fr; min-height: 0; border-right: 1px solid var(--k-line); }
+.run-tools { display: flex; align-items: center; gap: .75rem; padding: .75rem 1rem .75rem 0; }
+.run-tools .seg { display: inline-flex; border: 1px solid var(--k-line); border-radius: var(--k-radius); overflow: hidden; }
+.run-tools .seg button { margin: 0; padding: .3rem .8rem; border: 0; border-radius: 0; background: none; color: var(--k-muted); font: inherit; font-size: .85rem; cursor: pointer; filter: none; }
+.run-tools .seg button[aria-pressed="true"] { background: var(--k-soft); color: var(--k-fg); }
+.run-tools .legend { margin-left: auto; color: var(--k-muted); font-size: .8rem; }
+.run-canvas { position: relative; display: flex; overflow: auto; min-height: 0; background-image: radial-gradient(color-mix(in oklab, var(--k-line) 80%, transparent) 1px, transparent 1px); background-size: 18px 18px; border-radius: var(--k-radius); }
+.run-canvas:focus-visible { outline: 2px solid var(--k-primary); outline-offset: -2px; }
+.fit { margin: auto; }
+.graph { position: relative; }
+.graph svg { position: absolute; inset: 0; overflow: visible; pointer-events: none; }
+.edge { fill: none; stroke: color-mix(in oklab, var(--k-muted) 55%, transparent); stroke-width: 1.5; }
+.edge.done { stroke: color-mix(in oklab, var(--k-ok) 70%, transparent); }
+.edge.lit { stroke: var(--k-primary); stroke-width: 2; }
+.node { position: absolute; box-sizing: border-box; width: ${NODE_W}px; height: ${NODE_H}px; display: grid; grid-template-columns: auto 1fr; grid-template-rows: auto auto; column-gap: .55rem; align-items: center; margin: 0; padding: .5rem .7rem; text-align: left; font: inherit; color: var(--k-fg); background: var(--k-surface, var(--k-bg)); border: 1px solid var(--k-line); border-left: 4px solid var(--tone); border-radius: var(--k-radius); box-shadow: 0 1px 2px rgb(0 0 0 / .08); cursor: pointer; filter: none; transition: box-shadow .15s, border-color .15s; }
+.node:hover { box-shadow: 0 4px 14px rgb(0 0 0 / .14); }
+.node[aria-pressed="true"] { border-color: var(--k-primary); border-left-color: var(--tone); box-shadow: 0 0 0 2px color-mix(in oklab, var(--k-primary) 45%, transparent); }
+.node .dot { grid-row: span 2; width: .7rem; height: .7rem; border-radius: 50%; background: var(--tone); }
+.node .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+.node .sub { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--k-muted); font-size: .78rem; }
+.node.active .dot { animation: pulse 1.2s ease-in-out infinite; }
+.node.faded { opacity: .55; }
+@keyframes pulse { 50% { box-shadow: 0 0 0 5px color-mix(in oklab, var(--tone) 30%, transparent); } }
+.t-info { --tone: var(--k-info); } .t-ok { --tone: var(--k-ok); } .t-danger { --tone: var(--k-danger); } .t-warning { --tone: var(--k-warning); } .t-muted { --tone: color-mix(in oklab, var(--k-muted) 60%, transparent); }
+.handlers { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; padding: 0 0 1rem ${PAD}px; color: var(--k-muted); font-size: .8rem; }
+.handlers .node { position: static; height: auto; width: auto; max-width: ${NODE_W}px; }
+.timeline { flex: 1; align-self: start; display: grid; grid-template-columns: minmax(8rem, 12rem) 1fr; align-items: center; gap: .35rem 1rem; padding: .5rem 1rem 1rem 0; }
+.timeline .axis { grid-column: 2; position: relative; height: 1.2rem; color: var(--k-muted); font-size: .75rem; border-bottom: 1px solid var(--k-line); }
+.timeline .axis span { position: absolute; transform: translateX(-50%); white-space: nowrap; }
+.timeline .label { overflow: hidden; margin: 0; padding: .25rem .4rem; text-align: left; text-overflow: ellipsis; white-space: nowrap; font: inherit; color: var(--k-fg); background: none; border: 0; border-radius: var(--k-radius); cursor: pointer; filter: none; }
+.timeline .label[aria-pressed="true"] { background: var(--k-soft); }
+.timeline .lane { position: relative; height: 1.4rem; background: var(--k-soft); border-radius: 999px; cursor: pointer; }
+.timeline .bar { position: absolute; top: 0; bottom: 0; min-width: 4px; background: var(--tone); border-radius: 999px; }
+.timeline .bar.active { background: repeating-linear-gradient(45deg, var(--tone) 0 8px, color-mix(in oklab, var(--tone) 70%, transparent) 8px 16px); }
+.side { overflow: auto; min-height: 0; padding: 1rem 0 1rem 1.25rem; }
+.side h3 { display: flex; align-items: center; gap: .5rem; margin: 0 0 .25rem; font-size: 1.05rem; }
+.side h4 { margin: 1.25rem 0 .4rem; color: var(--k-muted); font-size: .72rem; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; }
+.side dl { display: grid; grid-template-columns: max-content 1fr; gap: .3rem .9rem; margin: 0; }
+.side dt { color: var(--k-muted); }
+.side dd { margin: 0; overflow-wrap: anywhere; }
+.side pre { margin: 0; padding: .6rem .7rem; max-height: 16rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: .8rem; background: var(--k-soft); border-radius: var(--k-radius); }
+.side .chips { display: flex; flex-wrap: wrap; gap: .35rem; }
+.side .chip { margin: 0; padding: .1rem .5rem; font: inherit; font-size: .8rem; color: var(--k-fg); background: var(--k-soft); border: 1px solid var(--k-line); border-radius: 999px; cursor: pointer; filter: none; }
+.side .back { margin: 0 0 .75rem; padding: 0; font: inherit; font-size: .85rem; color: var(--k-primary); background: none; border: 0; cursor: pointer; filter: none; }
+.side .err { padding: .6rem .7rem; color: var(--k-danger); background: color-mix(in oklab, var(--k-danger) 10%, transparent); border-radius: var(--k-radius); white-space: pre-wrap; overflow-wrap: anywhere; }
+.side .out { display: grid; gap: .5rem; }
+.side .out .k { font-family: var(--k-mono, monospace); font-size: .8rem; }
+@media (max-width: 52rem) { .run-body { grid-template-columns: 1fr; grid-template-rows: minmax(16rem, 1fr) auto; } .run-main { border-right: 0; border-bottom: 1px solid var(--k-line); } .side { padding-left: 0; } }
+`;
+
+function el(tag, text, attrs = {}) {
+  const e = document.createElement(tag);
+  if (text != null) e.textContent = text;
+  for (const [k, v] of Object.entries(attrs)) if (v != null && v !== false) e.setAttribute(k, v === true ? "" : v);
+  return e;
+}
+
+function date(s) {
+  const d = s ? new Date(s) : null;
+  return d && !Number.isNaN(d.getTime()) ? d : null;
+}
+
+// TICKS are the timeline's axis steps, in ms: the first that splits the run
+// into at most five is used.
+const S = 1000;
+const TICKS = [100, 200, 500, S, 2 * S, 5 * S, 10 * S, 15 * S, 30 * S, 60 * S, 120 * S, 300 * S, 600 * S, 900 * S, 1800 * S, 3600 * S, 7200 * S, 21600 * S, 43200 * S, 86400 * S];
+
+// tickLabel names an axis tick at ms into the run.
+function tickLabel(ms) {
+  if (ms === 0) return "0s";
+  if (ms % S) return ms < S ? `${ms}ms` : `${ms / S}s`;
+  return duration(new Date(0), new Date(ms));
+}
+
+function duration(start, end) {
+  if (!start) return "";
+  const ms = Math.max(0, (end ?? new Date()).getTime() - start.getTime());
+  const secs = Math.round(ms / 1000);
+  if (secs < 1) return `${ms}ms`;
+  if (secs < 60) return `${secs}s`;
+  if (secs < 3600) return `${Math.floor(secs / 60)}m ${secs % 60}s`;
+  return `${Math.floor(secs / 3600)}h ${Math.floor((secs % 3600) / 60)}m`;
+}
+
+const tone = (status) => TONES[status] ?? "muted";
+const label = (status) => (status || "unknown").replaceAll("_", " ");
+
+function badge(status) {
+  const t = tone(status);
+  return el("span", label(status), { class: `k-badge ${t === "muted" ? "" : `k-tone-${t}`}`.trim() });
+}
+
+// shell quotes a command line for reading, not for running.
+function shell(c) {
+  const q = (a) => (/^[A-Za-z0-9_./:=@%+,-]+$/.test(a) ? a : `'${a.replaceAll("'", `'\\''`)}'`);
+  return [c.command, ...(c.args ?? [])].map(q).join(" ");
+}
+
+// layout places the steps of a graph, left to right: a step's column is
+// the longest chain of steps it depends on. An edge that skips columns gets
+// a waypoint in each column it crosses, which is ordered and given room like
+// a small step, so the edge passes between steps rather than under them.
+// Within a column, items start in Dagu's order and move towards the middle
+// of what they come from, to cross fewer edges.
+function layout(steps) {
+  const byName = new Map(steps.map((s) => [s.name, s]));
+  const col = new Map();
+  const visiting = new Set();
+  const depth = (s) => {
+    if (col.has(s.name)) return col.get(s.name);
+    if (visiting.has(s.name)) return 0; // a cycle Dagu would refuse; draw it anyway
+    visiting.add(s.name);
+    let d = 0;
+    for (const p of s.depends) if (byName.has(p)) d = Math.max(d, depth(byName.get(p)) + 1);
+    visiting.delete(s.name);
+    col.set(s.name, d);
+    return d;
+  };
+  steps.forEach(depth);
+
+  // Items are steps and waypoints; each knows the items it comes from.
+  const columns = [];
+  const items = new Map();
+  const add = (key, c, from, h) => {
+    const it = { key, col: c, from, h };
+    items.set(key, it);
+    (columns[c] ??= []).push(it);
+    return it;
+  };
+  for (const s of steps) add(s.name, col.get(s.name), [], NODE_H);
+  const routes = []; // [from step, to step, waypoint keys]
+  for (const s of steps) {
+    const it = items.get(s.name);
+    for (const p of s.depends) {
+      if (!byName.has(p)) continue;
+      let prev = p;
+      const via = [];
+      for (let c = col.get(p) + 1; c < col.get(s.name); c++) {
+        const key = `\u0000${p}\u0000${s.name}\u0000${c}`;
+        add(key, c, [prev], WAY_H);
+        via.push(key);
+        prev = key;
+      }
+      it.from.push(prev);
+      routes.push([p, s.name, via]);
+    }
+  }
+
+  const row = new Map();
+  columns.forEach((c, i) => {
+    if (i > 0) {
+      const at = (it) => {
+        const ps = it.from.filter((k) => row.has(k));
+        return ps.length ? ps.reduce((a, k) => a + row.get(k), 0) / ps.length : Infinity;
+      };
+      c.sort((a, b) => at(a) - at(b));
+    }
+    c.forEach((it, j) => row.set(it.key, j));
+  });
+
+  const heightOf = (c) => c.reduce((a, it) => a + it.h, 0) + Math.max(0, c.length - 1) * GAP_Y;
+  const tallest = Math.max(NODE_H, ...columns.map(heightOf));
+  const pos = new Map();
+  columns.forEach((c, i) => {
+    let y = PAD + (tallest - heightOf(c)) / 2;
+    for (const it of c) {
+      pos.set(it.key, { x: PAD + i * (NODE_W + GAP_X), y, h: it.h });
+      y += it.h + GAP_Y;
+    }
+  });
+  return {
+    pos,
+    routes,
+    width: PAD * 2 + columns.length * NODE_W + Math.max(0, columns.length - 1) * GAP_X,
+    height: PAD * 2 + tallest,
+  };
+}
+
+// edgePath draws an edge through points [x, y], with smooth bends between
+// columns and straight runs across the columns it skips.
+function edgePath(points) {
+  let d = `M${points[0][0]},${points[0][1]}`;
+  for (let i = 1; i < points.length; i++) {
+    const [x1, y1] = points[i - 1];
+    const [x2, y2] = points[i];
+    if (y1 === y2) {
+      d += ` L${x2},${y2}`;
+      continue;
+    }
+    const dx = Math.max(16, (x2 - x1) / 2);
+    d += ` C${x1 + dx},${y1} ${x2 - dx},${y2} ${x2},${y2}`;
+  }
+  return d;
+}
+
+class Run extends HTMLElement {
+  #run = null;
+  #selected = null; // a step's name, or "handler:<kind>"
+  #view = "graph";
+  #timer = 0;
+  #clock = 0;
+  #outputs = new Map(); // step name -> outputs answer
+  #parts = null;
+  #resize = null;
+
+  connectedCallback() {
+    if (!this.kigumi || this.#parts) return;
+    const style = el("style");
+    style.textContent = STYLE;
+    this.replaceChildren(style, el("p", "Loading…", { class: "k-muted" }));
+    this.#load().catch((err) => this.replaceChildren(style, el("p", `Cannot show this run: ${err.message}`, { class: "k-error" })));
+  }
+
+  disconnectedCallback() {
+    clearTimeout(this.#timer);
+    clearInterval(this.#clock);
+    this.#resize?.disconnect();
+    this.#resize = null;
+  }
+
+  get #data() {
+    return this.kigumi.dialog?.data ?? {};
+  }
+
+  async #get(path, params) {
+    const k = this.kigumi;
+    const q = new URLSearchParams({ ref: k.entityRef, dag: this.#data.dag, id: this.#data.id, ...params });
+    const r = await k.fetch(`${path}?${q}`, { headers: { Accept: "application/json" } });
+    const body = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(body?.error?.message ?? `HTTP ${r.status}`);
+    return body;
+  }
+
+  async #load() {
+    this.#run = await this.#get("/run");
+    this.#build();
+    this.#schedule();
+  }
+
+  // schedule asks again while the run is not over.
+  #schedule() {
+    clearTimeout(this.#timer);
+    const r = this.#run;
+    const secs = r.refresh?.running || r.refresh?.idle;
+    if (!ACTIVE.has(r.status) || !secs) return;
+    this.#timer = setTimeout(async () => {
+      try {
+        const was = this.#run.status;
+        this.#run = await this.#get("/run");
+        if (was !== this.#run.status || ACTIVE.has(this.#run.status)) this.#outputs.clear();
+        this.#render();
+      } catch (err) {
+        console.warn(`${RUN}: refresh failed:`, err);
+      }
+      this.#schedule();
+    }, secs * 1000);
+  }
+
+  // build makes the parts that stay: the header, tools and panes.
+  #build() {
+    const style = this.querySelector("style");
+    const head = el("header", null, { class: "run-head" });
+    const error = el("div");
+    const tools = el("div", null, { class: "run-tools" });
+    const seg = el("div", null, { class: "seg", role: "group", "aria-label": "View" });
+    for (const [v, t] of [["graph", "Graph"], ["timeline", "Timeline"]]) {
+      const b = el("button", t, { type: "button", "aria-pressed": String(this.#view === v), "data-view": v });
+      b.addEventListener("click", () => {
+        this.#view = v;
+        for (const x of seg.children) x.setAttribute("aria-pressed", String(x.dataset.view === v));
+        this.#renderMain();
+      });
+      seg.append(b);
+    }
+    const legend = el("span", "Click a step for its details", { class: "legend" });
+    tools.append(seg, legend);
+    const canvas = el("div", null, { class: "run-canvas", tabindex: "0", "aria-label": "Steps" });
+    canvas.addEventListener("click", (e) => {
+      if (e.target === canvas || e.target.classList?.contains("graph")) this.#select(null);
+    });
+    canvas.addEventListener("keydown", (e) => this.#key(e));
+    const side = el("aside", null, { class: "side", "aria-live": "polite" });
+    const main = el("section", null, { class: "run-main" });
+    main.append(tools, canvas);
+    const body = el("div", null, { class: "run-body" });
+    body.append(main, side);
+    const root = el("div", null, { class: "run" });
+    root.append(head, error, body);
+    this.replaceChildren(style, root);
+    this.#parts = { head, error, canvas, side };
+    this.#render();
+    this.#clock = setInterval(() => this.#tickClock(), 1000);
+  }
+
+  #render() {
+    this.#renderHead();
+    this.#renderMain();
+    this.#renderSide();
+  }
+
+  #renderHead() {
+    const r = this.#run;
+    const { head, error } = this.#parts;
+    const start = date(r.startedAt);
+    const end = date(r.finishedAt);
+    const facts = el("div", null, { class: "facts" });
+    const fact = (name, value, attrs) => {
+      const s = el("span", `${name} `, attrs);
+      s.append(el("b", value));
+      facts.append(s);
+    };
+    if (start) fact("Started", start.toLocaleString(), { title: start.toISOString() });
+    if (start) fact("Duration", duration(start, end), { "data-clock": end ? null : "run" });
+    if (r.trigger) fact("Trigger", r.triggerActor ? `${r.trigger} by ${r.triggerActor}` : r.trigger);
+    const id = el("span", null, { class: "k-muted" });
+    id.append("Run ", el("code", r.id));
+    const open = el("a", "Open in Dagu ↗", { href: r.url, target: "_blank", rel: "noopener" });
+    head.replaceChildren(badge(r.status), id, facts, el("span", null, { class: "spacer" }), open);
+    error.replaceChildren(...(r.error ? [el("div", r.error, { class: "k-banner k-tone-danger run-error" })] : []));
+  }
+
+  // tickClock keeps running durations current between refreshes.
+  #tickClock() {
+    if (!this.#run || !ACTIVE.has(this.#run.status)) return;
+    for (const n of this.querySelectorAll("[data-clock]")) {
+      const name = n.dataset.clock;
+      const s = name === "run" ? this.#run : this.#step(name);
+      const text = duration(date(s?.startedAt), date(s?.finishedAt));
+      const target = n.querySelector("b") ?? n;
+      if (target.textContent !== text) target.textContent = text;
+    }
+  }
+
+  #step(name) {
+    if (name?.startsWith("handler:")) return this.#run.handlers[name.slice(8)];
+    return this.#run.steps.find((s) => s.name === name);
+  }
+
+  #renderMain() {
+    const { canvas } = this.#parts;
+    const keep = [canvas.scrollLeft, canvas.scrollTop];
+    // Redrawing drops the focused step; it is given back, so the keys keep
+    // working and Escape does not reach the dialog.
+    const focused = canvas.contains(document.activeElement);
+    canvas.replaceChildren(this.#view === "graph" ? this.#graph() : this.#timeline());
+    this.#fit();
+    [canvas.scrollLeft, canvas.scrollTop] = keep;
+    if (focused) {
+      const n = [...canvas.querySelectorAll("[data-key]")].find((b) => b.dataset.key === this.#selected);
+      (n ?? canvas).focus({ preventScroll: true });
+    }
+  }
+
+  // fit shrinks a graph wider than its pane to fit it, down to 75%; past
+  // that the pane scrolls. It is kept as the pane is resized.
+  #fit() {
+    const { canvas } = this.#parts;
+    const g = canvas.querySelector(".fit");
+    if (!g) return;
+    g.style.zoom = "";
+    const w = g.scrollWidth;
+    const room = canvas.clientWidth - 8;
+    if (w > room) g.style.zoom = String(Math.max(0.75, room / w));
+    if (!this.#resize) {
+      this.#resize = new ResizeObserver(() => this.#fit());
+      this.#resize.observe(canvas);
+    }
+  }
+
+  #node(s, key, extra = "") {
+    const start = date(s.startedAt);
+    const end = date(s.finishedAt);
+    const active = ACTIVE.has(s.status);
+    const sub = start ? `${label(s.status)} · ${duration(start, end)}` : label(s.status);
+    const b = el("button", null, {
+      type: "button",
+      class: `node t-${tone(s.status)}${active ? " active" : ""}${s.status === "skipped" || s.status === "not_started" ? " faded" : ""} ${extra}`.trim(),
+      "aria-pressed": String(this.#selected === key),
+      "data-key": key,
+      title: s.description || s.name,
+    });
+    const subEl = el("span", sub, { class: "sub", "data-clock": active && start ? key : null });
+    b.append(el("span", null, { class: "dot" }), el("span", s.name, { class: "name" }), subEl);
+    b.addEventListener("click", (e) => {
+      e.stopPropagation();
+      this.#select(this.#selected === key ? null : key);
+    });
+    return b;
+  }
+
+  #graph() {
+    const steps = this.#run.steps;
+    const wrap = el("div", null, { class: "fit" });
+    if (!steps.length) {
+      wrap.append(el("p", "This run has no steps.", { class: "k-muted" }));
+      return wrap;
+    }
+    const { pos, routes, width, height } = layout(steps);
+    const g = el("div", null, { class: "graph" });
+    g.style.width = `${width}px`;
+    g.style.height = `${height}px`;
+    const NS = "http://www.w3.org/2000/svg";
+    const svg = document.createElementNS(NS, "svg");
+    svg.setAttribute("width", String(width));
+    svg.setAttribute("height", String(height));
+    const sel = this.#selected;
+    for (const [p, name, via] of routes) {
+      const from = pos.get(p);
+      const to = pos.get(name);
+      // Out of the step's right side, across each waypoint's column, into
+      // the next step's left side.
+      const points = [[from.x + NODE_W, from.y + NODE_H / 2]];
+      for (const k of via) {
+        const w = pos.get(k);
+        points.push([w.x, w.y + w.h / 2], [w.x + NODE_W, w.y + w.h / 2]);
+      }
+      points.push([to.x, to.y + NODE_H / 2]);
+      const path = document.createElementNS(NS, "path");
+      path.setAttribute("d", edgePath(points));
+      const parent = this.#step(p);
+      const lit = sel === name || sel === p;
+      path.setAttribute("class", `edge${parent?.status === "succeeded" ? " done" : ""}${lit ? " lit" : ""}`);
+      svg.append(path);
+    }
+    g.append(svg);
+    for (const s of steps) {
+      const n = this.#node(s, s.name);
+      const p = pos.get(s.name);
+      n.style.left = `${p.x}px`;
+      n.style.top = `${p.y}px`;
+      g.append(n);
+    }
+    wrap.append(g);
+    const handlers = Object.entries(this.#run.handlers);
+    if (handlers.length) {
+      const h = el("div", null, { class: "handlers" });
+      h.append("Handlers");
+      for (const [kind, s] of handlers) h.append(this.#node({ ...s, name: HANDLERS[kind] ?? s.name }, `handler:${kind}`));
+      wrap.append(h);
+    }
+    return wrap;
+  }
+
+  #timeline() {
+    const all = [
+      ...this.#run.steps.map((s) => [s.name, s, s.name]),
+      ...Object.entries(this.#run.handlers).map(([kind, s]) => [`handler:${kind}`, s, HANDLERS[kind] ?? s.name]),
+    ];
+    const times = all.flatMap(([, s]) => [date(s.startedAt), date(s.finishedAt)]).filter(Boolean);
+    const t = el("div", null, { class: "timeline" });
+    if (!times.length) {
+      t.append(el("p", "No step has started yet.", { class: "k-muted" }));
+      return t;
+    }
+    const t0 = Math.min(...times.map((d) => d.getTime()));
+    const t1 = Math.max(Date.now() * (ACTIVE.has(this.#run.status) ? 1 : 0), ...times.map((d) => d.getTime()));
+    const span = Math.max(1, t1 - t0);
+    const axis = el("div", null, { class: "axis" });
+    const every = TICKS.find((ms) => span / ms <= 5) ?? span;
+    for (let at = 0; at <= span; at += every) {
+      const tick = el("span", tickLabel(at));
+      tick.style.left = `${(at / span) * 100}%`;
+      axis.append(tick);
+    }
+    t.append(el("span"), axis);
+    for (const [key, s, name] of all) {
+      const b = el("button", name, { type: "button", class: "label", "data-key": key, "aria-pressed": String(this.#selected === key), title: s.description || name });
+      const lane = el("div", null, { class: `lane t-${tone(s.status)}`, title: `${name}: ${label(s.status)}` });
+      const start = date(s.startedAt);
+      if (start) {
+        const end = date(s.finishedAt) ?? new Date(Math.max(Date.now(), start.getTime()));
+        const bar = el("div", null, { class: `bar${ACTIVE.has(s.status) ? " active" : ""}` });
+        bar.style.left = `${((start.getTime() - t0) / span) * 100}%`;
+        bar.style.width = `${(Math.max(0, end.getTime() - start.getTime()) / span) * 100}%`;
+        lane.append(bar);
+      }
+      const pick = () => this.#select(this.#selected === key ? null : key);
+      b.addEventListener("click", pick);
+      lane.addEventListener("click", pick);
+      t.append(b, lane);
+    }
+    return t;
+  }
+
+  #select(key) {
+    this.#selected = key;
+    this.#renderMain();
+    this.#renderSide();
+  }
+
+  // key moves the selection with the arrow keys, in Dagu's step order.
+  #key(e) {
+    if (!["ArrowDown", "ArrowUp", "ArrowLeft", "ArrowRight", "Escape"].includes(e.key)) return;
+    const keys = [...this.#run.steps.map((s) => s.name), ...Object.keys(this.#run.handlers).map((k) => `handler:${k}`)];
+    if (!keys.length) return;
+    if (e.key === "Escape") {
+      if (!this.#selected) return; // the dialog closes
+      e.preventDefault();
+      this.#select(null);
+      return;
+    }
+    e.preventDefault();
+    const i = keys.indexOf(this.#selected);
+    const next = e.key === "ArrowDown" || e.key === "ArrowRight" ? i + 1 : i < 0 ? keys.length - 1 : i - 1;
+    this.#select(keys[(next + keys.length) % keys.length]);
+  }
+
+  #renderSide() {
+    const { side } = this.#parts;
+    const s = this.#selected ? this.#step(this.#selected) : null;
+    if (!s) {
+      this.#selected = null;
+      side.replaceChildren(...this.#runDetails());
+    } else {
+      side.replaceChildren(...this.#stepDetails(s));
+    }
+  }
+
+  #facts(rows) {
+    const dl = el("dl");
+    for (const [k, v, attrs] of rows) {
+      if (v == null || v === "") continue;
+      const dd = el("dd", null, attrs);
+      dd.append(v);
+      dl.append(el("dt", k), dd);
+    }
+    return dl;
+  }
+
+  #runDetails() {
+    const r = this.#run;
+    const start = date(r.startedAt);
+    const end = date(r.finishedAt);
+    const out = [el("h3", "Run"), el("p", "Pick a step for what it ran and produced.", { class: "k-muted" })];
+    const counts = {};
+    for (const s of r.steps) counts[s.status] = (counts[s.status] ?? 0) + 1;
+    out.push(
+      this.#facts([
+        ["Status", badge(r.status)],
+        ["Steps", Object.entries(counts).map(([st, n]) => `${n} ${label(st)}`).join(", ")],
+        ["Queued", date(r.queuedAt)?.toLocaleString()],
+        ["Started", start?.toLocaleString()],
+        ["Finished", end?.toLocaleString()],
+        ["Duration", duration(start, end), { "data-clock": start && !end ? "run" : null }],
+        ["Trigger", r.triggerActor ? `${r.trigger} by ${r.triggerActor}` : r.trigger],
+      ]),
+    );
+    if (r.params) out.push(el("h4", "Parameters"), el("pre", r.params));
+    if (r.labels.length) {
+      const chips = el("div", null, { class: "chips" });
+      for (const l of r.labels) chips.append(el("code", l));
+      out.push(el("h4", "Labels"), chips);
+    }
+    const outputs = Object.entries(r.outputs);
+    if (outputs.length) {
+      const box = el("div", null, { class: "out" });
+      for (const [k, v] of outputs.sort(([a], [b]) => a.localeCompare(b))) box.append(el("span", k, { class: "k" }), el("pre", v));
+      out.push(el("h4", "Outputs"), box);
+    }
+    return out;
+  }
+
+  #stepDetails(s) {
+    const key = this.#selected;
+    const start = date(s.startedAt);
+    const end = date(s.finishedAt);
+    const back = el("button", "← Run", { type: "button", class: "back" });
+    back.addEventListener("click", () => this.#select(null));
+    const title = el("h3", key.startsWith("handler:") ? HANDLERS[key.slice(8)] : s.name);
+    title.append(badge(s.status));
+    const out = [back, title];
+    if (s.description) out.push(el("p", s.description, { class: "k-muted" }));
+    let deps = null;
+    if (s.depends?.length) {
+      deps = el("div", null, { class: "chips" });
+      for (const d of s.depends) {
+        const c = el("button", d, { type: "button", class: "chip", title: `Show ${d}` });
+        c.addEventListener("click", () => this.#select(d));
+        deps.append(c);
+      }
+    }
+    const next = this.#run.steps.filter((x) => x.depends.includes(s.name));
+    let then = null;
+    if (next.length && !key.startsWith("handler:")) {
+      then = el("div", null, { class: "chips" });
+      for (const x of next) {
+        const c = el("button", x.name, { type: "button", class: "chip", title: `Show ${x.name}` });
+        c.addEventListener("click", () => this.#select(x.name));
+        then.append(c);
+      }
+    }
+    out.push(
+      this.#facts([
+        ["Started", start?.toLocaleString()],
+        ["Finished", end?.toLocaleString()],
+        ["Duration", start ? duration(start, end) : "", { "data-clock": start && !end ? key : null }],
+        ["Retries", s.retryCount ? String(s.retryCount) : ""],
+        ["Timeout", s.timeoutSec ? `${s.timeoutSec}s` : ""],
+        ["After", deps],
+        ["Before", then],
+      ]),
+    );
+    if (s.error) out.push(el("h4", "Error"), el("div", s.error, { class: "err" }));
+    if (s.commands?.length) out.push(el("h4", s.commands.length > 1 ? "Commands" : "Command"), el("pre", s.commands.map(shell).join("\n")));
+    if (s.script) out.push(el("h4", "Script"), el("pre", s.script));
+    if (s.preconditions?.length) out.push(el("h4", "Preconditions"), el("pre", s.preconditions.join("\n")));
+    if (s.call) {
+      out.push(el("h4", "Runs workflow"), this.#facts([["Workflow", s.call], ["Parameters", s.callParams]]));
+      if (s.subRuns?.length) out.push(this.#facts(s.subRuns.map((r, i) => [`Run ${i + 1}`, el("code", r.id)])));
+    }
+    out.push(el("h4", "Outputs"), this.#stepOutputs(s));
+    return out;
+  }
+
+  // stepOutputs shows the values the step published, asked for when it is
+  // first picked.
+  #stepOutputs(s) {
+    const box = el("div", null, { class: "out" });
+    const declared = [s.output, ...(s.outputs ?? [])].filter(Boolean);
+    if (!s.startedAt || ACTIVE.has(s.status)) {
+      box.append(el("p", declared.length ? `Publishes ${declared.join(", ")} when it is done.` : "None yet.", { class: "k-muted" }));
+      return box;
+    }
+    const show = (ans) => {
+      if (!ans.outputs.length) {
+        box.replaceChildren(el("p", "This step published none.", { class: "k-muted" }));
+        return;
+      }
+      box.replaceChildren();
+      for (const o of ans.outputs) {
+        box.append(el("span", o.name, { class: "k" }), el("pre", o.value));
+        if (o.truncated) box.append(el("p", `Cut at 64 KiB of ${o.size} bytes; the rest is in Dagu.`, { class: "k-muted" }));
+      }
+    };
+    const cached = this.#outputs.get(s.name);
+    if (cached) {
+      show(cached);
+      return box;
+    }
+    box.append(el("p", "Loading…", { class: "k-muted" }));
+    if (this.#selected?.startsWith("handler:")) {
+      box.replaceChildren(el("p", "Handlers publish none here.", { class: "k-muted" }));
+      return box;
+    }
+    this.#get("/step-outputs", { step: s.name })
+      .then((ans) => {
+        this.#outputs.set(s.name, ans);
+        show(ans);
+      })
+      .catch((err) => box.replaceChildren(el("p", `Cannot read outputs: ${err.message}`, { class: "k-muted" })));
+    return box;
+  }
+}
+
+if (!customElements.get(RUN)) customElements.define(RUN, Run);

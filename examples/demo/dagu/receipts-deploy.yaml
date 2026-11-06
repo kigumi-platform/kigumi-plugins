@@ -1,13 +1,42 @@
 # Builds, tests and deploys receipts to production. Its labels are the ones
 # catalog-dagu builds for the receipts entity (kigumi.yml): service from the
-# name, env from the env label.
+# name, env from the env label. A graph, so the run page has branches to
+# draw: lint runs beside the build, the two test suites beside each other.
 description: Build, test and deploy receipts to production
 labels: [service=receipts, env=prod]
 schedule: "*/10 * * * *"
+type: graph
+params:
+  - VERSION: "1.4.2"
 steps:
+  - name: checkout
+    description: Fetch the release tag
+    command: sh -c 'echo checking out v${VERSION}; sleep 1'
+  - name: lint
+    description: Static checks
+    depends: [checkout]
+    command: sh -c 'echo linting; sleep 1'
   - name: build
-    command: sh -c 'echo building receipts; sleep 2'
-  - name: test
-    command: sh -c 'echo running tests; sleep 3'
+    description: Build the container image
+    depends: [checkout]
+    command: sh -c 'echo building receipts >&2; sleep 2; echo registry.local/receipts:${VERSION}'
+    output: IMAGE
+  - name: unit-tests
+    description: Unit tests
+    depends: [build]
+    command: sh -c 'echo running unit tests; sleep 2'
+  - name: integration-tests
+    description: Integration tests against a throwaway database
+    depends: [build]
+    command: sh -c 'echo running integration tests; sleep 3'
   - name: deploy
-    command: sh -c 'echo deploying to prod; sleep 2'
+    description: Roll the new image out to production
+    depends: [lint, unit-tests, integration-tests]
+    command: sh -c 'echo deploying ${IMAGE}; sleep 2'
+  - name: smoke-test
+    description: Check the live service answers
+    depends: [deploy]
+    command: sh -c 'echo smoke testing; sleep 1'
+handler_on:
+  success:
+    command: echo deployed
