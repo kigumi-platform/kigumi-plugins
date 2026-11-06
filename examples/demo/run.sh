@@ -1,6 +1,6 @@
 #!/bin/sh
-# Builds the plugins, Dex and Dagu, creates the demo users and the git
-# repository that catalog-source-git follows, starts Dex (the demo's OpenID
+# Builds the plugins and Dex, downloads Dagu, creates the demo users and the
+# git repository that catalog-source-git follows, starts Dex (the demo's OpenID
 # Connect provider) and Dagu (the workflow engine whose runs catalog-dagu
 # shows) and runs kigumi with examples/demo/kigumi.yml. Needs Go, git, curl
 # and the kigumi binary: on PATH, or set KIGUMI to its path (build it in the
@@ -16,8 +16,8 @@ cd "$(dirname "$0")"
 kigumi=${KIGUMI:-kigumi}
 command -v "$kigumi" >/dev/null || { echo "kigumi not found: put it on PATH or set KIGUMI=/path/to/kigumi" >&2; exit 1; }
 command -v git >/dev/null || { echo "git not found: catalog-source-git needs it" >&2; exit 1; }
-command -v go >/dev/null || { echo "go not found: the plugins, Dex and Dagu are built from source" >&2; exit 1; }
-command -v curl >/dev/null || { echo "curl not found: run.sh sets up Dagu through its API" >&2; exit 1; }
+command -v go >/dev/null || { echo "go not found: the plugins and Dex are built from source" >&2; exit 1; }
+command -v curl >/dev/null || { echo "curl not found: run.sh downloads Dagu and sets it up through its API" >&2; exit 1; }
 
 make -C ../.. build >/dev/null
 
@@ -29,11 +29,28 @@ if [ ! -x data/bin/dex ] || ! cmp -s tools/go.sum data/bin/dex.go.sum; then
 	(cd tools && CGO_ENABLED=0 go build -o ../data/bin/dex github.com/dexidp/dex/cmd/dex)
 	cp tools/go.sum data/bin/dex.go.sum
 fi
-# Dagu, pinned in tools/dagu/go.mod, the same way.
-if [ ! -x data/bin/dagu ] || ! cmp -s tools/dagu/go.sum data/bin/dagu.go.sum; then
-	echo "building Dagu (first run takes a while)"
-	(cd tools/dagu && CGO_ENABLED=0 go build -o ../../data/bin/dagu github.com/dagucloud/dagu/v2/cmd)
-	cp tools/dagu/go.sum data/bin/dagu.go.sum
+# Dagu, downloaded: its web UI is built with Node and only its release
+# binaries have it, so it is not built from source like Dex. The version is
+# pinned and each download checked against the release's SHA-256 sums.
+dagu_version=2.25.8
+if [ ! -x data/bin/dagu ] || [ "$(cat data/bin/dagu.version 2>/dev/null)" != "$dagu_version" ]; then
+	case "$(uname -s)-$(uname -m)" in
+	Linux-x86_64) dagu_platform=linux_amd64 dagu_sum=f5ab106c186c698fb203191c0b041e3fac9e1e491bf2e5047e521fada7dc4593 ;;
+	Linux-aarch64 | Linux-arm64) dagu_platform=linux_arm64 dagu_sum=57d5ad10704cad69badaee9a65377b2dd4035bde11136d32977b208fcbba04e4 ;;
+	Darwin-x86_64) dagu_platform=darwin_amd64 dagu_sum=2c082e89fffe4beb07c32667ef8a42d080f0f9a9724bc65caca2872be6910c2f ;;
+	Darwin-arm64) dagu_platform=darwin_arm64 dagu_sum=77668a6a9418d438dd137751e47a6f96e363d09912905fa3144d5077a708be7a ;;
+	*) echo "no Dagu release pinned for $(uname -s) $(uname -m)" >&2; exit 1 ;;
+	esac
+	echo "downloading Dagu $dagu_version"
+	tmp=$(mktemp -d)
+	curl -fsSL -o "$tmp/dagu.tar.gz" \
+		"https://github.com/dagucloud/dagu/releases/download/v$dagu_version/dagu_${dagu_version}_$dagu_platform.tar.gz"
+	if command -v sha256sum >/dev/null; then got=$(sha256sum "$tmp/dagu.tar.gz"); else got=$(shasum -a 256 "$tmp/dagu.tar.gz"); fi
+	[ "${got%% *}" = "$dagu_sum" ] || { echo "the Dagu download does not match its pinned SHA-256" >&2; rm -rf "$tmp"; exit 1; }
+	tar -xzf "$tmp/dagu.tar.gz" -C "$tmp" dagu
+	mv "$tmp/dagu" data/bin/dagu
+	rm -rf "$tmp"
+	echo "$dagu_version" > data/bin/dagu.version
 fi
 
 # The OIDC client secret. Demo only: it is the fixed value in dex.yml, which

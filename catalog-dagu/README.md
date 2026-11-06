@@ -53,7 +53,7 @@ plugins:
 
 Create the key in Dagu under API keys, or with its API: `POST /api/v1/api-keys` with `{"name": "kigumi", "role": "viewer", "allowedSurfaces": ["rest_api"], "attributionClass": "service_account"}`.
 
-The demo (`examples/demo`) builds and starts Dagu with a few DAGs labelled for `receipts` and `receipts-dev`, and creates the key. Dagu is GPL-3.0; this plugin only calls its HTTP API.
+The demo (`examples/demo`) downloads and starts Dagu with a few DAGs labelled for `receipts` and `receipts-dev`, and creates the key. Dagu is GPL-3.0; this plugin only calls its HTTP API.
 
 ## Build and test
 
