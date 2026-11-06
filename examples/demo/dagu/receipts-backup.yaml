@@ -1,5 +1,5 @@
-# Backs up the receipts database every five minutes; one run in three fails,
-# so the demo shows failed runs too.
+# Backs up the receipts database every five minutes; about one run in three
+# fails at random, so the demo shows failed runs too.
 description: Back up the receipts database
 labels: [service=receipts, env=prod]
 schedule: "*/5 * * * *"
@@ -7,4 +7,4 @@ steps:
   - name: dump
     command: sh -c 'echo dumping receipts-db; sleep 1'
   - name: upload
-    command: sh -c 'sleep 1; test $(( $(date +%s) % 3 )) -ne 0 || { echo upload failed >&2; exit 1; }'
+    command: sh -c 'sleep 1; test $(( $(od -An -N1 -tu1 /dev/urandom) % 3 )) -ne 0 || { echo upload failed >&2; exit 1; }'
