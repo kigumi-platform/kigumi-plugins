@@ -1,6 +1,6 @@
 # catalog-dagu
 
-Shows the [Dagu](https://github.com/dagucloud/dagu) workflow runs of catalog entities in [kigumi](https://kigumi.sadman.xyz/kigumi): a **Workflow runs** card on the Overview with the latest runs, and a **Workflows** tab with every run, newest first, page by page. Each run links to Dagu's own page for it. Both ask again on their own while the page is open, more often while a run is going, and keep the times shown current.
+Shows the [Dagu](https://github.com/dagucloud/dagu) workflow runs of catalog entities in [kigumi](https://kigumi.sadman.xyz/kigumi): a **Workflow runs** card on the Overview with the latest runs, and a **Workflows** tab with every run, newest first, page by page. Each run has a ⋮ menu: **Open in Dagu**, and, with an actions key, **Stop** (a running or waiting run), **Cancel** (a queued one), **Retry** (a failed, aborted or rejected run, again under its own id), **Run again** (a new run with the same parameters) and **Delete** (a finished run), each after a confirm and only for users allowed it. Both ask again on their own while the page is open, more often while a run is going, and keep the times shown current.
 
 It provides `catalog-entity-ui.v1`, so the catalog finds it on its own: the card and tab appear on matching entities for users who may read them and use this plugin (`plugin.access`). Both are plain markup and declare `kit`, so the page draws them with its own kit.
 
@@ -31,19 +31,29 @@ The entity is read from the catalog as the signed-in user, so only users who may
 
 ## Permissions
 
-With a `permission.v1` provider installed (permission-rbac), a user sees an
-entity's runs only when allowed `workflow.run.read` on it: resource type
-`catalog-entity`, ref the entity ref, attributes the entity. Reading the
-entity itself still needs `catalog.entity.read`. Without a provider, everyone
-who may read the entity sees its runs.
+With a `permission.v1` provider installed (permission-rbac), each permission
+is checked on the entity: resource type `catalog-entity`, ref the entity ref,
+attributes the entity. Reading the entity itself still needs
+`catalog.entity.read`. Without a provider, everyone who may read the entity
+may do everything below.
+
+| Permission | Allows |
+|---|---|
+| `workflow.run.read` | Seeing the entity's runs |
+| `workflow.run.start` | Retry and Run again |
+| `workflow.run.stop` | Stop and Cancel |
+| `workflow.run.delete` | Delete |
+
+An action reaches only a run the entity's labels select, so a permission on
+one entity never acts on another's runs. The menu shows only the actions the
+user may take (`GET /api/catalog-dagu/permissions?ref=`).
 
 ```yaml
 apiVersion: kigumi/v1
-kind: RoleBinding
-metadata: {name: dev-workflow-viewers}
+kind: Role
+metadata: {name: workflow-operator}
 spec:
-  role: workflow-viewer          # a Role with permissions: ["workflow.*.read"]
-  subjects: [group:default/dev]
+  permissions: ["workflow.*.read", workflow.run.start, workflow.run.stop]   # no delete
 ```
 
 ## Configuration
@@ -65,6 +75,7 @@ plugins:
 | `url` | required | Dagu's base URL, for its API. |
 | `labels` | required | Dagu label key to template, 1 to 10. Keys are Dagu label keys: lowercase letters, digits, `_`, `.`, `-`. |
 | `tokenFile` | none | A file holding a Dagu API key, read on each request, so it can be rotated in place. A key with the `viewer` role is enough: it lists runs but cannot start them. |
+| `actionsTokenFile` | none | A file holding a Dagu API key for run actions, read on each action. Without it the menu has only the link to Dagu. The `operator` role can stop, cancel, retry and run again; deleting needs `developer`. |
 | `externalUrl` | `url` | The address users reach Dagu at, for links to runs, when it is not `url` (an internal address, say). |
 | `refresh` | `15s` | How often the card and tab ask again for runs while the page is open, as a duration from `1s` to `1h` (`30s`, `5m`); `0s` never. |
 | `runningRefresh` | `5s` | The same while a run they show is running, queued or waiting, so it is followed closely; `0s` uses `refresh`. |

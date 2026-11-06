@@ -167,6 +167,16 @@ func (s *server) daguRuns(ctx context.Context, c *config, sel string, limit int,
 	if cursor != "" {
 		q.Set("cursor", cursor)
 	}
+	ans, err := s.daguList(ctx, c, q)
+	if err != nil {
+		return nil, err
+	}
+	ans.Selector = sel
+	return ans, nil
+}
+
+// daguList asks Dagu for runs with the query q, with the read token.
+func (s *server) daguList(ctx context.Context, c *config, q url.Values) (*runsAnswer, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.URL+"/api/v1/dag-runs?"+q.Encode(), nil)
 	if err != nil {
 		return nil, err
@@ -204,7 +214,7 @@ func (s *server) daguRuns(ctx context.Context, c *config, sel string, limit int,
 	if err := json.NewDecoder(io.LimitReader(resp.Body, maxDaguAnswer)).Decode(&out); err != nil {
 		return nil, errors.New("malformed answer from Dagu")
 	}
-	ans := &runsAnswer{Selector: sel, Runs: []run{}, Next: out.NextCursor, Refresh: c.refresh}
+	ans := &runsAnswer{Runs: []run{}, Next: out.NextCursor, Refresh: c.refresh}
 	for _, d := range out.DAGRuns {
 		ans.Runs = append(ans.Runs, run{
 			DAG:        d.Name,

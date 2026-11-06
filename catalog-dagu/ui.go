@@ -58,13 +58,20 @@ func mountPrefix(r *http.Request) string {
 }
 
 func (s *server) serveUI(w http.ResponseWriter, r *http.Request) {
+	switch r.URL.Path {
+	case "/api" + mountPrefix(r) + "/runs":
+		s.handleRuns(w, r)
+		return
+	case "/api" + mountPrefix(r) + "/permissions":
+		s.handlePermissions(w, r)
+		return
+	case "/api" + mountPrefix(r) + "/actions":
+		s.handleAction(w, r)
+		return
+	}
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		w.Header().Set("Allow", "GET, HEAD")
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-		return
-	}
-	if r.URL.Path == "/api"+mountPrefix(r)+"/runs" {
-		s.handleRuns(w, r)
 		return
 	}
 	rest, ok := strings.CutPrefix(r.URL.Path, mountPrefix(r)+"/assets/")

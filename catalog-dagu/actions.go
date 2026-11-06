@@ -1,0 +1,272 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"regexp"
+	"strings"
+
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/authz"
+)
+
+const (
+	permRunStart  = "workflow.run.start"
+	permRunStop   = "workflow.run.stop"
+	permRunDelete = "workflow.run.delete"
+
+	maxActionBody = 4 << 10
+)
+
+var (
+	// dagRE and runIDRE bound what is put in Dagu's paths; both are
+	// path-escaped as well.
+	dagRE   = regexp.MustCompile(`^[^/\x00-\x1f\x7f]{1,255}$`)
+	runIDRE = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,128}$`)
+)
+
+// actions are what a user may do to a run: the permission each needs, and
+// the Dagu call that does it.
+var actions = map[string]struct {
+	perm   string
+	method string
+	path   string // after /api/v1/dag-runs/<dag>/<id>
+	body   func(id string) any
+}{
+	"stop":   {permRunStop, http.MethodPost, "/stop", nil},
+	"cancel": {permRunStop, http.MethodGet, "/dequeue", nil}, // a queued run
+	"retry":  {permRunStart, http.MethodPost, "/retry", func(id string) any { return map[string]string{"dagRunId": id} }},
+	"rerun":  {permRunStart, http.MethodPost, "/reschedule", func(string) any { return map[string]any{} }},
+	"delete": {permRunDelete, http.MethodDelete, "", nil},
+}
+
+// allowed is what the signed-in user may do to an entity's runs, for the
+// elements to show only the actions that work.
+type allowed struct {
+	Start  bool `json:"start"`
+	Stop   bool `json:"stop"`
+	Delete bool `json:"delete"`
+}
+
+// handlePermissions serves GET /api<mount>/permissions?ref=: what the user
+// may do to the entity's runs. Nothing without an actions token.
+func (s *server) handlePermissions(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		w.Header().Set("Allow", "GET")
+		writeError(w, http.StatusMethodNotAllowed, "method_not_allowed", "use GET")
+		return
+	}
+	st, identity, ok := s.begin(w, r)
+	if !ok {
+		return
+	}
+	m := refRE.FindStringSubmatch(r.URL.Query().Get("ref"))
+	if m == nil {
+		writeError(w, http.StatusBadRequest, "bad_ref", "ref must be kind:namespace/name")
+		return
+	}
+	_, raw, code, err := s.entity(r.Context(), identity, m[1], m[2], m[3])
+	if err != nil {
+		writeError(w, code, errorCode(code), err.Error())
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	if st.cfg.ActionsTokenFile == "" {
+		writeJSON(w, http.StatusOK, allowed{})
+		return
+	}
+	res := &authz.Resource{Type: "catalog-entity", Ref: m[0], Attributes: raw}
+	perms := []string{permRunStart, permRunStop, permRunDelete}
+	checks := make([]authz.Check, len(perms))
+	for i, p := range perms {
+		checks[i] = authz.Check{Permission: p, Resource: res}
+	}
+	allow, enforced, err := s.authz.Authorize(r.Context(), identity, checks)
+	switch {
+	case err != nil:
+		writeError(w, http.StatusServiceUnavailable, "permission_unavailable", "permissions cannot be checked")
+	case !enforced:
+		writeJSON(w, http.StatusOK, allowed{true, true, true})
+	default:
+		writeJSON(w, http.StatusOK, allowed{allow[0], allow[1], allow[2]})
+	}
+}
+
+// handleAction serves POST /api<mount>/actions with
+// {"ref", "dag", "id", "action"}: stop, cancel (a queued run), retry, rerun
+// (a new run with the same parameters) or delete one of the entity's runs.
+// The run must be one the entity's labels select, so a permission on one
+// entity never reaches another's runs.
+func (s *server) handleAction(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", "POST")
+		writeError(w, http.StatusMethodNotAllowed, "method_not_allowed", "use POST")
+		return
+	}
+	st, identity, ok := s.begin(w, r)
+	if !ok {
+		return
+	}
+	var req struct {
+		Ref    string `json:"ref"`
+		DAG    string `json:"dag"`
+		ID     string `json:"id"`
+		Action string `json:"action"`
+	}
+	dec := json.NewDecoder(io.LimitReader(r.Body, maxActionBody))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "bad_request", "the body must be {ref, dag, id, action}")
+		return
+	}
+	act, known := actions[req.Action]
+	m := refRE.FindStringSubmatch(req.Ref)
+	switch {
+	case !known:
+		writeError(w, http.StatusBadRequest, "bad_action", "action must be stop, cancel, retry, rerun or delete")
+		return
+	case m == nil:
+		writeError(w, http.StatusBadRequest, "bad_ref", "ref must be kind:namespace/name")
+		return
+	case !dagRE.MatchString(req.DAG) || !runIDRE.MatchString(req.ID):
+		writeError(w, http.StatusBadRequest, "bad_run", "malformed workflow name or run id")
+		return
+	case st.cfg.ActionsTokenFile == "":
+		writeError(w, http.StatusForbidden, "actions_off", "run actions are not configured (actionsTokenFile)")
+		return
+	}
+	e, raw, code, err := s.entity(r.Context(), identity, m[1], m[2], m[3])
+	if err != nil {
+		writeError(w, code, errorCode(code), err.Error())
+		return
+	}
+	may, err := s.authz.Allowed(r.Context(), identity, authz.Check{
+		Permission: act.perm,
+		Resource:   &authz.Resource{Type: "catalog-entity", Ref: m[0], Attributes: raw},
+	})
+	switch {
+	case err != nil:
+		writeError(w, http.StatusServiceUnavailable, "permission_unavailable", "permissions cannot be checked")
+		return
+	case !may:
+		writeError(w, http.StatusForbidden, "forbidden", "you may not "+req.Action+" this entity's workflow runs")
+		return
+	}
+	sel, ok, err := selector(st.cfg.labels, e)
+	if err != nil {
+		writeError(w, http.StatusUnprocessableEntity, "bad_label", err.Error())
+		return
+	}
+	if ok {
+		ok, err = s.daguHasRun(r.Context(), st.cfg, sel, req.DAG, req.ID)
+		if err != nil {
+			writeError(w, http.StatusBadGateway, "dagu_error", err.Error())
+			return
+		}
+	}
+	if !ok {
+		writeError(w, http.StatusNotFound, "not_found", "no such run of this entity")
+		return
+	}
+	var body any
+	if act.body != nil {
+		body = act.body(req.ID)
+	}
+	path := "/api/v1/dag-runs/" + url.PathEscape(req.DAG) + "/" + url.PathEscape(req.ID) + act.path
+	status, msg, err := s.dagu(r.Context(), st.cfg, act.method, path, st.cfg.ActionsTokenFile, body)
+	switch {
+	case err != nil:
+		writeError(w, http.StatusBadGateway, "dagu_error", err.Error())
+	case status >= 200 && status < 300:
+		w.WriteHeader(http.StatusNoContent)
+	case status == http.StatusBadRequest || status == http.StatusConflict || status == http.StatusNotFound:
+		// The run's state does not allow it (already finished, still running).
+		writeError(w, http.StatusConflict, "dagu_refused", "Dagu: "+msg)
+	case status == http.StatusUnauthorized || status == http.StatusForbidden:
+		writeError(w, http.StatusBadGateway, "dagu_error", "Dagu refused the plugin's actions token")
+	default:
+		writeError(w, http.StatusBadGateway, "dagu_error", "Dagu answered "+http.StatusText(status))
+	}
+}
+
+// begin checks what every run endpoint needs: a config and a user.
+func (s *server) begin(w http.ResponseWriter, r *http.Request) (*state, string, bool) {
+	st := s.state.Load()
+	if st == nil {
+		writeError(w, http.StatusServiceUnavailable, "not_configured", "the plugin is not configured")
+		return nil, "", false
+	}
+	identity := r.Header.Get("X-Kigumi-Identity")
+	if identity == "" {
+		writeError(w, http.StatusUnauthorized, "unauthenticated", "sign in first")
+		return nil, "", false
+	}
+	return st, identity, true
+}
+
+// daguHasRun reports whether run id of dag is one the selector sel finds,
+// asked as the list is, with the read token.
+func (s *server) daguHasRun(ctx context.Context, c *config, sel, dag, id string) (bool, error) {
+	q := url.Values{"labels": {sel}, "name": {dag}, "dagRunId": {id}, "limit": {"50"}}
+	ans, err := s.daguList(ctx, c, q)
+	if err != nil {
+		return false, err
+	}
+	for _, r := range ans.Runs {
+		if r.DAG == dag && r.ID == id {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// dagu calls Dagu with the key in tokenFile, read on each call so it can be
+// rotated in place. It returns the status and, for a refusal, Dagu's
+// message.
+func (s *server) dagu(ctx context.Context, c *config, method, path, tokenFile string, body any) (int, string, error) {
+	var rd io.Reader
+	if body != nil {
+		b, err := json.Marshal(body)
+		if err != nil {
+			return 0, "", err
+		}
+		rd = bytes.NewReader(b)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, c.URL+path, rd)
+	if err != nil {
+		return 0, "", err
+	}
+	req.Header.Set("Accept", "application/json")
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	if tokenFile != "" {
+		tok, err := os.ReadFile(tokenFile)
+		if err != nil {
+			return 0, "", errors.New("cannot read the Dagu token file")
+		}
+		req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(string(tok)))
+	}
+	resp, err := s.client.Do(req)
+	if err != nil {
+		return 0, "", errors.New("Dagu cannot be reached")
+	}
+	defer resp.Body.Close()
+	var e struct {
+		Message string `json:"message"`
+	}
+	json.NewDecoder(io.LimitReader(resp.Body, maxDaguAnswer)).Decode(&e)
+	msg := e.Message
+	if msg == "" {
+		msg = http.StatusText(resp.StatusCode)
+	}
+	if len(msg) > 300 {
+		msg = msg[:300]
+	}
+	return resp.StatusCode, msg, nil
+}

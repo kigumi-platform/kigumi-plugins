@@ -129,6 +129,7 @@ plugins:
     config:
       url: http://127.0.0.1:8090  # Dagu, started by run.sh with the DAGs in dagu/
       tokenFile: data/dagu-token  # a viewer API key, created by run.sh
+      actionsTokenFile: data/dagu-actions-token   # a developer API key for stop, retry, run again and delete
       labels:                     # the Dagu labels an entity's runs carry
         service: "{name}"
         env: "{labels.env}"

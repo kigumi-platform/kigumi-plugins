@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -169,22 +170,30 @@ func fakes(t *testing.T) (s *server, dagu *[]*http.Request) {
 				}
 			}
 			json.NewDecoder(r.Body).Decode(&body)
-			c := body.Checks[0]
-			if len(body.Checks) != 1 || c.Permission != "workflow.run.read" || c.Resource.Type != "catalog-entity" ||
-				!strings.HasSuffix(c.Resource.Ref, "/"+c.Resource.Attributes.Metadata.Name) {
-				http.Error(w, "bad checks", 400)
-				return
+			for _, c := range body.Checks {
+				if !strings.HasPrefix(c.Permission, "workflow.run.") || c.Resource.Type != "catalog-entity" ||
+					!strings.HasSuffix(c.Resource.Ref, "/"+c.Resource.Attributes.Metadata.Name) {
+					http.Error(w, "bad checks", 400)
+					return
+				}
+			}
+			answer := func(allow bool) {
+				res := make([]map[string]bool, len(body.Checks))
+				for i := range res {
+					res[i] = map[string]bool{"allow": allow}
+				}
+				json.NewEncoder(w).Encode(map[string]any{"results": res})
 			}
 			switch r.Header.Get("X-Kigumi-Identity") {
 			case "nobody":
-				w.Write([]byte(`{"results":[{"allow":false}]}`))
+				answer(false)
 			case "noperm":
 				w.WriteHeader(404)
 				w.Write([]byte(`{"error":{"code":"capability_not_found","message":"no provider"}}`))
 			case "down":
 				w.WriteHeader(503)
 			default:
-				w.Write([]byte(`{"results":[{"allow":true}]}`))
+				answer(true)
 			}
 		case "/_kigumi/cap/catalog.v1/entities/component/default/receipts":
 			w.Write([]byte(`{"kind": "Component", "metadata": {"name": "receipts", "namespace": "default", "labels": {"env": "Prod"}}, "spec": {"owner": "team-a"}}`))
@@ -200,6 +209,26 @@ func fakes(t *testing.T) (s *server, dagu *[]*http.Request) {
 	var seen []*http.Request
 	d := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		seen = append(seen, r)
+		if r.URL.Path != "/api/v1/dag-runs" {
+			// A run action, with the actions key. Retrying r1 is refused
+			// as Dagu refuses a retry of a running run.
+			switch {
+			case r.Header.Get("Authorization") != "Bearer dagu-ops":
+				http.Error(w, `{"code":"unauthorized"}`, 401)
+			case strings.HasSuffix(r.URL.Path, "/retry"):
+				if b, _ := io.ReadAll(r.Body); string(b) != `{"dagRunId":"r1"}` {
+					http.Error(w, `{"message":"bad retry body"}`, 500)
+					return
+				}
+				w.WriteHeader(409)
+				w.Write([]byte(`{"code":"conflict","message":"the run is still running"}`))
+			case r.Method == "DELETE":
+				w.WriteHeader(204)
+			default:
+				w.Write([]byte(`{}`))
+			}
+			return
+		}
 		if r.Header.Get("Authorization") != "Bearer dagu-key" {
 			http.Error(w, `{"code":"unauthorized"}`, 401)
 			return
@@ -324,7 +353,12 @@ func TestTemplates(t *testing.T) {
 // everyone who may read the entity may see them.
 func TestRunsPermission(t *testing.T) {
 	s, seen := fakes(t)
-	for id, want := range map[string]int{"nobody": 403, "down": 503, "noperm": 200, "id": 200} {
+	// "noperm" last: that no provider answers is believed for a while.
+	for _, tc := range []struct {
+		id   string
+		want int
+	}{{"nobody", 403}, {"down", 503}, {"id", 200}, {"noperm", 200}} {
+		id, want := tc.id, tc.want
 		*seen = nil
 		rec := call(s, "GET", "/api/catalog-dagu/runs?ref=component:default/receipts", "", "X-Kigumi-Identity", id)
 		if rec.Code != want || (want != 200) != (len(*seen) == 0) {

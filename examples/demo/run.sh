@@ -128,9 +128,7 @@ kill -0 "$dex_pid" 2>/dev/null || { echo "Dex exited; data/dex.log:" >&2; cat da
 
 # Dagu, on 127.0.0.1:8090 with its own sign-in, admin / adminpass. Demo
 # only: Dagu reads the password from a file, as a real deployment would, and
-# sets it when it first starts (delete data/dagu to start over). catalog-dagu
-# reads runs with a viewer API key, data/dagu-token, which can list runs but
-# not start them.
+# sets it when it first starts (delete data/dagu to start over).
 mkdir -p data/dagu
 (umask 077 && printf '%s\n' adminpass > data/dagu-admin-password)
 cat > data/dagu/config.yaml <<CONFIG
@@ -155,22 +153,32 @@ until curl -fsS -o /dev/null "$dagu/health" 2>/dev/null; do
 	sleep 0.1
 done
 kill -0 "$dagu_pid" 2>/dev/null || { echo "Dagu exited; data/dagu.log:" >&2; cat data/dagu.log >&2; exit 1; }
-# A new viewer key when there is none or Dagu no longer takes it, and a first
-# run of each workflow so the entity pages have runs to show.
-if [ ! -s data/dagu-token ] || ! curl -fsS -o /dev/null -H "Authorization: Bearer $(cat data/dagu-token)" "$dagu/dag-runs?limit=1"; then
-	json() { sed -n "s/.*\"$1\":\"\([^\"]*\)\".*/\1/p"; }
-	jwt=$(curl -fsS -H 'Content-Type: application/json' \
+# API keys for catalog-dagu: a viewer key that lists runs (data/dagu-token)
+# and a developer key for run actions (data/dagu-actions-token; operator
+# could do all but delete). Each is made again when missing or no longer
+# taken. On a new viewer key, every workflow runs once so the entity pages
+# have runs to show.
+json() { sed -n "s/.*\"$1\":\"\([^\"]*\)\".*/\1/p"; }
+jwt=
+key() { # key <file> <name> <role>: 0 when it made a new key
+	if [ -s "$1" ] && curl -fsS -o /dev/null -H "Authorization: Bearer $(cat "$1")" "$dagu/dag-runs?limit=1"; then
+		return 1
+	fi
+	[ -n "$jwt" ] || jwt=$(curl -fsS -H 'Content-Type: application/json' \
 		-d '{"username":"admin","password":"adminpass"}' "$dagu/auth/login" | json token)
-	key=$(curl -fsS -H "Authorization: Bearer $jwt" -H 'Content-Type: application/json' \
-		-d '{"name":"kigumi-demo","role":"viewer","allowedSurfaces":["rest_api"],"attributionClass":"service_account"}' \
+	k=$(curl -fsS -H "Authorization: Bearer $jwt" -H 'Content-Type: application/json' \
+		-d "{\"name\":\"$2\",\"role\":\"$3\",\"allowedSurfaces\":[\"rest_api\"],\"attributionClass\":\"service_account\"}" \
 		"$dagu/api-keys" | json key)
-	[ -n "$key" ] || { echo "could not create a Dagu API key; data/dagu.log:" >&2; cat data/dagu.log >&2; exit 1; }
-	(umask 077 && printf '%s\n' "$key" > data/dagu-token)
+	[ -n "$k" ] || { echo "could not create a Dagu API key; data/dagu.log:" >&2; cat data/dagu.log >&2; exit 1; }
+	(umask 077 && printf '%s\n' "$k" > "$1")
+}
+if key data/dagu-token kigumi-demo viewer; then
 	for dag in dagu/*.yaml; do
 		curl -fsS -o /dev/null -H "Authorization: Bearer $jwt" -H 'Content-Type: application/json' -d '{}' \
 			"$dagu/dags/$(basename "$dag" .yaml)/start"
 	done
 fi
+key data/dagu-actions-token kigumi-demo-actions developer || true
 
 echo "open http://127.0.0.1:8080 (Dex: carol@example.com/carolpass; password: alice/alicepass or bob/bobpass1; or continue as guest)"
 echo "Dagu: http://127.0.0.1:8090 (admin/adminpass)"

@@ -46,9 +46,65 @@ function duration(start, end) {
   return `${Math.floor(secs / 3600)}h ${Math.floor((secs % 3600) / 60)}m`;
 }
 
+const SVG_NS = "http://www.w3.org/2000/svg";
+
+// dots is the ⋮ of a row's menu, drawn inline: the kit draws no external
+// sprites.
+function dots() {
+  const svg = document.createElementNS(SVG_NS, "svg");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("fill", "currentColor");
+  svg.setAttribute("aria-hidden", "true");
+  for (const cy of [5, 12, 19]) {
+    const c = document.createElementNS(SVG_NS, "circle");
+    c.setAttribute("cx", "12");
+    c.setAttribute("cy", String(cy));
+    c.setAttribute("r", "1.6");
+    svg.append(c);
+  }
+  return svg;
+}
+
+// Runs that failed in some way, which Retry runs again in place.
+const RETRYABLE = new Set(["failed", "aborted", "partially_succeeded", "rejected"]);
+
+// ACTIONS are what a run's menu offers, with when: the permission the user
+// needs (from /permissions), the run's statuses and a confirm question.
+const ACTIONS = [
+  { action: "stop", title: "Stop", perm: "stop", when: (s) => s === "running" || s === "waiting",
+    ask: { title: "Stop this run?", message: "Dagu stops its running steps.", confirm: "Stop", tone: "danger" }, done: "Stop requested" },
+  { action: "cancel", title: "Cancel", perm: "stop", when: (s) => s === "queued",
+    ask: { title: "Cancel this queued run?", message: "It leaves the queue and does not start.", confirm: "Cancel run", tone: "danger" }, done: "Run cancelled" },
+  { action: "retry", title: "Retry", perm: "start", when: (s) => RETRYABLE.has(s),
+    ask: { title: "Retry this run?", message: "Dagu runs it again under the same run id, with the same parameters.", confirm: "Retry" }, done: "Retry started" },
+  { action: "rerun", title: "Run again", perm: "start", when: (s) => !ACTIVE.has(s),
+    ask: { title: "Run this workflow again?", message: "A new run starts with the same parameters.", confirm: "Run again" }, done: "New run started" },
+  { action: "delete", title: "Delete", perm: "delete", when: (s) => !ACTIVE.has(s),
+    ask: { title: "Delete this run?", message: "Its record and logs are removed from Dagu. This cannot be undone.", confirm: "Delete", tone: "danger" }, done: "Run deleted" },
+];
+
+// menu draws a run's ⋮ menu: the link to Dagu, then the actions allowed
+// for its status that act(action) does.
+function menu(r, allowed, act) {
+  const panel = el("div");
+  panel.append(el("a", "Open in Dagu", { href: r.url, target: "_blank", rel: "noopener" }));
+  for (const a of ACTIONS) {
+    if (!allowed[a.perm] || !a.when(r.status)) continue;
+    const b = el("button", a.title, { type: "button" });
+    b.addEventListener("click", () => act(a, r));
+    panel.append(b);
+  }
+  const summary = el("summary", null, { "aria-label": `Actions for run ${r.id}`, title: "Actions" });
+  summary.append(dots());
+  const d = el("details", null, { class: "k-menu" });
+  d.append(summary, panel);
+  return d;
+}
+
 // row draws a run. clocks gets what tick keeps current: how long ago it
-// started and, until it ends, how long it has run.
-function row(r, clocks) {
+// started and, until it ends, how long it has run. actions, when given,
+// draws the run's menu cell.
+function row(r, clocks, actions) {
   const start = date(r.startedAt);
   const end = date(r.finishedAt);
   const link = el("a", r.dag, { href: r.url, target: "_blank", rel: "noopener" });
@@ -62,6 +118,11 @@ function row(r, clocks) {
     tr.append(td);
   }
   tr.append(took);
+  if (actions) {
+    const td = el("td");
+    td.append(actions(r));
+    tr.append(td);
+  }
   if (start) clocks?.push({ started, took: end ? null : took, start });
   return tr;
 }
@@ -78,6 +139,7 @@ function tick(clocks) {
 function table() {
   const head = el("tr");
   for (const h of ["Workflow", "Status", "Started", "Duration"]) head.append(el("th", h));
+  head.append(el("th", null, { "aria-label": "Actions" }));
   const thead = el("thead");
   thead.append(head);
   const tbody = el("tbody");
@@ -98,6 +160,7 @@ class Runs extends HTMLElement {
   #timer = 0;
   #clocks = [];
   #clock = 0;
+  #allowed = { start: false, stop: false, delete: false };
 
   // limit is how many runs a page holds; more says whether to page.
   get limit() {
@@ -138,8 +201,45 @@ class Runs extends HTMLElement {
     return body;
   }
 
+  // permissions asks what the user may do to the runs; on failure nothing,
+  // so the menus offer only the link.
+  async #permissions() {
+    const k = this.kigumi;
+    try {
+      const r = await k.fetch(`/permissions?${new URLSearchParams({ ref: k.entityRef })}`, { headers: { Accept: "application/json" } });
+      if (r.ok) this.#allowed = await r.json();
+    } catch (err) {
+      console.warn(`${this.localName}: cannot read permissions:`, err);
+    }
+  }
+
+  async #act(a, r) {
+    const k = this.kigumi;
+    for (const d of this.querySelectorAll("details.k-menu[open]")) d.open = false;
+    if (!(await k.confirm({ ...a.ask }))) return;
+    try {
+      const res = await k.fetch("/actions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: JSON.stringify({ ref: k.entityRef, dag: r.dag, id: r.id, action: a.action }),
+      });
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}));
+        throw new Error(body?.error?.message ?? `HTTP ${res.status}`);
+      }
+      k.notify?.(`${a.done}: ${r.dag}`, { tone: "ok" });
+      if (a.action === "delete") {
+        this.#runs = this.#runs.filter((x) => x.id !== r.id || x.dag !== r.dag);
+        this.#draw();
+      }
+      this.#tick();
+    } catch (err) {
+      k.notify?.(`${a.title} failed: ${err.message}`, { tone: "danger" });
+    }
+  }
+
   async #render() {
-    const first = await this.#page();
+    const [first] = await Promise.all([this.#page(), this.#permissions()]);
     this.#refresh = first.refresh ?? this.#refresh;
     if (!first.selector) {
       this.replaceChildren(el("p", "This entity has none of the fields its Dagu labels are made of.", { class: "k-muted" }));
@@ -176,7 +276,8 @@ class Runs extends HTMLElement {
     this.#none.hidden = this.#runs.length > 0;
     this.#tbody.closest("table").hidden = this.#runs.length === 0;
     this.#clocks = [];
-    this.#tbody.replaceChildren(...this.#runs.map((r) => row(r, this.#clocks)));
+    const actions = (r) => menu(r, this.#allowed, (a, run) => this.#act(a, run));
+    this.#tbody.replaceChildren(...this.#runs.map((r) => row(r, this.#clocks, actions)));
     this.#startClock();
   }
 
@@ -199,6 +300,11 @@ class Runs extends HTMLElement {
 
   async #tick() {
     if (!this.isConnected) return;
+    // Redrawing would close a run's open menu; ask again later.
+    if (this.querySelector("details.k-menu[open]")) {
+      this.#schedule();
+      return;
+    }
     try {
       const page = await this.#page();
       // The newest page replaces the runs it covers; older ones loaded

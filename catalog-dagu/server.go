@@ -47,6 +47,11 @@ type config struct {
 	// TokenFile holds a Dagu API key, read on each request so it can be
 	// rotated in place. A viewer key is enough.
 	TokenFile string `json:"tokenFile"`
+	// ActionsTokenFile holds the Dagu API key for run actions (stop,
+	// retry, run again, delete), read on each action. Without it there are
+	// no actions. Dagu's operator role can do all but delete, which needs
+	// developer.
+	ActionsTokenFile string `json:"actionsTokenFile"`
 	// Labels are the Dagu labels an entity's runs carry, each a template of
 	// the entity's fields (see labels.go).
 	Labels map[string]string `json:"labels"`
@@ -315,17 +320,21 @@ func (s *server) handleManifest(w http.ResponseWriter, r *http.Request) {
 		"public":      []string{"/assets/"}, // the elements, loaded by sandboxed frames
 		"permissions": []map[string]string{
 			{"name": permRunRead, "description": "See the workflow runs of a catalog entity", "resource": "catalog-entity"},
+			{"name": permRunStart, "description": "Retry a workflow run of a catalog entity, or run it again", "resource": "catalog-entity"},
+			{"name": permRunStop, "description": "Stop a running workflow run of a catalog entity, or cancel a queued one", "resource": "catalog-entity"},
+			{"name": permRunDelete, "description": "Delete a finished workflow run of a catalog entity", "resource": "catalog-entity"},
 		},
 		"configSchema": map[string]any{
 			"type":                 "object",
 			"additionalProperties": false,
 			"required":             []string{"url", "labels"},
 			"properties": map[string]any{
-				"url":            map[string]any{"type": "string", "pattern": "^https?://"},
-				"externalUrl":    map[string]any{"type": "string", "pattern": "^https?://"},
-				"tokenFile":      map[string]any{"type": "string", "minLength": 1},
-				"refresh":        map[string]any{"type": "string", "minLength": 1},
-				"runningRefresh": map[string]any{"type": "string", "minLength": 1},
+				"url":              map[string]any{"type": "string", "pattern": "^https?://"},
+				"externalUrl":      map[string]any{"type": "string", "pattern": "^https?://"},
+				"tokenFile":        map[string]any{"type": "string", "minLength": 1},
+				"actionsTokenFile": map[string]any{"type": "string", "minLength": 1},
+				"refresh":          map[string]any{"type": "string", "minLength": 1},
+				"runningRefresh":   map[string]any{"type": "string", "minLength": 1},
 				"labels": map[string]any{
 					"type":                 "object",
 					"minProperties":        1,
