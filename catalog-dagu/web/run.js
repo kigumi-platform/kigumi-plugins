@@ -71,15 +71,14 @@ catalog-dagu-run { display: block; }
 .edge { fill: none; stroke: color-mix(in oklab, var(--k-muted) 55%, transparent); stroke-width: 1.5; }
 .edge.done { stroke: color-mix(in oklab, var(--k-ok) 70%, transparent); }
 .edge.lit { stroke: var(--k-primary); stroke-width: 2; }
-.node { position: absolute; box-sizing: border-box; width: ${NODE_W}px; height: ${NODE_H}px; display: grid; grid-template-columns: auto 1fr; grid-template-rows: auto auto; column-gap: .55rem; align-items: center; margin: 0; padding: .5rem .7rem; text-align: left; font: inherit; color: var(--k-fg); background: var(--k-surface, var(--k-bg)); border: 1px solid var(--k-line); border-left: 4px solid var(--tone); border-radius: var(--k-radius); box-shadow: 0 1px 2px rgb(0 0 0 / .08); cursor: pointer; filter: none; transition: box-shadow .15s, border-color .15s; }
+.node { position: absolute; box-sizing: border-box; width: ${NODE_W}px; height: ${NODE_H}px; display: flex; flex-direction: column; justify-content: center; align-items: stretch; gap: .1rem; margin: 0; padding: .5rem .7rem; text-align: left; font: inherit; color: var(--k-fg); background: var(--k-surface, var(--k-bg)); border: 1px solid var(--k-line); border-left: 4px solid var(--tone); border-radius: var(--k-radius); box-shadow: 0 1px 2px rgb(0 0 0 / .08); cursor: pointer; filter: none; transition: box-shadow .15s, border-color .15s; }
 .node:hover { box-shadow: 0 4px 14px rgb(0 0 0 / .14); }
 .node[aria-pressed="true"] { border-color: var(--k-primary); border-left-color: var(--tone); box-shadow: 0 0 0 2px color-mix(in oklab, var(--k-primary) 45%, transparent); }
-.node .dot { grid-row: span 2; width: .7rem; height: .7rem; border-radius: 50%; background: var(--tone); }
-.node .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
-.node .sub { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--k-muted); font-size: .78rem; }
-.node.active .dot { animation: pulse 1.2s ease-in-out infinite; }
+.node .name { overflow: hidden; text-align: left; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+.node .sub { overflow: hidden; text-align: left; text-overflow: ellipsis; white-space: nowrap; color: var(--k-muted); font-size: .78rem; }
+.node.active { animation: pulse 1.2s ease-in-out infinite; }
 .node.faded { opacity: .55; }
-@keyframes pulse { 50% { box-shadow: 0 0 0 5px color-mix(in oklab, var(--tone) 30%, transparent); } }
+@keyframes pulse { 50% { border-left-color: color-mix(in oklab, var(--tone) 35%, transparent); } }
 .t-info { --tone: var(--k-info); } .t-ok { --tone: var(--k-ok); } .t-danger { --tone: var(--k-danger); } .t-warning { --tone: var(--k-warning); } .t-muted { --tone: color-mix(in oklab, var(--k-muted) 60%, transparent); }
 .handlers { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; padding: 0 0 1rem ${PAD}px; color: var(--k-muted); font-size: .8rem; }
 .handlers .node { position: static; height: auto; width: auto; max-width: ${NODE_W}px; }
@@ -548,7 +547,7 @@ class Run extends HTMLElement {
       title: s.description || s.name,
     });
     const subEl = el("span", sub, { class: "sub", "data-clock": active && start ? key : null });
-    b.append(el("span", null, { class: "dot" }), el("span", s.name, { class: "name" }), subEl);
+    b.append(el("span", s.name, { class: "name" }), subEl);
     b.addEventListener("click", (e) => {
       e.stopPropagation();
       this.#select(this.#selected === key ? null : key);
