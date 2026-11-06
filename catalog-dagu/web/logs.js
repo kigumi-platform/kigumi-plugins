@@ -29,6 +29,7 @@ export const LOG_STYLE = `
 .find > svg { flex: none; width: 14px; height: 14px; color: var(--k-muted); fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; }
 .find input { width: 12rem; margin: 0; padding: .25rem .2rem; font-size: .85rem; background: none; border: 0; box-shadow: none; outline: none; }
 .find input:focus-visible { box-shadow: none; }
+.find input::-webkit-search-cancel-button { cursor: pointer; }
 .find input.bad { color: var(--k-danger); }
 .find .count { min-width: 4.5rem; color: var(--k-muted); font-size: .75rem; text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .ib { display: inline-flex; align-items: center; justify-content: center; gap: .3rem; min-width: 1.75rem; height: 1.75rem; margin: 0; padding: 0 .35rem; font: inherit; font-size: .78rem; color: var(--k-muted); background: none; border: 0; border-radius: calc(var(--k-radius) - 2px); cursor: pointer; filter: none; }
