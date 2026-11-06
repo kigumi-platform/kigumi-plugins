@@ -14,6 +14,29 @@
 </tbody>
 </table>
 {{else}}<p class="k-muted">No problems.</p>{{end}}
+{{if .Warnings}}
+<h2>Warnings</h2>
+<table>
+<thead><tr><th>Source</th><th>Line</th><th>Message</th></tr></thead>
+<tbody>
+{{range .Warnings}}<tr><td>{{if .Source}}{{.Source}}{{else}}<span class="k-muted">(root)</span>{{end}}</td><td>{{if .Line}}{{.Line}}{{end}}</td><td>{{.Message}}</td></tr>
+{{end}}
+</tbody>
+</table>
+{{end}}
+
+<h2>Available permissions</h2>
+{{if .DeclaredError}}<p class="k-muted">{{.DeclaredError}}</p>
+{{else if .Declared}}
+<p class="k-muted">The permissions the plugins check. Everything is denied unless a role or policy allows it.</p>
+<table>
+<thead><tr><th>Permission</th><th>Plugin</th><th>Resource</th><th>Roles</th><th>Policy rules</th></tr></thead>
+<tbody>
+{{range .Declared}}<tr><td><code>{{.Name}}</code><br><span class="k-muted">{{.Description}}</span></td><td>{{.Plugin}}</td><td>{{if .Resource}}<code>{{.Resource}}</code>{{end}}</td><td>{{range .Roles}}{{.}} {{else}}<span class="k-muted">none</span>{{end}}</td><td>{{range .Rules}}{{.}}<br>{{end}}</td></tr>
+{{end}}
+</tbody>
+</table>
+{{else}}<p class="k-muted">No plugin declares permissions.</p>{{end}}
 
 <h2>Roles</h2>
 {{if .Roles}}

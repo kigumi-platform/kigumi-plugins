@@ -249,6 +249,13 @@ optional-chaining forms above, which yield a value instead of an error.
 | `catalog.problems.read` | none | catalog plugins, for the problems endpoint and page |
 | `permission.policy.read` | none | this plugin's UI and API |
 
+Plugins also declare the permissions they check in their manifests; the UI
+lists every one with the roles and policy rules that grant or deny it, and
+warns about permission names in roles and rules that no plugin declares (a
+typo, or a plugin that has not started yet). Patterns with `*` are not warned
+about. Once permission-rbac is installed, everything is denied unless a role
+or policy allows it.
+
 ## Starter policy set
 
 Members of `group:default/admins` can do everything; everyone (guests included)
@@ -409,9 +416,6 @@ plugins:
       pollInterval: 10s
       resourceGrants:
         allowedPermissions: [catalog.entity.read]
-
-permissions:
-  pluginAccess: true
 ```
 
 With a catalog source, list `requires: [catalog.v1]` for permission-rbac. Core
@@ -443,7 +447,8 @@ per 30 s (fetch timeout 2 s). Entity kinds in `sub` and `groups` are lowercased
 before matching, because policy subjects are stored with lowercased kinds.
 
 `GET /api/permissions/policies` returns
-`{"roles", "bindings", "policies", "problems", "loadedAt"}`; bindings and
+`{"roles", "bindings", "policies", "problems", "loadedAt", "declared", "warnings"}`
+(`declaredError` when core's list of declared permissions cannot be read); bindings and
 rules carry `inheritDepth` when it is above 0. Both it and the UI
 need the caller to be allowed `permission.policy.read` (no resource) by the
 current policies, otherwise `403 forbidden`. Errors look like
@@ -456,7 +461,7 @@ so the `api-docs` plugin lists it.
 ## UI
 
 Server-rendered HTML with no JavaScript at `/permissions/` (links are built from
-`X-Forwarded-Prefix`): current problems, roles, role bindings, policy rules and
+`X-Forwarded-Prefix`): current problems, warnings, the permissions plugins declare, roles, role bindings, policy rules and
 when policies were last loaded. A binding or rule with an `inheritDepth` shows
 it under its subjects, as "inherited 2 levels down".
 

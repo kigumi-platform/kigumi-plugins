@@ -96,7 +96,7 @@ components:
             rules: { type: array, items: { $ref: "#/components/schemas/Rule" } }
     Policies:
       type: object
-      required: [roles, bindings, policies, problems, loadedAt]
+      required: [roles, bindings, policies, problems, loadedAt, declared, warnings]
       properties:
         roles: { type: array, items: { $ref: "#/components/schemas/Role" } }
         bindings: { type: array, items: { $ref: "#/components/schemas/Binding" } }
@@ -111,3 +111,27 @@ components:
                 properties:
                   message: { type: string }
         loadedAt: { type: string, format: date-time }
+        declared:
+          description: The permissions the plugins declare, with the roles and policy rules naming them.
+          type: array
+          items:
+            type: object
+            required: [name, description, plugin, roles, rules]
+            properties:
+              name: { type: string }
+              description: { type: string }
+              resource: { type: string }
+              plugin: { type: string, description: The declaring plugin; kigumi for core. }
+              roles: { type: array, items: { type: string } }
+              rules: { type: array, items: { type: string }, description: 'As "policy #index (effect)".' }
+        warnings:
+          description: Permission names in roles and rules that no plugin declares.
+          type: array
+          items:
+            allOf:
+              - $ref: "#/components/schemas/Origin"
+              - type: object
+                required: [message]
+                properties:
+                  message: { type: string }
+        declaredError: { type: string, description: Why the declared permissions could not be read. }

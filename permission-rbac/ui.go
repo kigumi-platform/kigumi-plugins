@@ -119,6 +119,12 @@ type PoliciesView struct {
 	Policies []PolicyView  `json:"policies"`
 	Problems []Problem     `json:"problems"`
 	LoadedAt time.Time     `json:"loadedAt"`
+	// Declared are the permissions the plugins declare, and Warnings the
+	// permission names no plugin declares. DeclaredError says why the
+	// plugins' list could not be read; both are empty then.
+	Declared      []DeclaredView `json:"declared"`
+	Warnings      []Problem      `json:"warnings"`
+	DeclaredError string         `json:"declaredError,omitempty"`
 }
 
 // nonNil keeps empty lists as [] in JSON.
@@ -133,6 +139,7 @@ func buildView(ps *PolicySet, probs []Problem, loadedAt time.Time) *PoliciesView
 	v := &PoliciesView{
 		Roles: []RoleView{}, Bindings: []BindingView{}, Policies: []PolicyView{},
 		Problems: append([]Problem{}, probs...), LoadedAt: loadedAt,
+		Declared: []DeclaredView{}, Warnings: []Problem{},
 	}
 	for _, r := range ps.Roles {
 		v.Roles = append(v.Roles, RoleView{r.Name, r.Description, nonNil(r.Permissions), r.Source, r.Line})
@@ -154,6 +161,18 @@ func buildView(ps *PolicySet, probs []Problem, loadedAt time.Time) *PoliciesView
 		v.Policies = append(v.Policies, pv)
 	}
 	sort.Slice(v.Policies, func(i, j int) bool { return v.Policies[i].Name < v.Policies[j].Name })
+	return v
+}
+
+// view builds the view of snap with the plugins' declared permissions.
+func (s *server) view(r *http.Request, snap snapshot) *PoliciesView {
+	v := buildView(snap.set, snap.problems, snap.loadedAt)
+	decl, err := s.declared(r.Context())
+	if err != nil {
+		v.DeclaredError = "cannot list the permissions plugins declare: " + err.Error()
+		return v
+	}
+	addDeclared(v, snap.set, decl)
 	return v
 }
 
@@ -205,7 +224,7 @@ func (s *server) serveAPI(w http.ResponseWriter, r *http.Request) {
 	_, snap, _, err := s.authorizePolicyRead(r)
 	switch {
 	case err == nil:
-		writeJSON(w, http.StatusOK, buildView(snap.set, snap.problems, snap.loadedAt))
+		writeJSON(w, http.StatusOK, s.view(r, snap))
 	case errors.Is(err, errForbidden):
 		writeError(w, http.StatusForbidden, "forbidden", "you may not read policies")
 	case errors.Is(err, errKeysUnavailable):
@@ -243,7 +262,7 @@ func (s *server) serveUI(w http.ResponseWriter, r *http.Request) {
 	p := &page{Prefix: prefix}
 	switch {
 	case err == nil:
-		p.Data = buildView(snap.set, snap.problems, snap.loadedAt)
+		p.Data = s.view(r, snap)
 		render(w, http.StatusOK, "policies", p)
 	case errors.Is(err, errForbidden):
 		render(w, http.StatusForbidden, "forbidden", p)

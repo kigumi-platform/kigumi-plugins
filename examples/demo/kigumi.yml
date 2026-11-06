@@ -30,7 +30,7 @@ auth:
   users: catalog                 # groups and profile from the User entity; the auth plugins only say who signed in
 
 permissions:
-  pluginAccess: true             # ask permission-rbac before opening each plugin
+  required: true                 # never run without permission-rbac; it also checks access to each plugin
 
 plugins:
   # Auth providers, asked in this order. With more than one login page, core

@@ -3,8 +3,10 @@ package main
 import (
 	"crypto/ed25519"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -38,6 +40,10 @@ type fakeCore struct {
 	mu   sync.Mutex
 	keys map[string]ed25519.PublicKey
 	down bool
+	// perms is the body of /_kigumi/permissions, "" = 404; permsHits
+	// counts its 200 answers.
+	perms     string
+	permsHits int
 }
 
 func newFakeCore(t *testing.T) *fakeCore {
@@ -47,6 +53,17 @@ func newFakeCore(t *testing.T) *fakeCore {
 		f.hits.Add(1)
 		f.mu.Lock()
 		defer f.mu.Unlock()
+		if r.URL.Path == "/_kigumi/permissions" && f.perms != "" && !f.down {
+			etag := fmt.Sprintf(`"%x"`, sha256.Sum256([]byte(f.perms)))
+			w.Header().Set("ETag", etag)
+			if r.Header.Get("If-None-Match") == etag {
+				w.WriteHeader(http.StatusNotModified)
+				return
+			}
+			f.permsHits++
+			w.Write([]byte(f.perms))
+			return
+		}
 		if f.down || r.URL.Path != "/_kigumi/jwks" {
 			http.Error(w, "down", http.StatusInternalServerError)
 			return

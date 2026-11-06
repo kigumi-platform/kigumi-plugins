@@ -31,7 +31,8 @@ type server struct {
 	name     string
 	token    [sha256.Size]byte // sha256 of the bearer token, compared in constant time
 	verifier *verifier
-	core     *coreClient // for the catalog source; nil = not available
+	core     *coreClient // for the catalog source and declared permissions; nil = not available
+	decl     declaredCache
 	api      *http.ServeMux
 	// newTicker is replaceable so tests can drive polling without sleeping.
 	newTicker func(time.Duration) (<-chan time.Time, func())
@@ -206,9 +207,12 @@ func (s *server) handleManifest(w http.ResponseWriter, r *http.Request) {
 		"provides":    []string{"permission.v1"},
 		"optional":    []string{"catalog.v1"},
 		"mount":       fallbackPrefix,
-		"runtime":     map[string]any{"localFs": true},
-		"ui":          map[string]any{"entry": "/", "nav": map[string]any{"label": "Permissions", "icon": "shield", "order": 90}},
-		"api":         map[string]any{"openapi": "/openapi.yml"},
+		"permissions": []map[string]string{
+			{"name": policyReadPerm, "description": "Read the loaded roles, role bindings and policies, in the UI and API"},
+		},
+		"runtime": map[string]any{"localFs": true},
+		"ui":      map[string]any{"entry": "/", "nav": map[string]any{"label": "Permissions", "icon": "shield", "order": 90}},
+		"api":     map[string]any{"openapi": "/openapi.yml"},
 		"configSchema": map[string]any{
 			"type":                 "object",
 			"additionalProperties": false,

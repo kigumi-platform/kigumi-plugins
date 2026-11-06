@@ -281,7 +281,11 @@ func (s *server) handleManifest(w http.ResponseWriter, r *http.Request) {
 		"optional":    []string{"permission.v1", extensionCapability},
 		"mount":       "/catalog",
 		"public":      []string{"/assets/"}, // the extension loader and frame script, loaded by sandboxed frames
-		"ui":          map[string]any{"entry": "/", "nav": map[string]any{"label": "Catalog", "icon": "list", "order": 10}},
+		"permissions": []map[string]string{
+			{"name": permEntityRead, "description": "Read a catalog entity: in lists, searches, relations and its page", "resource": "catalog-entity"},
+			{"name": permProblemsRead, "description": "Read the catalog's problems: entities that failed to load"},
+		},
+		"ui": map[string]any{"entry": "/", "nav": map[string]any{"label": "Catalog", "icon": "list", "order": 10}},
 		"configSchema": map[string]any{
 			"type":                 "object",
 			"additionalProperties": false,
