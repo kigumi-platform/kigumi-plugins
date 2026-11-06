@@ -12,6 +12,7 @@
 #   Sign in with Dex         carol@example.com / carolpass  (group dev)
 #   Username and password    alice / alicepass (admins), bob / bobpass1 (dev)
 #   Continue as guest        the home page only (policies/guests.yaml)
+#   Dagu (127.0.0.1:8090)    admin / adminpass
 #
 # `run` paths are relative to this file; plugin config paths (`root`, `dir`,
 # `clientSecretFile`) are relative to the working directory, which run.sh sets

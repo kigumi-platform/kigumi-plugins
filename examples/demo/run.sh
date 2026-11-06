@@ -11,6 +11,7 @@
 #   Username and password (auth-basic) alice / alicepass               group admins: everything, including /permissions
 #                                      bob   / bobpass1                group dev: no /permissions, no restricted components
 #   Continue as guest (auth-guest)     no password                     the home page only
+# Dagu, at http://127.0.0.1:8090:       admin / adminpass
 set -eu
 cd "$(dirname "$0")"
 kigumi=${KIGUMI:-kigumi}
@@ -125,12 +126,13 @@ done
 # Something else answering on 5556 while our Dex failed to bind.
 kill -0 "$dex_pid" 2>/dev/null || { echo "Dex exited; data/dex.log:" >&2; cat data/dex.log >&2; exit 1; }
 
-# Dagu, on 127.0.0.1:8090 with its own sign-in: the admin's password is
-# generated once into data/dagu-admin-password. catalog-dagu reads runs with
-# a viewer API key, data/dagu-token, which can list runs but not start them.
+# Dagu, on 127.0.0.1:8090 with its own sign-in, admin / adminpass. Demo
+# only: Dagu reads the password from a file, as a real deployment would, and
+# sets it when it first starts (delete data/dagu to start over). catalog-dagu
+# reads runs with a viewer API key, data/dagu-token, which can list runs but
+# not start them.
 mkdir -p data/dagu
-[ -s data/dagu-admin-password ] ||
-	(umask 077 && head -c 18 /dev/urandom | base64 | tr -d '/+=\n' > data/dagu-admin-password)
+(umask 077 && printf '%s\n' adminpass > data/dagu-admin-password)
 cat > data/dagu/config.yaml <<CONFIG
 auth:
   mode: builtin
@@ -158,7 +160,7 @@ kill -0 "$dagu_pid" 2>/dev/null || { echo "Dagu exited; data/dagu.log:" >&2; cat
 if [ ! -s data/dagu-token ] || ! curl -fsS -o /dev/null -H "Authorization: Bearer $(cat data/dagu-token)" "$dagu/dag-runs?limit=1"; then
 	json() { sed -n "s/.*\"$1\":\"\([^\"]*\)\".*/\1/p"; }
 	jwt=$(curl -fsS -H 'Content-Type: application/json' \
-		-d "{\"username\":\"admin\",\"password\":\"$(cat data/dagu-admin-password)\"}" "$dagu/auth/login" | json token)
+		-d '{"username":"admin","password":"adminpass"}' "$dagu/auth/login" | json token)
 	key=$(curl -fsS -H "Authorization: Bearer $jwt" -H 'Content-Type: application/json' \
 		-d '{"name":"kigumi-demo","role":"viewer","allowedSurfaces":["rest_api"],"attributionClass":"service_account"}' \
 		"$dagu/api-keys" | json key)
@@ -171,7 +173,7 @@ if [ ! -s data/dagu-token ] || ! curl -fsS -o /dev/null -H "Authorization: Beare
 fi
 
 echo "open http://127.0.0.1:8080 (Dex: carol@example.com/carolpass; password: alice/alicepass or bob/bobpass1; or continue as guest)"
-echo "Dagu: http://127.0.0.1:8090 (admin, password in data/dagu-admin-password)"
+echo "Dagu: http://127.0.0.1:8090 (admin/adminpass)"
 "$kigumi" run -c kigumi.yml &
 kigumi_pid=$!
 wait "$kigumi_pid"
