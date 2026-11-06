@@ -31,6 +31,11 @@ const GAP_Y = 18;
 const WAY_H = 10; // the room an edge takes passing a column
 const PAD = 24;
 
+// Zoom: its bounds, and how much a notch changes it.
+const ZOOM_MIN = 0.25;
+const ZOOM_MAX = 2;
+const ZOOM_STEP = 1.2;
+
 const STYLE = `
 catalog-dagu-run { display: block; }
 /* The dialog's frame is the viewport; its body is padded 1rem. */
@@ -50,6 +55,14 @@ catalog-dagu-run { display: block; }
 .run-tools .toggle { display: inline-flex; align-items: center; gap: .4rem; margin: 0; padding: .3rem .6rem; font: inherit; font-size: .85rem; color: var(--k-muted); background: none; border: 1px solid var(--k-line); border-radius: var(--k-radius); cursor: pointer; filter: none; }
 .run-tools .toggle[aria-expanded="true"] { color: var(--k-fg); background: var(--k-soft); }
 .run-tools .toggle svg { width: 1rem; height: 1rem; fill: none; stroke: currentColor; stroke-width: 1.6; }
+.stage { position: relative; display: grid; min-height: 0; }
+.zoom { position: absolute; right: .75rem; bottom: .75rem; display: inline-flex; align-items: center; background: var(--k-surface, var(--k-bg)); border: 1px solid var(--k-line); border-radius: var(--k-radius); box-shadow: 0 2px 8px rgb(0 0 0 / .12); overflow: hidden; }
+.zoom button { min-width: 2rem; margin: 0; padding: .3rem .55rem; font: inherit; font-size: .85rem; color: var(--k-fg); background: none; border: 0; border-radius: 0; cursor: pointer; filter: none; }
+.zoom button:hover { background: var(--k-soft); }
+.zoom button[aria-pressed="true"] { color: var(--k-primary); }
+.zoom .level { min-width: 3.4rem; color: var(--k-muted); font-variant-numeric: tabular-nums; }
+.zoom[hidden] { display: none; }
+.run-canvas.panning { cursor: grabbing; user-select: none; }
 .run-canvas { position: relative; display: flex; overflow: auto; min-height: 0; background-image: radial-gradient(color-mix(in oklab, var(--k-line) 80%, transparent) 1px, transparent 1px); background-size: 18px 18px; border-radius: var(--k-radius); }
 .run-canvas:focus-visible { outline: 2px solid var(--k-primary); outline-offset: -2px; }
 .fit { margin: auto; }
@@ -251,6 +264,7 @@ class Run extends HTMLElement {
   #outputs = new Map(); // step name -> outputs answer
   #parts = null;
   #resize = null;
+  #zoom = 0; // the graph's scale; 0 fits it to the pane
   #open = false; // whether the details pane is shown: at first not
 
   connectedCallback() {
@@ -333,9 +347,23 @@ class Run extends HTMLElement {
       if (e.target === canvas || e.target.classList?.contains("graph")) this.#select(null);
     });
     canvas.addEventListener("keydown", (e) => this.#key(e));
+    canvas.addEventListener("wheel", (e) => this.#wheel(e), { passive: false });
+    this.#pannable(canvas);
+    const zoom = el("div", null, { class: "zoom", role: "group", "aria-label": "Zoom" });
+    const level = el("button", null, { type: "button", class: "level", title: "Actual size" });
+    const zbtn = (text, title, f) => {
+      const b = el("button", text, { type: "button", title, "aria-label": title });
+      b.addEventListener("click", f);
+      return b;
+    };
+    const fit = zbtn("Fit", "Fit to the pane", () => this.#setZoom(0));
+    level.addEventListener("click", () => this.#setZoom(1));
+    zoom.append(zbtn("−", "Zoom out", () => this.#zoomBy(-1)), level, zbtn("+", "Zoom in", () => this.#zoomBy(1)), fit);
+    const stage = el("div", null, { class: "stage" });
+    stage.append(canvas, zoom);
     const side = el("aside", null, { class: "side", id: "run-side", "aria-live": "polite" });
     const main = el("section", null, { class: "run-main" });
-    main.append(tools, canvas);
+    main.append(tools, stage);
     const body = el("div", null, { class: "run-body" });
     body.append(main, side);
     const root = el("div", null, { class: "run" });
@@ -347,7 +375,7 @@ class Run extends HTMLElement {
       this.#select(null);
     });
     this.replaceChildren(style, root);
-    this.#parts = { head, error, canvas, side, body, toggle };
+    this.#parts = { head, error, canvas, side, body, toggle, zoom, level, fit };
     this.#showSide(this.#open);
     this.#render();
     this.#clock = setInterval(() => this.#tickClock(), 1000);
@@ -412,20 +440,93 @@ class Run extends HTMLElement {
     }
   }
 
-  // fit shrinks a graph wider than its pane to fit it, down to 75%; past
-  // that the pane scrolls. It is kept as the pane is resized.
+  // fit scales the graph: to #zoom, or, at 0, down to fit the pane (never
+  // up). It is kept as the pane is resized.
   #fit() {
-    const { canvas } = this.#parts;
+    const { canvas, zoom, level, fit } = this.#parts;
     const g = canvas.querySelector(".fit");
+    zoom.hidden = !g?.querySelector(".graph");
     if (!g) return;
-    g.style.zoom = "";
-    const w = g.scrollWidth;
-    const room = canvas.clientWidth - 8;
-    if (w > room) g.style.zoom = String(Math.max(0.75, room / w));
+    let z = this.#zoom;
+    if (!z) {
+      g.style.zoom = "";
+      const room = [canvas.clientWidth - 8, canvas.clientHeight - 8];
+      z = Math.max(ZOOM_MIN, Math.min(1, room[0] / g.scrollWidth, room[1] / g.scrollHeight));
+    }
+    g.style.zoom = String(z);
+    level.textContent = `${Math.round(z * 100)}%`;
+    fit.setAttribute("aria-pressed", String(!this.#zoom));
     if (!this.#resize) {
-      this.#resize = new ResizeObserver(() => this.#fit());
+      this.#resize = new ResizeObserver(() => {
+        if (!this.#zoom) this.#fit();
+      });
       this.#resize.observe(canvas);
     }
+  }
+
+  // setZoom scales the graph to z (0: fit), keeping the point at x, y of
+  // the pane where it is: the pane's middle unless given.
+  #setZoom(z, x, y) {
+    const { canvas } = this.#parts;
+    const g = canvas.querySelector(".fit");
+    const was = Number(g?.style.zoom) || 1;
+    x ??= canvas.clientWidth / 2;
+    y ??= canvas.clientHeight / 2;
+    const at = [(canvas.scrollLeft + x) / was, (canvas.scrollTop + y) / was];
+    this.#zoom = z && Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, z));
+    this.#fit();
+    const now = Number(g?.style.zoom) || 1;
+    canvas.scrollLeft = at[0] * now - x;
+    canvas.scrollTop = at[1] * now - y;
+  }
+
+  // zoomBy zooms in (1) or out (-1) by one notch from the scale shown.
+  #zoomBy(dir, x, y) {
+    const g = this.#parts.canvas.querySelector(".fit");
+    const z = Number(g?.style.zoom) || 1;
+    this.#setZoom(z * ZOOM_STEP ** dir, x, y);
+  }
+
+  // wheel zooms with Ctrl (or a pinch, which browsers send so) around the
+  // pointer; a plain wheel scrolls.
+  #wheel(e) {
+    if (!e.ctrlKey || this.#view !== "graph") return;
+    e.preventDefault();
+    const r = this.#parts.canvas.getBoundingClientRect();
+    this.#zoomBy(e.deltaY < 0 ? 1 : -1, e.clientX - r.left, e.clientY - r.top);
+  }
+
+  // pannable lets the pane be dragged by its background. A drag is not a
+  // click, so it keeps the step picked.
+  #pannable(canvas) {
+    let drag = null;
+    canvas.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0 || e.target.closest("button")) return;
+      drag = { x: e.clientX, y: e.clientY, left: canvas.scrollLeft, top: canvas.scrollTop, moved: false };
+    });
+    canvas.addEventListener("pointermove", (e) => {
+      if (!drag) return;
+      const dx = e.clientX - drag.x;
+      const dy = e.clientY - drag.y;
+      if (!drag.moved && Math.hypot(dx, dy) < 4) return;
+      if (!drag.moved) {
+        drag.moved = true;
+        canvas.setPointerCapture(e.pointerId);
+        canvas.classList.add("panning");
+      }
+      canvas.scrollLeft = drag.left - dx;
+      canvas.scrollTop = drag.top - dy;
+    });
+    const end = (e) => {
+      if (drag?.moved) {
+        canvas.classList.remove("panning");
+        // The click that ends a drag does not let go of the step.
+        canvas.addEventListener("click", (c) => c.stopImmediatePropagation(), { capture: true, once: true });
+      }
+      drag = null;
+    };
+    canvas.addEventListener("pointerup", end);
+    canvas.addEventListener("pointercancel", end);
   }
 
   #node(s, key, extra = "") {
