@@ -47,6 +47,9 @@ catalog-dagu-run { display: block; }
 .run-tools .seg button { margin: 0; padding: .3rem .8rem; border: 0; border-radius: 0; background: none; color: var(--k-muted); font: inherit; font-size: .85rem; cursor: pointer; filter: none; }
 .run-tools .seg button[aria-pressed="true"] { background: var(--k-soft); color: var(--k-fg); }
 .run-tools .legend { margin-left: auto; color: var(--k-muted); font-size: .8rem; }
+.run-tools .toggle { display: inline-flex; align-items: center; gap: .4rem; margin: 0; padding: .3rem .6rem; font: inherit; font-size: .85rem; color: var(--k-muted); background: none; border: 1px solid var(--k-line); border-radius: var(--k-radius); cursor: pointer; filter: none; }
+.run-tools .toggle[aria-expanded="true"] { color: var(--k-fg); background: var(--k-soft); }
+.run-tools .toggle svg { width: 1rem; height: 1rem; fill: none; stroke: currentColor; stroke-width: 1.6; }
 .run-canvas { position: relative; display: flex; overflow: auto; min-height: 0; background-image: radial-gradient(color-mix(in oklab, var(--k-line) 80%, transparent) 1px, transparent 1px); background-size: 18px 18px; border-radius: var(--k-radius); }
 .run-canvas:focus-visible { outline: 2px solid var(--k-primary); outline-offset: -2px; }
 .fit { margin: auto; }
@@ -75,6 +78,9 @@ catalog-dagu-run { display: block; }
 .timeline .lane { position: relative; height: 1.4rem; background: var(--k-soft); border-radius: 999px; cursor: pointer; }
 .timeline .bar { position: absolute; top: 0; bottom: 0; min-width: 4px; background: var(--tone); border-radius: 999px; }
 .timeline .bar.active { background: repeating-linear-gradient(45deg, var(--tone) 0 8px, color-mix(in oklab, var(--tone) 70%, transparent) 8px 16px); }
+.run-body.closed { grid-template-columns: minmax(0, 1fr); }
+.run-body.closed .run-main { border-right: 0; }
+.run-body.closed .side { display: none; }
 .side { overflow: auto; min-height: 0; padding: 1rem 0 1rem 1.25rem; }
 .side h3 { display: flex; align-items: center; gap: .5rem; margin: 0 0 .25rem; font-size: 1.05rem; }
 .side h4 { margin: 1.25rem 0 .4rem; color: var(--k-muted); font-size: .72rem; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; }
@@ -88,8 +94,14 @@ catalog-dagu-run { display: block; }
 .side .err { padding: .6rem .7rem; color: var(--k-danger); background: color-mix(in oklab, var(--k-danger) 10%, transparent); border-radius: var(--k-radius); white-space: pre-wrap; overflow-wrap: anywhere; }
 .side .out { display: grid; gap: .5rem; }
 .side .out .k { font-family: var(--k-mono, monospace); font-size: .8rem; }
-@media (max-width: 52rem) { .run-body { grid-template-columns: 1fr; grid-template-rows: minmax(16rem, 1fr) auto; } .run-main { border-right: 0; border-bottom: 1px solid var(--k-line); } .side { padding-left: 0; } }
+@media (max-width: 52rem) { .run-body, .run-body.closed { grid-template-columns: 1fr; grid-template-rows: minmax(16rem, 1fr) auto; } .run-main { border-right: 0; border-bottom: 1px solid var(--k-line); } .side { padding-left: 0; } }
 `;
+
+// sideOpen is whether the details pane starts shown: when there is room.
+// The frame cannot keep the user's choice: it has no storage of its own.
+function sideOpen() {
+  return matchMedia("(min-width: 64rem)").matches;
+}
 
 function el(tag, text, attrs = {}) {
   const e = document.createElement(tag);
@@ -245,6 +257,7 @@ class Run extends HTMLElement {
   #outputs = new Map(); // step name -> outputs answer
   #parts = null;
   #resize = null;
+  #open = sideOpen(); // whether the details pane is shown
 
   connectedCallback() {
     if (!this.kigumi || this.#parts) return;
@@ -316,21 +329,32 @@ class Run extends HTMLElement {
       seg.append(b);
     }
     const legend = el("span", "Click a step for its details", { class: "legend" });
-    tools.append(seg, legend);
+    const toggle = el("button", null, { type: "button", class: "toggle", "aria-controls": "run-side", title: "Show or hide the details" });
+    toggle.innerHTML = '<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="1.5" y="2.5" width="13" height="11" rx="1.5"/><path d="M10 2.5v11"/></svg>';
+    toggle.append("Details");
+    toggle.addEventListener("click", () => this.#showSide(!this.#open));
+    tools.append(seg, legend, toggle);
     const canvas = el("div", null, { class: "run-canvas", tabindex: "0", "aria-label": "Steps" });
     canvas.addEventListener("click", (e) => {
       if (e.target === canvas || e.target.classList?.contains("graph")) this.#select(null);
     });
     canvas.addEventListener("keydown", (e) => this.#key(e));
-    const side = el("aside", null, { class: "side", "aria-live": "polite" });
+    const side = el("aside", null, { class: "side", id: "run-side", "aria-live": "polite" });
     const main = el("section", null, { class: "run-main" });
     main.append(tools, canvas);
     const body = el("div", null, { class: "run-body" });
     body.append(main, side);
     const root = el("div", null, { class: "run" });
     root.append(head, error, body);
+    // Escape anywhere in the run first lets go of the step picked.
+    root.addEventListener("keydown", (e) => {
+      if (e.key !== "Escape" || e.defaultPrevented || !this.#selected) return;
+      e.preventDefault();
+      this.#select(null);
+    });
     this.replaceChildren(style, root);
-    this.#parts = { head, error, canvas, side };
+    this.#parts = { head, error, canvas, side, body, toggle };
+    this.#showSide(this.#open);
     this.#render();
     this.#clock = setInterval(() => this.#tickClock(), 1000);
   }
@@ -527,21 +551,24 @@ class Run extends HTMLElement {
 
   #select(key) {
     this.#selected = key;
+    // Picking a step shows its details.
+    if (key && !this.#open) this.#showSide(true);
     this.#renderMain();
     this.#renderSide();
   }
 
+  // showSide shows or hides the details pane; the graph refits to the room.
+  #showSide(open) {
+    this.#open = open;
+    this.#parts.body.classList.toggle("closed", !open);
+    this.#parts.toggle.setAttribute("aria-expanded", String(open));
+  }
+
   // key moves the selection with the arrow keys, in Dagu's step order.
   #key(e) {
-    if (!["ArrowDown", "ArrowUp", "ArrowLeft", "ArrowRight", "Escape"].includes(e.key)) return;
+    if (!["ArrowDown", "ArrowUp", "ArrowLeft", "ArrowRight"].includes(e.key)) return;
     const keys = [...this.#run.steps.map((s) => s.name), ...Object.keys(this.#run.handlers).map((k) => `handler:${k}`)];
     if (!keys.length) return;
-    if (e.key === "Escape") {
-      if (!this.#selected) return; // the dialog closes
-      e.preventDefault();
-      this.#select(null);
-      return;
-    }
     e.preventDefault();
     const i = keys.indexOf(this.#selected);
     const next = e.key === "ArrowDown" || e.key === "ArrowRight" ? i + 1 : i < 0 ? keys.length - 1 : i - 1;
