@@ -16,6 +16,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/authz"
 )
 
 const (
@@ -25,6 +27,8 @@ const (
 	capability    = "catalog-entity-ui.v1"
 	maxLabels     = 10
 	daguTimeout   = 5 * time.Second
+
+	permRunRead = "workflow.run.read"
 
 	defaultRefresh        = 15 * time.Second
 	defaultRunningRefresh = 5 * time.Second
@@ -196,10 +200,13 @@ type server struct {
 	core      string
 	coreToken string
 	client    *http.Client
+	// authz asks permission.v1 through core; Core is set with core.
+	authz authz.Client
 }
 
 func newServer(token string) *server {
 	s := &server{token: sha256.Sum256([]byte(token)), coreToken: token, client: &http.Client{Timeout: daguTimeout}}
+	s.authz.Token = token
 	s.mux = http.NewServeMux()
 	s.mux.HandleFunc("GET /_kigumi/manifest", s.handleManifest)
 	s.mux.HandleFunc("GET /_kigumi/health", s.handleHealth)
@@ -251,6 +258,7 @@ func (s *server) applyConfig(raw []byte) error {
 	ext := extensionsFor(c)
 	sum := sha256.Sum256(ext)
 	s.state.Store(&state{cfg: c, extensions: ext, etag: `"` + hex.EncodeToString(sum[:8]) + `"`})
+	s.authz.Reset()
 	return nil
 }
 
@@ -302,8 +310,12 @@ func (s *server) handleManifest(w http.ResponseWriter, r *http.Request) {
 		"description": "Dagu workflow runs on catalog entities: a card on the Overview and a Workflows tab",
 		"provides":    []string{capability},
 		"requires":    []string{"catalog.v1"},
+		"optional":    []string{"permission.v1"},
 		"mount":       defaultPrefix,
 		"public":      []string{"/assets/"}, // the elements, loaded by sandboxed frames
+		"permissions": []map[string]string{
+			{"name": permRunRead, "description": "See the workflow runs of a catalog entity", "resource": "catalog-entity"},
+		},
 		"configSchema": map[string]any{
 			"type":                 "object",
 			"additionalProperties": false,

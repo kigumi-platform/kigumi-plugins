@@ -67,6 +67,7 @@ func runServer(addr, token, rawConfig, core string) error {
 	}
 	s := newServer(token)
 	s.core = strings.TrimRight(core, "/")
+	s.authz.Core = s.core
 	if s.core == "" {
 		slog.Warn("KIGUMI_CORE is not set; workflow runs are unavailable")
 	}

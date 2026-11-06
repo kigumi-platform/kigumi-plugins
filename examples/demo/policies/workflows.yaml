@@ -1,0 +1,15 @@
+# Developers may see workflow runs (catalog-dagu) and, once there are logs,
+# their logs: workflow.*.read is every workflow permission ending in .read.
+# Nobody else may; admins have everything from the starter set.
+apiVersion: kigumi/v1
+kind: Role
+metadata: {name: workflow-viewer}
+spec:
+  permissions: ["workflow.*.read"]
+---
+apiVersion: kigumi/v1
+kind: RoleBinding
+metadata: {name: dev-workflow-viewers}
+spec:
+  role: workflow-viewer
+  subjects: [group:default/dev]

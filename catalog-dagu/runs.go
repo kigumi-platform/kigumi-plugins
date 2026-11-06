@@ -12,6 +12,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/authz"
 )
 
 const (
@@ -92,9 +94,21 @@ func (s *server) handleRuns(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	e, code, err := s.entity(r.Context(), identity, m[1], m[2], m[3])
+	e, raw, code, err := s.entity(r.Context(), identity, m[1], m[2], m[3])
 	if err != nil {
 		writeError(w, code, errorCode(code), err.Error())
+		return
+	}
+	allowed, err := s.authz.Allowed(r.Context(), identity, authz.Check{
+		Permission: permRunRead,
+		Resource:   &authz.Resource{Type: "catalog-entity", Ref: m[0], Attributes: raw},
+	})
+	switch {
+	case err != nil:
+		writeError(w, http.StatusServiceUnavailable, "permission_unavailable", "permissions cannot be checked")
+		return
+	case !allowed:
+		writeError(w, http.StatusForbidden, "forbidden", "you may not see this entity's workflow runs")
 		return
 	}
 	sel, ok, err := selector(st.cfg.labels, e)
@@ -115,35 +129,36 @@ func (s *server) handleRuns(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, ans)
 }
 
-// entity reads the entity from catalog.v1 as the user. On failure code is
-// the status to answer with.
-func (s *server) entity(ctx context.Context, identity, kind, ns, name string) (*entity, int, error) {
+// entity reads the entity from catalog.v1 as the user, also as it came for
+// permission checks. On failure code is the status to answer with.
+func (s *server) entity(ctx context.Context, identity, kind, ns, name string) (*entity, json.RawMessage, int, error) {
 	if s.core == "" {
-		return nil, http.StatusServiceUnavailable, errors.New("the catalog cannot be reached")
+		return nil, nil, http.StatusServiceUnavailable, errors.New("the catalog cannot be reached")
 	}
 	u := s.core + "/_kigumi/cap/catalog.v1/entities/" + url.PathEscape(kind) + "/" + url.PathEscape(ns) + "/" + url.PathEscape(name)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
-		return nil, http.StatusInternalServerError, err
+		return nil, nil, http.StatusInternalServerError, err
 	}
 	req.Header.Set("Authorization", "Bearer "+s.coreToken)
 	req.Header.Set("X-Kigumi-Identity", identity)
 	resp, err := s.client.Do(req)
 	if err != nil {
-		return nil, http.StatusBadGateway, errors.New("the catalog cannot be reached")
+		return nil, nil, http.StatusBadGateway, errors.New("the catalog cannot be reached")
 	}
 	defer resp.Body.Close()
 	switch {
 	case resp.StatusCode == http.StatusNotFound:
-		return nil, http.StatusNotFound, errors.New("no such entity")
+		return nil, nil, http.StatusNotFound, errors.New("no such entity")
 	case resp.StatusCode != http.StatusOK:
-		return nil, http.StatusBadGateway, errors.New("the catalog answered " + resp.Status)
+		return nil, nil, http.StatusBadGateway, errors.New("the catalog answered " + resp.Status)
 	}
+	var raw json.RawMessage
 	var e entity
-	if err := json.NewDecoder(io.LimitReader(resp.Body, maxEntity)).Decode(&e); err != nil {
-		return nil, http.StatusBadGateway, errors.New("malformed entity")
+	if err := json.NewDecoder(io.LimitReader(resp.Body, maxEntity)).Decode(&raw); err != nil || json.Unmarshal(raw, &e) != nil {
+		return nil, nil, http.StatusBadGateway, errors.New("malformed entity")
 	}
-	return &e, 0, nil
+	return &e, raw, 0, nil
 }
 
 // daguRuns asks Dagu for the runs whose labels match sel.

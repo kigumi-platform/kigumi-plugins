@@ -156,6 +156,36 @@ func fakes(t *testing.T) (s *server, dagu *[]*http.Request) {
 			return
 		}
 		switch r.URL.Path {
+		case "/_kigumi/cap/permission.v1/authorize":
+			// Identity "nobody" is denied, "noperm" finds no provider,
+			// "down" a provider that cannot answer; anyone else may.
+			var body struct {
+				Checks []struct {
+					Permission string
+					Resource   struct {
+						Type, Ref  string
+						Attributes struct{ Metadata struct{ Name string } }
+					}
+				}
+			}
+			json.NewDecoder(r.Body).Decode(&body)
+			c := body.Checks[0]
+			if len(body.Checks) != 1 || c.Permission != "workflow.run.read" || c.Resource.Type != "catalog-entity" ||
+				!strings.HasSuffix(c.Resource.Ref, "/"+c.Resource.Attributes.Metadata.Name) {
+				http.Error(w, "bad checks", 400)
+				return
+			}
+			switch r.Header.Get("X-Kigumi-Identity") {
+			case "nobody":
+				w.Write([]byte(`{"results":[{"allow":false}]}`))
+			case "noperm":
+				w.WriteHeader(404)
+				w.Write([]byte(`{"error":{"code":"capability_not_found","message":"no provider"}}`))
+			case "down":
+				w.WriteHeader(503)
+			default:
+				w.Write([]byte(`{"results":[{"allow":true}]}`))
+			}
 		case "/_kigumi/cap/catalog.v1/entities/component/default/receipts":
 			w.Write([]byte(`{"kind": "Component", "metadata": {"name": "receipts", "namespace": "default", "labels": {"env": "Prod"}}, "spec": {"owner": "team-a"}}`))
 		case "/_kigumi/cap/catalog.v1/entities/component/default/bare":
@@ -182,6 +212,7 @@ func fakes(t *testing.T) (s *server, dagu *[]*http.Request) {
 	os.WriteFile(tokenFile, []byte("dagu-key\n"), 0o600)
 	s = newServer(testToken)
 	s.core = catalog.URL
+	s.authz.Core = catalog.URL
 	cfg := `{"url": "` + d.URL + `", "externalUrl": "https://dagu.example.com/", "tokenFile": "` + tokenFile + `",
 		"labels": {"service": "{name}", "env": "{labels.env}", "team": "team-{spec.owner}"}}`
 	if rec := call(s, "PUT", "/_kigumi/config", cfg); rec.Code != 204 {
@@ -285,6 +316,19 @@ func TestTemplates(t *testing.T) {
 		sel, ok, err := selector([]label{{"k", parts}}, e)
 		if err != nil || ok != (want != "") || (ok && sel != "k="+want) {
 			t.Errorf("%s: %q %v %v", tmpl, sel, ok, err)
+		}
+	}
+}
+
+// Runs need workflow.run.read on the entity; without a permission provider
+// everyone who may read the entity may see them.
+func TestRunsPermission(t *testing.T) {
+	s, seen := fakes(t)
+	for id, want := range map[string]int{"nobody": 403, "down": 503, "noperm": 200, "id": 200} {
+		*seen = nil
+		rec := call(s, "GET", "/api/catalog-dagu/runs?ref=component:default/receipts", "", "X-Kigumi-Identity", id)
+		if rec.Code != want || (want != 200) != (len(*seen) == 0) {
+			t.Errorf("%s: %d %s, Dagu asked %d times", id, rec.Code, rec.Body, len(*seen))
 		}
 	}
 }
