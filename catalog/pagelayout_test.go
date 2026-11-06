@@ -217,6 +217,14 @@ func TestLayoutMatch(t *testing.T) {
 		"owner, short ref":      {`{"owners": ["team-a"]}`, true, false},
 		"owner, user ref":       {`{"owners": ["user:alice"]}`, false, true},
 		"system":                {`{"systems": ["shop"]}`, true, false},
+		"kind glob, any case":   {`{"kinds": ["COMP*"]}`, true, true},
+		"lifecycle glob":        {`{"lifecycles": ["prod*"]}`, true, false},
+		"lifecycle *":           {`{"lifecycles": ["*"]}`, true, true},
+		"tag glob":              {`{"tags": ["pc*"]}`, true, false},
+		"label value glob":      {`{"labels": {"tier": "sil*"}}`, false, true},
+		"owner glob":            {`{"owners": ["team-*"]}`, true, false},
+		"owner glob, any kind":  {`{"owners": ["user:*"]}`, false, true},
+		"system glob":           {`{"systems": ["sh*"]}`, true, false},
 		"all fields must hold":  {`{"kinds": ["component"], "owners": ["team-a"], "tags": ["go"]}`, false, false},
 	} {
 		cfg, err := parseConfig([]byte(`{"entityPage": {"layouts": [{"name": "a", "match": ` + tt.match + `}]}}`))
@@ -230,6 +238,14 @@ func TestLayoutMatch(t *testing.T) {
 		if got := m.matches(ledger); got != tt.ledg {
 			t.Errorf("%s: ledger %v", name, got)
 		}
+	}
+	cfg, err := parseConfig([]byte(`{"entityPage": {"layouts": [{"name": "a", "match": {"lifecycles": ["*"]}}]}}`))
+	if pg := x.get("resource:default/pg"); err != nil || pg == nil || cfg.Layouts[0].Match.matches(pg) {
+		t.Errorf("no lifecycle: * must not match (%v)", err)
+	}
+	if _, err := parseConfig([]byte(`{"entityPage": {"layouts": [{"name": "a", "match": {"owners": ["team/*/x"]}}]}}`)); err == nil ||
+		!strings.Contains(err.Error(), "layout a.match.owners") {
+		t.Errorf("bad owner glob: %v", err)
 	}
 	if _, err := parseConfig([]byte(`{"entityPage": {"layouts": [{"name": "a", "match": {"owners": ["nokind:x"]}}]}}`)); err == nil ||
 		!strings.Contains(err.Error(), "layout a.match.owners") {

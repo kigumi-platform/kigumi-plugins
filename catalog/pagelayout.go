@@ -109,31 +109,35 @@ type layoutMatch struct {
 }
 
 // matches reports whether m selects e. e is the entity as the catalog has
-// it, not as one user may see it, so a layout is the same for everyone.
+// it, not as one user may see it, so a layout is the same for everyone. Every
+// value may be a glob (see glob); kinds and lifecycles are compared in any
+// case.
 func (m *layoutMatch) matches(e *Entity) bool {
-	related := func(typ string, refs []string) bool {
-		return slices.ContainsFunc(refs, func(ref string) bool { return slices.Contains(e.Relations, Relation{typ, ref}) })
+	// A field the entity does not have matches no pattern, not even "*".
+	in := func(patterns []string, s string) bool {
+		return len(patterns) == 0 || s != "" && slices.ContainsFunc(patterns, func(p string) bool { return glob(p, s) })
+	}
+	inFold := func(patterns []string, s string) bool {
+		return len(patterns) == 0 || s != "" && slices.ContainsFunc(patterns, func(p string) bool { return glob(strings.ToLower(p), strings.ToLower(s)) })
 	}
 	keyed := func(want, got map[string]string) bool {
 		for k, v := range want {
-			g, ok := got[k]
-			if !ok || v != "*" && g != v {
+			if g, ok := got[k]; !ok || !glob(v, g) {
 				return false
 			}
 		}
 		return true
 	}
-	switch {
-	case !(&extension{Match: m.extensionMatch}).matches(e),
-		len(m.Namespaces) > 0 && !slices.ContainsFunc(m.Namespaces, func(n string) bool { return glob(n, e.Metadata.Namespace) }),
-		len(m.Lifecycles) > 0 && !slices.ContainsFunc(m.Lifecycles, func(l string) bool { return strings.EqualFold(l, specString(e, "lifecycle")) }),
-		len(m.Tags) > 0 && !slices.ContainsFunc(m.Tags, func(t string) bool { return slices.Contains(e.Metadata.Tags, t) }),
-		!keyed(m.Labels, e.Metadata.Labels),
-		len(m.Owners) > 0 && !related("ownedBy", m.Owners),
-		len(m.Systems) > 0 && !related("partOf", m.Systems):
-		return false
+	related := func(typ string, patterns []string) bool {
+		return len(patterns) == 0 || slices.ContainsFunc(e.Relations, func(r Relation) bool {
+			return r.Type == typ && in(patterns, r.TargetRef)
+		})
 	}
-	return true
+	tagged := len(m.Tags) == 0 || slices.ContainsFunc(e.Metadata.Tags, func(t string) bool { return in(m.Tags, t) })
+	return inFold(m.Kinds, e.Kind) && in(m.Types, specString(e, "type")) &&
+		in(m.Namespaces, e.Metadata.Namespace) && inFold(m.Lifecycles, specString(e, "lifecycle")) && tagged &&
+		keyed(m.Labels, e.Metadata.Labels) && keyed(m.Annotations, e.Metadata.Annotations) &&
+		related("ownedBy", m.Owners) && related("partOf", m.Systems)
 }
 
 // glob reports whether s matches pattern, where each * stands for any run
@@ -258,7 +262,7 @@ func (m *layoutMatch) readRefs(where string) error {
 		refs          []string
 	}{{"owners", "group", m.Owners}, {"systems", "system", m.Systems}} {
 		for j, s := range f.refs {
-			ref, err := parseRef(s, f.defKind)
+			ref, err := refPattern(s, f.defKind)
 			if err != nil {
 				return fmt.Errorf("%s.match.%s: %v", where, f.name, err)
 			}
@@ -266,6 +270,26 @@ func (m *layoutMatch) readRefs(where string) error {
 		}
 	}
 	return nil
+}
+
+// refPattern reads s as parseRef does, with * allowed in the namespace and
+// name: "payments-*" is "group:default/payments-*".
+func refPattern(s, defKind string) (string, error) {
+	if !strings.Contains(s, "*") {
+		return parseRef(s, defKind)
+	}
+	if _, err := parseRef(strings.ReplaceAll(s, "*", "0"), defKind); err != nil {
+		return "", fmt.Errorf("invalid ref %q: %s", s, errBadRefFmt)
+	}
+	s = strings.ToLower(strings.TrimSpace(s))
+	kind, ns := defKind, "default"
+	if k, rest, ok := strings.Cut(s, ":"); ok {
+		kind, s = k, rest
+	}
+	if n, rest, ok := strings.Cut(s, "/"); ok {
+		ns, s = n, rest
+	}
+	return kind + ":" + ns + "/" + s, nil
 }
 
 // checkTones says what is wrong with the configured tone rules, or nil, and

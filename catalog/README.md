@@ -259,9 +259,11 @@ config:
 ```
 
 - The first layout whose `match` selects the entity is used. Every field given must hold, and a field holds when any of its values does:
-  - `kinds` (any case), `types` (`spec.type`), `lifecycles` (`spec.lifecycle`, any case), `namespaces` (`*` stands for any run of characters, so `*-prod` matches every team's prod namespace such as `payments-prod`, but not `payments-prod-eu`), `tags`;
+  - `kinds` (any case), `types` (`spec.type`), `lifecycles` (`spec.lifecycle`, any case), `namespaces`, `tags`;
   - `owners` and `systems`: entity refs, with the kind `group` or `system` and the namespace `default` when left out (`team-a`, `user:alice`, `ops/platform`), held by the entity's `ownedBy` or `partOf` relation;
   - `labels` and `annotations`: `{key: value}`, `"*"` for any value.
+
+  Every value may use `*` for any run of characters, matched against the whole value: `namespaces: ["*-prod"]` matches every team's prod namespace such as `payments-prod`, but not `payments-prod-eu`, and `owners: ["payments-*"]` every `payments-` group. A field the entity does not have matches nothing, not even `*`.
 
   The entity is matched as the catalog has it, not as the user may read it, so every user gets the same layout. A layout without `match` selects every entity, so it goes last. An entity no layout selects gets the default page.
 - `extends: <layout>` takes every field the layout leaves out, but `match`, from that layout (which may extend another). A list given replaces the other layout's, it is not added to it.
