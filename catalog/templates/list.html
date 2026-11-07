@@ -23,7 +23,7 @@
 </details>
 <div class="list-main">
 <form class="k-toolbar" method="get" action="{{.Prefix}}/">
-{{range .Active}}<input type="hidden" name="{{.Name}}" value="{{.Value}}">
+{{range .Carry}}<input type="hidden" name="{{.Name}}" value="{{.Value}}">
 {{end}}<input type="search" name="q" value="{{.Q}}" placeholder="Search name, title, description">
 <button type="submit">Search</button>
 </form>

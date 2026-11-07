@@ -818,3 +818,77 @@ func TestInitial(t *testing.T) {
 		}
 	}
 }
+
+func TestUIListDefaults(t *testing.T) {
+	list := func(defaults string) *server {
+		s, _ := newTestServer(t)
+		root := t.TempDir()
+		writeFile(t, root, "all.yaml", filterFixture)
+		configure(t, s, root, `,"entityList":{"defaults":`+defaults+`}`)
+		return s
+	}
+	cases := []struct {
+		defaults, path, rows string
+		want, absent         []string
+	}{
+		// With no filter in the URL, the defaults apply.
+		{`{"kind":"component"}`, "/catalog/", "a,b,c", []string{
+			`<option value="Component" selected>Component (3)</option>`, "<summary>Filters (1)</summary>",
+			`<input type="hidden" name="kind" value="component">`, `<a href="/catalog/?kind=">Clear filters</a>`,
+		}, []string{`value="openapi"`}},
+		// All is the user's choice, kept by the search form and Clear filters.
+		{`{"kind":"component"}`, "/catalog/?kind=", "d,a,b,c,dev,ops", []string{
+			`<input type="hidden" name="kind" value="">`, "<summary>Filters</summary>",
+		}, []string{" selected>", "Clear filters"}},
+		{`{"kind":"component"}`, "/catalog/?kind=api", "d", []string{`<option value="API" selected>API (1)</option>`}, nil},
+		// A filter the URL sets leaves the other defaults in place.
+		{`{"kind":"component","lifecycle":"production"}`, "/catalog/?kind=api", "d", []string{
+			`<option value="production" selected>`, `<a href="/catalog/?kind=&amp;lifecycle=">Clear filters</a>`,
+		}, nil},
+		// A default that is not among the options falls back to All.
+		{`{"kind":"widget"}`, "/catalog/", "d,a,b,c,dev,ops", []string{
+			`<input type="hidden" name="kind" value="">`,
+		}, []string{"widget", " selected>", "Clear filters"}},
+		// Options narrow to the kind first: API has no web tag.
+		{`{"kind":"api","tag":"web"}`, "/catalog/", "d", []string{
+			`<option value="API" selected>API (1)</option>`, "<summary>Filters (1)</summary>",
+		}, []string{`value="web"`}},
+		{`{"owner":"dev"}`, "/catalog/", "d,a,c", []string{`<option value="group:default/dev" selected>Developers (3)</option>`}, nil},
+		{`{"owner":"nobody"}`, "/catalog/", "d,a,b,c,dev,ops", nil, []string{"nobody", " selected>"}},
+	}
+	for _, c := range cases {
+		rec := get(list(c.defaults), c.path)
+		body := rec.Body.String()
+		if rec.Code != 200 {
+			t.Errorf("%s %s: %d", c.defaults, c.path, rec.Code)
+			continue
+		}
+		if got := strings.Join(listed(body), ","); got != c.rows {
+			t.Errorf("%s %s: rows %q, want %q", c.defaults, c.path, got, c.rows)
+		}
+		for _, w := range c.want {
+			if !strings.Contains(body, w) {
+				t.Errorf("%s %s: missing %q", c.defaults, c.path, w)
+			}
+		}
+		for _, a := range c.absent {
+			if strings.Contains(body, a) {
+				t.Errorf("%s %s: unexpected %q", c.defaults, c.path, a)
+			}
+		}
+	}
+}
+
+func TestListDefaultsConfig(t *testing.T) {
+	for cfg, want := range map[string]string{
+		`{"entityList":{"defaults":{"kind":"Component","owner":"dev"}}}`: "",
+		`{"entityList":{"defaults":{"system":"billing"}}}`:               `"system" is not a list filter`,
+		`{"entityList":{"defaults":{"kind":" "}}}`:                       "entityList.defaults.kind: empty",
+		`{"entityList":{"other":true}}`:                                  "unknown field",
+	} {
+		_, err := parseConfig([]byte(cfg))
+		if want == "" && err != nil || want != "" && (err == nil || !strings.Contains(err.Error(), want)) {
+			t.Errorf("%s: %v, want %q", cfg, err, want)
+		}
+	}
+}

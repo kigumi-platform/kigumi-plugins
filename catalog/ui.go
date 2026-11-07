@@ -98,6 +98,7 @@ type view struct {
 	Q         string
 	Filters   []filterSelect // the entity list's sidebar
 	Active    []param        // the list filters set
+	Carry     []param        // what links and forms carry to keep the list's filters (see carriedFilters)
 	ClearHref string         // the list without filters, keeping the search
 	Entities  []*Entity
 	Pager     pager
@@ -504,7 +505,11 @@ func entityHref(prefix string, e *Entity) string {
 }
 
 func (s *server) listPage(w http.ResponseWriter, r *http.Request, x *index, v *view, identity string) {
-	f := listFilter(r.URL.Query())
+	var defaults map[string]string
+	if p := s.listDefaults.Load(); p != nil {
+		defaults = *p
+	}
+	f, defaulted := listFilter(r.URL.Query(), defaults)
 	v.Q = r.URL.Query().Get("q")
 	rs, err := s.readable(r.Context(), identity, x, x.entities, "", permProblemsRead)
 	if err != nil {
@@ -512,11 +517,20 @@ func (s *server) listPage(w http.ResponseWriter, r *http.Request, x *index, v *v
 		return
 	}
 	v.ShowProblems = rs.allows(permProblemsRead)
-	v.Filters = listFilters(x, rs, rs.filter(x.entities), f)
+	v.Filters = listFilters(x, rs, rs.filter(x.entities), f, defaulted)
 	v.Active = activeFilters(f)
-	v.ClearHref = v.Prefix + "/"
+	v.Carry = carriedFilters(f, defaults)
+	// Clear filters shows All, so the defaults are cleared too.
+	clear := url.Values{}
+	for _, p := range carriedFilters(nil, defaults) {
+		clear.Set(p.Name, p.Value)
+	}
 	if v.Q != "" {
-		v.ClearHref += "?" + url.Values{"q": {v.Q}}.Encode()
+		clear.Set("q", v.Q)
+	}
+	v.ClearHref = v.Prefix + "/"
+	if len(clear) > 0 {
+		v.ClearHref += "?" + clear.Encode()
 	}
 	var matches []*Entity
 	qf, ok := queryFilter(f, v.Q)
@@ -559,7 +573,7 @@ func (v *view) paginate(matches []*Entity, page string) {
 	v.Pager = pager{Total: len(matches), From: from + 1, To: to}
 	href := func(p int) string {
 		q := url.Values{}
-		for _, p := range v.Active {
+		for _, p := range v.Carry {
 			q.Set(p.Name, p.Value)
 		}
 		if v.Q != "" {

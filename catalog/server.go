@@ -31,6 +31,9 @@ type config struct {
 	ExtraKinds []string
 	Layouts    []pageLayout
 	Tones      []toneRule
+	// ListDefaults are the entity list's filters when the query does not
+	// name them (config entityList.defaults), by filter name.
+	ListDefaults map[string]string
 }
 
 type server struct {
@@ -39,10 +42,11 @@ type server struct {
 	// newTicker is replaceable so tests can drive polling without sleeping.
 	newTicker func(time.Duration) (<-chan time.Time, func())
 
-	idx          atomic.Pointer[index]        // nil until configured and the first poll done
-	layouts      atomic.Pointer[[]pageLayout] // entity page layouts (config entityPage)
-	tones        atomic.Pointer[[]toneRule]   // entity page tones (config entityPage)
-	sourcesReady atomic.Bool                  // every source listed at start has answered once
+	idx          atomic.Pointer[index]             // nil until configured and the first poll done
+	layouts      atomic.Pointer[[]pageLayout]      // entity page layouts (config entityPage)
+	tones        atomic.Pointer[[]toneRule]        // entity page tones (config entityPage)
+	listDefaults atomic.Pointer[map[string]string] // entity list default filters (config entityList)
+	sourcesReady atomic.Bool                       // every source listed at start has answered once
 
 	// core is core's local URL for capability calls; empty means permissions
 	// cannot be enforced. The npMu fields remember core's answer that nobody
@@ -148,6 +152,9 @@ func parseConfig(raw []byte) (*config, error) {
 			Layouts []pageLayout `json:"layouts"`
 			Tones   []toneRule   `json:"tones"`
 		} `json:"entityPage"`
+		EntityList *struct {
+			Defaults map[string]string `json:"defaults"`
+		} `json:"entityList"`
 	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
@@ -157,7 +164,7 @@ func parseConfig(raw []byte) (*config, error) {
 	if dec.More() {
 		return nil, errors.New("invalid config: trailing data")
 	}
-	c := &config{Refresh: defaultRefresh}
+	c := &config{Refresh: defaultRefresh, ListDefaults: map[string]string{}}
 	if in.Refresh != nil {
 		d, err := time.ParseDuration(*in.Refresh)
 		if err != nil || d < minRefresh {
@@ -187,6 +194,12 @@ func parseConfig(raw []byte) (*config, error) {
 		}
 		c.Layouts, c.Tones = in.EntityPage.Layouts, in.EntityPage.Tones
 	}
+	if in.EntityList != nil && in.EntityList.Defaults != nil {
+		if err := checkListDefaults(in.EntityList.Defaults); err != nil {
+			return nil, fmt.Errorf("invalid %w", err)
+		}
+		c.ListDefaults = in.EntityList.Defaults
+	}
 	return c, nil
 }
 
@@ -201,6 +214,7 @@ func (s *server) applyConfig(raw []byte) error {
 	}
 	p := &poller{cfg: c}
 	s.layouts.Store(&c.Layouts)
+	s.listDefaults.Store(&c.ListDefaults)
 	s.tones.Store(&c.Tones)
 	s.resetNoProvider() // ask core again whether permission.v1 is provided
 
@@ -293,6 +307,7 @@ func (s *server) handleManifest(w http.ResponseWriter, r *http.Request) {
 				"refresh":    map[string]any{"type": "string", "default": "10s", "description": "How often to poll the sources, as a Go duration of at least 1s"},
 				"extraKinds": map[string]any{"type": "array", "items": map[string]any{"type": "string", "pattern": extraKindRE.String()}, "default": []string{}, "description": "Additional entity kinds to load and serve as-is, without kind-specific validation or relations"},
 				"entityPage": entityPageSchema,
+				"entityList": entityListSchema,
 			},
 		},
 	})

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"net/url"
 	"slices"
 	"sort"
@@ -15,6 +16,39 @@ var listParams = []struct{ name, label string }{
 	{"lifecycle", "Lifecycle"},
 	{"tag", "Tag"},
 	{"namespace", "Namespace"},
+}
+
+// entityListSchema is the config's entityList in the manifest's
+// configSchema: a default per list filter.
+var entityListSchema = func() map[string]any {
+	props := map[string]any{}
+	for _, p := range listParams {
+		props[p.name] = map[string]any{"type": "string", "minLength": 1,
+			"description": "The " + p.label + " filter's default, used when the list's URL does not set it"}
+	}
+	return map[string]any{
+		"type": "object", "additionalProperties": false,
+		"properties": map[string]any{
+			"defaults": map[string]any{
+				"type": "object", "additionalProperties": false, "properties": props, "default": map[string]any{},
+				"description": "The entity list's filters when it opens. One that matches nothing the user may read falls back to All",
+			},
+		},
+	}
+}()
+
+// checkListDefaults checks what entityListSchema says, for configs that do
+// not come through core.
+func checkListDefaults(d map[string]string) error {
+	for name, v := range d {
+		if !slices.ContainsFunc(listParams, func(p struct{ name, label string }) bool { return p.name == name }) {
+			return fmt.Errorf("entityList.defaults: %q is not a list filter (want kind, type, owner, lifecycle, tag or namespace)", name)
+		}
+		if strings.TrimSpace(v) == "" {
+			return fmt.Errorf("entityList.defaults.%s: empty; leave it out for All", name)
+		}
+	}
+	return nil
 }
 
 // filterOption is one choice of a sidebar dropdown.
@@ -33,19 +67,28 @@ type filterSelect struct {
 // param is a query parameter carried from one form or link to the next.
 type param struct{ Name, Value string }
 
-// listFilter reads the list filters from the query. Namespaces are lowercase.
-// The values are kept as given; empty means not filtered.
-func listFilter(q url.Values) map[string]string {
-	f := map[string]string{}
+// listFilter reads the list filters from the query. A filter missing from
+// the query takes its configured default (config entityList.defaults), which
+// the returned set names; a filter in the query, even empty for All, is the
+// user's choice. Namespaces are lowercase. The values are kept as given;
+// empty means not filtered.
+func listFilter(q url.Values, defaults map[string]string) (f map[string]string, defaulted map[string]bool) {
+	f, defaulted = map[string]string{}, map[string]bool{}
 	for _, p := range listParams {
-		if v := strings.TrimSpace(q.Get(p.name)); v != "" {
-			if p.name == "namespace" {
-				v = strings.ToLower(v)
-			}
-			f[p.name] = v
+		v := strings.TrimSpace(q.Get(p.name))
+		if !q.Has(p.name) && defaults[p.name] != "" {
+			v = defaults[p.name]
+			defaulted[p.name] = true
 		}
+		if v == "" {
+			continue
+		}
+		if p.name == "namespace" {
+			v = strings.ToLower(v)
+		}
+		f[p.name] = v
 	}
-	return f
+	return f, defaulted
 }
 
 // queryFilter turns the list filters and search into an index filter. ok is
@@ -130,7 +173,14 @@ func (t *tally) options(selected string) []filterOption {
 // the user may not read is never offered. A dropdown other than Kind with no
 // options is left out, and so is Namespace while every readable entity is in
 // one namespace.
-func listFilters(x *index, rs *readSet, readable []*Entity, f map[string]string) []filterSelect {
+//
+// A default (named in defaulted) that is not among its dropdown's options
+// falls back to All: it is removed from f, so the list is not filtered by it
+// either. The kind is settled first, since it narrows the other dropdowns.
+func listFilters(x *index, rs *readSet, readable []*Entity, f map[string]string, defaulted map[string]bool) []filterSelect {
+	if defaulted["kind"] && !slices.ContainsFunc(readable, func(e *Entity) bool { return strings.EqualFold(e.Kind, f["kind"]) }) {
+		delete(f, "kind")
+	}
 	tallies := map[string]*tally{
 		"kind": newTally(true), "type": newTally(true), "owner": newTally(false),
 		"lifecycle": newTally(true), "tag": newTally(false), "namespace": newTally(false),
@@ -173,6 +223,11 @@ func listFilters(x *index, rs *readSet, readable []*Entity, f map[string]string)
 		}
 		return f[name]
 	}
+	for name := range defaulted {
+		if t := tallies[name]; name != "kind" && f[name] != "" && t.opts[t.key(selected(name))] == nil {
+			delete(f, name)
+		}
+	}
 	var out []filterSelect
 	for _, p := range listParams {
 		opts := tallies[p.name].options(selected(p.name))
@@ -193,6 +248,21 @@ func activeFilters(f map[string]string) []param {
 	for _, p := range listParams {
 		if v := f[p.name]; v != "" {
 			out = append(out, param{p.name, v})
+		}
+	}
+	return out
+}
+
+// carriedFilters returns what a link or form must carry to keep the list as
+// it is: the filters set, and an empty value (All) for each filter with a
+// default that is not set, which the list would otherwise apply again.
+func carriedFilters(f, defaults map[string]string) []param {
+	var out []param
+	for _, p := range listParams {
+		if v := f[p.name]; v != "" {
+			out = append(out, param{p.name, v})
+		} else if defaults[p.name] != "" {
+			out = append(out, param{p.name, ""})
 		}
 	}
 	return out

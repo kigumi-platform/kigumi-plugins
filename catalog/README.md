@@ -150,6 +150,7 @@ Without a permission plugin, everyone signed in sees everything.
 |---|---|---|
 | `refresh` | `10s` | How often to check sources for changes |
 | `extraKinds` | `[]` | Additional kinds to load, such as `[Role, RoleBinding, Policy]` |
+| `entityList.defaults` | `{}` | The entity list's filters when it opens, by filter: `kind`, `type`, `owner`, `lifecycle`, `tag`, `namespace`. For example `{kind: Component}`. A default that matches nothing the user may read falls back to All |
 | `entityPage.layouts` | `[]` | How entity pages arrange tabs and cards. See [Entity pages](docs/entity-pages.md) |
 | `entityPage.tones` | `[]` | How entity pages are coloured. See [Entity pages](docs/entity-pages.md#entity-tones) |
 

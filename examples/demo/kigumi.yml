@@ -76,6 +76,8 @@ plugins:
     config:
       extraKinds: [Role, RoleBinding, Policy]   # serve policy entities for permission-rbac
       refresh: 2s
+      entityList:
+        defaults: { kind: Component }    # the list opens on components; pick All for everything
       entityPage:
         layouts:
           - name: apis                   # the definition first, its summary beside the metadata
