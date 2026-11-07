@@ -11,7 +11,7 @@ in brackets when the title is more than a change of case of it. */}}
 <title>{{template "title" .}} - Catalog</title>
 <link rel="stylesheet" href="/_kigumi/ui/kit.css">
 <script type="module" blocking="render" src="/_kigumi/ui/shell.js"></script>
-{{if .Graph}}<script type="module" src="{{.Prefix}}/assets/graph.js"></script>{{end}}
+{{if .Graph}}<script type="module" blocking="render" src="{{.Prefix}}/assets/graph.js"></script>{{end}}
 {{if .Loader}}<script type="module" src="{{.Prefix}}/assets/extensions.js"></script>
 <script type="application/json" id="k-entity" data-ref="{{.Entity.Ref}}" data-catalog="{{.Prefix}}">{{.Entity}}</script>
 {{end}}<style>
@@ -49,7 +49,7 @@ in brackets when the title is more than a change of case of it. */}}
 .graph-depth a { padding: .15rem .6rem; border-radius: 999px; font-size: .875rem; }
 .graph-depth a[aria-current] { color: var(--k-primary-fg); background: var(--k-primary); text-decoration: none; }
 .graph { position: relative; display: flex; overflow: auto; height: clamp(26rem, 68vh, 46rem); margin: 0 0 var(--k-gap); background-color: var(--k-surface); background-image: radial-gradient(color-mix(in oklab, var(--k-line) 80%, transparent) 1px, transparent 1px); background-size: 18px 18px; border: 1px solid var(--k-line); border-radius: var(--k-radius); }
-.graph svg { display: block; flex: none; font-family: var(--k-font); }
+.graph svg { display: block; flex: none; margin: auto; font-family: var(--k-font); }
 .graph svg:focus { outline: none; }
 .graph .leaving { pointer-events: none; }
 .graph.live { overflow: hidden; cursor: grab; touch-action: none; }
