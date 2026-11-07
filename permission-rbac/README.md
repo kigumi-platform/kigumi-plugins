@@ -59,6 +59,17 @@ spec:
 - A **RoleBinding** gives a role to users and groups, optionally only for some resources or under a condition.
 - A **Policy** is a list of allow and deny rules. Any matching deny wins over every allow.
 
+```mermaid
+flowchart LR
+    files["Policy files"] & cat["Catalog<br/><small>kigumi-system</small>"] --> load["Load and validate<br/><small>a bad set is rejected,<br/>the last good one stays</small>"]
+    check(["Check: user, permission, resource"]) --> deny{"Any matching<br/>deny rule?"}
+    load -.-> deny
+    deny -- yes --> D["Deny"]
+    deny -- no --> allow{"Role binding, allow rule<br/>or entity grant?"}
+    allow -- yes --> A["Allow"]
+    allow -- no --> D2["Deny<br/><small>default</small>"]
+```
+
 Who may see a plugin at all is the `plugin.access` permission on that plugin. Each plugin's README lists the permissions it checks.
 
 See [Writing policies](docs/policies.md) for the full syntax, decision order, CEL conditions and the starter set.

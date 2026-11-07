@@ -45,6 +45,59 @@ Backstage `catalog-info.yaml` files work as they are.
 | [ui-shell](ui-shell/README.md) | Shared look and navigation, your branding, home page and sign-in page |
 | [api-docs](api-docs/README.md) | Interactive docs for kigumi's own APIs |
 
+## How they fit together
+
+```mermaid
+flowchart TB
+    user(["Browser / CLI"]) --> core["kigumi core<br/><small>routing · identity · capability proxy</small>"]
+
+    subgraph signin["Sign-in"]
+        direction LR
+        oidc["auth-oidc"]
+        basic["auth-basic"]
+        guest["auth-guest"]
+    end
+
+    subgraph platform["Platform"]
+        direction LR
+        rbac["permission-rbac"]
+        shell["ui-shell"]
+        apiref["api-docs"]
+    end
+
+    subgraph catalogArea["Software catalog"]
+        catalog["catalog"]
+        srcgit["catalog-source-git"]
+        srcfs["catalog-source-fs"]
+        apidocs["catalog-api-docs"]
+    end
+
+    subgraph wf["Workflows"]
+        workflows["workflows"]
+        wfdagu["workflow-dagu"]
+        catdagu["catalog-dagu"]
+    end
+
+    subgraph external["External systems"]
+        direction LR
+        idp[("Identity provider")]
+        git[("Git")]
+        dagu[("Dagu")]
+    end
+
+    core -- "auth.v1" --> signin
+    core -- "permission.v1 · ui.v1" --> platform
+    core --> catalog
+    catalog -- "catalog-source.v1" --> srcgit & srcfs
+    catalog -- "catalog-entity-ui.v1" --> apidocs & catdagu & workflows
+    workflows -- "workflow.v1" --> wfdagu
+    oidc --> idp
+    srcgit --> git
+    wfdagu & catdagu --> dagu
+```
+
+Each arrow is a contract, labelled with its capability, from the plugin that uses it to the ones that provide it. All calls go through core. Most plugins also use `catalog.v1` and `permission.v1`, left out to keep the picture readable.
+
 ## Try it
 
 The demo runs every plugin together, with sign-in, a sample catalog, policies and workflows. It needs Go, git and curl.

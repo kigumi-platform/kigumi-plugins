@@ -54,6 +54,24 @@ Kinds: `Component`, `API`, `Resource`, `System`, `Domain`, `Group`, `User` and `
 
 ## Sources
 
+```mermaid
+flowchart LR
+    subgraph sources["Catalog sources"]
+        git["catalog-source-git"]
+        fs["catalog-source-fs"]
+    end
+
+    subgraph catalog["catalog"]
+        merge["Merge<br/><small>first source wins</small>"] --> check["Validate<br/>resolve refs"] --> rel["Relations"] --> index[("Index")]
+    end
+
+    git & fs -- "catalog-source.v1" --> merge
+    index --> filter{{"Permission filter<br/><small>catalog.entity.read</small>"}}
+    filter --> ui["/catalog pages"]
+    filter --> api["catalog.v1 API"]
+    check -. "bad YAML, broken refs" .-> problems["Problems page"]
+```
+
 The catalog reads every installed catalog source:
 
 | Source | Reads from |

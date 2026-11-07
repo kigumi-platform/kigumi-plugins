@@ -41,6 +41,29 @@ spec:
 
 The form's fields come from the engine. `steps` puts them on pages. Fields in no step go on a last page.
 
+## How a run starts
+
+```mermaid
+sequenceDiagram
+    actor U as User
+    participant W as workflows
+    participant E as workflow-dagu
+    participant D as Dagu
+    participant R as catalog-dagu
+
+    U->>W: open a workflow
+    W->>E: fields (workflow.v1)
+    E->>D: DAG params
+    E-->>W: form fields
+    U->>W: fill in, review, start
+    W->>E: start run with values (and entity)
+    E->>E: check workflow.run.start, validate values
+    E->>D: start run with labels
+    E-->>W: link to the run
+    U->>R: Runs tab on the entity
+    R->>D: runs with the entity's labels
+```
+
 ## Categories
 
 `spec.type` is a short ID such as `cicd`. `categories` decides how the Workflows page groups them:

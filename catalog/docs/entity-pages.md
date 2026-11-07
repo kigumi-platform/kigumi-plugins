@@ -2,6 +2,26 @@
 
 How entity pages are put together: tabs and cards from other plugins, layouts that arrange them, and tones that colour pages by what an entity is.
 
+## How extensions load
+
+```mermaid
+sequenceDiagram
+    participant B as Browser
+    participant C as catalog
+    participant K as kigumi core
+    participant X as Extension plugin
+
+    B->>C: open entity page
+    C->>K: providers of catalog-entity-ui.v1 (as the user)
+    K-->>C: plugins the user may access
+    C->>X: extensions (cached)
+    X-->>C: tabs and cards, each with a match
+    C-->>B: page with the matching tabs and cards
+    B->>X: load the extension's module
+    Note over B: kit: sandboxed, drawn by the page with its UI kit<br/>frame: sandboxed frame<br/>native: in the page (trusted plugins only)
+    B->>X: extension's own API calls, as the user
+```
+
 ## Entity extensions
 
 Other plugins add tabs and Overview cards to entity pages by providing `catalog-entity-ui.v1` ([contract](https://kigumi.sadman.xyz/kigumi/spec/capabilities/catalog-entity-ui.v1/openapi.yml)); installing such a plugin is all it takes. On each entity page the catalog asks core for the providers the user may access, takes each one's extension list (cached, asked again with `If-None-Match` every 10 s; on failure the last good list stays) and keeps those whose `match` selects the entity:
