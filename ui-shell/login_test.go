@@ -96,7 +96,7 @@ func TestLoginChooserScript(t *testing.T) {
 		`if (user && !user.guest)`, "location.replace(next)",
 		"logins.length === 1", "location.replace(withNext(logins[0].href))",
 		"isPath(l.href)", `typeof l.label === "string"`,
-		"No sign-in methods are configured.", "Try again", ".focus()",
+		"No sign-in methods are configured.", "Try again",
 		"logins.filter((l) => l.anonymous)", `i === 0 ? "first" : ""`, `/^[a-z-]+$/.test(name ?? "")`,
 	} {
 		if !strings.Contains(loginJS, want) {

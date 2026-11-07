@@ -76,6 +76,5 @@ if (!me || typeof me !== "object") {
     }
     guests.forEach((l) => add(l, members.length ? "guest" : ""));
     list.hidden = false;
-    list.querySelector("a").focus();
   }
 }
