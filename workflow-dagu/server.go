@@ -44,9 +44,10 @@ type config struct {
 	// TokenFile holds a Dagu API key, read on each call so it can be rotated
 	// in place. It needs Dagu's operator role, to start runs.
 	TokenFile string `json:"tokenFile"`
-	// Labels are the Dagu labels a run gets, each a template of the Workflow
-	// entity's fields (see labels.go). catalog-dagu finds the entity's runs
-	// by the same labels, so its config should have the same ones.
+	// Labels are the Dagu labels every run gets, each a template of the
+	// Workflow entity's fields (see labels.go). They replace a Workflow's
+	// own labels of the same key. catalog-dagu finds the entity's runs by
+	// them, so its config should have the same ones.
 	Labels map[string]string `json:"labels"`
 
 	labels []label // Labels, read and sorted by key
@@ -75,24 +76,15 @@ func readConfig(raw []byte) (*config, error) {
 	} else if c.ExternalURL, err = baseURL("externalUrl", c.ExternalURL); err != nil {
 		return nil, err
 	}
-	switch n := len(c.Labels); {
-	case n == 0:
-		return nil, errors.New("invalid config: labels: at least one label is required")
-	case n > maxLabels:
+	if len(c.Labels) > maxLabels {
 		return nil, fmt.Errorf("invalid config: labels: at most %d", maxLabels)
 	}
 	for key, tmpl := range c.Labels {
-		if !labelKeyRE.MatchString(key) {
-			return nil, fmt.Errorf("invalid config: labels: %q is not a Dagu label key (lowercase letters, digits, '_', '.', '-', at most 63 characters)", key)
-		}
-		if key == startedByLabel {
-			return nil, fmt.Errorf("invalid config: labels: %s is set by the plugin", key)
-		}
-		parts, err := parseTemplate(tmpl)
+		l, err := readLabel(key, tmpl)
 		if err != nil {
-			return nil, fmt.Errorf("invalid config: labels.%s: %v", key, err)
+			return nil, fmt.Errorf("invalid config: labels: %v", err)
 		}
-		c.labels = append(c.labels, label{key, parts})
+		c.labels = append(c.labels, l)
 	}
 	sort.Slice(c.labels, func(i, j int) bool { return c.labels[i].key < c.labels[j].key })
 	return &c, nil
@@ -212,7 +204,7 @@ func (s *server) handleManifest(w http.ResponseWriter, r *http.Request) {
 		"configSchema": map[string]any{
 			"type":                 "object",
 			"additionalProperties": false,
-			"required":             []string{"url", "labels"},
+			"required":             []string{"url"},
 			"properties": map[string]any{
 				"url":         map[string]any{"type": "string", "pattern": "^https?://"},
 				"externalUrl": map[string]any{"type": "string", "pattern": "^https?://"},

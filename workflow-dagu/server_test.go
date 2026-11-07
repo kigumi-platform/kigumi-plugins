@@ -135,7 +135,6 @@ func TestConfig(t *testing.T) {
 	for raw, want := range map[string]string{
 		`[]`:                     "JSON object",
 		`{"labels": {"a": "b"}}`: "url",
-		`{"url": "http://x"}`:    "labels",
 		`{"url": "http://x", "externalUrl": "x", "labels": {"a": "b"}}`: "externalUrl",
 		`{"url": "http://x", "labels": {"started-by": "b"}}`:            "set by the plugin",
 		`{"url": "http://x", "labels": {"A": "b"}}`:                     "label key",
@@ -361,5 +360,48 @@ func TestStartedBy(t *testing.T) {
 		if got := startedBy(tok); got != want {
 			t.Errorf("%s: %q", tok, got)
 		}
+	}
+}
+
+func TestStartLabels(t *testing.T) {
+	own := func(labels string) string {
+		return strings.Replace(workflowEntity, `"engine":`, `"labels": `+labels+`, "engine":`, 1)
+	}
+	for labels, want := range map[string]string{
+		// Values of the form, defaults, fixed text; config has the last word.
+		`{"app": "{values.NAME}", "env": "{values.ENV}", "n": "{values.REPLICAS}", "p": "{values.PUBLIC}", "team": "platform"}`: `["app=abc","env=dev","n=2","p=false","service=new-service","team=platform","started-by=default/alice"]`,
+		`{"service": "receipts"}`: `["service=new-service","started-by=default/alice"]`,
+		// A field without a value replaces nothing and is left out.
+		`{"env": "dev", "x": "{values.NOPE}"}`: `["env=dev","service=new-service","started-by=default/alice"]`,
+	} {
+		wd := newWorld(t)
+		wd.entity = own(labels)
+		if rec := wd.call("POST", startPath, `{"id": "run-1", "values": {"NAME": "abc"}}`); rec.Code != 201 {
+			t.Fatalf("%s: %d %s", labels, rec.Code, rec.Body)
+		}
+		if got, _ := json.Marshal(wd.started[0]["labels"]); string(got) != want {
+			t.Errorf("%s: %s", labels, got)
+		}
+	}
+	for _, labels := range []string{`"x"`, `{"a": 1}`, `{"A": "b"}`, `{"a": "{nope}"}`, `{"started-by": "bob"}`, `{"a": "not ok"}`} {
+		wd := newWorld(t)
+		wd.entity = own(labels)
+		if rec := wd.call("POST", startPath, goodStart); rec.Code != 422 || !strings.Contains(rec.Body.String(), "bad_label") || len(wd.started) != 0 {
+			t.Errorf("%s: %d %s", labels, rec.Code, rec.Body)
+		}
+	}
+}
+
+func TestStartNoConfiguredLabels(t *testing.T) {
+	wd := newWorld(t)
+	c := wd.s.cfg.Load()
+	cfg, _ := json.Marshal(map[string]any{"url": c.URL, "externalUrl": c.ExternalURL, "tokenFile": c.TokenFile})
+	if err := wd.s.applyConfig(cfg); err != nil {
+		t.Fatal(err)
+	}
+	wd.entity = strings.Replace(workflowEntity, `"engine":`, `"labels": {"a": "b"}, "engine":`, 1)
+	rec := wd.call("POST", startPath, goodStart)
+	if rec.Code != 201 || !strings.Contains(rec.Body.String(), `"external":true`) {
+		t.Errorf("%d %s", rec.Code, rec.Body)
 	}
 }

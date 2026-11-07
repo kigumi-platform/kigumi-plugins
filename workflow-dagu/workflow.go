@@ -246,14 +246,11 @@ func (s *server) handleStart(w http.ResponseWriter, r *http.Request) {
 		writeInvalid(w, "some values do not fit the workflow", problems)
 		return
 	}
-	sel, labelled, err := selector(c.cfg.labels, c.entity)
+	c.entity.values = labelValues(fields, params)
+	labels, tied, err := runLabels(c.cfg.labels, c.entity)
 	if err != nil {
 		writeError(w, http.StatusUnprocessableEntity, "bad_label", err.Error())
 		return
-	}
-	var labels []string
-	if labelled {
-		labels = strings.Split(sel, ",")
 	}
 	if by := startedBy(c.identity); by != "" {
 		labels = append(labels, startedByLabel+"="+by)
@@ -269,7 +266,7 @@ func (s *server) handleStart(w http.ResponseWriter, r *http.Request) {
 	case err != nil:
 		writeError(w, http.StatusBadGateway, "dagu_error", "Dagu cannot be reached")
 	case status >= 200 && status < 300, status == http.StatusConflict && strings.Contains(msg, "already exists"):
-		href, external := s.runLink(r.Context(), c, labelled, req.ID)
+		href, external := s.runLink(r.Context(), c, tied, req.ID)
 		writeJSON(w, http.StatusCreated, map[string]any{"id": req.ID, "href": href, "external": external})
 	case status == http.StatusBadRequest:
 		writeInvalid(w, "Dagu: "+msg, map[string]string{})
@@ -311,6 +308,24 @@ func validate(fields []field, values map[string]any) (map[string]any, map[string
 		params[f.Name] = v
 	}
 	return params, problems
+}
+
+// labelValues is what labels read of a run's values: params, and the default
+// of a field left out, which Dagu fills in.
+func labelValues(fields []field, params map[string]any) map[string]string {
+	out := map[string]string{}
+	for _, f := range fields {
+		v, given := params[f.Name]
+		if !given {
+			v = f.Default
+		}
+		if t, ok := v.(string); ok {
+			out[f.Name] = t
+		} else if b, err := json.Marshal(v); v != nil && err == nil {
+			out[f.Name] = string(b)
+		}
+	}
+	return out
 }
 
 // check returns what is wrong with v for f, or "".
@@ -381,9 +396,9 @@ func startedBy(identity string) string {
 
 // runLink is where to see the run: on the catalog page when catalog-dagu
 // shows the entity's runs to this user, else in Dagu, which is external.
-func (s *server) runLink(ctx context.Context, c *call, labelled bool, id string) (string, bool) {
+func (s *server) runLink(ctx context.Context, c *call, tied bool, id string) (string, bool) {
 	dag := url.PathEscape(c.dag)
-	if labelled {
+	if tied {
 		if tab := s.runsTab(ctx, c); tab != "" {
 			return tab + "#run=" + dag + "/" + id, false
 		}

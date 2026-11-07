@@ -137,6 +137,7 @@ Something people can start from the [`workflows`](../../workflows/README.md) plu
 | `owner` | Group (or User) | |
 | `engine` | | The plugin that runs it, a `workflow.v1` provider. |
 | `workflow` | | Its name in the engine. |
+| `labels` | | Labels for its runs, if the engine takes them. See [`workflow-dagu`](../../workflow-dagu/README.md#runs). |
 | `steps` | | Pages of the form, each with a `title` and its `fields`. Without it, one page. Fields in no step go on a last page. |
 
 ```yaml
