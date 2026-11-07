@@ -2,10 +2,18 @@
 # logged-in user's groups and profile from the matching User entity here.
 apiVersion: kigumi/v1
 kind: Group
+metadata: {name: engineering, description: Everyone who builds and runs the products}
+spec:
+  type: department
+  profile: {displayName: Engineering}
+---
+apiVersion: kigumi/v1
+kind: Group
 metadata: {name: admins, description: Platform administrators}
 spec:
   type: team
   profile: {displayName: Admins}
+  parent: engineering
 ---
 apiVersion: kigumi/v1
 kind: Group
@@ -13,6 +21,7 @@ metadata: {name: dev, description: Product developers}
 spec:
   type: team
   profile: {displayName: Dev}
+  parent: engineering
 ---
 apiVersion: kigumi/v1
 kind: User
