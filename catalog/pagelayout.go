@@ -56,16 +56,17 @@ const (
 var (
 	builtinCards = []item{
 		{Ref: "catalog/metadata", Title: "Metadata", Width: widthMedium},
-		{Ref: "catalog/subgroups", Title: "Subgroups", Width: widthMedium, kind: "Group"},
-		{Ref: "catalog/members", Title: "Members", Width: widthFull, kind: "Group"},
-		{Ref: "catalog/groups", Title: "Groups", Width: widthMedium, kind: "User"},
-		{Ref: "catalog/owned", Title: "Owned", Width: widthFull, kind: "User"},
+		{Ref: "catalog/subgroups", Title: "Subgroups", Width: widthMedium, kinds: []string{"Group"}},
+		{Ref: "catalog/members", Title: "Members", Width: widthFull, kinds: []string{"Group"}},
+		{Ref: "catalog/groups", Title: "Groups", Width: widthMedium, kinds: []string{"User"}},
+		{Ref: "catalog/owned", Title: "Owned", Width: widthFull, kinds: []string{"User"}},
 		{Ref: "catalog/related", Title: "Relations", Width: widthFull},
 		{Ref: "catalog/spec", Title: "Spec", Width: widthFull},
 	}
 	builtinTabs = []item{
 		{Ref: "catalog/relations", Title: "Relations"},
-		{Ref: "catalog/dependencies", Title: "Dependencies"},
+		{Ref: "catalog/dependencies", Title: "Dependencies", kinds: []string{"Component", "API", "Resource"}},
+		{Ref: "catalog/contains", Title: "Contains", kinds: []string{"System", "Domain"}},
 	}
 )
 
@@ -551,7 +552,7 @@ type item struct {
 	Start                                    bool
 	Ext                                      *extension
 	row                                      int
-	kind                                     string // the only kind of entity it is on, if any
+	kinds                                    []string // the only kinds of entity it is on, if any
 }
 
 // Is reports whether the item is the catalog's own ref; for templates.
@@ -648,9 +649,9 @@ func arrange(available []item, entries []layoutItem, others, cardWidth string, h
 // except for the catalog's long cards, which come last.
 func defaultItems(kind string, exts []*extension) (tabs, cards []item) {
 	own := func(list []item) []item {
-		return slices.DeleteFunc(slices.Clone(list), func(it item) bool { return it.kind != "" && it.kind != kind })
+		return slices.DeleteFunc(slices.Clone(list), func(it item) bool { return it.kinds != nil && !slices.Contains(it.kinds, kind) })
 	}
-	tabs = slices.Clone(builtinTabs)
+	tabs = own(builtinTabs)
 	cards = own(builtinCards[:cardsBefore])
 	for _, x := range exts {
 		it := item{Ref: x.Plugin + "/" + x.ID, Title: x.Title, Ext: x}

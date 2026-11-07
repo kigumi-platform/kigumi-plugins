@@ -695,7 +695,7 @@ spec: {type: service, dependsOn: [c]}
 	f.deny = denyRefs("component:default/c")
 	body := get(s, "/catalog/component/default/d/dependencies", userHdr, "a.b.c").Body.String()
 	if strings.Contains(body, `href="/catalog/component/default/c"`) || strings.Contains(body, "Depends on") ||
-		!strings.Contains(body, "No dependencies or APIs.") {
+		!strings.Contains(body, "No dependencies.") {
 		t.Fatalf("unreadable dependency shown: %s", body)
 	}
 	for _, p := range []string{"/catalog/component/default/d/relations", "/catalog/component/default/d/relations?depth=2"} {

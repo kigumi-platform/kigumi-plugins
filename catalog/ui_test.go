@@ -284,8 +284,82 @@ func TestUIDependencies(t *testing.T) {
 	if !strings.Contains(body, "<h2>Depended on by</h2>") || !strings.Contains(body, `<a href="/catalog/component/default/payments">Payments Service</a>`) {
 		t.Errorf("ledger dependents: %s", body)
 	}
-	if body := get(s, "/catalog/group/default/org/dependencies").Body.String(); !strings.Contains(body, "No dependencies or APIs.") {
+	if rec := get(s, "/catalog/group/default/org/dependencies"); rec.Code != 404 {
+		t.Errorf("group dependencies: %d", rec.Code)
+	}
+}
+
+const containsFixture = `apiVersion: kigumi/v1
+kind: Domain
+metadata: {name: commerce}
+---
+apiVersion: kigumi/v1
+kind: Domain
+metadata: {name: empty}
+---
+apiVersion: kigumi/v1
+kind: System
+metadata: {name: billing}
+spec: {domain: commerce}
+---
+apiVersion: kigumi/v1
+kind: Component
+metadata: {name: pay}
+spec: {type: service, system: billing}
+---
+apiVersion: kigumi/v1
+kind: API
+metadata: {name: pay-api}
+spec: {type: openapi, system: billing}
+---
+apiVersion: kigumi/v1
+kind: Resource
+metadata: {name: pay-db}
+spec: {type: database, system: billing, dependsOn: [pay]}
+`
+
+func TestUIContains(t *testing.T) {
+	s, _ := newTestServer(t)
+	root := t.TempDir()
+	writeFile(t, root, "all.yaml", containsFixture)
+	configure(t, s, root, "")
+
+	body := get(s, "/catalog/system/default/billing/contains").Body.String()
+	for _, want := range []string{"<h2>Components</h2>", "<h2>APIs</h2>", "<h2>Resources</h2>", `<a href="/catalog/api/default/pay-api">`,
+		`href="/catalog/system/default/billing/contains" aria-current="page"`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("missing %q in system page", want)
+		}
+	}
+	if strings.Contains(body, "/billing/dependencies") {
+		t.Error("dependencies tab on a system")
+	}
+	body = get(s, "/catalog/domain/default/commerce/contains").Body.String()
+	if !strings.Contains(body, "<h2>Systems</h2>") || !strings.Contains(body, `<a href="/catalog/system/default/billing">`) {
+		t.Error("domain's system missing")
+	}
+	if body := get(s, "/catalog/domain/default/empty/contains").Body.String(); !strings.Contains(body, "Contains nothing.") {
 		t.Error("empty state")
+	}
+	if body := get(s, "/catalog/component/default/pay/dependencies").Body.String(); strings.Contains(body, "/pay/contains") {
+		t.Error("contains tab on a component")
+	}
+	if body := get(s, "/catalog/api/default/pay-api/dependencies").Body.String(); !strings.Contains(body, "No dependencies.") {
+		t.Error("empty dependencies")
+	}
+	for _, p := range []string{"/catalog/component/default/pay/contains", "/catalog/system/default/billing/dependencies", "/catalog/user/default/nobody/contains"} {
+		if rec := get(s, p); rec.Code != 404 {
+			t.Errorf("%s: %d", p, rec.Code)
+		}
+	}
+}
+
+func TestAuthzContainsHidesUnreadable(t *testing.T) {
+	s, f := authzServer(t, containsFixture, "")
+	f.deny = denyRefs("component:default/pay")
+	body := get(s, "/catalog/system/default/billing/contains", userHdr, "a.b.c").Body.String()
+	if strings.Contains(body, "default/pay\"") || strings.Contains(body, "<h2>Components</h2>") || !strings.Contains(body, "<h2>APIs</h2>") {
+		t.Errorf("unreadable part shown: %s", body)
 	}
 }
 

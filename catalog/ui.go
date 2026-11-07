@@ -1,8 +1,8 @@
 package main
 
 import (
-	"cmp"
 	"bytes"
+	"cmp"
 	"embed"
 	"encoding/json"
 	"html/template"
@@ -125,7 +125,10 @@ type view struct {
 	Ext    *extension
 	Graph  *graphView
 	Depth  int
-	Deps   []depSection
+	// Deps are the sections of the dependencies or contains tab, DepsName
+	// that tab's name and DepsNone what it says with no sections.
+	Deps               []depSection
+	DepsName, DepsNone string
 
 	reads *readSet
 }
@@ -228,6 +231,8 @@ func (s *server) serveUI(w http.ResponseWriter, r *http.Request) {
 		s.relationsPage(w, r, x, v, identity, segs[:3])
 	case len(segs) == 4 && segs[3] == "dependencies":
 		s.dependenciesPage(w, r, x, v, identity, segs[:3])
+	case len(segs) == 4 && segs[3] == "contains":
+		s.containsPage(w, r, x, v, identity, segs[:3])
 	case len(segs) == 6 && segs[3] == "-":
 		s.extensionPage(w, r, x, v, identity, segs)
 	default:
@@ -425,6 +430,14 @@ var depGroups = []struct{ typ, title string }{
 	{"apiConsumedBy", "Consumed by"},
 }
 
+// containsGroups are the sections of the contains tab, by the kind of part.
+var containsGroups = []struct{ kind, title string }{
+	{"Component", "Components"},
+	{"API", "APIs"},
+	{"Resource", "Resources"},
+	{"System", "Systems"},
+}
+
 type depRow struct {
 	Ref    string
 	Entity *Entity // nil when the target is not in the catalog
@@ -442,7 +455,7 @@ func (s *server) dependenciesPage(w http.ResponseWriter, r *http.Request, x *ind
 	if e == nil {
 		return
 	}
-	v.Tab = "catalog/dependencies"
+	v.Tab, v.DepsName, v.DepsNone = "catalog/dependencies", "dependencies", "No dependencies."
 	if !s.addItems(r, v, identity) {
 		render(w, http.StatusNotFound, "notfound", v)
 		return
@@ -452,6 +465,31 @@ func (s *server) dependenciesPage(w http.ResponseWriter, r *http.Request, x *ind
 		for _, rel := range e.Relations { // redacted: unreadable targets are gone
 			if rel.Type == g.typ {
 				sec.Rows = append(sec.Rows, depRow{rel.TargetRef, x.get(rel.TargetRef)})
+			}
+		}
+		if len(sec.Rows) > 0 {
+			v.Deps = append(v.Deps, sec)
+		}
+	}
+	render(w, http.StatusOK, "dependencies", v)
+}
+
+// containsPage lists the parts of a system or domain.
+func (s *server) containsPage(w http.ResponseWriter, r *http.Request, x *index, v *view, identity string, segs []string) {
+	e := s.uiEntity(w, r, x, v, identity, segs, 0)
+	if e == nil {
+		return
+	}
+	v.Tab, v.DepsName, v.DepsNone = "catalog/contains", "contains", "Contains nothing."
+	if !s.addItems(r, v, identity) {
+		render(w, http.StatusNotFound, "notfound", v)
+		return
+	}
+	for _, g := range containsGroups {
+		sec := depSection{Title: g.title}
+		for _, rel := range e.Relations { // redacted: unreadable targets are gone
+			if t := x.get(rel.TargetRef); rel.Type == "hasPart" && t != nil && t.Kind == g.kind {
+				sec.Rows = append(sec.Rows, depRow{rel.TargetRef, t})
 			}
 		}
 		if len(sec.Rows) > 0 {

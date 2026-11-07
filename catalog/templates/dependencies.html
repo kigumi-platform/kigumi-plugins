@@ -1,4 +1,4 @@
-{{define "title"}}{{.Entity.Metadata.Name}} dependencies{{end}}
+{{define "title"}}{{.Entity.Metadata.Name}} {{.DepsName}}{{end}}
 {{define "content"}}
 {{template "entityhead" .}}
 {{range .Deps}}
@@ -18,6 +18,6 @@
 </tbody>
 </table>
 {{else}}
-<p class="k-muted">No dependencies or APIs.</p>
+<p class="k-muted">{{.DepsNone}}</p>
 {{end}}
 {{end}}
