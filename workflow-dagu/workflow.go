@@ -216,11 +216,12 @@ func (s *server) handleStart(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		ID     string         `json:"id"`
 		Values map[string]any `json:"values"`
+		Entity string         `json:"entity"`
 	}
 	dec := json.NewDecoder(io.LimitReader(r.Body, maxStart))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "bad_request", "the body must be {id, values}")
+		writeError(w, http.StatusBadRequest, "bad_request", "the body must be {id, values, entity}")
 		return
 	}
 	if !runIDRE.MatchString(req.ID) {
@@ -266,7 +267,7 @@ func (s *server) handleStart(w http.ResponseWriter, r *http.Request) {
 	case err != nil:
 		writeError(w, http.StatusBadGateway, "dagu_error", "Dagu cannot be reached")
 	case status >= 200 && status < 300, status == http.StatusConflict && strings.Contains(msg, "already exists"):
-		href, external := s.runLink(r.Context(), c, tied, req.ID)
+		href, external := s.runLink(r.Context(), c, s.runsEntity(r.Context(), c, req.Entity, labels), tied, req.ID)
 		writeJSON(w, http.StatusCreated, map[string]any{"id": req.ID, "href": href, "external": external})
 	case status == http.StatusBadRequest:
 		writeInvalid(w, "Dagu: "+msg, map[string]string{})
@@ -394,12 +395,43 @@ func startedBy(identity string) string {
 	return v
 }
 
-// runLink is where to see the run: on the catalog page when catalog-dagu
-// shows the entity's runs to this user, else in Dagu, which is external.
-func (s *server) runLink(ctx context.Context, c *call, tied bool, id string) (string, bool) {
+// runsEntity reads the entity ref names, as the user, if a run with labels
+// shows on its page, and otherwise answers nil: the ref is only a wish.
+func (s *server) runsEntity(ctx context.Context, c *call, ref string, labels []string) *entity {
+	kind, rest, ok := strings.Cut(ref, ":")
+	ns, name, ok2 := strings.Cut(rest, "/")
+	if !ok || !ok2 || !nameRE.MatchString(kind) || !nameRE.MatchString(ns) || !nameRE.MatchString(name) {
+		return nil
+	}
+	var e entity
+	path := "/_kigumi/cap/catalog.v1/entities/" + url.PathEscape(kind) + "/" + url.PathEscape(ns) + "/" + url.PathEscape(name)
+	if code, err := s.coreGet(ctx, c.identity, path, &e); err != nil || code != http.StatusOK {
+		return nil
+	}
+	sel, ok, err := selector(c.cfg.entityLabels, &e)
+	if err != nil || !ok {
+		return nil
+	}
+	for _, pair := range strings.Split(sel, ",") {
+		if !slices.Contains(labels, pair) {
+			return nil
+		}
+	}
+	return &e
+}
+
+// runLink is where to see the run: on the page of the entity it was started
+// for, or else of the Workflow, when catalog-dagu shows that entity's runs to
+// this user, else in Dagu, which is external.
+func (s *server) runLink(ctx context.Context, c *call, on *entity, tied bool, id string) (string, bool) {
 	dag := url.PathEscape(c.dag)
+	if on != nil {
+		if tab := s.runsTab(ctx, c, on); tab != "" {
+			return tab + "#run=" + dag + "/" + id, false
+		}
+	}
 	if tied {
-		if tab := s.runsTab(ctx, c); tab != "" {
+		if tab := s.runsTab(ctx, c, c.entity); tab != "" {
 			return tab + "#run=" + dag + "/" + id, false
 		}
 	}
@@ -412,9 +444,9 @@ type provider struct {
 	Mount  string `json:"mount"`
 }
 
-// runsTab is the path of the entity's catalog-dagu tab, or "" when there is
-// none, for any reason: the link to Dagu does instead.
-func (s *server) runsTab(ctx context.Context, c *call) string {
+// runsTab is the path of e's catalog-dagu tab, or "" when there is none, for
+// any reason: another link does instead.
+func (s *server) runsTab(ctx context.Context, c *call, e *entity) string {
 	providers := func(capability string) []provider {
 		var ans struct {
 			Items []provider `json:"items"`
@@ -439,8 +471,8 @@ func (s *server) runsTab(ctx context.Context, c *call) string {
 		return ""
 	}
 	for _, x := range ans.Items {
-		if x.Placement == "tab" && x.matches(c.entity) {
-			return strings.TrimRight(catalog[0].Mount, "/") + "/workflow/" + namespace(c.entity) + "/" + c.entity.Metadata.Name + "/-/" + runsPlugin + "/" + x.ID
+		if x.Placement == "tab" && x.matches(e) {
+			return strings.TrimRight(catalog[0].Mount, "/") + "/" + strings.ToLower(e.Kind) + "/" + namespace(e) + "/" + e.Metadata.Name + "/-/" + runsPlugin + "/" + x.ID
 		}
 	}
 	return ""

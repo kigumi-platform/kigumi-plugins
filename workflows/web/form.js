@@ -196,7 +196,7 @@ export async function startForm(o) {
       const res = await o.call(`${path}/runs`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ id, values }),
+        body: JSON.stringify({ id, values, entity: o.entity || undefined }),
       });
       const body = await res.json().catch(() => null);
       if (res.ok) {

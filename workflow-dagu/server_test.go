@@ -71,6 +71,10 @@ func newWorld(t *testing.T) *world {
 				return
 			}
 			w.Write([]byte(wd.entity))
+		case r.URL.Path == "/_kigumi/cap/catalog.v1/entities/component/default/abc":
+			w.Write([]byte(`{"kind": "Component", "metadata": {"name": "abc", "namespace": "default"}}`))
+		case r.URL.Path == "/_kigumi/cap/catalog.v1/entities/component/default/other":
+			w.Write([]byte(`{"kind": "Component", "metadata": {"name": "other", "namespace": "default"}}`))
 		case r.URL.Path == "/_kigumi/cap/permission.v1/authorize":
 			if wd.noPerm {
 				w.WriteHeader(http.StatusServiceUnavailable)
@@ -388,6 +392,40 @@ func TestStartLabels(t *testing.T) {
 		wd.entity = own(labels)
 		if rec := wd.call("POST", startPath, goodStart); rec.Code != 422 || !strings.Contains(rec.Body.String(), "bad_label") || len(wd.started) != 0 {
 			t.Errorf("%s: %d %s", labels, rec.Code, rec.Body)
+		}
+	}
+}
+
+func TestStartLinksToEntity(t *testing.T) {
+	const labelled = `"labels": {"service": "{values.NAME}"}, "engine":`
+	start := func(wd *world, entity string) map[string]any {
+		t.Helper()
+		c := wd.s.cfg.Load()
+		cfg, _ := json.Marshal(map[string]any{"url": c.URL, "externalUrl": c.ExternalURL, "tokenFile": c.TokenFile,
+			"labels": map[string]string{"workflow": "{name}"}, "entityLabels": map[string]string{"service": "{name}", "env": "{labels.env}"}})
+		if err := wd.s.applyConfig(cfg); err != nil {
+			t.Fatal(err)
+		}
+		rec := wd.call("POST", startPath, `{"id": "run-1", "values": {"NAME": "abc"}, "entity": "`+entity+`"}`)
+		if rec.Code != 201 {
+			t.Fatalf("%d %s", rec.Code, rec.Body)
+		}
+		var ans map[string]any
+		json.Unmarshal(rec.Body.Bytes(), &ans)
+		return ans
+	}
+	wd := newWorld(t)
+	wd.entity = strings.Replace(workflowEntity, `"engine":`, labelled, 1)
+	const onEntity = "/catalog/component/default/abc/-/catalog-dagu/workflows#run=create-service/run-1"
+	if ans := start(wd, "component:default/abc"); ans["href"] != onEntity || ans["external"] != false {
+		t.Errorf("%v", ans)
+	}
+	const onWorkflow = "/catalog/workflow/default/new-service/-/catalog-dagu/workflows#run=create-service/run-1"
+	for _, entity := range []string{"component:default/other", "component:default/gone", "nonsense"} {
+		wd := newWorld(t)
+		wd.entity = strings.Replace(workflowEntity, `"engine":`, labelled, 1)
+		if ans := start(wd, entity); ans["href"] != onWorkflow {
+			t.Errorf("%s: %v", entity, ans)
 		}
 	}
 }

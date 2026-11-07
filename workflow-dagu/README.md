@@ -38,7 +38,7 @@ spec:
 
 Both are templates as in [`catalog-dagu`](../catalog-dagu/README.md#matching-runs-to-entities), with `{values.<field>}` for what the form gave a field as well. A label with a field that has no value is left out. A value Dagu would not take as a label refuses the run.
 
-The answer links to the run on the entity's catalog page when `catalog-dagu` is installed, the user may use it, its tab matches the entity and a configured label is on the run, and to the run in Dagu otherwise.
+A run started from an entity's Workflows tab links to that entity's Runs tab when it has all of `entityLabels`. Otherwise the answer links to the run on the Workflow's catalog page when `catalog-dagu` is installed, the user may use it, its tab matches the entity and a configured label is on the run, and to the run in Dagu otherwise.
 
 ## Permissions
 
@@ -61,6 +61,7 @@ plugins:
 |---|---|---|
 | `url` | required | Dagu's base URL, for its API. |
 | `labels` | none | Dagu label key to template, 1 to 10, on every run. Use the ones `catalog-dagu` has for the `workflow` kind, or it will not find the runs. |
+| `entityLabels` | none | The labels `catalog-dagu` finds an entity's runs by, its `labels`. Without them a run links to the Workflow's page. |
 | `tokenFile` | none | A file holding a Dagu API key with the `operator` role, read on each call, so it can be rotated in place. Dagu's community edition allows two API keys, so this one may have to be `catalog-dagu`'s `actionsTokenFile`. |
 | `externalUrl` | `url` | The address users reach Dagu at, for links to runs, when it is not `url`. |
 

@@ -49,8 +49,12 @@ type config struct {
 	// own labels of the same key. catalog-dagu finds the entity's runs by
 	// them, so its config should have the same ones.
 	Labels map[string]string `json:"labels"`
+	// EntityLabels are the labels catalog-dagu finds an entity's runs by. A
+	// run started for an entity, with all of them, is linked there.
+	EntityLabels map[string]string `json:"entityLabels"`
 
-	labels []label // Labels, read and sorted by key
+	labels       []label // Labels, read and sorted by key
+	entityLabels []label // EntityLabels, the same
 }
 
 // readConfig checks raw and reads its templates.
@@ -87,6 +91,16 @@ func readConfig(raw []byte) (*config, error) {
 		c.labels = append(c.labels, l)
 	}
 	sort.Slice(c.labels, func(i, j int) bool { return c.labels[i].key < c.labels[j].key })
+	if len(c.EntityLabels) > maxLabels {
+		return nil, fmt.Errorf("invalid config: entityLabels: at most %d", maxLabels)
+	}
+	for key, tmpl := range c.EntityLabels {
+		l, err := readLabel(key, tmpl)
+		if err != nil {
+			return nil, fmt.Errorf("invalid config: entityLabels: %v", err)
+		}
+		c.entityLabels = append(c.entityLabels, l)
+	}
 	return &c, nil
 }
 
@@ -189,6 +203,14 @@ func (s *server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
 
+var labelsSchema = map[string]any{
+	"type":                 "object",
+	"minProperties":        1,
+	"maxProperties":        maxLabels,
+	"propertyNames":        map[string]any{"pattern": labelKeyRE.String()},
+	"additionalProperties": map[string]any{"type": "string", "minLength": 1},
+}
+
 func (s *server) handleManifest(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"apiVersion":  "kigumi/v1",
@@ -206,16 +228,11 @@ func (s *server) handleManifest(w http.ResponseWriter, r *http.Request) {
 			"additionalProperties": false,
 			"required":             []string{"url"},
 			"properties": map[string]any{
-				"url":         map[string]any{"type": "string", "pattern": "^https?://"},
-				"externalUrl": map[string]any{"type": "string", "pattern": "^https?://"},
-				"tokenFile":   map[string]any{"type": "string", "minLength": 1},
-				"labels": map[string]any{
-					"type":                 "object",
-					"minProperties":        1,
-					"maxProperties":        maxLabels,
-					"propertyNames":        map[string]any{"pattern": labelKeyRE.String()},
-					"additionalProperties": map[string]any{"type": "string", "minLength": 1},
-				},
+				"url":          map[string]any{"type": "string", "pattern": "^https?://"},
+				"externalUrl":  map[string]any{"type": "string", "pattern": "^https?://"},
+				"tokenFile":    map[string]any{"type": "string", "minLength": 1},
+				"labels":       labelsSchema,
+				"entityLabels": labelsSchema,
 			},
 		},
 	})
