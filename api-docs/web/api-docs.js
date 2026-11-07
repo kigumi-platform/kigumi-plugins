@@ -18,7 +18,13 @@ function title(d) {
 }
 
 function slug(d) {
-  return d.group === "core" ? "core" : `${d.group}-${d.name}`.replace(/[^a-z0-9-]/gi, "-");
+  return d.name === "kigumi" ? "core" : `${d.group}-${d.name}`.replace(/[^a-z0-9-]/gi, "-");
+}
+
+// Browsers cannot call the capability contracts or the plugin protocol, which
+// need a plugin token.
+function readOnly(d) {
+  return d.group === "capability" || (d.group === "core" && d.name !== "kigumi");
 }
 
 // common turns off everything that would reach another site, and leaves the
@@ -53,7 +59,7 @@ async function main() {
     url: d.spec,
     default: i === 0,
     ...(d.base ? { servers: [{ url: location.origin + d.base }] } : {}),
-    ...(d.group === "capability" ? { hideTestRequestButton: true } : {}),
+    ...(readOnly(d) ? { hideTestRequestButton: true } : {}),
   }));
   status.remove();
   window.Scalar.createApiReference("#api-docs", configs);
