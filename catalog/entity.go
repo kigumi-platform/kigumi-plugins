@@ -58,7 +58,7 @@ func (e *Entity) Ref() string {
 var kinds = map[string]string{}
 
 func init() {
-	for _, k := range []string{"Component", "API", "Resource", "System", "Domain", "Group", "User"} {
+	for _, k := range []string{"Component", "API", "Resource", "System", "Domain", "Group", "User", "Workflow"} {
 		kinds[strings.ToLower(k)] = k
 	}
 }
@@ -100,7 +100,7 @@ type refField struct {
 }
 
 var refFields = []refField{
-	{"owner", []string{"Component", "API", "Resource", "System", "Domain"}, "group", false, "ownedBy", "ownerOf"},
+	{"owner", []string{"Component", "API", "Resource", "System", "Domain", "Workflow"}, "group", false, "ownedBy", "ownerOf"},
 	{"system", []string{"Component", "API", "Resource"}, "system", false, "partOf", "hasPart"},
 	{"domain", []string{"System"}, "domain", false, "partOf", "hasPart"},
 	{"dependsOn", []string{"Component", "Resource"}, "component", true, "dependsOn", "dependencyOf"},

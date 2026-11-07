@@ -735,6 +735,11 @@ apiVersion: kigumi/v1
 kind: Component
 metadata: {name: theirs}
 spec: {type: service, owner: group:other}
+---
+apiVersion: kigumi/v1
+kind: Workflow
+metadata: {name: new-service}
+spec: {owner: group:dev, engine: workflow-dagu, workflow: create-service}
 `
 
 func TestUserCards(t *testing.T) {
@@ -751,6 +756,7 @@ func TestUserCards(t *testing.T) {
 		`<a href="/catalog/component/default/zeta">zeta</a></td><td>Component</td><td>service</td><td><a href="/catalog/group/default/dev">dev</a>`,
 		`<a href="/catalog/component/default/alpha">alpha</a></td><td>Component</td><td>website</td><td><a href="/catalog/user/default/alice">alice</a>`,
 		`<th>Description</th>`,
+		`<a href="/catalog/workflow/default/new-service">new-service</a></td><td>Workflow</td>`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("missing %q in user page", want)

@@ -10,7 +10,7 @@ Sources only fetch YAML; this plugin validates it, expands refs, computes relati
 
 Each document a source returns is one entity. A file may hold several YAML documents separated by `---`; empty documents are skipped.
 
-Accepted `apiVersion`: `kigumi/v1`, `backstage.io/v1alpha1`, `backstage.io/v1beta1`. Kinds: `Component`, `API`, `Resource`, `System`, `Domain`, `Group`, `User` (case-insensitive in the file, canonical in the output). [docs/kinds.md](docs/kinds.md) describes each kind, its spec fields and the usual `type` and `lifecycle` values, with an example.
+Accepted `apiVersion`: `kigumi/v1`, `backstage.io/v1alpha1`, `backstage.io/v1beta1`. Kinds: `Component`, `API`, `Resource`, `System`, `Domain`, `Group`, `User`, `Workflow` (case-insensitive in the file, canonical in the output). [docs/kinds.md](docs/kinds.md) describes each kind, its spec fields and the usual `type` and `lifecycle` values, with an example.
 
 ```yaml
 apiVersion: backstage.io/v1alpha1
@@ -66,7 +66,7 @@ Refs are `kind:namespace/name` with a lowercase kind, for example `user:default/
 | `members` | user |
 | `parent` | group |
 
-`owner` applies to Component, API, Resource, System and Domain; `system` to Component, API and Resource; `domain` to System; `dependsOn` to Component and Resource; `providesApis` and `consumesApis` to Component; `memberOf` to User; `members` and `parent` to Group.
+`owner` applies to Component, API, Resource, System, Domain and Workflow; `system` to Component, API and Resource; `domain` to System; `dependsOn` to Component and Resource; `providesApis` and `consumesApis` to Component; `memberOf` to User; `members` and `parent` to Group.
 
 ### Relations
 
