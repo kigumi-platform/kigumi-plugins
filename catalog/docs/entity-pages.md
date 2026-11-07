@@ -1,0 +1,129 @@
+# Entity pages
+
+How entity pages are put together: tabs and cards from other plugins, layouts that arrange them, and tones that colour pages by what an entity is.
+
+## Entity extensions
+
+Other plugins add tabs and Overview cards to entity pages by providing `catalog-entity-ui.v1` ([contract](https://kigumi.sadman.xyz/kigumi/spec/capabilities/catalog-entity-ui.v1/openapi.yml)); installing such a plugin is all it takes. On each entity page the catalog asks core for the providers the user may access, takes each one's extension list (cached, asked again with `If-None-Match` every 10 s; on failure the last good list stays) and keeps those whose `match` selects the entity:
+
+- a `tab` is listed after Dependencies and opens its own page with the entity header;
+- a `card` is a titled box on the Overview tab, beside other plugins' cards. Its optional `width` (`small`, `medium`, the default, `large`, `full` or `fill`) is how wide it asks to be; a layout can change it.
+
+Each extension's element gets a `kigumi` context before it is added: the entity, `entityRef`, its plugin's name and paths, `fetch` to the plugin's own API as the user, `navigate`, `entityPath`, `dialog.open` (a dialog over the whole page with another of the plugin's elements, which closes it with a result), `keymap.set` (a keyboard shortcut the page listens for, such as `mod+k`), `notify` (a short notice), `confirm` (a yes or no question in a dialog the page draws, optionally with one checkbox), `actions.register` (an item in the entity's ⋮ menu), the theme and the part of the element in view (`viewport`). Where it runs is the operator's choice per plugin (`isolation` in `kigumi.yml`):
+
+- `kit` (default): sandboxed, and drawn by the page with its own UI kit. The element runs in a hidden frame with no origin of its own (no cookies, no access to the page); the page draws a copy of its light DOM, plain HTML and SVG with kit classes (`k-*`) only, no styles of its own, and plays back on the element what the user does to the copy. For extensions that declare `kit: true`; the others run in `frame`.
+- `frame`: sandboxed in the same way, in a frame shown in its place, for extensions with a document of their own. A tab's frame fills the rest of the window below the entity's header and tabs and is the page's one scrolling box, and its `#fragment` stays the same as the page's; a card's frame takes the height of its content. Dialogs it draws itself stay inside the frame; `dialog.open` shows one over the page.
+- `native`: in the page itself, for plugins the operator trusts as much as the catalog.
+
+Each extension is mounted on its own: one that fails or does not start within 20 s shows "This extension could not be loaded." in its place only. Extensions with a malformed `id`, `title`, `placement` or `module`, or an `element` not starting with `<plugin>-`, are ignored and logged; at most 16 per plugin. Pages with extensions are served with a Content-Security-Policy that only runs scripts from this site.
+
+The header shows the signed-in user, read from the `X-Kigumi-Identity` token for display only (nothing is decided from it), or `guest`.
+
+## Entity page layout
+
+`entityPage.layouts` sets, per kind of entity, which tabs and Overview cards an entity page shows, in which order, at which width and under which title.
+
+Without a layout for the entity, the page is the default one, the same as this layout:
+
+```yaml
+- name: default
+  tabs:                                      # after Overview, which is always first
+    - catalog/relations
+    - catalog/dependencies                   # components, APIs and resources
+    - catalog/contains                       # systems and domains
+    # then the extensions' tabs, in kigumi.yml plugin order, each plugin's in its own order
+  cards:
+    - { ref: catalog/metadata, width: medium }
+    # then the extensions' cards, in the same order, at the width each asks for (medium if none)
+    - { ref: catalog/related, width: full }   # the relations table
+    - { ref: catalog/spec, width: full }
+  cardHeight: row                            # cards in a row as tall as the tallest
+```
+
+Cards fill rows left to right in that order. A wide screen (1100 px and up) has six columns: `small` takes two, `medium` three, `large` four and `full` all six. A tablet (700 px and up) has two columns: `small` and `medium` take one, `large` and `full` both. A phone has one column. `fill` takes what the cards before it in its row leave, or the whole row when it starts one.
+
+An example:
+
+```yaml
+config:
+  entityPage:
+    layouts:
+      - name: payments-apis
+        extends: apis                # everything but match from apis, then...
+        match: { kinds: [api], owners: [team-payments] }
+        cards:                       # ...its own cards instead
+          - { ref: pagerduty/oncall, width: small }
+          - catalog-api-docs/summary
+      - name: apis
+        match: { kinds: [api] }
+        tabs:
+          - catalog-api-docs/definition
+          - { ref: catalog/relations, title: Consumers }
+        cards:
+          - catalog/metadata
+          - catalog-api-docs/summary
+          - { heading: Operations }
+          - { ref: argocd/*, width: full }
+      - name: services
+        match: { kinds: [component], types: [service], lifecycles: [production] }
+        cardHeight: content
+        cards:
+          - [{ ref: argocd/status, width: large }, { ref: catalog/metadata, height: row }]
+          - [{ ref: pagerduty/oncall, tone: warning }, argocd/history]
+        others: hide
+      - name: default
+        hide: [catalog/spec]
+```
+
+- The first layout whose `match` selects the entity is used. Every field given must hold, and a field holds when any of its values does:
+  - `kinds` (any case), `types` (`spec.type`), `lifecycles` (`spec.lifecycle`, any case), `namespaces`, `tags`;
+  - `owners` and `systems`: entity refs, with the kind `group` or `system` and the namespace `default` when left out (`team-a`, `user:alice`, `ops/platform`), held by the entity's `ownedBy` or `partOf` relation;
+  - `labels` and `annotations`: `{key: value}`, `"*"` for any value.
+
+  Every value may use `*` for any run of characters, matched against the whole value: `namespaces: ["*-prod"]` matches every team's prod namespace such as `payments-prod`, but not `payments-prod-eu`, and `owners: ["payments-*"]` every `payments-` group. A field the entity does not have matches nothing, not even `*`.
+
+  The entity is matched as the catalog has it, not as the user may read it, so every user gets the same layout. A layout without `match` selects every entity, so it goes last. An entity no layout selects gets the default page.
+- `extends: <layout>` takes every field the layout leaves out, but `match`, from that layout (which may extend another). A list given replaces the other layout's, it is not added to it.
+- Tabs and cards are named `<plugin>/<id>`, or `<plugin>/*` for all of a plugin's, in their own order. The catalog's own are the tabs `catalog/relations`, `catalog/dependencies` and `catalog/contains` and the cards `catalog/metadata`, `catalog/related` (the relations table), `catalog/spec` and, on groups only, `catalog/subgroups` and `catalog/members`, which show on every group, empty or not, and, on users only, `catalog/groups` and `catalog/owned`: what the user owns, directly or through the groups they are a member of. These cards and the header of user and group pages show a `profile.picture` that is an inline image (a `data:image/` URL of at most 32 KiB) and the first letter of the name otherwise, in a circle for a person and a rounded square for a group: pages load no images from other sites. Overview is always the first tab.
+- An entry is a name or `{ref, width, height, tone, title}`. `width` (cards only) is `small`, `medium`, `large`, `full` or `fill`; it overrides the layout's `cardWidth` and the card's own. `height` (cards only) overrides the layout's `cardHeight` for the card. `tone` (cards only) gives the card a coloured edge, to point to it. `title` (1 to 40 characters) replaces the tab's or card's.
+- A list in `cards` is a row: its cards share a row of their own, and the next card starts a new one. A card given a width takes its columns and the others share what is left, so `[a, b]` is half and half and `[{ref: a, width: small}, b]` a third and two thirds; the card's own width and `cardWidth` do not apply. A row has 1 to 6 cards, which must fit in a wide screen's six columns. On a tablet a row's cards wrap two to a row, and a card alone in a row takes all of it.
+- `{heading: ...}` in `cards` starts a new row under a heading; a heading with no card under it is left out.
+- `others` is what happens to tabs and cards the layout does not list: `append` (the default) shows them after the listed ones, in the default order, so a newly installed plugin's appear; `hide` shows only the listed ones.
+- `hide` lists tabs and cards never to show. A hidden tab's page is not found.
+- `cardWidth`: the width of the cards the layout gives none, in place of their own.
+- `cardHeight`: `row` (the default) makes the cards in a row as tall as the tallest, `content` each as tall as its own content.
+- A layout never shows what the user could not see otherwise: the tabs and cards of a plugin the user may not access, that is down or whose `match` does not select the entity are left out wherever the layout puts them. So one layout serves every user, and naming a plugin that is not installed is not an error.
+
+Cards have no fixed height. Something too big for a card belongs in a tab, or in a dialog the card opens. A malformed layout keeps the config from being applied, with a message naming the layout and entry.
+
+## Entity tones
+
+`entityPage.tones` colours entity pages by what the entity is, whatever layout arranges them, so that a production database or a deprecated API reads as such at a glance. The first rule whose `match` (as for layouts) selects the entity applies:
+
+```yaml
+config:
+  entityPage:
+    tones:
+      - name: prod
+        match: { labels: { env: prod } }
+        tone: danger
+        bar: true
+        badge: "env: prod"
+        banner: Production environment. Make changes with care.
+      - name: dev
+        match: { labels: { env: dev } }
+        tone: ok
+        bar: true
+        badge: "env: dev"
+      - name: deprecated
+        match: { lifecycles: [deprecated] }
+        tone: warning
+        banner: Deprecated. Do not build anything new on this.
+```
+
+- `tone` (`info`, `ok`, `warning` or `danger`) colours a line over the entity's header, the current tab, the badge and the banner, on every tab of the entity. Tones are kit.css colours (`--k-info`, `--k-ok`, `--k-warning`, `--k-danger`) with their light and dark values; a rule cannot set a colour of its own.
+- `bar: true` paints the site's top bar in the tone instead of the line, so that it cannot be missed: production against dev, say. Without it the top bar keeps its colour.
+- `badge` (up to 30 characters of plain text) is a badge in the tone beside the entity's kind and lifecycle, to say why the page is coloured: `env: prod`, say. The lifecycle badge itself is never coloured, so that it is not taken for the environment.
+- `banner` (up to 200 characters of plain text) is a notice under the entity's title, in the tone.
+
+Environments are not lifecycles: `spec.lifecycle` says where a thing is in its life (`experimental`, `production`, `deprecated`), so mark the environment with a label (`env: prod`) and match on that.

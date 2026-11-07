@@ -1,0 +1,46 @@
+# Catalog reference
+
+How the catalog reads its sources, the `catalog.v1` API, how permissions filter what users see, the UI's pages and the problems it reports.
+
+## Sources
+
+On start and every `refresh` the plugin asks core for the providers of `catalog-source.v1` (`GET /_kigumi/providers/catalog-source.v1`) and calls each one's `documents` operation through core (`GET /_kigumi/cap/catalog-source.v1@<plugin>/documents`), as itself, with `If-None-Match` set to the `ETag` of its last answer. Sources are polled in parallel, each with a 30 second timeout.
+
+- A changed answer replaces that source's documents. After any change the whole index is rebuilt from every source's current documents and swapped in at once, so readers never see a half-loaded catalog. An unchanged source (`304`) costs nothing.
+- A source that fails (an error status such as `503 source_unavailable`, a timeout, a malformed answer) keeps its last good documents and adds the problem `source <plugin> unavailable: <reason>` until it answers again.
+- A source that is no longer listed is dropped with its entities. If the list itself cannot be fetched, the sources already known keep being polled and a `cannot list catalog sources` problem is shown.
+- The plugin is healthy (`200`) once the sources are listed and each has answered once, successfully or with an error turned into a problem, so the first page is not half empty. Until its first poll the API answers `503 not_configured`.
+
+Each entity remembers where it came from, shown as `Source` on its page: `<plugin>:<location>` and the line, for example `catalog-source-git:services/payments.yaml:12`.
+
+## API (`catalog.v1`)
+
+Served under `/_kigumi/cap/catalog.v1/`; core calls it for other plugins and browsers.
+
+- `GET entities?kind=&namespace=&owner=&type=&lifecycle=&tag=&label=k=v&annotation=k=v&email=&q=&limit=&offset=` returns `{"items": [...], "total": n}`. Filters combine with AND. `kind` is case-insensitive. `owner` takes a full or short group ref; an owner the caller may not read matches nothing. `type` and `lifecycle` match `spec.type` and `spec.lifecycle` exactly but case-insensitively; `tag` is one of `metadata.tags`, exactly. `label` can repeat. `email=<address>` matches `spec.profile.email` case-insensitively (User and Group entities). `annotation=<key>=<value>` matches `metadata.annotations` exactly, splitting on the first `=` after the key; it can repeat, and a value without `=` gives `400 bad_filter`. Core can use these two to find a person's `User` entity by email or by an annotation such as `github.com/user-login`. `q` matches name, title and description, case-insensitively. `limit` defaults to 100 and is at most 1000; a bad `limit`, `offset`, `owner` or `label` gives `400`. Items are sorted by kind, namespace, name.
+- `GET entities/{kind}/{namespace}/{name}` returns the entity, or `404 entity_not_found`.
+- `GET problems` returns `{"items": [{"source", "line", "message"}]}`.
+
+Errors look like `{"error": {"code": "...", "message": "..."}}`.
+
+## Permissions
+
+The plugin lists `permission.v1` under `optional` in its manifest and needs `KIGUMI_CORE` (set by core) to use it. For every UI request, and every API call that carries `X-Kigumi-Identity`, it asks the permission provider through core (`POST /_kigumi/cap/permission.v1/authorize`, forwarding the identity unchanged):
+
+- `catalog.entity.read` on resource type `catalog-entity`, ref = the entity ref, attributes = the full entity JSON, one check per entity, in chunks of 1000. The entities list hides unreadable entities, and `total` and paging (`offset`, `limit`) apply to the readable matches. A single entity that is not readable is `404 entity_not_found`, the same as a missing one. The UI list, filter options and counts, and detail pages follow the same rule. For a get with an identity, a ref that does not exist is also put to the provider (one `catalog.entity.read` check on the ref, without attributes, answer ignored), so a provider outage gives `503` for missing and existing refs alike instead of revealing which exist.
+- Relations never reveal unreadable entities: in the same batch the plugin also checks `catalog.entity.read` on every relation target that exists in the catalog (attributes = that target's full entity), and leaves out relations to targets the user may not read, in API responses and as rows or links in the UI. The ref fields of the spec (the ones in the table under Relations) are redacted the same way: an unreadable `owner`, `system`, `domain` or `parent` is dropped from the spec, and list fields such as `dependsOn` lose those items, so an unreadable entity is never named. Targets that are not in the catalog stay listed. Other spec fields are returned as written.
+- `catalog.problems.read` (no resource) for the problems endpoint and page (`403` when denied). The entity list shows the problems badge only when it is allowed.
+
+`metadata.access` is kept as written and served in the API (and sent in the attributes above), so a permission provider can grant read access from the entity itself; see [resource-side grants](../../permission-rbac/docs/policies.md#resource-side-grants-metadataaccess) in permission-rbac. It is visible to everyone who can read the entity.
+
+A list request checks every matching entity and every relation target of those, not only the requested page, in sequential batches of 1000 checks (each up to 2 seconds). That is fine for a homelab-sized catalog; very large catalogs with a slow provider will list slowly.
+
+A change to the permission provider's policies applies after the provider's own `pollInterval` (default 10 s); policies kept in this catalog also wait for this plugin's `refresh` (and the source's own interval, for catalog-source-git). Core also caches `plugin.access` answers for 10 s, so that permission lags by up to about 20 s with the defaults. Entity reads here are not cached.
+
+Capability calls without `X-Kigumi-Identity` are system calls (core resolving users, permission-rbac reading policies) and are never filtered.
+
+If no plugin provides `permission.v1` (core answers `404 capability_not_found`) nothing is filtered; the plugin remembers this for 10 seconds (a provider may be installed later) and for no longer than the next config push, which asks again. The same applies when `KIGUMI_CORE` is empty, with one warning at startup. Any other failure (core errors, a timeout of 2 seconds, a malformed answer) fails closed: `503 permission_unavailable` from the API and a 503 page in the UI. Entities are never shown when a check cannot be completed.
+
+## Problems
+
+Bad input never stops the plugin; it is reported at `/catalog/problems` and by the `problems` operation, each with a `source`, the `line` where the YAML document starts (`0` if unknown) and a message. `source` is `<plugin>:<location>` for a document, the plugin name for a source that is unavailable, and empty for a problem of the catalog itself. Reported: what a source could not read (invalid YAML, unreadable files, a failed git fetch), unavailable sources, a document that is not a mapping, missing or unsupported `apiVersion`, missing or unknown `kind`, missing or invalid `metadata.name` and `namespace`, malformed refs, duplicate entities (the first in source order, then location order, wins; the problem names both places) and refs to entities that do not exist (the relation is still listed).

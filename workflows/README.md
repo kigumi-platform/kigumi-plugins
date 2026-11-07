@@ -1,14 +1,71 @@
 # workflows
 
-The Workflows page of [kigumi](https://kigumi.sadman.xyz/kigumi): pick a catalog [`Workflow`](../catalog/docs/kinds.md#workflow), fill in its form page by page, review it and start it. The last page links to the run.
+Self-service workflows for [kigumi](https://kigumi.sadman.xyz/kigumi). Teams pick a workflow, fill in a guided form, review it and start a run, without knowing which engine runs it.
 
-It lists the `Workflow` entities the user may read and calls the `workflow.v1` provider each one names in `spec.engine`, such as [`workflow-dagu`](../workflow-dagu/README.md). The engine gives the fields and checks the user and the values; `spec.steps` puts the fields on pages. A field in no step goes on a last page, so none is out of reach, and without `steps` they share one page.
+## Features
 
-The list groups workflows by `spec.type`, a short ID such as `cicd`. `categories` sets the sections, their titles and their order, and workflows of any other type come last under Other, with those without a type. Without `categories` each type gets a section, its heading made from the ID.
+- **Workflows page:** every workflow the user may read, grouped into categories you define.
+- **Guided forms:** fields split into steps, validated as you go, with a review before starting.
+- **Entity tab:** a Workflows tab on catalog entities, listing only the workflows meant for them, with fields filled in from the entity.
+- **Any engine:** each workflow names its engine. [workflow-dagu](../workflow-dagu/README.md) runs them on Dagu, and other engines plug in the same way.
 
-## Entity tab
+## Quick start
 
-With `entityTab`, entities it matches get a Workflows tab listing the workflows that target them. A workflow says which in `spec.targets`, and `spec.prefill` fills form fields from the entity:
+```yaml
+plugins:
+  - name: workflows
+    run: ./kigumi-plugins/workflows/bin/workflows
+  - name: workflow-dagu
+    run: ./kigumi-plugins/workflow-dagu/bin/workflow-dagu
+    config:
+      url: http://dagu.internal:8080
+```
+
+Then add a [`Workflow`](../catalog/docs/kinds.md#workflow) to the catalog:
+
+```yaml
+apiVersion: kigumi/v1
+kind: Workflow
+metadata:
+  name: restart-service
+  title: Restart a service
+spec:
+  type: operations
+  owner: platform
+  engine: workflow-dagu
+  workflow: restart-service      # the engine's own workflow, here a Dagu DAG
+  steps:
+    - title: Details
+      fields: [SERVICE, ENV, REASON]
+```
+
+The form's fields come from the engine. `steps` puts them on pages. Fields in no step go on a last page.
+
+## Categories
+
+`spec.type` is a short ID such as `cicd`. `categories` decides how the Workflows page groups them:
+
+```yaml
+config:
+  categories:
+    - {type: scaffold, title: Scaffold}
+    - {type: cicd, title: CI/CD}
+    - {type: operations, title: Operations}
+```
+
+Sections appear in this order. Workflows of any other type, or with none, go under **Other**. Without `categories`, each type gets its own section.
+
+## Workflows on entity pages
+
+Turn on the entity tab for the entities you want:
+
+```yaml
+config:
+  entityTab:
+    match: {kinds: [component], types: [service]}
+```
+
+Each workflow says which entities it is for, and which fields to fill from them:
 
 ```yaml
 kind: Workflow
@@ -20,28 +77,18 @@ spec:
     ENV: "{labels.env}"
 ```
 
-A workflow shows if any target matches, and one without `targets` only on the Workflows page. A target is a `match` like `entityTab`'s, and a template has the fields of [`catalog-dagu`'s](../catalog-dagu/README.md#matching-runs-to-entities). A card opens the form for that entity in a dialog over its page, with prefilled fields locked; a field the entity has no value for stays open. The lock is in the form: the engine checks a run as it does any other.
+On a matching entity, the form opens in a dialog with prefilled fields locked. A field the entity has no value for stays editable. Workflows without `targets` show only on the Workflows page. Templates use the same fields as [catalog-dagu](../catalog-dagu/README.md#matching-runs-to-entities).
+
+The lock is a convenience, not a security control: the engine checks every run the same way.
 
 ## Configuration
 
-```yaml
-plugins:
-  - name: workflows
-    run: ./kigumi-plugins/workflows/bin/workflows
-    config:
-      categories:
-        - {type: scaffold, title: Scaffold}
-        - {type: cicd, title: CI/CD}
-      entityTab:
-        match: {kinds: [component], types: [service]}
-```
-
-| Key | Default | Meaning |
+| Key | Default | Description |
 |---|---|---|
-| `categories` | none | The list's sections, in order: each a `type`, as in `spec.type`, and the `title` to show. |
-| `entityTab.match` | no tab | The entities that get the tab: `kinds`, `types` and `annotations`, as in a `catalog-entity-ui.v1` extension. |
+| `categories` | none | Sections of the Workflows page, in order: `type` and `title` |
+| `entityTab.match` | no tab | Entities that get the tab: `kinds`, `types`, `annotations` |
 
-## Build and test
+## Development
 
 ```sh
 make build

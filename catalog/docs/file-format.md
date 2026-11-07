@@ -1,0 +1,36 @@
+# Entity files
+
+How catalog YAML is written: the document shape, entity refs and the relations computed from them. Each kind's fields are in [kinds.md](kinds.md).
+
+## Entity refs
+
+Refs are `kind:namespace/name` with a lowercase kind, for example `user:default/alice`. In YAML you may write short forms, where the field implies the kind: `name`, `namespace/name` or `kind:name`. The API always returns full refs.
+
+| Field | Implied kind |
+|---|---|
+| `owner` | group |
+| `system` | system |
+| `domain` | domain |
+| `dependsOn` | component |
+| `providesApis`, `consumesApis` | api |
+| `memberOf` | group |
+| `members` | user |
+| `parent` | group |
+
+`owner` applies to Component, API, Resource, System, Domain and Workflow; `system` to Component, API and Resource; `domain` to System; `dependsOn` to Component and Resource; `providesApis` and `consumesApis` to Component; `memberOf` to User; `members` and `parent` to Group.
+
+## Relations
+
+Relations are computed from the spec fields, in both directions, and listed on each entity as `{type, targetRef}` sorted by type then target.
+
+| Spec field | Relation | Inverse |
+|---|---|---|
+| `owner` | `ownedBy` | `ownerOf` |
+| `system`, `System.domain` | `partOf` | `hasPart` |
+| `dependsOn` | `dependsOn` | `dependencyOf` |
+| `providesApis` | `providesApi` | `apiProvidedBy` |
+| `consumesApis` | `consumesApi` | `apiConsumedBy` |
+| `User.memberOf`, `Group.members` | `memberOf` / `hasMember` | the other one |
+| `Group.parent` | `childOf` | `parentOf` |
+
+Declaring a membership on both the user and the group gives one relation each way, not two.

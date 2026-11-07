@@ -1,6 +1,6 @@
 # Entity kinds
 
-The catalog loads eight kinds: the seven Backstage uses, and `Workflow`. This page says what each is for, which `spec` fields mean something, and gives an example. For the file format, refs and relations in general, see the [README](../README.md#file-format).
+The catalog loads eight kinds: the seven Backstage uses, and `Workflow`. This page says what each is for, which `spec` fields mean something, and gives an example. For the file format, refs and relations in general, see the [README](file-format.md).
 
 Only the fields that refer to other entities are checked: each must be a ref (a string) or a list of refs, as the tables below say. Every other `spec` field is free-form and kept as written, so the `type` and `lifecycle` values listed here are conventions, not a fixed set. Using the common ones keeps catalogs comparable and makes the kind filter and graph easier to read.
 
@@ -137,9 +137,9 @@ Something people can start from the [`workflows`](../../workflows/README.md) plu
 | `owner` | Group (or User) | |
 | `engine` | | The plugin that runs it, a `workflow.v1` provider. |
 | `workflow` | | Its name in the engine. |
-| `targets` | | The entities it can be started from, in their [Workflows tab](../../workflows/README.md#entity-tab). |
+| `targets` | | The entities it can be started from, in their [Workflows tab](../../workflows/README.md#workflows-on-entity-pages). |
 | `prefill` | | Form fields filled from that entity. |
-| `labels` | | Labels for its runs, if the engine takes them. See [`workflow-dagu`](../../workflow-dagu/README.md#runs). |
+| `labels` | | Labels for its runs, if the engine takes them. See [`workflow-dagu`](../../workflow-dagu/README.md#run-labels). |
 | `steps` | | Pages of the form, each with a `title` and its `fields`. Without it, one page. Fields in no step go on a last page. |
 
 ```yaml
