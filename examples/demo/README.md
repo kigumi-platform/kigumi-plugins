@@ -1,0 +1,100 @@
+# kigumi demo
+
+Every first-party plugin running together on your machine: single sign-on, passwords and guest access, a software catalog from files and git, role-based access, and self-service workflows with live runs.
+
+## Run it
+
+You need Go, git and curl.
+
+```sh
+# 1. In the kigumi repository: build core
+make build
+
+# 2. In this repository: start the demo
+KIGUMI=/path/to/kigumi/bin/kigumi examples/demo/run.sh
+```
+
+The first run builds the plugins and Dex and downloads Dagu, so it takes a few minutes. Later runs start in seconds.
+
+Open **http://127.0.0.1:8080**.
+
+## Users
+
+Sign in on the sign-in page with any of these:
+
+| User | Password | Signs in with | Group | Can |
+|---|---|---|---|---|
+| `alice` | `alicepass` | Username and password | admins | Everything, including the Permissions page and restricted components |
+| `bob` | `bobpass1` | Username and password | dev | Catalog (no restricted components), Problems, start and stop workflows |
+| `carol@example.com` | `carolpass` | Sign in with Dex (single sign-on) | dev | Same as bob |
+| Guest | none | Continue as guest | guest | Only the home page |
+
+Groups come from the catalog (`admins` and `dev` sit under `engineering`), so this is also what each person's profile shows.
+
+### Dagu
+
+The demo's workflow engine has its own UI, outside kigumi:
+
+| URL | User | Password |
+|---|---|---|
+| http://127.0.0.1:8090 | `admin` | `adminpass` |
+
+You don't need it for the demo. kigumi shows runs and logs itself.
+
+## What to try
+
+**Catalog** (`/catalog`)
+
+- Filter and search entities, then open `receipts` and its **Relations** graph.
+- Compare `receipts` (red, production) with `receipts-dev` (green, dev): pages are coloured by environment.
+- Open `payments-api` for interactive API docs on the **Definition** tab.
+- Sign in as alice, then bob: bob doesn't see `ledger`, a restricted component.
+
+**Workflows** (`/workflows`)
+
+- Run **Create a service**. The new service shows up in the catalog within a few seconds.
+- On `receipts`, open the **Workflows** tab and run **Restart a service**. Service and environment are filled in from the entity, and **View the run** takes you to its **Runs** tab.
+- Open a run to see its graph, timeline and logs, live while it runs.
+
+**Access**
+
+- As alice, open **Permissions** to see roles, bindings and policies. Bob doesn't have this page.
+- Policies are in [`policies/`](policies) and in the catalog under `kigumi-system`. Edit one, and the change applies within about 10 seconds.
+
+**APIs** (`/api-docs`)
+
+- Browse kigumi's own APIs and send requests as the signed-in user.
+
+## Services and ports
+
+| Service | Address |
+|---|---|
+| kigumi | http://127.0.0.1:8080 |
+| Dex (sign-in provider) | http://127.0.0.1:5556 |
+| Dagu (workflow engine) | http://127.0.0.1:8090 |
+
+Dex and Dagu start and stop with the demo.
+
+## Stop and reset
+
+- **Stop:** press Ctrl-C in the terminal running `run.sh`.
+- **Reset:** delete `examples/demo/data/`. Users, services created by workflows, run history and downloaded tools are rebuilt on the next run.
+
+## What's inside
+
+| Path | What it is |
+|---|---|
+| [`kigumi.yml`](kigumi.yml) | The kigumi config, with comments on every plugin |
+| [`git-catalog/`](git-catalog) | Services, APIs and workflows, served from a git repository run.sh creates |
+| [`../../catalog-source-fs/examples/catalog/`](../../catalog-source-fs/examples/catalog) | Teams, people and catalog policies, served from a directory |
+| [`policies/`](policies) | Access policies read from files |
+| [`dagu/`](dagu) | The Dagu workflows |
+| [`run.sh`](run.sh) | Builds, sets up and starts everything |
+
+To change the git catalog, edit `git-catalog/`, then restart the demo: `run.sh` commits your changes and the catalog picks them up.
+
+## Troubleshooting
+
+- **"is port … in use?":** something else is on 8080, 5556 or 8090. Stop it and run again.
+- **Logs:** `data/dex.log` and `data/dagu.log`. kigumi logs to the terminal.
+- **Something looks off:** stop the demo, delete `data/` and run again.

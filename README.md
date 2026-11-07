@@ -64,9 +64,11 @@ Open http://127.0.0.1:8080 and sign in as:
 | `alice` | `alicepass` | Everything, as an admin |
 | `bob` | `bobpass1` | What the `dev` group may see |
 | `carol@example.com` | `carolpass` | Same as bob, through single sign-on (Dex) |
-| Guest | | Components, APIs, systems and domains |
+| Guest | | Only the home page |
 
-The first run builds Dex and takes a while. Delete `examples/demo/data/` to start over.
+Dagu, the workflow engine, is at http://127.0.0.1:8090 (`admin` / `adminpass`).
+
+The [demo guide](examples/demo/README.md) has what to try, ports, and how to stop and reset.
 
 ## Install a plugin
 
