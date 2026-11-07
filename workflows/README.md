@@ -20,7 +20,7 @@ spec:
     ENV: "{labels.env}"
 ```
 
-A workflow shows if any target matches, and one without `targets` only on the Workflows page. A target is a `match` like `entityTab`'s, and a template has the fields of [`catalog-dagu`'s](../catalog-dagu/README.md#matching-runs-to-entities). A card opens the form for that entity, with prefilled fields locked; a field the entity has no value for stays open. The lock is in the form: the engine checks a run as it does any other.
+A workflow shows if any target matches, and one without `targets` only on the Workflows page. A target is a `match` like `entityTab`'s, and a template has the fields of [`catalog-dagu`'s](../catalog-dagu/README.md#matching-runs-to-entities). A card opens the form for that entity in a dialog over its page, with prefilled fields locked; a field the entity has no value for stays open. The lock is in the form: the engine checks a run as it does any other.
 
 ## Configuration
 

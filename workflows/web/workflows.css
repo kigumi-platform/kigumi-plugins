@@ -13,6 +13,7 @@
 .wf-steps button:hover { color: var(--k-fg); filter: none; }
 
 .wf-page { max-width: 36rem; }
+workflows-form .wf-page { max-width: none; }
 .wf-page h2 { margin-top: 0; }
 .wf-page h2:focus { outline: none; }
 .wf-field { display: grid; gap: .3rem; }

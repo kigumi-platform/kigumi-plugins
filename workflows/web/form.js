@@ -1,0 +1,231 @@
+// A workflow's form, one page at a time, then a review, then the started run,
+// on the Workflows page or in a dialog over an entity's page. The server
+// checks everything again.
+
+export function el(tag, props = {}, ...children) {
+  const n = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) {
+    if (v === undefined || v === null || v === false) continue;
+    if (k.startsWith("on")) n.addEventListener(k.slice(2), v);
+    else if (k in n && k !== "list") n[k] = v;
+    else n.setAttribute(k, v === true ? "" : v);
+  }
+  n.append(...children.filter((c) => c !== null && c !== undefined));
+  return n;
+}
+
+export const banner = (text, tone) => el("p", { className: `k-banner${tone ? ` k-tone-${tone}` : ""}`, role: "alert" }, text);
+
+// runLink is the link to run: in a new tab when it leaves the site.
+export function runLink(run, props = {}) {
+  return el("a", { href: run.href, target: run.external ? "_blank" : null, rel: run.external ? "noopener" : null, ...props },
+    run.external ? "View the run (opens in a new tab)" : "View the run");
+}
+
+const label = (f) => f.title || f.name;
+const sentence = (s) => `${s[0].toUpperCase()}${s.slice(1)}.`;
+
+// text is how a value reads on the review page.
+function text(f, v) {
+  if (f.type === "boolean") return v ? "Yes" : "No";
+  return v === undefined || v === "" ? "Not set" : String(v);
+}
+
+function runId() {
+  const b = crypto.getRandomValues(new Uint8Array(16));
+  return Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
+}
+
+function input(f, value) {
+  const id = `f-${f.name}`;
+  const common = { id, name: f.name, required: !!f.required && f.type !== "boolean" };
+  if (f.enum?.length) {
+    const select = el("select", common, f.required ? null : el("option", { value: "" }, "Not set"),
+      ...f.enum.map((o) => el("option", { value: String(o) }, String(o))));
+    select.value = value === undefined ? "" : String(value);
+    return select;
+  }
+  if (f.type === "boolean") return el("input", { id, name: f.name, type: "checkbox", checked: !!value });
+  if (f.type === "integer" || f.type === "number") {
+    return el("input", { ...common, type: "number", step: f.type === "integer" ? "1" : "any", min: f.minimum, max: f.maximum, value: value ?? "" });
+  }
+  const box = el("input", { ...common, type: "text", minLength: f.minLength, maxLength: f.maxLength, value: value ?? "", autocomplete: "off" });
+  // Not the pattern attribute: browsers read it in a stricter regex mode and
+  // drop a pattern as common as [a-z-] without a word.
+  if (f.pattern) {
+    const matches = compile(f.pattern);
+    const check = () => box.setCustomValidity(box.value === "" || matches(box.value) ? "" : "This does not have the right form.");
+    box.addEventListener("input", check);
+    check();
+  }
+  return box;
+}
+
+// compile returns a test for pattern; the server has the last word on one
+// JavaScript cannot read.
+function compile(pattern) {
+  try {
+    const re = new RegExp(pattern);
+    return (v) => re.test(v);
+  } catch {
+    return () => true;
+  }
+}
+
+// typed is a prefilled value, which is text, as the field holds it.
+function typed(f, text) {
+  if (f.type === "boolean") return text === "true";
+  return f.type === "integer" || f.type === "number" ? Number(text) : text;
+}
+
+function read(f, form) {
+  const n = form.elements[f.name];
+  if (f.type === "boolean") return n.checked;
+  if (n.value === "") return undefined;
+  return f.type === "integer" || f.type === "number" ? Number(n.value) : n.value;
+}
+
+// startForm draws a workflow's form with o:
+// - namespace, name and entity (a ref, or nothing), the workflow and who for;
+// - call(path, init), the fetch of the plugin's workflows API;
+// - show(...nodes), which puts nodes in place;
+// - top(workflow), what goes above the description;
+// - finish(run), what goes under the message once the run has started;
+// - history, whether the browser's Back walks the steps.
+export async function startForm(o) {
+  const { show } = o;
+  const path = `/${encodeURIComponent(o.namespace)}/${encodeURIComponent(o.name)}`;
+  const query = o.entity ? `?entity=${encodeURIComponent(o.entity)}` : "";
+  const res = await o.call(path + query, { headers: { Accept: "application/json" } });
+  const answer = await res.json().catch(() => null);
+  if (!res.ok) throw new Error(answer?.error?.message ?? `The server answered ${res.status}.`);
+  const { workflow, pages, canStart, prefill, entity } = answer;
+  const head = [...o.top(workflow), workflow.description ? el("p", {}, workflow.description) : null,
+    entity ? el("p", { className: "k-muted" }, `For ${entity}`) : null];
+  if (!canStart) {
+    show(...head.filter(Boolean), banner("You may not start this workflow.", "warning"));
+    return;
+  }
+
+  const values = {};
+  for (const p of pages) for (const f of p.fields) if (f.default !== undefined) values[f.name] = f.default;
+  // What the entity fills in is not the user's to change.
+  const locked = (f) => Object.hasOwn(prefill, f.name);
+  for (const p of pages) for (const f of p.fields) if (locked(f)) values[f.name] = typed(f, prefill[f.name]);
+  let errors = {};
+  let notice = "";
+  let at = 0;
+  const id = runId();
+  const review = pages.length;
+
+  const steps = () => el("ol", { className: "wf-steps", "aria-label": "Steps" },
+    ...[...pages.map((p) => p.title), "Review"].map((title, i) => {
+      const body = [el("span", { className: "n" }, String(i + 1)), el("span", {}, title)];
+      return el("li", { "aria-current": i === at ? "step" : null },
+        i < at ? el("button", { type: "button", onclick: () => go(i) }, ...body) : el("span", { style: "display:contents" }, ...body));
+    }));
+
+  // go shows step i and, on a page, remembers it for the browser's Back.
+  function go(i) {
+    at = i;
+    if (o.history) history.pushState({ step: i }, "");
+    draw(true);
+  }
+  const back = () => (o.history ? history.back() : go(at - 1));
+  if (o.history) {
+    addEventListener("popstate", (e) => {
+      at = e.state?.step ?? 0;
+      draw(true);
+    });
+    history.replaceState({ step: 0 }, "");
+  }
+
+  function fieldRow(f) {
+    const help = f.description ? el("p", { className: "wf-help" }, f.description) : null;
+    const error = errors[f.name] ? el("p", { className: "wf-error" }, sentence(errors[f.name])) : null;
+    const control = input(f, values[f.name]);
+    control.disabled = locked(f);
+    if (f.type === "boolean") {
+      return el("div", { className: "wf-field wf-check" }, el("label", {}, control, label(f)), help, error);
+    }
+    return el("div", { className: "wf-field" }, el("label", { htmlFor: control.id }, label(f)), control, help, error);
+  }
+
+  function pageForm(p) {
+    const heading = el("h2", { tabIndex: -1 }, p.title);
+    // Not a submit: a dialog's sandboxed frame does not allow forms.
+    const next = () => {
+      if (!form.reportValidity()) return;
+      for (const f of p.fields) {
+        if (!locked(f)) values[f.name] = read(f, form);
+        delete errors[f.name];
+      }
+      go(at + 1);
+    };
+    const form = el("form", {
+      className: "k-form",
+      onsubmit: (e) => e.preventDefault(),
+      onkeydown: (e) => {
+        if (e.key !== "Enter" || !(e.target instanceof HTMLInputElement)) return;
+        e.preventDefault();
+        next();
+      },
+    }, ...p.fields.map(fieldRow),
+    el("div", { className: "wf-nav" },
+      at > 0 ? el("button", { type: "button", className: "secondary", onclick: back }, "Back") : null,
+      el("button", { type: "button", onclick: next }, "Next")));
+    return el("section", { className: "wf-page" }, heading, form);
+  }
+
+  function reviewPage() {
+    const heading = el("h2", { tabIndex: -1 }, "Review");
+    const groups = pages.flatMap((p, i) => [
+      el("h3", {}, p.title, el("button", { type: "button", className: "secondary", onclick: () => go(i) }, "Edit")),
+      el("dl", {}, ...p.fields.flatMap((f) => [el("dt", {}, label(f)), el("dd", {}, text(f, values[f.name]))])),
+    ]);
+    const start = el("button", { type: "button", onclick: () => submit(start) }, "Start workflow");
+    return el("section", { className: "wf-page wf-review" }, heading, notice ? banner(notice, "danger") : null, ...groups,
+      el("div", { className: "wf-nav" }, el("button", { type: "button", className: "secondary", onclick: back }, "Back"), start));
+  }
+
+  async function submit(button) {
+    button.disabled = true;
+    button.textContent = "Starting…";
+    notice = "";
+    try {
+      const res = await o.call(`${path}/runs`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id, values }),
+      });
+      const body = await res.json().catch(() => null);
+      if (res.ok) {
+        done(body);
+        return;
+      }
+      const fields = body?.error?.fields ?? {};
+      errors = fields;
+      notice = body?.error?.message ?? `The server answered ${res.status}.`;
+      const bad = pages.findIndex((p) => p.fields.some((f) => fields[f.name]));
+      if (bad >= 0) go(bad);
+      else draw(true);
+    } catch {
+      notice = "The server cannot be reached. Nothing is lost: try again.";
+      draw(true);
+    }
+  }
+
+  function done(run) {
+    const heading = el("h2", { tabIndex: -1 }, "Started");
+    show(...head.filter(Boolean), el("section", { className: "wf-page" }, heading,
+      el("p", {}, `${workflow.title} is running.`), ...o.finish(run)));
+    heading.focus();
+  }
+
+  function draw(focus) {
+    const body = at < review ? pageForm(pages[at]) : reviewPage();
+    show(...head.filter(Boolean), steps(), body);
+    if (focus) body.querySelector("h2").focus();
+  }
+  draw(false);
+}
