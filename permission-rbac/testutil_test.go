@@ -32,7 +32,8 @@ const (
 // the permission.v1 contract and the plugin's own API document.
 var contracts = plugintest.New(testToken).
 	Provides("permission.v1").
-	API("/permissions", openapiDoc, "/openapi.yml")
+	API("/permissions", openapiDoc, "/openapi.yml").
+	Config("README.md")
 
 func TestMain(m *testing.M) {
 	slog.SetDefault(slog.New(slog.NewTextHandler(io.Discard, nil)))

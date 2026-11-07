@@ -121,14 +121,10 @@ Each arrow is a contract, labelled with its capability, from the plugin that use
 
 ## Try it
 
-The demo runs every plugin together, with sign-in, a sample catalog, policies and workflows. It needs Go, git and curl.
+The demo runs every plugin together, with sign-in, a sample catalog, policies and workflows. It needs Go, git and curl, with kigumi checked out next to this repository. In the kigumi repository:
 
 ```sh
-# in the kigumi repository
-make build
-
-# in this repository
-KIGUMI=/path/to/kigumi/bin/kigumi examples/demo/run.sh
+make demo
 ```
 
 Open http://127.0.0.1:8080 and sign in as:

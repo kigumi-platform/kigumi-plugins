@@ -4,15 +4,13 @@ Every first-party plugin running together on your machine: single sign-on, passw
 
 ## Run it
 
-You need Go, git and curl.
+You need Go, git and curl, with kigumi and this repository checked out side by side (`kigumi/` and `kigumi-plugins/`). In the kigumi repository:
 
 ```sh
-# 1. In the kigumi repository: build core
-make build
-
-# 2. In this repository: start the demo
-KIGUMI=/path/to/kigumi/bin/kigumi examples/demo/run.sh
+make demo
 ```
+
+It builds core and runs [`run.sh`](run.sh). To use a kigumi binary you built elsewhere, run `KIGUMI=/path/to/kigumi examples/demo/run.sh` from this repository.
 
 The first run builds the plugins and Dex and downloads Dagu, so it takes a few minutes. Later runs start in seconds.
 
@@ -77,7 +75,7 @@ Dex and Dagu start and stop with the demo.
 
 ## Stop and reset
 
-- **Stop:** press Ctrl-C in the terminal running `run.sh`.
+- **Stop:** press Ctrl-C in the terminal running the demo.
 - **Reset:** delete `examples/demo/data/`. Users, services created by workflows, run history and downloaded tools are rebuilt on the next run.
 
 ## What's inside

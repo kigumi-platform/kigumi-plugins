@@ -4,10 +4,15 @@
 # (catalog-source-fs reading the example catalog and catalog-source-git
 # following a local repository that run.sh creates), permission-rbac with
 # policies from files and from the catalog, and the plugin access check on.
-# Start it with ./run.sh, which builds the plugins and Dex, downloads Dagu,
-# creates the users, the repository and the OIDC client secret file, starts
-# Dex and Dagu (whose workflow runs catalog-dagu shows) and runs core from this
-# directory. It needs only Go, git and curl (and the kigumi binary).
+# Start it with `make demo` in the kigumi repository, or ./run.sh, which
+# builds the plugins and Dex, downloads Dagu, creates the users, the
+# repository and the OIDC client secret file, starts Dex and Dagu (whose
+# workflow runs catalog-dagu shows) and runs core from this directory. It
+# needs only Go, git and curl (and the kigumi binary).
+#
+# This file sets what the demo needs. Every option: core's in kigumi's
+# docs/configuration.md (and examples/kigumi.yml, which sets each one), each
+# plugin's in the Configuration section of its README (../../<plugin>/README.md).
 #
 #   Sign in with Dex         carol@example.com / carolpass  (group dev)
 #   Username and password    alice / alicepass (admins), bob / bobpass1 (dev)

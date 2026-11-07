@@ -5,4 +5,4 @@ import (
 )
 
 // contracts checks every response the tests get against the plugin protocol and the contract of catalog.v1.
-var contracts = plugintest.New(testToken).Provides("catalog.v1")
+var contracts = plugintest.New(testToken).Provides("catalog.v1").Config("README.md")

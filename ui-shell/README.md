@@ -37,7 +37,7 @@ plugins:
 | `logo` | none | SVG, PNG or WebP file for the top bar and sign-in page |
 | `logoDark` | `logo` | Logo for the dark theme |
 | `favicon` | `logo` | Browser tab icon |
-| `styles` | none | Fine-tune design tokens per theme |
+| `styles` | none | Fine-tune design tokens: `base` for both themes, `light` and `dark` for one |
 | `css` | none | Extra stylesheet, such as your own font |
 
 Branding files are read when kigumi starts. Everything here is public, since the sign-in page uses it.
