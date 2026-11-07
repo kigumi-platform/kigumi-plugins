@@ -1,0 +1,24 @@
+# Restarts a service, as far as a demo can. Started from the Workflows page.
+description: Roll a service's replicas one at a time
+shell: bash
+params:
+  - name: SERVICE
+    type: string
+    title: Service
+    enum: [receipts, payments, notifications]
+    default: receipts
+    required: true
+  - name: REASON
+    type: string
+    title: Reason
+    description: Kept with the run.
+    max_length: 100
+steps:
+  - name: restart
+    description: Restart each replica
+    script: |
+      echo "restarting ${SERVICE}: ${REASON:-no reason given}"
+      for i in 1 2 3; do
+        echo "replica ${i}/3 ready"
+        sleep 0.5
+      done

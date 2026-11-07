@@ -7,9 +7,23 @@ metadata:
   title: Create a service
   description: Scaffold a service, create its repository and deploy it
 spec:
+  type: scaffold
   owner: dev
   engine: workflow-dagu
   workflow: create-service
   steps:
     - {title: Service, fields: [NAME, LANGUAGE]}
     - {title: Deploy, fields: [ENV, REPLICAS, PUBLIC]}
+---
+# No steps: its fields share one page.
+apiVersion: kigumi/v1
+kind: Workflow
+metadata:
+  name: restart-service
+  title: Restart a service
+  description: Roll a service's replicas one at a time
+spec:
+  type: operations
+  owner: dev
+  engine: workflow-dagu
+  workflow: restart-service
