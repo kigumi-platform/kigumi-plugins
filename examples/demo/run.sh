@@ -69,6 +69,12 @@ add() {
 add alice alicepass
 add bob bobpass1
 
+# The file catalog: the example catalog, in data/ because the create-service
+# workflow adds services to it. Those stay until data/ is deleted.
+catalog_files="$(pwd)/data/catalog-files"
+mkdir -p "$catalog_files"
+cp -R ../../catalog-source-fs/examples/catalog/. "$catalog_files"/
+
 # The git catalog: data/git-catalog is a repository whose main branch holds
 # the files of git-catalog/. Run again after editing git-catalog/ to commit
 # the change; the plugin fetches it within its interval.
@@ -138,6 +144,11 @@ auth:
     initial_admin:
       username: admin
       password_file: $(pwd)/data/dagu-admin-password
+CONFIG
+# Steps see only what a DAG or this file gives them.
+cat > data/dagu/base.yaml <<CONFIG
+env:
+  - CATALOG_DIR: $catalog_files
 CONFIG
 DAGU_HOME="$(pwd)/data/dagu" data/bin/dagu start-all -c data/dagu/config.yaml --port 8090 --dags "$(pwd)/dagu" >data/dagu.log 2>&1 &
 dagu_pid=$!

@@ -57,8 +57,21 @@ steps:
     description: Add it to the catalog
     depends: [repository]
     script: |
-      echo "writing catalog-info.yaml"
-      sleep 0.5
+      set -o noclobber # a service that exists fails the step
+      file="${CATALOG_DIR}/${NAME}.yaml"
+      cat > "$file" <<EOF
+      apiVersion: kigumi/v1
+      kind: Component
+      metadata:
+        name: ${NAME}
+        labels:
+          env: ${ENV}
+      spec:
+        type: service
+        lifecycle: experimental
+        owner: dev
+      EOF
+      echo "wrote $file"
 
   - name: deploy
     description: First deployment

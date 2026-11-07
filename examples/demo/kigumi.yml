@@ -60,7 +60,7 @@ plugins:
   - name: catalog-source-fs
     run: ../../catalog-source-fs/bin/catalog-source-fs
     config:
-      root: ../../catalog-source-fs/examples/catalog
+      root: data/catalog-files    # the example catalog, copied by run.sh
 
   - name: catalog-source-git
     run: ../../catalog-source-git/bin/catalog-source-git
