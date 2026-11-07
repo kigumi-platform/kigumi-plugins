@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"crypto/subtle"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -20,6 +21,8 @@ const (
 	defaultPrefix = "/workflows"
 	maxBodyBytes  = 1 << 20
 	callTimeout   = 15 * time.Second
+
+	extensionCapability = "catalog-entity-ui.v1"
 )
 
 // typeRE is what a configured category's type looks like.
@@ -31,11 +34,19 @@ type category struct {
 	Title string `json:"title"`
 }
 
+// settings is what the current config makes.
+type settings struct {
+	categories []category
+	tab        *match // the entities with the tab; nil, none
+	extensions []byte // the catalog-entity-ui.v1 answer
+	etag       string
+}
+
 type server struct {
 	token      [sha256.Size]byte // sha256 of the bearer token, compared in constant time
 	mux        *http.ServeMux
 	configured atomic.Bool
-	categories atomic.Pointer[[]category]
+	settings   atomic.Pointer[settings]
 
 	// core is core's local URL for capability calls; coreToken our token.
 	core      string
@@ -49,6 +60,7 @@ func newServer(token string) *server {
 	s.mux.HandleFunc("GET /_kigumi/manifest", s.handleManifest)
 	s.mux.HandleFunc("GET /_kigumi/health", s.handleHealth)
 	s.mux.HandleFunc("PUT /_kigumi/config", s.handleConfig)
+	s.mux.HandleFunc("GET /_kigumi/cap/"+extensionCapability+"/extensions", s.handleExtensions)
 	s.mux.HandleFunc("/", s.serveUI)
 	return s
 }
@@ -87,6 +99,9 @@ func writeError(w http.ResponseWriter, code int, errCode, msg string) {
 func (s *server) applyConfig(raw []byte) error {
 	var in struct {
 		Categories []category `json:"categories"`
+		EntityTab  *struct {
+			Match *match `json:"match"`
+		} `json:"entityTab"`
 	}
 	if t := bytes.TrimSpace(raw); len(t) == 0 || t[0] != '{' {
 		return errors.New("invalid config: a JSON object is required")
@@ -111,10 +126,58 @@ func (s *server) applyConfig(raw []byte) error {
 		}
 		seen[c.Type] = true
 	}
-	categories := append([]category{}, in.Categories...)
-	s.categories.Store(&categories)
+	st := &settings{categories: append([]category{}, in.Categories...)}
+	if in.EntityTab != nil {
+		if in.EntityTab.Match == nil {
+			return errors.New("invalid config: entityTab: a match is required")
+		}
+		st.tab = in.EntityTab.Match
+	}
+	st.extensions = extensionsFor(st.tab)
+	sum := sha256.Sum256(st.extensions)
+	st.etag = `"` + hex.EncodeToString(sum[:8]) + `"`
+	s.settings.Store(st)
 	s.configured.Store(true)
 	return nil
+}
+
+// extensionsFor is the catalog-entity-ui.v1 answer: the tab, drawn with the
+// page's kit, on the entities tab selects.
+func extensionsFor(tab *match) []byte {
+	items := []any{}
+	if tab != nil {
+		items = append(items, map[string]any{
+			"id":        "workflows",
+			"title":     "Workflows",
+			"placement": "tab",
+			"module":    "/assets/tab.js",
+			"element":   "workflows-tab",
+			"match":     tab,
+			"kit":       true,
+		})
+	}
+	b, err := json.Marshal(map[string]any{"items": items})
+	if err != nil {
+		panic(err)
+	}
+	return b
+}
+
+// handleExtensions answers with no extensions until the plugin is configured.
+func (s *server) handleExtensions(w http.ResponseWriter, r *http.Request) {
+	st := s.settings.Load()
+	if st == nil {
+		writeJSON(w, http.StatusOK, map[string]any{"items": []any{}})
+		return
+	}
+	h := w.Header()
+	h.Set("ETag", st.etag)
+	if r.Header.Get("If-None-Match") == st.etag {
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
+	h.Set("Content-Type", "application/json")
+	w.Write(st.extensions)
 }
 
 func (s *server) handleConfig(w http.ResponseWriter, r *http.Request) {
@@ -137,13 +200,17 @@ func (s *server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
 
+var stringList = map[string]any{"type": "array", "items": map[string]any{"type": "string"}}
+
 func (s *server) handleManifest(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"apiVersion":  "kigumi/v1",
 		"name":        "workflows",
 		"version":     pluginVersion,
 		"description": "Start catalog Workflows: a form page by page, a review, then a run in their engine",
+		"provides":    []string{extensionCapability},
 		"requires":    []string{"catalog.v1", "workflow.v1"},
+		"public":      []string{"/assets/"}, // the tab, loaded by sandboxed frames
 		"mount":       defaultPrefix,
 		"ui":          map[string]any{"entry": "/", "nav": map[string]any{"label": "Workflows", "icon": "rocket", "order": 30}},
 		"configSchema": map[string]any{
@@ -159,6 +226,22 @@ func (s *server) handleManifest(w http.ResponseWriter, r *http.Request) {
 						"properties": map[string]any{
 							"type":  map[string]any{"type": "string", "pattern": typeRE.String()},
 							"title": map[string]any{"type": "string", "minLength": 1},
+						},
+					},
+				},
+				"entityTab": map[string]any{
+					"type":                 "object",
+					"additionalProperties": false,
+					"required":             []string{"match"},
+					"properties": map[string]any{
+						"match": map[string]any{
+							"type":                 "object",
+							"additionalProperties": false,
+							"properties": map[string]any{
+								"kinds":       stringList,
+								"types":       stringList,
+								"annotations": map[string]any{"type": "object", "additionalProperties": map[string]any{"type": "string"}},
+							},
 						},
 					},
 				},

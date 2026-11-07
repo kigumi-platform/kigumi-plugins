@@ -16,9 +16,10 @@ const workflowEntity = `{"kind": "Workflow", "metadata": {"name": "new-service",
   "steps": [{"title": "Service", "fields": ["NAME", "GONE"]}, {"title": "Empty", "fields": ["GONE"]}, {"title": "Deploy", "fields": ["ENV", "NAME"]}]}}`
 
 type world struct {
-	s       *server
-	body    string // the last run asked for
-	startAt int
+	s        *server
+	body     string // the last run asked for
+	targeted bool   // the catalog has a Workflow with targets too
+	startAt  int
 }
 
 func newWorld(t *testing.T) *world {
@@ -33,7 +34,19 @@ func newWorld(t *testing.T) *world {
 			if r.URL.Query().Get("kind") != "Workflow" {
 				t.Errorf("kind %q", r.URL.Query().Get("kind"))
 			}
-			w.Write([]byte(`{"items": [` + workflowEntity + `, {"metadata": {"name": "another", "namespace": "ops"}, "spec": {}}]}`))
+			extra := ""
+			if wd.targeted {
+				extra = ", " + targetedEntity
+			}
+			w.Write([]byte(`{"items": [` + workflowEntity + `, {"metadata": {"name": "another", "namespace": "ops"}, "spec": {}}` + extra + `]}`))
+		case r.URL.Path == "/_kigumi/cap/catalog.v1/entities/workflow/ops/restart":
+			w.Write([]byte(targetedEntity))
+		case r.URL.Path == "/_kigumi/cap/catalog.v1/entities/component/default/receipts":
+			w.Write([]byte(serviceEntity))
+		case r.URL.Path == "/_kigumi/cap/catalog.v1/entities/component/default/db":
+			w.Write([]byte(databaseEntity))
+		case r.URL.Path == "/_kigumi/cap/workflow.v1@workflow-dagu/workflows/ops/restart":
+			w.Write([]byte(`{"fields": [{"name": "NAME", "type": "string"}], "canStart": true}`))
 		case r.URL.Path == "/_kigumi/cap/catalog.v1/entities/workflow/default/new-service":
 			w.Write([]byte(workflowEntity))
 		case r.URL.Path == "/_kigumi/cap/workflow.v1@workflow-dagu/workflows/default/new-service":
@@ -203,5 +216,116 @@ func TestAPIErrors(t *testing.T) {
 	wd.s.ServeHTTP(rec, req)
 	if rec.Code != 401 {
 		t.Errorf("no user: %d", rec.Code)
+	}
+}
+
+const (
+	targetedEntity = `{"metadata": {"name": "restart", "namespace": "ops"}, "spec": {"type": "operations", "engine": "workflow-dagu",
+ "targets": [{"kinds": ["resource"]}, {"kinds": ["component"], "types": ["service"]}],
+ "prefill": {"NAME": "{name}", "ENV": "{labels.env}", "EXTRA": "{labels.nope}"}}}`
+	serviceEntity  = `{"kind": "Component", "metadata": {"name": "receipts", "namespace": "default", "title": "Receipts", "labels": {"env": "prod"}}, "spec": {"type": "service"}}`
+	databaseEntity = `{"kind": "Component", "metadata": {"name": "db", "namespace": "default"}, "spec": {"type": "database"}}`
+	tabConfig      = `{"entityTab": {"match": {"kinds": ["component"]}}}`
+)
+
+func TestEntityList(t *testing.T) {
+	wd := newWorld(t)
+	wd.targeted = true
+	if err := wd.s.applyConfig([]byte(tabConfig)); err != nil {
+		t.Fatal(err)
+	}
+	var ans struct{ Items []listItem }
+	rec := wd.call("GET", apiPath+"?entity=component:default/receipts", "", "")
+	if err := json.Unmarshal(rec.Body.Bytes(), &ans); err != nil || len(ans.Items) != 1 {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+	if ans.Items[0].Href != "/workflows/ops/restart?entity=component%3Adefault%2Freceipts" {
+		t.Errorf("href %s", ans.Items[0].Href)
+	}
+	// The tab matches it, no workflow does.
+	rec = wd.call("GET", apiPath+"?entity=component:default/db", "", "")
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"items":[]`) {
+		t.Errorf("%d %s", rec.Code, rec.Body)
+	}
+	// Without an entity all are listed, without links.
+	rec = wd.call("GET", apiPath, "", "")
+	if strings.Contains(rec.Body.String(), `"href"`) || !strings.Contains(rec.Body.String(), `"restart"`) {
+		t.Errorf("%s", rec.Body)
+	}
+	for ref, code := range map[string]int{"nope": 400, "component:default": 400, "component:a/../b": 400, "component:default/gone": 404} {
+		if rec := wd.call("GET", apiPath+"?entity="+ref, "", ""); rec.Code != code {
+			t.Errorf("%s: %d %s", ref, rec.Code, rec.Body)
+		}
+	}
+}
+
+func TestEntityConfigHasLastWord(t *testing.T) {
+	wd := newWorld(t)
+	wd.targeted = true
+	const path = apiPath + "?entity=component:default/receipts"
+	if rec := wd.call("GET", path, "", ""); rec.Code != 404 {
+		t.Errorf("no tab: %d", rec.Code)
+	}
+	wd.s.applyConfig([]byte(`{"entityTab": {"match": {"kinds": ["api"]}}}`))
+	if rec := wd.call("GET", path, "", ""); rec.Code != 404 {
+		t.Errorf("tab elsewhere: %d", rec.Code)
+	}
+}
+
+func TestEntityForm(t *testing.T) {
+	wd := newWorld(t)
+	wd.targeted = true
+	wd.s.applyConfig([]byte(tabConfig))
+	var ans struct {
+		Prefill map[string]string
+		Entity  string
+	}
+	rec := wd.call("GET", apiPath+"/ops/restart?entity=component:default/receipts", "", "")
+	if err := json.Unmarshal(rec.Body.Bytes(), &ans); err != nil || rec.Code != 200 {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+	if len(ans.Prefill) != 2 || ans.Prefill["NAME"] != "receipts" || ans.Prefill["ENV"] != "prod" || ans.Entity != "Receipts" {
+		t.Errorf("%+v", ans)
+	}
+	if rec := wd.call("GET", apiPath+"/ops/restart?entity=component:default/db", "", ""); rec.Code != 404 {
+		t.Errorf("not a target: %d", rec.Code)
+	}
+	rec = wd.call("GET", apiPath+"/ops/restart", "", "")
+	if !strings.Contains(rec.Body.String(), `"prefill":{}`) {
+		t.Errorf("%s", rec.Body)
+	}
+}
+
+func TestBadTargets(t *testing.T) {
+	var e entity
+	json.Unmarshal([]byte(`{"spec": {"targets": "all", "prefill": 1}}`), &e)
+	x := &target{Kind: "Component"}
+	if e.appliesTo(x) || len(e.prefill(x)) != 0 {
+		t.Error("read")
+	}
+}
+
+func TestExtensions(t *testing.T) {
+	wd := newWorld(t)
+	const path = "/_kigumi/cap/catalog-entity-ui.v1/extensions"
+	wd.s.applyConfig([]byte(`{}`))
+	if rec := wd.call("GET", path, "", ""); !strings.Contains(rec.Body.String(), `"items":[]`) {
+		t.Errorf("no tab: %s", rec.Body)
+	}
+	wd.s.applyConfig([]byte(tabConfig))
+	rec := wd.call("GET", path, "", "")
+	if !strings.Contains(rec.Body.String(), `"element":"workflows-tab"`) || !strings.Contains(rec.Body.String(), `"kinds":["component"]`) {
+		t.Errorf("%s", rec.Body)
+	}
+	req := httptest.NewRequest("GET", path, nil)
+	req.Header.Set("Authorization", "Bearer "+testToken)
+	req.Header.Set("If-None-Match", rec.Header().Get("ETag"))
+	again := httptest.NewRecorder()
+	wd.s.ServeHTTP(again, req)
+	if again.Code != 304 {
+		t.Errorf("%d", again.Code)
+	}
+	if err := wd.s.applyConfig([]byte(`{"entityTab": {}}`)); err == nil {
+		t.Error("a tab without a match")
 	}
 }

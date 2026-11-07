@@ -33,9 +33,11 @@ type entity struct {
 		Description string `json:"description"`
 	} `json:"metadata"`
 	Spec struct {
-		Type   string `json:"type"`
-		Engine string `json:"engine"`
-		Steps  []step `json:"steps"`
+		Type    string          `json:"type"`
+		Engine  string          `json:"engine"`
+		Steps   []step          `json:"steps"`
+		Targets json.RawMessage `json:"targets"` // see target.go
+		Prefill json.RawMessage `json:"prefill"`
 	} `json:"spec"`
 }
 
@@ -60,6 +62,7 @@ type listItem struct {
 	Title       string `json:"title"`
 	Description string `json:"description,omitempty"`
 	Type        string `json:"type,omitempty"` // what the list groups by
+	Href        string `json:"href,omitempty"` // for an entity: its form for it
 }
 
 func (e *entity) item() listItem {
@@ -67,7 +70,7 @@ func (e *entity) item() listItem {
 	if title == "" {
 		title = e.Metadata.Name
 	}
-	return listItem{e.Metadata.Namespace, e.Metadata.Name, title, e.Metadata.Description, e.Spec.Type}
+	return listItem{e.Metadata.Namespace, e.Metadata.Name, title, e.Metadata.Description, e.Spec.Type, ""}
 }
 
 // serveAPI answers the page's calls below /api<mount>/workflows, all as the
@@ -100,6 +103,10 @@ func validRef(segs []string) bool {
 }
 
 func (s *server) handleList(w http.ResponseWriter, r *http.Request, identity string) {
+	t, ok := s.targetOf(w, r, identity)
+	if !ok {
+		return
+	}
 	var ans struct {
 		Items []entity `json:"items"`
 	}
@@ -113,12 +120,20 @@ func (s *server) handleList(w http.ResponseWriter, r *http.Request, identity str
 	}
 	items := make([]listItem, 0, len(ans.Items))
 	for i := range ans.Items {
-		items = append(items, ans.Items[i].item())
+		e := &ans.Items[i]
+		if t != nil && !e.appliesTo(t) {
+			continue
+		}
+		item := e.item()
+		if t != nil {
+			item.Href = mountPrefix(r) + "/" + url.PathEscape(item.Namespace) + "/" + url.PathEscape(item.Name) + "?entity=" + url.QueryEscape(t.ref())
+		}
+		items = append(items, item)
 	}
 	slices.SortFunc(items, func(a, b listItem) int { return strings.Compare(strings.ToLower(a.Title), strings.ToLower(b.Title)) })
 	categories := []category{}
-	if c := s.categories.Load(); c != nil {
-		categories = *c
+	if st := s.settings.Load(); st != nil {
+		categories = st.categories
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": items, "categories": categories})
 }
@@ -153,6 +168,14 @@ func (s *server) handleWorkflow(w http.ResponseWriter, r *http.Request, identity
 	if e == nil {
 		return
 	}
+	t, ok := s.targetOf(w, r, identity)
+	if !ok {
+		return
+	}
+	if t != nil && !e.appliesTo(t) {
+		writeError(w, http.StatusNotFound, "not_found", "this workflow is not for that entity")
+		return
+	}
 	code, body, err := s.coreCall(r.Context(), http.MethodGet, identity, enginePath(e, ns, name), nil)
 	if err != nil {
 		writeError(w, http.StatusBadGateway, "engine_error", "the workflow engine cannot be reached")
@@ -170,7 +193,11 @@ func (s *server) handleWorkflow(w http.ResponseWriter, r *http.Request, identity
 		writeError(w, http.StatusBadGateway, "engine_error", "malformed answer from the workflow engine")
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"workflow": e.item(), "pages": pages(e.Spec.Steps, ans.Fields), "canStart": ans.CanStart})
+	form := map[string]any{"workflow": e.item(), "pages": pages(e.Spec.Steps, ans.Fields), "canStart": ans.CanStart, "prefill": e.prefill(t)}
+	if t != nil {
+		form["entity"] = t.title()
+	}
+	writeJSON(w, http.StatusOK, form)
 }
 
 // pages arranges fields as steps say. A step's unknown field is left out; a

@@ -1,6 +1,8 @@
 // The Workflows pages: the list, and a workflow's form, one page at a time,
 // then a review, then the started run. The server checks everything again.
 
+import { sections } from "./groups.js";
+
 const root = document.getElementById("workflows");
 const prefix = root.dataset.prefix;
 const api = `/api${prefix}/workflows`;
@@ -34,24 +36,11 @@ async function listPage() {
     el("a", { className: "k-card", href: `${prefix}/${encodeURIComponent(w.namespace)}/${encodeURIComponent(w.name)}` },
       el("h3", {}, w.title),
       w.description ? el("p", { className: "k-muted" }, w.description) : null);
-  // With categories only they are sections, in their order; without, every
-  // type is, by name. The rest come last, and alone have no heading at all.
-  const titles = new Map(categories.map((c) => [c.type, c.title]));
-  const groups = Map.groupBy(items, (w) => (categories.length && !titles.has(w.type) ? "" : w.type ?? ""));
-  const types = categories.length
-    ? categories.map((c) => c.type).filter((t) => groups.has(t))
-    : [...groups.keys()].filter(Boolean).sort();
-  const sections = [...types, ...(groups.has("") ? [""] : [])].map((t) =>
+  const parts = sections(items, categories).map((s) =>
     el("section", { className: "wf-group" },
-      types.length ? el("h2", {}, t ? titles.get(t) ?? heading(t) : "Other") : null,
-      el("div", { className: "k-grid" }, ...groups.get(t).map(card))));
-  show(el("h1", {}, "Workflows"), ...(items.length ? sections : [el("p", { className: "k-muted" }, "No workflows yet.")]));
-}
-
-// heading is how a type reads without categories: "day-two" is "Day two".
-function heading(type) {
-  const words = type.replace(/[-_]+/g, " ");
-  return `${words[0].toUpperCase()}${words.slice(1)}`;
+      s.title ? el("h2", {}, s.title) : null,
+      el("div", { className: "k-grid" }, ...s.items.map(card))));
+  show(el("h1", {}, "Workflows"), ...(items.length ? parts : [el("p", { className: "k-muted" }, "No workflows yet.")]));
 }
 
 const label = (f) => f.title || f.name;
@@ -104,6 +93,12 @@ function compile(pattern) {
   }
 }
 
+// typed is a prefilled value, which is text, as the field holds it.
+function typed(f, text) {
+  if (f.type === "boolean") return text === "true";
+  return f.type === "integer" || f.type === "number" ? Number(text) : text;
+}
+
 function read(f, form) {
   const n = form.elements[f.name];
   if (f.type === "boolean") return n.checked;
@@ -112,9 +107,12 @@ function read(f, form) {
 }
 
 async function formPage(ns, name) {
-  const { workflow, pages, canStart } = await getJSON(`${api}/${encodeURIComponent(ns)}/${encodeURIComponent(name)}`);
+  const entityRef = new URLSearchParams(location.search).get("entity");
+  const query = entityRef ? `?entity=${encodeURIComponent(entityRef)}` : "";
+  const { workflow, pages, canStart, prefill, entity } = await getJSON(`${api}/${encodeURIComponent(ns)}/${encodeURIComponent(name)}${query}`);
   document.title = workflow.title;
-  const head = [crumb(), el("h1", {}, workflow.title), workflow.description ? el("p", {}, workflow.description) : null];
+  const head = [crumb(), el("h1", {}, workflow.title), workflow.description ? el("p", {}, workflow.description) : null,
+    entity ? el("p", { className: "k-muted" }, `For ${entity}`) : null];
   if (!canStart) {
     show(...head.filter(Boolean), banner("You may not start this workflow.", "warning"));
     return;
@@ -122,6 +120,9 @@ async function formPage(ns, name) {
 
   const values = {};
   for (const p of pages) for (const f of p.fields) if (f.default !== undefined) values[f.name] = f.default;
+  // What the entity fills in is not the user's to change.
+  const locked = (f) => Object.hasOwn(prefill, f.name);
+  for (const p of pages) for (const f of p.fields) if (locked(f)) values[f.name] = typed(f, prefill[f.name]);
   let errors = {};
   let notice = "";
   let at = 0;
@@ -151,6 +152,7 @@ async function formPage(ns, name) {
     const help = f.description ? el("p", { className: "wf-help" }, f.description) : null;
     const error = errors[f.name] ? el("p", { className: "wf-error" }, sentence(errors[f.name])) : null;
     const control = input(f, values[f.name]);
+    control.disabled = locked(f);
     if (f.type === "boolean") {
       return el("div", { className: "wf-field wf-check" }, el("label", {}, control, label(f)), help, error);
     }
@@ -164,7 +166,7 @@ async function formPage(ns, name) {
       onsubmit: (e) => {
         e.preventDefault();
         for (const f of p.fields) {
-          values[f.name] = read(f, form);
+          if (!locked(f)) values[f.name] = read(f, form);
           delete errors[f.name];
         }
         go(at + 1);
