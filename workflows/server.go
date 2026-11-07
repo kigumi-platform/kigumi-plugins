@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"regexp"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -21,10 +22,20 @@ const (
 	callTimeout   = 15 * time.Second
 )
 
+// typeRE is what a configured category's type looks like.
+var typeRE = regexp.MustCompile(`^[a-z0-9][a-z0-9_.-]{0,62}$`)
+
+// category names a spec.type on the list. The config's order is the list's.
+type category struct {
+	Type  string `json:"type"`
+	Title string `json:"title"`
+}
+
 type server struct {
 	token      [sha256.Size]byte // sha256 of the bearer token, compared in constant time
 	mux        *http.ServeMux
 	configured atomic.Bool
+	categories atomic.Pointer[[]category]
 
 	// core is core's local URL for capability calls; coreToken our token.
 	core      string
@@ -72,9 +83,11 @@ func writeError(w http.ResponseWriter, code int, errCode, msg string) {
 	writeJSON(w, code, map[string]any{"error": map[string]string{"code": errCode, "message": msg}})
 }
 
-// applyConfig checks raw, which has no keys yet, and makes the server ready.
+// applyConfig checks raw and makes the server ready.
 func (s *server) applyConfig(raw []byte) error {
-	var in struct{}
+	var in struct {
+		Categories []category `json:"categories"`
+	}
 	if t := bytes.TrimSpace(raw); len(t) == 0 || t[0] != '{' {
 		return errors.New("invalid config: a JSON object is required")
 	}
@@ -86,6 +99,20 @@ func (s *server) applyConfig(raw []byte) error {
 	if dec.More() {
 		return errors.New("invalid config: trailing data")
 	}
+	seen := map[string]bool{}
+	for i, c := range in.Categories {
+		switch {
+		case !typeRE.MatchString(c.Type):
+			return fmt.Errorf("invalid config: categories[%d]: %q is not a type (lowercase letters, digits, '_', '.', '-', at most 63 characters)", i, c.Type)
+		case strings.TrimSpace(c.Title) == "":
+			return fmt.Errorf("invalid config: categories[%d]: a title is required", i)
+		case seen[c.Type]:
+			return fmt.Errorf("invalid config: categories[%d]: %s comes twice", i, c.Type)
+		}
+		seen[c.Type] = true
+	}
+	categories := append([]category{}, in.Categories...)
+	s.categories.Store(&categories)
 	s.configured.Store(true)
 	return nil
 }
@@ -122,6 +149,20 @@ func (s *server) handleManifest(w http.ResponseWriter, r *http.Request) {
 		"configSchema": map[string]any{
 			"type":                 "object",
 			"additionalProperties": false,
+			"properties": map[string]any{
+				"categories": map[string]any{
+					"type": "array",
+					"items": map[string]any{
+						"type":                 "object",
+						"additionalProperties": false,
+						"required":             []string{"type", "title"},
+						"properties": map[string]any{
+							"type":  map[string]any{"type": "string", "pattern": typeRE.String()},
+							"title": map[string]any{"type": "string", "minLength": 1},
+						},
+					},
+				},
+			},
 		},
 	})
 }

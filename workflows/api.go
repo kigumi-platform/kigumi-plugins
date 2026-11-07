@@ -116,7 +116,11 @@ func (s *server) handleList(w http.ResponseWriter, r *http.Request, identity str
 		items = append(items, ans.Items[i].item())
 	}
 	slices.SortFunc(items, func(a, b listItem) int { return strings.Compare(strings.ToLower(a.Title), strings.ToLower(b.Title)) })
-	writeJSON(w, http.StatusOK, map[string]any{"items": items})
+	categories := []category{}
+	if c := s.categories.Load(); c != nil {
+		categories = *c
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": items, "categories": categories})
 }
 
 // workflowEntity reads the Workflow, or writes the error.

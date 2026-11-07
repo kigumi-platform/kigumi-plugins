@@ -133,7 +133,7 @@ Something people can start from the [`workflows`](../../workflows/README.md) plu
 
 | Field | Ref to | Notes |
 |---|---|---|
-| `type` | | Any word; the Workflows page groups by it. |
+| `type` | | A short ID, such as `cicd`; the [Workflows page](../../workflows/README.md) groups by it. |
 | `owner` | Group (or User) | |
 | `engine` | | The plugin that runs it, a `workflow.v1` provider. |
 | `workflow` | | Its name in the engine. |

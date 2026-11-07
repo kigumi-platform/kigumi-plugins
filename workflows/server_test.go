@@ -99,6 +99,39 @@ func TestList(t *testing.T) {
 	}
 }
 
+func TestCategories(t *testing.T) {
+	wd := newWorld(t)
+	list := func() (ans struct {
+		Categories []category `json:"categories"`
+	}) {
+		rec := wd.call("GET", apiPath, "", "")
+		if rec.Code != 200 {
+			t.Fatalf("%d %s", rec.Code, rec.Body)
+		}
+		json.Unmarshal(rec.Body.Bytes(), &ans)
+		return ans
+	}
+	if c := list().Categories; c == nil || len(c) != 0 {
+		t.Errorf("without config: %v", c)
+	}
+	if err := wd.s.applyConfig([]byte(`{"categories": [{"type": "scaffold", "title": "Scaffold"}, {"type": "cicd", "title": "CI/CD"}]}`)); err != nil {
+		t.Fatal(err)
+	}
+	if c := list().Categories; len(c) != 2 || c[0].Type != "scaffold" || c[1].Title != "CI/CD" {
+		t.Errorf("%v", c)
+	}
+	for bad, want := range map[string]string{
+		`{"categories": [{"type": "CI/CD", "title": "x"}]}`:                          "not a type",
+		`{"categories": [{"type": "a", "title": " "}]}`:                              "title",
+		`{"categories": [{"type": "a", "title": "x"}, {"type": "a", "title": "y"}]}`: "twice",
+		`{"categories": [{"type": "a", "title": "x", "nope": 1}]}`:                   "nope",
+	} {
+		if err := wd.s.applyConfig([]byte(bad)); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: %v", bad, err)
+		}
+	}
+}
+
 func TestForm(t *testing.T) {
 	rec := newWorld(t).call("GET", apiPath+"/default/new-service", "", "")
 	var ans struct {
