@@ -16,7 +16,7 @@ func call(s *server, method, path, body string, hdr ...string) *httptest.Respons
 		req.Header.Set(hdr[i], hdr[i+1])
 	}
 	rec := httptest.NewRecorder()
-	s.ServeHTTP(rec, req)
+	contracts.Handler(s).ServeHTTP(rec, req)
 	return rec
 }
 
@@ -28,7 +28,7 @@ func TestTokenRequired(t *testing.T) {
 			req.Header.Set("Authorization", tok)
 		}
 		rec := httptest.NewRecorder()
-		s.ServeHTTP(rec, req)
+		contracts.Handler(s).ServeHTTP(rec, req)
 		if rec.Code != 401 {
 			t.Errorf("token %q: %d", tok, rec.Code)
 		}

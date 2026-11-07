@@ -75,8 +75,7 @@ func (wd *world) call(method, path, body, ctype string) *httptest.ResponseRecord
 		req.Header.Set("Content-Type", ctype)
 	}
 	rec := httptest.NewRecorder()
-	wd.s.ServeHTTP(rec, req)
-	apiSpec.Record(req, rec)
+	contracts.Handler(wd.s).ServeHTTP(rec, req)
 	return rec
 }
 
@@ -84,7 +83,7 @@ const apiPath = "/api/workflows/workflows"
 
 func TestTokenRequired(t *testing.T) {
 	rec := httptest.NewRecorder()
-	newServer(testToken).ServeHTTP(rec, httptest.NewRequest("GET", "/_kigumi/manifest", nil))
+	contracts.Handler(newServer(testToken)).ServeHTTP(rec, httptest.NewRequest("GET", "/_kigumi/manifest", nil))
 	if rec.Code != 401 {
 		t.Errorf("%d", rec.Code)
 	}
@@ -214,7 +213,7 @@ func TestAPIErrors(t *testing.T) {
 	req.Header.Set("Authorization", "Bearer "+testToken)
 	req.Header.Set("X-Forwarded-Prefix", "/workflows")
 	rec := httptest.NewRecorder()
-	wd.s.ServeHTTP(rec, req)
+	contracts.Handler(wd.s).ServeHTTP(rec, req)
 	if rec.Code != 401 {
 		t.Errorf("no user: %d", rec.Code)
 	}
@@ -322,11 +321,29 @@ func TestExtensions(t *testing.T) {
 	req.Header.Set("Authorization", "Bearer "+testToken)
 	req.Header.Set("If-None-Match", rec.Header().Get("ETag"))
 	again := httptest.NewRecorder()
-	wd.s.ServeHTTP(again, req)
+	contracts.Handler(wd.s).ServeHTTP(again, req)
 	if again.Code != 304 {
 		t.Errorf("%d", again.Code)
 	}
 	if err := wd.s.applyConfig([]byte(`{"entityTab": {}}`)); err == nil {
 		t.Error("a tab without a match")
+	}
+}
+
+func TestProtocol(t *testing.T) {
+	wd := &world{s: newServer(testToken)}
+	for _, c := range []struct {
+		method, path, body string
+		want               int
+	}{
+		{"GET", "/_kigumi/manifest", "", 200},
+		{"GET", "/_kigumi/health", "", 503},
+		{"PUT", "/_kigumi/config", "[]", 400},
+		{"PUT", "/_kigumi/config", "{}", 204},
+		{"GET", "/_kigumi/health", "", 200},
+	} {
+		if rec := wd.call(c.method, c.path, c.body, "application/json"); rec.Code != c.want {
+			t.Errorf("%s %s: %d %s, want %d", c.method, c.path, rec.Code, rec.Body, c.want)
+		}
 	}
 }

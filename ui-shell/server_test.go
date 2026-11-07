@@ -26,8 +26,7 @@ func do(s *server, method, path, body string, hdr ...string) *httptest.ResponseR
 		}
 	}
 	rec := httptest.NewRecorder()
-	s.ServeHTTP(rec, req)
-	apiSpec.Record(req, rec)
+	contracts.Handler(s).ServeHTTP(rec, req)
 	return rec
 }
 
@@ -171,7 +170,7 @@ func TestUnauthorized(t *testing.T) {
 				req.Header.Set("Authorization", auth)
 			}
 			rec := httptest.NewRecorder()
-			s.ServeHTTP(rec, req)
+			contracts.Handler(s).ServeHTTP(rec, req)
 			if rec.Code != 401 {
 				t.Errorf("%s %s auth %q: %d", e.m, e.p, auth, rec.Code)
 			}

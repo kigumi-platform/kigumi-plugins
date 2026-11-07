@@ -105,8 +105,8 @@ func newWorld(t *testing.T) *world {
 	wd.s.authz.Core = core.URL
 	cfg, _ := json.Marshal(map[string]any{"url": dagu.URL, "externalUrl": "https://dagu.example.com/", "tokenFile": key,
 		"labels": map[string]string{"service": "{name}", "env": "{labels.env}"}})
-	if err := wd.s.applyConfig(cfg); err != nil {
-		t.Fatal(err)
+	if rec := wd.call("PUT", "/_kigumi/config", string(cfg)); rec.Code != 204 {
+		t.Fatalf("config: %d %s", rec.Code, rec.Body)
 	}
 	return wd
 }
@@ -116,8 +116,7 @@ func (wd *world) call(method, path, body string) *httptest.ResponseRecorder {
 	req.Header.Set("Authorization", "Bearer "+testToken)
 	req.Header.Set("X-Kigumi-Identity", testIdentity)
 	rec := httptest.NewRecorder()
-	wd.s.ServeHTTP(rec, req)
-	apiSpec.Record(req, rec)
+	contracts.Handler(wd.s).ServeHTTP(rec, req)
 	return rec
 }
 
@@ -130,7 +129,7 @@ const (
 func TestTokenRequired(t *testing.T) {
 	s := newServer(testToken)
 	rec := httptest.NewRecorder()
-	s.ServeHTTP(rec, httptest.NewRequest("GET", "/_kigumi/manifest", nil))
+	contracts.Handler(s).ServeHTTP(rec, httptest.NewRequest("GET", "/_kigumi/manifest", nil))
 	if rec.Code != 401 {
 		t.Errorf("no token: %d", rec.Code)
 	}
@@ -199,7 +198,7 @@ func TestWorkflowChecks(t *testing.T) {
 	req := httptest.NewRequest("GET", describePath, nil)
 	req.Header.Set("Authorization", "Bearer "+testToken)
 	rec := httptest.NewRecorder()
-	wd.s.ServeHTTP(rec, req)
+	contracts.Handler(wd.s).ServeHTTP(rec, req)
 	if rec.Code != 401 {
 		t.Errorf("no identity: %d", rec.Code)
 	}
@@ -442,5 +441,22 @@ func TestStartNoConfiguredLabels(t *testing.T) {
 	rec := wd.call("POST", startPath, goodStart)
 	if rec.Code != 201 || !strings.Contains(rec.Body.String(), `"external":true`) {
 		t.Errorf("%d %s", rec.Code, rec.Body)
+	}
+}
+
+func TestProtocol(t *testing.T) {
+	fresh := &world{s: newServer(testToken)}
+	if rec := fresh.call("GET", "/_kigumi/health", ""); rec.Code != 503 {
+		t.Errorf("health before config: %d", rec.Code)
+	}
+	if rec := fresh.call("PUT", "/_kigumi/config", "[]"); rec.Code != 400 {
+		t.Errorf("bad config: %d", rec.Code)
+	}
+	wd := newWorld(t)
+	if rec := wd.call("GET", "/_kigumi/health", ""); rec.Code != 200 {
+		t.Errorf("health: %d", rec.Code)
+	}
+	if rec := wd.call("GET", "/_kigumi/manifest", ""); rec.Code != 200 {
+		t.Errorf("manifest: %d", rec.Code)
 	}
 }

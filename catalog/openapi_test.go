@@ -1,11 +1,8 @@
 package main
 
 import (
-	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/openapitest"
+	"kigumi.sadman.xyz/kigumi/spec/plugintest"
 )
 
-// apiSpec checks every response the tests get against the contracts of the
-// capabilities this plugin provides.
-var apiSpec = openapitest.NewSuite().
-	Token(testToken).
-	Contract("catalog.v1")
+// contracts checks every response the tests get against the plugin protocol and the contract of catalog.v1.
+var contracts = plugintest.New(testToken).Provides("catalog.v1")

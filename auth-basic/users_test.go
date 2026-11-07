@@ -12,7 +12,7 @@ import (
 
 func TestMain(m *testing.M) {
 	bcryptCost = bcrypt.MinCost // keep tests fast; the binary test uses the real cost
-	os.Exit(apiSpec.Main(m))
+	os.Exit(contracts.Main(m))
 }
 
 func runCLI(t *testing.T, stdin string, args ...string) (code int, stdout, stderr string) {

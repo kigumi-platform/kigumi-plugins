@@ -87,8 +87,7 @@ func (e *testEnv) do(method, target string, cookies []*http.Cookie, hdr map[stri
 		req.AddCookie(c)
 	}
 	rec := httptest.NewRecorder()
-	e.s.ServeHTTP(rec, req)
-	apiSpec.Record(req, rec)
+	contracts.Handler(e.s).ServeHTTP(rec, req)
 	return rec
 }
 
@@ -143,8 +142,7 @@ func (e *testEnv) authenticate(cookies ...*http.Cookie) string {
 	req := httptest.NewRequest("POST", "/_kigumi/cap/auth.v1/authenticate", bytes.NewReader(body))
 	req.Header.Set("Authorization", "Bearer "+testToken)
 	rec := httptest.NewRecorder()
-	e.s.ServeHTTP(rec, req)
-	apiSpec.Record(req, rec)
+	contracts.Handler(e.s).ServeHTTP(rec, req)
 	if rec.Code != 200 {
 		e.t.Fatalf("authenticate: %d %s", rec.Code, rec.Body)
 	}

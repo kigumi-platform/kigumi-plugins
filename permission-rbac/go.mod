@@ -6,7 +6,7 @@ require (
 	cel.dev/cel-go v0.33.2
 	github.com/golang-jwt/jwt/v5 v5.3.1
 	gopkg.in/yaml.v3 v3.0.1
-	kigumi.sadman.xyz/kigumi-plugins/sdk/go v0.0.0
+	kigumi.sadman.xyz/kigumi/spec v0.0.0
 )
 
 require (
@@ -19,9 +19,6 @@ require (
 	google.golang.org/genproto/googleapis/api v0.0.0-20240826202546-f6391c0de4c7 // indirect
 	google.golang.org/genproto/googleapis/rpc v0.0.0-20240826202546-f6391c0de4c7 // indirect
 	google.golang.org/protobuf v1.36.12 // indirect
-	kigumi.sadman.xyz/kigumi v0.0.0 // indirect
 )
 
-replace kigumi.sadman.xyz/kigumi-plugins/sdk/go => ../sdk/go
-
-replace kigumi.sadman.xyz/kigumi => ../../kigumi
+replace kigumi.sadman.xyz/kigumi/spec => ../../kigumi/spec

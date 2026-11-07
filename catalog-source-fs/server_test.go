@@ -18,7 +18,7 @@ const testToken = "test-token"
 
 func TestMain(m *testing.M) {
 	slog.SetDefault(slog.New(slog.NewTextHandler(io.Discard, nil)))
-	os.Exit(apiSpec.Main(m))
+	os.Exit(contracts.Main(m))
 }
 
 func newTestServer(t *testing.T) *server {
@@ -48,8 +48,7 @@ func call(s http.Handler, method, path, body, token string, hdr ...string) *http
 		req.Header.Set(hdr[i], hdr[i+1])
 	}
 	rec := httptest.NewRecorder()
-	s.ServeHTTP(rec, req)
-	apiSpec.Record(req, rec)
+	contracts.Handler(s).ServeHTTP(rec, req)
 	return rec
 }
 

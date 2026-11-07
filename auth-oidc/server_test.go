@@ -25,8 +25,7 @@ func call(s *server, method, path, body string, auth string) *httptest.ResponseR
 		req.Header.Set("Authorization", auth)
 	}
 	rec := httptest.NewRecorder()
-	s.ServeHTTP(rec, req)
-	apiSpec.Record(req, rec)
+	contracts.Handler(s).ServeHTTP(rec, req)
 	return rec
 }
 

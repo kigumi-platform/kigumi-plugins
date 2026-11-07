@@ -51,8 +51,7 @@ func (e *testEnv) do(method, path, body string, hdr map[string]string) *httptest
 		}
 	}
 	rec := httptest.NewRecorder()
-	e.s.ServeHTTP(rec, req)
-	apiSpec.Record(req, rec)
+	contracts.Handler(e.s).ServeHTTP(rec, req)
 	return rec
 }
 

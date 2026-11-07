@@ -225,7 +225,7 @@ func (s *server) handleManifest(w http.ResponseWriter, r *http.Request) {
 func (s *server) handleAuthenticate(w http.ResponseWriter, r *http.Request) {
 	cfg := s.config()
 	if cfg == nil {
-		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "not configured"})
+		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": map[string]string{"code": "not_configured", "message": "the plugin has not received its configuration yet"}})
 		return
 	}
 	var req struct {
@@ -233,7 +233,7 @@ func (s *server) handleAuthenticate(w http.ResponseWriter, r *http.Request) {
 	}
 	raw, err := io.ReadAll(io.LimitReader(r.Body, maxBodyBytes))
 	if err != nil || !isJSONObject(raw) || json.Unmarshal(raw, &req) != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "body must be a JSON object"})
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": map[string]string{"code": "bad_request", "message": "body must be a JSON object"}})
 		return
 	}
 	var cookies []string
