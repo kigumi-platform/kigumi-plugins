@@ -1,0 +1,65 @@
+openapi: 3.1.0
+info:
+  title: catalog-api-docs
+  version: 0.1.0
+  description: >
+    The plugin's own API, under `/api<mount>` (`/api/catalog-api-docs` by
+    default), which its entity card calls as the signed-in user.
+paths:
+  /summary:
+    get:
+      operationId: getAPISummary
+      summary: An API entity's summary
+      description: >
+        Title, version, operation count and servers of the OpenAPI document in
+        an API entity's `spec.definition`. The entity is read from the catalog
+        as the user, so only users who may read it get an answer.
+      parameters:
+        - name: ref
+          in: query
+          required: true
+          description: The API entity, `kind:namespace/name`.
+          schema: { type: string, examples: ["api:default/payments-api"] }
+      responses:
+        "200":
+          description: The summary.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [title, version, openapi, operations, servers]
+                properties:
+                  title: { type: string }
+                  version: { type: string }
+                  openapi: { type: string, description: The OpenAPI version of the document. }
+                  operations: { type: integer }
+                  servers:
+                    type: array
+                    description: At most 5.
+                    items: { type: string }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422":
+          description: The entity has no definition (no_definition), or not a valid OpenAPI one (invalid_definition).
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "502": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+components:
+  responses:
+    Error:
+      description: An error.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+  schemas:
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code: { type: string, examples: [bad_ref, not_found, no_definition, catalog_unavailable] }
+            message: { type: string }

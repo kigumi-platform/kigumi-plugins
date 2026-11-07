@@ -18,6 +18,19 @@ import (
 //go:embed web
 var webFS embed.FS
 
+// openapiDoc documents the plugin's own API; the manifest points core at it
+// (api.openapi).
+//
+//go:embed openapi.yml
+var openapiDoc []byte
+
+// serveOpenAPI serves openapiDoc at /api<mount>/openapi.yml.
+func serveOpenAPI(w http.ResponseWriter) {
+	w.Header().Set("Content-Type", "application/yaml")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Write(openapiDoc)
+}
+
 // asset is a static file with its ETag, computed once.
 type asset struct {
 	body  []byte
@@ -59,6 +72,11 @@ func mountPrefix(r *http.Request) string {
 
 func (s *server) serveUI(w http.ResponseWriter, r *http.Request) {
 	switch r.URL.Path {
+	case "/api" + mountPrefix(r) + "/openapi.yml":
+		if r.Method == http.MethodGet || r.Method == http.MethodHead {
+			serveOpenAPI(w)
+			return
+		}
 	case "/api" + mountPrefix(r) + "/runs":
 		s.handleRuns(w, r)
 		return

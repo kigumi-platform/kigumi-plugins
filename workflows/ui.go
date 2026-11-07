@@ -18,6 +18,19 @@ import (
 //go:embed web
 var webFS embed.FS
 
+// openapiDoc documents the plugin's own API; the manifest points core at it
+// (api.openapi).
+//
+//go:embed openapi.yml
+var openapiDoc []byte
+
+// serveOpenAPI serves openapiDoc at /api<mount>/openapi.yml.
+func serveOpenAPI(w http.ResponseWriter) {
+	w.Header().Set("Content-Type", "application/yaml")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Write(openapiDoc)
+}
+
 // pageCSP allows only this origin. shell.js adds inline speculation rules for
 // prefetching.
 const pageCSP = "default-src 'none'; script-src 'self' 'inline-speculation-rules'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; " +
@@ -66,6 +79,10 @@ func mountPrefix(r *http.Request) string {
 
 func (s *server) serveUI(w http.ResponseWriter, r *http.Request) {
 	prefix := mountPrefix(r)
+	if r.URL.Path == "/api"+prefix+"/openapi.yml" && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
+		serveOpenAPI(w)
+		return
+	}
 	if rest, ok := strings.CutPrefix(r.URL.Path, "/api"+prefix+"/workflows"); ok {
 		s.serveAPI(w, r, rest)
 		return

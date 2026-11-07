@@ -29,17 +29,18 @@ components:
       description: An error.
       content:
         application/json:
-          schema:
-            type: object
-            required: [error]
-            properties:
-              error:
-                type: object
-                required: [code, message]
-                properties:
-                  code: { type: string, examples: [forbidden] }
-                  message: { type: string }
+          schema: { $ref: "#/components/schemas/Error" }
   schemas:
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code: { type: string, examples: [forbidden, policies_unavailable] }
+            message: { type: string }
     Origin:
       type: object
       required: [source, line]

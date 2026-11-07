@@ -356,6 +356,7 @@ func (s *server) handleManifest(w http.ResponseWriter, r *http.Request) {
 		"optional":    []string{"permission.v1"},
 		"mount":       defaultPrefix,
 		"public":      []string{"/assets/"}, // the elements, loaded by sandboxed frames
+		"api":         map[string]any{"openapi": "/openapi.yml"},
 		"permissions": []map[string]string{
 			{"name": permRunRead, "description": "See the workflow runs of a catalog entity", "resource": "catalog-entity"},
 			{"name": permRunStart, "description": "Retry a workflow run of a catalog entity, or run it again", "resource": "catalog-entity"},

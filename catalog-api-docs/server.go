@@ -173,6 +173,7 @@ func (s *server) handleManifest(w http.ResponseWriter, r *http.Request) {
 		"requires":    []string{"catalog.v1"},
 		"mount":       defaultPrefix,
 		"public":      []string{"/assets/"}, // the element and Scalar, loaded by sandboxed frames
+		"api":         map[string]any{"openapi": "/openapi.yml"},
 		"configSchema": map[string]any{
 			"type":                 "object",
 			"additionalProperties": false,

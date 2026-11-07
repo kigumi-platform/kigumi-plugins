@@ -1,0 +1,198 @@
+openapi: 3.1.0
+info:
+  title: workflows
+  version: 0.1.0
+  description: >
+    The plugin's own API, under `/api<mount>` (`/api/workflows` by default),
+    which its pages call as the signed-in user. Workflows are catalog
+    Workflow entities; the engine each one names (`spec.engine`, a workflow.v1
+    provider) describes its fields and starts its runs.
+paths:
+  /workflows:
+    get:
+      operationId: listWorkflows
+      summary: Workflows
+      description: >
+        The Workflow entities the user may read, sorted by title. With
+        `entity`, only those for that entity, each with a link to its form.
+      parameters:
+        - $ref: "#/components/parameters/Entity"
+      responses:
+        "200":
+          description: The workflows and the categories to group them by.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, categories]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/Workflow" }
+                  categories:
+                    type: array
+                    items:
+                      type: object
+                      required: [type, title]
+                      properties:
+                        type: { type: string, description: A Workflow spec.type. }
+                        title: { type: string }
+        "400":
+          description: A malformed entity (bad_entity).
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "404":
+          description: No such entity, or one without workflows (not_found).
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "502": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+  /workflows/{namespace}/{name}:
+    parameters:
+      - $ref: "#/components/parameters/Namespace"
+      - $ref: "#/components/parameters/Name"
+    get:
+      operationId: getWorkflowForm
+      summary: A workflow's form
+      description: >
+        The engine's fields arranged on the Workflow's pages (`spec.steps`),
+        whether the user may start it and, with `entity`, the values the
+        Workflow prefills from that entity. The engine's own errors are
+        passed on.
+      parameters:
+        - $ref: "#/components/parameters/Entity"
+      responses:
+        "200":
+          description: The form.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [workflow, pages, canStart, prefill]
+                properties:
+                  workflow: { $ref: "#/components/schemas/Workflow" }
+                  pages:
+                    type: array
+                    items:
+                      type: object
+                      required: [title, fields]
+                      properties:
+                        title: { type: string }
+                        fields:
+                          type: array
+                          description: Fields as workflow.v1 describes them.
+                          items:
+                            type: object
+                            required: [name, type]
+                            properties:
+                              name: { type: string }
+                              type: { type: string }
+                  canStart: { type: boolean }
+                  prefill:
+                    type: object
+                    additionalProperties: { type: string }
+                  entity: { type: string, description: "With `entity`: the entity's title." }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "502": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+  /workflows/{namespace}/{name}/runs:
+    parameters:
+      - $ref: "#/components/parameters/Namespace"
+      - $ref: "#/components/parameters/Name"
+    post:
+      operationId: startWorkflowRun
+      summary: Start a run
+      description: >
+        Hands the values to the Workflow's engine, which checks the user and
+        the values. The engine's answer, success or error, is passed on.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              description: As workflow.v1 startRun takes it.
+              properties:
+                values: { type: object }
+      responses:
+        "201":
+          description: The run started.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id, href, external]
+                properties:
+                  id: { type: string }
+                  href: { type: string }
+                  external: { type: boolean }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "415":
+          description: The body is not JSON (bad_content_type).
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "422":
+          description: Values the engine refuses (invalid_values, with fields).
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Error"
+                  - properties:
+                      error:
+                        properties:
+                          fields:
+                            type: object
+                            additionalProperties: { type: string }
+        "502": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+components:
+  parameters:
+    Entity:
+      name: entity
+      in: query
+      required: false
+      description: An entity ref, `kind:namespace/name`.
+      schema: { type: string, examples: ["component:default/payments"] }
+    Namespace:
+      name: namespace
+      in: path
+      required: true
+      schema: { type: string }
+    Name:
+      name: name
+      in: path
+      required: true
+      schema: { type: string }
+  responses:
+    Error:
+      description: An error.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+  schemas:
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code: { type: string, examples: [unauthenticated, not_found, catalog_error, engine_error] }
+            message: { type: string }
+    Workflow:
+      type: object
+      required: [namespace, name, title]
+      properties:
+        namespace: { type: string }
+        name: { type: string }
+        title: { type: string }
+        description: { type: string }
+        type: { type: string, description: What the list groups by. }
+        href: { type: string, description: "With `entity`: the workflow's form for it." }

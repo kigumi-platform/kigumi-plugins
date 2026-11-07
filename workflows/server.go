@@ -212,6 +212,7 @@ func (s *server) handleManifest(w http.ResponseWriter, r *http.Request) {
 		"requires":    []string{"catalog.v1", "workflow.v1"},
 		"public":      []string{"/assets/"}, // the tab, loaded by sandboxed frames
 		"mount":       defaultPrefix,
+		"api":         map[string]any{"openapi": "/openapi.yml"},
 		"ui":          map[string]any{"entry": "/", "nav": map[string]any{"label": "Workflows", "icon": "rocket", "order": 30}},
 		"configSchema": map[string]any{
 			"type":                 "object",

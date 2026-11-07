@@ -55,6 +55,10 @@ func newWorld(t *testing.T) *world {
 			b, _ := io.ReadAll(r.Body)
 			wd.body = string(b)
 			w.WriteHeader(wd.startAt)
+			if wd.startAt != 201 {
+				w.Write([]byte(`{"error": {"code": "invalid_values", "message": "bad", "fields": {"NAME": "required"}}}`))
+				return
+			}
 			w.Write([]byte(`{"id": "run-1", "href": "/x", "external": false}`))
 		default:
 			http.NotFound(w, r)
