@@ -1,6 +1,8 @@
 package main
 
 import (
+	"html/template"
+	"regexp"
 	"slices"
 	"sort"
 	"strconv"
@@ -169,6 +171,24 @@ func profileEmail(e *Entity) string {
 	p, _ := e.Spec["profile"].(map[string]any)
 	s, _ := p["email"].(string)
 	return s
+}
+
+// maxPicture is the longest picture shown: each is sent in the page.
+const maxPicture = 32 << 10
+
+// pictureRE matches the inline images a page shows. pageCSP loads images from
+// nowhere else, so an entity's data cannot make a browser call out.
+var pictureRE = regexp.MustCompile(`^data:image/(png|jpeg|gif|webp|svg\+xml)[;,]`)
+
+// profilePicture returns spec.profile.picture for use as an image source, or
+// "" when absent or not an inline image of at most maxPicture.
+func profilePicture(e *Entity) template.URL {
+	p, _ := e.Spec["profile"].(map[string]any)
+	s, _ := p["picture"].(string)
+	if len(s) > maxPicture || !pictureRE.MatchString(s) {
+		return ""
+	}
+	return template.URL(s)
 }
 
 // displayName returns spec.profile.displayName, else the title, else the name.

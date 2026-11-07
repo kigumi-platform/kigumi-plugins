@@ -550,13 +550,14 @@ apiVersion: kigumi/v1
 kind: User
 metadata: {name: alice, description: Staff engineer}
 spec:
-  profile: {displayName: Alice, email: alice@example.com}
+  profile: {displayName: Alice, email: alice@example.com, picture: "data:image/png;base64,AAAA"}
   memberOf: [engineering]
 ---
 apiVersion: kigumi/v1
 kind: User
 metadata: {name: bob}
 spec:
+  profile: {picture: "https://tracker.example/bob.png"}
   memberOf: [dev]
 ---
 apiVersion: kigumi/v1
@@ -573,8 +574,8 @@ func TestUIGroupCards(t *testing.T) {
 
 	body := get(s, "/catalog/group/default/engineering").Body.String()
 	for _, want := range []string{
-		`<a href="/catalog/group/default/dev">Dev</a></td><td>team</td><td>Product developers</td>`,
-		`<a href="/catalog/user/default/alice">Alice</a></td><td>alice@example.com</td><td>Staff engineer</td>`,
+		`</svg></span><a href="/catalog/group/default/dev">Dev</a></span></td><td>team</td><td>Product developers</td>`,
+		`<img class="avatar" src="data:image/png;base64,AAAA" alt=""><a href="/catalog/user/default/alice">Alice</a></span></td><td>alice@example.com</td><td>Staff engineer</td>`,
 		`user:default/gone <span class="k-muted">(not in catalog)</span>`,
 	} {
 		if !strings.Contains(body, want) {
@@ -585,6 +586,9 @@ func TestUIGroupCards(t *testing.T) {
 	body = get(s, "/catalog/group/default/dev").Body.String()
 	if !strings.Contains(body, ">bob</a>") || strings.Contains(body, "<th>Description</th>") {
 		t.Error("description column without descriptions")
+	}
+	if strings.Contains(body, "tracker.example/bob.png\"") || !strings.Contains(body, `</svg></span><a href="/catalog/user/default/bob">`) {
+		t.Error("a picture that is not inline should give way to the stock one")
 	}
 	body = get(s, "/catalog/group/default/empty").Body.String()
 	for _, want := range []string{`aria-label="Subgroups"`, "No subgroups.", `aria-label="Members"`, "No members."} {

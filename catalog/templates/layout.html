@@ -84,6 +84,9 @@ a.k-badge.warn:hover { text-decoration: none; border-color: var(--k-danger); }
 .card-row { align-self: stretch; }
 .card[class*="k-tone-"] { border-left: 4px solid var(--k-tone); }
 .card-full, .cards-heading { grid-column: 1 / -1; }
+.person { display: inline-flex; align-items: center; gap: .55rem; }
+.avatar { display: grid; place-items: center; flex: none; width: 1.6rem; height: 1.6rem; border-radius: 50%; object-fit: cover; font-size: .72rem; font-weight: 600; color: var(--k-primary); background: color-mix(in oklab, var(--k-primary) 14%, var(--k-surface, var(--k-bg))); }
+.avatar svg { width: 72%; height: 72%; }
 /* The entity's tone: a line over the header (unless the top bar has the
    tone), its badge and the current tab. */
 .tone-line { height: 4px; margin: 0 0 .75rem; background: var(--k-tone); border-radius: 2px; }
