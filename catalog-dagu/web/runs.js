@@ -1,5 +1,5 @@
 // The Dagu runs of a catalog entity (catalog-entity-ui.v1): the Workflow runs
-// card on the Overview, with the latest few, and the Workflows tab, with
+// card on the Overview, with the latest few, and the Runs tab, with
 // every run page by page. Both ask this plugin's API through the kigumi
 // context and are plain markup in their own light DOM, drawn with the kit,
 // so the page can draw them (kit mode).

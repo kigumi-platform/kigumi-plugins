@@ -185,7 +185,7 @@ func baseURL(field, s string) (string, error) {
 }
 
 // extensionsFor is the catalog-entity-ui.v1 answer for c: the runs card,
-// and the Workflows tab with every run. Both are plain markup, drawn with
+// and the Runs tab with every run. Both are plain markup, drawn with
 // the page's kit.
 func extensionsFor(c *config) []byte {
 	return mustJSON(map[string]any{"items": []any{
@@ -200,7 +200,7 @@ func extensionsFor(c *config) []byte {
 		},
 		map[string]any{
 			"id":        "workflows",
-			"title":     "Workflows",
+			"title":     "Runs",
 			"placement": "tab",
 			"module":    "/assets/runs.js",
 			"element":   "catalog-dagu-workflows",
