@@ -317,8 +317,9 @@ span.avatar { box-sizing: border-box; padding-top: .1rem; }
 .pop form { margin: 0; }
 .pop .acts { padding-top: 0.35rem; border-top: 1px solid var(--k-line); }
 .pop .acts form { padding-top: 0; border-top: 0; }
-.pop .acts button { display: block; width: 100%; text-align: left; padding: 0.42rem 0.65rem; font-size: 0.875rem; }
-.pop .acts button:hover { background: var(--k-soft); }
+.pop .acts a, .pop .acts button { display: block; width: 100%; text-align: left; padding: 0.42rem 0.65rem; font-size: 0.875rem; }
+.pop .acts a { color: inherit; text-decoration: none; }
+.pop .acts a:hover, .pop .acts button:hover { background: var(--k-soft); }
 .pop .acts:not(:has(> :not([hidden]))) { display: none; }
 .signin { padding: 0.3rem 0.8rem; font-size: 0.875rem; font-weight: 500; border-radius: var(--k-radius);
   color: var(--k-primary-fg); background: var(--k-primary); }
@@ -671,6 +672,7 @@ class KigumiShell extends HTMLElement {
         u.name && u.sub ? h("span", { class: "muted" }, String(u.sub)) : null,
         groups.length ? h("div", { class: "chips", "aria-label": "Groups" }, ...groups.map((g) => h("span", { class: "chip" }, String(g)))) : null),
       h("div", { class: "acts" },
+        isPath(me.profile) ? h("a", { href: me.profile }, "Your profile") : null,
         reset,
         isPath(me.logout)
           ? h("form", { method: "post", action: me.logout, onsubmit: clearCache }, h("button", { type: "submit" }, "Sign out"))
