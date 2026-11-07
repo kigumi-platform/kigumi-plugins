@@ -2,9 +2,78 @@
 // a node touches, a node's details and filters by kind. The page works without
 // it: the graph scrolls and its nodes and filters are links.
 
-const ZOOM_MIN = 0.25, ZOOM_MAX = 2, ZOOM_STEP = 1.25, PANEL_ROOM = 340;
+const ZOOM_MIN = 0.25, ZOOM_MAX = 2, ZOOM_STEP = 1.25, PANEL_ROOM = 340, MORPH_MS = 400;
 
-function start(box, signal) {
+const NUMBER = /-?\d+(?:\.\d+)?(?:e-?\d+)?/g;
+const numbers = (s) => s.match(NUMBER).map(Number);
+const ease = (t) => (t < 0.5 ? 4 * t ** 3 : 1 - (2 - 2 * t) ** 3 / 2);
+
+// A graph's parts by what they join, each with the attributes that place it.
+const parts = (view) => new Map(
+  [...view.querySelectorAll(":scope > .edge, .node:not(.leaving .node)")].map((el) => [
+    el.dataset.ref ?? `${el.dataset.from} ${el.dataset.to}`,
+    { el, places: el.matches(".node") ? [[el, "transform"]] : [[el.querySelector("path"), "d"], [el.querySelector(".pill"), "transform"]] },
+  ]),
+);
+
+// capture notes where everything is, for morph to go from.
+function capture() {
+  const view = document.querySelector(".graph .viewport");
+  if (!view) return null;
+  const was = parts(view);
+  for (const p of was.values()) p.from = p.places.map(([el, attr]) => el.getAttribute(attr));
+  return { parts: was, view: view.getAttribute("transform"), labels: [...view.querySelectorAll(":scope > .group-label")] };
+}
+
+// morph moves a new graph from where the old one was: what is in both slides
+// to its place, what went fades out and what came fades in once there is room.
+// It returns a function that leaves the view to the user.
+function morph(view, was, signal) {
+  if (matchMedia("(prefers-reduced-motion: reduce)").matches) return () => {};
+  const now = parts(view);
+  const moves = [{ el: view, attr: "transform", from: numbers(was.view), to: view.getAttribute("transform") }];
+  const fadeIn = [...view.querySelectorAll(":scope > .group-label")];
+  for (const [key, part] of now) {
+    const old = was.parts.get(key);
+    if (!old) {
+      fadeIn.push(part.el);
+      continue;
+    }
+    part.places.forEach(([el, attr], i) => {
+      const to = el.getAttribute(attr), from = numbers(old.from[i]);
+      if (from.length === numbers(to).length) moves.push({ el, attr, from, to });
+    });
+  }
+
+  const leaving = document.createElementNS(view.namespaceURI, "g");
+  leaving.classList.add("leaving");
+  leaving.setAttribute("aria-hidden", "true");
+  for (const [key, part] of was.parts) {
+    if (!now.has(key)) leaving.append(part.el.closest("a") ?? part.el);
+  }
+  leaving.append(...was.labels);
+  view.prepend(leaving);
+  leaving.animate({ opacity: [1, 0] }, { duration: MORPH_MS / 2, fill: "forwards" }).onfinish = () => leaving.remove();
+  for (const el of fadeIn) el.animate({ opacity: [0, 1] }, { duration: MORPH_MS / 2, delay: MORPH_MS / 2, fill: "backwards" });
+
+  const begun = performance.now();
+  const frame = (time) => {
+    if (signal.aborted) return;
+    const t = Math.min(1, Math.max(0, (time - begun) / MORPH_MS)), k = ease(t);
+    for (const { el, attr, from, to } of moves) {
+      let i = 0;
+      el.setAttribute(attr, t === 1 ? to : to.replace(NUMBER, (n) => from[i] + (n - from[i++]) * k));
+    }
+    if (t < 1) requestAnimationFrame(frame);
+  };
+  frame(begun);
+  return () => {
+    const i = moves.findIndex((m) => m.el === view);
+    if (i >= 0) moves.splice(i, 1);
+  };
+}
+
+function start(box, signal, was) {
   const svg = box.querySelector("svg");
   const view = svg.querySelector(".viewport");
   const [vx, vy, vw, vh] = svg.getAttribute("viewBox").split(" ").map(Number);
@@ -24,8 +93,10 @@ function start(box, signal) {
 
   let scale = 1, x = 0, y = 0, fitted = true, selected = null;
   let slid = false; // the graph moved aside for the details, and fits again after
+  let settle = null; // lets go of the view while it is still morphing
 
   const draw = () => {
+    settle?.();
     view.setAttribute("transform", `translate(${x} ${y}) scale(${scale})`);
     level.textContent = `${Math.round(scale * 100)}%`;
     fitBtn.disabled = fitted;
@@ -183,40 +254,54 @@ function start(box, signal) {
     if (was) (nodes.get(was).closest("a") ?? nodes.get(was)).focus();
   }, { signal });
 
-  const resized = new ResizeObserver(() => { if (fitted) fit(); });
+  fit();
+  let width = box.clientWidth, height = box.clientHeight;
+  const resized = new ResizeObserver(() => {
+    if (box.clientWidth === width && box.clientHeight === height) return;
+    width = box.clientWidth;
+    height = box.clientHeight;
+    if (fitted) fit();
+  });
   resized.observe(box);
   signal.addEventListener("abort", () => resized.disconnect());
-  fit();
+  if (was) settle = morph(view, was, signal);
 }
 
 let running = null;
-const boot = () => {
+const boot = (was) => {
   running?.abort();
   running = new AbortController();
   const box = document.querySelector(".graph");
-  if (box) start(box, running.signal);
+  if (box) start(box, running.signal, was);
 };
 
 // The legend's links filter the graph on the server, which lays it out again;
 // the new one replaces the old in place. The links work as they are without
-// this, and stand in for it if the fetch goes wrong.
-document.addEventListener("click", async (e) => {
-  const link = e.target.closest?.(".legend a");
-  if (!link || e.ctrlKey || e.metaKey || e.shiftKey) return;
-  e.preventDefault();
-  const { href, dataset: { kind } } = link;
+// this, and stand in for it if the fetch goes wrong. Clicks wait their turn,
+// each using the link of the page before it, so that none undoes another.
+const chip = (kind) => [...document.querySelectorAll(".legend a")].find((a) => a.dataset.kind === kind);
+const toggle = async (kind) => {
+  const { href } = chip(kind);
   try {
     const res = await fetch(href);
     if (!res.ok || res.redirected) throw new Error(res.statusText);
     const page = new DOMParser().parseFromString(await res.text(), "text/html");
+    const was = capture();
     document.querySelector(".graph-view").replaceWith(page.querySelector(".graph-view"));
+    history.replaceState(null, "", href);
+    boot(was);
+    chip(kind)?.focus();
   } catch {
     location.href = href;
-    return;
   }
-  history.replaceState(null, "", href);
-  boot();
-  [...document.querySelectorAll(".legend a")].find((a) => a.dataset.kind === kind)?.focus();
+};
+let turns = Promise.resolve();
+document.addEventListener("click", (e) => {
+  const link = e.target.closest?.(".legend a");
+  if (!link || e.ctrlKey || e.metaKey || e.shiftKey) return;
+  e.preventDefault();
+  link.toggleAttribute("data-off");
+  turns = turns.then(() => toggle(link.dataset.kind));
 });
 
 boot();

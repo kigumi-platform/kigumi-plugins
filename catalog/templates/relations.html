@@ -28,7 +28,7 @@
 <g class="pill" transform="translate({{.LX}} {{.LY}})"><rect x="{{.Left}}" y="-9" width="{{.LW}}" height="18" rx="9"/><text>{{.Type}}</text></g></g>
 {{end}}{{range .Labels}}<g class="pill group-label" transform="translate({{.X}} {{.Y}})"><rect x="{{.Left}}" y="-9" width="{{.W}}" height="18" rx="9"/><text>{{.Text}}</text></g>
 {{end}}{{range .Nodes}}{{if .Missing}}<g class="node missing {{$.KindClass .Kind}}" data-ref="{{.Ref}}" tabindex="0" transform="translate({{.X}} {{.Y}})">{{template "graphnode" .}}</g>
-{{else}}<a href="{{.Href}}/relations{{if eq $.Depth 2}}?depth=2{{end}}"><g class="node{{if .Center}} center{{end}} {{$.KindClass .Kind}}" data-ref="{{.Ref}}" transform="translate({{.X}} {{.Y}})">{{template "graphnode" .}}</g></a>
+{{else}}<a href="{{.Href}}/relations{{$.Graph.AtDepth $.Depth}}"><g class="node{{if .Center}} center{{end}} {{$.KindClass .Kind}}" data-ref="{{.Ref}}" transform="translate({{.X}} {{.Y}})">{{template "graphnode" .}}</g></a>
 {{end}}{{end}}</g>
 </svg>
 <div class="zoom" role="group" aria-label="Zoom" hidden><button type="button" data-zoom="out" aria-label="Zoom out">−</button><span class="level"></span><button type="button" data-zoom="in" aria-label="Zoom in">+</button><button type="button" data-zoom="fit">Fit</button></div>
@@ -45,7 +45,7 @@
 {{if .Lifecycle}}<dt>Lifecycle</dt><dd>{{.Lifecycle}}</dd>{{end}}
 {{if .Owner}}<dt>Owner</dt><dd>{{if .OwnerHref}}<a href="{{.OwnerHref}}">{{.Owner}}</a>{{else}}{{.Owner}}{{end}}</dd>{{end}}
 </dl>
-{{if .Href}}<p class="graph-actions"><a href="{{.Href}}">Open</a>{{if not .Center}}<a href="{{.Href}}/relations{{if eq $.Depth 2}}?depth=2{{end}}">Explore from here</a>{{end}}</p>{{end}}
+{{if .Href}}<p class="graph-actions"><a href="{{.Href}}">Open</a>{{if not .Center}}<a href="{{.Href}}/relations{{$.Graph.AtDepth $.Depth}}">Explore from here</a>{{end}}</p>{{end}}
 </section>
 {{end}}</aside>
 </div>

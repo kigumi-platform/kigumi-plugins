@@ -247,6 +247,7 @@ func TestUIRelations(t *testing.T) {
 	}
 	body = get(s, "/catalog/component/default/payments/relations?depth=2&hide=Group").Body.String()
 	for _, want := range []string{`<a href="/catalog/component/default/payments/relations?hide=Group"`,
+		`/relations?depth=2&amp;hide=Group"><g class="node`, `/relations?depth=2&amp;hide=Group">Explore from here</a>`,
 		`href="/catalog/component/default/payments/relations?depth=2" class="k-badge kind kind-group" data-kind="Group" data-off aria-label="Show Group">`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("filtered relations missing %q", want)
