@@ -153,9 +153,9 @@ until curl -fsS -o /dev/null "$dagu/health" 2>/dev/null; do
 	sleep 0.1
 done
 kill -0 "$dagu_pid" 2>/dev/null || { echo "Dagu exited; data/dagu.log:" >&2; cat data/dagu.log >&2; exit 1; }
-# API keys for catalog-dagu: a viewer key that lists runs (data/dagu-token)
-# and a developer key for run actions (data/dagu-actions-token; operator
-# could do all but delete). Each is made again when missing or no longer
+# API keys, the two Dagu's community edition allows: a viewer key that lists
+# runs (data/dagu-token) and a developer key for run actions and workflow-dagu
+# (data/dagu-actions-token; operator could do all but delete). Each is made again when missing or no longer
 # taken. On a new viewer key, every workflow runs once so the entity pages
 # have runs to show.
 json() { sed -n "s/.*\"$1\":\"\([^\"]*\)\".*/\1/p"; }
@@ -174,6 +174,7 @@ key() { # key <file> <name> <role>: 0 when it made a new key
 }
 if key data/dagu-token kigumi-demo viewer; then
 	for dag in dagu/*.yaml; do
+		[ "$dag" != dagu/create-service.yaml ] || continue # needs its form filled in
 		curl -fsS -o /dev/null -H "Authorization: Bearer $jwt" -H 'Content-Type: application/json' -d '{}' \
 			"$dagu/dags/$(basename "$dag" .yaml)/start"
 	done

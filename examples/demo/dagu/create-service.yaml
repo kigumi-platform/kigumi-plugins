@@ -1,0 +1,69 @@
+# Creates a service, as far as a demo can. Nothing labels it: kigumi's
+# workflows plugin starts it with the labels of the new-service Workflow
+# entity, and these params are the fields of its form.
+description: Create a service from the template
+type: graph
+shell: bash
+params:
+  - name: NAME
+    type: string
+    title: Service name
+    description: Lowercase letters, digits and dashes.
+    pattern: "^[a-z][a-z0-9-]*$"
+    min_length: 2
+    max_length: 30
+    required: true
+  - name: LANGUAGE
+    type: string
+    title: Language
+    enum: [go, python, rust]
+    default: go
+    required: true
+  - name: ENV
+    type: string
+    title: Environment
+    description: Where the first deployment goes.
+    enum: [dev, staging, prod]
+    default: dev
+    required: true
+  - name: REPLICAS
+    type: integer
+    title: Replicas
+    minimum: 1
+    maximum: 9
+    default: 2
+  - name: PUBLIC
+    type: boolean
+    title: Public endpoint
+    description: Reachable from outside the cluster.
+    default: false
+steps:
+  - name: scaffold
+    description: Copy the template
+    script: |
+      echo "rendering the ${LANGUAGE} template for ${NAME}"
+      sleep 1
+      echo "12 files written"
+
+  - name: repository
+    description: Create the repository
+    depends: [scaffold]
+    script: |
+      echo "creating git.example.com/services/${NAME}"
+      sleep 0.5
+      echo "pushed main"
+
+  - name: register
+    description: Add it to the catalog
+    depends: [repository]
+    script: |
+      echo "writing catalog-info.yaml"
+      sleep 0.5
+
+  - name: deploy
+    description: First deployment
+    depends: [repository]
+    script: |
+      echo "deploying ${NAME} to ${ENV}: ${REPLICAS} replicas, public=${PUBLIC}"
+      sleep 1
+      echo "ready"

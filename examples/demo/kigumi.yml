@@ -131,9 +131,22 @@ plugins:
       url: http://127.0.0.1:8090  # Dagu, started by run.sh with the DAGs in dagu/
       tokenFile: data/dagu-token  # a viewer API key, created by run.sh
       actionsTokenFile: data/dagu-actions-token   # a developer API key for stop, retry, run again and delete
+      match: {kinds: [component, workflow]}
       labels:                     # the Dagu labels an entity's runs carry
         service: "{name}"
         env: "{labels.env}"
+
+  - name: workflow-dagu          # starts Workflow entities in Dagu
+    run: ../../workflow-dagu/bin/workflow-dagu
+    config:
+      url: http://127.0.0.1:8090
+      tokenFile: data/dagu-actions-token    # shared: Dagu's community edition allows two API keys
+      labels:                     # the same as catalog-dagu's, so it finds the runs
+        service: "{name}"
+        env: "{labels.env}"
+
+  - name: workflows              # the Workflows page: form, review, start
+    run: ../../workflows/bin/workflows
 
   - name: ui-shell
     run: ../../ui-shell/bin/ui-shell

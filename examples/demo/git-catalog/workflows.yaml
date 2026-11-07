@@ -1,0 +1,15 @@
+# Started from the Workflows page. Its fields are create-service's params
+# (dagu/create-service.yaml); the steps put them on pages.
+apiVersion: kigumi/v1
+kind: Workflow
+metadata:
+  name: new-service
+  title: Create a service
+  description: Scaffold a service, create its repository and deploy it
+spec:
+  owner: dev
+  engine: workflow-dagu
+  workflow: create-service
+  steps:
+    - {title: Service, fields: [NAME, LANGUAGE]}
+    - {title: Deploy, fields: [ENV, REPLICAS, PUBLIC]}
