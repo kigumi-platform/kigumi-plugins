@@ -192,7 +192,7 @@ class Runs extends HTMLElement {
     }
     this.#started = true;
     this.replaceChildren(el("p", "Loading…", { class: "k-muted" }));
-    this.#render().catch((err) => {
+    this.#render().then(() => this.#openLinked()).catch((err) => {
       console.error(`${this.localName}:`, err);
       this.replaceChildren(el("p", `No workflow runs (${err.message}).`, { class: "k-muted" }));
     });
@@ -224,6 +224,15 @@ class Runs extends HTMLElement {
     } catch (err) {
       console.warn(`${this.localName}: cannot read permissions:`, err);
     }
+  }
+
+  // openLinked shows the run the page's link names (#run=<dag>/<id>), once:
+  // the fragment goes, so reloading does not bring it back.
+  #openLinked() {
+    const m = /^#run=([^/]+)\/([^/]+)$/.exec(location.hash);
+    if (!m || this.localName !== TAB || !this.kigumi.dialog?.open) return;
+    history.replaceState(history.state, "", location.pathname + location.search);
+    this.#open({ dag: decodeURIComponent(m[1]), id: m[2] });
   }
 
   // open shows run r's steps in a dialog over the page.
