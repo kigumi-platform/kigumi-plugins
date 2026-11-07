@@ -75,7 +75,7 @@ steps:
 
   - name: deploy
     description: First deployment
-    depends: [repository]
+    depends: [register]
     script: |
       echo "deploying ${NAME} to ${ENV}: ${REPLICAS} replicas, public=${PUBLIC}"
       sleep 1
