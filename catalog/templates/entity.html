@@ -11,6 +11,8 @@
 {{else if .Is "catalog/related"}}{{template "related" $}}
 {{else if .Is "catalog/subgroups"}}{{template "subgroups" $}}
 {{else if .Is "catalog/members"}}{{template "members" $}}
+{{else if .Is "catalog/groups"}}{{template "groups" $}}
+{{else if .Is "catalog/owned"}}{{template "owned" $}}
 {{end}}</section>
 {{end}}{{end}}</div>
 {{end}}{{end}}
@@ -46,6 +48,24 @@
 </tbody>
 </table>
 {{else}}<p class="k-muted">No members.</p>{{end}}{{end}}
+{{define "groups"}}{{if .Groups}}
+<table>
+<thead><tr><th>Name</th><th>Type</th>{{if $.Described .Groups}}<th>Description</th>{{end}}</tr></thead>
+<tbody>
+{{range .Groups}}<tr><td>{{template "personname" .}}</td><td>{{.Type}}</td>{{if $.Described $.Groups}}<td>{{.Description}}</td>{{end}}</tr>
+{{end}}
+</tbody>
+</table>
+{{else}}<p class="k-muted">In no groups.</p>{{end}}{{end}}
+{{define "owned"}}{{if .Owned}}
+<table>
+<thead><tr><th>Name</th><th>Kind</th><th>Type</th><th>Owner</th>{{if $.Described .Owned}}<th>Description</th>{{end}}</tr></thead>
+<tbody>
+{{range .Owned}}<tr><td><a href="{{.Href}}">{{.Name}}</a></td><td>{{.Kind}}</td><td>{{.Type}}</td><td><a href="{{.OwnerHref}}">{{.Owner}}</a></td>{{if $.Described $.Owned}}<td>{{.Description}}</td>{{end}}</tr>
+{{end}}
+</tbody>
+</table>
+{{else}}<p class="k-muted">Owns nothing.</p>{{end}}{{end}}
 {{define "related"}}{{if .Relations}}
 <table>
 <thead><tr><th>Type</th><th>Target</th></tr></thead>

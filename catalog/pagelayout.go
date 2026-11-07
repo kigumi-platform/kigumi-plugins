@@ -58,6 +58,8 @@ var (
 		{Ref: "catalog/metadata", Title: "Metadata", Width: widthMedium},
 		{Ref: "catalog/subgroups", Title: "Subgroups", Width: widthMedium, kind: "Group"},
 		{Ref: "catalog/members", Title: "Members", Width: widthFull, kind: "Group"},
+		{Ref: "catalog/groups", Title: "Groups", Width: widthMedium, kind: "User"},
+		{Ref: "catalog/owned", Title: "Owned", Width: widthFull, kind: "User"},
 		{Ref: "catalog/related", Title: "Relations", Width: widthFull},
 		{Ref: "catalog/spec", Title: "Spec", Width: widthFull},
 	}
@@ -68,9 +70,9 @@ var (
 )
 
 // cardsBefore is how many of builtinCards come before the extensions' cards
-// by default: Metadata and a group's people first, the catalog's long
-// sections last.
-const cardsBefore = 3
+// by default: Metadata, a group's people and a user's groups and Owned first,
+// the catalog's long sections last.
+const cardsBefore = 5
 
 const (
 	maxLayouts     = 64

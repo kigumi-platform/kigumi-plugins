@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"bytes"
 	"embed"
 	"encoding/json"
@@ -72,10 +73,12 @@ type relView struct {
 	Type, Target, Href string
 }
 
-// personView is a row of a group's Subgroups or Members card. Name is the
-// target's ref when the catalog does not have it, and Href is then empty.
+// personView is a row of a group's Subgroups or Members card or a user's
+// Groups or Owned card. Name is the target's ref when the catalog does not have it, and
+// Href is then empty. Kind, Owner and OwnerHref are the Owned card's.
 type personView struct {
 	Name, Href, Type, Email, Description string
+	Kind, Owner, OwnerHref               string
 	// Picture is the inline image to show, else Initial on a background of
 	// Hue. Group shapes it as a group's.
 	Picture template.URL
@@ -101,8 +104,9 @@ type view struct {
 	Entity    *Entity
 	SpecYAML  string
 	Relations []relView
-	// Subgroups and Members are a group's, for its cards.
-	Subgroups, Members []personView
+	// Subgroups and Members are a group's, for its cards; Groups and Owned a
+	// user's.
+	Subgroups, Members, Groups, Owned []personView
 
 	// Format is "yaml" or "json" and Source the entity in it, on the source page.
 	Format, Source string
@@ -191,7 +195,12 @@ func (s *server) serveUI(w http.ResponseWriter, r *http.Request) {
 		v.Problems = x.problems
 		render(w, http.StatusOK, "problems", v)
 	case len(segs) == 3:
-		e := s.uiEntity(w, r, x, v, identity, segs, 0)
+		// A user's Owned card reads what their groups own, a relation further.
+		hops := 0
+		if strings.EqualFold(segs[0], "user") {
+			hops = 1
+		}
+		e := s.uiEntity(w, r, x, v, identity, segs, hops)
 		if e == nil {
 			return
 		}
@@ -209,6 +218,9 @@ func (s *server) serveUI(w http.ResponseWriter, r *http.Request) {
 			v.Relations = append(v.Relations, rv)
 		}
 		v.Subgroups, v.Members = groupRows(x, prefix, e, "parentOf"), groupRows(x, prefix, e, "hasMember")
+		if e.Kind == "User" {
+			v.Groups, v.Owned = groupRows(x, prefix, e, "memberOf"), ownedRows(x, v.reads, prefix, e)
+		}
 		render(w, http.StatusOK, "entity", v)
 	case len(segs) == 4 && segs[3] == "source":
 		s.sourcePage(w, r, x, v, identity, segs[:3])
@@ -239,6 +251,34 @@ func groupRows(x *index, prefix string, e *Entity, relation string) []personView
 		}
 		rows = append(rows, row)
 	}
+	return rows
+}
+
+// ownedRows is what user e (redacted) owns, directly or through a group it is
+// a member of, that the user reading the page may see: by kind, then name.
+func ownedRows(x *index, rs *readSet, prefix string, e *Entity) []personView {
+	var rows []personView
+	seen := map[string]bool{}
+	add := func(owner *Entity) {
+		for _, rel := range owner.Relations {
+			t := x.get(rel.TargetRef)
+			if rel.Type != "ownerOf" || t == nil || seen[t.Ref()] || !rs.can(t) {
+				continue
+			}
+			seen[t.Ref()] = true
+			rows = append(rows, personView{Name: displayName(t), Href: entityHref(prefix, t), Kind: t.Kind, Type: specString(t, "type"),
+				Description: t.Metadata.Description, Owner: displayName(owner), OwnerHref: entityHref(prefix, owner)})
+		}
+	}
+	add(e)
+	for _, rel := range e.Relations {
+		if g := x.get(rel.TargetRef); rel.Type == "memberOf" && g != nil {
+			add(g)
+		}
+	}
+	slices.SortFunc(rows, func(a, b personView) int {
+		return cmp.Or(cmp.Compare(a.Kind, b.Kind), cmp.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name)))
+	})
 	return rows
 }
 

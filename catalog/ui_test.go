@@ -613,6 +613,101 @@ func TestUIGroupCards(t *testing.T) {
 	}
 }
 
+const ownedFixture = `apiVersion: kigumi/v1
+kind: Group
+metadata: {name: dev}
+---
+apiVersion: kigumi/v1
+kind: Group
+metadata: {name: other}
+---
+apiVersion: kigumi/v1
+kind: User
+metadata: {name: alice}
+spec:
+  memberOf: [dev]
+---
+apiVersion: kigumi/v1
+kind: User
+metadata: {name: bob}
+---
+apiVersion: kigumi/v1
+kind: Component
+metadata: {name: zeta, description: Last one}
+spec: {type: service, owner: group:dev}
+---
+apiVersion: kigumi/v1
+kind: Component
+metadata: {name: alpha}
+spec: {type: website, owner: user:alice}
+---
+apiVersion: kigumi/v1
+kind: API
+metadata: {name: hidden}
+spec: {type: openapi, owner: group:dev}
+---
+apiVersion: kigumi/v1
+kind: Component
+metadata: {name: theirs}
+spec: {type: service, owner: group:other}
+`
+
+func TestUserCards(t *testing.T) {
+	s, _ := newTestServer(t)
+	root := t.TempDir()
+	writeFile(t, root, "all.yaml", ownedFixture)
+	configure(t, s, root, "")
+
+	body := get(s, "/catalog/user/default/alice").Body.String()
+	for _, want := range []string{
+		`aria-label="Groups"`,
+		`<a href="/catalog/group/default/dev">dev</a></span>`,
+		`aria-label="Owned"`,
+		`<a href="/catalog/component/default/zeta">zeta</a></td><td>Component</td><td>service</td><td><a href="/catalog/group/default/dev">dev</a>`,
+		`<a href="/catalog/component/default/alpha">alpha</a></td><td>Component</td><td>website</td><td><a href="/catalog/user/default/alice">alice</a>`,
+		`<th>Description</th>`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("missing %q in user page", want)
+		}
+	}
+	if strings.Contains(body, ">theirs<") {
+		t.Error("another group's entity on the card")
+	}
+	api, alpha, zeta := strings.Index(body, ">hidden<"), strings.Index(body, ">alpha<"), strings.Index(body, ">zeta<")
+	if api < 0 || api > alpha || alpha > zeta {
+		t.Errorf("not by kind, then name: %d %d %d", api, alpha, zeta)
+	}
+	body = get(s, "/catalog/user/default/bob").Body.String()
+	if !strings.Contains(body, "Owns nothing.") || !strings.Contains(body, "In no groups.") {
+		t.Error("empty cards missing")
+	}
+	body = get(s, "/catalog/group/default/dev").Body.String()
+	if strings.Contains(body, `aria-label="Owned"`) || strings.Contains(body, `aria-label="Groups"`) {
+		t.Error("user cards on a group")
+	}
+}
+
+func TestAuthzOwnedCardHidesUnreadable(t *testing.T) {
+	s, f := authzServer(t, ownedFixture, "")
+	f.deny = denyRefs("api:default/hidden")
+	body := get(s, "/catalog/user/default/alice", userHdr, "a.b.c").Body.String()
+	if !strings.Contains(body, ">zeta<") {
+		t.Error("readable entity of a group missing")
+	}
+	if strings.Contains(body, "default/hidden") {
+		t.Error("user page leaks an unreadable entity")
+	}
+	f.deny = denyRefs("group:default/dev")
+	body = get(s, "/catalog/user/default/alice", userHdr, "a.b.c").Body.String()
+	if strings.Contains(body, ">zeta<") || strings.Contains(body, "group/default/dev") {
+		t.Error("user page shows what an unreadable group owns")
+	}
+	if !strings.Contains(body, ">alpha<") {
+		t.Error("direct ownership missing")
+	}
+}
+
 func TestAuthzGroupCardsHideUnreadable(t *testing.T) {
 	s, f := authzServer(t, groupFixture, "")
 	f.deny = denyRefs("group:default/secret", "user:default/alice")
