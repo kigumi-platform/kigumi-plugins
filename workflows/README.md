@@ -45,11 +45,18 @@ The form's fields come from the engine. `steps` puts them on pages. Fields in no
 
 ```mermaid
 sequenceDiagram
-    actor U as User
-    participant W as workflows
-    participant E as workflow-dagu
-    participant D as Dagu
-    participant R as catalog-dagu
+    autonumber
+    box rgba(14,165,233,0.08) Client
+        actor U as User
+    end
+    box rgba(22,163,74,0.08) Workflows
+        participant W as workflows
+        participant E as workflow-dagu
+        participant R as catalog-dagu
+    end
+    box rgba(100,116,139,0.08) External
+        participant D as Dagu
+    end
 
     U->>W: open a workflow
     W->>E: fields (workflow.v1)

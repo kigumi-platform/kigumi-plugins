@@ -61,13 +61,29 @@ spec:
 
 ```mermaid
 flowchart LR
-    files["Policy files"] & cat["Catalog<br/><small>kigumi-system</small>"] --> load["Load and validate<br/><small>a bad set is rejected,<br/>the last good one stays</small>"]
-    check(["Check: user, permission, resource"]) --> deny{"Any matching<br/>deny rule?"}
+    files("Policy files") & cat("Catalog<br/><small>kigumi-system</small>") --> load("Load and validate<br/><small>a bad set is rejected,<br/>the last good one stays</small>")
+    check(["Check<br/><small>user · permission · resource</small>"]) --> deny{"Any matching<br/>deny rule?"}
     load -.-> deny
-    deny -- yes --> D["Deny"]
+    deny -- yes --> D(["Deny"])
     deny -- no --> allow{"Role binding, allow rule<br/>or entity grant?"}
-    allow -- yes --> A["Allow"]
-    allow -- no --> D2["Deny<br/><small>default</small>"]
+    allow -- yes --> A(["Allow"])
+    allow -- no --> D2(["Deny<br/><small>default</small>"])
+
+    classDef user fill:#0ea5e91f,stroke:#0ea5e9,stroke-width:1.5px
+    classDef core fill:#2563eb2e,stroke:#2563eb,stroke-width:2px
+    classDef signin fill:#db27771f,stroke:#db2777,stroke-width:1.5px
+    classDef catalog fill:#7c3aed1f,stroke:#7c3aed,stroke-width:1.5px
+    classDef workflow fill:#16a34a1f,stroke:#16a34a,stroke-width:1.5px
+    classDef platform fill:#d977061f,stroke:#d97706,stroke-width:1.5px
+    classDef ext fill:#64748b1a,stroke:#64748b,stroke-width:1.5px,stroke-dasharray:4 3
+    linkStyle default stroke:#94a3b8,stroke-width:1.5px
+    classDef allow fill:#16a34a2e,stroke:#16a34a,stroke-width:2px
+    classDef deny fill:#dc26262e,stroke:#dc2626,stroke-width:2px
+    class files,cat,load platform
+    class check user
+    class deny,allow core
+    class A allow
+    class D,D2 deny
 ```
 
 Who may see a plugin at all is the `plugin.access` permission on that plugin. Each plugin's README lists the permissions it checks.

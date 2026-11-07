@@ -57,19 +57,34 @@ Kinds: `Component`, `API`, `Resource`, `System`, `Domain`, `Group`, `User` and `
 ```mermaid
 flowchart LR
     subgraph sources["Catalog sources"]
-        git["catalog-source-git"]
-        fs["catalog-source-fs"]
+        git("catalog-source-git")
+        fs("catalog-source-fs")
     end
 
     subgraph catalog["catalog"]
-        merge["Merge<br/><small>first source wins</small>"] --> check["Validate<br/>resolve refs"] --> rel["Relations"] --> index[("Index")]
+        merge("Merge<br/><small>first source wins</small>") --> check("Validate<br/>resolve refs") --> rel("Relations") --> index[("Index")]
     end
 
     git & fs -- "catalog-source.v1" --> merge
     index --> filter{{"Permission filter<br/><small>catalog.entity.read</small>"}}
-    filter --> ui["/catalog pages"]
-    filter --> api["catalog.v1 API"]
-    check -. "bad YAML, broken refs" .-> problems["Problems page"]
+    filter --> ui(["/catalog pages"])
+    filter --> api(["catalog.v1 API"])
+    check -. "bad YAML, broken refs" .-> problems("Problems page")
+
+    classDef user fill:#0ea5e91f,stroke:#0ea5e9,stroke-width:1.5px
+    classDef core fill:#2563eb2e,stroke:#2563eb,stroke-width:2px
+    classDef signin fill:#db27771f,stroke:#db2777,stroke-width:1.5px
+    classDef catalog fill:#7c3aed1f,stroke:#7c3aed,stroke-width:1.5px
+    classDef workflow fill:#16a34a1f,stroke:#16a34a,stroke-width:1.5px
+    classDef platform fill:#d977061f,stroke:#d97706,stroke-width:1.5px
+    classDef ext fill:#64748b1a,stroke:#64748b,stroke-width:1.5px,stroke-dasharray:4 3
+    linkStyle default stroke:#94a3b8,stroke-width:1.5px
+    class git,fs,merge,check,rel,index catalog
+    class filter platform
+    class ui,api user
+    class problems ext
+    style sources fill:#7c3aed0a,stroke:#7c3aed80,stroke-width:1px
+    style catalog fill:#7c3aed0a,stroke:#7c3aed80,stroke-width:1px
 ```
 
 The catalog reads every installed catalog source:

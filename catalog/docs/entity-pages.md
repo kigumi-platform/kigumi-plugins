@@ -6,10 +6,19 @@ How entity pages are put together: tabs and cards from other plugins, layouts th
 
 ```mermaid
 sequenceDiagram
-    participant B as Browser
-    participant C as catalog
-    participant K as kigumi core
-    participant X as Extension plugin
+    autonumber
+    box rgba(14,165,233,0.08) Client
+        participant B as Browser
+    end
+    box rgba(124,58,237,0.08) Catalog
+        participant C as catalog
+    end
+    box rgba(37,99,235,0.08) kigumi core
+        participant K as core
+    end
+    box rgba(22,163,74,0.08) Extension
+        participant X as Extension plugin
+    end
 
     B->>C: open entity page
     C->>K: providers of catalog-entity-ui.v1 (as the user)

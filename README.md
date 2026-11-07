@@ -49,33 +49,33 @@ Backstage `catalog-info.yaml` files work as they are.
 
 ```mermaid
 flowchart TB
-    user(["Browser / CLI"]) --> core["kigumi core<br/><small>routing · identity · capability proxy</small>"]
+    user(["Browser / CLI"]) --> core(["kigumi core<br/><small>routing · identity · capability proxy</small>"])
 
     subgraph signin["Sign-in"]
         direction LR
-        oidc["auth-oidc"]
-        basic["auth-basic"]
-        guest["auth-guest"]
+        oidc("auth-oidc")
+        basic("auth-basic")
+        guest("auth-guest")
     end
 
     subgraph platform["Platform"]
         direction LR
-        rbac["permission-rbac"]
-        shell["ui-shell"]
-        apiref["api-docs"]
+        rbac("permission-rbac")
+        shell("ui-shell")
+        apiref("api-docs")
     end
 
     subgraph catalogArea["Software catalog"]
-        catalog["catalog"]
-        srcgit["catalog-source-git"]
-        srcfs["catalog-source-fs"]
-        apidocs["catalog-api-docs"]
+        catalog("catalog")
+        srcgit("catalog-source-git")
+        srcfs("catalog-source-fs")
+        apidocs("catalog-api-docs")
     end
 
     subgraph wf["Workflows"]
-        workflows["workflows"]
-        wfdagu["workflow-dagu"]
-        catdagu["catalog-dagu"]
+        workflows("workflows")
+        wfdagu("workflow-dagu")
+        catdagu("catalog-dagu")
     end
 
     subgraph external["External systems"]
@@ -94,6 +94,27 @@ flowchart TB
     oidc --> idp
     srcgit --> git
     wfdagu & catdagu --> dagu
+
+    classDef user fill:#0ea5e91f,stroke:#0ea5e9,stroke-width:1.5px
+    classDef core fill:#2563eb2e,stroke:#2563eb,stroke-width:2px
+    classDef signin fill:#db27771f,stroke:#db2777,stroke-width:1.5px
+    classDef catalog fill:#7c3aed1f,stroke:#7c3aed,stroke-width:1.5px
+    classDef workflow fill:#16a34a1f,stroke:#16a34a,stroke-width:1.5px
+    classDef platform fill:#d977061f,stroke:#d97706,stroke-width:1.5px
+    classDef ext fill:#64748b1a,stroke:#64748b,stroke-width:1.5px,stroke-dasharray:4 3
+    linkStyle default stroke:#94a3b8,stroke-width:1.5px
+    class user user
+    class core core
+    class oidc,basic,guest signin
+    class catalog,srcgit,srcfs,apidocs catalog
+    class workflows,wfdagu,catdagu workflow
+    class rbac,shell,apiref platform
+    class idp,git,dagu ext
+    style signin fill:#db27770a,stroke:#db277780,stroke-width:1px
+    style platform fill:#d977060a,stroke:#d9770680,stroke-width:1px
+    style catalogArea fill:#7c3aed0a,stroke:#7c3aed80,stroke-width:1px
+    style wf fill:#16a34a0a,stroke:#16a34a80,stroke-width:1px
+    style external fill:#64748b0a,stroke:#64748b80,stroke-width:1px
 ```
 
 Each arrow is a contract, labelled with its capability, from the plugin that uses it to the ones that provide it. All calls go through core. Most plugins also use `catalog.v1` and `permission.v1`, left out to keep the picture readable.
