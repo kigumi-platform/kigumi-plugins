@@ -1,0 +1,174 @@
+package main
+
+import (
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+)
+
+const testToken = "tok"
+
+const workflowEntity = `{"kind": "Workflow", "metadata": {"name": "new-service", "namespace": "default", "title": "Create a service"},
+ "spec": {"engine": "workflow-dagu", "workflow": "create-service",
+  "steps": [{"title": "Service", "fields": ["NAME", "GONE"]}, {"title": "Empty", "fields": ["GONE"]}, {"title": "Deploy", "fields": ["ENV", "NAME"]}]}}`
+
+type world struct {
+	s       *server
+	body    string // the last run asked for
+	startAt int
+}
+
+func newWorld(t *testing.T) *world {
+	t.Helper()
+	wd := &world{startAt: 201}
+	core := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-Kigumi-Identity") != "user-token" {
+			t.Errorf("%s not called as the user", r.URL.Path)
+		}
+		switch {
+		case r.URL.Path == "/_kigumi/cap/catalog.v1/entities":
+			if r.URL.Query().Get("kind") != "Workflow" {
+				t.Errorf("kind %q", r.URL.Query().Get("kind"))
+			}
+			w.Write([]byte(`{"items": [` + workflowEntity + `, {"metadata": {"name": "another", "namespace": "ops"}, "spec": {}}]}`))
+		case r.URL.Path == "/_kigumi/cap/catalog.v1/entities/workflow/default/new-service":
+			w.Write([]byte(workflowEntity))
+		case r.URL.Path == "/_kigumi/cap/workflow.v1@workflow-dagu/workflows/default/new-service":
+			w.Write([]byte(`{"fields": [{"name": "NAME", "type": "string"}, {"name": "ENV", "type": "string"}, {"name": "EXTRA", "type": "boolean"}], "canStart": true}`))
+		case r.URL.Path == "/_kigumi/cap/workflow.v1@workflow-dagu/workflows/default/new-service/runs" && r.Method == "POST":
+			b, _ := io.ReadAll(r.Body)
+			wd.body = string(b)
+			w.WriteHeader(wd.startAt)
+			w.Write([]byte(`{"id": "run-1", "href": "/x", "external": false}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(core.Close)
+	wd.s = newServer(testToken)
+	wd.s.core = core.URL
+	return wd
+}
+
+func (wd *world) call(method, path, body, ctype string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(method, path, strings.NewReader(body))
+	req.Header.Set("Authorization", "Bearer "+testToken)
+	req.Header.Set("X-Kigumi-Identity", "user-token")
+	req.Header.Set("X-Forwarded-Prefix", "/workflows")
+	if ctype != "" {
+		req.Header.Set("Content-Type", ctype)
+	}
+	rec := httptest.NewRecorder()
+	wd.s.ServeHTTP(rec, req)
+	return rec
+}
+
+const apiPath = "/api/workflows/workflows"
+
+func TestTokenRequired(t *testing.T) {
+	rec := httptest.NewRecorder()
+	newServer(testToken).ServeHTTP(rec, httptest.NewRequest("GET", "/_kigumi/manifest", nil))
+	if rec.Code != 401 {
+		t.Errorf("%d", rec.Code)
+	}
+}
+
+func TestPages(t *testing.T) {
+	wd := newWorld(t)
+	for path, want := range map[string]int{"/workflows/": 200, "/workflows/default/new-service": 200, "/workflows/a/b/c": 404, "/workflows/assets/workflows.js": 200, "/workflows/assets/nope": 404} {
+		if rec := wd.call("GET", path, "", ""); rec.Code != want {
+			t.Errorf("%s: %d", path, rec.Code)
+		}
+	}
+	if rec := wd.call("GET", "/workflows/", "", ""); !strings.Contains(rec.Header().Get("Content-Security-Policy"), "default-src 'none'") {
+		t.Error("no CSP")
+	}
+}
+
+func TestList(t *testing.T) {
+	var ans struct{ Items []listItem }
+	rec := newWorld(t).call("GET", apiPath, "", "")
+	if err := json.Unmarshal(rec.Body.Bytes(), &ans); err != nil || len(ans.Items) != 2 {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+	if ans.Items[0].Title != "another" || ans.Items[1].Title != "Create a service" {
+		t.Errorf("%+v", ans.Items)
+	}
+}
+
+func TestForm(t *testing.T) {
+	rec := newWorld(t).call("GET", apiPath+"/default/new-service", "", "")
+	var ans struct {
+		Workflow listItem
+		Pages    []page
+		CanStart bool
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &ans); err != nil || rec.Code != 200 {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+	var got []string
+	for _, p := range ans.Pages {
+		s := p.Title + ":"
+		for _, f := range p.Fields {
+			s += " " + f["name"].(string)
+		}
+		got = append(got, s)
+	}
+	if strings.Join(got, "|") != "Service: NAME|Deploy: ENV|Other: EXTRA" || !ans.CanStart || ans.Workflow.Title != "Create a service" {
+		t.Errorf("%v %+v", got, ans)
+	}
+}
+
+func TestPagesWithoutSteps(t *testing.T) {
+	got := pages(nil, []field{{"name": "A"}, {"name": "B"}})
+	if len(got) != 1 || got[0].Title != onlyPage || len(got[0].Fields) != 2 {
+		t.Errorf("%+v", got)
+	}
+	if got := pages(nil, nil); len(got) != 0 {
+		t.Errorf("no fields: %+v", got)
+	}
+}
+
+func TestStart(t *testing.T) {
+	wd := newWorld(t)
+	const body = `{"id": "run-1", "values": {"NAME": "abc"}}`
+	rec := wd.call("POST", apiPath+"/default/new-service/runs", body, "application/json")
+	if rec.Code != 201 || wd.body != body || !strings.Contains(rec.Body.String(), `"href": "/x"`) {
+		t.Errorf("%d %s, sent %s", rec.Code, rec.Body, wd.body)
+	}
+	wd.startAt = 422
+	if rec := wd.call("POST", apiPath+"/default/new-service/runs", body, "application/json"); rec.Code != 422 {
+		t.Errorf("the engine's answer: %d", rec.Code)
+	}
+	wd.body = ""
+	if rec := wd.call("POST", apiPath+"/default/new-service/runs", body, "text/plain"); rec.Code != 415 || wd.body != "" {
+		t.Errorf("not JSON: %d", rec.Code)
+	}
+}
+
+func TestAPIErrors(t *testing.T) {
+	wd := newWorld(t)
+	for _, c := range []struct {
+		method, path string
+		want         int
+	}{
+		{"GET", apiPath + "/default/gone", 404},
+		{"DELETE", apiPath, 404},
+		{"GET", apiPath + "/default/new-service/runs", 404},
+	} {
+		if rec := wd.call(c.method, c.path, "", ""); rec.Code != c.want {
+			t.Errorf("%s %s: %d", c.method, c.path, rec.Code)
+		}
+	}
+	req := httptest.NewRequest("GET", apiPath, nil)
+	req.Header.Set("Authorization", "Bearer "+testToken)
+	req.Header.Set("X-Forwarded-Prefix", "/workflows")
+	rec := httptest.NewRecorder()
+	wd.s.ServeHTTP(rec, req)
+	if rec.Code != 401 {
+		t.Errorf("no user: %d", rec.Code)
+	}
+}

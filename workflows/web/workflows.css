@@ -1,0 +1,27 @@
+/* The form's steps: numbered, the current one marked, the ones done linked. */
+.wf-steps { display: flex; flex-wrap: wrap; gap: .4rem 1.4rem; margin: 1.1rem 0 1.4rem; padding: 0; list-style: none; }
+.wf-steps li { display: flex; align-items: center; gap: .5rem; color: var(--k-muted); font-size: .9rem; }
+.wf-steps .n { display: grid; place-items: center; width: 1.6rem; height: 1.6rem; border: 1px solid var(--k-line); border-radius: 50%; font-size: .8rem; }
+.wf-steps [aria-current] { color: var(--k-fg); font-weight: 600; }
+.wf-steps [aria-current] .n { color: var(--k-primary-fg); background: var(--k-primary); border-color: var(--k-primary); }
+.wf-steps button { display: flex; align-items: center; gap: .5rem; padding: 0; color: inherit; font: inherit; background: none; border: 0; box-shadow: none; }
+.wf-steps button:hover { color: var(--k-fg); filter: none; }
+
+.wf-page { max-width: 36rem; }
+.wf-page h2 { margin-top: 0; }
+.wf-page h2:focus { outline: none; }
+.wf-field { display: grid; gap: .3rem; }
+.wf-field > label { font-weight: 500; }
+.wf-check > label { display: flex; align-items: center; gap: .5rem; }
+.wf-help { margin: 0; color: var(--k-muted); font-size: .85rem; }
+.wf-error { margin: 0; color: var(--k-danger); font-size: .85rem; }
+.wf-nav { display: flex; gap: .6rem; margin-top: 1.2rem; }
+.wf-nav button { width: auto; }
+.k-form .wf-nav button { width: auto; }
+
+.wf-review h3 { display: flex; align-items: center; justify-content: space-between; margin: 1.2rem 0 .4rem; }
+.wf-review h3:first-of-type { margin-top: 0; }
+.wf-review dl { display: grid; grid-template-columns: minmax(8rem, auto) 1fr; gap: .35rem 1.2rem; margin: 0; }
+.wf-review dt { color: var(--k-muted); }
+.wf-review dd { margin: 0; overflow-wrap: anywhere; }
+.wf-review h3 button { padding: .15rem .6rem; font-size: .8rem; }

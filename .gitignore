@@ -14,6 +14,8 @@ bin/
 /*/catalog-source-git
 /*/permission-rbac
 /*/ui-shell
+/*/workflow-dagu
+/*/workflows
 # runtime data from the examples
 /examples/*/data/
 /*/examples/data/

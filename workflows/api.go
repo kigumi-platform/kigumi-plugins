@@ -1,0 +1,259 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"io"
+	"mime"
+	"net/http"
+	"net/url"
+	"regexp"
+	"slices"
+	"strings"
+)
+
+const (
+	maxAnswer = 4 << 20
+	maxStart  = 64 << 10
+
+	// Page titles for fields no step names.
+	onlyPage  = "Details"
+	otherPage = "Other"
+)
+
+var nameRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
+
+// entity is the part of a Workflow entity used here.
+type entity struct {
+	Metadata struct {
+		Name        string `json:"name"`
+		Namespace   string `json:"namespace"`
+		Title       string `json:"title"`
+		Description string `json:"description"`
+	} `json:"metadata"`
+	Spec struct {
+		Engine string `json:"engine"`
+		Steps  []step `json:"steps"`
+	} `json:"spec"`
+}
+
+type step struct {
+	Title  string   `json:"title"`
+	Fields []string `json:"fields"`
+}
+
+// field is a form field as workflow.v1 gives it; only its name matters here.
+type field = map[string]any
+
+// page is one page of a workflow's form.
+type page struct {
+	Title  string  `json:"title"`
+	Fields []field `json:"fields"`
+}
+
+// listItem is a workflow in the list.
+type listItem struct {
+	Namespace   string `json:"namespace"`
+	Name        string `json:"name"`
+	Title       string `json:"title"`
+	Description string `json:"description,omitempty"`
+}
+
+func (e *entity) item() listItem {
+	title := e.Metadata.Title
+	if title == "" {
+		title = e.Metadata.Name
+	}
+	return listItem{e.Metadata.Namespace, e.Metadata.Name, title, e.Metadata.Description}
+}
+
+// serveAPI answers the page's calls below /api<mount>/workflows, all as the
+// signed-in user.
+func (s *server) serveAPI(w http.ResponseWriter, r *http.Request, rest string) {
+	identity := r.Header.Get("X-Kigumi-Identity")
+	if identity == "" {
+		writeError(w, http.StatusUnauthorized, "unauthenticated", "sign in to use workflows")
+		return
+	}
+	if s.core == "" {
+		writeError(w, http.StatusServiceUnavailable, "unavailable", "core's address is not known")
+		return
+	}
+	segs := strings.Split(strings.Trim(rest, "/"), "/")
+	switch {
+	case rest == "" && r.Method == http.MethodGet:
+		s.handleList(w, r, identity)
+	case len(segs) == 2 && r.Method == http.MethodGet && validRef(segs):
+		s.handleWorkflow(w, r, identity, segs[0], segs[1])
+	case len(segs) == 3 && segs[2] == "runs" && r.Method == http.MethodPost && validRef(segs):
+		s.handleStart(w, r, identity, segs[0], segs[1])
+	default:
+		writeError(w, http.StatusNotFound, "not_found", "no such endpoint")
+	}
+}
+
+func validRef(segs []string) bool {
+	return nameRE.MatchString(segs[0]) && nameRE.MatchString(segs[1])
+}
+
+func (s *server) handleList(w http.ResponseWriter, r *http.Request, identity string) {
+	var ans struct {
+		Items []entity `json:"items"`
+	}
+	code, body, err := s.coreCall(r.Context(), http.MethodGet, identity, "/_kigumi/cap/catalog.v1/entities?kind=Workflow&limit=1000", nil)
+	if err == nil && code == http.StatusOK {
+		err = json.Unmarshal(body, &ans)
+	}
+	if err != nil || code != http.StatusOK {
+		writeError(w, http.StatusBadGateway, "catalog_error", "the catalog cannot be read")
+		return
+	}
+	items := make([]listItem, 0, len(ans.Items))
+	for i := range ans.Items {
+		items = append(items, ans.Items[i].item())
+	}
+	slices.SortFunc(items, func(a, b listItem) int { return strings.Compare(strings.ToLower(a.Title), strings.ToLower(b.Title)) })
+	writeJSON(w, http.StatusOK, map[string]any{"items": items})
+}
+
+// workflowEntity reads the Workflow, or writes the error.
+func (s *server) workflowEntity(w http.ResponseWriter, r *http.Request, identity, ns, name string) *entity {
+	code, body, err := s.coreCall(r.Context(), http.MethodGet, identity, "/_kigumi/cap/catalog.v1/entities/workflow/"+url.PathEscape(ns)+"/"+url.PathEscape(name), nil)
+	var e entity
+	switch {
+	case err != nil:
+		writeError(w, http.StatusBadGateway, "catalog_error", "the catalog cannot be read")
+	case code == http.StatusNotFound:
+		writeError(w, http.StatusNotFound, "not_found", "no such workflow")
+	case code != http.StatusOK || json.Unmarshal(body, &e) != nil:
+		writeError(w, http.StatusBadGateway, "catalog_error", "the catalog cannot be read")
+	case !nameRE.MatchString(e.Spec.Engine):
+		writeError(w, http.StatusUnprocessableEntity, "bad_workflow", "the workflow has no spec.engine")
+	default:
+		return &e
+	}
+	return nil
+}
+
+func enginePath(e *entity, ns, name string) string {
+	return "/_kigumi/cap/workflow.v1@" + e.Spec.Engine + "/workflows/" + url.PathEscape(ns) + "/" + url.PathEscape(name)
+}
+
+// handleWorkflow answers with the form: the engine's fields on the entity's
+// pages.
+func (s *server) handleWorkflow(w http.ResponseWriter, r *http.Request, identity, ns, name string) {
+	e := s.workflowEntity(w, r, identity, ns, name)
+	if e == nil {
+		return
+	}
+	code, body, err := s.coreCall(r.Context(), http.MethodGet, identity, enginePath(e, ns, name), nil)
+	if err != nil {
+		writeError(w, http.StatusBadGateway, "engine_error", "the workflow engine cannot be reached")
+		return
+	}
+	if code != http.StatusOK {
+		relay(w, code, body)
+		return
+	}
+	var ans struct {
+		Fields   []field `json:"fields"`
+		CanStart bool    `json:"canStart"`
+	}
+	if err := json.Unmarshal(body, &ans); err != nil {
+		writeError(w, http.StatusBadGateway, "engine_error", "malformed answer from the workflow engine")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"workflow": e.item(), "pages": pages(e.Spec.Steps, ans.Fields), "canStart": ans.CanStart})
+}
+
+// pages arranges fields as steps say. A step's unknown field is left out; a
+// field in no step goes on a last page, so none is out of reach.
+func pages(steps []step, fields []field) []page {
+	placed := map[string]bool{}
+	byName := map[string]field{}
+	for _, f := range fields {
+		if n, _ := f["name"].(string); n != "" {
+			byName[n] = f
+		}
+	}
+	out := []page{}
+	for _, st := range steps {
+		p := page{st.Title, []field{}}
+		for _, n := range st.Fields {
+			if f, ok := byName[n]; ok && !placed[n] {
+				placed[n] = true
+				p.Fields = append(p.Fields, f)
+			}
+		}
+		if len(p.Fields) > 0 {
+			out = append(out, p)
+		}
+	}
+	var rest []field
+	for _, f := range fields {
+		if n, _ := f["name"].(string); !placed[n] {
+			rest = append(rest, f)
+		}
+	}
+	if len(rest) > 0 {
+		title := otherPage
+		if len(out) == 0 {
+			title = onlyPage
+		}
+		out = append(out, page{title, rest})
+	}
+	return out
+}
+
+// handleStart hands the run to the engine, which checks the user and the
+// values itself. Only a JSON body is taken, which a form on another site
+// cannot send.
+func (s *server) handleStart(w http.ResponseWriter, r *http.Request, identity, ns, name string) {
+	if t, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type")); t != "application/json" {
+		writeError(w, http.StatusUnsupportedMediaType, "bad_content_type", "the body must be JSON")
+		return
+	}
+	body, err := io.ReadAll(io.LimitReader(r.Body, maxStart))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "bad_request", "the body cannot be read")
+		return
+	}
+	e := s.workflowEntity(w, r, identity, ns, name)
+	if e == nil {
+		return
+	}
+	code, ans, err := s.coreCall(r.Context(), http.MethodPost, identity, enginePath(e, ns, name)+"/runs", body)
+	if err != nil {
+		writeError(w, http.StatusBadGateway, "engine_error", "the workflow engine cannot be reached")
+		return
+	}
+	relay(w, code, ans)
+}
+
+// relay passes on an answer of the engine, which is JSON.
+func relay(w http.ResponseWriter, code int, body []byte) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(code)
+	w.Write(body)
+}
+
+// core_ calls core for the user and returns the status and the body.
+func (s *server) coreCall(ctx context.Context, method, identity, path string, body []byte) (int, []byte, error) {
+	req, err := http.NewRequestWithContext(ctx, method, s.core+path, bytes.NewReader(body))
+	if err != nil {
+		return 0, nil, err
+	}
+	req.Header.Set("Authorization", "Bearer "+s.coreToken)
+	req.Header.Set("X-Kigumi-Identity", identity)
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	resp, err := s.client.Do(req)
+	if err != nil {
+		return 0, nil, err
+	}
+	defer resp.Body.Close()
+	ans, err := io.ReadAll(io.LimitReader(resp.Body, maxAnswer))
+	return resp.StatusCode, ans, err
+}
