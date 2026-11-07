@@ -81,6 +81,7 @@ plugins:
             cards: [catalog-api-docs/summary, catalog/metadata]
           - name: services
             match: { kinds: [component], types: [service] }
+            tabs: [catalog/relations, catalog/dependencies, workflows/workflows, catalog-dagu/workflows]
             cards:
               - [{ ref: catalog/metadata, width: small }, catalog/related]
               - [catalog-dagu/runs]
