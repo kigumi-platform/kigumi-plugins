@@ -84,7 +84,10 @@ catalog-dagu-run { display: block; }
 .edge { fill: none; stroke: color-mix(in oklab, var(--k-muted) 55%, transparent); stroke-width: 1.5; }
 .edge.done { stroke: color-mix(in oklab, var(--k-ok) 70%, transparent); }
 .edge.lit { stroke: var(--k-primary); stroke-width: 2; }
-.node { position: absolute; box-sizing: border-box; width: ${NODE_W}px; height: ${NODE_H}px; display: flex; align-items: center; gap: .55rem; margin: 0; padding: 0 .75rem; text-align: left; font: inherit; font-size: .875rem; color: var(--k-fg); background: light-dark(var(--k-surface, var(--k-bg)), color-mix(in oklab, var(--k-surface, var(--k-bg)), white 5%)); border: 1px solid light-dark(color-mix(in oklab, var(--k-fg) 13%, transparent), color-mix(in oklab, var(--k-fg) 16%, transparent)); border-radius: 8px; cursor: pointer; filter: none; transition: border-color .15s; }
+.edge { transition: opacity .12s; }
+.fit.focus .node:not(.on) { opacity: .3; }
+.fit.focus .edge:not(.lit) { opacity: .12; }
+.node { position: absolute; box-sizing: border-box; width: ${NODE_W}px; height: ${NODE_H}px; display: flex; align-items: center; gap: .55rem; margin: 0; padding: 0 .75rem; text-align: left; font: inherit; font-size: .875rem; color: var(--k-fg); background: light-dark(var(--k-surface, var(--k-bg)), color-mix(in oklab, var(--k-surface, var(--k-bg)), white 5%)); border: 1px solid light-dark(color-mix(in oklab, var(--k-fg) 13%, transparent), color-mix(in oklab, var(--k-fg) 16%, transparent)); border-radius: 8px; cursor: pointer; filter: none; transition: border-color .15s, opacity .12s; }
 .node:hover { border-color: color-mix(in oklab, var(--k-primary) 60%, transparent); }
 .node.t-danger { border-color: color-mix(in oklab, var(--k-danger) 50%, transparent); }
 .node.spin { border-color: color-mix(in oklab, var(--k-info) 55%, transparent); }
@@ -306,6 +309,9 @@ function edgePath(points) {
 class Run extends HTMLElement {
   #run = null;
   #selected = null; // a step's name, or "handler:<kind>"
+  #hovered = null; // the same, for the node under the pointer
+  #keyed = null; // and for the node the keyboard is on
+  #redrawing = false;
   #view = "graph";
   #timer = 0;
   #clock = 0;
@@ -424,6 +430,26 @@ class Run extends HTMLElement {
       if (e.target === canvas || e.target.classList?.contains("graph")) this.#select(null);
     });
     canvas.addEventListener("keydown", (e) => this.#key(e));
+    // What the pointer or keyboard is on is lit, else what is selected. Both
+    // are kept across a redraw, which replaces the nodes.
+    canvas.addEventListener("pointerover", (e) => {
+      if (canvas.classList.contains("panning")) return;
+      this.#hovered = e.target.closest?.(".node")?.dataset.key ?? null;
+      this.#light();
+    });
+    canvas.addEventListener("pointerleave", () => {
+      this.#hovered = null;
+      this.#light();
+    });
+    canvas.addEventListener("focusin", (e) => {
+      this.#keyed = e.target.matches(".node:focus-visible") ? e.target.dataset.key : null;
+      this.#light();
+    });
+    canvas.addEventListener("focusout", () => {
+      if (this.#redrawing) return;
+      this.#keyed = null;
+      this.#light();
+    });
     canvas.addEventListener("wheel", (e) => this.#wheel(e), { passive: false });
     this.#pannable(canvas);
     const zoom = el("div", null, { class: "zoom", role: "group", "aria-label": "Zoom" });
@@ -529,13 +555,36 @@ class Run extends HTMLElement {
     // Redrawing drops the focused step; it is given back, so the keys keep
     // working and Escape does not reach the dialog.
     const focused = canvas.contains(document.activeElement);
+    this.#redrawing = true;
     canvas.replaceChildren(this.#view === "graph" ? this.#graph() : this.#timeline());
+    this.#redrawing = false;
     this.#fit();
     [canvas.scrollLeft, canvas.scrollTop] = keep;
     if (focused) {
-      const n = [...canvas.querySelectorAll("[data-key]")].find((b) => b.dataset.key === this.#selected);
+      const key = this.#keyed ?? this.#selected;
+      const n = [...canvas.querySelectorAll("[data-key]")].find((b) => b.dataset.key === key);
       (n ?? canvas).focus({ preventScroll: true });
     }
+    this.#light();
+  }
+
+  // light marks a step, its edges and the steps at their other ends, and dims
+  // the rest. A handler has no edges, so nothing dims for one.
+  #light() {
+    const wrap = this.#parts.canvas.querySelector(".fit");
+    const graph = wrap?.querySelector(".graph");
+    if (!graph) return;
+    const key = this.#hovered ?? this.#keyed ?? this.#selected;
+    const nodes = [...graph.querySelectorAll(".node")];
+    const on = new Set(nodes.some((n) => n.dataset.key === key) ? [key] : []);
+    for (const e of graph.querySelectorAll(".edge")) {
+      const { from, to } = e.dataset;
+      const lit = on.has(key) && (from === key || to === key);
+      e.classList.toggle("lit", lit);
+      if (lit) on.add(from).add(to);
+    }
+    wrap.classList.toggle("focus", on.size > 0);
+    for (const n of wrap.querySelectorAll(".node")) n.classList.toggle("on", on.has(n.dataset.key));
   }
 
   // fit scales the graph: to #zoom, or, at 0, down to fit the pane (never
@@ -674,7 +723,6 @@ class Run extends HTMLElement {
     const svg = document.createElementNS(NS, "svg");
     svg.setAttribute("width", String(width));
     svg.setAttribute("height", String(height));
-    const sel = this.#selected;
     for (const [p, name, via] of routes) {
       const from = pos.get(p);
       const to = pos.get(name);
@@ -689,8 +737,9 @@ class Run extends HTMLElement {
       const path = document.createElementNS(NS, "path");
       path.setAttribute("d", edgePath(points));
       const parent = this.#step(p);
-      const lit = sel === name || sel === p;
-      path.setAttribute("class", `edge${parent?.status === "succeeded" ? " done" : ""}${lit ? " lit" : ""}`);
+      path.setAttribute("class", `edge${parent?.status === "succeeded" ? " done" : ""}`);
+      path.dataset.from = p;
+      path.dataset.to = name;
       svg.append(path);
     }
     g.append(svg);
