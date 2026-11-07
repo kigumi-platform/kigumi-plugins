@@ -9,23 +9,50 @@
 </p>
 {{if eq (len .Nodes) 1}}<p class="k-muted">No relations.</p>{{else}}
 <div class="graph">
-<svg viewBox="{{.ViewBox}}" style="min-width: {{.MinWidth}}px" role="img" aria-label="Relations of {{$.Entity.Ref}}">
-<defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z"/></marker></defs>
-<g class="edges">
-{{range .Edges}}<line x1="{{.X1}}" y1="{{.Y1}}" x2="{{.X2}}" y2="{{.Y2}}" marker-end="url(#arrow)"/>
-{{end}}</g>
-<g class="labels">
-{{range .Edges}}<text x="{{.LX}}" y="{{.LY}}">{{.Type}}</text>
-{{end}}</g>
-{{range .Nodes}}{{if .Missing}}<g class="node missing {{$.KindClass .Kind}}" transform="translate({{.X}} {{.Y}})"><title>{{.Ref}} (not in catalog)</title>
-<rect x="-84" y="-24" width="168" height="48" rx="8"/><text class="k" y="-5">{{if .Kind}}{{.Kind}} · {{end}}not in catalog</text><text class="n" y="13">{{.Label}}</text></g>
-{{else}}<a href="{{.Href}}/relations{{if eq $.Depth 2}}?depth=2{{end}}"><g class="node{{if .Center}} center{{end}} {{$.KindClass .Kind}}" transform="translate({{.X}} {{.Y}})"><title>{{.Ref}}</title>
-<rect x="-84" y="-24" width="168" height="48" rx="8"/><text class="k" y="-5">{{.Kind}}{{if .Type}} · {{.Type}}{{end}}</text><text class="n" y="13">{{.Label}}</text></g></a>
-{{end}}{{end}}
+<svg viewBox="{{.ViewBox}}" width="{{.Width}}" height="{{.Height}}" role="img" aria-label="Relations of {{$.Entity.Ref}}">
+<defs>
+<marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M1 1 9 5 1 9z"/></marker>
+<marker id="arrow-on" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M1 1 9 5 1 9z"/></marker>
+<symbol id="kind-component" viewBox="0 0 24 24"><path d="M12 3l8 4.500v9L12 21l-8-4.500v-9zM4 7.500l8 4.500 8-4.500M12 12v9"/></symbol>
+<symbol id="kind-api" viewBox="0 0 24 24"><path d="M8 4C6 4 5 5 5 7v2c0 1.500-1 3-2 3 1 0 2 1.500 2 3v2c0 2 1 3 3 3M16 4c2 0 3 1 3 3v2c0 1.500 1 3 2 3-1 0-2 1.500-2 3v2c0 2-1 3-3 3"/></symbol>
+<symbol id="kind-resource" viewBox="0 0 24 24"><ellipse cx="12" cy="5.500" rx="8" ry="3"/><path d="M4 5.500v13c0 1.700 3.600 3 8 3s8-1.300 8-3v-13M4 12c0 1.700 3.600 3 8 3s8-1.300 8-3"/></symbol>
+<symbol id="kind-system" viewBox="0 0 24 24"><path d="M12 3l9 5-9 5-9-5zM3 13l9 5 9-5M3 17l9 5 9-5"/></symbol>
+<symbol id="kind-domain" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3.500 3 3.500 15 0 18M12 3c-3.500 3-3.500 15 0 18"/></symbol>
+<symbol id="kind-group" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.500"/><path d="M2.500 20c.7-4 3.300-6 6.500-6s5.800 2 6.500 6M16 4.700a3.500 3.500 0 010 6.600M18 14.300c2 .8 3.200 2.700 3.500 5.700"/></symbol>
+<symbol id="kind-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21c.8-4.500 4-7 8-7s7.200 2.500 8 7"/></symbol>
+<symbol id="kind-other" viewBox="0 0 24 24"><circle cx="12" cy="12" r="7"/></symbol>
+</defs>
+<g class="viewport">
+{{range .Edges}}<g class="edge{{if .Extra}} extra{{end}}{{if .Labelled}} labelled{{end}}" data-from="{{.From}}" data-to="{{.To}}"><path d="{{.Path}}"/>
+<g class="pill" transform="translate({{.LX}} {{.LY}})"><rect x="{{.Left}}" y="-9" width="{{.LW}}" height="18" rx="9"/><text>{{.Type}}</text></g></g>
+{{end}}{{range .Labels}}<g class="pill group-label" data-type="{{.Type}}" data-refs="{{.Refs}}" transform="translate({{.X}} {{.Y}})"><rect x="{{.Left}}" y="-9" width="{{.W}}" height="18" rx="9"/><text>{{.Text}}</text></g>
+{{end}}{{range .Nodes}}{{if .Missing}}<g class="node missing {{$.KindClass .Kind}}" data-ref="{{.Ref}}" data-kind="{{.Kind}}" tabindex="0" transform="translate({{.X}} {{.Y}})">{{template "graphnode" .}}</g>
+{{else}}<a href="{{.Href}}/relations{{if eq $.Depth 2}}?depth=2{{end}}"><g class="node{{if .Center}} center{{end}} {{$.KindClass .Kind}}" data-ref="{{.Ref}}" data-kind="{{.Kind}}" transform="translate({{.X}} {{.Y}})">{{template "graphnode" .}}</g></a>
+{{end}}{{end}}</g>
 </svg>
+<div class="zoom" role="group" aria-label="Zoom" hidden><button type="button" data-zoom="out" aria-label="Zoom out">−</button><span class="level"></span><button type="button" data-zoom="in" aria-label="Zoom in">+</button><button type="button" data-zoom="fit">Fit</button></div>
+<aside class="graph-side" aria-label="Entity details" tabindex="-1" hidden>
+<button type="button" class="graph-close" aria-label="Close details">×</button>
+{{range .Nodes}}<section data-ref="{{.Ref}}" hidden>
+<p><span class="k-badge kind {{$.KindClass .Kind}}">{{if .Kind}}{{.Kind}}{{else}}Unknown{{end}}</span></p>
+<h2>{{.Title}}</h2>
+{{if .Missing}}<p class="k-muted">Not in the catalog.</p>{{end}}
+{{if .Description}}<p>{{.Description}}</p>{{end}}
+<dl>
+<dt>Ref</dt><dd>{{.Ref}}</dd>
+{{if .Type}}<dt>Type</dt><dd>{{.Type}}</dd>{{end}}
+{{if .Lifecycle}}<dt>Lifecycle</dt><dd>{{.Lifecycle}}</dd>{{end}}
+{{if .Owner}}<dt>Owner</dt><dd>{{if .OwnerHref}}<a href="{{.OwnerHref}}">{{.Owner}}</a>{{else}}{{.Owner}}{{end}}</dd>{{end}}
+</dl>
+{{if .Href}}<p class="graph-actions"><a href="{{.Href}}">Open</a>{{if not .Center}}<a href="{{.Href}}/relations{{if eq $.Depth 2}}?depth=2{{end}}">Explore from here</a>{{end}}</p>{{end}}
+</section>
+{{end}}</aside>
 </div>
 {{if .Hidden}}<p class="k-muted">{{.Hidden}} more not shown; open an entity to explore from there.</p>{{end}}
-<p class="legend">{{range .Kinds}}<span class="k-badge kind {{$.KindClass .}}">{{.}}</span> {{end}}</p>
+<p class="legend">{{range .Kinds}}<button type="button" class="k-badge kind {{$.KindClass .}}" data-kind="{{.}}" aria-pressed="true">{{.}}</button> {{end}}</p>
 {{end}}
 {{end}}
 {{end}}
+{{define "graphnode"}}<title>{{.Ref}}{{if .Missing}} (not in catalog){{end}}</title>
+<rect class="card-box" x="-108" y="-26" width="216" height="52" rx="8"/><rect class="tile" x="-98" y="-16" width="32" height="32" rx="7"/><use href="#{{.Icon}}" class="icon" x="-91" y="-9" width="18" height="18"/>
+<text class="n" x="-56" y="-5">{{.Label}}</text><text class="k" x="-56" y="12">{{if .Missing}}{{if .Kind}}{{.Kind}} · {{end}}not in catalog{{else}}{{.Kind}}{{if .Type}} · {{.Type}}{{end}}{{end}}</text>{{end}}

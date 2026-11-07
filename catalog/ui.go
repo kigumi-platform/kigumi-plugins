@@ -577,7 +577,9 @@ var knownKinds = map[string]bool{"component": true, "api": true, "resource": tru
 	"domain": true, "group": true, "user": true}
 
 // KindClass is the CSS class that colours an entity of kind.
-func (v *view) KindClass(kind string) string {
+func (v *view) KindClass(kind string) string { return kindClass(kind) }
+
+func kindClass(kind string) string {
 	if k := strings.ToLower(kind); knownKinds[k] {
 		return "kind-" + k
 	}

@@ -61,9 +61,25 @@ func TestGraphDepth(t *testing.T) {
 			t.Errorf("missing edge %s in %v", e, edges)
 		}
 	}
-	// One edge per node besides the centre, none between two neighbours.
-	if len(edges) != len(g.Nodes)-1 || edges["system:default/shop ownedBy group:default/team-a"] {
-		t.Errorf("edges: %v", edges)
+	// One main edge per node besides the centre; others between neighbours
+	// stay in the background.
+	main := 0
+	for _, e := range g.Edges {
+		if !e.Extra {
+			main++
+		} else if e.from.Center || e.to.Center {
+			t.Errorf("extra edge at the centre: %+v", e)
+		}
+	}
+	if main != len(g.Nodes)-1 {
+		t.Errorf("main edges %d of %d nodes", main, len(g.Nodes))
+	}
+	if !edges["system:default/shop ownedBy group:default/team-a"] {
+		t.Errorf("edge between neighbours missing: %v", edges)
+	}
+	// What it points at goes right, what points at it left.
+	if n := got["group:default/team-a"]; n.X <= 0 {
+		t.Errorf("owner at %g", n.X)
 	}
 	if strings.Join(g.Kinds, ",") != "API,Component,Group,Resource,System" {
 		t.Errorf("kinds %v", g.Kinds)
@@ -77,6 +93,44 @@ func TestGraphDepth(t *testing.T) {
 		}
 	}
 	noOverlap(t, g)
+}
+
+func TestGraphSides(t *testing.T) {
+	x := relIndex(t, `---
+apiVersion: kigumi/v1
+kind: Component
+metadata: {name: consumer}
+spec: {dependsOn: [payments]}
+---
+apiVersion: kigumi/v1
+kind: Component
+metadata: {name: consumer2}
+spec: {dependsOn: [consumer]}
+`)
+	g := buildGraph(x, &readSet{}, x.get("component:default/payments"), 2, "/catalog")
+	got := nodeRefs(g)
+	if a, b := got["component:default/consumer"], got["component:default/consumer2"]; a == nil || b == nil || a.X >= 0 || b.X >= a.X {
+		t.Fatalf("what depends on the entity goes left, further at two hops: %+v %+v", a, b)
+	}
+	noOverlap(t, g)
+}
+
+func TestGraphGroupsLabels(t *testing.T) {
+	var b strings.Builder
+	b.WriteString("---\napiVersion: kigumi/v1\nkind: Group\nmetadata: {name: big}\nspec:\n  members: [u0, u1, u2]\n")
+	for i := range 3 {
+		fmt.Fprintf(&b, "---\napiVersion: kigumi/v1\nkind: User\nmetadata: {name: u%d}\nspec: {}\n", i)
+	}
+	x := relIndex(t, b.String())
+	g := buildGraph(x, &readSet{}, x.get("group:default/big"), 1, "/catalog")
+	if len(g.Labels) != 1 || !strings.HasSuffix(g.Labels[0].Text, " ×3") || len(strings.Fields(g.Labels[0].Refs)) != 3 {
+		t.Fatalf("labels %+v", g.Labels)
+	}
+	for _, e := range g.Edges {
+		if e.Labelled {
+			t.Errorf("grouped edge has its own label: %+v", e)
+		}
+	}
 }
 
 func noOverlap(t *testing.T, g *graphView) {

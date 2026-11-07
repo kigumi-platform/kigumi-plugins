@@ -6,26 +6,24 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"unicode/utf8"
 )
 
-// The relations graph is laid out here and drawn as SVG by
-// templates/relations.html: the entity in the middle, entities one relation
-// away on a ring around it, two away on an outer ring next to the entity that
-// led to them.
+// The relations graph is laid out here, drawn as SVG by
+// templates/relations.html and made interactive by web/graph.js: the entity
+// in the middle, what points at it in columns to its left, what it points at
+// to its right, each entity next to the one that led to it.
 
 const (
 	maxGraphNodes = 40
-	nodeW, nodeH  = 168.0, 48.0
-	// nodeGap is the least distance between the centres of two nodes on a
-	// ring: over the node's diagonal, so they never overlap whichever way they
-	// sit from each other, with room for the edges between.
-	nodeGap     = 200.0
-	ringStep    = 240.0
-	graphMargin = 24.0
-	// stretchX widens the rings into ellipses: nodes are wider than tall, and
-	// edges to the sides need room for their labels.
-	stretchX = 1.5
-	nameMax  = 22 // runes of the name shown in a node
+	nodeW, nodeH  = 216.0, 52.0
+	// colGap leaves room between columns for the edges and their labels.
+	colGap = 150.0
+	rowGap = 20.0
+	// graphMargin clears the arcs between entities in the outer columns.
+	graphMargin = 72.0
+	nameMax     = 20 // runes of the name shown in a node
+	typeMax     = 14 // and of its type
 )
 
 // canonical maps the reverse type of each relation pair to its forward type,
@@ -42,31 +40,58 @@ var canonical = map[string]string{
 
 type graphNode struct {
 	Ref, Kind, Name, Label, Type, Href string
-	X, Y                               float64
-	Center, Missing                    bool
+	// Title, Description, Lifecycle and Owner are for the node's details.
+	Title, Description, Lifecycle string
+	Owner, OwnerHref              string
+	X, Y                          float64
+	Center, Missing               bool
 
-	depth  int
-	parent *graphNode
-	kids   []*graphNode
-	weight float64
-	a0, a1 float64 // the angle sector given to this node and its children
-	angle  float64
+	depth    int
+	parent   *graphNode
+	kids     []*graphNode
+	side     float64 // -1 left of the centre, 1 right of it
+	relation string  // the label of the edge from parent
 }
 
+// Icon is the id of the node's symbol, named as its kind's class; for templates.
+func (n *graphNode) Icon() string { return kindClass(n.Kind) }
+
+// graphEdge is an arrow. Extra edges join entities that are each reached
+// another way, and stay in the background. Labelled edges show their label;
+// the others show it when they are in focus.
 type graphEdge struct {
-	Type                   string
-	X1, Y1, X2, Y2, LX, LY float64
+	Type, Path string
+	LX, LY, LW float64
+	Extra      bool
+	Labelled   bool
 
 	from, to *graphNode
 }
 
+// Left is where the label's pill starts; for templates.
+func (e graphEdge) Left() float64 { return -e.LW / 2 }
+
+// From and To are the ends' refs; for templates.
+func (e graphEdge) From() string { return e.from.Ref }
+func (e graphEdge) To() string   { return e.to.Ref }
+
+// graphLabel names the edges from one entity that share a relation, in place
+// of a label on each. Refs are the entities they lead to.
+type graphLabel struct {
+	Type, Text, Refs string
+	X, Y, W          float64
+}
+
+// Left is where the pill starts; for templates.
+func (l graphLabel) Left() float64 { return -l.W / 2 }
+
 type graphView struct {
-	Nodes   []*graphNode
-	Edges   []graphEdge
-	ViewBox string
-	// MinWidth keeps big graphs legible: the box scrolls instead of shrinking
-	// the drawing below it.
-	MinWidth float64
+	Nodes  []*graphNode
+	Edges  []graphEdge
+	Labels []graphLabel
+	// ViewBox is the drawing's bounds, Width and Height its natural size.
+	ViewBox       string
+	Width, Height float64
 	// Kinds present, for the legend; Hidden counts entities left out at the cap.
 	Kinds  []string
 	Hidden int
@@ -104,7 +129,7 @@ func neighbourhood(x *index, e *Entity, hops, limit int) []*Entity {
 // relations deep, and lays the result out.
 func buildGraph(x *index, rs *readSet, center *Entity, depth int, prefix string) *graphView {
 	g := &graphView{}
-	root := newGraphNode(center, prefix)
+	root := newGraphNode(x, rs, center, prefix)
 	root.Center = true
 	nodes := map[string]*graphNode{root.Ref: root}
 	order := []*graphNode{root}
@@ -131,7 +156,7 @@ func buildGraph(x *index, rs *readSet, center *Entity, depth int, prefix string)
 				if t == nil {
 					c = missingNode(rel.TargetRef)
 				} else {
-					c = newGraphNode(t, prefix)
+					c = newGraphNode(x, rs, t, prefix)
 				}
 				c.depth, c.parent = d, n
 				n.kids = append(n.kids, c)
@@ -143,16 +168,44 @@ func buildGraph(x *index, rs *readSet, center *Entity, depth int, prefix string)
 		frontier = next
 	}
 
-	// One edge per node, to the node it was reached from: edges between
-	// neighbours (all owned by the same group, say) would cross the drawing.
+	// An edge to each node from the one it was reached from, which decide the
+	// layout, then the other relations between the nodes.
+	joined := map[[2]string]bool{}
 	for _, n := range order[1:] {
-		g.Edges = append(g.Edges, treeEdge(x, n.parent, n))
+		e := treeEdge(x, n.parent, n)
+		n.relation = e.Type
+		switch {
+		case n.parent != root:
+			n.side = n.parent.side
+		case e.from == root:
+			n.side = 1
+		default:
+			n.side = -1
+		}
+		joined[pair(n.Ref, n.parent.Ref)] = true
+		g.Edges = append(g.Edges, e)
+	}
+	for _, n := range order {
+		if n.Missing {
+			continue
+		}
+		for _, rel := range x.get(n.Ref).Relations {
+			t := nodes[rel.TargetRef]
+			if t == nil || t == n || joined[pair(n.Ref, t.Ref)] {
+				continue
+			}
+			joined[pair(n.Ref, t.Ref)] = true
+			e := treeEdge(x, n, t)
+			e.Extra = true
+			g.Edges = append(g.Edges, e)
+		}
 	}
 
-	layout(root, order)
+	layout(root)
 	for i := range g.Edges {
 		g.Edges[i].place()
 	}
+	g.label()
 
 	kinds := map[string]bool{}
 	for _, n := range order {
@@ -169,13 +222,36 @@ func buildGraph(x *index, rs *readSet, center *Entity, depth int, prefix string)
 	return g
 }
 
-func newGraphNode(e *Entity, prefix string) *graphNode {
-	label := e.Metadata.Title
-	if label == "" {
-		label = e.Metadata.Name
+// pair is the two refs in a fixed order, to name the link between them.
+func pair(a, b string) [2]string {
+	if a > b {
+		a, b = b, a
 	}
-	typ, _ := e.Spec["type"].(string)
-	return &graphNode{Ref: e.Ref(), Kind: e.Kind, Name: e.Metadata.Name, Label: shorten(label), Type: shorten(typ), Href: entityHref(prefix, e)}
+	return [2]string{a, b}
+}
+
+func newGraphNode(x *index, rs *readSet, e *Entity, prefix string) *graphNode {
+	title := e.Metadata.Title
+	if title == "" {
+		title = e.Metadata.Name
+	}
+	typ := specString(e, "type")
+	n := &graphNode{Ref: e.Ref(), Kind: e.Kind, Name: e.Metadata.Name, Label: shorten(title, nameMax), Type: shorten(typ, typeMax),
+		Href: entityHref(prefix, e), Title: title, Description: e.Metadata.Description, Lifecycle: specString(e, "lifecycle")}
+	// An owner the user may not read is left out, as in redact.
+	for _, rel := range e.Relations {
+		if rel.Type != "ownedBy" {
+			continue
+		}
+		o := x.get(rel.TargetRef)
+		if o == nil {
+			n.Owner = rel.TargetRef
+		} else if rs.can(o) {
+			n.Owner, n.OwnerHref = o.Ref(), entityHref(prefix, o)
+		}
+		break
+	}
+	return n
 }
 
 func missingNode(ref string) *graphNode {
@@ -186,15 +262,15 @@ func missingNode(ref string) *graphNode {
 	if i := strings.LastIndex(ref, "/"); i >= 0 {
 		name = ref[i+1:]
 	}
-	return &graphNode{Ref: ref, Kind: kind, Name: name, Label: shorten(name), Missing: true}
+	return &graphNode{Ref: ref, Kind: kind, Name: name, Label: shorten(name, nameMax), Title: name, Missing: true}
 }
 
-func shorten(s string) string {
+func shorten(s string, limit int) string {
 	r := []rune(s)
-	if len(r) <= nameMax {
+	if len(r) <= limit {
 		return s
 	}
-	return string(r[:nameMax-1]) + "…"
+	return string(r[:limit-1]) + "…"
 }
 
 // treeEdge is the edge between parent and child, labelled with the
@@ -221,87 +297,133 @@ func treeEdge(x *index, parent, child *graphNode) graphEdge {
 	return e
 }
 
-// place sets the line from the border of one node to the other's, once the
-// nodes are laid out, ending a little short so the arrowhead shows.
+// place sets the edge's curve, once the nodes are laid out: from the side of
+// one node to the facing side of the other, or for two in one column an arc
+// on the side away from the centre. It ends a little short for the arrowhead.
 func (e *graphEdge) place() {
 	a, b := e.from, e.to
-	dx, dy := b.X-a.X, b.Y-a.Y
-	ta, tb := borderT(dx, dy, 2), borderT(dx, dy, 6)
-	e.X1, e.Y1 = round1(a.X+dx*ta), round1(a.Y+dy*ta)
-	e.X2, e.Y2 = round1(b.X-dx*tb), round1(b.Y-dy*tb)
-	e.LX, e.LY = round1(a.X+dx/2), round1(a.Y+dy/2)
+	if a.X == b.X {
+		s := a.side
+		if s == 0 {
+			s = 1
+		}
+		x := a.X + s*nodeW/2
+		d := s * math.Min(graphMargin-12, 28+math.Abs(b.Y-a.Y)/6)
+		e.Path = fmt.Sprintf("M%g %g C%g %g %g %g %g %g", round1(x), a.Y, round1(x+d), a.Y, round1(x+d), b.Y, round1(x+2*s), b.Y)
+		e.LX, e.LY = round1(x+d*.75), round1((a.Y+b.Y)/2)
+	} else {
+		s := 1.0
+		if b.X < a.X {
+			s = -1
+		}
+		x1, x2 := a.X+s*nodeW/2, b.X-s*(nodeW/2+2)
+		c := (x2 - x1) / 2
+		e.Path = fmt.Sprintf("M%g %g C%g %g %g %g %g %g", round1(x1), a.Y, round1(x1+c), a.Y, round1(x2-c), b.Y, round1(x2), b.Y)
+		e.LX, e.LY = round1((x1+x2)/2), round1((a.Y+b.Y)/2)
+	}
+	e.LW = labelWidth(e.Type)
 }
 
-// borderT is the fraction of (dx, dy) from a node's centre to its border, plus pad.
-func borderT(dx, dy, pad float64) float64 {
-	t := math.Inf(1)
-	if dx != 0 {
-		t = math.Min(t, (nodeW/2+pad)/math.Abs(dx))
-	}
-	if dy != 0 {
-		t = math.Min(t, (nodeH/2+pad)/math.Abs(dy))
-	}
-	if math.IsInf(t, 1) || t > 0.5 {
-		return 0.5
-	}
-	return t
+// labelWidth is the width of the pill around text, near enough.
+func labelWidth(text string) float64 {
+	return float64(utf8.RuneCountInString(text))*6 + 14
 }
 
-// layout places the nodes on rings around root. Each node gets a sector of
-// the circle in proportion to how many descendants it has, and its children
-// share that sector, so subtrees stay together. Each ring is then made large
-// enough that its two closest nodes are nodeGap apart.
-func layout(root *graphNode, order []*graphNode) {
-	var weigh func(n *graphNode) float64
-	weigh = func(n *graphNode) float64 {
-		n.weight = 0
-		for _, k := range n.kids {
-			n.weight += weigh(k)
-		}
-		n.weight = math.Max(n.weight, 1)
-		return n.weight
+// label picks what shows a label: one for the edges from an entity that share
+// a relation, else the edge itself. Extra edges have none until in focus.
+func (g *graphView) label() {
+	type key struct {
+		parent *graphNode
+		side   float64
+		typ    string
 	}
-	weigh(root)
-
-	root.a0, root.a1 = -math.Pi/2, 3*math.Pi/2
-	var sector func(n *graphNode)
-	sector = func(n *graphNode) {
-		a := n.a0
-		for _, k := range n.kids {
-			span := (n.a1 - n.a0) * k.weight / n.weight
-			k.a0, k.a1, k.angle = a, a+span, a+span/2
-			a += span
-			sector(k)
-		}
-	}
-	sector(root)
-	if len(root.kids) == 1 {
-		root.kids[0].angle = 0 // a single neighbour sits to the right
-	}
-
-	rings := map[int][]float64{}
-	for _, n := range order[1:] {
-		rings[n.depth] = append(rings[n.depth], n.angle)
-	}
-	radius := map[int]float64{0: 0}
-	for d := 1; len(rings[d]) > 0; d++ {
-		radius[d] = radius[d-1] + ringStep
-		as := rings[d]
-		if len(as) < 2 {
+	groups := map[key][]int{}
+	var keys []key
+	for i := range g.Edges {
+		e := &g.Edges[i]
+		if e.Extra {
 			continue
 		}
-		sort.Float64s(as)
-		gap := as[0] + 2*math.Pi - as[len(as)-1]
-		for i := 1; i < len(as); i++ {
-			gap = math.Min(gap, as[i]-as[i-1])
+		child := e.to
+		if child.parent != e.from {
+			child = e.from
 		}
-		// The chord between the closest two is 2r·sin(gap/2).
-		if gap < math.Pi {
-			radius[d] = math.Max(radius[d], nodeGap/(2*math.Sin(gap/2)))
+		k := key{child.parent, child.side, e.Type}
+		if groups[k] == nil {
+			keys = append(keys, k)
 		}
+		groups[k] = append(groups[k], i)
 	}
-	for _, n := range order[1:] {
-		n.X, n.Y = round1(stretchX*radius[n.depth]*math.Cos(n.angle)), round1(radius[n.depth]*math.Sin(n.angle))
+	for _, k := range keys {
+		idx := groups[k]
+		if len(idx) == 1 {
+			g.Edges[idx[0]].Labelled = true
+			continue
+		}
+		var x, y float64
+		refs := make([]string, 0, len(idx))
+		for _, i := range idx {
+			e := g.Edges[i]
+			x, y = x+e.LX, y+e.LY
+			if e.from == k.parent {
+				refs = append(refs, e.to.Ref)
+			} else {
+				refs = append(refs, e.from.Ref)
+			}
+		}
+		n := float64(len(idx))
+		text := fmt.Sprintf("%s ×%d", k.typ, len(idx))
+		g.Labels = append(g.Labels, graphLabel{Type: k.typ, Text: text, Refs: strings.Join(refs, " "), X: round1(x / n), Y: round1(y / n), W: labelWidth(text)})
+	}
+}
+
+// layout places the nodes in columns, a column for each step from root, each
+// side of it on its own. A node with no children takes the next row of its
+// side and one with children sits level with the middle of them, so what it
+// leads to stays beside it and no two nodes in a column meet. The children of
+// a node are in order of relation, so that those sharing one are together.
+func layout(root *graphNode) {
+	for _, side := range []float64{-1, 1} {
+		var first []*graphNode
+		for _, k := range root.kids {
+			if k.side == side {
+				first = append(first, k)
+			}
+		}
+		if len(first) == 0 {
+			continue
+		}
+		row := 0.0
+		var place func(kids []*graphNode)
+		place = func(kids []*graphNode) {
+			sort.SliceStable(kids, func(i, j int) bool {
+				if kids[i].relation != kids[j].relation {
+					return kids[i].relation < kids[j].relation
+				}
+				return kids[i].Ref < kids[j].Ref
+			})
+			for _, n := range kids {
+				n.X = side * float64(n.depth) * (nodeW + colGap)
+				if len(n.kids) == 0 {
+					n.Y = row
+					row += nodeH + rowGap
+					continue
+				}
+				place(n.kids)
+				n.Y = (n.kids[0].Y + n.kids[len(n.kids)-1].Y) / 2
+			}
+		}
+		place(first)
+		// Level with root, which sits at 0.
+		mid := (first[0].Y + first[len(first)-1].Y) / 2
+		var shift func(kids []*graphNode)
+		shift = func(kids []*graphNode) {
+			for _, n := range kids {
+				n.Y = round1(n.Y - mid)
+				shift(n.kids)
+			}
+		}
+		shift(first)
 	}
 }
 
@@ -315,7 +437,6 @@ func (g *graphView) frame() {
 		minY, maxY = math.Min(minY, n.Y), math.Max(maxY, n.Y)
 	}
 	x0, y0 := minX-nodeW/2-graphMargin, minY-nodeH/2-graphMargin
-	w, h := maxX-minX+nodeW+2*graphMargin, maxY-minY+nodeH+2*graphMargin
-	g.ViewBox = fmt.Sprintf("%g %g %g %g", round1(x0), round1(y0), round1(w), round1(h))
-	g.MinWidth = round1(math.Min(w, math.Max(640, w*0.55)))
+	g.Width, g.Height = round1(maxX-minX+nodeW+2*graphMargin), round1(maxY-minY+nodeH+2*graphMargin)
+	g.ViewBox = fmt.Sprintf("%g %g %g %g", round1(x0), round1(y0), g.Width, g.Height)
 }

@@ -227,7 +227,7 @@ func TestUIRelations(t *testing.T) {
 		`<svg viewBox=`, `role="img" aria-label="Relations of component:default/payments"`,
 		`<g class="node center kind-component"`, `<a href="/catalog/group/default/team-a/relations"><g class="node kind-group"`,
 		`<g class="node missing kind-api"`, `<title>api:default/bank-api (not in catalog)</title>`,
-		`>ownedBy</text>`, `>dependsOn</text>`, `marker-end="url(#arrow)"`,
+		`>ownedBy</text>`, `>dependsOn</text>`, `<marker id="arrow"`,
 		`<a href="/catalog/component/default/payments/relations" aria-current="page">1 hop</a>`,
 		`<span class="k-badge kind kind-resource">Resource</span>`,
 	} {

@@ -10,6 +10,7 @@ in brackets when the title is more than a change of case of it. */}}
 <title>{{template "title" .}} - Catalog</title>
 <link rel="stylesheet" href="/_kigumi/ui/kit.css">
 <script type="module" blocking="render" src="/_kigumi/ui/shell.js"></script>
+{{if .Graph}}<script type="module" src="{{.Prefix}}/assets/graph.js"></script>{{end}}
 {{if .Loader}}<script type="module" src="{{.Prefix}}/assets/extensions.js"></script>
 <script type="application/json" id="k-entity" data-ref="{{.Entity.Ref}}" data-catalog="{{.Prefix}}">{{.Entity}}</script>
 {{end}}<style>
@@ -46,18 +47,60 @@ in brackets when the title is more than a change of case of it. */}}
   border-color: color-mix(in oklab, var(--c) 40%, var(--k-line)); }
 .graph-depth a { padding: .15rem .6rem; border-radius: 999px; font-size: .875rem; }
 .graph-depth a[aria-current] { color: var(--k-primary-fg); background: var(--k-primary); text-decoration: none; }
-.graph { overflow-x: auto; margin: 0 0 var(--k-gap); padding: .5rem; background: var(--k-surface); border: 1px solid var(--k-line); border-radius: var(--k-radius); }
-.graph svg { display: block; width: 100%; height: auto; font-family: var(--k-font); }
-.graph .edges line { stroke: color-mix(in oklab, var(--k-muted) 70%, var(--k-line)); stroke-width: 1.5; }
-.graph marker path { fill: color-mix(in oklab, var(--k-muted) 70%, var(--k-line)); }
-.graph .labels text { font-size: 11px; fill: var(--k-muted); text-anchor: middle; dominant-baseline: middle;
-  paint-order: stroke; stroke: var(--k-surface); stroke-width: 5px; stroke-linejoin: round; }
-.graph .node rect { fill: color-mix(in oklab, var(--c) 10%, var(--k-surface)); stroke: var(--c); stroke-width: 1.5; }
-.graph .node.center rect { fill: color-mix(in oklab, var(--c) 24%, var(--k-surface)); stroke-width: 3; }
-.graph .node.missing rect { fill: var(--k-surface); stroke-dasharray: 5 4; }
-.graph .node text { text-anchor: middle; dominant-baseline: middle; }
-.graph .node .k { font-size: 10.5px; font-weight: 600; letter-spacing: .02em; fill: color-mix(in oklab, var(--c) 72%, var(--k-fg)); }
-.graph .node .n { font-size: 13px; font-weight: 500; fill: var(--k-fg); }
+.graph { position: relative; display: flex; overflow: auto; height: clamp(26rem, 68vh, 46rem); margin: 0 0 var(--k-gap); background-color: var(--k-surface); background-image: radial-gradient(color-mix(in oklab, var(--k-line) 80%, transparent) 1px, transparent 1px); background-size: 18px 18px; border: 1px solid var(--k-line); border-radius: var(--k-radius); }
+.graph svg { display: block; flex: none; font-family: var(--k-font); }
+.graph svg:focus { outline: none; }
+.graph.live { overflow: hidden; cursor: grab; touch-action: none; }
+.graph.live.panning { cursor: grabbing; user-select: none; }
+.graph.live svg { width: 100%; height: 100%; }
+.graph .edge path { fill: none; stroke: color-mix(in oklab, var(--k-muted) 60%, var(--k-line)); stroke-width: 1.25; marker-end: url(#arrow); transition: opacity .12s; }
+.graph .edge.extra { display: none; }
+.graph .edge.extra.on { display: inline; }
+.graph .edge.extra path { stroke-dasharray: 3 4; }
+.graph #arrow path { fill: color-mix(in oklab, var(--k-muted) 60%, var(--k-line)); }
+.graph #arrow-on path { fill: var(--k-primary); }
+.graph .pill rect { fill: var(--k-surface); stroke: var(--k-line); }
+.graph .pill text { font-size: 10.5px; fill: var(--k-muted); text-anchor: middle; dominant-baseline: central; }
+.graph .edge .pill { display: none; }
+.graph .edge.labelled .pill { display: inline; }
+.graph .node { cursor: pointer; transition: opacity .12s; }
+.graph .node:focus { outline: none; }
+.graph .card-box { fill: light-dark(var(--k-surface), color-mix(in oklab, var(--k-surface), white 5%)); stroke: light-dark(color-mix(in oklab, var(--k-fg) 13%, transparent), color-mix(in oklab, var(--k-fg) 16%, transparent)); filter: drop-shadow(0 1px 2px light-dark(rgb(0 0 0 / .06), rgb(0 0 0 / .4))); }
+.graph .tile { fill: color-mix(in oklab, var(--c) 16%, transparent); }
+.graph .icon { fill: none; stroke: color-mix(in oklab, var(--c) 78%, var(--k-fg)); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.graph .node .n { font-size: 13px; font-weight: 600; fill: var(--k-fg); }
+.graph .node .k { font-size: 11px; fill: var(--k-muted); }
+.graph .node:hover .card-box, .graph a:focus-visible .card-box, .graph .node:focus-visible .card-box { stroke: color-mix(in oklab, var(--k-primary) 60%, transparent); }
+.graph .node.center .card-box, .graph .node.selected .card-box { stroke: var(--k-primary); stroke-width: 2; }
+.graph .node.missing .card-box { fill: transparent; stroke-dasharray: 5 4; }
+.graph a:focus { outline: none; }
+.graph.focus .node:not(.on) { opacity: .3; }
+.graph.focus .edge:not(.on) { opacity: .12; }
+.graph.focus .group-label { display: none; }
+.graph.focus .edge.on .pill { display: inline; }
+.graph .edge.on path { stroke: var(--k-primary); stroke-width: 1.75; opacity: 1; marker-end: url(#arrow-on); }
+.graph .edge.on .pill rect { stroke: color-mix(in oklab, var(--k-primary) 50%, var(--k-line)); }
+.graph .edge.on .pill text { fill: var(--k-fg); }
+.graph .off { display: none; }
+.graph .zoom { position: absolute; right: .75rem; bottom: .75rem; display: inline-flex; align-items: center; background: var(--k-surface); border: 1px solid var(--k-line); border-radius: var(--k-radius); box-shadow: 0 2px 8px rgb(0 0 0 / .12); overflow: hidden; cursor: default; }
+.graph .zoom[hidden] { display: none; }
+.graph:has(.graph-side:not([hidden])) .zoom { right: 21rem; }
+.graph .zoom button { min-width: 2rem; margin: 0; padding: .3rem .55rem; font: inherit; font-size: .85rem; color: var(--k-fg); background: none; border: 0; border-radius: 0; cursor: pointer; filter: none; }
+.graph .zoom button:hover:enabled { background: var(--k-soft); }
+.graph .zoom button:disabled { color: var(--k-muted); opacity: .6; cursor: default; }
+.graph .zoom .level { min-width: 3.4rem; font-size: .85rem; text-align: center; font-variant-numeric: tabular-nums; }
+.graph-side { position: absolute; top: .75rem; right: .75rem; bottom: .75rem; overflow: auto; width: min(19.5rem, calc(100% - 1.5rem)); padding: .9rem 1rem; background: var(--k-surface); border: 1px solid var(--k-line); border-radius: var(--k-radius); box-shadow: 0 4px 16px rgb(0 0 0 / .18); cursor: default; }
+.graph-side[hidden] { display: none; }
+.graph-side:focus { outline: none; }
+.graph-side h2 { margin: .5rem 0 .4rem; font-size: 1.05rem; overflow-wrap: anywhere; }
+.graph-side p { margin: 0 0 .6rem; font-size: .875rem; }
+.graph-side dl { margin: .6rem 0; font-size: .85rem; }
+.graph-side dd { overflow-wrap: anywhere; }
+.graph-close { position: absolute; top: .5rem; right: .5rem; margin: 0; padding: .1rem .5rem; font-size: 1.15rem; line-height: 1.2; color: var(--k-muted); background: transparent; border: 0; cursor: pointer; filter: none; }
+.graph-close:hover { color: var(--k-fg); }
+.graph-actions { display: flex; flex-wrap: wrap; gap: .75rem; }
+.legend button.k-badge { margin: 0 .15rem .15rem 0; font: inherit; font-size: .8rem; cursor: pointer; filter: none; }
+.legend button.k-badge[aria-pressed="false"] { opacity: .45; text-decoration: line-through; }
 .graph a:hover rect, .graph a:focus-visible rect { stroke-width: 3; }
 .graph a:focus { outline: none; }
 .legend .k-badge { margin-right: .35rem; }
