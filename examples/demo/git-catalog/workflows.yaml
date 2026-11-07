@@ -11,6 +11,9 @@ spec:
   owner: dev
   engine: workflow-dagu
   workflow: create-service
+  labels:
+    service: "{values.NAME}"
+    env: "{values.ENV}"
   steps:
     - {title: Service, fields: [NAME, LANGUAGE]}
     - {title: Deploy, fields: [ENV, REPLICAS, PUBLIC]}
@@ -27,3 +30,6 @@ spec:
   owner: dev
   engine: workflow-dagu
   workflow: restart-service
+  labels:
+    service: "{values.SERVICE}"
+    env: prod
