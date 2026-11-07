@@ -28,7 +28,10 @@ in brackets when the title is more than a change of case of it. */}}
 .filter-actions button { padding: .3rem .8rem; font-size: .875rem; }
 @media (min-width: 900px) {
   .entity-list { grid-template-columns: 14.5rem minmax(0, 1fr); }
-  .filters { padding: .9rem; }
+  /* Stays in view below the shell's top bar while the table scrolls, and
+     scrolls on its own when taller than the window. */
+  .filters { padding: .9rem; position: sticky; top: calc(var(--k-shell-bar, 0px) + var(--k-gap));
+    max-height: calc(100dvh - var(--k-shell-bar, 0px) - 2 * var(--k-gap)); overflow-y: auto; }
   .filters > summary { cursor: default; pointer-events: none; list-style: none; color: var(--k-muted);
     font-size: .75rem; letter-spacing: .04em; text-transform: uppercase; }
   .filters > summary::-webkit-details-marker { display: none; }
