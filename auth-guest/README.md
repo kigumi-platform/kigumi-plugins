@@ -21,6 +21,7 @@ Core asks this plugin about requests no other provider recognised (the manifest 
 |---|---|---|---|
 | `mode` | `optional` or `auto` | `optional` | See above. |
 | `label` | string, 1 to 64 characters | `Continue as guest` | Text of the button on the sign-in chooser (manifest `auth.label`). |
+| `icon` | one of the shell's icon names (`key`, `lock`, `shield`, `user`, `cloud`, ...) | `user` | Icon of this login on the sign-in chooser (manifest `auth.icon`). |
 | `sessionTTL` | string (Go duration, at least `1s`) | `12h` | How long a guest cookie lasts. Lowering it ends cookies already issued. |
 | `secureCookie` | boolean | `false` | Mark the cookie `Secure`. Set `true` behind HTTPS. |
 

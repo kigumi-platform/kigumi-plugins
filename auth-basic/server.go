@@ -11,6 +11,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -23,13 +24,19 @@ const (
 	pluginVersion = "0.1.0"
 	defaultTTL    = 12 * time.Hour
 	defaultLabel  = "Username and password"
+	defaultIcon   = "lock"
 	maxBodyBytes  = 1 << 20
 )
+
+// icons are the names an icon may have: those in the shell's sprite.
+var icons = []string{"home", "list", "shield", "users", "user", "settings", "box", "book", "code",
+	"database", "git-branch", "rocket", "chart", "key", "lock", "search", "server", "cloud", "file", "layers"}
 
 type config struct {
 	SessionTTL   time.Duration
 	SecureCookie bool
 	Label        string
+	Icon         string
 }
 
 type server struct {
@@ -111,6 +118,7 @@ func parseConfig(raw []byte) (*config, error) {
 		SessionTTL   *string `json:"sessionTTL"`
 		SecureCookie *bool   `json:"secureCookie"`
 		Label        *string `json:"label"`
+		Icon         *string `json:"icon"`
 	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
@@ -120,7 +128,7 @@ func parseConfig(raw []byte) (*config, error) {
 	if dec.More() {
 		return nil, errors.New("invalid config: trailing data")
 	}
-	c := &config{SessionTTL: defaultTTL, Label: defaultLabel}
+	c := &config{SessionTTL: defaultTTL, Label: defaultLabel, Icon: defaultIcon}
 	if in.SessionTTL != nil {
 		d, err := time.ParseDuration(*in.SessionTTL)
 		if err != nil || d <= 0 {
@@ -136,6 +144,12 @@ func parseConfig(raw []byte) (*config, error) {
 			return nil, errors.New("invalid label: want 1 to 64 characters")
 		}
 		c.Label = *in.Label
+	}
+	if in.Icon != nil {
+		if !slices.Contains(icons, *in.Icon) {
+			return nil, errors.New("invalid icon: want a name from the shell's sprite")
+		}
+		c.Icon = *in.Icon
 	}
 	return c, nil
 }
@@ -183,9 +197,9 @@ func (s *server) handleHealth(w http.ResponseWriter, r *http.Request) {
 // which in managed mode is KIGUMI_CONFIG, applied before the server listens,
 // so core sees the configured label when it first reads the manifest.
 func (s *server) handleManifest(w http.ResponseWriter, r *http.Request) {
-	label := defaultLabel
+	label, icon := defaultLabel, defaultIcon
 	if cfg := s.config(); cfg != nil {
-		label = cfg.Label
+		label, icon = cfg.Label, cfg.Icon
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"apiVersion":  "kigumi/v1",
@@ -199,7 +213,7 @@ func (s *server) handleManifest(w http.ResponseWriter, r *http.Request) {
 		// Core asks this plugin about requests that carry its cookie, or an
 		// Authorization header (HTTP Basic), and strips the cookie from
 		// requests to other plugins.
-		"auth": map[string]any{"label": label, "icon": "lock", "cookies": []string{cookieName}, "anonymous": false},
+		"auth": map[string]any{"label": label, "icon": icon, "cookies": []string{cookieName}, "anonymous": false},
 		"configSchema": map[string]any{
 			"type":                 "object",
 			"additionalProperties": false,
@@ -207,6 +221,7 @@ func (s *server) handleManifest(w http.ResponseWriter, r *http.Request) {
 				"sessionTTL":   map[string]any{"type": "string", "default": "12h", "description": "Session lifetime as a Go duration, e.g. 12h"},
 				"secureCookie": map[string]any{"type": "boolean", "default": false, "description": "Mark the session cookie Secure; set true behind HTTPS"},
 				"label":        map[string]any{"type": "string", "minLength": 1, "maxLength": 64, "default": defaultLabel, "description": "Text of this login's button on the sign-in chooser"},
+				"icon":         map[string]any{"type": "string", "enum": icons, "default": defaultIcon, "description": "Icon of this login on the sign-in chooser"},
 			},
 		},
 	})

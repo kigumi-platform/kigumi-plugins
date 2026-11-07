@@ -44,6 +44,7 @@ Set in `kigumi.yml` under the plugin's `config`. There is nothing about users he
 | `sessionTTL` | string (Go duration) | `12h` | How long a login stays valid. |
 | `secureCookie` | boolean | `false` | Mark the cookie `Secure`. Set `true` behind HTTPS. |
 | `label` | string, 1 to 64 characters | `Username and password` | Text of this login's button on the sign-in chooser. |
+| `icon` | one of the shell's icon names (`key`, `lock`, `shield`, `user`, `cloud`, ...) | `lock` | Icon of this login on the sign-in chooser (manifest `auth.icon`). |
 
 ```yaml
 apiVersion: kigumi/v1

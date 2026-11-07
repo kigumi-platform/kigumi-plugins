@@ -65,12 +65,16 @@ func TestManifest(t *testing.T) {
 	schema, _ := m["configSchema"].(map[string]any)
 	req, _ := json.Marshal(schema["required"])
 	props, _ := schema["properties"].(map[string]any)
-	if schema["additionalProperties"] != false || string(req) != `["issuer","clientId"]` || len(props) != 10 {
+	if schema["additionalProperties"] != false || string(req) != `["issuer","clientId"]` || len(props) != 11 {
 		t.Errorf("schema %v", schema)
 	}
-	env := newTestEnv(t, map[string]any{"label": "Sign in with Dex"})
-	if !strings.Contains(env.do("GET", "/_kigumi/manifest", nil, nil).Body.String(), `"label":"Sign in with Dex"`) {
+	env := newTestEnv(t, map[string]any{"label": "Sign in with Dex", "icon": "cloud"})
+	body := env.do("GET", "/_kigumi/manifest", nil, nil).Body.String()
+	if !strings.Contains(body, `"label":"Sign in with Dex"`) {
 		t.Error("label does not follow config")
+	}
+	if !strings.Contains(body, `"icon":"cloud"`) {
+		t.Error("icon does not follow config")
 	}
 }
 

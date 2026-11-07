@@ -114,10 +114,19 @@ func TestManifest(t *testing.T) {
 		t.Errorf("auth %v", m["auth"])
 	}
 	props, _ := m["configSchema"].(map[string]any)["properties"].(map[string]any)
-	if len(props) != 4 || props["mode"].(map[string]any)["default"] != "optional" {
+	if len(props) != 5 || props["mode"].(map[string]any)["default"] != "optional" {
 		t.Errorf("schema %v", props)
 	}
 
+	if err := env.s.applyConfig([]byte(`{"label":"Look around"}`)); err != nil {
+		t.Fatal(err)
+	}
+	if err := env.s.applyConfig([]byte(`{"icon":"cloud"}`)); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(env.do("GET", "/_kigumi/manifest", "", nil).Body.String(), `"icon":"cloud"`) {
+		t.Error("configured icon not in the manifest")
+	}
 	if err := env.s.applyConfig([]byte(`{"label":"Look around"}`)); err != nil {
 		t.Fatal(err)
 	}
@@ -131,7 +140,7 @@ func TestConfig(t *testing.T) {
 	if rec := env.do("GET", "/_kigumi/health", "", nil); rec.Code != 503 {
 		t.Fatalf("health before config: %d", rec.Code)
 	}
-	for _, bad := range []string{`{"mode":"always"}`, `{"label":""}`, `{"label":"` + strings.Repeat("x", 65) + `"}`, `{"sessionTTL":"0s"}`, `{"sessionTTL":"x"}`,
+	for _, bad := range []string{`{"mode":"always"}`, `{"label":""}`, `{"icon":"nope"}`, `{"label":"` + strings.Repeat("x", 65) + `"}`, `{"sessionTTL":"0s"}`, `{"sessionTTL":"x"}`,
 		`{"secureCookie":"yes"}`, `{"guest":true}`, `null`, `[]`, ``, `{} {}`} {
 		if rec := env.do("PUT", "/_kigumi/config", bad, nil); rec.Code != 400 {
 			t.Errorf("config %q: %d", bad, rec.Code)

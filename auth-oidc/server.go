@@ -23,6 +23,7 @@ const (
 	pluginVersion        = "0.1.0"
 	defaultTTL           = 12 * time.Hour
 	defaultLabel         = "Sign in with SSO"
+	defaultIcon          = "key"
 	defaultUsernameClaim = "preferred_username"
 	defaultPrefix        = "/oidc"
 	maxBodyBytes         = 1 << 20
@@ -31,11 +32,16 @@ const (
 
 var defaultScopes = []string{"openid", "profile", "email"}
 
+// icons are the names an icon may have: those in the shell's sprite.
+var icons = []string{"home", "list", "shield", "users", "user", "settings", "box", "book", "code",
+	"database", "git-branch", "rocket", "chart", "key", "lock", "search", "server", "cloud", "file", "layers"}
+
 type config struct {
 	Issuer                string
 	ClientID              string
 	Scopes                []string
 	Label                 string
+	Icon                  string
 	UsernameClaim         string
 	RedirectURL           string // "" derives it from KIGUMI_BASE_URL and the mount
 	PostLogoutRedirectURL string // "" means KIGUMI_BASE_URL + "/"
@@ -58,6 +64,7 @@ func parseConfig(raw []byte, baseURL string) (*config, error) {
 		ClientSecretFile      *string  `json:"clientSecretFile"`
 		Scopes                []string `json:"scopes"`
 		Label                 *string  `json:"label"`
+		Icon                  *string  `json:"icon"`
 		UsernameClaim         *string  `json:"usernameClaim"`
 		RedirectURL           *string  `json:"redirectURL"`
 		PostLogoutRedirectURL *string  `json:"postLogoutRedirectURL"`
@@ -75,7 +82,7 @@ func parseConfig(raw []byte, baseURL string) (*config, error) {
 	if dec.More() {
 		return nil, errors.New("invalid config: trailing data")
 	}
-	c := &config{Scopes: defaultScopes, Label: defaultLabel, UsernameClaim: defaultUsernameClaim, SessionTTL: defaultTTL}
+	c := &config{Scopes: defaultScopes, Label: defaultLabel, Icon: defaultIcon, UsernameClaim: defaultUsernameClaim, SessionTTL: defaultTTL}
 
 	if in.Issuer == nil || *in.Issuer == "" {
 		return nil, errors.New("invalid config: issuer is required")
@@ -107,6 +114,12 @@ func parseConfig(raw []byte, baseURL string) (*config, error) {
 			return nil, errors.New("invalid label: want 1 to 64 characters")
 		}
 		c.Label = *in.Label
+	}
+	if in.Icon != nil {
+		if !slices.Contains(icons, *in.Icon) {
+			return nil, errors.New("invalid icon: want a name from the shell's sprite")
+		}
+		c.Icon = *in.Icon
 	}
 	if in.UsernameClaim != nil {
 		if *in.UsernameClaim == "" {
@@ -295,9 +308,9 @@ func (s *server) handleHealth(w http.ResponseWriter, r *http.Request) {
 // handleManifest serves the manifest. auth.label follows the applied config,
 // which in managed mode is KIGUMI_CONFIG, applied before the server listens.
 func (s *server) handleManifest(w http.ResponseWriter, r *http.Request) {
-	label := defaultLabel
+	label, icon := defaultLabel, defaultIcon
 	if cfg, _ := s.current(); cfg != nil {
-		label = cfg.Label
+		label, icon = cfg.Label, cfg.Icon
 	}
 	str := func(desc string) map[string]any { return map[string]any{"type": "string", "description": desc} }
 	writeJSON(w, http.StatusOK, map[string]any{
@@ -312,7 +325,7 @@ func (s *server) handleManifest(w http.ResponseWriter, r *http.Request) {
 		"ui":      map[string]any{"entry": "/login", "logout": "/logout"},
 		// Both cookies are this plugin's alone: core strips them from
 		// requests to other plugins.
-		"auth": map[string]any{"label": label, "icon": "key", "cookies": []string{sessionCookieName, flowCookieName}, "anonymous": false},
+		"auth": map[string]any{"label": label, "icon": icon, "cookies": []string{sessionCookieName, flowCookieName}, "anonymous": false},
 		"configSchema": map[string]any{
 			"type":                 "object",
 			"additionalProperties": false,
@@ -323,6 +336,7 @@ func (s *server) handleManifest(w http.ResponseWriter, r *http.Request) {
 				"clientSecretFile":      str("Path of a file holding the client secret; omit for a public client"),
 				"scopes":                map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "default": defaultScopes, "description": "Scopes to request; must include openid"},
 				"label":                 map[string]any{"type": "string", "minLength": 1, "maxLength": 64, "default": defaultLabel, "description": "Text of this login's button on the sign-in chooser"},
+				"icon":                  map[string]any{"type": "string", "enum": icons, "default": defaultIcon, "description": "Icon of this login on the sign-in chooser"},
 				"usernameClaim":         map[string]any{"type": "string", "minLength": 1, "default": defaultUsernameClaim, "description": "ID token claim used as the kigumi user name"},
 				"redirectURL":           str("Callback URL registered at the provider; default <KIGUMI_BASE_URL><mount>/callback"),
 				"postLogoutRedirectURL": str("Where the provider sends the browser after logout; default <KIGUMI_BASE_URL>/"),

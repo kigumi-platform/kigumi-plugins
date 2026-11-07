@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -19,6 +20,7 @@ const (
 	pluginVersion = "0.1.0"
 	defaultTTL    = 12 * time.Hour
 	defaultLabel  = "Continue as guest"
+	defaultIcon   = "user"
 	defaultPrefix = "/guest"
 	maxBodyBytes  = 1 << 20
 
@@ -26,9 +28,14 @@ const (
 	modeAuto     = "auto"
 )
 
+// icons are the names an icon may have: those in the shell's sprite.
+var icons = []string{"home", "list", "shield", "users", "user", "settings", "box", "book", "code",
+	"database", "git-branch", "rocket", "chart", "key", "lock", "search", "server", "cloud", "file", "layers"}
+
 type config struct {
 	Mode         string
 	Label        string
+	Icon         string
 	SessionTTL   time.Duration
 	SecureCookie bool
 }
@@ -90,6 +97,7 @@ func parseConfig(raw []byte) (*config, error) {
 	var in struct {
 		Mode         *string `json:"mode"`
 		Label        *string `json:"label"`
+		Icon         *string `json:"icon"`
 		SessionTTL   *string `json:"sessionTTL"`
 		SecureCookie *bool   `json:"secureCookie"`
 	}
@@ -104,7 +112,7 @@ func parseConfig(raw []byte) (*config, error) {
 	if dec.More() {
 		return nil, errors.New("invalid config: trailing data")
 	}
-	c := &config{Mode: modeOptional, Label: defaultLabel, SessionTTL: defaultTTL}
+	c := &config{Mode: modeOptional, Label: defaultLabel, Icon: defaultIcon, SessionTTL: defaultTTL}
 	if in.Mode != nil {
 		if *in.Mode != modeOptional && *in.Mode != modeAuto {
 			return nil, fmt.Errorf("invalid mode %q: want optional or auto", *in.Mode)
@@ -116,6 +124,12 @@ func parseConfig(raw []byte) (*config, error) {
 			return nil, errors.New("invalid label: want 1 to 64 characters")
 		}
 		c.Label = *in.Label
+	}
+	if in.Icon != nil {
+		if !slices.Contains(icons, *in.Icon) {
+			return nil, errors.New("invalid icon: want a name from the shell's sprite")
+		}
+		c.Icon = *in.Icon
 	}
 	if in.SessionTTL != nil {
 		d, err := time.ParseDuration(*in.SessionTTL)
@@ -172,9 +186,9 @@ func (s *server) handleHealth(w http.ResponseWriter, r *http.Request) {
 // handleManifest serves the manifest. auth.label follows the applied config,
 // which in managed mode is KIGUMI_CONFIG, applied before the server listens.
 func (s *server) handleManifest(w http.ResponseWriter, r *http.Request) {
-	label := defaultLabel
+	label, icon := defaultLabel, defaultIcon
 	if cfg := s.config(); cfg != nil {
-		label = cfg.Label
+		label, icon = cfg.Label, cfg.Icon
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"apiVersion":  "kigumi/v1",
@@ -186,13 +200,14 @@ func (s *server) handleManifest(w http.ResponseWriter, r *http.Request) {
 		"ui":          map[string]any{"entry": "/login", "logout": "/logout"},
 		// anonymous: core asks this plugin about requests no other provider
 		// recognised; in mode optional it answers guest only with its cookie.
-		"auth": map[string]any{"label": label, "icon": "user", "cookies": []string{cookieName}, "anonymous": true},
+		"auth": map[string]any{"label": label, "icon": icon, "cookies": []string{cookieName}, "anonymous": true},
 		"configSchema": map[string]any{
 			"type":                 "object",
 			"additionalProperties": false,
 			"properties": map[string]any{
 				"mode":         map[string]any{"type": "string", "enum": []string{modeOptional, modeAuto}, "default": modeOptional, "description": "optional: guest only after choosing it; auto: everyone not signed in is a guest"},
 				"label":        map[string]any{"type": "string", "minLength": 1, "maxLength": 64, "default": defaultLabel, "description": "Text of the guest button on the sign-in chooser"},
+				"icon":         map[string]any{"type": "string", "enum": icons, "default": defaultIcon, "description": "Icon of this login on the sign-in chooser"},
 				"sessionTTL":   map[string]any{"type": "string", "default": "12h", "description": "How long the guest cookie lasts (mode optional), as a Go duration"},
 				"secureCookie": map[string]any{"type": "boolean", "default": false, "description": "Mark the guest cookie Secure; set true behind HTTPS"},
 			},

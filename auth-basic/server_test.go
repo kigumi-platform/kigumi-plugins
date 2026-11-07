@@ -136,7 +136,7 @@ func TestManifest(t *testing.T) {
 	ttl, _ := props["sessionTTL"].(map[string]any)
 	sec, _ := props["secureCookie"].(map[string]any)
 	label, _ := props["label"].(map[string]any)
-	if ttl["type"] != "string" || ttl["default"] != "12h" || sec["type"] != "boolean" || sec["default"] != false || len(props) != 3 {
+	if ttl["type"] != "string" || ttl["default"] != "12h" || sec["type"] != "boolean" || sec["default"] != false || len(props) != 4 {
 		t.Errorf("props %v", props)
 	}
 	if label["type"] != "string" || label["default"] != "Username and password" || label["maxLength"] != float64(64) {
@@ -164,6 +164,22 @@ func TestManifestLabelFromConfig(t *testing.T) {
 	}
 	if m.Auth.Label != "Staff password" {
 		t.Fatalf("label %q", m.Auth.Label)
+	}
+}
+
+func TestManifestIconFromConfig(t *testing.T) {
+	env := newUnconfiguredEnv(t)
+	if body := env.do("GET", "/_kigumi/manifest", "", nil).Body.String(); !strings.Contains(body, `"icon":"lock"`) {
+		t.Fatalf("default icon: %s", body)
+	}
+	if err := env.s.applyConfig([]byte(`{"icon":"shield"}`)); err != nil {
+		t.Fatal(err)
+	}
+	if body := env.do("GET", "/_kigumi/manifest", "", nil).Body.String(); !strings.Contains(body, `"icon":"shield"`) {
+		t.Fatalf("configured icon: %s", body)
+	}
+	if err := env.s.applyConfig([]byte(`{"icon":"nope"}`)); err == nil {
+		t.Fatal("unknown icon accepted")
 	}
 }
 
