@@ -88,6 +88,7 @@ func (e *testEnv) do(method, target string, cookies []*http.Cookie, hdr map[stri
 	}
 	rec := httptest.NewRecorder()
 	e.s.ServeHTTP(rec, req)
+	apiSpec.Record(req, rec)
 	return rec
 }
 
@@ -143,6 +144,7 @@ func (e *testEnv) authenticate(cookies ...*http.Cookie) string {
 	req.Header.Set("Authorization", "Bearer "+testToken)
 	rec := httptest.NewRecorder()
 	e.s.ServeHTTP(rec, req)
+	apiSpec.Record(req, rec)
 	if rec.Code != 200 {
 		e.t.Fatalf("authenticate: %d %s", rec.Code, rec.Body)
 	}

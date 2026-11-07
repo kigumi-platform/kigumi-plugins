@@ -175,7 +175,7 @@ func TestThemeToggle(t *testing.T) {
 const shellTag = `<script type="module" blocking="render" src="/_kigumi/ui/shell.js"></script>`
 
 func TestShellTagRenderBlockingInDocs(t *testing.T) {
-	for _, f := range []string{"README.md", "../docs/plans/ui-shell-design.md", "web/home.html"} {
+	for _, f := range []string{"docs/plugin-pages.md", "../docs/plans/ui-shell-design.md", "web/home.html"} {
 		b, err := os.ReadFile(f)
 		if err != nil {
 			t.Fatal(err)

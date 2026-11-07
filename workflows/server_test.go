@@ -76,6 +76,7 @@ func (wd *world) call(method, path, body, ctype string) *httptest.ResponseRecord
 	}
 	rec := httptest.NewRecorder()
 	wd.s.ServeHTTP(rec, req)
+	apiSpec.Record(req, rec)
 	return rec
 }
 

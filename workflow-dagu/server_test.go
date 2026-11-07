@@ -117,6 +117,7 @@ func (wd *world) call(method, path, body string) *httptest.ResponseRecorder {
 	req.Header.Set("X-Kigumi-Identity", testIdentity)
 	rec := httptest.NewRecorder()
 	wd.s.ServeHTTP(rec, req)
+	apiSpec.Record(req, rec)
 	return rec
 }
 

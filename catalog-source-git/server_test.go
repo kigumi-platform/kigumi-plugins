@@ -19,7 +19,7 @@ const testToken = "test-token"
 
 func TestMain(m *testing.M) {
 	slog.SetDefault(slog.New(slog.NewTextHandler(io.Discard, nil)))
-	os.Exit(m.Run())
+	os.Exit(apiSpec.Main(m))
 }
 
 // fakeTicks lets tests drive the fetch loop without sleeping.
@@ -121,6 +121,7 @@ func call(s http.Handler, method, path, body, token string, hdr ...string) *http
 	}
 	rec := httptest.NewRecorder()
 	s.ServeHTTP(rec, req)
+	apiSpec.Record(req, rec)
 	return rec
 }
 

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/openapitest"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -27,9 +28,16 @@ const (
 	testKid    = "k1"
 )
 
+// apiSpec checks every response the tests get against the permission.v1
+// contract and the plugin's own API document.
+var apiSpec = openapitest.NewSuite().
+	Token(testToken).
+	Contract("permission.v1").
+	API("/permissions", openapiDoc, "/openapi.yml")
+
 func TestMain(m *testing.M) {
 	slog.SetDefault(slog.New(slog.NewTextHandler(io.Discard, nil)))
-	os.Exit(m.Run())
+	os.Exit(apiSpec.Main(m))
 }
 
 // fakeCore serves a JWKS like core's /_kigumi/jwks.
@@ -211,6 +219,7 @@ func call(h http.Handler, method, path, body, token string, hdr ...string) *http
 	}
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
+	apiSpec.Record(req, rec)
 	return rec
 }
 

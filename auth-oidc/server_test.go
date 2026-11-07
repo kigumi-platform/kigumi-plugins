@@ -26,6 +26,7 @@ func call(s *server, method, path, body string, auth string) *httptest.ResponseR
 	}
 	rec := httptest.NewRecorder()
 	s.ServeHTTP(rec, req)
+	apiSpec.Record(req, rec)
 	return rec
 }
 

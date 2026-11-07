@@ -4,4 +4,13 @@ go 1.27
 
 require kigumi.sadman.xyz/kigumi-plugins/sdk/go v0.0.0
 
+require (
+	github.com/santhosh-tekuri/jsonschema/v6 v6.0.3 // indirect
+	golang.org/x/text v0.42.0 // indirect
+	gopkg.in/yaml.v3 v3.0.1 // indirect
+	kigumi.sadman.xyz/kigumi v0.0.0 // indirect
+)
+
 replace kigumi.sadman.xyz/kigumi-plugins/sdk/go => ../sdk/go
+
+replace kigumi.sadman.xyz/kigumi => ../../kigumi
