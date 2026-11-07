@@ -193,22 +193,13 @@ func profilePicture(e *Entity) template.URL {
 	return template.URL(s)
 }
 
-// initials returns the first letters of name's first and last words, as
-// ui-shell's user menu does.
-func initials(name string) string {
-	words := strings.Fields(name)
-	if len(words) == 0 {
+// initial returns the first letter of name, as ui-shell's user menu does.
+func initial(name string) string {
+	r, _ := utf8.DecodeRuneInString(strings.TrimSpace(name))
+	if r == utf8.RuneError {
 		return ""
 	}
-	if len(words) > 1 {
-		words = []string{words[0], words[len(words)-1]}
-	}
-	var b strings.Builder
-	for _, w := range words {
-		r, _ := utf8.DecodeRuneInString(w)
-		b.WriteRune(unicode.ToUpper(r))
-	}
-	return b.String()
+	return string(unicode.ToUpper(r))
 }
 
 // nameHue is the hue of name's avatar, the same for a name everywhere: as in

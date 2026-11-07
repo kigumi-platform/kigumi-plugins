@@ -588,7 +588,7 @@ func TestUIGroupCards(t *testing.T) {
 		t.Error("description column without descriptions")
 	}
 	if strings.Contains(body, "tracker.example/bob.png\"") || !strings.Contains(body, `aria-hidden="true">B</span><a href="/catalog/user/default/bob">`) {
-		t.Error("a picture that is not inline should give way to the initials")
+		t.Error("a picture that is not inline should give way to the initial")
 	}
 	body = get(s, "/catalog/group/default/empty").Body.String()
 	for _, want := range []string{`aria-label="Subgroups"`, "No subgroups.", `aria-label="Members"`, "No members."} {
@@ -614,10 +614,10 @@ func TestAuthzGroupCardsHideUnreadable(t *testing.T) {
 	}
 }
 
-func TestInitials(t *testing.T) {
-	for name, want := range map[string]string{"alice": "A", "Mary Jane Watson": "MW", "  émile  zola ": "ÉZ", "": ""} {
-		if got := initials(name); got != want {
-			t.Errorf("initials(%q) = %q, want %q", name, got, want)
+func TestInitial(t *testing.T) {
+	for name, want := range map[string]string{"alice": "A", "Mary Jane Watson": "M", "  émile  zola ": "É", "": ""} {
+		if got := initial(name); got != want {
+			t.Errorf("initial(%q) = %q, want %q", name, got, want)
 		}
 	}
 }

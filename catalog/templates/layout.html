@@ -85,7 +85,9 @@ a.k-badge.warn:hover { text-decoration: none; border-color: var(--k-danger); }
 .card[class*="k-tone-"] { border-left: 4px solid var(--k-tone); }
 .card-full, .cards-heading { grid-column: 1 / -1; }
 .person { display: inline-flex; align-items: center; gap: .55rem; }
-.avatar { display: grid; place-items: center; flex: none; width: 1.6rem; height: 1.6rem; border-radius: 50%; object-fit: cover; font-size: .72rem; font-weight: 600; color: light-dark(oklch(.42 .12 var(--hue)), oklch(.86 .08 var(--hue))); background: light-dark(oklch(.92 .04 var(--hue)), oklch(.32 .06 var(--hue))); }
+.avatar { display: grid; place-items: center; flex: none; width: 1.6rem; height: 1.6rem; border-radius: 50%; object-fit: cover; font-size: .9rem; line-height: 1; font-weight: 600; color: light-dark(oklch(.42 .12 var(--hue)), oklch(.86 .08 var(--hue))); background: light-dark(oklch(.92 .04 var(--hue)), oklch(.32 .06 var(--hue))); }
+/* A capital sits high in its line: lower it to the middle. */
+span.avatar { box-sizing: border-box; padding-top: .1rem; }
 .avatar-group { border-radius: 25%; }
 /* The entity's tone: a line over the header (unless the top bar has the
    tone), its badge and the current tab. */

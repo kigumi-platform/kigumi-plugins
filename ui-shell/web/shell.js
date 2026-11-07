@@ -207,15 +207,13 @@ function navIcon(item) {
 // Only same-site absolute paths become links or form targets: no scheme
 // ("javascript:"), and no "/" followed by "/", "\\" or an ASCII control or space,
 // which browsers normalise to a network-path reference ("//host").
-// avatar is the user's inline picture, else their initials on a colour of
+// avatar is the user's inline picture, else their first letter on a colour of
 // their name. The catalog draws people's the same way (catalog/index.go).
 function avatar(name, picture) {
   if (typeof picture === "string" && picture.startsWith("data:image/")) return h("img", { class: "avatar", src: picture, alt: "" });
-  const words = name.trim().split(/\s+/).filter(Boolean);
-  const initials = (words.length > 1 ? [words[0], words[words.length - 1]] : words).map((w) => [...w][0].toUpperCase()).join("");
   let hue = 0;
   for (const c of name) hue = (hue * 31 + c.codePointAt(0)) % 360;
-  const el = h("span", { class: "avatar", "aria-hidden": "true" }, initials);
+  const el = h("span", { class: "avatar", "aria-hidden": "true" }, ([...name.trim()][0] ?? "").toUpperCase());
   el.style.setProperty("--hue", hue);
   return el;
 }
@@ -301,9 +299,11 @@ header :focus-visible { outline-color: var(--k-header-fg, var(--k-primary)); }
 .ubtn .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ubtn .icon { width: 0.9rem; color: var(--k-header-fg, var(--k-muted)); }
 .avatar { display: grid; place-items: center; width: 1.6rem; height: 1.6rem; flex: none; border-radius: 50%;
-  font-size: 0.72rem; font-weight: 600; object-fit: cover;
+  font-size: 0.9rem; line-height: 1; font-weight: 600; object-fit: cover;
   color: light-dark(oklch(.42 .12 var(--hue)), oklch(.86 .08 var(--hue)));
   background: light-dark(oklch(.92 .04 var(--hue)), oklch(.32 .06 var(--hue))); }
+/* A capital sits high in its line: lower it to the middle. */
+span.avatar { box-sizing: border-box; padding-top: .1rem; }
 .pop { position: absolute; right: 0; top: calc(100% + 0.4rem); width: 17rem; padding: 0.4rem; z-index: 40; color: var(--k-fg);
   background: var(--k-surface, var(--k-bg)); border: 1px solid var(--k-line); border-radius: calc(var(--k-radius) + 2px);
   box-shadow: 0 12px 32px -8px rgb(0 0 0 / 0.22), 0 2px 6px rgb(0 0 0 / 0.06); }

@@ -76,12 +76,12 @@ type relView struct {
 // target's ref when the catalog does not have it, and Href is then empty.
 type personView struct {
 	Name, Href, Type, Email, Description string
-	// Picture is the inline image to show, else Initials on a background of
+	// Picture is the inline image to show, else Initial on a background of
 	// Hue. Group shapes it as a group's.
-	Picture  template.URL
-	Initials string
-	Hue      int
-	Group    bool
+	Picture template.URL
+	Initial string
+	Hue     int
+	Group   bool
 }
 
 // view is the data for every page.
@@ -235,7 +235,7 @@ func groupRows(x *index, prefix string, e *Entity, relation string) []personView
 		if t := x.get(rel.TargetRef); t != nil {
 			row = personView{Name: displayName(t), Href: entityHref(prefix, t), Type: specString(t, "type"),
 				Email: profileEmail(t), Description: t.Metadata.Description, Picture: profilePicture(t), Group: t.Kind == "Group"}
-			row.Initials, row.Hue = initials(row.Name), nameHue(row.Name)
+			row.Initial, row.Hue = initial(row.Name), nameHue(row.Name)
 		}
 		rows = append(rows, row)
 	}
