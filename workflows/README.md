@@ -4,7 +4,7 @@ The Workflows page of [kigumi](https://kigumi.sadman.xyz/kigumi): pick a catalog
 
 It lists the `Workflow` entities the user may read and calls the `workflow.v1` provider each one names in `spec.engine`, such as [`workflow-dagu`](../workflow-dagu/README.md). The engine gives the fields and checks the user and the values; `spec.steps` puts the fields on pages. A field in no step goes on a last page, so none is out of reach, and without `steps` they share one page.
 
-The list groups workflows by `spec.type`, a short ID such as `cicd`. `categories` names the types and orders them. A type it does not name comes after them, its heading made from the ID, and workflows without a type come last under Other.
+The list groups workflows by `spec.type`, a short ID such as `cicd`. `categories` sets the sections, their titles and their order, and workflows of any other type come last under Other, with those without a type. Without `categories` each type gets a section, its heading made from the ID.
 
 ## Configuration
 

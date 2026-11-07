@@ -34,14 +34,13 @@ async function listPage() {
     el("a", { className: "k-card", href: `${prefix}/${encodeURIComponent(w.namespace)}/${encodeURIComponent(w.name)}` },
       el("h3", {}, w.title),
       w.description ? el("p", { className: "k-muted" }, w.description) : null);
-  const groups = Map.groupBy(items, (w) => w.type ?? "");
-  // Configured types in their order, then others, then those without one;
-  // with only those, no heading at all.
+  // With categories only they are sections, in their order; without, every
+  // type is, by name. The rest come last, and alone have no heading at all.
   const titles = new Map(categories.map((c) => [c.type, c.title]));
-  const types = [
-    ...categories.map((c) => c.type).filter((t) => groups.has(t)),
-    ...[...groups.keys()].filter((t) => t && !titles.has(t)).sort(),
-  ];
+  const groups = Map.groupBy(items, (w) => (categories.length && !titles.has(w.type) ? "" : w.type ?? ""));
+  const types = categories.length
+    ? categories.map((c) => c.type).filter((t) => groups.has(t))
+    : [...groups.keys()].filter(Boolean).sort();
   const sections = [...types, ...(groups.has("") ? [""] : [])].map((t) =>
     el("section", { className: "wf-group" },
       types.length ? el("h2", {}, t ? titles.get(t) ?? heading(t) : "Other") : null,
@@ -49,7 +48,7 @@ async function listPage() {
   show(el("h1", {}, "Workflows"), ...(items.length ? sections : [el("p", { className: "k-muted" }, "No workflows yet.")]));
 }
 
-// heading is how a type no category names reads: "day-two" is "Day two".
+// heading is how a type reads without categories: "day-two" is "Day two".
 function heading(type) {
   const words = type.replace(/[-_]+/g, " ");
   return `${words[0].toUpperCase()}${words.slice(1)}`;
