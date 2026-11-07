@@ -282,14 +282,15 @@ func ownedRows(x *index, rs *readSet, prefix string, e *Entity) []personView {
 	return rows
 }
 
-// Face is the avatar in the header of a user's page, else nil; for templates.
+// Face is the avatar in the header of a user's or group's page, else nil; for
+// templates.
 func (v *view) Face() *personView {
 	e := v.Entity
-	if e.Kind != "User" {
+	if e.Kind != "User" && e.Kind != "Group" {
 		return nil
 	}
 	name := displayName(e)
-	return &personView{Picture: profilePicture(e), Initial: initial(name), Hue: nameHue(name)}
+	return &personView{Picture: profilePicture(e), Initial: initial(name), Hue: nameHue(name), Group: e.Kind == "Group"}
 }
 
 // Described reports whether any of rows has a description, so a table has no

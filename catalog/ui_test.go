@@ -606,8 +606,8 @@ func TestUIGroupCards(t *testing.T) {
 		t.Error("user header has no picture")
 	}
 	body = get(s, "/catalog/group/default/dev").Body.String()
-	if !strings.Contains(body, "<h1><span>") {
-		t.Error("avatar on a group")
+	if !strings.Contains(body, `<h1 class="person"><span class="avatar avatar-group"`) {
+		t.Error("group header has no avatar")
 	}
 	body = get(s, "/catalog/group/default/empty").Body.String()
 	for _, want := range []string{`aria-label="Subgroups"`, "No subgroups.", `aria-label="Members"`, "No members."} {
