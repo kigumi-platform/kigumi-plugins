@@ -521,3 +521,80 @@ func TestUIListNamespaceFilter(t *testing.T) {
 		t.Errorf("namespace=EXT: rows %q", got)
 	}
 }
+
+const groupFixture = `apiVersion: kigumi/v1
+kind: Group
+metadata: {name: engineering}
+spec:
+  members: [gone]
+---
+apiVersion: kigumi/v1
+kind: Group
+metadata: {name: dev, description: Product developers}
+spec:
+  type: team
+  profile: {displayName: Dev}
+  parent: engineering
+---
+apiVersion: kigumi/v1
+kind: Group
+metadata: {name: secret}
+spec:
+  parent: engineering
+---
+apiVersion: kigumi/v1
+kind: Group
+metadata: {name: empty}
+---
+apiVersion: kigumi/v1
+kind: User
+metadata: {name: alice}
+spec:
+  profile: {displayName: Alice, email: alice@example.com}
+  memberOf: [engineering]
+---
+apiVersion: kigumi/v1
+kind: Component
+metadata: {name: api}
+spec: {type: service}
+`
+
+func TestUIGroupCards(t *testing.T) {
+	s, _ := newTestServer(t)
+	root := t.TempDir()
+	writeFile(t, root, "all.yaml", groupFixture)
+	configure(t, s, root, "")
+
+	body := get(s, "/catalog/group/default/engineering").Body.String()
+	for _, want := range []string{
+		`<a href="/catalog/group/default/dev">Dev</a></td><td>team</td><td>Product developers</td>`,
+		`<a href="/catalog/user/default/alice">Alice</a></td><td>alice@example.com</td>`,
+		`user:default/gone <span class="k-muted">(not in catalog)</span>`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("missing %q in group page", want)
+		}
+	}
+	body = get(s, "/catalog/group/default/empty").Body.String()
+	for _, want := range []string{`aria-label="Subgroups"`, "No subgroups.", `aria-label="Members"`, "No members."} {
+		if !strings.Contains(body, want) {
+			t.Errorf("missing %q in empty group page", want)
+		}
+	}
+	body = get(s, "/catalog/component/default/api").Body.String()
+	if strings.Contains(body, `aria-label="Subgroups"`) || strings.Contains(body, `aria-label="Members"`) {
+		t.Error("group cards on a component")
+	}
+}
+
+func TestAuthzGroupCardsHideUnreadable(t *testing.T) {
+	s, f := authzServer(t, groupFixture, "")
+	f.deny = denyRefs("group:default/secret", "user:default/alice")
+	body := get(s, "/catalog/group/default/engineering", userHdr, "a.b.c").Body.String()
+	if !strings.Contains(body, ">Dev<") {
+		t.Error("readable subgroup missing")
+	}
+	if strings.Contains(body, "secret") || strings.Contains(body, "alice") {
+		t.Error("group page leaks an unreadable entity")
+	}
+}

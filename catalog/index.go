@@ -171,4 +171,16 @@ func profileEmail(e *Entity) string {
 	return s
 }
 
+// displayName returns spec.profile.displayName, else the title, else the name.
+func displayName(e *Entity) string {
+	p, _ := e.Spec["profile"].(map[string]any)
+	if s, _ := p["displayName"].(string); s != "" {
+		return s
+	}
+	if e.Metadata.Title != "" {
+		return e.Metadata.Title
+	}
+	return e.Metadata.Name
+}
+
 func itoa(n int) string { return strconv.Itoa(n) }

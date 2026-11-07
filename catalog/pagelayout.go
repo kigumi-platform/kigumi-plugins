@@ -56,6 +56,8 @@ const (
 var (
 	builtinCards = []item{
 		{Ref: "catalog/metadata", Title: "Metadata", Width: widthMedium},
+		{Ref: "catalog/subgroups", Title: "Subgroups", Width: widthMedium, kind: "Group"},
+		{Ref: "catalog/members", Title: "Members", Width: widthFull, kind: "Group"},
 		{Ref: "catalog/related", Title: "Relations", Width: widthFull},
 		{Ref: "catalog/spec", Title: "Spec", Width: widthFull},
 	}
@@ -66,8 +68,9 @@ var (
 )
 
 // cardsBefore is how many of builtinCards come before the extensions' cards
-// by default: Metadata first, the catalog's long sections last.
-const cardsBefore = 1
+// by default: Metadata and a group's people first, the catalog's long
+// sections last.
+const cardsBefore = 3
 
 const (
 	maxLayouts     = 64
@@ -546,6 +549,7 @@ type item struct {
 	Start                                    bool
 	Ext                                      *extension
 	row                                      int
+	kind                                     string // the only kind of entity it is on, if any
 }
 
 // Is reports whether the item is the catalog's own ref; for templates.
@@ -637,12 +641,15 @@ func arrange(available []item, entries []layoutItem, others, cardWidth string, h
 	return kept
 }
 
-// defaultItems are the page's tabs and cards in their default order: the
-// catalog's own, then the extensions' in provider order, except for the
-// catalog's long cards, which come last.
-func defaultItems(exts []*extension) (tabs, cards []item) {
+// defaultItems are the tabs and cards of a page of an entity of kind in their
+// default order: the catalog's own, then the extensions' in provider order,
+// except for the catalog's long cards, which come last.
+func defaultItems(kind string, exts []*extension) (tabs, cards []item) {
+	own := func(list []item) []item {
+		return slices.DeleteFunc(slices.Clone(list), func(it item) bool { return it.kind != "" && it.kind != kind })
+	}
 	tabs = slices.Clone(builtinTabs)
-	cards = slices.Clone(builtinCards[:cardsBefore])
+	cards = own(builtinCards[:cardsBefore])
 	for _, x := range exts {
 		it := item{Ref: x.Plugin + "/" + x.ID, Title: x.Title, Ext: x}
 		if x.Placement == "tab" {
@@ -655,14 +662,14 @@ func defaultItems(exts []*extension) (tabs, cards []item) {
 		}
 		cards = append(cards, it)
 	}
-	return tabs, append(cards, builtinCards[cardsBefore:]...)
+	return tabs, append(cards, own(builtinCards[cardsBefore:])...)
 }
 
 // pageItems are e's tabs and cards as the layout for e arranges them, and
 // that layout (the zero one when none selects e). match is e as the catalog
 // has it, which layouts select by.
 func pageItems(ls []pageLayout, match *Entity, exts []*extension) (tabs, cards []item, l pageLayout) {
-	tabs, cards = defaultItems(exts)
+	tabs, cards = defaultItems(match.Kind, exts)
 	if p := layoutFor(ls, match); p != nil {
 		l = *p
 		tabs, cards = arrange(tabs, l.Tabs, l.Others, "", l.Hide), arrange(cards, l.Cards, l.Others, l.CardWidth, l.Hide)

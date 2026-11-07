@@ -72,6 +72,12 @@ type relView struct {
 	Type, Target, Href string
 }
 
+// personView is a row of a group's Subgroups or Members card. Name is the
+// target's ref when the catalog does not have it, and Href is then empty.
+type personView struct {
+	Name, Href, Type, Email, Description string
+}
+
 // view is the data for every page.
 type view struct {
 	Prefix   string
@@ -89,6 +95,8 @@ type view struct {
 	Entity    *Entity
 	SpecYAML  string
 	Relations []relView
+	// Subgroups and Members are a group's, for its cards.
+	Subgroups, Members []personView
 
 	// Format is "yaml" or "json" and Source the entity in it, on the source page.
 	Format, Source string
@@ -194,6 +202,7 @@ func (s *server) serveUI(w http.ResponseWriter, r *http.Request) {
 			}
 			v.Relations = append(v.Relations, rv)
 		}
+		v.Subgroups, v.Members = groupRows(x, prefix, e, "parentOf"), groupRows(x, prefix, e, "hasMember")
 		render(w, http.StatusOK, "entity", v)
 	case len(segs) == 4 && segs[3] == "source":
 		s.sourcePage(w, r, x, v, identity, segs[:3])
@@ -206,6 +215,24 @@ func (s *server) serveUI(w http.ResponseWriter, r *http.Request) {
 	default:
 		render(w, http.StatusNotFound, "notfound", v)
 	}
+}
+
+// groupRows are the targets of e's relations of type relation, which e
+// (redacted) holds only when the user may read them.
+func groupRows(x *index, prefix string, e *Entity, relation string) []personView {
+	var rows []personView
+	for _, rel := range e.Relations {
+		if rel.Type != relation {
+			continue
+		}
+		row := personView{Name: rel.TargetRef}
+		if t := x.get(rel.TargetRef); t != nil {
+			row = personView{Name: displayName(t), Href: entityHref(prefix, t), Type: specString(t, "type"),
+				Email: profileEmail(t), Description: t.Metadata.Description}
+		}
+		rows = append(rows, row)
+	}
+	return rows
 }
 
 // uiEntity looks up the entity named by kind, namespace and name in segs,

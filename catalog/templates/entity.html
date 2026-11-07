@@ -9,6 +9,8 @@
 {{else if .Is "catalog/metadata"}}{{template "metadata" $.Entity}}
 {{else if .Is "catalog/spec"}}<pre>{{$.SpecYAML}}</pre>
 {{else if .Is "catalog/related"}}{{template "related" $}}
+{{else if .Is "catalog/subgroups"}}{{template "subgroups" $}}
+{{else if .Is "catalog/members"}}{{template "members" $}}
 {{end}}</section>
 {{end}}{{end}}</div>
 {{end}}{{end}}
@@ -25,6 +27,25 @@
 {{if .Metadata.Annotations}}<h3>Annotations</h3>
 <dl>{{range $k, $v := .Metadata.Annotations}}<dt>{{$k}}</dt><dd>{{$v}}</dd>{{end}}</dl>{{end}}
 {{end}}
+{{define "personname"}}{{if .Href}}<a href="{{.Href}}">{{.Name}}</a>{{else}}{{.Name}} <span class="k-muted">(not in catalog)</span>{{end}}{{end}}
+{{define "subgroups"}}{{if .Subgroups}}
+<table>
+<thead><tr><th>Name</th><th>Type</th><th>Description</th></tr></thead>
+<tbody>
+{{range .Subgroups}}<tr><td>{{template "personname" .}}</td><td>{{.Type}}</td><td>{{.Description}}</td></tr>
+{{end}}
+</tbody>
+</table>
+{{else}}<p class="k-muted">No subgroups.</p>{{end}}{{end}}
+{{define "members"}}{{if .Members}}
+<table>
+<thead><tr><th>Name</th><th>Email</th></tr></thead>
+<tbody>
+{{range .Members}}<tr><td>{{template "personname" .}}</td><td>{{.Email}}</td></tr>
+{{end}}
+</tbody>
+</table>
+{{else}}<p class="k-muted">No members.</p>{{end}}{{end}}
 {{define "related"}}{{if .Relations}}
 <table>
 <thead><tr><th>Type</th><th>Target</th></tr></thead>
