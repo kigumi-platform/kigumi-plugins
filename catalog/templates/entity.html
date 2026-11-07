@@ -29,7 +29,7 @@
 {{if .Metadata.Annotations}}<h3>Annotations</h3>
 <dl>{{range $k, $v := .Metadata.Annotations}}<dt>{{$k}}</dt><dd>{{$v}}</dd>{{end}}</dl>{{end}}
 {{end}}
-{{define "personname"}}{{if .Href}}<span class="person">{{if .Picture}}<img class="avatar{{if .Group}} avatar-group{{end}}" src="{{.Picture}}" alt="">{{else}}<span class="avatar{{if .Group}} avatar-group{{end}}" style="--hue: {{.Hue}}" aria-hidden="true">{{.Initial}}</span>{{end}}<a href="{{.Href}}">{{.Name}}</a></span>{{else}}{{.Name}} <span class="k-muted">(not in catalog)</span>{{end}}{{end}}
+{{define "personname"}}{{if .Href}}<span class="person">{{template "avatar" .}}<a href="{{.Href}}">{{.Name}}</a></span>{{else}}{{.Name}} <span class="k-muted">(not in catalog)</span>{{end}}{{end}}
 {{define "subgroups"}}{{if .Subgroups}}
 <table>
 <thead><tr><th>Name</th><th>Type</th>{{if $.Described .Subgroups}}<th>Description</th>{{end}}</tr></thead>

@@ -106,7 +106,7 @@ func TestUIDetail(t *testing.T) {
 	}
 	body := rec.Body.String()
 	for _, want := range []string{
-		`<h1>Payments Service <span class="k-muted aka">(payments)</span></h1>`, "Handles Cards", "tier", "gold",
+		`<h1><span>Payments Service <span class="k-muted aka">(payments)</span></span></h1>`, "Handles Cards", "tier", "gold",
 		"type: service", "owner: group:default/team-a", // spec as YAML
 		"ownedBy", `href="/catalog/group/default/team-a"`,
 		"dependsOn", `href="/catalog/component/default/ledger"`,
@@ -601,6 +601,14 @@ func TestUIGroupCards(t *testing.T) {
 	if strings.Contains(body, "tracker.example/bob.png\"") || !strings.Contains(body, `aria-hidden="true">B</span><a href="/catalog/user/default/bob">`) {
 		t.Error("a picture that is not inline should give way to the initial")
 	}
+	body = get(s, "/catalog/user/default/alice").Body.String()
+	if !strings.Contains(body, `<h1 class="person"><img class="avatar" src="data:image/png;base64,AAAA" alt="">`) {
+		t.Error("user header has no picture")
+	}
+	body = get(s, "/catalog/group/default/dev").Body.String()
+	if !strings.Contains(body, "<h1><span>") {
+		t.Error("avatar on a group")
+	}
 	body = get(s, "/catalog/group/default/empty").Body.String()
 	for _, want := range []string{`aria-label="Subgroups"`, "No subgroups.", `aria-label="Members"`, "No members."} {
 		if !strings.Contains(body, want) {
@@ -610,6 +618,9 @@ func TestUIGroupCards(t *testing.T) {
 	body = get(s, "/catalog/component/default/api").Body.String()
 	if strings.Contains(body, `aria-label="Subgroups"`) || strings.Contains(body, `aria-label="Members"`) {
 		t.Error("group cards on a component")
+	}
+	if !strings.Contains(body, "<h1><span>") {
+		t.Error("avatar on a component")
 	}
 }
 

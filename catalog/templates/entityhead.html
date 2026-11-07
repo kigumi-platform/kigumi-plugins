@@ -3,7 +3,7 @@
 {{if not $.Tone.Bar}}{{with $.Tone.Tone}}<div class="tone-line k-tone-{{.}}"></div>
 {{end}}{{end}}<p><a href="{{$.Prefix}}/">Entities</a> / <span class="k-badge kind {{$.KindClass .Kind}}">{{.Kind}}</span>{{with $.SpecStr . "lifecycle"}} <span class="k-badge" title="Lifecycle">{{.}}</span>{{end}}{{with $.Tone.Badge}} <span class="k-badge k-tone-{{$.Tone.Tone}}">{{.}}</span>{{end}}</p>
 <div class="k-title">
-<h1>{{template "label" .}}{{template "aka" .}}</h1>
+<h1{{if $.Face}} class="person"{{end}}>{{with $.Face}}{{template "avatar" .}}{{end}}<span>{{template "label" .}}{{template "aka" .}}</span></h1>
 <details class="k-menu">
 <summary aria-label="More actions" title="More actions"><svg aria-hidden="true"><use href="/_kigumi/ui/icons.svg#i-more"/></svg></summary>
 <div>
