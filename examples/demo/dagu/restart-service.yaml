@@ -5,8 +5,13 @@ params:
   - name: SERVICE
     type: string
     title: Service
-    enum: [receipts, payments, notifications]
     default: receipts
+    required: true
+  - name: ENV
+    type: string
+    title: Environment
+    enum: [dev, prod]
+    default: prod
     required: true
   - name: REASON
     type: string
@@ -17,7 +22,7 @@ steps:
   - name: restart
     description: Restart each replica
     script: |
-      echo "restarting ${SERVICE}: ${REASON:-no reason given}"
+      echo "restarting ${SERVICE} in ${ENV}: ${REASON:-no reason given}"
       for i in 1 2 3; do
         echo "replica ${i}/3 ready"
         sleep 0.5

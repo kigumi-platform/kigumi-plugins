@@ -153,6 +153,8 @@ plugins:
       categories:                 # the list's sections, in this order
         - {type: scaffold, title: Scaffold}
         - {type: operations, title: Day-2 operations}
+      entityTab:                  # which entities get the tab; workflows choose among them
+        match: {kinds: [component], types: [service]}
 
   - name: ui-shell
     run: ../../ui-shell/bin/ui-shell

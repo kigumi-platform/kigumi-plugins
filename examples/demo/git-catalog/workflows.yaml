@@ -30,6 +30,11 @@ spec:
   owner: dev
   engine: workflow-dagu
   workflow: restart-service
+  targets:
+    - {kinds: [component], types: [service]}
+  prefill:
+    SERVICE: "{name}"
+    ENV: "{labels.env}"
   labels:
     service: "{values.SERVICE}"
-    env: prod
+    env: "{values.ENV}"
