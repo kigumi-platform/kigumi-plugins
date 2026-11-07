@@ -27,7 +27,7 @@ const HANDLERS = { init: "On init", success: "On success", failure: "On failure"
 
 // Graph geometry, in pixels.
 const NODE_W = 200;
-const NODE_H = 42;
+const NODE_H = 52;
 const GAP_X = 56;
 const GAP_Y = 18;
 const WAY_H = 10; // the room an edge takes passing a column
@@ -84,13 +84,16 @@ catalog-dagu-run { display: block; }
 .edge { fill: none; stroke: color-mix(in oklab, var(--k-muted) 55%, transparent); stroke-width: 1.5; }
 .edge.done { stroke: color-mix(in oklab, var(--k-ok) 70%, transparent); }
 .edge.lit { stroke: var(--k-primary); stroke-width: 2; }
-.node { position: absolute; box-sizing: border-box; width: ${NODE_W}px; height: ${NODE_H}px; display: flex; align-items: center; gap: .55rem; margin: 0; padding: 0 .75rem; text-align: left; font: inherit; font-size: .875rem; color: var(--k-fg); background: light-dark(var(--k-surface, var(--k-bg)), color-mix(in oklab, var(--k-surface, var(--k-bg)), white 5%)); border: 1px solid light-dark(color-mix(in oklab, var(--k-fg) 13%, transparent), color-mix(in oklab, var(--k-fg) 16%, transparent)); border-radius: 8px; box-shadow: 0 1px 2px light-dark(rgb(0 0 0 / .06), rgb(0 0 0 / .4)); cursor: pointer; filter: none; transition: box-shadow .15s, border-color .15s; }
-.node:hover { border-color: color-mix(in oklab, var(--k-fg) 28%, transparent); box-shadow: 0 4px 12px light-dark(rgb(0 0 0 / .1), rgb(0 0 0 / .5)); }
+.node { position: absolute; box-sizing: border-box; width: ${NODE_W}px; height: ${NODE_H}px; display: flex; align-items: center; gap: .55rem; margin: 0; padding: 0 .75rem; text-align: left; font: inherit; font-size: .875rem; color: var(--k-fg); background: light-dark(var(--k-surface, var(--k-bg)), color-mix(in oklab, var(--k-surface, var(--k-bg)), white 5%)); border: 1px solid light-dark(color-mix(in oklab, var(--k-fg) 13%, transparent), color-mix(in oklab, var(--k-fg) 16%, transparent)); border-radius: 8px; cursor: pointer; filter: none; transition: border-color .15s; }
+.node:hover { border-color: color-mix(in oklab, var(--k-primary) 60%, transparent); }
 .node.t-danger { border-color: color-mix(in oklab, var(--k-danger) 50%, transparent); }
 .node.spin { border-color: color-mix(in oklab, var(--k-info) 55%, transparent); }
 .node[aria-pressed="true"] { border-color: var(--k-primary); box-shadow: 0 0 0 3px color-mix(in oklab, var(--k-primary) 22%, transparent); }
 .node .icon { flex: none; width: 16px; height: 16px; color: var(--tone); }
+.node .text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: .1rem; }
+.node .line { display: flex; align-items: baseline; gap: .5rem; }
 .node .name { flex: 1; min-width: 0; overflow: hidden; text-align: left; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+.node .desc { overflow: hidden; color: var(--k-muted); font-size: .75rem; text-overflow: ellipsis; white-space: nowrap; }
 .node .time { flex: none; color: var(--k-muted); font-size: .75rem; font-variant-numeric: tabular-nums; }
 .node.t-danger .name { color: var(--k-danger); }
 .node.spin .icon { animation: spin 1s linear infinite; }
@@ -639,10 +642,16 @@ class Run extends HTMLElement {
       "data-key": key,
     });
     // The icon says how the step went (its name in the tooltip), the end
-    // how long it took. The clock keeps a running step's time current.
+    // how long it took, the line below what it does. The clock keeps a running
+    // step's time current.
     b.title = `${s.name}: ${label(s.status)}${s.description ? ` · ${s.description}` : ""}`;
     const time = el("span", start ? duration(start, end) : "", { class: "time", "data-clock": active && start ? key : null });
-    b.append(icon(s.status), el("span", s.name, { class: "name" }), el("span", label(s.status), { class: "sr" }), time);
+    const line = el("span", null, { class: "line" });
+    line.append(el("span", s.name, { class: "name" }), el("span", label(s.status), { class: "sr" }), time);
+    const text = el("span", null, { class: "text" });
+    text.append(line);
+    if (s.description) text.append(el("span", s.description, { class: "desc" }));
+    b.append(icon(s.status), text);
     b.addEventListener("click", (e) => {
       e.stopPropagation();
       this.#select(this.#selected === key ? null : key);
