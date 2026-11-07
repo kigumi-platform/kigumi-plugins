@@ -81,7 +81,6 @@ in brackets when the title is more than a change of case of it. */}}
 .graph .edge.on path { stroke: var(--k-primary); stroke-width: 1.75; opacity: 1; marker-end: url(#arrow-on); }
 .graph .edge.on .pill rect { stroke: color-mix(in oklab, var(--k-primary) 50%, var(--k-line)); }
 .graph .edge.on .pill text { fill: var(--k-fg); }
-.graph .off { display: none; }
 .graph .zoom { position: absolute; right: .75rem; bottom: .75rem; display: inline-flex; align-items: center; background: var(--k-surface); border: 1px solid var(--k-line); border-radius: var(--k-radius); box-shadow: 0 2px 8px rgb(0 0 0 / .12); overflow: hidden; cursor: default; }
 .graph .zoom[hidden] { display: none; }
 .graph:has(.graph-side:not([hidden])) .zoom { right: 21rem; }
@@ -99,8 +98,8 @@ in brackets when the title is more than a change of case of it. */}}
 .graph-close { position: absolute; top: .5rem; right: .5rem; margin: 0; padding: .1rem .5rem; font-size: 1.15rem; line-height: 1.2; color: var(--k-muted); background: transparent; border: 0; cursor: pointer; filter: none; }
 .graph-close:hover { color: var(--k-fg); }
 .graph-actions { display: flex; flex-wrap: wrap; gap: .75rem; }
-.legend button.k-badge { margin: 0 .15rem .15rem 0; font: inherit; font-size: .8rem; cursor: pointer; filter: none; }
-.legend button.k-badge[aria-pressed="false"] { opacity: .45; text-decoration: line-through; }
+.legend a.k-badge { margin: 0 .15rem .15rem 0; font-size: .8rem; text-decoration: none; }
+.legend a.k-badge[data-off] { opacity: .45; text-decoration: line-through; }
 .graph a:hover rect, .graph a:focus-visible rect { stroke-width: 3; }
 .graph a:focus { outline: none; }
 .legend .k-badge { margin-right: .35rem; }

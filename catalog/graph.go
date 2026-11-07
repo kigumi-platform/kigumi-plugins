@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"math"
+	"net/url"
 	"slices"
 	"sort"
 	"strings"
@@ -76,10 +77,10 @@ func (e graphEdge) From() string { return e.from.Ref }
 func (e graphEdge) To() string   { return e.to.Ref }
 
 // graphLabel names the edges from one entity that share a relation, in place
-// of a label on each. Refs are the entities they lead to.
+// of a label on each.
 type graphLabel struct {
-	Type, Text, Refs string
-	X, Y, W          float64
+	Text    string
+	X, Y, W float64
 }
 
 // Left is where the pill starts; for templates.
@@ -92,9 +93,52 @@ type graphView struct {
 	// ViewBox is the drawing's bounds, Width and Height its natural size.
 	ViewBox       string
 	Width, Height float64
-	// Kinds present, for the legend; Hidden counts entities left out at the cap.
+	// Kinds within reach, for the legend, shown or not; Hidden counts entities
+	// left out at the cap.
 	Kinds  []string
 	Hidden int
+
+	depth int
+	hide  []string // kinds filtered out, sorted
+}
+
+// Alone reports that the entity has no relations, filters aside.
+func (g *graphView) Alone() bool { return len(g.Nodes) == 1 && len(g.hide) == 0 }
+
+// Off reports that kind is filtered out; for templates.
+func (g *graphView) Off(kind string) bool { return slices.Contains(g.hide, kind) }
+
+// Toggle is the query that flips kind's filter; for templates.
+func (g *graphView) Toggle(kind string) string {
+	hide := slices.Clone(g.hide)
+	if i := slices.Index(hide, kind); i >= 0 {
+		hide = slices.Delete(hide, i, i+1)
+	} else {
+		hide = append(hide, kind)
+		slices.Sort(hide)
+	}
+	return graphQuery(g.depth, hide)
+}
+
+// AtDepth is the query for depth hops under the same filters; for templates.
+func (g *graphView) AtDepth(depth int) string { return graphQuery(depth, g.hide) }
+
+func graphQuery(depth int, hide []string) string {
+	var q []string
+	if depth > 1 {
+		q = append(q, fmt.Sprintf("depth=%d", depth))
+	}
+	if len(hide) > 0 {
+		kinds := make([]string, len(hide))
+		for i, k := range hide {
+			kinds[i] = url.QueryEscape(k)
+		}
+		q = append(q, "hide="+strings.Join(kinds, ","))
+	}
+	if len(q) == 0 {
+		return ""
+	}
+	return "?" + strings.Join(q, "&")
 }
 
 // neighbourhood returns e and the entities up to hops relations away in x,
@@ -125,14 +169,23 @@ func neighbourhood(x *index, e *Entity, hops, limit int) []*Entity {
 	return out
 }
 
-// buildGraph walks from center through entities the user may read, depth
-// relations deep, and lays the result out.
-func buildGraph(x *index, rs *readSet, center *Entity, depth int, prefix string) *graphView {
-	g := &graphView{}
+// graphWalk is what a walk from the centre reached.
+type graphWalk struct {
+	root   *graphNode
+	nodes  map[string]*graphNode
+	order  []*graphNode
+	hidden int
+}
+
+// walkGraph goes from center through entities the user may read, depth
+// relations deep. It stops at the kinds in hide, so that what it reaches
+// stays joined to the centre; the centre itself is always there.
+func walkGraph(x *index, rs *readSet, center *Entity, depth int, prefix string, hide []string) graphWalk {
 	root := newGraphNode(x, rs, center, prefix)
 	root.Center = true
 	nodes := map[string]*graphNode{root.Ref: root}
 	order := []*graphNode{root}
+	hidden := 0
 	frontier := []*graphNode{root}
 	for d := 1; d <= depth && len(frontier) > 0; d++ {
 		var next []*graphNode
@@ -148,15 +201,18 @@ func buildGraph(x *index, rs *readSet, center *Entity, depth int, prefix string)
 				if t != nil && !rs.can(t) {
 					continue
 				}
-				if len(order) >= maxGraphNodes {
-					g.Hidden++
-					continue
-				}
 				var c *graphNode
 				if t == nil {
 					c = missingNode(rel.TargetRef)
 				} else {
 					c = newGraphNode(x, rs, t, prefix)
+				}
+				if slices.Contains(hide, c.Kind) {
+					continue
+				}
+				if len(order) >= maxGraphNodes {
+					hidden++
+					continue
 				}
 				c.depth, c.parent = d, n
 				n.kids = append(n.kids, c)
@@ -167,6 +223,16 @@ func buildGraph(x *index, rs *readSet, center *Entity, depth int, prefix string)
 		}
 		frontier = next
 	}
+	return graphWalk{root, nodes, order, hidden}
+}
+
+// buildGraph walks from center, leaving out the kinds in hide, and lays the
+// result out.
+func buildGraph(x *index, rs *readSet, center *Entity, depth int, prefix string, hide []string) *graphView {
+	g := &graphView{depth: depth}
+	w := walkGraph(x, rs, center, depth, prefix, hide)
+	root, nodes, order := w.root, w.nodes, w.order
+	g.Hidden = w.hidden
 
 	// An edge to each node from the one it was reached from, which decide the
 	// layout, then the other relations between the nodes.
@@ -207,8 +273,14 @@ func buildGraph(x *index, rs *readSet, center *Entity, depth int, prefix string)
 	}
 	g.label()
 
+	// The legend keeps a filtered kind, to turn it back on, and one that a
+	// filter cut off.
+	reached := order
+	if len(hide) > 0 {
+		reached = append(slices.Clone(order), walkGraph(x, rs, center, depth, prefix, nil).order...)
+	}
 	kinds := map[string]bool{}
-	for _, n := range order {
+	for _, n := range reached {
 		if !n.Missing {
 			kinds[n.Kind] = true
 		}
@@ -217,6 +289,12 @@ func buildGraph(x *index, rs *readSet, center *Entity, depth int, prefix string)
 		g.Kinds = append(g.Kinds, k)
 	}
 	sort.Strings(g.Kinds)
+	for _, k := range hide {
+		if kinds[k] && !slices.Contains(g.hide, k) {
+			g.hide = append(g.hide, k)
+		}
+	}
+	slices.Sort(g.hide)
 	g.Nodes = order
 	g.frame()
 	return g
@@ -361,19 +439,13 @@ func (g *graphView) label() {
 			continue
 		}
 		var x, y float64
-		refs := make([]string, 0, len(idx))
 		for _, i := range idx {
 			e := g.Edges[i]
 			x, y = x+e.LX, y+e.LY
-			if e.from == k.parent {
-				refs = append(refs, e.to.Ref)
-			} else {
-				refs = append(refs, e.from.Ref)
-			}
 		}
 		n := float64(len(idx))
 		text := fmt.Sprintf("%s ×%d", k.typ, len(idx))
-		g.Labels = append(g.Labels, graphLabel{Type: k.typ, Text: text, Refs: strings.Join(refs, " "), X: round1(x / n), Y: round1(y / n), W: labelWidth(text)})
+		g.Labels = append(g.Labels, graphLabel{Text: text, X: round1(x / n), Y: round1(y / n), W: labelWidth(text)})
 	}
 }
 

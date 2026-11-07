@@ -2,12 +2,13 @@
 {{define "content"}}
 {{template "entityhead" .}}
 {{with .Graph}}
+<div class="graph-view">
 <p class="k-toolbar graph-depth">
 <span class="k-muted">Depth</span>
-<a href="{{$.Href $.Entity}}/relations"{{if eq $.Depth 1}} aria-current="page"{{end}}>1 hop</a>
-<a href="{{$.Href $.Entity}}/relations?depth=2"{{if eq $.Depth 2}} aria-current="page"{{end}}>2 hops</a>
+<a href="{{$.Href $.Entity}}/relations{{.AtDepth 1}}"{{if eq $.Depth 1}} aria-current="page"{{end}}>1 hop</a>
+<a href="{{$.Href $.Entity}}/relations{{.AtDepth 2}}"{{if eq $.Depth 2}} aria-current="page"{{end}}>2 hops</a>
 </p>
-{{if eq (len .Nodes) 1}}<p class="k-muted">No relations.</p>{{else}}
+{{if .Alone}}<p class="k-muted">No relations.</p>{{else}}
 <div class="graph">
 <svg viewBox="{{.ViewBox}}" width="{{.Width}}" height="{{.Height}}" role="img" aria-label="Relations of {{$.Entity.Ref}}">
 <defs>
@@ -25,9 +26,9 @@
 <g class="viewport">
 {{range .Edges}}<g class="edge{{if .Extra}} extra{{end}}{{if .Labelled}} labelled{{end}}" data-from="{{.From}}" data-to="{{.To}}"><path d="{{.Path}}"/>
 <g class="pill" transform="translate({{.LX}} {{.LY}})"><rect x="{{.Left}}" y="-9" width="{{.LW}}" height="18" rx="9"/><text>{{.Type}}</text></g></g>
-{{end}}{{range .Labels}}<g class="pill group-label" data-type="{{.Type}}" data-refs="{{.Refs}}" transform="translate({{.X}} {{.Y}})"><rect x="{{.Left}}" y="-9" width="{{.W}}" height="18" rx="9"/><text>{{.Text}}</text></g>
-{{end}}{{range .Nodes}}{{if .Missing}}<g class="node missing {{$.KindClass .Kind}}" data-ref="{{.Ref}}" data-kind="{{.Kind}}" tabindex="0" transform="translate({{.X}} {{.Y}})">{{template "graphnode" .}}</g>
-{{else}}<a href="{{.Href}}/relations{{if eq $.Depth 2}}?depth=2{{end}}"><g class="node{{if .Center}} center{{end}} {{$.KindClass .Kind}}" data-ref="{{.Ref}}" data-kind="{{.Kind}}" transform="translate({{.X}} {{.Y}})">{{template "graphnode" .}}</g></a>
+{{end}}{{range .Labels}}<g class="pill group-label" transform="translate({{.X}} {{.Y}})"><rect x="{{.Left}}" y="-9" width="{{.W}}" height="18" rx="9"/><text>{{.Text}}</text></g>
+{{end}}{{range .Nodes}}{{if .Missing}}<g class="node missing {{$.KindClass .Kind}}" data-ref="{{.Ref}}" tabindex="0" transform="translate({{.X}} {{.Y}})">{{template "graphnode" .}}</g>
+{{else}}<a href="{{.Href}}/relations{{if eq $.Depth 2}}?depth=2{{end}}"><g class="node{{if .Center}} center{{end}} {{$.KindClass .Kind}}" data-ref="{{.Ref}}" transform="translate({{.X}} {{.Y}})">{{template "graphnode" .}}</g></a>
 {{end}}{{end}}</g>
 </svg>
 <div class="zoom" role="group" aria-label="Zoom" hidden><button type="button" data-zoom="out" aria-label="Zoom out">−</button><span class="level"></span><button type="button" data-zoom="in" aria-label="Zoom in">+</button><button type="button" data-zoom="fit">Fit</button></div>
@@ -49,8 +50,9 @@
 {{end}}</aside>
 </div>
 {{if .Hidden}}<p class="k-muted">{{.Hidden}} more not shown; open an entity to explore from there.</p>{{end}}
-<p class="legend">{{range .Kinds}}<button type="button" class="k-badge kind {{$.KindClass .}}" data-kind="{{.}}" aria-pressed="true">{{.}}</button> {{end}}</p>
+<p class="legend">{{range .Kinds}}<a href="{{$.Href $.Entity}}/relations{{$.Graph.Toggle .}}" class="k-badge kind {{$.KindClass .}}" data-kind="{{.}}"{{if $.Graph.Off .}} data-off aria-label="Show {{.}}"{{else}} aria-label="Hide {{.}}"{{end}}>{{.}}</a> {{end}}</p>
 {{end}}
+</div>
 {{end}}
 {{end}}
 {{define "graphnode"}}<title>{{.Ref}}{{if .Missing}} (not in catalog){{end}}</title>

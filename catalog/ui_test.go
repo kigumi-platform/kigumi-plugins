@@ -245,6 +245,16 @@ func TestUIRelations(t *testing.T) {
 			t.Errorf("depth 2 missing %q", want)
 		}
 	}
+	body = get(s, "/catalog/component/default/payments/relations?depth=2&hide=Group").Body.String()
+	for _, want := range []string{`<a href="/catalog/component/default/payments/relations?hide=Group"`,
+		`href="/catalog/component/default/payments/relations?depth=2" class="k-badge kind kind-group" data-kind="Group" data-off aria-label="Show Group">`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("filtered relations missing %q", want)
+		}
+	}
+	if strings.Contains(body, `<g class="node kind-group"`) {
+		t.Error("filtered relations still draw a group")
+	}
 	if rec := get(s, "/catalog/component/default/payments/relations?depth=3"); rec.Code != 404 {
 		t.Errorf("depth 3: %d", rec.Code)
 	}

@@ -25,7 +25,7 @@ func nodeRefs(g *graphView) map[string]*graphNode {
 func TestGraphDepth(t *testing.T) {
 	x := relIndex(t, "")
 	open := &readSet{}
-	g := buildGraph(x, open, x.get("component:default/payments"), 1, "/catalog")
+	g := buildGraph(x, open, x.get("component:default/payments"), 1, "/catalog", nil)
 	got := nodeRefs(g)
 	want := []string{"component:default/payments", "group:default/team-a", "system:default/shop",
 		"component:default/ledger", "resource:default/pg", "api:default/pay-api", "api:default/bank-api"}
@@ -85,7 +85,7 @@ func TestGraphDepth(t *testing.T) {
 		t.Errorf("kinds %v", g.Kinds)
 	}
 
-	g = buildGraph(x, open, x.get("component:default/payments"), 2, "/catalog")
+	g = buildGraph(x, open, x.get("component:default/payments"), 2, "/catalog", nil)
 	got = nodeRefs(g)
 	for _, ref := range []string{"domain:default/commerce", "group:default/org", "user:default/alice", "user:default/bob"} {
 		if n := got[ref]; n == nil || n.depth != 2 {
@@ -107,12 +107,63 @@ kind: Component
 metadata: {name: consumer2}
 spec: {dependsOn: [consumer]}
 `)
-	g := buildGraph(x, &readSet{}, x.get("component:default/payments"), 2, "/catalog")
+	g := buildGraph(x, &readSet{}, x.get("component:default/payments"), 2, "/catalog", nil)
 	got := nodeRefs(g)
 	if a, b := got["component:default/consumer"], got["component:default/consumer2"]; a == nil || b == nil || a.X >= 0 || b.X >= a.X {
 		t.Fatalf("what depends on the entity goes left, further at two hops: %+v %+v", a, b)
 	}
 	noOverlap(t, g)
+}
+
+func TestGraphHide(t *testing.T) {
+	x := relIndex(t, `---
+apiVersion: kigumi/v1
+kind: Resource
+metadata: {name: gate}
+spec: {type: database, dependsOn: [payments]}
+---
+apiVersion: kigumi/v1
+kind: Component
+metadata: {name: behind-gate}
+spec: {dependsOn: [resource:default/gate]}
+`)
+	center := x.get("component:default/payments")
+	all := buildGraph(x, &readSet{}, center, 2, "/catalog", nil)
+	if nodeRefs(all)["component:default/behind-gate"] == nil {
+		t.Fatal("no entity behind the gate to hide")
+	}
+	g := buildGraph(x, &readSet{}, center, 2, "/catalog", []string{"Resource", "Nonsense"})
+	got := nodeRefs(g)
+	if got["resource:default/gate"] != nil || got["component:default/behind-gate"] != nil {
+		t.Errorf("a hidden kind and what is reached only through it stay: %v", got)
+	}
+	if got[center.Ref()] == nil {
+		t.Error("the centre went")
+	}
+	for _, e := range g.Edges {
+		if got[e.from.Ref] == nil || got[e.to.Ref] == nil {
+			t.Errorf("edge to a hidden node: %s %s", e.from.Ref, e.to.Ref)
+		}
+	}
+	noOverlap(t, g)
+	if g.Height >= all.Height {
+		t.Errorf("rows did not close up: %g, all %g", g.Height, all.Height)
+	}
+	if strings.Join(g.Kinds, ",") != strings.Join(all.Kinds, ",") {
+		t.Errorf("legend %v, want %v", g.Kinds, all.Kinds)
+	}
+	if !g.Off("Resource") || g.Off("Nonsense") || g.Off("Group") {
+		t.Errorf("hide %v", g.hide)
+	}
+	if q := g.Toggle("Resource"); q != "?depth=2" {
+		t.Errorf("toggle off %q", q)
+	}
+	if q := g.Toggle("Group"); q != "?depth=2&hide=Group,Resource" {
+		t.Errorf("toggle on %q", q)
+	}
+	if q := g.AtDepth(1); q != "?hide=Resource" {
+		t.Errorf("depth %q", q)
+	}
 }
 
 func TestGraphGroupsLabels(t *testing.T) {
@@ -122,8 +173,8 @@ func TestGraphGroupsLabels(t *testing.T) {
 		fmt.Fprintf(&b, "---\napiVersion: kigumi/v1\nkind: User\nmetadata: {name: u%d}\nspec: {}\n", i)
 	}
 	x := relIndex(t, b.String())
-	g := buildGraph(x, &readSet{}, x.get("group:default/big"), 1, "/catalog")
-	if len(g.Labels) != 1 || !strings.HasSuffix(g.Labels[0].Text, " ×3") || len(strings.Fields(g.Labels[0].Refs)) != 3 {
+	g := buildGraph(x, &readSet{}, x.get("group:default/big"), 1, "/catalog", nil)
+	if len(g.Labels) != 1 || !strings.HasSuffix(g.Labels[0].Text, " ×3") {
 		t.Fatalf("labels %+v", g.Labels)
 	}
 	for _, e := range g.Edges {
@@ -155,7 +206,7 @@ func TestGraphMissingAndCap(t *testing.T) {
 		fmt.Fprintf(&b, "---\napiVersion: kigumi/v1\nkind: User\nmetadata: {name: u%d}\nspec: {}\n", i)
 	}
 	x := relIndex(t, b.String())
-	g := buildGraph(x, &readSet{}, x.get("group:default/big"), 1, "/catalog")
+	g := buildGraph(x, &readSet{}, x.get("group:default/big"), 1, "/catalog", nil)
 	if len(g.Nodes) != maxGraphNodes || g.Hidden != 101+1-maxGraphNodes {
 		t.Fatalf("nodes %d hidden %d", len(g.Nodes), g.Hidden)
 	}
@@ -172,7 +223,7 @@ func TestGraphSkipsUnreadable(t *testing.T) {
 	for _, e := range x.entities {
 		rs.ok[e.Ref()] = e.Ref() != "group:default/team-a"
 	}
-	g := buildGraph(x, rs, x.get("component:default/payments"), 2, "/catalog")
+	g := buildGraph(x, rs, x.get("component:default/payments"), 2, "/catalog", nil)
 	got := nodeRefs(g)
 	// team-a is hidden, and so is what is only reachable through it.
 	for _, ref := range []string{"group:default/team-a", "group:default/org", "user:default/bob"} {

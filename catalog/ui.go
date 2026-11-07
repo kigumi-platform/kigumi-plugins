@@ -334,7 +334,7 @@ func (s *server) sourcePage(w http.ResponseWriter, r *http.Request, x *index, v 
 const maxAsked = 500
 
 // relationsPage draws the entity and its neighbours as a graph, one relation
-// deep or with ?depth=2 two.
+// deep or with ?depth=2 two, without the kinds listed in ?hide.
 func (s *server) relationsPage(w http.ResponseWriter, r *http.Request, x *index, v *view, identity string, segs []string) {
 	depth := 1
 	switch r.URL.Query().Get("depth") {
@@ -356,7 +356,11 @@ func (s *server) relationsPage(w http.ResponseWriter, r *http.Request, x *index,
 		render(w, http.StatusNotFound, "notfound", v)
 		return
 	}
-	v.Graph = buildGraph(x, v.reads, x.get(e.Ref()), depth, v.Prefix)
+	var hide []string
+	if h := r.URL.Query().Get("hide"); h != "" {
+		hide = strings.Split(h, ",")
+	}
+	v.Graph = buildGraph(x, v.reads, x.get(e.Ref()), depth, v.Prefix, hide)
 	render(w, http.StatusOK, "relations", v)
 }
 

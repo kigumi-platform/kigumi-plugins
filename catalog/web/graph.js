@@ -1,16 +1,15 @@
 // The relations graph (templates/relations.html): zoom, panning, focus on what
 // a node touches, a node's details and filters by kind. The page works without
-// it: the graph scrolls and its nodes are links.
+// it: the graph scrolls and its nodes and filters are links.
 
 const ZOOM_MIN = 0.25, ZOOM_MAX = 2, ZOOM_STEP = 1.25, PANEL_ROOM = 340;
 
-function start(box) {
+function start(box, signal) {
   const svg = box.querySelector("svg");
   const view = svg.querySelector(".viewport");
   const [vx, vy, vw, vh] = svg.getAttribute("viewBox").split(" ").map(Number);
   const nodes = new Map([...svg.querySelectorAll(".node")].map((n) => [n.dataset.ref, n]));
   const edges = [...svg.querySelectorAll(".edge")];
-  const labels = [...svg.querySelectorAll(".group-label")];
   const side = box.querySelector(".graph-side");
   const panels = new Map([...side.querySelectorAll("section")].map((s) => [s.dataset.ref, s]));
   const zoom = box.querySelector(".zoom");
@@ -182,32 +181,42 @@ function start(box) {
     if (e.key !== "Escape") return;
     const was = close();
     if (was) (nodes.get(was).closest("a") ?? nodes.get(was)).focus();
-  });
+  }, { signal });
 
-  // The legend's kinds filter the graph; the entity itself always stays.
-  const legend = document.querySelectorAll(".legend button[data-kind]");
-  const filter = () => {
-    const off = new Set([...legend].filter((b) => b.getAttribute("aria-pressed") === "false").map((b) => b.dataset.kind));
-    for (const n of nodes.values()) n.classList.toggle("off", off.has(n.dataset.kind) && !n.classList.contains("center"));
-    const gone = (ref) => nodes.get(ref).classList.contains("off");
-    for (const e of edges) e.classList.toggle("off", gone(e.dataset.from) || gone(e.dataset.to));
-    for (const l of labels) {
-      const left = l.dataset.refs.split(" ").filter((ref) => !gone(ref)).length;
-      l.classList.toggle("off", !left);
-      l.querySelector("text").textContent = left > 1 ? `${l.dataset.type} ×${left}` : l.dataset.type;
-    }
-    if (selected && gone(selected)) close();
-  };
-  for (const b of legend) {
-    b.addEventListener("click", () => {
-      b.setAttribute("aria-pressed", b.getAttribute("aria-pressed") === "false" ? "true" : "false");
-      filter();
-    });
-  }
-
-  new ResizeObserver(() => { if (fitted) fit(); }).observe(box);
+  const resized = new ResizeObserver(() => { if (fitted) fit(); });
+  resized.observe(box);
+  signal.addEventListener("abort", () => resized.disconnect());
   fit();
 }
 
-const box = document.querySelector(".graph");
-if (box) start(box);
+let running = null;
+const boot = () => {
+  running?.abort();
+  running = new AbortController();
+  const box = document.querySelector(".graph");
+  if (box) start(box, running.signal);
+};
+
+// The legend's links filter the graph on the server, which lays it out again;
+// the new one replaces the old in place. The links work as they are without
+// this, and stand in for it if the fetch goes wrong.
+document.addEventListener("click", async (e) => {
+  const link = e.target.closest?.(".legend a");
+  if (!link || e.ctrlKey || e.metaKey || e.shiftKey) return;
+  e.preventDefault();
+  const { href, dataset: { kind } } = link;
+  try {
+    const res = await fetch(href);
+    if (!res.ok || res.redirected) throw new Error(res.statusText);
+    const page = new DOMParser().parseFromString(await res.text(), "text/html");
+    document.querySelector(".graph-view").replaceWith(page.querySelector(".graph-view"));
+  } catch {
+    location.href = href;
+    return;
+  }
+  history.replaceState(null, "", href);
+  boot();
+  [...document.querySelectorAll(".legend a")].find((a) => a.dataset.kind === kind)?.focus();
+});
+
+boot();
