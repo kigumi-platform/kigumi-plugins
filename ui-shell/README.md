@@ -217,7 +217,9 @@ The response has `Cache-Control: no-store`, `X-Frame-Options: DENY` and a CSP li
 
 ## Icons
 
-Icon names for `ui.nav.icon`: `home`, `list`, `shield`, `users`, `user`, `settings`, `box`, `book`, `code`, `database`, `git-branch`, `rocket`, `chart`, `key`, `lock`, `search`, `server`, `cloud`, `file`, `layers`. An unknown name shows the label's first letter.
+Icon names for `ui.nav.icon` and an auth plugin's `icon`: `home`, `list`, `shield`, `users`, `user`, `settings`, `box`, `book`, `code`, `database`, `git-branch`, `rocket`, `chart`, `key`, `lock`, `search`, `server`, `cloud`, `file`, `layers`. On a nav item an unknown name shows the label's first letter; an auth plugin rejects it.
+
+Besides these the sprite has `more`, `braces`, `copy` and `download` for pages (`<svg><use href="/_kigumi/ui/icons.svg#i-more"/></svg>`).
 
 ## Served files
 
@@ -225,4 +227,4 @@ Icon names for `ui.nav.icon`: `home`, `list`, `shield`, `users`, `user`, `settin
 
 ## Licence
 
-Icons are from [Lucide](https://lucide.dev) (ISC); the licence text is in `web/LICENSE-icons`. Besides the nav icons the sprite has `more`, `braces`, `copy` and `download` for pages (`<svg><use href="/_kigumi/ui/icons.svg#i-more"/></svg>`). Inter and JetBrains Mono (latin subsets) are under the SIL Open Font License; see `web/LICENSE-fonts`.
+Icons are from [Lucide](https://lucide.dev) (ISC); the licence text is in `web/LICENSE-icons`. Inter and JetBrains Mono (latin subsets) are under the SIL Open Font License; see `web/LICENSE-fonts`.

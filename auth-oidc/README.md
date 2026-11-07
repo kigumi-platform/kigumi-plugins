@@ -30,7 +30,7 @@ Errors at the provider (`error=access_denied` when the user cancels, and so on),
 | `clientSecretFile` | path | none (public client) | File holding the client secret; one trailing newline is dropped. Read when the config is applied, sent only to the token endpoint (HTTP Basic, or `client_secret_post` when the provider supports only that) and never logged. Without it the client is public and relies on PKCE. |
 | `scopes` | list of strings | `[openid, profile, email]` | Must include `openid`. |
 | `label` | string, 1 to 64 characters | `Sign in with SSO` | Text of this login's button on the sign-in chooser (manifest `auth.label`). |
-| `icon` | one of the shell's icon names (`key`, `lock`, `shield`, `user`, `cloud`, ...) | `key` | Icon of this login on the sign-in chooser (manifest `auth.icon`). |
+| `icon` | one of the [shell's icon names](../ui-shell/README.md#icons) | `key` | Icon of this login on the sign-in chooser (manifest `auth.icon`). |
 | `usernameClaim` | string | `preferred_username` | ID token claim used as the kigumi user name. |
 | `redirectURL` | URL | `<KIGUMI_BASE_URL><mount>/callback` | The callback URL; register exactly this at the provider. |
 | `postLogoutRedirectURL` | URL | `<KIGUMI_BASE_URL>/` | Where the provider sends the browser after logout (when it supports logout). Register it at the provider if it asks. |
