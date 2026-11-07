@@ -30,18 +30,18 @@
 {{define "personname"}}{{if .Href}}<a href="{{.Href}}">{{.Name}}</a>{{else}}{{.Name}} <span class="k-muted">(not in catalog)</span>{{end}}{{end}}
 {{define "subgroups"}}{{if .Subgroups}}
 <table>
-<thead><tr><th>Name</th><th>Type</th><th>Description</th></tr></thead>
+<thead><tr><th>Name</th><th>Type</th>{{if $.Described .Subgroups}}<th>Description</th>{{end}}</tr></thead>
 <tbody>
-{{range .Subgroups}}<tr><td>{{template "personname" .}}</td><td>{{.Type}}</td><td>{{.Description}}</td></tr>
+{{range .Subgroups}}<tr><td>{{template "personname" .}}</td><td>{{.Type}}</td>{{if $.Described $.Subgroups}}<td>{{.Description}}</td>{{end}}</tr>
 {{end}}
 </tbody>
 </table>
 {{else}}<p class="k-muted">No subgroups.</p>{{end}}{{end}}
 {{define "members"}}{{if .Members}}
 <table>
-<thead><tr><th>Name</th><th>Email</th></tr></thead>
+<thead><tr><th>Name</th><th>Email</th>{{if $.Described .Members}}<th>Description</th>{{end}}</tr></thead>
 <tbody>
-{{range .Members}}<tr><td>{{template "personname" .}}</td><td>{{.Email}}</td></tr>
+{{range .Members}}<tr><td>{{template "personname" .}}</td><td>{{.Email}}</td>{{if $.Described $.Members}}<td>{{.Description}}</td>{{end}}</tr>
 {{end}}
 </tbody>
 </table>

@@ -548,10 +548,16 @@ metadata: {name: empty}
 ---
 apiVersion: kigumi/v1
 kind: User
-metadata: {name: alice}
+metadata: {name: alice, description: Staff engineer}
 spec:
   profile: {displayName: Alice, email: alice@example.com}
   memberOf: [engineering]
+---
+apiVersion: kigumi/v1
+kind: User
+metadata: {name: bob}
+spec:
+  memberOf: [dev]
 ---
 apiVersion: kigumi/v1
 kind: Component
@@ -568,12 +574,17 @@ func TestUIGroupCards(t *testing.T) {
 	body := get(s, "/catalog/group/default/engineering").Body.String()
 	for _, want := range []string{
 		`<a href="/catalog/group/default/dev">Dev</a></td><td>team</td><td>Product developers</td>`,
-		`<a href="/catalog/user/default/alice">Alice</a></td><td>alice@example.com</td>`,
+		`<a href="/catalog/user/default/alice">Alice</a></td><td>alice@example.com</td><td>Staff engineer</td>`,
 		`user:default/gone <span class="k-muted">(not in catalog)</span>`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("missing %q in group page", want)
 		}
+	}
+	// Nobody in dev has a description: no empty column.
+	body = get(s, "/catalog/group/default/dev").Body.String()
+	if !strings.Contains(body, ">bob</a>") || strings.Contains(body, "<th>Description</th>") {
+		t.Error("description column without descriptions")
 	}
 	body = get(s, "/catalog/group/default/empty").Body.String()
 	for _, want := range []string{`aria-label="Subgroups"`, "No subgroups.", `aria-label="Members"`, "No members."} {

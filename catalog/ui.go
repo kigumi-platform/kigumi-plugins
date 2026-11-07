@@ -235,6 +235,12 @@ func groupRows(x *index, prefix string, e *Entity, relation string) []personView
 	return rows
 }
 
+// Described reports whether any of rows has a description, so a table has no
+// empty Description column; for templates.
+func (v *view) Described(rows []personView) bool {
+	return slices.ContainsFunc(rows, func(r personView) bool { return r.Description != "" })
+}
+
 // uiEntity looks up the entity named by kind, namespace and name in segs,
 // redacted for the user. When there is none to show it renders the error page
 // and returns nil; an entity the user may not read looks missing. Readability
