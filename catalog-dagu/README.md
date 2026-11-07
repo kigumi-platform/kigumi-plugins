@@ -22,6 +22,14 @@ labels:
 
 An entity `receipts` with the label `env: prod` gets the runs labelled `service=receipts` and `env=prod`. Entities need nothing written for Dagu, so moving to another engine changes config, not entities.
 
+`kindLabels` gives the entities of a kind other labels, in place of `labels`:
+
+```yaml
+kindLabels:
+  workflow:
+    workflow: "{name}"
+```
+
 A template is text with fields in braces: `"{name}"`, `"{namespace}/{name}"`, `"ci-{name}"`. The fields:
 
 | Field | Value |
@@ -81,6 +89,7 @@ plugins:
 |---|---|---|
 | `url` | required | Dagu's base URL, for its API. |
 | `labels` | required | Dagu label key to template, 1 to 10. Keys are Dagu label keys: lowercase letters, digits, `_`, `.`, `-`. |
+| `kindLabels` | none | Lowercase kind to labels, used for that kind in place of `labels`. |
 | `tokenFile` | none | A file holding a Dagu API key, read on each request, so it can be rotated in place. A key with the `viewer` role is enough: it lists runs but cannot start them. |
 | `actionsTokenFile` | none | A file holding a Dagu API key for run actions, read on each action. Without it the menu has only the link to Dagu. The `operator` role can stop, cancel, retry and run again; deleting needs `developer`. |
 | `externalUrl` | `url` | The address users reach Dagu at, for links to runs, when it is not `url` (an internal address, say). |

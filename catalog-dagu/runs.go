@@ -111,7 +111,7 @@ func (s *server) handleRuns(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusForbidden, "forbidden", "you may not see this entity's workflow runs")
 		return
 	}
-	sel, ok, err := selector(st.cfg.labels, e)
+	sel, ok, err := selector(st.cfg.labelsOf(e), e)
 	if err != nil {
 		writeError(w, http.StatusUnprocessableEntity, "bad_label", err.Error())
 		return

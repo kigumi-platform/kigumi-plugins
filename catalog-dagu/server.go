@@ -55,6 +55,9 @@ type config struct {
 	// Labels are the Dagu labels an entity's runs carry, each a template of
 	// the entity's fields (see labels.go).
 	Labels map[string]string `json:"labels"`
+	// KindLabels are the labels of the entities of a kind, lowercase, in
+	// place of Labels.
+	KindLabels map[string]map[string]string `json:"kindLabels"`
 	// Match selects the entities that get the card and tab, as an extension
 	// match of catalog-entity-ui.v1. Components when not set.
 	Match *match `json:"match"`
@@ -64,8 +67,17 @@ type config struct {
 	Refresh        *string `json:"refresh"`
 	RunningRefresh *string `json:"runningRefresh"`
 
-	labels  []label // Labels, read and sorted by key
-	refresh refresh
+	labels     []label            // Labels, read and sorted by key
+	kindLabels map[string][]label // KindLabels, the same
+	refresh    refresh
+}
+
+// labelsOf is the labels of e's runs.
+func (c *config) labelsOf(e *entity) []label {
+	if l, ok := c.kindLabels[strings.ToLower(e.Kind)]; ok {
+		return l
+	}
+	return c.labels
 }
 
 // refresh holds Refresh and RunningRefresh in seconds, for the elements.
@@ -103,23 +115,18 @@ func readConfig(raw []byte) (*config, error) {
 	} else if c.ExternalURL, err = baseURL("externalUrl", c.ExternalURL); err != nil {
 		return nil, err
 	}
-	switch n := len(c.Labels); {
-	case n == 0:
-		return nil, errors.New("invalid config: labels: at least one label is required")
-	case n > maxLabels:
-		return nil, fmt.Errorf("invalid config: labels: at most %d", maxLabels)
+	if c.labels, err = readLabels("labels", c.Labels); err != nil {
+		return nil, err
 	}
-	for key, tmpl := range c.Labels {
-		if !labelKeyRE.MatchString(key) {
-			return nil, fmt.Errorf("invalid config: labels: %q is not a Dagu label key (lowercase letters, digits, '_', '.', '-', at most 63)", key)
+	c.kindLabels = map[string][]label{}
+	for kind, labels := range c.KindLabels {
+		if kind != strings.ToLower(kind) {
+			return nil, fmt.Errorf("invalid config: kindLabels: %q: a lowercase kind is required", kind)
 		}
-		parts, err := parseTemplate(tmpl)
-		if err != nil {
-			return nil, fmt.Errorf("invalid config: labels.%s: %v", key, err)
+		if c.kindLabels[kind], err = readLabels("kindLabels."+kind, labels); err != nil {
+			return nil, err
 		}
-		c.labels = append(c.labels, label{key, parts})
 	}
-	sort.Slice(c.labels, func(i, j int) bool { return c.labels[i].key < c.labels[j].key })
 	if c.refresh.Idle, err = seconds("refresh", c.Refresh, defaultRefresh); err != nil {
 		return nil, err
 	}
@@ -130,6 +137,29 @@ func readConfig(raw []byte) (*config, error) {
 		c.Match = &match{Kinds: []string{"component"}}
 	}
 	return &c, nil
+}
+
+// readLabels reads the label templates of the config key name.
+func readLabels(name string, templates map[string]string) ([]label, error) {
+	switch n := len(templates); {
+	case n == 0:
+		return nil, fmt.Errorf("invalid config: %s: at least one label is required", name)
+	case n > maxLabels:
+		return nil, fmt.Errorf("invalid config: %s: at most %d", name, maxLabels)
+	}
+	var out []label
+	for key, tmpl := range templates {
+		if !labelKeyRE.MatchString(key) {
+			return nil, fmt.Errorf("invalid config: %s: %q is not a Dagu label key (lowercase letters, digits, '_', '.', '-', at most 63)", name, key)
+		}
+		parts, err := parseTemplate(tmpl)
+		if err != nil {
+			return nil, fmt.Errorf("invalid config: %s.%s: %v", name, key, err)
+		}
+		out = append(out, label{key, parts})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].key < out[j].key })
+	return out, nil
 }
 
 // seconds reads a refresh interval: 0, or from a second to an hour.
@@ -307,6 +337,14 @@ func (s *server) handleExtensions(w http.ResponseWriter, r *http.Request) {
 
 var stringList = map[string]any{"type": "array", "items": map[string]any{"type": "string"}}
 
+var labelsSchema = map[string]any{
+	"type":                 "object",
+	"minProperties":        1,
+	"maxProperties":        maxLabels,
+	"propertyNames":        map[string]any{"pattern": labelKeyRE.String()},
+	"additionalProperties": map[string]any{"type": "string", "minLength": 1},
+}
+
 func (s *server) handleManifest(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"apiVersion":  "kigumi/v1",
@@ -336,12 +374,10 @@ func (s *server) handleManifest(w http.ResponseWriter, r *http.Request) {
 				"actionsTokenFile": map[string]any{"type": "string", "minLength": 1},
 				"refresh":          map[string]any{"type": "string", "minLength": 1},
 				"runningRefresh":   map[string]any{"type": "string", "minLength": 1},
-				"labels": map[string]any{
+				"labels":           labelsSchema,
+				"kindLabels": map[string]any{
 					"type":                 "object",
-					"minProperties":        1,
-					"maxProperties":        maxLabels,
-					"propertyNames":        map[string]any{"pattern": labelKeyRE.String()},
-					"additionalProperties": map[string]any{"type": "string", "minLength": 1},
+					"additionalProperties": labelsSchema,
 				},
 				"match": map[string]any{
 					"type":                 "object",

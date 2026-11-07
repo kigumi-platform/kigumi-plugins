@@ -60,6 +60,9 @@ func TestManifestConfigHealth(t *testing.T) {
 		t.Errorf("health before config: %d", rec.Code)
 	}
 	for bad, want := range map[string]string{
+		`{"url": "http://x", "labels": {"a": "b"}, "kindLabels": {"workflow": {}}}`:            "kindLabels.workflow",
+		`{"url": "http://x", "labels": {"a": "b"}, "kindLabels": {"Workflow": {"a": "b"}}}`:    "lowercase kind",
+		`{"url": "http://x", "labels": {"a": "b"}, "kindLabels": {"workflow": {"a": "{no}"}}}`: "kindLabels.workflow.a",
 		"":                            "JSON object",
 		"[]":                          "JSON object",
 		`{"x":1}`:                     "unknown field",
@@ -380,6 +383,20 @@ func TestRunsPermission(t *testing.T) {
 		rec := call(s, "GET", "/api/catalog-dagu/runs?ref=component:default/receipts", "", "X-Kigumi-Identity", id)
 		if rec.Code != want || (want != 200) != (len(*seen) == 0) {
 			t.Errorf("%s: %d %s, Dagu asked %d times", id, rec.Code, rec.Body, len(*seen))
+		}
+	}
+}
+
+func TestKindLabels(t *testing.T) {
+	c, err := readConfig([]byte(`{"url": "http://x", "labels": {"service": "{name}"}, "kindLabels": {"workflow": {"workflow": "{name}"}}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for kind, want := range map[string]string{"Component": "service=a", "Workflow": "workflow=a"} {
+		e := &entity{Kind: kind}
+		e.Metadata.Name = "a"
+		if sel, _, err := selector(c.labelsOf(e), e); err != nil || sel != want {
+			t.Errorf("%s: %q %v", kind, sel, err)
 		}
 	}
 }
