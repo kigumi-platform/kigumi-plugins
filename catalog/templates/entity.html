@@ -27,7 +27,7 @@
 {{if .Metadata.Annotations}}<h3>Annotations</h3>
 <dl>{{range $k, $v := .Metadata.Annotations}}<dt>{{$k}}</dt><dd>{{$v}}</dd>{{end}}</dl>{{end}}
 {{end}}
-{{define "personname"}}{{if .Href}}<span class="person">{{if .Picture}}<img class="avatar" src="{{.Picture}}" alt="">{{else}}<span class="avatar" aria-hidden="true"><svg viewBox="0 0 24 24" fill="currentColor">{{if .Group}}<circle cx="8.5" cy="9" r="3"/><circle cx="16" cy="10" r="2.5"/><path d="M2.5 19c.4-3.8 2.9-6 6-6s5.600 2.200 6 6z"/><path d="M16 19h5.500c-.3-3.100-2.300-5-4.700-5-.8 0-1.500.2-2.200.6 .8 1.200 1.300 2.700 1.400 4.400z"/>{{else}}<circle cx="12" cy="8.500" r="4"/><path d="M4 20c.5-4.200 3.900-6.500 8-6.500s7.500 2.300 8 6.500z"/>{{end}}</svg></span>{{end}}<a href="{{.Href}}">{{.Name}}</a></span>{{else}}{{.Name}} <span class="k-muted">(not in catalog)</span>{{end}}{{end}}
+{{define "personname"}}{{if .Href}}<span class="person">{{if .Picture}}<img class="avatar{{if .Group}} avatar-group{{end}}" src="{{.Picture}}" alt="">{{else}}<span class="avatar{{if .Group}} avatar-group{{end}}" style="--hue: {{.Hue}}" aria-hidden="true">{{.Initials}}</span>{{end}}<a href="{{.Href}}">{{.Name}}</a></span>{{else}}{{.Name}} <span class="k-muted">(not in catalog)</span>{{end}}{{end}}
 {{define "subgroups"}}{{if .Subgroups}}
 <table>
 <thead><tr><th>Name</th><th>Type</th>{{if $.Described .Subgroups}}<th>Description</th>{{end}}</tr></thead>

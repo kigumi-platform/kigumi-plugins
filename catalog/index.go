@@ -7,6 +7,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 )
 
 // Problem is a document or entity that could not be loaded cleanly, or a
@@ -189,6 +191,34 @@ func profilePicture(e *Entity) template.URL {
 		return ""
 	}
 	return template.URL(s)
+}
+
+// initials returns the first letters of name's first and last words, as
+// ui-shell's user menu does.
+func initials(name string) string {
+	words := strings.Fields(name)
+	if len(words) == 0 {
+		return ""
+	}
+	if len(words) > 1 {
+		words = []string{words[0], words[len(words)-1]}
+	}
+	var b strings.Builder
+	for _, w := range words {
+		r, _ := utf8.DecodeRuneInString(w)
+		b.WriteRune(unicode.ToUpper(r))
+	}
+	return b.String()
+}
+
+// nameHue is the hue of name's avatar, the same for a name everywhere: as in
+// ui-shell's user menu.
+func nameHue(name string) int {
+	h := 0
+	for _, r := range name {
+		h = (h*31 + int(r)) % 360
+	}
+	return h
 }
 
 // displayName returns spec.profile.displayName, else the title, else the name.

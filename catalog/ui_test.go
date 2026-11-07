@@ -574,7 +574,7 @@ func TestUIGroupCards(t *testing.T) {
 
 	body := get(s, "/catalog/group/default/engineering").Body.String()
 	for _, want := range []string{
-		`</svg></span><a href="/catalog/group/default/dev">Dev</a></span></td><td>team</td><td>Product developers</td>`,
+		`<span class="avatar avatar-group" style="--hue: 197" aria-hidden="true">D</span><a href="/catalog/group/default/dev">Dev</a></span></td><td>team</td><td>Product developers</td>`,
 		`<img class="avatar" src="data:image/png;base64,AAAA" alt=""><a href="/catalog/user/default/alice">Alice</a></span></td><td>alice@example.com</td><td>Staff engineer</td>`,
 		`user:default/gone <span class="k-muted">(not in catalog)</span>`,
 	} {
@@ -587,8 +587,8 @@ func TestUIGroupCards(t *testing.T) {
 	if !strings.Contains(body, ">bob</a>") || strings.Contains(body, "<th>Description</th>") {
 		t.Error("description column without descriptions")
 	}
-	if strings.Contains(body, "tracker.example/bob.png\"") || !strings.Contains(body, `</svg></span><a href="/catalog/user/default/bob">`) {
-		t.Error("a picture that is not inline should give way to the stock one")
+	if strings.Contains(body, "tracker.example/bob.png\"") || !strings.Contains(body, `aria-hidden="true">B</span><a href="/catalog/user/default/bob">`) {
+		t.Error("a picture that is not inline should give way to the initials")
 	}
 	body = get(s, "/catalog/group/default/empty").Body.String()
 	for _, want := range []string{`aria-label="Subgroups"`, "No subgroups.", `aria-label="Members"`, "No members."} {
@@ -611,5 +611,13 @@ func TestAuthzGroupCardsHideUnreadable(t *testing.T) {
 	}
 	if strings.Contains(body, "secret") || strings.Contains(body, "alice") {
 		t.Error("group page leaks an unreadable entity")
+	}
+}
+
+func TestInitials(t *testing.T) {
+	for name, want := range map[string]string{"alice": "A", "Mary Jane Watson": "MW", "  émile  zola ": "ÉZ", "": ""} {
+		if got := initials(name); got != want {
+			t.Errorf("initials(%q) = %q, want %q", name, got, want)
+		}
 	}
 }
