@@ -1,0 +1,365 @@
+package main
+
+import (
+	"encoding/base64"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+const testToken = "tok"
+
+var testIdentity = "h." + base64.RawURLEncoding.EncodeToString([]byte(`{"sub":"user:default/alice"}`)) + ".s"
+
+const workflowEntity = `{"kind": "Workflow", "metadata": {"name": "new-service", "namespace": "default"},
+ "spec": {"engine": "workflow-dagu", "workflow": "create-service"}}`
+
+const daguDAG = `{"dag": {"paramDefs": [
+ {"name": "NAME", "type": "string", "required": true, "minLength": 2, "maxLength": 5, "pattern": "^[a-z]+$"},
+ {"name": "ENV", "type": "string", "enum": ["dev", "prod"], "default": "dev", "required": true},
+ {"name": "REPLICAS", "type": "integer", "minimum": 1, "maximum": 9, "default": 2},
+ {"name": "RATIO", "type": "number"},
+ {"name": "PUBLIC", "type": "boolean", "default": false},
+ {"type": "string"}]}}`
+
+// world is a fake core and a fake Dagu.
+type world struct {
+	s        *server
+	entity   string
+	allow    bool
+	noPerm   bool
+	runsTab  bool // catalog-dagu is installed and shows workflows
+	started  []map[string]any
+	startAns int
+	startMsg string
+}
+
+func newWorld(t *testing.T) *world {
+	t.Helper()
+	wd := &world{entity: workflowEntity, allow: true, runsTab: true, startAns: 200}
+	dagu := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer dagu-key" {
+			t.Errorf("Dagu called with %q", r.Header.Get("Authorization"))
+		}
+		switch {
+		case r.Method == "GET" && r.URL.Path == "/api/v1/dags/create-service":
+			w.Write([]byte(daguDAG))
+		case r.Method == "POST" && r.URL.Path == "/api/v1/dags/create-service/start":
+			var b map[string]any
+			json.NewDecoder(r.Body).Decode(&b)
+			wd.started = append(wd.started, b)
+			w.WriteHeader(wd.startAns)
+			w.Write([]byte(wd.startMsg))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(dagu.Close)
+	core := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		id := r.Header.Get("X-Kigumi-Identity")
+		switch {
+		case r.URL.Path == "/_kigumi/cap/catalog.v1/entities/workflow/default/new-service":
+			if id != testIdentity {
+				t.Errorf("catalog not called as the user: %q", id)
+			}
+			if wd.entity == "" {
+				http.NotFound(w, r)
+				return
+			}
+			w.Write([]byte(wd.entity))
+		case r.URL.Path == "/_kigumi/cap/permission.v1/authorize":
+			if wd.noPerm {
+				w.WriteHeader(http.StatusServiceUnavailable)
+				w.Write([]byte(`{"error":{"code":"provider_unavailable","message":"down"}}`))
+				return
+			}
+			json.NewEncoder(w).Encode(map[string]any{"results": []map[string]any{{"allow": wd.allow}}})
+		case r.URL.Path == "/_kigumi/providers/catalog-entity-ui.v1":
+			if !wd.runsTab {
+				w.Write([]byte(`{"items": [{"name": "catalog-api-docs", "status": "ready"}]}`))
+				return
+			}
+			w.Write([]byte(`{"items": [{"name": "catalog-dagu", "status": "ready"}]}`))
+		case r.URL.Path == "/_kigumi/providers/catalog.v1":
+			w.Write([]byte(`{"items": [{"name": "catalog", "status": "ready", "mount": "/catalog"}]}`))
+		case r.URL.Path == "/_kigumi/cap/catalog-entity-ui.v1@catalog-dagu/extensions":
+			w.Write([]byte(`{"items": [{"id": "runs", "placement": "card", "match": {"kinds": ["workflow"]}},
+			 {"id": "workflows", "placement": "tab", "match": {"kinds": ["component", "workflow"]}}]}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(core.Close)
+	key := filepath.Join(t.TempDir(), "key")
+	os.WriteFile(key, []byte("dagu-key\n"), 0o600)
+	wd.s = newServer(testToken)
+	wd.s.core = core.URL
+	wd.s.authz.Core = core.URL
+	cfg, _ := json.Marshal(map[string]any{"url": dagu.URL, "externalUrl": "https://dagu.example.com/", "tokenFile": key,
+		"labels": map[string]string{"service": "{name}", "env": "{labels.env}"}})
+	if err := wd.s.applyConfig(cfg); err != nil {
+		t.Fatal(err)
+	}
+	return wd
+}
+
+func (wd *world) call(method, path, body string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(method, path, strings.NewReader(body))
+	req.Header.Set("Authorization", "Bearer "+testToken)
+	req.Header.Set("X-Kigumi-Identity", testIdentity)
+	rec := httptest.NewRecorder()
+	wd.s.ServeHTTP(rec, req)
+	return rec
+}
+
+const (
+	describePath = "/_kigumi/cap/workflow.v1/workflows/default/new-service"
+	startPath    = describePath + "/runs"
+	goodStart    = `{"id": "run-1", "values": {"NAME": "abc", "ENV": "prod", "REPLICAS": 3, "PUBLIC": true}}`
+)
+
+func TestTokenRequired(t *testing.T) {
+	s := newServer(testToken)
+	rec := httptest.NewRecorder()
+	s.ServeHTTP(rec, httptest.NewRequest("GET", "/_kigumi/manifest", nil))
+	if rec.Code != 401 {
+		t.Errorf("no token: %d", rec.Code)
+	}
+}
+
+func TestConfig(t *testing.T) {
+	for raw, want := range map[string]string{
+		`[]`:                     "JSON object",
+		`{"labels": {"a": "b"}}`: "url",
+		`{"url": "http://x"}`:    "labels",
+		`{"url": "http://x", "externalUrl": "x", "labels": {"a": "b"}}`: "externalUrl",
+		`{"url": "http://x", "labels": {"started-by": "b"}}`:            "set by the plugin",
+		`{"url": "http://x", "labels": {"A": "b"}}`:                     "label key",
+		`{"url": "http://x", "labels": {"a": "b"}, "nope": 1}`:          "nope",
+	} {
+		if _, err := readConfig([]byte(raw)); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: %v", raw, err)
+		}
+	}
+	c, err := readConfig([]byte(`{"url": "http://dagu:8090/", "labels": {"a": "{name}"}}`))
+	if err != nil || c.URL != "http://dagu:8090" || c.ExternalURL != c.URL {
+		t.Errorf("%+v %v", c, err)
+	}
+}
+
+func TestDescribe(t *testing.T) {
+	wd := newWorld(t)
+	rec := wd.call("GET", describePath, "")
+	var ans struct {
+		Fields   []field
+		CanStart bool
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &ans); err != nil || rec.Code != 200 {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+	if len(ans.Fields) != 5 || ans.Fields[0].Name != "NAME" || !ans.CanStart {
+		t.Errorf("%+v", ans)
+	}
+	wd.allow = false
+	if b := wd.call("GET", describePath, "").Body.String(); !strings.Contains(b, `"canStart":false`) {
+		t.Errorf("denied: %s", b)
+	}
+	wd.noPerm = true
+	if b := wd.call("GET", describePath, "").Body.String(); !strings.Contains(b, `"canStart":false`) {
+		t.Errorf("permissions down must deny: %s", b)
+	}
+}
+
+func TestWorkflowChecks(t *testing.T) {
+	wd := newWorld(t)
+	wd.entity = ""
+	if rec := wd.call("GET", describePath, ""); rec.Code != 404 {
+		t.Errorf("unreadable: %d", rec.Code)
+	}
+	wd.entity = strings.Replace(workflowEntity, `"engine": "workflow-dagu"`, `"engine": "other"`, 1)
+	if rec := wd.call("POST", startPath, goodStart); rec.Code != 400 || !strings.Contains(rec.Body.String(), "wrong_engine") {
+		t.Errorf("engine: %d %s", rec.Code, rec.Body)
+	}
+	wd.entity = strings.Replace(workflowEntity, `"create-service"`, `"a/b"`, 1)
+	if rec := wd.call("GET", describePath, ""); rec.Code != 400 {
+		t.Errorf("dag name: %d", rec.Code)
+	}
+	wd.entity = strings.Replace(workflowEntity, `"create-service"`, `"gone"`, 1)
+	if rec := wd.call("GET", describePath, ""); rec.Code != 404 {
+		t.Errorf("no such DAG: %d", rec.Code)
+	}
+	req := httptest.NewRequest("GET", describePath, nil)
+	req.Header.Set("Authorization", "Bearer "+testToken)
+	rec := httptest.NewRecorder()
+	wd.s.ServeHTTP(rec, req)
+	if rec.Code != 401 {
+		t.Errorf("no identity: %d", rec.Code)
+	}
+	if len(wd.started) != 0 {
+		t.Error("started something")
+	}
+}
+
+func TestStart(t *testing.T) {
+	wd := newWorld(t)
+	rec := wd.call("POST", startPath, goodStart)
+	if rec.Code != 201 {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+	if len(wd.started) != 1 {
+		t.Fatal("not started")
+	}
+	b := wd.started[0]
+	var params map[string]any
+	json.Unmarshal([]byte(b["params"].(string)), &params)
+	if b["dagRunId"] != "run-1" || params["NAME"] != "abc" || params["REPLICAS"] != 3.0 || params["PUBLIC"] != true {
+		t.Errorf("%v", b)
+	}
+	labels, _ := json.Marshal(b["labels"])
+	if string(labels) != `["service=new-service","started-by=default/alice"]` {
+		t.Errorf("labels %s", labels)
+	}
+}
+
+func TestStartRefused(t *testing.T) {
+	wd := newWorld(t)
+	wd.allow = false
+	if rec := wd.call("POST", startPath, goodStart); rec.Code != 403 {
+		t.Errorf("denied: %d", rec.Code)
+	}
+	wd.allow, wd.noPerm = true, true
+	if rec := wd.call("POST", startPath, goodStart); rec.Code != 503 {
+		t.Errorf("permissions down: %d", rec.Code)
+	}
+	wd.noPerm = false
+	for _, body := range []string{`{`, `{"id": "a b", "values": {}}`, `{"id": "x", "values": {}, "more": 1}`} {
+		if rec := wd.call("POST", startPath, body); rec.Code != 400 {
+			t.Errorf("%s: %d", body, rec.Code)
+		}
+	}
+	if len(wd.started) != 0 {
+		t.Error("started something")
+	}
+}
+
+func TestRepeatedSubmit(t *testing.T) {
+	wd := newWorld(t)
+	first := wd.call("POST", startPath, goodStart).Body.String()
+	wd.startAns, wd.startMsg = 409, `{"code":"already_exists","message":"dag-run ID run-1 already exists for DAG create-service"}`
+	rec := wd.call("POST", startPath, goodStart)
+	if rec.Code != 201 || rec.Body.String() != first {
+		t.Errorf("%d %s", rec.Code, rec.Body)
+	}
+	wd.startMsg = `{"message":"singleton: already running"}`
+	if rec := wd.call("POST", startPath, goodStart); rec.Code != 502 {
+		t.Errorf("another conflict: %d", rec.Code)
+	}
+}
+
+func TestDaguRefuses(t *testing.T) {
+	wd := newWorld(t)
+	wd.startAns, wd.startMsg = 400, `{"message":"parameter validation failed"}`
+	if rec := wd.call("POST", startPath, goodStart); rec.Code != 422 || !strings.Contains(rec.Body.String(), "parameter validation failed") {
+		t.Errorf("%d %s", rec.Code, rec.Body)
+	}
+	wd.startAns = 403
+	if rec := wd.call("POST", startPath, goodStart); rec.Code != 502 {
+		t.Errorf("%d", rec.Code)
+	}
+}
+
+func TestRunLink(t *testing.T) {
+	wd := newWorld(t)
+	var ans struct {
+		Href     string
+		External bool
+	}
+	read := func() {
+		t.Helper()
+		ans.External = false
+		if err := json.Unmarshal(wd.call("POST", startPath, goodStart).Body.Bytes(), &ans); err != nil {
+			t.Fatal(err)
+		}
+	}
+	read()
+	if ans.Href != "/catalog/workflow/default/new-service/-/catalog-dagu/workflows#run=create-service/run-1" || ans.External {
+		t.Errorf("%+v", ans)
+	}
+	wd.runsTab = false
+	read()
+	if ans.Href != "https://dagu.example.com/dag-runs/create-service/run-1" || !ans.External {
+		t.Errorf("no catalog-dagu: %+v", ans)
+	}
+}
+
+func TestExtensionMatches(t *testing.T) {
+	x := extension{}
+	x.Match.Kinds = []string{"component"}
+	var e entity
+	json.Unmarshal([]byte(workflowEntity), &e)
+	if x.matches(&e) {
+		t.Error("a component tab on a workflow")
+	}
+	x.Match.Kinds = []string{"WORKFLOW"}
+	if !x.matches(&e) {
+		t.Error("kinds match without case")
+	}
+}
+
+func TestValidate(t *testing.T) {
+	var ans struct {
+		DAG struct {
+			ParamDefs []field `json:"paramDefs"`
+		} `json:"dag"`
+	}
+	json.Unmarshal([]byte(daguDAG), &ans)
+	fields := ans.DAG.ParamDefs[:5]
+	for _, c := range []struct {
+		name   string
+		values map[string]any
+		field  string
+		want   string
+	}{
+		{"required", map[string]any{}, "NAME", "required"},
+		{"empty is left out", map[string]any{"NAME": ""}, "NAME", "required"},
+		{"short", map[string]any{"NAME": "a"}, "NAME", "at least 2"},
+		{"long", map[string]any{"NAME": "abcdef"}, "NAME", "at most 5"},
+		{"pattern", map[string]any{"NAME": "AB"}, "NAME", "right form"},
+		{"type", map[string]any{"NAME": 1.0}, "NAME", "text"},
+		{"enum", map[string]any{"NAME": "ab", "ENV": "x"}, "ENV", "choices"},
+		{"low", map[string]any{"NAME": "ab", "REPLICAS": 0.0}, "REPLICAS", "at least 1"},
+		{"high", map[string]any{"NAME": "ab", "REPLICAS": 10.0}, "REPLICAS", "at most 9"},
+		{"integer", map[string]any{"NAME": "ab", "REPLICAS": 1.5}, "REPLICAS", "whole number"},
+		{"number", map[string]any{"NAME": "ab", "RATIO": "x"}, "RATIO", "number"},
+		{"boolean", map[string]any{"NAME": "ab", "PUBLIC": "yes"}, "PUBLIC", "true or false"},
+		{"unknown", map[string]any{"NAME": "ab", "OTHER": 1.0}, "OTHER", "not a field"},
+	} {
+		_, problems := validate(fields, c.values)
+		if !strings.Contains(problems[c.field], c.want) {
+			t.Errorf("%s: %v", c.name, problems)
+		}
+	}
+	params, problems := validate(fields, map[string]any{"NAME": "ab", "RATIO": 1.5})
+	if len(problems) != 0 || len(params) != 2 {
+		t.Errorf("%v %v", params, problems)
+	}
+}
+
+func TestStartedBy(t *testing.T) {
+	enc := func(s string) string { return "h." + base64.RawURLEncoding.EncodeToString([]byte(s)) + ".s" }
+	for tok, want := range map[string]string{
+		testIdentity:                 "default/alice",
+		enc(`{"sub":"user:ns/Bob"}`): "ns/bob",
+		enc(`{"sub":"a,b=c"}`):       "",
+		"nonsense":                   "",
+		"a.!.c":                      "",
+	} {
+		if got := startedBy(tok); got != want {
+			t.Errorf("%s: %q", tok, got)
+		}
+	}
+}

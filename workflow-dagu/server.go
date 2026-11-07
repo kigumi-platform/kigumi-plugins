@@ -1,0 +1,230 @@
+package main
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"regexp"
+	"sort"
+	"strings"
+	"sync/atomic"
+	"time"
+
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/authz"
+)
+
+const (
+	pluginName    = "workflow-dagu"
+	pluginVersion = "0.1.0"
+	maxBodyBytes  = 1 << 20
+	capability    = "workflow.v1"
+	maxLabels     = 10
+	daguTimeout   = 10 * time.Second
+
+	// startedByLabel names who started a run; it is not the operator's to set.
+	startedByLabel = "started-by"
+)
+
+// Dagu's own rules for label keys (at most 63 characters); values are
+// checked when an entity's labels are built (see labels.go).
+var labelKeyRE = regexp.MustCompile(`^[a-z0-9][a-z0-9_.-]{0,62}$`)
+
+// config is the plugin's configuration from kigumi.yml.
+type config struct {
+	// URL is where the plugin reaches Dagu's API; ExternalURL is where users
+	// reach Dagu, for links to runs, URL when not set.
+	URL         string `json:"url"`
+	ExternalURL string `json:"externalUrl"`
+	// TokenFile holds a Dagu API key, read on each call so it can be rotated
+	// in place. It needs Dagu's operator role, to start runs.
+	TokenFile string `json:"tokenFile"`
+	// Labels are the Dagu labels a run gets, each a template of the Workflow
+	// entity's fields (see labels.go). catalog-dagu finds the entity's runs
+	// by the same labels, so its config should have the same ones.
+	Labels map[string]string `json:"labels"`
+
+	labels []label // Labels, read and sorted by key
+}
+
+// readConfig checks raw and reads its templates.
+func readConfig(raw []byte) (*config, error) {
+	if t := bytes.TrimSpace(raw); len(t) == 0 || t[0] != '{' {
+		return nil, errors.New("invalid config: a JSON object is required")
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	var c config
+	if err := dec.Decode(&c); err != nil {
+		return nil, fmt.Errorf("invalid config: %w", err)
+	}
+	if dec.More() {
+		return nil, errors.New("invalid config: trailing data")
+	}
+	var err error
+	if c.URL, err = baseURL("url", c.URL); err != nil {
+		return nil, err
+	}
+	if c.ExternalURL == "" {
+		c.ExternalURL = c.URL
+	} else if c.ExternalURL, err = baseURL("externalUrl", c.ExternalURL); err != nil {
+		return nil, err
+	}
+	switch n := len(c.Labels); {
+	case n == 0:
+		return nil, errors.New("invalid config: labels: at least one label is required")
+	case n > maxLabels:
+		return nil, fmt.Errorf("invalid config: labels: at most %d", maxLabels)
+	}
+	for key, tmpl := range c.Labels {
+		if !labelKeyRE.MatchString(key) {
+			return nil, fmt.Errorf("invalid config: labels: %q is not a Dagu label key (lowercase letters, digits, '_', '.', '-', at most 63 characters)", key)
+		}
+		if key == startedByLabel {
+			return nil, fmt.Errorf("invalid config: labels: %s is set by the plugin", key)
+		}
+		parts, err := parseTemplate(tmpl)
+		if err != nil {
+			return nil, fmt.Errorf("invalid config: labels.%s: %v", key, err)
+		}
+		c.labels = append(c.labels, label{key, parts})
+	}
+	sort.Slice(c.labels, func(i, j int) bool { return c.labels[i].key < c.labels[j].key })
+	return &c, nil
+}
+
+// baseURL checks an http(s) URL without query or fragment and drops its
+// trailing slash.
+func baseURL(field, s string) (string, error) {
+	u, err := url.Parse(s)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+		return "", fmt.Errorf("invalid config: %s: an http or https URL without query or fragment is required", field)
+	}
+	return strings.TrimRight(s, "/"), nil
+}
+
+type server struct {
+	token [sha256.Size]byte // sha256 of the bearer token, compared in constant time
+	mux   *http.ServeMux
+	cfg   atomic.Pointer[config]
+
+	// core is core's local URL for capability calls; coreToken our token.
+	core      string
+	coreToken string
+	client    *http.Client
+	// authz asks permission.v1 through core; Core is set with core.
+	authz authz.Client
+}
+
+func newServer(token string) *server {
+	s := &server{token: sha256.Sum256([]byte(token)), coreToken: token, client: &http.Client{Timeout: daguTimeout}}
+	s.authz.Token = token
+	s.mux = http.NewServeMux()
+	s.mux.HandleFunc("GET /_kigumi/manifest", s.handleManifest)
+	s.mux.HandleFunc("GET /_kigumi/health", s.handleHealth)
+	s.mux.HandleFunc("PUT /_kigumi/config", s.handleConfig)
+	s.mux.HandleFunc("GET /_kigumi/cap/"+capability+"/workflows/{namespace}/{name}", s.handleDescribe)
+	s.mux.HandleFunc("POST /_kigumi/cap/"+capability+"/workflows/{namespace}/{name}/runs", s.handleStart)
+	s.mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		writeError(w, http.StatusNotFound, "not_found", "no such endpoint")
+	})
+	return s
+}
+
+// ServeHTTP checks the bearer token on every request before routing.
+func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if !s.tokenOK(r) {
+		w.Header().Set("WWW-Authenticate", "Bearer")
+		writeError(w, http.StatusUnauthorized, "unauthorized", "missing or invalid plugin token")
+		return
+	}
+	s.mux.ServeHTTP(w, r)
+}
+
+func (s *server) tokenOK(r *http.Request) bool {
+	h := r.Header.Get("Authorization")
+	const prefix = "Bearer "
+	if len(h) <= len(prefix) || !strings.EqualFold(h[:len(prefix)], prefix) {
+		return false
+	}
+	got := sha256.Sum256([]byte(h[len(prefix):]))
+	return subtle.ConstantTimeCompare(got[:], s.token[:]) == 1
+}
+
+func writeJSON(w http.ResponseWriter, code int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(code)
+	json.NewEncoder(w).Encode(v)
+}
+
+func writeError(w http.ResponseWriter, code int, errCode, msg string) {
+	writeJSON(w, code, map[string]any{"error": map[string]string{"code": errCode, "message": msg}})
+}
+
+// applyConfig checks raw and makes it the current config.
+func (s *server) applyConfig(raw []byte) error {
+	c, err := readConfig(raw)
+	if err != nil {
+		return err
+	}
+	s.cfg.Store(c)
+	s.authz.Reset()
+	return nil
+}
+
+func (s *server) handleConfig(w http.ResponseWriter, r *http.Request) {
+	raw, err := io.ReadAll(io.LimitReader(r.Body, maxBodyBytes))
+	if err == nil {
+		err = s.applyConfig(raw)
+	}
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_config", err.Error())
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *server) handleHealth(w http.ResponseWriter, r *http.Request) {
+	if s.cfg.Load() == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"status": "not configured"})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+func (s *server) handleManifest(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]any{
+		"apiVersion":  "kigumi/v1",
+		"name":        pluginName,
+		"version":     pluginVersion,
+		"description": "Starts catalog Workflows in Dagu: their fields come from the DAG's params",
+		"provides":    []string{capability},
+		"requires":    []string{"catalog.v1"},
+		"optional":    []string{"permission.v1", extensionCapability},
+		"permissions": []map[string]string{
+			{"name": permRunStart, "description": "Start a run of a catalog Workflow", "resource": "catalog-entity"},
+		},
+		"configSchema": map[string]any{
+			"type":                 "object",
+			"additionalProperties": false,
+			"required":             []string{"url", "labels"},
+			"properties": map[string]any{
+				"url":         map[string]any{"type": "string", "pattern": "^https?://"},
+				"externalUrl": map[string]any{"type": "string", "pattern": "^https?://"},
+				"tokenFile":   map[string]any{"type": "string", "minLength": 1},
+				"labels": map[string]any{
+					"type":                 "object",
+					"minProperties":        1,
+					"maxProperties":        maxLabels,
+					"propertyNames":        map[string]any{"pattern": labelKeyRE.String()},
+					"additionalProperties": map[string]any{"type": "string", "minLength": 1},
+				},
+			},
+		},
+	})
+}
