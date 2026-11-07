@@ -3,9 +3,21 @@
 # users through every plugin (smoke/main.go), and fails when an answer is not
 # the one expected or any plugin answer broke its contract. Stops the demo
 # when done. `make smoke` in the repository root runs it; it needs what
-# run.sh needs, KIGUMI included, and the demo's ports free.
+# run.sh needs and the demo's ports free.
+#
+# kigumi is built from the core repository next to this one (../kigumi, where
+# the plugins' go.mod files already find kigumi/spec), so the smoke test
+# always runs the core you have checked out. Set KIGUMI to use another binary.
 set -eu
 cd "$(dirname "$0")"
+
+if [ -z "${KIGUMI:-}" ]; then
+	core=../../../kigumi
+	[ -f "$core/Makefile" ] || { echo "kigumi core not found at $(cd ../../.. && pwd)/kigumi: check it out there or set KIGUMI" >&2; exit 1; }
+	make -C "$core" build >/dev/null
+	KIGUMI=$(cd "$core" && pwd)/bin/kigumi
+fi
+export KIGUMI
 
 for port in 8080 8090 5556; do
 	if curl -s -o /dev/null --max-time 2 "http://127.0.0.1:$port/"; then

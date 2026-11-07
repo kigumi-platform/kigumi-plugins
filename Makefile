@@ -11,7 +11,7 @@ build test:
 	done
 
 # Runs the demo with the contract check in enforce mode, drives every plugin
-# through it and fails on any contract violation. Needs KIGUMI (the kigumi
-# binary) and the demo's ports free; see examples/demo/smoke.sh.
+# through it and fails on any contract violation. Builds kigumi from ../kigumi
+# unless KIGUMI is set; needs the demo's ports free. See examples/demo/smoke.sh.
 smoke:
 	examples/demo/smoke.sh

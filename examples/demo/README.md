@@ -99,10 +99,12 @@ To change the git catalog, edit `git-catalog/`, then restart the demo: `run.sh` 
 With the demo stopped, from the repository root:
 
 ```sh
-KIGUMI=/path/to/kigumi/bin/kigumi make smoke
+make smoke
 ```
 
 It starts the demo with `contractCheck: enforce`, signs in as alice, bob and a guest, uses every plugin, starts a workflow run, then stops the demo. It fails on an unexpected answer or any contract violation. The demo's log is in `data/smoke.log`.
+
+It builds kigumi from the core repository checked out next to this one (`../kigumi`); set `KIGUMI` to use another binary.
 
 ## Troubleshooting
 
