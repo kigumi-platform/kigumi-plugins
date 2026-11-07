@@ -199,7 +199,7 @@ func (s *server) handleManifest(w http.ResponseWriter, r *http.Request) {
 		// Core asks this plugin about requests that carry its cookie, or an
 		// Authorization header (HTTP Basic), and strips the cookie from
 		// requests to other plugins.
-		"auth": map[string]any{"label": label, "cookies": []string{cookieName}, "anonymous": false},
+		"auth": map[string]any{"label": label, "icon": "lock", "cookies": []string{cookieName}, "anonymous": false},
 		"configSchema": map[string]any{
 			"type":                 "object",
 			"additionalProperties": false,

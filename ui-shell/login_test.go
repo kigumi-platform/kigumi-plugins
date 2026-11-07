@@ -97,6 +97,7 @@ func TestLoginChooserScript(t *testing.T) {
 		"logins.length === 1", "location.replace(withNext(logins[0].href))",
 		"isPath(l.href)", `typeof l.label === "string"`,
 		"No sign-in methods are configured.", "Try again", ".focus()",
+		"logins.filter((l) => l.anonymous)", `i === 0 ? "first" : ""`, `/^[a-z-]+$/.test(name ?? "")`,
 	} {
 		if !strings.Contains(loginJS, want) {
 			t.Errorf("login.js lacks %q", want)

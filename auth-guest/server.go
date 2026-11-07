@@ -186,7 +186,7 @@ func (s *server) handleManifest(w http.ResponseWriter, r *http.Request) {
 		"ui":          map[string]any{"entry": "/login", "logout": "/logout"},
 		// anonymous: core asks this plugin about requests no other provider
 		// recognised; in mode optional it answers guest only with its cookie.
-		"auth": map[string]any{"label": label, "cookies": []string{cookieName}, "anonymous": true},
+		"auth": map[string]any{"label": label, "icon": "user", "cookies": []string{cookieName}, "anonymous": true},
 		"configSchema": map[string]any{
 			"type":                 "object",
 			"additionalProperties": false,

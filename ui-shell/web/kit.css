@@ -239,6 +239,26 @@ form {
   width: 100%;
 }
 
+/* A login page's content: its heading, then the way in. */
+.k-signin {
+  display: grid;
+  gap: 1.1rem;
+}
+
+.k-signin h1 {
+  margin: 0 0 0.25rem;
+  font-size: 1.4rem;
+}
+
+.k-signin h1 + p {
+  margin: 0;
+}
+
+.k-signin [data-k-logins] {
+  justify-self: center;
+  font-size: 0.85rem;
+}
+
 label {
   display: grid;
   gap: 0.35rem;

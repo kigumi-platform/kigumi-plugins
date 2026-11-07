@@ -10,6 +10,17 @@ const params = new URLSearchParams(location.search);
 const next = isPath(params.get("next")) ? params.get("next") : "/";
 const withNext = (href) => href + (href.includes("?") ? "&" : "?") + "next=" + encodeURIComponent(next);
 
+// A sprite icon by name, a key for a provider that names none.
+const icon = (name) => {
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("aria-hidden", "true");
+  const use = document.createElementNS(svg.namespaceURI, "use");
+  use.setAttribute("href", `/_kigumi/ui/icons.svg#i-${/^[a-z-]+$/.test(name ?? "") ? name : "key"}`);
+  svg.append(use);
+  return svg;
+};
+
 const status = document.getElementById("status");
 const list = document.getElementById("logins");
 const say = (text) => {
@@ -44,15 +55,26 @@ if (!me || typeof me !== "object") {
   } else if (logins.length === 0) {
     say("No sign-in methods are configured.");
   } else {
-    for (const l of logins) {
+    // The first way in stands out; guest access comes last, set apart.
+    const members = logins.filter((l) => !l.anonymous);
+    const guests = logins.filter((l) => l.anonymous);
+    const add = (l, kind) => {
       const a = document.createElement("a");
-      a.className = "login";
+      a.className = `login ${kind}`.trim();
       a.href = withNext(l.href);
-      a.textContent = l.label;
+      a.append(icon(l.icon), l.label);
       const li = document.createElement("li");
       li.append(a);
       list.append(li);
+    };
+    members.forEach((l, i) => add(l, i === 0 ? "first" : ""));
+    if (members.length && guests.length) {
+      const or = document.createElement("li");
+      or.className = "or";
+      or.textContent = "or";
+      list.append(or);
     }
+    guests.forEach((l) => add(l, members.length ? "guest" : ""));
     list.hidden = false;
     list.querySelector("a").focus();
   }

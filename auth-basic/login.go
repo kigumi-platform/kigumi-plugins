@@ -19,15 +19,17 @@ var loginTmpl = template.Must(template.New("login").Parse(`<!doctype html>
 </head>
 <body>
 <kigumi-shell bare>
-<form class="k-form" method="post" action="{{.Action}}">
-<h1>Sign in</h1>
+<form class="k-form k-signin" method="post" action="{{.Action}}">
+<div><h1>Sign in to <span data-k-title>kigumi</span></h1>
+<p class="k-muted">Enter your username and password</p></div>
 {{if .Error}}<p class="k-error" role="alert">invalid username or password</p>{{end}}
-<label for="username">Username</label>
-<input id="username" name="username" value="{{.Username}}" autocomplete="username" autofocus required>
-<label for="password">Password</label>
-<input id="password" name="password" type="password" autocomplete="current-password" required>
+<label>Username
+<input id="username" name="username" value="{{.Username}}" autocomplete="username" autofocus required></label>
+<label>Password
+<input id="password" name="password" type="password" autocomplete="current-password" required></label>
 <input type="hidden" name="next" value="{{.Next}}">
 <button type="submit">Sign in</button>
+<a data-k-logins hidden>Other ways to sign in</a>
 </form>
 </kigumi-shell>
 </body>

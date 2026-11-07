@@ -440,6 +440,7 @@ class KigumiShell extends HTMLElement {
       clearCache();
       this.#me.resolve(null);
       this.#nav.resolve([]);
+      this.#fillSignIn();
       return;
     }
     // Draw the chrome from the last answers at once; the fresh ones replace
@@ -451,6 +452,19 @@ class KigumiShell extends HTMLElement {
     this.#me.resolve(meP);
     this.#nav.resolve(navP);
     this.#load(meP, navP, cached);
+  }
+
+  // On a login page, [data-k-title] takes the title, and a[data-k-logins],
+  // hidden until then, links to the chooser when there is a choice to make.
+  async #fillSignIn() {
+    for (const el of this.querySelectorAll("[data-k-title]")) el.textContent = TITLE;
+    const back = this.querySelector("a[data-k-logins]");
+    if (!back) return;
+    const me = await fetchJSON("/_kigumi/me").catch(() => null);
+    if (!(me?.logins?.length > 1) || !isPath(me.login)) return;
+    const next = new URLSearchParams(location.search).get("next");
+    back.href = me.login + (isPath(next) ? `?next=${encodeURIComponent(next)}` : "");
+    back.hidden = false;
   }
 
   disconnectedCallback() {

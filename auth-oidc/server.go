@@ -312,7 +312,7 @@ func (s *server) handleManifest(w http.ResponseWriter, r *http.Request) {
 		"ui":      map[string]any{"entry": "/login", "logout": "/logout"},
 		// Both cookies are this plugin's alone: core strips them from
 		// requests to other plugins.
-		"auth": map[string]any{"label": label, "cookies": []string{sessionCookieName, flowCookieName}, "anonymous": false},
+		"auth": map[string]any{"label": label, "icon": "key", "cookies": []string{sessionCookieName, flowCookieName}, "anonymous": false},
 		"configSchema": map[string]any{
 			"type":                 "object",
 			"additionalProperties": false,
