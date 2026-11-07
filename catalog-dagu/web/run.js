@@ -555,8 +555,12 @@ class Run extends HTMLElement {
     // Redrawing drops the focused step; it is given back, so the keys keep
     // working and Escape does not reach the dialog.
     const focused = canvas.contains(document.activeElement);
+    // Lit before it is in the page: lit after, every node would fade to where
+    // it already was.
+    const view = this.#view === "graph" ? this.#graph() : this.#timeline();
+    this.#light(view);
     this.#redrawing = true;
-    canvas.replaceChildren(this.#view === "graph" ? this.#graph() : this.#timeline());
+    canvas.replaceChildren(view);
     this.#redrawing = false;
     this.#fit();
     [canvas.scrollLeft, canvas.scrollTop] = keep;
@@ -565,13 +569,11 @@ class Run extends HTMLElement {
       const n = [...canvas.querySelectorAll("[data-key]")].find((b) => b.dataset.key === key);
       (n ?? canvas).focus({ preventScroll: true });
     }
-    this.#light();
   }
 
   // light marks a step, its edges and the steps at their other ends, and dims
   // the rest. A handler has no edges, so nothing dims for one.
-  #light() {
-    const wrap = this.#parts.canvas.querySelector(".fit");
+  #light(wrap = this.#parts.canvas.querySelector(".fit")) {
     const graph = wrap?.querySelector(".graph");
     if (!graph) return;
     const key = this.#hovered ?? this.#keyed ?? this.#selected;
