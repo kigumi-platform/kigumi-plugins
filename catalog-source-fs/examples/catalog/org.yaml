@@ -16,23 +16,29 @@ spec:
 ---
 apiVersion: kigumi/v1
 kind: User
-metadata: {name: alice}
+metadata: {name: alice, description: Platform engineer}
 spec:
-  profile: {displayName: Alice, email: alice@example.com}
+  profile:
+    displayName: Alice
+    email: alice@example.com
+    picture: data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAzMiAzMiI+PHJlY3Qgd2lkdGg9IjMyIiBoZWlnaHQ9IjMyIiBmaWxsPSIjMmY2ZjczIi8+PGNpcmNsZSBjeD0iMTYiIGN5PSIxMiIgcj0iNiIgZmlsbD0iI2JmZTZlMCIvPjxwYXRoIGQ9Ik00IDMyYzEtOSA2LTEzIDEyLTEzczExIDQgMTIgMTN6IiBmaWxsPSIjYmZlNmUwIi8+PC9zdmc+
   memberOf: [admins]
 ---
 apiVersion: kigumi/v1
 kind: User
-metadata: {name: bob}
+metadata: {name: bob, description: Backend engineer}
 spec:
-  profile: {displayName: Bob, email: bob@example.com}
+  profile:
+    displayName: Bob
+    email: bob@example.com
+    picture: data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAzMiAzMiI+PHJlY3Qgd2lkdGg9IjMyIiBoZWlnaHQ9IjMyIiBmaWxsPSIjN2E0YjhjIi8+PGNpcmNsZSBjeD0iMTYiIGN5PSIxMiIgcj0iNiIgZmlsbD0iI2U3Y2ZmMCIvPjxwYXRoIGQ9Ik00IDMyYzEtOSA2LTEzIDEyLTEzczExIDQgMTIgMTN6IiBmaWxsPSIjZTdjZmYwIi8+PC9zdmc+
   memberOf: [dev]
 ---
 # Signs in through auth-oidc (Dex in ../../examples/demo): Dex's
 # preferred_username claim "carol" is this entity's name.
 apiVersion: kigumi/v1
 kind: User
-metadata: {name: carol}
+metadata: {name: carol, description: Product engineer}
 spec:
   profile: {displayName: Carol, email: carol@example.com}
   memberOf: [dev]
