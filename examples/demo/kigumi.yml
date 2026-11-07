@@ -149,6 +149,10 @@ plugins:
 
   - name: workflows              # the Workflows page: form, review, start
     run: ../../workflows/bin/workflows
+    config:
+      categories:                 # the list's sections, in this order
+        - {type: scaffold, title: Scaffold}
+        - {type: operations, title: Day-2 operations}
 
   - name: ui-shell
     run: ../../ui-shell/bin/ui-shell
