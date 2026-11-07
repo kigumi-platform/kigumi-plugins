@@ -12,7 +12,7 @@ import (
 const testToken = "tok"
 
 const workflowEntity = `{"kind": "Workflow", "metadata": {"name": "new-service", "namespace": "default", "title": "Create a service"},
- "spec": {"engine": "workflow-dagu", "workflow": "create-service",
+ "spec": {"type": "scaffold", "engine": "workflow-dagu", "workflow": "create-service",
   "steps": [{"title": "Service", "fields": ["NAME", "GONE"]}, {"title": "Empty", "fields": ["GONE"]}, {"title": "Deploy", "fields": ["ENV", "NAME"]}]}}`
 
 type world struct {
@@ -94,7 +94,7 @@ func TestList(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &ans); err != nil || len(ans.Items) != 2 {
 		t.Fatalf("%d %s", rec.Code, rec.Body)
 	}
-	if ans.Items[0].Title != "another" || ans.Items[1].Title != "Create a service" {
+	if ans.Items[0].Title != "another" || ans.Items[1].Title != "Create a service" || ans.Items[0].Type != "" || ans.Items[1].Type != "scaffold" {
 		t.Errorf("%+v", ans.Items)
 	}
 }

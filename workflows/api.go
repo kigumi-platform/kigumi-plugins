@@ -33,6 +33,7 @@ type entity struct {
 		Description string `json:"description"`
 	} `json:"metadata"`
 	Spec struct {
+		Type   string `json:"type"`
 		Engine string `json:"engine"`
 		Steps  []step `json:"steps"`
 	} `json:"spec"`
@@ -58,6 +59,7 @@ type listItem struct {
 	Name        string `json:"name"`
 	Title       string `json:"title"`
 	Description string `json:"description,omitempty"`
+	Type        string `json:"type,omitempty"` // what the list groups by
 }
 
 func (e *entity) item() listItem {
@@ -65,7 +67,7 @@ func (e *entity) item() listItem {
 	if title == "" {
 		title = e.Metadata.Name
 	}
-	return listItem{e.Metadata.Namespace, e.Metadata.Name, title, e.Metadata.Description}
+	return listItem{e.Metadata.Namespace, e.Metadata.Name, title, e.Metadata.Description, e.Spec.Type}
 }
 
 // serveAPI answers the page's calls below /api<mount>/workflows, all as the

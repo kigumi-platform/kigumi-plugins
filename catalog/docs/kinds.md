@@ -133,6 +133,7 @@ Something people can start from the [`workflows`](../../workflows/README.md) plu
 
 | Field | Ref to | Notes |
 |---|---|---|
+| `type` | | Any word; the Workflows page groups by it. |
 | `owner` | Group (or User) | |
 | `engine` | | The plugin that runs it, a `workflow.v1` provider. |
 | `workflow` | | Its name in the engine. |
@@ -143,6 +144,7 @@ apiVersion: kigumi/v1
 kind: Workflow
 metadata: {name: new-service, title: Create a service}
 spec:
+  type: scaffold
   owner: dev
   engine: workflow-dagu
   workflow: create-service

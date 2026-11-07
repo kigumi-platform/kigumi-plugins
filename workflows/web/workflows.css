@@ -1,3 +1,8 @@
+/* The list: a section for each type. */
+.wf-group { margin: 1.4rem 0 1.8rem; }
+.wf-group h2 { margin: 0 0 .7rem; font-size: 1.05rem; }
+.wf-group h3 { margin: 0 0 .3rem; font-size: 1rem; }
+
 /* The form's steps: numbered, the current one marked, the ones done linked. */
 .wf-steps { display: flex; flex-wrap: wrap; gap: .4rem 1.4rem; margin: 1.1rem 0 1.4rem; padding: 0; list-style: none; }
 .wf-steps li { display: flex; align-items: center; gap: .5rem; color: var(--k-muted); font-size: .9rem; }
