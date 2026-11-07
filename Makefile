@@ -2,10 +2,16 @@
 # With no plugin directories, each target does nothing and succeeds.
 PLUGINS := $(patsubst %/Makefile,%,$(wildcard */Makefile))
 
-.PHONY: build test
+.PHONY: build test smoke
 
 build test:
 	@for p in $(PLUGINS); do \
 		echo "==> $$p: $@"; \
 		$(MAKE) -C $$p $@ || exit 1; \
 	done
+
+# Runs the demo with the contract check in enforce mode, drives every plugin
+# through it and fails on any contract violation. Needs KIGUMI (the kigumi
+# binary) and the demo's ports free; see examples/demo/smoke.sh.
+smoke:
+	examples/demo/smoke.sh

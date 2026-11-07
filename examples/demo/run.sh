@@ -90,6 +90,8 @@ if ! git -C "$repo" rev-parse --quiet --verify HEAD >/dev/null || ! git -C "$rep
 fi
 CATALOG_GIT_URL="file://$(pwd)/$repo"
 export CATALOG_GIT_URL
+# warn logs plugins' answers that break their contracts; make smoke sets enforce.
+export KIGUMI_CONTRACT_CHECK="${KIGUMI_CONTRACT_CHECK:-warn}"
 
 "$kigumi" validate -c kigumi.yml
 

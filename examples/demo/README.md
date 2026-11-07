@@ -90,8 +90,19 @@ Dex and Dagu start and stop with the demo.
 | [`policies/`](policies) | Access policies read from files |
 | [`dagu/`](dagu) | The Dagu workflows |
 | [`run.sh`](run.sh) | Builds, sets up and starts everything |
+| [`smoke.sh`](smoke.sh), [`smoke/`](smoke) | `make smoke`: runs the demo, uses every plugin as each user and fails if any plugin breaks its API contract |
 
 To change the git catalog, edit `git-catalog/`, then restart the demo: `run.sh` commits your changes and the catalog picks them up.
+
+## Smoke test
+
+With the demo stopped, from the repository root:
+
+```sh
+KIGUMI=/path/to/kigumi/bin/kigumi make smoke
+```
+
+It starts the demo with `contractCheck: enforce`, signs in as alice, bob and a guest, uses every plugin, starts a workflow run, then stops the demo. It fails on an unexpected answer or any contract violation. The demo's log is in `data/smoke.log`.
 
 ## Troubleshooting
 

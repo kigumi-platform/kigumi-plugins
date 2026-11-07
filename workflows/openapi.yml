@@ -115,8 +115,16 @@ paths:
             schema:
               type: object
               description: As workflow.v1 startRun takes it.
+              required: [id, values]
               properties:
-                values: { type: object }
+                id:
+                  type: string
+                  pattern: "^[A-Za-z0-9_.-]{1,64}$"
+                  description: >
+                    The run's id, made by the caller. Starting the same id
+                    again starts nothing and answers as the first time.
+                entity: { type: string, description: The ref of the entity it is started for, if any. }
+                values: { type: object, description: Field name to value. }
       responses:
         "201":
           description: The run started.

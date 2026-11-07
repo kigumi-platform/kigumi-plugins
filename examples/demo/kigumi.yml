@@ -19,13 +19,15 @@
 # to this directory.
 # The git source's `url` comes from CATALOG_GIT_URL, which run.sh sets to the
 # repository's absolute file:// URL.
+# contractCheck comes from KIGUMI_CONTRACT_CHECK: warn unless set (make smoke
+# sets enforce).
 apiVersion: kigumi/v1
 
 server:
   listen: 127.0.0.1:8080
   baseUrl: http://127.0.0.1:8080 # the URL you open; auth-oidc's callback (registered in dex.yml) is built from it
   dataDir: data                  # relative to this file
-  contractCheck: warn            # log plugins' answers that break their contracts
+  contractCheck: ${KIGUMI_CONTRACT_CHECK} # check plugins' answers against their contracts
 
 auth:
   users: catalog                 # groups and profile from the User entity; the auth plugins only say who signed in

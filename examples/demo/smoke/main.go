@@ -1,0 +1,376 @@
+// Command smoke drives the demo the way its users do, as alice, bob, a guest
+// and nobody, through every plugin, and fails when an answer is not the one
+// expected or core reports a contract violation. Run it against a demo
+// started with KIGUMI_CONTRACT_CHECK=enforce (smoke.sh does), so a plugin
+// answer that breaks its OpenAPI document reaches it as a 502
+// contract_violation and is counted in kigumi_contract_violations_total.
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"flag"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/cookiejar"
+	"net/url"
+	"os"
+	"slices"
+	"strings"
+	"time"
+)
+
+var (
+	base     string
+	failures []string
+)
+
+func main() {
+	flag.StringVar(&base, "url", "http://127.0.0.1:8080", "the demo's base URL")
+	flag.Parse()
+
+	anon := newUser("anonymous")
+	anonymous(anon)
+
+	alice, bob, guest := newUser("alice"), newUser("bob"), newUser("guest")
+	alice.login("alicepass")
+	bob.login("bobpass1")
+	guest.get("/guest/login?next=/home/", http.StatusSeeOther)
+
+	for _, u := range []*user{alice, bob} {
+		browse(u, u == alice)
+	}
+	startRun(bob)
+	guestOnly(guest)
+	violations(anon)
+
+	if len(failures) > 0 {
+		fmt.Fprintf(os.Stderr, "smoke: %d failure(s):\n", len(failures))
+		for _, f := range failures {
+			fmt.Fprintln(os.Stderr, "  "+f)
+		}
+		os.Exit(1)
+	}
+	fmt.Println("smoke: ok")
+}
+
+type user struct {
+	name string
+	c    *http.Client
+	n    int
+}
+
+func newUser(name string) *user {
+	jar, _ := cookiejar.New(nil)
+	return &user{name: name, c: &http.Client{
+		Jar:     jar,
+		Timeout: 30 * time.Second,
+		// A redirect is an answer to check, not to follow.
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}}
+}
+
+func (u *user) login(password string) {
+	form := url.Values{"username": {u.name}, "password": {password}, "next": {"/home/"}}
+	u.do(http.MethodPost, "/auth/login", "application/x-www-form-urlencoded", strings.NewReader(form.Encode()), http.StatusSeeOther)
+}
+
+// do sends one request and checks its answer: one of want (200 when none is
+// given), and never a contract violation. It returns the body, nil when the
+// check failed.
+func (u *user) do(method, path, contentType string, body io.Reader, want ...int) []byte {
+	u.n++
+	if len(want) == 0 {
+		want = []int{http.StatusOK}
+	}
+	req, err := http.NewRequest(method, base+path, body)
+	if err != nil {
+		fail(u, method, path, err.Error())
+		return nil
+	}
+	if contentType != "" {
+		req.Header.Set("Content-Type", contentType)
+	}
+	resp, err := u.c.Do(req)
+	if err != nil {
+		fail(u, method, path, err.Error())
+		return nil
+	}
+	defer resp.Body.Close()
+	b, err := io.ReadAll(resp.Body)
+	if err != nil {
+		fail(u, method, path, err.Error())
+		return nil
+	}
+	if resp.StatusCode == http.StatusBadGateway && bytes.Contains(b, []byte(`"contract_violation"`)) {
+		fail(u, method, path, "contract violation: "+string(bytes.TrimSpace(b)))
+		return nil
+	}
+	if !slices.Contains(want, resp.StatusCode) {
+		fail(u, method, path, fmt.Sprintf("status %d, want %v: %.300s", resp.StatusCode, want, bytes.TrimSpace(b)))
+		return nil
+	}
+	return b
+}
+
+func (u *user) get(path string, want ...int) []byte {
+	return u.do(http.MethodGet, path, "", nil, want...)
+}
+
+func (u *user) getJSON(path string, v any, want ...int) bool {
+	b := u.get(path, want...)
+	if b == nil {
+		return false
+	}
+	if err := json.Unmarshal(b, v); err != nil {
+		fail(u, http.MethodGet, path, "not JSON: "+err.Error())
+		return false
+	}
+	return true
+}
+
+func (u *user) postJSON(path string, v any, want ...int) []byte {
+	b, _ := json.Marshal(v)
+	return u.do(http.MethodPost, path, "application/json", bytes.NewReader(b), want...)
+}
+
+func fail(u *user, method, path, msg string) {
+	failures = append(failures, fmt.Sprintf("%s: %s %s: %s", u.name, method, path, msg))
+}
+
+func q(s string) string { return url.QueryEscape(s) }
+
+func anonymous(u *user) {
+	u.get("/_kigumi/health")
+	u.get("/_kigumi/me") // with the ways to sign in
+	u.get("/_kigumi/permissions", http.StatusUnauthorized)
+	u.get("/_kigumi/providers/catalog.v1", http.StatusUnauthorized)
+	u.get("/_kigumi/nav", http.StatusUnauthorized)
+	u.get("/api/_cap/catalog.v1/entities", http.StatusUnauthorized)
+	u.get("/api/workflows/workflows", http.StatusUnauthorized)
+	u.get("/home/login")
+	u.get("/auth/login")
+	u.get("/catalog/", http.StatusFound)
+	u.do(http.MethodPost, "/auth/login", "application/x-www-form-urlencoded",
+		strings.NewReader("username=alice&password=wrong"), http.StatusUnauthorized)
+}
+
+type entity struct {
+	Kind     string `json:"kind"`
+	Metadata struct {
+		Namespace string `json:"namespace"`
+		Name      string `json:"name"`
+	} `json:"metadata"`
+}
+
+func (e entity) ref() string {
+	return strings.ToLower(e.Kind) + ":" + e.Metadata.Namespace + "/" + e.Metadata.Name
+}
+
+func (e entity) path() string {
+	return strings.ToLower(e.Kind) + "/" + e.Metadata.Namespace + "/" + e.Metadata.Name
+}
+
+// browse visits what a signed-in user can: core's own endpoints and API
+// documents, the catalog and each entity's page and tabs, the workflows and
+// their forms, API summaries and Dagu runs. admin is alice, who may also see
+// the Permissions page.
+func browse(u *user, admin bool) {
+	u.get("/_kigumi/me")
+	u.get("/_kigumi/nav")
+	u.get("/_kigumi/ui/kit.css")
+	var apis struct {
+		Items []struct {
+			Spec string `json:"spec"`
+		} `json:"items"`
+	}
+	if u.getJSON("/_kigumi/apis", &apis) {
+		for _, a := range apis.Items {
+			u.get(a.Spec)
+		}
+	}
+
+	for _, p := range []string{"/home/", "/catalog/", "/catalog/problems", "/workflows/", "/api-docs/"} {
+		u.get(p)
+	}
+	if admin {
+		u.get("/permissions/")
+		u.get("/api/permissions/policies")
+	} else {
+		u.get("/permissions/", http.StatusForbidden)
+		u.get("/api/permissions/policies", http.StatusForbidden)
+	}
+
+	var list struct {
+		Items []entity `json:"items"`
+	}
+	u.get("/api/_cap/catalog.v1/problems")
+	u.get("/api/_cap/catalog.v1/entities?limit=2&kind=component")
+	if !u.getJSON("/api/_cap/catalog.v1/entities?limit=500", &list) {
+		return
+	}
+	for _, e := range list.Items {
+		u.get("/api/_cap/catalog.v1/entities/" + e.path())
+		u.get("/catalog/" + e.path())
+		u.get("/catalog/" + e.path() + "/relations")
+		switch e.Kind {
+		case "API": // ledger-api has no definition
+			u.get("/api/catalog-api-docs/summary?ref="+q(e.ref()), http.StatusOK, http.StatusUnprocessableEntity)
+		case "Component":
+			u.get("/api/catalog-api-docs/summary?ref="+q(e.ref()), http.StatusUnprocessableEntity)
+			runs(u, e.ref())
+			u.get("/api/workflows/workflows?entity="+q(e.ref()), http.StatusOK, http.StatusNotFound)
+		}
+	}
+	u.get("/api/_cap/catalog.v1/entities/component/default/nope", http.StatusNotFound)
+	u.get("/catalog/component/default/nope", http.StatusNotFound)
+
+	var wfs struct {
+		Items []struct {
+			Namespace string `json:"namespace"`
+			Name      string `json:"name"`
+		} `json:"items"`
+	}
+	if u.getJSON("/api/workflows/workflows", &wfs) {
+		for _, w := range wfs.Items {
+			u.get("/api/workflows/workflows/" + w.Namespace + "/" + w.Name)
+			u.get("/workflows/" + w.Namespace + "/" + w.Name)
+		}
+	}
+	u.get("/api/workflows/workflows/default/restart-service?entity=" + q("component:default/receipts-dev"))
+	u.get("/api/workflows/workflows/default/nope", http.StatusNotFound)
+	u.get("/api/workflows/workflows?entity=bad", http.StatusBadRequest)
+
+	u.get("/api/catalog-dagu/runs", http.StatusBadRequest)
+	u.get("/api/catalog-dagu/runs?ref="+q("component:default/nope"), http.StatusNotFound)
+	u.get("/api/catalog-dagu/nope", http.StatusNotFound)
+	u.get("/api/catalog-api-docs/summary?ref=" + q("api:default/payments-api"))
+	u.get("/api/catalog-api-docs/summary?ref="+q("api:default/nope"), http.StatusNotFound)
+}
+
+type run struct {
+	DAG    string `json:"dag"`
+	ID     string `json:"id"`
+	Status string `json:"status"`
+}
+
+// runs reads an entity's Dagu runs, a second page, and the newest run with
+// its log, log file and first step's outputs.
+func runs(u *user, ref string) {
+	var page struct {
+		Runs []run  `json:"runs"`
+		Next string `json:"next"`
+	}
+	r := "ref=" + q(ref)
+	u.get("/api/catalog-dagu/permissions?" + r)
+	if !u.getJSON("/api/catalog-dagu/runs?limit=2&"+r, &page) {
+		return
+	}
+	if page.Next != "" {
+		u.get("/api/catalog-dagu/runs?limit=2&cursor=" + q(page.Next) + "&" + r)
+	}
+	if len(page.Runs) > 0 {
+		runDetail(u, ref, page.Runs[0])
+	}
+}
+
+func runDetail(u *user, ref string, x run) {
+	r := "ref=" + q(ref) + "&dag=" + q(x.DAG) + "&id=" + q(x.ID)
+	var d struct {
+		Steps []struct {
+			Name string `json:"name"`
+		} `json:"steps"`
+		Logs bool `json:"logs"`
+	}
+	if !u.getJSON("/api/catalog-dagu/run?"+r, &d) {
+		return
+	}
+	if !d.Logs {
+		return
+	}
+	u.get("/api/catalog-dagu/logs?" + r)
+	u.get("/api/catalog-dagu/log-file?" + r)
+	if len(d.Steps) > 0 {
+		s := "&step=" + q(d.Steps[0].Name)
+		u.get("/api/catalog-dagu/logs?" + r + s + "&stream=stdout&offset=1")
+		u.get("/api/catalog-dagu/log-file?" + r + s + "&stream=stderr")
+		u.get("/api/catalog-dagu/step-outputs?" + r + s)
+	}
+	u.get("/api/catalog-dagu/run?ref="+q(ref)+"&dag="+q(x.DAG)+"&id=nope", http.StatusNotFound)
+}
+
+// startRun starts Restart a service on receipts-dev as bob, which goes
+// through workflows to workflow-dagu (workflow.v1), waits for the run to
+// finish in catalog-dagu, then asks to stop it, which Dagu refuses.
+func startRun(u *user) {
+	const ref = "component:default/receipts-dev"
+	path := "/api/workflows/workflows/default/restart-service/runs"
+	u.postJSON(path, map[string]any{"id": runID(), "values": map[string]string{"SERVICE": "receipts-dev", "ENV": "staging"}}, http.StatusUnprocessableEntity)
+	u.do(http.MethodPost, path, "text/plain", strings.NewReader("{}"), http.StatusUnsupportedMediaType)
+	u.postJSON("/api/workflows/workflows/default/nope/runs", map[string]any{"id": runID(), "values": map[string]string{}}, http.StatusNotFound)
+
+	var started struct {
+		ID string `json:"id"`
+	}
+	start := map[string]any{"id": runID(), "entity": ref, "values": map[string]string{
+		"SERVICE": "receipts-dev", "ENV": "dev", "REASON": "make smoke",
+	}}
+	b := u.postJSON(path, start, http.StatusCreated)
+	if b == nil || json.Unmarshal(b, &started) != nil || started.ID == "" {
+		fail(u, http.MethodPost, path, "no run id")
+		return
+	}
+	u.postJSON(path, start, http.StatusCreated) // a repeated submit
+
+	deadline := time.Now().Add(2 * time.Minute)
+	for {
+		var page struct {
+			Runs []run `json:"runs"`
+		}
+		if !u.getJSON("/api/catalog-dagu/runs?limit=10&ref="+q(ref), &page) {
+			return
+		}
+		i := slices.IndexFunc(page.Runs, func(x run) bool { return x.ID == started.ID })
+		if i >= 0 && !slices.Contains([]string{"queued", "running", "not_started"}, page.Runs[i].Status) {
+			x := page.Runs[i]
+			runDetail(u, ref, x)
+			u.postJSON("/api/catalog-dagu/actions", map[string]string{"ref": ref, "dag": x.DAG, "id": x.ID, "action": "stop"}, http.StatusConflict)
+			u.postJSON("/api/catalog-dagu/actions", map[string]string{"ref": ref, "dag": x.DAG, "id": x.ID, "action": "explode"}, http.StatusBadRequest, http.StatusUnprocessableEntity)
+			return
+		}
+		if i >= 0 {
+			runDetail(u, ref, page.Runs[i]) // live, as the Runs tab polls it
+		}
+		if time.Now().After(deadline) {
+			fail(u, http.MethodGet, "/api/catalog-dagu/runs", "run "+started.ID+" did not finish in 2 minutes")
+			return
+		}
+		time.Sleep(time.Second)
+	}
+}
+
+func runID() string { return fmt.Sprintf("smoke-%d", time.Now().UnixNano()) }
+
+func guestOnly(u *user) {
+	u.get("/_kigumi/me")
+	u.get("/_kigumi/nav")
+	u.get("/home/")
+	u.get("/api/_cap/catalog.v1/entities") // none it may read
+	u.get("/catalog/", http.StatusForbidden)
+	u.get("/api/workflows/workflows", http.StatusForbidden)
+	u.get("/api/catalog-dagu/runs?ref="+q("component:default/receipts"), http.StatusForbidden)
+}
+
+// violations fails on any contract violation core counted, including in
+// traffic this program did not send, such as core's own calls to plugins'
+// manifests, health and config, and the catalog's calls to entity UI
+// providers.
+func violations(u *user) {
+	b := u.get("/_kigumi/metrics")
+	for line := range strings.Lines(string(b)) {
+		if strings.HasPrefix(line, "kigumi_contract_violations_total{") {
+			failures = append(failures, "core counted: "+strings.TrimSpace(line))
+		}
+	}
+}
