@@ -153,7 +153,7 @@ plugins:
     config:
       categories:                 # the list's sections, in this order
         - {type: scaffold, title: Scaffold}
-        - {type: operations, title: Day-2 operations}
+        - {type: operations, title: Operations}
       entityTab:                  # which entities get the tab; workflows choose among them
         match: {kinds: [component], types: [service]}
 
