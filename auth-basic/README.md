@@ -64,10 +64,6 @@ With `auth.users: catalog` in `kigumi.yml`, groups and profile come from catalog
 - Use the CLI, not a text editor, to change users. It writes safely while kigumi runs.
 - Lockouts are kept in memory and reset when the plugin restarts.
 
-## Example
-
-[`examples/`](examples) is the smallest setup: sign-in only. Run `examples/seed-users.sh` after `make build` to create `alice` and `bob`, then `kigumi run -c examples/kigumi.yml`.
-
 ## Development
 
 ```sh
