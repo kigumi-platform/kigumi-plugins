@@ -147,6 +147,9 @@ plugins:
       tokenFile: data/dagu-actions-token    # shared: Dagu's community edition allows two API keys
       labels:                     # on every run, over a Workflow's own; catalog-dagu finds the runs by it
         workflow: "{name}"
+      entityLabels:               # catalog-dagu's labels: a run with them links to that entity
+        service: "{name}"
+        env: "{labels.env}"
 
   - name: workflows              # the Workflows page: form, review, start
     run: ../../workflows/bin/workflows
