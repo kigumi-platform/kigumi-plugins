@@ -11,7 +11,7 @@
 #   Sign in with Dex (auth-oidc)       carol@example.com / carolpass   group dev
 #   Username and password (auth-basic) alice / alicepass               group admins: everything, including /permissions
 #                                      bob   / bobpass1                group dev: no /permissions, no restricted components
-#   Continue as guest (auth-guest)     no password                     the home page only
+#   Continue as guest (auth-guest)     no password                     kigumi's own docs and APIs
 # Dagu, at http://127.0.0.1:8090:       admin / adminpass
 set -eu
 cd "$(dirname "$0")"

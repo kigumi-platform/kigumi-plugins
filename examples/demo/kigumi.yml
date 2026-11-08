@@ -16,7 +16,7 @@
 #
 #   Sign in with Dex         carol@example.com / carolpass  (group dev)
 #   Username and password    alice / alicepass (admins), bob / bobpass1 (dev)
-#   Continue as guest        the home page only (policies/guests.yaml)
+#   Continue as guest        kigumi's own docs and APIs (policies/guests.yaml)
 #   Dagu (127.0.0.1:8090)    admin / adminpass
 #
 # `run` paths are relative to this file; plugin config paths (`path`, `dir`,

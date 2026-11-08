@@ -1,12 +1,14 @@
 # Guests (auth-guest in kigumi.yml; core's guest identity is user:default/guest
-# in group:default/guest) get nothing: they may open the home page (ui-shell)
-# and the sign-in plugins, to sign in properly or out, but no other plugin and
-# no catalog entity. The starter set's everyone-views binding lets every
-# identity, guests included, open plugins and read entities, and a binding can
-# only add, so this deny takes all of that away from guests again.
+# in group:default/guest) get kigumi's own docs and nothing else: they may open
+# the home page (ui-shell), the sign-in plugins, to sign in properly or out,
+# the Docs page and API docs (kigumi's own APIs), and read the Documentation
+# entities in kigumi-system, but no other plugin and no other catalog entity.
+# The starter set's everyone-views binding lets every identity, guests
+# included, open plugins and read entities, and a binding can only add, so
+# this deny takes the rest away from guests again.
 apiVersion: kigumi/v1
 kind: Policy
-metadata: {name: guests-nothing}
+metadata: {name: guests-kigumi-docs-only}
 spec:
   rules:
     - effect: deny
@@ -14,4 +16,6 @@ spec:
       permissions: ["*"]
       when: >-
         !(permission == "plugin.access" &&
-        resourceRef in ["ui-shell", "auth-oidc", "auth-basic", "auth-guest"])
+        resourceRef in ["ui-shell", "auth-oidc", "auth-basic", "auth-guest", "docs", "api-docs"]) &&
+        !(permission == "catalog.entity.read" && resourceType == "catalog-entity" &&
+        resourceRef.startsWith("documentation:kigumi-system/"))

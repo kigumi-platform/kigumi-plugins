@@ -25,7 +25,7 @@ Sign in on the sign-in page with any of these:
 | `alice` | `alicepass` | Username and password | admins | Everything, including the Permissions page and restricted components |
 | `bob` | `bobpass1` | Username and password | dev | Catalog (no restricted components), Problems, start and stop workflows |
 | `carol@example.com` | `carolpass` | Sign in with Dex (single sign-on) | dev | Same as bob |
-| Guest | none | Continue as guest | guest | Only the home page |
+| Guest | none | Continue as guest | guest | Home, and kigumi's own docs and API docs |
 
 Groups come from the catalog (`admins` and `dev` sit under `engineering`), so this is also what each person's profile shows.
 

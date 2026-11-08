@@ -397,9 +397,44 @@ func guestOnly(u *user) {
 	u.get("/api/_cap/catalog.v1/entities") // none it may read
 	u.get("/catalog/", http.StatusForbidden)
 	u.get("/api/workflows/workflows", http.StatusForbidden)
-	u.get("/docs/", http.StatusForbidden)
-	u.get("/api/docs/docs", http.StatusForbidden)
 	u.get("/api/catalog-dagu/runs?ref="+q("component:default/receipts"), http.StatusForbidden)
+
+	// kigumi's own docs and APIs, and nothing of anyone else's.
+	u.get("/api-docs/")
+	var apis struct {
+		Items []struct {
+			Plugin string `json:"plugin"`
+			Spec   string `json:"spec"`
+		} `json:"items"`
+	}
+	if u.getJSON("/_kigumi/apis", &apis) {
+		for _, a := range apis.Items {
+			if a.Plugin == "catalog" || a.Plugin == "workflows" {
+				fail(u, http.MethodGet, "/_kigumi/apis", "lists "+a.Plugin)
+			}
+			u.get(a.Spec)
+		}
+	}
+	u.get("/docs/")
+	var list struct {
+		Items []struct {
+			Namespace string `json:"namespace"`
+			Name      string `json:"name"`
+		} `json:"items"`
+	}
+	if u.getJSON("/api/docs/docs", &list) {
+		for _, d := range list.Items {
+			if d.Namespace != "kigumi-system" {
+				fail(u, http.MethodGet, "/api/docs/docs", "lists "+d.Namespace+"/"+d.Name)
+			}
+		}
+		if len(list.Items) != 2 {
+			fail(u, http.MethodGet, "/api/docs/docs", fmt.Sprintf("%d docs, want kigumi's 2", len(list.Items)))
+		}
+	}
+	u.get("/docs/kigumi-system/kigumi/docs/configuration")
+	u.get("/docs/default/receipts-runbook/", http.StatusNotFound)
+	u.get("/api/docs/docs?entity="+q("component:default/receipts"), http.StatusNotFound) // an entity it may not read
 }
 
 // violations fails on any contract violation core counted, including in
