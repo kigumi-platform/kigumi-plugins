@@ -1,0 +1,30 @@
+{{define "page.html"}}{{template "top" .}}{{with .Page}}
+<div class="doc-layout">
+  <aside class="doc-side">
+    <p class="doc-site"><a href="{{.Doc.Href}}">{{.Doc.Title}}</a></p>
+    {{if .Doc.Type}}<p class="doc-meta"><span class="k-badge">{{.Doc.Type}}</span>{{with .Doc.Owner}}{{if .Href}}<a href="{{.Href}}">{{.Title}}</a>{{else}}<span>{{.Title}}</span>{{end}}{{end}}</p>{{end}}
+    <nav class="doc-nav" aria-label="Pages">{{template "nav" .Nav}}</nav>
+    {{if .Doc.Documents}}<div class="doc-about"><h2>Documents</h2><ul>{{range .Doc.Documents}}<li>{{if .Href}}<a href="{{.Href}}">{{.Title}}</a>{{else}}{{.Title}}{{end}}</li>{{end}}</ul></div>{{end}}
+  </aside>
+  <article class="doc-body">
+    {{if .HTML}}<div class="doc-content">{{.HTML}}</div>
+    {{else}}<h1>{{.Title}}</h1>
+      {{if .Folder}}<ul class="doc-folder">{{range .Folder}}<li>{{if .Href}}<a href="{{.Href}}">{{.Title}}</a>{{else}}{{.Title}}{{end}}</li>{{end}}</ul>
+      {{else}}<p class="k-muted">This folder has no pages.</p>{{end}}
+    {{end}}
+    {{if .Backlinks}}<section class="doc-backlinks"><h2>Linked from</h2><ul>{{range .Backlinks}}<li><a href="{{.Href}}">{{.Title}}</a></li>{{end}}</ul></section>{{end}}
+    {{if .Broken}}<div class="k-banner k-tone-warning doc-broken"><p>Links on this page that lead nowhere: {{range $i, $b := .Broken}}{{if $i}}, {{end}}<code>{{$b}}</code>{{end}}.</p></div>{{end}}
+    {{if .Problems}}<p class="doc-problems"><a href="{{.ProblemsHref}}">{{.Problems}} broken link{{if ne .Problems 1}}s{{end}} in this documentation</a></p>{{end}}
+  </article>
+  {{if .TOC}}<nav class="doc-toc" aria-label="On this page"><h2>On this page</h2><ul>{{range .TOC}}<li class="doc-toc-{{.Level}}"><a href="#{{.ID}}">{{.Text}}</a></li>{{end}}</ul></nav>{{end}}
+</div>
+{{end}}{{template "bottom" .}}{{end}}
+
+{{define "nav"}}<ul>{{range .}}<li>{{if .Children}}<details{{if .Open}} open{{end}}><summary>{{if .Href}}<a href="{{.Href}}"{{if .Current}} aria-current="page"{{end}}>{{.Title}}</a>{{else}}{{.Title}}{{end}}</summary>{{template "nav" .Children}}</details>{{else if .Href}}<a href="{{.Href}}"{{if .Current}} aria-current="page"{{end}}{{if .External}} rel="noopener noreferrer"{{end}}>{{.Title}}</a>{{else}}<span>{{.Title}}</span>{{end}}</li>{{end}}</ul>{{end}}
+
+{{define "problems-body"}}<h1>Problems</h1>
+{{if .Rows}}<table class="doc-table"><thead><tr><th>Page</th><th>Link</th></tr></thead><tbody>
+{{range .Rows}}<tr><td><a href="{{.Page.Href}}">{{.Page.Title}}</a></td><td><code>{{.Target}}</code></td></tr>{{end}}
+</tbody></table>
+{{else}}<p class="k-muted">No broken links.</p>{{end}}
+{{if .Notes}}<h2>Left out</h2><ul>{{range .Notes}}<li>{{.}}</li>{{end}}</ul>{{end}}{{end}}

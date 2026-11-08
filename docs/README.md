@@ -1,0 +1,71 @@
+# docs
+
+Documentation for the kigumi [catalog](../catalog/README.md): the pages of Documentation entities, on a Docs page and on the entities they document. The pages stay where they are written, in a folder or a repository; a docs source serves them, such as [docs-source-fs](../docs-source-fs/README.md).
+
+## Features
+
+- A Docs page with every doc the user may read, featured docs first, with search and filters by type, owner and documented entity.
+- Pages in Markdown with navigation, breadcrumbs, "On this page" and the pages that link to each one.
+- Navigation from `mkdocs.yml` when there is one, so TechDocs sites work as they are; from the folders otherwise.
+- A Docs tab on the entities a doc documents.
+- Links between docs and to catalog entities, shown only to users who may read what they point to.
+- Pages are untrusted: raw HTML, scripts and images from other sites are left out, and broken links are listed.
+
+## Quick start
+
+```yaml
+plugins:
+  - name: catalog
+    run: ./kigumi-plugins/catalog/bin/catalog
+  - name: docs
+    run: ./kigumi-plugins/docs/bin/docs
+    config:
+      featured:
+        namespaces: [kigumi-system]
+      entityTab:
+        match: {kinds: [Component, System]}
+  - name: docs-source-fs
+    run: ./kigumi-plugins/docs-source-fs/bin/docs-source-fs
+    config:
+      roots:
+        handbook: /srv/handbook
+```
+
+Then add a Documentation entity to the catalog:
+
+```yaml
+apiVersion: kigumi/v1
+kind: Documentation
+metadata:
+  name: receipts-runbook
+  title: Receipts runbook
+spec:
+  type: runbook
+  owner: team-payments
+  source: fs:handbook/receipts
+  documents: [receipts]
+```
+
+Users who may read the entity may read its pages.
+
+## Configuration
+
+| Key | Default | Description |
+|---|---|---|
+| `featured.namespaces` | none | Namespaces whose docs come first on the Docs page, such as your platform's own |
+| `entityTab.match` | no tab | Entities that get the Docs tab: `kinds`, `types`, `annotations` |
+
+## Writing pages
+
+- A folder's page is its `index.md` or `README.md`. A page's title is its first `#` heading, else its file name.
+- Relative links work as on GitHub; `/` starts at the doc's folder.
+- `doc:name`, `doc:namespace/name` and `doc:namespace/name/path.md#anchor` link to other docs.
+- `entity:kind:name` and `entity:kind:namespace/name` link to catalog entities. As in the catalog, the namespace is `default` unless given.
+- With `mkdocs.yml`, pages are in its `docs_dir` (`docs` by default) and its `nav` is the navigation.
+
+## Development
+
+```sh
+make build
+make test
+```

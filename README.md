@@ -37,6 +37,15 @@ Backstage `catalog-info.yaml` files work as they are.
 | [workflow-dagu](workflow-dagu/README.md) | Runs workflows on [Dagu](https://github.com/dagucloud/dagu) |
 | [catalog-dagu](catalog-dagu/README.md) | Live Dagu runs, graphs and logs on catalog entities |
 
+### Docs
+
+| Plugin | What it does |
+|---|---|
+| [docs](docs/README.md) | Documentation pages of catalog Documentation entities: a Docs page, the pages with their navigation, and a tab on the entities they document |
+| [docs-source-fs](docs-source-fs/README.md) | Serves documentation pages from folders |
+
+TechDocs sites with `mkdocs.yml` work as they are.
+
 ### Platform
 
 | Plugin | What it does |
@@ -78,6 +87,11 @@ flowchart TB
         catdagu("catalog-dagu")
     end
 
+    subgraph docsArea["Docs"]
+        docs("docs")
+        docsfs("docs-source-fs")
+    end
+
     subgraph external["External systems"]
         direction LR
         idp[("Identity provider")]
@@ -89,7 +103,8 @@ flowchart TB
     core -- "permission.v1 · ui.v1" --> platform
     core --> catalog
     catalog -- "catalog-source.v1" --> srcgit & srcfs
-    catalog -- "catalog-entity-ui.v1" --> apidocs & catdagu & workflows
+    catalog -- "catalog-entity-ui.v1" --> apidocs & catdagu & workflows & docs
+    docs -- "docs-source.v1" --> docsfs
     workflows -- "workflow.v1" --> wfdagu
     oidc --> idp
     srcgit --> git
@@ -100,6 +115,7 @@ flowchart TB
     classDef signin fill:#db27771f,stroke:#db2777,stroke-width:1.5px
     classDef catalog fill:#7c3aed1f,stroke:#7c3aed,stroke-width:1.5px
     classDef workflow fill:#16a34a1f,stroke:#16a34a,stroke-width:1.5px
+    classDef docs fill:#65a30d1f,stroke:#65a30d,stroke-width:1.5px
     classDef platform fill:#d977061f,stroke:#d97706,stroke-width:1.5px
     classDef ext fill:#64748b1a,stroke:#64748b,stroke-width:1.5px,stroke-dasharray:4 3
     linkStyle default stroke:#94a3b8,stroke-width:1.5px
@@ -108,12 +124,14 @@ flowchart TB
     class oidc,basic,guest signin
     class catalog,srcgit,srcfs,apidocs catalog
     class workflows,wfdagu,catdagu workflow
+    class docs,docsfs docs
     class rbac,shell,apiref platform
     class idp,git,dagu ext
     style signin fill:#db27770a,stroke:#db277780,stroke-width:1px
     style platform fill:#d977060a,stroke:#d9770680,stroke-width:1px
     style catalogArea fill:#7c3aed0a,stroke:#7c3aed80,stroke-width:1px
     style wf fill:#16a34a0a,stroke:#16a34a80,stroke-width:1px
+    style docsArea fill:#65a30d0a,stroke:#65a30d80,stroke-width:1px
     style external fill:#64748b0a,stroke:#64748b80,stroke-width:1px
 ```
 

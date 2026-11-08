@@ -1,0 +1,247 @@
+package main
+
+import (
+	"bytes"
+	"net/url"
+	"path"
+	"strconv"
+	"strings"
+
+	"github.com/yuin/goldmark"
+	"github.com/yuin/goldmark/ast"
+	"github.com/yuin/goldmark/extension"
+	"github.com/yuin/goldmark/parser"
+	"github.com/yuin/goldmark/text"
+)
+
+// Pages are untrusted: whoever can write to a source writes them. goldmark
+// leaves raw HTML out and drops javascript:, data: and the like, attribute
+// syntax is off, and every link and image goes through rewrite, which lets
+// through only links to the site's own pages and files, plain web and mail
+// links, and doc: and entity: links, which are checked for each user when the
+// page is served (see xrefRE).
+var md = goldmark.New(
+	goldmark.WithExtensions(extension.GFM),
+	goldmark.WithParserOptions(parser.WithAutoHeadingID()),
+)
+
+// xrefScheme marks a doc: or entity: link in rendered HTML; the number is its
+// index in the page's xrefs. Pages cannot write it: rewrite turns links with
+// other schemes into plain text.
+const xrefScheme = "kigumi-xref:"
+
+// heading is an entry of a page's "On this page".
+type heading struct {
+	Level int
+	ID    string
+	Text  string
+}
+
+// rendered is a page turned into HTML.
+type rendered struct {
+	title  string // the first level-1 heading, if any
+	html   []byte
+	toc    []heading
+	xrefs  []string // doc: and entity: links, as written
+	links  []string // files of the site it links to
+	broken []string // links to nothing the site serves, as written
+}
+
+// linker turns a page's relative links into the site's URLs.
+type linker interface {
+	// resolve answers the URL of a file or folder of the site, by its path
+	// relative to the site's root, and whether it is a page.
+	resolve(target string) (href string, ok bool)
+}
+
+// render turns the Markdown page at file (relative to the site's root) into
+// HTML, with its links resolved by l.
+func render(src []byte, file string, lk linker) *rendered {
+	out := &rendered{}
+	doc := md.Parser().Parse(text.NewReader(src))
+	var links, images []ast.Node
+	ast.Walk(doc, func(n ast.Node, entering bool) (ast.WalkStatus, error) {
+		if !entering {
+			return ast.WalkContinue, nil
+		}
+		switch n := n.(type) {
+		case *ast.Heading:
+			t := plainText(n, src)
+			if n.Level == 1 && out.title == "" {
+				out.title = t
+			}
+			if id, ok := n.AttributeString("id"); ok && (n.Level == 2 || n.Level == 3) {
+				if b, ok := id.([]byte); ok {
+					out.toc = append(out.toc, heading{n.Level, string(b), t})
+				}
+			}
+		case *ast.Link:
+			links = append(links, n)
+		case *ast.Image:
+			images = append(images, n)
+		}
+		return ast.WalkContinue, nil
+	})
+	for _, n := range links {
+		l := n.(*ast.Link)
+		dest, keep := rewrite(out, string(l.Destination), file, lk)
+		if !keep {
+			unwrap(l)
+			continue
+		}
+		l.Destination = []byte(dest)
+		if strings.HasPrefix(dest, "http://") || strings.HasPrefix(dest, "https://") {
+			l.SetAttributeString("rel", []byte("noopener noreferrer"))
+		}
+	}
+	for _, n := range images {
+		img := n.(*ast.Image)
+		dest := string(img.Destination)
+		if isExternal(dest) {
+			// Images come from the site only (the CSP says so too): a page
+			// cannot make readers' browsers call out. Link to it instead.
+			if u, err := url.Parse(dest); err == nil && (u.Scheme == "http" || u.Scheme == "https") {
+				link := ast.NewLink()
+				link.Destination = []byte(dest)
+				link.SetAttributeString("rel", []byte("noopener noreferrer"))
+				moveChildren(img, link)
+				img.Parent().ReplaceChild(img.Parent(), img, link)
+				continue
+			}
+			unwrap(img)
+			continue
+		}
+		href, ok := resolveRel(out, dest, file, lk)
+		if !ok {
+			unwrap(img)
+			continue
+		}
+		img.Destination = []byte(href)
+	}
+	var buf bytes.Buffer
+	if err := md.Renderer().Render(&buf, src, doc); err != nil {
+		buf.Reset()
+	}
+	out.html = buf.Bytes()
+	return out
+}
+
+// rewrite answers the destination a link keeps, or false to show its text
+// only.
+func rewrite(out *rendered, dest, file string, lk linker) (string, bool) {
+	switch {
+	case dest == "":
+		return "", false
+	case strings.HasPrefix(dest, "#"):
+		return dest, true
+	}
+	u, err := url.Parse(dest)
+	if err != nil {
+		out.broken = append(out.broken, dest)
+		return "", false
+	}
+	switch u.Scheme {
+	case "http", "https", "mailto":
+		return dest, true
+	case "doc", "entity":
+		out.xrefs = append(out.xrefs, dest)
+		return xrefScheme + strconv.Itoa(len(out.xrefs)-1), true
+	case "":
+		if u.Host != "" { // //host/path
+			return "", false
+		}
+		return resolveRel(out, dest, file, lk)
+	}
+	return "", false
+}
+
+// resolveRel resolves a relative link of the page at file: a path from the
+// page's folder, or from the site's root when it starts with "/".
+func resolveRel(out *rendered, dest, file string, lk linker) (string, bool) {
+	p, frag, _ := strings.Cut(dest, "#")
+	p, _, _ = strings.Cut(p, "?")
+	unescaped, err := url.PathUnescape(p)
+	if err != nil {
+		out.broken = append(out.broken, dest)
+		return "", false
+	}
+	var target string
+	if strings.HasPrefix(unescaped, "/") {
+		target = path.Clean(unescaped)[1:]
+	} else {
+		target = path.Join(path.Dir(file), unescaped)
+	}
+	if target == ".." || strings.HasPrefix(target, "../") {
+		out.broken = append(out.broken, dest)
+		return "", false
+	}
+	if target == "." {
+		target = ""
+	}
+	href, ok := lk.resolve(target)
+	if !ok {
+		out.broken = append(out.broken, dest)
+		return "", false
+	}
+	out.links = append(out.links, target)
+	if frag != "" {
+		href += "#" + url.PathEscape(frag)
+	}
+	return href, true
+}
+
+func isExternal(dest string) bool {
+	u, err := url.Parse(dest)
+	return err != nil || u.Scheme != "" || u.Host != ""
+}
+
+// unwrap replaces n with its children: a link shown as its text, an image
+// as its alt text.
+func unwrap(n ast.Node) {
+	parent := n.Parent()
+	if parent == nil {
+		return
+	}
+	for c := n.FirstChild(); c != nil; {
+		next := c.NextSibling()
+		parent.InsertBefore(parent, n, c)
+		c = next
+	}
+	parent.RemoveChild(parent, n)
+}
+
+func moveChildren(from, to ast.Node) {
+	for c := from.FirstChild(); c != nil; {
+		next := c.NextSibling()
+		to.AppendChild(to, c)
+		c = next
+	}
+}
+
+// plainText is the text of n, without markup.
+func plainText(n ast.Node, src []byte) string {
+	var b strings.Builder
+	ast.Walk(n, func(c ast.Node, entering bool) (ast.WalkStatus, error) {
+		if !entering {
+			return ast.WalkContinue, nil
+		}
+		switch c := c.(type) {
+		case *ast.Text:
+			b.Write(c.Segment.Value(src))
+			if c.SoftLineBreak() || c.HardLineBreak() {
+				b.WriteByte(' ')
+			}
+		case *ast.String:
+			b.Write(c.Value)
+		case *ast.CodeSpan:
+			for g := c.FirstChild(); g != nil; g = g.NextSibling() {
+				if t, ok := g.(*ast.Text); ok {
+					b.Write(t.Segment.Value(src))
+				}
+			}
+			return ast.WalkSkipChildren, nil
+		}
+		return ast.WalkContinue, nil
+	})
+	return strings.TrimSpace(b.String())
+}

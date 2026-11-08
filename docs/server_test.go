@@ -1,0 +1,465 @@
+package main
+
+import (
+	"encoding/json"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"slices"
+	"sort"
+	"strings"
+	"sync"
+	"testing"
+
+	"kigumi.sadman.xyz/kigumi/spec/plugintest"
+)
+
+const testToken = "tok"
+
+// contracts checks every response the tests get against the plugin protocol,
+// the contract of catalog-entity-ui.v1 and the plugin's own API document.
+var contracts = plugintest.New(testToken).Provides("catalog-entity-ui.v1").
+	API(defaultPrefix, openapiDoc, "/openapi.yml").Config("README.md")
+
+func TestMain(m *testing.M) {
+	slog.SetDefault(slog.New(slog.NewTextHandler(io.Discard, nil)))
+	os.Exit(contracts.Main(m))
+}
+
+// world is a fake core: a catalog with Documentation entities and a docs
+// source with folders of files.
+type world struct {
+	t     *testing.T
+	s     *server
+	mu    sync.Mutex
+	files map[string]map[string]string // source → path → content
+	rev   map[string]string            // source → revision
+	// hidden are entities the user may not read.
+	hidden map[string]bool
+	trees  int // tree calls answered with 200
+	reads  int // file calls
+}
+
+var docEntities = map[string]string{
+	"documentation/kigumi-system/handbook": `{"kind": "Documentation", "metadata": {"name": "handbook", "namespace": "kigumi-system", "title": "Handbook", "description": "How we work"},
+		"spec": {"type": "guide", "source": "fs:handbook/main"}, "relations": [{"type": "ownedBy", "targetRef": "group:default/platform"}]}`,
+	"documentation/default/receipts-runbook": `{"kind": "Documentation", "metadata": {"name": "receipts-runbook", "namespace": "default", "title": "Receipts runbook"},
+		"spec": {"type": "runbook", "source": "fs:handbook/receipts"}, "relations": [{"type": "ownedBy", "targetRef": "group:default/dev"}, {"type": "documents", "targetRef": "component:default/receipts"}]}`,
+	"documentation/default/mk": `{"kind": "Documentation", "metadata": {"name": "mk", "namespace": "default"},
+		"spec": {"type": "guide", "source": "fs:handbook/mk"}}`,
+	"documentation/default/secret": `{"kind": "Documentation", "metadata": {"name": "secret", "namespace": "default"},
+		"spec": {"type": "guide", "source": "fs:handbook/secret"}}`,
+	"documentation/default/broken": `{"kind": "Documentation", "metadata": {"name": "broken", "namespace": "default"},
+		"spec": {"type": "guide", "source": "svn:nowhere"}}`,
+	"component/default/receipts": `{"kind": "Component", "metadata": {"name": "receipts", "namespace": "default"}, "spec": {"type": "service"}}`,
+	"component/default/billing":  `{"kind": "Component", "metadata": {"name": "billing", "namespace": "default"}, "spec": {"type": "service"}}`,
+	"component/default/private":  `{"kind": "Component", "metadata": {"name": "private", "namespace": "default"}, "spec": {"type": "service"}}`,
+}
+
+func newWorld(t *testing.T) *world {
+	t.Helper()
+	wd := &world{t: t, hidden: map[string]bool{"documentation/default/secret": true, "component/default/private": true}, rev: map[string]string{}}
+	wd.files = map[string]map[string]string{
+		"fs:handbook/main": {
+			"README.md":           "# Handbook\n\nStart with [onboarding](onboarding.md#first-day) or the [runbooks](runbooks/).\n\n![logo](img/logo.png)\n\n## Teams\n\nSee [Receipts](doc:receipts-runbook) and [secret](doc:secret), the [receipts service](entity:component:receipts) and [private](entity:component:private).\n\n### More\n\n[gone](missing.md) [up](../../etc/passwd) [js](javascript:alert(1)) [web](https://example.com) ![pixel](https://tracker.example/p.png)\n\n<script>alert(1)</script>\n",
+			"onboarding.md":       "# Onboarding\n\n## First day\n\nBack [home](README.md).\n",
+			"runbooks/README.md":  "# Runbooks\n\n[Restart](restart.md)\n",
+			"runbooks/restart.md": "Restart it.\n",
+			"runbooks/index.md":   "# Index wins\n",
+			"notes/one.md":        "# One\n",
+			"img/logo.png":        "PNG",
+			"page.html":           "<script>alert(1)</script>",
+		},
+		"fs:handbook/receipts": {"README.md": "# Receipts runbook\n\nRestart the [service](entity:component:receipts).\n"},
+		"fs:handbook/mk": {
+			"mkdocs.yml":       "site_name: x\nnav:\n  - Home: index.md\n  - Guides:\n      - guides/b.md\n      - First: guides/a.md\n  - Elsewhere: https://example.com\n",
+			"docs/index.md":    "# Welcome\n",
+			"docs/guides/a.md": "# A\n",
+			"docs/guides/b.md": "# B\n",
+			"outside.md":       "# Outside docs_dir\n",
+		},
+	}
+	core := httptest.NewServer(http.HandlerFunc(wd.serve))
+	t.Cleanup(core.Close)
+	wd.s = newServer(testToken)
+	wd.s.core = core.URL
+	if err := wd.s.applyConfig([]byte(`{"featured": {"namespaces": ["kigumi-system"]}, "entityTab": {"match": {"kinds": ["Component"]}}}`)); err != nil {
+		t.Fatal(err)
+	}
+	return wd
+}
+
+func (wd *world) serve(w http.ResponseWriter, r *http.Request) {
+	wd.mu.Lock()
+	defer wd.mu.Unlock()
+	if r.Header.Get("Authorization") != "Bearer "+testToken {
+		wd.t.Errorf("%s: no plugin token", r.URL.Path)
+	}
+	user := r.Header.Get("X-Kigumi-Identity") == "user-token"
+	q := r.URL.Query()
+	switch p := r.URL.Path; {
+	case p == "/_kigumi/providers/docs-source.v1":
+		w.Write([]byte(`{"items": [{"name": "docs-source-fs", "status": "ready"}]}`))
+	case p == "/_kigumi/providers/catalog.v1":
+		w.Write([]byte(`{"items": [{"name": "catalog", "status": "ready", "mount": "/catalog"}]}`))
+	case p == "/_kigumi/cap/docs-source.v1@docs-source-fs/info":
+		w.Write([]byte(`{"schemes": ["fs"]}`))
+	case strings.HasPrefix(p, "/_kigumi/cap/docs-source.v1@docs-source-fs/"):
+		if user {
+			wd.t.Errorf("%s: a source is called as the plugin, not the user", p)
+		}
+		files, ok := wd.files[q.Get("source")]
+		if !ok {
+			w.WriteHeader(http.StatusNotFound)
+			w.Write([]byte(`{"error": {"code": "source_not_found", "message": "no folder"}}`))
+			return
+		}
+		rev := wd.rev[q.Get("source")] + "r1"
+		if strings.HasSuffix(p, "/tree") {
+			if r.Header.Get("If-None-Match") == `"`+rev+`"` {
+				w.WriteHeader(http.StatusNotModified)
+				return
+			}
+			wd.trees++
+			var paths []string
+			for f := range files {
+				paths = append(paths, f)
+			}
+			sort.Strings(paths)
+			out := []treeFile{}
+			for _, f := range paths {
+				out = append(out, treeFile{f, int64(len(files[f]))})
+			}
+			w.Header().Set("ETag", `"`+rev+`"`)
+			json.NewEncoder(w).Encode(map[string]any{"revision": rev, "files": out})
+			return
+		}
+		wd.reads++
+		body, ok := files[q.Get("path")]
+		if !ok {
+			w.WriteHeader(http.StatusNotFound)
+			w.Write([]byte(`{"error": {"code": "not_found", "message": "no such file"}}`))
+			return
+		}
+		switch {
+		case strings.HasSuffix(q.Get("path"), ".png"):
+			w.Header().Set("Content-Type", "image/png")
+		case strings.HasSuffix(q.Get("path"), ".html"):
+			w.Header().Set("Content-Type", "text/html")
+		}
+		w.Write([]byte(body))
+	case p == "/_kigumi/cap/catalog.v1/entities":
+		if !user {
+			wd.t.Errorf("catalog listed without the user")
+		}
+		var items []string
+		var keys []string
+		for k := range docEntities {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		for _, k := range keys {
+			if strings.HasPrefix(k, "documentation/") && !wd.hidden[k] {
+				items = append(items, docEntities[k])
+			}
+		}
+		w.Write([]byte(`{"items": [` + strings.Join(items, ",") + `], "total": 0}`))
+	case strings.HasPrefix(p, "/_kigumi/cap/catalog.v1/entities/"):
+		if !user {
+			wd.t.Errorf("%s: entity read without the user", p)
+		}
+		key := strings.TrimPrefix(p, "/_kigumi/cap/catalog.v1/entities/")
+		if e, ok := docEntities[key]; ok && !wd.hidden[key] {
+			w.Write([]byte(e))
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+		w.Write([]byte(`{"error": {"code": "not_found", "message": "no such entity"}}`))
+	default:
+		http.NotFound(w, r)
+	}
+}
+
+func (wd *world) get(path string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest("GET", path, nil)
+	req.Header.Set("Authorization", "Bearer "+testToken)
+	req.Header.Set("X-Kigumi-Identity", "user-token")
+	req.Header.Set("X-Forwarded-Prefix", "/docs")
+	rec := httptest.NewRecorder()
+	contracts.Handler(wd.s).ServeHTTP(rec, req)
+	return rec
+}
+
+func mustContain(t *testing.T, what, body string, want ...string) {
+	t.Helper()
+	for _, w := range want {
+		if !strings.Contains(body, w) {
+			t.Errorf("%s: no %q in\n%s", what, w, body)
+		}
+	}
+}
+
+func mustNotContain(t *testing.T, what, body string, unwanted ...string) {
+	t.Helper()
+	for _, w := range unwanted {
+		if strings.Contains(body, w) {
+			t.Errorf("%s: %q in\n%s", what, w, body)
+		}
+	}
+}
+
+func TestPage(t *testing.T) {
+	wd := newWorld(t)
+	rec := wd.get("/docs/kigumi-system/handbook/")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("home: %d %s", rec.Code, rec.Body)
+	}
+	if csp := rec.Header().Get("Content-Security-Policy"); !strings.Contains(csp, "img-src 'self' data:;") || !strings.Contains(csp, "script-src 'self'") {
+		t.Errorf("CSP = %q", csp)
+	}
+	body := rec.Body.String()
+	mustContain(t, "home", body,
+		`<a href="/docs/kigumi-system/handbook/onboarding#first-day">onboarding</a>`, // a page, its clean URL
+		`<a href="/docs/kigumi-system/handbook/runbooks/">runbooks</a>`,              // a folder
+		`<img src="/docs/kigumi-system/handbook/img/logo.png" alt="logo">`,           // a file
+		`<a href="/docs/default/receipts-runbook/">Receipts</a>`,                     // a doc the user may read
+		`<a href="/catalog/component/default/receipts">receipts service</a>`,         // an entity they may read
+		`<a href="https://example.com" rel="noopener noreferrer">web</a>`,
+		`<a href="https://tracker.example/p.png" rel="noopener noreferrer">pixel</a>`, // an outside image is a link
+		`<a href="#teams">Teams</a>`, `<a href="#more">More</a>`,                      // On this page
+		`<code>missing.md</code>`, `<code>../../etc/passwd</code>`, // broken links
+		`>Handbook</a>`, `guide`, `platform`, // the doc's head
+	)
+	mustNotContain(t, "home", body,
+		"<script>alert", "javascript:", `src="https://`, // raw HTML and unsafe links are dropped
+		xrefScheme, "/docs/default/secret", "default/private", // links to what the user may not read are text
+	)
+	mustContain(t, "home", body, " and secret, ", " and private.") // the texts stay
+	mustNotContain(t, "home", body, `>secret</a>`, `>private</a>`)
+}
+
+func TestPageURLs(t *testing.T) {
+	wd := newWorld(t)
+	for _, tc := range []struct {
+		path string
+		code int
+		want string // in the body, or the redirect's Location
+	}{
+		{"/docs/kigumi-system/handbook/onboarding", 200, "Back <a href=\"/docs/kigumi-system/handbook/\">home</a>"},
+		{"/docs/kigumi-system/handbook/onboarding.md", 301, "/docs/kigumi-system/handbook/onboarding"},
+		{"/docs/kigumi-system/handbook/runbooks", 301, "/docs/kigumi-system/handbook/runbooks/"},
+		{"/docs/kigumi-system/handbook/runbooks/", 200, "Index wins"}, // index.md before README.md
+		{"/docs/kigumi-system/handbook/runbooks/README", 200, "Restart"},
+		{"/docs/kigumi-system/handbook/runbooks/restart", 200, "Restart it."},
+		{"/docs/kigumi-system/handbook/notes/", 200, `<a href="/docs/kigumi-system/handbook/notes/one">One</a>`}, // a folder without a page
+		{"/docs/kigumi-system/handbook/nope", 404, "no such page"},
+		{"/docs/kigumi-system/handbook", 301, "/docs/kigumi-system/handbook/"},
+		{"/docs/default/secret/", 404, "may not read"},
+		{"/docs/default/nothing/", 404, "may not read"},
+		{"/docs/default/broken/", 502, "no docs source handles svn"},
+		{"/docs/Bad/x/", 404, "no such page"},
+	} {
+		rec := wd.get(tc.path)
+		got := rec.Body.String()
+		if rec.Code == 301 {
+			got = rec.Header().Get("Location")
+		}
+		if rec.Code != tc.code || !strings.Contains(got, tc.want) {
+			t.Errorf("%s: %d %q, want %d with %q", tc.path, rec.Code, got, tc.code, tc.want)
+		}
+	}
+}
+
+func TestBacklinksAndTitles(t *testing.T) {
+	wd := newWorld(t)
+	body := wd.get("/docs/kigumi-system/handbook/onboarding").Body.String()
+	mustContain(t, "onboarding", body, "Linked from", `<a href="/docs/kigumi-system/handbook/">Handbook</a>`)
+	// A page without a heading is named after its file.
+	body = wd.get("/docs/kigumi-system/handbook/runbooks/restart").Body.String()
+	mustContain(t, "restart", body, "<title>Restart · Handbook</title>")
+}
+
+func TestProblems(t *testing.T) {
+	wd := newWorld(t)
+	body := wd.get("/docs/kigumi-system/handbook/-/problems").Body.String()
+	mustContain(t, "problems", body, "<code>missing.md</code>", "<code>../../etc/passwd</code>")
+	mustNotContain(t, "problems", body, "javascript")
+}
+
+func TestFiles(t *testing.T) {
+	wd := newWorld(t)
+	rec := wd.get("/docs/kigumi-system/handbook/img/logo.png")
+	if rec.Code != 200 || rec.Body.String() != "PNG" || rec.Header().Get("Content-Type") != "image/png" {
+		t.Fatalf("logo: %d %q %q", rec.Code, rec.Body, rec.Header().Get("Content-Type"))
+	}
+	if csp := rec.Header().Get("Content-Security-Policy"); !strings.Contains(csp, "sandbox") {
+		t.Errorf("file CSP = %q", csp)
+	}
+	// HTML from a source is never served as HTML.
+	rec = wd.get("/docs/kigumi-system/handbook/page.html")
+	if rec.Code != 200 || !strings.HasPrefix(rec.Header().Get("Content-Type"), "text/plain") {
+		t.Fatalf("page.html: %d %q", rec.Code, rec.Header().Get("Content-Type"))
+	}
+	if rec := wd.get("/docs/kigumi-system/handbook/img/other.png"); rec.Code != 404 {
+		t.Fatalf("a file the source does not list: %d", rec.Code)
+	}
+}
+
+func TestMkdocs(t *testing.T) {
+	wd := newWorld(t)
+	body := wd.get("/docs/default/mk/").Body.String()
+	mustContain(t, "mkdocs", body, "Welcome", `href="/docs/default/mk/guides/a">First</a>`, `href="/docs/default/mk/guides/b">B</a>`,
+		"<summary>Guides</summary>", `href="https://example.com"`)
+	// Navigation in mkdocs.yml's order.
+	if strings.Index(body, ">B</a>") > strings.Index(body, ">First</a>") {
+		t.Errorf("nav out of order")
+	}
+	if rec := wd.get("/docs/default/mk/outside"); rec.Code != 404 {
+		t.Errorf("a page outside docs_dir: %d", rec.Code)
+	}
+}
+
+func TestCache(t *testing.T) {
+	wd := newWorld(t)
+	wd.get("/docs/kigumi-system/handbook/")
+	reads := wd.reads
+	wd.get("/docs/kigumi-system/handbook/onboarding")
+	if wd.trees != 1 || wd.reads != reads {
+		t.Fatalf("an unchanged tree is read again: %d trees, %d reads", wd.trees, wd.reads-reads)
+	}
+	wd.mu.Lock()
+	wd.files["fs:handbook/main"]["onboarding.md"] = "# Changed\n"
+	wd.rev["fs:handbook/main"] = "x"
+	wd.mu.Unlock()
+	mustContain(t, "changed", wd.get("/docs/kigumi-system/handbook/onboarding").Body.String(), "Changed")
+}
+
+func TestHub(t *testing.T) {
+	wd := newWorld(t)
+	body := wd.get("/docs/").Body.String()
+	mustContain(t, "hub", body, "Featured", "All docs", `href="/docs/kigumi-system/handbook/"`, `href="/docs/default/receipts-runbook/"`, "How we work")
+	mustNotContain(t, "hub", body, "secret")
+	if strings.Index(body, "Handbook") > strings.Index(body, "All docs") {
+		t.Errorf("featured docs are not first")
+	}
+	body = wd.get("/docs/?type=runbook").Body.String()
+	mustContain(t, "type", body, "Receipts runbook")
+	mustNotContain(t, "type", body, "Featured", "/docs/kigumi-system/handbook/")
+	body = wd.get("/docs/?entity=component:default/receipts").Body.String()
+	mustContain(t, "entity", body, "Receipts runbook")
+	mustNotContain(t, "entity", body, `href="/docs/default/mk/"`)
+	body = wd.get("/docs/?q=work").Body.String()
+	mustContain(t, "q", body, "Handbook")
+	mustNotContain(t, "q", body, "Receipts runbook")
+	body = wd.get("/docs/?owner=group:default/dev").Body.String()
+	mustContain(t, "owner", body, "Receipts runbook")
+}
+
+func TestTabAPI(t *testing.T) {
+	wd := newWorld(t)
+	var list struct{ Items []docItem }
+	rec := wd.get("/api/docs/docs?entity=component:default/receipts")
+	json.Unmarshal(rec.Body.Bytes(), &list)
+	if rec.Code != 200 || len(list.Items) != 1 || list.Items[0].Name != "receipts-runbook" || list.Items[0].Href != "/docs/default/receipts-runbook/" {
+		t.Fatalf("tab list: %d %s", rec.Code, rec.Body)
+	}
+	rec = wd.get("/api/docs/docs?entity=component:default/billing")
+	json.Unmarshal(rec.Body.Bytes(), &list)
+	if rec.Code != 200 || len(list.Items) != 0 {
+		t.Fatalf("no docs: %d %s", rec.Code, rec.Body)
+	}
+	for path, code := range map[string]int{
+		"/api/docs/docs?entity=component:default/private":           404,
+		"/api/docs/docs?entity=documentation:default/mk":            404, // no tab
+		"/api/docs/docs?entity=bad":                                 400,
+		"/api/docs/docs/default/secret/page":                        404,
+		"/api/docs/docs/default/receipts-runbook/page?path=missing": 404,
+		"/api/docs/nope": 404,
+	} {
+		if rec := wd.get(path); rec.Code != code {
+			t.Errorf("%s: %d, want %d", path, rec.Code, code)
+		}
+	}
+	var page struct{ Title, HTML, Href string }
+	rec = wd.get("/api/docs/docs/default/receipts-runbook/page?path=")
+	json.Unmarshal(rec.Body.Bytes(), &page)
+	if rec.Code != 200 || page.Title != "Receipts runbook" || !strings.Contains(page.HTML, `<a href="/catalog/component/default/receipts">service</a>`) {
+		t.Fatalf("page: %d %s", rec.Code, rec.Body)
+	}
+	if rec := wd.get("/api/docs/docs"); rec.Code != 200 || !strings.Contains(rec.Body.String(), "handbook") {
+		t.Fatalf("all: %d %s", rec.Code, rec.Body)
+	}
+}
+
+func TestConfig(t *testing.T) {
+	for cfg, ok := range map[string]bool{
+		`{}`: true,
+		`{"featured": {"namespaces": ["kigumi-system"]}, "entityTab": {"match": {"kinds": ["Component"], "types": ["service"], "annotations": {"a": "*"}}}}`: true,
+		`{"featured": {"namespaces": ["Bad"]}}`: false,
+		`{"entityTab": {}}`:                     false,
+		`{"other": 1}`:                          false,
+		`[]`:                                    false,
+	} {
+		err := newServer(testToken).applyConfig([]byte(cfg))
+		if (err == nil) != ok {
+			t.Errorf("%s: %v", cfg, err)
+		}
+	}
+	wd := newWorld(t)
+	rec := wd.get("/_kigumi/cap/catalog-entity-ui.v1/extensions")
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"element":"docs-tab"`) {
+		t.Fatalf("extensions: %d %s", rec.Code, rec.Body)
+	}
+}
+
+func TestAssets(t *testing.T) {
+	wd := newWorld(t)
+	for _, a := range []string{"docs.css", "docs.js", "tab.js"} {
+		if rec := wd.get("/docs/-/assets/" + a); rec.Code != 200 {
+			t.Errorf("%s: %d", a, rec.Code)
+		}
+	}
+	if !slices.Contains(manifestPublic(t, wd), "/-/assets/") {
+		t.Errorf("the assets are not public")
+	}
+}
+
+func manifestPublic(t *testing.T, wd *world) []string {
+	var m struct{ Public []string }
+	json.Unmarshal(wd.get("/_kigumi/manifest").Body.Bytes(), &m)
+	return m.Public
+}
+
+func TestProtocol(t *testing.T) {
+	s := newServer(testToken)
+	call := func(method, path, body, token string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		if token != "" {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+		rec := httptest.NewRecorder()
+		contracts.Handler(s).ServeHTTP(rec, req)
+		return rec
+	}
+	if rec := call("GET", "/_kigumi/manifest", "", "wrong"); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("wrong token: %d", rec.Code)
+	}
+	if rec := call("GET", "/_kigumi/health", "", testToken); rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("health before config: %d", rec.Code)
+	}
+	if rec := call("PUT", "/_kigumi/config", `{"other": 1}`, testToken); rec.Code != http.StatusBadRequest {
+		t.Fatalf("bad config: %d", rec.Code)
+	}
+	if rec := call("PUT", "/_kigumi/config", `{}`, testToken); rec.Code != http.StatusNoContent {
+		t.Fatalf("config: %d %s", rec.Code, rec.Body)
+	}
+	if rec := call("GET", "/_kigumi/health", "", testToken); rec.Code != http.StatusOK {
+		t.Fatalf("health: %d", rec.Code)
+	}
+	// The API is for signed-in users.
+	if rec := call("GET", "/api/docs/docs", "", testToken); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("API without a user: %d", rec.Code)
+	}
+}

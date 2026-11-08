@@ -1,0 +1,107 @@
+openapi: 3.1.0
+info:
+  title: docs
+  version: 0.1.0
+  description: >
+    The plugin's own API, under `/api<mount>` (`/api/docs` by default), which
+    its entity tab calls as the signed-in user. Docs are catalog
+    Documentation entities; their pages come from the docs source that
+    handles their `spec.source`. The pages themselves are at
+    `<mount>/<namespace>/<name>/`.
+paths:
+  /docs:
+    get:
+      operationId: listDocs
+      summary: Docs
+      description: >
+        The Documentation entities the user may read, sorted by title. With
+        `entity`, only those that document it (`spec.documents`); the
+        entity must have the Docs tab.
+      parameters:
+        - name: entity
+          in: query
+          required: false
+          description: An entity ref, `kind:namespace/name`.
+          schema: { type: string, examples: ["component:default/payments"] }
+      responses:
+        "200":
+          description: The docs.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/Doc" }
+        "400":
+          description: A malformed entity (bad_entity).
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "404":
+          description: No such entity, or one without the Docs tab (not_found).
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "502": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+  /docs/{namespace}/{name}/page:
+    parameters:
+      - { name: namespace, in: path, required: true, schema: { type: string } }
+      - { name: name, in: path, required: true, schema: { type: string } }
+      - name: path
+        in: query
+        required: false
+        description: The page's URL within the doc, as in `<mount>/<namespace>/<name>/<path>`; empty for its home page.
+        schema: { type: string, examples: ["", runbooks/restart, runbooks/] }
+    get:
+      operationId: getDocPage
+      summary: A page of a doc, as HTML
+      description: >
+        The page rendered and sanitised, its links resolved for the user,
+        to show in place.
+      responses:
+        "200":
+          description: The page.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [title, html, href]
+                properties:
+                  title: { type: string }
+                  html: { type: string }
+                  href: { type: string, description: The page in the Docs viewer. }
+        "401": { $ref: "#/components/responses/Error" }
+        "404":
+          description: No such doc or page, or a doc the user may not read (not_found).
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "502": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+components:
+  responses:
+    Error:
+      description: An error.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+  schemas:
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code: { type: string, examples: [unauthenticated, not_found, catalog_error, source_error] }
+            message: { type: string }
+    Doc:
+      type: object
+      required: [namespace, name, title, href]
+      properties:
+        namespace: { type: string }
+        name: { type: string }
+        title: { type: string }
+        description: { type: string }
+        type: { type: string }
+        href: { type: string, description: The doc in the Docs viewer. }

@@ -1,0 +1,27 @@
+{{define "hub.html"}}{{template "top" .}}{{with .Hub}}
+<h1>Docs</h1>
+<form class="doc-filters k-toolbar" method="get" role="search">
+  <input type="search" name="q" value="{{.Q}}" placeholder="Search docs" aria-label="Search docs">
+  <select name="type" aria-label="Type"><option value="">All types</option>{{range .Types}}<option value="{{.}}"{{if eq . $.Hub.Type}} selected{{end}}>{{.}}</option>{{end}}</select>
+  <select name="owner" aria-label="Owner"><option value="">All owners</option>{{range .Owners}}<option value="{{.Value}}"{{if eq .Value $.Hub.Owner}} selected{{end}}>{{.Label}}</option>{{end}}</select>
+  <select name="entity" aria-label="Documents"><option value="">About anything</option>{{range .Entities}}<option value="{{.Value}}"{{if eq .Value $.Hub.Entity}} selected{{end}}>{{.Label}}</option>{{end}}</select>
+  <button type="submit">Filter</button>
+  {{if .Filtered}}<a href="{{$.Prefix}}/">Clear</a>{{end}}
+</form>
+{{if .Featured}}<section class="doc-group">
+  <h2>Featured</h2>
+  <div class="k-grid">{{range .Featured}}{{template "card" .}}{{end}}</div>
+</section>{{end}}
+<section class="doc-group">
+  {{if .Featured}}<h2>All docs</h2>{{end}}
+  {{if .All}}<div class="k-grid">{{range .All}}{{template "card" .}}{{end}}</div>
+  {{else if .Filtered}}<p class="k-muted">No docs match.</p>
+  {{else if not .Featured}}<p class="k-muted">No docs yet. Add a Documentation entity to the catalog to list its pages here.</p>{{end}}
+</section>
+{{end}}{{template "bottom" .}}{{end}}
+
+{{define "card"}}<a class="k-card" href="{{.Href}}">
+  <h3>{{.Title}}</h3>
+  {{if .Description}}<p class="k-muted">{{.Description}}</p>{{end}}
+  <p class="doc-meta">{{if .Type}}<span class="k-badge">{{.Type}}</span>{{end}}{{if .Owner}}<span class="k-muted">{{.Owner}}</span>{{end}}</p>
+</a>{{end}}

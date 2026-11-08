@@ -1,0 +1,509 @@
+package main
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"embed"
+	"encoding/hex"
+	"errors"
+	"html/template"
+	"io/fs"
+	"log/slog"
+	"mime"
+	"net/http"
+	"net/url"
+	"path"
+	"regexp"
+	"slices"
+	"strings"
+)
+
+//go:embed web templates
+var webFS embed.FS
+
+// openapiDoc documents the plugin's own API; the manifest points core at it
+// (api.openapi).
+//
+//go:embed openapi.yml
+var openapiDoc []byte
+
+// pageCSP allows only this origin, and images from it only, so a page cannot
+// make readers' browsers call anywhere else. shell.js adds inline
+// speculation rules for prefetching.
+const pageCSP = "default-src 'none'; script-src 'self' 'inline-speculation-rules'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; " +
+	"font-src 'self' data:; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
+
+// fileCSP is for a source's own files, such as images: an SVG cannot run
+// scripts or load anything.
+const fileCSP = "default-src 'none'; style-src 'unsafe-inline'; sandbox"
+
+var pages = template.Must(template.New("").Funcs(template.FuncMap{
+	"lower": strings.ToLower,
+}).ParseFS(webFS, "templates/*.html"))
+
+// asset is a static file with its ETag, computed once.
+type asset struct {
+	body  []byte
+	ctype string
+	etag  string
+}
+
+var assets = loadAssets()
+
+func loadAssets() map[string]asset {
+	out := map[string]asset{}
+	_ = fs.WalkDir(webFS, "web", func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		b, _ := webFS.ReadFile(p)
+		sum := sha256.Sum256(b)
+		ctype := mime.TypeByExtension(path.Ext(p))
+		if ctype == "" {
+			ctype = "text/plain; charset=utf-8"
+		}
+		out[strings.TrimPrefix(p, "web/")] = asset{b, ctype, `"` + hex.EncodeToString(sum[:8]) + `"`}
+		return nil
+	})
+	return out
+}
+
+var prefixRE = regexp.MustCompile(`^(/[A-Za-z0-9._~-]+)+$`)
+
+// mountPrefix reads X-Forwarded-Prefix. Only plain absolute paths are accepted
+// (never "//host" or a scheme), so links built from it cannot leave the site.
+func mountPrefix(r *http.Request) string {
+	p := strings.TrimRight(r.Header.Get("X-Forwarded-Prefix"), "/")
+	if prefixRE.MatchString(p) {
+		return p
+	}
+	return defaultPrefix
+}
+
+// link is a titled URL.
+type link struct {
+	Title string
+	Href  string
+}
+
+// view is what every page's template gets.
+type view struct {
+	Prefix  string
+	Version string
+	Title   string
+	Crumbs  []link
+	Message string // for the message page
+	Hub     *hubView
+	Page    *pageView
+}
+
+func (s *server) render(w http.ResponseWriter, code int, name string, v *view) {
+	v.Version = pluginVersion
+	var buf bytes.Buffer
+	if err := pages.ExecuteTemplate(&buf, name, v); err != nil {
+		slog.Error("render", "page", name, "err", err)
+		http.Error(w, "render error", http.StatusInternalServerError)
+		return
+	}
+	h := w.Header()
+	h.Set("Content-Type", "text/html; charset=utf-8")
+	h.Set("Content-Security-Policy", pageCSP)
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("Referrer-Policy", "same-origin")
+	h.Set("Cache-Control", "no-cache")
+	w.WriteHeader(code)
+	w.Write(buf.Bytes())
+}
+
+func (s *server) message(w http.ResponseWriter, code int, v *view, title, msg string) {
+	v.Title, v.Message = title, msg
+	s.render(w, code, "message.html", v)
+}
+
+func (s *server) serveUI(w http.ResponseWriter, r *http.Request) {
+	prefix := mountPrefix(r)
+	if r.URL.Path == "/api"+prefix+"/openapi.yml" && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
+		w.Header().Set("Content-Type", "application/yaml")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Write(openapiDoc)
+		return
+	}
+	if rest, ok := strings.CutPrefix(r.URL.Path, "/api"+prefix+"/"); ok {
+		s.serveAPI(w, r, rest)
+		return
+	}
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		w.Header().Set("Allow", "GET, HEAD")
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	rest, ok := strings.CutPrefix(r.URL.Path, prefix)
+	switch {
+	case !ok:
+		http.NotFound(w, r)
+	case rest == "":
+		http.Redirect(w, r, prefix+"/", http.StatusMovedPermanently)
+	case strings.HasPrefix(rest, "/-/assets/"):
+		a, ok := assets[strings.TrimPrefix(rest, "/-/assets/")]
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		h := w.Header()
+		h.Set("Content-Type", a.ctype)
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("Cache-Control", "no-cache")
+		h.Set("ETag", a.etag)
+		if r.Header.Get("If-None-Match") == a.etag {
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
+		w.Write(a.body)
+	default:
+		identity := r.Header.Get("X-Kigumi-Identity") // UI requests always come through core with a user
+		v := &view{Prefix: prefix}
+		if rest == "/" {
+			s.hubPage(w, r, v, identity)
+			return
+		}
+		segs := strings.SplitN(rest[1:], "/", 3)
+		if len(segs) < 2 || !nameRE.MatchString(segs[0]) || !nameRE.MatchString(segs[1]) {
+			s.message(w, http.StatusNotFound, v, "Not found", "There is no such page.")
+			return
+		}
+		if len(segs) == 2 {
+			http.Redirect(w, r, prefix+"/"+segs[0]+"/"+segs[1]+"/", http.StatusMovedPermanently)
+			return
+		}
+		s.docPage(w, r, v, identity, segs[0], segs[1], segs[2])
+	}
+}
+
+// docFailed shows why a doc cannot be shown.
+func (s *server) docFailed(w http.ResponseWriter, v *view, d *doc, err error) {
+	if errors.Is(err, errNotFound) {
+		s.message(w, http.StatusNotFound, v, "Not found", "There is no such documentation, or you may not read it.")
+		return
+	}
+	if d != nil && d.entity != nil {
+		v.Crumbs = append(v.Crumbs, link{d.entity.title(), ""})
+	}
+	var se *sourceError
+	if errors.As(err, &se) {
+		slog.Warn("docs source", "code", se.errCode, "err", se.msg)
+		s.message(w, http.StatusBadGateway, v, "Cannot show this documentation", "Its source answered: "+se.msg)
+		return
+	}
+	slog.Error("docs", "err", err)
+	s.message(w, http.StatusBadGateway, v, "Cannot show this documentation", "Its pages cannot be read right now. Try again in a moment.")
+}
+
+// docPage serves the page, folder or file at rest, relative to the doc.
+func (s *server) docPage(w http.ResponseWriter, r *http.Request, v *view, identity, ns, name, rest string) {
+	v.Crumbs = []link{{"Docs", v.Prefix + "/"}}
+	d, err := s.loadDoc(r.Context(), identity, v.Prefix, ns, name)
+	if err != nil {
+		s.docFailed(w, v, d, err)
+		return
+	}
+	st := d.site
+	v.Crumbs = append(v.Crumbs, link{d.entity.title(), st.base})
+	if rest == "-/problems" {
+		s.problemsPage(w, v, d)
+		return
+	}
+	p := st.byURL[rest]
+	switch {
+	case p != nil:
+	case st.files[rest] && !isPage(rest):
+		s.serveFile(w, r, d, rest)
+		return
+	case st.pages[rest] != nil: // a link to the .md file itself
+		http.Redirect(w, r, st.href(st.pages[rest].url), http.StatusMovedPermanently)
+		return
+	case st.byURL[rest+"/"] != nil || st.folders[rest+"/"]:
+		http.Redirect(w, r, st.href(rest+"/"), http.StatusMovedPermanently)
+		return
+	case st.folders[rest]:
+		// A folder without a page of its own: what is in it.
+		s.showPage(w, r, v, identity, d, nil, rest)
+		return
+	default:
+		s.message(w, http.StatusNotFound, v, "Not found", "This documentation has no such page.")
+		return
+	}
+	s.showPage(w, r, v, identity, d, p, p.url)
+}
+
+// pageView is a page of a doc.
+type pageView struct {
+	Doc          docHead
+	Title        string
+	HTML         template.HTML
+	TOC          []heading
+	Nav          []*navView
+	Folder       []*navView // a folder without a page: what is in it
+	Backlinks    []link
+	Broken       []string
+	Problems     int
+	ProblemsHref string
+}
+
+// docHead is the doc a page belongs to.
+type docHead struct {
+	Title     string
+	Href      string
+	Type      string
+	Owner     link
+	Documents []link
+}
+
+type navView struct {
+	Title    string
+	Href     string
+	External bool
+	Current  bool
+	Open     bool
+	Children []*navView
+}
+
+func (s *server) showPage(w http.ResponseWriter, r *http.Request, v *view, identity string, d *doc, p *page, at string) {
+	st := d.site
+	pv := &pageView{Doc: s.head(r, identity, d), Problems: len(st.problems), ProblemsHref: st.base + "-/problems"}
+	pv.Nav = navViews(st, st.nav, at)
+	if p != nil {
+		pv.Title, pv.TOC = p.title, p.toc
+		pv.HTML = template.HTML(s.linkPage(r.Context(), identity, v.Prefix, p))
+		for _, b := range p.backlinks {
+			pv.Backlinks = append(pv.Backlinks, link{b.title, st.href(b.url)})
+		}
+		pv.Broken = p.broken
+	} else {
+		pv.Title = titleOf(at)
+		pv.Folder = navViews(st, st.folderNav(at), at)
+	}
+	// Folders between the doc and the page.
+	dir := strings.TrimSuffix(at, "/")
+	if p != nil && !strings.HasSuffix(p.url, "/") {
+		dir = path.Dir(at)
+	}
+	var crumbs []link
+	for dir != "" && dir != "." {
+		u := dir + "/"
+		title := titleOf(u)
+		if idx := st.byURL[u]; idx != nil {
+			title = idx.title
+		}
+		if u != at {
+			crumbs = append([]link{{title, st.href(u)}}, crumbs...)
+		}
+		dir = path.Dir(dir)
+	}
+	v.Crumbs = append(v.Crumbs, crumbs...)
+	if at != "" {
+		v.Crumbs = append(v.Crumbs, link{pv.Title, ""})
+	} else {
+		v.Crumbs[len(v.Crumbs)-1].Href = ""
+	}
+	v.Title, v.Page = pv.Title+" · "+d.entity.title(), pv
+	s.render(w, http.StatusOK, "page.html", v)
+}
+
+// navViews marks the current page and opens the sections it is in.
+func navViews(st *site, items []*navItem, at string) []*navView {
+	var out []*navView
+	for _, it := range items {
+		nv := &navView{Title: it.Title, External: it.External, Children: navViews(st, it.Children, at)}
+		switch {
+		case it.External:
+			nv.Href = it.URL
+		case it.Page != nil:
+			nv.Href = st.href(it.URL)
+			nv.Current = it.URL == at
+		}
+		nv.Open = nv.Current || slices.ContainsFunc(nv.Children, func(c *navView) bool { return c.Current || c.Open })
+		out = append(out, nv)
+	}
+	return out
+}
+
+// head is a doc's title, type, owner and what it documents, linked to the
+// catalog where the user may read them.
+func (s *server) head(r *http.Request, identity string, d *doc) docHead {
+	e := d.entity
+	h := docHead{Title: e.title(), Href: d.site.base, Type: e.spec("type")}
+	catalog := ""
+	if p, err := s.providers(r.Context(), false); err == nil {
+		catalog = p.catalog
+	}
+	refLink := func(ref string) link {
+		l := link{Title: refName(ref)}
+		if catalog != "" {
+			kind, rest, _ := strings.Cut(ref, ":")
+			l.Href = catalog + "/" + kind + "/" + rest
+		}
+		return l
+	}
+	if owners := e.related("ownedBy"); len(owners) > 0 {
+		h.Owner = refLink(owners[0])
+	}
+	for _, ref := range e.related("documents") {
+		h.Documents = append(h.Documents, refLink(ref))
+	}
+	return h
+}
+
+// refName is the name part of kind:namespace/name.
+func refName(ref string) string {
+	if i := strings.LastIndex(ref, "/"); i >= 0 {
+		return ref[i+1:]
+	}
+	return ref
+}
+
+// serveFile passes on a file of the doc's source, such as an image.
+func (s *server) serveFile(w http.ResponseWriter, r *http.Request, d *doc, rel string) {
+	c, err := s.fetchFile(r.Context(), d.provider, d.entity.spec("source"), d.site.root+rel)
+	if err != nil {
+		http.Error(w, "the file cannot be read", http.StatusBadGateway)
+		return
+	}
+	ctype := c.header.Get("Content-Type")
+	if mt, _, _ := mime.ParseMediaType(ctype); mt == "" || mt == "text/html" || strings.HasSuffix(mt, "+xml") && mt != "image/svg+xml" || mt == "application/xhtml+xml" {
+		ctype = "text/plain; charset=utf-8"
+	}
+	h := w.Header()
+	h.Set("Content-Type", ctype)
+	h.Set("Content-Security-Policy", fileCSP)
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("Cache-Control", "private, no-cache")
+	if et := c.header.Get("ETag"); et != "" {
+		h.Set("ETag", et)
+	}
+	w.Write(c.body)
+}
+
+func (s *server) problemsPage(w http.ResponseWriter, v *view, d *doc) {
+	st := d.site
+	pv := &pageView{Title: "Problems", Nav: navViews(st, st.nav, "-/problems")}
+	pv.Doc.Title, pv.Doc.Href = d.entity.title(), st.base
+	v.Crumbs = append(v.Crumbs, link{"Problems", ""})
+	v.Title, v.Page = "Problems · "+d.entity.title(), pv
+	type row struct {
+		Page   link
+		Target string
+	}
+	var rows []row
+	for _, b := range st.problems {
+		rows = append(rows, row{link{b.Page.title, st.href(b.Page.url)}, b.Target})
+	}
+	slices.SortStableFunc(rows, func(a, b row) int { return strings.Compare(a.Page.Title, b.Page.Title) })
+	var buf bytes.Buffer
+	if err := pages.ExecuteTemplate(&buf, "problems-body", map[string]any{"Rows": rows, "Notes": st.notes}); err != nil {
+		slog.Error("render", "err", err)
+	}
+	pv.HTML = template.HTML(buf.String())
+	s.render(w, http.StatusOK, "page.html", v)
+}
+
+// hubView is the Docs page: featured docs, then the others.
+type hubView struct {
+	Featured []card
+	All      []card
+	Filtered bool
+	Q        string
+	Type     string
+	Owner    string
+	Entity   string
+	Types    []string
+	Owners   []option
+	Entities []option
+}
+
+type card struct {
+	Title       string
+	Description string
+	Href        string
+	Type        string
+	Owner       string
+}
+
+type option struct {
+	Value string
+	Label string
+}
+
+func (s *server) hubPage(w http.ResponseWriter, r *http.Request, v *view, identity string) {
+	v.Title = "Docs"
+	items, err := s.listDocs(r.Context(), identity)
+	if err != nil {
+		slog.Error("docs list", "err", err)
+		s.message(w, http.StatusBadGateway, v, "Docs", "The catalog cannot be read right now. Try again in a moment.")
+		return
+	}
+	q := r.URL.Query()
+	hv := &hubView{Q: strings.TrimSpace(q.Get("q")), Type: q.Get("type"), Owner: q.Get("owner"), Entity: q.Get("entity")}
+	hv.Filtered = hv.Q != "" || hv.Type != "" || hv.Owner != "" || hv.Entity != ""
+	var featured []string
+	if st := s.settings.Load(); st != nil {
+		featured = st.featured
+	}
+	types, owners, entities := map[string]bool{}, map[string]bool{}, map[string]bool{}
+	needle := strings.ToLower(hv.Q)
+	for _, e := range items {
+		t := e.spec("type")
+		owner := ""
+		if o := e.related("ownedBy"); len(o) > 0 {
+			owner = o[0]
+		}
+		docs := e.related("documents")
+		if t != "" {
+			types[t] = true
+		}
+		if owner != "" {
+			owners[owner] = true
+		}
+		for _, d := range docs {
+			entities[d] = true
+		}
+		switch {
+		case hv.Type != "" && t != hv.Type,
+			hv.Owner != "" && owner != hv.Owner,
+			hv.Entity != "" && !slices.Contains(docs, hv.Entity),
+			needle != "" && !strings.Contains(strings.ToLower(e.title()+"\n"+e.Metadata.Name+"\n"+e.Metadata.Description), needle):
+			continue
+		}
+		c := card{Title: e.title(), Description: e.Metadata.Description, Type: t, Owner: refName(owner),
+			Href: v.Prefix + "/" + url.PathEscape(e.Metadata.Namespace) + "/" + url.PathEscape(e.Metadata.Name) + "/"}
+		if !hv.Filtered && slices.Contains(featured, e.Metadata.Namespace) {
+			hv.Featured = append(hv.Featured, c)
+		} else {
+			hv.All = append(hv.All, c)
+		}
+	}
+	byTitle := func(a, b card) int { return strings.Compare(strings.ToLower(a.Title), strings.ToLower(b.Title)) }
+	slices.SortFunc(hv.Featured, byTitle)
+	slices.SortFunc(hv.All, byTitle)
+	for t := range types {
+		hv.Types = append(hv.Types, t)
+	}
+	slices.Sort(hv.Types)
+	hv.Owners = options(owners)
+	hv.Entities = options(entities)
+	v.Hub = hv
+	s.render(w, http.StatusOK, "hub.html", v)
+}
+
+// options lists entity refs by name, the kind after it when not a component.
+func options(refs map[string]bool) []option {
+	var out []option
+	for ref := range refs {
+		label := refName(ref)
+		if kind, _, _ := strings.Cut(ref, ":"); kind != "component" && kind != "group" {
+			label += " (" + kind + ")"
+		}
+		out = append(out, option{ref, label})
+	}
+	slices.SortFunc(out, func(a, b option) int { return strings.Compare(a.Label, b.Label) })
+	return out
+}

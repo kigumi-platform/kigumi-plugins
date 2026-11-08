@@ -1,0 +1,21 @@
+{{define "top"}}<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{.Title}}</title>
+<link rel="stylesheet" href="/_kigumi/ui/kit.css">
+<script type="module" blocking="render" src="/_kigumi/ui/shell.js"></script>
+<link rel="stylesheet" href="{{.Prefix}}/-/assets/docs.css?v={{.Version}}">
+<script type="module" src="{{.Prefix}}/-/assets/docs.js?v={{.Version}}"></script>
+</head>
+<body>
+<kigumi-shell>
+{{if .Crumbs}}<nav class="doc-crumbs" aria-label="Breadcrumbs">{{range $i, $c := .Crumbs}}{{if $i}}<span aria-hidden="true">›</span>{{end}}{{if $c.Href}}<a href="{{$c.Href}}">{{$c.Title}}</a>{{else}}<span aria-current="page">{{$c.Title}}</span>{{end}}{{end}}</nav>{{end}}
+{{end}}
+
+{{define "bottom"}}
+</kigumi-shell>
+</body>
+</html>
+{{end}}

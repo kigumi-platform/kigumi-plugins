@@ -13,6 +13,7 @@ bin/
 /*/catalog-source-fs
 /*/catalog-source-git
 /*/docs-source-fs
+/docs/docs
 /*/permission-rbac
 /*/ui-shell
 /*/workflow-dagu

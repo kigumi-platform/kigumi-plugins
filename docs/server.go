@@ -1,0 +1,265 @@
+package main
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"regexp"
+	"slices"
+	"strings"
+	"sync/atomic"
+	"time"
+)
+
+const (
+	pluginVersion = "0.1.0"
+	defaultPrefix = "/docs"
+	maxBodyBytes  = 1 << 20
+	callTimeout   = 30 * time.Second
+
+	extensionCapability = "catalog-entity-ui.v1"
+)
+
+var nameRE = regexp.MustCompile(`^[a-z0-9]([a-z0-9._-]{0,62}[a-z0-9])?$`)
+
+// match selects entities, as an extension match of catalog-entity-ui.v1.
+type match struct {
+	Kinds       []string          `json:"kinds,omitempty"`
+	Types       []string          `json:"types,omitempty"`
+	Annotations map[string]string `json:"annotations,omitempty"`
+}
+
+// matches is the catalog's rule for what an extension applies to.
+func (m *match) matches(e *entity) bool {
+	if len(m.Kinds) > 0 && !slices.ContainsFunc(m.Kinds, func(k string) bool { return strings.EqualFold(k, e.Kind) }) {
+		return false
+	}
+	if len(m.Types) > 0 && !slices.Contains(m.Types, e.spec("type")) {
+		return false
+	}
+	for k, want := range m.Annotations {
+		got, ok := e.Metadata.Annotations[k]
+		if !ok || want != "*" && got != want {
+			return false
+		}
+	}
+	return true
+}
+
+// settings is what the current config makes.
+type settings struct {
+	featured   []string // namespaces whose docs are featured
+	tab        *match   // the entities with the tab; nil, none
+	extensions []byte   // the catalog-entity-ui.v1 answer
+	etag       string
+}
+
+type server struct {
+	token    [sha256.Size]byte // sha256 of the bearer token, compared in constant time
+	mux      *http.ServeMux
+	settings atomic.Pointer[settings]
+
+	// core is core's local URL for capability calls; coreToken our token.
+	core      string
+	coreToken string
+	client    *http.Client
+
+	provs providerCache
+	sites siteCache
+}
+
+func newServer(token string) *server {
+	s := &server{token: sha256.Sum256([]byte(token)), coreToken: token, client: &http.Client{Timeout: callTimeout}}
+	s.sites.entries = map[string]*siteEntry{}
+	s.mux = http.NewServeMux()
+	s.mux.HandleFunc("GET /_kigumi/manifest", s.handleManifest)
+	s.mux.HandleFunc("GET /_kigumi/health", s.handleHealth)
+	s.mux.HandleFunc("PUT /_kigumi/config", s.handleConfig)
+	s.mux.HandleFunc("GET /_kigumi/cap/"+extensionCapability+"/extensions", s.handleExtensions)
+	s.mux.HandleFunc("/", s.serveUI)
+	return s
+}
+
+// ServeHTTP checks the bearer token on every request before routing.
+func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if !s.tokenOK(r) {
+		w.Header().Set("WWW-Authenticate", "Bearer")
+		writeError(w, http.StatusUnauthorized, "unauthorized", "missing or invalid plugin token")
+		return
+	}
+	s.mux.ServeHTTP(w, r)
+}
+
+func (s *server) tokenOK(r *http.Request) bool {
+	h := r.Header.Get("Authorization")
+	const prefix = "Bearer "
+	if len(h) <= len(prefix) || !strings.EqualFold(h[:len(prefix)], prefix) {
+		return false
+	}
+	got := sha256.Sum256([]byte(h[len(prefix):]))
+	return subtle.ConstantTimeCompare(got[:], s.token[:]) == 1
+}
+
+func writeJSON(w http.ResponseWriter, code int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(code)
+	json.NewEncoder(w).Encode(v)
+}
+
+func writeError(w http.ResponseWriter, code int, errCode, msg string) {
+	writeJSON(w, code, map[string]any{"error": map[string]string{"code": errCode, "message": msg}})
+}
+
+// applyConfig checks raw and makes the server ready.
+func (s *server) applyConfig(raw []byte) error {
+	var in struct {
+		Featured *struct {
+			Namespaces []string `json:"namespaces"`
+		} `json:"featured"`
+		EntityTab *struct {
+			Match *match `json:"match"`
+		} `json:"entityTab"`
+	}
+	if t := bytes.TrimSpace(raw); len(t) == 0 || t[0] != '{' {
+		return errors.New("invalid config: a JSON object is required")
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&in); err != nil {
+		return fmt.Errorf("invalid config: %w", err)
+	}
+	if dec.More() {
+		return errors.New("invalid config: trailing data")
+	}
+	st := &settings{}
+	if in.Featured != nil {
+		for i, ns := range in.Featured.Namespaces {
+			if !nameRE.MatchString(ns) {
+				return fmt.Errorf("invalid config: featured.namespaces[%d]: %q is not a namespace", i, ns)
+			}
+		}
+		st.featured = append([]string{}, in.Featured.Namespaces...)
+	}
+	if in.EntityTab != nil {
+		if in.EntityTab.Match == nil {
+			return errors.New("invalid config: entityTab: a match is required")
+		}
+		st.tab = in.EntityTab.Match
+	}
+	st.extensions = extensionsFor(st.tab)
+	sum := sha256.Sum256(st.extensions)
+	st.etag = `"` + hex.EncodeToString(sum[:8]) + `"`
+	s.settings.Store(st)
+	return nil
+}
+
+// extensionsFor is the catalog-entity-ui.v1 answer: the Docs tab, drawn with
+// the page's kit, on the entities tab selects.
+func extensionsFor(tab *match) []byte {
+	items := []any{}
+	if tab != nil {
+		items = append(items, map[string]any{
+			"id":        "docs",
+			"title":     "Docs",
+			"placement": "tab",
+			"module":    "/-/assets/tab.js",
+			"element":   "docs-tab",
+			"match":     tab,
+			"kit":       true,
+		})
+	}
+	b, err := json.Marshal(map[string]any{"items": items})
+	if err != nil {
+		panic(err)
+	}
+	return b
+}
+
+// handleExtensions answers with no extensions until the plugin is configured.
+func (s *server) handleExtensions(w http.ResponseWriter, r *http.Request) {
+	st := s.settings.Load()
+	if st == nil {
+		writeJSON(w, http.StatusOK, map[string]any{"items": []any{}})
+		return
+	}
+	h := w.Header()
+	h.Set("ETag", st.etag)
+	if r.Header.Get("If-None-Match") == st.etag {
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
+	h.Set("Content-Type", "application/json")
+	w.Write(st.extensions)
+}
+
+func (s *server) handleConfig(w http.ResponseWriter, r *http.Request) {
+	raw, err := io.ReadAll(io.LimitReader(r.Body, maxBodyBytes))
+	if err == nil {
+		err = s.applyConfig(raw)
+	}
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_config", err.Error())
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *server) handleHealth(w http.ResponseWriter, r *http.Request) {
+	if s.settings.Load() == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"status": "not configured"})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+var stringList = map[string]any{"type": "array", "items": map[string]any{"type": "string"}}
+
+func (s *server) handleManifest(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]any{
+		"apiVersion":  "kigumi/v1",
+		"name":        "docs",
+		"version":     pluginVersion,
+		"description": "Documentation: the pages of catalog Documentation entities, on a Docs page and on the entities they document",
+		"provides":    []string{extensionCapability},
+		"requires":    []string{"catalog.v1", "docs-source.v1"},
+		"public":      []string{"/-/assets/"}, // the tab, loaded by sandboxed frames
+		"mount":       defaultPrefix,
+		"api":         map[string]any{"openapi": "/openapi.yml"},
+		"ui":          map[string]any{"entry": "/", "nav": map[string]any{"label": "Docs", "icon": "book", "order": 20}},
+		"configSchema": map[string]any{
+			"type":                 "object",
+			"additionalProperties": false,
+			"properties": map[string]any{
+				"featured": map[string]any{
+					"type":                 "object",
+					"additionalProperties": false,
+					"properties": map[string]any{
+						"namespaces": map[string]any{"type": "array", "items": map[string]any{"type": "string", "pattern": nameRE.String()}},
+					},
+				},
+				"entityTab": map[string]any{
+					"type":                 "object",
+					"additionalProperties": false,
+					"required":             []string{"match"},
+					"properties": map[string]any{
+						"match": map[string]any{
+							"type":                 "object",
+							"additionalProperties": false,
+							"properties": map[string]any{
+								"kinds":       stringList,
+								"types":       stringList,
+								"annotations": map[string]any{"type": "object", "additionalProperties": map[string]any{"type": "string"}},
+							},
+						},
+					},
+				},
+			},
+		},
+	})
+}

@@ -1,0 +1,66 @@
+/* Breadcrumbs above every page. */
+.doc-crumbs { display: flex; flex-wrap: wrap; gap: .45rem; margin: 0 0 1rem; color: var(--k-muted); font-size: .9rem; }
+.doc-crumbs a { color: inherit; }
+.doc-crumbs [aria-current] { color: var(--k-fg); }
+
+/* The Docs page. */
+.doc-filters { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; margin: 1rem 0 1.4rem; }
+.doc-filters input[type=search] { flex: 1 1 14rem; width: auto; }
+.doc-filters select, .doc-filters button { width: auto; }
+.doc-group { margin: 0 0 1.8rem; }
+.doc-group h2 { margin: 0 0 .7rem; font-size: 1.05rem; }
+.doc-group h3 { margin: 0 0 .3rem; font-size: 1rem; }
+.doc-meta { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; margin: .5rem 0 0; font-size: .85rem; }
+
+/* A doc: its pages on the left, the page, and what is on it on the right. */
+.doc-layout { display: grid; grid-template-columns: 15rem minmax(0, 1fr) 13rem; gap: 2rem; align-items: start; }
+.doc-side, .doc-toc { position: sticky; top: calc(var(--k-shell-bar) + 1rem); max-height: calc(100vh - var(--k-shell-bar) - 2rem); overflow: auto; font-size: .9rem; }
+.doc-site { margin: 0 0 .4rem; font-weight: 600; }
+.doc-site a { color: var(--k-fg); }
+.doc-side .doc-meta { margin: 0 0 1rem; }
+.doc-nav ul { margin: 0; padding: 0; list-style: none; }
+.doc-nav ul ul { margin-left: .5rem; padding-left: .6rem; border-left: 1px solid var(--k-line); }
+.doc-nav a, .doc-nav span, .doc-nav summary { display: block; padding: .2rem .4rem; border-radius: 6px; color: var(--k-muted); text-decoration: none; }
+.doc-nav summary { cursor: pointer; }
+.doc-nav summary a { display: inline; padding: 0; }
+.doc-nav a:hover { color: var(--k-fg); background: var(--k-soft); }
+.doc-nav summary a:hover { background: none; }
+.doc-nav [aria-current] { color: var(--k-fg); font-weight: 600; background: var(--k-soft); }
+.doc-about h2, .doc-toc h2 { margin: 1.2rem 0 .4rem; color: var(--k-muted); font-size: .75rem; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; }
+.doc-toc h2 { margin-top: 0; }
+.doc-about ul, .doc-toc ul { margin: 0; padding: 0; list-style: none; }
+.doc-about li, .doc-toc li { padding: .15rem 0; }
+.doc-toc a { color: var(--k-muted); text-decoration: none; }
+.doc-toc a:hover { color: var(--k-fg); }
+.doc-toc-3 { padding-left: .8rem !important; }
+@media (max-width: 1100px) {
+  .doc-layout { grid-template-columns: 13rem minmax(0, 1fr); }
+  .doc-toc { display: none; }
+}
+@media (max-width: 760px) {
+  .doc-layout { grid-template-columns: minmax(0, 1fr); }
+  .doc-side { position: static; max-height: none; }
+}
+
+/* The page itself, from Markdown. */
+.doc-content { line-height: 1.65; overflow-wrap: break-word; }
+.doc-content > :first-child { margin-top: 0; }
+.doc-content h1 { margin: 0 0 1rem; font-size: 1.8rem; line-height: 1.25; }
+.doc-content h2 { margin: 2rem 0 .7rem; padding-bottom: .3rem; font-size: 1.35rem; border-bottom: 1px solid var(--k-line); }
+.doc-content h3 { margin: 1.6rem 0 .5rem; font-size: 1.1rem; }
+.doc-content h2, .doc-content h3, .doc-content h4 { scroll-margin-top: calc(var(--k-shell-bar) + 1rem); }
+.doc-content img { max-width: 100%; }
+.doc-content code { padding: .1rem .3rem; font-family: var(--k-mono); font-size: .88em; background: var(--k-soft); border-radius: 4px; }
+.doc-content pre { padding: .8rem 1rem; overflow: auto; background: var(--k-soft); border: 1px solid var(--k-line); border-radius: var(--k-radius); line-height: 1.45; }
+.doc-content pre code { padding: 0; background: none; }
+.doc-content blockquote { margin: 1rem 0; padding: .1rem 1rem; color: var(--k-muted); border-left: 3px solid var(--k-line); }
+.doc-content table, .doc-table { display: block; max-width: 100%; overflow: auto; border-collapse: collapse; }
+.doc-content th, .doc-content td, .doc-table th, .doc-table td { padding: .4rem .7rem; text-align: left; border: 1px solid var(--k-line); }
+.doc-content th, .doc-table th { background: var(--k-soft); }
+.doc-content hr { border: 0; border-top: 1px solid var(--k-line); }
+.doc-content li > input[type=checkbox] { margin-right: .4rem; }
+.doc-folder { padding-left: 1.2rem; }
+.doc-backlinks { margin-top: 2.5rem; padding-top: 1rem; border-top: 1px solid var(--k-line); font-size: .9rem; }
+.doc-backlinks h2 { margin: 0 0 .4rem; font-size: .95rem; }
+.doc-broken { margin-top: 1.5rem; }
+.doc-problems { margin-top: 1rem; font-size: .85rem; }

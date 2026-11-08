@@ -1,0 +1,357 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"net/url"
+	"path"
+	"slices"
+	"strings"
+	"sync"
+
+	"gopkg.in/yaml.v3"
+)
+
+const (
+	maxPages     = 2000     // pages a site renders; the rest are left out
+	maxSiteBytes = 64 << 20 // Markdown a site reads in all
+	fetchWorkers = 8
+)
+
+// treeFile is a file of a source's tree.
+type treeFile struct {
+	Path string `json:"path"`
+	Size int64  `json:"size"`
+}
+
+// site is a Documentation entity's pages at one revision of its source,
+// rendered. Its links are absolute paths below base, the entity's page.
+type site struct {
+	revision string
+	base     string           // "/docs/<namespace>/<name>/"
+	root     string           // the folder of the source the site is, "" or "docs/" (mkdocs docs_dir)
+	pages    map[string]*page // by file, relative to root
+	byURL    map[string]*page // by URL, relative to base
+	files    map[string]bool  // every file served, relative to root
+	folders  map[string]bool  // every folder with a page in it, "a/b/"
+	nav      []*navItem       // the site's navigation
+	problems []brokenLink     // links to nothing, by page
+	notes    []string         // what was left out, for the problems page
+}
+
+// page is one Markdown file of a site.
+type page struct {
+	file      string // relative to the site's root, "a/b.md"
+	url       string // relative to base: "", "a/b", "a/"
+	title     string
+	html      []byte // with xref marks
+	toc       []heading
+	xrefs     []string
+	links     []string // the site's pages and files it links to
+	backlinks []*page
+	broken    []string
+}
+
+type brokenLink struct {
+	Page   *page
+	Target string
+}
+
+// navItem is an entry of a site's navigation: a page, an outside link, or
+// a section of further items.
+type navItem struct {
+	Title    string
+	URL      string // relative to base for a page; absolute for an outside link; "" for a section without a page
+	External bool
+	Page     *page
+	Children []*navItem
+}
+
+// isPage reports whether p is a Markdown file.
+func isPage(p string) bool {
+	ext := strings.ToLower(path.Ext(p))
+	return ext == ".md" || ext == ".markdown"
+}
+
+// indexNames are a folder's own page, in order of preference: mkdocs takes
+// index.md, GitHub README.md.
+var indexNames = []string{"index.md", "README.md", "readme.md"}
+
+// pageURLs gives each page its URL: a folder's index page the folder ("a/"),
+// any other page its path without the extension ("a/b").
+func pageURLs(files []string) map[string]string {
+	out := map[string]string{}
+	taken := map[string]bool{} // folders whose index is chosen
+	for _, name := range indexNames {
+		for _, f := range files {
+			dir, base := path.Split(f)
+			if base == name && !taken[dir] {
+				taken[dir] = true
+				out[f] = dir
+			}
+		}
+	}
+	for _, f := range files {
+		if _, ok := out[f]; !ok {
+			out[f] = strings.TrimSuffix(f, path.Ext(f))
+		}
+	}
+	return out
+}
+
+// escapeURL escapes each segment of a relative URL.
+func escapeURL(u string) string {
+	segs := strings.Split(u, "/")
+	for i, s := range segs {
+		segs[i] = url.PathEscape(s)
+	}
+	return strings.Join(segs, "/")
+}
+
+// href is the site's absolute URL of u, a URL relative to base.
+func (s *site) href(u string) string { return s.base + escapeURL(u) }
+
+// resolve implements linker: target is a file or folder relative to the
+// site's root.
+func (s *site) resolve(target string) (string, bool) {
+	if p := s.pages[target]; p != nil {
+		return s.href(p.url), true
+	}
+	if s.files[target] {
+		return s.href(target), true
+	}
+	dir := strings.TrimSuffix(target, "/")
+	if dir != "" {
+		dir += "/"
+	}
+	if s.folders[dir] {
+		return s.href(dir), true
+	}
+	return "", false
+}
+
+// mkdocs is the part of mkdocs.yml the site reads.
+type mkdocs struct {
+	DocsDir string    `yaml:"docs_dir"`
+	Nav     yaml.Node `yaml:"nav"`
+}
+
+// fetchFunc reads a file of the source by its path in the source.
+type fetchFunc func(ctx context.Context, p string) ([]byte, error)
+
+// buildSite reads and renders the pages of a source's tree.
+func buildSite(ctx context.Context, base, revision string, tree []treeFile, fetch fetchFunc) (*site, error) {
+	s := &site{revision: revision, base: base, pages: map[string]*page{}, byURL: map[string]*page{}, files: map[string]bool{}, folders: map[string]bool{"": true}}
+	var conf *mkdocs
+	for _, f := range tree {
+		if f.Path == "mkdocs.yml" || f.Path == "mkdocs.yaml" {
+			b, err := fetch(ctx, f.Path)
+			if err != nil {
+				return nil, err
+			}
+			conf = &mkdocs{}
+			if err := yaml.Unmarshal(b, conf); err != nil {
+				s.notes = append(s.notes, f.Path+" cannot be read: "+err.Error())
+				conf = &mkdocs{}
+			}
+			dir := path.Clean(conf.DocsDir)
+			if conf.DocsDir == "" {
+				dir = "docs"
+			}
+			if dir == "." {
+				dir = ""
+			}
+			if dir == ".." || strings.HasPrefix(dir, "../") || strings.HasPrefix(dir, "/") {
+				s.notes = append(s.notes, f.Path+": docs_dir must be a folder of the source")
+				dir = "docs"
+			}
+			if dir != "" {
+				s.root = dir + "/"
+			}
+			break
+		}
+	}
+
+	var pageFiles []string
+	var total int64
+	for _, f := range tree {
+		rel, ok := strings.CutPrefix(f.Path, s.root)
+		if !ok || f.Path == "mkdocs.yml" || f.Path == "mkdocs.yaml" {
+			continue
+		}
+		if isPage(rel) {
+			if len(pageFiles) >= maxPages || total+f.Size > maxSiteBytes {
+				s.notes = append(s.notes, rel+" is left out: a site has at most 2000 pages and 64 MiB of Markdown")
+				continue
+			}
+			total += f.Size
+			pageFiles = append(pageFiles, rel)
+			for d := path.Dir(rel); d != "."; d = path.Dir(d) {
+				s.folders[d+"/"] = true
+			}
+		}
+		s.files[rel] = true
+	}
+	urls := pageURLs(pageFiles)
+	for _, f := range pageFiles {
+		p := &page{file: f, url: urls[f]}
+		s.pages[f] = p
+		s.byURL[p.url] = p
+	}
+
+	// Read the pages, a few at a time.
+	srcs := make([][]byte, len(pageFiles))
+	errs := make([]error, len(pageFiles))
+	var wg sync.WaitGroup
+	next := make(chan int)
+	for range min(fetchWorkers, len(pageFiles)) {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := range next {
+				srcs[i], errs[i] = fetch(ctx, s.root+pageFiles[i])
+			}
+		}()
+	}
+	for i := range pageFiles {
+		next <- i
+	}
+	close(next)
+	wg.Wait()
+	if err := errors.Join(errs...); err != nil {
+		return nil, err
+	}
+
+	for i, f := range pageFiles {
+		p := s.pages[f]
+		r := render(srcs[i], f, s)
+		p.title, p.html, p.toc, p.xrefs, p.links, p.broken = r.title, r.html, r.toc, r.xrefs, r.links, r.broken
+		if p.title == "" {
+			p.title = titleOf(f)
+		}
+		for _, b := range p.broken {
+			s.problems = append(s.problems, brokenLink{p, b})
+		}
+	}
+	for _, f := range pageFiles {
+		p := s.pages[f]
+		seen := map[*page]bool{p: true}
+		for _, l := range p.links {
+			if t := s.pages[l]; t != nil && !seen[t] {
+				seen[t] = true
+				t.backlinks = append(t.backlinks, p)
+			}
+		}
+	}
+	for _, p := range s.pages {
+		slices.SortFunc(p.backlinks, func(a, b *page) int { return strings.Compare(a.title, b.title) })
+	}
+
+	if conf != nil && conf.Nav.Kind == yaml.SequenceNode {
+		s.nav = s.mkdocsNav(&conf.Nav)
+	} else {
+		s.nav = s.folderNav("")
+	}
+	return s, nil
+}
+
+// titleOf makes a title of a file or folder name: "getting-started.md" is
+// "Getting started".
+func titleOf(p string) string {
+	name := path.Base(strings.TrimSuffix(p, "/"))
+	if slices.Contains(indexNames, name) {
+		name = path.Base(path.Dir(p))
+		if name == "." || name == "/" {
+			return "Home"
+		}
+	}
+	name = strings.TrimSuffix(name, path.Ext(name))
+	name = strings.NewReplacer("-", " ", "_", " ").Replace(name)
+	if name == "" {
+		return p
+	}
+	return strings.ToUpper(name[:1]) + name[1:]
+}
+
+// folderNav is the navigation of folder dir ("" or "a/"): its pages, then
+// its folders, each with its own.
+func (s *site) folderNav(dir string) []*navItem {
+	var pages, folders []*navItem
+	seen := map[string]bool{}
+	for f, p := range s.pages {
+		rest, ok := strings.CutPrefix(f, dir)
+		if !ok {
+			continue
+		}
+		if sub, _, nested := strings.Cut(rest, "/"); nested {
+			if !seen[sub] {
+				seen[sub] = true
+				folder := dir + sub + "/"
+				item := &navItem{Title: titleOf(folder), Children: s.folderNav(folder)}
+				if idx := s.byURL[folder]; idx != nil {
+					item.Title, item.URL, item.Page = idx.title, idx.url, idx
+				}
+				folders = append(folders, item)
+			}
+			continue
+		}
+		if p.url == dir {
+			continue // the folder's own page
+		}
+		pages = append(pages, &navItem{Title: p.title, URL: p.url, Page: p})
+	}
+	byTitle := func(a, b *navItem) int { return strings.Compare(strings.ToLower(a.Title), strings.ToLower(b.Title)) }
+	slices.SortFunc(pages, byTitle)
+	slices.SortFunc(folders, byTitle)
+	if dir == "" {
+		if home := s.byURL[""]; home != nil {
+			pages = append([]*navItem{{Title: home.title, URL: "", Page: home}}, pages...)
+		}
+	}
+	return append(pages, folders...)
+}
+
+// mkdocsNav reads mkdocs.yml's nav: "page.md", {Title: page.md},
+// {Title: https://...} and {Section: [...]}.
+func (s *site) mkdocsNav(n *yaml.Node) []*navItem {
+	var out []*navItem
+	for _, c := range n.Content {
+		switch c.Kind {
+		case yaml.ScalarNode:
+			if item := s.navPage("", c.Value); item != nil {
+				out = append(out, item)
+			}
+		case yaml.MappingNode:
+			if len(c.Content) != 2 {
+				continue
+			}
+			title, v := c.Content[0].Value, c.Content[1]
+			switch v.Kind {
+			case yaml.ScalarNode:
+				if item := s.navPage(title, v.Value); item != nil {
+					out = append(out, item)
+				}
+			case yaml.SequenceNode:
+				out = append(out, &navItem{Title: title, Children: s.mkdocsNav(v)})
+			}
+		}
+	}
+	return out
+}
+
+func (s *site) navPage(title, target string) *navItem {
+	if u, err := url.Parse(target); err == nil && (u.Scheme == "http" || u.Scheme == "https") {
+		if title == "" {
+			title = target
+		}
+		return &navItem{Title: title, URL: target, External: true}
+	}
+	p := s.pages[path.Clean(target)]
+	if p == nil {
+		return nil
+	}
+	if title == "" {
+		title = p.title
+	}
+	return &navItem{Title: title, URL: p.url, Page: p}
+}

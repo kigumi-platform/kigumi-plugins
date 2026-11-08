@@ -1,0 +1,120 @@
+package main
+
+import (
+	"errors"
+	"net/http"
+	"net/url"
+	"slices"
+	"strings"
+)
+
+// docItem is a doc in the API's list.
+type docItem struct {
+	Namespace   string `json:"namespace"`
+	Name        string `json:"name"`
+	Title       string `json:"title"`
+	Description string `json:"description,omitempty"`
+	Type        string `json:"type,omitempty"`
+	Href        string `json:"href"`
+}
+
+// serveAPI answers the tab's calls below /api<mount>/, all as the signed-in
+// user.
+func (s *server) serveAPI(w http.ResponseWriter, r *http.Request, rest string) {
+	identity := r.Header.Get("X-Kigumi-Identity")
+	if identity == "" {
+		writeError(w, http.StatusUnauthorized, "unauthenticated", "sign in to read docs")
+		return
+	}
+	if s.core == "" {
+		writeError(w, http.StatusServiceUnavailable, "unavailable", "core's address is not known")
+		return
+	}
+	if r.Method != http.MethodGet {
+		writeError(w, http.StatusMethodNotAllowed, "method_not_allowed", "only GET")
+		return
+	}
+	segs := strings.Split(rest, "/")
+	switch {
+	case rest == "docs":
+		s.handleList(w, r, identity)
+	case len(segs) == 4 && segs[0] == "docs" && segs[3] == "page" && nameRE.MatchString(segs[1]) && nameRE.MatchString(segs[2]):
+		s.handlePage(w, r, identity, segs[1], segs[2])
+	default:
+		writeError(w, http.StatusNotFound, "not_found", "no such endpoint")
+	}
+}
+
+// handleList lists the docs the user may read; with ?entity=, those that
+// document that entity, which must have the tab.
+func (s *server) handleList(w http.ResponseWriter, r *http.Request, identity string) {
+	ref := r.URL.Query().Get("entity")
+	if ref != "" {
+		kind, rest, ok := strings.Cut(ref, ":")
+		ns, name, ok2 := strings.Cut(rest, "/")
+		if !ok || !ok2 || !nameRE.MatchString(kind) || !nameRE.MatchString(ns) || !nameRE.MatchString(name) {
+			writeError(w, http.StatusBadRequest, "bad_entity", "entity must be kind:namespace/name")
+			return
+		}
+		e, err := s.getEntity(r.Context(), identity, kind, ns, name)
+		switch {
+		case errors.Is(err, errNotFound):
+			writeError(w, http.StatusNotFound, "not_found", "no such entity")
+			return
+		case err != nil:
+			writeError(w, http.StatusBadGateway, "catalog_error", "the catalog cannot be read")
+			return
+		}
+		if st := s.settings.Load(); st == nil || st.tab == nil || !st.tab.matches(e) {
+			writeError(w, http.StatusNotFound, "not_found", "this entity has no docs tab")
+			return
+		}
+		ref = e.ref()
+	}
+	docs, err := s.listDocs(r.Context(), identity)
+	if err != nil {
+		writeError(w, http.StatusBadGateway, "catalog_error", "the catalog cannot be read")
+		return
+	}
+	prefix := mountPrefix(r)
+	items := []docItem{}
+	for _, e := range docs {
+		if ref != "" && !slices.Contains(e.related("documents"), ref) {
+			continue
+		}
+		items = append(items, docItem{e.Metadata.Namespace, e.Metadata.Name, e.title(), e.Metadata.Description, e.spec("type"),
+			prefix + "/" + url.PathEscape(e.Metadata.Namespace) + "/" + url.PathEscape(e.Metadata.Name) + "/"})
+	}
+	slices.SortFunc(items, func(a, b docItem) int { return strings.Compare(strings.ToLower(a.Title), strings.ToLower(b.Title)) })
+	writeJSON(w, http.StatusOK, map[string]any{"items": items})
+}
+
+// handlePage answers a page of a doc as HTML to show in place, such as the
+// tab does with an entity's only doc. Its links are the site's.
+func (s *server) handlePage(w http.ResponseWriter, r *http.Request, identity, ns, name string) {
+	prefix := mountPrefix(r)
+	d, err := s.loadDoc(r.Context(), identity, prefix, ns, name)
+	var se *sourceError
+	switch {
+	case errors.Is(err, errNotFound):
+		writeError(w, http.StatusNotFound, "not_found", "no such documentation")
+		return
+	case errors.As(err, &se):
+		writeError(w, http.StatusBadGateway, "source_error", se.msg)
+		return
+	case err != nil:
+		writeError(w, http.StatusBadGateway, "source_error", "the pages cannot be read right now")
+		return
+	}
+	at := r.URL.Query().Get("path")
+	p := d.site.byURL[at]
+	if p == nil {
+		writeError(w, http.StatusNotFound, "not_found", "no such page")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"title": p.title,
+		"html":  string(s.linkPage(r.Context(), identity, prefix, p)),
+		"href":  d.site.href(p.url),
+	})
+}
