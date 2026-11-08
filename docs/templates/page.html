@@ -5,6 +5,7 @@
     {{if .Doc.Type}}<p class="doc-meta"><span class="k-badge">{{.Doc.Type}}</span>{{with .Doc.Owner}}{{if .Href}}<a href="{{.Href}}">{{.Title}}</a>{{else}}<span>{{.Title}}</span>{{end}}{{end}}</p>{{end}}
     <nav class="doc-nav" aria-label="Pages">{{template "nav" .Nav}}</nav>
     {{if .Doc.Documents}}<div class="doc-about"><h2>Documents</h2><ul>{{range .Doc.Documents}}<li>{{if .Href}}<a href="{{.Href}}">{{.Title}}</a>{{else}}{{.Title}}{{end}}</li>{{end}}</ul></div>{{end}}
+    {{if .Doc.Related}}<div class="doc-about"><h2>Related docs</h2><ul>{{range .Doc.Related}}<li><a href="{{.Href}}">{{.Title}}</a></li>{{end}}</ul></div>{{end}}
   </aside>
   <article class="doc-body">
     {{if .HTML}}<div class="doc-content">{{.HTML}}</div>

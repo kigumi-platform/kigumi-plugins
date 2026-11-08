@@ -259,6 +259,7 @@ type docHead struct {
 	Type      string
 	Owner     link
 	Documents []link
+	Related   []link // other docs about the same entities
 }
 
 type navView struct {
@@ -380,10 +381,38 @@ func (s *server) head(r *http.Request, identity string, d *doc) docHead {
 	if owners := e.related("ownedBy"); len(owners) > 0 {
 		h.Owner = refLink(owners[0])
 	}
-	for _, ref := range e.related("documents") {
+	documents := e.related("documents")
+	for _, ref := range documents {
 		h.Documents = append(h.Documents, refLink(ref))
 	}
+	h.Related = s.relatedDocs(r, identity, e, documents)
 	return h
+}
+
+// maxRelated is how many related docs a page lists.
+const maxRelated = 10
+
+// relatedDocs lists the other docs the user may read that document any of
+// the same entities, by title.
+func (s *server) relatedDocs(r *http.Request, identity string, e *entity, documents []string) []link {
+	if len(documents) == 0 {
+		return nil
+	}
+	docs, err := s.listDocs(r.Context(), identity)
+	if err != nil {
+		slog.Warn("related docs", "err", err)
+		return nil
+	}
+	prefix := mountPrefix(r)
+	var out []link
+	for _, o := range docs {
+		if o.ref() == e.ref() || !slices.ContainsFunc(o.related("documents"), func(t string) bool { return slices.Contains(documents, t) }) {
+			continue
+		}
+		out = append(out, link{o.title(), prefix + "/" + url.PathEscape(o.Metadata.Namespace) + "/" + url.PathEscape(o.Metadata.Name) + "/"})
+	}
+	slices.SortFunc(out, func(a, b link) int { return strings.Compare(strings.ToLower(a.Title), strings.ToLower(b.Title)) })
+	return out[:min(len(out), maxRelated)]
 }
 
 // refName is the name part of kind:namespace/name.

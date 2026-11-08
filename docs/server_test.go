@@ -50,7 +50,9 @@ var docEntities = map[string]string{
 	"documentation/default/mk": `{"kind": "Documentation", "metadata": {"name": "mk", "namespace": "default"},
 		"spec": {"type": "guide", "source": "fs:handbook/mk"}}`,
 	"documentation/default/secret": `{"kind": "Documentation", "metadata": {"name": "secret", "namespace": "default"},
-		"spec": {"type": "guide", "source": "fs:handbook/secret"}}`,
+		"spec": {"type": "guide", "source": "fs:handbook/secret"}, "relations": [{"type": "documents", "targetRef": "component:default/receipts"}]}`,
+	"documentation/ops/receipts-design": `{"kind": "Documentation", "metadata": {"name": "receipts-design", "namespace": "ops", "title": "Receipts design"},
+		"spec": {"type": "adr", "source": "fs:handbook/receipts"}, "relations": [{"type": "documents", "targetRef": "component:default/receipts"}]}`,
 	"documentation/default/broken": `{"kind": "Documentation", "metadata": {"name": "broken", "namespace": "default"},
 		"spec": {"type": "guide", "source": "svn:nowhere"}}`,
 	"component/default/receipts": `{"kind": "Component", "metadata": {"name": "receipts", "namespace": "default"}, "spec": {"type": "service"}}`,
@@ -283,6 +285,15 @@ func TestBacklinksAndTitles(t *testing.T) {
 	mustContain(t, "restart", body, "<title>Restart · Handbook</title>")
 }
 
+func TestRelated(t *testing.T) {
+	wd := newWorld(t)
+	body := wd.get("/docs/default/receipts-runbook/").Body.String()
+	mustContain(t, "runbook", body, "Related docs", `<a href="/docs/ops/receipts-design/">Receipts design</a>`)
+	mustNotContain(t, "runbook", body, "/docs/default/secret/", "/docs/default/mk/", `<a href="/docs/default/receipts-runbook/">Receipts runbook</a></li>`)
+	// A doc about nothing has no related docs.
+	mustNotContain(t, "handbook", wd.get("/docs/kigumi-system/handbook/").Body.String(), "Related docs")
+}
+
 func TestProblems(t *testing.T) {
 	wd := newWorld(t)
 	body := wd.get("/docs/kigumi-system/handbook/-/problems").Body.String()
@@ -378,7 +389,7 @@ func TestTabAPI(t *testing.T) {
 	var list struct{ Items []docItem }
 	rec := wd.get("/api/docs/docs?entity=component:default/receipts")
 	json.Unmarshal(rec.Body.Bytes(), &list)
-	if rec.Code != 200 || len(list.Items) != 1 || list.Items[0].Name != "receipts-runbook" || list.Items[0].Href != "/docs/default/receipts-runbook/" {
+	if rec.Code != 200 || len(list.Items) != 2 || list.Items[1].Name != "receipts-runbook" || list.Items[1].Href != "/docs/default/receipts-runbook/" {
 		t.Fatalf("tab list: %d %s", rec.Code, rec.Body)
 	}
 	rec = wd.get("/api/docs/docs?entity=component:default/billing")
