@@ -32,6 +32,7 @@ const (
 type sourceDoc struct {
 	location string
 	line     int
+	editURL  string // where the source says the document is edited; "" for nowhere
 	node     *yaml.Node
 }
 
@@ -249,6 +250,7 @@ func parseDocuments(name string, raw []byte) ([]sourceDoc, []Problem, error) {
 		Items []struct {
 			Location string          `json:"location"`
 			Line     int             `json:"line"`
+			EditURL  string          `json:"editUrl"`
 			Document json.RawMessage `json:"document"`
 		} `json:"items"`
 		Problems []struct {
@@ -270,9 +272,17 @@ func parseDocuments(name string, raw []byte) ([]sourceDoc, []Problem, error) {
 			probs = append(probs, Problem{name + ":" + it.Location, it.Line, "unreadable document: " + err.Error()})
 			continue
 		}
-		if n != nil {
-			docs = append(docs, sourceDoc{it.Location, it.Line, n})
+		if n == nil {
+			continue
 		}
+		// The page links to it, so it is held to an entity link's rules.
+		if it.EditURL != "" {
+			if msg := checkLinkURL(it.EditURL); msg != "" {
+				probs = append(probs, Problem{name + ":" + it.Location, it.Line, "editUrl " + msg + "; no Edit link"})
+				it.EditURL = ""
+			}
+		}
+		docs = append(docs, sourceDoc{it.Location, it.Line, it.EditURL, n})
 	}
 	sort.SliceStable(docs, func(i, j int) bool { return docs[i].location < docs[j].location })
 	return docs, probs, nil
@@ -364,7 +374,7 @@ func buildFromSources(listErr string, sources []*sourceState, extra []string) *i
 				probs = append(probs, Problem{where, d.line, strings.ReplaceAll(m, "line 0: ", "")})
 			}
 			if e != nil {
-				e.Source, e.Line = where, d.line
+				e.Source, e.Line, e.EditURL = where, d.line, d.editURL
 				ents = append(ents, e)
 			}
 		}

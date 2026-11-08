@@ -925,3 +925,30 @@ metadata: {name: unlinked}
 		t.Error("an entity without links has a Links card")
 	}
 }
+
+func TestUIEditLink(t *testing.T) {
+	s, _ := newTestServer(t)
+	root := t.TempDir()
+	writeFile(t, root, "edit/a.yaml", "apiVersion: kigumi/v1\nkind: Component\nmetadata: {name: editable}\n")
+	writeFile(t, root, "badedit/b.yaml", "apiVersion: kigumi/v1\nkind: Component\nmetadata: {name: scripted}\n")
+	writeFile(t, root, "c.yaml", "apiVersion: kigumi/v1\nkind: Component\nmetadata: {name: plain}\n")
+	configure(t, s, root, "")
+	body := get(s, "/catalog/component/default/editable").Body.String()
+	want := `<a href="https://git.example.com/acme/catalog/edit/main/edit/a.yaml" target="_blank" rel="noopener noreferrer"><svg aria-hidden="true"><use href="/_kigumi/ui/icons.svg#i-edit"/></svg><span class="entity-edit">Edit <span class="k-muted">· git.example.com</span></span></a>`
+	if !strings.Contains(body, want) {
+		t.Errorf("missing %q in\n%s", want, body)
+	}
+	for _, name := range []string{"scripted", "plain"} {
+		if body := get(s, "/catalog/component/default/"+name).Body.String(); strings.Contains(body, "i-edit") || strings.Contains(body, "javascript:") {
+			t.Errorf("%s has an Edit link", name)
+		}
+	}
+	// Refused: a problem on the source, and the entity still loads.
+	if body := get(s, "/catalog/problems").Body.String(); !strings.Contains(body, "editUrl must be an http or https URL; no Edit link") {
+		t.Errorf("no problem for the refused edit URL:\n%s", body)
+	}
+	// Not part of the entity as the API serves it.
+	if b := get(s, "/catalog/component/default/editable/source?raw=1").Body.String(); strings.Contains(b, "edit") && strings.Contains(b, "git.example.com") {
+		t.Errorf("edit URL served in the source:\n%s", b)
+	}
+}

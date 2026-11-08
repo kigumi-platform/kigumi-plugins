@@ -140,11 +140,13 @@ func (c *testCore) handle(w http.ResponseWriter, r *http.Request) {
 }
 
 // readSourceDir answers the documents operation for the .yaml and .yml files
-// under root, sorted by path. A missing root has no documents.
+// under root, sorted by path. A missing root has no documents. Files under
+// edit/ have an edit URL, and files under badedit/ one the catalog refuses.
 func readSourceDir(root string) []byte {
 	type item struct {
 		Location string `json:"location"`
 		Line     int    `json:"line"`
+		EditURL  string `json:"editUrl,omitempty"`
 		Document any    `json:"document"`
 	}
 	type problem struct {
@@ -186,7 +188,14 @@ func readSourceDir(root string) []byte {
 			}
 			var v any
 			n.Content[0].Decode(&v)
-			out.Items = append(out.Items, item{rel, n.Content[0].Line, sanitize(v)})
+			it := item{Location: rel, Line: n.Content[0].Line, Document: sanitize(v)}
+			switch {
+			case strings.HasPrefix(rel, "edit/"):
+				it.EditURL = "https://git.example.com/acme/catalog/edit/main/" + rel
+			case strings.HasPrefix(rel, "badedit/"):
+				it.EditURL = "javascript:alert(1)"
+			}
+			out.Items = append(out.Items, it)
 		}
 	}
 	body, _ := json.Marshal(out)

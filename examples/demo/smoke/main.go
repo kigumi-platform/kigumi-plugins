@@ -228,6 +228,15 @@ func browse(u *user, admin bool) {
 	u.get("/api/_cap/catalog.v1/entities/component/default/nope", http.StatusNotFound)
 	u.get("/catalog/component/default/nope", http.StatusNotFound)
 
+	// The git source has an editUrl; the directory source has none.
+	const edit = `href="https://git.example.com/acme/catalog/edit/main/docs.yaml"`
+	if p := "/catalog/documentation/default/receipts-runbook"; !strings.Contains(string(u.get(p)), edit) {
+		fail(u, "GET", p, "no Edit link to the git source's file")
+	}
+	if p := "/catalog/component/default/payments"; strings.Contains(string(u.get(p)), "i-edit") {
+		fail(u, "GET", p, "an Edit link on an entity whose source has no editUrl")
+	}
+
 	var wfs struct {
 		Items []struct {
 			Namespace string `json:"namespace"`

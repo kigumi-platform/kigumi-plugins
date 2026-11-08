@@ -79,6 +79,9 @@ plugins:
     config:
       url: ${CATALOG_GIT_URL}    # file://<this dir>/data/git-catalog.git
       interval: 5s
+      branch: main
+      # A local repository has no web page: this shows the Edit link, to a host that is not there.
+      editUrl: https://git.example.com/acme/catalog/edit/{branch}/{path}
 
   - name: catalog
     run: ../../catalog/bin/catalog

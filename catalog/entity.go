@@ -18,10 +18,12 @@ type Entity struct {
 	Spec       map[string]any `json:"spec" yaml:"spec"`
 	Relations  []Relation     `json:"relations" yaml:"relations"`
 
-	// Where the entity was defined and the references it makes; not part of the API.
-	Source string `json:"-" yaml:"-"`
-	Line   int    `json:"-" yaml:"-"`
-	links  []link
+	// Where the entity was defined, where it is edited ("" for nowhere, as
+	// its source says) and the references it makes; not part of the API.
+	Source  string `json:"-" yaml:"-"`
+	Line    int    `json:"-" yaml:"-"`
+	EditURL string `json:"-" yaml:"-"`
+	links   []link
 }
 
 type Metadata struct {
@@ -138,6 +140,9 @@ func checkLinkURL(s string) string {
 	}
 	return ""
 }
+
+// EditHost is where the entity's Edit link goes, as its menu shows it.
+func (e *Entity) EditHost() string { return Link{URL: e.EditURL}.Host() }
 
 // Host is where a link goes, as its card shows it.
 func (l Link) Host() string {
