@@ -2,6 +2,7 @@ package main
 
 import (
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -207,5 +208,43 @@ func TestQueryFilters(t *testing.T) {
 	}
 	if n := len(x.query(Filter{})); n != 11 {
 		t.Errorf("unfiltered: %d", n)
+	}
+}
+
+func TestDocumentationRelations(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, root, "all.yaml", `apiVersion: kigumi/v1
+kind: Component
+metadata: {name: receipts}
+spec: {owner: dev}
+---
+apiVersion: kigumi/v1
+kind: Group
+metadata: {name: dev}
+---
+apiVersion: kigumi/v1
+kind: Documentation
+metadata: {name: receipts-runbook}
+spec:
+  type: runbook
+  owner: dev
+  source: fs:handbook/receipts
+  documents: [receipts, "group:dev"]
+`)
+	x := loadAll(root, nil, nil)
+	if got := x.get("documentation:default/receipts-runbook").Relations; !reflect.DeepEqual(got, []Relation{
+		{"documents", "component:default/receipts"}, {"documents", "group:default/dev"}, {"ownedBy", "group:default/dev"},
+	}) {
+		t.Errorf("documentation: %v", got)
+	}
+	if got := x.get("component:default/receipts").Relations; !slices.Contains(got, Relation{"documentedBy", "documentation:default/receipts-runbook"}) {
+		t.Errorf("component: %v", got)
+	}
+	if got := x.get("group:default/dev").Relations; !slices.Contains(got, Relation{"documentedBy", "documentation:default/receipts-runbook"}) ||
+		!slices.Contains(got, Relation{"ownerOf", "documentation:default/receipts-runbook"}) {
+		t.Errorf("group: %v", got)
+	}
+	if len(x.problems) != 0 {
+		t.Errorf("problems: %v", x.problems)
 	}
 }

@@ -16,8 +16,9 @@ Refs are `kind:namespace/name` with a lowercase kind, for example `user:default/
 | `memberOf` | group |
 | `members` | user |
 | `parent` | group |
+| `documents` | component |
 
-`owner` applies to Component, API, Resource, System, Domain and Workflow; `system` to Component, API and Resource; `domain` to System; `dependsOn` to Component and Resource; `providesApis` and `consumesApis` to Component; `memberOf` to User; `members` and `parent` to Group.
+`owner` applies to Component, API, Resource, System, Domain, Workflow and Documentation; `system` to Component, API and Resource; `domain` to System; `dependsOn` to Component and Resource; `providesApis` and `consumesApis` to Component; `memberOf` to User; `members` and `parent` to Group; `documents` to Documentation.
 
 ## Relations
 
@@ -32,5 +33,6 @@ Relations are computed from the spec fields, in both directions, and listed on e
 | `consumesApis` | `consumesApi` | `apiConsumedBy` |
 | `User.memberOf`, `Group.members` | `memberOf` / `hasMember` | the other one |
 | `Group.parent` | `childOf` | `parentOf` |
+| `Documentation.documents` | `documents` | `documentedBy` |
 
 Declaring a membership on both the user and the group gives one relation each way, not two.

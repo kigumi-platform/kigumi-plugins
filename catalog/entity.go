@@ -58,7 +58,7 @@ func (e *Entity) Ref() string {
 var kinds = map[string]string{}
 
 func init() {
-	for _, k := range []string{"Component", "API", "Resource", "System", "Domain", "Group", "User", "Workflow"} {
+	for _, k := range []string{"Component", "API", "Resource", "System", "Domain", "Group", "User", "Workflow", "Documentation"} {
 		kinds[strings.ToLower(k)] = k
 	}
 }
@@ -100,7 +100,7 @@ type refField struct {
 }
 
 var refFields = []refField{
-	{"owner", []string{"Component", "API", "Resource", "System", "Domain", "Workflow"}, "group", false, "ownedBy", "ownerOf"},
+	{"owner", []string{"Component", "API", "Resource", "System", "Domain", "Workflow", "Documentation"}, "group", false, "ownedBy", "ownerOf"},
 	{"system", []string{"Component", "API", "Resource"}, "system", false, "partOf", "hasPart"},
 	{"domain", []string{"System"}, "domain", false, "partOf", "hasPart"},
 	{"dependsOn", []string{"Component", "Resource"}, "component", true, "dependsOn", "dependencyOf"},
@@ -109,6 +109,7 @@ var refFields = []refField{
 	{"memberOf", []string{"User"}, "group", true, "memberOf", "hasMember"},
 	{"members", []string{"Group"}, "user", true, "hasMember", "memberOf"},
 	{"parent", []string{"Group"}, "group", false, "childOf", "parentOf"},
+	{"documents", []string{"Documentation"}, "component", true, "documents", "documentedBy"},
 }
 
 // decodeEntity turns one YAML document into an entity. It returns the entity

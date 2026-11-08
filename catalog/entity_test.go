@@ -111,11 +111,15 @@ spec:
 		"System": {"domain": "payments", "owner": "t"},
 		"User":   {"memberOf": []string{"dev", "group:x/ops"}},
 		"Group":  {"parent": "org", "members": []string{"alice", "user:y/bob"}},
+		// Documentation documents any kind; short refs are components.
+		"Documentation": {"owner": "t", "documents": []string{"receipts", "api:x/pay", "system:shop"}, "source": "fs:kigumi/docs"},
 	}
 	wantSpec := map[string]map[string]any{
 		"System": {"domain": "domain:default/payments", "owner": "group:default/t"},
 		"User":   {"memberOf": []any{"group:default/dev", "group:x/ops"}},
 		"Group":  {"parent": "group:default/org", "members": []any{"user:default/alice", "user:y/bob"}},
+		"Documentation": {"owner": "group:default/t", "documents": []any{"component:default/receipts", "api:x/pay", "system:default/shop"},
+			"source": "fs:kigumi/docs"},
 	}
 	for kind, spec := range cases {
 		b, _ := yaml.Marshal(map[string]any{"apiVersion": "kigumi/v1", "kind": kind, "metadata": map[string]any{"name": "e"}, "spec": spec})

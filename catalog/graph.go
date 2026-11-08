@@ -37,6 +37,7 @@ var canonical = map[string]string{
 	"apiConsumedBy": "consumesApi",
 	"hasMember":     "memberOf",
 	"parentOf":      "childOf",
+	"documentedBy":  "documents",
 }
 
 type graphNode struct {

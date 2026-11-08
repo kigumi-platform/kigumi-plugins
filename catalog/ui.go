@@ -681,7 +681,7 @@ func (v *view) Href(e *Entity) string { return entityHref(v.Prefix, e) }
 
 // knownKinds have their own colour; any other kind is drawn grey.
 var knownKinds = map[string]bool{"component": true, "api": true, "resource": true, "system": true,
-	"domain": true, "group": true, "user": true, "workflow": true}
+	"domain": true, "group": true, "user": true, "workflow": true, "documentation": true}
 
 // KindClass is the CSS class that colours an entity of kind.
 func (v *view) KindClass(kind string) string { return kindClass(kind) }

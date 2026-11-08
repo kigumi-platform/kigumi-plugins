@@ -1,6 +1,6 @@
 # Entity kinds
 
-The catalog loads eight kinds: the seven Backstage uses, and `Workflow`. This page says what each is for, which `spec` fields mean something, and gives an example. For the file format, refs and relations in general, see the [README](file-format.md).
+The catalog loads nine kinds: the seven Backstage uses, `Workflow` and `Documentation`. This page says what each is for, which `spec` fields mean something, and gives an example. For the file format, refs and relations in general, see the [README](file-format.md).
 
 Only the fields that refer to other entities are checked: each must be a ref (a string) or a list of refs, as the tables below say. Every other `spec` field is free-form and kept as written, so the `type` and `lifecycle` values listed here are conventions, not a fixed set. Using the common ones keeps catalogs comparable and makes the kind filter and graph easier to read.
 
@@ -15,6 +15,8 @@ Every kind takes the same `metadata`: `name` (required), `namespace` (default `d
 | [Domain](#domain) | A business area that groups systems | cyan |
 | [Group](#group) | A team or other unit of people | pink |
 | [User](#user) | A person | amber |
+| [Workflow](#workflow) | Something people can start: a form, then a run | indigo |
+| [Documentation](#documentation) | A set of documentation pages | lime |
 
 Any other kind loaded through `extraKinds` (such as the permission-rbac `Role`, `RoleBinding` and `Policy`) is shown in grey and gets no relations.
 
@@ -154,6 +156,29 @@ spec:
   steps:
     - {title: Service, fields: [NAME, LANGUAGE]}
     - {title: Deploy, fields: [ENV, REPLICAS]}
+```
+
+## Documentation
+
+A set of documentation pages: a guide, a runbook, a team handbook, decision records. The pages stay where they are written, in a repository or a folder; the entity says where they are and what they document.
+
+| Field | Ref to | Notes |
+|---|---|---|
+| `type` | | `guide`, `runbook`, `reference`, `adr` |
+| `lifecycle` | | As for components. |
+| `owner` | Group (or User) | Who keeps it up to date. |
+| `source` | | Where the pages are, such as `git:https://github.com/my-org/payments#docs` or `fs:handbook/payments`. |
+| `documents` | list of any entities | What it is about. Default kind `component`; write `system:shop` for others. Without it, the documentation is general, about no entity in particular. |
+
+```yaml
+apiVersion: kigumi/v1
+kind: Documentation
+metadata: {name: receipts-runbook, title: Receipts runbook}
+spec:
+  type: runbook
+  owner: dev
+  source: fs:handbook/receipts
+  documents: [receipts, receipts-dev]
 ```
 
 ## Group
