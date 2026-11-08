@@ -201,6 +201,19 @@ export function startMirror(port) {
   // (played back below) and that the element let through: the page goes
   // there. This frame never navigates.
   let replaying = null;
+  // A link the element let through, once its own handlers have run, is
+  // followed by the page. It is caught as a click, not as the navigation it
+  // starts: this frame's origin is opaque, so a link to the site is a
+  // cross-origin navigation, which the navigate event did not stop (the
+  // frame went to the link itself, where it is signed out). A fragment link
+  // moves within the frame, whose fragment the page keeps.
+  addEventListener("click", (e) => {
+    if (!replaying || e.defaultPrevented) return;
+    const link = e.composedPath().find((n) => n instanceof HTMLAnchorElement && n.hasAttribute("href"));
+    if (!link || link.getAttribute("href").startsWith("#")) return;
+    e.preventDefault();
+    port.postMessage({ type: "follow" });
+  });
   if (window.navigation) {
     navigation.addEventListener("navigate", (e) => {
       if (e.hashChange) return;
@@ -208,12 +221,6 @@ export function startMirror(port) {
       if (replaying) port.postMessage({ type: "follow" });
     });
   } else {
-    // Without the Navigation API: a link the element let through, last.
-    addEventListener("click", (e) => {
-      if (!replaying || e.defaultPrevented || !e.composedPath().some((n) => n instanceof HTMLAnchorElement && n.hasAttribute("href"))) return;
-      e.preventDefault();
-      port.postMessage({ type: "follow" });
-    });
     addEventListener("submit", (e) => e.preventDefault());
   }
 
