@@ -220,4 +220,4 @@ var knownIcons = []string{"home", "list", "shield", "users", "user", "settings",
 
 // pageIcons are in the sprite for pages to use, as in
 // <svg><use href="/_kigumi/ui/icons.svg#i-more"/></svg>, but are not nav icons.
-var pageIcons = []string{"more", "braces", "copy", "download"}
+var pageIcons = []string{"more", "braces", "copy", "check", "download"}

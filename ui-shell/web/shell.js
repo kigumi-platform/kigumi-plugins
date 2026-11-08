@@ -198,6 +198,28 @@ const spriteIcon = (name) => svg((el) => {
   el.append(use);
 });
 
+// copied shows a tick and "Copied" on a copy button for a moment, then its
+// own content again; the toast may be under an open modal dialog.
+const COPIED_FOR = 2000;
+const copying = new WeakSet();
+function copied(btn) {
+  if (copying.has(btn)) return;
+  copying.add(btn);
+  const own = [...btn.childNodes];
+  const tick = document.createElementNS(SVG_NS, "svg");
+  tick.setAttribute("aria-hidden", "true");
+  tick.setAttribute("width", "16");
+  tick.setAttribute("height", "16");
+  const use = document.createElementNS(SVG_NS, "use");
+  use.setAttribute("href", `${ICONS}#i-check`);
+  tick.append(use);
+  btn.replaceChildren(tick, "Copied");
+  setTimeout(() => {
+    btn.replaceChildren(...own);
+    copying.delete(btn);
+  }, COPIED_FOR);
+}
+
 // A nav icon: the sprite symbol when known, else the label's first letter.
 function navIcon(item) {
   if (ICON_NAMES.has(item.icon)) return spriteIcon(item.icon);
@@ -731,7 +753,7 @@ class KigumiShell extends HTMLElement {
       if (!t || !m.contains(t) || t.closest(".k-menu > div > :is(a, button)")) m.open = false;
     }
     const btn = t?.closest("[data-k-copy]");
-    if (btn) this.#copy(document.getElementById(btn.getAttribute("data-k-copy"))?.textContent ?? "");
+    if (btn) this.#copy(document.getElementById(btn.getAttribute("data-k-copy"))?.textContent ?? "", btn);
   }
 
   // Page helper: a <form data-k-autosubmit> submits itself when one of its
@@ -742,11 +764,12 @@ class KigumiShell extends HTMLElement {
     if (form?.hasAttribute("data-k-autosubmit")) form.requestSubmit();
   }
 
-  async #copy(text) {
+  async #copy(text, btn) {
     try {
       // navigator.clipboard exists only on secure origins (https, localhost).
       await navigator.clipboard.writeText(text);
       this.notify("Copied to clipboard", "ok");
+      if (btn) copied(btn);
     } catch {
       this.notify("Copy is not available here; select the text instead.", "error");
     }
