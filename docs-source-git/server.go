@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/hex"
@@ -19,6 +20,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/editurl"
 )
 
 const (
@@ -148,6 +151,13 @@ func parseConfig(raw []byte) (*config, error) {
 		if err := validatePatterns(key+".exclude", ru.Exclude); err != nil {
 			return nil, err
 		}
+		if ru.EditURL != "" {
+			p, err := editurl.Parse(ru.EditURL, "repo", "ref")
+			if err != nil {
+				return nil, fmt.Errorf("invalid %s.editUrl: %w", key, err)
+			}
+			ru.edit = p
+		}
 		if cr := ru.Credentials; cr != nil {
 			if ru.AllowHTTP {
 				return nil, fmt.Errorf("invalid %s: credentials are never sent over http; drop allowHttp", key)
@@ -246,6 +256,7 @@ type listing struct {
 	revision  string
 	files     []entry // paths relative to the folder, sorted
 	truncated bool
+	editURL   string // the contract's pattern for the files, "" for none
 }
 
 // list reads the request's source at its current commit.
@@ -261,7 +272,7 @@ func (s *server) list(w http.ResponseWriter, r *http.Request) (*config, *repo, *
 		return nil, nil, nil, nil, false
 	}
 	cl := s.repos.get(rp)
-	commit, err := cl.current(r.Context(), rp, s.git, c.Interval)
+	commit, branch, err := cl.current(r.Context(), rp, s.git, c.Interval)
 	if err != nil {
 		writeSrcError(w, r, err)
 		return nil, nil, nil, nil, false
@@ -293,6 +304,13 @@ func (s *server) list(w http.ResponseWriter, r *http.Request) (*config, *repo, *
 	}
 	sum := sha256.Sum256([]byte(commit + "\x00" + rp.sub + "\x00" + c.hash))
 	l.revision = hex.EncodeToString(sum[:16])
+	if ref := cmp.Or(rp.ref, branch); rp.rule.edit != nil && ref != "" {
+		prefix := ""
+		if rp.sub != "" {
+			prefix = rp.sub + "/"
+		}
+		l.editURL = rp.rule.edit.Bind(prefix, map[string]string{"repo": rp.name, "ref": ref})
+	}
 	return c, rp, cl, l, true
 }
 
@@ -328,6 +346,9 @@ func (s *server) handleTree(w http.ResponseWriter, r *http.Request) {
 	out := map[string]any{"revision": l.revision, "files": files}
 	if l.truncated {
 		out["truncated"] = true
+	}
+	if l.editURL != "" {
+		out["editUrl"] = l.editURL
 	}
 	writeJSON(w, http.StatusOK, out)
 }
@@ -421,6 +442,7 @@ func (s *server) handleManifest(w http.ResponseWriter, r *http.Request) {
 							"repos":     patterns([]string{}, "Repositories on the host, such as my-org/*; all when empty"),
 							"exclude":   patterns([]string{}, "Added to exclude for these repositories"),
 							"allowHttp": map[string]any{"type": "boolean", "default": false, "description": "Also allow http:// URLs, without TLS"},
+							"editUrl":   map[string]any{"type": "string", "description": "Where the repositories' files are edited, as a pattern such as https://github.com/{repo}/edit/{ref}/{path}: {repo} is the repository's path, {ref} the source's ref or else the default branch, and {path} the file in the repository"},
 							"credentials": map[string]any{
 								"type": "object", "additionalProperties": false, "required": []string{"tokenFile"},
 								"properties": map[string]any{

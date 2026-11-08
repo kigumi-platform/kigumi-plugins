@@ -10,6 +10,8 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/editurl"
 )
 
 var (
@@ -28,6 +30,9 @@ type rule struct {
 	Exclude     []string     `json:"exclude"`
 	AllowHTTP   bool         `json:"allowHttp"`
 	Credentials *credentials `json:"credentials"`
+	EditURL     string       `json:"editUrl,omitempty"`
+
+	edit *editurl.Pattern // EditURL checked; nil when it is unset
 }
 
 // credentials are sent only for repositories the rule matches.

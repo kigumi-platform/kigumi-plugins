@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"encoding/pem"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -15,6 +16,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 const testToken = "test-token"
@@ -333,6 +335,63 @@ func TestCredentials(t *testing.T) {
 	}
 }
 
+func TestTreeEditURL(t *testing.T) {
+	f := newForge(t)
+	push := f.repo("org/docs", docsFiles)
+	git(t, filepath.Join(f.root, "org/docs.git"), "branch", "release/1", "main")
+	editURL := func(s *server, source string) (string, string) {
+		t.Helper()
+		rec := call(s, "/_kigumi/cap/docs-source.v1/tree?source="+url.QueryEscape(source))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s: %d %s", source, rec.Code, rec.Body)
+		}
+		var out struct {
+			EditURL *string `json:"editUrl"`
+		}
+		json.Unmarshal(rec.Body.Bytes(), &out)
+		if out.EditURL == nil {
+			return "<none>", rec.Header().Get("ETag")
+		}
+		return *out.EditURL, rec.Header().Get("ETag")
+	}
+	rule := `{"allowed": [{"host": ` + jsonString(f.host) + `%s}]}`
+	plain := newTestServer(t, f, fmt.Sprintf(rule, ""))
+	got, plainETag := editURL(plain, f.source("org/docs", "site"))
+	if got != "<none>" {
+		t.Fatalf("no editUrl configured: %s", got)
+	}
+	s := newTestServer(t, f, fmt.Sprintf(rule, `, "editUrl": "https://git.example.com/{repo}/edit/{ref}/{path}"`))
+	got, etag := editURL(s, f.source("org/docs", "site"))
+	if got != "https://git.example.com/org/docs/edit/main/site/{path}" {
+		t.Fatalf("default branch: %s", got)
+	}
+	if etag == plainETag {
+		t.Fatal("ETag did not change with the editUrl")
+	}
+	// Still known after a fetch moves the clone to a new commit, and after a
+	// clone with a detached HEAD, as older versions left them, is made again.
+	push(map[string]string{"site/new.md": "# New\n"})
+	for _, detach := range []bool{false, true} {
+		s.repos.mu.Lock()
+		for _, c := range s.repos.all {
+			if detach {
+				git(t, c.dir, "update-ref", "--no-deref", "HEAD", git(t, c.dir, "rev-parse", "HEAD"))
+			}
+			c.fetchedAt = time.Time{}
+		}
+		s.repos.mu.Unlock()
+		if got, _ := editURL(s, f.source("org/docs", "site")); got != "https://git.example.com/org/docs/edit/main/site/{path}" {
+			t.Fatalf("detach %v: %s", detach, got)
+		}
+	}
+	if got, _ := editURL(s, f.source("org/docs", "")); got != "https://git.example.com/org/docs/edit/main/{path}" {
+		t.Fatalf("whole repository: %s", got)
+	}
+	if got, _ := editURL(s, "git:"+f.srv.URL+"/org/docs.git?ref=release/1#site"); got != "https://git.example.com/org/docs/edit/release/1/site/{path}" {
+		t.Fatalf("ref: %s", got)
+	}
+}
+
 func TestConfig(t *testing.T) {
 	token := filepath.Join(t.TempDir(), "token")
 	os.WriteFile(token, []byte("x"), 0o600)
@@ -354,6 +413,10 @@ func TestConfig(t *testing.T) {
 		{`{"allowed": [{"host": "github.com"}], "interval": "1s"}`, false},
 		{`{"allowed": [{"host": "github.com"}], "include": []}`, false},
 		{`{"allowed": [{"host": "github.com", "other": 1}]}`, false},
+		{`{"allowed": [{"host": "github.com", "editUrl": "https://github.com/{repo}/edit/{ref}/{path}"}]}`, true},
+		{`{"allowed": [{"host": "github.com", "editUrl": "https://github.com/{repo}/edit/{branch}/{path}"}]}`, false},
+		{`{"allowed": [{"host": "github.com", "editUrl": "https://github.com/{repo}/edit/main/"}]}`, false},
+		{`{"allowed": [{"host": "github.com", "editUrl": "javascript:x//{path}"}]}`, false},
 	} {
 		rec := httptest.NewRecorder()
 		req := httptest.NewRequest("PUT", "/_kigumi/config", strings.NewReader(tc.cfg))

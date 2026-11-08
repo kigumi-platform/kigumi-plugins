@@ -43,6 +43,7 @@ type clone struct {
 
 	mu        sync.Mutex
 	commit    string    // "" until the first fetch worked
+	branch    string    // the branch HEAD is on, "" when unknown, such as at a tag
 	fetchedAt time.Time // of the last fetch that worked
 	err       error     // of the last fetch, nil when it worked
 	running   chan struct{}
@@ -86,15 +87,15 @@ func (cs *clones) evict() {
 	}
 }
 
-// current answers the clone's commit, fetching first when the last fetch is
-// older than interval. A request waits for the fetch a while; after that,
-// or when the fetch fails, it gets the commit it had, if any.
-func (c *clone) current(ctx context.Context, r *repo, g *gitEnv, interval time.Duration) (string, error) {
+// current answers the clone's commit and branch, fetching first when the
+// last fetch is older than interval. A request waits for the fetch a while;
+// after that, or when the fetch fails, it gets the commit it had, if any.
+func (c *clone) current(ctx context.Context, r *repo, g *gitEnv, interval time.Duration) (string, string, error) {
 	c.mu.Lock()
 	if c.commit != "" && time.Since(c.fetchedAt) < interval {
-		commit := c.commit
+		commit, branch := c.commit, c.branch
 		c.mu.Unlock()
-		return commit, nil
+		return commit, branch, nil
 	}
 	done := c.running
 	if done == nil {
@@ -115,11 +116,11 @@ func (c *clone) current(ctx context.Context, r *repo, g *gitEnv, interval time.D
 	defer c.mu.Unlock()
 	switch {
 	case c.commit != "":
-		return c.commit, nil // fresh, or what it had while git is slow or failing
+		return c.commit, c.branch, nil // fresh, or what it had while git is slow or failing
 	case c.err != nil:
-		return "", c.err
+		return "", "", c.err
 	default:
-		return "", &srcError{http.StatusServiceUnavailable, "source_unavailable", "the repository is being fetched; try again in a moment"}
+		return "", "", &srcError{http.StatusServiceUnavailable, "source_unavailable", "the repository is being fetched; try again in a moment"}
 	}
 }
 
@@ -128,7 +129,7 @@ func (c *clone) current(ctx context.Context, r *repo, g *gitEnv, interval time.D
 func (c *clone) fetch(r *repo, g *gitEnv, done chan struct{}) {
 	ctx, cancel := context.WithTimeout(context.Background(), gitTimeout)
 	defer cancel()
-	commit, err := c.update(ctx, r, g)
+	commit, branch, err := c.update(ctx, r, g)
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if err != nil {
@@ -139,19 +140,28 @@ func (c *clone) fetch(r *repo, g *gitEnv, done chan struct{}) {
 		if c.commit != commit {
 			slog.Info("docs repository fetched", "url", r.url, "ref", r.ref, "commit", commit)
 		}
-		c.commit, c.fetchedAt = commit, time.Now()
+		c.commit, c.branch, c.fetchedAt = commit, branch, time.Now()
 	}
 	c.err = err
 	c.running = nil
 	close(done)
 }
 
-func (c *clone) update(ctx context.Context, r *repo, g *gitEnv) (string, error) {
+// update answers the commit fetched and the branch HEAD is on: the clone
+// checks out the remote's default branch, or the ref asked for, and keeps
+// HEAD on it.
+func (c *clone) update(ctx context.Context, r *repo, g *gitEnv) (string, string, error) {
 	pin, err := r.addresses(ctx)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	args := g.args(r, pin)
+	branch, err := g.run(ctx, c.dir, r, "symbolic-ref", "--quiet", "--short", "HEAD")
+	if err != nil && r.ref == "" {
+		// HEAD is detached in a clone made before the branch was kept, and
+		// the default branch can only be learned by cloning again.
+		os.RemoveAll(c.dir)
+	}
 	if _, err := os.Stat(filepath.Join(c.dir, "HEAD")); err != nil {
 		tmp := c.dir + ".tmp"
 		os.RemoveAll(tmp)
@@ -161,13 +171,15 @@ func (c *clone) update(ctx context.Context, r *repo, g *gitEnv) (string, error) 
 		}
 		if _, err := g.run(ctx, "", r, append(clone, "--", r.url, tmp)...); err != nil {
 			os.RemoveAll(tmp)
-			return "", classify(err)
+			return "", "", classify(err)
 		}
 		os.RemoveAll(c.dir)
 		if err := os.Rename(tmp, c.dir); err != nil {
-			return "", err
+			return "", "", err
 		}
-		return g.run(ctx, c.dir, r, "rev-parse", "HEAD")
+		branch, _ := g.run(ctx, c.dir, r, "symbolic-ref", "--quiet", "--short", "HEAD")
+		commit, err := g.run(ctx, c.dir, r, "rev-parse", "HEAD")
+		return commit, branch, err
 	}
 	ref := r.ref
 	if ref == "" {
@@ -175,16 +187,17 @@ func (c *clone) update(ctx context.Context, r *repo, g *gitEnv) (string, error) 
 	}
 	before, _ := g.run(ctx, c.dir, r, "rev-parse", "HEAD")
 	if _, err := g.run(ctx, c.dir, r, append(args, "fetch", "--depth", "1", "--no-tags", "--quiet", "origin", "+"+ref)...); err != nil {
-		return "", classify(err)
+		return "", "", classify(err)
 	}
 	after, err := g.run(ctx, c.dir, r, "rev-parse", "FETCH_HEAD")
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	if after != before {
-		// Point HEAD at the new commit and drop the old one's objects.
-		if _, err := g.run(ctx, c.dir, r, "update-ref", "--no-deref", "HEAD", after); err != nil {
-			return "", err
+		// Point HEAD, through the branch it is on, at the new commit and
+		// drop the old one's objects.
+		if _, err := g.run(ctx, c.dir, r, "update-ref", "HEAD", after); err != nil {
+			return "", "", err
 		}
 		for _, a := range [][]string{{"reflog", "expire", "--expire=now", "--all"}, {"gc", "--prune=now", "--quiet"}} {
 			if _, err := g.run(ctx, c.dir, r, a...); err != nil {
@@ -193,7 +206,7 @@ func (c *clone) update(ctx context.Context, r *repo, g *gitEnv) (string, error) 
 			}
 		}
 	}
-	return after, nil
+	return after, branch, nil
 }
 
 // classify turns a failed clone or fetch into the contract's errors: a

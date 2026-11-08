@@ -11,6 +11,7 @@ For folders on kigumi's host, use [docs-source-fs](../docs-source-fs/README.md).
 - Shallow clones without a working copy: only the files served are downloaded, never files over 8 MiB.
 - Pages follow the repository within `interval`, no restart.
 - Choose files with include and exclude patterns, for all repositories or for those of a rule.
+- Edit links: each page links to its file in your git host's editor.
 
 ## Quick start
 
@@ -24,6 +25,7 @@ plugins:
           repos: ["my-org/*"]
           credentials:
             tokenFile: /run/secrets/github-token
+          editUrl: https://github.com/{repo}/edit/{ref}/{path}
         - host: "*.git.example.com"
 ```
 
@@ -51,12 +53,27 @@ Add `?ref=<branch or tag>` after the URL for another branch than the default one
 | `allowed[].repos` | all | Repositories on the host, such as `my-org/*`; `**` also matches nested groups |
 | `allowed[].exclude` | `[]` | Added to `exclude` for these repositories |
 | `allowed[].allowHttp` | `false` | Also allow `http://` URLs, without TLS. Not with `credentials` |
+| `allowed[].editUrl` | none | Where these repositories' files are edited, such as `https://github.com/{repo}/edit/{ref}/{path}`: the docs plugin then shows an Edit link on each page. See [Edit links](#edit-links) |
 | `allowed[].credentials` | none | `tokenFile`, the absolute path of a file holding a token, and `username` (`x-access-token` by default; GitLab wants `oauth2`) |
 | `include` | `["**/*.md", "**/*.png", "**/*.jpg", "**/*.jpeg", "**/*.gif", "**/*.svg", "**/*.webp", "**/mkdocs.yml", "**/mkdocs.yaml"]` | Files to serve, relative to the repository. `**` matches any number of folders |
 | `exclude` | `["**/.env*", "**/*.pem", "**/*.key"]` | Files never to serve, relative to the repository, such as `docs/drafts/**` |
 | `interval` | `1m` | How long a fetched repository is used before it is fetched again. At least `5s` |
 
 Hidden files and folders, symlinks and files over 8 MiB are never served.
+
+## Edit links
+
+With `editUrl`, each page's menu has an Edit link to its file in your git host. Placeholders: `{repo}`, the repository's path (such as `my-org/payments`); `{ref}`, the `?ref` of `spec.source`, or else the repository's default branch; `{path}`, the file in the repository (such as `docs/guide/start.md`, whatever the folder). The pattern must be an `https` or `http` URL with the placeholders after the host. Since one rule can cover a whole host, write the pattern with `{repo}` rather than one repository.
+
+| Host | `editUrl` |
+|---|---|
+| GitHub | `https://github.com/{repo}/edit/{ref}/{path}` |
+| GitLab | `https://gitlab.com/{repo}/-/edit/{ref}/{path}` |
+| Gitea, Forgejo | `https://<host>/{repo}/_edit/{ref}/{path}` |
+| Bitbucket Cloud | `https://bitbucket.org/{repo}/src/{ref}/{path}?mode=edit` |
+| Azure DevOps | `https://dev.azure.com/{repo}?path=/{path}&version=GB{ref}` (`{repo}` is `<org>/<project>/_git/<repo>`, as in its clone URL) |
+
+The link is shown to everyone who may read the page; your git host decides who may change the file.
 
 ## Security
 
