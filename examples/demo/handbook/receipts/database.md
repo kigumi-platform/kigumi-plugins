@@ -6,6 +6,9 @@
 | 80% to 90% | Remove receipts older than seven years |
 | Over 90% | Grow the volume, then remove old receipts |
 
-> Never remove receipts younger than seven years: the law requires them.
+> [!CAUTION]
+> Never remove receipts younger than seven years: the law requires them.[^law]
+
+[^law]: Seven years is the longest any of our countries asks for.
 
 Back to the [runbook](README.md).
