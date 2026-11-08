@@ -1,6 +1,7 @@
 package main
 
 import (
+	"log/slog"
 	"sync"
 	"time"
 )
@@ -50,6 +51,7 @@ func (l *limiter) failure(username string) {
 	e.fails = append(e.recent(now), now)
 	if len(e.fails) >= maxFailures {
 		e.lockedUntil = now.Add(lockDuration)
+		slog.Warn("too many failed sign-ins; user locked", "user", username, "for", lockDuration)
 		e.fails = nil
 	}
 }

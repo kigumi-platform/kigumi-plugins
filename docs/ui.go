@@ -354,6 +354,7 @@ const maxCodeBytes = 1 << 20
 func (s *server) showFile(w http.ResponseWriter, r *http.Request, v *view, identity string, d *doc, rel string) {
 	c, err := s.fetchFile(r.Context(), d.provider, d.entity.spec("source"), d.site.root+rel)
 	if err != nil {
+		slog.WarnContext(r.Context(), "cannot read a doc file", "path", rel, "err", err)
 		http.Error(w, "the file cannot be read", http.StatusBadGateway)
 		return
 	}

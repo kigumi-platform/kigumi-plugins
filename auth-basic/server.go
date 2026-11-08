@@ -299,14 +299,21 @@ func (s *server) sessionCurrent(sp sessionPayload, u User) bool {
 	return s.signer.now().Unix() < sp.Iat+int64(cfg.SessionTTL/time.Second)
 }
 
-// checkPassword verifies credentials, applying the failed-login limiter. bcrypt
-// always runs (against a dummy hash for unknown users) so timing does not reveal
-// which usernames exist. Failures are counted for unknown names too.
-func (s *server) checkPassword(username, password string) (*User, bool) {
+// logName is the form of a typed username that the limiter counts and logs
+// carry: lower case and at most 64 bytes.
+func logName(username string) string {
 	name := strings.ToLower(username)
 	if len(name) > 64 {
 		name = name[:64]
 	}
+	return name
+}
+
+// checkPassword verifies credentials, applying the failed-login limiter. bcrypt
+// always runs (against a dummy hash for unknown users) so timing does not reveal
+// which usernames exist. Failures are counted for unknown names too.
+func (s *server) checkPassword(username, password string) (*User, bool) {
+	name := logName(username)
 	if s.limiter.locked(name) {
 		return nil, false
 	}

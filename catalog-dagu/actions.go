@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"os"
@@ -93,6 +94,7 @@ func (s *server) handlePermissions(w http.ResponseWriter, r *http.Request) {
 	allow, enforced, err := s.authz.Authorize(r.Context(), identity, checks)
 	switch {
 	case err != nil:
+		slog.WarnContext(r.Context(), "permission check failed", "err", err)
 		writeError(w, http.StatusServiceUnavailable, "permission_unavailable", "permissions cannot be checked")
 	case !enforced:
 		writeJSON(w, http.StatusOK, allowed{true, true, true})
@@ -154,6 +156,7 @@ func (s *server) handleAction(w http.ResponseWriter, r *http.Request) {
 	})
 	switch {
 	case err != nil:
+		slog.WarnContext(r.Context(), "permission check failed", "err", err)
 		writeError(w, http.StatusServiceUnavailable, "permission_unavailable", "permissions cannot be checked")
 		return
 	case !may:
@@ -168,6 +171,7 @@ func (s *server) handleAction(w http.ResponseWriter, r *http.Request) {
 	if ok {
 		ok, err = s.daguHasRun(r.Context(), st.cfg, sel, req.DAG, req.ID)
 		if err != nil {
+			slog.WarnContext(r.Context(), "cannot look up the Dagu run", "dag", req.DAG, "err", err)
 			writeError(w, http.StatusBadGateway, "dagu_error", err.Error())
 			return
 		}
@@ -184,15 +188,19 @@ func (s *server) handleAction(w http.ResponseWriter, r *http.Request) {
 	status, msg, err := s.dagu(r.Context(), st.cfg, act.method, path, st.cfg.ActionsTokenFile, body)
 	switch {
 	case err != nil:
+		slog.WarnContext(r.Context(), "Dagu action failed", "dag", req.DAG, "action", act.path, "err", err)
 		writeError(w, http.StatusBadGateway, "dagu_error", err.Error())
 	case status >= 200 && status < 300:
+		slog.InfoContext(r.Context(), "Dagu run action done", "entity", m[0], "dag", req.DAG, "run", req.ID, "action", act.path)
 		w.WriteHeader(http.StatusNoContent)
 	case status == http.StatusBadRequest || status == http.StatusConflict || status == http.StatusNotFound:
 		// The run's state does not allow it (already finished, still running).
 		writeError(w, http.StatusConflict, "dagu_refused", "Dagu: "+msg)
 	case status == http.StatusUnauthorized || status == http.StatusForbidden:
+		slog.WarnContext(r.Context(), "Dagu refused the actions token", "status", status)
 		writeError(w, http.StatusBadGateway, "dagu_error", "Dagu refused the plugin's actions token")
 	default:
+		slog.WarnContext(r.Context(), "Dagu action failed", "dag", req.DAG, "action", act.path, "status", status, "msg", msg)
 		writeError(w, http.StatusBadGateway, "dagu_error", "Dagu answered "+http.StatusText(status))
 	}
 }

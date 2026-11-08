@@ -389,6 +389,7 @@ func (l *loader) Reload(ctx context.Context) bool {
 	old := l.load()
 	l.logNew(old, probs)
 	l.snap.Store(&snapshot{set: set, problems: probs, loadedAt: time.Now()})
+	slog.Info("policies loaded", "documents", len(docs))
 	return true
 }
 

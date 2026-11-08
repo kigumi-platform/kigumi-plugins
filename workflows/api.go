@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"log/slog"
 	"mime"
 	"net/http"
 	"net/url"
@@ -115,6 +116,7 @@ func (s *server) handleList(w http.ResponseWriter, r *http.Request, identity str
 		err = json.Unmarshal(body, &ans)
 	}
 	if err != nil || code != http.StatusOK {
+		slog.WarnContext(r.Context(), "cannot read the catalog", "status", code, "err", err)
 		writeError(w, http.StatusBadGateway, "catalog_error", "the catalog cannot be read")
 		return
 	}
@@ -144,10 +146,12 @@ func (s *server) workflowEntity(w http.ResponseWriter, r *http.Request, identity
 	var e entity
 	switch {
 	case err != nil:
+		slog.WarnContext(r.Context(), "cannot read the catalog", "err", err)
 		writeError(w, http.StatusBadGateway, "catalog_error", "the catalog cannot be read")
 	case code == http.StatusNotFound:
 		writeError(w, http.StatusNotFound, "not_found", "no such workflow")
 	case code != http.StatusOK || json.Unmarshal(body, &e) != nil:
+		slog.WarnContext(r.Context(), "cannot read the catalog", "status", code)
 		writeError(w, http.StatusBadGateway, "catalog_error", "the catalog cannot be read")
 	case !nameRE.MatchString(e.Spec.Engine):
 		writeError(w, http.StatusUnprocessableEntity, "bad_workflow", "the workflow has no spec.engine")
@@ -178,6 +182,7 @@ func (s *server) handleWorkflow(w http.ResponseWriter, r *http.Request, identity
 	}
 	code, body, err := s.coreCall(r.Context(), http.MethodGet, identity, enginePath(e, ns, name), nil)
 	if err != nil {
+		slog.WarnContext(r.Context(), "workflow engine cannot be reached", "err", err)
 		writeError(w, http.StatusBadGateway, "engine_error", "the workflow engine cannot be reached")
 		return
 	}
@@ -190,6 +195,7 @@ func (s *server) handleWorkflow(w http.ResponseWriter, r *http.Request, identity
 		CanStart bool    `json:"canStart"`
 	}
 	if err := json.Unmarshal(body, &ans); err != nil {
+		slog.WarnContext(r.Context(), "malformed answer from the workflow engine", "err", err)
 		writeError(w, http.StatusBadGateway, "engine_error", "malformed answer from the workflow engine")
 		return
 	}
@@ -258,6 +264,7 @@ func (s *server) handleStart(w http.ResponseWriter, r *http.Request, identity, n
 	}
 	code, ans, err := s.coreCall(r.Context(), http.MethodPost, identity, enginePath(e, ns, name)+"/runs", body)
 	if err != nil {
+		slog.WarnContext(r.Context(), "workflow engine cannot be reached", "err", err)
 		writeError(w, http.StatusBadGateway, "engine_error", "the workflow engine cannot be reached")
 		return
 	}

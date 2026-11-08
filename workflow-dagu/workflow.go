@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"math"
 	"net/http"
 	"net/url"
@@ -231,6 +232,7 @@ func (s *server) handleStart(w http.ResponseWriter, r *http.Request) {
 	may, err := s.mayStart(r.Context(), c)
 	switch {
 	case err != nil:
+		slog.WarnContext(r.Context(), "permission check failed", "err", err)
 		writeError(w, http.StatusServiceUnavailable, "permission_unavailable", "permissions cannot be checked")
 		return
 	case !may:
@@ -258,6 +260,7 @@ func (s *server) handleStart(w http.ResponseWriter, r *http.Request) {
 	}
 	b, err := json.Marshal(params)
 	if err != nil {
+		slog.ErrorContext(r.Context(), "cannot encode workflow params", "err", err)
 		writeError(w, http.StatusInternalServerError, "internal", err.Error())
 		return
 	}
@@ -265,15 +268,19 @@ func (s *server) handleStart(w http.ResponseWriter, r *http.Request) {
 	status, msg, err := s.dagu(r.Context(), c.cfg, http.MethodPost, "/api/v1/dags/"+url.PathEscape(c.dag)+"/start", body, nil)
 	switch {
 	case err != nil:
+		slog.WarnContext(r.Context(), "Dagu cannot be reached", "dag", c.dag, "err", err)
 		writeError(w, http.StatusBadGateway, "dagu_error", "Dagu cannot be reached")
 	case status >= 200 && status < 300, status == http.StatusConflict && strings.Contains(msg, "already exists"):
+		slog.InfoContext(r.Context(), "workflow run started", "dag", c.dag, "run", req.ID, "by", startedBy(c.identity))
 		href, external := s.runLink(r.Context(), c, s.runsEntity(r.Context(), c, req.Entity, labels), tied, req.ID)
 		writeJSON(w, http.StatusCreated, map[string]any{"id": req.ID, "href": href, "external": external})
 	case status == http.StatusBadRequest:
 		writeInvalid(w, "Dagu: "+msg, map[string]string{})
 	case status == http.StatusUnauthorized || status == http.StatusForbidden:
+		slog.WarnContext(r.Context(), "Dagu refused the plugin's key", "status", status)
 		writeError(w, http.StatusBadGateway, "dagu_error", "Dagu refused the plugin's key")
 	default:
+		slog.WarnContext(r.Context(), "Dagu refused the run", "dag", c.dag, "status", status, "msg", msg)
 		writeError(w, http.StatusBadGateway, "dagu_error", "Dagu answered "+http.StatusText(status))
 	}
 }

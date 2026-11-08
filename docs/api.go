@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"slices"
@@ -67,6 +68,7 @@ func (s *server) handleList(w http.ResponseWriter, r *http.Request, identity str
 			writeError(w, http.StatusNotFound, "not_found", "no such entity")
 			return
 		case err != nil:
+			slog.WarnContext(r.Context(), "cannot read the catalog", "err", err)
 			writeError(w, http.StatusBadGateway, "catalog_error", "the catalog cannot be read")
 			return
 		}
@@ -78,6 +80,7 @@ func (s *server) handleList(w http.ResponseWriter, r *http.Request, identity str
 	}
 	docs, err := s.listDocs(r.Context(), identity)
 	if err != nil {
+		slog.WarnContext(r.Context(), "cannot read the catalog", "err", err)
 		writeError(w, http.StatusBadGateway, "catalog_error", "the catalog cannot be read")
 		return
 	}
@@ -107,9 +110,11 @@ func (s *server) handlePage(w http.ResponseWriter, r *http.Request, identity, ns
 		writeError(w, http.StatusNotFound, "not_found", "no such documentation")
 		return
 	case errors.As(err, &se):
+		slog.WarnContext(r.Context(), "docs source", "code", se.errCode, "err", se.msg)
 		writeError(w, http.StatusBadGateway, "source_error", se.msg)
 		return
 	case err != nil:
+		slog.WarnContext(r.Context(), "cannot read pages", "err", err)
 		writeError(w, http.StatusBadGateway, "source_error", "the pages cannot be read right now")
 		return
 	}
@@ -163,6 +168,7 @@ func (s *server) handleSearch(w http.ResponseWriter, r *http.Request, identity s
 	}
 	docs, err := s.listDocs(r.Context(), identity)
 	if err != nil {
+		slog.WarnContext(r.Context(), "cannot read the catalog", "err", err)
 		writeError(w, http.StatusBadGateway, "catalog_error", "the catalog cannot be read")
 		return
 	}

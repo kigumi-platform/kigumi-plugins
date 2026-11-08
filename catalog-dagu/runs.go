@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"os"
@@ -105,6 +106,7 @@ func (s *server) handleRuns(w http.ResponseWriter, r *http.Request) {
 	})
 	switch {
 	case err != nil:
+		slog.WarnContext(r.Context(), "permission check failed", "err", err)
 		writeError(w, http.StatusServiceUnavailable, "permission_unavailable", "permissions cannot be checked")
 		return
 	case !allowed:
@@ -123,6 +125,7 @@ func (s *server) handleRuns(w http.ResponseWriter, r *http.Request) {
 	}
 	ans, err := s.daguRuns(r.Context(), st.cfg, sel, limit, cursor)
 	if err != nil {
+		slog.WarnContext(r.Context(), "cannot list Dagu runs", "err", err)
 		writeError(w, http.StatusBadGateway, "dagu_error", err.Error())
 		return
 	}

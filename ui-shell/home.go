@@ -4,6 +4,7 @@ import (
 	"bytes"
 	_ "embed"
 	"html/template"
+	"log/slog"
 	"net/http"
 	"regexp"
 	"strings"
@@ -63,6 +64,7 @@ func (s *server) renderHome(w http.ResponseWriter, r *http.Request, code int, no
 	var buf bytes.Buffer
 	data := homeData{Prefix: mountPrefix(r), Title: s.title(), NotFound: notFound}
 	if err := homeTmpl.Execute(&buf, data); err != nil {
+		slog.ErrorContext(r.Context(), "render", "page", "home", "err", err)
 		writeError(w, http.StatusInternalServerError, "internal", "cannot render the page")
 		return
 	}

@@ -221,6 +221,7 @@ func encodeAnswer(docs []Document, probs []Problem) *answer {
 func (s *server) handleDocuments(w http.ResponseWriter, r *http.Request) {
 	a, err := s.documents()
 	if err != nil {
+		slog.WarnContext(r.Context(), "cannot read catalog documents", "err", err)
 		writeError(w, http.StatusServiceUnavailable, "source_unavailable", err.Error())
 		return
 	}

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"slices"
 	"strings"
@@ -319,6 +320,7 @@ func (s *server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	if cfg.Mode == modeOptional {
 		http.SetCookie(w, guestCookie(s.signer.sign(cfg.SessionTTL), cfg.SessionTTL, cfg.SecureCookie))
+		slog.InfoContext(r.Context(), "guest signed in")
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Location", safeNext(r.URL.Query().Get("next")))

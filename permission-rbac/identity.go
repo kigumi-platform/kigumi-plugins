@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"strings"
 	"sync"
@@ -118,8 +119,11 @@ func (k *keyStore) runFetch(f *keyFetch) {
 	defer k.mu.Unlock()
 	if err == nil && len(keys) > 0 {
 		k.keys = keys
-	} else if len(k.keys) == 0 {
-		k.downUntil = k.now().Add(jwksRetryBackoff)
+	} else {
+		slog.Warn("cannot fetch core's identity keys", "url", k.url, "keys", len(keys), "err", err)
+		if len(k.keys) == 0 {
+			k.downUntil = k.now().Add(jwksRetryBackoff)
+		}
 	}
 	k.inflight = nil
 	close(f.done)

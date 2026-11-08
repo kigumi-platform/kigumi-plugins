@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"os"
@@ -190,6 +191,7 @@ func (s *server) target(w http.ResponseWriter, r *http.Request) (*runTarget, boo
 	})
 	switch {
 	case err != nil:
+		slog.WarnContext(r.Context(), "permission check failed", "err", err)
 		writeError(w, http.StatusServiceUnavailable, "permission_unavailable", "permissions cannot be checked")
 		return nil, false
 	case !allowed:
@@ -203,6 +205,7 @@ func (s *server) target(w http.ResponseWriter, r *http.Request) (*runTarget, boo
 	}
 	if ok {
 		if ok, err = s.daguHasRun(r.Context(), st.cfg, sel, dag, id); err != nil {
+			slog.WarnContext(r.Context(), "cannot look up the Dagu run", "dag", dag, "err", err)
 			writeError(w, http.StatusBadGateway, "dagu_error", err.Error())
 			return nil, false
 		}
@@ -247,7 +250,7 @@ func (s *server) handleRun(w http.ResponseWriter, r *http.Request) {
 		} `json:"dagRunDetails"`
 	}
 	if err := s.daguGet(r.Context(), c, base, &raw); err != nil {
-		daguFailed(w, err)
+		daguFailed(w, r, err)
 		return
 	}
 	d := raw.Details
@@ -315,7 +318,7 @@ func (s *server) handleStepOutputs(w http.ResponseWriter, r *http.Request) {
 	}
 	path := "/api/v1/dag-runs/" + url.PathEscape(t.dag) + "/" + url.PathEscape(t.id) + "/steps/" + url.PathEscape(name) + "/outputs"
 	if err := s.daguGet(r.Context(), t.st.cfg, path, &raw); err != nil {
-		daguFailed(w, err)
+		daguFailed(w, r, err)
 		return
 	}
 	type value struct {
@@ -340,11 +343,12 @@ func (s *server) handleStepOutputs(w http.ResponseWriter, r *http.Request) {
 var errDaguNotFound = errors.New("Dagu has no such run or step")
 
 // daguFailed answers a failed read from Dagu: Dagu's not found as such.
-func daguFailed(w http.ResponseWriter, err error) {
+func daguFailed(w http.ResponseWriter, r *http.Request, err error) {
 	if errors.Is(err, errDaguNotFound) {
 		writeError(w, http.StatusNotFound, "not_found", err.Error())
 		return
 	}
+	slog.WarnContext(r.Context(), "cannot read from Dagu", "err", err)
 	writeError(w, http.StatusBadGateway, "dagu_error", err.Error())
 }
 

@@ -2,6 +2,7 @@ package main
 
 import (
 	"html/template"
+	"log/slog"
 	"net/http"
 	"strings"
 )
@@ -131,10 +132,12 @@ func (s *server) handleLoginSubmit(w http.ResponseWriter, r *http.Request) {
 	username, password, next := r.PostForm.Get("username"), r.PostForm.Get("password"), safeNext(r.PostForm.Get("next"))
 	u, ok := s.checkPassword(username, password)
 	if !ok {
+		slog.WarnContext(r.Context(), "sign-in failed", "user", logName(username))
 		s.renderLogin(w, r, http.StatusUnauthorized, loginView{Next: next, Username: username, Error: true})
 		return
 	}
 	http.SetCookie(w, sessionCookie(s.signer.sign(u.Username, u.PasswordHash, cfg.SessionTTL), cfg.SessionTTL, cfg.SecureCookie))
+	slog.InfoContext(r.Context(), "signed in", "user", u.Username)
 	w.Header().Set("Location", next)
 	w.WriteHeader(http.StatusSeeOther)
 }

@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -147,10 +148,12 @@ func (s *server) targetOf(w http.ResponseWriter, r *http.Request, identity strin
 	var t target
 	switch {
 	case err != nil:
+		slog.WarnContext(r.Context(), "cannot read the catalog", "err", err)
 		writeError(w, http.StatusBadGateway, "catalog_error", "the catalog cannot be read")
 	case code == http.StatusNotFound:
 		writeError(w, http.StatusNotFound, "not_found", "no such entity")
 	case code != http.StatusOK || json.Unmarshal(body, &t) != nil:
+		slog.WarnContext(r.Context(), "cannot read the catalog", "status", code)
 		writeError(w, http.StatusBadGateway, "catalog_error", "the catalog cannot be read")
 	default:
 		if st := s.settings.Load(); st == nil || st.tab == nil || !st.tab.matches(&t) {

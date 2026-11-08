@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -53,6 +54,7 @@ func (s *server) logTarget(w http.ResponseWriter, r *http.Request) (*runTarget, 
 	may, err := s.mayReadLogs(r.Context(), t)
 	switch {
 	case err != nil:
+		slog.WarnContext(r.Context(), "permission check failed", "err", err)
 		writeError(w, http.StatusServiceUnavailable, "permission_unavailable", "permissions cannot be checked")
 		return nil, "", false
 	case !may:
@@ -109,7 +111,7 @@ func (s *server) handleLogs(w http.ResponseWriter, r *http.Request) {
 		TotalLines int    `json:"totalLines"`
 	}
 	if err := s.daguGet(r.Context(), t.st.cfg, path+"?"+dq.Encode(), &raw); err != nil {
-		daguFailed(w, err)
+		daguFailed(w, r, err)
 		return
 	}
 	ans := logPart{Lines: logLines(raw.Content, raw.LineCount), Total: raw.TotalLines}
@@ -145,7 +147,7 @@ func (s *server) handleLogFile(w http.ResponseWriter, r *http.Request) {
 	}
 	body, err := s.daguText(r.Context(), t.st.cfg, path)
 	if err != nil {
-		daguFailed(w, err)
+		daguFailed(w, r, err)
 		return
 	}
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")

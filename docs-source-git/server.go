@@ -104,12 +104,13 @@ func writeError(w http.ResponseWriter, code int, errCode, msg string) {
 }
 
 // writeSrcError answers a srcError as itself and anything else as a 502.
-func writeSrcError(w http.ResponseWriter, err error) {
+func writeSrcError(w http.ResponseWriter, r *http.Request, err error) {
 	var se *srcError
 	if errors.As(err, &se) {
 		writeError(w, se.status, se.code, se.msg)
 		return
 	}
+	slog.WarnContext(r.Context(), "docs source unreachable", "err", err)
 	writeError(w, http.StatusBadGateway, "source_unreachable", err.Error())
 }
 
@@ -256,13 +257,13 @@ func (s *server) list(w http.ResponseWriter, r *http.Request) (*config, *repo, *
 	}
 	rp, err := c.parse(r.URL.Query().Get("source"))
 	if err != nil {
-		writeSrcError(w, err)
+		writeSrcError(w, r, err)
 		return nil, nil, nil, nil, false
 	}
 	cl := s.repos.get(rp)
 	commit, err := cl.current(r.Context(), rp, s.git, c.Interval)
 	if err != nil {
-		writeSrcError(w, err)
+		writeSrcError(w, r, err)
 		return nil, nil, nil, nil, false
 	}
 	if rp.sub != "" && !s.git.dirExists(r.Context(), cl.dir, commit, rp.sub) {
@@ -271,7 +272,7 @@ func (s *server) list(w http.ResponseWriter, r *http.Request) (*config, *repo, *
 	}
 	es, err := s.git.files(r.Context(), cl.dir, commit, rp.sub)
 	if err != nil {
-		writeSrcError(w, err)
+		writeSrcError(w, r, err)
 		return nil, nil, nil, nil, false
 	}
 	l := &listing{}

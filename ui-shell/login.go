@@ -6,6 +6,7 @@ import (
 	_ "embed"
 	"encoding/base64"
 	"html/template"
+	"log/slog"
 	"net/http"
 )
 
@@ -40,6 +41,7 @@ type loginData struct {
 func (s *server) renderLogin(w http.ResponseWriter, r *http.Request) {
 	var buf bytes.Buffer
 	if err := loginTmpl.Execute(&buf, loginData{Title: s.title(), Script: template.JS(loginJS)}); err != nil {
+		slog.ErrorContext(r.Context(), "render", "page", "login", "err", err)
 		writeError(w, http.StatusInternalServerError, "internal", "cannot render the page")
 		return
 	}
