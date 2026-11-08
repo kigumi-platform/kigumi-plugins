@@ -38,7 +38,7 @@ spec:
   owner: dev
   lifecycle: production
   source: fs:handbook/receipts
-  documents: [receipts, receipts-dev]
+  documents: [receipts, receipts-dev, system:billing]
 ---
 # A TechDocs-style site: mkdocs.yml sets its navigation. On the API's Docs tab.
 apiVersion: kigumi/v1
@@ -51,4 +51,4 @@ spec:
   type: guide
   owner: dev
   source: git:http://127.0.0.1:8091/git-docs#payments-guide
-  documents: [api:payments-api]
+  documents: [api:payments-api, system:billing]
