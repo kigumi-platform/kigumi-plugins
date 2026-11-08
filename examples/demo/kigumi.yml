@@ -37,6 +37,10 @@ server:
 auth:
   users: catalog                 # groups and profile from the User entity; the auth plugins only say who signed in
 
+log:
+  level: info                    # debug to see everything; plugins[].log.level for one plugin
+  format: text                   # easier to read in a terminal than json
+
 permissions:
   required: true                 # never run without permission-rbac; it also checks access to each plugin
 
