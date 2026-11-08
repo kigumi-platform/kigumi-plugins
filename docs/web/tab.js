@@ -1,8 +1,11 @@
 // The Docs tab of a catalog entity (catalog-entity-ui.v1): the docs that
-// document it. With one, its pages are shown in place, its navigation and
-// what is on the page beside them, and its links between pages stay in the
-// tab (#/<page>); with several, a card for each. The tab is plain markup in
-// its own light DOM, drawn with the kit, so the page can draw it (kit mode).
+// document it, browsed in the tab. With one doc its pages are shown in place,
+// its navigation and what is on the page beside them, and its links between
+// pages stay in the tab (#/<page>). With several the tab opens on a card for
+// each (#/), a card opens its doc in the tab (#/<namespace>/<name>/<page>), and
+// a switcher above the doc's navigation moves to another one or back to the
+// cards. The tab is plain markup in its own light DOM, drawn with the kit, so
+// the page can draw it (kit mode).
 
 const TAB = "docs-tab";
 
@@ -20,11 +23,50 @@ async function getJSON(k, path) {
   return body;
 }
 
+// docHash is where a doc's page is in the tab when the entity has several.
+function docHash(d, path) {
+  const h = `#/${encodeURIComponent(d.namespace)}/${encodeURIComponent(d.name)}`;
+  return path ? `${h}/${encodeURI(path)}` : h;
+}
+
+// card opens a doc in the tab.
 function card(d) {
-  const a = el("a", null, { class: "k-card", href: d.href });
+  const a = el("a", null, { class: "k-card", href: docHash(d, "") });
   a.append(el("h3", d.title));
   if (d.description) a.append(el("p", d.description, { class: "k-muted" }));
+  if (d.type) {
+    const meta = el("p");
+    meta.append(el("span", d.type, { class: "k-badge" }));
+    a.append(meta);
+  }
   return a;
+}
+
+// switcher moves between the docs: one option a doc, grouped by type when
+// there is more than one, and a link back to the cards.
+function switcher(docs, current) {
+  const titles = new Map();
+  for (const d of docs) titles.set(d.title, (titles.get(d.title) ?? 0) + 1);
+  const option = (d) => {
+    const label = titles.get(d.title) > 1 ? `${d.title} (${d.namespace})` : d.title;
+    const o = el("option", label, { value: String(docs.indexOf(d)) });
+    if (d === current) o.setAttribute("selected", "");
+    return o;
+  };
+  const groups = Map.groupBy(docs, (d) => d.type || "Other");
+  const select = el("select", null, { "aria-label": "Doc", "data-docs": "" });
+  if (groups.size > 1) {
+    for (const [type, ds] of groups) {
+      const g = el("optgroup", null, { label: type });
+      g.append(...ds.map(option));
+      select.append(g);
+    }
+  } else {
+    select.append(...docs.map(option));
+  }
+  const box = el("p", null, { class: "k-form" });
+  box.append(el("a", "\u2190 All docs", { href: "#/" }), select);
+  return box;
 }
 
 // navList is a doc's navigation as the kit's nested lists.
@@ -85,7 +127,8 @@ function pageOf(hash) {
 
 class Tab extends HTMLElement {
   #started = false;
-  #doc = null; // the entity's only doc
+  #docs = []; // the entity's docs
+  #doc = null; // the doc shown; null, the cards
   #path = null; // the page shown
   #seq = 0; // the page asked for last
 
@@ -94,14 +137,20 @@ class Tab extends HTMLElement {
     this.#started = true;
     this.replaceChildren(el("p", "Loading…", { class: "k-muted" }));
     this.addEventListener("click", (e) => this.#click(e));
+    this.addEventListener("change", (e) => {
+      const d = e.target.matches?.("select[data-docs]") && this.#docs[Number(e.target.value)];
+      if (d) this.#go(docHash(d, ""), true);
+    });
     addEventListener("hashchange", () => {
-      const p = pageOf(location.hash) ?? "";
-      if (this.#doc && p !== this.#path) this.#show(p, "", false);
+      const { doc, path } = this.#route(location.hash);
+      if (this.#docs.length && (doc !== this.#doc || (doc && path !== this.#path))) this.#open(doc, path, "", false);
     });
-    this.#render().catch((err) => {
-      console.error(`${TAB}:`, err);
-      this.replaceChildren(el("p", `No docs (${err.message}).`, { class: "k-muted" }));
-    });
+    this.#render().catch((err) => this.#failed(err));
+  }
+
+  #failed(err) {
+    console.error(`${TAB}:`, err);
+    this.replaceChildren(el("p", `No docs (${err.message}).`, { class: "k-muted" }));
   }
 
   async #render() {
@@ -114,29 +163,83 @@ class Tab extends HTMLElement {
       this.replaceChildren(el("h2", "No docs yet"), help);
       return;
     }
-    if (items.length > 1) {
-      const grid = el("div", null, { class: "k-grid" });
-      grid.append(...items.map(card));
-      this.replaceChildren(grid);
-      return;
-    }
-    this.#doc = items[0];
-    const at = pageOf(location.hash) ?? "";
-    if (!(await this.#show(at, "", false)) && at) await this.#show("", "", false);
+    this.#docs = items;
+    const { doc, path } = this.#route(location.hash);
+    await this.#open(doc, path, "", false);
   }
 
-  // #click keeps the doc's links in the tab; the page follows the others.
+  // #route is the doc and page a fragment names; a doc that is not one of
+  // the entity's, the cards.
+  #route(hash) {
+    if (this.#docs.length === 1) return { doc: this.#docs[0], path: pageOf(hash) ?? "" };
+    if (!hash.startsWith("#/")) return { doc: null, path: "" };
+    const [ns, name = "", ...rest] = hash.slice(2).split("/");
+    try {
+      const doc = this.#docs.find((d) => d.namespace === decodeURIComponent(ns) && d.name === decodeURIComponent(name));
+      return doc ? { doc, path: decodeURIComponent(rest.join("/")) } : { doc: null, path: "" };
+    } catch {
+      return { doc: null, path: "" };
+    }
+  }
+
+  // #hash is where a doc's page is in the tab.
+  #hash(d, path) {
+    if (this.#docs.length > 1) return docHash(d, path);
+    return path ? `#/${encodeURI(path)}` : "";
+  }
+
+  #push(hash) {
+    if (hash !== location.hash) history.pushState(history.state, "", hash || location.pathname + location.search);
+  }
+
+  // #go moves the tab to what a fragment names, as a new history entry when
+  // push is set.
+  #go(hash, push) {
+    if (push) this.#push(hash);
+    const { doc, path } = this.#route(hash);
+    this.#open(doc, path, "", false).catch((err) => this.#failed(err));
+  }
+
+  // #open shows a doc's page; a page it does not have, its first page; a doc
+  // it cannot show, the cards.
+  async #open(doc, path, fragment, push) {
+    if (doc && (await this.#show(doc, path, fragment, push))) return;
+    if (doc && path && (await this.#show(doc, "", "", false))) return;
+    if (this.#docs.length > 1) {
+      this.#overview();
+      return;
+    }
+    this.replaceChildren(el("p", "This doc has no pages.", { class: "k-muted" }));
+  }
+
+  #overview() {
+    ++this.#seq;
+    this.#doc = this.#path = null;
+    const grid = el("div", null, { class: "k-grid" });
+    grid.append(...this.#docs.map(card));
+    this.replaceChildren(grid);
+  }
+
+  // #click keeps the doc's links and the tab's own in the tab; the page
+  // follows the others.
   #click(e) {
     if (e.defaultPrevented || e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
     const a = e.target.closest?.("a[href]");
     if (!a || !this.contains(a) || "out" in a.dataset) return;
     const href = a.getAttribute("href");
+    if (href.startsWith("#/")) {
+      e.preventDefault();
+      this.#go(href, true);
+      if (this.kigumi.viewport?.top > 0) this.scrollIntoView({ block: "start" });
+      return;
+    }
     if (href.startsWith("#")) {
       e.preventDefault();
       this.#scrollTo(href.slice(1));
       return;
     }
-    const base = this.#doc?.href;
+    const d = this.#doc;
+    const base = d?.href;
     if (!base || !href.startsWith(base)) return;
     e.preventDefault();
     const rest = href.slice(base.length);
@@ -147,16 +250,15 @@ class Tab extends HTMLElement {
     } catch {
       return;
     }
-    this.#show(p, i < 0 ? "" : rest.slice(i + 1), true).then((ok) => {
+    this.#show(d, p, i < 0 ? "" : rest.slice(i + 1), true).then((ok) => {
       // Not a page, such as a file it links to: the Docs page shows it.
       if (!ok) this.kigumi.navigate(href);
     });
   }
 
-  // #show shows a page of the doc, or answers false when there is none.
-  async #show(path, fragment, push) {
+  // #show shows a page of a doc, or answers false when there is none.
+  async #show(d, path, fragment, push) {
     const k = this.kigumi;
-    const d = this.#doc;
     const seq = ++this.#seq;
     let page;
     try {
@@ -166,9 +268,9 @@ class Tab extends HTMLElement {
       throw err;
     }
     if (seq !== this.#seq) return true;
+    this.#doc = d;
     this.#path = page.path;
-    const hash = page.path ? `#/${encodeURI(page.path)}` : "";
-    if (push && hash !== location.hash) history.pushState(history.state, "", hash || location.pathname + location.search);
+    if (push) this.#push(this.#hash(d, page.path));
 
     const main = el("div");
     const bar = el("p", null, { class: "k-muted" });
@@ -176,12 +278,17 @@ class Tab extends HTMLElement {
     // The plugin renders and sanitises pages; the page draws a kit copy of
     // this markup, which keeps only plain elements.
     main.append(bar, document.createRange().createContextualFragment(page.html));
+    let head;
+    if (this.#docs.length > 1) {
+      head = switcher(this.#docs, d);
+    } else {
+      head = el("p");
+      head.append(el("strong", d.title));
+    }
     const toc = page.toc ?? [];
-    if (pages(page.nav) > 1 || toc.length) {
+    if (pages(page.nav) > 1 || toc.length || this.#docs.length > 1) {
       const side = el("nav", null, { class: "k-nav", "aria-label": `${d.title} pages` });
-      const title = el("p");
-      title.append(el("strong", d.title));
-      side.append(title, navList(page.nav));
+      side.append(head, navList(page.nav));
       const split = el("div", null, { class: "k-split" });
       split.append(side, main);
       if (toc.length) {
