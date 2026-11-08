@@ -41,7 +41,7 @@ Backstage `catalog-info.yaml` files work as they are.
 
 | Plugin | What it does |
 |---|---|
-| [docs](docs/README.md) | Documentation pages of catalog Documentation entities: a Docs page, the pages with their navigation, and a tab on the entities they document |
+| [docs](docs/README.md) | Documentation pages of catalog Documentation entities: a Docs page with search, the pages with their navigation, and a tab on the entities they document |
 | [docs-source-git](docs-source-git/README.md) | Serves documentation pages from git repositories on the hosts you allow |
 | [docs-source-fs](docs-source-fs/README.md) | Serves documentation pages from folders |
 

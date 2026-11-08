@@ -57,6 +57,7 @@ You don't need it for the demo. kigumi shows runs and logs itself.
 **Docs** (`/docs`)
 
 - kigumi's own docs are featured first: these repositories' READMEs and `docs/` folders, read as they are.
+- Search every doc from the Docs page, or one doc from its sidebar: try `restarting`, or a typo such as `databse`.
 - Open `receipts` in the catalog, then its **Docs** tab: the receipts runbook, from [`handbook/`](handbook).
 - In the runbook, links to entities go to the catalog, and the diagram is a file next to the page.
 - Open `payments-api`, then **Docs**: the Payments API guide, a TechDocs-style site (`mkdocs.yml`) read from a git repository over HTTP, from [`git-docs/`](git-docs).
