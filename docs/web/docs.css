@@ -18,7 +18,9 @@
 /* A doc: its pages on the left, the page, and what is on it on the right. */
 .doc-layout { display: grid; grid-template-columns: 15rem minmax(0, 1fr) 13rem; gap: 2rem; align-items: start; }
 .doc-side, .doc-toc { position: sticky; top: calc(var(--k-shell-bar) + 1rem); max-height: calc(100vh - var(--k-shell-bar) - 2rem); overflow: auto; font-size: .9rem; }
-.doc-site { margin: 0 0 .4rem; font-weight: 600; }
+.doc-site { display: flex; align-items: center; justify-content: space-between; gap: .5rem; margin: 0 0 .4rem; font-weight: 600; }
+.doc-site .k-menu { font-weight: 400; }
+.doc-site .k-menu svg.doc-out { width: .75rem; height: .75rem; margin-left: -.2rem; opacity: .7; }
 .doc-search { margin: 0 0 1rem; }
 .doc-search input { width: 100%; }
 .doc-site a { color: var(--k-fg); }

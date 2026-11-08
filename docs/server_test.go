@@ -36,6 +36,7 @@ type world struct {
 	mu    sync.Mutex
 	files map[string]map[string]string // source → path → content
 	rev   map[string]string            // source → revision
+	edit  map[string]string            // source → editUrl
 	// hidden are entities the user may not read.
 	hidden map[string]bool
 	trees  int // tree calls answered with 200
@@ -62,7 +63,7 @@ var docEntities = map[string]string{
 
 func newWorld(t *testing.T) *world {
 	t.Helper()
-	wd := &world{t: t, hidden: map[string]bool{"documentation/default/secret": true, "component/default/private": true}, rev: map[string]string{}}
+	wd := &world{t: t, hidden: map[string]bool{"documentation/default/secret": true, "component/default/private": true}, rev: map[string]string{}, edit: map[string]string{}}
 	wd.files = map[string]map[string]string{
 		"fs:handbook/main": {
 			"README.md":           "# Handbook\n\nStart with [onboarding](onboarding.md#first-day) or the [runbooks](runbooks/).\n\n![logo](img/logo.png)\n\n## Teams\n\nSee [Receipts](doc:receipts-runbook) and [secret](doc:secret), the [receipts service](entity:component:receipts) and [private](entity:component:private).\n\n### More\n\n[gone](missing.md) [up](../../etc/passwd) [js](javascript:alert(1)) [web](https://example.com) ![pixel](https://tracker.example/p.png)\n\n<script>alert(1)</script>\n",
@@ -121,7 +122,7 @@ func (wd *world) serve(w http.ResponseWriter, r *http.Request) {
 			w.Write([]byte(`{"error": {"code": "source_not_found", "message": "no folder"}}`))
 			return
 		}
-		rev := wd.rev[q.Get("source")] + "r1"
+		rev := wd.rev[q.Get("source")] + "r1" + wd.edit[q.Get("source")]
 		if strings.HasSuffix(p, "/tree") {
 			if r.Header.Get("If-None-Match") == `"`+rev+`"` {
 				w.WriteHeader(http.StatusNotModified)
@@ -138,7 +139,11 @@ func (wd *world) serve(w http.ResponseWriter, r *http.Request) {
 				out = append(out, treeFile{f, int64(len(files[f]))})
 			}
 			w.Header().Set("ETag", `"`+rev+`"`)
-			json.NewEncoder(w).Encode(map[string]any{"revision": rev, "files": out})
+			ans := map[string]any{"revision": rev, "files": out}
+			if e := wd.edit[q.Get("source")]; e != "" {
+				ans["editUrl"] = e
+			}
+			json.NewEncoder(w).Encode(ans)
 			return
 		}
 		wd.reads++
@@ -385,6 +390,38 @@ func TestHub(t *testing.T) {
 	mustNotContain(t, "q", body, "Receipts runbook")
 	body = wd.get("/docs/?owner=group:default/dev").Body.String()
 	mustContain(t, "owner", body, "Receipts runbook")
+}
+
+func TestEditLinks(t *testing.T) {
+	wd := newWorld(t)
+	wd.edit["fs:handbook/main"] = "https://git.example.com/acme/handbook/edit/main/main/{path}"
+	wd.edit["fs:handbook/mk"] = "https://git.example.com/acme/handbook/edit/main/mk/{path}"
+	wd.edit["fs:handbook/receipts"] = "javascript:alert(1)//{path}"
+	for path, want := range map[string]string{
+		"/docs/kigumi-system/handbook/runbooks/restart":    "https://git.example.com/acme/handbook/edit/main/main/runbooks/restart.md",
+		"/docs/kigumi-system/handbook/runbooks/":           "https://git.example.com/acme/handbook/edit/main/main/runbooks/index.md",
+		"/docs/kigumi-system/handbook/config/example.yaml": "https://git.example.com/acme/handbook/edit/main/main/config/example.yaml",
+		"/docs/default/mk/guides/a":                        "https://git.example.com/acme/handbook/edit/main/mk/docs/guides/a.md", // under docs_dir
+	} {
+		body := wd.get(path).Body.String()
+		mustContain(t, path, body,
+			`<a href="`+want+`" target="_blank" rel="noopener noreferrer" title="Edit on git.example.com">`, "Edit page")
+	}
+	// The doc's entity is always a menu item; a bad pattern gives no Edit link.
+	body := wd.get("/docs/default/receipts-runbook/").Body.String()
+	mustContain(t, "bad pattern", body, `<a href="/catalog/documentation/default/receipts-runbook">`, "Open in catalog")
+	mustNotContain(t, "bad pattern", body, "javascript:", "Edit page")
+
+	var page struct{ EditHref *string }
+	json.Unmarshal(wd.get("/api/docs/docs/kigumi-system/handbook/page?path=onboarding").Body.Bytes(), &page)
+	if page.EditHref == nil || *page.EditHref != "https://git.example.com/acme/handbook/edit/main/main/onboarding.md" {
+		t.Fatalf("api editHref: %v", page.EditHref)
+	}
+	page.EditHref = nil
+	json.Unmarshal(wd.get("/api/docs/docs/default/receipts-runbook/page?path=").Body.Bytes(), &page)
+	if page.EditHref != nil {
+		t.Fatalf("api editHref for a bad pattern: %s", *page.EditHref)
+	}
 }
 
 func TestTabAPI(t *testing.T) {

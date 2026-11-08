@@ -8,6 +8,7 @@ Documentation for the kigumi [catalog](../catalog/README.md): the pages of Docum
 - Search of every page of the docs the user may read, or of one doc, best match first, each result at the section it matches. English words match their other forms ("restarting" finds "restart"), a word with a typo finds what it was meant to be, and Japanese, Chinese and Korean text is searchable too.
 - Pages in Markdown with navigation, breadcrumbs, "On this page" and the pages that link to each one. Code is highlighted; footnotes, definition lists, mkdocs admonitions (`!!! note`, `??? tip`) and GitHub alerts (`> [!NOTE]`) work.
 - Each doc lists what it documents and the related docs: those that document any of the same entities.
+- Each page's menu opens the doc in the catalog and, when its source has an `editUrl` (see [docs-source-git](../docs-source-git/README.md#edit-links) and [docs-source-fs](../docs-source-fs/README.md#configuration)), the page's file in your git host's editor; so does the Docs tab.
 - Navigation from `mkdocs.yml` when there is one, so TechDocs sites work as they are; from the folders otherwise.
 - A Docs tab on the entities a doc documents: with one doc, its pages and navigation, moving between pages in the tab; with several, a card for each that opens it in the tab, and a switcher to move between them.
 - Links between docs and to catalog entities, shown only to users who may read what they point to.

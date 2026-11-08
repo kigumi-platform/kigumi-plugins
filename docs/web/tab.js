@@ -275,6 +275,18 @@ class Tab extends HTMLElement {
     const main = el("div");
     const bar = el("p", null, { class: "k-muted" });
     bar.append(el("a", `Open in Docs`, { href: page.href, "data-out": "" }));
+    if (page.editHref) {
+      bar.append(
+        " · ",
+        el("a", "Edit page", {
+          href: page.editHref,
+          target: "_blank",
+          rel: "noopener noreferrer",
+          title: `Edit on ${new URL(page.editHref).host}`,
+          "data-out": "",
+        }),
+      );
+    }
     // The plugin renders and sanitises pages; the page draws a kit copy of
     // this markup, which keeps only plain elements.
     main.append(bar, document.createRange().createContextualFragment(page.html));

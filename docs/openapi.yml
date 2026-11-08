@@ -71,6 +71,7 @@ paths:
                   title: { type: string }
                   html: { type: string }
                   href: { type: string, description: The page in the Docs viewer. }
+                  editHref: { type: string, description: "Where the page's file is edited, such as a git host's editor; left out when its source has no edit URL." }
                   path: { type: string, description: "The page's URL within the doc, as the path parameter takes it." }
                   base: { type: string, description: "The doc in the Docs viewer, `/docs/<namespace>/<name>/`: the page's links below it are the doc's." }
                   nav: { type: array, items: { $ref: "#/components/schemas/NavItem" } }

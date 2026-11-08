@@ -1,7 +1,11 @@
 {{define "page.html"}}{{template "top" .}}{{with .Page}}
 <div class="doc-layout">
   <aside class="doc-side">
-    <p class="doc-site"><a href="{{.Doc.Href}}">{{.Doc.Title}}</a></p>
+    <div class="doc-site"><a href="{{.Doc.Href}}">{{.Doc.Title}}</a>{{if or .EditHref .Doc.Entity}}
+      <details class="k-menu"><summary aria-label="More actions" title="More actions"><svg aria-hidden="true"><use href="/_kigumi/ui/icons.svg#i-more"/></svg></summary><div>
+        {{with .EditHref}}<a href="{{.}}" target="_blank" rel="noopener noreferrer" title="Edit on {{$.Page.EditHost}}"><svg aria-hidden="true"><use href="/_kigumi/ui/icons.svg#i-edit"/></svg>Edit page<svg class="doc-out" aria-hidden="true"><use href="/_kigumi/ui/icons.svg#i-external"/></svg></a>{{end}}
+        {{with .Doc.Entity}}<a href="{{.}}"><svg aria-hidden="true"><use href="/_kigumi/ui/icons.svg#i-list"/></svg>Open in catalog</a>{{end}}
+      </div></details>{{end}}</div>
     {{if .Doc.Type}}<p class="doc-meta"><span class="k-badge">{{.Doc.Type}}</span>{{with .Doc.Owner}}{{if .Href}}<a href="{{.Href}}">{{.Title}}</a>{{else}}<span>{{.Title}}</span>{{end}}{{end}}</p>{{end}}
     {{if .SearchHref}}<form class="doc-search" method="get" action="{{.SearchHref}}" role="search"><input type="search" name="q" value="{{with .Search}}{{.Q}}{{end}}" placeholder="Search this doc" aria-label="Search this doc"></form>{{end}}
     <nav class="doc-nav" aria-label="Pages">{{template "nav" .Nav}}</nav>

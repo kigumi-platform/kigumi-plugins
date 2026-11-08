@@ -262,33 +262,37 @@ func (s *server) sourceFor(ctx context.Context, source string) (string, error) {
 	return "", &sourceError{http.StatusUnprocessableEntity, "bad_source", "no docs source handles " + scheme + ": links"}
 }
 
+// tree is a source's answer for one spec.source.
+type tree struct {
+	Revision  string     `json:"revision"`
+	Files     []treeFile `json:"files"`
+	Truncated bool       `json:"truncated"`
+	EditURL   string     `json:"editUrl"` // a pattern with {path}; "" when the source has none
+}
+
 // fetchTree reads source's tree; etag is the last answer's, so an unchanged
-// tree comes back as nil files and the same revision.
-func (s *server) fetchTree(ctx context.Context, provider, source, etag string) (revision, newETag string, files []treeFile, changed bool, err error) {
+// tree comes back as nil and the same etag.
+func (s *server) fetchTree(ctx context.Context, provider, source, etag string) (t *tree, newETag string, changed bool, err error) {
 	var hdr []string
 	if etag != "" {
 		hdr = []string{"If-None-Match", etag}
 	}
 	c, err := s.coreCall(ctx, "", "/_kigumi/cap/docs-source.v1@"+url.PathEscape(provider)+"/tree?source="+url.QueryEscape(source), hdr...)
 	if err != nil {
-		return "", "", nil, false, err
+		return nil, "", false, err
 	}
 	switch c.code {
 	case http.StatusNotModified:
-		return "", etag, nil, false, nil
+		return nil, etag, false, nil
 	case http.StatusOK:
 	default:
-		return "", "", nil, false, &sourceError{c.code, c.errorCode(), c.errorMessage()}
+		return nil, "", false, &sourceError{c.code, c.errorCode(), c.errorMessage()}
 	}
-	var t struct {
-		Revision  string     `json:"revision"`
-		Files     []treeFile `json:"files"`
-		Truncated bool       `json:"truncated"`
+	t = &tree{}
+	if err := json.Unmarshal(c.body, t); err != nil {
+		return nil, "", false, err
 	}
-	if err := json.Unmarshal(c.body, &t); err != nil {
-		return "", "", nil, false, err
-	}
-	return t.Revision, c.header.Get("ETag"), t.Files, true, nil
+	return t, c.header.Get("ETag"), true, nil
 }
 
 // fetchFile reads a file of source.

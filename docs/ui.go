@@ -240,6 +240,14 @@ func (s *server) docPage(w http.ResponseWriter, r *http.Request, v *view, identi
 	s.showPage(w, r, v, identity, d, p, p.url)
 }
 
+// EditHost is where EditHref goes, for its tooltip.
+func (pv *pageView) EditHost() string {
+	if u, err := url.Parse(pv.EditHref); err == nil {
+		return u.Host
+	}
+	return ""
+}
+
 // pageView is a page of a doc.
 type pageView struct {
 	Doc          docHead
@@ -250,6 +258,7 @@ type pageView struct {
 	Folder       []*navView    // a folder without a page: what is in it
 	Code         template.HTML // a text file, shown as code
 	RawHref      string
+	EditHref     string // where the page's file is edited, in a new tab; "" for nowhere
 	Backlinks    []link
 	Broken       []string
 	Problems     int
@@ -281,6 +290,7 @@ func (s *server) searchView(prefix, q string, docs []*entity, showDoc bool) *sea
 type docHead struct {
 	Title     string
 	Href      string
+	Entity    string // the Documentation entity's catalog page; "" without a catalog page
 	Type      string
 	Owner     link
 	Documents []link
@@ -307,6 +317,7 @@ func (s *server) showPage(w http.ResponseWriter, r *http.Request, v *view, ident
 			pv.Backlinks = append(pv.Backlinks, link{b.title, st.href(b.url)})
 		}
 		pv.Broken = p.broken
+		pv.EditHref = st.editHref(p)
 	} else {
 		pv.Title = titleOf(at)
 		pv.Folder = navViews(st, st.folderListing(at), at)
@@ -366,6 +377,9 @@ func (s *server) showFile(w http.ResponseWriter, r *http.Request, v *view, ident
 	pv := &pageView{Doc: s.head(r, identity, d), Title: path.Base(rel), Code: template.HTML(highlight(lexerForFile(rel), string(c.body))), RawHref: st.href(rel) + "?raw",
 		Problems: len(st.problems), ProblemsHref: st.base + "-/problems", SearchHref: st.base + "-/search"}
 	pv.Nav = navViews(st, st.nav, rel)
+	if st.edit != nil {
+		pv.EditHref = st.edit.Expand(st.root+rel, nil)
+	}
 	s.showIn(w, v, d, pv, rel)
 }
 
@@ -404,6 +418,7 @@ func (s *server) head(r *http.Request, identity string, d *doc) docHead {
 		}
 		return l
 	}
+	h.Entity = refLink(e.ref()).Href
 	if owners := e.related("ownedBy"); len(owners) > 0 {
 		h.Owner = refLink(owners[0])
 	}

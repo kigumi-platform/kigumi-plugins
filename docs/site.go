@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"net/url"
 	"path"
 	"slices"
@@ -10,6 +11,8 @@ import (
 	"sync"
 
 	"gopkg.in/yaml.v3"
+
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/editurl"
 )
 
 const (
@@ -37,6 +40,29 @@ type site struct {
 	nav      []*navItem       // the site's navigation
 	problems []brokenLink     // links to nothing, by page
 	notes    []string         // what was left out, for the problems page
+	edit     *editurl.Pattern // where the source's files are edited; nil, nowhere
+}
+
+// editPattern is the edit link pattern a source sent, or nil when it sent
+// none or one that is not a pattern with {path} alone, which is logged.
+func editPattern(ctx context.Context, source, raw string) *editurl.Pattern {
+	if raw == "" {
+		return nil
+	}
+	p, err := editurl.Parse(raw)
+	if err != nil {
+		slog.WarnContext(ctx, "docs source sent an unusable editUrl; no Edit link", "source", source, "err", err)
+		return nil
+	}
+	return p
+}
+
+// editHref is where page p's file is edited, "" for nowhere.
+func (st *site) editHref(p *page) string {
+	if st.edit == nil || p == nil {
+		return ""
+	}
+	return st.edit.Expand(st.root+p.file, nil)
 }
 
 // page is one Markdown file of a site.

@@ -72,12 +72,17 @@ func (s *server) loadDoc(ctx context.Context, identity, prefix, ns, name string)
 	ent := s.sites.entry(base + "\x00" + provider + "\x00" + source)
 	ent.mu.Lock()
 	defer ent.mu.Unlock()
-	revision, etag, files, changed, err := s.fetchTree(ctx, provider, source, ent.etag)
+	t, etag, changed, err := s.fetchTree(ctx, provider, source, ent.etag)
 	if err != nil {
 		return &doc{entity: e, provider: provider}, err
 	}
 	if changed || ent.site == nil {
-		st, err := buildSite(ctx, base, revision, files, func(ctx context.Context, p string) ([]byte, error) {
+		if t == nil { // not modified, but nothing is cached: ask again in full
+			if t, etag, _, err = s.fetchTree(ctx, provider, source, ""); err != nil {
+				return &doc{entity: e, provider: provider}, err
+			}
+		}
+		st, err := buildSite(ctx, base, t.Revision, t.Files, func(ctx context.Context, p string) ([]byte, error) {
 			c, err := s.fetchFile(ctx, provider, source, p)
 			if err != nil {
 				return nil, err
@@ -87,6 +92,7 @@ func (s *server) loadDoc(ctx context.Context, identity, prefix, ns, name string)
 		if err != nil {
 			return &doc{entity: e, provider: provider}, err
 		}
+		st.edit = editPattern(ctx, source, t.EditURL)
 		ent.site, ent.etag = st, etag
 		s.index.put(ns+"/"+name, indexSite(st, source, etag))
 	}

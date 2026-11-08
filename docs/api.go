@@ -128,7 +128,7 @@ func (s *server) handlePage(w http.ResponseWriter, r *http.Request, identity, ns
 	if nav == nil {
 		nav = []*navView{}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
+	ans := map[string]any{
 		"title": p.title,
 		"html":  string(s.linkPage(r.Context(), identity, prefix, p)),
 		"href":  d.site.href(p.url),
@@ -136,7 +136,11 @@ func (s *server) handlePage(w http.ResponseWriter, r *http.Request, identity, ns
 		"base":  d.site.base,
 		"nav":   nav,
 		"toc":   append([]heading{}, p.toc...),
-	})
+	}
+	if e := d.site.editHref(p); e != "" {
+		ans["editHref"] = e
+	}
+	writeJSON(w, http.StatusOK, ans)
 }
 
 // handleSearch finds the pages with every word of q in the docs the user may
