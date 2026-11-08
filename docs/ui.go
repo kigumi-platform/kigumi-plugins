@@ -471,7 +471,7 @@ func (s *server) problemsPage(w http.ResponseWriter, v *view, d *doc) {
 	s.render(w, http.StatusOK, "page.html", v)
 }
 
-// hubView is the Docs page: featured docs, then the others.
+// hubView is the Docs page: featured docs, then all of them.
 type hubView struct {
 	Featured []card
 	All      []card
@@ -542,9 +542,8 @@ func (s *server) hubPage(w http.ResponseWriter, r *http.Request, v *view, identi
 			Href: v.Prefix + "/" + url.PathEscape(e.Metadata.Namespace) + "/" + url.PathEscape(e.Metadata.Name) + "/"}
 		if !hv.Filtered && slices.Contains(featured, e.Metadata.Namespace) {
 			hv.Featured = append(hv.Featured, c)
-		} else {
-			hv.All = append(hv.All, c)
 		}
+		hv.All = append(hv.All, c)
 	}
 	byTitle := func(a, b card) int { return strings.Compare(strings.ToLower(a.Title), strings.ToLower(b.Title)) }
 	slices.SortFunc(hv.Featured, byTitle)

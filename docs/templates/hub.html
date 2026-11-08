@@ -16,7 +16,7 @@
   {{if .Featured}}<h2>All docs</h2>{{end}}
   {{if .All}}<div class="k-grid">{{range .All}}{{template "card" .}}{{end}}</div>
   {{else if .Filtered}}<p class="k-muted">No docs match.</p>
-  {{else if not .Featured}}<p class="k-muted">No docs yet. Add a Documentation entity to the catalog to list its pages here.</p>{{end}}
+  {{else}}<p class="k-muted">No docs yet. Add a Documentation entity to the catalog to list its pages here.</p>{{end}}
 </section>
 {{end}}{{template "bottom" .}}{{end}}
 

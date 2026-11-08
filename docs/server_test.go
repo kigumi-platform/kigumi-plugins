@@ -371,6 +371,9 @@ func TestHub(t *testing.T) {
 	if strings.Index(body, "Handbook") > strings.Index(body, "All docs") {
 		t.Errorf("featured docs are not first")
 	}
+	if all := body[strings.Index(body, "All docs"):]; !strings.Contains(all, `href="/docs/kigumi-system/handbook/"`) {
+		t.Errorf("all docs leaves out the featured ones")
+	}
 	body = wd.get("/docs/?type=runbook").Body.String()
 	mustContain(t, "type", body, "Receipts runbook")
 	mustNotContain(t, "type", body, "Featured", "/docs/kigumi-system/handbook/")
