@@ -55,10 +55,10 @@ paths:
         schema: { type: string, examples: ["", runbooks/restart, runbooks/] }
     get:
       operationId: getDocPage
-      summary: A page of a doc, as HTML
+      summary: A page of a doc, as HTML, with the doc's navigation
       description: >
         The page rendered and sanitised, its links resolved for the user,
-        to show in place.
+        to show in place. Its links below base are the doc's.
       responses:
         "200":
           description: The page.
@@ -66,11 +66,14 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [title, html, href]
+                required: [title, html, href, path, base, nav]
                 properties:
                   title: { type: string }
                   html: { type: string }
                   href: { type: string, description: The page in the Docs viewer. }
+                  path: { type: string, description: "The page's URL within the doc, as the path parameter takes it." }
+                  base: { type: string, description: "The doc in the Docs viewer, `/docs/<namespace>/<name>/`: the page's links below it are the doc's." }
+                  nav: { type: array, items: { $ref: "#/components/schemas/NavItem" } }
         "401": { $ref: "#/components/responses/Error" }
         "404":
           description: No such doc or page, or a doc the user may not read (not_found).
@@ -95,6 +98,17 @@ components:
           properties:
             code: { type: string, examples: [unauthenticated, not_found, catalog_error, source_error] }
             message: { type: string }
+    NavItem:
+      type: object
+      description: An entry of a doc's navigation.
+      required: [title]
+      properties:
+        title: { type: string }
+        href: { type: string, description: "The page, or an outside link; none for a section without a page." }
+        external: { type: boolean }
+        current: { type: boolean, description: The page asked for. }
+        open: { type: boolean, description: The page asked for is in it. }
+        children: { type: array, items: { $ref: "#/components/schemas/NavItem" } }
     Doc:
       type: object
       required: [namespace, name, title, href]

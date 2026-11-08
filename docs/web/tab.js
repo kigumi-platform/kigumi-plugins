@@ -1,6 +1,7 @@
 // The Docs tab of a catalog entity (catalog-entity-ui.v1): the docs that
-// document it. With one, its home page is shown in place; with several, a
-// card for each. The tab is plain markup in its own light DOM, drawn with
+// document it. With one, its pages are shown in place, its navigation beside
+// them, and its links between pages stay in the tab (#/<page>); with several,
+// a card for each. The tab is plain markup in its own light DOM, drawn with
 // the kit, so the page can draw it (kit mode).
 
 const TAB = "docs-tab";
@@ -15,7 +16,7 @@ function el(tag, text, attrs = {}) {
 async function getJSON(k, path) {
   const r = await k.fetch(path, { headers: { Accept: "application/json" } });
   const body = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(body?.error?.message ?? `HTTP ${r.status}`);
+  if (!r.ok) throw Object.assign(new Error(body?.error?.message ?? `HTTP ${r.status}`), { status: r.status });
   return body;
 }
 
@@ -26,13 +27,58 @@ function card(d) {
   return a;
 }
 
+// navList is a doc's navigation as the kit's nested lists.
+function navList(items) {
+  const ul = el("ul");
+  for (const it of items) {
+    const li = el("li");
+    if (it.href) {
+      const a = el("a", it.title, { href: it.href });
+      if (it.current) a.setAttribute("aria-current", "page");
+      if (it.external) a.setAttribute("rel", "noopener noreferrer");
+      li.append(a);
+      if (it.children?.length) li.append(navList(it.children));
+    } else {
+      const section = el("details");
+      section.open = !!it.open;
+      section.append(el("summary", it.title), navList(it.children ?? []));
+      li.append(section);
+    }
+    ul.append(li);
+  }
+  return ul;
+}
+
+// pages counts the pages of a navigation.
+function pages(items) {
+  return items.reduce((n, it) => n + (it.href && !it.external ? 1 : 0) + pages(it.children ?? []), 0);
+}
+
+// pageOf is the page a fragment names: "#/runbooks/restart".
+function pageOf(hash) {
+  if (!hash.startsWith("#/")) return null;
+  try {
+    return decodeURIComponent(hash.slice(2));
+  } catch {
+    return null;
+  }
+}
+
 class Tab extends HTMLElement {
   #started = false;
+  #doc = null; // the entity's only doc
+  #path = null; // the page shown
+  #seq = 0; // the page asked for last
 
   connectedCallback() {
     if (!this.kigumi || this.#started) return;
     this.#started = true;
     this.replaceChildren(el("p", "Loading…", { class: "k-muted" }));
+    this.addEventListener("click", (e) => this.#click(e));
+    addEventListener("hashchange", () => {
+      const p = pageOf(location.hash) ?? "";
+      if (this.#doc && p !== this.#path) this.#show(p, "", false);
+    });
     this.#render().catch((err) => {
       console.error(`${TAB}:`, err);
       this.replaceChildren(el("p", `No docs (${err.message}).`, { class: "k-muted" }));
@@ -55,15 +101,88 @@ class Tab extends HTMLElement {
       this.replaceChildren(grid);
       return;
     }
-    const d = items[0];
-    const page = await getJSON(k, `/docs/${encodeURIComponent(d.namespace)}/${encodeURIComponent(d.name)}/page?path=`);
-    const body = el("div");
+    this.#doc = items[0];
+    const at = pageOf(location.hash) ?? "";
+    if (!(await this.#show(at, "", false)) && at) await this.#show("", "", false);
+  }
+
+  // #click keeps the doc's links in the tab; the page follows the others.
+  #click(e) {
+    if (e.defaultPrevented || e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+    const a = e.target.closest?.("a[href]");
+    if (!a || !this.contains(a) || "out" in a.dataset) return;
+    const href = a.getAttribute("href");
+    if (href.startsWith("#")) {
+      e.preventDefault();
+      this.#scrollTo(href.slice(1));
+      return;
+    }
+    const base = this.#doc?.href;
+    if (!base || !href.startsWith(base)) return;
+    e.preventDefault();
+    const rest = href.slice(base.length);
+    const i = rest.indexOf("#");
+    let p = i < 0 ? rest : rest.slice(0, i);
+    try {
+      p = decodeURIComponent(p);
+    } catch {
+      return;
+    }
+    this.#show(p, i < 0 ? "" : rest.slice(i + 1), true).then((ok) => {
+      // Not a page, such as a file it links to: the Docs page shows it.
+      if (!ok) this.kigumi.navigate(href);
+    });
+  }
+
+  // #show shows a page of the doc, or answers false when there is none.
+  async #show(path, fragment, push) {
+    const k = this.kigumi;
+    const d = this.#doc;
+    const seq = ++this.#seq;
+    let page;
+    try {
+      page = await getJSON(k, `/docs/${encodeURIComponent(d.namespace)}/${encodeURIComponent(d.name)}/page?${new URLSearchParams({ path })}`);
+    } catch (err) {
+      if (err.status === 404) return false;
+      throw err;
+    }
+    if (seq !== this.#seq) return true;
+    this.#path = page.path;
+    const hash = page.path ? `#/${encodeURI(page.path)}` : "";
+    if (push && hash !== location.hash) history.pushState(history.state, "", hash || location.pathname + location.search);
+
+    const main = el("div");
+    const bar = el("p", null, { class: "k-muted" });
+    bar.append(el("a", `Open in Docs`, { href: page.href, "data-out": "" }));
     // The plugin renders and sanitises pages; the page draws a kit copy of
     // this markup, which keeps only plain elements.
-    body.append(document.createRange().createContextualFragment(page.html));
-    const bar = el("p", null, { class: "k-actions" });
-    bar.append(el("a", `Open ${d.title} in Docs`, { href: d.href }));
-    this.replaceChildren(bar, body);
+    main.append(bar, document.createRange().createContextualFragment(page.html));
+    if (pages(page.nav) > 1) {
+      const side = el("nav", null, { class: "k-nav", "aria-label": `${d.title} pages` });
+      const title = el("p");
+      title.append(el("strong", d.title));
+      side.append(title, navList(page.nav));
+      const split = el("div", null, { class: "k-split" });
+      split.append(side, main);
+      this.replaceChildren(split);
+    } else {
+      this.replaceChildren(main);
+    }
+    if (fragment) this.#scrollTo(fragment);
+    else if (push && k.viewport?.top > 0) this.scrollIntoView({ block: "start" });
+    return true;
+  }
+
+  // #scrollTo brings a heading of the page into view: the page's copy has
+  // no ids, so its fragment links cannot.
+  #scrollTo(fragment) {
+    let id = fragment;
+    try {
+      id = decodeURIComponent(fragment);
+    } catch {
+      // As written.
+    }
+    this.querySelector(`[id="${CSS.escape(id)}"]`)?.scrollIntoView({ block: "start" });
   }
 }
 

@@ -130,6 +130,38 @@ func (s *site) resolve(target string) (string, bool) {
 	return "", false
 }
 
+// siteLinker is the site's linker while it is built: it also reads the
+// size of SVGs pages show, which their img elements then carry.
+type siteLinker struct {
+	*site
+	ctx   context.Context
+	fetch fetchFunc
+	sizes map[string]int64  // file sizes, relative to root
+	svgs  map[string][2]int // read, {0, 0} for none
+}
+
+// imageSize implements imageSizer.
+func (l *siteLinker) imageSize(target string) (w, h int, ok bool) {
+	if !strings.HasSuffix(strings.ToLower(target), ".svg") {
+		return 0, 0, false
+	}
+	if wh, seen := l.svgs[target]; seen {
+		return wh[0], wh[1], wh[0] > 0
+	}
+	if len(l.svgs) >= maxSVGs || l.sizes[target] > maxSVGBytes {
+		return 0, 0, false
+	}
+	l.svgs[target] = [2]int{}
+	b, err := l.fetch(l.ctx, l.root+target)
+	if err != nil || len(b) > maxSVGBytes {
+		return 0, 0, false
+	}
+	if w, h, ok = svgSize(b); ok {
+		l.svgs[target] = [2]int{w, h}
+	}
+	return w, h, ok
+}
+
 // mkdocs is the part of mkdocs.yml the site reads.
 type mkdocs struct {
 	DocsDir string    `yaml:"docs_dir"`
@@ -222,9 +254,15 @@ func buildSite(ctx context.Context, base, revision string, tree []treeFile, fetc
 		return nil, err
 	}
 
+	lk := &siteLinker{site: s, ctx: ctx, fetch: fetch, sizes: map[string]int64{}, svgs: map[string][2]int{}}
+	for _, f := range tree {
+		if rel, ok := strings.CutPrefix(f.Path, s.root); ok {
+			lk.sizes[rel] = f.Size
+		}
+	}
 	for i, f := range pageFiles {
 		p := s.pages[f]
-		r := render(srcs[i], f, s)
+		r := render(srcs[i], f, lk)
 		p.title, p.html, p.toc, p.xrefs, p.links, p.broken = r.title, r.html, r.toc, r.xrefs, r.links, r.broken
 		if p.title == "" {
 			p.title = titleOf(f)

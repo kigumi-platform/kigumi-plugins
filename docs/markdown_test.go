@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"strings"
 	"testing"
 )
@@ -105,4 +106,65 @@ func TestAlerts(t *testing.T) {
 		`<div class="k-banner doc-admonition k-tone-info">`+"\n"+`<p class="doc-admonition-title"><strong>Note</strong></p>`+"\n</div>", // empty
 	)
 	mustNotContain(t, "alerts", out, "[!WARNING]", "[!caution]", "[!NOTE]", "javascript:")
+}
+
+func TestSVGSize(t *testing.T) {
+	for _, tc := range []struct {
+		svg  string
+		w, h int
+		ok   bool
+	}{
+		{`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 560 90"/>`, 560, 90, true},
+		{`<?xml version="1.0"?><!-- a comment --><svg width="120px" height="40" viewBox="0 0 560 90"/>`, 120, 40, true},
+		{`<svg width="280" viewBox="0,0,560,90"/>`, 280, 45, true}, // the other from the viewBox's ratio
+		{`<svg height="45" viewBox="0 0 560 90"/>`, 280, 45, true},
+		{`<svg width="100%" viewBox="0 0 560 90"/>`, 560, 90, true}, // not in pixels
+		{`<svg width="10em" height="2em"/>`, 0, 0, false},
+		{`<svg viewBox="0 0 -5 90"/>`, 0, 0, false},
+		{`<svg viewBox="0 0 99999 90"/>`, 0, 0, false},
+		{`<html><svg viewBox="0 0 5 5"/></html>`, 0, 0, false},
+		{`not xml`, 0, 0, false},
+	} {
+		w, h, ok := svgSize([]byte(tc.svg))
+		if w != tc.w || h != tc.h || ok != tc.ok {
+			t.Errorf("%s: %d %d %v, want %d %d %v", tc.svg, w, h, ok, tc.w, tc.h, tc.ok)
+		}
+	}
+}
+
+func TestImageSize(t *testing.T) {
+	files := map[string]string{
+		"README.md": "![flow](flow.svg) ![flow again](flow.svg) ![big](big.svg) ![bad](bad.svg) ![png](logo.png)\n",
+		"flow.svg":  `<svg viewBox="0 0 560 90"/>`,
+		"big.svg":   `<svg viewBox="0 0 10 10"/>`,
+		"bad.svg":   `<svg/>`,
+		"logo.png":  "PNG",
+	}
+	var tree []treeFile
+	for p, c := range files {
+		size := int64(len(c))
+		if p == "big.svg" {
+			size = maxSVGBytes + 1
+		}
+		tree = append(tree, treeFile{p, size})
+	}
+	reads := map[string]int{}
+	st, err := buildSite(t.Context(), "/docs/default/x/", "r1", tree, func(_ context.Context, p string) ([]byte, error) {
+		reads[p]++
+		return []byte(files[p]), nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := string(st.pages["README.md"].html)
+	mustContain(t, "images", out,
+		`<img src="/docs/default/x/flow.svg" alt="flow" width="560" height="90">`,
+		`<img src="/docs/default/x/flow.svg" alt="flow again" width="560" height="90">`,
+		`<img src="/docs/default/x/big.svg" alt="big">`,  // too big to read
+		`<img src="/docs/default/x/bad.svg" alt="bad">`,  // no size in it
+		`<img src="/docs/default/x/logo.png" alt="png">`, // the browser knows
+	)
+	if reads["flow.svg"] != 1 || reads["big.svg"] != 0 || reads["logo.png"] != 0 {
+		t.Errorf("reads = %v", reads)
+	}
 }

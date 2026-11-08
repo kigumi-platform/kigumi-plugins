@@ -8,7 +8,7 @@ Documentation for the kigumi [catalog](../catalog/README.md): the pages of Docum
 - Pages in Markdown with navigation, breadcrumbs, "On this page" and the pages that link to each one. Code is highlighted; footnotes, definition lists, mkdocs admonitions (`!!! note`, `??? tip`) and GitHub alerts (`> [!NOTE]`) work.
 - Each doc lists what it documents and the related docs: those that document any of the same entities.
 - Navigation from `mkdocs.yml` when there is one, so TechDocs sites work as they are; from the folders otherwise.
-- A Docs tab on the entities a doc documents.
+- A Docs tab on the entities a doc documents: with one doc, its pages and navigation, moving between pages in the tab; with several, a card for each.
 - Links between docs and to catalog entities, shown only to users who may read what they point to.
 - Pages are untrusted: raw HTML, scripts and images from other sites are left out, and broken links are listed.
 

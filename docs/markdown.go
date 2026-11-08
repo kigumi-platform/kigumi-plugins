@@ -57,6 +57,12 @@ type linker interface {
 	resolve(target string) (href string, ok bool)
 }
 
+// imageSizer is a linker that knows the size of images that have none of
+// their own.
+type imageSizer interface {
+	imageSize(target string) (w, h int, ok bool)
+}
+
 // render turns the Markdown page at file (relative to the site's root) into
 // HTML, with its links resolved by l.
 func render(src []byte, file string, lk linker) *rendered {
@@ -120,6 +126,12 @@ func render(src []byte, file string, lk linker) *rendered {
 			continue
 		}
 		img.Destination = []byte(href)
+		if sz, ok := lk.(imageSizer); ok {
+			if w, h, ok := sz.imageSize(out.links[len(out.links)-1]); ok {
+				img.SetAttributeString("width", []byte(strconv.Itoa(w)))
+				img.SetAttributeString("height", []byte(strconv.Itoa(h)))
+			}
+		}
 	}
 	var buf bytes.Buffer
 	if err := md.Renderer().Render(&buf, src, doc); err != nil {

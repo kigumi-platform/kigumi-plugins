@@ -415,6 +415,26 @@ func TestTabAPI(t *testing.T) {
 	if rec.Code != 200 || page.Title != "Receipts runbook" || !strings.Contains(page.HTML, `<a href="/catalog/component/default/receipts">service</a>`) {
 		t.Fatalf("page: %d %s", rec.Code, rec.Body)
 	}
+	// A page in a folder: the doc's navigation, with it current and its
+	// section open.
+	var nav struct {
+		Path, Base string
+		Nav        []*navView
+	}
+	rec = wd.get("/api/docs/docs/kigumi-system/handbook/page?path=runbooks/restart")
+	json.Unmarshal(rec.Body.Bytes(), &nav)
+	runbooks := func() *navView {
+		for _, n := range nav.Nav {
+			if n.Title == "Index wins" { // runbooks/, by its index.md
+				return n
+			}
+		}
+		return nil
+	}()
+	if rec.Code != 200 || nav.Path != "runbooks/restart" || nav.Base != "/docs/kigumi-system/handbook/" || runbooks == nil || !runbooks.Open ||
+		!slices.ContainsFunc(runbooks.Children, func(n *navView) bool { return n.Current && n.Href == "/docs/kigumi-system/handbook/runbooks/restart" }) {
+		t.Fatalf("nav: %d %s", rec.Code, rec.Body)
+	}
 	if rec := wd.get("/api/docs/docs"); rec.Code != 200 || !strings.Contains(rec.Body.String(), "handbook") {
 		t.Fatalf("all: %d %s", rec.Code, rec.Body)
 	}

@@ -268,12 +268,12 @@ type docHead struct {
 }
 
 type navView struct {
-	Title    string
-	Href     string
-	External bool
-	Current  bool
-	Open     bool
-	Children []*navView
+	Title    string     `json:"title"`
+	Href     string     `json:"href,omitempty"` // "" for a section without a page
+	External bool       `json:"external,omitempty"`
+	Current  bool       `json:"current,omitempty"`
+	Open     bool       `json:"open,omitempty"` // the current page is in it
+	Children []*navView `json:"children,omitempty"`
 }
 
 func (s *server) showPage(w http.ResponseWriter, r *http.Request, v *view, identity string, d *doc, p *page, at string) {

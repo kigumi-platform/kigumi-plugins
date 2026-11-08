@@ -49,7 +49,7 @@
 .doc-content h2 { margin: 2rem 0 .7rem; padding-bottom: .3rem; font-size: 1.35rem; border-bottom: 1px solid var(--k-line); }
 .doc-content h3 { margin: 1.6rem 0 .5rem; font-size: 1.1rem; }
 .doc-content h2, .doc-content h3, .doc-content h4 { scroll-margin-top: calc(var(--k-shell-bar) + 1rem); }
-.doc-content img { max-width: 100%; }
+.doc-content img { max-width: 100%; height: auto; }
 .doc-content code { padding: .1rem .3rem; font-family: var(--k-mono); font-size: .88em; background: var(--k-soft); border-radius: 4px; }
 .doc-content pre { padding: .8rem 1rem; overflow: auto; tab-size: 4; background: var(--k-soft); border: 1px solid var(--k-line); border-radius: var(--k-radius); line-height: 1.45; }
 .doc-content pre code { padding: 0; background: none; }
