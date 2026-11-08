@@ -1,10 +1,12 @@
 // The entity menu's View YAML and View JSON open the entity's source in a
 // dialog over the page, which switches between the formats, copies,
-// downloads and links to the full page. They stay links to that page, which
+// downloads and links to the full page; Escape, its close button or a click
+// beside it closes it. They stay links to that page, which
 // a click with a modifier key, or one without this script, opens.
 
 import { openDialog } from "./ext/dialog.js";
 
+const SVG_NS = "http://www.w3.org/2000/svg";
 const FORMATS = [
   ["yaml", "YAML"],
   ["json", "JSON"],
@@ -15,6 +17,18 @@ function el(tag, text, attrs = {}) {
   if (text != null) e.textContent = text;
   for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
   return e;
+}
+
+// icon is a kigumi sprite icon, as the source page draws its buttons'.
+function icon(name) {
+  const svg = document.createElementNS(SVG_NS, "svg");
+  svg.setAttribute("aria-hidden", "true");
+  svg.setAttribute("width", "16");
+  svg.setAttribute("height", "16");
+  const use = document.createElementNS(SVG_NS, "use");
+  use.setAttribute("href", `/_kigumi/ui/icons.svg#i-${name}`);
+  svg.append(use);
+  return svg;
 }
 
 function plainClick(e) {
@@ -33,10 +47,16 @@ function show(link) {
     return u.pathname + u.search;
   };
   const title = document.getElementById("entity-ref")?.textContent || name;
-  openDialog({ title: `Source of ${title}`, size: "large" }, (body) => {
+  openDialog({ title: `Source of ${title}`, size: "large" }, (body, close) => {
     body.classList.add("source-dialog");
+    // Nothing is lost by closing a view, so a click beside it closes it too.
+    const dlg = body.closest("dialog");
+    dlg.addEventListener("click", (e) => {
+      if (e.target === dlg) close();
+    });
     const tabs = el("nav", null, { class: "k-tabs", "aria-label": "Format" });
-    const copy = el("button", "Copy", { type: "button", class: "secondary", "data-k-copy": "source-dialog-code" });
+    const copy = el("button", null, { type: "button", class: "secondary", "data-k-copy": "source-dialog-code" });
+    copy.append(icon("copy"), "Copy");
     const download = el("a", "Download");
     const full = el("a", "Open full page");
     const actions = el("div", null, { class: "source-dialog-actions" });
