@@ -25,7 +25,7 @@ const (
 var defaultInclude = []string{"**/*.yaml", "**/*.yml"}
 
 type config struct {
-	Root    string
+	Path    string
 	Include []string
 	Exclude []string
 }
@@ -40,11 +40,11 @@ type server struct {
 	token [sha256.Size]byte // sha256 of the bearer token, compared in constant time
 	api   *http.ServeMux
 
-	// mu serialises reads of root; the fields below belong to the current config.
+	// mu serialises reads of path; the fields below belong to the current config.
 	mu       sync.Mutex
 	cfg      *config
 	lastScan []fileInfo // the scan last read in full
-	last     *answer    // the answer for lastScan; nil until root was read once
+	last     *answer    // the answer for lastScan; nil until path was read once
 }
 
 func newServer(token string) *server {
@@ -94,7 +94,7 @@ func writeError(w http.ResponseWriter, code int, errCode, msg string) {
 
 func parseConfig(raw []byte) (*config, error) {
 	var in struct {
-		Root    *string   `json:"root"`
+		Path    *string   `json:"path"`
 		Include *[]string `json:"include"`
 		Exclude *[]string `json:"exclude"`
 	}
@@ -106,10 +106,10 @@ func parseConfig(raw []byte) (*config, error) {
 	if dec.More() {
 		return nil, errors.New("invalid config: trailing data")
 	}
-	if in.Root == nil || *in.Root == "" {
-		return nil, errors.New("invalid config: root is required")
+	if in.Path == nil || *in.Path == "" {
+		return nil, errors.New("invalid config: path is required")
 	}
-	c := &config{Root: *in.Root, Include: defaultInclude, Exclude: []string{}}
+	c := &config{Path: *in.Path, Include: defaultInclude, Exclude: []string{}}
 	if in.Include != nil {
 		if len(*in.Include) == 0 {
 			return nil, errors.New("invalid config: include must not be empty")
@@ -141,7 +141,7 @@ func validatePatterns(key string, patterns []string) error {
 }
 
 // applyConfig validates raw and makes it current. A config replaces any
-// earlier one; an invalid one changes nothing. Root is read on each
+// earlier one; an invalid one changes nothing. Path is read on each
 // documents call, not here.
 func (s *server) applyConfig(raw []byte) error {
 	c, err := parseConfig(raw)
@@ -151,8 +151,8 @@ func (s *server) applyConfig(raw []byte) error {
 	s.mu.Lock()
 	s.cfg, s.lastScan, s.last = c, nil, nil
 	s.mu.Unlock()
-	if _, err := os.Stat(c.Root); err != nil {
-		slog.Warn("catalog root is not readable yet", "root", c.Root, "err", err)
+	if _, err := os.Stat(c.Path); err != nil {
+		slog.Warn("catalog path is not readable yet", "path", c.Path, "err", err)
 	}
 	return nil
 }
@@ -171,9 +171,9 @@ func (s *server) handleConfig(w http.ResponseWriter, r *http.Request) {
 
 // ---- documents ----
 
-// documents returns the answer for the current state of root. Files are read
+// documents returns the answer for the current state of path. Files are read
 // again only when the scan (paths, sizes, modification times) changed. When
-// root is unusable after an earlier read, the last documents are kept and the
+// path is unusable after an earlier read, the last documents are kept and the
 // failure is a problem; before any read it is an error.
 func (s *server) documents() (*answer, error) {
 	s.mu.Lock()
@@ -182,9 +182,9 @@ func (s *server) documents() (*answer, error) {
 		return nil, errors.New("not configured yet")
 	}
 	c := s.cfg
-	res, err := scanFiles(c.Root, c.Include, c.Exclude)
+	res, err := scanFiles(c.Path, c.Include, c.Exclude)
 	if err != nil {
-		msg := rootError(c.Root, err)
+		msg := pathError(c.Path, err)
 		if s.last == nil {
 			return nil, errors.New(msg)
 		}
@@ -198,8 +198,8 @@ func (s *server) documents() (*answer, error) {
 	if s.last != nil && slices.Equal(res.files, s.lastScan) {
 		return s.last, nil
 	}
-	docs, probs := readScanned(c.Root, res)
-	slog.Info("read catalog files", "root", c.Root, "files", len(res.files), "documents", len(docs), "problems", len(probs))
+	docs, probs := readScanned(c.Path, res)
+	slog.Info("read catalog files", "path", c.Path, "files", len(res.files), "documents", len(docs), "problems", len(probs))
 	s.lastScan, s.last = res.files, encodeAnswer(docs, probs)
 	return s.last, nil
 }
@@ -258,7 +258,7 @@ func (s *server) handleManifest(w http.ResponseWriter, r *http.Request) {
 	patterns := func(def []string, desc string) map[string]any {
 		return map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "default": def, "description": desc}
 	}
-	include := patterns(defaultInclude, "Glob patterns relative to root; ** matches any number of directories")
+	include := patterns(defaultInclude, "Glob patterns relative to path; ** matches any number of directories")
 	include["minItems"] = 1
 	writeJSON(w, http.StatusOK, map[string]any{
 		"apiVersion":  "kigumi/v1",
@@ -270,11 +270,11 @@ func (s *server) handleManifest(w http.ResponseWriter, r *http.Request) {
 		"configSchema": map[string]any{
 			"type":                 "object",
 			"additionalProperties": false,
-			"required":             []string{"root"},
+			"required":             []string{"path"},
 			"properties": map[string]any{
-				"root":    map[string]any{"type": "string", "description": "Directory to read catalog files from; an absolute path is recommended"},
+				"path":    map[string]any{"type": "string", "description": "Directory to read catalog files from; an absolute path is recommended"},
 				"include": include,
-				"exclude": patterns([]string{}, "Glob patterns relative to root for files to skip even when included"),
+				"exclude": patterns([]string{}, "Glob patterns relative to path for files to skip even when included"),
 			},
 		},
 	})

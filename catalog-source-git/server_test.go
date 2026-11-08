@@ -205,7 +205,7 @@ func TestManifest(t *testing.T) {
 	}
 	schema := m["configSchema"].(map[string]any)
 	props := schema["properties"].(map[string]any)
-	for _, k := range []string{"url", "branch", "include", "exclude", "interval"} {
+	for _, k := range []string{"url", "branch", "path", "include", "exclude", "interval"} {
 		if props[k] == nil {
 			t.Errorf("no %s in schema", k)
 		}
@@ -223,6 +223,8 @@ func TestConfigValidation(t *testing.T) {
 		`{"url":"https://x/y","branch":"-x"}`, `{"url":"https://x/y","branch":"a..b"}`, `{"url":"https://x/y","branch":"a b"}`,
 		`{"url":"https://x/y","interval":"1s"}`, `{"url":"https://x/y","interval":"soon"}`,
 		`{"url":"https://x/y","include":[]}`, `{"url":"https://x/y","include":["[a"]}`, `{"url":"https://x/y","exclude":[""]}`,
+		`{"url":"https://x/y","path":"/etc"}`, `{"url":"https://x/y","path":"../x"}`, `{"url":"https://x/y","path":"a/../../x"}`,
+		`{"url":"https://x/y","path":"a/"}`, `{"url":"https://x/y","path":"."}`, `{"url":"https://x/y","path":"a\\\\b"}`, `{"url":"https://x/y","path":"a//b"}`,
 	}
 	for _, b := range bad {
 		if rec := call(s, "PUT", "/_kigumi/config", b, testToken); rec.Code != 400 {
@@ -499,5 +501,67 @@ func TestStartupEmptyConfigWaitsQuietly(t *testing.T) {
 	slog.SetDefault(old)
 	if !strings.Contains(logs.String(), "level=ERROR") {
 		t.Errorf("invalid config not logged: %q", logs.String())
+	}
+}
+
+func TestPath(t *testing.T) {
+	dir, url := newRemote(t, map[string]string{
+		"catalog/teams/org.yaml": group("dev"),
+		"catalog/broken.yaml":    "kind: [unclosed\n",
+		"catalog/drafts/x.yaml":  group("draft"),
+		"other/x.yaml":           group("other"),
+	})
+	s, ft := newTestServer(t)
+	configure(t, s, url, `,"path":"catalog","exclude":["drafts/**"]`)
+	// include and exclude match from path; locations stay repository paths.
+	rec, d := documents(t, s)
+	if rec.Code != 200 || locations(d) != "catalog/teams/org.yaml" {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+	if len(d.Problems) != 1 || d.Problems[0].Location != "catalog/broken.yaml" {
+		t.Fatalf("%+v", d.Problems)
+	}
+
+	// A path the commit does not have is a problem, with no documents.
+	commit(t, dir, map[string]string{"catalog/teams/org.yaml": "", "catalog/broken.yaml": "", "catalog/drafts/x.yaml": ""})
+	ft.tick()
+	eventually(t, "path gone", func() bool {
+		_, d := documents(t, s)
+		return len(d.Items) == 0 && len(d.Problems) == 1 && strings.HasPrefix(d.Problems[0].Message, "path catalog not found at commit ")
+	})
+}
+
+func TestPathSymlinkCannotLeave(t *testing.T) {
+	outside := t.TempDir()
+	writeFile(t, outside, "secret.yaml", group("secret"))
+	dir, url := newRemote(t, map[string]string{"a.yaml": group("a")})
+	if err := os.Symlink(outside, filepath.Join(dir, "catalog")); err != nil {
+		t.Skip(err)
+	}
+	commit(t, dir, nil)
+	s, _ := newTestServer(t)
+	configure(t, s, url, `,"path":"catalog"`)
+	_, d := documents(t, s)
+	if len(d.Items) != 0 || len(d.Problems) != 1 || d.Problems[0].Message != "path catalog leaves the repository" {
+		t.Fatalf("%+v", d)
+	}
+}
+
+func TestFileSymlinkCannotLeave(t *testing.T) {
+	outside := t.TempDir()
+	writeFile(t, outside, "secret.yaml", group("secret"))
+	dir, url := newRemote(t, map[string]string{"a.yaml": group("a"), "b.yaml": group("b")})
+	if err := os.Symlink(filepath.Join(outside, "secret.yaml"), filepath.Join(dir, "x.yaml")); err != nil {
+		t.Skip(err)
+	}
+	if err := os.Symlink("b.yaml", filepath.Join(dir, "c.yaml")); err != nil { // stays inside: read
+		t.Skip(err)
+	}
+	commit(t, dir, nil)
+	s, _ := newTestServer(t)
+	configure(t, s, url, "")
+	_, d := documents(t, s)
+	if locations(d) != "a.yaml b.yaml c.yaml" || len(d.Problems) != 1 || d.Problems[0].Location != "x.yaml" {
+		t.Fatalf("%+v", d)
 	}
 }

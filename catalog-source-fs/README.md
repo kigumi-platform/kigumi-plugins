@@ -20,7 +20,7 @@ plugins:
   - name: catalog-source-fs
     run: ./kigumi-plugins/catalog-source-fs/bin/catalog-source-fs
     config:
-      root: /srv/catalog
+      path: /srv/catalog
       include: ["**/catalog-info.yaml", "people/*.yaml"]
       exclude: ["archive/**"]
 ```
@@ -31,9 +31,9 @@ The directory must be on kigumi's host, so this plugin runs under kigumi, not as
 
 | Key | Default | Description |
 |---|---|---|
-| `root` | required | Directory to read. Use an absolute path |
-| `include` | `["**/*.yaml", "**/*.yml"]` | Files to read. `**` matches any number of directories |
-| `exclude` | `[]` | Files to skip, such as `drafts/**` |
+| `path` | required | Directory to read. Use an absolute path |
+| `include` | `["**/*.yaml", "**/*.yml"]` | Files to read, relative to `path`. `**` matches any number of directories |
+| `exclude` | `[]` | Files to skip, relative to `path`, such as `drafts/**` |
 
 Hidden directories are skipped.
 

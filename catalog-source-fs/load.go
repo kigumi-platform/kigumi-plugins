@@ -201,12 +201,12 @@ func readScanned(root string, res scanResult) ([]Document, []Problem) {
 	return docs, probs
 }
 
-// rootError describes an unusable root for people.
-func rootError(root string, err error) string {
+// pathError describes an unusable path for people.
+func pathError(path string, err error) string {
 	if errors.Is(err, fs.ErrNotExist) {
-		return "root not found: " + root
+		return "path not found: " + path
 	}
-	return "cannot read root: " + err.Error()
+	return "cannot read path: " + err.Error()
 }
 
 // sanitize converts YAML-decoded values into JSON-encodable ones (maps with non-string keys).

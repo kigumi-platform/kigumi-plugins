@@ -19,7 +19,7 @@
 #   Continue as guest        the home page only (policies/guests.yaml)
 #   Dagu (127.0.0.1:8090)    admin / adminpass
 #
-# `run` paths are relative to this file; plugin config paths (`root`, `dir`,
+# `run` paths are relative to this file; plugin config paths (`path`, `dir`,
 # `clientSecretFile`) are relative to the working directory, which run.sh sets
 # to this directory.
 # The git source's `url` comes from CATALOG_GIT_URL, which run.sh sets to the
@@ -68,7 +68,7 @@ plugins:
   - name: catalog-source-fs
     run: ../../catalog-source-fs/bin/catalog-source-fs
     config:
-      root: data/catalog-files    # the example catalog, copied by run.sh
+      path: data/catalog-files    # the example catalog, copied by run.sh
 
   - name: catalog-source-git
     run: ../../catalog-source-git/bin/catalog-source-git

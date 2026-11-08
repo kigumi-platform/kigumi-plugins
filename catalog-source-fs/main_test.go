@@ -81,7 +81,7 @@ func TestBuiltBinaryEndToEnd(t *testing.T) {
 	if code, _ := do("GET", "/_kigumi/health", "", "secret-token"); code != 503 {
 		t.Fatalf("health before config: %d", code)
 	}
-	cfg, _ := json.Marshal(map[string]any{"root": catalog})
+	cfg, _ := json.Marshal(map[string]any{"path": catalog})
 	if code, body := do("PUT", "/_kigumi/config", string(cfg), "secret-token"); code != 204 {
 		t.Fatalf("config: %d %s", code, body)
 	}

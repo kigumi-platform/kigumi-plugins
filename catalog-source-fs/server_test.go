@@ -28,7 +28,7 @@ func newTestServer(t *testing.T) *server {
 
 func configure(t *testing.T, s *server, root string, extra string) {
 	t.Helper()
-	cfg := `{"root":` + jsonString(root) + extra + `}`
+	cfg := `{"path":` + jsonString(root) + extra + `}`
 	if err := s.applyConfig([]byte(cfg)); err != nil {
 		t.Fatalf("applyConfig: %v", err)
 	}
@@ -152,10 +152,10 @@ func TestManifest(t *testing.T) {
 	}
 	schema := m["configSchema"].(map[string]any)
 	props := schema["properties"].(map[string]any)
-	if schema["additionalProperties"] != false || props["root"] == nil || props["include"] == nil || props["exclude"] == nil || len(props) != 3 {
+	if schema["additionalProperties"] != false || props["path"] == nil || props["include"] == nil || props["exclude"] == nil || len(props) != 3 {
 		t.Fatalf("%v", schema)
 	}
-	if req := schema["required"].([]any); len(req) != 1 || req[0] != "root" {
+	if req := schema["required"].([]any); len(req) != 1 || req[0] != "path" {
 		t.Fatalf("%v", req)
 	}
 }
@@ -170,10 +170,10 @@ func TestHealthAndConfig(t *testing.T) {
 		t.Fatalf("documents before config: %d %s", rec.Code, rec.Body)
 	}
 	bad := []string{
-		`{}`, `{"root":""}`, `{"root":3}`, `not json`, `{"root":"/x"} {"root":"/y"}`,
-		`{"root":"/x","extra":1}`, `{"root":"/x","pollInterval":"5s"}`, `{"root":"/x","extraKinds":["Role"]}`,
-		`{"root":"/x","include":[]}`, `{"root":"/x","include":["[a"]}`, `{"root":"/x","include":[""]}`,
-		`{"root":"/x","exclude":["[a"]}`, `{"root":"/x","exclude":[""]}`, `{"root":"/x","exclude":"x"}`,
+		`{}`, `{"path":""}`, `{"path":3}`, `not json`, `{"path":"/x"} {"path":"/y"}`,
+		`{"path":"/x","extra":1}`, `{"path":"/x","pollInterval":"5s"}`, `{"path":"/x","extraKinds":["Role"]}`,
+		`{"path":"/x","include":[]}`, `{"path":"/x","include":["[a"]}`, `{"path":"/x","include":[""]}`,
+		`{"path":"/x","exclude":["[a"]}`, `{"path":"/x","exclude":[""]}`, `{"path":"/x","exclude":"x"}`,
 	}
 	for _, b := range bad {
 		rec := call(s, "PUT", "/_kigumi/config", b, testToken)
@@ -184,7 +184,7 @@ func TestHealthAndConfig(t *testing.T) {
 			t.Errorf("config %s left server ready", b)
 		}
 	}
-	rec = call(s, "PUT", "/_kigumi/config", `{"root":`+jsonString(t.TempDir())+`,"exclude":[]}`, testToken)
+	rec = call(s, "PUT", "/_kigumi/config", `{"path":`+jsonString(t.TempDir())+`,"exclude":[]}`, testToken)
 	if rec.Code != 204 {
 		t.Fatalf("%d %s", rec.Code, rec.Body)
 	}
@@ -311,7 +311,7 @@ func TestRootMissingIs503UntilFirstRead(t *testing.T) {
 		t.Fatalf("health %d: a missing root is reported through documents", rec.Code)
 	}
 	rec := call(s, "GET", documentsPath, "", testToken)
-	if rec.Code != 503 || !strings.Contains(rec.Body.String(), "source_unavailable") || !strings.Contains(rec.Body.String(), "root not found: "+root) {
+	if rec.Code != 503 || !strings.Contains(rec.Body.String(), "source_unavailable") || !strings.Contains(rec.Body.String(), "path not found: "+root) {
 		t.Fatalf("%d %s", rec.Code, rec.Body)
 	}
 
@@ -324,7 +324,7 @@ func TestRootMissingIs503UntilFirstRead(t *testing.T) {
 	// Gone again: the last documents stay, with a problem.
 	os.RemoveAll(root)
 	rec, d = documents(t, s)
-	if rec.Code != 200 || locations(d) != "a.yaml" || len(d.Problems) != 1 || d.Problems[0] != (Problem{"", 0, "root not found: " + root}) {
+	if rec.Code != 200 || locations(d) != "a.yaml" || len(d.Problems) != 1 || d.Problems[0] != (Problem{"", 0, "path not found: " + root}) {
 		t.Fatalf("%d %s", rec.Code, rec.Body)
 	}
 }
@@ -353,7 +353,7 @@ func TestStartupEmptyConfigWaitsQuietly(t *testing.T) {
 	old := slog.Default()
 	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
 	s := newTestServer(t)
-	applyStartupConfig(s, `{"root":`)
+	applyStartupConfig(s, `{"path":`)
 	slog.SetDefault(old)
 	if !strings.Contains(logs.String(), "level=ERROR") {
 		t.Errorf("invalid config not logged: %q", logs.String())

@@ -89,20 +89,62 @@ func (r *repo) sync(ctx context.Context) {
 	r.last = r.read(commit)
 }
 
-// read builds the answer from the files of the checkout at commit.
+// read builds the answer from the files of the checkout at commit, under
+// the configured path. Locations stay relative to the repository, so they
+// name the file as it is in the repository.
 func (r *repo) read(commit string) *answer {
 	var docs []Document
 	var probs []Problem
-	res, err := scanFiles(r.dir, r.cfg.Include, r.cfg.Exclude)
-	if err != nil {
+	dir, msg := r.folder(commit)
+	if msg != "" {
+		probs = append(probs, Problem{Message: msg})
+	} else if res, err := scanFiles(dir, r.cfg.Include, r.cfg.Exclude); err != nil {
 		probs = append(probs, Problem{Message: "cannot read checkout: " + err.Error()})
 	} else {
-		docs, probs = readScanned(r.dir, res)
+		docs, probs = readScanned(dir, res)
+	}
+	if p := r.cfg.Path; p != "" {
+		for i := range docs {
+			docs[i].Location = p + "/" + docs[i].Location
+		}
+		for i := range probs {
+			if probs[i].Location != "" {
+				probs[i].Location = p + "/" + probs[i].Location
+			}
+		}
 	}
 	if r.lastErr != "" {
 		probs = append(probs, Problem{Message: "git fetch failed, serving commit " + shortCommit(commit) + ": " + r.lastErr})
 	}
 	return encodeAnswer(commit, docs, probs)
+}
+
+// folder is the directory to read: the checkout, or its configured path,
+// which must be a directory that stays inside the checkout once symlinks are
+// resolved. Otherwise it says why not.
+func (r *repo) folder(commit string) (string, string) {
+	if r.cfg.Path == "" {
+		return r.dir, ""
+	}
+	dir := filepath.Join(r.dir, filepath.FromSlash(r.cfg.Path))
+	real, err := filepath.EvalSymlinks(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return "", "path " + r.cfg.Path + " not found at commit " + shortCommit(commit)
+	}
+	if err != nil {
+		return "", "cannot read path " + r.cfg.Path + ": " + err.Error()
+	}
+	top, err := filepath.EvalSymlinks(r.dir)
+	if err != nil {
+		return "", "cannot read checkout: " + err.Error()
+	}
+	if !within(top, real) {
+		return "", "path " + r.cfg.Path + " leaves the repository"
+	}
+	if st, err := os.Stat(real); err != nil || !st.IsDir() {
+		return "", "path " + r.cfg.Path + " is not a folder at commit " + shortCommit(commit)
+	}
+	return real, ""
 }
 
 func shortCommit(c string) string { return c[:min(len(c), 12)] }

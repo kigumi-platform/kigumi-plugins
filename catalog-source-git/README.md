@@ -23,6 +23,7 @@ plugins:
     config:
       url: git@git.example.com:platform/catalog.git
       branch: main
+      path: catalog
       include: ["**/catalog-info.yaml"]
 ```
 
@@ -34,11 +35,12 @@ Add one plugin entry per repository. Fetch errors and invalid YAML show on the c
 |---|---|---|
 | `url` | required | Repository: `https://…`, `ssh://…`, `git@host:path` or `file://…` |
 | `branch` | remote's default | Branch to follow |
-| `include` | `["**/*.yaml", "**/*.yml"]` | Files to read. `**` matches any number of directories |
-| `exclude` | `[]` | Files to skip, such as `drafts/**` |
+| `path` | the whole repository | Folder to read, such as `catalog`. It cannot leave the repository, through `..` or a symlink |
+| `include` | `["**/*.yaml", "**/*.yml"]` | Files to read, relative to `path`. `**` matches any number of directories |
+| `exclude` | `[]` | Files to skip, relative to `path`, such as `drafts/**` |
 | `interval` | `1m` | How often to fetch. At least `5s` |
 
-Hidden directories such as `.git` are skipped.
+Hidden directories such as `.git` are skipped, and so are symlinks to files outside `path`, which are listed as problems. Problems name files by their place in the repository, such as `catalog/broken.yaml`, whatever `path` is.
 
 ## Credentials
 

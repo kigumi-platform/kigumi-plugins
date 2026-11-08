@@ -98,6 +98,12 @@ func scanFiles(root string, include, exclude []string) (scanResult, error) {
 	if !st.IsDir() {
 		return scanResult{}, fmt.Errorf("%s: not a directory", root)
 	}
+	// Files are read through symlinks only when they stay under root: the
+	// repository's contents are not the admin's to trust.
+	top, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return scanResult{}, err
+	}
 	var res scanResult
 	walkErr := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
 		rel, _ := filepath.Rel(root, p)
@@ -127,6 +133,10 @@ func scanFiles(root string, include, exclude []string) (scanResult, error) {
 			if matchGlob(pat, rel) {
 				info, err := os.Stat(p) // follows symlinks
 				if err != nil || !info.Mode().IsRegular() {
+					return nil
+				}
+				if real, err := filepath.EvalSymlinks(p); err != nil || !within(top, real) {
+					res.problems = append(res.problems, Problem{Location: rel, Message: "skipped: a symlink to a file outside the folder read"})
 					return nil
 				}
 				res.files = append(res.files, fileInfo{rel: rel, size: info.Size(), mod: info.ModTime()})
@@ -232,4 +242,10 @@ func sanitize(v any) any {
 		return x
 	}
 	return v
+}
+
+// within reports whether path is dir or under it; both are resolved paths.
+func within(dir, path string) bool {
+	rel, err := filepath.Rel(dir, path)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }

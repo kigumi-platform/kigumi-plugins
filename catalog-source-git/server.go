@@ -12,7 +12,9 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	pathpkg "path"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -35,6 +37,7 @@ var (
 type config struct {
 	URL      string
 	Branch   string // "" means the remote's default branch
+	Path     string // the folder to read, relative to the repository; "" is its root
 	Include  []string
 	Exclude  []string
 	Interval time.Duration
@@ -130,6 +133,7 @@ func parseConfig(raw []byte) (*config, error) {
 	var in struct {
 		URL      *string   `json:"url"`
 		Branch   *string   `json:"branch"`
+		Path     *string   `json:"path"`
 		Include  *[]string `json:"include"`
 		Exclude  *[]string `json:"exclude"`
 		Interval *string   `json:"interval"`
@@ -156,6 +160,12 @@ func parseConfig(raw []byte) (*config, error) {
 		}
 		c.Branch = b
 	}
+	if in.Path != nil && *in.Path != "" {
+		if err := validatePath(*in.Path); err != nil {
+			return nil, err
+		}
+		c.Path = *in.Path
+	}
 	if in.Include != nil {
 		if len(*in.Include) == 0 {
 			return nil, errors.New("invalid config: include must not be empty")
@@ -179,6 +189,17 @@ func parseConfig(raw []byte) (*config, error) {
 		c.Interval = d
 	}
 	return c, nil
+}
+
+// validatePath accepts a folder of the repository: relative, slash-separated
+// and clean, so it cannot leave the checkout by name. Symlinks are checked
+// when it is read.
+func validatePath(p string) error {
+	if strings.HasPrefix(p, "/") || strings.Contains(p, "\\") || pathpkg.Clean(p) != p || p == "." ||
+		slices.Contains(strings.Split(p, "/"), "..") {
+		return fmt.Errorf("invalid path %q: want a folder of the repository, such as catalog or services/payments", p)
+	}
+	return nil
 }
 
 // validateURL accepts the URL forms git understands that make sense here:
@@ -326,7 +347,7 @@ func (s *server) handleManifest(w http.ResponseWriter, r *http.Request) {
 	patterns := func(def []string, desc string) map[string]any {
 		return map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "default": def, "description": desc}
 	}
-	include := patterns(defaultInclude, "Glob patterns relative to the repository root; ** matches any number of directories")
+	include := patterns(defaultInclude, "Glob patterns relative to path; ** matches any number of directories")
 	include["minItems"] = 1
 	writeJSON(w, http.StatusOK, map[string]any{
 		"apiVersion":  "kigumi/v1",
@@ -342,8 +363,9 @@ func (s *server) handleManifest(w http.ResponseWriter, r *http.Request) {
 			"properties": map[string]any{
 				"url":      map[string]any{"type": "string", "description": "Repository to clone: https://, ssh://, file:// or user@host:path. Credentials come from git's own setup, not from here"},
 				"branch":   map[string]any{"type": "string", "description": "Branch to follow; the remote's default branch when unset"},
+				"path":     map[string]any{"type": "string", "description": "Folder of the repository to read, such as catalog; the whole repository when unset"},
 				"include":  include,
-				"exclude":  patterns([]string{}, "Glob patterns relative to the repository root for files to skip even when included"),
+				"exclude":  patterns([]string{}, "Glob patterns relative to path for files to skip even when included"),
 				"interval": map[string]any{"type": "string", "default": "1m", "description": "How often to fetch, as a Go duration of at least 5s"},
 			},
 		},
