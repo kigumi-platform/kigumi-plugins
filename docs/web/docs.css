@@ -11,6 +11,9 @@
 .doc-group h2 { margin: 0 0 .7rem; font-size: 1.05rem; }
 .doc-group h3 { margin: 0 0 .3rem; font-size: 1rem; }
 .doc-meta { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; margin: .5rem 0 0; font-size: .85rem; }
+/* A card's type and owner sit at its foot, level across a row of cards. */
+.doc-group .k-card { display: flex; flex-direction: column; }
+.doc-group .k-card .doc-meta { margin-top: auto; padding-top: .5rem; }
 
 /* A doc: its pages on the left, the page, and what is on it on the right. */
 .doc-layout { display: grid; grid-template-columns: 15rem minmax(0, 1fr) 13rem; gap: 2rem; align-items: start; }
