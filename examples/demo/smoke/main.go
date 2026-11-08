@@ -149,6 +149,7 @@ func anonymous(u *user) {
 	u.get("/_kigumi/nav", http.StatusUnauthorized)
 	u.get("/api/_cap/catalog.v1/entities", http.StatusUnauthorized)
 	u.get("/api/workflows/workflows", http.StatusUnauthorized)
+	u.get("/api/docs/docs", http.StatusUnauthorized)
 	u.get("/home/login")
 	u.get("/auth/login")
 	u.get("/catalog/", http.StatusFound)
@@ -191,7 +192,7 @@ func browse(u *user, admin bool) {
 		}
 	}
 
-	for _, p := range []string{"/home/", "/catalog/", "/catalog/problems", "/workflows/", "/api-docs/"} {
+	for _, p := range []string{"/home/", "/catalog/", "/catalog/problems", "/workflows/", "/api-docs/", "/docs/"} {
 		u.get(p)
 	}
 	if admin {
@@ -221,6 +222,7 @@ func browse(u *user, admin bool) {
 			u.get("/api/catalog-api-docs/summary?ref="+q(e.ref()), http.StatusUnprocessableEntity)
 			runs(u, e.ref())
 			u.get("/api/workflows/workflows?entity="+q(e.ref()), http.StatusOK, http.StatusNotFound)
+			u.get("/api/docs/docs?entity=" + q(e.ref()))
 		}
 	}
 	u.get("/api/_cap/catalog.v1/entities/component/default/nope", http.StatusNotFound)
@@ -242,11 +244,46 @@ func browse(u *user, admin bool) {
 	u.get("/api/workflows/workflows/default/nope", http.StatusNotFound)
 	u.get("/api/workflows/workflows?entity=bad", http.StatusBadRequest)
 
+	docs(u)
+
 	u.get("/api/catalog-dagu/runs", http.StatusBadRequest)
 	u.get("/api/catalog-dagu/runs?ref="+q("component:default/nope"), http.StatusNotFound)
 	u.get("/api/catalog-dagu/nope", http.StatusNotFound)
 	u.get("/api/catalog-api-docs/summary?ref=" + q("api:default/payments-api"))
 	u.get("/api/catalog-api-docs/summary?ref="+q("api:default/nope"), http.StatusNotFound)
+}
+
+// docs reads every doc's home page, the receipts runbook's other pages, its
+// diagram and problems, and the Docs tab of receipts.
+func docs(u *user) {
+	var list struct {
+		Items []struct {
+			Namespace string `json:"namespace"`
+			Name      string `json:"name"`
+			Href      string `json:"href"`
+		} `json:"items"`
+	}
+	if u.getJSON("/api/docs/docs", &list) {
+		for _, d := range list.Items {
+			u.get(d.Href)
+			u.get("/api/docs/docs/" + d.Namespace + "/" + d.Name + "/page?path=")
+		}
+		if len(list.Items) < 3 {
+			fail(u, http.MethodGet, "/api/docs/docs", fmt.Sprintf("%d docs, want the demo's 3", len(list.Items)))
+		}
+	}
+	for _, p := range []string{"restart", "database", "flow.svg", "-/problems"} {
+		u.get("/docs/default/receipts-runbook/" + p)
+	}
+	u.get("/docs/default/receipts-runbook/nope", http.StatusNotFound)
+	u.get("/docs/default/nope/", http.StatusNotFound)
+	u.get("/docs/kigumi-system/kigumi/docs/configuration")
+	b := u.get("/api/docs/docs?entity=" + q("component:default/receipts"))
+	if !strings.Contains(string(b), "receipts-runbook") {
+		fail(u, http.MethodGet, "/api/docs/docs?entity=component:default/receipts", "no receipts runbook")
+	}
+	u.get("/api/docs/docs/default/receipts-runbook/page?path=nope", http.StatusNotFound)
+	u.get("/api/docs/docs?entity=bad", http.StatusBadRequest)
 }
 
 type run struct {
@@ -359,6 +396,8 @@ func guestOnly(u *user) {
 	u.get("/api/_cap/catalog.v1/entities") // none it may read
 	u.get("/catalog/", http.StatusForbidden)
 	u.get("/api/workflows/workflows", http.StatusForbidden)
+	u.get("/docs/", http.StatusForbidden)
+	u.get("/api/docs/docs", http.StatusForbidden)
 	u.get("/api/catalog-dagu/runs?ref="+q("component:default/receipts"), http.StatusForbidden)
 }
 

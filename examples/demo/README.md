@@ -1,6 +1,6 @@
 # kigumi demo
 
-Every first-party plugin running together on your machine: single sign-on, passwords and guest access, a software catalog from files and git, role-based access, and self-service workflows with live runs.
+Every first-party plugin running together on your machine: single sign-on, passwords and guest access, a software catalog from files and git, role-based access, self-service workflows with live runs, and documentation.
 
 ## Run it
 
@@ -54,6 +54,12 @@ You don't need it for the demo. kigumi shows runs and logs itself.
 - On `receipts`, open the **Workflows** tab and run **Restart a service**. Service and environment are filled in from the entity, and **View the run** takes you to its **Runs** tab.
 - Open a run to see its graph, timeline and logs, live while it runs.
 
+**Docs** (`/docs`)
+
+- kigumi's own docs are featured first: these repositories' READMEs and `docs/` folders, read as they are.
+- Open `receipts` in the catalog, then its **Docs** tab: the receipts runbook, from [`handbook/`](handbook).
+- In the runbook, links to entities go to the catalog, and the diagram is a file next to the page.
+
 **Access**
 
 - As alice, open **Permissions** to see roles, bindings and policies. Bob doesn't have this page.
@@ -83,7 +89,8 @@ Dex and Dagu start and stop with the demo.
 | Path | What it is |
 |---|---|
 | [`kigumi.yml`](kigumi.yml) | The kigumi config, with comments on every plugin |
-| [`git-catalog/`](git-catalog) | Services, APIs and workflows, served from a git repository run.sh creates |
+| [`git-catalog/`](git-catalog) | Services, APIs, workflows and docs, served from a git repository run.sh creates |
+| [`handbook/`](handbook) | The receipts runbook's pages |
 | [`../../catalog-source-fs/examples/catalog/`](../../catalog-source-fs/examples/catalog) | Teams, people and catalog policies, served from a directory |
 | [`policies/`](policies) | Access policies read from files |
 | [`dagu/`](dagu) | The Dagu workflows |

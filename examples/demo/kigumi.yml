@@ -91,7 +91,7 @@ plugins:
             cards: [catalog-api-docs/summary, catalog/metadata]
           - name: services
             match: { kinds: [component], types: [service] }
-            tabs: [catalog/relations, catalog/dependencies, workflows/workflows, catalog-dagu/workflows]
+            tabs: [catalog/relations, catalog/dependencies, workflows/workflows, catalog-dagu/workflows, docs/docs]
             cards:
               - [{ ref: catalog/metadata, width: small }, catalog/related]
               - [catalog-dagu/runs]
@@ -169,6 +169,28 @@ plugins:
         - {type: operations, title: Operations}
       entityTab:                  # which entities get the tab; workflows choose among them
         match: {kinds: [component], types: [service]}
+
+  - name: docs                   # the Docs page, each doc's pages, and the Docs tab
+    run: ../../docs/bin/docs
+    config:
+      featured:                   # first on the Docs page: kigumi's own docs
+        namespaces: [kigumi-system]
+      entityTab:                  # which entities get the tab; it lists the docs that document them
+        match: {kinds: [component, system]}
+
+  - name: docs-source-fs         # the pages of fs: sources (git-catalog/docs.yaml)
+    run: ../../docs-source-fs/bin/docs-source-fs
+    config:
+      roots:                      # relative to this directory
+        kigumi:                   # the kigumi checkout next to this repository
+          path: ../../../kigumi
+          exclude: ["docs/plans/**"]
+        kigumi-plugins:
+          path: ../..
+          exclude: ["docs/plans/**", "examples/*/data/**"]
+        handbook: handbook        # team docs, such as the receipts runbook
+      # include: ["**/*.md", "**/*.png", "**/*.jpg", "**/*.jpeg", "**/*.gif", "**/*.svg", "**/*.webp", "**/mkdocs.yml", "**/mkdocs.yaml"]
+      # exclude: ["**/.env*", "**/*.pem", "**/*.key"]
 
   - name: ui-shell
     run: ../../ui-shell/bin/ui-shell

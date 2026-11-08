@@ -1,0 +1,40 @@
+# Documentation for the docs plugin. Its pages come from docs-source-fs's
+# roots in kigumi.yml: kigumi and kigumi-plugins are the checkouts, as they
+# are; handbook is ./handbook.
+apiVersion: kigumi/v1
+kind: Documentation
+metadata:
+  name: kigumi
+  namespace: kigumi-system      # featured on the Docs page (featured.namespaces)
+  title: kigumi
+  description: The core of kigumi, its configuration and how to write plugins
+spec:
+  type: guide
+  owner: admins
+  source: fs:kigumi
+---
+apiVersion: kigumi/v1
+kind: Documentation
+metadata:
+  name: kigumi-plugins
+  namespace: kigumi-system
+  title: kigumi plugins
+  description: Every first-party plugin and how to configure it
+spec:
+  type: guide
+  owner: admins
+  source: fs:kigumi-plugins
+---
+# On the Docs tab of the services it documents.
+apiVersion: kigumi/v1
+kind: Documentation
+metadata:
+  name: receipts-runbook
+  title: Receipts runbook
+  description: What to do when receipts stop arriving
+spec:
+  type: runbook
+  owner: dev
+  lifecycle: production
+  source: fs:handbook/receipts
+  documents: [receipts, receipts-dev]
