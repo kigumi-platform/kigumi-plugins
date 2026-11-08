@@ -418,6 +418,12 @@ dd {
   overflow-wrap: anywhere;
 }
 
+/* Images no wider than their box, keeping their shape. */
+img {
+  max-width: 100%;
+  height: auto;
+}
+
 /* ---- classes ---- */
 
 .k-card {
@@ -517,6 +523,9 @@ a.k-card:hover {
   border-left: 4px solid var(--k-tone, var(--k-muted));
   border-radius: var(--k-radius);
 }
+
+.k-banner > :first-child { margin-top: 0; }
+.k-banner > :last-child { margin-bottom: 0; }
 
 /* <kigumi-shell tone="..."> paints the top bar for the page, to tell at a
    glance where one is (production, a deprecated thing). The colours are
@@ -621,6 +630,38 @@ kigumi-shell[tone="danger"] {
 }
 
 .k-title > h1 { flex: 1; min-width: 0; margin: 0; overflow-wrap: anywhere; }
+
+/* A side column beside the main one, such as a list of pages:
+   <div class="k-split"><nav>…</nav><div>…</div></div>. The side stays in view
+   as the page scrolls; below 768 px it goes above. */
+.k-split {
+  display: grid;
+  grid-template-columns: minmax(10rem, 15rem) minmax(0, 1fr);
+  gap: 2rem;
+  align-items: start;
+}
+
+.k-split > :first-child {
+  position: sticky;
+  top: calc(var(--k-shell-bar) + 1rem);
+  max-height: calc(100vh - var(--k-shell-bar) - 2rem);
+  overflow: auto;
+}
+
+@media (max-width: 767.98px) {
+  .k-split { grid-template-columns: minmax(0, 1fr); gap: 1rem; }
+  .k-split > :first-child { position: static; max-height: none; }
+}
+
+/* Links down the side, in nested lists for sections; mark the current one
+   aria-current="page". A section without a page of its own is a <details>
+   with its title as the <summary>. */
+.k-nav ul { margin: 0; padding: 0; list-style: none; }
+.k-nav ul ul { margin: 0.1rem 0 0.3rem 0.75rem; padding-left: 0.5rem; border-left: 1px solid var(--k-line); }
+.k-nav a, .k-nav summary { display: block; padding: 0.3rem 0.55rem; font-size: 0.9rem; color: var(--k-muted); border-radius: 6px; }
+.k-nav summary { cursor: pointer; }
+.k-nav a:hover, .k-nav summary:hover { color: var(--k-fg); background: var(--k-soft); text-decoration: none; }
+.k-nav a[aria-current="page"] { color: var(--k-fg); background: var(--k-soft); font-weight: 500; }
 
 /* Links styled as tabs; mark the current one aria-current="page". */
 .k-tabs {
