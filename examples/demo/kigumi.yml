@@ -177,6 +177,8 @@ plugins:
         namespaces: [kigumi-system]
       entityTab:                  # which entities get the tab; it lists the docs that document them
         match: {kinds: [component, system, api]}
+      index:
+        refresh: 10s              # search picks up changed docs this often (default 5m)
 
   - name: docs-source-fs         # the pages of fs: sources (git-catalog/docs.yaml)
     run: ../../docs-source-fs/bin/docs-source-fs

@@ -284,6 +284,11 @@ func docs(u *user) {
 		fail(u, http.MethodGet, "/api/docs/docs?entity=component:default/receipts", "no receipts runbook")
 	}
 	u.get("/api/docs/docs/default/receipts-runbook/page?path=nope", http.StatusNotFound)
+	if hits := searchDocs(u, "restart"); !slices.Contains(hits, "default/receipts-runbook") {
+		fail(u, http.MethodGet, "/api/docs/search?q=restart", "no receipts runbook")
+	}
+	u.get("/docs/?q=restart")
+	u.get("/docs/default/receipts-runbook/-/search?q=restart")
 	u.get("/api/docs/docs?entity=bad", http.StatusBadRequest)
 }
 
@@ -434,6 +439,16 @@ func guestOnly(u *user) {
 	}
 	u.get("/docs/kigumi-system/kigumi/docs/configuration")
 	u.get("/docs/default/receipts-runbook/", http.StatusNotFound)
+	for _, q := range []string{"restart", "configuration"} {
+		for _, d := range searchDocs(u, q) {
+			if !strings.HasPrefix(d, "kigumi-system/") {
+				fail(u, http.MethodGet, "/api/docs/search?q="+q, "finds "+d)
+			}
+		}
+	}
+	if !slices.Contains(searchDocs(u, "configuration"), "kigumi-system/kigumi") {
+		fail(u, http.MethodGet, "/api/docs/search?q=configuration", "does not find kigumi's docs")
+	}
 	u.get("/api/docs/docs?entity="+q("component:default/receipts"), http.StatusNotFound) // an entity it may not read
 }
 
@@ -448,4 +463,27 @@ func violations(u *user) {
 			failures = append(failures, "core counted: "+strings.TrimSpace(line))
 		}
 	}
+}
+
+// searchDocs searches the docs once search has read them all, and lists the
+// docs of the pages found.
+func searchDocs(u *user, q string) []string {
+	var ans struct {
+		Items []struct {
+			Namespace string `json:"namespace"`
+			Name      string `json:"name"`
+		} `json:"items"`
+		Indexing bool `json:"indexing"`
+	}
+	for range 60 {
+		if !u.getJSON("/api/docs/search?q="+url.QueryEscape(q)+"&limit=50", &ans) || !ans.Indexing {
+			break
+		}
+		time.Sleep(time.Second)
+	}
+	var out []string
+	for _, it := range ans.Items {
+		out = append(out, it.Namespace+"/"+it.Name)
+	}
+	return out
 }
