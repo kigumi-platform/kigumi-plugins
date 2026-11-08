@@ -12,6 +12,7 @@ bin/
 /*/catalog-fs
 /*/catalog-source-fs
 /*/catalog-source-git
+/*/docs-source-fs
 /*/permission-rbac
 /*/ui-shell
 /*/workflow-dagu
