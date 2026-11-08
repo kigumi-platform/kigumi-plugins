@@ -7,7 +7,7 @@
 <details class="k-menu">
 <summary aria-label="More actions" title="More actions"><svg aria-hidden="true"><use href="/_kigumi/ui/icons.svg#i-more"/></svg></summary>
 <div>
-{{with .EditURL}}<a href="{{.}}" target="_blank" rel="noopener noreferrer"><svg aria-hidden="true"><use href="/_kigumi/ui/icons.svg#i-edit"/></svg><span class="entity-edit">Edit <span class="k-muted">· {{$.Entity.EditHost}}</span></span></a>
+{{with .EditURL}}<a href="{{.}}" target="_blank" rel="noopener noreferrer" title="Edit on {{$.Entity.EditHost}}"><svg aria-hidden="true"><use href="/_kigumi/ui/icons.svg#i-edit"/></svg>Edit<svg class="entity-edit-out" aria-hidden="true"><use href="/_kigumi/ui/icons.svg#i-external"/></svg></a>
 {{end}}<a href="{{$.Href .}}/source" data-source="{{.Metadata.Name}}"><svg aria-hidden="true"><use href="/_kigumi/ui/icons.svg#i-file"/></svg>View YAML</a>
 <a href="{{$.Href .}}/source?format=json" data-source="{{.Metadata.Name}}"><svg aria-hidden="true"><use href="/_kigumi/ui/icons.svg#i-braces"/></svg>View JSON</a>
 <a href="{{$.Href .}}/source?raw=1" download="{{.Metadata.Name}}.yaml"><svg aria-hidden="true"><use href="/_kigumi/ui/icons.svg#i-download"/></svg>Download YAML</a>

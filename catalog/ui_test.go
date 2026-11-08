@@ -934,7 +934,7 @@ func TestUIEditLink(t *testing.T) {
 	writeFile(t, root, "c.yaml", "apiVersion: kigumi/v1\nkind: Component\nmetadata: {name: plain}\n")
 	configure(t, s, root, "")
 	body := get(s, "/catalog/component/default/editable").Body.String()
-	want := `<a href="https://git.example.com/acme/catalog/edit/main/edit/a.yaml" target="_blank" rel="noopener noreferrer"><svg aria-hidden="true"><use href="/_kigumi/ui/icons.svg#i-edit"/></svg><span class="entity-edit">Edit <span class="k-muted">· git.example.com</span></span></a>`
+	want := `<a href="https://git.example.com/acme/catalog/edit/main/edit/a.yaml" target="_blank" rel="noopener noreferrer" title="Edit on git.example.com"><svg aria-hidden="true"><use href="/_kigumi/ui/icons.svg#i-edit"/></svg>Edit<svg class="entity-edit-out" aria-hidden="true"><use href="/_kigumi/ui/icons.svg#i-external"/></svg></a>`
 	if !strings.Contains(body, want) {
 		t.Errorf("missing %q in\n%s", want, body)
 	}

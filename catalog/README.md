@@ -98,7 +98,7 @@ Add as many as you need. If two sources define the same entity, the first in `ki
 
 ## Entity pages
 
-Each entity has an Overview with its details and relations, a relations graph, its dependencies, and tabs and cards from other plugins. Its menu shows the entity's source as YAML or JSON and, when its source is configured with an `editUrl` (catalog-source-git and catalog-source-fs), an Edit link to its file in your git host. Admins decide how pages look:
+Each entity has an Overview with its details and relations, a relations graph, its dependencies, and tabs and cards from other plugins. Its menu shows the entity's source as YAML or JSON and, when its source is configured with an `editUrl` (catalog-source-git and catalog-source-fs), an Edit link to its file in your git host, opening in a new tab. Admins decide how pages look:
 
 ```yaml
 config:
