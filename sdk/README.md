@@ -5,7 +5,7 @@ optional: the plugin protocol is plain HTTP, and every SDK only wraps it.
 
 | Directory | Module | Packages |
 |---|---|---|
-| [`go/`](go) | `kigumi.sadman.xyz/kigumi-plugins/sdk/go` | `authz`: ask `permission.v1` whether the user may do something, batched and fail-closed; no provider means permissions are off. `logs`: log the way core reads it |
+| [`go/`](go) | `kigumi.sadman.xyz/kigumi-plugins/sdk/go` | `authz`: ask `permission.v1` whether the user may do something, batched and fail-closed; no provider means permissions are off. `logs`: log the way core reads it. `editurl`: edit link patterns for sources |
 
 The plugins in this repository use the Go SDK through a `replace` directive in
 their `go.mod`:
@@ -44,3 +44,17 @@ slog.InfoContext(r.Context(), "entity saved", "ref", ref) // logged with request
 Core reads each line as a record, at its level, and logs it with the plugin's
 name. Log with the request's context so a request can be followed from
 core's log line into the plugin's.
+
+## `editurl`
+
+```go
+p, err := editurl.Parse(cfg.EditURL, "branch", "line") // {path} and the placeholders this source fills
+if err != nil {
+	return fmt.Errorf("invalid editUrl: %w", err)
+}
+doc.EditURL = p.Expand("catalog/teams/org.yaml", map[string]string{"branch": "main", "line": "12"})
+```
+
+A pattern must be an `http` or `https` URL without credentials, contain
+`{path}`, and have its placeholders after the host. Values keep their slashes
+and are otherwise escaped, so they are safe in the path and in the query.
