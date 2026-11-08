@@ -42,6 +42,7 @@ Backstage `catalog-info.yaml` files work as they are.
 | Plugin | What it does |
 |---|---|
 | [docs](docs/README.md) | Documentation pages of catalog Documentation entities: a Docs page, the pages with their navigation, and a tab on the entities they document |
+| [docs-source-git](docs-source-git/README.md) | Serves documentation pages from git repositories on the hosts you allow |
 | [docs-source-fs](docs-source-fs/README.md) | Serves documentation pages from folders |
 
 TechDocs sites with `mkdocs.yml` work as they are.
@@ -89,6 +90,7 @@ flowchart TB
 
     subgraph docsArea["Docs"]
         docs("docs")
+        docsgit("docs-source-git")
         docsfs("docs-source-fs")
     end
 
@@ -104,10 +106,10 @@ flowchart TB
     core --> catalog
     catalog -- "catalog-source.v1" --> srcgit & srcfs
     catalog -- "catalog-entity-ui.v1" --> apidocs & catdagu & workflows & docs
-    docs -- "docs-source.v1" --> docsfs
+    docs -- "docs-source.v1" --> docsgit & docsfs
     workflows -- "workflow.v1" --> wfdagu
     oidc --> idp
-    srcgit --> git
+    srcgit & docsgit --> git
     wfdagu & catdagu --> dagu
 
     classDef user fill:#0ea5e91f,stroke:#0ea5e9,stroke-width:1.5px
@@ -124,7 +126,7 @@ flowchart TB
     class oidc,basic,guest signin
     class catalog,srcgit,srcfs,apidocs catalog
     class workflows,wfdagu,catdagu workflow
-    class docs,docsfs docs
+    class docs,docsgit,docsfs docs
     class rbac,shell,apiref platform
     class idp,git,dagu ext
     style signin fill:#db27770a,stroke:#db277780,stroke-width:1px
