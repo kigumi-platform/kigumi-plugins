@@ -1,8 +1,9 @@
-// Pins Dex, the demo's OpenID Connect provider, as a Go tool. Not a plugin:
-// there is no Makefile here, so the root Makefile skips it. run.sh builds it
-// with `CGO_ENABLED=0 go build github.com/dexidp/dex/cmd/dex` from this
-// directory. github.com/dexidp/dex/api/v2 must stay at the same commit as
-// dex itself, or the build fails.
+// Pins Dex, the demo's OpenID Connect provider, as a Go tool, and holds
+// githttp, which serves the demo's docs repository over HTTP. Not a plugin:
+// there is no Makefile here, so the root Makefile skips it. run.sh builds Dex
+// with `CGO_ENABLED=0 go build github.com/dexidp/dex/cmd/dex` and githttp with
+// `go build ./githttp` from this directory. github.com/dexidp/dex/api/v2 must
+// stay at the same commit as dex itself, or the build fails.
 module kigumi.sadman.xyz/kigumi-plugins/examples/demo/tools
 
 go 1.27.2

@@ -1,0 +1,7 @@
+site_name: Payments API guide
+nav:
+  - Overview: index.md
+  - Getting started: getting-started.md
+  - Reference:
+      - Errors: reference/errors.md
+      - Webhooks: reference/webhooks.md

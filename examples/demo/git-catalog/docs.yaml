@@ -1,6 +1,7 @@
-# Documentation for the docs plugin. Its pages come from docs-source-fs's
+# Documentation for the docs plugin. fs: pages come from docs-source-fs's
 # roots in kigumi.yml: kigumi and kigumi-plugins are the checkouts, as they
-# are; handbook is ./handbook.
+# are; handbook is ./handbook. git: pages come from docs-source-git, here
+# the repository run.sh makes of ./git-docs.
 apiVersion: kigumi/v1
 kind: Documentation
 metadata:
@@ -38,3 +39,16 @@ spec:
   lifecycle: production
   source: fs:handbook/receipts
   documents: [receipts, receipts-dev]
+---
+# A TechDocs-style site: mkdocs.yml sets its navigation. On the API's Docs tab.
+apiVersion: kigumi/v1
+kind: Documentation
+metadata:
+  name: payments-api-guide
+  title: Payments API guide
+  description: Take and refund payments, errors and webhooks
+spec:
+  type: guide
+  owner: dev
+  source: git:http://127.0.0.1:8091/git-docs#payments-guide
+  documents: [api:payments-api]

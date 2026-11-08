@@ -1,0 +1,9 @@
+# Webhooks
+
+The API calls your endpoint when a payment settles or fails.
+
+```json
+{"type": "payment.failed", "payment": "pay_123", "code": "card_declined"}
+```
+
+Answer with any 2xx within ten seconds, or it is sent again later. The codes are those of [Errors](errors.md).

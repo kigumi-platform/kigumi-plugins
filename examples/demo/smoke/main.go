@@ -268,8 +268,8 @@ func docs(u *user) {
 			u.get(d.Href)
 			u.get("/api/docs/docs/" + d.Namespace + "/" + d.Name + "/page?path=")
 		}
-		if len(list.Items) < 3 {
-			fail(u, http.MethodGet, "/api/docs/docs", fmt.Sprintf("%d docs, want the demo's 3", len(list.Items)))
+		if len(list.Items) < 4 {
+			fail(u, http.MethodGet, "/api/docs/docs", fmt.Sprintf("%d docs, want the demo's 4", len(list.Items)))
 		}
 	}
 	for _, p := range []string{"restart", "database", "flow.svg", "-/problems"} {
@@ -278,6 +278,7 @@ func docs(u *user) {
 	u.get("/docs/default/receipts-runbook/nope", http.StatusNotFound)
 	u.get("/docs/default/nope/", http.StatusNotFound)
 	u.get("/docs/kigumi-system/kigumi/docs/configuration")
+	u.get("/docs/default/payments-api-guide/reference/errors") // from git, over HTTP
 	b := u.get("/api/docs/docs?entity=" + q("component:default/receipts"))
 	if !strings.Contains(string(b), "receipts-runbook") {
 		fail(u, http.MethodGet, "/api/docs/docs?entity=component:default/receipts", "no receipts runbook")

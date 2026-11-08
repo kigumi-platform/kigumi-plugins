@@ -87,7 +87,7 @@ plugins:
         layouts:
           - name: apis                   # the definition first, its summary beside the metadata
             match: { kinds: [api] }
-            tabs: [catalog-api-docs/definition]
+            tabs: [catalog-api-docs/definition, docs/docs]
             cards: [catalog-api-docs/summary, catalog/metadata]
           - name: services
             match: { kinds: [component], types: [service] }
@@ -176,7 +176,7 @@ plugins:
       featured:                   # first on the Docs page: kigumi's own docs
         namespaces: [kigumi-system]
       entityTab:                  # which entities get the tab; it lists the docs that document them
-        match: {kinds: [component, system]}
+        match: {kinds: [component, system, api]}
 
   - name: docs-source-fs         # the pages of fs: sources (git-catalog/docs.yaml)
     run: ../../docs-source-fs/bin/docs-source-fs
@@ -197,6 +197,21 @@ plugins:
         - "**/*.yaml"
         - "**/*.go"
         - "**/*.sh"
+      # exclude: ["**/.env*", "**/*.pem", "**/*.key"]
+
+  - name: docs-source-git        # the pages of git: sources, from repositories on allowed hosts
+    run: ../../docs-source-git/bin/docs-source-git
+    config:
+      allowed:
+        - host: 127.0.0.1:8091    # githttp, which run.sh starts: an exact host, so a local address is fine
+          repos: [git-docs]
+          allowHttp: true         # demo only: githttp has no TLS
+        # - host: github.com      # a real setup: your organisation's repositories, private ones with a token
+        #   repos: ["my-org/*"]
+        #   exclude: ["**/drafts/**"]
+        #   credentials: {username: x-access-token, tokenFile: /run/secrets/github-token}
+      interval: 10s               # how soon a commit shows up
+      # include: ["**/*.md", "**/*.png", "**/*.jpg", "**/*.jpeg", "**/*.gif", "**/*.svg", "**/*.webp", "**/mkdocs.yml", "**/mkdocs.yaml"]
       # exclude: ["**/.env*", "**/*.pem", "**/*.key"]
 
   - name: ui-shell
