@@ -288,6 +288,16 @@ func docs(u *user) {
 	u.get("/docs/default/nope/", http.StatusNotFound)
 	u.get("/docs/kigumi-system/kigumi/docs/configuration")
 	u.get("/docs/default/payments-api-guide/reference/errors") // from git, over HTTP
+	// Both docs sources have an editUrl: fs relative to the root, git at the
+	// repository's default branch and under the mkdocs docs_dir.
+	for p, want := range map[string]string{
+		"/docs/default/receipts-runbook/restart":            `href="https://git.example.com/acme/handbook/edit/main/receipts/restart.md"`,
+		"/docs/default/payments-api-guide/reference/errors": `href="https://git.example.com/acme/git-docs/edit/main/payments-guide/docs/reference/errors.md"`,
+	} {
+		if !strings.Contains(string(u.get(p)), want) {
+			fail(u, http.MethodGet, p, "no Edit page link "+want)
+		}
+	}
 	b := u.get("/api/docs/docs?entity=" + q("component:default/receipts"))
 	if !strings.Contains(string(b), "receipts-runbook") {
 		fail(u, http.MethodGet, "/api/docs/docs?entity=component:default/receipts", "no receipts runbook")

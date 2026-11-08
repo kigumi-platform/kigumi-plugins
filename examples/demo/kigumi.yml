@@ -197,7 +197,9 @@ plugins:
         kigumi-plugins:
           path: ../..
           exclude: ["docs/plans/**", "examples/*/data/**", "examples/demo/dex.yml"]
-        handbook: handbook        # team docs, such as the receipts runbook
+        handbook:                 # team docs, such as the receipts runbook
+          path: handbook
+          editUrl: https://git.example.com/acme/handbook/edit/main/{path} # each page's Edit link; demo only, the host is made up
       include:                    # the default pages and images, and the code and config files the READMEs link to, shown as code
         - "**/*.md"
         - "**/*.png"
@@ -215,6 +217,7 @@ plugins:
         - host: 127.0.0.1:8091    # githttp, which run.sh starts: an exact host, so a local address is fine
           repos: [git-docs]
           allowHttp: true         # demo only: githttp has no TLS
+          editUrl: https://git.example.com/acme/{repo}/edit/{ref}/{path} # each page's Edit link; demo only, the host is made up
         # - host: github.com      # a real setup: your organisation's repositories, private ones with a token
         #   repos: ["my-org/*"]
         #   exclude: ["**/drafts/**"]
