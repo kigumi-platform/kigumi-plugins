@@ -161,7 +161,12 @@ func TestDemoGuestPolicies(t *testing.T) {
 		{"guest reads a user", guest, entity("user:default/alice"), false},
 		{"guest reads problems", guest, Check{Permission: "catalog.problems.read"}, false},
 		{"guest opens the catalog", guest, plugin("catalog"), false},
-		{"guest opens the API docs", guest, plugin("api-docs"), false},
+		{"guest opens the API docs", guest, plugin("api-docs"), true}, // kigumi's own docs and APIs
+		{"guest opens the docs", guest, plugin("docs"), true},
+		{"guest reads kigumi's docs", guest, entity("documentation:kigumi-system/kigumi"), true},
+		{"guest reads a team's docs", guest, entity("documentation:default/receipts-runbook"), false},
+		{"guest reads another kigumi-system entity", guest, entity("component:kigumi-system/x"), false},
+		{"guest opens the workflows", guest, plugin("workflows"), false},
 		{"guest opens permission-rbac", guest, plugin("permission-rbac"), false},
 		{"guest opens the home page", guest, plugin("ui-shell"), true},
 		{"guest opens a sign-in plugin", guest, plugin("auth-basic"), true},
