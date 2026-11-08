@@ -32,12 +32,44 @@ func TestParseQuery(t *testing.T) {
 		"再 起動":          {{"再", true}, {"起動", true}}, // a character alone stands for the words it starts
 		"!!":            nil,
 	} {
-		if got := parseQuery(in); !slices.Equal(got, want) {
+		if got := parseQuery(in).terms; !slices.Equal(got, want) {
 			t.Errorf("parseQuery(%q) = %v, want %v", in, got, want)
 		}
 	}
-	if n := len(parseQuery(strings.Repeat("a b c d e f g h i j k l m n o p q r s ", 2))); n != maxQueryTerms {
+	if n := len(parseQuery(strings.Repeat("a b c d e f g h i j k l m n o p q r s ", 2)).terms); n != maxQueryTerms {
 		t.Errorf("%d terms, want %d", n, maxQueryTerms)
+	}
+	if got := parseQuery("データベース 再起動 の db").runs; !slices.Equal(got, []string{"データベース", "再起動"}) {
+		t.Errorf("runs = %q", got) // の is one pair already
+	}
+}
+
+func TestStem(t *testing.T) {
+	for in, want := range map[string]string{
+		"restarting": "restart", "restarted": "restart", "restarts": "restart", "configuration": "configur",
+		"the": "the", "go": "go", "v2": "v2", "café": "café", "再起": "再起",
+	} {
+		if got := stem(in); got != want {
+			t.Errorf("stem(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestEdits(t *testing.T) {
+	for _, tc := range []struct {
+		a, b string
+		want int
+	}{
+		{"database", "database", 0},
+		{"databse", "database", 1},  // left out
+		{"datbaase", "database", 1}, // swapped
+		{"dxtabase", "database", 1}, // changed
+		{"dtbse", "database", 3},    // more than k
+		{"", "abc", 3},
+	} {
+		if got := edits([]rune(tc.a), []rune(tc.b), 2); min(got, 3) != tc.want {
+			t.Errorf("edits(%q, %q) = %d, want %d", tc.a, tc.b, got, tc.want)
+		}
 	}
 }
 
@@ -53,25 +85,26 @@ func TestSnippet(t *testing.T) {
 		}
 		return b.String()
 	}
-	exact := func(w ...string) (out []queryTerm) {
+	stems := func(w ...string) *marks {
+		m := &marks{stems: map[string]bool{}}
 		for _, x := range w {
-			out = append(out, queryTerm{x, false})
+			m.stems[x] = true
 		}
-		return out
+		return m
 	}
 	for _, tc := range []struct {
-		text  string
-		words []queryTerm
-		want  string
+		text string
+		m    *marks
+		want string
 	}{
-		{"Restart the database, then restart it again.", exact("restart"), "[Restart] the database, then [restart] it again."},
-		{"Plugins and plugin tokens.", exact("plugin"), "Plugins and [plugin] tokens."},                         // a whole word
-		{"Configure it. Reconfigure later.", []queryTerm{{"conf", true}}, "[Conf]igure it. Reconfigure later."}, // where a word starts
-		{"データベースを再起動する。", exact("再起", "起動"), "データベースを[再起動]する。"},
-		{"Nothing here.", exact("zebra"), "Nothing here."},
-		{strings.Repeat("word ", 100) + "needle " + strings.Repeat("tail ", 100), exact("needle"), "…" + strings.Repeat("word ", 14) + "[needle]"},
+		{"Restart the database, then restarting it again.", stems("restart"), "[Restart] the database, then [restarting] it again."}, // by stem
+		{"Plugin_name and plugins.", stems("plugin"), "[Plugin]_name and [plugins]."},
+		{"Reconfigure it.", stems("configur"), "Reconfigure it."}, // whole words
+		{"データベースを再起動する。", &marks{cjk: [][]rune{[]rune("再起"), []rune("起動")}}, "データベースを[再起動]する。"},
+		{"Nothing here.", stems("zebra"), "Nothing here."},
+		{strings.Repeat("word ", 100) + "needle " + strings.Repeat("tail ", 100), stems("needl"), "…" + strings.Repeat("word ", 14) + "[needle]"},
 	} {
-		got := marked(snippet(tc.text, tc.words))
+		got := marked(snippet(tc.text, tc.m))
 		if !strings.HasPrefix(got, tc.want) {
 			t.Errorf("snippet(%q) = %q, want it to start %q", tc.text, got, tc.want)
 		}
@@ -117,6 +150,7 @@ func TestSearchRanking(t *testing.T) {
 		"restart.md":  "# Restart\n\nHow to bring the service back.\n\n## Database\n\nRestart the database first.\n",
 		"code.md":     "# Code\n\nSome text.\n\n```sh\nrestart service\n```\n",
 		"ja.md":       "# 運用\n\n## 再起動\n\nデータベースを再起動する手順。\n",
+		"trip.md":     "# 旅\n\n東京へ行く。京都も。\n",
 		"deploy.md":   "# Deploy\n\nShip it.\n",
 		"database.md": "# Database\n\nRestart the database, then the service.\n",
 	})
@@ -144,6 +178,27 @@ func TestSearchRanking(t *testing.T) {
 	}
 	if got := titles("起動"); len(got) != 1 {
 		t.Errorf("起動: %q: part of a Japanese word", got)
+	}
+	if got := titles("restarting"); len(got) != 4 {
+		t.Errorf("restarting: %q: by stem", got)
+	}
+	if got := titles("databse"); len(got) != 2 {
+		t.Errorf("databse: %q: a typo", got)
+	}
+	if got := titles("restrat databse"); len(got) != 2 {
+		t.Errorf("restrat databse: %q: two typos", got)
+	}
+	if got := titles("serv"); len(got) != 4 {
+		t.Errorf("serv: %q: a prefix, not a typo", got)
+	}
+	if got := titles("東京都"); len(got) != 0 {
+		t.Errorf("東京都: %q: its pairs are there, but apart", got)
+	}
+	if got := titles("東京"); !slices.Equal(got, []string{"旅#"}) {
+		t.Errorf("東京: %q", got)
+	}
+	if got := titles("再起動する"); len(got) != 1 {
+		t.Errorf("再起動する: %q", got)
 	}
 	if got := titles("zebra"); len(got) != 0 {
 		t.Errorf("zebra: %q", got)

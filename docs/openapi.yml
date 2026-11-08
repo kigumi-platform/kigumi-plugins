@@ -97,8 +97,9 @@ paths:
       description: >
         The pages with every word of `q`, in the docs the user may read, or
         in one of them, best first, each at the section it matches best.
-        The last word also matches the words it starts, unless `q` ends
-        with a space.
+        English words match their other forms (restarting, restart), the
+        last word also matches the words it starts, unless `q` ends with a
+        space, and a word found nowhere is looked for with a typo or two.
       parameters:
         - name: q
           in: query

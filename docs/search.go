@@ -11,6 +11,8 @@ import (
 	"sync"
 	"time"
 	"unicode"
+
+	"github.com/kljensen/snowball/english"
 )
 
 // Search is an inverted index of the docs' pages, kept in memory and built
@@ -25,6 +27,12 @@ const (
 	maxPrefixTerms = 64 // words a prefix stands for
 	maxResults     = 50
 	snippetRunes   = 220
+
+	// A word of a query with no match also finds the words this many edits
+	// from it (a letter added, left out, changed or two swapped): one for
+	// words of minTypoRunes letters or more, two from minTypo2Runes.
+	minTypoRunes  = 4
+	minTypo2Runes = 8
 
 	// How much a word counts by where it is.
 	weightTitle   = 5
@@ -41,6 +49,11 @@ const (
 // Japanese and Korean, which are indexed as pairs of characters.
 func isCJK(r rune) bool {
 	return unicode.In(r, unicode.Han, unicode.Hiragana, unicode.Katakana, unicode.Hangul) || r == 'ー'
+}
+
+// isWordRune reports whether r is part of a word outside CJK text.
+func isWordRune(r rune) bool {
+	return !isCJK(r) && (unicode.IsLetter(r) || unicode.IsDigit(r) || unicode.IsMark(r))
 }
 
 // fold lowercases r and makes full-width letters and digits plain ones.
@@ -77,7 +90,7 @@ func tokens(s string, emit func(tok string)) {
 		case isCJK(r):
 			endWord()
 			cjk = append(cjk, r)
-		case unicode.IsLetter(r) || unicode.IsDigit(r) || unicode.IsMark(r):
+		case isWordRune(r):
 			endCJK()
 			word = append(word, r)
 		default:
@@ -89,6 +102,17 @@ func tokens(s string, emit func(tok string)) {
 	endCJK()
 }
 
+// stem is what a word is indexed by: an English word its stem, so that
+// "restarting" finds "restart"; any other word itself.
+func stem(w string) string {
+	for i := 0; i < len(w); i++ {
+		if c := w[i]; c < 'a' || c > 'z' {
+			return w
+		}
+	}
+	return english.Stem(w, false)
+}
+
 // queryTerm is a word of a query. A prefix one matches every word it starts:
 // the last word, unless the query ends with a space, so that results come
 // while it is typed, and a CJK character alone.
@@ -97,17 +121,39 @@ type queryTerm struct {
 	prefix bool
 }
 
-func parseQuery(q string) []queryTerm {
-	var out []queryTerm
+// query is a parsed query: its words, and its CJK words, which a page must
+// have as they are, not only their pairs of characters.
+type query struct {
+	terms []queryTerm
+	runs  []string
+}
+
+func parseQuery(q string) query {
+	var out query
 	tokens(q, func(t string) {
-		if len(out) < maxQueryTerms && !slices.ContainsFunc(out, func(o queryTerm) bool { return o.text == t }) {
+		if len(out.terms) < maxQueryTerms && !slices.ContainsFunc(out.terms, func(o queryTerm) bool { return o.text == t }) {
 			r := []rune(t)
-			out = append(out, queryTerm{t, len(r) == 1 && isCJK(r[0])})
+			out.terms = append(out.terms, queryTerm{t, len(r) == 1 && isCJK(r[0])})
 		}
 	})
-	if last := []rune(strings.TrimSpace(q)); len(out) > 0 && len(last) > 0 && len(last) == len([]rune(q)) {
-		out[len(out)-1].prefix = true
+	if last := []rune(strings.TrimSpace(q)); len(out.terms) > 0 && len(last) > 0 && len(last) == len([]rune(q)) {
+		out.terms[len(out.terms)-1].prefix = true
 	}
+	var run []rune
+	endRun := func() {
+		if len(run) > 2 && !slices.Contains(out.runs, string(run)) {
+			out.runs = append(out.runs, string(run))
+		}
+		run = run[:0]
+	}
+	for _, r := range q {
+		if r = fold(r); isCJK(r) {
+			run = append(run, r)
+		} else {
+			endRun()
+		}
+	}
+	endRun()
 	return out
 }
 
@@ -117,8 +163,9 @@ type docIndex struct {
 	etag   string // of the tree it was built from
 	pages  []indexPage
 	secs   []indexSection
-	terms  map[string][]posting
-	vocab  []string // the terms, sorted, for prefixes
+	terms  map[string][]posting // by stem
+	words  []string             // the words as written, sorted, for prefixes and typos
+	stems  map[string]string    // a word's stem, where it differs
 	avgLen float64
 	size   int64
 }
@@ -145,12 +192,13 @@ type posting struct {
 // indexSite indexes a doc's pages, by section: the page's title counts in
 // its first section.
 func indexSite(st *site, source, etag string) *docIndex {
-	x := &docIndex{source: source, etag: etag, terms: map[string][]posting{}}
+	x := &docIndex{source: source, etag: etag, terms: map[string][]posting{}, stems: map[string]string{}}
 	urls := make([]string, 0, len(st.byURL))
 	for u := range st.byURL {
 		urls = append(urls, u)
 	}
 	slices.Sort(urls)
+	words := map[string]bool{}
 	var total float64
 	for _, u := range urls {
 		p := st.byURL[u]
@@ -163,7 +211,14 @@ func indexSite(st *site, source, etag string) *docIndex {
 			var n float32
 			add := func(s string, w float32) {
 				tokens(s, func(t string) {
-					tf[t] += w
+					if !words[t] {
+						words[t] = true
+						if st := stem(t); st != t {
+							x.stems[t] = st
+						}
+						x.size += int64(len(t)) + 32
+					}
+					tf[x.stemOf(t)] += w
 					n += w
 				})
 			}
@@ -189,14 +244,21 @@ func indexSite(st *site, source, etag string) *docIndex {
 			total += float64(n)
 		}
 	}
-	for t := range x.terms {
-		x.vocab = append(x.vocab, t)
+	for w := range words {
+		x.words = append(x.words, w)
 	}
-	slices.Sort(x.vocab)
+	slices.Sort(x.words)
 	if len(x.secs) > 0 {
 		x.avgLen = total / float64(len(x.secs))
 	}
 	return x
+}
+
+func (x *docIndex) stemOf(w string) string {
+	if s, ok := x.stems[w]; ok {
+		return s
+	}
+	return w
 }
 
 // truncateRunes cuts s to at most n bytes, at a character boundary.
@@ -212,22 +274,91 @@ func truncateRunes(s string, n int) string {
 
 func isRuneStart(b byte) bool { return b&0xC0 != 0x80 }
 
-// matches is where a query term is in a doc: tf by section.
-func (x *docIndex) matches(t queryTerm) map[int32]float32 {
+// matches is where a query term is in a doc, tf by section, and the stems it
+// found: its own, those of the words it starts if it is a prefix, or with
+// typos those of the words a typo or two from it.
+func (x *docIndex) matches(t queryTerm, typos bool) (map[int32]float32, []string) {
+	var stems []string
+	switch {
+	case typos:
+		stems = x.near(t.text)
+	default:
+		stems = []string{stem(t.text)}
+		if t.prefix {
+			i := sort.SearchStrings(x.words, t.text)
+			for n := 0; i < len(x.words) && n < maxPrefixTerms && strings.HasPrefix(x.words[i], t.text); i, n = i+1, n+1 {
+				stems = append(stems, x.stemOf(x.words[i]))
+			}
+		}
+	}
 	out := map[int32]float32{}
-	if !t.prefix {
-		for _, p := range x.terms[t.text] {
+	var found []string
+	for _, s := range stems {
+		if slices.Contains(found, s) || len(x.terms[s]) == 0 {
+			continue
+		}
+		found = append(found, s)
+		for _, p := range x.terms[s] {
 			out[p.sec] += p.tf
 		}
-		return out
 	}
-	i := sort.SearchStrings(x.vocab, t.text)
-	for n := 0; i < len(x.vocab) && n < maxPrefixTerms && strings.HasPrefix(x.vocab[i], t.text); i, n = i+1, n+1 {
-		for _, p := range x.terms[x.vocab[i]] {
-			out[p.sec] += p.tf
+	return out, found
+}
+
+// near lists the stems of the words a typo or two from w: none for short
+// words and CJK ones.
+func (x *docIndex) near(w string) []string {
+	rw := []rune(w)
+	if len(rw) < minTypoRunes || slices.ContainsFunc(rw, isCJK) {
+		return nil
+	}
+	k := 1
+	if len(rw) >= minTypo2Runes {
+		k = 2
+	}
+	var out []string
+	for _, c := range x.words {
+		rc := []rune(c)
+		if d := len(rc) - len(rw); d > k || -d > k || c == w {
+			continue
+		}
+		if edits(rw, rc, k) <= k {
+			out = append(out, x.stemOf(c))
 		}
 	}
 	return out
+}
+
+// edits is the number of edits between a and b (letters added, left out,
+// changed, or two next to each other swapped), or more than k once it is
+// more than k.
+func edits(a, b []rune, k int) int {
+	prev2 := make([]int, len(b)+1)
+	prev := make([]int, len(b)+1)
+	cur := make([]int, len(b)+1)
+	for j := range prev {
+		prev[j] = j
+	}
+	for i := 1; i <= len(a); i++ {
+		cur[0] = i
+		low := cur[0]
+		for j := 1; j <= len(b); j++ {
+			cost := 1
+			if a[i-1] == b[j-1] {
+				cost = 0
+			}
+			cur[j] = min(prev[j]+1, cur[j-1]+1, prev[j-1]+cost)
+			if i > 1 && j > 1 && a[i-1] == b[j-2] && a[i-2] == b[j-1] {
+				cur[j] = min(cur[j], prev2[j-2]+1)
+			}
+			low = min(low, cur[j])
+		}
+		if low > k {
+			return k + 1
+		}
+		prev2, prev, cur = prev, cur, prev2
+	}
+	return prev[len(b)]
 }
 
 // searchIndex is the index of every doc, by namespace/name.
@@ -293,20 +424,29 @@ func (x *searchIndex) isReady() bool {
 	return x.ready
 }
 
+// marks is what a snippet marks: the words with the stems found, and the
+// query's CJK words.
+type marks struct {
+	stems map[string]bool
+	cjk   [][]rune
+}
+
 // hit is a page that matches a query, at its best section.
 type hit struct {
 	doc     string // namespace/name
 	page    indexPage
 	section indexSection
-	terms   []queryTerm
+	marks   *marks
 	score   float64
 }
 
 // search finds the pages of the docs in scope (namespace/name) with every
 // word of q, best first. A page's score is, for each word, its best
-// section's; it is shown at the section that matches best.
+// section's; it is shown at the section that matches best. A word that is
+// in none of them is looked for with typos.
 func (x *searchIndex) search(q string, scope []string, limit int) []hit {
-	terms := parseQuery(q)
+	pq := parseQuery(q)
+	terms := pq.terms
 	if len(terms) == 0 {
 		return nil
 	}
@@ -317,6 +457,12 @@ func (x *searchIndex) search(q string, scope []string, limit int) []hit {
 		d   *docIndex
 		m   []map[int32]float32 // by term
 	}
+	mk := &marks{stems: map[string]bool{}}
+	for _, t := range terms {
+		if r := []rune(t.text); isCJK(r[0]) {
+			mk.cjk = append(mk.cjk, r)
+		}
+	}
 	var all []found
 	df := make([]float64, len(terms))
 	var n float64
@@ -326,12 +472,22 @@ func (x *searchIndex) search(q string, scope []string, limit int) []hit {
 			continue
 		}
 		n += float64(len(d.secs))
-		f := found{key, d, make([]map[int32]float32, len(terms))}
+		all = append(all, found{key, d, make([]map[int32]float32, len(terms))})
+	}
+	for _, typos := range []bool{false, true} {
 		for i, t := range terms {
-			f.m[i] = d.matches(t)
-			df[i] += float64(len(f.m[i]))
+			if typos && df[i] > 0 {
+				continue
+			}
+			for _, f := range all {
+				m, stems := f.d.matches(t, typos)
+				f.m[i] = m
+				df[i] += float64(len(m))
+				for _, s := range stems {
+					mk.stems[s] = true
+				}
+			}
 		}
-		all = append(all, f)
 	}
 	idf := make([]float64, len(terms))
 	for i := range terms {
@@ -341,9 +497,8 @@ func (x *searchIndex) search(q string, scope []string, limit int) []hit {
 	var out []hit
 	for _, f := range all {
 		type pageScore struct {
-			best    []float64 // by term
-			secs    map[int32]float64
-			bestSec int32
+			best []float64 // by term
+			secs map[int32]float64
 		}
 		pages := map[int32]*pageScore{}
 		for i := range terms {
@@ -361,7 +516,7 @@ func (x *searchIndex) search(q string, scope []string, limit int) []hit {
 			}
 		}
 		for pi, ps := range pages {
-			if slices.Contains(ps.best, 0) {
+			if slices.Contains(ps.best, 0) || !hasRuns(f.d, pi, ps.secs, pq.runs) {
 				continue // not every word
 			}
 			var score float64
@@ -374,7 +529,7 @@ func (x *searchIndex) search(q string, scope []string, limit int) []hit {
 					best, bestScore = si, sc
 				}
 			}
-			out = append(out, hit{f.key, f.d.pages[pi], f.d.secs[best], terms, score})
+			out = append(out, hit{f.key, f.d.pages[pi], f.d.secs[best], mk, score})
 		}
 	}
 	slices.SortFunc(out, func(a, b hit) int {
@@ -392,49 +547,65 @@ func (x *searchIndex) search(q string, scope []string, limit int) []hit {
 	return out[:min(len(out), limit)]
 }
 
+// hasRuns reports whether the page has each CJK word of the query as it is,
+// in its title or a section the query matches: its pairs of characters
+// alone may be apart.
+func hasRuns(d *docIndex, page int32, secs map[int32]float64, runs []string) bool {
+	if len(runs) == 0 {
+		return true
+	}
+	texts := []string{strings.Map(fold, d.pages[page].title)}
+	for si := range secs {
+		s := d.secs[si]
+		texts = append(texts, strings.Map(fold, s.heading+"\n"+s.text))
+	}
+	for _, r := range runs {
+		if !slices.ContainsFunc(texts, func(t string) bool { return strings.Contains(t, r) }) {
+			return false
+		}
+	}
+	return true
+}
+
 // snippetPart is a piece of a snippet; the words searched for are marked.
 type snippetPart struct {
 	Text string `json:"text"`
 	Mark bool   `json:"mark,omitempty"`
 }
 
-// snippet is the text around the first of terms in text, with each of them
-// marked; the start of text when none is in it. Outside CJK text a term marks
-// a whole word, or where one starts for a prefix.
-func snippet(text string, terms []queryTerm) []snippetPart {
+// snippet is the text around the first word m marks, with each of them
+// marked; the start of text when none is in it.
+func snippet(text string, m *marks) []snippetPart {
 	rs := []rune(text)
 	low := make([]rune, len(rs))
 	for i, r := range rs {
 		low[i] = fold(r)
 	}
-	ws := make([][]rune, len(terms))
-	for i, t := range terms {
-		ws[i] = []rune(t.text)
-	}
-	wordRune := func(i int) bool {
-		return i >= 0 && i < len(low) && !isCJK(low[i]) && (unicode.IsLetter(low[i]) || unicode.IsDigit(low[i]))
-	}
-	at := func(i int) int { // the length of the longest term at i, 0 for none
-		cjk := isCJK(low[i])
-		if !cjk && wordRune(i-1) {
-			return 0
+	marked := make([]bool, len(rs)) // CJK words overlap
+	for i := 0; i < len(low); {
+		if isWordRune(low[i]) {
+			j := i
+			for j < len(low) && isWordRune(low[j]) {
+				j++
+			}
+			if j-i <= maxTokenRunes && m.stems[stem(string(low[i:j]))] {
+				for k := i; k < j; k++ {
+					marked[k] = true
+				}
+			}
+			i = j
+			continue
 		}
-		n := 0
-		for k, w := range ws {
-			e := i + len(w)
-			if len(w) > n && e <= len(low) && slices.Equal(low[i:e], w) && (cjk || terms[k].prefix || !wordRune(e)) {
-				n = len(w)
+		for _, w := range m.cjk {
+			if e := i + len(w); e <= len(low) && slices.Equal(low[i:e], w) {
+				for k := i; k < e; k++ {
+					marked[k] = true
+				}
 			}
 		}
-		return n
+		i++
 	}
-	first := -1
-	for i := range low {
-		if at(i) > 0 {
-			first = i
-			break
-		}
-	}
+	first := slices.Index(marked, true)
 	start := 0
 	if first > snippetRunes/3 {
 		start = first - snippetRunes/3
@@ -454,12 +625,6 @@ func snippet(text string, terms []queryTerm) []snippetPart {
 			}
 		}
 	}
-	marked := make([]bool, end-start) // words overlap in CJK text
-	for i := start; i < end; i++ {
-		for n := range min(at(i), end-i) {
-			marked[i-start+n] = true
-		}
-	}
 	var out []snippetPart
 	addPart := func(s string, mark bool) {
 		if s == "" {
@@ -476,10 +641,10 @@ func snippet(text string, terms []queryTerm) []snippetPart {
 	}
 	for i := start; i < end; {
 		j := i
-		for j < end && marked[j-start] == marked[i-start] {
+		for j < end && marked[j] == marked[i] {
 			j++
 		}
-		addPart(string(rs[i:j]), marked[i-start])
+		addPart(string(rs[i:j]), marked[i])
 		i = j
 	}
 	if end < len(rs) {
@@ -587,7 +752,7 @@ func (s *server) find(prefix, q string, docs []*entity, limit int) []searchResul
 		if h.section.id != "" {
 			href += "#" + url.PathEscape(h.section.id)
 		}
-		out = append(out, searchResult{e.Metadata.Namespace, e.Metadata.Name, e.title(), h.page.title, h.section.heading, href, snippet(h.section.text, h.terms)})
+		out = append(out, searchResult{e.Metadata.Namespace, e.Metadata.Name, e.title(), h.page.title, h.section.heading, href, snippet(h.section.text, h.marks)})
 	}
 	return out
 }
