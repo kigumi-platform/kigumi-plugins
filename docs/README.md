@@ -58,7 +58,7 @@ Users who may read the entity may read its pages.
 ## Writing pages
 
 - A folder's page is its `index.md` or `README.md`. A page's title is its first `#` heading, else its file name.
-- Relative links work as on GitHub; `/` starts at the doc's folder.
+- Relative links work as on GitHub; `/` starts at the doc's folder. A link to another file the source serves, such as a config example, shows it as code, with a link to the file itself; a folder without a page lists what is in it.
 - `doc:name`, `doc:namespace/name` and `doc:namespace/name/path.md#anchor` link to other docs.
 - `entity:kind:name` and `entity:kind:namespace/name` link to catalog entities. As in the catalog, the namespace is `default` unless given.
 - With `mkdocs.yml`, pages are in its `docs_dir` (`docs` by default) and its `nav` is the navigation.

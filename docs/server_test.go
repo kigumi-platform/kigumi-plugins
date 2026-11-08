@@ -71,6 +71,8 @@ func newWorld(t *testing.T) *world {
 			"notes/one.md":        "# One\n",
 			"img/logo.png":        "PNG",
 			"page.html":           "<script>alert(1)</script>",
+			"config/example.yaml": "key: <value>\n",
+			"config/blob.bin":     "\x00\x01binary",
 		},
 		"fs:handbook/receipts": {"README.md": "# Receipts runbook\n\nRestart the [service](entity:component:receipts).\n"},
 		"fs:handbook/mk": {
@@ -297,11 +299,25 @@ func TestFiles(t *testing.T) {
 	if csp := rec.Header().Get("Content-Security-Policy"); !strings.Contains(csp, "sandbox") {
 		t.Errorf("file CSP = %q", csp)
 	}
-	// HTML from a source is never served as HTML.
+	// HTML from a source is never served as HTML: it is shown as code, or
+	// served as text.
 	rec = wd.get("/docs/kigumi-system/handbook/page.html")
+	mustContain(t, "page.html", rec.Body.String(), "<code>&lt;script&gt;alert(1)&lt;/script&gt;</code>", `href="/docs/kigumi-system/handbook/page.html?raw"`)
+	mustNotContain(t, "page.html", rec.Body.String(), "<script>alert")
+	rec = wd.get("/docs/kigumi-system/handbook/page.html?raw")
 	if rec.Code != 200 || !strings.HasPrefix(rec.Header().Get("Content-Type"), "text/plain") {
-		t.Fatalf("page.html: %d %q", rec.Code, rec.Header().Get("Content-Type"))
+		t.Fatalf("page.html raw: %d %q", rec.Code, rec.Header().Get("Content-Type"))
 	}
+	// A text file is code on a page of the doc; a binary is a download.
+	rec = wd.get("/docs/kigumi-system/handbook/config/example.yaml")
+	mustContain(t, "example.yaml", rec.Body.String(), "<code>key: &lt;value&gt;\n</code>", ">Handbook</a>")
+	rec = wd.get("/docs/kigumi-system/handbook/config/blob.bin")
+	if rec.Header().Get("Content-Type") != "application/octet-stream" || rec.Header().Get("Content-Disposition") != "attachment" {
+		t.Fatalf("blob.bin: %q %q", rec.Header().Get("Content-Type"), rec.Header().Get("Content-Disposition"))
+	}
+	// A folder of files only lists them.
+	rec = wd.get("/docs/kigumi-system/handbook/config/")
+	mustContain(t, "config/", rec.Body.String(), `<a href="/docs/kigumi-system/handbook/config/example.yaml">example.yaml</a>`)
 	if rec := wd.get("/docs/kigumi-system/handbook/img/other.png"); rec.Code != 404 {
 		t.Fatalf("a file the source does not list: %d", rec.Code)
 	}

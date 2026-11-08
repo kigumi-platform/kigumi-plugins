@@ -8,6 +8,7 @@
   </aside>
   <article class="doc-body">
     {{if .HTML}}<div class="doc-content">{{.HTML}}</div>
+    {{else if .Code}}<div class="doc-content"><h1>{{.Title}}</h1><p><a href="{{.RawHref}}">Raw</a></p><pre class="doc-code"><code>{{.Code}}</code></pre></div>
     {{else}}<h1>{{.Title}}</h1>
       {{if .Folder}}<ul class="doc-folder">{{range .Folder}}<li>{{if .Href}}<a href="{{.Href}}">{{.Title}}</a>{{else}}{{.Title}}{{end}}</li>{{end}}</ul>
       {{else}}<p class="k-muted">This folder has no pages.</p>{{end}}

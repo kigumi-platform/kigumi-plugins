@@ -16,6 +16,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode/utf8"
 )
 
 //go:embed web templates
@@ -216,7 +217,7 @@ func (s *server) docPage(w http.ResponseWriter, r *http.Request, v *view, identi
 	switch {
 	case p != nil:
 	case st.files[rest] && !isPage(rest):
-		s.serveFile(w, r, d, rest)
+		s.showFile(w, r, v, identity, d, rest)
 		return
 	case st.pages[rest] != nil: // a link to the .md file itself
 		http.Redirect(w, r, st.href(st.pages[rest].url), http.StatusMovedPermanently)
@@ -243,6 +244,8 @@ type pageView struct {
 	TOC          []heading
 	Nav          []*navView
 	Folder       []*navView // a folder without a page: what is in it
+	Code         string     // a text file, shown as code
+	RawHref      string
 	Backlinks    []link
 	Broken       []string
 	Problems     int
@@ -280,11 +283,17 @@ func (s *server) showPage(w http.ResponseWriter, r *http.Request, v *view, ident
 		pv.Broken = p.broken
 	} else {
 		pv.Title = titleOf(at)
-		pv.Folder = navViews(st, st.folderNav(at), at)
+		pv.Folder = navViews(st, st.folderListing(at), at)
 	}
-	// Folders between the doc and the page.
+	s.showIn(w, v, d, pv, at)
+}
+
+// showIn shows pv, the page, folder or file at at, with the folders between
+// the doc and it in the breadcrumbs.
+func (s *server) showIn(w http.ResponseWriter, v *view, d *doc, pv *pageView, at string) {
+	st := d.site
 	dir := strings.TrimSuffix(at, "/")
-	if p != nil && !strings.HasSuffix(p.url, "/") {
+	if !strings.HasSuffix(at, "/") {
 		dir = path.Dir(at)
 	}
 	var crumbs []link
@@ -309,6 +318,30 @@ func (s *server) showPage(w http.ResponseWriter, r *http.Request, v *view, ident
 	s.render(w, http.StatusOK, "page.html", v)
 }
 
+// maxCodeBytes is the largest text file shown as code; larger ones are served
+// as they are.
+const maxCodeBytes = 1 << 20
+
+// showFile shows a text file the doc links to, such as a config example, as
+// code on a page of the doc; an image, a binary or a large file, and any
+// file asked for with ?raw, as itself.
+func (s *server) showFile(w http.ResponseWriter, r *http.Request, v *view, identity string, d *doc, rel string) {
+	c, err := s.fetchFile(r.Context(), d.provider, d.entity.spec("source"), d.site.root+rel)
+	if err != nil {
+		http.Error(w, "the file cannot be read", http.StatusBadGateway)
+		return
+	}
+	if isImage(rel) || r.URL.Query().Has("raw") || len(c.body) > maxCodeBytes || !utf8.Valid(c.body) || bytes.IndexByte(c.body, 0) >= 0 {
+		serveFile(w, rel, c)
+		return
+	}
+	st := d.site
+	pv := &pageView{Doc: s.head(r, identity, d), Title: path.Base(rel), Code: string(c.body), RawHref: st.href(rel) + "?raw",
+		Problems: len(st.problems), ProblemsHref: st.base + "-/problems"}
+	pv.Nav = navViews(st, st.nav, rel)
+	s.showIn(w, v, d, pv, rel)
+}
+
 // navViews marks the current page and opens the sections it is in.
 func navViews(st *site, items []*navItem, at string) []*navView {
 	var out []*navView
@@ -317,7 +350,7 @@ func navViews(st *site, items []*navItem, at string) []*navView {
 		switch {
 		case it.External:
 			nv.Href = it.URL
-		case it.Page != nil:
+		case it.Page != nil || it.URL != "":
 			nv.Href = st.href(it.URL)
 			nv.Current = it.URL == at
 		}
@@ -361,16 +394,19 @@ func refName(ref string) string {
 	return ref
 }
 
-// serveFile passes on a file of the doc's source, such as an image.
-func (s *server) serveFile(w http.ResponseWriter, r *http.Request, d *doc, rel string) {
-	c, err := s.fetchFile(r.Context(), d.provider, d.entity.spec("source"), d.site.root+rel)
-	if err != nil {
-		http.Error(w, "the file cannot be read", http.StatusBadGateway)
-		return
-	}
+// serveFile passes on a file of the doc's source, such as an image. Markup
+// other than SVG is served as text, and a binary that is not an image as a
+// download.
+func serveFile(w http.ResponseWriter, rel string, c *call) {
 	ctype := c.header.Get("Content-Type")
-	if mt, _, _ := mime.ParseMediaType(ctype); mt == "" || mt == "text/html" || strings.HasSuffix(mt, "+xml") && mt != "image/svg+xml" || mt == "application/xhtml+xml" {
+	mt, _, _ := mime.ParseMediaType(ctype)
+	switch {
+	case isImage(rel) && strings.HasPrefix(mt, "image/"):
+	case utf8.Valid(c.body) && bytes.IndexByte(c.body, 0) < 0:
 		ctype = "text/plain; charset=utf-8"
+	default:
+		ctype = "application/octet-stream"
+		w.Header().Set("Content-Disposition", "attachment")
 	}
 	h := w.Header()
 	h.Set("Content-Type", ctype)

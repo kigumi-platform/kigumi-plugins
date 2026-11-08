@@ -187,9 +187,16 @@ plugins:
           exclude: ["docs/plans/**"]
         kigumi-plugins:
           path: ../..
-          exclude: ["docs/plans/**", "examples/*/data/**"]
+          exclude: ["docs/plans/**", "examples/*/data/**", "examples/demo/dex.yml"]
         handbook: handbook        # team docs, such as the receipts runbook
-      # include: ["**/*.md", "**/*.png", "**/*.jpg", "**/*.jpeg", "**/*.gif", "**/*.svg", "**/*.webp", "**/mkdocs.yml", "**/mkdocs.yaml"]
+      include:                    # the default pages and images, and the code and config files the READMEs link to, shown as code
+        - "**/*.md"
+        - "**/*.png"
+        - "**/*.svg"
+        - "**/*.yml"
+        - "**/*.yaml"
+        - "**/*.go"
+        - "**/*.sh"
       # exclude: ["**/.env*", "**/*.pem", "**/*.key"]
 
   - name: ui-shell

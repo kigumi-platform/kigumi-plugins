@@ -33,7 +33,7 @@ type site struct {
 	pages    map[string]*page // by file, relative to root
 	byURL    map[string]*page // by URL, relative to base
 	files    map[string]bool  // every file served, relative to root
-	folders  map[string]bool  // every folder with a page in it, "a/b/"
+	folders  map[string]bool  // every folder with a file in it, "a/b/"
 	nav      []*navItem       // the site's navigation
 	problems []brokenLink     // links to nothing, by page
 	notes    []string         // what was left out, for the problems page
@@ -186,11 +186,11 @@ func buildSite(ctx context.Context, base, revision string, tree []treeFile, fetc
 			}
 			total += f.Size
 			pageFiles = append(pageFiles, rel)
-			for d := path.Dir(rel); d != "."; d = path.Dir(d) {
-				s.folders[d+"/"] = true
-			}
 		}
 		s.files[rel] = true
+		for d := path.Dir(rel); d != "."; d = path.Dir(d) {
+			s.folders[d+"/"] = true
+		}
 	}
 	urls := pageURLs(pageFiles)
 	for _, f := range pageFiles {
@@ -354,4 +354,48 @@ func (s *site) navPage(title, target string) *navItem {
 		title = p.title
 	}
 	return &navItem{Title: title, URL: p.url, Page: p}
+}
+
+// folderListing is what is right inside dir, for a folder without a page of
+// its own: its pages, then its folders, then its other files.
+func (s *site) folderListing(dir string) []*navItem {
+	var pages, folders, files []*navItem
+	seenDir := map[string]bool{}
+	for f := range s.files {
+		rest, ok := strings.CutPrefix(f, dir)
+		if !ok {
+			continue
+		}
+		if sub, _, nested := strings.Cut(rest, "/"); nested {
+			if !seenDir[sub] {
+				seenDir[sub] = true
+				u := dir + sub + "/"
+				item := &navItem{Title: titleOf(u), URL: u}
+				if idx := s.byURL[u]; idx != nil {
+					item.Title, item.Page = idx.title, idx
+				}
+				folders = append(folders, item)
+			}
+			continue
+		}
+		if p := s.pages[f]; p != nil {
+			pages = append(pages, &navItem{Title: p.title, URL: p.url, Page: p})
+			continue
+		}
+		files = append(files, &navItem{Title: rest, URL: f})
+	}
+	byTitle := func(a, b *navItem) int { return strings.Compare(strings.ToLower(a.Title), strings.ToLower(b.Title)) }
+	for _, l := range [][]*navItem{pages, folders, files} {
+		slices.SortFunc(l, byTitle)
+	}
+	return slices.Concat(pages, folders, files)
+}
+
+// isImage reports whether p is an image, served as itself.
+func isImage(p string) bool {
+	switch strings.ToLower(path.Ext(p)) {
+	case ".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp", ".avif", ".ico":
+		return true
+	}
+	return false
 }
