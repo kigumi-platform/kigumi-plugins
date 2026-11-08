@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"crypto/subtle"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -15,6 +16,8 @@ import (
 	"path"
 	"strings"
 	"sync"
+
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/editurl"
 )
 
 const (
@@ -123,6 +126,7 @@ func parseConfig(raw []byte) (*config, error) {
 			var obj struct {
 				Path    string   `json:"path"`
 				Exclude []string `json:"exclude"`
+				EditURL *string  `json:"editUrl"`
 			}
 			dec := json.NewDecoder(bytes.NewReader(raw))
 			dec.DisallowUnknownFields()
@@ -133,6 +137,13 @@ func parseConfig(raw []byte) (*config, error) {
 				return nil, err
 			}
 			r.Path, r.Exclude = obj.Path, obj.Exclude
+			if obj.EditURL != nil {
+				p, err := editurl.Parse(*obj.EditURL)
+				if err != nil {
+					return nil, fmt.Errorf("invalid roots.%s.editUrl: %w", name, err)
+				}
+				r.Edit = p
+			}
 		}
 		if r.Path == "" {
 			return nil, fmt.Errorf("invalid root %s: path is required", name)
@@ -236,7 +247,10 @@ func (s *server) handleTree(w http.ResponseWriter, r *http.Request) {
 		writeSrcError(w, err)
 		return
 	}
-	etag := `"` + revision + `"`
+	edit := f.editURL()
+	// The ETag covers the edit link too, which a config change can move.
+	sum := sha256.Sum256([]byte(revision + "\x00" + edit))
+	etag := `"` + hex.EncodeToString(sum[:16]) + `"`
 	w.Header().Set("ETag", etag)
 	if etagMatches(r.Header.Get("If-None-Match"), etag) {
 		w.WriteHeader(http.StatusNotModified)
@@ -248,6 +262,9 @@ func (s *server) handleTree(w http.ResponseWriter, r *http.Request) {
 	out := map[string]any{"revision": revision, "files": files}
 	if truncated {
 		out["truncated"] = true
+	}
+	if edit != "" {
+		out["editUrl"] = edit
 	}
 	writeJSON(w, http.StatusOK, out)
 }
@@ -330,7 +347,7 @@ func (s *server) handleManifest(w http.ResponseWriter, r *http.Request) {
 			"properties": map[string]any{
 				"roots": map[string]any{
 					"type": "object", "minProperties": 1,
-					"description":   "The folders Documentation entities may point into, by name: fs:<name>/<folder>. Each is a path, or {path, exclude}",
+					"description":   "The folders Documentation entities may point into, by name: fs:<name>/<folder>. Each is a path, or {path, exclude, editUrl}",
 					"propertyNames": map[string]any{"pattern": rootNameRE.String()},
 					"additionalProperties": map[string]any{
 						"oneOf": []any{
@@ -340,6 +357,7 @@ func (s *server) handleManifest(w http.ResponseWriter, r *http.Request) {
 								"properties": map[string]any{
 									"path":    map[string]any{"type": "string", "minLength": 1},
 									"exclude": patterns([]string{}, "Added to exclude for this root"),
+									"editUrl": map[string]any{"type": "string", "description": "Where the root's files are edited, when it is a checkout of a repository, as a pattern such as https://github.com/acme/handbook/edit/main/{path}: {path} is the file relative to the root"},
 								},
 							},
 						},

@@ -140,6 +140,10 @@ func TestConfig(t *testing.T) {
 		{`{"roots":{"handbook":"/srv"},"include":[]}`, false},
 		{`{"roots":{"handbook":"/srv"},"include":[""]}`, false},
 		{`{"roots":{"handbook":"/srv"},"other":1}`, false},
+		{`{"roots":{"handbook":{"path":"/srv","editUrl":"https://h/edit/main/{path}"}}}`, true},
+		{`{"roots":{"handbook":{"path":"/srv","editUrl":"https://h/edit/main/"}}}`, false},
+		{`{"roots":{"handbook":{"path":"/srv","editUrl":"https://h/edit/{branch}/{path}"}}}`, false},
+		{`{"roots":{"handbook":{"path":"/srv","editUrl":"javascript:x//{path}"}}}`, false},
 	} {
 		rec := call(newServer(testToken), "PUT", "/_kigumi/config", tc.cfg, testToken)
 		if (rec.Code == http.StatusNoContent) != tc.ok {
@@ -178,6 +182,46 @@ func TestTreeETag(t *testing.T) {
 	write(t, dir, "payments/new.md", "# New\n")
 	if rec := call(s, "GET", src, "", testToken, "If-None-Match", etag); rec.Code != http.StatusOK || rec.Header().Get("ETag") == etag {
 		t.Fatalf("changed: %d", rec.Code)
+	}
+}
+
+func TestTreeEditURL(t *testing.T) {
+	dir := t.TempDir()
+	write(t, dir, "pay ments/README.md", "# Payments\n")
+	s := newServer(testToken)
+	cfg := func(edit string) {
+		t.Helper()
+		if err := s.applyConfig([]byte(`{"roots":{"handbook":{"path":` + jsonString(dir) + edit + `}}}`)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	editURL := func(source string) (string, string) {
+		t.Helper()
+		rec := call(s, "GET", "/_kigumi/cap/docs-source.v1/tree?source="+url.QueryEscape(source), "", testToken)
+		var out struct {
+			EditURL *string `json:"editUrl"`
+		}
+		json.Unmarshal(rec.Body.Bytes(), &out)
+		if out.EditURL == nil {
+			return "<none>", rec.Header().Get("ETag")
+		}
+		return *out.EditURL, rec.Header().Get("ETag")
+	}
+	cfg("")
+	got, plain := editURL("fs:handbook/pay ments")
+	if got != "<none>" {
+		t.Fatalf("no editUrl configured: %s", got)
+	}
+	cfg(`,"editUrl":"https://github.com/acme/handbook/edit/main/{path}"`)
+	got, etag := editURL("fs:handbook/pay ments")
+	if got != "https://github.com/acme/handbook/edit/main/pay%20ments/{path}" {
+		t.Fatalf("folder: %s", got)
+	}
+	if etag == plain {
+		t.Fatal("ETag did not change with the editUrl")
+	}
+	if got, _ := editURL("fs:handbook"); got != "https://github.com/acme/handbook/edit/main/{path}" {
+		t.Fatalf("root: %s", got)
 	}
 }
 

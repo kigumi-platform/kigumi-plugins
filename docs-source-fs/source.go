@@ -15,6 +15,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/editurl"
 )
 
 const (
@@ -32,7 +34,8 @@ var (
 // fs:<name>/<folder>.
 type root struct {
 	Path    string
-	Exclude []string // added to the config's exclude
+	Exclude []string         // added to the config's exclude
+	Edit    *editurl.Pattern // where its files are edited; nil when nowhere
 }
 
 // srcError is an answer other than 200, as the contract names it.
@@ -129,6 +132,19 @@ func (c *config) admits(f *folder, rel string) bool {
 		}
 	}
 	return false
+}
+
+// editURL is where f's files are edited, as the contract's pattern: {path}
+// relative to f. Empty when its root has no editUrl.
+func (f *folder) editURL() string {
+	if f.root.Edit == nil {
+		return ""
+	}
+	prefix := ""
+	if f.sub != "" {
+		prefix = f.sub + "/"
+	}
+	return f.root.Edit.Bind(prefix, nil)
 }
 
 // file is one file a tree lists.
