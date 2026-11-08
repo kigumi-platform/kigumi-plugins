@@ -59,7 +59,7 @@ Every link is a normal full page load; the shell only makes it look smooth:
 
 Icon names for `ui.nav.icon` and an auth plugin's `icon`: `home`, `list`, `shield`, `users`, `user`, `settings`, `box`, `book`, `code`, `database`, `git-branch`, `rocket`, `chart`, `key`, `lock`, `search`, `server`, `cloud`, `file`, `layers`. On a nav item an unknown name shows the label's first letter; an auth plugin rejects it.
 
-Besides these the sprite has `more`, `braces`, `copy`, `check` and `download` for pages (`<svg><use href="/_kigumi/ui/icons.svg#i-more"/></svg>`).
+Besides these the sprite has `more`, `braces`, `copy`, `check`, `download`, `link` and `external` for pages (`<svg><use href="/_kigumi/ui/icons.svg#i-more"/></svg>`).
 
 ## Served files
 
