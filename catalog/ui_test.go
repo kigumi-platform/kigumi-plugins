@@ -892,3 +892,36 @@ func TestListDefaultsConfig(t *testing.T) {
 		}
 	}
 }
+
+func TestUILinks(t *testing.T) {
+	s, _ := newTestServer(t)
+	root := t.TempDir()
+	writeFile(t, root, "links.yaml", `apiVersion: kigumi/v1
+kind: Component
+metadata:
+  name: linked
+  links:
+    - {url: "https://github.com/acme/linked?a=1&b=2", title: Source, icon: git-branch}
+    - {url: "https://grafana.acme.example/d/linked"}
+---
+apiVersion: kigumi/v1
+kind: Component
+metadata: {name: unlinked}
+`)
+	configure(t, s, root, "")
+	body := get(s, "/catalog/component/default/linked").Body.String()
+	for _, want := range []string{
+		`<section class="card card-medium" aria-label="Links">`,
+		`<a href="https://github.com/acme/linked?a=1&amp;b=2" target="_blank" rel="noopener noreferrer"><svg aria-hidden="true"><use href="/_kigumi/ui/icons.svg#i-git-branch"/></svg><span>Source</span>`,
+		`<span class="k-muted">github.com</span>`,
+		// No title: the host is the title, and is not repeated.
+		`<use href="/_kigumi/ui/icons.svg#i-link"/></svg><span>grafana.acme.example</span><svg class="entity-link-out" aria-hidden="true"><use href="/_kigumi/ui/icons.svg#i-external"/></svg></a></li>`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("missing %q in\n%s", want, body)
+		}
+	}
+	if body := get(s, "/catalog/component/default/unlinked").Body.String(); strings.Contains(body, `aria-label="Links"`) {
+		t.Error("an entity without links has a Links card")
+	}
+}

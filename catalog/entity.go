@@ -2,8 +2,10 @@ package main
 
 import (
 	"fmt"
+	"net/url"
 	"regexp"
 	"strings"
+	"unicode/utf8"
 
 	"gopkg.in/yaml.v3"
 )
@@ -31,7 +33,118 @@ type Metadata struct {
 	Annotations map[string]string `json:"annotations" yaml:"annotations"`
 	Tags        []string          `json:"tags" yaml:"tags"`
 	// Access is kept verbatim: permission providers read resource-side grants from it.
-	Access any `json:"access,omitempty" yaml:"access,omitempty"`
+	Access any    `json:"access,omitempty" yaml:"access,omitempty"`
+	Links  []Link `json:"links,omitempty" yaml:"links,omitempty"`
+}
+
+// Link is a link from an entity to something outside the catalog, such as
+// its repository or a dashboard (metadata.links, as Backstage's).
+type Link struct {
+	URL   string `json:"url" yaml:"url"`
+	Title string `json:"title,omitempty" yaml:"title,omitempty"`
+	Icon  string `json:"icon,omitempty" yaml:"icon,omitempty"`
+	Type  string `json:"type,omitempty" yaml:"type,omitempty"`
+}
+
+const (
+	maxLinks     = 50
+	maxLinkTitle = 200
+	maxLinkType  = 64
+	maxLinkURL   = 2048
+)
+
+// linkIcons are the icons a link may name: kigumi's nav icons and "link",
+// the default.
+var linkIcons = map[string]bool{"link": true, "home": true, "list": true, "shield": true, "users": true,
+	"user": true, "settings": true, "box": true, "book": true, "code": true, "database": true,
+	"git-branch": true, "rocket": true, "chart": true, "key": true, "lock": true, "search": true,
+	"server": true, "cloud": true, "file": true, "layers": true}
+
+// decodeLinks reads metadata.links. A link that cannot be used is left out,
+// and a field that cannot be is left empty; each with a problem, while the
+// entity loads.
+func decodeLinks(v any) ([]Link, []string) {
+	if v == nil {
+		return nil, nil
+	}
+	list, ok := v.([]any)
+	if !ok {
+		return nil, []string{"metadata.links must be a list"}
+	}
+	var (
+		links []Link
+		probs []string
+	)
+	if len(list) > maxLinks {
+		probs = append(probs, fmt.Sprintf("metadata.links has %d links; using the first %d", len(list), maxLinks))
+		list = list[:maxLinks]
+	}
+	for i, item := range list {
+		at := fmt.Sprintf("metadata.links[%d]", i)
+		m, ok := item.(map[string]any)
+		if !ok {
+			probs = append(probs, at+" must be a mapping")
+			continue
+		}
+		field := func(key string) string {
+			switch s := m[key].(type) {
+			case nil:
+				return ""
+			case string:
+				return strings.TrimSpace(s)
+			default:
+				probs = append(probs, fmt.Sprintf("%s.%s must be a string", at, key))
+				return ""
+			}
+		}
+		l := Link{URL: field("url"), Title: field("title"), Icon: field("icon"), Type: field("type")}
+		if msg := checkLinkURL(l.URL); msg != "" {
+			probs = append(probs, at+".url "+msg)
+			continue
+		}
+		if utf8.RuneCountInString(l.Title) > maxLinkTitle {
+			probs = append(probs, fmt.Sprintf("%s.title is longer than %d characters", at, maxLinkTitle))
+			l.Title = string([]rune(l.Title)[:maxLinkTitle])
+		}
+		if l.Icon != "" && !linkIcons[l.Icon] {
+			probs = append(probs, fmt.Sprintf("%s.icon %q is not a kigumi icon; using link", at, l.Icon))
+			l.Icon = ""
+		}
+		if utf8.RuneCountInString(l.Type) > maxLinkType {
+			probs = append(probs, fmt.Sprintf("%s.type is longer than %d characters; left out", at, maxLinkType))
+			l.Type = ""
+		}
+		links = append(links, l)
+	}
+	return links, probs
+}
+
+// checkLinkURL says what is wrong with a link's URL, "" when nothing: it
+// must be an absolute http or https URL, so a link cannot run script, and
+// hold no credentials, which every reader of the entity would see.
+func checkLinkURL(s string) string {
+	if s == "" {
+		return "is missing"
+	}
+	if len(s) > maxLinkURL {
+		return fmt.Sprintf("is longer than %d characters", maxLinkURL)
+	}
+	u, err := url.Parse(s)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return "must be an http or https URL"
+	}
+	if u.User != nil {
+		return "must not hold a user name or password"
+	}
+	return ""
+}
+
+// Host is where a link goes, as its card shows it.
+func (l Link) Host() string {
+	if u, err := url.Parse(l.URL); err == nil {
+		return u.Host
+	}
+	return ""
 }
 
 // TitleDiffers reports whether the title says more than the name, so that
@@ -130,6 +243,7 @@ func decodeEntity(doc *yaml.Node, extra []string) (*Entity, []string) {
 			Annotations map[string]string `yaml:"annotations"`
 			Tags        []string          `yaml:"tags"`
 			Access      any               `yaml:"access"`
+			Links       any               `yaml:"links"`
 		} `yaml:"metadata"`
 		Spec any `yaml:"spec"`
 	}
@@ -211,6 +325,9 @@ func decodeEntity(doc *yaml.Node, extra []string) (*Entity, []string) {
 	if e.Metadata.Tags == nil {
 		e.Metadata.Tags = []string{}
 	}
+	links, linkProbs := decodeLinks(sanitize(raw.Metadata.Links))
+	e.Metadata.Links = links
+	probs = append(probs, linkProbs...)
 	probs = append(probs, e.expandRefs()...)
 	return e, probs
 }

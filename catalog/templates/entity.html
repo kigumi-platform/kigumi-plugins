@@ -7,6 +7,7 @@
 <h2>{{.Title}}</h2>
 {{if .Ext}}{{template "ext" .Ext}}
 {{else if .Is "catalog/metadata"}}{{template "metadata" $.Entity}}
+{{else if .Is "catalog/links"}}{{template "links" $.Entity}}
 {{else if .Is "catalog/spec"}}<pre>{{$.SpecYAML}}</pre>
 {{else if .Is "catalog/related"}}{{template "related" $}}
 {{else if .Is "catalog/subgroups"}}{{template "subgroups" $}}
@@ -16,6 +17,12 @@
 {{end}}</section>
 {{end}}{{end}}</div>
 {{end}}{{end}}
+{{/* links opens each link in a new tab, with its host beside it, so a
+reader sees where it goes. */}}
+{{define "links"}}<ul class="entity-links">
+{{range .Metadata.Links}}<li><a href="{{.URL}}" target="_blank" rel="noopener noreferrer"><svg aria-hidden="true"><use href="/_kigumi/ui/icons.svg#i-{{or .Icon "link"}}"/></svg><span>{{or .Title .Host}}</span><svg class="entity-link-out" aria-hidden="true"><use href="/_kigumi/ui/icons.svg#i-external"/></svg></a>{{if .Title}} <span class="k-muted">{{.Host}}</span>{{end}}</li>
+{{end}}</ul>
+{{end}}
 {{define "metadata"}}<dl>
 <dt>Kind</dt><dd>{{.Kind}}</dd>
 <dt>Name</dt><dd>{{.Metadata.Name}}</dd>

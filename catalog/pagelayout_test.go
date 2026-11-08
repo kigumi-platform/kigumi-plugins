@@ -193,11 +193,11 @@ func TestDefaultItems(t *testing.T) {
 	if got := pageRefs(tabs); got != "catalog/relations catalog/dependencies docs/definition" {
 		t.Errorf("tabs %s", got)
 	}
-	if got := pageRefs(cards); got != "catalog/metadata:medium argo/status:medium docs/summary:full catalog/related:full catalog/spec:full" {
+	if got := pageRefs(cards); got != "catalog/metadata:medium catalog/links:medium argo/status:medium docs/summary:full catalog/related:full catalog/spec:full" {
 		t.Errorf("cards %s", got)
 	}
 	_, cards = defaultItems("Group", []*extension{{Plugin: "argo", ID: "status", Placement: "card"}})
-	if got := pageRefs(cards); got != "catalog/metadata:medium catalog/subgroups:medium catalog/members:full argo/status:medium catalog/related:full catalog/spec:full" {
+	if got := pageRefs(cards); got != "catalog/metadata:medium catalog/links:medium catalog/subgroups:medium catalog/members:full argo/status:medium catalog/related:full catalog/spec:full" {
 		t.Errorf("group cards %s", got)
 	}
 }

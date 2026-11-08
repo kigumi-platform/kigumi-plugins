@@ -133,6 +133,13 @@ a.k-badge.warn:hover { text-decoration: none; border-color: var(--k-danger); }
 .card-row { align-self: stretch; }
 .card[class*="k-tone-"] { border-left: 4px solid var(--k-tone); }
 .card-full, .cards-heading { grid-column: 1 / -1; }
+/* The Links card: icon, title and the host it goes to. */
+.entity-links { display: grid; gap: .4rem; margin: 0; padding: 0; list-style: none; }
+.entity-links li { display: flex; align-items: baseline; gap: .5rem; min-width: 0; }
+.entity-links a { display: inline-flex; align-items: center; gap: .4rem; min-width: 0; overflow-wrap: anywhere; }
+.entity-links svg { flex: none; width: 16px; height: 16px; }
+.entity-links .entity-link-out { width: 12px; height: 12px; opacity: .6; }
+.entity-links .k-muted { min-width: 0; overflow: hidden; font-size: .85rem; text-overflow: ellipsis; white-space: nowrap; }
 .person { display: inline-flex; align-items: center; gap: .55rem; }
 .avatar { display: grid; place-items: center; flex: none; width: 1.6rem; height: 1.6rem; border-radius: 50%; object-fit: cover; font-size: .9rem; line-height: 1; font-weight: 600; color: light-dark(oklch(.42 .12 var(--hue)), oklch(.86 .08 var(--hue))); background: light-dark(oklch(.92 .04 var(--hue)), oklch(.32 .06 var(--hue))); }
 /* A capital sits high in its line: lower it to the middle. */

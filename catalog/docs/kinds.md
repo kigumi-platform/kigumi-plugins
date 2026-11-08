@@ -4,7 +4,20 @@ The catalog loads nine kinds: the seven Backstage uses, `Workflow` and `Document
 
 Only the fields that refer to other entities are checked: each must be a ref (a string) or a list of refs, as the tables below say. Every other `spec` field is free-form and kept as written, so the `type` and `lifecycle` values listed here are conventions, not a fixed set. Using the common ones keeps catalogs comparable and makes the kind filter and graph easier to read.
 
-Every kind takes the same `metadata`: `name` (required), `namespace` (default `default`), `title`, `description`, `labels`, `annotations` and `tags`. Pages show the title, followed by the name in brackets when the two differ by more than letter case.
+Every kind takes the same `metadata`: `name` (required), `namespace` (default `default`), `title`, `description`, `labels`, `annotations`, `tags` and `links`. Pages show the title, followed by the name in brackets when the two differ by more than letter case.
+
+`links` are links to what is outside the catalog, such as the entity's repository, a dashboard or a chat channel, in Backstage's shape:
+
+```yaml
+metadata:
+  links:
+    - url: https://github.com/acme/payments   # required: http or https, no user name or password
+      title: Source                           # optional, at most 200 characters; the URL's host when left out
+      icon: git-branch                        # optional: a kigumi icon; link when left out
+      type: repo                              # optional, at most 64 characters: what the link is
+```
+
+The Overview's Links card lists them in order, each with its icon, title and the host it goes to, and opens them in a new tab. `icon` is one of `link`, `home`, `list`, `shield`, `users`, `user`, `settings`, `box`, `book`, `code`, `database`, `git-branch`, `rocket`, `chart`, `key`, `lock`, `search`, `server`, `cloud`, `file` and `layers`; pages load no icons from other sites. An entity has at most 50 links. A link without a usable URL is left out, an unknown icon shows as `link` and a title that is too long is cut, each with a problem on the entity, which still loads.
 
 | Kind | What it is | Colour in the UI |
 |---|---|---|

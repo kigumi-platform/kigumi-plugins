@@ -98,7 +98,7 @@ plugins:
             tabs: [catalog/relations, catalog/dependencies, workflows/workflows, catalog-dagu/workflows, docs/docs]
             cards:
               - [{ ref: catalog/metadata, width: small }, catalog/related]
-              - [catalog-dagu/runs]
+              - [{ ref: catalog/links, width: small }, catalog-dagu/runs]
           - name: resources
             match: { kinds: [resource] }
             cards: [{ ref: catalog/metadata, width: medium }, { ref: catalog/related, width: medium }]

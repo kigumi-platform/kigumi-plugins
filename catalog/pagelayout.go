@@ -56,6 +56,7 @@ const (
 var (
 	builtinCards = []item{
 		{Ref: "catalog/metadata", Title: "Metadata", Width: widthMedium},
+		{Ref: "catalog/links", Title: "Links", Width: widthMedium},
 		{Ref: "catalog/subgroups", Title: "Subgroups", Width: widthMedium, kinds: []string{"Group"}},
 		{Ref: "catalog/members", Title: "Members", Width: widthFull, kinds: []string{"Group"}},
 		{Ref: "catalog/groups", Title: "Groups", Width: widthMedium, kinds: []string{"User"}},
@@ -71,9 +72,9 @@ var (
 )
 
 // cardsBefore is how many of builtinCards come before the extensions' cards
-// by default: Metadata, a group's people and a user's groups and Owned first,
-// the catalog's long sections last.
-const cardsBefore = 5
+// by default: Metadata, Links, a group's people and a user's groups and Owned
+// first, the catalog's long sections last.
+const cardsBefore = 6
 
 const (
 	maxLayouts     = 64
@@ -676,6 +677,10 @@ func pageItems(ls []pageLayout, match *Entity, exts []*extension) (tabs, cards [
 	if p := layoutFor(ls, match); p != nil {
 		l = *p
 		tabs, cards = arrange(tabs, l.Tabs, l.Others, "", l.Hide), arrange(cards, l.Cards, l.Others, l.CardWidth, l.Hide)
+	}
+	if len(match.Metadata.Links) == 0 {
+		// An entity without links has no Links card, wherever a layout puts it.
+		cards = slices.DeleteFunc(cards, func(c item) bool { return c.Ref == "catalog/links" })
 	}
 	layoutRows(cards)
 	if l.CardHeight == "" {

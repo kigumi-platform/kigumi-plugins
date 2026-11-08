@@ -157,6 +157,15 @@ func TestDecodeEntityProblems(t *testing.T) {
 		{"dependsOn not list", "apiVersion: kigumi/v1\nkind: Component\nmetadata: {name: x}\nspec: {dependsOn: a}\n", "spec.dependsOn", true},
 		{"bad ref", "apiVersion: kigumi/v1\nkind: Component\nmetadata: {name: x}\nspec: {owner: 'a b'}\n", "spec.owner", true},
 		{"unknown ref kind", "apiVersion: kigumi/v1\nkind: Component\nmetadata: {name: x}\nspec: {owner: 'widget:w'}\n", "spec.owner", true},
+		{"links not a list", "apiVersion: kigumi/v1\nkind: Component\nmetadata: {name: x, links: {url: 'https://a.example'}}\n", "metadata.links must be a list", true},
+		{"link not a mapping", "apiVersion: kigumi/v1\nkind: Component\nmetadata: {name: x, links: [https://a.example]}\n", "metadata.links[0] must be a mapping", true},
+		{"link without url", "apiVersion: kigumi/v1\nkind: Component\nmetadata: {name: x, links: [{title: A}]}\n", "metadata.links[0].url is missing", true},
+		{"link url not a string", "apiVersion: kigumi/v1\nkind: Component\nmetadata: {name: x, links: [{url: [a]}]}\n", "metadata.links[0].url must be a string", true},
+		{"script link", "apiVersion: kigumi/v1\nkind: Component\nmetadata: {name: x, links: [{url: 'javascript:alert(1)'}]}\n", "must be an http or https URL", true},
+		{"relative link", "apiVersion: kigumi/v1\nkind: Component\nmetadata: {name: x, links: [{url: /docs}]}\n", "must be an http or https URL", true},
+		{"link with password", "apiVersion: kigumi/v1\nkind: Component\nmetadata: {name: x, links: [{url: 'https://u:p@a.example'}]}\n", "must not hold a user name or password", true},
+		{"unknown link icon", "apiVersion: kigumi/v1\nkind: Component\nmetadata: {name: x, links: [{url: 'https://a.example', icon: github}]}\n", `icon "github" is not a kigumi icon`, true},
+		{"long link title", "apiVersion: kigumi/v1\nkind: Component\nmetadata: {name: x, links: [{url: 'https://a.example', title: " + strings.Repeat("t", 201) + "}]}\n", "title is longer than 200", true},
 	}
 	for _, c := range cases {
 		e, probs := decode(t, c.src)
@@ -173,5 +182,47 @@ func TestDecodeEntityUppercaseNameIsLowercased(t *testing.T) {
 	e, _ := decode(t, "apiVersion: kigumi/v1\nkind: Component\nmetadata: {name: Payments}\n")
 	if e.Metadata.Name != "payments" {
 		t.Fatalf("name %q", e.Metadata.Name)
+	}
+}
+
+func TestDecodeEntityLinks(t *testing.T) {
+	e, probs := decode(t, `apiVersion: kigumi/v1
+kind: Component
+metadata:
+  name: payments
+  links:
+    - {url: "https://github.com/acme/payments", title: " Source ", icon: git-branch, type: repo, extra: kept out}
+    - {url: "http://grafana.acme.internal:3000/d/payments"}
+    - {url: "ftp://files.acme.example/payments"}
+    - {url: "https://wiki.acme.example", icon: github}
+`)
+	if len(probs) != 2 || !strings.Contains(probs[0], "metadata.links[2].url") || !strings.Contains(probs[1], "metadata.links[3].icon") {
+		t.Fatalf("problems: %v", probs)
+	}
+	want := []Link{
+		{URL: "https://github.com/acme/payments", Title: "Source", Icon: "git-branch", Type: "repo"},
+		{URL: "http://grafana.acme.internal:3000/d/payments"},
+		{URL: "https://wiki.acme.example"},
+	}
+	if !reflect.DeepEqual(e.Metadata.Links, want) {
+		t.Fatalf("links = %#v", e.Metadata.Links)
+	}
+	if h := e.Metadata.Links[1].Host(); h != "grafana.acme.internal:3000" {
+		t.Errorf("host = %q", h)
+	}
+	b, _ := json.Marshal(e)
+	if !strings.Contains(string(b), `"links":[{"url":"https://github.com/acme/payments","title":"Source","icon":"git-branch","type":"repo"},`) {
+		t.Errorf("not served: %s", b)
+	}
+
+	many := "apiVersion: kigumi/v1\nkind: Component\nmetadata:\n  name: many\n  links:\n" + strings.Repeat("    - {url: 'https://a.example'}\n", maxLinks+1)
+	e, probs = decode(t, many)
+	if len(e.Metadata.Links) != maxLinks || len(probs) != 1 || !strings.Contains(probs[0], "using the first 50") {
+		t.Errorf("%d links, problems %v", len(e.Metadata.Links), probs)
+	}
+
+	e, _ = decode(t, "apiVersion: kigumi/v1\nkind: Component\nmetadata:\n  name: plain\nspec: {}\n")
+	if b, _ := json.Marshal(e); strings.Contains(string(b), "links") {
+		t.Errorf("unexpected links: %s", b)
 	}
 }

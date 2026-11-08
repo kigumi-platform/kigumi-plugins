@@ -17,6 +17,11 @@ kind: Component
 metadata:
   name: payments
   description: Card payment service
+  # Shown on the Overview's Links card, each opening in a new tab.
+  links:
+    - {url: "https://git.example.com/acme/payments", title: Source, icon: git-branch, type: repo}
+    - {url: "https://grafana.example.com/d/payments", title: Dashboard, icon: chart, type: dashboard}
+    - {url: "https://status.example.com"}
   # Resource-side grant (permission-rbac): holders of the payments-maintainer
   # role may update this entity. Only applies when the permission matches
   # resourceGrants.allowedPermissions in the permission-rbac config.
