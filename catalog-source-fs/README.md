@@ -35,7 +35,7 @@ The directory must be on kigumi's host, so this plugin runs under kigumi, not as
 | `include` | `["**/*.yaml", "**/*.yml"]` | Files to read, relative to `path`. `**` matches any number of directories |
 | `exclude` | `[]` | Files to skip, relative to `path`, such as `drafts/**` |
 
-Hidden directories are skipped.
+Hidden directories are skipped, and so are symlinks to files outside `path`, which are listed as problems. `path` itself may be a symlink.
 
 ## Example catalog
 

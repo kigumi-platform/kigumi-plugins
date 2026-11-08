@@ -105,11 +105,13 @@ func scanFiles(root string, include, exclude []string) (scanResult, error) {
 		return scanResult{}, err
 	}
 	var res scanResult
-	walkErr := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
-		rel, _ := filepath.Rel(root, p)
+	// Walk the resolved folder: WalkDir does not descend into a root that is
+	// itself a symlink.
+	walkErr := filepath.WalkDir(top, func(p string, d fs.DirEntry, err error) error {
+		rel, _ := filepath.Rel(top, p)
 		rel = filepath.ToSlash(rel)
 		if err != nil {
-			if p == root {
+			if p == top {
 				return err
 			}
 			res.problems = append(res.problems, Problem{Location: rel, Message: "cannot read: " + err.Error()})
@@ -119,7 +121,7 @@ func scanFiles(root string, include, exclude []string) (scanResult, error) {
 			return nil
 		}
 		if d.IsDir() {
-			if p != root && strings.HasPrefix(d.Name(), ".") {
+			if p != top && strings.HasPrefix(d.Name(), ".") {
 				return fs.SkipDir
 			}
 			return nil

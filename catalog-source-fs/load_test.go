@@ -180,3 +180,30 @@ func TestReadScannedOrderAndProblems(t *testing.T) {
 		t.Fatalf("%+v", probs)
 	}
 }
+
+func TestScanFilesSymlinks(t *testing.T) {
+	outside := t.TempDir()
+	writeFile(t, outside, "secret.yaml", "x")
+	root := t.TempDir()
+	writeFile(t, root, "a.yaml", "x")
+	if err := os.Symlink(filepath.Join(outside, "secret.yaml"), filepath.Join(root, "x.yaml")); err != nil {
+		t.Skip(err)
+	}
+	if err := os.Symlink("a.yaml", filepath.Join(root, "b.yaml")); err != nil {
+		t.Skip(err)
+	}
+	// The folder itself may be a symlink: the admin chose it.
+	link := filepath.Join(t.TempDir(), "catalog")
+	if err := os.Symlink(root, link); err != nil {
+		t.Skip(err)
+	}
+	for _, dir := range []string{root, link} {
+		res, err := scanFiles(dir, defaultInclude, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(names(res.files), []string{"a.yaml", "b.yaml"}) || len(res.problems) != 1 || res.problems[0].Location != "x.yaml" {
+			t.Fatalf("%s: files %v, problems %+v", dir, names(res.files), res.problems)
+		}
+	}
+}
