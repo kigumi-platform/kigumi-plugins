@@ -11,7 +11,9 @@ import (
 	"github.com/yuin/goldmark/ast"
 	"github.com/yuin/goldmark/extension"
 	"github.com/yuin/goldmark/parser"
+	"github.com/yuin/goldmark/renderer"
 	"github.com/yuin/goldmark/text"
+	"github.com/yuin/goldmark/util"
 )
 
 // Pages are untrusted: whoever can write to a source writes them. goldmark
@@ -21,8 +23,9 @@ import (
 // links, and doc: and entity: links, which are checked for each user when the
 // page is served (see xrefRE).
 var md = goldmark.New(
-	goldmark.WithExtensions(extension.GFM),
+	goldmark.WithExtensions(extension.GFM, extension.Footnote, extension.DefinitionList, admonitions{}),
 	goldmark.WithParserOptions(parser.WithAutoHeadingID()),
+	goldmark.WithRendererOptions(renderer.WithNodeRenderers(util.Prioritized(codeRenderer{}, 100))),
 )
 
 // xrefScheme marks a doc: or entity: link in rendered HTML; the number is its

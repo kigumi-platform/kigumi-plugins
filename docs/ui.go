@@ -58,15 +58,20 @@ func loadAssets() map[string]asset {
 			return err
 		}
 		b, _ := webFS.ReadFile(p)
-		sum := sha256.Sum256(b)
-		ctype := mime.TypeByExtension(path.Ext(p))
-		if ctype == "" {
-			ctype = "text/plain; charset=utf-8"
-		}
-		out[strings.TrimPrefix(p, "web/")] = asset{b, ctype, `"` + hex.EncodeToString(sum[:8]) + `"`}
+		out[strings.TrimPrefix(p, "web/")] = newAsset(p, b)
 		return nil
 	})
+	out["highlight.css"] = newAsset("highlight.css", highlightCSS())
 	return out
+}
+
+func newAsset(name string, b []byte) asset {
+	sum := sha256.Sum256(b)
+	ctype := mime.TypeByExtension(path.Ext(name))
+	if ctype == "" {
+		ctype = "text/plain; charset=utf-8"
+	}
+	return asset{b, ctype, `"` + hex.EncodeToString(sum[:8]) + `"`}
 }
 
 var prefixRE = regexp.MustCompile(`^(/[A-Za-z0-9._~-]+)+$`)
@@ -243,8 +248,8 @@ type pageView struct {
 	HTML         template.HTML
 	TOC          []heading
 	Nav          []*navView
-	Folder       []*navView // a folder without a page: what is in it
-	Code         string     // a text file, shown as code
+	Folder       []*navView    // a folder without a page: what is in it
+	Code         template.HTML // a text file, shown as code
 	RawHref      string
 	Backlinks    []link
 	Broken       []string
@@ -337,7 +342,7 @@ func (s *server) showFile(w http.ResponseWriter, r *http.Request, v *view, ident
 		return
 	}
 	st := d.site
-	pv := &pageView{Doc: s.head(r, identity, d), Title: path.Base(rel), Code: string(c.body), RawHref: st.href(rel) + "?raw",
+	pv := &pageView{Doc: s.head(r, identity, d), Title: path.Base(rel), Code: template.HTML(highlight(lexerForFile(rel), string(c.body))), RawHref: st.href(rel) + "?raw",
 		Problems: len(st.problems), ProblemsHref: st.base + "-/problems"}
 	pv.Nav = navViews(st, st.nav, rel)
 	s.showIn(w, v, d, pv, rel)

@@ -51,7 +51,7 @@
 .doc-content h2, .doc-content h3, .doc-content h4 { scroll-margin-top: calc(var(--k-shell-bar) + 1rem); }
 .doc-content img { max-width: 100%; }
 .doc-content code { padding: .1rem .3rem; font-family: var(--k-mono); font-size: .88em; background: var(--k-soft); border-radius: 4px; }
-.doc-content pre { padding: .8rem 1rem; overflow: auto; background: var(--k-soft); border: 1px solid var(--k-line); border-radius: var(--k-radius); line-height: 1.45; }
+.doc-content pre { padding: .8rem 1rem; overflow: auto; tab-size: 4; background: var(--k-soft); border: 1px solid var(--k-line); border-radius: var(--k-radius); line-height: 1.45; }
 .doc-content pre code { padding: 0; background: none; }
 .doc-content blockquote { margin: 1rem 0; padding: .1rem 1rem; color: var(--k-muted); border-left: 3px solid var(--k-line); }
 .doc-content table, .doc-table { display: block; max-width: 100%; overflow: auto; border-collapse: collapse; }
@@ -59,6 +59,21 @@
 .doc-content th, .doc-table th { background: var(--k-soft); }
 .doc-content hr { border: 0; border-top: 1px solid var(--k-line); }
 .doc-content li > input[type=checkbox] { margin-right: .4rem; }
+/* Prose definition lists, stacked: the kit's are key and value side by side. */
+.doc-content dl { display: block; }
+.doc-content dt { margin-top: .6rem; color: var(--k-fg); font-weight: 600; }
+.doc-content dd { margin: .2rem 0 0 1.5rem; }
+.doc-content .footnotes { margin-top: 2rem; font-size: .9rem; color: var(--k-muted); }
+.doc-content .footnotes hr { margin-bottom: .8rem; }
+.doc-content sup a { text-decoration: none; }
+.doc-content .footnotes li:target, .doc-content sup:target { background: var(--k-soft); }
+/* Callouts: the kit's banner; ??? ones open on a click. */
+.doc-content .doc-admonition { margin: 1rem 0; }
+.doc-content .doc-admonition > :first-child { margin-top: 0; }
+.doc-content .doc-admonition > :last-child { margin-bottom: 0; }
+.doc-content .doc-admonition-title { margin: 0 0 .4rem; }
+.doc-content details.doc-admonition > summary { cursor: pointer; }
+.doc-content details.doc-admonition[open] > summary { margin-bottom: .4rem; }
 .doc-folder { padding-left: 1.2rem; }
 .doc-backlinks { margin-top: 2.5rem; padding-top: 1rem; border-top: 1px solid var(--k-line); font-size: .9rem; }
 .doc-backlinks h2 { margin: 0 0 .4rem; font-size: .95rem; }
