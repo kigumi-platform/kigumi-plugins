@@ -23,7 +23,7 @@ const (
 )
 
 var (
-	defaultInclude = []string{"**/*.md", "**/*.png", "**/*.jpg", "**/*.jpeg", "**/*.gif", "**/*.svg", "**/*.webp"}
+	defaultInclude = []string{"**/*.md", "**/*.png", "**/*.jpg", "**/*.jpeg", "**/*.gif", "**/*.svg", "**/*.webp", "**/mkdocs.yml", "**/mkdocs.yaml"}
 	defaultExclude = []string{"**/.env*", "**/*.pem", "**/*.key"}
 	rootNameRE     = regexp.MustCompile(`^[a-z0-9]([a-z0-9._-]{0,62}[a-z0-9])?$`)
 )
