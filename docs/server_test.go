@@ -313,7 +313,7 @@ func TestFiles(t *testing.T) {
 	// HTML from a source is never served as HTML: it is shown as code, or
 	// served as text.
 	rec = wd.get("/docs/kigumi-system/handbook/page.html")
-	mustContain(t, "page.html", rec.Body.String(), `<span class="hl-p">&lt;</span><span class="hl-nt">script</span><span class="hl-p">&gt;</span><span class="hl-nx">alert</span>`, `href="/docs/kigumi-system/handbook/page.html?raw"`)
+	mustContain(t, "page.html", rec.Body.String(), `&lt;<span class="k-hl-tag">script</span>&gt;alert(<span class="k-hl-number">1</span>)`, `href="/docs/kigumi-system/handbook/page.html?raw"`)
 	mustNotContain(t, "page.html", rec.Body.String(), "<script>alert")
 	rec = wd.get("/docs/kigumi-system/handbook/page.html?raw")
 	if rec.Code != 200 || !strings.HasPrefix(rec.Header().Get("Content-Type"), "text/plain") {
@@ -321,7 +321,7 @@ func TestFiles(t *testing.T) {
 	}
 	// A text file is code on a page of the doc; a binary is a download.
 	rec = wd.get("/docs/kigumi-system/handbook/config/example.yaml")
-	mustContain(t, "example.yaml", rec.Body.String(), `<code><span class="hl-nt">key</span><span class="hl-p">:</span> <span class="hl-l">&lt;value&gt;</span>`, ">Handbook</a>")
+	mustContain(t, "example.yaml", rec.Body.String(), `<code><span class="k-hl-tag">key</span>: <span class="k-hl-number">&lt;value&gt;</span>`, ">Handbook</a>")
 	rec = wd.get("/docs/kigumi-system/handbook/config/blob.bin")
 	if rec.Header().Get("Content-Type") != "application/octet-stream" || rec.Header().Get("Content-Disposition") != "attachment" {
 		t.Fatalf("blob.bin: %q %q", rec.Header().Get("Content-Type"), rec.Header().Get("Content-Disposition"))
@@ -409,7 +409,15 @@ func TestTabAPI(t *testing.T) {
 			t.Errorf("%s: %d, want %d", path, rec.Code, code)
 		}
 	}
-	var page struct{ Title, HTML, Href string }
+	var page struct {
+		Title, HTML, Href string
+		TOC               []heading
+	}
+	rec = wd.get("/api/docs/docs/kigumi-system/handbook/page?path=")
+	json.Unmarshal(rec.Body.Bytes(), &page)
+	if !slices.Equal(page.TOC, []heading{{2, "teams", "Teams"}, {3, "more", "More"}}) {
+		t.Errorf("toc: %+v", page.TOC)
+	}
 	rec = wd.get("/api/docs/docs/default/receipts-runbook/page?path=")
 	json.Unmarshal(rec.Body.Bytes(), &page)
 	if rec.Code != 200 || page.Title != "Receipts runbook" || !strings.Contains(page.HTML, `<a href="/catalog/component/default/receipts">service</a>`) {
@@ -463,7 +471,7 @@ func TestConfig(t *testing.T) {
 
 func TestAssets(t *testing.T) {
 	wd := newWorld(t)
-	for _, a := range []string{"docs.css", "highlight.css", "docs.js", "tab.js"} {
+	for _, a := range []string{"docs.css", "docs.js", "tab.js"} {
 		if rec := wd.get("/docs/-/assets/" + a); rec.Code != 200 {
 			t.Errorf("%s: %d", a, rec.Code)
 		}

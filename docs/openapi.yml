@@ -55,7 +55,7 @@ paths:
         schema: { type: string, examples: ["", runbooks/restart, runbooks/] }
     get:
       operationId: getDocPage
-      summary: A page of a doc, as HTML, with the doc's navigation
+      summary: A page of a doc, as HTML, with the doc's navigation and its headings
       description: >
         The page rendered and sanitised, its links resolved for the user,
         to show in place. Its links below base are the doc's.
@@ -66,7 +66,7 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [title, html, href, path, base, nav]
+                required: [title, html, href, path, base, nav, toc]
                 properties:
                   title: { type: string }
                   html: { type: string }
@@ -74,6 +74,16 @@ paths:
                   path: { type: string, description: "The page's URL within the doc, as the path parameter takes it." }
                   base: { type: string, description: "The doc in the Docs viewer, `/docs/<namespace>/<name>/`: the page's links below it are the doc's." }
                   nav: { type: array, items: { $ref: "#/components/schemas/NavItem" } }
+                  toc:
+                    type: array
+                    description: "What is on the page: its level 2 and 3 headings, by the id of each in html."
+                    items:
+                      type: object
+                      required: [level, id, text]
+                      properties:
+                        level: { type: integer, enum: [2, 3] }
+                        id: { type: string }
+                        text: { type: string }
         "401": { $ref: "#/components/responses/Error" }
         "404":
           description: No such doc or page, or a doc the user may not read (not_found).

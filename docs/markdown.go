@@ -35,9 +35,9 @@ const xrefScheme = "kigumi-xref:"
 
 // heading is an entry of a page's "On this page".
 type heading struct {
-	Level int
-	ID    string
-	Text  string
+	Level int    `json:"level"` // 2 or 3
+	ID    string `json:"id"`
+	Text  string `json:"text"`
 }
 
 // rendered is a page turned into HTML.

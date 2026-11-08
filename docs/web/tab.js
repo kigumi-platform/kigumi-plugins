@@ -1,8 +1,8 @@
 // The Docs tab of a catalog entity (catalog-entity-ui.v1): the docs that
-// document it. With one, its pages are shown in place, its navigation beside
-// them, and its links between pages stay in the tab (#/<page>); with several,
-// a card for each. The tab is plain markup in its own light DOM, drawn with
-// the kit, so the page can draw it (kit mode).
+// document it. With one, its pages are shown in place, its navigation and
+// what is on the page beside them, and its links between pages stay in the
+// tab (#/<page>); with several, a card for each. The tab is plain markup in
+// its own light DOM, drawn with the kit, so the page can draw it (kit mode).
 
 const TAB = "docs-tab";
 
@@ -45,6 +45,25 @@ function navList(items) {
       li.append(section);
     }
     ul.append(li);
+  }
+  return ul;
+}
+
+// tocList is what is on a page: its level 2 headings, each with its level 3
+// ones below it.
+function tocList(toc) {
+  const ul = el("ul");
+  let sub = null;
+  for (const h of toc) {
+    const li = el("li");
+    li.append(el("a", h.text, { href: `#${encodeURIComponent(h.id)}` }));
+    if (h.level > 2 && ul.lastElementChild) {
+      if (!sub) ul.lastElementChild.append((sub = el("ul")));
+      sub.append(li);
+    } else {
+      ul.append(li);
+      sub = null;
+    }
   }
   return ul;
 }
@@ -157,13 +176,19 @@ class Tab extends HTMLElement {
     // The plugin renders and sanitises pages; the page draws a kit copy of
     // this markup, which keeps only plain elements.
     main.append(bar, document.createRange().createContextualFragment(page.html));
-    if (pages(page.nav) > 1) {
+    const toc = page.toc ?? [];
+    if (pages(page.nav) > 1 || toc.length) {
       const side = el("nav", null, { class: "k-nav", "aria-label": `${d.title} pages` });
       const title = el("p");
       title.append(el("strong", d.title));
       side.append(title, navList(page.nav));
       const split = el("div", null, { class: "k-split" });
       split.append(side, main);
+      if (toc.length) {
+        const on = el("nav", null, { class: "k-nav", "aria-label": "On this page" });
+        on.append(el("p", "On this page", { class: "k-muted" }), tocList(toc));
+        split.append(on);
+      }
       this.replaceChildren(split);
     } else {
       this.replaceChildren(main);

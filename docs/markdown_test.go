@@ -18,31 +18,30 @@ func renderString(src string) string {
 func TestHighlight(t *testing.T) {
 	out := renderString("```go\nfunc main() { s := \"<b>\" }\n```\n\n```nosuchlang\n<script>x</script>\n```\n\n```x\"><img>\nplain\n```\n")
 	mustContain(t, "highlight", out,
-		`<pre><code class="language-go"><span class="hl-kd">func</span>`,        // a language chroma knows
-		`<span class="hl-s">&#34;&lt;b&gt;&#34;</span>`,                         // its tokens escaped
-		`<pre><code class="language-nosuchlang">&lt;script&gt;x&lt;/script&gt;`, // one it does not, plain
-		`class="language-x&#34;&gt;&lt;img&gt;"`,                                // the info string escaped
+		`<pre><code class="language-go"><span class="k-hl-keyword">func</span> <span class="k-hl-function">main</span>`, // a language chroma knows
+		`<span class="k-hl-string">&#34;&lt;b&gt;&#34;</span>`,                                                          // its tokens escaped
+		`<pre><code class="language-nosuchlang">&lt;script&gt;x&lt;/script&gt;`,                                         // one it does not, plain
+		`class="language-x&#34;&gt;&lt;img&gt;"`,                                                                        // the info string escaped
 	)
 	mustNotContain(t, "highlight", out, "<script>", "<b>", "<img>")
 
 	big := "```go\n" + strings.Repeat("x := 1\n", maxHighlightBytes/7+1) + "```\n"
-	if strings.Contains(renderString(big), `class="hl-`) {
+	if strings.Contains(renderString(big), `class="k-hl-`) {
 		t.Errorf("a block over maxHighlightBytes is highlighted")
 	}
-	if got := highlight(lexerForFile("a.yaml"), "key: <v>\n"); !strings.Contains(got, `<span class="hl-nt">key</span>`) || !strings.Contains(got, "&lt;v&gt;") {
+	if got := highlight(lexerForFile("a.yaml"), "key: <v>\n"); !strings.Contains(got, `<span class="k-hl-tag">key</span>`) || !strings.Contains(got, "&lt;v&gt;") {
 		t.Errorf("a file by its name: %s", got)
 	}
-}
-
-func TestHighlightCSS(t *testing.T) {
-	css := string(highlightCSS())
-	mustContain(t, "css", css,
-		".hl-k { color: ", // light, for everyone
-		"@media (prefers-color-scheme: dark) {\n:root:not([data-theme=\"light\"]) [class^=\"hl-\"]", `:root:not([data-theme="light"]) .hl-k { color: `, // dark, by the system
-		`:root[data-theme="dark"] [class^="hl-"] { color: inherit;`, // what dark leaves unset is not light's
-		`:root[data-theme="dark"] .hl-k { color: `,                  // dark, by the user
-	)
-	mustNotContain(t, "css", css, "background")
+	for lang, tc := range map[string]struct{ code, want string }{
+		"diff":   {"+new\n-old\n", `<span class="k-hl-inserted">+new` + "\n" + `</span><span class="k-hl-deleted">-old`},
+		"go":     {"// note\ntype T struct{}\nconst n = 1.5\n", `<span class="k-hl-comment">// note`},
+		"python": {"x = None\n", `<span class="k-hl-constant">None</span>`},
+		"json":   {`{"a": true}`, `<span class="k-hl-tag">&#34;a&#34;</span>: <span class="k-hl-constant">true</span>`},
+	} {
+		if got := highlight(lexerFor(lang), tc.code); !strings.Contains(got, tc.want) {
+			t.Errorf("%s: %s", lang, got)
+		}
+	}
 }
 
 func TestFootnotesAndDefinitions(t *testing.T) {
@@ -84,7 +83,7 @@ Text, then
 `)
 	mustContain(t, "admonitions", out,
 		`<div class="k-banner doc-admonition k-tone-warning">`+"\n"+`<p class="doc-admonition-title"><strong>Before &lt;you&gt; start</strong></p>`+"\n<p>Read <strong>this</strong> and that.</p>",
-		`<pre><code class="language-go"><span class="hl-kn">package</span>`, // blocks inside, unindented
+		`<pre><code class="language-go"><span class="k-hl-keyword">package</span>`, // blocks inside, unindented
 		"</div>\n<p>After.</p>", // ends at the first line not indented
 		`<div class="k-banner doc-admonition k-tone-info">`+"\n<p>No title.</p>",
 		`<div class="k-banner doc-admonition">`+"\n"+`<p class="doc-admonition-title"><strong>Custom</strong></p>`, // a type without a tone

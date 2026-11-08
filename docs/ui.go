@@ -58,20 +58,15 @@ func loadAssets() map[string]asset {
 			return err
 		}
 		b, _ := webFS.ReadFile(p)
-		out[strings.TrimPrefix(p, "web/")] = newAsset(p, b)
+		sum := sha256.Sum256(b)
+		ctype := mime.TypeByExtension(path.Ext(p))
+		if ctype == "" {
+			ctype = "text/plain; charset=utf-8"
+		}
+		out[strings.TrimPrefix(p, "web/")] = asset{b, ctype, `"` + hex.EncodeToString(sum[:8]) + `"`}
 		return nil
 	})
-	out["highlight.css"] = newAsset("highlight.css", highlightCSS())
 	return out
-}
-
-func newAsset(name string, b []byte) asset {
-	sum := sha256.Sum256(b)
-	ctype := mime.TypeByExtension(path.Ext(name))
-	if ctype == "" {
-		ctype = "text/plain; charset=utf-8"
-	}
-	return asset{b, ctype, `"` + hex.EncodeToString(sum[:8]) + `"`}
 }
 
 var prefixRE = regexp.MustCompile(`^(/[A-Za-z0-9._~-]+)+$`)

@@ -1,14 +1,11 @@
 package main
 
 import (
-	"fmt"
 	"html"
-	"slices"
 	"strings"
 
 	"github.com/alecthomas/chroma/v2"
 	"github.com/alecthomas/chroma/v2/lexers"
-	"github.com/alecthomas/chroma/v2/styles"
 	"github.com/yuin/goldmark/ast"
 	"github.com/yuin/goldmark/renderer"
 	"github.com/yuin/goldmark/util"
@@ -18,9 +15,9 @@ import (
 // plain. Lexers are regular expressions, and the code is a page author's.
 const maxHighlightBytes = 128 << 10
 
-// highlight is code as HTML, its tokens in spans with hl- classes, which
-// highlightCSS colours. Code no lexer knows, or too much of it, is escaped
-// only.
+// highlight is code as HTML, its tokens in spans of the kit's highlight
+// groups (k-hl-*), which kit.css colours, so the entity tab's kit copy keeps
+// them. Code no lexer knows, or too much of it, is escaped only.
 func highlight(lexer chroma.Lexer, code string) string {
 	if lexer == nil || len(code) > maxHighlightBytes {
 		return html.EscapeString(code)
@@ -30,24 +27,63 @@ func highlight(lexer chroma.Lexer, code string) string {
 		return html.EscapeString(code)
 	}
 	var b strings.Builder
-	for _, t := range it.Tokens() {
-		cls := tokenClass(t.Type)
-		if cls == "" {
-			b.WriteString(html.EscapeString(t.Value))
-			continue
+	group, text := "", ""
+	flush := func() {
+		if group == "" {
+			b.WriteString(html.EscapeString(text))
+		} else if text != "" {
+			b.WriteString(`<span class="k-hl-` + group + `">` + html.EscapeString(text) + `</span>`)
 		}
-		fmt.Fprintf(&b, `<span class="hl-%s">%s</span>`, cls, html.EscapeString(t.Value))
 	}
+	for _, t := range it.Tokens() {
+		g := tokenGroup(t.Type)
+		if g != group {
+			flush()
+			group, text = g, ""
+		}
+		text += t.Value
+	}
+	flush()
 	return b.String()
 }
 
-// tokenClass is the class of a token type, or of the nearest type it is a
-// kind of.
-func tokenClass(t chroma.TokenType) string {
-	for _, tt := range []chroma.TokenType{t, t.SubCategory(), t.Category()} {
-		if cls, ok := chroma.StandardTypes[tt]; ok && tt.Category() != chroma.Text { // text and spaces stay plain
-			return cls
-		}
+// tokenGroup is the kit's highlight group of a token type, "" for plain.
+func tokenGroup(t chroma.TokenType) string {
+	switch t {
+	case chroma.KeywordConstant, chroma.NameConstant, chroma.NameEntity, chroma.NameLabel:
+		return "constant"
+	case chroma.KeywordType, chroma.NameClass, chroma.NameException, chroma.NameNamespace:
+		return "type"
+	case chroma.NameFunction, chroma.NameFunctionMagic, chroma.NameBuiltin, chroma.NameBuiltinPseudo, chroma.NameDecorator:
+		return "function"
+	case chroma.NameTag:
+		return "tag"
+	case chroma.NameAttribute:
+		return "attribute"
+	case chroma.OperatorWord, chroma.CommentPreproc, chroma.CommentPreprocFile:
+		return "keyword"
+	case chroma.GenericInserted:
+		return "inserted"
+	case chroma.GenericDeleted:
+		return "deleted"
+	case chroma.GenericHeading, chroma.GenericSubheading:
+		return "heading"
+	}
+	switch t.SubCategory() {
+	case chroma.NameVariable:
+		return "variable"
+	case chroma.LiteralString:
+		return "string"
+	case chroma.LiteralNumber:
+		return "number"
+	}
+	switch t.Category() {
+	case chroma.Keyword:
+		return "keyword"
+	case chroma.Comment:
+		return "comment"
+	case chroma.Literal:
+		return "number"
 	}
 	return ""
 }
@@ -87,51 +123,4 @@ func lexerFor(lang string) chroma.Lexer {
 // lexerForFile is the lexer of a file by its name, nil for none.
 func lexerForFile(name string) chroma.Lexer {
 	return lexers.Match(name)
-}
-
-// highlightCSS colours the hl- classes: GitHub's colours, light and dark as
-// the kit's theme is.
-func highlightCSS() []byte {
-	var b strings.Builder
-	b.WriteString("/* Code highlighting, from chroma's github and github-dark styles. */\n")
-	writeStyle(&b, "", styles.Get("github"))
-	b.WriteString("@media (prefers-color-scheme: dark) {\n")
-	writeStyle(&b, `:root:not([data-theme="light"]) `, styles.Get("github-dark"))
-	b.WriteString("}\n")
-	writeStyle(&b, `:root[data-theme="dark"] `, styles.Get("github-dark"))
-	return []byte(b.String())
-}
-
-func writeStyle(b *strings.Builder, scope string, s *chroma.Style) {
-	if scope != "" {
-		// What the light style sets and this one does not is the text's.
-		fmt.Fprintf(b, `%s[class^="hl-"] { color: inherit; font-weight: inherit; font-style: inherit; text-decoration: inherit; }`+"\n", scope)
-	}
-	bg := s.Get(chroma.Background)
-	types := make([]chroma.TokenType, 0, len(chroma.StandardTypes))
-	for t := range chroma.StandardTypes {
-		if t > 0 && t.Category() != chroma.Text { // tokens, not the page around them
-			types = append(types, t)
-		}
-	}
-	slices.Sort(types)
-	for _, t := range types {
-		e := s.Get(t)
-		var decl []string
-		if e.Colour.IsSet() && e.Colour != bg.Colour {
-			decl = append(decl, "color: "+e.Colour.String())
-		}
-		if e.Bold == chroma.Yes {
-			decl = append(decl, "font-weight: bold")
-		}
-		if e.Italic == chroma.Yes {
-			decl = append(decl, "font-style: italic")
-		}
-		if e.Underline == chroma.Yes {
-			decl = append(decl, "text-decoration: underline")
-		}
-		if len(decl) > 0 {
-			fmt.Fprintf(b, "%s.hl-%s { %s; }\n", scope, chroma.StandardTypes[t], strings.Join(decl, "; "))
-		}
-	}
 }

@@ -90,7 +90,8 @@ func (s *server) handleList(w http.ResponseWriter, r *http.Request, identity str
 }
 
 // handlePage answers a page of a doc as HTML to show in place, such as the
-// tab does with an entity's only doc, with the doc's navigation. Its links
+// tab does with an entity's only doc, with the doc's navigation and what is
+// on the page. Its links
 // are the site's: those below base are the doc's.
 func (s *server) handlePage(w http.ResponseWriter, r *http.Request, identity, ns, name string) {
 	prefix := mountPrefix(r)
@@ -124,5 +125,6 @@ func (s *server) handlePage(w http.ResponseWriter, r *http.Request, identity, ns
 		"path":  p.url,
 		"base":  d.site.base,
 		"nav":   nav,
+		"toc":   append([]heading{}, p.toc...),
 	})
 }
