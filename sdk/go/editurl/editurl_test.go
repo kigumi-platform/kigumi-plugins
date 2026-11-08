@@ -33,6 +33,24 @@ func TestParse(t *testing.T) {
 	}
 }
 
+func TestBind(t *testing.T) {
+	p, _ := Parse("https://github.com/{repo}/edit/{ref}/{path}", "repo", "ref")
+	b := p.Bind("docs/a b/", map[string]string{"repo": "acme/pay", "ref": "main"})
+	if b != "https://github.com/acme/pay/edit/main/docs/a%20b/{path}" {
+		t.Fatalf("%s", b)
+	}
+	q, err := Parse(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := q.Expand("x.md", nil); got != "https://github.com/acme/pay/edit/main/docs/a%20b/x.md" {
+		t.Errorf("%s", got)
+	}
+	if b := p.Bind("", map[string]string{"repo": "acme/pay", "ref": "main"}); b != "https://github.com/acme/pay/edit/main/{path}" {
+		t.Errorf("no prefix: %s", b)
+	}
+}
+
 func TestExpand(t *testing.T) {
 	p, err := Parse("https://dev.azure.com/acme/p/_git/catalog?path=/{path}&version=GB{branch}#L{line}", "branch", "line")
 	if err != nil {

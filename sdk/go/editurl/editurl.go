@@ -77,6 +77,19 @@ func (p *Pattern) Expand(path string, vals map[string]string) string {
 	})
 }
 
+// Bind fills in every placeholder but {path}, and puts prefix, a folder
+// such as "docs/", before {path}: a pattern for the files below that folder,
+// which a caller expands with Parse and Expand.
+func (p *Pattern) Bind(prefix string, vals map[string]string) string {
+	return placeholderRE.ReplaceAllStringFunc(p.raw, func(m string) string {
+		name := m[1 : len(m)-1]
+		if name == "path" {
+			return escape(strings.TrimPrefix(prefix, "/")) + "{path}"
+		}
+		return escape(vals[name])
+	})
+}
+
 func escape(s string) string {
 	var b strings.Builder
 	for i := 0; i < len(s); i++ {
