@@ -2,9 +2,9 @@
 # Builds the plugins and Dex, downloads Dagu, creates the demo users and the
 # git repository that catalog-source-git follows, starts Dex (the demo's OpenID
 # Connect provider) and Dagu (the workflow engine whose runs catalog-dagu
-# shows) and runs kigumi with examples/demo/kigumi.yml. Needs Go, git, curl
-# and the kigumi binary: on PATH, or set KIGUMI to its path (build it in the
-# kigumi repo with `make build`).
+# shows) and runs kigumi with examples/demo/kigumi.yml. Needs Go, git and curl,
+# and kigumi: KIGUMI, else built from ../kigumi next to this repository, else
+# on PATH. `make demo` in either repository runs it.
 #
 # Three ways in, from the sign-in page at http://127.0.0.1:8080:
 #   Sign in with Dex (auth-oidc)       carol@example.com / carolpass   group dev
@@ -14,10 +14,21 @@
 # Dagu, at http://127.0.0.1:8090:       admin / adminpass
 set -eu
 cd "$(dirname "$0")"
-kigumi=${KIGUMI:-kigumi}
-command -v "$kigumi" >/dev/null || { echo "kigumi not found: put it on PATH or set KIGUMI=/path/to/kigumi" >&2; exit 1; }
 command -v git >/dev/null || { echo "git not found: catalog-source-git needs it" >&2; exit 1; }
 command -v go >/dev/null || { echo "go not found: the plugins and Dex are built from source" >&2; exit 1; }
+# kigumi: KIGUMI when set, else built from the core repository next to this
+# one (../kigumi, where the plugins' go.mod files find kigumi/spec), so the
+# demo runs the core checked out there; else the one on PATH.
+core=../../../kigumi
+if [ -n "${KIGUMI:-}" ]; then
+	kigumi=$KIGUMI
+elif [ -f "$core/Makefile" ]; then
+	make -C "$core" build >/dev/null
+	kigumi=$(cd "$core" && pwd)/bin/kigumi
+else
+	kigumi=kigumi
+fi
+command -v "$kigumi" >/dev/null || { echo "kigumi not found: check it out next to this repository, put it on PATH or set KIGUMI=/path/to/kigumi" >&2; exit 1; }
 command -v curl >/dev/null || { echo "curl not found: run.sh downloads Dagu and sets it up through its API" >&2; exit 1; }
 
 make -C ../.. build >/dev/null

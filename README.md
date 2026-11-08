@@ -121,7 +121,7 @@ Each arrow is a contract, labelled with its capability, from the plugin that use
 
 ## Try it
 
-The demo runs every plugin together, with sign-in, a sample catalog, policies and workflows. It needs Go, git and curl, with kigumi checked out next to this repository. In the kigumi repository:
+The demo runs every plugin together, with sign-in, a sample catalog, policies and workflows. It needs Go, git and curl, with kigumi checked out next to this repository. In either repository:
 
 ```sh
 make demo
@@ -176,6 +176,10 @@ Every plugin here is a separate Go module with its own README, Makefile and test
 
 ```sh
 make test     # runs every plugin's tests
+make smoke    # the demo with the contract check in enforce mode, driven through every plugin
+make demo     # the demo, to try a change by hand
 ```
+
+`make smoke` and `make demo` build kigumi from the core repository next to this one (`../kigumi`), or use `KIGUMI`. `make smoke` needs the demo's ports (8080, 8090, 5556) free.
 
 Commit messages follow [Conventional Commits](https://www.conventionalcommits.org/), scoped by plugin: `feat(auth-basic): add users CLI`.

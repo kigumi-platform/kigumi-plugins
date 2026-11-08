@@ -4,13 +4,13 @@ Every first-party plugin running together on your machine: single sign-on, passw
 
 ## Run it
 
-You need Go, git and curl, with kigumi and this repository checked out side by side (`kigumi/` and `kigumi-plugins/`). In the kigumi repository:
+You need Go, git and curl, with kigumi and this repository checked out side by side (`kigumi/` and `kigumi-plugins/`). In either repository:
 
 ```sh
 make demo
 ```
 
-It builds core and runs [`run.sh`](run.sh). To use a kigumi binary you built elsewhere, run `KIGUMI=/path/to/kigumi examples/demo/run.sh` from this repository.
+It builds core and runs [`run.sh`](run.sh). To use a kigumi binary you built elsewhere, set `KIGUMI=/path/to/kigumi`.
 
 The first run builds the plugins and Dex and downloads Dagu, so it takes a few minutes. Later runs start in seconds.
 
@@ -94,15 +94,13 @@ To change the git catalog, edit `git-catalog/`, then restart the demo: `run.sh` 
 
 ## Smoke test
 
-With the demo stopped, from the repository root:
+With the demo stopped, in either repository:
 
 ```sh
 make smoke
 ```
 
 It starts the demo with `contractCheck: enforce`, signs in as alice, bob and a guest, uses every plugin, starts a workflow run, then stops the demo. It fails on an unexpected answer or any contract violation. The demo's log is in `data/smoke.log`.
-
-It builds kigumi from the core repository checked out next to this one (`../kigumi`); set `KIGUMI` to use another binary.
 
 ## Troubleshooting
 
