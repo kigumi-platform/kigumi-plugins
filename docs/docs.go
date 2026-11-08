@@ -88,6 +88,7 @@ func (s *server) loadDoc(ctx context.Context, identity, prefix, ns, name string)
 			return &doc{entity: e, provider: provider}, err
 		}
 		ent.site, ent.etag = st, etag
+		s.index.put(ns+"/"+name, indexSite(st, source, etag))
 	}
 	return &doc{entity: e, provider: provider, site: ent.site}, nil
 }

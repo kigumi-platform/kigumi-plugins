@@ -2,10 +2,13 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
+	"unicode/utf8"
 )
 
 // docItem is a doc in the API's list.
@@ -38,6 +41,8 @@ func (s *server) serveAPI(w http.ResponseWriter, r *http.Request, rest string) {
 	switch {
 	case rest == "docs":
 		s.handleList(w, r, identity)
+	case rest == "search":
+		s.handleSearch(w, r, identity)
 	case len(segs) == 4 && segs[0] == "docs" && segs[3] == "page" && nameRE.MatchString(segs[1]) && nameRE.MatchString(segs[2]):
 		s.handlePage(w, r, identity, segs[1], segs[2])
 	default:
@@ -127,4 +132,46 @@ func (s *server) handlePage(w http.ResponseWriter, r *http.Request, identity, ns
 		"nav":   nav,
 		"toc":   append([]heading{}, p.toc...),
 	})
+}
+
+// handleSearch finds the pages with every word of q in the docs the user may
+// read, or in one of them.
+func (s *server) handleSearch(w http.ResponseWriter, r *http.Request, identity string) {
+	q := r.URL.Query()
+	text := strings.TrimSpace(q.Get("q"))
+	if text == "" || utf8.RuneCountInString(text) > maxQueryRunes {
+		writeError(w, http.StatusBadRequest, "bad_query", fmt.Sprintf("q must be 1 to %d characters", maxQueryRunes))
+		return
+	}
+	limit := 20
+	if l := q.Get("limit"); l != "" {
+		n, err := strconv.Atoi(l)
+		if err != nil || n < 1 || n > maxResults {
+			writeError(w, http.StatusBadRequest, "bad_limit", fmt.Sprintf("limit must be 1 to %d", maxResults))
+			return
+		}
+		limit = n
+	}
+	var ns, name string
+	if d := q.Get("doc"); d != "" {
+		var ok bool
+		ns, name, ok = strings.Cut(d, "/")
+		if !ok || !nameRE.MatchString(ns) || !nameRE.MatchString(name) {
+			writeError(w, http.StatusBadRequest, "bad_doc", "doc must be namespace/name")
+			return
+		}
+	}
+	docs, err := s.listDocs(r.Context(), identity)
+	if err != nil {
+		writeError(w, http.StatusBadGateway, "catalog_error", "the catalog cannot be read")
+		return
+	}
+	if name != "" {
+		docs = slices.DeleteFunc(docs, func(e *entity) bool { return e.Metadata.Namespace != ns || e.Metadata.Name != name })
+		if len(docs) == 0 {
+			writeError(w, http.StatusNotFound, "not_found", "no such documentation")
+			return
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": s.find(mountPrefix(r), text, docs, limit), "indexing": !s.index.isReady()})
 }

@@ -87,6 +87,7 @@ func runServer(addr, token, rawConfig, core string) error {
 	defer stop()
 	errc := make(chan error, 1)
 	go func() { errc <- hs.Serve(ln) }()
+	go s.runIndex(ctx)
 	slog.Info("listening", "addr", addr)
 
 	select {

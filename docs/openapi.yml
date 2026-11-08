@@ -90,6 +90,52 @@ paths:
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
         "502": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }
+  /search:
+    get:
+      operationId: searchDocs
+      summary: Search the pages of docs
+      description: >
+        The pages with every word of `q`, in the docs the user may read, or
+        in one of them, best first, each at the section it matches best.
+        The last word also matches the words it starts, unless `q` ends
+        with a space.
+      parameters:
+        - name: q
+          in: query
+          required: true
+          description: The words to find, at most 200 characters.
+          schema: { type: string, examples: ["restart database"] }
+        - name: doc
+          in: query
+          required: false
+          description: Only this doc, `namespace/name`.
+          schema: { type: string, examples: ["default/receipts-runbook"] }
+        - name: limit
+          in: query
+          required: false
+          schema: { type: integer, minimum: 1, maximum: 50, default: 20 }
+      responses:
+        "200":
+          description: The pages found.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, indexing]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/SearchResult" }
+                  indexing: { type: boolean, description: "Search has not read every doc yet since the plugin started: some pages may be missing." }
+        "400":
+          description: A missing or too long q (bad_query), a bad limit (bad_limit) or a malformed doc (bad_doc).
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "404":
+          description: No such doc, or one the user may not read (not_found).
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "502": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
 components:
   responses:
     Error:
@@ -129,3 +175,23 @@ components:
         description: { type: string }
         type: { type: string }
         href: { type: string, description: The doc in the Docs viewer. }
+    SearchResult:
+      type: object
+      description: A page found.
+      required: [namespace, name, doc, title, href, snippet]
+      properties:
+        namespace: { type: string }
+        name: { type: string }
+        doc: { type: string, description: The doc's title. }
+        title: { type: string, description: The page's title. }
+        heading: { type: string, description: The heading of the section it matches best; none for the part above the first heading. }
+        href: { type: string, description: "The page in the Docs viewer, at that section." }
+        snippet:
+          type: array
+          description: The text around the words found, in pieces; the words are marked.
+          items:
+            type: object
+            required: [text]
+            properties:
+              text: { type: string }
+              mark: { type: boolean }

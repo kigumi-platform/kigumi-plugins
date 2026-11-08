@@ -77,6 +77,7 @@ func newWorld(t *testing.T) *world {
 			"config/blob.bin":     "\x00\x01binary",
 		},
 		"fs:handbook/receipts": {"README.md": "# Receipts runbook\n\nRestart the [service](entity:component:receipts).\n"},
+		"fs:handbook/secret":   {"README.md": "# Secret\n\nThe zebracorn plan.\n"},
 		"fs:handbook/mk": {
 			"mkdocs.yml":       "site_name: x\nnav:\n  - Home: index.md\n  - Guides:\n      - guides/b.md\n      - First: guides/a.md\n  - Elsewhere: https://example.com\n",
 			"docs/index.md":    "# Welcome\n",
@@ -155,9 +156,8 @@ func (wd *world) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		w.Write([]byte(body))
 	case p == "/_kigumi/cap/catalog.v1/entities":
-		if !user {
-			wd.t.Errorf("catalog listed without the user")
-		}
+		// As the user, what they may read; as the plugin (the search
+		// index), every doc.
 		var items []string
 		var keys []string
 		for k := range docEntities {
@@ -165,7 +165,7 @@ func (wd *world) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		sort.Strings(keys)
 		for _, k := range keys {
-			if strings.HasPrefix(k, "documentation/") && !wd.hidden[k] {
+			if strings.HasPrefix(k, "documentation/") && (!user || !wd.hidden[k]) {
 				items = append(items, docEntities[k])
 			}
 		}

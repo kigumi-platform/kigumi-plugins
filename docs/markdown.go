@@ -42,12 +42,22 @@ type heading struct {
 
 // rendered is a page turned into HTML.
 type rendered struct {
-	title  string // the first level-1 heading, if any
-	html   []byte
-	toc    []heading
-	xrefs  []string // doc: and entity: links, as written
-	links  []string // files of the site it links to
-	broken []string // links to nothing the site serves, as written
+	title    string // the first level-1 heading, if any
+	html     []byte
+	toc      []heading
+	xrefs    []string // doc: and entity: links, as written
+	links    []string // files of the site it links to
+	broken   []string // links to nothing the site serves, as written
+	sections []section
+}
+
+// section is a part of a page, for search: what is below one of its level 2
+// or 3 headings, or above the first.
+type section struct {
+	ID      string // the heading's id; "" above the first heading
+	Heading string
+	Text    string // its prose, with its spacing collapsed
+	Code    string // its code blocks
 }
 
 // linker turns a page's relative links into the site's URLs.
@@ -133,11 +143,65 @@ func render(src []byte, file string, lk linker) *rendered {
 			}
 		}
 	}
+	out.sections = pageSections(doc, src)
 	var buf bytes.Buffer
 	if err := md.Renderer().Render(&buf, src, doc); err != nil {
 		buf.Reset()
 	}
 	out.html = buf.Bytes()
+	return out
+}
+
+// pageSections splits a page into its sections, once its links are
+// rewritten: a link the page shows as text is text. Its level 1 heading is
+// its title, not text.
+func pageSections(doc ast.Node, src []byte) []section {
+	out := []section{{}}
+	var text, code strings.Builder
+	end := func() {
+		s := &out[len(out)-1]
+		s.Text, s.Code = strings.Join(strings.Fields(text.String()), " "), strings.TrimSpace(code.String())
+		text.Reset()
+		code.Reset()
+	}
+	ast.Walk(doc, func(n ast.Node, entering bool) (ast.WalkStatus, error) {
+		if !entering {
+			if n.Type() == ast.TypeBlock {
+				text.WriteByte('\n')
+			}
+			return ast.WalkContinue, nil
+		}
+		switch n := n.(type) {
+		case *ast.Heading:
+			t := plainText(n, src)
+			id, _ := n.AttributeString("id")
+			if b, ok := id.([]byte); ok && (n.Level == 2 || n.Level == 3) {
+				end()
+				out = append(out, section{ID: string(b), Heading: t})
+			} else if n.Level > 1 {
+				text.WriteString(t)
+				text.WriteByte('\n')
+			}
+			return ast.WalkSkipChildren, nil
+		case *ast.FencedCodeBlock, *ast.CodeBlock:
+			lines := n.Lines()
+			for i := range lines.Len() {
+				seg := lines.At(i)
+				code.Write(seg.Value(src))
+			}
+			code.WriteByte('\n')
+			return ast.WalkSkipChildren, nil
+		case *ast.Text:
+			text.Write(n.Segment.Value(src))
+			if n.SoftLineBreak() || n.HardLineBreak() {
+				text.WriteByte(' ')
+			}
+		case *ast.String:
+			text.Write(n.Value)
+		}
+		return ast.WalkContinue, nil
+	})
+	end()
 	return out
 }
 

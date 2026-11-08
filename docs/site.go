@@ -50,6 +50,7 @@ type page struct {
 	links     []string // the site's pages and files it links to
 	backlinks []*page
 	broken    []string
+	sections  []section
 }
 
 type brokenLink struct {
@@ -263,7 +264,7 @@ func buildSite(ctx context.Context, base, revision string, tree []treeFile, fetc
 	for i, f := range pageFiles {
 		p := s.pages[f]
 		r := render(srcs[i], f, lk)
-		p.title, p.html, p.toc, p.xrefs, p.links, p.broken = r.title, r.html, r.toc, r.xrefs, r.links, r.broken
+		p.title, p.html, p.toc, p.xrefs, p.links, p.broken, p.sections = r.title, r.html, r.toc, r.xrefs, r.links, r.broken, r.sections
 		if p.title == "" {
 			p.title = titleOf(f)
 		}

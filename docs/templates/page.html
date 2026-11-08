@@ -3,12 +3,14 @@
   <aside class="doc-side">
     <p class="doc-site"><a href="{{.Doc.Href}}">{{.Doc.Title}}</a></p>
     {{if .Doc.Type}}<p class="doc-meta"><span class="k-badge">{{.Doc.Type}}</span>{{with .Doc.Owner}}{{if .Href}}<a href="{{.Href}}">{{.Title}}</a>{{else}}<span>{{.Title}}</span>{{end}}{{end}}</p>{{end}}
+    {{if .SearchHref}}<form class="doc-search" method="get" action="{{.SearchHref}}" role="search"><input type="search" name="q" value="{{with .Search}}{{.Q}}{{end}}" placeholder="Search this doc" aria-label="Search this doc"></form>{{end}}
     <nav class="doc-nav" aria-label="Pages">{{template "nav" .Nav}}</nav>
     {{if .Doc.Documents}}<div class="doc-about"><h2>Documents</h2><ul>{{range .Doc.Documents}}<li>{{if .Href}}<a href="{{.Href}}">{{.Title}}</a>{{else}}{{.Title}}{{end}}</li>{{end}}</ul></div>{{end}}
     {{if .Doc.Related}}<div class="doc-about"><h2>Related docs</h2><ul>{{range .Doc.Related}}<li><a href="{{.Href}}">{{.Title}}</a></li>{{end}}</ul></div>{{end}}
   </aside>
   <article class="doc-body">
-    {{if .HTML}}<div class="doc-content">{{.HTML}}</div>
+    {{if .Search}}<h1>Search</h1>{{template "results" .Search}}
+    {{else if .HTML}}<div class="doc-content">{{.HTML}}</div>
     {{else if .Code}}<div class="doc-content"><h1>{{.Title}}</h1><p><a href="{{.RawHref}}">Raw</a></p><pre class="doc-code"><code>{{.Code}}</code></pre></div>
     {{else}}<h1>{{.Title}}</h1>
       {{if .Folder}}<ul class="doc-folder">{{range .Folder}}<li>{{if .Href}}<a href="{{.Href}}">{{.Title}}</a>{{else}}{{.Title}}{{end}}</li>{{end}}</ul>
@@ -30,3 +32,12 @@
 </tbody></table>
 {{else}}<p class="k-muted">No broken links.</p>{{end}}
 {{if .Notes}}<h2>Left out</h2><ul>{{range .Notes}}<li>{{.}}</li>{{end}}</ul>{{end}}{{end}}
+
+{{define "results"}}{{if .TooLong}}<p class="k-muted">The search is too long.</p>
+{{else if .Results}}<ol class="doc-results">{{range .Results}}<li>
+  <a href="{{.Href}}"><strong>{{.Title}}</strong>{{if .Heading}}<span class="k-muted"> › {{.Heading}}</span>{{end}}</a>
+  {{if $.ShowDoc}}<span class="doc-result-doc k-muted">{{.Doc}}</span>{{end}}
+  {{if .Snippet}}<p>{{range .Snippet}}{{if .Mark}}<mark>{{.Text}}</mark>{{else}}{{.Text}}{{end}}{{end}}</p>{{end}}
+</li>{{end}}</ol>
+{{else if .Q}}<p class="k-muted">No pages match.</p>{{end}}
+{{if and .Q .Indexing}}<p class="k-muted">Search is still reading the docs; some pages may be missing.</p>{{end}}{{end}}

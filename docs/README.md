@@ -4,7 +4,8 @@ Documentation for the kigumi [catalog](../catalog/README.md): the pages of Docum
 
 ## Features
 
-- A Docs page with every doc the user may read, featured docs first, then all of them, with search and filters by type, owner and documented entity.
+- A Docs page with every doc the user may read, featured docs first, then all of them, with filters by type, owner and documented entity.
+- Search of every page of the docs the user may read, or of one doc, best match first, each result at the section it matches. Japanese, Chinese and Korean text is searchable too.
 - Pages in Markdown with navigation, breadcrumbs, "On this page" and the pages that link to each one. Code is highlighted; footnotes, definition lists, mkdocs admonitions (`!!! note`, `??? tip`) and GitHub alerts (`> [!NOTE]`) work.
 - Each doc lists what it documents and the related docs: those that document any of the same entities.
 - Navigation from `mkdocs.yml` when there is one, so TechDocs sites work as they are; from the folders otherwise.
@@ -55,6 +56,7 @@ Users who may read the entity may read its pages.
 |---|---|---|
 | `featured.namespaces` | none | Namespaces whose docs come first on the Docs page, such as your platform's own |
 | `entityTab.match` | no tab | Entities that get the Docs tab: `kinds`, `types`, `annotations` |
+| `index.refresh` | `5m` | How often search looks for changed docs and indexes them again; a doc opened after it changed is indexed straight away |
 
 ## Writing pages
 

@@ -24,6 +24,9 @@ const (
 	callTimeout   = 30 * time.Second
 
 	extensionCapability = "catalog-entity-ui.v1"
+
+	defaultRefresh = 5 * time.Minute
+	minRefresh     = time.Second
 )
 
 var nameRE = regexp.MustCompile(`^[a-z0-9]([a-z0-9._-]{0,62}[a-z0-9])?$`)
@@ -54,9 +57,10 @@ func (m *match) matches(e *entity) bool {
 
 // settings is what the current config makes.
 type settings struct {
-	featured   []string // namespaces whose docs are featured
-	tab        *match   // the entities with the tab; nil, none
-	extensions []byte   // the catalog-entity-ui.v1 answer
+	featured   []string      // namespaces whose docs are featured
+	tab        *match        // the entities with the tab; nil, none
+	refresh    time.Duration // how often the index looks for changed docs
+	extensions []byte        // the catalog-entity-ui.v1 answer
 	etag       string
 }
 
@@ -72,6 +76,7 @@ type server struct {
 
 	provs providerCache
 	sites siteCache
+	index searchIndex
 }
 
 func newServer(token string) *server {
@@ -125,6 +130,9 @@ func (s *server) applyConfig(raw []byte) error {
 		EntityTab *struct {
 			Match *match `json:"match"`
 		} `json:"entityTab"`
+		Index *struct {
+			Refresh *string `json:"refresh"`
+		} `json:"index"`
 	}
 	if t := bytes.TrimSpace(raw); len(t) == 0 || t[0] != '{' {
 		return errors.New("invalid config: a JSON object is required")
@@ -137,7 +145,14 @@ func (s *server) applyConfig(raw []byte) error {
 	if dec.More() {
 		return errors.New("invalid config: trailing data")
 	}
-	st := &settings{}
+	st := &settings{refresh: defaultRefresh}
+	if in.Index != nil && in.Index.Refresh != nil {
+		d, err := time.ParseDuration(*in.Index.Refresh)
+		if err != nil || d < minRefresh {
+			return fmt.Errorf("invalid config: index.refresh %q: want a Go duration of at least 1s, such as 5m", *in.Index.Refresh)
+		}
+		st.refresh = d
+	}
 	if in.Featured != nil {
 		for i, ns := range in.Featured.Namespaces {
 			if !nameRE.MatchString(ns) {
@@ -241,6 +256,13 @@ func (s *server) handleManifest(w http.ResponseWriter, r *http.Request) {
 					"additionalProperties": false,
 					"properties": map[string]any{
 						"namespaces": map[string]any{"type": "array", "items": map[string]any{"type": "string", "pattern": nameRE.String()}},
+					},
+				},
+				"index": map[string]any{
+					"type":                 "object",
+					"additionalProperties": false,
+					"properties": map[string]any{
+						"refresh": map[string]any{"type": "string", "default": "5m", "description": "How often search looks for changed docs and indexes them again, as a Go duration of at least 1s"},
 					},
 				},
 				"entityTab": map[string]any{

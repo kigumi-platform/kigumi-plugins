@@ -19,6 +19,8 @@
 .doc-layout { display: grid; grid-template-columns: 15rem minmax(0, 1fr) 13rem; gap: 2rem; align-items: start; }
 .doc-side, .doc-toc { position: sticky; top: calc(var(--k-shell-bar) + 1rem); max-height: calc(100vh - var(--k-shell-bar) - 2rem); overflow: auto; font-size: .9rem; }
 .doc-site { margin: 0 0 .4rem; font-weight: 600; }
+.doc-search { margin: 0 0 1rem; }
+.doc-search input { width: 100%; }
 .doc-site a { color: var(--k-fg); }
 .doc-side .doc-meta { margin: 0 0 1rem; }
 .doc-nav ul { margin: 0; padding: 0; list-style: none; }
@@ -82,3 +84,13 @@
 .doc-backlinks h2 { margin: 0 0 .4rem; font-size: .95rem; }
 .doc-broken { margin-top: 1.5rem; }
 .doc-problems { margin-top: 1rem; font-size: .85rem; }
+
+/* What a search found. */
+.doc-results { margin: 0; padding: 0; list-style: none; }
+.doc-results li { padding: .8rem 0; border-bottom: 1px solid var(--k-line); }
+.doc-results li:first-child { padding-top: 0; }
+.doc-results a { text-decoration: none; }
+.doc-results a:hover strong { text-decoration: underline; }
+.doc-result-doc { display: block; margin-top: .15rem; font-size: .85rem; }
+.doc-results p { margin: .35rem 0 0; color: var(--k-muted); font-size: .92rem; line-height: 1.55; }
+.doc-results mark { padding: 0 .1rem; color: var(--k-fg); background: color-mix(in oklab, var(--k-primary) 28%, transparent); border-radius: 3px; }

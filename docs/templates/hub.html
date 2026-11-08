@@ -12,12 +12,21 @@
   <h2>Featured</h2>
   <div class="k-grid">{{range .Featured}}{{template "card" .}}{{end}}</div>
 </section>{{end}}
+{{if .Search}}
+{{if .All}}<section class="doc-group">
+  <h2>Docs</h2>
+  <div class="k-grid">{{range .All}}{{template "card" .}}{{end}}</div>
+</section>{{end}}
 <section class="doc-group">
+  <h2>Pages</h2>
+  {{template "results" .Search}}
+</section>
+{{else}}<section class="doc-group">
   {{if .Featured}}<h2>All docs</h2>{{end}}
   {{if .All}}<div class="k-grid">{{range .All}}{{template "card" .}}{{end}}</div>
   {{else if .Filtered}}<p class="k-muted">No docs match.</p>
   {{else}}<p class="k-muted">No docs yet. Add a Documentation entity to the catalog to list its pages here.</p>{{end}}
-</section>
+</section>{{end}}
 {{end}}{{template "bottom" .}}{{end}}
 
 {{define "card"}}<a class="k-card" href="{{.Href}}">

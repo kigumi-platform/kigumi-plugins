@@ -213,6 +213,10 @@ func (s *server) docPage(w http.ResponseWriter, r *http.Request, v *view, identi
 		s.problemsPage(w, v, d)
 		return
 	}
+	if rest == "-/search" {
+		s.docSearchPage(w, r, v, identity, d)
+		return
+	}
 	p := st.byURL[rest]
 	switch {
 	case p != nil:
@@ -250,6 +254,27 @@ type pageView struct {
 	Broken       []string
 	Problems     int
 	ProblemsHref string
+	SearchHref   string
+	Search       *searchView // the doc's search page
+}
+
+// searchView is what a search found.
+type searchView struct {
+	Q        string
+	Results  []searchResult
+	Indexing bool // the index has not looked at every doc yet
+	ShowDoc  bool // results are of several docs
+	TooLong  bool
+}
+
+func (s *server) searchView(prefix, q string, docs []*entity, showDoc bool) *searchView {
+	sv := &searchView{Q: q, ShowDoc: showDoc, Indexing: !s.index.isReady()}
+	if utf8.RuneCountInString(q) > maxQueryRunes {
+		sv.TooLong = true
+		return sv
+	}
+	sv.Results = s.find(prefix, q, docs, maxResults)
+	return sv
 }
 
 // docHead is the doc a page belongs to.
@@ -273,7 +298,7 @@ type navView struct {
 
 func (s *server) showPage(w http.ResponseWriter, r *http.Request, v *view, identity string, d *doc, p *page, at string) {
 	st := d.site
-	pv := &pageView{Doc: s.head(r, identity, d), Problems: len(st.problems), ProblemsHref: st.base + "-/problems"}
+	pv := &pageView{Doc: s.head(r, identity, d), Problems: len(st.problems), ProblemsHref: st.base + "-/problems", SearchHref: st.base + "-/search"}
 	pv.Nav = navViews(st, st.nav, at)
 	if p != nil {
 		pv.Title, pv.TOC = p.title, p.toc
@@ -338,7 +363,7 @@ func (s *server) showFile(w http.ResponseWriter, r *http.Request, v *view, ident
 	}
 	st := d.site
 	pv := &pageView{Doc: s.head(r, identity, d), Title: path.Base(rel), Code: template.HTML(highlight(lexerForFile(rel), string(c.body))), RawHref: st.href(rel) + "?raw",
-		Problems: len(st.problems), ProblemsHref: st.base + "-/problems"}
+		Problems: len(st.problems), ProblemsHref: st.base + "-/problems", SearchHref: st.base + "-/search"}
 	pv.Nav = navViews(st, st.nav, rel)
 	s.showIn(w, v, d, pv, rel)
 }
@@ -450,7 +475,7 @@ func serveFile(w http.ResponseWriter, rel string, c *call) {
 
 func (s *server) problemsPage(w http.ResponseWriter, v *view, d *doc) {
 	st := d.site
-	pv := &pageView{Title: "Problems", Nav: navViews(st, st.nav, "-/problems")}
+	pv := &pageView{Title: "Problems", Nav: navViews(st, st.nav, "-/problems"), SearchHref: st.base + "-/search"}
 	pv.Doc.Title, pv.Doc.Href = d.entity.title(), st.base
 	v.Crumbs = append(v.Crumbs, link{"Problems", ""})
 	v.Title, v.Page = "Problems · "+d.entity.title(), pv
@@ -475,6 +500,7 @@ func (s *server) problemsPage(w http.ResponseWriter, v *view, d *doc) {
 type hubView struct {
 	Featured []card
 	All      []card
+	Search   *searchView // pages that match Q
 	Filtered bool
 	Q        string
 	Type     string
@@ -515,6 +541,7 @@ func (s *server) hubPage(w http.ResponseWriter, r *http.Request, v *view, identi
 	}
 	types, owners, entities := map[string]bool{}, map[string]bool{}, map[string]bool{}
 	needle := strings.ToLower(hv.Q)
+	var scope []*entity // the docs the filters other than Q leave
 	for _, e := range items {
 		t := e.spec("type")
 		owner := ""
@@ -534,8 +561,11 @@ func (s *server) hubPage(w http.ResponseWriter, r *http.Request, v *view, identi
 		switch {
 		case hv.Type != "" && t != hv.Type,
 			hv.Owner != "" && owner != hv.Owner,
-			hv.Entity != "" && !slices.Contains(docs, hv.Entity),
-			needle != "" && !strings.Contains(strings.ToLower(e.title()+"\n"+e.Metadata.Name+"\n"+e.Metadata.Description), needle):
+			hv.Entity != "" && !slices.Contains(docs, hv.Entity):
+			continue
+		}
+		scope = append(scope, e)
+		if needle != "" && !strings.Contains(strings.ToLower(e.title()+"\n"+e.Metadata.Name+"\n"+e.Metadata.Description), needle) {
 			continue
 		}
 		c := card{Title: e.title(), Description: e.Metadata.Description, Type: t, Owner: refName(owner),
@@ -554,6 +584,9 @@ func (s *server) hubPage(w http.ResponseWriter, r *http.Request, v *view, identi
 	slices.Sort(hv.Types)
 	hv.Owners = options(owners)
 	hv.Entities = options(entities)
+	if hv.Q != "" {
+		hv.Search = s.searchView(v.Prefix, hv.Q, scope, true)
+	}
 	v.Hub = hv
 	s.render(w, http.StatusOK, "hub.html", v)
 }
@@ -570,4 +603,19 @@ func options(refs map[string]bool) []option {
 	}
 	slices.SortFunc(out, func(a, b option) int { return strings.Compare(a.Label, b.Label) })
 	return out
+}
+
+// docSearchPage shows what a search of one doc found.
+func (s *server) docSearchPage(w http.ResponseWriter, r *http.Request, v *view, identity string, d *doc) {
+	st := d.site
+	q := strings.TrimSpace(r.URL.Query().Get("q"))
+	pv := &pageView{Doc: s.head(r, identity, d), Title: "Search", Nav: navViews(st, st.nav, "-/search"),
+		Problems: len(st.problems), ProblemsHref: st.base + "-/problems", SearchHref: st.base + "-/search"}
+	pv.Search = &searchView{}
+	if q != "" {
+		pv.Search = s.searchView(v.Prefix, q, []*entity{d.entity}, false)
+	}
+	v.Crumbs = append(v.Crumbs, link{"Search", ""})
+	v.Title, v.Page = "Search · "+d.entity.title(), pv
+	s.render(w, http.StatusOK, "page.html", v)
 }
