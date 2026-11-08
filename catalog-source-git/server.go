@@ -18,6 +18,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/editurl"
 )
 
 const (
@@ -41,6 +43,7 @@ type config struct {
 	Include  []string
 	Exclude  []string
 	Interval time.Duration
+	EditURL  *editurl.Pattern // where a file is edited; nil, nowhere
 }
 
 // answer is a documents answer as sent: the JSON body and its ETag.
@@ -137,6 +140,7 @@ func parseConfig(raw []byte) (*config, error) {
 		Include  *[]string `json:"include"`
 		Exclude  *[]string `json:"exclude"`
 		Interval *string   `json:"interval"`
+		EditURL  *string   `json:"editUrl"`
 	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
@@ -187,6 +191,20 @@ func parseConfig(raw []byte) (*config, error) {
 			return nil, fmt.Errorf("invalid interval %q: want a Go duration of at least 5s, such as 1m", *in.Interval)
 		}
 		c.Interval = d
+	}
+	if in.EditURL != nil && *in.EditURL != "" {
+		if strings.Contains(*in.EditURL, "{branch}") && c.Branch == "" {
+			return nil, errors.New("invalid editUrl: it uses {branch}, so set branch as well")
+		}
+		allowed := []string{"line"}
+		if c.Branch != "" {
+			allowed = append(allowed, "branch")
+		}
+		p, err := editurl.Parse(*in.EditURL, allowed...)
+		if err != nil {
+			return nil, fmt.Errorf("invalid editUrl: %w", err)
+		}
+		c.EditURL = p
 	}
 	return c, nil
 }
@@ -367,6 +385,7 @@ func (s *server) handleManifest(w http.ResponseWriter, r *http.Request) {
 				"include":  include,
 				"exclude":  patterns([]string{}, "Glob patterns relative to path for files to skip even when included"),
 				"interval": map[string]any{"type": "string", "default": "1m", "description": "How often to fetch, as a Go duration of at least 5s"},
+				"editUrl":  map[string]any{"type": "string", "description": "Where a file is edited, as a pattern such as https://github.com/acme/catalog/edit/{branch}/{path}: {path} is the file in the repository, {branch} the branch (set branch to use it) and {line} where the entity starts"},
 			},
 		},
 	})

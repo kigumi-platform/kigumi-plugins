@@ -152,7 +152,7 @@ func TestManifest(t *testing.T) {
 	}
 	schema := m["configSchema"].(map[string]any)
 	props := schema["properties"].(map[string]any)
-	if schema["additionalProperties"] != false || props["path"] == nil || props["include"] == nil || props["exclude"] == nil || len(props) != 3 {
+	if schema["additionalProperties"] != false || props["path"] == nil || props["include"] == nil || props["exclude"] == nil || props["editUrl"] == nil || len(props) != 4 {
 		t.Fatalf("%v", schema)
 	}
 	if req := schema["required"].([]any); len(req) != 1 || req[0] != "path" {
@@ -174,6 +174,7 @@ func TestHealthAndConfig(t *testing.T) {
 		`{"path":"/x","extra":1}`, `{"path":"/x","pollInterval":"5s"}`, `{"path":"/x","extraKinds":["Role"]}`,
 		`{"path":"/x","include":[]}`, `{"path":"/x","include":["[a"]}`, `{"path":"/x","include":[""]}`,
 		`{"path":"/x","exclude":["[a"]}`, `{"path":"/x","exclude":[""]}`, `{"path":"/x","exclude":"x"}`,
+		`{"path":"/x","editUrl":"https://h/edit/main/"}`, `{"path":"/x","editUrl":"https://h/edit/{branch}/{path}"}`, `{"path":"/x","editUrl":"ftp://h/{path}"}`,
 	}
 	for _, b := range bad {
 		rec := call(s, "PUT", "/_kigumi/config", b, testToken)
@@ -357,5 +358,22 @@ func TestStartupEmptyConfigWaitsQuietly(t *testing.T) {
 	slog.SetDefault(old)
 	if !strings.Contains(logs.String(), "level=ERROR") {
 		t.Errorf("invalid config not logged: %q", logs.String())
+	}
+}
+
+func TestDocumentsEditURL(t *testing.T) {
+	s := newTestServer(t)
+	root := t.TempDir()
+	writeFile(t, root, "teams/org.yaml", group("dev")+"---\n"+group("ops"))
+	configure(t, s, root, `,"editUrl":"https://github.com/acme/catalog/edit/main/catalog/{path}#L{line}"`)
+	_, d := documents(t, s)
+	if len(d.Items) != 2 || d.Items[0].EditURL != "https://github.com/acme/catalog/edit/main/catalog/teams/org.yaml#L1" ||
+		d.Items[1].EditURL != "https://github.com/acme/catalog/edit/main/catalog/teams/org.yaml#L5" {
+		t.Fatalf("%+v", d.Items)
+	}
+	s2 := newTestServer(t)
+	configure(t, s2, root, "")
+	if rec, d := documents(t, s2); d.Items[0].EditURL != "" || strings.Contains(rec.Body.String(), "editUrl") {
+		t.Errorf("no editUrl configured: %s", rec.Body)
 	}
 }

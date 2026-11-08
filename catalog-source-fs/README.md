@@ -34,6 +34,7 @@ The directory must be on kigumi's host, so this plugin runs under kigumi, not as
 | `path` | required | Directory to read. Use an absolute path |
 | `include` | `["**/*.yaml", "**/*.yml"]` | Files to read, relative to `path`. `**` matches any number of directories |
 | `exclude` | `[]` | Files to skip, relative to `path`, such as `drafts/**` |
+| `editUrl` | none | When `path` is a checkout of a repository, where its files are edited, such as `https://github.com/acme/catalog/edit/main/catalog/{path}`: the catalog then shows an Edit link on each entity. `{path}` is the file relative to `path` and `{line}` the line the entity starts on. Patterns for other git hosts are in [catalog-source-git](../catalog-source-git/README.md#edit-links) |
 
 Hidden directories are skipped, and so are symlinks to files outside `path`, which are listed as problems. `path` itself may be a symlink.
 

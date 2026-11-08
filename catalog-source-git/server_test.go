@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -205,7 +206,7 @@ func TestManifest(t *testing.T) {
 	}
 	schema := m["configSchema"].(map[string]any)
 	props := schema["properties"].(map[string]any)
-	for _, k := range []string{"url", "branch", "path", "include", "exclude", "interval"} {
+	for _, k := range []string{"url", "branch", "path", "include", "exclude", "interval", "editUrl"} {
 		if props[k] == nil {
 			t.Errorf("no %s in schema", k)
 		}
@@ -225,6 +226,8 @@ func TestConfigValidation(t *testing.T) {
 		`{"url":"https://x/y","include":[]}`, `{"url":"https://x/y","include":["[a"]}`, `{"url":"https://x/y","exclude":[""]}`,
 		`{"url":"https://x/y","path":"/etc"}`, `{"url":"https://x/y","path":"../x"}`, `{"url":"https://x/y","path":"a/../../x"}`,
 		`{"url":"https://x/y","path":"a/"}`, `{"url":"https://x/y","path":"."}`, `{"url":"https://x/y","path":"a\\\\b"}`, `{"url":"https://x/y","path":"a//b"}`,
+		`{"url":"https://x/y","editUrl":"https://h/edit/main/"}`, `{"url":"https://x/y","editUrl":"javascript:x/{path}"}`,
+		`{"url":"https://x/y","editUrl":"https://h/edit/{branch}/{path}"}`, `{"url":"https://x/y","branch":"main","editUrl":"https://h/{commit}/{path}"}`,
 	}
 	for _, b := range bad {
 		if rec := call(s, "PUT", "/_kigumi/config", b, testToken); rec.Code != 400 {
@@ -233,6 +236,9 @@ func TestConfigValidation(t *testing.T) {
 	}
 	if rec := call(s, "PUT", "/_kigumi/config", `{"url":"https://alice:s3cret@x/y","interval":"1s"}`, testToken); strings.Contains(rec.Body.String(), "s3cret") {
 		t.Errorf("error repeats the URL: %s", rec.Body)
+	}
+	if rec := call(s, "PUT", "/_kigumi/config", `{"url":"https://x/y","editUrl":"https://h/edit/{branch}/{path}"}`, testToken); !strings.Contains(rec.Body.String(), "set branch as well") {
+		t.Errorf("editUrl {branch} without branch: %s", rec.Body)
 	}
 	for _, good := range []string{"https://git.example.com/a/b.git", "ssh://git@host/a.git", "git@github.com:org/repo.git", "file:///srv/repo"} {
 		if _, err := parseConfig([]byte(`{"url":` + jsonString(good) + `}`)); err != nil {
@@ -563,5 +569,29 @@ func TestFileSymlinkCannotLeave(t *testing.T) {
 	_, d := documents(t, s)
 	if locations(d) != "a.yaml b.yaml c.yaml" || len(d.Problems) != 1 || d.Problems[0].Location != "x.yaml" {
 		t.Fatalf("%+v", d)
+	}
+}
+
+func TestEditURL(t *testing.T) {
+	_, url := newRemote(t, map[string]string{"catalog/teams/org one.yaml": group("dev") + "---\n" + group("ops")})
+	s, _ := newTestServer(t)
+	configure(t, s, url, `,"branch":"main","path":"catalog","editUrl":"https://git.example.com/acme/catalog/edit/{branch}/{path}#L{line}"`)
+	_, d := documents(t, s)
+	if len(d.Items) != 2 {
+		t.Fatalf("%+v", d)
+	}
+	for i, want := range []string{
+		"https://git.example.com/acme/catalog/edit/main/catalog/teams/org%20one.yaml#L1",
+		"https://git.example.com/acme/catalog/edit/main/catalog/teams/org%20one.yaml#L" + strconv.Itoa(d.Items[1].Line),
+	} {
+		if d.Items[i].EditURL != want {
+			t.Errorf("item %d: %q, want %q", i, d.Items[i].EditURL, want)
+		}
+	}
+
+	s2, _ := newTestServer(t)
+	configure(t, s2, url, "")
+	if _, d := documents(t, s2); d.Items[0].EditURL != "" {
+		t.Errorf("no editUrl configured: %q", d.Items[0].EditURL)
 	}
 }

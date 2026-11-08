@@ -13,8 +13,11 @@ import (
 	"net/http"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
+
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/editurl"
 )
 
 const (
@@ -28,6 +31,7 @@ type config struct {
 	Path    string
 	Include []string
 	Exclude []string
+	EditURL *editurl.Pattern // where a file is edited; nil, nowhere
 }
 
 // answer is a documents answer as sent: the JSON body and its ETag.
@@ -97,6 +101,7 @@ func parseConfig(raw []byte) (*config, error) {
 		Path    *string   `json:"path"`
 		Include *[]string `json:"include"`
 		Exclude *[]string `json:"exclude"`
+		EditURL *string   `json:"editUrl"`
 	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
@@ -124,6 +129,13 @@ func parseConfig(raw []byte) (*config, error) {
 			return nil, err
 		}
 		c.Exclude = *in.Exclude
+	}
+	if in.EditURL != nil && *in.EditURL != "" {
+		p, err := editurl.Parse(*in.EditURL, "line")
+		if err != nil {
+			return nil, fmt.Errorf("invalid editUrl: %w", err)
+		}
+		c.EditURL = p
 	}
 	return c, nil
 }
@@ -199,6 +211,11 @@ func (s *server) documents() (*answer, error) {
 		return s.last, nil
 	}
 	docs, probs := readScanned(c.Path, res)
+	if c.EditURL != nil {
+		for i := range docs {
+			docs[i].EditURL = c.EditURL.Expand(docs[i].Location, map[string]string{"line": strconv.Itoa(docs[i].Line)})
+		}
+	}
 	slog.Info("read catalog files", "path", c.Path, "files", len(res.files), "documents", len(docs), "problems", len(probs))
 	s.lastScan, s.last = res.files, encodeAnswer(docs, probs)
 	return s.last, nil
@@ -276,6 +293,7 @@ func (s *server) handleManifest(w http.ResponseWriter, r *http.Request) {
 				"path":    map[string]any{"type": "string", "description": "Directory to read catalog files from; an absolute path is recommended"},
 				"include": include,
 				"exclude": patterns([]string{}, "Glob patterns relative to path for files to skip even when included"),
+				"editUrl": map[string]any{"type": "string", "description": "Where a file is edited, when path is a checkout of a repository, as a pattern such as https://github.com/acme/catalog/edit/main/{path}: {path} is the file relative to path and {line} where the entity starts"},
 			},
 		},
 	})

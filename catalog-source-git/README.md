@@ -39,8 +39,23 @@ Add one plugin entry per repository. Fetch errors and invalid YAML show on the c
 | `include` | `["**/*.yaml", "**/*.yml"]` | Files to read, relative to `path`. `**` matches any number of directories |
 | `exclude` | `[]` | Files to skip, relative to `path`, such as `drafts/**` |
 | `interval` | `1m` | How often to fetch. At least `5s` |
+| `editUrl` | none | Where a file is edited, as a pattern: the catalog then shows an Edit link on each entity. See below |
 
 Hidden directories such as `.git` are skipped, and so are symlinks to files outside `path`, which are listed as problems. Problems name files by their place in the repository, such as `catalog/broken.yaml`, whatever `path` is.
+
+## Edit links
+
+With `editUrl`, each entity's menu has an Edit link to its file in your git host. Placeholders: `{path}`, the file in the repository (such as `catalog/teams/org.yaml`, whatever `path` is); `{branch}`, the branch (set `branch` to use it); `{line}`, the line the entity starts on. The pattern must be an `https` or `http` URL with the placeholders after the host. kigumi does not work it out from `url`: hosts build these links differently.
+
+| Host | `editUrl` |
+|---|---|
+| GitHub | `https://github.com/<org>/<repo>/edit/{branch}/{path}` |
+| GitLab | `https://gitlab.com/<group>/<repo>/-/edit/{branch}/{path}` |
+| Gitea, Forgejo | `https://<host>/<org>/<repo>/_edit/{branch}/{path}` |
+| Bitbucket Cloud | `https://bitbucket.org/<workspace>/<repo>/src/{branch}/{path}?mode=edit` |
+| Azure DevOps | `https://dev.azure.com/<org>/<project>/_git/<repo>?path=/{path}&version=GB{branch}` |
+
+The link is shown to everyone who may read the entity; your git host decides who may change the file.
 
 ## Credentials
 

@@ -30,6 +30,7 @@ type Problem struct {
 type Document struct {
 	Location string          `json:"location"`
 	Line     int             `json:"line"`
+	EditURL  string          `json:"editUrl,omitempty"`
 	Document json.RawMessage `json:"document"`
 }
 
@@ -191,7 +192,7 @@ func parseDocuments(rel string, data []byte) ([]Document, []Problem) {
 			probs = append(probs, Problem{rel, doc.Line, "cannot convert to JSON: " + err.Error()})
 			continue
 		}
-		docs = append(docs, Document{rel, doc.Line, raw})
+		docs = append(docs, Document{Location: rel, Line: doc.Line, Document: raw})
 	}
 	return docs, probs
 }

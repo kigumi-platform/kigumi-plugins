@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -111,6 +112,11 @@ func (r *repo) read(commit string) *answer {
 			if probs[i].Location != "" {
 				probs[i].Location = p + "/" + probs[i].Location
 			}
+		}
+	}
+	if p := r.cfg.EditURL; p != nil {
+		for i := range docs {
+			docs[i].EditURL = p.Expand(docs[i].Location, map[string]string{"branch": r.cfg.Branch, "line": strconv.Itoa(docs[i].Line)})
 		}
 	}
 	if r.lastErr != "" {
