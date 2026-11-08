@@ -208,7 +208,7 @@ func (s *server) readable(ctx context.Context, identity string, x *index, entiti
 	}
 	allow, enforced, err := s.authorize(ctx, identity, checks)
 	if err != nil {
-		slog.Error("permission check failed", "err", err)
+		slog.ErrorContext(ctx, "permission check failed", "err", err)
 		return nil, err
 	}
 	if !enforced {
@@ -337,7 +337,7 @@ func redactSpec(e *Entity, hidden func(ref string) bool) map[string]any {
 func (s *server) allowed(ctx context.Context, identity, permission string) (bool, error) {
 	allow, enforced, err := s.authorize(ctx, identity, []authzCheck{{Permission: permission}})
 	if err != nil {
-		slog.Error("permission check failed", "err", err)
+		slog.ErrorContext(ctx, "permission check failed", "err", err)
 		return false, err
 	}
 	return !enforced || allow[0], nil

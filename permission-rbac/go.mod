@@ -6,6 +6,7 @@ require (
 	cel.dev/cel-go v0.33.2
 	github.com/golang-jwt/jwt/v5 v5.3.1
 	gopkg.in/yaml.v3 v3.0.1
+	kigumi.sadman.xyz/kigumi-plugins/sdk/go v0.0.0
 	kigumi.sadman.xyz/kigumi/spec v0.0.0
 )
 
@@ -22,3 +23,5 @@ require (
 )
 
 replace kigumi.sadman.xyz/kigumi/spec => ../../kigumi/spec
+
+replace kigumi.sadman.xyz/kigumi-plugins/sdk/go => ../sdk/go

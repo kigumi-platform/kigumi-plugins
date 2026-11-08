@@ -95,7 +95,7 @@ func (s *server) round(ctx context.Context, p *poller) (idx *index, listed bool)
 		changed = true
 		p.listErr = listErr
 		if listErr != "" {
-			slog.Warn("cannot list catalog sources", "err", listErr)
+			slog.WarnContext(ctx, "cannot list catalog sources", "err", listErr)
 		}
 	}
 
@@ -117,9 +117,9 @@ func (s *server) round(ctx context.Context, p *poller) (idx *index, listed bool)
 	}
 	p.built = true
 	idx = buildFromSources(p.listErr, p.sources, p.cfg.ExtraKinds)
-	slog.Info("catalog loaded", "sources", len(p.sources), "entities", len(idx.entities))
+	slog.InfoContext(ctx, "catalog loaded", "sources", len(p.sources), "entities", len(idx.entities))
 	if len(idx.problems) > 0 {
-		slog.Warn("catalog has problems", "count", len(idx.problems))
+		slog.WarnContext(ctx, "catalog has problems", "count", len(idx.problems))
 	}
 	return idx, p.listed
 }
@@ -137,7 +137,7 @@ func (s *server) refreshSource(ctx context.Context, src *sourceState) bool {
 		if msg == src.err {
 			return false
 		}
-		slog.Warn("catalog source unavailable", "source", src.name, "err", msg)
+		slog.WarnContext(ctx, "catalog source unavailable", "source", src.name, "err", msg)
 		src.err = msg
 		return true
 	case docs == nil && probs == nil: // 304: unchanged

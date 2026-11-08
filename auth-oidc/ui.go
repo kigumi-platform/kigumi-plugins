@@ -148,14 +148,14 @@ func (s *server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	m, err := idp.metadata(r.Context())
 	if err != nil {
-		slog.Error("oidc login: discovery failed", "err", err)
+		slog.ErrorContext(r.Context(), "oidc login: discovery failed", "err", err)
 		renderError(w, r, http.StatusBadGateway, "The sign-in provider cannot be reached. Try again in a moment.", "", next)
 		return
 	}
 	f := flow{bind: randomToken(32), verifier: randomToken(32), nonce: randomToken(32), next: next, redirectURI: s.redirectURI(r, cfg)}
 	state, err := s.flows.put(f)
 	if err != nil {
-		slog.Warn("oidc login refused", "err", err)
+		slog.WarnContext(r.Context(), "oidc login refused", "err", err)
 		renderError(w, r, http.StatusServiceUnavailable, "Too many sign-ins are in progress. Try again in a moment.", "", next)
 		return
 	}
@@ -205,9 +205,9 @@ func (s *server) handleCallback(w http.ResponseWriter, r *http.Request) {
 	bind, err := r.Cookie(flowCookieName)
 	if !ok || err != nil || subtle.ConstantTimeCompare([]byte(bind.Value), []byte(f.bind)) != 1 {
 		if e := q.Get("error"); e != "" {
-			slog.Warn("oidc callback: provider error without a matching sign-in", "error", safeCode(e))
+			slog.WarnContext(r.Context(), "oidc callback: provider error without a matching sign-in", "error", safeCode(e))
 		} else {
-			slog.Warn("oidc callback: unknown or expired state, or another browser's")
+			slog.WarnContext(r.Context(), "oidc callback: unknown or expired state, or another browser's")
 		}
 		renderError(w, r, http.StatusBadRequest, "This sign-in has expired or was started elsewhere. Please start again.", "", f.next)
 		return
@@ -217,7 +217,7 @@ func (s *server) handleCallback(w http.ResponseWriter, r *http.Request) {
 		if utf8.RuneCountInString(desc) > 200 {
 			desc = string([]rune(desc)[:200])
 		}
-		slog.Warn("oidc callback: provider returned an error", "error", safeCode(e), "description", desc)
+		slog.WarnContext(r.Context(), "oidc callback: provider returned an error", "error", safeCode(e), "description", desc)
 		msg := "The sign-in provider could not sign you in."
 		if e == "access_denied" {
 			msg = "Sign-in was cancelled or refused at the sign-in provider."
@@ -232,25 +232,25 @@ func (s *server) handleCallback(w http.ResponseWriter, r *http.Request) {
 	}
 	m, err := idp.metadata(r.Context())
 	if err != nil {
-		slog.Error("oidc callback: discovery failed", "err", err)
+		slog.ErrorContext(r.Context(), "oidc callback: discovery failed", "err", err)
 		renderError(w, r, http.StatusBadGateway, "The sign-in provider cannot be reached. Try again in a moment.", "", f.next)
 		return
 	}
 	raw, err := idp.exchange(r.Context(), m, cfg, code, f.redirectURI, f.verifier)
 	if err != nil {
-		slog.Warn("oidc callback: code exchange failed", "err", err)
+		slog.WarnContext(r.Context(), "oidc callback: code exchange failed", "err", err)
 		renderError(w, r, http.StatusBadGateway, "The sign-in provider did not accept the sign-in.", "", f.next)
 		return
 	}
 	claims, err := idp.verifyIDToken(r.Context(), m, cfg.ClientID, raw, f.nonce)
 	if err != nil {
-		slog.Warn("oidc callback: ID token rejected", "err", err)
+		slog.WarnContext(r.Context(), "oidc callback: ID token rejected", "err", err)
 		renderError(w, r, http.StatusUnauthorized, "The sign-in provider's answer could not be verified.", "", f.next)
 		return
 	}
 	user := strings.ToLower(claims.str(cfg.UsernameClaim))
 	if !usernameRE.MatchString(user) {
-		slog.Warn("oidc callback: unusable username claim", "claim", cfg.UsernameClaim, "present", claims.str(cfg.UsernameClaim) != "")
+		slog.WarnContext(r.Context(), "oidc callback: unusable username claim", "claim", cfg.UsernameClaim, "present", claims.str(cfg.UsernameClaim) != "")
 		renderError(w, r, http.StatusForbidden, "Your account has no user name that kigumi can use ("+cfg.UsernameClaim+"). Ask an administrator.", "", f.next)
 		return
 	}
@@ -264,11 +264,11 @@ func (s *server) handleCallback(w http.ResponseWriter, r *http.Request) {
 		Expires: now.Add(cfg.SessionTTL),
 	})
 	if err != nil {
-		slog.Error("cannot save session", "err", err)
+		slog.ErrorContext(r.Context(), "cannot save session", "err", err)
 		renderError(w, r, http.StatusInternalServerError, "The session could not be saved.", "", f.next)
 		return
 	}
-	slog.Info("signed in", "user", user)
+	slog.InfoContext(r.Context(), "signed in", "user", user)
 	http.SetCookie(w, cookie(sessionCookieName, token, "/", int(cfg.SessionTTL.Seconds()), cfg.SecureCookie))
 	w.Header().Set("Cache-Control", "no-store")
 	redirect(w, f.next, http.StatusSeeOther)
@@ -324,7 +324,7 @@ func (s *server) handleLogout(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if had {
-		slog.Info("signed out", "user", sess.User)
+		slog.InfoContext(r.Context(), "signed out", "user", sess.User)
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	redirect(w, target, http.StatusSeeOther)

@@ -188,7 +188,7 @@ func (c *clone) update(ctx context.Context, r *repo, g *gitEnv) (string, error) 
 		}
 		for _, a := range [][]string{{"reflog", "expire", "--expire=now", "--all"}, {"gc", "--prune=now", "--quiet"}} {
 			if _, err := g.run(ctx, c.dir, r, a...); err != nil {
-				slog.Warn("cannot compact docs clone", "dir", c.dir, "err", err)
+				slog.WarnContext(ctx, "cannot compact docs clone", "dir", c.dir, "err", err)
 				break
 			}
 		}

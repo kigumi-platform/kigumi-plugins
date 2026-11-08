@@ -425,7 +425,7 @@ func (s *server) relatedDocs(r *http.Request, identity string, e *entity, docume
 	}
 	docs, err := s.listDocs(r.Context(), identity)
 	if err != nil {
-		slog.Warn("related docs", "err", err)
+		slog.WarnContext(r.Context(), "related docs", "err", err)
 		return nil
 	}
 	prefix := mountPrefix(r)
@@ -528,7 +528,7 @@ func (s *server) hubPage(w http.ResponseWriter, r *http.Request, v *view, identi
 	v.Title = "Docs"
 	items, err := s.listDocs(r.Context(), identity)
 	if err != nil {
-		slog.Error("docs list", "err", err)
+		slog.ErrorContext(r.Context(), "docs list", "err", err)
 		s.message(w, http.StatusBadGateway, v, "Docs", "The catalog cannot be read right now. Try again in a moment.")
 		return
 	}

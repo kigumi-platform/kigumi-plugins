@@ -82,7 +82,7 @@ func (s *server) serveUI(w http.ResponseWriter, r *http.Request) {
 	case rest == "/":
 		var buf bytes.Buffer
 		if err := page.Execute(&buf, map[string]string{"Prefix": prefix, "Version": pluginVersion}); err != nil {
-			slog.Error("render", "err", err)
+			slog.ErrorContext(r.Context(), "render", "err", err)
 			http.Error(w, "render error", http.StatusInternalServerError)
 			return
 		}

@@ -371,7 +371,7 @@ func (s *server) sourcePage(w http.ResponseWriter, r *http.Request, x *index, v 
 		body = buf.Bytes()
 	}
 	if err != nil {
-		slog.Error("render source", "ref", e.Ref(), "err", err)
+		slog.ErrorContext(r.Context(), "render source", "ref", e.Ref(), "err", err)
 		http.Error(w, "render error", http.StatusInternalServerError)
 		return
 	}

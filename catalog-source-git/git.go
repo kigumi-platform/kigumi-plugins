@@ -71,7 +71,7 @@ func (r *repo) sync(ctx context.Context) {
 	if err != nil {
 		msg := redact(err.Error())
 		if msg != r.lastErr {
-			slog.Warn("cannot update catalog repository", "url", redact(r.cfg.URL), "err", msg)
+			slog.WarnContext(ctx, "cannot update catalog repository", "url", redact(r.cfg.URL), "err", msg)
 		}
 		r.lastErr = msg
 		if r.last == nil {
@@ -82,7 +82,7 @@ func (r *repo) sync(ctx context.Context) {
 		}
 	} else {
 		if r.lastErr != "" || r.last == nil {
-			slog.Info("catalog repository up to date", "url", redact(r.cfg.URL), "commit", commit)
+			slog.InfoContext(ctx, "catalog repository up to date", "url", redact(r.cfg.URL), "commit", commit)
 		}
 		r.lastErr = ""
 	}
@@ -188,12 +188,12 @@ func (r *repo) update(ctx context.Context) (string, error) {
 func (r *repo) compact(ctx context.Context) {
 	refs, err := gitOut(ctx, r.dir, "for-each-ref", "--format=%(refname)", "refs/remotes")
 	if err != nil {
-		slog.Warn("cannot compact catalog checkout", "dir", r.dir, "err", err.Error())
+		slog.WarnContext(ctx, "cannot compact catalog checkout", "dir", r.dir, "err", err.Error())
 		return
 	}
 	for _, ref := range strings.Fields(refs) {
 		if _, err := gitOut(ctx, r.dir, "update-ref", "--no-deref", "-d", ref); err != nil {
-			slog.Warn("cannot compact catalog checkout", "dir", r.dir, "err", err.Error())
+			slog.WarnContext(ctx, "cannot compact catalog checkout", "dir", r.dir, "err", err.Error())
 			return
 		}
 	}
@@ -202,7 +202,7 @@ func (r *repo) compact(ctx context.Context) {
 		{"gc", "--prune=now", "--quiet"},
 	} {
 		if _, err := gitOut(ctx, r.dir, args...); err != nil {
-			slog.Warn("cannot compact catalog checkout", "dir", r.dir, "err", err.Error())
+			slog.WarnContext(ctx, "cannot compact catalog checkout", "dir", r.dir, "err", err.Error())
 			return
 		}
 	}

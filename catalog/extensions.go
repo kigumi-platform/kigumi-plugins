@@ -131,7 +131,7 @@ func (s *server) extensionsFor(ctx context.Context, identity string, e *Entity) 
 	}
 	providers, err := s.extensionProviders(ctx, identity)
 	if err != nil {
-		slog.Warn("cannot list entity extensions", "err", err)
+		slog.WarnContext(ctx, "cannot list entity extensions", "err", err)
 		return nil
 	}
 	lists := make([][]extension, len(providers))
@@ -219,7 +219,7 @@ func (s *server) providerExtensions(ctx context.Context, p extensionProvider) []
 		items, etag, err := s.fetchExtensions(ctx, p, c.etag)
 		switch {
 		case err != nil:
-			slog.Warn("entity extensions unavailable", "plugin", p.Name, "err", err)
+			slog.WarnContext(ctx, "entity extensions unavailable", "plugin", p.Name, "err", err)
 		case items == nil: // 304
 			c.fetched = now
 		default:
@@ -286,16 +286,16 @@ func (s *server) fetchExtensions(ctx context.Context, p extensionProvider, etag 
 	items := []extension{}
 	for i, x := range out.Items {
 		if len(items) == maxExtensions {
-			slog.Warn("entity extensions beyond the limit ignored", "plugin", p.Name, "limit", maxExtensions)
+			slog.WarnContext(ctx, "entity extensions beyond the limit ignored", "plugin", p.Name, "limit", maxExtensions)
 			break
 		}
 		x.Plugin = p.Name
 		if msg := x.problem(); msg != "" {
-			slog.Warn("entity extension ignored", "plugin", p.Name, "index", i, "problem", msg)
+			slog.WarnContext(ctx, "entity extension ignored", "plugin", p.Name, "index", i, "problem", msg)
 			continue
 		}
 		if slices.ContainsFunc(items, func(y extension) bool { return y.ID == x.ID }) {
-			slog.Warn("entity extension ignored", "plugin", p.Name, "index", i, "problem", "duplicate id "+x.ID)
+			slog.WarnContext(ctx, "entity extension ignored", "plugin", p.Name, "index", i, "problem", "duplicate id "+x.ID)
 			continue
 		}
 		items = append(items, x)

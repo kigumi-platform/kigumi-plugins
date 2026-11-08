@@ -18,6 +18,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/logs"
 )
 
 const usage = `usage:
@@ -50,7 +52,7 @@ func realMain(args []string, getenv func(string) string, stdout, stderr io.Write
 		fmt.Fprintf(stderr, "auth-oidc: unexpected argument %q\n\n%s", flags.Arg(0), usage)
 		return 2
 	}
-	slog.SetDefault(slog.New(slog.NewTextHandler(stderr, nil)))
+	logs.Setup(stderr, getenv)
 
 	addr := *listen
 	if l := getenv("KIGUMI_LISTEN"); l != "" {
@@ -76,7 +78,11 @@ func runServer(addr, token, dataDir, baseURL, rawConfig string) error {
 	}
 	if strings.TrimSpace(rawConfig) != "" {
 		if err := s.applyConfig([]byte(rawConfig)); err != nil {
-			slog.Error("ignoring invalid KIGUMI_CONFIG; waiting for config from core", "err", err)
+			if strings.TrimSpace(rawConfig) == "{}" { // what core sends until it has the manifest
+				slog.Info("waiting for configuration from core")
+			} else {
+				slog.Error("ignoring invalid KIGUMI_CONFIG; waiting for config from core", "err", err)
+			}
 		}
 	}
 
@@ -86,7 +92,7 @@ func runServer(addr, token, dataDir, baseURL, rawConfig string) error {
 	}
 	defer cleanup()
 
-	hs := &http.Server{Handler: s, ReadHeaderTimeout: 10 * time.Second}
+	hs := &http.Server{Handler: logs.Middleware(s), ReadHeaderTimeout: 10 * time.Second}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
 	defer stop()
 	errc := make(chan error, 1)

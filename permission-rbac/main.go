@@ -17,6 +17,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/logs"
 )
 
 const defaultPluginName = "permission-rbac"
@@ -52,7 +54,7 @@ func realMain(args []string, getenv func(string) string, stdout, stderr io.Write
 		fmt.Fprintf(stderr, "permission-rbac: unexpected argument %q\n\n%s", flags.Arg(0), usage)
 		return 2
 	}
-	slog.SetDefault(slog.New(slog.NewTextHandler(stderr, nil)))
+	logs.Setup(stderr, getenv)
 
 	addr := *listenAddr
 	if l := getenv("KIGUMI_LISTEN"); l != "" {
@@ -87,7 +89,7 @@ func runServer(addr, name, token, core, rawConfig string) error {
 	}
 	defer cleanup()
 
-	hs := &http.Server{Handler: s, ReadHeaderTimeout: 10 * time.Second}
+	hs := &http.Server{Handler: logs.Middleware(s), ReadHeaderTimeout: 10 * time.Second}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
 	defer stop()
 	errc := make(chan error, 1)

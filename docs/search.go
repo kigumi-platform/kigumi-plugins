@@ -661,7 +661,11 @@ func (s *server) runIndex(ctx context.Context) {
 		if st := s.settings.Load(); st != nil && s.core != "" {
 			wait = st.refresh
 			if err := s.sweep(ctx); err != nil {
-				slog.Warn("docs search: cannot list the docs", "err", err)
+				level := slog.LevelWarn
+				if !s.index.isReady() {
+					level = slog.LevelDebug // the catalog may still be starting
+				}
+				slog.Log(ctx, level, "docs search: cannot list the docs", "err", err)
 				wait = min(wait, 10*time.Second)
 			}
 		}
@@ -685,7 +689,7 @@ func (s *server) sweep(ctx context.Context) error {
 		key := e.Metadata.Namespace + "/" + e.Metadata.Name
 		keys[key] = true
 		if err := s.indexDoc(ctx, e); err != nil && ctx.Err() == nil {
-			slog.Warn("docs search: cannot index a doc", "doc", key, "err", err)
+			slog.WarnContext(ctx, "docs search: cannot index a doc", "doc", key, "err", err)
 		}
 	}
 	if ctx.Err() == nil {

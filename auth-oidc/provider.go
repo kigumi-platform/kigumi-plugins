@@ -106,7 +106,7 @@ func (p *provider) metadata(ctx context.Context) (*metadata, error) {
 	m, err := p.fetchMetadata(ctx)
 	if err != nil {
 		if p.meta != nil {
-			slog.Warn("oidc discovery refresh failed; keeping the previous document", "err", err)
+			slog.WarnContext(ctx, "oidc discovery refresh failed; keeping the previous document", "err", err)
 			p.metaAt = p.now()
 			return p.meta, nil
 		}
@@ -209,7 +209,7 @@ func (p *provider) verifyKeys(ctx context.Context, m *metadata, j *parsedJWS) ([
 		if p.keys == nil {
 			return nil, err
 		}
-		slog.Warn("oidc jwks refresh failed; keeping the previous keys", "err", err)
+		slog.WarnContext(ctx, "oidc jwks refresh failed; keeping the previous keys", "err", err)
 	} else {
 		p.keys, p.keysAt = keys, now
 	}
