@@ -511,7 +511,8 @@ func TestConfig(t *testing.T) {
 }
 
 func TestExtensionTabs(t *testing.T) {
-	// Every Documentation entity gets one Docs tab, whatever entityTab says.
+	// Every Documentation entity gets one tab, Pages unless entityTab's Docs
+	// tab is on every kind, whatever entityTab says.
 	for cfg, want := range map[string]string{
 		`{}`: `pages:{"kinds":["Documentation"]}`,
 		`{"entityTab": {"match": {"kinds": ["Component"]}}}`:                  `pages:{"kinds":["Documentation"]} docs:{"kinds":["Component"]}`,

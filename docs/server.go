@@ -177,16 +177,16 @@ func (s *server) applyConfig(raw []byte) error {
 	return nil
 }
 
-// extensionsFor is the catalog-entity-ui.v1 answer: the Docs tab, drawn with
-// the page's kit, on every Documentation entity, where it shows the doc's own
-// pages, and on the entities tab selects, where it shows the docs that
-// document them. An entity gets one Docs tab: tab's kinds leave out
-// Documentation, and a tab on every kind covers Documentation as well.
+// extensionsFor is the catalog-entity-ui.v1 answer, tabs drawn with the
+// page's kit: Pages on every Documentation entity, with the doc's own pages,
+// and Docs on the entities tab selects, with the docs that document them. An
+// entity gets one of them: tab's kinds leave out Documentation, and a tab on
+// every kind covers Documentation as well.
 func extensionsFor(tab *match) []byte {
-	docsTab := func(id string, m *match) map[string]any {
+	docsTab := func(id, title string, m *match) map[string]any {
 		return map[string]any{
 			"id":        id,
-			"title":     "Docs",
+			"title":     title,
 			"placement": "tab",
 			"module":    "/-/assets/tab.js",
 			"element":   "docs-tab",
@@ -196,13 +196,13 @@ func extensionsFor(tab *match) []byte {
 	}
 	items := []any{}
 	if tab == nil || len(tab.Kinds) > 0 {
-		items = append(items, docsTab("pages", &match{Kinds: []string{docKind}}))
+		items = append(items, docsTab("pages", "Pages", &match{Kinds: []string{docKind}}))
 	}
 	if tab != nil {
 		m := *tab
 		m.Kinds = slices.DeleteFunc(slices.Clone(tab.Kinds), func(k string) bool { return strings.EqualFold(k, docKind) })
 		if len(tab.Kinds) == 0 || len(m.Kinds) > 0 {
-			items = append(items, docsTab("docs", &m))
+			items = append(items, docsTab("docs", "Docs", &m))
 		}
 	}
 	b, err := json.Marshal(map[string]any{"items": items})
