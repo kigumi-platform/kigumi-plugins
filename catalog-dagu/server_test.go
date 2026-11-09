@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/entitymatch"
 )
 
 const testToken = "tok"
@@ -117,7 +119,7 @@ func TestExtensions(t *testing.T) {
 		Items []struct {
 			ID, Placement, Module, Element string
 			Kit                            bool
-			Match                          match
+			Match                          entitymatch.Match
 		}
 	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
@@ -135,6 +137,21 @@ func TestExtensions(t *testing.T) {
 	rec = call(s, "GET", "/_kigumi/cap/catalog-entity-ui.v1/extensions", "", "If-None-Match", tag)
 	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"kinds":["resource"]`) {
 		t.Errorf("after a new match: %d %s", rec.Code, rec.Body)
+	}
+
+	// A match with not goes only to a catalog that applies it, under
+	// another ETag.
+	call(s, "PUT", "/_kigumi/config", `{"url": "http://x", "labels": {"a": "{name}"}, "match": {"kinds": ["component"], "not": [{"types": ["library"]}]}}`)
+	with := call(s, "GET", "/_kigumi/cap/catalog-entity-ui.v1/extensions", "", "Kigumi-Match", "not")
+	if !strings.Contains(with.Body.String(), `"not":[{"types":["library"]}]`) || with.Header().Get("Vary") != "Kigumi-Match" {
+		t.Errorf("with not: %s", with.Body)
+	}
+	without := call(s, "GET", "/_kigumi/cap/catalog-entity-ui.v1/extensions", "")
+	if !strings.Contains(without.Body.String(), `"items":[]`) || without.Header().Get("ETag") == with.Header().Get("ETag") {
+		t.Errorf("without not: %s", without.Body)
+	}
+	if rec := call(s, "PUT", "/_kigumi/config", `{"url": "http://x", "labels": {"a": "{name}"}, "match": {"not": [{}]}}`); rec.Code != 400 || !strings.Contains(rec.Body.String(), "match.not[0]") {
+		t.Errorf("an empty not entry: %d %s", rec.Code, rec.Body)
 	}
 }
 

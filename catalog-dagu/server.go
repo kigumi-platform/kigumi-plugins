@@ -9,15 +9,18 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/authz"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/entitymatch"
 )
 
 const (
@@ -60,7 +63,7 @@ type config struct {
 	KindLabels map[string]map[string]string `json:"kindLabels"`
 	// Match selects the entities that get the card and tab, as an extension
 	// match of catalog-entity-ui.v1. Components when not set.
-	Match *match `json:"match"`
+	Match *entitymatch.Match `json:"match"`
 	// Refresh is how often the card and tab ask again for runs, and
 	// RunningRefresh how often while one they show is running or waiting;
 	// 0 never. Go durations: "15s", "5m".
@@ -84,12 +87,6 @@ func (c *config) labelsOf(e *entity) []label {
 type refresh struct {
 	Idle    int `json:"idle"`
 	Running int `json:"running"`
-}
-
-type match struct {
-	Kinds       []string          `json:"kinds,omitempty"`
-	Types       []string          `json:"types,omitempty"`
-	Annotations map[string]string `json:"annotations,omitempty"`
 }
 
 // readConfig checks raw and reads its templates.
@@ -134,7 +131,10 @@ func readConfig(raw []byte) (*config, error) {
 		return nil, err
 	}
 	if c.Match == nil {
-		c.Match = &match{Kinds: []string{"component"}}
+		c.Match = &entitymatch.Match{Kinds: []string{"component"}}
+	}
+	if err := c.Match.Check(); err != nil {
+		return nil, fmt.Errorf("invalid config: match.%w", err)
 	}
 	return &c, nil
 }
@@ -186,9 +186,13 @@ func baseURL(field, s string) (string, error) {
 
 // extensionsFor is the catalog-entity-ui.v1 answer for c: the runs card,
 // and the Runs tab with every run. Both are plain markup, drawn with
-// the page's kit.
-func extensionsFor(c *config) []byte {
-	return mustJSON(map[string]any{"items": []any{
+// the page's kit. withNot says the catalog applies not; one that does not
+// gets neither when the match has a not, which it would ignore.
+func extensionsFor(c *config, withNot bool) extensionsAnswer {
+	if !withNot && len(c.Match.Not) > 0 {
+		return answer(mustJSON(map[string]any{"items": []any{}}), true)
+	}
+	return answer(mustJSON(map[string]any{"items": []any{
 		map[string]any{
 			"id":        "runs",
 			"title":     "Workflow runs",
@@ -207,7 +211,19 @@ func extensionsFor(c *config) []byte {
 			"match":     c.Match,
 			"kit":       true,
 		},
-	}})
+	}}), false)
+}
+
+// extensionsAnswer is an answer to the catalog's extensions call.
+type extensionsAnswer struct {
+	body     []byte
+	etag     string
+	withheld bool // the card and tab are left out: their match has not, which the catalog does not apply
+}
+
+func answer(body []byte, withheld bool) extensionsAnswer {
+	sum := sha256.Sum256(body)
+	return extensionsAnswer{body, `"` + hex.EncodeToString(sum[:8]) + `"`, withheld}
 }
 
 func mustJSON(v any) []byte {
@@ -219,11 +235,11 @@ func mustJSON(v any) []byte {
 }
 
 // state is what the current config makes: the config and the extension
-// answer with its ETag.
+// answers, for a catalog without and with not.
 type state struct {
-	cfg        *config
-	extensions []byte
-	etag       string
+	cfg      *config
+	answers  [2]extensionsAnswer
+	withheld sync.Once // logs that the extensions are withheld from a catalog without not
 }
 
 type server struct {
@@ -290,9 +306,7 @@ func (s *server) applyConfig(raw []byte) error {
 	if err != nil {
 		return err
 	}
-	ext := extensionsFor(c)
-	sum := sha256.Sum256(ext)
-	s.state.Store(&state{cfg: c, extensions: ext, etag: `"` + hex.EncodeToString(sum[:8]) + `"`})
+	s.state.Store(&state{cfg: c, answers: [2]extensionsAnswer{extensionsFor(c, false), extensionsFor(c, true)}})
 	s.authz.Reset()
 	return nil
 }
@@ -325,17 +339,25 @@ func (s *server) handleExtensions(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"items": []any{}})
 		return
 	}
+	ans := st.answers[0]
+	if entitymatch.Supports(r, "not") {
+		ans = st.answers[1]
+	}
+	if ans.withheld {
+		st.withheld.Do(func() {
+			slog.WarnContext(r.Context(), "runs card and tab left out: match has not, which the catalog does not apply; upgrade the catalog")
+		})
+	}
 	h := w.Header()
-	h.Set("ETag", st.etag)
-	if r.Header.Get("If-None-Match") == st.etag {
+	h.Set("Vary", entitymatch.Header)
+	h.Set("ETag", ans.etag)
+	if r.Header.Get("If-None-Match") == ans.etag {
 		w.WriteHeader(http.StatusNotModified)
 		return
 	}
 	h.Set("Content-Type", "application/json")
-	w.Write(st.extensions)
+	w.Write(ans.body)
 }
-
-var stringList = map[string]any{"type": "array", "items": map[string]any{"type": "string"}}
 
 var labelsSchema = map[string]any{
 	"type":                 "object",
@@ -380,15 +402,7 @@ func (s *server) handleManifest(w http.ResponseWriter, r *http.Request) {
 					"type":                 "object",
 					"additionalProperties": labelsSchema,
 				},
-				"match": map[string]any{
-					"type":                 "object",
-					"additionalProperties": false,
-					"properties": map[string]any{
-						"kinds":       stringList,
-						"types":       stringList,
-						"annotations": map[string]any{"type": "object", "additionalProperties": map[string]any{"type": "string"}},
-					},
-				},
+				"match": entitymatch.Schema("The entities that get the runs card and tab; components when not set"),
 			},
 		},
 	})

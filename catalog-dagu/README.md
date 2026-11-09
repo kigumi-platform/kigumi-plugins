@@ -86,6 +86,7 @@ spec:
 | `labels` | required | Labels an entity's runs carry (1 to 10) |
 | `kindLabels` | none | Other labels for one kind, in place of `labels` |
 | `match` | `{kinds: [component]}` | Entities that get the card and tab: `kinds`, `types`, `annotations` |
+| `match.not` | none | Entities to leave out, as a list of matches with those fields, such as `[{types: [library]}]`. Needs a catalog that applies `not`; an older one gets neither the card nor the tab |
 | `tokenFile` | none | File with a Dagu API key for reading runs (`viewer`) |
 | `actionsTokenFile` | none | File with a Dagu API key for actions (`operator`, or `developer` to delete) |
 | `externalUrl` | `url` | Dagu's address for users, when it differs from `url` |
