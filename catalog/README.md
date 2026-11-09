@@ -136,7 +136,7 @@ spec:
 
 ## Entity picker
 
-The catalog provides the `entity` picker of [`picker.v1`](../../kigumi/spec/capabilities/picker.v1/openapi.yml): as a user types, it suggests the entities they may read whose name, title, description, or profile display name or email matches. Pages use it through the shell's `<kigumi-picker source="catalog/entity">` (see [ui-shell](../ui-shell/docs/plugin-pages.md)). Its parameters narrow it, each taking comma-separated values, any of which may match: `kind`, `namespace`, `owner`, `type`, `lifecycle`, `tag` and `label` (`key=value`).
+The catalog provides the `entity` picker of [`picker.v1`](../../kigumi/spec/capabilities/picker.v1/openapi.yml): as a user types, it suggests the entities they may read whose name, title, description, or profile display name or email matches. Pages use it through the shell's `<kigumi-picker source="catalog/entity">`, or by role with `<kigumi-picker name="user">`: core's named pickers `user` and `group` default to it (see [ui-shell](../ui-shell/docs/plugin-pages.md)). A source names the plugin, so renaming the catalog plugin changes it; named pickers follow the rename. Its parameters narrow it, each taking comma-separated values, any of which may match: `kind`, `namespace`, `owner`, `type`, `lifecycle`, `tag` and `label` (`key=value`).
 
 ```html
 <kigumi-picker source="catalog/entity" kind="User,Group"><input name="owner"></kigumi-picker>

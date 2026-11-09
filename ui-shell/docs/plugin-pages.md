@@ -30,9 +30,15 @@ On the element:
 | `confirm({title, message, confirm, tone})` | Asks in a modal dialog; resolves `true` when the user agrees, `false` for Cancel or Escape. `confirm` labels the agreeing button (default `OK`); `tone: "danger"` styles it as destructive and focuses Cancel. Feature-detect it (`shell.confirm ? … : confirm(…)`) on older shells |
 | `theme` | `"system"`, `"light"` or `"dark"`; settable, stored in `localStorage` key `kigumi.theme` and applied as `<html data-theme>` |
 
-`shell.js` also defines `<kigumi-picker>`, which suggests values as one types in the `<input>` it wraps, from a [`picker.v1`](../../../kigumi/spec/capabilities/picker.v1/openapi.yml) picker: `source` names it as `<plugin>/<id>`, and its other attributes are that picker's parameters (comma-separated for several values). Suggestions are only what the user may see, as the providing plugin decides; with the plugin access check on, the user must also be allowed that plugin. Picking one puts its value in the input and fires `kigumi:pick` with `{value, label, description?}`; `Enter` then picks instead of submitting the form. `limit` sets how many to show (default 8). The input stays an ordinary field: a value can be typed, and without the picker it gets no suggestions. The value is only a suggestion the user chose: check it again where it is used.
+`shell.js` also defines `<kigumi-picker>`, which suggests values as one types in the `<input>` it wraps, from a [`picker.v1`](../../../kigumi/spec/capabilities/picker.v1/openapi.yml) picker, named one of two ways:
+
+- `name` asks for a named picker, such as `user` or `group`, which `kigumi.yml` maps to a picker and its parameters (`pickers`, served at `GET /_kigumi/pickers`; `user` and `group` default to the catalog's entity picker). The operator decides what answers, so use a name for a role many pages share. The element takes no parameters then: the name may point at another plugin, whose parameters differ.
+- `source` names the picker as `<plugin>/<id>`, and the element's other attributes are its parameters (comma-separated for several values). Use it for a field of its own, such as production services of one team. Renaming the plugin changes the source.
+
+Set one, not both; an unknown name gives no suggestions. Suggestions are only what the user may see, as the providing plugin decides; with the plugin access check on, the user must also be allowed that plugin. Picking one puts its value in the input and fires `kigumi:pick` with `{value, label, description?}`; `Enter` then picks instead of submitting the form. `limit` sets how many to show (default 8). The input stays an ordinary field: a value can be typed, and without the picker it gets no suggestions. The value is only a suggestion the user chose: check it again where it is used.
 
 ```html
+<kigumi-picker name="user"><input name="approver" placeholder="Find a user"></kigumi-picker>
 <kigumi-picker source="catalog/entity" kind="User,Group"><input name="owner" placeholder="Find an owner"></kigumi-picker>
 <kigumi-picker source="catalog/entity" kind="Component" owner="group:default/team-a" type="service"><input name="service"></kigumi-picker>
 ```

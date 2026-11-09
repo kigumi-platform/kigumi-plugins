@@ -830,21 +830,35 @@ if (!customElements.get("kigumi-shell")) customElements.define("kigumi-shell", K
 
 // ---- picker ----
 
-// <kigumi-picker source="catalog/entity" kind="User"><input name="owner"></kigumi-picker>
-// suggests values as one types in the input it wraps, from the picker.v1
-// picker <plugin>/<id> named by source, which suggests only what the user
-// may see. Its other attributes are the picker's parameters, such as kind
-// or owner (comma-separated for several); limit sets how many (default 8).
-// Picking one puts its value in the input, which stays a plain input
-// otherwise: one can type a value, and without the picker (403, 404) or
-// before this script runs it is just a text field. It fires kigumi:pick
-// with the suggestion {value, label, description?} as detail.
+// <kigumi-picker name="user"><input name="owner"></kigumi-picker> suggests
+// values as one types in the input it wraps. name asks for a named picker,
+// which kigumi.yml maps to a source and its parameters (GET /_kigumi/pickers),
+// so the operator decides what answers; the element takes no parameters of
+// its own then. source="<plugin>/<id>" names a picker.v1 picker directly,
+// and the element's other attributes are its parameters, such as kind or
+// owner (comma-separated for several). Not both. Pickers suggest only what
+// the user may see; limit sets how many (default 8). Picking one puts its
+// value in the input, which stays a plain input otherwise: one can type a
+// value, and without the picker (unknown name, 403, 404) or before this
+// script runs it is just a text field. It fires kigumi:pick with the
+// suggestion {value, label, description?} as detail.
 const PICKER_DELAY = 150;
 const SOURCE_RE = /^([a-z0-9][a-z0-9-]*)\/([a-z0-9][a-z0-9-]*)$/;
 // Attributes that are the element's own, never a picker parameter.
-const PICKER_OWN = new Set(["source", "limit", "class", "id", "style", "hidden", "title", "lang", "dir", "slot", "role", "tabindex"]);
+const PICKER_OWN = new Set(["name", "source", "limit", "class", "id", "style", "hidden", "title", "lang", "dir", "slot", "role", "tabindex"]);
 let pickerIDs = 0;
 const missingSources = new Set(); // sources core said are not there or not allowed
+let namedPickers = null; // promise of name -> {source, params}, fetched once per page
+
+function loadNamedPickers() {
+  namedPickers ??= fetch("/_kigumi/pickers", { credentials: "same-origin", headers: { Accept: "application/json" } })
+    .then((res) => (res.ok ? res.json() : { items: [] }))
+    .then((body) => new Map((Array.isArray(body?.items) ? body.items : [])
+      .filter((p) => typeof p?.name === "string" && typeof p.source === "string")
+      .map((p) => [p.name, p])))
+    .catch(() => new Map());
+  return namedPickers;
+}
 
 class KigumiPicker extends HTMLElement {
   #input = null;
@@ -872,6 +886,7 @@ class KigumiPicker extends HTMLElement {
     // Keep the focus in the input while an option is clicked.
     this.#list.addEventListener("pointerdown", (e) => e.preventDefault());
     this.#list.addEventListener("click", this.#onClick);
+    if (this.hasAttribute("name")) loadNamedPickers();
   }
 
   disconnectedCallback() {
@@ -879,24 +894,46 @@ class KigumiPicker extends HTMLElement {
     this.#abort?.abort();
   }
 
-  // #url is where the suggestions for q come from, or null without a usable
-  // source.
-  #url(q) {
-    const source = this.getAttribute("source") || "";
-    const m = SOURCE_RE.exec(source);
-    if (!m || missingSources.has(source)) return null;
-    const params = new URLSearchParams({ q, limit: this.getAttribute("limit") || "8" });
+  // #target is the picker to ask, {source, params}, or null without a usable
+  // one: an unknown name, or both name and source.
+  async #target() {
+    const name = this.getAttribute("name");
+    if (name !== null) {
+      if (this.hasAttribute("source")) {
+        console.warn("kigumi-picker: set name or source, not both");
+        return null;
+      }
+      const p = (await loadNamedPickers()).get(name);
+      if (!p) return null;
+      const params = new URLSearchParams();
+      for (const [k, v] of Object.entries(p.params || {})) {
+        if (Array.isArray(v)) params.set(k, v.join(","));
+      }
+      return { source: p.source, params };
+    }
+    const params = new URLSearchParams();
     for (const { name, value } of this.attributes) {
       if (!PICKER_OWN.has(name) && !name.startsWith("data-") && !name.startsWith("aria-")) params.set(name, value);
     }
-    return `/api/_cap/picker.v1@${m[1]}/pickers/${m[2]}?${params}`;
+    return { source: this.getAttribute("source") || "", params };
+  }
+
+  // #url is where the suggestions for q come from, or null without a usable
+  // picker.
+  async #url(q) {
+    const t = await this.#target();
+    const m = t && SOURCE_RE.exec(t.source);
+    if (!m || missingSources.has(t.source)) return null;
+    t.params.set("q", q);
+    t.params.set("limit", this.getAttribute("limit") || "8");
+    return { source: t.source, href: `/api/_cap/picker.v1@${m[1]}/pickers/${m[2]}?${t.params}` };
   }
 
   #onInput = (e) => {
     if (e.detail?.kigumiPick) return;
     clearTimeout(this.#timer);
     const q = this.#input.value.trim();
-    if (!q || !this.#url(q)) {
+    if (!q) {
       this.#abort?.abort();
       this.#close();
       return;
@@ -906,13 +943,17 @@ class KigumiPicker extends HTMLElement {
 
   async #search(q) {
     this.#abort?.abort();
-    const url = this.#url(q);
-    if (!url) return;
     const abort = (this.#abort = new AbortController());
+    const url = await this.#url(q);
+    if (abort.signal.aborted) return;
+    if (!url) {
+      this.#close();
+      return;
+    }
     let body;
     try {
-      const res = await fetch(url, { credentials: "same-origin", headers: { Accept: "application/json" }, signal: abort.signal });
-      if (res.status === 403 || res.status === 404) missingSources.add(this.getAttribute("source"));
+      const res = await fetch(url.href, { credentials: "same-origin", headers: { Accept: "application/json" }, signal: abort.signal });
+      if (res.status === 403 || res.status === 404) missingSources.add(url.source);
       if (!res.ok) throw new Error(String(res.status));
       body = await res.json();
     } catch {
