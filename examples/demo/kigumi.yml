@@ -98,7 +98,13 @@ plugins:
             cards: [catalog-api-docs/summary, catalog/metadata]
           - name: services
             match: { kinds: [component], types: [service] }
-            tabs: [catalog/relations, catalog/dependencies, workflows/workflows, catalog-dagu/workflows, docs/docs]
+            tabs:
+              - catalog/relations
+              - catalog/dependencies
+              - catalog-api-docs/apis
+              - { ref: workflows/workflows, empty: show }   # workflows come and go: keep the tab where people look for it
+              - catalog-dagu/workflows
+              - docs/docs
             cards:
               - [{ ref: catalog/metadata, width: small }, catalog/related]
               - [{ ref: catalog/links, width: small }, catalog-dagu/runs]
@@ -140,8 +146,11 @@ plugins:
   - name: api-docs               # kigumi's own APIs, rendered with Scalar
     run: ../../api-docs/bin/api-docs
 
-  - name: catalog-api-docs       # Definition tab and summary card on catalog APIs (payments-api)
+  - name: catalog-api-docs       # Definition tab and summary card on catalog APIs (payments-api), APIs tab on payments and billing
     run: ../../catalog-api-docs/bin/catalog-api-docs
+    config:
+      entityTab:                  # the APIs tab: the APIs a component provides and consumes, a system's own
+        match: {kinds: [component, system]}
 
   - name: catalog-dagu           # Dagu workflow runs on components (receipts, receipts-dev)
     run: ../../catalog-dagu/bin/catalog-dagu

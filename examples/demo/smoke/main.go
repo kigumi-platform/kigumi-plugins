@@ -218,8 +218,12 @@ func browse(u *user, admin bool) {
 		switch e.Kind {
 		case "API": // ledger-api has no definition
 			u.get("/api/catalog-api-docs/summary?ref="+q(e.ref()), http.StatusOK, http.StatusUnprocessableEntity)
+			u.get("/api/catalog-api-docs/definition?ref="+q(e.ref()), http.StatusOK, http.StatusUnprocessableEntity)
+		case "System":
+			u.get("/api/catalog-api-docs/apis?ref=" + q(e.ref()))
 		case "Component":
 			u.get("/api/catalog-api-docs/summary?ref="+q(e.ref()), http.StatusUnprocessableEntity)
+			u.get("/api/catalog-api-docs/apis?ref=" + q(e.ref()))
 			runs(u, e.ref())
 			u.get("/api/workflows/workflows?entity="+q(e.ref()), http.StatusOK, http.StatusNotFound)
 			u.get("/api/docs/docs?entity=" + q(e.ref()))
@@ -239,6 +243,21 @@ func browse(u *user, admin bool) {
 	}
 	if p := "/catalog/component/default/receipts"; !strings.Contains(string(u.get(p)), "/-/docs/docs") {
 		fail(u, "GET", p, "no Docs tab on a documented component")
+	}
+	// Tabs with nothing for the entity are left out (entityPage.empty),
+	// except Workflows, which the demo always shows.
+	for p, tabs := range map[string]map[string]bool{
+		"/catalog/component/default/payments": {"/-/catalog-api-docs/apis": true, "/-/workflows/workflows": true, "/-/docs/docs": false},
+		"/catalog/component/default/receipts": {"/-/catalog-api-docs/apis": false, "/-/workflows/workflows": true, "/-/docs/docs": true},
+		"/catalog/system/default/billing":     {"/-/catalog-api-docs/apis": true},
+		"/catalog/api/default/payments-api":   {"/-/catalog-api-docs/definition": true},
+	} {
+		page := string(u.get(p))
+		for tab, want := range tabs {
+			if strings.Contains(page, tab) != want {
+				fail(u, "GET", p, fmt.Sprintf("tab %s shown: %v, want %v", tab, !want, want))
+			}
+		}
 	}
 	if p := "/catalog/component/default/payments"; strings.Contains(string(u.get(p)), "i-edit") {
 		fail(u, "GET", p, "an Edit link on an entity whose source has no editUrl")
