@@ -22,10 +22,11 @@ const (
 )
 
 type testEnv struct {
-	t   *testing.T
-	s   *server
-	idp *fakeIDP
-	dir string
+	t    *testing.T
+	s    *server
+	idp  *fakeIDP
+	core *fakeCore
+	dir  string
 
 	mu  sync.Mutex
 	now time.Time
@@ -49,6 +50,7 @@ func newTestEnv(t *testing.T, extra map[string]any) *testEnv {
 	t.Helper()
 	env := &testEnv{t: t, dir: t.TempDir(), now: time.Unix(1_700_000_000, 0)}
 	env.idp = newFakeIDP(t, env.clock)
+	env.core = newFakeCore(t)
 	env.s = env.newServer()
 	secretFile := filepath.Join(t.TempDir(), "secret")
 	os.WriteFile(secretFile, []byte(env.idp.secret+"\n"), 0o600)
@@ -72,32 +74,26 @@ func (e *testEnv) newServer() *server {
 	}
 	s.now = e.clock
 	s.client = e.idp.srv.Client()
+	s.core = e.core.srv.URL
 	return s
 }
 
-func (e *testEnv) do(method, target string, cookies []*http.Cookie, hdr map[string]string) *httptest.ResponseRecorder {
+func (e *testEnv) do(method, target string, hdr map[string]string) *httptest.ResponseRecorder {
 	e.t.Helper()
-	req := httptest.NewRequest(method, target, nil)
+	return e.doBody(method, target, "", hdr)
+}
+
+func (e *testEnv) doBody(method, target, body string, hdr map[string]string) *httptest.ResponseRecorder {
+	e.t.Helper()
+	req := httptest.NewRequest(method, target, strings.NewReader(body))
 	req.Header.Set("Authorization", "Bearer "+testToken)
 	req.Header.Set("X-Forwarded-Prefix", "/oidc")
 	for k, v := range hdr {
 		req.Header.Set(k, v)
 	}
-	for _, c := range cookies {
-		req.AddCookie(c)
-	}
 	rec := httptest.NewRecorder()
 	contracts.Handler(e.s).ServeHTTP(rec, req)
 	return rec
-}
-
-func cookieOf(rec *httptest.ResponseRecorder, name string) *http.Cookie {
-	for _, c := range rec.Result().Cookies() {
-		if c.Name == name {
-			return c
-		}
-	}
-	return nil
 }
 
 func mustQuery(t *testing.T, raw string) url.Values {
@@ -109,65 +105,154 @@ func mustQuery(t *testing.T, raw string) url.Values {
 	return u.Query()
 }
 
-// startLogin opens <mount>/login and returns the redirect and flow cookie.
-func (e *testEnv) startLogin(next string) (string, *http.Cookie) {
+// fakeCore answers the plugin's calls to core: tickets (login "gone" is
+// unknown, "down" fails, any other gets one) and sessions/end (failing
+// while down is set). It records each call.
+type fakeCore struct {
+	srv *httptest.Server
+
+	mu      sync.Mutex
+	tickets []map[string]any
+	ends    []string
+	auth    []string
+	down    bool
+}
+
+func newFakeCore(t *testing.T) *fakeCore {
+	fc := &fakeCore{}
+	fc.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		json.NewDecoder(r.Body).Decode(&body)
+		fc.mu.Lock()
+		defer fc.mu.Unlock()
+		fc.auth = append(fc.auth, r.Method+" "+r.URL.Path+" "+r.Header.Get("Authorization"))
+		switch r.URL.Path {
+		case "/_kigumi/login/tickets":
+			fc.tickets = append(fc.tickets, body)
+			switch body["login"] {
+			case "gone":
+				w.WriteHeader(http.StatusNotFound)
+			case "down":
+				w.WriteHeader(http.StatusInternalServerError)
+			default:
+				w.WriteHeader(http.StatusCreated)
+				json.NewEncoder(w).Encode(map[string]string{"redirect": "/_kigumi/login/complete?ticket=t-" + body["login"].(string)})
+			}
+		case "/_kigumi/sessions/end":
+			if fc.down {
+				w.WriteHeader(http.StatusInternalServerError)
+				return
+			}
+			fc.ends = append(fc.ends, body["externalId"].(string))
+			json.NewEncoder(w).Encode(map[string]int{"ended": 1})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(fc.srv.Close)
+	return fc
+}
+
+// lastTicket is the body of the last ticket request.
+func (fc *fakeCore) lastTicket() map[string]any {
+	fc.mu.Lock()
+	defer fc.mu.Unlock()
+	if len(fc.tickets) == 0 {
+		return nil
+	}
+	return fc.tickets[len(fc.tickets)-1]
+}
+
+func (fc *fakeCore) ended() []string {
+	fc.mu.Lock()
+	defer fc.mu.Unlock()
+	return append([]string(nil), fc.ends...)
+}
+
+// startLogin opens <mount>/login for core's login id and returns the
+// redirect to the provider.
+func (e *testEnv) startLogin(login string) string {
 	e.t.Helper()
-	rec := e.do("GET", "/oidc/login?next="+url.QueryEscape(next), nil, nil)
+	rec := e.do("GET", "/oidc/login?login="+url.QueryEscape(login), nil)
 	if rec.Code != 302 {
 		e.t.Fatalf("login: %d %s", rec.Code, rec.Body)
 	}
-	c := cookieOf(rec, flowCookieName)
-	if c == nil || c.Value == "" {
-		e.t.Fatal("no flow cookie")
+	if len(rec.Result().Cookies()) != 0 {
+		e.t.Fatalf("the plugin set cookies: %v", rec.Result().Cookies())
 	}
-	return rec.Header().Get("Location"), c
+	return rec.Header().Get("Location")
 }
 
-// signIn runs the whole flow with claim overrides and returns the callback response.
-func (e *testEnv) signIn(next string, claims map[string]any, signWith *fakeKey) *httptest.ResponseRecorder {
+// signIn runs the whole flow for login L1 with claim overrides and returns
+// the callback response.
+func (e *testEnv) signIn(claims map[string]any, signWith *fakeKey) *httptest.ResponseRecorder {
 	e.t.Helper()
-	loc, flowCookie := e.startLogin(next)
+	return e.signInAs("L1", claims, signWith)
+}
+
+func (e *testEnv) signInAs(login string, claims map[string]any, signWith *fakeKey) *httptest.ResponseRecorder {
+	e.t.Helper()
+	loc := e.startLogin(login)
 	code, state := e.idp.authorize(loc, claims, signWith)
-	return e.do("GET", "/oidc/callback?code="+url.QueryEscape(code)+"&state="+url.QueryEscape(state), []*http.Cookie{flowCookie}, nil)
+	return e.do("GET", "/oidc/callback?code="+url.QueryEscape(code)+"&state="+url.QueryEscape(state), nil)
 }
 
-// authenticate asks the auth.v1 endpoint about a request carrying cookies.
-func (e *testEnv) authenticate(cookies ...*http.Cookie) string {
+// handle signs in and returns the externalId handed to core.
+func (e *testEnv) handle(claims map[string]any) string {
 	e.t.Helper()
-	var parts []string
-	for _, c := range cookies {
-		parts = append(parts, c.Name+"="+c.Value)
+	if rec := e.signIn(claims, nil); rec.Code != 303 {
+		e.t.Fatalf("sign-in: %d %s", rec.Code, rec.Body)
 	}
-	body, _ := json.Marshal(map[string]any{"method": "GET", "path": "/catalog", "host": "x", "headers": map[string][]string{"Cookie": {strings.Join(parts, "; ")}}})
-	req := httptest.NewRequest("POST", "/_kigumi/cap/auth.v1/authenticate", bytes.NewReader(body))
-	req.Header.Set("Authorization", "Bearer "+testToken)
-	rec := httptest.NewRecorder()
-	contracts.Handler(e.s).ServeHTTP(rec, req)
+	h, _ := e.core.lastTicket()["externalId"].(string)
+	if len(h) < 40 {
+		e.t.Fatalf("externalId %q", h)
+	}
+	return h
+}
+
+// check asks the session check about sub's session with externalId.
+func (e *testEnv) check(sub, externalID string) string {
+	e.t.Helper()
+	body, _ := json.Marshal(map[string]string{"sub": sub, "externalId": externalID})
+	rec := e.doBody("POST", "/_kigumi/cap/auth.v1/session", string(body), nil)
 	if rec.Code != 200 {
-		e.t.Fatalf("authenticate: %d %s", rec.Code, rec.Body)
+		e.t.Fatalf("session check: %d %s", rec.Code, rec.Body)
 	}
 	return strings.TrimSpace(rec.Body.String())
+}
+
+// logout tells the plugin sub's session with externalId ended, returning
+// the redirect it answers.
+func (e *testEnv) logout(sub, externalID string) string {
+	e.t.Helper()
+	body, _ := json.Marshal(map[string]string{"sub": sub, "externalId": externalID})
+	rec := e.doBody("POST", "/_kigumi/cap/auth.v1/logout", string(body), nil)
+	var out struct{ Redirect *string }
+	if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &out) != nil {
+		e.t.Fatalf("logout: %d %s", rec.Code, rec.Body)
+	}
+	if out.Redirect == nil {
+		return ""
+	}
+	return *out.Redirect
 }
 
 const carol = `{"identity":{"sub":"carol","name":"Carol Example","email":"carol@example.com"}}`
 const nobody = `{"identity":null}`
 
-// failed checks for the friendly error page and that no session was set.
+// failed checks for the friendly error page.
 func failed(t *testing.T, rec *httptest.ResponseRecorder, code int, text string) {
 	t.Helper()
 	body := rec.Body.String()
 	if rec.Code != code || !strings.Contains(body, "Sign-in failed") || !strings.Contains(body, text) {
 		t.Fatalf("got %d, want %d with %q: %s", rec.Code, code, text, body)
 	}
-	if c := cookieOf(rec, sessionCookieName); c != nil {
-		t.Fatalf("session cookie set on failure: %+v", c)
-	}
 	for k, want := range map[string]string{"Content-Security-Policy": pageCSP, "X-Frame-Options": "DENY", "Cache-Control": "no-store"} {
 		if rec.Header().Get(k) != want {
 			t.Errorf("%s = %q", k, rec.Header().Get(k))
 		}
 	}
-	for _, want := range []string{"<kigumi-shell bare>", `href="/_kigumi/ui/kit.css"`, `href="/oidc/login?next=`} {
+	for _, want := range []string{"<kigumi-shell bare>", `href="/_kigumi/ui/kit.css"`, `href="/oidc/login"`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("error page lacks %s", want)
 		}
@@ -176,98 +261,131 @@ func failed(t *testing.T, rec *httptest.ResponseRecorder, code int, text string)
 
 func TestHappyPath(t *testing.T) {
 	env := newTestEnv(t, nil)
-	loc, flowCookie := env.startLogin("/catalog/x?a=1")
+	os.WriteFile(filepath.Join(env.dir, legacySessionsFileName), []byte("{}"), 0o600)
+	env.s = env.newServer()
+	env.s.applyConfig(fmt.Appendf(nil, `{"issuer":%q,"clientId":"kigumi","clientSecretFile":%q}`, env.idp.url(), env.secretFile()))
+	if _, err := os.Stat(filepath.Join(env.dir, legacySessionsFileName)); err == nil {
+		t.Error("the old sessions file is still there")
+	}
+	loc := env.startLogin("L1")
 	q := mustQuery(t, loc)
 	if q.Get("redirect_uri") != testBase+"/oidc/callback" || q.Get("scope") != "openid profile email" ||
 		len(q.Get("state")) < 40 || len(q.Get("nonce")) < 40 || len(q.Get("code_challenge")) != 43 {
 		t.Fatalf("authorization request %v", q)
 	}
-	if flowCookie.Path != "/oidc" || !flowCookie.HttpOnly || flowCookie.SameSite != http.SameSiteLaxMode || flowCookie.MaxAge != 600 || flowCookie.Secure {
-		t.Fatalf("flow cookie %+v", flowCookie)
-	}
-	code, state := env.idp.authorize(loc, nil, nil)
+	code, state := env.idp.authorize(loc, map[string]any{"sid": "idp-session-1"}, nil)
 	callback := "/oidc/callback?code=" + url.QueryEscape(code) + "&state=" + url.QueryEscape(state)
-	rec := env.do("GET", callback, []*http.Cookie{flowCookie}, nil)
-	if rec.Code != 303 || rec.Header().Get("Location") != "/catalog/x?a=1" {
+	rec := env.do("GET", callback, nil)
+	if rec.Code != 303 || rec.Header().Get("Location") != "/_kigumi/login/complete?ticket=t-L1" || rec.Header().Get("Cache-Control") != "no-store" {
 		t.Fatalf("callback: %d %v %s", rec.Code, rec.Header(), rec.Body)
 	}
-	sess := cookieOf(rec, sessionCookieName)
-	if sess == nil || sess.Path != "/" || !sess.HttpOnly || sess.SameSite != http.SameSiteLaxMode || sess.MaxAge != 12*3600 {
-		t.Fatalf("session cookie %+v", sess)
+	if len(rec.Result().Cookies()) != 0 {
+		t.Errorf("the plugin set cookies: %v", rec.Result().Cookies())
 	}
-	if c := cookieOf(rec, flowCookieName); c == nil || c.MaxAge != -1 || c.Path != "/oidc" {
-		t.Fatalf("flow cookie not cleared: %+v", c)
+	b := env.core.lastTicket()
+	id, _ := b["identity"].(map[string]any)
+	if b["login"] != "L1" || id["sub"] != "carol" || id["name"] != "Carol Example" || id["email"] != "carol@example.com" || id["groups"] != nil {
+		t.Errorf("ticket %v", b)
 	}
-	if got := env.authenticate(sess); got != carol {
-		t.Fatalf("authenticate: %s", got)
+	if na, err := time.Parse(time.RFC3339, b["notAfter"].(string)); err != nil || !na.Equal(env.clock().Add(12*time.Hour)) {
+		t.Errorf("notAfter %v %v", b["notAfter"], err)
 	}
-	if got := env.authenticate(&http.Cookie{Name: sessionCookieName, Value: sess.Value + "x"}); got != nobody {
-		t.Fatalf("forged cookie: %s", got)
+	if env.core.auth[0] != "POST /_kigumi/login/tickets Bearer "+testToken {
+		t.Errorf("called core with %s", env.core.auth[0])
+	}
+	h := b["externalId"].(string)
+	if got := env.check("user:default/carol", h); got != carol {
+		t.Fatalf("session check: %s", got)
 	}
 	// The state is single use.
-	failed(t, env.do("GET", callback, []*http.Cookie{flowCookie}, nil), 400, "expired")
+	failed(t, env.do("GET", callback, nil), 400, "expired")
 
-	// Sessions are on disk, mode 0600, without the cookie value, and survive a restart.
-	path := filepath.Join(env.dir, sessionsFileName)
-	st, err := os.Stat(path)
-	if err != nil || st.Mode().Perm() != 0o600 {
-		t.Fatalf("sessions file: %v %v", err, st)
-	}
-	if b, _ := os.ReadFile(path); bytes.Contains(b, []byte(sess.Value)) {
-		t.Fatal("sessions file holds the cookie value")
+	// Sign-ins are on disk, mode 0600, and survive a restart.
+	path := filepath.Join(env.dir, signinsFileName)
+	if st, err := os.Stat(path); err != nil || st.Mode().Perm() != 0o600 {
+		t.Fatalf("sign-ins file: %v %v", err, st)
 	}
 	env.s = env.newServer()
 	env.s.applyConfig(fmt.Appendf(nil, `{"issuer":%q,"clientId":"kigumi"}`, env.idp.url()))
-	if got := env.authenticate(sess); got != carol {
+	if got := env.check("user:default/carol", h); got != carol {
 		t.Fatalf("after restart: %s", got)
-	}
-	// Signed in already: login goes straight to next.
-	rec = env.do("GET", "/oidc/login?next=/home", []*http.Cookie{sess}, nil)
-	if rec.Code != 303 || rec.Header().Get("Location") != "/home" {
-		t.Fatalf("login while signed in: %d %v", rec.Code, rec.Header())
 	}
 }
 
+func (e *testEnv) secretFile() string {
+	p := filepath.Join(e.t.TempDir(), "secret")
+	os.WriteFile(p, []byte(e.idp.secret), 0o600)
+	return p
+}
+
 func TestHappyPathES256AndOptions(t *testing.T) {
-	env := newTestEnv(t, map[string]any{"scopes": []string{"openid", "groups"}, "usernameClaim": "email", "secureCookie": true,
+	env := newTestEnv(t, map[string]any{"scopes": []string{"openid", "groups"}, "usernameClaim": "email",
 		"redirectURL": "https://kigumi.example/sso/cb", "sessionTTL": "1h", "label": "Acme"})
 	env.idp.rotate(newECKey(t, "e1"), false)
-	loc, flowCookie := env.startLogin("/")
+	loc := env.startLogin("L1")
 	q := mustQuery(t, loc)
-	if q.Get("scope") != "openid groups" || q.Get("redirect_uri") != "https://kigumi.example/sso/cb" || !flowCookie.Secure {
-		t.Fatalf("authorization request %v, cookie %+v", q, flowCookie)
+	if q.Get("scope") != "openid groups" || q.Get("redirect_uri") != "https://kigumi.example/sso/cb" {
+		t.Fatalf("authorization request %v", q)
 	}
 	code, state := env.idp.authorize(loc, nil, nil)
-	rec := env.do("GET", "/oidc/callback?code="+code+"&state="+url.QueryEscape(state), []*http.Cookie{flowCookie}, nil)
-	sess := cookieOf(rec, sessionCookieName)
-	if rec.Code != 303 || sess == nil || !sess.Secure || sess.MaxAge != 3600 {
-		t.Fatalf("callback: %d %s %+v", rec.Code, rec.Body, sess)
+	if rec := env.do("GET", "/oidc/callback?code="+code+"&state="+url.QueryEscape(state), nil); rec.Code != 303 {
+		t.Fatalf("callback: %d %s", rec.Code, rec.Body)
 	}
-	if got := env.authenticate(sess); !strings.Contains(got, `"sub":"carol@example.com"`) {
-		t.Fatalf("authenticate: %s", got)
+	b := env.core.lastTicket()
+	if id, _ := b["identity"].(map[string]any); id["sub"] != "carol@example.com" || b["notAfter"] != env.clock().Add(time.Hour).UTC().Format(time.RFC3339) {
+		t.Fatalf("ticket %v", b)
+	}
+}
+
+// The login page is reached through core, which starts the sign-in;
+// reached directly, it sends the browser to core first.
+func TestLoginStartsAtCore(t *testing.T) {
+	env := newTestEnv(t, nil)
+	for next, want := range map[string]string{
+		"/catalog/x?a=1":      "/_kigumi/login?provider=auth-oidc&next=%2Fcatalog%2Fx%3Fa%3D1",
+		"//evil.com":          "/_kigumi/login?provider=auth-oidc&next=%2F",
+		`/\evil.com`:          "/_kigumi/login?provider=auth-oidc&next=%2F",
+		"https://evil.com":    "/_kigumi/login?provider=auth-oidc&next=%2F",
+		"javascript:alert(1)": "/_kigumi/login?provider=auth-oidc&next=%2F",
+		"/x\ny":               "/_kigumi/login?provider=auth-oidc&next=%2F",
+		"":                    "/_kigumi/login?provider=auth-oidc&next=%2F",
+	} {
+		rec := env.do("GET", "/oidc/login?next="+url.QueryEscape(next), nil)
+		if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != want {
+			t.Errorf("next %q: %d %s", next, rec.Code, rec.Header().Get("Location"))
+		}
 	}
 }
 
 func TestBadState(t *testing.T) {
 	env := newTestEnv(t, nil)
-	loc, flowCookie := env.startLogin("/x")
-	code, state := env.idp.authorize(loc, nil, nil)
-	// Unknown state.
-	failed(t, env.do("GET", "/oidc/callback?code="+code+"&state=forged", []*http.Cookie{flowCookie}, nil), 400, "expired")
-	// Right state, but no flow cookie (another browser): the flow is used up.
-	loc, _ = env.startLogin("/x")
-	code, state = env.idp.authorize(loc, nil, nil)
-	failed(t, env.do("GET", "/oidc/callback?code="+code+"&state="+url.QueryEscape(state), nil, nil), 400, "expired")
-	// Right state with another sign-in's cookie.
-	loc, _ = env.startLogin("/x")
-	_, other := env.startLogin("/y")
-	code, state = env.idp.authorize(loc, nil, nil)
-	failed(t, env.do("GET", "/oidc/callback?code="+code+"&state="+url.QueryEscape(state), []*http.Cookie{other}, nil), 400, "expired")
+	loc := env.startLogin("L1")
+	code, _ := env.idp.authorize(loc, nil, nil)
+	failed(t, env.do("GET", "/oidc/callback?code="+code+"&state=forged", nil), 400, "expired")
 	// An expired flow.
-	loc, flowCookie = env.startLogin("/x")
-	code, state = env.idp.authorize(loc, nil, nil)
+	loc = env.startLogin("L1")
+	code, state := env.idp.authorize(loc, nil, nil)
 	env.advance(11 * time.Minute)
-	failed(t, env.do("GET", "/oidc/callback?code="+code+"&state="+url.QueryEscape(state), []*http.Cookie{flowCookie}, nil), 400, "expired")
+	failed(t, env.do("GET", "/oidc/callback?code="+code+"&state="+url.QueryEscape(state), nil), 400, "expired")
+	if env.core.lastTicket() != nil {
+		t.Error("a failed sign-in reached core")
+	}
+}
+
+func TestCoreFailures(t *testing.T) {
+	env := newTestEnv(t, nil)
+	// A sign-in core no longer has starts again.
+	if rec := env.signInAs("gone", nil, nil); rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/_kigumi/login?provider=auth-oidc&next=%2F" {
+		t.Errorf("gone: %d %s", rec.Code, rec.Header().Get("Location"))
+	}
+	failed(t, env.signInAs("down", nil, nil), http.StatusBadGateway, "unavailable")
+	env.s.core = ""
+	failed(t, env.signIn(nil, nil), http.StatusBadGateway, "unavailable")
+	// None of them left a sign-in behind.
+	b, _ := os.ReadFile(filepath.Join(env.dir, signinsFileName))
+	if strings.TrimSpace(string(b)) != "{}" {
+		t.Errorf("sign-ins left: %s", b)
+	}
 }
 
 func TestIDTokenRejected(t *testing.T) {
@@ -293,16 +411,16 @@ func TestIDTokenRejected(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			env := newTestEnv(t, nil)
-			failed(t, env.signIn("/", c.claims, c.signWith), 401, "could not be verified")
+			failed(t, env.signIn(c.claims, c.signWith), 401, "could not be verified")
 		})
 	}
 	// Within the clock skew is fine.
 	env := newTestEnv(t, nil)
-	if rec := env.signIn("/", map[string]any{"exp": 1_700_000_000 - 30, "iat": 1_700_000_000 + 30}, nil); rec.Code != 303 {
+	if rec := env.signIn(map[string]any{"exp": 1_700_000_000 - 30, "iat": 1_700_000_000 + 30}, nil); rec.Code != 303 {
 		t.Fatalf("within skew: %d %s", rec.Code, rec.Body)
 	}
 	// azp naming this client with several audiences is fine.
-	if rec := env.signIn("/", map[string]any{"aud": []string{"other", "kigumi"}, "azp": "kigumi"}, nil); rec.Code != 303 {
+	if rec := env.signIn(map[string]any{"aud": []string{"other", "kigumi"}, "azp": "kigumi"}, nil); rec.Code != 303 {
 		t.Fatalf("aud list with azp: %d %s", rec.Code, rec.Body)
 	}
 }
@@ -310,51 +428,51 @@ func TestIDTokenRejected(t *testing.T) {
 func TestKeyRotation(t *testing.T) {
 	env := newTestEnv(t, nil)
 	env.s.idp.minRefetch = time.Minute
-	if rec := env.signIn("/", nil, nil); rec.Code != 303 {
+	if rec := env.signIn(nil, nil); rec.Code != 303 {
 		t.Fatalf("first: %d %s", rec.Code, rec.Body)
 	}
 	if env.idp.hits() != 1 {
 		t.Fatalf("jwks fetched %d times", env.idp.hits())
 	}
 	// Cached keys serve the next sign-in.
-	if rec := env.signIn("/", nil, nil); rec.Code != 303 || env.idp.hits() != 1 {
+	if rec := env.signIn(nil, nil); rec.Code != 303 || env.idp.hits() != 1 {
 		t.Fatalf("second: %d, %d fetches", rec.Code, env.idp.hits())
 	}
 	// The provider rotates to k2 (dropping k1): the unknown kid triggers a refetch.
 	env.advance(2 * time.Minute)
 	env.idp.rotate(newRSAKey(t, "k2"), false)
-	if rec := env.signIn("/", nil, nil); rec.Code != 303 || env.idp.hits() != 2 {
+	if rec := env.signIn(nil, nil); rec.Code != 303 || env.idp.hits() != 2 {
 		t.Fatalf("after rotation: %d %s, %d fetches", rec.Code, rec.Body, env.idp.hits())
 	}
 	// A kid nobody published fails, and refetches are rate limited.
 	ghost := newRSAKey(t, "ghost")
-	failed(t, env.signIn("/", nil, &ghost), 401, "could not be verified")
-	failed(t, env.signIn("/", nil, &ghost), 401, "could not be verified")
+	failed(t, env.signIn(nil, &ghost), 401, "could not be verified")
+	failed(t, env.signIn(nil, &ghost), 401, "could not be verified")
 	if env.idp.hits() != 2 {
 		t.Fatalf("unknown kid refetched within the limit: %d fetches", env.idp.hits())
 	}
 	env.advance(2 * time.Minute)
-	failed(t, env.signIn("/", nil, &ghost), 401, "could not be verified")
+	failed(t, env.signIn(nil, &ghost), 401, "could not be verified")
 	if env.idp.hits() != 3 {
 		t.Fatalf("no refetch after the limit: %d fetches", env.idp.hits())
 	}
 	// Keys go stale after jwksTTL and are fetched again.
 	env.advance(jwksTTL)
-	if rec := env.signIn("/", nil, nil); rec.Code != 303 || env.idp.hits() != 4 {
+	if rec := env.signIn(nil, nil); rec.Code != 303 || env.idp.hits() != 4 {
 		t.Fatalf("stale keys: %d, %d fetches", rec.Code, env.idp.hits())
 	}
 }
 
 func TestPKCEMismatch(t *testing.T) {
 	env := newTestEnv(t, nil)
-	loc, flowCookie := env.startLogin("/")
+	loc := env.startLogin("L1")
 	code, state := env.idp.authorize(loc, nil, nil)
 	env.idp.mu.Lock()
 	g := env.idp.codes[code]
 	g.challenge = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA" // not this verifier's
 	env.idp.codes[code] = g
 	env.idp.mu.Unlock()
-	failed(t, env.do("GET", "/oidc/callback?code="+code+"&state="+url.QueryEscape(state), []*http.Cookie{flowCookie}, nil), 502, "did not accept")
+	failed(t, env.do("GET", "/oidc/callback?code="+code+"&state="+url.QueryEscape(state), nil), 502, "did not accept")
 	if e := env.idp.tokenErrors; len(e) != 1 || e[0] != "invalid_grant" {
 		t.Fatalf("token errors %v", e)
 	}
@@ -364,177 +482,265 @@ func TestClientAuthentication(t *testing.T) {
 	// client_secret_post when the provider supports only that.
 	env := newTestEnv(t, nil)
 	env.idp.authMethods = []string{"client_secret_post"}
-	if rec := env.signIn("/", nil, nil); rec.Code != 303 {
+	if rec := env.signIn(nil, nil); rec.Code != 303 {
 		t.Fatalf("client_secret_post: %d %s %v", rec.Code, rec.Body, env.idp.tokenErrors)
 	}
 	// A public client sends only its client_id.
 	env = newTestEnv(t, nil)
 	env.idp.secret = ""
 	env.s.applyConfig(fmt.Appendf(nil, `{"issuer":%q,"clientId":"kigumi"}`, env.idp.url()))
-	if rec := env.signIn("/", nil, nil); rec.Code != 303 {
+	if rec := env.signIn(nil, nil); rec.Code != 303 {
 		t.Fatalf("public client: %d %s %v", rec.Code, rec.Body, env.idp.tokenErrors)
 	}
 	// A wrong secret fails at the token endpoint.
 	env = newTestEnv(t, nil)
 	env.idp.secret = "rotated"
-	failed(t, env.signIn("/", nil, nil), 502, "did not accept")
+	failed(t, env.signIn(nil, nil), 502, "did not accept")
 }
 
 func TestUsernameClaim(t *testing.T) {
 	for name, v := range map[string]any{"missing": nil, "empty": "", "not a string": 42, "full ref": "user:default/alice", "slash": "a/b", "space": "carol x"} {
 		t.Run(name, func(t *testing.T) {
 			env := newTestEnv(t, nil)
-			failed(t, env.signIn("/", map[string]any{"preferred_username": v}, nil), 403, "no user name")
+			failed(t, env.signIn(map[string]any{"preferred_username": v}, nil), 403, "no user name")
 		})
 	}
 }
 
 func TestProviderErrorPage(t *testing.T) {
 	env := newTestEnv(t, nil)
-	loc, flowCookie := env.startLogin("/catalog")
+	loc := env.startLogin("L1")
 	_, state := env.idp.authorize(loc, nil, nil)
-	rec := env.do("GET", "/oidc/callback?error=access_denied&error_description=%3Cb%3Enope&state="+url.QueryEscape(state), []*http.Cookie{flowCookie}, nil)
+	rec := env.do("GET", "/oidc/callback?error=access_denied&error_description=%3Cb%3Enope&state="+url.QueryEscape(state), nil)
 	failed(t, rec, 401, "cancelled or refused")
-	if body := rec.Body.String(); !strings.Contains(body, "<code>access_denied</code>") || strings.Contains(body, "nope") ||
-		!strings.Contains(body, `href="/oidc/login?next=%2Fcatalog"`) {
+	if body := rec.Body.String(); !strings.Contains(body, "<code>access_denied</code>") || strings.Contains(body, "nope") {
 		t.Fatalf("error page: %s", body)
 	}
 	// Another error code is shown when well-formed, never otherwise.
-	loc, flowCookie = env.startLogin("/")
-	_, state = env.idp.authorize(loc, nil, nil)
-	rec = env.do("GET", "/oidc/callback?error=temporarily_unavailable&state="+url.QueryEscape(state), []*http.Cookie{flowCookie}, nil)
+	_, state = env.idp.authorize(env.startLogin("L1"), nil, nil)
+	rec = env.do("GET", "/oidc/callback?error=temporarily_unavailable&state="+url.QueryEscape(state), nil)
 	failed(t, rec, 401, "could not sign you in")
 	if !strings.Contains(rec.Body.String(), "temporarily_unavailable") {
 		t.Error("code not shown")
 	}
-	loc, flowCookie = env.startLogin("/")
-	_, state = env.idp.authorize(loc, nil, nil)
-	rec = env.do("GET", "/oidc/callback?error=%3Cscript%3E&state="+url.QueryEscape(state), []*http.Cookie{flowCookie}, nil)
+	_, state = env.idp.authorize(env.startLogin("L1"), nil, nil)
+	rec = env.do("GET", "/oidc/callback?error=%3Cscript%3E&state="+url.QueryEscape(state), nil)
 	failed(t, rec, 401, "could not sign you in")
 	if strings.Contains(rec.Body.String(), "script&gt;") || strings.Contains(rec.Body.String(), "Error code") {
 		t.Error("malformed code shown")
 	}
 	// No code at all.
-	loc, flowCookie = env.startLogin("/")
-	_, state = env.idp.authorize(loc, nil, nil)
-	failed(t, env.do("GET", "/oidc/callback?state="+url.QueryEscape(state), []*http.Cookie{flowCookie}, nil), 400, "no authorization code")
+	_, state = env.idp.authorize(env.startLogin("L1"), nil, nil)
+	failed(t, env.do("GET", "/oidc/callback?state="+url.QueryEscape(state), nil), 400, "no authorization code")
 }
 
 func TestDiscoveryFailures(t *testing.T) {
 	env := newTestEnv(t, nil)
 	env.idp.issuer = "https://other.example"
-	failed(t, env.do("GET", "/oidc/login", nil, nil), 502, "cannot be reached")
+	failed(t, env.do("GET", "/oidc/login?login=L1", nil), 502, "cannot be reached")
 	// Unreachable provider.
 	env = newTestEnv(t, nil)
 	env.idp.srv.Close()
-	failed(t, env.do("GET", "/oidc/login?next=/x", nil, nil), 502, "cannot be reached")
+	failed(t, env.do("GET", "/oidc/login?login=L1", nil), 502, "cannot be reached")
 }
 
-func TestLogout(t *testing.T) {
+func TestSessionCheck(t *testing.T) {
+	env := newTestEnv(t, nil)
+	h := env.handle(nil)
+	for _, c := range []struct{ sub, handle, want string }{
+		{"user:default/carol", h, carol},
+		{"user:default/bob", h, nobody},
+		{"user:default/carol", "nope", nobody},
+		{"user:default/carol", "", nobody},
+	} {
+		if got := env.check(c.sub, c.handle); got != c.want {
+			t.Errorf("%s %s: %s", c.sub, c.handle, got)
+		}
+	}
+	env.advance(12 * time.Hour)
+	if got := env.check("user:default/carol", h); got != nobody {
+		t.Errorf("after sessionTTL: %s", got)
+	}
+	for _, b := range []string{``, `[]`, `{}`, `{"externalId":"x"}`, `{bad`} {
+		if rec := env.doBody("POST", "/_kigumi/cap/auth.v1/session", b, nil); rec.Code != 400 {
+			t.Errorf("body %q: %d", b, rec.Code)
+		}
+	}
+}
+
+func TestLogoutCall(t *testing.T) {
 	env := newTestEnv(t, nil)
 	env.idp.endSession = true
-	sess := cookieOf(env.signIn("/", nil, nil), sessionCookieName)
-	rec := env.do("POST", "/oidc/logout", []*http.Cookie{sess}, nil)
-	if rec.Code != 303 {
-		t.Fatalf("logout: %d", rec.Code)
+	h := env.handle(nil)
+	if to := env.logout("user:default/bob", h); to != "" {
+		t.Errorf("another user's sign-out: %q", to)
 	}
-	loc := rec.Header().Get("Location")
+	h = env.handle(nil)
+	loc := env.logout("user:default/carol", h)
 	q := mustQuery(t, loc)
 	if !strings.HasPrefix(loc, env.idp.url()+"/logout?") || q.Get("x") != "1" || q.Get("post_logout_redirect_uri") != testBase+"/" ||
 		q.Get("client_id") != "kigumi" || strings.Count(q.Get("id_token_hint"), ".") != 2 {
 		t.Fatalf("end session redirect %q", loc)
 	}
-	if c := cookieOf(rec, sessionCookieName); c == nil || c.MaxAge != -1 || c.Path != "/" {
-		t.Fatalf("cookie not cleared: %+v", c)
+	if got := env.check("user:default/carol", h); got != nobody {
+		t.Fatalf("sign-in survived logout: %s", got)
 	}
-	if got := env.authenticate(sess); got != nobody {
-		t.Fatalf("session survived logout: %s", got)
-	}
-	// Logging out again, or without a session, stays local.
-	if rec := env.do("POST", "/oidc/logout", []*http.Cookie{sess}, nil); rec.Code != 303 || rec.Header().Get("Location") != "/" {
-		t.Fatalf("second logout: %d %v", rec.Code, rec.Header())
+	// Signing out again stays local.
+	if to := env.logout("user:default/carol", h); to != "" {
+		t.Fatalf("second logout: %q", to)
 	}
 	// A configured post-logout URL.
 	env.s.applyConfig(fmt.Appendf(nil, `{"issuer":%q,"clientId":"kigumi","postLogoutRedirectURL":"https://kigumi.example/bye"}`, env.idp.url()))
 	env.idp.secret = ""
-	sess = cookieOf(env.signIn("/", nil, nil), sessionCookieName)
-	loc = env.do("POST", "/oidc/logout", []*http.Cookie{sess}, nil).Header().Get("Location")
-	if mustQuery(t, loc).Get("post_logout_redirect_uri") != "https://kigumi.example/bye" {
+	h = env.handle(nil)
+	if loc := env.logout("user:default/carol", h); mustQuery(t, loc).Get("post_logout_redirect_uri") != "https://kigumi.example/bye" {
 		t.Fatalf("post logout %q", loc)
 	}
-	if rec := env.do("GET", "/oidc/logout", nil, nil); rec.Code != 405 {
-		t.Errorf("GET logout: %d", rec.Code)
-	}
-}
-
-func TestLogoutWithoutEndSession(t *testing.T) {
-	env := newTestEnv(t, nil)
-	sess := cookieOf(env.signIn("/", nil, nil), sessionCookieName)
-	rec := env.do("POST", "/oidc/logout", []*http.Cookie{sess}, nil)
-	if rec.Code != 303 || rec.Header().Get("Location") != "/" {
-		t.Fatalf("logout: %d %v", rec.Code, rec.Header())
-	}
-	if got := env.authenticate(sess); got != nobody {
-		t.Fatalf("session survived logout: %s", got)
-	}
-}
-
-func TestSessionExpiry(t *testing.T) {
-	env := newTestEnv(t, nil)
-	sess := cookieOf(env.signIn("/", nil, nil), sessionCookieName)
-	env.advance(11 * time.Hour)
-	if got := env.authenticate(sess); got != carol {
-		t.Fatalf("11h: %s", got)
-	}
-	// Lowering sessionTTL ends older sessions.
-	env.s.applyConfig(fmt.Appendf(nil, `{"issuer":%q,"clientId":"kigumi","sessionTTL":"10h"}`, env.idp.url()))
-	if got := env.authenticate(sess); got != nobody {
-		t.Fatalf("lowered TTL: %s", got)
-	}
-	env.s.applyConfig(fmt.Appendf(nil, `{"issuer":%q,"clientId":"kigumi"}`, env.idp.url()))
-	if got := env.authenticate(sess); got != carol {
-		t.Fatalf("restored TTL: %s", got)
-	}
-	env.advance(time.Hour)
-	if got := env.authenticate(sess); got != nobody {
-		t.Fatalf("12h: %s", got)
-	}
-	// Expired sessions are dropped from the file at the next write.
-	env.idp.secret = ""
-	env.s.applyConfig(fmt.Appendf(nil, `{"issuer":%q,"clientId":"kigumi"}`, env.idp.url()))
-	env.signIn("/", nil, nil)
-	b, _ := os.ReadFile(filepath.Join(env.dir, sessionsFileName))
-	var m map[string]session
-	if json.Unmarshal(b, &m) != nil || len(m) != 1 {
-		t.Fatalf("sessions file %s", b)
-	}
-}
-
-func TestNextValidation(t *testing.T) {
-	for _, next := range []string{"//evil.com", `/\evil.com`, "https://evil.com", "javascript:alert(1)", "/x\ny", ""} {
-		env := newTestEnv(t, nil)
-		if rec := env.signIn(next, nil, nil); rec.Code != 303 || rec.Header().Get("Location") != "/" {
-			t.Errorf("next %q: %d %q", next, rec.Code, rec.Header().Get("Location"))
+	for _, b := range []string{``, `{}`} {
+		if rec := env.doBody("POST", "/_kigumi/cap/auth.v1/logout", b, nil); rec.Code != 400 {
+			t.Errorf("body %q: %d", b, rec.Code)
 		}
+	}
+}
+
+func TestLogoutCallWithoutEndSession(t *testing.T) {
+	env := newTestEnv(t, nil)
+	h := env.handle(nil)
+	if to := env.logout("user:default/carol", h); to != "" {
+		t.Fatalf("logout: %q", to)
+	}
+	if got := env.check("user:default/carol", h); got != nobody {
+		t.Fatalf("sign-in survived logout: %s", got)
+	}
+}
+
+// logoutToken is a logout token from the fake provider: claims override
+// the defaults, a nil value removing the claim.
+func (e *testEnv) logoutToken(claims map[string]any, signWith *fakeKey) string {
+	e.t.Helper()
+	now := e.clock()
+	c := map[string]any{
+		"iss": e.idp.url(), "aud": "kigumi", "iat": now.Unix(), "exp": now.Add(2 * time.Minute).Unix(), "jti": randomToken(8),
+		"sub":    "CiQwOGE4Njg0Yi1kYjg4",
+		"events": map[string]any{backchannelEvent: map[string]any{}},
+	}
+	for k, v := range claims {
+		if v == nil {
+			delete(c, k)
+		} else {
+			c[k] = v
+		}
+	}
+	e.idp.mu.Lock()
+	key := e.idp.current
+	e.idp.mu.Unlock()
+	if signWith != nil {
+		key = *signWith
+	}
+	return key.sign(e.t, map[string]any{"alg": key.alg, "kid": key.kid, "typ": "logout+jwt"}, c)
+}
+
+func (e *testEnv) backchannel(token string) *httptest.ResponseRecorder {
+	e.t.Helper()
+	return e.doBody("POST", "/oidc/backchannel-logout", url.Values{"logout_token": {token}}.Encode(), map[string]string{"Content-Type": "application/x-www-form-urlencoded"})
+}
+
+func TestBackchannelLogout(t *testing.T) {
+	env := newTestEnv(t, nil)
+	h1 := env.handle(map[string]any{"sid": "s1"})
+	h2 := env.handle(map[string]any{"sid": "s2"})
+	other := env.handle(map[string]any{"sub": "someone-else", "preferred_username": "dave"})
+
+	// By sid: that sign-in only.
+	tok := env.logoutToken(map[string]any{"sid": "s1"}, nil)
+	if rec := env.backchannel(tok); rec.Code != 200 || rec.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("by sid: %d %s", rec.Code, rec.Body)
+	}
+	if got := env.core.ended(); len(got) != 1 || got[0] != h1 {
+		t.Errorf("core told to end %v", got)
+	}
+	if env.check("user:default/carol", h1) != nobody || env.check("user:default/carol", h2) != carol {
+		t.Error("wrong sign-ins ended by sid")
+	}
+	// The same token again is refused.
+	if rec := env.backchannel(tok); rec.Code != 400 {
+		t.Errorf("replay: %d", rec.Code)
+	}
+	// By sub alone: all that user's sign-ins, even when core cannot be told.
+	env.core.down = true
+	h3 := env.handle(nil)
+	if rec := env.backchannel(env.logoutToken(nil, nil)); rec.Code != 200 {
+		t.Fatalf("by sub: %d %s", rec.Code, rec.Body)
+	}
+	if env.check("user:default/carol", h2) != nobody || env.check("user:default/carol", h3) != nobody || env.check("user:default/dave", other) == nobody {
+		t.Error("wrong sign-ins ended by sub")
+	}
+	// A token naming no sign-in is fine.
+	if rec := env.backchannel(env.logoutToken(map[string]any{"sid": "unknown"}, nil)); rec.Code != 200 {
+		t.Errorf("unknown sid: %d", rec.Code)
+	}
+	if rec := env.do("GET", "/oidc/backchannel-logout", nil); rec.Code != 405 {
+		t.Errorf("GET: %d", rec.Code)
+	}
+}
+
+func TestBackchannelLogoutRejected(t *testing.T) {
+	stranger := newRSAKey(t, "k1")
+	now := int64(1_700_000_000)
+	for name, c := range map[string]struct {
+		claims   map[string]any
+		signWith *fakeKey
+	}{
+		"nonce":          {claims: map[string]any{"nonce": "n"}},
+		"no events":      {claims: map[string]any{"events": nil}},
+		"other event":    {claims: map[string]any{"events": map[string]any{"urn:other": map[string]any{}}}},
+		"event not obj":  {claims: map[string]any{"events": map[string]any{backchannelEvent: "yes"}}},
+		"no sub nor sid": {claims: map[string]any{"sub": nil}},
+		"no jti":         {claims: map[string]any{"jti": nil}},
+		"wrong aud":      {claims: map[string]any{"aud": "other"}},
+		"wrong iss":      {claims: map[string]any{"iss": "https://evil.example"}},
+		"no iat":         {claims: map[string]any{"iat": nil}},
+		"expired":        {claims: map[string]any{"exp": now - 120}},
+		"too old":        {claims: map[string]any{"exp": nil, "iat": now - 3600}},
+		"bad signature":  {signWith: &stranger},
+	} {
+		t.Run(name, func(t *testing.T) {
+			env := newTestEnv(t, nil)
+			h := env.handle(nil)
+			if rec := env.backchannel(env.logoutToken(c.claims, c.signWith)); rec.Code != 400 || !strings.Contains(rec.Body.String(), "invalid_request") {
+				t.Fatalf("%d %s", rec.Code, rec.Body)
+			}
+			if env.check("user:default/carol", h) != carol {
+				t.Error("a refused token ended the sign-in")
+			}
+		})
+	}
+	env := newTestEnv(t, nil)
+	for _, body := range []string{"", "logout_token=", "logout_token=not.a.jwt"} {
+		if rec := env.doBody("POST", "/oidc/backchannel-logout", body, map[string]string{"Content-Type": "application/x-www-form-urlencoded"}); rec.Code != 400 {
+			t.Errorf("body %q: %d", body, rec.Code)
+		}
+	}
+	// An ID token is not a logout token.
+	env.handle(nil)
+	if rec := env.backchannel(env.logoutToken(map[string]any{"events": nil, "nonce": "x"}, nil)); rec.Code != 400 {
+		t.Errorf("ID token shaped: %d", rec.Code)
 	}
 }
 
 func TestCustomMount(t *testing.T) {
 	env := newTestEnv(t, nil)
 	sso := map[string]string{"X-Forwarded-Prefix": "/sso"}
-	rec := env.do("GET", "/sso/login", nil, sso)
+	rec := env.do("GET", "/sso/login?login=L1", sso)
 	if q := mustQuery(t, rec.Header().Get("Location")); rec.Code != 302 || q.Get("redirect_uri") != testBase+"/sso/callback" {
 		t.Fatalf("login: %d %v", rec.Code, rec.Header())
-	}
-	if c := cookieOf(rec, flowCookieName); c == nil || c.Path != "/sso" {
-		t.Fatalf("flow cookie %+v", c)
 	}
 	for _, c := range []struct {
 		method, path string
 		code         int
-	}{{"GET", "/oidc/login", 404}, {"GET", "/sso/other", 404}, {"POST", "/sso/login", 405}, {"POST", "/sso/callback", 405}, {"GET", "/sso/logout", 405},
-		{"HEAD", "/sso/login", 405}, {"HEAD", "/sso/callback", 405}} {
-		if rec := env.do(c.method, c.path, nil, sso); rec.Code != c.code {
+	}{{"GET", "/oidc/login", 404}, {"GET", "/sso/other", 404}, {"POST", "/sso/login", 405}, {"POST", "/sso/callback", 405},
+		{"POST", "/sso/logout", 404}, {"GET", "/sso/backchannel-logout", 405}, {"HEAD", "/sso/login", 405}, {"HEAD", "/sso/callback", 405}} {
+		if rec := env.do(c.method, c.path, sso); rec.Code != c.code {
 			t.Errorf("%s %s: %d, want %d", c.method, c.path, rec.Code, c.code)
 		}
 	}
@@ -553,20 +759,22 @@ func TestNothingSecretLogged(t *testing.T) {
 	defer slog.SetDefault(old)
 
 	env := newTestEnv(t, nil)
-	loc, flowCookie := env.startLogin("/")
+	loc := env.startLogin("L1")
 	code, state := env.idp.authorize(loc, nil, nil)
-	rec := env.do("GET", "/oidc/callback?code="+code+"&state="+url.QueryEscape(state), []*http.Cookie{flowCookie}, nil)
-	sess := cookieOf(rec, sessionCookieName)
-	env.do("POST", "/oidc/logout", []*http.Cookie{sess}, nil)
+	env.do("GET", "/oidc/callback?code="+code+"&state="+url.QueryEscape(state), nil)
+	h, _ := env.core.lastTicket()["externalId"].(string)
+	env.logout("user:default/carol", h)
+	logoutTok := env.logoutToken(map[string]any{"nonce": "x"}, nil)
+	env.backchannel(logoutTok)
 	env.idp.secret = "other" // the next exchange fails
-	failed(t, env.signIn("/", nil, nil), 502, "did not accept")
+	failed(t, env.signIn(nil, nil), 502, "did not accept")
 	env.idp.secret = "s3cret-value"
-	failed(t, env.signIn("/", map[string]any{"nonce": "x"}, nil), 401, "verified")
+	failed(t, env.signIn(map[string]any{"nonce": "x"}, nil), 401, "verified")
 
 	mu.Lock()
 	log := buf.String()
 	mu.Unlock()
-	for _, secret := range []string{"s3cret-value", code, state, sess.Value, flowCookie.Value, mustQuery(t, loc).Get("nonce")} {
+	for _, secret := range []string{"s3cret-value", code, state, h, logoutTok, mustQuery(t, loc).Get("nonce"), testToken} {
 		if strings.Contains(log, secret) {
 			t.Errorf("log contains %q:\n%s", secret, log)
 		}

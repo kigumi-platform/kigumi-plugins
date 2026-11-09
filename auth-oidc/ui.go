@@ -1,14 +1,20 @@
 package main
 
 import (
+	"bytes"
+	"context"
 	"crypto/sha256"
-	"crypto/subtle"
+	"encoding/json"
+	"errors"
+	"fmt"
 	"html/template"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/url"
 	"regexp"
 	"strings"
+	"time"
 	"unicode/utf8"
 )
 
@@ -78,8 +84,8 @@ func safeCode(c string) string {
 
 // renderError shows a friendly error page in the bare shell. Only fixed
 // messages and well-formed error codes reach the page; details go to the log.
-func renderError(w http.ResponseWriter, r *http.Request, code int, message, errCode, next string) {
-	retry := mountPrefix(r) + "/login?next=" + url.QueryEscape(safeNext(next))
+func renderError(w http.ResponseWriter, r *http.Request, code int, message, errCode string) {
+	retry := mountPrefix(r) + "/login"
 	h := w.Header()
 	h.Set("Content-Type", "text/html; charset=utf-8")
 	h.Set("Cache-Control", "no-store")
@@ -107,12 +113,12 @@ func (s *server) serveUI(w http.ResponseWriter, r *http.Request) {
 		s.handleLogin(w, r)
 	case ok && rest == "/callback" && get:
 		s.handleCallback(w, r)
-	case ok && rest == "/logout" && r.Method == http.MethodPost:
-		s.handleLogout(w, r)
+	case ok && rest == "/backchannel-logout" && r.Method == http.MethodPost:
+		s.handleBackchannelLogout(w, r)
 	case ok && (rest == "/login" || rest == "/callback"):
 		w.Header().Set("Allow", http.MethodGet)
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-	case ok && rest == "/logout":
+	case ok && rest == "/backchannel-logout":
 		w.Header().Set("Allow", http.MethodPost)
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 	default:
@@ -129,40 +135,45 @@ func (s *server) redirectURI(r *http.Request, cfg *config) string {
 	return s.baseURL + mountPrefix(r) + "/callback"
 }
 
-// handleLogin starts the authorization code flow: it remembers a fresh
-// state, nonce and PKCE verifier, ties them to this browser with the flow
-// cookie, and sends the browser to the provider.
+// startLogin sends the browser to core to start a sign-in, which comes back
+// to <mount>/login with core's login id; next is where to go once signed in.
+func startLogin(w http.ResponseWriter, next string) {
+	w.Header().Set("Cache-Control", "no-store")
+	redirect(w, "/_kigumi/login?provider="+pluginName+"&next="+url.QueryEscape(safeNext(next)), http.StatusSeeOther)
+}
+
+// handleLogin starts the authorization code flow for core's login id: it
+// remembers a fresh state, nonce and PKCE verifier with it, and sends the
+// browser to the provider. Reached without one, it sends the browser to
+// core to start a sign-in.
 func (s *server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	cfg, idp := s.current()
 	if cfg == nil {
 		http.Error(w, "not configured", http.StatusServiceUnavailable)
 		return
 	}
-	next := safeNext(r.URL.Query().Get("next"))
-	if c, err := r.Cookie(sessionCookieName); err == nil {
-		if _, ok := s.sessions.get(c.Value, cfg.SessionTTL); ok {
-			w.Header().Set("Cache-Control", "no-store")
-			redirect(w, next, http.StatusSeeOther)
-			return
-		}
+	login := r.URL.Query().Get("login")
+	if login == "" || len(login) > 256 {
+		startLogin(w, r.URL.Query().Get("next"))
+		return
 	}
 	m, err := idp.metadata(r.Context())
 	if err != nil {
 		slog.ErrorContext(r.Context(), "oidc login: discovery failed", "err", err)
-		renderError(w, r, http.StatusBadGateway, "The sign-in provider cannot be reached. Try again in a moment.", "", next)
+		renderError(w, r, http.StatusBadGateway, "The sign-in provider cannot be reached. Try again in a moment.", "")
 		return
 	}
-	f := flow{bind: randomToken(32), verifier: randomToken(32), nonce: randomToken(32), next: next, redirectURI: s.redirectURI(r, cfg)}
+	f := flow{login: login, verifier: randomToken(32), nonce: randomToken(32), redirectURI: s.redirectURI(r, cfg)}
 	state, err := s.flows.put(f)
 	if err != nil {
 		slog.WarnContext(r.Context(), "oidc login refused", "err", err)
-		renderError(w, r, http.StatusServiceUnavailable, "Too many sign-ins are in progress. Try again in a moment.", "", next)
+		renderError(w, r, http.StatusServiceUnavailable, "Too many sign-ins are in progress. Try again in a moment.", "")
 		return
 	}
 	challenge := sha256.Sum256([]byte(f.verifier))
 	authURL, err := url.Parse(m.AuthorizationEndpoint)
 	if err != nil {
-		renderError(w, r, http.StatusBadGateway, "The sign-in provider is misconfigured.", "", next)
+		renderError(w, r, http.StatusBadGateway, "The sign-in provider is misconfigured.", "")
 		return
 	}
 	q := authURL.Query()
@@ -179,7 +190,6 @@ func (s *server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		q.Set(k, v)
 	}
 	authURL.RawQuery = q.Encode()
-	http.SetCookie(w, cookie(flowCookieName, f.bind, mountPrefix(r), int(flowTTL.Seconds()), cfg.SecureCookie))
 	w.Header().Set("Cache-Control", "no-store")
 	redirect(w, authURL.String(), http.StatusFound)
 }
@@ -189,27 +199,25 @@ func (s *server) handleLogin(w http.ResponseWriter, r *http.Request) {
 // entity ref such as user:other/alice.
 var usernameRE = regexp.MustCompile(`^[a-z0-9._@-]{1,128}$`)
 
-// handleCallback finishes the flow: it checks state against the flow cookie,
-// redeems the code with the PKCE verifier, verifies the ID token and starts
-// a session.
+// handleCallback finishes the flow: it takes the sign-in of state, redeems
+// the code with the PKCE verifier, verifies the ID token and hands the user
+// to core, which starts the session in the browser that started the
+// sign-in only.
 func (s *server) handleCallback(w http.ResponseWriter, r *http.Request) {
 	cfg, idp := s.current()
 	if cfg == nil {
 		http.Error(w, "not configured", http.StatusServiceUnavailable)
 		return
 	}
-	// The flow cookie is single use, whatever happens next.
-	http.SetCookie(w, expired(flowCookieName, mountPrefix(r), cfg.SecureCookie))
 	q := r.URL.Query()
 	f, ok := s.flows.take(q.Get("state"))
-	bind, err := r.Cookie(flowCookieName)
-	if !ok || err != nil || subtle.ConstantTimeCompare([]byte(bind.Value), []byte(f.bind)) != 1 {
+	if !ok {
 		if e := q.Get("error"); e != "" {
 			slog.WarnContext(r.Context(), "oidc callback: provider error without a matching sign-in", "error", safeCode(e))
 		} else {
-			slog.WarnContext(r.Context(), "oidc callback: unknown or expired state, or another browser's")
+			slog.WarnContext(r.Context(), "oidc callback: unknown or expired state")
 		}
-		renderError(w, r, http.StatusBadRequest, "This sign-in has expired or was started elsewhere. Please start again.", "", f.next)
+		renderError(w, r, http.StatusBadRequest, "This sign-in has expired or was started elsewhere. Please start again.", "")
 		return
 	}
 	if e := q.Get("error"); e != "" {
@@ -222,56 +230,125 @@ func (s *server) handleCallback(w http.ResponseWriter, r *http.Request) {
 		if e == "access_denied" {
 			msg = "Sign-in was cancelled or refused at the sign-in provider."
 		}
-		renderError(w, r, http.StatusUnauthorized, msg, e, f.next)
+		renderError(w, r, http.StatusUnauthorized, msg, e)
 		return
 	}
 	code := q.Get("code")
 	if code == "" {
-		renderError(w, r, http.StatusBadRequest, "The sign-in provider sent no authorization code.", "", f.next)
+		renderError(w, r, http.StatusBadRequest, "The sign-in provider sent no authorization code.", "")
 		return
 	}
 	m, err := idp.metadata(r.Context())
 	if err != nil {
 		slog.ErrorContext(r.Context(), "oidc callback: discovery failed", "err", err)
-		renderError(w, r, http.StatusBadGateway, "The sign-in provider cannot be reached. Try again in a moment.", "", f.next)
+		renderError(w, r, http.StatusBadGateway, "The sign-in provider cannot be reached. Try again in a moment.", "")
 		return
 	}
 	raw, err := idp.exchange(r.Context(), m, cfg, code, f.redirectURI, f.verifier)
 	if err != nil {
 		slog.WarnContext(r.Context(), "oidc callback: code exchange failed", "err", err)
-		renderError(w, r, http.StatusBadGateway, "The sign-in provider did not accept the sign-in.", "", f.next)
+		renderError(w, r, http.StatusBadGateway, "The sign-in provider did not accept the sign-in.", "")
 		return
 	}
 	claims, err := idp.verifyIDToken(r.Context(), m, cfg.ClientID, raw, f.nonce)
 	if err != nil {
 		slog.WarnContext(r.Context(), "oidc callback: ID token rejected", "err", err)
-		renderError(w, r, http.StatusUnauthorized, "The sign-in provider's answer could not be verified.", "", f.next)
+		renderError(w, r, http.StatusUnauthorized, "The sign-in provider's answer could not be verified.", "")
 		return
 	}
 	user := strings.ToLower(claims.str(cfg.UsernameClaim))
 	if !usernameRE.MatchString(user) {
 		slog.WarnContext(r.Context(), "oidc callback: unusable username claim", "claim", cfg.UsernameClaim, "present", claims.str(cfg.UsernameClaim) != "")
-		renderError(w, r, http.StatusForbidden, "Your account has no user name that kigumi can use ("+cfg.UsernameClaim+"). Ask an administrator.", "", f.next)
+		renderError(w, r, http.StatusForbidden, "Your account has no user name that kigumi can use ("+cfg.UsernameClaim+"). Ask an administrator.", "")
 		return
 	}
-	now := s.now()
-	token, err := s.sessions.create(session{
+	si := signin{
 		User:    user,
 		Name:    clean(claims.str("name")),
 		Email:   clean(claims.str("email")),
+		Subject: claims.str("sub"),
+		SID:     claims.str("sid"),
 		IDToken: raw,
-		Created: now,
-		Expires: now.Add(cfg.SessionTTL),
-	})
+		Expires: s.now().Add(cfg.SessionTTL),
+	}
+	handle, err := s.signins.create(si)
 	if err != nil {
-		slog.ErrorContext(r.Context(), "cannot save session", "err", err)
-		renderError(w, r, http.StatusInternalServerError, "The session could not be saved.", "", f.next)
+		slog.ErrorContext(r.Context(), "cannot save sign-in", "err", err)
+		renderError(w, r, http.StatusInternalServerError, "The sign-in could not be saved.", "")
+		return
+	}
+	to, err := s.handOver(r.Context(), f.login, handle, si)
+	if err != nil {
+		s.signins.remove(handle)
+	}
+	switch {
+	case errors.Is(err, errLoginGone):
+		// The sign-in expired at core while the user was at the provider.
+		startLogin(w, "/")
+		return
+	case err != nil:
+		slog.ErrorContext(r.Context(), "cannot hand the sign-in to core", "user", user, "err", err)
+		renderError(w, r, http.StatusBadGateway, "Sign-in is unavailable right now. Try again in a moment.", "")
 		return
 	}
 	slog.InfoContext(r.Context(), "signed in", "user", user)
-	http.SetCookie(w, cookie(sessionCookieName, token, "/", int(cfg.SessionTTL.Seconds()), cfg.SecureCookie))
 	w.Header().Set("Cache-Control", "no-store")
-	redirect(w, f.next, http.StatusSeeOther)
+	redirect(w, to, http.StatusSeeOther)
+}
+
+// errLoginGone is core no longer having the sign-in: it expired, or was
+// started by an older core.
+var errLoginGone = errors.New("core has no such sign-in")
+
+// handOver gives core the user signed in for login and returns where to
+// send the browser. The session lasts sessionTTL at most, and handle names
+// the sign-in when core asks about it.
+func (s *server) handOver(ctx context.Context, login, handle string, si signin) (string, error) {
+	var out struct {
+		Redirect string `json:"redirect"`
+	}
+	code, err := s.callCore(ctx, "/_kigumi/login/tickets", map[string]any{
+		"login":      login,
+		"identity":   identity{Sub: si.User, Name: si.Name, Email: si.Email},
+		"externalId": handle,
+		"notAfter":   si.Expires.UTC().Format(time.RFC3339),
+	}, &out)
+	switch {
+	case err != nil:
+		return "", err
+	case code == http.StatusNotFound:
+		return "", errLoginGone
+	case code != http.StatusCreated:
+		return "", fmt.Errorf("core answered HTTP %d", code)
+	case out.Redirect == "" || safeNext(out.Redirect) != out.Redirect:
+		return "", errors.New("core answered no redirect")
+	}
+	return out.Redirect, nil
+}
+
+// callCore posts body to core at path with the plugin token and decodes a
+// JSON answer into out, returning the status.
+func (s *server) callCore(ctx context.Context, path string, body, out any) (int, error) {
+	if s.core == "" {
+		return 0, errors.New("KIGUMI_CORE is not set")
+	}
+	b, _ := json.Marshal(body)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.core+path, bytes.NewReader(b))
+	if err != nil {
+		return 0, err
+	}
+	req.Header.Set("Authorization", "Bearer "+s.coreToken)
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := s.coreClient.Do(req)
+	if err != nil {
+		return 0, err
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(io.LimitReader(resp.Body, maxBodyBytes))
+	if resp.StatusCode/100 == 2 && out != nil && json.Unmarshal(raw, out) != nil {
+		return resp.StatusCode, errors.New("core answered no JSON")
+	}
+	return resp.StatusCode, nil
 }
 
 // clean drops control characters and caps a profile claim at 256 characters.
@@ -288,44 +365,64 @@ func clean(s string) string {
 	return s
 }
 
-// handleLogout ends the session here and, when the provider announces an
-// end_session_endpoint, at the provider too (RP-initiated logout), which
-// then returns the browser to postLogoutRedirectURL.
-func (s *server) handleLogout(w http.ResponseWriter, r *http.Request) {
-	cfg, idp := s.current()
-	secure := cfg != nil && cfg.SecureCookie
-	var sess session
-	var had bool
-	if c, err := r.Cookie(sessionCookieName); err == nil && c.Value != "" {
-		sess, had = s.sessions.remove(c.Value)
-	}
-	http.SetCookie(w, expired(sessionCookieName, "/", secure))
-	target := "/"
-	if had && cfg != nil {
-		m := idp.cachedMetadata()
-		if m == nil {
-			m, _ = idp.metadata(r.Context())
-		}
-		if m != nil && m.EndSessionEndpoint != "" {
-			if u, err := url.Parse(m.EndSessionEndpoint); err == nil {
-				q := u.Query()
-				q.Set("id_token_hint", sess.IDToken)
-				q.Set("client_id", cfg.ClientID)
-				post := cfg.PostLogoutRedirectURL
-				if post == "" && s.baseURL != "" {
-					post = s.baseURL + "/"
-				}
-				if post != "" {
-					q.Set("post_logout_redirect_uri", post)
-				}
-				u.RawQuery = q.Encode()
-				target = u.String()
-			}
-		}
-	}
-	if had {
-		slog.InfoContext(r.Context(), "signed out", "user", sess.User)
-	}
+// handleBackchannelLogout serves OpenID Connect Back-Channel Logout 1.0:
+// the provider posts a logout token when a user signs out there, and the
+// sign-ins it names end here and in core. Each token is accepted once.
+func (s *server) handleBackchannelLogout(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-	redirect(w, target, http.StatusSeeOther)
+	cfg, idp := s.current()
+	if cfg == nil {
+		http.Error(w, "not configured", http.StatusServiceUnavailable)
+		return
+	}
+	fail := func(msg string, err error) {
+		slog.WarnContext(r.Context(), "back-channel logout refused", "err", err)
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_request", "error_description": msg})
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
+	if err := r.ParseForm(); err != nil {
+		fail("want a form with logout_token", err)
+		return
+	}
+	token := r.PostForm.Get("logout_token")
+	if token == "" {
+		fail("want a form with logout_token", errors.New("no logout_token"))
+		return
+	}
+	m, err := idp.metadata(r.Context())
+	if err != nil {
+		slog.ErrorContext(r.Context(), "back-channel logout: discovery failed", "err", err)
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "temporarily_unavailable"})
+		return
+	}
+	c, err := idp.verifyLogoutToken(r.Context(), m, cfg.ClientID, token)
+	if err != nil {
+		fail("the logout token is not valid", err)
+		return
+	}
+	if !s.seen.first(c.Jti, c.until) {
+		fail("the logout token was used already", errors.New("replayed jti"))
+		return
+	}
+	handles := s.signins.removeMatching(c.Sub, c.Sid)
+	ended := 0
+	for _, h := range handles {
+		var out struct {
+			Ended int `json:"ended"`
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), coreTimeout)
+		code, err := s.callCore(ctx, "/_kigumi/sessions/end", map[string]string{"externalId": h}, &out)
+		cancel()
+		if err == nil && code != http.StatusOK {
+			err = fmt.Errorf("core answered HTTP %d", code)
+		}
+		if err != nil {
+			// The sign-in is gone here, so core's next session check ends it.
+			slog.WarnContext(r.Context(), "back-channel logout: cannot tell core; the session ends at its next check", "err", err)
+			continue
+		}
+		ended += out.Ended
+	}
+	slog.InfoContext(r.Context(), "signed out by the provider", "signins", len(handles), "sessions", ended)
+	w.WriteHeader(http.StatusOK)
 }

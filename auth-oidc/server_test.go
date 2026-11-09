@@ -33,7 +33,8 @@ func TestTokenRequiredOnEveryPath(t *testing.T) {
 	s := newBareServer(t, testBase)
 	for _, p := range []struct{ method, path string }{
 		{"GET", "/_kigumi/manifest"}, {"GET", "/_kigumi/health"}, {"PUT", "/_kigumi/config"},
-		{"POST", "/_kigumi/cap/auth.v1/authenticate"}, {"GET", "/oidc/login"}, {"GET", "/oidc/callback"}, {"POST", "/oidc/logout"},
+		{"POST", "/_kigumi/cap/auth.v1/authenticate"}, {"POST", "/_kigumi/cap/auth.v1/session"}, {"POST", "/_kigumi/cap/auth.v1/logout"},
+		{"GET", "/oidc/login"}, {"GET", "/oidc/callback"}, {"POST", "/oidc/backchannel-logout"},
 	} {
 		for _, auth := range []string{"", "Bearer nope", "Basic " + testToken, "Bearer tok-12"} {
 			if rec := call(s, p.method, p.path, `{}`, auth); rec.Code != http.StatusUnauthorized {
@@ -54,22 +55,22 @@ func TestManifest(t *testing.T) {
 			t.Errorf("%s = %v", k, m[k])
 		}
 	}
-	if ui, _ := m["ui"].(map[string]any); ui["entry"] != "/login" || ui["logout"] != "/logout" {
+	if ui, _ := m["ui"].(map[string]any); ui["entry"] != "/login" || len(ui) != 1 {
 		t.Errorf("ui %v", m["ui"])
 	}
 	auth, _ := m["auth"].(map[string]any)
-	cookies, _ := json.Marshal(auth["cookies"])
-	if auth["label"] != "Sign in with SSO" || auth["anonymous"] != false || string(cookies) != `["kigumi_oidc","kigumi_oidc_flow"]` {
+	if auth["label"] != "Sign in with SSO" || auth["anonymous"] != false || auth["cookies"] != nil ||
+		auth["sessions"] != "core" || auth["revalidate"] != "1m" || auth["logout"] != true {
 		t.Errorf("auth %v", auth)
 	}
 	schema, _ := m["configSchema"].(map[string]any)
 	req, _ := json.Marshal(schema["required"])
 	props, _ := schema["properties"].(map[string]any)
-	if schema["additionalProperties"] != false || string(req) != `["issuer","clientId"]` || len(props) != 11 {
+	if schema["additionalProperties"] != false || string(req) != `["issuer","clientId"]` || len(props) != 10 {
 		t.Errorf("schema %v", schema)
 	}
 	env := newTestEnv(t, map[string]any{"label": "Sign in with Dex", "icon": "cloud"})
-	body := env.do("GET", "/_kigumi/manifest", nil, nil).Body.String()
+	body := env.do("GET", "/_kigumi/manifest", nil).Body.String()
 	if !strings.Contains(body, `"label":"Sign in with Dex"`) {
 		t.Error("label does not follow config")
 	}
@@ -97,7 +98,7 @@ func TestConfig(t *testing.T) {
 		`{"issuer":"http://idp.example","clientId":"k"}`, `{"issuer":"idp.example","clientId":"k"}`, `{"issuer":"https://idp.example?x=1","clientId":"k"}`,
 		`{` + ok + `,"scopes":["profile"]}`, `{` + ok + `,"scopes":["openid","a b"]}`, `{` + ok + `,"label":""}`,
 		`{` + ok + `,"usernameClaim":""}`, `{` + ok + `,"redirectURL":"/oidc/callback"}`, `{` + ok + `,"postLogoutRedirectURL":"javascript:x"}`,
-		`{` + ok + `,"sessionTTL":"10s"}`, `{` + ok + `,"secureCookie":"yes"}`, `{` + ok + `,"clientSecret":"inline"}`,
+		`{` + ok + `,"sessionTTL":"10s"}`, `{` + ok + `,"secureCookie":true}`, `{` + ok + `,"clientSecret":"inline"}`,
 		`{` + ok + `,"clientSecretFile":"` + filepath.Join(dir, "missing") + `"}`, `{` + ok + `,"clientSecretFile":"` + empty + `"}`,
 		`{` + ok + `,"clientSecretFile":"` + big + `"}`, `null`, `[]`, ``,
 	} {
@@ -114,7 +115,7 @@ func TestConfig(t *testing.T) {
 	}
 	cfg, _ := s.current()
 	if cfg.clientSecret != "top-secret" || cfg.Label != "Sign in with SSO" || cfg.UsernameClaim != "preferred_username" ||
-		strings.Join(cfg.Scopes, " ") != "openid profile email" || cfg.SessionTTL.Hours() != 12 || cfg.SecureCookie {
+		strings.Join(cfg.Scopes, " ") != "openid profile email" || cfg.SessionTTL.Hours() != 12 {
 		t.Fatalf("config %+v", cfg)
 	}
 	if rec := call(s, "GET", "/_kigumi/health", "", "Bearer "+testToken); rec.Code != 200 {
@@ -138,13 +139,11 @@ func TestConfig(t *testing.T) {
 
 func TestNotConfigured(t *testing.T) {
 	s := newBareServer(t, testBase)
-	for _, p := range []struct{ method, path string }{{"POST", "/_kigumi/cap/auth.v1/authenticate"}, {"GET", "/oidc/login"}, {"GET", "/oidc/callback"}} {
+	for _, p := range []struct{ method, path string }{{"POST", "/_kigumi/cap/auth.v1/authenticate"}, {"POST", "/_kigumi/cap/auth.v1/session"},
+		{"POST", "/_kigumi/cap/auth.v1/logout"}, {"GET", "/oidc/login"}, {"GET", "/oidc/callback"}, {"POST", "/oidc/backchannel-logout"}} {
 		if rec := call(s, p.method, p.path, `{}`, "Bearer "+testToken); rec.Code != 503 {
 			t.Errorf("%s %s: %d", p.method, p.path, rec.Code)
 		}
-	}
-	if rec := call(s, "POST", "/oidc/logout", "", "Bearer "+testToken); rec.Code != 303 {
-		t.Errorf("logout: %d", rec.Code)
 	}
 }
 
@@ -155,23 +154,19 @@ func TestAuthenticateBody(t *testing.T) {
 			t.Errorf("body %q: %d", b, rec.Code)
 		}
 	}
-	// Bearer and Basic credentials are not this plugin's business.
-	rec := call(env.s, "POST", "/_kigumi/cap/auth.v1/authenticate", `{"headers":{"Authorization":["Bearer x.y.z"]}}`, "Bearer "+testToken)
-	if strings.TrimSpace(rec.Body.String()) != nobody {
-		t.Errorf("bearer: %s", rec.Body)
-	}
-	// The cookie header name is case-insensitive, and other cookies are ignored.
-	sess := cookieOf(env.signIn("/", nil, nil), sessionCookieName)
-	body := `{"headers":{"cookie":["a=1; ` + sessionCookieName + `=` + sess.Value + `"]}}`
-	rec = call(env.s, "POST", "/_kigumi/cap/auth.v1/authenticate", body, "Bearer "+testToken)
-	if strings.TrimSpace(rec.Body.String()) != carol {
-		t.Errorf("lowercase cookie: %s", rec.Body)
+	// Core keeps the sessions, and bearer tokens are not this plugin's
+	// business: it recognises no request.
+	for _, b := range []string{`{"headers":{"Authorization":["Bearer x.y.z"]}}`, `{"headers":{"Cookie":["kigumi_oidc=x"]}}`} {
+		rec := call(env.s, "POST", "/_kigumi/cap/auth.v1/authenticate", b, "Bearer "+testToken)
+		if strings.TrimSpace(rec.Body.String()) != nobody {
+			t.Errorf("%s: %s", b, rec.Body)
+		}
 	}
 }
 
-func TestCorruptSessionsFile(t *testing.T) {
+func TestCorruptSigninsFile(t *testing.T) {
 	dir := t.TempDir()
-	os.WriteFile(filepath.Join(dir, sessionsFileName), []byte("{nope"), 0o600)
+	os.WriteFile(filepath.Join(dir, signinsFileName), []byte("{nope"), 0o600)
 	if _, err := newServer(testToken, dir, testBase); err != nil {
 		t.Fatalf("corrupt file should start empty: %v", err)
 	}

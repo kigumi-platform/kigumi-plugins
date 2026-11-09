@@ -1,6 +1,6 @@
 // Command auth-oidc is a kigumi plugin providing auth.v1 through an OpenID
-// Connect provider: the authorization code flow with PKCE, and server-side
-// sessions kept in its data directory.
+// Connect provider: the authorization code flow with PKCE, handing each
+// sign-in to core, which keeps the session, and OIDC back-channel logout.
 package main
 
 import (
@@ -28,7 +28,8 @@ const usage = `usage:
 
 Server environment: KIGUMI_TOKEN (required), KIGUMI_LISTEN (unix:<path>, overrides
 -listen), KIGUMI_DATA_DIR (required: sessions), KIGUMI_BASE_URL (public URL, for
-the default callback and logout URLs), KIGUMI_CONFIG.
+the default callback and logout URLs), KIGUMI_CONFIG, KIGUMI_CORE (where sign-ins
+are handed to).
 `
 
 func main() {
@@ -58,14 +59,14 @@ func realMain(args []string, getenv func(string) string, stdout, stderr io.Write
 	if l := getenv("KIGUMI_LISTEN"); l != "" {
 		addr = l
 	}
-	if err := runServer(addr, getenv("KIGUMI_TOKEN"), *dataDir, getenv("KIGUMI_BASE_URL"), getenv("KIGUMI_CONFIG")); err != nil {
+	if err := runServer(addr, getenv("KIGUMI_TOKEN"), *dataDir, getenv("KIGUMI_BASE_URL"), getenv("KIGUMI_CONFIG"), getenv("KIGUMI_CORE")); err != nil {
 		fmt.Fprintf(stderr, "auth-oidc: %v\n", err)
 		return 1
 	}
 	return 0
 }
 
-func runServer(addr, token, dataDir, baseURL, rawConfig string) error {
+func runServer(addr, token, dataDir, baseURL, rawConfig, core string) error {
 	if token == "" {
 		return errors.New("KIGUMI_TOKEN is required")
 	}
@@ -75,6 +76,10 @@ func runServer(addr, token, dataDir, baseURL, rawConfig string) error {
 	s, err := newServer(token, dataDir, baseURL)
 	if err != nil {
 		return err
+	}
+	s.core = strings.TrimRight(core, "/")
+	if s.core == "" {
+		slog.Warn("KIGUMI_CORE is not set; sign-in is unavailable")
 	}
 	if strings.TrimSpace(rawConfig) != "" {
 		if err := s.applyConfig([]byte(rawConfig)); err != nil {

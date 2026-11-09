@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"os"
@@ -20,7 +21,14 @@ import (
 )
 
 const (
-	pluginVersion        = "0.1.0"
+	pluginVersion = "0.1.0"
+	pluginName    = "auth-oidc"
+	// revalidate is how often core asks whether a session still stands, so
+	// a sign-in the provider ended through back-channel logout ends in core
+	// within it even when telling core failed.
+	revalidate = "1m"
+	// coreTimeout bounds each call to core.
+	coreTimeout          = 5 * time.Second
 	defaultTTL           = 12 * time.Hour
 	defaultLabel         = "Sign in with SSO"
 	defaultIcon          = "key"
@@ -45,7 +53,6 @@ type config struct {
 	UsernameClaim         string
 	RedirectURL           string // "" derives it from KIGUMI_BASE_URL and the mount
 	PostLogoutRedirectURL string // "" means KIGUMI_BASE_URL + "/"
-	SecureCookie          bool
 	SessionTTL            time.Duration
 
 	// clientSecret is read from clientSecretFile. It is never logged and
@@ -68,7 +75,6 @@ func parseConfig(raw []byte, baseURL string) (*config, error) {
 		UsernameClaim         *string  `json:"usernameClaim"`
 		RedirectURL           *string  `json:"redirectURL"`
 		PostLogoutRedirectURL *string  `json:"postLogoutRedirectURL"`
-		SecureCookie          *bool    `json:"secureCookie"`
 		SessionTTL            *string  `json:"sessionTTL"`
 	}
 	if !isJSONObject(raw) {
@@ -143,9 +149,6 @@ func parseConfig(raw []byte, baseURL string) (*config, error) {
 	if c.RedirectURL == "" && !validBaseURL(baseURL) {
 		return nil, errors.New("invalid config: set redirectURL, or run under core, which sets KIGUMI_BASE_URL")
 	}
-	if in.SecureCookie != nil {
-		c.SecureCookie = *in.SecureCookie
-	}
 	if in.SessionTTL != nil {
 		d, err := time.ParseDuration(*in.SessionTTL)
 		if err != nil || d < time.Minute {
@@ -196,10 +199,16 @@ type server struct {
 	baseURL string            // KIGUMI_BASE_URL, without a trailing slash
 	now     func() time.Time
 	// client is used for every call to the provider; tests replace it.
-	client   *http.Client
-	sessions *sessionStore
-	flows    *flowStore
-	mux      *http.ServeMux
+	client *http.Client
+	// core is KIGUMI_CORE, where sign-ins are handed over, and coreToken
+	// the plugin token to call it with.
+	core       string
+	coreToken  string
+	coreClient *http.Client
+	signins    *signinStore
+	flows      *flowStore
+	seen       *seenLogouts
+	mux        *http.ServeMux
 
 	mu  sync.RWMutex
 	cfg *config   // nil until configured
@@ -212,18 +221,24 @@ func newServer(token, dataDir, baseURL string) (*server, error) {
 		baseURL: strings.TrimRight(baseURL, "/"),
 		now:     time.Now,
 		client:  &http.Client{Timeout: 10 * time.Second},
+
+		coreToken:  token,
+		coreClient: &http.Client{Timeout: coreTimeout},
 	}
 	now := func() time.Time { return s.now() }
 	var err error
-	if s.sessions, err = openSessions(dataDir, now); err != nil {
+	if s.signins, err = openSignins(dataDir, now); err != nil {
 		return nil, err
 	}
 	s.flows = newFlowStore(now)
+	s.seen = &seenLogouts{now: now, m: map[string]time.Time{}}
 	s.mux = http.NewServeMux()
 	s.mux.HandleFunc("GET /_kigumi/manifest", s.handleManifest)
 	s.mux.HandleFunc("GET /_kigumi/health", s.handleHealth)
 	s.mux.HandleFunc("PUT /_kigumi/config", s.handleConfig)
 	s.mux.HandleFunc("POST /_kigumi/cap/auth.v1/authenticate", s.handleAuthenticate)
+	s.mux.HandleFunc("POST /_kigumi/cap/auth.v1/session", s.handleSession)
+	s.mux.HandleFunc("POST /_kigumi/cap/auth.v1/logout", s.handleLogoutCall)
 	s.mux.HandleFunc("/", s.serveUI)
 	return s, nil
 }
@@ -315,17 +330,17 @@ func (s *server) handleManifest(w http.ResponseWriter, r *http.Request) {
 	str := func(desc string) map[string]any { return map[string]any{"type": "string", "description": desc} }
 	writeJSON(w, http.StatusOK, map[string]any{
 		"apiVersion":  "kigumi/v1",
-		"name":        "auth-oidc",
+		"name":        pluginName,
 		"version":     pluginVersion,
 		"description": "Single sign-on with an OpenID Connect provider (authorization code flow with PKCE)",
 		"provides":    []string{"auth.v1"},
 		"mount":       defaultPrefix,
-		// The client secret file and the sessions file are on the host.
+		// The client secret file and the sign-ins file are on the host.
 		"runtime": map[string]any{"localFs": true},
-		"ui":      map[string]any{"entry": "/login", "logout": "/logout"},
-		// Both cookies are this plugin's alone: core strips them from
-		// requests to other plugins.
-		"auth": map[string]any{"label": label, "icon": icon, "cookies": []string{sessionCookieName, flowCookieName}, "anonymous": false},
+		"ui":      map[string]any{"entry": "/login"},
+		// Core keeps the sessions; the plugin signs users in, hears of
+		// sign-outs to end them at the provider, and answers session checks.
+		"auth": map[string]any{"label": label, "icon": icon, "anonymous": false, "sessions": "core", "revalidate": revalidate, "logout": true},
 		"configSchema": map[string]any{
 			"type":                 "object",
 			"additionalProperties": false,
@@ -340,8 +355,7 @@ func (s *server) handleManifest(w http.ResponseWriter, r *http.Request) {
 				"usernameClaim":         map[string]any{"type": "string", "minLength": 1, "default": defaultUsernameClaim, "description": "ID token claim used as the kigumi user name"},
 				"redirectURL":           str("Callback URL registered at the provider; default <KIGUMI_BASE_URL><mount>/callback"),
 				"postLogoutRedirectURL": str("Where the provider sends the browser after logout; default <KIGUMI_BASE_URL>/"),
-				"secureCookie":          map[string]any{"type": "boolean", "default": false, "description": "Mark the cookies Secure; set true behind HTTPS"},
-				"sessionTTL":            map[string]any{"type": "string", "default": "12h", "description": "Session lifetime as a Go duration, e.g. 12h"},
+				"sessionTTL":            map[string]any{"type": "string", "default": "12h", "description": "Longest a session lasts, as a Go duration, e.g. 12h; core's auth.sessions policy may end it sooner"},
 			},
 		},
 	})
@@ -355,45 +369,109 @@ type identity struct {
 	Email string `json:"email,omitempty"`
 }
 
-// handleAuthenticate answers from the session cookie only. Bearer tokens
-// from the provider are not accepted: API clients use another provider.
+// notConfigured answers 503 until the plugin has its configuration.
+func notConfigured(w http.ResponseWriter) {
+	writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": map[string]string{"code": "not_configured", "message": "the plugin has not received its configuration yet"}})
+}
+
+func badRequest(w http.ResponseWriter, msg string) {
+	writeJSON(w, http.StatusBadRequest, map[string]any{"error": map[string]string{"code": "bad_request", "message": msg}})
+}
+
+// handleAuthenticate recognises no request: core keeps the sessions this
+// plugin signs users in to, and bearer tokens from the provider are not
+// accepted (API clients use another provider).
 func (s *server) handleAuthenticate(w http.ResponseWriter, r *http.Request) {
-	cfg, _ := s.current()
-	if cfg == nil {
-		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": map[string]string{"code": "not_configured", "message": "the plugin has not received its configuration yet"}})
+	if cfg, _ := s.current(); cfg == nil {
+		notConfigured(w)
 		return
-	}
-	var req struct {
-		Headers map[string][]string `json:"headers"`
 	}
 	raw, err := io.ReadAll(io.LimitReader(r.Body, maxBodyBytes))
+	var req map[string]any
 	if err != nil || !isJSONObject(raw) || json.Unmarshal(raw, &req) != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]any{"error": map[string]string{"code": "bad_request", "message": "body must be a JSON object"}})
+		badRequest(w, "body must be a JSON object")
 		return
 	}
-	var cookies []string
-	for k, v := range req.Headers {
-		if strings.EqualFold(k, "Cookie") {
-			cookies = append(cookies, v...)
-		}
+	writeJSON(w, http.StatusOK, map[string]any{"identity": nil})
+}
+
+// sessionCall is the body of core's session check and logout calls.
+type sessionCall struct {
+	Sub        string `json:"sub"`
+	ExternalID string `json:"externalId"`
+}
+
+func readSessionCall(w http.ResponseWriter, r *http.Request) (sessionCall, bool) {
+	var in sessionCall
+	raw, err := io.ReadAll(io.LimitReader(r.Body, maxBodyBytes))
+	if err != nil || !isJSONObject(raw) || json.Unmarshal(raw, &in) != nil || in.Sub == "" {
+		badRequest(w, `body must be a JSON object with "sub" and "externalId"`)
+		return in, false
+	}
+	return in, true
+}
+
+// handleSession answers core's session check: a session stands while its
+// sign-in does here, which back-channel logout and expiry end.
+func (s *server) handleSession(w http.ResponseWriter, r *http.Request) {
+	if cfg, _ := s.current(); cfg == nil {
+		notConfigured(w)
+		return
+	}
+	in, ok := readSessionCall(w, r)
+	if !ok {
+		return
 	}
 	var id *identity
-	if sess, ok := s.sessionFrom(cookies, cfg); ok {
-		id = &identity{Sub: sess.User, Name: sess.Name, Email: sess.Email}
+	if si, ok := s.signins.get(in.ExternalID); ok && in.Sub == "user:default/"+si.User {
+		id = &identity{Sub: si.User, Name: si.Name, Email: si.Email}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"identity": id})
 }
 
-// sessionFrom finds a live session in the values of Cookie headers.
-func (s *server) sessionFrom(headers []string, cfg *config) (session, bool) {
-	r := http.Request{Header: http.Header{"Cookie": headers}}
-	for _, c := range r.Cookies() {
-		if c.Name != sessionCookieName || c.Value == "" {
-			continue
-		}
-		if sess, ok := s.sessions.get(c.Value, cfg.SessionTTL); ok {
-			return sess, true
-		}
+// handleLogoutCall hears from core that a user signed out: it drops the
+// sign-in and, when the provider announces an end_session_endpoint, answers
+// it (RP-initiated logout) for core to send the browser to, so the session
+// at the provider ends too.
+func (s *server) handleLogoutCall(w http.ResponseWriter, r *http.Request) {
+	cfg, idp := s.current()
+	if cfg == nil {
+		notConfigured(w)
+		return
 	}
-	return session{}, false
+	in, ok := readSessionCall(w, r)
+	if !ok {
+		return
+	}
+	si, had := s.signins.remove(in.ExternalID)
+	if !had || in.Sub != "user:default/"+si.User {
+		writeJSON(w, http.StatusOK, map[string]any{"redirect": nil})
+		return
+	}
+	slog.InfoContext(r.Context(), "signed out", "user", si.User)
+	m := idp.cachedMetadata()
+	if m == nil {
+		m, _ = idp.metadata(r.Context())
+	}
+	if m == nil || m.EndSessionEndpoint == "" {
+		writeJSON(w, http.StatusOK, map[string]any{"redirect": nil})
+		return
+	}
+	u, err := url.Parse(m.EndSessionEndpoint)
+	if err != nil {
+		writeJSON(w, http.StatusOK, map[string]any{"redirect": nil})
+		return
+	}
+	q := u.Query()
+	q.Set("id_token_hint", si.IDToken)
+	q.Set("client_id", cfg.ClientID)
+	post := cfg.PostLogoutRedirectURL
+	if post == "" && s.baseURL != "" {
+		post = s.baseURL + "/"
+	}
+	if post != "" {
+		q.Set("post_logout_redirect_uri", post)
+	}
+	u.RawQuery = q.Encode()
+	writeJSON(w, http.StatusOK, map[string]any{"redirect": u.String()})
 }
