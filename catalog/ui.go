@@ -622,7 +622,12 @@ func (s *server) addItems(r *http.Request, v *view, identity string) bool {
 			match = e
 		}
 	}
-	v.Tabs, v.Cards, v.Layout = pageItems(ls, match, s.extensionsFor(r.Context(), identity, v.Entity))
+	exts := s.extensionsFor(r.Context(), identity, v.Entity)
+	empty := emptyRule{absent: s.absentExtensions(r.Context(), identity, v.Entity.Ref(), exts), current: v.Tab}
+	if p := s.pageEmpty.Load(); p != nil {
+		empty.global = *p
+	}
+	v.Tabs, v.Cards, v.Layout = pageItems(ls, match, exts, empty)
 	if p := s.tones.Load(); p != nil {
 		if t := toneFor(*p, match); t != nil {
 			v.Tone = *t

@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"regexp"
@@ -103,6 +104,7 @@ type pageLayout struct {
 	Hide       []string     `json:"hide"`       // refs never to show
 	CardWidth  string       `json:"cardWidth"`  // the width of cards it does not give one
 	CardHeight string       `json:"cardHeight"` // "row" (default) or "content"
+	Empty      string       `json:"empty"`      // the empty of its entries that set none
 }
 
 // toneRule colours the pages of the entities its Match selects, whatever
@@ -214,6 +216,7 @@ type layoutItem struct {
 	Height  string       `json:"height"`
 	Tone    string       `json:"tone"`
 	Title   string       `json:"title"`
+	Empty   string       `json:"empty"` // "hide" or "show" an extension with nothing for the entity
 	Heading string       `json:"heading"`
 	Row     []layoutItem `json:"-"`
 }
@@ -285,6 +288,9 @@ func checkLayouts(ls []pageLayout) error {
 		}
 		if l.CardHeight != "" && !slices.Contains(cardHeights, l.CardHeight) {
 			return fmt.Errorf("%s.cardHeight: must be row or content, got %q", where, l.CardHeight)
+		}
+		if l.Empty != "" && !slices.Contains(empties, l.Empty) {
+			return fmt.Errorf("%s.empty: must be hide or show, got %q", where, l.Empty)
 		}
 
 		if err := checkItems(where+".tabs", l.Tabs, builtinTabs, false); err != nil {
@@ -447,6 +453,9 @@ func resolveExtends(ls []pageLayout, names map[string]int) error {
 		if l.CardHeight == "" {
 			l.CardHeight = p.CardHeight
 		}
+		if l.Empty == "" {
+			l.Empty = p.Empty
+		}
 		done[i] = true
 		return nil
 	}
@@ -482,7 +491,7 @@ func checkEntries(where string, items []layoutItem, builtins []item, cards bool,
 			if inRow {
 				return fmt.Errorf("%s: a row has no headings", where)
 			}
-			if it.Ref != "" || it.Width != "" || it.Height != "" || it.Tone != "" || it.Title != "" {
+			if it.Ref != "" || it.Width != "" || it.Height != "" || it.Tone != "" || it.Title != "" || it.Empty != "" {
 				return fmt.Errorf("%s: a heading entry has only a heading", where)
 			}
 			if n := utf8.RuneCountInString(it.Heading); n > maxHeading {
@@ -514,6 +523,9 @@ func checkEntries(where string, items []layoutItem, builtins []item, cards bool,
 				return fmt.Errorf("%s: %s: tabs have no tone", where, it.Ref)
 			}
 			return fmt.Errorf("%s: %s: tone must be info, ok, warning or danger, got %q", where, it.Ref, it.Tone)
+		}
+		if it.Empty != "" && !slices.Contains(empties, it.Empty) {
+			return fmt.Errorf("%s: %s: empty must be hide or show, got %q", where, it.Ref, it.Empty)
 		}
 		if it.Title != "" {
 			if wildcard(it.Ref) {
@@ -583,6 +595,7 @@ func layoutFor(ls []pageLayout, e *Entity) *pageLayout {
 // card is in, if any.
 type item struct {
 	Ref, Title, Width, Height, Tone, Heading string
+	Empty                                    string // the entry's empty, if it sets one
 	Span                                     [2]int
 	Start                                    bool
 	Ext                                      *extension
@@ -594,12 +607,12 @@ type item struct {
 func (it item) Is(ref string) bool { return it.Ref == ref }
 
 // arrange orders the available items (in their default order) as entries
-// say. Listed items come first, in the order listed, with the width (else
+// say, leaving out those empty reports, given their entry's empty. Listed items come first, in the order listed, with the width (else
 // cardWidth, when set; in a row, only the width given) and title given;
 // with others "hide" the rest are left out, otherwise they follow in their
 // default order. Hidden ones never show. A heading is kept only when a card
 // follows it before the next heading.
-func arrange(available []item, entries []layoutItem, others, cardWidth string, hide []string) []item {
+func arrange(available []item, entries []layoutItem, others, cardWidth string, hide []string, empty func(item) bool) []item {
 	hidden := func(ref string) bool {
 		return slices.ContainsFunc(hide, func(p string) bool { return covers(p, ref) })
 	}
@@ -623,7 +636,10 @@ func arrange(available []item, entries []layoutItem, others, cardWidth string, h
 		case cardWidth != "":
 			it.Width = cardWidth
 		}
-		it.Height, it.Tone = en.Height, en.Tone
+		it.Height, it.Tone, it.Empty = en.Height, en.Tone, en.Empty
+		if empty != nil && empty(it) {
+			return
+		}
 		if en.Title != "" {
 			it.Title = en.Title
 			if it.Ext != nil {
@@ -705,13 +721,16 @@ func defaultItems(kind string, exts []*extension) (tabs, cards []item) {
 
 // pageItems are e's tabs and cards as the layout for e arranges them, and
 // that layout (the zero one when none selects e). match is e as the catalog
-// has it, which layouts select by.
-func pageItems(ls []pageLayout, match *Entity, exts []*extension) (tabs, cards []item, l pageLayout) {
+// has it, which layouts select by. The extensions in empty have nothing for
+// e, and are left out where entityPage's empty, the layout's or their
+// entry's (the most specific one given) is hide, the default.
+func pageItems(ls []pageLayout, match *Entity, exts []*extension, empty emptyRule) (tabs, cards []item, l pageLayout) {
 	tabs, cards = defaultItems(match.Kind, exts)
 	if p := layoutFor(ls, match); p != nil {
 		l = *p
-		tabs, cards = arrange(tabs, l.Tabs, l.Others, "", l.Hide), arrange(cards, l.Cards, l.Others, l.CardWidth, l.Hide)
 	}
+	hides := func(it item) bool { return empty.hides(it, l.Empty) }
+	tabs, cards = arrange(tabs, l.Tabs, l.Others, "", l.Hide, hides), arrange(cards, l.Cards, l.Others, l.CardWidth, l.Hide, hides)
 	if len(match.Metadata.Links) == 0 {
 		// An entity without links has no Links card, wherever a layout puts it.
 		cards = slices.DeleteFunc(cards, func(c item) bool { return c.Ref == "catalog/links" })
@@ -721,6 +740,25 @@ func pageItems(ls []pageLayout, match *Entity, exts []*extension) (tabs, cards [
 		l.CardHeight = "row"
 	}
 	return tabs, cards, l
+}
+
+// empties are the values of entityPage's, a layout's and an entry's empty.
+var empties = []string{"hide", "show"}
+
+// emptyRule says which extensions are left out for having nothing for the
+// entity: those in absent ("plugin/id") whose empty is hide. The tab the
+// page shows (current) is never left out, so a link to it still works.
+type emptyRule struct {
+	absent  map[string]bool
+	global  string // entityPage's empty
+	current string
+}
+
+func (r emptyRule) hides(it item, layout string) bool {
+	if it.Ext == nil || !r.absent[it.Ref] || it.Ref == r.current {
+		return false
+	}
+	return cmp.Or(it.Empty, layout, r.global, "hide") == "hide"
 }
 
 // layoutRows works out the columns the layout decides, as the grid places
@@ -815,7 +853,7 @@ var entityPageSchema = func() map[string]any {
 	// An entry is a ref, or an object (pattern applies to strings only,
 	// properties to objects only).
 	entry := func(cards bool) map[string]any {
-		props := map[string]any{"ref": ref, "title": text(maxTitle)}
+		props := map[string]any{"ref": ref, "title": text(maxTitle), "empty": map[string]any{"enum": empties}}
 		if cards {
 			props["width"] = map[string]any{"enum": cardWidths}
 			props["height"] = map[string]any{"enum": cardHeights}
@@ -848,6 +886,8 @@ var entityPageSchema = func() map[string]any {
 		"additionalProperties": false,
 		"description":          "How entity pages arrange their tabs and Overview cards, and their tones",
 		"properties": map[string]any{
+			"empty": map[string]any{"enum": empties, "default": "hide",
+				"description": "Whether a tab or card that has nothing for the entity (its plugin says so) shows; a layout's or an entry's empty overrides it"},
 			"layouts": map[string]any{
 				"type": "array", "maxItems": maxLayouts, "default": []any{},
 				"description": "The first layout whose match selects an entity arranges its page",
@@ -859,6 +899,7 @@ var entityPageSchema = func() map[string]any {
 						"match":      match,
 						"cardWidth":  map[string]any{"enum": cardWidths},
 						"cardHeight": map[string]any{"enum": cardHeights, "default": "row"},
+						"empty":      map[string]any{"enum": empties},
 						"tabs":       list(entry(false)),
 						"cards": list(map[string]any{"anyOf": []any{entry(true),
 							map[string]any{"type": "array", "minItems": 1, "maxItems": maxRow, "items": entry(true)}}}),

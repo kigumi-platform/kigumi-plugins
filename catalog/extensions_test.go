@@ -21,11 +21,14 @@ type extCore struct {
 	status    map[string]int      // plugin -> status to answer with
 	calls     map[string]int      // extensions calls per plugin
 	identity  []string            // X-Kigumi-Identity of each provider listing
+	presence  map[string]string   // plugin -> presence answer
+	presenceN map[string]int      // presence calls per plugin
 }
 
 func newExtCore(t *testing.T, s *server) *extCore {
 	t.Helper()
-	c := &extCore{denied: map[string]bool{}, answers: map[string]string{}, status: map[string]int{}, calls: map[string]int{}}
+	c := &extCore{denied: map[string]bool{}, answers: map[string]string{}, status: map[string]int{}, calls: map[string]int{},
+		presence: map[string]string{}, presenceN: map[string]int{}}
 	c.srv = httptest.NewServer(http.HandlerFunc(c.handle))
 	t.Cleanup(c.srv.Close)
 	s.core = c.srv.URL
@@ -50,6 +53,20 @@ func (c *extCore) handle(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		json.NewEncoder(w).Encode(map[string]any{"items": items})
+	case strings.HasPrefix(r.URL.Path, "/_kigumi/cap/catalog-entity-ui.v1@") && strings.HasSuffix(r.URL.Path, "/presence"):
+		name := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/_kigumi/cap/catalog-entity-ui.v1@"), "/presence")
+		c.presenceN[name]++
+		if r.Header.Get("X-Kigumi-Identity") == "" || r.URL.Query().Get("entity") != "component:default/payments" {
+			w.WriteHeader(400) // asked as the user, about the page's entity
+			return
+		}
+		ans, ok := c.presence[name]
+		if !ok {
+			w.WriteHeader(503)
+			w.Write([]byte(`{"error":{"code":"unavailable","message":"x"}}`))
+			return
+		}
+		w.Write([]byte(ans))
 	case strings.HasPrefix(r.URL.Path, "/_kigumi/cap/catalog-entity-ui.v1@"):
 		name := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/_kigumi/cap/catalog-entity-ui.v1@"), "/extensions")
 		c.calls[name]++
@@ -381,4 +398,101 @@ func TestExtensionsWithoutCore(t *testing.T) {
 	if b := get(s, "/catalog/api/ext/bank-api").Body.String(); strings.Contains(b, "/-/") {
 		t.Error("extension tab without core")
 	}
+}
+
+const runsExtensions = `{"items": [
+  {"id": "runs", "title": "Runs", "placement": "tab", "module": "/r.js", "element": "runs-tab", "match": {"kinds": ["component"]}, "presence": true},
+  {"id": "recent", "title": "Recent runs", "placement": "card", "module": "/r.js", "element": "runs-card", "match": {"kinds": ["component"]}, "presence": true},
+  {"id": "always", "title": "Always", "placement": "tab", "module": "/r.js", "element": "runs-always", "match": {"kinds": ["component"]}}
+]}`
+
+func TestExtensionPresence(t *testing.T) {
+	s, c := extServer(t)
+	c.set(func(c *extCore) {
+		c.providers = append(c.providers, map[string]string{"name": "runs", "status": "ready", "mount": "/runs"})
+		c.answers["runs"] = runsExtensions
+		c.presence["runs"] = `{"items": {"runs": {"present": false}, "recent": {"present": false}, "always": {"present": false}}}`
+	})
+	const page = "/catalog/component/default/payments"
+	tab, card, always := `href="/catalog/component/default/payments/-/runs/runs"`, `<h2>Recent runs</h2>`, `/-/runs/always"`
+	shown := func(t *testing.T, path, identity string, want ...bool) {
+		t.Helper()
+		rec := get(s, path, "X-Kigumi-Identity", identity)
+		if rec.Code != 200 {
+			t.Fatalf("%s: %d", path, rec.Code)
+		}
+		b := rec.Body.String()
+		for i, x := range []string{tab, card, always} {
+			if strings.Contains(b, x) != want[i] {
+				t.Errorf("%s: %s shown %v, want %v", path, x, !want[i], want[i])
+			}
+		}
+	}
+	configure := func(t *testing.T, entityPage string) {
+		t.Helper()
+		cfg, err := parseConfig([]byte(`{"entityPage": ` + entityPage + `}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.layouts.Store(&cfg.Layouts)
+		s.pageEmpty.Store(&cfg.PageEmpty)
+	}
+
+	t.Run("hidden by default; without presence always shown", func(t *testing.T) {
+		shown(t, page, "user-token", false, false, true)
+	})
+	t.Run("a link to a hidden tab still opens it", func(t *testing.T) {
+		shown(t, page+"/-/runs/runs", "user-token", true, false, true)
+	})
+	t.Run("entityPage, layout and entry empty", func(t *testing.T) {
+		configure(t, `{"empty": "show"}`)
+		shown(t, page, "user-token", true, true, true)
+		configure(t, `{"empty": "show", "layouts": [{"name": "a", "empty": "hide"}]}`)
+		shown(t, page, "user-token", false, false, true)
+		configure(t, `{"layouts": [{"name": "a", "tabs": [{"ref": "runs/runs", "empty": "show"}]}]}`)
+		shown(t, page, "user-token", true, false, true)
+		configure(t, `{"layouts": [{"name": "base", "match": {"kinds": ["api"]}, "empty": "show"}, {"name": "a", "extends": "base"}]}`)
+		shown(t, page, "user-token", true, true, true)
+		configure(t, `{}`)
+	})
+	t.Run("present", func(t *testing.T) {
+		c.set(func(c *extCore) { c.presence["runs"] = `{"items": {"runs": {"present": true}}}` })
+		shown(t, page, "user-token", true, true, true) // left out of the answer: shown
+	})
+	t.Run("a plugin that fails shows its extensions", func(t *testing.T) {
+		c.set(func(c *extCore) { delete(c.presence, "runs") })
+		shown(t, page, "user-token", true, true, true)
+	})
+	t.Run("answers are kept a while per user", func(t *testing.T) {
+		c.set(func(c *extCore) {
+			c.presence["runs"] = `{"items": {"runs": {"present": false}}}`
+			c.presenceN["runs"] = 0
+		})
+		alice := "h.eyJzdWIiOiJ1c2VyOmRlZmF1bHQvYWxpY2UifQ.s" // {"sub":"user:default/alice"}
+		bob := "h.eyJzdWIiOiJ1c2VyOmRlZmF1bHQvYm9iIn0.s"      // {"sub":"user:default/bob"}
+		shown(t, page, alice, false, true, true)
+		shown(t, page, alice, false, true, true)
+		shown(t, page, bob, false, true, true)
+		c.mu.Lock()
+		n := c.presenceN["runs"]
+		c.mu.Unlock()
+		if n != 2 {
+			t.Errorf("%d presence calls, want one per user", n)
+		}
+		// Only plugins with presence extensions are asked.
+		if c.presenceN["argo"] != 0 || c.presenceN["docs"] != 0 {
+			t.Errorf("asked plugins without presence: %v", c.presenceN)
+		}
+	})
+	t.Run("bad empty", func(t *testing.T) {
+		for cfg, want := range map[string]string{
+			`{"empty": "maybe"}`:                         "entityPage.empty: must be hide or show",
+			`{"layouts": [{"name": "a", "empty": "x"}]}`: "layout a.empty: must be hide or show",
+			`{"layouts": [{"name": "a", "tabs": [{"ref": "runs/runs", "empty": "x"}]}]}`: "runs/runs: empty must be hide or show",
+		} {
+			if _, err := parseConfig([]byte(`{"entityPage": ` + cfg + `}`)); err == nil || !strings.Contains(err.Error(), want) {
+				t.Errorf("%s: %v, want %q", cfg, err, want)
+			}
+		}
+	})
 }

@@ -56,6 +56,9 @@ type extension struct {
 	Kit bool `json:"kit"`
 	// Width is a card's width unless a layout sets one (see pagelayout.go).
 	Width string `json:"width"`
+	// Presence says the plugin answers whether the extension has anything
+	// for an entity (see presence.go).
+	Presence bool `json:"presence"`
 }
 
 // matches reports whether the extension applies to e.

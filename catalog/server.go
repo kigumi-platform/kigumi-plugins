@@ -11,6 +11,7 @@ import (
 	"io"
 	"net/http"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -31,6 +32,7 @@ type config struct {
 	ExtraKinds []string
 	Layouts    []pageLayout
 	Tones      []toneRule
+	PageEmpty  string // entityPage.empty
 	// ListDefaults are the entity list's filters when the query does not
 	// name them (config entityList.defaults), by filter name.
 	ListDefaults map[string]string
@@ -45,6 +47,7 @@ type server struct {
 	idx          atomic.Pointer[index]             // nil until configured and the first poll done
 	layouts      atomic.Pointer[[]pageLayout]      // entity page layouts (config entityPage)
 	tones        atomic.Pointer[[]toneRule]        // entity page tones (config entityPage)
+	pageEmpty    atomic.Pointer[string]            // entityPage.empty: hide or show extensions with nothing for an entity
 	listDefaults atomic.Pointer[map[string]string] // entity list default filters (config entityList)
 	sourcesReady atomic.Bool                       // every source listed at start has answered once
 
@@ -67,6 +70,7 @@ type server struct {
 	sourceClient *http.Client
 
 	extensions extensionCache // catalog-entity-ui.v1 answers (see extensions.go)
+	presence   presenceCache  // catalog-entity-ui.v1 presence answers (see presence.go)
 
 	mu     sync.Mutex
 	cur    *poller
@@ -151,6 +155,7 @@ func parseConfig(raw []byte) (*config, error) {
 		EntityPage *struct {
 			Layouts []pageLayout `json:"layouts"`
 			Tones   []toneRule   `json:"tones"`
+			Empty   string       `json:"empty"`
 		} `json:"entityPage"`
 		EntityList *struct {
 			Defaults map[string]string `json:"defaults"`
@@ -192,7 +197,10 @@ func parseConfig(raw []byte) (*config, error) {
 		if err := checkTones(in.EntityPage.Tones); err != nil {
 			return nil, fmt.Errorf("invalid %w", err)
 		}
-		c.Layouts, c.Tones = in.EntityPage.Layouts, in.EntityPage.Tones
+		if e := in.EntityPage.Empty; e != "" && !slices.Contains(empties, e) {
+			return nil, fmt.Errorf("invalid entityPage.empty: must be hide or show, got %q", e)
+		}
+		c.Layouts, c.Tones, c.PageEmpty = in.EntityPage.Layouts, in.EntityPage.Tones, in.EntityPage.Empty
 	}
 	if in.EntityList != nil && in.EntityList.Defaults != nil {
 		if err := checkListDefaults(in.EntityList.Defaults); err != nil {
@@ -216,6 +224,7 @@ func (s *server) applyConfig(raw []byte) error {
 	s.layouts.Store(&c.Layouts)
 	s.listDefaults.Store(&c.ListDefaults)
 	s.tones.Store(&c.Tones)
+	s.pageEmpty.Store(&c.PageEmpty)
 	s.resetNoProvider() // ask core again whether permission.v1 is provided
 
 	ctx, cancel := context.WithCancel(context.Background())

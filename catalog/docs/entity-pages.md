@@ -48,6 +48,25 @@ Each extension is mounted on its own: one that fails or does not start within 20
 
 The header shows the signed-in user, read from the `X-Kigumi-Identity` token for display only (nothing is decided from it), or `guest`.
 
+## Empty tabs and cards
+
+A plugin can say, for each entity and user, whether one of its tabs or cards has anything to show: docs that document the entity, workflows that start from it, runs it had. It declares `presence` on the extension and answers the `presence` call of `catalog-entity-ui.v1`; the catalog asks it as the user, once per plugin and page, and remembers the answer for 15 s.
+
+Tabs and cards with nothing for the entity are left out, unless the operator says otherwise:
+
+```yaml
+entityPage:
+  empty: hide                 # the default; show keeps them, with the plugin's own empty state
+  layouts:
+    - name: services
+      match: {kinds: [component]}
+      empty: show             # for the tabs and cards of this layout
+      tabs:
+        - {ref: workflows/workflows, empty: show}   # for this one
+```
+
+The most specific setting given applies: the entry's, the layout's (which `extends` passes on), then `entityPage.empty`. A plugin that does not answer within a second, or fails, has its tabs and cards shown, so an outage never looks like an entity without data. A link to a tab left out still opens it. Tabs and cards without `presence`, and the catalog's own, always show.
+
 ## Entity page layout
 
 `entityPage.layouts` sets, per kind of entity, which tabs and Overview cards an entity page shows, in which order, at which width and under which title.

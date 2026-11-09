@@ -112,7 +112,7 @@ func TestArrange(t *testing.T) {
 		"cardWidth for cards not given one": {`["docs/summary", {"ref": "argo/status", "width": "fill"}]`, "", nil,
 			"docs/summary:small argo/status:fill catalog/metadata:small argo/history:small catalog/spec:small", "small"},
 	} {
-		if got := pageRefs(arrange(avail, entries(tt.entries), tt.others, tt.cardWidth, tt.hide)); got != tt.want {
+		if got := pageRefs(arrange(avail, entries(tt.entries), tt.others, tt.cardWidth, tt.hide, nil)); got != tt.want {
 			t.Errorf("%s:\n got %s\nwant %s", name, got, tt.want)
 		}
 	}
