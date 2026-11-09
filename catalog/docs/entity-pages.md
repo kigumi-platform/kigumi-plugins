@@ -65,7 +65,7 @@ entityPage:
         - {ref: workflows/workflows, empty: show}   # for this one
 ```
 
-The most specific setting given applies: the entry's, the layout's (which `extends` passes on), then `entityPage.empty`. A plugin that does not answer within a second, or fails, has its tabs and cards shown, so an outage never looks like an entity without data. A link to a tab left out still opens it. Tabs and cards without `presence`, and the catalog's own, always show.
+The most specific setting given applies: the entry's, the layout's (which `extends` passes on), then `entityPage.empty`. The catalog only asks about tabs and cards it would hide: not those set to `show`, the tab being shown, or cards on pages other than Overview, so with `empty: show` a plugin is never asked. A plugin that does not answer within a second, or fails, has its tabs and cards shown, so an outage never looks like an entity without data. A link to a tab left out still opens it. Tabs and cards without `presence`, and the catalog's own, always show.
 
 ## Entity page layout
 

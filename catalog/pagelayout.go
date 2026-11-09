@@ -761,6 +761,40 @@ func (r emptyRule) hides(it item, layout string) bool {
 	return cmp.Or(it.Empty, layout, r.global, "hide") == "hide"
 }
 
+// emptyOf is the empty that applies to the extension ref on the pages l
+// arranges (nil when no layout does): its entry's, as arrange places it (an
+// entry naming it, else the first wildcard covering it), else l's, else
+// global, else hide. The catalog asks for presence only where it is hide.
+func emptyOf(l *pageLayout, global, ref string) string {
+	if l == nil {
+		return cmp.Or(global, "hide")
+	}
+	var named, wild *layoutItem
+	var walk func(entries []layoutItem)
+	walk = func(entries []layoutItem) {
+		for i := range entries {
+			en := &entries[i]
+			walk(en.Row)
+			if named == nil && en.Ref == ref {
+				named = en
+			}
+			if wild == nil && wildcard(en.Ref) && covers(en.Ref, ref) {
+				wild = en
+			}
+		}
+	}
+	walk(l.Tabs)
+	walk(l.Cards)
+	entry := ""
+	switch {
+	case named != nil:
+		entry = named.Empty
+	case wild != nil:
+		entry = wild.Empty
+	}
+	return cmp.Or(entry, l.Empty, global, "hide")
+}
+
 // layoutRows works out the columns the layout decides, as the grid places
 // cards: in order, a card that does not fit in what is left of a row
 // starting the next, a heading taking a row of its own. A fill card takes

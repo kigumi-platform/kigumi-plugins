@@ -484,6 +484,35 @@ func TestExtensionPresence(t *testing.T) {
 			t.Errorf("asked plugins without presence: %v", c.presenceN)
 		}
 	})
+	t.Run("asks only about what it would hide", func(t *testing.T) {
+		asked := func(t *testing.T, path string) int {
+			t.Helper()
+			c.set(func(c *extCore) { c.presenceN["runs"] = 0 })
+			get(s, path, "X-Kigumi-Identity", "user-token")
+			c.mu.Lock()
+			defer c.mu.Unlock()
+			return c.presenceN["runs"]
+		}
+		for cfg, want := range map[string]int{
+			`{"empty": "show"}`:                             0,
+			`{"layouts": [{"name": "a", "empty": "show"}]}`: 0,
+			`{"layouts": [{"name": "a", "tabs": ["runs/*"], "cards": [{"ref": "runs/*", "empty": "show"}], "empty": "show"}]}`: 0,
+			`{"layouts": [{"name": "a", "tabs": [{"ref": "runs/runs", "empty": "show"}]}]}`:                                    1, // the card is still hide
+			`{"layouts": [{"name": "a", "empty": "show", "cards": [[{"ref": "runs/recent", "empty": "hide"}]]}]}`:              1, // in a row
+			`{}`: 1,
+		} {
+			configure(t, cfg)
+			if n := asked(t, page); n != want {
+				t.Errorf("%s: %d presence calls, want %d", cfg, n, want)
+			}
+		}
+		// On a tab page the cards are not drawn and the tab shown is not hidden.
+		configure(t, `{"layouts": [{"name": "a", "cards": [{"ref": "runs/recent", "empty": "hide"}], "empty": "show"}]}`)
+		if n := asked(t, page+"/relations"); n != 0 {
+			t.Errorf("a tab page asked about cards: %d", n)
+		}
+		configure(t, `{}`)
+	})
 	t.Run("bad empty", func(t *testing.T) {
 		for cfg, want := range map[string]string{
 			`{"empty": "maybe"}`:                         "entityPage.empty: must be hide or show",
