@@ -19,6 +19,7 @@ import (
 	"unicode/utf8"
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/authz"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/entitymatch"
 )
 
 const (
@@ -135,11 +136,14 @@ func (s *server) entity(ctx context.Context, identity, ns, name string) (*entity
 }
 
 // coreGet calls core with our token, for the user when identity is set, and
-// reads a 200 answer into out.
-func (s *server) coreGet(ctx context.Context, identity, path string, out any) (int, error) {
+// reads a 200 answer into out. hdr are more header names and values.
+func (s *server) coreGet(ctx context.Context, identity, path string, out any, hdr ...string) (int, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.core+path, nil)
 	if err != nil {
 		return 0, err
+	}
+	for i := 0; i+1 < len(hdr); i += 2 {
+		req.Header.Set(hdr[i], hdr[i+1])
 	}
 	req.Header.Set("Authorization", "Bearer "+s.coreToken)
 	if identity != "" {
@@ -474,7 +478,8 @@ func (s *server) runsTab(ctx context.Context, c *call, e *entity) string {
 		Items []extension `json:"items"`
 	}
 	path := "/_kigumi/cap/" + extensionCapability + "@" + runsPlugin + "/extensions"
-	if code, err := s.coreGet(ctx, "", path, &ans); err != nil || code != http.StatusOK {
+	// Asked as the catalog asks, applying not as it does.
+	if code, err := s.coreGet(ctx, "", path, &ans, entitymatch.Header, "not"); err != nil || code != http.StatusOK {
 		return ""
 	}
 	for _, x := range ans.Items {
@@ -487,34 +492,16 @@ func (s *server) runsTab(ctx context.Context, c *call, e *entity) string {
 
 // extension is the part of a catalog-entity-ui.v1 extension used here.
 type extension struct {
-	ID        string `json:"id"`
-	Placement string `json:"placement"`
-	Match     struct {
-		Kinds       []string          `json:"kinds"`
-		Types       []string          `json:"types"`
-		Annotations map[string]string `json:"annotations"`
-	} `json:"match"`
+	ID        string            `json:"id"`
+	Placement string            `json:"placement"`
+	Match     entitymatch.Match `json:"match"`
 }
 
-// matches is the catalog's rule for what an extension applies to.
+// matches is the catalog's rule for what an extension applies to; a match
+// with a bad not selects nothing, as the catalog ignores the extension.
 func (x *extension) matches(e *entity) bool {
-	m := x.Match
-	if len(m.Kinds) > 0 && !slices.ContainsFunc(m.Kinds, func(k string) bool { return strings.EqualFold(k, e.Kind) }) {
-		return false
-	}
-	if len(m.Types) > 0 {
-		t, _ := e.Spec["type"].(string)
-		if !slices.Contains(m.Types, t) {
-			return false
-		}
-	}
-	for k, want := range m.Annotations {
-		got, ok := e.Metadata.Annotations[k]
-		if !ok || want != "*" && got != want {
-			return false
-		}
-	}
-	return true
+	t, _ := e.Spec["type"].(string)
+	return x.Match.Check() == nil && x.Match.Matches(entitymatch.Entity{Kind: e.Kind, Type: t, Annotations: e.Metadata.Annotations})
 }
 
 // dagu calls Dagu with the configured key, read on each call so it can be

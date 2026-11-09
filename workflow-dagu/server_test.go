@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/entitymatch"
 )
 
 const testToken = "tok"
@@ -91,6 +93,10 @@ func newWorld(t *testing.T) *world {
 		case r.URL.Path == "/_kigumi/providers/catalog.v1":
 			w.Write([]byte(`{"items": [{"name": "catalog", "status": "ready", "mount": "/catalog"}]}`))
 		case r.URL.Path == "/_kigumi/cap/catalog-entity-ui.v1@catalog-dagu/extensions":
+			if r.Header.Get("Kigumi-Match") != "not" {
+				w.WriteHeader(http.StatusBadRequest) // asked as the catalog asks
+				return
+			}
 			w.Write([]byte(`{"items": [{"id": "runs", "placement": "card", "match": {"kinds": ["workflow"]}},
 			 {"id": "workflows", "placement": "tab", "match": {"kinds": ["component", "workflow"]}}]}`))
 		default:
@@ -310,6 +316,14 @@ func TestExtensionMatches(t *testing.T) {
 	x.Match.Kinds = []string{"WORKFLOW"}
 	if !x.matches(&e) {
 		t.Error("kinds match without case")
+	}
+	x.Match.Not = []entitymatch.Match{{Kinds: []string{"workflow"}}}
+	if x.matches(&e) {
+		t.Error("not leaves it out")
+	}
+	x.Match.Not = []entitymatch.Match{{}}
+	if x.matches(&e) {
+		t.Error("a bad not selects nothing")
 	}
 }
 
