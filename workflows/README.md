@@ -118,7 +118,7 @@ The lock is a convenience, not a security control: the engine checks every run t
 | Key | Default | Description |
 |---|---|---|
 | `categories` | none | Sections of the Workflows page, in order: `type` and `title` |
-| `entityTab.match` | no tab | Entities that get the tab: `kinds`, `types`, `annotations`, and `not`, a list of matches of entities to leave out, such as `[{types: [library]}]` |
+| `entityTab.match` | no tab | Entities that get the tab: `kinds`, `types`, `annotations`, and `not`, a list of matches of entities to leave out, such as `[{types: [library]}]` (needs a catalog that applies `not`; an older one gets no tab) |
 
 ## Development
 
