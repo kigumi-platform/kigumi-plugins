@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strings"
 	"unicode/utf8"
+
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/entitymatch"
 )
 
 // Entity page layouts: the operator's choice (config entityPage) of which
@@ -117,16 +119,20 @@ type toneRule struct {
 }
 
 // layoutMatch selects entities: every field given must match, and a field
-// matches when any of its values does. Owners and Systems hold full refs
-// once checkLayouts has read them.
+// matches when any of its values does; an entity that an entry of Not
+// selects is left out. Owners and Systems hold full refs once checkLayouts
+// has read them.
 type layoutMatch struct {
-	extensionMatch
-	Namespaces []string          `json:"namespaces"`
-	Lifecycles []string          `json:"lifecycles"`
-	Tags       []string          `json:"tags"`
-	Labels     map[string]string `json:"labels"`
-	Owners     []string          `json:"owners"`
-	Systems    []string          `json:"systems"`
+	Kinds       []string          `json:"kinds"`
+	Types       []string          `json:"types"`
+	Annotations map[string]string `json:"annotations"`
+	Namespaces  []string          `json:"namespaces"`
+	Lifecycles  []string          `json:"lifecycles"`
+	Tags        []string          `json:"tags"`
+	Labels      map[string]string `json:"labels"`
+	Owners      []string          `json:"owners"`
+	Systems     []string          `json:"systems"`
+	Not         []layoutMatch     `json:"not"`
 }
 
 // matches reports whether m selects e. e is the entity as the catalog has
@@ -134,6 +140,11 @@ type layoutMatch struct {
 // value may be a glob (see glob); kinds and lifecycles are compared in any
 // case.
 func (m *layoutMatch) matches(e *Entity) bool {
+	return m.fields(e) && !slices.ContainsFunc(m.Not, func(n layoutMatch) bool { return n.fields(e) })
+}
+
+// fields reports whether e has what m's fields, all but Not, ask for.
+func (m *layoutMatch) fields(e *Entity) bool {
 	// A field the entity does not have matches no pattern, not even "*".
 	in := func(patterns []string, s string) bool {
 		return len(patterns) == 0 || s != "" && slices.ContainsFunc(patterns, func(p string) bool { return glob(p, s) })
@@ -185,8 +196,13 @@ func glob(pattern, s string) bool {
 }
 
 func (m *layoutMatch) everything() bool {
-	return everything(m.extensionMatch) && len(m.Namespaces) == 0 && len(m.Lifecycles) == 0 && len(m.Tags) == 0 &&
-		len(m.Labels) == 0 && len(m.Owners) == 0 && len(m.Systems) == 0
+	return m.anything() && len(m.Not) == 0
+}
+
+// anything reports whether m's fields, all but Not, select every entity.
+func (m *layoutMatch) anything() bool {
+	return len(m.Kinds) == 0 && len(m.Types) == 0 && len(m.Annotations) == 0 && len(m.Namespaces) == 0 &&
+		len(m.Lifecycles) == 0 && len(m.Tags) == 0 && len(m.Labels) == 0 && len(m.Owners) == 0 && len(m.Systems) == 0
 }
 
 // layoutItem is one entry of a layout's tabs or cards: a ref, written alone
@@ -258,7 +274,7 @@ func checkLayouts(ls []pageLayout) error {
 		if i > 0 && ls[i-1].Match.everything() {
 			return fmt.Errorf("%s: can never be used, layout %s before it matches every entity", where, ls[i-1].Name)
 		}
-		if err := l.Match.readRefs(where); err != nil {
+		if err := l.Match.check(where); err != nil {
 			return err
 		}
 		if l.Others != "" && l.Others != "append" && l.Others != "hide" {
@@ -286,7 +302,29 @@ func checkLayouts(ls []pageLayout) error {
 	return nil
 }
 
-// readRefs turns the match's owners and systems into full refs.
+// check says what is wrong with the match's not, and reads the refs in it
+// and its entries.
+func (m *layoutMatch) check(where string) error {
+	if len(m.Not) > entitymatch.MaxNot {
+		return fmt.Errorf("%s.match.not: at most %d entries", where, entitymatch.MaxNot)
+	}
+	for i := range m.Not {
+		n := &m.Not[i]
+		switch {
+		case len(n.Not) > 0:
+			return fmt.Errorf("%s.match.not[%d]: an entry has no not of its own", where, i)
+		case n.anything():
+			return fmt.Errorf("%s.match.not[%d]: give at least one field; an empty entry leaves out every entity", where, i)
+		}
+		if err := n.readRefs(fmt.Sprintf("%s.match.not[%d]", where, i)); err != nil {
+			return err
+		}
+	}
+	return m.readRefs(where + ".match")
+}
+
+// readRefs turns the match's owners and systems into full refs; where names
+// the match in errors.
 func (m *layoutMatch) readRefs(where string) error {
 	for _, f := range []struct {
 		name, defKind string
@@ -295,7 +333,7 @@ func (m *layoutMatch) readRefs(where string) error {
 		for j, s := range f.refs {
 			ref, err := refPattern(s, f.defKind)
 			if err != nil {
-				return fmt.Errorf("%s.match.%s: %v", where, f.name, err)
+				return fmt.Errorf("%s.%s: %v", where, f.name, err)
 			}
 			f.refs[j] = ref
 		}
@@ -343,7 +381,7 @@ func checkTones(rs []toneRule) error {
 		if i > 0 && rs[i-1].Match.everything() {
 			return fmt.Errorf("%s: can never be used, tone %s before it matches every entity", where, rs[i-1].Name)
 		}
-		if err := r.Match.readRefs(where); err != nil {
+		if err := r.Match.check(where); err != nil {
 			return err
 		}
 		if !slices.Contains(tones, r.Tone) {
@@ -418,10 +456,6 @@ func resolveExtends(ls []pageLayout, names map[string]int) error {
 		}
 	}
 	return nil
-}
-
-func everything(m extensionMatch) bool {
-	return len(m.Kinds) == 0 && len(m.Types) == 0 && len(m.Annotations) == 0
 }
 
 func checkItems(where string, items []layoutItem, builtins []item, cards bool) error {
@@ -793,13 +827,19 @@ var entityPageSchema = func() map[string]any {
 	}
 	strs := map[string]any{"type": "array", "items": map[string]any{"type": "string"}}
 	keyed := map[string]any{"type": "object", "additionalProperties": map[string]any{"type": "string"}}
-	match := map[string]any{
-		"type": "object", "additionalProperties": false,
-		"properties": map[string]any{
+	fields := func() map[string]any {
+		return map[string]any{
 			"kinds": strs, "types": strs, "namespaces": strs, "lifecycles": strs, "tags": strs,
 			"owners": strs, "systems": strs, "annotations": keyed, "labels": keyed,
-		},
+		}
 	}
+	matchProps := fields()
+	matchProps["not"] = map[string]any{
+		"type": "array", "minItems": 1, "maxItems": entitymatch.MaxNot,
+		"description": "Entities to leave out: an entity any entry selects is not selected",
+		"items":       map[string]any{"type": "object", "additionalProperties": false, "minProperties": 1, "properties": fields()},
+	}
+	match := map[string]any{"type": "object", "additionalProperties": false, "properties": matchProps}
 	list := func(items map[string]any) map[string]any {
 		return map[string]any{"type": "array", "maxItems": maxLayoutItems, "items": items}
 	}

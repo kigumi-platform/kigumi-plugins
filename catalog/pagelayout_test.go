@@ -312,6 +312,10 @@ func TestLayoutMatch(t *testing.T) {
 		"owner glob, any kind":  {`{"owners": ["user:*"]}`, false, true},
 		"system glob":           {`{"systems": ["sh*"]}`, true, false},
 		"all fields must hold":  {`{"kinds": ["component"], "owners": ["team-a"], "tags": ["go"]}`, false, false},
+		"not":                   {`{"not": [{"owners": ["team-a"]}]}`, false, true},
+		"not, any entry":        {`{"not": [{"tags": ["pci"]}, {"labels": {"tier": "silver"}}]}`, false, false},
+		"not, all fields":       {`{"not": [{"tags": ["pci"], "systems": ["other"]}]}`, true, true},
+		"not glob":              {`{"kinds": ["component"], "not": [{"owners": ["user:*"]}]}`, true, false},
 	} {
 		cfg, err := parseConfig([]byte(`{"entityPage": {"layouts": [{"name": "a", "match": ` + tt.match + `}]}}`))
 		if err != nil {
@@ -336,6 +340,20 @@ func TestLayoutMatch(t *testing.T) {
 	if _, err := parseConfig([]byte(`{"entityPage": {"layouts": [{"name": "a", "match": {"owners": ["nokind:x"]}}]}}`)); err == nil ||
 		!strings.Contains(err.Error(), "layout a.match.owners") {
 		t.Errorf("bad owner: %v", err)
+	}
+	for match, want := range map[string]string{
+		`{"not": [{}]}`: "layout a.match.not[0]: give at least one field",
+		`{"not": [{"kinds": ["x"], "not": [{"kinds": ["y"]}]}]}`: "layout a.match.not[0]: an entry has no not",
+		`{"not": [{"owners": ["nokind:x"]}]}`:                    "layout a.match.not[0].owners",
+	} {
+		if _, err := parseConfig([]byte(`{"entityPage": {"layouts": [{"name": "a", "match": ` + match + `}]}}`)); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: %v, want %q", match, err, want)
+		}
+	}
+	// A match with only not does not select every entity, so a layout can
+	// follow it.
+	if _, err := parseConfig([]byte(`{"entityPage": {"layouts": [{"name": "a", "match": {"not": [{"kinds": ["x"]}]}}, {"name": "b"}]}}`)); err != nil {
+		t.Errorf("after a match with not: %v", err)
 	}
 }
 

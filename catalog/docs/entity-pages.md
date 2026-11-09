@@ -33,7 +33,7 @@ sequenceDiagram
 
 ## Entity extensions
 
-Other plugins add tabs and Overview cards to entity pages by providing `catalog-entity-ui.v1` ([contract](https://kigumi.sadman.xyz/kigumi/spec/capabilities/catalog-entity-ui.v1/openapi.yml)); installing such a plugin is all it takes. On each entity page the catalog asks core for the providers the user may access, takes each one's extension list (cached, asked again with `If-None-Match` every 10 s; on failure the last good list stays) and keeps those whose `match` selects the entity:
+Other plugins add tabs and Overview cards to entity pages by providing `catalog-entity-ui.v1` ([contract](https://kigumi.sadman.xyz/kigumi/spec/capabilities/catalog-entity-ui.v1/openapi.yml)); installing such a plugin is all it takes. On each entity page the catalog asks core for the providers the user may access, takes each one's extension list (cached, asked again with `If-None-Match` every 10 s; on failure the last good list stays) and keeps those whose `match` selects the entity: its `kinds`, `types` and `annotations`, less the entities an entry of its `not` selects. The catalog asks with `Kigumi-Match: not`, so providers know it applies `not`:
 
 - a `tab` is listed after Dependencies and opens its own page with the entity header;
 - a `card` is a titled box on the Overview tab, beside other plugins' cards. Its optional `width` (`small`, `medium`, the default, `large`, `full` or `fill`) is how wide it asks to be; a layout can change it.
@@ -44,7 +44,7 @@ Each extension's element gets a `kigumi` context before it is added: the entity,
 - `frame`: sandboxed in the same way, in a frame shown in its place, for extensions with a document of their own. A tab's frame fills the rest of the window below the entity's header and tabs and is the page's one scrolling box, and its `#fragment` stays the same as the page's; a card's frame takes the height of its content. Dialogs it draws itself stay inside the frame; `dialog.open` shows one over the page.
 - `native`: in the page itself, for plugins the operator trusts as much as the catalog.
 
-Each extension is mounted on its own: one that fails or does not start within 20 s shows "This extension could not be loaded." in its place only. Extensions with a malformed `id`, `title`, `placement` or `module`, or an `element` not starting with `<plugin>-`, are ignored and logged; at most 16 per plugin. Pages with extensions are served with a Content-Security-Policy that only runs scripts from this site.
+Each extension is mounted on its own: one that fails or does not start within 20 s shows "This extension could not be loaded." in its place only. Extensions with a malformed `id`, `title`, `placement`, `module` or `match` (an empty or nested `not` entry), or an `element` not starting with `<plugin>-`, are ignored and logged; at most 16 per plugin. Pages with extensions are served with a Content-Security-Policy that only runs scripts from this site.
 
 The header shows the signed-in user, read from the `X-Kigumi-Identity` token for display only (nothing is decided from it), or `guest`.
 
@@ -108,7 +108,8 @@ config:
 - The first layout whose `match` selects the entity is used. Every field given must hold, and a field holds when any of its values does:
   - `kinds` (any case), `types` (`spec.type`), `lifecycles` (`spec.lifecycle`, any case), `namespaces`, `tags`;
   - `owners` and `systems`: entity refs, with the kind `group` or `system` and the namespace `default` when left out (`team-a`, `user:alice`, `ops/platform`), held by the entity's `ownedBy` or `partOf` relation;
-  - `labels` and `annotations`: `{key: value}`, `"*"` for any value.
+  - `labels` and `annotations`: `{key: value}`, `"*"` for any value;
+  - `not`: entities to leave out, as a list of matches with these fields: an entity any entry selects is not selected, such as `not: [{namespaces: ["sandbox-*"]}, {lifecycles: [deprecated]}]`. Each entry needs at least one field and has no `not` of its own.
 
   Every value may use `*` for any run of characters, matched against the whole value: `namespaces: ["*-prod"]` matches every team's prod namespace such as `payments-prod`, but not `payments-prod-eu`, and `owners: ["payments-*"]` every `payments-` group. A field the entity does not have matches nothing, not even `*`.
 

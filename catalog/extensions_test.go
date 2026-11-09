@@ -53,6 +53,10 @@ func (c *extCore) handle(w http.ResponseWriter, r *http.Request) {
 	case strings.HasPrefix(r.URL.Path, "/_kigumi/cap/catalog-entity-ui.v1@"):
 		name := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/_kigumi/cap/catalog-entity-ui.v1@"), "/extensions")
 		c.calls[name]++
+		if r.Header.Get("Kigumi-Match") != "not" {
+			w.WriteHeader(400) // the catalog says it applies not
+			return
+		}
 		if r.Header.Get("X-Kigumi-Identity") != "" {
 			w.WriteHeader(400) // extension lists are asked as the catalog itself
 			return
@@ -147,6 +151,10 @@ func TestExtensionMatch(t *testing.T) {
 		{"annotation missing", extensionMatch{Annotations: map[string]string{"x": "*"}}, false},
 		{"all fields", extensionMatch{Kinds: []string{"component"}, Types: []string{"service"}, Annotations: map[string]string{"tier": "1"}}, true},
 		{"one field fails", extensionMatch{Kinds: []string{"component"}, Types: []string{"website"}}, false},
+		{"not another kind", extensionMatch{Not: []extensionMatch{{Kinds: []string{"Documentation"}}}}, true},
+		{"not its kind", extensionMatch{Not: []extensionMatch{{Kinds: []string{"component"}}}}, false},
+		{"not, all fields of an entry", extensionMatch{Not: []extensionMatch{{Kinds: []string{"component"}, Types: []string{"website"}}}}, true},
+		{"not, any entry", extensionMatch{Not: []extensionMatch{{Types: []string{"website"}}, {Annotations: map[string]string{"tier": "1"}}}}, false},
 	} {
 		x := &extension{Match: tt.m}
 		if got := x.matches(e); got != tt.want {
@@ -173,6 +181,10 @@ func TestExtensionProblems(t *testing.T) {
 		"scheme-relative": func(x *extension) { x.Module = "//evil.example/m.js" },
 		"query":           func(x *extension) { x.Module = "/m.js?x" },
 		"backslash":       func(x *extension) { x.Module = `/\evil.example/m.js` },
+		"empty not":       func(x *extension) { x.Match.Not = []extensionMatch{{}} },
+		"nested not": func(x *extension) {
+			x.Match.Not = []extensionMatch{{Kinds: []string{"a"}, Not: []extensionMatch{{Kinds: []string{"b"}}}}}
+		},
 	} {
 		x := ok
 		f(&x)

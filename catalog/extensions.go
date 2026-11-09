@@ -15,6 +15,8 @@ import (
 	"sync"
 	"time"
 	"unicode/utf8"
+
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/entitymatch"
 )
 
 // Entity extensions: tabs and Overview cards that catalog-entity-ui.v1
@@ -35,11 +37,9 @@ var (
 	elementRE     = regexp.MustCompile(`^[a-z][a-z0-9]*(-[a-z0-9]+)+$`)
 )
 
-type extensionMatch struct {
-	Kinds       []string          `json:"kinds"`
-	Types       []string          `json:"types"`
-	Annotations map[string]string `json:"annotations"`
-}
+// extensionMatch is an extension's match of catalog-entity-ui.v1, not
+// included: the catalog lists not in Kigumi-Match.
+type extensionMatch = entitymatch.Match
 
 // extension is one tab or card, with the plugin and mount it comes from and
 // the isolation mode it runs in on this page: "native", "kit" or "frame".
@@ -60,23 +60,7 @@ type extension struct {
 
 // matches reports whether the extension applies to e.
 func (x *extension) matches(e *Entity) bool {
-	m := x.Match
-	if len(m.Kinds) > 0 && !slices.ContainsFunc(m.Kinds, func(k string) bool { return strings.EqualFold(k, e.Kind) }) {
-		return false
-	}
-	if len(m.Types) > 0 {
-		t, _ := e.Spec["type"].(string)
-		if !slices.Contains(m.Types, t) {
-			return false
-		}
-	}
-	for k, want := range m.Annotations {
-		got, ok := e.Metadata.Annotations[k]
-		if !ok || want != "*" && got != want {
-			return false
-		}
-	}
-	return true
+	return x.Match.Matches(entitymatch.Entity{Kind: e.Kind, Type: specString(e, "type"), Annotations: e.Metadata.Annotations})
 }
 
 // ModuleURL is where the browser imports the extension's module from.
@@ -255,7 +239,7 @@ func isolationOf(configured string, kit bool) string {
 func (s *server) fetchExtensions(ctx context.Context, p extensionProvider, etag string) ([]extension, string, error) {
 	ctx, cancel := context.WithTimeout(ctx, extensionTimeout)
 	defer cancel()
-	hdr := http.Header{}
+	hdr := http.Header{entitymatch.Header: {"not"}}
 	if etag != "" {
 		hdr.Set("If-None-Match", etag)
 	}
@@ -320,6 +304,9 @@ func (x *extension) problem() string {
 	case !strings.HasPrefix(x.Module, "/") || strings.ContainsAny(x.Module, "?#\\") ||
 		slices.ContainsFunc(strings.Split(x.Module[1:], "/"), func(seg string) bool { return seg == "" || seg == "." || seg == ".." }):
 		return "module must be a path under the mount"
+	}
+	if err := x.Match.Check(); err != nil {
+		return "match." + err.Error()
 	}
 	return ""
 }
