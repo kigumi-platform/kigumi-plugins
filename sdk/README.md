@@ -5,7 +5,7 @@ optional: the plugin protocol is plain HTTP, and every SDK only wraps it.
 
 | Directory | Module | Packages |
 |---|---|---|
-| [`go/`](go) | `kigumi.sadman.xyz/kigumi-plugins/sdk/go` | `authz`: ask `permission.v1` whether the user may do something, batched and fail-closed; no provider means permissions are off. `logs`: log the way core reads it. `editurl`: edit link patterns for sources |
+| [`go/`](go) | `kigumi.sadman.xyz/kigumi-plugins/sdk/go` | `authz`: ask `permission.v1` whether the user may do something, batched and fail-closed; no provider means permissions are off. `logs`: log the way core reads it. `editurl`: edit link patterns for sources. `entitymatch`: the entity matches of catalog-entity-ui.v1, with `not` |
 
 The plugins in this repository use the Go SDK through a `replace` directive in
 their `go.mod`:
@@ -58,3 +58,23 @@ doc.EditURL = p.Expand("catalog/teams/org.yaml", map[string]string{"branch": "ma
 A pattern must be an `http` or `https` URL without credentials, contain
 `{path}`, and have its placeholders after the host. Values keep their slashes
 and are otherwise escaped, so they are safe in the path and in the query.
+
+## `entitymatch`
+
+```go
+// In the config: a match the admin wrote, checked and in the configSchema.
+if err := cfg.Match.Check(); err != nil {
+	return fmt.Errorf("invalid match: %w", err)
+}
+schema["match"] = entitymatch.Schema("Entities that get the tab")
+
+// Serving the extensions: send not only to a catalog that applies it.
+m := cfg.Match.Exclude(entitymatch.Match{Kinds: []string{"Documentation"}})
+if !entitymatch.Supports(r, "not") { /* leave the tab out, or fall back */ }
+
+// On the plugin's own API: the same rule the catalog applies.
+ok := m.Matches(entitymatch.Entity{Kind: e.Kind, Type: specType, Annotations: e.Metadata.Annotations})
+```
+
+An extension's answer depends on the catalog's `Kigumi-Match` header, so make
+its ETag depend on it too.

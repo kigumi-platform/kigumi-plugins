@@ -1,0 +1,82 @@
+package entitymatch
+
+import (
+	"encoding/json"
+	"net/http/httptest"
+	"strings"
+	"testing"
+)
+
+func parse(t *testing.T, s string) Match {
+	t.Helper()
+	var m Match
+	if err := json.Unmarshal([]byte(s), &m); err != nil {
+		t.Fatal(err)
+	}
+	return m
+}
+
+func TestMatches(t *testing.T) {
+	svc := Entity{Kind: "Component", Type: "service", Annotations: map[string]string{"argocd/app": "pay"}}
+	lib := Entity{Kind: "Component", Type: "library"}
+	doc := Entity{Kind: "Documentation", Type: "guide"}
+	for _, tc := range []struct {
+		match string
+		want  [3]bool // svc, lib, doc
+	}{
+		{`{}`, [3]bool{true, true, true}},
+		{`{"kinds": ["component"]}`, [3]bool{true, true, false}},
+		{`{"types": ["service", "guide"]}`, [3]bool{true, false, true}},
+		{`{"annotations": {"argocd/app": "*"}}`, [3]bool{true, false, false}},
+		{`{"annotations": {"argocd/app": "other"}}`, [3]bool{false, false, false}},
+		{`{"not": [{"kinds": ["Documentation"]}]}`, [3]bool{true, true, false}},
+		{`{"kinds": ["component"], "not": [{"types": ["library"]}]}`, [3]bool{true, false, false}},
+		{`{"not": [{"kinds": ["component"], "types": ["library"]}]}`, [3]bool{true, false, true}}, // both must match to leave out
+		{`{"not": [{"types": ["library"]}, {"annotations": {"argocd/app": "*"}}]}`, [3]bool{false, false, true}},
+	} {
+		m := parse(t, tc.match)
+		if err := m.Check(); err != nil {
+			t.Fatalf("%s: %v", tc.match, err)
+		}
+		got := [3]bool{m.Matches(svc), m.Matches(lib), m.Matches(doc)}
+		if got != tc.want {
+			t.Errorf("%s: %v, want %v", tc.match, got, tc.want)
+		}
+	}
+}
+
+func TestCheck(t *testing.T) {
+	for s, want := range map[string]string{
+		`{"not": [{}]}`:                          "empty entry",
+		`{"not": [{"not": [{"kinds": ["x"]}]}]}`: "no not of its own",
+		`{"not": [` + strings.Repeat(`{"kinds": ["x"]},`, MaxNot) + `{"kinds": ["x"]}]}`: "at most",
+	} {
+		m := parse(t, s)
+		if err := m.Check(); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: %v, want %q", s, err, want)
+		}
+	}
+}
+
+func TestExclude(t *testing.T) {
+	m := parse(t, `{"kinds": ["component"], "not": [{"types": ["library"]}]}`)
+	x := m.Exclude(Match{Kinds: []string{"Documentation"}})
+	if len(x.Not) != 2 || len(m.Not) != 1 {
+		t.Fatalf("Exclude: %+v, original %+v", x.Not, m.Not)
+	}
+	b, _ := json.Marshal(x)
+	if string(b) != `{"kinds":["component"],"not":[{"types":["library"]},{"kinds":["Documentation"]}]}` {
+		t.Errorf("%s", b)
+	}
+}
+
+func TestSupports(t *testing.T) {
+	r := httptest.NewRequest("GET", "/", nil)
+	if Supports(r, "not") {
+		t.Fatal("no header")
+	}
+	r.Header.Set(Header, "other, not")
+	if !Supports(r, "not") || Supports(r, "no") {
+		t.Fatal("listed")
+	}
+}
