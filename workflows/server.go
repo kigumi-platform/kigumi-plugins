@@ -9,11 +9,15 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"regexp"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
+
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/entitymatch"
 )
 
 const (
@@ -37,9 +41,16 @@ type category struct {
 // settings is what the current config makes.
 type settings struct {
 	categories []category
-	tab        *match // the entities with the tab; nil, none
-	extensions []byte // the catalog-entity-ui.v1 answer
-	etag       string
+	tab        *entitymatch.Match  // the entities with the tab; nil, none
+	answers    [2]extensionsAnswer // the catalog-entity-ui.v1 answer, for a catalog without and with not
+	withheld   sync.Once           // logs that the tab is withheld from a catalog without not
+}
+
+// extensionsAnswer is an answer to the catalog's extensions call.
+type extensionsAnswer struct {
+	body     []byte
+	etag     string
+	withheld bool // the tab is left out: its match has not, which the catalog does not apply
 }
 
 type server struct {
@@ -100,7 +111,7 @@ func (s *server) applyConfig(raw []byte) error {
 	var in struct {
 		Categories []category `json:"categories"`
 		EntityTab  *struct {
-			Match *match `json:"match"`
+			Match *entitymatch.Match `json:"match"`
 		} `json:"entityTab"`
 	}
 	if t := bytes.TrimSpace(raw); len(t) == 0 || t[0] != '{' {
@@ -131,21 +142,27 @@ func (s *server) applyConfig(raw []byte) error {
 		if in.EntityTab.Match == nil {
 			return errors.New("invalid config: entityTab: a match is required")
 		}
+		if err := in.EntityTab.Match.Check(); err != nil {
+			return fmt.Errorf("invalid config: entityTab.match.%w", err)
+		}
 		st.tab = in.EntityTab.Match
 	}
-	st.extensions = extensionsFor(st.tab)
-	sum := sha256.Sum256(st.extensions)
-	st.etag = `"` + hex.EncodeToString(sum[:8]) + `"`
+	for i, withNot := range []bool{false, true} {
+		st.answers[i] = extensionsFor(st.tab, withNot)
+	}
 	s.settings.Store(st)
 	s.configured.Store(true)
 	return nil
 }
 
 // extensionsFor is the catalog-entity-ui.v1 answer: the tab, drawn with the
-// page's kit, on the entities tab selects.
-func extensionsFor(tab *match) []byte {
+// page's kit, on the entities tab selects. withNot says the catalog applies
+// not; one that does not gets no tab when tab has a not, which it would
+// ignore.
+func extensionsFor(tab *entitymatch.Match, withNot bool) extensionsAnswer {
+	ans := extensionsAnswer{withheld: tab != nil && !withNot && len(tab.Not) > 0}
 	items := []any{}
-	if tab != nil {
+	if tab != nil && !ans.withheld {
 		items = append(items, map[string]any{
 			"id":        "workflows",
 			"title":     "Workflows",
@@ -160,7 +177,9 @@ func extensionsFor(tab *match) []byte {
 	if err != nil {
 		panic(err)
 	}
-	return b
+	sum := sha256.Sum256(b)
+	ans.body, ans.etag = b, `"`+hex.EncodeToString(sum[:8])+`"`
+	return ans
 }
 
 // handleExtensions answers with no extensions until the plugin is configured.
@@ -170,14 +189,24 @@ func (s *server) handleExtensions(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"items": []any{}})
 		return
 	}
+	ans := st.answers[0]
+	if entitymatch.Supports(r, "not") {
+		ans = st.answers[1]
+	}
+	if ans.withheld {
+		st.withheld.Do(func() {
+			slog.WarnContext(r.Context(), "Workflows tab left out: entityTab.match has not, which the catalog does not apply; upgrade the catalog")
+		})
+	}
 	h := w.Header()
-	h.Set("ETag", st.etag)
-	if r.Header.Get("If-None-Match") == st.etag {
+	h.Set("Vary", entitymatch.Header)
+	h.Set("ETag", ans.etag)
+	if r.Header.Get("If-None-Match") == ans.etag {
 		w.WriteHeader(http.StatusNotModified)
 		return
 	}
 	h.Set("Content-Type", "application/json")
-	w.Write(st.extensions)
+	w.Write(ans.body)
 }
 
 func (s *server) handleConfig(w http.ResponseWriter, r *http.Request) {
@@ -199,8 +228,6 @@ func (s *server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
-
-var stringList = map[string]any{"type": "array", "items": map[string]any{"type": "string"}}
 
 func (s *server) handleManifest(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
@@ -235,15 +262,7 @@ func (s *server) handleManifest(w http.ResponseWriter, r *http.Request) {
 					"additionalProperties": false,
 					"required":             []string{"match"},
 					"properties": map[string]any{
-						"match": map[string]any{
-							"type":                 "object",
-							"additionalProperties": false,
-							"properties": map[string]any{
-								"kinds":       stringList,
-								"types":       stringList,
-								"annotations": map[string]any{"type": "object", "additionalProperties": map[string]any{"type": "string"}},
-							},
-						},
+						"match": entitymatch.Schema("The entities that get the Workflows tab"),
 					},
 				},
 			},

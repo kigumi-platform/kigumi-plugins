@@ -8,6 +8,8 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/entitymatch"
 )
 
 // A Workflow can name the entities it is for in spec.targets, and fill form
@@ -15,13 +17,6 @@ import (
 // from that entity's tab.
 
 var templateFieldRE = regexp.MustCompile(`\{([^{}]*)\}`)
-
-// match selects entities, as an extension match of catalog-entity-ui.v1.
-type match struct {
-	Kinds       []string          `json:"kinds,omitempty"`
-	Types       []string          `json:"types,omitempty"`
-	Annotations map[string]string `json:"annotations,omitempty"`
-}
 
 // target is the entity a workflow is opened for.
 type target struct {
@@ -48,23 +43,9 @@ func (t *target) title() string {
 }
 
 // matches is the catalog's rule for what an extension applies to.
-func (m *match) matches(t *target) bool {
-	if len(m.Kinds) > 0 && !slices.ContainsFunc(m.Kinds, func(k string) bool { return strings.EqualFold(k, t.Kind) }) {
-		return false
-	}
-	if len(m.Types) > 0 {
-		v, _ := t.Spec["type"].(string)
-		if !slices.Contains(m.Types, v) {
-			return false
-		}
-	}
-	for k, want := range m.Annotations {
-		got, ok := t.Metadata.Annotations[k]
-		if !ok || want != "*" && got != want {
-			return false
-		}
-	}
-	return true
+func matches(m *entitymatch.Match, t *target) bool {
+	ty, _ := t.Spec["type"].(string)
+	return m.Matches(entitymatch.Entity{Kind: t.Kind, Type: ty, Annotations: t.Metadata.Annotations})
 }
 
 // field reads a template field: name, namespace, kind (lowercase),
@@ -106,11 +87,13 @@ func (t *target) expand(tmpl string) (v string, ok bool) {
 // whose targets cannot be read, is for no entity: one team's mistake should
 // not take the list from everyone.
 func (e *entity) appliesTo(t *target) bool {
-	var targets []match
+	var targets []entitymatch.Match
 	if json.Unmarshal(e.Spec.Targets, &targets) != nil {
 		return false
 	}
-	return slices.ContainsFunc(targets, func(m match) bool { return m.matches(t) })
+	// An entry with a bad not selects nothing, rather than more than its
+	// author meant.
+	return slices.ContainsFunc(targets, func(m entitymatch.Match) bool { return m.Check() == nil && matches(&m, t) })
 }
 
 // prefill is what t fills in of the form, by field. A field t has no value
@@ -156,7 +139,7 @@ func (s *server) targetOf(w http.ResponseWriter, r *http.Request, identity strin
 		slog.WarnContext(r.Context(), "cannot read the catalog", "status", code)
 		writeError(w, http.StatusBadGateway, "catalog_error", "the catalog cannot be read")
 	default:
-		if st := s.settings.Load(); st == nil || st.tab == nil || !st.tab.matches(&t) {
+		if st := s.settings.Load(); st == nil || st.tab == nil || !matches(st.tab, &t) {
 			writeError(w, http.StatusNotFound, "not_found", "this entity has no workflows")
 			return nil, false
 		}

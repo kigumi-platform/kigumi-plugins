@@ -332,6 +332,47 @@ func TestExtensions(t *testing.T) {
 	if err := wd.s.applyConfig([]byte(`{"entityTab": {}}`)); err == nil {
 		t.Error("a tab without a match")
 	}
+	if err := wd.s.applyConfig([]byte(`{"entityTab": {"match": {"not": [{}]}}}`)); err == nil || !strings.Contains(err.Error(), "entityTab.match.not[0]") {
+		t.Errorf("an empty not entry: %v", err)
+	}
+
+	// A match with not goes only to a catalog that applies it, under
+	// another ETag.
+	wd.s.applyConfig([]byte(`{"entityTab": {"match": {"kinds": ["component"], "not": [{"types": ["library"]}]}}}`))
+	ask := func(hdr ...string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest("GET", path, nil)
+		req.Header.Set("Authorization", "Bearer "+testToken)
+		for i := 0; i+1 < len(hdr); i += 2 {
+			req.Header.Set(hdr[i], hdr[i+1])
+		}
+		rec := httptest.NewRecorder()
+		contracts.Handler(wd.s).ServeHTTP(rec, req)
+		return rec
+	}
+	with := ask("Kigumi-Match", "not")
+	if !strings.Contains(with.Body.String(), `"not":[{"types":["library"]}]`) || with.Header().Get("Vary") != "Kigumi-Match" {
+		t.Errorf("with not: %s", with.Body)
+	}
+	without := ask()
+	if !strings.Contains(without.Body.String(), `"items":[]`) || without.Header().Get("ETag") == with.Header().Get("ETag") {
+		t.Errorf("without not: %s", without.Body)
+	}
+}
+
+func TestTargetsNot(t *testing.T) {
+	svc := &target{Kind: "Component", Spec: map[string]any{"type": "service"}}
+	lib := &target{Kind: "Component", Spec: map[string]any{"type": "library"}}
+	for targets, want := range map[string][2]bool{
+		`[{"kinds": ["component"], "not": [{"types": ["library"]}]}]`:     {true, false},
+		`[{"kinds": ["component"], "not": [{}]}]`:                         {false, false}, // a bad not selects nothing
+		`[{"kinds": ["component"], "not": [{}]}, {"types": ["library"]}]`: {false, true},
+	} {
+		var e entity
+		json.Unmarshal([]byte(`{"spec": {"targets": `+targets+`}}`), &e)
+		if got := [2]bool{e.appliesTo(svc), e.appliesTo(lib)}; got != want {
+			t.Errorf("%s: %v, want %v", targets, got, want)
+		}
+	}
 }
 
 func TestProtocol(t *testing.T) {

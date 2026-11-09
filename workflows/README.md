@@ -107,6 +107,8 @@ spec:
     ENV: "{labels.env}"
 ```
 
+Each target is a match of `kinds`, `types` and `annotations` (`"*"` for any value), with `not`, a list of such matches of entities to leave out: `{kinds: [component], not: [{types: [library]}]}`. An entity any target selects is one the workflow is for; a target with an empty or nested `not` entry selects nothing.
+
 On a matching entity, the form opens in a dialog with prefilled fields locked. A field the entity has no value for stays editable. Workflows without `targets` show only on the Workflows page. Templates use the same fields as [catalog-dagu](../catalog-dagu/README.md#matching-runs-to-entities).
 
 The lock is a convenience, not a security control: the engine checks every run the same way.
@@ -116,7 +118,7 @@ The lock is a convenience, not a security control: the engine checks every run t
 | Key | Default | Description |
 |---|---|---|
 | `categories` | none | Sections of the Workflows page, in order: `type` and `title` |
-| `entityTab.match` | no tab | Entities that get the tab: `kinds`, `types`, `annotations` |
+| `entityTab.match` | no tab | Entities that get the tab: `kinds`, `types`, `annotations`, and `not`, a list of matches of entities to leave out, such as `[{types: [library]}]` |
 
 ## Development
 
