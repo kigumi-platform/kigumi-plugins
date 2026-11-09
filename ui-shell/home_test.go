@@ -221,3 +221,36 @@ var knownIcons = []string{"home", "list", "shield", "users", "user", "settings",
 // pageIcons are in the sprite for pages to use, as in
 // <svg><use href="/_kigumi/ui/icons.svg#i-more"/></svg>, but are not nav icons.
 var pageIcons = []string{"more", "braces", "copy", "check", "download", "link", "external", "edit"}
+
+func TestSessionsPage(t *testing.T) {
+	s := newTestServer(t)
+	if rec := do(s, "PUT", "/_kigumi/config", `{"title":"Acme <Platform>"}`); rec.Code != 204 {
+		t.Fatalf("config: %d %s", rec.Code, rec.Body)
+	}
+	rec := do(s, "GET", "/home/sessions", "", "X-Forwarded-Prefix", "/home")
+	if rec.Code != 200 || rec.Header().Get("Cache-Control") != "no-store" || rec.Header().Get("X-Frame-Options") != "DENY" {
+		t.Fatalf("sessions: %d %v", rec.Code, rec.Header())
+	}
+	body := rec.Body.String()
+	for _, want := range []string{
+		"<title>Signed-in devices · Acme &lt;Platform&gt;</title>", "<kigumi-shell>", `"/_kigumi/sessions"`,
+		`id="mine"`, `id="admin" hidden`, `api("DELETE"`, "Sign out all other devices", "Sign out everywhere",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("sessions page lacks %q", want)
+		}
+	}
+	if strings.Contains(body, "innerHTML") {
+		t.Error("sessions page uses innerHTML")
+	}
+	if rec := do(s, "GET", "/sso/sessions", "", "X-Forwarded-Prefix", "/sso"); rec.Code != 200 {
+		t.Errorf("under another mount: %d", rec.Code)
+	}
+	if rec := do(s, "GET", "/home/sessions/x", "", "X-Forwarded-Prefix", "/home"); rec.Code != 404 {
+		t.Errorf("below it: %d", rec.Code)
+	}
+	set, _ := render(defaultConfig())
+	if js := string((*set)["shell.js"].body); !strings.Contains(js, `isPath(me.sessions) ? h("a", { href: me.sessions }, "Signed-in devices")`) {
+		t.Error("the user menu does not link the sessions page")
+	}
+}

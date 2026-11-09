@@ -1,0 +1,199 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Signed-in devices · {{.Title}}</title>
+<link rel="stylesheet" href="/_kigumi/ui/kit.css">
+<script type="module" blocking="render" src="/_kigumi/ui/shell.js"></script>
+<style>
+  .lede { margin-top: -0.25rem; }
+  /* kit.css lays out buttons and titles with display, which beats hidden. */
+  [hidden] { display: none !important; }
+  td time { white-space: nowrap; }
+  #admin { margin-top: 2.5rem; }
+  #find input { min-width: min(18rem, 60vw); }
+</style>
+</head>
+<body>
+<kigumi-shell>
+  <div class="k-title">
+    <h1>Signed-in devices</h1>
+    <button type="button" class="secondary" id="others" hidden>Sign out all other devices</button>
+  </div>
+  <p class="k-muted lede">Where you are signed in to {{.Title}}. Sign out any device you do not recognise.</p>
+  <p class="k-muted" id="status" role="status">Loading…</p>
+  <table id="mine" hidden>
+    <thead><tr><th>Device</th><th>Signed in with</th><th>Last active</th><th>Signed in</th><th>From</th><th class="k-actions" aria-label="Actions"></th></tr></thead>
+    <tbody></tbody>
+  </table>
+
+  <section id="admin" hidden>
+    <h2>Another user's sessions</h2>
+    <form class="k-toolbar" id="find" method="get">
+      <label>User <input name="user" placeholder="user:default/alice" required autocomplete="off"></label>
+      <button type="submit" class="secondary">Show sessions</button>
+    </form>
+    <div id="theirs" hidden>
+      <div class="k-title">
+        <h3 id="theirs-title"></h3>
+        <button type="button" class="danger" id="everywhere">Sign out everywhere</button>
+      </div>
+      <p class="k-muted" id="theirs-status" role="status"></p>
+      <table id="theirs-table" hidden>
+        <thead><tr><th>Device</th><th>Signed in with</th><th>Last active</th><th>Signed in</th><th>From</th><th class="k-actions" aria-label="Actions"></th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+  </section>
+  <script type="module">
+    const API = "/_kigumi/sessions";
+    await customElements.whenDefined("kigumi-shell");
+    const shell = document.querySelector("kigumi-shell");
+    const $ = (id) => document.getElementById(id);
+
+    function el(tag, attrs = {}, ...kids) {
+      const n = document.createElement(tag);
+      for (const [k, v] of Object.entries(attrs)) {
+        if (v == null) continue;
+        if (k.startsWith("on")) n.addEventListener(k.slice(2), v);
+        else n.setAttribute(k, v);
+      }
+      n.append(...kids.filter((k) => k != null));
+      return n;
+    }
+
+    // A short name for a browser from its user agent: enough to recognise a
+    // device, not to fingerprint it.
+    function device(ua) {
+      ua = String(ua || "");
+      if (!ua) return "Unknown device";
+      const browser = /Edg\//.test(ua) ? "Edge" : /OPR\//.test(ua) ? "Opera" : /Firefox\//.test(ua) ? "Firefox"
+        : /Chrome\//.test(ua) ? "Chrome" : /Safari\//.test(ua) ? "Safari" : /^curl\//.test(ua) ? "curl"
+        : ua.split(/[\/ ]/)[0] || "Unknown browser";
+      const os = /Android/.test(ua) ? "Android" : /iPhone|iPad|iPod/.test(ua) ? "iOS" : /Windows/.test(ua) ? "Windows"
+        : /Mac OS X|Macintosh/.test(ua) ? "macOS" : /CrOS/.test(ua) ? "ChromeOS" : /Linux/.test(ua) ? "Linux" : "";
+      return os ? browser + " on " + os : browser;
+    }
+
+    const rtf = new Intl.RelativeTimeFormat(undefined, { numeric: "auto" });
+    const dtf = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
+    function when(iso, relative) {
+      const d = new Date(iso);
+      if (isNaN(d)) return "";
+      let text = dtf.format(d);
+      if (relative) {
+        const s = (d.getTime() - Date.now()) / 1000;
+        const units = [["year", 31536000], ["month", 2592000], ["day", 86400], ["hour", 3600], ["minute", 60]];
+        const [unit, size] = units.find(([, n]) => Math.abs(s) >= n) || ["minute", 60];
+        text = Math.abs(s) < 120 ? "Just now" : rtf.format(Math.round(s / size), unit);
+      }
+      return el("time", { datetime: d.toISOString(), title: dtf.format(d) }, text);
+    }
+
+    async function api(method, query) {
+      const res = await fetch(API + query, { method, headers: { Accept: "application/json" }, credentials: "same-origin" });
+      let body = null;
+      try { body = await res.json(); } catch { /* 204, or not JSON */ }
+      return { status: res.status, body };
+    }
+
+    function failed(r) {
+      const msg = r.body?.error?.message;
+      shell.notify(msg ? String(msg) : "That did not work (HTTP " + r.status + "). Try again.", "error");
+    }
+
+    async function end(id, label) {
+      const r = await api("DELETE", "/" + encodeURIComponent(id));
+      if (r.status !== 204 && r.status !== 404) { failed(r); return false; }
+      shell.notify("Signed out " + label + ".", "ok");
+      return true;
+    }
+
+    function rows(tbody, items, onEnded) {
+      tbody.replaceChildren(...items.map((it) => {
+        const name = device(it.userAgent);
+        const action = it.current
+          ? el("span", { class: "k-badge k-tone-ok" }, "This device")
+          : el("button", { type: "button", class: "secondary", onclick: async (ev) => {
+              const btn = ev.currentTarget;
+              btn.disabled = true;
+              if (await end(it.id, name)) onEnded();
+              else btn.disabled = false;
+            } }, "Sign out");
+        return el("tr", {},
+          el("td", {}, el("strong", { title: it.userAgent ? String(it.userAgent) : null }, name)),
+          el("td", {}, String(it.providerLabel || it.provider || "")),
+          el("td", {}, when(it.lastSeen, true)),
+          el("td", {}, when(it.created, false)),
+          el("td", {}, String(it.ip || "")),
+          el("td", { class: "k-actions" }, action));
+      }));
+    }
+
+    async function loadMine() {
+      const r = await api("GET", "");
+      const status = $("status");
+      if (r.status === 401) { status.textContent = "Guests have no signed-in devices."; return; }
+      if (r.status === 404) { status.textContent = "This site does not keep sign-in sessions."; return; }
+      if (r.status !== 200 || !Array.isArray(r.body?.items)) { status.textContent = "Sessions are unavailable. Try reloading in a moment."; return; }
+      const items = r.body.items;
+      status.textContent = items.length ? "" : "You are not signed in on any device with a session kept here.";
+      status.hidden = items.length > 0;
+      $("mine").hidden = !items.length;
+      rows($("mine").querySelector("tbody"), items, loadMine);
+      const others = items.filter((it) => !it.current);
+      const btn = $("others");
+      btn.hidden = !others.length;
+      btn.onclick = async () => {
+        btn.disabled = true;
+        for (const it of others) await end(it.id, device(it.userAgent));
+        btn.disabled = false;
+        loadMine();
+      };
+      if (r.body.manage) {
+        $("admin").hidden = false;
+        loadTheirs();
+      }
+    }
+
+    async function loadTheirs() {
+      const user = new URLSearchParams(location.search).get("user");
+      if (!user) return;
+      const input = $("find").elements.user;
+      input.value = user;
+      const r = await api("GET", "?user=" + encodeURIComponent(user));
+      const box = $("theirs"), status = $("theirs-status"), table = $("theirs-table");
+      box.hidden = false;
+      if (r.status !== 200 || !Array.isArray(r.body?.items)) {
+        $("theirs-title").textContent = user;
+        $("everywhere").hidden = true;
+        table.hidden = true;
+        status.textContent = r.body?.error?.message ? String(r.body.error.message) : "Sessions are unavailable.";
+        return;
+      }
+      const ref = String(r.body.user);
+      $("theirs-title").textContent = ref;
+      const items = r.body.items;
+      status.textContent = items.length ? "" : "No sessions.";
+      table.hidden = !items.length;
+      rows(table.querySelector("tbody"), items, () => { loadTheirs(); loadMine(); });
+      const all = $("everywhere");
+      all.hidden = !items.length;
+      all.onclick = async () => {
+        if (!confirm("Sign " + ref + " out on every device?")) return;
+        all.disabled = true;
+        const res = await api("DELETE", "?user=" + encodeURIComponent(ref));
+        all.disabled = false;
+        if (res.status !== 200) { failed(res); return; }
+        shell.notify("Signed " + ref + " out on " + res.body.ended + " device" + (res.body.ended === 1 ? "" : "s") + ".", "ok");
+        loadTheirs();
+        loadMine();
+      };
+    }
+
+    loadMine();
+  </script>
+</kigumi-shell>
+</body>
+</html>

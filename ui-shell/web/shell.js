@@ -695,6 +695,7 @@ class KigumiShell extends HTMLElement {
         groups.length ? h("div", { class: "chips", "aria-label": "Groups" }, ...groups.map((g) => h("span", { class: "chip" }, String(g)))) : null),
       h("div", { class: "acts" },
         isPath(me.profile) ? h("a", { href: me.profile }, "Your profile") : null,
+        isPath(me.sessions) ? h("a", { href: me.sessions }, "Signed-in devices") : null,
         reset,
         isPath(me.logout)
           ? h("form", { method: "post", action: me.logout, onsubmit: clearCache }, h("button", { type: "submit" }, "Sign out"))

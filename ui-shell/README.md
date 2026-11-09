@@ -8,6 +8,7 @@ The look and feel of [kigumi](https://kigumi.sadman.xyz/kigumi): one top bar, si
 - **Your branding:** name, colours, logo and favicon. Text colours and the dark theme are worked out for you, with accessible contrast.
 - **Home page** at `/` with every tool the user may open.
 - **Sign-in page** that lists every way to sign in.
+- **Signed-in devices:** users see where they are signed in and sign out any device; admins with `core.sessions.manage` do the same for anyone.
 - **Fast navigation:** cached chrome, smooth page transitions and prefetch on hover.
 - **Design kit** (`kit.css`) for plugin authors: plain HTML looks right with no classes.
 - Self-contained: fonts and icons are bundled.
