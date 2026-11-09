@@ -298,6 +298,9 @@ func docs(u *user) {
 			fail(u, http.MethodGet, p, "no Edit page link "+want)
 		}
 	}
+	if b := u.get("/api/docs/docs?entity=" + q("documentation:default/receipts-runbook")); !strings.Contains(string(b), `"href":"/docs/default/receipts-runbook/"`) {
+		fail(u, http.MethodGet, "/api/docs/docs?entity=documentation:default/receipts-runbook", "a doc's own tab does not list it")
+	}
 	b := u.get("/api/docs/docs?entity=" + q("component:default/receipts"))
 	if !strings.Contains(string(b), "receipts-runbook") {
 		fail(u, http.MethodGet, "/api/docs/docs?entity=component:default/receipts", "no receipts runbook")

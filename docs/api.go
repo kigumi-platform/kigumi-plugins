@@ -72,6 +72,11 @@ func (s *server) handleList(w http.ResponseWriter, r *http.Request, identity str
 			writeError(w, http.StatusBadGateway, "catalog_error", "the catalog cannot be read")
 			return
 		}
+		if strings.EqualFold(e.Kind, docKind) {
+			// A doc's own tab shows its pages.
+			writeJSON(w, http.StatusOK, map[string]any{"items": []docItem{s.docItem(mountPrefix(r), e)}})
+			return
+		}
 		if st := s.settings.Load(); st == nil || st.tab == nil || !st.tab.matches(e) {
 			writeError(w, http.StatusNotFound, "not_found", "this entity has no docs tab")
 			return
@@ -90,11 +95,16 @@ func (s *server) handleList(w http.ResponseWriter, r *http.Request, identity str
 		if ref != "" && !slices.Contains(e.related("documents"), ref) {
 			continue
 		}
-		items = append(items, docItem{e.Metadata.Namespace, e.Metadata.Name, e.title(), e.Metadata.Description, e.spec("type"),
-			prefix + "/" + url.PathEscape(e.Metadata.Namespace) + "/" + url.PathEscape(e.Metadata.Name) + "/"})
+		items = append(items, s.docItem(prefix, e))
 	}
 	slices.SortFunc(items, func(a, b docItem) int { return strings.Compare(strings.ToLower(a.Title), strings.ToLower(b.Title)) })
 	writeJSON(w, http.StatusOK, map[string]any{"items": items})
+}
+
+// docItem is doc e as the tab lists it.
+func (s *server) docItem(prefix string, e *entity) docItem {
+	return docItem{e.Metadata.Namespace, e.Metadata.Name, e.title(), e.Metadata.Description, e.spec("type"),
+		prefix + "/" + url.PathEscape(e.Metadata.Namespace) + "/" + url.PathEscape(e.Metadata.Name) + "/"}
 }
 
 // handlePage answers a page of a doc as HTML to show in place, such as the

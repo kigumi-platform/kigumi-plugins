@@ -11,6 +11,7 @@ Documentation for the kigumi [catalog](../catalog/README.md): the pages of Docum
 - Each page's menu opens the doc in the catalog and, when its source has an `editUrl` (see [docs-source-git](../docs-source-git/README.md#edit-links) and [docs-source-fs](../docs-source-fs/README.md#configuration)), the page's file in your git host's editor; so does the Docs tab.
 - Navigation from `mkdocs.yml` when there is one, so TechDocs sites work as they are; from the folders otherwise.
 - A Docs tab on the entities a doc documents: with one doc, its pages and navigation, moving between pages in the tab; with several, a card for each that opens it in the tab, and a switcher to move between them.
+- A Docs tab on each Documentation entity too, with the doc's own pages.
 - Links between docs and to catalog entities, shown only to users who may read what they point to.
 - Pages are untrusted: raw HTML, scripts and images from other sites are left out, and broken links are listed.
 
@@ -56,7 +57,7 @@ Users who may read the entity may read its pages.
 | Key | Default | Description |
 |---|---|---|
 | `featured.namespaces` | none | Namespaces whose docs come first on the Docs page, such as your platform's own |
-| `entityTab.match` | no tab | Entities that get the Docs tab: `kinds`, `types`, `annotations` |
+| `entityTab.match` | no tab | Entities that get the Docs tab: `kinds`, `types`, `annotations`. Documentation entities always get it, with their own pages |
 | `index.refresh` | `5m` | How often search looks for changed docs and indexes them again; a doc opened after it changed is indexed straight away |
 
 ## Writing pages

@@ -32,6 +32,9 @@ const (
 var nameRE = regexp.MustCompile(`^[a-z0-9]([a-z0-9._-]{0,62}[a-z0-9])?$`)
 
 // match selects entities, as an extension match of catalog-entity-ui.v1.
+// docKind is the kind of the entities whose pages this plugin shows.
+const docKind = "Documentation"
+
 type match struct {
 	Kinds       []string          `json:"kinds,omitempty"`
 	Types       []string          `json:"types,omitempty"`
@@ -175,19 +178,32 @@ func (s *server) applyConfig(raw []byte) error {
 }
 
 // extensionsFor is the catalog-entity-ui.v1 answer: the Docs tab, drawn with
-// the page's kit, on the entities tab selects.
+// the page's kit, on every Documentation entity, where it shows the doc's own
+// pages, and on the entities tab selects, where it shows the docs that
+// document them. An entity gets one Docs tab: tab's kinds leave out
+// Documentation, and a tab on every kind covers Documentation as well.
 func extensionsFor(tab *match) []byte {
-	items := []any{}
-	if tab != nil {
-		items = append(items, map[string]any{
-			"id":        "docs",
+	docsTab := func(id string, m *match) map[string]any {
+		return map[string]any{
+			"id":        id,
 			"title":     "Docs",
 			"placement": "tab",
 			"module":    "/-/assets/tab.js",
 			"element":   "docs-tab",
-			"match":     tab,
+			"match":     m,
 			"kit":       true,
-		})
+		}
+	}
+	items := []any{}
+	if tab == nil || len(tab.Kinds) > 0 {
+		items = append(items, docsTab("pages", &match{Kinds: []string{docKind}}))
+	}
+	if tab != nil {
+		m := *tab
+		m.Kinds = slices.DeleteFunc(slices.Clone(tab.Kinds), func(k string) bool { return strings.EqualFold(k, docKind) })
+		if len(tab.Kinds) == 0 || len(m.Kinds) > 0 {
+			items = append(items, docsTab("docs", &m))
+		}
 	}
 	b, err := json.Marshal(map[string]any{"items": items})
 	if err != nil {

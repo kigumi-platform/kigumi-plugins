@@ -57,6 +57,7 @@ var docEntities = map[string]string{
 	"documentation/default/broken": `{"kind": "Documentation", "metadata": {"name": "broken", "namespace": "default"},
 		"spec": {"type": "guide", "source": "svn:nowhere"}}`,
 	"component/default/receipts": `{"kind": "Component", "metadata": {"name": "receipts", "namespace": "default"}, "spec": {"type": "service"}}`,
+	"system/default/billing":     `{"kind": "System", "metadata": {"name": "billing", "namespace": "default"}, "spec": {}}`,
 	"component/default/billing":  `{"kind": "Component", "metadata": {"name": "billing", "namespace": "default"}, "spec": {"type": "service"}}`,
 	"component/default/private":  `{"kind": "Component", "metadata": {"name": "private", "namespace": "default"}, "spec": {"type": "service"}}`,
 }
@@ -439,7 +440,7 @@ func TestTabAPI(t *testing.T) {
 	}
 	for path, code := range map[string]int{
 		"/api/docs/docs?entity=component:default/private":           404,
-		"/api/docs/docs?entity=documentation:default/mk":            404, // no tab
+		"/api/docs/docs?entity=system:default/billing":              404, // no tab
 		"/api/docs/docs?entity=bad":                                 400,
 		"/api/docs/docs/default/secret/page":                        404,
 		"/api/docs/docs/default/receipts-runbook/page?path=missing": 404,
@@ -506,6 +507,48 @@ func TestConfig(t *testing.T) {
 	rec := wd.get("/_kigumi/cap/catalog-entity-ui.v1/extensions")
 	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"element":"docs-tab"`) {
 		t.Fatalf("extensions: %d %s", rec.Code, rec.Body)
+	}
+}
+
+func TestExtensionTabs(t *testing.T) {
+	// Every Documentation entity gets one Docs tab, whatever entityTab says.
+	for cfg, want := range map[string]string{
+		`{}`: `pages:{"kinds":["Documentation"]}`,
+		`{"entityTab": {"match": {"kinds": ["Component"]}}}`:                  `pages:{"kinds":["Documentation"]} docs:{"kinds":["Component"]}`,
+		`{"entityTab": {"match": {"kinds": ["component", "documentation"]}}}`: `pages:{"kinds":["Documentation"]} docs:{"kinds":["component"]}`,
+		`{"entityTab": {"match": {"kinds": ["Documentation"]}}}`:              `pages:{"kinds":["Documentation"]}`,
+		`{"entityTab": {"match": {"types": ["service"]}}}`:                    `docs:{"types":["service"]}`,
+	} {
+		s := newServer(testToken)
+		if err := s.applyConfig([]byte(cfg)); err != nil {
+			t.Fatal(err)
+		}
+		var out struct {
+			Items []struct {
+				ID    string
+				Match json.RawMessage
+			}
+		}
+		json.Unmarshal(s.settings.Load().extensions, &out)
+		var got []string
+		for _, it := range out.Items {
+			got = append(got, it.ID+":"+string(it.Match))
+		}
+		if strings.Join(got, " ") != want {
+			t.Errorf("%s: %s, want %s", cfg, strings.Join(got, " "), want)
+		}
+	}
+
+	// A doc's tab lists the doc itself, and the tab shows its pages.
+	wd := newWorld(t)
+	var list struct{ Items []docItem }
+	rec := wd.get("/api/docs/docs?entity=documentation:default/receipts-runbook")
+	json.Unmarshal(rec.Body.Bytes(), &list)
+	if rec.Code != 200 || len(list.Items) != 1 || list.Items[0].Name != "receipts-runbook" || list.Items[0].Href != "/docs/default/receipts-runbook/" {
+		t.Fatalf("a doc's tab: %d %s", rec.Code, rec.Body)
+	}
+	if rec := wd.get("/api/docs/docs?entity=documentation:default/secret"); rec.Code != 404 {
+		t.Fatalf("a doc the user may not read: %d", rec.Code)
 	}
 }
 

@@ -16,7 +16,8 @@ paths:
       description: >
         The Documentation entities the user may read, sorted by title. With
         `entity`, only those that document it (`spec.documents`); the
-        entity must have the Docs tab.
+        entity must have the Docs tab. For a Documentation entity, the doc
+        itself.
       parameters:
         - name: entity
           in: query
