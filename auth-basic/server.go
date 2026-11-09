@@ -210,11 +210,16 @@ func (s *server) handleHealth(w http.ResponseWriter, r *http.Request) {
 // which in managed mode is KIGUMI_CONFIG, applied before the server listens,
 // so core sees the configured label when it first reads the manifest.
 func (s *server) handleManifest(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, s.manifest())
+}
+
+// manifest is the plugin manifest core fetches from /_kigumi/manifest.
+func (s *server) manifest() map[string]any {
 	label, icon := defaultLabel, defaultIcon
 	if cfg := s.config(); cfg != nil {
 		label, icon = cfg.Label, cfg.Icon
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
+	return map[string]any{
 		"apiVersion":  "kigumi/v1",
 		"name":        s.name,
 		"version":     pluginVersion,
@@ -235,7 +240,7 @@ func (s *server) handleManifest(w http.ResponseWriter, r *http.Request) {
 				"icon":       map[string]any{"type": "string", "enum": icons, "default": defaultIcon, "description": "Icon of this login on the sign-in chooser"},
 			},
 		},
-	})
+	}
 }
 
 // ---- auth.v1 ----

@@ -24,6 +24,7 @@ import (
 
 const usage = `usage:
   catalog-source-fs [-listen ADDR]   run the plugin server
+  catalog-source-fs -manifest        print the manifest as JSON (for kigumi validate)
   catalog-source-fs -h               show this help
 
 Environment: KIGUMI_TOKEN (required), KIGUMI_LISTEN (unix:<path>, overrides
@@ -38,6 +39,7 @@ func realMain(args []string, getenv func(string) string, stdout, stderr io.Write
 	flags := flag.NewFlagSet("catalog-source-fs", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	listenAddr := flags.String("listen", "127.0.0.1:9104", "listen address (external mode)")
+	printManifest := flags.Bool("manifest", false, "print the plugin manifest as JSON and exit")
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			fmt.Fprint(stdout, usage)
@@ -49,6 +51,9 @@ func realMain(args []string, getenv func(string) string, stdout, stderr io.Write
 	if flags.NArg() > 0 {
 		fmt.Fprintf(stderr, "catalog-source-fs: unexpected argument %q\n\n%s", flags.Arg(0), usage)
 		return 2
+	}
+	if *printManifest {
+		return writeManifest(stdout, stderr, getenv("KIGUMI_PLUGIN_NAME"))
 	}
 	logs.Setup(stderr, getenv)
 

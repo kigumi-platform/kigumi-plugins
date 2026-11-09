@@ -25,6 +25,7 @@ import (
 
 const usage = `usage:
   docs-source-git [-listen ADDR] [-data-dir DIR]   run the plugin server
+  docs-source-git -manifest                        print the manifest as JSON (for kigumi validate)
   docs-source-git -h                               show this help
 
 Environment: KIGUMI_TOKEN (required), KIGUMI_LISTEN (unix:<path>, overrides
@@ -40,6 +41,7 @@ func realMain(args []string, getenv func(string) string, stdout, stderr io.Write
 	flags := flag.NewFlagSet("docs-source-git", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	listenAddr := flags.String("listen", "127.0.0.1:9113", "listen address (external mode)")
+	printManifest := flags.Bool("manifest", false, "print the plugin manifest as JSON and exit")
 	dataDir := flags.String("data-dir", getenv("KIGUMI_DATA_DIR"), "data directory")
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -52,6 +54,9 @@ func realMain(args []string, getenv func(string) string, stdout, stderr io.Write
 	if flags.NArg() > 0 {
 		fmt.Fprintf(stderr, "docs-source-git: unexpected argument %q\n\n%s", flags.Arg(0), usage)
 		return 2
+	}
+	if *printManifest {
+		return writeManifest(stdout, stderr, getenv("KIGUMI_PLUGIN_NAME"))
 	}
 	logs.Setup(stderr, getenv)
 

@@ -23,6 +23,7 @@ import (
 
 const usage = `usage:
   api-docs [-listen ADDR]   run the plugin server
+  api-docs -manifest        print the manifest as JSON (for kigumi validate)
   api-docs -h               show this help
 
 Server environment: KIGUMI_TOKEN (required), KIGUMI_LISTEN (unix:<path>, overrides
@@ -37,6 +38,7 @@ func realMain(args []string, getenv func(string) string, stdout, stderr io.Write
 	flags := flag.NewFlagSet("api-docs", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	listen := flags.String("listen", "127.0.0.1:9106", "listen address (external mode)")
+	printManifest := flags.Bool("manifest", false, "print the plugin manifest as JSON and exit")
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			fmt.Fprint(stdout, usage)
@@ -48,6 +50,9 @@ func realMain(args []string, getenv func(string) string, stdout, stderr io.Write
 	if flags.NArg() > 0 {
 		fmt.Fprintf(stderr, "api-docs: unexpected argument %q\n\n%s", flags.Arg(0), usage)
 		return 2
+	}
+	if *printManifest {
+		return writeManifest(stdout, stderr, getenv("KIGUMI_PLUGIN_NAME"))
 	}
 	logs.Setup(stderr, getenv)
 

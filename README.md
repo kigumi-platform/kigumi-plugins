@@ -165,7 +165,7 @@ The [demo guide](examples/demo/README.md) has what to try, ports, and how to sto
 Build it, then add it to `kigumi.yml`:
 
 ```sh
-make build    # builds every plugin to <plugin>/bin/<plugin>
+make build    # builds every plugin to <plugin>/bin/<plugin>, with its manifest in bin/plugin.yml
 ```
 
 ```yaml
@@ -180,7 +180,7 @@ plugins:
       url: https://git.example.com/platform/catalog.git
 ```
 
-kigumi starts and supervises each plugin and gives it a private data directory. Plugins can also run as separate services; see the [kigumi docs](https://kigumi.sadman.xyz/kigumi). Each plugin's README lists its settings.
+kigumi starts and supervises each plugin and gives it a private data directory. Plugins can also run as separate services; see the [kigumi docs](https://kigumi.sadman.xyz/kigumi). Each plugin's README lists its settings. `kigumi validate -c kigumi.yml` checks every plugin's `config` against its schema, its mount and the dependencies, from the `bin/plugin.yml` next to each binary, without starting anything: run it in CI before a deploy. A plugin prints the same manifest with `-manifest`.
 
 ## Build your own
 

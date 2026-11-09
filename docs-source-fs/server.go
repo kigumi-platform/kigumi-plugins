@@ -333,12 +333,17 @@ func (s *server) handleHealth(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *server) handleManifest(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, s.manifest())
+}
+
+// manifest is the plugin manifest core fetches from /_kigumi/manifest.
+func (s *server) manifest() map[string]any {
 	patterns := func(def []string, desc string) map[string]any {
 		return map[string]any{"type": "array", "items": map[string]any{"type": "string", "minLength": 1}, "default": def, "description": desc}
 	}
 	include := patterns(defaultInclude, "Files to serve, as glob patterns relative to the root; ** matches any number of folders")
 	include["minItems"] = 1
-	writeJSON(w, http.StatusOK, map[string]any{
+	return map[string]any{
 		"apiVersion":  "kigumi/v1",
 		"name":        s.name,
 		"version":     pluginVersion,
@@ -372,5 +377,5 @@ func (s *server) handleManifest(w http.ResponseWriter, r *http.Request) {
 				"exclude": patterns(defaultExclude, "Files never to serve, even when included, as glob patterns relative to the root"),
 			},
 		},
-	})
+	}
 }

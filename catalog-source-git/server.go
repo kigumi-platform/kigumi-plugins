@@ -367,12 +367,17 @@ func (s *server) handleHealth(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *server) handleManifest(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, s.manifest())
+}
+
+// manifest is the plugin manifest core fetches from /_kigumi/manifest.
+func (s *server) manifest() map[string]any {
 	patterns := func(def []string, desc string) map[string]any {
 		return map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "default": def, "description": desc}
 	}
 	include := patterns(defaultInclude, "Glob patterns relative to path; ** matches any number of directories")
 	include["minItems"] = 1
-	writeJSON(w, http.StatusOK, map[string]any{
+	return map[string]any{
 		"apiVersion":  "kigumi/v1",
 		"name":        s.name,
 		"version":     pluginVersion,
@@ -393,5 +398,5 @@ func (s *server) handleManifest(w http.ResponseWriter, r *http.Request) {
 				"editUrl":  map[string]any{"type": "string", "description": "Where a file is edited, as a pattern such as https://github.com/acme/catalog/edit/{branch}/{path}: {path} is the file in the repository, {branch} the branch (set branch to use it) and {line} where the entity starts"},
 			},
 		},
-	})
+	}
 }

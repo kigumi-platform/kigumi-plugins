@@ -24,6 +24,7 @@ import (
 const usage = `usage:
   auth-basic [-listen ADDR] [--data-dir DIR]   run the plugin server
   auth-basic users <command> [--data-dir DIR]  manage users
+  auth-basic -manifest                         print the manifest as JSON (for kigumi validate)
   auth-basic -h                                show this help
 
 Server environment: KIGUMI_TOKEN (required), KIGUMI_LISTEN (unix:<path>, overrides
@@ -42,6 +43,7 @@ func realMain(args []string, getenv func(string) string, stdin io.Reader, stdout
 	flags := flag.NewFlagSet("auth-basic", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	listen := flags.String("listen", "127.0.0.1:9100", "listen address (external mode)")
+	printManifest := flags.Bool("manifest", false, "print the plugin manifest as JSON and exit")
 	dataDir := flags.String("data-dir", getenv("KIGUMI_DATA_DIR"), "data directory")
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -54,6 +56,9 @@ func realMain(args []string, getenv func(string) string, stdin io.Reader, stdout
 	if flags.NArg() > 0 {
 		fmt.Fprintf(stderr, "auth-basic: unexpected argument %q\n\n%s", flags.Arg(0), usage)
 		return 2
+	}
+	if *printManifest {
+		return writeManifest(stdout, stderr, getenv("KIGUMI_PLUGIN_NAME"))
 	}
 	logs.Setup(stderr, getenv)
 

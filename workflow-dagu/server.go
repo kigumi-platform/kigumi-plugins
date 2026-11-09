@@ -216,7 +216,12 @@ var labelsSchema = map[string]any{
 }
 
 func (s *server) handleManifest(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]any{
+	writeJSON(w, http.StatusOK, s.manifest())
+}
+
+// manifest is the plugin manifest core fetches from /_kigumi/manifest.
+func (s *server) manifest() map[string]any {
+	return map[string]any{
 		"apiVersion":  "kigumi/v1",
 		"name":        s.name,
 		"version":     pluginVersion,
@@ -239,5 +244,5 @@ func (s *server) handleManifest(w http.ResponseWriter, r *http.Request) {
 				"entityLabels": labelsSchema,
 			},
 		},
-	})
+	}
 }

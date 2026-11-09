@@ -192,11 +192,16 @@ func (s *server) handleHealth(w http.ResponseWriter, r *http.Request) {
 // handleManifest serves the manifest. auth.label follows the applied config,
 // which in managed mode is KIGUMI_CONFIG, applied before the server listens.
 func (s *server) handleManifest(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, s.manifest())
+}
+
+// manifest is the plugin manifest core fetches from /_kigumi/manifest.
+func (s *server) manifest() map[string]any {
 	label, icon := defaultLabel, defaultIcon
 	if cfg := s.config(); cfg != nil {
 		label, icon = cfg.Label, cfg.Icon
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
+	return map[string]any{
 		"apiVersion":  "kigumi/v1",
 		"name":        s.name,
 		"version":     pluginVersion,
@@ -218,7 +223,7 @@ func (s *server) handleManifest(w http.ResponseWriter, r *http.Request) {
 				"secureCookie": map[string]any{"type": "boolean", "default": false, "description": "Mark the guest cookie Secure; set true behind HTTPS"},
 			},
 		},
-	})
+	}
 }
 
 // ---- auth.v1 ----

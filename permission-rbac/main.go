@@ -25,6 +25,7 @@ const defaultPluginName = "permission-rbac"
 
 const usage = `usage:
   permission-rbac [-listen ADDR]   run the plugin server
+  permission-rbac -manifest        print the manifest as JSON (for kigumi validate)
   permission-rbac -h               show this help
 
 Environment: KIGUMI_TOKEN (required), KIGUMI_CORE (core's local URL, required;
@@ -42,6 +43,7 @@ func realMain(args []string, getenv func(string) string, stdout, stderr io.Write
 	flags := flag.NewFlagSet("permission-rbac", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	listenAddr := flags.String("listen", "127.0.0.1:9102", "listen address (external mode)")
+	printManifest := flags.Bool("manifest", false, "print the plugin manifest as JSON and exit")
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			fmt.Fprint(stdout, usage)
@@ -53,6 +55,9 @@ func realMain(args []string, getenv func(string) string, stdout, stderr io.Write
 	if flags.NArg() > 0 {
 		fmt.Fprintf(stderr, "permission-rbac: unexpected argument %q\n\n%s", flags.Arg(0), usage)
 		return 2
+	}
+	if *printManifest {
+		return writeManifest(stdout, stderr, getenv("KIGUMI_PLUGIN_NAME"))
 	}
 	logs.Setup(stderr, getenv)
 

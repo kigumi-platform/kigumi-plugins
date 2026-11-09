@@ -421,12 +421,17 @@ func (s *server) handleHealth(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *server) handleManifest(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, s.manifest())
+}
+
+// manifest is the plugin manifest core fetches from /_kigumi/manifest.
+func (s *server) manifest() map[string]any {
 	patterns := func(def []string, desc string) map[string]any {
 		return map[string]any{"type": "array", "items": map[string]any{"type": "string", "minLength": 1}, "default": def, "description": desc}
 	}
 	include := patterns(defaultInclude, "Files to serve, as glob patterns relative to the repository; ** matches any number of folders")
 	include["minItems"] = 1
-	writeJSON(w, http.StatusOK, map[string]any{
+	return map[string]any{
 		"apiVersion":  "kigumi/v1",
 		"name":        s.name,
 		"version":     pluginVersion,
@@ -463,5 +468,5 @@ func (s *server) handleManifest(w http.ResponseWriter, r *http.Request) {
 				"interval": map[string]any{"type": "string", "default": "1m", "description": "How long a fetched repository is used before it is fetched again; at least 5s"},
 			},
 		},
-	})
+	}
 }
