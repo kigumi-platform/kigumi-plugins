@@ -4,7 +4,7 @@ info:
   version: 0.1.0
   description: >
     The plugin's own API, under `/api<mount>` (`/api/catalog-api-docs` by
-    default), which its entity card calls as the signed-in user.
+    default), which its entity card and APIs tab call as the signed-in user.
 paths:
   /summary:
     get:
@@ -42,6 +42,84 @@ paths:
         "404": { $ref: "#/components/responses/Error" }
         "422":
           description: The entity has no definition (no_definition), or not a valid OpenAPI one (invalid_definition).
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "502": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+  /apis:
+    get:
+      operationId: listEntityAPIs
+      summary: The APIs of an entity
+      description: >
+        The APIs an entity with the APIs tab provides, holds (a system's) or
+        consumes, in that order, then by title. The entity and each API are read from the
+        catalog as the user, so only APIs the user may read are listed; at
+        most 100.
+      parameters:
+        - name: ref
+          in: query
+          required: true
+          description: The entity, `kind:namespace/name`.
+          schema: { type: string, examples: ["component:default/payments"] }
+      responses:
+        "200":
+          description: The APIs.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required: [ref, title, type, relations]
+                      properties:
+                        ref: { type: string, examples: ["api:default/payments-api"] }
+                        title: { type: string, description: The API's title, or its name. }
+                        type: { type: string, description: "Its spec.type, such as openapi." }
+                        relations:
+                          type: array
+                          description: How the entity is related to it.
+                          items: { type: string, enum: [providesApi, consumesApi, hasPart] }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "404":
+          description: No such entity, or it has no APIs tab (not_found).
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "502": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+  /definition:
+    get:
+      operationId: getAPIDefinition
+      summary: An API entity's definition
+      description: >
+        The `spec.definition` of an API entity, as text, read from the
+        catalog as the user.
+      parameters:
+        - name: ref
+          in: query
+          required: true
+          description: The API entity, `kind:namespace/name`.
+          schema: { type: string, examples: ["api:default/payments-api"] }
+      responses:
+        "200":
+          description: The definition.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [type, definition]
+                properties:
+                  type: { type: string, description: "The API's spec.type, such as openapi." }
+                  definition: { type: string }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "404":
+          description: No such entity, or it is not an API (not_found).
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "422":
+          description: The API has no definition (no_definition).
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
         "502": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }

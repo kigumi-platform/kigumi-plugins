@@ -6,6 +6,8 @@ Interactive OpenAPI docs on catalog `API` pages in [kigumi](https://kigumi.sadma
 
 - **Definition tab:** the full OpenAPI document, rendered with [Scalar](https://scalar.com).
 - **API summary card** on the Overview: title, version, number of operations and servers.
+- **APIs tab** on components, systems or whatever you choose: the definitions of the APIs an entity provides, consumes or holds, with a switcher when there are several. OpenAPI is rendered with Scalar, other kinds (gRPC, GraphQL, AsyncAPI) shown as text.
+- **Hidden when empty:** an API without a definition gets no Definition tab or card, and an entity without APIs no APIs tab, unless the catalog's `entityPage.empty` says to show them.
 - **Safe for untrusted definitions:** sending requests is off, and the page contacts no other site.
 - Follows your branding and light/dark theme.
 
@@ -19,7 +21,7 @@ plugins:
     run: ./kigumi-plugins/catalog-api-docs/bin/catalog-api-docs
 ```
 
-Any `API` entity of type `openapi` with a `definition` gets the tab and card:
+Any `API` entity of type `openapi` with a `definition` gets the Definition tab and card:
 
 ```yaml
 apiVersion: kigumi/v1
@@ -35,7 +37,13 @@ spec:
     paths: {}
 ```
 
-No configuration.
+## Configuration
+
+| Key | Default | Description |
+|---|---|---|
+| `entityTab.match` | no tab | Entities that get the APIs tab, such as `{kinds: [component, system]}`: `kinds`, `types`, `annotations`, and `not`, a list of matches of entities to leave out, such as `[{types: [library]}]` (needs a catalog that applies `not`; an older one gets no APIs tab). It lists the APIs the entity provides and consumes and, for a system, the APIs in it, of those the user may read |
+
+The Definition tab and summary card need no configuration.
 
 ## Security
 

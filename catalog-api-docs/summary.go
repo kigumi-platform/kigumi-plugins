@@ -40,24 +40,17 @@ type summary struct {
 // catalog.v1 as the signed-in user, so only users who may read it get an
 // answer.
 func (s *server) handleSummary(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodGet {
-		w.Header().Set("Allow", "GET")
-		writeError(w, http.StatusMethodNotAllowed, "method_not_allowed", "use GET")
+	identity, ok := signedIn(w, r)
+	if !ok {
 		return
 	}
-	identity := r.Header.Get("X-Kigumi-Identity")
-	if identity == "" {
-		writeError(w, http.StatusUnauthorized, "unauthenticated", "sign in first")
+	e, ok := s.userEntity(w, r, identity)
+	if !ok {
 		return
 	}
-	m := refRE.FindStringSubmatch(r.URL.Query().Get("ref"))
-	if m == nil {
-		writeError(w, http.StatusBadRequest, "bad_ref", "ref must be kind:namespace/name")
-		return
-	}
-	def, code, err := s.definition(r.Context(), identity, m[1], m[2], m[3])
-	if err != nil {
-		writeError(w, code, errorCode(code), err.Error())
+	def := e.definition()
+	if def == "" {
+		writeError(w, http.StatusUnprocessableEntity, "no_definition", "the entity has no definition")
 		return
 	}
 	sum, err := summarize(def)
@@ -69,50 +62,68 @@ func (s *server) handleSummary(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, sum)
 }
 
-// definition reads spec.definition of the entity from catalog.v1 as the user.
-// On failure code is the status to answer with.
-func (s *server) definition(ctx context.Context, identity, kind, ns, name string) (def string, code int, err error) {
+// catalogEntity is what the plugin reads of a catalog entity.
+type catalogEntity struct {
+	Kind     string `json:"kind"`
+	Metadata struct {
+		Name        string            `json:"name"`
+		Namespace   string            `json:"namespace"`
+		Title       string            `json:"title"`
+		Annotations map[string]string `json:"annotations"`
+	} `json:"metadata"`
+	Spec struct {
+		Type       string `json:"type"`
+		Definition any    `json:"definition"`
+	} `json:"spec"`
+	Relations []struct {
+		Type      string `json:"type"`
+		TargetRef string `json:"targetRef"`
+	} `json:"relations"`
+}
+
+// definition is the entity's spec.definition as text, "" when it has none.
+func (e *catalogEntity) definition() string {
+	switch d := e.Spec.Definition.(type) {
+	case string:
+		if strings.TrimSpace(d) != "" {
+			return d
+		}
+	case map[string]any:
+		b, _ := json.Marshal(d)
+		return string(b)
+	}
+	return ""
+}
+
+// entity reads an entity from catalog.v1 as the user. On failure code is
+// the status to answer with.
+func (s *server) entity(ctx context.Context, identity, kind, ns, name string) (e *catalogEntity, code int, err error) {
 	if s.core == "" {
-		return "", http.StatusServiceUnavailable, errors.New("the catalog cannot be reached")
+		return nil, http.StatusServiceUnavailable, errors.New("the catalog cannot be reached")
 	}
 	u := s.core + "/_kigumi/cap/catalog.v1/entities/" + url.PathEscape(kind) + "/" + url.PathEscape(ns) + "/" + url.PathEscape(name)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
-		return "", http.StatusInternalServerError, err
+		return nil, http.StatusInternalServerError, err
 	}
 	req.Header.Set("Authorization", "Bearer "+s.coreToken)
 	req.Header.Set("X-Kigumi-Identity", identity)
 	resp, err := s.client.Do(req)
 	if err != nil {
-		return "", http.StatusBadGateway, errors.New("the catalog cannot be reached")
+		return nil, http.StatusBadGateway, errors.New("the catalog cannot be reached")
 	}
 	defer resp.Body.Close()
 	switch {
 	case resp.StatusCode == http.StatusNotFound:
-		return "", http.StatusNotFound, errors.New("no such entity")
+		return nil, http.StatusNotFound, errors.New("no such entity")
 	case resp.StatusCode != http.StatusOK:
-		return "", http.StatusBadGateway, errors.New("the catalog answered " + resp.Status)
+		return nil, http.StatusBadGateway, errors.New("the catalog answered " + resp.Status)
 	}
-	var e struct {
-		Kind string `json:"kind"`
-		Spec struct {
-			Type       string `json:"type"`
-			Definition any    `json:"definition"`
-		} `json:"spec"`
+	e = &catalogEntity{}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, maxEntity)).Decode(e); err != nil {
+		return nil, http.StatusBadGateway, errors.New("malformed entity")
 	}
-	if err := json.NewDecoder(io.LimitReader(resp.Body, maxEntity)).Decode(&e); err != nil {
-		return "", http.StatusBadGateway, errors.New("malformed entity")
-	}
-	switch d := e.Spec.Definition.(type) {
-	case string:
-		if strings.TrimSpace(d) != "" {
-			return d, 0, nil
-		}
-	case map[string]any:
-		b, _ := json.Marshal(d)
-		return string(b), 0, nil
-	}
-	return "", http.StatusUnprocessableEntity, errors.New("the entity has no definition")
+	return e, 0, nil
 }
 
 // summarize reads an OpenAPI document, YAML or JSON.

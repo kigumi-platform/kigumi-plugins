@@ -80,8 +80,15 @@ func (s *server) serveUI(w http.ResponseWriter, r *http.Request) {
 		serveOpenAPI(w)
 		return
 	}
-	if r.URL.Path == "/api"+mountPrefix(r)+"/summary" {
+	switch r.URL.Path {
+	case "/api" + mountPrefix(r) + "/summary":
 		s.handleSummary(w, r)
+		return
+	case "/api" + mountPrefix(r) + "/apis":
+		s.handleAPIs(w, r)
+		return
+	case "/api" + mountPrefix(r) + "/definition":
+		s.handleDefinition(w, r)
 		return
 	}
 	rest, ok := strings.CutPrefix(r.URL.Path, mountPrefix(r)+"/assets/")

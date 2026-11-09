@@ -1,10 +1,12 @@
 package main
 
 import (
+	"cmp"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -38,15 +40,21 @@ func TestSummarize(t *testing.T) {
 	}
 }
 
-// fakeCatalog answers catalog.v1 entity reads for the summary handler.
+// fakeCatalog answers catalog.v1 entity reads: with an entity, or, for an
+// int, that status.
 func fakeCatalog(t *testing.T, s *server, entities map[string]any) *[]http.Header {
 	t.Helper()
-	var seen []http.Header
+	var (
+		mu   sync.Mutex
+		seen []http.Header
+	)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
 		seen = append(seen, r.Header.Clone())
+		mu.Unlock()
 		e, ok := entities[strings.TrimPrefix(r.URL.Path, "/_kigumi/cap/catalog.v1/entities/")]
-		if !ok {
-			w.WriteHeader(404)
+		if code, isCode := e.(int); !ok || isCode {
+			w.WriteHeader(cmp.Or(code, 404))
 			return
 		}
 		json.NewEncoder(w).Encode(e)

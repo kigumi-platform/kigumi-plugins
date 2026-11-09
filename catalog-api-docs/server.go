@@ -9,9 +9,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"strings"
+	"sync"
 	"sync/atomic"
+
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/entitymatch"
 )
 
 const (
@@ -21,35 +25,79 @@ const (
 	capability    = "catalog-entity-ui.v1"
 )
 
-// extensions is the catalog-entity-ui.v1 answer for API entities with an
-// OpenAPI definition: the summary card, plain markup the page can draw with
-// its kit (kit mode), and the Definition tab, Scalar's own document (frame).
-var openAPIMatch = map[string]any{"kinds": []string{"api"}, "types": []string{"openapi"}}
+// openAPIMatch is where the summary card and Definition tab go: API
+// entities with an OpenAPI definition.
+var openAPIMatch = &entitymatch.Match{Kinds: []string{"api"}, Types: []string{"openapi"}}
 
-var extensions = mustJSON(map[string]any{"items": []any{
-	map[string]any{
-		"id":        "summary",
-		"title":     "API summary",
-		"placement": "card",
-		"module":    "/assets/summary.js",
-		"element":   "catalog-api-docs-summary",
-		"match":     openAPIMatch,
-		"kit":       true,
-	},
-	map[string]any{
-		"id":        "definition",
-		"title":     "Definition",
-		"placement": "tab",
-		"module":    "/assets/definition.js",
-		"element":   "catalog-api-docs-definition",
-		"match":     openAPIMatch,
-	},
-}})
+// settings is what the current config makes.
+type settings struct {
+	tab      *entitymatch.Match  // the entities with the APIs tab; nil, none
+	answers  [2]extensionsAnswer // the catalog-entity-ui.v1 answer, for a catalog without and with not
+	withheld sync.Once           // logs that the APIs tab is withheld from a catalog without not
+}
 
-var extensionsTag = func() string {
-	sum := sha256.Sum256(extensions)
-	return `"` + hex.EncodeToString(sum[:8]) + `"`
-}()
+// extensionsAnswer is an answer to the catalog's extensions call.
+type extensionsAnswer struct {
+	body     []byte
+	etag     string
+	withheld bool // the APIs tab is left out: its match has not, which the catalog does not apply
+}
+
+// extensionsFor is the catalog-entity-ui.v1 answer: the summary card on API
+// entities with an OpenAPI definition, plain markup the page draws with its
+// kit (kit mode); their Definition tab, Scalar's own document (frame); and
+// the APIs tab on the entities tab selects, with the definitions of the APIs
+// they provide, consume or hold. All three ask to be hidden when empty
+// (presence). withNot says the catalog applies not; one that does not gets
+// no APIs tab when tab has a not, which it would ignore.
+func extensionsFor(tab *entitymatch.Match, withNot bool) extensionsAnswer {
+	items := []any{
+		map[string]any{
+			"id":        "summary",
+			"title":     "API summary",
+			"placement": "card",
+			"module":    "/assets/summary.js",
+			"element":   "catalog-api-docs-summary",
+			"match":     openAPIMatch,
+			"kit":       true,
+			"presence":  true,
+		},
+		map[string]any{
+			"id":        "definition",
+			"title":     "Definition",
+			"placement": "tab",
+			"module":    "/assets/definition.js",
+			"element":   "catalog-api-docs-definition",
+			"match":     openAPIMatch,
+			"presence":  true,
+		},
+	}
+	ans := extensionsAnswer{}
+	switch {
+	case tab == nil:
+	case !withNot && len(tab.Not) > 0:
+		ans.withheld = true
+	default:
+		items = append(items, map[string]any{
+			"id":        "apis",
+			"title":     "APIs",
+			"placement": "tab",
+			"module":    "/assets/apis.js",
+			"element":   "catalog-api-docs-apis",
+			"match":     tab,
+			"presence":  true,
+		})
+	}
+	ans.body = mustJSON(map[string]any{"items": items})
+	sum := sha256.Sum256(ans.body)
+	ans.etag = `"` + hex.EncodeToString(sum[:8]) + `"`
+	return ans
+}
+
+// matches is the catalog's rule for what an extension applies to.
+func matches(m *entitymatch.Match, e *catalogEntity) bool {
+	return m.Matches(entitymatch.Entity{Kind: e.Kind, Type: e.Spec.Type, Annotations: e.Metadata.Annotations})
+}
 
 func mustJSON(v any) []byte {
 	b, err := json.Marshal(v)
@@ -60,9 +108,9 @@ func mustJSON(v any) []byte {
 }
 
 type server struct {
-	token      [sha256.Size]byte // sha256 of the bearer token, compared in constant time
-	mux        *http.ServeMux
-	configured atomic.Bool
+	token    [sha256.Size]byte // sha256 of the bearer token, compared in constant time
+	mux      *http.ServeMux
+	settings atomic.Pointer[settings] // nil until configured
 
 	// core is core's local URL for catalog.v1 calls; coreToken our token.
 	core      string
@@ -77,6 +125,7 @@ func newServer(token string) *server {
 	s.mux.HandleFunc("GET /_kigumi/health", s.handleHealth)
 	s.mux.HandleFunc("PUT /_kigumi/config", s.handleConfig)
 	s.mux.HandleFunc("GET /_kigumi/cap/"+capability+"/extensions", s.handleExtensions)
+	s.mux.HandleFunc("GET /_kigumi/cap/"+capability+"/presence", s.handlePresence)
 	s.mux.HandleFunc("/_kigumi/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "not_found", "no such endpoint")
 	})
@@ -114,9 +163,13 @@ func writeError(w http.ResponseWriter, code int, errCode, msg string) {
 	writeJSON(w, code, map[string]any{"error": map[string]string{"code": errCode, "message": msg}})
 }
 
-// applyConfig checks raw, which has no keys yet, and makes the server ready.
+// applyConfig checks raw and makes the server ready.
 func (s *server) applyConfig(raw []byte) error {
-	var in struct{}
+	var in struct {
+		EntityTab *struct {
+			Match *entitymatch.Match `json:"match"`
+		} `json:"entityTab"`
+	}
 	if t := bytes.TrimSpace(raw); len(t) == 0 || t[0] != '{' {
 		return errors.New("invalid config: a JSON object is required")
 	}
@@ -128,7 +181,20 @@ func (s *server) applyConfig(raw []byte) error {
 	if dec.More() {
 		return errors.New("invalid config: trailing data")
 	}
-	s.configured.Store(true)
+	st := &settings{}
+	if in.EntityTab != nil {
+		if in.EntityTab.Match == nil {
+			return errors.New("invalid config: entityTab: a match is required")
+		}
+		if err := in.EntityTab.Match.Check(); err != nil {
+			return fmt.Errorf("invalid config: entityTab.match.%w", err)
+		}
+		st.tab = in.EntityTab.Match
+	}
+	for i, withNot := range []bool{false, true} {
+		st.answers[i] = extensionsFor(st.tab, withNot)
+	}
+	s.settings.Store(st)
 	return nil
 }
 
@@ -145,22 +211,38 @@ func (s *server) handleConfig(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *server) handleHealth(w http.ResponseWriter, r *http.Request) {
-	if !s.configured.Load() {
+	if s.settings.Load() == nil {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"status": "not configured"})
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
 
+// handleExtensions answers with no extensions until the plugin is configured.
 func (s *server) handleExtensions(w http.ResponseWriter, r *http.Request) {
+	st := s.settings.Load()
+	if st == nil {
+		writeJSON(w, http.StatusOK, map[string]any{"items": []any{}})
+		return
+	}
+	ans := st.answers[0]
+	if entitymatch.Supports(r, "not") {
+		ans = st.answers[1]
+	}
+	if ans.withheld {
+		st.withheld.Do(func() {
+			slog.WarnContext(r.Context(), "APIs tab left out: entityTab.match has not, which the catalog does not apply; upgrade the catalog")
+		})
+	}
 	h := w.Header()
-	h.Set("ETag", extensionsTag)
-	if r.Header.Get("If-None-Match") == extensionsTag {
+	h.Set("Vary", entitymatch.Header)
+	h.Set("ETag", ans.etag)
+	if r.Header.Get("If-None-Match") == ans.etag {
 		w.WriteHeader(http.StatusNotModified)
 		return
 	}
 	h.Set("Content-Type", "application/json")
-	w.Write(extensions)
+	w.Write(ans.body)
 }
 
 func (s *server) handleManifest(w http.ResponseWriter, r *http.Request) {
@@ -168,7 +250,7 @@ func (s *server) handleManifest(w http.ResponseWriter, r *http.Request) {
 		"apiVersion":  "kigumi/v1",
 		"name":        "catalog-api-docs",
 		"version":     pluginVersion,
-		"description": "API summary card and Definition tab on catalog API entities with an OpenAPI definition",
+		"description": "API summary card and Definition tab on catalog API entities with an OpenAPI definition, and an APIs tab on the entities that provide or consume them",
 		"provides":    []string{capability},
 		"requires":    []string{"catalog.v1"},
 		"mount":       defaultPrefix,
@@ -177,6 +259,16 @@ func (s *server) handleManifest(w http.ResponseWriter, r *http.Request) {
 		"configSchema": map[string]any{
 			"type":                 "object",
 			"additionalProperties": false,
+			"properties": map[string]any{
+				"entityTab": map[string]any{
+					"type":                 "object",
+					"additionalProperties": false,
+					"required":             []string{"match"},
+					"properties": map[string]any{
+						"match": entitymatch.Schema("The entities that get the APIs tab, such as components and systems"),
+					},
+				},
+			},
 		},
 	})
 }

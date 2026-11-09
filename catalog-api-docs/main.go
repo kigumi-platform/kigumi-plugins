@@ -1,6 +1,7 @@
 // Command catalog-api-docs is a kigumi plugin that adds a Definition tab to
 // catalog API entities, rendering their OpenAPI definition with Scalar,
-// bundled in the binary.
+// bundled in the binary, and an APIs tab to the entities that provide and
+// consume them.
 package main
 
 import (

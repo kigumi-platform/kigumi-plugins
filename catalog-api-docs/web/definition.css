@@ -36,7 +36,8 @@ html body.dark-mode {
 }
 
 /* Below the shell's top bar. */
-catalog-api-docs-definition {
+catalog-api-docs-definition,
+catalog-api-docs-apis {
   --scalar-custom-header-height: var(--k-shell-bar);
   display: block;
   min-height: 40vh;
@@ -46,6 +47,9 @@ catalog-api-docs-definition {
    setting; they lead off this site, so hide them. */
 catalog-api-docs-definition .explore-scalar-card,
 catalog-api-docs-definition .generate-sdk-button,
-catalog-api-docs-definition .selected-client-action {
+catalog-api-docs-definition .selected-client-action,
+catalog-api-docs-apis .explore-scalar-card,
+catalog-api-docs-apis .generate-sdk-button,
+catalog-api-docs-apis .selected-client-action {
   display: none !important;
 }
