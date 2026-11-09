@@ -20,6 +20,10 @@ import (
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/editurl"
 )
 
+// defaultPluginName is the plugin's name unless core configures another
+// (KIGUMI_PLUGIN_NAME), which lets one binary run as several plugins.
+const defaultPluginName = "catalog-source-fs"
+
 const (
 	pluginVersion = "0.1.0"
 	maxBodyBytes  = 1 << 20
@@ -41,6 +45,7 @@ type answer struct {
 }
 
 type server struct {
+	name  string            // the configured plugin name
 	token [sha256.Size]byte // sha256 of the bearer token, compared in constant time
 	api   *http.ServeMux
 
@@ -52,7 +57,7 @@ type server struct {
 }
 
 func newServer(token string) *server {
-	s := &server{token: sha256.Sum256([]byte(token))}
+	s := &server{name: defaultPluginName, token: sha256.Sum256([]byte(token))}
 	s.api = http.NewServeMux()
 	s.api.HandleFunc("GET /_kigumi/manifest", s.handleManifest)
 	s.api.HandleFunc("GET /_kigumi/health", s.handleHealth)
@@ -280,7 +285,7 @@ func (s *server) handleManifest(w http.ResponseWriter, r *http.Request) {
 	include["minItems"] = 1
 	writeJSON(w, http.StatusOK, map[string]any{
 		"apiVersion":  "kigumi/v1",
-		"name":        "catalog-source-fs",
+		"name":        s.name,
 		"version":     pluginVersion,
 		"description": "Catalog source: Backstage-compatible YAML files in a directory",
 		"provides":    []string{"catalog-source.v1"},

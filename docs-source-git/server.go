@@ -24,6 +24,10 @@ import (
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/editurl"
 )
 
+// defaultPluginName is the plugin's name unless core configures another
+// (KIGUMI_PLUGIN_NAME), which lets one binary run as several plugins.
+const defaultPluginName = "docs-source-git"
+
 const (
 	pluginVersion   = "0.1.0"
 	maxBodyBytes    = 1 << 20
@@ -45,6 +49,7 @@ type config struct {
 }
 
 type server struct {
+	name  string            // the configured plugin name
 	token [sha256.Size]byte // sha256 of the bearer token, compared in constant time
 	api   *http.ServeMux
 	git   *gitEnv
@@ -59,7 +64,7 @@ func newServer(token, dataDir string) *server {
 	if err != nil {
 		slog.Error("cannot make git's home", "err", err)
 	}
-	s := &server{token: sha256.Sum256([]byte(token)), git: g, repos: &clones{dir: filepath.Join(dataDir, "repos"), all: map[string]*clone{}}}
+	s := &server{name: defaultPluginName, token: sha256.Sum256([]byte(token)), git: g, repos: &clones{dir: filepath.Join(dataDir, "repos"), all: map[string]*clone{}}}
 	s.api = http.NewServeMux()
 	s.api.HandleFunc("GET /_kigumi/manifest", s.handleManifest)
 	s.api.HandleFunc("GET /_kigumi/health", s.handleHealth)
@@ -423,7 +428,7 @@ func (s *server) handleManifest(w http.ResponseWriter, r *http.Request) {
 	include["minItems"] = 1
 	writeJSON(w, http.StatusOK, map[string]any{
 		"apiVersion":  "kigumi/v1",
-		"name":        "docs-source-git",
+		"name":        s.name,
 		"version":     pluginVersion,
 		"description": "Docs source: documentation pages from the git repositories the admin allows",
 		"provides":    []string{"docs-source.v1"},

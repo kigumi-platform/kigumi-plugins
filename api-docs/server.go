@@ -13,6 +13,10 @@ import (
 	"sync/atomic"
 )
 
+// defaultPluginName is the plugin's name unless core configures another
+// (KIGUMI_PLUGIN_NAME), which lets one binary run as several plugins.
+const defaultPluginName = "api-docs"
+
 const (
 	pluginVersion = "0.1.0"
 	defaultPrefix = "/api-docs"
@@ -20,13 +24,14 @@ const (
 )
 
 type server struct {
+	name       string            // the configured plugin name
 	token      [sha256.Size]byte // sha256 of the bearer token, compared in constant time
 	mux        *http.ServeMux
 	configured atomic.Bool
 }
 
 func newServer(token string) *server {
-	s := &server{token: sha256.Sum256([]byte(token))}
+	s := &server{name: defaultPluginName, token: sha256.Sum256([]byte(token))}
 	s.mux = http.NewServeMux()
 	s.mux.HandleFunc("GET /_kigumi/manifest", s.handleManifest)
 	s.mux.HandleFunc("GET /_kigumi/health", s.handleHealth)
@@ -102,7 +107,7 @@ func (s *server) handleHealth(w http.ResponseWriter, r *http.Request) {
 func (s *server) handleManifest(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"apiVersion":  "kigumi/v1",
-		"name":        "api-docs",
+		"name":        s.name,
 		"version":     pluginVersion,
 		"description": "Documentation of kigumi's own APIs: core, the plugins and the capability contracts",
 		"mount":       defaultPrefix,

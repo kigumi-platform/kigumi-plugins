@@ -109,9 +109,9 @@ func (s *server) serveUI(w http.ResponseWriter, r *http.Request) {
 
 // startLogin sends the browser to core to start a sign-in, which comes back
 // to the form with core's login id; next is where to go once signed in.
-func startLogin(w http.ResponseWriter, r *http.Request, next string) {
+func (s *server) startLogin(w http.ResponseWriter, r *http.Request, next string) {
 	w.Header().Set("Cache-Control", "no-store")
-	http.Redirect(w, r, "/_kigumi/login?provider="+pluginName+"&next="+url.QueryEscape(safeNext(next)), http.StatusSeeOther)
+	http.Redirect(w, r, "/_kigumi/login?provider="+url.QueryEscape(s.name)+"&next="+url.QueryEscape(safeNext(next)), http.StatusSeeOther)
 }
 
 func (s *server) handleLoginForm(w http.ResponseWriter, r *http.Request) {
@@ -121,7 +121,7 @@ func (s *server) handleLoginForm(w http.ResponseWriter, r *http.Request) {
 	}
 	login := r.URL.Query().Get("login")
 	if login == "" {
-		startLogin(w, r, r.URL.Query().Get("next"))
+		s.startLogin(w, r, r.URL.Query().Get("next"))
 		return
 	}
 	s.renderLogin(w, r, http.StatusOK, loginView{Login: login})
@@ -140,7 +140,7 @@ func (s *server) handleLoginSubmit(w http.ResponseWriter, r *http.Request) {
 	}
 	username, password, login := r.PostForm.Get("username"), r.PostForm.Get("password"), r.PostForm.Get("login")
 	if login == "" {
-		startLogin(w, r, "/")
+		s.startLogin(w, r, "/")
 		return
 	}
 	u, ok := s.checkPassword(username, password)
@@ -153,7 +153,7 @@ func (s *server) handleLoginSubmit(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case errors.Is(err, errLoginGone):
 		// The sign-in expired while the form was open: start again.
-		startLogin(w, r, "/")
+		s.startLogin(w, r, "/")
 		return
 	case err != nil:
 		slog.ErrorContext(r.Context(), "cannot hand the sign-in to core", "user", u.Username, "err", err)

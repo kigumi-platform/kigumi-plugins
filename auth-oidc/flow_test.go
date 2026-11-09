@@ -357,6 +357,19 @@ func TestLoginStartsAtCore(t *testing.T) {
 	}
 }
 
+// Run under another name (KIGUMI_PLUGIN_NAME), the plugin reports that name
+// and starts sign-ins as that provider.
+func TestConfiguredName(t *testing.T) {
+	env := newTestEnv(t, nil)
+	env.s.name = "auth-google"
+	if body := env.do("GET", "/_kigumi/manifest", nil).Body.String(); !strings.Contains(body, `"name":"auth-google"`) {
+		t.Errorf("manifest: %s", body)
+	}
+	if rec := env.do("GET", "/oidc/login", nil); rec.Header().Get("Location") != "/_kigumi/login?provider=auth-google&next=%2F" {
+		t.Errorf("login: %d %s", rec.Code, rec.Header().Get("Location"))
+	}
+}
+
 func TestBadState(t *testing.T) {
 	env := newTestEnv(t, nil)
 	loc := env.startLogin("L1")

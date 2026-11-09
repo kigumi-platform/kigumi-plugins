@@ -56,18 +56,21 @@ func realMain(args []string, getenv func(string) string, stdout, stderr io.Write
 	if l := getenv("KIGUMI_LISTEN"); l != "" {
 		addr = l
 	}
-	if err := runServer(addr, getenv("KIGUMI_TOKEN"), getenv("KIGUMI_CONFIG"), getenv("KIGUMI_CORE")); err != nil {
+	if err := runServer(addr, getenv("KIGUMI_PLUGIN_NAME"), getenv("KIGUMI_TOKEN"), getenv("KIGUMI_CONFIG"), getenv("KIGUMI_CORE")); err != nil {
 		fmt.Fprintf(stderr, "docs: %v\n", err)
 		return 1
 	}
 	return 0
 }
 
-func runServer(addr, token, rawConfig, core string) error {
+func runServer(addr, name, token, rawConfig, core string) error {
 	if token == "" {
 		return errors.New("KIGUMI_TOKEN is required")
 	}
 	s := newServer(token)
+	if name != "" {
+		s.name = name
+	}
 	s.core = strings.TrimRight(core, "/")
 	if s.core == "" {
 		slog.Warn("KIGUMI_CORE is not set; the docs are unavailable")

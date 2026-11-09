@@ -61,14 +61,14 @@ func realMain(args []string, getenv func(string) string, stdin io.Reader, stdout
 	if l := getenv("KIGUMI_LISTEN"); l != "" {
 		addr = l
 	}
-	if err := runServer(addr, getenv("KIGUMI_TOKEN"), *dataDir, getenv("KIGUMI_CONFIG"), getenv("KIGUMI_CORE")); err != nil {
+	if err := runServer(addr, getenv("KIGUMI_PLUGIN_NAME"), getenv("KIGUMI_TOKEN"), *dataDir, getenv("KIGUMI_CONFIG"), getenv("KIGUMI_CORE")); err != nil {
 		fmt.Fprintf(stderr, "auth-basic: %v\n", err)
 		return 1
 	}
 	return 0
 }
 
-func runServer(addr, token, dataDir, rawConfig, core string) error {
+func runServer(addr, name, token, dataDir, rawConfig, core string) error {
 	if token == "" {
 		return errors.New("KIGUMI_TOKEN is required")
 	}
@@ -78,6 +78,9 @@ func runServer(addr, token, dataDir, rawConfig, core string) error {
 	s, err := newServer(token, dataDir)
 	if err != nil {
 		return err
+	}
+	if name != "" {
+		s.name = name
 	}
 	s.core = strings.TrimRight(core, "/")
 	if s.core == "" {

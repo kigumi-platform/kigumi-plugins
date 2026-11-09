@@ -21,6 +21,10 @@ import (
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/entitymatch"
 )
 
+// defaultPluginName is the plugin's name unless core configures another
+// (KIGUMI_PLUGIN_NAME), which lets one binary run as several plugins.
+const defaultPluginName = "docs"
+
 const (
 	pluginVersion = "0.1.0"
 	defaultPrefix = "/docs"
@@ -60,6 +64,7 @@ type extensionsAnswer struct {
 }
 
 type server struct {
+	name     string            // the configured plugin name
 	token    [sha256.Size]byte // sha256 of the bearer token, compared in constant time
 	mux      *http.ServeMux
 	settings atomic.Pointer[settings]
@@ -75,7 +80,7 @@ type server struct {
 }
 
 func newServer(token string) *server {
-	s := &server{token: sha256.Sum256([]byte(token)), coreToken: token, client: &http.Client{Timeout: callTimeout}}
+	s := &server{name: defaultPluginName, token: sha256.Sum256([]byte(token)), coreToken: token, client: &http.Client{Timeout: callTimeout}}
 	s.sites.entries = map[string]*siteEntry{}
 	s.mux = http.NewServeMux()
 	s.mux.HandleFunc("GET /_kigumi/manifest", s.handleManifest)
@@ -276,7 +281,7 @@ func (s *server) handleHealth(w http.ResponseWriter, r *http.Request) {
 func (s *server) handleManifest(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"apiVersion":  "kigumi/v1",
-		"name":        "docs",
+		"name":        s.name,
 		"version":     pluginVersion,
 		"description": "Documentation: the pages of catalog Documentation entities, on a Docs page and on the entities they document",
 		"provides":    []string{extensionCapability},

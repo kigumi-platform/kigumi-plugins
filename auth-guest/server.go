@@ -17,6 +17,10 @@ import (
 	"unicode/utf8"
 )
 
+// defaultPluginName is the plugin's name unless core configures another
+// (KIGUMI_PLUGIN_NAME), which lets one binary run as several plugins.
+const defaultPluginName = "auth-guest"
+
 const (
 	pluginVersion = "0.1.0"
 	defaultTTL    = 12 * time.Hour
@@ -42,6 +46,7 @@ type config struct {
 }
 
 type server struct {
+	name   string            // the configured plugin name
 	token  [sha256.Size]byte // sha256 of the bearer token, compared in constant time
 	signer *signer
 	mux    *http.ServeMux
@@ -56,7 +61,7 @@ func newServer(token, dataDir string) (*server, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &server{token: sha256.Sum256([]byte(token)), signer: &signer{key: key, now: time.Now}}
+	s := &server{name: defaultPluginName, token: sha256.Sum256([]byte(token)), signer: &signer{key: key, now: time.Now}}
 	s.mux = http.NewServeMux()
 	s.mux.HandleFunc("GET /_kigumi/manifest", s.handleManifest)
 	s.mux.HandleFunc("GET /_kigumi/health", s.handleHealth)
@@ -193,7 +198,7 @@ func (s *server) handleManifest(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"apiVersion":  "kigumi/v1",
-		"name":        "auth-guest",
+		"name":        s.name,
 		"version":     pluginVersion,
 		"description": "Guest access: the guest identity for visitors who choose it, or for everyone not signed in",
 		"provides":    []string{"auth.v1"},

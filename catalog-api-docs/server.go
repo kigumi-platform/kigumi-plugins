@@ -18,6 +18,10 @@ import (
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/entitymatch"
 )
 
+// defaultPluginName is the plugin's name unless core configures another
+// (KIGUMI_PLUGIN_NAME), which lets one binary run as several plugins.
+const defaultPluginName = "catalog-api-docs"
+
 const (
 	pluginVersion = "0.1.0"
 	defaultPrefix = "/catalog-api-docs"
@@ -108,6 +112,7 @@ func mustJSON(v any) []byte {
 }
 
 type server struct {
+	name     string            // the configured plugin name
 	token    [sha256.Size]byte // sha256 of the bearer token, compared in constant time
 	mux      *http.ServeMux
 	settings atomic.Pointer[settings] // nil until configured
@@ -119,7 +124,7 @@ type server struct {
 }
 
 func newServer(token string) *server {
-	s := &server{token: sha256.Sum256([]byte(token)), coreToken: token, client: &http.Client{Timeout: catalogTimeout}}
+	s := &server{name: defaultPluginName, token: sha256.Sum256([]byte(token)), coreToken: token, client: &http.Client{Timeout: catalogTimeout}}
 	s.mux = http.NewServeMux()
 	s.mux.HandleFunc("GET /_kigumi/manifest", s.handleManifest)
 	s.mux.HandleFunc("GET /_kigumi/health", s.handleHealth)
@@ -248,7 +253,7 @@ func (s *server) handleExtensions(w http.ResponseWriter, r *http.Request) {
 func (s *server) handleManifest(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"apiVersion":  "kigumi/v1",
-		"name":        "catalog-api-docs",
+		"name":        s.name,
 		"version":     pluginVersion,
 		"description": "API summary card and Definition tab on catalog API entities with an OpenAPI definition, and an APIs tab on the entities that provide or consume them",
 		"provides":    []string{capability},

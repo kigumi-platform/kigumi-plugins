@@ -193,6 +193,12 @@ func TestWorkflowChecks(t *testing.T) {
 	if rec := wd.call("POST", startPath, goodStart); rec.Code != 400 || !strings.Contains(rec.Body.String(), "wrong_engine") {
 		t.Errorf("engine: %d %s", rec.Code, rec.Body)
 	}
+	// Run under another name, the plugin is the engine of that name only.
+	wd.s.name = "other"
+	if rec := wd.call("GET", describePath, ""); rec.Code != 200 {
+		t.Errorf("renamed engine: %d %s", rec.Code, rec.Body)
+	}
+	wd.s.name = defaultPluginName
 	wd.entity = strings.Replace(workflowEntity, `"create-service"`, `"a/b"`, 1)
 	if rec := wd.call("GET", describePath, ""); rec.Code != 400 {
 		t.Errorf("dag name: %d", rec.Code)

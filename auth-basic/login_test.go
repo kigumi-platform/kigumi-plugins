@@ -112,6 +112,19 @@ func TestLoginFormStartsAtCore(t *testing.T) {
 	}
 }
 
+// Run under another name (KIGUMI_PLUGIN_NAME), the plugin reports that name
+// and starts sign-ins as that provider.
+func TestConfiguredName(t *testing.T) {
+	env := newTestEnv(t)
+	env.s.name = "auth-staff"
+	if body := env.do("GET", "/_kigumi/manifest", "", nil).Body.String(); !strings.Contains(body, `"name":"auth-staff"`) {
+		t.Errorf("manifest: %s", body)
+	}
+	if rec := env.do("GET", "/auth/login", "", nil); rec.Header().Get("Location") != "/_kigumi/login?provider=auth-staff&next=%2F" {
+		t.Errorf("login: %d %s", rec.Code, rec.Header().Get("Location"))
+	}
+}
+
 func TestLoginFormUsesForwardedPrefixAndFallback(t *testing.T) {
 	env := newTestEnv(t)
 	rec := env.do("GET", "/sso/login?login=L1", "", map[string]string{"X-Forwarded-Prefix": "/sso"})

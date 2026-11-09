@@ -91,8 +91,8 @@ func (s *server) begin(w http.ResponseWriter, r *http.Request) (*call, bool) {
 	}
 	engine, _ := e.Spec["engine"].(string)
 	dag, _ := e.Spec["workflow"].(string)
-	if engine != pluginName {
-		writeError(w, http.StatusBadRequest, "wrong_engine", "the workflow's spec.engine is not "+pluginName)
+	if engine != s.name {
+		writeError(w, http.StatusBadRequest, "wrong_engine", "the workflow's spec.engine is not "+s.name)
 		return nil, false
 	}
 	if !dagRE.MatchString(dag) {

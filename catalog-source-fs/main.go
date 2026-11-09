@@ -56,18 +56,21 @@ func realMain(args []string, getenv func(string) string, stdout, stderr io.Write
 	if l := getenv("KIGUMI_LISTEN"); l != "" {
 		addr = l
 	}
-	if err := runServer(addr, getenv("KIGUMI_TOKEN"), getenv("KIGUMI_CONFIG")); err != nil {
+	if err := runServer(addr, getenv("KIGUMI_PLUGIN_NAME"), getenv("KIGUMI_TOKEN"), getenv("KIGUMI_CONFIG")); err != nil {
 		fmt.Fprintf(stderr, "catalog-source-fs: %v\n", err)
 		return 1
 	}
 	return 0
 }
 
-func runServer(addr, token, rawConfig string) error {
+func runServer(addr, name, token, rawConfig string) error {
 	if token == "" {
 		return errors.New("KIGUMI_TOKEN is required")
 	}
 	s := newServer(token)
+	if name != "" {
+		s.name = name
+	}
 	applyStartupConfig(s, rawConfig)
 
 	ln, cleanup, err := listen(addr)

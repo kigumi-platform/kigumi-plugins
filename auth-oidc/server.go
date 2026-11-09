@@ -20,9 +20,12 @@ import (
 	"unicode/utf8"
 )
 
+// defaultPluginName is the plugin's name unless core configures another
+// (KIGUMI_PLUGIN_NAME), which lets one binary run as several plugins.
+const defaultPluginName = "auth-oidc"
+
 const (
 	pluginVersion = "0.1.0"
-	pluginName    = "auth-oidc"
 	// revalidate is how often core asks whether a session still stands, so
 	// a sign-in the provider ended through back-channel logout ends in core
 	// within it even when telling core failed.
@@ -195,6 +198,7 @@ func validBaseURL(s string) bool {
 }
 
 type server struct {
+	name    string            // the configured plugin name
 	token   [sha256.Size]byte // sha256 of the bearer token, compared in constant time
 	baseURL string            // KIGUMI_BASE_URL, without a trailing slash
 	now     func() time.Time
@@ -216,7 +220,7 @@ type server struct {
 }
 
 func newServer(token, dataDir, baseURL string) (*server, error) {
-	s := &server{
+	s := &server{name: defaultPluginName,
 		token:   sha256.Sum256([]byte(token)),
 		baseURL: strings.TrimRight(baseURL, "/"),
 		now:     time.Now,
@@ -330,7 +334,7 @@ func (s *server) handleManifest(w http.ResponseWriter, r *http.Request) {
 	str := func(desc string) map[string]any { return map[string]any{"type": "string", "description": desc} }
 	writeJSON(w, http.StatusOK, map[string]any{
 		"apiVersion":  "kigumi/v1",
-		"name":        pluginName,
+		"name":        s.name,
 		"version":     pluginVersion,
 		"description": "Single sign-on with an OpenID Connect provider (authorization code flow with PKCE)",
 		"provides":    []string{"auth.v1"},

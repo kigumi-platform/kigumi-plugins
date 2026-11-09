@@ -137,9 +137,9 @@ func (s *server) redirectURI(r *http.Request, cfg *config) string {
 
 // startLogin sends the browser to core to start a sign-in, which comes back
 // to <mount>/login with core's login id; next is where to go once signed in.
-func startLogin(w http.ResponseWriter, next string) {
+func (s *server) startLogin(w http.ResponseWriter, next string) {
 	w.Header().Set("Cache-Control", "no-store")
-	redirect(w, "/_kigumi/login?provider="+pluginName+"&next="+url.QueryEscape(safeNext(next)), http.StatusSeeOther)
+	redirect(w, "/_kigumi/login?provider="+url.QueryEscape(s.name)+"&next="+url.QueryEscape(safeNext(next)), http.StatusSeeOther)
 }
 
 // handleLogin starts the authorization code flow for core's login id: it
@@ -154,7 +154,7 @@ func (s *server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	login := r.URL.Query().Get("login")
 	if login == "" || len(login) > 256 {
-		startLogin(w, r.URL.Query().Get("next"))
+		s.startLogin(w, r.URL.Query().Get("next"))
 		return
 	}
 	m, err := idp.metadata(r.Context())
@@ -284,7 +284,7 @@ func (s *server) handleCallback(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case errors.Is(err, errLoginGone):
 		// The sign-in expired at core while the user was at the provider.
-		startLogin(w, "/")
+		s.startLogin(w, "/")
 		return
 	case err != nil:
 		slog.ErrorContext(r.Context(), "cannot hand the sign-in to core", "user", user, "err", err)
