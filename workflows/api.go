@@ -103,11 +103,8 @@ func validRef(segs []string) bool {
 	return nameRE.MatchString(segs[0]) && nameRE.MatchString(segs[1])
 }
 
-func (s *server) handleList(w http.ResponseWriter, r *http.Request, identity string) {
-	t, ok := s.targetOf(w, r, identity)
-	if !ok {
-		return
-	}
+// listWorkflows reads the Workflows the user may read, or writes the error.
+func (s *server) listWorkflows(w http.ResponseWriter, r *http.Request, identity string) ([]entity, bool) {
 	var ans struct {
 		Items []entity `json:"items"`
 	}
@@ -118,11 +115,47 @@ func (s *server) handleList(w http.ResponseWriter, r *http.Request, identity str
 	if err != nil || code != http.StatusOK {
 		slog.WarnContext(r.Context(), "cannot read the catalog", "status", code, "err", err)
 		writeError(w, http.StatusBadGateway, "catalog_error", "the catalog cannot be read")
+		return nil, false
+	}
+	return ans.Items, true
+}
+
+// handlePresence answers catalog-entity-ui.v1's presence call: whether a
+// Workflow the user may read is for the entity.
+func (s *server) handlePresence(w http.ResponseWriter, r *http.Request) {
+	identity := r.Header.Get("X-Kigumi-Identity")
+	if identity == "" || s.core == "" {
+		writeError(w, http.StatusServiceUnavailable, "unavailable", "asked without a user, or core's address is not known")
 		return
 	}
-	items := make([]listItem, 0, len(ans.Items))
-	for i := range ans.Items {
-		e := &ans.Items[i]
+	if r.URL.Query().Get("entity") == "" {
+		writeError(w, http.StatusBadRequest, "bad_entity", "entity must be kind:namespace/name")
+		return
+	}
+	t, ok := s.targetOf(w, r, identity)
+	if !ok {
+		return
+	}
+	all, ok := s.listWorkflows(w, r, identity)
+	if !ok {
+		return
+	}
+	present := slices.ContainsFunc(all, func(e entity) bool { return e.appliesTo(t) })
+	writeJSON(w, http.StatusOK, map[string]any{"items": map[string]any{"workflows": map[string]bool{"present": present}}})
+}
+
+func (s *server) handleList(w http.ResponseWriter, r *http.Request, identity string) {
+	t, ok := s.targetOf(w, r, identity)
+	if !ok {
+		return
+	}
+	all, ok := s.listWorkflows(w, r, identity)
+	if !ok {
+		return
+	}
+	items := make([]listItem, 0, len(all))
+	for i := range all {
+		e := &all[i]
 		if t != nil && !e.appliesTo(t) {
 			continue
 		}

@@ -113,6 +113,8 @@ On a matching entity, the form opens in a dialog with prefilled fields locked. A
 
 The lock is a convenience, not a security control: the engine checks every run the same way.
 
+The tab shows only on entities with a workflow for them that the user may read, unless the catalog's [`empty`](../catalog/docs/entity-pages.md#empty-tabs-and-cards) says to show it anyway, such as when workflows come and go and an empty tab is clearer than one that appears and disappears.
+
 ## Configuration
 
 | Key | Default | Description |

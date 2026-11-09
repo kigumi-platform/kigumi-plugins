@@ -392,3 +392,27 @@ func TestProtocol(t *testing.T) {
 		}
 	}
 }
+
+func TestPresence(t *testing.T) {
+	wd := newWorld(t)
+	wd.targeted = true
+	wd.s.applyConfig([]byte(tabConfig))
+	const path = "/_kigumi/cap/catalog-entity-ui.v1/presence?entity="
+	for ref, want := range map[string]string{
+		"component:default/receipts": `{"items":{"workflows":{"present":true}}}`,
+		"component:default/db":       `{"items":{"workflows":{"present":false}}}`, // the tab matches it, no workflow does
+	} {
+		rec := wd.call("GET", path+ref, "", "")
+		if rec.Code != 200 || strings.TrimSpace(rec.Body.String()) != want {
+			t.Errorf("%s: %d %s, want %s", ref, rec.Code, rec.Body, want)
+		}
+	}
+	for ref, code := range map[string]int{"": 400, "nope": 400, "component:default/gone": 404} {
+		if rec := wd.call("GET", path+ref, "", ""); rec.Code != code {
+			t.Errorf("%q: %d, want %d", ref, rec.Code, code)
+		}
+	}
+	if rec := wd.call("GET", "/_kigumi/cap/catalog-entity-ui.v1/extensions", "", ""); !strings.Contains(rec.Body.String(), `"presence":true`) {
+		t.Errorf("the tab does not declare presence: %s", rec.Body)
+	}
+}
