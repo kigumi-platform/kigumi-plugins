@@ -21,11 +21,16 @@ import (
 )
 
 const (
+	pluginName    = "auth-basic"
 	pluginVersion = "0.1.0"
 	defaultTTL    = 12 * time.Hour
-	defaultLabel  = "Username and password"
-	defaultIcon   = "lock"
-	maxBodyBytes  = 1 << 20
+	// revalidate is how often core asks whether a session still stands, so a
+	// removed user, a new password or new groups apply within it.
+	revalidate   = "15s"
+	coreTimeout  = 5 * time.Second
+	defaultLabel = "Username and password"
+	defaultIcon  = "lock"
+	maxBodyBytes = 1 << 20
 )
 
 // icons are the names an icon may have: those in the shell's sprite.
@@ -33,19 +38,24 @@ var icons = []string{"home", "list", "shield", "users", "user", "settings", "box
 	"database", "git-branch", "rocket", "chart", "key", "lock", "search", "server", "cloud", "file", "layers"}
 
 type config struct {
-	SessionTTL   time.Duration
-	SecureCookie bool
-	Label        string
-	Icon         string
+	SessionTTL time.Duration
+	Label      string
+	Icon       string
 }
 
 type server struct {
 	token     [sha256.Size]byte // sha256 of the bearer token, compared in constant time
 	store     *store
-	signer    *signer
+	key       []byte // makes password fingerprints
 	limiter   *limiter
 	dummyHash []byte
 	mux       *http.ServeMux
+
+	// core is core's local URL, which sign-ins are handed to with
+	// coreToken, this plugin's token.
+	core      string
+	coreToken string
+	client    *http.Client
 
 	mu  sync.RWMutex
 	cfg *config // nil until configured
@@ -72,15 +82,18 @@ func newServer(token, dataDir string) (*server, error) {
 	s := &server{
 		token:     sha256.Sum256([]byte(token)),
 		store:     newStore(dataDir),
-		signer:    &signer{key: key, now: time.Now},
+		key:       key,
 		limiter:   newLimiter(),
 		dummyHash: dummy,
+		coreToken: token,
+		client:    &http.Client{Timeout: coreTimeout},
 	}
 	s.mux = http.NewServeMux()
 	s.mux.HandleFunc("GET /_kigumi/manifest", s.handleManifest)
 	s.mux.HandleFunc("GET /_kigumi/health", s.handleHealth)
 	s.mux.HandleFunc("PUT /_kigumi/config", s.handleConfig)
 	s.mux.HandleFunc("POST /_kigumi/cap/auth.v1/authenticate", s.handleAuthenticate)
+	s.mux.HandleFunc("POST /_kigumi/cap/auth.v1/session", s.handleSession)
 	s.mux.HandleFunc("/", s.serveUI)
 	return s, nil
 }
@@ -115,10 +128,9 @@ func writeJSON(w http.ResponseWriter, code int, v any) {
 
 func parseConfig(raw []byte) (*config, error) {
 	var in struct {
-		SessionTTL   *string `json:"sessionTTL"`
-		SecureCookie *bool   `json:"secureCookie"`
-		Label        *string `json:"label"`
-		Icon         *string `json:"icon"`
+		SessionTTL *string `json:"sessionTTL"`
+		Label      *string `json:"label"`
+		Icon       *string `json:"icon"`
 	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
@@ -135,9 +147,6 @@ func parseConfig(raw []byte) (*config, error) {
 			return nil, fmt.Errorf("invalid sessionTTL %q: want a positive Go duration such as 12h", *in.SessionTTL)
 		}
 		c.SessionTTL = d
-	}
-	if in.SecureCookie != nil {
-		c.SecureCookie = *in.SecureCookie
 	}
 	if in.Label != nil {
 		if n := utf8.RuneCountInString(*in.Label); n < 1 || n > 64 {
@@ -205,23 +214,21 @@ func (s *server) handleManifest(w http.ResponseWriter, r *http.Request) {
 		"apiVersion":  "kigumi/v1",
 		"name":        "auth-basic",
 		"version":     pluginVersion,
-		"description": "Username and password login with signed session cookies and HTTP Basic for API clients",
+		"description": "Username and password sign-in, with sessions kept by core, and HTTP Basic for API clients",
 		"provides":    []string{"auth.v1"},
 		"mount":       "/auth",
 		"runtime":     map[string]any{"localFs": true},
-		"ui":          map[string]any{"entry": "/login", "logout": "/logout"},
-		// Core asks this plugin about requests that carry its cookie, or an
-		// Authorization header (HTTP Basic), and strips the cookie from
-		// requests to other plugins.
-		"auth": map[string]any{"label": label, "icon": icon, "cookies": []string{cookieName}, "anonymous": false},
+		"ui":          map[string]any{"entry": "/login"},
+		// Core keeps the sessions this plugin signs users in to, and asks it
+		// about requests with an Authorization header (HTTP Basic).
+		"auth": map[string]any{"label": label, "icon": icon, "anonymous": false, "sessions": "core", "revalidate": revalidate},
 		"configSchema": map[string]any{
 			"type":                 "object",
 			"additionalProperties": false,
 			"properties": map[string]any{
-				"sessionTTL":   map[string]any{"type": "string", "default": "12h", "description": "Session lifetime as a Go duration, e.g. 12h"},
-				"secureCookie": map[string]any{"type": "boolean", "default": false, "description": "Mark the session cookie Secure; set true behind HTTPS"},
-				"label":        map[string]any{"type": "string", "minLength": 1, "maxLength": 64, "default": defaultLabel, "description": "Text of this login's button on the sign-in chooser"},
-				"icon":         map[string]any{"type": "string", "enum": icons, "default": defaultIcon, "description": "Icon of this login on the sign-in chooser"},
+				"sessionTTL": map[string]any{"type": "string", "default": "12h", "description": "How long a sign-in lasts at most, as a Go duration, e.g. 12h; core's auth.sessions.maxAge applies too"},
+				"label":      map[string]any{"type": "string", "minLength": 1, "maxLength": 64, "default": defaultLabel, "description": "Text of this login's button on the sign-in chooser"},
+				"icon":       map[string]any{"type": "string", "enum": icons, "default": defaultIcon, "description": "Icon of this login on the sign-in chooser"},
 			},
 		},
 	})
@@ -259,21 +266,13 @@ func isJSONObject(b []byte) bool {
 	return len(b) > 0 && b[0] == '{'
 }
 
-// identify resolves the forwarded Cookie and Authorization headers to a user, or nil.
+// identify resolves the forwarded Authorization header (HTTP Basic) to a
+// user, or nil. Browsers sign in through core, which keeps their sessions.
 func (s *server) identify(headers map[string][]string) *User {
-	var cookies, authz []string
+	var authz []string
 	for k, v := range headers {
-		switch strings.ToLower(k) {
-		case "cookie":
-			cookies = append(cookies, v...)
-		case "authorization":
+		if strings.EqualFold(k, "authorization") {
 			authz = append(authz, v...)
-		}
-	}
-	if sp, ok := s.signer.fromCookies(cookies); ok {
-		// Groups come from the store now, so removal and group changes apply quickly.
-		if u, ok := s.store.lookup(sp.Sub); ok && s.sessionCurrent(sp, u) {
-			return &u
 		}
 	}
 	r := http.Request{Header: http.Header{"Authorization": authz}}
@@ -285,18 +284,30 @@ func (s *server) identify(headers map[string][]string) *User {
 	return nil
 }
 
-// sessionCurrent reports whether a signed session still matches the user's current
-// password and the configured TTL, so a password change or a lowered sessionTTL
-// ends sessions already issued.
-func (s *server) sessionCurrent(sp sessionPayload, u User) bool {
-	cfg := s.config()
-	if cfg == nil || sp.Iat == 0 || sp.Pwf == "" {
-		return false
+// handleSession answers core's session check: a session stands while its
+// user exists with the password it signed in with (externalId is that
+// password's fingerprint), and has the user's groups now.
+func (s *server) handleSession(w http.ResponseWriter, r *http.Request) {
+	if s.config() == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": map[string]string{"code": "not_configured", "message": "the plugin has not received its configuration yet"}})
+		return
 	}
-	if subtle.ConstantTimeCompare([]byte(sp.Pwf), []byte(s.signer.fingerprint(u.PasswordHash))) != 1 {
-		return false
+	var req struct {
+		Sub        string `json:"sub"`
+		ExternalID string `json:"externalId"`
 	}
-	return s.signer.now().Unix() < sp.Iat+int64(cfg.SessionTTL/time.Second)
+	raw, err := io.ReadAll(io.LimitReader(r.Body, maxBodyBytes))
+	if err != nil || !isJSONObject(raw) || json.Unmarshal(raw, &req) != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": map[string]string{"code": "bad_request", "message": "body must be a JSON object"}})
+		return
+	}
+	var id *identity
+	if name, ok := strings.CutPrefix(req.Sub, "user:default/"); ok {
+		if u, ok := s.store.lookup(name); ok && subtle.ConstantTimeCompare([]byte(req.ExternalID), []byte(fingerprint(s.key, u.PasswordHash))) == 1 {
+			id = &identity{Sub: u.Username, Groups: u.Groups}
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"identity": id})
 }
 
 // logName is the form of a typed username that the limiter counts and logs

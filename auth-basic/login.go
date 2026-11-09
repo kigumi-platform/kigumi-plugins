@@ -1,10 +1,18 @@
 package main
 
 import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
 	"html/template"
+	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"strings"
+	"time"
 )
 
 const defaultPrefix = "/auth"
@@ -24,11 +32,12 @@ var loginTmpl = template.Must(template.New("login").Parse(`<!doctype html>
 <div><h1>Sign in to <span data-k-title>kigumi</span></h1>
 <p class="k-muted">Enter your username and password</p></div>
 {{if .Error}}<p class="k-error" role="alert">invalid username or password</p>{{end}}
+{{if .Unavailable}}<p class="k-error" role="alert">Sign-in is unavailable right now. Try again shortly.</p>{{end}}
 <label>Username
 <input id="username" name="username" value="{{.Username}}" autocomplete="username" autofocus required></label>
 <label>Password
 <input id="password" name="password" type="password" autocomplete="current-password" required></label>
-<input type="hidden" name="next" value="{{.Next}}">
+<input type="hidden" name="login" value="{{.Login}}">
 <button type="submit">Sign in</button>
 <a data-k-logins hidden>Other ways to sign in</a>
 </form>
@@ -38,10 +47,11 @@ var loginTmpl = template.Must(template.New("login").Parse(`<!doctype html>
 `))
 
 type loginView struct {
-	Action   string
-	Next     string
-	Username string
-	Error    bool
+	Action      string
+	Login       string // core's id for the sign-in
+	Username    string
+	Error       bool
+	Unavailable bool
 }
 
 // safeNext returns next if it is a local absolute path, else "/".
@@ -70,7 +80,6 @@ func mountPrefix(r *http.Request) string {
 
 func (s *server) renderLogin(w http.ResponseWriter, r *http.Request, code int, v loginView) {
 	v.Action = mountPrefix(r) + "/login"
-	v.Next = safeNext(v.Next)
 	h := w.Header()
 	h.Set("Content-Type", "text/html; charset=utf-8")
 	h.Set("Cache-Control", "no-store")
@@ -81,33 +90,28 @@ func (s *server) renderLogin(w http.ResponseWriter, r *http.Request, code int, v
 }
 
 // serveUI routes UI requests by their path relative to the mount, so the
-// plugin works under any mount; core forwards paths unchanged.
+// plugin works under any mount; core forwards paths unchanged. Signing out
+// is core's (/_kigumi/logout), which keeps the sessions.
 func (s *server) serveUI(w http.ResponseWriter, r *http.Request) {
 	rest, ok := strings.CutPrefix(r.URL.Path, mountPrefix(r))
-	var allowed string
-	var h http.HandlerFunc
 	switch {
-	case !ok:
-	case rest == "/login" && r.Method == http.MethodGet:
-		h = s.handleLoginForm
-	case rest == "/login" && r.Method == http.MethodPost:
-		h = s.handleLoginSubmit
-	case rest == "/logout" && r.Method == http.MethodPost:
-		h = s.handleLogout
-	case rest == "/login":
-		allowed = "GET, POST"
-	case rest == "/logout":
-		allowed = http.MethodPost
-	}
-	switch {
-	case h != nil:
-		h(w, r)
-	case allowed != "":
-		w.Header().Set("Allow", allowed)
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-	default:
+	case !ok || rest != "/login":
 		http.NotFound(w, r)
+	case r.Method == http.MethodGet:
+		s.handleLoginForm(w, r)
+	case r.Method == http.MethodPost:
+		s.handleLoginSubmit(w, r)
+	default:
+		w.Header().Set("Allow", "GET, POST")
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 	}
+}
+
+// startLogin sends the browser to core to start a sign-in, which comes back
+// to the form with core's login id; next is where to go once signed in.
+func startLogin(w http.ResponseWriter, r *http.Request, next string) {
+	w.Header().Set("Cache-Control", "no-store")
+	http.Redirect(w, r, "/_kigumi/login?provider="+pluginName+"&next="+url.QueryEscape(safeNext(next)), http.StatusSeeOther)
 }
 
 func (s *server) handleLoginForm(w http.ResponseWriter, r *http.Request) {
@@ -115,7 +119,12 @@ func (s *server) handleLoginForm(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "not configured", http.StatusServiceUnavailable)
 		return
 	}
-	s.renderLogin(w, r, http.StatusOK, loginView{Next: r.URL.Query().Get("next")})
+	login := r.URL.Query().Get("login")
+	if login == "" {
+		startLogin(w, r, r.URL.Query().Get("next"))
+		return
+	}
+	s.renderLogin(w, r, http.StatusOK, loginView{Login: login})
 }
 
 func (s *server) handleLoginSubmit(w http.ResponseWriter, r *http.Request) {
@@ -129,25 +138,71 @@ func (s *server) handleLoginSubmit(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "bad request", http.StatusBadRequest)
 		return
 	}
-	username, password, next := r.PostForm.Get("username"), r.PostForm.Get("password"), safeNext(r.PostForm.Get("next"))
+	username, password, login := r.PostForm.Get("username"), r.PostForm.Get("password"), r.PostForm.Get("login")
+	if login == "" {
+		startLogin(w, r, "/")
+		return
+	}
 	u, ok := s.checkPassword(username, password)
 	if !ok {
 		slog.WarnContext(r.Context(), "sign-in failed", "user", logName(username))
-		s.renderLogin(w, r, http.StatusUnauthorized, loginView{Next: next, Username: username, Error: true})
+		s.renderLogin(w, r, http.StatusUnauthorized, loginView{Login: login, Username: username, Error: true})
 		return
 	}
-	http.SetCookie(w, sessionCookie(s.signer.sign(u.Username, u.PasswordHash, cfg.SessionTTL), cfg.SessionTTL, cfg.SecureCookie))
+	redirect, err := s.handOver(r.Context(), login, u, cfg)
+	switch {
+	case errors.Is(err, errLoginGone):
+		// The sign-in expired while the form was open: start again.
+		startLogin(w, r, "/")
+		return
+	case err != nil:
+		slog.ErrorContext(r.Context(), "cannot hand the sign-in to core", "user", u.Username, "err", err)
+		s.renderLogin(w, r, http.StatusBadGateway, loginView{Login: login, Username: username, Unavailable: true})
+		return
+	}
 	slog.InfoContext(r.Context(), "signed in", "user", u.Username)
-	w.Header().Set("Location", next)
+	w.Header().Set("Location", redirect)
 	w.WriteHeader(http.StatusSeeOther)
 }
 
-func (s *server) handleLogout(w http.ResponseWriter, r *http.Request) {
-	secure := false
-	if cfg := s.config(); cfg != nil {
-		secure = cfg.SecureCookie
+// errLoginGone is core's answer for a sign-in it no longer has.
+var errLoginGone = errors.New("the sign-in expired")
+
+// handOver tells core that u signed in for its sign-in login, and returns
+// where to send the browser, where core starts the session. The password's
+// fingerprint goes along, so that core's session checks end the session
+// when the password changes.
+func (s *server) handOver(ctx context.Context, login string, u *User, cfg *config) (string, error) {
+	if s.core == "" {
+		return "", errors.New("KIGUMI_CORE is not set")
 	}
-	http.SetCookie(w, clearCookie(secure))
-	w.Header().Set("Location", "/")
-	w.WriteHeader(http.StatusSeeOther)
+	body, _ := json.Marshal(map[string]any{
+		"login":      login,
+		"identity":   identity{Sub: u.Username, Groups: u.Groups},
+		"externalId": fingerprint(s.key, u.PasswordHash),
+		"notAfter":   time.Now().Add(cfg.SessionTTL).UTC().Format(time.RFC3339),
+	})
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.core+"/_kigumi/login/tickets", bytes.NewReader(body))
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("Authorization", "Bearer "+s.coreToken)
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := s.client.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	var out struct {
+		Redirect string `json:"redirect"`
+	}
+	switch {
+	case resp.StatusCode == http.StatusNotFound:
+		return "", errLoginGone
+	case resp.StatusCode != http.StatusCreated:
+		return "", fmt.Errorf("core answered %s", resp.Status)
+	case json.NewDecoder(io.LimitReader(resp.Body, maxBodyBytes)).Decode(&out) != nil || safeNext(out.Redirect) != out.Redirect:
+		return "", errors.New("core answered no redirect")
+	}
+	return out.Redirect, nil
 }

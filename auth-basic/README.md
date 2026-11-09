@@ -5,9 +5,9 @@ Username and password sign-in for [kigumi](https://kigumi.sadman.xyz/kigumi). Go
 ## Features
 
 - **Users managed from the command line,** applied within a second, no restart.
-- **Browser sign-in** with a session cookie, and **HTTP Basic** for scripts and CLIs.
+- **Browser sign-in,** with the session kept by kigumi itself (its `auth.sessions` settings), and **HTTP Basic** for scripts and CLIs.
 - **Brute-force protection:** a user name is locked for a minute after 5 failed attempts.
-- **Instant revocation:** changing a password or removing a user ends their sessions.
+- **Quick revocation:** changing a password or removing a user ends their sessions within 15 seconds, and group changes apply as quickly.
 - Passwords hashed with bcrypt.
 
 ## Quick start
@@ -16,8 +16,6 @@ Username and password sign-in for [kigumi](https://kigumi.sadman.xyz/kigumi). Go
 plugins:
   - name: auth-basic
     run: ./kigumi-plugins/auth-basic/bin/auth-basic
-    config:
-      secureCookie: true
 ```
 
 Create a user, using the plugin's data directory under kigumi's `dataDir`:
@@ -26,7 +24,7 @@ Create a user, using the plugin's data directory under kigumi's `dataDir`:
 auth-basic users add alice --groups admins --data-dir data/auth-basic
 ```
 
-Users sign in at `/auth/login`. Scripts can send credentials directly:
+Users sign in from kigumi's sign-in page and sign out from its menu. Scripts can send credentials directly:
 
 ```sh
 curl -u alice:secret https://kigumi.example.com/api/...
@@ -52,15 +50,14 @@ With `auth.users: catalog` in `kigumi.yml`, groups and profile come from catalog
 
 | Key | Default | Description |
 |---|---|---|
-| `secureCookie` | `false` | Set `true` behind HTTPS |
-| `sessionTTL` | `12h` | How long a sign-in lasts |
+| `sessionTTL` | `12h` | How long a sign-in lasts at most. kigumi's `auth.sessions` (idle timeout, maximum age) applies as well |
 | `label` | `Username and password` | Button text on the sign-in page |
 | `icon` | `lock` | Button [icon](../ui-shell/docs/plugin-pages.md#icons) |
 
 ## Security
 
-- Protect the data directory. `session.key` signs sessions, and `users.json` holds password hashes.
-- Delete `session.key` to sign everyone out.
+- Protect the data directory. `users.json` holds password hashes, and `session.key` ties each session to the password it signed in with.
+- Delete `session.key` and restart the plugin to sign everyone out within 15 seconds.
 - Use the CLI, not a text editor, to change users. It writes safely while kigumi runs.
 - Lockouts are kept in memory and reset when the plugin restarts.
 

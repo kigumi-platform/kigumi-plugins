@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -51,7 +50,6 @@ func newUnconfiguredEnv(t *testing.T) *testEnv {
 	}
 	env := &testEnv{t: t, s: s, dir: dir, now: time.Unix(1_700_000_000, 0)}
 	clock := func() time.Time { return env.now }
-	s.signer.now = clock
 	s.limiter.now = clock
 	s.store.now = clock
 	return env
@@ -80,9 +78,9 @@ func TestTokenRequiredOnEveryPath(t *testing.T) {
 		{"GET", "/_kigumi/health"},
 		{"PUT", "/_kigumi/config"},
 		{"POST", "/_kigumi/cap/auth.v1/authenticate"},
+		{"POST", "/_kigumi/cap/auth.v1/session"},
 		{"GET", "/auth/login"},
 		{"POST", "/auth/login"},
-		{"POST", "/auth/logout"},
 		{"GET", "/auth/anything"},
 		{"GET", "/"},
 	}
@@ -122,7 +120,7 @@ func TestManifest(t *testing.T) {
 		t.Errorf("runtime %v", m["runtime"])
 	}
 	ui, _ := m["ui"].(map[string]any)
-	if ui["entry"] != "/login" || ui["nav"] != nil || ui["logout"] != "/logout" {
+	if ui["entry"] != "/login" || ui["nav"] != nil || ui["logout"] != nil {
 		t.Errorf("ui %v", m["ui"])
 	}
 	if m["description"] == "" || m["description"] == nil {
@@ -134,17 +132,15 @@ func TestManifest(t *testing.T) {
 	}
 	props, _ := schema["properties"].(map[string]any)
 	ttl, _ := props["sessionTTL"].(map[string]any)
-	sec, _ := props["secureCookie"].(map[string]any)
 	label, _ := props["label"].(map[string]any)
-	if ttl["type"] != "string" || ttl["default"] != "12h" || sec["type"] != "boolean" || sec["default"] != false || len(props) != 4 {
+	if ttl["type"] != "string" || ttl["default"] != "12h" || len(props) != 3 {
 		t.Errorf("props %v", props)
 	}
 	if label["type"] != "string" || label["default"] != "Username and password" || label["maxLength"] != float64(64) {
 		t.Errorf("label schema %v", label)
 	}
 	auth, _ := m["auth"].(map[string]any)
-	cookies, _ := auth["cookies"].([]any)
-	if auth["label"] != "Username and password" || auth["anonymous"] != false || len(cookies) != 1 || cookies[0] != "kigumi_session" {
+	if auth["label"] != "Username and password" || auth["anonymous"] != false || auth["cookies"] != nil || auth["sessions"] != "core" || auth["revalidate"] != "15s" {
 		t.Errorf("auth %v", m["auth"])
 	}
 }
@@ -188,7 +184,7 @@ func TestHealthAndConfig(t *testing.T) {
 	if rec := env.do("GET", "/_kigumi/health", "", nil); rec.Code != 503 {
 		t.Fatalf("health before config: %d", rec.Code)
 	}
-	for _, bad := range []string{`{"sessionTTL":"soon"}`, `{"sessionTTL":"-1h"}`, `{"sessionTTL":"0s"}`, `{"sessionTTL":12}`, `{"secureCookie":"yes"}`, `{"label":""}`, `{"label":"` + strings.Repeat("x", 65) + `"}`, `{"label":5}`, `{"users":[]}`, `not json`, `[]`, ``} {
+	for _, bad := range []string{`{"sessionTTL":"soon"}`, `{"sessionTTL":"-1h"}`, `{"sessionTTL":"0s"}`, `{"sessionTTL":12}`, `{"secureCookie":true}`, `{"label":""}`, `{"label":"` + strings.Repeat("x", 65) + `"}`, `{"label":5}`, `{"users":[]}`, `not json`, `[]`, ``} {
 		if rec := env.do("PUT", "/_kigumi/config", bad, nil); rec.Code != 400 {
 			t.Errorf("config %q: %d", bad, rec.Code)
 		}
@@ -196,7 +192,7 @@ func TestHealthAndConfig(t *testing.T) {
 	if rec := env.do("GET", "/_kigumi/health", "", nil); rec.Code != 503 {
 		t.Fatalf("invalid config made it ready: %d", rec.Code)
 	}
-	if rec := env.do("PUT", "/_kigumi/config", `{"sessionTTL":"2h","secureCookie":true}`, nil); rec.Code != 204 {
+	if rec := env.do("PUT", "/_kigumi/config", `{"sessionTTL":"2h"}`, nil); rec.Code != 204 {
 		t.Fatalf("valid config: %d", rec.Code)
 	}
 	if rec := env.do("GET", "/_kigumi/health", "", nil); rec.Code != 200 {
@@ -204,14 +200,14 @@ func TestHealthAndConfig(t *testing.T) {
 	}
 	// A rejected update does not disturb the applied config.
 	env.do("PUT", "/_kigumi/config", `{"sessionTTL":"x"}`, nil)
-	if env.s.config().SessionTTL != 2*time.Hour || !env.s.config().SecureCookie {
+	if env.s.config().SessionTTL != 2*time.Hour {
 		t.Fatalf("config %+v", env.s.config())
 	}
 	// Defaults.
 	if err := env.s.applyConfig([]byte(`{}`)); err != nil {
 		t.Fatal(err)
 	}
-	if c := env.s.config(); c.SessionTTL != 12*time.Hour || c.SecureCookie || c.Label != "Username and password" {
+	if c := env.s.config(); c.SessionTTL != 12*time.Hour || c.Label != "Username and password" {
 		t.Fatalf("defaults %+v", c)
 	}
 }
@@ -311,78 +307,72 @@ func TestAuthenticateBasicLockout(t *testing.T) {
 	}
 }
 
-func (e *testEnv) loginCookie() string {
+// session asks the server's session check about alice's session made with
+// password hash hash.
+func (e *testEnv) session(sub, externalID string) (int, string) {
 	e.t.Helper()
-	rec := e.do("POST", "/auth/login", url.Values{"username": {"alice"}, "password": {"wonderland1"}}.Encode(), map[string]string{"Content-Type": "application/x-www-form-urlencoded"})
-	if rec.Code != 303 {
-		e.t.Fatalf("login %d", rec.Code)
+	b, _ := json.Marshal(map[string]string{"sub": sub, "externalId": externalID})
+	rec := e.do("POST", "/_kigumi/cap/auth.v1/session", string(b), nil)
+	return rec.Code, strings.TrimSpace(rec.Body.String())
+}
+
+func (e *testEnv) aliceFingerprint() string {
+	u, _ := e.s.store.lookup("alice")
+	return fingerprint(e.s.key, u.PasswordHash)
+}
+
+func TestSessionCheck(t *testing.T) {
+	env := newTestEnv(t)
+	fp := env.aliceFingerprint()
+	if code, body := env.session("user:default/alice", fp); code != 200 || body != `{"identity":{"sub":"alice","groups":["dev"]}}` {
+		t.Fatalf("%d %s", code, body)
 	}
-	for _, c := range rec.Result().Cookies() {
-		if c.Name == "kigumi_session" {
-			return c.Name + "=" + c.Value
+	for _, c := range []struct{ sub, ext string }{
+		{"user:default/alice", ""},
+		{"user:default/alice", "other"},
+		{"user:other/alice", fp},
+		{"alice", fp},
+		{"user:default/bob", fp},
+	} {
+		if code, body := env.session(c.sub, c.ext); code != 200 || body != `{"identity":null}` {
+			t.Errorf("%+v: %d %s", c, code, body)
 		}
 	}
-	e.t.Fatal("no cookie")
-	return ""
-}
-
-func TestAuthenticateCookie(t *testing.T) {
-	env := newTestEnv(t)
-	cookie := env.loginCookie()
-	code, r, raw := env.authenticate(map[string][]string{"Cookie": {"a=b; " + cookie}})
-	if code != 200 || r.Identity == nil || r.Identity.Sub != "alice" || r.Identity.Groups[0] != "dev" {
-		t.Fatalf("%d %s", code, raw)
+	if rec := env.do("POST", "/_kigumi/cap/auth.v1/session", `[]`, nil); rec.Code != 400 {
+		t.Errorf("bad body: %d", rec.Code)
+	}
+	if rec := newUnconfiguredEnv(t).do("POST", "/_kigumi/cap/auth.v1/session", `{}`, nil); rec.Code != 503 {
+		t.Errorf("before config: %d", rec.Code)
 	}
 }
 
-func TestAuthenticateCookieBeatsBadBasic(t *testing.T) {
+func TestSessionCheckTracksGroups(t *testing.T) {
 	env := newTestEnv(t)
-	cookie := env.loginCookie()
-	_, r, _ := env.authenticate(map[string][]string{"Cookie": {cookie}, "Authorization": {basic("alice", "wrong-password")}})
-	if r.Identity == nil {
-		t.Fatal("valid cookie ignored")
-	}
-}
-
-func TestAuthenticateGroupsOmittedWhenEmptyAndTrackChanges(t *testing.T) {
-	env := newTestEnv(t)
-	cookie := env.loginCookie()
+	fp := env.aliceFingerprint()
 	if err := updateUsers(env.dir, func(f *userFile) error { f.Users[0].Groups = []string{}; return nil }); err != nil {
 		t.Fatal(err)
 	}
 	env.now = env.now.Add(2 * time.Second)
-	_, _, raw := env.authenticate(map[string][]string{"Cookie": {cookie}})
-	if strings.Contains(raw, "groups") || !strings.Contains(raw, `"sub":"alice"`) {
-		t.Fatalf("%s", raw)
+	if _, body := env.session("user:default/alice", fp); body != `{"identity":{"sub":"alice"}}` {
+		t.Fatalf("%s", body)
 	}
 }
 
-func TestAuthenticateRemovedUserSessionInvalid(t *testing.T) {
+func TestSessionCheckEndsWithUser(t *testing.T) {
 	env := newTestEnv(t)
-	cookie := env.loginCookie()
+	fp := env.aliceFingerprint()
 	if err := updateUsers(env.dir, func(f *userFile) error { f.Users = nil; return nil }); err != nil {
 		t.Fatal(err)
 	}
 	env.now = env.now.Add(2 * time.Second)
-	_, r, _ := env.authenticate(map[string][]string{"Cookie": {cookie}})
-	if r.Identity != nil {
-		t.Fatal("session for removed user accepted")
+	if _, body := env.session("user:default/alice", fp); body != `{"identity":null}` {
+		t.Fatalf("removed user: %s", body)
 	}
 }
 
-func TestAuthenticateExpiredSession(t *testing.T) {
+func TestSessionCheckEndsWithPassword(t *testing.T) {
 	env := newTestEnv(t)
-	cookie := env.loginCookie()
-	env.now = env.now.Add(12*time.Hour + time.Second)
-	_, r, _ := env.authenticate(map[string][]string{"Cookie": {cookie}})
-	if r.Identity != nil {
-		t.Fatal("expired session accepted")
-	}
-}
-
-func TestAuthenticatePasswordChangeInvalidatesSession(t *testing.T) {
-	env := newTestEnv(t)
-	cookie := env.loginCookie()
+	fp := env.aliceFingerprint()
 	hash, err := bcrypt.GenerateFromPassword([]byte("new-password1"), bcryptCost)
 	if err != nil {
 		t.Fatal(err)
@@ -391,36 +381,16 @@ func TestAuthenticatePasswordChangeInvalidatesSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	env.now = env.now.Add(2 * time.Second)
-	_, r, _ := env.authenticate(map[string][]string{"Cookie": {cookie}})
-	if r.Identity != nil {
-		t.Fatal("session survived a password change")
+	if _, body := env.session("user:default/alice", fp); body != `{"identity":null}` {
+		t.Fatalf("after a password change: %s", body)
 	}
 }
 
-func TestAuthenticateLoweredTTLInvalidatesSession(t *testing.T) {
+// Browsers sign in through core: a cookie means nothing to authenticate.
+func TestAuthenticateIgnoresCookies(t *testing.T) {
 	env := newTestEnv(t)
-	cookie := env.loginCookie()
-	env.now = env.now.Add(2 * time.Hour)
-	if _, r, _ := env.authenticate(map[string][]string{"Cookie": {cookie}}); r.Identity == nil {
-		t.Fatal("valid session rejected")
-	}
-	if err := env.s.applyConfig([]byte(`{"sessionTTL":"1h"}`)); err != nil {
-		t.Fatal(err)
-	}
-	if _, r, _ := env.authenticate(map[string][]string{"Cookie": {cookie}}); r.Identity != nil {
-		t.Fatal("session older than the lowered TTL accepted")
-	}
-}
-
-func TestAuthenticateOldFormatCookieRejected(t *testing.T) {
-	env := newTestEnv(t)
-	payload, _ := json.Marshal(map[string]any{"sub": "alice", "exp": env.now.Add(time.Hour).Unix()})
-	tok := b64.EncodeToString(payload) + "." + b64.EncodeToString(env.s.signer.mac(payload))
-	if _, ok := env.s.signer.verify(tok); !ok {
-		t.Fatal("test cookie should be correctly signed")
-	}
-	if _, r, _ := env.authenticate(map[string][]string{"Cookie": {"kigumi_session=" + tok}}); r.Identity != nil {
-		t.Fatal("cookie without iat and pwf accepted")
+	if _, r, _ := env.authenticate(map[string][]string{"Cookie": {"kigumi_session=x; kigumi_sid=y"}}); r.Identity != nil {
+		t.Fatal("a cookie signed in")
 	}
 }
 
