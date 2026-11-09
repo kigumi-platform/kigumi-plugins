@@ -14,6 +14,7 @@
   td { vertical-align: middle; }
   td time { white-space: nowrap; }
   #admin { margin-top: 2.5rem; }
+  #theirs-title .ref { margin-left: 0.5rem; font-size: 0.85rem; font-weight: 400; }
 </style>
 </head>
 <body>
@@ -32,7 +33,7 @@
   <section id="admin" hidden>
     <h2>Another user's sessions</h2>
     <form class="k-toolbar" id="find" method="get">
-      <input type="search" name="user" placeholder="User, such as user:default/alice" aria-label="User" required autocomplete="off">
+      <kigumi-entity-picker kind="User"><input type="search" name="user" placeholder="Find a user by name, email or ref" aria-label="User" required autocomplete="off"></kigumi-entity-picker>
       <button type="submit" class="secondary">Show sessions</button>
     </form>
     <div id="theirs" hidden>
@@ -158,6 +159,22 @@
       }
     }
 
+    const isPath = (p) => typeof p === "string" && p.startsWith("/") && !p.startsWith("//");
+
+    // catalogUser is the catalog's User entity for a full ref, or null when
+    // there is no catalog, no such user, or the signed-in user may not read it.
+    async function catalogUser(ref) {
+      const m = /^user:([^/]+)\/(.+)$/.exec(ref);
+      if (!m) return null;
+      try {
+        const res = await fetch("/api/_cap/catalog.v1/entities/user/" + encodeURIComponent(m[1]) + "/" + encodeURIComponent(m[2]),
+          { headers: { Accept: "application/json" }, credentials: "same-origin" });
+        return res.ok ? await res.json() : null;
+      } catch {
+        return null;
+      }
+    }
+
     async function loadTheirs() {
       const user = new URLSearchParams(location.search).get("user");
       if (!user) return;
@@ -174,7 +191,15 @@
         return;
       }
       const ref = String(r.body.user);
-      $("theirs-title").textContent = ref;
+      // The user as the catalog has them, read as the signed-in user, so
+      // only when they may see that user: the display name, and whether the
+      // profile page core names exists.
+      const entity = await catalogUser(ref);
+      const name = String(entity?.spec?.profile?.displayName || r.body.name || "");
+      const label = name || ref;
+      const profile = entity && isPath(r.body.profile) ? r.body.profile : null;
+      $("theirs-title").replaceChildren(...[profile ? el("a", { href: profile }, label) : label,
+        name ? el("span", { class: "k-muted ref" }, ref) : null].filter(Boolean));
       const items = r.body.items;
       status.textContent = items.length ? "" : "No sessions.";
       table.hidden = !items.length;
@@ -182,16 +207,22 @@
       const all = $("everywhere");
       all.hidden = !items.length;
       all.onclick = async () => {
-        if (!confirm("Sign " + ref + " out on every device?")) return;
+        const ok = await shell.confirm({ title: "Sign " + label + " out everywhere?",
+          message: "This ends " + (items.length === 1 ? "their only session" : "all " + items.length + " of their sessions") + ". They can sign in again.",
+          confirm: "Sign out everywhere", tone: "danger" });
+        if (!ok) return;
         all.disabled = true;
         const res = await api("DELETE", "?user=" + encodeURIComponent(ref));
         all.disabled = false;
         if (res.status !== 200) { failed(res); return; }
-        shell.notify("Signed " + ref + " out on " + res.body.ended + " device" + (res.body.ended === 1 ? "" : "s") + ".", "ok");
+        shell.notify("Signed " + label + " out on " + res.body.ended + " device" + (res.body.ended === 1 ? "" : "s") + ".", "ok");
         loadTheirs();
         loadMine();
       };
     }
+
+    // Picking a user is the whole choice: show their sessions straight away.
+    $("find").addEventListener("kigumi:pick", () => $("find").requestSubmit());
 
     loadMine();
   </script>

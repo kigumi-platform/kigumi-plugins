@@ -507,6 +507,36 @@ class KigumiShell extends HTMLElement {
     setTimeout(() => toast.remove(), 5000);
   }
 
+  /** Asks a question in a modal dialog and resolves with whether the user
+   * agreed: false for Cancel or Escape. Options: title, message (required),
+   * confirm (the agreeing button's label, default "OK"), tone ("danger" for
+   * one that destroys or cannot be undone; then Cancel has the focus, so
+   * Enter does not agree). */
+  confirm({ title = "", message, confirm = "OK", tone } = {}) {
+    return new Promise((resolve) => {
+      const no = h("button", { type: "button", class: "secondary" }, "Cancel");
+      const yes = h("button", { type: "button", class: tone === "danger" ? "danger" : null }, String(confirm));
+      const head = title ? h("header", {}, h("h2", { id: "k-confirm-title" }, String(title))) : null;
+      const text = h("p", { id: "k-confirm-message" }, String(message ?? ""));
+      const dlg = h("dialog", { class: "k-dialog", role: "alertdialog", "aria-describedby": "k-confirm-message",
+        "aria-labelledby": title ? "k-confirm-title" : null }, head, text, h("footer", {}, no, yes));
+      const answer = (v) => {
+        dlg.close();
+        dlg.remove();
+        resolve(v);
+      };
+      no.addEventListener("click", () => answer(false));
+      yes.addEventListener("click", () => answer(true));
+      dlg.addEventListener("cancel", (e) => {
+        e.preventDefault();
+        answer(false);
+      });
+      document.body.append(dlg);
+      dlg.showModal();
+      (tone === "danger" ? no : yes).focus();
+    });
+  }
+
   // The shadow root styles itself with a <style> tag, so any sheet adopted
   // into it belongs to a library inside a page that found its style root
   // through the slot (CodeMirror does). Those rules cannot reach the slotted
@@ -797,3 +827,178 @@ class KigumiShell extends HTMLElement {
 }
 
 if (!customElements.get("kigumi-shell")) customElements.define("kigumi-shell", KigumiShell);
+
+// ---- entity picker ----
+
+// pickable is what a picker shows of a catalog entity: its ref and names,
+// or null for something that is not one.
+function pickable(e) {
+  const md = e?.metadata;
+  if (typeof e?.kind !== "string" || typeof md?.name !== "string") return null;
+  const namespace = typeof md.namespace === "string" && md.namespace ? md.namespace : "default";
+  const str = (v) => (typeof v === "string" && v ? v : undefined);
+  return {
+    ref: `${e.kind}:${namespace}/${md.name}`.toLowerCase(), kind: e.kind, namespace, name: md.name,
+    title: str(md.title), displayName: str(e.spec?.profile?.displayName),
+  };
+}
+
+// <kigumi-entity-picker kind="User"><input name="owner"></kigumi-entity-picker>
+// suggests catalog entities as one types in the input it wraps, from the
+// catalog.v1 search browsers reach at /api/_cap/catalog.v1, which finds only
+// what the user may read. Picking one puts its ref in the input, which stays a plain input
+// otherwise: one can type a ref, and without a catalog (404) or before this
+// script runs it is just a text field. Optional attributes: kind, namespace,
+// limit (default 8). It fires kigumi:pick with the entity as detail.
+const PICKER_DELAY = 150;
+let pickerIDs = 0;
+let catalogSearch = true; // false once core says there is no catalog
+
+class KigumiEntityPicker extends HTMLElement {
+  #input = null;
+  #list = null;
+  #items = [];
+  #active = -1;
+  #timer = 0;
+  #abort = null;
+
+  connectedCallback() {
+    const input = this.querySelector("input");
+    if (!input || this.#input) return;
+    this.#input = input;
+    const id = `k-picker-${++pickerIDs}`;
+    this.#list = h("ul", { id, role: "listbox", class: "k-picker-list", hidden: true });
+    this.append(this.#list);
+    input.setAttribute("role", "combobox");
+    input.setAttribute("aria-autocomplete", "list");
+    input.setAttribute("aria-expanded", "false");
+    input.setAttribute("aria-controls", id);
+    input.setAttribute("autocomplete", "off");
+    input.addEventListener("input", this.#onInput);
+    input.addEventListener("keydown", this.#onKey);
+    input.addEventListener("blur", this.#onBlur);
+    // Keep the focus in the input while an option is clicked.
+    this.#list.addEventListener("pointerdown", (e) => e.preventDefault());
+    this.#list.addEventListener("click", this.#onClick);
+  }
+
+  disconnectedCallback() {
+    clearTimeout(this.#timer);
+    this.#abort?.abort();
+  }
+
+  #onInput = (e) => {
+    if (e.detail?.kigumiPick) return;
+    clearTimeout(this.#timer);
+    const q = this.#input.value.trim();
+    if (!q || !catalogSearch) {
+      this.#abort?.abort();
+      this.#close();
+      return;
+    }
+    this.#timer = setTimeout(() => this.#search(q), PICKER_DELAY);
+  };
+
+  async #search(q) {
+    this.#abort?.abort();
+    const abort = (this.#abort = new AbortController());
+    const params = new URLSearchParams({ q, limit: this.getAttribute("limit") || "8" });
+    for (const k of ["kind", "namespace"]) {
+      const v = this.getAttribute(k);
+      if (v) params.set(k, v);
+    }
+    let body;
+    try {
+      const res = await fetch(`/api/_cap/catalog.v1/entities?${params}`, {
+        credentials: "same-origin", headers: { Accept: "application/json" }, signal: abort.signal,
+      });
+      if (res.status === 404) catalogSearch = false;
+      if (!res.ok) throw new Error(String(res.status));
+      body = await res.json();
+    } catch {
+      if (!abort.signal.aborted) this.#close();
+      return;
+    }
+    if (abort.signal.aborted || this.#input.value.trim() !== q) return;
+    this.#show(Array.isArray(body?.items) ? body.items.map(pickable).filter(Boolean) : []);
+  }
+
+  #show(items) {
+    this.#items = items;
+    this.#active = -1;
+    if (!this.#items.length) {
+      this.#close();
+      return;
+    }
+    this.#list.replaceChildren(...this.#items.map((it, i) => {
+      const label = String(it.displayName || it.title || it.name || it.ref);
+      return h("li", { id: `${this.#list.id}-${i}`, role: "option", "aria-selected": "false", "data-i": i },
+        h("span", { class: "k-picker-label" }, label),
+        label === it.ref ? null : h("span", { class: "k-picker-ref" }, String(it.ref)));
+    }));
+    this.#list.hidden = false;
+    this.#input.setAttribute("aria-expanded", "true");
+  }
+
+  #close() {
+    this.#items = [];
+    this.#active = -1;
+    if (!this.#list) return;
+    this.#list.hidden = true;
+    this.#list.replaceChildren();
+    this.#input.setAttribute("aria-expanded", "false");
+    this.#input.removeAttribute("aria-activedescendant");
+  }
+
+  #move(to) {
+    const n = this.#items.length;
+    if (!n) return;
+    this.#active = (to + n) % n;
+    for (const li of this.#list.children) {
+      const on = Number(li.dataset.i) === this.#active;
+      li.setAttribute("aria-selected", String(on));
+      if (on) li.scrollIntoView({ block: "nearest" });
+    }
+    this.#input.setAttribute("aria-activedescendant", `${this.#list.id}-${this.#active}`);
+  }
+
+  #pick(i) {
+    const it = this.#items[i];
+    if (!it) return;
+    this.#close();
+    this.#input.value = it.ref;
+    this.#input.dispatchEvent(new CustomEvent("input", { bubbles: true, detail: { kigumiPick: true } }));
+    this.#input.dispatchEvent(new Event("change", { bubbles: true }));
+    this.dispatchEvent(new CustomEvent("kigumi:pick", { bubbles: true, detail: { ...it } }));
+  }
+
+  #onKey = (e) => {
+    const open = !this.#list.hidden;
+    if (e.key === "ArrowDown" && open) {
+      e.preventDefault();
+      this.#move(this.#active + 1);
+    } else if (e.key === "ArrowUp" && open) {
+      e.preventDefault();
+      this.#move(this.#active - 1);
+    } else if (e.key === "Enter" && open && this.#active >= 0) {
+      e.preventDefault(); // pick, without submitting the form
+      this.#pick(this.#active);
+    } else if (e.key === "Escape" && open) {
+      e.preventDefault();
+      this.#close();
+    }
+  };
+
+  #onClick = (e) => {
+    const li = e.target.closest("li[data-i]");
+    if (li) this.#pick(Number(li.dataset.i));
+  };
+
+  #onBlur = () => {
+    clearTimeout(this.#timer);
+    this.#abort?.abort();
+    this.#close();
+  };
+}
+
+if (!customElements.get("kigumi-entity-picker")) customElements.define("kigumi-entity-picker", KigumiEntityPicker);

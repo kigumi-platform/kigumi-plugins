@@ -27,7 +27,14 @@ On the element:
 | `user` | Promise of the signed-in user `{sub, name?, email?, groups, guest}`, or `null` (no user, `bare`, or `/_kigumi/me` failed) |
 | `nav` | Promise of the nav items `[{label, icon, order, path}]` in core's order, or `[]` on failure or with `bare` |
 | `notify(message, level)` | Shows a toast; `level` is `info` (default), `ok`, `warning` or `error` (or `danger`); hidden after 5 s |
+| `confirm({title, message, confirm, tone})` | Asks in a modal dialog; resolves `true` when the user agrees, `false` for Cancel or Escape. `confirm` labels the agreeing button (default `OK`); `tone: "danger"` styles it as destructive and focuses Cancel. Feature-detect it (`shell.confirm ? … : confirm(…)`) on older shells |
 | `theme` | `"system"`, `"light"` or `"dark"`; settable, stored in `localStorage` key `kigumi.theme` and applied as `<html data-theme>` |
+
+`shell.js` also defines `<kigumi-entity-picker>`, which suggests catalog entities as one types in the `<input>` it wraps, from the `catalog.v1` search browsers reach at `/api/_cap/catalog.v1/entities`: only entities the user may read, named by display name or title and ref. Picking one puts its ref in the input and fires `kigumi:pick` with `{ref, kind, namespace, name, title?, displayName?}`; `Enter` then picks instead of submitting the form. Attributes `kind`, `namespace` and `limit` (default 8) narrow the search. The input stays an ordinary field: a ref can be typed, and without a catalog it gets no suggestions.
+
+```html
+<kigumi-entity-picker kind="User"><input name="owner" placeholder="Find a user"></kigumi-entity-picker>
+```
 
 `user` and `nav` exist as soon as the element is defined:
 
