@@ -417,3 +417,33 @@ func TestKindLabels(t *testing.T) {
 		}
 	}
 }
+
+func TestPresence(t *testing.T) {
+	s, seen := fakes(t)
+	const path = "/_kigumi/cap/catalog-entity-ui.v1/presence?entity="
+	for _, tc := range []struct {
+		ref, id string
+		code    int
+		want    string
+	}{
+		{"component:default/receipts", "id", 200, `{"items":{"runs":{"present":true},"workflows":{"present":true}}}`},
+		{"component:default/receipts", "nobody", 200, `{"items":{"runs":{"present":false},"workflows":{"present":false}}}`}, // may not see runs
+		{"component:default/odd", "id", 200, `{"items":{"runs":{"present":false},"workflows":{"present":false}}}`},          // labels Dagu cannot filter by
+		{"component:default/receipts", "down", 503, ""},                                                                     // permissions unknown: shown
+		{"nope", "id", 400, ""},
+	} {
+		*seen = nil
+		rec := call(s, "GET", path+tc.ref, "", "X-Kigumi-Identity", tc.id)
+		if rec.Code != tc.code || tc.want != "" && strings.TrimSpace(rec.Body.String()) != tc.want {
+			t.Errorf("%s as %s: %d %s", tc.ref, tc.id, rec.Code, rec.Body)
+		}
+	}
+	call(s, "GET", path+"component:default/receipts", "", "X-Kigumi-Identity", "id")
+	if q := (*seen)[len(*seen)-1].URL.Query(); q.Get("limit") != "1" {
+		t.Errorf("asked Dagu for %s runs", q.Get("limit"))
+	}
+	rec := call(s, "GET", "/_kigumi/cap/catalog-entity-ui.v1/extensions", "", "Kigumi-Match", "not")
+	if strings.Count(rec.Body.String(), `"presence":true`) != 2 {
+		t.Errorf("extensions do not declare presence: %s", rec.Body)
+	}
+}

@@ -201,6 +201,7 @@ func extensionsFor(c *config, withNot bool) extensionsAnswer {
 			"element":   "catalog-dagu-runs",
 			"match":     c.Match,
 			"kit":       true,
+			"presence":  true,
 		},
 		map[string]any{
 			"id":        "workflows",
@@ -210,6 +211,7 @@ func extensionsFor(c *config, withNot bool) extensionsAnswer {
 			"element":   "catalog-dagu-workflows",
 			"match":     c.Match,
 			"kit":       true,
+			"presence":  true,
 		},
 	}}), false)
 }
@@ -263,6 +265,7 @@ func newServer(token string) *server {
 	s.mux.HandleFunc("GET /_kigumi/health", s.handleHealth)
 	s.mux.HandleFunc("PUT /_kigumi/config", s.handleConfig)
 	s.mux.HandleFunc("GET /_kigumi/cap/"+capability+"/extensions", s.handleExtensions)
+	s.mux.HandleFunc("GET /_kigumi/cap/"+capability+"/presence", s.handlePresence)
 	s.mux.HandleFunc("/_kigumi/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "not_found", "no such endpoint")
 	})

@@ -4,7 +4,7 @@
 
 ## Features
 
-- **Runs card** on the entity's Overview with the latest runs, and a **Runs** tab with full history.
+- **Runs card** on the entity's Overview with the latest runs, and a **Runs** tab with full history, both only on entities with runs the user may see, unless the catalog's [`empty`](../catalog/docs/entity-pages.md#empty-tabs-and-cards) says to show them anyway.
 - **Run view:** each step as a dependency graph or timeline, live while the run is going, with parameters, outputs and errors.
 - **Logs:** colour, line numbers, search with regular expressions, live tail, copy and download.
 - **Actions:** stop, cancel, retry, run again and delete, each behind its own permission.

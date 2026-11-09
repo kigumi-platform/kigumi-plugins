@@ -132,6 +132,59 @@ func (s *server) handleRuns(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, ans)
 }
 
+// handlePresence answers catalog-entity-ui.v1's presence call: whether the
+// entity has runs the user may see, for the runs card and the Runs tab.
+// Neither has anything for a user who may not read runs. When Dagu or the
+// permission check fails it answers an error, so the catalog shows them.
+func (s *server) handlePresence(w http.ResponseWriter, r *http.Request) {
+	st := s.state.Load()
+	identity := r.Header.Get("X-Kigumi-Identity")
+	if st == nil || identity == "" {
+		writeError(w, http.StatusServiceUnavailable, "not_configured", "not configured, or asked without a user")
+		return
+	}
+	ref := r.URL.Query().Get("entity")
+	m := refRE.FindStringSubmatch(ref)
+	if m == nil {
+		writeError(w, http.StatusBadRequest, "bad_entity", "entity must be kind:namespace/name")
+		return
+	}
+	e, raw, code, err := s.entity(r.Context(), identity, m[1], m[2], m[3])
+	if err != nil {
+		writeError(w, code, errorCode(code), err.Error())
+		return
+	}
+	answer := func(present bool) {
+		p := map[string]bool{"present": present}
+		writeJSON(w, http.StatusOK, map[string]any{"items": map[string]any{"runs": p, "workflows": p}})
+	}
+	allowed, err := s.authz.Allowed(r.Context(), identity, authz.Check{
+		Permission: permRunRead,
+		Resource:   &authz.Resource{Type: "catalog-entity", Ref: m[0], Attributes: raw},
+	})
+	switch {
+	case err != nil:
+		slog.WarnContext(r.Context(), "permission check failed", "err", err)
+		writeError(w, http.StatusServiceUnavailable, "permission_unavailable", "permissions cannot be checked")
+		return
+	case !allowed:
+		answer(false)
+		return
+	}
+	sel, ok, err := selector(st.cfg.labelsOf(e), e)
+	if err != nil || !ok {
+		answer(false)
+		return
+	}
+	ans, err := s.daguRuns(r.Context(), st.cfg, sel, 1, "")
+	if err != nil {
+		slog.WarnContext(r.Context(), "cannot list Dagu runs", "err", err)
+		writeError(w, http.StatusBadGateway, "dagu_error", err.Error())
+		return
+	}
+	answer(len(ans.Runs) > 0)
+}
+
 // entity reads the entity from catalog.v1 as the user, also as it came for
 // permission checks. On failure code is the status to answer with.
 func (s *server) entity(ctx context.Context, identity, kind, ns, name string) (*entity, json.RawMessage, int, error) {
