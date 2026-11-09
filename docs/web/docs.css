@@ -60,7 +60,9 @@
 .doc-content code { padding: .1rem .3rem; font-family: var(--k-mono); font-size: .88em; background: var(--k-soft); border-radius: 4px; }
 .doc-content pre { padding: .8rem 1rem; overflow: auto; tab-size: 4; background: var(--k-soft); border: 1px solid var(--k-line); border-radius: var(--k-radius); line-height: 1.45; }
 .doc-content pre code { padding: 0; background: none; }
-.doc-content blockquote { margin: 1rem 0; padding: .1rem 1rem; color: var(--k-muted); border-left: 3px solid var(--k-line); }
+.doc-content blockquote { margin: 1rem 0; padding: .5rem 1rem; color: var(--k-muted); border-left: 3px solid var(--k-line); }
+.doc-content blockquote > :first-child { margin-top: 0; }
+.doc-content blockquote > :last-child { margin-bottom: 0; }
 .doc-content table, .doc-table { display: block; max-width: 100%; overflow: auto; border-collapse: collapse; }
 .doc-content th, .doc-content td, .doc-table th, .doc-table td { padding: .4rem .7rem; text-align: left; border: 1px solid var(--k-line); }
 .doc-content th, .doc-table th { background: var(--k-soft); }
