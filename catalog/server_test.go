@@ -111,7 +111,7 @@ func TestManifest(t *testing.T) {
 	if m["apiVersion"] != "kigumi/v1" || m["name"] != "catalog" || m["version"] != "0.1.0" || m["mount"] != "/catalog" {
 		t.Fatalf("%v", m)
 	}
-	if p := m["provides"].([]any); len(p) != 1 || p[0] != "catalog.v1" {
+	if p := m["provides"].([]any); len(p) != 2 || p[0] != "catalog.v1" || p[1] != "picker.v1" {
 		t.Fatalf("%v", m["provides"])
 	}
 	if r := m["requires"].([]any); len(r) != 1 || r[0] != "catalog-source.v1" {

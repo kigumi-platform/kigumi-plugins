@@ -13,6 +13,7 @@ The software catalog for [kigumi](https://kigumi.sadman.xyz/kigumi): every servi
 - **Permission aware:** people see only the entities they may read, and are never shown names they can't.
 - **Problems page:** invalid YAML, broken references and unreachable sources, with file and line.
 - **Sign-in from the catalog:** groups and profiles can come from catalog `User` and `Group` entities.
+- **Entity picker:** forms anywhere suggest entities as you type, through `picker.v1`.
 
 ## Quick start
 
@@ -131,6 +132,14 @@ spec:
     displayName: Alice Example
     email: alice@example.com
   memberOf: [team-a]
+```
+
+## Entity picker
+
+The catalog provides the `entity` picker of [`picker.v1`](../../kigumi/spec/capabilities/picker.v1/openapi.yml): as a user types, it suggests the entities they may read whose name, title, description, or profile display name or email matches. Pages use it through the shell's `<kigumi-picker source="catalog/entity">` (see [ui-shell](../ui-shell/docs/plugin-pages.md)). Its parameters narrow it, each taking comma-separated values, any of which may match: `kind`, `namespace`, `owner`, `type`, `lifecycle`, `tag` and `label` (`key=value`).
+
+```html
+<kigumi-picker source="catalog/entity" kind="User,Group"><input name="owner"></kigumi-picker>
 ```
 
 ## Permissions

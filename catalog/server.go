@@ -93,6 +93,8 @@ func newServer(token string) *server {
 	s.api.HandleFunc("GET /_kigumi/cap/catalog.v1/entities", s.handleEntities)
 	s.api.HandleFunc("GET /_kigumi/cap/catalog.v1/entities/{kind}/{namespace}/{name}", s.handleEntity)
 	s.api.HandleFunc("GET /_kigumi/cap/catalog.v1/problems", s.handleProblems)
+	s.api.HandleFunc("GET /_kigumi/cap/picker.v1/pickers", s.handlePickers)
+	s.api.HandleFunc("GET /_kigumi/cap/picker.v1/pickers/{id}", s.handleSuggest)
 	s.api.HandleFunc("/_kigumi/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "not_found", "no such endpoint")
 	})
@@ -304,7 +306,7 @@ func (s *server) handleManifest(w http.ResponseWriter, r *http.Request) {
 		"name":        s.name,
 		"version":     pluginVersion,
 		"description": "Software catalog merged from every catalog-source.v1 provider, with a read-only UI",
-		"provides":    []string{"catalog.v1"},
+		"provides":    []string{"catalog.v1", pickerCapability},
 		"requires":    []string{"catalog-source.v1"},
 		"optional":    []string{"permission.v1", extensionCapability},
 		"mount":       "/catalog",

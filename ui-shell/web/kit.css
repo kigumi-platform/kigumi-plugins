@@ -556,20 +556,20 @@ a.k-card:hover {
   border-color: color-mix(in oklab, var(--k-tone) 40%, var(--k-line));
 }
 
-/* <kigumi-entity-picker> around an input: suggestions open below it. In a
+/* <kigumi-picker> around an input: suggestions open below it. In a
    toolbar it takes the input's place. */
-kigumi-entity-picker {
+kigumi-picker {
   position: relative;
   display: inline-flex;
   max-width: 100%;
 }
 
-kigumi-entity-picker > input {
+kigumi-picker > input {
   flex: 1 1 auto;
   min-width: 0;
 }
 
-.k-toolbar > kigumi-entity-picker {
+.k-toolbar > kigumi-picker {
   flex: 1 1 14rem;
   min-width: 0;
 }

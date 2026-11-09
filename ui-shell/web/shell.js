@@ -828,33 +828,25 @@ class KigumiShell extends HTMLElement {
 
 if (!customElements.get("kigumi-shell")) customElements.define("kigumi-shell", KigumiShell);
 
-// ---- entity picker ----
+// ---- picker ----
 
-// pickable is what a picker shows of a catalog entity: its ref and names,
-// or null for something that is not one.
-function pickable(e) {
-  const md = e?.metadata;
-  if (typeof e?.kind !== "string" || typeof md?.name !== "string") return null;
-  const namespace = typeof md.namespace === "string" && md.namespace ? md.namespace : "default";
-  const str = (v) => (typeof v === "string" && v ? v : undefined);
-  return {
-    ref: `${e.kind}:${namespace}/${md.name}`.toLowerCase(), kind: e.kind, namespace, name: md.name,
-    title: str(md.title), displayName: str(e.spec?.profile?.displayName),
-  };
-}
-
-// <kigumi-entity-picker kind="User"><input name="owner"></kigumi-entity-picker>
-// suggests catalog entities as one types in the input it wraps, from the
-// catalog.v1 search browsers reach at /api/_cap/catalog.v1, which finds only
-// what the user may read. Picking one puts its ref in the input, which stays a plain input
-// otherwise: one can type a ref, and without a catalog (404) or before this
-// script runs it is just a text field. Optional attributes: kind, namespace,
-// limit (default 8). It fires kigumi:pick with the entity as detail.
+// <kigumi-picker source="catalog/entity" kind="User"><input name="owner"></kigumi-picker>
+// suggests values as one types in the input it wraps, from the picker.v1
+// picker <plugin>/<id> named by source, which suggests only what the user
+// may see. Its other attributes are the picker's parameters, such as kind
+// or owner (comma-separated for several); limit sets how many (default 8).
+// Picking one puts its value in the input, which stays a plain input
+// otherwise: one can type a value, and without the picker (403, 404) or
+// before this script runs it is just a text field. It fires kigumi:pick
+// with the suggestion {value, label, description?} as detail.
 const PICKER_DELAY = 150;
+const SOURCE_RE = /^([a-z0-9][a-z0-9-]*)\/([a-z0-9][a-z0-9-]*)$/;
+// Attributes that are the element's own, never a picker parameter.
+const PICKER_OWN = new Set(["source", "limit", "class", "id", "style", "hidden", "title", "lang", "dir", "slot", "role", "tabindex"]);
 let pickerIDs = 0;
-let catalogSearch = true; // false once core says there is no catalog
+const missingSources = new Set(); // sources core said are not there or not allowed
 
-class KigumiEntityPicker extends HTMLElement {
+class KigumiPicker extends HTMLElement {
   #input = null;
   #list = null;
   #items = [];
@@ -887,11 +879,24 @@ class KigumiEntityPicker extends HTMLElement {
     this.#abort?.abort();
   }
 
+  // #url is where the suggestions for q come from, or null without a usable
+  // source.
+  #url(q) {
+    const source = this.getAttribute("source") || "";
+    const m = SOURCE_RE.exec(source);
+    if (!m || missingSources.has(source)) return null;
+    const params = new URLSearchParams({ q, limit: this.getAttribute("limit") || "8" });
+    for (const { name, value } of this.attributes) {
+      if (!PICKER_OWN.has(name) && !name.startsWith("data-") && !name.startsWith("aria-")) params.set(name, value);
+    }
+    return `/api/_cap/picker.v1@${m[1]}/pickers/${m[2]}?${params}`;
+  }
+
   #onInput = (e) => {
     if (e.detail?.kigumiPick) return;
     clearTimeout(this.#timer);
     const q = this.#input.value.trim();
-    if (!q || !catalogSearch) {
+    if (!q || !this.#url(q)) {
       this.#abort?.abort();
       this.#close();
       return;
@@ -901,18 +906,13 @@ class KigumiEntityPicker extends HTMLElement {
 
   async #search(q) {
     this.#abort?.abort();
+    const url = this.#url(q);
+    if (!url) return;
     const abort = (this.#abort = new AbortController());
-    const params = new URLSearchParams({ q, limit: this.getAttribute("limit") || "8" });
-    for (const k of ["kind", "namespace"]) {
-      const v = this.getAttribute(k);
-      if (v) params.set(k, v);
-    }
     let body;
     try {
-      const res = await fetch(`/api/_cap/catalog.v1/entities?${params}`, {
-        credentials: "same-origin", headers: { Accept: "application/json" }, signal: abort.signal,
-      });
-      if (res.status === 404) catalogSearch = false;
+      const res = await fetch(url, { credentials: "same-origin", headers: { Accept: "application/json" }, signal: abort.signal });
+      if (res.status === 403 || res.status === 404) missingSources.add(this.getAttribute("source"));
       if (!res.ok) throw new Error(String(res.status));
       body = await res.json();
     } catch {
@@ -920,22 +920,21 @@ class KigumiEntityPicker extends HTMLElement {
       return;
     }
     if (abort.signal.aborted || this.#input.value.trim() !== q) return;
-    this.#show(Array.isArray(body?.items) ? body.items.map(pickable).filter(Boolean) : []);
+    const items = Array.isArray(body?.items) ? body.items : [];
+    this.#show(items.filter((it) => typeof it?.value === "string" && it.value && typeof it.label === "string"));
   }
 
   #show(items) {
     this.#items = items;
     this.#active = -1;
-    if (!this.#items.length) {
+    if (!items.length) {
       this.#close();
       return;
     }
-    this.#list.replaceChildren(...this.#items.map((it, i) => {
-      const label = String(it.displayName || it.title || it.name || it.ref);
-      return h("li", { id: `${this.#list.id}-${i}`, role: "option", "aria-selected": "false", "data-i": i },
-        h("span", { class: "k-picker-label" }, label),
-        label === it.ref ? null : h("span", { class: "k-picker-ref" }, String(it.ref)));
-    }));
+    this.#list.replaceChildren(...items.map((it, i) =>
+      h("li", { id: `${this.#list.id}-${i}`, role: "option", "aria-selected": "false", "data-i": i },
+        h("span", { class: "k-picker-label" }, it.label),
+        typeof it.description === "string" && it.description ? h("span", { class: "k-picker-ref" }, it.description) : null)));
     this.#list.hidden = false;
     this.#input.setAttribute("aria-expanded", "true");
   }
@@ -966,10 +965,12 @@ class KigumiEntityPicker extends HTMLElement {
     const it = this.#items[i];
     if (!it) return;
     this.#close();
-    this.#input.value = it.ref;
+    this.#input.value = it.value;
     this.#input.dispatchEvent(new CustomEvent("input", { bubbles: true, detail: { kigumiPick: true } }));
     this.#input.dispatchEvent(new Event("change", { bubbles: true }));
-    this.dispatchEvent(new CustomEvent("kigumi:pick", { bubbles: true, detail: { ...it } }));
+    const detail = { value: it.value, label: it.label };
+    if (typeof it.description === "string") detail.description = it.description;
+    this.dispatchEvent(new CustomEvent("kigumi:pick", { bubbles: true, detail }));
   }
 
   #onKey = (e) => {
@@ -1001,4 +1002,4 @@ class KigumiEntityPicker extends HTMLElement {
   };
 }
 
-if (!customElements.get("kigumi-entity-picker")) customElements.define("kigumi-entity-picker", KigumiEntityPicker);
+if (!customElements.get("kigumi-picker")) customElements.define("kigumi-picker", KigumiPicker);

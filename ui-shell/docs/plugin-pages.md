@@ -30,11 +30,14 @@ On the element:
 | `confirm({title, message, confirm, tone})` | Asks in a modal dialog; resolves `true` when the user agrees, `false` for Cancel or Escape. `confirm` labels the agreeing button (default `OK`); `tone: "danger"` styles it as destructive and focuses Cancel. Feature-detect it (`shell.confirm ? … : confirm(…)`) on older shells |
 | `theme` | `"system"`, `"light"` or `"dark"`; settable, stored in `localStorage` key `kigumi.theme` and applied as `<html data-theme>` |
 
-`shell.js` also defines `<kigumi-entity-picker>`, which suggests catalog entities as one types in the `<input>` it wraps, from the `catalog.v1` search browsers reach at `/api/_cap/catalog.v1/entities`: only entities the user may read, named by display name or title and ref. Picking one puts its ref in the input and fires `kigumi:pick` with `{ref, kind, namespace, name, title?, displayName?}`; `Enter` then picks instead of submitting the form. Attributes `kind`, `namespace` and `limit` (default 8) narrow the search. The input stays an ordinary field: a ref can be typed, and without a catalog it gets no suggestions.
+`shell.js` also defines `<kigumi-picker>`, which suggests values as one types in the `<input>` it wraps, from a [`picker.v1`](../../../kigumi/spec/capabilities/picker.v1/openapi.yml) picker: `source` names it as `<plugin>/<id>`, and its other attributes are that picker's parameters (comma-separated for several values). Suggestions are only what the user may see, as the providing plugin decides; with the plugin access check on, the user must also be allowed that plugin. Picking one puts its value in the input and fires `kigumi:pick` with `{value, label, description?}`; `Enter` then picks instead of submitting the form. `limit` sets how many to show (default 8). The input stays an ordinary field: a value can be typed, and without the picker it gets no suggestions. The value is only a suggestion the user chose: check it again where it is used.
 
 ```html
-<kigumi-entity-picker kind="User"><input name="owner" placeholder="Find a user"></kigumi-entity-picker>
+<kigumi-picker source="catalog/entity" kind="User,Group"><input name="owner" placeholder="Find an owner"></kigumi-picker>
+<kigumi-picker source="catalog/entity" kind="Component" owner="group:default/team-a" type="service"><input name="service"></kigumi-picker>
 ```
+
+Any plugin can add pickers by providing `picker.v1`, such as `github/repos` for a plugin named `github`.
 
 `user` and `nav` exist as soon as the element is defined:
 
