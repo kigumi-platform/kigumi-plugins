@@ -651,3 +651,35 @@ func TestProtocol(t *testing.T) {
 		t.Fatalf("API without a user: %d", rec.Code)
 	}
 }
+
+func TestPresence(t *testing.T) {
+	wd := newWorld(t)
+	for ref, want := range map[string]string{
+		"component:default/receipts":             `{"items":{"docs":{"present":true}}}`,
+		"component:default/billing":              `{"items":{"docs":{"present":false}}}`,
+		"documentation:default/receipts-runbook": `{"items":{}}`, // Pages always has the doc's pages
+	} {
+		rec := wd.get("/_kigumi/cap/catalog-entity-ui.v1/presence?entity=" + ref)
+		if rec.Code != 200 || strings.TrimSpace(rec.Body.String()) != want {
+			t.Errorf("%s: %d %s, want %s", ref, rec.Code, rec.Body, want)
+		}
+	}
+	for ref, code := range map[string]int{"component:default/private": 404, "bad": 400} {
+		if rec := wd.get("/_kigumi/cap/catalog-entity-ui.v1/presence?entity=" + ref); rec.Code != code {
+			t.Errorf("%s: %d, want %d", ref, rec.Code, code)
+		}
+	}
+	// Only the Docs tab declares presence.
+	var out struct {
+		Items []struct {
+			ID       string
+			Presence bool
+		}
+	}
+	json.Unmarshal(extensions(wd.s, "Kigumi-Match", "not").Body.Bytes(), &out)
+	for _, it := range out.Items {
+		if it.Presence != (it.ID == "docs") {
+			t.Errorf("%s: presence %v", it.ID, it.Presence)
+		}
+	}
+}

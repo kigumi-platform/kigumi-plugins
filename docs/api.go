@@ -51,25 +51,61 @@ func (s *server) serveAPI(w http.ResponseWriter, r *http.Request, rest string) {
 	}
 }
 
+// entityOf reads the entity ref names, as the user, or writes the error.
+func (s *server) entityOf(w http.ResponseWriter, r *http.Request, identity, ref string) (*entity, bool) {
+	kind, rest, ok := strings.Cut(ref, ":")
+	ns, name, ok2 := strings.Cut(rest, "/")
+	if !ok || !ok2 || !nameRE.MatchString(kind) || !nameRE.MatchString(ns) || !nameRE.MatchString(name) {
+		writeError(w, http.StatusBadRequest, "bad_entity", "entity must be kind:namespace/name")
+		return nil, false
+	}
+	e, err := s.getEntity(r.Context(), identity, kind, ns, name)
+	switch {
+	case errors.Is(err, errNotFound):
+		writeError(w, http.StatusNotFound, "not_found", "no such entity")
+		return nil, false
+	case err != nil:
+		slog.WarnContext(r.Context(), "cannot read the catalog", "err", err)
+		writeError(w, http.StatusBadGateway, "catalog_error", "the catalog cannot be read")
+		return nil, false
+	}
+	return e, true
+}
+
+// handlePresence answers catalog-entity-ui.v1's presence call: whether the
+// Docs tab has docs for the entity that the user may read. A doc's own
+// Pages tab always has its pages, so it does not declare presence.
+func (s *server) handlePresence(w http.ResponseWriter, r *http.Request) {
+	identity := r.Header.Get("X-Kigumi-Identity")
+	if identity == "" || s.core == "" {
+		writeError(w, http.StatusServiceUnavailable, "unavailable", "asked without a user, or core's address is not known")
+		return
+	}
+	e, ok := s.entityOf(w, r, identity, r.URL.Query().Get("entity"))
+	if !ok {
+		return
+	}
+	items := map[string]any{}
+	if !strings.EqualFold(e.Kind, docKind) {
+		docs, err := s.listDocs(r.Context(), identity)
+		if err != nil {
+			slog.WarnContext(r.Context(), "cannot read the catalog", "err", err)
+			writeError(w, http.StatusBadGateway, "catalog_error", "the catalog cannot be read")
+			return
+		}
+		ref := e.ref()
+		items["docs"] = map[string]bool{"present": slices.ContainsFunc(docs, func(d *entity) bool { return slices.Contains(d.related("documents"), ref) })}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": items})
+}
+
 // handleList lists the docs the user may read; with ?entity=, those that
 // document that entity, which must have the tab.
 func (s *server) handleList(w http.ResponseWriter, r *http.Request, identity string) {
 	ref := r.URL.Query().Get("entity")
 	if ref != "" {
-		kind, rest, ok := strings.Cut(ref, ":")
-		ns, name, ok2 := strings.Cut(rest, "/")
-		if !ok || !ok2 || !nameRE.MatchString(kind) || !nameRE.MatchString(ns) || !nameRE.MatchString(name) {
-			writeError(w, http.StatusBadRequest, "bad_entity", "entity must be kind:namespace/name")
-			return
-		}
-		e, err := s.getEntity(r.Context(), identity, kind, ns, name)
-		switch {
-		case errors.Is(err, errNotFound):
-			writeError(w, http.StatusNotFound, "not_found", "no such entity")
-			return
-		case err != nil:
-			slog.WarnContext(r.Context(), "cannot read the catalog", "err", err)
-			writeError(w, http.StatusBadGateway, "catalog_error", "the catalog cannot be read")
+		e, ok := s.entityOf(w, r, identity, ref)
+		if !ok {
 			return
 		}
 		if strings.EqualFold(e.Kind, docKind) {

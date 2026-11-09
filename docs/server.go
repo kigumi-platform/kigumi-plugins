@@ -82,6 +82,7 @@ func newServer(token string) *server {
 	s.mux.HandleFunc("GET /_kigumi/health", s.handleHealth)
 	s.mux.HandleFunc("PUT /_kigumi/config", s.handleConfig)
 	s.mux.HandleFunc("GET /_kigumi/cap/"+extensionCapability+"/extensions", s.handleExtensions)
+	s.mux.HandleFunc("GET /_kigumi/cap/"+extensionCapability+"/presence", s.handlePresence)
 	s.mux.HandleFunc("/", s.serveUI)
 	return s
 }
@@ -185,6 +186,7 @@ func extensionsFor(tab *entitymatch.Match, withNot bool) extensionsAnswer {
 		return map[string]any{
 			"id":        id,
 			"title":     title,
+			"presence":  id == "docs",
 			"placement": "tab",
 			"module":    "/-/assets/tab.js",
 			"element":   "docs-tab",
