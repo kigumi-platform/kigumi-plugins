@@ -44,6 +44,7 @@ func main() {
 	startRun(bob)
 	guestOnly(guest)
 	violations(anon)
+	logout(alice)
 
 	if len(failures) > 0 {
 		fmt.Fprintf(os.Stderr, "smoke: %d failure(s):\n", len(failures))
@@ -56,9 +57,10 @@ func main() {
 }
 
 type user struct {
-	name string
-	c    *http.Client
-	n    int
+	name     string
+	c        *http.Client
+	n        int
+	location string // the Location of the last answer
 }
 
 func newUser(name string) *user {
@@ -71,9 +73,33 @@ func newUser(name string) *user {
 	}}
 }
 
+// login signs u in with auth-basic, as a browser does: core starts the
+// sign-in, the form hands it back to core, and core starts the session.
 func (u *user) login(password string) {
-	form := url.Values{"username": {u.name}, "password": {password}, "next": {"/home/"}}
+	id := u.startLogin()
+	form := url.Values{"username": {u.name}, "password": {password}, "login": {id}}
 	u.do(http.MethodPost, "/auth/login", "application/x-www-form-urlencoded", strings.NewReader(form.Encode()), http.StatusSeeOther)
+	complete := u.location
+	if !strings.HasPrefix(complete, "/_kigumi/login/complete?") {
+		fail(u, http.MethodPost, "/auth/login", "not sent to core: "+complete)
+		return
+	}
+	u.get(complete, http.StatusSeeOther)
+	if u.location != "/home/" {
+		fail(u, http.MethodGet, complete, "sent to "+u.location+", want /home/")
+	}
+}
+
+// startLogin starts a sign-in at core and returns its login id.
+func (u *user) startLogin() string {
+	u.get("/_kigumi/login?provider=auth-basic&next=/home/", http.StatusFound)
+	loc, err := url.Parse(u.location)
+	if err != nil || loc.Path != "/auth/login" || loc.Query().Get("login") == "" {
+		fail(u, http.MethodGet, "/_kigumi/login", "not sent to the sign-in page: "+u.location)
+		return ""
+	}
+	u.get(u.location)
+	return loc.Query().Get("login")
 }
 
 // do sends one request and checks its answer: one of want (200 when none is
@@ -98,6 +124,7 @@ func (u *user) do(method, path, contentType string, body io.Reader, want ...int)
 		return nil
 	}
 	defer resp.Body.Close()
+	u.location = resp.Header.Get("Location")
 	b, err := io.ReadAll(resp.Body)
 	if err != nil {
 		fail(u, method, path, err.Error())
@@ -135,6 +162,18 @@ func (u *user) postJSON(path string, v any, want ...int) []byte {
 	return u.do(http.MethodPost, path, "application/json", bytes.NewReader(b), want...)
 }
 
+// logout signs u out at core, which keeps its session.
+func logout(u *user) {
+	var me struct {
+		Logout *string `json:"logout"`
+	}
+	if u.getJSON("/_kigumi/me", &me) && (me.Logout == nil || *me.Logout != "/_kigumi/logout") {
+		fail(u, http.MethodGet, "/_kigumi/me", "logout is not core's")
+	}
+	u.do(http.MethodPost, "/_kigumi/logout", "", nil, http.StatusSeeOther)
+	u.get("/_kigumi/nav", http.StatusUnauthorized)
+}
+
 func fail(u *user, method, path, msg string) {
 	failures = append(failures, fmt.Sprintf("%s: %s %s: %s", u.name, method, path, msg))
 }
@@ -151,10 +190,12 @@ func anonymous(u *user) {
 	u.get("/api/workflows/workflows", http.StatusUnauthorized)
 	u.get("/api/docs/docs", http.StatusUnauthorized)
 	u.get("/home/login")
-	u.get("/auth/login")
+	u.get("/auth/login", http.StatusSeeOther) // sent to core to start the sign-in
 	u.get("/catalog/", http.StatusFound)
-	u.do(http.MethodPost, "/auth/login", "application/x-www-form-urlencoded",
-		strings.NewReader("username=alice&password=wrong"), http.StatusUnauthorized)
+	u.get("/_kigumi/login?provider=auth-oidc", http.StatusNotFound) // keeps its own sessions
+	form := url.Values{"username": {"alice"}, "password": {"wrong"}, "login": {u.startLogin()}}
+	u.do(http.MethodPost, "/auth/login", "application/x-www-form-urlencoded", strings.NewReader(form.Encode()), http.StatusUnauthorized)
+	u.get("/_kigumi/login/complete?ticket=forged", http.StatusBadRequest)
 }
 
 type entity struct {

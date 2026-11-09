@@ -47,10 +47,8 @@ permissions:
 plugins:
   # Auth providers, asked in this order. With more than one login page, core
   # sends people who are not signed in to ui-shell's chooser at /home/login.
-  - name: auth-basic
+  - name: auth-basic             # signs people in; core keeps the session (auth.sessions)
     run: ../../auth-basic/bin/auth-basic
-    config:
-      secureCookie: false
 
   - name: auth-oidc
     run: ../../auth-oidc/bin/auth-oidc
