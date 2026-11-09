@@ -251,6 +251,7 @@ th.k-actions,
 td.k-actions {
   width: 1%;
   padding-block: 0.25rem;
+  vertical-align: middle;
   padding-inline-end: 0.4rem;
   text-align: right;
   white-space: nowrap;
@@ -339,6 +340,10 @@ textarea:focus-visible {
 input[type="checkbox"],
 input[type="radio"] {
   accent-color: var(--k-primary);
+}
+
+input[type="search"]::-webkit-search-cancel-button {
+  cursor: pointer;
 }
 
 textarea {
@@ -658,7 +663,8 @@ kigumi-shell[tone="danger"] {
 .k-menu > div > button:hover { text-decoration: none; background: var(--k-soft); }
 .k-menu > div svg { width: 1rem; height: 1rem; color: var(--k-muted); flex: none; }
 
-/* Page heading with actions on the right: <div class="k-title"><h1>…</h1>…</div> */
+/* Heading with actions on the right: <div class="k-title"><h1>…</h1>…</div>,
+   or h2/h3 for a section. */
 .k-title {
   display: flex;
   align-items: center;
@@ -666,7 +672,7 @@ kigumi-shell[tone="danger"] {
   margin: 0.4em 0 0.6em;
 }
 
-.k-title > h1 { flex: 1; min-width: 0; margin: 0; overflow-wrap: anywhere; }
+.k-title > :is(h1, h2, h3) { flex: 1; min-width: 0; margin: 0; overflow-wrap: anywhere; }
 
 /* A side column beside the main one, such as a list of pages:
    <div class="k-split"><nav>…</nav><div>…</div></div>. The side stays in view
