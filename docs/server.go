@@ -9,12 +9,16 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
+
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/entitymatch"
 )
 
 const (
@@ -31,40 +35,28 @@ const (
 
 var nameRE = regexp.MustCompile(`^[a-z0-9]([a-z0-9._-]{0,62}[a-z0-9])?$`)
 
-// match selects entities, as an extension match of catalog-entity-ui.v1.
 // docKind is the kind of the entities whose pages this plugin shows.
 const docKind = "Documentation"
 
-type match struct {
-	Kinds       []string          `json:"kinds,omitempty"`
-	Types       []string          `json:"types,omitempty"`
-	Annotations map[string]string `json:"annotations,omitempty"`
-}
-
 // matches is the catalog's rule for what an extension applies to.
-func (m *match) matches(e *entity) bool {
-	if len(m.Kinds) > 0 && !slices.ContainsFunc(m.Kinds, func(k string) bool { return strings.EqualFold(k, e.Kind) }) {
-		return false
-	}
-	if len(m.Types) > 0 && !slices.Contains(m.Types, e.spec("type")) {
-		return false
-	}
-	for k, want := range m.Annotations {
-		got, ok := e.Metadata.Annotations[k]
-		if !ok || want != "*" && got != want {
-			return false
-		}
-	}
-	return true
+func matches(m *entitymatch.Match, e *entity) bool {
+	return m.Matches(entitymatch.Entity{Kind: e.Kind, Type: e.spec("type"), Annotations: e.Metadata.Annotations})
 }
 
 // settings is what the current config makes.
 type settings struct {
-	featured   []string      // namespaces whose docs are featured
-	tab        *match        // the entities with the tab; nil, none
-	refresh    time.Duration // how often the index looks for changed docs
-	extensions []byte        // the catalog-entity-ui.v1 answer
-	etag       string
+	featured []string            // namespaces whose docs are featured
+	tab      *entitymatch.Match  // the entities with the tab; nil, none
+	refresh  time.Duration       // how often the index looks for changed docs
+	answers  [2]extensionsAnswer // the catalog-entity-ui.v1 answer, for a catalog without and with not
+	withheld sync.Once           // logs that the Docs tab is withheld from a catalog without not
+}
+
+// extensionsAnswer is an answer to the catalog's extensions call.
+type extensionsAnswer struct {
+	body     []byte
+	etag     string
+	withheld bool // the Docs tab is left out: its match has not, which the catalog does not apply
 }
 
 type server struct {
@@ -131,7 +123,7 @@ func (s *server) applyConfig(raw []byte) error {
 			Namespaces []string `json:"namespaces"`
 		} `json:"featured"`
 		EntityTab *struct {
-			Match *match `json:"match"`
+			Match *entitymatch.Match `json:"match"`
 		} `json:"entityTab"`
 		Index *struct {
 			Refresh *string `json:"refresh"`
@@ -168,11 +160,14 @@ func (s *server) applyConfig(raw []byte) error {
 		if in.EntityTab.Match == nil {
 			return errors.New("invalid config: entityTab: a match is required")
 		}
+		if err := in.EntityTab.Match.Check(); err != nil {
+			return fmt.Errorf("invalid config: entityTab.match.%w", err)
+		}
 		st.tab = in.EntityTab.Match
 	}
-	st.extensions = extensionsFor(st.tab)
-	sum := sha256.Sum256(st.extensions)
-	st.etag = `"` + hex.EncodeToString(sum[:8]) + `"`
+	for i, withNot := range []bool{false, true} {
+		st.answers[i] = extensionsFor(st.tab, withNot)
+	}
 	s.settings.Store(st)
 	return nil
 }
@@ -180,10 +175,13 @@ func (s *server) applyConfig(raw []byte) error {
 // extensionsFor is the catalog-entity-ui.v1 answer, tabs drawn with the
 // page's kit: Pages on every Documentation entity, with the doc's own pages,
 // and Docs on the entities tab selects, with the docs that document them. An
-// entity gets one of them: tab's kinds leave out Documentation, and a tab on
-// every kind covers Documentation as well.
-func extensionsFor(tab *match) []byte {
-	docsTab := func(id, title string, m *match) map[string]any {
+// entity gets one of them. withNot says the catalog applies not, which
+// leaves Documentation out of Docs. A catalog that does not gets Docs
+// without Documentation in its kinds, or, when tab has no kinds, Docs on
+// Documentation too, in place of Pages; and no Docs when tab has a not of
+// the admin's, which it would ignore.
+func extensionsFor(tab *entitymatch.Match, withNot bool) extensionsAnswer {
+	docsTab := func(id, title string, m *entitymatch.Match) map[string]any {
 		return map[string]any{
 			"id":        id,
 			"title":     title,
@@ -194,22 +192,36 @@ func extensionsFor(tab *match) []byte {
 			"kit":       true,
 		}
 	}
-	items := []any{}
-	if tab == nil || len(tab.Kinds) > 0 {
-		items = append(items, docsTab("pages", "Pages", &match{Kinds: []string{docKind}}))
-	}
+	var docs *entitymatch.Match
+	ans := extensionsAnswer{}
 	if tab != nil {
 		m := *tab
 		m.Kinds = slices.DeleteFunc(slices.Clone(tab.Kinds), func(k string) bool { return strings.EqualFold(k, docKind) })
-		if len(tab.Kinds) == 0 || len(m.Kinds) > 0 {
-			items = append(items, docsTab("docs", "Docs", &m))
+		switch {
+		case len(tab.Kinds) > 0 && len(m.Kinds) == 0: // Documentation alone: Pages has it
+		case !withNot && len(m.Not) > 0:
+			ans.withheld = true
+		case withNot && len(m.Kinds) == 0:
+			m = m.Exclude(entitymatch.Match{Kinds: []string{docKind}})
+			docs = &m
+		default:
+			docs = &m
 		}
+	}
+	items := []any{}
+	if withNot || docs == nil || len(docs.Kinds) > 0 {
+		items = append(items, docsTab("pages", "Pages", &entitymatch.Match{Kinds: []string{docKind}}))
+	}
+	if docs != nil {
+		items = append(items, docsTab("docs", "Docs", docs))
 	}
 	b, err := json.Marshal(map[string]any{"items": items})
 	if err != nil {
 		panic(err)
 	}
-	return b
+	sum := sha256.Sum256(b)
+	ans.body, ans.etag = b, `"`+hex.EncodeToString(sum[:8])+`"`
+	return ans
 }
 
 // handleExtensions answers with no extensions until the plugin is configured.
@@ -219,14 +231,24 @@ func (s *server) handleExtensions(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"items": []any{}})
 		return
 	}
+	ans := st.answers[0]
+	if entitymatch.Supports(r, "not") {
+		ans = st.answers[1]
+	}
+	if ans.withheld {
+		st.withheld.Do(func() {
+			slog.WarnContext(r.Context(), "Docs tab left out: entityTab.match has not, which the catalog does not apply; upgrade the catalog")
+		})
+	}
 	h := w.Header()
-	h.Set("ETag", st.etag)
-	if r.Header.Get("If-None-Match") == st.etag {
+	h.Set("Vary", entitymatch.Header)
+	h.Set("ETag", ans.etag)
+	if r.Header.Get("If-None-Match") == ans.etag {
 		w.WriteHeader(http.StatusNotModified)
 		return
 	}
 	h.Set("Content-Type", "application/json")
-	w.Write(st.extensions)
+	w.Write(ans.body)
 }
 
 func (s *server) handleConfig(w http.ResponseWriter, r *http.Request) {
@@ -248,8 +270,6 @@ func (s *server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
-
-var stringList = map[string]any{"type": "array", "items": map[string]any{"type": "string"}}
 
 func (s *server) handleManifest(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
@@ -286,15 +306,7 @@ func (s *server) handleManifest(w http.ResponseWriter, r *http.Request) {
 					"additionalProperties": false,
 					"required":             []string{"match"},
 					"properties": map[string]any{
-						"match": map[string]any{
-							"type":                 "object",
-							"additionalProperties": false,
-							"properties": map[string]any{
-								"kinds":       stringList,
-								"types":       stringList,
-								"annotations": map[string]any{"type": "object", "additionalProperties": map[string]any{"type": "string"}},
-							},
-						},
+						"match": entitymatch.Schema("The entities that get the Docs tab; Documentation entities get Pages instead"),
 					},
 				},
 			},

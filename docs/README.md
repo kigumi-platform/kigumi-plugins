@@ -57,7 +57,7 @@ Users who may read the entity may read its pages.
 | Key | Default | Description |
 |---|---|---|
 | `featured.namespaces` | none | Namespaces whose docs come first on the Docs page, such as your platform's own |
-| `entityTab.match` | no tab | Entities that get the Docs tab: `kinds`, `types`, `annotations`. Documentation entities get a Pages tab instead, with their own pages; with no `kinds`, the Docs tab shows them there |
+| `entityTab.match` | no tab | Entities that get the Docs tab: `kinds`, `types`, `annotations`, and `not`, a list of matches of entities to leave out, such as `[{types: [library]}]`. Documentation entities always get a Pages tab instead, with their own pages |
 | `index.refresh` | `5m` | How often search looks for changed docs and indexes them again; a doc opened after it changed is indexed straight away |
 
 ## Writing pages

@@ -77,7 +77,7 @@ func (s *server) handleList(w http.ResponseWriter, r *http.Request, identity str
 			writeJSON(w, http.StatusOK, map[string]any{"items": []docItem{s.docItem(mountPrefix(r), e)}})
 			return
 		}
-		if st := s.settings.Load(); st == nil || st.tab == nil || !st.tab.matches(e) {
+		if st := s.settings.Load(); st == nil || st.tab == nil || !matches(st.tab, e) {
 			writeError(w, http.StatusNotFound, "not_found", "this entity has no docs tab")
 			return
 		}

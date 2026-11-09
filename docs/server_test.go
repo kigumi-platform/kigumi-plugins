@@ -510,34 +510,83 @@ func TestConfig(t *testing.T) {
 	}
 }
 
+// extensions asks s for its extensions as the catalog does, with hdr as
+// header names and values.
+func extensions(s *server, hdr ...string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest("GET", "/_kigumi/cap/catalog-entity-ui.v1/extensions", nil)
+	req.Header.Set("Authorization", "Bearer "+testToken)
+	for i := 0; i+1 < len(hdr); i += 2 {
+		req.Header.Set(hdr[i], hdr[i+1])
+	}
+	rec := httptest.NewRecorder()
+	contracts.Handler(s).ServeHTTP(rec, req)
+	return rec
+}
+
 func TestExtensionTabs(t *testing.T) {
-	// Every Documentation entity gets one tab, Pages unless entityTab's Docs
-	// tab is on every kind, whatever entityTab says.
-	for cfg, want := range map[string]string{
-		`{}`: `pages:{"kinds":["Documentation"]}`,
-		`{"entityTab": {"match": {"kinds": ["Component"]}}}`:                  `pages:{"kinds":["Documentation"]} docs:{"kinds":["Component"]}`,
-		`{"entityTab": {"match": {"kinds": ["component", "documentation"]}}}`: `pages:{"kinds":["Documentation"]} docs:{"kinds":["component"]}`,
-		`{"entityTab": {"match": {"kinds": ["Documentation"]}}}`:              `pages:{"kinds":["Documentation"]}`,
-		`{"entityTab": {"match": {"types": ["service"]}}}`:                    `docs:{"types":["service"]}`,
+	// Every Documentation entity gets one tab, Pages, whatever entityTab
+	// says, from a catalog that applies not. One that does not gets Docs on
+	// Documentation when entityTab is on every kind, and no Docs when it
+	// has a not.
+	for _, tc := range []struct{ cfg, withNot, without string }{
+		{`{}`, `pages:{"kinds":["Documentation"]}`, `pages:{"kinds":["Documentation"]}`},
+		{`{"entityTab": {"match": {"kinds": ["Component"]}}}`,
+			`pages:{"kinds":["Documentation"]} docs:{"kinds":["Component"]}`,
+			`pages:{"kinds":["Documentation"]} docs:{"kinds":["Component"]}`},
+		{`{"entityTab": {"match": {"kinds": ["component", "documentation"]}}}`,
+			`pages:{"kinds":["Documentation"]} docs:{"kinds":["component"]}`,
+			`pages:{"kinds":["Documentation"]} docs:{"kinds":["component"]}`},
+		{`{"entityTab": {"match": {"kinds": ["Documentation"]}}}`, `pages:{"kinds":["Documentation"]}`, `pages:{"kinds":["Documentation"]}`},
+		{`{"entityTab": {"match": {"types": ["service"]}}}`,
+			`pages:{"kinds":["Documentation"]} docs:{"types":["service"],"not":[{"kinds":["Documentation"]}]}`,
+			`docs:{"types":["service"]}`},
+		{`{"entityTab": {"match": {"kinds": ["component"], "not": [{"types": ["library"]}]}}}`,
+			`pages:{"kinds":["Documentation"]} docs:{"kinds":["component"],"not":[{"types":["library"]}]}`,
+			`pages:{"kinds":["Documentation"]}`},
+		{`{"entityTab": {"match": {"not": [{"types": ["library"]}]}}}`,
+			`pages:{"kinds":["Documentation"]} docs:{"not":[{"types":["library"]},{"kinds":["Documentation"]}]}`,
+			`pages:{"kinds":["Documentation"]}`},
 	} {
 		s := newServer(testToken)
-		if err := s.applyConfig([]byte(cfg)); err != nil {
+		if err := s.applyConfig([]byte(tc.cfg)); err != nil {
 			t.Fatal(err)
 		}
-		var out struct {
-			Items []struct {
-				ID    string
-				Match json.RawMessage
+		for _, v := range []struct {
+			header, want string
+		}{{"not", tc.withNot}, {"", tc.without}} {
+			hdr := []string{}
+			if v.header != "" {
+				hdr = []string{"Kigumi-Match", v.header}
+			}
+			rec := extensions(s, hdr...)
+			var out struct {
+				Items []struct {
+					ID    string
+					Match json.RawMessage
+				}
+			}
+			json.Unmarshal(rec.Body.Bytes(), &out)
+			var got []string
+			for _, it := range out.Items {
+				got = append(got, it.ID+":"+string(it.Match))
+			}
+			if strings.Join(got, " ") != v.want {
+				t.Errorf("%s, Kigumi-Match %q:\n got %s\nwant %s", tc.cfg, v.header, strings.Join(got, " "), v.want)
+			}
+			if rec.Header().Get("Vary") != "Kigumi-Match" {
+				t.Errorf("no Vary")
 			}
 		}
-		json.Unmarshal(s.settings.Load().extensions, &out)
-		var got []string
-		for _, it := range out.Items {
-			got = append(got, it.ID+":"+string(it.Match))
-		}
-		if strings.Join(got, " ") != want {
-			t.Errorf("%s: %s, want %s", cfg, strings.Join(got, " "), want)
-		}
+	}
+	// The answers differ, and so do their ETags.
+	s := newServer(testToken)
+	s.applyConfig([]byte(`{"entityTab": {"match": {"types": ["service"]}}}`))
+	with := extensions(s, "Kigumi-Match", "not").Header().Get("ETag")
+	if rec := extensions(s, "If-None-Match", with); rec.Code != 200 {
+		t.Errorf("the ETag with not matches the answer without: %d", rec.Code)
+	}
+	if err := newServer(testToken).applyConfig([]byte(`{"entityTab": {"match": {"not": [{}]}}}`)); err == nil || !strings.Contains(err.Error(), "entityTab.match.not[0]") {
+		t.Errorf("empty not entry: %v", err)
 	}
 
 	// A doc's tab lists the doc itself, and the tab shows its pages.
