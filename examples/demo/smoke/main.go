@@ -43,6 +43,7 @@ func main() {
 	}
 	startRun(bob)
 	guestOnly(guest)
+	sessions(alice, bob, guest)
 	violations(anon)
 	logout(alice)
 
@@ -160,6 +161,64 @@ func (u *user) getJSON(path string, v any, want ...int) bool {
 func (u *user) postJSON(path string, v any, want ...int) []byte {
 	b, _ := json.Marshal(v)
 	return u.do(http.MethodPost, path, "application/json", bytes.NewReader(b), want...)
+}
+
+// sessions checks the sessions API: each user sees their own, with the one
+// they use marked; only alice (an admin, holding core.sessions.manage) sees
+// and ends someone else's.
+func sessions(alice, bob, guest *user) {
+	type item struct {
+		ID      string `json:"id"`
+		Current bool   `json:"current"`
+	}
+	type list struct {
+		User   string `json:"user"`
+		Manage bool   `json:"manage"`
+		Items  []item `json:"items"`
+	}
+	var me struct {
+		Sessions string `json:"sessions"`
+	}
+	if bob.getJSON("/_kigumi/me", &me) && me.Sessions != "/home/sessions" {
+		fail(bob, http.MethodGet, "/_kigumi/me", "sessions page "+me.Sessions)
+	}
+	bob.get("/home/sessions")
+	// The demo keeps sessions across runs, so only this run's are counted on.
+	current := func(u *user) string {
+		var l list
+		if !u.getJSON("/_kigumi/sessions", &l) || l.Manage != (u == alice) || l.User != "user:default/"+u.name {
+			fail(u, http.MethodGet, "/_kigumi/sessions", fmt.Sprintf("%+v", l))
+			return ""
+		}
+		for _, it := range l.Items {
+			if it.Current {
+				return it.ID
+			}
+		}
+		fail(u, http.MethodGet, "/_kigumi/sessions", "the session in use is not listed")
+		return ""
+	}
+	mine := current(bob)
+	bob.get("/_kigumi/sessions?user=user:default/alice", http.StatusForbidden)
+	guest.get("/_kigumi/sessions", http.StatusUnauthorized)
+
+	// A second sign-in for bob, which alice ends; bob cannot end hers.
+	other := newUser("bob")
+	other.login("bobpass1")
+	theirs := current(other)
+	if mine == "" || theirs == "" {
+		return
+	}
+	var l list
+	if !alice.getJSON("/_kigumi/sessions?user=user:default/bob", &l) || !l.Manage || !slices.ContainsFunc(l.Items, func(it item) bool { return it.ID == theirs }) {
+		fail(alice, http.MethodGet, "/_kigumi/sessions?user=user:default/bob", fmt.Sprintf("%+v", l))
+	}
+	bob.do(http.MethodDelete, "/_kigumi/sessions/"+current(alice), "", nil, http.StatusNotFound)
+	alice.do(http.MethodDelete, "/_kigumi/sessions/"+theirs, "", nil, http.StatusNoContent)
+	other.get("/_kigumi/sessions", http.StatusUnauthorized)
+	if current(bob) != mine {
+		fail(bob, http.MethodGet, "/_kigumi/sessions", "bob's own session changed")
+	}
 }
 
 // logout signs u out at core, which keeps its session.
