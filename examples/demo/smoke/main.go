@@ -233,6 +233,13 @@ func browse(u *user, admin bool) {
 	if p := "/catalog/documentation/default/receipts-runbook"; !strings.Contains(string(u.get(p)), edit) {
 		fail(u, "GET", p, "no Edit link to the git source's file")
 	}
+	// A doc's own pages are its Pages tab; Docs is for what docs document.
+	if p := "/catalog/documentation/default/receipts-runbook"; !strings.Contains(string(u.get(p)), "/-/docs/pages") || strings.Contains(string(u.get(p)), "/-/docs/docs") {
+		fail(u, "GET", p, "want the Pages tab and no Docs tab on a Documentation entity")
+	}
+	if p := "/catalog/component/default/receipts"; !strings.Contains(string(u.get(p)), "/-/docs/docs") {
+		fail(u, "GET", p, "no Docs tab on a documented component")
+	}
 	if p := "/catalog/component/default/payments"; strings.Contains(string(u.get(p)), "i-edit") {
 		fail(u, "GET", p, "an Edit link on an entity whose source has no editUrl")
 	}
