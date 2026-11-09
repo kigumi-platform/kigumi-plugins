@@ -211,6 +211,20 @@ func TestQueryFilters(t *testing.T) {
 	}
 }
 
+// q finds Users and Groups by their profile's display name and email too.
+func TestQueryMatchesProfile(t *testing.T) {
+	e := &Entity{Kind: "User", Metadata: Metadata{Name: "asmith"},
+		Spec: map[string]any{"profile": map[string]any{"displayName": "Alice Smith", "email": "alice@corp.example"}}}
+	for q, want := range map[string]bool{"alice smith": true, "corp.example": true, "asmith": true, "bob": false} {
+		if got := textMatches(e, q); got != want {
+			t.Errorf("%q: %v", q, got)
+		}
+	}
+	if textMatches(&Entity{Kind: "Component", Metadata: Metadata{Name: "x"}, Spec: map[string]any{"profile": "odd"}}, "odd") {
+		t.Error("a profile that is no object matched")
+	}
+}
+
 func TestDocumentationRelations(t *testing.T) {
 	root := t.TempDir()
 	writeFile(t, root, "all.yaml", `apiVersion: kigumi/v1

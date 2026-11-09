@@ -143,9 +143,7 @@ func (x *index) query(f Filter) []*Entity {
 		if f.Email != "" && !strings.EqualFold(profileEmail(e), f.Email) {
 			continue
 		}
-		if q != "" && !strings.Contains(strings.ToLower(e.Metadata.Name), q) &&
-			!strings.Contains(strings.ToLower(e.Metadata.Title), q) &&
-			!strings.Contains(strings.ToLower(e.Metadata.Description), q) {
+		if q != "" && !textMatches(e, q) {
 			continue
 		}
 		out = append(out, e)
@@ -169,6 +167,20 @@ func specString(e *Entity, key string) string {
 }
 
 // profileEmail returns spec.profile.email, or "" when absent or not a string.
+// textMatches reports whether lowercase q is in e's name, title or
+// description, or its spec.profile displayName or email (Users and Groups),
+// ignoring case.
+func textMatches(e *Entity, q string) bool {
+	p, _ := e.Spec["profile"].(map[string]any)
+	name, _ := p["displayName"].(string)
+	for _, s := range []string{e.Metadata.Name, e.Metadata.Title, e.Metadata.Description, name, profileEmail(e)} {
+		if strings.Contains(strings.ToLower(s), q) {
+			return true
+		}
+	}
+	return false
+}
+
 func profileEmail(e *Entity) string {
 	p, _ := e.Spec["profile"].(map[string]any)
 	s, _ := p["email"].(string)
