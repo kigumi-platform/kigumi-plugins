@@ -50,14 +50,13 @@ plugins:
   - name: auth-basic             # signs people in; core keeps the session (auth.sessions)
     run: ../../auth-basic/bin/auth-basic
 
-  - name: auth-oidc
+  - name: auth-oidc              # single sign-on with Dex; core keeps the session too
     run: ../../auth-oidc/bin/auth-oidc
     config:
       issuer: http://127.0.0.1:5556/dex             # Dex, started by run.sh (dex.yml)
       clientId: kigumi
       clientSecretFile: data/oidc-client-secret     # written by run.sh; never put the secret here
       label: Sign in with Dex
-      secureCookie: false        # plain HTTP on localhost
 
   - name: auth-guest             # last, so a real session always wins over a guest cookie
     run: ../../auth-guest/bin/auth-guest

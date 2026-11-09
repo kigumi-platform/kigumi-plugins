@@ -192,7 +192,18 @@ func anonymous(u *user) {
 	u.get("/home/login")
 	u.get("/auth/login", http.StatusSeeOther) // sent to core to start the sign-in
 	u.get("/catalog/", http.StatusFound)
-	u.get("/_kigumi/login?provider=auth-oidc", http.StatusNotFound) // keeps its own sessions
+	// auth-oidc signs in through core too: on to its page, then to Dex.
+	u.get("/_kigumi/login?provider=auth-oidc&next=/home/", http.StatusFound)
+	if loc, err := url.Parse(u.location); err != nil || loc.Path != "/oidc/login" || loc.Query().Get("login") == "" {
+		fail(u, http.MethodGet, "/_kigumi/login?provider=auth-oidc", "not sent to the sign-in page: "+u.location)
+	} else {
+		u.get(u.location, http.StatusFound)
+		if !strings.HasPrefix(u.location, "http://127.0.0.1:5556/dex/auth?") {
+			fail(u, http.MethodGet, "/oidc/login", "not sent to Dex: "+u.location)
+		}
+	}
+	u.get("/oidc/backchannel-logout", http.StatusMethodNotAllowed)
+	u.do(http.MethodPost, "/oidc/backchannel-logout", "application/x-www-form-urlencoded", strings.NewReader("logout_token=forged"), http.StatusBadRequest)
 	form := url.Values{"username": {"alice"}, "password": {"wrong"}, "login": {u.startLogin()}}
 	u.do(http.MethodPost, "/auth/login", "application/x-www-form-urlencoded", strings.NewReader(form.Encode()), http.StatusUnauthorized)
 	u.get("/_kigumi/login/complete?ticket=forged", http.StatusBadRequest)
