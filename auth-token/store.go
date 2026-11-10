@@ -1,8 +1,6 @@
 package main
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -44,7 +42,7 @@ type owner struct {
 type record struct {
 	ID       string    `json:"id"`
 	Hash     string    `json:"hash"` // the token's HMAC-SHA256 under Key
-	Key      string    `json:"key"`  // the id of the key Hash is under; "" for a plain SHA-256, from before keys
+	Key      string    `json:"key"`  // the id of the key Hash is under
 	Hint     string    `json:"hint"` // the token's first characters, to tell it apart
 	Name     string    `json:"name,omitempty"`
 	Owner    owner     `json:"owner"`
@@ -95,8 +93,8 @@ func openStore(dir string) (*store, error) {
 		return nil, fmt.Errorf("%s: version %d, want %d", s.path, f.Version, tokensVersion)
 	}
 	for _, r := range f.Tokens {
-		if r == nil || r.ID == "" || r.Hash == "" || r.Owner.Sub == "" {
-			return nil, fmt.Errorf("%s: a token without id, hash or owner", s.path)
+		if r == nil || r.ID == "" || r.Hash == "" || r.Key == "" || r.Owner.Sub == "" {
+			return nil, fmt.Errorf("%s: a token without id, hash, key or owner", s.path)
 		}
 		s.byID[r.ID], s.byHash[r.Hash] = r, r
 	}
@@ -145,7 +143,7 @@ func (s *store) setKeys(keys []hmacKey) {
 	s.keys = keys
 	lost := 0
 	for _, r := range s.byID {
-		if r.Key != "" && !slices.ContainsFunc(keys, func(k hmacKey) bool { return k.id == r.Key }) {
+		if !slices.ContainsFunc(keys, func(k hmacKey) bool { return k.id == r.Key }) {
 			lost++
 		}
 	}
@@ -159,19 +157,11 @@ func (s *store) setKeys(keys []hmacKey) {
 func (s *store) use(tok string) (record, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if len(s.keys) == 0 {
-		return record{}, false
-	}
 	now := s.now()
-	for i := 0; i <= len(s.keys); i++ {
-		var h, id string
-		if i < len(s.keys) {
-			h, id = s.keys[i].sum(tok), s.keys[i].id
-		} else {
-			h = plainHash(tok) // made before tokens were hashed with a key
-		}
+	for i, k := range s.keys {
+		h := k.sum(tok)
 		r, ok := s.byHash[h]
-		if !ok || r.Key != id {
+		if !ok || r.Key != k.id {
 			continue
 		}
 		if r.expired(now) {
@@ -190,12 +180,6 @@ func (s *store) use(tok string) (record, bool) {
 		return *r, true
 	}
 	return record{}, false
-}
-
-// plainHash is what was kept of a token before keys: its SHA-256, in hex.
-func plainHash(tok string) string {
-	sum := sha256.Sum256([]byte(tok))
-	return hex.EncodeToString(sum[:])
 }
 
 // create adds r for the token tok, hashed under the current key, unless

@@ -131,9 +131,9 @@ func TestStoreRejectsBadFile(t *testing.T) {
 	if _, err := openStore(dir); err == nil {
 		t.Error("version 2 accepted")
 	}
-	os.WriteFile(filepath.Join(dir, tokensFileName), []byte(`{"version":1,"tokens":[{"id":"a","key":"k"}]}`), 0o600)
+	os.WriteFile(filepath.Join(dir, tokensFileName), []byte(`{"version":1,"tokens":[{"id":"a","hash":"h","owner":{"sub":"user:default/a"}}]}`), 0o600)
 	if _, err := openStore(dir); err == nil {
-		t.Error("token without hash accepted")
+		t.Error("token without key accepted")
 	}
 }
 
@@ -159,17 +159,6 @@ func TestStoreKeys(t *testing.T) {
 	s.setKeys([]hmacKey{testKey("new")})
 	if _, ok := s.use("tok-a"); !ok {
 		t.Error("moved token not found under the new key alone")
-	}
-
-	// A token from before keys moves to the current key on use.
-	old2 := rec("p", "user:default/alice", *now, time.Hour)
-	old2.Hash = plainHash("tok-p")
-	s.byID["p"], s.byHash[old2.Hash] = old2, old2
-	if _, ok := s.use("tok-p"); !ok {
-		t.Fatal("plain-hashed token not found")
-	}
-	if r, _ := s.get("p"); r.Key != testKey("new").id || r.Hash != testKey("new").sum("tok-p") {
-		t.Errorf("plain-hashed token not moved: %+v", r)
 	}
 
 	// No key: nothing is made or found.
