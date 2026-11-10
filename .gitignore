@@ -14,6 +14,7 @@ bin/
 /*/catalog-source-git
 /*/docs-source-fs
 /*/docs-source-git
+/*/diagram-d2
 /docs/docs
 /*/permission-rbac
 /*/ui-shell

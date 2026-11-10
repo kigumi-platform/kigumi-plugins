@@ -44,6 +44,7 @@ Backstage `catalog-info.yaml` files work as they are.
 | [docs](docs/README.md) | Documentation pages of catalog Documentation entities: a Docs page with search, the pages with their navigation, and a tab on the entities they document |
 | [docs-source-git](docs-source-git/README.md) | Serves documentation pages from git repositories on the hosts you allow |
 | [docs-source-fs](docs-source-fs/README.md) | Serves documentation pages from folders |
+| [diagram-d2](diagram-d2/README.md) | Draws D2 diagrams in docs pages, on the server, in kigumi's colours |
 
 TechDocs sites with `mkdocs.yml` work as they are.
 
