@@ -98,3 +98,28 @@
 .doc-result-doc { display: block; margin-top: .15rem; font-size: .85rem; }
 .doc-results p { margin: .35rem 0 0; color: var(--k-muted); font-size: .92rem; line-height: 1.55; }
 .doc-results mark { padding: 0 .1rem; color: var(--k-fg); background: color-mix(in oklab, var(--k-primary) 28%, transparent); border-radius: 3px; }
+
+/* Diagrams: drawn by diagrams.js, in the relation graph's style. */
+.doc-content .doc-diagram { position: relative; margin: 1.2rem 0; padding: 1rem; overflow: auto; background: var(--k-surface); border: 1px solid var(--k-line); border-radius: var(--k-radius); }
+.doc-content .doc-diagram pre { margin: 0; }
+.doc-content .doc-diagram[data-drawn] pre { margin-top: .8rem; }
+.doc-diagram-view { display: flex; }
+.doc-diagram-view svg { flex: none; margin: 0 auto; font-family: var(--k-font); }
+.doc-diagram svg .node rect, .doc-diagram svg .node polygon, .doc-diagram svg .node circle, .doc-diagram svg .node path,
+.doc-diagram svg rect.actor, .doc-diagram svg .cluster rect, .doc-diagram svg .note { filter: drop-shadow(0 1px 2px light-dark(rgb(0 0 0 / .06), rgb(0 0 0 / .4))) !important; }
+.doc-diagram svg .node rect, .doc-diagram svg rect.actor { rx: 8px; ry: 8px; }
+.doc-diagram svg .cluster rect { rx: 10px; ry: 10px; }
+.doc-diagram svg .edgeLabel, .doc-diagram svg .edgeLabel p, .doc-diagram svg .edgeLabel rect { font-size: 11px; color: var(--k-muted); background: var(--k-surface) !important; }
+.doc-diagram svg .labelBkg { background: transparent !important; }
+.doc-diagram-bar { position: absolute; top: .5rem; right: .5rem; display: flex; gap: .3rem; opacity: 0; transition: opacity .12s; }
+.doc-diagram:hover .doc-diagram-bar, .doc-diagram:focus-within .doc-diagram-bar, .doc-diagram-error .doc-diagram-bar { opacity: 1; }
+.doc-diagram-btn { width: auto; padding: .15rem .55rem; font-size: .78rem; color: var(--k-muted); background: var(--k-surface); border: 1px solid var(--k-line); border-radius: 999px; cursor: pointer; }
+.doc-diagram-btn:hover, .doc-diagram-btn[aria-pressed=true] { color: var(--k-fg); border-color: color-mix(in oklab, var(--k-primary) 60%, transparent); }
+.doc-diagram-error { border-color: color-mix(in oklab, var(--k-danger) 45%, var(--k-line)) !important; }
+.doc-diagram-error .doc-diagram-open { display: none; }
+.doc-diagram-why { margin: 0 6rem .6rem 0; color: var(--k-danger); font-size: .88rem; }
+.doc-diagram-full { overflow: hidden; width: calc(100vw - 2rem); max-width: none; height: calc(100vh - 2rem); max-height: none; padding: 0; background: var(--k-surface); color: var(--k-fg); border: 1px solid var(--k-line); border-radius: var(--k-radius); }
+.doc-diagram-full::backdrop { background: rgb(0 0 0 / .5); }
+.doc-diagram-full > .doc-diagram-btn { position: absolute; top: .6rem; right: .6rem; z-index: 1; }
+.doc-diagram-full-body { display: flex; height: 100%; padding: 2.5rem 1.5rem 1.5rem; overflow: auto; box-sizing: border-box; }
+.doc-diagram-full-body svg { flex: none; max-width: none; margin: auto; }

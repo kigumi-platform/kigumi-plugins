@@ -15,6 +15,15 @@ func renderString(src string) string {
 	return string(render([]byte(src), "README.md", noFiles{}).html)
 }
 
+func TestMermaid(t *testing.T) {
+	out := renderString("```mermaid\ngraph LR\n  a[\"<img src=x onerror=alert(1)>\"] --> b\n```\n")
+	mustContain(t, "mermaid", out,
+		`<figure class="doc-diagram" data-diagram="mermaid"><pre><code class="language-mermaid">graph LR`, // drawn in the browser
+		`a[&#34;&lt;img src=x onerror=alert(1)&gt;&#34;] --&gt; b`,                                        // its source escaped, unhighlighted
+	)
+	mustNotContain(t, "mermaid", out, "<img", "k-hl-")
+}
+
 func TestHighlight(t *testing.T) {
 	out := renderString("```go\nfunc main() { s := \"<b>\" }\n```\n\n```nosuchlang\n<script>x</script>\n```\n\n```x\"><img>\nplain\n```\n")
 	mustContain(t, "highlight", out,

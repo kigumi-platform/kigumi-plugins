@@ -7,6 +7,7 @@ Documentation for the kigumi [catalog](../catalog/README.md): the pages of Docum
 - A Docs page with every doc the user may read, featured docs first, then all of them, with filters by type, owner and documented entity.
 - Search of every page of the docs the user may read, or of one doc, best match first, each result at the section it matches. English words match their other forms ("restarting" finds "restart"), a word with a typo finds what it was meant to be, and Japanese, Chinese and Korean text is searchable too.
 - Pages in Markdown with navigation, breadcrumbs, "On this page" and the pages that link to each one. Code is highlighted; footnotes, definition lists, mkdocs admonitions (`!!! note`, `??? tip`) and GitHub alerts (`> [!NOTE]`) work.
+- Mermaid diagrams (```` ```mermaid ````), drawn in the reader's browser in kigumi's colours, light or dark, by a copy of Mermaid the plugin serves itself. See [Diagrams](#diagrams).
 - Each doc lists what it documents and the related docs: those that document any of the same entities.
 - Each page's menu opens the doc in the catalog and, when its source has an `editUrl` (see [docs-source-git](../docs-source-git/README.md#edit-links) and [docs-source-fs](../docs-source-fs/README.md#configuration)), the page's file in your git host's editor; so does the Docs tab.
 - Navigation from `mkdocs.yml` when there is one, so TechDocs sites work as they are; from the folders otherwise.
@@ -68,6 +69,17 @@ Users who may read the entity may read its pages.
 - `doc:name`, `doc:namespace/name` and `doc:namespace/name/path.md#anchor` link to other docs.
 - `entity:kind:name` and `entity:kind:namespace/name` link to catalog entities. As in the catalog, the namespace is `default` unless given.
 - With `mkdocs.yml`, pages are in its `docs_dir` (`docs` by default) and its `nav` is the navigation.
+
+## Diagrams
+
+A ```` ```mermaid ```` block is a diagram: flowcharts, sequence, class, state, entity-relationship, Gantt, pie, git, mind map, timeline and the rest of [Mermaid's](https://mermaid.js.org/intro/) diagrams.
+
+- They are drawn in the reader's browser by Mermaid 12.2.0, which the plugin serves itself (`web/vendor`, MIT): pages call no other site. A page loads Mermaid only when it has a diagram, and only the parts its diagrams need.
+- They take kigumi's colours, font and rounded cards, as the catalog's relation graph does, and are drawn again when the reader switches between light and dark.
+- Mermaid runs with `securityLevel: strict`: labels are text, and click handlers and links in diagrams do nothing.
+- A wide diagram scrolls; **Full size** shows it alone at its own size, and **Source** shows what it is drawn from. One that cannot be drawn shows why, with its source.
+- The Docs tab on an entity cannot draw them (it is drawn by the catalog's page, which runs no plugin script): it shows a card that opens the page in Docs.
+- Search finds the words in a diagram's source.
 
 ## Development
 

@@ -42,6 +42,14 @@ function card(d) {
   return a;
 }
 
+// diagramCard stands for a diagram the tab cannot draw (the page's kit copy
+// keeps no script-drawn SVG): a card that opens the page in Docs.
+function diagramCard(href) {
+  const a = el("a", null, { class: "k-card", href, "data-out": "" });
+  a.append(el("strong", "Diagram"), el("p", "Open this page in Docs to see it.", { class: "k-muted" }));
+  return a;
+}
+
 // switcher moves between the docs: one option a doc, grouped by type when
 // there is more than one, and a link back to the cards.
 function switcher(docs, current) {
@@ -289,7 +297,9 @@ class Tab extends HTMLElement {
     }
     // The plugin renders and sanitises pages; the page draws a kit copy of
     // this markup, which keeps only plain elements.
-    main.append(bar, document.createRange().createContextualFragment(page.html));
+    const body = document.createRange().createContextualFragment(page.html);
+    for (const fig of body.querySelectorAll("figure.doc-diagram:not(:has(img))")) fig.replaceWith(diagramCard(page.href));
+    main.append(bar, body);
     let head;
     if (this.#docs.length > 1) {
       head = switcher(this.#docs, d);

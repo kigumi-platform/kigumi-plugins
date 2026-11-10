@@ -153,7 +153,11 @@ func (s *server) serveUI(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
 		h.Set("Content-Type", a.ctype)
 		h.Set("X-Content-Type-Options", "nosniff")
-		h.Set("Cache-Control", "no-cache")
+		if strings.HasPrefix(rest, "/-/assets/vendor/") {
+			h.Set("Cache-Control", "public, max-age=31536000, immutable") // versioned paths
+		} else {
+			h.Set("Cache-Control", "no-cache")
+		}
 		h.Set("ETag", a.etag)
 		if r.Header.Get("If-None-Match") == a.etag {
 			w.WriteHeader(http.StatusNotModified)

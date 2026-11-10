@@ -2,6 +2,17 @@
 
 Restarting rolls the replicas one at a time, so receipts keep being written.
 
+```mermaid
+flowchart LR
+  start([Restart]) --> new[Start a new replica]
+  new --> ready{Ready?}
+  ready -- yes --> stop[Stop an old replica]
+  ready -- "no, 5 min" --> fail([Rollout failed])
+  stop --> more{Old ones left?}
+  more -- yes --> new
+  more -- no --> done([Done])
+```
+
 ## From kigumi
 
 Open the service in the catalog, then **Workflows**, then **Restart a service**. The run shows on the service's page.
