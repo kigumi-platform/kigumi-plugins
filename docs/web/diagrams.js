@@ -154,7 +154,7 @@ function button(label) {
 
 // fullSize shows a diagram at its own size in a dialog, scrolling as needed.
 function fullSize(fig) {
-  const img = fig.querySelector(":scope > img");
+  const img = fig.querySelector(".doc-diagram-scroll > img");
   const svg = fig.querySelector(".doc-diagram-view svg");
   if (!svg && !img) return;
   const dialog = document.createElement("dialog");
@@ -198,7 +198,7 @@ async function draw(fig) {
     if (!view) {
       view = document.createElement("div");
       view.className = "doc-diagram-view";
-      fig.prepend(view);
+      fig.querySelector(".doc-diagram-scroll").append(view);
     }
     // Mermaid's own sanitizer has cleaned it (securityLevel strict), and the
     // page's CSP runs no inline script or handler should anything slip by.
@@ -239,6 +239,14 @@ async function draw(fig) {
 
 // setUp gives a figure its toolbar and keeps its source.
 function setUp(fig) {
+  // The diagram scrolls in a box of its own, so the toolbar and source stay
+  // put when a wide one scrolls.
+  const scroll = document.createElement("div");
+  scroll.className = "doc-diagram-scroll";
+  const img = fig.querySelector(":scope > img");
+  if (img) scroll.append(img);
+  fig.prepend(scroll);
+  fig.classList.add("doc-diagram-live");
   const pre = fig.querySelector("pre");
   fig.dataset.source = pre.textContent;
   pre.hidden = true;
@@ -283,7 +291,7 @@ function themed(src) {
 export function showImages(figures) {
   const swap = () => {
     for (const fig of figures) {
-      const img = fig.querySelector(":scope > img");
+      const img = fig.querySelector(".doc-diagram-scroll > img");
       img.setAttribute("src", themed(img.getAttribute("src")));
     }
   };
