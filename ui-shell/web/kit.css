@@ -413,10 +413,16 @@ button.danger {
 
 /* ---- code and lists ---- */
 
+/* Code shows each character as typed: no ligatures, which would draw -->
+   as one arrow and mislead whoever copies it by eye. */
 code,
-pre {
+pre,
+kbd,
+samp {
   font-family: var(--k-mono);
   font-size: 0.85em;
+  font-variant-ligatures: none;
+  font-feature-settings: "liga" 0, "calt" 0;
 }
 
 code {
