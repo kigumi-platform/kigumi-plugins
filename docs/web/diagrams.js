@@ -182,7 +182,13 @@ function fullSize(fig) {
     body.append(copy);
   }
   dialog.append(close, body);
-  dialog.addEventListener("close", () => dialog.remove());
+  // Keep Close off the vertical scrollbar, whose width the browser decides.
+  const gutter = new ResizeObserver(() => dialog.style.setProperty("--doc-scrollbar", `${body.offsetWidth - body.clientWidth}px`));
+  gutter.observe(body);
+  dialog.addEventListener("close", () => {
+    gutter.disconnect();
+    dialog.remove();
+  });
   dialog.addEventListener("click", (e) => e.target === dialog && dialog.close());
   document.body.append(dialog);
   dialog.showModal();
