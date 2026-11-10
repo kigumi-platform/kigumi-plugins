@@ -114,7 +114,7 @@ export CATALOG_GIT_URL
 # warn logs plugins' answers that break their contracts; make smoke sets enforce.
 export KIGUMI_CONTRACT_CHECK="${KIGUMI_CONTRACT_CHECK:-warn}"
 
-"$kigumi" validate -c kigumi.yml
+"$kigumi" validate -strict -c kigumi.yml # every plugin checked, as in CI
 
 # Dex and kigumi run in the background so this shell can stop both: on exit,
 # Ctrl-C or SIGTERM it stops kigumi, waits for it, then stops Dex.
