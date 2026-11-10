@@ -209,6 +209,12 @@ hr {
   border-radius: 4px;
 }
 
+/* Elements focused only by script or a click (tabindex="-1", such as a
+   region a link jumps to) get no ring, even once a key makes it visible. */
+[tabindex="-1"]:focus-visible {
+  outline: none;
+}
+
 /* ---- tables ---- */
 
 table {

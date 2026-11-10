@@ -377,6 +377,9 @@ nav a span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: 
   .rail nav a span:last-child { opacity: 0; }
 }
 main { width: 100%; max-width: var(--max); margin: 0 auto; padding: 2rem 2.5rem 4rem; outline: none; min-width: 0; }
+/* main takes focus from the skip link, or a click on the page, never from
+   Tab: no ring, even once a key (scrolling) makes the focus "visible". */
+main:focus-visible { outline: none; }
 .banner { display: flex; gap: 0.6rem; align-items: center; margin: 0 0 1.25rem; padding: 0.65rem 0.9rem; font-size: 0.875rem;
   color: var(--k-fg); background: color-mix(in oklab, var(--k-danger) 7%, var(--k-surface, var(--k-bg)));
   border: 1px solid color-mix(in oklab, var(--k-danger) 30%, var(--k-line)); border-radius: var(--k-radius); }
