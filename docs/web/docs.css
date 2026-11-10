@@ -123,6 +123,8 @@
 .doc-diagram-why { margin: 0 6rem .6rem 0; color: var(--k-danger); font-size: .88rem; }
 .doc-diagram-full { overflow: hidden; width: calc(100vw - 2rem); max-width: none; height: calc(100vh - 2rem); max-height: none; padding: 0; background: var(--k-surface); color: var(--k-fg); border: 1px solid var(--k-line); border-radius: var(--k-radius); }
 .doc-diagram-full::backdrop { background: rgb(0 0 0 / .5); }
-.doc-diagram-full > .doc-diagram-btn { position: absolute; top: .6rem; right: .6rem; z-index: 1; }
-.doc-diagram-full-body { display: flex; height: 100%; padding: 2.5rem 1.5rem 1.5rem; overflow: auto; box-sizing: border-box; }
+/* Close sits in a bar of its own above the diagram, clear of its scrollbars. */
+.doc-diagram-full[open] { display: flex; flex-direction: column; }
+.doc-diagram-full > .doc-diagram-btn { flex: none; align-self: flex-end; margin: .6rem .6rem 0; }
+.doc-diagram-full-body { display: flex; flex: 1; min-height: 0; padding: .5rem 1.5rem 1.5rem; overflow: auto; box-sizing: border-box; }
 .doc-diagram-full-body svg, .doc-diagram-full-body img { flex: none; max-width: none; margin: auto; }
