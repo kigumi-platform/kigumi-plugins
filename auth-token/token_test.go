@@ -48,8 +48,12 @@ func TestWellFormed(t *testing.T) {
 	}
 }
 
-func TestHashToken(t *testing.T) {
-	if h := hashToken("kgm_x"); len(h) != 64 || h == hashToken("kgm_y") {
-		t.Errorf("hash %q", h)
+func TestHMACKey(t *testing.T) {
+	a, b := testKey("a"), testKey("b")
+	if a.id == b.id || len(a.id) != 8 || strings.Contains(string(a.key), a.id) {
+		t.Errorf("ids %q %q", a.id, b.id)
+	}
+	if h := a.sum("kgm_x"); len(h) != 64 || h == a.sum("kgm_y") || h == b.sum("kgm_x") {
+		t.Errorf("sum %q", h)
 	}
 }

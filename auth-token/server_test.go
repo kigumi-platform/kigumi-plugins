@@ -46,9 +46,9 @@ func TestConfig(t *testing.T) {
 		raw, wantErr string
 		want         config
 	}{
-		{raw: `{}`, want: config{90, 30, 20}},
-		{raw: `{"maxLifetimeDays":7}`, want: config{7, 7, 20}},
-		{raw: `{"maxLifetimeDays":365,"defaultLifetimeDays":60,"maxPerUser":5}`, want: config{365, 60, 5}},
+		{raw: `{}`, want: config{MaxLifetimeDays: 90, DefaultLifetimeDays: 30, MaxPerUser: 20}},
+		{raw: `{"maxLifetimeDays":7}`, want: config{MaxLifetimeDays: 7, DefaultLifetimeDays: 7, MaxPerUser: 20}},
+		{raw: `{"maxLifetimeDays":365,"defaultLifetimeDays":60,"maxPerUser":5}`, want: config{MaxLifetimeDays: 365, DefaultLifetimeDays: 60, MaxPerUser: 5}},
 		{raw: `{"maxLifetimeDays":0}`, wantErr: "maxLifetimeDays"},
 		{raw: `{"maxLifetimeDays":400}`, wantErr: "maxLifetimeDays"},
 		{raw: `{"maxLifetimeDays":30,"defaultLifetimeDays":60}`, wantErr: "defaultLifetimeDays"},
@@ -63,7 +63,7 @@ func TestConfig(t *testing.T) {
 			}
 			continue
 		}
-		if err != nil || *c != tt.want {
+		if err != nil || c.MaxLifetimeDays != tt.want.MaxLifetimeDays || c.DefaultLifetimeDays != tt.want.DefaultLifetimeDays || c.MaxPerUser != tt.want.MaxPerUser {
 			t.Errorf("%s: %+v %v", tt.raw, c, err)
 		}
 	}
@@ -76,6 +76,9 @@ func TestConfigEndpoint(t *testing.T) {
 	}
 	if rec := g.do("PUT", "/_kigumi/config", `{"maxPerUser":-1}`, nil, nil); rec.Code != http.StatusBadRequest {
 		t.Errorf("bad put: %d", rec.Code)
+	}
+	if rec := g.do("PUT", "/_kigumi/config", `{"keyFile":"/nonexistent/key"}`, nil, nil); rec.Code != http.StatusBadRequest || g.s.config().MaxPerUser != 3 {
+		t.Errorf("missing key file: %d %s", rec.Code, rec.Body)
 	}
 	if rec := g.do("GET", "/_kigumi/health", "", nil, nil); rec.Code != 200 {
 		t.Errorf("health: %d", rec.Code)

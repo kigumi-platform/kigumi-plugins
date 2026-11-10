@@ -2,7 +2,6 @@ package main
 
 import (
 	"crypto/rand"
-	"crypto/sha256"
 	"encoding/hex"
 	"hash/crc32"
 	"strings"
@@ -67,13 +66,6 @@ func wellFormed(tok string) bool {
 	}
 	body := tok[:len(tok)-checksumLen]
 	return checksum(body) == tok[len(body):]
-}
-
-// hashToken is what is kept of a token: its SHA-256, in hex. A token has
-// enough entropy that a fast hash is safe.
-func hashToken(tok string) string {
-	sum := sha256.Sum256([]byte(tok))
-	return hex.EncodeToString(sum[:])
 }
 
 // newID returns a token's public id: 16 hex characters.

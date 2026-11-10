@@ -1,9 +1,12 @@
 package main
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
@@ -23,7 +26,10 @@ const (
 	usedEvery = time.Minute
 )
 
-var errTooMany = errors.New("too many tokens")
+var (
+	errTooMany = errors.New("too many tokens")
+	errNoKey   = errors.New("no token key")
+)
 
 // owner is the user a token acts as, as they were when they last used
 // this plugin's pages. Core resolves groups again with auth.users: catalog.
@@ -34,10 +40,11 @@ type owner struct {
 	Groups []string `json:"groups"`
 }
 
-// record is one token as kept: never the token itself, only its hash.
+// record is one token as kept: never the token itself, only its HMAC.
 type record struct {
 	ID       string    `json:"id"`
-	Hash     string    `json:"hash"`
+	Hash     string    `json:"hash"` // the token's HMAC-SHA256 under Key
+	Key      string    `json:"key"`  // the id of the key Hash is under; "" for a plain SHA-256, from before keys
 	Hint     string    `json:"hint"` // the token's first characters, to tell it apart
 	Name     string    `json:"name,omitempty"`
 	Owner    owner     `json:"owner"`
@@ -55,12 +62,13 @@ type tokenFile struct {
 
 // store keeps the tokens in tokens.json in the data directory. Creating
 // and revoking write the file before they answer; last use is written by
-// flush.
+// sweep.
 type store struct {
 	path string
 	now  func() time.Time
 
 	mu     sync.Mutex
+	keys   []hmacKey // the current key, then previous ones
 	byID   map[string]*record
 	byHash map[string]*record
 	dirty  bool // last use changed since the file was written
@@ -129,27 +137,76 @@ func (s *store) save() error {
 	return nil
 }
 
-// use answers the token whose hash is hash, when it has not expired, and
-// notes its use.
-func (s *store) use(hash string) (record, bool) {
+// setKeys makes keys[0] the key new tokens are hashed with, and the rest
+// keys that tokens made before a rotation may still be under.
+func (s *store) setKeys(keys []hmacKey) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	r, ok := s.byHash[hash]
-	now := s.now()
-	if !ok || r.expired(now) {
-		return record{}, false
+	s.keys = keys
+	lost := 0
+	for _, r := range s.byID {
+		if r.Key != "" && !slices.ContainsFunc(keys, func(k hmacKey) bool { return k.id == r.Key }) {
+			lost++
+		}
 	}
-	if now.Sub(r.LastUsed) >= usedEvery {
-		r.LastUsed = now
-		s.dirty = true
+	if lost > 0 {
+		slog.Warn("tokens are under a key that is no longer configured and cannot be used; add it to previousKeyFiles to keep them", "tokens", lost)
 	}
-	return *r, true
 }
 
-// create adds r, unless its owner has max tokens in force already.
-func (s *store) create(r *record, max int) error {
+// use answers the token tok, when it is one in force, and notes its use. A
+// token under a previous key is hashed again under the current one.
+func (s *store) use(tok string) (record, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if len(s.keys) == 0 {
+		return record{}, false
+	}
+	now := s.now()
+	for i := 0; i <= len(s.keys); i++ {
+		var h, id string
+		if i < len(s.keys) {
+			h, id = s.keys[i].sum(tok), s.keys[i].id
+		} else {
+			h = plainHash(tok) // made before tokens were hashed with a key
+		}
+		r, ok := s.byHash[h]
+		if !ok || r.Key != id {
+			continue
+		}
+		if r.expired(now) {
+			return record{}, false
+		}
+		if i > 0 {
+			delete(s.byHash, h)
+			r.Hash, r.Key = s.keys[0].sum(tok), s.keys[0].id
+			s.byHash[r.Hash] = r
+			s.dirty = true
+		}
+		if now.Sub(r.LastUsed) >= usedEvery {
+			r.LastUsed = now
+			s.dirty = true
+		}
+		return *r, true
+	}
+	return record{}, false
+}
+
+// plainHash is what was kept of a token before keys: its SHA-256, in hex.
+func plainHash(tok string) string {
+	sum := sha256.Sum256([]byte(tok))
+	return hex.EncodeToString(sum[:])
+}
+
+// create adds r for the token tok, hashed under the current key, unless
+// its owner has max tokens in force already.
+func (s *store) create(r *record, tok string, max int) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.keys) == 0 {
+		return errNoKey
+	}
+	r.Hash, r.Key = s.keys[0].sum(tok), s.keys[0].id
 	now := s.now()
 	n := 0
 	for _, o := range s.byID {

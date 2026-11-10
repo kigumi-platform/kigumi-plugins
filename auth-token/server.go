@@ -37,10 +37,13 @@ type config struct {
 	MaxLifetimeDays     int
 	DefaultLifetimeDays int
 	MaxPerUser          int
+	KeyFile             string
+	PreviousKeyFiles    []string
 }
 
 type server struct {
 	name     string            // the configured plugin name
+	dataDir  string
 	token    [sha256.Size]byte // sha256 of the bearer token, compared in constant time
 	store    *store
 	verifier *verifier
@@ -63,6 +66,7 @@ func newServer(name, token, dataDir, core string) (*server, error) {
 	client := &http.Client{Timeout: 5 * time.Second}
 	s := &server{
 		name:     name,
+		dataDir:  dataDir,
 		token:    sha256.Sum256([]byte(token)),
 		store:    st,
 		verifier: &verifier{keys: newKeyStore(core+jwksPathOnCore, client), audience: name},
@@ -115,7 +119,9 @@ func parseConfig(raw []byte) (*config, error) {
 	var in struct {
 		MaxLifetimeDays     *int `json:"maxLifetimeDays"`
 		DefaultLifetimeDays *int `json:"defaultLifetimeDays"`
-		MaxPerUser          *int `json:"maxPerUser"`
+		MaxPerUser          *int     `json:"maxPerUser"`
+		KeyFile             string   `json:"keyFile"`
+		PreviousKeyFiles    []string `json:"previousKeyFiles"`
 	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
@@ -125,7 +131,8 @@ func parseConfig(raw []byte) (*config, error) {
 	if dec.More() {
 		return nil, errors.New("invalid config: trailing data")
 	}
-	c := &config{MaxLifetimeDays: defaultMaxLifetimeDays, DefaultLifetimeDays: defaultDefaultLifetimeDays, MaxPerUser: defaultMaxPerUser}
+	c := &config{MaxLifetimeDays: defaultMaxLifetimeDays, DefaultLifetimeDays: defaultDefaultLifetimeDays, MaxPerUser: defaultMaxPerUser,
+		KeyFile: in.KeyFile, PreviousKeyFiles: in.PreviousKeyFiles}
 	if in.MaxLifetimeDays != nil {
 		c.MaxLifetimeDays = *in.MaxLifetimeDays
 	}
@@ -148,12 +155,18 @@ func parseConfig(raw []byte) (*config, error) {
 	return c, nil
 }
 
-// applyConfig validates raw and, if valid, makes the server ready.
+// applyConfig validates raw, loads the token keys and, if all is well,
+// makes the server ready.
 func (s *server) applyConfig(raw []byte) error {
 	c, err := parseConfig(raw)
 	if err != nil {
 		return err
 	}
+	keys, err := loadKeys(s.dataDir, c)
+	if err != nil {
+		return err
+	}
+	s.store.setKeys(keys)
 	s.mu.Lock()
 	s.cfg = c
 	s.mu.Unlock()
@@ -230,6 +243,10 @@ func (s *server) manifest() map[string]any {
 					"description": "How long a new token lasts unless its maker chooses otherwise, in days; at most maxLifetimeDays"},
 				"maxPerUser": map[string]any{"type": "integer", "minimum": 1, "maximum": maxPerUserLimit, "default": defaultMaxPerUser,
 					"description": "How many unexpired tokens one user may have"},
+				"keyFile": map[string]any{"type": "string",
+					"description": "File holding the secret key tokens are hashed with (HMAC-SHA256), at least 32 bytes, such as a mounted secret; unset, a key the plugin makes in its data directory"},
+				"previousKeyFiles": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "default": []string{},
+					"description": "Files of keys used before keyFile, so tokens made under them keep working; each is moved to keyFile when next used"},
 			},
 		},
 	}
@@ -267,7 +284,7 @@ func (s *server) handleAuthenticate(w http.ResponseWriter, r *http.Request) {
 		if !ok || !strings.EqualFold(scheme, "Bearer") || !wellFormed(tok) {
 			continue
 		}
-		if rec, ok := s.store.use(hashToken(tok)); ok {
+		if rec, ok := s.store.use(tok); ok {
 			groups := rec.Owner.Groups
 			if groups == nil {
 				groups = []string{}

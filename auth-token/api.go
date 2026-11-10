@@ -237,9 +237,9 @@ func (s *server) createToken(w http.ResponseWriter, r *http.Request, c caller, c
 		return
 	}
 	now := s.now().UTC().Truncate(time.Second)
-	rec := &record{ID: id, Hash: hashToken(tok), Hint: tok[:hintLen], Name: name, Owner: ownerOf(c.id),
+	rec := &record{ID: id, Hint: tok[:hintLen], Name: name, Owner: ownerOf(c.id),
 		Created: now, Expires: now.Add(time.Duration(days) * 24 * time.Hour)}
-	switch err := s.store.create(rec, cfg.MaxPerUser); {
+	switch err := s.store.create(rec, tok, cfg.MaxPerUser); {
 	case errors.Is(err, errTooMany):
 		writeError(w, http.StatusConflict, "too_many_tokens", "you have "+strconv.Itoa(cfg.MaxPerUser)+" tokens already; revoke one first")
 		return

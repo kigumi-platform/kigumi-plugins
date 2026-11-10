@@ -7,7 +7,8 @@ Personal API tokens for [kigumi](https://kigumi.sadman.xyz/kigumi). People make 
 - **A token acts as its owner.** It can do what its owner may do, and no more. Every permission check applies as it does in the browser.
 - **Self-service.** Users make and revoke tokens from **API tokens** in the user menu. Each token has an optional name and shows when it was made, when it expires and when it was last used.
 - **Every token expires.** You set the longest a token may last. Expired tokens stay listed for 30 days, then are deleted.
-- **Shown once, stored hashed.** A token is shown only when it is made. Only its SHA-256 hash is kept.
+- **Shown once, stored as a keyed hash.** A token is shown only when it is made. Only its HMAC-SHA256, under a secret key kept apart from the tokens, is stored. Without the key, the token file cannot even confirm that a token found elsewhere is real.
+- **Key rotation without downtime.** Tokens made under a previous key keep working, and each moves to the new key the next time it is used.
 - **Easy to find in leaks.** Tokens look like `kgm_` followed by 38 letters and digits, and end in a checksum. Secret scanners can find them, and the plugin rejects mistyped ones without looking anything up.
 - **No tokens from tokens.** Only someone who signed in some other way can make or revoke tokens. A leaked token cannot make more tokens to outlast its own expiry.
 - **Administration.** People with the `auth-token.manage` permission see every user's tokens. They can revoke any token, or all of one person's tokens when that person leaves.
@@ -37,6 +38,31 @@ The plugin's pages are at `/tokens/` (your tokens) and `/tokens/all` (everyone's
 | `maxLifetimeDays` | `90` | The longest a token may last, in days, up to 366. Every token expires |
 | `defaultLifetimeDays` | `30` | How long a new token lasts unless its maker picks otherwise, in days. At most `maxLifetimeDays` |
 | `maxPerUser` | `20` | How many unexpired tokens one person may have, up to 100 |
+| `keyFile` | unset | File holding the secret key that tokens are hashed with: at least 32 bytes, such as the output of `openssl rand -hex 32`. Unset, the plugin makes `token.key` in its data directory on first start |
+| `previousKeyFiles` | `[]` | Key files used before `keyFile`, so tokens made under them keep working while you rotate (see [Rotating the key](#rotating-the-key)) |
+
+The key is never put in `kigumi.yml`, which ends up in git, CI logs and support bundles. For production, point `keyFile` at a file only this plugin can read and that is not backed up with the data directory, such as a Kubernetes Secret, a Vault Agent file or a systemd credential:
+
+```yaml
+  - name: auth-token
+    run: ./kigumi-plugins/auth-token/bin/auth-token
+    config:
+      keyFile: /run/secrets/kigumi-token-key
+```
+
+### Rotating the key
+
+1. Write a new key file, and list the old one under `previousKeyFiles`:
+
+   ```yaml
+   config:
+     keyFile: /run/secrets/kigumi-token-key-2026
+     previousKeyFiles: [/run/secrets/kigumi-token-key-2025]
+   ```
+
+2. Each token moves to the new key the first time it is used. When your longest token lifetime (`maxLifetimeDays`) has passed, every token still in force has moved or expired. Remove the old key from `previousKeyFiles` and delete it.
+
+Without the key a token was made under, the token stops working. The plugin logs how many tokens that affects.
 
 ## Permissions
 
@@ -55,7 +81,8 @@ A token acts as its owner with the owner's groups. Where those groups come from 
 
 ## Security
 
-- Protect the data directory. `tokens.json` holds token hashes, owners and dates. The tokens themselves are not stored, so a copy of the file cannot be used to call the API.
+- Protect the data directory. `tokens.json` holds token hashes, owners and dates. The tokens themselves are not stored, so a copy of the file cannot be used to call the API. Keep the key in a different place from the file, so one leak does not expose both.
+- Tokens are 190 random bits, so a keyed fast hash is enough. Slow password hashes such as bcrypt protect guessable secrets and add nothing here.
 - A token is shown in the browser once, and its page is never cached.
 - Making and revoking tokens works only from kigumi's own pages, checked by `Sec-Fetch-Site` or `Origin`, or from outside a browser.
 - The plugin logs every token made and revoked, with `audit=true`, the token's id and name, its owner and who revoked it. It never logs the token itself.
