@@ -29,6 +29,16 @@ Sign in on the sign-in page with any of these:
 
 Groups come from the catalog (`admins` and `dev` sit under `engineering`), so this is also what each person's profile shows.
 
+### API tokens
+
+Signed in, open **API tokens** in the user menu to make a token, then call the API as yourself:
+
+```sh
+curl -H "Authorization: Bearer kgm_..." http://127.0.0.1:8080/_kigumi/me
+```
+
+alice also sees everyone's tokens under **Administration** in the user menu.
+
 ### Dagu
 
 The demo's workflow engine has its own UI, outside kigumi:

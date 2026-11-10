@@ -1,0 +1,314 @@
+package main
+
+import (
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"mime"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+	"unicode"
+	"unicode/utf8"
+
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/authz"
+)
+
+const maxNameLen = 64
+
+// item is a token as the API shows it: never the token itself.
+type item struct {
+	ID       string     `json:"id"`
+	Name     string     `json:"name"`
+	Hint     string     `json:"hint"`
+	Created  time.Time  `json:"created"`
+	Expires  time.Time  `json:"expires"`
+	LastUsed *time.Time `json:"lastUsed"`
+	Expired  bool       `json:"expired"`
+	Owner    *itemOwner `json:"owner,omitempty"` // in lists of other users' tokens
+}
+
+type itemOwner struct {
+	Sub   string `json:"sub"`
+	Name  string `json:"name,omitempty"`
+	Email string `json:"email,omitempty"`
+}
+
+func (s *server) item(r record, withOwner bool) item {
+	it := item{ID: r.ID, Name: r.Name, Hint: r.Hint, Created: r.Created, Expires: r.Expires, Expired: r.expired(s.now())}
+	if !r.LastUsed.IsZero() {
+		t := r.LastUsed
+		it.LastUsed = &t
+	}
+	if withOwner {
+		it.Owner = &itemOwner{Sub: r.Owner.Sub, Name: r.Owner.Name, Email: r.Owner.Email}
+	}
+	return it
+}
+
+// caller is the signed-in user of a management request.
+type caller struct {
+	id  identity
+	raw string // their X-Kigumi-Identity, for permission checks
+}
+
+// caller answers the user of a management request, or writes why there is
+// none. Tokens are managed only by people signed in some other way: a
+// token cannot make or revoke tokens, so a leaked one cannot outlive its
+// expiry by making more.
+func (s *server) caller(w http.ResponseWriter, r *http.Request) (caller, bool) {
+	raw := r.Header.Get(identityHeader)
+	if raw == "" {
+		writeError(w, http.StatusUnauthorized, "unauthenticated", "sign in to manage API tokens")
+		return caller{}, false
+	}
+	id, err := s.verifier.Verify(r.Context(), raw)
+	switch {
+	case errors.Is(err, errKeysUnavailable):
+		writeError(w, http.StatusServiceUnavailable, "identity_unavailable", "cannot check who you are now; try again shortly")
+		return caller{}, false
+	case err != nil:
+		writeError(w, http.StatusUnauthorized, "unauthenticated", "sign in to manage API tokens")
+		return caller{}, false
+	case id.Guest:
+		writeError(w, http.StatusForbidden, "forbidden", "guests cannot have API tokens; sign in")
+		return caller{}, false
+	case id.IdP == s.name:
+		writeError(w, http.StatusForbidden, "forbidden", "an API token cannot manage API tokens; sign in to do that")
+		return caller{}, false
+	}
+	return caller{id, raw}, true
+}
+
+// canManage reports whether c may see and revoke every user's tokens.
+// Without a permission.v1 provider nobody may.
+func (s *server) canManage(r *http.Request, c caller) (bool, error) {
+	allow, enforced, err := s.authz.Authorize(r.Context(), c.raw, []authz.Check{{Permission: s.managePermission()}})
+	if err != nil {
+		return false, err
+	}
+	return enforced && allow[0], nil
+}
+
+// sameOrigin reports whether a browser sent r from this site's own pages.
+// Requests from outside browsers carry neither header.
+func sameOrigin(r *http.Request) bool {
+	if v := r.Header.Get("Sec-Fetch-Site"); v != "" {
+		return v == "same-origin"
+	}
+	if o := r.Header.Get("Origin"); o != "" {
+		host := r.Header.Get("X-Forwarded-Host")
+		if host == "" {
+			host = r.Host
+		}
+		u, err := url.Parse(o)
+		return err == nil && u.Host == host
+	}
+	return true
+}
+
+// serveAPI answers /api<mount>/tokens[/<id>]: rest is what follows
+// /tokens.
+func (s *server) serveAPI(w http.ResponseWriter, r *http.Request, rest string) {
+	cfg := s.config()
+	if cfg == nil {
+		writeError(w, http.StatusServiceUnavailable, "not_configured", "the plugin has not received its configuration yet")
+		return
+	}
+	if r.Method != http.MethodGet && r.Method != http.MethodHead && !sameOrigin(r) {
+		writeError(w, http.StatusForbidden, "cross_origin", "requests from other sites are refused")
+		return
+	}
+	c, ok := s.caller(w, r)
+	if !ok {
+		return
+	}
+	switch {
+	case rest == "" && r.Method == http.MethodGet:
+		s.listTokens(w, r, c, cfg)
+	case rest == "" && r.Method == http.MethodPost:
+		s.createToken(w, r, c, cfg)
+	case rest == "" && r.Method == http.MethodDelete:
+		s.revokeUser(w, r, c)
+	case strings.HasPrefix(rest, "/") && !strings.Contains(rest[1:], "/") && r.Method == http.MethodDelete:
+		s.revokeToken(w, r, c, rest[1:])
+	case rest == "":
+		w.Header().Set("Allow", "GET, POST, DELETE")
+		writeError(w, http.StatusMethodNotAllowed, "method_not_allowed", "method not allowed")
+	case strings.HasPrefix(rest, "/") && !strings.Contains(rest[1:], "/"):
+		w.Header().Set("Allow", "DELETE")
+		writeError(w, http.StatusMethodNotAllowed, "method_not_allowed", "method not allowed")
+	default:
+		writeError(w, http.StatusNotFound, "not_found", "not found")
+	}
+}
+
+// listTokens answers the caller's tokens; with ?all=true every user's, and
+// with ?user=<ref> that user's, for those who may manage tokens. Listing
+// one's own tokens also brings what they act as up to date: the name,
+// email and groups the caller has now.
+func (s *server) listTokens(w http.ResponseWriter, r *http.Request, c caller, cfg *config) {
+	manage, err := s.canManage(r, c)
+	if err != nil {
+		slog.WarnContext(r.Context(), "permission check failed", "err", err)
+		manage = false
+	}
+	q := r.URL.Query()
+	all, user := q.Get("all") == "true", q.Get("user")
+	var recs []record
+	switch {
+	case (all || user != "" && user != c.id.Sub) && !manage:
+		if err != nil {
+			writeError(w, http.StatusServiceUnavailable, "permission_unavailable", "cannot check your permissions now; try again shortly")
+			return
+		}
+		writeError(w, http.StatusForbidden, "forbidden", "you may see only your own tokens")
+		return
+	case all:
+		recs = s.store.list(func(*record) bool { return true })
+	case user != "":
+		recs = s.store.list(func(r *record) bool { return r.Owner.Sub == user })
+	default:
+		if err := s.store.refresh(ownerOf(c.id)); err != nil {
+			slog.ErrorContext(r.Context(), "cannot save tokens", "err", err)
+		}
+		recs = s.store.list(func(r *record) bool { return r.Owner.Sub == c.id.Sub })
+	}
+	items := make([]item, len(recs))
+	for i, rec := range recs {
+		items[i] = s.item(rec, all || user != "")
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"items":  items,
+		"manage": manage,
+		"limits": map[string]int{"maxLifetimeDays": cfg.MaxLifetimeDays, "defaultLifetimeDays": cfg.DefaultLifetimeDays, "maxPerUser": cfg.MaxPerUser},
+	})
+}
+
+func ownerOf(id identity) owner {
+	groups := id.Groups
+	if groups == nil {
+		groups = []string{}
+	}
+	return owner{Sub: id.Sub, Name: id.Name, Email: id.Email, Groups: groups}
+}
+
+// createToken makes a token for the caller, acting as the caller, and
+// answers it: the only time it is shown.
+func (s *server) createToken(w http.ResponseWriter, r *http.Request, c caller, cfg *config) {
+	if mt, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type")); mt != "application/json" {
+		writeError(w, http.StatusUnsupportedMediaType, "unsupported_media_type", "send JSON")
+		return
+	}
+	var in struct {
+		Name          string `json:"name"`
+		ExpiresInDays *int   `json:"expiresInDays"`
+	}
+	dec := json.NewDecoder(io.LimitReader(r.Body, maxBodyBytes))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&in); err != nil {
+		writeError(w, http.StatusBadRequest, "bad_request", "invalid JSON body")
+		return
+	}
+	name := strings.TrimSpace(in.Name)
+	if utf8.RuneCountInString(name) > maxNameLen || strings.ContainsFunc(name, unicode.IsControl) {
+		writeError(w, http.StatusBadRequest, "bad_request", "a name has at most 64 characters, none of them control characters")
+		return
+	}
+	days := cfg.DefaultLifetimeDays
+	if in.ExpiresInDays != nil {
+		days = *in.ExpiresInDays
+	}
+	if days < 1 || days > cfg.MaxLifetimeDays {
+		writeError(w, http.StatusBadRequest, "bad_request", "a token lasts 1 to "+strconv.Itoa(cfg.MaxLifetimeDays)+" days")
+		return
+	}
+	tok, err := newToken()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal", "cannot make a token")
+		return
+	}
+	id, err := newID()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal", "cannot make a token")
+		return
+	}
+	now := s.now().UTC().Truncate(time.Second)
+	rec := &record{ID: id, Hash: hashToken(tok), Hint: tok[:hintLen], Name: name, Owner: ownerOf(c.id),
+		Created: now, Expires: now.Add(time.Duration(days) * 24 * time.Hour)}
+	switch err := s.store.create(rec, cfg.MaxPerUser); {
+	case errors.Is(err, errTooMany):
+		writeError(w, http.StatusConflict, "too_many_tokens", "you have "+strconv.Itoa(cfg.MaxPerUser)+" tokens already; revoke one first")
+		return
+	case err != nil:
+		slog.ErrorContext(r.Context(), "cannot save tokens", "err", err)
+		writeError(w, http.StatusInternalServerError, "internal", "cannot save the token")
+		return
+	}
+	slog.InfoContext(r.Context(), "API token created", "audit", true, "token", rec.ID, "name", rec.Name, "owner", rec.Owner.Sub, "expires", rec.Expires)
+	writeJSON(w, http.StatusCreated, map[string]any{"token": tok, "item": s.item(*rec, false)})
+}
+
+// revokeToken deletes a token of the caller's, or anyone's for those who
+// may manage tokens. Someone else's token is not found for other users.
+func (s *server) revokeToken(w http.ResponseWriter, r *http.Request, c caller, id string) {
+	rec, ok := s.store.get(id)
+	if ok && rec.Owner.Sub != c.id.Sub {
+		manage, err := s.canManage(r, c)
+		if err != nil {
+			writeError(w, http.StatusServiceUnavailable, "permission_unavailable", "cannot check your permissions now; try again shortly")
+			return
+		}
+		ok = manage
+	}
+	if !ok {
+		writeError(w, http.StatusNotFound, "not_found", "no such token")
+		return
+	}
+	gone, err := s.store.revoke(func(r *record) bool { return r.ID == id })
+	if err != nil {
+		slog.ErrorContext(r.Context(), "cannot save tokens", "err", err)
+		writeError(w, http.StatusInternalServerError, "internal", "cannot revoke the token")
+		return
+	}
+	if len(gone) == 0 {
+		writeError(w, http.StatusNotFound, "not_found", "no such token")
+		return
+	}
+	slog.InfoContext(r.Context(), "API token revoked", "audit", true, "token", id, "name", rec.Name, "owner", rec.Owner.Sub, "by", c.id.Sub)
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// revokeUser deletes every token of ?user=<ref>: the caller's own, or
+// anyone's for those who may manage tokens, as when someone leaves.
+func (s *server) revokeUser(w http.ResponseWriter, r *http.Request, c caller) {
+	user := r.URL.Query().Get("user")
+	if user == "" {
+		writeError(w, http.StatusBadRequest, "bad_request", "name the user: ?user=<ref>")
+		return
+	}
+	if user != c.id.Sub {
+		manage, err := s.canManage(r, c)
+		if err != nil {
+			writeError(w, http.StatusServiceUnavailable, "permission_unavailable", "cannot check your permissions now; try again shortly")
+			return
+		}
+		if !manage {
+			writeError(w, http.StatusForbidden, "forbidden", "you may revoke only your own tokens")
+			return
+		}
+	}
+	gone, err := s.store.revoke(func(r *record) bool { return r.Owner.Sub == user })
+	if err != nil {
+		slog.ErrorContext(r.Context(), "cannot save tokens", "err", err)
+		writeError(w, http.StatusInternalServerError, "internal", "cannot revoke the tokens")
+		return
+	}
+	for _, rec := range gone {
+		slog.InfoContext(r.Context(), "API token revoked", "audit", true, "token", rec.ID, "name", rec.Name, "owner", rec.Owner.Sub, "by", c.id.Sub)
+	}
+	writeJSON(w, http.StatusOK, map[string]int{"revoked": len(gone)})
+}

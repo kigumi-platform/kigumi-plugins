@@ -1,0 +1,156 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"net/http"
+	"strings"
+	"testing"
+)
+
+func TestManifest(t *testing.T) {
+	g := newRig(t)
+	rec := g.do("GET", "/_kigumi/manifest", "", nil, nil)
+	var m struct {
+		Name string `json:"name"`
+		Auth struct {
+			Login *bool `json:"login"`
+		} `json:"auth"`
+		UI struct {
+			Menu []struct {
+				Section, Permission string
+			} `json:"menu"`
+		} `json:"ui"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &m); err != nil || rec.Code != 200 {
+		t.Fatalf("%d %v", rec.Code, err)
+	}
+	if m.Name != defaultPluginName || m.Auth.Login == nil || *m.Auth.Login || len(m.UI.Menu) != 2 || m.UI.Menu[1].Permission != "auth-token.manage" {
+		t.Errorf("manifest %s", rec.Body)
+	}
+}
+
+func TestPrintManifest(t *testing.T) {
+	var out, errOut bytes.Buffer
+	env := map[string]string{"KIGUMI_PLUGIN_NAME": "tokens"}
+	if code := realMain([]string{"-manifest"}, func(k string) string { return env[k] }, &out, &errOut); code != 0 {
+		t.Fatalf("exit %d: %s", code, errOut.String())
+	}
+	if !strings.Contains(out.String(), `"name": "tokens"`) || !strings.Contains(out.String(), `"tokens.manage"`) {
+		t.Errorf("manifest %s", out.String())
+	}
+}
+
+func TestConfig(t *testing.T) {
+	tests := []struct {
+		raw, wantErr string
+		want         config
+	}{
+		{raw: `{}`, want: config{90, 30, 20}},
+		{raw: `{"maxLifetimeDays":7}`, want: config{7, 7, 20}},
+		{raw: `{"maxLifetimeDays":365,"defaultLifetimeDays":60,"maxPerUser":5}`, want: config{365, 60, 5}},
+		{raw: `{"maxLifetimeDays":0}`, wantErr: "maxLifetimeDays"},
+		{raw: `{"maxLifetimeDays":400}`, wantErr: "maxLifetimeDays"},
+		{raw: `{"maxLifetimeDays":30,"defaultLifetimeDays":60}`, wantErr: "defaultLifetimeDays"},
+		{raw: `{"maxPerUser":0}`, wantErr: "maxPerUser"},
+		{raw: `{"bogus":1}`, wantErr: "unknown field"},
+	}
+	for _, tt := range tests {
+		c, err := parseConfig([]byte(tt.raw))
+		if tt.wantErr != "" {
+			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+				t.Errorf("%s: err %v, want %q", tt.raw, err, tt.wantErr)
+			}
+			continue
+		}
+		if err != nil || *c != tt.want {
+			t.Errorf("%s: %+v %v", tt.raw, c, err)
+		}
+	}
+}
+
+func TestConfigEndpoint(t *testing.T) {
+	g := newRig(t)
+	if rec := g.do("PUT", "/_kigumi/config", `{"maxPerUser":3}`, nil, nil); rec.Code != http.StatusNoContent || g.s.config().MaxPerUser != 3 {
+		t.Errorf("put: %d %s", rec.Code, rec.Body)
+	}
+	if rec := g.do("PUT", "/_kigumi/config", `{"maxPerUser":-1}`, nil, nil); rec.Code != http.StatusBadRequest {
+		t.Errorf("bad put: %d", rec.Code)
+	}
+	if rec := g.do("GET", "/_kigumi/health", "", nil, nil); rec.Code != 200 {
+		t.Errorf("health: %d", rec.Code)
+	}
+}
+
+func TestUnconfigured(t *testing.T) {
+	g := newRig(t)
+	g.s.cfg = nil
+	if rec := g.do("GET", "/_kigumi/health", "", nil, nil); rec.Code != http.StatusServiceUnavailable {
+		t.Errorf("health: %d", rec.Code)
+	}
+	rec := g.do("POST", "/_kigumi/cap/auth.v1/authenticate", `{"method":"GET","path":"/","host":"h","headers":{}}`, nil, nil)
+	if rec.Code != http.StatusServiceUnavailable || errCode(t, rec) != "not_configured" {
+		t.Errorf("authenticate: %d %s", rec.Code, rec.Body)
+	}
+	if rec := g.do("GET", "/api/tokens/tokens", "", &alice, nil); rec.Code != http.StatusServiceUnavailable {
+		t.Errorf("api: %d", rec.Code)
+	}
+}
+
+func TestPluginToken(t *testing.T) {
+	g := newRig(t)
+	req, _ := http.NewRequest("GET", "/_kigumi/health", nil)
+	req.Header.Set("Authorization", "Bearer wrong")
+	rec := &recorder{header: http.Header{}}
+	g.s.ServeHTTP(rec, req)
+	if rec.code != http.StatusUnauthorized {
+		t.Errorf("status %d", rec.code)
+	}
+}
+
+type recorder struct {
+	header http.Header
+	code   int
+}
+
+func (r *recorder) Header() http.Header         { return r.header }
+func (r *recorder) Write(b []byte) (int, error) { return len(b), nil }
+func (r *recorder) WriteHeader(code int)        { r.code = code }
+
+func TestAuthenticate(t *testing.T) {
+	g := newRig(t)
+	tok, _ := g.create(alice, `{"name":"ci","expiresInDays":1}`)
+	if got := g.authenticate("Bearer " + tok); got != alice.sub {
+		t.Errorf("token: %q", got)
+	}
+	if got := g.authenticate("bearer  " + tok + " "); got != alice.sub {
+		t.Errorf("scheme in any case, spaces around: %q", got)
+	}
+	if got := g.authenticate("Basic abc", "Bearer "+tok); got != alice.sub {
+		t.Errorf("second header: %q", got)
+	}
+	for _, h := range []string{"Bearer " + tok[:len(tok)-1] + "x", "Bearer kgm_nope", "Basic " + tok, "Bearer other-token", tok} {
+		if got := g.authenticate(h); got != "" {
+			t.Errorf("%q recognised as %q", h, got)
+		}
+	}
+	if got := g.authenticate(); got != "" {
+		t.Errorf("no header: %q", got)
+	}
+
+	// The identity is the owner as they were, groups never null.
+	body, _ := json.Marshal(map[string]any{"method": "GET", "path": "/", "host": "h", "headers": map[string]any{"Authorization": []string{"Bearer " + tok}}})
+	rec := g.do("POST", "/_kigumi/cap/auth.v1/authenticate", string(body), nil, nil)
+	if !strings.Contains(rec.Body.String(), `"groups":["group:default/dev"]`) || !strings.Contains(rec.Body.String(), `"email":"alice@example.com"`) {
+		t.Errorf("identity %s", rec.Body)
+	}
+
+	if rec := g.do("POST", "/_kigumi/cap/auth.v1/authenticate", `{`, nil, nil); rec.Code != http.StatusBadRequest {
+		t.Errorf("bad body: %d", rec.Code)
+	}
+
+	g.now = g.now.Add(24 * 60 * 60 * 1e9) // a day: expired
+	if got := g.authenticate("Bearer " + tok); got != "" {
+		t.Errorf("expired token recognised as %q", got)
+	}
+}

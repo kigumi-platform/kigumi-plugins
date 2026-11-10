@@ -45,6 +45,7 @@ func main() {
 	startRun(bob)
 	guestOnly(guest)
 	sessions(alice, bob, guest)
+	apiTokens(alice, bob, guest)
 	violations(anon)
 	logout(alice)
 
@@ -63,6 +64,7 @@ type user struct {
 	c        *http.Client
 	n        int
 	location string // the Location of the last answer
+	bearer   string // sent as Authorization: Bearer, like a tool with an API token
 }
 
 func newUser(name string) *user {
@@ -119,6 +121,9 @@ func (u *user) do(method, path, contentType string, body io.Reader, want ...int)
 	}
 	if contentType != "" {
 		req.Header.Set("Content-Type", contentType)
+	}
+	if u.bearer != "" {
+		req.Header.Set("Authorization", "Bearer "+u.bearer)
 	}
 	resp, err := u.c.Do(req)
 	if err != nil {
@@ -223,6 +228,83 @@ func sessions(alice, bob, guest *user) {
 }
 
 // logout signs u out at core, which keeps its session.
+// apiTokens checks auth-token: the user menu links its pages; bob makes a
+// token and a tool uses it as bob, with bob's permissions; a token cannot
+// make tokens; only alice (an admin, holding auth-token.manage) sees every
+// user's; a revoked token, or one sent with a guest cookie, gets 401.
+func apiTokens(alice, bob, guest *user) {
+	menu := func(u *user) string {
+		var me struct {
+			Menu []struct{ Section, Href string } `json:"menu"`
+		}
+		var out []string
+		if u.getJSON("/_kigumi/me", &me) {
+			for _, m := range me.Menu {
+				out = append(out, m.Section+":"+m.Href)
+			}
+		}
+		return strings.Join(out, ",")
+	}
+	if got := menu(bob); got != "account:/tokens/" {
+		fail(bob, http.MethodGet, "/_kigumi/me", "menu "+got+", want account:/tokens/")
+	}
+	if got := menu(alice); got != "account:/tokens/,admin:/tokens/all" {
+		fail(alice, http.MethodGet, "/_kigumi/me", "menu "+got+", want account:/tokens/,admin:/tokens/all")
+	}
+	bob.get("/tokens/")
+	bob.get("/tokens/assets/tokens.js")
+
+	var made struct {
+		Token string `json:"token"`
+		Item  struct {
+			ID string `json:"id"`
+		} `json:"item"`
+	}
+	b := bob.postJSON("/api/tokens/tokens", map[string]any{"name": "smoke", "expiresInDays": 1}, http.StatusCreated)
+	if b == nil || json.Unmarshal(b, &made) != nil || !strings.HasPrefix(made.Token, "kgm_") {
+		fail(bob, http.MethodPost, "/api/tokens/tokens", "no token made")
+		return
+	}
+	tool := newUser("bob's tool")
+	tool.bearer = made.Token
+	var me struct {
+		User *struct{ Sub string } `json:"user"`
+	}
+	if tool.getJSON("/_kigumi/me", &me) && (me.User == nil || me.User.Sub != "user:default/bob") {
+		fail(tool, http.MethodGet, "/_kigumi/me", "the token does not act as bob")
+	}
+	tool.get("/api/_cap/catalog.v1/entities")
+	tool.get("/api/workflows/workflows")
+	tool.get("/api/permissions/policies", http.StatusForbidden) // bob may not use permission-rbac
+	tool.postJSON("/api/tokens/tokens", map[string]any{}, http.StatusForbidden)
+	tool.get("/api/tokens/tokens", http.StatusForbidden)
+
+	type token struct {
+		ID       string  `json:"id"`
+		LastUsed *string `json:"lastUsed"`
+	}
+	var list struct {
+		Items []token `json:"items"`
+	}
+	if bob.getJSON("/api/tokens/tokens", &list) && (len(list.Items) == 0 || list.Items[0].ID != made.Item.ID || list.Items[0].LastUsed == nil) {
+		fail(bob, http.MethodGet, "/api/tokens/tokens", "the token is not listed as used")
+	}
+	bob.get("/api/tokens/tokens?all=true", http.StatusForbidden)
+	alice.get("/tokens/all")
+	if alice.getJSON("/api/tokens/tokens?user="+q("user:default/bob"), &list) && !slices.ContainsFunc(list.Items, func(it token) bool { return it.ID == made.Item.ID }) {
+		fail(alice, http.MethodGet, "/api/tokens/tokens?user=", "bob's token is not listed")
+	}
+
+	bob.do(http.MethodDelete, "/api/tokens/tokens/"+made.Item.ID, "", nil, http.StatusNoContent)
+	tool.get("/api/_cap/catalog.v1/entities", http.StatusUnauthorized)
+
+	// A guest cookie does not make bad credentials good.
+	guest.bearer = made.Token
+	guest.get("/api/docs/docs", http.StatusUnauthorized)
+	guest.bearer = ""
+	guest.get("/api/docs/docs")
+}
+
 func logout(u *user) {
 	var me struct {
 		Logout *string `json:"logout"`

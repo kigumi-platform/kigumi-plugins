@@ -1,0 +1,235 @@
+package main
+
+import (
+	"encoding/json"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+)
+
+func listOf(t *testing.T, g *rig, path string, as who) ([]item, bool) {
+	t.Helper()
+	rec := g.do("GET", path, "", &as, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("list %s: %d %s", path, rec.Code, rec.Body)
+	}
+	var out struct {
+		Items  []item `json:"items"`
+		Manage bool   `json:"manage"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		t.Fatal(err)
+	}
+	return out.Items, out.Manage
+}
+
+func TestCreateAndList(t *testing.T) {
+	g := newRig(t)
+	tok, id := g.create(alice, `{"name":"  CI deploy ","expiresInDays":7}`)
+	if !wellFormed(tok) {
+		t.Fatalf("token %q", tok)
+	}
+	g.now = g.now.Add(time.Hour)
+	g.create(alice, `{}`) // no name, default lifetime
+	g.create(bob, `{"name":"bob's"}`)
+
+	items, manage := listOf(t, g, "/api/tokens/tokens", alice)
+	if manage || len(items) != 2 {
+		t.Fatalf("items %+v manage %v", items, manage)
+	}
+	newest, ci := items[0], items[1]
+	if newest.Name != "" || !newest.Expires.Equal(newest.Created.Add(30*24*time.Hour)) || newest.LastUsed != nil || newest.Owner != nil {
+		t.Errorf("default token %+v", newest)
+	}
+	if ci.ID != id || ci.Name != "CI deploy" || ci.Hint != tok[:hintLen] || !ci.Expires.Equal(ci.Created.Add(7*24*time.Hour)) || ci.Expired {
+		t.Errorf("named token %+v", ci)
+	}
+
+	g.authenticate("Bearer " + tok)
+	items, _ = listOf(t, g, "/api/tokens/tokens", alice)
+	if items[1].LastUsed == nil || !items[1].LastUsed.Equal(g.now) {
+		t.Errorf("last used %v", items[1].LastUsed)
+	}
+
+	g.now = g.now.Add(8 * 24 * time.Hour)
+	items, _ = listOf(t, g, "/api/tokens/tokens", alice)
+	if !items[1].Expired || items[0].Expired {
+		t.Errorf("expired flags %+v", items)
+	}
+
+	// The token is in the answer only once, and never on disk.
+	b, _ := json.Marshal(items)
+	if strings.Contains(string(b), tok) {
+		t.Error("list shows the token")
+	}
+}
+
+func TestCreateRefused(t *testing.T) {
+	g := newRig(t)
+	g.s.applyConfig([]byte(`{"maxLifetimeDays":30,"maxPerUser":1}`))
+	for _, tt := range []struct{ body, code string }{
+		{`{"expiresInDays":31}`, "bad_request"},
+		{`{"expiresInDays":0}`, "bad_request"},
+		{`{"name":"` + strings.Repeat("x", 65) + `"}`, "bad_request"},
+		{`{"name":"a\u0007b"}`, "bad_request"},
+		{`{"scopes":["read"]}`, "bad_request"},
+		{`not json`, "bad_request"},
+	} {
+		if rec := g.do("POST", "/api/tokens/tokens", tt.body, &alice, nil); rec.Code != http.StatusBadRequest || errCode(t, rec) != tt.code {
+			t.Errorf("%s: %d %s", tt.body, rec.Code, rec.Body)
+		}
+	}
+	g.create(alice, `{}`)
+	if rec := g.do("POST", "/api/tokens/tokens", `{}`, &alice, nil); rec.Code != http.StatusConflict || errCode(t, rec) != "too_many_tokens" {
+		t.Errorf("over the limit: %d %s", rec.Code, rec.Body)
+	}
+	if rec := g.do("POST", "/api/tokens/tokens", `{}`, &alice, map[string]string{"Content-Type": "text/plain"}); rec.Code != http.StatusUnsupportedMediaType {
+		t.Errorf("text body: %d", rec.Code)
+	}
+}
+
+func TestWhoMayManage(t *testing.T) {
+	g := newRig(t)
+	guest := who{sub: "user:default/guest", guest: true, idp: "auth-guest"}
+	viaToken := alice
+	viaToken.idp = defaultPluginName
+	for name, tt := range map[string]struct {
+		as   *who
+		code int
+	}{
+		"nobody":    {nil, http.StatusUnauthorized},
+		"guest":     {&guest, http.StatusForbidden},
+		"API token": {&viaToken, http.StatusForbidden},
+	} {
+		for _, req := range [][2]string{{"GET", ""}, {"POST", `{}`}} {
+			if rec := g.do(req[0], "/api/tokens/tokens", req[1], tt.as, nil); rec.Code != tt.code {
+				t.Errorf("%s %s: %d %s", name, req[0], rec.Code, rec.Body)
+			}
+		}
+	}
+	bad := alice
+	bad.sub = ""
+	if rec := g.do("GET", "/api/tokens/tokens", "", &bad, nil); rec.Code != http.StatusUnauthorized {
+		t.Errorf("identity without sub: %d", rec.Code)
+	}
+	if rec := g.do("GET", "/api/tokens/tokens", "", nil, map[string]string{identityHeader: "junk"}); rec.Code != http.StatusUnauthorized {
+		t.Errorf("junk identity: %d", rec.Code)
+	}
+}
+
+func TestCrossOrigin(t *testing.T) {
+	g := newRig(t)
+	for name, hdr := range map[string]map[string]string{
+		"other site":     {"Sec-Fetch-Site": "cross-site"},
+		"same site":      {"Sec-Fetch-Site": "same-site"},
+		"foreign origin": {"Origin": "https://evil.example.com", "X-Forwarded-Host": "kigumi.example.com"},
+	} {
+		if rec := g.do("POST", "/api/tokens/tokens", `{}`, &alice, hdr); rec.Code != http.StatusForbidden || errCode(t, rec) != "cross_origin" {
+			t.Errorf("%s: %d %s", name, rec.Code, rec.Body)
+		}
+	}
+	for name, hdr := range map[string]map[string]string{
+		"same origin":  {"Sec-Fetch-Site": "same-origin"},
+		"own origin":   {"Origin": "https://kigumi.example.com", "X-Forwarded-Host": "kigumi.example.com"},
+		"no browser":   {},
+		"listing only": {"Sec-Fetch-Site": "cross-site"},
+	} {
+		method, body := "POST", `{}`
+		if name == "listing only" {
+			method, body = "GET", ""
+		}
+		if rec := g.do(method, "/api/tokens/tokens", body, &alice, hdr); rec.Code >= 300 {
+			t.Errorf("%s: %d %s", name, rec.Code, rec.Body)
+		}
+	}
+}
+
+func TestRevoke(t *testing.T) {
+	g := newRig(t)
+	tok, id := g.create(alice, `{}`)
+	_, bobs := g.create(bob, `{}`)
+
+	if rec := g.do("DELETE", "/api/tokens/tokens/"+bobs, "", &alice, nil); rec.Code != http.StatusNotFound {
+		t.Errorf("another user's: %d", rec.Code)
+	}
+	if rec := g.do("DELETE", "/api/tokens/tokens/"+id, "", &alice, nil); rec.Code != http.StatusNoContent {
+		t.Fatalf("own: %d %s", rec.Code, rec.Body)
+	}
+	if got := g.authenticate("Bearer " + tok); got != "" {
+		t.Errorf("revoked token recognised as %q", got)
+	}
+	if rec := g.do("DELETE", "/api/tokens/tokens/"+id, "", &alice, nil); rec.Code != http.StatusNotFound {
+		t.Errorf("again: %d", rec.Code)
+	}
+	if rec := g.do("PUT", "/api/tokens/tokens/"+id, "", &alice, nil); rec.Code != http.StatusMethodNotAllowed {
+		t.Errorf("PUT: %d", rec.Code)
+	}
+
+	g.create(alice, `{}`)
+	g.create(alice, `{}`)
+	if rec := g.do("DELETE", "/api/tokens/tokens?user="+bob.sub, "", &alice, nil); rec.Code != http.StatusForbidden {
+		t.Errorf("another user's all: %d", rec.Code)
+	}
+	if rec := g.do("DELETE", "/api/tokens/tokens", "", &alice, nil); rec.Code != http.StatusBadRequest {
+		t.Errorf("no user: %d", rec.Code)
+	}
+	rec := g.do("DELETE", "/api/tokens/tokens?user="+alice.sub, "", &alice, nil)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"revoked":2`) {
+		t.Errorf("own all: %d %s", rec.Code, rec.Body)
+	}
+}
+
+func TestManage(t *testing.T) {
+	g := newRig(t)
+	_, alices := g.create(alice, `{}`)
+	g.create(bob, `{}`)
+
+	// Without permission.v1 nobody manages.
+	if rec := g.do("GET", "/api/tokens/tokens?all=true", "", &alice, nil); rec.Code != http.StatusForbidden {
+		t.Errorf("all, no provider: %d", rec.Code)
+	}
+
+	g.core.perms = map[string]bool{bob.sub + " auth-token.manage": true}
+	g.s.authz.Reset()
+	if rec := g.do("GET", "/api/tokens/tokens?all=true", "", &alice, nil); rec.Code != http.StatusForbidden {
+		t.Errorf("all, not allowed: %d", rec.Code)
+	}
+	items, manage := listOf(t, g, "/api/tokens/tokens?all=true", bob)
+	if !manage || len(items) != 2 || items[0].Owner == nil {
+		t.Errorf("all: %+v %v", items, manage)
+	}
+	items, _ = listOf(t, g, "/api/tokens/tokens?user="+alice.sub, bob)
+	if len(items) != 1 || items[0].Owner.Sub != alice.sub || items[0].Owner.Email != alice.email {
+		t.Errorf("alice's: %+v", items)
+	}
+	if rec := g.do("DELETE", "/api/tokens/tokens/"+alices, "", &bob, nil); rec.Code != http.StatusNoContent {
+		t.Errorf("revoke alice's: %d", rec.Code)
+	}
+	g.create(alice, `{}`)
+	if rec := g.do("DELETE", "/api/tokens/tokens?user="+alice.sub, "", &bob, nil); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"revoked":1`) {
+		t.Errorf("revoke all of alice's: %d %s", rec.Code, rec.Body)
+	}
+
+	g.core.down = true
+	if rec := g.do("GET", "/api/tokens/tokens?all=true", "", &bob, nil); rec.Code != http.StatusServiceUnavailable {
+		t.Errorf("provider down: %d", rec.Code)
+	}
+	if items, manage := listOf(t, g, "/api/tokens/tokens", bob); manage || len(items) != 1 {
+		t.Errorf("own list with provider down: %+v %v", items, manage)
+	}
+}
+
+func TestListRefreshesOwner(t *testing.T) {
+	g := newRig(t)
+	tok, _ := g.create(alice, `{}`)
+	moved := alice
+	moved.groups = []string{"group:default/ops"}
+	moved.name = "Alice Smith"
+	listOf(t, g, "/api/tokens/tokens", moved)
+	body, _ := json.Marshal(map[string]any{"method": "GET", "path": "/", "host": "h", "headers": map[string]any{"Authorization": []string{"Bearer " + tok}}})
+	rec := g.do("POST", "/_kigumi/cap/auth.v1/authenticate", string(body), nil, nil)
+	if !strings.Contains(rec.Body.String(), `"groups":["group:default/ops"]`) || !strings.Contains(rec.Body.String(), "Alice Smith") {
+		t.Errorf("identity %s", rec.Body)
+	}
+}

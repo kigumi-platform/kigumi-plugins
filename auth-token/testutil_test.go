@@ -1,0 +1,214 @@
+package main
+
+import (
+	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/base64"
+	"encoding/json"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/golang-jwt/jwt/v5"
+
+	"kigumi.sadman.xyz/kigumi/spec/plugintest"
+)
+
+const (
+	testToken = "tok-123"
+	testKid   = "k1"
+)
+
+// contracts checks every response the tests get against the plugin
+// protocol, the auth.v1 contract and the plugin's own API document.
+var contracts = plugintest.New(testToken).
+	Provides("auth.v1").
+	API(defaultMount, openapiDoc, "/openapi.yml").
+	Config("README.md")
+
+func TestMain(m *testing.M) {
+	slog.SetDefault(slog.New(slog.NewTextHandler(io.Discard, nil)))
+	os.Exit(contracts.Main(m))
+}
+
+// fakeCore serves core's JWKS and permission.v1: perms nil means nobody
+// provides it; otherwise it allows the permissions perms names for the
+// subject of the identity sent.
+type fakeCore struct {
+	srv *httptest.Server
+	pub ed25519.PublicKey
+
+	mu    sync.Mutex
+	perms map[string]bool // "<sub> <permission>"
+	down  bool
+}
+
+func newFakeCore(t *testing.T, pub ed25519.PublicKey) *fakeCore {
+	t.Helper()
+	f := &fakeCore{pub: pub}
+	f.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		switch r.URL.Path {
+		case jwksPathOnCore:
+			json.NewEncoder(w).Encode(map[string]any{"keys": []map[string]string{
+				{"kty": "OKP", "crv": "Ed25519", "kid": testKid, "x": base64.RawURLEncoding.EncodeToString(f.pub)},
+			}})
+		case "/_kigumi/cap/permission.v1/authorize":
+			if f.down {
+				w.WriteHeader(http.StatusBadGateway)
+				return
+			}
+			if f.perms == nil {
+				w.WriteHeader(http.StatusNotFound)
+				w.Write([]byte(`{"error":{"code":"capability_not_found","message":"none"}}`))
+				return
+			}
+			var in struct {
+				Checks []struct{ Permission string } `json:"checks"`
+			}
+			json.NewDecoder(r.Body).Decode(&in)
+			claims := jwt.MapClaims{}
+			jwt.ParseWithClaims(r.Header.Get(identityHeader), claims, func(*jwt.Token) (any, error) { return f.pub, nil })
+			sub, _ := claims["sub"].(string)
+			var res []map[string]bool
+			for _, c := range in.Checks {
+				res = append(res, map[string]bool{"allow": f.perms[sub+" "+c.Permission]})
+			}
+			json.NewEncoder(w).Encode(map[string]any{"results": res})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(f.srv.Close)
+	return f
+}
+
+// rig is a configured server wired to a fake core.
+type rig struct {
+	t    *testing.T
+	s    *server
+	core *fakeCore
+	key  ed25519.PrivateKey
+	dir  string
+	now  time.Time
+}
+
+func newRig(t *testing.T) *rig {
+	t.Helper()
+	pub, key, _ := ed25519.GenerateKey(rand.Reader)
+	core := newFakeCore(t, pub)
+	dir := t.TempDir()
+	s, err := newServer(defaultPluginName, testToken, dir, core.srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := &rig{t: t, s: s, core: core, key: key, dir: dir, now: time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)}
+	clock := func() time.Time { return g.now }
+	s.now, s.store.now = clock, clock
+	if err := s.applyConfig([]byte(`{}`)); err != nil {
+		t.Fatal(err)
+	}
+	return g
+}
+
+// who describes the identity core signs for a request.
+type who struct {
+	sub, name, email, idp string
+	groups                []string
+	guest                 bool
+}
+
+var alice = who{sub: "user:default/alice", name: "Alice", email: "alice@example.com", groups: []string{"group:default/dev"}, idp: "auth-basic"}
+var bob = who{sub: "user:default/bob", name: "Bob", groups: []string{}, idp: "auth-oidc"}
+
+// identity signs w's identity for the plugin, as core does.
+func (g *rig) identity(w who) string {
+	g.t.Helper()
+	c := jwt.MapClaims{"iss": "kigumi", "aud": defaultPluginName, "sub": w.sub, "iat": time.Now().Unix(), "exp": time.Now().Add(time.Minute).Unix(),
+		"groups": w.groups, "name": w.name, "email": w.email, "idp": w.idp}
+	if w.guest {
+		c["guest"] = true
+	}
+	tok := jwt.NewWithClaims(jwt.SigningMethodEdDSA, c)
+	tok.Header["kid"] = testKid
+	s, err := tok.SignedString(g.key)
+	if err != nil {
+		g.t.Fatal(err)
+	}
+	return s
+}
+
+// do sends a request through the contract checker. as is the user, or
+// nil for none; hdr adds headers.
+func (g *rig) do(method, path, body string, as *who, hdr map[string]string) *httptest.ResponseRecorder {
+	g.t.Helper()
+	req := httptest.NewRequest(method, path, strings.NewReader(body))
+	req.Header.Set("Authorization", "Bearer "+testToken)
+	if body != "" {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	if as != nil {
+		req.Header.Set(identityHeader, g.identity(*as))
+	}
+	for k, v := range hdr {
+		req.Header.Set(k, v)
+	}
+	rec := httptest.NewRecorder()
+	contracts.Handler(g.s).ServeHTTP(rec, req)
+	return rec
+}
+
+// create makes a token as w and answers it and its id.
+func (g *rig) create(w who, body string) (string, string) {
+	g.t.Helper()
+	rec := g.do("POST", "/api/tokens/tokens", body, &w, nil)
+	if rec.Code != http.StatusCreated {
+		g.t.Fatalf("create: %d %s", rec.Code, rec.Body)
+	}
+	var out struct {
+		Token string `json:"token"`
+		Item  item   `json:"item"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		g.t.Fatal(err)
+	}
+	return out.Token, out.Item.ID
+}
+
+// authenticate asks the plugin about a request with the Authorization
+// headers given and answers the identity's sub, "" for null.
+func (g *rig) authenticate(auth ...string) string {
+	g.t.Helper()
+	body, _ := json.Marshal(map[string]any{"method": "GET", "path": "/api/x", "host": "kigumi.example.com",
+		"headers": map[string]any{"Authorization": auth}})
+	rec := g.do("POST", "/_kigumi/cap/auth.v1/authenticate", string(body), nil, nil)
+	if rec.Code != http.StatusOK {
+		g.t.Fatalf("authenticate: %d %s", rec.Code, rec.Body)
+	}
+	var out struct {
+		Identity *authIdentity `json:"identity"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		g.t.Fatal(err)
+	}
+	if out.Identity == nil {
+		return ""
+	}
+	return out.Identity.Sub
+}
+
+func errCode(t *testing.T, rec *httptest.ResponseRecorder) string {
+	t.Helper()
+	var e struct {
+		Error struct{ Code string } `json:"error"`
+	}
+	json.Unmarshal(rec.Body.Bytes(), &e)
+	return e.Error.Code
+}

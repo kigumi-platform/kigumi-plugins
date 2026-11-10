@@ -1,0 +1,300 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+	"sync"
+	"time"
+
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/authz"
+)
+
+// defaultPluginName is the plugin's name unless core configures another
+// (KIGUMI_PLUGIN_NAME), which lets one binary run as several plugins.
+const defaultPluginName = "auth-token"
+
+const (
+	pluginVersion = "0.1.0"
+	defaultMount  = "/tokens"
+	maxBodyBytes  = 64 << 10
+
+	defaultMaxLifetimeDays     = 90
+	defaultDefaultLifetimeDays = 30
+	defaultMaxPerUser          = 20
+	maxLifetimeLimit           = 366
+	maxPerUserLimit            = 100
+)
+
+type config struct {
+	MaxLifetimeDays     int
+	DefaultLifetimeDays int
+	MaxPerUser          int
+}
+
+type server struct {
+	name     string            // the configured plugin name
+	token    [sha256.Size]byte // sha256 of the bearer token, compared in constant time
+	store    *store
+	verifier *verifier
+	authz    *authz.Client
+	now      func() time.Time
+	mux      *http.ServeMux
+
+	mu  sync.RWMutex
+	cfg *config // nil until configured
+}
+
+// newServer opens the token store in dataDir. core is core's local URL,
+// for its identity keys and permission checks.
+func newServer(name, token, dataDir, core string) (*server, error) {
+	st, err := openStore(dataDir)
+	if err != nil {
+		return nil, err
+	}
+	core = strings.TrimRight(core, "/")
+	client := &http.Client{Timeout: 5 * time.Second}
+	s := &server{
+		name:     name,
+		token:    sha256.Sum256([]byte(token)),
+		store:    st,
+		verifier: &verifier{keys: newKeyStore(core+jwksPathOnCore, client), audience: name},
+		authz:    &authz.Client{Core: core, Token: token, HTTP: client},
+		now:      time.Now,
+	}
+	s.mux = http.NewServeMux()
+	s.mux.HandleFunc("GET /_kigumi/manifest", s.handleManifest)
+	s.mux.HandleFunc("GET /_kigumi/health", s.handleHealth)
+	s.mux.HandleFunc("PUT /_kigumi/config", s.handleConfig)
+	s.mux.HandleFunc("POST /_kigumi/cap/auth.v1/authenticate", s.handleAuthenticate)
+	s.mux.HandleFunc("/", s.serveUI)
+	return s, nil
+}
+
+// ServeHTTP checks the bearer token on every request before routing.
+func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if !s.tokenOK(r) {
+		w.Header().Set("WWW-Authenticate", "Bearer")
+		writeError(w, http.StatusUnauthorized, "unauthorized", "missing or invalid plugin token")
+		return
+	}
+	s.mux.ServeHTTP(w, r)
+}
+
+func (s *server) tokenOK(r *http.Request) bool {
+	h := r.Header.Get("Authorization")
+	const prefix = "Bearer "
+	if len(h) <= len(prefix) || !strings.EqualFold(h[:len(prefix)], prefix) {
+		return false
+	}
+	got := sha256.Sum256([]byte(h[len(prefix):]))
+	return subtle.ConstantTimeCompare(got[:], s.token[:]) == 1
+}
+
+func writeJSON(w http.ResponseWriter, code int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(code)
+	json.NewEncoder(w).Encode(v)
+}
+
+func writeError(w http.ResponseWriter, code int, errCode, msg string) {
+	writeJSON(w, code, map[string]any{"error": map[string]string{"code": errCode, "message": msg}})
+}
+
+// ---- config ----
+
+func parseConfig(raw []byte) (*config, error) {
+	var in struct {
+		MaxLifetimeDays     *int `json:"maxLifetimeDays"`
+		DefaultLifetimeDays *int `json:"defaultLifetimeDays"`
+		MaxPerUser          *int `json:"maxPerUser"`
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&in); err != nil {
+		return nil, fmt.Errorf("invalid config: %w", err)
+	}
+	if dec.More() {
+		return nil, errors.New("invalid config: trailing data")
+	}
+	c := &config{MaxLifetimeDays: defaultMaxLifetimeDays, DefaultLifetimeDays: defaultDefaultLifetimeDays, MaxPerUser: defaultMaxPerUser}
+	if in.MaxLifetimeDays != nil {
+		c.MaxLifetimeDays = *in.MaxLifetimeDays
+	}
+	if in.DefaultLifetimeDays != nil {
+		c.DefaultLifetimeDays = *in.DefaultLifetimeDays
+	} else {
+		c.DefaultLifetimeDays = min(c.DefaultLifetimeDays, c.MaxLifetimeDays)
+	}
+	if in.MaxPerUser != nil {
+		c.MaxPerUser = *in.MaxPerUser
+	}
+	switch {
+	case c.MaxLifetimeDays < 1 || c.MaxLifetimeDays > maxLifetimeLimit:
+		return nil, fmt.Errorf("invalid maxLifetimeDays %d: want 1 to %d", c.MaxLifetimeDays, maxLifetimeLimit)
+	case c.DefaultLifetimeDays < 1 || c.DefaultLifetimeDays > c.MaxLifetimeDays:
+		return nil, fmt.Errorf("invalid defaultLifetimeDays %d: want 1 to maxLifetimeDays (%d)", c.DefaultLifetimeDays, c.MaxLifetimeDays)
+	case c.MaxPerUser < 1 || c.MaxPerUser > maxPerUserLimit:
+		return nil, fmt.Errorf("invalid maxPerUser %d: want 1 to %d", c.MaxPerUser, maxPerUserLimit)
+	}
+	return c, nil
+}
+
+// applyConfig validates raw and, if valid, makes the server ready.
+func (s *server) applyConfig(raw []byte) error {
+	c, err := parseConfig(raw)
+	if err != nil {
+		return err
+	}
+	s.mu.Lock()
+	s.cfg = c
+	s.mu.Unlock()
+	s.authz.Reset()
+	return nil
+}
+
+// config returns the applied config, or nil before configuration.
+func (s *server) config() *config {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.cfg
+}
+
+func (s *server) handleConfig(w http.ResponseWriter, r *http.Request) {
+	raw, err := io.ReadAll(io.LimitReader(r.Body, maxBodyBytes))
+	if err == nil {
+		err = s.applyConfig(raw)
+	}
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_config", err.Error())
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *server) handleHealth(w http.ResponseWriter, r *http.Request) {
+	if s.config() == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"status": "not configured"})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+func (s *server) handleManifest(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, s.manifest())
+}
+
+// managePermission lets a user see and revoke every user's tokens.
+func (s *server) managePermission() string { return s.name + ".manage" }
+
+// manifest is the plugin manifest core fetches from /_kigumi/manifest.
+func (s *server) manifest() map[string]any {
+	return map[string]any{
+		"apiVersion":  "kigumi/v1",
+		"name":        s.name,
+		"version":     pluginVersion,
+		"description": "Personal API tokens: tools call kigumi's API as the user who made the token, with what that user may do",
+		"provides":    []string{"auth.v1"},
+		"optional":    []string{"permission.v1"},
+		"mount":       defaultMount,
+		"runtime":     map[string]any{"localFs": true},
+		"ui": map[string]any{
+			"entry": "/",
+			"menu": []map[string]any{
+				{"label": "API tokens", "path": "/", "icon": "key", "order": 50},
+				{"label": "API tokens", "path": "/all", "section": "admin", "icon": "key", "order": 50, "permission": s.managePermission()},
+			},
+		},
+		"api": map[string]any{"openapi": "/openapi.yml"},
+		// Asked about requests with an Authorization header; its pages are
+		// for signed-in users, not a way to sign in.
+		"auth": map[string]any{"label": "API tokens", "icon": "key", "login": false},
+		"permissions": []map[string]string{
+			{"name": s.managePermission(), "description": "See and revoke every user's API tokens"},
+		},
+		"configSchema": map[string]any{
+			"type":                 "object",
+			"additionalProperties": false,
+			"properties": map[string]any{
+				"maxLifetimeDays": map[string]any{"type": "integer", "minimum": 1, "maximum": maxLifetimeLimit, "default": defaultMaxLifetimeDays,
+					"description": "The longest a token may last, in days; every token expires"},
+				"defaultLifetimeDays": map[string]any{"type": "integer", "minimum": 1, "maximum": maxLifetimeLimit, "default": defaultDefaultLifetimeDays,
+					"description": "How long a new token lasts unless its maker chooses otherwise, in days; at most maxLifetimeDays"},
+				"maxPerUser": map[string]any{"type": "integer", "minimum": 1, "maximum": maxPerUserLimit, "default": defaultMaxPerUser,
+					"description": "How many unexpired tokens one user may have"},
+			},
+		},
+	}
+}
+
+// ---- auth.v1 ----
+
+type authIdentity struct {
+	Sub    string   `json:"sub"`
+	Groups []string `json:"groups"`
+	Name   string   `json:"name,omitempty"`
+	Email  string   `json:"email,omitempty"`
+}
+
+// handleAuthenticate recognises requests with a bearer token of this
+// plugin's that is in force, as the token's owner. Anything else is not
+// this plugin's to answer: {"identity": null}.
+func (s *server) handleAuthenticate(w http.ResponseWriter, r *http.Request) {
+	if s.config() == nil {
+		writeError(w, http.StatusServiceUnavailable, "not_configured", "the plugin has not received its configuration yet")
+		return
+	}
+	var req struct {
+		Headers struct {
+			Authorization []string `json:"Authorization"`
+		} `json:"headers"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, maxBodyBytes)).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "bad_request", "invalid JSON body")
+		return
+	}
+	for _, v := range req.Headers.Authorization {
+		scheme, cred, ok := strings.Cut(v, " ")
+		tok := strings.TrimSpace(cred)
+		if !ok || !strings.EqualFold(scheme, "Bearer") || !wellFormed(tok) {
+			continue
+		}
+		if rec, ok := s.store.use(hashToken(tok)); ok {
+			groups := rec.Owner.Groups
+			if groups == nil {
+				groups = []string{}
+			}
+			writeJSON(w, http.StatusOK, map[string]any{"identity": authIdentity{Sub: rec.Owner.Sub, Groups: groups, Name: rec.Owner.Name, Email: rec.Owner.Email}})
+			return
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"identity": nil})
+}
+
+// run writes last use down and deletes long-expired tokens every interval
+// until ctx ends, then writes last use down a final time.
+func (s *server) run(ctx context.Context, interval time.Duration, logf func(error)) {
+	t := time.NewTicker(interval)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			if err := s.store.sweep(); err != nil {
+				logf(err)
+			}
+			return
+		case <-t.C:
+			if err := s.store.sweep(); err != nil {
+				logf(err)
+			}
+		}
+	}
+}

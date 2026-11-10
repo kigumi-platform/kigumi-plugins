@@ -1,0 +1,186 @@
+openapi: 3.1.0
+info:
+  title: auth-token
+  version: 0.1.0
+  description: >
+    The plugin's own API, under `/api<mount>` (`/api/tokens` by default),
+    which its pages call to manage personal API tokens. Only users signed in
+    some other way may call it: not guests, and not API tokens, so a leaked
+    token cannot make more. Calls that change something must come from this
+    site's own pages (`Sec-Fetch-Site` or `Origin`) or from outside a
+    browser. Tokens themselves are used on any API call, as `Authorization:
+    Bearer kgm_...`, and act as their owner.
+paths:
+  /tokens:
+    get:
+      operationId: listTokens
+      summary: API tokens
+      description: >
+        The caller's tokens, newest first, and the limits on new ones. Lists
+        of other users' tokens (`all`, `user`) need the plugin's `.manage`
+        permission. Listing one's own tokens also brings the name, email and
+        groups they act as up to date.
+      parameters:
+        - name: all
+          in: query
+          required: false
+          description: "`true`: every user's tokens."
+          schema: { type: string, enum: ["true"] }
+        - name: user
+          in: query
+          required: false
+          description: A user's tokens, by their ref.
+          schema: { type: string, examples: ["user:default/alice"] }
+      responses:
+        "200":
+          description: The tokens.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, manage, limits]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/Token" }
+                  manage: { type: boolean, description: The caller may see and revoke every user's tokens. }
+                  limits:
+                    type: object
+                    required: [maxLifetimeDays, defaultLifetimeDays, maxPerUser]
+                    properties:
+                      maxLifetimeDays: { type: integer }
+                      defaultLifetimeDays: { type: integer }
+                      maxPerUser: { type: integer }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+    post:
+      operationId: createToken
+      summary: Make a token
+      description: >
+        Makes a token that acts as the caller and answers it: the only time
+        it is shown. Only its hash is kept.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                name: { type: string, maxLength: 64, description: What the token is for; optional. }
+                expiresInDays: { type: integer, minimum: 1, description: "Default the plugin's defaultLifetimeDays; at most its maxLifetimeDays." }
+      responses:
+        "201":
+          description: The token and its listing.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [token, item]
+                properties:
+                  token: { type: string, examples: ["kgm_..."] }
+                  item: { $ref: "#/components/schemas/Token" }
+        "400":
+          description: A malformed body, name or lifetime (bad_request).
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409":
+          description: The caller has maxPerUser tokens in force (too_many_tokens).
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "415":
+          description: The body is not JSON (unsupported_media_type).
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "500": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+    delete:
+      operationId: revokeUserTokens
+      summary: Revoke all of a user's tokens
+      description: >
+        Revokes every token of `user`: the caller's own, or anyone's with
+        the plugin's `.manage` permission, as when someone leaves.
+      parameters:
+        - name: user
+          in: query
+          required: true
+          schema: { type: string, examples: ["user:default/alice"] }
+      responses:
+        "200":
+          description: How many were revoked.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [revoked]
+                properties:
+                  revoked: { type: integer }
+        "400":
+          description: No user (bad_request).
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "500": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+  /tokens/{id}:
+    delete:
+      operationId: revokeToken
+      summary: Revoke a token
+      description: >
+        Revokes one of the caller's tokens, or anyone's with the plugin's
+        `.manage` permission; other users' tokens are not found for others.
+        Anything using it loses access at once.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "204": { description: Revoked. }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404":
+          description: No such token (not_found).
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "500": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+components:
+  responses:
+    Error:
+      description: An error.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+  schemas:
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code: { type: string, examples: [unauthenticated, forbidden, cross_origin, too_many_tokens, permission_unavailable] }
+            message: { type: string }
+    Token:
+      type: object
+      required: [id, name, hint, created, expires, lastUsed, expired]
+      properties:
+        id: { type: string }
+        name: { type: string, description: Empty when it has none. }
+        hint: { type: string, description: The token's first characters, to tell it apart., examples: [kgm_7fQa] }
+        created: { type: string, format: date-time }
+        expires: { type: string, format: date-time }
+        lastUsed:
+          type: [string, "null"]
+          format: date-time
+          description: To the minute; null when never used.
+        expired: { type: boolean, description: Expired tokens stay listed for 30 days. }
+        owner:
+          type: object
+          description: In lists of other users' tokens.
+          required: [sub]
+          properties:
+            sub: { type: string }
+            name: { type: string }
+            email: { type: string }

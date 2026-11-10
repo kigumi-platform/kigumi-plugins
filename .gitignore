@@ -6,6 +6,7 @@ bin/
 /*/auth-basic
 /*/auth-guest
 /*/auth-oidc
+/*/auth-token
 /*/catalog
 /*/catalog-api-docs
 /*/catalog-dagu

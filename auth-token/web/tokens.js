@@ -1,0 +1,194 @@
+// The API tokens page: the user's own tokens (create, revoke), or with
+// data-all every user's, for those who may manage tokens.
+await customElements.whenDefined("kigumi-shell");
+const shell = document.querySelector("kigumi-shell");
+const app = document.getElementById("app");
+const $ = (id) => document.getElementById(id);
+const PREFIX = app.dataset.prefix;
+const ALL = app.dataset.all === "true";
+const API = "/api" + PREFIX + "/tokens";
+const DAY = 86400000;
+
+function el(tag, attrs = {}, ...kids) {
+  const n = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (v == null) continue;
+    if (k.startsWith("on")) n.addEventListener(k.slice(2), v);
+    else n.setAttribute(k, v);
+  }
+  n.append(...kids.filter((k) => k != null));
+  return n;
+}
+
+const rtf = new Intl.RelativeTimeFormat(undefined, { numeric: "auto" });
+const dtf = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
+const df = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
+
+function relative(d) {
+  const s = (d.getTime() - Date.now()) / 1000;
+  if (Math.abs(s) < 120) return "Just now";
+  const units = [["year", 31536000], ["month", 2592000], ["day", 86400], ["hour", 3600], ["minute", 60]];
+  const [unit, size] = units.find(([, n]) => Math.abs(s) >= n) || ["minute", 60];
+  return rtf.format(Math.round(s / size), unit);
+}
+
+function when(iso, { rel = false, never = "" } = {}) {
+  const d = iso ? new Date(iso) : null;
+  if (!d || isNaN(d)) return never ? el("span", { class: "k-muted" }, never) : "";
+  return el("time", { datetime: d.toISOString(), title: dtf.format(d) }, rel ? relative(d) : df.format(d));
+}
+
+async function api(method, query = "", body) {
+  const init = { method, headers: { Accept: "application/json" }, credentials: "same-origin" };
+  if (body !== undefined) {
+    init.headers["Content-Type"] = "application/json";
+    init.body = JSON.stringify(body);
+  }
+  const res = await fetch(API + query, init);
+  let data = null;
+  try { data = await res.json(); } catch { /* 204, or not JSON */ }
+  return { status: res.status, body: data };
+}
+
+function failed(r) {
+  const msg = r.body?.error?.message;
+  shell.notify(msg ? String(msg) : "That did not work (HTTP " + r.status + "). Try again.", "error");
+}
+
+const isPath = (p) => typeof p === "string" && p.startsWith("/") && !p.startsWith("//");
+
+// signIn sends someone not signed in to the sign-in page, back here after.
+async function signIn() {
+  try {
+    const me = await (await fetch("/_kigumi/me", { headers: { Accept: "application/json" } })).json();
+    if (isPath(me.login)) {
+      const sep = me.login.includes("?") ? "&" : "?";
+      location.assign(me.login + sep + "next=" + encodeURIComponent(location.pathname + location.search));
+      return true;
+    }
+  } catch { /* fall through to the message */ }
+  return false;
+}
+
+function expiry(it) {
+  const d = new Date(it.expires);
+  if (it.expired) return el("span", { class: "k-badge k-tone-danger", title: dtf.format(d) }, "Expired");
+  const soon = d.getTime() - Date.now() < 7 * DAY;
+  const t = when(it.expires, { rel: true });
+  return soon ? el("span", { class: "k-badge k-tone-warning", title: dtf.format(d) }, "Expires " + relative(d)) : t;
+}
+
+async function revoke(it, reload) {
+  const label = it.name ? "“" + it.name + "”" : it.hint + "…";
+  const ok = await shell.confirm({
+    title: "Revoke " + label + "?",
+    message: "Anything using this token loses access at once. This cannot be undone.",
+    confirm: "Revoke", tone: "danger",
+  });
+  if (!ok) return;
+  const r = await api("DELETE", "/" + encodeURIComponent(it.id));
+  if (r.status !== 204 && r.status !== 404) { failed(r); return; }
+  shell.notify("Revoked " + label + ".", "ok");
+  reload();
+}
+
+function render(items, reload) {
+  const table = $("list"), status = $("status");
+  table.hidden = !items.length;
+  status.hidden = items.length > 0;
+  status.textContent = items.length ? "" : ALL ? "No tokens." : "You have no API tokens.";
+  table.querySelector("tbody").replaceChildren(...items.map((it) => el("tr", {},
+    ALL ? el("td", {}, el("div", { class: "who" },
+      el("span", {}, String(it.owner?.name || it.owner?.sub || "")),
+      it.owner?.name ? el("span", { class: "k-muted" }, String(it.owner.sub)) : null)) : null,
+    el("td", {}, it.name ? String(it.name) : el("span", { class: "k-muted" }, "Unnamed")),
+    el("td", {}, el("code", {}, String(it.hint) + "…")),
+    el("td", {}, when(it.created)),
+    el("td", {}, expiry(it)),
+    el("td", {}, when(it.lastUsed, { rel: true, never: "Never" })),
+    el("td", { class: "k-actions" }, el("button", { type: "button", class: "secondary", onclick: () => revoke(it, reload) }, "Revoke")),
+  )));
+}
+
+async function load() {
+  let query = "";
+  if (ALL) {
+    const user = new URLSearchParams(location.search).get("user");
+    query = user ? "?user=" + encodeURIComponent(user) : "?all=true";
+  }
+  const r = await api("GET", query);
+  const status = $("status");
+  if (r.status === 401 && await signIn()) return null;
+  if (r.status !== 200 || !Array.isArray(r.body?.items)) {
+    status.hidden = false;
+    status.textContent = r.body?.error?.message ? String(r.body.error.message) : "API tokens are unavailable. Try reloading in a moment.";
+    $("list").hidden = true;
+    return null;
+  }
+  render(r.body.items, load);
+  return r.body;
+}
+
+// ---- your tokens ----
+
+function setupMine(first) {
+  const form = $("create"), created = $("created");
+  const limits = first.limits;
+  const select = form.elements.days;
+  const choices = [...new Set([7, 30, 60, 90, 180, 365, limits.defaultLifetimeDays, limits.maxLifetimeDays])]
+    .filter((d) => d >= 1 && d <= limits.maxLifetimeDays).sort((a, b) => a - b);
+  select.replaceChildren(...choices.map((d) => el("option", { value: String(d), selected: d === limits.defaultLifetimeDays ? "" : null },
+    d + (d === 1 ? " day" : " days") + " (" + df.format(new Date(Date.now() + d * DAY)) + ")")));
+
+  $("new").addEventListener("click", () => {
+    form.hidden = false;
+    created.hidden = true;
+    form.elements.name.focus();
+  });
+  $("cancel").addEventListener("click", () => { form.hidden = true; form.reset(); });
+  form.addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const btn = form.querySelector("button[type=submit]");
+    btn.disabled = true;
+    const r = await api("POST", "", { name: form.elements.name.value.trim(), expiresInDays: Number(select.value) });
+    btn.disabled = false;
+    if (r.status !== 201 || typeof r.body?.token !== "string") { failed(r); return; }
+    form.hidden = true;
+    form.reset();
+    $("secret").textContent = r.body.token;
+    $("example").textContent = "curl -H 'Authorization: Bearer " + r.body.token + "' " + location.origin + "/_kigumi/me";
+    created.hidden = false;
+    created.scrollIntoView({ block: "nearest" });
+    load();
+  });
+}
+
+// ---- every user's tokens ----
+
+function setupAll() {
+  const filter = $("filter");
+  const user = new URLSearchParams(location.search).get("user");
+  if (user) filter.elements.user.value = user;
+  filter.addEventListener("kigumi:pick", () => filter.requestSubmit());
+  const all = $("revoke-user");
+  all.hidden = !user;
+  all.addEventListener("click", async () => {
+    const ok = await shell.confirm({
+      title: "Revoke all of " + user + "'s tokens?",
+      message: "Everything using their tokens loses access at once. This cannot be undone.",
+      confirm: "Revoke all", tone: "danger",
+    });
+    if (!ok) return;
+    all.disabled = true;
+    const r = await api("DELETE", "?user=" + encodeURIComponent(user));
+    all.disabled = false;
+    if (r.status !== 200) { failed(r); return; }
+    shell.notify("Revoked " + r.body.revoked + " token" + (r.body.revoked === 1 ? "" : "s") + ".", "ok");
+    load();
+  });
+}
+
+const first = await load();
+if (ALL) setupAll();
+else if (first) setupMine(first);
+else $("new").hidden = true;

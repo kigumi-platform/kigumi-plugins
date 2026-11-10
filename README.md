@@ -15,6 +15,7 @@ kigumi core only routes, runs plugins and signs identities. Everything people us
 | [auth-oidc](auth-oidc/README.md) | Single sign-on with any OpenID Connect provider: Keycloak, Entra ID, Google, Authentik, Dex |
 | [auth-basic](auth-basic/README.md) | Username and password accounts, managed from the command line |
 | [auth-guest](auth-guest/README.md) | Read-only guest access, opt-in or for everyone |
+| [auth-token](auth-token/README.md) | Personal API tokens: scripts, CI and other tools call kigumi's API as the user who made the token |
 
 Install several at once. Users pick on one sign-in page.
 

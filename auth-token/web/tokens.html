@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{if .All}}All API tokens{{else}}API tokens{{end}}</title>
+<link rel="stylesheet" href="/_kigumi/ui/kit.css">
+<script type="module" blocking="render" src="/_kigumi/ui/shell.js"></script>
+<script type="module" src="{{.Prefix}}/assets/tokens.js"></script>
+<style>
+  [hidden] { display: none !important; }
+  .lede { margin-top: -0.25rem; max-width: 46rem; }
+  td { vertical-align: middle; }
+  td time, td .k-badge { white-space: nowrap; }
+  td code { font-size: 0.8rem; }
+  #create { max-width: 34rem; margin: 1rem 0 1.5rem; }
+  #create .row { display: flex; gap: 0.75rem; flex-wrap: wrap; }
+  #create .row label { flex: 1 1 12rem; }
+  #created { margin: 1rem 0 1.5rem; }
+  #created .secret { display: flex; gap: 0.5rem; align-items: center; margin: 0.5rem 0; }
+  #created .secret code { flex: 1; padding: 0.45rem 0.6rem; overflow-wrap: anywhere; user-select: all;
+    background: var(--k-soft); border: 1px solid var(--k-line); border-radius: var(--k-radius); }
+  #created pre { margin: 0.5rem 0 0; }
+  .who { display: grid; }
+  .who .k-muted { font-size: 0.8rem; }
+</style>
+</head>
+<body>
+<kigumi-shell>
+  <main id="app" data-prefix="{{.Prefix}}" data-all="{{.All}}">
+  {{if .All}}
+    <div class="k-title"><h1>All API tokens</h1></div>
+    <p class="k-muted lede">Every user's API tokens. Revoke a token you do not trust, or all of someone's when they leave.</p>
+    <form class="k-toolbar" id="filter" method="get">
+      <kigumi-picker name="user"><input type="search" name="user" placeholder="Filter by user: name, email or ref" aria-label="User" autocomplete="off"></kigumi-picker>
+      <button type="submit" class="secondary">Filter</button>
+      <button type="button" class="danger" id="revoke-user" hidden>Revoke all of this user's tokens</button>
+    </form>
+  {{else}}
+    <div class="k-title">
+      <h1>API tokens</h1>
+      <button type="button" id="new">New token</button>
+    </div>
+    <p class="k-muted lede">Tokens let scripts and tools call this site's API as you, with what you may do. Send one as <code>Authorization: Bearer &lt;token&gt;</code>. Every token expires; revoke any you no longer use.</p>
+    <form class="k-card k-form" id="create" hidden>
+      <div class="row">
+        <label>Name <span class="k-muted">(optional)</span>
+          <input name="name" maxlength="64" placeholder="What uses it, such as CI deploy" autocomplete="off"></label>
+        <label>Expires in
+          <select name="days"></select></label>
+      </div>
+      <div class="k-toolbar">
+        <button type="submit">Create token</button>
+        <button type="button" class="secondary" id="cancel">Cancel</button>
+      </div>
+    </form>
+    <section class="k-banner k-tone-ok" id="created" hidden role="status">
+      <strong>Copy your new token now. You will not see it again.</strong>
+      <div class="secret"><code id="secret"></code><button type="button" class="secondary" data-k-copy="secret">Copy</button></div>
+      <span class="k-muted">Try it:</span>
+      <pre><code id="example"></code></pre>
+    </section>
+  {{end}}
+    <p class="k-muted" id="status" role="status">Loading…</p>
+    <table id="list" hidden>
+      <thead><tr>{{if .All}}<th>Owner</th>{{end}}<th>Name</th><th>Token</th><th>Created</th><th>Expires</th><th>Last used</th><th class="k-actions" aria-label="Actions"></th></tr></thead>
+      <tbody></tbody>
+    </table>
+  </main>
+</kigumi-shell>
+</body>
+</html>

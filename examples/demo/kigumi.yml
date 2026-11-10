@@ -17,6 +17,7 @@
 #   Sign in with Dex         carol@example.com / carolpass  (group dev)
 #   Username and password    alice / alicepass (admins), bob / bobpass1 (dev)
 #   Continue as guest        kigumi's own docs and APIs (policies/guests.yaml)
+#   API tokens               user menu > API tokens; curl -H "Authorization: Bearer kgm_..."
 #   Dagu (127.0.0.1:8090)    admin / adminpass
 #
 # `run` paths are relative to this file; plugin config paths (`path`, `dir`,
@@ -57,6 +58,9 @@ plugins:
       clientId: kigumi
       clientSecretFile: data/oidc-client-secret     # written by run.sh; never put the secret here
       label: Sign in with Dex
+
+  - name: auth-token             # personal API tokens, made under API tokens in the user menu; no sign-in page
+    run: ../../auth-token/bin/auth-token
 
   - name: auth-guest             # last, so a real session always wins over a guest cookie
     run: ../../auth-guest/bin/auth-guest
