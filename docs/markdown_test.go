@@ -157,7 +157,7 @@ func TestImageSize(t *testing.T) {
 		tree = append(tree, treeFile{p, size})
 	}
 	reads := map[string]int{}
-	st, err := buildSite(t.Context(), "/docs/default/x/", "r1", tree, func(_ context.Context, p string) ([]byte, error) {
+	st, err := buildSite(t.Context(), "/docs/default/x/", "r1", tree, nil, func(_ context.Context, p string) ([]byte, error) {
 		reads[p]++
 		return []byte(files[p]), nil
 	})

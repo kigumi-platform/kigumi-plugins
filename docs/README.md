@@ -7,7 +7,7 @@ Documentation for the kigumi [catalog](../catalog/README.md): the pages of Docum
 - A Docs page with every doc the user may read, featured docs first, then all of them, with filters by type, owner and documented entity.
 - Search of every page of the docs the user may read, or of one doc, best match first, each result at the section it matches. English words match their other forms ("restarting" finds "restart"), a word with a typo finds what it was meant to be, and Japanese, Chinese and Korean text is searchable too.
 - Pages in Markdown with navigation, breadcrumbs, "On this page" and the pages that link to each one. Code is highlighted; footnotes, definition lists, mkdocs admonitions (`!!! note`, `??? tip`) and GitHub alerts (`> [!NOTE]`) work.
-- Mermaid diagrams (```` ```mermaid ````), drawn in the reader's browser in kigumi's colours, light or dark, by a copy of Mermaid the plugin serves itself. See [Diagrams](#diagrams).
+- Diagrams in kigumi's colours, light or dark: Mermaid (```` ```mermaid ````) drawn in the reader's browser by a copy of Mermaid the plugin serves itself, and any language a `diagram.v1` plugin draws on the server, such as D2 with [diagram-d2](../diagram-d2/README.md). See [Diagrams](#diagrams).
 - Each doc lists what it documents and the related docs: those that document any of the same entities.
 - Each page's menu opens the doc in the catalog and, when its source has an `editUrl` (see [docs-source-git](../docs-source-git/README.md#edit-links) and [docs-source-fs](../docs-source-fs/README.md#configuration)), the page's file in your git host's editor; so does the Docs tab.
 - Navigation from `mkdocs.yml` when there is one, so TechDocs sites work as they are; from the folders otherwise.
@@ -80,6 +80,16 @@ A ```` ```mermaid ```` block is a diagram: flowcharts, sequence, class, state, e
 - A wide diagram scrolls; **Full size** shows it alone at its own size, and **Source** shows what it is drawn from. One that cannot be drawn shows why, with its source.
 - The Docs tab on an entity cannot draw them (it is drawn by the catalog's page, which runs no plugin script): it shows a card that opens the page in Docs.
 - Search finds the words in a diagram's source.
+
+### Drawn on the server
+
+A plugin that provides `diagram.v1` draws the languages it lists, such as [diagram-d2](../diagram-d2/README.md) for ```` ```d2 ````; with several, the first in `kigumi.yml` draws a language. No configuration: the plugin asks core which are installed, every 30 seconds, and draws pages again when that changes.
+
+- Each diagram is an image of this plugin's, `/docs/-/diagrams/<key>.svg`, its key a hash of its source. It is drawn on first view, once for light pages and once for dark ones, and kept (up to 64 MiB, the least recently viewed dropped first); a changed source is a new image.
+- It shows in the Docs tab too, in the page's theme. **Source** and **Full size** work as for Mermaid.
+- One that cannot be drawn is an image saying why. One whose provider is busy or gone is tried again 15 seconds later.
+- A provider that lists `mermaid`, such as one in front of your own Kroki, draws Mermaid too, so it shows in the Docs tab; without one, the browser draws it.
+- The SVG is served as an image with a sandboxing Content-Security-Policy: it cannot run scripts or reach other sites.
 
 ## Development
 

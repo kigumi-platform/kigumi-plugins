@@ -60,6 +60,7 @@ You don't need it for the demo. kigumi shows runs and logs itself.
 - Search every doc from the Docs page, or one doc from its sidebar: try `restarting`, or a typo such as `databse`.
 - Open `receipts` in the catalog, then its **Docs** tab: the receipts runbook, from [`handbook/`](handbook).
 - In the runbook, links to entities go to the catalog, and the diagram is a file next to the page.
+- Diagrams from text: **Restart the service** has a Mermaid flowchart, drawn in your browser; **Database space** a D2 diagram, drawn on the server by `diagram-d2`, which the **Docs** tab shows too; the payments guide's **Webhooks** a Mermaid sequence. Switch between light and dark: they follow.
 - Open `payments-api`, then **Docs**: the Payments API guide, a TechDocs-style site (`mkdocs.yml`) read from a git repository over HTTP, from [`git-docs/`](git-docs).
 
 **Access**

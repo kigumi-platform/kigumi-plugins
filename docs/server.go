@@ -74,14 +74,16 @@ type server struct {
 	coreToken string
 	client    *http.Client
 
-	provs providerCache
-	sites siteCache
-	index searchIndex
+	provs    providerCache
+	sites    siteCache
+	index    searchIndex
+	diagrams *diagramStore
 }
 
 func newServer(token string) *server {
 	s := &server{name: defaultPluginName, token: sha256.Sum256([]byte(token)), coreToken: token, client: &http.Client{Timeout: callTimeout}}
 	s.sites.entries = map[string]*siteEntry{}
+	s.diagrams = newDiagramStore()
 	s.mux = http.NewServeMux()
 	s.mux.HandleFunc("GET /_kigumi/manifest", s.handleManifest)
 	s.mux.HandleFunc("GET /_kigumi/health", s.handleHealth)
@@ -291,6 +293,7 @@ func (s *server) manifest() map[string]any {
 		"description": "Documentation: the pages of catalog Documentation entities, on a Docs page and on the entities they document",
 		"provides":    []string{extensionCapability},
 		"requires":    []string{"catalog.v1", "docs-source.v1"},
+		"optional":    []string{diagramCapability},
 		"public":      []string{"/-/assets/"}, // the tab, loaded by sandboxed frames
 		"mount":       defaultPrefix,
 		"api":         map[string]any{"openapi": "/openapi.yml"},

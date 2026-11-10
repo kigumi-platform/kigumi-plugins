@@ -16,6 +16,7 @@ import (
 	"net/http/cookiejar"
 	"net/url"
 	"os"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -420,6 +421,21 @@ func docs(u *user) {
 	}
 	for _, p := range []string{"restart", "database", "flow.svg", "-/problems"} {
 		u.get("/docs/default/receipts-runbook/" + p)
+	}
+	// A D2 block is drawn by diagram-d2 (diagram.v1), in both themes; a
+	// Mermaid one is left to the browser.
+	page := string(u.get("/docs/default/receipts-runbook/database"))
+	if m := regexp.MustCompile(`<img src="(/docs/-/diagrams/[0-9a-f]{32}\.svg)"`).FindStringSubmatch(page); m == nil {
+		fail(u, http.MethodGet, "/docs/default/receipts-runbook/database", "no D2 diagram image")
+	} else {
+		for _, img := range []string{m[1], m[1] + "?theme=dark"} {
+			if b := string(u.get(img)); !strings.Contains(b, "receipts-db") || strings.Contains(b, "cannot be drawn") {
+				fail(u, http.MethodGet, img, "the diagram is not drawn: "+b[:min(len(b), 200)])
+			}
+		}
+	}
+	if !strings.Contains(string(u.get("/docs/default/receipts-runbook/restart")), `data-diagram="mermaid"`) {
+		fail(u, http.MethodGet, "/docs/default/receipts-runbook/restart", "no Mermaid diagram")
 	}
 	u.get("/docs/default/receipts-runbook/nope", http.StatusNotFound)
 	u.get("/docs/default/nope/", http.StatusNotFound)

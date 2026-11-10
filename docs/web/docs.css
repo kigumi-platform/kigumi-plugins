@@ -105,6 +105,7 @@
 .doc-content .doc-diagram[data-drawn] pre { margin-top: .8rem; }
 .doc-diagram-view { display: flex; }
 .doc-diagram-view svg { flex: none; margin: 0 auto; font-family: var(--k-font); }
+.doc-content .doc-diagram > img { display: block; max-width: none; margin: 0 auto; }
 .doc-diagram svg .node rect, .doc-diagram svg .node polygon, .doc-diagram svg .node circle, .doc-diagram svg .node path,
 .doc-diagram svg rect.actor, .doc-diagram svg .cluster rect, .doc-diagram svg .note { filter: drop-shadow(0 1px 2px light-dark(rgb(0 0 0 / .06), rgb(0 0 0 / .4))) !important; }
 .doc-diagram svg .node rect, .doc-diagram svg rect.actor { rx: 8px; ry: 8px; }
@@ -122,4 +123,4 @@
 .doc-diagram-full::backdrop { background: rgb(0 0 0 / .5); }
 .doc-diagram-full > .doc-diagram-btn { position: absolute; top: .6rem; right: .6rem; z-index: 1; }
 .doc-diagram-full-body { display: flex; height: 100%; padding: 2.5rem 1.5rem 1.5rem; overflow: auto; box-sizing: border-box; }
-.doc-diagram-full-body svg { flex: none; max-width: none; margin: auto; }
+.doc-diagram-full-body svg, .doc-diagram-full-body img { flex: none; max-width: none; margin: auto; }

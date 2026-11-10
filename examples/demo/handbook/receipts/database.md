@@ -1,5 +1,15 @@
 # Database space
 
+```d2
+queue: Payments queue {shape: queue}
+receipts: receipts service
+db: receipts-db {shape: cylinder}
+archive: Archive (7 years) {shape: stored_data}
+queue -> receipts: reads
+receipts -> db: writes
+db -> archive: nightly copy
+```
+
 | Used | What to do |
 |---|---|
 | Under 80% | Nothing |

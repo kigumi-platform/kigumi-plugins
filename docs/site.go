@@ -161,10 +161,11 @@ func (s *site) resolve(target string) (string, bool) {
 // size of SVGs pages show, which their img elements then carry.
 type siteLinker struct {
 	*site
-	ctx   context.Context
-	fetch fetchFunc
-	sizes map[string]int64  // file sizes, relative to root
-	svgs  map[string][2]int // read, {0, 0} for none
+	*diagramSet // implements diagrammer
+	ctx         context.Context
+	fetch       fetchFunc
+	sizes       map[string]int64  // file sizes, relative to root
+	svgs        map[string][2]int // read, {0, 0} for none
 }
 
 // imageSize implements imageSizer.
@@ -199,7 +200,8 @@ type mkdocs struct {
 type fetchFunc func(ctx context.Context, p string) ([]byte, error)
 
 // buildSite reads and renders the pages of a source's tree.
-func buildSite(ctx context.Context, base, revision string, tree []treeFile, fetch fetchFunc) (*site, error) {
+// dg draws diagrams on the server; nil, none are (a site for search).
+func buildSite(ctx context.Context, base, revision string, tree []treeFile, dg *diagramSet, fetch fetchFunc) (*site, error) {
 	s := &site{revision: revision, base: base, pages: map[string]*page{}, byURL: map[string]*page{}, files: map[string]bool{}, folders: map[string]bool{"": true}}
 	var conf *mkdocs
 	for _, f := range tree {
@@ -281,7 +283,7 @@ func buildSite(ctx context.Context, base, revision string, tree []treeFile, fetc
 		return nil, err
 	}
 
-	lk := &siteLinker{site: s, ctx: ctx, fetch: fetch, sizes: map[string]int64{}, svgs: map[string][2]int{}}
+	lk := &siteLinker{site: s, diagramSet: dg, ctx: ctx, fetch: fetch, sizes: map[string]int64{}, svgs: map[string][2]int{}}
 	for _, f := range tree {
 		if rel, ok := strings.CutPrefix(f.Path, s.root); ok {
 			lk.sizes[rel] = f.Size

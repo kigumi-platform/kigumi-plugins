@@ -41,6 +41,10 @@ type world struct {
 	hidden map[string]bool
 	trees  int // tree calls answered with 200
 	reads  int // file calls
+	// diagrams has a diagram.v1 provider draw d2; draws counts its
+	// render calls.
+	diagrams bool
+	draws    int
 }
 
 var docEntities = map[string]string{
@@ -111,6 +115,24 @@ func (wd *world) serve(w http.ResponseWriter, r *http.Request) {
 		w.Write([]byte(`{"items": [{"name": "docs-source-fs", "status": "ready"}]}`))
 	case p == "/_kigumi/providers/catalog.v1":
 		w.Write([]byte(`{"items": [{"name": "catalog", "status": "ready", "mount": "/catalog"}]}`))
+	case p == "/_kigumi/providers/diagram.v1" && wd.diagrams:
+		w.Write([]byte(`{"items": [{"name": "diagram-d2", "status": "ready"}]}`))
+	case p == "/_kigumi/cap/diagram.v1@diagram-d2/languages":
+		w.Write([]byte(`{"items": [{"name": "d2", "label": "D2"}, {"name": "mermaid"}]}`))
+	case p == "/_kigumi/cap/diagram.v1@diagram-d2/render":
+		if r.Method != http.MethodPost || user {
+			wd.t.Errorf("render: %s, as the user %v", r.Method, user)
+		}
+		wd.draws++
+		var req struct{ Language, Source, Theme string }
+		json.NewDecoder(r.Body).Decode(&req)
+		if strings.Contains(req.Source, "bad") {
+			w.WriteHeader(http.StatusBadRequest)
+			w.Write([]byte(`{"error": {"code": "bad_source", "message": "unexpected <bad> on line 1"}}`))
+			return
+		}
+		w.Header().Set("Content-Type", "image/svg+xml")
+		w.Write([]byte(`<svg xmlns="http://www.w3.org/2000/svg"><text>` + req.Theme + `</text></svg>`))
 	case p == "/_kigumi/cap/docs-source.v1@docs-source-fs/info":
 		w.Write([]byte(`{"schemes": ["fs"]}`))
 	case strings.HasPrefix(p, "/_kigumi/cap/docs-source.v1@docs-source-fs/"):
@@ -681,5 +703,53 @@ func TestPresence(t *testing.T) {
 		if it.Presence != (it.ID == "docs") {
 			t.Errorf("%s: presence %v", it.ID, it.Presence)
 		}
+	}
+}
+
+func TestServerDrawnDiagrams(t *testing.T) {
+	wd := newWorld(t)
+	wd.files["fs:handbook/receipts"]["README.md"] = "# Receipts\n\n```d2\na -> b\n```\n\n```d2\nbad\n```\n\n```mermaid\ngraph LR\n```\n"
+
+	// No provider: the block is code, the mermaid one the browser's.
+	page := wd.get("/docs/default/receipts-runbook/").Body.String()
+	mustContain(t, "no provider", page, `<code class="language-d2">a -&gt; b`, `data-diagram="mermaid"`)
+	mustNotContain(t, "no provider", page, "/-/diagrams/")
+
+	// A provider appears: the page is rendered again, with images.
+	wd.mu.Lock()
+	wd.diagrams = true
+	wd.mu.Unlock()
+	wd.s.provs.cur = nil
+	page = wd.get("/docs/default/receipts-runbook/").Body.String()
+	key, bad := diagramKey("d2", "a -> b\n"), diagramKey("d2", "bad\n")
+	mustContain(t, "provider", page,
+		`<figure class="doc-diagram" data-diagram="d2"><img src="/docs/-/diagrams/`+key+`.svg" alt="d2 diagram" loading="lazy"><pre hidden><code class="language-d2">a -&gt; b`,
+		`<figure class="doc-diagram" data-diagram="mermaid"><img src="/docs/-/diagrams/`+diagramKey("mermaid", "graph LR\n")+`.svg"`, // the provider lists it
+	)
+
+	rec := wd.get("/docs/-/diagrams/" + key + ".svg?theme=dark")
+	if rec.Code != http.StatusOK || rec.Header().Get("Content-Type") != "image/svg+xml" || rec.Header().Get("Content-Security-Policy") != fileCSP ||
+		!strings.Contains(rec.Body.String(), "<text>dark</text>") {
+		t.Fatalf("diagram: %d %v %s", rec.Code, rec.Header(), rec.Body)
+	}
+	wd.get("/docs/-/diagrams/" + key + ".svg?theme=dark")
+	if rec := wd.get("/docs/-/diagrams/" + key + ".svg"); !strings.Contains(rec.Body.String(), "<text>light</text>") {
+		t.Errorf("light: %s", rec.Body)
+	}
+	if wd.draws != 2 {
+		t.Errorf("drawn %d times, want once per theme", wd.draws)
+	}
+
+	// One that cannot be drawn is an image of why, not kept by the browser.
+	rec = wd.get("/docs/-/diagrams/" + bad + ".svg")
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "cannot be drawn: unexpected &lt;bad&gt; on line 1") || rec.Header().Get("Cache-Control") != "no-store" {
+		t.Errorf("bad source: %d %v %s", rec.Code, rec.Header(), rec.Body)
+	}
+	// A key no page showed, or not a key.
+	if rec := wd.get("/docs/-/diagrams/" + diagramKey("d2", "x") + ".svg"); !strings.Contains(rec.Body.String(), "not ready") {
+		t.Errorf("unknown key: %s", rec.Body)
+	}
+	if rec := wd.get("/docs/-/diagrams/not-a-key.svg"); rec.Code != http.StatusNotFound {
+		t.Errorf("not a key: %d", rec.Code)
 	}
 }

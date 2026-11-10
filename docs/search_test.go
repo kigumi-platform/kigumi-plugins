@@ -133,7 +133,7 @@ func searchSite(t *testing.T, files map[string]string) *searchIndex {
 	for p, c := range files {
 		tree = append(tree, treeFile{p, int64(len(c))})
 	}
-	st, err := buildSite(t.Context(), "/docs/default/x/", "r1", tree, func(_ context.Context, p string) ([]byte, error) {
+	st, err := buildSite(t.Context(), "/docs/default/x/", "r1", tree, nil, func(_ context.Context, p string) ([]byte, error) {
 		return []byte(files[p]), nil
 	})
 	if err != nil {

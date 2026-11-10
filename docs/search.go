@@ -715,7 +715,7 @@ func (s *server) indexDoc(ctx context.Context, e *entity) error {
 		return err
 	}
 	base := defaultPrefix + "/" + url.PathEscape(e.Metadata.Namespace) + "/" + url.PathEscape(e.Metadata.Name) + "/"
-	st, err := buildSite(ctx, base, t.Revision, t.Files, func(ctx context.Context, p string) ([]byte, error) {
+	st, err := buildSite(ctx, base, t.Revision, t.Files, nil, func(ctx context.Context, p string) ([]byte, error) {
 		c, err := s.fetchFile(ctx, provider, source, p)
 		if err != nil {
 			return nil, err

@@ -232,6 +232,8 @@ plugins:
       # include: ["**/*.md", "**/*.png", "**/*.jpg", "**/*.jpeg", "**/*.gif", "**/*.svg", "**/*.webp", "**/mkdocs.yml", "**/mkdocs.yaml"]
       # exclude: ["**/.env*", "**/*.pem", "**/*.key"]
 
+  - name: diagram-d2             # draws ```d2 blocks in docs pages (handbook/receipts/database.md)
+    run: ../../diagram-d2/bin/diagram-d2
   - name: ui-shell
     run: ../../ui-shell/bin/ui-shell
     config: {title: kigumi demo}

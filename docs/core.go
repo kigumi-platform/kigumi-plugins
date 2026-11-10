@@ -172,6 +172,7 @@ type providers struct {
 	at       time.Time
 	byScheme map[string]string // scheme → docs-source.v1 provider
 	catalog  string            // the catalog's mount
+	diagrams map[string]string // language → diagram.v1 provider
 }
 
 type providerList struct {
@@ -231,6 +232,7 @@ func (s *server) providers(ctx context.Context, fresh bool) (*providers, error) 
 	if c, err := s.coreCall(ctx, "", "/_kigumi/providers/catalog.v1"); err == nil && c.code == http.StatusOK && json.Unmarshal(c.body, &catalogs) == nil && len(catalogs.Items) > 0 {
 		p.catalog = catalogs.Items[0].Mount
 	}
+	p.diagrams = s.diagramLanguages(ctx)
 	s.provs.cur = p
 	return p, nil
 }

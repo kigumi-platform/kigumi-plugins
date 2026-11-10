@@ -42,12 +42,21 @@ function card(d) {
   return a;
 }
 
-// diagramCard stands for a diagram the tab cannot draw (the page's kit copy
-// keeps no script-drawn SVG): a card that opens the page in Docs.
+// diagramCard stands for a Mermaid diagram, which the tab cannot draw (the
+// page's kit copy keeps no script-drawn SVG): a card that opens the page in
+// Docs. Diagrams drawn on the server are images, which it shows.
 function diagramCard(href) {
   const a = el("a", null, { class: "k-card", href, "data-out": "" });
   a.append(el("strong", "Diagram"), el("p", "Open this page in Docs to see it.", { class: "k-muted" }));
   return a;
+}
+
+// themeImages shows the server-drawn diagrams in root in theme's colours.
+function themeImages(root, theme) {
+  for (const img of root.querySelectorAll("figure.doc-diagram > img")) {
+    const [path] = img.getAttribute("src").split("?");
+    img.setAttribute("src", theme === "dark" ? `${path}?theme=dark` : path);
+  }
 }
 
 // switcher moves between the docs: one option a doc, grouped by type when
@@ -145,6 +154,7 @@ class Tab extends HTMLElement {
     this.#started = true;
     this.replaceChildren(el("p", "Loading…", { class: "k-muted" }));
     this.addEventListener("click", (e) => this.#click(e));
+    this.addEventListener("kigumi:theme", () => themeImages(this, this.kigumi.theme));
     this.addEventListener("change", (e) => {
       const d = e.target.matches?.("select[data-docs]") && this.#docs[Number(e.target.value)];
       if (d) this.#go(docHash(d, ""), true);
@@ -299,6 +309,7 @@ class Tab extends HTMLElement {
     // this markup, which keeps only plain elements.
     const body = document.createRange().createContextualFragment(page.html);
     for (const fig of body.querySelectorAll("figure.doc-diagram:not(:has(img))")) fig.replaceWith(diagramCard(page.href));
+    themeImages(body, this.kigumi.theme);
     main.append(bar, body);
     let head;
     if (this.#docs.length > 1) {

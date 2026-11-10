@@ -1,9 +1,10 @@
-// Mermaid diagrams on a docs page, drawn in the reader's browser with the
-// bundled Mermaid (loaded only by pages that have one), in the kit's colours,
-// and drawn again when the theme changes. Mermaid runs with securityLevel
-// strict: labels are text, no click handlers or links, and its SVG goes
-// through its own sanitizer. A diagram that cannot be drawn shows why, with
-// its source.
+// Diagrams on a docs page. Mermaid ones are drawn in the reader's browser
+// with the bundled Mermaid (loaded only by pages that have one), in the
+// kit's colours, and drawn again when the theme changes. Mermaid runs with
+// securityLevel strict: labels are text, no click handlers or links, and its
+// SVG goes through its own sanitizer. A diagram that cannot be drawn shows
+// why, with its source. Those in languages drawn on the server (D2…) are
+// images, switched to the page's theme here.
 
 const MERMAID = new URL("vendor/mermaid-12.2.0/mermaid.esm.min.mjs", import.meta.url).href;
 
@@ -153,8 +154,9 @@ function button(label) {
 
 // fullSize shows a diagram at its own size in a dialog, scrolling as needed.
 function fullSize(fig) {
+  const img = fig.querySelector(":scope > img");
   const svg = fig.querySelector(".doc-diagram-view svg");
-  if (!svg) return;
+  if (!svg && !img) return;
   const dialog = document.createElement("dialog");
   dialog.className = "doc-diagram doc-diagram-full"; // the diagram styles apply here too
   dialog.setAttribute("aria-label", "Diagram");
@@ -162,17 +164,23 @@ function fullSize(fig) {
   close.addEventListener("click", () => dialog.close());
   const body = document.createElement("div");
   body.className = "doc-diagram-full-body";
-  const copy = svg.cloneNode(true);
-  const vb = svg.viewBox.baseVal;
-  copy.removeAttribute("style");
-  if (vb?.width) {
-    copy.setAttribute("width", String(Math.ceil(vb.width)));
-    copy.setAttribute("height", String(Math.ceil(vb.height)));
+  if (img) {
+    const copy = img.cloneNode();
+    copy.removeAttribute("loading");
+    body.append(copy);
+  } else {
+    const copy = svg.cloneNode(true);
+    const vb = svg.viewBox.baseVal;
+    copy.removeAttribute("style");
+    if (vb?.width) {
+      copy.setAttribute("width", String(Math.ceil(vb.width)));
+      copy.setAttribute("height", String(Math.ceil(vb.height)));
+    }
+    // Keep the diagram's own styles, which select its id.
+    copy.id = `${svg.id}-full`;
+    for (const st of copy.querySelectorAll("style")) st.textContent = st.textContent.replaceAll(`#${svg.id}`, `#${copy.id}`);
+    body.append(copy);
   }
-  // Keep the diagram's own styles, which select its id.
-  copy.id = `${svg.id}-full`;
-  for (const st of copy.querySelectorAll("style")) st.textContent = st.textContent.replaceAll(`#${svg.id}`, `#${copy.id}`);
-  body.append(copy);
   dialog.append(close, body);
   dialog.addEventListener("close", () => dialog.remove());
   dialog.addEventListener("click", (e) => e.target === dialog && dialog.close());
@@ -250,19 +258,48 @@ function setUp(fig) {
   fig.append(bar);
 }
 
+// onTheme calls f when the page turns light or dark.
+function onTheme(f) {
+  let last = dark();
+  const changed = () => {
+    if (dark() === last) return;
+    last = dark();
+    f();
+  };
+  new MutationObserver(changed).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+  matchMedia("(prefers-color-scheme: dark)").addEventListener("change", changed);
+}
+
+// themed is a server-drawn diagram's image URL for the page's theme.
+function themed(src) {
+  const u = new URL(src, location.href);
+  if (dark()) u.searchParams.set("theme", "dark");
+  else u.searchParams.delete("theme");
+  return u.pathname + u.search;
+}
+
+// showImages sets up diagrams drawn on the server (images), in the page's
+// theme.
+export function showImages(figures) {
+  const swap = () => {
+    for (const fig of figures) {
+      const img = fig.querySelector(":scope > img");
+      img.setAttribute("src", themed(img.getAttribute("src")));
+    }
+  };
+  for (const fig of figures) setUp(fig);
+  swap();
+  onTheme(swap);
+}
+
 export async function drawAll(figures) {
   mermaid = (await import(MERMAID)).default;
   init();
   for (const fig of figures) setUp(fig);
   for (const fig of figures) await draw(fig);
   // Draw again in the other theme's colours.
-  let last = dark();
-  const redraw = async () => {
-    if (dark() === last) return;
-    last = dark();
+  onTheme(async () => {
     init();
     for (const fig of figures) await draw(fig);
-  };
-  new MutationObserver(redraw).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
-  matchMedia("(prefers-color-scheme: dark)").addEventListener("change", redraw);
+  });
 }

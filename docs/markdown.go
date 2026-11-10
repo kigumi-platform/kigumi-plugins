@@ -78,7 +78,7 @@ type imageSizer interface {
 func render(src []byte, file string, lk linker) *rendered {
 	out := &rendered{}
 	doc := md.Parser().Parse(text.NewReader(src))
-	var links, images []ast.Node
+	var links, images, blocks []ast.Node
 	ast.Walk(doc, func(n ast.Node, entering bool) (ast.WalkStatus, error) {
 		if !entering {
 			return ast.WalkContinue, nil
@@ -98,9 +98,25 @@ func render(src []byte, file string, lk linker) *rendered {
 			links = append(links, n)
 		case *ast.Image:
 			images = append(images, n)
+		case *ast.FencedCodeBlock:
+			blocks = append(blocks, n)
 		}
 		return ast.WalkContinue, nil
 	})
+	if dg, ok := lk.(diagrammer); ok {
+		for _, n := range blocks {
+			b := n.(*ast.FencedCodeBlock)
+			lang := string(b.Language(src))
+			var code strings.Builder
+			for i := range b.Lines().Len() {
+				seg := b.Lines().At(i)
+				code.Write(seg.Value(src))
+			}
+			if href, ok := dg.diagramHref(lang, code.String()); ok {
+				b.Parent().ReplaceChild(b.Parent(), b, &diagramBlock{lang: lang, source: code.String(), href: href})
+			}
+		}
+	}
 	for _, n := range links {
 		l := n.(*ast.Link)
 		dest, keep := rewrite(out, string(l.Destination), file, lk)
@@ -182,6 +198,10 @@ func pageSections(doc ast.Node, src []byte) []section {
 				text.WriteString(t)
 				text.WriteByte('\n')
 			}
+			return ast.WalkSkipChildren, nil
+		case *diagramBlock:
+			code.WriteString(n.source)
+			code.WriteByte('\n')
 			return ast.WalkSkipChildren, nil
 		case *ast.FencedCodeBlock, *ast.CodeBlock:
 			lines := n.Lines()

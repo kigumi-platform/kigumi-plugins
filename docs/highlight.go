@@ -92,6 +92,7 @@ func tokenGroup(t chroma.TokenType) string {
 type codeRenderer struct{}
 
 func (codeRenderer) RegisterFuncs(reg renderer.NodeRendererFuncRegisterer) {
+	reg.Register(kindDiagram, renderDiagram)
 	reg.Register(ast.KindFencedCodeBlock, func(w util.BufWriter, src []byte, node ast.Node, entering bool) (ast.WalkStatus, error) {
 		if !entering {
 			return ast.WalkContinue, nil
@@ -117,6 +118,21 @@ func (codeRenderer) RegisterFuncs(reg renderer.NodeRendererFuncRegisterer) {
 		_, _ = w.WriteString(">" + highlight(lexerFor(lang), code.String()) + "</code></pre>\n")
 		return ast.WalkSkipChildren, nil
 	})
+}
+
+// renderDiagram draws a diagram a provider draws: its image, light, which
+// docs.js and the Docs tab switch to dark with the page, and its source for
+// Source and the reader without images.
+func renderDiagram(w util.BufWriter, src []byte, node ast.Node, entering bool) (ast.WalkStatus, error) {
+	if !entering {
+		return ast.WalkContinue, nil
+	}
+	n := node.(*diagramBlock)
+	lang := html.EscapeString(n.lang)
+	_, _ = w.WriteString(`<figure class="doc-diagram" data-diagram="` + lang + `"><img src="` + html.EscapeString(n.href) +
+		`" alt="` + lang + ` diagram" loading="lazy"><pre hidden><code class="language-` + lang + `">` +
+		html.EscapeString(n.source) + "</code></pre></figure>\n")
+	return ast.WalkSkipChildren, nil
 }
 
 // lexerFor is the lexer of a fenced block's language, nil for none.

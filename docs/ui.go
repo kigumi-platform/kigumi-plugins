@@ -144,6 +144,8 @@ func (s *server) serveUI(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 	case rest == "":
 		http.Redirect(w, r, prefix+"/", http.StatusMovedPermanently)
+	case strings.HasPrefix(rest, "/-/diagrams/"):
+		s.serveDiagram(w, r, strings.TrimPrefix(rest, "/-/diagrams/"))
 	case strings.HasPrefix(rest, "/-/assets/"):
 		a, ok := assets[strings.TrimPrefix(rest, "/-/assets/")]
 		if !ok {
