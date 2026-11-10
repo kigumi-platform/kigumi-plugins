@@ -300,13 +300,15 @@ func (s *server) manifest() map[string]any {
 			"additionalProperties": false,
 			"properties": map[string]any{
 				"featured": map[string]any{
+					"description":          "Docs shown first on the Docs page",
 					"type":                 "object",
 					"additionalProperties": false,
 					"properties": map[string]any{
-						"namespaces": map[string]any{"type": "array", "items": map[string]any{"type": "string", "pattern": nameRE.String()}},
+						"namespaces": map[string]any{"type": "array", "items": map[string]any{"type": "string", "pattern": nameRE.String()}, "description": "Namespaces whose docs come first on the Docs page, such as your platform's own"},
 					},
 				},
 				"index": map[string]any{
+					"description":          "The search index",
 					"type":                 "object",
 					"additionalProperties": false,
 					"properties": map[string]any{
@@ -314,6 +316,7 @@ func (s *server) manifest() map[string]any {
 					},
 				},
 				"entityTab": map[string]any{
+					"description":          "The Docs tab on catalog entity pages; unset, no tab. Documentation entities always get a Pages tab instead",
 					"type":                 "object",
 					"additionalProperties": false,
 					"required":             []string{"match"},

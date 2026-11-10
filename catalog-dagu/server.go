@@ -367,12 +367,16 @@ func (s *server) handleExtensions(w http.ResponseWriter, r *http.Request) {
 	w.Write(ans.body)
 }
 
-var labelsSchema = map[string]any{
-	"type":                 "object",
-	"minProperties":        1,
-	"maxProperties":        maxLabels,
-	"propertyNames":        map[string]any{"pattern": labelKeyRE.String()},
-	"additionalProperties": map[string]any{"type": "string", "minLength": 1},
+// labelsSchema is the schema of a set of Dagu run labels, described by desc.
+func labelsSchema(desc string) map[string]any {
+	return map[string]any{
+		"description":          desc,
+		"type":                 "object",
+		"minProperties":        1,
+		"maxProperties":        maxLabels,
+		"propertyNames":        map[string]any{"pattern": labelKeyRE.String()},
+		"additionalProperties": map[string]any{"type": "string", "minLength": 1},
+	}
 }
 
 func (s *server) handleManifest(w http.ResponseWriter, r *http.Request) {
@@ -404,16 +408,17 @@ func (s *server) manifest() map[string]any {
 			"additionalProperties": false,
 			"required":             []string{"url", "labels"},
 			"properties": map[string]any{
-				"url":              map[string]any{"type": "string", "pattern": "^https?://"},
-				"externalUrl":      map[string]any{"type": "string", "pattern": "^https?://"},
-				"tokenFile":        map[string]any{"type": "string", "minLength": 1},
-				"actionsTokenFile": map[string]any{"type": "string", "minLength": 1},
-				"refresh":          map[string]any{"type": "string", "minLength": 1},
-				"runningRefresh":   map[string]any{"type": "string", "minLength": 1},
-				"labels":           labelsSchema,
+				"url":              map[string]any{"type": "string", "pattern": "^https?://", "description": "Dagu's base URL, as kigumi reaches it"},
+				"externalUrl":      map[string]any{"type": "string", "pattern": "^https?://", "description": "Dagu's address for users, when it differs from url; default url"},
+				"tokenFile":        map[string]any{"type": "string", "minLength": 1, "description": "File with a Dagu API key for reading runs (viewer role); read on every call, so it can be rotated in place"},
+				"actionsTokenFile": map[string]any{"type": "string", "minLength": 1, "description": "File with a Dagu API key for actions (operator, or developer to delete); unset, no actions"},
+				"refresh":          map[string]any{"type": "string", "minLength": 1, "description": "How often an open page checks for new runs, as a Go duration, default 15s; 0s turns it off"},
+				"runningRefresh":   map[string]any{"type": "string", "minLength": 1, "description": "How often an open page checks while a run is going, as a Go duration, default 5s"},
+				"labels":           labelsSchema("Labels an entity's runs carry, 1 to 10; each value a template such as \"{name}\" or \"{labels.env}\" with the entity's name, namespace, kind, spec.<field>, labels.<key> or annotations.<key>"),
 				"kindLabels": map[string]any{
+					"description":          "Labels for entities of one kind, by kind, in place of labels",
 					"type":                 "object",
-					"additionalProperties": labelsSchema,
+					"additionalProperties": labelsSchema("Labels the runs of entities of this kind carry"),
 				},
 				"match": entitymatch.Schema("The entities that get the runs card and tab; components when not set"),
 			},

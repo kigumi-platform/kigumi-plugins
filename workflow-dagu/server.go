@@ -207,12 +207,16 @@ func (s *server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
 
-var labelsSchema = map[string]any{
-	"type":                 "object",
-	"minProperties":        1,
-	"maxProperties":        maxLabels,
-	"propertyNames":        map[string]any{"pattern": labelKeyRE.String()},
-	"additionalProperties": map[string]any{"type": "string", "minLength": 1},
+// labelsSchema is the schema of a set of Dagu run labels, described by desc.
+func labelsSchema(desc string) map[string]any {
+	return map[string]any{
+		"description":          desc,
+		"type":                 "object",
+		"minProperties":        1,
+		"maxProperties":        maxLabels,
+		"propertyNames":        map[string]any{"pattern": labelKeyRE.String()},
+		"additionalProperties": map[string]any{"type": "string", "minLength": 1},
+	}
 }
 
 func (s *server) handleManifest(w http.ResponseWriter, r *http.Request) {
@@ -237,11 +241,11 @@ func (s *server) manifest() map[string]any {
 			"additionalProperties": false,
 			"required":             []string{"url"},
 			"properties": map[string]any{
-				"url":          map[string]any{"type": "string", "pattern": "^https?://"},
-				"externalUrl":  map[string]any{"type": "string", "pattern": "^https?://"},
-				"tokenFile":    map[string]any{"type": "string", "minLength": 1},
-				"labels":       labelsSchema,
-				"entityLabels": labelsSchema,
+				"url":          map[string]any{"type": "string", "pattern": "^https?://", "description": "Dagu's base URL, as kigumi reaches it"},
+				"externalUrl":  map[string]any{"type": "string", "pattern": "^https?://", "description": "Dagu's address for users, when it differs from url; default url"},
+				"tokenFile":    map[string]any{"type": "string", "minLength": 1, "description": "File with a Dagu API key (operator role); read on every call, so it can be rotated in place"},
+				"labels":       labelsSchema("Labels added to every run, 1 to 10; use the ones catalog-dagu uses for the workflow kind"),
+				"entityLabels": labelsSchema("The labels catalog-dagu finds an entity's runs by; needed for links to an entity's Runs tab"),
 			},
 		},
 	}

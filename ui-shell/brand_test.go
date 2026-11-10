@@ -469,3 +469,14 @@ func TestExamplesAreValid(t *testing.T) {
 		t.Errorf("examples: %q %q %d", c.logo.contentType, c.logoDark.contentType, len(c.css))
 	}
 }
+
+func TestEveryTokenDescribed(t *testing.T) {
+	for _, tok := range tokens {
+		if tokenDescriptions[tok] == "" {
+			t.Errorf("token %s has no description", tok)
+		}
+	}
+	if len(tokenDescriptions) != len(tokens) {
+		t.Errorf("%d descriptions for %d tokens", len(tokenDescriptions), len(tokens))
+	}
+}

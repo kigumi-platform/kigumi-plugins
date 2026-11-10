@@ -234,6 +234,7 @@ func (s *server) manifest() map[string]any {
 						"maxProperties":        1,
 						"properties": map[string]any{
 							"catalog": map[string]any{
+								"description":          "Policies kept as catalog entities, at most one such source; list only namespaces that few trusted people can write",
 								"type":                 "object",
 								"additionalProperties": false,
 								"required":             []string{"namespaces"},
@@ -242,6 +243,7 @@ func (s *server) manifest() map[string]any {
 								},
 							},
 							"files": map[string]any{
+								"description":          "Policies kept as YAML files on the host",
 								"type":                 "object",
 								"additionalProperties": false,
 								"required":             []string{"dir"},
@@ -254,6 +256,7 @@ func (s *server) manifest() map[string]any {
 				},
 				"pollInterval": map[string]any{"type": "string", "default": "10s", "description": "How often to check for changed files, as a Go duration of at least 1s"},
 				"resourceGrants": map[string]any{
+					"description":          "Access entities may grant themselves through metadata.access; off by default",
 					"type":                 "object",
 					"additionalProperties": false,
 					"properties": map[string]any{

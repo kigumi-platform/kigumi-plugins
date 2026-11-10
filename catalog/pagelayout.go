@@ -881,28 +881,47 @@ func rowSpans(row []item) {
 // configSchema. checkLayouts checks what it cannot: catalog refs, names and
 // refs used twice, unreachable layouts.
 var entityPageSchema = func() map[string]any {
-	str := func(pattern string) map[string]any { return map[string]any{"type": "string", "pattern": pattern} }
-	ref := str(itemRefRE.String())
-	text := func(n int) map[string]any { return map[string]any{"type": "string", "minLength": 1, "maxLength": n} }
+	str := func(pattern, desc string) map[string]any {
+		return map[string]any{"type": "string", "pattern": pattern, "description": desc}
+	}
+	text := func(n int, desc string) map[string]any {
+		return map[string]any{"type": "string", "minLength": 1, "maxLength": n, "description": desc}
+	}
+	ref := func(desc string) map[string]any { return str(itemRefRE.String(), desc) }
 	// An entry is a ref, or an object (pattern applies to strings only,
 	// properties to objects only).
 	entry := func(cards bool) map[string]any {
-		props := map[string]any{"ref": ref, "title": text(maxTitle), "empty": map[string]any{"enum": empties}}
+		props := map[string]any{
+			"ref":   ref("The tab or card, <plugin>/<id>, or <plugin>/* for all of a plugin's"),
+			"title": text(maxTitle, "Replaces the tab's or card's own title"),
+			"empty": map[string]any{"enum": empties, "description": "Whether it shows when its plugin says it has nothing for the entity; overrides the layout's empty"},
+		}
 		if cards {
-			props["width"] = map[string]any{"enum": cardWidths}
-			props["height"] = map[string]any{"enum": cardHeights}
-			props["tone"] = map[string]any{"enum": tones}
-			props["heading"] = text(maxHeading)
+			props["width"] = map[string]any{"enum": cardWidths, "description": "The card's width, overriding the layout's cardWidth and the card's own; in a row, its share of the row"}
+			props["height"] = map[string]any{"enum": cardHeights, "description": "Overrides the layout's cardHeight for this card"}
+			props["tone"] = map[string]any{"enum": tones, "description": "Gives the card a coloured edge, to point to it"}
+			props["heading"] = text(maxHeading, "Starts a new row under this heading, in place of a card; left out with no card under it")
 		}
 		return map[string]any{"type": []string{"string", "object"}, "pattern": itemRefRE.String(),
 			"minProperties": 1, "additionalProperties": false, "properties": props}
 	}
-	strs := map[string]any{"type": "array", "items": map[string]any{"type": "string"}}
-	keyed := map[string]any{"type": "object", "additionalProperties": map[string]any{"type": "string"}}
+	strs := func(desc string) map[string]any {
+		return map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": desc}
+	}
+	keyed := func(desc string) map[string]any {
+		return map[string]any{"type": "object", "additionalProperties": map[string]any{"type": "string"}, "description": desc}
+	}
 	fields := func() map[string]any {
 		return map[string]any{
-			"kinds": strs, "types": strs, "namespaces": strs, "lifecycles": strs, "tags": strs,
-			"owners": strs, "systems": strs, "annotations": keyed, "labels": keyed,
+			"kinds":       strs("Entity kinds, in any case"),
+			"types":       strs("Values of spec.type"),
+			"namespaces":  strs("Namespaces"),
+			"lifecycles":  strs("Values of spec.lifecycle, in any case"),
+			"tags":        strs("Tags"),
+			"owners":      strs("Owners, as entity refs (kind group and namespace default when left out), held by the ownedBy relation"),
+			"systems":     strs("Systems, as entity refs (kind system and namespace default when left out), held by the partOf relation"),
+			"annotations": keyed(`Annotations the entity must have: "*" for any value, otherwise this exact value`),
+			"labels":      keyed(`Labels the entity must have: "*" for any value, otherwise this exact value`),
 		}
 	}
 	matchProps := fields()
@@ -911,9 +930,12 @@ var entityPageSchema = func() map[string]any {
 		"description": "Entities to leave out: an entity any entry selects is not selected",
 		"items":       map[string]any{"type": "object", "additionalProperties": false, "minProperties": 1, "properties": fields()},
 	}
-	match := map[string]any{"type": "object", "additionalProperties": false, "properties": matchProps}
-	list := func(items map[string]any) map[string]any {
-		return map[string]any{"type": "array", "maxItems": maxLayoutItems, "items": items}
+	match := func(desc string) map[string]any {
+		return map[string]any{"type": "object", "additionalProperties": false, "properties": matchProps,
+			"description": desc + ". Every field given must hold, a field holding when any of its values does; values may use * for any run of characters"}
+	}
+	list := func(items map[string]any, desc string) map[string]any {
+		return map[string]any{"type": "array", "maxItems": maxLayoutItems, "items": items, "description": desc}
 	}
 	return map[string]any{
 		"type":                 "object",
@@ -928,17 +950,19 @@ var entityPageSchema = func() map[string]any {
 				"items": map[string]any{
 					"type": "object", "additionalProperties": false, "required": []string{"name"},
 					"properties": map[string]any{
-						"name":       str(layoutNameRE.String()),
-						"extends":    str(layoutNameRE.String()),
-						"match":      match,
-						"cardWidth":  map[string]any{"enum": cardWidths},
-						"cardHeight": map[string]any{"enum": cardHeights, "default": "row"},
-						"empty":      map[string]any{"enum": empties},
-						"tabs":       list(entry(false)),
+						"name":       str(layoutNameRE.String(), "The layout's name, for extends and in messages"),
+						"extends":    str(layoutNameRE.String(), "A layout to take every field this one leaves out from, but match; a list given replaces that layout's"),
+						"match":      match("The entities this layout arranges; unset, every entity, so it goes last"),
+						"cardWidth":  map[string]any{"enum": cardWidths, "description": "The width of the cards given none, in place of their own"},
+						"cardHeight": map[string]any{"enum": cardHeights, "default": "row", "description": "row makes the cards in a row as tall as the tallest, content each as tall as its own content"},
+						"empty":      map[string]any{"enum": empties, "description": "Whether this layout's tabs and cards with nothing for the entity show; overrides entityPage.empty"},
+						"tabs":       list(entry(false), "Tabs after Overview, in order: a ref, or {ref, title, empty}"),
 						"cards": list(map[string]any{"anyOf": []any{entry(true),
-							map[string]any{"type": "array", "minItems": 1, "maxItems": maxRow, "items": entry(true)}}}),
-						"others": map[string]any{"enum": []string{"append", "hide"}, "default": "append"},
-						"hide":   list(ref),
+							map[string]any{"type": "array", "minItems": 1, "maxItems": maxRow, "items": entry(true)}}},
+							"Overview cards, in order: a ref, {ref, width, height, tone, title, empty}, {heading}, or a list of up to six cards sharing a row of their own"),
+						"others": map[string]any{"enum": []string{"append", "hide"}, "default": "append",
+							"description": "Tabs and cards the layout does not list: append shows them after the listed ones, so a new plugin's appear; hide leaves them out"},
+						"hide": list(ref("A tab or card, <plugin>/<id> or <plugin>/*"), "Tabs and cards never to show; a hidden tab's page is not found"),
 					},
 				},
 			},
@@ -948,12 +972,12 @@ var entityPageSchema = func() map[string]any {
 				"items": map[string]any{
 					"type": "object", "additionalProperties": false, "required": []string{"name", "tone"},
 					"properties": map[string]any{
-						"name":   str(layoutNameRE.String()),
-						"match":  match,
-						"tone":   map[string]any{"enum": tones},
-						"bar":    map[string]any{"type": "boolean", "default": false},
-						"badge":  text(maxBadge),
-						"banner": text(maxBanner),
+						"name":   str(layoutNameRE.String(), "The rule's name, in messages"),
+						"match":  match("The entities this tone colours; unset, every entity"),
+						"tone":   map[string]any{"enum": tones, "description": "Colours a line over the entity's header, the current tab, the badge and the banner"},
+						"bar":    map[string]any{"type": "boolean", "default": false, "description": "Paints the site's top bar in the tone instead of the line"},
+						"badge":  text(maxBadge, "Plain text badge in the tone beside the entity's kind and lifecycle, saying why the page is coloured, such as env: prod"),
+						"banner": text(maxBanner, "Plain text notice under the entity's title, in the tone"),
 					},
 				},
 			},

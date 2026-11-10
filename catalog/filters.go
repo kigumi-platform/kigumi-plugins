@@ -28,6 +28,7 @@ var entityListSchema = func() map[string]any {
 	}
 	return map[string]any{
 		"type": "object", "additionalProperties": false,
+		"description": "The entity list page",
 		"properties": map[string]any{
 			"defaults": map[string]any{
 				"type": "object", "additionalProperties": false, "properties": props, "default": map[string]any{},

@@ -365,7 +365,7 @@ func (s *server) manifest() map[string]any {
 							map[string]any{
 								"type": "object", "additionalProperties": false, "required": []string{"path"},
 								"properties": map[string]any{
-									"path":    map[string]any{"type": "string", "minLength": 1},
+									"path":    map[string]any{"type": "string", "minLength": 1, "description": "The folder on the host; use an absolute path"},
 									"exclude": patterns([]string{}, "Added to exclude for this root"),
 									"editUrl": map[string]any{"type": "string", "description": "Where the root's files are edited, when it is a checkout of a repository, as a pattern such as https://github.com/acme/handbook/edit/main/{path}: {path} is the file relative to the root"},
 								},

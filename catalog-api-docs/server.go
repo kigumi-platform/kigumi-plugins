@@ -271,6 +271,7 @@ func (s *server) manifest() map[string]any {
 			"additionalProperties": false,
 			"properties": map[string]any{
 				"entityTab": map[string]any{
+					"description":          "The APIs tab on catalog entity pages: listed APIs the entity provides and consumes, and for a system the APIs in it; unset, no tab",
 					"type":                 "object",
 					"additionalProperties": false,
 					"required":             []string{"match"},

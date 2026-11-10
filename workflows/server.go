@@ -258,18 +258,20 @@ func (s *server) manifest() map[string]any {
 			"additionalProperties": false,
 			"properties": map[string]any{
 				"categories": map[string]any{
-					"type": "array",
+					"description": "Sections of the Workflows page, in order; workflows of another type, or none, go under Other. Unset, each type gets its own section",
+					"type":        "array",
 					"items": map[string]any{
 						"type":                 "object",
 						"additionalProperties": false,
 						"required":             []string{"type", "title"},
 						"properties": map[string]any{
-							"type":  map[string]any{"type": "string", "pattern": typeRE.String()},
-							"title": map[string]any{"type": "string", "minLength": 1},
+							"type":  map[string]any{"type": "string", "pattern": typeRE.String(), "description": "The Workflow spec.type the section lists, such as service"},
+							"title": map[string]any{"type": "string", "minLength": 1, "description": "The heading of the section"},
 						},
 					},
 				},
 				"entityTab": map[string]any{
+					"description":          "The Workflows tab on catalog entity pages: the workflows for that entity; unset, no tab",
 					"type":                 "object",
 					"additionalProperties": false,
 					"required":             []string{"match"},

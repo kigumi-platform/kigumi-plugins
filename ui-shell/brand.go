@@ -30,6 +30,34 @@ var tokens = []string{
 	"shadow", "radius", "gap", "font", "mono", "logo-height",
 }
 
+// tokenDescriptions says what each token styles, for the configSchema; see
+// docs/branding.md for the defaults.
+var tokenDescriptions = map[string]string{
+	"bg":           "Page background",
+	"fg":           "Text",
+	"muted":        "Secondary text, table headings",
+	"line":         "Borders and rules",
+	"soft":         "Hover and code backgrounds",
+	"surface":      "Cards, inputs, menus",
+	"primary":      "Links, buttons, focus rings, the current nav item",
+	"primary-fg":   "Text on the primary colour",
+	"secondary":    "Secondary buttons, badges, the user menu's group chips, the current tab's underline",
+	"secondary-fg": "Text on the secondary colour",
+	"header-bg":    "Top bar background and its bottom border",
+	"header-fg":    "Text, icons and focus rings in the top bar",
+	"danger":       "Errors, danger buttons",
+	"danger-fg":    "Text on danger buttons",
+	"ok":           "Success toasts, the ok tone",
+	"warning":      "The warning tone",
+	"info":         "The info tone",
+	"shadow":       "Shadow of cards and secondary buttons, a CSS box-shadow",
+	"radius":       "Corners of cards, inputs, buttons and menus, a CSS length",
+	"gap":          "Space below blocks and between grid cards, a CSS length",
+	"font":         "Text font, a CSS font-family list",
+	"mono":         "Code font, a CSS font-family list",
+	"logo-height":  "Height of the logo in the top bar, a CSS length",
+}
+
 // styles holds token overrides: base for both themes, light and dark for one.
 type styles struct {
 	Base  map[string]string `json:"base"`
@@ -202,7 +230,8 @@ func readCSS(path string) ([]byte, error) {
 func stylesSchema() map[string]any {
 	props := map[string]any{}
 	for _, t := range tokens {
-		props[t] = map[string]any{"type": "string", "minLength": 1, "maxLength": maxTokenValue}
+		props[t] = map[string]any{"type": "string", "minLength": 1, "maxLength": maxTokenValue,
+			"description": tokenDescriptions[t] + " (--k-" + t + ")"}
 	}
 	section := func(desc string) map[string]any {
 		return map[string]any{"type": "object", "additionalProperties": false, "properties": props, "description": desc}

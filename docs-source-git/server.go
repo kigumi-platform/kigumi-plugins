@@ -454,9 +454,10 @@ func (s *server) manifest() map[string]any {
 							"allowHttp": map[string]any{"type": "boolean", "default": false, "description": "Also allow http:// URLs, without TLS"},
 							"editUrl":   map[string]any{"type": "string", "description": "Where the repositories' files are edited, as a pattern such as https://github.com/{repo}/edit/{ref}/{path}: {repo} is the repository's path, {ref} the source's ref or else the default branch, and {path} the file in the repository"},
 							"credentials": map[string]any{
-								"type": "object", "additionalProperties": false, "required": []string{"tokenFile"},
+								"description": "HTTPS credentials sent only to the repositories this rule matches; without them repositories are read anonymously. Not with allowHttp",
+								"type":        "object", "additionalProperties": false, "required": []string{"tokenFile"},
 								"properties": map[string]any{
-									"username":  map[string]any{"type": "string", "default": "x-access-token"},
+									"username":  map[string]any{"type": "string", "default": "x-access-token", "description": "User name sent with the token; GitLab wants oauth2"},
 									"tokenFile": map[string]any{"type": "string", "minLength": 1, "description": "Absolute path of a file holding the token"},
 								},
 							},
