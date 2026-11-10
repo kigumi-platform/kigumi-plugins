@@ -32,6 +32,8 @@ const GLYPHS = {
   light: "M12 8a4 4 0 1 0 0 8 4 4 0 1 0 0-8zM12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41",
   dark: "M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9z",
   panel: "M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM9 3v18",
+  monitor: "M4 3h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM8 21h8M12 17v4",
+  logout: "M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9",
 };
 
 // ---- theme: applied at module load so the page does not flash ----
@@ -343,6 +345,10 @@ span.avatar { box-sizing: border-box; padding-top: .1rem; }
 .pop .acts a { color: inherit; text-decoration: none; }
 .pop .acts a:hover, .pop .acts button:hover { background: var(--k-soft); }
 .pop .acts:not(:has(> :not([hidden]))) { display: none; }
+.pop .acts .ic { display: flex; align-items: center; gap: 0.55rem; }
+.pop .acts .ic > svg, .pop .acts .ic > .noicon { width: 1rem; height: 1rem; flex: none; color: var(--k-muted); }
+.pop .sect { padding: 0.35rem 0.65rem 0.15rem; font-size: 0.72rem; font-weight: 600; letter-spacing: 0.04em;
+  text-transform: uppercase; color: var(--k-muted); }
 .signin { padding: 0.3rem 0.8rem; font-size: 0.875rem; font-weight: 500; border-radius: var(--k-radius);
   color: var(--k-primary-fg); background: var(--k-primary); }
 .signin:hover { filter: brightness(1.1); }
@@ -716,7 +722,17 @@ class KigumiShell extends HTMLElement {
     }
     const name = String(u.name || u.sub || "");
     const groups = Array.isArray(u.groups) ? u.groups : [];
-    const reset = h("button", { type: "button", onclick: () => { this.theme = "system"; } }, "Match system theme");
+    // Every row has an icon, or a blank of its size, so the labels line up.
+    const icon = (name) => ICON_NAMES.has(name) ? spriteIcon(name) : GLYPHS[name] ? glyph(name) : h("span", { class: "noicon" });
+    const reset = h("button", { type: "button", class: "ic", onclick: () => { this.theme = "system"; } }, icon("monitor"), "Match system theme");
+    // Plugins' links (/_kigumi/me menu), already filtered for this user.
+    const menu = Array.isArray(me.menu) ? me.menu.filter((m) => m && isPath(m.href) && typeof m.label === "string") : [];
+    const links = (section) => menu.filter((m) => m.section === section).map((m) =>
+      h("a", { href: m.href, class: "ic" }, icon(ICON_NAMES.has(m.icon) ? m.icon : ""), m.label));
+    const group = (title, section) => {
+      const items = links(section);
+      return items.length ? h("div", { class: "acts", role: "group", "aria-label": title }, h("div", { class: "sect", "aria-hidden": "true" }, title), ...items) : null;
+    };
     const pop = h("div", { class: "pop", id: "user-menu", hidden: true },
       h("div", { class: "who" },
         h("strong", {}, name),
@@ -724,11 +740,15 @@ class KigumiShell extends HTMLElement {
         u.name && u.sub ? h("span", { class: "muted" }, String(u.sub)) : null,
         groups.length ? h("div", { class: "chips", "aria-label": "Groups" }, ...groups.map((g) => h("span", { class: "chip" }, String(g)))) : null),
       h("div", { class: "acts" },
-        isPath(me.profile) ? h("a", { href: me.profile }, "Your profile") : null,
-        isPath(me.sessions) ? h("a", { href: me.sessions }, "Signed-in devices") : null,
+        isPath(me.profile) ? h("a", { href: me.profile, class: "ic" }, icon("user"), "Your profile") : null,
+        isPath(me.sessions) ? h("a", { href: me.sessions, class: "ic" }, icon("shield"), "Signed-in devices") : null,
+        ...links("account")),
+      group("Administration", "admin"),
+      group("Help", "help"),
+      h("div", { class: "acts" },
         reset,
         isPath(me.logout)
-          ? h("form", { method: "post", action: me.logout, onsubmit: clearCache }, h("button", { type: "submit" }, "Sign out"))
+          ? h("form", { method: "post", action: me.logout, onsubmit: clearCache }, h("button", { type: "submit", class: "ic" }, icon("logout"), "Sign out"))
           : null));
     const btn = h("button", { class: "ubtn", type: "button", "aria-expanded": "false", "aria-controls": "user-menu", "aria-label": name,
       onclick: () => this.#userMenu(pop.hidden) },

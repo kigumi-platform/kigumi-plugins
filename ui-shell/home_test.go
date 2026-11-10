@@ -250,7 +250,7 @@ func TestSessionsPage(t *testing.T) {
 		t.Errorf("below it: %d", rec.Code)
 	}
 	set, _ := render(defaultConfig())
-	if js := string((*set)["shell.js"].body); !strings.Contains(js, `isPath(me.sessions) ? h("a", { href: me.sessions }, "Signed-in devices")`) {
+	if js := string((*set)["shell.js"].body); !strings.Contains(js, `isPath(me.sessions) ? h("a", { href: me.sessions, class: "ic" }, icon("shield"), "Signed-in devices")`) {
 		t.Error("the user menu does not link the sessions page")
 	}
 }
