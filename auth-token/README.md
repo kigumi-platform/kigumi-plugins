@@ -5,7 +5,7 @@ Personal API tokens for [kigumi](https://kigumi.sadman.xyz/kigumi). People make 
 ## Features
 
 - **A token acts as its owner.** It can do what its owner may do, and no more. Every permission check applies as it does in the browser.
-- **Self-service.** Users make and revoke tokens from **API tokens** in the user menu. Each token has an optional name and shows when it was made, when it expires and when it was last used.
+- **Self-service.** Users make, rename and revoke tokens from **API tokens** in the user menu. Each token has an optional name and shows when it was made, when it expires and when it was last used.
 - **Every token expires.** You set the longest a token may last. Expired tokens stay listed for 30 days, then are deleted.
 - **Shown once, stored as a keyed hash.** A token is shown only when it is made. Only its HMAC-SHA256, under a secret key kept apart from the tokens, is stored. Without the key, the token file cannot even confirm that a token found elsewhere is real.
 - **Key rotation without downtime.** Tokens made under a previous key keep working, and each moves to the new key the next time it is used.
@@ -85,6 +85,6 @@ A token acts as its owner with the owner's groups. Where those groups come from 
 - Tokens are 190 random bits, so a keyed fast hash is enough. Slow password hashes such as bcrypt protect guessable secrets and add nothing here.
 - A token is shown in the browser once, and its page is never cached.
 - Making and revoking tokens works only from kigumi's own pages, checked by `Sec-Fetch-Site` or `Origin`, or from outside a browser.
-- The plugin logs every token made and revoked, with `audit=true`, the token's id and name, its owner and who revoked it. It never logs the token itself.
+- The plugin logs every token made, renamed and revoked, with `audit=true`, the token's id and name (old and new for a rename), its owner and who acted. It never logs the token itself.
 - Last use is recorded to the minute and saved every minute.
 - For CI, give each pipeline its own named token with a short lifetime.

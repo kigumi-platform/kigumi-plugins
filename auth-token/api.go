@@ -135,11 +135,13 @@ func (s *server) serveAPI(w http.ResponseWriter, r *http.Request, rest string) {
 		s.revokeUser(w, r, c)
 	case strings.HasPrefix(rest, "/") && !strings.Contains(rest[1:], "/") && r.Method == http.MethodDelete:
 		s.revokeToken(w, r, c, rest[1:])
+	case strings.HasPrefix(rest, "/") && !strings.Contains(rest[1:], "/") && r.Method == http.MethodPatch:
+		s.renameToken(w, r, c, rest[1:])
 	case rest == "":
 		w.Header().Set("Allow", "GET, POST, DELETE")
 		writeError(w, http.StatusMethodNotAllowed, "method_not_allowed", "method not allowed")
 	case strings.HasPrefix(rest, "/") && !strings.Contains(rest[1:], "/"):
-		w.Header().Set("Allow", "DELETE")
+		w.Header().Set("Allow", "PATCH, DELETE")
 		writeError(w, http.StatusMethodNotAllowed, "method_not_allowed", "method not allowed")
 	default:
 		writeError(w, http.StatusNotFound, "not_found", "not found")
@@ -196,26 +198,44 @@ func ownerOf(id identity) owner {
 	return owner{Sub: id.Sub, Name: id.Name, Email: id.Email, Groups: groups}
 }
 
+// readJSON decodes a JSON request body into v, or writes why it cannot.
+func readJSON(w http.ResponseWriter, r *http.Request, v any) bool {
+	if mt, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type")); mt != "application/json" {
+		writeError(w, http.StatusUnsupportedMediaType, "unsupported_media_type", "send JSON")
+		return false
+	}
+	dec := json.NewDecoder(io.LimitReader(r.Body, maxBodyBytes))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(v); err != nil {
+		writeError(w, http.StatusBadRequest, "bad_request", "invalid JSON body")
+		return false
+	}
+	return true
+}
+
+// cleanName answers a token's name without surrounding space, or writes
+// why it is not one.
+func cleanName(w http.ResponseWriter, name string) (string, bool) {
+	name = strings.TrimSpace(name)
+	if utf8.RuneCountInString(name) > maxNameLen || strings.ContainsFunc(name, unicode.IsControl) {
+		writeError(w, http.StatusBadRequest, "bad_request", "a name has at most 64 characters, none of them control characters")
+		return "", false
+	}
+	return name, true
+}
+
 // createToken makes a token for the caller, acting as the caller, and
 // answers it: the only time it is shown.
 func (s *server) createToken(w http.ResponseWriter, r *http.Request, c caller, cfg *config) {
-	if mt, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type")); mt != "application/json" {
-		writeError(w, http.StatusUnsupportedMediaType, "unsupported_media_type", "send JSON")
-		return
-	}
 	var in struct {
 		Name          string `json:"name"`
 		ExpiresInDays *int   `json:"expiresInDays"`
 	}
-	dec := json.NewDecoder(io.LimitReader(r.Body, maxBodyBytes))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&in); err != nil {
-		writeError(w, http.StatusBadRequest, "bad_request", "invalid JSON body")
+	if !readJSON(w, r, &in) {
 		return
 	}
-	name := strings.TrimSpace(in.Name)
-	if utf8.RuneCountInString(name) > maxNameLen || strings.ContainsFunc(name, unicode.IsControl) {
-		writeError(w, http.StatusBadRequest, "bad_request", "a name has at most 64 characters, none of them control characters")
+	name, ok := cleanName(w, in.Name)
+	if !ok {
 		return
 	}
 	days := cfg.DefaultLifetimeDays
@@ -280,6 +300,39 @@ func (s *server) revokeToken(w http.ResponseWriter, r *http.Request, c caller, i
 	}
 	slog.InfoContext(r.Context(), "API token revoked", "audit", true, "token", id, "name", rec.Name, "owner", rec.Owner.Sub, "by", c.id.Sub)
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// renameToken changes the name of one of the caller's tokens. Only its
+// owner may: other users' tokens, administrators' included, are not found.
+func (s *server) renameToken(w http.ResponseWriter, r *http.Request, c caller, id string) {
+	var in struct {
+		Name *string `json:"name"`
+	}
+	if !readJSON(w, r, &in) {
+		return
+	}
+	if in.Name == nil {
+		writeError(w, http.StatusBadRequest, "bad_request", "send the new name, or \"\" for none")
+		return
+	}
+	name, ok := cleanName(w, *in.Name)
+	if !ok {
+		return
+	}
+	old, rec, err := s.store.rename(id, c.id.Sub, name)
+	switch {
+	case errors.Is(err, errNotFound):
+		writeError(w, http.StatusNotFound, "not_found", "no such token")
+		return
+	case err != nil:
+		slog.ErrorContext(r.Context(), "cannot save tokens", "err", err)
+		writeError(w, http.StatusInternalServerError, "internal", "cannot rename the token")
+		return
+	}
+	if old != name {
+		slog.InfoContext(r.Context(), "API token renamed", "audit", true, "token", id, "from", old, "to", name, "owner", rec.Owner.Sub, "by", c.id.Sub)
+	}
+	writeJSON(w, http.StatusOK, s.item(rec, false))
 }
 
 // revokeUser deletes every token of ?user=<ref>: the caller's own, or

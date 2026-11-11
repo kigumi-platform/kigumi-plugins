@@ -123,6 +123,47 @@ paths:
         "500": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }
   /tokens/{id}:
+    patch:
+      operationId: renameToken
+      summary: Rename a token
+      description: >
+        Changes the name of one of the caller's tokens. Only its owner may;
+        other users' tokens are not found, for administrators too. Nothing
+        else about the token changes.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              additionalProperties: false
+              properties:
+                name: { type: string, maxLength: 64, description: The new name; empty for none. }
+      responses:
+        "200":
+          description: The token, renamed.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Token" }
+        "400":
+          description: A malformed body or name (bad_request).
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404":
+          description: No such token of the caller's (not_found).
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "415":
+          description: The body is not JSON (unsupported_media_type).
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "500": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
     delete:
       operationId: revokeToken
       summary: Revoke a token

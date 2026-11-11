@@ -1,4 +1,4 @@
-// The API tokens page: the user's own tokens (create, revoke), or with
+// The API tokens page: the user's own tokens (create, rename, revoke), or with
 // data-all every user's, for those who may manage tokens.
 await customElements.whenDefined("kigumi-shell");
 const shell = document.querySelector("kigumi-shell");
@@ -92,6 +92,36 @@ async function revoke(it, reload) {
   reload();
 }
 
+// rename turns a row's name into a field: Enter or Save keeps it, Escape or
+// Cancel puts the name back.
+function rename(it, cell, reload) {
+  const input = el("input", { type: "text", maxlength: "64", value: it.name || "",
+    placeholder: "Unnamed", "aria-label": "Token name" });
+  const shown = cell.firstChild;
+  let busy = false;
+  const done = () => cell.replaceChildren(shown);
+  const save = async () => {
+    if (busy) return;
+    const name = input.value.trim();
+    if (name === (it.name || "")) { done(); return; }
+    busy = true;
+    const r = await api("PATCH", "/" + encodeURIComponent(it.id), { name });
+    busy = false;
+    if (r.status !== 200) { failed(r); input.focus(); return; }
+    shell.notify(name ? "Renamed to “" + name + "”." : "Name removed.", "ok");
+    reload();
+  };
+  input.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") { e.preventDefault(); save(); }
+    if (e.key === "Escape") { e.preventDefault(); done(); }
+  });
+  cell.replaceChildren(el("div", { class: "rename" }, input,
+    el("button", { type: "button", onclick: save }, "Save"),
+    el("button", { type: "button", class: "secondary", onclick: done }, "Cancel")));
+  input.focus();
+  input.select();
+}
+
 function render(items, reload) {
   const table = $("list"), status = $("status");
   table.hidden = !items.length;
@@ -101,12 +131,15 @@ function render(items, reload) {
     ALL ? el("td", {}, el("div", { class: "who" },
       el("span", {}, String(it.owner?.name || it.owner?.sub || "")),
       it.owner?.name ? el("span", { class: "k-muted" }, String(it.owner.sub)) : null)) : null,
-    el("td", {}, it.name ? String(it.name) : el("span", { class: "k-muted" }, "Unnamed")),
+    el("td", { class: "name" }, it.name ? el("span", {}, String(it.name)) : el("span", { class: "k-muted" }, "Unnamed")),
     el("td", {}, el("code", {}, String(it.hint) + "…")),
     el("td", {}, when(it.created)),
     el("td", {}, expiry(it)),
     el("td", {}, when(it.lastUsed, { rel: true, never: "Never" })),
-    el("td", { class: "k-actions" }, el("button", { type: "button", class: "secondary", onclick: () => revoke(it, reload) }, "Revoke")),
+    el("td", { class: "k-actions" },
+      ALL ? null : el("button", { type: "button", class: "secondary",
+        onclick: (e) => rename(it, e.target.closest("tr").querySelector("td.name"), reload) }, "Rename"),
+      el("button", { type: "button", class: "secondary", onclick: () => revoke(it, reload) }, "Revoke")),
   )));
 }
 

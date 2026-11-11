@@ -162,8 +162,8 @@ func TestRevoke(t *testing.T) {
 	if rec := g.do("DELETE", "/api/tokens/tokens/"+id, "", &alice, nil); rec.Code != http.StatusNotFound {
 		t.Errorf("again: %d", rec.Code)
 	}
-	if rec := g.do("PUT", "/api/tokens/tokens/"+id, "", &alice, nil); rec.Code != http.StatusMethodNotAllowed {
-		t.Errorf("PUT: %d", rec.Code)
+	if rec := g.do("PUT", "/api/tokens/tokens/"+id, "", &alice, nil); rec.Code != http.StatusMethodNotAllowed || rec.Header().Get("Allow") != "PATCH, DELETE" {
+		t.Errorf("PUT: %d %v", rec.Code, rec.Header())
 	}
 
 	g.create(alice, `{}`)
@@ -231,5 +231,57 @@ func TestListRefreshesOwner(t *testing.T) {
 	rec := g.do("POST", "/_kigumi/cap/auth.v1/authenticate", string(body), nil, nil)
 	if !strings.Contains(rec.Body.String(), `"groups":["group:default/ops"]`) || !strings.Contains(rec.Body.String(), "Alice Smith") {
 		t.Errorf("identity %s", rec.Body)
+	}
+}
+
+func TestRename(t *testing.T) {
+	g := newRig(t)
+	tok, id := g.create(alice, `{"name":"ci"}`)
+	_, bobs := g.create(bob, `{"name":"bob's"}`)
+
+	rec := g.do("PATCH", "/api/tokens/tokens/"+id, `{"name":"  deploy  "}`, &alice, nil)
+	var it item
+	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &it) != nil || it.Name != "deploy" || it.ID != id {
+		t.Fatalf("rename: %d %s", rec.Code, rec.Body)
+	}
+	if items, _ := listOf(t, g, "/api/tokens/tokens", alice); items[0].Name != "deploy" {
+		t.Errorf("listed as %q", items[0].Name)
+	}
+	if got := g.authenticate("Bearer " + tok); got != alice.sub {
+		t.Errorf("renamed token: %q", got)
+	}
+	if rec := g.do("PATCH", "/api/tokens/tokens/"+id, `{"name":""}`, &alice, nil); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"name":""`) {
+		t.Errorf("clear: %d %s", rec.Code, rec.Body)
+	}
+
+	// Someone else's token is not found, for an administrator too.
+	g.core.perms = map[string]bool{alice.sub + " auth-token.manage": true}
+	g.s.authz.Reset()
+	if rec := g.do("PATCH", "/api/tokens/tokens/"+bobs, `{"name":"x"}`, &alice, nil); rec.Code != http.StatusNotFound {
+		t.Errorf("another user's: %d", rec.Code)
+	}
+	if rec := g.do("PATCH", "/api/tokens/tokens/nope", `{"name":"x"}`, &alice, nil); rec.Code != http.StatusNotFound {
+		t.Errorf("unknown: %d", rec.Code)
+	}
+	for body, code := range map[string]int{
+		`{}`: http.StatusBadRequest,
+		`{"name":"` + strings.Repeat("x", 65) + `"}`: http.StatusBadRequest,
+		`{"name":"a\u0000"}`:                         http.StatusBadRequest,
+		`{"name":"x","expiresInDays":9}`:             http.StatusBadRequest,
+	} {
+		if rec := g.do("PATCH", "/api/tokens/tokens/"+id, body, &alice, nil); rec.Code != code {
+			t.Errorf("%s: %d %s", body, rec.Code, rec.Body)
+		}
+	}
+	if rec := g.do("PATCH", "/api/tokens/tokens/"+id, `{"name":"x"}`, &alice, map[string]string{"Content-Type": "text/plain"}); rec.Code != http.StatusUnsupportedMediaType {
+		t.Errorf("text body: %d", rec.Code)
+	}
+	if rec := g.do("PATCH", "/api/tokens/tokens/"+id, `{"name":"x"}`, &alice, map[string]string{"Sec-Fetch-Site": "cross-site"}); rec.Code != http.StatusForbidden {
+		t.Errorf("cross-site: %d", rec.Code)
+	}
+	viaToken := alice
+	viaToken.idp = defaultPluginName
+	if rec := g.do("PATCH", "/api/tokens/tokens/"+id, `{"name":"x"}`, &viaToken, nil); rec.Code != http.StatusForbidden {
+		t.Errorf("as a token: %d", rec.Code)
 	}
 }

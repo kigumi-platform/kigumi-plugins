@@ -25,8 +25,9 @@ const (
 )
 
 var (
-	errTooMany = errors.New("too many tokens")
-	errNoKey   = errors.New("no token key")
+	errTooMany  = errors.New("too many tokens")
+	errNoKey    = errors.New("no token key")
+	errNotFound = errors.New("no such token")
 )
 
 // owner is the user a token acts as, as they were when they last used
@@ -219,6 +220,27 @@ func (s *store) get(id string) (record, bool) {
 		return record{}, false
 	}
 	return *r, true
+}
+
+// rename sets the name of token id, when owner owns it, and answers the
+// name it had and the token.
+func (s *store) rename(id, owner, name string) (string, record, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r, ok := s.byID[id]
+	if !ok || r.Owner.Sub != owner {
+		return "", record{}, errNotFound
+	}
+	old := r.Name
+	if old == name {
+		return old, *r, nil
+	}
+	r.Name = name
+	if err := s.save(); err != nil {
+		r.Name = old
+		return "", record{}, err
+	}
+	return old, *r, nil
 }
 
 // revoke deletes the tokens match selects and answers them.

@@ -42,7 +42,7 @@ type config struct {
 }
 
 type server struct {
-	name     string            // the configured plugin name
+	name     string // the configured plugin name
 	dataDir  string
 	token    [sha256.Size]byte // sha256 of the bearer token, compared in constant time
 	store    *store
@@ -117,8 +117,8 @@ func writeError(w http.ResponseWriter, code int, errCode, msg string) {
 
 func parseConfig(raw []byte) (*config, error) {
 	var in struct {
-		MaxLifetimeDays     *int `json:"maxLifetimeDays"`
-		DefaultLifetimeDays *int `json:"defaultLifetimeDays"`
+		MaxLifetimeDays     *int     `json:"maxLifetimeDays"`
+		DefaultLifetimeDays *int     `json:"defaultLifetimeDays"`
 		MaxPerUser          *int     `json:"maxPerUser"`
 		KeyFile             string   `json:"keyFile"`
 		PreviousKeyFiles    []string `json:"previousKeyFiles"`
