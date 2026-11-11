@@ -248,7 +248,36 @@ function setupMine(first) {
 
 // ---- every user's tokens ----
 
+// setupLookup finds a token by its value, such as one found leaked, and
+// offers to revoke it.
+function setupLookup() {
+  const form = $("lookup"), found = $("found");
+  form.addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const token = form.elements.token.value.trim();
+    if (!token) return;
+    const r = await api("POST", "/lookup", { token });
+    if (r.status !== 200) { found.hidden = true; failed(r); return; }
+    const it = r.body;
+    const row = (k, v) => [el("dt", {}, k), el("dd", {}, v)];
+    found.replaceChildren(
+      el("dl", {},
+        ...row("Owner", String(it.owner?.name ? it.owner.name + " (" + it.owner.sub + ")" : it.owner?.sub || "")),
+        ...row("Name", it.name ? String(it.name) : el("span", { class: "k-muted" }, "Unnamed")),
+        ...row("Token", el("code", {}, String(it.hint) + "…")),
+        ...row("Expires", expiry(it)),
+        ...row("Last used", lastUsed(it))),
+      el("button", { type: "button", class: "danger", onclick: () => revoke(it, () => {
+        found.hidden = true;
+        form.reset();
+        load();
+      }) }, "Revoke"));
+    found.hidden = false;
+  });
+}
+
 function setupAll() {
+  setupLookup();
   const filter = $("filter");
   const user = new URLSearchParams(location.search).get("user");
   if (user) filter.elements.user.value = user;

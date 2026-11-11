@@ -7,6 +7,7 @@ Personal API tokens for [kigumi](https://kigumi.sadman.xyz/kigumi). People make 
 - **A token acts as its owner.** It can do what its owner may do, and no more. Every permission check applies as it does in the browser.
 - **Self-service.** Users make, rename and revoke tokens from **API tokens** in the user menu. Each token has an optional name and shows when it was made, when it expires and when and from where it was last used.
 - **Every token expires.** You set the longest a token may last. Expired tokens stay listed for 30 days, then are deleted.
+- **Leak response.** Administrators paste a leaked token to see whose it is and revoke it; anyone holding tokens, such as a secret scanner, can revoke them without signing in. A fixed prefix and checksum make tokens easy to scan for. See [When a token leaks](#when-a-token-leaks).
 - **Read-only tokens.** A token made read only can look things up but not change anything: kigumi refuses it anything but `GET` and `HEAD` (`403 read_only`). Use one for dashboards, reports and anything that only reads.
 - **Shown once, stored as a keyed hash.** A token is shown only when it is made. Only its HMAC-SHA256, under a secret key kept apart from the tokens, is stored. Without the key, the token file cannot even confirm that a token found elsewhere is real.
 - **Key rotation without downtime.** Tokens made under a previous key keep working, and each moves to the new key the next time it is used.
@@ -80,6 +81,58 @@ A token acts as its owner with the owner's groups. Where those groups come from 
 
 - **`auth.users: catalog` (recommended).** Core reads the owner's groups from the catalog on every request. Group changes apply to tokens at once. A person removed from the catalog loses access with all their tokens.
 - **`auth.users: auth`.** The plugin remembers the groups the owner had when they last opened the API tokens page. Changes made at your identity provider reach tokens only when the owner opens that page again. Someone who leaves keeps working tokens until they expire. Revoke their tokens from **API tokens** under Administration, or call `DELETE /api/tokens/tokens?user=<ref>` from your offboarding process.
+
+## When a token leaks
+
+Revoke it first, then find out what it did.
+
+- **The owner** revokes it on **API tokens**; the list shows each token's first characters (`kgm_7fQa…`) to tell it apart.
+- **An administrator** pastes it into **Found a leaked token?** on **API tokens** under Administration. It shows whose token it is, when and from where it was last used, and offers **Revoke**. Expired tokens are found too, for 30 days.
+- **Anyone who holds it**, such as a secret scanner or someone who found it in a chat, revokes it without signing in:
+
+  ```sh
+  curl -X POST https://idp.example.com/api/tokens/revoke \
+    -H 'Content-Type: application/json' -d '{"tokens":["kgm_..."]}'
+  ```
+
+  The answer is `{"revoked": 1}`, or `0` when the token was not in force here. Up to 100 tokens per call. Holding a token is proof enough to end it, and the call ends nothing else.
+
+Then search the logs for `audit=true` with the token's id: every revocation names who did it (`by`, `token holder` for this endpoint), and core's request logs show what the token called.
+
+## Secret scanning
+
+Tokens are made to be found: a fixed `kgm_` prefix, 32 random base62 characters and a 6-character base62 checksum (CRC32 of everything before it). Add this pattern to your scanner:
+
+```
+kgm_[0-9A-Za-z]{38}
+```
+
+- **GitHub secret scanning** (custom pattern): secret format `kgm_[0-9A-Za-z]{38}`, before `\A|[^0-9A-Za-z_]`, after `\z|[^0-9A-Za-z_]`. Turn on push protection for it to stop tokens before they land.
+- **gitleaks, and GitLab secret detection** (which uses gitleaks rules):
+
+  ```toml
+  [[rules]]
+  id = "kigumi-api-token"
+  description = "kigumi API token"
+  regex = '''\b(kgm_[0-9A-Za-z]{38})\b'''
+  keywords = ["kgm_"]
+  ```
+
+- **Check the checksum** before alerting, to drop look-alikes without calling kigumi:
+
+  ```python
+  import zlib
+  B62 = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+  def is_kigumi_token(tok):
+      body, want = tok[:-6], tok[-6:]
+      n, out = zlib.crc32(body.encode()), ""
+      for _ in range(6):
+          n, r = divmod(n, 62)
+          out = B62[r] + out
+      return tok.startswith("kgm_") and len(tok) == 42 and out == want
+  ```
+
+Wire the scanner's alert to the revoke endpoint above, so a leaked token is dead minutes after it is pushed.
 
 ## Security
 

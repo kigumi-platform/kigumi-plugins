@@ -77,6 +77,10 @@ func (s *server) serveUI(w http.ResponseWriter, r *http.Request) {
 		s.serveAPI(w, r, rest)
 		return
 	}
+	if r.URL.Path == "/api"+prefix+"/revoke" {
+		s.revokeLeaked(w, r)
+		return
+	}
 	if strings.HasPrefix(r.URL.Path, "/api/") {
 		writeError(w, http.StatusNotFound, "not_found", "not found")
 		return

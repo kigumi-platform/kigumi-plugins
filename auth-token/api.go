@@ -151,6 +151,8 @@ func (s *server) serveAPI(w http.ResponseWriter, r *http.Request, rest string) {
 		s.revokeUser(w, r, c)
 	case strings.HasPrefix(rest, "/") && !strings.Contains(rest[1:], "/") && r.Method == http.MethodDelete:
 		s.revokeToken(w, r, c, rest[1:])
+	case rest == "/lookup" && r.Method == http.MethodPost:
+		s.lookupToken(w, r, c)
 	case strings.HasPrefix(rest, "/") && !strings.Contains(rest[1:], "/") && r.Method == http.MethodPatch:
 		s.renameToken(w, r, c, rest[1:])
 	case rest == "":
@@ -394,6 +396,93 @@ func (s *server) revokeUser(w http.ResponseWriter, r *http.Request, c caller) {
 	}
 	for _, rec := range gone {
 		slog.InfoContext(r.Context(), "API token revoked", "audit", true, "token", rec.ID, "name", rec.Name, "owner", rec.Owner.Sub, "by", c.id.Sub)
+	}
+	writeJSON(w, http.StatusOK, map[string]int{"revoked": len(gone)})
+}
+
+// lookupToken answers the token sent in the body: the caller's own, or
+// anyone's for those who may manage tokens, as when one is found leaked.
+// Someone else's token is not found for other users. The token comes in
+// the body so it stays out of URLs and their logs.
+func (s *server) lookupToken(w http.ResponseWriter, r *http.Request, c caller) {
+	var in struct {
+		Token string `json:"token"`
+	}
+	if !readJSON(w, r, &in) {
+		return
+	}
+	tok := strings.TrimSpace(in.Token)
+	if !wellFormed(tok) {
+		writeError(w, http.StatusBadRequest, "bad_request", "that is not an API token: they start with "+tokenPrefix+" and end in a checksum")
+		return
+	}
+	notFound := func() {
+		writeError(w, http.StatusNotFound, "not_found", "no such token: it was revoked, deleted after it expired, or not made here")
+	}
+	rec, ok := s.store.find(tok)
+	if !ok {
+		notFound()
+		return
+	}
+	if rec.Owner.Sub != c.id.Sub {
+		manage, err := s.canManage(r, c)
+		if err != nil {
+			writeError(w, http.StatusServiceUnavailable, "permission_unavailable", "cannot check your permissions now; try again shortly")
+			return
+		}
+		if !manage {
+			notFound()
+			return
+		}
+	}
+	slog.InfoContext(r.Context(), "API token looked up", "audit", true, "token", rec.ID, "owner", rec.Owner.Sub, "by", c.id.Sub)
+	writeJSON(w, http.StatusOK, s.item(rec, true))
+}
+
+// maxLeaked is how many tokens one leak report may name.
+const maxLeaked = 100
+
+// revokeLeaked answers POST /api<mount>/revoke: it revokes each token in
+// the body, for anyone who holds them, signed in or not, such as a secret
+// scanner that found them in a repository. Holding a token is proof enough
+// to end it, and the call ends nothing else, so it needs no sign-in and no
+// same-origin check.
+func (s *server) revokeLeaked(w http.ResponseWriter, r *http.Request) {
+	if s.config() == nil {
+		writeError(w, http.StatusServiceUnavailable, "not_configured", "the plugin has not received its configuration yet")
+		return
+	}
+	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", "POST")
+		writeError(w, http.StatusMethodNotAllowed, "method_not_allowed", "method not allowed")
+		return
+	}
+	var in struct {
+		Tokens []string `json:"tokens"`
+	}
+	if !readJSON(w, r, &in) {
+		return
+	}
+	if len(in.Tokens) == 0 || len(in.Tokens) > maxLeaked {
+		writeError(w, http.StatusBadRequest, "bad_request", "send 1 to "+strconv.Itoa(maxLeaked)+" tokens")
+		return
+	}
+	ids := map[string]bool{}
+	for _, t := range in.Tokens {
+		if tok := strings.TrimSpace(t); wellFormed(tok) {
+			if rec, ok := s.store.find(tok); ok {
+				ids[rec.ID] = true
+			}
+		}
+	}
+	gone, err := s.store.revoke(func(r *record) bool { return ids[r.ID] })
+	if err != nil {
+		slog.ErrorContext(r.Context(), "cannot save tokens", "err", err)
+		writeError(w, http.StatusInternalServerError, "internal", "cannot revoke the tokens now; try again")
+		return
+	}
+	for _, rec := range gone {
+		slog.InfoContext(r.Context(), "API token revoked", "audit", true, "token", rec.ID, "name", rec.Name, "owner", rec.Owner.Sub, "by", "token holder", "reason", "reported leaked")
 	}
 	writeJSON(w, http.StatusOK, map[string]int{"revoked": len(gone)})
 }

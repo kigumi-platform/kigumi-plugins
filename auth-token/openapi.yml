@@ -9,7 +9,8 @@ info:
     token cannot make more. Calls that change something must come from this
     site's own pages (`Sec-Fetch-Site` or `Origin`) or from outside a
     browser. Tokens themselves are used on any API call, as `Authorization:
-    Bearer kgm_...`, and act as their owner.
+    Bearer kgm_...`, and act as their owner. `POST /revoke` is the exception:
+    anyone holding tokens may revoke them there, signed in or not.
 paths:
   /tokens:
     get:
@@ -124,6 +125,85 @@ paths:
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
+        "500": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+  /tokens/lookup:
+    post:
+      operationId: lookupToken
+      summary: Find a token by its value
+      description: >
+        Answers the token sent, expired or not, with its owner: one of the
+        caller's, or anyone's with the plugin's `.manage` permission, as when
+        a token is found leaked. Another user's token is not found for
+        others. The token goes in the body to keep it out of URLs and logs.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token]
+              additionalProperties: false
+              properties:
+                token: { type: string, examples: ["kgm_..."] }
+      responses:
+        "200":
+          description: The token.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Token" }
+        "400":
+          description: Not a token of this format, or a malformed body (bad_request).
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404":
+          description: No such token the caller may see (not_found).
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "415":
+          description: The body is not JSON (unsupported_media_type).
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "503": { $ref: "#/components/responses/Error" }
+  /revoke:
+    post:
+      operationId: revokeLeakedTokens
+      summary: Revoke tokens you hold
+      description: >
+        Revokes each token sent, for anyone who holds them: no sign-in, from
+        any origin, such as a secret scanner that found them in a
+        repository. Holding a token is proof enough to end it, and this ends
+        nothing else. Values that are not tokens of this site are skipped.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [tokens]
+              additionalProperties: false
+              properties:
+                tokens:
+                  type: array
+                  minItems: 1
+                  maxItems: 100
+                  items: { type: string }
+      responses:
+        "200":
+          description: How many tokens were revoked.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [revoked]
+                properties:
+                  revoked: { type: integer }
+        "400":
+          description: A malformed body, or no tokens or more than 100 (bad_request).
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "415":
+          description: The body is not JSON (unsupported_media_type).
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
         "500": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }
   /tokens/{id}:

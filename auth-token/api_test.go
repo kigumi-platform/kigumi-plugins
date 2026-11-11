@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -368,5 +369,75 @@ func TestReadOnly(t *testing.T) {
 		if it.ReadOnly != (it.ID == roID) {
 			t.Errorf("listed %+v", it)
 		}
+	}
+}
+
+func TestLookup(t *testing.T) {
+	g := newRig(t)
+	tok, id := g.create(alice, `{"name":"ci"}`)
+	bobs, _ := g.create(bob, `{}`)
+	look := func(as who, tok string) *httptest.ResponseRecorder {
+		body, _ := json.Marshal(map[string]string{"token": tok})
+		return g.do("POST", "/api/tokens/tokens/lookup", string(body), &as, nil)
+	}
+	var it item
+	if rec := look(alice, " "+tok+"\n"); rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &it) != nil || it.ID != id || it.Owner == nil || it.Owner.Sub != alice.sub {
+		t.Fatalf("own: %d %s", rec.Code, rec.Body)
+	}
+	// Someone else's is not found, unless the caller may manage tokens.
+	if rec := look(alice, bobs); rec.Code != http.StatusNotFound {
+		t.Errorf("bob's: %d", rec.Code)
+	}
+	g.core.perms = map[string]bool{alice.sub + " auth-token.manage": true}
+	g.s.authz.Reset()
+	if rec := look(alice, bobs); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), bob.sub) {
+		t.Errorf("bob's, managing: %d %s", rec.Code, rec.Body)
+	}
+	if rec := look(alice, tok[:len(tok)-1]+"x"); rec.Code != http.StatusBadRequest {
+		t.Errorf("bad checksum: %d", rec.Code)
+	}
+	other, _ := newToken()
+	if rec := look(alice, other); rec.Code != http.StatusNotFound {
+		t.Errorf("unknown: %d", rec.Code)
+	}
+	// Expired tokens are found too.
+	g.now = g.now.Add(40 * 24 * time.Hour)
+	if rec := look(alice, tok); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"expired":true`) {
+		t.Errorf("expired: %d %s", rec.Code, rec.Body)
+	}
+	if rec := g.do("POST", "/api/tokens/tokens/lookup", `{"token":"`+tok+`"}`, &alice, map[string]string{"Sec-Fetch-Site": "cross-site"}); rec.Code != http.StatusForbidden {
+		t.Errorf("cross-site: %d", rec.Code)
+	}
+}
+
+func TestRevokeLeaked(t *testing.T) {
+	g := newRig(t)
+	a, _ := g.create(alice, `{}`)
+	b, _ := g.create(bob, `{}`)
+	keep, _ := g.create(bob, `{}`)
+	other, _ := newToken()
+	body, _ := json.Marshal(map[string]any{"tokens": []string{a, b, other, "not a token", a}})
+	// Anyone holding the tokens may revoke them: no sign-in, from anywhere.
+	rec := g.do("POST", "/api/tokens/revoke", string(body), nil, map[string]string{"Sec-Fetch-Site": "cross-site"})
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"revoked":2`) {
+		t.Fatalf("revoke: %d %s", rec.Code, rec.Body)
+	}
+	if g.authenticate("Bearer "+a) != "" || g.authenticate("Bearer "+b) != "" || g.authenticate("Bearer "+keep) != bob.sub {
+		t.Error("wrong tokens revoked")
+	}
+	if rec := g.do("POST", "/api/tokens/revoke", string(body), nil, nil); !strings.Contains(rec.Body.String(), `"revoked":0`) {
+		t.Errorf("again: %s", rec.Body)
+	}
+	many, _ := json.Marshal(map[string]any{"tokens": make([]string, maxLeaked+1)})
+	for b, code := range map[string]int{`{"tokens":[]}`: 400, string(many): 400, `{"tokens":"x"}`: 400} {
+		if rec := g.do("POST", "/api/tokens/revoke", b, nil, nil); rec.Code != code {
+			t.Errorf("%.40s: %d", b, rec.Code)
+		}
+	}
+	if rec := g.do("GET", "/api/tokens/revoke", "", nil, nil); rec.Code != http.StatusMethodNotAllowed {
+		t.Errorf("GET: %d", rec.Code)
+	}
+	if rec := g.do("POST", "/api/tokens/revoke", string(body), nil, map[string]string{"Content-Type": "text/plain"}); rec.Code != http.StatusUnsupportedMediaType {
+		t.Errorf("text: %d", rec.Code)
 	}
 }

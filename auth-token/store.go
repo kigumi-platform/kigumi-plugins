@@ -196,6 +196,19 @@ func (s *store) use(tok string, from client) (record, bool) {
 	return record{}, false
 }
 
+// find answers the record of the token tok, expired or not, without
+// noting a use.
+func (s *store) find(tok string) (record, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, k := range s.keys {
+		if r, ok := s.byHash[k.sum(tok)]; ok && r.Key == k.id {
+			return *r, true
+		}
+	}
+	return record{}, false
+}
+
 // create adds r for the token tok, hashed under the current key, unless
 // its owner has max tokens in force already.
 func (s *store) create(r *record, tok string, max int) error {

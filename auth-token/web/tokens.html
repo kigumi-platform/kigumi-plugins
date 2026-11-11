@@ -29,6 +29,11 @@
   .name .edit:hover { color: inherit; background: var(--k-soft); }
   .name .edit svg { width: 0.95rem; height: 0.95rem; }
   #create .check { display: flex; gap: 0.5rem; align-items: center; margin-top: 0.75rem; font-weight: normal; }
+  #lookup input { flex: 1 1 24rem; }
+  #found { margin: 0.5rem 0 1.5rem; display: flex; gap: 1rem; align-items: center; flex-wrap: wrap; }
+  #found dl { display: grid; grid-template-columns: auto auto; gap: 0.25rem 1rem; margin: 0; flex: 1; }
+  #found dt { color: var(--k-muted); }
+  #found dd { margin: 0; }
   .rename { display: flex; gap: 0.5rem; align-items: center; }
   .rename input { min-width: 10rem; flex: 1; }
 </style>
@@ -44,6 +49,11 @@
       <button type="submit" class="secondary">Filter</button>
       <button type="button" class="danger" id="revoke-user" hidden>Revoke all of this user's tokens</button>
     </form>
+    <form class="k-toolbar" id="lookup">
+      <input type="text" name="token" placeholder="Found a leaked token? Paste it (kgm_…) to see whose it is" aria-label="Leaked token" autocomplete="off" spellcheck="false">
+      <button type="submit" class="secondary">Find</button>
+    </form>
+    <div class="k-card" id="found" hidden></div>
   {{else}}
     <div class="k-title">
       <h1>API tokens</h1>

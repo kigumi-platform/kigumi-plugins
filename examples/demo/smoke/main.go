@@ -325,7 +325,13 @@ func apiTokens(alice, bob, guest *user) {
 		if b := reader.postJSON("/api/workflows/workflows", map[string]any{}, http.StatusForbidden); !strings.Contains(string(b), `"read_only"`) {
 			fail(reader, http.MethodPost, "/api/workflows/workflows", "not refused as read-only: "+string(b))
 		}
-		bob.do(http.MethodDelete, "/api/tokens/tokens/"+ro.Item.ID, "", nil, http.StatusNoContent)
+		// Anyone holding a token may revoke it, without signing in, as a
+		// secret scanner does.
+		anon := newUser("secret scanner")
+		if b := anon.postJSON("/api/tokens/revoke", map[string]any{"tokens": []string{ro.Token}}); !strings.Contains(string(b), `"revoked":1`) {
+			fail(anon, http.MethodPost, "/api/tokens/revoke", "not revoked: "+string(b))
+		}
+		reader.get("/api/_cap/catalog.v1/entities", http.StatusUnauthorized)
 	} else {
 		fail(bob, http.MethodPost, "/api/tokens/tokens", "no read-only token made")
 	}
