@@ -88,6 +88,13 @@ A token can do what its owner may do now, within its scopes and its permission l
 
 So a token's access is the owner's access now, cut to its scopes and then to its list. Scopes and lists only ever take away.
 
+**Scopes or permissions?** They limit different things:
+
+- **Scopes** say which plugins a token may call, and whether it may only read (GET and HEAD) or also write. kigumi checks them on the request itself, before any plugin sees it, so they work for every plugin, including ones that check no permissions.
+- **Permissions** say which actions a token may take inside the plugins it reaches, such as starting a workflow run (`workflow.run.start`). They work only where a plugin checks that permission, and only with a `permission.v1` provider.
+
+Use scopes to keep a token to the plugins a job needs. Add a permission list when a plugin's read or write is too coarse, such as a CI token that may start workflow runs (`workflow.run.start`) but never stop or delete them. A list holds every permission the token may use, so include the reads it needs too, such as `catalog.entity.read` to find the entity it runs a workflow for. Opening a plugin is the `plugin.access` permission. For a token, the scopes decide it, so it is never put on a permission list. The owner must still hold `plugin.access` (step 5): a scope never opens a plugin its owner may not open.
+
 When a token is made:
 
 - Making one needs `auth-token.create`. Choosing scopes or a permission list needs no further permission, because they only narrow.
