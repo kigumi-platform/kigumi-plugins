@@ -10,9 +10,11 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/netip"
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/authz"
 )
@@ -25,6 +27,8 @@ const (
 	pluginVersion = "0.1.0"
 	defaultMount  = "/tokens"
 	maxBodyBytes  = 64 << 10
+
+	maxUserAgentLen = 256 // characters of a User-Agent kept
 
 	defaultMaxLifetimeDays     = 90
 	defaultDefaultLifetimeDays = 30
@@ -208,6 +212,10 @@ func (s *server) handleManifest(w http.ResponseWriter, r *http.Request) {
 // managePermission lets a user see and revoke every user's tokens.
 func (s *server) managePermission() string { return s.name + ".manage" }
 
+// createPermission lets a user make tokens. Without a permission.v1
+// provider everyone may.
+func (s *server) createPermission() string { return s.name + ".create" }
+
 // manifest is the plugin manifest core fetches from /_kigumi/manifest.
 func (s *server) manifest() map[string]any {
 	return map[string]any{
@@ -231,6 +239,7 @@ func (s *server) manifest() map[string]any {
 		// for signed-in users, not a way to sign in.
 		"auth": map[string]any{"label": "API tokens", "icon": "key", "login": false},
 		"permissions": []map[string]string{
+			{"name": s.createPermission(), "description": "Make API tokens; without a permission plugin everyone may"},
 			{"name": s.managePermission(), "description": "See and revoke every user's API tokens"},
 		},
 		"configSchema": map[string]any{
@@ -273,6 +282,10 @@ func (s *server) handleAuthenticate(w http.ResponseWriter, r *http.Request) {
 		Headers struct {
 			Authorization []string `json:"Authorization"`
 		} `json:"headers"`
+		Client struct {
+			IP        string `json:"ip"`
+			UserAgent string `json:"userAgent"`
+		} `json:"client"`
 	}
 	if err := json.NewDecoder(io.LimitReader(r.Body, maxBodyBytes)).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "bad_request", "invalid JSON body")
@@ -284,7 +297,7 @@ func (s *server) handleAuthenticate(w http.ResponseWriter, r *http.Request) {
 		if !ok || !strings.EqualFold(scheme, "Bearer") || !wellFormed(tok) {
 			continue
 		}
-		if rec, ok := s.store.use(tok); ok {
+		if rec, ok := s.store.use(tok, cleanClient(req.Client.IP, req.Client.UserAgent)); ok {
 			groups := rec.Owner.Groups
 			if groups == nil {
 				groups = []string{}
@@ -294,6 +307,25 @@ func (s *server) handleAuthenticate(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"identity": nil})
+}
+
+// cleanClient answers where core says a request came from, leaving out an
+// address that is not one and keeping a User-Agent short and printable.
+func cleanClient(ip, ua string) client {
+	addr, err := netip.ParseAddr(ip)
+	if err != nil {
+		return client{}
+	}
+	ua = strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return -1
+		}
+		return r
+	}, ua)
+	if r := []rune(ua); len(r) > maxUserAgentLen {
+		ua = string(r[:maxUserAgentLen])
+	}
+	return client{IP: addr.Unmap().String(), UserAgent: ua}
 }
 
 // run writes last use down and deletes long-expired tokens every interval

@@ -116,6 +116,7 @@ func TestCatalogExampleLoads(t *testing.T) {
 		{"dev reads unlabelled", bob, Check{"catalog.entity.read", payments}, nil, true},
 		{"dev updates through metadata.access", bob, Check{"catalog.entity.update", payments}, update, true},
 		{"grant outside allowedPermissions", bob, Check{"catalog.entity.update", payments}, nil, false},
+		{"anyone makes API tokens", bob, Check{"auth-token.create", nil}, nil, true},
 	}
 	for _, tc := range cases {
 		if got := ps.Decide(tc.id, tc.check, tc.grants); got.Allow != tc.allow {

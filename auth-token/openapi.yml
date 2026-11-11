@@ -38,12 +38,13 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [items, manage, limits]
+                required: [items, manage, create, limits]
                 properties:
                   items:
                     type: array
                     items: { $ref: "#/components/schemas/Token" }
                   manage: { type: boolean, description: The caller may see and revoke every user's tokens. }
+                  create: { type: boolean, description: "The caller may make tokens (the plugin's `.create` permission; everyone may without a permission plugin)." }
                   limits:
                     type: object
                     required: [maxLifetimeDays, defaultLifetimeDays, maxPerUser]
@@ -59,7 +60,9 @@ paths:
       summary: Make a token
       description: >
         Makes a token that acts as the caller and answers it: the only time
-        it is shown. Only its hash is kept.
+        it is shown. Only its hash is kept. With a permission plugin the
+        caller needs the plugin's `.create` permission (403 forbidden
+        without it).
       requestBody:
         required: true
         content:
@@ -216,6 +219,15 @@ components:
           type: [string, "null"]
           format: date-time
           description: To the minute; null when never used.
+        lastFrom:
+          type: object
+          description: >
+            Where it was last used from, as core saw it: absent when never
+            used or not known. Behind a proxy the address is the proxy's.
+          required: [ip]
+          properties:
+            ip: { type: string, examples: [192.0.2.7] }
+            userAgent: { type: string, maxLength: 256, examples: [curl/8.5.0] }
         expired: { type: boolean, description: Expired tokens stay listed for 30 days. }
         owner:
           type: object

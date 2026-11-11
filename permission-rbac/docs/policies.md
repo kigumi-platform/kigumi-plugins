@@ -279,6 +279,19 @@ spec:
   subjects: ["*"]
 ---
 apiVersion: kigumi/v1
+kind: Role
+metadata: { name: token-maker }
+spec:
+  permissions: [auth-token.create]
+---
+apiVersion: kigumi/v1
+kind: RoleBinding
+metadata: { name: everyone-makes-tokens }
+spec:
+  role: token-maker
+  subjects: ["*"]
+---
+apiVersion: kigumi/v1
 kind: Policy
 metadata: { name: hide-policy-entities }
 spec:

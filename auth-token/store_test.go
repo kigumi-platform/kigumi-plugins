@@ -37,7 +37,7 @@ func TestStorePersists(t *testing.T) {
 	if err := add(s, rec("a", "user:default/alice", *now, time.Hour), 5); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := s.use("tok-a"); !ok {
+	if _, ok := s.use("tok-a", client{}); !ok {
 		t.Fatal("token not found")
 	}
 	if err := s.sweep(); err != nil {
@@ -61,7 +61,7 @@ func TestStorePersists(t *testing.T) {
 	if !ok || !r.LastUsed.Equal(*now) {
 		t.Errorf("reloaded %+v %v", r, ok)
 	}
-	if _, ok := again.use("tok-a"); !ok {
+	if _, ok := again.use("tok-a", client{}); !ok {
 		t.Error("token not found after reload")
 	}
 }
@@ -69,17 +69,17 @@ func TestStorePersists(t *testing.T) {
 func TestStoreUse(t *testing.T) {
 	s, now := testStore(t)
 	add(s, rec("a", "user:default/alice", *now, time.Hour), 5)
-	if _, ok := s.use("tok-nope"); ok {
+	if _, ok := s.use("tok-nope", client{}); ok {
 		t.Error("unknown hash found")
 	}
 	*now = now.Add(30 * time.Second)
-	s.use("tok-a")
+	s.use("tok-a", client{})
 	*now = now.Add(20 * time.Second)
-	if r, _ := s.use("tok-a"); !r.LastUsed.Equal(now.Add(-20 * time.Second)) {
+	if r, _ := s.use("tok-a", client{}); !r.LastUsed.Equal(now.Add(-20 * time.Second)) {
 		t.Errorf("last use %v written down within a minute", r.LastUsed)
 	}
 	*now = now.Add(time.Hour)
-	if _, ok := s.use("tok-a"); ok {
+	if _, ok := s.use("tok-a", client{}); ok {
 		t.Error("expired token used")
 	}
 }
@@ -144,20 +144,20 @@ func TestStoreKeys(t *testing.T) {
 
 	// Another key alone: the token cannot be found.
 	s.setKeys([]hmacKey{testKey("other")})
-	if _, ok := s.use("tok-a"); ok {
+	if _, ok := s.use("tok-a", client{}); ok {
 		t.Fatal("token found under another key")
 	}
 
 	// Rotated: still found, and moved to the new key on use.
 	s.setKeys([]hmacKey{testKey("new"), old})
-	if _, ok := s.use("tok-a"); !ok {
+	if _, ok := s.use("tok-a", client{}); !ok {
 		t.Fatal("token under the previous key not found")
 	}
 	if r, _ := s.get("a"); r.Key != testKey("new").id || r.Hash != testKey("new").sum("tok-a") {
 		t.Errorf("not moved to the new key: %+v", r)
 	}
 	s.setKeys([]hmacKey{testKey("new")})
-	if _, ok := s.use("tok-a"); !ok {
+	if _, ok := s.use("tok-a", client{}); !ok {
 		t.Error("moved token not found under the new key alone")
 	}
 
@@ -166,7 +166,7 @@ func TestStoreKeys(t *testing.T) {
 	if err := add(s, rec("b", "user:default/alice", *now, time.Hour), 5); !errors.Is(err, errNoKey) {
 		t.Errorf("made without a key: %v", err)
 	}
-	if _, ok := s.use("tok-a"); ok {
+	if _, ok := s.use("tok-a", client{}); ok {
 		t.Error("found without a key")
 	}
 }

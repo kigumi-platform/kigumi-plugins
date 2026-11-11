@@ -27,6 +27,7 @@ type item struct {
 	Created  time.Time  `json:"created"`
 	Expires  time.Time  `json:"expires"`
 	LastUsed *time.Time `json:"lastUsed"`
+	LastFrom *client    `json:"lastFrom,omitempty"` // where it was last used from, when known
 	Expired  bool       `json:"expired"`
 	Owner    *itemOwner `json:"owner,omitempty"` // in lists of other users' tokens
 }
@@ -42,6 +43,10 @@ func (s *server) item(r record, withOwner bool) item {
 	if !r.LastUsed.IsZero() {
 		t := r.LastUsed
 		it.LastUsed = &t
+	}
+	if r.LastFrom.IP != "" {
+		from := r.LastFrom
+		it.LastFrom = &from
 	}
 	if withOwner {
 		it.Owner = &itemOwner{Sub: r.Owner.Sub, Name: r.Owner.Name, Email: r.Owner.Email}
@@ -91,6 +96,16 @@ func (s *server) canManage(r *http.Request, c caller) (bool, error) {
 		return false, err
 	}
 	return enforced && allow[0], nil
+}
+
+// canCreate reports whether c may make tokens: everyone may without a
+// permission.v1 provider.
+func (s *server) canCreate(r *http.Request, c caller) (bool, error) {
+	allow, enforced, err := s.authz.Authorize(r.Context(), c.raw, []authz.Check{{Permission: s.createPermission()}})
+	if err != nil {
+		return false, err
+	}
+	return !enforced || allow[0], nil
 }
 
 // sameOrigin reports whether a browser sent r from this site's own pages.
@@ -183,9 +198,15 @@ func (s *server) listTokens(w http.ResponseWriter, r *http.Request, c caller, cf
 	for i, rec := range recs {
 		items[i] = s.item(rec, all || user != "")
 	}
+	create, err := s.canCreate(r, c)
+	if err != nil {
+		slog.WarnContext(r.Context(), "permission check failed", "err", err)
+		create = true // the page offers it; making one checks again
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"items":  items,
 		"manage": manage,
+		"create": create,
 		"limits": map[string]int{"maxLifetimeDays": cfg.MaxLifetimeDays, "defaultLifetimeDays": cfg.DefaultLifetimeDays, "maxPerUser": cfg.MaxPerUser},
 	})
 }
@@ -227,6 +248,15 @@ func cleanName(w http.ResponseWriter, name string) (string, bool) {
 // createToken makes a token for the caller, acting as the caller, and
 // answers it: the only time it is shown.
 func (s *server) createToken(w http.ResponseWriter, r *http.Request, c caller, cfg *config) {
+	switch ok, err := s.canCreate(r, c); {
+	case err != nil:
+		slog.WarnContext(r.Context(), "permission check failed", "err", err)
+		writeError(w, http.StatusServiceUnavailable, "permission_unavailable", "cannot check your permissions now; try again shortly")
+		return
+	case !ok:
+		writeError(w, http.StatusForbidden, "forbidden", "you may not make API tokens; ask an administrator")
+		return
+	}
 	var in struct {
 		Name          string `json:"name"`
 		ExpiresInDays *int   `json:"expiresInDays"`

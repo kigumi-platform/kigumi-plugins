@@ -25,7 +25,7 @@ plugins:
         - files: {dir: /etc/kigumi/policies}
 ```
 
-Start from [`examples/policies/`](examples/policies): admins can do everything, and everyone can open plugins and read the catalog.
+Start from [`examples/policies/`](examples/policies): admins can do everything, and everyone can open plugins, read the catalog and make API tokens.
 
 ## How it works
 

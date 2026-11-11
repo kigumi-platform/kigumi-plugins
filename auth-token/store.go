@@ -50,6 +50,13 @@ type record struct {
 	Created  time.Time `json:"created"`
 	Expires  time.Time `json:"expires"`
 	LastUsed time.Time `json:"lastUsed,omitzero"`
+	LastFrom client    `json:"lastFrom,omitzero"` // where it was last used from
+}
+
+// client is where a request came from, as core reports it.
+type client struct {
+	IP        string `json:"ip,omitempty"`
+	UserAgent string `json:"userAgent,omitempty"`
 }
 
 func (r *record) expired(now time.Time) bool { return !now.Before(r.Expires) }
@@ -153,9 +160,10 @@ func (s *store) setKeys(keys []hmacKey) {
 	}
 }
 
-// use answers the token tok, when it is one in force, and notes its use. A
-// token under a previous key is hashed again under the current one.
-func (s *store) use(tok string) (record, bool) {
+// use answers the token tok, when it is one in force, and notes its use,
+// from where when known. A token under a previous key is hashed again under
+// the current one.
+func (s *store) use(tok string, from client) (record, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := s.now()
@@ -176,6 +184,10 @@ func (s *store) use(tok string) (record, bool) {
 		}
 		if now.Sub(r.LastUsed) >= usedEvery {
 			r.LastUsed = now
+			s.dirty = true
+		}
+		if from.IP != "" && from != r.LastFrom {
+			r.LastFrom = from
 			s.dirty = true
 		}
 		return *r, true

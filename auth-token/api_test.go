@@ -190,7 +190,7 @@ func TestManage(t *testing.T) {
 		t.Errorf("all, no provider: %d", rec.Code)
 	}
 
-	g.core.perms = map[string]bool{bob.sub + " auth-token.manage": true}
+	g.core.perms = map[string]bool{bob.sub + " auth-token.manage": true, alice.sub + " auth-token.create": true}
 	g.s.authz.Reset()
 	if rec := g.do("GET", "/api/tokens/tokens?all=true", "", &alice, nil); rec.Code != http.StatusForbidden {
 		t.Errorf("all, not allowed: %d", rec.Code)
@@ -283,5 +283,67 @@ func TestRename(t *testing.T) {
 	viaToken.idp = defaultPluginName
 	if rec := g.do("PATCH", "/api/tokens/tokens/"+id, `{"name":"x"}`, &viaToken, nil); rec.Code != http.StatusForbidden {
 		t.Errorf("as a token: %d", rec.Code)
+	}
+}
+
+func TestCreatePermission(t *testing.T) {
+	g := newRig(t)
+	// Without a permission.v1 provider everyone may make tokens.
+	if rec := g.do("GET", "/api/tokens/tokens", "", &alice, nil); !strings.Contains(rec.Body.String(), `"create":true`) {
+		t.Errorf("no provider: %s", rec.Body)
+	}
+	g.create(alice, `{}`)
+
+	g.core.perms = map[string]bool{bob.sub + " auth-token.create": true}
+	g.s.authz.Reset()
+	if rec := g.do("POST", "/api/tokens/tokens", `{}`, &alice, nil); rec.Code != http.StatusForbidden {
+		t.Errorf("not allowed: %d %s", rec.Code, rec.Body)
+	}
+	if rec := g.do("GET", "/api/tokens/tokens", "", &alice, nil); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"create":false`) {
+		t.Errorf("list, not allowed: %d %s", rec.Code, rec.Body)
+	}
+	// What alice has already keeps working, and stays hers to revoke.
+	if items, _ := listOf(t, g, "/api/tokens/tokens", alice); len(items) != 1 {
+		t.Errorf("alice's: %+v", items)
+	}
+	g.create(bob, `{}`)
+
+	g.core.down = true
+	g.s.authz.Reset()
+	if rec := g.do("POST", "/api/tokens/tokens", `{}`, &bob, nil); rec.Code != http.StatusServiceUnavailable {
+		t.Errorf("provider down: %d", rec.Code)
+	}
+}
+
+func TestLastFrom(t *testing.T) {
+	g := newRig(t)
+	tok, _ := g.create(alice, `{}`)
+	ask := func(c map[string]any) {
+		body, _ := json.Marshal(map[string]any{"method": "GET", "path": "/api/x", "host": "kigumi.example.com",
+			"headers": map[string]any{"Authorization": []string{"Bearer " + tok}}, "client": c})
+		if rec := g.do("POST", "/_kigumi/cap/auth.v1/authenticate", string(body), nil, nil); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), alice.sub) {
+			t.Fatalf("authenticate: %d %s", rec.Code, rec.Body)
+		}
+	}
+	from := func() *client {
+		items, _ := listOf(t, g, "/api/tokens/tokens", alice)
+		return items[0].LastFrom
+	}
+	if f := from(); f != nil {
+		t.Errorf("never used: %+v", f)
+	}
+	ask(map[string]any{"ip": "::ffff:192.0.2.7", "userAgent": "curl/8.5.0\x1b[31m"})
+	if f := from(); f == nil || f.IP != "192.0.2.7" || f.UserAgent != "curl/8.5.0[31m" {
+		t.Errorf("first use: %+v", f)
+	}
+	ask(map[string]any{"ip": "2001:db8::1", "userAgent": strings.Repeat("é", 300)})
+	if f := from(); f == nil || f.IP != "2001:db8::1" || len([]rune(f.UserAgent)) != maxUserAgentLen {
+		t.Errorf("second use: %+v", f)
+	}
+	// No address, or not one (an older core), keeps what was known.
+	ask(nil)
+	ask(map[string]any{"ip": "not-an-ip", "userAgent": "x"})
+	if f := from(); f == nil || f.IP != "2001:db8::1" {
+		t.Errorf("unknown: %+v", f)
 	}
 }

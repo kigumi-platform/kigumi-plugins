@@ -47,3 +47,19 @@ func TestPages(t *testing.T) {
 		t.Errorf("unknown API: %d", rec.Code)
 	}
 }
+
+func TestPageWithoutCreate(t *testing.T) {
+	g := newRig(t)
+	page := func(as who) string { return g.do("GET", "/tokens/", "", &as, nil).Body.String() }
+	if p := page(alice); !strings.Contains(p, `id="new">`) || !strings.Contains(p, `id="no-create" hidden`) {
+		t.Errorf("no provider: %s", p)
+	}
+	g.core.perms = map[string]bool{bob.sub + " auth-token.create": true}
+	g.s.authz.Reset()
+	if p := page(alice); !strings.Contains(p, `id="new" hidden>`) || strings.Contains(p, `id="no-create" hidden`) {
+		t.Errorf("not allowed: %s", p)
+	}
+	if p := page(bob); !strings.Contains(p, `id="new">`) {
+		t.Errorf("allowed: %s", p)
+	}
+}

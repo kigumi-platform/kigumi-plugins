@@ -47,6 +47,22 @@ func mountPrefix(r *http.Request) string {
 	return defaultMount
 }
 
+// mayNotCreate reports whether the page's user is known not to be allowed
+// to make tokens, so the page leaves out New token. Unknown is false: the
+// API checks again when a token is made.
+func (s *server) mayNotCreate(r *http.Request) bool {
+	raw := r.Header.Get(identityHeader)
+	if raw == "" {
+		return false
+	}
+	id, err := s.verifier.Verify(r.Context(), raw)
+	if err != nil || id.Guest || id.IdP == s.name {
+		return false
+	}
+	ok, err := s.canCreate(r, caller{id, raw})
+	return err == nil && !ok
+}
+
 // serveUI answers the plugin's pages, /api<mount>/tokens and the API
 // document.
 func (s *server) serveUI(w http.ResponseWriter, r *http.Request) {
@@ -89,7 +105,7 @@ func (s *server) serveUI(w http.ResponseWriter, r *http.Request) {
 		w.Write(script)
 	case rest == "/" || rest == "/all":
 		var buf bytes.Buffer
-		data := map[string]any{"Prefix": prefix, "All": rest == "/all"}
+		data := map[string]any{"Prefix": prefix, "All": rest == "/all", "NoCreate": rest == "/" && s.mayNotCreate(r)}
 		if err := page.Execute(&buf, data); err != nil {
 			slog.ErrorContext(r.Context(), "render", "err", err)
 			http.Error(w, "render error", http.StatusInternalServerError)

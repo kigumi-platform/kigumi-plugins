@@ -70,6 +70,26 @@ async function signIn() {
   return false;
 }
 
+// agent names a User-Agent shortly: the browser for browsers, else the
+// first product, such as curl/8.5.0.
+function agent(ua) {
+  if (!ua) return "";
+  const browser = [["Edg/", "Edge"], ["OPR/", "Opera"], ["Firefox/", "Firefox"], ["Chrome/", "Chrome"], ["Safari/", "Safari"]]
+    .find(([k]) => ua.includes(k));
+  if (ua.startsWith("Mozilla/") && browser) return browser[1];
+  return ua.split(" ")[0];
+}
+
+function lastUsed(it) {
+  const at = when(it.lastUsed, { rel: true, never: "Never" });
+  const from = it.lastFrom;
+  if (!from?.ip) return at;
+  const ua = agent(from.userAgent);
+  return el("div", { class: "who" }, at,
+    el("span", { class: "k-muted", title: from.userAgent ? String(from.userAgent) : null },
+      String(from.ip) + (ua ? " · " + ua : "")));
+}
+
 function expiry(it) {
   const d = new Date(it.expires);
   if (it.expired) return el("span", { class: "k-badge k-tone-danger", title: dtf.format(d) }, "Expired");
@@ -162,7 +182,7 @@ function render(items, reload) {
     el("td", {}, el("code", {}, String(it.hint) + "…")),
     el("td", {}, when(it.created)),
     el("td", {}, expiry(it)),
-    el("td", {}, when(it.lastUsed, { rel: true, never: "Never" })),
+    el("td", {}, lastUsed(it)),
     el("td", { class: "k-actions" }, el("button", { type: "button", class: "secondary", onclick: () => revoke(it, reload) }, "Revoke")),
   )));
 }
@@ -197,6 +217,10 @@ function setupMine(first) {
   select.replaceChildren(...choices.map((d) => el("option", { value: String(d), selected: d === limits.defaultLifetimeDays ? "" : null },
     d + (d === 1 ? " day" : " days") + " (" + df.format(new Date(Date.now() + d * DAY)) + ")")));
 
+  // The page shows whether the user may make tokens; the list says so too,
+  // in case that changed since.
+  $("new").hidden = !first.create;
+  $("no-create").hidden = first.create;
   $("new").addEventListener("click", () => {
     form.hidden = false;
     created.hidden = true;

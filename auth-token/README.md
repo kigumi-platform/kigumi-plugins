@@ -5,7 +5,7 @@ Personal API tokens for [kigumi](https://kigumi.sadman.xyz/kigumi). People make 
 ## Features
 
 - **A token acts as its owner.** It can do what its owner may do, and no more. Every permission check applies as it does in the browser.
-- **Self-service.** Users make, rename and revoke tokens from **API tokens** in the user menu. Each token has an optional name and shows when it was made, when it expires and when it was last used.
+- **Self-service.** Users make, rename and revoke tokens from **API tokens** in the user menu. Each token has an optional name and shows when it was made, when it expires and when and from where it was last used.
 - **Every token expires.** You set the longest a token may last. Expired tokens stay listed for 30 days, then are deleted.
 - **Shown once, stored as a keyed hash.** A token is shown only when it is made. Only its HMAC-SHA256, under a secret key kept apart from the tokens, is stored. Without the key, the token file cannot even confirm that a token found elsewhere is real.
 - **Key rotation without downtime.** Tokens made under a previous key keep working, and each moves to the new key the next time it is used.
@@ -68,9 +68,10 @@ Without the key a token was made under, the token stops working. The plugin logs
 
 | Permission | Lets a user |
 |---|---|
+| `auth-token.create` | Make tokens. Without it a user keeps, renames and revokes the tokens they have, and the page says to ask an administrator |
 | `auth-token.manage` | See every user's tokens, and revoke any of them. **API tokens** under Administration in the user menu opens this page |
 
-Without a `permission.v1` provider, nobody has it. Everyone who signs in, except guests, may manage their own tokens.
+Without a `permission.v1` provider, everyone who signs in, except guests, has `auth-token.create` and nobody has `auth-token.manage`. With one, a user has what it grants: permission-rbac's starter set lets everyone make tokens (the `everyone-makes-tokens` binding); bind its `token-maker` role to some groups instead to limit who may. Taking `auth-token.create` away leaves existing tokens working; revoke them to end them.
 
 ## Groups and leavers
 
@@ -86,5 +87,5 @@ A token acts as its owner with the owner's groups. Where those groups come from 
 - A token is shown in the browser once, and its page is never cached.
 - Making and revoking tokens works only from kigumi's own pages, checked by `Sec-Fetch-Site` or `Origin`, or from outside a browser.
 - The plugin logs every token made, renamed and revoked, with `audit=true`, the token's id and name (old and new for a rename), its owner and who acted. It never logs the token itself.
-- Last use is recorded to the minute and saved every minute.
+- Last use is recorded to the minute and saved every minute, with the address and User-Agent it came from, as core saw them. The list shows them, so an owner can spot a token used from somewhere unexpected. Behind a proxy the address is the proxy's: core trusts no forwarding header. The address is personal data; it is kept only for the last use and goes when the token does.
 - For CI, give each pipeline its own named token with a short lifetime.

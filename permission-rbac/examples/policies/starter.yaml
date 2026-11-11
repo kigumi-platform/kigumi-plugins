@@ -1,5 +1,5 @@
 # Starter policy set: members of group admins can do anything; everyone can
-# open plugins and read catalog entities. Replace "default/admins" with your
+# open plugins, read catalog entities and make API tokens. Replace "default/admins" with your
 # own admin group.
 apiVersion: kigumi/v1
 kind: Role
@@ -25,6 +25,22 @@ kind: RoleBinding
 metadata: {name: everyone-views}
 spec:
   role: viewer
+  subjects: ["*"]
+---
+# Everyone may make personal API tokens (the auth-token plugin; guests never
+# can). Drop this binding, or bind token-maker to some groups only, to limit
+# who may. Rename auth-token.create if the plugin has another name.
+apiVersion: kigumi/v1
+kind: Role
+metadata: {name: token-maker}
+spec:
+  permissions: [auth-token.create]
+---
+apiVersion: kigumi/v1
+kind: RoleBinding
+metadata: {name: everyone-makes-tokens}
+spec:
+  role: token-maker
   subjects: ["*"]
 ---
 # Role, RoleBinding and Policy entities served by a catalog show who is an
