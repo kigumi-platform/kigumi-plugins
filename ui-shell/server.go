@@ -92,6 +92,10 @@ type server struct {
 	name  string
 	token [sha256.Size]byte // sha256 of the bearer token, compared in constant time
 	api   *http.ServeMux
+	// core is core's local URL, which the login chooser asks for the ways
+	// to sign in.
+	core   string
+	client *http.Client
 
 	mu  sync.Mutex
 	set *assetSet // nil until the first config push
@@ -99,7 +103,7 @@ type server struct {
 }
 
 func newServer(name, token string) *server {
-	s := &server{name: name, token: sha256.Sum256([]byte(token)), cfg: defaultConfig()}
+	s := &server{name: name, token: sha256.Sum256([]byte(token)), cfg: defaultConfig(), client: &http.Client{Timeout: coreTimeout}}
 	s.api = http.NewServeMux()
 	s.api.HandleFunc("GET /_kigumi/manifest", s.handleManifest)
 	s.api.HandleFunc("GET /_kigumi/health", s.handleHealth)

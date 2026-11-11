@@ -30,7 +30,8 @@ const usage = `usage:
 
 Environment: KIGUMI_TOKEN (required), KIGUMI_PLUGIN_NAME (default ui-shell),
 KIGUMI_LISTEN (unix:<path>, overrides -listen), KIGUMI_CONFIG (JSON config;
-core also pushes it over HTTP).
+core also pushes it over HTTP), KIGUMI_CORE (core's address, for the ways to
+sign in on the login chooser).
 `
 
 func main() {
@@ -67,18 +68,22 @@ func realMain(args []string, getenv func(string) string, stdout, stderr io.Write
 	if name == "" {
 		name = defaultPluginName
 	}
-	if err := runServer(addr, name, getenv("KIGUMI_TOKEN"), getenv("KIGUMI_CONFIG")); err != nil {
+	if err := runServer(addr, name, getenv("KIGUMI_TOKEN"), getenv("KIGUMI_CONFIG"), getenv("KIGUMI_CORE")); err != nil {
 		fmt.Fprintf(stderr, "ui-shell: %v\n", err)
 		return 1
 	}
 	return 0
 }
 
-func runServer(addr, name, token, rawConfig string) error {
+func runServer(addr, name, token, rawConfig, core string) error {
 	if token == "" {
 		return errors.New("KIGUMI_TOKEN is required")
 	}
 	s := newServer(name, token)
+	s.core = strings.TrimRight(core, "/")
+	if s.core == "" {
+		slog.Warn("KIGUMI_CORE is not set; the login chooser is unavailable")
+	}
 	applyStartupConfig(s, rawConfig)
 
 	ln, cleanup, err := listen(addr)

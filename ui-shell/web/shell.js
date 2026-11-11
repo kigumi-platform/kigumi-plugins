@@ -284,8 +284,7 @@ svg, svg * { pointer-events: none; }
 :host { display: block; min-width: 0; overflow-x: clip; min-height: 100vh; min-height: 100dvh; color: var(--k-fg); background: var(--k-bg);
   font: 15px/1.6 var(--k-font); -webkit-font-smoothing: antialiased;
   /* Shared with kit.css's kigumi-shell:not(:defined) placeholder: change both together. */
-  --bar: var(--k-shell-bar, 3.5rem); --side: var(--k-shell-side, 15rem); --max: var(--k-shell-max, 1200px);
-  --bare-top: var(--k-shell-bare-top, clamp(2rem, 12vh, 8rem)); }
+  --bar: var(--k-shell-bar, 3.5rem); --side: var(--k-shell-side, 15rem); --max: var(--k-shell-max, 1200px); }
 *, *::before, *::after { box-sizing: border-box; }
 [hidden] { display: none !important; }
 a { color: inherit; text-decoration: none; }
@@ -396,11 +395,7 @@ main:focus-visible { outline: none; }
 .toast.error::before { background: var(--k-danger); }
 @keyframes rise { from { opacity: 0; transform: translateY(6px); } }
 
-/* The card hangs from near the top rather than being centred, so content
-   drawn into it late (the sign-in list) grows it downward and nothing
-   above moves. */
-:host([bare][aria-busy="true"]) .card { visibility: hidden; }
-:host([bare]) main { display: grid; place-items: start center; min-height: calc(100dvh - var(--bar)); max-width: none; padding: var(--bare-top) 1rem 2rem; }
+:host([bare]) main { display: grid; place-items: center; min-height: calc(100dvh - var(--bar)); max-width: none; padding: 2rem 1rem; }
 .card { width: min(100%, 26rem); padding: 2rem; background: var(--k-surface, var(--k-bg)); border: 1px solid var(--k-line);
   border-radius: calc(var(--k-radius) + 4px); box-shadow: 0 1px 2px rgb(0 0 0 / 0.04), 0 16px 40px -20px rgb(0 0 0 / 0.18); }
 
@@ -472,9 +467,6 @@ class KigumiShell extends HTMLElement {
     this.#started = true;
     if (!this.#root) this.#render();
     if (this.hasAttribute("bare")) {
-      // A bare page that draws its content late keeps its card hidden while
-      // aria-busy="true", so it appears once, whole; never for long.
-      if (this.getAttribute("aria-busy") === "true") setTimeout(() => this.removeAttribute("aria-busy"), 1500);
       // A bare page (the login page) is unauthenticated: whoever signs in next
       // must not see the previous user's chrome from this tab's cache.
       clearCache();

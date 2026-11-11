@@ -66,7 +66,6 @@
   --k-shell-bar: 3.5rem;
   --k-shell-side: 15rem;
   --k-shell-max: 1200px;
-  --k-shell-bare-top: clamp(2rem, 12vh, 8rem); /* gap above a bare page's card */
   color-scheme: light dark;
 }
 
@@ -927,10 +926,12 @@ kigumi-shell:not(:defined) {
 
 /* bare: the page sits centred in a card below the top bar. */
 kigumi-shell[bare]:not(:defined) {
-  display: block;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
   min-height: 100vh;
   min-height: 100dvh;
-  padding: calc(var(--k-shell-bar) + var(--k-shell-bare-top) + 2rem) calc(max(1rem, (100% - 26rem) / 2) + 2rem) 4rem;
+  padding: calc(var(--k-shell-bar) + 4rem) calc(max(1rem, (100% - 26rem) / 2) + 2rem) 4rem;
 }
 
 /* ---- page-to-page navigation ----

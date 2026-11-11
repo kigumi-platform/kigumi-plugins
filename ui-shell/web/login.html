@@ -8,7 +8,6 @@
 <script type="module" blocking="render" src="/_kigumi/ui/shell.js"></script>
 <style>
   .chooser { min-width: min(20rem, 80vw); }
-  #status:empty { display: none; }
   .logins { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.6rem; }
   a.login {
     display: flex; align-items: center; justify-content: center; gap: 0.6rem;
@@ -34,14 +33,16 @@
 </style>
 </head>
 <body>
-<kigumi-shell bare aria-busy="true">
+<kigumi-shell bare>
 <div class="chooser k-signin">
 <div><h1>Sign in to {{.Title}}</h1>
 <p class="k-muted">Choose how to continue</p></div>
-<p class="k-muted" id="status" role="status" aria-live="polite"></p>
-<ul class="logins" id="logins" aria-label="Ways to sign in" hidden></ul>
-<noscript><p class="k-error">This page needs JavaScript to list the ways to sign in.</p></noscript>
-</div>
+{{if .Problem}}<p class="k-muted" id="status" role="status">{{.Problem}}{{if .Retry}} <a href="{{.Retry}}">Try again</a>{{end}}</p>
+{{else}}<ul class="logins" id="logins" aria-label="Ways to sign in">
+{{range .Logins}}{{if .Or}}<li class="or">or</li>
+{{else}}<li><a class="login {{.Class}}" href="{{.Href}}"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="/_kigumi/ui/icons.svg#i-{{.Icon}}"></use></svg>{{.Label}}</a></li>
+{{end}}{{end}}</ul>
+{{end}}</div>
 </kigumi-shell>
 <script type="module">{{.Script}}</script>
 </body>
