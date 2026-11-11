@@ -170,12 +170,14 @@ function rename(it, cell, reload) {
   input.select();
 }
 
-function render(items, reload) {
-  const table = $("list"), status = $("status");
-  table.hidden = !items.length;
-  status.hidden = items.length > 0;
-  status.textContent = items.length ? "" : ALL ? "No tokens." : "You have no API tokens.";
-  table.querySelector("tbody").replaceChildren(...items.map((it) => el("tr", { "data-id": it.id },
+// render shows items, after the rows already shown when more is set.
+function render(items, reload, more = false) {
+  const table = $("list"), status = $("status"), body = table.querySelector("tbody");
+  const any = items.length > 0 || (more && body.rows.length > 0);
+  table.hidden = !any;
+  status.hidden = any;
+  status.textContent = any ? "" : ALL ? (FILTERED ? "No tokens match." : "No tokens.") : "You have no API tokens.";
+  body[more ? "append" : "replaceChildren"](...items.map((it) => el("tr", { "data-id": it.id },
     ALL ? el("td", {}, el("div", { class: "who" },
       el("span", {}, String(it.owner?.name || it.owner?.sub || "")),
       it.owner?.name ? el("span", { class: "k-muted" }, String(it.owner.sub)) : null)) : null,
@@ -188,11 +190,22 @@ function render(items, reload) {
   )));
 }
 
-async function load() {
+// The admin list's filters, from the page's URL.
+const PARAMS = new URLSearchParams(location.search);
+const FILTERED = ["user", "q", "status"].some((k) => PARAMS.get(k));
+
+// load shows the first page of tokens; with cursor, the page after the
+// rows shown.
+async function load(cursor) {
   let query = "";
   if (ALL) {
-    const user = new URLSearchParams(location.search).get("user");
-    query = user ? "?user=" + encodeURIComponent(user) : "?all=true";
+    const q = new URLSearchParams();
+    const user = PARAMS.get("user");
+    if (user) q.set("user", user);
+    else q.set("all", "true");
+    for (const k of ["q", "status"]) if (PARAMS.get(k)) q.set(k, PARAMS.get(k));
+    if (cursor) q.set("cursor", cursor);
+    query = "?" + q;
   }
   const r = await api("GET", query);
   const status = $("status");
@@ -203,7 +216,16 @@ async function load() {
     $("list").hidden = true;
     return null;
   }
-  render(r.body.items, load);
+  render(r.body.items, () => load(), Boolean(cursor));
+  if (ALL) {
+    const more = $("more");
+    more.hidden = typeof r.body.next !== "string";
+    more.onclick = async () => {
+      more.disabled = true;
+      await load(r.body.next);
+      more.disabled = false;
+    };
+  }
   return r.body;
 }
 
@@ -279,8 +301,15 @@ function setupLookup() {
 function setupAll() {
   setupLookup();
   const filter = $("filter");
-  const user = new URLSearchParams(location.search).get("user");
+  const user = PARAMS.get("user");
   if (user) filter.elements.user.value = user;
+  filter.elements.q.value = PARAMS.get("q") || "";
+  filter.elements.status.value = PARAMS.get("status") || "";
+  filter.elements.status.addEventListener("change", () => filter.requestSubmit());
+  // Leave empty filters out of the URL.
+  filter.addEventListener("formdata", (ev) => {
+    for (const [k, v] of [...ev.formData]) if (!v) ev.formData.delete(k);
+  });
   filter.addEventListener("kigumi:pick", () => filter.requestSubmit());
   const all = $("revoke-user");
   all.hidden = !user;

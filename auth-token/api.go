@@ -178,6 +178,14 @@ func (s *server) listTokens(w http.ResponseWriter, r *http.Request, c caller, cf
 	}
 	q := r.URL.Query()
 	all, user := q.Get("all") == "true", q.Get("user")
+	paged := all || user != ""
+	var pg listPage
+	if paged {
+		var ok bool
+		if pg, ok = readPage(w, q, s.now()); !ok {
+			return
+		}
+	}
 	var recs []record
 	switch {
 	case (all || user != "" && user != c.id.Sub) && !manage:
@@ -188,30 +196,38 @@ func (s *server) listTokens(w http.ResponseWriter, r *http.Request, c caller, cf
 		writeError(w, http.StatusForbidden, "forbidden", "you may see only your own tokens")
 		return
 	case all:
-		recs = s.store.list(func(*record) bool { return true })
+		recs = s.store.list(pg.match)
 	case user != "":
-		recs = s.store.list(func(r *record) bool { return r.Owner.Sub == user })
+		recs = s.store.list(func(r *record) bool { return r.Owner.Sub == user && pg.match(r) })
 	default:
 		if err := s.store.refresh(ownerOf(c.id)); err != nil {
 			slog.ErrorContext(r.Context(), "cannot save tokens", "err", err)
 		}
 		recs = s.store.list(func(r *record) bool { return r.Owner.Sub == c.id.Sub })
 	}
+	var next string
+	if paged {
+		recs, next = pg.cut(recs)
+	}
 	items := make([]item, len(recs))
 	for i, rec := range recs {
-		items[i] = s.item(rec, all || user != "")
+		items[i] = s.item(rec, paged)
 	}
 	create, err := s.canCreate(r, c)
 	if err != nil {
 		slog.WarnContext(r.Context(), "permission check failed", "err", err)
 		create = true // the page offers it; making one checks again
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
+	out := map[string]any{
 		"items":  items,
 		"manage": manage,
 		"create": create,
 		"limits": map[string]int{"maxLifetimeDays": cfg.MaxLifetimeDays, "defaultLifetimeDays": cfg.DefaultLifetimeDays, "maxPerUser": cfg.MaxPerUser},
-	})
+	}
+	if next != "" {
+		out["next"] = next
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 func ownerOf(id identity) owner {

@@ -30,6 +30,8 @@
   .name .edit svg { width: 0.95rem; height: 0.95rem; }
   #create .check { display: flex; gap: 0.5rem; align-items: center; margin-top: 0.75rem; font-weight: normal; }
   #lookup input { flex: 1 1 24rem; }
+  #filter input[name=q] { flex: 0 1 14rem; }
+  .more { justify-content: center; margin-top: 1rem; }
   #found { margin: 0.5rem 0 1.5rem; display: flex; gap: 1rem; align-items: center; flex-wrap: wrap; }
   #found dl { display: grid; grid-template-columns: auto auto; gap: 0.25rem 1rem; margin: 0; flex: 1; }
   #found dt { color: var(--k-muted); }
@@ -46,6 +48,12 @@
     <p class="k-muted lede">Every user's API tokens. Revoke a token you do not trust, or all of someone's when they leave.</p>
     <form class="k-toolbar" id="filter" method="get">
       <kigumi-picker name="user"><input type="search" name="user" placeholder="Filter by user: name, email or ref" aria-label="User" autocomplete="off"></kigumi-picker>
+      <input type="search" name="q" placeholder="Token name or kgm_…" aria-label="Token name or start" autocomplete="off" maxlength="64">
+      <select name="status" aria-label="Status">
+        <option value="">Any status</option>
+        <option value="active">Active</option>
+        <option value="expired">Expired</option>
+      </select>
       <button type="submit" class="secondary">Filter</button>
       <button type="button" class="danger" id="revoke-user" hidden>Revoke all of this user's tokens</button>
     </form>
@@ -86,6 +94,7 @@
       <thead><tr>{{if .All}}<th>Owner</th>{{end}}<th>Name</th><th>Token</th><th>Created</th><th>Expires</th><th>Last used</th><th class="k-actions" aria-label="Actions"></th></tr></thead>
       <tbody></tbody>
     </table>
+    {{if .All}}<div class="k-toolbar more"><button type="button" class="secondary" id="more" hidden>Load more</button></div>{{end}}
   </main>
 </kigumi-shell>
 </body>

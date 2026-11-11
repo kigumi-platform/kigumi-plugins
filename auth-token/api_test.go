@@ -2,8 +2,10 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -439,5 +441,71 @@ func TestRevokeLeaked(t *testing.T) {
 	}
 	if rec := g.do("POST", "/api/tokens/revoke", string(body), nil, map[string]string{"Content-Type": "text/plain"}); rec.Code != http.StatusUnsupportedMediaType {
 		t.Errorf("text: %d", rec.Code)
+	}
+}
+
+func TestListPages(t *testing.T) {
+	g := newRig(t)
+	g.core.perms = map[string]bool{alice.sub + " auth-token.manage": true, alice.sub + " auth-token.create": true, bob.sub + " auth-token.create": true}
+	var ids []string // newest first
+	for i := range 5 {
+		g.now = g.now.Add(time.Minute)
+		_, id := g.create(bob, fmt.Sprintf(`{"name":"deploy %d","expiresInDays":%d}`, i, 1+i*10))
+		ids = append([]string{id}, ids...)
+	}
+	get := func(query string) (items []item, next string, code int) {
+		rec := g.do("GET", "/api/tokens/tokens?all=true"+query, "", &alice, nil)
+		var out struct {
+			Items []item `json:"items"`
+			Next  string `json:"next"`
+		}
+		json.Unmarshal(rec.Body.Bytes(), &out)
+		return out.Items, out.Next, rec.Code
+	}
+	var seen []string
+	next := ""
+	for range 3 {
+		q := "&limit=2"
+		if next != "" {
+			q += "&cursor=" + next
+		}
+		items, n, code := get(q)
+		if code != 200 {
+			t.Fatalf("page: %d", code)
+		}
+		for _, it := range items {
+			seen = append(seen, it.ID)
+		}
+		if next = n; next == "" {
+			break
+		}
+		// A token made meanwhile does not shift the pages.
+		g.create(alice, `{}`)
+	}
+	if !slices.Equal(seen, ids) || next != "" {
+		t.Errorf("pages %v, want %v (next %q)", seen, ids, next)
+	}
+
+	if items, _, _ := get("&q=DEPLOY+3"); len(items) != 1 || items[0].Name != "deploy 3" {
+		t.Errorf("q: %+v", items)
+	}
+	g.now = g.now.Add(5 * 24 * time.Hour) // deploy 0 has expired
+	if items, _, _ := get("&status=expired"); len(items) != 1 || items[0].Name != "deploy 0" {
+		t.Errorf("expired: %+v", items)
+	}
+	if items, _, _ := get("&status=active&q=deploy"); len(items) != 4 {
+		t.Errorf("active: %d", len(items))
+	}
+	for _, q := range []string{"&limit=0", "&limit=201", "&status=old", "&cursor=bad!", "&cursor=e30", "&q=" + strings.Repeat("x", 65)} {
+		if _, _, code := get(q); code != http.StatusBadRequest {
+			t.Errorf("%s: %d", q, code)
+		}
+	}
+	// One's own list is not paged.
+	for range 3 {
+		g.create(alice, `{}`)
+	}
+	if items, _ := listOf(t, g, "/api/tokens/tokens?limit=1", alice); len(items) < 3 {
+		t.Errorf("own list paged: %d", len(items))
 	}
 }

@@ -19,7 +19,8 @@ paths:
       description: >
         The caller's tokens, newest first, and the limits on new ones. Lists
         of other users' tokens (`all`, `user`) need the plugin's `.manage`
-        permission. Listing one's own tokens also brings the name, email and
+        permission, come in pages (`limit`, `cursor`, `next`) and take
+        filters (`status`, `q`). Listing one's own tokens also brings the name, email and
         groups they act as up to date.
       parameters:
         - name: all
@@ -32,6 +33,26 @@ paths:
           required: false
           description: A user's tokens, by their ref.
           schema: { type: string, examples: ["user:default/alice"] }
+        - name: status
+          in: query
+          required: false
+          description: With all or user, only tokens in force (active) or expired ones.
+          schema: { type: string, enum: [active, expired] }
+        - name: q
+          in: query
+          required: false
+          description: With all or user, only tokens whose name contains it, or whose value starts with it (such as kgm_7fQa), ignoring case.
+          schema: { type: string, maxLength: 64 }
+        - name: limit
+          in: query
+          required: false
+          description: With all or user, the most tokens to answer.
+          schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+        - name: cursor
+          in: query
+          required: false
+          description: With all or user, the next page, from an earlier answer's next.
+          schema: { type: string }
       responses:
         "200":
           description: The tokens.
@@ -44,6 +65,7 @@ paths:
                   items:
                     type: array
                     items: { $ref: "#/components/schemas/Token" }
+                  next: { type: string, description: "With all or user: the cursor of the next page; absent on the last. The caller's own list is not paged." }
                   manage: { type: boolean, description: The caller may see and revoke every user's tokens. }
                   create: { type: boolean, description: "The caller may make tokens (the plugin's `.create` permission; everyone may without a permission plugin)." }
                   limits:
@@ -53,6 +75,9 @@ paths:
                       maxLifetimeDays: { type: integer }
                       defaultLifetimeDays: { type: integer }
                       maxPerUser: { type: integer }
+        "400":
+          description: A bad limit, cursor, status or q (bad_request).
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }
