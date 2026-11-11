@@ -28,6 +28,7 @@
     background: none; border: 0; color: var(--k-muted); cursor: pointer; border-radius: var(--k-radius); }
   .name .edit:hover { color: inherit; background: var(--k-soft); }
   .name .edit svg { width: 0.95rem; height: 0.95rem; }
+  #create .check { display: flex; gap: 0.5rem; align-items: center; margin-top: 0.75rem; font-weight: normal; }
   .rename { display: flex; gap: 0.5rem; align-items: center; }
   .rename input { min-width: 10rem; flex: 1; }
 </style>
@@ -57,6 +58,7 @@
         <label>Expires in
           <select name="days"></select></label>
       </div>
+      <label class="check"><input type="checkbox" name="readOnly"> Read only <span class="k-muted">— can look things up but not change anything</span></label>
       <div class="k-toolbar">
         <button type="submit">Create token</button>
         <button type="button" class="secondary" id="cancel">Cancel</button>

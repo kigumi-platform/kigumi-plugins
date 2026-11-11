@@ -125,13 +125,14 @@ function icon(id) {
 // own tokens.
 function nameCell(it, reload) {
   const name = it.name ? el("span", {}, String(it.name)) : el("span", { class: "k-muted" }, "Unnamed");
-  if (ALL) return el("td", {}, name);
+  const badge = it.readOnly ? el("span", { class: "k-badge", title: "Can look things up but not change anything" }, "Read only") : null;
+  if (ALL) return el("td", {}, el("div", { class: "name" }, name, badge));
   const cell = el("td", {});
   const edit = el("button", { type: "button", class: "edit",
     "aria-label": it.name ? "Rename " + it.name : "Name this token",
     title: it.name ? "Rename" : "Add a name" }, icon("i-edit"));
   edit.addEventListener("click", () => rename(it, cell, reload));
-  cell.append(el("div", { class: "name" }, name, edit));
+  cell.append(el("div", { class: "name" }, name, edit, badge));
   return cell;
 }
 
@@ -231,7 +232,8 @@ function setupMine(first) {
     ev.preventDefault();
     const btn = form.querySelector("button[type=submit]");
     btn.disabled = true;
-    const r = await api("POST", "", { name: form.elements.name.value.trim(), expiresInDays: Number(select.value) });
+    const r = await api("POST", "", { name: form.elements.name.value.trim(), expiresInDays: Number(select.value),
+      readOnly: form.elements.readOnly.checked });
     btn.disabled = false;
     if (r.status !== 201 || typeof r.body?.token !== "string") { failed(r); return; }
     form.hidden = true;

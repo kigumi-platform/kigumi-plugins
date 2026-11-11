@@ -73,6 +73,7 @@ paths:
               properties:
                 name: { type: string, maxLength: 64, description: What the token is for; optional. }
                 expiresInDays: { type: integer, minimum: 1, description: "Default the plugin's defaultLifetimeDays; at most its maxLifetimeDays." }
+                readOnly: { type: boolean, default: false, description: "The token may only read: kigumi refuses it anything but GET and HEAD (403 read_only)." }
       responses:
         "201":
           description: The token and its listing.
@@ -208,7 +209,7 @@ components:
             message: { type: string }
     Token:
       type: object
-      required: [id, name, hint, created, expires, lastUsed, expired]
+      required: [id, name, hint, created, expires, lastUsed, expired, readOnly]
       properties:
         id: { type: string }
         name: { type: string, description: Empty when it has none. }
@@ -229,6 +230,7 @@ components:
             ip: { type: string, examples: [192.0.2.7] }
             userAgent: { type: string, maxLength: 256, examples: [curl/8.5.0] }
         expired: { type: boolean, description: Expired tokens stay listed for 30 days. }
+        readOnly: { type: boolean, description: The token may only read (GET and HEAD). }
         owner:
           type: object
           description: In lists of other users' tokens.

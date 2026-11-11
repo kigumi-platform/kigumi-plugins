@@ -29,6 +29,7 @@ type item struct {
 	LastUsed *time.Time `json:"lastUsed"`
 	LastFrom *client    `json:"lastFrom,omitempty"` // where it was last used from, when known
 	Expired  bool       `json:"expired"`
+	ReadOnly bool       `json:"readOnly"`
 	Owner    *itemOwner `json:"owner,omitempty"` // in lists of other users' tokens
 }
 
@@ -39,7 +40,7 @@ type itemOwner struct {
 }
 
 func (s *server) item(r record, withOwner bool) item {
-	it := item{ID: r.ID, Name: r.Name, Hint: r.Hint, Created: r.Created, Expires: r.Expires, Expired: r.expired(s.now())}
+	it := item{ID: r.ID, Name: r.Name, Hint: r.Hint, Created: r.Created, Expires: r.Expires, Expired: r.expired(s.now()), ReadOnly: r.ReadOnly}
 	if !r.LastUsed.IsZero() {
 		t := r.LastUsed
 		it.LastUsed = &t
@@ -260,6 +261,7 @@ func (s *server) createToken(w http.ResponseWriter, r *http.Request, c caller, c
 	var in struct {
 		Name          string `json:"name"`
 		ExpiresInDays *int   `json:"expiresInDays"`
+		ReadOnly      bool   `json:"readOnly"`
 	}
 	if !readJSON(w, r, &in) {
 		return
@@ -287,7 +289,7 @@ func (s *server) createToken(w http.ResponseWriter, r *http.Request, c caller, c
 		return
 	}
 	now := s.now().UTC().Truncate(time.Second)
-	rec := &record{ID: id, Hint: tok[:hintLen], Name: name, Owner: ownerOf(c.id),
+	rec := &record{ID: id, Hint: tok[:hintLen], Name: name, ReadOnly: in.ReadOnly, Owner: ownerOf(c.id),
 		Created: now, Expires: now.Add(time.Duration(days) * 24 * time.Hour)}
 	switch err := s.store.create(rec, tok, cfg.MaxPerUser); {
 	case errors.Is(err, errTooMany):
@@ -298,7 +300,7 @@ func (s *server) createToken(w http.ResponseWriter, r *http.Request, c caller, c
 		writeError(w, http.StatusInternalServerError, "internal", "cannot save the token")
 		return
 	}
-	slog.InfoContext(r.Context(), "API token created", "audit", true, "token", rec.ID, "name", rec.Name, "owner", rec.Owner.Sub, "expires", rec.Expires)
+	slog.InfoContext(r.Context(), "API token created", "audit", true, "token", rec.ID, "name", rec.Name, "readOnly", rec.ReadOnly, "owner", rec.Owner.Sub, "expires", rec.Expires)
 	writeJSON(w, http.StatusCreated, map[string]any{"token": tok, "item": s.item(*rec, false)})
 }
 

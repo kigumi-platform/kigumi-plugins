@@ -264,10 +264,11 @@ func (s *server) manifest() map[string]any {
 // ---- auth.v1 ----
 
 type authIdentity struct {
-	Sub    string   `json:"sub"`
-	Groups []string `json:"groups"`
-	Name   string   `json:"name,omitempty"`
-	Email  string   `json:"email,omitempty"`
+	Sub      string   `json:"sub"`
+	Groups   []string `json:"groups"`
+	Name     string   `json:"name,omitempty"`
+	Email    string   `json:"email,omitempty"`
+	ReadOnly bool     `json:"readOnly,omitempty"` // core then allows only GET and HEAD
 }
 
 // handleAuthenticate recognises requests with a bearer token of this
@@ -302,7 +303,7 @@ func (s *server) handleAuthenticate(w http.ResponseWriter, r *http.Request) {
 			if groups == nil {
 				groups = []string{}
 			}
-			writeJSON(w, http.StatusOK, map[string]any{"identity": authIdentity{Sub: rec.Owner.Sub, Groups: groups, Name: rec.Owner.Name, Email: rec.Owner.Email}})
+			writeJSON(w, http.StatusOK, map[string]any{"identity": authIdentity{Sub: rec.Owner.Sub, Groups: groups, Name: rec.Owner.Name, Email: rec.Owner.Email, ReadOnly: rec.ReadOnly}})
 			return
 		}
 	}

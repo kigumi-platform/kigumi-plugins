@@ -46,6 +46,7 @@ type record struct {
 	Key      string    `json:"key"`  // the id of the key Hash is under
 	Hint     string    `json:"hint"` // the token's first characters, to tell it apart
 	Name     string    `json:"name,omitempty"`
+	ReadOnly bool      `json:"readOnly,omitempty"` // may only read: GET and HEAD
 	Owner    owner     `json:"owner"`
 	Created  time.Time `json:"created"`
 	Expires  time.Time `json:"expires"`

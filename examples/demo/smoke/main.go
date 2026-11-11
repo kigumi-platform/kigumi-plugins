@@ -279,6 +279,25 @@ func apiTokens(alice, bob, guest *user) {
 	tool.postJSON("/api/tokens/tokens", map[string]any{}, http.StatusForbidden)
 	tool.get("/api/tokens/tokens", http.StatusForbidden)
 
+	// A read-only token reads, and is refused anything else by core.
+	var ro struct {
+		Token string `json:"token"`
+		Item  struct {
+			ID string `json:"id"`
+		} `json:"item"`
+	}
+	if b := bob.postJSON("/api/tokens/tokens", map[string]any{"name": "smoke read-only", "expiresInDays": 1, "readOnly": true}, http.StatusCreated); b != nil && json.Unmarshal(b, &ro) == nil {
+		reader := newUser("bob's read-only tool")
+		reader.bearer = ro.Token
+		reader.get("/api/_cap/catalog.v1/entities")
+		if b := reader.postJSON("/api/workflows/workflows", map[string]any{}, http.StatusForbidden); !strings.Contains(string(b), `"read_only"`) {
+			fail(reader, http.MethodPost, "/api/workflows/workflows", "not refused as read-only: "+string(b))
+		}
+		bob.do(http.MethodDelete, "/api/tokens/tokens/"+ro.Item.ID, "", nil, http.StatusNoContent)
+	} else {
+		fail(bob, http.MethodPost, "/api/tokens/tokens", "no read-only token made")
+	}
+
 	type token struct {
 		ID       string  `json:"id"`
 		LastUsed *string `json:"lastUsed"`

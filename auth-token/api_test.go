@@ -347,3 +347,26 @@ func TestLastFrom(t *testing.T) {
 		t.Errorf("unknown: %+v", f)
 	}
 }
+
+func TestReadOnly(t *testing.T) {
+	g := newRig(t)
+	ro, roID := g.create(alice, `{"name":"dashboards","readOnly":true}`)
+	rw, _ := g.create(alice, `{}`)
+	answer := func(tok string) string {
+		body, _ := json.Marshal(map[string]any{"method": "GET", "path": "/api/x", "host": "kigumi.example.com",
+			"headers": map[string]any{"Authorization": []string{"Bearer " + tok}}})
+		return g.do("POST", "/_kigumi/cap/auth.v1/authenticate", string(body), nil, nil).Body.String()
+	}
+	if a := answer(ro); !strings.Contains(a, `"readOnly":true`) || !strings.Contains(a, alice.sub) {
+		t.Errorf("read-only: %s", a)
+	}
+	if a := answer(rw); strings.Contains(a, "readOnly") {
+		t.Errorf("read-write: %s", a)
+	}
+	items, _ := listOf(t, g, "/api/tokens/tokens", alice)
+	for _, it := range items {
+		if it.ReadOnly != (it.ID == roID) {
+			t.Errorf("listed %+v", it)
+		}
+	}
+}
