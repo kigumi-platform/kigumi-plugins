@@ -33,7 +33,7 @@ const (
 	defaultMaxLifetimeDays     = 90
 	defaultDefaultLifetimeDays = 30
 	defaultMaxPerUser          = 20
-	maxLifetimeLimit           = 366
+	maxLifetimeLimit           = 366 // a year, even across 29 February
 	maxPerUserLimit            = 100
 )
 
