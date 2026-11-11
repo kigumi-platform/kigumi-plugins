@@ -80,9 +80,9 @@ func (k fakeKey) sign(t *testing.T, header, claims map[string]any) string {
 	return input + "." + b64.EncodeToString(sig)
 }
 
-// grant is what the fake provider remembers about an issued code.
-type grant struct {
-	clientID, redirectURI, challenge, nonce string
+// codeGrant is what the fake provider remembers about an issued code.
+type codeGrant struct {
+	clientID, redirectURI, challenge, nonce, scope string
 	// claims override the defaults; a nil value removes the claim.
 	claims map[string]any
 	// signWith signs the token with this key instead of the current one.
@@ -99,7 +99,7 @@ type fakeIDP struct {
 	mu          sync.Mutex
 	published   []fakeKey
 	current     fakeKey
-	codes       map[string]grant
+	codes       map[string]codeGrant
 	clientID    string
 	secret      string   // "" for a public client
 	authMethods []string // token_endpoint_auth_methods_supported
@@ -107,11 +107,16 @@ type fakeIDP struct {
 	issuer      string // announced in discovery; default the server URL
 	jwksHits    int
 	tokenErrors []string // error codes the token endpoint answered
+	// refreshes are the refresh tokens in force, with the claims of the
+	// sign-in they came from; issued for scope offline_access.
+	refreshes     map[string]map[string]any
+	noIDOnRefresh bool // answer refreshes without an id_token
+	refreshDown   bool // answer refreshes 500
 }
 
 func newFakeIDP(t *testing.T, now func() time.Time) *fakeIDP {
 	t.Helper()
-	f := &fakeIDP{t: t, now: now, codes: map[string]grant{}, clientID: "kigumi", secret: "s3cret-value"}
+	f := &fakeIDP{t: t, now: now, codes: map[string]codeGrant{}, refreshes: map[string]map[string]any{}, clientID: "kigumi", secret: "s3cret-value"}
 	f.current = newRSAKey(t, "k1")
 	f.published = []fakeKey{f.current}
 	mux := http.NewServeMux()
@@ -188,6 +193,10 @@ func (f *fakeIDP) token(w http.ResponseWriter, r *http.Request) {
 		f.tokenError(w, 401, "invalid_client") // wrong method
 		return
 	}
+	if r.PostForm.Get("grant_type") == "refresh_token" {
+		f.refresh(w, r)
+		return
+	}
 	g, ok := f.codes[r.PostForm.Get("code")]
 	delete(f.codes, r.PostForm.Get("code"))
 	sum := sha256.Sum256([]byte(r.PostForm.Get("code_verifier")))
@@ -219,7 +228,54 @@ func (f *fakeIDP) token(w http.ResponseWriter, r *http.Request) {
 	if g.signWith != nil {
 		key = *g.signWith
 	}
-	writeJSON(w, 200, map[string]any{"access_token": "at-" + randomToken(8), "token_type": "Bearer", "id_token": key.sign(f.t, nil, claims)})
+	out := map[string]any{"access_token": "at-" + randomToken(8), "token_type": "Bearer", "id_token": key.sign(f.t, nil, claims)}
+	if slicesContains(strings.Fields(g.scope), "offline_access") {
+		rt := "rt-" + randomToken(8)
+		delete(claims, "nonce")
+		f.refreshes[rt] = claims
+		out["refresh_token"] = rt
+	}
+	writeJSON(w, 200, out)
+}
+
+// refresh redeems a refresh token, rotating it, with an ID token of the
+// same claims unless noIDOnRefresh.
+func (f *fakeIDP) refresh(w http.ResponseWriter, r *http.Request) {
+	if f.refreshDown {
+		f.tokenError(w, 500, "server_error")
+		return
+	}
+	claims, ok := f.refreshes[r.PostForm.Get("refresh_token")]
+	if !ok {
+		f.tokenError(w, 400, "invalid_grant")
+		return
+	}
+	delete(f.refreshes, r.PostForm.Get("refresh_token"))
+	rt := "rt-" + randomToken(8)
+	f.refreshes[rt] = claims
+	now := f.now()
+	claims["iat"], claims["exp"] = now.Unix(), now.Add(time.Hour).Unix()
+	out := map[string]any{"access_token": "at-" + randomToken(8), "token_type": "Bearer", "refresh_token": rt}
+	if !f.noIDOnRefresh {
+		out["id_token"] = f.current.sign(f.t, nil, claims)
+	}
+	writeJSON(w, 200, out)
+}
+
+// revokeAll ends every refresh token, as when a user is disabled.
+func (f *fakeIDP) revokeAll() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.refreshes = map[string]map[string]any{}
+}
+
+// setRefreshClaim changes a claim in every refresh token's next ID token.
+func (f *fakeIDP) setRefreshClaim(k string, v any) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, c := range f.refreshes {
+		c[k] = v
+	}
 }
 
 // authorize plays the provider's login page: it checks the authorization
@@ -235,7 +291,7 @@ func (f *fakeIDP) authorize(loc string, claims map[string]any, signWith *fakeKey
 	}
 	code = "code-" + randomToken(8)
 	f.mu.Lock()
-	f.codes[code] = grant{clientID: q.Get("client_id"), redirectURI: q.Get("redirect_uri"), challenge: q.Get("code_challenge"), nonce: q.Get("nonce"), claims: claims, signWith: signWith}
+	f.codes[code] = codeGrant{clientID: q.Get("client_id"), redirectURI: q.Get("redirect_uri"), challenge: q.Get("code_challenge"), nonce: q.Get("nonce"), scope: q.Get("scope"), claims: claims, signWith: signWith}
 	f.mu.Unlock()
 	return code, q.Get("state")
 }

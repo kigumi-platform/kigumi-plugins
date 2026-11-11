@@ -800,3 +800,89 @@ func TestNothingSecretLogged(t *testing.T) {
 type writerFunc func([]byte) (int, error)
 
 func (f writerFunc) Write(p []byte) (int, error) { return f(p) }
+
+// lookup asks the plugin who sub is now.
+func (e *testEnv) lookup(sub string) (int, string) {
+	e.t.Helper()
+	body, _ := json.Marshal(map[string]string{"sub": sub})
+	rec := e.doBody("POST", "/_kigumi/cap/auth.v1/user", string(body), nil)
+	return rec.Code, strings.TrimSpace(rec.Body.String())
+}
+
+func TestUserLookup(t *testing.T) {
+	const unknown = `{"unknown":true}`
+	t.Run("off", func(t *testing.T) {
+		env := newTestEnv(t, nil)
+		env.handle(nil)
+		if code, body := env.lookup("user:default/carol"); code != 200 || body != unknown {
+			t.Fatalf("%d %s", code, body)
+		}
+		if loc := env.startLogin("L2"); strings.Contains(mustQuery(t, loc).Get("scope"), "offline_access") {
+			t.Errorf("asked for offline_access: %s", loc)
+		}
+	})
+	t.Run("on", func(t *testing.T) {
+		env := newTestEnv(t, map[string]any{"lookup": true})
+		if loc := env.startLogin("L0"); mustQuery(t, loc).Get("scope") != "openid profile email offline_access" {
+			t.Errorf("scope %q", mustQuery(t, loc).Get("scope"))
+		}
+		if code, body := env.lookup("user:default/carol"); code != 200 || body != unknown {
+			t.Fatalf("before sign-in: %d %s", code, body)
+		}
+		env.handle(nil)
+		if code, body := env.lookup("user:default/carol"); code != 200 || body != carol {
+			t.Fatalf("%d %s", code, body)
+		}
+		// The rotated refresh token is kept, and a restart keeps grants.
+		env.s = env.newServer()
+		env.s.applyConfig([]byte(`{"issuer":"` + env.idp.url() + `","clientId":"kigumi","clientSecretFile":"` + env.secretFile() + `","lookup":true}`))
+		env.idp.setRefreshClaim("name", "Carol New")
+		if code, body := env.lookup("user:default/carol"); code != 200 || !strings.Contains(body, `"name":"Carol New"`) {
+			t.Fatalf("after restart: %d %s", code, body)
+		}
+		raw, _ := os.ReadFile(filepath.Join(env.dir, grantsFileName))
+		if strings.Contains(string(raw), "rt-") {
+			t.Error("refresh token stored in the clear")
+		}
+		if code, body := env.lookup("user:default/dave"); code != 200 || body != unknown {
+			t.Errorf("another user: %d %s", code, body)
+		}
+		if code, body := env.lookup("user:other/carol"); code != 200 || body != nobody {
+			t.Errorf("not ours: %d %s", code, body)
+		}
+		env.idp.mu.Lock()
+		env.idp.refreshDown = true
+		env.idp.mu.Unlock()
+		if code, _ := env.lookup("user:default/carol"); code != 503 {
+			t.Errorf("provider down: %d", code)
+		}
+		env.idp.mu.Lock()
+		env.idp.refreshDown = false
+		env.idp.mu.Unlock()
+		env.idp.revokeAll()
+		if code, body := env.lookup("user:default/carol"); code != 200 || body != nobody {
+			t.Fatalf("revoked: %d %s", code, body)
+		}
+		if code, body := env.lookup("user:default/carol"); code != 200 || body != unknown {
+			t.Errorf("grant kept after invalid_grant: %d %s", code, body)
+		}
+	})
+	t.Run("renamed at the provider", func(t *testing.T) {
+		env := newTestEnv(t, map[string]any{"lookup": true})
+		env.handle(nil)
+		env.idp.setRefreshClaim("preferred_username", "carla")
+		if code, body := env.lookup("user:default/carol"); code != 200 || body != nobody {
+			t.Fatalf("%d %s", code, body)
+		}
+	})
+	t.Run("refresh without id_token keeps what was known", func(t *testing.T) {
+		env := newTestEnv(t, map[string]any{"lookup": true})
+		env.handle(nil)
+		env.idp.mu.Lock()
+		env.idp.noIDOnRefresh = true
+		env.idp.mu.Unlock()
+		if code, body := env.lookup("user:default/carol"); code != 200 || body != carol {
+			t.Fatalf("%d %s", code, body)
+		}
+	})
+}

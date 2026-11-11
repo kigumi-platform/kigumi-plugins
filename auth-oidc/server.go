@@ -57,6 +57,10 @@ type config struct {
 	RedirectURL           string // "" derives it from KIGUMI_BASE_URL and the mount
 	PostLogoutRedirectURL string // "" means KIGUMI_BASE_URL + "/"
 	SessionTTL            time.Duration
+	// Lookup keeps each user's refresh token (scope offline_access) to tell
+	// core who a user is now, so their API tokens stop once the provider
+	// no longer vouches for them.
+	Lookup bool
 
 	// clientSecret is read from clientSecretFile. It is never logged and
 	// never leaves the plugin except to the token endpoint.
@@ -79,6 +83,7 @@ func parseConfig(raw []byte, baseURL string) (*config, error) {
 		RedirectURL           *string  `json:"redirectURL"`
 		PostLogoutRedirectURL *string  `json:"postLogoutRedirectURL"`
 		SessionTTL            *string  `json:"sessionTTL"`
+		Lookup                *bool    `json:"lookup"`
 	}
 	if !isJSONObject(raw) {
 		return nil, errors.New("invalid config: a JSON object is required")
@@ -159,6 +164,12 @@ func parseConfig(raw []byte, baseURL string) (*config, error) {
 		}
 		c.SessionTTL = d
 	}
+	if in.Lookup != nil && *in.Lookup {
+		c.Lookup = true
+		if !slices.Contains(c.Scopes, offlineAccess) {
+			c.Scopes = append(slices.Clone(c.Scopes), offlineAccess)
+		}
+	}
 	// The file last, so a config with a bad value does not touch the disk.
 	if in.ClientSecretFile != nil && *in.ClientSecretFile != "" {
 		secret, err := readSecret(*in.ClientSecretFile)
@@ -210,6 +221,7 @@ type server struct {
 	coreToken  string
 	coreClient *http.Client
 	signins    *signinStore
+	grants     *grantStore
 	flows      *flowStore
 	seen       *seenLogouts
 	mux        *http.ServeMux
@@ -234,6 +246,9 @@ func newServer(token, dataDir, baseURL string) (*server, error) {
 	if s.signins, err = openSignins(dataDir, now); err != nil {
 		return nil, err
 	}
+	if s.grants, err = openGrants(dataDir, now); err != nil {
+		return nil, err
+	}
 	s.flows = newFlowStore(now)
 	s.seen = &seenLogouts{now: now, m: map[string]time.Time{}}
 	s.mux = http.NewServeMux()
@@ -243,6 +258,7 @@ func newServer(token, dataDir, baseURL string) (*server, error) {
 	s.mux.HandleFunc("POST /_kigumi/cap/auth.v1/authenticate", s.handleAuthenticate)
 	s.mux.HandleFunc("POST /_kigumi/cap/auth.v1/session", s.handleSession)
 	s.mux.HandleFunc("POST /_kigumi/cap/auth.v1/logout", s.handleLogoutCall)
+	s.mux.HandleFunc("POST /_kigumi/cap/auth.v1/user", s.handleUser)
 	s.mux.HandleFunc("/", s.serveUI)
 	return s, nil
 }
@@ -349,7 +365,7 @@ func (s *server) manifest() map[string]any {
 		"ui":      map[string]any{"entry": "/login"},
 		// Core keeps the sessions; the plugin signs users in, hears of
 		// sign-outs to end them at the provider, and answers session checks.
-		"auth": map[string]any{"label": label, "icon": icon, "anonymous": false, "sessions": "core", "revalidate": revalidate, "logout": true},
+		"auth": map[string]any{"label": label, "icon": icon, "anonymous": false, "sessions": "core", "revalidate": revalidate, "logout": true, "lookup": true},
 		"configSchema": map[string]any{
 			"type":                 "object",
 			"additionalProperties": false,
@@ -365,6 +381,7 @@ func (s *server) manifest() map[string]any {
 				"redirectURL":           str("Callback URL registered at the provider; default <KIGUMI_BASE_URL><mount>/callback"),
 				"postLogoutRedirectURL": str("Where the provider sends the browser after logout; default <KIGUMI_BASE_URL>/"),
 				"sessionTTL":            map[string]any{"type": "string", "default": "12h", "description": "Longest a session lasts, as a Go duration, e.g. 12h; core's auth.sessions policy may end it sooner"},
+				"lookup":                map[string]any{"type": "boolean", "default": false, "description": "Keep each user's refresh token (adds scope offline_access) to tell kigumi who a user is now, so their API tokens stop once the provider no longer vouches for them"},
 			},
 		},
 	}

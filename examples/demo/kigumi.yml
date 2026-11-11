@@ -58,6 +58,7 @@ plugins:
       clientId: kigumi
       clientSecretFile: data/oidc-client-secret     # written by run.sh; never put the secret here
       label: Sign in with Dex
+      lookup: true                                  # keep refresh tokens, so API tokens stop when Dex no longer knows the user
 
   - name: auth-token             # personal API tokens, made under API tokens in the user menu; no sign-in page
     run: ../../auth-token/bin/auth-token

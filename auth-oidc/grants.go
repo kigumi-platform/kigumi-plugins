@@ -1,0 +1,239 @@
+package main
+
+import (
+	"context"
+	"crypto/aes"
+	"crypto/cipher"
+	"crypto/rand"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"log/slog"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+)
+
+const (
+	grantsFileName   = "grants.json"
+	grantKeyFileName = "grants.key"
+	offlineAccess    = "offline_access"
+)
+
+// grant is what the plugin keeps of a user's latest sign-in to tell core
+// who they are now: the provider's subject and a refresh token, sealed with
+// the key in grants.key so a copy of grants.json alone (as in a backup)
+// gives no one the tokens.
+type grant struct {
+	Subject string    `json:"sub"` // the provider's sub
+	Sealed  []byte    `json:"rt"`  // the refresh token, AES-256-GCM: nonce || ciphertext
+	Name    string    `json:"name,omitempty"`
+	Email   string    `json:"email,omitempty"`
+	Updated time.Time `json:"updated"`
+}
+
+// grantStore keeps one grant per user in <data dir>/grants.json (mode
+// 0600), rewritten on every change.
+type grantStore struct {
+	path string
+	aead cipher.AEAD
+	now  func() time.Time
+
+	mu sync.Mutex
+	m  map[string]grant // by kigumi user name
+}
+
+// openGrants loads the grants in dir with the key in grants.key, made on
+// first use. A corrupt file is logged and replaced: those users' tokens
+// then rely on core's ownerMaxIdle until they sign in again.
+func openGrants(dir string, now func() time.Time) (*grantStore, error) {
+	key, err := grantKey(filepath.Join(dir, grantKeyFileName))
+	if err != nil {
+		return nil, err
+	}
+	block, err := aes.NewCipher(key)
+	if err != nil {
+		return nil, err
+	}
+	aead, err := cipher.NewGCM(block)
+	if err != nil {
+		return nil, err
+	}
+	st := &grantStore{path: filepath.Join(dir, grantsFileName), aead: aead, now: now, m: map[string]grant{}}
+	b, err := os.ReadFile(st.path)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+	case err != nil:
+		return nil, err
+	case json.Unmarshal(b, &st.m) != nil:
+		slog.Warn("grants file is corrupt; starting with none", "path", st.path)
+		st.m = map[string]grant{}
+	}
+	return st, nil
+}
+
+// grantKey reads the 32-byte key at path, making it on first use.
+func grantKey(path string) ([]byte, error) {
+	key, err := os.ReadFile(path)
+	switch {
+	case err == nil && len(key) == 32:
+		return key, nil
+	case err == nil:
+		return nil, fmt.Errorf("grant key %s: want 32 bytes", path)
+	case !errors.Is(err, fs.ErrNotExist):
+		return nil, fmt.Errorf("grant key: %w", err)
+	}
+	key = make([]byte, 32)
+	rand.Read(key) // never fails; see crypto/rand
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return nil, err
+	}
+	if err := writePrivate(path, key); err != nil {
+		return nil, fmt.Errorf("grant key: %w", err)
+	}
+	return key, nil
+}
+
+// aad binds a sealed token to its user, so one cannot be moved to another.
+func aad(user string) []byte { return []byte("kigumi auth-oidc grant\x00" + user) }
+
+// put keeps refreshToken as user's grant, with what the provider said of
+// them.
+func (st *grantStore) put(user, subject, refreshToken, name, email string) error {
+	nonce := make([]byte, st.aead.NonceSize())
+	rand.Read(nonce)
+	g := grant{Subject: subject, Sealed: st.aead.Seal(nonce, nonce, []byte(refreshToken), aad(user)), Name: name, Email: email, Updated: st.now().UTC()}
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	st.m[user] = g
+	return st.saveLocked()
+}
+
+// get answers user's grant and its refresh token.
+func (st *grantStore) get(user string) (grant, string, bool) {
+	st.mu.Lock()
+	g, ok := st.m[user]
+	st.mu.Unlock()
+	n := st.aead.NonceSize()
+	if !ok || len(g.Sealed) < n {
+		return grant{}, "", false
+	}
+	rt, err := st.aead.Open(nil, g.Sealed[:n], g.Sealed[n:], aad(user))
+	if err != nil {
+		slog.Warn("cannot open a user's refresh token; was grants.key replaced?", "user", user)
+		return grant{}, "", false
+	}
+	return g, string(rt), true
+}
+
+// remove drops user's grant.
+func (st *grantStore) remove(user string) {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if _, ok := st.m[user]; !ok {
+		return
+	}
+	delete(st.m, user)
+	if err := st.saveLocked(); err != nil {
+		slog.Error("cannot save grants", "err", err)
+	}
+}
+
+func (st *grantStore) saveLocked() error {
+	b, err := json.Marshal(st.m)
+	if err != nil {
+		return err
+	}
+	return writePrivate(st.path, b)
+}
+
+// keepGrant keeps the refresh token of a sign-in, for lookups. Without one
+// the user's earlier grant, if any, stays.
+func (s *server) keepGrant(ctx context.Context, user string, si signin, refreshToken string) {
+	if refreshToken == "" {
+		slog.WarnContext(ctx, "the provider gave no refresh token, so it cannot be asked who this user is later; allow the offline_access scope for this client", "user", user)
+		return
+	}
+	if err := s.grants.put(user, si.Subject, refreshToken, si.Name, si.Email); err != nil {
+		slog.ErrorContext(ctx, "cannot save grants", "err", err)
+	}
+}
+
+// handleUser answers core's user lookup by redeeming the user's refresh
+// token: a provider that still issues tokens vouches for them, and its
+// refreshed ID token, when it sends one, gives their name and email now.
+// A refused grant (invalid_grant: removed, disabled, lapsed or revoked)
+// answers null; a user without a grant, or lookup off, answers unknown.
+func (s *server) handleUser(w http.ResponseWriter, r *http.Request) {
+	cfg, idp := s.current()
+	if cfg == nil {
+		notConfigured(w)
+		return
+	}
+	var in struct {
+		Sub string `json:"sub"`
+	}
+	raw, err := io.ReadAll(io.LimitReader(r.Body, maxBodyBytes))
+	if err != nil || !isJSONObject(raw) || json.Unmarshal(raw, &in) != nil {
+		badRequest(w, `body must be a JSON object with "sub"`)
+		return
+	}
+	user, ok := strings.CutPrefix(in.Sub, "user:default/")
+	if !ok || !usernameRE.MatchString(user) {
+		writeJSON(w, http.StatusOK, map[string]any{"identity": nil})
+		return
+	}
+	g, rt, ok := s.grants.get(user)
+	if !cfg.Lookup || !ok {
+		writeJSON(w, http.StatusOK, map[string]any{"unknown": true})
+		return
+	}
+	unavailable := func(err error) {
+		slog.WarnContext(r.Context(), "cannot ask the provider who a user is", "user", user, "err", err)
+		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": map[string]string{"code": "provider_unavailable", "message": "the sign-in provider cannot be asked now"}})
+	}
+	m, err := idp.metadata(r.Context())
+	if err != nil {
+		unavailable(err)
+		return
+	}
+	tr, err := idp.refresh(r.Context(), m, cfg, rt)
+	switch {
+	case errors.Is(err, errInvalidGrant):
+		s.grants.remove(user)
+		slog.InfoContext(r.Context(), "the provider no longer vouches for a user", "user", user)
+		writeJSON(w, http.StatusOK, map[string]any{"identity": nil})
+		return
+	case err != nil:
+		unavailable(err)
+		return
+	}
+	name, email := g.Name, g.Email
+	if tr.IDToken != "" {
+		claims, err := idp.verifyRefreshedIDToken(r.Context(), m, cfg.ClientID, tr.IDToken, g.Subject)
+		if err != nil {
+			unavailable(err)
+			return
+		}
+		if strings.ToLower(claims.str(cfg.UsernameClaim)) != user {
+			// The account now signs in as another kigumi user.
+			s.grants.remove(user)
+			slog.InfoContext(r.Context(), "a user's account at the provider has another user name now", "user", user)
+			writeJSON(w, http.StatusOK, map[string]any{"identity": nil})
+			return
+		}
+		name, email = clean(claims.str("name")), clean(claims.str("email"))
+	}
+	if tr.RefreshToken != "" {
+		rt = tr.RefreshToken // the provider rotated it
+	}
+	if err := s.grants.put(user, g.Subject, rt, name, email); err != nil {
+		slog.ErrorContext(r.Context(), "cannot save grants", "err", err)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"identity": identity{Sub: user, Name: name, Email: email}})
+}

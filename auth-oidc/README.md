@@ -64,6 +64,7 @@ plugins:
 | `label` | `Sign in with SSO` | Button text on the sign-in page |
 | `icon` | `key` | Button [icon](../ui-shell/docs/plugin-pages.md#icons) |
 | `sessionTTL` | `12h` | Longest a session lasts. kigumi's `auth.sessions` policy can end it sooner |
+| `lookup` | `false` | Keep each user's refresh token, so kigumi can ask who a user is now for their API tokens (see below). Adds the `offline_access` scope |
 | `redirectURL` | `<baseUrl>/oidc/callback` | Callback URL, if it must differ |
 | `postLogoutRedirectURL` | `<baseUrl>/` | Where the provider sends users after sign-out |
 
@@ -83,3 +84,14 @@ The full flow, token checks and session handling are in [docs/security.md](docs/
 make build
 make test     # runs the whole flow against a fake provider
 ```
+
+## API tokens of users who leave
+
+An API token acts as a user who signed in earlier, so kigumi needs to know whether that user still exists at your provider. OpenID Connect has no standard call for that. With `lookup: true` the plugin keeps the refresh token of each user's latest sign-in, sealed with a key in `grants.key` in its data directory. When kigumi asks about a token's owner (at most hourly, `auth.credentials.ownerRefresh`), the plugin redeems it:
+
+- The provider issues new tokens: the user is still active. Their name and email from the new ID token apply.
+- The provider refuses it (`invalid_grant`), because the user was disabled or removed, or the grant lapsed or was revoked: their API tokens stop until they sign in again.
+- The provider is down: kigumi keeps what it knew.
+
+The refresh token is used for nothing else and never leaves the plugin except to the provider's token endpoint. Allow refresh tokens (`offline_access`) for kigumi's client at the provider. Without `lookup`, or for a user with no refresh token, the plugin answers that it cannot tell, and their tokens stop 30 days after they were last seen signed in (`auth.credentials.ownerMaxIdle`).
+

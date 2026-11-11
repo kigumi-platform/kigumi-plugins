@@ -155,7 +155,13 @@ func (st *signinStore) saveLocked() error {
 	if err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(filepath.Dir(st.path), signinsFileName+".*")
+	return writePrivate(st.path, b)
+}
+
+// writePrivate replaces the file at path with b, readable by this plugin
+// alone, through a temp file and rename.
+func writePrivate(path string, b []byte) error {
+	tmp, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".*")
 	if err != nil {
 		return err
 	}
@@ -175,7 +181,7 @@ func (st *signinStore) saveLocked() error {
 	if err := tmp.Close(); err != nil {
 		return err
 	}
-	return os.Rename(tmp.Name(), st.path)
+	return os.Rename(tmp.Name(), path)
 }
 
 // seenLogouts remembers the jti of each logout token until it would be

@@ -244,7 +244,8 @@ func (s *server) handleCallback(w http.ResponseWriter, r *http.Request) {
 		renderError(w, r, http.StatusBadGateway, "The sign-in provider cannot be reached. Try again in a moment.", "")
 		return
 	}
-	raw, err := idp.exchange(r.Context(), m, cfg, code, f.redirectURI, f.verifier)
+	tr, err := idp.exchange(r.Context(), m, cfg, code, f.redirectURI, f.verifier)
+	raw := tr.IDToken
 	if err != nil {
 		slog.WarnContext(r.Context(), "oidc callback: code exchange failed", "err", err)
 		renderError(w, r, http.StatusBadGateway, "The sign-in provider did not accept the sign-in.", "")
@@ -290,6 +291,9 @@ func (s *server) handleCallback(w http.ResponseWriter, r *http.Request) {
 		slog.ErrorContext(r.Context(), "cannot hand the sign-in to core", "user", user, "err", err)
 		renderError(w, r, http.StatusBadGateway, "Sign-in is unavailable right now. Try again in a moment.", "")
 		return
+	}
+	if cfg.Lookup {
+		s.keepGrant(r.Context(), user, si, tr.RefreshToken)
 	}
 	slog.InfoContext(r.Context(), "signed in", "user", user)
 	w.Header().Set("Cache-Control", "no-store")

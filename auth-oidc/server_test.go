@@ -60,13 +60,13 @@ func TestManifest(t *testing.T) {
 	}
 	auth, _ := m["auth"].(map[string]any)
 	if auth["label"] != "Sign in with SSO" || auth["anonymous"] != false || auth["cookies"] != nil ||
-		auth["sessions"] != "core" || auth["revalidate"] != "1m" || auth["logout"] != true {
+		auth["sessions"] != "core" || auth["revalidate"] != "1m" || auth["logout"] != true || auth["lookup"] != true {
 		t.Errorf("auth %v", auth)
 	}
 	schema, _ := m["configSchema"].(map[string]any)
 	req, _ := json.Marshal(schema["required"])
 	props, _ := schema["properties"].(map[string]any)
-	if schema["additionalProperties"] != false || string(req) != `["issuer","clientId"]` || len(props) != 10 {
+	if schema["additionalProperties"] != false || string(req) != `["issuer","clientId"]` || len(props) != 11 {
 		t.Errorf("schema %v", schema)
 	}
 	env := newTestEnv(t, map[string]any{"label": "Sign in with Dex", "icon": "cloud"})

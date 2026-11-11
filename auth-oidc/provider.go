@@ -219,23 +219,48 @@ func (p *provider) verifyKeys(ctx context.Context, m *metadata, j *parsedJWS) ([
 	return nil, errors.New("no key matches the token's kid")
 }
 
-// tokenResponse is the token endpoint's answer; only id_token is used.
+// tokenResponse is the token endpoint's answer.
 type tokenResponse struct {
-	IDToken string `json:"id_token"`
-	Error   string `json:"error"`
+	IDToken      string `json:"id_token"`
+	RefreshToken string `json:"refresh_token"`
+	Error        string `json:"error"`
 }
 
+// errInvalidGrant is the token endpoint refusing a code or refresh token:
+// for a refresh token, the provider no longer vouches for the user (they
+// were removed or disabled, or the grant lapsed or was revoked).
+var errInvalidGrant = errors.New("token endpoint: invalid_grant")
+
 // exchange redeems an authorization code at the token endpoint and returns
-// the ID token. Client authentication is client_secret_basic, or
-// client_secret_post when the provider supports only that; a public client
-// (no secret) sends its client_id alone.
-func (p *provider) exchange(ctx context.Context, m *metadata, cfg *config, code, redirectURI, verifier string) (string, error) {
-	form := url.Values{
+// the ID token and, when the provider gives one, a refresh token.
+func (p *provider) exchange(ctx context.Context, m *metadata, cfg *config, code, redirectURI, verifier string) (tokenResponse, error) {
+	tr, err := p.tokenRequest(ctx, m, cfg, url.Values{
 		"grant_type":    {"authorization_code"},
 		"code":          {code},
 		"redirect_uri":  {redirectURI},
 		"code_verifier": {verifier},
+	})
+	if err == nil && tr.IDToken == "" {
+		err = errors.New("token endpoint: no id_token in the response")
 	}
+	return tr, err
+}
+
+// refresh redeems a refresh token. The ID token in the answer is optional
+// (OpenID Connect Core 1.0 section 12.2); the refresh token is the one to
+// keep from then on when the provider rotates it.
+func (p *provider) refresh(ctx context.Context, m *metadata, cfg *config, refreshToken string) (tokenResponse, error) {
+	return p.tokenRequest(ctx, m, cfg, url.Values{
+		"grant_type":    {"refresh_token"},
+		"refresh_token": {refreshToken},
+	})
+}
+
+// tokenRequest posts form to the token endpoint with client
+// authentication: client_secret_basic, or client_secret_post when the
+// provider supports only that; a public client (no secret) sends its
+// client_id alone.
+func (p *provider) tokenRequest(ctx context.Context, m *metadata, cfg *config, form url.Values) (tokenResponse, error) {
 	basic := false
 	switch {
 	case cfg.clientSecret == "":
@@ -246,11 +271,11 @@ func (p *provider) exchange(ctx context.Context, m *metadata, cfg *config, code,
 		form.Set("client_id", cfg.ClientID)
 		form.Set("client_secret", cfg.clientSecret)
 	default:
-		return "", errors.New("the provider supports neither client_secret_basic nor client_secret_post")
+		return tokenResponse{}, errors.New("the provider supports neither client_secret_basic nor client_secret_post")
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, m.TokenEndpoint, strings.NewReader(form.Encode()))
 	if err != nil {
-		return "", err
+		return tokenResponse{}, err
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("Accept", "application/json")
@@ -260,23 +285,25 @@ func (p *provider) exchange(ctx context.Context, m *metadata, cfg *config, code,
 	}
 	resp, err := p.client.Do(req)
 	if err != nil {
-		return "", fmt.Errorf("token endpoint: %w", err)
+		return tokenResponse{}, fmt.Errorf("token endpoint: %w", err)
 	}
 	defer resp.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBody))
 	if err != nil {
-		return "", fmt.Errorf("token endpoint: %w", err)
+		return tokenResponse{}, fmt.Errorf("token endpoint: %w", err)
 	}
 	var tr tokenResponse
 	jsonErr := json.Unmarshal(body, &tr)
-	if resp.StatusCode != http.StatusOK {
+	switch {
+	case resp.StatusCode == http.StatusBadRequest && tr.Error == "invalid_grant":
+		return tokenResponse{}, errInvalidGrant
+	case resp.StatusCode != http.StatusOK:
 		// Only the error code is reported; the body may echo request data.
-		return "", fmt.Errorf("token endpoint: HTTP %d %s", resp.StatusCode, safeCode(tr.Error))
+		return tokenResponse{}, fmt.Errorf("token endpoint: HTTP %d %s", resp.StatusCode, safeCode(tr.Error))
+	case jsonErr != nil:
+		return tokenResponse{}, errors.New("token endpoint: the response is not JSON")
 	}
-	if jsonErr != nil || tr.IDToken == "" {
-		return "", errors.New("token endpoint: no id_token in the response")
-	}
-	return tr.IDToken, nil
+	return tr, nil
 }
 
 // idClaims are the validated claims of an ID token.
@@ -383,6 +410,31 @@ func (p *provider) verifyIDToken(ctx context.Context, m *metadata, clientID, raw
 	got, _ := std.Nonce.(string)
 	if nonce == "" || subtle.ConstantTimeCompare([]byte(got), []byte(nonce)) != 1 {
 		return nil, errors.New("token nonce does not match")
+	}
+	return &idClaims{all: all}, nil
+}
+
+// verifyRefreshedIDToken checks an ID token from a refresh as
+// verifyIDToken does, without a nonce (OpenID Connect Core 1.0 section
+// 12.2), and that it is about sub, the user the refresh token was for.
+func (p *provider) verifyRefreshedIDToken(ctx context.Context, m *metadata, clientID, raw, sub string) (*idClaims, error) {
+	payload, err := p.verifySigned(ctx, m, raw)
+	if err != nil {
+		return nil, err
+	}
+	var std stdClaims
+	if err := json.Unmarshal(payload, &std); err != nil {
+		return nil, fmt.Errorf("token claims: %w", err)
+	}
+	var all map[string]any
+	if err := json.Unmarshal(payload, &all); err != nil {
+		return nil, fmt.Errorf("token claims: %w", err)
+	}
+	if err := std.check(m, clientID, p.now(), true); err != nil {
+		return nil, err
+	}
+	if got, _ := all["sub"].(string); got != sub {
+		return nil, errors.New("refreshed token is about another subject")
 	}
 	return &idClaims{all: all}, nil
 }
