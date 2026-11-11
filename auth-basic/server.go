@@ -98,6 +98,7 @@ func newServer(token, dataDir string) (*server, error) {
 	s.mux.HandleFunc("PUT /_kigumi/config", s.handleConfig)
 	s.mux.HandleFunc("POST /_kigumi/cap/auth.v1/authenticate", s.handleAuthenticate)
 	s.mux.HandleFunc("POST /_kigumi/cap/auth.v1/session", s.handleSession)
+	s.mux.HandleFunc("POST /_kigumi/cap/auth.v1/user", s.handleUser)
 	s.mux.HandleFunc("/", s.serveUI)
 	return s, nil
 }
@@ -230,7 +231,7 @@ func (s *server) manifest() map[string]any {
 		"ui":          map[string]any{"entry": "/login"},
 		// Core keeps the sessions this plugin signs users in to, and asks it
 		// about requests with an Authorization header (HTTP Basic).
-		"auth": map[string]any{"label": label, "icon": icon, "anonymous": false, "sessions": "core", "revalidate": revalidate},
+		"auth": map[string]any{"label": label, "icon": icon, "anonymous": false, "sessions": "core", "revalidate": revalidate, "lookup": true},
 		"configSchema": map[string]any{
 			"type":                 "object",
 			"additionalProperties": false,
@@ -313,6 +314,30 @@ func (s *server) handleSession(w http.ResponseWriter, r *http.Request) {
 	var id *identity
 	if name, ok := strings.CutPrefix(req.Sub, "user:default/"); ok {
 		if u, ok := s.store.lookup(name); ok && subtle.ConstantTimeCompare([]byte(req.ExternalID), []byte(fingerprint(s.key, u.PasswordHash))) == 1 {
+			id = &identity{Sub: u.Username, Groups: u.Groups}
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"identity": id})
+}
+
+// handleUser answers core's user lookup: who a user is now, from the users
+// file, or null when it no longer has them, which stops their API tokens.
+func (s *server) handleUser(w http.ResponseWriter, r *http.Request) {
+	if s.config() == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": map[string]string{"code": "not_configured", "message": "the plugin has not received its configuration yet"}})
+		return
+	}
+	var req struct {
+		Sub string `json:"sub"`
+	}
+	raw, err := io.ReadAll(io.LimitReader(r.Body, maxBodyBytes))
+	if err != nil || !isJSONObject(raw) || json.Unmarshal(raw, &req) != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": map[string]string{"code": "bad_request", "message": "body must be a JSON object"}})
+		return
+	}
+	var id *identity
+	if name, ok := strings.CutPrefix(req.Sub, "user:default/"); ok {
+		if u, ok := s.store.lookup(name); ok {
 			id = &identity{Sub: u.Username, Groups: u.Groups}
 		}
 	}

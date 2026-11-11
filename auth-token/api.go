@@ -243,11 +243,7 @@ func (s *server) listTokens(w http.ResponseWriter, r *http.Request, c caller, cf
 }
 
 func ownerOf(id identity) owner {
-	groups := id.Groups
-	if groups == nil {
-		groups = []string{}
-	}
-	return owner{Sub: id.Sub, Name: id.Name, Email: id.Email, Groups: groups}
+	return owner{Sub: id.Sub, Name: id.Name, Email: id.Email}
 }
 
 // readJSON decodes a JSON request body into v, or writes why it cannot.

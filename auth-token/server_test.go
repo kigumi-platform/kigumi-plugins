@@ -141,10 +141,11 @@ func TestAuthenticate(t *testing.T) {
 		t.Errorf("no header: %q", got)
 	}
 
-	// The identity is the owner as they were, groups never null.
+	// The identity is the owner, delegated: core gives it their groups and
+	// profile as it knows them now.
 	body, _ := json.Marshal(map[string]any{"method": "GET", "path": "/", "host": "h", "headers": map[string]any{"Authorization": []string{"Bearer " + tok}}})
 	rec := g.do("POST", "/_kigumi/cap/auth.v1/authenticate", string(body), nil, nil)
-	if !strings.Contains(rec.Body.String(), `"groups":["group:default/dev"]`) || !strings.Contains(rec.Body.String(), `"email":"alice@example.com"`) {
+	if !strings.Contains(rec.Body.String(), `"delegated":true`) || strings.Contains(rec.Body.String(), "groups") || strings.Contains(rec.Body.String(), "email") {
 		t.Errorf("identity %s", rec.Body)
 	}
 

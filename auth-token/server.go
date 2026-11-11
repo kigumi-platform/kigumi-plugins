@@ -268,17 +268,18 @@ func (s *server) manifest() map[string]any {
 // ---- auth.v1 ----
 
 type authIdentity struct {
-	Sub    string   `json:"sub"`
-	Groups []string `json:"groups"`
-	Name   string   `json:"name,omitempty"`
-	Email  string   `json:"email,omitempty"`
+	Sub string `json:"sub"`
+	// Delegated has core give the request the owner as it knows them now,
+	// with their current groups, and refuse it once the owner is gone or
+	// has not signed in for long.
+	Delegated bool `json:"delegated"`
+	// Credential is the token's id, so core rate-limits each token on its
+	// own, apart from its owner's browser.
+	Credential string `json:"credential"`
 	// Scopes and Permissions narrow what the token may do; core enforces
 	// them.
 	Scopes      []string `json:"scopes,omitempty"`
 	Permissions []string `json:"permissions,omitempty"`
-	// Credential is the token's id, so core rate-limits each token on its
-	// own, apart from its owner's browser.
-	Credential string `json:"credential"`
 }
 
 // handleAuthenticate recognises requests with a bearer token of this
@@ -309,11 +310,7 @@ func (s *server) handleAuthenticate(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		if rec, ok := s.store.use(tok, cleanClient(req.Client.IP, req.Client.UserAgent)); ok {
-			groups := rec.Owner.Groups
-			if groups == nil {
-				groups = []string{}
-			}
-			writeJSON(w, http.StatusOK, map[string]any{"identity": authIdentity{Sub: rec.Owner.Sub, Groups: groups, Name: rec.Owner.Name, Email: rec.Owner.Email, Scopes: rec.Scopes, Permissions: rec.Permissions, Credential: rec.ID}})
+			writeJSON(w, http.StatusOK, map[string]any{"identity": authIdentity{Sub: rec.Owner.Sub, Delegated: true, Scopes: rec.Scopes, Permissions: rec.Permissions, Credential: rec.ID}})
 			return
 		}
 	}

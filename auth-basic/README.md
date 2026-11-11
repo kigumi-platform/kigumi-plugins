@@ -8,6 +8,7 @@ Username and password sign-in for [kigumi](https://kigumi.sadman.xyz/kigumi). Go
 - **Browser sign-in,** with the session kept by kigumi itself (its `auth.sessions` settings), and **HTTP Basic** for scripts and CLIs.
 - **Brute-force protection:** a user name is locked for a minute after 5 failed attempts.
 - **Quick revocation:** changing a password or removing a user ends their sessions within 15 seconds, and group changes apply as quickly.
+- **API tokens follow the users file:** kigumi asks this plugin who a token's owner is now (auth.v1 `user`) at most hourly, so group changes and removed users reach their API tokens within the hour.
 - Passwords hashed with bcrypt.
 
 ## Quick start

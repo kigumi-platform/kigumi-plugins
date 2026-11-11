@@ -225,15 +225,12 @@ func TestManage(t *testing.T) {
 
 func TestListRefreshesOwner(t *testing.T) {
 	g := newRig(t)
-	tok, _ := g.create(alice, `{}`)
+	_, id := g.create(alice, `{}`)
 	moved := alice
-	moved.groups = []string{"group:default/ops"}
 	moved.name = "Alice Smith"
 	listOf(t, g, "/api/tokens/tokens", moved)
-	body, _ := json.Marshal(map[string]any{"method": "GET", "path": "/", "host": "h", "headers": map[string]any{"Authorization": []string{"Bearer " + tok}}})
-	rec := g.do("POST", "/_kigumi/cap/auth.v1/authenticate", string(body), nil, nil)
-	if !strings.Contains(rec.Body.String(), `"groups":["group:default/ops"]`) || !strings.Contains(rec.Body.String(), "Alice Smith") {
-		t.Errorf("identity %s", rec.Body)
+	if r, _ := g.s.store.get(id); r.Owner.Name != "Alice Smith" {
+		t.Errorf("owner %+v", r.Owner)
 	}
 }
 

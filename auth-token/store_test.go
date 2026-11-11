@@ -26,7 +26,7 @@ func testKey(seed string) hmacKey {
 }
 
 func rec(id, sub string, created time.Time, life time.Duration) *record {
-	return &record{ID: id, Hint: "kgm_" + id, Owner: owner{Sub: sub, Groups: []string{}}, Created: created, Expires: created.Add(life)}
+	return &record{ID: id, Hint: "kgm_" + id, Owner: owner{Sub: sub}, Created: created, Expires: created.Add(life)}
 }
 
 // add creates token "tok-<id>" for r.
@@ -109,10 +109,10 @@ func TestStoreSweepAndRefresh(t *testing.T) {
 	s, now := testStore(t)
 	add(s, rec("a", "user:default/alice", *now, time.Hour), 5)
 	add(s, rec("b", "user:default/alice", *now, 90*24*time.Hour), 5)
-	if err := s.refresh(owner{Sub: "user:default/alice", Name: "Alice", Groups: []string{"group:default/ops"}}); err != nil {
+	if err := s.refresh(owner{Sub: "user:default/alice", Name: "Alice"}); err != nil {
 		t.Fatal(err)
 	}
-	if r, _ := s.get("b"); r.Owner.Name != "Alice" || r.Owner.Groups[0] != "group:default/ops" {
+	if r, _ := s.get("b"); r.Owner.Name != "Alice" {
 		t.Errorf("owner %+v", r.Owner)
 	}
 	*now = now.Add(keepExpired) // a expired, kept for now

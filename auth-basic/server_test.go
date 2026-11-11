@@ -79,6 +79,7 @@ func TestTokenRequiredOnEveryPath(t *testing.T) {
 		{"PUT", "/_kigumi/config"},
 		{"POST", "/_kigumi/cap/auth.v1/authenticate"},
 		{"POST", "/_kigumi/cap/auth.v1/session"},
+		{"POST", "/_kigumi/cap/auth.v1/user"},
 		{"GET", "/auth/login"},
 		{"POST", "/auth/login"},
 		{"GET", "/auth/anything"},
@@ -342,6 +343,29 @@ func TestSessionCheck(t *testing.T) {
 		t.Errorf("bad body: %d", rec.Code)
 	}
 	if rec := newUnconfiguredEnv(t).do("POST", "/_kigumi/cap/auth.v1/session", `{}`, nil); rec.Code != 503 {
+		t.Errorf("before config: %d", rec.Code)
+	}
+}
+
+func TestUserLookup(t *testing.T) {
+	env := newTestEnv(t)
+	ask := func(sub string) (int, string) {
+		b, _ := json.Marshal(map[string]string{"sub": sub})
+		rec := env.do("POST", "/_kigumi/cap/auth.v1/user", string(b), nil)
+		return rec.Code, strings.TrimSpace(rec.Body.String())
+	}
+	if code, body := ask("user:default/alice"); code != 200 || body != `{"identity":{"sub":"alice","groups":["dev"]}}` {
+		t.Fatalf("%d %s", code, body)
+	}
+	for _, sub := range []string{"user:default/nobody", "user:other/alice", "alice", ""} {
+		if code, body := ask(sub); code != 200 || body != `{"identity":null}` {
+			t.Errorf("%q: %d %s", sub, code, body)
+		}
+	}
+	if rec := env.do("POST", "/_kigumi/cap/auth.v1/user", `[]`, nil); rec.Code != 400 {
+		t.Errorf("bad body: %d", rec.Code)
+	}
+	if rec := newUnconfiguredEnv(t).do("POST", "/_kigumi/cap/auth.v1/user", `{}`, nil); rec.Code != 503 {
 		t.Errorf("before config: %d", rec.Code)
 	}
 }

@@ -77,10 +77,12 @@ Without a `permission.v1` provider, everyone who signs in, except guests, has `a
 
 ## Groups and leavers
 
-A token acts as its owner with the owner's groups. Where those groups come from depends on kigumi's `auth.users` setting:
+A token acts as its owner with the owner's groups as they are now, not as they were when the token was made. The plugin keeps no groups: core gives each token request its owner as it knows them.
 
 - **`auth.users: catalog` (recommended).** Core reads the owner's groups from the catalog on every request. Group changes apply to tokens at once. A person removed from the catalog loses access with all their tokens.
-- **`auth.users: auth`.** The plugin remembers the groups the owner had when they last opened the API tokens page. Changes made at your identity provider reach tokens only when the owner opens that page again. Someone who leaves keeps working tokens until they expire. Revoke their tokens from **API tokens** under Administration, or call `DELETE /api/tokens/tokens?user=<ref>` from your offboarding process.
+- **`auth.users: auth`.** Core uses the groups from the owner's latest signed-in request. When the owner's sign-in plugin can say who a user is now (manifest `auth.lookup`, as auth-basic does), core asks it once what it knows is an hour old (`auth.credentials.ownerRefresh`): group changes reach tokens within the hour, and a user the plugin no longer knows has their tokens refused within the hour too.
+
+Either way, a token stops working (`401 reauthentication_required`) when its owner was neither seen signed in nor confirmed by their sign-in plugin for 30 days (`auth.credentials.ownerMaxIdle`), so someone who leaves loses their tokens without anyone revoking them. A token also works only once its owner has signed in since kigumi started keeping track. To cut someone off at once, revoke their tokens from **API tokens** under Administration, or call `DELETE /api/tokens/tokens?user=<ref>` from your offboarding process.
 
 ## When a token leaks
 

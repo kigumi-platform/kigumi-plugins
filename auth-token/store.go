@@ -30,13 +30,13 @@ var (
 	errNotFound = errors.New("no such token")
 )
 
-// owner is the user a token acts as, as they were when they last used
-// this plugin's pages. Core resolves groups again with auth.users: catalog.
+// owner is the user a token acts as. Name and email, as they were when the
+// owner last used this plugin's pages, are for lists only: core gives a
+// token's requests its owner's groups and profile as it knows them now.
 type owner struct {
-	Sub    string   `json:"sub"`
-	Name   string   `json:"name,omitempty"`
-	Email  string   `json:"email,omitempty"`
-	Groups []string `json:"groups"`
+	Sub   string `json:"sub"`
+	Name  string `json:"name,omitempty"`
+	Email string `json:"email,omitempty"`
 }
 
 // record is one token as kept: never the token itself, only its HMAC.
@@ -316,13 +316,13 @@ func (s *store) list(match func(*record) bool) []record {
 	return out
 }
 
-// refresh updates the name, email and groups of o.Sub's tokens to o's.
+// refresh updates the name and email of o.Sub's tokens to o's.
 func (s *store) refresh(o owner) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	changed := false
 	for _, r := range s.byID {
-		if r.Owner.Sub == o.Sub && (r.Owner.Name != o.Name || r.Owner.Email != o.Email || !slices.Equal(r.Owner.Groups, o.Groups)) {
+		if r.Owner.Sub == o.Sub && (r.Owner.Name != o.Name || r.Owner.Email != o.Email) {
 			r.Owner = o
 			changed = true
 		}
