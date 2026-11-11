@@ -89,4 +89,5 @@ A token acts as its owner with the owner's groups. Where those groups come from 
 - Making and revoking tokens works only from kigumi's own pages, checked by `Sec-Fetch-Site` or `Origin`, or from outside a browser.
 - The plugin logs every token made, renamed and revoked, with `audit=true`, the token's id and name (old and new for a rename), its owner and who acted. It never logs the token itself.
 - Last use is recorded to the minute and saved every minute, with the address and User-Agent it came from, as core saw them. The list shows them, so an owner can spot a token used from somewhere unexpected. Behind a proxy the address is the proxy's: core trusts no forwarding header. The address is personal data; it is kept only for the last use and goes when the token does.
+- kigumi rate-limits each token on its own (core's `server.rateLimit.user`), apart from its owner's browser, so a runaway script gets `429 rate_limited` without locking its owner out.
 - For CI, give each pipeline its own named token with a short lifetime. Make it read only when it only reads.

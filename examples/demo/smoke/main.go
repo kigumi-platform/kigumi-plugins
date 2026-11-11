@@ -279,6 +279,38 @@ func apiTokens(alice, bob, guest *user) {
 	tool.postJSON("/api/tokens/tokens", map[string]any{}, http.StatusForbidden)
 	tool.get("/api/tokens/tokens", http.StatusForbidden)
 
+	// Each token has its own rate limit: one run wild is refused with 429,
+	// and its owner's browser is not.
+	var hot struct {
+		Token string `json:"token"`
+		Item  struct {
+			ID string `json:"id"`
+		} `json:"item"`
+	}
+	if b := bob.postJSON("/api/tokens/tokens", map[string]any{"name": "smoke rate limit", "expiresInDays": 1}, http.StatusCreated); b != nil && json.Unmarshal(b, &hot) == nil {
+		limited := false
+		for range 2000 {
+			req, _ := http.NewRequest(http.MethodGet, base+"/_kigumi/me", nil)
+			req.Header.Set("Authorization", "Bearer "+hot.Token)
+			resp, err := http.DefaultClient.Do(req)
+			if err != nil {
+				break
+			}
+			resp.Body.Close()
+			if resp.StatusCode == http.StatusTooManyRequests {
+				limited = resp.Header.Get("Retry-After") != ""
+				break
+			}
+		}
+		if !limited {
+			fail(bob, http.MethodGet, "/_kigumi/me", "a token was never rate-limited, or without Retry-After")
+		}
+		bob.get("/_kigumi/me")
+		bob.do(http.MethodDelete, "/api/tokens/tokens/"+hot.Item.ID, "", nil, http.StatusNoContent)
+	} else {
+		fail(bob, http.MethodPost, "/api/tokens/tokens", "no token made")
+	}
+
 	// A read-only token reads, and is refused anything else by core.
 	var ro struct {
 		Token string `json:"token"`

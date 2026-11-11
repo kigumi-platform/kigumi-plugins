@@ -269,6 +269,9 @@ type authIdentity struct {
 	Name     string   `json:"name,omitempty"`
 	Email    string   `json:"email,omitempty"`
 	ReadOnly bool     `json:"readOnly,omitempty"` // core then allows only GET and HEAD
+	// Credential is the token's id, so core rate-limits each token on its
+	// own, apart from its owner's browser.
+	Credential string `json:"credential"`
 }
 
 // handleAuthenticate recognises requests with a bearer token of this
@@ -303,7 +306,7 @@ func (s *server) handleAuthenticate(w http.ResponseWriter, r *http.Request) {
 			if groups == nil {
 				groups = []string{}
 			}
-			writeJSON(w, http.StatusOK, map[string]any{"identity": authIdentity{Sub: rec.Owner.Sub, Groups: groups, Name: rec.Owner.Name, Email: rec.Owner.Email, ReadOnly: rec.ReadOnly}})
+			writeJSON(w, http.StatusOK, map[string]any{"identity": authIdentity{Sub: rec.Owner.Sub, Groups: groups, Name: rec.Owner.Name, Email: rec.Owner.Email, ReadOnly: rec.ReadOnly, Credential: rec.ID}})
 			return
 		}
 	}

@@ -357,7 +357,7 @@ func TestReadOnly(t *testing.T) {
 			"headers": map[string]any{"Authorization": []string{"Bearer " + tok}}})
 		return g.do("POST", "/_kigumi/cap/auth.v1/authenticate", string(body), nil, nil).Body.String()
 	}
-	if a := answer(ro); !strings.Contains(a, `"readOnly":true`) || !strings.Contains(a, alice.sub) {
+	if a := answer(ro); !strings.Contains(a, `"readOnly":true`) || !strings.Contains(a, alice.sub) || !strings.Contains(a, `"credential":"`+roID+`"`) {
 		t.Errorf("read-only: %s", a)
 	}
 	if a := answer(rw); strings.Contains(a, "readOnly") {
