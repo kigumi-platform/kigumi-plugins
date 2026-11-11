@@ -21,12 +21,16 @@ const icon = (name) => {
   return svg;
 };
 
+const shell = document.querySelector("kigumi-shell");
 const status = document.getElementById("status");
 const list = document.getElementById("logins");
 const say = (text) => {
   status.textContent = text;
   status.hidden = false;
 };
+// The card is hidden (aria-busy) until there is something to choose, so it
+// appears whole; it stays hidden while a redirect is on its way.
+const ready = () => shell.removeAttribute("aria-busy");
 
 let me = null;
 try {
@@ -38,6 +42,7 @@ try {
 }
 
 if (!me || typeof me !== "object") {
+  ready();
   say("Sign-in is unavailable right now. ");
   const retry = document.createElement("a");
   retry.href = location.pathname + location.search;
@@ -53,6 +58,7 @@ if (!me || typeof me !== "object") {
   } else if (logins.length === 1) {
     location.replace(withNext(logins[0].href));
   } else if (logins.length === 0) {
+    ready();
     say("No sign-in methods are configured.");
   } else {
     // The first way in stands out; guest access comes last, set apart.
@@ -76,5 +82,6 @@ if (!me || typeof me !== "object") {
     }
     guests.forEach((l) => add(l, members.length ? "guest" : ""));
     list.hidden = false;
+    ready();
   }
 }

@@ -25,7 +25,7 @@ func TestLoginChooser(t *testing.T) {
 	for _, want := range []string{
 		"<!doctype html>", `lang="en"`, `name="viewport"`,
 		"/_kigumi/ui/kit.css", `<script type="module" blocking="render" src="/_kigumi/ui/shell.js"></script>`,
-		"<kigumi-shell bare>", "</kigumi-shell>", "<title>Sign in · Acme &lt;Platform&gt;</title>",
+		`<kigumi-shell bare aria-busy="true">`, "</kigumi-shell>", "<title>Sign in · Acme &lt;Platform&gt;</title>",
 		`id="logins"`, `role="status"`, `aria-live="polite"`, "<noscript>",
 		"<script type=\"module\">" + loginJS + "</script>",
 	} {
@@ -68,7 +68,7 @@ func TestLoginChooserMounts(t *testing.T) {
 		{"/home/login", "/iam", 404, false},
 	} {
 		rec := do(s, "GET", c.path, "", "X-Forwarded-Prefix", c.prefix)
-		if rec.Code != c.code || strings.Contains(rec.Body.String(), "<kigumi-shell bare>") != c.chooser {
+		if rec.Code != c.code || strings.Contains(rec.Body.String(), `<kigumi-shell bare aria-busy="true">`) != c.chooser {
 			t.Errorf("GET %s prefix %q: %d, want %d (chooser %v)", c.path, c.prefix, rec.Code, c.code, c.chooser)
 		}
 	}
