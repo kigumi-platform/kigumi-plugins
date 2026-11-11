@@ -121,11 +121,24 @@ function icon(id) {
   return svg;
 }
 
+// accessBadge marks a token limited to reading, or to some plugins or
+// permissions; a full-access token has none.
+function accessBadge(it) {
+  const scopes = Array.isArray(it.scopes) ? it.scopes : [], perms = Array.isArray(it.permissions) ? it.permissions : [];
+  if (!scopes.length && !perms.length) return null;
+  if (scopes.length === 1 && scopes[0] === "*:read" && !perms.length) {
+    return el("span", { class: "k-badge", title: "Can look things up but not change anything" }, "Read only");
+  }
+  const title = [scopes.length ? "Plugins: " + scopes.join(", ") : "", perms.length ? "Permissions: " + perms.join(", ") : ""]
+    .filter(Boolean).join("\n");
+  return el("span", { class: "k-badge", title }, "Limited");
+}
+
 // nameCell shows a token's name, with a pencil to rename it on the user's
 // own tokens.
 function nameCell(it, reload) {
   const name = it.name ? el("span", {}, String(it.name)) : el("span", { class: "k-muted" }, "Unnamed");
-  const badge = it.readOnly ? el("span", { class: "k-badge", title: "Can look things up but not change anything" }, "Read only") : null;
+  const badge = accessBadge(it);
   if (ALL) return el("td", {}, el("div", { class: "name" }, name, badge));
   const cell = el("td", {});
   const edit = el("button", { type: "button", class: "edit",
@@ -249,23 +262,118 @@ function setupMine(first) {
     created.hidden = true;
     form.elements.name.focus();
   });
-  $("cancel").addEventListener("click", () => { form.hidden = true; form.reset(); });
+  $("cancel").addEventListener("click", () => { form.hidden = true; form.reset(); $("custom").hidden = true; });
+  for (const radio of form.elements.access) {
+    radio.addEventListener("change", () => {
+      $("custom").hidden = form.elements.access.value !== "custom";
+      if (!$("custom").hidden) loadChoices();
+    });
+  }
   form.addEventListener("submit", async (ev) => {
     ev.preventDefault();
     const btn = form.querySelector("button[type=submit]");
     btn.disabled = true;
-    const r = await api("POST", "", { name: form.elements.name.value.trim(), expiresInDays: Number(select.value),
-      readOnly: form.elements.readOnly.checked });
+    const access = chosenAccess(form);
+    if (!access) { btn.disabled = false; return; }
+    const r = await api("POST", "", { name: form.elements.name.value.trim(), expiresInDays: Number(select.value), ...access });
     btn.disabled = false;
     if (r.status !== 201 || typeof r.body?.token !== "string") { failed(r); return; }
     form.hidden = true;
     form.reset();
+    $("custom").hidden = true;
     $("secret").textContent = r.body.token;
     $("example").textContent = "curl -H 'Authorization: Bearer " + r.body.token + "' " + location.origin + "/_kigumi/me";
     created.hidden = false;
     created.scrollIntoView({ block: "nearest" });
     load();
   });
+}
+
+// The levels a token may have on a plugin, as scope suffixes.
+const LEVELS = [["", "None"], ["read", "Read"], ["write", "Read and write"]];
+
+let choices = null; // the custom access choices, once loaded
+
+// loadChoices fills the custom access choices: the plugins with an API the
+// user may use, kigumi's own, and the permissions the user may limit a
+// token to. A failure leaves the choice to try again.
+async function loadChoices() {
+  if (choices) return choices;
+  const body = $("custom").querySelector("tbody");
+  body.replaceChildren(el("tr", {}, el("td", { colspan: "2", class: "k-muted" }, "Loading…")));
+  const [apis, access] = await Promise.all([
+    fetch("/_kigumi/apis", { headers: { Accept: "application/json" } }).then((r) => r.ok ? r.json() : null).catch(() => null),
+    api("GET", "/access"),
+  ]);
+  if (!Array.isArray(apis?.items) || access.status !== 200) {
+    body.replaceChildren(el("tr", {}, el("td", { colspan: "2", class: "k-muted" }, "Cannot load the plugins now. Pick Custom again to retry.")));
+    return null;
+  }
+  const plugins = new Map();
+  for (const d of apis.items) {
+    if (typeof d.plugin !== "string" || d.group === "core" || d.base === "/api" + PREFIX) continue;
+    if (!plugins.has(d.plugin) || d.group === "plugin") plugins.set(d.plugin, String(d.title || d.plugin));
+  }
+  const rows = [...plugins].sort((a, b) => a[1].localeCompare(b[1]));
+  rows.push(["core", "Kigumi", "Your sign-in sessions"], ["*", "Everything else", "Every other plugin, and any added later"]);
+  body.replaceChildren(...rows.map(([name, title, note]) => el("tr", {},
+    el("td", {}, title, el("span", { class: "k-muted" }, note || name)),
+    el("td", {}, el("select", { "data-plugin": name, "aria-label": "Access to " + title },
+      ...LEVELS.map(([v, label]) => el("option", { value: v }, label)))))));
+
+  const perms = Array.isArray(access.body?.permissions) ? access.body.permissions : null;
+  const box = $("perms");
+  box.hidden = !perms?.length;
+  if (perms?.length) {
+    const groups = new Map();
+    for (const p of perms) {
+      if (!groups.has(p.plugin)) groups.set(p.plugin, []);
+      groups.get(p.plugin).push(p);
+    }
+    const list = box.querySelector(".perm-list");
+    list.replaceChildren(...[...groups].sort((a, b) => a[0].localeCompare(b[0])).flatMap(([plugin, ps]) => [
+      el("h3", {}, plugins.get(plugin) || String(plugin)),
+      ...ps.map((p) => el("label", { "data-search": (p.name + " " + p.description).toLowerCase() },
+        el("input", { type: "checkbox", value: String(p.name) }),
+        el("span", {}, String(p.description || p.name), " ", el("code", {}, String(p.name)),
+          p.some ? el("span", { class: "k-muted" }, " — only where you have it") : null))),
+    ]));
+    const filter = box.querySelector("input[type=search]");
+    filter.addEventListener("input", () => {
+      const q = filter.value.trim().toLowerCase();
+      for (const l of list.querySelectorAll("label")) l.hidden = Boolean(q) && !l.dataset.search.includes(q);
+      for (const h of list.querySelectorAll("h3")) {
+        let n = h.nextElementSibling, any = false;
+        for (; n && n.tagName === "LABEL"; n = n.nextElementSibling) any ||= !n.hidden;
+        h.hidden = !any;
+      }
+    });
+  }
+  choices = { max: access.body.maxScopes };
+  return choices;
+}
+
+// chosenAccess answers the scopes and permissions the form asks for, or
+// says why it cannot and answers null.
+function chosenAccess(form) {
+  switch (form.elements.access.value) {
+    case "read": return { scopes: ["*:read"] };
+    case "custom": break;
+    default: return {};
+  }
+  if (!choices) { shell.notify("The plugins have not loaded yet.", "error"); return null; }
+  const scopes = [...$("custom").querySelectorAll("select[data-plugin]")]
+    .filter((s) => s.value).map((s) => s.dataset.plugin + ":" + s.value);
+  const permissions = [...$("perms").querySelectorAll(".perm-list input:checked")].map((c) => c.value);
+  if (!scopes.length && !permissions.length) {
+    shell.notify("Choose what the token may reach, or pick Full access.", "error");
+    return null;
+  }
+  if (scopes.length > choices.max || permissions.length > choices.max) {
+    shell.notify("A token takes at most " + choices.max + " plugins and " + choices.max + " permissions.", "error");
+    return null;
+  }
+  return { scopes, permissions };
 }
 
 // ---- every user's tokens ----
@@ -287,6 +395,7 @@ function setupLookup() {
         ...row("Owner", String(it.owner?.name ? it.owner.name + " (" + it.owner.sub + ")" : it.owner?.sub || "")),
         ...row("Name", it.name ? String(it.name) : el("span", { class: "k-muted" }, "Unnamed")),
         ...row("Token", el("code", {}, String(it.hint) + "…")),
+        ...row("Access", accessBadge(it) || "Full access"),
         ...row("Expires", expiry(it)),
         ...row("Last used", lastUsed(it))),
       el("button", { type: "button", class: "danger", onclick: () => revoke(it, () => {

@@ -99,7 +99,25 @@ paths:
               properties:
                 name: { type: string, maxLength: 64, description: What the token is for; optional. }
                 expiresInDays: { type: integer, minimum: 1, description: "Default the plugin's defaultLifetimeDays; at most its maxLifetimeDays." }
-                readOnly: { type: boolean, default: false, description: "The token may only read: kigumi refuses it anything but GET and HEAD (403 read_only)." }
+                scopes:
+                  type: array
+                  maxItems: 50
+                  items: { type: string, pattern: "^(\\*|[a-z][a-z0-9-]{0,62}):(read|write)$", examples: ["catalog:read", "workflows:write", "*:read"] }
+                  description: >
+                    The plugins the token may call: `<plugin>:read` allows
+                    GET and HEAD, `<plugin>:write` anything; `*` is every
+                    plugin and `core` kigumi's own API. kigumi refuses the
+                    token anything else (403 insufficient_scope). Empty or
+                    absent: every plugin. Fixed once made.
+                permissions:
+                  type: array
+                  maxItems: 50
+                  items: { type: string, examples: [catalog.entity.read] }
+                  description: >
+                    The only permissions any check may allow the token, from
+                    GET /tokens/access; it never gets more than its owner.
+                    Only with a permission plugin. Empty or absent: every
+                    permission its owner has. Fixed once made.
       responses:
         "201":
           description: The token and its listing.
@@ -112,7 +130,7 @@ paths:
                   token: { type: string, examples: ["kgm_..."] }
                   item: { $ref: "#/components/schemas/Token" }
         "400":
-          description: A malformed body, name or lifetime (bad_request).
+          description: A malformed body, name, lifetime, scope or permission (bad_request).
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
@@ -151,6 +169,39 @@ paths:
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
         "500": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+  /tokens/access:
+    get:
+      operationId: tokenAccessOptions
+      summary: What a new token may be limited to
+      description: >
+        The permissions the caller may limit a new token to: those the
+        plugins declare that the caller holds, and those that apply to
+        resources (some, as the caller may hold them for some resources
+        only). permissions is null without a permission plugin, when tokens
+        cannot be limited by permission. Scopes may name any plugin.
+      responses:
+        "200":
+          description: The options.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [permissions, maxScopes]
+                properties:
+                  maxScopes: { type: integer, description: The most scopes, and the most permissions, a token takes. }
+                  permissions:
+                    type: [array, "null"]
+                    items:
+                      type: object
+                      required: [name, description, plugin]
+                      properties:
+                        name: { type: string, examples: [catalog.entity.read] }
+                        description: { type: string }
+                        plugin: { type: string, description: The plugin that declares it; kigumi for kigumi's own. }
+                        some: { type: boolean, description: The caller holds it for some resources only, or none yet. }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }
   /tokens/lookup:
     post:
@@ -314,7 +365,7 @@ components:
             message: { type: string }
     Token:
       type: object
-      required: [id, name, hint, created, expires, lastUsed, expired, readOnly]
+      required: [id, name, hint, created, expires, lastUsed, expired, scopes, permissions]
       properties:
         id: { type: string }
         name: { type: string, description: Empty when it has none. }
@@ -335,7 +386,8 @@ components:
             ip: { type: string, examples: [192.0.2.7] }
             userAgent: { type: string, maxLength: 256, examples: [curl/8.5.0] }
         expired: { type: boolean, description: Expired tokens stay listed for 30 days. }
-        readOnly: { type: boolean, description: The token may only read (GET and HEAD). }
+        scopes: { type: array, items: { type: string }, description: "The plugins it may read or write; empty for every plugin." }
+        permissions: { type: array, items: { type: string }, description: "The only permissions it may be allowed; empty for every permission its owner has." }
         owner:
           type: object
           description: In lists of other users' tokens.

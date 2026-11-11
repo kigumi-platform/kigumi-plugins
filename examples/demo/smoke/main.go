@@ -318,11 +318,11 @@ func apiTokens(alice, bob, guest *user) {
 			ID string `json:"id"`
 		} `json:"item"`
 	}
-	if b := bob.postJSON("/api/tokens/tokens", map[string]any{"name": "smoke read-only", "expiresInDays": 1, "readOnly": true}, http.StatusCreated); b != nil && json.Unmarshal(b, &ro) == nil {
+	if b := bob.postJSON("/api/tokens/tokens", map[string]any{"name": "smoke read-only", "expiresInDays": 1, "scopes": []string{"*:read"}}, http.StatusCreated); b != nil && json.Unmarshal(b, &ro) == nil {
 		reader := newUser("bob's read-only tool")
 		reader.bearer = ro.Token
 		reader.get("/api/_cap/catalog.v1/entities")
-		if b := reader.postJSON("/api/workflows/workflows", map[string]any{}, http.StatusForbidden); !strings.Contains(string(b), `"read_only"`) {
+		if b := reader.postJSON("/api/workflows/workflows", map[string]any{}, http.StatusForbidden); !strings.Contains(string(b), `"insufficient_scope"`) {
 			fail(reader, http.MethodPost, "/api/workflows/workflows", "not refused as read-only: "+string(b))
 		}
 		// Anyone holding a token may revoke it, without signing in, as a
@@ -334,6 +334,50 @@ func apiTokens(alice, bob, guest *user) {
 		reader.get("/api/_cap/catalog.v1/entities", http.StatusUnauthorized)
 	} else {
 		fail(bob, http.MethodPost, "/api/tokens/tokens", "no read-only token made")
+	}
+
+	// A token limited to one plugin is refused the others; one limited to
+	// a permission other than catalog.entity.read sees no entities, though
+	// its owner does.
+	var opts struct {
+		Permissions []struct {
+			Name string `json:"name"`
+		} `json:"permissions"`
+	}
+	other := ""
+	if bob.getJSON("/api/tokens/tokens/access", &opts) {
+		for _, p := range opts.Permissions {
+			if p.Name != "catalog.entity.read" {
+				other = p.Name
+				break
+			}
+		}
+	}
+	if other == "" {
+		fail(bob, http.MethodGet, "/api/tokens/tokens/access", "no permission to limit a token to")
+	}
+	var limited struct {
+		Token string `json:"token"`
+	}
+	if b := bob.postJSON("/api/tokens/tokens", map[string]any{"name": "smoke limited", "expiresInDays": 1, "scopes": []string{"catalog:read"}, "permissions": []string{other}}, http.StatusCreated); b != nil && json.Unmarshal(b, &limited) == nil {
+		tool := newUser("bob's catalog tool")
+		tool.bearer = limited.Token
+		if b := tool.get("/api/workflows/workflows", http.StatusForbidden); !strings.Contains(string(b), "workflows:read") {
+			fail(tool, http.MethodGet, "/api/workflows/workflows", "not refused for scope: "+string(b))
+		}
+		var seen struct {
+			Items []json.RawMessage `json:"items"`
+		}
+		if tool.getJSON("/api/_cap/catalog.v1/entities", &seen) && len(seen.Items) != 0 {
+			fail(tool, http.MethodGet, "/api/_cap/catalog.v1/entities", "entities seen without catalog.entity.read")
+		}
+		if bob.getJSON("/api/_cap/catalog.v1/entities", &seen) && len(seen.Items) == 0 {
+			fail(bob, http.MethodGet, "/api/_cap/catalog.v1/entities", "bob sees no entities")
+		}
+		anon := newUser("secret scanner")
+		anon.postJSON("/api/tokens/revoke", map[string]any{"tokens": []string{limited.Token}})
+	} else {
+		fail(bob, http.MethodPost, "/api/tokens/tokens", "no limited token made")
 	}
 
 	type token struct {

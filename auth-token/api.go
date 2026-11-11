@@ -21,16 +21,17 @@ const maxNameLen = 64
 
 // item is a token as the API shows it: never the token itself.
 type item struct {
-	ID       string     `json:"id"`
-	Name     string     `json:"name"`
-	Hint     string     `json:"hint"`
-	Created  time.Time  `json:"created"`
-	Expires  time.Time  `json:"expires"`
-	LastUsed *time.Time `json:"lastUsed"`
-	LastFrom *client    `json:"lastFrom,omitempty"` // where it was last used from, when known
-	Expired  bool       `json:"expired"`
-	ReadOnly bool       `json:"readOnly"`
-	Owner    *itemOwner `json:"owner,omitempty"` // in lists of other users' tokens
+	ID          string     `json:"id"`
+	Name        string     `json:"name"`
+	Hint        string     `json:"hint"`
+	Created     time.Time  `json:"created"`
+	Expires     time.Time  `json:"expires"`
+	LastUsed    *time.Time `json:"lastUsed"`
+	LastFrom    *client    `json:"lastFrom,omitempty"` // where it was last used from, when known
+	Expired     bool       `json:"expired"`
+	Scopes      []string   `json:"scopes"`          // empty: every plugin
+	Permissions []string   `json:"permissions"`     // empty: every permission its owner has
+	Owner       *itemOwner `json:"owner,omitempty"` // in lists of other users' tokens
 }
 
 type itemOwner struct {
@@ -40,7 +41,8 @@ type itemOwner struct {
 }
 
 func (s *server) item(r record, withOwner bool) item {
-	it := item{ID: r.ID, Name: r.Name, Hint: r.Hint, Created: r.Created, Expires: r.Expires, Expired: r.expired(s.now()), ReadOnly: r.ReadOnly}
+	it := item{ID: r.ID, Name: r.Name, Hint: r.Hint, Created: r.Created, Expires: r.Expires, Expired: r.expired(s.now()),
+		Scopes: orEmpty(r.Scopes), Permissions: orEmpty(r.Permissions)}
 	if !r.LastUsed.IsZero() {
 		t := r.LastUsed
 		it.LastUsed = &t
@@ -53,6 +55,14 @@ func (s *server) item(r record, withOwner bool) item {
 		it.Owner = &itemOwner{Sub: r.Owner.Sub, Name: r.Owner.Name, Email: r.Owner.Email}
 	}
 	return it
+}
+
+// orEmpty answers l, or an empty list for nil.
+func orEmpty(l []string) []string {
+	if l == nil {
+		return []string{}
+	}
+	return l
 }
 
 // caller is the signed-in user of a management request.
@@ -151,6 +161,8 @@ func (s *server) serveAPI(w http.ResponseWriter, r *http.Request, rest string) {
 		s.revokeUser(w, r, c)
 	case strings.HasPrefix(rest, "/") && !strings.Contains(rest[1:], "/") && r.Method == http.MethodDelete:
 		s.revokeToken(w, r, c, rest[1:])
+	case rest == "/access" && r.Method == http.MethodGet:
+		s.accessOptions(w, r, c)
 	case rest == "/lookup" && r.Method == http.MethodPost:
 		s.lookupToken(w, r, c)
 	case strings.HasPrefix(rest, "/") && !strings.Contains(rest[1:], "/") && r.Method == http.MethodPatch:
@@ -277,9 +289,10 @@ func (s *server) createToken(w http.ResponseWriter, r *http.Request, c caller, c
 		return
 	}
 	var in struct {
-		Name          string `json:"name"`
-		ExpiresInDays *int   `json:"expiresInDays"`
-		ReadOnly      bool   `json:"readOnly"`
+		Name          string   `json:"name"`
+		ExpiresInDays *int     `json:"expiresInDays"`
+		Scopes        []string `json:"scopes"`
+		Permissions   []string `json:"permissions"`
 	}
 	if !readJSON(w, r, &in) {
 		return
@@ -296,6 +309,10 @@ func (s *server) createToken(w http.ResponseWriter, r *http.Request, c caller, c
 		writeError(w, http.StatusBadRequest, "bad_request", "a token lasts 1 to "+strconv.Itoa(cfg.MaxLifetimeDays)+" days")
 		return
 	}
+	scopes, perms, ok := s.checkAccess(w, r, c, in.Scopes, in.Permissions)
+	if !ok {
+		return
+	}
 	tok, err := newToken()
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "internal", "cannot make a token")
@@ -307,7 +324,7 @@ func (s *server) createToken(w http.ResponseWriter, r *http.Request, c caller, c
 		return
 	}
 	now := s.now().UTC().Truncate(time.Second)
-	rec := &record{ID: id, Hint: tok[:hintLen], Name: name, ReadOnly: in.ReadOnly, Owner: ownerOf(c.id),
+	rec := &record{ID: id, Hint: tok[:hintLen], Name: name, Scopes: scopes, Permissions: perms, Owner: ownerOf(c.id),
 		Created: now, Expires: now.Add(time.Duration(days) * 24 * time.Hour)}
 	switch err := s.store.create(rec, tok, cfg.MaxPerUser); {
 	case errors.Is(err, errTooMany):
@@ -318,7 +335,7 @@ func (s *server) createToken(w http.ResponseWriter, r *http.Request, c caller, c
 		writeError(w, http.StatusInternalServerError, "internal", "cannot save the token")
 		return
 	}
-	slog.InfoContext(r.Context(), "API token created", "audit", true, "token", rec.ID, "name", rec.Name, "readOnly", rec.ReadOnly, "owner", rec.Owner.Sub, "expires", rec.Expires)
+	slog.InfoContext(r.Context(), "API token created", "audit", true, "token", rec.ID, "name", rec.Name, "scopes", rec.Scopes, "permissions", rec.Permissions, "owner", rec.Owner.Sub, "expires", rec.Expires)
 	writeJSON(w, http.StatusCreated, map[string]any{"token": tok, "item": s.item(*rec, false)})
 }
 

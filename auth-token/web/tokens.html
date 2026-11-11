@@ -28,7 +28,22 @@
     background: none; border: 0; color: var(--k-muted); cursor: pointer; border-radius: var(--k-radius); }
   .name .edit:hover { color: inherit; background: var(--k-soft); }
   .name .edit svg { width: 0.95rem; height: 0.95rem; }
-  #create .check { display: flex; gap: 0.5rem; align-items: center; margin-top: 0.75rem; font-weight: normal; }
+  #create .check { display: flex; gap: 0.5rem; align-items: center; margin-top: 0.5rem; font-weight: normal; }
+  #create .access { border: 0; padding: 0; margin: 0.75rem 0 0; min-width: 0; }
+  #create .access legend { padding: 0; font-weight: 600; }
+  #custom { margin: 0.5rem 0 0 1.6rem; }
+  #custom > p { margin: 0 0 0.5rem; font-size: 0.85rem; }
+  #custom table { width: 100%; }
+  #custom td select { width: auto; }
+  #custom td .k-muted { display: block; font-size: 0.8rem; }
+  #perms { margin-top: 1rem; }
+  #perms > p { margin: 0 0 0.5rem; }
+  #perms input[type=search] { width: 100%; margin-bottom: 0.5rem; }
+  .perm-list { max-height: 16rem; overflow: auto; border: 1px solid var(--k-line); border-radius: var(--k-radius); padding: 0.25rem 0.75rem 0.5rem; }
+  .perm-list h3 { font-size: 0.8rem; color: var(--k-muted); margin: 0.6rem 0 0.1rem; text-transform: uppercase; letter-spacing: 0.03em; }
+  .perm-list label { display: flex; gap: 0.5rem; align-items: baseline; font-weight: normal; margin: 0.2rem 0; }
+  .perm-list label code { font-size: 0.8rem; }
+  .perm-list label .k-muted { font-size: 0.8rem; }
   #lookup input { flex: 1 1 24rem; }
   #filter input[name=q] { flex: 0 1 14rem; }
   .more { justify-content: center; margin-top: 1rem; }
@@ -76,7 +91,24 @@
         <label>Expires in
           <select name="days"></select></label>
       </div>
-      <label class="check"><input type="checkbox" name="readOnly"> Read only <span class="k-muted">— can look things up but not change anything</span></label>
+      <fieldset class="access">
+        <legend>Access</legend>
+        <label class="check"><input type="radio" name="access" value="full" checked> Full access <span class="k-muted">— everything you can do</span></label>
+        <label class="check"><input type="radio" name="access" value="read"> Read only <span class="k-muted">— can look things up but not change anything</span></label>
+        <label class="check"><input type="radio" name="access" value="custom"> Custom <span class="k-muted">— choose the plugins, and optionally the permissions</span></label>
+        <div id="custom" hidden>
+          <p class="k-muted">Read lets the token look things up; write lets it change them too. The token never does more than you may.</p>
+          <table class="scopes">
+            <thead><tr><th>Plugin</th><th>Access</th></tr></thead>
+            <tbody></tbody>
+          </table>
+          <div id="perms" hidden>
+            <p><strong>Permissions</strong> <span class="k-muted">(optional) — tick some to allow only those; none ticked allows all of yours</span></p>
+            <input type="search" placeholder="Filter permissions" aria-label="Filter permissions" autocomplete="off">
+            <div class="perm-list"></div>
+          </div>
+        </div>
+      </fieldset>
       <div class="k-toolbar">
         <button type="submit">Create token</button>
         <button type="button" class="secondary" id="cancel">Cancel</button>

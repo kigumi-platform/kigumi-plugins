@@ -351,26 +351,82 @@ func TestLastFrom(t *testing.T) {
 	}
 }
 
-func TestReadOnly(t *testing.T) {
+func TestScopes(t *testing.T) {
 	g := newRig(t)
-	ro, roID := g.create(alice, `{"name":"dashboards","readOnly":true}`)
-	rw, _ := g.create(alice, `{}`)
+	ro, roID := g.create(alice, `{"name":"dashboards","scopes":["*:read"]}`)
+	scoped, scopedID := g.create(alice, `{"scopes":["workflows:write","catalog:read","catalog:read","core:read"]}`)
+	full, _ := g.create(alice, `{}`)
 	answer := func(tok string) string {
 		body, _ := json.Marshal(map[string]any{"method": "GET", "path": "/api/x", "host": "kigumi.example.com",
 			"headers": map[string]any{"Authorization": []string{"Bearer " + tok}}})
 		return g.do("POST", "/_kigumi/cap/auth.v1/authenticate", string(body), nil, nil).Body.String()
 	}
-	if a := answer(ro); !strings.Contains(a, `"readOnly":true`) || !strings.Contains(a, alice.sub) || !strings.Contains(a, `"credential":"`+roID+`"`) {
+	if a := answer(ro); !strings.Contains(a, `"scopes":["*:read"]`) || !strings.Contains(a, alice.sub) || !strings.Contains(a, `"credential":"`+roID+`"`) {
 		t.Errorf("read-only: %s", a)
 	}
-	if a := answer(rw); strings.Contains(a, "readOnly") {
-		t.Errorf("read-write: %s", a)
+	if a := answer(scoped); !strings.Contains(a, `"scopes":["catalog:read","core:read","workflows:write"]`) {
+		t.Errorf("scoped: %s", a)
+	}
+	if a := answer(full); strings.Contains(a, "scopes") || strings.Contains(a, "permissions") {
+		t.Errorf("full: %s", a)
 	}
 	items, _ := listOf(t, g, "/api/tokens/tokens", alice)
 	for _, it := range items {
-		if it.ReadOnly != (it.ID == roID) {
+		want := map[string]int{roID: 1, scopedID: 3}[it.ID]
+		if len(it.Scopes) != want || it.Permissions == nil {
 			t.Errorf("listed %+v", it)
 		}
+	}
+	many := `{"scopes":["a`
+	for i := range 50 {
+		many += fmt.Sprintf(`:read","a%d`, i)
+	}
+	many += `:read"]}`
+	for body, want := range map[string]string{
+		`{"scopes":["nope:read"]}`:     "names no plugin",
+		`{"scopes":["catalog"]}`:       "then :read or :write",
+		`{"scopes":["catalog:admin"]}`: "then :read or :write",
+		`{"permissions":["a.b"]}`:      "are not checked",
+		many:                           "at most 50",
+	} {
+		if rec := g.do("POST", "/api/tokens/tokens", body, &alice, nil); rec.Code != 400 || !strings.Contains(rec.Body.String(), want) {
+			t.Errorf("%s: %d %s", body, rec.Code, rec.Body)
+		}
+	}
+	if rec := g.do("GET", "/api/tokens/tokens/access", "", &alice, nil); rec.Code != 200 || !strings.Contains(rec.Body.String(), `"permissions":null`) {
+		t.Errorf("options without permissions: %d %s", rec.Code, rec.Body)
+	}
+}
+
+func TestPermissionLimits(t *testing.T) {
+	g := newRig(t)
+	g.core.perms = map[string]bool{alice.sub + " " + g.s.createPermission(): true, alice.sub + " workflows.view": true, alice.sub + " auth-token.manage": true}
+	rec := g.do("GET", "/api/tokens/tokens/access", "", &alice, nil)
+	var opts struct {
+		Permissions []grantable `json:"permissions"`
+	}
+	if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &opts) != nil {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+	got, _ := json.Marshal(opts.Permissions)
+	// Held, or for some resources; never plugin.access nor one not held.
+	if want := `[{"name":"catalog.entity.read","description":"Read entities","plugin":"catalog","some":true},{"name":"workflows.view","description":"See workflows","plugin":"workflows"}]`; string(got) != want {
+		t.Errorf("options %s", got)
+	}
+	tok, _ := g.create(alice, `{"permissions":["workflows.view","catalog.entity.read"],"scopes":["workflows:read"]}`)
+	body, _ := json.Marshal(map[string]any{"method": "GET", "path": "/api/x", "host": "kigumi.example.com",
+		"headers": map[string]any{"Authorization": []string{"Bearer " + tok}}})
+	if a := g.do("POST", "/_kigumi/cap/auth.v1/authenticate", string(body), nil, nil).Body.String(); !strings.Contains(a, `"permissions":["catalog.entity.read","workflows.view"]`) {
+		t.Errorf("answer %s", a)
+	}
+	for _, p := range []string{"workflows.run", "plugin.access", "auth-token.manage", "nope.nope"} {
+		if rec := g.do("POST", "/api/tokens/tokens", `{"permissions":["`+p+`"]}`, &alice, nil); rec.Code != 400 || !strings.Contains(rec.Body.String(), "you cannot limit") {
+			t.Errorf("%s: %d %s", p, rec.Code, rec.Body)
+		}
+	}
+	g.core.down = true
+	if rec := g.do("POST", "/api/tokens/tokens", `{"permissions":["workflows.view"]}`, &alice, nil); rec.Code != 503 {
+		t.Errorf("down: %d %s", rec.Code, rec.Body)
 	}
 }
 

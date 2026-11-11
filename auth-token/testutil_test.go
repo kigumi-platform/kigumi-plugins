@@ -60,6 +60,20 @@ func newFakeCore(t *testing.T, pub ed25519.PublicKey) *fakeCore {
 			json.NewEncoder(w).Encode(map[string]any{"keys": []map[string]string{
 				{"kty": "OKP", "crv": "Ed25519", "kid": testKid, "x": base64.RawURLEncoding.EncodeToString(f.pub)},
 			}})
+		case "/_kigumi/plugins":
+			w.Write([]byte(`[{"name":"catalog"},{"name":"workflows"},{"name":"auth-token"}]`))
+		case "/_kigumi/permissions":
+			if r.Header.Get("Authorization") != "Bearer "+testToken {
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
+			w.Write([]byte(`{"items":[` +
+				`{"name":"catalog.entity.read","description":"Read entities","resource":"catalog-entity","plugin":"catalog"},` +
+				`{"name":"plugin.access","description":"Open the plugin","resource":"plugin","plugin":"kigumi"},` +
+				`{"name":"workflows.run","description":"Run workflows","plugin":"workflows"},` +
+				`{"name":"workflows.run","description":"Run workflows","plugin":"workflows-b"},` +
+				`{"name":"workflows.view","description":"See workflows","plugin":"workflows"},` +
+				`{"name":"auth-token.manage","description":"Manage tokens","plugin":"auth-token"}]}`))
 		case "/_kigumi/cap/permission.v1/authorize":
 			if f.down {
 				w.WriteHeader(http.StatusBadGateway)

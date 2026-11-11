@@ -41,17 +41,20 @@ type owner struct {
 
 // record is one token as kept: never the token itself, only its HMAC.
 type record struct {
-	ID       string    `json:"id"`
-	Hash     string    `json:"hash"` // the token's HMAC-SHA256 under Key
-	Key      string    `json:"key"`  // the id of the key Hash is under
-	Hint     string    `json:"hint"` // the token's first characters, to tell it apart
-	Name     string    `json:"name,omitempty"`
-	ReadOnly bool      `json:"readOnly,omitempty"` // may only read: GET and HEAD
-	Owner    owner     `json:"owner"`
-	Created  time.Time `json:"created"`
-	Expires  time.Time `json:"expires"`
-	LastUsed time.Time `json:"lastUsed,omitzero"`
-	LastFrom client    `json:"lastFrom,omitzero"` // where it was last used from
+	ID   string `json:"id"`
+	Hash string `json:"hash"` // the token's HMAC-SHA256 under Key
+	Key  string `json:"key"`  // the id of the key Hash is under
+	Hint string `json:"hint"` // the token's first characters, to tell it apart
+	Name string `json:"name,omitempty"`
+	// Scopes are the plugins the token may read or write, Permissions the
+	// only permissions it may be allowed; empty is no limit.
+	Scopes      []string  `json:"scopes,omitempty"`
+	Permissions []string  `json:"permissions,omitempty"`
+	Owner       owner     `json:"owner"`
+	Created     time.Time `json:"created"`
+	Expires     time.Time `json:"expires"`
+	LastUsed    time.Time `json:"lastUsed,omitzero"`
+	LastFrom    client    `json:"lastFrom,omitzero"` // where it was last used from
 }
 
 // client is where a request came from, as core reports it.

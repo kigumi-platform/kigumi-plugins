@@ -52,6 +52,8 @@ type server struct {
 	store    *store
 	verifier *verifier
 	authz    *authz.Client
+	core     string // core's local URL
+	client   *http.Client
 	now      func() time.Time
 	mux      *http.ServeMux
 
@@ -75,6 +77,8 @@ func newServer(name, token, dataDir, core string) (*server, error) {
 		store:    st,
 		verifier: &verifier{keys: newKeyStore(core+jwksPathOnCore, client), audience: name},
 		authz:    &authz.Client{Core: core, Token: token, HTTP: client},
+		core:     core,
+		client:   client,
 		now:      time.Now,
 	}
 	s.mux = http.NewServeMux()
@@ -264,11 +268,14 @@ func (s *server) manifest() map[string]any {
 // ---- auth.v1 ----
 
 type authIdentity struct {
-	Sub      string   `json:"sub"`
-	Groups   []string `json:"groups"`
-	Name     string   `json:"name,omitempty"`
-	Email    string   `json:"email,omitempty"`
-	ReadOnly bool     `json:"readOnly,omitempty"` // core then allows only GET and HEAD
+	Sub    string   `json:"sub"`
+	Groups []string `json:"groups"`
+	Name   string   `json:"name,omitempty"`
+	Email  string   `json:"email,omitempty"`
+	// Scopes and Permissions narrow what the token may do; core enforces
+	// them.
+	Scopes      []string `json:"scopes,omitempty"`
+	Permissions []string `json:"permissions,omitempty"`
 	// Credential is the token's id, so core rate-limits each token on its
 	// own, apart from its owner's browser.
 	Credential string `json:"credential"`
@@ -306,7 +313,7 @@ func (s *server) handleAuthenticate(w http.ResponseWriter, r *http.Request) {
 			if groups == nil {
 				groups = []string{}
 			}
-			writeJSON(w, http.StatusOK, map[string]any{"identity": authIdentity{Sub: rec.Owner.Sub, Groups: groups, Name: rec.Owner.Name, Email: rec.Owner.Email, ReadOnly: rec.ReadOnly, Credential: rec.ID}})
+			writeJSON(w, http.StatusOK, map[string]any{"identity": authIdentity{Sub: rec.Owner.Sub, Groups: groups, Name: rec.Owner.Name, Email: rec.Owner.Email, Scopes: rec.Scopes, Permissions: rec.Permissions, Credential: rec.ID}})
 			return
 		}
 	}
