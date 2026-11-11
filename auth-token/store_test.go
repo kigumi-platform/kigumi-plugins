@@ -72,11 +72,16 @@ func TestStoreUse(t *testing.T) {
 	if _, ok := s.use("tok-nope", client{}); ok {
 		t.Error("unknown hash found")
 	}
-	*now = now.Add(30 * time.Second)
+	*now = now.Truncate(time.Minute).Add(10 * time.Second)
 	s.use("tok-a", client{})
+	minute := now.UTC().Truncate(time.Minute)
 	*now = now.Add(20 * time.Second)
-	if r, _ := s.use("tok-a", client{}); !r.LastUsed.Equal(now.Add(-20 * time.Second)) {
-		t.Errorf("last use %v written down within a minute", r.LastUsed)
+	if r, _ := s.use("tok-a", client{}); !r.LastUsed.Equal(minute) || r.LastUsed.Location() != time.UTC {
+		t.Errorf("last use %v, want %v: kept to the minute, in UTC", r.LastUsed, minute)
+	}
+	*now = now.Add(time.Minute)
+	if r, _ := s.use("tok-a", client{}); !r.LastUsed.Equal(minute.Add(time.Minute)) {
+		t.Errorf("last use %v a minute later", r.LastUsed)
 	}
 	*now = now.Add(time.Hour)
 	if _, ok := s.use("tok-a", client{}); ok {

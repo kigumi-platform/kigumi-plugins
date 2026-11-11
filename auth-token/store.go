@@ -182,8 +182,8 @@ func (s *store) use(tok string, from client) (record, bool) {
 			s.byHash[r.Hash] = r
 			s.dirty = true
 		}
-		if now.Sub(r.LastUsed) >= usedEvery {
-			r.LastUsed = now
+		if at := now.UTC().Truncate(usedEvery); at.After(r.LastUsed) {
+			r.LastUsed = at
 			s.dirty = true
 		}
 		if from.IP != "" && from != r.LastFrom {
