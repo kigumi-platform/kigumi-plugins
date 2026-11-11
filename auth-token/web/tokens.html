@@ -23,6 +23,11 @@
   #created pre { margin: 0.5rem 0 0; }
   .who { display: grid; }
   .who .k-muted { font-size: 0.8rem; }
+  .name { display: flex; gap: 0.25rem; align-items: center; }
+  .name .edit { display: inline-grid; place-items: center; padding: 0.3rem; min-height: 0;
+    background: none; border: 0; color: var(--k-muted); cursor: pointer; border-radius: var(--k-radius); }
+  .name .edit:hover { color: inherit; background: var(--k-soft); }
+  .name .edit svg { width: 0.95rem; height: 0.95rem; }
   .rename { display: flex; gap: 0.5rem; align-items: center; }
   .rename input { min-width: 10rem; flex: 1; }
 </style>

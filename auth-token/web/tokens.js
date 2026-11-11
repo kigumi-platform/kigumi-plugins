@@ -92,6 +92,29 @@ async function revoke(it, reload) {
   reload();
 }
 
+function icon(id) {
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("aria-hidden", "true");
+  const use = document.createElementNS("http://www.w3.org/2000/svg", "use");
+  use.setAttribute("href", "/_kigumi/ui/icons.svg#" + id);
+  svg.append(use);
+  return svg;
+}
+
+// nameCell shows a token's name, with a pencil to rename it on the user's
+// own tokens.
+function nameCell(it, reload) {
+  const name = it.name ? el("span", {}, String(it.name)) : el("span", { class: "k-muted" }, "Unnamed");
+  if (ALL) return el("td", {}, name);
+  const cell = el("td", {});
+  const edit = el("button", { type: "button", class: "edit",
+    "aria-label": it.name ? "Rename " + it.name : "Name this token",
+    title: it.name ? "Rename" : "Add a name" }, icon("i-edit"));
+  edit.addEventListener("click", () => rename(it, cell, reload));
+  cell.append(el("div", { class: "name" }, name, edit));
+  return cell;
+}
+
 // rename turns a row's name into a field: Enter or Save keeps it, Escape or
 // Cancel puts the name back.
 function rename(it, cell, reload) {
@@ -99,7 +122,10 @@ function rename(it, cell, reload) {
     placeholder: "Unnamed", "aria-label": "Token name" });
   const shown = cell.firstChild;
   let busy = false;
-  const done = () => cell.replaceChildren(shown);
+  const done = () => {
+    cell.replaceChildren(shown);
+    shown.querySelector("button.edit").focus();
+  };
   const save = async () => {
     if (busy) return;
     const name = input.value.trim();
@@ -109,7 +135,8 @@ function rename(it, cell, reload) {
     busy = false;
     if (r.status !== 200) { failed(r); input.focus(); return; }
     shell.notify(name ? "Renamed to “" + name + "”." : "Name removed.", "ok");
-    reload();
+    await reload();
+    document.querySelector('tr[data-id="' + CSS.escape(it.id) + '"] button.edit')?.focus();
   };
   input.addEventListener("keydown", (e) => {
     if (e.key === "Enter") { e.preventDefault(); save(); }
@@ -127,19 +154,16 @@ function render(items, reload) {
   table.hidden = !items.length;
   status.hidden = items.length > 0;
   status.textContent = items.length ? "" : ALL ? "No tokens." : "You have no API tokens.";
-  table.querySelector("tbody").replaceChildren(...items.map((it) => el("tr", {},
+  table.querySelector("tbody").replaceChildren(...items.map((it) => el("tr", { "data-id": it.id },
     ALL ? el("td", {}, el("div", { class: "who" },
       el("span", {}, String(it.owner?.name || it.owner?.sub || "")),
       it.owner?.name ? el("span", { class: "k-muted" }, String(it.owner.sub)) : null)) : null,
-    el("td", { class: "name" }, it.name ? el("span", {}, String(it.name)) : el("span", { class: "k-muted" }, "Unnamed")),
+    nameCell(it, reload),
     el("td", {}, el("code", {}, String(it.hint) + "…")),
     el("td", {}, when(it.created)),
     el("td", {}, expiry(it)),
     el("td", {}, when(it.lastUsed, { rel: true, never: "Never" })),
-    el("td", { class: "k-actions" },
-      ALL ? null : el("button", { type: "button", class: "secondary",
-        onclick: (e) => rename(it, e.target.closest("tr").querySelector("td.name"), reload) }, "Rename"),
-      el("button", { type: "button", class: "secondary", onclick: () => revoke(it, reload) }, "Revoke")),
+    el("td", { class: "k-actions" }, el("button", { type: "button", class: "secondary", onclick: () => revoke(it, reload) }, "Revoke")),
   )));
 }
 
