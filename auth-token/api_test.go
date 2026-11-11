@@ -234,6 +234,41 @@ func TestListRefreshesOwner(t *testing.T) {
 	}
 }
 
+func TestOwnerActivity(t *testing.T) {
+	g := newRig(t)
+	g.core.perms = map[string]bool{alice.sub + " " + g.s.managePermission(): true, alice.sub + " " + g.s.createPermission(): true, bob.sub + " " + g.s.createPermission(): true}
+	seen := g.now.Add(-24 * time.Hour)
+	g.core.active = map[string]time.Time{alice.sub: seen}
+	g.create(alice, `{}`)
+	g.create(bob, `{}`)
+	items, _ := listOf(t, g, "/api/tokens/tokens?all=true", alice)
+	for _, it := range items {
+		a := it.Owner.Active
+		switch it.Owner.Sub {
+		case alice.sub:
+			if a == nil || a.LastActive == nil || !a.LastActive.Equal(seen) || a.Until == nil || !a.Until.Equal(seen.Add(30*24*time.Hour)) {
+				t.Errorf("alice %+v", a)
+			}
+		case bob.sub:
+			if a == nil || a.LastActive != nil {
+				t.Errorf("bob, never seen: %+v", a)
+			}
+		}
+	}
+	rec := g.do("GET", "/api/tokens/tokens", "", &alice, nil)
+	if !strings.Contains(rec.Body.String(), `"activeUntil":"`+seen.Add(30*24*time.Hour).Format(time.RFC3339)) {
+		t.Errorf("own list %s", rec.Body)
+	}
+	if rec := g.do("GET", "/api/tokens/tokens", "", &bob, nil); strings.Contains(rec.Body.String(), "activeUntil") {
+		t.Errorf("own list of an unknown user %s", rec.Body)
+	}
+	g.core.down = true
+	g.core.perms = nil
+	if items, _ := listOf(t, g, "/api/tokens/tokens", alice); len(items) != 1 {
+		t.Errorf("own list with core down: %+v", items)
+	}
+}
+
 func TestRename(t *testing.T) {
 	g := newRig(t)
 	tok, id := g.create(alice, `{"name":"ci"}`)

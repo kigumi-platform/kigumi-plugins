@@ -38,6 +38,10 @@ type itemOwner struct {
 	Sub   string `json:"sub"`
 	Name  string `json:"name,omitempty"`
 	Email string `json:"email,omitempty"`
+	// Active is when kigumi last knew the owner active and when their
+	// tokens stop unless they are active again; absent when kigumi could
+	// not say.
+	Active *ownerActivity `json:"active,omitempty"`
 }
 
 func (s *server) item(r record, withOwner bool) item {
@@ -179,9 +183,10 @@ func (s *server) serveAPI(w http.ResponseWriter, r *http.Request, rest string) {
 }
 
 // listTokens answers the caller's tokens; with ?all=true every user's, and
-// with ?user=<ref> that user's, for those who may manage tokens. Listing
-// one's own tokens also brings what they act as up to date: the name,
-// email and groups the caller has now.
+// with ?user=<ref> that user's, for those who may manage tokens, each with
+// when its owner was last active. Listing one's own tokens also brings the
+// owner's name and email up to date, and says by when the caller must be
+// active again for their tokens to keep working.
 func (s *server) listTokens(w http.ResponseWriter, r *http.Request, c caller, cfg *config) {
 	manage, err := s.canManage(r, c)
 	if err != nil {
@@ -222,8 +227,23 @@ func (s *server) listTokens(w http.ResponseWriter, r *http.Request, c caller, cf
 		recs, next = pg.cut(recs)
 	}
 	items := make([]item, len(recs))
+	subs := []string{c.id.Sub}
+	if paged {
+		subs = nil // a page's owners, at most as many as core takes
+	}
 	for i, rec := range recs {
 		items[i] = s.item(rec, paged)
+		subs = append(subs, rec.Owner.Sub)
+	}
+	active, activityErr := s.activity(r, subs)
+	if activityErr != nil {
+		slog.WarnContext(r.Context(), "cannot ask kigumi when token owners were last active", "err", activityErr)
+	}
+	if paged && activityErr == nil {
+		for i := range items {
+			a := active[items[i].Owner.Sub]
+			items[i].Owner.Active = &a
+		}
 	}
 	create, err := s.canCreate(r, c)
 	if err != nil {
@@ -235,6 +255,9 @@ func (s *server) listTokens(w http.ResponseWriter, r *http.Request, c caller, cf
 		"manage": manage,
 		"create": create,
 		"limits": map[string]int{"maxLifetimeDays": cfg.MaxLifetimeDays, "defaultLifetimeDays": cfg.DefaultLifetimeDays, "maxPerUser": cfg.MaxPerUser},
+	}
+	if a, ok := active[c.id.Sub]; ok && a.Until != nil {
+		out["activeUntil"] = a.Until
 	}
 	if next != "" {
 		out["next"] = next

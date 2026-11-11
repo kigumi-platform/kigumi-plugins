@@ -45,8 +45,9 @@ type fakeCore struct {
 	pub ed25519.PublicKey
 
 	mu    sync.Mutex
-	perms map[string]bool // "<sub> <permission>"
-	down  bool
+	perms  map[string]bool // "<sub> <permission>"
+	down   bool
+	active map[string]time.Time // users core knows active, and when
 }
 
 func newFakeCore(t *testing.T, pub ed25519.PublicKey) *fakeCore {
@@ -60,6 +61,18 @@ func newFakeCore(t *testing.T, pub ed25519.PublicKey) *fakeCore {
 			json.NewEncoder(w).Encode(map[string]any{"keys": []map[string]string{
 				{"kty": "OKP", "crv": "Ed25519", "kid": testKid, "x": base64.RawURLEncoding.EncodeToString(f.pub)},
 			}})
+		case "/_kigumi/users/activity":
+			if f.down {
+				w.WriteHeader(http.StatusBadGateway)
+				return
+			}
+			items := []map[string]any{}
+			for _, u := range r.URL.Query()["user"] {
+				if at, ok := f.active[u]; ok {
+					items = append(items, map[string]any{"user": u, "lastActive": at, "until": at.Add(30 * 24 * time.Hour)})
+				}
+			}
+			json.NewEncoder(w).Encode(map[string]any{"items": items})
 		case "/_kigumi/plugins":
 			w.Write([]byte(`[{"name":"catalog"},{"name":"workflows"},{"name":"auth-token"}]`))
 		case "/_kigumi/permissions":

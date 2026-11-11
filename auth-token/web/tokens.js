@@ -134,6 +134,26 @@ function accessBadge(it) {
   return el("span", { class: "k-badge", title }, "Limited");
 }
 
+// ownerActive says when a token's owner was last active, and warns when
+// their tokens have stopped, or stop within a week, for want of it.
+function ownerActive(a) {
+  if (!a) return null;
+  if (!a.lastActive) {
+    return el("span", { class: "k-badge k-tone-danger", title: "Their tokens do not work until they sign in" }, "Owner must sign in");
+  }
+  const until = a.until ? new Date(a.until) : null;
+  const last = el("span", { class: "k-muted", title: dtf.format(new Date(a.lastActive)) }, "Active " + relative(new Date(a.lastActive)).toLowerCase());
+  if (!until || isNaN(until)) return last;
+  const left = until.getTime() - Date.now();
+  if (left <= 0) {
+    return el("div", {}, el("span", { class: "k-badge k-tone-danger", title: "Inactive since " + dtf.format(new Date(a.lastActive)) + "; their tokens work again once they sign in" }, "Owner must sign in"));
+  }
+  if (left < 7 * DAY) {
+    return el("div", { class: "who" }, last, el("span", { class: "k-badge k-tone-warning", title: "Unless they sign in, or their sign-in provider confirms them, by " + dtf.format(until) }, "Tokens stop " + relative(until)));
+  }
+  return last;
+}
+
 // nameCell shows a token's name, with a pencil to rename it on the user's
 // own tokens.
 function nameCell(it, reload) {
@@ -193,7 +213,8 @@ function render(items, reload, more = false) {
   body[more ? "append" : "replaceChildren"](...items.map((it) => el("tr", { "data-id": it.id },
     ALL ? el("td", {}, el("div", { class: "who" },
       el("span", {}, String(it.owner?.name || it.owner?.sub || "")),
-      it.owner?.name ? el("span", { class: "k-muted" }, String(it.owner.sub)) : null)) : null,
+      it.owner?.name ? el("span", { class: "k-muted" }, String(it.owner.sub)) : null,
+      ownerActive(it.owner?.active))) : null,
     nameCell(it, reload),
     el("td", {}, el("code", {}, String(it.hint) + "…")),
     el("td", {}, when(it.created)),
@@ -252,6 +273,16 @@ function setupMine(first) {
     .filter((d) => d >= 1 && d <= limits.maxLifetimeDays).sort((a, b) => a - b);
   select.replaceChildren(...choices.map((d) => el("option", { value: String(d), selected: d === limits.defaultLifetimeDays ? "" : null },
     d + (d === 1 ? " day" : " days") + " (" + df.format(new Date(Date.now() + d * DAY)) + ")")));
+
+  // When the user's tokens stop unless kigumi knows them active again.
+  const until = first.activeUntil ? new Date(first.activeUntil) : null;
+  if (until && !isNaN(until)) {
+    const line = $("active-until");
+    line.replaceChildren("Your tokens keep working while kigumi knows you are still a user here: when you sign in, or when your sign-in provider confirms you. If it cannot tell by ",
+      el("time", { datetime: until.toISOString(), title: dtf.format(until) }, df.format(until)),
+      ", your tokens stop until you sign in again.");
+    line.hidden = false;
+  }
 
   // The page shows whether the user may make tokens; the list says so too,
   // in case that changed since.

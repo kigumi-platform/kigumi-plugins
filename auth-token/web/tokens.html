@@ -83,6 +83,7 @@
       <button type="button" id="new"{{if .NoCreate}} hidden{{end}}>New token</button>
     </div>
     <p class="k-muted lede">Tokens let scripts and tools call this site's API as you, with what you may do. Send one as <code>Authorization: Bearer &lt;token&gt;</code>. Every token expires; revoke any you no longer use.</p>
+    <p class="k-muted lede" id="active-until" hidden></p>
     <p class="k-muted lede" id="no-create"{{if not .NoCreate}} hidden{{end}}>You may not make API tokens. Ask an administrator if you need one.</p>
     <form class="k-card k-form" id="create" hidden>
       <div class="row">

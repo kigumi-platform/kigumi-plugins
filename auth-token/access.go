@@ -7,10 +7,12 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/authz"
 )
@@ -194,4 +196,37 @@ func tidy(l []string) []string {
 	l = slices.Clone(l)
 	slices.Sort(l)
 	return slices.Compact(l)
+}
+
+// ownerActivity is when kigumi last knew a token's owner active, signed in
+// or confirmed by their sign-in plugin, and when their tokens stop unless
+// they are active again. A zero LastActive is an owner kigumi does not know
+// active: their tokens do not work until they sign in.
+type ownerActivity struct {
+	LastActive *time.Time `json:"lastActive"`
+	Until      *time.Time `json:"until,omitempty"`
+}
+
+// activity asks core when each of subs was last active.
+func (s *server) activity(r *http.Request, subs []string) (map[string]ownerActivity, error) {
+	q := url.Values{}
+	for _, sub := range tidy(subs) {
+		q.Add("user", sub)
+	}
+	var out struct {
+		Items []struct {
+			User       string     `json:"user"`
+			LastActive time.Time  `json:"lastActive"`
+			Until      *time.Time `json:"until"`
+		} `json:"items"`
+	}
+	if err := s.coreGet(r, "/_kigumi/users/activity?"+q.Encode(), &out); err != nil {
+		return nil, err
+	}
+	m := map[string]ownerActivity{}
+	for _, it := range out.Items {
+		at := it.LastActive
+		m[it.User] = ownerActivity{LastActive: &at, Until: it.Until}
+	}
+	return m, nil
 }

@@ -75,6 +75,14 @@ paths:
                       maxLifetimeDays: { type: integer }
                       defaultLifetimeDays: { type: integer }
                       maxPerUser: { type: integer }
+                  activeUntil:
+                    type: string
+                    format: date-time
+                    description: >
+                      In the caller's own list: when their tokens stop unless
+                      kigumi knows them active again before (signed in, or
+                      confirmed by their sign-in plugin). Absent when kigumi
+                      cannot say or tokens never stop for that.
         "400":
           description: A bad limit, cursor, status or q (bad_request).
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
@@ -394,5 +402,16 @@ components:
           required: [sub]
           properties:
             sub: { type: string }
+            active:
+              type: object
+              description: >
+                When kigumi last knew the owner active, and when their tokens
+                stop unless they are active again; lastActive null when
+                kigumi does not know them active, so their tokens do not
+                work until they sign in. Absent when kigumi cannot say.
+              required: [lastActive]
+              properties:
+                lastActive: { type: [string, "null"], format: date-time }
+                until: { type: string, format: date-time }
             name: { type: string }
             email: { type: string }
