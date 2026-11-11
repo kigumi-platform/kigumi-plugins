@@ -75,6 +75,27 @@ Without the key a token was made under, the token stops working. The plugin logs
 
 Without a `permission.v1` provider, everyone who signs in, except guests, has `auth-token.create` and nobody has `auth-token.manage`. With one, a user has what it grants: permission-rbac's starter set lets everyone make tokens (the `everyone-makes-tokens` binding); bind its `token-maker` role to some groups instead to limit who may. Taking `auth-token.create` away leaves existing tokens working; revoke them to end them.
 
+## How a token's access is checked
+
+A token can do what its owner may do now, within its scopes and its permission list, and nothing else. kigumi checks every request a token makes in this order; the first check that fails answers.
+
+1. **The token is in force.** It must be known, not revoked and not expired, or the answer is `401 unauthenticated`.
+2. **The owner is still active.** kigumi uses the owner's groups as it knows them now (see [Groups and leavers](#groups-and-leavers)). An owner not seen or confirmed for `auth.credentials.ownerMaxIdle`, or one their sign-in plugin no longer knows, gets `401 reauthentication_required`.
+3. **The rate limit.** Each token has its own budget under `server.rateLimit.user`; over it the answer is `429 rate_limited`.
+4. **Scopes.** The plugin serving the request must be in the token's scopes: `read` for GET and HEAD, `write` for anything else. `*` is every plugin, and `core` is kigumi's own API. Otherwise the answer is `403 insufficient_scope`. `/_kigumi/me` and the navigation always answer, so tools can tell who they are. A full-access token has no scopes and skips this check.
+5. **The owner's permissions.** Every permission check runs as the owner, the same as in the browser: opening a plugin (`plugin.access`) and each plugin's own checks. When the owner loses a permission, their tokens lose it on their next request.
+6. **The token's permission list.** If the token has a list, every check for a permission not on it is denied, in kigumi's own checks and in every plugin's (reason `credential-permissions`), whatever the owner holds. `plugin.access` is exempt, because scopes decide which plugins a token may open. If kigumi cannot read the permission plugin's answer, it refuses (`502`) rather than pass on an answer it could not narrow.
+
+So a token's access is the owner's access now, cut to its scopes and then to its list. Scopes and lists only ever take away.
+
+When a token is made:
+
+- Making one needs `auth-token.create`. Choosing scopes or a permission list needs no further permission, because they only narrow.
+- A scope must name a plugin kigumi runs, `core` or `*`.
+- The permissions offered are those another plugin declares that you hold, plus those that apply to resources. You may hold a resource permission for some resources only, and the token can then use it only where you may. Anything else is refused (`400`), including permissions you do not hold, `plugin.access`, and this plugin's own permissions: a token cannot make or manage tokens.
+- Without a `permission.v1` provider, nothing checks permissions, so a token can be limited by scopes only.
+- Scopes and the permission list are fixed once the token is made. To change them, make a new token.
+
 ## Groups and leavers
 
 A token acts as its owner with the owner's groups as they are now, not as they were when the token was made. The plugin keeps no groups: core gives each token request its owner as it knows them.
