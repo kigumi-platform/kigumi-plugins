@@ -302,6 +302,7 @@ func (s *server) handleCallback(w http.ResponseWriter, r *http.Request) {
 		IDToken: raw,
 		Expires: s.now().Add(cfg.SessionTTL),
 	}
+	si.Groups, si.IdPGroups = cfg.groupsOf(r.Context(), claims)
 	handle, err := s.signins.create(si)
 	if err != nil {
 		slog.ErrorContext(r.Context(), "cannot save sign-in", "err", err)
@@ -343,7 +344,7 @@ func (s *server) handOver(ctx context.Context, login, handle string, si signin) 
 	}
 	code, err := s.callCore(ctx, "/_kigumi/login/tickets", map[string]any{
 		"login":      login,
-		"identity":   identity{Sub: si.User, Name: si.Name, Email: si.Email},
+		"identity":   identity{Sub: si.User, Name: si.Name, Email: si.Email, Groups: si.Groups, IdPGroups: si.IdPGroups},
 		"externalId": handle,
 		"notAfter":   si.Expires.UTC().Format(time.RFC3339),
 	}, &out)

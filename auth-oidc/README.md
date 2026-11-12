@@ -88,6 +88,23 @@ People from another population, such as partners, belong in their own plugin wit
 
 For people outside your main directory, such as partners signing in with Google, give this plugin an identity prefix in kigumi.yml. Their user and group names then start with it (`partner.carol`), and can never be taken for your own people's.
 
+## Groups
+
+By default the plugin hands over no groups: with `auth.users: auth`, users have none from it. To use the provider's, set `groups.claim` to the ID token claim that has them, and ask the provider to send it (often a `groups` scope or a groups claim in the app's token settings).
+
+- **`as: mapped`** (default). The groups go to kigumi as the provider's own ids (auth.v1 `idpGroups`), and become kigumi groups only where a catalog `Group` entity lists them in the annotation `kigumi.dev/idp-group.<this plugin's name>`. The others are dropped, so the catalog decides which of the provider's groups mean anything here. Use it for ids that are not names, such as Entra's object ids, and whenever group names at the provider are not yours to choose.
+
+  ```yaml
+  kind: Group
+  metadata:
+    name: platform
+    annotations:
+      kigumi.dev/idp-group.auth-oidc: 3f2b9c1e-7d4a-4a52-9b1e-0c8d5e6f7a81
+  ```
+- **`as: names`**. The groups that are kigumi group names (lowercase letters, digits, `.`, `_`, `-`) become the groups of that name, as `group:default/<name>`, or `<prefix>.<name>` with an identity prefix; others are dropped. For a provider whose group names you control, such as your own Keycloak or Dex.
+
+Groups are taken at sign-in, and again whenever kigumi asks who a user is now (`lookup`), so API tokens follow group changes. A provider that sends more than 500 groups, or leaves them out of the token as too many (Entra's group overage), hands over none; the plugin logs a warning. With `auth.users: catalog`, users with a `User` entity get its groups instead.
+
 ## Configuration
 
 | Key | Default | Description |
@@ -100,6 +117,7 @@ For people outside your main directory, such as partners signing in with Google,
 | `usernameDomains` | `emailDomains` with `usernameClaim: email`, else none | Domains the username claim must be in, taken off the user name: with `corp.example`, `carol@corp.example` is `carol` and an address in any other domain cannot sign in. Required, or `emailDomains`, with `usernameClaim: email` |
 | `allow` | none | Claims a user must have to sign in: claim name to allowed values, any one of which must match (in an array claim, any element). Every listed claim must match. See [Who may sign in](#who-may-sign-in) |
 | `emailDomains` | none | Domains of the user's email address that may sign in. The provider must say the address is verified (`email_verified`) |
+| `groups` | none | Hand over the groups the provider puts the user in: `claim` is the ID token claim with them (such as `groups`), `as` what kigumi makes of them. See [Groups](#groups) |
 | `label` | `Sign in with SSO` | Button text on the sign-in page |
 | `icon` | `key` | Button [icon](../ui-shell/docs/plugin-pages.md#icons) |
 | `sessionTTL` | `12h` | Longest a session lasts. kigumi's `auth.sessions` policy can end it sooner |

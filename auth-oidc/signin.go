@@ -40,13 +40,15 @@ func randomToken(n int) string {
 // still stands, to end it at the provider and to find it when the provider
 // reports a logout.
 type signin struct {
-	User    string    `json:"user"`
-	Name    string    `json:"name,omitempty"`
-	Email   string    `json:"email,omitempty"`
-	Subject string    `json:"sub"`           // the provider's sub, which logout tokens name
-	SID     string    `json:"sid,omitempty"` // the provider's session id, when it gives one
-	IDToken string    `json:"idToken"`       // for id_token_hint at logout
-	Expires time.Time `json:"expires"`
+	User      string    `json:"user"`
+	Name      string    `json:"name,omitempty"`
+	Email     string    `json:"email,omitempty"`
+	Groups    []string  `json:"groups,omitempty"`    // as handed over: see config.GroupsAs
+	IdPGroups []string  `json:"idpGroups,omitempty"` // as handed over
+	Subject   string    `json:"sub"`                 // the provider's sub, which logout tokens name
+	SID       string    `json:"sid,omitempty"`       // the provider's session id, when it gives one
+	IDToken   string    `json:"idToken"`             // for id_token_hint at logout
+	Expires   time.Time `json:"expires"`
 }
 
 // signinStore keeps sign-ins in memory and in <data dir>/signins.json

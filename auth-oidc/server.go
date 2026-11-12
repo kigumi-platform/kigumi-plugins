@@ -63,8 +63,15 @@ type config struct {
 	// Allow maps claims to the values one of which each must have to sign
 	// in, such as hd or tid; EmailDomains are the domains of the verified
 	// email address that may sign in. Either may be empty, for none.
-	Allow                 map[string][]string
-	EmailDomains          []string
+	Allow        map[string][]string
+	EmailDomains []string
+	// GroupsClaim, when set, is the claim with the groups the provider puts
+	// the user in. GroupsAs says what kigumi makes of them: "mapped" (the
+	// default) hands them over as the provider's group ids, which become
+	// groups where catalog Group entities map them; "names" hands over the
+	// ones that are kigumi group names as groups.
+	GroupsClaim           string
+	GroupsAs              string
 	RedirectURL           string // "" derives it from KIGUMI_BASE_URL and the mount
 	PostLogoutRedirectURL string // "" means KIGUMI_BASE_URL + "/"
 	SessionTTL            time.Duration
@@ -84,20 +91,24 @@ var scopeRE = regexp.MustCompile(`^[\x21\x23-\x5b\x5d-\x7e]+$`) // RFC 6749 scop
 // baseURL is KIGUMI_BASE_URL, needed when redirectURL is not set.
 func parseConfig(raw []byte, baseURL string) (*config, error) {
 	var in struct {
-		Issuer                *string             `json:"issuer"`
-		ClientID              *string             `json:"clientId"`
-		ClientSecretFile      *string             `json:"clientSecretFile"`
-		Scopes                []string            `json:"scopes"`
-		Label                 *string             `json:"label"`
-		Icon                  *string             `json:"icon"`
-		UsernameClaim         *string             `json:"usernameClaim"`
-		UsernameDomains       []string            `json:"usernameDomains"`
-		Allow                 map[string][]string `json:"allow"`
-		EmailDomains          []string            `json:"emailDomains"`
-		RedirectURL           *string             `json:"redirectURL"`
-		PostLogoutRedirectURL *string             `json:"postLogoutRedirectURL"`
-		SessionTTL            *string             `json:"sessionTTL"`
-		Lookup                *bool               `json:"lookup"`
+		Issuer           *string             `json:"issuer"`
+		ClientID         *string             `json:"clientId"`
+		ClientSecretFile *string             `json:"clientSecretFile"`
+		Scopes           []string            `json:"scopes"`
+		Label            *string             `json:"label"`
+		Icon             *string             `json:"icon"`
+		UsernameClaim    *string             `json:"usernameClaim"`
+		UsernameDomains  []string            `json:"usernameDomains"`
+		Allow            map[string][]string `json:"allow"`
+		EmailDomains     []string            `json:"emailDomains"`
+		Groups           *struct {
+			Claim string `json:"claim"`
+			As    string `json:"as"`
+		} `json:"groups"`
+		RedirectURL           *string `json:"redirectURL"`
+		PostLogoutRedirectURL *string `json:"postLogoutRedirectURL"`
+		SessionTTL            *string `json:"sessionTTL"`
+		Lookup                *bool   `json:"lookup"`
 	}
 	if !isJSONObject(raw) {
 		return nil, errors.New("invalid config: a JSON object is required")
@@ -173,6 +184,17 @@ func parseConfig(raw []byte, baseURL string) (*config, error) {
 			return nil, fmt.Errorf("invalid emailDomains entry %q: want a domain name, such as corp.example", d)
 		}
 		c.EmailDomains = append(c.EmailDomains, d)
+	}
+	if g := in.Groups; g != nil {
+		switch {
+		case g.Claim == "":
+			return nil, errors.New("invalid groups.claim: must not be empty")
+		case g.As == "":
+			g.As = "mapped"
+		case g.As != "mapped" && g.As != "names":
+			return nil, fmt.Errorf("invalid groups.as %q: want mapped or names", g.As)
+		}
+		c.GroupsClaim, c.GroupsAs = g.Claim, g.As
 	}
 	if len(in.UsernameDomains) > 50 {
 		return nil, errors.New("invalid usernameDomains: at most 50")
@@ -444,7 +466,14 @@ func (s *server) manifest() map[string]any {
 				"usernameDomains":  map[string]any{"type": "array", "maxItems": 50, "items": map[string]any{"type": "string"}, "description": "Domains the username claim must be in, taken off the user name: carol@corp.example is carol. With usernameClaim email, default emailDomains"},
 				"allow": map[string]any{"type": "object", "maxProperties": 20, "description": "Claims a user must have to sign in: claim name to allowed values, any one of which must match, such as hd: [corp.example] for Google or tid: [<tenant id>] for Entra",
 					"additionalProperties": map[string]any{"type": "array", "minItems": 1, "maxItems": 50, "items": map[string]any{"type": "string", "minLength": 1}}},
-				"emailDomains":          map[string]any{"type": "array", "maxItems": 50, "items": map[string]any{"type": "string"}, "description": "Domains of the verified email address (email_verified) that may sign in"},
+				"emailDomains": map[string]any{"type": "array", "maxItems": 50, "items": map[string]any{"type": "string"}, "description": "Domains of the verified email address (email_verified) that may sign in"},
+				"groups": map[string]any{"type": "object", "additionalProperties": false, "required": []string{"claim"},
+					"description": "Hand over the groups the provider puts the user in. Off by default",
+					"properties": map[string]any{
+						"claim": map[string]any{"type": "string", "minLength": 1, "description": "ID token claim with the groups, such as groups"},
+						"as": map[string]any{"type": "string", "enum": []string{"mapped", "names"}, "default": "mapped",
+							"description": "mapped: as the provider's group ids, groups where catalog Group entities map them (kigumi.dev/idp-group.<plugin>); names: the ones that are kigumi group names, as groups"},
+					}},
 				"redirectURL":           str("Callback URL registered at the provider; default <KIGUMI_BASE_URL><mount>/callback"),
 				"postLogoutRedirectURL": str("Where the provider sends the browser after logout; default <KIGUMI_BASE_URL>/"),
 				"sessionTTL":            map[string]any{"type": "string", "default": "12h", "description": "Longest a session lasts, as a Go duration, e.g. 12h; core's auth.sessions policy may end it sooner"},
@@ -457,9 +486,11 @@ func (s *server) manifest() map[string]any {
 // ---- auth.v1 ----
 
 type identity struct {
-	Sub   string `json:"sub"`
-	Name  string `json:"name,omitempty"`
-	Email string `json:"email,omitempty"`
+	Sub       string   `json:"sub"`
+	Name      string   `json:"name,omitempty"`
+	Email     string   `json:"email,omitempty"`
+	Groups    []string `json:"groups,omitempty"`
+	IdPGroups []string `json:"idpGroups,omitempty"`
 }
 
 // notConfigured answers 503 until the plugin has its configuration.
@@ -517,7 +548,7 @@ func (s *server) handleSession(w http.ResponseWriter, r *http.Request) {
 	}
 	var id *identity
 	if si, ok := s.signins.get(in.ExternalID); ok && in.Sub == "user:default/"+si.User {
-		id = &identity{Sub: si.User, Name: si.Name, Email: si.Email}
+		id = &identity{Sub: si.User, Name: si.Name, Email: si.Email, Groups: si.Groups, IdPGroups: si.IdPGroups}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"identity": id})
 }

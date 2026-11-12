@@ -30,11 +30,15 @@ const (
 // the key in grants.key so a copy of grants.json alone (as in a backup)
 // gives no one the tokens.
 type grant struct {
-	Subject string    `json:"sub"` // the provider's sub
-	Sealed  []byte    `json:"rt"`  // the refresh token, AES-256-GCM: nonce || ciphertext
-	Name    string    `json:"name,omitempty"`
-	Email   string    `json:"email,omitempty"`
-	Updated time.Time `json:"updated"`
+	Subject string `json:"sub"` // the provider's sub
+	Sealed  []byte `json:"rt"`  // the refresh token, AES-256-GCM: nonce || ciphertext
+	Name    string `json:"name,omitempty"`
+	Email   string `json:"email,omitempty"`
+	// Groups and IdPGroups are the user's groups as of the latest answer,
+	// for a refresh that comes without an ID token.
+	Groups    []string  `json:"groups,omitempty"`
+	IdPGroups []string  `json:"idpGroups,omitempty"`
+	Updated   time.Time `json:"updated"`
 }
 
 // grantStore keeps one grant per user in <data dir>/grants.json (mode
@@ -104,10 +108,11 @@ func aad(user string) []byte { return []byte("kigumi auth-oidc grant\x00" + user
 
 // put keeps refreshToken as user's grant, with what the provider said of
 // them.
-func (st *grantStore) put(user, subject, refreshToken, name, email string) error {
+func (st *grantStore) put(user, subject, refreshToken string, who identity) error {
 	nonce := make([]byte, st.aead.NonceSize())
 	rand.Read(nonce)
-	g := grant{Subject: subject, Sealed: st.aead.Seal(nonce, nonce, []byte(refreshToken), aad(user)), Name: name, Email: email, Updated: st.now().UTC()}
+	g := grant{Subject: subject, Sealed: st.aead.Seal(nonce, nonce, []byte(refreshToken), aad(user)), Name: who.Name, Email: who.Email,
+		Groups: who.Groups, IdPGroups: who.IdPGroups, Updated: st.now().UTC()}
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	st.m[user] = g
@@ -159,7 +164,7 @@ func (s *server) keepGrant(ctx context.Context, user string, si signin, refreshT
 		slog.WarnContext(ctx, "the provider gave no refresh token, so it cannot be asked who this user is later; allow the offline_access scope for this client", "user", user)
 		return
 	}
-	if err := s.grants.put(user, si.Subject, refreshToken, si.Name, si.Email); err != nil {
+	if err := s.grants.put(user, si.Subject, refreshToken, identity{Name: si.Name, Email: si.Email, Groups: si.Groups, IdPGroups: si.IdPGroups}); err != nil {
 		slog.ErrorContext(ctx, "cannot save grants", "err", err)
 	}
 }
@@ -213,7 +218,7 @@ func (s *server) handleUser(w http.ResponseWriter, r *http.Request) {
 		unavailable(err)
 		return
 	}
-	name, email := g.Name, g.Email
+	who := identity{Sub: user, Name: g.Name, Email: g.Email, Groups: g.Groups, IdPGroups: g.IdPGroups}
 	if tr.IDToken != "" {
 		claims, err := idp.verifyRefreshedIDToken(r.Context(), m, cfg.ClientID, tr.IDToken, g.Subject)
 		if err != nil {
@@ -235,13 +240,16 @@ func (s *server) handleUser(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusOK, map[string]any{"identity": nil})
 			return
 		}
-		name, email = clean(claims.str("name")), clean(claims.str("email"))
+		who.Name, who.Email = clean(claims.str("name")), clean(claims.str("email"))
+		if cfg.GroupsClaim != "" && claims.all[cfg.GroupsClaim] != nil {
+			who.Groups, who.IdPGroups = cfg.groupsOf(r.Context(), claims)
+		}
 	}
 	if tr.RefreshToken != "" {
 		rt = tr.RefreshToken // the provider rotated it
 	}
-	if err := s.grants.put(user, g.Subject, rt, name, email); err != nil {
+	if err := s.grants.put(user, g.Subject, rt, who); err != nil {
 		slog.ErrorContext(r.Context(), "cannot save grants", "err", err)
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"identity": identity{Sub: user, Name: name, Email: email}})
+	writeJSON(w, http.StatusOK, map[string]any{"identity": who})
 }

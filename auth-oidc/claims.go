@@ -1,6 +1,8 @@
 package main
 
 import (
+	"context"
+	"log/slog"
 	"regexp"
 	"slices"
 	"strings"
@@ -81,4 +83,58 @@ func sortedKeys(m map[string][]string) []string {
 	}
 	slices.Sort(keys)
 	return keys
+}
+
+const (
+	maxGroups   = 500 // groups handed over, as core takes them
+	maxGroupLen = 256
+)
+
+// groupsOf answers the groups in claims to hand over: as kigumi group names
+// (groups) or as the provider's group ids (idpGroups), as GroupsAs says.
+// Entries kigumi cannot take are left out; a provider that sends too many,
+// or none but says they did not fit (Entra's group overage), gets none, and
+// the plugin logs why.
+func (c *config) groupsOf(ctx context.Context, claims *idClaims) (groups, idpGroups []string) {
+	if c.GroupsClaim == "" {
+		return nil, nil
+	}
+	if names, _ := claims.all["_claim_names"].(map[string]any); names[c.GroupsClaim] != nil {
+		slog.WarnContext(ctx, "the provider left the user's groups out of the token, as there are too many; have it send fewer, such as only groups assigned to the app", "claim", c.GroupsClaim)
+		return nil, nil
+	}
+	var raw []string
+	switch v := claims.all[c.GroupsClaim].(type) {
+	case string:
+		raw = []string{v}
+	case []any:
+		for _, x := range v {
+			if s, ok := x.(string); ok {
+				raw = append(raw, s)
+			}
+		}
+	}
+	if len(raw) > maxGroups {
+		slog.WarnContext(ctx, "the provider sent more groups than kigumi takes; handing over none", "claim", c.GroupsClaim, "count", len(raw), "max", maxGroups)
+		return nil, nil
+	}
+	dropped := 0
+	for _, g := range raw {
+		if c.GroupsAs == "names" {
+			if g = strings.ToLower(g); usernameRE.MatchString(g) {
+				groups = append(groups, g)
+				continue
+			}
+		} else if g != "" && len(g) <= maxGroupLen && !strings.ContainsAny(g, ",\x00") {
+			idpGroups = append(idpGroups, g)
+			continue
+		}
+		dropped++
+	}
+	if dropped > 0 {
+		slog.DebugContext(ctx, "left out groups kigumi cannot take", "claim", c.GroupsClaim, "count", dropped)
+	}
+	slices.Sort(groups)
+	slices.Sort(idpGroups)
+	return slices.Compact(groups), slices.Compact(idpGroups)
 }
