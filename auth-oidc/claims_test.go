@@ -21,10 +21,11 @@ func TestClaimRules(t *testing.T) {
 		{"email domain", map[string]any{"emailDomains": []string{"example.com"}}, map[string]any{"email_verified": true}, "carol"},
 		{"email domain unverified", map[string]any{"emailDomains": []string{"example.com"}}, map[string]any{"email_verified": false}, ""},
 		{"email domain other", map[string]any{"emailDomains": []string{"corp.example"}}, map[string]any{"email_verified": true}, ""},
-		{"email as user name", map[string]any{"usernameClaim": "email", "usernameDomain": "Example.com"}, map[string]any{"email_verified": true}, "carol"},
-		{"email as user name unverified", map[string]any{"usernameClaim": "email", "usernameDomain": "example.com"}, nil, ""},
-		{"email as user name of another domain", map[string]any{"usernameClaim": "email", "usernameDomain": "example.com"}, map[string]any{"email_verified": true, "email": "carol@evil.example"}, ""},
-		{"user name with a domain", map[string]any{"usernameClaim": "upn", "usernameDomain": "corp.example"}, map[string]any{"upn": "Carol.Smith@corp.example"}, "carol.smith"},
+		{"email as user name", map[string]any{"usernameClaim": "email", "emailDomains": []string{"Example.com"}}, map[string]any{"email_verified": true}, "carol"},
+		{"email as user name, several domains", map[string]any{"usernameClaim": "email", "emailDomains": []string{"corp.example", "example.com"}}, map[string]any{"email_verified": true}, "carol"},
+		{"email as user name unverified", map[string]any{"usernameClaim": "email", "emailDomains": []string{"example.com"}}, nil, ""},
+		{"email as user name of another domain", map[string]any{"usernameClaim": "email", "emailDomains": []string{"example.com"}}, map[string]any{"email_verified": true, "email": "carol@evil.example"}, ""},
+		{"user name with a domain", map[string]any{"usernameClaim": "upn", "usernameDomains": []string{"corp.example"}}, map[string]any{"upn": "Carol.Smith@corp.example"}, "carol.smith"},
 		{"user name with @ and no domain set", map[string]any{"usernameClaim": "upn"}, map[string]any{"upn": "carol@corp.example"}, ""},
 	}
 	for _, tt := range tests {
@@ -52,8 +53,8 @@ func TestClaimRulesConfig(t *testing.T) {
 	ok := `"issuer":"https://idp.example","clientId":"kigumi"`
 	for _, bad := range []string{
 		`{` + ok + `,"usernameClaim":"email"}`,
-		`{` + ok + `,"usernameDomain":"not a domain"}`,
-		`{` + ok + `,"usernameDomain":"@corp.example"}`,
+		`{` + ok + `,"usernameDomains":["not a domain"]}`,
+		`{` + ok + `,"usernameDomains":["@corp.example"]}`,
 		`{` + ok + `,"allow":{"hd":[]}}`,
 		`{` + ok + `,"allow":{"hd":[""]}}`,
 		`{` + ok + `,"allow":{"":["x"]}}`,
@@ -63,10 +64,10 @@ func TestClaimRulesConfig(t *testing.T) {
 			t.Errorf("config %s accepted", bad)
 		}
 	}
-	if err := s.applyConfig([]byte(`{` + ok + `,"usernameClaim":"email","usernameDomain":"Corp.Example","emailDomains":["corp.example"],"allow":{"hd":["corp.example"]}}`)); err != nil {
+	if err := s.applyConfig([]byte(`{` + ok + `,"usernameClaim":"email","emailDomains":["Corp.Example"],"allow":{"hd":["corp.example"]}}`)); err != nil {
 		t.Fatal(err)
 	}
-	if cfg, _ := s.current(); cfg.UsernameDomain != "corp.example" {
-		t.Errorf("usernameDomain %q", cfg.UsernameDomain)
+	if cfg, _ := s.current(); len(cfg.UsernameDomains) != 1 || cfg.UsernameDomains[0] != "corp.example" {
+		t.Errorf("usernameDomains %q", cfg.UsernameDomains)
 	}
 }

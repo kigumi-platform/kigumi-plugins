@@ -40,13 +40,14 @@ func (c *config) admit(claims *idClaims) (ok bool, rule string) {
 }
 
 // username answers the kigumi user name in claims, "" when it has none
-// kigumi can use. With usernameDomain the claim must be in that domain,
-// which is taken off: carol@corp.example is carol.
+// kigumi can use. With usernameDomains the claim must be in one of them,
+// which is taken off: carol@corp.example is carol. Two accounts that come
+// to the same name are kept apart by the subject bindings.
 func (c *config) username(claims *idClaims) string {
 	user := strings.ToLower(claims.str(c.UsernameClaim))
-	if c.UsernameDomain != "" {
-		local, ok := strings.CutSuffix(user, "@"+c.UsernameDomain)
-		if !ok {
+	if len(c.UsernameDomains) > 0 {
+		local, domain, ok := strings.Cut(user, "@")
+		if !ok || !slices.Contains(c.UsernameDomains, domain) {
 			return ""
 		}
 		user = local

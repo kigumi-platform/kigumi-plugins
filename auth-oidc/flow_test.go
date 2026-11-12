@@ -116,6 +116,9 @@ type fakeCore struct {
 	ends    []string
 	auth    []string
 	down    bool
+	// perms are the permissions core's permission.v1 provider grants, as
+	// "<sub> <permission>"; nil is no provider.
+	perms map[string]bool
 }
 
 func newFakeCore(t *testing.T) *fakeCore {
@@ -145,6 +148,20 @@ func newFakeCore(t *testing.T) *fakeCore {
 			}
 			fc.ends = append(fc.ends, body["externalId"].(string))
 			json.NewEncoder(w).Encode(map[string]int{"ended": 1})
+		case "/_kigumi/cap/permission.v1/authorize":
+			if fc.perms == nil {
+				w.WriteHeader(http.StatusNotFound)
+				json.NewEncoder(w).Encode(map[string]any{"error": map[string]string{"code": "capability_not_found", "message": "none"}})
+				return
+			}
+			sub := identitySubject(r.Header.Get("X-Kigumi-Identity"))
+			var res []map[string]bool
+			checks, _ := body["checks"].([]any)
+			for _, c := range checks {
+				p, _ := c.(map[string]any)["permission"].(string)
+				res = append(res, map[string]bool{"allow": fc.perms[sub+" "+p]})
+			}
+			json.NewEncoder(w).Encode(map[string]any{"results": res})
 		default:
 			http.NotFound(w, r)
 		}
@@ -319,7 +336,7 @@ func (e *testEnv) secretFile() string {
 }
 
 func TestHappyPathES256AndOptions(t *testing.T) {
-	env := newTestEnv(t, map[string]any{"scopes": []string{"openid", "groups"}, "usernameClaim": "email", "usernameDomain": "example.com",
+	env := newTestEnv(t, map[string]any{"scopes": []string{"openid", "groups"}, "usernameClaim": "email", "emailDomains": []string{"example.com"},
 		"redirectURL": "https://kigumi.example/sso/cb", "sessionTTL": "1h", "label": "Acme"})
 	env.idp.rotate(newECKey(t, "e1"), false)
 	loc := env.startLogin("L1")

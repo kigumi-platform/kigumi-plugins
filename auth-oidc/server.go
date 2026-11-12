@@ -18,6 +18,8 @@ import (
 	"sync"
 	"time"
 	"unicode/utf8"
+
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/authz"
 )
 
 // defaultPluginName is the plugin's name unless core configures another
@@ -54,9 +56,10 @@ type config struct {
 	Label         string
 	Icon          string
 	UsernameClaim string
-	// UsernameDomain, when set, is the domain a username claim such as
-	// email must be in; it is taken off the user name.
-	UsernameDomain string
+	// UsernameDomains, when set, are the domains a username claim such as
+	// email must be in; the domain is taken off the user name. With
+	// usernameClaim email they default to EmailDomains.
+	UsernameDomains []string
 	// Allow maps claims to the values one of which each must have to sign
 	// in, such as hd or tid; EmailDomains are the domains of the verified
 	// email address that may sign in. Either may be empty, for none.
@@ -88,7 +91,7 @@ func parseConfig(raw []byte, baseURL string) (*config, error) {
 		Label                 *string             `json:"label"`
 		Icon                  *string             `json:"icon"`
 		UsernameClaim         *string             `json:"usernameClaim"`
-		UsernameDomain        *string             `json:"usernameDomain"`
+		UsernameDomains       []string            `json:"usernameDomains"`
 		Allow                 map[string][]string `json:"allow"`
 		EmailDomains          []string            `json:"emailDomains"`
 		RedirectURL           *string             `json:"redirectURL"`
@@ -152,16 +155,6 @@ func parseConfig(raw []byte, baseURL string) (*config, error) {
 		}
 		c.UsernameClaim = *in.UsernameClaim
 	}
-	if in.UsernameDomain != nil {
-		d := strings.ToLower(*in.UsernameDomain)
-		if !domainRE.MatchString(d) {
-			return nil, fmt.Errorf("invalid usernameDomain %q: want a domain name, such as corp.example", *in.UsernameDomain)
-		}
-		c.UsernameDomain = d
-	}
-	if c.UsernameClaim == "email" && c.UsernameDomain == "" {
-		return nil, errors.New("invalid config: usernameClaim email needs usernameDomain, the one domain whose addresses become user names (carol@corp.example is carol); for several domains, use one plugin per domain, each with its own identity prefix in kigumi.yml")
-	}
 	if len(in.Allow) > 20 {
 		return nil, errors.New("invalid allow: at most 20 claims")
 	}
@@ -180,6 +173,22 @@ func parseConfig(raw []byte, baseURL string) (*config, error) {
 			return nil, fmt.Errorf("invalid emailDomains entry %q: want a domain name, such as corp.example", d)
 		}
 		c.EmailDomains = append(c.EmailDomains, d)
+	}
+	if len(in.UsernameDomains) > 50 {
+		return nil, errors.New("invalid usernameDomains: at most 50")
+	}
+	for _, d := range in.UsernameDomains {
+		d = strings.ToLower(d)
+		if !domainRE.MatchString(d) {
+			return nil, fmt.Errorf("invalid usernameDomains entry %q: want a domain name, such as corp.example", d)
+		}
+		c.UsernameDomains = append(c.UsernameDomains, d)
+	}
+	if c.UsernameClaim == "email" && len(c.UsernameDomains) == 0 {
+		c.UsernameDomains = c.EmailDomains
+	}
+	if c.UsernameClaim == "email" && len(c.UsernameDomains) == 0 {
+		return nil, errors.New("invalid config: usernameClaim email needs emailDomains (or usernameDomains), the domains whose addresses become user names: carol@corp.example is carol")
 	}
 	for _, u := range []struct {
 		key string
@@ -262,7 +271,10 @@ type server struct {
 	coreClient *http.Client
 	signins    *signinStore
 	grants     *grantStore
+	subjects   *subjectStore
 	flows      *flowStore
+	perms      *authz.Client // see permissions
+	permsOnce  sync.Once
 	seen       *seenLogouts
 	mux        *http.ServeMux
 
@@ -287,6 +299,9 @@ func newServer(token, dataDir, baseURL string) (*server, error) {
 		return nil, err
 	}
 	if s.grants, err = openGrants(dataDir, now); err != nil {
+		return nil, err
+	}
+	if s.subjects, err = openSubjects(dataDir, now); err != nil {
 		return nil, err
 	}
 	s.flows = newFlowStore(now)
@@ -348,6 +363,9 @@ func (s *server) applyConfig(raw []byte) error {
 		s.idp.client = s.client
 	}
 	s.cfg = c
+	// Core pushes config again when the plugins change, such as when a
+	// permission plugin is added.
+	s.permissions().Reset()
 	return nil
 }
 
@@ -404,6 +422,10 @@ func (s *server) manifest() map[string]any {
 		// The client secret file and the sign-ins file are on the host.
 		"runtime": map[string]any{"localFs": true},
 		"ui":      map[string]any{"entry": "/login"},
+		"api":     map[string]any{"openapi": "/openapi.yml"},
+		"permissions": []map[string]any{
+			{"name": s.managePermission(), "description": "Release a user name, so another account at the sign-in provider can take it"},
+		},
 		// Core keeps the sessions; the plugin signs users in, hears of
 		// sign-outs to end them at the provider, and answers session checks.
 		"auth": map[string]any{"label": label, "icon": icon, "anonymous": false, "sessions": "core", "revalidate": revalidate, "logout": true, "lookup": true},
@@ -419,7 +441,7 @@ func (s *server) manifest() map[string]any {
 				"label":            map[string]any{"type": "string", "minLength": 1, "maxLength": 64, "default": defaultLabel, "description": "Text of this login's button on the sign-in chooser"},
 				"icon":             map[string]any{"type": "string", "enum": icons, "default": defaultIcon, "description": "Icon of this login on the sign-in chooser"},
 				"usernameClaim":    map[string]any{"type": "string", "minLength": 1, "default": defaultUsernameClaim, "description": "ID token claim used as the kigumi user name"},
-				"usernameDomain":   map[string]any{"type": "string", "description": "Domain the username claim must be in, taken off the user name: carol@corp.example is carol. Required with usernameClaim email"},
+				"usernameDomains":  map[string]any{"type": "array", "maxItems": 50, "items": map[string]any{"type": "string"}, "description": "Domains the username claim must be in, taken off the user name: carol@corp.example is carol. With usernameClaim email, default emailDomains"},
 				"allow": map[string]any{"type": "object", "maxProperties": 20, "description": "Claims a user must have to sign in: claim name to allowed values, any one of which must match, such as hd: [corp.example] for Google or tid: [<tenant id>] for Entra",
 					"additionalProperties": map[string]any{"type": "array", "minItems": 1, "maxItems": 50, "items": map[string]any{"type": "string", "minLength": 1}}},
 				"emailDomains":          map[string]any{"type": "array", "maxItems": 50, "items": map[string]any{"type": "string"}, "description": "Domains of the verified email address (email_verified) that may sign in"},

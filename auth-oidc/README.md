@@ -44,8 +44,8 @@ plugins:
 | Provider | `issuer` | Notes |
 |---|---|---|
 | Keycloak | `https://<host>/realms/<realm>` | Turn on client authentication and the standard flow. Add `https://<your kigumi>/` as a post-logout redirect URI, and set the back-channel logout URL |
-| Microsoft Entra ID | `https://login.microsoftonline.com/<tenant id>/v2.0` | Web platform app with a client secret. For user names from the user principal name, set `usernameClaim: upn` and `usernameDomain: contoso.com` (`carol@contoso.com` is `carol`). A multi-tenant app also needs `allow: {tid: [<tenant id>]}`. No back-channel logout |
-| Google | `https://accounts.google.com` | Web application client. Anyone with a Google account can sign in to Google, so limit who may: `allow: {hd: [corp.example]}` for a Google Workspace domain. Set `usernameClaim: email` and `usernameDomain: corp.example`. Sign-out is local only |
+| Microsoft Entra ID | `https://login.microsoftonline.com/<tenant id>/v2.0` | Web platform app with a client secret. For user names from the user principal name, set `usernameClaim: upn` and `usernameDomains: [contoso.com]` (`carol@contoso.com` is `carol`). A multi-tenant app also needs `allow: {tid: [<tenant id>]}`. No back-channel logout |
+| Google | `https://accounts.google.com` | Web application client. Anyone with a Google account can sign in to Google, so limit who may: `allow: {hd: [corp.example]}` for a Google Workspace domain. Set `usernameClaim: email`; its domains are then those of `emailDomains`. Sign-out is local only |
 | Authentik | `https://<host>/application/o/<app slug>/` | Confidential OAuth2/OpenID provider plus an application. Set the back-channel logout URL |
 | Dex | your Dex URL | See the [demo](../examples/demo). Sign-out is local only, no back-channel logout |
 
@@ -66,7 +66,25 @@ config:
 
 The rules are checked at every sign-in, and again whenever kigumi asks who a user is now (`lookup`): an account that no longer passes them loses its API tokens too.
 
-User names must be lowercase letters, digits, `.`, `_` and `-`, at most 63 characters, as kigumi names users. An email address or a user principal name is one only with `usernameDomain`, which takes its domain off. With several domains, use one plugin per domain, each with its own identity prefix (`plugins[].identity.prefix` in kigumi.yml), so `carol@a.example` and `carol@b.example` stay two users.
+User names must be lowercase letters, digits, `.`, `_` and `-`, at most 63 characters, as kigumi names users. An email address or a user principal name is one only with `usernameDomains`, which takes its domain off: `carol@corp.example` is `carol`. With `usernameClaim: email` they are the `emailDomains`.
+
+## One account per user name
+
+A user name belongs to the account at the provider (its `sub`) that first signed in with it. Another account that comes with the same name is refused, with "Your user name belongs to another account", and the plugin logs a warning. This keeps them from being one kigumi user, with one set of groups, sessions and API tokens:
+
+- with several domains, `carol@corp.example` and `carol@acme.example` are both `carol`;
+- the provider may give a departed person's name to a new hire;
+- a user may be able to change their own name at the provider.
+
+When the name should go to the other account, such as the new hire, end the old user's sessions and revoke their API tokens, then release the name. Releasing needs the plugin's `.manage` permission (`auth-oidc.manage` by default); without a permission plugin nobody may.
+
+```sh
+curl -X DELETE https://kigumi.example.com/api/oidc/subjects/carol -H 'Authorization: Bearer kgm_...'
+```
+
+The next account that signs in as `carol` takes the name. The bindings are kept in `subjects.json` in the data directory: back it up with it. If it is lost, every name goes to the next account that signs in with it.
+
+People from another population, such as partners, belong in their own plugin with an identity prefix, not in this one's domains.
 
 For people outside your main directory, such as partners signing in with Google, give this plugin an identity prefix in kigumi.yml. Their user and group names then start with it (`partner.carol`), and can never be taken for your own people's.
 
@@ -79,7 +97,7 @@ For people outside your main directory, such as partners signing in with Google,
 | `clientSecretFile` | none | File with the client secret. Leave out for a public client |
 | `scopes` | `[openid, profile, email]` | Must include `openid` |
 | `usernameClaim` | `preferred_username` | ID token claim used as the kigumi user name |
-| `usernameDomain` | none | Domain the username claim must be in, taken off the user name: with `corp.example`, `carol@corp.example` is `carol` and an address in any other domain cannot sign in. Required with `usernameClaim: email` |
+| `usernameDomains` | `emailDomains` with `usernameClaim: email`, else none | Domains the username claim must be in, taken off the user name: with `corp.example`, `carol@corp.example` is `carol` and an address in any other domain cannot sign in. Required, or `emailDomains`, with `usernameClaim: email` |
 | `allow` | none | Claims a user must have to sign in: claim name to allowed values, any one of which must match (in an array claim, any element). Every listed claim must match. See [Who may sign in](#who-may-sign-in) |
 | `emailDomains` | none | Domains of the user's email address that may sign in. The provider must say the address is verified (`email_verified`) |
 | `label` | `Sign in with SSO` | Button text on the sign-in page |

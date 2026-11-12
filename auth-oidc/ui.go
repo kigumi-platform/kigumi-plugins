@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	_ "embed"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -104,8 +105,27 @@ func redirect(w http.ResponseWriter, loc string, code int) {
 
 // serveUI routes requests by their path relative to the mount, so the plugin
 // works under any mount; core forwards paths unchanged.
+// openapiDoc documents the plugin's own API; the manifest points core at it
+// (api.openapi).
+//
+//go:embed openapi.yml
+var openapiDoc []byte
+
 func (s *server) serveUI(w http.ResponseWriter, r *http.Request) {
-	rest, ok := strings.CutPrefix(r.URL.Path, mountPrefix(r))
+	prefix := mountPrefix(r)
+	if api, ok := strings.CutPrefix(r.URL.Path, "/api"+prefix); ok {
+		switch user, isSubject := strings.CutPrefix(api, "/subjects/"); {
+		case api == "/openapi.yml" && (r.Method == http.MethodGet || r.Method == http.MethodHead):
+			w.Header().Set("Content-Type", "application/yaml")
+			w.Write(openapiDoc)
+		case isSubject:
+			s.handleRelease(w, r, user)
+		default:
+			writeAPIError(w, http.StatusNotFound, "not_found", "no such API")
+		}
+		return
+	}
+	rest, ok := strings.CutPrefix(r.URL.Path, prefix)
 	// GET only, not HEAD: each request starts or finishes a sign-in.
 	get := r.Method == http.MethodGet
 	switch {
@@ -261,6 +281,16 @@ func (s *server) handleCallback(w http.ResponseWriter, r *http.Request) {
 	if user == "" {
 		slog.WarnContext(r.Context(), "oidc callback: unusable username claim", "claim", cfg.UsernameClaim, "present", claims.str(cfg.UsernameClaim) != "")
 		renderError(w, r, http.StatusForbidden, "Your account has no user name that kigumi can use ("+cfg.UsernameClaim+"). Ask an administrator.", "")
+		return
+	}
+	switch ok, err := s.subjects.bind(user, claims.str("sub")); {
+	case err != nil:
+		slog.ErrorContext(r.Context(), "cannot save user names", "err", err)
+		renderError(w, r, http.StatusInternalServerError, "The sign-in could not be saved.", "")
+		return
+	case !ok:
+		slog.WarnContext(r.Context(), "oidc callback: another account at the provider has this user name; release it if it should have it", "user", user)
+		renderError(w, r, http.StatusForbidden, "Your user name ("+user+") belongs to another account at the sign-in provider. Ask an administrator.", "")
 		return
 	}
 	si := signin{
