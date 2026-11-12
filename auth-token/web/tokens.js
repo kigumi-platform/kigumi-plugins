@@ -349,7 +349,7 @@ async function loadChoices() {
     if (!plugins.has(d.plugin) || d.group === "plugin") plugins.set(d.plugin, String(d.title || d.plugin));
   }
   const rows = [...plugins].sort((a, b) => a[1].localeCompare(b[1]));
-  rows.push(["core", "Kigumi", "Your sign-in sessions"], ["*", "Everything else", "Every other plugin, and any added later"]);
+  rows.push(["core", "Kigumi", "Your sign-in sessions"], ["*", "Everything else", "Plugins not listed here, and any added later"]);
   body.replaceChildren(...rows.map(([name, title, note]) => el("tr", {},
     el("td", {}, title, el("span", { class: "k-muted" }, note || name)),
     el("td", {}, el("select", { "data-plugin": name, "aria-label": "Access to " + title },
