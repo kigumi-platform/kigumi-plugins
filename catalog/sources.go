@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -33,6 +34,7 @@ type sourceDoc struct {
 	location string
 	line     int
 	editURL  string // where the source says the document is edited; "" for nowhere
+	prec     precedence
 	node     *yaml.Node
 }
 
@@ -248,10 +250,11 @@ func (s *server) fetchDocuments(ctx context.Context, name, etag string) (docs []
 func parseDocuments(name string, raw []byte) ([]sourceDoc, []Problem, error) {
 	var out struct {
 		Items []struct {
-			Location string          `json:"location"`
-			Line     int             `json:"line"`
-			EditURL  string          `json:"editUrl"`
-			Document json.RawMessage `json:"document"`
+			Location   string          `json:"location"`
+			Line       int             `json:"line"`
+			EditURL    string          `json:"editUrl"`
+			Precedence string          `json:"precedence"`
+			Document   json.RawMessage `json:"document"`
 		} `json:"items"`
 		Problems []struct {
 			Location string `json:"location"`
@@ -282,7 +285,11 @@ func parseDocuments(name string, raw []byte) ([]sourceDoc, []Problem, error) {
 				it.EditURL = ""
 			}
 		}
-		docs = append(docs, sourceDoc{it.Location, it.Line, it.EditURL, n})
+		prec, ok := precedences[it.Precedence]
+		if !ok {
+			probs = append(probs, Problem{name + ":" + it.Location, it.Line, "unknown precedence " + strconv.Quote(it.Precedence) + "; taken as curated"})
+		}
+		docs = append(docs, sourceDoc{it.Location, it.Line, it.EditURL, prec, n})
 	}
 	sort.SliceStable(docs, func(i, j int) bool { return docs[i].location < docs[j].location })
 	return docs, probs, nil
@@ -374,7 +381,7 @@ func buildFromSources(listErr string, sources []*sourceState, extra []string) *i
 				probs = append(probs, Problem{where, d.line, strings.ReplaceAll(m, "line 0: ", "")})
 			}
 			if e != nil {
-				e.Source, e.Line, e.EditURL = where, d.line, d.editURL
+				e.Source, e.Line, e.EditURL, e.precedence = where, d.line, d.editURL, d.prec
 				ents = append(ents, e)
 			}
 		}

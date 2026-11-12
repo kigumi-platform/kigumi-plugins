@@ -294,3 +294,51 @@ func TestDocumentsKeepYAMLTypes(t *testing.T) {
 		t.Errorf("%s", b)
 	}
 }
+
+// A definition of higher precedence wins wherever its source is, and the
+// others yield to it without a problem; one of the same precedence is still
+// a duplicate.
+func TestPrecedenceAcrossSources(t *testing.T) {
+	user := func(title, prec string) string {
+		p := ""
+		if prec != "" {
+			p = `,"precedence":"` + prec + `"`
+		}
+		return `{"location":"` + title + `","line":1` + p + `,"document":{"apiVersion":"kigumi/v1","kind":"User","metadata":{"name":"carol","title":"` + title + `"}}}`
+	}
+	src := func(name string, items ...string) *sourceState {
+		docs, probs, err := parseDocuments(name, []byte(`{"items":[`+strings.Join(items, ",")+`],"problems":[]}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return &sourceState{name: name, docs: docs, problems: probs}
+	}
+	tests := []struct {
+		name      string
+		sources   []*sourceState
+		want      string
+		wantProbs []string
+	}{
+		{"curated after observed", []*sourceState{src("signins", user("seen", "observed")), src("files", user("people", ""))}, "people", nil},
+		{"curated before observed", []*sourceState{src("files", user("people", "curated")), src("signins", user("seen", "observed"))}, "people", nil},
+		{"synced over observed", []*sourceState{src("signins", user("seen", "observed")), src("ldap", user("dir", "synced"))}, "dir", nil},
+		{"two observed", []*sourceState{src("a", user("one", "observed")), src("b", user("two", "observed"))}, "one",
+			[]string{"b:two:1 duplicate entity user:default/carol, already defined in a:one:1"}},
+		{"unknown precedence is curated", []*sourceState{src("a", user("odd", "loud")), src("b", user("seen", "observed"))}, "odd",
+			[]string{`a:odd:1 unknown precedence "loud"; taken as curated`}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			x := buildFromSources("", tt.sources, nil)
+			if e := x.get("user:default/carol"); e == nil || e.Metadata.Title != tt.want {
+				t.Fatalf("%+v", e)
+			}
+			if len(x.entities) != 1 {
+				t.Errorf("%d entities", len(x.entities))
+			}
+			if got := problemTexts(x); strings.Join(got, "|") != strings.Join(tt.wantProbs, "|") {
+				t.Errorf("problems %q", got)
+			}
+		})
+	}
+}

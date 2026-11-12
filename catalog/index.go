@@ -30,18 +30,42 @@ type index struct {
 
 func (x *index) get(ref string) *Entity { return x.byRef[ref] }
 
-// buildIndex registers entities (given in source order, then location order,
-// so the first definition of a ref wins) and sorts everything.
+// precedence is how much a source's document counts when several define
+// the same entity (catalog-source.v1 precedence): higher wins.
+type precedence int
+
+const (
+	observed precedence = iota - 2
+	synced
+	curated // the default, zero
+)
+
+// precedences maps catalog-source.v1 precedence values; "" is the default.
+var precedences = map[string]precedence{"": curated, "curated": curated, "synced": synced, "observed": observed}
+
+// buildIndex registers entities (given in source order, then location order)
+// and sorts everything. Of several definitions of a ref the one of highest
+// precedence wins and the others yield quietly; of the same precedence the
+// first wins and the others are duplicates.
 func buildIndex(ents []*Entity, probs []Problem) *index {
 	x := &index{byRef: map[string]*Entity{}}
+	at := map[string]int{} // ref -> index in x.entities
 	for _, e := range ents {
 		ref := e.Ref()
-		if first, dup := x.byRef[ref]; dup {
+		first, dup := x.byRef[ref]
+		switch {
+		case !dup:
+			at[ref] = len(x.entities)
+			x.entities = append(x.entities, e)
+		case e.precedence > first.precedence:
+			x.entities[at[ref]] = e
+		case e.precedence == first.precedence:
 			probs = append(probs, Problem{e.Source, e.Line, "duplicate entity " + ref + ", already defined in " + first.Source + ":" + itoa(first.Line)})
+			continue
+		default:
 			continue
 		}
 		x.byRef[ref] = e
-		x.entities = append(x.entities, e)
 	}
 	x.addRelations(&probs)
 	sort.Slice(x.entities, func(i, j int) bool {

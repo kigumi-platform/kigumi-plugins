@@ -23,7 +23,10 @@ type Entity struct {
 	Source  string `json:"-" yaml:"-"`
 	Line    int    `json:"-" yaml:"-"`
 	EditURL string `json:"-" yaml:"-"`
-	links   []link
+	// precedence is how much the document counts against another
+	// definition of the entity (catalog-source.v1 precedence).
+	precedence precedence
+	links      []link
 }
 
 type Metadata struct {
