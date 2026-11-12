@@ -319,7 +319,7 @@ func (e *testEnv) secretFile() string {
 }
 
 func TestHappyPathES256AndOptions(t *testing.T) {
-	env := newTestEnv(t, map[string]any{"scopes": []string{"openid", "groups"}, "usernameClaim": "email",
+	env := newTestEnv(t, map[string]any{"scopes": []string{"openid", "groups"}, "usernameClaim": "email", "usernameDomain": "example.com",
 		"redirectURL": "https://kigumi.example/sso/cb", "sessionTTL": "1h", "label": "Acme"})
 	env.idp.rotate(newECKey(t, "e1"), false)
 	loc := env.startLogin("L1")
@@ -327,12 +327,12 @@ func TestHappyPathES256AndOptions(t *testing.T) {
 	if q.Get("scope") != "openid groups" || q.Get("redirect_uri") != "https://kigumi.example/sso/cb" {
 		t.Fatalf("authorization request %v", q)
 	}
-	code, state := env.idp.authorize(loc, nil, nil)
+	code, state := env.idp.authorize(loc, map[string]any{"email_verified": true}, nil)
 	if rec := env.do("GET", "/oidc/callback?code="+code+"&state="+url.QueryEscape(state), nil); rec.Code != 303 {
 		t.Fatalf("callback: %d %s", rec.Code, rec.Body)
 	}
 	b := env.core.lastTicket()
-	if id, _ := b["identity"].(map[string]any); id["sub"] != "carol@example.com" || b["notAfter"] != env.clock().Add(time.Hour).UTC().Format(time.RFC3339) {
+	if id, _ := b["identity"].(map[string]any); id["sub"] != "carol" || b["notAfter"] != env.clock().Add(time.Hour).UTC().Format(time.RFC3339) {
 		t.Fatalf("ticket %v", b)
 	}
 }

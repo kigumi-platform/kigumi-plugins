@@ -44,13 +44,31 @@ plugins:
 | Provider | `issuer` | Notes |
 |---|---|---|
 | Keycloak | `https://<host>/realms/<realm>` | Turn on client authentication and the standard flow. Add `https://<your kigumi>/` as a post-logout redirect URI, and set the back-channel logout URL |
-| Microsoft Entra ID | `https://login.microsoftonline.com/<tenant id>/v2.0` | Web platform app with a client secret. User names are the user principal name, such as `carol@contoso.com`. No back-channel logout |
-| Google | `https://accounts.google.com` | Web application client. Set `usernameClaim: email`. Sign-out is local only |
+| Microsoft Entra ID | `https://login.microsoftonline.com/<tenant id>/v2.0` | Web platform app with a client secret. For user names from the user principal name, set `usernameClaim: upn` and `usernameDomain: contoso.com` (`carol@contoso.com` is `carol`). A multi-tenant app also needs `allow: {tid: [<tenant id>]}`. No back-channel logout |
+| Google | `https://accounts.google.com` | Web application client. Anyone with a Google account can sign in to Google, so limit who may: `allow: {hd: [corp.example]}` for a Google Workspace domain. Set `usernameClaim: email` and `usernameDomain: corp.example`. Sign-out is local only |
 | Authentik | `https://<host>/application/o/<app slug>/` | Confidential OAuth2/OpenID provider plus an application. Set the back-channel logout URL |
 | Dex | your Dex URL | See the [demo](../examples/demo). Sign-out is local only, no back-channel logout |
 
 > [!IMPORTANT]
 > Choose a `usernameClaim` your provider controls. If users can edit that claim themselves, they can sign in as someone else.
+
+## Who may sign in
+
+Everyone the provider vouches for can sign in, unless you limit it. That is fine for a provider only your organisation's people have accounts at, such as your own Keycloak realm, Okta org or Dex. It is not for one anyone can sign up at, such as Google or a multi-tenant Entra app: limit it with `allow` or `emailDomains`.
+
+```yaml
+config:
+  allow:
+    hd: [corp.example]          # Google Workspace domain
+    # tid: [<tenant id>]        # Entra tenant
+  emailDomains: [corp.example]  # verified email addresses in these domains only
+```
+
+The rules are checked at every sign-in, and again whenever kigumi asks who a user is now (`lookup`): an account that no longer passes them loses its API tokens too.
+
+User names must be lowercase letters, digits, `.`, `_` and `-`, at most 63 characters, as kigumi names users. An email address or a user principal name is one only with `usernameDomain`, which takes its domain off. With several domains, use one plugin per domain, each with its own identity prefix (`plugins[].identity.prefix` in kigumi.yml), so `carol@a.example` and `carol@b.example` stay two users.
+
+For people outside your main directory, such as partners signing in with Google, give this plugin an identity prefix in kigumi.yml. Their user and group names then start with it (`partner.carol`), and can never be taken for your own people's.
 
 ## Configuration
 
@@ -61,6 +79,9 @@ plugins:
 | `clientSecretFile` | none | File with the client secret. Leave out for a public client |
 | `scopes` | `[openid, profile, email]` | Must include `openid` |
 | `usernameClaim` | `preferred_username` | ID token claim used as the kigumi user name |
+| `usernameDomain` | none | Domain the username claim must be in, taken off the user name: with `corp.example`, `carol@corp.example` is `carol` and an address in any other domain cannot sign in. Required with `usernameClaim: email` |
+| `allow` | none | Claims a user must have to sign in: claim name to allowed values, any one of which must match (in an array claim, any element). Every listed claim must match. See [Who may sign in](#who-may-sign-in) |
+| `emailDomains` | none | Domains of the user's email address that may sign in. The provider must say the address is verified (`email_verified`) |
 | `label` | `Sign in with SSO` | Button text on the sign-in page |
 | `icon` | `key` | Button [icon](../ui-shell/docs/plugin-pages.md#icons) |
 | `sessionTTL` | `12h` | Longest a session lasts. kigumi's `auth.sessions` policy can end it sooner |

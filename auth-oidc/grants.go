@@ -220,7 +220,15 @@ func (s *server) handleUser(w http.ResponseWriter, r *http.Request) {
 			unavailable(err)
 			return
 		}
-		if strings.ToLower(claims.str(cfg.UsernameClaim)) != user {
+		if ok, rule := cfg.admit(claims); !ok {
+			// The provider still vouches for the account, but it may no
+			// longer sign in here.
+			s.grants.remove(user)
+			slog.InfoContext(r.Context(), "a user's account may no longer sign in", "user", user, "rule", rule)
+			writeJSON(w, http.StatusOK, map[string]any{"identity": nil})
+			return
+		}
+		if cfg.username(claims) != user {
 			// The account now signs in as another kigumi user.
 			s.grants.remove(user)
 			slog.InfoContext(r.Context(), "a user's account at the provider has another user name now", "user", user)

@@ -66,7 +66,7 @@ func TestManifest(t *testing.T) {
 	schema, _ := m["configSchema"].(map[string]any)
 	req, _ := json.Marshal(schema["required"])
 	props, _ := schema["properties"].(map[string]any)
-	if schema["additionalProperties"] != false || string(req) != `["issuer","clientId"]` || len(props) != 11 {
+	if schema["additionalProperties"] != false || string(req) != `["issuer","clientId"]` || len(props) != 14 {
 		t.Errorf("schema %v", schema)
 	}
 	env := newTestEnv(t, map[string]any{"label": "Sign in with Dex", "icon": "cloud"})

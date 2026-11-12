@@ -194,11 +194,6 @@ func (s *server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	redirect(w, authURL.String(), http.StatusFound)
 }
 
-// usernameRE is what a user name must look like after lowercasing. It never
-// contains ":" or "/", so a name from the provider cannot pose as a full
-// entity ref such as user:other/alice.
-var usernameRE = regexp.MustCompile(`^[a-z0-9._@-]{1,128}$`)
-
 // handleCallback finishes the flow: it takes the sign-in of state, redeems
 // the code with the PKCE verifier, verifies the ID token and hands the user
 // to core, which starts the session in the browser that started the
@@ -257,8 +252,13 @@ func (s *server) handleCallback(w http.ResponseWriter, r *http.Request) {
 		renderError(w, r, http.StatusUnauthorized, "The sign-in provider's answer could not be verified.", "")
 		return
 	}
-	user := strings.ToLower(claims.str(cfg.UsernameClaim))
-	if !usernameRE.MatchString(user) {
+	if ok, rule := cfg.admit(claims); !ok {
+		slog.WarnContext(r.Context(), "oidc callback: account not allowed to sign in", "rule", rule)
+		renderError(w, r, http.StatusForbidden, "Your account may not sign in here. Ask an administrator if it should.", "")
+		return
+	}
+	user := cfg.username(claims)
+	if user == "" {
 		slog.WarnContext(r.Context(), "oidc callback: unusable username claim", "claim", cfg.UsernameClaim, "present", claims.str(cfg.UsernameClaim) != "")
 		renderError(w, r, http.StatusForbidden, "Your account has no user name that kigumi can use ("+cfg.UsernameClaim+"). Ask an administrator.", "")
 		return

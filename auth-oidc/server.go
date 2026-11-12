@@ -48,12 +48,20 @@ var icons = []string{"home", "list", "shield", "users", "user", "settings", "box
 	"database", "git-branch", "rocket", "chart", "key", "lock", "search", "server", "cloud", "file", "layers"}
 
 type config struct {
-	Issuer                string
-	ClientID              string
-	Scopes                []string
-	Label                 string
-	Icon                  string
-	UsernameClaim         string
+	Issuer        string
+	ClientID      string
+	Scopes        []string
+	Label         string
+	Icon          string
+	UsernameClaim string
+	// UsernameDomain, when set, is the domain a username claim such as
+	// email must be in; it is taken off the user name.
+	UsernameDomain string
+	// Allow maps claims to the values one of which each must have to sign
+	// in, such as hd or tid; EmailDomains are the domains of the verified
+	// email address that may sign in. Either may be empty, for none.
+	Allow                 map[string][]string
+	EmailDomains          []string
 	RedirectURL           string // "" derives it from KIGUMI_BASE_URL and the mount
 	PostLogoutRedirectURL string // "" means KIGUMI_BASE_URL + "/"
 	SessionTTL            time.Duration
@@ -73,17 +81,20 @@ var scopeRE = regexp.MustCompile(`^[\x21\x23-\x5b\x5d-\x7e]+$`) // RFC 6749 scop
 // baseURL is KIGUMI_BASE_URL, needed when redirectURL is not set.
 func parseConfig(raw []byte, baseURL string) (*config, error) {
 	var in struct {
-		Issuer                *string  `json:"issuer"`
-		ClientID              *string  `json:"clientId"`
-		ClientSecretFile      *string  `json:"clientSecretFile"`
-		Scopes                []string `json:"scopes"`
-		Label                 *string  `json:"label"`
-		Icon                  *string  `json:"icon"`
-		UsernameClaim         *string  `json:"usernameClaim"`
-		RedirectURL           *string  `json:"redirectURL"`
-		PostLogoutRedirectURL *string  `json:"postLogoutRedirectURL"`
-		SessionTTL            *string  `json:"sessionTTL"`
-		Lookup                *bool    `json:"lookup"`
+		Issuer                *string             `json:"issuer"`
+		ClientID              *string             `json:"clientId"`
+		ClientSecretFile      *string             `json:"clientSecretFile"`
+		Scopes                []string            `json:"scopes"`
+		Label                 *string             `json:"label"`
+		Icon                  *string             `json:"icon"`
+		UsernameClaim         *string             `json:"usernameClaim"`
+		UsernameDomain        *string             `json:"usernameDomain"`
+		Allow                 map[string][]string `json:"allow"`
+		EmailDomains          []string            `json:"emailDomains"`
+		RedirectURL           *string             `json:"redirectURL"`
+		PostLogoutRedirectURL *string             `json:"postLogoutRedirectURL"`
+		SessionTTL            *string             `json:"sessionTTL"`
+		Lookup                *bool               `json:"lookup"`
 	}
 	if !isJSONObject(raw) {
 		return nil, errors.New("invalid config: a JSON object is required")
@@ -140,6 +151,35 @@ func parseConfig(raw []byte, baseURL string) (*config, error) {
 			return nil, errors.New("invalid usernameClaim: must not be empty")
 		}
 		c.UsernameClaim = *in.UsernameClaim
+	}
+	if in.UsernameDomain != nil {
+		d := strings.ToLower(*in.UsernameDomain)
+		if !domainRE.MatchString(d) {
+			return nil, fmt.Errorf("invalid usernameDomain %q: want a domain name, such as corp.example", *in.UsernameDomain)
+		}
+		c.UsernameDomain = d
+	}
+	if c.UsernameClaim == "email" && c.UsernameDomain == "" {
+		return nil, errors.New("invalid config: usernameClaim email needs usernameDomain, the one domain whose addresses become user names (carol@corp.example is carol); for several domains, use one plugin per domain, each with its own identity prefix in kigumi.yml")
+	}
+	if len(in.Allow) > 20 {
+		return nil, errors.New("invalid allow: at most 20 claims")
+	}
+	for claim, values := range in.Allow {
+		if claim == "" || len(values) == 0 || len(values) > 50 || slices.Contains(values, "") {
+			return nil, fmt.Errorf("invalid allow.%s: want 1 to 50 values, none empty", claim)
+		}
+	}
+	c.Allow = in.Allow
+	if len(in.EmailDomains) > 50 {
+		return nil, errors.New("invalid emailDomains: at most 50")
+	}
+	for _, d := range in.EmailDomains {
+		d = strings.ToLower(d)
+		if !domainRE.MatchString(d) {
+			return nil, fmt.Errorf("invalid emailDomains entry %q: want a domain name, such as corp.example", d)
+		}
+		c.EmailDomains = append(c.EmailDomains, d)
 	}
 	for _, u := range []struct {
 		key string
@@ -372,13 +412,17 @@ func (s *server) manifest() map[string]any {
 			"additionalProperties": false,
 			"required":             []string{"issuer", "clientId"},
 			"properties": map[string]any{
-				"issuer":                str("OpenID provider issuer URL; discovery is <issuer>/.well-known/openid-configuration"),
-				"clientId":              str("OAuth client id registered at the provider"),
-				"clientSecretFile":      str("Path of a file holding the client secret; omit for a public client"),
-				"scopes":                map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "default": defaultScopes, "description": "Scopes to request; must include openid"},
-				"label":                 map[string]any{"type": "string", "minLength": 1, "maxLength": 64, "default": defaultLabel, "description": "Text of this login's button on the sign-in chooser"},
-				"icon":                  map[string]any{"type": "string", "enum": icons, "default": defaultIcon, "description": "Icon of this login on the sign-in chooser"},
-				"usernameClaim":         map[string]any{"type": "string", "minLength": 1, "default": defaultUsernameClaim, "description": "ID token claim used as the kigumi user name"},
+				"issuer":           str("OpenID provider issuer URL; discovery is <issuer>/.well-known/openid-configuration"),
+				"clientId":         str("OAuth client id registered at the provider"),
+				"clientSecretFile": str("Path of a file holding the client secret; omit for a public client"),
+				"scopes":           map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "default": defaultScopes, "description": "Scopes to request; must include openid"},
+				"label":            map[string]any{"type": "string", "minLength": 1, "maxLength": 64, "default": defaultLabel, "description": "Text of this login's button on the sign-in chooser"},
+				"icon":             map[string]any{"type": "string", "enum": icons, "default": defaultIcon, "description": "Icon of this login on the sign-in chooser"},
+				"usernameClaim":    map[string]any{"type": "string", "minLength": 1, "default": defaultUsernameClaim, "description": "ID token claim used as the kigumi user name"},
+				"usernameDomain":   map[string]any{"type": "string", "description": "Domain the username claim must be in, taken off the user name: carol@corp.example is carol. Required with usernameClaim email"},
+				"allow": map[string]any{"type": "object", "maxProperties": 20, "description": "Claims a user must have to sign in: claim name to allowed values, any one of which must match, such as hd: [corp.example] for Google or tid: [<tenant id>] for Entra",
+					"additionalProperties": map[string]any{"type": "array", "minItems": 1, "maxItems": 50, "items": map[string]any{"type": "string", "minLength": 1}}},
+				"emailDomains":          map[string]any{"type": "array", "maxItems": 50, "items": map[string]any{"type": "string"}, "description": "Domains of the verified email address (email_verified) that may sign in"},
 				"redirectURL":           str("Callback URL registered at the provider; default <KIGUMI_BASE_URL><mount>/callback"),
 				"postLogoutRedirectURL": str("Where the provider sends the browser after logout; default <KIGUMI_BASE_URL>/"),
 				"sessionTTL":            map[string]any{"type": "string", "default": "12h", "description": "Longest a session lasts, as a Go duration, e.g. 12h; core's auth.sessions policy may end it sooner"},
