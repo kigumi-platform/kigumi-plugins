@@ -206,6 +206,7 @@ func (s *server) manifest() map[string]any {
 		"name":        s.name,
 		"version":     pluginVersion,
 		"description": "Guest access: the guest identity for visitors who choose it, or for everyone not signed in",
+		"title":       "Guest access",
 		"provides":    []string{"auth.v1"},
 		"mount":       defaultPrefix,
 		"ui":          map[string]any{"entry": "/login", "logout": "/logout"},

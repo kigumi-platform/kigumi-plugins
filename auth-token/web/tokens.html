@@ -44,6 +44,10 @@
   .perm-list label { display: flex; gap: 0.5rem; align-items: baseline; font-weight: normal; margin: 0.2rem 0; }
   .perm-list label code { font-size: 0.8rem; }
   .perm-list label .k-muted { font-size: 0.8rem; }
+  .perm-list h3 label { align-items: center; margin: 0; font-weight: 600; }
+  .perm-list .unreachable { display: block; font-size: 0.8rem; color: var(--k-warning); }
+  .perm-list .unreachable[hidden] { display: none; }
+  #perm-count:empty { display: none; }
   #lookup input { flex: 1 1 24rem; }
   #filter input[name=q] { flex: 0 1 14rem; }
   .more { justify-content: center; margin-top: 1rem; }
@@ -104,7 +108,7 @@
             <tbody></tbody>
           </table>
           <div id="perms" hidden>
-            <p><strong>Permissions</strong> <span class="k-muted">(optional) — tick some to allow only those; none ticked allows all of yours</span></p>
+            <p><strong>Permissions</strong> <span class="k-muted">(optional) — tick some to allow only those; none ticked allows all of yours</span> <span class="k-badge" id="perm-count" aria-live="polite"></span></p>
             <input type="search" placeholder="Filter permissions" aria-label="Filter permissions" autocomplete="off">
             <div class="perm-list"></div>
           </div>

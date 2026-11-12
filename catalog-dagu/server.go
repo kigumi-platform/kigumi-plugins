@@ -390,6 +390,7 @@ func (s *server) manifest() map[string]any {
 		"name":        s.name,
 		"version":     pluginVersion,
 		"description": "Dagu workflow runs on catalog entities: a card on the Overview and a Workflows tab",
+		"title":       "Workflow runs",
 		"provides":    []string{capability},
 		"requires":    []string{"catalog.v1"},
 		"optional":    []string{"permission.v1"},

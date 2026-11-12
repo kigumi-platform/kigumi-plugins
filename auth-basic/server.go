@@ -225,6 +225,7 @@ func (s *server) manifest() map[string]any {
 		"name":        s.name,
 		"version":     pluginVersion,
 		"description": "Username and password sign-in, with sessions kept by core, and HTTP Basic for API clients",
+		"title":       "Password sign-in",
 		"provides":    []string{"auth.v1"},
 		"mount":       "/auth",
 		"runtime":     map[string]any{"localFs": true},

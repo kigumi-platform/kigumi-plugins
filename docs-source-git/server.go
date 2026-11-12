@@ -436,6 +436,7 @@ func (s *server) manifest() map[string]any {
 		"name":        s.name,
 		"version":     pluginVersion,
 		"description": "Docs source: documentation pages from the git repositories the admin allows",
+		"title":       "Docs from Git",
 		"provides":    []string{"docs-source.v1"},
 		"configSchema": map[string]any{
 			"type":                 "object",

@@ -382,6 +382,7 @@ func (s *server) manifest() map[string]any {
 		"name":        s.name,
 		"version":     pluginVersion,
 		"description": "Catalog source: Backstage-compatible YAML files in a git repository",
+		"title":       "Catalog from Git",
 		"provides":    []string{"catalog-source.v1"},
 		"runtime":     map[string]any{"localFs": true},
 		"configSchema": map[string]any{

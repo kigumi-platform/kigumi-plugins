@@ -320,6 +320,9 @@ function setupMine(first) {
   });
 }
 
+// CORE_PLUGIN is the plugin name kigumi declares its own permissions under.
+const CORE_PLUGIN = "kigumi";
+
 // The levels a token may have on a plugin, as scope suffixes.
 const LEVELS = [["", "None"], ["read", "Read"], ["write", "Read and write"]];
 
@@ -356,23 +359,42 @@ async function loadChoices() {
   const box = $("perms");
   box.hidden = !perms?.length;
   if (perms?.length) {
+    // A permission is grouped under the plugin that declares it, and needs
+    // that plugin's row above (kigumi's own, core's) to be of use.
+    const titleOf = (plugin) => plugin === CORE_PLUGIN ? "Kigumi" : plugins.get(plugin) || String(plugin);
+    const rowOf = (plugin) => plugin === CORE_PLUGIN ? "core" : plugins.has(plugin) ? String(plugin) : "*";
     const groups = new Map();
     for (const p of perms) {
       if (!groups.has(p.plugin)) groups.set(p.plugin, []);
       groups.get(p.plugin).push(p);
     }
     const list = box.querySelector(".perm-list");
-    list.replaceChildren(...[...groups].sort((a, b) => a[0].localeCompare(b[0])).flatMap(([plugin, ps]) => [
-      el("h3", {}, plugins.get(plugin) || String(plugin)),
-      ...ps.map((p) => el("label", { "data-search": (p.name + " " + p.description).toLowerCase() },
-        el("input", { type: "checkbox", value: String(p.name) }),
-        el("span", {}, String(p.description || p.name), " ", el("code", {}, String(p.name)),
-          p.some ? el("span", { class: "k-muted" }, " — only where you have it") : null))),
-    ]));
+    list.replaceChildren(...[...groups].sort((a, b) => titleOf(a[0]).localeCompare(titleOf(b[0]))).flatMap(([plugin, ps]) => {
+      const title = titleOf(plugin), row = rowOf(plugin);
+      const where = row === "*" ? "Everything else" : title;
+      return [
+        el("h3", { "data-group": String(plugin) }, el("label", {},
+          el("input", { type: "checkbox", class: "group", "aria-label": "All " + title + " permissions" }), title)),
+        ...ps.map((p) => el("label", { "data-search": (p.name + " " + p.description).toLowerCase(), "data-group": String(plugin), "data-row": row },
+          el("input", { type: "checkbox", value: String(p.name) }),
+          el("span", {}, String(p.description || p.name), " ", el("code", {}, String(p.name)),
+            p.some ? el("span", { class: "k-muted" }, " — only where you have it") : null,
+            el("span", { class: "unreachable", hidden: "" }, "Give the token access to " + where + " above, or it cannot use this")))),
+      ];
+    }));
+    list.addEventListener("change", (ev) => {
+      if (ev.target.classList.contains("group")) {
+        for (const c of list.querySelectorAll(`label[data-group="${CSS.escape(ev.target.closest("h3").dataset.group)}"] input`)) c.checked = ev.target.checked;
+      }
+      refreshPerms();
+    });
+    $("custom").querySelector("tbody").addEventListener("change", refreshPerms);
+    $("create").addEventListener("reset", () => setTimeout(refreshPerms));
+    refreshPerms();
     const filter = box.querySelector("input[type=search]");
     filter.addEventListener("input", () => {
       const q = filter.value.trim().toLowerCase();
-      for (const l of list.querySelectorAll("label")) l.hidden = Boolean(q) && !l.dataset.search.includes(q);
+      for (const l of list.querySelectorAll("label[data-search]")) l.hidden = Boolean(q) && !l.dataset.search.includes(q);
       for (const h of list.querySelectorAll("h3")) {
         let n = h.nextElementSibling, any = false;
         for (; n && n.tagName === "LABEL"; n = n.nextElementSibling) any ||= !n.hidden;
@@ -382,6 +404,27 @@ async function loadChoices() {
   }
   choices = { max: access.body.maxScopes };
   return choices;
+}
+
+// refreshPerms counts the ticked permissions, marks each group's tick as
+// all, some or none, and flags the ticked ones whose plugin the token cannot
+// reach as set above.
+function refreshPerms() {
+  const list = $("perms").querySelector(".perm-list");
+  const level = (row) => $("custom").querySelector(`select[data-plugin="${CSS.escape(row)}"]`)?.value || "";
+  let n = 0;
+  for (const l of list.querySelectorAll("label[data-row]")) {
+    const on = l.querySelector("input").checked;
+    n += on;
+    l.querySelector(".unreachable").hidden = !on || Boolean(level(l.dataset.row) || level("*"));
+  }
+  for (const h of list.querySelectorAll("h3[data-group]")) {
+    const all = [...list.querySelectorAll(`label[data-group="${CSS.escape(h.dataset.group)}"] input`)];
+    const on = all.filter((c) => c.checked).length, g = h.querySelector("input");
+    g.checked = on > 0 && on === all.length;
+    g.indeterminate = on > 0 && on < all.length;
+  }
+  $("perm-count").textContent = n ? n + " selected" : "";
 }
 
 // chosenAccess answers the scopes and permissions the form asks for, or

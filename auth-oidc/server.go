@@ -358,6 +358,7 @@ func (s *server) manifest() map[string]any {
 		"name":        s.name,
 		"version":     pluginVersion,
 		"description": "Single sign-on with an OpenID Connect provider (authorization code flow with PKCE)",
+		"title":       "Single sign-on",
 		"provides":    []string{"auth.v1"},
 		"mount":       defaultPrefix,
 		// The client secret file and the sign-ins file are on the host.

@@ -283,6 +283,7 @@ func (s *server) manifest() map[string]any {
 		"name":        s.name,
 		"version":     pluginVersion,
 		"description": "Draws D2 diagrams as SVG in kigumi's colours, for the docs plugin",
+		"title":       "D2 diagrams",
 		"provides":    []string{"diagram.v1"},
 		"configSchema": map[string]any{
 			"type":                 "object",

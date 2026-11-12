@@ -261,6 +261,7 @@ func (s *server) manifest() map[string]any {
 		"name":        s.name,
 		"version":     pluginVersion,
 		"description": "API summary card and Definition tab on catalog API entities with an OpenAPI definition, and an APIs tab on the entities that provide or consume them",
+		"title":       "Catalog API docs",
 		"provides":    []string{capability},
 		"requires":    []string{"catalog.v1"},
 		"mount":       defaultPrefix,

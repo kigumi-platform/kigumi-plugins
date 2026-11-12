@@ -230,6 +230,7 @@ func (s *server) manifest() map[string]any {
 		"name":        s.name,
 		"version":     pluginVersion,
 		"description": "Starts catalog Workflows in Dagu: their fields come from the DAG's params",
+		"title":       "Dagu workflows",
 		"provides":    []string{capability},
 		"requires":    []string{"catalog.v1"},
 		"optional":    []string{"permission.v1", extensionCapability},

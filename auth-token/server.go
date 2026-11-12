@@ -227,6 +227,7 @@ func (s *server) manifest() map[string]any {
 		"name":        s.name,
 		"version":     pluginVersion,
 		"description": "Personal API tokens: tools call kigumi's API as the user who made the token, with what that user may do",
+		"title":       "API tokens",
 		"provides":    []string{"auth.v1"},
 		"optional":    []string{"permission.v1"},
 		"mount":       defaultMount,

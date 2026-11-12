@@ -348,6 +348,7 @@ func (s *server) manifest() map[string]any {
 		"name":        s.name,
 		"version":     pluginVersion,
 		"description": "Docs source: documentation pages from folders the admin names",
+		"title":       "Docs files",
 		"provides":    []string{"docs-source.v1"},
 		"runtime":     map[string]any{"localFs": true},
 		"configSchema": map[string]any{
