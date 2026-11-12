@@ -377,9 +377,10 @@ async function loadChoices() {
           el("input", { type: "checkbox", class: "group", "aria-label": "All " + title + " permissions" }), title)),
         ...ps.map((p) => el("label", { "data-search": (p.name + " " + p.description).toLowerCase(), "data-group": String(plugin), "data-row": row },
           el("input", { type: "checkbox", value: String(p.name) }),
-          el("span", {}, String(p.description || p.name), " ", el("code", {}, String(p.name)),
+          el("span", {}, String(p.description || p.name),
             p.some ? el("span", { class: "k-muted" }, " — only where you have it") : null,
-            el("span", { class: "unreachable", hidden: "" }, "Give the token access to " + where + " above, or it cannot use this")))),
+            el("code", {}, String(p.name)),
+            el("span", { class: "unreachable", hidden: "" }, "Needs access to " + where + " above to be of use")))),
       ];
     }));
     list.addEventListener("change", (ev) => {
