@@ -109,6 +109,8 @@ type Filter struct {
 	Q           string      // case-insensitive substring of name, title or description
 	Email       string      // case-insensitive match on spec.profile.email
 	Annotations [][2]string // key, value pairs (exact); all must match
+	// AnnotationKeys are annotations the entity must have, with any value.
+	AnnotationKeys []string
 }
 
 // query returns the matching entities in index order.
@@ -137,7 +139,7 @@ func (x *index) query(f Filter) []*Entity {
 		if !labelsMatch(e.Metadata.Labels, f.Labels) {
 			continue
 		}
-		if !labelsMatch(e.Metadata.Annotations, f.Annotations) {
+		if !labelsMatch(e.Metadata.Annotations, f.Annotations) || !hasKeys(e.Metadata.Annotations, f.AnnotationKeys) {
 			continue
 		}
 		if f.Email != "" && !strings.EqualFold(profileEmail(e), f.Email) {
@@ -149,6 +151,15 @@ func (x *index) query(f Filter) []*Entity {
 		out = append(out, e)
 	}
 	return out
+}
+
+func hasKeys(have map[string]string, keys []string) bool {
+	for _, k := range keys {
+		if _, ok := have[k]; !ok {
+			return false
+		}
+	}
+	return true
 }
 
 func labelsMatch(have map[string]string, want [][2]string) bool {

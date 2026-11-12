@@ -259,6 +259,9 @@ func TestListEmailAndAnnotationFilters(t *testing.T) {
 		{"?annotation=note=a=b=c", []string{"group:default/team"}}, // split on the first =
 		{"?annotation=corp/id=42&email=bob@example.com", []string{"user:default/bob"}},
 		{"?annotation=corp/id=", nil},
+		{"?annotation=corp/id", []string{"user:default/alice", "user:default/bob"}}, // any value
+		{"?annotation=note&kind=group", []string{"group:default/team"}},
+		{"?annotation=novalue", nil},
 	}
 	for _, c := range cases {
 		got := itemRefs(list(t, s, c.query))
@@ -269,7 +272,7 @@ func TestListEmailAndAnnotationFilters(t *testing.T) {
 			t.Errorf("%s: got %v, want %v", c.query, got, c.want)
 		}
 	}
-	for _, q := range []string{"?annotation=novalue", "?annotation==v", "?annotation=ok=1&annotation=bad", "?annotation="} {
+	for _, q := range []string{"?annotation==v", "?annotation="} {
 		rec := call(s, "GET", "/_kigumi/cap/catalog.v1/entities"+q, "", testToken)
 		var e struct {
 			Error struct{ Code, Message string }
