@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"errors"
+	"flag"
 	"io"
 	"os"
 	"path/filepath"
@@ -77,13 +78,13 @@ func TestFilesFitSchema(t *testing.T) {
 }
 
 // TestRefFieldsMatchSchema checks refFields against each kind's schema,
-// both ways.
+// both ways, with the kind a short ref takes.
 func TestRefFieldsMatchSchema(t *testing.T) {
 	const ref, refs = "../entity.yml#/$defs/ref", "../entity.yml#/$defs/refs"
-	want := map[string]string{} // kind/field -> the $ref it must have
+	want := map[string]string{} // kind/field -> the $ref and default kind it must have
 	for _, f := range refFields {
 		for _, k := range f.onKinds {
-			want[k+"/"+f.name] = map[bool]string{false: ref, true: refs}[f.list]
+			want[k+"/"+f.name] = map[bool]string{false: ref, true: refs}[f.list] + " " + f.defKind
 		}
 	}
 	for _, kind := range []string{"Component", "API", "Resource", "System", "Domain", "Group", "User", "Workflow", "Documentation"} {
@@ -93,7 +94,8 @@ func TestRefFieldsMatchSchema(t *testing.T) {
 		}
 		var schema struct {
 			Properties map[string]struct {
-				Ref string `yaml:"$ref"`
+				Ref         string `yaml:"$ref"`
+				DefaultKind string `yaml:"x-default-kind"`
 			} `yaml:"properties"`
 		}
 		if err := yaml.Unmarshal(b, &schema); err != nil {
@@ -102,8 +104,8 @@ func TestRefFieldsMatchSchema(t *testing.T) {
 		for name, p := range schema.Properties {
 			key := kind + "/" + name
 			if p.Ref == ref || p.Ref == refs {
-				if want[key] != p.Ref {
-					t.Errorf("%s: the schema says %s, refFields says %q", key, p.Ref, want[key])
+				if got := p.Ref + " " + p.DefaultKind; want[key] != got {
+					t.Errorf("%s: the schema says %q, refFields says %q", key, got, want[key])
 				}
 				delete(want, key)
 			}
@@ -111,5 +113,44 @@ func TestRefFieldsMatchSchema(t *testing.T) {
 	}
 	for key := range want {
 		t.Errorf("%s: a ref field the schema does not have", key)
+	}
+}
+
+var update = flag.Bool("update", false, "write the field tables of docs/kinds.md from the entity contract")
+
+// fieldsRE is a field table docs/kinds.md takes from the contract.
+var fieldsRE = regexp.MustCompile(`(?s)<!-- fields: (\w+) -->\n.*?<!-- /fields -->`)
+
+// TestKindsDocTables checks that the field tables in docs/kinds.md are
+// what the contract says. go test -run TestKindsDocTables -update writes
+// them.
+func TestKindsDocTables(t *testing.T) {
+	const doc = "docs/kinds.md"
+	old, err := os.ReadFile(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	got := fieldsRE.ReplaceAllStringFunc(string(old), func(m string) string {
+		name := fieldsRE.FindStringSubmatch(m)[1]
+		table, err := catalogspec.FieldTable(name)
+		if err != nil {
+			t.Errorf("%s: %v", name, err)
+			return m
+		}
+		n++
+		return "<!-- fields: " + name + " -->\n" + table + "<!-- /fields -->"
+	})
+	if n != 10 {
+		t.Errorf("%d field tables, want metadata and the nine kinds", n)
+	}
+	if *update {
+		if err := os.WriteFile(doc, []byte(got), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	if got != string(old) {
+		t.Errorf("%s is not what the entity contract says: run go test -run TestKindsDocTables -update", doc)
 	}
 }

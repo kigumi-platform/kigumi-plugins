@@ -4,7 +4,23 @@ The catalog loads nine kinds: the seven Backstage uses, `Workflow` and `Document
 
 The contract for every kind is kigumi's entity schema, [`spec/catalog`](../../../kigumi/spec/catalog) in the kigumi repository: `entity.yml` for what every kind shares and `kinds/<kind>.yml` for each kind's `spec`. The catalog checks the fields that refer to other entities: each must be a ref (a string) or a list of refs, as the tables below say. Every other `spec` field is kept as written, so the `type` and `lifecycle` values listed here are conventions, not a fixed set. Using the common ones keeps catalogs comparable and makes the kind filter and graph easier to read.
 
-Every kind takes the same `metadata`: `name` (required), `namespace` (default `default`), `title`, `description`, `labels`, `annotations`, `tags` and `links`. Pages show the title, followed by the name in brackets when the two differ by more than letter case.
+Every kind takes the same `metadata`. Pages show the title, followed by the name in brackets when the two differ by more than letter case.
+
+<!-- fields: metadata -->
+| Field | Type | Description |
+|---|---|---|
+| `name` | name | Lowercase letters, digits, '.', '_' and '-', 1-64 characters, starting and ending with a letter or digit. Required. |
+| `namespace` | name | Its namespace; `default` when left out. |
+| `title` | text | The name to show; pages add the name when the two differ by more than letter case. |
+| `description` | text | What it is, in a sentence or two. |
+| `labels` | mapping of text | Values to select and filter by, such as `env: prod`. |
+| `annotations` | mapping of text | Text values. Keys starting with `kigumi/` are kigumi's own, each with the meaning its schema gives it. |
+| `tags` | list of text | Words to find it by. |
+| `links` | list of links | Links to what is outside the catalog, such as the repository or a dashboard, in order. |
+| `access` | any | Permissions the entity grants itself, kept as written for the `permission.v1` provider to read. permission-rbac reads a list of `{role, permissions}`. |
+<!-- /fields -->
+
+The `kigumi/` annotations kigumi gives a meaning are in the [entity reference](../../../kigumi/spec/catalog/README.md#annotations).
 
 `links` are links to what is outside the catalog, such as the entity's repository, a dashboard or a chat channel, in Backstage's shape:
 
@@ -37,15 +53,17 @@ Any other kind loaded through `extraKinds` (such as the permission-rbac `Role`, 
 
 Software that is built, deployed and owned: a service, a website, a library.
 
-| Field | Ref to | Notes |
+<!-- fields: Component -->
+| Field | Type | Description |
 |---|---|---|
-| `type` | | `service`, `website`, `library`; also seen: `worker`, `cli`, `job` |
-| `lifecycle` | | `experimental`, `production`, `deprecated` |
-| `owner` | Group (or User) | Who is responsible for it. |
-| `system` | System | The system it belongs to. |
-| `dependsOn` | list of Components or Resources | Default kind `component`; write `resource:name` for a resource. |
-| `providesApis` | list of APIs | APIs it serves. |
-| `consumesApis` | list of APIs | APIs it calls. |
+| `type` | text | What it is, by convention, not from a fixed set. Such as `service`, `website`, `library`, `worker`, `cli`, `job`. |
+| `lifecycle` | text | Where it is in its life, by convention, not from a fixed set. Such as `experimental`, `production`, `deprecated`. |
+| `owner` | ref (`group`) | Who is responsible for it, a group or a user (`user:<name>`). |
+| `system` | ref (`system`) | The system it belongs to. |
+| `dependsOn` | list of refs (`component`) | Components or resources it needs; write `resource:<name>` for a resource. |
+| `providesApis` | list of refs (`api`) | APIs it serves. |
+| `consumesApis` | list of refs (`api`) | APIs it calls. |
+<!-- /fields -->
 
 ```yaml
 apiVersion: kigumi/v1
@@ -68,13 +86,15 @@ spec:
 
 A boundary between components: what one offers and others call. Link it from both sides with `providesApis` and `consumesApis` on the components.
 
-| Field | Ref to | Notes |
+<!-- fields: API -->
+| Field | Type | Description |
 |---|---|---|
-| `type` | | `openapi`, `asyncapi`, `graphql`, `grpc` |
-| `lifecycle` | | as for Component |
-| `owner` | Group (or User) | |
-| `system` | System | |
-| `definition` | | The spec document, inline. Backstage requires it; the catalog keeps it but does not need it. |
+| `type` | text | What it is, by convention, not from a fixed set. Such as `openapi`, `asyncapi`, `graphql`, `grpc`. |
+| `lifecycle` | text | Where it is in its life, by convention, not from a fixed set. Such as `experimental`, `production`, `deprecated`. |
+| `owner` | ref (`group`) | Who is responsible for it, a group or a user (`user:<name>`). |
+| `system` | ref (`system`) | The system it belongs to. |
+| `definition` | text or mapping | The API's definition, such as an OpenAPI document, inline as text or as a mapping. |
+<!-- /fields -->
 
 ```yaml
 apiVersion: kigumi/v1
@@ -91,12 +111,14 @@ spec:
 
 Something a component needs to run but you do not build: a database, a bucket, a queue, a cluster.
 
-| Field | Ref to | Notes |
+<!-- fields: Resource -->
+| Field | Type | Description |
 |---|---|---|
-| `type` | | `database`, `s3-bucket`, `queue`, `cluster` |
-| `owner` | Group (or User) | |
-| `system` | System | |
-| `dependsOn` | list of Components or Resources | For example a database on a cluster. |
+| `type` | text | What it is, by convention, not from a fixed set. Such as `database`, `s3-bucket`, `queue`, `cluster`. |
+| `owner` | ref (`group`) | Who is responsible for it, a group or a user (`user:<name>`). |
+| `system` | ref (`system`) | The system it belongs to. |
+| `dependsOn` | list of refs (`component`) | Components or resources it needs, such as the cluster a database runs on. |
+<!-- /fields -->
 
 ```yaml
 apiVersion: kigumi/v1
@@ -112,10 +134,12 @@ spec:
 
 A set of components, APIs and resources that together provide one capability. Members point at it with `system`; it does not list them.
 
-| Field | Ref to | Notes |
+<!-- fields: System -->
+| Field | Type | Description |
 |---|---|---|
-| `owner` | Group (or User) | |
-| `domain` | Domain | The domain it belongs to. |
+| `owner` | ref (`group`) | Who is responsible for it, a group or a user (`user:<name>`). |
+| `domain` | ref (`domain`) | The domain it belongs to. |
+<!-- /fields -->
 
 ```yaml
 apiVersion: kigumi/v1
@@ -130,9 +154,11 @@ spec:
 
 A business area that groups related systems. Systems point at it with `domain`.
 
-| Field | Ref to | Notes |
+<!-- fields: Domain -->
+| Field | Type | Description |
 |---|---|---|
-| `owner` | Group (or User) | |
+| `owner` | ref (`group`) | Who is responsible for it, a group or a user (`user:<name>`). |
+<!-- /fields -->
 
 ```yaml
 apiVersion: kigumi/v1
@@ -146,16 +172,20 @@ spec:
 
 Something people can start from the [`workflows`](../../workflows/README.md) plugin: a form, then a run in a workflow engine. The form's fields come from the engine; `steps` only arranges them into pages.
 
-| Field | Ref to | Notes |
+<!-- fields: Workflow -->
+| Field | Type | Description |
 |---|---|---|
-| `type` | | A short ID, such as `cicd`; the [Workflows page](../../workflows/README.md) groups by it. |
-| `owner` | Group (or User) | |
-| `engine` | | The plugin that runs it, a `workflow.v1` provider. |
-| `workflow` | | Its name in the engine. |
-| `targets` | | The entities it can be started from, in their [Workflows tab](../../workflows/README.md#workflows-on-entity-pages). |
-| `prefill` | | Form fields filled from that entity. |
-| `labels` | | Labels for its runs, if the engine takes them. See [`workflow-dagu`](../../workflow-dagu/README.md#run-labels). |
-| `steps` | | Pages of the form, each with a `title` and its `fields`. Without it, one page. Fields in no step go on a last page. |
+| `type` | text | A short id the Workflows page groups by, such as `cicd` or `scaffold`. |
+| `owner` | ref (`group`) | Who is responsible for it, a group or a user (`user:<name>`). |
+| `engine` | text | The plugin that runs it, a `workflow.v1` provider, by its name in `kigumi.yml`. Required. |
+| `workflow` | text | Its name in the engine, such as a Dagu DAG. Required. |
+| `targets` | list of matches | The entities it can be started from, in their Workflows tab, each a match of `kinds`, `types` and `annotations` (`"*"` for any value), with `not`, matches to leave out. Without it, it shows on the Workflows page only. |
+| `prefill` | mapping of text | Form fields filled from the entity it is started from, field name to template, such as `"{name}"` or `"{labels.env}"`; fields are `name`, `namespace`, `kind`, `spec.<field>`, `labels.<key>` and `annotations.<key>`. |
+| `labels` | mapping of text | Labels for its runs, if the engine takes them, as templates with the fields of prefill and `{values.<field>}` for the form's values. |
+| `steps` | list of mappings | The pages of the form, each with a `title` and its `fields`. Without it, one page; fields in no step go on a last page. |
+<!-- /fields -->
+
+How `targets` and `prefill` open the form from an entity is in the [workflows README](../../workflows/README.md#workflows-on-entity-pages), and how runs get `labels` in [workflow-dagu](../../workflow-dagu/README.md#run-labels).
 
 ```yaml
 apiVersion: kigumi/v1
@@ -175,13 +205,15 @@ spec:
 
 A set of documentation pages: a guide, a runbook, a team handbook, decision records. The pages stay where they are written, in a repository or a folder; the entity says where they are and what they document.
 
-| Field | Ref to | Notes |
+<!-- fields: Documentation -->
+| Field | Type | Description |
 |---|---|---|
-| `type` | | `guide`, `runbook`, `reference`, `adr` |
-| `lifecycle` | | As for components. |
-| `owner` | Group (or User) | Who keeps it up to date. |
-| `source` | | Where the pages are, such as `git:https://github.com/my-org/payments#docs` or `fs:handbook/payments`. |
-| `documents` | list of any entities | What it is about. Default kind `component`; write `system:shop` for others. Without it, the documentation is general, about no entity in particular. |
+| `type` | text | What it is, by convention, not from a fixed set. Such as `guide`, `runbook`, `reference`, `adr`. |
+| `lifecycle` | text | Where it is in its life, by convention, not from a fixed set. Such as `experimental`, `production`, `deprecated`. |
+| `owner` | ref (`group`) | Who keeps it up to date, a group or a user (`user:<name>`). |
+| `source` | text | Where the pages are, as `<scheme>:<location>` for the docs source of that scheme, such as `fs:handbook/payments` or `git:https://github.com/acme/payments#docs`. Required. |
+| `documents` | list of refs (`component`) | What it documents; write `system:<name>` and so on for other kinds. Without it, it is about no entity in particular. |
+<!-- /fields -->
 
 ```yaml
 apiVersion: kigumi/v1
@@ -198,12 +230,14 @@ spec:
 
 A team, department or any other set of people. Groups nest with `parent`; membership can be declared on the group (`members`), on the user (`memberOf`) or both.
 
-| Field | Ref to | Notes |
+<!-- fields: Group -->
+| Field | Type | Description |
 |---|---|---|
-| `type` | | `team`, `department`, `organization` |
-| `profile` | | `displayName`, `email`, `picture` |
-| `parent` | Group | The group it is part of. |
-| `members` | list of Users | |
+| `type` | text | What it is, by convention, not from a fixed set. Such as `team`, `department`, `organization`. |
+| `profile` | profile | How the User or Group is shown, with `displayName`, `email` and `picture`, an image URL. |
+| `parent` | ref (`group`) | The group it is part of. |
+| `members` | list of refs (`user`) | Its members. |
+<!-- /fields -->
 
 Backstage's `children` is not read: the child side comes from `parent`.
 
@@ -221,10 +255,14 @@ spec:
 
 A person. With `auth.users: catalog` in `kigumi.yml`, core looks up the User for the signed-in user's ref (for auth-basic, `user:default/<login name>`) and takes their groups from `memberOf` relations and their name and email from `profile`.
 
-| Field | Ref to | Notes |
+<!-- fields: User -->
+| Field | Type | Description |
 |---|---|---|
-| `profile` | | `displayName`, `email`, `picture`; the API's `email` filter matches `profile.email` |
-| `memberOf` | list of Groups | |
+| `profile` | profile | How the User or Group is shown, with `displayName`, `email` and `picture`, an image URL. |
+| `memberOf` | list of refs (`group`) | The groups the user is in. |
+<!-- /fields -->
+
+The catalog API's `email` filter matches `profile.email`.
 
 ```yaml
 apiVersion: kigumi/v1
