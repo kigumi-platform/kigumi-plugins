@@ -32,6 +32,7 @@ const daguDAG = `{"dag": {"paramDefs": [
 type world struct {
 	s        *server
 	entity   string
+	dag      string // what Dagu says of the DAG
 	allow    bool
 	noPerm   bool
 	runsTab  bool // catalog-dagu is installed and shows workflows
@@ -42,14 +43,14 @@ type world struct {
 
 func newWorld(t *testing.T) *world {
 	t.Helper()
-	wd := &world{entity: workflowEntity, allow: true, runsTab: true, startAns: 200}
+	wd := &world{entity: workflowEntity, dag: daguDAG, allow: true, runsTab: true, startAns: 200}
 	dagu := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer dagu-key" {
 			t.Errorf("Dagu called with %q", r.Header.Get("Authorization"))
 		}
 		switch {
 		case r.Method == "GET" && r.URL.Path == "/api/v1/dags/create-service":
-			w.Write([]byte(daguDAG))
+			w.Write([]byte(wd.dag))
 		case r.Method == "POST" && r.URL.Path == "/api/v1/dags/create-service/start":
 			var b map[string]any
 			json.NewDecoder(r.Body).Decode(&b)
@@ -478,5 +479,43 @@ func TestProtocol(t *testing.T) {
 	}
 	if rec := wd.call("GET", "/_kigumi/manifest", ""); rec.Code != 200 {
 		t.Errorf("manifest: %d", rec.Code)
+	}
+}
+
+// A DAG that declares KIGUMI_STARTED_BY, KIGUMI_WORKFLOW or KIGUMI_ENTITY is
+// told about its run in them: they are not fields of its form, and what the
+// form sends for them is refused.
+func TestRunParams(t *testing.T) {
+	wd := newWorld(t)
+	wd.dag = `{"dag": {"paramDefs": [
+	 {"name": "NAME", "type": "string", "required": true},
+	 {"name": "KIGUMI_STARTED_BY", "type": "string", "default": ""},
+	 {"name": "KIGUMI_WORKFLOW", "type": "string", "default": ""},
+	 {"name": "KIGUMI_ENTITY", "type": "string", "default": ""}]}}`
+
+	rec := wd.call("GET", describePath, "")
+	if rec.Code != 200 || strings.Contains(rec.Body.String(), "KIGUMI_") {
+		t.Fatalf("form shows run params: %d %s", rec.Code, rec.Body)
+	}
+	if rec := wd.call("POST", startPath, `{"id": "run-1", "values": {"NAME": "abc", "KIGUMI_STARTED_BY": "user:default/root"}}`); rec.Code != 422 {
+		t.Errorf("form set a run param: %d %s", rec.Code, rec.Body)
+	}
+	for entity, want := range map[string]string{"Component:default/abc": "component:default/abc", "component:default/gone": "", "nonsense": ""} {
+		wd.started = nil
+		if rec := wd.call("POST", startPath, `{"id": "run-1", "values": {"NAME": "abc"}, "entity": "`+entity+`"}`); rec.Code != 201 {
+			t.Fatalf("%d %s", rec.Code, rec.Body)
+		}
+		var params map[string]any
+		json.Unmarshal([]byte(wd.started[0]["params"].(string)), &params)
+		if params["KIGUMI_STARTED_BY"] != "user:default/alice" || params["KIGUMI_WORKFLOW"] != "workflow:default/new-service" || params["KIGUMI_ENTITY"] != want || params["NAME"] != "abc" {
+			t.Errorf("%s: %v", entity, params)
+		}
+	}
+
+	// A DAG that declares none is sent none: Dagu would refuse them.
+	wd = newWorld(t)
+	wd.call("POST", startPath, goodStart)
+	if p := wd.started[0]["params"].(string); strings.Contains(p, "KIGUMI_") {
+		t.Errorf("%s", p)
 	}
 }

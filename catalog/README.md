@@ -99,7 +99,7 @@ Add as many as you need. If two sources define the same entity, the first in `ki
 
 ## Entity pages
 
-Each entity has an Overview with its details and relations, a relations graph, its dependencies, and tabs and cards from other plugins. Its menu shows the entity's source as YAML or JSON and, when its source is configured with an `editUrl` (catalog-source-git and catalog-source-fs), an Edit link to its file in your git host, opening in a new tab. Its Metadata card shows when its definition was created and last changed, and by whom, when the source says (catalog-source-git reads it from the commits; the API has it as `history`). Admins decide how pages look:
+Each entity has an Overview with its details and relations, a relations graph, its dependencies, and tabs and cards from other plugins. Its menu shows the entity's source as YAML or JSON and, when its source is configured with an `editUrl` (catalog-source-git and catalog-source-fs), an Edit link to its file in your git host, opening in a new tab. Its Metadata card shows when its definition was created and last changed, and by whom, when the source says (catalog-source-git reads it from the commits; the API has it as `history`). It also shows who created the entity with which Workflow when its `kigumi/created-by` and `kigumi/created-with` annotations say, as a workflow-dagu template can write them ([Run params](../workflow-dagu/README.md#run-params)). Admins decide how pages look:
 
 ```yaml
 config:

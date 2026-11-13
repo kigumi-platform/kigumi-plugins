@@ -108,6 +108,10 @@ type view struct {
 	// Subgroups and Members are a group's, for its cards; Groups and Owned a
 	// user's.
 	Subgroups, Members, Groups, Owned []personView
+	// Origin is who made the entity with which workflow, from its
+	// kigumi/created-by and kigumi/created-with annotations; Type is the row's
+	// label.
+	Origin []personView
 
 	// Format is "yaml" or "json" and Source the entity in it, on the source page.
 	Format, Source string
@@ -225,6 +229,7 @@ func (s *server) serveUI(w http.ResponseWriter, r *http.Request) {
 		if e.Kind == "User" {
 			v.Groups, v.Owned = groupRows(x, prefix, e, "memberOf"), ownedRows(x, v.reads, prefix, e)
 		}
+		v.Origin = originRows(x, v.reads, prefix, e)
 		render(w, http.StatusOK, "entity", v)
 	case len(segs) == 4 && segs[3] == "source":
 		s.sourcePage(w, r, x, v, identity, segs[:3])
@@ -254,6 +259,39 @@ func groupRows(x *index, prefix string, e *Entity, relation string) []personView
 			row = personView{Name: displayName(t), Href: entityHref(prefix, t), Type: specString(t, "type"),
 				Email: profileEmail(t), Description: t.Metadata.Description, Picture: profilePicture(t), Group: t.Kind == "Group"}
 			row.Initial, row.Hue = initial(row.Name), nameHue(row.Name)
+		}
+		rows = append(rows, row)
+	}
+	return rows
+}
+
+// Workflows that create entities may say who started them, and which
+// Workflow it was, in these annotations (workflow-dagu hands both to a run
+// that declares KIGUMI_STARTED_BY and KIGUMI_WORKFLOW). They are what the
+// file says, for people to read, not a record anyone vouches for.
+const (
+	createdByAnnotation   = "kigumi/created-by"
+	createdWithAnnotation = "kigumi/created-with"
+)
+
+// originRows are the Metadata card's Created by and Created with rows: a
+// link to the user and the Workflow when the reader may see them, else the
+// ref as written.
+func originRows(x *index, rs *readSet, prefix string, e *Entity) []personView {
+	var rows []personView
+	for _, a := range []struct{ key, kind, label string }{
+		{createdByAnnotation, "user", "Created by"},
+		{createdWithAnnotation, "workflow", "Created with"},
+	} {
+		ref := strings.TrimSpace(e.Metadata.Annotations[a.key])
+		if ref == "" {
+			continue
+		}
+		row := personView{Name: ref, Type: a.label}
+		if full, err := parseRef(ref, a.kind); err == nil {
+			if t := x.get(full); t != nil && rs.can(t) {
+				row.Name, row.Href = displayName(t), entityHref(prefix, t)
+			}
 		}
 		rows = append(rows, row)
 	}

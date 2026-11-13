@@ -397,3 +397,27 @@ func TestAgo(t *testing.T) {
 		}
 	}
 }
+
+// A workflow's kigumi/created-by and kigumi/created-with show on the
+// Metadata card, as links when the catalog has them.
+func TestOrigin(t *testing.T) {
+	docs, _, err := parseDocuments("git", []byte(`{"items":[
+	 {"location":"svc.yaml","line":1,"document":{"apiVersion":"kigumi/v1","kind":"Component","metadata":{"name":"svc",
+	  "annotations":{"kigumi/created-by":"user:default/alice","kigumi/created-with":"workflow:default/new-service"}}}},
+	 {"location":"alice.yaml","line":1,"document":{"apiVersion":"kigumi/v1","kind":"User","metadata":{"name":"alice"},"spec":{"profile":{"displayName":"Alice A"}}}}],
+	 "problems":[]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, _ := newTestServer(t)
+	s.idx.Store(buildFromSources("", []*sourceState{{name: "git", docs: docs}}, nil))
+	body := get(s, "/catalog/component/default/svc").Body.String()
+	for _, want := range []string{
+		`<dt>Created by</dt><dd><span class="person">`, `<a href="/catalog/user/default/alice">Alice A</a>`,
+		`<dt>Created with</dt><dd>workflow:default/new-service <span class="k-muted">(not in catalog)</span></dd>`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("page lacks %s", want)
+		}
+	}
+}

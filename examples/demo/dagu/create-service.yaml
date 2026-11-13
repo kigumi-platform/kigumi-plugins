@@ -1,6 +1,8 @@
 # Creates a service, as far as a demo can. Nothing labels it: kigumi's
 # workflows plugin starts it with the labels of the new-service Workflow
-# entity, and these params are the fields of its form.
+# entity, and these params are the fields of its form, except the KIGUMI_
+# ones, which workflow-dagu fills: who started the run and from which
+# Workflow, written into the new entity.
 description: Create a service from the template
 type: graph
 shell: bash
@@ -37,6 +39,12 @@ params:
     title: Public endpoint
     description: Reachable from outside the cluster.
     default: false
+  - name: KIGUMI_STARTED_BY
+    type: string
+    default: ""
+  - name: KIGUMI_WORKFLOW
+    type: string
+    default: ""
 steps:
   - name: scaffold
     description: Copy the template
@@ -66,6 +74,9 @@ steps:
         name: ${NAME}
         labels:
           env: ${ENV}
+        annotations:
+          kigumi/created-by: "${KIGUMI_STARTED_BY}"
+          kigumi/created-with: "${KIGUMI_WORKFLOW}"
       spec:
         type: service
         lifecycle: experimental

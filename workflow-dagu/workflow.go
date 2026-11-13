@@ -184,7 +184,7 @@ func (s *server) handleDescribe(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	may, err := s.mayStart(r.Context(), c)
-	writeJSON(w, http.StatusOK, map[string]any{"fields": fields, "canStart": may && err == nil})
+	writeJSON(w, http.StatusOK, map[string]any{"fields": formFields(fields), "canStart": may && err == nil})
 }
 
 // fields reads the named params of the DAG; positional ones have no name to
@@ -248,11 +248,12 @@ func (s *server) handleStart(w http.ResponseWriter, r *http.Request) {
 		writeError(w, code, errorCode(code), err.Error())
 		return
 	}
-	params, problems := validate(fields, req.Values)
+	params, problems := validate(formFields(fields), req.Values)
 	if len(problems) > 0 {
 		writeInvalid(w, "some values do not fit the workflow", problems)
 		return
 	}
+	s.addRunParams(r.Context(), c, fields, req.Entity, params)
 	c.entity.values = labelValues(fields, params)
 	labels, tied, err := runLabels(c.cfg.labels, c.entity)
 	if err != nil {
@@ -381,10 +382,9 @@ func check(f field, v any) string {
 	return ""
 }
 
-// startedBy is the label value for who the identity token is about, or ""
-// when it cannot be one. Core checked the token and sent it to us, so it is
-// only read here.
-func startedBy(identity string) string {
+// subject is who the identity token is about, as a user ref, or "". Core
+// checked the token and sent it to us, so it is only read here.
+func subject(identity string) string {
 	parts := strings.Split(identity, ".")
 	if len(parts) != 3 {
 		return ""
@@ -399,7 +399,13 @@ func startedBy(identity string) string {
 	if json.Unmarshal(raw, &claims) != nil {
 		return ""
 	}
-	v := strings.ToLower(strings.TrimPrefix(claims.Sub, "user:"))
+	return claims.Sub
+}
+
+// startedBy is the label value for who the identity token is about, or ""
+// when it cannot be one.
+func startedBy(identity string) string {
+	v := strings.ToLower(strings.TrimPrefix(subject(identity), "user:"))
 	if len(v) > maxLabelValue || !labelValueRE.MatchString(v) {
 		return ""
 	}

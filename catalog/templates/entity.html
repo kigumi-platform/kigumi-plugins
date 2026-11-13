@@ -6,7 +6,7 @@
 {{else}}<section class="card{{if index .Span 1}} span-m{{index .Span 0}} span-w{{index .Span 1}}{{else}} card-{{.Width}}{{end}}{{if .Start}} row-start{{end}}{{if .Height}} card-{{.Height}}{{end}}{{if .Tone}} k-tone-{{.Tone}}{{end}}" aria-label="{{.Title}}">
 <h2>{{.Title}}</h2>
 {{if .Ext}}{{template "ext" .Ext}}
-{{else if .Is "catalog/metadata"}}{{template "metadata" $.Entity}}
+{{else if .Is "catalog/metadata"}}{{template "metadata" $}}
 {{else if .Is "catalog/links"}}{{template "links" $.Entity}}
 {{else if .Is "catalog/spec"}}<pre>{{$.SpecYAML}}</pre>
 {{else if .Is "catalog/related"}}{{template "related" $}}
@@ -23,21 +23,25 @@ reader sees where it goes. */}}
 {{range .Metadata.Links}}<li><a href="{{.URL}}" target="_blank" rel="noopener noreferrer"><svg aria-hidden="true"><use href="/_kigumi/ui/icons.svg#i-{{or .Icon "link"}}"/></svg><span>{{or .Title .Host}}</span><svg class="entity-link-out" aria-hidden="true"><use href="/_kigumi/ui/icons.svg#i-external"/></svg></a>{{if .Title}} <span class="k-muted">{{.Host}}</span>{{end}}</li>
 {{end}}</ul>
 {{end}}
-{{define "metadata"}}<dl>
+{{/* metadata is the Metadata card: the entity's place, its history as
+its source tells it and the workflow that made it, then its labels and
+annotations. */}}
+{{define "metadata"}}{{with .Entity}}<dl>
 <dt>Kind</dt><dd>{{.Kind}}</dd>
 <dt>Name</dt><dd>{{.Metadata.Name}}</dd>
 <dt>Namespace</dt><dd>{{.Metadata.Namespace}}</dd>
 <dt>apiVersion</dt><dd>{{.APIVersion}}</dd>
 <dt>Source</dt><dd>{{.Source}}:{{.Line}}</dd>
-{{with .History}}{{with .Created}}<dt>Created</dt><dd title="{{$.History.CreatedTitle}}">{{.}}</dd>{{end}}
-{{with .Updated}}<dt>Updated</dt><dd title="{{$.History.UpdatedTitle}}">{{.}}</dd>{{end}}{{end}}
-{{if .Metadata.Tags}}<dt>Tags</dt><dd>{{range .Metadata.Tags}}{{.}} {{end}}</dd>{{end}}
+{{with .History}}{{with .Created}}<dt>Created</dt><dd title="{{$.Entity.History.CreatedTitle}}">{{.}}</dd>{{end}}
+{{with .Updated}}<dt>Updated</dt><dd title="{{$.Entity.History.UpdatedTitle}}">{{.}}</dd>{{end}}{{end}}
+{{range $.Origin}}<dt>{{.Type}}</dt><dd>{{template "personname" .}}</dd>
+{{end}}{{if .Metadata.Tags}}<dt>Tags</dt><dd>{{range .Metadata.Tags}}{{.}} {{end}}</dd>{{end}}
 </dl>
 {{if .Metadata.Labels}}<h3>Labels</h3>
 <dl>{{range $k, $v := .Metadata.Labels}}<dt>{{$k}}</dt><dd>{{$v}}</dd>{{end}}</dl>{{end}}
 {{if .Metadata.Annotations}}<h3>Annotations</h3>
 <dl>{{range $k, $v := .Metadata.Annotations}}<dt>{{$k}}</dt><dd>{{$v}}</dd>{{end}}</dl>{{end}}
-{{end}}
+{{end}}{{end}}
 {{define "personname"}}{{if .Href}}<span class="person">{{template "avatar" .}}<a href="{{.Href}}">{{.Name}}</a></span>{{else}}{{.Name}} <span class="k-muted">(not in catalog)</span>{{end}}{{end}}
 {{define "subgroups"}}{{if .Subgroups}}
 <table>

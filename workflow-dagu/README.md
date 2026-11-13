@@ -57,6 +57,44 @@ spec:
 
 Templates use [catalog-dagu's fields](../catalog-dagu/README.md#matching-runs-to-entities), plus `{values.<field>}` for form values. A label whose value is missing is left out.
 
+## Run params
+
+A DAG can be told about its run by declaring params with these names. The plugin fills them when it starts the run, whatever the form sent, and leaves them out of the form:
+
+| Param | Value |
+|---|---|
+| `KIGUMI_STARTED_BY` | The user who started the run, such as `user:default/alice` |
+| `KIGUMI_WORKFLOW` | The Workflow entity, such as `workflow:default/new-service` |
+| `KIGUMI_ENTITY` | The entity the run was started from, such as `component:default/payments`, when the user may read it; `""` otherwise |
+
+Declare them as strings with `default: ""` and not `required`; a DAG that declares none is sent none (Dagu refuses params a DAG does not declare). Dagu's own `DAG_RUN_ID` names the run.
+
+A template that creates an entity can record where it came from, and the catalog shows it on the entity's Metadata card as **Created by** and **Created with**, linked when the catalog has them:
+
+```yaml
+params:
+  - name: KIGUMI_STARTED_BY
+    type: string
+    default: ""
+  - name: KIGUMI_WORKFLOW
+    type: string
+    default: ""
+steps:
+  - name: register
+    script: |
+      cat > "${CATALOG_DIR}/${NAME}.yaml" <<EOF
+      apiVersion: kigumi/v1
+      kind: Component
+      metadata:
+        name: ${NAME}
+        annotations:
+          kigumi/created-by: "${KIGUMI_STARTED_BY}"
+          kigumi/created-with: "${KIGUMI_WORKFLOW}"
+      EOF
+```
+
+The annotations are what the file says, for people to read: anyone who can edit the file can change them. The run itself, in Dagu with its `started-by` label, is the record. Who looks after the entity is its `spec.owner`, not who created it.
+
 ## Links to runs
 
 After starting, users get a link to the run:
