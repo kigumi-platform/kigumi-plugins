@@ -2,7 +2,7 @@
 
 The catalog loads nine kinds: the seven Backstage uses, `Workflow` and `Documentation`. This page says what each is for, which `spec` fields mean something, and gives an example. For the file format, refs and relations in general, see the [README](file-format.md).
 
-Only the fields that refer to other entities are checked: each must be a ref (a string) or a list of refs, as the tables below say. Every other `spec` field is free-form and kept as written, so the `type` and `lifecycle` values listed here are conventions, not a fixed set. Using the common ones keeps catalogs comparable and makes the kind filter and graph easier to read.
+The contract for every kind is kigumi's entity schema, [`spec/catalog`](../../../kigumi/spec/catalog) in the kigumi repository: `entity.yml` for what every kind shares and `kinds/<kind>.yml` for each kind's `spec`. The catalog checks the fields that refer to other entities: each must be a ref (a string) or a list of refs, as the tables below say. Every other `spec` field is kept as written, so the `type` and `lifecycle` values listed here are conventions, not a fixed set. Using the common ones keeps catalogs comparable and makes the kind filter and graph easier to read.
 
 Every kind takes the same `metadata`: `name` (required), `namespace` (default `default`), `title`, `description`, `labels`, `annotations`, `tags` and `links`. Pages show the title, followed by the name in brackets when the two differ by more than letter case.
 
