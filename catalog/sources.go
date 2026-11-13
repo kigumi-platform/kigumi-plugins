@@ -35,6 +35,7 @@ type sourceDoc struct {
 	line     int
 	editURL  string // where the source says the document is edited; "" for nowhere
 	prec     precedence
+	history  *History
 	node     *yaml.Node
 }
 
@@ -253,6 +254,10 @@ func parseDocuments(name string, raw []byte) ([]sourceDoc, []Problem, error) {
 			Location   string          `json:"location"`
 			Line       int             `json:"line"`
 			EditURL    string          `json:"editUrl"`
+			CreatedAt  string          `json:"createdAt"`
+			CreatedBy  string          `json:"createdBy"`
+			UpdatedAt  string          `json:"updatedAt"`
+			UpdatedBy  string          `json:"updatedBy"`
 			Precedence string          `json:"precedence"`
 			Document   json.RawMessage `json:"document"`
 		} `json:"items"`
@@ -289,7 +294,11 @@ func parseDocuments(name string, raw []byte) ([]sourceDoc, []Problem, error) {
 		if !ok {
 			probs = append(probs, Problem{name + ":" + it.Location, it.Line, "unknown precedence " + strconv.Quote(it.Precedence) + "; taken as curated"})
 		}
-		docs = append(docs, sourceDoc{it.Location, it.Line, it.EditURL, prec, n})
+		h, msgs := parseHistory(it.CreatedAt, it.CreatedBy, it.UpdatedAt, it.UpdatedBy)
+		for _, m := range msgs {
+			probs = append(probs, Problem{name + ":" + it.Location, it.Line, m})
+		}
+		docs = append(docs, sourceDoc{it.Location, it.Line, it.EditURL, prec, h, n})
 	}
 	sort.SliceStable(docs, func(i, j int) bool { return docs[i].location < docs[j].location })
 	return docs, probs, nil
@@ -381,7 +390,7 @@ func buildFromSources(listErr string, sources []*sourceState, extra []string) *i
 				probs = append(probs, Problem{where, d.line, strings.ReplaceAll(m, "line 0: ", "")})
 			}
 			if e != nil {
-				e.Source, e.Line, e.EditURL, e.precedence = where, d.line, d.editURL, d.prec
+				e.Source, e.Line, e.EditURL, e.precedence, e.History = where, d.line, d.editURL, d.prec, d.history
 				ents = append(ents, e)
 			}
 		}

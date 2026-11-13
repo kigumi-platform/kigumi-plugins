@@ -6,7 +6,8 @@ Loads catalog files from a git repository into the kigumi [catalog](../catalog/R
 
 - Any git host: HTTPS, SSH or local paths.
 - Fetches on an interval, and keeps serving the last good commit if a fetch fails.
-- Shallow clone that stays the size of one commit.
+- Shows when each entity's file was created and last changed, and by whom, from the branch's commits.
+- Old file contents are never fetched, and without history the clone stays the size of one commit.
 - Entities can refer to entities from other sources.
 - Backstage `catalog-info.yaml` files work as they are.
 
@@ -40,6 +41,7 @@ Add one plugin entry per repository. Fetch errors and invalid YAML show on the c
 | `exclude` | `[]` | Files to skip, relative to `path`, such as `drafts/**` |
 | `interval` | `1m` | How often to fetch. At least `5s` |
 | `editUrl` | none | Where a file is edited, as a pattern: the catalog then shows an Edit link on each entity. See below |
+| `history` | `true` | Keep the branch's commits, so each entity shows when its file was created and last changed, and by whom. `false` keeps only the latest commit. See below |
 
 Hidden directories such as `.git` are skipped, and so are symlinks to files outside `path`, which are listed as problems. Problems name files by their place in the repository, such as `catalog/broken.yaml`, whatever `path` is.
 
@@ -56,6 +58,12 @@ With `editUrl`, each entity's menu has an Edit link to its file in your git host
 | Azure DevOps | `https://dev.azure.com/<org>/<project>/_git/<repo>?path=/{path}&version=GB{branch}` |
 
 The link is shown to everyone who may read the entity; your git host decides who may change the file.
+
+## History
+
+With `history` on (the default), the plugin clones every commit of the branch but only the latest version of each file (a blobless clone), and reads the log once per new commit. Each entity's page then shows when its file was created and last changed, and by whom: the git author's name, never their email address. A file holding several entities gives them all the same times. A renamed file counts as new from the rename.
+
+On a very large repository the first clone and the log take longer; set `history: false` to keep a shallow clone of the latest commit, and entities show no times. Turning it on or off clones the repository again.
 
 ## Credentials
 

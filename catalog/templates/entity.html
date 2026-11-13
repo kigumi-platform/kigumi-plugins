@@ -29,6 +29,8 @@ reader sees where it goes. */}}
 <dt>Namespace</dt><dd>{{.Metadata.Namespace}}</dd>
 <dt>apiVersion</dt><dd>{{.APIVersion}}</dd>
 <dt>Source</dt><dd>{{.Source}}:{{.Line}}</dd>
+{{with .History}}{{with .Created}}<dt>Created</dt><dd title="{{$.History.CreatedTitle}}">{{.}}</dd>{{end}}
+{{with .Updated}}<dt>Updated</dt><dd title="{{$.History.UpdatedTitle}}">{{.}}</dd>{{end}}{{end}}
 {{if .Metadata.Tags}}<dt>Tags</dt><dd>{{range .Metadata.Tags}}{{.}} {{end}}</dd>{{end}}
 </dl>
 {{if .Metadata.Labels}}<h3>Labels</h3>

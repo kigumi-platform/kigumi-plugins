@@ -30,10 +30,16 @@ type Problem struct {
 
 // Document is one YAML document, parsed to a JSON-compatible value.
 type Document struct {
-	Location string          `json:"location"`
-	Line     int             `json:"line"`
-	EditURL  string          `json:"editUrl,omitempty"`
-	Document json.RawMessage `json:"document"`
+	Location string `json:"location"`
+	Line     int    `json:"line"`
+	EditURL  string `json:"editUrl,omitempty"`
+	// When the file was created and last changed, and by whom, from its
+	// commits; left out without history.
+	CreatedAt string          `json:"createdAt,omitempty"`
+	CreatedBy string          `json:"createdBy,omitempty"`
+	UpdatedAt string          `json:"updatedAt,omitempty"`
+	UpdatedBy string          `json:"updatedBy,omitempty"`
+	Document  json.RawMessage `json:"document"`
 }
 
 // fileInfo identifies a matched file and its state, used to detect changes.

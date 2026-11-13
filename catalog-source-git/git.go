@@ -31,10 +31,19 @@ type repo struct {
 	try     bool    // the first clone has been tried
 	last    *answer // nil until the first clone worked
 	lastErr string  // why the last clone or fetch failed; "" when it worked
+
+	histOf string                 // the commit hist is of
+	hist   map[string]fileHistory // by path in the repository
 }
 
 func newRepo(c *config, dataDir string) *repo {
-	sum := sha256.Sum256([]byte(c.URL + "\n" + c.Branch))
+	// A checkout with history and one without are kept apart, so turning
+	// history on clones again rather than deepening a shallow clone.
+	key := c.URL + "\n" + c.Branch
+	if c.History {
+		key += "\nhistory"
+	}
+	sum := sha256.Sum256([]byte(key))
 	return &repo{cfg: c, dir: filepath.Join(dataDir, hex.EncodeToString(sum[:8]))}
 }
 
@@ -114,6 +123,9 @@ func (r *repo) read(commit string) *answer {
 			}
 		}
 	}
+	if r.cfg.History {
+		r.addHistory(commit, docs)
+	}
 	if p := r.cfg.EditURL; p != nil {
 		for i := range docs {
 			docs[i].EditURL = p.Expand(docs[i].Location, map[string]string{"branch": r.cfg.Branch, "line": strconv.Itoa(docs[i].Line)})
@@ -169,7 +181,11 @@ func (r *repo) update(ctx context.Context) (string, error) {
 		ref = "HEAD" // the remote's default branch
 	}
 	before, _ := gitOut(ctx, r.dir, "rev-parse", "HEAD")
-	if _, err := gitOut(ctx, r.dir, "fetch", "--depth", "1", "--no-tags", "--quiet", "origin", ref); err != nil {
+	fetch := []string{"fetch", "--no-tags", "--quiet", "origin", ref}
+	if !r.cfg.History {
+		fetch = []string{"fetch", "--depth", "1", "--no-tags", "--quiet", "origin", ref}
+	}
+	if _, err := gitOut(ctx, r.dir, fetch...); err != nil {
 		return "", err
 	}
 	if _, err := gitOut(ctx, r.dir, "reset", "--hard", "--quiet", "FETCH_HEAD"); err != nil {
@@ -231,7 +247,12 @@ func (r *repo) clone(ctx context.Context) error {
 	}
 	tmp := r.dir + ".tmp"
 	os.RemoveAll(tmp)
+	// With history, every commit of the branch but only the files of the
+	// latest: a blobless clone, whose log names the files each commit changed.
 	args := []string{"clone", "--depth", "1", "--no-tags", "--quiet"}
+	if r.cfg.History {
+		args = []string{"clone", "--filter=blob:none", "--single-branch", "--no-tags", "--quiet"}
+	}
 	if r.cfg.Branch != "" {
 		args = append(args, "--branch", r.cfg.Branch)
 	}

@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // twoSources configures s with sources a (groups) and b (a component owned
@@ -340,5 +341,59 @@ func TestPrecedenceAcrossSources(t *testing.T) {
 				t.Errorf("problems %q", got)
 			}
 		})
+	}
+}
+
+// A source's history fields reach the entity, its API answer and its page;
+// ones that cannot be used are left out with a problem.
+func TestHistory(t *testing.T) {
+	doc := func(fields string) string {
+		return `{"items":[{"location":"svc.yaml","line":1` + fields + `,"document":{"apiVersion":"kigumi/v1","kind":"Component","metadata":{"name":"svc"}}}],"problems":[]}`
+	}
+	docs, probs, err := parseDocuments("git", []byte(doc(`,"createdAt":"2026-03-02T10:00:00+09:00","createdBy":"Alice A","updatedAt":"2026-11-10T08:00:00Z","updatedBy":"Bob"`)))
+	if err != nil || len(probs) != 0 {
+		t.Fatal(err, probs)
+	}
+	s, _ := newTestServer(t)
+	s.idx.Store(buildFromSources("", []*sourceState{{name: "git", docs: docs}}, nil))
+	now = func() time.Time { return time.Date(2026, 11, 13, 9, 0, 0, 0, time.UTC) }
+	t.Cleanup(func() { now = time.Now })
+
+	rec := get(s, "/catalog/component/default/svc")
+	for _, want := range []string{
+		`<dt>Created</dt><dd title="2026-03-02 01:00 UTC">2 Mar 2026 by Alice A</dd>`,
+		`<dt>Updated</dt><dd title="2026-11-10 08:00 UTC">3 days ago by Bob</dd>`,
+	} {
+		if !strings.Contains(rec.Body.String(), want) {
+			t.Errorf("page lacks %s", want)
+		}
+	}
+	rec = call(s, "GET", "/_kigumi/cap/catalog.v1/entities/component/default/svc", "", testToken)
+	var e struct{ History map[string]string }
+	if err := json.Unmarshal(rec.Body.Bytes(), &e); err != nil || e.History["createdAt"] != "2026-03-02T01:00:00Z" || e.History["updatedBy"] != "Bob" {
+		t.Errorf("%d %s", rec.Code, rec.Body)
+	}
+
+	_, probs, _ = parseDocuments("git", []byte(doc(`,"createdAt":"yesterday","updatedBy":"a\nb"`)))
+	if len(probs) != 2 {
+		t.Errorf("%v", probs)
+	}
+	if docs, _, _ := parseDocuments("git", []byte(doc(""))); docs[0].history != nil {
+		t.Errorf("history without fields: %+v", docs[0].history)
+	}
+}
+
+func TestAgo(t *testing.T) {
+	at := time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC)
+	for d, want := range map[time.Duration]string{
+		10 * time.Second:     "just now",
+		time.Minute:          "1 minute ago",
+		5 * time.Hour:        "5 hours ago",
+		30 * 24 * time.Hour:  "30 days ago",
+		400 * 24 * time.Hour: "2 Jan 2026",
+	} {
+		if got := ago(d, at); got != want {
+			t.Errorf("%v: %q, want %q", d, got, want)
+		}
 	}
 }

@@ -48,6 +48,7 @@ type config struct {
 	Exclude  []string
 	Interval time.Duration
 	EditURL  *editurl.Pattern // where a file is edited; nil, nowhere
+	History  bool             // keep the commits, for when each file was created and changed
 }
 
 // answer is a documents answer as sent: the JSON body and its ETag.
@@ -146,6 +147,7 @@ func parseConfig(raw []byte) (*config, error) {
 		Exclude  *[]string `json:"exclude"`
 		Interval *string   `json:"interval"`
 		EditURL  *string   `json:"editUrl"`
+		History  *bool     `json:"history"`
 	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
@@ -161,7 +163,10 @@ func parseConfig(raw []byte) (*config, error) {
 	if err := validateURL(*in.URL); err != nil {
 		return nil, err
 	}
-	c := &config{URL: *in.URL, Include: defaultInclude, Exclude: []string{}, Interval: defaultInterval}
+	c := &config{URL: *in.URL, Include: defaultInclude, Exclude: []string{}, Interval: defaultInterval, History: true}
+	if in.History != nil {
+		c.History = *in.History
+	}
 	if in.Branch != nil && *in.Branch != "" {
 		b := *in.Branch
 		if !branchRE.MatchString(b) || strings.HasPrefix(b, "-") || strings.Contains(b, "..") || strings.HasSuffix(b, "/") || strings.HasSuffix(b, ".lock") {
@@ -397,6 +402,7 @@ func (s *server) manifest() map[string]any {
 				"exclude":  patterns([]string{}, "Glob patterns relative to path for files to skip even when included"),
 				"interval": map[string]any{"type": "string", "default": "1m", "description": "How often to fetch, as a Go duration of at least 5s"},
 				"editUrl":  map[string]any{"type": "string", "description": "Where a file is edited, as a pattern such as https://github.com/acme/catalog/edit/{branch}/{path}: {path} is the file in the repository, {branch} the branch (set branch to use it) and {line} where the entity starts"},
+				"history":  map[string]any{"type": "boolean", "default": true, "description": "Keep the branch's commits (without old file contents), so the catalog shows when each entity's file was created and last changed, and by whom; false keeps only the latest commit"},
 			},
 		},
 	}

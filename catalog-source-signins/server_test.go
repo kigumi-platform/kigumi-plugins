@@ -120,6 +120,9 @@ func TestUsersFromSignIns(t *testing.T) {
 	if got := asJSON(get(user, "spec")); got != `{"memberOf":["dev","oss"],"profile":{"displayName":"carol"}}` {
 		t.Errorf("spec %s", got)
 	}
+	if rec := call(s, "GET", documentsPath, ""); !strings.Contains(rec.Body.String(), `"location":"users/carol","line":0,"precedence":"observed","updatedAt":"2026-11-01T09:00:00Z"`) {
+		t.Errorf("no updatedAt: %s", rec.Body)
+	}
 	if get(user, "kind") != "User" || get(d["groups/dev"], "kind") != "Group" || get(d["groups/dev"], "metadata", "annotations", "kigumi/managed-by") != "signin" {
 		t.Errorf("%s", asJSON(d))
 	}

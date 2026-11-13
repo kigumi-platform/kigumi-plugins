@@ -286,6 +286,7 @@ type document struct {
 	Location   string `json:"location"`
 	Line       int    `json:"line"`
 	Precedence string `json:"precedence"`
+	UpdatedAt  string `json:"updatedAt,omitempty"`
 	Document   any    `json:"document"`
 }
 
@@ -360,7 +361,7 @@ func buildDocuments(users map[string]map[string]seen, cfg *config) []document {
 		for _, g := range memberOf {
 			groups[g] = true
 		}
-		docs = append(docs, document{Location: userLocation + user, Precedence: observedPrec, Document: map[string]any{
+		docs = append(docs, document{Location: userLocation + user, Precedence: observedPrec, UpdatedAt: latest.At.Format(time.RFC3339), Document: map[string]any{
 			"apiVersion": "kigumi/v1", "kind": "User",
 			"metadata": map[string]any{"name": user, "annotations": annotations},
 			"spec":     spec,

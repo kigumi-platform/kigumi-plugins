@@ -17,6 +17,9 @@ type Entity struct {
 	Metadata   Metadata       `json:"metadata" yaml:"metadata"`
 	Spec       map[string]any `json:"spec" yaml:"spec"`
 	Relations  []Relation     `json:"relations" yaml:"relations"`
+	// History is when, and by whom, the source says the definition was
+	// created and last changed; nil when it does not say.
+	History *History `json:"history,omitempty" yaml:"-"`
 
 	// Where the entity was defined, where it is edited ("" for nowhere, as
 	// its source says) and the references it makes; not part of the API.

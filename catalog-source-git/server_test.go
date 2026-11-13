@@ -331,7 +331,7 @@ func TestFetchPicksUpNewCommitsAndETag(t *testing.T) {
 func TestFetchDropsOldCommits(t *testing.T) {
 	dir, url := newRemote(t, map[string]string{"a.yaml": group("one")})
 	s, ft := newTestServer(t)
-	configure(t, s, url, "")
+	configure(t, s, url, `,"history":false`)
 	first := git(t, dir, "rev-parse", "HEAD")
 	commit(t, dir, map[string]string{"a.yaml": group("two")})
 	ft.tick()
@@ -593,5 +593,54 @@ func TestEditURL(t *testing.T) {
 	configure(t, s2, url, "")
 	if _, d := documents(t, s2); d.Items[0].EditURL != "" {
 		t.Errorf("no editUrl configured: %q", d.Items[0].EditURL)
+	}
+}
+
+// authored commits files as who, at when.
+func authored(t *testing.T, dir, who, when string, files map[string]string) {
+	t.Helper()
+	for rel, content := range files {
+		writeFile(t, dir, rel, content)
+	}
+	git(t, dir, "add", "-A")
+	git(t, dir, "commit", "--quiet", "-m", "change", "--author", who+" <"+strings.ToLower(who)+"@example.com>", "--date", when)
+}
+
+// Each document carries when its file was created and last changed, and by
+// whom, from the branch's commits; never an email address. Without history
+// it carries none.
+func TestHistory(t *testing.T) {
+	dir, url := newRemote(t, map[string]string{"README": "x"})
+	authored(t, dir, "Alice", "2026-03-02T10:00:00+09:00", map[string]string{"catalog/a.yaml": group("one")})
+	authored(t, dir, "Bob", "2026-11-10T08:00:00Z", map[string]string{"catalog/a.yaml": group("one") + "  # edited\n"})
+	authored(t, dir, "Carol", "2026-11-11T08:00:00Z", map[string]string{"catalog/b.yaml": group("two")})
+
+	s, ft := newTestServer(t)
+	configure(t, s, url, `,"path":"catalog"`)
+	rec, d := documents(t, s)
+	byLoc := map[string]Document{}
+	for _, it := range d.Items {
+		byLoc[it.Location] = it
+	}
+	a, b := byLoc["catalog/a.yaml"], byLoc["catalog/b.yaml"]
+	if a.CreatedAt != "2026-03-02T01:00:00Z" || a.CreatedBy != "Alice" || a.UpdatedAt != "2026-11-10T08:00:00Z" || a.UpdatedBy != "Bob" {
+		t.Errorf("a: %+v", a)
+	}
+	if b.CreatedBy != "Carol" || b.UpdatedBy != "Carol" || b.CreatedAt != b.UpdatedAt {
+		t.Errorf("b: %+v", b)
+	}
+	if strings.Contains(rec.Body.String(), "@example.com") {
+		t.Error("an email address was served")
+	}
+
+	authored(t, dir, "Dave", "2026-11-12T08:00:00Z", map[string]string{"catalog/b.yaml": group("two") + "  # edited\n"})
+	ft.tick()
+	if _, d := documents(t, s); d.Items[1].UpdatedBy != "Dave" || d.Items[1].CreatedBy != "Carol" {
+		t.Errorf("after a fetch: %+v", d.Items[1])
+	}
+
+	configure(t, s, url, `,"path":"catalog","history":false`)
+	if _, d := documents(t, s); d.Items[0].CreatedAt != "" || d.Items[0].UpdatedBy != "" {
+		t.Errorf("without history: %+v", d.Items[0])
 	}
 }
