@@ -24,12 +24,12 @@ import (
 const defaultPluginName = "ui-shell"
 
 const usage = `usage:
-  ui-shell [-listen ADDR]   run the plugin server
-  ui-shell -manifest        print the manifest as JSON (for kigumi validate)
-  ui-shell -h               show this help
+  ui-shell [--listen ADDR]   run the plugin server
+  ui-shell --manifest        print the manifest as JSON (for kigumi validate)
+  ui-shell -h                show this help
 
 Environment: KIGUMI_TOKEN (required), KIGUMI_PLUGIN_NAME (default ui-shell),
-KIGUMI_LISTEN (unix:<path>, overrides -listen), KIGUMI_CONFIG (JSON config;
+KIGUMI_LISTEN (unix:<path>, overrides --listen), KIGUMI_CONFIG (JSON config;
 core also pushes it over HTTP), KIGUMI_CORE (core's address, for the ways to
 sign in on the login chooser).
 `

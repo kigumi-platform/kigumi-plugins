@@ -23,12 +23,12 @@ import (
 )
 
 const usage = `usage:
-  docs [-listen ADDR]   run the plugin server
-  docs -manifest        print the manifest as JSON (for kigumi validate)
-  docs -h               show this help
+  docs [--listen ADDR]   run the plugin server
+  docs --manifest        print the manifest as JSON (for kigumi validate)
+  docs -h                show this help
 
 Server environment: KIGUMI_TOKEN (required), KIGUMI_LISTEN (unix:<path>, overrides
--listen), KIGUMI_CONFIG.
+--listen), KIGUMI_CONFIG.
 `
 
 func main() {

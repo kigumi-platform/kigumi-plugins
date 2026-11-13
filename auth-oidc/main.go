@@ -23,12 +23,12 @@ import (
 )
 
 const usage = `usage:
-  auth-oidc [-listen ADDR] [--data-dir DIR]   run the plugin server
-  auth-oidc -manifest                         print the manifest as JSON (for kigumi validate)
-  auth-oidc -h                                show this help
+  auth-oidc [--listen ADDR] [--data-dir DIR]   run the plugin server
+  auth-oidc --manifest                         print the manifest as JSON (for kigumi validate)
+  auth-oidc -h                                 show this help
 
 Server environment: KIGUMI_TOKEN (required), KIGUMI_LISTEN (unix:<path>, overrides
--listen), KIGUMI_DATA_DIR (required: sessions), KIGUMI_BASE_URL (public URL, for
+--listen), KIGUMI_DATA_DIR (required: sessions), KIGUMI_BASE_URL (public URL, for
 the default callback and logout URLs), KIGUMI_CONFIG, KIGUMI_CORE (where sign-ins
 are handed to).
 `

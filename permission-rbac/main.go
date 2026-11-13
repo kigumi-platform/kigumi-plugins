@@ -24,14 +24,14 @@ import (
 const defaultPluginName = "permission-rbac"
 
 const usage = `usage:
-  permission-rbac [-listen ADDR]   run the plugin server
-  permission-rbac -manifest        print the manifest as JSON (for kigumi validate)
-  permission-rbac -h               show this help
+  permission-rbac [--listen ADDR]   run the plugin server
+  permission-rbac --manifest        print the manifest as JSON (for kigumi validate)
+  permission-rbac -h                show this help
 
 Environment: KIGUMI_TOKEN (required), KIGUMI_CORE (core's local URL, required;
 identity keys are fetched from <KIGUMI_CORE>/_kigumi/jwks), KIGUMI_PLUGIN_NAME
 (default permission-rbac; the audience of identity tokens), KIGUMI_LISTEN
-(unix:<path>, overrides -listen), KIGUMI_CONFIG (JSON config; core also pushes
+(unix:<path>, overrides --listen), KIGUMI_CONFIG (JSON config; core also pushes
 it over HTTP).
 `
 

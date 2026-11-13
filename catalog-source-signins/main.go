@@ -25,12 +25,12 @@ import (
 )
 
 const usage = `usage:
-  catalog-source-signins [-listen ADDR]   run the plugin server
-  catalog-source-signins -manifest        print the manifest as JSON (for kigumi validate)
-  catalog-source-signins -h               show this help
+  catalog-source-signins [--listen ADDR]   run the plugin server
+  catalog-source-signins --manifest        print the manifest as JSON (for kigumi validate)
+  catalog-source-signins -h                show this help
 
 Environment: KIGUMI_TOKEN (required), KIGUMI_DATA_DIR (required: who signed
-in), KIGUMI_LISTEN (unix:<path>, overrides -listen), KIGUMI_CONFIG (JSON
+in), KIGUMI_LISTEN (unix:<path>, overrides --listen), KIGUMI_CONFIG (JSON
 config; core also pushes it over HTTP).
 `
 

@@ -22,13 +22,13 @@ import (
 )
 
 const usage = `usage:
-  auth-basic [-listen ADDR] [--data-dir DIR]   run the plugin server
+  auth-basic [--listen ADDR] [--data-dir DIR]  run the plugin server
   auth-basic users <command> [--data-dir DIR]  manage users
-  auth-basic -manifest                         print the manifest as JSON (for kigumi validate)
+  auth-basic --manifest                        print the manifest as JSON (for kigumi validate)
   auth-basic -h                                show this help
 
 Server environment: KIGUMI_TOKEN (required), KIGUMI_LISTEN (unix:<path>, overrides
--listen), KIGUMI_DATA_DIR, KIGUMI_CONFIG, KIGUMI_CORE (where sign-ins are handed to).
+--listen), KIGUMI_DATA_DIR, KIGUMI_CONFIG, KIGUMI_CORE (where sign-ins are handed to).
 
 ` + usersUsage
 

@@ -6,7 +6,7 @@ import (
 	"io"
 )
 
-// writeManifest prints the manifest with -manifest, so tools such as
+// writeManifest prints the manifest with --manifest, so tools such as
 // kigumi validate can check a configuration without running the plugin. It
 // needs no token, config or core: the manifest is the plugin's defaults.
 func writeManifest(stdout, stderr io.Writer, name string) int {

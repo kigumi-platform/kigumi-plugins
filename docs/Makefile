@@ -3,7 +3,7 @@
 build:
 	go build -o bin/docs .
 	# The manifest next to the binary, for kigumi validate.
-	bin/docs -manifest > bin/plugin.yml
+	bin/docs --manifest > bin/plugin.yml
 
 test:
 	go vet ./...

@@ -40,7 +40,7 @@ type config struct {
 type server struct {
 	name  string            // the configured plugin name
 	token [sha256.Size]byte // sha256 of the bearer token, compared in constant time
-	exe   string            // this program, run with -render for each diagram
+	exe   string            // this program, run with --render for each diagram
 	api   *http.ServeMux
 	slots chan struct{} // one per diagram being drawn at once
 
@@ -161,14 +161,14 @@ func (s *server) handleLanguages(w http.ResponseWriter, r *http.Request) {
 }
 
 // renderRequest is a render call's body, and what the server hands the
-// -render child on its stdin.
+// --render child on its stdin.
 type renderRequest struct {
 	Language string `json:"language"`
 	Source   string `json:"source"`
 	Theme    string `json:"theme,omitempty"`
 }
 
-// Exit codes of -render, besides 0 for drawn: why a diagram was not drawn.
+// Exit codes of --render, besides 0 for drawn: why a diagram was not drawn.
 // Its message is on stderr.
 const (
 	exitBadSource = 3
@@ -228,7 +228,7 @@ func (s *server) handleRender(w http.ResponseWriter, r *http.Request) {
 // takes only itself down: it is killed at the deadline.
 func (s *server) renderChild(ctx context.Context, req renderRequest, timeout time.Duration) (svg []byte, status int, code, msg string) {
 	in, _ := json.Marshal(req)
-	cmd := exec.CommandContext(ctx, s.exe, "-render")
+	cmd := exec.CommandContext(ctx, s.exe, "--render")
 	cmd.Stdin = bytes.NewReader(in)
 	cmd.Env = []string{"GOMEMLIMIT=512MiB"} // nothing of the server's, its token least of all
 	var out limitedBuffer

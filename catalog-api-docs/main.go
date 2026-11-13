@@ -24,12 +24,12 @@ import (
 )
 
 const usage = `usage:
-  catalog-api-docs [-listen ADDR]   run the plugin server
-  catalog-api-docs -manifest        print the manifest as JSON (for kigumi validate)
-  catalog-api-docs -h               show this help
+  catalog-api-docs [--listen ADDR]   run the plugin server
+  catalog-api-docs --manifest        print the manifest as JSON (for kigumi validate)
+  catalog-api-docs -h                show this help
 
 Server environment: KIGUMI_TOKEN (required), KIGUMI_LISTEN (unix:<path>, overrides
--listen), KIGUMI_CONFIG.
+--listen), KIGUMI_CONFIG.
 `
 
 func main() {

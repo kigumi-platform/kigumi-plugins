@@ -14,7 +14,7 @@ import (
 const testToken = "test-token"
 
 func TestMain(m *testing.M) {
-	// The tests run this test binary as the -render child.
+	// The tests run this test binary as the --render child.
 	if os.Getenv("DIAGRAM_D2_TEST_RENDER") == "1" {
 		os.Exit(renderMain(os.Stdin, os.Stdout, os.Stderr))
 	}
@@ -23,7 +23,7 @@ func TestMain(m *testing.M) {
 }
 
 // testServer is a server whose children are this test binary, which draws
-// as -render does (see TestMain).
+// as --render does (see TestMain).
 func testServer(t *testing.T) *server {
 	t.Helper()
 	exe, err := os.Executable()

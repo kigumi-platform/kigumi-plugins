@@ -64,7 +64,7 @@ type badSource struct{ msg string }
 
 func (e *badSource) Error() string { return e.msg }
 
-// renderMain is -render: the request on in, the SVG on out; a diagram that
+// renderMain is --render: the request on in, the SVG on out; a diagram that
 // cannot be drawn is exitBadSource with why on errOut.
 func renderMain(in io.Reader, out, errOut io.Writer) int {
 	slog.SetDefault(slog.New(slog.NewTextHandler(io.Discard, nil))) // D2 logs its warnings

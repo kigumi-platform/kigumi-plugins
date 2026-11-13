@@ -22,12 +22,12 @@ import (
 )
 
 const usage = `usage:
-  catalog [-listen ADDR]   run the plugin server
-  catalog -manifest        print the manifest as JSON (for kigumi validate)
-  catalog -h               show this help
+  catalog [--listen ADDR]   run the plugin server
+  catalog --manifest        print the manifest as JSON (for kigumi validate)
+  catalog -h                show this help
 
 Environment: KIGUMI_TOKEN (required), KIGUMI_LISTEN (unix:<path>, overrides
--listen), KIGUMI_CONFIG (JSON config; core also pushes it over HTTP), KIGUMI_CORE
+--listen), KIGUMI_CONFIG (JSON config; core also pushes it over HTTP), KIGUMI_CORE
 (core's local URL, used to list and read the catalog sources and to ask
 permission.v1 which entities a user may read).
 `

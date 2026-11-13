@@ -23,12 +23,12 @@ import (
 )
 
 const usage = `usage:
-  workflow-dagu [-listen ADDR]   run the plugin server
-  workflow-dagu -manifest        print the manifest as JSON (for kigumi validate)
-  workflow-dagu -h               show this help
+  workflow-dagu [--listen ADDR]   run the plugin server
+  workflow-dagu --manifest        print the manifest as JSON (for kigumi validate)
+  workflow-dagu -h                show this help
 
 Server environment: KIGUMI_TOKEN (required), KIGUMI_LISTEN (unix:<path>, overrides
--listen), KIGUMI_CONFIG.
+--listen), KIGUMI_CONFIG.
 `
 
 func main() {

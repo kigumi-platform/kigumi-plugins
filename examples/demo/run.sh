@@ -134,7 +134,7 @@ export CATALOG_GIT_URL
 # warn logs plugins' answers that break their contracts; make smoke sets enforce.
 export KIGUMI_CONTRACT_CHECK="${KIGUMI_CONTRACT_CHECK:-warn}"
 
-"$kigumi" validate -strict -c kigumi.yml # every plugin checked, as in CI
+"$kigumi" validate --strict -c kigumi.yml # every plugin checked, as in CI
 
 # Dex and kigumi run in the background so this shell can stop both: on exit,
 # Ctrl-C or SIGTERM it stops kigumi, waits for it, then stops Dex.
@@ -177,7 +177,7 @@ done
 kill -0 "$dex_pid" 2>/dev/null || { echo "Dex exited; data/dex.log:" >&2; cat data/dex.log >&2; exit 1; }
 
 # githttp, on 127.0.0.1:8091: data/git-docs, read-only, over plain HTTP.
-data/bin/githttp -listen 127.0.0.1:8091 -root data >data/githttp.log 2>&1 &
+data/bin/githttp --listen 127.0.0.1:8091 --root data >data/githttp.log 2>&1 &
 githttp_pid=$!
 
 # Dagu, on 127.0.0.1:8090 with its own sign-in, admin / adminpass. Demo

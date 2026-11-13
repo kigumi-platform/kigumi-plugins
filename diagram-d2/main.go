@@ -1,7 +1,7 @@
 // Command diagram-d2 draws D2 diagrams for kigumi: it provides
 // diagram.v1, so the docs plugin can show ```d2 blocks as SVG in
 // kigumi's colours. Each diagram is drawn by a child process of its own
-// (diagram-d2 -render), killed when it takes too long.
+// (diagram-d2 --render), killed when it takes too long.
 package main
 
 import (
@@ -24,14 +24,14 @@ import (
 )
 
 const usage = `usage:
-  diagram-d2 [-listen ADDR]   run the plugin server
-  diagram-d2 -manifest        print the manifest as JSON (for kigumi validate)
-  diagram-d2 -render          draw one diagram: a render request as JSON on
+  diagram-d2 [--listen ADDR]   run the plugin server
+  diagram-d2 --manifest        print the manifest as JSON (for kigumi validate)
+  diagram-d2 --render          draw one diagram: a render request as JSON on
                                stdin, the SVG on stdout (what the server runs)
-  diagram-d2 -h               show this help
+  diagram-d2 -h                show this help
 
 Environment: KIGUMI_TOKEN (required), KIGUMI_LISTEN (unix:<path>, overrides
--listen), KIGUMI_CONFIG (JSON config; core also pushes it over HTTP).
+--listen), KIGUMI_CONFIG (JSON config; core also pushes it over HTTP).
 `
 
 func main() {

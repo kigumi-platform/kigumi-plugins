@@ -23,12 +23,12 @@ import (
 )
 
 const usage = `usage:
-  docs-source-fs [-listen ADDR]   run the plugin server
-  docs-source-fs -manifest        print the manifest as JSON (for kigumi validate)
-  docs-source-fs -h               show this help
+  docs-source-fs [--listen ADDR]   run the plugin server
+  docs-source-fs --manifest        print the manifest as JSON (for kigumi validate)
+  docs-source-fs -h                show this help
 
 Environment: KIGUMI_TOKEN (required), KIGUMI_LISTEN (unix:<path>, overrides
--listen), KIGUMI_CONFIG (JSON config; core also pushes it over HTTP).
+--listen), KIGUMI_CONFIG (JSON config; core also pushes it over HTTP).
 `
 
 func main() {

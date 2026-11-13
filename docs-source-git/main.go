@@ -24,12 +24,12 @@ import (
 )
 
 const usage = `usage:
-  docs-source-git [-listen ADDR] [-data-dir DIR]   run the plugin server
-  docs-source-git -manifest                        print the manifest as JSON (for kigumi validate)
-  docs-source-git -h                               show this help
+  docs-source-git [--listen ADDR] [--data-dir DIR]   run the plugin server
+  docs-source-git --manifest                         print the manifest as JSON (for kigumi validate)
+  docs-source-git -h                                 show this help
 
 Environment: KIGUMI_TOKEN (required), KIGUMI_LISTEN (unix:<path>, overrides
--listen), KIGUMI_DATA_DIR (where clones are kept; -data-dir overrides it),
+--listen), KIGUMI_DATA_DIR (where clones are kept; --data-dir overrides it),
 KIGUMI_CONFIG (JSON config; core also pushes it over HTTP). Needs git on PATH.
 `
 
@@ -76,7 +76,7 @@ func runServer(addr, name, token, dataDir, rawConfig string) error {
 		return errors.New("KIGUMI_TOKEN is required")
 	}
 	if dataDir == "" {
-		return errors.New("no data directory: set KIGUMI_DATA_DIR or pass -data-dir")
+		return errors.New("no data directory: set KIGUMI_DATA_DIR or pass --data-dir")
 	}
 	if _, err := exec.LookPath("git"); err != nil {
 		return errors.New("git not found on PATH: docs-source-git runs the git CLI")

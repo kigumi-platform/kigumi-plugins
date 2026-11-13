@@ -24,12 +24,12 @@ import (
 )
 
 const usage = `usage:
-  auth-guest [-listen ADDR] [--data-dir DIR]   run the plugin server
-  auth-guest -manifest                         print the manifest as JSON (for kigumi validate)
-  auth-guest -h                                show this help
+  auth-guest [--listen ADDR] [--data-dir DIR]   run the plugin server
+  auth-guest --manifest                         print the manifest as JSON (for kigumi validate)
+  auth-guest -h                                 show this help
 
 Server environment: KIGUMI_TOKEN (required), KIGUMI_LISTEN (unix:<path>, overrides
--listen), KIGUMI_DATA_DIR (keeps the cookie key across restarts), KIGUMI_CONFIG.
+--listen), KIGUMI_DATA_DIR (keeps the cookie key across restarts), KIGUMI_CONFIG.
 `
 
 func main() {

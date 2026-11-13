@@ -38,7 +38,7 @@ No configuration is needed.
 
 ## How it draws
 
-`diagram-d2 -render` reads a render request (`{"language", "source", "theme"}`) on stdin and writes the SVG to stdout, exiting 3 with the reason on stderr when the source cannot be drawn. The server runs it once per diagram; the docs plugin keeps what it draws, so a page's diagrams are drawn once per theme until they change.
+`diagram-d2 --render` reads a render request (`{"language", "source", "theme"}`) on stdin and writes the SVG to stdout, exiting 3 with the reason on stderr when the source cannot be drawn. The server runs it once per diagram; the docs plugin keeps what it draws, so a page's diagrams are drawn once per theme until they change.
 
 ## Development
 

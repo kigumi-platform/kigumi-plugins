@@ -23,12 +23,12 @@ import (
 )
 
 const usage = `usage:
-  auth-token [-listen ADDR] [--data-dir DIR]   run the plugin server
-  auth-token -manifest                         print the manifest as JSON (for kigumi validate)
-  auth-token -h                                show this help
+  auth-token [--listen ADDR] [--data-dir DIR]   run the plugin server
+  auth-token --manifest                         print the manifest as JSON (for kigumi validate)
+  auth-token -h                                 show this help
 
 Server environment: KIGUMI_TOKEN (required), KIGUMI_CORE (required: identity
-keys and permission checks), KIGUMI_LISTEN (unix:<path>, overrides -listen),
+keys and permission checks), KIGUMI_LISTEN (unix:<path>, overrides --listen),
 KIGUMI_DATA_DIR, KIGUMI_CONFIG, KIGUMI_PLUGIN_NAME.
 `
 
