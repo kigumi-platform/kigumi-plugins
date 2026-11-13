@@ -10,6 +10,8 @@ import (
 	"log/slog"
 	"net/http"
 	"time"
+
+	catalogspec "kigumi.sadman.xyz/kigumi/spec/catalog"
 )
 
 const (
@@ -307,14 +309,14 @@ func redactSpec(e *Entity, hidden func(ref string) bool) map[string]any {
 			out[k] = v
 		}
 	}
-	for _, f := range refFields {
-		if !contains(f.onKinds, e.Kind) {
+	for _, f := range catalogspec.RefFields {
+		if f.Kind != e.Kind {
 			continue
 		}
-		switch v := e.Spec[f.name].(type) {
+		switch v := e.Spec[f.Name].(type) {
 		case string:
 			if hidden(v) {
-				edit(f.name, nil)
+				edit(f.Name, nil)
 			}
 		case []any:
 			var keep []any
@@ -330,7 +332,7 @@ func redactSpec(e *Entity, hidden func(ref string) bool) map[string]any {
 				if keep == nil {
 					keep = []any{}
 				}
-				edit(f.name, keep)
+				edit(f.Name, keep)
 			}
 		}
 	}

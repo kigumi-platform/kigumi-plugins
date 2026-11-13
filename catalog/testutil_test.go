@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"net/http"
@@ -256,4 +257,28 @@ func eventually(t *testing.T, what string, cond func() bool) {
 		}
 		time.Sleep(time.Millisecond)
 	}
+}
+
+// sanitize turns YAML-decoded values into JSON-encodable ones, as a source
+// does: maps with keys other than strings get string keys.
+func sanitize(v any) any {
+	switch x := v.(type) {
+	case map[string]any:
+		for k, val := range x {
+			x[k] = sanitize(val)
+		}
+		return x
+	case map[any]any:
+		m := make(map[string]any, len(x))
+		for k, val := range x {
+			m[fmt.Sprint(k)] = sanitize(val)
+		}
+		return m
+	case []any:
+		for i, val := range x {
+			x[i] = sanitize(val)
+		}
+		return x
+	}
+	return v
 }

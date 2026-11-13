@@ -215,9 +215,9 @@ metadata:
 		t.Errorf("not served: %s", b)
 	}
 
-	many := "apiVersion: kigumi/v1\nkind: Component\nmetadata:\n  name: many\n  links:\n" + strings.Repeat("    - {url: 'https://a.example'}\n", maxLinks+1)
+	many := "apiVersion: kigumi/v1\nkind: Component\nmetadata:\n  name: many\n  links:\n" + strings.Repeat("    - {url: 'https://a.example'}\n", 51)
 	e, probs = decode(t, many)
-	if len(e.Metadata.Links) != maxLinks || len(probs) != 1 || !strings.Contains(probs[0], "using the first 50") {
+	if len(e.Metadata.Links) != 50 || len(probs) != 1 || !strings.Contains(probs[0], "using the first 50") {
 		t.Errorf("%d links, problems %v", len(e.Metadata.Links), probs)
 	}
 

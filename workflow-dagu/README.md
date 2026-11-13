@@ -139,7 +139,7 @@ spec:
 
 With cookiecutter, the step hands it the fields it needs: `cookiecutter --no-input templates/service name="$NAME"`.
 
-What the run writes reaches the catalog as any other file does: put a `catalog-info.yaml` where a catalog source reads, such as the new repository, and the entity appears once the source reads it. The [demo](../examples/demo)'s `create-service` renders `examples/demo/templates/service` this way.
+What the run writes reaches the catalog as any other file does: put a `catalog-info.yaml` where a catalog source reads, such as the new repository, and the entity appears once the source reads it. A step can check it first with `kigumi catalog validate`, which fails on what the catalog would not load, so a broken template fails the run instead of the catalog. The [demo](../examples/demo)'s `create-service` renders `examples/demo/templates/service` this way.
 
 ## Links to runs
 

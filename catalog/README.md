@@ -32,7 +32,7 @@ Install one or more [sources](#sources), then open `/catalog`.
 ## Entities
 
 ```yaml
-apiVersion: backstage.io/v1alpha1
+apiVersion: kigumi/v1
 kind: Component
 metadata:
   name: payments
@@ -52,6 +52,8 @@ Kinds: `Component`, `API`, `Resource`, `System`, `Domain`, `Group`, `User`, `Wor
 
 - [Entity kinds](docs/kinds.md): what each kind is for and its fields
 - [Entity files](docs/file-format.md): refs, short forms and the relations computed from them
+
+Backstage files (`apiVersion: backstage.io/v1alpha1`) load as they are. Check files in CI, before they reach the catalog, with `kigumi catalog validate catalog-info.yaml` (or a directory): it reports what this plugin would and what kigumi's [entity contract](../../kigumi/spec/catalog/README.md) says is wrong, by the same rules, and with `-catalog <dir>` also names and refs against the rest of the catalog.
 
 ## Sources
 

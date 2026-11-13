@@ -336,7 +336,7 @@ func newGraphNode(x *index, rs *readSet, e *Entity, prefix string) *graphNode {
 func missingNode(ref string) *graphNode {
 	kind, name := "", ref
 	if k, _, ok := strings.Cut(ref, ":"); ok {
-		kind = kinds[k]
+		kind = kindName(k)
 	}
 	if i := strings.LastIndex(ref, "/"); i >= 0 {
 		name = ref[i+1:]

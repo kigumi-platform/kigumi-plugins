@@ -354,7 +354,7 @@ func refPattern(s, defKind string) (string, error) {
 		return parseRef(s, defKind)
 	}
 	if _, err := parseRef(strings.ReplaceAll(s, "*", "0"), defKind); err != nil {
-		return "", fmt.Errorf("invalid ref %q: %s", s, errBadRefFmt)
+		return "", fmt.Errorf("invalid ref %q: want [kind:][namespace/]name", s)
 	}
 	s = strings.ToLower(strings.TrimSpace(s))
 	kind, ns := defKind, "default"

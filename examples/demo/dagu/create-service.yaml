@@ -74,6 +74,8 @@ steps:
           --output-map '{{ getenv "OUT" }}/{{ .in | strings.TrimSuffix ".tmpl" }}' \
           -c 'values=env:///KIGUMI_VALUES?type=application/json'
       done
+      # What the catalog would not load fails the run, not the catalog.
+      kigumi catalog validate "$OUT/catalog-info.yaml"
       chmod 755 "$OUT"
       mv "$OUT" "$dest"
       (cd "$dest" && find . -type f | sort)

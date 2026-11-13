@@ -19,6 +19,8 @@ import (
 	"time"
 
 	"gopkg.in/yaml.v3"
+
+	catalogspec "kigumi.sadman.xyz/kigumi/spec/catalog"
 )
 
 const (
@@ -285,7 +287,7 @@ func parseDocuments(name string, raw []byte) ([]sourceDoc, []Problem, error) {
 		}
 		// The page links to it, so it is held to an entity link's rules.
 		if it.EditURL != "" {
-			if msg := checkLinkURL(it.EditURL); msg != "" {
+			if msg := catalogspec.CheckLinkURL(it.EditURL); msg != "" {
 				probs = append(probs, Problem{name + ":" + it.Location, it.Line, "editUrl " + msg + "; no Edit link"})
 				it.EditURL = ""
 			}

@@ -37,6 +37,8 @@ make -C ../.. build >/dev/null
 # Dex, pinned in tools/go.mod. Rebuilt only when missing or when tools/go.sum
 # changed since the last build (a copy is kept next to the binary).
 mkdir -p data/bin
+# kigumi too, for workflow steps: create-service checks what it renders.
+ln -sf "$(command -v "$kigumi")" data/bin/kigumi
 if [ ! -x data/bin/dex ] || ! cmp -s tools/go.sum data/bin/dex.go.sum; then
 	echo "building Dex (first run takes a while)"
 	(cd tools && CGO_ENABLED=0 go build -o ../data/bin/dex github.com/dexidp/dex/cmd/dex)

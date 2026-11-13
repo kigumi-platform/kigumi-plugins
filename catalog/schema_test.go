@@ -8,7 +8,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"strings"
 	"testing"
 
 	"gopkg.in/yaml.v3"
@@ -16,9 +15,8 @@ import (
 	catalogspec "kigumi.sadman.xyz/kigumi/spec/catalog"
 )
 
-// The entity contract (kigumi/spec/catalog) and this plugin must agree: the
-// catalogs and docs that show entities fit the schemas, and the fields the
-// plugin reads as refs are the fields the schemas say hold refs.
+// The catalogs and docs that show entities must fit the entity contract
+// (kigumi/spec/catalog), and the field tables in the docs are made from it.
 
 // TestFilesFitSchema checks the example and demo catalogs and the YAML
 // examples in the docs.
@@ -74,45 +72,6 @@ func TestFilesFitSchema(t *testing.T) {
 	}
 	if checked < 20 {
 		t.Errorf("only %d entities checked: are the examples still where this test looks?", checked)
-	}
-}
-
-// TestRefFieldsMatchSchema checks refFields against each kind's schema,
-// both ways, with the kind a short ref takes.
-func TestRefFieldsMatchSchema(t *testing.T) {
-	const ref, refs = "../entity.yml#/$defs/ref", "../entity.yml#/$defs/refs"
-	want := map[string]string{} // kind/field -> the $ref and default kind it must have
-	for _, f := range refFields {
-		for _, k := range f.onKinds {
-			want[k+"/"+f.name] = map[bool]string{false: ref, true: refs}[f.list] + " " + f.defKind
-		}
-	}
-	for _, kind := range []string{"Component", "API", "Resource", "System", "Domain", "Group", "User", "Workflow", "Documentation"} {
-		b, err := catalogspec.FS.ReadFile("kinds/" + strings.ToLower(kind) + ".yml")
-		if err != nil {
-			t.Fatal(err)
-		}
-		var schema struct {
-			Properties map[string]struct {
-				Ref         string `yaml:"$ref"`
-				DefaultKind string `yaml:"x-default-kind"`
-			} `yaml:"properties"`
-		}
-		if err := yaml.Unmarshal(b, &schema); err != nil {
-			t.Fatal(err)
-		}
-		for name, p := range schema.Properties {
-			key := kind + "/" + name
-			if p.Ref == ref || p.Ref == refs {
-				if got := p.Ref + " " + p.DefaultKind; want[key] != got {
-					t.Errorf("%s: the schema says %q, refFields says %q", key, got, want[key])
-				}
-				delete(want, key)
-			}
-		}
-	}
-	for key := range want {
-		t.Errorf("%s: a ref field the schema does not have", key)
 	}
 }
 
