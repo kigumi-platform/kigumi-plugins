@@ -113,14 +113,14 @@ func TestUsersFromSignIns(t *testing.T) {
 	if user == nil || len(d) != 3 || d["groups/dev"] == nil || d["groups/oss"] == nil {
 		t.Fatalf("%v", asJSON(d))
 	}
-	want := `{"kigumi.dev/idp-subject.auth-oidc":"0a1b","kigumi.dev/managed-by":"signin","kigumi.dev/synced-at.auth-github":"2026-11-01T09:00:00Z","kigumi.dev/synced-at.auth-oidc":"2026-11-01T08:00:00Z"}`
+	want := `{"kigumi/idp-subject.auth-oidc":"0a1b","kigumi/managed-by":"signin","kigumi/synced-at.auth-github":"2026-11-01T09:00:00Z","kigumi/synced-at.auth-oidc":"2026-11-01T08:00:00Z"}`
 	if got := asJSON(get(user, "metadata", "annotations")); got != want {
 		t.Errorf("annotations %s", got)
 	}
 	if got := asJSON(get(user, "spec")); got != `{"memberOf":["dev","oss"],"profile":{"displayName":"carol"}}` {
 		t.Errorf("spec %s", got)
 	}
-	if get(user, "kind") != "User" || get(d["groups/dev"], "kind") != "Group" || get(d["groups/dev"], "metadata", "annotations", "kigumi.dev/managed-by") != "signin" {
+	if get(user, "kind") != "User" || get(d["groups/dev"], "kind") != "Group" || get(d["groups/dev"], "metadata", "annotations", "kigumi/managed-by") != "signin" {
 		t.Errorf("%s", asJSON(d))
 	}
 }
@@ -201,7 +201,7 @@ func TestExpiryAndRestart(t *testing.T) {
 
 	c.t = t0.Add(25 * time.Hour)
 	d := docs(t, s)
-	if len(d) != 1 || get(d["users/carol"], "metadata", "annotations", "kigumi.dev/synced-at.auth-basic") != nil {
+	if len(d) != 1 || get(d["users/carol"], "metadata", "annotations", "kigumi/synced-at.auth-basic") != nil {
 		t.Errorf("after 25h: %s", asJSON(d))
 	}
 	c.t = t0.Add(49 * time.Hour)

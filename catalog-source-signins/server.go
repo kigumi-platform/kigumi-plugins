@@ -35,10 +35,10 @@ const (
 // The annotations on every entity the plugin lists. Per auth plugin keys
 // are added side by side, so a user who signs in through two keeps both.
 const (
-	managedByKey    = "kigumi.dev/managed-by"
+	managedByKey    = "kigumi/managed-by"
 	managedBy       = "signin" // core takes such a User as no User entity
-	syncedAtKey     = "kigumi.dev/synced-at."
-	idpSubjectKey   = "kigumi.dev/idp-subject."
+	syncedAtKey     = "kigumi/synced-at."
+	idpSubjectKey   = "kigumi/idp-subject."
 	observedPrec    = "observed"
 	userLocation    = "users/"
 	groupLocation   = "groups/"

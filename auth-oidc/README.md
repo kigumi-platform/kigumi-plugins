@@ -84,7 +84,7 @@ curl -X DELETE https://kigumi.example.com/api/oidc/subjects/carol -H 'Authorizat
 
 The next account that signs in as `carol` takes the name. The bindings are kept in `subjects.json` in the data directory: back it up with it. If it is lost, every name goes to the next account that signs in with it.
 
-The plugin also hands the `sub` to kigumi (auth.v1 `idpSubject`), which passes it to the plugins that hear of sign-ins: [catalog-source-signins](../catalog-source-signins/README.md) shows it on the user as `kigumi.dev/idp-subject.<this plugin's name>`. That is a copy; `subjects.json` decides.
+The plugin also hands the `sub` to kigumi (auth.v1 `idpSubject`), which passes it to the plugins that hear of sign-ins: [catalog-source-signins](../catalog-source-signins/README.md) shows it on the user as `kigumi/idp-subject.<this plugin's name>`. That is a copy; `subjects.json` decides.
 
 People from another population, such as partners, belong in their own plugin with an identity prefix, not in this one's domains.
 
@@ -94,14 +94,14 @@ For people outside your main directory, such as partners signing in with Google,
 
 By default the plugin hands over no groups: with `auth.users: auth`, users have none from it. To use the provider's, set `groups.claim` to the ID token claim that has them, and ask the provider to send it (often a `groups` scope or a groups claim in the app's token settings).
 
-- **`as: mapped`** (default). The groups go to kigumi as the provider's own ids (auth.v1 `idpGroups`), and become kigumi groups only where a catalog `Group` entity lists them in the annotation `kigumi.dev/idp-group.<this plugin's name>`. The others are dropped, so the catalog decides which of the provider's groups mean anything here. Use it for ids that are not names, such as Entra's object ids, and whenever group names at the provider are not yours to choose.
+- **`as: mapped`** (default). The groups go to kigumi as the provider's own ids (auth.v1 `idpGroups`), and become kigumi groups only where a catalog `Group` entity lists them in the annotation `kigumi/idp-group.<this plugin's name>`. The others are dropped, so the catalog decides which of the provider's groups mean anything here. Use it for ids that are not names, such as Entra's object ids, and whenever group names at the provider are not yours to choose.
 
   ```yaml
   kind: Group
   metadata:
     name: platform
     annotations:
-      kigumi.dev/idp-group.auth-oidc: 3f2b9c1e-7d4a-4a52-9b1e-0c8d5e6f7a81
+      kigumi/idp-group.auth-oidc: 3f2b9c1e-7d4a-4a52-9b1e-0c8d5e6f7a81
   ```
 - **`as: names`**. The groups that are kigumi group names (lowercase letters, digits, `.`, `_`, `-`) become the groups of that name, as `group:default/<name>`, or `<prefix>.<name>` with an identity prefix; others are dropped. For a provider whose group names you control, such as your own Keycloak or Dex.
 

@@ -7,8 +7,8 @@ Use it when people sign in through an identity provider, such as Google, Entra I
 ## What it does and does not do
 
 - Core tells it of each sign-in to a session core keeps, and of each session check that confirms one ([signin-observer.v1](../../kigumi/spec/capabilities/signin-observer.v1/openapi.yml)). It lists the user as core took them: the name with any identity prefix (`partner.dave`), groups (mapped `idpGroups` included), display name and email.
-- A user who signs in through several auth plugins is one `User`. Each plugin's annotations are added side by side, never in place of another's: `kigumi.dev/synced-at.<plugin>` (when the user last signed in through it) and `kigumi.dev/idp-subject.<plugin>` (the provider's own id of the account, when the auth plugin hands it over). `memberOf` has the groups from every plugin; the profile is from the latest sign-in.
-- Every entity it lists carries `kigumi.dev/managed-by: signin` and the catalog-source.v1 precedence `observed`, so:
+- A user who signs in through several auth plugins is one `User`. Each plugin's annotations are added side by side, never in place of another's: `kigumi/synced-at.<plugin>` (when the user last signed in through it) and `kigumi/idp-subject.<plugin>` (the provider's own id of the account, when the auth plugin hands it over). `memberOf` has the groups from every plugin; the profile is from the latest sign-in.
+- Every entity it lists carries `kigumi/managed-by: signin` and the catalog-source.v1 precedence `observed`, so:
   - an entity of the same name from any other source, such as your files, wins, quietly; this plugin never changes curated entities;
   - core takes such a `User` as no User entity: it never lets anyone in, never gives anyone groups, and never keeps in a user whose own entity you removed. With `auth.unknownUsers: deny` it changes nothing about who may sign in.
 - A user is listed for each auth plugin until `expireAfter` after their last sign-in through it, then dropped; once no plugin's sign-in is left, so is the user. A group is listed while a listed user is in it.

@@ -472,7 +472,7 @@ func (s *server) manifest() map[string]any {
 					"properties": map[string]any{
 						"claim": map[string]any{"type": "string", "minLength": 1, "description": "ID token claim with the groups, such as groups"},
 						"as": map[string]any{"type": "string", "enum": []string{"mapped", "names"}, "default": "mapped",
-							"description": "mapped: as the provider's group ids, groups where catalog Group entities map them (kigumi.dev/idp-group.<plugin>); names: the ones that are kigumi group names, as groups"},
+							"description": "mapped: as the provider's group ids, groups where catalog Group entities map them (kigumi/idp-group.<plugin>); names: the ones that are kigumi group names, as groups"},
 					}},
 				"redirectURL":           str("Callback URL registered at the provider; default <KIGUMI_BASE_URL><mount>/callback"),
 				"postLogoutRedirectURL": str("Where the provider sends the browser after logout; default <KIGUMI_BASE_URL>/"),
