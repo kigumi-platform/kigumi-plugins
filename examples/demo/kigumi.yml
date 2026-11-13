@@ -1,11 +1,12 @@
 # End-to-end demo: three ways to sign in (single sign-on through Dex with
 # auth-oidc, passwords with auth-basic, guests with auth-guest) on ui-shell's
-# sign-in page, users and groups from the catalog, which merges two sources
-# (catalog-source-fs reading the example catalog and catalog-source-git
-# following a local repository that run.sh creates), permission-rbac with
-# policies from files and from the catalog, and the plugin access check on.
-# Start it with `make demo` in the kigumi repository, or ./run.sh, which
-# builds the plugins and Dex, downloads Dagu, creates the users, the
+# sign-in page, users and groups from the catalog, which merges its sources
+# (catalog-source-fs reading the example catalog and the services workflows
+# create, and catalog-source-git following a local repository that run.sh
+# creates), permission-rbac with policies from files and from the catalog,
+# and the plugin access check on. Start it with `make demo` in the kigumi
+# repository, or ./run.sh, which builds the plugins and Dex, downloads Dagu
+# and gomplate, creates the users, the
 # repository and the OIDC client secret file, starts Dex and Dagu (whose
 # workflow runs catalog-dagu shows) and runs core from this directory. It
 # needs only Go, git and curl (and the kigumi binary).
@@ -74,7 +75,7 @@ plugins:
   - name: catalog-source-fs
     run: ../../catalog-source-fs/bin/catalog-source-fs
     config:
-      path: data/catalog-files    # the example catalog, copied by run.sh
+      path: ../../catalog-source-fs/examples/catalog    # the example catalog
 
   - name: catalog-source-git
     run: ../../catalog-source-git/bin/catalog-source-git
@@ -85,7 +86,13 @@ plugins:
       # A local repository has no web page: this shows the Edit link, to a host that is not there.
       editUrl: https://git.example.com/acme/catalog/edit/{branch}/{path}
 
-  # Users who sign in, as observed entities that yield to the two sources
+  - name: catalog-source-services  # catalog-source-fs again: the services create-service makes
+    run: ../../catalog-source-fs/bin/catalog-source-fs
+    config:
+      path: data/services
+      include: ["*/catalog-info.yaml"]   # each service's own file, as discovery in its repository would
+
+  # Users who sign in, as observed entities that yield to the sources
   # above. With auth.users: catalog every demo user has an entity already,
   # so it lists nothing new here; with unknownUsers: claims it would list
   # the users the catalog does not.

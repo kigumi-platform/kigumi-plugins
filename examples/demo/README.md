@@ -12,7 +12,7 @@ make demo
 
 It builds core and runs [`run.sh`](run.sh). To use a kigumi binary you built elsewhere, set `KIGUMI=/path/to/kigumi`.
 
-The first run builds the plugins and Dex and downloads Dagu, so it takes a few minutes. Later runs start in seconds.
+The first run builds the plugins and Dex and downloads Dagu and gomplate, so it takes a few minutes. Later runs start in seconds.
 
 Open **http://127.0.0.1:8080**.
 
@@ -60,7 +60,7 @@ You don't need it for the demo. kigumi shows runs and logs itself.
 
 **Workflows** (`/workflows`)
 
-- Run **Create a service**. The new service shows up in the catalog within a few seconds.
+- Run **Create a service**. The run renders [`templates/service`](templates/service) with [gomplate](https://docs.gomplate.ca) into a git repository of its own in `data/services/<name>`, and the new service shows up in the catalog within a few seconds, with who created it and with which workflow on its **Metadata** card. kigumi hands the run the form's values; any template tool would do.
 - On `receipts`, open the **Workflows** tab and run **Restart a service**. Service and environment are filled in from the entity, and **View the run** takes you to its **Runs** tab.
 - Open a run to see its graph, timeline and logs, live while it runs.
 
@@ -109,6 +109,7 @@ Dex, Dagu and githttp start and stop with the demo.
 | [`../../catalog-source-fs/examples/catalog/`](../../catalog-source-fs/examples/catalog) | Teams, people and catalog policies, served from a directory |
 | [`policies/`](policies) | Access policies read from files |
 | [`dagu/`](dagu) | The Dagu workflows |
+| [`templates/`](templates) | The service template create-service renders: `base` for every service, then a directory for each language |
 | [`run.sh`](run.sh) | Builds, sets up and starts everything |
 | [`smoke.sh`](smoke.sh), [`smoke/`](smoke) | `make smoke`: runs the demo, uses every plugin as each user and fails if any plugin breaks its API contract |
 

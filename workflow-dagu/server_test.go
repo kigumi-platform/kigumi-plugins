@@ -482,16 +482,19 @@ func TestProtocol(t *testing.T) {
 	}
 }
 
-// A DAG that declares KIGUMI_STARTED_BY, KIGUMI_WORKFLOW or KIGUMI_ENTITY is
-// told about its run in them: they are not fields of its form, and what the
+// A DAG that declares KIGUMI_STARTED_BY, KIGUMI_WORKFLOW, KIGUMI_ENTITY or
+// KIGUMI_VALUES is told about its run in them: they are not fields of its form, and what the
 // form sends for them is refused.
 func TestRunParams(t *testing.T) {
 	wd := newWorld(t)
 	wd.dag = `{"dag": {"paramDefs": [
 	 {"name": "NAME", "type": "string", "required": true},
+	 {"name": "REPLICAS", "type": "integer", "default": 2},
+	 {"name": "PUBLIC", "type": "boolean"},
 	 {"name": "KIGUMI_STARTED_BY", "type": "string", "default": ""},
 	 {"name": "KIGUMI_WORKFLOW", "type": "string", "default": ""},
-	 {"name": "KIGUMI_ENTITY", "type": "string", "default": ""}]}}`
+	 {"name": "KIGUMI_ENTITY", "type": "string", "default": ""},
+	 {"name": "KIGUMI_VALUES", "type": "string", "default": ""}]}}`
 
 	rec := wd.call("GET", describePath, "")
 	if rec.Code != 200 || strings.Contains(rec.Body.String(), "KIGUMI_") {
@@ -510,6 +513,24 @@ func TestRunParams(t *testing.T) {
 		if params["KIGUMI_STARTED_BY"] != "user:default/alice" || params["KIGUMI_WORKFLOW"] != "workflow:default/new-service" || params["KIGUMI_ENTITY"] != want || params["NAME"] != "abc" {
 			t.Errorf("%s: %v", entity, params)
 		}
+		// The form's values with their types, defaults included; an
+		// optional field left out with no default is not there.
+		if got := params["KIGUMI_VALUES"]; got != `{"NAME":"abc","REPLICAS":2}` {
+			t.Errorf("KIGUMI_VALUES %v", got)
+		}
+	}
+	if rec := wd.call("POST", startPath, `{"id": "run-1", "values": {"KIGUMI_VALUES": "{}", "NAME": "abc"}}`); rec.Code != 422 {
+		t.Errorf("form set KIGUMI_VALUES: %d %s", rec.Code, rec.Body)
+	}
+	wd.started = nil
+	if rec := wd.call("POST", startPath, `{"id": "run-1", "values": {"NAME": "x\"<y>", "REPLICAS": 5, "PUBLIC": true}}`); rec.Code != 201 {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+	var params map[string]any
+	json.Unmarshal([]byte(wd.started[0]["params"].(string)), &params)
+	var values map[string]any
+	if err := json.Unmarshal([]byte(params["KIGUMI_VALUES"].(string)), &values); err != nil || values["NAME"] != `x"<y>` || values["REPLICAS"] != 5.0 || values["PUBLIC"] != true {
+		t.Errorf("KIGUMI_VALUES %v %v", params["KIGUMI_VALUES"], err)
 	}
 
 	// A DAG that declares none is sent none: Dagu would refuse them.

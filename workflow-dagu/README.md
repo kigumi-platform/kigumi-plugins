@@ -66,6 +66,7 @@ A DAG can be told about its run by declaring params with these names. The plugin
 | `KIGUMI_STARTED_BY` | The user who started the run, such as `user:default/alice` |
 | `KIGUMI_WORKFLOW` | The Workflow entity, such as `workflow:default/new-service` |
 | `KIGUMI_ENTITY` | The entity the run was started from, such as `component:default/payments`, when the user may read it; `""` otherwise |
+| `KIGUMI_VALUES` | Every field's value as one JSON object, with the form's types and the defaults of fields left empty, such as `{"NAME":"payments","REPLICAS":2,"PUBLIC":false}` |
 
 Declare them as strings with `default: ""` and not `required`; a DAG that declares none is sent none (Dagu refuses params a DAG does not declare). Dagu's own `DAG_RUN_ID` names the run.
 
@@ -94,6 +95,51 @@ steps:
 ```
 
 The annotations are what the file says, for people to read: anyone who can edit the file can change them. The run itself, in Dagu with its `started-by` label, is the record. Who looks after the entity is its `spec.owner`, not who created it.
+
+## Templates
+
+kigumi does not render templates and has no template format of its own: a step of the DAG runs whatever tool your teams use, such as [gomplate](https://docs.gomplate.ca), cookiecutter, copier or Helm, and puts what it writes where it belongs, in a new repository, a pull request or a directory. Steps see each field as an environment variable of its name, and a step that renders every field reads `KIGUMI_VALUES`, so a field added to the form reaches the template without a change to the DAG.
+
+With gomplate, which renders a directory of Go templates with the values as `.values`:
+
+```yaml
+params:
+  - name: NAME
+    type: string
+    required: true
+  - name: KIGUMI_VALUES
+    type: string
+    default: ""
+  - name: KIGUMI_STARTED_BY
+    type: string
+    default: ""
+  - name: KIGUMI_WORKFLOW
+    type: string
+    default: ""
+steps:
+  - name: render
+    script: |
+      gomplate --input-dir templates/service --output-dir "out/${NAME}" \
+        -c 'values=env:///KIGUMI_VALUES?type=application/json'
+```
+
+```yaml
+# templates/service/catalog-info.yaml
+apiVersion: kigumi/v1
+kind: Component
+metadata:
+  name: {{ .values.NAME }}
+  annotations:
+    kigumi/created-by: {{ getenv "KIGUMI_STARTED_BY" | data.ToJSON }}
+    kigumi/created-with: {{ getenv "KIGUMI_WORKFLOW" | data.ToJSON }}
+spec:
+  type: service
+  owner: dev
+```
+
+With cookiecutter, the step hands it the fields it needs: `cookiecutter --no-input templates/service name="$NAME"`.
+
+What the run writes reaches the catalog as any other file does: put a `catalog-info.yaml` where a catalog source reads, such as the new repository, and the entity appears once the source reads it. The [demo](../examples/demo)'s `create-service` renders `examples/demo/templates/service` this way.
 
 ## Links to runs
 

@@ -1,0 +1,14 @@
+apiVersion: kigumi/v1
+kind: Component
+metadata:
+  name: {{ .values.NAME }}
+  description: {{ printf "A %s service, created with kigumi" .values.LANGUAGE | data.ToJSON }}
+  labels:
+    env: {{ .values.ENV }}
+  annotations:
+    kigumi/created-by: {{ getenv "KIGUMI_STARTED_BY" | data.ToJSON }}
+    kigumi/created-with: {{ getenv "KIGUMI_WORKFLOW" | data.ToJSON }}
+spec:
+  type: service
+  lifecycle: experimental
+  owner: dev

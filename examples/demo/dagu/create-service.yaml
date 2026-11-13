@@ -1,8 +1,12 @@
-# Creates a service, as far as a demo can. Nothing labels it: kigumi's
-# workflows plugin starts it with the labels of the new-service Workflow
-# entity, and these params are the fields of its form, except the KIGUMI_
-# ones, which workflow-dagu fills: who started the run and from which
-# Workflow, written into the new entity.
+# Creates a service from templates/service: renders it with gomplate into a
+# git repository of its own under SERVICES_DIR, where the demo's
+# catalog-source-services finds its catalog-info.yaml. A real one would push
+# the repository to a git host instead. Nothing labels it: kigumi's workflows
+# plugin starts it with the labels of the new-service Workflow entity, and
+# these params are the fields of its form, except the KIGUMI_ ones, which
+# workflow-dagu fills: every value as JSON for the template, and who started
+# the run and from which Workflow, which the template writes into the new
+# entity.
 description: Create a service from the template
 type: graph
 shell: bash
@@ -39,6 +43,9 @@ params:
     title: Public endpoint
     description: Reachable from outside the cluster.
     default: false
+  - name: KIGUMI_VALUES
+    type: string
+    default: ""
   - name: KIGUMI_STARTED_BY
     type: string
     default: ""
@@ -46,47 +53,47 @@ params:
     type: string
     default: ""
 steps:
-  - name: scaffold
-    description: Copy the template
+  - name: render
+    description: Render the template
     script: |
-      echo "rendering the ${LANGUAGE} template for ${NAME}"
-      sleep 1
-      echo "12 files written"
+      set -eu
+      dest="${SERVICES_DIR}/${NAME}"
+      if [ -e "$dest" ]; then
+        echo "${NAME} exists already" >&2
+        exit 1
+      fi
+      # Rendered into a hidden directory, which the catalog skips, then
+      # moved into place: a failed render leaves nothing behind.
+      OUT=$(mktemp -d "${SERVICES_DIR}/.${NAME}.XXXXXX")
+      export OUT
+      trap 'rm -rf "$OUT"' EXIT
+      # base for every service, then the language's own files. A file named
+      # *.tmpl loses the suffix: go.mod.tmpl is no Go module here.
+      for part in base "${LANGUAGE}"; do
+        gomplate --input-dir "${TEMPLATES_DIR}/service/${part}" \
+          --output-map '{{ getenv "OUT" }}/{{ .in | strings.TrimSuffix ".tmpl" }}' \
+          -c 'values=env:///KIGUMI_VALUES?type=application/json'
+      done
+      chmod 755 "$OUT"
+      mv "$OUT" "$dest"
+      (cd "$dest" && find . -type f | sort)
 
   - name: repository
     description: Create the repository
-    depends: [scaffold]
+    depends: [render]
     script: |
-      echo "creating git.example.com/services/${NAME}"
-      sleep 0.5
-      echo "pushed main"
-
-  - name: register
-    description: Add it to the catalog
-    depends: [repository]
-    script: |
-      set -o noclobber # a service that exists fails the step
-      file="${CATALOG_DIR}/${NAME}.yaml"
-      cat > "$file" <<EOF
-      apiVersion: kigumi/v1
-      kind: Component
-      metadata:
-        name: ${NAME}
-        labels:
-          env: ${ENV}
-        annotations:
-          kigumi/created-by: "${KIGUMI_STARTED_BY}"
-          kigumi/created-with: "${KIGUMI_WORKFLOW}"
-      spec:
-        type: service
-        lifecycle: experimental
-        owner: dev
-      EOF
-      echo "wrote $file"
+      set -eu
+      cd "${SERVICES_DIR}/${NAME}"
+      git init -q -b main
+      git add -A
+      git -c user.name=kigumi -c user.email=kigumi@localhost -c commit.gpgsign=false \
+        commit -q -m "Create ${NAME}" -m "Started by ${KIGUMI_STARTED_BY} with ${KIGUMI_WORKFLOW}."
+      git log --oneline
+      echo "the catalog lists it once catalog-source-services reads it"
 
   - name: deploy
     description: First deployment
-    depends: [register]
+    depends: [repository]
     script: |
       echo "deploying ${NAME} to ${ENV}: ${REPLICAS} replicas, public=${PUBLIC}"
       sleep 1

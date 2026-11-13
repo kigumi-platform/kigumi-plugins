@@ -1,5 +1,5 @@
 #!/bin/sh
-# Builds the plugins and Dex, downloads Dagu, creates the demo users and the
+# Builds the plugins and Dex, downloads Dagu and gomplate, creates the demo users and the
 # git repositories that catalog-source-git and docs-source-git read, starts
 # Dex (the demo's OpenID Connect provider), Dagu (the workflow engine whose
 # runs catalog-dagu shows) and githttp (which serves the docs repository),
@@ -30,7 +30,7 @@ else
 	kigumi=kigumi
 fi
 command -v "$kigumi" >/dev/null || { echo "kigumi not found: check it out next to this repository, put it on PATH or set KIGUMI=/path/to/kigumi" >&2; exit 1; }
-command -v curl >/dev/null || { echo "curl not found: run.sh downloads Dagu and sets it up through its API" >&2; exit 1; }
+command -v curl >/dev/null || { echo "curl not found: run.sh downloads Dagu and gomplate and sets Dagu up through its API" >&2; exit 1; }
 
 make -C ../.. build >/dev/null
 
@@ -65,6 +65,29 @@ if [ ! -x data/bin/dagu ] || [ "$(cat data/bin/dagu.version 2>/dev/null)" != "$d
 	rm -rf "$tmp"
 	echo "$dagu_version" > data/bin/dagu.version
 fi
+# gomplate, which create-service renders templates/service with: any
+# template tool would do, and this one is a single download. Pinned and
+# checked like Dagu.
+gomplate_version=5.3.1
+if [ ! -x data/bin/gomplate ] || [ "$(cat data/bin/gomplate.version 2>/dev/null)" != "$gomplate_version" ]; then
+	case "$(uname -s)-$(uname -m)" in
+	Linux-x86_64) gomplate_platform=linux-amd64 gomplate_sum=2a618bfb02a54dd3c76d92ae4375ccc1f33eeb0545d6565ea7c3388359cb93f8 ;;
+	Linux-aarch64 | Linux-arm64) gomplate_platform=linux-arm64 gomplate_sum=d00242bd08eda5badcea34491b392437237722e7d7e00f8ed05686124a43f61b ;;
+	Darwin-x86_64) gomplate_platform=darwin-amd64 gomplate_sum=d4696f43b04a28ecdd920ad3a90889f979fdade4c437278eac081bf9cbbd52b6 ;;
+	Darwin-arm64) gomplate_platform=darwin-arm64 gomplate_sum=5323cadb7db2c5b14e63e5d5196eaa0bb5d43a53d1fde7a69287f86949870720 ;;
+	*) echo "no gomplate release pinned for $(uname -s) $(uname -m)" >&2; exit 1 ;;
+	esac
+	echo "downloading gomplate $gomplate_version"
+	tmp=$(mktemp -d)
+	curl -fsSL -o "$tmp/gomplate" \
+		"https://github.com/hairyhenderson/gomplate/releases/download/v$gomplate_version/gomplate_$gomplate_platform"
+	if command -v sha256sum >/dev/null; then got=$(sha256sum "$tmp/gomplate"); else got=$(shasum -a 256 "$tmp/gomplate"); fi
+	[ "${got%% *}" = "$gomplate_sum" ] || { echo "the gomplate download does not match its pinned SHA-256" >&2; rm -rf "$tmp"; exit 1; }
+	chmod +x "$tmp/gomplate"
+	mv "$tmp/gomplate" data/bin/gomplate
+	rm -rf "$tmp"
+	echo "$gomplate_version" > data/bin/gomplate.version
+fi
 
 # The OIDC client secret. Demo only: it is the fixed value in dex.yml, which
 # Dex needs inline; kigumi.yml reads it from this file (clientSecretFile),
@@ -81,11 +104,6 @@ add() {
 add alice alicepass
 add bob bobpass1
 
-# The file catalog: the example catalog, in data/ because the create-service
-# workflow adds services to it. Those stay until data/ is deleted.
-catalog_files="$(pwd)/data/catalog-files"
-mkdir -p "$catalog_files"
-cp -R ../../catalog-source-fs/examples/catalog/. "$catalog_files"/
 
 # The git repositories: data/<name> is a repository whose main branch holds
 # the files of <name>/. Run again after editing them to commit the change;
@@ -173,10 +191,15 @@ auth:
       username: admin
       password_file: $(pwd)/data/dagu-admin-password
 CONFIG
-# Steps see only what a DAG or this file gives them.
+# Steps see only what a DAG or this file gives them: create-service renders
+# templates/ into a directory for each service under data/services, which
+# catalog-source-services reads, with gomplate from data/bin.
+mkdir -p data/services
 cat > data/dagu/base.yaml <<CONFIG
 env:
-  - CATALOG_DIR: $catalog_files
+  - TEMPLATES_DIR: $(pwd)/templates
+  - SERVICES_DIR: $(pwd)/data/services
+  - PATH: $(pwd)/data/bin:\${PATH}
 CONFIG
 DAGU_HOME="$(pwd)/data/dagu" data/bin/dagu start-all -c data/dagu/config.yaml --port 8090 --dags "$(pwd)/dagu" >data/dagu.log 2>&1 &
 dagu_pid=$!
