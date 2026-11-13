@@ -84,6 +84,8 @@ curl -X DELETE https://kigumi.example.com/api/oidc/subjects/carol -H 'Authorizat
 
 The next account that signs in as `carol` takes the name. The bindings are kept in `subjects.json` in the data directory: back it up with it. If it is lost, every name goes to the next account that signs in with it.
 
+The plugin also hands the `sub` to kigumi (auth.v1 `idpSubject`), which passes it to the plugins that hear of sign-ins: [catalog-source-signins](../catalog-source-signins/README.md) shows it on the user as `kigumi.dev/idp-subject.<this plugin's name>`. That is a copy; `subjects.json` decides.
+
 People from another population, such as partners, belong in their own plugin with an identity prefix, not in this one's domains.
 
 For people outside your main directory, such as partners signing in with Google, give this plugin an identity prefix in kigumi.yml. Their user and group names then start with it (`partner.carol`), and can never be taken for your own people's.

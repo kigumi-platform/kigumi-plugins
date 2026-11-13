@@ -85,6 +85,15 @@ plugins:
       # A local repository has no web page: this shows the Edit link, to a host that is not there.
       editUrl: https://git.example.com/acme/catalog/edit/{branch}/{path}
 
+  # Users who sign in, as observed entities that yield to the two sources
+  # above. With auth.users: catalog every demo user has an entity already,
+  # so it lists nothing new here; with unknownUsers: claims it would list
+  # the users the catalog does not.
+  - name: catalog-source-signins
+    run: ../../catalog-source-signins/bin/catalog-source-signins
+    config:
+      expireAfter: 720h
+
   - name: catalog
     run: ../../catalog/bin/catalog
     config:

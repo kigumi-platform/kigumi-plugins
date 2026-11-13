@@ -344,7 +344,7 @@ func (s *server) handOver(ctx context.Context, login, handle string, si signin) 
 	}
 	code, err := s.callCore(ctx, "/_kigumi/login/tickets", map[string]any{
 		"login":      login,
-		"identity":   identity{Sub: si.User, Name: si.Name, Email: si.Email, Groups: si.Groups, IdPGroups: si.IdPGroups},
+		"identity":   identity{Sub: si.User, Name: si.Name, Email: si.Email, Groups: si.Groups, IdPGroups: si.IdPGroups, IdPSubject: idpSubject(si.Subject)},
 		"externalId": handle,
 		"notAfter":   si.Expires.UTC().Format(time.RFC3339),
 	}, &out)

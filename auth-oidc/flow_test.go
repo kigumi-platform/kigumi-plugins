@@ -254,7 +254,7 @@ func (e *testEnv) logout(sub, externalID string) string {
 	return *out.Redirect
 }
 
-const carol = `{"identity":{"sub":"carol","name":"Carol Example","email":"carol@example.com"}}`
+const carol = `{"identity":{"sub":"carol","name":"Carol Example","email":"carol@example.com","idpSubject":"CiQwOGE4Njg0Yi1kYjg4"}}`
 const nobody = `{"identity":null}`
 
 // failed checks for the friendly error page.

@@ -491,6 +491,16 @@ type identity struct {
 	Email     string   `json:"email,omitempty"`
 	Groups    []string `json:"groups,omitempty"`
 	IdPGroups []string `json:"idpGroups,omitempty"`
+	// IdPSubject is the provider's sub, for core's sign-in observers.
+	IdPSubject string `json:"idpSubject,omitempty"`
+}
+
+// idpSubject is sub as handed over: none when core would refuse it.
+func idpSubject(sub string) string {
+	if len(sub) > 256 || strings.ContainsFunc(sub, func(r rune) bool { return r < 0x20 || r == 0x7f }) {
+		return ""
+	}
+	return sub
 }
 
 // notConfigured answers 503 until the plugin has its configuration.
@@ -548,7 +558,7 @@ func (s *server) handleSession(w http.ResponseWriter, r *http.Request) {
 	}
 	var id *identity
 	if si, ok := s.signins.get(in.ExternalID); ok && in.Sub == "user:default/"+si.User {
-		id = &identity{Sub: si.User, Name: si.Name, Email: si.Email, Groups: si.Groups, IdPGroups: si.IdPGroups}
+		id = &identity{Sub: si.User, Name: si.Name, Email: si.Email, Groups: si.Groups, IdPGroups: si.IdPGroups, IdPSubject: idpSubject(si.Subject)}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"identity": id})
 }

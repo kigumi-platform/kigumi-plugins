@@ -218,7 +218,7 @@ func (s *server) handleUser(w http.ResponseWriter, r *http.Request) {
 		unavailable(err)
 		return
 	}
-	who := identity{Sub: user, Name: g.Name, Email: g.Email, Groups: g.Groups, IdPGroups: g.IdPGroups}
+	who := identity{Sub: user, Name: g.Name, Email: g.Email, Groups: g.Groups, IdPGroups: g.IdPGroups, IdPSubject: idpSubject(g.Subject)}
 	if tr.IDToken != "" {
 		claims, err := idp.verifyRefreshedIDToken(r.Context(), m, cfg.ClientID, tr.IDToken, g.Subject)
 		if err != nil {

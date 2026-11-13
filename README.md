@@ -26,6 +26,7 @@ Install several at once. Users pick on one sign-in page.
 | [catalog](catalog/README.md) | Catalog of services, APIs, resources, teams and people, with search, filters and a relations graph |
 | [catalog-source-git](catalog-source-git/README.md) | Loads catalog files from a git repository |
 | [catalog-source-fs](catalog-source-fs/README.md) | Loads catalog files from a directory |
+| [catalog-source-signins](catalog-source-signins/README.md) | Lists the users who sign in, and their groups, where your own catalog files do not |
 | [catalog-api-docs](catalog-api-docs/README.md) | Interactive OpenAPI docs on catalog API pages |
 
 Backstage `catalog-info.yaml` files work as they are.
@@ -81,6 +82,7 @@ flowchart TB
         catalog("catalog")
         srcgit("catalog-source-git")
         srcfs("catalog-source-fs")
+        srcsign("catalog-source-signins")
         apidocs("catalog-api-docs")
     end
 
@@ -106,7 +108,8 @@ flowchart TB
     core -- "auth.v1" --> signin
     core -- "permission.v1 · ui.v1" --> platform
     core --> catalog
-    catalog -- "catalog-source.v1" --> srcgit & srcfs
+    catalog -- "catalog-source.v1" --> srcgit & srcfs & srcsign
+    core -- "signin-observer.v1" --> srcsign
     catalog -- "catalog-entity-ui.v1" --> apidocs & catdagu & workflows & docs
     docs -- "docs-source.v1" --> docsgit & docsfs
     workflows -- "workflow.v1" --> wfdagu
@@ -126,7 +129,7 @@ flowchart TB
     class user user
     class core core
     class oidc,basic,guest signin
-    class catalog,srcgit,srcfs,apidocs catalog
+    class catalog,srcgit,srcfs,srcsign,apidocs catalog
     class workflows,wfdagu,catdagu workflow
     class docs,docsgit,docsfs docs
     class rbac,shell,apiref platform
