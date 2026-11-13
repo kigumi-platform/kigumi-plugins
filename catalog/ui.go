@@ -274,21 +274,35 @@ const (
 	createdWithAnnotation = "kigumi/created-with"
 )
 
+var origins = []struct{ key, kind, label string }{
+	{createdByAnnotation, "user", "Created by"},
+	{createdWithAnnotation, "workflow", "Created with"},
+}
+
+// originRefs are the full refs e's origin annotations name, those that
+// parse; readable asks about them with the entity's relations.
+func originRefs(e *Entity) []string {
+	var refs []string
+	for _, o := range origins {
+		if full, err := parseRef(e.Metadata.Annotations[o.key], o.kind); err == nil {
+			refs = append(refs, full)
+		}
+	}
+	return refs
+}
+
 // originRows are the Metadata card's Created by and Created with rows: a
 // link to the user and the Workflow when the reader may see them, else the
 // ref as written.
 func originRows(x *index, rs *readSet, prefix string, e *Entity) []personView {
 	var rows []personView
-	for _, a := range []struct{ key, kind, label string }{
-		{createdByAnnotation, "user", "Created by"},
-		{createdWithAnnotation, "workflow", "Created with"},
-	} {
-		ref := strings.TrimSpace(e.Metadata.Annotations[a.key])
+	for _, o := range origins {
+		ref := strings.TrimSpace(e.Metadata.Annotations[o.key])
 		if ref == "" {
 			continue
 		}
-		row := personView{Name: ref, Type: a.label}
-		if full, err := parseRef(ref, a.kind); err == nil {
+		row := personView{Name: ref, Type: o.label}
+		if full, err := parseRef(ref, o.kind); err == nil {
 			if t := x.get(full); t != nil && rs.can(t) {
 				row.Name, row.Href = displayName(t), entityHref(prefix, t)
 			}

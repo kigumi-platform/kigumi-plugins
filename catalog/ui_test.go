@@ -952,3 +952,37 @@ func TestUIEditLink(t *testing.T) {
 		t.Errorf("edit URL served in the source:\n%s", b)
 	}
 }
+
+// Created by and Created with link to the user and the Workflow when the
+// reader may read them, and show only the ref when not.
+func TestAuthzOriginRows(t *testing.T) {
+	const doc = `apiVersion: kigumi/v1
+kind: Component
+metadata:
+  name: svc
+  annotations:
+    kigumi/created-by: user:default/alice
+    kigumi/created-with: workflow:default/new-service
+---
+apiVersion: kigumi/v1
+kind: User
+metadata: {name: alice}
+spec: {profile: {displayName: Alice A}}
+---
+apiVersion: kigumi/v1
+kind: Workflow
+metadata: {name: new-service, title: Create a service}
+`
+	s, f := authzServer(t, doc, "")
+	body := get(s, "/catalog/component/default/svc", userHdr, "a.b.c").Body.String()
+	for _, want := range []string{`<a href="/catalog/user/default/alice">Alice A</a>`, `<a href="/catalog/workflow/default/new-service">Create a service</a>`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("readable origin not linked: %s", want)
+		}
+	}
+	f.deny = denyRefs("user:default/alice")
+	body = get(s, "/catalog/component/default/svc", userHdr, "a.b.c").Body.String()
+	if strings.Contains(body, "Alice A") || !strings.Contains(body, `user:default/alice <span class="k-muted">(not in catalog)</span>`) {
+		t.Error("unreadable user linked or named")
+	}
+}

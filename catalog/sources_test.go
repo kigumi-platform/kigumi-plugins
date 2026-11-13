@@ -413,7 +413,7 @@ func TestOrigin(t *testing.T) {
 	s.idx.Store(buildFromSources("", []*sourceState{{name: "git", docs: docs}}, nil))
 	body := get(s, "/catalog/component/default/svc").Body.String()
 	for _, want := range []string{
-		`<dt>Created by</dt><dd><span class="person">`, `<a href="/catalog/user/default/alice">Alice A</a>`,
+		`<dt>Created by</dt><dd><a href="/catalog/user/default/alice">Alice A</a></dd>`,
 		`<dt>Created with</dt><dd>workflow:default/new-service <span class="k-muted">(not in catalog)</span></dd>`,
 	} {
 		if !strings.Contains(body, want) {

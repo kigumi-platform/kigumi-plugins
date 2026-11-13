@@ -34,7 +34,7 @@ annotations. */}}
 <dt>Source</dt><dd>{{.Source}}:{{.Line}}</dd>
 {{with .History}}{{with .Created}}<dt>Created</dt><dd title="{{$.Entity.History.CreatedTitle}}">{{.}}</dd>{{end}}
 {{with .Updated}}<dt>Updated</dt><dd title="{{$.Entity.History.UpdatedTitle}}">{{.}}</dd>{{end}}{{end}}
-{{range $.Origin}}<dt>{{.Type}}</dt><dd>{{template "personname" .}}</dd>
+{{range $.Origin}}<dt>{{.Type}}</dt><dd>{{if .Href}}<a href="{{.Href}}">{{.Name}}</a>{{else}}{{.Name}} <span class="k-muted">(not in catalog)</span>{{end}}</dd>
 {{end}}{{if .Metadata.Tags}}<dt>Tags</dt><dd>{{range .Metadata.Tags}}{{.}} {{end}}</dd>{{end}}
 </dl>
 {{if .Metadata.Labels}}<h3>Labels</h3>

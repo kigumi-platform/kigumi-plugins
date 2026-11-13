@@ -194,6 +194,11 @@ func (s *server) readable(ctx context.Context, identity string, x *index, entiti
 				add(t)
 			}
 		}
+		for _, ref := range originRefs(e) {
+			if t := x.get(ref); t != nil {
+				add(t)
+			}
+		}
 	}
 	if probe != "" {
 		checks = append(checks, authzCheck{permEntityRead, &authzResource{Type: typeEntity, Ref: probe}})
