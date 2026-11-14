@@ -54,12 +54,15 @@ With `auth.users: catalog` in `kigumi.yml`, groups and profile come from catalog
 | `sessionTTL` | `12h` | How long a sign-in lasts at most. kigumi's `auth.sessions` (idle timeout, maximum age) applies as well |
 | `label` | `Username and password` | Button text on the sign-in page |
 | `icon` | `lock` | Button [icon](../ui-shell/docs/plugin-pages.md#icons) |
+| `addressFailures` | `20` | Failed sign-ins from one address, of any users, within 15 minutes that lock the address out for 15 minutes. `0` turns it off |
 
 ## Security
 
 - Protect the data directory. `users.json` holds password hashes, and `session.key` ties each session to the password it signed in with.
 - Delete `session.key` and restart the plugin to sign everyone out within 15 seconds.
 - Use the CLI, not a text editor, to change users. It writes safely while kigumi runs.
+- Failed sign-ins are limited by user and by address, on the sign-in page and over HTTP Basic alike. Five failures for one user within 15 minutes lock that user for a minute, which stops guessing one user's password. `addressFailures` failures from one address, of any users, lock the address for 15 minutes, which stops password spraying: a few common passwords tried across many users, under each user's limit. IPv6 addresses count by their /64. A locked sign-in fails as a wrong password does. A success clears the user's failures, never the address's.
+- The address is the one kigumi gives the plugin. Behind a proxy, list it in kigumi's `server.trustedProxies`, or every caller has the proxy's address and one sprayer locks everyone out. Many users behind one NAT share an address: raise `addressFailures` for them.
 - Lockouts are kept in memory and reset when the plugin restarts.
 - When kigumi asks a user to confirm it's them, such as before making an API token, the plugin shows its form as **Confirm it's you** and asks for the password again.
 

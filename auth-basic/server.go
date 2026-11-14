@@ -41,17 +41,19 @@ var icons = []string{"home", "list", "shield", "users", "user", "settings", "box
 	"database", "git-branch", "rocket", "chart", "key", "lock", "search", "server", "cloud", "file", "layers"}
 
 type config struct {
-	SessionTTL time.Duration
-	Label      string
-	Icon       string
+	SessionTTL      time.Duration
+	Label           string
+	Icon            string
+	AddressFailures int // failed sign-ins from one address that lock it; 0 never
 }
 
 type server struct {
 	name      string            // the configured plugin name
 	token     [sha256.Size]byte // sha256 of the bearer token, compared in constant time
 	store     *store
-	key       []byte // makes password fingerprints
-	limiter   *limiter
+	key       []byte   // makes password fingerprints
+	users     *limiter // failed sign-ins by username
+	addresses *limiter // failed sign-ins by client address, of any users
 	dummyHash []byte
 	mux       *http.ServeMux
 
@@ -87,7 +89,8 @@ func newServer(token, dataDir string) (*server, error) {
 		token:     sha256.Sum256([]byte(token)),
 		store:     newStore(dataDir),
 		key:       key,
-		limiter:   newLimiter(),
+		users:     newLimiter("user", maxFailures, lockDuration),
+		addresses: newLimiter("address", defaultAddressFailures, addressLock),
 		dummyHash: dummy,
 		coreToken: token,
 		client:    &http.Client{Timeout: coreTimeout},
@@ -136,6 +139,9 @@ func parseConfig(raw []byte) (*config, error) {
 		SessionTTL *string `json:"sessionTTL"`
 		Label      *string `json:"label"`
 		Icon       *string `json:"icon"`
+		// AddressFailures is failed sign-ins from one address within 15
+		// minutes that lock it for 15 minutes.
+		AddressFailures *int `json:"addressFailures"`
 	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
@@ -145,7 +151,7 @@ func parseConfig(raw []byte) (*config, error) {
 	if dec.More() {
 		return nil, errors.New("invalid config: trailing data")
 	}
-	c := &config{SessionTTL: defaultTTL, Label: defaultLabel, Icon: defaultIcon}
+	c := &config{SessionTTL: defaultTTL, Label: defaultLabel, Icon: defaultIcon, AddressFailures: defaultAddressFailures}
 	if in.SessionTTL != nil {
 		d, err := time.ParseDuration(*in.SessionTTL)
 		if err != nil || d <= 0 {
@@ -165,6 +171,12 @@ func parseConfig(raw []byte) (*config, error) {
 		}
 		c.Icon = *in.Icon
 	}
+	if in.AddressFailures != nil {
+		if n := *in.AddressFailures; n < 0 || n > 10_000 {
+			return nil, errors.New("invalid addressFailures: want 0 (no limit) to 10000")
+		}
+		c.AddressFailures = *in.AddressFailures
+	}
 	return c, nil
 }
 
@@ -177,6 +189,7 @@ func (s *server) applyConfig(raw []byte) error {
 	s.mu.Lock()
 	s.cfg = c
 	s.mu.Unlock()
+	s.addresses.setMax(c.AddressFailures)
 	return nil
 }
 
@@ -240,6 +253,8 @@ func (s *server) manifest() map[string]any {
 				"sessionTTL": map[string]any{"type": "string", "default": "12h", "description": "How long a sign-in lasts at most, as a Go duration, e.g. 12h; core's auth.sessions.maxAge applies too"},
 				"label":      map[string]any{"type": "string", "minLength": 1, "maxLength": 64, "default": defaultLabel, "description": "Text of this login's button on the sign-in chooser"},
 				"icon":       map[string]any{"type": "string", "enum": icons, "default": defaultIcon, "description": "Icon of this login on the sign-in chooser"},
+				"addressFailures": map[string]any{"type": "integer", "minimum": 0, "maximum": 10000, "default": defaultAddressFailures,
+					"description": "Failed sign-ins from one address, of any users, within 15 minutes that lock the address out for 15 minutes; 0 for no limit. Stops password spraying. Behind a proxy it needs core's server.trustedProxies"},
 			},
 		},
 	}
@@ -259,6 +274,9 @@ func (s *server) handleAuthenticate(w http.ResponseWriter, r *http.Request) {
 	}
 	var req struct {
 		Headers map[string][]string `json:"headers"`
+		Client  struct {
+			IP string `json:"ip"`
+		} `json:"client"`
 	}
 	raw, err := io.ReadAll(io.LimitReader(r.Body, maxBodyBytes))
 	if err != nil || !isJSONObject(raw) || json.Unmarshal(raw, &req) != nil {
@@ -266,7 +284,7 @@ func (s *server) handleAuthenticate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var id *identity
-	if u := s.identify(req.Headers); u != nil {
+	if u := s.identify(req.Headers, req.Client.IP); u != nil {
 		id = &identity{Sub: u.Username, Groups: u.Groups}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"identity": id})
@@ -278,8 +296,9 @@ func isJSONObject(b []byte) bool {
 }
 
 // identify resolves the forwarded Authorization header (HTTP Basic) to a
-// user, or nil. Browsers sign in through core, which keeps their sessions.
-func (s *server) identify(headers map[string][]string) *User {
+// user, or nil, for a request from ip. Browsers sign in through core, which
+// keeps their sessions.
+func (s *server) identify(headers map[string][]string, ip string) *User {
 	var authz []string
 	for k, v := range headers {
 		if strings.EqualFold(k, "authorization") {
@@ -288,7 +307,7 @@ func (s *server) identify(headers map[string][]string) *User {
 	}
 	r := http.Request{Header: http.Header{"Authorization": authz}}
 	if user, pass, ok := r.BasicAuth(); ok {
-		if u, ok := s.checkPassword(user, pass); ok {
+		if u, ok := s.checkPassword(user, pass, ip); ok {
 			return u
 		}
 	}
@@ -355,12 +374,15 @@ func logName(username string) string {
 	return name
 }
 
-// checkPassword verifies credentials, applying the failed-login limiter. bcrypt
-// always runs (against a dummy hash for unknown users) so timing does not reveal
-// which usernames exist. Failures are counted for unknown names too.
-func (s *server) checkPassword(username, password string) (*User, bool) {
-	name := logName(username)
-	if s.limiter.locked(name) {
+// checkPassword verifies credentials from client address ip ("" when not
+// known), applying the failed-login limits by user and by address. bcrypt
+// always runs (against a dummy hash for unknown users) so timing does not
+// reveal which usernames exist. Failures are counted for unknown names too.
+// A success clears the user's failures, never the address's: one account
+// an attacker holds must not let them go on guessing others.
+func (s *server) checkPassword(username, password, ip string) (*User, bool) {
+	name, addr := logName(username), addressKey(ip)
+	if s.users.locked(name) || s.addresses.locked(addr) {
 		return nil, false
 	}
 	u, found := s.store.lookup(name)
@@ -370,12 +392,13 @@ func (s *server) checkPassword(username, password string) (*User, bool) {
 	}
 	err := bcrypt.CompareHashAndPassword(hash, []byte(password))
 	if err != nil || !found {
-		s.limiter.failure(name)
+		s.users.failure(name)
+		s.addresses.failure(addr)
 		if err != nil && !errors.Is(err, bcrypt.ErrMismatchedHashAndPassword) {
 			slog.Warn("password check failed", "user", name, "err", err)
 		}
 		return nil, false
 	}
-	s.limiter.success(name)
+	s.users.success(name)
 	return &u, true
 }

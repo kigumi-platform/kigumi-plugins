@@ -50,7 +50,8 @@ func newUnconfiguredEnv(t *testing.T) *testEnv {
 	}
 	env := &testEnv{t: t, s: s, dir: dir, now: time.Unix(1_700_000_000, 0)}
 	clock := func() time.Time { return env.now }
-	s.limiter.now = clock
+	s.users.now = clock
+	s.addresses.now = clock
 	s.store.now = clock
 	return env
 }
@@ -134,7 +135,7 @@ func TestManifest(t *testing.T) {
 	props, _ := schema["properties"].(map[string]any)
 	ttl, _ := props["sessionTTL"].(map[string]any)
 	label, _ := props["label"].(map[string]any)
-	if ttl["type"] != "string" || ttl["default"] != "12h" || len(props) != 3 {
+	if ttl["type"] != "string" || ttl["default"] != "12h" || len(props) != 4 {
 		t.Errorf("props %v", props)
 	}
 	if label["type"] != "string" || label["default"] != "Username and password" || label["maxLength"] != float64(64) {

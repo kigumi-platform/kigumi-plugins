@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -237,7 +238,7 @@ func TestLoginRunsBcryptForUnknownUser(t *testing.T) {
 		t.Fatalf("dummy hash cost %d, %v", c, err)
 	}
 	// An unknown user must hit the dummy hash: the comparison helper returns false and no user.
-	if u, ok := env.s.checkPassword("nobody", "whatever1"); ok || u != nil {
+	if u, ok := env.s.checkPassword("nobody", "whatever1", ""); ok || u != nil {
 		t.Fatal("unknown user authenticated")
 	}
 }
@@ -287,5 +288,55 @@ func TestReauthForm(t *testing.T) {
 	form := url.Values{"username": {"alice"}, "password": {"wrong-password"}, "login": {"L1"}, "reauth": {"1"}}
 	if r := env.do("POST", "/auth/login", form.Encode(), formHdr); r.Code != 401 || !strings.Contains(r.Body.String(), `name="reauth" value="1"`) {
 		t.Errorf("reauth lost on failure: %d %s", r.Code, r.Body)
+	}
+}
+
+// Password spraying, a few passwords across many users, locks the address
+// it comes from, sign-in form and HTTP Basic alike, while other addresses
+// and a correct password elsewhere go on working.
+func TestAddressLockout(t *testing.T) {
+	env := newTestEnv(t)
+	env.fakeCore()
+	from := func(ip string) map[string]string { return map[string]string{"X-Forwarded-For": ip} }
+	for i := range defaultAddressFailures {
+		if r := env.login(fmt.Sprintf("user%d", i), "Summer2026!", "L1", from("198.51.100.7")); r.Code != 401 {
+			t.Fatalf("attempt %d: %d", i, r.Code)
+		}
+	}
+	if r := env.login("alice", "wonderland1", "L1", from("198.51.100.7")); r.Code != 401 {
+		t.Errorf("locked address signed in: %d", r.Code)
+	}
+	b, _ := json.Marshal(map[string]any{"headers": map[string][]string{"Authorization": {basic("alice", "wonderland1")}}, "client": map[string]string{"ip": "198.51.100.7"}})
+	if rec := env.do("POST", "/_kigumi/cap/auth.v1/authenticate", string(b), nil); !strings.Contains(rec.Body.String(), `"identity":null`) {
+		t.Errorf("locked address authenticated over HTTP Basic: %s", rec.Body)
+	}
+	if r := env.login("alice", "wonderland1", "L1", from("198.51.100.8")); r.Code != 303 {
+		t.Errorf("another address: %d", r.Code)
+	}
+	env.now = env.now.Add(failWindow + time.Second)
+	if r := env.login("alice", "wonderland1", "L1", from("198.51.100.7")); r.Code != 303 {
+		t.Errorf("after the lock: %d", r.Code)
+	}
+
+	// An IPv6 sprayer cannot step around the limit within its /64.
+	for i := range defaultAddressFailures {
+		env.login(fmt.Sprintf("user%d", i), "Summer2026!", "L1", from(fmt.Sprintf("2001:db8::%x", i+1)))
+	}
+	if r := env.login("alice", "wonderland1", "L1", from("2001:db8::ffff")); r.Code != 401 {
+		t.Errorf("locked /64 signed in: %d", r.Code)
+	}
+
+	// addressFailures 0 turns it off.
+	if err := env.s.applyConfig([]byte(`{"addressFailures":0}`)); err != nil {
+		t.Fatal(err)
+	}
+	for i := range defaultAddressFailures + 5 {
+		env.login(fmt.Sprintf("user%d", i), "Summer2026!", "L1", from("203.0.113.9"))
+	}
+	if r := env.login("alice", "wonderland1", "L1", from("203.0.113.9")); r.Code != 303 {
+		t.Errorf("without a limit: %d", r.Code)
+	}
+	if err := env.s.applyConfig([]byte(`{"addressFailures":-1}`)); err == nil {
+		t.Error("negative addressFailures accepted")
 	}
 }

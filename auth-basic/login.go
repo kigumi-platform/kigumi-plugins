@@ -148,7 +148,9 @@ func (s *server) handleLoginSubmit(w http.ResponseWriter, r *http.Request) {
 		s.startLogin(w, r, "/")
 		return
 	}
-	u, ok := s.checkPassword(username, password)
+	// Core sets X-Forwarded-For to the client it found, whatever the
+	// browser sent; only core reaches this plugin (its bearer token).
+	u, ok := s.checkPassword(username, password, r.Header.Get("X-Forwarded-For"))
 	if !ok {
 		slog.WarnContext(r.Context(), "sign-in failed", "user", logName(username))
 		s.renderLogin(w, r, http.StatusUnauthorized, loginView{Login: login, Reauth: reauth, Username: username, Error: true})
