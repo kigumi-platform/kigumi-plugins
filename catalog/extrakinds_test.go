@@ -155,3 +155,61 @@ func TestExtraKindSchemasConfig(t *testing.T) {
 		t.Fatalf("%v %+v", err, c)
 	}
 }
+
+// listKinds names every kind the catalog loads, with its ref fields.
+func TestListKinds(t *testing.T) {
+	s, _ := newTestServer(t)
+	if rec := call(s, "GET", "/_kigumi/cap/catalog.v1/kinds", "", testToken); rec.Code != 503 {
+		t.Fatalf("before config: %d", rec.Code)
+	}
+	root := t.TempDir()
+	writeFile(t, root, "all.yaml", queueCatalog)
+	configure(t, s, root, queueConfig(t)+`,"extraKinds":["Ticket"]`)
+	rec := call(s, "GET", "/_kigumi/cap/catalog.v1/kinds", "", testToken)
+	var out struct{ Items []kindView }
+	if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &out) != nil {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+	byName := map[string]kindView{}
+	var names []string
+	for _, k := range out.Items {
+		byName[k.Name] = k
+		names = append(names, k.Name)
+	}
+	if len(names) != 11 || names[0] != "Component" || names[9] != "Queue" || names[10] != "Ticket" {
+		t.Errorf("kinds %v", names)
+	}
+	if c := byName["Component"]; !c.BuiltIn || !c.Schema || !slices.ContainsFunc(c.RefFields, func(f refFieldView) bool {
+		return f.Name == "owner" && f.DefaultKind == "group" && f.Relation == "ownedBy" && f.InverseRelation == "ownerOf"
+	}) {
+		t.Errorf("Component %+v", c)
+	}
+	if q := byName["Queue"]; q.BuiltIn || !q.Schema || len(q.RefFields) != 2 || !q.RefFields[1].List || q.RefFields[1].AllowedKinds != nil {
+		t.Errorf("Queue %+v", q)
+	}
+	if tk := byName["Ticket"]; tk.Schema || len(tk.RefFields) != 0 || !strings.Contains(rec.Body.String(), `"refFields":[]`) {
+		t.Errorf("Ticket %+v", tk)
+	}
+}
+
+// getSchema answers the contract as the catalog applies it.
+func TestGetSchema(t *testing.T) {
+	s, _ := newTestServer(t)
+	if rec := call(s, "GET", "/_kigumi/cap/catalog.v1/schema", "", testToken); rec.Code != 503 {
+		t.Fatalf("before config: %d", rec.Code)
+	}
+	root := t.TempDir()
+	writeFile(t, root, "all.yaml", queueCatalog)
+	configure(t, s, root, queueConfig(t)+`,"extraKinds":["Ticket"]`)
+	for q, want := range map[string]string{"": `"Queue":`, "?kind=queue": `"const": "Queue"`, "?kind=Component": `"const": "Component"`, "?kind=Ticket": `"const": "Ticket"`} {
+		rec := call(s, "GET", "/_kigumi/cap/catalog.v1/schema"+q, "", testToken)
+		var doc map[string]any
+		if rec.Code != 200 || rec.Header().Get("Content-Type") != "application/schema+json" || json.Unmarshal(rec.Body.Bytes(), &doc) != nil || !strings.Contains(rec.Body.String(), want) {
+			t.Errorf("%q: %d %s %.200s", q, rec.Code, rec.Header().Get("Content-Type"), rec.Body)
+		}
+	}
+	rec := call(s, "GET", "/_kigumi/cap/catalog.v1/schema?kind=Widget", "", testToken)
+	if rec.Code != 404 || !strings.Contains(rec.Body.String(), "unknown_kind") {
+		t.Errorf("Widget: %d %s", rec.Code, rec.Body)
+	}
+}

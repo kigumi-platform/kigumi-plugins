@@ -99,6 +99,8 @@ func newServer(token string) *server {
 	s.api.HandleFunc("GET /_kigumi/cap/catalog.v1/entities/{kind}/{namespace}/{name}", s.handleEntity)
 	s.api.HandleFunc("GET /_kigumi/cap/catalog.v1/problems", s.handleProblems)
 	s.api.HandleFunc("POST /_kigumi/cap/catalog.v1/check", s.handleCheck)
+	s.api.HandleFunc("GET /_kigumi/cap/catalog.v1/kinds", s.handleKinds)
+	s.api.HandleFunc("GET /_kigumi/cap/catalog.v1/schema", s.handleSchema)
 	s.api.HandleFunc("GET /_kigumi/cap/picker.v1/pickers", s.handlePickers)
 	s.api.HandleFunc("GET /_kigumi/cap/picker.v1/pickers/{id}", s.handleSuggest)
 	s.api.HandleFunc("/_kigumi/", func(w http.ResponseWriter, r *http.Request) {

@@ -47,6 +47,12 @@ If no plugin provides `permission.v1` (core answers `404 capability_not_found`) 
 
 Of an existing entity the caller may not read (`catalog.entity.read`), `existing` is empty: the check says it exists, never where or what it holds, and a ref to it counts as found. So a caller learns whether names they type exist, as a sign-up form does; listing stays filtered. A check only reads, so an API token with the catalog's `read` scope may make it, such as a CI token.
 
+## Kinds and schema
+
+`GET /api/_cap/catalog.v1/kinds` (catalog.v1 `listKinds`) lists the kinds the catalog loads, built-in ones first, then `extraKindSchemas` and `extraKinds` in config order: each kind's `name`, whether it is `builtIn`, whether it has a `schema`, and its `refFields`, each with its `name`, whether it is a `list`, its `defaultKind`, `allowedKinds` (left out when any), `relation` and `inverseRelation`. A tool learns from it what kinds exist and how they relate without the catalog's config.
+
+`GET /api/_cap/catalog.v1/schema` (`getSchema`) answers the entity contract as the catalog applies it, the schemas of `extraKindSchemas` included, as one JSON Schema, `?kind=Policy` for one kind's entities (`404 unknown_kind` for a kind the catalog does not load). `kigumi catalog schema --server <url>` prints it, for editors that should know the kinds of this kigumi.
+
 ## Problems
 
 Bad input never stops the plugin; it is reported at `/catalog/problems` and by the `problems` operation, each with a `source`, the `line` where the YAML document starts (`0` if unknown) and a message. `source` is `<plugin>:<location>` for a document, the plugin name for a source that is unavailable, and empty for a problem of the catalog itself. Reported: what a source could not read (invalid YAML, unreadable files, a failed git fetch), unavailable sources, a document that is not a mapping, missing or unsupported `apiVersion`, missing or unknown `kind`, missing or invalid `metadata.name` and `namespace`, malformed refs, duplicate entities (the first in source order, then location order, wins; the problem names both places; a source may mark its documents with a catalog-source.v1 `precedence`, `curated` (the default), `synced` or `observed`, and then the definition of highest precedence wins and the others yield to it without a problem, so a user who signed in, listed by catalog-source-signins as `observed`, never clashes with their entity in your files) and refs to entities that do not exist (the relation is still listed).
