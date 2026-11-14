@@ -52,8 +52,8 @@ const FILTERS = [
   { name: "severity", options: () => Object.entries(SEVERITY), match: (n, v) => n.severity === v },
   { name: "plugin", options: () => distinct((n) => [n.plugin, n.plugin]), match: (n, v) => n.plugin === v },
   { name: "topic", options: () => distinct((n) => [`${n.plugin}/${n.topic}`, n.topicTitle || n.topic]), match: (n, v) => `${n.plugin}/${n.topic}` === v },
-  { name: "via", options: () => [["direct", "To you"], ...distinct((n) => n.via ? [n.via, `Through ${groupName(n.via)}`] : null)],
-    match: (n, v) => (v === "direct" ? !n.via : n.via === v) },
+  { name: "group", options: () => [["direct", "To you"], ...distinct((n) => n.group ? [n.group, `Through ${groupName(n.group)}`] : null)],
+    match: (n, v) => (v === "direct" ? !n.group : n.group === v) },
 ];
 
 const groupName = (ref) => ref.replace(/^group:default\//, "").replace(/^group:/, "");
@@ -122,7 +122,7 @@ function render() {
 
 function row(n) {
   const at = new Date(n.at);
-  const from = [n.topicTitle || n.topic, n.plugin, n.via ? `to ${n.via.replace(/^group:default\//, "")}` : null].filter(Boolean).join(" · ");
+  const from = [n.topicTitle || n.topic, n.plugin, n.group ? `to ${groupName(n.group)}` : null].filter(Boolean).join(" · ");
   const open = n.link ? el("button", { type: "button", class: "secondary", onclick: () => go(n) }, "Open") : null;
   const read = n.read ? null : el("button", { type: "button", class: "secondary", onclick: () => markRead([n.id]) }, "Mark read");
   const dismiss = el("button", { type: "button", class: "secondary", "aria-label": `Dismiss ${n.title}`, onclick: () => remove(n) }, "Dismiss");

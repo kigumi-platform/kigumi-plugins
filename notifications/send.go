@@ -186,8 +186,8 @@ func (e *badRecipient) Error() string { return "to: " + e.ref + ": " + e.why }
 // recipient is one person a notification goes to, and the group it
 // reaches them through, "" when it names them.
 type recipient struct {
-	User string
-	Via  string
+	User  string
+	Group string
 }
 
 // recipients answers the people to names, groups by their members as the
@@ -195,11 +195,11 @@ type recipient struct {
 // named and in a group is named; someone in several groups is there
 // through the first. A user ref needs no catalog; a group does.
 func (s *server) recipients(ctx context.Context, to []string, max int) ([]recipient, error) {
-	seen := map[string]string{} // user -> via
-	add := func(u, via string) error {
+	seen := map[string]string{} // user -> the group, "" when named
+	add := func(u, group string) error {
 		old, ok := seen[u]
-		if !ok || old != "" && via == "" {
-			seen[u] = via
+		if !ok || old != "" && group == "" {
+			seen[u] = group
 			if len(seen) > max {
 				return errTooMany
 			}
@@ -245,8 +245,8 @@ func (s *server) recipients(ctx context.Context, to []string, max int) ([]recipi
 		}
 	}
 	out := make([]recipient, 0, len(seen))
-	for u, via := range seen {
-		out = append(out, recipient{u, via})
+	for u, group := range seen {
+		out = append(out, recipient{u, group})
 	}
 	slices.SortFunc(out, func(a, b recipient) int { return strings.Compare(a.User, b.User) })
 	return out, nil

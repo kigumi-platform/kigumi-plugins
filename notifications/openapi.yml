@@ -106,6 +106,6 @@ components:
         body: { type: string, description: Plain text. }
         link: { type: string, description: A path on this site. }
         severity: { type: string, enum: [info, warning, danger] }
-        via: { type: string, description: The group it reached the caller through; left out when it named them. }
+        group: { type: string, description: The group it reached the caller through; left out when it named them. }
         read: { type: boolean }
         at: { type: string, format: date-time, description: When it was sent, or last replaced. }

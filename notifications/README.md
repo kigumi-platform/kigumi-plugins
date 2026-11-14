@@ -34,9 +34,9 @@ The plugin is a hub: senders say what happened and to whom, and the hub decides 
 Everywhere:
 
 - A topic its sender declares `required`, such as a leaked API token, ignores overrides: it reaches the person's inbox, and their own email.
-- Someone a notification reaches several ways, named and through a group or through two groups, gets one inbox copy, there if any way wants it; its `via` says the group it came through.
-- A group reaches its direct members, not those of the groups under it, and its own email and webhook.
-- The hub records each delivery, on each channel, and how it went; failed deliveries are tried again a few times.
+- A person can be reached more than one way: named directly, through a group, or through two groups. They still get one copy in their inbox, kept if any of those ways would deliver it. Its `group` field names the group it reached them through, and is left out when they were named directly.
+- A group reaches only its direct members, not the members of groups nested under it, plus its own email and webhook. A sender that wants several groups names each of them.
+- The hub records each delivery on each channel and whether it worked. Email and webhook deliveries that fail are retried in the background, with backoff, a configurable number of times; sending never waits for them.
 
 **Today** only the inbox row is built, and on for everyone. Group settings, overrides, email, webhooks and the delivery record come next, each without a change to senders or to `notify.v1`.
 
