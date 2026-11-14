@@ -160,7 +160,8 @@ Without a permission plugin, everyone signed in sees everything.
 | Key | Default | Description |
 |---|---|---|
 | `refresh` | `10s` | How often to check sources for changes |
-| `extraKinds` | `[]` | Additional kinds to load, such as `[Role, RoleBinding, Policy]` |
+| `extraKinds` | `[]` | Additional kinds to load, such as `[Role, RoleBinding, Policy]`, their `spec` as written |
+| `extraKindSchemas` | `[]` | Schemas of additional kinds, such as `[./kigumi-plugins/permission-rbac/schemas]`: files, or directories of `*.yaml`, `*.yml` and `*.json` files, relative to kigumi's working directory. Their kinds load without listing them in `extraKinds`, their ref fields make relations as a built-in kind's do, and the check operation checks their entities against them. See [other kinds](../../kigumi/spec/catalog/README.md#other-kinds) |
 | `entityList.defaults` | `{}` | The entity list's filters when it opens, by filter: `kind`, `type`, `owner`, `lifecycle`, `tag`, `namespace`. For example `{kind: Component}`. A default that matches nothing the user may read falls back to All |
 | `entityPage.empty` | `hide` | Whether a plugin's tab or card that has nothing for the entity shows: `hide` or `show`. Layouts and their entries can set their own. See [Empty tabs and cards](docs/entity-pages.md#empty-tabs-and-cards) |
 | `entityPage.layouts` | `[]` | How entity pages arrange tabs and cards. See [Entity pages](docs/entity-pages.md) |

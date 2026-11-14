@@ -4,6 +4,8 @@ import (
 	"os"
 	"slices"
 	"testing"
+
+	catalogspec "kigumi.sadman.xyz/kigumi/spec/catalog"
 )
 
 // examples is the example catalog kept with catalog-source-fs, which the demo
@@ -16,7 +18,7 @@ func TestExamplesLoad(t *testing.T) {
 	if _, err := os.Stat(examples); err != nil {
 		t.Skip("example catalog not found:", err)
 	}
-	x := loadAll(examples, nil, []string{"Role", "RoleBinding", "Policy"})
+	x := loadAll(examples, nil, rbacKinds(t))
 	if len(x.problems) != 0 {
 		t.Fatalf("problems: %v", x.problems)
 	}
@@ -63,7 +65,7 @@ func TestDemoCatalogsMerge(t *testing.T) {
 		}
 		sources = append(sources, &sourceState{name: src[0], docs: docs, problems: probs})
 	}
-	x := buildFromSources("", sources, []string{"Role", "RoleBinding", "Policy"})
+	x := buildFromSources("", sources, rbacKinds(t))
 	if len(x.problems) != 0 {
 		t.Fatalf("problems: %v", x.problems)
 	}
@@ -82,4 +84,14 @@ func TestDemoCatalogsMerge(t *testing.T) {
 	if p := x.get("component:default/payments"); !slices.Contains(p.Relations, Relation{"dependencyOf", "component:default/notifications"}) {
 		t.Errorf("payments relations: %v", p.Relations)
 	}
+}
+
+// rbacKinds are permission-rbac's kinds, from the schemas it ships.
+func rbacKinds(t *testing.T) []catalogspec.Kind {
+	t.Helper()
+	kinds, err := readKinds([]string{"../permission-rbac/schemas"})
+	if err != nil || len(kinds) != 3 {
+		t.Fatal(kinds, err)
+	}
+	return kinds
 }

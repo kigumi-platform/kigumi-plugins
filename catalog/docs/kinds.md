@@ -47,7 +47,7 @@ The Overview's Links card lists them in order, each with its icon, title and the
 | [Workflow](#workflow) | Something people can start: a form, then a run | indigo |
 | [Documentation](#documentation) | A set of documentation pages | lime |
 
-Any other kind loaded through `extraKinds` (such as the permission-rbac `Role`, `RoleBinding` and `Policy`) is shown in grey and gets no relations. Its `spec` is kept as written; a kind may ship a schema of it for `kigumi catalog validate --extra-kind-schemas` and editors, as permission-rbac does (see [other kinds](../../../kigumi/spec/catalog/README.md#other-kinds)).
+Any other kind loaded through `extraKinds` or `extraKindSchemas` (such as the permission-rbac `Role`, `RoleBinding` and `Policy`) is shown in grey. Its `spec` is kept as written, unless the kind's schema declares ref fields: those hold full refs once loaded and make relations, as a built-in kind's do, and any ref may name the kind. A kind's schema serves `extraKindSchemas`, `kigumi catalog validate --extra-kind-schemas` and editors alike (see [other kinds](../../../kigumi/spec/catalog/README.md#other-kinds)).
 
 ## Component
 

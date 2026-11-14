@@ -104,7 +104,7 @@ plugins:
   - name: catalog
     run: ../../catalog/bin/catalog
     config:
-      extraKinds: [Role, RoleBinding, Policy]   # serve policy entities for permission-rbac
+      extraKindSchemas: [../../permission-rbac/schemas]   # Role, RoleBinding, Policy for permission-rbac
       refresh: 2s
       entityList:
         defaults: { kind: Component }    # the list opens on components; pick All for everything

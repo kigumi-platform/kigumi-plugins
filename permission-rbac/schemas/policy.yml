@@ -4,7 +4,7 @@ title: Policy spec
 description: >
   An ordered list of allow and deny rules, for what roles cannot say, such
   as a deny that wins over any grant. Read by permission-rbac; the catalog
-  loads it with extraKinds.
+  loads it with extraKindSchemas or extraKinds.
 type: object
 additionalProperties: false
 required: [rules]

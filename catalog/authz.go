@@ -277,7 +277,7 @@ func (rs *readSet) redact(x *index, e *Entity) *Entity {
 			kept = append(kept, rel)
 		}
 	}
-	spec := redactSpec(e, hidden)
+	spec := redactSpec(e, catalogspec.FieldsOf(e.Kind, x.extra), hidden)
 	if kept == nil && spec == nil {
 		return e
 	}
@@ -292,9 +292,9 @@ func (rs *readSet) redact(x *index, e *Entity) *Entity {
 }
 
 // redactSpec returns a copy of e's spec without the refs hidden reports in
-// its ref fields, or nil when there are none. Ref fields hold full refs once
+// its ref fields (fields, its kind's), or nil when there are none. Ref fields hold full refs once
 // loaded; anything else in them is left alone.
-func redactSpec(e *Entity, hidden func(ref string) bool) map[string]any {
+func redactSpec(e *Entity, fields []catalogspec.RefField, hidden func(ref string) bool) map[string]any {
 	var out map[string]any
 	edit := func(k string, v any) {
 		if out == nil {
@@ -309,10 +309,7 @@ func redactSpec(e *Entity, hidden func(ref string) bool) map[string]any {
 			out[k] = v
 		}
 	}
-	for _, f := range catalogspec.RefFields {
-		if f.Kind != e.Kind {
-			continue
-		}
+	for _, f := range fields {
 		switch v := e.Spec[f.Name].(type) {
 		case string:
 			if hidden(v) {

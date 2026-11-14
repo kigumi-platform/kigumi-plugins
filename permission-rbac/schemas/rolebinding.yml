@@ -4,7 +4,7 @@ title: RoleBinding spec
 description: >
   Grants a Role to users and groups, optionally only on some resources and
   under a condition. Read by permission-rbac; the catalog loads it with
-  extraKinds.
+  extraKindSchemas or extraKinds.
 type: object
 additionalProperties: false
 required: [role, subjects]

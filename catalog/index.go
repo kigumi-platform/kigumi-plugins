@@ -9,6 +9,8 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	catalogspec "kigumi.sadman.xyz/kigumi/spec/catalog"
 )
 
 // Problem is a document or entity that could not be loaded cleanly, or a
@@ -25,8 +27,9 @@ type Problem struct {
 type index struct {
 	entities []*Entity // sorted by kind, namespace, name
 	byRef    map[string]*Entity
-	problems []Problem // sorted by source, line, message
-	extra    []string  // the kinds loaded as well as the built-in ones
+	problems []Problem           // sorted by source, line, message
+	extra    []catalogspec.Kind  // the kinds loaded as well as the built-in ones
+	schema   *catalogspec.Schema // the entity contract with extra's schemas; nil for the built-in kinds' only
 }
 
 func (x *index) get(ref string) *Entity { return x.byRef[ref] }

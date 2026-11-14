@@ -101,7 +101,7 @@ config:
     - catalog: {namespaces: [kigumi-system]}
 ```
 
-The catalog must load the policy kinds (`extraKinds: [Role, RoleBinding, Policy]`), and permission-rbac needs `requires: [catalog.v1]` in `kigumi.yml`.
+The catalog must load the policy kinds: `extraKindSchemas: [<this plugin>/schemas]`, which loads them with their schemas, or `extraKinds: [Role, RoleBinding, Policy]`. And permission-rbac needs `requires: [catalog.v1]` in `kigumi.yml`.
 
 > [!IMPORTANT]
 > Only list namespaces that few trusted people can write to. Anyone who can create a RoleBinding there can grant themselves access.

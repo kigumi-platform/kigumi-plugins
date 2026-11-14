@@ -80,7 +80,10 @@ func (s *server) handleCheck(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	schema, err := entitySchema()
+	schema, err := x.schema, error(nil)
+	if schema == nil {
+		schema, err = entitySchema()
+	}
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "internal", "cannot compile the entity contract")
 		return

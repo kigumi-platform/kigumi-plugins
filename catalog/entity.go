@@ -93,7 +93,7 @@ var parseRef = catalogspec.ParseRef
 // contract's rules (kigumi/spec/catalog), which kigumi catalog validate
 // uses too, so both say the same of a file. It returns the entity (nil when
 // it cannot be used) and a message for each problem found.
-func decodeEntity(doc *yaml.Node, extra []string) (*Entity, []string) {
+func decodeEntity(doc *yaml.Node, extra []catalogspec.Kind) (*Entity, []string) {
 	d, probs := catalogspec.Decode(doc, extra)
 	if d == nil {
 		return nil, probs

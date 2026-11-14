@@ -3,7 +3,7 @@ x-kind: Role
 title: Role spec
 description: >
   A named set of permission patterns that RoleBindings grant. Read by
-  permission-rbac; the catalog loads it with extraKinds.
+  permission-rbac; the catalog loads it with extraKindSchemas or extraKinds.
 type: object
 additionalProperties: false
 properties:

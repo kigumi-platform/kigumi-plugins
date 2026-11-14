@@ -20,6 +20,8 @@ import (
 	"time"
 
 	"gopkg.in/yaml.v3"
+
+	catalogspec "kigumi.sadman.xyz/kigumi/spec/catalog"
 )
 
 // testSource is the name tests give a source unless they say otherwise.
@@ -205,7 +207,7 @@ func readSourceDir(root string) []byte {
 
 // loadAll builds an index from the files under root, as the catalog would
 // from one source reading them.
-func loadAll(root string, _ []string, extra []string) *index {
+func loadAll(root string, _ []string, extra []catalogspec.Kind) *index {
 	docs, probs, err := parseDocuments(testSource, readSourceDir(root))
 	if err != nil {
 		panic(err)

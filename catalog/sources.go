@@ -122,7 +122,8 @@ func (s *server) round(ctx context.Context, p *poller) (idx *index, listed bool)
 		return nil, p.listed
 	}
 	p.built = true
-	idx = buildFromSources(p.listErr, p.sources, p.cfg.ExtraKinds)
+	idx = buildFromSources(p.listErr, p.sources, p.cfg.Kinds)
+	idx.schema = p.cfg.Schema
 	slog.InfoContext(ctx, "catalog loaded", "sources", len(p.sources), "entities", len(idx.entities))
 	if len(idx.problems) > 0 {
 		slog.WarnContext(ctx, "catalog has problems", "count", len(idx.problems))
@@ -373,7 +374,7 @@ func numbers(v any) any {
 // buildFromSources decodes every source's documents, in source order then
 // location order, and builds the merged index. Each entity's Source is
 // "<plugin>:<location>".
-func buildFromSources(listErr string, sources []*sourceState, extra []string) *index {
+func buildFromSources(listErr string, sources []*sourceState, extra []catalogspec.Kind) *index {
 	var ents []*Entity
 	var probs []Problem
 	if listErr != "" {

@@ -32,6 +32,7 @@ defaults). Permissions that plugins check on every request, such as
 The optional catalog source reads Role, RoleBinding and Policy documents as
 entities from `catalog.v1`, so policies can be managed in the catalog. The
 catalog provider must load these kinds; with the catalog plugin set
+`extraKindSchemas` to this plugin's `schemas/` directory, or
 `extraKinds: [Role, RoleBinding, Policy]`. An entity becomes the document with
 its `kind`, `metadata.name` (and `description`) and `spec`; problems and the UI
 show its source as `catalog:<entity ref>` with line `0`.
@@ -76,7 +77,7 @@ plugins:
   - name: catalog
     run: ./kigumi-plugins/catalog/bin/catalog
     config:
-      extraKinds: [Role, RoleBinding, Policy]
+      extraKindSchemas: [./kigumi-plugins/permission-rbac/schemas]   # Role, RoleBinding, Policy
   # ... and the catalog sources (catalog-source-fs, catalog-source-git)
   - name: permission-rbac
     run: ./kigumi-plugins/permission-rbac/bin/permission-rbac

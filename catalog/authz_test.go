@@ -418,7 +418,7 @@ func TestExtraKindsConfigValidation(t *testing.T) {
 		}
 	}
 	c, err := parseConfig([]byte(`{}`))
-	if err != nil || len(c.ExtraKinds) != 0 {
+	if err != nil || len(c.Kinds) != 0 || c.Schema == nil {
 		t.Fatal(err, c)
 	}
 }
