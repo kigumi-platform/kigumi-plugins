@@ -13,7 +13,7 @@ import (
 	catalogspec "kigumi.sadman.xyz/kigumi/spec/catalog"
 )
 
-// The schemas in schemas/ are what kigumi catalog validate --schemas and
+// The schemas in schemas/ are what kigumi catalog validate --extra-kind-schemas and
 // editors check Role, RoleBinding and Policy entities with. They must take
 // every document this plugin loads and reject what it rejects in spec.
 
