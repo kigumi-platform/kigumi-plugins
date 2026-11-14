@@ -1,0 +1,441 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"maps"
+	"net/http"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+)
+
+// work tries every delivery due now once.
+func (g *rig) work() {
+	g.t.Helper()
+	for _, d := range g.s.deliveries.due(g.now, 100) {
+		g.s.attempt(context.Background(), d)
+	}
+}
+
+// deliveries answers the delivery record, as an administrator sees it.
+func (g *rig) deliveries(query string) []map[string]any {
+	g.t.Helper()
+	admin := who{sub: "user:default/root"}
+	g.allow(admin.sub + " notifications.manage")
+	rec := g.do("GET", "/api/notifications/deliveries"+query, "", &admin, nil)
+	if rec.Code != http.StatusOK {
+		g.t.Fatalf("deliveries: %d %s", rec.Code, rec.Body)
+	}
+	var out struct {
+		Items []map[string]any `json:"items"`
+	}
+	json.Unmarshal(rec.Body.Bytes(), &out)
+	return out.Items
+}
+
+// allow installs a permission plugin, if none is, that grants these
+// "<sub> <permission>" pairs as well.
+func (g *rig) allow(perms ...string) {
+	g.core.mu.Lock()
+	if g.core.perms == nil {
+		g.core.perms = map[string]bool{}
+	}
+	for _, p := range perms {
+		g.core.perms[p] = true
+	}
+	g.core.mu.Unlock()
+	g.s.authz.Reset()
+}
+
+func (g *rig) delivered() []map[string]any {
+	g.core.mu.Lock()
+	defer g.core.mu.Unlock()
+	out := g.core.delivered
+	g.core.delivered = nil
+	return out
+}
+
+func (g *rig) put(path, body string, as who) *http.Response {
+	g.t.Helper()
+	rec := g.do("PUT", path, body, &as, nil)
+	return rec.Result()
+}
+
+func expiringTo(to string) string {
+	return `{"to":[` + to + `],"topic":"token-expiring","title":"Token expires","link":"/tokens/","severity":"warning","labels":{"entity":"component:default/receipts"}}`
+}
+
+func leaked(to string) string {
+	return `{"to":[` + to + `],"topic":"token-leaked","title":"Token leaked","severity":"danger"}`
+}
+
+func TestPreferencesMuteTopic(t *testing.T) {
+	g := newRig(t)
+	if res := g.put("/api/notifications/preferences", `{"topics":{"auth-token/token-expiring":{"inbox":false}}}`, alice); res.StatusCode != 200 {
+		t.Fatal(res.StatusCode)
+	}
+	g.send("auth-token", expiringTo(`"user:default/alice"`))
+	if items, _ := g.inbox(alice); len(items) != 0 {
+		t.Errorf("muted topic delivered: %v", items)
+	}
+	// Required topics ignore it.
+	g.send("auth-token", leaked(`"user:default/alice"`))
+	if items, _ := g.inbox(alice); len(items) != 1 {
+		t.Errorf("required: %v", items)
+	}
+	rec := g.do("GET", "/api/notifications/preferences", "", &alice, nil)
+	var p struct {
+		Topics []topicChoice        `json:"topics"`
+		Groups map[string]groupPref `json:"groups"`
+	}
+	json.Unmarshal(rec.Body.Bytes(), &p)
+	if len(p.Topics) != 2 || p.Topics[0].Key != "auth-token/token-expiring" || p.Topics[0].Inbox || !p.Topics[1].Inbox || !p.Topics[1].Required {
+		t.Errorf("preferences: %+v", p.Topics)
+	}
+	if _, ok := p.Groups["group:default/dev"]; !ok {
+		t.Errorf("groups: %v", p.Groups)
+	}
+	if res := g.put("/api/notifications/preferences", `{"topics":{"nope":{}}}`, alice); res.StatusCode != 400 {
+		t.Errorf("bad topic key: %d", res.StatusCode)
+	}
+}
+
+func TestGroupSettingsAndOverrides(t *testing.T) {
+	g := newRig(t)
+	g.core.groups = map[string][]string{"group:default/dev": {"user:default/alice", "user:default/bob"}}
+	// alice opts out of what dev sends her inbox; bob still gets it.
+	g.put("/api/notifications/preferences", `{"groups":{"group:default/dev":{"inbox":false}}}`, alice)
+	g.send("auth-token", expiringTo(`"group:default/dev"`))
+	if a, _ := g.inbox(alice); len(a) != 0 {
+		t.Errorf("alice: %v", a)
+	}
+	if b, _ := g.inbox(bob); len(b) != 1 {
+		t.Errorf("bob: %v", b)
+	}
+	// Named as well, she gets it, as direct.
+	g.send("auth-token", expiringTo(`"group:default/dev","user:default/alice"`))
+	if a, _ := g.inbox(alice); len(a) != 1 || a[0]["reason"].(map[string]any)["type"] != "direct" {
+		t.Errorf("named: %v", a)
+	}
+	// The group turns its inbox off: bob no longer gets it.
+	if res := g.put("/api/notifications/groups/default/dev", `{"inbox":false,"minSeverity":"info","email":false}`, alice); res.StatusCode != 200 {
+		t.Fatal(res.StatusCode)
+	}
+	g.send("auth-token", `{"to":["group:default/dev"],"topic":"token-expiring","title":"Second","dedupeKey":"2"}`)
+	if b, _ := g.inbox(bob); len(b) != 2 {
+		t.Errorf("group inbox off: %v", b)
+	}
+	// A required topic still reaches the members.
+	g.send("auth-token", leaked(`"group:default/dev"`))
+	if b, _ := g.inbox(bob); len(b) != 3 {
+		t.Errorf("required through a group: %v", b)
+	}
+	// Only members change a group's settings.
+	if res := g.put("/api/notifications/groups/default/dev", `{"inbox":true,"minSeverity":"info","email":false}`, bob); res.StatusCode != 403 {
+		t.Errorf("non-member: %d", res.StatusCode)
+	}
+	// With a permission plugin, members need the permission.
+	g.allow()
+	if res := g.put("/api/notifications/groups/default/dev", `{"inbox":true,"minSeverity":"info","email":false}`, alice); res.StatusCode != 403 {
+		t.Errorf("member without permission: %d", res.StatusCode)
+	}
+	g.allow(alice.sub + " notifications.group-settings")
+	if res := g.put("/api/notifications/groups/default/dev", `{"inbox":true,"minSeverity":"warning","topics":["auth-token/token-expiring"],"email":false}`, alice); res.StatusCode != 200 {
+		t.Errorf("member with permission: %d", res.StatusCode)
+	}
+	for _, bad := range []string{`{"inbox":true,"minSeverity":"loud","email":false}`, `{"inbox":true,"minSeverity":"info","email":false,"destinations":["x"]}`} {
+		if res := g.put("/api/notifications/groups/default/dev", bad, alice); res.StatusCode != 400 {
+			t.Errorf("%s: %d", bad, res.StatusCode)
+		}
+	}
+	rec := g.do("GET", "/api/notifications/groups", "", &alice, nil)
+	if !strings.Contains(rec.Body.String(), `"ref":"group:default/dev"`) || !strings.Contains(rec.Body.String(), `"minSeverity":"warning"`) ||
+		!strings.Contains(rec.Body.String(), `"updatedBy":"user:default/alice"`) {
+		t.Errorf("groups: %s", rec.Body)
+	}
+	// Below the group's severity it is left out.
+	g.send("auth-token", `{"to":["group:default/dev"],"topic":"token-expiring","title":"Info","severity":"info","dedupeKey":"3"}`)
+	if b, _ := g.inbox(bob); len(b) != 3 {
+		t.Errorf("below minSeverity: %v", b)
+	}
+}
+
+func TestSilences(t *testing.T) {
+	g := newRig(t)
+	g.core.groups = map[string][]string{"group:default/dev": {"user:default/alice", "user:default/bob"}}
+	week := g.now.Add(7 * day).Format(time.RFC3339)
+	rec := g.do("POST", "/api/notifications/silences", `{"scope":"user","matchers":[{"name":"label.entity","op":"=~","value":"component:default/rec.*"}],"endsAt":"`+week+`","comment":"noisy"}`, &alice, nil)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create: %d %s", rec.Code, rec.Body)
+	}
+	var sil map[string]any
+	json.Unmarshal(rec.Body.Bytes(), &sil)
+	g.send("auth-token", expiringTo(`"group:default/dev"`))
+	if a, _ := g.inbox(alice); len(a) != 0 {
+		t.Errorf("silenced: %v", a)
+	}
+	if b, _ := g.inbox(bob); len(b) != 1 {
+		t.Errorf("bob is not silenced: %v", b)
+	}
+	if d := g.deliveries("?status=silenced"); len(d) != 1 || d[0]["silence"] != sil["id"] || d[0]["channel"] != "inbox" {
+		t.Errorf("record: %v", d)
+	}
+	// A personal silence does not hold back a required topic.
+	g.do("POST", "/api/notifications/silences", `{"scope":"user","matchers":[{"name":"plugin","op":"=","value":"auth-token"}],"endsAt":"`+week+`","comment":"all"}`, &alice, nil)
+	g.send("auth-token", leaked(`"user:default/alice"`))
+	if a, _ := g.inbox(alice); len(a) != 1 {
+		t.Errorf("required silenced by a user: %v", a)
+	}
+	// Bob cannot end alice's silence; she can.
+	id := sil["id"].(string)
+	if rec := g.do("DELETE", "/api/notifications/silences/"+id, "", &bob, nil); rec.Code != http.StatusNotFound {
+		t.Errorf("bob ends: %d", rec.Code)
+	}
+	if rec := g.do("DELETE", "/api/notifications/silences/"+id, "", &alice, nil); rec.Code != http.StatusOK {
+		t.Errorf("alice ends: %d %s", rec.Code, rec.Body)
+	}
+	if rec := g.do("DELETE", "/api/notifications/silences/"+id, "", &alice, nil); rec.Code != http.StatusConflict {
+		t.Errorf("ended twice: %d", rec.Code)
+	}
+	// Global silences need the manage permission and hold back required ones.
+	if rec := g.do("POST", "/api/notifications/silences", `{"scope":"global","matchers":[{"name":"topic","op":"=","value":"token-leaked"}],"endsAt":"`+week+`","comment":"drill"}`, &alice, nil); rec.Code != http.StatusForbidden {
+		t.Errorf("global by a user: %d", rec.Code)
+	}
+	root := who{sub: "user:default/root"}
+	g.allow(root.sub + " notifications.manage")
+	if rec := g.do("POST", "/api/notifications/silences", `{"scope":"global","matchers":[{"name":"topic","op":"=","value":"token-leaked"}],"endsAt":"`+week+`","comment":"drill"}`, &root, nil); rec.Code != http.StatusCreated {
+		t.Fatalf("global: %d %s", rec.Code, rec.Body)
+	}
+	g.send("auth-token", `{"to":["user:default/bob"],"topic":"token-leaked","title":"Leak 2","dedupeKey":"2"}`)
+	if b, _ := g.inbox(bob); len(b) != 1 {
+		t.Errorf("global silence: %v", b)
+	}
+	// Everyone sees global silences; alice sees her own, bob not hers.
+	list := func(w who) int {
+		var out struct{ Items []map[string]any }
+		json.Unmarshal(g.do("GET", "/api/notifications/silences", "", &w, nil).Body.Bytes(), &out)
+		return len(out.Items)
+	}
+	if a, b := list(alice), list(bob); a != 3 || b != 1 {
+		t.Errorf("visible: alice %d bob %d", a, b)
+	}
+	for _, bad := range []string{
+		`{"scope":"user","matchers":[],"endsAt":"` + week + `","comment":"x"}`,
+		`{"scope":"user","matchers":[{"name":"color","op":"=","value":"x"}],"endsAt":"` + week + `","comment":"x"}`,
+		`{"scope":"user","matchers":[{"name":"topic","op":"=~","value":"("}],"endsAt":"` + week + `","comment":"x"}`,
+		`{"scope":"user","matchers":[{"name":"topic","op":"=","value":"x"}],"endsAt":"` + g.now.Add(100*day).Format(time.RFC3339) + `","comment":"x"}`,
+		`{"scope":"user","matchers":[{"name":"topic","op":"=","value":"x"}],"endsAt":"` + week + `","comment":" "}`,
+		`{"scope":"group","owner":"group:default/ops","matchers":[{"name":"topic","op":"=","value":"x"}],"endsAt":"` + week + `","comment":"x"}`,
+	} {
+		if rec := g.do("POST", "/api/notifications/silences", bad, &alice, nil); rec.Code != 400 && rec.Code != 403 {
+			t.Errorf("%s: %d", bad, rec.Code)
+		}
+	}
+}
+
+func TestEmailDeliveryAndRetries(t *testing.T) {
+	g := newRig(t)
+	g.core.channels = []fakeChannel{{plugin: "notify-email", id: "email", address: "email"}}
+	g.core.emails = map[string]string{alice.sub: "alice@example.com"}
+	g.put("/api/notifications/preferences", `{"topics":{"auth-token/token-expiring":{"email":true}}}`, alice)
+	g.send("auth-token", expiringTo(`"user:default/alice"`))
+	d := g.deliveries("?channel=email")
+	if len(d) != 1 || d[0]["status"] != "pending" || d[0]["to"].(map[string]any)["email"] != "alice@example.com" {
+		t.Fatalf("pending: %v", d)
+	}
+	g.work()
+	got := g.delivered()
+	if len(got) != 1 || got[0]["plugin"] != "notify-email" || got[0]["attempt"] != float64(1) ||
+		got[0]["notification"].(map[string]any)["url"] != "https://kigumi.example.com/tokens/" {
+		t.Errorf("delivered: %v", got)
+	}
+	if d := g.deliveries("?channel=email"); d[0]["status"] != "sent" || d[0]["message"] != "250 OK" {
+		t.Errorf("sent: %v", d)
+	}
+
+	// 503: tried again later, with the same id, until attempts run out.
+	g.core.channelStatus = http.StatusServiceUnavailable
+	g.s.applyConfig([]byte(`{"deliveryAttempts":2}`))
+	g.send("auth-token", `{"to":["user:default/alice"],"topic":"token-expiring","title":"Again","dedupeKey":"2"}`)
+	g.work()
+	d = g.deliveries("?status=pending")
+	if len(d) != 1 || d[0]["attempts"] != float64(1) || !strings.Contains(d[0]["error"].(string), "503") {
+		t.Fatalf("retry: %v", d)
+	}
+	g.work() // not due yet
+	if n := len(g.delivered()); n != 1 {
+		t.Errorf("tried before its time: %d", n)
+	}
+	g.now = g.now.Add(time.Hour)
+	g.work()
+	if d := g.deliveries("?status=failed"); len(d) != 1 || d[0]["attempts"] != float64(2) {
+		t.Errorf("failed: %v", d)
+	}
+	ids := g.delivered()
+	if len(ids) != 1 {
+		t.Fatalf("second try: %v", ids)
+	}
+	// An administrator tries it again.
+	g.core.channelStatus = 0
+	id := g.deliveries("?status=failed")[0]["id"].(string)
+	root := who{sub: "user:default/root"}
+	if rec := g.do("POST", "/api/notifications/deliveries/"+id+"/retry", "", &root, nil); rec.Code != http.StatusOK {
+		t.Fatalf("retry: %d %s", rec.Code, rec.Body)
+	}
+	g.work()
+	if d := g.deliveries("?status=sent"); len(d) != 2 {
+		t.Errorf("after retry: %v", d)
+	}
+	if rec := g.do("POST", "/api/notifications/deliveries/"+id+"/retry", "", &root, nil); rec.Code != http.StatusConflict {
+		t.Errorf("retry of a sent one: %d", rec.Code)
+	}
+	// 400: never tried again.
+	g.core.channelStatus = http.StatusBadRequest
+	g.send("auth-token", `{"to":["user:default/alice"],"topic":"token-expiring","title":"Bad","dedupeKey":"3"}`)
+	g.work()
+	if d := g.deliveries("?status=failed"); len(d) != 1 || d[0]["attempts"] != float64(1) {
+		t.Errorf("permanent: %v", d)
+	}
+	// Only administrators see the record.
+	if rec := g.do("GET", "/api/notifications/deliveries", "", &alice, nil); rec.Code != http.StatusForbidden {
+		t.Errorf("alice sees the record: %d", rec.Code)
+	}
+}
+
+func TestRequiredGoesToPersonalEmail(t *testing.T) {
+	g := newRig(t)
+	g.core.channels = []fakeChannel{{plugin: "notify-email", id: "email", address: "email"}}
+	g.core.emails = map[string]string{alice.sub: "alice@example.com"}
+	g.core.groups = map[string][]string{"group:default/dev": {"user:default/alice", "user:default/bob"}}
+	g.send("auth-token", leaked(`"group:default/dev"`))
+	// bob has no address: nothing to record for a required topic.
+	d := g.deliveries("?channel=email")
+	if len(d) != 1 || d[0]["to"].(map[string]any)["ref"] != alice.sub || d[0]["notification"].(map[string]any)["required"] != true {
+		t.Errorf("required email: %v", d)
+	}
+	// Not opted in, a topic that is not required sends no email.
+	g.send("auth-token", expiringTo(`"user:default/alice"`))
+	if d := g.deliveries("?channel=email"); len(d) != 1 {
+		t.Errorf("email without opting in: %v", d)
+	}
+}
+
+func TestGroupChannels(t *testing.T) {
+	g := newRig(t)
+	g.core.channels = []fakeChannel{
+		{plugin: "notify-email", id: "email", address: "email"},
+		{plugin: "notify-webhook", id: "webhook", address: "destination", destinations: []string{"ops"}},
+	}
+	g.core.groups = map[string][]string{"group:default/dev": {"user:default/alice"}, "group:default/qa": {}}
+	g.core.groupEmails = map[string]string{"group:default/dev": "dev@example.com"}
+	carol := who{sub: "user:default/carol", groups: []string{"group:default/qa"}}
+	g.allow(alice.sub+" notifications.group-settings", carol.sub+" notifications.group-settings")
+	g.put("/api/notifications/groups/default/dev", `{"inbox":true,"minSeverity":"info","email":true,"destinations":["webhook/ops","webhook/gone"]}`, alice)
+	g.send("auth-token", expiringTo(`"group:default/dev"`))
+	byChannel := map[string]map[string]any{}
+	for _, d := range g.deliveries("") {
+		byChannel[d["channel"].(string)+" "+d["status"].(string)] = d
+	}
+	if d := byChannel["email pending"]; d == nil || d["to"].(map[string]any)["email"] != "dev@example.com" {
+		t.Errorf("group email: %v", byChannel)
+	}
+	if d := byChannel["webhook pending"]; d == nil || d["to"].(map[string]any)["destination"] != "ops" {
+		t.Errorf("webhook: %v", byChannel)
+	}
+	if d := byChannel["webhook failed"]; d == nil || !strings.Contains(d["error"].(string), "no destination gone") {
+		t.Errorf("unknown destination: %v", byChannel)
+	}
+	g.work()
+	if n := len(g.delivered()); n != 2 {
+		t.Errorf("delivered %d", n)
+	}
+	// A group silence holds back its own channels too.
+	if rec := g.do("POST", "/api/notifications/silences", `{"scope":"group","owner":"group:default/dev","matchers":[{"name":"channel","op":"=","value":"webhook"}],"endsAt":"`+g.now.Add(day).Format(time.RFC3339)+`","comment":"maintenance"}`, &alice, nil); rec.Code != http.StatusCreated {
+		t.Fatalf("group silence: %d %s", rec.Code, rec.Body)
+	}
+	g.send("auth-token", `{"to":["group:default/dev"],"topic":"token-expiring","title":"Again","dedupeKey":"2"}`)
+	silenced := g.deliveries("?status=silenced")
+	if len(silenced) != 1 || silenced[0]["channel"] != "webhook" {
+		t.Errorf("group silence: %v", silenced)
+	}
+	// Channels are listed for the settings page.
+	rec := g.do("GET", "/api/notifications/channels", "", &alice, nil)
+	if !strings.Contains(rec.Body.String(), `"destinations":[{"name":"ops"}]`) {
+		t.Errorf("channels: %s", rec.Body)
+	}
+	// A group with no address records why.
+	if res := g.put("/api/notifications/groups/default/qa", `{"inbox":true,"minSeverity":"info","email":true}`, carol); res.StatusCode != 200 {
+		t.Fatalf("qa settings: %d", res.StatusCode)
+	}
+	g.send("auth-token", `{"to":["group:default/qa"],"topic":"token-expiring","title":"QA","dedupeKey":"3"}`)
+	if d := g.deliveries("?to=group:default/qa"); len(d) != 1 || !strings.Contains(d[0]["error"].(string), "no email address") {
+		t.Errorf("no address: %v", d)
+	}
+}
+
+func TestLabels(t *testing.T) {
+	g := newRig(t)
+	for _, bad := range []string{
+		`{"to":["user:default/alice"],"topic":"token-expiring","title":"x","labels":{"Entity":"x"}}`,
+		`{"to":["user:default/alice"],"topic":"token-expiring","title":"x","labels":{"a":"x\ny"}}`,
+	} {
+		if rec := g.send("auth-token", bad); rec.Code != 400 {
+			t.Errorf("%s: %d", bad, rec.Code)
+		}
+	}
+	g.send("auth-token", expiringTo(`"user:default/alice"`))
+	if a, _ := g.inbox(alice); len(a) != 1 || a[0]["labels"].(map[string]any)["entity"] != "component:default/receipts" {
+		t.Errorf("labels: %v", a)
+	}
+}
+
+// TestPagesAndScripts ties the pages to the scripts the server serves: each
+// page loads one that is there, each import is one that is there, and each
+// web file is served.
+func TestPagesAndScripts(t *testing.T) {
+	g := newRig(t)
+	src := regexp.MustCompile(`src="(?:\.\./)?assets/([a-z]+\.js)"`)
+	imp := regexp.MustCompile(`from "\./([a-z]+\.js)"`)
+	served := map[string]bool{}
+	for path, page := range pages {
+		rec := g.do("GET", "/notifications"+path, "", nil, map[string]string{"X-Forwarded-Prefix": "/notifications"})
+		if rec.Code != 200 || rec.Header().Get("Content-Security-Policy") == "" {
+			t.Errorf("%s: %d", path, rec.Code)
+		}
+		m := src.FindSubmatch(page.body)
+		if m == nil || scripts[string(m[1])].body == nil {
+			t.Errorf("%s loads no script the server has", path)
+			continue
+		}
+		served[string(m[1])] = true
+	}
+	for name, js := range scripts {
+		for _, m := range imp.FindAllSubmatch(js.body, -1) {
+			if scripts[string(m[1])].body == nil {
+				t.Errorf("%s imports %s, which is not served", name, m[1])
+			}
+			served[string(m[1])] = true
+		}
+		if rec := g.do("GET", "/notifications/assets/"+name, "", nil, nil); rec.Code != 200 {
+			t.Errorf("%s: %d", name, rec.Code)
+		}
+	}
+	files, _ := webFS.ReadDir("web")
+	for _, f := range files {
+		name := f.Name()
+		if strings.HasSuffix(name, ".html") {
+			b, _ := webFS.ReadFile("web/" + name)
+			if !slices.ContainsFunc(slices.Collect(maps.Values(pages)), func(a asset) bool { return string(a.body) == string(b) }) {
+				t.Errorf("web/%s is no page", name)
+			}
+		} else if !served[name] {
+			t.Errorf("web/%s is not loaded by any page", name)
+		}
+	}
+	if rec := g.do("GET", "/notifications/silences", "", nil, map[string]string{"X-Forwarded-Prefix": "/notifications"}); rec.Code != http.StatusMovedPermanently {
+		t.Errorf("no slash: %d", rec.Code)
+	}
+}

@@ -14,6 +14,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/authz"
 )
 
 // defaultPluginName is the plugin's name unless core configures another
@@ -29,6 +31,8 @@ const (
 	defaultMaxPerUser     = 500
 	defaultMaxRecipients  = 1000
 	defaultSendsPerMinute = 60
+	defaultAttempts       = 8
+	defaultMaxDeliveries  = 10000
 	maxDays               = 366
 
 	// expireEvery is how often notifications older than retentionDays are
@@ -42,6 +46,10 @@ type config struct {
 	MaxPerUser     int
 	MaxRecipients  int
 	SendsPerMinute int
+	// DeliveryAttempts is how often a delivery on a channel other than the
+	// inbox is tried before it fails.
+	DeliveryAttempts int
+	MaxDeliveries    int
 }
 
 type server struct {
@@ -57,14 +65,39 @@ type server struct {
 	topics   *topicCache
 	limiter  *limiter
 
+	silences   *silences
+	prefs      *jsonMap[prefs]
+	groups     *jsonMap[groupSettings]
+	deliveries *deliveryLog
+	channels   *channelCache
+	people     *peopleCache
+	authz      *authz.Client
+	baseURL    string // core's public URL, for links in other channels
+
 	mu  sync.RWMutex
 	cfg *config
 }
 
 // newServer opens the inboxes in dataDir. core is core's local URL, for
 // its identity keys, the topics and the catalog.
-func newServer(name, token, dataDir, core string) (*server, error) {
+func newServer(name, token, dataDir, core, baseURL string) (*server, error) {
 	st, err := openStore(dataDir)
+	if err != nil {
+		return nil, err
+	}
+	sil, err := openSilences(dataDir)
+	if err != nil {
+		return nil, err
+	}
+	pr, err := openJSONMap[prefs](dataDir, prefsFileName)
+	if err != nil {
+		return nil, err
+	}
+	gr, err := openJSONMap[groupSettings](dataDir, groupsFileName)
+	if err != nil {
+		return nil, err
+	}
+	dl, err := openDeliveries(dataDir)
 	if err != nil {
 		return nil, err
 	}
@@ -79,8 +112,17 @@ func newServer(name, token, dataDir, core string) (*server, error) {
 		coreTok:  token,
 		client:   client,
 		now:      time.Now,
-		cfg:      &config{RetentionDays: defaultRetentionDays, MaxPerUser: defaultMaxPerUser, MaxRecipients: defaultMaxRecipients, SendsPerMinute: defaultSendsPerMinute},
+		cfg:      defaultConfig(),
+
+		silences:   sil,
+		prefs:      pr,
+		groups:     gr,
+		deliveries: dl,
+		authz:      &authz.Client{Core: core, Token: token, HTTP: client},
+		baseURL:    strings.TrimRight(baseURL, "/"),
 	}
+	s.channels = &channelCache{s: s}
+	s.people = &peopleCache{s: s}
 	s.topics = &topicCache{s: s}
 	s.limiter = &limiter{buckets: map[string]*bucket{}}
 	s.mux = http.NewServeMux()
@@ -130,10 +172,12 @@ func writeError(w http.ResponseWriter, code int, errCode, msg string) {
 
 func parseConfig(raw []byte) (*config, error) {
 	var in struct {
-		RetentionDays  *int `json:"retentionDays"`
-		MaxPerUser     *int `json:"maxPerUser"`
-		MaxRecipients  *int `json:"maxRecipients"`
-		SendsPerMinute *int `json:"sendsPerMinute"`
+		RetentionDays    *int `json:"retentionDays"`
+		MaxPerUser       *int `json:"maxPerUser"`
+		MaxRecipients    *int `json:"maxRecipients"`
+		SendsPerMinute   *int `json:"sendsPerMinute"`
+		DeliveryAttempts *int `json:"deliveryAttempts"`
+		MaxDeliveries    *int `json:"maxDeliveries"`
 	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
@@ -143,7 +187,7 @@ func parseConfig(raw []byte) (*config, error) {
 	if dec.More() {
 		return nil, errors.New("invalid config: trailing data")
 	}
-	c := &config{RetentionDays: defaultRetentionDays, MaxPerUser: defaultMaxPerUser, MaxRecipients: defaultMaxRecipients, SendsPerMinute: defaultSendsPerMinute}
+	c := defaultConfig()
 	for _, o := range []struct {
 		v        *int
 		to       *int
@@ -154,6 +198,8 @@ func parseConfig(raw []byte) (*config, error) {
 		{in.MaxPerUser, &c.MaxPerUser, "maxPerUser", 10, 5000},
 		{in.MaxRecipients, &c.MaxRecipients, "maxRecipients", 1, 10000},
 		{in.SendsPerMinute, &c.SendsPerMinute, "sendsPerMinute", 1, 6000},
+		{in.DeliveryAttempts, &c.DeliveryAttempts, "deliveryAttempts", 1, 20},
+		{in.MaxDeliveries, &c.MaxDeliveries, "maxDeliveries", 100, 100000},
 	} {
 		if o.v == nil {
 			continue
@@ -164,6 +210,11 @@ func parseConfig(raw []byte) (*config, error) {
 		*o.to = *o.v
 	}
 	return c, nil
+}
+
+func defaultConfig() *config {
+	return &config{RetentionDays: defaultRetentionDays, MaxPerUser: defaultMaxPerUser, MaxRecipients: defaultMaxRecipients,
+		SendsPerMinute: defaultSendsPerMinute, DeliveryAttempts: defaultAttempts, MaxDeliveries: defaultMaxDeliveries}
 }
 
 // applyConfig validates raw and makes it current; an invalid one changes
@@ -214,9 +265,14 @@ func (s *server) manifest() map[string]any {
 		"description": "Notifications: other plugins send people notifications, and each person's inbox keeps them",
 		"title":       "Notifications",
 		"provides":    []string{"notify.v1", "inbox.v1"},
-		// The catalog says who is in a group.
-		"optional": []string{"catalog.v1"},
-		"mount":    defaultMount,
+		// The catalog says who is in a group and their addresses; channel
+		// plugins deliver other than to the inbox.
+		"optional": []string{"catalog.v1", "notify-channel.v1", "permission.v1"},
+		"permissions": []map[string]string{
+			{"name": s.managePermission(), "description": "See the delivery record, make global silences and change any group's notification settings"},
+			{"name": s.groupPermission(), "description": "Change the notification settings, and make silences, of groups you are in; without a permission plugin every member may"},
+		},
+		"mount": defaultMount,
 		"ui": map[string]any{
 			"entry": "/",
 			"menu":  []map[string]any{{"label": "Notifications", "path": "/", "icon": "bell", "order": 40}},
@@ -237,19 +293,38 @@ func (s *server) manifest() map[string]any {
 					"description": "How many people one notification may go to, once groups are counted by their members"},
 				"sendsPerMinute": map[string]any{"type": "integer", "minimum": 1, "maximum": 6000, "default": defaultSendsPerMinute,
 					"description": "How many notifications each plugin may send a minute, in bursts of as many"},
+				"deliveryAttempts": map[string]any{"type": "integer", "minimum": 1, "maximum": 20, "default": defaultAttempts,
+					"description": "How often a delivery on email, a webhook or another channel is tried before it fails, waiting twice as long each time from 30 seconds up to an hour"},
+				"maxDeliveries": map[string]any{"type": "integer", "minimum": 100, "maximum": 100000, "default": defaultMaxDeliveries,
+					"description": "How many deliveries the delivery record keeps, the oldest finished ones going first; each is kept retentionDays at most"},
 			},
 		},
 	}
 }
 
-// run forgets notifications older than retentionDays every interval until
-// ctx ends.
+// managePermission lets one see the delivery record, make global silences
+// and change any group's settings.
+func (s *server) managePermission() string { return s.name + ".manage" }
+
+// groupPermission lets members change their groups' settings and make
+// their silences.
+func (s *server) groupPermission() string { return s.name + ".group-settings" }
+
+// run forgets notifications and deliveries older than retentionDays, and
+// silences long ended, every interval until ctx ends.
 func (s *server) run(ctx context.Context, interval time.Duration) {
 	t := time.NewTicker(interval)
 	defer t.Stop()
 	for {
-		if err := s.store.expire(s.now().Add(-time.Duration(s.config().RetentionDays) * day)); err != nil {
+		cut := s.now().Add(-time.Duration(s.config().RetentionDays) * day)
+		if err := s.store.expire(cut); err != nil {
 			slog.Error("cannot save the inboxes after forgetting old notifications", "err", err)
+		}
+		if err := s.deliveries.expire(cut); err != nil {
+			slog.Error("cannot save the delivery record", "err", err)
+		}
+		if err := s.silences.prune(s.now()); err != nil {
+			slog.Error("cannot save the silences", "err", err)
 		}
 		select {
 		case <-ctx.Done():

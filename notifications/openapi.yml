@@ -67,6 +67,267 @@ paths:
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }
+  /preferences:
+    get:
+      operationId: getPreferences
+      summary: Your notification choices
+      description: >
+        Every topic plugins declare, with whether you get it in your inbox
+        and by your own email (required topics always), your choices for
+        what reaches you through each of your groups, whether an email
+        channel is installed, and your choices as saved.
+      responses:
+        "200":
+          description: Your choices.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [topics, groups, email, saved]
+                properties:
+                  topics:
+                    type: array
+                    items:
+                      type: object
+                      required: [key, plugin, id, title, inbox, email]
+                      properties:
+                        key: { type: string, description: "`<plugin>/<topic>`" }
+                        plugin: { type: string }
+                        id: { type: string }
+                        title: { type: string }
+                        description: { type: string }
+                        required: { type: boolean }
+                        inbox: { type: boolean }
+                        email: { type: boolean }
+                  groups:
+                    type: object
+                    description: Your groups, each with your choice for your inbox copy of what reaches you through it.
+                    additionalProperties: { $ref: "#/components/schemas/GroupPref" }
+                  email: { type: boolean, description: An email channel is installed. }
+                  saved: { $ref: "#/components/schemas/Preferences" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+    put:
+      operationId: putPreferences
+      summary: Save your notification choices
+      description: Replaces them all. A required topic reaches you whatever you choose.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/Preferences" }
+      responses:
+        "200":
+          description: Saved.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Preferences" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+  /groups:
+    get:
+      operationId: listGroupSettings
+      summary: Your groups' notification settings
+      description: The settings of the groups you are in, and of every group that has some for administrators, with whether you may change each.
+      responses:
+        "200":
+          description: The groups.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/GroupItem" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+  /groups/{namespace}/{name}:
+    parameters:
+      - { name: namespace, in: path, required: true, schema: { type: string } }
+      - { name: name, in: path, required: true, schema: { type: string } }
+    put:
+      operationId: putGroupSettings
+      summary: Change a group's notification settings
+      description: For members who may (the group-settings permission; every member without a permission plugin) and administrators.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/GroupSettings" }
+      responses:
+        "200":
+          description: Saved.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/GroupItem" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+  /silences:
+    get:
+      operationId: listSilences
+      summary: Silences you can see
+      description: Your own, your groups' and every global one, newest first, ended ones for a week.
+      responses:
+        "200":
+          description: The silences.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/Silence" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+    post:
+      operationId: createSilence
+      summary: Silence notifications for a while
+      description: >
+        Holds back the deliveries every matcher matches, from startsAt
+        (now when left out or past) to endsAt, at most 90 days. scope user
+        covers your own copies; group (owner, a group you may change) what
+        reaches people through it and its own channels; global
+        (administrators) everything, required topics too.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [scope, matchers, endsAt, comment]
+              additionalProperties: false
+              properties:
+                scope: { type: string, enum: [user, group, global] }
+                owner: { type: string, description: The group, for scope group. }
+                matchers: { type: array, minItems: 1, maxItems: 10, items: { $ref: "#/components/schemas/Matcher" } }
+                startsAt: { type: string, format: date-time }
+                endsAt: { type: string, format: date-time }
+                comment: { type: string, minLength: 1, maxLength: 500, description: Why. }
+      responses:
+        "201":
+          description: Made.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Silence" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+  /silences/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    delete:
+      operationId: endSilence
+      summary: End a silence now
+      responses:
+        "200":
+          description: Ended.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Silence" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+  /deliveries:
+    get:
+      operationId: listDeliveries
+      summary: The delivery record
+      description: >
+        For administrators: what went out on each channel but the inbox,
+        and what silences held back on any, newest first, kept
+        retentionDays. Filter by status, channel, to (a user or group
+        ref) or notification (its id); go on with after=next.
+      parameters:
+        - { name: status, in: query, schema: { type: string, enum: [pending, sent, failed, silenced] } }
+        - { name: channel, in: query, schema: { type: string } }
+        - { name: to, in: query, schema: { type: string } }
+        - { name: notification, in: query, schema: { type: string } }
+        - { name: after, in: query, schema: { type: string } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 200, default: 50 } }
+      responses:
+        "200":
+          description: A page of deliveries.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, next]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/Delivery" }
+                  next: { type: string, description: The after of the next page; empty at the end. }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+  /deliveries/{id}/retry:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      operationId: retryDelivery
+      summary: Try a failed delivery again
+      description: For administrators; it gets every attempt again.
+      responses:
+        "200":
+          description: Waiting to be tried.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Delivery" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+  /channels:
+    get:
+      operationId: listChannels
+      summary: The installed channels
+      description: The notify-channel.v1 providers, with what each delivers to and, for destination channels, the destinations a group may pick.
+      responses:
+        "200":
+          description: The channels.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required: [plugin, id, title, address]
+                      properties:
+                        plugin: { type: string }
+                        id: { type: string }
+                        title: { type: string }
+                        address: { type: string, enum: [email, destination] }
+                        destinations:
+                          type: array
+                          items:
+                            type: object
+                            required: [name]
+                            properties:
+                              name: { type: string }
+                              title: { type: string }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
 components:
   responses:
     Unread:
@@ -106,12 +367,119 @@ components:
         body: { type: string, description: Plain text. }
         link: { type: string, description: A path on this site. }
         severity: { type: string, enum: [info, warning, danger] }
-        reason:
-          type: object
-          description: Why it reached the caller. More types may come; treat an unknown one as direct.
-          required: [type]
-          properties:
-            type: { type: string, examples: [direct, group], description: "direct: the sender named them; group: the sender named a group they are in." }
-            ref: { type: string, description: What caused it, such as the group's ref; left out for direct. }
+        reason: { $ref: "#/components/schemas/Reason" }
+        labels: { type: object, additionalProperties: { type: string }, description: Facts the sender gave, such as the entity it is about. }
         read: { type: boolean }
         at: { type: string, format: date-time, description: When it was sent, or last replaced. }
+    Reason:
+      type: object
+      required: [type]
+      description: Why it reached the caller. More types may come; treat an unknown one as direct.
+      properties:
+        type: { type: string, examples: [direct, group], description: "direct: the sender named them; group: the sender named a group they are in." }
+        ref: { type: string, description: What caused it, such as the group's ref; left out for direct. }
+    Preferences:
+      type: object
+      additionalProperties: false
+      properties:
+        topics:
+          type: object
+          description: By `<plugin>/<topic>`; a topic left out is inbox on, email off.
+          additionalProperties:
+            type: object
+            additionalProperties: false
+            properties:
+              inbox: { type: boolean }
+              email: { type: boolean, description: Your own email, for what names you. }
+        groups:
+          type: object
+          description: By group ref; a group left out is inbox on.
+          additionalProperties: { $ref: "#/components/schemas/GroupPref" }
+    GroupPref:
+      type: object
+      additionalProperties: false
+      properties:
+        inbox: { type: boolean, description: Your inbox copy of what reaches you through the group. }
+        topics: { type: object, description: The same per `<plugin>/<topic>`, over inbox., additionalProperties: { type: boolean } }
+    GroupSettings:
+      type: object
+      required: [inbox, minSeverity, email]
+      additionalProperties: false
+      properties:
+        inbox: { type: boolean, description: Members get it in their inboxes. }
+        minSeverity: { type: string, enum: [info, warning, danger], description: Less severe is left out on every channel; required topics never are. }
+        topics: { type: array, maxItems: 100, items: { type: string }, description: 'When set, the only topics (`<plugin>/<topic>`) the group takes.' }
+        email: { type: boolean, description: Send it once to the group's own address (profile.email in the catalog). }
+        destinations: { type: array, maxItems: 10, items: { type: string }, description: 'Destinations of destination channels, as `<channel>/<name>`, such as `webhook/ops`.' }
+        updatedBy: { type: string, readOnly: true }
+        updatedAt: { type: string, format: date-time, readOnly: true }
+    GroupItem:
+      type: object
+      required: [ref, settings, mayEdit]
+      properties:
+        ref: { type: string }
+        settings: { $ref: "#/components/schemas/GroupSettings" }
+        mayEdit: { type: boolean }
+    Matcher:
+      type: object
+      required: [name, op, value]
+      additionalProperties: false
+      properties:
+        name: { type: string, description: "plugin, topic, severity, channel, recipient, group or `label.<key>`" }
+        op: { type: string, enum: ["=", "!=", "=~", "!~"], description: "=~ and !~ take a regular expression matching the whole value." }
+        value: { type: string, maxLength: 200 }
+    Silence:
+      type: object
+      required: [id, scope, matchers, startsAt, endsAt, comment, createdBy, createdAt, state, mayEnd]
+      properties:
+        id: { type: string }
+        scope: { type: string, enum: [user, group, global] }
+        owner: { type: string, description: The user or group; left out for global. }
+        matchers: { type: array, items: { $ref: "#/components/schemas/Matcher" } }
+        startsAt: { type: string, format: date-time }
+        endsAt: { type: string, format: date-time }
+        comment: { type: string }
+        createdBy: { type: string }
+        createdAt: { type: string, format: date-time }
+        endedBy: { type: string, description: Who ended it early. }
+        state: { type: string, enum: [pending, active, expired] }
+        mayEnd: { type: boolean }
+    Delivery:
+      type: object
+      required: [id, channel, to, notification, status, attempts, createdAt, updatedAt]
+      properties:
+        id: { type: string }
+        channel: { type: string, examples: [inbox, email, webhook] }
+        provider: { type: string, description: The channel's plugin. }
+        to:
+          type: object
+          required: [ref]
+          properties:
+            ref: { type: string }
+            name: { type: string }
+            email: { type: string }
+            destination: { type: string }
+        notification:
+          type: object
+          required: [id, plugin, topic, title, severity, at, reason]
+          properties:
+            id: { type: string }
+            plugin: { type: string }
+            topic: { type: string }
+            topicTitle: { type: string }
+            title: { type: string }
+            body: { type: string }
+            url: { type: string }
+            severity: { type: string }
+            at: { type: string, format: date-time }
+            reason: { $ref: "#/components/schemas/Reason" }
+            labels: { type: object, additionalProperties: { type: string } }
+            required: { type: boolean }
+        status: { type: string, enum: [pending, sent, failed, silenced] }
+        silence: { type: string, description: The silence that held it back. }
+        attempts: { type: integer }
+        nextAttemptAt: { type: string, format: date-time }
+        error: { type: string }
+        message: { type: string, description: What the channel's far end said. }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }

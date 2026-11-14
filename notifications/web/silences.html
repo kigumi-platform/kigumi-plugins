@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Silences</title>
+<link rel="stylesheet" href="/_kigumi/ui/kit.css">
+<script type="module" blocking="render" src="/_kigumi/ui/shell.js"></script>
+<script type="module" src="../assets/silences.js"></script>
+<style>
+  [hidden] { display: none !important; }
+  section { margin: 0 0 2rem; }
+  section > h2 { margin: 0 0 .25rem; font-size: 1.05rem; }
+  section > p { margin: 0 0 .75rem; max-width: 46rem; }
+  #new { padding: 1rem; max-width: 46rem; }
+  #new form { display: grid; gap: .8rem; }
+  #new label { display: grid; gap: .25rem; font-size: .8rem; color: var(--k-muted); }
+  #new fieldset { margin: 0; padding: 0; border: 0; min-width: 0; display: grid; gap: .4rem; }
+  #new legend { padding: 0; margin: 0 0 .3rem; font-size: .8rem; color: var(--k-muted); }
+  .row2 { display: grid; gap: .8rem; grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr)); }
+  #matchers { display: grid; gap: .4rem; }
+  .matcher { display: flex; flex-wrap: wrap; gap: .4rem; align-items: center; }
+  .matcher input, .matcher select { min-width: 0; padding: .35rem .5rem; font-size: .875rem; }
+  .matcher > select:first-child { flex: 0 1 9rem; }
+  .matcher .key { flex: 0 1 8rem; }
+  .matcher > select:nth-of-type(2) { flex: 0 1 10rem; }
+  .matcher .value { flex: 1 1 10rem; }
+  .matcher button, #add { padding: .3rem .6rem; min-height: 0; font-size: .8rem; }
+  .actions { display: flex; gap: .5rem; flex-wrap: wrap; }
+  .chips { display: flex; flex-wrap: wrap; gap: .25rem; }
+  .chip { font-family: var(--k-mono, monospace); font-size: .75rem; padding: .1rem .4rem; border: 1px solid var(--k-line); border-radius: .3rem; overflow-wrap: anywhere; }
+  td { vertical-align: top; }
+  td .sub { font-size: .8rem; }
+  tr.expired { opacity: .65; }
+  td.k-actions button { padding: .3rem .6rem; min-height: 0; font-size: .8rem; }
+</style>
+</head>
+<body>
+<kigumi-shell>
+  <main id="app">
+    <div class="k-title">
+      <h1>Notifications</h1>
+      <button type="button" id="open-new">New silence</button>
+    </div>
+    <nav class="k-tabs" id="tabs" aria-label="Notifications"></nav>
+    <section id="new" class="k-card" hidden>
+      <form id="form">
+        <div class="row2">
+          <label>For <select name="scope"></select></label>
+          <label>For how long <select name="for">
+            <option value="1">1 hour</option>
+            <option value="4">4 hours</option>
+            <option value="24" selected>1 day</option>
+            <option value="168">1 week</option>
+            <option value="720">30 days</option>
+            <option value="2160">90 days</option>
+          </select></label>
+        </div>
+        <fieldset>
+          <legend>What it holds back: all of these must match. Regular expressions match the whole value.</legend>
+          <div id="matchers"></div>
+          <div><button type="button" class="secondary" id="add">Add a matcher</button></div>
+        </fieldset>
+        <label>Why <input name="comment" required maxlength="500" placeholder="Such as: the receipts deploy is noisy during the migration"></label>
+        <p class="k-muted" id="note" hidden></p>
+        <div class="actions"><button type="submit">Silence</button><button type="button" class="secondary" id="cancel">Cancel</button></div>
+      </form>
+    </section>
+    <section>
+      <p class="k-muted">A silence holds back, for a while, the notifications it matches: yours, a group's, or, for administrators, everyone's. Yours and a group's never hold back required topics. What it held back is recorded.</p>
+      <table>
+        <thead><tr><th>State</th><th>For</th><th>Matches</th><th>Until</th><th>Why</th><th class="k-actions"></th></tr></thead>
+        <tbody id="list"></tbody>
+      </table>
+      <p class="k-muted" id="empty" hidden>No silences.</p>
+    </section>
+  </main>
+</kigumi-shell>
+</body>
+</html>

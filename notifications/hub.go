@@ -1,0 +1,265 @@
+package main
+
+import (
+	"context"
+	"log/slog"
+	"strings"
+	"sync"
+	"time"
+)
+
+// sent is a notification on its way through the hub.
+type sent struct {
+	note
+	ID       string // the hub's id for it, the same for every recipient
+	Topic    topic
+	Groups   []group // the groups the sender named
+	Required bool
+}
+
+// route decides, for each recipient and each group, what goes out on
+// which channel, and hands it there: the inbox at once, other channels
+// through the delivery record.
+//
+//   - A person's inbox copy goes out when any way they are reached wants
+//     it: named, unless they turned the topic off; through a group, when
+//     the group takes it (inbox on, severity and topics) and they turned
+//     neither the topic nor that group off. A silence covering one way
+//     leaves the others. Its reason is the first way that wants it.
+//   - Their own email goes out for what names them, when they opted in
+//     for the topic.
+//   - A required topic reaches everyone's inbox and own email whatever
+//     they chose; only a global silence holds it back.
+//   - Each named group's own email and destinations go out when the group
+//     takes it.
+func (s *server) route(ctx context.Context, to []recipient, n sent, cfg *config) (int, error) {
+	now := s.now().UTC()
+	key := n.Plugin + "/" + n.Topic.ID
+	settings := map[string]groupSettings{}
+	groupOf := func(ref string) groupSettings {
+		g, ok := settings[ref]
+		if !ok {
+			g, ok = s.groups.get(ref)
+			if !ok {
+				g = defaultGroup()
+			}
+			settings[ref] = g
+		}
+		return g
+	}
+	subj := func(channel, recipient, via string) *subject {
+		return &subject{Plugin: n.Plugin, Topic: n.Topic.ID, Severity: n.Severity, Channel: channel,
+			Recipient: recipient, Group: via, Labels: n.Labels, Required: n.Required}
+	}
+	pay := func(why reason) payload {
+		p := payload{ID: n.ID, Plugin: n.Plugin, Topic: n.Topic.ID, TopicTitle: n.Topic.Title, Title: n.Title, Body: n.Body,
+			Severity: n.Severity, At: n.At, Reason: why, Labels: n.Labels, Required: n.Required}
+		if n.Link != "" && s.baseURL != "" {
+			p.URL = s.baseURL + n.Link
+		}
+		return p
+	}
+	var ds []*delivery
+	record := func(ch channel, chID string, addr address, why reason, silence, failed string) {
+		d := &delivery{ID: newID(), Channel: chID, Provider: ch.Plugin, To: addr, Payload: pay(why),
+			Status: statusPending, Created: now, Updated: now}
+		switch {
+		case silence != "":
+			d.Status, d.Silence = statusSilenced, silence
+		case failed != "":
+			d.Status, d.Error = statusFailed, failed
+		}
+		ds = append(ds, d)
+	}
+	chs := sync.OnceValue(func() []channel { return s.channels.all(ctx) })
+
+	var inbox []inboxCopy
+	for _, r := range to {
+		p, _ := s.prefs.get(r.User)
+		var chosen *reason
+		held := ""
+		for i, why := range r.Reasons {
+			via := ""
+			want := n.Required || p.inbox(key)
+			if why.Type == reasonGroup {
+				via = why.Ref
+				g := groupOf(why.Ref)
+				want = n.Required || want && g.Inbox && g.takes(key, n.Severity, false) && p.groupInbox(why.Ref, key)
+			}
+			if !want {
+				continue
+			}
+			if id := s.silences.matching(subj(channelInbox, r.User, via), now); id != "" {
+				held = id
+				continue
+			}
+			chosen = &r.Reasons[i]
+			break
+		}
+		switch {
+		case chosen != nil:
+			inbox = append(inbox, inboxCopy{r.User, *chosen})
+		case held != "":
+			record(channel{}, channelInbox, address{Ref: r.User}, r.Reasons[0], held, "")
+		}
+
+		direct := r.Reasons[0].Type == reasonDirect
+		if !n.Required && !(direct && p.email(key)) {
+			continue
+		}
+		ch, ok := byAddress(chs(), "email")
+		if !ok {
+			continue
+		}
+		why := r.Reasons[0]
+		if id := s.silences.matching(subj(ch.ID, r.User, ""), now); id != "" {
+			record(ch, ch.ID, address{Ref: r.User}, why, id, "")
+			continue
+		}
+		u, err := s.people.get(ctx, r.User)
+		switch {
+		case err != nil:
+			slog.Warn("cannot look up a person's email address", "user", r.User, "err", err)
+			record(ch, ch.ID, address{Ref: r.User}, why, "", "cannot look up their email address: "+err.Error())
+		case u.Email != "":
+			record(ch, ch.ID, address{Ref: r.User, Name: u.Name, Email: u.Email}, why, "", "")
+		case !n.Required:
+			// They asked for email, but the catalog has no address for them.
+			record(ch, ch.ID, address{Ref: r.User, Name: u.Name}, why, "", "the catalog has no email address for them (profile.email)")
+		}
+	}
+
+	for _, g := range n.Groups {
+		gs := groupOf(g.Ref)
+		if !gs.takes(key, n.Severity, n.Required) {
+			continue
+		}
+		why := reason{Type: reasonGroup, Ref: g.Ref}
+		if gs.Email {
+			if ch, ok := byAddress(chs(), "email"); ok {
+				switch id := s.silences.matching(subj(ch.ID, g.Ref, g.Ref), now); {
+				case id != "":
+					record(ch, ch.ID, address{Ref: g.Ref, Name: g.Name}, why, id, "")
+				case g.Email == "":
+					record(ch, ch.ID, address{Ref: g.Ref, Name: g.Name}, why, "", "the catalog has no email address for the group (profile.email)")
+				default:
+					record(ch, ch.ID, address{Ref: g.Ref, Name: g.Name, Email: g.Email}, why, "", "")
+				}
+			}
+		}
+		for _, dest := range gs.Destinations {
+			chID, name, _ := strings.Cut(dest, "/")
+			addr := address{Ref: g.Ref, Name: g.Name, Destination: name}
+			ch, ok := channelByID(chs(), chID)
+			switch {
+			case !ok:
+				record(channel{}, chID, addr, why, "", "no channel "+chID+" is installed")
+			case !ch.has(name):
+				record(ch, chID, addr, why, "", "channel "+chID+" has no destination "+name)
+			default:
+				if id := s.silences.matching(subj(chID, g.Ref, g.Ref), now); id != "" {
+					record(ch, chID, addr, why, id, "")
+				} else {
+					record(ch, chID, addr, why, "", "")
+				}
+			}
+		}
+	}
+
+	if len(inbox) > 0 {
+		if err := s.store.deliver(inbox, n.note, cfg.MaxPerUser); err != nil {
+			return 0, err
+		}
+	}
+	if err := s.deliveries.add(ds, cfg.MaxDeliveries); err != nil {
+		return 0, err
+	}
+	return len(inbox), nil
+}
+
+func channelByID(chs []channel, id string) (channel, bool) {
+	for _, ch := range chs {
+		if ch.ID == id {
+			return ch, true
+		}
+	}
+	return channel{}, false
+}
+
+func (ch channel) has(dest string) bool {
+	for _, d := range ch.Destinations {
+		if d.Name == dest {
+			return true
+		}
+	}
+	return false
+}
+
+// ---- people ----
+
+// person is a user as the catalog has them, for their email.
+type person struct {
+	Name  string
+	Email string
+}
+
+// peopleCache holds people the hub looked up, for peopleTTL.
+type peopleCache struct {
+	s *server
+
+	mu sync.Mutex
+	m  map[string]cachedPerson
+}
+
+type cachedPerson struct {
+	person
+	at time.Time
+}
+
+const peopleTTL = 5 * time.Minute
+
+// get answers user from the catalog; one it does not have has no address.
+func (c *peopleCache) get(ctx context.Context, user string) (person, error) {
+	c.mu.Lock()
+	if p, ok := c.m[user]; ok && c.s.now().Sub(p.at) < peopleTTL {
+		c.mu.Unlock()
+		return p.person, nil
+	}
+	c.mu.Unlock()
+	var e struct {
+		Metadata struct {
+			Title string `json:"title"`
+		} `json:"metadata"`
+		Spec struct {
+			Profile struct {
+				DisplayName string `json:"displayName"`
+				Email       string `json:"email"`
+			} `json:"profile"`
+		} `json:"spec"`
+	}
+	_, name, _ := strings.Cut(strings.TrimPrefix(user, "user:"), "/")
+	_, err := s404(c.s.coreGet(ctx, "/_kigumi/cap/catalog.v1/entities/user/default/"+name, &e))
+	if err != nil {
+		return person{}, err
+	}
+	p := person{Name: e.Spec.Profile.DisplayName, Email: e.Spec.Profile.Email}
+	if p.Name == "" {
+		p.Name = e.Metadata.Title
+	}
+	c.mu.Lock()
+	if c.m == nil {
+		c.m = map[string]cachedPerson{}
+	}
+	c.m[user] = cachedPerson{p, c.s.now()}
+	c.mu.Unlock()
+	return p, nil
+}
+
+// s404 turns core's 404 for an entity that is not there into no error,
+// the entity being empty.
+func s404(status int, err error) (int, error) {
+	if ce, ok := err.(*coreError); ok && ce.status == 404 && ce.code != "capability_not_found" {
+		return status, nil
+	}
+	return status, err
+}

@@ -31,9 +31,10 @@ type note struct {
 	Severity string `json:"severity"`
 	Key      string `json:"dedupeKey,omitempty"`
 	// Reason is why it reached the person: named, or through a group.
-	Reason reason    `json:"reason"`
-	Read   bool      `json:"read"`
-	At     time.Time `json:"at"`
+	Reason reason            `json:"reason"`
+	Labels map[string]string `json:"labels,omitempty"`
+	Read   bool              `json:"read"`
+	At     time.Time         `json:"at"`
 }
 
 // sameThing reports whether n and m are about the same thing: the same
@@ -71,7 +72,13 @@ func openStore(dir string) (*store, error) {
 
 // deliver puts n in each recipient's inbox, unread, in place of one about
 // the same thing, and keeps each inbox to max, dropping the oldest.
-func (st *store) deliver(to []recipient, n note, max int) error {
+// inboxCopy is one person's inbox copy, and why it reached them.
+type inboxCopy struct {
+	User   string
+	Reason reason
+}
+
+func (st *store) deliver(to []inboxCopy, n note, max int) error {
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	old := make(map[string][]note, len(to))
@@ -151,7 +158,8 @@ func (st *store) change(user string, f func([]note) []note) (int, error) {
 			unread++
 		}
 	}
-	if slices.Equal(box, old) {
+	// f only marks notifications read and drops them.
+	if slices.EqualFunc(box, old, func(a, b note) bool { return a.ID == b.ID && a.Read == b.Read }) {
 		return unread, nil
 	}
 	if len(box) == 0 {

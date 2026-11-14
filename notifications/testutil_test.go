@@ -50,6 +50,20 @@ type fakeCore struct {
 	groups      map[string][]string // group ref -> member refs
 	down        bool
 	groupLookup int
+	groupEmails map[string]string // group ref -> profile.email
+	emails      map[string]string // user ref -> profile.email
+	// channels are the notify-channel.v1 providers; channelStatus is what
+	// their deliveries answer (202 when 0), delivered what they got.
+	channels      []fakeChannel
+	channelStatus int
+	delivered     []map[string]any
+	// perms nil is no permission.v1 provider; else "<sub> <permission>".
+	perms map[string]bool
+}
+
+type fakeChannel struct {
+	plugin, id, address string
+	destinations        []string
 }
 
 func newFakeCore(t *testing.T, pub ed25519.PublicKey) *fakeCore {
@@ -93,7 +107,71 @@ func newFakeCore(t *testing.T, pub ed25519.PublicKey) *fakeCore {
 			for _, m := range members {
 				rels = append(rels, map[string]string{"type": "hasMember", "targetRef": m})
 			}
-			json.NewEncoder(w).Encode(map[string]any{"kind": "Group", "metadata": map[string]string{"name": name}, "relations": rels})
+			json.NewEncoder(w).Encode(map[string]any{"kind": "Group", "metadata": map[string]string{"name": name},
+				"spec": map[string]any{"profile": map[string]string{"email": f.groupEmails["group:"+ns+"/"+name]}}, "relations": rels})
+		case strings.HasPrefix(r.URL.Path, "/_kigumi/cap/catalog.v1/entities/user/default/"):
+			ref := "user:default/" + strings.TrimPrefix(r.URL.Path, "/_kigumi/cap/catalog.v1/entities/user/default/")
+			email, ok := f.emails[ref]
+			if !ok {
+				w.WriteHeader(http.StatusNotFound)
+				w.Write([]byte(`{"error":{"code":"not_found","message":"no such entity"}}`))
+				return
+			}
+			json.NewEncoder(w).Encode(map[string]any{"kind": "User", "spec": map[string]any{"profile": map[string]string{"email": email, "displayName": "Someone"}}})
+		case r.URL.Path == providersPath:
+			items := []map[string]string{}
+			for _, c := range f.channels {
+				items = append(items, map[string]string{"name": c.plugin, "status": "ready"})
+			}
+			json.NewEncoder(w).Encode(map[string]any{"items": items})
+		case strings.HasPrefix(r.URL.Path, "/_kigumi/cap/notify-channel.v1@"):
+			plugin, op, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, "/_kigumi/cap/notify-channel.v1@"), "/")
+			for _, c := range f.channels {
+				if c.plugin != plugin {
+					continue
+				}
+				if op == "channel" {
+					dests := []map[string]string{}
+					for _, d := range c.destinations {
+						dests = append(dests, map[string]string{"name": d})
+					}
+					json.NewEncoder(w).Encode(map[string]any{"id": c.id, "title": c.id, "address": c.address, "destinations": dests})
+					return
+				}
+				var d map[string]any
+				json.NewDecoder(r.Body).Decode(&d)
+				d["plugin"] = plugin
+				f.delivered = append(f.delivered, d)
+				switch f.channelStatus {
+				case 0, http.StatusAccepted:
+					w.WriteHeader(http.StatusAccepted)
+					w.Write([]byte(`{"message":"250 OK"}`))
+				default:
+					w.WriteHeader(f.channelStatus)
+					w.Write([]byte(`{"error":{"code":"x","message":"channel says no"}}`))
+				}
+				return
+			}
+			w.WriteHeader(http.StatusNotFound)
+			w.Write([]byte(`{"error":{"code":"capability_not_found","message":"none"}}`))
+		case r.URL.Path == "/_kigumi/cap/permission.v1/authorize":
+			if f.perms == nil {
+				w.WriteHeader(http.StatusNotFound)
+				w.Write([]byte(`{"error":{"code":"capability_not_found","message":"none"}}`))
+				return
+			}
+			var in struct {
+				Checks []struct{ Permission string } `json:"checks"`
+			}
+			json.NewDecoder(r.Body).Decode(&in)
+			claims := jwt.MapClaims{}
+			jwt.ParseWithClaims(r.Header.Get(identityHeader), claims, func(*jwt.Token) (any, error) { return f.pub, nil })
+			sub, _ := claims["sub"].(string)
+			var res []map[string]bool
+			for _, c := range in.Checks {
+				res = append(res, map[string]bool{"allow": f.perms[sub+" "+c.Permission]})
+			}
+			json.NewEncoder(w).Encode(map[string]any{"results": res})
 		default:
 			http.NotFound(w, r)
 		}
@@ -117,7 +195,7 @@ func newRig(t *testing.T) *rig {
 	pub, key, _ := ed25519.GenerateKey(rand.Reader)
 	core := newFakeCore(t, pub)
 	dir := t.TempDir()
-	s, err := newServer(defaultPluginName, testToken, dir, core.srv.URL)
+	s, err := newServer(defaultPluginName, testToken, dir, core.srv.URL, "https://kigumi.example.com")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -128,19 +206,20 @@ func newRig(t *testing.T) *rig {
 
 // who describes the identity core signs for a request.
 type who struct {
-	sub   string
-	guest bool
+	sub    string
+	guest  bool
+	groups []string
 }
 
 var (
-	alice = who{sub: "user:default/alice"}
+	alice = who{sub: "user:default/alice", groups: []string{"group:default/dev"}}
 	bob   = who{sub: "user:default/bob"}
 )
 
 // identity signs w's identity for the plugin, as core does.
 func (g *rig) identity(w who) string {
 	g.t.Helper()
-	c := jwt.MapClaims{"iss": "kigumi", "aud": defaultPluginName, "sub": w.sub, "iat": time.Now().Unix(), "exp": time.Now().Add(time.Minute).Unix()}
+	c := jwt.MapClaims{"iss": "kigumi", "aud": defaultPluginName, "sub": w.sub, "iat": time.Now().Unix(), "exp": time.Now().Add(time.Minute).Unix(), "groups": w.groups}
 	if w.guest {
 		c["guest"] = true
 	}

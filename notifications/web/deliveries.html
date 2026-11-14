@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Deliveries</title>
+<link rel="stylesheet" href="/_kigumi/ui/kit.css">
+<script type="module" blocking="render" src="/_kigumi/ui/shell.js"></script>
+<script type="module" src="../assets/deliveries.js"></script>
+<style>
+  [hidden] { display: none !important; }
+  .lede { margin-top: -0.25rem; max-width: 46rem; }
+  .k-toolbar select { padding: .35rem .5rem; font-size: .875rem; }
+  td { vertical-align: top; }
+  td .sub { font-size: .8rem; overflow-wrap: anywhere; }
+  td.k-actions button, #more { padding: .3rem .6rem; min-height: 0; font-size: .8rem; }
+</style>
+</head>
+<body>
+<kigumi-shell>
+  <main id="app">
+    <div class="k-title"><h1>Notifications</h1></div>
+    <nav class="k-tabs" id="tabs" aria-label="Notifications"></nav>
+    <p class="k-muted lede">Each delivery to a channel other than the inbox, and each inbox copy a silence held back, newest first. Failed ones can be tried again.</p>
+    <form class="k-toolbar" id="filter">
+      <select name="status" aria-label="Status">
+        <option value="">Any status</option>
+        <option value="pending">Pending</option>
+        <option value="sent">Sent</option>
+        <option value="failed">Failed</option>
+        <option value="silenced">Silenced</option>
+      </select>
+      <select name="channel" aria-label="Channel"><option value="">Any channel</option></select>
+    </form>
+    <table>
+      <thead><tr><th>When</th><th>Notification</th><th>Channel</th><th>To</th><th>Status</th><th class="k-actions"></th></tr></thead>
+      <tbody id="list"></tbody>
+    </table>
+    <p class="k-muted" id="empty" hidden>No deliveries.</p>
+    <p id="more-row" hidden><button type="button" class="secondary" id="more">More</button></p>
+  </main>
+</kigumi-shell>
+</body>
+</html>

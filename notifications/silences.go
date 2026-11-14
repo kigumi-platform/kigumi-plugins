@@ -1,0 +1,307 @@
+package main
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+)
+
+// A silence holds back the deliveries it matches while it is in force,
+// as Alertmanager's silences hold back alerts. Each has a scope: a
+// person's own silences cover only their own copies, a group's only what
+// reaches people through it and its own channels, and global ones (for
+// administrators) everything. Only global silences cover required topics.
+const (
+	scopeUser   = "user"
+	scopeGroup  = "group"
+	scopeGlobal = "global"
+
+	silencesFileName = "silences.json"
+	maxSilenceFor    = 90 * day
+	maxMatchers      = 10
+	maxMatcherValue  = 200
+	maxComment       = 500
+	// silenceHistory is how long an ended silence stays listed.
+	silenceHistory = 7 * day
+)
+
+// Matcher fields a silence can test, besides label.<key>.
+var matcherNames = []string{"plugin", "topic", "severity", "channel", "recipient", "group"}
+
+var labelMatcher = regexp.MustCompile(`^label\.[a-z][a-z0-9.-]{0,62}$`)
+
+type matcher struct {
+	Name  string `json:"name"`
+	Op    string `json:"op"` // =, !=, =~, !~
+	Value string `json:"value"`
+
+	re *regexp.Regexp
+}
+
+type silence struct {
+	ID       string    `json:"id"`
+	Scope    string    `json:"scope"`
+	Owner    string    `json:"owner,omitempty"` // the user or group; "" for global
+	Matchers []matcher `json:"matchers"`
+	Starts   time.Time `json:"startsAt"`
+	Ends     time.Time `json:"endsAt"`
+	Comment  string    `json:"comment"`
+	By       string    `json:"createdBy"`
+	Created  time.Time `json:"createdAt"`
+	// EndedBy is who ended it early, if anyone did.
+	EndedBy string `json:"endedBy,omitempty"`
+}
+
+// state is pending, active or expired at now.
+func (s *silence) state(now time.Time) string {
+	switch {
+	case !now.Before(s.Ends):
+		return "expired"
+	case now.Before(s.Starts):
+		return "pending"
+	}
+	return "active"
+}
+
+// check validates the silence for creation at now and compiles its
+// regexes.
+func (s *silence) check(now time.Time) error {
+	if len(s.Matchers) == 0 || len(s.Matchers) > maxMatchers {
+		return fmt.Errorf("a silence has 1 to %d matchers", maxMatchers)
+	}
+	for i := range s.Matchers {
+		m := &s.Matchers[i]
+		if !slices.Contains(matcherNames, m.Name) && !labelMatcher.MatchString(m.Name) {
+			return fmt.Errorf("matcher %q: name is one of %s or label.<key>", m.Name, strings.Join(matcherNames, ", "))
+		}
+		if len(m.Value) > maxMatcherValue {
+			return fmt.Errorf("matcher %s: value has at most %d characters", m.Name, maxMatcherValue)
+		}
+		switch m.Op {
+		case "=", "!=":
+		case "=~", "!~":
+			re, err := regexp.Compile("^(?:" + m.Value + ")$")
+			if err != nil {
+				return fmt.Errorf("matcher %s: %v", m.Name, err)
+			}
+			m.re = re
+		default:
+			return fmt.Errorf("matcher %s: op is =, !=, =~ or !~", m.Name)
+		}
+	}
+	switch {
+	case !s.Ends.After(s.Starts):
+		return errors.New("endsAt must be after startsAt")
+	case !s.Ends.After(now):
+		return errors.New("endsAt is in the past")
+	case s.Ends.Sub(maxTime(s.Starts, now)) > maxSilenceFor:
+		return fmt.Errorf("a silence lasts at most %d days", int(maxSilenceFor/day))
+	case len(s.Comment) > maxComment || strings.TrimSpace(s.Comment) == "":
+		return fmt.Errorf("say why, in 1 to %d characters (comment)", maxComment)
+	}
+	return nil
+}
+
+func maxTime(a, b time.Time) time.Time {
+	if a.After(b) {
+		return a
+	}
+	return b
+}
+
+// subject is one delivery as silences see it.
+type subject struct {
+	Plugin, Topic, Severity, Channel string
+	Recipient                        string // the person, or the group for a group's own channel
+	Group                            string // the group it goes through, "" when direct
+	Labels                           map[string]string
+	Required                         bool
+}
+
+func (m *matcher) value(d *subject) string {
+	switch m.Name {
+	case "plugin":
+		return d.Plugin
+	case "topic":
+		return d.Topic
+	case "severity":
+		return d.Severity
+	case "channel":
+		return d.Channel
+	case "recipient":
+		return d.Recipient
+	case "group":
+		return d.Group
+	}
+	return d.Labels[strings.TrimPrefix(m.Name, "label.")]
+}
+
+func (m *matcher) matches(d *subject) bool {
+	v := m.value(d)
+	switch m.Op {
+	case "=":
+		return v == m.Value
+	case "!=":
+		return v != m.Value
+	case "=~":
+		return m.re.MatchString(v)
+	default:
+		return !m.re.MatchString(v)
+	}
+}
+
+// covers reports whether the silence holds back d at now: in force, in
+// scope and every matcher matching.
+func (s *silence) covers(d *subject, now time.Time) bool {
+	if s.state(now) != "active" {
+		return false
+	}
+	switch s.Scope {
+	case scopeUser:
+		if d.Required || d.Recipient != s.Owner {
+			return false
+		}
+	case scopeGroup:
+		if d.Required || d.Group != s.Owner && d.Recipient != s.Owner {
+			return false
+		}
+	}
+	for i := range s.Matchers {
+		if !s.Matchers[i].matches(d) {
+			return false
+		}
+	}
+	return true
+}
+
+// silences keeps them in silences.json in the data directory.
+type silences struct {
+	path string
+
+	mu   sync.RWMutex
+	list []*silence
+}
+
+func openSilences(dir string) (*silences, error) {
+	ss := &silences{path: filepath.Join(dir, silencesFileName)}
+	b, err := os.ReadFile(ss.path)
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		return ss, nil
+	case err != nil:
+		return nil, err
+	}
+	if err := json.Unmarshal(b, &ss.list); err != nil {
+		return nil, fmt.Errorf("%s: %v", ss.path, err)
+	}
+	for _, s := range ss.list {
+		for i := range s.Matchers {
+			if m := &s.Matchers[i]; m.Op == "=~" || m.Op == "!~" {
+				m.re, err = regexp.Compile("^(?:" + m.Value + ")$")
+				if err != nil {
+					return nil, fmt.Errorf("%s: silence %s: %v", ss.path, s.ID, err)
+				}
+			}
+		}
+	}
+	return ss, nil
+}
+
+func (ss *silences) saveLocked() error {
+	b, err := json.MarshalIndent(ss.list, "", "  ")
+	if err != nil {
+		return err
+	}
+	return writePrivate(ss.path, b)
+}
+
+func (ss *silences) add(s *silence) error {
+	ss.mu.Lock()
+	defer ss.mu.Unlock()
+	ss.list = append(ss.list, s)
+	if err := ss.saveLocked(); err != nil {
+		ss.list = ss.list[:len(ss.list)-1]
+		return err
+	}
+	return nil
+}
+
+// end ends silence id at now, by user, when may allows it.
+func (ss *silences) end(id, by string, now time.Time, may func(*silence) bool) (silence, error) {
+	ss.mu.Lock()
+	defer ss.mu.Unlock()
+	for _, s := range ss.list {
+		if s.ID != id || !may(s) {
+			continue
+		}
+		if s.state(now) == "expired" {
+			return *s, errEnded
+		}
+		was := *s
+		s.Ends, s.EndedBy = now, by
+		if s.Starts.After(now) {
+			s.Starts = now
+		}
+		if err := ss.saveLocked(); err != nil {
+			*s = was
+			return was, err
+		}
+		return *s, nil
+	}
+	return silence{}, errNotFound
+}
+
+var (
+	errNotFound = errors.New("not found")
+	errEnded    = errors.New("ended already")
+)
+
+// matching answers the id of a silence that holds back d at now, "" for
+// none.
+func (ss *silences) matching(d *subject, now time.Time) string {
+	ss.mu.RLock()
+	defer ss.mu.RUnlock()
+	for _, s := range ss.list {
+		if s.covers(d, now) {
+			if d.Required {
+				slog.Warn("a global silence held back a required notification", "audit", true, "silence", s.ID, "plugin", d.Plugin, "topic", d.Topic, "recipient", d.Recipient)
+			}
+			return s.ID
+		}
+	}
+	return ""
+}
+
+// visible answers the silences may lets someone see, newest first.
+func (ss *silences) visible(may func(*silence) bool) []silence {
+	ss.mu.RLock()
+	defer ss.mu.RUnlock()
+	var out []silence
+	for _, s := range ss.list {
+		if may(s) {
+			out = append(out, *s)
+		}
+	}
+	slices.SortFunc(out, func(a, b silence) int { return b.Created.Compare(a.Created) })
+	return out
+}
+
+// prune forgets silences that ended more than silenceHistory before now.
+func (ss *silences) prune(now time.Time) error {
+	ss.mu.Lock()
+	defer ss.mu.Unlock()
+	n := len(ss.list)
+	ss.list = slices.DeleteFunc(ss.list, func(s *silence) bool { return now.Sub(s.Ends) > silenceHistory })
+	if len(ss.list) == n {
+		return nil
+	}
+	return ss.saveLocked()
+}

@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"net/http"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -35,10 +36,23 @@ func loadAsset(name string) asset {
 	return asset{b, `"` + hex.EncodeToString(sum[:8]) + `"`}
 }
 
+// pages are the plugin's pages, by path under the mount; scripts their
+// scripts, by name under /assets/.
 var (
-	inboxPage   = loadAsset("inbox.html")
-	inboxScript = loadAsset("inbox.js")
+	pages = map[string]asset{
+		"/":            loadAsset("inbox.html"),
+		"/settings/":   loadAsset("settings.html"),
+		"/silences/":   loadAsset("silences.html"),
+		"/deliveries/": loadAsset("deliveries.html"),
+	}
+	scripts = map[string]asset{}
 )
+
+func init() {
+	for _, name := range []string{"common.js", "inbox.js", "settings.js", "silences.js", "deliveries.js"} {
+		scripts[name] = loadAsset(name)
+	}
+}
 
 var prefixRE = regexp.MustCompile(`^(/[A-Za-z0-9._~-]+)+$`)
 
@@ -52,7 +66,7 @@ func mountPrefix(r *http.Request) string {
 	return defaultMount
 }
 
-// serveUI answers the inbox page, its script, /api<mount>/notifications
+// serveUI answers the pages, their scripts, /api<mount>/notifications
 // and the API document.
 func (s *server) serveUI(w http.ResponseWriter, r *http.Request) {
 	prefix := mountPrefix(r)
@@ -65,6 +79,16 @@ func (s *server) serveUI(w http.ResponseWriter, r *http.Request) {
 	if rest, ok := strings.CutPrefix(r.URL.Path, "/api"+prefix+"/notifications"); ok && (rest == "" || strings.HasPrefix(rest, "/")) {
 		s.serveAPI(w, r, rest)
 		return
+	}
+	if rest, ok := strings.CutPrefix(r.URL.Path, "/api"+prefix+"/"); ok {
+		what, sub, _ := strings.Cut(rest, "/")
+		if slices.Contains([]string{"preferences", "groups", "silences", "deliveries", "channels"}, what) {
+			if sub != "" {
+				sub = "/" + sub
+			}
+			s.serveSettings(w, r, what, sub)
+			return
+		}
 	}
 	if strings.HasPrefix(r.URL.Path, "/api/") {
 		writeError(w, http.StatusNotFound, "not_found", "not found")
@@ -82,26 +106,29 @@ func (s *server) serveUI(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 	case rest == "":
 		http.Redirect(w, r, prefix+"/", http.StatusMovedPermanently)
-	case rest == "/assets/inbox.js":
+	case strings.HasPrefix(rest, "/assets/") && scripts[rest[len("/assets/"):]].body != nil:
+		js := scripts[rest[len("/assets/"):]]
 		h.Set("Content-Type", "text/javascript; charset=utf-8")
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Cache-Control", "no-cache")
-		h.Set("ETag", inboxScript.etag)
-		if r.Header.Get("If-None-Match") == inboxScript.etag {
+		h.Set("ETag", js.etag)
+		if r.Header.Get("If-None-Match") == js.etag {
 			w.WriteHeader(http.StatusNotModified)
 			return
 		}
-		w.Write(inboxScript.body)
-	case rest == "/":
+		w.Write(js.body)
+	case pages[rest].body != nil:
 		h.Set("Content-Type", "text/html; charset=utf-8")
 		h.Set("Content-Security-Policy", pageCSP)
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("X-Frame-Options", "DENY")
 		h.Set("Referrer-Policy", "same-origin")
 		h.Set("Cache-Control", "no-store")
-		// The page is the same at any mount: its script finds the API from
-		// where it was loaded.
-		w.Write(inboxPage.body)
+		// The pages are the same at any mount: their scripts find the API
+		// from where they were loaded.
+		w.Write(pages[rest].body)
+	case pages[rest+"/"].body != nil:
+		http.Redirect(w, r, prefix+rest+"/", http.StatusMovedPermanently)
 	default:
 		http.NotFound(w, r)
 	}

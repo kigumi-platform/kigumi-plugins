@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -23,19 +24,22 @@ const (
 	topicsPath = "/_kigumi/notification-topics"
 	coreCaller = "kigumi" // X-Kigumi-Caller on calls core makes as itself
 
-	maxTo     = 100
-	maxTitle  = 120
-	maxBody   = 2000
-	maxLink   = 512
-	maxKey    = 200
-	topicsTTL = time.Minute
+	maxTo         = 100
+	maxTitle      = 120
+	maxBody       = 2000
+	maxLink       = 512
+	maxKey        = 200
+	maxLabels     = 10
+	maxLabelValue = 200
+	topicsTTL     = time.Minute
 	// topicsRetry is how soon an unknown topic may have the topics fetched
 	// again, so a sender with a wrong topic cannot keep core busy.
 	topicsRetry = 10 * time.Second
 )
 
 var (
-	topicRE = regexp.MustCompile(`^[a-z][a-z0-9-]{0,62}$`)
+	topicRE    = regexp.MustCompile(`^[a-z][a-z0-9-]{0,62}$`)
+	labelKeyRE = regexp.MustCompile(`^[a-z][a-z0-9.-]{0,62}$`)
 	// refRE is a user or group ref; the catalog's names.
 	refRE = regexp.MustCompile(`^(user|group):([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)/([a-z0-9]([a-z0-9._-]{0,62}[a-z0-9])?)$`)
 )
@@ -44,13 +48,14 @@ var severities = []string{"info", "warning", "danger"}
 
 // sendRequest is a notify.v1 notification as a sender posts it.
 type sendRequest struct {
-	To        []string `json:"to"`
-	Topic     string   `json:"topic"`
-	Title     string   `json:"title"`
-	Body      string   `json:"body"`
-	Link      string   `json:"link"`
-	Severity  string   `json:"severity"`
-	DedupeKey string   `json:"dedupeKey"`
+	To        []string          `json:"to"`
+	Topic     string            `json:"topic"`
+	Title     string            `json:"title"`
+	Body      string            `json:"body"`
+	Link      string            `json:"link"`
+	Severity  string            `json:"severity"`
+	DedupeKey string            `json:"dedupeKey"`
+	Labels    map[string]string `json:"labels"`
 }
 
 // check answers what is wrong with the notification, "" for nothing.
@@ -70,6 +75,14 @@ func (in *sendRequest) check() string {
 		return "severity must be info, warning or danger"
 	case !text(in.DedupeKey, 0, maxKey, false):
 		return "dedupeKey must be at most " + strconv.Itoa(maxKey) + " characters on one line"
+	}
+	if len(in.Labels) > maxLabels {
+		return "labels: at most " + strconv.Itoa(maxLabels)
+	}
+	for k, v := range in.Labels {
+		if !labelKeyRE.MatchString(k) || !text(v, 0, maxLabelValue, false) {
+			return "labels: " + strconv.Quote(k) + ": keys are lower case, such as entity, and values at most " + strconv.Itoa(maxLabelValue) + " characters on one line"
+		}
 	}
 	for _, ref := range in.To {
 		if !refRE.MatchString(ref) {
@@ -127,7 +140,7 @@ func (s *server) handleSend(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "bad_request", msg)
 		return
 	}
-	known, err := s.topics.has(r.Context(), sender, in.Topic)
+	t, known, err := s.topics.get(r.Context(), sender, in.Topic)
 	if err != nil {
 		slog.WarnContext(r.Context(), "cannot read the notification topics from core", "err", err)
 		writeError(w, http.StatusServiceUnavailable, "unavailable", "cannot check the topic now; try again shortly")
@@ -143,7 +156,7 @@ func (s *server) handleSend(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusTooManyRequests, "rate_limited", "the plugin sends too many notifications; try again later")
 		return
 	}
-	to, err := s.recipients(r.Context(), in.To, cfg.MaxRecipients)
+	to, groups, err := s.recipients(r.Context(), in.To, cfg.MaxRecipients)
 	var bad *badRecipient
 	switch {
 	case errors.Is(err, errTooMany):
@@ -157,23 +170,15 @@ func (s *server) handleSend(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusServiceUnavailable, "unavailable", "cannot look up group members now; try again shortly")
 		return
 	}
-	n := note{Plugin: sender, Topic: in.Topic, Title: in.Title, Body: in.Body, Link: in.Link, Severity: in.Severity, Key: in.DedupeKey, At: s.now().UTC()}
-	if len(to) > 0 {
-		if err := s.route(to, n, cfg); err != nil {
-			slog.ErrorContext(r.Context(), "cannot save the inboxes", "err", err)
-			writeError(w, http.StatusServiceUnavailable, "unavailable", "cannot save the notification")
-			return
-		}
+	n := sent{note: note{Plugin: sender, Topic: in.Topic, Title: in.Title, Body: in.Body, Link: in.Link, Severity: in.Severity, Key: in.DedupeKey,
+		Labels: in.Labels, At: s.now().UTC()}, ID: newID(), Topic: t, Groups: groups, Required: t.Required}
+	if _, err := s.route(r.Context(), to, n, cfg); err != nil {
+		slog.ErrorContext(r.Context(), "cannot save the notification", "err", err)
+		writeError(w, http.StatusServiceUnavailable, "unavailable", "cannot save the notification")
+		return
 	}
 	slog.InfoContext(r.Context(), "notification sent", "audit", true, "plugin", sender, "topic", in.Topic, "to", in.To, "recipients", len(to), "dedupeKey", in.DedupeKey)
 	writeJSON(w, http.StatusAccepted, map[string]int{"recipients": len(to)})
-}
-
-// route hands n to the channels of each recipient. kigumi's inbox is the
-// only channel yet, and everyone has it; others, and the choices that
-// leave some out, come with them.
-func (s *server) route(to []recipient, n note, cfg *config) error {
-	return s.store.deliver(to, n, cfg.MaxPerUser)
 }
 
 var errTooMany = errors.New("too many recipients")
@@ -196,72 +201,99 @@ type reason struct {
 	Ref  string `json:"ref,omitempty"`
 }
 
-// recipient is one person a notification goes to, and why.
+// recipient is one person a notification goes to, and every reason it
+// reaches them: named (direct) first, then each group in the order the
+// sender named them.
 type recipient struct {
-	User   string
-	Reason reason
+	User    string
+	Reasons []reason
+}
+
+// group is a group the sender named, as the catalog has it.
+type group struct {
+	Ref   string
+	Name  string
+	Email string // its own address, profile.email
 }
 
 // recipients answers the people to names, groups by their members as the
-// catalog has them now, each once, sorted: errTooMany past max. Someone
-// named and in a group is named; someone in several groups is there
-// through the first. A user ref needs no catalog; a group does.
-func (s *server) recipients(ctx context.Context, to []string, max int) ([]recipient, error) {
-	seen := map[string]reason{}
+// catalog has them now, each once with every reason, sorted, and the
+// groups: errTooMany past max people. A user ref needs no catalog; a
+// group does.
+func (s *server) recipients(ctx context.Context, to []string, max int) ([]recipient, []group, error) {
+	seen := map[string]*recipient{}
 	add := func(u string, why reason) error {
-		old, ok := seen[u]
-		if !ok || old.Type != reasonDirect && why.Type == reasonDirect {
-			seen[u] = why
-			if len(seen) > max {
+		r, ok := seen[u]
+		if !ok {
+			if len(seen) == max {
 				return errTooMany
 			}
+			r = &recipient{User: u}
+			seen[u] = r
+		}
+		if why.Type == reasonDirect {
+			r.Reasons = append([]reason{why}, r.Reasons...)
+		} else {
+			r.Reasons = append(r.Reasons, why)
 		}
 		return nil
 	}
+	var groups []group
 	for _, ref := range to {
 		m := refRE.FindStringSubmatch(ref)
 		kind, ns, name := m[1], m[2], m[4]
 		if kind == "user" {
 			if ns != "default" {
-				return nil, &badRecipient{ref, "users are in the default namespace"}
+				return nil, nil, &badRecipient{ref, "users are in the default namespace"}
 			}
 			if err := add(ref, reason{Type: reasonDirect}); err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 			continue
 		}
-		var group struct {
+		var e struct {
+			Metadata struct {
+				Title string `json:"title"`
+			} `json:"metadata"`
+			Spec struct {
+				Profile struct {
+					DisplayName string `json:"displayName"`
+					Email       string `json:"email"`
+				} `json:"profile"`
+			} `json:"spec"`
 			Relations []struct {
 				Type      string `json:"type"`
 				TargetRef string `json:"targetRef"`
 			} `json:"relations"`
 		}
-		_, err := s.coreGet(ctx, "/_kigumi/cap/catalog.v1/entities/group/"+ns+"/"+name, &group)
+		_, err := s.coreGet(ctx, "/_kigumi/cap/catalog.v1/entities/group/"+ns+"/"+name, &e)
 		var ce *coreError
 		if errors.As(err, &ce) && ce.status == http.StatusNotFound {
 			if ce.code == "capability_not_found" {
-				return nil, &badRecipient{ref, "groups need a catalog, and none is installed"}
+				return nil, nil, &badRecipient{ref, "groups need a catalog, and none is installed"}
 			}
-			return nil, &badRecipient{ref, "no such group in the catalog"}
+			return nil, nil, &badRecipient{ref, "no such group in the catalog"}
 		}
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
+		g := group{Ref: ref, Name: cmp.Or(e.Spec.Profile.DisplayName, e.Metadata.Title, name), Email: e.Spec.Profile.Email}
+		groups = append(groups, g)
 		// Service accounts are members too, but get no notifications.
-		for _, rel := range group.Relations {
+		for _, rel := range e.Relations {
 			if rel.Type == "hasMember" && strings.HasPrefix(rel.TargetRef, "user:default/") {
 				if err := add(rel.TargetRef, reason{Type: reasonGroup, Ref: ref}); err != nil {
-					return nil, err
+					return nil, nil, err
 				}
 			}
 		}
 	}
 	out := make([]recipient, 0, len(seen))
-	for u, why := range seen {
-		out = append(out, recipient{u, why})
+	for _, r := range seen {
+		out = append(out, *r)
 	}
 	slices.SortFunc(out, func(a, b recipient) int { return strings.Compare(a.User, b.User) })
-	return out, nil
+	return out, groups, nil
 }
 
 // topicCache holds the topics plugins declare, as core lists them, fetched
@@ -270,45 +302,69 @@ type topicCache struct {
 	s *server
 
 	mu      sync.Mutex
-	topics  map[string]string // "<plugin> <id>" -> title
+	topics  map[string]topic // "<plugin>/<id>"
 	fetched time.Time
 }
 
+// topic is a topic a plugin declares.
+type topic struct {
+	Plugin      string `json:"plugin"`
+	ID          string `json:"id"`
+	Title       string `json:"title"`
+	Description string `json:"description"`
+	Required    bool   `json:"required,omitempty"`
+}
+
 // has reports whether plugin declares topic.
-func (c *topicCache) has(ctx context.Context, plugin, topic string) (bool, error) {
-	title, err := c.title(ctx, plugin, topic)
-	return title != "", err
+func (c *topicCache) has(ctx context.Context, plugin, id string) (bool, error) {
+	_, ok, err := c.get(ctx, plugin, id)
+	return ok, err
 }
 
 // title answers the title of plugin's topic, "" when it declares none such.
-func (c *topicCache) title(ctx context.Context, plugin, topic string) (string, error) {
-	key := plugin + " " + topic
+func (c *topicCache) title(ctx context.Context, plugin, id string) (string, error) {
+	t, _, err := c.get(ctx, plugin, id)
+	return t.Title, err
+}
+
+// get answers plugin's topic id, and whether it declares it.
+func (c *topicCache) get(ctx context.Context, plugin, id string) (topic, bool, error) {
+	all, err := c.load(ctx, plugin+"/"+id)
+	t, ok := all[plugin+"/"+id]
+	return t, ok, err
+}
+
+// all answers every declared topic.
+func (c *topicCache) all(ctx context.Context) (map[string]topic, error) {
+	return c.load(ctx, "")
+}
+
+// load answers the topics, fetching them again when they are old, or when
+// want is missing and they are not just fetched.
+func (c *topicCache) load(ctx context.Context, want string) (map[string]topic, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	now := c.s.now()
 	age := now.Sub(c.fetched)
-	if c.topics != nil && (age < topicsTTL && c.topics[key] != "" || age < topicsRetry) {
-		return c.topics[key], nil
+	_, have := c.topics[want]
+	if c.topics != nil && (age < topicsTTL && (want == "" || have) || age < topicsRetry) {
+		return c.topics, nil
 	}
 	var list struct {
-		Items []struct {
-			Plugin string `json:"plugin"`
-			ID     string `json:"id"`
-			Title  string `json:"title"`
-		} `json:"items"`
+		Items []topic `json:"items"`
 	}
 	if _, err := c.s.coreGet(ctx, topicsPath, &list); err != nil {
 		if c.topics != nil { // keep what core said last
-			return c.topics[key], nil
+			return c.topics, nil
 		}
-		return "", err
+		return nil, err
 	}
-	c.topics = map[string]string{}
+	c.topics = map[string]topic{}
 	for _, t := range list.Items {
-		c.topics[t.Plugin+" "+t.ID] = t.Title
+		c.topics[t.Plugin+"/"+t.ID] = t
 	}
 	c.fetched = now
-	return c.topics[key], nil
+	return c.topics, nil
 }
 
 // limiter is a token bucket for each sending plugin: perMinute

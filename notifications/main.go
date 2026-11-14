@@ -63,14 +63,14 @@ func realMain(args []string, getenv func(string) string, stdout, stderr io.Write
 	if l := getenv("KIGUMI_LISTEN"); l != "" {
 		addr = l
 	}
-	if err := runServer(addr, getenv("KIGUMI_PLUGIN_NAME"), getenv("KIGUMI_TOKEN"), getenv("KIGUMI_DATA_DIR"), getenv("KIGUMI_CONFIG"), getenv("KIGUMI_CORE")); err != nil {
+	if err := runServer(addr, getenv("KIGUMI_PLUGIN_NAME"), getenv("KIGUMI_TOKEN"), getenv("KIGUMI_DATA_DIR"), getenv("KIGUMI_CONFIG"), getenv("KIGUMI_CORE"), getenv("KIGUMI_BASE_URL")); err != nil {
 		fmt.Fprintf(stderr, "notifications: %v\n", err)
 		return 1
 	}
 	return 0
 }
 
-func runServer(addr, name, token, dataDir, rawConfig, core string) error {
+func runServer(addr, name, token, dataDir, rawConfig, core, baseURL string) error {
 	switch {
 	case token == "":
 		return errors.New("KIGUMI_TOKEN is required")
@@ -82,7 +82,7 @@ func runServer(addr, name, token, dataDir, rawConfig, core string) error {
 	if name == "" {
 		name = defaultPluginName
 	}
-	s, err := newServer(name, token, dataDir, core)
+	s, err := newServer(name, token, dataDir, core, baseURL)
 	if err != nil {
 		return err
 	}
@@ -102,6 +102,7 @@ func runServer(addr, name, token, dataDir, rawConfig, core string) error {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
 	defer stop()
 	go s.run(ctx, expireEvery)
+	go s.work(ctx)
 	errc := make(chan error, 1)
 	go func() { errc <- hs.Serve(ln) }()
 	slog.Info("listening", "addr", addr)

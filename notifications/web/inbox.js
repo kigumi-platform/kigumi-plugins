@@ -1,40 +1,8 @@
 // The inbox page: the user's notifications, newest first, to open, mark
 // read and dismiss.
-await customElements.whenDefined("kigumi-shell");
-const shell = document.querySelector("kigumi-shell");
-const $ = (id) => document.getElementById(id);
-// The API is under /api and the mount the page was loaded from.
-const PREFIX = new URL(".", import.meta.url).pathname.replace(/\/assets\/$/, "");
-const API = "/api" + PREFIX + "/notifications";
+import { $, PREFIX, api as call, dtf, el, refName, relative, shell, tabs } from "./common.js";
 
-function el(tag, attrs = {}, ...kids) {
-  const n = document.createElement(tag);
-  for (const [k, v] of Object.entries(attrs)) {
-    if (v == null) continue;
-    if (k.startsWith("on")) n.addEventListener(k.slice(2), v);
-    else n.setAttribute(k, v);
-  }
-  n.append(...kids.filter((k) => k != null));
-  return n;
-}
-
-const rtf = new Intl.RelativeTimeFormat(undefined, { numeric: "auto" });
-const dtf = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
-
-function relative(d) {
-  const s = (d.getTime() - Date.now()) / 1000;
-  if (Math.abs(s) < 120) return "Just now";
-  const units = [["year", 31536000], ["month", 2592000], ["day", 86400], ["hour", 3600], ["minute", 60]];
-  const [unit, size] = units.find(([, n]) => Math.abs(s) >= n) || ["minute", 60];
-  return rtf.format(Math.round(s / size), unit);
-}
-
-async function api(path, init = {}) {
-  const r = await fetch(API + path, { ...init, headers: { Accept: "application/json", ...(init.body ? { "Content-Type": "application/json" } : {}) } });
-  const body = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(body?.error?.message ?? `HTTP ${r.status}`);
-  return body;
-}
+const api = (path, init) => call("/notifications" + path, init);
 
 let items = [];
 
@@ -58,7 +26,7 @@ const FILTERS = [
 
 // viaGroup is the group a notification reached the user through, if it did.
 const viaGroup = (n) => (n.reason?.type === "group" && n.reason.ref) || null;
-const groupName = (ref) => ref.replace(/^group:default\//, "").replace(/^group:/, "");
+const groupName = refName;
 
 function distinct(f) {
   const seen = new Map();
@@ -127,13 +95,18 @@ function row(n) {
   const from = [n.topicTitle || n.topic, n.plugin, viaGroup(n) ? `to ${groupName(viaGroup(n))}` : null].filter(Boolean).join(" · ");
   const open = n.link ? el("button", { type: "button", class: "secondary", onclick: () => go(n) }, "Open") : null;
   const read = n.read ? null : el("button", { type: "button", class: "secondary", onclick: () => markRead([n.id]) }, "Mark read");
+  // Silence similar ones: a silence for this sender, topic and labels.
+  const similar = new URLSearchParams({ plugin: n.plugin, topic: n.topic });
+  for (const [k, v] of Object.entries(n.labels ?? {})) similar.set(`label.${k}`, v);
+  const silence = el("button", { type: "button", class: "secondary", title: "Silence notifications like this",
+    onclick: () => location.assign(`${PREFIX}/silences/?${similar}`) }, "Silence");
   const dismiss = el("button", { type: "button", class: "secondary", "aria-label": `Dismiss ${n.title}`, onclick: () => remove(n) }, "Dismiss");
   return el("article", { class: `k-card note ${n.read ? "read" : "unread"} ${n.severity}` },
     el("div", {},
       el("p", { class: "title" }, n.title),
       n.body ? el("p", { class: "body" }, n.body) : null,
       el("p", { class: "meta k-muted" }, el("time", { datetime: at.toISOString(), title: dtf.format(at) }, relative(at)), ` · ${from}`)),
-    el("div", { class: "actions" }, open, read, dismiss));
+    el("div", { class: "actions" }, open, read, silence, dismiss));
 }
 
 async function load() {
@@ -174,6 +147,7 @@ async function go(n) {
   if (n.link.startsWith("/") && !n.link.startsWith("//")) location.assign(n.link);
 }
 
+tabs("");
 $("read-all").addEventListener("click", () => markRead(null));
 $("filter").addEventListener("change", render);
 $("filter").addEventListener("submit", (e) => e.preventDefault());

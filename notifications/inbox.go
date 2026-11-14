@@ -186,13 +186,14 @@ func (s *server) serveAPI(w http.ResponseWriter, r *http.Request, rest string) {
 		box, unread := s.store.list(user)
 		type listed struct {
 			item
-			TopicTitle string `json:"topicTitle,omitempty"`
+			TopicTitle string            `json:"topicTitle,omitempty"`
+			Labels     map[string]string `json:"labels,omitempty"`
 		}
 		items := make([]listed, len(box))
 		for i, n := range box {
 			// The topic's name for people, while its plugin declares it.
 			title, _ := s.topics.title(r.Context(), n.Plugin, n.Topic)
-			items[i] = listed{itemOf(n), title}
+			items[i] = listed{itemOf(n), title, n.Labels}
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"items": items, "unread": unread})
 	case rest == "/read" && r.Method == http.MethodPost:

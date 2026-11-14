@@ -1,0 +1,393 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"math/rand/v2"
+	"net/http"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+// Deliveries are the hub's record of what went out on each channel other
+// than the inbox, and of what silences held back on any channel. Those
+// waiting are tried by a worker until they are sent, fail for good or run
+// out of attempts.
+const (
+	statusPending  = "pending"
+	statusSent     = "sent"
+	statusFailed   = "failed"
+	statusSilenced = "silenced"
+
+	channelInbox = "inbox"
+
+	deliveriesFileName = "deliveries.json"
+	channelPath        = "/_kigumi/cap/notify-channel.v1@%s/channel"
+	deliverPath        = "/_kigumi/cap/notify-channel.v1@%s/deliveries"
+	providersPath      = "/_kigumi/providers/notify-channel.v1"
+
+	channelsTTL   = time.Minute
+	firstBackoff  = 30 * time.Second
+	maxBackoff    = time.Hour
+	workEvery     = 2 * time.Second
+	workParallel  = 4
+	leaseFor      = time.Minute // a delivery being tried is not picked again for this long
+	deliverWithin = 15 * time.Second
+)
+
+// payload is a notification as a channel gets it (notify-channel.v1).
+type payload struct {
+	ID         string            `json:"id"`
+	Plugin     string            `json:"plugin"`
+	Topic      string            `json:"topic"`
+	TopicTitle string            `json:"topicTitle,omitempty"`
+	Title      string            `json:"title"`
+	Body       string            `json:"body,omitempty"`
+	URL        string            `json:"url,omitempty"`
+	Severity   string            `json:"severity"`
+	At         time.Time         `json:"at"`
+	Reason     reason            `json:"reason"`
+	Labels     map[string]string `json:"labels,omitempty"`
+	Required   bool              `json:"required,omitempty"`
+}
+
+// address is who a delivery is for, with what the channel needs.
+type address struct {
+	Ref         string `json:"ref"`
+	Name        string `json:"name,omitempty"`
+	Email       string `json:"email,omitempty"`
+	Destination string `json:"destination,omitempty"`
+}
+
+type delivery struct {
+	ID       string    `json:"id"`
+	Channel  string    `json:"channel"`            // inbox, email, webhook, ...
+	Provider string    `json:"provider,omitempty"` // the channel's plugin
+	To       address   `json:"to"`
+	Payload  payload   `json:"notification"`
+	Status   string    `json:"status"`
+	Silence  string    `json:"silence,omitempty"`
+	Attempts int       `json:"attempts"`
+	Next     time.Time `json:"nextAttemptAt,omitzero"`
+	Error    string    `json:"error,omitempty"`
+	Message  string    `json:"message,omitempty"`
+	Created  time.Time `json:"createdAt"`
+	Updated  time.Time `json:"updatedAt"`
+}
+
+// deliveryLog keeps the deliveries in deliveries.json, newest first.
+type deliveryLog struct {
+	path string
+
+	mu   sync.Mutex
+	list []*delivery
+}
+
+func openDeliveries(dir string) (*deliveryLog, error) {
+	l := &deliveryLog{path: filepath.Join(dir, deliveriesFileName)}
+	b, err := os.ReadFile(l.path)
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		return l, nil
+	case err != nil:
+		return nil, err
+	}
+	if err := json.Unmarshal(b, &l.list); err != nil {
+		return nil, fmt.Errorf("%s: %v", l.path, err)
+	}
+	return l, nil
+}
+
+func (l *deliveryLog) saveLocked() error {
+	b, err := json.Marshal(l.list)
+	if err != nil {
+		return err
+	}
+	return writePrivate(l.path, b)
+}
+
+// add records ds, keeping at most max (waiting ones are never dropped).
+func (l *deliveryLog) add(ds []*delivery, max int) error {
+	if len(ds) == 0 {
+		return nil
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	was := l.list
+	l.list = append(slices.Clone(ds), l.list...)
+	l.trimLocked(max)
+	if err := l.saveLocked(); err != nil {
+		l.list = was
+		return err
+	}
+	return nil
+}
+
+func (l *deliveryLog) trimLocked(max int) {
+	for i := len(l.list) - 1; i >= 0 && len(l.list) > max; i-- {
+		if l.list[i].Status != statusPending {
+			l.list = slices.Delete(l.list, i, i+1)
+		}
+	}
+}
+
+// due leases up to n waiting deliveries whose time has come, answering
+// copies.
+func (l *deliveryLog) due(now time.Time, n int) []delivery {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	var out []delivery
+	for i := len(l.list) - 1; i >= 0 && len(out) < n; i-- {
+		d := l.list[i]
+		if d.Status == statusPending && !now.Before(d.Next) {
+			d.Next = now.Add(leaseFor)
+			out = append(out, *d)
+		}
+	}
+	return out
+}
+
+// update applies f to delivery id and saves.
+func (l *deliveryLog) update(id string, f func(*delivery)) (delivery, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for _, d := range l.list {
+		if d.ID == id {
+			was := *d
+			f(d)
+			if err := l.saveLocked(); err != nil {
+				*d = was
+				return was, err
+			}
+			return *d, nil
+		}
+	}
+	return delivery{}, errNotFound
+}
+
+// expire forgets deliveries done before cut.
+func (l *deliveryLog) expire(cut time.Time) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	n := len(l.list)
+	l.list = slices.DeleteFunc(l.list, func(d *delivery) bool { return d.Status != statusPending && d.Updated.Before(cut) })
+	if len(l.list) == n {
+		return nil
+	}
+	return l.saveLocked()
+}
+
+// page answers the deliveries match selects, newest first, from after
+// (an id; "" for the start), at most limit, and the id to go on from.
+func (l *deliveryLog) page(match func(*delivery) bool, after string, limit int) ([]delivery, string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	var out []delivery
+	started := after == ""
+	for _, d := range l.list {
+		if !started {
+			started = d.ID == after
+			continue
+		}
+		if !match(d) {
+			continue
+		}
+		if len(out) == limit {
+			return out, out[len(out)-1].ID
+		}
+		out = append(out, *d)
+	}
+	return out, ""
+}
+
+// backoff is how long to wait before try attempts+1: doubling from
+// firstBackoff up to maxBackoff, with a tenth either way so retries of a
+// burst spread out.
+func backoff(attempts int) time.Duration {
+	d := firstBackoff << min(attempts-1, 10)
+	d = min(d, maxBackoff)
+	return d + time.Duration((rand.Float64()*0.2-0.1)*float64(d))
+}
+
+// ---- channels ----
+
+// channel is a channel plugin (notify-channel.v1) as it describes itself.
+type channel struct {
+	Plugin       string        `json:"plugin"`
+	ID           string        `json:"id"`
+	Title        string        `json:"title"`
+	Address      string        `json:"address"`
+	Destinations []destination `json:"destinations,omitempty"`
+}
+
+type destination struct {
+	Name  string `json:"name"`
+	Title string `json:"title,omitempty"`
+}
+
+// channelCache holds the channels core's providers of notify-channel.v1
+// describe, fetched again after channelsTTL.
+type channelCache struct {
+	s *server
+
+	mu      sync.Mutex
+	list    []channel
+	fetched time.Time
+}
+
+// all answers the channels, in kigumi.yml order; the first of an id wins.
+func (c *channelCache) all(ctx context.Context) []channel {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.list != nil && c.s.now().Sub(c.fetched) < channelsTTL {
+		return c.list
+	}
+	var providers struct {
+		Items []struct{ Name string } `json:"items"`
+	}
+	if _, err := c.s.coreGet(ctx, providersPath, &providers); err != nil {
+		var ce *coreError
+		if !errors.As(err, &ce) || ce.status != http.StatusNotFound {
+			slog.Warn("cannot list the notification channels", "err", err)
+		}
+		if c.list == nil {
+			return nil
+		}
+		return c.list
+	}
+	list := []channel{}
+	seen := map[string]bool{}
+	for _, p := range providers.Items {
+		var ch channel
+		if _, err := c.s.coreGet(ctx, fmt.Sprintf(channelPath, p.Name), &ch); err != nil {
+			slog.Warn("cannot ask a notification channel what it is", "plugin", p.Name, "err", err)
+			continue
+		}
+		if seen[ch.ID] || (ch.Address != "email" && ch.Address != "destination") {
+			continue
+		}
+		seen[ch.ID] = true
+		ch.Plugin = p.Name
+		list = append(list, ch)
+	}
+	c.list, c.fetched = list, c.s.now()
+	return list
+}
+
+// byAddress answers the first channel delivering to address kind, if any.
+func byAddress(chs []channel, kind string) (channel, bool) {
+	for _, ch := range chs {
+		if ch.Address == kind {
+			return ch, true
+		}
+	}
+	return channel{}, false
+}
+
+// ---- the worker ----
+
+// work tries due deliveries every workEvery until ctx ends.
+func (s *server) work(ctx context.Context) {
+	t := time.NewTicker(workEvery)
+	defer t.Stop()
+	sem := make(chan struct{}, workParallel)
+	var wg sync.WaitGroup
+	defer wg.Wait()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+		for _, d := range s.deliveries.due(s.now(), 50) {
+			sem <- struct{}{}
+			wg.Add(1)
+			go func() {
+				defer func() { <-sem; wg.Done() }()
+				s.attempt(ctx, d)
+			}()
+		}
+	}
+}
+
+// attempt tries delivery d once and records how it went.
+func (s *server) attempt(ctx context.Context, d delivery) {
+	ctx, cancel := context.WithTimeout(ctx, deliverWithin)
+	defer cancel()
+	msg, retryAfter, err := s.post(ctx, d)
+	tries := s.config().DeliveryAttempts
+	now := s.now()
+	updated, uerr := s.deliveries.update(d.ID, func(x *delivery) {
+		x.Attempts++
+		x.Updated = now
+		x.Message = msg
+		var perm *permanent
+		switch {
+		case err == nil:
+			x.Status, x.Error, x.Next = statusSent, "", time.Time{}
+		case errors.As(err, &perm) || x.Attempts >= tries:
+			x.Status, x.Error, x.Next = statusFailed, err.Error(), time.Time{}
+		default:
+			x.Error = err.Error()
+			x.Next = now.Add(max(backoff(x.Attempts), retryAfter))
+		}
+	})
+	if uerr != nil {
+		slog.Error("cannot save the deliveries", "err", uerr)
+		return
+	}
+	if updated.Status == statusFailed {
+		slog.Warn("notification delivery failed", "audit", true, "delivery", d.ID, "channel", d.Channel, "to", d.To.Ref, "attempts", updated.Attempts, "err", updated.Error)
+	}
+}
+
+// permanent is a channel saying a delivery will never go through.
+type permanent struct{ msg string }
+
+func (e *permanent) Error() string { return e.msg }
+
+// post hands d to its channel plugin.
+func (s *server) post(ctx context.Context, d delivery) (msg string, retryAfter time.Duration, err error) {
+	body, _ := json.Marshal(map[string]any{"id": d.ID, "attempt": d.Attempts + 1, "to": d.To, "notification": d.Payload})
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.core+fmt.Sprintf(deliverPath, d.Provider), bytes.NewReader(body))
+	if err != nil {
+		return "", 0, err
+	}
+	req.Header.Set("Authorization", "Bearer "+s.coreTok)
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := s.client.Do(req)
+	if err != nil {
+		return "", 0, err
+	}
+	defer resp.Body.Close()
+	var out struct {
+		Message string                         `json:"message"`
+		Error   struct{ Code, Message string } `json:"error"`
+	}
+	json.NewDecoder(io.LimitReader(resp.Body, maxBodyBytes)).Decode(&out)
+	if resp.StatusCode == http.StatusAccepted {
+		return out.Message, 0, nil
+	}
+	if secs, err := strconv.Atoi(resp.Header.Get("Retry-After")); err == nil && secs > 0 {
+		retryAfter = min(time.Duration(secs)*time.Second, maxBackoff)
+	}
+	why := strings.TrimSpace(fmt.Sprintf("%d %s: %s", resp.StatusCode, out.Error.Code, out.Error.Message))
+	switch c := resp.StatusCode; {
+	case c == http.StatusNotFound && out.Error.Code == "capability_not_found":
+		// The channel's plugin is gone; it may come back.
+		return "", retryAfter, errors.New(why)
+	case c >= 400 && c < 500 && c != http.StatusRequestTimeout && c != http.StatusTooManyRequests:
+		return "", 0, &permanent{why}
+	}
+	return "", retryAfter, errors.New(why)
+}

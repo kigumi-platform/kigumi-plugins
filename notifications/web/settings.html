@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Notification settings</title>
+<link rel="stylesheet" href="/_kigumi/ui/kit.css">
+<script type="module" blocking="render" src="/_kigumi/ui/shell.js"></script>
+<script type="module" src="../assets/settings.js"></script>
+<style>
+  [hidden] { display: none !important; }
+  .lede { margin-top: -0.25rem; max-width: 46rem; }
+  section { margin: 0 0 2rem; }
+  section > h2 { margin: 0 0 .25rem; font-size: 1.05rem; }
+  section > p { margin: 0 0 .75rem; max-width: 46rem; }
+  td.check, th.check { width: 5.5rem; text-align: center; }
+  .topic-title { font-weight: 500; }
+  .topic-desc { font-size: .8rem; }
+  .groups { display: grid; gap: .75rem; }
+  .group { padding: .9rem 1rem; }
+  .group h3 { margin: 0 0 .5rem; font-size: .95rem; display: flex; gap: .5rem; align-items: baseline; flex-wrap: wrap; }
+  .group form { display: grid; gap: .8rem; }
+  .group fieldset { margin: 0; padding: 0; border: 0; min-width: 0; }
+  .group legend { padding: 0; margin: 0 0 .3rem; font-size: .8rem; color: var(--k-muted); }
+  .choices { display: flex; flex-wrap: wrap; gap: .35rem 1rem; }
+  .choices label, label.inline { display: inline-flex; gap: .4rem; align-items: center; font-size: .875rem; color: var(--k-fg); }
+  .group select { max-width: 14rem; }
+  .group .foot { display: flex; gap: .75rem; align-items: center; flex-wrap: wrap; font-size: .8rem; }
+  .per-topic { margin-top: .4rem; font-size: .875rem; }
+  .per-topic > summary { cursor: pointer; color: var(--k-muted); }
+  .per-topic .rows { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .35rem .75rem; align-items: center; margin-top: .5rem; }
+  .per-topic select { padding: .25rem .4rem; font-size: .8rem; }
+</style>
+</head>
+<body>
+<kigumi-shell>
+  <main id="app">
+    <div class="k-title"><h1>Notifications</h1></div>
+    <nav class="k-tabs" id="tabs" aria-label="Notifications"></nav>
+    <section>
+      <h2>Topics</h2>
+      <p class="k-muted">Where each topic reaches you. Email goes only for what is sent to you by name, to the address in your catalog profile; a group that wants email has its own. Required topics reach you whatever you choose.</p>
+      <table>
+        <thead><tr><th>Topic</th><th class="check">Inbox</th><th class="check" id="email-head">Email</th></tr></thead>
+        <tbody id="topics"></tbody>
+      </table>
+      <p class="k-muted" id="no-email" hidden>No email channel is installed, so only the inbox is there.</p>
+    </section>
+    <section id="mine" hidden>
+      <h2>From your groups</h2>
+      <p class="k-muted">Your inbox copy of what is sent to a group you are in, as the group has it unless you choose otherwise. Turning a topic off above turns it off here too.</p>
+      <div class="groups" id="my-groups"></div>
+    </section>
+    <section id="group-settings" hidden>
+      <h2>Group settings</h2>
+      <p class="k-muted">What each group takes, and where it goes besides its members' inboxes. Required topics reach every channel whatever a group takes.</p>
+      <div class="groups" id="groups"></div>
+    </section>
+  </main>
+</kigumi-shell>
+</body>
+</html>
