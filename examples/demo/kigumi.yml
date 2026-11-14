@@ -64,6 +64,9 @@ plugins:
   - name: auth-token             # personal API tokens, made under API tokens in the user menu; no sign-in page
     run: ../../auth-token/bin/auth-token
 
+  - name: notifications          # the notifications hub: plugins send, each person's inbox in the user menu
+    run: ../../notifications/bin/notifications
+
   - name: auth-guest             # last, so a real session always wins over a guest cookie
     run: ../../auth-guest/bin/auth-guest
     config:

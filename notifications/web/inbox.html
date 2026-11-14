@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Notifications</title>
+<link rel="stylesheet" href="/_kigumi/ui/kit.css">
+<script type="module" blocking="render" src="/_kigumi/ui/shell.js"></script>
+<script type="module" src="assets/inbox.js"></script>
+<style>
+  [hidden] { display: none !important; }
+  .lede { margin-top: -0.25rem; max-width: 46rem; }
+  /* Filters in a panel beside the list on wide screens, a collapsed
+     "Filters" block above it on narrow ones, as the catalog's. */
+  .inbox { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--k-gap); align-items: start; }
+  .inbox-main { min-width: 0; }
+  .filters { min-width: 0; padding: .55rem .9rem; background: var(--k-surface); border: 1px solid var(--k-line); border-radius: var(--k-radius); }
+  .filters > summary { cursor: pointer; font-size: .875rem; font-weight: 500; }
+  .filters form { display: grid; gap: .7rem; margin: .7rem 0 .35rem; }
+  .filters label { min-width: 0; font-size: .8rem; color: var(--k-muted); }
+  .filters select { width: 100%; min-width: 0; padding: .35rem .5rem; font-size: .875rem; }
+  .filter-actions { font-size: .875rem; }
+  @media (min-width: 900px) {
+    .inbox { grid-template-columns: 14.5rem minmax(0, 1fr); }
+    .filters { padding: .9rem; position: sticky; top: calc(var(--k-shell-bar, 0px) + var(--k-gap));
+      max-height: calc(100dvh - var(--k-shell-bar, 0px) - 2 * var(--k-gap)); overflow-y: auto; }
+    .filters > summary { cursor: default; pointer-events: none; list-style: none; color: var(--k-muted);
+      font-size: .75rem; letter-spacing: .04em; text-transform: uppercase; }
+    .filters > summary::-webkit-details-marker { display: none; }
+    .filters::details-content { display: block; content-visibility: visible; }
+  }
+  #list { display: grid; gap: 0.5rem; }
+  .note { display: grid; grid-template-columns: auto 1fr auto; gap: 0.75rem; align-items: start; padding: 0.85rem 1rem; }
+  .note::before { content: ""; width: 0.5rem; height: 0.5rem; margin-top: 0.45rem; border-radius: 50%; background: transparent; }
+  .note.unread::before { background: var(--k-primary); }
+  .note.unread.warning::before { background: var(--k-warning); }
+  .note.unread.danger::before { background: var(--k-danger); }
+  .note .title { font-weight: 600; margin: 0; overflow-wrap: anywhere; }
+  .note.read .title { font-weight: 500; }
+  .note .body { margin: 0.25rem 0 0; white-space: pre-line; overflow-wrap: anywhere; }
+  .note .meta { margin: 0.35rem 0 0; font-size: 0.8rem; }
+  .note .actions { display: flex; gap: 0.25rem; }
+  .note .actions button { padding: 0.3rem 0.6rem; min-height: 0; font-size: 0.8rem; }
+</style>
+</head>
+<body>
+<kigumi-shell>
+  <main id="app">
+    <div class="k-title">
+      <h1>Notifications</h1>
+      <button type="button" class="secondary" id="read-all" hidden>Mark all read</button>
+    </div>
+    <p class="k-muted lede">What kigumi and its plugins tell you, such as that an API token of yours expires soon. They stay here for a while, read or not.</p>
+    <div class="inbox">
+      <details class="filters">
+        <summary>Filters</summary>
+        <form id="filter">
+          <label>Status <select name="status"></select></label>
+          <label>Severity <select name="severity"></select></label>
+          <label>From <select name="plugin"></select></label>
+          <label>Topic <select name="topic"></select></label>
+          <label>Reached you <select name="via"></select></label>
+          <div class="filter-actions"><a href="./" id="clear" hidden>Clear filters</a></div>
+        </form>
+      </details>
+      <div class="inbox-main">
+        <form class="k-toolbar" id="search">
+          <input type="search" name="q" placeholder="Search title and text" aria-label="Search" autocomplete="off">
+        </form>
+        <div id="list" aria-live="polite"></div>
+        <p class="k-muted" id="empty" hidden></p>
+      </div>
+    </div>
+  </main>
+</kigumi-shell>
+</body>
+</html>

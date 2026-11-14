@@ -16,6 +16,7 @@ bin/
 /*/docs-source-fs
 /*/docs-source-git
 /*/diagram-d2
+/*/notifications
 /docs/docs
 /*/permission-rbac
 /*/ui-shell

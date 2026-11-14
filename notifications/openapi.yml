@@ -1,0 +1,111 @@
+openapi: 3.1.0
+info:
+  title: notifications
+  version: 0.1.0
+  description: >
+    The plugin's own API, under `/api<mount>` (`/api/notifications` by
+    default), which its inbox page calls: the signed-in user's
+    notifications, to mark read and dismiss. Everyone sees only their own;
+    guests and service accounts have none. Calls that change something must
+    come from this site's own pages (`Sec-Fetch-Site` or `Origin`) or from
+    outside a browser. Plugins send notifications through the notify.v1
+    capability, and the shell's bell reads inbox.v1.
+paths:
+  /notifications:
+    get:
+      operationId: listNotifications
+      summary: Your notifications
+      description: Every notification in the caller's inbox, newest first, and how many are unread.
+      responses:
+        "200":
+          description: The inbox.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, unread]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/Notification" }
+                  unread: { type: integer }
+        "401": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+  /notifications/read:
+    post:
+      operationId: markNotificationsRead
+      summary: Mark notifications read
+      description: Marks the caller's notifications with the ids read, or all of them; ids that are not theirs are skipped.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                ids:
+                  type: array
+                  maxItems: 100
+                  items: { type: string }
+                all: { type: boolean }
+      responses:
+        "200": { $ref: "#/components/responses/Unread" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+  /notifications/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    delete:
+      operationId: dismissNotification
+      summary: Dismiss a notification
+      description: Removes it from the caller's inbox; one that is not theirs, or is gone, changes nothing.
+      responses:
+        "200": { $ref: "#/components/responses/Unread" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+components:
+  responses:
+    Unread:
+      description: Done; how many are unread now.
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [unread]
+            properties:
+              unread: { type: integer }
+    Error:
+      description: An error.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+  schemas:
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code: { type: string, examples: [unauthenticated, bad_request, cross_origin, unavailable] }
+            message: { type: string }
+    Notification:
+      type: object
+      required: [id, plugin, topic, title, severity, read, at]
+      properties:
+        id: { type: string }
+        plugin: { type: string, description: The plugin that sent it. }
+        topic: { type: string, description: The sender's topic id. }
+        topicTitle: { type: string, description: The topic's name for people, while its plugin declares it. }
+        title: { type: string }
+        body: { type: string, description: Plain text. }
+        link: { type: string, description: A path on this site. }
+        severity: { type: string, enum: [info, warning, danger] }
+        via: { type: string, description: The group it reached the caller through; left out when it named them. }
+        read: { type: boolean }
+        at: { type: string, format: date-time, description: When it was sent, or last replaced. }

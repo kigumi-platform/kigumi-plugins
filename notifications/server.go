@@ -1,0 +1,290 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"strings"
+	"sync"
+	"time"
+)
+
+// defaultPluginName is the plugin's name unless core configures another
+// (KIGUMI_PLUGIN_NAME).
+const defaultPluginName = "notifications"
+
+const (
+	pluginVersion = "0.1.0"
+	defaultMount  = "/notifications"
+	maxBodyBytes  = 64 << 10
+
+	defaultRetentionDays  = 90
+	defaultMaxPerUser     = 500
+	defaultMaxRecipients  = 1000
+	defaultSendsPerMinute = 60
+	maxDays               = 366
+
+	// expireEvery is how often notifications older than retentionDays are
+	// forgotten.
+	expireEvery = time.Hour
+	day         = 24 * time.Hour
+)
+
+type config struct {
+	RetentionDays  int
+	MaxPerUser     int
+	MaxRecipients  int
+	SendsPerMinute int
+}
+
+type server struct {
+	name     string // the configured plugin name
+	token    [sha256.Size]byte
+	store    *store
+	verifier *verifier
+	core     string // core's local URL
+	coreTok  string // the plugin's token, for calls to core
+	client   *http.Client
+	now      func() time.Time
+	mux      *http.ServeMux
+	topics   *topicCache
+	limiter  *limiter
+
+	mu  sync.RWMutex
+	cfg *config
+}
+
+// newServer opens the inboxes in dataDir. core is core's local URL, for
+// its identity keys, the topics and the catalog.
+func newServer(name, token, dataDir, core string) (*server, error) {
+	st, err := openStore(dataDir)
+	if err != nil {
+		return nil, err
+	}
+	core = strings.TrimRight(core, "/")
+	client := &http.Client{Timeout: 5 * time.Second}
+	s := &server{
+		name:     name,
+		token:    sha256.Sum256([]byte(token)),
+		store:    st,
+		verifier: &verifier{keys: newKeyStore(core+jwksPathOnCore, client), audience: name},
+		core:     core,
+		coreTok:  token,
+		client:   client,
+		now:      time.Now,
+		cfg:      &config{RetentionDays: defaultRetentionDays, MaxPerUser: defaultMaxPerUser, MaxRecipients: defaultMaxRecipients, SendsPerMinute: defaultSendsPerMinute},
+	}
+	s.topics = &topicCache{s: s}
+	s.limiter = &limiter{buckets: map[string]*bucket{}}
+	s.mux = http.NewServeMux()
+	s.mux.HandleFunc("GET /_kigumi/manifest", s.handleManifest)
+	s.mux.HandleFunc("GET /_kigumi/health", s.handleHealth)
+	s.mux.HandleFunc("PUT /_kigumi/config", s.handleConfig)
+	s.mux.HandleFunc("POST "+sendPath, s.handleSend)
+	s.mux.HandleFunc("GET "+inboxPath, s.handleInbox)
+	s.mux.HandleFunc("POST "+inboxReadPath, s.handleInboxRead)
+	s.mux.HandleFunc("/", s.serveUI)
+	return s, nil
+}
+
+// ServeHTTP checks the bearer token on every request before routing.
+func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if !s.tokenOK(r) {
+		w.Header().Set("WWW-Authenticate", "Bearer")
+		writeError(w, http.StatusUnauthorized, "unauthorized", "missing or invalid plugin token")
+		return
+	}
+	s.mux.ServeHTTP(w, r)
+}
+
+func (s *server) tokenOK(r *http.Request) bool {
+	h := r.Header.Get("Authorization")
+	const prefix = "Bearer "
+	if len(h) <= len(prefix) || !strings.EqualFold(h[:len(prefix)], prefix) {
+		return false
+	}
+	got := sha256.Sum256([]byte(h[len(prefix):]))
+	return subtle.ConstantTimeCompare(got[:], s.token[:]) == 1
+}
+
+func writeJSON(w http.ResponseWriter, code int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(code)
+	json.NewEncoder(w).Encode(v)
+}
+
+func writeError(w http.ResponseWriter, code int, errCode, msg string) {
+	writeJSON(w, code, map[string]any{"error": map[string]string{"code": errCode, "message": msg}})
+}
+
+// ---- config ----
+
+func parseConfig(raw []byte) (*config, error) {
+	var in struct {
+		RetentionDays  *int `json:"retentionDays"`
+		MaxPerUser     *int `json:"maxPerUser"`
+		MaxRecipients  *int `json:"maxRecipients"`
+		SendsPerMinute *int `json:"sendsPerMinute"`
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&in); err != nil {
+		return nil, fmt.Errorf("invalid config: %w", err)
+	}
+	if dec.More() {
+		return nil, errors.New("invalid config: trailing data")
+	}
+	c := &config{RetentionDays: defaultRetentionDays, MaxPerUser: defaultMaxPerUser, MaxRecipients: defaultMaxRecipients, SendsPerMinute: defaultSendsPerMinute}
+	for _, o := range []struct {
+		v        *int
+		to       *int
+		name     string
+		min, max int
+	}{
+		{in.RetentionDays, &c.RetentionDays, "retentionDays", 1, maxDays},
+		{in.MaxPerUser, &c.MaxPerUser, "maxPerUser", 10, 5000},
+		{in.MaxRecipients, &c.MaxRecipients, "maxRecipients", 1, 10000},
+		{in.SendsPerMinute, &c.SendsPerMinute, "sendsPerMinute", 1, 6000},
+	} {
+		if o.v == nil {
+			continue
+		}
+		if *o.v < o.min || *o.v > o.max {
+			return nil, fmt.Errorf("invalid %s %d: want %d to %d", o.name, *o.v, o.min, o.max)
+		}
+		*o.to = *o.v
+	}
+	return c, nil
+}
+
+// applyConfig validates raw and makes it current; an invalid one changes
+// nothing.
+func (s *server) applyConfig(raw []byte) error {
+	c, err := parseConfig(raw)
+	if err != nil {
+		return err
+	}
+	s.mu.Lock()
+	s.cfg = c
+	s.mu.Unlock()
+	return nil
+}
+
+func (s *server) config() *config {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.cfg
+}
+
+func (s *server) handleConfig(w http.ResponseWriter, r *http.Request) {
+	raw, err := io.ReadAll(io.LimitReader(r.Body, maxBodyBytes))
+	if err == nil {
+		err = s.applyConfig(raw)
+	}
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_config", err.Error())
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *server) handleHealth(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+func (s *server) handleManifest(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, s.manifest())
+}
+
+// manifest is the plugin manifest core fetches from /_kigumi/manifest.
+func (s *server) manifest() map[string]any {
+	return map[string]any{
+		"apiVersion":  "kigumi/v1",
+		"name":        s.name,
+		"version":     pluginVersion,
+		"description": "Notifications: other plugins send people notifications, and each person's inbox keeps them",
+		"title":       "Notifications",
+		"provides":    []string{"notify.v1", "inbox.v1"},
+		// The catalog says who is in a group.
+		"optional": []string{"catalog.v1"},
+		"mount":    defaultMount,
+		"ui": map[string]any{
+			"entry": "/",
+			"menu":  []map[string]any{{"label": "Notifications", "path": "/", "icon": "bell", "order": 40}},
+		},
+		"api": map[string]any{"openapi": "/openapi.yml"},
+		"configSchema": map[string]any{
+			"type":                 "object",
+			"additionalProperties": false,
+			"properties": map[string]any{
+				"retentionDays": map[string]any{"type": "integer", "minimum": 1, "maximum": maxDays, "default": defaultRetentionDays,
+					"description": "How many days a notification stays in an inbox, read or not"},
+				"maxPerUser": map[string]any{"type": "integer", "minimum": 10, "maximum": 5000, "default": defaultMaxPerUser,
+					"description": "How many notifications one inbox keeps; the oldest go first"},
+				"maxRecipients": map[string]any{"type": "integer", "minimum": 1, "maximum": 10000, "default": defaultMaxRecipients,
+					"description": "How many people one notification may go to, once groups are counted by their members"},
+				"sendsPerMinute": map[string]any{"type": "integer", "minimum": 1, "maximum": 6000, "default": defaultSendsPerMinute,
+					"description": "How many notifications each plugin may send a minute, in bursts of as many"},
+			},
+		},
+	}
+}
+
+// run forgets notifications older than retentionDays every interval until
+// ctx ends.
+func (s *server) run(ctx context.Context, interval time.Duration) {
+	t := time.NewTicker(interval)
+	defer t.Stop()
+	for {
+		if err := s.store.expire(s.now().Add(-time.Duration(s.config().RetentionDays) * day)); err != nil {
+			slog.Error("cannot save the inboxes after forgetting old notifications", "err", err)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+	}
+}
+
+// coreGet fetches path from core, as the plugin, into v. It answers the
+// status core gave when it is not 200.
+func (s *server) coreGet(ctx context.Context, path string, v any) (int, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.core+path, nil)
+	if err != nil {
+		return 0, err
+	}
+	req.Header.Set("Authorization", "Bearer "+s.coreTok)
+	resp, err := s.client.Do(req)
+	if err != nil {
+		return 0, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		var e struct {
+			Error struct{ Code string } `json:"error"`
+		}
+		json.NewDecoder(io.LimitReader(resp.Body, maxBodyBytes)).Decode(&e)
+		return resp.StatusCode, &coreError{path, resp.StatusCode, e.Error.Code}
+	}
+	return resp.StatusCode, json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(v)
+}
+
+// coreError is a call to core that did not answer 200.
+type coreError struct {
+	path   string
+	status int
+	code   string
+}
+
+func (e *coreError) Error() string {
+	return fmt.Sprintf("GET %s: status %d %s", e.path, e.status, e.code)
+}
