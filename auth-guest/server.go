@@ -15,6 +15,8 @@ import (
 	"sync"
 	"time"
 	"unicode/utf8"
+
+	"kigumi.sadman.xyz/kigumi/spec"
 )
 
 // defaultPluginName is the plugin's name unless core configures another
@@ -32,10 +34,6 @@ const (
 	modeOptional = "optional"
 	modeAuto     = "auto"
 )
-
-// icons are the names an icon may have: those in the shell's sprite.
-var icons = []string{"home", "list", "shield", "users", "user", "settings", "box", "book", "code",
-	"database", "git-branch", "rocket", "chart", "key", "lock", "search", "server", "cloud", "file", "layers"}
 
 type config struct {
 	Mode         string
@@ -132,7 +130,7 @@ func parseConfig(raw []byte) (*config, error) {
 		c.Label = *in.Label
 	}
 	if in.Icon != nil {
-		if !slices.Contains(icons, *in.Icon) {
+		if !slices.Contains(spec.Icons, *in.Icon) {
 			return nil, errors.New("invalid icon: want a name from the shell's sprite")
 		}
 		c.Icon = *in.Icon
@@ -219,7 +217,7 @@ func (s *server) manifest() map[string]any {
 			"properties": map[string]any{
 				"mode":         map[string]any{"type": "string", "enum": []string{modeOptional, modeAuto}, "default": modeOptional, "description": "optional: guest only after choosing it; auto: everyone not signed in is a guest"},
 				"label":        map[string]any{"type": "string", "minLength": 1, "maxLength": 64, "default": defaultLabel, "description": "Text of the guest button on the sign-in chooser"},
-				"icon":         map[string]any{"type": "string", "enum": icons, "default": defaultIcon, "description": "Icon of this login on the sign-in chooser"},
+				"icon":         map[string]any{"type": "string", "enum": spec.Icons, "default": defaultIcon, "description": "Icon of this login on the sign-in chooser"},
 				"sessionTTL":   map[string]any{"type": "string", "default": "12h", "description": "How long the guest cookie lasts (mode optional), as a Go duration"},
 				"secureCookie": map[string]any{"type": "boolean", "default": false, "description": "Mark the guest cookie Secure; set true behind HTTPS"},
 			},

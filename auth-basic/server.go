@@ -18,6 +18,8 @@ import (
 	"unicode/utf8"
 
 	"golang.org/x/crypto/bcrypt"
+
+	"kigumi.sadman.xyz/kigumi/spec"
 )
 
 // defaultPluginName is the plugin's name unless core configures another
@@ -35,10 +37,6 @@ const (
 	defaultIcon  = "lock"
 	maxBodyBytes = 1 << 20
 )
-
-// icons are the names an icon may have: those in the shell's sprite.
-var icons = []string{"home", "list", "shield", "users", "user", "settings", "box", "book", "code",
-	"database", "git-branch", "rocket", "chart", "key", "lock", "search", "server", "cloud", "file", "layers"}
 
 type config struct {
 	SessionTTL      time.Duration
@@ -166,7 +164,7 @@ func parseConfig(raw []byte) (*config, error) {
 		c.Label = *in.Label
 	}
 	if in.Icon != nil {
-		if !slices.Contains(icons, *in.Icon) {
+		if !slices.Contains(spec.Icons, *in.Icon) {
 			return nil, errors.New("invalid icon: want a name from the shell's sprite")
 		}
 		c.Icon = *in.Icon
@@ -252,7 +250,7 @@ func (s *server) manifest() map[string]any {
 			"properties": map[string]any{
 				"sessionTTL": map[string]any{"type": "string", "default": "12h", "description": "How long a sign-in lasts at most, as a Go duration, e.g. 12h; core's auth.sessions.maxAge applies too"},
 				"label":      map[string]any{"type": "string", "minLength": 1, "maxLength": 64, "default": defaultLabel, "description": "Text of this login's button on the sign-in chooser"},
-				"icon":       map[string]any{"type": "string", "enum": icons, "default": defaultIcon, "description": "Icon of this login on the sign-in chooser"},
+				"icon":       map[string]any{"type": "string", "enum": spec.Icons, "default": defaultIcon, "description": "Icon of this login on the sign-in chooser"},
 				"addressFailures": map[string]any{"type": "integer", "minimum": 0, "maximum": 10000, "default": defaultAddressFailures,
 					"description": "Failed sign-ins from one address, of any users, within 15 minutes that lock the address out for 15 minutes; 0 for no limit. Stops password spraying. Behind a proxy it needs core's server.trustedProxies"},
 			},

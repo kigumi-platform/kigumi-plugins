@@ -20,6 +20,8 @@ import (
 	"unicode/utf8"
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/authz"
+
+	"kigumi.sadman.xyz/kigumi/spec"
 )
 
 // defaultPluginName is the plugin's name unless core configures another
@@ -47,10 +49,6 @@ const (
 )
 
 var defaultScopes = []string{"openid", "profile", "email"}
-
-// icons are the names an icon may have: those in the shell's sprite.
-var icons = []string{"home", "list", "shield", "users", "user", "settings", "box", "book", "code",
-	"database", "git-branch", "rocket", "chart", "key", "lock", "search", "server", "cloud", "file", "layers"}
 
 type config struct {
 	Issuer        string
@@ -164,7 +162,7 @@ func parseConfig(raw []byte, baseURL string) (*config, error) {
 		c.Label = *in.Label
 	}
 	if in.Icon != nil {
-		if !slices.Contains(icons, *in.Icon) {
+		if !slices.Contains(spec.Icons, *in.Icon) {
 			return nil, errors.New("invalid icon: want a name from the shell's sprite")
 		}
 		c.Icon = *in.Icon
@@ -488,7 +486,7 @@ func (s *server) manifest() map[string]any {
 				"clientSecretFile": str("Path of a file holding the client secret; omit for a public client"),
 				"scopes":           map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "default": defaultScopes, "description": "Scopes to request; must include openid"},
 				"label":            map[string]any{"type": "string", "minLength": 1, "maxLength": 64, "default": defaultLabel, "description": "Text of this login's button on the sign-in chooser"},
-				"icon":             map[string]any{"type": "string", "enum": icons, "default": defaultIcon, "description": "Icon of this login on the sign-in chooser"},
+				"icon":             map[string]any{"type": "string", "enum": spec.Icons, "default": defaultIcon, "description": "Icon of this login on the sign-in chooser"},
 				"usernameClaim":    map[string]any{"type": "string", "minLength": 1, "default": defaultUsernameClaim, "description": "ID token claim used as the kigumi user name"},
 				"usernameDomains":  map[string]any{"type": "array", "maxItems": 50, "items": map[string]any{"type": "string"}, "description": "Domains the username claim must be in, taken off the user name: carol@corp.example is carol. With usernameClaim email, default emailDomains"},
 				"allow": map[string]any{"type": "object", "maxProperties": 20, "description": "Claims a user must have to sign in: claim name to allowed values, any one of which must match, such as hd: [corp.example] for Google or tid: [<tenant id>] for Entra",
