@@ -62,7 +62,7 @@ var (
 		{Ref: "catalog/links", Title: "Links", Width: widthMedium},
 		{Ref: "catalog/subgroups", Title: "Subgroups", Width: widthMedium, kinds: []string{"group"}},
 		{Ref: "catalog/members", Title: "Members", Width: widthFull, kinds: []string{"group"}},
-		{Ref: "catalog/groups", Title: "Groups", Width: widthMedium, kinds: []string{"user"}},
+		{Ref: "catalog/groups", Title: "Groups", Width: widthMedium, kinds: []string{"user", "serviceaccount"}},
 		{Ref: "catalog/owned", Title: "Owned", Width: widthFull, kinds: []string{"user"}},
 		{Ref: "catalog/related", Title: "Relations", Width: widthFull},
 		{Ref: "catalog/spec", Title: "Spec", Width: widthFull},

@@ -226,8 +226,11 @@ func (s *server) serveUI(w http.ResponseWriter, r *http.Request) {
 			v.Relations = append(v.Relations, rv)
 		}
 		v.Subgroups, v.Members = groupRows(x, prefix, e, "parentOf"), groupRows(x, prefix, e, "hasMember")
-		if e.is("User") {
+		switch {
+		case e.is("User"):
 			v.Groups, v.Owned = groupRows(x, prefix, e, "memberOf"), ownedRows(x, v.reads, prefix, e)
+		case e.is("ServiceAccount"):
+			v.Groups = groupRows(x, prefix, e, "memberOf")
 		}
 		v.Origin = originRows(x, v.reads, prefix, e)
 		render(w, http.StatusOK, "entity", v)
@@ -748,7 +751,7 @@ func (v *view) Href(e *Entity) string { return entityHref(v.Prefix, e) }
 
 // knownKinds have their own colour; any other kind is drawn grey.
 var knownKinds = map[string]bool{"component": true, "api": true, "resource": true, "system": true,
-	"domain": true, "group": true, "user": true, "workflow": true, "documentation": true}
+	"domain": true, "group": true, "user": true, "serviceaccount": true, "workflow": true, "documentation": true}
 
 // KindClass is the CSS class that colours an entity of kind.
 func (v *view) KindClass(kind string) string { return kindClass(kind) }

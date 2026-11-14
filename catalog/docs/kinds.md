@@ -1,6 +1,6 @@
 # Entity kinds
 
-The catalog loads nine kinds: the seven Backstage uses, `Workflow` and `Documentation`. This page says what each is for, which `spec` fields mean something, and gives an example. For the file format, refs and relations in general, see the [README](file-format.md).
+The catalog loads ten kinds: the seven Backstage uses, `ServiceAccount`, `Workflow` and `Documentation`. This page says what each is for, which `spec` fields mean something, and gives an example. For the file format, refs and relations in general, see the [README](file-format.md).
 
 The contract for every kind is kigumi's entity schema, [`spec/catalog`](../../../kigumi/spec/catalog) in the kigumi repository: `entity.yml` for what every kind shares and `kinds/<kind>.yml` for each kind's `spec`. The catalog checks the fields that refer to other entities: each must be a ref (a string) or a list of refs to the kinds the tables below name, the first being the kind of a ref that names none. A ref to another kind is left out, with a problem. Every other `spec` field is kept as written, so the `type` and `lifecycle` values listed here are conventions, not a fixed set. Using the common ones keeps catalogs comparable and makes the kind filter and graph easier to read.
 
@@ -44,6 +44,7 @@ The Overview's Links card lists them in order, each with its icon, title and the
 | [Domain](#domain) | A business area that groups systems | cyan |
 | [Group](#group) | A team or other unit of people | pink |
 | [User](#user) | A person | amber |
+| [ServiceAccount](#serviceaccount) | A non-human identity a team owns, such as a CI pipeline | teal |
 | [Workflow](#workflow) | Something people can start: a form, then a run | indigo |
 | [Documentation](#documentation) | A set of documentation pages | lime |
 
@@ -271,4 +272,28 @@ metadata: {name: alice}
 spec:
   profile: {displayName: Alice, email: alice@example.com}
   memberOf: [admins]
+```
+
+## ServiceAccount
+
+A non-human identity, such as a CI pipeline or a bot, that a team owns. It is never a person and never signs in: it acts with API tokens its team's members make for it, as `serviceaccount:<namespace>/<name>`, with the access of its groups (`memberOf`) and whatever policies grant it by name. Declaring it here, through the review your catalog's source has, is what creates it; removing it, or its owner, stops every token it has.
+
+<!-- fields: ServiceAccount -->
+| Field | Type | Description |
+|---|---|---|
+| `type` | text | What it is, by convention, not from a fixed set. Such as `ci`, `bot`, `integration`. |
+| `owner` | ref (`group`) | The team responsible for it, whose members manage its tokens. Required. |
+| `memberOf` | list of refs (`group`) | The groups it is in, whose access it gets. Its owner is not one unless listed. |
+<!-- /fields -->
+
+`owner` is required and is a team, never a person, so the account outlives whoever set it up. Its owner is not one of its groups unless `memberOf` lists it: give it the access the job needs, not the whole team's.
+
+```yaml
+apiVersion: kigumi/v1
+kind: ServiceAccount
+metadata: {name: deploy-bot, description: Deploys payments from CI}
+spec:
+  type: ci
+  owner: dev
+  memberOf: [deployers]
 ```

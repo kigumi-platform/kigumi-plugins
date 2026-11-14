@@ -202,7 +202,7 @@ func TestListKinds(t *testing.T) {
 		byRef[k.Ref] = k
 		refs = append(refs, k.Ref)
 	}
-	if len(refs) != 10 || refs[0] != "component" || refs[9] != "queue.queues.acme.com" {
+	if len(refs) != 11 || refs[0] != "component" || refs[10] != "queue.queues.acme.com" {
 		t.Errorf("kinds %v", refs)
 	}
 	c := byRef["component"]

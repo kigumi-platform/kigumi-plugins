@@ -51,3 +51,14 @@ metadata: {name: carol, description: Product engineer}
 spec:
   profile: {displayName: Carol, email: carol@example.com}
   memberOf: [dev]
+---
+apiVersion: kigumi/v1
+kind: ServiceAccount
+metadata:
+  name: deploy-bot
+  title: Deploy bot
+  description: Runs deploys from CI; the dev team makes and rotates its tokens.
+spec:
+  type: ci
+  owner: dev
+  memberOf: [dev]

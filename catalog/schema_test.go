@@ -100,8 +100,8 @@ func TestKindsDocTables(t *testing.T) {
 		n++
 		return "<!-- fields: " + name + " -->\n" + table + "<!-- /fields -->"
 	})
-	if n != 10 {
-		t.Errorf("%d field tables, want metadata and the nine kinds", n)
+	if n != 11 {
+		t.Errorf("%d field tables, want metadata and the ten kinds", n)
 	}
 	if *update {
 		if err := os.WriteFile(doc, []byte(got), 0o644); err != nil {

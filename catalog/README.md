@@ -48,7 +48,7 @@ spec:
   providesApis: [payments-api]
 ```
 
-Kinds: `Component`, `API`, `Resource`, `System`, `Domain`, `Group`, `User`, `Workflow` and `Documentation`.
+Kinds: `Component`, `API`, `Resource`, `System`, `Domain`, `Group`, `User`, `ServiceAccount`, `Workflow` and `Documentation`.
 
 - [Entity kinds](docs/kinds.md): what each kind is for and its fields
 - [Entity files](docs/file-format.md): refs, short forms and the relations computed from them
