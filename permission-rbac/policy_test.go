@@ -71,57 +71,63 @@ func TestParseValid(t *testing.T) {
 	}
 }
 
+// problemDoc is a document of kind with spec, for parseProblemTests.
+func problemDoc(kind, spec string) string {
+	return "apiVersion: kigumi/v1\nkind: " + kind + "\nmetadata: {name: x}\nspec:\n" + spec
+}
+
+// parseProblemTests are documents ParseDocuments rejects, each with the
+// line and message of its problem; schema_test.go checks the schemas reject
+// those whose problem is in spec.
+var parseProblemTests = []struct {
+	name string
+	doc  string
+	line int // 0 = don't check
+	msg  string
+}{
+	{"unknown kind", "apiVersion: kigumi/v1\nkind: Thing\nmetadata: {name: x}\nspec: {}\n", 2, `unknown kind "Thing"`},
+	{"missing kind", "apiVersion: kigumi/v1\nmetadata: {name: x}\nspec: {}\n", 1, "missing kind"},
+	{"bad apiVersion", "apiVersion: kigumi/v2\nkind: Role\nmetadata: {name: x}\nspec:\n  permissions: [a.b]\n", 1, "unsupported apiVersion"},
+	{"missing apiVersion", "kind: Role\nmetadata: {name: x}\nspec:\n  permissions: [a.b]\n", 1, "missing apiVersion"},
+	{"bad name upper", "apiVersion: kigumi/v1\nkind: Role\nmetadata: {name: Bad}\nspec:\n  permissions: [a.b]\n", 3, "invalid metadata.name"},
+	{"bad name leading dash", "apiVersion: kigumi/v1\nkind: Role\nmetadata: {name: -x}\nspec:\n  permissions: [a.b]\n", 3, "invalid metadata.name"},
+	{"bad name too long", "apiVersion: kigumi/v1\nkind: Role\nmetadata: {name: " + strings.Repeat("a", 64) + "}\nspec:\n  permissions: [a.b]\n", 3, "invalid metadata.name"},
+	{"missing name", "apiVersion: kigumi/v1\nkind: Role\nmetadata: {}\nspec:\n  permissions: [a.b]\n", 0, "missing metadata.name"},
+	{"missing spec", "apiVersion: kigumi/v1\nkind: Role\nmetadata: {name: x}\n", 0, "missing spec"},
+	{"role invalid pattern item line", problemDoc("Role", "  permissions:\n    - a.b\n    - 'a..b'\n"), 7, `invalid permission pattern "a..b"`},
+	{"binding invalid subject item line", problemDoc("RoleBinding", "  role: r\n  subjects:\n    - 'user:default/a'\n    - bob\n"), 8, `invalid subject "bob"`},
+	{"role invalid pattern", problemDoc("Role", "  permissions: [a.b, 'a..b']\n"), 5, `invalid permission pattern "a..b"`},
+	{"role partial wildcard", problemDoc("Role", "  permissions: ['a.*b']\n"), 5, "invalid permission pattern"},
+	{"role single segment", problemDoc("Role", "  permissions: [catalog]\n"), 5, "invalid permission pattern"},
+	{"unknown field top", problemDoc("Role", "  permissions: [a.b]\n") + "extra: 1\n", 6, `unknown field "extra"`},
+	{"unknown field spec", problemDoc("Role", "  permissions: [a.b]\n  nope: 1\n"), 6, `unknown field "nope"`},
+	{"unknown field metadata", "apiVersion: kigumi/v1\nkind: Role\nmetadata:\n  name: x\n  labels: {}\nspec:\n  permissions: [a.b]\n", 5, `unknown field "labels"`},
+	{"unknown field selector", problemDoc("RoleBinding", "  role: r\n  subjects: ['*']\n  resources:\n    colour: red\n"), 8, `unknown field "colour"`},
+	{"binding missing role", problemDoc("RoleBinding", "  subjects: ['*']\n"), 0, "missing role"},
+	{"binding empty subjects", problemDoc("RoleBinding", "  role: r\n  subjects: []\n"), 6, "subjects must not be empty"},
+	{"binding missing subjects", problemDoc("RoleBinding", "  role: r\n"), 0, "missing subjects"},
+	{"short subject alice", problemDoc("RoleBinding", "  role: r\n  subjects: [alice]\n"), 6, `invalid subject "alice"`},
+	{"short subject dev", problemDoc("RoleBinding", "  role: r\n  subjects: ['group:dev']\n"), 6, "invalid subject"},
+	{"bad subject kind", problemDoc("RoleBinding", "  role: r\n  subjects: ['component:default/x']\n"), 6, "invalid subject"},
+	{"empty selector list", problemDoc("RoleBinding", "  role: r\n  subjects: ['*']\n  resources:\n    types: []\n"), 8, "types must not be empty"},
+	{"selector not mapping", problemDoc("RoleBinding", "  role: r\n  subjects: ['*']\n  resources: [a]\n"), 7, "must be a mapping"},
+	{"when not string", problemDoc("RoleBinding", "  role: r\n  subjects: ['*']\n  when: 5\n"), 7, "when must be a string"},
+	{"policy empty rules", problemDoc("Policy", "  rules: []\n"), 5, "rules must not be empty"},
+	{"policy missing rules", problemDoc("Policy", "  {}\n"), 0, "missing rules"},
+	{"rule invalid effect", problemDoc("Policy", "  rules:\n    - effect: permit\n      permissions: [a.b]\n"), 6, `invalid effect "permit"`},
+	{"rule missing effect", problemDoc("Policy", "  rules:\n    - permissions: [a.b]\n"), 0, "missing effect"},
+	{"rule empty permissions", problemDoc("Policy", "  rules:\n    - effect: allow\n      permissions: []\n"), 7, "must not be empty"},
+	{"rule missing permissions", problemDoc("Policy", "  rules:\n    - effect: allow\n"), 0, "missing permissions"},
+	{"rule invalid pattern", problemDoc("Policy", "  rules:\n    - effect: allow\n      permissions: ['Bad.x']\n"), 7, "invalid permission pattern"},
+	{"rule short subject", problemDoc("Policy", "  rules:\n    - effect: allow\n      subjects: [bob]\n      permissions: [a.b]\n"), 7, "invalid subject"},
+	{"rule empty subjects", problemDoc("Policy", "  rules:\n    - effect: allow\n      subjects: []\n      permissions: [a.b]\n"), 7, "subjects must not be empty"},
+	{"rule unknown field", problemDoc("Policy", "  rules:\n    - effect: allow\n      permissions: [a.b]\n      why: no\n"), 8, `unknown field "why"`},
+	{"invalid yaml", "kind: [\n", 0, "invalid YAML"},
+	{"not a mapping", "- a\n- b\n", 1, "document must be a mapping"},
+}
+
 func TestParseProblems(t *testing.T) {
-	hdr := func(kind, spec string) string {
-		return "apiVersion: kigumi/v1\nkind: " + kind + "\nmetadata: {name: x}\nspec:\n" + spec
-	}
-	tests := []struct {
-		name string
-		doc  string
-		line int // 0 = don't check
-		msg  string
-	}{
-		{"unknown kind", "apiVersion: kigumi/v1\nkind: Thing\nmetadata: {name: x}\nspec: {}\n", 2, `unknown kind "Thing"`},
-		{"missing kind", "apiVersion: kigumi/v1\nmetadata: {name: x}\nspec: {}\n", 1, "missing kind"},
-		{"bad apiVersion", "apiVersion: kigumi/v2\nkind: Role\nmetadata: {name: x}\nspec:\n  permissions: [a.b]\n", 1, "unsupported apiVersion"},
-		{"missing apiVersion", "kind: Role\nmetadata: {name: x}\nspec:\n  permissions: [a.b]\n", 1, "missing apiVersion"},
-		{"bad name upper", "apiVersion: kigumi/v1\nkind: Role\nmetadata: {name: Bad}\nspec:\n  permissions: [a.b]\n", 3, "invalid metadata.name"},
-		{"bad name leading dash", "apiVersion: kigumi/v1\nkind: Role\nmetadata: {name: -x}\nspec:\n  permissions: [a.b]\n", 3, "invalid metadata.name"},
-		{"bad name too long", "apiVersion: kigumi/v1\nkind: Role\nmetadata: {name: " + strings.Repeat("a", 64) + "}\nspec:\n  permissions: [a.b]\n", 3, "invalid metadata.name"},
-		{"missing name", "apiVersion: kigumi/v1\nkind: Role\nmetadata: {}\nspec:\n  permissions: [a.b]\n", 0, "missing metadata.name"},
-		{"missing spec", "apiVersion: kigumi/v1\nkind: Role\nmetadata: {name: x}\n", 0, "missing spec"},
-		{"role invalid pattern item line", hdr("Role", "  permissions:\n    - a.b\n    - 'a..b'\n"), 7, `invalid permission pattern "a..b"`},
-		{"binding invalid subject item line", hdr("RoleBinding", "  role: r\n  subjects:\n    - 'user:default/a'\n    - bob\n"), 8, `invalid subject "bob"`},
-		{"role invalid pattern", hdr("Role", "  permissions: [a.b, 'a..b']\n"), 5, `invalid permission pattern "a..b"`},
-		{"role partial wildcard", hdr("Role", "  permissions: ['a.*b']\n"), 5, "invalid permission pattern"},
-		{"role single segment", hdr("Role", "  permissions: [catalog]\n"), 5, "invalid permission pattern"},
-		{"unknown field top", hdr("Role", "  permissions: [a.b]\n") + "extra: 1\n", 6, `unknown field "extra"`},
-		{"unknown field spec", hdr("Role", "  permissions: [a.b]\n  nope: 1\n"), 6, `unknown field "nope"`},
-		{"unknown field metadata", "apiVersion: kigumi/v1\nkind: Role\nmetadata:\n  name: x\n  labels: {}\nspec:\n  permissions: [a.b]\n", 5, `unknown field "labels"`},
-		{"unknown field selector", hdr("RoleBinding", "  role: r\n  subjects: ['*']\n  resources:\n    colour: red\n"), 8, `unknown field "colour"`},
-		{"binding missing role", hdr("RoleBinding", "  subjects: ['*']\n"), 0, "missing role"},
-		{"binding empty subjects", hdr("RoleBinding", "  role: r\n  subjects: []\n"), 6, "subjects must not be empty"},
-		{"binding missing subjects", hdr("RoleBinding", "  role: r\n"), 0, "missing subjects"},
-		{"short subject alice", hdr("RoleBinding", "  role: r\n  subjects: [alice]\n"), 6, `invalid subject "alice"`},
-		{"short subject dev", hdr("RoleBinding", "  role: r\n  subjects: ['group:dev']\n"), 6, "invalid subject"},
-		{"bad subject kind", hdr("RoleBinding", "  role: r\n  subjects: ['component:default/x']\n"), 6, "invalid subject"},
-		{"empty selector list", hdr("RoleBinding", "  role: r\n  subjects: ['*']\n  resources:\n    types: []\n"), 8, "types must not be empty"},
-		{"selector not mapping", hdr("RoleBinding", "  role: r\n  subjects: ['*']\n  resources: [a]\n"), 7, "must be a mapping"},
-		{"when not string", hdr("RoleBinding", "  role: r\n  subjects: ['*']\n  when: 5\n"), 7, "when must be a string"},
-		{"policy empty rules", hdr("Policy", "  rules: []\n"), 5, "rules must not be empty"},
-		{"policy missing rules", hdr("Policy", "  {}\n"), 0, "missing rules"},
-		{"rule invalid effect", hdr("Policy", "  rules:\n    - effect: permit\n      permissions: [a.b]\n"), 6, `invalid effect "permit"`},
-		{"rule missing effect", hdr("Policy", "  rules:\n    - permissions: [a.b]\n"), 0, "missing effect"},
-		{"rule empty permissions", hdr("Policy", "  rules:\n    - effect: allow\n      permissions: []\n"), 7, "must not be empty"},
-		{"rule missing permissions", hdr("Policy", "  rules:\n    - effect: allow\n"), 0, "missing permissions"},
-		{"rule invalid pattern", hdr("Policy", "  rules:\n    - effect: allow\n      permissions: ['Bad.x']\n"), 7, "invalid permission pattern"},
-		{"rule short subject", hdr("Policy", "  rules:\n    - effect: allow\n      subjects: [bob]\n      permissions: [a.b]\n"), 7, "invalid subject"},
-		{"rule empty subjects", hdr("Policy", "  rules:\n    - effect: allow\n      subjects: []\n      permissions: [a.b]\n"), 7, "subjects must not be empty"},
-		{"rule unknown field", hdr("Policy", "  rules:\n    - effect: allow\n      permissions: [a.b]\n      why: no\n"), 8, `unknown field "why"`},
-		{"invalid yaml", "kind: [\n", 0, "invalid YAML"},
-		{"not a mapping", "- a\n- b\n", 1, "document must be a mapping"},
-	}
-	for _, tt := range tests {
+	for _, tt := range parseProblemTests {
 		t.Run(tt.name, func(t *testing.T) {
 			docs, probs := ParseDocuments("f.yaml", []byte(tt.doc))
 			if len(docs) != 0 {

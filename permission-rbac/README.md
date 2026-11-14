@@ -106,6 +106,16 @@ The catalog must load the policy kinds (`extraKinds: [Role, RoleBinding, Policy]
 > [!IMPORTANT]
 > Only list namespaces that few trusted people can write to. Anyone who can create a RoleBinding there can grant themselves access.
 
+### Checking policy files
+
+[`schemas/`](schemas) holds the JSON Schemas of the `spec` of `Role`, `RoleBinding` and `Policy`, kept to what this plugin loads (a test checks both ways). Check policy files in CI, as files or as catalog entities, with:
+
+```sh
+kigumi catalog validate --strict --schemas permission-rbac/schemas policies/
+```
+
+`kigumi catalog schema --schemas permission-rbac/schemas > catalog.schema.json` gives editors the same rules, with descriptions on hover. The schemas cannot check all the plugin does: a CEL `when` that does not compile, or a binding to a role that does not exist, shows only when the plugin loads the files.
+
 ## Configuration
 
 | Key | Default | Description |

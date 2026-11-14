@@ -1,0 +1,24 @@
+$schema: https://json-schema.org/draft/2020-12/schema
+x-kind: Role
+title: Role spec
+description: >
+  A named set of permission patterns that RoleBindings grant. Read by
+  permission-rbac; the catalog loads it with extraKinds.
+type: object
+additionalProperties: false
+properties:
+  permissions:
+    description: >
+      Permission patterns, such as `catalog.entity.read`, `catalog.*` or
+      `*`. Empty, or left out, makes a role that grants nothing by itself,
+      a handle for grants on resources.
+    type: array
+    items: { $ref: "#/$defs/pattern" }
+$defs:
+  pattern:
+    description: >
+      A permission, such as `catalog.entity.read`, with any segment `*`: a
+      `*` matches one segment, a last `*` the rest; `*` alone matches every
+      permission.
+    type: string
+    pattern: "^(\\*|(\\*|[a-z][a-z0-9-]*)(\\.(\\*|[a-z][a-z0-9-]*))+)$"
