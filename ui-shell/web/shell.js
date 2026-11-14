@@ -470,6 +470,13 @@ function ago(at) {
   return rtf.format(Math.round(s / size), unit);
 }
 
+// sentTo says which group a notification reached the user through, as
+// "to dev"; "" when it named them, or for a reason this shell does not know.
+function sentTo(n) {
+  const ref = n.reason?.type === "group" && typeof n.reason.ref === "string" ? n.reason.ref : "";
+  return ref ? `to ${ref.replace(/^group:(default\/)?/, "")}` : "";
+}
+
 // Bell shows how many notifications are unread and, when opened, the latest
 // to open, mark read or dismiss. Without an inbox.v1 provider for this user
 // (404, 403) it becomes the item's plain link.
@@ -555,7 +562,7 @@ class Bell {
         : h("span", { class: "t" }, n.title);
       return h("li", { class: `${n.read ? "read" : "unread"} ${sev}` },
         h("span", { class: "dot", "aria-hidden": "true" }),
-        h("div", {}, title, h("span", { class: "m" }, [ago(n.at), typeof n.plugin === "string" ? n.plugin : ""].filter(Boolean).join(" · "))),
+        h("div", {}, title, h("span", { class: "m" }, [ago(n.at), typeof n.plugin === "string" ? n.plugin : "", sentTo(n)].filter(Boolean).join(" · "))),
         h("div", { class: "ia" },
           n.read ? null : h("button", { type: "button", title: "Mark read", "aria-label": `Mark read: ${n.title}`,
             onclick: () => this.#act("read", { ids: [n.id] }) }, spriteIcon("check")),
