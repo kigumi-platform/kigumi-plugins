@@ -22,6 +22,7 @@ const (
 type listPage struct {
 	limit  int
 	status string // "", active or ended
+	kind   string // "", user or serviceaccount: whose tokens
 	q      string // lower-case text the name contains, or the token starts with
 	after  *cursor
 	now    time.Time
@@ -35,13 +36,14 @@ type cursor struct {
 	ID      string    `json:"i"`
 }
 
-// readPage reads limit, cursor, status and q, or writes why it cannot.
+// readPage reads limit, cursor, status, kind and q, or writes why it
+// cannot.
 func readPage(w http.ResponseWriter, q url.Values, now time.Time, idle time.Duration) (listPage, bool) {
 	bad := func(msg string) (listPage, bool) {
 		writeError(w, http.StatusBadRequest, "bad_request", msg)
 		return listPage{}, false
 	}
-	p := listPage{limit: defaultPageSize, status: q.Get("status"), q: strings.ToLower(strings.TrimSpace(q.Get("q"))), now: now, idle: idle}
+	p := listPage{limit: defaultPageSize, status: q.Get("status"), kind: q.Get("kind"), q: strings.ToLower(strings.TrimSpace(q.Get("q"))), now: now, idle: idle}
 	if v := q.Get("limit"); v != "" {
 		n, err := strconv.Atoi(v)
 		if err != nil || n < 1 || n > maxPageSize {
@@ -51,6 +53,9 @@ func readPage(w http.ResponseWriter, q url.Values, now time.Time, idle time.Dura
 	}
 	if p.status != "" && p.status != "active" && p.status != "ended" {
 		return bad("status is active or ended")
+	}
+	if p.kind != "" && p.kind != "user" && p.kind != "serviceaccount" {
+		return bad("kind is user or serviceaccount")
 	}
 	if len(p.q) > maxQueryLen {
 		return bad("q has at most " + strconv.Itoa(maxQueryLen) + " characters")
@@ -71,6 +76,9 @@ func readPage(w http.ResponseWriter, q url.Values, now time.Time, idle time.Dura
 // token prefix finds it.
 func (p listPage) match(r *record) bool {
 	if _, ended := r.end(p.now, p.idle); p.status == "active" && ended || p.status == "ended" && !ended {
+		return false
+	}
+	if p.kind != "" && !strings.HasPrefix(r.Owner.Sub, p.kind+":") {
 		return false
 	}
 	if p.q == "" {

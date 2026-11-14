@@ -287,7 +287,7 @@ function render(items, reload, more = false) {
 
 // The admin list's filters, from the page's URL.
 const PARAMS = new URLSearchParams(location.search);
-const FILTERED = ["user", "q", "status"].some((k) => PARAMS.get(k));
+const FILTERED = ["user", "q", "status", "kind"].some((k) => PARAMS.get(k));
 
 // ACCOUNT is the service account whose tokens the page shows, once chosen.
 let ACCOUNT = "";
@@ -303,6 +303,7 @@ async function load(cursor) {
     if (user) q.set("user", user);
     else q.set("all", "true");
     if (PARAMS.get("q")) q.set("q", PARAMS.get("q"));
+    if (!user && PARAMS.get("kind")) q.set("kind", PARAMS.get("kind"));
     // Tokens in force unless the filter says ended, or any.
     const status = PARAMS.get("status") || "active";
     if (status !== "all") q.set("status", status);
@@ -566,7 +567,25 @@ function setupAll() {
   setupLookup();
   const filter = $("filter");
   const user = PARAMS.get("user");
-  if (user) filter.elements.user.value = user;
+  const account = user?.startsWith("serviceaccount:");
+  // Whose tokens: the picker shows people, or service accounts, of whom
+  // there may be hundreds; only the shown one is sent.
+  const kind = filter.elements.kind;
+  kind.value = account ? "serviceaccount" : PARAMS.get("kind") || "";
+  const pickers = () => {
+    for (const p of filter.querySelectorAll("kigumi-picker")) {
+      const on = p.dataset.kind === (kind.value === "serviceaccount" ? "serviceaccount" : "user");
+      p.hidden = !on;
+      p.querySelector("input").disabled = !on;
+    }
+  };
+  pickers();
+  kind.addEventListener("change", () => {
+    $("pick-user").value = $("pick-account").value = "";
+    pickers();
+    filter.requestSubmit();
+  });
+  if (user) $(account ? "pick-account" : "pick-user").value = user;
   filter.elements.q.value = PARAMS.get("q") || "";
   filter.elements.status.value = PARAMS.get("status") || "";
   filter.elements.status.addEventListener("change", () => filter.requestSubmit());
@@ -577,10 +596,12 @@ function setupAll() {
   filter.addEventListener("kigumi:pick", () => filter.requestSubmit());
   const all = $("revoke-user");
   all.hidden = !user;
+  all.textContent = account ? "Revoke all of this account's tokens" : "Revoke all of this user's tokens";
   all.addEventListener("click", async () => {
     const ok = await shell.confirm({
       title: "Revoke all of " + user + "'s tokens?",
-      message: "Everything using their tokens loses access at once. This cannot be undone.",
+      message: account ? "Every pipeline using this account's tokens loses access at once. This cannot be undone."
+        : "Everything using their tokens loses access at once. This cannot be undone.",
       confirm: "Revoke all", tone: "danger",
     });
     if (!ok) return;

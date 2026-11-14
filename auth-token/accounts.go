@@ -208,14 +208,10 @@ type accountItem struct {
 	Owner string `json:"owner"`
 }
 
-// listAccounts answers the service accounts c may act for: those their
-// groups own, or every one for those who may manage tokens.
+// listAccounts answers the service accounts c's groups own, for the
+// accounts page. Those who manage tokens find any other account's on the
+// page of every user's tokens: there may be hundreds.
 func (s *server) listAccounts(w http.ResponseWriter, r *http.Request, c caller) {
-	manage, err := s.canManage(r, c)
-	if err != nil {
-		slog.WarnContext(r.Context(), "permission check failed", "err", err)
-		manage = false
-	}
 	all, err := s.accounts(r)
 	if err != nil && !errors.Is(err, errNoCatalog) {
 		slog.WarnContext(r.Context(), "cannot list service accounts", "err", err)
@@ -224,7 +220,7 @@ func (s *server) listAccounts(w http.ResponseWriter, r *http.Request, c caller) 
 	}
 	items := []accountItem{}
 	for _, a := range all {
-		if manage || slices.Contains(c.id.Groups, a.Owner) {
+		if slices.Contains(c.id.Groups, a.Owner) {
 			items = append(items, a)
 		}
 	}

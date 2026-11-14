@@ -75,9 +75,15 @@
   <main id="app" data-prefix="{{.Prefix}}" data-all="{{.All}}" data-accounts="{{.Accounts}}">
   {{if .All}}
     <div class="k-title"><h1>All API tokens</h1></div>
-    <p class="k-muted lede">Every user's API tokens. Revoke a token you do not trust, or all of someone's when they leave.</p>
+    <p class="k-muted lede">Every user's and service account's API tokens. Revoke a token you do not trust, all of someone's when they leave, or all of a retired pipeline's.</p>
     <form class="k-toolbar" id="filter" method="get">
-      <kigumi-picker name="user"><input type="search" name="user" placeholder="Filter by user: name, email or ref" aria-label="User" autocomplete="off"></kigumi-picker>
+      <select name="kind" aria-label="Whose tokens">
+        <option value="">Everyone</option>
+        <option value="user">People</option>
+        <option value="serviceaccount">Service accounts</option>
+      </select>
+      <kigumi-picker name="user" data-kind="user"><input type="search" name="user" id="pick-user" placeholder="Filter by user: name, email or ref" aria-label="User" autocomplete="off"></kigumi-picker>
+      <kigumi-picker name="serviceaccount" data-kind="serviceaccount" hidden><input type="search" name="user" id="pick-account" placeholder="Filter by service account: name or ref" aria-label="Service account" autocomplete="off" disabled></kigumi-picker>
       <input type="search" name="q" placeholder="Token name or kgm_…" aria-label="Token name or start" autocomplete="off" maxlength="64">
       <select name="status" aria-label="Status">
         <option value="">In force</option>
@@ -85,7 +91,7 @@
         <option value="all">Any status</option>
       </select>
       <button type="submit" class="secondary">Filter</button>
-      <button type="button" class="danger" id="revoke-user" hidden>Revoke all of this user's tokens</button>
+      <button type="button" class="danger" id="revoke-user" hidden></button>
     </form>
     <form class="k-toolbar" id="lookup">
       <input type="text" name="token" placeholder="Found a leaked token? Paste it (kgm_…) to see whose it is" aria-label="Leaked token" autocomplete="off" spellcheck="false">

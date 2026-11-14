@@ -142,6 +142,8 @@ A service account's token:
 - **Lives while the account does.** kigumi refuses it once the account's entity, or its owner group, is gone from the catalog. No sign-in keeps it alive: it still expires, and stops when unused for `maxIdleDays`.
 - **Is the owning team's.** Any member sees, renames and revokes it, with or without the permission to make tokens; nobody else finds it, except those with `auth-token.manage`.
 
+**Service account tokens** lists only the accounts your groups own. Administrators find any account's tokens on **API tokens** under Administration: filter by **Service accounts**, pick the account, and revoke one token or all of the account's.
+
 Only one auth plugin may hand over service accounts (manifest `auth.serviceAccounts`); this one does.
 
 ## When a token leaks

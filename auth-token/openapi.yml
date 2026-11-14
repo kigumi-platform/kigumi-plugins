@@ -28,7 +28,7 @@ paths:
         The caller's tokens, newest first, and the limits on new ones. Lists
         of other users' tokens (`all`, `user`) need the plugin's `.manage`
         permission, come in pages (`limit`, `cursor`, `next`) and take
-        filters (`status`, `q`). Listing one's own tokens also brings the name, email and
+        filters (`status`, `kind`, `q`). Listing one's own tokens also brings the name, email and
         groups they act as up to date.
       parameters:
         - name: account
@@ -42,18 +42,23 @@ paths:
         - name: all
           in: query
           required: false
-          description: "`true`: every user's tokens."
+          description: "`true`: every user's and service account's tokens."
           schema: { type: string, enum: ["true"] }
         - name: user
           in: query
           required: false
-          description: A user's tokens, by their ref.
-          schema: { type: string, examples: ["user:default/alice"] }
+          description: A user's or service account's tokens, by their ref.
+          schema: { type: string, examples: ["user:default/alice", "serviceaccount:default/deploy-bot"] }
         - name: status
           in: query
           required: false
           description: With all or user, only tokens in force (active) or ended ones (revoked, reported leaked, expired or unused).
           schema: { type: string, enum: [active, ended] }
+        - name: kind
+          in: query
+          required: false
+          description: With all, only people's tokens (user) or service accounts' (serviceaccount).
+          schema: { type: string, enum: [user, serviceaccount] }
         - name: q
           in: query
           required: false
@@ -101,7 +106,7 @@ paths:
                       confirmed by their sign-in plugin). Absent when kigumi
                       cannot say or tokens never stop for that.
         "400":
-          description: A bad limit, cursor, status, q or account (bad_request).
+          description: A bad limit, cursor, status, kind, q or account (bad_request).
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
@@ -265,9 +270,10 @@ paths:
       operationId: listServiceAccounts
       summary: Service accounts the caller may act for
       description: >
-        The service accounts in the catalog that the caller's groups own,
-        or every one for those with the plugin's `.manage` permission, by
-        ref. Empty without a catalog.
+        The service accounts in the catalog that the caller's groups own, by
+        ref; empty without a catalog. Those with the plugin's `.manage`
+        permission find any other account's tokens with `GET
+        /tokens?user=<account ref>`.
       responses:
         "200":
           description: The accounts.

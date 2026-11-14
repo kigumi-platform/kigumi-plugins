@@ -159,13 +159,23 @@ func TestServiceAccountPermissions(t *testing.T) {
 		t.Errorf("carol revokes: %d %s", rec.Code, rec.Body)
 	}
 
-	// An administrator acts for any account.
+	// An administrator acts for any account, but the accounts page lists
+	// only their own groups': there may be hundreds. They find others' on
+	// the page of every user's tokens.
 	g.core.perms[bob.sub+" auth-token.manage"] = true
 	g.s.authz.Reset()
-	if subs, create := accountsOf(t, g, bob); !slices.Equal(subs, []string{botSub}) || !create {
+	if subs, create := accountsOf(t, g, bob); len(subs) != 0 || !create {
 		t.Errorf("admin's accounts %v %v", subs, create)
 	}
 	_, id = g.create(bob, `{"account":"`+botSub+`"}`)
+	for q, want := range map[string]bool{"?all=true&kind=serviceaccount": true, "?all=true&kind=user": false, "?user=" + url.QueryEscape(botSub): true} {
+		if rec := g.do("GET", "/api/tokens/tokens"+q, "", &bob, nil); rec.Code != 200 || strings.Contains(rec.Body.String(), id) != want {
+			t.Errorf("admin lists %s: %d %s", q, rec.Code, rec.Body)
+		}
+	}
+	if rec := g.do("GET", "/api/tokens/tokens?all=true&kind=bot", "", &bob, nil); rec.Code != 400 {
+		t.Errorf("bad kind: %d", rec.Code)
+	}
 	// Once the account is gone, its members no longer find it; an
 	// administrator still revokes its tokens.
 	g.core.mu.Lock()
