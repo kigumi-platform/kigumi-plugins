@@ -73,7 +73,6 @@ class AccountTokens extends HTMLElement {
       const next = stops[0];
       const dd = el("span", `${df.format(next)} (${relative(next)})`);
       if (next.getTime() - Date.now() < 7 * DAY) dd.className = "k-badge k-tone-warning";
-      dd.title = "When the first token expires, or stops because it went unused";
       row("Next expiry", dd);
     }
     const used = live.map((it) => it.lastUsed).filter(Boolean).sort().at(-1);
