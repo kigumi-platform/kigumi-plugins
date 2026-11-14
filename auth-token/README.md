@@ -116,7 +116,9 @@ A token acts as its owner with the owner's groups as they are now, not as they w
 - **`auth.users: catalog` (recommended).** Core reads the owner's groups from the catalog on every request. Group changes apply to tokens at once. A person removed from the catalog loses access with all their tokens.
 - **`auth.users: auth`.** Core uses the groups from the owner's latest signed-in request. When the owner's sign-in plugin can say who a user is now (manifest `auth.lookup`, as auth-basic does), core asks it once what it knows is an hour old (`auth.credentials.ownerRefresh`): group changes reach tokens within the hour, and a user the plugin no longer knows has their tokens refused within the hour too.
 
-Either way, a token stops working (`401 reauthentication_required`) when its owner was neither seen signed in nor confirmed by their sign-in plugin for 30 days (`auth.credentials.ownerMaxIdle`), so someone who leaves loses their tokens without anyone revoking them. A token also works only once its owner has signed in since kigumi started keeping track. To cut someone off at once, revoke their tokens from **API tokens** under Administration, or call `DELETE /api/tokens/tokens?user=<ref>` from your offboarding process.
+Either way, a token stops working (`401 reauthentication_required`) when its owner was neither seen signed in nor confirmed by their sign-in plugin for 30 days (`auth.credentials.ownerMaxIdle`), so someone who leaves loses their tokens without anyone revoking them. A token also works only once its owner has signed in since kigumi started keeping track. To cut someone off at once, choose **Revoke all API tokens** in the ⋮ menu of their catalog page or on **API tokens** under Administration, or call `DELETE /api/tokens/tokens?user=<ref>` from your offboarding process.
+
+A person's catalog page has a **Tokens** card for them and administrators: how many of their tokens are in force, whether they are paused until the person signs in, when the next one stops, when one was last used, and a link to manage them. Others do not see it, unless the catalog's `entityPage.empty` is `show`.
 
 ## Service accounts
 

@@ -1,8 +1,11 @@
-// The Tokens card on the Overview tab of catalog ServiceAccount entities
-// (catalog-entity-ui.v1): how many of the account's tokens are in force,
-// when the next one stops and when one was last used, for members of the
-// group that owns it, with a link to manage them. It is plain markup in its
-// own light DOM, drawn with the kit, so the page can draw it (kit mode).
+// The Tokens card on the Overview tab of catalog ServiceAccount and User
+// entities (catalog-entity-ui.v1): how many of the account's or person's
+// tokens are in force, when the next one stops and when one was last used,
+// with a link to manage them. An account's shows to its owning group's
+// members and administrators; a person's to them and administrators, who
+// also get Revoke all API tokens in the entity's menu, for offboarding. It
+// is plain markup in its own light DOM, drawn with the kit, so the page can
+// draw it (kit mode).
 
 const TAG = "auth-token-account";
 const DAY = 86400000;
@@ -39,13 +42,17 @@ class AccountTokens extends HTMLElement {
 
   async #render() {
     const k = this.kigumi;
-    const r = await k.fetch(`/tokens?account=${encodeURIComponent(k.entityRef)}`, { headers: { Accept: "application/json" } });
+    const person = k.entityRef.startsWith("user:");
+    const query = person ? `?user=${encodeURIComponent(k.entityRef)}&status=active&limit=200` : `?account=${encodeURIComponent(k.entityRef)}`;
+    const r = await k.fetch(`/tokens${query}`, { headers: { Accept: "application/json" } });
     const body = await r.json().catch(() => ({}));
-    if (r.status === 404) {
-      this.replaceChildren(el("p", "The members of the group that owns this account make and revoke its tokens.", { class: "k-muted" }));
+    if (r.status === 404 || r.status === 403) {
+      this.replaceChildren(el("p", person ? "Only they and administrators see their tokens."
+        : "The members of the group that owns this account make and revoke its tokens.", { class: "k-muted" }));
       return;
     }
     if (!r.ok) throw new Error(body?.error?.message ?? `HTTP ${r.status}`);
+    if (person && body.manage) this.#offerRevokeAll();
 
     const live = (body.items ?? []).filter((it) => !it.ended);
     const dl = el("dl");
@@ -55,6 +62,11 @@ class AccountTokens extends HTMLElement {
       dl.append(el("dt", term), dd);
     };
     row("In force", live.length ? String(live.length) : "None");
+    // A person's tokens stop while kigumi does not know them active.
+    const active = live[0]?.owner?.active;
+    if (active && (!active.lastActive || (active.until && new Date(active.until) < new Date()))) {
+      row("Status", el("span", "Paused until they sign in", { class: "k-badge k-tone-danger" }));
+    }
     // When the next token stops: it expires, or stops unless used first.
     const stops = live.map((it) => new Date(it.idleUntil && it.idleUntil < it.expires ? it.idleUntil : it.expires)).sort((a, b) => a - b);
     if (stops.length) {
@@ -70,10 +82,44 @@ class AccountTokens extends HTMLElement {
     const link = el("a", "Manage tokens", { href: "#" });
     link.addEventListener("click", (e) => {
       e.preventDefault();
-      k.navigate(`${k.basePath}/accounts?account=${encodeURIComponent(k.entityRef)}`);
+      // A person's tokens are theirs to see on their own page, or every
+      // user's page for administrators.
+      k.navigate(!person ? `${k.basePath}/accounts?account=${encodeURIComponent(k.entityRef)}`
+        : body.manage ? `${k.basePath}/all?user=${encodeURIComponent(k.entityRef)}` : `${k.basePath}/`);
     });
     more.append(link);
     this.replaceChildren(dl, more);
+  }
+
+  #revokeAll = null;
+
+  // offerRevokeAll adds Revoke all API tokens to the entity's menu, for
+  // administrators offboarding someone. Revoking is defensive: it needs no
+  // recent sign-in.
+  #offerRevokeAll() {
+    const k = this.kigumi;
+    if (this.#revokeAll || !k.actions?.register) return;
+    this.#revokeAll = k.actions.register({ id: "revoke-all", title: "Revoke all API tokens", tone: "danger" }, async () => {
+      const ok = await k.confirm({
+        title: "Revoke all API tokens?",
+        message: `Everything using ${k.entity?.metadata?.name ?? "their"}'s tokens loses access at once. This cannot be undone.`,
+        confirm: "Revoke all", tone: "danger",
+      });
+      if (ok !== true && ok?.confirmed !== true) return;
+      const r = await k.fetch(`/tokens?user=${encodeURIComponent(k.entityRef)}`, { method: "DELETE", headers: { Accept: "application/json" } });
+      const body = await r.json().catch(() => ({}));
+      if (!r.ok) {
+        k.notify(body?.error?.message ?? `Revoking failed (HTTP ${r.status}).`, { tone: "danger" });
+        return;
+      }
+      k.notify(`Revoked ${body.revoked} token${body.revoked === 1 ? "" : "s"}.`, { tone: "ok" });
+      this.#render().catch((err) => console.error(`${TAG}:`, err));
+    });
+  }
+
+  disconnectedCallback() {
+    this.#revokeAll?.();
+    this.#revokeAll = null;
   }
 }
 

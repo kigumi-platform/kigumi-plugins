@@ -338,7 +338,8 @@ func (s *server) checkAccounts(ctx context.Context, missing map[string]time.Time
 const accountCardModule = "/assets/account-card.js"
 
 // extensions is the catalog-entity-ui.v1 answer: the Tokens card on
-// ServiceAccount entities, plain markup the page draws with its kit.
+// ServiceAccount and User entities, plain markup the page draws with its
+// kit.
 var extensions, extensionsETag = func() ([]byte, string) {
 	b, _ := json.Marshal(map[string]any{"items": []any{map[string]any{
 		"id":        "tokens",
@@ -346,7 +347,7 @@ var extensions, extensionsETag = func() ([]byte, string) {
 		"placement": "card",
 		"module":    accountCardModule,
 		"element":   "auth-token-account",
-		"match":     map[string]any{"kinds": []string{"serviceaccount"}},
+		"match":     map[string]any{"kinds": []string{"serviceaccount", "user"}},
 		"kit":       true,
 		"presence":  true,
 	}}})
@@ -368,9 +369,10 @@ func handleExtensions(w http.ResponseWriter, r *http.Request) {
 }
 
 // handlePresence answers whether the Tokens card has something for the
-// user on an account's page: it does for those who may see the account's
-// tokens, members of the group that owns it and those who manage tokens.
-// The operator decides whether the card shows to others.
+// user on an account's or a person's page: it does for those who may see
+// their tokens, the person themselves or the account's owning group's
+// members, and those who manage tokens. The operator decides whether the
+// card shows to others.
 func (s *server) handlePresence(w http.ResponseWriter, r *http.Request) {
 	sub := r.URL.Query().Get("entity")
 	if !strings.Contains(sub, ":") || !strings.Contains(sub, "/") {
@@ -383,7 +385,7 @@ func (s *server) handlePresence(w http.ResponseWriter, r *http.Request) {
 	raw := r.Header.Get(identityHeader)
 	id, err := s.verifier.Verify(r.Context(), raw)
 	switch {
-	case !isAccount(sub) || raw == "" || errors.Is(err, errInvalidIdentity) || id.Guest:
+	case !isAccount(sub) && !strings.HasPrefix(sub, "user:") || raw == "" || errors.Is(err, errInvalidIdentity) || id.Guest:
 		answer(false)
 		return
 	case err != nil:
@@ -391,6 +393,10 @@ func (s *server) handlePresence(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	c := caller{id, raw}
+	if sub == id.Sub {
+		answer(true)
+		return
+	}
 	member, err := s.member(r, c, sub)
 	if err != nil {
 		writeError(w, http.StatusBadGateway, "account_unavailable", "cannot look up the service account now")

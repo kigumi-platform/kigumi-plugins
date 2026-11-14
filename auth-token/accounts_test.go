@@ -281,7 +281,7 @@ func TestServiceAccountRemoved(t *testing.T) {
 func TestAccountCard(t *testing.T) {
 	g := accountRig(t)
 	if rec := g.do("GET", "/_kigumi/cap/catalog-entity-ui.v1/extensions", "", nil, nil); rec.Code != 200 ||
-		!strings.Contains(rec.Body.String(), `"kinds":["serviceaccount"]`) || !strings.Contains(rec.Body.String(), accountCardModule) {
+		!strings.Contains(rec.Body.String(), `"kinds":["serviceaccount","user"]`) || !strings.Contains(rec.Body.String(), accountCardModule) {
 		t.Errorf("extensions: %d %s", rec.Code, rec.Body)
 	}
 	if rec := g.do("GET", "/tokens"+accountCardModule, "", nil, nil); rec.Code != 200 || !strings.Contains(rec.Body.String(), "auth-token-account") {
@@ -307,6 +307,9 @@ func TestAccountCard(t *testing.T) {
 		{&who{sub: "user:default/dave", groups: []string{"group:default/ops"}}, botSub, "false"},
 		{nil, botSub, "false"},
 		{&carolNoManage, "component:default/x", "false"},
+		{&carolNoManage, carol.sub, "true"},
+		{&carolNoManage, alice.sub, "false"},
+		{&bob, alice.sub, "true"},
 		{&carolNoManage, "nonsense", "400"},
 	} {
 		if got := present(c.w, c.entity); got != c.want {
