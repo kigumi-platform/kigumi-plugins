@@ -31,7 +31,7 @@ func TestPages(t *testing.T) {
 	if rec.Code != 200 || !strings.HasPrefix(rec.Header().Get("Content-Type"), "text/javascript") {
 		t.Errorf("script: %d %v", rec.Code, rec.Header())
 	}
-	if rec := g.do("GET", "/tokens/assets/tokens.js", "", nil, map[string]string{"If-None-Match": scriptETag}); rec.Code != http.StatusNotModified {
+	if rec := g.do("GET", "/tokens/assets/tokens.js", "", nil, map[string]string{"If-None-Match": assets["/assets/tokens.js"].etag}); rec.Code != http.StatusNotModified {
 		t.Errorf("cached script: %d", rec.Code)
 	}
 	if rec := g.do("GET", "/tokens/nope", "", nil, nil); rec.Code != http.StatusNotFound {

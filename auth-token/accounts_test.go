@@ -2,12 +2,14 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 const botSub = "serviceaccount:default/deploy-bot"
@@ -225,5 +227,90 @@ func TestServiceAccountsWithoutCatalog(t *testing.T) {
 	}
 	if rec := g.do("POST", "/api/tokens/tokens", `{"account":"`+botSub+`"}`, &alice, nil); rec.Code != 404 {
 		t.Errorf("create: %d %s", rec.Code, rec.Body)
+	}
+}
+
+// A service account gone from the catalog for an hour has its tokens end,
+// so lists say they no longer work and an account made later under the
+// same name never brings them back. A brief absence ends nothing.
+func TestServiceAccountRemoved(t *testing.T) {
+	g := accountRig(t)
+	tok, id := g.create(alice, `{"account":"`+botSub+`"}`)
+	set := func(f func()) { g.core.mu.Lock(); f(); g.core.mu.Unlock() }
+	ended := func() string {
+		rec, _ := g.s.store.get(id)
+		e, _ := rec.end(g.now, 0)
+		return e.Reason
+	}
+	missing := map[string]time.Time{}
+	check := func() { g.s.checkAccounts(t.Context(), missing) }
+
+	// Back within the hour: nothing ends, and the clock starts again.
+	set(func() { delete(g.core.accounts, botSub) })
+	check()
+	g.now = g.now.Add(50 * time.Minute)
+	set(func() { g.core.accounts[botSub] = bot })
+	check()
+	set(func() { delete(g.core.accounts, botSub) })
+	g.now = g.now.Add(20 * time.Minute)
+	check()
+	if r := ended(); r != "" {
+		t.Fatalf("ended after a brief absence: %q", r)
+	}
+	// Core not answering counts for nothing either way.
+	set(func() { g.core.down = true })
+	g.now = g.now.Add(2 * time.Hour)
+	check()
+	if r := ended(); r != "" {
+		t.Fatalf("ended while core was down: %q", r)
+	}
+	set(func() { g.core.down = false })
+	check()
+	if r := ended(); r != endRemoved {
+		t.Fatalf("not ended after an hour: %q", r)
+	}
+	set(func() { g.core.accounts[botSub] = bot })
+	if g.authenticate("Bearer "+tok) != "" {
+		t.Error("a removed account's token works again")
+	}
+}
+
+// The Tokens card on ServiceAccount entities has something for those who
+// may see the account's tokens: its owning group's members and those who
+// manage tokens.
+func TestAccountCard(t *testing.T) {
+	g := accountRig(t)
+	if rec := g.do("GET", "/_kigumi/cap/catalog-entity-ui.v1/extensions", "", nil, nil); rec.Code != 200 ||
+		!strings.Contains(rec.Body.String(), `"kinds":["serviceaccount"]`) || !strings.Contains(rec.Body.String(), accountCardModule) {
+		t.Errorf("extensions: %d %s", rec.Code, rec.Body)
+	}
+	if rec := g.do("GET", "/tokens"+accountCardModule, "", nil, nil); rec.Code != 200 || !strings.Contains(rec.Body.String(), "auth-token-account") {
+		t.Errorf("module: %d", rec.Code)
+	}
+	present := func(w *who, entity string) string {
+		t.Helper()
+		rec := g.do("GET", "/_kigumi/cap/catalog-entity-ui.v1/presence?entity="+url.QueryEscape(entity), "", w, nil)
+		if rec.Code != 200 {
+			return fmt.Sprint(rec.Code)
+		}
+		return fmt.Sprint(strings.Contains(rec.Body.String(), `"present":true`))
+	}
+	g.core.perms = map[string]bool{bob.sub + " auth-token.manage": true}
+	carolNoManage := carol
+	for _, c := range []struct {
+		w      *who
+		entity string
+		want   string
+	}{
+		{&carolNoManage, botSub, "true"},
+		{&bob, botSub, "true"},
+		{&who{sub: "user:default/dave", groups: []string{"group:default/ops"}}, botSub, "false"},
+		{nil, botSub, "false"},
+		{&carolNoManage, "component:default/x", "false"},
+		{&carolNoManage, "nonsense", "400"},
+	} {
+		if got := present(c.w, c.entity); got != c.want {
+			t.Errorf("%v %s: %s, want %s", c.w, c.entity, got, c.want)
+		}
 	}
 }

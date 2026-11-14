@@ -93,6 +93,8 @@ func newServer(name, token, dataDir, core string) (*server, error) {
 	s.mux.HandleFunc("GET /_kigumi/health", s.handleHealth)
 	s.mux.HandleFunc("PUT /_kigumi/config", s.handleConfig)
 	s.mux.HandleFunc("POST /_kigumi/cap/auth.v1/authenticate", s.handleAuthenticate)
+	s.mux.HandleFunc("GET /_kigumi/cap/catalog-entity-ui.v1/extensions", handleExtensions)
+	s.mux.HandleFunc("GET /_kigumi/cap/catalog-entity-ui.v1/presence", s.handlePresence)
 	s.mux.HandleFunc("/", s.serveUI)
 	return s, nil
 }
@@ -248,7 +250,8 @@ func (s *server) manifest() map[string]any {
 		"version":     pluginVersion,
 		"description": "API tokens: tools call kigumi's API as the user who made the token, or pipelines as a service account, with what it may do",
 		"title":       "API tokens",
-		"provides":    []string{"auth.v1"},
+		"provides":    []string{"auth.v1", "catalog-entity-ui.v1"},
+		"public":      []string{accountCardModule}, // the catalog card, loaded by sandboxed frames
 		"optional":    []string{"permission.v1", "catalog.v1"},
 		"mount":       defaultMount,
 		"runtime":     map[string]any{"localFs": true},
@@ -369,10 +372,14 @@ func cleanClient(ip, ua string) client {
 }
 
 // run writes last use down, ends unused tokens and deletes those that
-// ended long ago every interval until ctx ends, then sweeps a final time.
+// ended long ago every interval until ctx ends, then sweeps a final time;
+// every accountCheckEvery it ends removed service accounts' tokens.
 func (s *server) run(ctx context.Context, interval time.Duration, logf func(error)) {
 	t := time.NewTicker(interval)
 	defer t.Stop()
+	accounts := time.NewTicker(accountCheckEvery)
+	defer accounts.Stop()
+	missing := map[string]time.Time{}
 	sweep := func() {
 		unused, err := s.store.sweep()
 		for _, rec := range unused {
@@ -389,6 +396,8 @@ func (s *server) run(ctx context.Context, interval time.Duration, logf func(erro
 			return
 		case <-t.C:
 			sweep()
+		case <-accounts.C:
+			s.checkAccounts(ctx, missing)
 		}
 	}
 }

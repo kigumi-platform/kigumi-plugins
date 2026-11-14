@@ -32,9 +32,10 @@ var (
 // kept, without where it was last used from, for the history.
 const (
 	endRevoked = "revoked" // by its owner or an administrator (endedBy)
-	endLeaked  = "leaked"  // reported leaked by whoever held it
+	endLeaked  = "leaked"  // reported leaked: by whoever held it, or a user (endedBy) who revoked it as leaked
 	endExpired = "expired"
-	endUnused  = "unused" // not used for maxIdleDays
+	endUnused  = "unused"  // not used for maxIdleDays
+	endRemoved = "removed" // its service account left the catalog
 )
 
 // owner is the user a token acts as. Name and email, as they were when the

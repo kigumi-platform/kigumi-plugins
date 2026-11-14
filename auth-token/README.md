@@ -139,8 +139,10 @@ A CI pipeline should not call kigumi as the person who set it up: their access i
 A service account's token:
 
 - **Acts as the account**, with the account's groups as the catalog says now; never as its maker. It does not stop when its maker leaves.
-- **Lives while the account does.** kigumi refuses it once the account's entity, or its owner group, is gone from the catalog. No sign-in keeps it alive: it still expires, and stops when unused for `maxIdleDays`.
+- **Lives while the account does.** kigumi refuses it once the account's entity, or its owner group, is gone from the catalog. An account gone for an hour has its tokens end for good (**Account removed**), so an account made later under the same name never brings them back. No sign-in keeps it alive: it still expires, and stops when unused for `maxIdleDays`.
 - **Is the owning team's.** Any member sees, renames and revokes it, with or without the permission to make tokens; nobody else finds it, except those with `auth-token.manage`.
+
+A service account's catalog page has a **Tokens** card for its owning group's members and administrators: how many tokens are in force, when the next one stops, when one was last used, and a link to manage them. Others do not see it, unless the catalog's `entityPage.empty` is `show`.
 
 **Service account tokens** lists only the accounts your groups own. Administrators find any account's tokens on **API tokens** under Administration: filter by **Service accounts**, pick the account, and revoke one token or all of the account's.
 
@@ -148,10 +150,10 @@ Only one auth plugin may hand over service accounts (manifest `auth.serviceAccou
 
 ## When a token leaks
 
-Revoke it first, then find out what it did.
+Revoke it first, then find out what it did. Revoking asks whether the token leaked, or may have been seen by others; ticked, the token ends as **Leaked** rather than **Revoked** (`DELETE /api/tokens/tokens/<id>?reason=leaked`), so the history and the audit log (`reason`) tell an incident from routine clean-up.
 
-- **The owner** revokes it on **API tokens**; the list shows each token's first characters (`kgm_7fQa…`) to tell it apart.
-- **An administrator** pastes it into **Found a leaked token?** on **API tokens** under Administration. It shows whose token it is, who made it, when and from where it was last used, and offers **Revoke**. Ended tokens are found too, for `historyDays`, with when, why and who ended them, so a leak report on a token already revoked says so.
+- **The owner** revokes it on **API tokens**; the list shows each token's first characters (`kgm_7fQa…`) to tell it apart. For a service account's token, any member of the owning group does, on **Service account tokens**.
+- **An administrator** pastes it into **Found a leaked token?** on **API tokens** under Administration. It shows whose token it is, who made it, when and from where it was last used, and offers **Revoke**, with leaked ticked. Ended tokens are found too, for `historyDays`, with when, why and who ended them, so a leak report on a token already revoked says so.
 - **Anyone who holds it**, such as a secret scanner or someone who found it in a chat, revokes it without signing in:
 
   ```sh

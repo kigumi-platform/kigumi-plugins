@@ -728,3 +728,20 @@ func TestTokenLifecycle(t *testing.T) {
 		t.Errorf("lookup after history: %d", rec.Code)
 	}
 }
+
+// A token revoked as leaked ends as leaked, by whoever revoked it, so the
+// history tells an incident from routine clean-up.
+func TestRevokeAsLeaked(t *testing.T) {
+	g := newRig(t)
+	_, id := g.create(alice, `{}`)
+	if rec := g.do("DELETE", "/api/tokens/tokens/"+id+"?reason=lost", "", &alice, nil); rec.Code != http.StatusBadRequest {
+		t.Errorf("unknown reason: %d", rec.Code)
+	}
+	if rec := g.do("DELETE", "/api/tokens/tokens/"+id+"?reason=leaked", "", &alice, nil); rec.Code != http.StatusNoContent {
+		t.Fatalf("revoke: %d %s", rec.Code, rec.Body)
+	}
+	rec, _ := g.s.store.get(id)
+	if e, _ := rec.end(g.now, 0); e.Reason != endLeaked || e.By != alice.sub {
+		t.Errorf("ended %+v", e)
+	}
+}

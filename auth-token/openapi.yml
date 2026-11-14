@@ -427,14 +427,24 @@ paths:
         owns, or anyone's with the plugin's `.manage` permission; other
         users' tokens are not found for others.
         Anything using it loses access at once. It stays listed as ended,
-        with who revoked it, for historyDays.
+        with who revoked it, for historyDays. With `reason=leaked` it ends
+        as leaked, not revoked, so the history and the audit log tell an
+        incident from routine clean-up.
       parameters:
         - name: id
           in: path
           required: true
           schema: { type: string }
+        - name: reason
+          in: query
+          required: false
+          description: "`leaked`: the token leaked, or may have been seen by others."
+          schema: { type: string, enum: [leaked] }
       responses:
         "204": { description: Revoked. }
+        "400":
+          description: An unknown reason (bad_request).
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
         "404":
@@ -511,12 +521,14 @@ components:
             at: { type: string, format: date-time }
             reason:
               type: string
-              enum: [revoked, leaked, expired, unused]
+              enum: [revoked, leaked, expired, unused, removed]
               description: >
-                revoked by its owner or an administrator (by), reported
-                leaked by whoever held it, expired, or unused for
-                maxIdleDays.
-            by: { type: string, description: The user who revoked it., examples: ["user:default/alice"] }
+                revoked by its owner or an administrator (by), leaked
+                (reported by whoever held it, or revoked as leaked by a
+                user, by), expired, unused for
+                maxIdleDays, or its service account removed from the
+                catalog (for an hour).
+            by: { type: string, description: The user who revoked it, as leaked or not., examples: ["user:default/alice"] }
         createdBy:
           type: object
           description: The user who made the token; for a service account's, the member who did.

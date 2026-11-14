@@ -426,9 +426,20 @@ func (s *server) createToken(w http.ResponseWriter, r *http.Request, c caller, c
 }
 
 // revokeToken ends a token of the caller's, of a service account their
-// group owns, or anyone's for those who may manage tokens. Someone else's
-// token is not found for other users.
+// group owns, or anyone's for those who may manage tokens, with
+// ?reason=leaked when it leaked, so the history and the audit log tell an
+// incident from routine clean-up. Someone else's token is not found for
+// other users.
 func (s *server) revokeToken(w http.ResponseWriter, r *http.Request, c caller, id string) {
+	reason := endRevoked
+	switch r.URL.Query().Get("reason") {
+	case "":
+	case "leaked":
+		reason = endLeaked
+	default:
+		writeError(w, http.StatusBadRequest, "bad_request", "reason is leaked, or absent for a plain revoke")
+		return
+	}
 	rec, ok := s.store.get(id)
 	if ok {
 		may, err := s.mayHandle(r, c, rec.Owner.Sub)
@@ -442,7 +453,7 @@ func (s *server) revokeToken(w http.ResponseWriter, r *http.Request, c caller, i
 		writeError(w, http.StatusNotFound, "not_found", "no such token")
 		return
 	}
-	gone, err := s.store.endTokens(func(r *record) bool { return r.ID == id }, endRevoked, c.id.Sub)
+	gone, err := s.store.endTokens(func(r *record) bool { return r.ID == id }, reason, c.id.Sub)
 	if err != nil {
 		slog.ErrorContext(r.Context(), "cannot save tokens", "err", err)
 		writeError(w, http.StatusInternalServerError, "internal", "cannot revoke the token")
@@ -452,7 +463,7 @@ func (s *server) revokeToken(w http.ResponseWriter, r *http.Request, c caller, i
 		writeError(w, http.StatusConflict, "token_ended", "the token has ended already")
 		return
 	}
-	slog.InfoContext(r.Context(), "API token revoked", "audit", true, "token", id, "name", rec.Name, "owner", rec.Owner.Sub, "by", c.id.Sub)
+	slog.InfoContext(r.Context(), "API token revoked", "audit", true, "token", id, "name", rec.Name, "owner", rec.Owner.Sub, "by", c.id.Sub, "reason", reason)
 	w.WriteHeader(http.StatusNoContent)
 }
 

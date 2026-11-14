@@ -28,12 +28,23 @@ const pageCSP = "default-src 'none'; script-src 'self' 'inline-speculation-rules
 
 var page = template.Must(template.ParseFS(webFS, "web/tokens.html"))
 
-// script is the page's script with its ETag.
-var script, scriptETag = func() ([]byte, string) {
-	b, _ := webFS.ReadFile("web/tokens.js")
+// asset is a script the plugin serves, with its ETag.
+type asset struct {
+	body []byte
+	etag string
+}
+
+func loadAsset(name string) asset {
+	b, _ := webFS.ReadFile("web/" + name)
 	sum := sha256.Sum256(b)
-	return b, `"` + hex.EncodeToString(sum[:8]) + `"`
-}()
+	return asset{b, `"` + hex.EncodeToString(sum[:8]) + `"`}
+}
+
+// assets are the pages' script and the catalog card's module, by path.
+var assets = map[string]asset{
+	"/assets/tokens.js":       loadAsset("tokens.js"),
+	"/assets/account-card.js": loadAsset(accountCardModule[len("/assets/"):]),
+}
 
 var prefixRE = regexp.MustCompile(`^(/[A-Za-z0-9._~-]+)+$`)
 
@@ -96,17 +107,18 @@ func (s *server) serveUI(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 	case rest == "":
 		http.Redirect(w, r, prefix+"/", http.StatusMovedPermanently)
-	case rest == "/assets/tokens.js":
+	case assets[rest].body != nil:
+		a := assets[rest]
 		h := w.Header()
 		h.Set("Content-Type", "text/javascript; charset=utf-8")
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Cache-Control", "no-cache")
-		h.Set("ETag", scriptETag)
-		if r.Header.Get("If-None-Match") == scriptETag {
+		h.Set("ETag", a.etag)
+		if r.Header.Get("If-None-Match") == a.etag {
 			w.WriteHeader(http.StatusNotModified)
 			return
 		}
-		w.Write(script)
+		w.Write(a.body)
 	case rest == "/" || rest == "/all" || rest == "/accounts":
 		var buf bytes.Buffer
 		data := map[string]any{"Prefix": prefix, "All": rest == "/all", "Accounts": rest == "/accounts", "NoCreate": rest == "/" && s.mayNotCreate(r)}

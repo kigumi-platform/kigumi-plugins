@@ -115,7 +115,7 @@ function lastUsed(it) {
 }
 
 // ENDINGS name why a token ended.
-const ENDINGS = { revoked: "Revoked", leaked: "Reported leaked", expired: "Expired", unused: "Unused" };
+const ENDINGS = { revoked: "Revoked", leaked: "Leaked", expired: "Expired", unused: "Unused", removed: "Account removed" };
 
 // ended says how a token ended: why, when and who revoked it.
 function ended(it) {
@@ -141,18 +141,24 @@ function expiry(it) {
   return el("div", { class: "who" }, t, el("span", { class: "k-muted", title: dtf.format(idle) }, "Stops if unused until " + df.format(idle)));
 }
 
-async function revoke(it, reload) {
+// revoke ends a token after asking, as leaked when the user ticks so;
+// leaked starts ticked for a token found by its value, as a leaked one is.
+// A shell without confirm checkboxes answers a boolean, the box unticked.
+async function revoke(it, reload, leaked = false) {
   const label = it.name ? "“" + it.name + "”" : it.hint + "…";
-  const ok = await shell.confirm({
+  const answer = await shell.confirm({
     title: "Revoke " + label + "?",
     message: "Anything using this token loses access at once. This cannot be undone.",
     confirm: "Revoke", tone: "danger",
+    checkbox: { label: "It leaked, or may have been seen by others", checked: leaked },
   });
-  if (!ok) return;
-  const r = await api("DELETE", "/" + encodeURIComponent(it.id));
+  const ok = typeof answer === "boolean" ? { confirmed: answer, checked: false } : answer;
+  if (!ok.confirmed) return;
+  ok.leaked = ok.checked;
+  const r = await api("DELETE", "/" + encodeURIComponent(it.id) + (ok.leaked ? "?reason=leaked" : ""));
   // Not found or ended already: it does not work either way.
   if (r.status !== 204 && r.status !== 404 && r.status !== 409) { failed(r); return; }
-  shell.notify("Revoked " + label + ".", "ok");
+  shell.notify((ok.leaked ? "Revoked " + label + " as leaked." : "Revoked " + label + "."), "ok");
   reload();
 }
 
@@ -558,7 +564,7 @@ function setupLookup() {
         found.hidden = true;
         form.reset();
         load();
-      }) }, "Revoke"));
+      }, true) }, "Revoke"));
     found.hidden = false;
   });
 }

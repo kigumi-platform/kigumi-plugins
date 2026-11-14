@@ -2,6 +2,9 @@ package main
 
 import (
 	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,6 +13,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"time"
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/authz"
 )
@@ -60,12 +64,12 @@ type actor struct {
 }
 
 // serviceIdentity asks core for the account sub and its identity.
-func (s *server) serviceIdentity(r *http.Request, sub string) (actor, error) {
+func (s *server) serviceIdentity(ctx context.Context, sub string) (actor, error) {
 	if !isAccount(sub) {
 		return actor{}, errBadAccount
 	}
 	body, _ := json.Marshal(map[string]string{"sub": sub})
-	req, err := http.NewRequestWithContext(r.Context(), http.MethodPost, s.core+serviceIdentitiesPath, bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.core+serviceIdentitiesPath, bytes.NewReader(body))
 	if err != nil {
 		return actor{}, err
 	}
@@ -98,7 +102,7 @@ func (s *server) serviceIdentity(r *http.Request, sub string) (actor, error) {
 // actFor answers the account sub when c may act for it: a member of the
 // group that owns it, or someone who may manage tokens.
 func (s *server) actFor(r *http.Request, c caller, sub string) (actor, error) {
-	a, err := s.serviceIdentity(r, sub)
+	a, err := s.serviceIdentity(r.Context(), sub)
 	if err != nil {
 		return actor{}, err
 	}
@@ -121,7 +125,7 @@ func (s *server) member(r *http.Request, c caller, sub string) (bool, error) {
 	if !isAccount(sub) {
 		return false, nil
 	}
-	a, err := s.serviceIdentity(r, sub)
+	a, err := s.serviceIdentity(r.Context(), sub)
 	switch {
 	case errors.Is(err, errNoAccount):
 		return false, nil
@@ -273,4 +277,133 @@ func (s *server) accounts(r *http.Request) ([]accountItem, error) {
 	}
 	slices.SortFunc(out, func(a, b accountItem) int { return strings.Compare(a.Sub, b.Sub) })
 	return out, nil
+}
+
+const (
+	// accountCheckEvery is how often the accounts with tokens in force are
+	// looked up, to end the tokens of those removed from the catalog.
+	accountCheckEvery = 5 * time.Minute
+	// accountGrace is how long an account must be missing before its
+	// tokens end for good, so a catalog briefly without it, as while a
+	// source reloads, breaks no pipeline. Core refuses the tokens meanwhile.
+	accountGrace = time.Hour
+)
+
+// checkAccounts ends the tokens of service accounts missing from the
+// catalog for accountGrace, so lists say they no longer work and an account
+// made later under the same name never brings them back. missing holds
+// when each account was first found missing; an account core cannot look
+// up now is neither.
+func (s *server) checkAccounts(ctx context.Context, missing map[string]time.Time) {
+	subs := map[string]bool{}
+	for _, rec := range s.store.list(func(r *record) bool { _, ended := s.store.ended(r); return !ended && isAccount(r.Owner.Sub) }) {
+		subs[rec.Owner.Sub] = true
+	}
+	for sub := range missing {
+		if !subs[sub] {
+			delete(missing, sub)
+		}
+	}
+	now := s.now()
+	for sub := range subs {
+		_, err := s.serviceIdentity(ctx, sub)
+		switch {
+		case err == nil:
+			delete(missing, sub)
+			continue
+		case !errors.Is(err, errNoAccount):
+			slog.Warn("cannot look up a service account", "account", sub, "err", err)
+			continue
+		}
+		if _, ok := missing[sub]; !ok {
+			missing[sub] = now
+		}
+		if now.Sub(missing[sub]) < accountGrace {
+			continue
+		}
+		gone, err := s.store.endTokens(func(r *record) bool { return r.Owner.Sub == sub }, endRemoved, "")
+		if err != nil {
+			slog.Error("cannot save tokens", "err", err)
+			continue
+		}
+		delete(missing, sub)
+		for _, rec := range gone {
+			slog.Info("API token ended", "audit", true, "token", rec.ID, "name", rec.Name, "owner", rec.Owner.Sub, "reason", endRemoved)
+		}
+	}
+}
+
+// accountCardModule is the catalog card's module (catalog-entity-ui.v1),
+// public: sandboxed frames load it without a user.
+const accountCardModule = "/assets/account-card.js"
+
+// extensions is the catalog-entity-ui.v1 answer: the Tokens card on
+// ServiceAccount entities, plain markup the page draws with its kit.
+var extensions, extensionsETag = func() ([]byte, string) {
+	b, _ := json.Marshal(map[string]any{"items": []any{map[string]any{
+		"id":        "tokens",
+		"title":     "Tokens",
+		"placement": "card",
+		"module":    accountCardModule,
+		"element":   "auth-token-account",
+		"match":     map[string]any{"kinds": []string{"serviceaccount"}},
+		"kit":       true,
+		"presence":  true,
+	}}})
+	sum := sha256.Sum256(b)
+	return b, `"` + hex.EncodeToString(sum[:8]) + `"`
+}()
+
+// handleExtensions answers the catalog's question of what this plugin adds
+// to entity pages.
+func handleExtensions(w http.ResponseWriter, r *http.Request) {
+	h := w.Header()
+	h.Set("ETag", extensionsETag)
+	if r.Header.Get("If-None-Match") == extensionsETag {
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
+	h.Set("Content-Type", "application/json")
+	w.Write(extensions)
+}
+
+// handlePresence answers whether the Tokens card has something for the
+// user on an account's page: it does for those who may see the account's
+// tokens, members of the group that owns it and those who manage tokens.
+// The operator decides whether the card shows to others.
+func (s *server) handlePresence(w http.ResponseWriter, r *http.Request) {
+	sub := r.URL.Query().Get("entity")
+	if !strings.Contains(sub, ":") || !strings.Contains(sub, "/") {
+		writeError(w, http.StatusBadRequest, "bad_entity", "entity is a ref, kind:namespace/name")
+		return
+	}
+	answer := func(present bool) {
+		writeJSON(w, http.StatusOK, map[string]any{"items": map[string]any{"tokens": map[string]bool{"present": present}}})
+	}
+	raw := r.Header.Get(identityHeader)
+	id, err := s.verifier.Verify(r.Context(), raw)
+	switch {
+	case !isAccount(sub) || raw == "" || errors.Is(err, errInvalidIdentity) || id.Guest:
+		answer(false)
+		return
+	case err != nil:
+		writeError(w, http.StatusServiceUnavailable, "identity_unavailable", "cannot check who the user is now")
+		return
+	}
+	c := caller{id, raw}
+	member, err := s.member(r, c, sub)
+	if err != nil {
+		writeError(w, http.StatusBadGateway, "account_unavailable", "cannot look up the service account now")
+		return
+	}
+	if member {
+		answer(true)
+		return
+	}
+	manage, err := s.canManage(r, c)
+	if err != nil {
+		writeError(w, http.StatusServiceUnavailable, "permission_unavailable", "cannot check permissions now")
+		return
+	}
+	answer(manage)
 }
