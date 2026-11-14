@@ -53,14 +53,18 @@ spec:
   when: resource.spec.lifecycle != "production"       # optional CEL
 ```
 
-Subjects are group and user refs, completed as the catalog completes any
-ref: `group:<namespace>/<name>` and `user:<namespace>/<name>` in full, or a
-short form, where a ref without a kind is a group's and one without a
-namespace is in `default` (`dev` is `group:default/dev`). Write users in
-full (`user:default/alice`). `*` is any identity, guests included. Subjects
+Subjects are group, user and service account refs, completed as the
+catalog completes any ref: `group:<namespace>/<name>`,
+`user:<namespace>/<name>` and `serviceaccount:<namespace>/<name>` in full,
+or a short form, where a ref without a kind is a group's and one without a
+namespace is in `default` (`dev` is `group:default/dev`). Write users and
+service accounts in full (`user:default/alice`,
+`serviceaccount:default/deploy-bot`). A service account also gets what its
+groups (`spec.memberOf`) are granted; owning one grants nothing. `*` is any
+identity, guests and service accounts included. Subjects
 are required: a grant to everyone says `*`. Loaded through the catalog,
-a RoleBinding's subjects are relations: the binding `grantsTo` each group
-and user, which are `grantedBy` it.
+a RoleBinding's subjects are relations: the binding `grantsTo` each group,
+user and service account, which are `grantedBy` it.
 
 ### Group inheritance: `inheritDepth`
 

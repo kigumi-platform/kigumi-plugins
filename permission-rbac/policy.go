@@ -404,8 +404,8 @@ func (v *validator) subjects(f map[string]*yaml.Node, parent *yaml.Node, what st
 			continue
 		}
 		ref, err := catalogspec.ParseRef(s, "group")
-		if err != nil || !strings.HasPrefix(ref, "group:") && !strings.HasPrefix(ref, "user:") {
-			v.add(n.Content[i].Line, "invalid subject %q (want a group or user ref, such as group:default/dev or user:default/alice, or *)", s)
+		if err != nil || !strings.HasPrefix(ref, "group:") && !strings.HasPrefix(ref, "user:") && !strings.HasPrefix(ref, "serviceaccount:") {
+			v.add(n.Content[i].Line, "invalid subject %q (want a group, user or service account ref, such as group:default/dev, user:default/alice or serviceaccount:default/deploy-bot, or *)", s)
 			continue
 		}
 		list[i] = ref

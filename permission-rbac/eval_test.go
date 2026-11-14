@@ -60,6 +60,7 @@ func runCases(t *testing.T, cases []decideCase) {
 var (
 	alice = Identity{Sub: "user:default/alice", Groups: []string{"group:default/dev"}}
 	guest = Identity{Sub: "user:default/anon", Guest: true}
+	bot   = Identity{Sub: "serviceaccount:default/deploy-bot", Groups: []string{"group:default/deployers"}}
 	read  = Check{Permission: "catalog.entity.read"}
 )
 
@@ -76,6 +77,11 @@ func TestDecideBindings(t *testing.T) {
 		{"other subject", bind("[user:default/bob]", ""), alice, read, nil, defaultDeny},
 		{"star subject", bind("['*']", ""), alice, read, nil, Result{true, "rolebinding/b"}},
 		{"star subject guest", bind("['*']", ""), guest, read, nil, Result{true, "rolebinding/b"}},
+		{"service account subject", bind("[serviceaccount:default/deploy-bot]", ""), bot, read, nil, Result{true, "rolebinding/b"}},
+		{"service account group subject", bind("[group:default/deployers]", ""), bot, read, nil, Result{true, "rolebinding/b"}},
+		{"star subject service account", bind("['*']", ""), bot, read, nil, Result{true, "rolebinding/b"}},
+		{"user of the same name", bind("[user:default/deploy-bot]", ""), bot, read, nil, defaultDeny},
+		{"service account is no user", bind("[serviceaccount:default/alice]", ""), alice, read, nil, defaultDeny},
 		{"permission not in role", bind("['*']", ""), alice, Check{Permission: "catalog.entity.delete"}, nil, defaultDeny},
 		{"scope type match", bind("['*']", "  resources: { types: [catalog-entity] }\n"), alice, readOf("component:default/x", nil), nil, Result{true, "rolebinding/b"}},
 		{"scope type mismatch", bind("['*']", "  resources: { types: [plugin] }\n"), alice, readOf("component:default/x", nil), nil, defaultDeny},

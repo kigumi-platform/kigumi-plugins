@@ -5,7 +5,7 @@ Access control for [kigumi](https://kigumi.sadman.xyz/kigumi): roles, role bindi
 ## Features
 
 - **Default deny:** nothing is allowed until a role or policy allows it.
-- **Roles and bindings** for users and groups, with optional scope to kinds, namespaces or single entities.
+- **Roles and bindings** for users, groups and service accounts, with optional scope to kinds, namespaces or single entities.
 - **Deny policies** that always win, for guardrails like "nobody deletes production".
 - **Conditions in [CEL](https://cel.dev):** decide on the entity itself, such as its owner, lifecycle or labels.
 - **Group inheritance:** let sub-teams inherit a parent team's access.
@@ -57,7 +57,7 @@ spec:
 ```
 
 - A **Role** is a set of permissions. `catalog.entity.*` matches every `catalog.entity` permission.
-- A **RoleBinding** gives a role to users and groups, optionally only for some resources or under a condition.
+- A **RoleBinding** gives a role to users, groups and service accounts, optionally only for some resources or under a condition.
 - A **Policy** is a list of allow and deny rules. Any matching deny wins over every allow.
 
 ```mermaid

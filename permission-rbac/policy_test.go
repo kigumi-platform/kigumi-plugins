@@ -210,11 +210,11 @@ func TestParseEmptyPermissionRole(t *testing.T) {
 // Subjects expand as the catalog expands a ref field: a ref without a
 // kind is a group's, without a namespace in default.
 func TestSubjectsExpand(t *testing.T) {
-	docs, probs := ParseDocuments("a.yaml", []byte("apiVersion: rbac.kigumi/v1\nkind: RoleBinding\nmetadata: {name: b}\nspec: {role: r, subjects: [dev, 'User:alice', 'group:ops/sre', '*']}\n"))
+	docs, probs := ParseDocuments("a.yaml", []byte("apiVersion: rbac.kigumi/v1\nkind: RoleBinding\nmetadata: {name: b}\nspec: {role: r, subjects: [dev, 'User:alice', 'group:ops/sre', 'ServiceAccount:deploy-bot', '*']}\n"))
 	if len(probs) > 0 {
 		t.Fatal(probs)
 	}
-	if got, want := docs[0].(*RoleBinding).Subjects, []string{"group:default/dev", "user:default/alice", "group:ops/sre", "*"}; !reflect.DeepEqual(got, want) {
+	if got, want := docs[0].(*RoleBinding).Subjects, []string{"group:default/dev", "user:default/alice", "group:ops/sre", "serviceaccount:default/deploy-bot", "*"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("subjects %v, want %v", got, want)
 	}
 }
