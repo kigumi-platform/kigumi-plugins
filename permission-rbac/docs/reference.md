@@ -31,14 +31,14 @@ defaults). Permissions that plugins check on every request, such as
 
 The optional catalog source reads Role, RoleBinding and Policy documents as
 entities from `catalog.v1`, so policies can be managed in the catalog. The
-catalog provider must load these kinds; with the catalog plugin set
-`extraKindSchemas` to this plugin's `schemas/` directory, or
-`extraKinds: [Role, RoleBinding, Policy]`. An entity becomes the document with
+catalog provider must load these kinds, of the group `rbac.kigumi`
+(`apiVersion: rbac.kigumi/v1`); with the catalog plugin set
+`extraKindSchemas` to this plugin's `schemas/` directory. An entity becomes the document with
 its `kind`, `metadata.name` (and `description`) and `spec`; problems and the UI
 show its source as `catalog:<entity ref>` with line `0`.
 
-Only the listed `namespaces` are requested (kinds `role`, `rolebinding`,
-`policy`, 1000 per page; namespaces are lowercase, as in catalog.v1). An entity
+Only the listed `namespaces` are requested (kinds `role.rbac.kigumi`,
+`rolebinding.rbac.kigumi`, `policy.rbac.kigumi`, 1000 per page; namespaces are lowercase, as in catalog.v1). An entity
 that comes back from another namespace or of another kind than requested is a
 problem (`entity outside the configured namespaces`) and rejects the reload. So
 does a listing whose total changes while paging. This restriction matters: a catalog is writable by many people, and if any
@@ -49,7 +49,7 @@ can write to, such as `kigumi-system`.
 Role, RoleBinding and Policy entities are ordinary catalog entities: under the
 starter policy anyone with `catalog.entity.read` can read them, which shows who
 holds which role. Restrict them to admins with a deny rule like the one in the
-starter set (`kinds: [role, rolebinding, policy]`, `when` the user is not in your
+starter set (`kinds: [role.rbac.kigumi, rolebinding.rbac.kigumi, policy.rbac.kigumi]`, `when` the user is not in your
 admin group).
 
 The plugin reads the catalog as a system call (no user identity), so catalog

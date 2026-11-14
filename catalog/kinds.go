@@ -6,8 +6,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"slices"
-	"strconv"
 	"strings"
 
 	catalogspec "kigumi.sadman.xyz/kigumi/spec/catalog"
@@ -28,6 +26,7 @@ func readKinds(paths []string) ([]catalogspec.Kind, error) {
 		if err != nil {
 			return fmt.Errorf("%s: %w", file, err)
 		}
+		k.Source = file
 		kinds = append(kinds, k)
 		return nil
 	}
@@ -65,10 +64,16 @@ func readKinds(paths []string) ([]catalogspec.Kind, error) {
 }
 
 type kindView struct {
-	Name      string         `json:"name"`
-	BuiltIn   bool           `json:"builtIn"`
-	Schema    bool           `json:"schema"`
-	RefFields []refFieldView `json:"refFields"`
+	Ref      string        `json:"ref"`
+	Name     string        `json:"name"`
+	Group    string        `json:"group"`
+	BuiltIn  bool          `json:"builtIn"`
+	Versions []versionView `json:"versions"`
+}
+
+type versionView struct {
+	APIVersion string         `json:"apiVersion"`
+	RefFields  []refFieldView `json:"refFields"`
 }
 
 type refFieldView struct {
@@ -88,19 +93,29 @@ func (s *server) handleKinds(w http.ResponseWriter, r *http.Request) {
 	if x == nil {
 		return
 	}
-	items := []kindView{}
-	add := func(name string, builtIn, schema bool) {
-		v := kindView{Name: name, BuiltIn: builtIn, Schema: schema, RefFields: []refFieldView{}}
-		for _, f := range catalogspec.FieldsOf(name, x.extra) {
+	version := func(apiVersion, kind string) versionView {
+		v := versionView{APIVersion: apiVersion, RefFields: []refFieldView{}}
+		for _, f := range x.kinds.Fields(apiVersion, kind) {
 			v.RefFields = append(v.RefFields, refFieldView{f.Name, f.List, f.DefaultKind, f.Allowed, f.Literals, f.Relation, f.Inverse})
+		}
+		return v
+	}
+	items := []kindView{}
+	for _, k := range catalogspec.Kinds {
+		v := kindView{Ref: catalogspec.KindRef(catalogspec.CoreGroup, k), Name: k, Group: catalogspec.CoreGroup, BuiltIn: true}
+		for _, av := range catalogspec.CoreAPIVersions() {
+			v.Versions = append(v.Versions, version(av, k))
 		}
 		items = append(items, v)
 	}
-	for _, k := range catalogspec.Kinds {
-		add(k, true, true)
-	}
-	for _, k := range x.extra {
-		add(k.Name, false, k.HasSchema())
+	at := map[string]int{} // kind ref → index in items
+	for _, k := range x.kinds.Extra() {
+		i, ok := at[k.Ref()]
+		if !ok {
+			i, at[k.Ref()] = len(items), len(items)
+			items = append(items, kindView{Ref: k.Ref(), Name: k.Name, Group: k.Group})
+		}
+		items[i].Versions = append(items[i].Versions, version(k.APIVersion(), k.Name))
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": items})
 }
@@ -114,12 +129,14 @@ func (s *server) handleSchema(w http.ResponseWriter, r *http.Request) {
 	}
 	kind := r.URL.Query().Get("kind")
 	if kind != "" {
-		if _, ok := catalogspec.KindOf(kind); !ok && !slices.ContainsFunc(x.extra, func(k catalogspec.Kind) bool { return strings.EqualFold(k.Name, kind) }) {
-			writeError(w, http.StatusNotFound, "unknown_kind", "the catalog loads no kind "+strconv.Quote(kind))
+		k, err := x.kindRef(kind)
+		if err != nil {
+			writeError(w, http.StatusNotFound, "unknown_kind", err.Error())
 			return
 		}
+		kind = k
 	}
-	b, err := catalogspec.Bundle(kind, x.extra...)
+	b, err := x.kinds.Bundle(kind)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "internal", "cannot make the schema")
 		return

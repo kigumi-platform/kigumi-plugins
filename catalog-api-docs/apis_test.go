@@ -7,7 +7,9 @@ import (
 	"testing"
 )
 
-func rel(typ, target string) map[string]string { return map[string]string{"type": typ, "targetRef": target} }
+func rel(typ, target string) map[string]string {
+	return map[string]string{"type": typ, "targetRef": target}
+}
 
 // apisServer is a server with the APIs tab on components and a catalog
 // holding a component with APIs, one without, and the APIs.

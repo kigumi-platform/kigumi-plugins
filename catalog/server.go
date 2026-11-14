@@ -11,7 +11,6 @@ import (
 	"io"
 	catalogspec "kigumi.sadman.xyz/kigumi/spec/catalog"
 	"net/http"
-	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -30,14 +29,11 @@ const (
 	minRefresh     = time.Second
 )
 
-var extraKindRE = regexp.MustCompile(`^[A-Z][A-Za-z0-9]*$`)
-
 type config struct {
 	Refresh time.Duration
-	// Kinds are the kinds loaded as well as the built-in ones (extraKinds
-	// and the kinds of extraKindSchemas), Schema the entity contract with
-	// their schemas.
-	Kinds     []catalogspec.Kind
+	// Kinds are the kinds loaded: the built-in ones and those of
+	// extraKindSchemas; Schema is the entity contract with their schemas.
+	Kinds     *catalogspec.KindSet
 	Schema    *catalogspec.Schema
 	Layouts   []pageLayout
 	Tones     []toneRule
@@ -165,9 +161,8 @@ func writeError(w http.ResponseWriter, code int, errCode, msg string) {
 
 func parseConfig(raw []byte) (*config, error) {
 	var in struct {
-		Refresh          *string   `json:"refresh"`
-		ExtraKinds       *[]string `json:"extraKinds"`
-		ExtraKindSchemas []string  `json:"extraKindSchemas"`
+		Refresh          *string  `json:"refresh"`
+		ExtraKindSchemas []string `json:"extraKindSchemas"`
 		EntityPage       *struct {
 			Layouts []pageLayout `json:"layouts"`
 			Tones   []toneRule   `json:"tones"`
@@ -193,36 +188,16 @@ func parseConfig(raw []byte) (*config, error) {
 		}
 		c.Refresh = d
 	}
-	if in.ExtraKinds != nil {
-		seen := map[string]bool{}
-		for _, k := range *in.ExtraKinds {
-			if !extraKindRE.MatchString(k) {
-				return nil, fmt.Errorf("invalid extraKinds entry %q: want a name such as Role (letters and digits, starting with a capital)", k)
-			}
-			if seen[strings.ToLower(k)] {
-				return nil, fmt.Errorf("invalid extraKinds: %q is listed twice (kinds are case-insensitive)", k)
-			}
-			seen[strings.ToLower(k)] = true
-		}
-	}
 	kinds, err := readKinds(in.ExtraKindSchemas)
 	if err != nil {
 		return nil, fmt.Errorf("invalid extraKindSchemas: %w", err)
 	}
-	if in.ExtraKinds != nil {
-		for _, k := range *in.ExtraKinds {
-			if !slices.ContainsFunc(kinds, func(x catalogspec.Kind) bool { return strings.EqualFold(x.Name, k) }) {
-				kinds = append(kinds, catalogspec.NamedKind(k)) // no schema: its spec as written
-			}
-		}
-	}
-	if err := catalogspec.CheckKinds(kinds); err != nil {
+	if c.Kinds, err = catalogspec.NewKindSet(kinds...); err != nil {
 		return nil, fmt.Errorf("invalid extraKindSchemas: %w", err)
 	}
-	if c.Schema, err = catalogspec.Compile(kinds...); err != nil {
+	if c.Schema, err = c.Kinds.Compile(); err != nil {
 		return nil, fmt.Errorf("invalid extraKindSchemas: %w", err)
 	}
-	c.Kinds = kinds
 	if in.EntityPage != nil {
 		if err := checkLayouts(in.EntityPage.Layouts); err != nil {
 			return nil, fmt.Errorf("invalid %w", err)
@@ -352,8 +327,7 @@ func (s *server) manifest() map[string]any {
 			"additionalProperties": false,
 			"properties": map[string]any{
 				"refresh":          map[string]any{"type": "string", "default": "10s", "description": "How often to poll the sources, as a Go duration of at least 1s"},
-				"extraKinds":       map[string]any{"type": "array", "items": map[string]any{"type": "string", "pattern": extraKindRE.String()}, "default": []string{}, "description": "Additional entity kinds to load and serve, their spec as written"},
-				"extraKindSchemas": map[string]any{"type": "array", "items": map[string]any{"type": "string", "minLength": 1}, "default": []string{}, "description": "Schemas of additional kinds, files or directories of *.yaml, *.yml and *.json files, relative to kigumi's working directory: their kinds load as extraKinds do, with their ref fields' relations, and the check operation checks their entities against them"},
+				"extraKindSchemas": map[string]any{"type": "array", "items": map[string]any{"type": "string", "minLength": 1}, "default": []string{}, "description": "Schemas of kinds that are not built in, each a group's (x-kind and x-api-version), such as permission-rbac's Policy in rbac.kigumi: files or directories of *.yaml, *.yml and *.json files, relative to kigumi's working directory. Their kinds load with their ref fields' relations, and the check operation checks their entities against them"},
 				"entityPage":       entityPageSchema,
 				"entityList":       entityListSchema,
 			},

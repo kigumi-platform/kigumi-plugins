@@ -290,12 +290,12 @@ func TestAuthorizeErrors(t *testing.T) {
 func TestResourceGrantsFromConfig(t *testing.T) {
 	r := newRig(t)
 	r.configure(t, map[string]string{"p.yaml": testPolicies + `---
-apiVersion: kigumi/v1
+apiVersion: rbac.kigumi/v1
 kind: Role
 metadata: {name: handle}
 spec: {permissions: []}
 ---
-apiVersion: kigumi/v1
+apiVersion: rbac.kigumi/v1
 kind: RoleBinding
 metadata: {name: bob-handle}
 spec: {role: handle, subjects: [user:default/bob]}
@@ -313,12 +313,12 @@ spec: {role: handle, subjects: [user:default/bob]}
 // handle role the way the README describes.
 func TestCatalogShapedEntityAccessGrants(t *testing.T) {
 	r := newRig(t)
-	r.configure(t, map[string]string{"p.yaml": `apiVersion: kigumi/v1
+	r.configure(t, map[string]string{"p.yaml": `apiVersion: rbac.kigumi/v1
 kind: Role
 metadata: {name: handle}
 spec: {permissions: []}
 ---
-apiVersion: kigumi/v1
+apiVersion: rbac.kigumi/v1
 kind: RoleBinding
 metadata: {name: bob-handle}
 spec: {role: handle, subjects: [user:default/bob]}

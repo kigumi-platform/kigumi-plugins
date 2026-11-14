@@ -179,13 +179,16 @@ func (t *tally) options(selected string) []filterOption {
 // falls back to All: it is removed from f, so the list is not filtered by it
 // either. The kind is settled first, since it narrows the other dropdowns.
 func listFilters(x *index, rs *readSet, readable []*Entity, f map[string]string, defaulted map[string]bool) []filterSelect {
-	if defaulted["kind"] && !slices.ContainsFunc(readable, func(e *Entity) bool { return strings.EqualFold(e.Kind, f["kind"]) }) {
+	kind := x.filterKind(f["kind"])
+	if defaulted["kind"] && !slices.ContainsFunc(readable, func(e *Entity) bool { return e.KindRef() == kind }) {
 		delete(f, "kind")
+		kind = ""
 	}
 	tallies := map[string]*tally{
 		"kind": newTally(true), "type": newTally(true), "owner": newTally(false),
 		"lifecycle": newTally(true), "tag": newTally(false), "namespace": newTally(false),
 	}
+	tallies["kind"].labels = x.kindLabel
 	tallies["owner"].labels = func(ref string) string {
 		if t := x.get(ref); t != nil && rs.can(t) && t.Metadata.Title != "" {
 			return t.Metadata.Title
@@ -195,8 +198,8 @@ func listFilters(x *index, rs *readSet, readable []*Entity, f map[string]string,
 	namespaces := map[string]bool{}
 	for _, e := range readable {
 		namespaces[e.Metadata.Namespace] = true
-		tallies["kind"].add(e.Kind)
-		if f["kind"] != "" && !strings.EqualFold(e.Kind, f["kind"]) {
+		tallies["kind"].add(e.KindRef())
+		if kind != "" && e.KindRef() != kind {
 			continue
 		}
 		tallies["type"].add(specString(e, "type"))
@@ -215,8 +218,12 @@ func listFilters(x *index, rs *readSet, readable []*Entity, f map[string]string,
 			}
 		}
 	}
-	// The owner is matched as a full ref; select the option it expands to.
+	// The kind is matched as a kind ref and the owner as a full ref; select
+	// the option each expands to.
 	selected := func(name string) string {
+		if name == "kind" {
+			return kind
+		}
 		if name == "owner" && f["owner"] != "" {
 			if ref, err := parseRef(f["owner"], "group"); err == nil {
 				return ref

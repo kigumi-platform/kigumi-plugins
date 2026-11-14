@@ -11,10 +11,11 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
-	"strings"
 	"time"
 
 	"gopkg.in/yaml.v3"
+
+	catalogspec "kigumi.sadman.xyz/kigumi/spec/catalog"
 )
 
 const (
@@ -43,14 +44,14 @@ type catalogFetcher struct {
 	namespaces []string
 }
 
-// catalogKinds are the entity kinds (lowercase, as the kind filter wants them)
-// the policy documents are stored as.
-var catalogKinds = []string{"role", "rolebinding", "policy"}
+// catalogKinds are the kind refs the policy documents are stored as.
+var catalogKinds = []string{"role.rbac.kigumi", "rolebinding.rbac.kigumi", "policy.rbac.kigumi"}
 
 // catalogEntity is the part of a catalog entity that becomes a document.
 type catalogEntity struct {
-	Kind     string `json:"kind"`
-	Metadata struct {
+	APIVersion string `json:"apiVersion"`
+	Kind       string `json:"kind"`
+	Metadata   struct {
 		Name        string `json:"name"`
 		Namespace   string `json:"namespace"`
 		Description string `json:"description"`
@@ -66,7 +67,7 @@ type relation struct {
 }
 
 func (e *catalogEntity) ref() string {
-	return strings.ToLower(e.Kind) + ":" + e.Metadata.Namespace + "/" + e.Metadata.Name
+	return catalogspec.KindRefOf(e.APIVersion, e.Kind) + ":" + e.Metadata.Namespace + "/" + e.Metadata.Name
 }
 
 // errProviderUnavailable means core answered 503 provider_unavailable.
@@ -136,8 +137,8 @@ func (c *coreClient) list(ctx context.Context, kind, ns string) ([]catalogEntity
 			switch {
 			case ns != "" && e.Metadata.Namespace != ns:
 				probs = append(probs, Problem{Source: catalogSource + ":" + e.ref(), Message: "entity outside the configured namespaces"})
-			case !strings.EqualFold(e.Kind, kind):
-				probs = append(probs, Problem{Source: catalogSource + ":" + e.ref(), Message: fmt.Sprintf("entity kind %q does not match the requested kind %q", e.Kind, kind)})
+			case catalogspec.KindRefOf(e.APIVersion, e.Kind) != kind:
+				probs = append(probs, Problem{Source: catalogSource + ":" + e.ref(), Message: fmt.Sprintf("entity kind %q (%s) does not match the requested kind %q", e.Kind, e.APIVersion, kind)})
 			case seen[e.ref()]:
 				// A ref seen on an earlier page means offset is not honoured.
 				return nil, nil, fmt.Errorf("catalog fetch failed: %s in %s repeated %s while paging", kind, in, e.ref())

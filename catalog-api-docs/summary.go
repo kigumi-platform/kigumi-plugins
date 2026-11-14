@@ -64,8 +64,9 @@ func (s *server) handleSummary(w http.ResponseWriter, r *http.Request) {
 
 // catalogEntity is what the plugin reads of a catalog entity.
 type catalogEntity struct {
-	Kind     string `json:"kind"`
-	Metadata struct {
+	APIVersion string `json:"apiVersion"`
+	Kind       string `json:"kind"`
+	Metadata   struct {
 		Name        string            `json:"name"`
 		Namespace   string            `json:"namespace"`
 		Title       string            `json:"title"`

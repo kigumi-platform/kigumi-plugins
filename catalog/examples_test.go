@@ -25,8 +25,8 @@ func TestExamplesLoad(t *testing.T) {
 	for _, ref := range []string{
 		"group:default/admins", "group:default/dev", "user:default/alice", "user:default/bob",
 		"user:default/carol", "system:default/billing", "component:default/payments", "component:default/ledger",
-		"role:kigumi-system/payments-maintainer", "rolebinding:kigumi-system/dev-payments-maintainers",
-		"policy:kigumi-system/restricted-admins-only",
+		"role.rbac.kigumi:kigumi-system/payments-maintainer", "rolebinding.rbac.kigumi:kigumi-system/dev-payments-maintainers",
+		"policy.rbac.kigumi:kigumi-system/restricted-admins-only",
 	} {
 		if x.get(ref) == nil {
 			t.Errorf("missing %s", ref)
@@ -41,9 +41,9 @@ func TestExamplesLoad(t *testing.T) {
 	if p := x.get("component:default/payments"); p != nil && p.Metadata.Access == nil {
 		t.Error("payments lost metadata.access")
 	}
-	// Without extraKinds the policy documents are problems, not silently dropped.
+	// Without their schemas the policy documents are problems, not silently dropped.
 	if x := loadAll(examples, nil, nil); len(x.problems) != 3 {
-		t.Errorf("without extraKinds: %d problems, want 3: %v", len(x.problems), x.problems)
+		t.Errorf("without the rbac schemas: %d problems, want 3: %v", len(x.problems), x.problems)
 	}
 }
 
@@ -87,11 +87,15 @@ func TestDemoCatalogsMerge(t *testing.T) {
 }
 
 // rbacKinds are permission-rbac's kinds, from the schemas it ships.
-func rbacKinds(t *testing.T) []catalogspec.Kind {
+func rbacKinds(t *testing.T) *catalogspec.KindSet {
 	t.Helper()
 	kinds, err := readKinds([]string{"../permission-rbac/schemas"})
 	if err != nil || len(kinds) != 3 {
 		t.Fatal(kinds, err)
 	}
-	return kinds
+	set, err := catalogspec.NewKindSet(kinds...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return set
 }

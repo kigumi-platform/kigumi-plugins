@@ -33,7 +33,7 @@
 <tbody>
 {{range .Entities}}<tr>
 <td><a href="{{$.Href .}}">{{template "label" .}}</a>{{template "aka" .}}</td>
-<td><span class="k-badge kind {{$.KindClass .Kind}}">{{.Kind}}</span></td>
+<td><span class="k-badge kind {{$.KindClass .KindRef}}">{{.Kind}}</span></td>
 <td>{{.Metadata.Namespace}}</td>
 <td>{{.Metadata.Description}}</td>
 </tr>

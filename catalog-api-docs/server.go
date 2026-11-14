@@ -100,7 +100,7 @@ func extensionsFor(tab *entitymatch.Match, withNot bool) extensionsAnswer {
 
 // matches is the catalog's rule for what an extension applies to.
 func matches(m *entitymatch.Match, e *catalogEntity) bool {
-	return m.Matches(entitymatch.Entity{Kind: e.Kind, Type: e.Spec.Type, Annotations: e.Metadata.Annotations})
+	return m.Matches(entitymatch.Entity{APIVersion: e.APIVersion, Kind: e.Kind, Type: e.Spec.Type, Annotations: e.Metadata.Annotations})
 }
 
 func mustJSON(v any) []byte {

@@ -41,7 +41,7 @@ var canonical = map[string]string{
 }
 
 type graphNode struct {
-	Ref, Kind, Name, Label, Type, Href string
+	Ref, Kind, KindRef, Name, Label, Type, Href string
 	// Title, Description, Lifecycle and Owner are for the node's details.
 	Title, Description, Lifecycle string
 	Owner, OwnerHref              string
@@ -56,7 +56,7 @@ type graphNode struct {
 }
 
 // Icon is the id of the node's symbol, named as its kind's class; for templates.
-func (n *graphNode) Icon() string { return kindClass(n.Kind) }
+func (n *graphNode) Icon() string { return kindClass(n.KindRef) }
 
 // graphEdge is an arrow. Extra edges join entities that are each reached
 // another way, and stay in the background. Labelled edges show their label;
@@ -94,14 +94,18 @@ type graphView struct {
 	// ViewBox is the drawing's bounds, Width and Height its natural size.
 	ViewBox       string
 	Width, Height float64
-	// Kinds within reach, for the legend, shown or not; Hidden counts entities
-	// left out at the cap.
+	// Kinds within reach, as kind refs, for the legend, shown or not; Hidden
+	// counts entities left out at the cap.
 	Kinds  []string
 	Hidden int
 
-	depth int
-	hide  []string // kinds filtered out, sorted
+	depth  int
+	hide   []string // kind refs filtered out, sorted
+	labels map[string]string
 }
+
+// KindLabel is how a kind ref of Kinds reads; for templates.
+func (g *graphView) KindLabel(kref string) string { return g.labels[kref] }
 
 // Alone reports that the entity has no relations, filters aside.
 func (g *graphView) Alone() bool { return len(g.Nodes) == 1 && len(g.hide) == 0 }
@@ -204,11 +208,11 @@ func walkGraph(x *index, rs *readSet, center *Entity, depth int, prefix string, 
 				}
 				var c *graphNode
 				if t == nil {
-					c = missingNode(rel.TargetRef)
+					c = missingNode(x, rel.TargetRef)
 				} else {
 					c = newGraphNode(x, rs, t, prefix)
 				}
-				if slices.Contains(hide, c.Kind) {
+				if slices.Contains(hide, c.KindRef) {
 					continue
 				}
 				if len(order) >= maxGraphNodes {
@@ -281,9 +285,11 @@ func buildGraph(x *index, rs *readSet, center *Entity, depth int, prefix string,
 		reached = append(slices.Clone(order), walkGraph(x, rs, center, depth, prefix, nil).order...)
 	}
 	kinds := map[string]bool{}
+	g.labels = map[string]string{}
 	for _, n := range reached {
 		if !n.Missing {
-			kinds[n.Kind] = true
+			kinds[n.KindRef] = true
+			g.labels[n.KindRef] = x.kindLabel(n.KindRef)
 		}
 	}
 	for k := range kinds {
@@ -315,7 +321,7 @@ func newGraphNode(x *index, rs *readSet, e *Entity, prefix string) *graphNode {
 		title = e.Metadata.Name
 	}
 	typ := specString(e, "type")
-	n := &graphNode{Ref: e.Ref(), Kind: e.Kind, Name: e.Metadata.Name, Label: shorten(title, nameMax), Type: shorten(typ, typeMax),
+	n := &graphNode{Ref: e.Ref(), Kind: e.Kind, KindRef: e.KindRef(), Name: e.Metadata.Name, Label: shorten(title, nameMax), Type: shorten(typ, typeMax),
 		Href: entityHref(prefix, e), Title: title, Description: e.Metadata.Description, Lifecycle: specString(e, "lifecycle")}
 	// An owner the user may not read is left out, as in redact.
 	for _, rel := range e.Relations {
@@ -333,15 +339,15 @@ func newGraphNode(x *index, rs *readSet, e *Entity, prefix string) *graphNode {
 	return n
 }
 
-func missingNode(ref string) *graphNode {
-	kind, name := "", ref
+func missingNode(x *index, ref string) *graphNode {
+	kind, kref, name := "", "", ref
 	if k, _, ok := strings.Cut(ref, ":"); ok {
-		kind = kindName(k)
+		kind, kref = x.kindName(k), k
 	}
 	if i := strings.LastIndex(ref, "/"); i >= 0 {
 		name = ref[i+1:]
 	}
-	return &graphNode{Ref: ref, Kind: kind, Name: name, Label: shorten(name, nameMax), Title: name, Missing: true}
+	return &graphNode{Ref: ref, Kind: kind, KindRef: kref, Name: name, Label: shorten(name, nameMax), Title: name, Missing: true}
 }
 
 func shorten(s string, limit int) string {

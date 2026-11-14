@@ -36,7 +36,7 @@ func TestExamplesLoad(t *testing.T) {
 		{user, "catalog.entity.update", false},
 		{user, "permission.policy.read", false},
 	}
-	policy := &Resource{Type: "catalog-entity", Ref: "rolebinding:kigumi-system/dev"}
+	policy := &Resource{Type: "catalog-entity", Ref: "rolebinding.rbac.kigumi:kigumi-system/dev"}
 	if got := ps.Decide(user, Check{Permission: "catalog.entity.read", Resource: policy}, nil); got.Allow {
 		t.Errorf("user reads a rolebinding entity: %+v", got)
 	}

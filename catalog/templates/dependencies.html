@@ -8,7 +8,7 @@
 <tbody>
 {{range .Rows}}{{with .Entity}}<tr>
 <td><a href="{{$.Href .}}">{{template "label" .}}</a>{{template "aka" .}}</td>
-<td><span class="k-badge kind {{$.KindClass .Kind}}">{{.Kind}}</span></td>
+<td><span class="k-badge kind {{$.KindClass .KindRef}}">{{.Kind}}</span></td>
 <td>{{$.SpecStr . "type"}}</td>
 <td>{{$.SpecStr . "lifecycle"}}</td>
 <td>{{$.SpecStr . "owner"}}</td>

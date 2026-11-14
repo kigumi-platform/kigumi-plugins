@@ -39,6 +39,12 @@ func (s *server) handleEntities(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	q := r.URL.Query()
+	if k := q.Get("kind"); k != "" {
+		if _, err := x.kindRef(k); err != nil {
+			badRequest(w, "kind: "+err.Error())
+			return
+		}
+	}
 	f := Filter{Kind: q.Get("kind"), Namespace: strings.ToLower(q.Get("namespace")), Q: q.Get("q"),
 		Type: q.Get("type"), Lifecycle: q.Get("lifecycle"), Tag: q.Get("tag")}
 	if o := q.Get("owner"); o != "" {
@@ -120,7 +126,7 @@ func (s *server) handleEntity(w http.ResponseWriter, r *http.Request) {
 	if x == nil {
 		return
 	}
-	ref := strings.ToLower(r.PathValue("kind") + ":" + r.PathValue("namespace") + "/" + r.PathValue("name"))
+	ref := x.refOf(r.PathValue("kind"), r.PathValue("namespace"), r.PathValue("name"))
 	e := x.get(ref)
 	if id := callerIdentity(r); id != "" {
 		// A missing ref is still put to the provider, so that an outage looks

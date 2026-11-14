@@ -235,37 +235,37 @@ func errCode(t *testing.T, rec *httptest.ResponseRecorder) string {
 
 // Starter policies used by server tests: admins can do anything; alice reads
 // policies; everyone reads catalog entities.
-const testPolicies = `apiVersion: kigumi/v1
+const testPolicies = `apiVersion: rbac.kigumi/v1
 kind: Role
 metadata: {name: admin}
 spec: {permissions: ["*"]}
 ---
-apiVersion: kigumi/v1
+apiVersion: rbac.kigumi/v1
 kind: Role
 metadata: {name: policy-reader, description: "reads policies"}
 spec: {permissions: [permission.policy.read]}
 ---
-apiVersion: kigumi/v1
+apiVersion: rbac.kigumi/v1
 kind: RoleBinding
 metadata: {name: admins}
 spec: {role: admin, subjects: [group:default/admins]}
 ---
-apiVersion: kigumi/v1
+apiVersion: rbac.kigumi/v1
 kind: RoleBinding
 metadata: {name: alice-reads, description: "x"}
 spec: {role: policy-reader, subjects: [user:default/alice]}
 ---
-apiVersion: kigumi/v1
+apiVersion: rbac.kigumi/v1
 kind: Role
 metadata: {name: viewer}
 spec: {permissions: [catalog.entity.read]}
 ---
-apiVersion: kigumi/v1
+apiVersion: rbac.kigumi/v1
 kind: RoleBinding
 metadata: {name: everyone-views}
 spec: {role: viewer, subjects: ["*"]}
 ---
-apiVersion: kigumi/v1
+apiVersion: rbac.kigumi/v1
 kind: Policy
 metadata: {name: lockdown}
 spec:

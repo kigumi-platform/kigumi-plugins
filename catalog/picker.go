@@ -62,7 +62,7 @@ func (m entityMatch) matches(e *Entity) bool {
 			return w == got
 		})
 	}
-	if !anyOf(m.kinds, e.Kind, true) || !anyOf(m.namespaces, e.Metadata.Namespace, false) ||
+	if !anyOf(m.kinds, e.KindRef(), true) || !anyOf(m.namespaces, e.Metadata.Namespace, false) ||
 		!anyOf(m.types, specString(e, "type"), true) || !anyOf(m.lifecycles, specString(e, "lifecycle"), true) {
 		return false
 	}

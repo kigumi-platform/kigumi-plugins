@@ -1,26 +1,26 @@
 # Starter policy set: members of group admins can do anything; everyone can
 # open plugins, read catalog entities and make API tokens. Replace "default/admins" with your
 # own admin group.
-apiVersion: kigumi/v1
+apiVersion: rbac.kigumi/v1
 kind: Role
 metadata: {name: admin}
 spec:
   permissions: ["*"]
 ---
-apiVersion: kigumi/v1
+apiVersion: rbac.kigumi/v1
 kind: Role
 metadata: {name: viewer}
 spec:
   permissions: [plugin.access, catalog.entity.read]
 ---
-apiVersion: kigumi/v1
+apiVersion: rbac.kigumi/v1
 kind: RoleBinding
 metadata: {name: admins}
 spec:
   role: admin
   subjects: [group:default/admins]
 ---
-apiVersion: kigumi/v1
+apiVersion: rbac.kigumi/v1
 kind: RoleBinding
 metadata: {name: everyone-views}
 spec:
@@ -30,13 +30,13 @@ spec:
 # Everyone may make personal API tokens (the auth-token plugin; guests never
 # can). Drop this binding, or bind token-maker to some groups only, to limit
 # who may. Rename auth-token.create if the plugin has another name.
-apiVersion: kigumi/v1
+apiVersion: rbac.kigumi/v1
 kind: Role
 metadata: {name: token-maker}
 spec:
   permissions: [auth-token.create]
 ---
-apiVersion: kigumi/v1
+apiVersion: rbac.kigumi/v1
 kind: RoleBinding
 metadata: {name: everyone-makes-tokens}
 spec:
@@ -46,7 +46,7 @@ spec:
 # Role, RoleBinding and Policy entities served by a catalog show who is an
 # admin; keep them readable by admins only. Harmless when the catalog does not
 # serve those kinds.
-apiVersion: kigumi/v1
+apiVersion: rbac.kigumi/v1
 kind: Policy
 metadata: {name: hide-policy-entities}
 spec:
@@ -54,14 +54,14 @@ spec:
     - effect: deny
       subjects: ["*"]
       permissions: [catalog.entity.read]
-      resources: {types: [catalog-entity], kinds: [role, rolebinding, policy]}
+      resources: {types: [catalog-entity], kinds: [role.rbac.kigumi, rolebinding.rbac.kigumi, policy.rbac.kigumi]}
       when: '!("group:default/admins" in user.groups)'
 ---
 # Core lists a plugin in the nav, and lets users open it, only when
 # plugin.access is allowed. Non-admins cannot use this plugin (it needs
 # permission.policy.read), so hide it. `refs` must match the plugin's `name` in
 # kigumi.yml; add more refs to hide other plugins from non-admins.
-apiVersion: kigumi/v1
+apiVersion: rbac.kigumi/v1
 kind: Policy
 metadata: {name: hide-permissions-plugin}
 spec:

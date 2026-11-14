@@ -239,7 +239,7 @@ func (s *server) manifest() map[string]any {
 								"additionalProperties": false,
 								"required":             []string{"namespaces"},
 								"properties": map[string]any{
-									"namespaces": map[string]any{"type": "array", "minItems": 1, "items": map[string]any{"type": "string", "minLength": 1}, "description": "Catalog namespaces to read Role, RoleBinding and Policy entities from; no other namespace is requested. The catalog needs extraKinds: [Role, RoleBinding, Policy]"},
+									"namespaces": map[string]any{"type": "array", "minItems": 1, "items": map[string]any{"type": "string", "minLength": 1}, "description": "Catalog namespaces to read Role, RoleBinding and Policy entities from; no other namespace is requested. The catalog loads them with extraKindSchemas: this plugin's schemas/"},
 								},
 							},
 							"files": map[string]any{

@@ -25,7 +25,7 @@ func write(t *testing.T, path, content string) {
 }
 
 func roleDoc(name string) string {
-	return "apiVersion: kigumi/v1\nkind: Role\nmetadata: {name: " + name + "}\nspec:\n  permissions: [a.b]\n"
+	return "apiVersion: rbac.kigumi/v1\nkind: Role\nmetadata: {name: " + name + "}\nspec:\n  permissions: [a.b]\n"
 }
 
 func TestLoaderRecursiveAndExtensions(t *testing.T) {
@@ -63,7 +63,7 @@ func TestLoaderBadFileKeepsPrevious(t *testing.T) {
 
 	// Adding a new valid file and a bad file: whole reload is rejected.
 	write(t, filepath.Join(dir, "b.yaml"), roleDoc("two"))
-	write(t, filepath.Join(dir, "bad.yaml"), "apiVersion: kigumi/v1\nkind: Nope\nmetadata: {name: x}\nspec: {}\n")
+	write(t, filepath.Join(dir, "bad.yaml"), "apiVersion: rbac.kigumi/v1\nkind: Nope\nmetadata: {name: x}\nspec: {}\n")
 	if !l.Reload(context.Background()) {
 		t.Error("change not detected")
 	}
@@ -100,7 +100,7 @@ func TestLoaderCrossFileProblems(t *testing.T) {
 	dir := t.TempDir()
 	write(t, filepath.Join(dir, "a.yaml"), roleDoc("dup"))
 	write(t, filepath.Join(dir, "b.yaml"), roleDoc("dup"))
-	write(t, filepath.Join(dir, "c.yaml"), "apiVersion: kigumi/v1\nkind: RoleBinding\nmetadata: {name: b}\nspec:\n  role: ghost\n  subjects: ['*']\n")
+	write(t, filepath.Join(dir, "c.yaml"), "apiVersion: rbac.kigumi/v1\nkind: RoleBinding\nmetadata: {name: b}\nspec:\n  role: ghost\n  subjects: ['*']\n")
 	l := newLoader(dir)
 	l.Reload(context.Background())
 	if l.Current() != nil {
@@ -266,7 +266,7 @@ func TestLoaderTwoDirsMerged(t *testing.T) {
 	d1, d2 := t.TempDir(), t.TempDir()
 	write(t, filepath.Join(d1, "a.yaml"), roleDoc("one"))
 	write(t, filepath.Join(d2, "a.yaml"), roleDoc("two"))
-	write(t, filepath.Join(d2, "b.yaml"), "apiVersion: kigumi/v1\nkind: RoleBinding\nmetadata: {name: b}\nspec:\n  role: one\n  subjects: ['*']\n")
+	write(t, filepath.Join(d2, "b.yaml"), "apiVersion: rbac.kigumi/v1\nkind: RoleBinding\nmetadata: {name: b}\nspec:\n  role: one\n  subjects: ['*']\n")
 	l := newLoader(d1, d2)
 	l.Reload(context.Background())
 	set := l.Current()

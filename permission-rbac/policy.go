@@ -17,7 +17,7 @@ import (
 )
 
 const (
-	apiVersion      = "kigumi/v1"
+	apiVersion      = "rbac.kigumi/v1"
 	maxInheritDepth = 10
 )
 
@@ -94,8 +94,8 @@ type PolicySet struct {
 }
 
 var (
-	nameRE    = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
-	yamlLine  = regexp.MustCompile(`line (\d+)`)
+	nameRE   = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
+	yamlLine = regexp.MustCompile(`line (\d+)`)
 )
 
 // Allowed keys per mapping, for unknown-field detection.
@@ -452,6 +452,17 @@ func (v *validator) selector(n *yaml.Node, what string) *Selector {
 			}
 			if key == "kinds" {
 				list[i] = strings.ToLower(s)
+				// component.kigumi is the built-in kind's ref, component.
+				if k, ok := strings.CutSuffix(list[i], "."+catalogspec.CoreGroup); ok {
+					if _, builtIn := catalogspec.KindOf(k); builtIn {
+						list[i] = k
+					}
+				}
+				// A selector matches kind refs exactly: a bare name that is
+				// not a built-in kind's would match nothing, silently.
+				if _, builtIn := catalogspec.KindOf(s); s != "" && !builtIn && !strings.Contains(s, ".") {
+					v.add(fn.Line, "%s: kinds: %q is not a built-in kind: name it with its group, such as policy.rbac.kigumi", what, s)
+				}
 			}
 		}
 		*dst = list

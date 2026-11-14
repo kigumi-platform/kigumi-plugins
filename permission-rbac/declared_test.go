@@ -12,17 +12,17 @@ const declaredList = `{"items":[
 {"name":"permission.policy.read","description":"Read policies","plugin":"permission-rbac"},
 {"name":"plugin.access","description":"Open the plugin","resource":"plugin","plugin":"kigumi"}]}`
 
-const typoPolicies = `apiVersion: kigumi/v1
+const typoPolicies = `apiVersion: rbac.kigumi/v1
 kind: Role
 metadata: {name: reader}
 spec: {permissions: [permission.policy.read, "catalog.entity.*", catalog.entity.raed]}
 ---
-apiVersion: kigumi/v1
+apiVersion: rbac.kigumi/v1
 kind: RoleBinding
 metadata: {name: ops}
 spec: {role: reader, subjects: [group:default/ops]}
 ---
-apiVersion: kigumi/v1
+apiVersion: rbac.kigumi/v1
 kind: Policy
 metadata: {name: guard}
 spec:

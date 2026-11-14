@@ -369,7 +369,7 @@ func TestAuthzUI(t *testing.T) {
 
 func TestExtraKinds(t *testing.T) {
 	doc := authzFixture + `---
-apiVersion: kigumi/v1
+apiVersion: rbac.kigumi/v1
 kind: RoleBinding
 metadata: {name: dev-editors, namespace: kigumi-system}
 spec: {role: editor, subjects: [group:default/g1]}
@@ -382,18 +382,18 @@ spec: {}
 	s, _ := newTestServer(t)
 	root := t.TempDir()
 	writeFile(t, root, "all.yaml", doc)
-	configure(t, s, root, `,"extraKinds":["RoleBinding","Role"]`)
+	configure(t, s, root, `,"extraKindSchemas":[`+jsonString("../permission-rbac/schemas")+`]`)
 
 	rec := call(s, "GET", "/_kigumi/cap/catalog.v1/entities/rolebinding/kigumi-system/dev-editors", "", testToken)
 	var e Entity
 	json.Unmarshal(rec.Body.Bytes(), &e)
-	if rec.Code != 200 || e.Kind != "RoleBinding" || e.Ref() != "rolebinding:kigumi-system/dev-editors" || len(e.Relations) != 0 {
+	if rec.Code != 200 || e.Kind != "RoleBinding" || e.Ref() != "rolebinding.rbac.kigumi:kigumi-system/dev-editors" {
 		t.Fatalf("%d %s", rec.Code, rec.Body)
 	}
 	if e.Spec["subjects"].([]any)[0] != "group:default/g1" {
 		t.Fatalf("spec rewritten: %v", e.Spec)
 	}
-	for _, k := range []string{"kind=RoleBinding", "kind=rolebinding"} {
+	for _, k := range []string{"kind=RoleBinding", "kind=rolebinding", "kind=rolebinding.rbac.kigumi"} {
 		rec := call(s, "GET", "/_kigumi/cap/catalog.v1/entities?"+k, "", testToken)
 		var l listResp
 		json.Unmarshal(rec.Body.Bytes(), &l)
@@ -412,13 +412,11 @@ spec: {}
 }
 
 func TestExtraKindsConfigValidation(t *testing.T) {
-	for _, bad := range []string{`["role"]`, `["Role-X"]`, `[""]`, `["Role","ROLE"]`, `"Role"`} {
-		if _, err := parseConfig([]byte(`{"extraKinds":` + bad + `}`)); err == nil {
-			t.Errorf("%s accepted", bad)
-		}
+	if _, err := parseConfig([]byte(`{"extraKinds":["Role"]}`)); err == nil {
+		t.Error("extraKinds accepted: every kind that is not built in needs a schema")
 	}
 	c, err := parseConfig([]byte(`{}`))
-	if err != nil || len(c.Kinds) != 0 || c.Schema == nil {
+	if err != nil || len(c.Kinds.Extra()) != 0 || c.Schema == nil {
 		t.Fatal(err, c)
 	}
 }
@@ -781,7 +779,7 @@ metadata: {name: g2, title: Secret Team}
 	f.deny = denyRefs("component:hush/sec", "group:default/g2")
 	body := get(s, "/catalog/", userHdr, "a.b.c").Body.String()
 	for _, w := range []string{
-		`<option value="Component">Component (2)</option>`, `<option value="Group">Group (1)</option>`,
+		`<option value="component">Component (2)</option>`, `<option value="group">Group (1)</option>`,
 		`<option value="service">service (2)</option>`, `<option value="production">production (1)</option>`,
 		`<option value="shared">shared (1)</option>`, `<option value="group:default/g1">g1 (1)</option>`,
 	} {

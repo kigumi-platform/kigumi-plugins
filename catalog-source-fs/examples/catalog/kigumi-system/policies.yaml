@@ -1,22 +1,22 @@
 # Policy documents stored as catalog entities, for the permission-rbac catalog
-# source. Needs the catalog plugin's `extraKinds: [Role, RoleBinding, Policy]` and
+# source. Needs the catalog plugin's `extraKindSchemas: [permission-rbac/schemas]` and
 # permission-rbac `sources: [{catalog: {namespaces: [kigumi-system]}}]`.
 # Keep this namespace writable by few people: whoever can add a RoleBinding
 # here can grant any role.
-apiVersion: kigumi/v1
+apiVersion: rbac.kigumi/v1
 kind: Role
 metadata: {name: payments-maintainer, namespace: kigumi-system, description: Handle role; payments grants to it through metadata.access}
 spec:
   permissions: []
 ---
-apiVersion: kigumi/v1
+apiVersion: rbac.kigumi/v1
 kind: RoleBinding
 metadata: {name: dev-payments-maintainers, namespace: kigumi-system}
 spec:
   role: payments-maintainer
   subjects: [group:default/dev]
 ---
-apiVersion: kigumi/v1
+apiVersion: rbac.kigumi/v1
 kind: Policy
 metadata: {name: restricted-admins-only, namespace: kigumi-system}
 spec:

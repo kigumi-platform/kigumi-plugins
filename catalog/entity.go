@@ -80,21 +80,29 @@ type link struct {
 	field, fwd, rev, target string
 }
 
-// Ref returns the full entity ref, kind:namespace/name.
+// Ref returns the full entity ref, kindref:namespace/name.
 func (e *Entity) Ref() string {
-	return strings.ToLower(e.Kind) + ":" + e.Metadata.Namespace + "/" + e.Metadata.Name
+	return e.KindRef() + ":" + e.Metadata.Namespace + "/" + e.Metadata.Name
 }
 
-// parseRef expands a full or short entity ref to kind:namespace/name, by
-// the entity contract's rules; defKind is the kind of a ref that names none.
+// KindRef returns the entity's kind ref: component, or policy.rbac.kigumi
+// for a kind that is not built in.
+func (e *Entity) KindRef() string { return catalogspec.KindRefOf(e.APIVersion, e.Kind) }
+
+// is reports whether the entity is of the built-in kind, such as User.
+func (e *Entity) is(kind string) bool { return e.KindRef() == strings.ToLower(kind) }
+
+// parseRef expands a full or short ref to a built-in kind's entity to
+// kind:namespace/name, by the entity contract's rules; defKind is the kind
+// of a ref that names none.
 var parseRef = catalogspec.ParseRef
 
 // decodeEntity turns one YAML document into an entity by the entity
 // contract's rules (kigumi/spec/catalog), which kigumi catalog validate
 // uses too, so both say the same of a file. It returns the entity (nil when
 // it cannot be used) and a message for each problem found.
-func decodeEntity(doc *yaml.Node, extra []catalogspec.Kind) (*Entity, []string) {
-	d, probs := catalogspec.Decode(doc, extra)
+func decodeEntity(doc *yaml.Node, kinds *catalogspec.KindSet) (*Entity, []string) {
+	d, probs := kinds.Decode(doc)
 	if d == nil {
 		return nil, probs
 	}
@@ -117,8 +125,56 @@ func decodeEntity(doc *yaml.Node, extra []catalogspec.Kind) (*Entity, []string) 
 	return e, probs
 }
 
-// kindName answers the built-in kind a lowercase kind is, "" for none.
-func kindName(k string) string {
-	name, _ := catalogspec.KindOf(k)
+// kindName answers the name of the kind of a kind ref, such as Component
+// or Policy, "" for none the catalog loads.
+func (x *index) kindName(kref string) string {
+	if name, ok := catalogspec.KindOf(kref); ok {
+		return name
+	}
+	for _, k := range x.kinds.Extra() {
+		if k.Ref() == kref {
+			return k.Name
+		}
+	}
+	return ""
+}
+
+// kindRef answers the kind ref of a kind as written, such as Component,
+// policy or policy.rbac.kigumi, as the entity contract resolves it.
+func (x *index) kindRef(kind string) (string, error) { return x.kinds.ResolveKind(kind) }
+
+// filterKind answers the kind ref of a kind filter as written, "" for none;
+// a kind the catalog does not load, or one of several groups, matches
+// nothing.
+func (x *index) filterKind(kind string) string {
+	if kind == "" {
+		return ""
+	}
+	if k, err := x.kindRef(kind); err == nil {
+		return k
+	}
+	return "-" // no kind ref
+}
+
+// kindLabel answers how a kind ref reads to people: Component, or
+// Policy (rbac.kigumi) for a kind that is not built in.
+func (x *index) kindLabel(kref string) string {
+	name := x.kindName(kref)
+	if name == "" {
+		return kref
+	}
+	if _, group, ok := strings.Cut(kref, "."); ok {
+		return name + " (" + group + ")"
+	}
 	return name
+}
+
+// refOf answers the ref of the entity of kind, as written, namespace and
+// name, for a lookup; a kind the catalog does not load makes a ref of no
+// entity.
+func (x *index) refOf(kind, namespace, name string) string {
+	if k, err := x.kindRef(kind); err == nil {
+		kind = k
+	}
+	return strings.ToLower(kind + ":" + namespace + "/" + name)
 }

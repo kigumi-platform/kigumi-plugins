@@ -47,7 +47,7 @@ func TestCheck(t *testing.T) {
 	s, _ := newTestServer(t)
 	root := t.TempDir()
 	writeFile(t, root, "all.yaml", liveCatalog)
-	configure(t, s, root, `"extraKinds": ["Role"]`)
+	configure(t, s, root, `"extraKindSchemas": [`+jsonString("../permission-rbac/schemas")+`]`)
 
 	component := func(name, spec string) string {
 		return "apiVersion: kigumi/v1\nkind: Component\nmetadata: {name: " + name + "}\nspec: " + spec + "\n"
@@ -73,8 +73,8 @@ func TestCheck(t *testing.T) {
 			nil, []string{`a.yaml:1: error: unknown kind "Servce"`}},
 		{"contract warning", map[string]string{"a.yaml": "apiVersion: kigumi/v1\nkind: Workflow\nmetadata: {name: w}\nspec: {engine: x}\n"},
 			[]string{"workflow:default/w"}, []string{"a.yaml:1: warning: spec: missing property 'workflow'"}},
-		{"extra kind", map[string]string{"a.yaml": "apiVersion: kigumi/v1\nkind: Role\nmetadata: {name: admin}\nspec: {permissions: ['*']}\n"},
-			[]string{"role:default/admin"}, nil},
+		{"extra kind", map[string]string{"a.yaml": "apiVersion: rbac.kigumi/v1\nkind: Role\nmetadata: {name: admin}\nspec: {permissions: ['*']}\n"},
+			[]string{"role.rbac.kigumi:default/admin"}, nil},
 		{"YAML error", map[string]string{"a.yaml": "kind: [\n"}, nil, []string{"a.yaml:0: error: "}},
 		{"comment-only documents", map[string]string{"a.yaml": "# nothing\n---\n" + component("ledger", "{}")},
 			[]string{"component:default/ledger"}, nil},

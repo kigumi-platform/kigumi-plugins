@@ -226,7 +226,7 @@ func (s *server) serveUI(w http.ResponseWriter, r *http.Request) {
 			v.Relations = append(v.Relations, rv)
 		}
 		v.Subgroups, v.Members = groupRows(x, prefix, e, "parentOf"), groupRows(x, prefix, e, "hasMember")
-		if e.Kind == "User" {
+		if e.is("User") {
 			v.Groups, v.Owned = groupRows(x, prefix, e, "memberOf"), ownedRows(x, v.reads, prefix, e)
 		}
 		v.Origin = originRows(x, v.reads, prefix, e)
@@ -257,7 +257,7 @@ func groupRows(x *index, prefix string, e *Entity, relation string) []personView
 		row := personView{Name: rel.TargetRef}
 		if t := x.get(rel.TargetRef); t != nil {
 			row = personView{Name: displayName(t), Href: entityHref(prefix, t), Type: specString(t, "type"),
-				Email: profileEmail(t), Description: t.Metadata.Description, Picture: profilePicture(t), Group: t.Kind == "Group"}
+				Email: profileEmail(t), Description: t.Metadata.Description, Picture: profilePicture(t), Group: t.is("Group")}
 			row.Initial, row.Hue = initial(row.Name), nameHue(row.Name)
 		}
 		rows = append(rows, row)
@@ -344,11 +344,11 @@ func ownedRows(x *index, rs *readSet, prefix string, e *Entity) []personView {
 // templates.
 func (v *view) Face() *personView {
 	e := v.Entity
-	if e.Kind != "User" && e.Kind != "Group" {
+	if !e.is("User") && !e.is("Group") {
 		return nil
 	}
 	name := displayName(e)
-	return &personView{Picture: profilePicture(e), Initial: initial(name), Hue: nameHue(name), Group: e.Kind == "Group"}
+	return &personView{Picture: profilePicture(e), Initial: initial(name), Hue: nameHue(name), Group: e.is("Group")}
 }
 
 // Described reports whether any of rows has a description, so a table has no
@@ -363,7 +363,7 @@ func (v *view) Described(rows []personView) bool {
 // is asked in one batch for the entity, the entities up to hops relations
 // away and their relation targets; v.reads keeps the answer.
 func (s *server) uiEntity(w http.ResponseWriter, r *http.Request, x *index, v *view, identity string, segs []string, hops int) *Entity {
-	ref := strings.ToLower(segs[0] + ":" + segs[1] + "/" + segs[2])
+	ref := x.refOf(segs[0], segs[1], segs[2])
 	e := x.get(ref)
 	var asked []*Entity
 	probe := ref
@@ -467,7 +467,9 @@ func (s *server) relationsPage(w http.ResponseWriter, r *http.Request, x *index,
 	}
 	var hide []string
 	if h := r.URL.Query().Get("hide"); h != "" {
-		hide = strings.Split(h, ",")
+		for _, k := range strings.Split(h, ",") {
+			hide = append(hide, x.filterKind(k))
+		}
 	}
 	v.Graph = buildGraph(x, v.reads, x.get(e.Ref()), depth, v.Prefix, hide)
 	render(w, http.StatusOK, "relations", v)
@@ -541,7 +543,7 @@ func (s *server) containsPage(w http.ResponseWriter, r *http.Request, x *index, 
 	for _, g := range containsGroups {
 		sec := depSection{Title: g.title}
 		for _, rel := range e.Relations { // redacted: unreadable targets are gone
-			if t := x.get(rel.TargetRef); rel.Type == "hasPart" && t != nil && t.Kind == g.kind {
+			if t := x.get(rel.TargetRef); rel.Type == "hasPart" && t != nil && t.is(g.kind) {
 				sec.Rows = append(sec.Rows, depRow{rel.TargetRef, t})
 			}
 		}
@@ -553,7 +555,7 @@ func (s *server) containsPage(w http.ResponseWriter, r *http.Request, x *index, 
 }
 
 func entityHref(prefix string, e *Entity) string {
-	return prefix + "/" + strings.ToLower(e.Kind) + "/" + e.Metadata.Namespace + "/" + e.Metadata.Name
+	return prefix + "/" + e.KindRef() + "/" + e.Metadata.Namespace + "/" + e.Metadata.Name
 }
 
 func (s *server) listPage(w http.ResponseWriter, r *http.Request, x *index, v *view, identity string) {

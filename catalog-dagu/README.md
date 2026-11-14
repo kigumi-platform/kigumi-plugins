@@ -71,7 +71,7 @@ With [permission-rbac](../permission-rbac/README.md) or another permission plugi
 Actions reach only the runs that belong to that entity, and users see only the actions they may take.
 
 ```yaml
-apiVersion: kigumi/v1
+apiVersion: rbac.kigumi/v1
 kind: Role
 metadata: {name: workflow-operator}
 spec:

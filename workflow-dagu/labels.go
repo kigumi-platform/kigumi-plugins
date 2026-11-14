@@ -67,8 +67,9 @@ func parseTemplate(t string) ([]part, error) {
 
 // entity is what the templates read of a catalog entity.
 type entity struct {
-	Kind     string `json:"kind"`
-	Metadata struct {
+	APIVersion string `json:"apiVersion"`
+	Kind       string `json:"kind"`
+	Metadata   struct {
 		Name        string            `json:"name"`
 		Namespace   string            `json:"namespace"`
 		Labels      map[string]string `json:"labels"`

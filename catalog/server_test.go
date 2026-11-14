@@ -127,7 +127,7 @@ func TestManifest(t *testing.T) {
 	}
 	schema := m["configSchema"].(map[string]any)
 	props := schema["properties"].(map[string]any)
-	if schema["additionalProperties"] != false || props["refresh"] == nil || props["extraKinds"] == nil || props["root"] != nil || schema["required"] != nil {
+	if schema["additionalProperties"] != false || props["refresh"] == nil || props["extraKindSchemas"] == nil || props["extraKinds"] != nil || props["root"] != nil || schema["required"] != nil {
 		t.Fatalf("%v", schema)
 	}
 }
@@ -142,7 +142,7 @@ func TestHealthAndConfig(t *testing.T) {
 	}
 	bad := []string{
 		`not json`, `{} {}`, `{"extra":1}`, `{"root":"/x"}`, `{"include":["**"]}`,
-		`{"refresh":"500ms"}`, `{"refresh":"soon"}`, `{"refresh":5}`, `{"extraKinds":"Role"}`,
+		`{"refresh":"500ms"}`, `{"refresh":"soon"}`, `{"refresh":5}`, `{"extraKinds":["Role"]}`,
 	}
 	for _, b := range bad {
 		rec := call(s, "PUT", "/_kigumi/config", b, testToken)

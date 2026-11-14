@@ -49,7 +49,7 @@ type checkProblem struct {
 }
 
 // entitySchema checks documents against the entity contract.
-var entitySchema = sync.OnceValues(func() (*catalogspec.Schema, error) { return catalogspec.Compile() })
+var entitySchema = sync.OnceValues(func() (*catalogspec.Schema, error) { return (*catalogspec.KindSet)(nil).Compile() })
 
 func (s *server) handleCheck(w http.ResponseWriter, r *http.Request) {
 	x := s.ready(w)
@@ -118,7 +118,7 @@ func (s *server) handleCheck(w http.ResponseWriter, r *http.Request) {
 			if node.Kind == yaml.ScalarNode && node.Tag == "!!null" {
 				continue // only comments, as catalog sources skip it
 			}
-			e, msgs := decodeEntity(node, x.extra)
+			e, msgs := decodeEntity(node, x.kinds)
 			for _, m := range msgs {
 				add(f.Name, node.Line, "error", m)
 			}

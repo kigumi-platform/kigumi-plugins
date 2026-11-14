@@ -185,7 +185,7 @@ func TestLayoutRows(t *testing.T) {
 }
 
 func TestDefaultItems(t *testing.T) {
-	tabs, cards := defaultItems("Component", []*extension{
+	tabs, cards := defaultItems("component", []*extension{
 		{Plugin: "argo", ID: "status", Placement: "card"},
 		{Plugin: "docs", ID: "definition", Placement: "tab"},
 		{Plugin: "docs", ID: "summary", Placement: "card", Width: "full"},
@@ -196,7 +196,7 @@ func TestDefaultItems(t *testing.T) {
 	if got := pageRefs(cards); got != "catalog/metadata:medium catalog/links:medium argo/status:medium docs/summary:full catalog/related:full catalog/spec:full" {
 		t.Errorf("cards %s", got)
 	}
-	_, cards = defaultItems("Group", []*extension{{Plugin: "argo", ID: "status", Placement: "card"}})
+	_, cards = defaultItems("group", []*extension{{Plugin: "argo", ID: "status", Placement: "card"}})
 	if got := pageRefs(cards); got != "catalog/metadata:medium catalog/links:medium catalog/subgroups:medium catalog/members:full argo/status:medium catalog/related:full catalog/spec:full" {
 		t.Errorf("group cards %s", got)
 	}

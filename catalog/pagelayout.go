@@ -60,17 +60,17 @@ var (
 	builtinCards = []item{
 		{Ref: "catalog/metadata", Title: "Metadata", Width: widthMedium},
 		{Ref: "catalog/links", Title: "Links", Width: widthMedium},
-		{Ref: "catalog/subgroups", Title: "Subgroups", Width: widthMedium, kinds: []string{"Group"}},
-		{Ref: "catalog/members", Title: "Members", Width: widthFull, kinds: []string{"Group"}},
-		{Ref: "catalog/groups", Title: "Groups", Width: widthMedium, kinds: []string{"User"}},
-		{Ref: "catalog/owned", Title: "Owned", Width: widthFull, kinds: []string{"User"}},
+		{Ref: "catalog/subgroups", Title: "Subgroups", Width: widthMedium, kinds: []string{"group"}},
+		{Ref: "catalog/members", Title: "Members", Width: widthFull, kinds: []string{"group"}},
+		{Ref: "catalog/groups", Title: "Groups", Width: widthMedium, kinds: []string{"user"}},
+		{Ref: "catalog/owned", Title: "Owned", Width: widthFull, kinds: []string{"user"}},
 		{Ref: "catalog/related", Title: "Relations", Width: widthFull},
 		{Ref: "catalog/spec", Title: "Spec", Width: widthFull},
 	}
 	builtinTabs = []item{
 		{Ref: "catalog/relations", Title: "Relations"},
-		{Ref: "catalog/dependencies", Title: "Dependencies", kinds: []string{"Component", "API", "Resource"}},
-		{Ref: "catalog/contains", Title: "Contains", kinds: []string{"System", "Domain"}},
+		{Ref: "catalog/dependencies", Title: "Dependencies", kinds: []string{"component", "api", "resource"}},
+		{Ref: "catalog/contains", Title: "Contains", kinds: []string{"system", "domain"}},
 	}
 )
 
@@ -168,7 +168,7 @@ func (m *layoutMatch) fields(e *Entity) bool {
 		})
 	}
 	tagged := len(m.Tags) == 0 || slices.ContainsFunc(e.Metadata.Tags, func(t string) bool { return in(m.Tags, t) })
-	return inFold(m.Kinds, e.Kind) && in(m.Types, specString(e, "type")) &&
+	return inFold(m.Kinds, e.KindRef()) && in(m.Types, specString(e, "type")) &&
 		in(m.Namespaces, e.Metadata.Namespace) && inFold(m.Lifecycles, specString(e, "lifecycle")) && tagged &&
 		keyed(m.Labels, e.Metadata.Labels) && keyed(m.Annotations, e.Metadata.Annotations) &&
 		related("ownedBy", m.Owners) && related("partOf", m.Systems)
@@ -600,7 +600,7 @@ type item struct {
 	Start                                    bool
 	Ext                                      *extension
 	row                                      int
-	kinds                                    []string // the only kinds of entity it is on, if any
+	kinds                                    []string // the only kinds of entity it is on, as kind refs, if any
 }
 
 // Is reports whether the item is the catalog's own ref; for templates.
@@ -725,7 +725,7 @@ func defaultItems(kind string, exts []*extension) (tabs, cards []item) {
 // e, and are left out where entityPage's empty, the layout's or their
 // entry's (the most specific one given) is hide, the default.
 func pageItems(ls []pageLayout, match *Entity, exts []*extension, empty emptyRule) (tabs, cards []item, l pageLayout) {
-	tabs, cards = defaultItems(match.Kind, exts)
+	tabs, cards = defaultItems(match.KindRef(), exts)
 	if p := layoutFor(ls, match); p != nil {
 		l = *p
 	}

@@ -49,8 +49,8 @@ func member(group string) Identity {
 
 func bindingSet(t *testing.T, depth string, subjects string) *PolicySet {
 	t.Helper()
-	doc := "apiVersion: kigumi/v1\nkind: Role\nmetadata: {name: r}\nspec: {permissions: [a.b]}\n---\n" +
-		"apiVersion: kigumi/v1\nkind: RoleBinding\nmetadata: {name: b}\nspec:\n  role: r\n  subjects: " + subjects + "\n"
+	doc := "apiVersion: rbac.kigumi/v1\nkind: Role\nmetadata: {name: r}\nspec: {permissions: [a.b]}\n---\n" +
+		"apiVersion: rbac.kigumi/v1\nkind: RoleBinding\nmetadata: {name: b}\nspec:\n  role: r\n  subjects: " + subjects + "\n"
 	if depth != "" {
 		doc += "  inheritDepth: " + depth + "\n"
 	}
@@ -119,8 +119,8 @@ func TestInheritDepthUserAndAnySubjectsUnaffected(t *testing.T) {
 
 func TestInheritDepthInvalid(t *testing.T) {
 	for _, v := range []string{"11", "-1", `"2"`, "1.5", "[1]", "true", "0x10", "null"} {
-		doc := "apiVersion: kigumi/v1\nkind: RoleBinding\nmetadata: {name: b}\nspec:\n  role: r\n  subjects: [group:default/g]\n  inheritDepth: " + v + "\n" +
-			"---\napiVersion: kigumi/v1\nkind: Policy\nmetadata: {name: p}\nspec:\n  rules:\n    - effect: allow\n      subjects: ['*']\n      permissions: [a.b]\n      inheritDepth: " + v + "\n"
+		doc := "apiVersion: rbac.kigumi/v1\nkind: RoleBinding\nmetadata: {name: b}\nspec:\n  role: r\n  subjects: [group:default/g]\n  inheritDepth: " + v + "\n" +
+			"---\napiVersion: rbac.kigumi/v1\nkind: Policy\nmetadata: {name: p}\nspec:\n  rules:\n    - effect: allow\n      subjects: ['*']\n      permissions: [a.b]\n      inheritDepth: " + v + "\n"
 		docs, probs := ParseDocuments("t.yaml", []byte(doc))
 		if len(docs) != 0 || len(probs) != 2 {
 			t.Fatalf("%s: docs %d, problems %v", v, len(docs), probs)
@@ -133,9 +133,9 @@ func TestInheritDepthInvalid(t *testing.T) {
 }
 
 func TestInheritDepthHierarchyUnavailable(t *testing.T) {
-	doc := "apiVersion: kigumi/v1\nkind: Role\nmetadata: {name: r}\nspec: {permissions: [a.b, c.d]}\n---\n" +
-		"apiVersion: kigumi/v1\nkind: RoleBinding\nmetadata: {name: b}\nspec: {role: r, subjects: [group:default/engineering], inheritDepth: 2}\n---\n" +
-		"apiVersion: kigumi/v1\nkind: Policy\nmetadata: {name: p}\nspec:\n  rules:\n    - {effect: deny, subjects: [group:default/sales], inheritDepth: 1, permissions: [c.d]}\n"
+	doc := "apiVersion: rbac.kigumi/v1\nkind: Role\nmetadata: {name: r}\nspec: {permissions: [a.b, c.d]}\n---\n" +
+		"apiVersion: rbac.kigumi/v1\nkind: RoleBinding\nmetadata: {name: b}\nspec: {role: r, subjects: [group:default/engineering], inheritDepth: 2}\n---\n" +
+		"apiVersion: rbac.kigumi/v1\nkind: Policy\nmetadata: {name: p}\nspec:\n  rules:\n    - {effect: deny, subjects: [group:default/sales], inheritDepth: 1, permissions: [c.d]}\n"
 	docs, _ := ParseDocuments("t.yaml", []byte(doc))
 	ps, probs := Build(docs)
 	if len(probs) > 0 {
@@ -159,8 +159,8 @@ func TestInheritDepthHierarchyUnavailable(t *testing.T) {
 func inheritLoader(t *testing.T, f *fakeCatalog, depth string) (*loader, string) {
 	t.Helper()
 	dir := t.TempDir()
-	doc := "apiVersion: kigumi/v1\nkind: Role\nmetadata: {name: r}\nspec: {permissions: [a.b]}\n---\n" +
-		"apiVersion: kigumi/v1\nkind: RoleBinding\nmetadata: {name: b}\nspec: {role: r, subjects: [group:default/engineering]" + depth + "}\n"
+	doc := "apiVersion: rbac.kigumi/v1\nkind: Role\nmetadata: {name: r}\nspec: {permissions: [a.b]}\n---\n" +
+		"apiVersion: rbac.kigumi/v1\nkind: RoleBinding\nmetadata: {name: b}\nspec: {role: r, subjects: [group:default/engineering]" + depth + "}\n"
 	write(t, dir+"/p.yaml", doc)
 	l := newLoader(dir)
 	if f != nil {
@@ -257,8 +257,8 @@ func TestInheritDepthFetchedOnlyWhenUsed(t *testing.T) {
 		t.Errorf("%d group requests without inheritDepth", n)
 	}
 	// Adding inheritDepth starts fetching on that very reload.
-	write(t, dir+"/p.yaml", "apiVersion: kigumi/v1\nkind: Role\nmetadata: {name: r}\nspec: {permissions: [a.b]}\n---\n"+
-		"apiVersion: kigumi/v1\nkind: RoleBinding\nmetadata: {name: b}\nspec: {role: r, subjects: [group:default/engineering], inheritDepth: 1}\n# grown\n")
+	write(t, dir+"/p.yaml", "apiVersion: rbac.kigumi/v1\nkind: Role\nmetadata: {name: r}\nspec: {permissions: [a.b]}\n---\n"+
+		"apiVersion: rbac.kigumi/v1\nkind: RoleBinding\nmetadata: {name: b}\nspec: {role: r, subjects: [group:default/engineering], inheritDepth: 1}\n# grown\n")
 	if !l.Reload(context.Background()) || groupRequests(f) == 0 || !allowed(l.Current(), member("platform")) {
 		t.Errorf("inheritDepth not applied: %v", l.Problems())
 	}
@@ -284,22 +284,22 @@ func TestInheritDepthUI(t *testing.T) {
 	f.set(orgGroups()...)
 	r := newRig(t)
 	r.s.core = f.client()
-	r.configure(t, map[string]string{"p.yaml": `apiVersion: kigumi/v1
+	r.configure(t, map[string]string{"p.yaml": `apiVersion: rbac.kigumi/v1
 kind: Role
 metadata: {name: reader}
 spec: {permissions: [permission.policy.read]}
 ---
-apiVersion: kigumi/v1
+apiVersion: rbac.kigumi/v1
 kind: RoleBinding
 metadata: {name: eng-read}
 spec: {role: reader, subjects: [group:default/engineering], inheritDepth: 2}
 ---
-apiVersion: kigumi/v1
+apiVersion: rbac.kigumi/v1
 kind: RoleBinding
 metadata: {name: plain}
 spec: {role: reader, subjects: [user:default/alice]}
 ---
-apiVersion: kigumi/v1
+apiVersion: rbac.kigumi/v1
 kind: Policy
 metadata: {name: p}
 spec:

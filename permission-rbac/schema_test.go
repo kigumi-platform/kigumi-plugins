@@ -35,7 +35,11 @@ func compileSchemas(t *testing.T) *catalogspec.Schema {
 	if len(kinds) != 3 {
 		t.Fatalf("schemas for %d kinds, want Role, RoleBinding and Policy", len(kinds))
 	}
-	s, err := catalogspec.Compile(kinds...)
+	set, err := catalogspec.NewKindSet(kinds...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := set.Compile()
 	if err != nil {
 		t.Fatal(err)
 	}

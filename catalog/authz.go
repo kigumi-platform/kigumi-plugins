@@ -277,7 +277,7 @@ func (rs *readSet) redact(x *index, e *Entity) *Entity {
 			kept = append(kept, rel)
 		}
 	}
-	spec := redactSpec(e, catalogspec.FieldsOf(e.Kind, x.extra), hidden)
+	spec := redactSpec(e, x.kinds.Fields(e.APIVersion, e.Kind), hidden)
 	if kept == nil && spec == nil {
 		return e
 	}

@@ -20,8 +20,9 @@ var templateFieldRE = regexp.MustCompile(`\{([^{}]*)\}`)
 
 // target is the entity a workflow is opened for.
 type target struct {
-	Kind     string `json:"kind"`
-	Metadata struct {
+	APIVersion string `json:"apiVersion"`
+	Kind       string `json:"kind"`
+	Metadata   struct {
 		Name        string            `json:"name"`
 		Namespace   string            `json:"namespace"`
 		Title       string            `json:"title"`
@@ -32,7 +33,7 @@ type target struct {
 }
 
 func (t *target) ref() string {
-	return strings.ToLower(t.Kind) + ":" + t.Metadata.Namespace + "/" + t.Metadata.Name
+	return entitymatch.KindRef(t.APIVersion, t.Kind) + ":" + t.Metadata.Namespace + "/" + t.Metadata.Name
 }
 
 func (t *target) title() string {
@@ -45,7 +46,7 @@ func (t *target) title() string {
 // matches is the catalog's rule for what an extension applies to.
 func matches(m *entitymatch.Match, t *target) bool {
 	ty, _ := t.Spec["type"].(string)
-	return m.Matches(entitymatch.Entity{Kind: t.Kind, Type: ty, Annotations: t.Metadata.Annotations})
+	return m.Matches(entitymatch.Entity{APIVersion: t.APIVersion, Kind: t.Kind, Type: ty, Annotations: t.Metadata.Annotations})
 }
 
 // field reads a template field: name, namespace, kind (lowercase),

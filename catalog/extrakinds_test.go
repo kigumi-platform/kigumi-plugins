@@ -10,6 +10,7 @@ import (
 )
 
 const queueSchema = `x-kind: Queue
+x-api-version: queues.acme.com/v1
 type: object
 properties:
   owner:
@@ -34,12 +35,12 @@ apiVersion: kigumi/v1
 kind: Group
 metadata: {name: secret}
 ---
-apiVersion: kigumi/v1
+apiVersion: queues.acme.com/v1
 kind: Queue
 metadata: {name: q1}
 spec: {owner: dev, feeds: [q2]}
 ---
-apiVersion: kigumi/v1
+apiVersion: queues.acme.com/v1
 kind: Queue
 metadata: {name: q2}
 spec: {owner: secret, size: 3}
@@ -68,8 +69,9 @@ func relationsOf(e Entity) []string {
 	return out
 }
 
-// A kind from extraKindSchemas loads without extraKinds, and its ref fields
-// make relations both ways, as a built-in kind's do.
+// A kind from extraKindSchemas loads, its entities answer to refs with the
+// group, and its ref fields make relations both ways, as a built-in kind's
+// do.
 func TestExtraKindSchemas(t *testing.T) {
 	s, _ := authzServer(t, queueCatalog, queueConfig(t))
 	if rec := call(s, "GET", "/_kigumi/cap/catalog.v1/problems", "", testToken); strings.Contains(rec.Body.String(), "message") {
@@ -85,9 +87,9 @@ func TestExtraKindSchemas(t *testing.T) {
 		return e
 	}
 	for ref, want := range map[string][]string{
-		"queue:default/q1":  {"documentedBy=documentation:default/d", "feeds=queue:default/q2", "ownedBy=group:default/dev"},
-		"queue:default/q2":  {"fedBy=queue:default/q1", "ownedBy=group:default/secret"},
-		"group:default/dev": {"ownerOf=queue:default/q1"},
+		"queue.queues.acme.com:default/q1": {"documentedBy=documentation:default/d", "feeds=queue.queues.acme.com:default/q2", "ownedBy=group:default/dev"},
+		"queue.queues.acme.com:default/q2": {"fedBy=queue.queues.acme.com:default/q1", "ownedBy=group:default/secret"},
+		"group:default/dev":                {"ownerOf=queue.queues.acme.com:default/q1"},
 	} {
 		got := relationsOf(get(ref))
 		slices.Sort(got)
@@ -95,8 +97,22 @@ func TestExtraKindSchemas(t *testing.T) {
 			t.Errorf("%s: relations %v, want %v", ref, got, want)
 		}
 	}
-	if e := get("queue:default/q1"); e.Spec["owner"] != "group:default/dev" {
+	if e := get("queue.queues.acme.com:default/q1"); e.Spec["owner"] != "group:default/dev" {
 		t.Errorf("spec.owner = %v, want the full ref", e.Spec["owner"])
+	}
+	// The path may name the kind without its group while one group has it.
+	if e := get("queue:default/q1"); e.Metadata.Name != "q1" {
+		t.Errorf("by bare kind: %+v", e)
+	}
+	for q, want := range map[string]int{"queue": 2, "Queue": 2, "queue.queues.acme.com": 2, "component": 0} {
+		rec := call(s, "GET", "/_kigumi/cap/catalog.v1/entities?kind="+q, "", testToken)
+		var l struct{ Total int }
+		if json.Unmarshal(rec.Body.Bytes(), &l) != nil || l.Total != want {
+			t.Errorf("kind=%s: %s", q, rec.Body)
+		}
+	}
+	if rec := call(s, "GET", "/_kigumi/cap/catalog.v1/entities?kind=Widget", "", testToken); rec.Code != 400 || !strings.Contains(rec.Body.String(), `unknown kind \"Widget\"`) {
+		t.Errorf("kind=Widget: %d %s", rec.Code, rec.Body)
 	}
 }
 
@@ -122,13 +138,13 @@ func TestExtraKindRefsRedacted(t *testing.T) {
 // and its refs against the catalog.
 func TestCheckExtraKindSchemas(t *testing.T) {
 	s, _ := authzServer(t, queueCatalog, queueConfig(t))
-	_, out := checkCall(t, s, map[string]string{"a.yaml": "apiVersion: kigumi/v1\nkind: Queue\nmetadata: {name: q3}\nspec: {owner: dev, feeds: [q1, gone], size: big}\n"})
+	_, out := checkCall(t, s, map[string]string{"a.yaml": "apiVersion: queues.acme.com/v1\nkind: Queue\nmetadata: {name: q3}\nspec: {owner: dev, feeds: [q1, gone], size: big}\n"})
 	var got []string
 	for _, p := range out.Problems {
 		got = append(got, p.Severity+": "+p.Message)
 	}
 	slices.Sort(got)
-	if len(got) != 2 || !strings.HasPrefix(got[0], "error: spec.feeds of queue:default/q3 refers to missing entity queue:default/gone") || !strings.HasPrefix(got[1], "warning: spec.size:") {
+	if len(got) != 2 || !strings.HasPrefix(got[0], "error: spec.feeds of queue.queues.acme.com:default/q3 refers to missing entity queue.queues.acme.com:default/gone") || !strings.HasPrefix(got[1], "warning: spec.size:") {
 		t.Errorf("problems %q", got)
 	}
 }
@@ -137,23 +153,32 @@ func TestExtraKindSchemasConfig(t *testing.T) {
 	dir := t.TempDir()
 	writeFile(t, dir, "queue.yml", queueSchema)
 	writeFile(t, dir, "bad/x.yml", "type: object\n")
-	writeFile(t, dir, "other/feeds-tickets.yml", "x-kind: Feed\nproperties:\n  to: {x-default-kind: ticket, x-relation: feeds, x-inverse-relation: fedBy}\n")
+	writeFile(t, dir, "nogroup/x.yml", "x-kind: Feed\ntype: object\n")
+	writeFile(t, dir, "other/feeds-tickets.yml", "x-kind: Feed\nx-api-version: feeds.acme.com/v1\nproperties:\n  to: {x-default-kind: ticket, x-relation: feeds, x-inverse-relation: fedBy}\n")
+	writeFile(t, dir, "tickets/ticket.yml", "x-kind: Ticket\nx-api-version: tickets.acme.com/v1\ntype: object\n")
 	for name, tt := range map[string]struct{ cfg, want string }{
 		"missing":         {`{"extraKindSchemas":[` + jsonString(filepath.Join(dir, "nope")) + `]}`, "no such file"},
 		"no x-kind":       {`{"extraKindSchemas":[` + jsonString(filepath.Join(dir, "bad")) + `]}`, "no x-kind"},
-		"kind not loaded": {`{"extraKindSchemas":[` + jsonString(filepath.Join(dir, "other")) + `]}`, `spec.to names kind "ticket"`},
-		"two schemas":     {`{"extraKindSchemas":[` + jsonString(filepath.Join(dir, "queue.yml")) + `,` + jsonString(filepath.Join(dir, "queue.yml")) + `]}`, "kind Queue has two schemas"},
+		"no group":        {`{"extraKindSchemas":[` + jsonString(filepath.Join(dir, "nogroup")) + `]}`, "x-api-version"},
+		"kind not loaded": {`{"extraKindSchemas":[` + jsonString(filepath.Join(dir, "other")) + `]}`, `unknown kind "ticket"`},
+		"two schemas":     {`{"extraKindSchemas":[` + jsonString(filepath.Join(dir, "queue.yml")) + `,` + jsonString(filepath.Join(dir, "queue.yml")) + `]}`, "two schemas for Queue queues.acme.com/v1"},
 		"not a list":      {`{"extraKindSchemas":"x"}`, "invalid config"},
+		"extraKinds gone": {`{"extraKinds":["Queue"]}`, "invalid config"},
 	} {
 		if _, err := parseConfig([]byte(tt.cfg)); err == nil || !strings.Contains(err.Error(), tt.want) {
 			t.Errorf("%s: %v, want %q", name, err, tt.want)
 		}
 	}
-	// A kind both listed and with a schema loads once, with the schema; the
-	// kind it refers to may be listed.
-	c, err := parseConfig([]byte(`{"extraKinds":["Queue","Ticket"],"extraKindSchemas":[` + jsonString(filepath.Join(dir, "queue.yml")) + `,` + jsonString(filepath.Join(dir, "other")) + `]}`))
-	if err != nil || len(c.Kinds) != 3 || len(c.Kinds[0].Fields) != 2 {
+	// A kind's ref field may name another group's kind, loaded as well.
+	c, err := parseConfig([]byte(`{"extraKindSchemas":[` + jsonString(filepath.Join(dir, "queue.yml")) + `,` + jsonString(filepath.Join(dir, "other")) + `,` + jsonString(filepath.Join(dir, "tickets")) + `]}`))
+	if err != nil || len(c.Kinds.Extra()) != 3 {
 		t.Fatalf("%v %+v", err, c)
+	}
+	if f := c.Kinds.Fields("feeds.acme.com/v1", "Feed"); len(f) != 1 || f[0].DefaultKind != "ticket.tickets.acme.com" {
+		t.Errorf("Feed fields %+v", f)
+	}
+	if k := c.Kinds.Extra()[0]; k.Source != filepath.Join(dir, "queue.yml") {
+		t.Errorf("source %q", k.Source)
 	}
 }
 
@@ -165,31 +190,34 @@ func TestListKinds(t *testing.T) {
 	}
 	root := t.TempDir()
 	writeFile(t, root, "all.yaml", queueCatalog)
-	configure(t, s, root, queueConfig(t)+`,"extraKinds":["Ticket"]`)
+	configure(t, s, root, queueConfig(t))
 	rec := call(s, "GET", "/_kigumi/cap/catalog.v1/kinds", "", testToken)
 	var out struct{ Items []kindView }
 	if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &out) != nil {
 		t.Fatalf("%d %s", rec.Code, rec.Body)
 	}
-	byName := map[string]kindView{}
-	var names []string
+	byRef := map[string]kindView{}
+	var refs []string
 	for _, k := range out.Items {
-		byName[k.Name] = k
-		names = append(names, k.Name)
+		byRef[k.Ref] = k
+		refs = append(refs, k.Ref)
 	}
-	if len(names) != 11 || names[0] != "Component" || names[9] != "Queue" || names[10] != "Ticket" {
-		t.Errorf("kinds %v", names)
+	if len(refs) != 10 || refs[0] != "component" || refs[9] != "queue.queues.acme.com" {
+		t.Errorf("kinds %v", refs)
 	}
-	if c := byName["Component"]; !c.BuiltIn || !c.Schema || !slices.ContainsFunc(c.RefFields, func(f refFieldView) bool {
-		return f.Name == "owner" && f.DefaultKind == "group" && f.Relation == "ownedBy" && f.InverseRelation == "ownerOf"
-	}) {
+	c := byRef["component"]
+	if !c.BuiltIn || c.Name != "Component" || c.Group != "kigumi" || len(c.Versions) != 3 || c.Versions[0].APIVersion != "kigumi/v1" ||
+		!slices.ContainsFunc(c.Versions[0].RefFields, func(f refFieldView) bool {
+			return f.Name == "owner" && f.DefaultKind == "group" && f.Relation == "ownedBy" && f.InverseRelation == "ownerOf"
+		}) {
 		t.Errorf("Component %+v", c)
 	}
-	if q := byName["Queue"]; q.BuiltIn || !q.Schema || len(q.RefFields) != 2 || !q.RefFields[1].List || q.RefFields[1].AllowedKinds != nil {
-		t.Errorf("Queue %+v", q)
+	q := byRef["queue.queues.acme.com"]
+	if q.BuiltIn || q.Name != "Queue" || q.Group != "queues.acme.com" || len(q.Versions) != 1 || q.Versions[0].APIVersion != "queues.acme.com/v1" {
+		t.Fatalf("Queue %+v", q)
 	}
-	if tk := byName["Ticket"]; tk.Schema || len(tk.RefFields) != 0 || !strings.Contains(rec.Body.String(), `"refFields":[]`) {
-		t.Errorf("Ticket %+v", tk)
+	if f := q.Versions[0].RefFields; len(f) != 2 || !f[1].List || f[1].AllowedKinds != nil || f[1].DefaultKind != "queue.queues.acme.com" {
+		t.Errorf("Queue fields %+v", f)
 	}
 }
 
@@ -201,8 +229,8 @@ func TestGetSchema(t *testing.T) {
 	}
 	root := t.TempDir()
 	writeFile(t, root, "all.yaml", queueCatalog)
-	configure(t, s, root, queueConfig(t)+`,"extraKinds":["Ticket"]`)
-	for q, want := range map[string]string{"": `"Queue":`, "?kind=queue": `"const": "Queue"`, "?kind=Component": `"const": "Component"`, "?kind=Ticket": `"const": "Ticket"`} {
+	configure(t, s, root, queueConfig(t))
+	for q, want := range map[string]string{"": `queues.acme.com/v1`, "?kind=queue": `"const": "Queue"`, "?kind=queue.queues.acme.com": `"const": "Queue"`, "?kind=Component": `"const": "Component"`} {
 		rec := call(s, "GET", "/_kigumi/cap/catalog.v1/schema"+q, "", testToken)
 		var doc map[string]any
 		if rec.Code != 200 || rec.Header().Get("Content-Type") != "application/schema+json" || json.Unmarshal(rec.Body.Bytes(), &doc) != nil || !strings.Contains(rec.Body.String(), want) {
@@ -222,7 +250,7 @@ func TestRoleBindingSubjects(t *testing.T) {
 kind: Group
 metadata: {name: dev}
 ---
-apiVersion: kigumi/v1
+apiVersion: rbac.kigumi/v1
 kind: RoleBinding
 metadata: {name: b, namespace: kigumi-system}
 spec: {role: viewer, subjects: [dev, "*"]}
@@ -234,7 +262,7 @@ spec: {role: viewer, subjects: [dev, "*"]}
 	var b, g Entity
 	json.Unmarshal(call(s, "GET", "/_kigumi/cap/catalog.v1/entities/rolebinding/kigumi-system/b", "", testToken).Body.Bytes(), &b)
 	json.Unmarshal(call(s, "GET", "/_kigumi/cap/catalog.v1/entities/group/default/dev", "", testToken).Body.Bytes(), &g)
-	if !slices.Equal(relationsOf(b), []string{"grantsTo=group:default/dev"}) || !slices.Equal(relationsOf(g), []string{"grantedBy=rolebinding:kigumi-system/b"}) {
+	if !slices.Equal(relationsOf(b), []string{"grantsTo=group:default/dev"}) || !slices.Equal(relationsOf(g), []string{"grantedBy=rolebinding.rbac.kigumi:kigumi-system/b"}) {
 		t.Errorf("relations %v / %v", relationsOf(b), relationsOf(g))
 	}
 	if !reflect.DeepEqual(b.Spec["subjects"], []any{"group:default/dev", "*"}) {
@@ -242,8 +270,53 @@ spec: {role: viewer, subjects: [dev, "*"]}
 	}
 	var kinds struct{ Items []kindView }
 	json.Unmarshal(call(s, "GET", "/_kigumi/cap/catalog.v1/kinds", "", testToken).Body.Bytes(), &kinds)
-	i := slices.IndexFunc(kinds.Items, func(k kindView) bool { return k.Name == "RoleBinding" })
-	if i < 0 || len(kinds.Items[i].RefFields) != 1 || !slices.Equal(kinds.Items[i].RefFields[0].Literals, []string{"*"}) {
+	i := slices.IndexFunc(kinds.Items, func(k kindView) bool { return k.Ref == "rolebinding.rbac.kigumi" })
+	if i < 0 || len(kinds.Items[i].Versions) != 1 || len(kinds.Items[i].Versions[0].RefFields) != 1 || !slices.Equal(kinds.Items[i].Versions[0].RefFields[0].Literals, []string{"*"}) {
 		t.Errorf("listKinds RoleBinding: %+v", kinds.Items)
+	}
+}
+
+// Two groups may each have a Queue: both load, refs and the kind filter
+// need the group, and a bare kind name stays ambiguous rather than picking
+// one.
+func TestKindGroups(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, dir, "acme/queue.yml", queueSchema)
+	writeFile(t, dir, "other/queue.yml", "x-kind: Queue\nx-api-version: queues.other.org/v1\ntype: object\n")
+	doc := queueCatalog + `---
+apiVersion: queues.other.org/v1
+kind: Queue
+metadata: {name: q1}
+spec: {}
+`
+	s, _ := authzServer(t, doc, `,"extraKindSchemas":[`+jsonString(dir)+`]`)
+	// The Documentation, of the built-in group, names queue:q1: ambiguous.
+	if rec := call(s, "GET", "/_kigumi/cap/catalog.v1/problems", "", testToken); strings.Count(rec.Body.String(), "message") != 1 ||
+		!strings.Contains(rec.Body.String(), `kind \"queue\" is in 2 groups: write queue.queues.acme.com or queue.queues.other.org`) {
+		t.Fatalf("problems: %s", rec.Body)
+	}
+	for path, want := range map[string]int{
+		"entities/queue.queues.acme.com/default/q1":  200,
+		"entities/queue.queues.other.org/default/q1": 200,
+		"entities/queue/default/q1":                  404,
+		"entities?kind=queue.queues.other.org":       200,
+		"entities?kind=queue":                        400,
+		"schema?kind=queue":                          404,
+	} {
+		if rec := call(s, "GET", "/_kigumi/cap/catalog.v1/"+path, "", testToken); rec.Code != want {
+			t.Errorf("%s: %d %s", path, rec.Code, rec.Body)
+		}
+	}
+	// A file of acme's group means acme's Queue without naming the group.
+	var d Entity
+	json.Unmarshal(call(s, "GET", "/_kigumi/cap/catalog.v1/entities/queue.queues.acme.com/default/q1", "", testToken).Body.Bytes(), &d)
+	if !slices.Contains(relationsOf(d), "feeds=queue.queues.acme.com:default/q2") {
+		t.Errorf("acme q1 relations %v", relationsOf(d))
+	}
+	body := get(s, "/catalog/").Body.String()
+	for _, want := range []string{`<option value="queue.queues.acme.com">Queue (queues.acme.com) (2)</option>`, `<option value="queue.queues.other.org">Queue (queues.other.org) (1)</option>`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("list missing %q", want)
+		}
 	}
 }

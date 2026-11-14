@@ -374,7 +374,7 @@ func numbers(v any) any {
 // buildFromSources decodes every source's documents, in source order then
 // location order, and builds the merged index. Each entity's Source is
 // "<plugin>:<location>".
-func buildFromSources(listErr string, sources []*sourceState, extra []catalogspec.Kind) *index {
+func buildFromSources(listErr string, sources []*sourceState, kinds *catalogspec.KindSet) *index {
 	var ents []*Entity
 	var probs []Problem
 	if listErr != "" {
@@ -387,7 +387,7 @@ func buildFromSources(listErr string, sources []*sourceState, extra []catalogspe
 		}
 		for _, d := range src.docs {
 			where := src.name + ":" + d.location
-			e, msgs := decodeEntity(d.node, extra)
+			e, msgs := decodeEntity(d.node, kinds)
 			for _, m := range msgs {
 				// The node came from JSON, so YAML errors know no line of their own.
 				probs = append(probs, Problem{where, d.line, strings.ReplaceAll(m, "line 0: ", "")})
@@ -399,6 +399,6 @@ func buildFromSources(listErr string, sources []*sourceState, extra []catalogspe
 		}
 	}
 	x := buildIndex(ents, probs)
-	x.extra = extra
+	x.kinds = kinds
 	return x
 }

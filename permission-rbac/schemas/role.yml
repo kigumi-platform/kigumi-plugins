@@ -1,9 +1,10 @@
 $schema: https://json-schema.org/draft/2020-12/schema
 x-kind: Role
+x-api-version: rbac.kigumi/v1
 title: Role spec
 description: >
   A named set of permission patterns that RoleBindings grant. Read by
-  permission-rbac; the catalog loads it with extraKindSchemas or extraKinds.
+  permission-rbac; the catalog loads it with extraKindSchemas.
 type: object
 additionalProperties: false
 properties:

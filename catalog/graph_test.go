@@ -81,7 +81,7 @@ func TestGraphDepth(t *testing.T) {
 	if n := got["group:default/team-a"]; n.X <= 0 {
 		t.Errorf("owner at %g", n.X)
 	}
-	if strings.Join(g.Kinds, ",") != "API,Component,Group,Resource,System" {
+	if strings.Join(g.Kinds, ",") != "api,component,group,resource,system" {
 		t.Errorf("kinds %v", g.Kinds)
 	}
 
@@ -132,7 +132,7 @@ spec: {dependsOn: [resource:default/gate]}
 	if nodeRefs(all)["component:default/behind-gate"] == nil {
 		t.Fatal("no entity behind the gate to hide")
 	}
-	g := buildGraph(x, &readSet{}, center, 2, "/catalog", []string{"Resource", "Nonsense"})
+	g := buildGraph(x, &readSet{}, center, 2, "/catalog", []string{"resource", "nonsense"})
 	got := nodeRefs(g)
 	if got["resource:default/gate"] != nil || got["component:default/behind-gate"] != nil {
 		t.Errorf("a hidden kind and what is reached only through it stay: %v", got)
@@ -152,16 +152,16 @@ spec: {dependsOn: [resource:default/gate]}
 	if strings.Join(g.Kinds, ",") != strings.Join(all.Kinds, ",") {
 		t.Errorf("legend %v, want %v", g.Kinds, all.Kinds)
 	}
-	if !g.Off("Resource") || g.Off("Nonsense") || g.Off("Group") {
+	if !g.Off("resource") || g.Off("nonsense") || g.Off("group") || g.KindLabel("api") != "API" {
 		t.Errorf("hide %v", g.hide)
 	}
-	if q := g.Toggle("Resource"); q != "?depth=2" {
+	if q := g.Toggle("resource"); q != "?depth=2" {
 		t.Errorf("toggle off %q", q)
 	}
-	if q := g.Toggle("Group"); q != "?depth=2&hide=Group,Resource" {
+	if q := g.Toggle("group"); q != "?depth=2&hide=group,resource" {
 		t.Errorf("toggle on %q", q)
 	}
-	if q := g.AtDepth(1); q != "?hide=Resource" {
+	if q := g.AtDepth(1); q != "?hide=resource" {
 		t.Errorf("depth %q", q)
 	}
 }

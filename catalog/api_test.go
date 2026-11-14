@@ -101,7 +101,6 @@ func TestListFilters(t *testing.T) {
 		{"?tag=Pci", nil},
 		{"?q=SERVICE", []string{"component:default/payments"}},
 		{"?kind=user&q=bo", []string{"user:default/bob"}},
-		{"?kind=nothing", nil},
 	}
 	for _, c := range cases {
 		l := list(t, s, c.query)
@@ -114,8 +113,12 @@ func TestListFilters(t *testing.T) {
 		}
 	}
 	// Empty results are [] not null.
-	if body := call(s, "GET", "/_kigumi/cap/catalog.v1/entities?kind=nothing", "", testToken).Body.String(); !strings.Contains(body, `"items":[]`) {
+	if body := call(s, "GET", "/_kigumi/cap/catalog.v1/entities?kind=workflow", "", testToken).Body.String(); !strings.Contains(body, `"items":[]`) {
 		t.Errorf("%s", body)
+	}
+	// A kind the catalog does not load is a bad filter, not an empty list.
+	if rec := call(s, "GET", "/_kigumi/cap/catalog.v1/entities?kind=nothing", "", testToken); rec.Code != 400 || !strings.Contains(rec.Body.String(), `unknown kind \"nothing\"`) {
+		t.Errorf("%d %s", rec.Code, rec.Body)
 	}
 }
 

@@ -1,10 +1,11 @@
 $schema: https://json-schema.org/draft/2020-12/schema
 x-kind: Policy
+x-api-version: rbac.kigumi/v1
 title: Policy spec
 description: >
   An ordered list of allow and deny rules, for what roles cannot say, such
   as a deny that wins over any grant. Read by permission-rbac; the catalog
-  loads it with extraKindSchemas or extraKinds.
+  loads it with extraKindSchemas.
 type: object
 additionalProperties: false
 required: [rules]
@@ -57,11 +58,18 @@ $defs:
         properties:
           types: { $ref: "#/$defs/values" }
           refs: { $ref: "#/$defs/values" }
-          kinds: { $ref: "#/$defs/values" }
+          kinds: { $ref: "#/$defs/kinds" }
           namespaces: { $ref: "#/$defs/values" }
       when:
         description: A CEL condition the check must meet as well.
         type: string
+  kinds:
+    description: "Entity kinds, as kind refs: `component` for a built-in kind, in any letter case, and `policy.rbac.kigumi` for another group's kind."
+    type: array
+    minItems: 1
+    items:
+      type: string
+      pattern: "^([Cc][Oo][Mm][Pp][Oo][Nn][Ee][Nn][Tt]|[Aa][Pp][Ii]|[Rr][Ee][Ss][Oo][Uu][Rr][Cc][Ee]|[Ss][Yy][Ss][Tt][Ee][Mm]|[Dd][Oo][Mm][Aa][Ii][Nn]|[Gg][Rr][Oo][Uu][Pp]|[Uu][Ss][Ee][Rr]|[Ww][Oo][Rr][Kk][Ff][Ll][Oo][Ww]|[Dd][Oo][Cc][Uu][Mm][Ee][Nn][Tt][Aa][Tt][Ii][Oo][Nn]|[A-Za-z][A-Za-z0-9]*(\\.[A-Za-z0-9-]+)+)$"
   values:
     type: array
     minItems: 1

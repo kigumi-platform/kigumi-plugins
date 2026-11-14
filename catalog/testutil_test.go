@@ -207,12 +207,12 @@ func readSourceDir(root string) []byte {
 
 // loadAll builds an index from the files under root, as the catalog would
 // from one source reading them.
-func loadAll(root string, _ []string, extra []catalogspec.Kind) *index {
+func loadAll(root string, _ []string, kinds *catalogspec.KindSet) *index {
 	docs, probs, err := parseDocuments(testSource, readSourceDir(root))
 	if err != nil {
 		panic(err)
 	}
-	return buildFromSources("", []*sourceState{{name: testSource, docs: docs, problems: probs}}, extra)
+	return buildFromSources("", []*sourceState{{name: testSource, docs: docs, problems: probs}}, kinds)
 }
 
 func writeFile(t *testing.T, root, rel, content string) {

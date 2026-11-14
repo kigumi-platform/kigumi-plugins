@@ -5,11 +5,14 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	catalogspec "kigumi.sadman.xyz/kigumi/spec/catalog"
 )
 
 // fakeCatalog is a core answering catalog.v1 entity listings.
@@ -67,12 +70,12 @@ func (f *fakeCatalog) serve(w http.ResponseWriter, r *http.Request) {
 	var match []map[string]any
 	for _, e := range f.entities {
 		md := e["metadata"].(map[string]any)
-		if !strings.EqualFold(e["kind"].(string), q.Get("kind")) || (q.Has("namespace") && md["namespace"] != q.Get("namespace")) {
+		if kindRefOf(e) != q.Get("kind") || (q.Has("namespace") && md["namespace"] != q.Get("namespace")) {
 			continue
 		}
 		match = append(match, e)
 	}
-	if f.kindSwap && q.Get("kind") == "policy" {
+	if f.kindSwap && q.Get("kind") == "policy.rbac.kigumi" {
 		for _, e := range f.entities {
 			if e["leak"] == true {
 				match = append(match, e)
@@ -82,7 +85,7 @@ func (f *fakeCatalog) serve(w http.ResponseWriter, r *http.Request) {
 	// A misbehaving catalog may also return entities of other namespaces.
 	for _, e := range f.entities {
 		md := e["metadata"].(map[string]any)
-		if e["leak"] == true && q.Has("namespace") && strings.EqualFold(e["kind"].(string), q.Get("kind")) && md["namespace"] != q.Get("namespace") {
+		if e["leak"] == true && q.Has("namespace") && kindRefOf(e) == q.Get("kind") && md["namespace"] != q.Get("namespace") {
 			match = append(match, e)
 		}
 	}
@@ -98,8 +101,19 @@ func (f *fakeCatalog) serve(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(map[string]any{"items": items, "total": len(match)})
 }
 
+// kindRefOf is the kind ref of an entity of the fake catalog.
+func kindRefOf(e map[string]any) string {
+	return catalogspec.KindRefOf(e["apiVersion"].(string), e["kind"].(string))
+}
+
+// ent is an entity of the fake catalog; Role, RoleBinding and Policy are
+// rbac.kigumi's.
 func ent(kind, ns, name string, spec map[string]any) map[string]any {
-	return map[string]any{"apiVersion": "kigumi/v1", "kind": kind,
+	av := "kigumi/v1"
+	if slices.Contains([]string{"Role", "RoleBinding", "Policy"}, kind) {
+		av = apiVersion
+	}
+	return map[string]any{"apiVersion": av, "kind": kind,
 		"metadata": map[string]any{"name": name, "namespace": ns, "labels": map[string]string{}},
 		"spec":     spec, "relations": []any{}}
 }
@@ -131,10 +145,10 @@ func TestCatalogMergedWithFiles(t *testing.T) {
 		t.Fatalf("set = %+v", set)
 	}
 	r := set.Roles["from-cat"]
-	if r.Source != "catalog:role:kigumi-system/from-cat" || r.Line != 0 || len(r.Permissions) != 1 {
+	if r.Source != "catalog:role.rbac.kigumi:kigumi-system/from-cat" || r.Line != 0 || len(r.Permissions) != 1 {
 		t.Errorf("role = %+v", r.Meta)
 	}
-	if set.Bindings[0].Source != "catalog:rolebinding:kigumi-system/b" || set.Bindings[0].WhenLine != 0 || set.Bindings[0].WhenProg == nil {
+	if set.Bindings[0].Source != "catalog:rolebinding.rbac.kigumi:kigumi-system/b" || set.Bindings[0].WhenLine != 0 || set.Bindings[0].WhenProg == nil {
 		t.Errorf("binding = %+v", set.Bindings[0])
 	}
 	// A system call: bearer token, no identity.
@@ -168,7 +182,7 @@ func TestCatalogOnlyRequestsConfiguredNamespaces(t *testing.T) {
 			t.Errorf("request %q", r)
 		}
 	}
-	for _, k := range []string{"kind=role&", "kind=rolebinding&", "kind=policy&"} {
+	for _, k := range []string{"kind=role.rbac.kigumi&", "kind=rolebinding.rbac.kigumi&", "kind=policy.rbac.kigumi&"} {
 		found := false
 		for _, r := range reqs {
 			found = found || strings.Contains(r, k)
@@ -231,7 +245,7 @@ func TestCatalogInvalidEntityIsProblem(t *testing.T) {
 	l := catLoader(f, []string{"ns"})
 	l.Reload(context.Background())
 	p := l.Problems()
-	if l.Current() != nil || len(p) != 1 || p[0].Source != "catalog:role:ns/bad" || p[0].Line != 0 {
+	if l.Current() != nil || len(p) != 1 || p[0].Source != "catalog:role.rbac.kigumi:ns/bad" || p[0].Line != 0 {
 		t.Errorf("problems = %v", p)
 	}
 }
@@ -345,7 +359,7 @@ func TestCatalogOutOfNamespaceEntityRejectsReload(t *testing.T) {
 		t.Error("snapshot replaced")
 	}
 	p := l.Problems()
-	if len(p) != 1 || p[0].Source != "catalog:role:team-x/leaked" || p[0].Message != "entity outside the configured namespaces" {
+	if len(p) != 1 || p[0].Source != "catalog:role.rbac.kigumi:team-x/leaked" || p[0].Message != "entity outside the configured namespaces" {
 		t.Errorf("problems = %v", p)
 	}
 }

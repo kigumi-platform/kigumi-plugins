@@ -30,6 +30,7 @@ type Match struct {
 
 // Entity is what a match looks at.
 type Entity struct {
+	APIVersion  string // with Kind, says the entity's kind ref
 	Kind        string
 	Type        string // spec.type, "" when it has none
 	Annotations map[string]string
@@ -66,7 +67,7 @@ func (m *Match) Matches(e Entity) bool {
 
 // fields reports whether e has what kinds, types and annotations ask for.
 func (m *Match) fields(e Entity) bool {
-	if len(m.Kinds) > 0 && !slices.ContainsFunc(m.Kinds, func(k string) bool { return strings.EqualFold(k, e.Kind) }) {
+	if ref := KindRef(e.APIVersion, e.Kind); len(m.Kinds) > 0 && !slices.ContainsFunc(m.Kinds, func(k string) bool { return strings.EqualFold(k, ref) }) {
 		return false
 	}
 	if len(m.Types) > 0 && !slices.Contains(m.Types, e.Type) {
@@ -79,6 +80,25 @@ func (m *Match) fields(e Entity) bool {
 		}
 	}
 	return true
+}
+
+// coreAPIVersions are the apiVersions of the built-in kinds' documents, as
+// kigumi/spec/catalog has them.
+var coreAPIVersions = []string{"kigumi/v1", "backstage.io/v1alpha1", "backstage.io/v1beta1"}
+
+// KindRef answers the kind ref of an entity's kind, as kinds in a match
+// name it: the lowercase kind for a built-in kind (component), and the
+// lowercase kind and its group for any other (policy.rbac.kigumi). A match
+// names a kind that is not built in with its group, so installing another
+// group's kind of the same name never changes what it selects. No
+// apiVersion is a built-in kind's.
+func KindRef(apiVersion, kind string) string {
+	kind = strings.ToLower(kind)
+	if apiVersion == "" || slices.Contains(coreAPIVersions, apiVersion) {
+		return kind
+	}
+	group, _, _ := strings.Cut(apiVersion, "/")
+	return kind + "." + group
 }
 
 // Exclude is m with entries added to its not, for a plugin that leaves some
@@ -106,7 +126,7 @@ func Schema(description string) map[string]any {
 	annotations := map[string]any{"type": "object", "additionalProperties": map[string]any{"type": "string"}, "description": `Annotations the entity must have: "*" for any value, otherwise this exact value`}
 	fields := func() map[string]any {
 		return map[string]any{
-			"kinds":       map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Entity kinds, compared without case"},
+			"kinds":       map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Entity kinds, compared without case: component, or policy.rbac.kigumi for a kind that is not built in"},
 			"types":       map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Values of spec.type"},
 			"annotations": annotations,
 		}

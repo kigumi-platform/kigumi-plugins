@@ -453,15 +453,22 @@ func anonymous(u *user) {
 }
 
 type entity struct {
-	Kind     string `json:"kind"`
-	Metadata struct {
+	APIVersion string `json:"apiVersion"`
+	Kind       string `json:"kind"`
+	Metadata   struct {
 		Namespace string `json:"namespace"`
 		Name      string `json:"name"`
 	} `json:"metadata"`
 }
 
+// ref is the entity's full ref: a kind that is not built in is named with
+// its group, the apiVersion's.
 func (e entity) ref() string {
-	return strings.ToLower(e.Kind) + ":" + e.Metadata.Namespace + "/" + e.Metadata.Name
+	kind := strings.ToLower(e.Kind)
+	if group, _, _ := strings.Cut(e.APIVersion, "/"); group != "kigumi" && group != "backstage.io" {
+		kind += "." + group
+	}
+	return kind + ":" + e.Metadata.Namespace + "/" + e.Metadata.Name
 }
 
 func (e entity) path() string {

@@ -20,12 +20,12 @@ func mustSet(t *testing.T, yamlDocs string) *PolicySet {
 }
 
 const baseDocs = `
-apiVersion: kigumi/v1
+apiVersion: rbac.kigumi/v1
 kind: Role
 metadata: { name: editor }
 spec: { permissions: [catalog.entity.read, catalog.entity.update] }
 ---
-apiVersion: kigumi/v1
+apiVersion: rbac.kigumi/v1
 kind: Role
 metadata: { name: reader }
 spec: { permissions: [catalog.entity.read] }
@@ -65,7 +65,7 @@ var (
 
 func TestDecideBindings(t *testing.T) {
 	bind := func(subjects, extra string) string {
-		return "apiVersion: kigumi/v1\nkind: RoleBinding\nmetadata: { name: b }\nspec:\n  role: editor\n  subjects: " + subjects + "\n" + extra
+		return "apiVersion: rbac.kigumi/v1\nkind: RoleBinding\nmetadata: { name: b }\nspec:\n  role: editor\n  subjects: " + subjects + "\n" + extra
 	}
 	readOf := func(ref string, attrs map[string]any) Check {
 		return Check{Permission: "catalog.entity.read", Resource: entity(ref, attrs)}
@@ -81,6 +81,9 @@ func TestDecideBindings(t *testing.T) {
 		{"scope type mismatch", bind("['*']", "  resources: { types: [plugin] }\n"), alice, readOf("component:default/x", nil), nil, defaultDeny},
 		{"scope ref match", bind("['*']", "  resources: { refs: [component:default/x] }\n"), alice, readOf("component:default/x", nil), nil, Result{true, "rolebinding/b"}},
 		{"scope ref mismatch", bind("['*']", "  resources: { refs: [component:default/x] }\n"), alice, readOf("component:default/y", nil), nil, defaultDeny},
+		{"scope kind qualified core", bind("['*']", "  resources: { kinds: [api.kigumi] }\n"), alice, readOf("api:default/x", nil), nil, Result{true, "rolebinding/b"}},
+		{"scope kind other group", bind("['*']", "  resources: { kinds: [policy.rbac.kigumi] }\n"), alice, readOf("policy.rbac.kigumi:kigumi-system/x", nil), nil, Result{true, "rolebinding/b"}},
+		{"scope kind other group not core", bind("['*']", "  resources: { kinds: [component.acme.com] }\n"), alice, readOf("component:default/x", nil), nil, defaultDeny},
 		{"scope kind match case-insensitive", bind("['*']", "  resources: { kinds: [API] }\n"), alice, readOf("Api:default/x", nil), nil, Result{true, "rolebinding/b"}},
 		{"scope kind mismatch", bind("['*']", "  resources: { kinds: [api] }\n"), alice, readOf("component:default/x", nil), nil, defaultDeny},
 		{"scope namespace match", bind("['*']", "  resources: { namespaces: [prod] }\n"), alice, readOf("component:prod/x", nil), nil, Result{true, "rolebinding/b"}},
@@ -95,10 +98,10 @@ func TestDecideBindings(t *testing.T) {
 
 func TestDecideConditions(t *testing.T) {
 	bindWhen := func(when string) string {
-		return "apiVersion: kigumi/v1\nkind: RoleBinding\nmetadata: { name: b }\nspec:\n  role: editor\n  subjects: ['*']\n  when: '" + when + "'\n"
+		return "apiVersion: rbac.kigumi/v1\nkind: RoleBinding\nmetadata: { name: b }\nspec:\n  role: editor\n  subjects: ['*']\n  when: '" + when + "'\n"
 	}
 	ruleDoc := func(effect, when string) string {
-		return "apiVersion: kigumi/v1\nkind: Policy\nmetadata: { name: p }\nspec:\n  rules:\n    - effect: " + effect + "\n      subjects: ['*']\n      permissions: [catalog.entity.*]\n      when: '" + when + "'\n"
+		return "apiVersion: rbac.kigumi/v1\nkind: Policy\nmetadata: { name: p }\nspec:\n  rules:\n    - effect: " + effect + "\n      subjects: ['*']\n      permissions: [catalog.entity.*]\n      when: '" + when + "'\n"
 	}
 	prod := map[string]any{"metadata": map[string]any{"labels": map[string]any{"tier": "prod"}}}
 	noTier := map[string]any{"metadata": map[string]any{"labels": map[string]any{}}}
@@ -137,7 +140,7 @@ func TestDecideConditions(t *testing.T) {
 
 func TestDecidePolicies(t *testing.T) {
 	pol := func(rules string) string {
-		return "apiVersion: kigumi/v1\nkind: Policy\nmetadata: { name: p }\nspec:\n  rules:\n" + rules
+		return "apiVersion: rbac.kigumi/v1\nkind: Policy\nmetadata: { name: p }\nspec:\n  rules:\n" + rules
 	}
 	runCases(t, []decideCase{
 		{"allow rule", pol("    - { effect: allow, subjects: ['group:default/dev'], permissions: ['catalog.*'] }\n"), alice, read, nil, Result{true, "policy/p#0"}},
@@ -154,7 +157,7 @@ func TestDecidePolicies(t *testing.T) {
 func TestDenyBeatsEachAllowSource(t *testing.T) {
 	deny := `
 ---
-apiVersion: kigumi/v1
+apiVersion: rbac.kigumi/v1
 kind: Policy
 metadata: { name: deny }
 spec:
@@ -164,14 +167,14 @@ spec:
 	access := map[string]any{"metadata": map[string]any{"access": []any{map[string]any{"role": "handle", "permissions": []any{"catalog.entity.read"}}}}}
 	check := Check{Permission: "catalog.entity.read", Resource: entity("component:default/x", access)}
 	grants := []string{"catalog.entity.read"}
-	handle := "apiVersion: kigumi/v1\nkind: Role\nmetadata: { name: handle }\nspec: { permissions: [] }\n---\n"
+	handle := "apiVersion: rbac.kigumi/v1\nkind: Role\nmetadata: { name: handle }\nspec: { permissions: [] }\n---\n"
 	sources := map[string]struct {
 		src  string
 		want Result
 	}{
-		"rolebinding": {"apiVersion: kigumi/v1\nkind: RoleBinding\nmetadata: { name: b }\nspec: { role: editor, subjects: ['*'] }\n", Result{true, "rolebinding/b"}},
-		"policy":      {"apiVersion: kigumi/v1\nkind: Policy\nmetadata: { name: a }\nspec:\n  rules:\n    - { effect: allow, subjects: ['*'], permissions: ['*'] }\n", Result{true, "policy/a#0"}},
-		"resource":    {handle + "apiVersion: kigumi/v1\nkind: RoleBinding\nmetadata: { name: b }\nspec: { role: handle, subjects: ['*'] }\n", Result{true, "resource-access#0"}},
+		"rolebinding": {"apiVersion: rbac.kigumi/v1\nkind: RoleBinding\nmetadata: { name: b }\nspec: { role: editor, subjects: ['*'] }\n", Result{true, "rolebinding/b"}},
+		"policy":      {"apiVersion: rbac.kigumi/v1\nkind: Policy\nmetadata: { name: a }\nspec:\n  rules:\n    - { effect: allow, subjects: ['*'], permissions: ['*'] }\n", Result{true, "policy/a#0"}},
+		"resource":    {handle + "apiVersion: rbac.kigumi/v1\nkind: RoleBinding\nmetadata: { name: b }\nspec: { role: handle, subjects: ['*'] }\n", Result{true, "resource-access#0"}},
 	}
 	for name, tc := range sources {
 		src := tc.src
@@ -190,23 +193,23 @@ spec:
 func TestResourceSideGrants(t *testing.T) {
 	// "base" holds nothing useful itself, so only entries can grant through it.
 	roles := `
-apiVersion: kigumi/v1
+apiVersion: rbac.kigumi/v1
 kind: Role
 metadata: { name: base }
 spec: { permissions: [other.thing.use] }
 ---
-apiVersion: kigumi/v1
+apiVersion: rbac.kigumi/v1
 kind: Role
 metadata: { name: wide }
 spec: { permissions: [catalog.entity.read] }
 ---
-apiVersion: kigumi/v1
+apiVersion: rbac.kigumi/v1
 kind: Role
 metadata: { name: handle }
 spec: { permissions: [] }
 `
 	bind := func(role, extra string) string {
-		return "apiVersion: kigumi/v1\nkind: RoleBinding\nmetadata: { name: " + role + "-b }\nspec:\n  role: " + role + "\n  subjects: ['group:default/dev']\n" + extra
+		return "apiVersion: rbac.kigumi/v1\nkind: RoleBinding\nmetadata: { name: " + role + "-b }\nspec:\n  role: " + role + "\n  subjects: ['group:default/dev']\n" + extra
 	}
 	access := func(entries ...any) *Resource {
 		return entity("component:default/x", map[string]any{"metadata": map[string]any{"access": entries}})
@@ -301,7 +304,7 @@ func TestRefFunctionInCEL(t *testing.T) {
 }
 
 func TestBuildReportsCompileErrors(t *testing.T) {
-	src := `apiVersion: kigumi/v1
+	src := `apiVersion: rbac.kigumi/v1
 kind: RoleBinding
 metadata: { name: b }
 spec:
@@ -309,7 +312,7 @@ spec:
   subjects: ['*']
   when: user.sub ==
 ---
-apiVersion: kigumi/v1
+apiVersion: rbac.kigumi/v1
 kind: Policy
 metadata: { name: p }
 spec:
@@ -341,7 +344,7 @@ spec:
 }
 
 func TestDecideConcurrent(t *testing.T) {
-	ps := mustSet(t, baseDocs+"---\napiVersion: kigumi/v1\nkind: RoleBinding\nmetadata: { name: b }\nspec: { role: editor, subjects: ['*'], when: 'user.sub != \"\"' }\n")
+	ps := mustSet(t, baseDocs+"---\napiVersion: rbac.kigumi/v1\nkind: RoleBinding\nmetadata: { name: b }\nspec: { role: editor, subjects: ['*'], when: 'user.sub != \"\"' }\n")
 	done := make(chan Result, 16)
 	for range 16 {
 		go func() { done <- ps.Decide(alice, read, nil) }()

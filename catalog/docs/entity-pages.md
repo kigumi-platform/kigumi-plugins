@@ -33,7 +33,7 @@ sequenceDiagram
 
 ## Entity extensions
 
-Other plugins add tabs and Overview cards to entity pages by providing `catalog-entity-ui.v1` ([contract](https://kigumi.sadman.xyz/kigumi/spec/capabilities/catalog-entity-ui.v1/openapi.yml)); installing such a plugin is all it takes. On each entity page the catalog asks core for the providers the user may access, takes each one's extension list (cached, asked again with `If-None-Match` every 10 s; on failure the last good list stays) and keeps those whose `match` selects the entity: its `kinds`, `types` and `annotations`, less the entities an entry of its `not` selects. The catalog asks with `Kigumi-Match: not`, so providers know it applies `not`:
+Other plugins add tabs and Overview cards to entity pages by providing `catalog-entity-ui.v1` ([contract](https://kigumi.sadman.xyz/kigumi/spec/capabilities/catalog-entity-ui.v1/openapi.yml)); installing such a plugin is all it takes. On each entity page the catalog asks core for the providers the user may access, takes each one's extension list (cached, asked again with `If-None-Match` every 10 s; on failure the last good list stays) and keeps those whose `match` selects the entity: its `kinds` (kind refs, matched exactly: `component`, or `policy.rbac.kigumi` for another group's kind), `types` and `annotations`, less the entities an entry of its `not` selects. The catalog asks with `Kigumi-Match: not`, so providers know it applies `not`:
 
 - a `tab` is listed after Dependencies and opens its own page with the entity header;
 - a `card` is a titled box on the Overview tab, beside other plugins' cards. Its optional `width` (`small`, `medium`, the default, `large`, `full` or `fill`) is how wide it asks to be; a layout can change it.

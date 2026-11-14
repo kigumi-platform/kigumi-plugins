@@ -6,7 +6,7 @@
 # The starter set's everyone-views binding lets every identity, guests
 # included, open plugins and read entities, and a binding can only add, so
 # this deny takes the rest away from guests again.
-apiVersion: kigumi/v1
+apiVersion: rbac.kigumi/v1
 kind: Policy
 metadata: {name: guests-kigumi-docs-only}
 spec:

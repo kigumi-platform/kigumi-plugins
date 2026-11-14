@@ -27,15 +27,15 @@
 {{range .Edges}}<g class="edge{{if .Extra}} extra{{end}}{{if .Labelled}} labelled{{end}}" data-from="{{.From}}" data-to="{{.To}}"><path d="{{.Path}}"/>
 <g class="pill" transform="translate({{.LX}} {{.LY}})"><rect x="{{.Left}}" y="-9" width="{{.LW}}" height="18" rx="9"/><text>{{.Type}}</text></g></g>
 {{end}}{{range .Labels}}<g class="pill group-label" transform="translate({{.X}} {{.Y}})"><rect x="{{.Left}}" y="-9" width="{{.W}}" height="18" rx="9"/><text>{{.Text}}</text></g>
-{{end}}{{range .Nodes}}{{if .Missing}}<g class="node missing {{$.KindClass .Kind}}" data-ref="{{.Ref}}" tabindex="0" transform="translate({{.X}} {{.Y}})">{{template "graphnode" .}}</g>
-{{else}}<a href="{{.Href}}/relations{{$.Graph.AtDepth $.Depth}}"><g class="node{{if .Center}} center{{end}} {{$.KindClass .Kind}}" data-ref="{{.Ref}}" transform="translate({{.X}} {{.Y}})">{{template "graphnode" .}}</g></a>
+{{end}}{{range .Nodes}}{{if .Missing}}<g class="node missing {{$.KindClass .KindRef}}" data-ref="{{.Ref}}" tabindex="0" transform="translate({{.X}} {{.Y}})">{{template "graphnode" .}}</g>
+{{else}}<a href="{{.Href}}/relations{{$.Graph.AtDepth $.Depth}}"><g class="node{{if .Center}} center{{end}} {{$.KindClass .KindRef}}" data-ref="{{.Ref}}" transform="translate({{.X}} {{.Y}})">{{template "graphnode" .}}</g></a>
 {{end}}{{end}}</g>
 </svg>
 <div class="zoom" role="group" aria-label="Zoom" hidden><button type="button" data-zoom="out" aria-label="Zoom out">−</button><span class="level"></span><button type="button" data-zoom="in" aria-label="Zoom in">+</button><button type="button" data-zoom="fit">Fit</button></div>
 <aside class="graph-side" aria-label="Entity details" tabindex="-1" hidden>
 <button type="button" class="graph-close" aria-label="Close details">×</button>
 {{range .Nodes}}<section data-ref="{{.Ref}}" hidden>
-<p><span class="k-badge kind {{$.KindClass .Kind}}">{{if .Kind}}{{.Kind}}{{else}}Unknown{{end}}</span></p>
+<p><span class="k-badge kind {{$.KindClass .KindRef}}">{{if .Kind}}{{.Kind}}{{else}}Unknown{{end}}</span></p>
 <h2>{{.Title}}</h2>
 {{if .Missing}}<p class="k-muted">Not in the catalog.</p>{{end}}
 {{if .Description}}<p>{{.Description}}</p>{{end}}
@@ -50,7 +50,7 @@
 {{end}}</aside>
 </div>
 {{if .Hidden}}<p class="k-muted">{{.Hidden}} more not shown; open an entity to explore from there.</p>{{end}}
-<p class="legend">{{range .Kinds}}<a href="{{$.Href $.Entity}}/relations{{$.Graph.Toggle .}}" class="k-badge kind {{$.KindClass .}}" data-kind="{{.}}"{{if $.Graph.Off .}} data-off aria-label="Show {{.}}"{{else}} aria-label="Hide {{.}}"{{end}}>{{.}}</a> {{end}}</p>
+<p class="legend">{{range .Kinds}}<a href="{{$.Href $.Entity}}/relations{{$.Graph.Toggle .}}" class="k-badge kind {{$.KindClass .}}" data-kind="{{.}}"{{if $.Graph.Off .}} data-off aria-label="Show {{$.Graph.KindLabel .}}"{{else}} aria-label="Hide {{$.Graph.KindLabel .}}"{{end}}>{{$.Graph.KindLabel .}}</a> {{end}}</p>
 {{end}}
 </div>
 {{end}}

@@ -7,12 +7,12 @@ import (
 	"testing"
 )
 
-const evilPolicies = `apiVersion: kigumi/v1
+const evilPolicies = `apiVersion: rbac.kigumi/v1
 kind: Role
 metadata: {name: reader, description: "<script>alert(1)</script>"}
 spec: {permissions: [permission.policy.read, "catalog.entity.*"]}
 ---
-apiVersion: kigumi/v1
+apiVersion: rbac.kigumi/v1
 kind: RoleBinding
 metadata: {name: readers}
 spec:
@@ -21,12 +21,12 @@ spec:
   resources: {types: [catalog-entity], kinds: [component]}
   when: 'resource.spec.tier < "<img src=x onerror=alert(2)>"'
 ---
-apiVersion: kigumi/v1
+apiVersion: rbac.kigumi/v1
 kind: RoleBinding
 metadata: {name: ops-read}
 spec: {role: reader, subjects: [group:default/ops]}
 ---
-apiVersion: kigumi/v1
+apiVersion: rbac.kigumi/v1
 kind: Policy
 metadata: {name: guard}
 spec:

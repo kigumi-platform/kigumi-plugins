@@ -16,7 +16,7 @@ previous policy set stays in force; problems are listed in the UI.
 A named set of permission patterns.
 
 ```yaml
-apiVersion: kigumi/v1
+apiVersion: rbac.kigumi/v1
 kind: Role
 metadata: { name: catalog-editor }
 spec:
@@ -38,7 +38,7 @@ but not `catalog.entity.read`; `catalog.*` matches `catalog.entity.read`.
 Grants a role to subjects, optionally scoped to resources and conditional.
 
 ```yaml
-apiVersion: kigumi/v1
+apiVersion: rbac.kigumi/v1
 kind: RoleBinding
 metadata: { name: dev-editors }
 spec:
@@ -71,7 +71,7 @@ binding: a group subject also matches members of groups below it, up to that
 many levels down.
 
 ```yaml
-apiVersion: kigumi/v1
+apiVersion: rbac.kigumi/v1
 kind: RoleBinding
 metadata: { name: engineering-viewers }
 spec:
@@ -115,7 +115,10 @@ hierarchy.
 `resources` is a selector. All present fields must match (AND); values within a
 field are alternatives (OR). `types` matches the resource type, `refs` the
 resource ref exactly, `kinds` the kind part of the ref (case-insensitive) and
-`namespaces` its namespace part. A rule or binding with a selector never matches
+`namespaces` its namespace part. A kind is a kind ref, matched exactly:
+`component` is the built-in kind only, and a kind of another group names its
+group, such as `policy.rbac.kigumi`; a bare name that is not a built-in kind
+is a problem, since it would match nothing. A rule or binding with a selector never matches
 a check that has no resource.
 
 ### Policy
@@ -123,7 +126,7 @@ a check that has no resource.
 An ordered list of allow or deny rules.
 
 ```yaml
-apiVersion: kigumi/v1
+apiVersion: rbac.kigumi/v1
 kind: Policy
 metadata: { name: prod-protection }
 spec:
@@ -257,46 +260,46 @@ can open plugins and read catalog entities. The same files live in
 together.
 
 ```yaml
-apiVersion: kigumi/v1
+apiVersion: rbac.kigumi/v1
 kind: Role
 metadata: { name: admin }
 spec:
   permissions: ["*"]
 ---
-apiVersion: kigumi/v1
+apiVersion: rbac.kigumi/v1
 kind: Role
 metadata: { name: viewer }
 spec:
   permissions: [plugin.access, catalog.entity.read]
 ---
-apiVersion: kigumi/v1
+apiVersion: rbac.kigumi/v1
 kind: RoleBinding
 metadata: { name: admins }
 spec:
   role: admin
   subjects: [group:default/admins]
 ---
-apiVersion: kigumi/v1
+apiVersion: rbac.kigumi/v1
 kind: RoleBinding
 metadata: { name: everyone-views }
 spec:
   role: viewer
   subjects: ["*"]
 ---
-apiVersion: kigumi/v1
+apiVersion: rbac.kigumi/v1
 kind: Role
 metadata: { name: token-maker }
 spec:
   permissions: [auth-token.create]
 ---
-apiVersion: kigumi/v1
+apiVersion: rbac.kigumi/v1
 kind: RoleBinding
 metadata: { name: everyone-makes-tokens }
 spec:
   role: token-maker
   subjects: ["*"]
 ---
-apiVersion: kigumi/v1
+apiVersion: rbac.kigumi/v1
 kind: Policy
 metadata: { name: hide-policy-entities }
 spec:
@@ -304,10 +307,10 @@ spec:
     - effect: deny
       subjects: ["*"]
       permissions: [catalog.entity.read]
-      resources: { types: [catalog-entity], kinds: [role, rolebinding, policy] }
+      resources: { types: [catalog-entity], kinds: [role.rbac.kigumi, rolebinding.rbac.kigumi, policy.rbac.kigumi] }
       when: '!("group:default/admins" in user.groups)'
 ---
-apiVersion: kigumi/v1
+apiVersion: rbac.kigumi/v1
 kind: Policy
 metadata: { name: hide-permissions-plugin }
 spec:

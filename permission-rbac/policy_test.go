@@ -6,13 +6,13 @@ import (
 	"testing"
 )
 
-const validDocs = `apiVersion: kigumi/v1
+const validDocs = `apiVersion: rbac.kigumi/v1
 kind: Role
 metadata: { name: catalog-editor, description: edits }
 spec:
   permissions: [catalog.entity.read, catalog.entity.update]
 ---
-apiVersion: kigumi/v1
+apiVersion: rbac.kigumi/v1
 kind: RoleBinding
 metadata: { name: dev-editors }
 spec:
@@ -25,7 +25,7 @@ spec:
     namespaces: [default]
   when: resource.spec.lifecycle != "production"
 ---
-apiVersion: kigumi/v1
+apiVersion: rbac.kigumi/v1
 kind: Policy
 metadata: { name: prod-protection }
 spec:
@@ -74,7 +74,7 @@ func TestParseValid(t *testing.T) {
 
 // problemDoc is a document of kind with spec, for parseProblemTests.
 func problemDoc(kind, spec string) string {
-	return "apiVersion: kigumi/v1\nkind: " + kind + "\nmetadata: {name: x}\nspec:\n" + spec
+	return "apiVersion: rbac.kigumi/v1\nkind: " + kind + "\nmetadata: {name: x}\nspec:\n" + spec
 }
 
 // parseProblemTests are documents ParseDocuments rejects, each with the
@@ -86,15 +86,15 @@ var parseProblemTests = []struct {
 	line int // 0 = don't check
 	msg  string
 }{
-	{"unknown kind", "apiVersion: kigumi/v1\nkind: Thing\nmetadata: {name: x}\nspec: {}\n", 2, `unknown kind "Thing"`},
-	{"missing kind", "apiVersion: kigumi/v1\nmetadata: {name: x}\nspec: {}\n", 1, "missing kind"},
+	{"unknown kind", "apiVersion: rbac.kigumi/v1\nkind: Thing\nmetadata: {name: x}\nspec: {}\n", 2, `unknown kind "Thing"`},
+	{"missing kind", "apiVersion: rbac.kigumi/v1\nmetadata: {name: x}\nspec: {}\n", 1, "missing kind"},
 	{"bad apiVersion", "apiVersion: kigumi/v2\nkind: Role\nmetadata: {name: x}\nspec:\n  permissions: [a.b]\n", 1, "unsupported apiVersion"},
 	{"missing apiVersion", "kind: Role\nmetadata: {name: x}\nspec:\n  permissions: [a.b]\n", 1, "missing apiVersion"},
-	{"bad name upper", "apiVersion: kigumi/v1\nkind: Role\nmetadata: {name: Bad}\nspec:\n  permissions: [a.b]\n", 3, "invalid metadata.name"},
-	{"bad name leading dash", "apiVersion: kigumi/v1\nkind: Role\nmetadata: {name: -x}\nspec:\n  permissions: [a.b]\n", 3, "invalid metadata.name"},
-	{"bad name too long", "apiVersion: kigumi/v1\nkind: Role\nmetadata: {name: " + strings.Repeat("a", 64) + "}\nspec:\n  permissions: [a.b]\n", 3, "invalid metadata.name"},
-	{"missing name", "apiVersion: kigumi/v1\nkind: Role\nmetadata: {}\nspec:\n  permissions: [a.b]\n", 0, "missing metadata.name"},
-	{"missing spec", "apiVersion: kigumi/v1\nkind: Role\nmetadata: {name: x}\n", 0, "missing spec"},
+	{"bad name upper", "apiVersion: rbac.kigumi/v1\nkind: Role\nmetadata: {name: Bad}\nspec:\n  permissions: [a.b]\n", 3, "invalid metadata.name"},
+	{"bad name leading dash", "apiVersion: rbac.kigumi/v1\nkind: Role\nmetadata: {name: -x}\nspec:\n  permissions: [a.b]\n", 3, "invalid metadata.name"},
+	{"bad name too long", "apiVersion: rbac.kigumi/v1\nkind: Role\nmetadata: {name: " + strings.Repeat("a", 64) + "}\nspec:\n  permissions: [a.b]\n", 3, "invalid metadata.name"},
+	{"missing name", "apiVersion: rbac.kigumi/v1\nkind: Role\nmetadata: {}\nspec:\n  permissions: [a.b]\n", 0, "missing metadata.name"},
+	{"missing spec", "apiVersion: rbac.kigumi/v1\nkind: Role\nmetadata: {name: x}\n", 0, "missing spec"},
 	{"role invalid pattern item line", problemDoc("Role", "  permissions:\n    - a.b\n    - 'a..b'\n"), 7, `invalid permission pattern "a..b"`},
 	{"binding invalid subject item line", problemDoc("RoleBinding", "  role: r\n  subjects:\n    - 'user:default/a'\n    - 'bob smith'\n"), 8, `invalid subject "bob smith"`},
 	{"role invalid pattern", problemDoc("Role", "  permissions: [a.b, 'a..b']\n"), 5, `invalid permission pattern "a..b"`},
@@ -102,7 +102,7 @@ var parseProblemTests = []struct {
 	{"role single segment", problemDoc("Role", "  permissions: [catalog]\n"), 5, "invalid permission pattern"},
 	{"unknown field top", problemDoc("Role", "  permissions: [a.b]\n") + "extra: 1\n", 6, `unknown field "extra"`},
 	{"unknown field spec", problemDoc("Role", "  permissions: [a.b]\n  nope: 1\n"), 6, `unknown field "nope"`},
-	{"unknown field metadata", "apiVersion: kigumi/v1\nkind: Role\nmetadata:\n  name: x\n  labels: {}\nspec:\n  permissions: [a.b]\n", 5, `unknown field "labels"`},
+	{"unknown field metadata", "apiVersion: rbac.kigumi/v1\nkind: Role\nmetadata:\n  name: x\n  labels: {}\nspec:\n  permissions: [a.b]\n", 5, `unknown field "labels"`},
 	{"unknown field selector", problemDoc("RoleBinding", "  role: r\n  subjects: ['*']\n  resources:\n    colour: red\n"), 8, `unknown field "colour"`},
 	{"binding missing role", problemDoc("RoleBinding", "  subjects: ['*']\n"), 0, "missing role"},
 	{"binding empty subjects", problemDoc("RoleBinding", "  role: r\n  subjects: []\n"), 6, "subjects must not be empty"},
@@ -110,6 +110,7 @@ var parseProblemTests = []struct {
 	{"bad subject", problemDoc("RoleBinding", "  role: r\n  subjects: ['a b']\n"), 6, `invalid subject "a b"`},
 	{"literal-looking subject", problemDoc("RoleBinding", "  role: r\n  subjects: ['**']\n"), 6, "invalid subject"},
 	{"bad subject kind", problemDoc("RoleBinding", "  role: r\n  subjects: ['component:default/x']\n"), 6, "invalid subject"},
+	{"selector bare extra kind", problemDoc("RoleBinding", "  role: r\n  subjects: ['*']\n  resources:\n    kinds: [component, policy]\n"), 8, `kinds: "policy" is not a built-in kind: name it with its group`},
 	{"empty selector list", problemDoc("RoleBinding", "  role: r\n  subjects: ['*']\n  resources:\n    types: []\n"), 8, "types must not be empty"},
 	{"selector not mapping", problemDoc("RoleBinding", "  role: r\n  subjects: ['*']\n  resources: [a]\n"), 7, "must be a mapping"},
 	{"when not string", problemDoc("RoleBinding", "  role: r\n  subjects: ['*']\n  when: 5\n"), 7, "when must be a string"},
@@ -156,7 +157,7 @@ func TestParseProblems(t *testing.T) {
 }
 
 func TestParseLineInSecondDocument(t *testing.T) {
-	src := "apiVersion: kigumi/v1\nkind: Role\nmetadata: {name: ok}\nspec:\n  permissions: [a.b]\n---\napiVersion: kigumi/v1\nkind: Nope\nmetadata: {name: x}\nspec: {}\n"
+	src := "apiVersion: rbac.kigumi/v1\nkind: Role\nmetadata: {name: ok}\nspec:\n  permissions: [a.b]\n---\napiVersion: rbac.kigumi/v1\nkind: Nope\nmetadata: {name: x}\nspec: {}\n"
 	docs, probs := ParseDocuments("f.yaml", []byte(src))
 	if len(docs) != 1 || len(probs) != 1 || probs[0].Line != 8 {
 		t.Errorf("docs=%d probs=%v", len(docs), probs)
@@ -199,7 +200,7 @@ func TestBuildProblems(t *testing.T) {
 
 func TestParseEmptyPermissionRole(t *testing.T) {
 	for _, spec := range []string{"  permissions: []\n", "  {}\n"} {
-		docs, probs := ParseDocuments("a.yaml", []byte("apiVersion: kigumi/v1\nkind: Role\nmetadata: { name: handle }\nspec:\n"+spec))
+		docs, probs := ParseDocuments("a.yaml", []byte("apiVersion: rbac.kigumi/v1\nkind: Role\nmetadata: { name: handle }\nspec:\n"+spec))
 		if len(probs) != 0 || len(docs) != 1 || len(docs[0].(*Role).Permissions) != 0 {
 			t.Errorf("spec %q: docs=%v problems=%v", spec, docs, probs)
 		}
@@ -209,7 +210,7 @@ func TestParseEmptyPermissionRole(t *testing.T) {
 // Subjects expand as the catalog expands a ref field: a ref without a
 // kind is a group's, without a namespace in default.
 func TestSubjectsExpand(t *testing.T) {
-	docs, probs := ParseDocuments("a.yaml", []byte("apiVersion: kigumi/v1\nkind: RoleBinding\nmetadata: {name: b}\nspec: {role: r, subjects: [dev, 'User:alice', 'group:ops/sre', '*']}\n"))
+	docs, probs := ParseDocuments("a.yaml", []byte("apiVersion: rbac.kigumi/v1\nkind: RoleBinding\nmetadata: {name: b}\nspec: {role: r, subjects: [dev, 'User:alice', 'group:ops/sre', '*']}\n"))
 	if len(probs) > 0 {
 		t.Fatal(probs)
 	}

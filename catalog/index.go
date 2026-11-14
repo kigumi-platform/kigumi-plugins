@@ -27,9 +27,9 @@ type Problem struct {
 type index struct {
 	entities []*Entity // sorted by kind, namespace, name
 	byRef    map[string]*Entity
-	problems []Problem           // sorted by source, line, message
-	extra    []catalogspec.Kind  // the kinds loaded as well as the built-in ones
-	schema   *catalogspec.Schema // the entity contract with extra's schemas; nil for the built-in kinds' only
+	problems []Problem            // sorted by source, line, message
+	kinds    *catalogspec.KindSet // the kinds loaded: the built-in ones and those of extraKindSchemas
+	schema   *catalogspec.Schema  // the entity contract with the kinds' schemas; nil for the built-in kinds' only
 }
 
 func (x *index) get(ref string) *Entity { return x.byRef[ref] }
@@ -76,6 +76,9 @@ func buildIndex(ents []*Entity, probs []Problem) *index {
 		a, b := x.entities[i], x.entities[j]
 		if a.Kind != b.Kind {
 			return a.Kind < b.Kind
+		}
+		if ka, kb := a.KindRef(), b.KindRef(); ka != kb {
+			return ka < kb
 		}
 		if a.Metadata.Namespace != b.Metadata.Namespace {
 			return a.Metadata.Namespace < b.Metadata.Namespace
@@ -127,7 +130,7 @@ func (x *index) addRelations(probs *[]Problem) {
 
 // Filter selects entities; all set fields must match.
 type Filter struct {
-	Kind        string // case-insensitive
+	Kind        string // a kind as written: component, Policy or policy.rbac.kigumi
 	Namespace   string
 	Owner       string      // full ref
 	Type        string      // case-insensitive match on spec.type
@@ -144,9 +147,10 @@ type Filter struct {
 // query returns the matching entities in index order.
 func (x *index) query(f Filter) []*Entity {
 	q := strings.ToLower(f.Q)
+	f.Kind = x.filterKind(f.Kind)
 	out := []*Entity{}
 	for _, e := range x.entities {
-		if f.Kind != "" && !strings.EqualFold(e.Kind, f.Kind) {
+		if f.Kind != "" && e.KindRef() != f.Kind {
 			continue
 		}
 		if f.Namespace != "" && e.Metadata.Namespace != f.Namespace {

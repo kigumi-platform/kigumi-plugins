@@ -16,10 +16,28 @@ func parse(t *testing.T, s string) Match {
 	return m
 }
 
+// A kind that is not built in is matched with its group, never by its
+// name alone.
+func TestMatchesGroupKinds(t *testing.T) {
+	pol := Entity{APIVersion: "rbac.kigumi/v1", Kind: "Policy"}
+	other := Entity{APIVersion: "opa.acme.com/v1", Kind: "Policy"}
+	for match, want := range map[string][2]bool{
+		`{"kinds": ["policy.rbac.kigumi"]}`:  {true, false},
+		`{"kinds": ["Policy.RBAC.kigumi"]}`:  {true, false},
+		`{"kinds": ["policy"]}`:              {false, false},
+		`{"kinds": ["policy.opa.acme.com"]}`: {false, true},
+	} {
+		m := parse(t, match)
+		if got := [2]bool{m.Matches(pol), m.Matches(other)}; got != want {
+			t.Errorf("%s: %v, want %v", match, got, want)
+		}
+	}
+}
+
 func TestMatches(t *testing.T) {
-	svc := Entity{Kind: "Component", Type: "service", Annotations: map[string]string{"argocd/app": "pay"}}
-	lib := Entity{Kind: "Component", Type: "library"}
-	doc := Entity{Kind: "Documentation", Type: "guide"}
+	svc := Entity{APIVersion: "kigumi/v1", Kind: "Component", Type: "service", Annotations: map[string]string{"argocd/app": "pay"}}
+	lib := Entity{APIVersion: "backstage.io/v1alpha1", Kind: "Component", Type: "library"}
+	doc := Entity{APIVersion: "kigumi/v1", Kind: "Documentation", Type: "guide"}
 	for _, tc := range []struct {
 		match string
 		want  [3]bool // svc, lib, doc

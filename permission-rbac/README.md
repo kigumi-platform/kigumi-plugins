@@ -30,13 +30,13 @@ Start from [`examples/policies/`](examples/policies): admins can do everything, 
 ## How it works
 
 ```yaml
-apiVersion: kigumi/v1
+apiVersion: rbac.kigumi/v1
 kind: Role
 metadata: {name: catalog-editor}
 spec:
   permissions: [catalog.entity.read, catalog.entity.update]
 ---
-apiVersion: kigumi/v1
+apiVersion: rbac.kigumi/v1
 kind: RoleBinding
 metadata: {name: dev-editors}
 spec:
@@ -45,7 +45,7 @@ spec:
   resources: {kinds: [component]}
   when: resource.spec.lifecycle != "production"
 ---
-apiVersion: kigumi/v1
+apiVersion: rbac.kigumi/v1
 kind: Policy
 metadata: {name: prod-protection}
 spec:
@@ -102,7 +102,7 @@ config:
     - catalog: {namespaces: [kigumi-system]}
 ```
 
-The catalog must load the policy kinds: `extraKindSchemas: [<this plugin>/schemas]`, which loads them with their schemas, or `extraKinds: [Role, RoleBinding, Policy]`. And permission-rbac needs `requires: [catalog.v1]` in `kigumi.yml`.
+The catalog must load the policy kinds, `Role`, `RoleBinding` and `Policy` in the group `rbac.kigumi` (`apiVersion: rbac.kigumi/v1`): `extraKindSchemas: [<this plugin>/schemas]`. Their refs carry the group, such as `rolebinding.rbac.kigumi:kigumi-system/b`, and so does a resource selector that names them: `kinds: [policy.rbac.kigumi]`. And permission-rbac needs `requires: [catalog.v1]` in `kigumi.yml`.
 
 > [!IMPORTANT]
 > Only list namespaces that few trusted people can write to. Anyone who can create a RoleBinding there can grant themselves access.

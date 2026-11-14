@@ -63,7 +63,7 @@ type extension struct {
 
 // matches reports whether the extension applies to e.
 func (x *extension) matches(e *Entity) bool {
-	return x.Match.Matches(entitymatch.Entity{Kind: e.Kind, Type: specString(e, "type"), Annotations: e.Metadata.Annotations})
+	return x.Match.Matches(entitymatch.Entity{APIVersion: e.APIVersion, Kind: e.Kind, Type: specString(e, "type"), Annotations: e.Metadata.Annotations})
 }
 
 // ModuleURL is where the browser imports the extension's module from.

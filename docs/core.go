@@ -11,6 +11,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/entitymatch"
 )
 
 const (
@@ -82,8 +84,9 @@ func (c *call) errorCode() string {
 
 // entity is the part of a catalog entity used here.
 type entity struct {
-	Kind     string `json:"kind"`
-	Metadata struct {
+	APIVersion string `json:"apiVersion"`
+	Kind       string `json:"kind"`
+	Metadata   struct {
 		Name        string            `json:"name"`
 		Namespace   string            `json:"namespace"`
 		Title       string            `json:"title"`
@@ -98,7 +101,7 @@ type entity struct {
 }
 
 func (e *entity) ref() string {
-	return strings.ToLower(e.Kind) + ":" + e.Metadata.Namespace + "/" + e.Metadata.Name
+	return entitymatch.KindRef(e.APIVersion, e.Kind) + ":" + e.Metadata.Namespace + "/" + e.Metadata.Name
 }
 
 func (e *entity) title() string {

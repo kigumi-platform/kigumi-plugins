@@ -49,7 +49,7 @@ func TestUIList(t *testing.T) {
 	body := rec.Body.String()
 	for _, want := range []string{
 		`href="/catalog/component/default/payments"`, `href="/catalog/api/ext/bank-api"`,
-		`<select name="kind">`, `<option value="Group">Group (2)</option>`, `href="/catalog/problems"`, `name="q"`, `action="/catalog/"`,
+		`<select name="kind">`, `<option value="group">Group (2)</option>`, `href="/catalog/problems"`, `name="q"`, `action="/catalog/"`,
 		`>Payments Service</a> <span class="k-muted aka">(payments)</span>`,
 	} {
 		if !strings.Contains(body, want) {
@@ -245,10 +245,10 @@ func TestUIRelations(t *testing.T) {
 			t.Errorf("depth 2 missing %q", want)
 		}
 	}
-	body = get(s, "/catalog/component/default/payments/relations?depth=2&hide=Group").Body.String()
-	for _, want := range []string{`<a href="/catalog/component/default/payments/relations?hide=Group"`,
-		`/relations?depth=2&amp;hide=Group"><g class="node`, `/relations?depth=2&amp;hide=Group">Explore from here</a>`,
-		`href="/catalog/component/default/payments/relations?depth=2" class="k-badge kind kind-group" data-kind="Group" data-off aria-label="Show Group">`} {
+	body = get(s, "/catalog/component/default/payments/relations?depth=2&hide=group").Body.String()
+	for _, want := range []string{`<a href="/catalog/component/default/payments/relations?hide=group"`,
+		`/relations?depth=2&amp;hide=group"><g class="node`, `/relations?depth=2&amp;hide=group">Explore from here</a>`,
+		`href="/catalog/component/default/payments/relations?depth=2" class="k-badge kind kind-group" data-kind="group" data-off aria-label="Show Group">`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("filtered relations missing %q", want)
 		}
@@ -540,7 +540,7 @@ func TestUIListFilters(t *testing.T) {
 		{"/catalog/", "d,a,b,c,dev,ops", []string{
 			"<summary>Filters</summary>", `data-k-autosubmit`, `<noscript><button type="submit" class="secondary">Apply</button></noscript>`,
 			`<select name="kind">`, `<option value="">All</option>`,
-			`<option value="API">API (1)</option>`, `<option value="Component">Component (3)</option>`, `<option value="Group">Group (2)</option>`,
+			`<option value="api">API (1)</option>`, `<option value="component">Component (3)</option>`, `<option value="group">Group (2)</option>`,
 			// type is one option per value ignoring case, spelt as first seen
 			`<option value="library">library (1)</option>`, `<option value="openapi">openapi (1)</option>`, `<option value="service">service (2)</option>`,
 			`<option value="group:default/dev">Developers (3)</option>`, `<option value="group:default/ops">ops (1)</option>`,
@@ -549,7 +549,7 @@ func TestUIListFilters(t *testing.T) {
 		}, []string{`name="namespace"`, "Clear filters", `class="kinds"`, " selected>"}},
 		// Type, lifecycle and tag options narrow to the kind; kind counts do not.
 		{"/catalog/?kind=api", "d", []string{
-			`<option value="API" selected>API (1)</option>`, `<option value="Component">Component (3)</option>`,
+			`<option value="api" selected>API (1)</option>`, `<option value="component">Component (3)</option>`,
 			`<option value="openapi">openapi (1)</option>`, `<option value="group:default/dev">Developers (1)</option>`,
 			"<summary>Filters (1)</summary>", `<a href="/catalog/">Clear filters</a>`,
 		}, []string{`value="service"`, `name="tag"`, "ops ("}},
@@ -565,7 +565,7 @@ func TestUIListFilters(t *testing.T) {
 		{"/catalog/?owner=dev&kind=component", "a,c", []string{`<option value="group:default/dev" selected>Developers (2)</option>`}, nil},
 		// A selected value without matches stays selected.
 		{"/catalog/?type=gizmo", "", []string{`<option value="gizmo" selected>gizmo (0)</option>`, "No entities found"}, nil},
-		{"/catalog/?kind=domain", "", []string{`<option value="domain" selected>domain (0)</option>`}, []string{`name="type"`, `name="owner"`}},
+		{"/catalog/?kind=domain", "", []string{`<option value="domain" selected>Domain (0)</option>`}, []string{`name="type"`, `name="owner"`}},
 		{"/catalog/?owner=group:default/nobody", "", []string{`<option value="group:default/nobody" selected>nobody (0)</option>`}, nil},
 		// An owner that is not a ref matches nothing; it is not an error.
 		{"/catalog/?owner=Not+A+Ref!", "", []string{"No entities found", `<option value="Not A Ref!" selected>Not A Ref! (0)</option>`}, nil},
@@ -833,14 +833,14 @@ func TestUIListDefaults(t *testing.T) {
 	}{
 		// With no filter in the URL, the defaults apply.
 		{`{"kind":"component"}`, "/catalog/", "a,b,c", []string{
-			`<option value="Component" selected>Component (3)</option>`, "<summary>Filters (1)</summary>",
+			`<option value="component" selected>Component (3)</option>`, "<summary>Filters (1)</summary>",
 			`<input type="hidden" name="kind" value="component">`, `<a href="/catalog/?kind=">Clear filters</a>`,
 		}, []string{`value="openapi"`}},
 		// All is the user's choice, kept by the search form and Clear filters.
 		{`{"kind":"component"}`, "/catalog/?kind=", "d,a,b,c,dev,ops", []string{
 			`<input type="hidden" name="kind" value="">`, "<summary>Filters</summary>",
 		}, []string{" selected>", "Clear filters"}},
-		{`{"kind":"component"}`, "/catalog/?kind=api", "d", []string{`<option value="API" selected>API (1)</option>`}, nil},
+		{`{"kind":"component"}`, "/catalog/?kind=api", "d", []string{`<option value="api" selected>API (1)</option>`}, nil},
 		// A filter the URL sets leaves the other defaults in place.
 		{`{"kind":"component","lifecycle":"production"}`, "/catalog/?kind=api", "d", []string{
 			`<option value="production" selected>`, `<a href="/catalog/?kind=&amp;lifecycle=">Clear filters</a>`,
@@ -851,7 +851,7 @@ func TestUIListDefaults(t *testing.T) {
 		}, []string{"widget", " selected>", "Clear filters"}},
 		// Options narrow to the kind first: API has no web tag.
 		{`{"kind":"api","tag":"web"}`, "/catalog/", "d", []string{
-			`<option value="API" selected>API (1)</option>`, "<summary>Filters (1)</summary>",
+			`<option value="api" selected>API (1)</option>`, "<summary>Filters (1)</summary>",
 		}, []string{`value="web"`}},
 		{`{"owner":"dev"}`, "/catalog/", "d,a,c", []string{`<option value="group:default/dev" selected>Developers (3)</option>`}, nil},
 		{`{"owner":"nobody"}`, "/catalog/", "d,a,b,c,dev,ops", nil, []string{"nobody", " selected>"}},
