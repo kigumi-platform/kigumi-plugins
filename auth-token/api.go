@@ -103,6 +103,18 @@ func (s *server) caller(w http.ResponseWriter, r *http.Request) (caller, bool) {
 	return caller{id, raw}, true
 }
 
+// recent reports whether c signed in recently, or writes 403
+// recent_sign_in_required: making a token, or finding another user's by its
+// value, is what a stolen session would be used for, so these need the user
+// to have proved who they are recently, not only a session.
+func recent(w http.ResponseWriter, c caller, what string) bool {
+	if !c.id.RecentSignIn {
+		writeError(w, http.StatusForbidden, "recent_sign_in_required", "sign in again to "+what+": it needs a recent sign-in")
+		return false
+	}
+	return true
+}
+
 // canManage reports whether c may see and revoke every user's tokens.
 // Without a permission.v1 provider nobody may.
 func (s *server) canManage(r *http.Request, c caller) (bool, error) {
@@ -306,6 +318,8 @@ func (s *server) createToken(w http.ResponseWriter, r *http.Request, c caller, c
 	case !ok:
 		writeError(w, http.StatusForbidden, "forbidden", "you may not make API tokens; ask an administrator")
 		return
+	case !recent(w, c, "make an API token"):
+		return
 	}
 	var in struct {
 		Name          string   `json:"name"`
@@ -484,6 +498,9 @@ func (s *server) lookupToken(w http.ResponseWriter, r *http.Request, c caller) {
 		}
 		if !manage {
 			notFound()
+			return
+		}
+		if !recent(w, c, "look up another user's API token") {
 			return
 		}
 	}

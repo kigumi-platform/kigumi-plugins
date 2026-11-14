@@ -98,6 +98,7 @@ Use scopes to keep a token to the plugins a job needs. Add a permission list whe
 When a token is made:
 
 - Making one needs `auth-token.create`. Choosing scopes or a permission list needs no further permission, because they only narrow.
+- Making one needs a recent sign-in, as does an administrator looking up another user's token: the user signed in within core's `auth.sessions.recentSignIn` (15 minutes by default). Otherwise the answer is `403 recent_sign_in_required`, and the page asks the user to confirm it's them, sending them to sign in again (`/_kigumi/reauth`) and back. So a stolen browser session cannot turn into a lasting credential. A request made with an API token never counts as recent.
 - A scope must name a plugin kigumi runs, `core` or `*`.
 - The permissions offered are those another plugin declares that you hold, plus those that apply to resources. You may hold a resource permission for some resources only, and the token can then use it only where you may. Anything else is refused (`400`), including permissions you do not hold, `plugin.access`, and this plugin's own permissions: a token cannot make or manage tokens.
 - Without a `permission.v1` provider, nothing checks permissions, so a token can be limited by scopes only.
@@ -171,6 +172,7 @@ Wire the scanner's alert to the revoke endpoint above, so a leaked token is dead
 - A token is shown in the browser once, and its page is never cached.
 - Making and revoking tokens works only from kigumi's own pages, checked by `Sec-Fetch-Site` or `Origin`, or from outside a browser.
 - The plugin logs every token made, renamed and revoked, with `audit=true`, the token's id and name (old and new for a rename), its owner and who acted. It never logs the token itself.
-- Last use is recorded to the minute and saved every minute, with the address and User-Agent it came from, as core saw them. The list shows them, so an owner can spot a token used from somewhere unexpected. Behind a proxy the address is the proxy's: core trusts no forwarding header. The address is personal data; it is kept only for the last use and goes when the token does.
+- Last use is recorded to the minute and saved every minute, with the address and User-Agent it came from, as core saw them. The list shows them, so an owner can spot a token used from somewhere unexpected. Behind a proxy, list it in core's `server.trustedProxies`, or the address is the proxy's. The address is personal data; it is kept only for the last use and goes when the token does.
 - kigumi rate-limits each token on its own (core's `server.rateLimit.user`), apart from its owner's browser, so a runaway script gets `429 rate_limited` without locking its owner out.
 - For CI, give each pipeline its own named token with a short lifetime. Make it read only when it only reads.
+- kigumi checks a token's scopes on the request the token makes. When the plugin it calls then calls another plugin itself, that call is the plugin's, not the token's, and the token's scopes do not apply to it; its permission list still does, in every permission check made for the token's owner. So a token limited to one plugin can still cause what that plugin does with other plugins on its behalf.

@@ -176,6 +176,9 @@ type identityClaims struct {
 	Name   string   `json:"name"`
 	Email  string   `json:"email"`
 	IdP    string   `json:"idp"`
+	// RecentSignIn says the user proved who they are within core's
+	// auth.sessions.recentSignIn.
+	RecentSignIn bool `json:"recentSignIn"`
 }
 
 // identity is the user of a request, as core signed it.
@@ -186,6 +189,9 @@ type identity struct {
 	Name   string
 	Email  string
 	IdP    string // the auth plugin that recognised them
+	// RecentSignIn: they proved who they are recently, for actions that
+	// ask for that.
+	RecentSignIn bool
 }
 
 // verifier checks identity tokens issued by core for this plugin. Copied
@@ -225,5 +231,5 @@ func (v *verifier) Verify(ctx context.Context, token string) (identity, error) {
 	if claims.Subject == "" {
 		return identity{}, fmt.Errorf("%w: missing sub", errInvalidIdentity)
 	}
-	return identity{Sub: claims.Subject, Groups: claims.Groups, Guest: claims.Guest, Name: claims.Name, Email: claims.Email, IdP: claims.IdP}, nil
+	return identity{Sub: claims.Subject, Groups: claims.Groups, Guest: claims.Guest, Name: claims.Name, Email: claims.Email, IdP: claims.IdP, RecentSignIn: claims.RecentSignIn}, nil
 }

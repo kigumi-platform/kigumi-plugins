@@ -903,3 +903,48 @@ func TestUserLookup(t *testing.T) {
 		}
 	})
 }
+
+// A sign-in core starts with reauth=1 asks the provider to sign the user
+// in again and hands core when they did, refusing an older sign-in.
+func TestReauth(t *testing.T) {
+	env := newTestEnv(t, nil)
+	reauth := func(claims map[string]any) *httptest.ResponseRecorder {
+		t.Helper()
+		rec := env.do("GET", "/oidc/login?login=L1&reauth=1", nil)
+		loc := rec.Header().Get("Location")
+		if q := mustQuery(t, loc); q.Get("prompt") != "login" || q.Get("max_age") != "0" {
+			t.Fatalf("reauth authorization request %v", q)
+		}
+		code, state := env.idp.authorize(loc, claims, nil)
+		return env.do("GET", "/oidc/callback?code="+url.QueryEscape(code)+"&state="+url.QueryEscape(state), nil)
+	}
+	authTime := func() any { return env.core.lastTicket()["authTime"] }
+	now := env.clock().UTC()
+
+	// An ordinary sign-in asks nothing more; core takes the sign-in itself.
+	if q := mustQuery(t, env.startLogin("L1")); q.Has("prompt") || q.Has("max_age") {
+		t.Errorf("ordinary authorization request %v", q)
+	}
+	if env.handle(nil); authTime() != nil {
+		t.Errorf("authTime without auth_time: %v", authTime())
+	}
+	// auth_time is handed over when the provider gives it.
+	earlier := now.Add(-time.Hour)
+	if env.handle(map[string]any{"auth_time": earlier.Unix()}); authTime() != earlier.Format(time.RFC3339) {
+		t.Errorf("authTime %v", authTime())
+	}
+
+	if rec := reauth(map[string]any{"auth_time": now.Unix()}); rec.Code != 303 || authTime() != now.Format(time.RFC3339) {
+		t.Fatalf("reauth: %d %v %s", rec.Code, authTime(), rec.Body)
+	}
+	// Without auth_time, the provider is trusted to have asked.
+	if rec := reauth(nil); rec.Code != 303 || authTime() != now.Format(time.RFC3339) {
+		t.Fatalf("reauth without auth_time: %d %v %s", rec.Code, authTime(), rec.Body)
+	}
+	// A provider that answers with the sign-in already in force is refused.
+	n := len(env.core.tickets)
+	failed(t, reauth(map[string]any{"auth_time": earlier.Unix()}), 403, "did not ask you to sign in again")
+	if len(env.core.tickets) != n {
+		t.Error("a stale reauth reached core")
+	}
+}

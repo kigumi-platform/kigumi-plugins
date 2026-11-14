@@ -499,6 +499,15 @@ func (p *provider) verifyLogoutToken(ctx context.Context, m *metadata, clientID,
 
 func unixTime(f float64) time.Time { return time.Unix(int64(f), 0) }
 
+// time returns a NumericDate claim, such as auth_time.
+func (c *idClaims) time(name string) (time.Time, bool) {
+	f, ok := c.all[name].(float64)
+	if !ok {
+		return time.Time{}, false
+	}
+	return unixTime(f), true
+}
+
 // str returns a string claim, or "".
 func (c *idClaims) str(name string) string {
 	s, _ := c.all[name].(string)

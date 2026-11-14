@@ -135,6 +135,7 @@ Groups are taken at sign-in, and with `lookup` again from the provider while the
 - Tokens, codes, cookies and the client secret are never logged.
 - kigumi keeps the sessions. The plugin keeps each sign-in's ID token, for sign-out at the provider, in its data directory: protect it. Deleting `signins.json` signs its users out within a minute.
 - Back-channel logout tokens are checked like ID tokens, must carry the logout event and no nonce, and are accepted once.
+- When kigumi asks a user to confirm it's them, such as before making an API token, the plugin asks the provider to sign them in again (`prompt=login`, `max_age=0`) and hands kigumi the ID token's `auth_time`. An answer whose `auth_time` is from before the request is refused: the provider did not ask. A provider that sends no `auth_time` is trusted to have asked.
 
 The full flow, token checks and session handling are in [docs/security.md](docs/security.md).
 

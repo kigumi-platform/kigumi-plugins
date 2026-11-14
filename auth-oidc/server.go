@@ -33,17 +33,17 @@ const (
 	// within it even when telling core failed.
 	revalidate = "1m"
 	// coreTimeout bounds each call to core.
-	coreTimeout          = 5 * time.Second
-	defaultTTL           = 12 * time.Hour
+	coreTimeout = 5 * time.Second
+	defaultTTL  = 12 * time.Hour
 	// defaultIdentityRefresh is how often, with lookup, an open session's
 	// user is taken anew from the provider.
 	defaultIdentityRefresh = time.Hour
-	defaultLabel         = "Sign in with SSO"
-	defaultIcon          = "key"
-	defaultUsernameClaim = "preferred_username"
-	defaultPrefix        = "/oidc"
-	maxBodyBytes         = 1 << 20
-	maxSecretBytes       = 4 << 10
+	defaultLabel           = "Sign in with SSO"
+	defaultIcon            = "key"
+	defaultUsernameClaim   = "preferred_username"
+	defaultPrefix          = "/oidc"
+	maxBodyBytes           = 1 << 20
+	maxSecretBytes         = 4 << 10
 )
 
 var defaultScopes = []string{"openid", "profile", "email"}
@@ -477,7 +477,7 @@ func (s *server) manifest() map[string]any {
 		},
 		// Core keeps the sessions; the plugin signs users in, hears of
 		// sign-outs to end them at the provider, and answers session checks.
-		"auth": map[string]any{"label": label, "icon": icon, "anonymous": false, "sessions": "core", "revalidate": revalidate, "logout": true, "lookup": true},
+		"auth": map[string]any{"label": label, "icon": icon, "anonymous": false, "sessions": "core", "revalidate": revalidate, "logout": true, "lookup": true, "reauth": true},
 		"configSchema": map[string]any{
 			"type":                 "object",
 			"additionalProperties": false,

@@ -61,6 +61,7 @@ With `auth.users: catalog` in `kigumi.yml`, groups and profile come from catalog
 - Delete `session.key` and restart the plugin to sign everyone out within 15 seconds.
 - Use the CLI, not a text editor, to change users. It writes safely while kigumi runs.
 - Lockouts are kept in memory and reset when the plugin restarts.
+- When kigumi asks a user to confirm it's them, such as before making an API token, the plugin shows its form as **Confirm it's you** and asks for the password again.
 
 ## Development
 

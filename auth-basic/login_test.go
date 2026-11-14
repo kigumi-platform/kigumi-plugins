@@ -269,3 +269,23 @@ func TestUIUnderCustomMount(t *testing.T) {
 		t.Errorf("PUT login: %d", rec.Code)
 	}
 }
+
+// A sign-in core starts to confirm it's the user (reauth) says so, keeps
+// saying so after a wrong password, and asks for the password as ever.
+func TestReauthForm(t *testing.T) {
+	env := newTestEnv(t)
+	env.fakeCore()
+	body := env.do("GET", "/auth/login?login=L1&reauth=1", "", nil).Body.String()
+	for _, want := range []string{"<h1>Confirm it's you</h1>", `name="reauth" value="1"`, `name="password"`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("reauth form lacks %s: %s", want, body)
+		}
+	}
+	if body := env.do("GET", "/auth/login?login=L1", "", nil).Body.String(); strings.Contains(body, "reauth") {
+		t.Errorf("ordinary form says reauth: %s", body)
+	}
+	form := url.Values{"username": {"alice"}, "password": {"wrong-password"}, "login": {"L1"}, "reauth": {"1"}}
+	if r := env.do("POST", "/auth/login", form.Encode(), formHdr); r.Code != 401 || !strings.Contains(r.Body.String(), `name="reauth" value="1"`) {
+		t.Errorf("reauth lost on failure: %d %s", r.Code, r.Body)
+	}
+}

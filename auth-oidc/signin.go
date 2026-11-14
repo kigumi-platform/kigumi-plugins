@@ -241,6 +241,9 @@ type flow struct {
 	nonce       string
 	redirectURI string
 	created     time.Time
+	// reauth is a sign-in core started to have the user prove again who
+	// they are: the provider is asked to (prompt=login, max_age=0).
+	reauth bool
 }
 
 type flowStore struct {

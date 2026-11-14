@@ -597,3 +597,35 @@ func TestListPages(t *testing.T) {
 		t.Errorf("own list paged: %d", len(items))
 	}
 }
+
+// Making a token, and looking up another user's by its value, need a
+// recent sign-in: a stolen session alone is not enough.
+func TestRecentSignIn(t *testing.T) {
+	g := newRig(t)
+	stale := alice
+	stale.stale = true
+	rec := g.do("POST", "/api/tokens/tokens", `{"expiresInDays":7}`, &stale, nil)
+	if rec.Code != http.StatusForbidden || errCode(t, rec) != "recent_sign_in_required" {
+		t.Fatalf("create: %d %s", rec.Code, rec.Body)
+	}
+	// Everything else goes on: listing, and the user's own token by value.
+	tok, _ := g.create(alice, `{"expiresInDays":7}`)
+	if rec := g.do("GET", "/api/tokens/tokens", "", &stale, nil); rec.Code != http.StatusOK {
+		t.Errorf("list: %d", rec.Code)
+	}
+	if rec := g.do("POST", "/api/tokens/tokens/lookup", `{"token":"`+tok+`"}`, &stale, nil); rec.Code != http.StatusOK {
+		t.Errorf("own lookup: %d %s", rec.Code, rec.Body)
+	}
+	// An administrator looking up someone else's needs one.
+	g.core.perms = map[string]bool{bob.sub + " auth-token.manage": true}
+	g.s.authz.Reset()
+	staleBob := bob
+	staleBob.stale = true
+	rec = g.do("POST", "/api/tokens/tokens/lookup", `{"token":"`+tok+`"}`, &staleBob, nil)
+	if rec.Code != http.StatusForbidden || errCode(t, rec) != "recent_sign_in_required" {
+		t.Errorf("admin lookup: %d %s", rec.Code, rec.Body)
+	}
+	if rec := g.do("POST", "/api/tokens/tokens/lookup", `{"token":"`+tok+`"}`, &bob, nil); rec.Code != http.StatusOK {
+		t.Errorf("admin lookup, recent: %d %s", rec.Code, rec.Body)
+	}
+}

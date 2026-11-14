@@ -150,6 +150,7 @@ type who struct {
 	sub, name, email, idp string
 	groups                []string
 	guest                 bool
+	stale                 bool // signed in, but not recently
 }
 
 var alice = who{sub: "user:default/alice", name: "Alice", email: "alice@example.com", groups: []string{"group:default/dev"}, idp: "auth-basic"}
@@ -162,6 +163,9 @@ func (g *rig) identity(w who) string {
 		"groups": w.groups, "name": w.name, "email": w.email, "idp": w.idp}
 	if w.guest {
 		c["guest"] = true
+	}
+	if !w.stale && !w.guest {
+		c["recentSignIn"] = true
 	}
 	tok := jwt.NewWithClaims(jwt.SigningMethodEdDSA, c)
 	tok.Header["kid"] = testKid

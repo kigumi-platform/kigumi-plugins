@@ -50,7 +50,29 @@ async function api(method, query = "", body) {
   return { status: res.status, body: data };
 }
 
+// recentSignIn answers whether the user signed in recently enough for an
+// action that asks for that; if not, it offers to sign in again, coming back
+// to this page with hash, and answers false.
+async function recentSignIn(what, hash = "") {
+  try {
+    const me = await (await fetch("/_kigumi/me", { headers: { Accept: "application/json" } })).json();
+    if (me.user?.recentSignIn) return true;
+  } catch { /* let the server decide */ return true; }
+  return reauth(what, hash);
+}
+
+async function reauth(what, hash = "") {
+  const ok = await shell.confirm({
+    title: "Confirm it's you",
+    message: "To " + what + ", sign in again. You come back here after.",
+    confirm: "Sign in again",
+  });
+  if (ok) location.assign("/_kigumi/reauth?next=" + encodeURIComponent(location.pathname + location.search + hash));
+  return false;
+}
+
 function failed(r) {
+  if (r.body?.error?.code === "recent_sign_in_required") { reauth("go on"); return; }
   const msg = r.body?.error?.message;
   shell.notify(msg ? String(msg) : "That did not work (HTTP " + r.status + "). Try again.", "error");
 }
@@ -288,11 +310,19 @@ function setupMine(first) {
   // in case that changed since.
   $("new").hidden = !first.create;
   $("no-create").hidden = first.create;
-  $("new").addEventListener("click", () => {
+  const open = () => {
     form.hidden = false;
     created.hidden = true;
     form.elements.name.focus();
+  };
+  $("new").addEventListener("click", async () => {
+    if (await recentSignIn("make an API token", "#new")) open();
   });
+  // Back from signing in again to make a token.
+  if (location.hash === "#new" && first.create) {
+    history.replaceState(null, "", location.pathname + location.search);
+    open();
+  }
   $("cancel").addEventListener("click", () => { form.hidden = true; form.reset(); $("custom").hidden = true; });
   for (const radio of form.elements.access) {
     radio.addEventListener("change", () => {

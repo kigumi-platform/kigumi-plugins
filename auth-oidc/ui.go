@@ -183,7 +183,7 @@ func (s *server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		renderError(w, r, http.StatusBadGateway, "The sign-in provider cannot be reached. Try again in a moment.", "")
 		return
 	}
-	f := flow{login: login, verifier: randomToken(32), nonce: randomToken(32), redirectURI: s.redirectURI(r, cfg)}
+	f := flow{login: login, verifier: randomToken(32), nonce: randomToken(32), redirectURI: s.redirectURI(r, cfg), reauth: r.URL.Query().Get("reauth") == "1"}
 	state, err := s.flows.put(f)
 	if err != nil {
 		slog.WarnContext(r.Context(), "oidc login refused", "err", err)
@@ -208,6 +208,12 @@ func (s *server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		"code_challenge_method": "S256",
 	} {
 		q.Set(k, v)
+	}
+	if f.reauth {
+		// Ask the user to prove again who they are, even with a sign-in at
+		// the provider in force; auth_time then says when they did.
+		q.Set("prompt", "login")
+		q.Set("max_age", "0")
 	}
 	authURL.RawQuery = q.Encode()
 	w.Header().Set("Cache-Control", "no-store")
@@ -277,6 +283,17 @@ func (s *server) handleCallback(w http.ResponseWriter, r *http.Request) {
 		renderError(w, r, http.StatusForbidden, "Your account may not sign in here. Ask an administrator if it should.", "")
 		return
 	}
+	authTime, hasAuthTime := claims.time("auth_time")
+	switch {
+	case f.reauth && hasAuthTime && authTime.Before(f.created.Add(-clockSkew)):
+		slog.WarnContext(r.Context(), "oidc callback: asked to sign in again, the provider answered with an earlier sign-in", "authTime", authTime)
+		renderError(w, r, http.StatusForbidden, "The sign-in provider did not ask you to sign in again, so kigumi cannot confirm it's you. Sign out, then sign in again.", "")
+		return
+	case f.reauth && !hasAuthTime:
+		// Without auth_time, the provider is trusted to have honoured
+		// prompt=login, as the standard asks.
+		authTime, hasAuthTime = s.now(), true
+	}
 	user := cfg.username(claims)
 	if user == "" {
 		slog.WarnContext(r.Context(), "oidc callback: unusable username claim", "claim", cfg.UsernameClaim, "present", claims.str(cfg.UsernameClaim) != "")
@@ -309,7 +326,10 @@ func (s *server) handleCallback(w http.ResponseWriter, r *http.Request) {
 		renderError(w, r, http.StatusInternalServerError, "The sign-in could not be saved.", "")
 		return
 	}
-	to, err := s.handOver(r.Context(), f.login, handle, si)
+	if !hasAuthTime {
+		authTime = time.Time{}
+	}
+	to, err := s.handOver(r.Context(), f.login, handle, si, authTime)
 	if err != nil {
 		s.signins.remove(handle)
 	}
@@ -337,17 +357,23 @@ var errLoginGone = errors.New("core has no such sign-in")
 
 // handOver gives core the user signed in for login and returns where to
 // send the browser. The session lasts sessionTTL at most, and handle names
-// the sign-in when core asks about it.
-func (s *server) handOver(ctx context.Context, login, handle string, si signin) (string, error) {
+// the sign-in when core asks about it. authTime, when not zero, is when
+// the user proved who they are at the provider (auth_time); core takes the
+// sign-in itself otherwise.
+func (s *server) handOver(ctx context.Context, login, handle string, si signin, authTime time.Time) (string, error) {
 	var out struct {
 		Redirect string `json:"redirect"`
 	}
-	code, err := s.callCore(ctx, "/_kigumi/login/tickets", map[string]any{
+	ticket := map[string]any{
 		"login":      login,
 		"identity":   identity{Sub: si.User, Name: si.Name, Email: si.Email, Groups: si.Groups, IdPGroups: si.IdPGroups, IdPSubject: idpSubject(si.Subject)},
 		"externalId": handle,
 		"notAfter":   si.Expires.UTC().Format(time.RFC3339),
-	}, &out)
+	}
+	if !authTime.IsZero() {
+		ticket["authTime"] = authTime.UTC().Format(time.RFC3339)
+	}
+	code, err := s.callCore(ctx, "/_kigumi/login/tickets", ticket, &out)
 	switch {
 	case err != nil:
 		return "", err

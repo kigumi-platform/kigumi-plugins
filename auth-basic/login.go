@@ -29,8 +29,10 @@ var loginTmpl = template.Must(template.New("login").Parse(`<!doctype html>
 <body>
 <kigumi-shell bare>
 <form class="k-form k-signin" method="post" action="{{.Action}}">
-<div><h1>Sign in to <span data-k-title>kigumi</span></h1>
-<p class="k-muted">Enter your username and password</p></div>
+{{if .Reauth}}<div><h1>Confirm it's you</h1>
+<p class="k-muted">Enter your password again to go on</p></div>
+{{else}}<div><h1>Sign in to <span data-k-title>kigumi</span></h1>
+<p class="k-muted">Enter your username and password</p></div>{{end}}
 {{if .Error}}<p class="k-error" role="alert">invalid username or password</p>{{end}}
 {{if .Unavailable}}<p class="k-error" role="alert">Sign-in is unavailable right now. Try again shortly.</p>{{end}}
 <label>Username
@@ -38,7 +40,8 @@ var loginTmpl = template.Must(template.New("login").Parse(`<!doctype html>
 <label>Password
 <input id="password" name="password" type="password" autocomplete="current-password" required></label>
 <input type="hidden" name="login" value="{{.Login}}">
-<button type="submit">Sign in</button>
+{{if .Reauth}}<input type="hidden" name="reauth" value="1">{{end}}
+<button type="submit">{{if .Reauth}}Confirm{{else}}Sign in{{end}}</button>
 <a data-k-logins hidden>Other ways to sign in</a>
 </form>
 </kigumi-shell>
@@ -49,6 +52,7 @@ var loginTmpl = template.Must(template.New("login").Parse(`<!doctype html>
 type loginView struct {
 	Action      string
 	Login       string // core's id for the sign-in
+	Reauth      bool   // core asks the user to prove again who they are
 	Username    string
 	Error       bool
 	Unavailable bool
@@ -124,7 +128,7 @@ func (s *server) handleLoginForm(w http.ResponseWriter, r *http.Request) {
 		s.startLogin(w, r, r.URL.Query().Get("next"))
 		return
 	}
-	s.renderLogin(w, r, http.StatusOK, loginView{Login: login})
+	s.renderLogin(w, r, http.StatusOK, loginView{Login: login, Reauth: r.URL.Query().Get("reauth") == "1"})
 }
 
 func (s *server) handleLoginSubmit(w http.ResponseWriter, r *http.Request) {
@@ -139,6 +143,7 @@ func (s *server) handleLoginSubmit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	username, password, login := r.PostForm.Get("username"), r.PostForm.Get("password"), r.PostForm.Get("login")
+	reauth := r.PostForm.Get("reauth") == "1"
 	if login == "" {
 		s.startLogin(w, r, "/")
 		return
@@ -146,7 +151,7 @@ func (s *server) handleLoginSubmit(w http.ResponseWriter, r *http.Request) {
 	u, ok := s.checkPassword(username, password)
 	if !ok {
 		slog.WarnContext(r.Context(), "sign-in failed", "user", logName(username))
-		s.renderLogin(w, r, http.StatusUnauthorized, loginView{Login: login, Username: username, Error: true})
+		s.renderLogin(w, r, http.StatusUnauthorized, loginView{Login: login, Reauth: reauth, Username: username, Error: true})
 		return
 	}
 	redirect, err := s.handOver(r.Context(), login, u, cfg)
@@ -157,7 +162,7 @@ func (s *server) handleLoginSubmit(w http.ResponseWriter, r *http.Request) {
 		return
 	case err != nil:
 		slog.ErrorContext(r.Context(), "cannot hand the sign-in to core", "user", u.Username, "err", err)
-		s.renderLogin(w, r, http.StatusBadGateway, loginView{Login: login, Username: username, Unavailable: true})
+		s.renderLogin(w, r, http.StatusBadGateway, loginView{Login: login, Reauth: reauth, Username: username, Unavailable: true})
 		return
 	}
 	slog.InfoContext(r.Context(), "signed in", "user", u.Username)
@@ -169,7 +174,9 @@ func (s *server) handleLoginSubmit(w http.ResponseWriter, r *http.Request) {
 var errLoginGone = errors.New("the sign-in expired")
 
 // handOver tells core that u signed in for its sign-in login, and returns
-// where to send the browser, where core starts the session. The password's
+// where to send the browser, where core starts the session, signed in now:
+// the form always asks for the password, so a sign-in to confirm it's the
+// user (reauth) needs nothing more. The password's
 // fingerprint goes along, so that core's session checks end the session
 // when the password changes.
 func (s *server) handOver(ctx context.Context, login string, u *User, cfg *config) (string, error) {
