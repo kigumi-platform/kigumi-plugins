@@ -14,7 +14,8 @@ import (
 
 const (
 	inboxPath     = "/_kigumi/cap/inbox.v1/inbox"
-	inboxReadPath = "/_kigumi/cap/inbox.v1/inbox/read"
+	inboxReadPath    = "/_kigumi/cap/inbox.v1/inbox/read"
+	inboxDismissPath = "/_kigumi/cap/inbox.v1/inbox/dismiss"
 
 	defaultLatest = 10
 	maxLatest     = 20
@@ -99,6 +100,48 @@ func (s *server) handleInboxRead(w http.ResponseWriter, r *http.Request) {
 	s.markRead(w, r, user)
 }
 
+// handleInboxDismiss serves inbox.v1: removes the user's notifications.
+func (s *server) handleInboxDismiss(w http.ResponseWriter, r *http.Request) {
+	if !sameOrigin(r) {
+		writeError(w, http.StatusForbidden, "cross_origin", "requests from other sites are refused")
+		return
+	}
+	user, ok := s.owner(w, r)
+	if !ok {
+		return
+	}
+	var in struct {
+		IDs []string `json:"ids"`
+	}
+	dec := json.NewDecoder(io.LimitReader(r.Body, maxBodyBytes))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&in); err != nil {
+		writeError(w, http.StatusBadRequest, "bad_request", "malformed body: "+err.Error())
+		return
+	}
+	if len(in.IDs) == 0 || len(in.IDs) > maxReadIDs {
+		writeError(w, http.StatusBadRequest, "bad_request", "give 1 to "+strconv.Itoa(maxReadIDs)+" ids")
+		return
+	}
+	s.dismiss(w, r, user, in.IDs)
+}
+
+// dismiss removes user's notifications ids and answers how many are
+// unread now.
+func (s *server) dismiss(w http.ResponseWriter, r *http.Request, user string, ids []string) {
+	if user == "" {
+		writeJSON(w, http.StatusOK, map[string]int{"unread": 0})
+		return
+	}
+	unread, err := s.store.dismiss(user, ids)
+	if err != nil {
+		slog.ErrorContext(r.Context(), "cannot save the inboxes", "err", err)
+		writeError(w, http.StatusServiceUnavailable, "unavailable", "cannot save that now")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]int{"unread": unread})
+}
+
 func (s *server) markRead(w http.ResponseWriter, r *http.Request, user string) {
 	var in struct {
 		IDs []string `json:"ids"`
@@ -155,18 +198,7 @@ func (s *server) serveAPI(w http.ResponseWriter, r *http.Request, rest string) {
 	case rest == "/read" && r.Method == http.MethodPost:
 		s.markRead(w, r, user)
 	case strings.HasPrefix(rest, "/") && strings.Count(rest, "/") == 1 && rest != "/read" && r.Method == http.MethodDelete:
-		id := rest[1:]
-		if user == "" {
-			writeJSON(w, http.StatusOK, map[string]int{"unread": 0})
-			return
-		}
-		unread, err := s.store.dismiss(user, id)
-		if err != nil {
-			slog.ErrorContext(r.Context(), "cannot save the inboxes", "err", err)
-			writeError(w, http.StatusServiceUnavailable, "unavailable", "cannot save that now")
-			return
-		}
-		writeJSON(w, http.StatusOK, map[string]int{"unread": unread})
+		s.dismiss(w, r, user, []string{rest[1:]})
 	case rest == "" || rest == "/read" || strings.Count(rest, "/") == 1:
 		writeError(w, http.StatusMethodNotAllowed, "method_not_allowed", "method not allowed")
 	default:

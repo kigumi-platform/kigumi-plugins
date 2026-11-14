@@ -38,6 +38,12 @@ async function api(path, init = {}) {
 
 let items = [];
 
+// The shell's bell lists the same inbox: each tells the other when it
+// changes it, naming itself so neither reloads for its own change.
+const CHANGED = "kigumi:inbox-changed";
+const changed = () => document.dispatchEvent(new CustomEvent(CHANGED, { detail: { source: "notifications" } }));
+document.addEventListener(CHANGED, (e) => { if (e.detail?.source !== "notifications") load(); });
+
 // The filters, in the sidebar's order: each a query parameter, its options
 // drawn from the notifications with how many each has.
 const SEVERITY = { info: "Info", warning: "Warning", danger: "Danger" };
@@ -86,10 +92,11 @@ function drawFilters() {
     const value = values[f.name];
     const opts = f.options();
     if (value && !opts.some(([v]) => v === value)) opts.push([value, value]);
-    s.replaceChildren(el("option", { value: "" }, "All"), ...opts.map(([v, label]) => {
-      const count = items.filter((n) => matches(n, sel, f.name) && f.match(n, v)).length;
-      return el("option", { value: v }, `${label} (${count})`);
-    }));
+    // As the catalog's, an option that would show nothing is left out,
+    // unless it is the one chosen.
+    const counted = opts.map(([v, label]) => [v, label, items.filter((n) => matches(n, sel, f.name) && f.match(n, v)).length]);
+    s.replaceChildren(el("option", { value: "" }, "All"), ...counted.filter(([v, , count]) => count > 0 || v === value)
+      .map(([v, label, count]) => el("option", { value: v }, `${label} (${count})`)));
     s.value = value;
   }
   // The address is read once, when the page opens; the form keeps them after.
@@ -141,6 +148,7 @@ async function markRead(ids) {
     await api("/read", { method: "POST", body: JSON.stringify(ids ? { ids } : { all: true }) });
     for (const n of items) if (!ids || ids.includes(n.id)) n.read = true;
     render();
+    changed();
   } catch (err) {
     shell.notify(err.message, "error");
   }
@@ -151,6 +159,7 @@ async function remove(n) {
     await api(`/${encodeURIComponent(n.id)}`, { method: "DELETE" });
     items = items.filter((m) => m !== n);
     render();
+    changed();
   } catch (err) {
     shell.notify(err.message, "error");
   }

@@ -215,6 +215,22 @@ func TestInboxV1(t *testing.T) {
 	if rec := g.do("POST", inboxReadPath, `{}`, &alice, nil); rec.Code != 400 {
 		t.Errorf("nothing to mark: %d", rec.Code)
 	}
+	// Dismissing: the caller's own only.
+	if rec := g.do("POST", inboxDismissPath, `{"ids":["`+out.Items[0]["id"].(string)+`"]}`, &bob, nil); rec.Code != 200 {
+		t.Errorf("bob dismiss: %d", rec.Code)
+	}
+	if rec := g.do("POST", inboxDismissPath, `{"ids":["`+out.Items[0]["id"].(string)+`","`+out.Items[1]["id"].(string)+`"]}`, &alice, nil); rec.Code != 200 {
+		t.Errorf("dismiss: %d %s", rec.Code, rec.Body)
+	}
+	if items, _ := g.inbox(alice); len(items) != 1 {
+		t.Errorf("after dismissing two of three: %d", len(items))
+	}
+	if rec := g.do("POST", inboxDismissPath, `{"ids":[]}`, &alice, nil); rec.Code != 400 {
+		t.Errorf("no ids: %d", rec.Code)
+	}
+	if rec := g.do("POST", inboxDismissPath, `{"ids":["x"]}`, &alice, map[string]string{"Sec-Fetch-Site": "cross-site"}); rec.Code != 403 {
+		t.Errorf("cross-site dismiss: %d", rec.Code)
+	}
 	if rec := g.do("GET", inboxPath, "", nil, nil); rec.Code != 401 {
 		t.Errorf("no identity: %d", rec.Code)
 	}

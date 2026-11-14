@@ -90,6 +90,7 @@ func newServer(name, token, dataDir, core string) (*server, error) {
 	s.mux.HandleFunc("POST "+sendPath, s.handleSend)
 	s.mux.HandleFunc("GET "+inboxPath, s.handleInbox)
 	s.mux.HandleFunc("POST "+inboxReadPath, s.handleInboxRead)
+	s.mux.HandleFunc("POST "+inboxDismissPath, s.handleInboxDismiss)
 	s.mux.HandleFunc("/", s.serveUI)
 	return s, nil
 }
@@ -219,6 +220,9 @@ func (s *server) manifest() map[string]any {
 		"ui": map[string]any{
 			"entry": "/",
 			"menu":  []map[string]any{{"label": "Notifications", "path": "/", "icon": "bell", "order": 40}},
+			// The bell: shells that know inbox.v1 draw the latest
+			// notifications under it, others link to the page.
+			"header": []map[string]any{{"id": "inbox", "label": "Notifications", "path": "/", "icon": "bell", "panel": "inbox.v1"}},
 		},
 		"api": map[string]any{"openapi": "/openapi.yml"},
 		"configSchema": map[string]any{

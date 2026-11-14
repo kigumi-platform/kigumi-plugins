@@ -132,11 +132,11 @@ func (st *store) markRead(user string, ids []string, all bool) (int, error) {
 	})
 }
 
-// dismiss removes user's notification id, and answers how many are unread
-// now; one that is not theirs is no error.
-func (st *store) dismiss(user, id string) (int, error) {
+// dismiss removes user's notifications ids, and answers how many are
+// unread now; ids that are not theirs are no error.
+func (st *store) dismiss(user string, ids []string) (int, error) {
 	return st.change(user, func(box []note) []note {
-		return slices.DeleteFunc(box, func(n note) bool { return n.ID == id })
+		return slices.DeleteFunc(box, func(n note) bool { return slices.Contains(ids, n.ID) })
 	})
 }
 
