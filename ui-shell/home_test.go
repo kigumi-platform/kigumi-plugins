@@ -216,7 +216,7 @@ func TestPathCheck(t *testing.T) {
 }
 
 var knownIcons = []string{"home", "list", "shield", "users", "user", "settings", "box", "book", "code",
-	"database", "git-branch", "rocket", "chart", "key", "lock", "search", "server", "cloud", "file", "layers"}
+	"database", "git-branch", "rocket", "chart", "key", "lock", "search", "server", "cloud", "file", "layers", "bell"}
 
 // pageIcons are in the sprite for pages to use, as in
 // <svg><use href="/_kigumi/ui/icons.svg#i-more"/></svg>, but are not nav icons.
