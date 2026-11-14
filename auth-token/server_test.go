@@ -136,7 +136,7 @@ func TestAuthenticate(t *testing.T) {
 	if got := g.authenticate("Basic abc", "Bearer "+tok); got != alice.sub {
 		t.Errorf("second header: %q", got)
 	}
-	for _, h := range []string{"Bearer " + tok[:len(tok)-1] + "x", "Bearer kgm_nope", "Basic " + tok, "Bearer other-token", tok} {
+	for _, h := range []string{"Bearer " + badChecksum(tok), "Bearer kgm_nope", "Basic " + tok, "Bearer other-token", tok} {
 		if got := g.authenticate(h); got != "" {
 			t.Errorf("%q recognised as %q", h, got)
 		}
@@ -161,4 +161,12 @@ func TestAuthenticate(t *testing.T) {
 	if got := g.authenticate("Bearer " + tok); got != "" {
 		t.Errorf("expired token recognised as %q", got)
 	}
+}
+
+// badChecksum is tok with its last character changed, so its checksum fails.
+func badChecksum(tok string) string {
+	if strings.HasSuffix(tok, "x") {
+		return tok[:len(tok)-1] + "y"
+	}
+	return tok[:len(tok)-1] + "x"
 }

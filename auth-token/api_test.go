@@ -489,7 +489,7 @@ func TestLookup(t *testing.T) {
 	if rec := look(alice, bobs); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), bob.sub) {
 		t.Errorf("bob's, managing: %d %s", rec.Code, rec.Body)
 	}
-	if rec := look(alice, tok[:len(tok)-1]+"x"); rec.Code != http.StatusBadRequest {
+	if rec := look(alice, badChecksum(tok)); rec.Code != http.StatusBadRequest {
 		t.Errorf("bad checksum: %d", rec.Code)
 	}
 	other, _ := newToken()
