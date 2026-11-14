@@ -118,7 +118,7 @@ A token acts as its owner with the owner's groups as they are now, not as they w
 
 Either way, a token stops working (`401 reauthentication_required`) when its owner was neither seen signed in nor confirmed by their sign-in plugin for 30 days (`auth.credentials.ownerMaxIdle`), so someone who leaves loses their tokens without anyone revoking them. A token also works only once its owner has signed in since kigumi started keeping track. To cut someone off at once, choose **Revoke all API tokens** in the ⋮ menu of their catalog page or on **API tokens** under Administration, or call `DELETE /api/tokens/tokens?user=<ref>` from your offboarding process.
 
-A person's catalog page has a **Tokens** card for them and administrators: how many of their tokens are in force, whether they are paused until the person signs in, when the next one stops, when one was last used, and a link to manage them. Others do not see it, unless the catalog's `entityPage.empty` is `show`.
+A person's catalog page has a **Tokens** card for them and administrators: how many of their tokens are in force, whether they are paused until the person signs in, when the next one expires, when one was last used, and a link to manage them. Others do not see it, unless the catalog's `entityPage.empty` is `show`.
 
 ## Service accounts
 
@@ -144,7 +144,7 @@ A service account's token:
 - **Lives while the account does.** kigumi refuses it once the account's entity, or its owner group, is gone from the catalog. An account gone for an hour has its tokens end for good (**Account removed**), so an account made later under the same name never brings them back. No sign-in keeps it alive: it still expires, and stops when unused for `maxIdleDays`.
 - **Is the owning team's.** Any member sees, renames and revokes it, with or without the permission to make tokens; nobody else finds it, except those with `auth-token.manage`.
 
-A service account's catalog page has a **Tokens** card for its owning group's members and administrators: how many tokens are in force, when the next one stops, when one was last used, and a link to manage them. Others do not see it, unless the catalog's `entityPage.empty` is `show`.
+A service account's catalog page has a **Tokens** card for its owning group's members and administrators: how many tokens are in force, when the next one expires, when one was last used, and a link to manage them. Others do not see it, unless the catalog's `entityPage.empty` is `show`.
 
 **Service account tokens** lists only the accounts your groups own. Administrators find any account's tokens on **API tokens** under Administration: filter by **Service accounts**, pick the account, and revoke one token or all of the account's.
 

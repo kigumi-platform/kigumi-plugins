@@ -1,6 +1,6 @@
 // The Tokens card on the Overview tab of catalog ServiceAccount and User
 // entities (catalog-entity-ui.v1): how many of the account's or person's
-// tokens are in force, when the next one stops and when one was last used,
+// tokens are in force, when the next one expires and when one was last used,
 // with a link to manage them. An account's shows to its owning group's
 // members and administrators; a person's to them and administrators, who
 // also get Revoke all API tokens in the entity's menu, for offboarding. It
@@ -73,7 +73,8 @@ class AccountTokens extends HTMLElement {
       const next = stops[0];
       const dd = el("span", `${df.format(next)} (${relative(next)})`);
       if (next.getTime() - Date.now() < 7 * DAY) dd.className = "k-badge k-tone-warning";
-      row("Next stops", dd);
+      dd.title = "When the first token expires, or stops because it went unused";
+      row("Next expiry", dd);
     }
     const used = live.map((it) => it.lastUsed).filter(Boolean).sort().at(-1);
     if (live.length) row("Last used", used ? relative(new Date(used)) : "Never");
