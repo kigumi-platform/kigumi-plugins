@@ -152,11 +152,7 @@ func buildView(ps *PolicySet, probs []Problem, loadedAt time.Time) *PoliciesView
 	for _, p := range ps.Policies {
 		pv := PolicyView{Name: p.Name, Description: p.Description, Rules: []RuleView{}, Source: p.Source, Line: p.Line}
 		for i, r := range p.Rules {
-			subjects := nonNil(r.Subjects)
-			if len(subjects) == 0 {
-				subjects = []string{"*"} // omitted subjects mean any identity
-			}
-			pv.Rules = append(pv.Rules, RuleView{i, r.Effect, subjects, r.InheritDepth, nonNil(r.Permissions), scopeView(r.Resources), r.When})
+			pv.Rules = append(pv.Rules, RuleView{i, r.Effect, nonNil(r.Subjects), r.InheritDepth, nonNil(r.Permissions), scopeView(r.Resources), r.When})
 		}
 		v.Policies = append(v.Policies, pv)
 	}

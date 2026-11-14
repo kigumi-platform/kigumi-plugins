@@ -18,19 +18,23 @@ $defs:
   rule:
     type: object
     additionalProperties: false
-    required: [effect, permissions]
+    required: [effect, subjects, permissions]
     properties:
       effect:
         description: "`allow` grants the permissions; `deny` refuses them, whatever else allows them."
         enum: [allow, deny]
       subjects:
         description: >
-          Who it is about: `user:<namespace>/<name>`,
-          `group:<namespace>/<name>`, or `*` for everyone signed in;
-          everyone when left out.
+          Who it is about: group and user refs, such as `group:default/dev`
+          (a ref without a kind is a group's), or `*` for everyone signed
+          in. Required, so a rule never applies to everyone by accident.
         type: array
         minItems: 1
-        items: { type: string, pattern: "^(\\*|([Uu][Ss][Ee][Rr]|[Gg][Rr][Oo][Uu][Pp]):[^/:\\s]+/[^/:\\s]+)$" }
+        items:
+          description: A group or user ref, or `*` for everyone signed in.
+          anyOf:
+            - { type: string, pattern: "^\\s*(([Gg][Rr][Oo][Uu][Pp]|[Uu][Ss][Ee][Rr]):)?([A-Za-z0-9]([A-Za-z0-9._-]{0,62}[A-Za-z0-9])?/)?[A-Za-z0-9]([A-Za-z0-9._-]{0,62}[A-Za-z0-9])?\\s*$" }
+            - const: "*"
       inheritDepth:
         description: How many levels of a group subject's descendant groups it covers as well; 0, the default, the group alone.
         type: integer

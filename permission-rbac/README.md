@@ -51,6 +51,7 @@ metadata: {name: prod-protection}
 spec:
   rules:
     - effect: deny
+      subjects: ["*"]
       permissions: [catalog.entity.delete]
       when: resource.?metadata.?labels[?"env"].orValue("") == "prod"
 ```

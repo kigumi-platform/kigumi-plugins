@@ -133,13 +133,10 @@ func ruleMatches(r *Rule, id Identity, c Check) bool {
 	return subjectMatches(r.Subjects, r.Expanded, id) && matchesAny(r.Permissions, c.Permission) && selectorMatches(r.Resources, c.Resource)
 }
 
-// subjectMatches: omitted or "*" matches anyone, else the identity or one of
-// its groups must be listed, or one of its groups must be a descendant, within
-// inheritDepth, of a listed group.
+// subjectMatches: "*" matches anyone, else the identity or one of its groups
+// must be listed, or one of its groups must be a descendant, within
+// inheritDepth, of a listed group. No subjects match nobody.
 func subjectMatches(subjects []string, x *expansion, id Identity) bool {
-	if len(subjects) == 0 {
-		return true
-	}
 	for _, s := range subjects {
 		if s == "*" || s == id.Sub || slices.Contains(id.Groups, s) {
 			return true

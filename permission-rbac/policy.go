@@ -12,6 +12,8 @@ import (
 
 	"cel.dev/cel-go/cel"
 	"gopkg.in/yaml.v3"
+
+	catalogspec "kigumi.sadman.xyz/kigumi/spec/catalog"
 )
 
 const (
@@ -93,7 +95,6 @@ type PolicySet struct {
 
 var (
 	nameRE    = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
-	subjectRE = regexp.MustCompile(`^(?i:(user|group)):([^/:\s]+)/([^/:\s]+)$`)
 	yamlLine  = regexp.MustCompile(`line (\d+)`)
 )
 
@@ -381,14 +382,14 @@ func (v *validator) patterns(f map[string]*yaml.Node, key string, parent *yaml.N
 	return list
 }
 
-// subjects validates and normalizes subject refs. required controls whether an
-// absent key is a problem.
-func (v *validator) subjects(f map[string]*yaml.Node, parent *yaml.Node, what string, required bool) []string {
+// subjects validates subject refs and expands them to full refs, as the
+// catalog expands a ref field's (a ref without a kind is a group's). "*" is
+// everyone signed in. Subjects are required, so a forgotten list never
+// means everyone.
+func (v *validator) subjects(f map[string]*yaml.Node, parent *yaml.Node, what string) []string {
 	n, ok := f["subjects"]
 	if !ok {
-		if required {
-			v.add(parent.Line, "%s: missing subjects", what)
-		}
+		v.add(parent.Line, "%s: missing subjects (\"*\" for everyone signed in)", what)
 		return nil
 	}
 	list, ok := v.strList(n, what+" subjects")
@@ -402,12 +403,12 @@ func (v *validator) subjects(f map[string]*yaml.Node, parent *yaml.Node, what st
 		if s == "*" {
 			continue
 		}
-		m := subjectRE.FindStringSubmatch(s)
-		if m == nil {
-			v.add(n.Content[i].Line, "invalid subject %q (want user:<ns>/<name>, group:<ns>/<name> or *)", s)
+		ref, err := catalogspec.ParseRef(s, "group")
+		if err != nil || !strings.HasPrefix(ref, "group:") && !strings.HasPrefix(ref, "user:") {
+			v.add(n.Content[i].Line, "invalid subject %q (want a group or user ref, such as group:default/dev or user:default/alice, or *)", s)
 			continue
 		}
-		list[i] = strings.ToLower(m[1]) + ":" + m[2] + "/" + m[3]
+		list[i] = ref
 	}
 	return list
 }
@@ -486,7 +487,7 @@ func (v *validator) binding(meta Meta, spec *yaml.Node) any {
 		}
 		b.Role = s
 	}
-	b.Subjects = v.subjects(f, spec, "RoleBinding", true)
+	b.Subjects = v.subjects(f, spec, "RoleBinding")
 	b.InheritDepth = v.inheritDepth(f, "RoleBinding")
 	if rn, ok := f["resources"]; ok {
 		b.Resources = v.selector(rn, "resources")
@@ -526,7 +527,7 @@ func (v *validator) policy(meta Meta, spec *yaml.Node) any {
 			}
 			r.Effect = s
 		}
-		r.Subjects = v.subjects(rf, m, what, false)
+		r.Subjects = v.subjects(rf, m, what)
 		r.InheritDepth = v.inheritDepth(rf, what)
 		r.Permissions = v.patterns(rf, "permissions", m, what, false)
 		if sn, ok := rf["resources"]; ok {

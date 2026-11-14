@@ -76,6 +76,7 @@ type refFieldView struct {
 	List            bool     `json:"list"`
 	DefaultKind     string   `json:"defaultKind"`
 	AllowedKinds    []string `json:"allowedKinds,omitempty"`
+	Literals        []string `json:"literals,omitempty"`
 	Relation        string   `json:"relation"`
 	InverseRelation string   `json:"inverseRelation"`
 }
@@ -91,7 +92,7 @@ func (s *server) handleKinds(w http.ResponseWriter, r *http.Request) {
 	add := func(name string, builtIn, schema bool) {
 		v := kindView{Name: name, BuiltIn: builtIn, Schema: schema, RefFields: []refFieldView{}}
 		for _, f := range catalogspec.FieldsOf(name, x.extra) {
-			v.RefFields = append(v.RefFields, refFieldView{f.Name, f.List, f.DefaultKind, f.Allowed, f.Relation, f.Inverse})
+			v.RefFields = append(v.RefFields, refFieldView{f.Name, f.List, f.DefaultKind, f.Allowed, f.Literals, f.Relation, f.Inverse})
 		}
 		items = append(items, v)
 	}

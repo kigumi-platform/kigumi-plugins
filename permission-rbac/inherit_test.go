@@ -120,7 +120,7 @@ func TestInheritDepthUserAndAnySubjectsUnaffected(t *testing.T) {
 func TestInheritDepthInvalid(t *testing.T) {
 	for _, v := range []string{"11", "-1", `"2"`, "1.5", "[1]", "true", "0x10", "null"} {
 		doc := "apiVersion: kigumi/v1\nkind: RoleBinding\nmetadata: {name: b}\nspec:\n  role: r\n  subjects: [group:default/g]\n  inheritDepth: " + v + "\n" +
-			"---\napiVersion: kigumi/v1\nkind: Policy\nmetadata: {name: p}\nspec:\n  rules:\n    - effect: allow\n      permissions: [a.b]\n      inheritDepth: " + v + "\n"
+			"---\napiVersion: kigumi/v1\nkind: Policy\nmetadata: {name: p}\nspec:\n  rules:\n    - effect: allow\n      subjects: ['*']\n      permissions: [a.b]\n      inheritDepth: " + v + "\n"
 		docs, probs := ParseDocuments("t.yaml", []byte(doc))
 		if len(docs) != 0 || len(probs) != 2 {
 			t.Fatalf("%s: docs %d, problems %v", v, len(docs), probs)

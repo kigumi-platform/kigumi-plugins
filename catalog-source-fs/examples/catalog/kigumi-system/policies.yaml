@@ -23,6 +23,7 @@ spec:
   rules:
     # A condition that errors denies, so read optional fields with `?`.
     - effect: deny
+      subjects: ["*"]
       permissions: [catalog.entity.read]
       resources: {types: [catalog-entity]}
       when: >-

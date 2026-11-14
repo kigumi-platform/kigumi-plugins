@@ -32,6 +32,7 @@ metadata: {name: guard}
 spec:
   rules:
     - effect: deny
+      subjects: ["*"]
       permissions: [catalog.entity.delete]
 `
 

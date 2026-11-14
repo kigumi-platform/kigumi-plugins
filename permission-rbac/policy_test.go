@@ -36,6 +36,7 @@ spec:
       resources: { types: [catalog-entity] }
       when: 'resource.metadata.labels["tier"] == "prod"'
     - effect: allow
+      subjects: ["*"]
       permissions: ["*"]
 `
 
@@ -62,7 +63,7 @@ func TestParseValid(t *testing.T) {
 		t.Errorf("kinds = %v", b.Resources.Kinds)
 	}
 	p := docs[2].(*Policy)
-	if len(p.Rules) != 2 || p.Rules[0].Effect != "deny" || p.Rules[1].Subjects != nil {
+	if len(p.Rules) != 2 || p.Rules[0].Effect != "deny" || !reflect.DeepEqual(p.Rules[1].Subjects, []string{"*"}) {
 		t.Errorf("policy = %+v", p)
 	}
 	set, probs := Build(docs)
@@ -95,7 +96,7 @@ var parseProblemTests = []struct {
 	{"missing name", "apiVersion: kigumi/v1\nkind: Role\nmetadata: {}\nspec:\n  permissions: [a.b]\n", 0, "missing metadata.name"},
 	{"missing spec", "apiVersion: kigumi/v1\nkind: Role\nmetadata: {name: x}\n", 0, "missing spec"},
 	{"role invalid pattern item line", problemDoc("Role", "  permissions:\n    - a.b\n    - 'a..b'\n"), 7, `invalid permission pattern "a..b"`},
-	{"binding invalid subject item line", problemDoc("RoleBinding", "  role: r\n  subjects:\n    - 'user:default/a'\n    - bob\n"), 8, `invalid subject "bob"`},
+	{"binding invalid subject item line", problemDoc("RoleBinding", "  role: r\n  subjects:\n    - 'user:default/a'\n    - 'bob smith'\n"), 8, `invalid subject "bob smith"`},
 	{"role invalid pattern", problemDoc("Role", "  permissions: [a.b, 'a..b']\n"), 5, `invalid permission pattern "a..b"`},
 	{"role partial wildcard", problemDoc("Role", "  permissions: ['a.*b']\n"), 5, "invalid permission pattern"},
 	{"role single segment", problemDoc("Role", "  permissions: [catalog]\n"), 5, "invalid permission pattern"},
@@ -106,8 +107,8 @@ var parseProblemTests = []struct {
 	{"binding missing role", problemDoc("RoleBinding", "  subjects: ['*']\n"), 0, "missing role"},
 	{"binding empty subjects", problemDoc("RoleBinding", "  role: r\n  subjects: []\n"), 6, "subjects must not be empty"},
 	{"binding missing subjects", problemDoc("RoleBinding", "  role: r\n"), 0, "missing subjects"},
-	{"short subject alice", problemDoc("RoleBinding", "  role: r\n  subjects: [alice]\n"), 6, `invalid subject "alice"`},
-	{"short subject dev", problemDoc("RoleBinding", "  role: r\n  subjects: ['group:dev']\n"), 6, "invalid subject"},
+	{"bad subject", problemDoc("RoleBinding", "  role: r\n  subjects: ['a b']\n"), 6, `invalid subject "a b"`},
+	{"literal-looking subject", problemDoc("RoleBinding", "  role: r\n  subjects: ['**']\n"), 6, "invalid subject"},
 	{"bad subject kind", problemDoc("RoleBinding", "  role: r\n  subjects: ['component:default/x']\n"), 6, "invalid subject"},
 	{"empty selector list", problemDoc("RoleBinding", "  role: r\n  subjects: ['*']\n  resources:\n    types: []\n"), 8, "types must not be empty"},
 	{"selector not mapping", problemDoc("RoleBinding", "  role: r\n  subjects: ['*']\n  resources: [a]\n"), 7, "must be a mapping"},
@@ -116,12 +117,13 @@ var parseProblemTests = []struct {
 	{"policy missing rules", problemDoc("Policy", "  {}\n"), 0, "missing rules"},
 	{"rule invalid effect", problemDoc("Policy", "  rules:\n    - effect: permit\n      permissions: [a.b]\n"), 6, `invalid effect "permit"`},
 	{"rule missing effect", problemDoc("Policy", "  rules:\n    - permissions: [a.b]\n"), 0, "missing effect"},
-	{"rule empty permissions", problemDoc("Policy", "  rules:\n    - effect: allow\n      permissions: []\n"), 7, "must not be empty"},
+	{"rule empty permissions", problemDoc("Policy", "  rules:\n    - effect: allow\n      subjects: ['*']\n      permissions: []\n"), 8, "must not be empty"},
 	{"rule missing permissions", problemDoc("Policy", "  rules:\n    - effect: allow\n"), 0, "missing permissions"},
-	{"rule invalid pattern", problemDoc("Policy", "  rules:\n    - effect: allow\n      permissions: ['Bad.x']\n"), 7, "invalid permission pattern"},
-	{"rule short subject", problemDoc("Policy", "  rules:\n    - effect: allow\n      subjects: [bob]\n      permissions: [a.b]\n"), 7, "invalid subject"},
+	{"rule invalid pattern", problemDoc("Policy", "  rules:\n    - effect: allow\n      subjects: ['*']\n      permissions: ['Bad.x']\n"), 8, "invalid permission pattern"},
+	{"rule bad subject", problemDoc("Policy", "  rules:\n    - effect: allow\n      subjects: ['user:']\n      permissions: [a.b]\n"), 7, "invalid subject"},
+	{"rule missing subjects", problemDoc("Policy", "  rules:\n    - effect: allow\n      permissions: [a.b]\n"), 6, "missing subjects"},
 	{"rule empty subjects", problemDoc("Policy", "  rules:\n    - effect: allow\n      subjects: []\n      permissions: [a.b]\n"), 7, "subjects must not be empty"},
-	{"rule unknown field", problemDoc("Policy", "  rules:\n    - effect: allow\n      permissions: [a.b]\n      why: no\n"), 8, `unknown field "why"`},
+	{"rule unknown field", problemDoc("Policy", "  rules:\n    - effect: allow\n      subjects: ['*']\n      permissions: [a.b]\n      why: no\n"), 9, `unknown field "why"`},
 	{"invalid yaml", "kind: [\n", 0, "invalid YAML"},
 	{"not a mapping", "- a\n- b\n", 1, "document must be a mapping"},
 }
@@ -201,5 +203,17 @@ func TestParseEmptyPermissionRole(t *testing.T) {
 		if len(probs) != 0 || len(docs) != 1 || len(docs[0].(*Role).Permissions) != 0 {
 			t.Errorf("spec %q: docs=%v problems=%v", spec, docs, probs)
 		}
+	}
+}
+
+// Subjects expand as the catalog expands a ref field: a ref without a
+// kind is a group's, without a namespace in default.
+func TestSubjectsExpand(t *testing.T) {
+	docs, probs := ParseDocuments("a.yaml", []byte("apiVersion: kigumi/v1\nkind: RoleBinding\nmetadata: {name: b}\nspec: {role: r, subjects: [dev, 'User:alice', 'group:ops/sre', '*']}\n"))
+	if len(probs) > 0 {
+		t.Fatal(probs)
+	}
+	if got, want := docs[0].(*RoleBinding).Subjects, []string{"group:default/dev", "user:default/alice", "group:ops/sre", "*"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("subjects %v, want %v", got, want)
 	}
 }

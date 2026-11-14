@@ -98,7 +98,7 @@ func TestDecideConditions(t *testing.T) {
 		return "apiVersion: kigumi/v1\nkind: RoleBinding\nmetadata: { name: b }\nspec:\n  role: editor\n  subjects: ['*']\n  when: '" + when + "'\n"
 	}
 	ruleDoc := func(effect, when string) string {
-		return "apiVersion: kigumi/v1\nkind: Policy\nmetadata: { name: p }\nspec:\n  rules:\n    - effect: " + effect + "\n      permissions: [catalog.entity.*]\n      when: '" + when + "'\n"
+		return "apiVersion: kigumi/v1\nkind: Policy\nmetadata: { name: p }\nspec:\n  rules:\n    - effect: " + effect + "\n      subjects: ['*']\n      permissions: [catalog.entity.*]\n      when: '" + when + "'\n"
 	}
 	prod := map[string]any{"metadata": map[string]any{"labels": map[string]any{"tier": "prod"}}}
 	noTier := map[string]any{"metadata": map[string]any{"labels": map[string]any{}}}
@@ -141,12 +141,12 @@ func TestDecidePolicies(t *testing.T) {
 	}
 	runCases(t, []decideCase{
 		{"allow rule", pol("    - { effect: allow, subjects: ['group:default/dev'], permissions: ['catalog.*'] }\n"), alice, read, nil, Result{true, "policy/p#0"}},
-		{"allow rule omitted subjects", pol("    - { effect: allow, permissions: ['catalog.*'] }\n"), guest, read, nil, Result{true, "policy/p#0"}},
+		{"allow rule omitted subjects", pol("    - { effect: allow, subjects: ['*'], permissions: ['catalog.*'] }\n"), guest, read, nil, Result{true, "policy/p#0"}},
 		{"allow rule wrong subject", pol("    - { effect: allow, subjects: ['user:default/bob'], permissions: ['catalog.*'] }\n"), alice, read, nil, defaultDeny},
-		{"rule index in reason", pol("    - { effect: allow, subjects: ['user:default/bob'], permissions: ['catalog.*'] }\n    - { effect: allow, permissions: ['catalog.*'] }\n"), alice, read, nil, Result{true, "policy/p#1"}},
-		{"deny rule", pol("    - { effect: deny, permissions: ['catalog.entity.read'] }\n"), alice, read, nil, Result{false, "policy/p#0"}},
-		{"deny scoped rule skips unscoped check", pol("    - { effect: deny, permissions: ['catalog.*'], resources: { types: [catalog-entity] } }\n"), alice, read, nil, defaultDeny},
-		{"deny scoped rule hits", pol("    - { effect: deny, permissions: ['catalog.*'], resources: { types: [catalog-entity] } }\n"), alice, Check{Permission: "catalog.entity.read", Resource: entity("component:default/x", nil)}, nil, Result{false, "policy/p#0"}},
+		{"rule index in reason", pol("    - { effect: allow, subjects: ['user:default/bob'], permissions: ['catalog.*'] }\n    - { effect: allow, subjects: ['*'], permissions: ['catalog.*'] }\n"), alice, read, nil, Result{true, "policy/p#1"}},
+		{"deny rule", pol("    - { effect: deny, subjects: ['*'], permissions: ['catalog.entity.read'] }\n"), alice, read, nil, Result{false, "policy/p#0"}},
+		{"deny scoped rule skips unscoped check", pol("    - { effect: deny, subjects: ['*'], permissions: ['catalog.*'], resources: { types: [catalog-entity] } }\n"), alice, read, nil, defaultDeny},
+		{"deny scoped rule hits", pol("    - { effect: deny, subjects: ['*'], permissions: ['catalog.*'], resources: { types: [catalog-entity] } }\n"), alice, Check{Permission: "catalog.entity.read", Resource: entity("component:default/x", nil)}, nil, Result{false, "policy/p#0"}},
 	})
 }
 
@@ -159,7 +159,7 @@ kind: Policy
 metadata: { name: deny }
 spec:
   rules:
-    - { effect: deny, permissions: ['catalog.entity.read'] }
+    - { effect: deny, subjects: ['*'], permissions: ['catalog.entity.read'] }
 `
 	access := map[string]any{"metadata": map[string]any{"access": []any{map[string]any{"role": "handle", "permissions": []any{"catalog.entity.read"}}}}}
 	check := Check{Permission: "catalog.entity.read", Resource: entity("component:default/x", access)}
@@ -170,7 +170,7 @@ spec:
 		want Result
 	}{
 		"rolebinding": {"apiVersion: kigumi/v1\nkind: RoleBinding\nmetadata: { name: b }\nspec: { role: editor, subjects: ['*'] }\n", Result{true, "rolebinding/b"}},
-		"policy":      {"apiVersion: kigumi/v1\nkind: Policy\nmetadata: { name: a }\nspec:\n  rules:\n    - { effect: allow, permissions: ['*'] }\n", Result{true, "policy/a#0"}},
+		"policy":      {"apiVersion: kigumi/v1\nkind: Policy\nmetadata: { name: a }\nspec:\n  rules:\n    - { effect: allow, subjects: ['*'], permissions: ['*'] }\n", Result{true, "policy/a#0"}},
 		"resource":    {handle + "apiVersion: kigumi/v1\nkind: RoleBinding\nmetadata: { name: b }\nspec: { role: handle, subjects: ['*'] }\n", Result{true, "resource-access#0"}},
 	}
 	for name, tc := range sources {
@@ -315,9 +315,11 @@ metadata: { name: p }
 spec:
   rules:
     - effect: allow
+      subjects: ["*"]
       permissions: [catalog.entity.read]
       when: '1 + 1'
     - effect: deny
+      subjects: ["*"]
       permissions: [catalog.entity.read]
       when: unknown.var
 `
@@ -330,7 +332,7 @@ spec:
 		t.Fatalf("want 3 problems, got %v", probs)
 	}
 	base := strings.Count(baseDocs, "\n") + 2
-	wantLines := []int{base + 6, base + 15, base + 18}
+	wantLines := []int{base + 6, base + 16, base + 20}
 	for i, p := range probs {
 		if p.Source != "pol.yaml" || p.Line != wantLines[i] {
 			t.Errorf("problem %d: %+v, want line %d", i, p, wantLines[i])

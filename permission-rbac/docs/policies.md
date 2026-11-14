@@ -53,9 +53,14 @@ spec:
   when: resource.spec.lifecycle != "production"       # optional CEL
 ```
 
-Subjects are full entity refs (`user:<namespace>/<name>`,
-`group:<namespace>/<name>`; the kind is lowercased on load) or `*` for any
-identity, guests included. Short forms like `alice` are problems.
+Subjects are group and user refs, completed as the catalog completes any
+ref: `group:<namespace>/<name>` and `user:<namespace>/<name>` in full, or a
+short form, where a ref without a kind is a group's and one without a
+namespace is in `default` (`dev` is `group:default/dev`). Write users in
+full (`user:default/alice`). `*` is any identity, guests included. Subjects
+are required: a grant to everyone says `*`. Loaded through the catalog,
+a RoleBinding's subjects are relations: the binding `grantsTo` each group
+and user, which are `grantedBy` it.
 
 ### Group inheritance: `inheritDepth`
 
@@ -124,7 +129,7 @@ metadata: { name: prod-protection }
 spec:
   rules:
     - effect: deny                       # allow | deny
-      subjects: ["*"]                    # optional; omitted = any identity
+      subjects: ["*"]                    # required, as for a RoleBinding
       permissions: [catalog.entity.delete]   # patterns, at least one
       resources: { types: [catalog-entity] }  # optional, same selector
       when: resource.?metadata.?labels[?"tier"].orValue("") == "prod"
@@ -297,6 +302,7 @@ metadata: { name: hide-policy-entities }
 spec:
   rules:
     - effect: deny
+      subjects: ["*"]
       permissions: [catalog.entity.read]
       resources: { types: [catalog-entity], kinds: [role, rolebinding, policy] }
       when: '!("group:default/admins" in user.groups)'
@@ -307,6 +313,7 @@ metadata: { name: hide-permissions-plugin }
 spec:
   rules:
     - effect: deny
+      subjects: ["*"]
       permissions: [plugin.access]
       resources: { types: [plugin], refs: [permission-rbac] }
       when: '!("group:default/admins" in user.groups)'

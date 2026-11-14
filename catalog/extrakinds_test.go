@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -211,5 +212,38 @@ func TestGetSchema(t *testing.T) {
 	rec := call(s, "GET", "/_kigumi/cap/catalog.v1/schema?kind=Widget", "", testToken)
 	if rec.Code != 404 || !strings.Contains(rec.Body.String(), "unknown_kind") {
 		t.Errorf("Widget: %d %s", rec.Code, rec.Body)
+	}
+}
+
+// permission-rbac's RoleBinding subjects are ref fields with "*" as a
+// literal: refs make relations, "*" stays as written.
+func TestRoleBindingSubjects(t *testing.T) {
+	doc := `apiVersion: kigumi/v1
+kind: Group
+metadata: {name: dev}
+---
+apiVersion: kigumi/v1
+kind: RoleBinding
+metadata: {name: b, namespace: kigumi-system}
+spec: {role: viewer, subjects: [dev, "*"]}
+`
+	s, _ := authzServer(t, doc, `,"extraKindSchemas":[`+jsonString("../permission-rbac/schemas")+`]`)
+	if rec := call(s, "GET", "/_kigumi/cap/catalog.v1/problems", "", testToken); strings.Contains(rec.Body.String(), "message") {
+		t.Fatalf("problems: %s", rec.Body)
+	}
+	var b, g Entity
+	json.Unmarshal(call(s, "GET", "/_kigumi/cap/catalog.v1/entities/rolebinding/kigumi-system/b", "", testToken).Body.Bytes(), &b)
+	json.Unmarshal(call(s, "GET", "/_kigumi/cap/catalog.v1/entities/group/default/dev", "", testToken).Body.Bytes(), &g)
+	if !slices.Equal(relationsOf(b), []string{"grantsTo=group:default/dev"}) || !slices.Equal(relationsOf(g), []string{"grantedBy=rolebinding:kigumi-system/b"}) {
+		t.Errorf("relations %v / %v", relationsOf(b), relationsOf(g))
+	}
+	if !reflect.DeepEqual(b.Spec["subjects"], []any{"group:default/dev", "*"}) {
+		t.Errorf("subjects %v", b.Spec["subjects"])
+	}
+	var kinds struct{ Items []kindView }
+	json.Unmarshal(call(s, "GET", "/_kigumi/cap/catalog.v1/kinds", "", testToken).Body.Bytes(), &kinds)
+	i := slices.IndexFunc(kinds.Items, func(k kindView) bool { return k.Name == "RoleBinding" })
+	if i < 0 || len(kinds.Items[i].RefFields) != 1 || !slices.Equal(kinds.Items[i].RefFields[0].Literals, []string{"*"}) {
+		t.Errorf("listKinds RoleBinding: %+v", kinds.Items)
 	}
 }
