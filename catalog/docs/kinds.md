@@ -2,7 +2,7 @@
 
 The catalog loads nine kinds: the seven Backstage uses, `Workflow` and `Documentation`. This page says what each is for, which `spec` fields mean something, and gives an example. For the file format, refs and relations in general, see the [README](file-format.md).
 
-The contract for every kind is kigumi's entity schema, [`spec/catalog`](../../../kigumi/spec/catalog) in the kigumi repository: `entity.yml` for what every kind shares and `kinds/<kind>.yml` for each kind's `spec`. The catalog checks the fields that refer to other entities: each must be a ref (a string) or a list of refs, as the tables below say. Every other `spec` field is kept as written, so the `type` and `lifecycle` values listed here are conventions, not a fixed set. Using the common ones keeps catalogs comparable and makes the kind filter and graph easier to read.
+The contract for every kind is kigumi's entity schema, [`spec/catalog`](../../../kigumi/spec/catalog) in the kigumi repository: `entity.yml` for what every kind shares and `kinds/<kind>.yml` for each kind's `spec`. The catalog checks the fields that refer to other entities: each must be a ref (a string) or a list of refs to the kinds the tables below name, the first being the kind of a ref that names none. A ref to another kind is left out, with a problem. Every other `spec` field is kept as written, so the `type` and `lifecycle` values listed here are conventions, not a fixed set. Using the common ones keeps catalogs comparable and makes the kind filter and graph easier to read.
 
 Every kind takes the same `metadata`. Pages show the title, followed by the name in brackets when the two differ by more than letter case.
 
@@ -58,9 +58,9 @@ Software that is built, deployed and owned: a service, a website, a library.
 |---|---|---|
 | `type` | text | What it is, by convention, not from a fixed set. Such as `service`, `website`, `library`, `worker`, `cli`, `job`. |
 | `lifecycle` | text | Where it is in its life, by convention, not from a fixed set. Such as `experimental`, `production`, `deprecated`. |
-| `owner` | ref (`group`) | Who is responsible for it, a group or a user (`user:<name>`). |
+| `owner` | ref (`group` or `user`) | Who is responsible for it, a group or a user (`user:<name>`). |
 | `system` | ref (`system`) | The system it belongs to. |
-| `dependsOn` | list of refs (`component`) | Components or resources it needs; write `resource:<name>` for a resource. |
+| `dependsOn` | list of refs (`component` or `resource`) | Components or resources it needs; write `resource:<name>` for a resource. |
 | `providesApis` | list of refs (`api`) | APIs it serves. |
 | `consumesApis` | list of refs (`api`) | APIs it calls. |
 <!-- /fields -->
@@ -91,7 +91,7 @@ A boundary between components: what one offers and others call. Link it from bot
 |---|---|---|
 | `type` | text | What it is, by convention, not from a fixed set. Such as `openapi`, `asyncapi`, `graphql`, `grpc`. |
 | `lifecycle` | text | Where it is in its life, by convention, not from a fixed set. Such as `experimental`, `production`, `deprecated`. |
-| `owner` | ref (`group`) | Who is responsible for it, a group or a user (`user:<name>`). |
+| `owner` | ref (`group` or `user`) | Who is responsible for it, a group or a user (`user:<name>`). |
 | `system` | ref (`system`) | The system it belongs to. |
 | `definition` | text or mapping | The API's definition, such as an OpenAPI document, inline as text or as a mapping. |
 <!-- /fields -->
@@ -115,9 +115,9 @@ Something a component needs to run but you do not build: a database, a bucket, a
 | Field | Type | Description |
 |---|---|---|
 | `type` | text | What it is, by convention, not from a fixed set. Such as `database`, `s3-bucket`, `queue`, `cluster`. |
-| `owner` | ref (`group`) | Who is responsible for it, a group or a user (`user:<name>`). |
+| `owner` | ref (`group` or `user`) | Who is responsible for it, a group or a user (`user:<name>`). |
 | `system` | ref (`system`) | The system it belongs to. |
-| `dependsOn` | list of refs (`component`) | Components or resources it needs, such as the cluster a database runs on. |
+| `dependsOn` | list of refs (`component` or `resource`) | Components or resources it needs, such as the cluster a database runs on. |
 <!-- /fields -->
 
 ```yaml
@@ -137,7 +137,7 @@ A set of components, APIs and resources that together provide one capability. Me
 <!-- fields: System -->
 | Field | Type | Description |
 |---|---|---|
-| `owner` | ref (`group`) | Who is responsible for it, a group or a user (`user:<name>`). |
+| `owner` | ref (`group` or `user`) | Who is responsible for it, a group or a user (`user:<name>`). |
 | `domain` | ref (`domain`) | The domain it belongs to. |
 <!-- /fields -->
 
@@ -157,7 +157,7 @@ A business area that groups related systems. Systems point at it with `domain`.
 <!-- fields: Domain -->
 | Field | Type | Description |
 |---|---|---|
-| `owner` | ref (`group`) | Who is responsible for it, a group or a user (`user:<name>`). |
+| `owner` | ref (`group` or `user`) | Who is responsible for it, a group or a user (`user:<name>`). |
 <!-- /fields -->
 
 ```yaml
@@ -176,7 +176,7 @@ Something people can start from the [`workflows`](../../workflows/README.md) plu
 | Field | Type | Description |
 |---|---|---|
 | `type` | text | A short id the Workflows page groups by, such as `cicd` or `scaffold`. |
-| `owner` | ref (`group`) | Who is responsible for it, a group or a user (`user:<name>`). |
+| `owner` | ref (`group` or `user`) | Who is responsible for it, a group or a user (`user:<name>`). |
 | `engine` | text | The plugin that runs it, a `workflow.v1` provider, by its name in `kigumi.yml`. Required. |
 | `workflow` | text | Its name in the engine, such as a Dagu DAG. Required. |
 | `targets` | list of matches | The entities it can be started from, in their Workflows tab, each a match of `kinds`, `types` and `annotations` (`"*"` for any value), with `not`, matches to leave out. Without it, it shows on the Workflows page only. |
@@ -210,9 +210,9 @@ A set of documentation pages: a guide, a runbook, a team handbook, decision reco
 |---|---|---|
 | `type` | text | What it is, by convention, not from a fixed set. Such as `guide`, `runbook`, `reference`, `adr`. |
 | `lifecycle` | text | Where it is in its life, by convention, not from a fixed set. Such as `experimental`, `production`, `deprecated`. |
-| `owner` | ref (`group`) | Who keeps it up to date, a group or a user (`user:<name>`). |
+| `owner` | ref (`group` or `user`) | Who keeps it up to date, a group or a user (`user:<name>`). |
 | `source` | text | Where the pages are, as `<scheme>:<location>` for the docs source of that scheme, such as `fs:handbook/payments` or `git:https://github.com/acme/payments#docs`. Required. |
-| `documents` | list of refs (`component`) | What it documents; write `system:<name>` and so on for other kinds. Without it, it is about no entity in particular. |
+| `documents` | list of refs (`component` or any kind) | What it documents; write `system:<name>` and so on for other kinds. Without it, it is about no entity in particular. |
 <!-- /fields -->
 
 ```yaml
