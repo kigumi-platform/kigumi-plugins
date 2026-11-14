@@ -47,6 +47,17 @@ type grantable struct {
 // errCoreUnavailable is core not answering a list the plugin needs.
 var errCoreUnavailable = errors.New("core unavailable")
 
+// statusError is core answering a list with an error status.
+type statusError struct {
+	path string
+	code int
+}
+
+func (e *statusError) Error() string {
+	return fmt.Sprintf("%s: %s: status %d", errCoreUnavailable, e.path, e.code)
+}
+func (e *statusError) Unwrap() error { return errCoreUnavailable }
+
 // coreGet fetches a list core serves to plugins into v.
 func (s *server) coreGet(r *http.Request, path string, v any) error {
 	req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, s.core+path, nil)
@@ -60,7 +71,7 @@ func (s *server) coreGet(r *http.Request, path string, v any) error {
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("%w: %s: status %d", errCoreUnavailable, path, resp.StatusCode)
+		return &statusError{path, resp.StatusCode}
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(v); err != nil {
 		return fmt.Errorf("%w: %s: %v", errCoreUnavailable, path, err)
@@ -122,8 +133,17 @@ func (s *server) grantables(r *http.Request, c caller) (list []grantable, enforc
 	return list, true, nil
 }
 
-// accessOptions answers what c may limit a new token to.
+// accessOptions answers what c may limit a new token to, or with
+// ?account= a token of that service account, which c may act for.
 func (s *server) accessOptions(w http.ResponseWriter, r *http.Request, c caller) {
+	if sub := r.URL.Query().Get("account"); sub != "" {
+		a, err := s.actFor(r, c, sub)
+		if err != nil {
+			writeAccountError(w, r, err)
+			return
+		}
+		c = caller{identity{Sub: a.Sub, Groups: a.Groups}, a.raw}
+	}
 	perms, enforced, err := s.grantables(r, c)
 	if err != nil {
 		writeCheckError(w, r, err)

@@ -246,26 +246,29 @@ func (s *server) manifest() map[string]any {
 		"apiVersion":  "kigumi/v1",
 		"name":        s.name,
 		"version":     pluginVersion,
-		"description": "Personal API tokens: tools call kigumi's API as the user who made the token, with what that user may do",
+		"description": "API tokens: tools call kigumi's API as the user who made the token, or pipelines as a service account, with what it may do",
 		"title":       "API tokens",
 		"provides":    []string{"auth.v1"},
-		"optional":    []string{"permission.v1"},
+		"optional":    []string{"permission.v1", "catalog.v1"},
 		"mount":       defaultMount,
 		"runtime":     map[string]any{"localFs": true},
 		"ui": map[string]any{
 			"entry": "/",
 			"menu": []map[string]any{
 				{"label": "API tokens", "path": "/", "icon": "key", "order": 50},
+				{"label": "Service account tokens", "path": "/accounts", "icon": "key", "order": 51, "permission": s.accountPermission()},
 				{"label": "API tokens", "path": "/all", "section": "admin", "icon": "key", "order": 50, "permission": s.managePermission()},
 			},
 		},
 		"api": map[string]any{"openapi": "/openapi.yml"},
 		// Asked about requests with an Authorization header; its pages are
 		// for signed-in users, not a way to sign in.
-		"auth": map[string]any{"label": "API tokens", "icon": "key", "login": false},
+		// It hands over service accounts too: their tokens act as the account.
+		"auth": map[string]any{"label": "API tokens", "icon": "key", "login": false, "serviceAccounts": true},
 		"permissions": []map[string]string{
 			{"name": s.createPermission(), "description": "Make API tokens; without a permission plugin everyone may"},
-			{"name": s.managePermission(), "description": "See and revoke every user's API tokens"},
+			{"name": s.managePermission(), "description": "See and revoke every user's API tokens, and make tokens for any service account"},
+			{"name": s.accountPermission(), "description": "Make tokens for the service accounts your groups own; without a permission plugin everyone in the owning group may"},
 		},
 		"configSchema": map[string]any{
 			"type":                 "object",
@@ -297,7 +300,7 @@ type authIdentity struct {
 	// Delegated has core give the request the owner as it knows them now,
 	// with their current groups, and refuse it once the owner is gone or
 	// has not signed in for long.
-	Delegated bool `json:"delegated"`
+	Delegated bool `json:"delegated,omitempty"`
 	// Credential is the token's id, so core rate-limits each token on its
 	// own, apart from its owner's browser.
 	Credential string `json:"credential"`
@@ -335,7 +338,9 @@ func (s *server) handleAuthenticate(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		if rec, ok := s.store.use(tok, cleanClient(req.Client.IP, req.Client.UserAgent)); ok {
-			writeJSON(w, http.StatusOK, map[string]any{"identity": authIdentity{Sub: rec.Owner.Sub, Delegated: true, Scopes: rec.Scopes, Permissions: rec.Permissions, Credential: rec.ID}})
+			// A person's token acts as them as core knows them now; a service
+			// account's as its entity says, which core reads itself.
+			writeJSON(w, http.StatusOK, map[string]any{"identity": authIdentity{Sub: rec.Owner.Sub, Delegated: !isAccount(rec.Owner.Sub), Scopes: rec.Scopes, Permissions: rec.Permissions, Credential: rec.ID}})
 			return
 		}
 	}

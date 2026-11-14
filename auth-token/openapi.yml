@@ -11,6 +11,14 @@ info:
     browser. Tokens themselves are used on any API call, as `Authorization:
     Bearer kgm_...`, and act as their owner. `POST /revoke` is the exception:
     anyone holding tokens may revoke them there, signed in or not.
+
+    A token may also act as a service account (a `ServiceAccount` catalog
+    entity), for a pipeline: the members of the group that owns the account
+    make (with the plugin's `.service-accounts.tokens` permission), list,
+    rename and revoke its tokens, and those with `.manage` may for any
+    account. Such a token has what the account's groups may do, not what
+    its maker may, and keeps working while the account's entity and owner
+    group are in the catalog.
 paths:
   /tokens:
     get:
@@ -23,6 +31,14 @@ paths:
         filters (`status`, `q`). Listing one's own tokens also brings the name, email and
         groups they act as up to date.
       parameters:
+        - name: account
+          in: query
+          required: false
+          description: >
+            A service account's tokens, by its ref, for members of the group
+            that owns it and those with the plugin's `.manage` permission;
+            each with who made it. Not paged.
+          schema: { type: string, examples: ["serviceaccount:default/deploy-bot"] }
         - name: all
           in: query
           required: false
@@ -75,6 +91,7 @@ paths:
                       maxLifetimeDays: { type: integer }
                       defaultLifetimeDays: { type: integer }
                       maxPerUser: { type: integer }
+                  account: { $ref: "#/components/schemas/Account" }
                   activeUntil:
                     type: string
                     format: date-time
@@ -84,10 +101,13 @@ paths:
                       confirmed by their sign-in plugin). Absent when kigumi
                       cannot say or tokens never stop for that.
         "400":
-          description: A bad limit, cursor, status or q (bad_request).
+          description: A bad limit, cursor, status, q or account (bad_request).
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
+        "404":
+          description: No such service account, or the caller's groups do not own it (not_found).
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
         "503": { $ref: "#/components/responses/Error" }
     post:
       operationId: createToken
@@ -96,7 +116,10 @@ paths:
         Makes a token that acts as the caller and answers it: the only time
         it is shown. Only its hash is kept. With a permission plugin the
         caller needs the plugin's `.create` permission (403 forbidden
-        without it).
+        without it). With `account`, the token acts as that service account
+        instead: the caller must be in the group that owns it and have the
+        plugin's `.service-accounts.tokens` permission, or have `.manage`.
+        Either way it needs a recent sign-in.
       requestBody:
         required: true
         content:
@@ -125,9 +148,14 @@ paths:
                   items: { type: string, examples: [catalog.entity.read] }
                   description: >
                     The only permissions any check may allow the token, from
-                    GET /tokens/access; it never gets more than its owner.
+                    GET /tokens/access (with the same account); it never
+                    gets more than its owner, the caller or the account.
                     Only with a permission plugin. Empty or absent: every
                     permission its owner has. Fixed once made.
+                account:
+                  type: string
+                  examples: ["serviceaccount:default/deploy-bot"]
+                  description: A service account for the token to act as; absent, the caller.
       responses:
         "201":
           description: The token and its listing.
@@ -140,12 +168,15 @@ paths:
                   token: { type: string, examples: ["kgm_..."] }
                   item: { $ref: "#/components/schemas/Token" }
         "400":
-          description: A malformed body, name, lifetime, scope or permission (bad_request).
+          description: A malformed body, name, lifetime, scope, permission or account (bad_request).
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
+        "404":
+          description: No such service account, or the caller's groups do not own it (not_found).
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
         "409":
-          description: The caller has maxPerUser tokens in force (too_many_tokens).
+          description: The caller, or the account, has maxPerUser tokens in force (too_many_tokens).
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
         "415":
           description: The body is not JSON (unsupported_media_type).
@@ -156,9 +187,9 @@ paths:
       operationId: revokeUserTokens
       summary: Revoke all of a user's tokens
       description: >
-        Revokes every token in force of `user`: the caller's own, or
-        anyone's with the plugin's `.manage` permission, as when someone
-        leaves. They stay listed as ended, revoked by the caller.
+        Revokes every token in force of `user`: the caller's own, a service
+        account's their group owns, or anyone's with the plugin's `.manage`
+        permission, as when someone leaves. They stay listed as ended, revoked by the caller.
       parameters:
         - name: user
           in: query
@@ -190,7 +221,16 @@ paths:
         plugins declare that the caller holds, and those that apply to
         resources (some, as the caller may hold them for some resources
         only). permissions is null without a permission plugin, when tokens
-        cannot be limited by permission. Scopes may name any plugin.
+        cannot be limited by permission. Scopes may name any plugin. With
+        `account`, what a token of that service account may be limited to:
+        what the account holds.
+      parameters:
+        - name: account
+          in: query
+          required: false
+          description: >
+            A service account the caller may make tokens for, by its ref.
+          schema: { type: string, examples: ["serviceaccount:default/deploy-bot"] }
       responses:
         "200":
           description: The options.
@@ -211,6 +251,36 @@ paths:
                         description: { type: string }
                         plugin: { type: string, description: The plugin that declares it; kigumi for kigumi's own. }
                         some: { type: boolean, description: The caller holds it for some resources only, or none yet. }
+        "400":
+          description: Not a service account ref (bad_request).
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404":
+          description: No such service account, or the caller's groups do not own it (not_found).
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "503": { $ref: "#/components/responses/Error" }
+  /tokens/accounts:
+    get:
+      operationId: listServiceAccounts
+      summary: Service accounts the caller may act for
+      description: >
+        The service accounts in the catalog that the caller's groups own,
+        or every one for those with the plugin's `.manage` permission, by
+        ref. Empty without a catalog.
+      responses:
+        "200":
+          description: The accounts.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, create]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/Account" }
+                  create: { type: boolean, description: "The caller may make tokens for them (the plugin's `.service-accounts.tokens` or `.manage` permission; everyone may without a permission plugin)." }
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }
@@ -220,7 +290,8 @@ paths:
       summary: Find a token by its value
       description: >
         Answers the token sent, ended or not, with its owner: one of the
-        caller's, or anyone's with the plugin's `.manage` permission, as when
+        caller's, a service account's their group owns, or anyone's with the
+        plugin's `.manage` permission, as when
         a token is found leaked. Another user's token is not found for
         others. The token goes in the body to keep it out of URLs and logs.
       requestBody:
@@ -301,8 +372,9 @@ paths:
       operationId: renameToken
       summary: Rename a token
       description: >
-        Changes the name of one of the caller's tokens. Only its owner may;
-        other users' tokens are not found, for administrators too. Nothing
+        Changes the name of one of the caller's tokens, or of a service
+        account's their group owns; other users' tokens are not found, for
+        administrators too. Nothing
         else about the token changes.
       parameters:
         - name: id
@@ -345,8 +417,9 @@ paths:
       operationId: revokeToken
       summary: Revoke a token
       description: >
-        Revokes one of the caller's tokens, or anyone's with the plugin's
-        `.manage` permission; other users' tokens are not found for others.
+        Revokes one of the caller's tokens, a service account's their group
+        owns, or anyone's with the plugin's `.manage` permission; other
+        users' tokens are not found for others.
         Anything using it loses access at once. It stays listed as ended,
         with who revoked it, for historyDays.
       parameters:
@@ -374,6 +447,14 @@ components:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
   schemas:
+    Account:
+      type: object
+      description: A service account, as its catalog entity says.
+      required: [sub, owner]
+      properties:
+        sub: { type: string, examples: ["serviceaccount:default/deploy-bot"] }
+        name: { type: string, description: Its title. }
+        owner: { type: string, description: The group that owns it., examples: ["group:default/dev"] }
     Error:
       type: object
       required: [error]
@@ -432,7 +513,7 @@ components:
             by: { type: string, description: The user who revoked it., examples: ["user:default/alice"] }
         createdBy:
           type: object
-          description: The user who made the token.
+          description: The user who made the token; for a service account's, the member who did.
           required: [sub]
           properties:
             sub: { type: string }
@@ -442,7 +523,7 @@ components:
         permissions: { type: array, items: { type: string }, description: "The only permissions it may be allowed; empty for every permission its owner has." }
         owner:
           type: object
-          description: In lists of other users' tokens.
+          description: In lists of other users' tokens, and of a service account's.
           required: [sub]
           properties:
             sub: { type: string }

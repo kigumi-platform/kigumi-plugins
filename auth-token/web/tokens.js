@@ -1,11 +1,13 @@
-// The API tokens page: the user's own tokens (create, rename, revoke), or with
-// data-all every user's, for those who may manage tokens.
+// The API tokens page: the user's own tokens (create, rename, revoke), with
+// data-accounts the tokens of a service account the user's group owns, or
+// with data-all every user's, for those who may manage tokens.
 await customElements.whenDefined("kigumi-shell");
 const shell = document.querySelector("kigumi-shell");
 const app = document.getElementById("app");
 const $ = (id) => document.getElementById(id);
 const PREFIX = app.dataset.prefix;
 const ALL = app.dataset.all === "true";
+const ACCOUNTS = app.dataset.accounts === "true";
 const API = "/api" + PREFIX + "/tokens";
 const DAY = 86400000;
 
@@ -211,6 +213,7 @@ function nameCell(it, reload) {
     title: it.name ? "Rename" : "Add a name" }, icon("i-edit"));
   edit.addEventListener("click", () => rename(it, cell, reload));
   cell.append(el("div", { class: "name" }, name, edit, badge));
+  if (maker) cell.append(maker);
   return cell;
 }
 
@@ -219,10 +222,10 @@ function nameCell(it, reload) {
 function rename(it, cell, reload) {
   const input = el("input", { type: "text", maxlength: "64", value: it.name || "",
     placeholder: "Unnamed", "aria-label": "Token name" });
-  const shown = cell.firstChild;
+  const kids = [...cell.childNodes], shown = kids[0];
   let busy = false;
   const done = () => {
-    cell.replaceChildren(shown);
+    cell.replaceChildren(...kids);
     shown.querySelector("button.edit").focus();
   };
   const save = async () => {
@@ -267,7 +270,7 @@ function render(items, reload, more = false) {
   const any = items.length > 0 || (more && body.rows.length > 0);
   table.hidden = !any;
   status.hidden = any;
-  status.textContent = any ? "" : ALL ? (FILTERED ? "No tokens match." : "No tokens.") : "You have no API tokens.";
+  status.textContent = any ? "" : ALL ? (FILTERED ? "No tokens match." : "No tokens.") : ACCOUNTS ? "This service account has no tokens." : "You have no API tokens.";
   body[more ? "append" : "replaceChildren"](...items.map((it) => el("tr", { "data-id": it.id },
     ALL ? el("td", {}, el("div", { class: "who" },
       el("span", {}, String(it.owner?.name || it.owner?.sub || "")),
@@ -286,6 +289,10 @@ function render(items, reload, more = false) {
 const PARAMS = new URLSearchParams(location.search);
 const FILTERED = ["user", "q", "status"].some((k) => PARAMS.get(k));
 
+// ACCOUNT is the service account whose tokens the page shows, once chosen.
+let ACCOUNT = "";
+const forAccount = (sep = "?") => ACCOUNT ? sep + "account=" + encodeURIComponent(ACCOUNT) : "";
+
 // load shows the first page of tokens; with cursor, the page after the
 // rows shown.
 async function load(cursor) {
@@ -302,6 +309,7 @@ async function load(cursor) {
     if (cursor) q.set("cursor", cursor);
     query = "?" + q;
   }
+  if (ACCOUNTS) query = forAccount();
   const r = await api("GET", query);
   const status = $("status");
   if (r.status === 401 && await signIn()) return null;
@@ -375,7 +383,9 @@ function setupMine(first) {
     btn.disabled = true;
     const access = chosenAccess(form);
     if (!access) { btn.disabled = false; return; }
-    const r = await api("POST", "", { name: form.elements.name.value.trim(), expiresInDays: Number(select.value), ...access });
+    const body = { name: form.elements.name.value.trim(), expiresInDays: Number(select.value), ...access };
+    if (ACCOUNT) body.account = ACCOUNT;
+    const r = await api("POST", "", body);
     btn.disabled = false;
     if (r.status !== 201 || typeof r.body?.token !== "string") { failed(r); return; }
     form.hidden = true;
@@ -406,7 +416,7 @@ async function loadChoices() {
   body.replaceChildren(el("tr", {}, el("td", { colspan: "2", class: "k-muted" }, "Loading…")));
   const [apis, access] = await Promise.all([
     fetch("/_kigumi/apis", { headers: { Accept: "application/json" } }).then((r) => r.ok ? r.json() : null).catch(() => null),
-    api("GET", "/access"),
+    api("GET", "/access" + forAccount()),
   ]);
   if (!Array.isArray(apis?.items) || access.status !== 200) {
     body.replaceChildren(el("tr", {}, el("td", { colspan: "2", class: "k-muted" }, "Cannot load the plugins now. Pick Custom again to retry.")));
@@ -447,7 +457,7 @@ async function loadChoices() {
         ...ps.map((p) => el("label", { "data-search": (p.name + " " + p.description).toLowerCase(), "data-group": String(plugin), "data-row": row },
           el("input", { type: "checkbox", value: String(p.name) }),
           el("span", {}, String(p.description || p.name),
-            p.some ? el("span", { class: "k-muted" }, " — only where you have it") : null,
+            p.some ? el("span", { class: "k-muted" }, ACCOUNTS ? " — only where the account has it" : " — only where you have it") : null,
             el("code", {}, String(p.name)),
             el("span", { class: "unreachable", hidden: "" }, "Needs access to " + where + " above to be of use")))),
       ];
@@ -583,7 +593,51 @@ function setupAll() {
   });
 }
 
-const first = await load();
-if (ALL) setupAll();
-else if (first) setupMine(first);
-else $("new").hidden = true;
+// ---- service accounts' tokens ----
+
+// chooseAccount lists the service accounts the user may act for and picks
+// the one in the URL, or the first; it answers false when there is none.
+async function chooseAccount() {
+  const r = await api("GET", "/accounts");
+  const status = $("status");
+  if (r.status === 401 && await signIn()) return false;
+  if (r.status !== 200 || !Array.isArray(r.body?.items)) {
+    status.textContent = r.body?.error?.message ? String(r.body.error.message) : "Service accounts are unavailable. Try reloading in a moment.";
+    return false;
+  }
+  const items = r.body.items;
+  if (!items.length) {
+    status.textContent = "None of your groups own a service account. One is added to the catalog as a ServiceAccount entity, owned by a group.";
+    return false;
+  }
+  const bar = $("account-bar"), select = bar.elements.account;
+  select.replaceChildren(...items.map((a) => el("option", { value: String(a.sub) },
+    a.name ? String(a.name) + " (" + String(a.sub).slice("serviceaccount:".length) + ")" : String(a.sub))));
+  const wanted = PARAMS.get("account");
+  ACCOUNT = items.some((a) => a.sub === wanted) ? wanted : String(items[0].sub);
+  select.value = ACCOUNT;
+  select.addEventListener("change", () => {
+    PARAMS.set("account", select.value);
+    location.search = "?" + PARAMS;
+  });
+  bar.hidden = false;
+  return true;
+}
+
+// showAccount says who owns the account the page shows.
+function showAccount(first) {
+  const a = first.account;
+  if (!a) return;
+  $("account-info").textContent = "Owned by " + String(a.owner) + "; its members manage its tokens.";
+}
+
+if (ACCOUNTS && !(await chooseAccount())) {
+  $("status").hidden = false;
+} else {
+  const first = await load();
+  if (ALL) setupAll();
+  else if (first) {
+    if (ACCOUNTS) showAccount(first);
+    setupMine(first);
+  } else $("new").hidden = true;
+}

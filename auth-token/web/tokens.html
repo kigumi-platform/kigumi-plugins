@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{{if .All}}All API tokens{{else}}API tokens{{end}}</title>
+<title>{{if .All}}All API tokens{{else if .Accounts}}Service account tokens{{else}}API tokens{{end}}</title>
 <link rel="stylesheet" href="/_kigumi/ui/kit.css">
 <script type="module" blocking="render" src="/_kigumi/ui/shell.js"></script>
 <script type="module" src="{{.Prefix}}/assets/tokens.js"></script>
@@ -67,11 +67,12 @@
   #found dd { margin: 0; }
   .rename { display: flex; gap: 0.5rem; align-items: center; }
   .rename input { min-width: 10rem; flex: 1; }
+  #account-bar select { flex: 0 1 22rem; }
 </style>
 </head>
 <body>
 <kigumi-shell>
-  <main id="app" data-prefix="{{.Prefix}}" data-all="{{.All}}">
+  <main id="app" data-prefix="{{.Prefix}}" data-all="{{.All}}" data-accounts="{{.Accounts}}">
   {{if .All}}
     <div class="k-title"><h1>All API tokens</h1></div>
     <p class="k-muted lede">Every user's API tokens. Revoke a token you do not trust, or all of someone's when they leave.</p>
@@ -91,6 +92,17 @@
       <button type="submit" class="secondary">Find</button>
     </form>
     <div class="k-card" id="found" hidden></div>
+  {{else if .Accounts}}
+    <div class="k-title">
+      <h1>Service account tokens</h1>
+      <button type="button" id="new" hidden>New token</button>
+    </div>
+    <p class="k-muted lede">Tokens for pipelines and other machines: they call this site's API as a service account, with what its groups may do, not as you. Make one token for each pipeline. Service accounts are <code>ServiceAccount</code> entities in the catalog; the members of the group that owns one make and revoke its tokens.</p>
+    <form class="k-toolbar" id="account-bar" hidden>
+      <select name="account" aria-label="Service account"></select>
+      <span class="k-muted" id="account-info"></span>
+    </form>
+    <p class="k-muted lede" id="no-create" hidden>You may not make tokens for service accounts. Ask an administrator if you need one; you can still revoke your groups' accounts' tokens.</p>
   {{else}}
     <div class="k-title">
       <h1>API tokens</h1>
@@ -99,6 +111,8 @@
     <p class="k-muted lede">Tokens let scripts and tools call this site's API as you, with what you may do. Send one as <code>Authorization: Bearer &lt;token&gt;</code>. Every token expires; revoke any you no longer use.</p>
     <p class="k-muted lede" id="active-until" hidden></p>
     <p class="k-muted lede" id="no-create"{{if not .NoCreate}} hidden{{end}}>You may not make API tokens. Ask an administrator if you need one.</p>
+  {{end}}
+  {{if not .All}}
     <form class="k-card k-form" id="create" hidden>
       <div class="row">
         <label>Name <span class="k-muted">(optional)</span>
@@ -108,17 +122,17 @@
       </div>
       <fieldset class="access">
         <legend>Access</legend>
-        <label class="check"><input type="radio" name="access" value="full" checked> Full access <span class="k-muted">— everything you can do</span></label>
+        <label class="check"><input type="radio" name="access" value="full" checked> Full access <span class="k-muted">— everything {{if .Accounts}}the account{{else}}you{{end}} can do</span></label>
         <label class="check"><input type="radio" name="access" value="read"> Read only <span class="k-muted">— can look things up but not change anything</span></label>
         <label class="check"><input type="radio" name="access" value="custom"> Custom <span class="k-muted">— choose the plugins, and optionally the permissions</span></label>
         <div id="custom" hidden>
-          <p class="k-muted">Read lets the token look things up; write lets it change them too. The token never does more than you may.</p>
+          <p class="k-muted">Read lets the token look things up; write lets it change them too. The token never does more than {{if .Accounts}}the account{{else}}you{{end}} may.</p>
           <table class="scopes">
             <thead><tr><th>Plugin</th><th>Access</th></tr></thead>
             <tbody></tbody>
           </table>
           <div id="perms" hidden>
-            <p><strong>Permissions</strong> <span class="k-muted">(optional) — tick some to allow only those; none ticked allows all of yours</span> <span class="k-badge" id="perm-count" aria-live="polite"></span></p>
+            <p><strong>Permissions</strong> <span class="k-muted">(optional) — tick some to allow only those; none ticked allows all of {{if .Accounts}}the account's{{else}}yours{{end}}</span> <span class="k-badge" id="perm-count" aria-live="polite"></span></p>
             <input type="search" placeholder="Filter permissions" aria-label="Filter permissions" autocomplete="off">
             <div class="perm-list"></div>
           </div>
@@ -130,7 +144,7 @@
       </div>
     </form>
     <section class="k-banner k-tone-ok" id="created" hidden role="status">
-      <strong>Copy your new token now. You will not see it again.</strong>
+      <strong>Copy the new token now. You will not see it again.</strong>
       <div class="secret"><code id="secret"></code><button type="button" class="secondary" data-k-copy="secret">Copy</button></div>
       <span class="k-muted">Try it:</span>
       <pre><code id="example"></code></pre>

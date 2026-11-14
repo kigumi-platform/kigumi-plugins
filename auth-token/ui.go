@@ -107,9 +107,9 @@ func (s *server) serveUI(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		w.Write(script)
-	case rest == "/" || rest == "/all":
+	case rest == "/" || rest == "/all" || rest == "/accounts":
 		var buf bytes.Buffer
-		data := map[string]any{"Prefix": prefix, "All": rest == "/all", "NoCreate": rest == "/" && s.mayNotCreate(r)}
+		data := map[string]any{"Prefix": prefix, "All": rest == "/all", "Accounts": rest == "/accounts", "NoCreate": rest == "/" && s.mayNotCreate(r)}
 		if err := page.Execute(&buf, data); err != nil {
 			slog.ErrorContext(r.Context(), "render", "err", err)
 			http.Error(w, "render error", http.StatusInternalServerError)

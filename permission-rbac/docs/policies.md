@@ -294,7 +294,7 @@ apiVersion: rbac.kigumi/v1
 kind: Role
 metadata: { name: token-maker }
 spec:
-  permissions: [auth-token.create]
+  permissions: [auth-token.create, auth-token.service-accounts.tokens]
 ---
 apiVersion: rbac.kigumi/v1
 kind: RoleBinding

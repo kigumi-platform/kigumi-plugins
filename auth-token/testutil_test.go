@@ -48,6 +48,9 @@ type fakeCore struct {
 	perms  map[string]bool // "<sub> <permission>"
 	down   bool
 	active map[string]time.Time // users core knows active, and when
+	// accounts are the service accounts in the catalog; nil is no catalog.
+	accounts map[string]account
+	sign     func(w who) string // signs an identity for the plugin
 }
 
 func newFakeCore(t *testing.T, pub ed25519.PublicKey) *fakeCore {
@@ -73,6 +76,38 @@ func newFakeCore(t *testing.T, pub ed25519.PublicKey) *fakeCore {
 				}
 			}
 			json.NewEncoder(w).Encode(map[string]any{"items": items})
+		case serviceIdentitiesPath:
+			var in struct{ Sub string }
+			json.NewDecoder(r.Body).Decode(&in)
+			a, ok := f.accounts[in.Sub]
+			switch {
+			case f.down:
+				w.WriteHeader(http.StatusServiceUnavailable)
+			case r.Header.Get("Authorization") != "Bearer "+testToken:
+				w.WriteHeader(http.StatusUnauthorized)
+			case !strings.HasPrefix(in.Sub, accountPrefix):
+				w.WriteHeader(http.StatusBadRequest)
+			case !ok:
+				w.WriteHeader(http.StatusNotFound)
+			default:
+				json.NewEncoder(w).Encode(map[string]any{"identity": f.sign(who{sub: a.Sub, groups: a.Groups}), "expiresAt": time.Now().Add(time.Minute), "account": a})
+			}
+		case catalogEntities:
+			if f.accounts == nil {
+				w.WriteHeader(http.StatusNotFound)
+				return
+			}
+			if r.URL.Query().Get("kind") != "serviceaccount" {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			items := []map[string]any{}
+			for _, a := range f.accounts {
+				_, name, _ := strings.Cut(a.Sub, "/")
+				items = append(items, map[string]any{"kind": "ServiceAccount", "metadata": map[string]string{"namespace": "default", "name": name, "title": a.Name},
+					"relations": []map[string]string{{"type": "ownedBy", "targetRef": a.Owner}}})
+			}
+			json.NewEncoder(w).Encode(map[string]any{"items": items, "total": len(items)})
 		case "/_kigumi/plugins":
 			w.Write([]byte(`[{"name":"catalog"},{"name":"workflows"},{"name":"auth-token"}]`))
 		case "/_kigumi/permissions":
@@ -137,6 +172,7 @@ func newRig(t *testing.T) *rig {
 		t.Fatal(err)
 	}
 	g := &rig{t: t, s: s, core: core, key: key, dir: dir, now: time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)}
+	core.sign = func(w who) string { w.stale = true; return g.identity(w) }
 	clock := func() time.Time { return g.now }
 	s.now, s.store.now = clock, clock
 	if err := s.applyConfig([]byte(`{}`)); err != nil {

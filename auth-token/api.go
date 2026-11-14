@@ -198,6 +198,8 @@ func (s *server) serveAPI(w http.ResponseWriter, r *http.Request, rest string) {
 		return
 	}
 	switch {
+	case rest == "" && r.Method == http.MethodGet && r.URL.Query().Has("account"):
+		s.listAccountTokens(w, r, c, cfg, r.URL.Query().Get("account"))
 	case rest == "" && r.Method == http.MethodGet:
 		s.listTokens(w, r, c, cfg)
 	case rest == "" && r.Method == http.MethodPost:
@@ -208,6 +210,8 @@ func (s *server) serveAPI(w http.ResponseWriter, r *http.Request, rest string) {
 		s.revokeToken(w, r, c, rest[1:])
 	case rest == "/access" && r.Method == http.MethodGet:
 		s.accessOptions(w, r, c)
+	case rest == "/accounts" && r.Method == http.MethodGet:
+		s.listAccounts(w, r, c)
 	case rest == "/lookup" && r.Method == http.MethodPost:
 		s.lookupToken(w, r, c)
 	case strings.HasPrefix(rest, "/") && !strings.Contains(rest[1:], "/") && r.Method == http.MethodPatch:
@@ -274,7 +278,9 @@ func (s *server) listTokens(w http.ResponseWriter, r *http.Request, c caller, cf
 	}
 	for i, rec := range recs {
 		items[i] = s.item(rec, paged)
-		subs = append(subs, rec.Owner.Sub)
+		if !isAccount(rec.Owner.Sub) {
+			subs = append(subs, rec.Owner.Sub) // an account is never active: its entity keeps it
+		}
 	}
 	active, activityErr := s.activity(r, subs)
 	if activityErr != nil {
@@ -282,8 +288,10 @@ func (s *server) listTokens(w http.ResponseWriter, r *http.Request, c caller, cf
 	}
 	if paged && activityErr == nil {
 		for i := range items {
-			a := active[items[i].Owner.Sub]
-			items[i].Owner.Active = &a
+			if !isAccount(items[i].Owner.Sub) {
+				a := active[items[i].Owner.Sub]
+				items[i].Owner.Active = &a
+			}
 		}
 	}
 	create, err := s.canCreate(r, c)
@@ -336,27 +344,43 @@ func cleanName(w http.ResponseWriter, name string) (string, bool) {
 	return name, true
 }
 
-// createToken makes a token for the caller, acting as the caller, and
-// answers it: the only time it is shown.
+// createToken makes a token for the caller, acting as the caller, or with
+// account for a service account the caller may act for, acting as the
+// account, and answers it: the only time it is shown.
 func (s *server) createToken(w http.ResponseWriter, r *http.Request, c caller, cfg *config) {
-	switch ok, err := s.canCreate(r, c); {
-	case err != nil:
-		slog.WarnContext(r.Context(), "permission check failed", "err", err)
-		writeError(w, http.StatusServiceUnavailable, "permission_unavailable", "cannot check your permissions now; try again shortly")
-		return
-	case !ok:
-		writeError(w, http.StatusForbidden, "forbidden", "you may not make API tokens; ask an administrator")
-		return
-	case !recent(w, c, "make an API token"):
-		return
-	}
 	var in struct {
 		Name          string   `json:"name"`
 		ExpiresInDays *int     `json:"expiresInDays"`
 		Scopes        []string `json:"scopes"`
 		Permissions   []string `json:"permissions"`
+		Account       string   `json:"account"`
 	}
 	if !readJSON(w, r, &in) {
+		return
+	}
+	// as is who the token acts as: the caller, or the account.
+	as, tokOwner, what := c, ownerOf(c.id), "you have"
+	if in.Account != "" {
+		a, err := s.actFor(r, c, in.Account)
+		if err != nil {
+			writeAccountError(w, r, err)
+			return
+		}
+		as, tokOwner, what = caller{identity{Sub: a.Sub, Groups: a.Groups}, a.raw}, owner{Sub: a.Sub, Name: a.Name}, "the account has"
+	}
+	can, deny := s.canCreate, "you may not make API tokens; ask an administrator"
+	if in.Account != "" {
+		can, deny = s.canCreateFor, "you may not make tokens for service accounts; ask an administrator"
+	}
+	switch ok, err := can(r, c); {
+	case err != nil:
+		slog.WarnContext(r.Context(), "permission check failed", "err", err)
+		writeError(w, http.StatusServiceUnavailable, "permission_unavailable", "cannot check your permissions now; try again shortly")
+		return
+	case !ok:
+		writeError(w, http.StatusForbidden, "forbidden", deny)
+		return
+	case !recent(w, c, "make an API token"):
 		return
 	}
 	name, ok := cleanName(w, in.Name)
@@ -371,7 +395,7 @@ func (s *server) createToken(w http.ResponseWriter, r *http.Request, c caller, c
 		writeError(w, http.StatusBadRequest, "bad_request", "a token lasts 1 to "+strconv.Itoa(cfg.MaxLifetimeDays)+" days")
 		return
 	}
-	scopes, perms, ok := s.checkAccess(w, r, c, in.Scopes, in.Permissions)
+	scopes, perms, ok := s.checkAccess(w, r, as, in.Scopes, in.Permissions)
 	if !ok {
 		return
 	}
@@ -386,11 +410,11 @@ func (s *server) createToken(w http.ResponseWriter, r *http.Request, c caller, c
 		return
 	}
 	now := s.now().UTC().Truncate(time.Second)
-	rec := &record{ID: id, Hint: tok[:hintLen], Name: name, Scopes: scopes, Permissions: perms, Owner: ownerOf(c.id),
+	rec := &record{ID: id, Hint: tok[:hintLen], Name: name, Scopes: scopes, Permissions: perms, Owner: tokOwner,
 		CreatedBy: ownerOf(c.id), Created: now, Expires: now.Add(time.Duration(days) * 24 * time.Hour)}
 	switch err := s.store.create(rec, tok, cfg.MaxPerUser); {
 	case errors.Is(err, errTooMany):
-		writeError(w, http.StatusConflict, "too_many_tokens", "you have "+strconv.Itoa(cfg.MaxPerUser)+" tokens already; revoke one first")
+		writeError(w, http.StatusConflict, "too_many_tokens", what+" "+strconv.Itoa(cfg.MaxPerUser)+" tokens already; revoke one first")
 		return
 	case err != nil:
 		slog.ErrorContext(r.Context(), "cannot save tokens", "err", err)
@@ -401,17 +425,18 @@ func (s *server) createToken(w http.ResponseWriter, r *http.Request, c caller, c
 	writeJSON(w, http.StatusCreated, map[string]any{"token": tok, "item": s.item(*rec, false)})
 }
 
-// revokeToken ends a token of the caller's, or anyone's for those who may
-// manage tokens. Someone else's token is not found for other users.
+// revokeToken ends a token of the caller's, of a service account their
+// group owns, or anyone's for those who may manage tokens. Someone else's
+// token is not found for other users.
 func (s *server) revokeToken(w http.ResponseWriter, r *http.Request, c caller, id string) {
 	rec, ok := s.store.get(id)
-	if ok && rec.Owner.Sub != c.id.Sub {
-		manage, err := s.canManage(r, c)
+	if ok {
+		may, err := s.mayHandle(r, c, rec.Owner.Sub)
 		if err != nil {
 			writeError(w, http.StatusServiceUnavailable, "permission_unavailable", "cannot check your permissions now; try again shortly")
 			return
 		}
-		ok = manage
+		ok = may
 	}
 	if !ok {
 		writeError(w, http.StatusNotFound, "not_found", "no such token")
@@ -431,8 +456,9 @@ func (s *server) revokeToken(w http.ResponseWriter, r *http.Request, c caller, i
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// renameToken changes the name of one of the caller's tokens. Only its
-// owner may: other users' tokens, administrators' included, are not found.
+// renameToken changes the name of one of the caller's tokens, or of a
+// service account's their group owns. Other users' tokens, administrators'
+// included, are not found.
 func (s *server) renameToken(w http.ResponseWriter, r *http.Request, c caller, id string) {
 	var in struct {
 		Name *string `json:"name"`
@@ -448,7 +474,18 @@ func (s *server) renameToken(w http.ResponseWriter, r *http.Request, c caller, i
 	if !ok {
 		return
 	}
-	old, rec, err := s.store.rename(id, c.id.Sub, name)
+	sub := c.id.Sub
+	if rec, ok := s.store.get(id); ok && isAccount(rec.Owner.Sub) {
+		member, err := s.member(r, c, rec.Owner.Sub)
+		if err != nil {
+			writeError(w, http.StatusServiceUnavailable, "permission_unavailable", "cannot check your permissions now; try again shortly")
+			return
+		}
+		if member {
+			sub = rec.Owner.Sub
+		}
+	}
+	old, rec, err := s.store.rename(id, sub, name)
 	switch {
 	case errors.Is(err, errNotFound):
 		writeError(w, http.StatusNotFound, "not_found", "no such token")
@@ -467,24 +504,22 @@ func (s *server) renameToken(w http.ResponseWriter, r *http.Request, c caller, i
 	writeJSON(w, http.StatusOK, s.item(rec, false))
 }
 
-// revokeUser ends every token in force of ?user=<ref>: the caller's own, or
-// anyone's for those who may manage tokens, as when someone leaves.
+// revokeUser ends every token in force of ?user=<ref>: the caller's own, a
+// service account's their group owns, or anyone's for those who may manage
+// tokens, as when someone leaves.
 func (s *server) revokeUser(w http.ResponseWriter, r *http.Request, c caller) {
 	user := r.URL.Query().Get("user")
 	if user == "" {
 		writeError(w, http.StatusBadRequest, "bad_request", "name the user: ?user=<ref>")
 		return
 	}
-	if user != c.id.Sub {
-		manage, err := s.canManage(r, c)
-		if err != nil {
-			writeError(w, http.StatusServiceUnavailable, "permission_unavailable", "cannot check your permissions now; try again shortly")
-			return
-		}
-		if !manage {
-			writeError(w, http.StatusForbidden, "forbidden", "you may revoke only your own tokens")
-			return
-		}
+	switch may, err := s.mayHandle(r, c, user); {
+	case err != nil:
+		writeError(w, http.StatusServiceUnavailable, "permission_unavailable", "cannot check your permissions now; try again shortly")
+		return
+	case !may:
+		writeError(w, http.StatusForbidden, "forbidden", "you may revoke only your own tokens and your groups' service accounts'")
+		return
 	}
 	gone, err := s.store.endTokens(func(r *record) bool { return r.Owner.Sub == user }, endRevoked, c.id.Sub)
 	if err != nil {
@@ -498,8 +533,9 @@ func (s *server) revokeUser(w http.ResponseWriter, r *http.Request, c caller) {
 	writeJSON(w, http.StatusOK, map[string]int{"revoked": len(gone)})
 }
 
-// lookupToken answers the token sent in the body: the caller's own, or
-// anyone's for those who may manage tokens, as when one is found leaked.
+// lookupToken answers the token sent in the body: the caller's own, a
+// service account's their group owns, or anyone's for those who may manage
+// tokens, as when one is found leaked.
 // Someone else's token is not found for other users. The token comes in
 // the body so it stays out of URLs and their logs.
 func (s *server) lookupToken(w http.ResponseWriter, r *http.Request, c caller) {
@@ -522,7 +558,12 @@ func (s *server) lookupToken(w http.ResponseWriter, r *http.Request, c caller) {
 		notFound()
 		return
 	}
-	if rec.Owner.Sub != c.id.Sub {
+	member, err := s.member(r, c, rec.Owner.Sub)
+	if err != nil {
+		writeError(w, http.StatusServiceUnavailable, "permission_unavailable", "cannot check your permissions now; try again shortly")
+		return
+	}
+	if rec.Owner.Sub != c.id.Sub && !member {
 		manage, err := s.canManage(r, c)
 		if err != nil {
 			writeError(w, http.StatusServiceUnavailable, "permission_unavailable", "cannot check your permissions now; try again shortly")

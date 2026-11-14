@@ -1,6 +1,6 @@
 # auth-token
 
-Personal API tokens for [kigumi](https://kigumi.sadman.xyz/kigumi). People make tokens on their own page and give them to scripts, CI jobs and other tools, which then call kigumi's API as that person.
+API tokens for [kigumi](https://kigumi.sadman.xyz/kigumi). People make tokens on their own page and give them to scripts and tools, which then call kigumi's API as that person; teams make tokens for their service accounts, for CI pipelines and other machines, which act as the account.
 
 ## Features
 
@@ -14,6 +14,7 @@ Personal API tokens for [kigumi](https://kigumi.sadman.xyz/kigumi). People make 
 - **Key rotation without downtime.** Tokens made under a previous key keep working, and each moves to the new key the next time it is used.
 - **Easy to find in leaks.** Tokens look like `kgm_` followed by 38 letters and digits, and end in a checksum. Secret scanners can find them, and the plugin rejects mistyped ones without looking anything up.
 - **No tokens from tokens.** Only someone who signed in some other way can make or revoke tokens. A leaked token cannot make more tokens to outlast its own expiry.
+- **Service accounts.** A pipeline gets a token of a service account, a `ServiceAccount` catalog entity its team owns, not of a person: it keeps working when people leave, and has what the account's groups may do. See [Service accounts](#service-accounts).
 - **Administration.** People with the `auth-token.manage` permission see every user's tokens. They can revoke any token, or all of one person's tokens when that person leaves.
 - **Clear failures.** A request with an expired, revoked or mistyped token gets `401`, never guest access.
 
@@ -74,9 +75,10 @@ Without the key a token was made under, the token stops working. The plugin logs
 | Permission | Lets a user |
 |---|---|
 | `auth-token.create` | Make tokens. Without it a user keeps, renames and revokes the tokens they have, and the page says to ask an administrator |
-| `auth-token.manage` | See every user's tokens, and revoke any of them. **API tokens** under Administration in the user menu opens this page |
+| `auth-token.service-accounts.tokens` | Make tokens for the service accounts your groups own. Without it a member still sees, renames and revokes their tokens. **Service account tokens** in the user menu shows only with it |
+| `auth-token.manage` | See every user's tokens, and revoke any of them; make, see and revoke any service account's tokens. **API tokens** under Administration in the user menu opens this page |
 
-Without a `permission.v1` provider, everyone who signs in, except guests, has `auth-token.create` and nobody has `auth-token.manage`. With one, a user has what it grants: permission-rbac's starter set lets everyone make tokens (the `everyone-makes-tokens` binding); bind its `token-maker` role to some groups instead to limit who may. Taking `auth-token.create` away leaves existing tokens working; revoke them to end them.
+Without a `permission.v1` provider, everyone who signs in, except guests, has `auth-token.create` and `auth-token.service-accounts.tokens`, and nobody has `auth-token.manage`. With one, a user has what it grants: permission-rbac's starter set lets everyone make tokens (the `everyone-makes-tokens` binding); bind its `token-maker` role to some groups instead to limit who may. Taking `auth-token.create` away leaves existing tokens working; revoke them to end them.
 
 ## How a token's access is checked
 
@@ -115,6 +117,32 @@ A token acts as its owner with the owner's groups as they are now, not as they w
 - **`auth.users: auth`.** Core uses the groups from the owner's latest signed-in request. When the owner's sign-in plugin can say who a user is now (manifest `auth.lookup`, as auth-basic does), core asks it once what it knows is an hour old (`auth.credentials.ownerRefresh`): group changes reach tokens within the hour, and a user the plugin no longer knows has their tokens refused within the hour too.
 
 Either way, a token stops working (`401 reauthentication_required`) when its owner was neither seen signed in nor confirmed by their sign-in plugin for 30 days (`auth.credentials.ownerMaxIdle`), so someone who leaves loses their tokens without anyone revoking them. A token also works only once its owner has signed in since kigumi started keeping track. To cut someone off at once, revoke their tokens from **API tokens** under Administration, or call `DELETE /api/tokens/tokens?user=<ref>` from your offboarding process.
+
+## Service accounts
+
+A CI pipeline should not call kigumi as the person who set it up: their access is too broad, and the pipeline breaks when they leave. Give it a service account's token instead.
+
+1. **Declare the account** in the catalog, reviewed like any other change. `spec.owner` is the team that looks after it; `spec.memberOf` the groups whose access it gets. Owning an account gives it nothing.
+
+   ```yaml
+   apiVersion: kigumi/v1
+   kind: ServiceAccount
+   metadata: { name: deploy-bot, title: Deploy bot }
+   spec:
+     owner: dev
+     memberOf: [deployers]
+   ```
+
+2. **Grant it access** as you would a person: its groups' bindings apply, and a RoleBinding may name it (`serviceaccount:default/deploy-bot`).
+3. **Make a token.** A member of the owning group opens **Service account tokens** in the user menu, picks the account and makes a token, as with their own: with a recent sign-in, `auth-token.service-accounts.tokens`, and limited, if they like, to what the account holds. Make one token per pipeline: each records who made it, and revoking one stops only that pipeline.
+
+A service account's token:
+
+- **Acts as the account**, with the account's groups as the catalog says now; never as its maker. It does not stop when its maker leaves.
+- **Lives while the account does.** kigumi refuses it once the account's entity, or its owner group, is gone from the catalog. No sign-in keeps it alive: it still expires, and stops when unused for `maxIdleDays`.
+- **Is the owning team's.** Any member sees, renames and revokes it, with or without the permission to make tokens; nobody else finds it, except those with `auth-token.manage`.
+
+Only one auth plugin may hand over service accounts (manifest `auth.serviceAccounts`); this one does.
 
 ## When a token leaks
 

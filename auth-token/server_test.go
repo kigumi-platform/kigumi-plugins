@@ -14,7 +14,8 @@ func TestManifest(t *testing.T) {
 	var m struct {
 		Name string `json:"name"`
 		Auth struct {
-			Login *bool `json:"login"`
+			Login           *bool `json:"login"`
+			ServiceAccounts bool  `json:"serviceAccounts"`
 		} `json:"auth"`
 		UI struct {
 			Menu []struct {
@@ -25,7 +26,8 @@ func TestManifest(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &m); err != nil || rec.Code != 200 {
 		t.Fatalf("%d %v", rec.Code, err)
 	}
-	if m.Name != defaultPluginName || m.Auth.Login == nil || *m.Auth.Login || len(m.UI.Menu) != 2 || m.UI.Menu[1].Permission != "auth-token.manage" {
+	if m.Name != defaultPluginName || m.Auth.Login == nil || *m.Auth.Login || !m.Auth.ServiceAccounts || len(m.UI.Menu) != 3 ||
+		m.UI.Menu[1].Permission != "auth-token.service-accounts.tokens" || m.UI.Menu[2].Permission != "auth-token.manage" {
 		t.Errorf("manifest %s", rec.Body)
 	}
 }
