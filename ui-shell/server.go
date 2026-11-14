@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"regexp"
 	"strings"
 	"sync"
 	"unicode/utf8"
@@ -18,7 +19,12 @@ const (
 	pluginVersion = "0.1.0"
 	maxBodyBytes  = 1 << 20
 	capPath       = "/_kigumi/cap/ui.v1/"
+	// maxHeader is how many top bar items the header key may name.
+	maxHeader = 16
 )
+
+// headerRef is a top bar item as the header key names it: plugin/id.
+var headerRef = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}/[a-z][a-z0-9-]{0,31}$`)
 
 type config struct {
 	Title  string `json:"title"`
@@ -29,6 +35,9 @@ type config struct {
 	LogoDark string `json:"logoDark"`
 	Favicon  string `json:"favicon"`
 	CSS      string `json:"css"` // appended to kit.css
+	// Header picks and orders plugins' top bar items ("plugin/id"); unset
+	// shows every item in the plugins' order.
+	Header []string `json:"header"`
 
 	logo, logoDark, favicon *brandImage
 	css                     []byte
@@ -63,6 +72,9 @@ func parseConfig(raw []byte) (config, error) {
 	if c.LogoDark != "" && c.Logo == "" {
 		return c, errors.New("invalid config: logoDark needs logo")
 	}
+	if err := checkHeader(c.Header); err != nil {
+		return c, err
+	}
 	// Files last, so a config with a bad value does not touch the disk.
 	for _, img := range []struct {
 		key, path string
@@ -86,6 +98,23 @@ func parseConfig(raw []byte) (config, error) {
 		c.css = b
 	}
 	return c, nil
+}
+
+func checkHeader(refs []string) error {
+	if len(refs) > maxHeader {
+		return fmt.Errorf("invalid config: header names at most %d items", maxHeader)
+	}
+	seen := map[string]bool{}
+	for _, ref := range refs {
+		if !headerRef.MatchString(ref) {
+			return fmt.Errorf("invalid config: header item %q is not plugin/id", ref)
+		}
+		if seen[ref] {
+			return fmt.Errorf("invalid config: header item %q is named twice", ref)
+		}
+		seen[ref] = true
+	}
+	return nil
 }
 
 type server struct {
@@ -230,6 +259,9 @@ func (s *server) manifest() map[string]any {
 				"logoDark": map[string]any{"type": "string", "description": "Path of the logo for the dark theme; needs logo"},
 				"favicon":  map[string]any{"type": "string", "description": "Path of an ICO, PNG, SVG or WebP favicon; default: the logo"},
 				"css":      map[string]any{"type": "string", "description": "Path of a stylesheet appended to kit.css (at most 256 KiB)"},
+				"header": map[string]any{"type": "array", "maxItems": maxHeader, "uniqueItems": true,
+					"items":       map[string]any{"type": "string", "pattern": headerRef.String()},
+					"description": "Plugins' top bar items to show, as plugin/id, in this order; default: all of them"},
 			},
 		},
 	}

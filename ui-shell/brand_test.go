@@ -427,7 +427,7 @@ func TestShellBranding(t *testing.T) {
 		`r.logo = LOGO ? h("img", { class: "logo", src: logoFor(effectiveTheme()), alt: "" }) : null;`,
 		`r.logo ?? h("span", { class: "mark", "aria-hidden": "true" }, TITLE.charAt(0).toUpperCase()), h("span", {}, TITLE));`,
 		`h("header", { part: "header" }, brand, r.theme)`,
-		`h("header", { part: "header" }, r.menu, r.rail, brand, r.theme, r.user)`,
+		`h("header", { part: "header" }, r.menu, r.rail, brand, r.theme, r.head, r.user)`,
 	} {
 		if !strings.Contains(render, want) {
 			t.Errorf("#render lacks %q", want)

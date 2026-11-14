@@ -13,6 +13,8 @@ const TITLE = CONFIG.title ?? "kigumi";
 const LOGO = CONFIG.logo;
 const LOGO_DARK = CONFIG.logoDark;
 const FAVICON = CONFIG.favicon;
+// Plugins' top bar items to show, as "plugin/id", in order; unset means all.
+const HEADER = Array.isArray(CONFIG.header) ? CONFIG.header : null;
 const THEME_KEY = "kigumi.theme";
 const NAV_KEY = "kigumi.nav";
 const CACHE_KEY = "kigumi.shell.v1";
@@ -349,6 +351,37 @@ span.avatar { box-sizing: border-box; padding-top: .1rem; }
 .pop .acts .ic > svg, .pop .acts .ic > .noicon { width: 1rem; height: 1rem; flex: none; color: var(--k-muted); }
 .pop .sect { padding: 0.35rem 0.65rem 0.15rem; font-size: 0.72rem; font-weight: 600; letter-spacing: 0.04em;
   text-transform: uppercase; color: var(--k-muted); }
+.hitems { display: flex; align-items: center; gap: 0.15rem; }
+.hitems:empty { display: none; }
+.bell { position: relative; }
+.bell > .ibtn { position: relative; }
+.badge { position: absolute; top: 0.05rem; right: 0; min-width: 1.05rem; height: 1.05rem; padding: 0 0.28rem; border-radius: 999px;
+  font-size: 0.66rem; font-weight: 600; line-height: 1.05rem; text-align: center; color: #fff; background: var(--k-danger);
+  box-shadow: 0 0 0 2px var(--k-header-bg, var(--k-bg)); }
+.inbox { width: 23rem; padding: 0; }
+.inbox .ihead { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; padding: 0.6rem 0.75rem;
+  border-bottom: 1px solid var(--k-line); font-size: 0.9rem; font-weight: 600; }
+.inbox .ihead button { padding: 0.1rem 0.4rem; font-size: 0.8rem; font-weight: 500; color: var(--k-primary); }
+.inbox .ihead button:hover { background: var(--k-soft); }
+.inbox ul { list-style: none; margin: 0; padding: 0.3rem; max-height: min(26rem, 65dvh); overflow-y: auto; }
+.inbox li { display: grid; grid-template-columns: 0.5rem minmax(0, 1fr) auto; gap: 0.55rem; align-items: start; padding: 0.45rem 0.5rem;
+  border-radius: max(0px, var(--k-radius, 8px) - 2px); }
+.inbox li:hover, .inbox li:focus-within { background: var(--k-soft); }
+.inbox .dot { width: 0.5rem; height: 0.5rem; margin-top: 0.45rem; border-radius: 50%; }
+.inbox .unread .dot { background: var(--k-primary); }
+.inbox .unread.warning .dot { background: var(--k-warning); }
+.inbox .unread.danger .dot { background: var(--k-danger); }
+.inbox .t { display: block; width: 100%; padding: 0; border: 0; text-align: left; font-size: 0.875rem; line-height: 1.4; overflow-wrap: anywhere; }
+.inbox .unread .t { font-weight: 600; }
+.inbox .m { display: block; margin-top: 0.15rem; font-size: 0.75rem; color: var(--k-muted); }
+.inbox .ia { display: flex; gap: 0.1rem; }
+.inbox .ia button { display: grid; place-items: center; width: 1.75rem; height: 1.75rem; color: var(--k-muted); }
+.inbox .ia button:hover { color: var(--k-fg); background: var(--k-bg); }
+.inbox .ia .icon { width: 0.95rem; height: 0.95rem; }
+@media (hover: hover) { .inbox li:not(:hover, :focus-within) .ia { visibility: hidden; } }
+.inbox .none { margin: 0; padding: 1.4rem 0.75rem; text-align: center; font-size: 0.875rem; color: var(--k-muted); }
+.inbox .ifoot { display: block; padding: 0.55rem; border-top: 1px solid var(--k-line); text-align: center; font-size: 0.85rem; color: var(--k-primary); }
+.inbox .ifoot:hover { background: var(--k-soft); }
 .signin { padding: 0.3rem 0.8rem; font-size: 0.875rem; font-weight: 500; border-radius: var(--k-radius);
   color: var(--k-primary-fg); background: var(--k-primary); }
 .signin:hover { filter: brightness(1.1); }
@@ -410,12 +443,153 @@ main:focus-visible { outline: none; }
   .open .scrim { display: block; position: fixed; inset: var(--bar) 0 0; z-index: 34; background: rgb(0 0 0 / 0.35); }
   main { padding: 1.25rem 1rem 3rem; }
   .ubtn .name, .ubtn > .icon { display: none; }
+  .inbox { position: fixed; left: 0.75rem; right: 0.75rem; top: calc(var(--bar) + 0.4rem); width: auto; }
   .logo { max-width: 7rem; }
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
 `;
 
 // ---- the element ----
+
+// ---- the bell: a header item whose panel is inbox.v1 ----
+
+// INBOX_EVENT is fired on the document when the bell or a page changes the
+// inbox; detail.source ("shell" or a page's own name) says who, so neither
+// reloads for its own change.
+const INBOX_EVENT = "kigumi:inbox-changed";
+const INBOX_API = "/api/_cap/inbox.v1/inbox";
+const INBOX_LIMIT = 8;
+const INBOX_POLL = 60000;
+const rtf = new Intl.RelativeTimeFormat(undefined, { numeric: "auto" });
+
+function ago(at) {
+  const s = (new Date(at).getTime() - Date.now()) / 1000;
+  if (!Number.isFinite(s)) return "";
+  if (Math.abs(s) < 60) return "Just now";
+  const [unit, size] = [["year", 31536000], ["month", 2592000], ["day", 86400], ["hour", 3600], ["minute", 60]].find(([, n]) => Math.abs(s) >= n);
+  return rtf.format(Math.round(s / size), unit);
+}
+
+// Bell shows how many notifications are unread and, when opened, the latest
+// to open, mark read or dismiss. Without an inbox.v1 provider for this user
+// (404, 403) it becomes the item's plain link.
+class Bell {
+  #hooks; // {opening(bell), notify(message, level)} from the shell
+  #item;
+  #link;
+  #data = null;
+  #timer = 0;
+  #onVisible = () => { if (document.visibilityState === "visible") this.refresh(); };
+  #onChanged = (e) => { if (e.detail?.source !== "shell") this.refresh(); };
+
+  constructor(item, link, hooks) {
+    this.#hooks = hooks;
+    this.#item = item;
+    this.#link = link;
+    this.btn = h("button", { class: "ibtn", type: "button", "aria-expanded": "false", "aria-controls": "inbox-menu",
+      "aria-label": item.label, title: item.label, onclick: () => this.open(this.pop.hidden) }, navIcon(item));
+    this.badge = h("span", { class: "badge", "aria-hidden": "true", hidden: true });
+    this.btn.append(this.badge);
+    this.pop = h("div", { class: "pop inbox", id: "inbox-menu", hidden: true });
+    this.el = h("div", { class: "bell" }, this.btn, this.pop);
+    this.#timer = setInterval(this.#onVisible, INBOX_POLL);
+    document.addEventListener("visibilitychange", this.#onVisible);
+    document.addEventListener(INBOX_EVENT, this.#onChanged);
+    this.refresh();
+  }
+
+  stop() {
+    clearInterval(this.#timer);
+    document.removeEventListener("visibilitychange", this.#onVisible);
+    document.removeEventListener(INBOX_EVENT, this.#onChanged);
+  }
+
+  get isOpen() { return !this.pop.hidden; }
+
+  open(open) {
+    if (open) this.#hooks.opening(this);
+    this.pop.hidden = !open;
+    this.btn.setAttribute("aria-expanded", String(open));
+    if (open) {
+      this.#draw();
+      this.refresh();
+    }
+  }
+
+  async refresh() {
+    try {
+      this.#show(await fetchJSON(`${INBOX_API}?limit=${INBOX_LIMIT}`));
+    } catch (err) {
+      if (err.status === 403 || err.status === 404) {
+        this.stop();
+        this.el.replaceWith(this.#link);
+      }
+      // Anything else (the provider is down): keep what is shown and try
+      // again on the next poll.
+    }
+  }
+
+  #show(data) {
+    if (!data || typeof data !== "object") return;
+    const items = Array.isArray(data.items) ? data.items.filter((n) => n && typeof n.id === "string" && typeof n.title === "string") : [];
+    this.#data = { unread: Number.isInteger(data.unread) ? data.unread : 0, items, page: isPath(data.page) ? data.page : this.#link.getAttribute("href") };
+    const n = this.#data.unread;
+    this.badge.textContent = n > 99 ? "99+" : String(n);
+    this.badge.hidden = n <= 0;
+    this.btn.setAttribute("aria-label", n > 0 ? `${this.#item.label}, ${n} unread` : this.#item.label);
+    if (this.isOpen) this.#draw();
+  }
+
+  #draw() {
+    const d = this.#data;
+    if (!d) {
+      this.pop.replaceChildren(h("p", { class: "none" }, "Loading…"));
+      return;
+    }
+    const head = h("div", { class: "ihead" }, h("span", {}, this.#item.label),
+      d.unread > 0 ? h("button", { type: "button", onclick: () => this.#act("read", { all: true }) }, "Mark all read") : null);
+    const rows = d.items.map((n) => {
+      const sev = ["info", "warning", "danger"].includes(n.severity) ? n.severity : "info";
+      const title = isPath(n.link)
+        ? h("a", { class: "t", href: n.link, onclick: (e) => this.#go(e, n) }, n.title)
+        : h("span", { class: "t" }, n.title);
+      return h("li", { class: `${n.read ? "read" : "unread"} ${sev}` },
+        h("span", { class: "dot", "aria-hidden": "true" }),
+        h("div", {}, title, h("span", { class: "m" }, [ago(n.at), typeof n.plugin === "string" ? n.plugin : ""].filter(Boolean).join(" · "))),
+        h("div", { class: "ia" },
+          n.read ? null : h("button", { type: "button", title: "Mark read", "aria-label": `Mark read: ${n.title}`,
+            onclick: () => this.#act("read", { ids: [n.id] }) }, spriteIcon("check")),
+          h("button", { type: "button", title: "Dismiss", "aria-label": `Dismiss: ${n.title}`,
+            onclick: () => this.#act("dismiss", { ids: [n.id] }) }, glyph("close"))));
+    });
+    const list = rows.length ? h("ul", {}, ...rows) : h("p", { class: "none" }, "No notifications");
+    this.pop.replaceChildren(head, list, h("a", { class: "ifoot", href: d.page }, "See all notifications"));
+  }
+
+  // #act marks read or dismisses, then shows the inbox again and tells the
+  // page, which may list the same notifications.
+  async #act(what, body) {
+    try {
+      const res = await fetch(`${INBOX_API}/${what}`, { method: "POST", credentials: "same-origin",
+        headers: { Accept: "application/json", "Content-Type": "application/json" }, body: JSON.stringify(body) });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    } catch {
+      this.#hooks.notify(what === "read" ? "Could not mark it read." : "Could not dismiss it.", "error");
+      return;
+    }
+    document.dispatchEvent(new CustomEvent(INBOX_EVENT, { detail: { source: "shell" } }));
+    await this.refresh();
+  }
+
+  // Opening a notification marks it read first, unless a modifier key asks
+  // for a new tab, where the page stays as it is.
+  async #go(e, n) {
+    if (n.read || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    e.preventDefault();
+    await this.#act("read", { ids: [n.id] });
+    location.assign(n.link);
+  }
+}
 
 // Speculation rules are per document; one set is enough for any number of shells.
 let speculated = false;
@@ -428,6 +602,7 @@ class KigumiShell extends HTMLElement {
   #user;
   #items;
   #root = null; // shadow root parts, set on first render
+  #bell = null;
   #started = false;
   #shown = { me: null, nav: null }; // JSON of the me/nav data the chrome currently shows
   #onKey = (e) => this.#key(e);
@@ -599,12 +774,13 @@ class KigumiShell extends HTMLElement {
       r.rail = h("button", { id: "rail-btn", class: "ibtn", type: "button", "aria-controls": "nav",
         onclick: () => this.#setRail(!currentRail) }, glyph("panel"));
       r.user = h("div", { class: "user" });
+      r.head = h("div", { class: "hitems" });
       r.nav = h("nav", { id: "nav", part: "nav", "aria-label": "Main" });
       r.nav.addEventListener("click", (e) => { if (e.target.closest("a")) this.#drawer(false); });
       r.banner = h("div", { class: "banner", role: "alert", hidden: true });
       r.main.append(r.banner, h("slot"));
       r.frame = h("div", { class: "frame" }, r.nav, h("div", { class: "scrim", onclick: () => this.#drawer(false) }), r.main);
-      shadow.append(skip, h("header", { part: "header" }, r.menu, r.rail, brand, r.theme, r.user), r.frame, r.toasts);
+      shadow.append(skip, h("header", { part: "header" }, r.menu, r.rail, brand, r.theme, r.head, r.user), r.frame, r.toasts);
       this.#syncRail();
     }
     this.#syncTheme();
@@ -617,6 +793,7 @@ class KigumiShell extends HTMLElement {
     if (meJSON !== this.#shown.me) {
       this.#shown.me = meJSON;
       this.#renderUser(me);
+      this.#renderHeader(me);
     }
     const navJSON = JSON.stringify(items);
     if (navJSON !== this.#shown.nav) {
@@ -766,9 +943,39 @@ class KigumiShell extends HTMLElement {
     this.#syncTheme();
   }
 
+  // Plugins' top bar items (/_kigumi/me header), for signed-in people, in
+  // the order the header config names them. One whose panel is inbox.v1 is
+  // the bell; the rest, and panels this shell does not know, are links.
+  #renderHeader(me) {
+    const box = this.#root.head;
+    this.#bell?.stop();
+    this.#bell = null;
+    box.replaceChildren();
+    const u = me?.user && typeof me.user === "object" ? me.user : null;
+    if (!u || u.guest) return;
+    let items = Array.isArray(me.header) ? me.header.filter((i) => i && isPath(i.href) && typeof i.label === "string") : [];
+    if (HEADER) items = HEADER.map((ref) => items.find((i) => `${i.plugin}/${i.id}` === ref)).filter(Boolean);
+    for (const item of items) {
+      const link = h("a", { class: "ibtn", href: item.href, "aria-label": item.label, title: item.label }, navIcon(item));
+      if (item.panel === "inbox.v1" && !this.#bell) {
+        this.#bell = new Bell(item, link, { opening: (b) => this.#closeMenus(b), notify: (m, l) => this.notify(m, l) });
+        box.append(this.#bell.el);
+      } else {
+        box.append(link);
+      }
+    }
+  }
+
+  // Closes the chrome's popups but keep, so one is open at a time.
+  #closeMenus(keep) {
+    if (keep !== "user") this.#userMenu(false);
+    if (keep !== this.#bell && this.#bell?.isOpen) this.#bell.open(false);
+  }
+
   #userMenu(open) {
     const { userBtn, userPop } = this.#root;
     if (!userBtn) return;
+    if (open) this.#closeMenus("user");
     userPop.hidden = !open;
     userBtn.setAttribute("aria-expanded", String(open));
   }
@@ -792,16 +999,21 @@ class KigumiShell extends HTMLElement {
     } else if (userPop && !userPop.hidden) {
       this.#userMenu(false);
       userBtn.focus();
+    } else if (this.#bell?.isOpen) {
+      this.#bell.open(false);
+      this.#bell.btn.focus();
     } else if (frame?.classList.contains("open")) {
       this.#drawer(false);
       menu.focus();
     }
   }
 
-  // Closes the user menu on a click anywhere outside it.
+  // Closes the user menu or the bell on a click anywhere outside it.
   #outside(e) {
     const { user, userPop } = this.#root ?? {};
-    if (userPop && !userPop.hidden && !e.composedPath().includes(user)) this.#userMenu(false);
+    const path = e.composedPath();
+    if (userPop && !userPop.hidden && !path.includes(user)) this.#userMenu(false);
+    if (this.#bell?.isOpen && !path.includes(this.#bell.el)) this.#bell.open(false);
   }
 
   // Page helpers from kit.css: an open .k-menu closes on a click outside it or

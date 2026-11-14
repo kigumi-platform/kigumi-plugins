@@ -93,7 +93,7 @@ func renderFrom(files fs.FS, cfg config) (*assetSet, error) {
 	}
 	// The shell learns the branding images' URLs; the favicon defaults to the
 	// logo. Absent keys mean none.
-	shellConf := map[string]string{"title": cfg.Title}
+	shellConf := map[string]any{"title": cfg.Title}
 	images := map[string]*brandImage{"logo": cfg.logo, "logo-dark": cfg.logoDark, "favicon": cfg.favicon}
 	for key, name := range map[string]string{"logo": "logo", "logoDark": "logo-dark", "favicon": "favicon"} {
 		if images[name] != nil {
@@ -102,6 +102,9 @@ func renderFrom(files fs.FS, cfg config) (*assetSet, error) {
 	}
 	if cfg.favicon == nil && cfg.logo != nil {
 		shellConf["favicon"] = uiURL + "logo"
+	}
+	if cfg.Header != nil {
+		shellConf["header"] = cfg.Header
 	}
 	// json.Marshal escapes <, > and &, so the title cannot end a script block.
 	conf, err := json.Marshal(shellConf)

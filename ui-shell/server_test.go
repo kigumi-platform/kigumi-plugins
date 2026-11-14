@@ -140,6 +140,8 @@ func TestConfigDefaultsAndValidation(t *testing.T) {
 		`{"colors":{"secondary":"#12345g"}}`, `{"colors":{"header":"#1234"}}`, `{"colors":{"accent":"#123456"}}`,
 		`{"colors":"#123456"}`, `{"title":""}`,
 		`{"title":"` + strings.Repeat("a", 65) + `"}`, `{"nope":1}`, `not json`, `[]`, `null`, `{"title":5}`, `{} {}`,
+		`{"header":["inbox"]}`, `{"header":["notifications/Inbox"]}`, `{"header":["a/b","a/b"]}`, `{"header":"a/b"}`,
+		`{"header":[` + strings.Repeat(`"a/b",`, 16) + `"a/c"]}`,
 	}
 	for _, b := range bad {
 		rec := do(s, "PUT", "/_kigumi/config", b)
@@ -153,6 +155,25 @@ func TestConfigDefaultsAndValidation(t *testing.T) {
 	}
 	if rec := do(s, "PUT", "/_kigumi/config", `{"title":"`+strings.Repeat("a", 64)+`","colors":{"primary":"#AbCdEf"}}`); rec.Code != 204 {
 		t.Errorf("valid boundary config: %d %s", rec.Code, rec.Body)
+	}
+}
+
+func TestConfigHeader(t *testing.T) {
+	s := newTestServer(t)
+	if rec := do(s, "PUT", "/_kigumi/config", `{"header":["notifications/inbox","docs/help"]}`); rec.Code != 204 {
+		t.Fatal(rec.Code, rec.Body)
+	}
+	if body := do(s, "GET", "/_kigumi/cap/ui.v1/shell.js", "").Body.String(); !strings.Contains(body, `"header":["notifications/inbox","docs/help"]`) {
+		t.Error("header missing from the shell's config")
+	}
+	// An empty list hides every item, so it is kept; unset leaves them all.
+	do(s, "PUT", "/_kigumi/config", `{"header":[]}`)
+	if body := do(s, "GET", "/_kigumi/cap/ui.v1/shell.js", "").Body.String(); !strings.Contains(body, `"header":[]`) {
+		t.Error("empty header dropped")
+	}
+	do(s, "PUT", "/_kigumi/config", `{}`)
+	if body := do(s, "GET", "/_kigumi/cap/ui.v1/shell.js", "").Body.String(); !strings.Contains(body, `const CONFIG = {"title":"kigumi"};`) {
+		t.Error("unset header in the shell's config")
 	}
 }
 
