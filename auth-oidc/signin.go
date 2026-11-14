@@ -109,6 +109,19 @@ func (st *signinStore) get(handle string) (signin, bool) {
 	return s, true
 }
 
+// update replaces the sign-in of handle with s, while it is there.
+func (st *signinStore) update(handle string, s signin) {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if _, ok := st.m[handle]; !ok {
+		return
+	}
+	st.m[handle] = s
+	if err := st.saveLocked(); err != nil {
+		slog.Error("cannot save sign-ins", "err", err)
+	}
+}
+
 // remove deletes the sign-in of handle and returns it.
 func (st *signinStore) remove(handle string) (signin, bool) {
 	st.mu.Lock()

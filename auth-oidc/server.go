@@ -35,6 +35,9 @@ const (
 	// coreTimeout bounds each call to core.
 	coreTimeout          = 5 * time.Second
 	defaultTTL           = 12 * time.Hour
+	// defaultIdentityRefresh is how often, with lookup, an open session's
+	// user is taken anew from the provider.
+	defaultIdentityRefresh = time.Hour
 	defaultLabel         = "Sign in with SSO"
 	defaultIcon          = "key"
 	defaultUsernameClaim = "preferred_username"
@@ -79,6 +82,11 @@ type config struct {
 	// core who a user is now, so their API tokens stop once the provider
 	// no longer vouches for them.
 	Lookup bool
+	// IdentityRefresh is, with Lookup, how old what the plugin knows of a
+	// user may be before a session check takes it anew from the provider:
+	// so an open session loses a group the provider took away, and ends
+	// once the provider no longer vouches for the user. 0 for never.
+	IdentityRefresh time.Duration
 
 	// clientSecret is read from clientSecretFile. It is never logged and
 	// never leaves the plugin except to the token endpoint.
@@ -109,6 +117,7 @@ func parseConfig(raw []byte, baseURL string) (*config, error) {
 		PostLogoutRedirectURL *string `json:"postLogoutRedirectURL"`
 		SessionTTL            *string `json:"sessionTTL"`
 		Lookup                *bool   `json:"lookup"`
+		IdentityRefresh       *string `json:"identityRefresh"`
 	}
 	if !isJSONObject(raw) {
 		return nil, errors.New("invalid config: a JSON object is required")
@@ -237,9 +246,20 @@ func parseConfig(raw []byte, baseURL string) (*config, error) {
 	}
 	if in.Lookup != nil && *in.Lookup {
 		c.Lookup = true
+		c.IdentityRefresh = defaultIdentityRefresh
 		if !slices.Contains(c.Scopes, offlineAccess) {
 			c.Scopes = append(slices.Clone(c.Scopes), offlineAccess)
 		}
+	}
+	if in.IdentityRefresh != nil {
+		d, err := time.ParseDuration(*in.IdentityRefresh)
+		if err != nil || d != 0 && d < time.Minute {
+			return nil, fmt.Errorf("invalid identityRefresh %q: want a Go duration of at least 1m, such as 1h, or 0 for never", *in.IdentityRefresh)
+		}
+		if !c.Lookup {
+			return nil, errors.New("invalid identityRefresh: it needs lookup: true, which keeps the refresh tokens it uses")
+		}
+		c.IdentityRefresh = d
 	}
 	// The file last, so a config with a bad value does not touch the disk.
 	if in.ClientSecretFile != nil && *in.ClientSecretFile != "" {
@@ -299,6 +319,13 @@ type server struct {
 	permsOnce  sync.Once
 	seen       *seenLogouts
 	mux        *http.ServeMux
+	// refreshing serialises redeeming each user's refresh token, which the
+	// provider may rotate: two at once would spend one token twice.
+	refreshing keyedMutex
+	// retryAt is when a session check may ask the provider again about a
+	// user after it could not be asked, by user.
+	retryMu sync.Mutex
+	retryAt map[string]time.Time
 
 	mu  sync.RWMutex
 	cfg *config   // nil until configured
@@ -477,7 +504,8 @@ func (s *server) manifest() map[string]any {
 				"redirectURL":           str("Callback URL registered at the provider; default <KIGUMI_BASE_URL><mount>/callback"),
 				"postLogoutRedirectURL": str("Where the provider sends the browser after logout; default <KIGUMI_BASE_URL>/"),
 				"sessionTTL":            map[string]any{"type": "string", "default": "12h", "description": "Longest a session lasts, as a Go duration, e.g. 12h; core's auth.sessions policy may end it sooner"},
-				"lookup":                map[string]any{"type": "boolean", "default": false, "description": "Keep each user's refresh token (adds scope offline_access) to tell kigumi who a user is now, so their API tokens stop once the provider no longer vouches for them"},
+				"lookup":                map[string]any{"type": "boolean", "default": false, "description": "Keep each user's refresh token (adds scope offline_access) to tell kigumi who a user is now, so their API tokens stop once the provider no longer vouches for them, and open sessions follow the provider (identityRefresh)"},
+				"identityRefresh":       map[string]any{"type": "string", "default": "1h", "description": "With lookup, how old what kigumi knows of a signed-in user may be before it is taken anew from the provider, as a Go duration of at least 1m, or 0 for never: an open session loses groups the provider took away, takes new ones, and ends once the provider no longer vouches for the user"},
 			},
 		},
 	}
@@ -558,7 +586,10 @@ func (s *server) handleSession(w http.ResponseWriter, r *http.Request) {
 	}
 	var id *identity
 	if si, ok := s.signins.get(in.ExternalID); ok && in.Sub == "user:default/"+si.User {
-		id = &identity{Sub: si.User, Name: si.Name, Email: si.Email, Groups: si.Groups, IdPGroups: si.IdPGroups, IdPSubject: idpSubject(si.Subject)}
+		si, ok = s.followProvider(r.Context(), in.ExternalID, si)
+		if ok {
+			id = &identity{Sub: si.User, Name: si.Name, Email: si.Email, Groups: si.Groups, IdPGroups: si.IdPGroups, IdPSubject: idpSubject(si.Subject)}
+		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"identity": id})
 }

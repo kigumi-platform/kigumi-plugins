@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -193,63 +194,182 @@ func (s *server) handleUser(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"identity": nil})
 		return
 	}
-	g, rt, ok := s.grants.get(user)
-	if !cfg.Lookup || !ok {
+	if !cfg.Lookup {
 		writeJSON(w, http.StatusOK, map[string]any{"unknown": true})
 		return
 	}
-	unavailable := func(err error) {
+	who, res, err := s.refreshUser(r.Context(), cfg, idp, user, "", 0)
+	switch res {
+	case noGrant:
+		writeJSON(w, http.StatusOK, map[string]any{"unknown": true})
+	case gone:
+		writeJSON(w, http.StatusOK, map[string]any{"identity": nil})
+	case refreshFailed:
 		slog.WarnContext(r.Context(), "cannot ask the provider who a user is", "user", user, "err", err)
 		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": map[string]string{"code": "provider_unavailable", "message": "the sign-in provider cannot be asked now"}})
+	default:
+		writeJSON(w, http.StatusOK, map[string]any{"identity": who})
 	}
-	m, err := idp.metadata(r.Context())
+}
+
+// refreshResult is what refreshUser learnt of a user.
+type refreshResult int
+
+const (
+	refreshed     refreshResult = iota // who they are now
+	noGrant                            // the plugin keeps no refresh token for them
+	gone                               // the provider no longer vouches for them as this user; the grant is dropped
+	refreshFailed                      // the provider could not be asked
+)
+
+// refreshUser redeems user's refresh token: a provider that still issues
+// tokens vouches for them, and its refreshed ID token, when it sends one,
+// gives their name, email and groups now. A refused grant (invalid_grant:
+// removed, disabled, lapsed or revoked), an account that may no longer
+// sign in here, or one that signs in as another user now, is gone. With
+// subject, only a grant of that provider subject counts. With maxAge, a
+// grant updated within it is answered as it is, without asking.
+func (s *server) refreshUser(ctx context.Context, cfg *config, idp *provider, user, subject string, maxAge time.Duration) (identity, refreshResult, error) {
+	unlock := s.refreshing.lock(user)
+	defer unlock()
+	g, rt, ok := s.grants.get(user)
+	if !ok || subject != "" && g.Subject != subject {
+		return identity{}, noGrant, nil
+	}
+	who := identity{Sub: user, Name: g.Name, Email: g.Email, Groups: g.Groups, IdPGroups: g.IdPGroups, IdPSubject: idpSubject(g.Subject)}
+	if maxAge > 0 && s.now().Sub(g.Updated) < maxAge {
+		return who, refreshed, nil
+	}
+	m, err := idp.metadata(ctx)
 	if err != nil {
-		unavailable(err)
-		return
+		return identity{}, refreshFailed, err
 	}
-	tr, err := idp.refresh(r.Context(), m, cfg, rt)
+	tr, err := idp.refresh(ctx, m, cfg, rt)
 	switch {
 	case errors.Is(err, errInvalidGrant):
 		s.grants.remove(user)
-		slog.InfoContext(r.Context(), "the provider no longer vouches for a user", "user", user)
-		writeJSON(w, http.StatusOK, map[string]any{"identity": nil})
-		return
+		slog.InfoContext(ctx, "the provider no longer vouches for a user", "user", user)
+		return identity{}, gone, nil
 	case err != nil:
-		unavailable(err)
-		return
+		return identity{}, refreshFailed, err
 	}
-	who := identity{Sub: user, Name: g.Name, Email: g.Email, Groups: g.Groups, IdPGroups: g.IdPGroups, IdPSubject: idpSubject(g.Subject)}
 	if tr.IDToken != "" {
-		claims, err := idp.verifyRefreshedIDToken(r.Context(), m, cfg.ClientID, tr.IDToken, g.Subject)
+		claims, err := idp.verifyRefreshedIDToken(ctx, m, cfg.ClientID, tr.IDToken, g.Subject)
 		if err != nil {
-			unavailable(err)
-			return
+			return identity{}, refreshFailed, err
 		}
 		if ok, rule := cfg.admit(claims); !ok {
 			// The provider still vouches for the account, but it may no
 			// longer sign in here.
 			s.grants.remove(user)
-			slog.InfoContext(r.Context(), "a user's account may no longer sign in", "user", user, "rule", rule)
-			writeJSON(w, http.StatusOK, map[string]any{"identity": nil})
-			return
+			slog.InfoContext(ctx, "a user's account may no longer sign in", "user", user, "rule", rule)
+			return identity{}, gone, nil
 		}
 		if cfg.username(claims) != user {
 			// The account now signs in as another kigumi user.
 			s.grants.remove(user)
-			slog.InfoContext(r.Context(), "a user's account at the provider has another user name now", "user", user)
-			writeJSON(w, http.StatusOK, map[string]any{"identity": nil})
-			return
+			slog.InfoContext(ctx, "a user's account at the provider has another user name now", "user", user)
+			return identity{}, gone, nil
 		}
 		who.Name, who.Email = clean(claims.str("name")), clean(claims.str("email"))
 		if cfg.GroupsClaim != "" && claims.all[cfg.GroupsClaim] != nil {
-			who.Groups, who.IdPGroups = cfg.groupsOf(r.Context(), claims)
+			who.Groups, who.IdPGroups = cfg.groupsOf(ctx, claims)
 		}
 	}
 	if tr.RefreshToken != "" {
 		rt = tr.RefreshToken // the provider rotated it
 	}
 	if err := s.grants.put(user, g.Subject, rt, who); err != nil {
-		slog.ErrorContext(r.Context(), "cannot save grants", "err", err)
+		slog.ErrorContext(ctx, "cannot save grants", "err", err)
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"identity": who})
+	return who, refreshed, nil
+}
+
+// retryAfterFailure is how long session checks leave a user's provider
+// alone after it could not be asked about them.
+const retryAfterFailure = 5 * time.Minute
+
+// followProvider brings the sign-in of handle up to date with the provider,
+// when identityRefresh says what the plugin knows of its user is too old:
+// their name, email and groups now. ok is false when the provider no longer
+// vouches for the user; the sign-in is then dropped, which ends the session.
+// When the provider cannot be asked, the sign-in stands as it is.
+func (s *server) followProvider(ctx context.Context, handle string, si signin) (signin, bool) {
+	cfg, idp := s.current()
+	if cfg == nil || !cfg.Lookup || cfg.IdentityRefresh == 0 || !s.mayAsk(si.User) {
+		return si, true
+	}
+	who, res, err := s.refreshUser(ctx, cfg, idp, si.User, si.Subject, cfg.IdentityRefresh)
+	switch res {
+	case gone:
+		s.signins.remove(handle)
+		slog.InfoContext(ctx, "ended a session: the provider no longer vouches for its user", "user", si.User)
+		return signin{}, false
+	case refreshFailed:
+		s.askLater(si.User)
+		slog.WarnContext(ctx, "cannot ask the provider who a signed-in user is now; the session keeps what it had", "user", si.User, "err", err)
+	case refreshed:
+		if si.Name != who.Name || si.Email != who.Email || !slices.Equal(si.Groups, who.Groups) || !slices.Equal(si.IdPGroups, who.IdPGroups) {
+			si.Name, si.Email, si.Groups, si.IdPGroups = who.Name, who.Email, who.Groups, who.IdPGroups
+			s.signins.update(handle, si)
+		}
+	}
+	return si, true
+}
+
+// mayAsk reports whether a session check may ask the provider about user:
+// not within retryAfterFailure of a failed ask.
+func (s *server) mayAsk(user string) bool {
+	s.retryMu.Lock()
+	defer s.retryMu.Unlock()
+	at, ok := s.retryAt[user]
+	if ok && s.now().Before(at) {
+		return false
+	}
+	delete(s.retryAt, user)
+	return true
+}
+
+func (s *server) askLater(user string) {
+	s.retryMu.Lock()
+	defer s.retryMu.Unlock()
+	if s.retryAt == nil {
+		s.retryAt = map[string]time.Time{}
+	}
+	s.retryAt[user] = s.now().Add(retryAfterFailure)
+}
+
+// keyedMutex is a mutex per key; the zero value is ready.
+type keyedMutex struct {
+	mu    sync.Mutex
+	locks map[string]*keyedLock
+}
+
+type keyedLock struct {
+	sync.Mutex
+	users int
+}
+
+// lock locks key and answers the function that unlocks it.
+func (k *keyedMutex) lock(key string) (unlock func()) {
+	k.mu.Lock()
+	if k.locks == nil {
+		k.locks = map[string]*keyedLock{}
+	}
+	l := k.locks[key]
+	if l == nil {
+		l = &keyedLock{}
+		k.locks[key] = l
+	}
+	l.users++
+	k.mu.Unlock()
+	l.Lock()
+	return func() {
+		l.Unlock()
+		k.mu.Lock()
+		if l.users--; l.users == 0 {
+			delete(k.locks, key)
+		}
+		k.mu.Unlock()
+	}
 }

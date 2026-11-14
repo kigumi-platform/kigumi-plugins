@@ -1,9 +1,12 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 )
 
 // The groups claim is handed over in the sign-in, the session check and the
@@ -70,4 +73,109 @@ func TestGroups(t *testing.T) {
 			}
 		}
 	})
+}
+
+// With lookup, a session check takes the user anew from the provider once
+// what the plugin knows is older than identityRefresh: groups the provider
+// took away go, and a user it no longer vouches for is signed out.
+func TestSessionFollowsProvider(t *testing.T) {
+	const sub = "user:default/carol"
+	t.Run("groups and profile", func(t *testing.T) {
+		env := newTestEnv(t, map[string]any{"groups": map[string]any{"claim": "groups"}, "lookup": true})
+		h := env.handle(map[string]any{"groups": []any{"dev", "admins"}})
+		env.idp.setRefreshClaim("groups", []any{"dev"})
+		env.idp.setRefreshClaim("name", "Carol New")
+		if got := env.check(sub, h); !strings.Contains(got, `"idpGroups":["admins","dev"]`) {
+			t.Errorf("within identityRefresh: %s", got)
+		}
+		env.advance(time.Hour)
+		if got := env.check(sub, h); !strings.Contains(got, `"idpGroups":["dev"]`) || !strings.Contains(got, `"name":"Carol New"`) {
+			t.Errorf("after identityRefresh: %s", got)
+		}
+		// Kept, so the next check within identityRefresh does not ask again.
+		env.idp.setRefreshClaim("groups", []any{"ops"})
+		if got := env.check(sub, h); !strings.Contains(got, `"idpGroups":["dev"]`) {
+			t.Errorf("next check: %s", got)
+		}
+		// A user lookup (an API token's) brings the sessions along too.
+		env.lookup(sub)
+		if got := env.check(sub, h); !strings.Contains(got, `"idpGroups":["ops"]`) {
+			t.Errorf("after a lookup: %s", got)
+		}
+	})
+	t.Run("revoked", func(t *testing.T) {
+		env := newTestEnv(t, map[string]any{"lookup": true})
+		h := env.handle(nil)
+		env.idp.revokeAll()
+		env.advance(time.Hour)
+		if got := env.check(sub, h); got != nobody {
+			t.Fatalf("revoked: %s", got)
+		}
+		if got := env.check(sub, h); got != nobody {
+			t.Errorf("sign-in kept: %s", got)
+		}
+	})
+	t.Run("provider down", func(t *testing.T) {
+		env := newTestEnv(t, map[string]any{"lookup": true})
+		h := env.handle(nil)
+		env.idp.mu.Lock()
+		env.idp.refreshDown = true
+		env.idp.mu.Unlock()
+		env.advance(time.Hour)
+		if got := env.check(sub, h); got != carol {
+			t.Fatalf("down: %s", got)
+		}
+		// It is left alone for a while, then asked again.
+		env.idp.mu.Lock()
+		env.idp.refreshDown = false
+		env.idp.mu.Unlock()
+		env.idp.revokeAll()
+		if got := env.check(sub, h); got != carol {
+			t.Errorf("asked again at once: %s", got)
+		}
+		env.advance(retryAfterFailure)
+		if got := env.check(sub, h); got != nobody {
+			t.Errorf("after the pause: %s", got)
+		}
+	})
+	t.Run("off", func(t *testing.T) {
+		env := newTestEnv(t, map[string]any{"lookup": true, "identityRefresh": "0"})
+		h := env.handle(nil)
+		env.idp.revokeAll()
+		env.advance(time.Hour)
+		if got := env.check(sub, h); got != carol {
+			t.Errorf("%s", got)
+		}
+	})
+	t.Run("config", func(t *testing.T) {
+		s := newBareServer(t, testBase)
+		for _, bad := range []string{`"lookup":true,"identityRefresh":"30s"`, `"lookup":true,"identityRefresh":"soon"`, `"identityRefresh":"1h"`} {
+			if err := s.applyConfig([]byte(`{"issuer":"https://idp.example","clientId":"k",` + bad + `}`)); err == nil {
+				t.Errorf("%s accepted", bad)
+			}
+		}
+	})
+}
+
+// Two sessions of one user checked at once spend the rotated refresh token
+// once, not twice (which a provider takes as a replayed token).
+func TestRefreshSerialised(t *testing.T) {
+	env := newTestEnv(t, map[string]any{"lookup": true})
+	h1 := env.handle(nil)
+	h2 := env.handle(nil)
+	env.advance(time.Hour)
+	var wg sync.WaitGroup
+	got := make([]string, 2)
+	for i, h := range []string{h1, h2} {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			body, _ := json.Marshal(map[string]string{"sub": "user:default/carol", "externalId": h})
+			got[i] = strings.TrimSpace(env.doBody("POST", "/_kigumi/cap/auth.v1/session", string(body), nil).Body.String())
+		}()
+	}
+	wg.Wait()
+	if got[0] != carol || got[1] != carol {
+		t.Errorf("%q", got)
+	}
 }

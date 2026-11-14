@@ -64,7 +64,7 @@ config:
   emailDomains: [corp.example]  # verified email addresses in these domains only
 ```
 
-The rules are checked at every sign-in, and again whenever kigumi asks who a user is now (`lookup`): an account that no longer passes them loses its API tokens too.
+The rules are checked at every sign-in, and again whenever the plugin asks the provider who a user is now (`lookup`): an account that no longer passes them is signed out and loses its API tokens too.
 
 User names must be lowercase letters, digits, `.`, `_` and `-`, at most 63 characters, as kigumi names users. An email address or a user principal name is one only with `usernameDomains`, which takes its domain off: `carol@corp.example` is `carol`. With `usernameClaim: email` they are the `emailDomains`.
 
@@ -105,7 +105,7 @@ By default the plugin hands over no groups: with `auth.users: auth`, users have 
   ```
 - **`as: names`**. The groups that are kigumi group names (lowercase letters, digits, `.`, `_`, `-`) become the groups of that name, as `group:default/<name>`, or `<prefix>.<name>` with an identity prefix; others are dropped. For a provider whose group names you control, such as your own Keycloak or Dex.
 
-Groups are taken at sign-in, and again whenever kigumi asks who a user is now (`lookup`), so API tokens follow group changes. A provider that sends more than 500 groups, or leaves them out of the token as too many (Entra's group overage), hands over none; the plugin logs a warning. With `auth.users: catalog`, users with a `User` entity get its groups instead.
+Groups are taken at sign-in, and with `lookup` again from the provider while the user stays signed in (every `identityRefresh`) and whenever kigumi asks about an API token's owner, so open sessions and API tokens follow group changes. Without `lookup`, a session keeps the groups it signed in with. A provider that sends more than 500 groups, or leaves them out of the token as too many (Entra's group overage), hands over none; the plugin logs a warning. With `auth.users: catalog`, users with a `User` entity get its groups instead.
 
 ## Configuration
 
@@ -123,7 +123,8 @@ Groups are taken at sign-in, and again whenever kigumi asks who a user is now (`
 | `label` | `Sign in with SSO` | Button text on the sign-in page |
 | `icon` | `key` | Button [icon](../ui-shell/docs/plugin-pages.md#icons) |
 | `sessionTTL` | `12h` | Longest a session lasts. kigumi's `auth.sessions` policy can end it sooner |
-| `lookup` | `false` | Keep each user's refresh token, so kigumi can ask who a user is now for their API tokens (see below). Adds the `offline_access` scope |
+| `lookup` | `false` | Keep each user's refresh token, so open sessions and API tokens follow the provider (see below). Adds the `offline_access` scope |
+| `identityRefresh` | `1h` | With `lookup`: how old what kigumi knows of a signed-in user may be before it is taken anew from the provider, at least `1m`, or `0` for never |
 | `redirectURL` | `<baseUrl>/oidc/callback` | Callback URL, if it must differ |
 | `postLogoutRedirectURL` | `<baseUrl>/` | Where the provider sends users after sign-out |
 
@@ -144,13 +145,15 @@ make build
 make test     # runs the whole flow against a fake provider
 ```
 
-## API tokens of users who leave
+## Users who change or leave
 
-An API token acts as a user who signed in earlier, so kigumi needs to know whether that user still exists at your provider. OpenID Connect has no standard call for that. With `lookup: true` the plugin keeps the refresh token of each user's latest sign-in, sealed with a key in `grants.key` in its data directory. When kigumi asks about a token's owner (at most hourly, `auth.credentials.ownerRefresh`), the plugin redeems it:
+A session and an API token both act on what the provider said of a user earlier, so kigumi needs to know whether that user still exists at your provider and is still in the same groups. OpenID Connect has no standard call for that. With `lookup: true` the plugin keeps the refresh token of each user's latest sign-in, sealed with a key in `grants.key` in its data directory, and redeems it when what it knows of the user is older than `identityRefresh` (`1h`) at a session check, which kigumi makes every minute, and when kigumi asks about an API token's owner (at most hourly, `auth.credentials.ownerRefresh`):
 
-- The provider issues new tokens: the user is still active. Their name and email from the new ID token apply.
-- The provider refuses it (`invalid_grant`), because the user was disabled or removed, or the grant lapsed or was revoked: their API tokens stop until they sign in again.
-- The provider is down: kigumi keeps what it knew.
+- The provider issues new tokens: the user is still active. Their name, email and groups from the new ID token apply to their open sessions and their API tokens; a provider that sends no ID token on refresh leaves them as they were.
+- The provider refuses it (`invalid_grant`), because the user was disabled or removed, or the grant lapsed or was revoked; or the account no longer passes the sign-in rules, or signs in as another user now: their sessions end and their API tokens stop until they sign in again.
+- The provider is down: kigumi keeps what it knew, and the plugin asks again about that user after 5 minutes.
+
+So a user removed from a group at the provider loses it in kigumi within `identityRefresh`, without signing out. Back-channel logout, where the provider supports it, ends sessions at once.
 
 The refresh token is used for nothing else and never leaves the plugin except to the provider's token endpoint. Allow refresh tokens (`offline_access`) for kigumi's client at the provider. Without `lookup`, or for a user with no refresh token, the plugin answers that it cannot tell, and their tokens stop 30 days after they were last seen signed in (`auth.credentials.ownerMaxIdle`).
 
