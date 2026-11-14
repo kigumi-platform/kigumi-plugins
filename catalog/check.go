@@ -1,0 +1,179 @@
+package main
+
+import (
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"strings"
+	"sync"
+
+	"gopkg.in/yaml.v3"
+
+	catalogspec "kigumi.sadman.xyz/kigumi/spec/catalog"
+)
+
+// catalog.v1 checkFiles: what entity files would load as against the live
+// catalog, read as from a curated source. Nothing is stored.
+
+const (
+	maxCheckBody  = 1 << 20
+	maxCheckFiles = 100
+	maxCheckName  = 1024
+)
+
+type checkFile struct {
+	Name    string `json:"name"`
+	Content string `json:"content"`
+}
+
+type checkEntity struct {
+	Ref      string         `json:"ref"`
+	File     string         `json:"file"`
+	Line     int            `json:"line"`
+	Existing *checkExisting `json:"existing,omitempty"`
+}
+
+// checkExisting is the catalog's entity by a checked ref; Source and Line
+// only for a caller who may read it.
+type checkExisting struct {
+	Source string `json:"source,omitempty"`
+	Line   int    `json:"line,omitempty"`
+}
+
+type checkProblem struct {
+	File     string `json:"file"`
+	Line     int    `json:"line"`
+	Severity string `json:"severity"`
+	Message  string `json:"message"`
+}
+
+// entitySchema checks documents against the entity contract.
+var entitySchema = sync.OnceValues(func() (*catalogspec.Schema, error) { return catalogspec.Compile() })
+
+func (s *server) handleCheck(w http.ResponseWriter, r *http.Request) {
+	x := s.ready(w)
+	if x == nil {
+		return
+	}
+	var in struct {
+		Files []checkFile `json:"files"`
+	}
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxCheckBody))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&in); err != nil {
+		var tooBig *http.MaxBytesError
+		if errors.As(err, &tooBig) {
+			writeError(w, http.StatusBadRequest, "bad_request", "the files are larger than 1 MiB together")
+			return
+		}
+		writeError(w, http.StatusBadRequest, "bad_request", "want {\"files\": [{\"name\", \"content\"}]}: "+err.Error())
+		return
+	}
+	if len(in.Files) == 0 || len(in.Files) > maxCheckFiles {
+		writeError(w, http.StatusBadRequest, "bad_request", "want 1 to 100 files")
+		return
+	}
+	for _, f := range in.Files {
+		if f.Name == "" || len(f.Name) > maxCheckName {
+			writeError(w, http.StatusBadRequest, "bad_request", "every file needs a name of at most 1024 bytes")
+			return
+		}
+	}
+	schema, err := entitySchema()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal", "cannot compile the entity contract")
+		return
+	}
+
+	type doc struct {
+		file string
+		line int
+		e    *Entity
+	}
+	var docs []doc
+	problems := []checkProblem{}
+	add := func(file string, line int, severity, msg string) {
+		problems = append(problems, checkProblem{file, line, severity, msg})
+	}
+	for _, f := range in.Files {
+		dec := yaml.NewDecoder(strings.NewReader(f.Content))
+		for {
+			var n yaml.Node
+			err := dec.Decode(&n)
+			if errors.Is(err, io.EOF) {
+				break
+			}
+			if err != nil {
+				add(f.Name, 0, "error", strings.TrimPrefix(err.Error(), "yaml: "))
+				break
+			}
+			if len(n.Content) == 0 {
+				continue
+			}
+			node := n.Content[0]
+			if node.Kind == yaml.ScalarNode && node.Tag == "!!null" {
+				continue // only comments, as catalog sources skip it
+			}
+			e, msgs := decodeEntity(node, x.extra)
+			for _, m := range msgs {
+				add(f.Name, node.Line, "error", m)
+			}
+			if e != nil {
+				docs = append(docs, doc{f.Name, node.Line, e})
+			}
+			if len(msgs) > 0 {
+				continue // the catalog's problems first, as kigumi catalog validate
+			}
+			var v any
+			if node.Decode(&v) == nil {
+				for _, p := range schema.Validate(v) {
+					add(f.Name, node.Line, "warning", p.String())
+				}
+			}
+		}
+	}
+
+	// Names given twice among the files; refs to entities neither in the
+	// files nor in the catalog.
+	out := []checkEntity{}
+	at := map[string]doc{}
+	var existing []*Entity
+	for _, d := range docs {
+		ref := d.e.Ref()
+		if first, dup := at[ref]; dup {
+			add(d.file, d.line, "error", "duplicate entity "+ref+", already defined in "+first.file+":"+itoa(first.line))
+			continue
+		}
+		at[ref] = d
+		ce := checkEntity{Ref: ref, File: d.file, Line: d.line}
+		// A curated file wins over a synced or observed definition, so
+		// only a curated one clashes.
+		if old := x.get(ref); old != nil && old.precedence == curated {
+			ce.Existing = &checkExisting{Source: old.Source, Line: old.Line}
+			existing = append(existing, old)
+		}
+		out = append(out, ce)
+	}
+	for _, d := range docs {
+		for _, l := range d.e.links {
+			if _, ok := at[l.target]; !ok && x.get(l.target) == nil {
+				add(d.file, d.line, "error", "spec."+l.field+" of "+d.e.Ref()+" refers to missing entity "+l.target)
+			}
+		}
+	}
+	// Of an entity the caller may not read, only that it exists.
+	if id := callerIdentity(r); id != "" && len(existing) > 0 {
+		rs, err := s.readable(r.Context(), id, x, existing, "")
+		if err != nil {
+			permissionUnavailable(w)
+			return
+		}
+		for i := range out {
+			if e := out[i].Existing; e != nil && !rs.can(x.get(out[i].Ref)) {
+				*e = checkExisting{}
+			}
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"entities": out, "problems": problems})
+}

@@ -26,6 +26,7 @@ type index struct {
 	entities []*Entity // sorted by kind, namespace, name
 	byRef    map[string]*Entity
 	problems []Problem // sorted by source, line, message
+	extra    []string  // the kinds loaded as well as the built-in ones
 }
 
 func (x *index) get(ref string) *Entity { return x.byRef[ref] }

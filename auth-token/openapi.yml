@@ -113,7 +113,9 @@ paths:
                   items: { type: string, pattern: "^(\\*|[a-z][a-z0-9-]{0,62}):(read|write)$", examples: ["catalog:read", "workflows:write", "*:read"] }
                   description: >
                     The plugins the token may call: `<plugin>:read` allows
-                    GET and HEAD, `<plugin>:write` anything; `*` is every
+                    GET and HEAD, and the capability operations kigumi's
+                    contracts mark as only reading, such as catalog.v1
+                    check; `<plugin>:write` anything; `*` is every
                     plugin and `core` kigumi's own API. kigumi refuses the
                     token anything else (403 insufficient_scope). Empty or
                     absent: every plugin. Fixed once made.

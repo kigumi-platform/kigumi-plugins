@@ -397,5 +397,7 @@ func buildFromSources(listErr string, sources []*sourceState, extra []string) *i
 			}
 		}
 	}
-	return buildIndex(ents, probs)
+	x := buildIndex(ents, probs)
+	x.extra = extra
+	return x
 }
