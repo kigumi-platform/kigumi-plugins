@@ -256,7 +256,9 @@ func (s *server) manifest() map[string]any {
 			"entry": "/",
 			"menu": []map[string]any{
 				{"label": "API tokens", "path": "/", "icon": "key", "order": 50},
-				{"label": "Service account tokens", "path": "/accounts", "icon": "key", "order": 51, "permission": s.accountPermission()},
+				// For every member of a team that owns an account, so all can
+				// revoke its tokens; making them is what the permission gates.
+				{"label": "Service account tokens", "path": "/accounts", "icon": "key", "order": 51},
 				{"label": "API tokens", "path": "/all", "section": "admin", "icon": "key", "order": 50, "permission": s.managePermission()},
 			},
 		},

@@ -27,7 +27,7 @@ func TestManifest(t *testing.T) {
 		t.Fatalf("%d %v", rec.Code, err)
 	}
 	if m.Name != defaultPluginName || m.Auth.Login == nil || *m.Auth.Login || !m.Auth.ServiceAccounts || len(m.UI.Menu) != 3 ||
-		m.UI.Menu[1].Permission != "auth-token.service-accounts.tokens" || m.UI.Menu[2].Permission != "auth-token.manage" {
+		m.UI.Menu[1].Permission != "" || m.UI.Menu[2].Permission != "auth-token.manage" {
 		t.Errorf("manifest %s", rec.Body)
 	}
 }

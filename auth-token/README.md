@@ -75,7 +75,7 @@ Without the key a token was made under, the token stops working. The plugin logs
 | Permission | Lets a user |
 |---|---|
 | `auth-token.create` | Make tokens. Without it a user keeps, renames and revokes the tokens they have, and the page says to ask an administrator |
-| `auth-token.service-accounts.tokens` | Make tokens for the service accounts your groups own. Without it a member still sees, renames and revokes their tokens. **Service account tokens** in the user menu shows only with it |
+| `auth-token.service-accounts.tokens` | Make tokens for the service accounts your groups own. Without it a member still sees, renames and revokes their tokens on **Service account tokens** in the user menu, which every signed-in user has, and the page says to ask an administrator |
 | `auth-token.manage` | See every user's tokens, and revoke any of them; make, see and revoke any service account's tokens. **API tokens** under Administration in the user menu opens this page |
 
 Without a `permission.v1` provider, everyone who signs in, except guests, has `auth-token.create` and `auth-token.service-accounts.tokens`, and nobody has `auth-token.manage`. With one, a user has what it grants: permission-rbac's starter set lets everyone make tokens (the `everyone-makes-tokens` binding); bind its `token-maker` role to some groups instead to limit who may. Taking `auth-token.create` away leaves existing tokens working; revoke them to end them.
