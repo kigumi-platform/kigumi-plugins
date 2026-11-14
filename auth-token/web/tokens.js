@@ -112,12 +112,31 @@ function lastUsed(it) {
       String(from.ip) + (ua ? " · " + ua : "")));
 }
 
+// ENDINGS name why a token ended.
+const ENDINGS = { revoked: "Revoked", leaked: "Reported leaked", expired: "Expired", unused: "Unused" };
+
+// ended says how a token ended: why, when and who revoked it.
+function ended(it) {
+  const e = it.ended, d = new Date(e.at);
+  const by = e.by ? " by " + String(e.by) : "";
+  return el("div", { class: "who" },
+    el("span", { class: "k-badge k-tone-danger", title: dtf.format(d) + by }, ENDINGS[e.reason] || String(e.reason)),
+    el("span", { class: "k-muted", title: dtf.format(d) }, relative(d) + by));
+}
+
+// expiry says when a token in force expires, or stops unless it is used
+// before, warning a week ahead; for an ended token, how it ended.
 function expiry(it) {
+  if (it.ended) return ended(it);
   const d = new Date(it.expires);
-  if (it.expired) return el("span", { class: "k-badge k-tone-danger", title: dtf.format(d) }, "Expired");
+  const idle = it.idleUntil ? new Date(it.idleUntil) : null;
+  if (idle && !isNaN(idle) && idle.getTime() - Date.now() < 7 * DAY) {
+    return el("span", { class: "k-badge k-tone-warning", title: "Unless it is used by " + dtf.format(idle) }, "Stops " + relative(idle) + " unless used");
+  }
   const soon = d.getTime() - Date.now() < 7 * DAY;
-  const t = when(it.expires, { rel: true });
-  return soon ? el("span", { class: "k-badge k-tone-warning", title: dtf.format(d) }, "Expires " + relative(d)) : t;
+  const t = soon ? el("span", { class: "k-badge k-tone-warning", title: dtf.format(d) }, "Expires " + relative(d)) : when(it.expires, { rel: true });
+  if (!idle || isNaN(idle)) return t;
+  return el("div", { class: "who" }, t, el("span", { class: "k-muted", title: dtf.format(idle) }, "Stops if unused until " + df.format(idle)));
 }
 
 async function revoke(it, reload) {
@@ -129,7 +148,8 @@ async function revoke(it, reload) {
   });
   if (!ok) return;
   const r = await api("DELETE", "/" + encodeURIComponent(it.id));
-  if (r.status !== 204 && r.status !== 404) { failed(r); return; }
+  // Not found or ended already: it does not work either way.
+  if (r.status !== 204 && r.status !== 404 && r.status !== 409) { failed(r); return; }
   shell.notify("Revoked " + label + ".", "ok");
   reload();
 }
@@ -181,7 +201,10 @@ function ownerActive(a) {
 function nameCell(it, reload) {
   const name = it.name ? el("span", {}, String(it.name)) : el("span", { class: "k-muted" }, "Unnamed");
   const badge = accessBadge(it);
-  if (ALL) return el("td", {}, el("div", { class: "name" }, name, badge));
+  // Who made it, when not its owner, as for a service account's token.
+  const maker = it.createdBy && it.owner && it.createdBy.sub !== it.owner.sub
+    ? el("span", { class: "k-muted" }, "Made by " + String(it.createdBy.name || it.createdBy.sub)) : null;
+  if (ALL || it.ended) return el("td", {}, el("div", { class: "name" }, name, badge), maker);
   const cell = el("td", {});
   const edit = el("button", { type: "button", class: "edit",
     "aria-label": it.name ? "Rename " + it.name : "Name this token",
@@ -225,8 +248,21 @@ function rename(it, cell, reload) {
   input.select();
 }
 
-// render shows items, after the rows already shown when more is set.
+// render shows items, after the rows already shown when more is set. On
+// the user's own page, ended tokens go to the closed Ended section.
 function render(items, reload, more = false) {
+  if (!ALL) {
+    const gone = items.filter((it) => it.ended);
+    items = items.filter((it) => !it.ended);
+    $("ended-box").hidden = gone.length === 0;
+    $("ended-count").textContent = String(gone.length);
+    $("ended").querySelector("tbody").replaceChildren(...gone.map((it) => el("tr", { "data-id": it.id },
+      nameCell(it, reload),
+      el("td", {}, el("code", {}, String(it.hint) + "…")),
+      el("td", {}, when(it.created)),
+      el("td", {}, ended(it)),
+      el("td", {}, lastUsed(it)))));
+  }
   const table = $("list"), status = $("status"), body = table.querySelector("tbody");
   const any = items.length > 0 || (more && body.rows.length > 0);
   table.hidden = !any;
@@ -242,7 +278,7 @@ function render(items, reload, more = false) {
     el("td", {}, when(it.created)),
     el("td", {}, expiry(it)),
     el("td", {}, lastUsed(it)),
-    el("td", { class: "k-actions" }, el("button", { type: "button", class: "secondary", onclick: () => revoke(it, reload) }, "Revoke")),
+    el("td", { class: "k-actions" }, it.ended ? null : el("button", { type: "button", class: "secondary", onclick: () => revoke(it, reload) }, "Revoke")),
   )));
 }
 
@@ -259,7 +295,10 @@ async function load(cursor) {
     const user = PARAMS.get("user");
     if (user) q.set("user", user);
     else q.set("all", "true");
-    for (const k of ["q", "status"]) if (PARAMS.get(k)) q.set(k, PARAMS.get(k));
+    if (PARAMS.get("q")) q.set("q", PARAMS.get("q"));
+    // Tokens in force unless the filter says ended, or any.
+    const status = PARAMS.get("status") || "active";
+    if (status !== "all") q.set("status", status);
     if (cursor) q.set("cursor", cursor);
     query = "?" + q;
   }
@@ -498,12 +537,13 @@ function setupLookup() {
     found.replaceChildren(
       el("dl", {},
         ...row("Owner", String(it.owner?.name ? it.owner.name + " (" + it.owner.sub + ")" : it.owner?.sub || "")),
+        ...(it.createdBy && it.createdBy.sub !== it.owner?.sub ? row("Made by", String(it.createdBy.name ? it.createdBy.name + " (" + it.createdBy.sub + ")" : it.createdBy.sub)) : []),
         ...row("Name", it.name ? String(it.name) : el("span", { class: "k-muted" }, "Unnamed")),
         ...row("Token", el("code", {}, String(it.hint) + "…")),
         ...row("Access", accessBadge(it) || "Full access"),
-        ...row("Expires", expiry(it)),
+        ...row(it.ended ? "Ended" : "Expires", expiry(it)),
         ...row("Last used", lastUsed(it))),
-      el("button", { type: "button", class: "danger", onclick: () => revoke(it, () => {
+      it.ended ? null : el("button", { type: "button", class: "danger", onclick: () => revoke(it, () => {
         found.hidden = true;
         form.reset();
         load();

@@ -21,17 +21,29 @@ const maxNameLen = 64
 
 // item is a token as the API shows it: never the token itself.
 type item struct {
-	ID          string     `json:"id"`
-	Name        string     `json:"name"`
-	Hint        string     `json:"hint"`
-	Created     time.Time  `json:"created"`
-	Expires     time.Time  `json:"expires"`
-	LastUsed    *time.Time `json:"lastUsed"`
-	LastFrom    *client    `json:"lastFrom,omitempty"` // where it was last used from, when known
-	Expired     bool       `json:"expired"`
-	Scopes      []string   `json:"scopes"`          // empty: every plugin
-	Permissions []string   `json:"permissions"`     // empty: every permission its owner has
-	Owner       *itemOwner `json:"owner,omitempty"` // in lists of other users' tokens
+	ID       string     `json:"id"`
+	Name     string     `json:"name"`
+	Hint     string     `json:"hint"`
+	Created  time.Time  `json:"created"`
+	Expires  time.Time  `json:"expires"`
+	LastUsed *time.Time `json:"lastUsed"`
+	LastFrom *client    `json:"lastFrom,omitempty"` // where it was last used from, when known
+	// IdleUntil is when a token in force stops unless it is used before,
+	// when that comes before it expires.
+	IdleUntil   *time.Time `json:"idleUntil,omitempty"`
+	Ended       *itemEnd   `json:"ended,omitempty"`     // how the token ended, when it has
+	Scopes      []string   `json:"scopes"`              // empty: every plugin
+	Permissions []string   `json:"permissions"`         // empty: every permission its owner has
+	Owner       *itemOwner `json:"owner,omitempty"`     // in lists of other users' tokens
+	CreatedBy   *itemOwner `json:"createdBy,omitempty"` // who made it, when known
+}
+
+// itemEnd is how a token ended: when, why (revoked, leaked, expired or
+// unused) and, when a user ended it, who.
+type itemEnd struct {
+	At     time.Time `json:"at"`
+	Reason string    `json:"reason"`
+	By     string    `json:"by,omitempty"`
 }
 
 type itemOwner struct {
@@ -45,8 +57,17 @@ type itemOwner struct {
 }
 
 func (s *server) item(r record, withOwner bool) item {
-	it := item{ID: r.ID, Name: r.Name, Hint: r.Hint, Created: r.Created, Expires: r.Expires, Expired: r.expired(s.now()),
+	it := item{ID: r.ID, Name: r.Name, Hint: r.Hint, Created: r.Created, Expires: r.Expires,
 		Scopes: orEmpty(r.Scopes), Permissions: orEmpty(r.Permissions)}
+	idle := s.maxIdle()
+	if e, ended := r.end(s.now(), idle); ended {
+		it.Ended = &itemEnd{At: e.At, Reason: e.Reason, By: e.By}
+	} else if at := r.idleAt(idle); idle > 0 && at.Before(r.Expires) {
+		it.IdleUntil = &at
+	}
+	if r.CreatedBy.Sub != "" {
+		it.CreatedBy = &itemOwner{Sub: r.CreatedBy.Sub, Name: r.CreatedBy.Name, Email: r.CreatedBy.Email}
+	}
 	if !r.LastUsed.IsZero() {
 		t := r.LastUsed
 		it.LastUsed = &t
@@ -59,6 +80,14 @@ func (s *server) item(r record, withOwner bool) item {
 		it.Owner = &itemOwner{Sub: r.Owner.Sub, Name: r.Owner.Name, Email: r.Owner.Email}
 	}
 	return it
+}
+
+// maxIdle is how long a token may go unused, 0 for ever.
+func (s *server) maxIdle() time.Duration {
+	if cfg := s.config(); cfg != nil {
+		return time.Duration(cfg.MaxIdleDays) * day
+	}
+	return 0
 }
 
 // orEmpty answers l, or an empty list for nil.
@@ -211,7 +240,7 @@ func (s *server) listTokens(w http.ResponseWriter, r *http.Request, c caller, cf
 	var pg listPage
 	if paged {
 		var ok bool
-		if pg, ok = readPage(w, q, s.now()); !ok {
+		if pg, ok = readPage(w, q, s.now(), s.maxIdle()); !ok {
 			return
 		}
 	}
@@ -358,7 +387,7 @@ func (s *server) createToken(w http.ResponseWriter, r *http.Request, c caller, c
 	}
 	now := s.now().UTC().Truncate(time.Second)
 	rec := &record{ID: id, Hint: tok[:hintLen], Name: name, Scopes: scopes, Permissions: perms, Owner: ownerOf(c.id),
-		Created: now, Expires: now.Add(time.Duration(days) * 24 * time.Hour)}
+		CreatedBy: ownerOf(c.id), Created: now, Expires: now.Add(time.Duration(days) * 24 * time.Hour)}
 	switch err := s.store.create(rec, tok, cfg.MaxPerUser); {
 	case errors.Is(err, errTooMany):
 		writeError(w, http.StatusConflict, "too_many_tokens", "you have "+strconv.Itoa(cfg.MaxPerUser)+" tokens already; revoke one first")
@@ -368,12 +397,12 @@ func (s *server) createToken(w http.ResponseWriter, r *http.Request, c caller, c
 		writeError(w, http.StatusInternalServerError, "internal", "cannot save the token")
 		return
 	}
-	slog.InfoContext(r.Context(), "API token created", "audit", true, "token", rec.ID, "name", rec.Name, "scopes", rec.Scopes, "permissions", rec.Permissions, "owner", rec.Owner.Sub, "expires", rec.Expires)
+	slog.InfoContext(r.Context(), "API token created", "audit", true, "token", rec.ID, "name", rec.Name, "scopes", rec.Scopes, "permissions", rec.Permissions, "owner", rec.Owner.Sub, "by", rec.CreatedBy.Sub, "expires", rec.Expires)
 	writeJSON(w, http.StatusCreated, map[string]any{"token": tok, "item": s.item(*rec, false)})
 }
 
-// revokeToken deletes a token of the caller's, or anyone's for those who
-// may manage tokens. Someone else's token is not found for other users.
+// revokeToken ends a token of the caller's, or anyone's for those who may
+// manage tokens. Someone else's token is not found for other users.
 func (s *server) revokeToken(w http.ResponseWriter, r *http.Request, c caller, id string) {
 	rec, ok := s.store.get(id)
 	if ok && rec.Owner.Sub != c.id.Sub {
@@ -388,14 +417,14 @@ func (s *server) revokeToken(w http.ResponseWriter, r *http.Request, c caller, i
 		writeError(w, http.StatusNotFound, "not_found", "no such token")
 		return
 	}
-	gone, err := s.store.revoke(func(r *record) bool { return r.ID == id })
+	gone, err := s.store.endTokens(func(r *record) bool { return r.ID == id }, endRevoked, c.id.Sub)
 	if err != nil {
 		slog.ErrorContext(r.Context(), "cannot save tokens", "err", err)
 		writeError(w, http.StatusInternalServerError, "internal", "cannot revoke the token")
 		return
 	}
 	if len(gone) == 0 {
-		writeError(w, http.StatusNotFound, "not_found", "no such token")
+		writeError(w, http.StatusConflict, "token_ended", "the token has ended already")
 		return
 	}
 	slog.InfoContext(r.Context(), "API token revoked", "audit", true, "token", id, "name", rec.Name, "owner", rec.Owner.Sub, "by", c.id.Sub)
@@ -424,6 +453,9 @@ func (s *server) renameToken(w http.ResponseWriter, r *http.Request, c caller, i
 	case errors.Is(err, errNotFound):
 		writeError(w, http.StatusNotFound, "not_found", "no such token")
 		return
+	case errors.Is(err, errEnded):
+		writeError(w, http.StatusConflict, "token_ended", "the token has ended; it cannot be renamed")
+		return
 	case err != nil:
 		slog.ErrorContext(r.Context(), "cannot save tokens", "err", err)
 		writeError(w, http.StatusInternalServerError, "internal", "cannot rename the token")
@@ -435,7 +467,7 @@ func (s *server) renameToken(w http.ResponseWriter, r *http.Request, c caller, i
 	writeJSON(w, http.StatusOK, s.item(rec, false))
 }
 
-// revokeUser deletes every token of ?user=<ref>: the caller's own, or
+// revokeUser ends every token in force of ?user=<ref>: the caller's own, or
 // anyone's for those who may manage tokens, as when someone leaves.
 func (s *server) revokeUser(w http.ResponseWriter, r *http.Request, c caller) {
 	user := r.URL.Query().Get("user")
@@ -454,7 +486,7 @@ func (s *server) revokeUser(w http.ResponseWriter, r *http.Request, c caller) {
 			return
 		}
 	}
-	gone, err := s.store.revoke(func(r *record) bool { return r.Owner.Sub == user })
+	gone, err := s.store.endTokens(func(r *record) bool { return r.Owner.Sub == user }, endRevoked, c.id.Sub)
 	if err != nil {
 		slog.ErrorContext(r.Context(), "cannot save tokens", "err", err)
 		writeError(w, http.StatusInternalServerError, "internal", "cannot revoke the tokens")
@@ -483,7 +515,7 @@ func (s *server) lookupToken(w http.ResponseWriter, r *http.Request, c caller) {
 		return
 	}
 	notFound := func() {
-		writeError(w, http.StatusNotFound, "not_found", "no such token: it was revoked, deleted after it expired, or not made here")
+		writeError(w, http.StatusNotFound, "not_found", "no such token: it ended more than "+strconv.Itoa(s.config().HistoryDays)+" days ago, or was not made here")
 	}
 	rec, ok := s.store.find(tok)
 	if !ok {
@@ -511,11 +543,12 @@ func (s *server) lookupToken(w http.ResponseWriter, r *http.Request, c caller) {
 // maxLeaked is how many tokens one leak report may name.
 const maxLeaked = 100
 
-// revokeLeaked answers POST /api<mount>/revoke: it revokes each token in
-// the body, for anyone who holds them, signed in or not, such as a secret
+// revokeLeaked answers POST /api<mount>/revoke: it ends each token in the
+// body, for anyone who holds them, signed in or not, such as a secret
 // scanner that found them in a repository. Holding a token is proof enough
 // to end it, and the call ends nothing else, so it needs no sign-in and no
-// same-origin check.
+// same-origin check. It answers how many it ended, and how many of the
+// others had ended already, so a scanner knows they are dealt with.
 func (s *server) revokeLeaked(w http.ResponseWriter, r *http.Request) {
 	if s.config() == nil {
 		writeError(w, http.StatusServiceUnavailable, "not_configured", "the plugin has not received its configuration yet")
@@ -544,7 +577,7 @@ func (s *server) revokeLeaked(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	gone, err := s.store.revoke(func(r *record) bool { return ids[r.ID] })
+	gone, err := s.store.endTokens(func(r *record) bool { return ids[r.ID] }, endLeaked, "")
 	if err != nil {
 		slog.ErrorContext(r.Context(), "cannot save tokens", "err", err)
 		writeError(w, http.StatusInternalServerError, "internal", "cannot revoke the tokens now; try again")
@@ -553,5 +586,5 @@ func (s *server) revokeLeaked(w http.ResponseWriter, r *http.Request) {
 	for _, rec := range gone {
 		slog.InfoContext(r.Context(), "API token revoked", "audit", true, "token", rec.ID, "name", rec.Name, "owner", rec.Owner.Sub, "by", "token holder", "reason", "reported leaked")
 	}
-	writeJSON(w, http.StatusOK, map[string]int{"revoked": len(gone)})
+	writeJSON(w, http.StatusOK, map[string]int{"revoked": len(gone), "alreadyEnded": len(ids) - len(gone)})
 }

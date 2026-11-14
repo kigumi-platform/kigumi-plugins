@@ -36,8 +36,8 @@ paths:
         - name: status
           in: query
           required: false
-          description: With all or user, only tokens in force (active) or expired ones.
-          schema: { type: string, enum: [active, expired] }
+          description: With all or user, only tokens in force (active) or ended ones (revoked, reported leaked, expired or unused).
+          schema: { type: string, enum: [active, ended] }
         - name: q
           in: query
           required: false
@@ -156,8 +156,9 @@ paths:
       operationId: revokeUserTokens
       summary: Revoke all of a user's tokens
       description: >
-        Revokes every token of `user`: the caller's own, or anyone's with
-        the plugin's `.manage` permission, as when someone leaves.
+        Revokes every token in force of `user`: the caller's own, or
+        anyone's with the plugin's `.manage` permission, as when someone
+        leaves. They stay listed as ended, revoked by the caller.
       parameters:
         - name: user
           in: query
@@ -218,7 +219,7 @@ paths:
       operationId: lookupToken
       summary: Find a token by its value
       description: >
-        Answers the token sent, expired or not, with its owner: one of the
+        Answers the token sent, ended or not, with its owner: one of the
         caller's, or anyone's with the plugin's `.manage` permission, as when
         a token is found leaked. Another user's token is not found for
         others. The token goes in the body to keep it out of URLs and logs.
@@ -259,6 +260,8 @@ paths:
         any origin, such as a secret scanner that found them in a
         repository. Holding a token is proof enough to end it, and this ends
         nothing else. Values that are not tokens of this site are skipped.
+        Tokens that had ended already are counted apart, so a scanner knows
+        they are dealt with.
       security: []
       requestBody:
         required: true
@@ -276,14 +279,15 @@ paths:
                   items: { type: string }
       responses:
         "200":
-          description: How many tokens were revoked.
+          description: How many tokens were revoked, and how many of the others had ended already.
           content:
             application/json:
               schema:
                 type: object
-                required: [revoked]
+                required: [revoked, alreadyEnded]
                 properties:
                   revoked: { type: integer }
+                  alreadyEnded: { type: integer }
         "400":
           description: A malformed body, or no tokens or more than 100 (bad_request).
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
@@ -329,6 +333,9 @@ paths:
         "404":
           description: No such token of the caller's (not_found).
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "409":
+          description: The token has ended (token_ended).
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
         "415":
           description: The body is not JSON (unsupported_media_type).
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
@@ -340,7 +347,8 @@ paths:
       description: >
         Revokes one of the caller's tokens, or anyone's with the plugin's
         `.manage` permission; other users' tokens are not found for others.
-        Anything using it loses access at once.
+        Anything using it loses access at once. It stays listed as ended,
+        with who revoked it, for historyDays.
       parameters:
         - name: id
           in: path
@@ -352,6 +360,9 @@ paths:
         "403": { $ref: "#/components/responses/Error" }
         "404":
           description: No such token (not_found).
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "409":
+          description: The token has ended already (token_ended).
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
         "500": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }
@@ -375,7 +386,7 @@ components:
             message: { type: string }
     Token:
       type: object
-      required: [id, name, hint, created, expires, lastUsed, expired, scopes, permissions]
+      required: [id, name, hint, created, expires, lastUsed, scopes, permissions]
       properties:
         id: { type: string }
         name: { type: string, description: Empty when it has none. }
@@ -390,12 +401,43 @@ components:
           type: object
           description: >
             Where it was last used from, as core saw it: absent when never
-            used or not known. Behind a proxy the address is the proxy's.
+            used, not known, or the token ended. The address is the client's,
+            past core's server.trustedProxies.
           required: [ip]
           properties:
             ip: { type: string, examples: [192.0.2.7] }
             userAgent: { type: string, maxLength: 256, examples: [curl/8.5.0] }
-        expired: { type: boolean, description: Expired tokens stay listed for 30 days. }
+        idleUntil:
+          type: string
+          format: date-time
+          description: >
+            For a token in force: when it stops unless used before
+            (maxIdleDays after its last use, or after it was made), when that
+            comes before it expires.
+        ended:
+          type: object
+          description: >
+            How the token ended, when it has: it never works again, and stays
+            listed for historyDays from then.
+          required: [at, reason]
+          properties:
+            at: { type: string, format: date-time }
+            reason:
+              type: string
+              enum: [revoked, leaked, expired, unused]
+              description: >
+                revoked by its owner or an administrator (by), reported
+                leaked by whoever held it, expired, or unused for
+                maxIdleDays.
+            by: { type: string, description: The user who revoked it., examples: ["user:default/alice"] }
+        createdBy:
+          type: object
+          description: The user who made the token.
+          required: [sub]
+          properties:
+            sub: { type: string }
+            name: { type: string }
+            email: { type: string }
         scopes: { type: array, items: { type: string }, description: "The plugins it may read or write; empty for every plugin." }
         permissions: { type: array, items: { type: string }, description: "The only permissions it may be allowed; empty for every permission its owner has." }
         owner:

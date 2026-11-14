@@ -6,7 +6,8 @@ Personal API tokens for [kigumi](https://kigumi.sadman.xyz/kigumi). People make 
 
 - **A token acts as its owner.** It can do what its owner may do, and no more. Every permission check applies as it does in the browser.
 - **Self-service.** Users make, rename and revoke tokens from **API tokens** in the user menu. Each token has an optional name and shows when it was made, when it expires and when and from where it was last used.
-- **Every token expires.** You set the longest a token may last. Expired tokens stay listed for 30 days, then are deleted.
+- **Every token ends.** You set the longest a token may last, and a token unused for 45 days stops too (`maxIdleDays`), so forgotten tokens die on their own.
+- **History.** A token that ended, revoked, reported leaked, expired or unused, stays listed for 90 days (`historyDays`) under **Ended**, with when, why and who revoked it, then is deleted. Every token also records who made it.
 - **Leak response.** Administrators paste a leaked token to see whose it is and revoke it; anyone holding tokens, such as a secret scanner, can revoke them without signing in. A fixed prefix and checksum make tokens easy to scan for. See [When a token leaks](#when-a-token-leaks).
 - **Limited tokens.** A token can have full access (all you may do), be read only, or be limited to some plugins (read, or read and write, each) and, with a permission plugin, to some of the permissions you hold. kigumi enforces both on every request: it refuses the token other plugins and changes where it may only read (`403 insufficient_scope`), and denies it every permission not on its list, in its own checks and in every plugin's. A token never does more than its owner may. Limits are fixed once the token is made; make a new one to change them. Use read-only tokens for dashboards and reports, and limited ones for CI jobs that touch one plugin.
 - **Shown once, stored as a keyed hash.** A token is shown only when it is made. Only its HMAC-SHA256, under a secret key kept apart from the tokens, is stored. Without the key, the token file cannot even confirm that a token found elsewhere is real.
@@ -39,7 +40,9 @@ The plugin's pages are at `/tokens/` (your tokens) and `/tokens/all` (everyone's
 |---|---|---|
 | `maxLifetimeDays` | `90` | The longest a token may last, in days, up to 366. Every token expires |
 | `defaultLifetimeDays` | `30` | How long a new token lasts unless its maker picks otherwise, in days. At most `maxLifetimeDays` |
-| `maxPerUser` | `20` | How many unexpired tokens one person may have, up to 100 |
+| `maxPerUser` | `20` | How many tokens in force one person may have, up to 100 |
+| `maxIdleDays` | `45` | A token unused this many days, or never used this long after it was made, stops for good, up to 366. `0` turns it off. 45 days follows the CIS control on dormant credentials; raise it for jobs that run less often |
+| `historyDays` | `90` | How many days an ended token stays listed, with why and by whom, before it is deleted, 1 to 366. The audit log keeps the full record |
 | `keyFile` | unset | File holding the secret key that tokens are hashed with: at least 32 bytes, such as the output of `openssl rand -hex 32`. Unset, the plugin makes `token.key` in its data directory on first start |
 | `previousKeyFiles` | `[]` | Key files used before `keyFile`, so tokens made under them keep working while you rotate (see [Rotating the key](#rotating-the-key)) |
 
@@ -79,7 +82,7 @@ Without a `permission.v1` provider, everyone who signs in, except guests, has `a
 
 A token can do what its owner may do now, within its scopes and its permission list, and nothing else. kigumi checks every request a token makes in this order; the first check that fails answers.
 
-1. **The token is in force.** It must be known, not revoked and not expired, or the answer is `401 unauthenticated`.
+1. **The token is in force.** It must be known and not ended (revoked, reported leaked, expired, or unused for `maxIdleDays`), or the answer is `401 unauthenticated`.
 2. **The owner is still active.** kigumi uses the owner's groups as it knows them now (see [Groups and leavers](#groups-and-leavers)). An owner not seen or confirmed for `auth.credentials.ownerMaxIdle`, or one their sign-in plugin no longer knows, gets `401 reauthentication_required`.
 3. **The rate limit.** Each token has its own budget under `server.rateLimit.user`; over it the answer is `429 rate_limited`.
 4. **Scopes.** The plugin serving the request must be in the token's scopes: `read` for GET and HEAD, and for the capability operations kigumi's contracts mark as only reading, such as `POST /api/_cap/catalog.v1/check`; `write` for anything else. `*` is every plugin, and `core` is kigumi's own API. Otherwise the answer is `403 insufficient_scope`. `/_kigumi/me` and the navigation always answer, so tools can tell who they are. A full-access token has no scopes and skips this check.
@@ -118,7 +121,7 @@ Either way, a token stops working (`401 reauthentication_required`) when its own
 Revoke it first, then find out what it did.
 
 - **The owner** revokes it on **API tokens**; the list shows each token's first characters (`kgm_7fQa…`) to tell it apart.
-- **An administrator** pastes it into **Found a leaked token?** on **API tokens** under Administration. It shows whose token it is, when and from where it was last used, and offers **Revoke**. Expired tokens are found too, for 30 days.
+- **An administrator** pastes it into **Found a leaked token?** on **API tokens** under Administration. It shows whose token it is, who made it, when and from where it was last used, and offers **Revoke**. Ended tokens are found too, for `historyDays`, with when, why and who ended them, so a leak report on a token already revoked says so.
 - **Anyone who holds it**, such as a secret scanner or someone who found it in a chat, revokes it without signing in:
 
   ```sh
@@ -126,7 +129,7 @@ Revoke it first, then find out what it did.
     -H 'Content-Type: application/json' -d '{"tokens":["kgm_..."]}'
   ```
 
-  The answer is `{"revoked": 1}`, or `0` when the token was not in force here. Up to 100 tokens per call. Holding a token is proof enough to end it, and the call ends nothing else.
+  The answer is `{"revoked": 1, "alreadyEnded": 0}`: how many it ended, and how many of the others had ended already. A token not made here counts in neither. Up to 100 tokens per call. Holding a token is proof enough to end it, and the call ends nothing else.
 
 Then search the logs for `audit=true` with the token's id: every revocation names who did it (`by`, `token holder` for this endpoint), and core's request logs show what the token called.
 
@@ -171,7 +174,8 @@ Wire the scanner's alert to the revoke endpoint above, so a leaked token is dead
 - Tokens are 190 random bits, so a keyed fast hash is enough. Slow password hashes such as bcrypt protect guessable secrets and add nothing here.
 - A token is shown in the browser once, and its page is never cached.
 - Making and revoking tokens works only from kigumi's own pages, checked by `Sec-Fetch-Site` or `Origin`, or from outside a browser.
-- The plugin logs every token made, renamed and revoked, with `audit=true`, the token's id and name (old and new for a rename), its owner and who acted. It never logs the token itself.
+- The plugin logs every token made, renamed, revoked and ended unused, with `audit=true`, the token's id and name (old and new for a rename), its owner and who acted. It never logs the token itself.
+- An ended token keeps its hash, so a leak report can say it ended, but never works again. Where it was last used from is forgotten when it ends.
 - Last use is recorded to the minute and saved every minute, with the address and User-Agent it came from, as core saw them. The list shows them, so an owner can spot a token used from somewhere unexpected. Behind a proxy, list it in core's `server.trustedProxies`, or the address is the proxy's. The address is personal data; it is kept only for the last use and goes when the token does.
 - kigumi rate-limits each token on its own (core's `server.rateLimit.user`), apart from its owner's browser, so a runaway script gets `429 rate_limited` without locking its owner out.
 - For CI, give each pipeline its own named token with a short lifetime. Make it read only when it only reads.

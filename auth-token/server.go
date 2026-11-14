@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/netip"
 	"strings"
@@ -33,14 +34,20 @@ const (
 	defaultMaxLifetimeDays     = 90
 	defaultDefaultLifetimeDays = 30
 	defaultMaxPerUser          = 20
+	defaultMaxIdleDays         = 45
+	defaultHistoryDays         = 90
 	maxLifetimeLimit           = 366 // a year, even across 29 February
 	maxPerUserLimit            = 100
+
+	day = 24 * time.Hour
 )
 
 type config struct {
 	MaxLifetimeDays     int
 	DefaultLifetimeDays int
 	MaxPerUser          int
+	MaxIdleDays         int // a token unused this long stops; 0 never
+	HistoryDays         int // an ended token is listed this long
 	KeyFile             string
 	PreviousKeyFiles    []string
 }
@@ -128,6 +135,8 @@ func parseConfig(raw []byte) (*config, error) {
 		MaxLifetimeDays     *int     `json:"maxLifetimeDays"`
 		DefaultLifetimeDays *int     `json:"defaultLifetimeDays"`
 		MaxPerUser          *int     `json:"maxPerUser"`
+		MaxIdleDays         *int     `json:"maxIdleDays"`
+		HistoryDays         *int     `json:"historyDays"`
 		KeyFile             string   `json:"keyFile"`
 		PreviousKeyFiles    []string `json:"previousKeyFiles"`
 	}
@@ -140,7 +149,13 @@ func parseConfig(raw []byte) (*config, error) {
 		return nil, errors.New("invalid config: trailing data")
 	}
 	c := &config{MaxLifetimeDays: defaultMaxLifetimeDays, DefaultLifetimeDays: defaultDefaultLifetimeDays, MaxPerUser: defaultMaxPerUser,
-		KeyFile: in.KeyFile, PreviousKeyFiles: in.PreviousKeyFiles}
+		MaxIdleDays: defaultMaxIdleDays, HistoryDays: defaultHistoryDays, KeyFile: in.KeyFile, PreviousKeyFiles: in.PreviousKeyFiles}
+	if in.MaxIdleDays != nil {
+		c.MaxIdleDays = *in.MaxIdleDays
+	}
+	if in.HistoryDays != nil {
+		c.HistoryDays = *in.HistoryDays
+	}
 	if in.MaxLifetimeDays != nil {
 		c.MaxLifetimeDays = *in.MaxLifetimeDays
 	}
@@ -159,6 +174,10 @@ func parseConfig(raw []byte) (*config, error) {
 		return nil, fmt.Errorf("invalid defaultLifetimeDays %d: want 1 to maxLifetimeDays (%d)", c.DefaultLifetimeDays, c.MaxLifetimeDays)
 	case c.MaxPerUser < 1 || c.MaxPerUser > maxPerUserLimit:
 		return nil, fmt.Errorf("invalid maxPerUser %d: want 1 to %d", c.MaxPerUser, maxPerUserLimit)
+	case c.MaxIdleDays < 0 || c.MaxIdleDays > maxLifetimeLimit:
+		return nil, fmt.Errorf("invalid maxIdleDays %d: want 0 (never) to %d", c.MaxIdleDays, maxLifetimeLimit)
+	case c.HistoryDays < 1 || c.HistoryDays > maxLifetimeLimit:
+		return nil, fmt.Errorf("invalid historyDays %d: want 1 to %d", c.HistoryDays, maxLifetimeLimit)
 	}
 	return c, nil
 }
@@ -175,6 +194,7 @@ func (s *server) applyConfig(raw []byte) error {
 		return err
 	}
 	s.store.setKeys(keys)
+	s.store.setLimits(time.Duration(c.MaxIdleDays)*day, time.Duration(c.HistoryDays)*day)
 	s.mu.Lock()
 	s.cfg = c
 	s.mu.Unlock()
@@ -256,7 +276,11 @@ func (s *server) manifest() map[string]any {
 				"defaultLifetimeDays": map[string]any{"type": "integer", "minimum": 1, "maximum": maxLifetimeLimit, "default": defaultDefaultLifetimeDays,
 					"description": "How long a new token lasts unless its maker chooses otherwise, in days; at most maxLifetimeDays"},
 				"maxPerUser": map[string]any{"type": "integer", "minimum": 1, "maximum": maxPerUserLimit, "default": defaultMaxPerUser,
-					"description": "How many unexpired tokens one user may have"},
+					"description": "How many tokens in force one user may have"},
+				"maxIdleDays": map[string]any{"type": "integer", "minimum": 0, "maximum": maxLifetimeLimit, "default": defaultMaxIdleDays,
+					"description": "A token unused this many days, or never used this long after it was made, stops for good; 0 for never"},
+				"historyDays": map[string]any{"type": "integer", "minimum": 1, "maximum": maxLifetimeLimit, "default": defaultHistoryDays,
+					"description": "How many days an ended token (revoked, reported leaked, expired or unused) stays listed, with why and by whom, before it is deleted"},
 				"keyFile": map[string]any{"type": "string",
 					"description": "File holding the secret key tokens are hashed with (HMAC-SHA256), at least 32 bytes, such as a mounted secret; unset, a key the plugin makes in its data directory"},
 				"previousKeyFiles": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "default": []string{},
@@ -337,22 +361,27 @@ func cleanClient(ip, ua string) client {
 	return client{IP: addr.Unmap().String(), UserAgent: ua}
 }
 
-// run writes last use down and deletes long-expired tokens every interval
-// until ctx ends, then writes last use down a final time.
+// run writes last use down, ends unused tokens and deletes those that
+// ended long ago every interval until ctx ends, then sweeps a final time.
 func (s *server) run(ctx context.Context, interval time.Duration, logf func(error)) {
 	t := time.NewTicker(interval)
 	defer t.Stop()
+	sweep := func() {
+		unused, err := s.store.sweep()
+		for _, rec := range unused {
+			slog.Info("API token ended", "audit", true, "token", rec.ID, "name", rec.Name, "owner", rec.Owner.Sub, "reason", endUnused, "lastUsed", rec.LastUsed)
+		}
+		if err != nil {
+			logf(err)
+		}
+	}
 	for {
 		select {
 		case <-ctx.Done():
-			if err := s.store.sweep(); err != nil {
-				logf(err)
-			}
+			sweep()
 			return
 		case <-t.C:
-			if err := s.store.sweep(); err != nil {
-				logf(err)
-			}
+			sweep()
 		}
 	}
 }

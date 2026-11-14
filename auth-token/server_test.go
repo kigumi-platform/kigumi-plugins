@@ -53,6 +53,10 @@ func TestConfig(t *testing.T) {
 		{raw: `{"maxLifetimeDays":400}`, wantErr: "maxLifetimeDays"},
 		{raw: `{"maxLifetimeDays":30,"defaultLifetimeDays":60}`, wantErr: "defaultLifetimeDays"},
 		{raw: `{"maxPerUser":0}`, wantErr: "maxPerUser"},
+		{raw: `{"maxIdleDays":-1}`, wantErr: "maxIdleDays"},
+		{raw: `{"maxIdleDays":367}`, wantErr: "maxIdleDays"},
+		{raw: `{"historyDays":0}`, wantErr: "historyDays"},
+		{raw: `{"historyDays":367}`, wantErr: "historyDays"},
 		{raw: `{"bogus":1}`, wantErr: "unknown field"},
 	}
 	for _, tt := range tests {

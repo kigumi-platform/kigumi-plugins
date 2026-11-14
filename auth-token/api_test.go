@@ -45,7 +45,8 @@ func TestCreateAndList(t *testing.T) {
 	if newest.Name != "" || !newest.Expires.Equal(newest.Created.Add(30*24*time.Hour)) || newest.LastUsed != nil || newest.Owner != nil {
 		t.Errorf("default token %+v", newest)
 	}
-	if ci.ID != id || ci.Name != "CI deploy" || ci.Hint != tok[:hintLen] || !ci.Expires.Equal(ci.Created.Add(7*24*time.Hour)) || ci.Expired {
+	if ci.ID != id || ci.Name != "CI deploy" || ci.Hint != tok[:hintLen] || !ci.Expires.Equal(ci.Created.Add(7*24*time.Hour)) || ci.Ended != nil ||
+		ci.CreatedBy == nil || ci.CreatedBy.Sub != "user:default/alice" {
 		t.Errorf("named token %+v", ci)
 	}
 
@@ -57,8 +58,8 @@ func TestCreateAndList(t *testing.T) {
 
 	g.now = g.now.Add(8 * 24 * time.Hour)
 	items, _ = listOf(t, g, "/api/tokens/tokens", alice)
-	if !items[1].Expired || items[0].Expired {
-		t.Errorf("expired flags %+v", items)
+	if e := items[1].Ended; e == nil || e.Reason != endExpired || !e.At.Equal(items[1].Expires) || items[0].Ended != nil {
+		t.Errorf("ended %+v", items)
 	}
 
 	// The token is in the answer only once, and never on disk.
@@ -162,8 +163,13 @@ func TestRevoke(t *testing.T) {
 	if got := g.authenticate("Bearer " + tok); got != "" {
 		t.Errorf("revoked token recognised as %q", got)
 	}
-	if rec := g.do("DELETE", "/api/tokens/tokens/"+id, "", &alice, nil); rec.Code != http.StatusNotFound {
-		t.Errorf("again: %d", rec.Code)
+	if rec := g.do("DELETE", "/api/tokens/tokens/"+id, "", &alice, nil); rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "token_ended") {
+		t.Errorf("again: %d %s", rec.Code, rec.Body)
+	}
+	// The revoked token stays listed, ended, with who ended it.
+	items, _ := listOf(t, g, "/api/tokens/tokens", alice)
+	if len(items) != 1 || items[0].Ended == nil || items[0].Ended.Reason != endRevoked || items[0].Ended.By != "user:default/alice" {
+		t.Errorf("revoked token listed as %+v", items)
 	}
 	if rec := g.do("PUT", "/api/tokens/tokens/"+id, "", &alice, nil); rec.Code != http.StatusMethodNotAllowed || rec.Header().Get("Allow") != "PATCH, DELETE" {
 		t.Errorf("PUT: %d %v", rec.Code, rec.Header())
@@ -490,9 +496,9 @@ func TestLookup(t *testing.T) {
 	if rec := look(alice, other); rec.Code != http.StatusNotFound {
 		t.Errorf("unknown: %d", rec.Code)
 	}
-	// Expired tokens are found too.
+	// Ended tokens are found too.
 	g.now = g.now.Add(40 * 24 * time.Hour)
-	if rec := look(alice, tok); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"expired":true`) {
+	if rec := look(alice, tok); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"ended":{`) {
 		t.Errorf("expired: %d %s", rec.Code, rec.Body)
 	}
 	if rec := g.do("POST", "/api/tokens/tokens/lookup", `{"token":"`+tok+`"}`, &alice, map[string]string{"Sec-Fetch-Site": "cross-site"}); rec.Code != http.StatusForbidden {
@@ -515,8 +521,19 @@ func TestRevokeLeaked(t *testing.T) {
 	if g.authenticate("Bearer "+a) != "" || g.authenticate("Bearer "+b) != "" || g.authenticate("Bearer "+keep) != bob.sub {
 		t.Error("wrong tokens revoked")
 	}
-	if rec := g.do("POST", "/api/tokens/revoke", string(body), nil, nil); !strings.Contains(rec.Body.String(), `"revoked":0`) {
+	// A report on tokens already ended says so.
+	if rec := g.do("POST", "/api/tokens/revoke", string(body), nil, nil); !strings.Contains(rec.Body.String(), `"revoked":0`) || !strings.Contains(rec.Body.String(), `"alreadyEnded":2`) {
 		t.Errorf("again: %s", rec.Body)
+	}
+	items, _ := listOf(t, g, "/api/tokens/tokens", bob)
+	ended := 0
+	for _, it := range items {
+		if e := it.Ended; e != nil && e.Reason == endLeaked && e.By == "" {
+			ended++
+		}
+	}
+	if len(items) != 2 || ended != 1 {
+		t.Errorf("leaked token listed as %+v", items)
 	}
 	many, _ := json.Marshal(map[string]any{"tokens": make([]string, maxLeaked+1)})
 	for b, code := range map[string]int{`{"tokens":[]}`: 400, string(many): 400, `{"tokens":"x"}`: 400} {
@@ -578,7 +595,7 @@ func TestListPages(t *testing.T) {
 		t.Errorf("q: %+v", items)
 	}
 	g.now = g.now.Add(5 * 24 * time.Hour) // deploy 0 has expired
-	if items, _, _ := get("&status=expired"); len(items) != 1 || items[0].Name != "deploy 0" {
+	if items, _, _ := get("&status=ended"); len(items) != 1 || items[0].Name != "deploy 0" {
 		t.Errorf("expired: %+v", items)
 	}
 	if items, _, _ := get("&status=active&q=deploy"); len(items) != 4 {
@@ -627,5 +644,87 @@ func TestRecentSignIn(t *testing.T) {
 	}
 	if rec := g.do("POST", "/api/tokens/tokens/lookup", `{"token":"`+tok+`"}`, &bob, nil); rec.Code != http.StatusOK {
 		t.Errorf("admin lookup, recent: %d %s", rec.Code, rec.Body)
+	}
+}
+
+// A token stops when unused for maxIdleDays, counted from when it was made
+// until it is first used; it ends for good, and ended tokens are listed
+// with why until historyDays have passed.
+func TestTokenLifecycle(t *testing.T) {
+	g := newRig(t)
+	if err := g.s.applyConfig([]byte(`{"maxIdleDays":10,"historyDays":20,"maxPerUser":2}`)); err != nil {
+		t.Fatal(err)
+	}
+	used, usedID := g.create(alice, `{"name":"used","expiresInDays":90}`)
+	unused, _ := g.create(alice, `{"name":"unused","expiresInDays":90}`)
+	short, _ := g.create(bob, `{"name":"short","expiresInDays":5}`)
+	items, _ := listOf(t, g, "/api/tokens/tokens", alice)
+	if it := items[0]; it.IdleUntil == nil || !it.IdleUntil.Equal(it.Created.Add(10*day)) || it.Ended != nil {
+		t.Errorf("idleUntil of a new token: %+v", it)
+	}
+	if items, _ := listOf(t, g, "/api/tokens/tokens", bob); items[0].IdleUntil != nil {
+		t.Error("idleUntil past expiry shown")
+	}
+
+	g.now = g.now.Add(9 * day)
+	if g.authenticate("Bearer "+used) != alice.sub {
+		t.Fatal("token in use refused")
+	}
+	g.now = g.now.Add(2 * day)
+	if g.authenticate("Bearer "+unused) != "" {
+		t.Error("unused token still works")
+	}
+	if g.authenticate("Bearer "+used) != alice.sub {
+		t.Error("used token stopped")
+	}
+	if g.authenticate("Bearer "+short) != "" {
+		t.Error("expired token works")
+	}
+	// An ended token no longer counts towards maxPerUser, and cannot be renamed.
+	g.create(alice, `{}`)
+	items, _ = listOf(t, g, "/api/tokens/tokens", alice)
+	var unusedItem item
+	for _, it := range items {
+		if it.Name == "unused" {
+			unusedItem = it
+		}
+	}
+	if e := unusedItem.Ended; e == nil || e.Reason != endUnused || !e.At.Equal(unusedItem.Created.Add(10*day)) {
+		t.Errorf("unused token %+v", unusedItem)
+	}
+	if rec := g.do("PATCH", "/api/tokens/tokens/"+unusedItem.ID, `{"name":"x"}`, &alice, nil); rec.Code != http.StatusConflict {
+		t.Errorf("rename ended: %d", rec.Code)
+	}
+	if items, _ := listOf(t, g, "/api/tokens/tokens", bob); items[0].Ended == nil || items[0].Ended.Reason != endExpired {
+		t.Errorf("expired token %+v", items[0])
+	}
+
+	// The sweep ends it for good: raising maxIdleDays does not bring it
+	// back.
+	if _, err := g.s.store.sweep(); err != nil {
+		t.Fatal(err)
+	}
+	if err := g.s.applyConfig([]byte(`{"maxIdleDays":0,"historyDays":20,"maxPerUser":2}`)); err != nil {
+		t.Fatal(err)
+	}
+	if g.authenticate("Bearer "+unused) != "" {
+		t.Error("unused token came back")
+	}
+
+	// Revoked, it forgets where it was used from; historyDays after it
+	// ended, it is gone, and a lookup no longer finds it.
+	if rec := g.do("DELETE", "/api/tokens/tokens/"+usedID, "", &alice, nil); rec.Code != http.StatusNoContent {
+		t.Fatalf("revoke: %d", rec.Code)
+	}
+	if r, _ := g.s.store.get(usedID); r.LastFrom != (client{}) || r.Ended.IsZero() {
+		t.Errorf("revoked record %+v", r)
+	}
+	g.now = g.now.Add(21 * day)
+	g.s.store.sweep()
+	if _, ok := g.s.store.get(usedID); ok {
+		t.Error("token kept past historyDays")
+	}
+	if rec := g.do("POST", "/api/tokens/tokens/lookup", `{"token":"`+used+`"}`, &alice, nil); rec.Code != http.StatusNotFound {
+		t.Errorf("lookup after history: %d", rec.Code)
 	}
 }

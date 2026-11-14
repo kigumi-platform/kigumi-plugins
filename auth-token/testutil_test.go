@@ -44,7 +44,7 @@ type fakeCore struct {
 	srv *httptest.Server
 	pub ed25519.PublicKey
 
-	mu    sync.Mutex
+	mu     sync.Mutex
 	perms  map[string]bool // "<sub> <permission>"
 	down   bool
 	active map[string]time.Time // users core knows active, and when

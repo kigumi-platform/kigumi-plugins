@@ -16,9 +16,6 @@ import (
 const (
 	tokensFileName = "tokens.json"
 	tokensVersion  = 1
-	// keepExpired is how long an expired token stays listed, so its owner
-	// sees it expired and what it was for, before it is deleted.
-	keepExpired = 30 * 24 * time.Hour
 	// usedEvery is how precisely last use is kept: a token's last use is
 	// written down at most this often, so busy tokens cost no writes.
 	usedEvery = time.Minute
@@ -28,6 +25,16 @@ var (
 	errTooMany  = errors.New("too many tokens")
 	errNoKey    = errors.New("no token key")
 	errNotFound = errors.New("no such token")
+	errEnded    = errors.New("the token has ended")
+)
+
+// Why a token ended. A token that ended is never in force again; it is
+// kept, without where it was last used from, for the history.
+const (
+	endRevoked = "revoked" // by its owner or an administrator (endedBy)
+	endLeaked  = "leaked"  // reported leaked by whoever held it
+	endExpired = "expired"
+	endUnused  = "unused" // not used for maxIdleDays
 )
 
 // owner is the user a token acts as. Name and email, as they were when the
@@ -48,13 +55,22 @@ type record struct {
 	Name string `json:"name,omitempty"`
 	// Scopes are the plugins the token may read or write, Permissions the
 	// only permissions it may be allowed; empty is no limit.
-	Scopes      []string  `json:"scopes,omitempty"`
-	Permissions []string  `json:"permissions,omitempty"`
-	Owner       owner     `json:"owner"`
-	Created     time.Time `json:"created"`
-	Expires     time.Time `json:"expires"`
-	LastUsed    time.Time `json:"lastUsed,omitzero"`
-	LastFrom    client    `json:"lastFrom,omitzero"` // where it was last used from
+	Scopes      []string `json:"scopes,omitempty"`
+	Permissions []string `json:"permissions,omitempty"`
+	Owner       owner    `json:"owner"`
+	// CreatedBy is the user who made the token: its owner, for a token of
+	// one's own.
+	CreatedBy owner     `json:"createdBy,omitzero"`
+	Created   time.Time `json:"created"`
+	Expires   time.Time `json:"expires"`
+	LastUsed  time.Time `json:"lastUsed,omitzero"`
+	LastFrom  client    `json:"lastFrom,omitzero"` // where it was last used from
+	// Ended is when the token was ended, why (EndReason) and by whom
+	// (EndedBy, a user ref, when a user did). An expired token, or one
+	// unused until a sweep notes it, has no Ended: end says.
+	Ended     time.Time `json:"ended,omitzero"`
+	EndReason string    `json:"endReason,omitempty"`
+	EndedBy   string    `json:"endedBy,omitempty"`
 }
 
 // client is where a request came from, as core reports it.
@@ -63,7 +79,36 @@ type client struct {
 	UserAgent string `json:"userAgent,omitempty"`
 }
 
-func (r *record) expired(now time.Time) bool { return !now.Before(r.Expires) }
+// ending is when, why and by whom a token ended or will end.
+type ending struct {
+	At     time.Time
+	Reason string
+	By     string
+}
+
+// end answers how r ended by now, when it has, with tokens stopping when
+// unused for maxIdle (0: never).
+func (r *record) end(now time.Time, maxIdle time.Duration) (ending, bool) {
+	switch {
+	case !r.Ended.IsZero():
+		return ending{r.Ended, r.EndReason, r.EndedBy}, true
+	case maxIdle > 0 && !now.Before(r.idleAt(maxIdle)) && r.idleAt(maxIdle).Before(r.Expires):
+		return ending{r.idleAt(maxIdle), endUnused, ""}, true
+	case !now.Before(r.Expires):
+		return ending{r.Expires, endExpired, ""}, true
+	}
+	return ending{}, false
+}
+
+// idleAt is when r stops unless used again: maxIdle after its last use, or
+// after it was made when it never was.
+func (r *record) idleAt(maxIdle time.Duration) time.Time {
+	last := r.LastUsed
+	if last.Before(r.Created) {
+		last = r.Created
+	}
+	return last.Add(maxIdle)
+}
 
 type tokenFile struct {
 	Version int       `json:"version"`
@@ -77,6 +122,11 @@ type store struct {
 	path string
 	now  func() time.Time
 
+	// maxIdle is how long a token may go unused (0: for ever), history how
+	// long an ended token is kept, from when it ended.
+	maxIdle time.Duration
+	history time.Duration
+
 	mu     sync.Mutex
 	keys   []hmacKey // the current key, then previous ones
 	byID   map[string]*record
@@ -89,7 +139,8 @@ func openStore(dir string) (*store, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
 	}
-	s := &store{path: filepath.Join(dir, tokensFileName), now: time.Now, byID: map[string]*record{}, byHash: map[string]*record{}}
+	s := &store{path: filepath.Join(dir, tokensFileName), now: time.Now, byID: map[string]*record{}, byHash: map[string]*record{},
+		history: defaultHistoryDays * day}
 	b, err := os.ReadFile(s.path)
 	if errors.Is(err, os.ErrNotExist) {
 		return s, nil
@@ -164,6 +215,17 @@ func (s *store) setKeys(keys []hmacKey) {
 	}
 }
 
+// setLimits sets how long a token may go unused and how long one is kept
+// after it ended.
+func (s *store) setLimits(maxIdle, history time.Duration) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.maxIdle, s.history = maxIdle, history
+}
+
+// ended answers how r ended, when it has; the caller holds mu.
+func (s *store) ended(r *record) (ending, bool) { return r.end(s.now(), s.maxIdle) }
+
 // use answers the token tok, when it is one in force, and notes its use,
 // from where when known. A token under a previous key is hashed again under
 // the current one.
@@ -177,7 +239,7 @@ func (s *store) use(tok string, from client) (record, bool) {
 		if !ok || r.Key != k.id {
 			continue
 		}
-		if r.expired(now) {
+		if _, ended := s.ended(r); ended {
 			return record{}, false
 		}
 		if i > 0 {
@@ -199,8 +261,8 @@ func (s *store) use(tok string, from client) (record, bool) {
 	return record{}, false
 }
 
-// find answers the record of the token tok, expired or not, without
-// noting a use.
+// find answers the record of the token tok, ended or not, without noting
+// a use.
 func (s *store) find(tok string) (record, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -224,7 +286,7 @@ func (s *store) create(r *record, tok string, max int) error {
 	now := s.now()
 	n := 0
 	for _, o := range s.byID {
-		if o.Owner.Sub == r.Owner.Sub && !o.expired(now) {
+		if _, ended := o.end(now, s.maxIdle); o.Owner.Sub == r.Owner.Sub && !ended {
 			n++
 		}
 	}
@@ -251,14 +313,17 @@ func (s *store) get(id string) (record, bool) {
 	return *r, true
 }
 
-// rename sets the name of token id, when owner owns it, and answers the
-// name it had and the token.
+// rename sets the name of token id, when owner owns it and it has not
+// ended, and answers the name it had and the token.
 func (s *store) rename(id, owner, name string) (string, record, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	r, ok := s.byID[id]
 	if !ok || r.Owner.Sub != owner {
 		return "", record{}, errNotFound
+	}
+	if _, ended := s.ended(r); ended {
+		return "", record{}, errEnded
 	}
 	old := r.Name
 	if old == name {
@@ -272,29 +337,31 @@ func (s *store) rename(id, owner, name string) (string, record, error) {
 	return old, *r, nil
 }
 
-// revoke deletes the tokens match selects and answers them.
-func (s *store) revoke(match func(*record) bool) ([]record, error) {
+// endTokens ends the tokens in force that match selects, for reason, by
+// user by ("" for none), and answers them as they were.
+func (s *store) endTokens(match func(*record) bool, reason, by string) ([]record, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	var gone []record
-	for id, r := range s.byID {
-		if match(r) {
-			gone = append(gone, *r)
-			delete(s.byID, id)
-			delete(s.byHash, r.Hash)
+	now := s.now().UTC().Truncate(time.Second)
+	var ended []*record
+	var was []record
+	for _, r := range s.byID {
+		if _, gone := s.ended(r); !gone && match(r) {
+			was = append(was, *r)
+			ended = append(ended, r)
+			r.Ended, r.EndReason, r.EndedBy, r.LastFrom = now, reason, by, client{}
 		}
 	}
-	if len(gone) == 0 {
+	if len(ended) == 0 {
 		return nil, nil
 	}
 	if err := s.save(); err != nil {
-		for i := range gone {
-			r := gone[i]
-			s.byID[r.ID], s.byHash[r.Hash] = &r, &r
+		for i, r := range ended {
+			*r = was[i]
 		}
 		return nil, err
 	}
-	return gone, nil
+	return was, nil
 }
 
 // list answers the tokens match selects, newest first.
@@ -316,14 +383,19 @@ func (s *store) list(match func(*record) bool) []record {
 	return out
 }
 
-// refresh updates the name and email of o.Sub's tokens to o's.
+// refresh updates the name and email of o.Sub's tokens, and of the tokens
+// o.Sub made, to o's.
 func (s *store) refresh(o owner) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	changed := false
 	for _, r := range s.byID {
-		if r.Owner.Sub == o.Sub && (r.Owner.Name != o.Name || r.Owner.Email != o.Email) {
+		if r.Owner.Sub == o.Sub && r.Owner != o {
 			r.Owner = o
+			changed = true
+		}
+		if r.CreatedBy.Sub == o.Sub && r.CreatedBy != o {
+			r.CreatedBy = o
 			changed = true
 		}
 	}
@@ -333,21 +405,35 @@ func (s *store) refresh(o owner) error {
 	return s.save()
 }
 
-// sweep deletes tokens that expired more than keepExpired ago and writes
-// last use down.
-func (s *store) sweep() error {
+// sweep ends tokens that went unused, so a later maxIdleDays does not
+// bring them back, forgets where ended tokens were last used from, deletes
+// those that ended more than history ago and writes last use down. It
+// answers the tokens it found unused, for the audit log.
+func (s *store) sweep() ([]record, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := s.now()
+	var unused []record
 	for id, r := range s.byID {
-		if now.Sub(r.Expires) > keepExpired {
+		e, ended := s.ended(r)
+		switch {
+		case !ended:
+			continue
+		case now.Sub(e.At) > s.history:
 			delete(s.byID, id)
 			delete(s.byHash, r.Hash)
-			s.dirty = true
+		case r.Ended.IsZero() && e.Reason == endUnused:
+			r.Ended, r.EndReason, r.LastFrom = e.At, endUnused, client{}
+			unused = append(unused, *r)
+		case r.LastFrom != client{}:
+			r.LastFrom = client{}
+		default:
+			continue
 		}
+		s.dirty = true
 	}
 	if !s.dirty {
-		return nil
+		return unused, nil
 	}
-	return s.save()
+	return unused, s.save()
 }

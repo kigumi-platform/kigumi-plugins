@@ -21,10 +21,11 @@ const (
 // where in their order to start.
 type listPage struct {
 	limit  int
-	status string // "", active or expired
+	status string // "", active or ended
 	q      string // lower-case text the name contains, or the token starts with
 	after  *cursor
 	now    time.Time
+	idle   time.Duration // maxIdleDays, for whether a token ended unused
 }
 
 // cursor is the last token of a page: the next page starts after it, so
@@ -35,12 +36,12 @@ type cursor struct {
 }
 
 // readPage reads limit, cursor, status and q, or writes why it cannot.
-func readPage(w http.ResponseWriter, q url.Values, now time.Time) (listPage, bool) {
+func readPage(w http.ResponseWriter, q url.Values, now time.Time, idle time.Duration) (listPage, bool) {
 	bad := func(msg string) (listPage, bool) {
 		writeError(w, http.StatusBadRequest, "bad_request", msg)
 		return listPage{}, false
 	}
-	p := listPage{limit: defaultPageSize, status: q.Get("status"), q: strings.ToLower(strings.TrimSpace(q.Get("q"))), now: now}
+	p := listPage{limit: defaultPageSize, status: q.Get("status"), q: strings.ToLower(strings.TrimSpace(q.Get("q"))), now: now, idle: idle}
 	if v := q.Get("limit"); v != "" {
 		n, err := strconv.Atoi(v)
 		if err != nil || n < 1 || n > maxPageSize {
@@ -48,8 +49,8 @@ func readPage(w http.ResponseWriter, q url.Values, now time.Time) (listPage, boo
 		}
 		p.limit = n
 	}
-	if p.status != "" && p.status != "active" && p.status != "expired" {
-		return bad("status is active or expired")
+	if p.status != "" && p.status != "active" && p.status != "ended" {
+		return bad("status is active or ended")
 	}
 	if len(p.q) > maxQueryLen {
 		return bad("q has at most " + strconv.Itoa(maxQueryLen) + " characters")
@@ -69,15 +70,8 @@ func readPage(w http.ResponseWriter, q url.Values, now time.Time) (listPage, boo
 // the name anywhere, or the start of the token (its hint), so a pasted
 // token prefix finds it.
 func (p listPage) match(r *record) bool {
-	switch p.status {
-	case "active":
-		if r.expired(p.now) {
-			return false
-		}
-	case "expired":
-		if !r.expired(p.now) {
-			return false
-		}
+	if _, ended := r.end(p.now, p.idle); p.status == "active" && ended || p.status == "ended" && !ended {
+		return false
 	}
 	if p.q == "" {
 		return true

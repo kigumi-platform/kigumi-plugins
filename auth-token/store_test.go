@@ -40,7 +40,7 @@ func TestStorePersists(t *testing.T) {
 	if _, ok := s.use("tok-a", client{}); !ok {
 		t.Fatal("token not found")
 	}
-	if err := s.sweep(); err != nil {
+	if _, err := s.sweep(); err != nil {
 		t.Fatal(err)
 	}
 	st, err := os.Stat(s.path)
@@ -115,7 +115,7 @@ func TestStoreSweepAndRefresh(t *testing.T) {
 	if r, _ := s.get("b"); r.Owner.Name != "Alice" {
 		t.Errorf("owner %+v", r.Owner)
 	}
-	*now = now.Add(keepExpired) // a expired, kept for now
+	*now = now.Add(s.history) // a expired, kept for now
 	s.sweep()
 	if _, ok := s.get("a"); !ok {
 		t.Error("recently expired token deleted")
