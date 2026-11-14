@@ -72,6 +72,9 @@ type record struct {
 	Ended     time.Time `json:"ended,omitzero"`
 	EndReason string    `json:"endReason,omitempty"`
 	EndedBy   string    `json:"endedBy,omitempty"`
+	// Warned is the warning day (notify.expiryWarningDays) its owner was
+	// last told it stops within; 0 for none.
+	Warned int `json:"warned,omitempty"`
 }
 
 // client is where a request came from, as core reports it.
@@ -363,6 +366,38 @@ func (s *store) endTokens(match func(*record) bool, reason, by string) ([]record
 		return nil, err
 	}
 	return was, nil
+}
+
+// stops answers when r, in force, stops unless revoked: when it expires,
+// or sooner when it goes unused for maxIdle (idle).
+func (s *store) stops(r *record) (at time.Time, idle bool) {
+	s.mu.Lock()
+	maxIdle := s.maxIdle
+	s.mu.Unlock()
+	if maxIdle > 0 && r.idleAt(maxIdle).Before(r.Expires) {
+		return r.idleAt(maxIdle), true
+	}
+	return r.Expires, false
+}
+
+// setWarned notes the warning day the owner of token id was told of.
+func (s *store) setWarned(id string, days int) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r, ok := s.byID[id]
+	if !ok {
+		return errNotFound
+	}
+	if r.Warned == days {
+		return nil
+	}
+	was := r.Warned
+	r.Warned = days
+	if err := s.save(); err != nil {
+		r.Warned = was
+		return err
+	}
+	return nil
 }
 
 // list answers the tokens match selects, newest first.

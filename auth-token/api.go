@@ -422,6 +422,7 @@ func (s *server) createToken(w http.ResponseWriter, r *http.Request, c caller, c
 		return
 	}
 	slog.InfoContext(r.Context(), "API token created", "audit", true, "token", rec.ID, "name", rec.Name, "scopes", rec.Scopes, "permissions", rec.Permissions, "owner", rec.Owner.Sub, "by", rec.CreatedBy.Sub, "expires", rec.Expires)
+	s.notifyCreated(cfg, *rec)
 	writeJSON(w, http.StatusCreated, map[string]any{"token": tok, "item": s.item(*rec, false)})
 }
 
@@ -464,6 +465,7 @@ func (s *server) revokeToken(w http.ResponseWriter, r *http.Request, c caller, i
 		return
 	}
 	slog.InfoContext(r.Context(), "API token revoked", "audit", true, "token", id, "name", rec.Name, "owner", rec.Owner.Sub, "by", c.id.Sub, "reason", reason)
+	s.notifyEnded(s.config(), gone, reason, c.id.Sub, c.id.Name)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -541,6 +543,7 @@ func (s *server) revokeUser(w http.ResponseWriter, r *http.Request, c caller) {
 	for _, rec := range gone {
 		slog.InfoContext(r.Context(), "API token revoked", "audit", true, "token", rec.ID, "name", rec.Name, "owner", rec.Owner.Sub, "by", c.id.Sub)
 	}
+	s.notifyEnded(s.config(), gone, endRevoked, c.id.Sub, c.id.Name)
 	writeJSON(w, http.StatusOK, map[string]int{"revoked": len(gone)})
 }
 
@@ -638,5 +641,6 @@ func (s *server) revokeLeaked(w http.ResponseWriter, r *http.Request) {
 	for _, rec := range gone {
 		slog.InfoContext(r.Context(), "API token revoked", "audit", true, "token", rec.ID, "name", rec.Name, "owner", rec.Owner.Sub, "by", "token holder", "reason", "reported leaked")
 	}
+	s.notifyEnded(s.config(), gone, endLeaked, "", "")
 	writeJSON(w, http.StatusOK, map[string]int{"revoked": len(gone), "alreadyEnded": len(ids) - len(gone)})
 }

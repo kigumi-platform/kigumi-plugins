@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/netip"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -38,6 +39,7 @@ const (
 	defaultHistoryDays         = 90
 	maxLifetimeLimit           = 366 // a year, even across 29 February
 	maxPerUserLimit            = 100
+	maxExpiryWarnings          = 5
 
 	day = 24 * time.Hour
 )
@@ -50,6 +52,16 @@ type config struct {
 	HistoryDays         int // an ended token is listed this long
 	KeyFile             string
 	PreviousKeyFiles    []string
+	Notify              notifyConfig
+}
+
+// notifyConfig is what the plugin tells people through notify.v1. A leak
+// is always told.
+type notifyConfig struct {
+	ExpiryWarningDays []int  // longest first
+	Created           bool   // a service account's team, of a token made for it
+	Revoked           bool   // an owner, of their token someone else revoked
+	LeakGroup         string // a group also told of leaks, such as security
 }
 
 type server struct {
@@ -64,8 +76,12 @@ type server struct {
 	now      func() time.Time
 	mux      *http.ServeMux
 
-	mu  sync.RWMutex
-	cfg *config // nil until configured
+	// sending counts notifications on their way, so tests can wait.
+	sending sync.WaitGroup
+
+	mu      sync.RWMutex
+	cfg     *config // nil until configured
+	mounted string  // the plugin's mount, once core has said
 }
 
 // newServer opens the token store in dataDir. core is core's local URL,
@@ -141,6 +157,12 @@ func parseConfig(raw []byte) (*config, error) {
 		HistoryDays         *int     `json:"historyDays"`
 		KeyFile             string   `json:"keyFile"`
 		PreviousKeyFiles    []string `json:"previousKeyFiles"`
+		Notify              struct {
+			ExpiryWarningDays *[]int `json:"expiryWarningDays"`
+			Created           *bool  `json:"created"`
+			Revoked           *bool  `json:"revoked"`
+			LeakGroup         string `json:"leakGroup"`
+		} `json:"notify"`
 	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
@@ -152,6 +174,19 @@ func parseConfig(raw []byte) (*config, error) {
 	}
 	c := &config{MaxLifetimeDays: defaultMaxLifetimeDays, DefaultLifetimeDays: defaultDefaultLifetimeDays, MaxPerUser: defaultMaxPerUser,
 		MaxIdleDays: defaultMaxIdleDays, HistoryDays: defaultHistoryDays, KeyFile: in.KeyFile, PreviousKeyFiles: in.PreviousKeyFiles}
+	c.Notify = notifyConfig{ExpiryWarningDays: []int{7, 1}, Created: true, Revoked: true, LeakGroup: in.Notify.LeakGroup}
+	if in.Notify.ExpiryWarningDays != nil {
+		c.Notify.ExpiryWarningDays = slices.Clone(*in.Notify.ExpiryWarningDays)
+	}
+	if in.Notify.Created != nil {
+		c.Notify.Created = *in.Notify.Created
+	}
+	if in.Notify.Revoked != nil {
+		c.Notify.Revoked = *in.Notify.Revoked
+	}
+	if err := c.Notify.check(); err != nil {
+		return nil, err
+	}
 	if in.MaxIdleDays != nil {
 		c.MaxIdleDays = *in.MaxIdleDays
 	}
@@ -182,6 +217,28 @@ func parseConfig(raw []byte) (*config, error) {
 		return nil, fmt.Errorf("invalid historyDays %d: want 1 to %d", c.HistoryDays, maxLifetimeLimit)
 	}
 	return c, nil
+}
+
+// check validates n and sorts its warning days, longest first.
+func (n *notifyConfig) check() error {
+	days := n.ExpiryWarningDays
+	if len(days) > maxExpiryWarnings {
+		return fmt.Errorf("invalid notify.expiryWarningDays: at most %d days", maxExpiryWarnings)
+	}
+	for _, d := range days {
+		if d < 1 || d > maxLifetimeLimit {
+			return fmt.Errorf("invalid notify.expiryWarningDays %d: want 1 to %d", d, maxLifetimeLimit)
+		}
+	}
+	slices.Sort(days)
+	if len(slices.Compact(slices.Clone(days))) != len(days) {
+		return errors.New("invalid notify.expiryWarningDays: a day is listed twice")
+	}
+	slices.Reverse(days)
+	if g := n.LeakGroup; g != "" && (!strings.HasPrefix(g, "group:") || len(g) > 255 || strings.ContainsFunc(g, unicode.IsSpace)) {
+		return fmt.Errorf("invalid notify.leakGroup %q: want a group ref, such as group:default/security", g)
+	}
+	return nil
 }
 
 // applyConfig validates raw, loads the token keys and, if all is well,
@@ -252,9 +309,11 @@ func (s *server) manifest() map[string]any {
 		"title":       "API tokens",
 		"provides":    []string{"auth.v1", "catalog-entity-ui.v1"},
 		"public":      []string{accountCardModule}, // the catalog card, loaded by sandboxed frames
-		"optional":    []string{"permission.v1", "catalog.v1"},
-		"mount":       defaultMount,
-		"runtime":     map[string]any{"localFs": true},
+		"optional":    []string{"permission.v1", "catalog.v1", "notify.v1"},
+		// What it tells people about their tokens.
+		"notifications": topics,
+		"mount":         defaultMount,
+		"runtime":       map[string]any{"localFs": true},
 		"ui": map[string]any{
 			"entry": "/",
 			"menu": []map[string]any{
@@ -293,6 +352,19 @@ func (s *server) manifest() map[string]any {
 					"description": "File holding the secret key tokens are hashed with (HMAC-SHA256), at least 32 bytes, such as a mounted secret; unset, a key the plugin makes in its data directory"},
 				"previousKeyFiles": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "default": []string{},
 					"description": "Files of keys used before keyFile, so tokens made under them keep working; each is moved to keyFile when next used"},
+				"notify": map[string]any{"type": "object", "additionalProperties": false,
+					"description": "What owners are told through a notifications plugin (notify.v1); a token reported leaked is always told",
+					"properties": map[string]any{
+						"expiryWarningDays": map[string]any{"type": "array", "maxItems": maxExpiryWarnings, "uniqueItems": true, "default": []int{7, 1},
+							"items":       map[string]any{"type": "integer", "minimum": 1, "maximum": maxLifetimeLimit},
+							"description": "Tell owners this many days before a token expires or stops for going unused; [] for never"},
+						"created": map[string]any{"type": "boolean", "default": true,
+							"description": "Tell a service account's team when someone makes it a token"},
+						"revoked": map[string]any{"type": "boolean", "default": true,
+							"description": "Tell owners when someone else revokes their token"},
+						"leakGroup": map[string]any{"type": "string",
+							"description": "A group also told when a token is reported leaked, such as group:default/security"},
+					}},
 			},
 		},
 	}
@@ -379,6 +451,9 @@ func (s *server) run(ctx context.Context, interval time.Duration, logf func(erro
 	defer t.Stop()
 	accounts := time.NewTicker(accountCheckEvery)
 	defer accounts.Stop()
+	// The first check waits for core, which is still starting its plugins.
+	expiry := time.NewTicker(firstExpiryCheck)
+	defer expiry.Stop()
 	missing := map[string]time.Time{}
 	sweep := func() {
 		unused, err := s.store.sweep()
@@ -398,6 +473,9 @@ func (s *server) run(ctx context.Context, interval time.Duration, logf func(erro
 			sweep()
 		case <-accounts.C:
 			s.checkAccounts(ctx, missing)
+		case <-expiry.C:
+			expiry.Reset(expiryCheckEvery)
+			s.warnExpiring(ctx)
 		}
 	}
 }

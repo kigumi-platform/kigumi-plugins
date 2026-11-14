@@ -51,6 +51,10 @@ type fakeCore struct {
 	// accounts are the service accounts in the catalog; nil is no catalog.
 	accounts map[string]account
 	sign     func(w who) string // signs an identity for the plugin
+	// notes are the notifications sent through notify.v1; noNotify is
+	// nobody providing it.
+	notes    []map[string]any
+	noNotify bool
 }
 
 func newFakeCore(t *testing.T, pub ed25519.PublicKey) *fakeCore {
@@ -109,7 +113,18 @@ func newFakeCore(t *testing.T, pub ed25519.PublicKey) *fakeCore {
 			}
 			json.NewEncoder(w).Encode(map[string]any{"items": items, "total": len(items)})
 		case "/_kigumi/plugins":
-			w.Write([]byte(`[{"name":"catalog"},{"name":"workflows"},{"name":"auth-token"}]`))
+			w.Write([]byte(`[{"name":"catalog","mount":"/catalog"},{"name":"workflows","mount":"/workflows"},{"name":"auth-token","mount":"/tokens"}]`))
+		case notifyPath:
+			if f.noNotify {
+				w.WriteHeader(http.StatusNotFound)
+				w.Write([]byte(`{"error":{"code":"capability_not_found","message":"none"}}`))
+				return
+			}
+			var n map[string]any
+			json.NewDecoder(r.Body).Decode(&n)
+			f.notes = append(f.notes, n)
+			w.WriteHeader(http.StatusAccepted)
+			w.Write([]byte(`{"recipients":1}`))
 		case "/_kigumi/permissions":
 			if r.Header.Get("Authorization") != "Bearer "+testToken {
 				w.WriteHeader(http.StatusUnauthorized)

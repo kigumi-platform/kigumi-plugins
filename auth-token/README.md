@@ -46,6 +46,11 @@ The plugin's pages are at `/tokens/` (your tokens) and `/tokens/all` (everyone's
 | `historyDays` | `90` | How many days an ended token stays listed, with why and by whom, before it is deleted, 1 to 366. The audit log keeps the full record |
 | `keyFile` | unset | File holding the secret key that tokens are hashed with: at least 32 bytes, such as the output of `openssl rand -hex 32`. Unset, the plugin makes `token.key` in its data directory on first start |
 | `previousKeyFiles` | `[]` | Key files used before `keyFile`, so tokens made under them keep working while you rotate (see [Rotating the key](#rotating-the-key)) |
+| `notify` | see below | What owners are told through a notifications plugin (see [Notifications](#notifications)) |
+| `notify.expiryWarningDays` | `[7, 1]` | Tell owners this many days before a token expires or stops for going unused, up to 5 days from 1 to 366. `[]` turns it off |
+| `notify.created` | `true` | Tell a service account's team when someone makes it a token |
+| `notify.revoked` | `true` | Tell owners when someone else revokes their token |
+| `notify.leakGroup` | unset | A group also told when a token is reported leaked, such as `group:default/security` |
 
 The key is never put in `kigumi.yml`, which ends up in git, CI logs and support bundles. For production, point `keyFile` at a file only this plugin can read and that is not backed up with the data directory, such as a Kubernetes Secret, a Vault Agent file or a systemd credential:
 
@@ -149,6 +154,19 @@ A service account's catalog page has a **Tokens** card for its owning group's me
 **Service account tokens** lists only the accounts your groups own. Administrators find any account's tokens on **API tokens** under Administration: filter by **Service accounts**, pick the account, and revoke one token or all of the account's.
 
 Only one auth plugin may hand over service accounts (manifest `auth.serviceAccounts`); this one does.
+
+## Notifications
+
+With a notifications plugin installed (one that provides `notify.v1`), the plugin tells people about their tokens. A person's tokens are told to them; a service account's to the team that owns it, through the hub's routing (inbox, email, webhook). What you do to your own tokens tells you nothing.
+
+| Topic | When | Severity | Can be turned off |
+|---|---|---|---|
+| `token-created` | Someone made a token for a service account your team owns | info | `notify.created`, or muted by people |
+| `token-expiring` | A token expires, or stops for going unused, within one of `notify.expiryWarningDays`; the later warning replaces the earlier | warning | `notify.expiryWarningDays: []`, or muted by people |
+| `token-revoked` | An administrator or a teammate revoked it, one at a time or all of an owner's | warning | `notify.revoked`, or muted by people |
+| `token-leaked` | It was reported leaked, by whoever held it or by a user, and revoked; `notify.leakGroup` is told too | danger | No: required |
+
+Tokens are checked for expiry a minute after the plugin starts, then every 15 minutes. Without a notifications plugin nothing is sent and nothing fails.
 
 ## When a token leaks
 
