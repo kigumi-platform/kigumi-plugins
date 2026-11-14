@@ -27,7 +27,7 @@ On the element:
 | `user` | Promise of the signed-in user `{sub, name?, email?, groups, guest}`, or `null` (no user, `bare`, or `/_kigumi/me` failed) |
 | `nav` | Promise of the nav items `[{label, icon, order, path}]` in core's order, or `[]` on failure or with `bare` |
 | `notify(message, level)` | Shows a toast; `level` is `info` (default), `ok`, `warning` or `error` (or `danger`); hidden after 5 s |
-| `confirm({title, message, confirm, tone})` | Asks in a modal dialog; resolves `true` when the user agrees, `false` for Cancel or Escape. `confirm` labels the agreeing button (default `OK`); `tone: "danger"` styles it as destructive and focuses Cancel. Feature-detect it (`shell.confirm ? … : confirm(…)`) on older shells |
+| `confirm({title, message, confirm, tone, checkbox})` | Asks in a modal dialog; resolves `true` when the user agrees, `false` for Cancel or Escape. `confirm` labels the agreeing button (default `OK`); `tone: "danger"` styles it as destructive and focuses Cancel; `checkbox: {label, checked}` asks one option with the question, and the answer is then `{confirmed, checked}` (as the catalog's extension `confirm`; an older shell answers a boolean, the box left unticked). Feature-detect it (`shell.confirm ? … : confirm(…)`) on older shells |
 | `theme` | `"system"`, `"light"` or `"dark"`; settable, stored in `localStorage` key `kigumi.theme` and applied as `<html data-theme>` |
 
 `shell.js` also defines `<kigumi-picker>`, which suggests values as one types in the `<input>` it wraps, from a [`picker.v1`](../../../kigumi/spec/capabilities/picker.v1/openapi.yml) picker, named one of two ways:

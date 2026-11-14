@@ -520,19 +520,24 @@ class KigumiShell extends HTMLElement {
    * agreed: false for Cancel or Escape. Options: title, message (required),
    * confirm (the agreeing button's label, default "OK"), tone ("danger" for
    * one that destroys or cannot be undone; then Cancel has the focus, so
-   * Enter does not agree). */
-  confirm({ title = "", message, confirm = "OK", tone } = {}) {
+   * Enter does not agree), checkbox ({label, checked}: one option asked
+   * with the question; the answer is then {confirmed, checked}, as the
+   * catalog's extension confirm answers). */
+  confirm({ title = "", message, confirm = "OK", tone, checkbox } = {}) {
     return new Promise((resolve) => {
       const no = h("button", { type: "button", class: "secondary" }, "Cancel");
       const yes = h("button", { type: "button", class: tone === "danger" ? "danger" : null }, String(confirm));
       const head = title ? h("header", {}, h("h2", { id: "k-confirm-title" }, String(title))) : null;
       const text = h("p", { id: "k-confirm-message" }, String(message ?? ""));
+      const box = checkbox ? h("input", { type: "checkbox" }) : null;
+      if (box) box.checked = checkbox.checked === true;
+      const check = box ? h("label", { class: "k-check" }, box, String(checkbox.label ?? "")) : null;
       const dlg = h("dialog", { class: "k-dialog", role: "alertdialog", "aria-describedby": "k-confirm-message",
-        "aria-labelledby": title ? "k-confirm-title" : null }, head, text, h("footer", {}, no, yes));
+        "aria-labelledby": title ? "k-confirm-title" : null }, head, text, check, h("footer", {}, no, yes));
       const answer = (v) => {
         dlg.close();
         dlg.remove();
-        resolve(v);
+        resolve(box ? { confirmed: v, checked: box.checked } : v);
       };
       no.addEventListener("click", () => answer(false));
       yes.addEventListener("click", () => answer(true));
