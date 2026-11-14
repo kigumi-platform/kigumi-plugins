@@ -1,6 +1,8 @@
 # Starter policy set: members of group admins can do anything; everyone can
 # open plugins, read catalog entities and make API tokens. Replace "default/admins" with your
-# own admin group.
+# own admin group. "*" in a grant is every person, never a service account:
+# bind roles to service accounts, or their groups, yourself. The deny rules'
+# "*" covers service accounts too.
 apiVersion: rbac.kigumi/v1
 kind: Role
 metadata: {name: admin}

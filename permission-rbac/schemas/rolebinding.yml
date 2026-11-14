@@ -18,7 +18,8 @@ properties:
     description: >
       Who it grants the role to: group, user and service account refs,
       such as `group:default/dev` or `serviceaccount:default/deploy-bot` (a
-      ref without a kind is a group's), or `*` for everyone signed in.
+      ref without a kind is a group's), or `*` for every person signed in,
+      guests included; `*` grants service accounts nothing.
     type: array
     minItems: 1
     items: { $ref: "#/$defs/subject" }
@@ -38,7 +39,7 @@ properties:
     type: string
 $defs:
   subject:
-    description: A group, user or service account ref, or `*` for everyone signed in.
+    description: A group, user or service account ref, or `*` for every person signed in (never a service account).
     anyOf:
       - { type: string, pattern: "^\\s*(([Gg][Rr][Oo][Uu][Pp]|[Uu][Ss][Ee][Rr]|[Ss][Ee][Rr][Vv][Ii][Cc][Ee][Aa][Cc][Cc][Oo][Uu][Nn][Tt]):)?([A-Za-z0-9]([A-Za-z0-9._-]{0,62}[A-Za-z0-9])?/)?[A-Za-z0-9]([A-Za-z0-9._-]{0,62}[A-Za-z0-9])?\\s*$" }
       - const: "*"

@@ -55,7 +55,7 @@ func (ps *PolicySet) Decide(id Identity, c Check, grants []string) Result {
 	// Allow pass: role bindings, policy rules, resource-side grants.
 	for _, b := range ps.Bindings {
 		role := ps.Roles[b.Role]
-		if role == nil || !subjectMatches(b.Subjects, b.Expanded, id) || !matchesAny(role.Permissions, c.Permission) ||
+		if role == nil || !subjectMatches(b.Subjects, b.Expanded, id, false) || !matchesAny(role.Permissions, c.Permission) ||
 			!selectorMatches(b.Resources, c.Resource) {
 			continue
 		}
@@ -119,7 +119,7 @@ func (ps *PolicySet) resourceGrant(id Identity, c Check, grants []string) int {
 // resource selector whose condition holds for this check.
 func (ps *PolicySet) holdsUnscoped(role string, id Identity, c Check) bool {
 	for _, b := range ps.Bindings {
-		if b.Role != role || b.Resources != nil || !subjectMatches(b.Subjects, b.Expanded, id) {
+		if b.Role != role || b.Resources != nil || !subjectMatches(b.Subjects, b.Expanded, id, false) {
 			continue
 		}
 		if ok, err := evalWhen(b.WhenProg, id, c); ok && err == nil {
@@ -130,15 +130,18 @@ func (ps *PolicySet) holdsUnscoped(role string, id Identity, c Check) bool {
 }
 
 func ruleMatches(r *Rule, id Identity, c Check) bool {
-	return subjectMatches(r.Subjects, r.Expanded, id) && matchesAny(r.Permissions, c.Permission) && selectorMatches(r.Resources, c.Resource)
+	return subjectMatches(r.Subjects, r.Expanded, id, r.Effect == "deny") && matchesAny(r.Permissions, c.Permission) && selectorMatches(r.Resources, c.Resource)
 }
 
 // subjectMatches: "*" matches anyone, else the identity or one of its groups
 // must be listed, or one of its groups must be a descendant, within
-// inheritDepth, of a listed group. No subjects match nobody.
-func subjectMatches(subjects []string, x *expansion, id Identity) bool {
+// inheritDepth, of a listed group. No subjects match nobody. A service
+// account gets only what is granted to it or its groups, so "*" grants it
+// nothing; in a deny, "*" still matches it, so a deny never misses one.
+func subjectMatches(subjects []string, x *expansion, id Identity, deny bool) bool {
+	everyone := deny || !strings.HasPrefix(id.Sub, "serviceaccount:")
 	for _, s := range subjects {
-		if s == "*" || s == id.Sub || slices.Contains(id.Groups, s) {
+		if s == "*" && everyone || s == id.Sub || slices.Contains(id.Groups, s) {
 			return true
 		}
 	}

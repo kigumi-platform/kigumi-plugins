@@ -79,7 +79,7 @@ func TestDecideBindings(t *testing.T) {
 		{"star subject guest", bind("['*']", ""), guest, read, nil, Result{true, "rolebinding/b"}},
 		{"service account subject", bind("[serviceaccount:default/deploy-bot]", ""), bot, read, nil, Result{true, "rolebinding/b"}},
 		{"service account group subject", bind("[group:default/deployers]", ""), bot, read, nil, Result{true, "rolebinding/b"}},
-		{"star subject service account", bind("['*']", ""), bot, read, nil, Result{true, "rolebinding/b"}},
+		{"star grants no service account", bind("['*']", ""), bot, read, nil, defaultDeny},
 		{"user of the same name", bind("[user:default/deploy-bot]", ""), bot, read, nil, defaultDeny},
 		{"service account is no user", bind("[serviceaccount:default/alice]", ""), alice, read, nil, defaultDeny},
 		{"permission not in role", bind("['*']", ""), alice, Check{Permission: "catalog.entity.delete"}, nil, defaultDeny},
@@ -154,6 +154,8 @@ func TestDecidePolicies(t *testing.T) {
 		{"allow rule wrong subject", pol("    - { effect: allow, subjects: ['user:default/bob'], permissions: ['catalog.*'] }\n"), alice, read, nil, defaultDeny},
 		{"rule index in reason", pol("    - { effect: allow, subjects: ['user:default/bob'], permissions: ['catalog.*'] }\n    - { effect: allow, subjects: ['*'], permissions: ['catalog.*'] }\n"), alice, read, nil, Result{true, "policy/p#1"}},
 		{"deny rule", pol("    - { effect: deny, subjects: ['*'], permissions: ['catalog.entity.read'] }\n"), alice, read, nil, Result{false, "policy/p#0"}},
+		{"star allow rule skips service accounts", pol("    - { effect: allow, subjects: ['*'], permissions: ['catalog.*'] }\n"), bot, read, nil, defaultDeny},
+		{"star deny rule hits service accounts", pol("    - { effect: deny, subjects: ['*'], permissions: ['catalog.entity.read'] }\n    - { effect: allow, subjects: ['serviceaccount:default/deploy-bot'], permissions: ['catalog.*'] }\n"), bot, read, nil, Result{false, "policy/p#0"}},
 		{"deny scoped rule skips unscoped check", pol("    - { effect: deny, subjects: ['*'], permissions: ['catalog.*'], resources: { types: [catalog-entity] } }\n"), alice, read, nil, defaultDeny},
 		{"deny scoped rule hits", pol("    - { effect: deny, subjects: ['*'], permissions: ['catalog.*'], resources: { types: [catalog-entity] } }\n"), alice, Check{Permission: "catalog.entity.read", Resource: entity("component:default/x", nil)}, nil, Result{false, "policy/p#0"}},
 	})

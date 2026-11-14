@@ -28,7 +28,9 @@ $defs:
         description: >
           Who it is about: group, user and service account refs, such as `group:default/dev`
           (a ref without a kind is a group's), or `*` for everyone signed
-          in. Required, so a rule never applies to everyone by accident.
+          in: in an allow rule every person, never a service account; in a
+          deny rule service accounts too. Required, so a rule never applies
+          to everyone by accident.
         type: array
         minItems: 1
         items:
