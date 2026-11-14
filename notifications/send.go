@@ -183,11 +183,23 @@ type badRecipient struct{ ref, why string }
 
 func (e *badRecipient) Error() string { return "to: " + e.ref + ": " + e.why }
 
-// recipient is one person a notification goes to, and the group it
-// reaches them through, "" when it names them.
+// Why a notification reached a person (reason.Type).
+const (
+	reasonDirect = "direct" // the sender named them
+	reasonGroup  = "group"  // the sender named a group they are in (Ref)
+)
+
+// reason is why a notification reached a person: Type, and the ref that
+// caused it when there is one, such as the group.
+type reason struct {
+	Type string `json:"type"`
+	Ref  string `json:"ref,omitempty"`
+}
+
+// recipient is one person a notification goes to, and why.
 type recipient struct {
-	User  string
-	Group string
+	User   string
+	Reason reason
 }
 
 // recipients answers the people to names, groups by their members as the
@@ -195,11 +207,11 @@ type recipient struct {
 // named and in a group is named; someone in several groups is there
 // through the first. A user ref needs no catalog; a group does.
 func (s *server) recipients(ctx context.Context, to []string, max int) ([]recipient, error) {
-	seen := map[string]string{} // user -> the group, "" when named
-	add := func(u, group string) error {
+	seen := map[string]reason{}
+	add := func(u string, why reason) error {
 		old, ok := seen[u]
-		if !ok || old != "" && group == "" {
-			seen[u] = group
+		if !ok || old.Type != reasonDirect && why.Type == reasonDirect {
+			seen[u] = why
 			if len(seen) > max {
 				return errTooMany
 			}
@@ -213,7 +225,7 @@ func (s *server) recipients(ctx context.Context, to []string, max int) ([]recipi
 			if ns != "default" {
 				return nil, &badRecipient{ref, "users are in the default namespace"}
 			}
-			if err := add(ref, ""); err != nil {
+			if err := add(ref, reason{Type: reasonDirect}); err != nil {
 				return nil, err
 			}
 			continue
@@ -238,15 +250,15 @@ func (s *server) recipients(ctx context.Context, to []string, max int) ([]recipi
 		// Service accounts are members too, but get no notifications.
 		for _, rel := range group.Relations {
 			if rel.Type == "hasMember" && strings.HasPrefix(rel.TargetRef, "user:default/") {
-				if err := add(rel.TargetRef, ref); err != nil {
+				if err := add(rel.TargetRef, reason{Type: reasonGroup, Ref: ref}); err != nil {
 					return nil, err
 				}
 			}
 		}
 	}
 	out := make([]recipient, 0, len(seen))
-	for u, group := range seen {
-		out = append(out, recipient{u, group})
+	for u, why := range seen {
+		out = append(out, recipient{u, why})
 	}
 	slices.SortFunc(out, func(a, b recipient) int { return strings.Compare(a.User, b.User) })
 	return out, nil

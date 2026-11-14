@@ -52,10 +52,12 @@ const FILTERS = [
   { name: "severity", options: () => Object.entries(SEVERITY), match: (n, v) => n.severity === v },
   { name: "plugin", options: () => distinct((n) => [n.plugin, n.plugin]), match: (n, v) => n.plugin === v },
   { name: "topic", options: () => distinct((n) => [`${n.plugin}/${n.topic}`, n.topicTitle || n.topic]), match: (n, v) => `${n.plugin}/${n.topic}` === v },
-  { name: "group", options: () => [["direct", "To you"], ...distinct((n) => n.group ? [n.group, `Through ${groupName(n.group)}`] : null)],
-    match: (n, v) => (v === "direct" ? !n.group : n.group === v) },
+  { name: "reason", options: () => [["direct", "To you"], ...distinct((n) => viaGroup(n) ? [viaGroup(n), `To ${groupName(viaGroup(n))}`] : null)],
+    match: (n, v) => (v === "direct" ? !viaGroup(n) : viaGroup(n) === v) },
 ];
 
+// viaGroup is the group a notification reached the user through, if it did.
+const viaGroup = (n) => (n.reason?.type === "group" && n.reason.ref) || null;
 const groupName = (ref) => ref.replace(/^group:default\//, "").replace(/^group:/, "");
 
 function distinct(f) {
@@ -122,7 +124,7 @@ function render() {
 
 function row(n) {
   const at = new Date(n.at);
-  const from = [n.topicTitle || n.topic, n.plugin, n.group ? `to ${groupName(n.group)}` : null].filter(Boolean).join(" · ");
+  const from = [n.topicTitle || n.topic, n.plugin, viaGroup(n) ? `to ${groupName(viaGroup(n))}` : null].filter(Boolean).join(" · ");
   const open = n.link ? el("button", { type: "button", class: "secondary", onclick: () => go(n) }, "Open") : null;
   const read = n.read ? null : el("button", { type: "button", class: "secondary", onclick: () => markRead([n.id]) }, "Mark read");
   const dismiss = el("button", { type: "button", class: "secondary", "aria-label": `Dismiss ${n.title}`, onclick: () => remove(n) }, "Dismiss");

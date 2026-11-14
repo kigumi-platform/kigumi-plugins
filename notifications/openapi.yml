@@ -96,7 +96,7 @@ components:
             message: { type: string }
     Notification:
       type: object
-      required: [id, plugin, topic, title, severity, read, at]
+      required: [id, plugin, topic, title, severity, reason, read, at]
       properties:
         id: { type: string }
         plugin: { type: string, description: The plugin that sent it. }
@@ -106,6 +106,12 @@ components:
         body: { type: string, description: Plain text. }
         link: { type: string, description: A path on this site. }
         severity: { type: string, enum: [info, warning, danger] }
-        group: { type: string, description: The group it reached the caller through; left out when it named them. }
+        reason:
+          type: object
+          description: Why it reached the caller. More types may come; treat an unknown one as direct.
+          required: [type]
+          properties:
+            type: { type: string, examples: [direct, group], description: "direct: the sender named them; group: the sender named a group they are in." }
+            ref: { type: string, description: What caused it, such as the group's ref; left out for direct. }
         read: { type: boolean }
         at: { type: string, format: date-time, description: When it was sent, or last replaced. }

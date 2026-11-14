@@ -31,13 +31,13 @@ type item struct {
 	Body     string    `json:"body,omitempty"`
 	Link     string    `json:"link,omitempty"`
 	Severity string    `json:"severity"`
-	Group    string    `json:"group,omitempty"`
+	Reason   reason    `json:"reason"`
 	Read     bool      `json:"read"`
 	At       time.Time `json:"at"`
 }
 
 func itemOf(n note) item {
-	return item{ID: n.ID, Plugin: n.Plugin, Topic: n.Topic, Title: n.Title, Body: n.Body, Link: n.Link, Severity: n.Severity, Group: n.Group, Read: n.Read, At: n.At}
+	return item{ID: n.ID, Plugin: n.Plugin, Topic: n.Topic, Title: n.Title, Body: n.Body, Link: n.Link, Severity: n.Severity, Reason: n.Reason, Read: n.Read, At: n.At}
 }
 
 // owner answers whose inbox a request is for: the person in

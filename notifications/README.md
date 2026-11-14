@@ -34,7 +34,7 @@ The plugin is a hub: senders say what happened and to whom, and the hub decides 
 Everywhere:
 
 - A topic its sender declares `required`, such as a leaked API token, ignores overrides: it reaches the person's inbox, and their own email.
-- A person can be reached more than one way: named directly, through a group, or through two groups. They still get one copy in their inbox, kept if any of those ways would deliver it. Its `group` field names the group it reached them through, and is left out when they were named directly.
+- A person can be reached more than one way: named directly, through a group, or through two groups. They still get one copy in their inbox, kept if any of those ways would deliver it. Its `reason` says why it reached them: `{"type":"direct"}` when named, `{"type":"group","ref":"group:default/dev"}` through a group. More types (such as an entity's owner, or someone watching it) can come later without a change to the field.
 - A group reaches only its direct members, not the members of groups nested under it, plus its own email and webhook. A sender that wants several groups names each of them.
 - The hub records each delivery on each channel and whether it worked. Email and webhook deliveries that fail are retried in the background, with backoff, a configurable number of times; sending never waits for them.
 

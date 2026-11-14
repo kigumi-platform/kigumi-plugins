@@ -30,11 +30,10 @@ type note struct {
 	Link     string `json:"link,omitempty"`
 	Severity string `json:"severity"`
 	Key      string `json:"dedupeKey,omitempty"`
-	// Group is the group the notification reached the person through, ""
-	// when it named them.
-	Group string    `json:"group,omitempty"`
-	Read  bool      `json:"read"`
-	At    time.Time `json:"at"`
+	// Reason is why it reached the person: named, or through a group.
+	Reason reason    `json:"reason"`
+	Read   bool      `json:"read"`
+	At     time.Time `json:"at"`
 }
 
 // sameThing reports whether n and m are about the same thing: the same
@@ -83,7 +82,7 @@ func (st *store) deliver(to []recipient, n note, max int) error {
 		m := n
 		m.ID = newID()
 		m.Read = false
-		m.Group = rc.Group
+		m.Reason = rc.Reason
 		box = slices.DeleteFunc(slices.Clone(box), func(o note) bool { return o.sameThing(&m) })
 		box = append([]note{m}, box...)
 		if len(box) > max {

@@ -70,7 +70,7 @@ func TestSend(t *testing.T) {
 	}
 	n := items[0]
 	if n["title"] != "Your API token deploy expires in 7 days" || n["plugin"] != "auth-token" || n["topicTitle"] != "Token expiring" ||
-		n["severity"] != "warning" || n["link"] != "/tokens/" || n["read"] != false || n["group"] != nil {
+		n["severity"] != "warning" || n["link"] != "/tokens/" || n["read"] != false || n["reason"].(map[string]any)["type"] != "direct" {
 		t.Errorf("%v", n)
 	}
 	if items, _ := g.inbox(bob); len(items) != 0 {
@@ -146,10 +146,10 @@ func TestSendToGroups(t *testing.T) {
 	if rec.Code != 202 || !strings.Contains(rec.Body.String(), `"recipients":2`) {
 		t.Fatalf("%d %s", rec.Code, rec.Body)
 	}
-	if items, _ := g.inbox(alice); len(items) != 1 || items[0]["group"] != nil {
+	if items, _ := g.inbox(alice); len(items) != 1 || items[0]["reason"].(map[string]any)["type"] != "direct" {
 		t.Errorf("alice, named: %v", items)
 	}
-	if items, _ := g.inbox(bob); len(items) != 1 || items[0]["group"] != "group:default/dev" {
+	if items, _ := g.inbox(bob); len(items) != 1 || items[0]["reason"].(map[string]any)["ref"] != "group:default/dev" {
 		t.Errorf("bob, through dev: %v", items)
 	}
 	if rec := g.send("auth-token", strings.Replace(body, "group:default/dev", "group:default/ops", 1)); rec.Code != 400 || !strings.Contains(rec.Body.String(), "no such group") {
