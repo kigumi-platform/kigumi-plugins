@@ -489,6 +489,8 @@ components:
                       to: { type: string, description: '`email`, the group''s own address, or `<channel>/<destination>` such as `webhook/dev-pager`.' }
                       activeDuring: { type: array, items: { type: string }, description: 'When set, the schedules (full refs, `schedule:<namespace>/<name>`) the route sends during, any of them active; one that cannot be used counts as active.' }
                       activeNow: { type: boolean, description: For a route with activeDuring, whether it sends now. }
+                      mutedDuring: { type: array, items: { type: string }, description: 'Schedules (full refs) during which what the route sends is held back; one that cannot be used mutes nothing.' }
+                      mutedNow: { type: boolean, description: For a route with mutedDuring, whether it is muted now. }
             mute:
               type: array
               description: The group's recurring silences, held back while any of their schedules is active; never a required topic.
@@ -566,7 +568,7 @@ components:
             required: { type: boolean }
         status: { type: string, enum: [pending, sent, failed, silenced] }
         silence: { type: string, description: The silence that held it back. }
-        mute: { type: string, description: 'The group''s mute that held it back, as `<policy ref> mute[<index>]`.' }
+        mute: { type: string, description: 'The group''s mute that held it back, as `<policy ref> mute[<index>]`, or the route''s mutedDuring, as `<policy ref> routes[<index>]`.' }
         route: { type: string, description: 'For a group, the route that sent it: `<policy ref> to <route''s to>`, or `groupDefaults to email`.' }
         attempts: { type: integer }
         nextAttemptAt: { type: string, format: date-time }

@@ -80,7 +80,8 @@ type delivery struct {
 	Status   string  `json:"status"`
 	Silence  string  `json:"silence,omitempty"`
 	// Mute is the group's mute that held it back, such as
-	// "notificationpolicy.notify.kigumi:default/dev mute[0]".
+	// "notificationpolicy.notify.kigumi:default/dev mute[0]", or the
+	// route's mutedDuring, "... routes[1]".
 	Mute string `json:"mute,omitempty"`
 	// Route is the policy route that sent a group's delivery, such as
 	// "notificationpolicy.notify.kigumi:default/dev to webhook/dev-pager".

@@ -127,7 +127,9 @@ function drawMine(groups) {
         return el("tr", {}, el("td", {}, t.channel),
           el("td", {}, t.href ? el("a", { href: t.href }, t.title) : t.title, t.name ? el("div", { class: "k-muted sub" }, t.name) : null),
           el("td", {}, filterText(r), r.activeDuring?.length
-            ? el("div", { class: "sub" }, "during ", scheduleLinks(r.activeDuring, r.activeNow, "active now", "not now")) : null));
+            ? el("div", { class: "sub" }, "during ", scheduleLinks(r.activeDuring, r.activeNow, "active now", "not now")) : null,
+          r.mutedDuring?.length
+            ? el("div", { class: "sub" }, "muted during ", scheduleLinks(r.mutedDuring, r.mutedNow, "muting now", "not now")) : null));
       })));
   }
 

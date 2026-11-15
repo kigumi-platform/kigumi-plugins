@@ -83,6 +83,12 @@ type route struct {
 	// ActiveNow is whether it sends now, for a route with ActiveDuring,
 	// as the groups list shows it; nil elsewhere.
 	ActiveNow *bool `json:"activeNow,omitempty"`
+	// MutedDuring are schedules (full refs) during which what the route
+	// sends is held back: any of them active.
+	MutedDuring []string `json:"mutedDuring,omitempty"`
+	// MutedNow is whether it is muted now, for a route with MutedDuring,
+	// as the groups list shows it; nil elsewhere.
+	MutedNow *bool `json:"mutedNow,omitempty"`
 }
 
 // mute is a recurring silence of the group's: during any of its schedules
@@ -129,6 +135,21 @@ func (r *route) activeAt(now time.Time, sched schedules) bool {
 // schedules is active; one that cannot be used mutes nothing.
 func (m *mute) activeAt(now time.Time, sched schedules) bool {
 	return active(m.During, now, sched, false)
+}
+
+// mutedAt reports whether the route is muted at now: while any of its
+// MutedDuring is active; one that cannot be used mutes nothing.
+func (r *route) mutedAt(now time.Time, sched schedules) bool {
+	return active(r.MutedDuring, now, sched, false)
+}
+
+// routeMuting answers, as "<policy ref> routes[<i>]", whether route i of p
+// holds back d at now; "" when not, and never for a required topic.
+func (p *policy) routeMuting(i int, d *subject, now time.Time, sched schedules) string {
+	if d.Required || !p.Routes[i].mutedAt(now, sched) {
+		return ""
+	}
+	return fmt.Sprintf("%s routes[%d]", p.Ref, i)
 }
 
 // muting answers which of p's mutes holds back d at now, as "<policy ref>
@@ -240,7 +261,12 @@ func readPolicy(e *policyEntity) (*policy, error) {
 				return nil, err
 			}
 		}
-		r.ActiveNow = nil
+		if r.MutedDuring != nil {
+			if r.MutedDuring, err = scheduleRefs(where+".mutedDuring", r.MutedDuring); err != nil {
+				return nil, err
+			}
+		}
+		r.ActiveNow, r.MutedNow = nil, nil
 	}
 	if len(p.Mute) > maxMutes {
 		return nil, fmt.Errorf("spec.mute: at most %d", maxMutes)
@@ -416,6 +442,11 @@ func (p *policy) scheduleProblems(sched schedules) []scheduleProblem {
 				out = append(out, scheduleProblem{fmt.Sprintf("spec.routes[%d].activeDuring[%d]", i, j), err, false})
 			}
 		}
+		for j, ref := range p.Routes[i].MutedDuring {
+			if _, err := sched(ref); err != nil {
+				out = append(out, scheduleProblem{fmt.Sprintf("spec.routes[%d].mutedDuring[%d]", i, j), err, true})
+			}
+		}
 	}
 	return out
 }
@@ -439,9 +470,14 @@ func (p *policy) withNow(now time.Time, sched schedules) *policy {
 	cp.Routes = slices.Clone(p.Routes)
 	cp.Mute = slices.Clone(p.Mute)
 	for i := range cp.Routes {
-		if r := &cp.Routes[i]; len(r.ActiveDuring) > 0 {
+		r := &cp.Routes[i]
+		if len(r.ActiveDuring) > 0 {
 			on := r.activeAt(now, sched)
 			r.ActiveNow = &on
+		}
+		if len(r.MutedDuring) > 0 {
+			on := r.mutedAt(now, sched)
+			r.MutedNow = &on
 		}
 	}
 	for i := range cp.Mute {

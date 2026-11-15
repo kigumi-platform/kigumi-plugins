@@ -66,10 +66,6 @@ func TestPolicySchema(t *testing.T) {
 					} `yaml:"properties"`
 				} `yaml:"items"`
 			} `yaml:"muteMatch"`
-			Schedules struct {
-				MinItems int `yaml:"minItems"`
-				MaxItems int `yaml:"maxItems"`
-			} `yaml:"schedules"`
 		} `yaml:"$defs"`
 	}
 	if err := yaml.Unmarshal(raw, &s); err != nil {
@@ -104,7 +100,27 @@ func TestPolicySchema(t *testing.T) {
 	if want := "^(" + strings.Join(muteMatcherNames, "|") + "|" + label + ")$"; mm.MaxItems != maxPolicyMatch || mm.Items.Properties.Name.Pattern != want {
 		t.Errorf("mute matcher %d %q, want %d %q", mm.MaxItems, mm.Items.Properties.Name.Pattern, maxPolicyMatch, want)
 	}
-	if sc := s.Defs.Schedules; sc.MinItems != 1 || sc.MaxItems != maxSchedules {
-		t.Errorf("schedules %d-%d, want 1-%d", sc.MinItems, sc.MaxItems, maxSchedules)
+	// Every schedule field: 1 to maxSchedules refs to schedules, each a
+	// relation the Schedule's page shows.
+	var doc map[string]any
+	if err := yaml.Unmarshal(raw, &doc); err != nil {
+		t.Fatal(err)
+	}
+	props := func(path ...string) map[string]any {
+		m := doc
+		for _, p := range path {
+			m, _ = m[p].(map[string]any)
+		}
+		return m
+	}
+	for name, f := range map[string]map[string]any{
+		"mute[].during":         props("properties", "mute", "items", "properties", "during"),
+		"routes[].activeDuring": props("properties", "routes", "items", "properties", "activeDuring"),
+		"routes[].mutedDuring":  props("properties", "routes", "items", "properties", "mutedDuring"),
+	} {
+		if f["minItems"] != 1 || f["maxItems"] != maxSchedules || f["x-default-kind"] != scheduleKind ||
+			f["x-relation"] != "usesSchedule" || f["x-inverse-relation"] != "scheduleOf" || !strings.HasSuffix(f["$ref"].(string), "entity.yml#/$defs/refs") {
+			t.Errorf("%s: %v", name, f)
+		}
 	}
 }

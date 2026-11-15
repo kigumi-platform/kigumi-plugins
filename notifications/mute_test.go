@@ -242,3 +242,54 @@ func TestValidateSchedules(t *testing.T) {
 		}
 	}
 }
+
+// TestRouteMutedDuring checks that a route's mutedDuring holds back, and
+// records, what it would send while one of its schedules is active, never
+// a required topic, and that one that cannot be used mutes nothing.
+func TestRouteMutedDuring(t *testing.T) {
+	g := muteRig(t)
+	g.policy("dev", `{"group":"group:default/dev","inbox":false,"routes":[
+		{"to":"webhook/chat","mutedDuring":["off","on"]},
+		{"to":"webhook/pager","mutedDuring":["off"]},
+		{"to":"email","mutedDuring":["nope","broken"]}]}`)
+	const dev = "notificationpolicy.notify.kigumi:default/dev"
+	g.send("auth-token", `{"to":["group:default/dev"],"topic":"token-expiring","title":"One","dedupeKey":"1"}`)
+	if got, want := byTo(g, "One"), map[string]string{"webhook/chat": "silenced " + dev + " routes[0]", "webhook/pager": "pending", "email": "pending"}; !maps.Equal(got, want) {
+		t.Errorf("muted routes:\n got %v\nwant %v", got, want)
+	}
+	g.send("auth-token", `{"to":["group:default/dev"],"topic":"token-leaked","title":"Leaked","dedupeKey":"2"}`)
+	if got := byTo(g, "Leaked"); got["webhook/chat"] != "pending" {
+		t.Errorf("a required topic muted: %v", got)
+	}
+	// The groups list says it, and what cannot be used.
+	rec := g.do("GET", "/api/notifications/groups", "", &alice, nil)
+	var out struct {
+		Items []groupItem `json:"items"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil || len(out.Items) == 0 {
+		t.Fatalf("%v %s", err, rec.Body)
+	}
+	p := out.Items[0].Policy
+	if p.Routes[0].MutedNow == nil || !*p.Routes[0].MutedNow || *p.Routes[1].MutedNow || p.Routes[0].ActiveNow != nil {
+		t.Errorf("routes now: %+v", p.Routes)
+	}
+	if !slices.Contains(p.Problems, "spec.routes[2].mutedDuring[0]: the catalog has no schedule schedule:default/nope, so it mutes nothing") {
+		t.Errorf("problems %q", p.Problems)
+	}
+	// Read as the other schedule fields.
+	var e policyEntity
+	json.Unmarshal([]byte(`{"metadata":{"name":"dev","namespace":"default"},"spec":{"group":"group:default/dev","routes":[{"to":"email","mutedDuring":[],"mutedNow":true}]}}`), &e)
+	if _, err := readPolicy(&e); err == nil || !strings.Contains(err.Error(), "spec.routes[0].mutedDuring: 1 to 10 schedules") {
+		t.Errorf("empty mutedDuring: %v", err)
+	}
+	json.Unmarshal([]byte(`{"metadata":{"name":"dev","namespace":"default"},"spec":{"group":"group:default/dev","routes":[{"to":"email","mutedDuring":["x"],"mutedNow":true}]}}`), &e)
+	if rp, err := readPolicy(&e); err != nil || rp.Routes[0].MutedNow != nil || rp.Routes[0].MutedDuring[0] != "schedule:default/x" {
+		t.Errorf("mutedDuring read: %v %+v", err, rp)
+	}
+	// Caught in review.
+	ent := `{"apiVersion":"notify.kigumi/v1","kind":"NotificationPolicy","metadata":{"name":"dev","namespace":"default"},"spec":{"group":"group:default/dev","routes":[{"to":"email","mutedDuring":["nope"]}]}}`
+	rec = g.do("POST", "/_kigumi/cap/entity-validator.v1/validate", `{"mode":"load","entities":[`+ent+`]}`, nil, nil)
+	if !strings.Contains(rec.Body.String(), `{"severity":"error","message":"the catalog has no schedule schedule:default/nope, so it mutes nothing","field":"spec.routes[0].mutedDuring[0]"}`) {
+		t.Errorf("validate: %s", rec.Body)
+	}
+}

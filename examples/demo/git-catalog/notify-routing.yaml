@@ -35,6 +35,7 @@ spec:
     - to: webhook/dev-chat        # workflow failures and recoveries, in business hours
       topics: [workflow-dagu/run-failed, workflow-dagu/run-recovered]
       activeDuring: [business-hours]   # schedules.yaml
+      mutedDuring: [db-maintenance]    # held back, and recorded, in the window
     - to: webhook/dev-pager       # anything that is at least a warning pages
       minSeverity: warning
   mute:

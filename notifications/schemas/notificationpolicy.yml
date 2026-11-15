@@ -58,7 +58,26 @@ properties:
             active, such as business hours; required topics too. A schedule
             the catalog does not have, or cannot use, counts as active, so
             nothing is lost to a mistake.
-          $ref: "#/$defs/schedules"
+          $ref: "https://kigumi.sadman.xyz/schemas/catalog/entity.yml#/$defs/refs"
+          minItems: 1
+          maxItems: 10
+          x-default-kind: schedule
+          x-allowed-kinds: [schedule]
+          x-relation: usesSchedule
+          x-inverse-relation: scheduleOf
+        mutedDuring:
+          description: >
+            While any of these schedules is active, what the route would
+            send is held back, and recorded so, such as the chat during a
+            maintenance window; never a required topic. A schedule the
+            catalog does not have, or cannot use, mutes nothing.
+          $ref: "https://kigumi.sadman.xyz/schemas/catalog/entity.yml#/$defs/refs"
+          minItems: 1
+          maxItems: 10
+          x-default-kind: schedule
+          x-allowed-kinds: [schedule]
+          x-relation: usesSchedule
+          x-inverse-relation: scheduleOf
   mute:
     description: >
       Recurring silences, scoped to the group: while any schedule of
@@ -75,7 +94,13 @@ properties:
       properties:
         during:
           description: The schedules it mutes during, such as `jp-holidays` or `schedule:ops/maintenance`.
-          $ref: "#/$defs/schedules"
+          $ref: "https://kigumi.sadman.xyz/schemas/catalog/entity.yml#/$defs/refs"
+          minItems: 1
+          maxItems: 10
+          x-default-kind: schedule
+          x-allowed-kinds: [schedule]
+          x-relation: usesSchedule
+          x-inverse-relation: scheduleOf
         match:
           description: Every matcher must match for it to be held back; without any, everything is. Matchers may also compare `channel`, such as `inbox`, `email` or `webhook`.
           $ref: "#/$defs/muteMatch"
@@ -85,13 +110,6 @@ properties:
           minLength: 1
           maxLength: 500
 $defs:
-  schedules:
-    type: array
-    minItems: 1
-    maxItems: 10
-    items:
-      type: string
-      pattern: "^\\s*(schedule:)?([A-Za-z0-9]([A-Za-z0-9._-]{0,62}[A-Za-z0-9])?/)?[A-Za-z0-9]([A-Za-z0-9._-]{0,62}[A-Za-z0-9])?\\s*$"
   muteMatch:
     type: array
     maxItems: 20

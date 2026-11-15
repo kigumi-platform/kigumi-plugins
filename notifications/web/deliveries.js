@@ -33,7 +33,7 @@ function status(d) {
   case "silenced":
     if (d.mute) {
       return [el("span", { class: `k-badge ${tone}`, title: "Held back by the group's mute" }, label),
-        el("div", { class: "sub k-muted" }, el("a", { href: catalogHref(d.mute.split(" ")[0]) }, "by the group's mute"))];
+        el("div", { class: "sub k-muted" }, el("a", { href: catalogHref(d.mute.split(" ")[0]) }, d.mute.includes(" routes[") ? "by its route's schedule" : "by the group's mute"))];
     }
     return [el("span", { class: `k-badge ${tone}`, title: "Held back by a silence" }, label),
       el("div", { class: "sub k-muted" }, el("a", { href: `${PREFIX}/silences/` }, "by a silence"))];

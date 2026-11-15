@@ -37,6 +37,8 @@ spec:
     - to: webhook/dev-pager    # out of hours, warnings page too
       minSeverity: warning
       activeDuring: [out-of-hours]
+    - to: webhook/dev-chat
+      mutedDuring: [db-maintenance]   # held back, and recorded, in the window
   mute:
     - during: [jp-holidays]    # Schedule entities, by ref
       match:
@@ -51,7 +53,7 @@ spec:
 | `minSeverity` | `info` | Less severe is left out on every channel. |
 | `topics` | all | When set, the only topics (`<plugin>/<topic>`) the group takes. |
 | `match` | | Matchers that must all match, as in a [silence](using.md#what-it-matches-matchers), on `plugin`, `topic`, `severity` and `label.<key>`. |
-| `routes` | none | Where it goes besides inboxes, at most 20. Each has `to` and its own `minSeverity`, `topics` and `match`, and may have `activeDuring`: schedules it sends during. |
+| `routes` | none | Where it goes besides inboxes, at most 20. Each has `to` and its own `minSeverity`, `topics` and `match`, and may have `activeDuring`, schedules it sends during, and `mutedDuring`, schedules it is held back during. |
 | `mute` | none | Recurring silences of the group's, at most 20: each holds back what its `match` matches while any schedule of `during` is active, and says why (`comment`). |
 
 - **Every matching route sends**, once each: a danger alert can go to the chat and the pager. Two routes to the same destination send once.
@@ -61,7 +63,9 @@ spec:
 - **Caught in review.** The hub checks policies for the catalog (`entity-validator.v1`) with the same code it routes with: a broken policy, a second one for a group, a route to a channel that is not installed, to a destination that does not exist or that the group may not use, a schedule that cannot be used. The catalog shows these against the entity on its Problems page, and `kigumi catalog validate --server` fails on them before a change merges; there, a destination or schedule not known yet is only a warning, since it may come with the same change.
 - **Schedules** are [`Schedule`](../../catalog/docs/kinds.md#schedule) entities, named by ref: `jp-holidays`, or `schedule:ops/maintenance` in another namespace. One schedule serves every policy that names it, so a team's holidays or business hours are written once.
 - **Mutes** hold back, while their schedules are active, what matches of what reaches members' inboxes through the group and of the group's routes, as a silence of the group's would; a mute's matchers may also name the `channel`, such as `email` or `webhook`. The delivery record says which mute held it back. A person named directly is not muted by their group. Required topics are never muted. A silence is for the one-off: an incident, a deploy; a mute is the rule, reviewed with the policy.
-- **`activeDuring`** sends a route only while one of its schedules is active, such as chat in business hours and the pager outside them; required topics too, since they go on every route that is active.
+- **`activeDuring`** sends a route only while one of its schedules is active, such as chat in business hours and the pager outside them; required topics too, since they go on every route that is active. Out of its schedules the route does not apply, and nothing is recorded for it.
+- **`mutedDuring`** holds back what a route would send while one of its schedules is active, such as the chat during a maintenance window, and records each delivery held back, with the route; never a required topic. As Alertmanager's `active_time_intervals` and `mute_time_intervals`: one says when the route applies, the other when what it sends is kept quiet.
+- **Schedules make relations**: the policy is `usesSchedule` each schedule it names, and the Schedule's page lists what uses it (`scheduleOf`), so whoever changes or removes it sees what it affects.
 - **A schedule that cannot be used**, one the catalog does not have or says is wrong, mutes nothing, and a route that names it sends at any time: nothing is lost to a mistake. It shows as a problem on the settings page and against the policy in the catalog.
 - **Each delivery records its route**, such as `notificationpolicy.notify.kigumi:default/dev to webhook/dev-pager`, under Details.
 - The hub reads policies and schedules every 30 seconds, so a merged change applies within a minute of the catalog having it.

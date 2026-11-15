@@ -33,6 +33,8 @@ type sent struct {
 //   - Each named group's routes go out when the group takes it, every
 //     route that matches and is active (activeDuring), once each: to its
 //     email or a destination, such as its webhook (see policy.go).
+//   - A route's mutedDuring holds back what it sends while its schedules
+//     are active; never a required topic.
 //   - A group's mutes hold back, while their schedules are active, what
 //     matches of what reaches people through the group and of its routes,
 //     as the group's silences do; never a required topic.
@@ -75,16 +77,22 @@ func (s *server) route(ctx context.Context, to []recipient, n sent, cfg *config)
 	}
 	chs := sync.OnceValue(func() []channel { return s.channels.all(ctx) })
 	sched := s.schedules.lookup(ctx)
-	// holder is what holds back d, sent through group g when g is not nil:
-	// a silence first, then one of g's mutes.
-	holder := func(d *subject, g *policy) held {
+	// holder is what holds back d, sent through group g when g is not nil,
+	// by g's route route (-1 for none): a silence first, then the route's
+	// mutedDuring, then one of g's mutes.
+	holder := func(d *subject, g *policy, route int) held {
 		if id := s.silences.matching(d, now); id != "" {
 			return held{silence: id}
 		}
-		if g != nil {
-			return held{mute: g.muting(d, now, sched)}
+		if g == nil {
+			return held{}
 		}
-		return held{}
+		if route >= 0 {
+			if id := g.routeMuting(route, d, now, sched); id != "" {
+				return held{mute: id}
+			}
+		}
+		return held{mute: g.muting(d, now, sched)}
 	}
 
 	var inbox []inboxCopy
@@ -104,7 +112,7 @@ func (s *server) route(ctx context.Context, to []recipient, n sent, cfg *config)
 			if !want {
 				continue
 			}
-			if h := holder(subj(channelInbox, r.User, via), g); h.any() {
+			if h := holder(subj(channelInbox, r.User, via), g, -1); h.any() {
 				hold = h
 				continue
 			}
@@ -127,7 +135,7 @@ func (s *server) route(ctx context.Context, to []recipient, n sent, cfg *config)
 			continue
 		}
 		why := r.Reasons[0]
-		if h := holder(subj(ch.ID, r.User, ""), nil); h.any() {
+		if h := holder(subj(ch.ID, r.User, ""), nil, -1); h.any() {
 			record(ch, ch.ID, address{Ref: r.User}, why, h, "")
 			continue
 		}
@@ -163,7 +171,7 @@ func (s *server) route(ctx context.Context, to []recipient, n sent, cfg *config)
 					continue
 				}
 				sent[ch.ID] = true
-				switch h := holder(subj(ch.ID, g.Ref, g.Ref), p); {
+				switch h := holder(subj(ch.ID, g.Ref, g.Ref), p, i); {
 				case h.any():
 					record(ch, ch.ID, address{Ref: g.Ref, Name: g.Name}, why, h, "")
 				case g.Email == "":
@@ -179,7 +187,7 @@ func (s *server) route(ctx context.Context, to []recipient, n sent, cfg *config)
 				continue
 			}
 			sent[chID+"/"+dest] = true
-			switch h := holder(subj(chID, g.Ref, g.Ref), p); {
+			switch h := holder(subj(chID, g.Ref, g.Ref), p, i); {
 			case err != nil:
 				record(ch, chID, addr, why, held{}, err.Error())
 			case h.any():
