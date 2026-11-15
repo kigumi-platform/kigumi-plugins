@@ -20,15 +20,15 @@ var jsBuiltins = strings.Fields(`
 	ctrlKey delete detail dispatchEvent entries filter find flat flatMap focus
 	for format fromEntries get getElementById getTime has hidden href includes
 	join js json keys length map max meta metaKey notify now ok options
-	pathname placeholder preventDefault push querySelector remove replace
+	pathname placeholder readOnly setCustomValidity preventDefault push querySelector remove replace
 	replaceChildren replaceState round search set setAttribute shiftKey size
 	slice some split startsWith stringify target textContent toISOString trim
 	whenDefined`)
 
 // TestPagesReadDocumentedFields fails when a page reads a property that is
-// neither a field openapi.yml documents nor a browser built-in, such as a
-// field the API no longer answers, which would otherwise read undefined
-// and quietly hide what it controls.
+// neither a field openapi.yml documents, a form control of the pages nor a
+// browser built-in, such as a field the API no longer answers, which would
+// otherwise read undefined and quietly hide what it controls.
 func TestPagesReadDocumentedFields(t *testing.T) {
 	raw, err := os.ReadFile("openapi.yml")
 	if err != nil {
@@ -63,6 +63,17 @@ func TestPagesReadDocumentedFields(t *testing.T) {
 			t.Errorf("%s is an API field: take it out of jsBuiltins", b)
 		}
 		known[b] = true
+	}
+	// Form controls, read by name from their form, are the page's own.
+	pages, _ := filepath.Glob("web/*.html")
+	for _, f := range pages {
+		src, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, m := range regexp.MustCompile(`\bname="([A-Za-z][\w-]*)"`).FindAllStringSubmatch(string(src), -1) {
+			known[m[1]] = true
+		}
 	}
 	read := regexp.MustCompile(`(?:^|[^\w$])[\w$]+\??\.([a-z][A-Za-z0-9]*)\b`)
 	files, _ := filepath.Glob("web/*.js")

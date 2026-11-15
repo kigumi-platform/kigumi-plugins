@@ -44,7 +44,7 @@ A silence holds back, for a while, the notifications it matches, like an [Alertm
 | A person (administrators) | What would reach them | Them, and administrators | Never held back |
 | Everyone (administrators) | Anything | Administrators | Held back, and logged with a warning |
 
-You silence for yourself, and for your groups when you may (`notifications.groups.manage`; every member without a permission plugin). Silences for another person and for everyone are made under [administration](administration.md).
+You silence for yourself (**Just me**), or for one of your groups (**A group of yours**, then find it by name) when you may (`notifications.groups.manage`; every member without a permission plugin). Only groups you can silence for are offered; with just one, it is filled in. Silences for another person and for everyone are made under [administration](administration.md).
 
 ### What it matches: matchers
 

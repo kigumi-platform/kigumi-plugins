@@ -35,11 +35,26 @@ function matcherRow(m = { name: "topic", op: "=", value: "" }) {
   return row;
 }
 
+let myGroups = []; // the refs of the groups the viewer can silence for
+
+// myGroup is the ref of the viewer's group typed, by name or ref; "" for
+// none of theirs.
+const myGroup = (typed) => myGroups.find((ref) => ref === typed.trim() || refName(ref) === typed.trim()) ?? "";
+
+// drawScopes offers whose a new silence can be: for an administrator,
+// everyone, a group or a person; for anyone else, themselves or one of
+// the groups they can silence for, found by name.
 function drawScopes(groups) {
+  myGroups = groups.filter((g) => g.canSilence).map((g) => g.ref);
   const opts = ADMIN ? [["global:", "Everyone"], ["group:", "A group"], ["user:", "A person"]]
-    : [["user:", "Just me"], ...groups.filter((g) => g.canSilence).map((g) => [`group:${g.ref}`, `Group ${refName(g.ref)}`])];
+    : [["user:", "Just me"], ...(myGroups.length ? [["group:", "A group of yours"]] : [])];
   $("form").scope.replaceChildren(...opts.map(([v, l]) => el("option", { value: v }, l)));
-  $("form").scope.dispatchEvent(new Event("change", { bubbles: true }));
+  $("my-groups").replaceChildren(...myGroups.map((ref) => el("option", { value: refName(ref) })));
+  // With one group there is nothing to find.
+  const f = $("form");
+  f.mygroup.readOnly = myGroups.length === 1;
+  if (myGroups.length === 1) f.mygroup.value = refName(myGroups[0]);
+  f.scope.dispatchEvent(new Event("change", { bubbles: true }));
 }
 
 function openForm(matchers) {
@@ -53,6 +68,7 @@ function closeForm() {
   $("new").hidden = true;
   $("open-new").hidden = false;
   $("form").reset();
+  if (myGroups.length === 1) $("form").mygroup.value = refName(myGroups[0]);
   history.replaceState(null, "", location.pathname);
 }
 
@@ -66,16 +82,25 @@ $("form").addEventListener("change", (e) => {
       $(id).hidden = !on;
       f[kind].required = on;
     }
+    // Anyone else's group silence names one of their groups.
+    const mine = !ADMIN && e.target.value === "group:";
+    $("pick-mine").hidden = !mine;
+    f.mygroup.required = mine;
     $("note").hidden = !e.target.value.startsWith("global:");
     $("note").textContent = "A silence for everyone holds back required topics too, such as a leaked token. It is logged.";
   }
 });
 
+// A group typed must be one of the viewer's.
+$("form").mygroup.addEventListener("input", (e) => {
+  e.target.setCustomValidity(e.target.value.trim() && !myGroup(e.target.value) ? "Pick one of your groups." : "");
+});
+
 $("form").addEventListener("submit", async (e) => {
   e.preventDefault();
   const f = e.target;
-  const [scope, picked] = f.scope.value.split(/:(.*)/s);
-  const owner = ADMIN && scope !== "global" ? f[scope].value.trim() : picked;
+  const scope = f.scope.value.replace(/:$/, "");
+  const owner = ADMIN ? (scope !== "global" ? f[scope].value.trim() : "") : scope === "group" ? myGroup(f.mygroup.value) : "";
   const body = {
     scope, owner: owner || undefined,
     matchers: [...$("matchers").children].map((r) => r.read()),
