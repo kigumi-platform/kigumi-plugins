@@ -110,12 +110,15 @@ function drawMine(groups) {
     return { channel: c?.title || id, title: d?.title || name, href: d?.source ? catalogHref(d.source) : null, name: d?.title ? name : null };
   }
   
-  // scheduleLinks are schedules, each linked to its catalog page, with
-  // whether what they govern applies now.
-  function scheduleLinks(refs, now, on, off) {
-    return [...refs.flatMap((ref, i) => [i ? ", " : null, el("a", { href: catalogHref(ref) }, refName(ref))]),
-      " ", el("span", { class: `k-badge now ${now ? "k-tone-ok" : ""}` }, now ? on : off)];
-  }
+  // scheduleLinks are schedules, each linked to its catalog page.
+  const scheduleLinks = (refs) => refs.flatMap((ref, i) => [i ? ", " : null, el("a", { href: catalogHref(ref) }, refName(ref))]);
+
+  // nowBadge says whether something applies now.
+  const nowBadge = (text, on) => el("span", { class: `k-badge now ${on ? "k-tone-ok" : ""}` }, text);
+
+  // ROUTE_NOW is what a route does now, as the hub says; a value not
+  // known here is sending.
+  const ROUTE_NOW = { "": ["Sending now", true], sending: ["Sending now", true], inactive: ["Not active now", false], muted: ["Muted now", false] };
 
   // routesTable draws a policy's routes. They have no order: every one
   // that matches, and is active, sends.
@@ -126,10 +129,10 @@ function drawMine(groups) {
         const t = routeTarget(r.to, item);
         return el("tr", {}, el("td", {}, t.channel),
           el("td", {}, t.href ? el("a", { href: t.href }, t.title) : t.title, t.name ? el("div", { class: "k-muted sub" }, t.name) : null),
-          el("td", {}, filterText(r), r.activeDuring?.length
-            ? el("div", { class: "sub" }, "during ", scheduleLinks(r.activeDuring, r.activeNow, "active now", "not now")) : null,
-          r.mutedDuring?.length
-            ? el("div", { class: "sub" }, "muted during ", scheduleLinks(r.mutedDuring, r.mutedNow, "muting now", "not now")) : null));
+          el("td", {}, filterText(r),
+            r.activeDuring?.length ? el("div", { class: "sub" }, "during ", scheduleLinks(r.activeDuring)) : null,
+            r.mutedDuring?.length ? el("div", { class: "sub" }, "muted during ", scheduleLinks(r.mutedDuring)) : null,
+            r.activeDuring?.length || r.mutedDuring?.length ? el("div", { class: "sub" }, nowBadge(...(ROUTE_NOW[r.now] ?? ROUTE_NOW[""]))) : null));
       })));
   }
 
@@ -139,7 +142,7 @@ function drawMine(groups) {
     return el("table", { class: "routes mutes" },
       el("thead", {}, el("tr", {}, el("th", {}, "Muted during"), el("th", {}, "What"), el("th", {}, "Why"))),
       el("tbody", {}, p.mute.map((m) => el("tr", {},
-        el("td", {}, scheduleLinks(m.during, m.activeNow, "muting now", "not now")),
+        el("td", {}, scheduleLinks(m.during), " ", nowBadge(m.activeNow ? "Muting now" : "Not now", m.activeNow)),
         el("td", {}, filterText(m, "Everything but required topics")),
         el("td", {}, m.comment)))));
   }

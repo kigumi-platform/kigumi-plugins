@@ -150,13 +150,13 @@ func TestPolicySchedulesRead(t *testing.T) {
 		t.Error("match nil")
 	}
 	// What the groups list adds is never read from the entity.
-	p, err = read(`{"group":"group:default/dev","mute":[{"during":["a"],"comment":"x","activeNow":true}],"routes":[{"to":"email","activeDuring":["a"],"activeNow":false}]}`)
-	if err != nil || p.Mute[0].ActiveNow != nil || p.Routes[0].ActiveNow != nil {
-		t.Errorf("activeNow read from the entity: %v %+v", err, p)
+	p, err = read(`{"group":"group:default/dev","mute":[{"during":["a"],"comment":"x","activeNow":true}],"routes":[{"to":"email","activeDuring":["a"],"now":"muted"}]}`)
+	if err != nil || p.Mute[0].ActiveNow != nil || p.Routes[0].Now != "" {
+		t.Errorf("activeNow or now read from the entity: %v %+v", err, p)
 	}
 	// withNow is a copy: the policy the hub routes by is untouched.
 	sched := func(string) (*schedule.Schedule, error) { return nil, errNoSchedule }
-	if cp := p.withNow(time.Now(), sched); cp.Mute[0].ActiveNow == nil || *cp.Routes[0].ActiveNow != true || p.Mute[0].ActiveNow != nil || p.Routes[0].ActiveNow != nil {
+	if cp := p.withNow(time.Now(), sched); cp.Mute[0].ActiveNow == nil || cp.Routes[0].Now != routeSending || p.Mute[0].ActiveNow != nil || p.Routes[0].Now != "" {
 		t.Errorf("withNow: %+v, policy %+v", cp, p)
 	}
 	for spec, want := range map[string]string{
@@ -192,7 +192,7 @@ func TestGroupsShowSchedules(t *testing.T) {
 		t.Fatalf("%v %s", err, rec.Body)
 	}
 	p := out.Items[0].Policy
-	if p.Routes[0].ActiveNow == nil || *p.Routes[0].ActiveNow || p.Routes[1].ActiveNow != nil {
+	if p.Routes[0].Now != routeInactive || p.Routes[1].Now != routeSending {
 		t.Errorf("routes now: %+v", p.Routes)
 	}
 	if !*p.Mute[0].ActiveNow || *p.Mute[1].ActiveNow {
@@ -270,7 +270,7 @@ func TestRouteMutedDuring(t *testing.T) {
 		t.Fatalf("%v %s", err, rec.Body)
 	}
 	p := out.Items[0].Policy
-	if p.Routes[0].MutedNow == nil || !*p.Routes[0].MutedNow || *p.Routes[1].MutedNow || p.Routes[0].ActiveNow != nil {
+	if p.Routes[0].Now != routeMuted || p.Routes[1].Now != routeSending {
 		t.Errorf("routes now: %+v", p.Routes)
 	}
 	if !slices.Contains(p.Problems, "spec.routes[2].mutedDuring[0]: the catalog has no schedule schedule:default/nope, so it mutes nothing") {
@@ -278,12 +278,12 @@ func TestRouteMutedDuring(t *testing.T) {
 	}
 	// Read as the other schedule fields.
 	var e policyEntity
-	json.Unmarshal([]byte(`{"metadata":{"name":"dev","namespace":"default"},"spec":{"group":"group:default/dev","routes":[{"to":"email","mutedDuring":[],"mutedNow":true}]}}`), &e)
+	json.Unmarshal([]byte(`{"metadata":{"name":"dev","namespace":"default"},"spec":{"group":"group:default/dev","routes":[{"to":"email","mutedDuring":[]}]}}`), &e)
 	if _, err := readPolicy(&e); err == nil || !strings.Contains(err.Error(), "spec.routes[0].mutedDuring: 1 to 10 schedules") {
 		t.Errorf("empty mutedDuring: %v", err)
 	}
-	json.Unmarshal([]byte(`{"metadata":{"name":"dev","namespace":"default"},"spec":{"group":"group:default/dev","routes":[{"to":"email","mutedDuring":["x"],"mutedNow":true}]}}`), &e)
-	if rp, err := readPolicy(&e); err != nil || rp.Routes[0].MutedNow != nil || rp.Routes[0].MutedDuring[0] != "schedule:default/x" {
+	json.Unmarshal([]byte(`{"metadata":{"name":"dev","namespace":"default"},"spec":{"group":"group:default/dev","routes":[{"to":"email","mutedDuring":["x"],"now":"muted"}]}}`), &e)
+	if rp, err := readPolicy(&e); err != nil || rp.Routes[0].Now != "" || rp.Routes[0].MutedDuring[0] != "schedule:default/x" {
 		t.Errorf("mutedDuring read: %v %+v", err, rp)
 	}
 	// Caught in review.
@@ -291,5 +291,39 @@ func TestRouteMutedDuring(t *testing.T) {
 	rec = g.do("POST", "/_kigumi/cap/entity-validator.v1/validate", `{"mode":"load","entities":[`+ent+`]}`, nil, nil)
 	if !strings.Contains(rec.Body.String(), `{"severity":"error","message":"the catalog has no schedule schedule:default/nope, so it mutes nothing","field":"spec.routes[0].mutedDuring[0]"}`) {
 		t.Errorf("validate: %s", rec.Body)
+	}
+}
+
+// TestRouteNow checks what a route does now: out of activeDuring first,
+// then muted, else sending; a schedule that cannot be used counting as
+// active and as not muting.
+func TestRouteNow(t *testing.T) {
+	on, _ := schedule.Parse(map[string]any{"timezone": "UTC", "intervals": []any{map[string]any{}}})
+	off, _ := schedule.Parse(map[string]any{"timezone": "UTC"})
+	sched := func(ref string) (*schedule.Schedule, error) {
+		switch ref {
+		case "on":
+			return on, nil
+		case "off":
+			return off, nil
+		}
+		return nil, errNoSchedule
+	}
+	for _, c := range []struct {
+		active, muted []string
+		want          string
+	}{
+		{nil, nil, routeSending},
+		{[]string{"on"}, nil, routeSending},
+		{[]string{"off"}, nil, routeInactive},
+		{[]string{"off"}, []string{"on"}, routeInactive},
+		{[]string{"on"}, []string{"on"}, routeMuted},
+		{nil, []string{"off"}, routeSending},
+		{[]string{"nope"}, []string{"nope"}, routeSending},
+	} {
+		r := route{ActiveDuring: c.active, MutedDuring: c.muted}
+		if got := r.nowAt(time.Now(), sched); got != c.want {
+			t.Errorf("active %v muted %v: %s, want %s", c.active, c.muted, got, c.want)
+		}
 	}
 }

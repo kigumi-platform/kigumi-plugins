@@ -484,13 +484,19 @@ components:
                 allOf:
                   - $ref: "#/components/schemas/Filter"
                   - type: object
-                    required: [to]
+                    required: [to, now]
                     properties:
                       to: { type: string, description: '`email`, the group''s own address, or `<channel>/<destination>` such as `webhook/dev-pager`.' }
                       activeDuring: { type: array, items: { type: string }, description: 'When set, the schedules (full refs, `schedule:<namespace>/<name>`) the route sends during, any of them active; one that cannot be used counts as active.' }
-                      activeNow: { type: boolean, description: For a route with activeDuring, whether it sends now. }
                       mutedDuring: { type: array, items: { type: string }, description: 'Schedules (full refs) during which what the route sends is held back; one that cannot be used mutes nothing.' }
-                      mutedNow: { type: boolean, description: For a route with mutedDuring, whether it is muted now. }
+                      now:
+                        type: string
+                        enum: [sending, inactive, muted]
+                        description: >
+                          What the route does now by its schedules: sending; inactive, out of
+                          activeDuring, so it does not apply; or muted, in mutedDuring, so what
+                          it sends is held back. Inactive comes first. More values may come:
+                          treat one you do not know as sending.
             mute:
               type: array
               description: The group's recurring silences, held back while any of their schedules is active; never a required topic.

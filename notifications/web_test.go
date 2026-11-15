@@ -19,7 +19,7 @@ var jsBuiltins = strings.Fields(`
 	abs addEventListener altKey append assign button confirm createElement
 	ctrlKey delete detail dispatchEvent entries filter find flat flatMap focus
 	for format fromEntries get getElementById getTime has hidden href includes
-	join js json keys length map max meta metaKey notify now ok options
+	join js json keys length map max meta metaKey notify ok options
 	pathname placeholder readOnly setCustomValidity preventDefault push querySelector remove replace
 	replaceChildren replaceState round search set setAttribute shiftKey size
 	slice some split startsWith stringify target textContent toISOString trim

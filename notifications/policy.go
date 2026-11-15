@@ -80,15 +80,33 @@ type route struct {
 	// ActiveDuring, when set, are the schedules (full refs) the route
 	// sends during: any of them active.
 	ActiveDuring []string `json:"activeDuring,omitempty"`
-	// ActiveNow is whether it sends now, for a route with ActiveDuring,
-	// as the groups list shows it; nil elsewhere.
-	ActiveNow *bool `json:"activeNow,omitempty"`
 	// MutedDuring are schedules (full refs) during which what the route
 	// sends is held back: any of them active.
 	MutedDuring []string `json:"mutedDuring,omitempty"`
-	// MutedNow is whether it is muted now, for a route with MutedDuring,
-	// as the groups list shows it; nil elsewhere.
-	MutedNow *bool `json:"mutedNow,omitempty"`
+	// Now is what the route does now by its schedules, as the groups list
+	// shows it ("" elsewhere): routeSending, routeInactive (out of
+	// ActiveDuring) or routeMuted (in MutedDuring).
+	Now string `json:"now,omitempty"`
+}
+
+// What a route does now, by its schedules; out of activeDuring comes
+// first, since the route does not apply at all.
+const (
+	routeSending  = "sending"
+	routeInactive = "inactive"
+	routeMuted    = "muted"
+)
+
+// nowAt answers what the route does at now: routeSending, routeInactive
+// or routeMuted.
+func (r *route) nowAt(now time.Time, sched schedules) string {
+	switch {
+	case !r.activeAt(now, sched):
+		return routeInactive
+	case r.mutedAt(now, sched):
+		return routeMuted
+	}
+	return routeSending
 }
 
 // mute is a recurring silence of the group's: during any of its schedules
@@ -266,7 +284,7 @@ func readPolicy(e *policyEntity) (*policy, error) {
 				return nil, err
 			}
 		}
-		r.ActiveNow, r.MutedNow = nil, nil
+		r.Now = ""
 	}
 	if len(p.Mute) > maxMutes {
 		return nil, fmt.Errorf("spec.mute: at most %d", maxMutes)
@@ -462,23 +480,15 @@ func (p *policy) problems(chs []channel, email bool, sched schedules) {
 	}
 }
 
-// withNow is a copy of p for the groups list, with whether each mute and
-// each route with schedules applies at now.
+// withNow is a copy of p for the groups list, with what each route does
+// at now and whether each mute is in force.
 func (p *policy) withNow(now time.Time, sched schedules) *policy {
 	cp := *p
 	cp.Problems = slices.Clone(p.Problems)
 	cp.Routes = slices.Clone(p.Routes)
 	cp.Mute = slices.Clone(p.Mute)
 	for i := range cp.Routes {
-		r := &cp.Routes[i]
-		if len(r.ActiveDuring) > 0 {
-			on := r.activeAt(now, sched)
-			r.ActiveNow = &on
-		}
-		if len(r.MutedDuring) > 0 {
-			on := r.mutedAt(now, sched)
-			r.MutedNow = &on
-		}
+		cp.Routes[i].Now = cp.Routes[i].nowAt(now, sched)
 	}
 	for i := range cp.Mute {
 		on := cp.Mute[i].activeAt(now, sched)
