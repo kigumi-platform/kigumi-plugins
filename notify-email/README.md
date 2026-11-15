@@ -1,12 +1,13 @@
 # notify-email
 
-kigumi's email channel. With it installed, the [notifications](../notifications/README.md) hub sends notifications by email, over SMTP: to people who opt in per topic, to everyone for required topics such as a leaked API token, and to groups that turn email on, at the group's own address.
+kigumi's email channel. With it installed, the [notifications](../notifications/README.md) hub sends notifications by email, over SMTP: to people for what is sent to them by name (opt-in per topic, or on by default with the hub's `personalEmail`), to everyone for required topics such as a leaked API token, and to groups that turn email on, at the group's own address.
 
 ## What it does and does not do
 
 - Provides `notify-channel.v1` ([contract](../../kigumi/spec/capabilities/notify-channel.v1/openapi.yml)) as the channel `email`. The hub decides who gets what, and the address: a person's or group's `profile.email` in the catalog. This plugin only sends.
 - Plain text, never HTML: a notification cannot carry markup or tracking into a mailbox. The subject is the title, after `subjectPrefix` and `Warning:` or `Urgent:` for those severities; the body has the text, a link to kigumi, and why it came (sent to you, or to a group). Control characters are taken out of every header, so a title cannot add headers or recipients.
 - Each email says it is automatic (`Auto-Submitted: auto-generated`), so out-of-office replies stay away. Its `Message-ID` is the delivery's.
+- Shows what it sends: the hub's **Deliveries** page asks it (`preview`) for each email as sent, From, To, Subject and text, without sending anything.
 - Sends once: a delivery the hub tries again after a lost answer is not sent again. Sent deliveries are remembered for a week in `sent.json` in its data directory (mode 0600).
 - What the mail server refuses for good (a `5xx` to the recipient or the message) is `422`, and the hub does not try it again. Anything else (the server down or busy, a `4xx`, signing in failing) is `503`, and the hub tries again later, with backoff. Past `sendsPerMinute`, `429` with `Retry-After`.
 - TLS by default: `starttls` refuses a server that cannot upgrade, and certificates are checked. Unencrypted mail (`tls: none`) goes only to a server on the same host, and never with a password. The password is read from a file and never logged.

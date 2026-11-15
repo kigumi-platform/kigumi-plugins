@@ -82,8 +82,8 @@ You don't need it for the demo. kigumi shows runs and logs itself.
 
 - Plugins notify people and teams, such as auth-token when an API token expires soon or is reported leaked.
 - Under **Settings**, choose per topic whether it reaches your inbox and your email, and what a team takes and whether it goes to its mailbox (`dev@example.com`).
-- The emails go to mailsink, a stand-in mail server that sends nothing on.
-- **Silences** hold back what matches, for a while; **Silence** on a notification fills one in. As alice, **Deliveries** shows each email and how it went.
+- Each notification goes to the inbox and by email: to a team's mailbox (`dev@example.com`) and to a person's own address for what names them. The emails go to mailsink, a stand-in mail server that sends nothing on.
+- **Silences** hold back what matches, for a while; **Silence** on a notification fills one in. As alice, **Deliveries** shows each email, what it said and how it went.
 
 **APIs** (`/api-docs`)
 

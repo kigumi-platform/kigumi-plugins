@@ -34,6 +34,7 @@ const (
 	deliveriesFileName = "deliveries.json"
 	channelPath        = "/_kigumi/cap/notify-channel.v1@%s/channel"
 	deliverPath        = "/_kigumi/cap/notify-channel.v1@%s/deliveries"
+	previewPath        = "/_kigumi/cap/notify-channel.v1@%s/preview"
 	providersPath      = "/_kigumi/providers/notify-channel.v1"
 
 	channelsTTL   = time.Minute
@@ -158,6 +159,18 @@ func (l *deliveryLog) due(now time.Time, n int) []delivery {
 }
 
 // update applies f to delivery id and saves.
+// get answers delivery id.
+func (l *deliveryLog) get(id string) (delivery, bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for _, d := range l.list {
+		if d.ID == id {
+			return *d, true
+		}
+	}
+	return delivery{}, false
+}
+
 func (l *deliveryLog) update(id string, f func(*delivery)) (delivery, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -357,6 +370,45 @@ type permanent struct{ msg string }
 func (e *permanent) Error() string { return e.msg }
 
 // post hands d to its channel plugin.
+// preview is the message delivery d's channel sends for it, as its
+// notify-channel.v1 preview answers it; nil when the channel has none.
+func (s *server) preview(ctx context.Context, d delivery) (json.RawMessage, error) {
+	body, _ := json.Marshal(map[string]any{"id": d.ID, "attempt": max(d.Attempts, 1), "to": d.To, "notification": d.Payload})
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.core+fmt.Sprintf(previewPath, d.Provider), bytes.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Authorization", "Bearer "+s.coreTok)
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := s.client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	b, err := io.ReadAll(io.LimitReader(resp.Body, maxBodyBytes))
+	switch {
+	case err != nil:
+		return nil, err
+	case resp.StatusCode == http.StatusNotFound:
+		return nil, nil
+	case resp.StatusCode != http.StatusOK:
+		return nil, fmt.Errorf("the channel answered %d", resp.StatusCode)
+	}
+	var m struct {
+		Kind    string `json:"kind"`
+		Headers []struct {
+			Name  string `json:"name"`
+			Value string `json:"value"`
+		} `json:"headers"`
+		Body string `json:"body"`
+	}
+	if err := json.Unmarshal(b, &m); err != nil || m.Kind == "" {
+		return nil, errors.New("the channel's preview is not one")
+	}
+	// Only what the contract has goes on to the browser.
+	return json.Marshal(m)
+}
+
 func (s *server) post(ctx context.Context, d delivery) (msg string, retryAfter time.Duration, err error) {
 	body, _ := json.Marshal(map[string]any{"id": d.ID, "attempt": d.Attempts + 1, "to": d.To, "notification": d.Payload})
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.core+fmt.Sprintf(deliverPath, d.Provider), bytes.NewReader(body))

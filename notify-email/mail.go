@@ -30,10 +30,17 @@ func clean(s string) string {
 	}, s))
 }
 
-// compose writes the email for d: plain text, never markup, the subject
-// its title. The Message-ID is the delivery's, so a mail client shows a
-// delivery sent twice once.
-func compose(c *config, to *mail.Address, d *delivery, now time.Time) []byte {
+// message is the email for a delivery, as a person reads it: who from
+// and to, the subject and the text. Plain text, never markup.
+type message struct {
+	From, To *mail.Address
+	Subject  string
+	Text     string
+}
+
+// write words the email for d: the subject its title, the text its body,
+// link and why it came.
+func write(c *config, to *mail.Address, d *delivery) message {
 	n := &d.Notification
 	subject := clean(n.Title)
 	if w := severityWord[n.Severity]; w != "" {
@@ -42,23 +49,6 @@ func compose(c *config, to *mail.Address, d *delivery, now time.Time) []byte {
 	if c.SubjectPrefix != "" {
 		subject = c.SubjectPrefix + " " + subject
 	}
-	var b bytes.Buffer
-	header := func(k, v string) { fmt.Fprintf(&b, "%s: %s\r\n", k, v) }
-	header("From", c.From.String())
-	header("To", to.String())
-	header("Subject", mime.QEncoding.Encode("utf-8", subject))
-	header("Date", now.Format(time.RFC1123Z))
-	_, domain, _ := strings.Cut(c.From.Address, "@")
-	header("Message-ID", "<"+d.ID+"@"+domain+">")
-	header("MIME-Version", "1.0")
-	header("Content-Type", "text/plain; charset=utf-8")
-	header("Content-Transfer-Encoding", "quoted-printable")
-	// Not from a person: out-of-office replies and the like stay away.
-	header("Auto-Submitted", "auto-generated")
-	header("X-Auto-Response-Suppress", "All")
-	header("X-Kigumi-Topic", mime.QEncoding.Encode("utf-8", clean(n.Plugin+"/"+n.Topic)))
-	b.WriteString("\r\n")
-
 	var text strings.Builder
 	text.WriteString(clean(n.Title) + "\n")
 	if n.Body != "" {
@@ -80,10 +70,41 @@ func compose(c *config, to *mail.Address, d *delivery, now time.Time) []byte {
 	} else {
 		text.WriteString("Choose what reaches you, and how, under Notifications in kigumi.\n")
 	}
+	return message{From: c.From, To: to, Subject: subject, Text: text.String()}
+}
+
+// compose encodes the email for d for sending. The Message-ID is the
+// delivery's, so a mail client shows a delivery sent twice once.
+func compose(c *config, to *mail.Address, d *delivery, now time.Time) []byte {
+	m := write(c, to, d)
+	var b bytes.Buffer
+	header := func(k, v string) { fmt.Fprintf(&b, "%s: %s\r\n", k, v) }
+	header("From", m.From.String())
+	header("To", m.To.String())
+	header("Subject", mime.QEncoding.Encode("utf-8", m.Subject))
+	header("Date", now.Format(time.RFC1123Z))
+	_, domain, _ := strings.Cut(c.From.Address, "@")
+	header("Message-ID", "<"+d.ID+"@"+domain+">")
+	header("MIME-Version", "1.0")
+	header("Content-Type", "text/plain; charset=utf-8")
+	header("Content-Transfer-Encoding", "quoted-printable")
+	// Not from a person: out-of-office replies and the like stay away.
+	header("Auto-Submitted", "auto-generated")
+	header("X-Auto-Response-Suppress", "All")
+	header("X-Kigumi-Topic", mime.QEncoding.Encode("utf-8", clean(d.Notification.Plugin+"/"+d.Notification.Topic)))
+	b.WriteString("\r\n")
 	qp := quotedprintable.NewWriter(&b)
-	qp.Write([]byte(strings.ReplaceAll(text.String(), "\n", "\r\n")))
+	qp.Write([]byte(strings.ReplaceAll(m.Text, "\n", "\r\n")))
 	qp.Close()
 	return b.Bytes()
+}
+
+// display is an address as a person reads it: "Alice Ålund <alice@example.com>".
+func display(a *mail.Address) string {
+	if a.Name == "" {
+		return a.Address
+	}
+	return a.Name + " <" + a.Address + ">"
 }
 
 // refName is a ref without its kind, and the default namespace.

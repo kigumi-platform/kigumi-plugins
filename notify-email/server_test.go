@@ -339,3 +339,18 @@ func TestConfig(t *testing.T) {
 		t.Errorf("manifest: %d", rec.Code)
 	}
 }
+
+func TestPreview(t *testing.T) {
+	g := newRig(t)
+	rec := g.call("POST", "/_kigumi/cap/notify-channel.v1/preview", `{"id":"p1","attempt":1,"to":{"ref":"user:default/alice","name":"Alice","email":"alice@example.com"},
+		"notification":{"id":"n","plugin":"auth-token","topic":"token-leaked","title":"Token leaked","severity":"danger","at":"2026-01-01T12:00:00Z","reason":{"type":"direct"},"required":true}}`)
+	body := rec.Body.String()
+	for _, want := range []string{`"kind":"email"`, `"name":"To","value":"Alice `, `"value":"[kigumi] Urgent: Token leaked"`, "sent to you", "cannot be turned off"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("preview lacks %s: %s", want, body)
+		}
+	}
+	if len(g.mail.messages()) != 0 {
+		t.Error("a preview sent mail")
+	}
+}

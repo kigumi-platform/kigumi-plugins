@@ -19,8 +19,8 @@ The plugin is a hub: senders say what happened and to whom, and the hub decides 
 
 | Channel | The group's setting | Who gets it | Each member may override |
 |---|---|---|---|
-| Inbox | On unless the group turns it off | Each direct member, in their own inbox | Yes, for themselves: their copy off for that group, all of it or per topic |
-| Email | Off unless the group turns it on; it goes to the group's `profile.email` in the catalog | The group's mailbox, once | No: it is the team's mailbox |
+| Inbox | On unless the group turns it off (`groupDefaults.inbox`) | Each direct member, in their own inbox | Yes, for themselves: their copy off for that group, all of it or per topic |
+| Email | Off unless the group turns it on (`groupDefaults.email`); it goes to the group's `profile.email` in the catalog | The group's mailbox, once | No: it is the team's mailbox |
 | Destinations | None unless the group names some, as `<channel>/<name>` (such as `webhook/ops`); the URL and secret are in that channel plugin's config, never here | That endpoint, once | No |
 
 A group may also take only some topics, and leave out what is below a severity (`minSeverity`), on every channel.
@@ -30,7 +30,7 @@ A group may also take only some topics, and leave out what is below a severity (
 | Channel | Who gets it | The person may override |
 |---|---|---|
 | Inbox | Their inbox | Yes: any topic off, but required ones |
-| Email | Nobody, unless they opt in; it goes to their `profile.email` in the catalog | Yes: opt in per topic |
+| Email | Nobody, unless they opt in or `personalEmail` is on; it goes to their `profile.email` in the catalog | Yes: per topic |
 
 Everywhere:
 
@@ -54,7 +54,7 @@ A person reached two ways, one silenced, still gets it the other way. What a sil
 
 ## The delivery record
 
-Each delivery to a channel other than the inbox, and each inbox copy a silence held back, is recorded: the channel, to whom, the notification, its status (`pending`, `sent`, `failed`, `silenced`), attempts and the last error. A worker hands pending ones to their channel in the background, four at a time; sending never waits for it. What fails for a while (`429`, `5xx`, a channel not reachable) is tried again after 30 seconds, then twice as long each time up to an hour, honouring `Retry-After`, up to `deliveryAttempts` tries; what the channel refuses (other `4xx`) is not. Holders of `notifications.manage` see the record on **Notifications → Deliveries** and try a failed delivery again. It keeps the newest `maxDeliveries`, for `retentionDays`.
+Each delivery to a channel other than the inbox, and each inbox copy a silence held back, is recorded: the channel, to whom, the notification, its status (`pending`, `sent`, `failed`, `silenced`), attempts and the last error. A worker hands pending ones to their channel in the background, four at a time; sending never waits for it. What fails for a while (`429`, `5xx`, a channel not reachable) is tried again after 30 seconds, then twice as long each time up to an hour, honouring `Retry-After`, up to `deliveryAttempts` tries; what the channel refuses (other `4xx`) is not. Holders of `notifications.manage` see the record on **Notifications → Deliveries**, each delivery with what went out (title, text, link, why, labels) and the last try's answer, and try a failed delivery again. It keeps the newest `maxDeliveries`, for `retentionDays`.
 
 ## Storage
 
@@ -87,6 +87,10 @@ notifications:
 | `maxRecipients` | `1000` | How many people one notification may go to, once groups are counted by their members (1 to 10000). |
 | `sendsPerMinute` | `60` | How many notifications each plugin may send a minute, in bursts of as many (1 to 6000). |
 | `deliveryAttempts` | `8` | How many times a delivery to a channel is tried before it is failed (1 to 20). |
+| `groupDefaults.inbox` | `true` | For a group that has not chosen its own settings (on the settings page, which win): whether members get it in their inboxes. |
+| `groupDefaults.minSeverity` | `info` | For such a group: what is less severe is left out (`info`, `warning` or `danger`). |
+| `groupDefaults.email` | `false` | For such a group: whether it goes once to the group's own address (`profile.email`). |
+| `personalEmail` | `false` | Whether a person's own email gets what is sent to them by name, on topics they have not chosen for. They can turn it off per topic; required topics go by email anyway. |
 | `maxDeliveries` | `10000` | How many deliveries the record keeps; the oldest go first (100 to 100000). |
 
 ## API

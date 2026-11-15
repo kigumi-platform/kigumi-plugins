@@ -85,6 +85,8 @@ func (s *server) serveSettings(w http.ResponseWriter, r *http.Request, what, res
 		s.endSilence(w, r, v, rest[1:])
 	case what == "deliveries" && rest == "" && get:
 		s.listDeliveries(w, r, v)
+	case what == "deliveries" && strings.HasSuffix(rest, "/preview") && strings.Count(rest, "/") == 2 && get:
+		s.previewDelivery(w, r, v, strings.TrimSuffix(rest[1:], "/preview"))
 	case what == "deliveries" && strings.HasSuffix(rest, "/retry") && strings.Count(rest, "/") == 2 && r.Method == http.MethodPost:
 		s.retryDelivery(w, r, v, strings.TrimSuffix(rest[1:], "/retry"))
 	case what == "channels" && rest == "" && get:
@@ -122,6 +124,7 @@ type topicChoice struct {
 
 func (s *server) getPrefs(w http.ResponseWriter, r *http.Request, v viewer) {
 	p, _ := s.prefs.get(v.Sub)
+	cfg := s.config()
 	all, err := s.topics.all(r.Context())
 	if err != nil {
 		writeError(w, http.StatusServiceUnavailable, "unavailable", "cannot list the topics now; try again shortly")
@@ -129,7 +132,7 @@ func (s *server) getPrefs(w http.ResponseWriter, r *http.Request, v viewer) {
 	}
 	topics := []topicChoice{}
 	for k, t := range all {
-		topics = append(topics, topicChoice{t, k, t.Required || p.inbox(k), t.Required || p.email(k)})
+		topics = append(topics, topicChoice{t, k, t.Required || p.inbox(k), t.Required || p.email(k, cfg.PersonalEmail)})
 	}
 	slices.SortFunc(topics, func(a, b topicChoice) int { return strings.Compare(a.Key, b.Key) })
 	groups := map[string]groupPref{}
@@ -139,7 +142,7 @@ func (s *server) getPrefs(w http.ResponseWriter, r *http.Request, v viewer) {
 		}
 	}
 	_, email := byAddress(s.channels.all(r.Context()), "email")
-	writeJSON(w, http.StatusOK, map[string]any{"topics": topics, "groups": groups, "email": email, "saved": p})
+	writeJSON(w, http.StatusOK, map[string]any{"topics": topics, "groups": groups, "email": email, "emailDefault": cfg.PersonalEmail, "saved": p})
 }
 
 func (s *server) putPrefs(w http.ResponseWriter, r *http.Request, v viewer) {
@@ -187,7 +190,7 @@ func (s *server) listGroups(w http.ResponseWriter, r *http.Request, v viewer) {
 	for g := range refs {
 		gs, ok := s.groups.get(g)
 		if !ok {
-			gs = defaultGroup()
+			gs = s.config().GroupDefaults
 		}
 		items = append(items, groupItem{g, gs, v.mayGroup(g)})
 	}
@@ -353,6 +356,34 @@ func (s *server) listDeliveries(w http.ResponseWriter, r *http.Request, v viewer
 		return (status == "" || d.Status == status) && (ch == "" || d.Channel == ch) && (to == "" || d.To.Ref == to) && (note == "" || d.Payload.ID == note)
 	}, q.Get("after"), limit)
 	writeJSON(w, http.StatusOK, map[string]any{"items": orEmpty(items), "next": next})
+}
+
+// previewDelivery answers the message a delivery's channel sends for it.
+func (s *server) previewDelivery(w http.ResponseWriter, r *http.Request, v viewer, id string) {
+	if !v.manager {
+		writeError(w, http.StatusForbidden, "forbidden", "only administrators see the delivery record")
+		return
+	}
+	d, ok := s.deliveries.get(id)
+	if !ok {
+		writeError(w, http.StatusNotFound, "not_found", "no such delivery")
+		return
+	}
+	if d.Provider == "" {
+		writeError(w, http.StatusNotFound, "no_preview", "it went to no channel plugin")
+		return
+	}
+	m, err := s.preview(r.Context(), d)
+	switch {
+	case err != nil:
+		slog.WarnContext(r.Context(), "cannot preview a delivery", "delivery", id, "err", err)
+		writeError(w, http.StatusServiceUnavailable, "unavailable", "the channel cannot show it now")
+	case m == nil:
+		writeError(w, http.StatusNotFound, "no_preview", "the channel does not show its messages")
+	default:
+		w.Header().Set("Content-Type", "application/json")
+		w.Write(m)
+	}
 }
 
 func (s *server) retryDelivery(w http.ResponseWriter, r *http.Request, v viewer, id string) {

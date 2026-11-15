@@ -7,6 +7,7 @@ const SEVERITY = { info: "Info", warning: "Warning", danger: "Danger" };
 let topics = []; // as GET /preferences answers them
 let saved = {}; // the viewer's choices, as stored
 let emailChannel = false;
+let emailDefault = false; // the plugin's personalEmail
 let channels = [];
 
 const prune = (o) => Object.fromEntries(Object.entries(o).filter(([, v]) => v != null && (typeof v !== "object" || Object.keys(v).length)));
@@ -33,7 +34,7 @@ function setTopic(key, field, on, dflt) {
 function topicCell(t, field) {
   const box = el("input", { type: "checkbox", checked: t[field], disabled: t.required,
     "aria-label": `${t.title || t.key}: ${field}`,
-    onchange: (e) => setTopic(t.key, field, e.target.checked, field === "inbox") });
+    onchange: (e) => setTopic(t.key, field, e.target.checked, field === "inbox" || emailDefault) });
   return el("td", { class: "check" }, box);
 }
 
@@ -127,6 +128,7 @@ async function load() {
     topics = p.topics;
     saved = p.saved ?? {};
     emailChannel = p.email;
+    emailDefault = p.emailDefault;
     channels = c.items;
     drawTopics();
     drawMine(p.groups);

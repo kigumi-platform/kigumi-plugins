@@ -83,7 +83,7 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [topics, groups, email, saved]
+                required: [topics, groups, email, emailDefault, saved]
                 properties:
                   topics:
                     type: array
@@ -104,6 +104,7 @@ paths:
                     description: Your groups, each with your choice for your inbox copy of what reaches you through it.
                     additionalProperties: { $ref: "#/components/schemas/GroupPref" }
                   email: { type: boolean, description: An email channel is installed. }
+                  emailDefault: { type: boolean, description: "Whether your own email gets a topic you have not chosen for (the plugin's personalEmail)." }
                   saved: { $ref: "#/components/schemas/Preferences" }
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
@@ -274,6 +275,40 @@ paths:
         "400": { $ref: "#/components/responses/Error" }
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+  /deliveries/{id}/preview:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      operationId: previewDelivery
+      summary: The message as its channel sends it
+      description: >
+        For administrators: the delivery as its channel writes it, such as
+        an email's From, To, Subject and text, from the channel's
+        notify-channel.v1 preview. 404 no_preview for a channel without
+        one, and for inbox copies.
+      responses:
+        "200":
+          description: The message.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [kind, headers, body]
+                properties:
+                  kind: { type: string, examples: [email, http] }
+                  headers:
+                    type: array
+                    items:
+                      type: object
+                      required: [name, value]
+                      properties:
+                        name: { type: string }
+                        value: { type: string }
+                  body: { type: string }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }
   /deliveries/{id}/retry:
     parameters:

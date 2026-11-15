@@ -81,6 +81,7 @@ func newServer(token, dataDir string) (*server, error) {
 	s.api.HandleFunc("PUT /_kigumi/config", s.handleConfig)
 	s.api.HandleFunc("GET /_kigumi/cap/notify-channel.v1/channel", s.handleChannel)
 	s.api.HandleFunc("POST /_kigumi/cap/notify-channel.v1/deliveries", s.handleDeliver)
+	s.api.HandleFunc("POST /_kigumi/cap/notify-channel.v1/preview", s.handlePreview)
 	s.api.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "not_found", "no such endpoint")
 	})
@@ -306,31 +307,51 @@ type delivery struct {
 	} `json:"notification"`
 }
 
-func (s *server) handleDeliver(w http.ResponseWriter, r *http.Request) {
-	var d delivery
-	if err := json.NewDecoder(io.LimitReader(r.Body, maxBodyBytes)).Decode(&d); err != nil {
+// readDelivery reads and checks a delivery, and its configuration; it
+// writes why not when ok is false.
+func (s *server) readDelivery(w http.ResponseWriter, r *http.Request) (d *delivery, to *mail.Address, c *config, ok bool) {
+	d = &delivery{}
+	if err := json.NewDecoder(io.LimitReader(r.Body, maxBodyBytes)).Decode(d); err != nil {
 		writeError(w, http.StatusBadRequest, "bad_request", "invalid body: "+err.Error())
-		return
+		return nil, nil, nil, false
 	}
 	switch {
 	case !deliveryIDRE.MatchString(d.ID):
 		writeError(w, http.StatusBadRequest, "bad_request", "id is 1 to 64 letters, digits, '.', '_' or '-'")
-		return
+		return nil, nil, nil, false
 	case strings.TrimSpace(d.Notification.Title) == "":
 		writeError(w, http.StatusBadRequest, "bad_request", "notification.title is required")
-		return
+		return nil, nil, nil, false
 	}
 	to, err := mail.ParseAddress(d.To.Email)
 	if err != nil || to.Name != "" || to.Address != d.To.Email {
 		writeError(w, http.StatusUnprocessableEntity, "bad_address", "to.email is not an email address")
-		return
+		return nil, nil, nil, false
 	}
 	to.Name = clean(d.To.Name)
-
-	c := s.config()
-	if c == nil {
+	if c = s.config(); c == nil {
 		w.Header().Set("Retry-After", "60")
 		writeError(w, http.StatusServiceUnavailable, "unavailable", "the email channel is not configured yet")
+		return nil, nil, nil, false
+	}
+	return d, to, c, true
+}
+
+// handlePreview answers the email for a delivery, as sent, without
+// sending it.
+func (s *server) handlePreview(w http.ResponseWriter, r *http.Request) {
+	d, to, c, ok := s.readDelivery(w, r)
+	if !ok {
+		return
+	}
+	m := write(c, to, d)
+	writeJSON(w, http.StatusOK, map[string]any{"kind": "email", "body": m.Text, "headers": []map[string]string{
+		{"name": "From", "value": display(m.From)}, {"name": "To", "value": display(m.To)}, {"name": "Subject", "value": m.Subject}}})
+}
+
+func (s *server) handleDeliver(w http.ResponseWriter, r *http.Request) {
+	d, to, c, ok := s.readDelivery(w, r)
+	if !ok {
 		return
 	}
 	// A delivery sent before, on an earlier try whose answer was lost, is
@@ -351,7 +372,7 @@ func (s *server) handleDeliver(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	msg := compose(c, to, &d, s.now())
+	msg := compose(c, to, d, s.now())
 	reply, err := send(r.Context(), c, to.Address, msg)
 	var rej *rejected
 	switch {

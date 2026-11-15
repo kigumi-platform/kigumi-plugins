@@ -439,3 +439,68 @@ func TestPagesAndScripts(t *testing.T) {
 		t.Errorf("no slash: %d", rec.Code)
 	}
 }
+
+func TestDefaults(t *testing.T) {
+	g := newRig(t)
+	g.core.channels = []fakeChannel{{plugin: "notify-email", id: "email", address: "email"}}
+	g.core.emails = map[string]string{alice.sub: "alice@example.com"}
+	g.core.groups = map[string][]string{"group:default/dev": {"user:default/alice"}}
+	g.core.groupEmails = map[string]string{"group:default/dev": "dev@example.com"}
+	if err := g.s.applyConfig([]byte(`{"groupDefaults":{"email":true,"minSeverity":"warning"},"personalEmail":true}`)); err != nil {
+		t.Fatal(err)
+	}
+	// dev chose nothing: the defaults send its email, and leave out info.
+	g.send("auth-token", expiringTo(`"group:default/dev","user:default/alice"`))
+	g.send("auth-token", `{"to":["group:default/dev"],"topic":"token-expiring","title":"Info","severity":"info","dedupeKey":"2"}`)
+	to := map[string]int{}
+	for _, d := range g.deliveries("?channel=email") {
+		to[d["to"].(map[string]any)["ref"].(string)]++
+	}
+	if to["group:default/dev"] != 1 || to[alice.sub] != 1 {
+		t.Errorf("defaults: %v", to)
+	}
+	rec := g.do("GET", "/api/notifications/preferences", "", &alice, nil)
+	if !strings.Contains(rec.Body.String(), `"emailDefault":true`) {
+		t.Errorf("preferences: %s", rec.Body)
+	}
+	// Their own choices win.
+	g.put("/api/notifications/preferences", `{"topics":{"auth-token/token-expiring":{"email":false}}}`, alice)
+	g.put("/api/notifications/groups/default/dev", `{"inbox":true,"minSeverity":"info","email":false}`, alice)
+	g.send("auth-token", `{"to":["group:default/dev","user:default/alice"],"topic":"token-expiring","title":"Third","dedupeKey":"3"}`)
+	if n := len(g.deliveries("?channel=email")); n != 2 {
+		t.Errorf("choices did not win: %d", n)
+	}
+	if err := g.s.applyConfig([]byte(`{"groupDefaults":{"minSeverity":"loud"}}`)); err == nil {
+		t.Error("bad minSeverity taken")
+	}
+}
+
+func TestPreview(t *testing.T) {
+	g := newRig(t)
+	g.core.channels = []fakeChannel{
+		{plugin: "notify-email", id: "email", address: "email"},
+		{plugin: "notify-webhook", id: "webhook", address: "destination", destinations: []string{"ops"}},
+	}
+	g.core.groups = map[string][]string{"group:default/dev": {"user:default/alice"}}
+	g.core.groupEmails = map[string]string{"group:default/dev": "dev@example.com"}
+	g.put("/api/notifications/groups/default/dev", `{"inbox":true,"minSeverity":"info","email":true,"destinations":["webhook/ops"]}`, alice)
+	g.send("auth-token", expiringTo(`"group:default/dev"`))
+	ids := map[string]string{}
+	for _, d := range g.deliveries("") {
+		ids[d["channel"].(string)] = d["id"].(string)
+	}
+	root := who{sub: "user:default/root"}
+	rec := g.do("GET", "/api/notifications/deliveries/"+ids["email"]+"/preview", "", &root, nil)
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"value":"dev@example.com"`) || strings.Contains(rec.Body.String(), "secret") {
+		t.Errorf("email preview: %d %s", rec.Code, rec.Body)
+	}
+	if rec := g.do("GET", "/api/notifications/deliveries/"+ids["webhook"]+"/preview", "", &root, nil); rec.Code != 404 || !strings.Contains(rec.Body.String(), "no_preview") {
+		t.Errorf("no preview: %d %s", rec.Code, rec.Body)
+	}
+	if rec := g.do("GET", "/api/notifications/deliveries/"+ids["email"]+"/preview", "", &alice, nil); rec.Code != 403 {
+		t.Errorf("alice previews: %d", rec.Code)
+	}
+	if rec := g.do("GET", "/api/notifications/deliveries/nope/preview", "", &root, nil); rec.Code != 404 {
+		t.Errorf("unknown: %d", rec.Code)
+	}
+}

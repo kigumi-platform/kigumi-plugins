@@ -50,6 +50,11 @@ type config struct {
 	// inbox is tried before it fails.
 	DeliveryAttempts int
 	MaxDeliveries    int
+	// GroupDefaults are the settings of a group that has not chosen its own.
+	GroupDefaults groupSettings
+	// PersonalEmail is whether a person's own email gets what names them,
+	// on topics they have not chosen for.
+	PersonalEmail bool
 }
 
 type server struct {
@@ -178,6 +183,12 @@ func parseConfig(raw []byte) (*config, error) {
 		SendsPerMinute   *int `json:"sendsPerMinute"`
 		DeliveryAttempts *int `json:"deliveryAttempts"`
 		MaxDeliveries    *int `json:"maxDeliveries"`
+		GroupDefaults    *struct {
+			Inbox       *bool   `json:"inbox"`
+			MinSeverity *string `json:"minSeverity"`
+			Email       *bool   `json:"email"`
+		} `json:"groupDefaults"`
+		PersonalEmail *bool `json:"personalEmail"`
 	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
@@ -209,12 +220,31 @@ func parseConfig(raw []byte) (*config, error) {
 		}
 		*o.to = *o.v
 	}
+	if d := in.GroupDefaults; d != nil {
+		g := &c.GroupDefaults
+		if d.Inbox != nil {
+			g.Inbox = *d.Inbox
+		}
+		if d.MinSeverity != nil {
+			g.MinSeverity = *d.MinSeverity
+		}
+		if d.Email != nil {
+			g.Email = *d.Email
+		}
+		if err := g.check(); err != nil {
+			return nil, fmt.Errorf("invalid groupDefaults: %v", err)
+		}
+	}
+	if in.PersonalEmail != nil {
+		c.PersonalEmail = *in.PersonalEmail
+	}
 	return c, nil
 }
 
 func defaultConfig() *config {
 	return &config{RetentionDays: defaultRetentionDays, MaxPerUser: defaultMaxPerUser, MaxRecipients: defaultMaxRecipients,
-		SendsPerMinute: defaultSendsPerMinute, DeliveryAttempts: defaultAttempts, MaxDeliveries: defaultMaxDeliveries}
+		SendsPerMinute: defaultSendsPerMinute, DeliveryAttempts: defaultAttempts, MaxDeliveries: defaultMaxDeliveries,
+		GroupDefaults: defaultGroup()}
 }
 
 // applyConfig validates raw and makes it current; an invalid one changes
@@ -295,6 +325,17 @@ func (s *server) manifest() map[string]any {
 					"description": "How many notifications each plugin may send a minute, in bursts of as many"},
 				"deliveryAttempts": map[string]any{"type": "integer", "minimum": 1, "maximum": 20, "default": defaultAttempts,
 					"description": "How often a delivery on email, a webhook or another channel is tried before it fails, waiting twice as long each time from 30 seconds up to an hour"},
+				"groupDefaults": map[string]any{
+					"type": "object", "additionalProperties": false,
+					"description": "The settings of a group that has not chosen its own; a group's own settings, made on the settings page, win",
+					"properties": map[string]any{
+						"inbox":       map[string]any{"type": "boolean", "default": true, "description": "Members get it in their inboxes"},
+						"minSeverity": map[string]any{"type": "string", "enum": severities, "default": "info", "description": "What is less severe is left out"},
+						"email":       map[string]any{"type": "boolean", "default": false, "description": "It goes once to the group's own address (profile.email)"},
+					},
+				},
+				"personalEmail": map[string]any{"type": "boolean", "default": false,
+					"description": "A person's own email gets what is sent to them by name, on topics they have not chosen for; they can turn it off per topic"},
 				"maxDeliveries": map[string]any{"type": "integer", "minimum": 100, "maximum": 100000, "default": defaultMaxDeliveries,
 					"description": "How many deliveries the delivery record keeps, the oldest finished ones going first; each is kept retentionDays at most"},
 			},

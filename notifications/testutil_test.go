@@ -140,6 +140,18 @@ func newFakeCore(t *testing.T, pub ed25519.PublicKey) *fakeCore {
 				}
 				var d map[string]any
 				json.NewDecoder(r.Body).Decode(&d)
+				if op == "preview" {
+					// Email channels show their messages; others have no preview.
+					if c.address != "email" {
+						w.WriteHeader(http.StatusNotFound)
+						w.Write([]byte(`{"error":{"code":"not_found","message":"no preview"}}`))
+						return
+					}
+					n := d["notification"].(map[string]any)
+					json.NewEncoder(w).Encode(map[string]any{"kind": "email", "secret": "x", "body": n["title"],
+						"headers": []map[string]string{{"name": "To", "value": d["to"].(map[string]any)["email"].(string)}}})
+					return
+				}
 				d["plugin"] = plugin
 				f.delivered = append(f.delivered, d)
 				switch f.channelStatus {

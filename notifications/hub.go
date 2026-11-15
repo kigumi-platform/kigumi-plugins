@@ -41,7 +41,7 @@ func (s *server) route(ctx context.Context, to []recipient, n sent, cfg *config)
 		if !ok {
 			g, ok = s.groups.get(ref)
 			if !ok {
-				g = defaultGroup()
+				g = cfg.GroupDefaults
 			}
 			settings[ref] = g
 		}
@@ -104,7 +104,7 @@ func (s *server) route(ctx context.Context, to []recipient, n sent, cfg *config)
 		}
 
 		direct := r.Reasons[0].Type == reasonDirect
-		if !n.Required && !(direct && p.email(key)) {
+		if !n.Required && !(direct && p.email(key, cfg.PersonalEmail)) {
 			continue
 		}
 		ch, ok := byAddress(chs(), "email")

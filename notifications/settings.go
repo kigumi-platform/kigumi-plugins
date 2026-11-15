@@ -33,7 +33,7 @@ func isGroupRef(ref string) bool {
 }
 
 // prefs are one person's choices. A topic is "<plugin>/<topic>". Unset
-// is the default: inbox on, personal email off.
+// is the default: inbox on, personal email as the config's personalEmail.
 type prefs struct {
 	Topics map[string]topicPref `json:"topics,omitempty"`
 	Groups map[string]groupPref `json:"groups,omitempty"`
@@ -60,11 +60,13 @@ func (p prefs) inbox(topic string) bool {
 	return true
 }
 
-func (p prefs) email(topic string) bool {
+// email is whether the person wants their own email for topic, dflt
+// when they have not chosen.
+func (p prefs) email(topic string, dflt bool) bool {
 	if t, ok := p.Topics[topic]; ok && t.Email != nil {
 		return *t.Email
 	}
-	return false
+	return dflt
 }
 
 // groupInbox is whether the person wants their inbox copy of topic when
@@ -106,7 +108,8 @@ func (p *prefs) check() error {
 }
 
 // groupSettings are a group's choices for what is sent to it. The zero
-// value is not the default: see defaultGroup.
+// value is not the default: see defaultGroup, and the config's
+// groupDefaults.
 type groupSettings struct {
 	// Inbox is whether members get it in their inboxes.
 	Inbox bool `json:"inbox"`
@@ -124,6 +127,8 @@ type groupSettings struct {
 	Updated      time.Time `json:"updatedAt,omitzero"`
 }
 
+// defaultGroup is a group's settings when neither it nor the config's
+// groupDefaults chose.
 func defaultGroup() groupSettings {
 	return groupSettings{Inbox: true, MinSeverity: "info", Topics: []string{}, Destinations: []string{}}
 }
