@@ -17,7 +17,7 @@ import (
 var formHdr = map[string]string{"Content-Type": "application/x-www-form-urlencoded"}
 
 // fakeCore answers POST /_kigumi/login/tickets for the server: login "gone"
-// is unknown, "down" fails, any other gets a ticket. It records each body.
+// is unknown, "down" fails, "busy" is unavailable, any other gets a ticket. It records each body.
 type fakeCore struct {
 	mu     sync.Mutex
 	bodies []map[string]any
@@ -39,6 +39,9 @@ func (e *testEnv) fakeCore() *fakeCore {
 			w.WriteHeader(http.StatusNotFound)
 		case "down":
 			w.WriteHeader(http.StatusInternalServerError)
+		case "busy":
+			w.WriteHeader(http.StatusServiceUnavailable)
+			w.Write([]byte(`{"error":{"code":"catalog_unavailable","message":"try again shortly"}}`))
 		default:
 			w.WriteHeader(http.StatusCreated)
 			json.NewEncoder(w).Encode(map[string]string{"redirect": "/_kigumi/login/complete?ticket=t-" + body["login"].(string)})
@@ -191,6 +194,13 @@ func TestLoginCoreFailures(t *testing.T) {
 	r := env.login("alice", "wonderland1", "down", nil)
 	if r.Code != http.StatusBadGateway || !strings.Contains(r.Body.String(), "Sign-in is unavailable") || !strings.Contains(r.Body.String(), `name="login" value="down"`) {
 		t.Errorf("core failing: %d %s", r.Code, r.Body)
+	}
+	// Core that cannot take sign-ins yet: unavailable, try again, no
+	// redirect to a session.
+	r = env.login("alice", "wonderland1", "busy", nil)
+	if r.Code != http.StatusServiceUnavailable || r.Header().Get("Location") != "" || len(r.Result().Cookies()) != 0 ||
+		!strings.Contains(r.Body.String(), "Try again shortly") || !strings.Contains(r.Body.String(), `name="login" value="busy"`) {
+		t.Errorf("core busy: %d %v %s", r.Code, r.Header(), r.Body)
 	}
 	env.s.core = ""
 	if r := env.login("alice", "wonderland1", "L1", nil); r.Code != http.StatusBadGateway {

@@ -338,6 +338,12 @@ func (s *server) handleCallback(w http.ResponseWriter, r *http.Request) {
 		// The sign-in expired at core while the user was at the provider.
 		s.startLogin(w, "/")
 		return
+	case errors.Is(err, errCoreBusy):
+		// Core cannot take sign-ins yet, such as while it cannot tell
+		// which groups the user is in; it started no session.
+		slog.WarnContext(r.Context(), "core cannot take the sign-in yet", "user", user, "err", err)
+		renderError(w, r, http.StatusServiceUnavailable, "Sign-in is briefly unavailable. Try again shortly.", "")
+		return
 	case err != nil:
 		slog.ErrorContext(r.Context(), "cannot hand the sign-in to core", "user", user, "err", err)
 		renderError(w, r, http.StatusBadGateway, "Sign-in is unavailable right now. Try again in a moment.", "")
@@ -354,6 +360,10 @@ func (s *server) handleCallback(w http.ResponseWriter, r *http.Request) {
 // errLoginGone is core no longer having the sign-in: it expired, or was
 // started by an older core.
 var errLoginGone = errors.New("core has no such sign-in")
+
+// errCoreBusy is core's 503: it cannot take the sign-in now, such as
+// catalog_unavailable, and started no session.
+var errCoreBusy = errors.New("core cannot take sign-ins now")
 
 // handOver gives core the user signed in for login and returns where to
 // send the browser. The session lasts sessionTTL at most, and handle names
@@ -379,6 +389,8 @@ func (s *server) handOver(ctx context.Context, login, handle string, si signin, 
 		return "", err
 	case code == http.StatusNotFound:
 		return "", errLoginGone
+	case code == http.StatusServiceUnavailable:
+		return "", fmt.Errorf("%w: core answered HTTP %d", errCoreBusy, code)
 	case code != http.StatusCreated:
 		return "", fmt.Errorf("core answered HTTP %d", code)
 	case out.Redirect == "" || safeNext(out.Redirect) != out.Redirect:

@@ -137,6 +137,9 @@ func newFakeCore(t *testing.T) *fakeCore {
 				w.WriteHeader(http.StatusNotFound)
 			case "down":
 				w.WriteHeader(http.StatusInternalServerError)
+			case "busy":
+				w.WriteHeader(http.StatusServiceUnavailable)
+				json.NewEncoder(w).Encode(map[string]any{"error": map[string]string{"code": "catalog_unavailable", "message": "try again shortly"}})
 			default:
 				w.WriteHeader(http.StatusCreated)
 				json.NewEncoder(w).Encode(map[string]string{"redirect": "/_kigumi/login/complete?ticket=t-" + body["login"].(string)})
@@ -409,6 +412,12 @@ func TestCoreFailures(t *testing.T) {
 		t.Errorf("gone: %d %s", rec.Code, rec.Header().Get("Location"))
 	}
 	failed(t, env.signInAs("down", nil, nil), http.StatusBadGateway, "unavailable")
+	// Core that cannot take sign-ins yet: briefly unavailable, no session.
+	rec := env.signInAs("busy", nil, nil)
+	failed(t, rec, http.StatusServiceUnavailable, "briefly unavailable. Try again shortly")
+	if rec.Header().Get("Location") != "" || len(rec.Result().Cookies()) != 0 {
+		t.Errorf("busy: %v", rec.Header())
+	}
 	env.s.core = ""
 	failed(t, env.signIn(nil, nil), http.StatusBadGateway, "unavailable")
 	// None of them left a sign-in behind.

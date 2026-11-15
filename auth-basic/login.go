@@ -162,6 +162,12 @@ func (s *server) handleLoginSubmit(w http.ResponseWriter, r *http.Request) {
 		// The sign-in expired while the form was open: start again.
 		s.startLogin(w, r, "/")
 		return
+	case errors.Is(err, errCoreBusy):
+		// Core cannot take the sign-in yet, such as while it cannot tell
+		// which groups the user is in; the sign-in stays open for a retry.
+		slog.WarnContext(r.Context(), "core cannot take the sign-in yet", "user", u.Username, "err", err)
+		s.renderLogin(w, r, http.StatusServiceUnavailable, loginView{Login: login, Reauth: reauth, Username: username, Unavailable: true})
+		return
 	case err != nil:
 		slog.ErrorContext(r.Context(), "cannot hand the sign-in to core", "user", u.Username, "err", err)
 		s.renderLogin(w, r, http.StatusBadGateway, loginView{Login: login, Reauth: reauth, Username: username, Unavailable: true})
@@ -174,6 +180,10 @@ func (s *server) handleLoginSubmit(w http.ResponseWriter, r *http.Request) {
 
 // errLoginGone is core's answer for a sign-in it no longer has.
 var errLoginGone = errors.New("the sign-in expired")
+
+// errCoreBusy is core's 503: it cannot take the sign-in now, such as
+// catalog_unavailable, and started no session.
+var errCoreBusy = errors.New("core cannot take sign-ins now")
 
 // handOver tells core that u signed in for its sign-in login, and returns
 // where to send the browser, where core starts the session, signed in now:
@@ -208,6 +218,8 @@ func (s *server) handOver(ctx context.Context, login string, u *User, cfg *confi
 	switch {
 	case resp.StatusCode == http.StatusNotFound:
 		return "", errLoginGone
+	case resp.StatusCode == http.StatusServiceUnavailable:
+		return "", fmt.Errorf("%w: core answered %s", errCoreBusy, resp.Status)
 	case resp.StatusCode != http.StatusCreated:
 		return "", fmt.Errorf("core answered %s", resp.Status)
 	case json.NewDecoder(io.LimitReader(resp.Body, maxBodyBytes)).Decode(&out) != nil || safeNext(out.Redirect) != out.Redirect:
