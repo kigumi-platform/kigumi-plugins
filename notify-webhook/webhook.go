@@ -1,0 +1,296 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"strconv"
+	"strings"
+	"time"
+	"unicode"
+)
+
+// The request each delivery makes follows Standard Webhooks
+// (https://www.standardwebhooks.com): a JSON body of type, timestamp and
+// data, and the webhook-id, webhook-timestamp and webhook-signature
+// headers, so receivers verify it with any of its libraries.
+
+const (
+	payloadType    = "kigumi.notification"
+	maxFileBytes   = 4 << 10
+	minSecretBytes = 16
+	maxAnswerShown = 200
+	retryLater     = 30 * time.Second
+	maxRetryAfter  = time.Hour
+)
+
+// newClient never follows a redirect: the endpoint is the one configured,
+// and a signed request is not handed on to wherever an answer points.
+func newClient() *http.Client {
+	return &http.Client{
+		Transport:     http.DefaultTransport.(*http.Transport).Clone(), // honours HTTPS_PROXY
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+}
+
+// checkURL allows https anywhere and http only to this host, without
+// credentials or a fragment: a token belongs in tokenFile or urlFile.
+func checkURL(s string) error {
+	u, err := url.Parse(s)
+	switch {
+	case err != nil || u.Host == "":
+		return errors.New("not an http or https URL")
+	case u.User != nil:
+		return errors.New("credentials in the URL: use tokenFile, or urlFile for the whole URL")
+	case u.Fragment != "":
+		return errors.New("a fragment is never sent")
+	case u.Scheme == "https":
+		return nil
+	case u.Scheme == "http" && loopback(u.Hostname()):
+		return nil
+	case u.Scheme == "http":
+		return fmt.Errorf("http goes unencrypted only to this host (localhost), not to %s: use https", u.Hostname())
+	}
+	return errors.New("not an http or https URL")
+}
+
+// loopback reports whether host is this machine.
+func loopback(host string) bool {
+	if host == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
+// redactURL is where a URL goes, for people: its scheme and host, the
+// rest left out as it may hold a token.
+func redactURL(s string) string {
+	u, err := url.Parse(s)
+	if err != nil {
+		return "(not a URL)"
+	}
+	out := u.Scheme + "://" + u.Host
+	if strings.Trim(u.Path, "/") != "" || u.RawQuery != "" {
+		out += "/…"
+	}
+	return out
+}
+
+// readFile reads a secret's file, dropping one trailing newline. Errors
+// name the file, never its content.
+func readFile(path string) (string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	b, err := io.ReadAll(io.LimitReader(f, maxFileBytes+1))
+	if err != nil {
+		return "", err
+	}
+	if len(b) > maxFileBytes {
+		return "", fmt.Errorf("%s: larger than %d bytes", path, maxFileBytes)
+	}
+	v := strings.TrimSuffix(strings.TrimSuffix(string(b), "\n"), "\r")
+	if strings.TrimSpace(v) == "" {
+		return "", fmt.Errorf("%s: empty", path)
+	}
+	return v, nil
+}
+
+// secrets reads the signing secrets of secretFile, one a line: whsec_
+// followed by base64, as Standard Webhooks writes them, or the raw text.
+func secrets(path string) ([][]byte, error) {
+	v, err := readFile(path)
+	if err != nil {
+		return nil, err
+	}
+	var out [][]byte
+	for i, line := range strings.Split(v, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		key := []byte(line)
+		if b64, ok := strings.CutPrefix(line, "whsec_"); ok {
+			if key, err = base64.StdEncoding.DecodeString(b64); err != nil {
+				return nil, fmt.Errorf("%s: line %d: whsec_ is followed by base64", path, i+1)
+			}
+		}
+		if len(key) < minSecretBytes {
+			return nil, fmt.Errorf("%s: line %d: a secret has at least %d bytes", path, i+1, minSecretBytes)
+		}
+		out = append(out, key)
+	}
+	return out, nil
+}
+
+// sign is the webhook-signature of body: v1,<base64 HMAC-SHA256 of
+// "id.timestamp.body"> for each secret, space-separated.
+func sign(keys [][]byte, id string, ts int64, body []byte) string {
+	var sigs []string
+	for _, k := range keys {
+		m := hmac.New(sha256.New, k)
+		fmt.Fprintf(m, "%s.%d.", id, ts)
+		m.Write(body)
+		sigs = append(sigs, "v1,"+base64.StdEncoding.EncodeToString(m.Sum(nil)))
+	}
+	return strings.Join(sigs, " ")
+}
+
+// payload is the request body for d.
+func payload(d *delivery, now time.Time) ([]byte, error) {
+	n := d.Notification
+	note := map[string]any{
+		"id": n.ID, "plugin": n.Plugin, "topic": n.Topic, "title": n.Title, "severity": n.Severity,
+		"at": n.At.UTC().Format(time.RFC3339), "required": n.Required,
+	}
+	for k, v := range map[string]string{"topicTitle": n.TopicTitle, "body": n.Body, "url": n.URL} {
+		if v != "" {
+			note[k] = v
+		}
+	}
+	if len(n.Labels) > 0 {
+		note["labels"] = n.Labels
+	}
+	to := map[string]string{"ref": d.To.Ref}
+	if d.To.Name != "" {
+		to["name"] = d.To.Name
+	}
+	return json.Marshal(map[string]any{
+		"type":      payloadType,
+		"timestamp": now.UTC().Format(time.RFC3339),
+		"data": map[string]any{
+			"destination":  d.To.Destination,
+			"to":           to,
+			"reason":       n.Reason,
+			"notification": note,
+		},
+	})
+}
+
+// result is how a request went: sent, to be tried again after
+// retryAfter, or else refused for good; message says what the endpoint
+// answered, for the delivery record.
+type result struct {
+	sent       bool
+	status     int
+	retryAfter time.Duration
+	message    string
+}
+
+func later(status int, wait time.Duration, msg string) result {
+	return result{status: status, retryAfter: wait, message: msg}
+}
+
+// post makes d's request to dest.
+func (s *server) post(ctx context.Context, c *config, dest *destination, d *delivery) result {
+	target := dest.URL
+	if dest.URLFile != "" {
+		v, err := readFile(dest.URLFile)
+		if err == nil {
+			err = checkURL(strings.TrimSpace(v))
+		}
+		if err != nil {
+			return later(0, retryLater, "urlFile: "+err.Error())
+		}
+		target = strings.TrimSpace(v)
+	}
+	now := s.now()
+	body, err := payload(d, now)
+	if err != nil {
+		return result{message: err.Error()}
+	}
+	ctx, cancel := context.WithTimeout(ctx, c.Timeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, target, bytes.NewReader(body))
+	if err != nil {
+		return later(0, retryLater, "the URL cannot be used")
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("User-Agent", "kigumi-"+defaultPluginName+"/"+pluginVersion)
+	req.Header.Set("webhook-id", d.ID)
+	req.Header.Set("webhook-timestamp", strconv.FormatInt(now.Unix(), 10))
+	if dest.SecretFile != "" {
+		keys, err := secrets(dest.SecretFile)
+		if err != nil {
+			return later(0, retryLater, "secretFile: "+err.Error())
+		}
+		req.Header.Set("webhook-signature", sign(keys, d.ID, now.Unix(), body))
+	}
+	if dest.TokenFile != "" {
+		tok, err := readFile(dest.TokenFile)
+		if err != nil {
+			return later(0, retryLater, "tokenFile: "+err.Error())
+		}
+		req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(tok))
+	}
+
+	resp, err := s.client.Do(req)
+	if err != nil {
+		// The URL may hold a token: say what failed, not where.
+		var ue *url.Error
+		if errors.As(err, &ue) {
+			err = ue.Err
+		}
+		return later(0, retryLater, redactURL(target)+" cannot be reached: "+err.Error())
+	}
+	defer resp.Body.Close()
+	b, _ := io.ReadAll(io.LimitReader(resp.Body, maxFileBytes))
+	msg := "HTTP " + strconv.Itoa(resp.StatusCode)
+	if a := excerpt(b); a != "" {
+		msg += ": " + a
+	}
+	switch code := resp.StatusCode; {
+	case code >= 200 && code < 300:
+		return result{sent: true, status: code, message: msg}
+	case code == http.StatusTooManyRequests:
+		return later(code, retryAfter(resp.Header.Get("Retry-After"), now, time.Minute), msg)
+	case code == http.StatusRequestTimeout || code >= 500:
+		return later(code, retryAfter(resp.Header.Get("Retry-After"), now, retryLater), msg)
+	case code >= 300 && code < 400:
+		return result{status: code, message: msg + " (a redirect, not followed: configure the URL it points to)"}
+	}
+	return result{status: resp.StatusCode, message: msg}
+}
+
+// retryAfter reads a Retry-After header, seconds or a date, up to an hour.
+func retryAfter(h string, now time.Time, dflt time.Duration) time.Duration {
+	d := dflt
+	if n, err := strconv.Atoi(strings.TrimSpace(h)); err == nil && n > 0 {
+		d = time.Duration(n) * time.Second
+	} else if t, err := http.ParseTime(h); err == nil && t.After(now) {
+		d = t.Sub(now).Round(time.Second)
+	}
+	return min(max(d, time.Second), maxRetryAfter)
+}
+
+// excerpt is the start of an answer's body, as one line of plain text.
+func excerpt(b []byte) string {
+	s := strings.Join(strings.Fields(clean(string(b))), " ")
+	if r := []rune(s); len(r) > maxAnswerShown {
+		s = string(r[:maxAnswerShown]) + "…"
+	}
+	return s
+}
+
+// clean takes control characters out of s.
+func clean(s string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) && r != '\n' && r != '\t' {
+			return -1
+		}
+		return r
+	}, s)
+}

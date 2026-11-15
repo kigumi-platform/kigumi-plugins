@@ -84,6 +84,7 @@ You don't need it for the demo. kigumi shows runs and logs itself.
 - Run a workflow and you hear how it ended. **Back up receipts** also runs on Dagu's schedule every five minutes and fails about one run in three: dev hears of each failure, and of the next success as "works again".
 - Under **Settings**, choose per topic whether it reaches your inbox and your email, and what a team takes and whether it goes to its mailbox (`dev@example.com`).
 - Each notification goes to the inbox and by email: to a team's mailbox (`dev@example.com`) and to a person's own address for what names them. The emails go to mailsink, a stand-in mail server that sends nothing on.
+- Webhooks: under **Settings**, give dev the destination **Webhook: Ops on-call (hooksink)**. What dev takes then goes there too, signed; hooksink checks each signature and logs it to `data/hooksink.log`, and **Deliveries → Details** shows the request.
 - **Silences** hold back what matches, for a while; **Silence** on a notification fills one in. As alice, **Deliveries** shows each email, what it said and how it went.
 
 **APIs** (`/api-docs`)
@@ -99,6 +100,7 @@ You don't need it for the demo. kigumi shows runs and logs itself.
 | Dagu (workflow engine) | http://127.0.0.1:8090 |
 | githttp (git repositories for docs) | http://127.0.0.1:8091 |
 | mailsink (stand-in mail server for notify-email) | SMTP on 127.0.0.1:1025 |
+| hooksink (stand-in webhook receiver for notify-webhook) | HTTP on 127.0.0.1:8092; logs to `data/hooksink.log` |
 
 Dex, Dagu, githttp and mailsink start and stop with the demo.
 

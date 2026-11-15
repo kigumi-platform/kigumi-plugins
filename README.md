@@ -58,6 +58,7 @@ TechDocs sites with `mkdocs.yml` work as they are.
 | [ui-shell](ui-shell/README.md) | Shared look and navigation, your branding, home page and sign-in page |
 | [notifications](notifications/README.md) | Notifications hub: plugins notify people and teams, and each person's inbox keeps what they were sent |
 | [notify-email](notify-email/README.md) | Email for notifications, over SMTP, to people who opt in and to teams' mailboxes |
+| [notify-webhook](notify-webhook/README.md) | Webhooks for notifications, to named endpoints teams pick, signed as Standard Webhooks |
 | [api-docs](api-docs/README.md) | Interactive docs for kigumi's own APIs |
 
 ## How they fit together

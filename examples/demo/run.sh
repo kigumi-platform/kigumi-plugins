@@ -3,7 +3,8 @@
 # git repositories that catalog-source-git and docs-source-git read, starts
 # Dex (the demo's OpenID Connect provider), Dagu (the workflow engine whose
 # runs catalog-dagu shows), githttp (which serves the docs repository) and
-# mailsink (a stand-in mail server notify-email sends to),
+# mailsink (a stand-in mail server notify-email sends to), hooksink (a
+# stand-in webhook receiver notify-webhook sends to),
 # and runs kigumi with examples/demo/kigumi.yml. Needs Go, git and curl, and
 # kigumi: KIGUMI, else built from ../kigumi next to this repository, else
 # on PATH. `make demo` in either repository runs it.
@@ -97,6 +98,10 @@ fi
 # as a real deployment would.
 (umask 077 && printf '%s\n' kigumi-demo-client-secret > data/oidc-client-secret)
 
+# The webhook signing secret notify-webhook signs with and hooksink checks:
+# random, made once, as Standard Webhooks writes them (whsec_<base64>).
+[ -s data/webhook-secret ] || (umask 077 && printf 'whsec_%s\n' "$(head -c 32 /dev/urandom | base64)" > data/webhook-secret)
+
 bin=../../auth-basic/bin/auth-basic
 dir=data/auth-basic
 add() {
@@ -129,7 +134,7 @@ gitrepo git-catalog
 gitrepo git-docs
 git -C data/git-docs config uploadpack.allowFilter true # docs-source-git leaves big files out
 touch data/git-docs/.git/git-daemon-export-ok          # the one repository githttp serves
-(cd tools && go build -o ../data/bin/githttp ./githttp && go build -o ../data/bin/mailsink ./mailsink)
+(cd tools && go build -o ../data/bin/githttp ./githttp && go build -o ../data/bin/mailsink ./mailsink && go build -o ../data/bin/hooksink ./hooksink)
 CATALOG_GIT_URL="file://$(pwd)/data/git-catalog"
 export CATALOG_GIT_URL
 # warn logs plugins' answers that break their contracts; make smoke sets enforce.
@@ -139,7 +144,7 @@ export KIGUMI_CONTRACT_CHECK="${KIGUMI_CONTRACT_CHECK:-warn}"
 
 # Dex and kigumi run in the background so this shell can stop both: on exit,
 # Ctrl-C or SIGTERM it stops kigumi, waits for it, then stops Dex.
-dex_pid= dagu_pid= githttp_pid= mailsink_pid= kigumi_pid=
+dex_pid= dagu_pid= githttp_pid= mailsink_pid= hooksink_pid= kigumi_pid=
 stop() {
 	trap - EXIT INT TERM
 	set +e # the processes may have exited already
@@ -148,6 +153,7 @@ stop() {
 	[ -n "$dex_pid" ] && kill "$dex_pid" 2>/dev/null && wait "$dex_pid" 2>/dev/null
 	[ -n "$githttp_pid" ] && kill "$githttp_pid" 2>/dev/null && wait "$githttp_pid" 2>/dev/null
 	[ -n "$mailsink_pid" ] && kill "$mailsink_pid" 2>/dev/null && wait "$mailsink_pid" 2>/dev/null
+	[ -n "$hooksink_pid" ] && kill "$hooksink_pid" 2>/dev/null && wait "$hooksink_pid" 2>/dev/null
 }
 trap stop EXIT
 trap 'exit 130' INT
@@ -186,6 +192,11 @@ githttp_pid=$!
 # nothing on; Notifications → Deliveries shows each email and how it went.
 data/bin/mailsink --smtp 127.0.0.1:1025 >data/mailsink.log 2>&1 &
 mailsink_pid=$!
+
+# hooksink: webhooks on 127.0.0.1:8092, which notify-webhook sends to. It
+# checks each signature and logs the notification to data/hooksink.log.
+data/bin/hooksink --listen 127.0.0.1:8092 --secret-file data/webhook-secret >data/hooksink.log 2>&1 &
+hooksink_pid=$!
 
 # Dagu, on 127.0.0.1:8090 with its own sign-in, admin / adminpass. Demo
 # only: Dagu reads the password from a file, as a real deployment would, and

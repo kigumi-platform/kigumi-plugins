@@ -1,6 +1,6 @@
 # Routing
 
-The plugin is a hub: senders say what happened and to whom, and the hub decides where it goes. Senders never name a channel, so channels come and go without any sender changing. kigumi's inbox is one channel among others; others, such as [email](../../notify-email), are plugins that provide `notify-channel.v1`.
+The plugin is a hub: senders say what happened and to whom, and the hub decides where it goes. Senders never name a channel, so channels come and go without any sender changing. kigumi's inbox is one channel among others; others, such as [email](../../notify-email) and [webhooks](../../notify-webhook), are plugins that provide `notify-channel.v1`.
 
 ## Sent to a group
 

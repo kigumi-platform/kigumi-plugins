@@ -18,6 +18,7 @@ bin/
 /*/diagram-d2
 /*/notifications
 /*/notify-email
+/*/notify-webhook
 /docs/docs
 /*/permission-rbac
 /*/ui-shell

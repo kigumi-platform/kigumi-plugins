@@ -90,7 +90,7 @@ Wildcards are regular expressions ([RE2 syntax](https://github.com/google/re2/wi
 
 ### Silence one like this
 
-**Silence** on a notification opens a new silence with a matcher for everything the notification has: its plugin, topic, severity, the group it came through and each of its labels. Unchanged, the silence is narrow: a more severe notification on the same topic, or one sent to you another way, still comes. Remove matchers to widen it.
+**Silence** on a notification opens a new silence with a matcher for everything the notification has: its plugin, topic, severity, the group it came through and each of its labels. Unchanged, the silence is narrow: a more severe notification on the same topic, or one sent to you another way, still comes. Remove matchers to widen it. It has no **Channel** matcher, so it holds back every copy of such a notification, its email as well as its inbox copy; add Channel is `email` to stop only the emails.
 
 ### How silences behave
 
