@@ -46,8 +46,8 @@ A silence holds back, for a while, what matches it, like an Alertmanager silence
 
 | Scope | Made by | Holds back | Required topics |
 |---|---|---|---|
-| `user` | Anyone, for themselves | What would reach them | Not held back |
-| `group` | Who may change the group's settings | What reaches the group's members through it, and its email and destinations | Not held back |
+| `user` | Anyone, for themselves; holders of `notifications.admin.silences.manage` for anyone, who then see it and may end it | What would reach them | Not held back |
+| `group` | Members with `notifications.groups.manage`, for their groups; holders of `notifications.admin.silences.manage`, for any | What reaches the group's members through it, and its email and destinations | Not held back |
 | `global` | Holders of `notifications.admin.silences.manage` | What reaches anyone | Held back, and logged with a warning |
 
 A person reached two ways, one silenced, still gets it the other way. What a silence holds back is in the delivery record as `silenced`, naming it. Silences are logged with `audit=true` when made and ended; ended ones stay listed a week.
@@ -64,7 +64,7 @@ Each delivery to a channel other than the inbox, and each inbox copy a silence h
 |---|---|---|
 | Deliveries (`deliveries`) | Every delivery, those to you and your groups marked | Try anyone's failed delivery again |
 | Group settings (`groups`) | Every group with settings, and any group found | Change any group's settings |
-| Silences (`silences`) | Everyone's silences | Make silences for everyone, which hold back required topics too, and end anyone's |
+| Silences (`silences`) | Everyone's silences | Make silences for everyone (which hold back required topics too), any group or any person, and end anyone's |
 
 Read alone suits those who look into what went out, such as a helpdesk. `notifications.groups.manage` is for members: their own groups' settings, silences for them, and what went to them; without a permission plugin every member has it, and nobody has the pages above. The API takes `scope=all` on `/deliveries`, `/groups` and `/silences` for the same.
 

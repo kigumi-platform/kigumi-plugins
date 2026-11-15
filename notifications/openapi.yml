@@ -216,9 +216,11 @@ paths:
       description: >
         Holds back the deliveries every matcher matches, from startsAt
         (now when left out or past) to endsAt, at most 90 days. scope user
-        covers your own copies; group (owner, a group you may change) what
-        reaches people through it and its own channels; global
-        (administrators) everything, required topics too.
+        covers your own copies, or with admin.silences.manage another
+        person's (owner); group (owner, a group of yours, or any with
+        admin.silences.manage) what reaches people through it and its own
+        channels; global (admin.silences.manage) everything, required
+        topics too.
       requestBody:
         required: true
         content:
@@ -229,7 +231,7 @@ paths:
               additionalProperties: false
               properties:
                 scope: { type: string, enum: [user, group, global] }
-                owner: { type: string, description: The group, for scope group. }
+                owner: { type: string, description: "The group, for scope group; for scope user, someone else, which only admin.silences.manage may (default: you)." }
                 matchers: { type: array, minItems: 1, maxItems: 10, items: { $ref: "#/components/schemas/Matcher" } }
                 startsAt: { type: string, format: date-time }
                 endsAt: { type: string, format: date-time }

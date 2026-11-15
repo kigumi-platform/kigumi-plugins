@@ -24,7 +24,7 @@ function matcherRow(m = { name: "topic", op: "=", value: "" }) {
 }
 
 function drawScopes(groups) {
-  const opts = ADMIN ? [["global:", "Everyone"]]
+  const opts = ADMIN ? [["global:", "Everyone"], ["group:", "A group"], ["user:", "A person"]]
     : [["user:", "Just me"], ...groups.filter((g) => g.mayEdit).map((g) => [`group:${g.ref}`, `Group ${refName(g.ref)}`])];
   $("form").scope.replaceChildren(...opts.map(([v, l]) => el("option", { value: v }, l)));
   $("form").scope.dispatchEvent(new Event("change", { bubbles: true }));
@@ -45,7 +45,14 @@ function closeForm() {
 }
 
 $("form").addEventListener("change", (e) => {
+  const f = $("form");
   if (e.target.name === "scope") {
+    // An administrator's group or person silence names whom.
+    for (const [kind, id] of [["group", "pick-group"], ["user", "pick-user"]]) {
+      const on = ADMIN && e.target.value === `${kind}:`;
+      $(id).hidden = !on;
+      f[kind].required = on;
+    }
     $("note").hidden = !e.target.value.startsWith("global:");
     $("note").textContent = "A silence for everyone holds back required topics too, such as a leaked token. It is logged.";
   }
@@ -54,7 +61,8 @@ $("form").addEventListener("change", (e) => {
 $("form").addEventListener("submit", async (e) => {
   e.preventDefault();
   const f = e.target;
-  const [scope, owner] = f.scope.value.split(/:(.*)/s);
+  const [scope, picked] = f.scope.value.split(/:(.*)/s);
+  const owner = ADMIN && scope !== "global" ? f[scope].value.trim() : picked;
   const body = {
     scope, owner: owner || undefined,
     matchers: [...$("matchers").children].map((r) => r.read()),

@@ -413,6 +413,38 @@ func TestDeliveryScopes(t *testing.T) {
 	if rec := g.do("POST", "/api/notifications/silences", `{"scope":"global","matchers":[{"name":"topic","op":"=","value":"x"}],"endsAt":"`+g.now.Add(day).Format(time.RFC3339)+`","comment":"x"}`, &desk, nil); rec.Code != http.StatusForbidden {
 		t.Errorf("reader silences everyone: %d", rec.Code)
 	}
+	// Administrators silence for any group, or for a person, whose it then is.
+	silence := func(as who, scope, owner string) int {
+		body := `{"scope":"` + scope + `","owner":"` + owner + `","matchers":[{"name":"topic","op":"=","value":"x"}],"endsAt":"` + g.now.Add(day).Format(time.RFC3339) + `","comment":"for ` + owner + `"}`
+		return g.do("POST", "/api/notifications/silences", body, &as, nil).Code
+	}
+	for _, c := range []struct {
+		as           who
+		scope, owner string
+		want         int
+	}{
+		{root, "group", "group:default/qa", http.StatusCreated},
+		{root, "user", carol.sub, http.StatusCreated},
+		{root, "user", "group:default/qa", http.StatusBadRequest},
+		{desk, "group", "group:default/qa", http.StatusForbidden},
+		{desk, "user", carol.sub, http.StatusForbidden},
+		{alice, "user", carol.sub, http.StatusForbidden},
+		{alice, "group", "group:default/qa", http.StatusForbidden},
+	} {
+		if got := silence(c.as, c.scope, c.owner); got != c.want {
+			t.Errorf("%s silences %s %s: %d, want %d", c.as.sub, c.scope, c.owner, got, c.want)
+		}
+	}
+	var carols struct{ Items []silenceItem }
+	json.Unmarshal([]byte(silences(carol, "")), &carols)
+	for _, x := range carols.Items {
+		if x.Comment == "for "+carol.sub && (x.By != root.sub || !x.MayEnd) {
+			t.Errorf("carol's silence by root: %+v", x)
+		}
+	}
+	if b := silences(carol, ""); !strings.Contains(b, `"for user:default/carol"`) || !strings.Contains(b, `"for group:default/qa"`) {
+		t.Errorf("carol's silences: %s", b)
+	}
 	if b := g.do("GET", "/api/notifications/preferences", "", &desk, nil).Body.String(); !strings.Contains(b, `"access":{"deliveries":{"read":true,"manage":false},"groups":{"read":true,"manage":false},"silences":{"read":true,"manage":false}}`) {
 		t.Errorf("access: %s", b)
 	}

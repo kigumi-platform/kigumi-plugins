@@ -75,9 +75,15 @@ func (s *server) viewer(w http.ResponseWriter, r *http.Request) (viewer, bool) {
 	return viewer{identity: id, raw: raw, groups: allow[0], all: access{g(0), g(1), g(2)}}, true
 }
 
-// mayGroup reports whether v may change group's settings and silences.
+// mayGroup reports whether v may change group's settings.
 func (v viewer) mayGroup(group string) bool {
 	return v.all.Groups.Manage || v.groups && slices.Contains(v.Groups, group)
+}
+
+// maySilenceGroup reports whether v may make and end group's silences:
+// their own groups', or any with admin.silences.manage.
+func (v viewer) maySilenceGroup(group string) bool {
+	return v.all.Silences.Manage || v.groups && slices.Contains(v.Groups, group)
 }
 
 // serveSettings answers /api<mount>/<what>[/...] for preferences,
@@ -291,7 +297,7 @@ func (v viewer) mayEnd(x *silence) bool {
 	case x.Scope == scopeUser:
 		return x.Owner == v.Sub
 	case x.Scope == scopeGroup:
-		return v.mayGroup(x.Owner)
+		return v.maySilenceGroup(x.Owner)
 	}
 	return false
 }
@@ -343,9 +349,20 @@ func (s *server) createSilence(w http.ResponseWriter, r *http.Request, v viewer)
 		Comment: strings.TrimSpace(in.Comment), By: v.Sub, Created: now}
 	switch in.Scope {
 	case scopeUser:
-		x.Owner = v.Sub
+		// Someone else's, made by an administrator, is theirs to see and
+		// end too.
+		switch {
+		case x.Owner == "" || x.Owner == v.Sub:
+			x.Owner = v.Sub
+		case !v.all.Silences.Manage:
+			writeError(w, http.StatusForbidden, "forbidden", "only administrators silence for someone else")
+			return
+		case !strings.HasPrefix(x.Owner, "user:"):
+			writeError(w, http.StatusBadRequest, "bad_request", "owner is a user, such as user:default/alice")
+			return
+		}
 	case scopeGroup:
-		if !isGroupRef(x.Owner) || !v.mayGroup(x.Owner) {
+		if !isGroupRef(x.Owner) || !v.maySilenceGroup(x.Owner) {
 			writeError(w, http.StatusForbidden, "forbidden", "you may silence only for groups you are in and may change")
 			return
 		}

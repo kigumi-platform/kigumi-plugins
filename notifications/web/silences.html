@@ -47,6 +47,8 @@
       <form id="form">
         <div class="row2">
           <label>For <select name="scope"></select></label>
+          <label id="pick-group" hidden>Group <kigumi-picker name="group"><input type="search" name="group" placeholder="Find a group" autocomplete="off"></kigumi-picker></label>
+          <label id="pick-user" hidden>Person <kigumi-picker name="user"><input type="search" name="user" placeholder="Find a person" autocomplete="off"></kigumi-picker></label>
           <label>For how long <select name="for">
             <option value="1">1 hour</option>
             <option value="4">4 hours</option>
@@ -67,7 +69,7 @@
       </form>
     </section>
     <section>
-      <p class="k-muted">A silence holds back, for a while, the notifications it matches: yours, a group's, or, made by administrators, everyone's. Yours and a group's never hold back required topics. What it held back is recorded.</p>
+      <p class="k-muted">A silence holds back, for a while, the notifications it matches: a person's, a group's, or everyone's. People silence their own and their groups'; administrators any, and only theirs for everyone holds back required topics. What it held back is recorded.</p>
       <table>
         <thead><tr><th>State</th><th>For</th><th>Matches</th><th>Until</th><th>Why</th><th class="k-actions"></th></tr></thead>
         <tbody id="list"></tbody>
