@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -304,4 +305,60 @@ func (ss *silences) prune(now time.Time) error {
 		return nil
 	}
 	return ss.saveLocked()
+}
+
+// topicSilenceMade is the hub's own topic: a silence someone made for you
+// or a group of yours.
+var topicSilenceMade = topic{ID: "silence-made", Title: "Silence made for you or your group",
+	Description: "Someone else silenced notifications for you, or for a group you are in"}
+
+// tellSilenced tells those a silence holds back for, other than who made
+// it: a group's members (and the group's own channels), or the person an
+// administrator silenced for. Telling is best effort: the silence stands.
+func (s *server) tellSilenced(ctx context.Context, prefix string, x *silence) {
+	if x.Scope == scopeGlobal || x.Scope == scopeUser && x.Owner == x.By {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
+	cfg := s.config()
+	to, groups, err := s.recipients(ctx, []string{x.Owner}, cfg.MaxRecipients)
+	if err != nil {
+		slog.WarnContext(ctx, "cannot tell about a silence", "silence", x.ID, "err", err)
+		return
+	}
+	to = slices.DeleteFunc(to, func(r recipient) bool { return r.User == x.By })
+	if len(to) == 0 && len(groups) == 0 {
+		return
+	}
+	by := refName(x.By)
+	if p, err := s.people.get(ctx, x.By); err == nil && p.Name != "" {
+		by = p.Name
+	}
+	whom := "you"
+	if x.Scope == scopeGroup {
+		whom = refName(x.Owner)
+		if len(groups) == 1 && groups[0].Name != "" {
+			whom = groups[0].Name
+		}
+	}
+	var what []string
+	for _, m := range x.Matchers {
+		what = append(what, m.Name+" "+m.Op+" "+m.Value)
+	}
+	t := topicSilenceMade
+	t.Plugin = s.name
+	n := sent{note: note{Plugin: s.name, Topic: t.ID, Title: by + " silenced notifications for " + whom,
+		Body: "Until " + x.Ends.Format("2 Jan 2006 15:04 MST") + ": " + strings.Join(what, ", ") + ".\nWhy: " + x.Comment,
+		Link: prefix + "/silences/", Severity: "info", Key: "silence-" + x.ID, Labels: map[string]string{"silence": x.ID}, At: s.now().UTC()},
+		ID: newID(), Topic: t, Groups: groups}
+	if _, err := s.route(ctx, to, n, cfg); err != nil {
+		slog.WarnContext(ctx, "cannot tell about a silence", "silence", x.ID, "err", err)
+	}
+}
+
+// refName is a ref's name without its kind and the default namespace.
+func refName(ref string) string {
+	_, rest, _ := strings.Cut(ref, ":")
+	return strings.TrimPrefix(rest, "default/")
 }

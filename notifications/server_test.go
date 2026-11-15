@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -88,9 +89,33 @@ func TestSend(t *testing.T) {
 	// Another key, or none, is another notification.
 	g.send("auth-token", strings.Replace(expiring, `"tok-1"`, `"tok-2"`, 1))
 	g.send("auth-token", `{"to":["user:default/alice"],"topic":"token-leaked","title":"Leaked"}`)
-	if items, _ := g.inbox(alice); len(items) != 3 || items[0]["title"] != "Leaked" || items[0]["severity"] != "info" {
+	if items, _ := g.inbox(alice); len(items) != 3 || items[2]["title"] != "Leaked" || items[2]["severity"] != "info" {
 		t.Errorf("%v", items)
 	}
+	// The unread first, the most severe first, each newest first; then the
+	// read, newest first.
+	g.do("POST", "/api/notifications/notifications/read", `{"ids":["`+g.inboxIDs(alice)["Your API token deploy expires in 1 day"]+`"]}`, &alice, nil)
+	g.now = g.now.Add(time.Minute)
+	g.send("auth-token", `{"to":["user:default/alice"],"topic":"token-leaked","title":"Leaked again","severity":"danger"}`)
+	var titles []string
+	items, _ = g.inbox(alice)
+	for _, n := range items {
+		titles = append(titles, n["title"].(string))
+	}
+	if want := []string{"Leaked again", "Your API token deploy expires in 7 days", "Leaked", "Your API token deploy expires in 1 day"}; !slices.Equal(titles, want) {
+		t.Errorf("order %q, want %q", titles, want)
+	}
+}
+
+// inboxIDs answers the ids of who's notifications by title.
+func (g *rig) inboxIDs(as who) map[string]string {
+	g.t.Helper()
+	items, _ := g.inbox(as)
+	out := map[string]string{}
+	for _, n := range items {
+		out[n["title"].(string)] = n["id"].(string)
+	}
+	return out
 }
 
 func TestSendRefused(t *testing.T) {

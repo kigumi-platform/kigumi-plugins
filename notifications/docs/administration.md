@@ -51,8 +51,8 @@ Every group that has chosen its own settings. Find any other group by name to ch
 Everyone's silences, to end any. A new silence is for:
 
 - **Everyone:** holds back anything, required topics too (logged with a warning). For incidents and drills.
-- **A group:** as its members would silence for it. For a team's maintenance window, on their behalf.
-- **A person:** theirs: it shows on their Silences page, made by you, and they may end it. Required topics still reach them. To stop everything to someone, such as an account being closed, silence for everyone with a Recipient matcher.
+- **A group:** as its members would silence for it. For a team's maintenance window, on their behalf. Its members are told.
+- **A person:** theirs: it shows on their Silences page, made by you, and they may end it, and they are told. Required topics still reach them. To stop everything to someone, such as an account being closed, silence for everyone with a Recipient matcher.
 
 ## The delivery record
 

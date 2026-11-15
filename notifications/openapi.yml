@@ -15,7 +15,7 @@ paths:
     get:
       operationId: listNotifications
       summary: Your notifications
-      description: Every notification in the caller's inbox, newest first, and how many are unread.
+      description: Every notification in the caller's inbox, and how many are unread; the unread first, the most severe of them first, each newest first, then the read, newest first.
       responses:
         "200":
           description: The inbox.

@@ -4,11 +4,11 @@ kigumi's notifications hub. Other plugins send people notifications through it, 
 
 ## Features
 
-- **Inbox and bell:** each person's notifications, newest first, the unread bold and the read greyed, with filters and search; nobody reads another's, administrators included.
+- **Inbox and bell:** each person's notifications, the unread first and most severe first, the read greyed after them, with filters and search; nobody reads another's, administrators included.
 - **A hub, not a mailer:** senders say what happened and to whom; the hub picks channels, so channels come and go without senders changing. [Routing](docs/routing.md)
 - **People choose:** per topic, inbox and email; per group, their own inbox copy. Required topics, such as a leaked token, reach everyone anyway.
 - **Groups decide for the team:** whether members get it, which topics and severities, and the team's own email and destinations, once each.
-- **Silences** like Alertmanager's: matchers with regular expressions, for yourself, your groups, a person or everyone, from any notification in one click. [Using it](docs/using.md#silences)
+- **Silences** like Alertmanager's: matchers with regular expressions, for yourself, your groups, a person or everyone, from any notification in one click; the group or person is told. [Using it](docs/using.md#silences)
 - **Delivery record:** every email and other delivery with its status, the message as sent, retries with backoff, and Try again. Everyone sees their own; administrators everyone's. [Deliveries](docs/using.md#deliveries)
 - **Administration apart:** everyone's deliveries, group settings and silences under the admin menu, with read and manage permissions per page. [Administration](docs/administration.md)
 - **Safe by default:** plain text only, links stay on kigumi, senders only on their own declared topics, rate limits, audit logs.

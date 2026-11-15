@@ -528,7 +528,10 @@ func TestGroupChannels(t *testing.T) {
 		t.Fatalf("group silence: %d %s", rec.Code, rec.Body)
 	}
 	g.send("auth-token", `{"to":["group:default/dev"],"topic":"token-expiring","title":"Again","dedupeKey":"2"}`)
-	silenced := g.deliveries("?status=silenced")
+	// The notice of the silence to the group's webhook is held back too.
+	silenced := slices.DeleteFunc(g.deliveries("?status=silenced"), func(d map[string]any) bool {
+		return d["notification"].(map[string]any)["plugin"] != "auth-token"
+	})
 	if len(silenced) != 1 || silenced[0]["channel"] != "webhook" {
 		t.Errorf("group silence: %v", silenced)
 	}
@@ -693,5 +696,48 @@ func TestSilenceFields(t *testing.T) {
 	}
 	if !slices.Equal(names, matcherNames) {
 		t.Errorf("common.js MATCHERS %v, server %v", names, matcherNames)
+	}
+}
+
+// A silence for a group tells its other members, and one an administrator
+// makes for a person tells them; one's own and everyone's tell nobody.
+func TestSilenceNotice(t *testing.T) {
+	g := newRig(t)
+	g.core.groups = map[string][]string{"group:default/dev": {alice.sub, bob.sub}}
+	root := who{sub: "user:default/root"}
+	carol := who{sub: "user:default/carol"}
+	g.allow(append(manages(root), alice.sub+" notifications.groups.manage")...)
+	silence := func(as who, scope, owner string) {
+		t.Helper()
+		body := `{"scope":"` + scope + `","owner":"` + owner + `","matchers":[{"name":"topic","op":"=","value":"token-expiring"}],"endsAt":"` + g.now.Add(day).Format(time.RFC3339) + `","comment":"migration"}`
+		if rec := g.do("POST", "/api/notifications/silences", body, &as, nil); rec.Code != http.StatusCreated {
+			t.Fatalf("%s %s: %d %s", scope, owner, rec.Code, rec.Body)
+		}
+	}
+	notices := func(as who) []string {
+		items, _ := g.inbox(as)
+		var out []string
+		for _, n := range items {
+			if n["topic"] == "silence-made" {
+				out = append(out, n["title"].(string)+" | "+n["link"].(string))
+			}
+		}
+		return out
+	}
+	silence(alice, "group", "group:default/dev")
+	if got := notices(bob); len(got) != 1 || got[0] != "alice silenced notifications for dev | /notifications/silences/" {
+		t.Errorf("bob: %v", got)
+	}
+	if got := notices(alice); len(got) != 0 {
+		t.Errorf("alice told of her own: %v", got)
+	}
+	silence(root, "user", carol.sub)
+	if got := notices(carol); len(got) != 1 || !strings.HasSuffix(strings.Split(got[0], " | ")[0], "for you") {
+		t.Errorf("carol: %v", got)
+	}
+	silence(bob, "user", "")
+	silence(root, "global", "")
+	if got := notices(bob); len(got) != 1 {
+		t.Errorf("bob told of his own or everyone's: %v", got)
 	}
 }

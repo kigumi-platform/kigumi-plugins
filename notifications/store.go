@@ -110,12 +110,25 @@ func (st *store) deliver(to []inboxCopy, n note, max int) error {
 	return nil
 }
 
-// list answers a copy of user's inbox, newest first, and how many are
-// unread.
+// list answers a copy of user's inbox in the order people work through
+// it, and how many are unread: the unread first, the most severe of them
+// first, each newest first; then the read, newest first.
 func (st *store) list(user string) ([]note, int) {
 	st.mu.Lock()
 	defer st.mu.Unlock()
-	box := slices.Clone(st.boxes[user])
+	box := slices.Clone(st.boxes[user]) // newest first
+	slices.SortStableFunc(box, func(a, b note) int {
+		switch {
+		case a.Read != b.Read:
+			if a.Read {
+				return 1
+			}
+			return -1
+		case a.Read:
+			return 0
+		}
+		return slices.Index(severities, b.Severity) - slices.Index(severities, a.Severity)
+	})
 	unread := 0
 	for _, n := range box {
 		if !n.Read {

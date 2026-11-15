@@ -300,6 +300,8 @@ func (s *server) manifest() map[string]any {
 		"optional":    []string{"catalog.v1", "notify-channel.v1", "permission.v1"},
 		"permissions": s.permissionList(),
 		"mount":       defaultMount,
+		// The hub's own topic, sent as any other.
+		"notifications": []map[string]any{{"id": topicSilenceMade.ID, "title": topicSilenceMade.Title, "description": topicSilenceMade.Description}},
 		"ui": map[string]any{
 			"entry": "/",
 			"menu": []map[string]any{

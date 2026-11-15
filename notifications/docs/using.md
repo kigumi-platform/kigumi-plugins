@@ -6,7 +6,7 @@ What everyone signed in to kigumi sees under **Notifications**: the inbox, their
 
 The bell in the top bar counts unread notifications and lists the latest. It checks every minute while the page is open, and when you come back to the tab. **See all notifications** opens the inbox page.
 
-Unread notifications have a bold title; read ones are greyed out. Each notification has:
+Unread notifications come first, the most severe of them first (danger, then warning, then info), each newest first; read ones follow, greyed out, newest first. Each notification has:
 
 - **A dot:** filled while unread, in its severity's colour (blue for info, amber for warning, red for danger). Once read, a warning or danger keeps a ring in its colour. Hover it to see which.
 - **A title:** when the notification is about a page in kigumi, the title opens it and marks the notification read. Open it in a new tab to keep it unread.
@@ -94,6 +94,7 @@ Wildcards are regular expressions ([RE2 syntax](https://github.com/google/re2/wi
 
 ### How silences behave
 
+- A silence for a group tells its other members, in their inboxes and on the group's own channels: who made it, until when, what it holds back and why. One an administrator makes for a person tells that person. Silences just for yourself, and for everyone, tell nobody. The topic is **Silence made for you or your group**, which you can turn off like any other.
 - A person reached two ways, one silenced, still gets it the other way.
 - What a silence holds back is recorded as **Silenced** in [deliveries](#deliveries), naming the silence.
 - Ended silences stay listed for a week.

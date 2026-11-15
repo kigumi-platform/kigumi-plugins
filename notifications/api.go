@@ -387,6 +387,7 @@ func (s *server) createSilence(w http.ResponseWriter, r *http.Request, v viewer)
 	}
 	slog.InfoContext(r.Context(), "silence created", "audit", true, "silence", x.ID, "scope", x.Scope, "owner", x.Owner, "by", v.Sub,
 		"startsAt", x.Starts, "endsAt", x.Ends, "matchers", x.Matchers, "comment", x.Comment)
+	s.tellSilenced(r.Context(), mountPrefix(r), x)
 	writeJSON(w, http.StatusCreated, silenceItem{*x, x.state(now), true})
 }
 
