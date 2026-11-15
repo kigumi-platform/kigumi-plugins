@@ -1,0 +1,182 @@
+// Package catalog lists entities from the catalog.v1 provider, through
+// core, and caches what a plugin acts on. The catalog may answer before
+// every source has (catalog.v1 complete false), leaving out what those
+// sources hold, such as while a git source still clones: a plugin that
+// acts on an entity being absent, such as falling back to defaults or
+// denying, must not take such an answer as the truth. List reports
+// whether an answer is complete; Cache keeps the last complete one.
+package catalog
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/url"
+	"strconv"
+	"sync"
+	"time"
+)
+
+const (
+	listPath    = "/_kigumi/cap/catalog.v1/entities"
+	pageSize    = 1000 // the most catalog.v1 lists at once
+	maxPages    = 100
+	maxResponse = 64 << 20
+	// DefaultRetry is how soon a Cache asks again after a failure or an
+	// incomplete answer, unless it says otherwise.
+	DefaultRetry = 5 * time.Second
+)
+
+// Client lists catalog.v1 entities at Core with the plugin's Token.
+type Client struct {
+	Core  string       // KIGUMI_CORE without a trailing slash
+	Token string       // KIGUMI_TOKEN
+	HTTP  *http.Client // nil = http.DefaultClient
+}
+
+// Error is an answer from core other than 200, with its error code.
+type Error struct {
+	Status int
+	Code   string
+}
+
+func (e *Error) Error() string { return fmt.Sprintf("catalog.v1: status %d %s", e.Status, e.Code) }
+
+// List calls each with every entity of kind, as the plugin or, with
+// identity (an X-Kigumi-Identity token, sent on unchanged), as that
+// person, so they get only those they may read. complete reports whether
+// the catalog had read every source for every page. A catalog that does
+// not load kind, or no catalog installed, has none, completely.
+func (c *Client) List(ctx context.Context, kind, identity string, each func(json.RawMessage)) (complete bool, err error) {
+	if c.Core == "" {
+		return false, errors.New("catalog.v1: core's address is not known")
+	}
+	complete = true
+	for page, offset := 0, 0; ; page++ {
+		if page == maxPages {
+			return false, fmt.Errorf("catalog.v1: more than %d %s entities", maxPages*pageSize, kind)
+		}
+		q := url.Values{"kind": {kind}, "limit": {strconv.Itoa(pageSize)}, "offset": {strconv.Itoa(offset)}}
+		var ans struct {
+			Items    []json.RawMessage `json:"items"`
+			Total    int               `json:"total"`
+			Complete bool              `json:"complete"`
+		}
+		if err := c.get(ctx, listPath+"?"+q.Encode(), identity, &ans); err != nil {
+			var e *Error
+			switch {
+			case errors.As(err, &e) && e.Status == http.StatusBadRequest:
+				return true, nil // the catalog does not load the kind
+			case errors.As(err, &e) && e.Code == "capability_not_found":
+				return true, nil // no catalog is installed
+			}
+			return false, err
+		}
+		complete = complete && ans.Complete
+		for _, it := range ans.Items {
+			each(it)
+		}
+		offset += len(ans.Items)
+		if len(ans.Items) == 0 || offset >= ans.Total {
+			return complete, nil
+		}
+	}
+}
+
+func (c *Client) get(ctx context.Context, path, identity string, v any) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.Core+path, nil)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Authorization", "Bearer "+c.Token)
+	if identity != "" {
+		req.Header.Set("X-Kigumi-Identity", identity)
+	}
+	hc := c.HTTP
+	if hc == nil {
+		hc = http.DefaultClient
+	}
+	resp, err := hc.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	body := io.LimitReader(resp.Body, maxResponse)
+	if resp.StatusCode != http.StatusOK {
+		var e struct {
+			Error struct{ Code string } `json:"error"`
+		}
+		json.NewDecoder(body).Decode(&e)
+		return &Error{resp.StatusCode, e.Error.Code}
+	}
+	return json.NewDecoder(body).Decode(v)
+}
+
+// Cache holds what a plugin last read from the catalog and reads it again
+// after TTL. An incomplete answer replaces only another incomplete one, as
+// the best known, and is asked again after Retry; a complete answer stays
+// until another complete one replaces it, so a catalog that restarts and
+// answers before its sources do takes nothing away. When the catalog
+// cannot be asked, the last answer stays.
+type Cache[T any] struct {
+	What  string        // what it holds, for the log, such as "notification policies"
+	TTL   time.Duration // how long a complete answer is used before asking again
+	Retry time.Duration // 0 = DefaultRetry
+	// Fetch reads it, and reports whether the catalog's answer was
+	// complete, as List does.
+	Fetch func(context.Context) (T, bool, error)
+	Now   func() time.Time // nil = time.Now
+
+	mu       sync.Mutex
+	val      T
+	read     bool // asked at least once since Forget
+	complete bool // val is a complete answer
+	next     time.Time
+}
+
+// Load answers what the catalog has, reading it again first when due,
+// and whether that answer is complete: only then is something absent
+// from it absent from the catalog.
+func (c *Cache[T]) Load(ctx context.Context) (T, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	now := time.Now()
+	if c.Now != nil {
+		now = c.Now()
+	}
+	if c.read && now.Before(c.next) {
+		return c.val, c.complete
+	}
+	v, complete, err := c.Fetch(ctx)
+	retry := c.Retry
+	if retry == 0 {
+		retry = DefaultRetry
+	}
+	c.next = now.Add(retry)
+	switch {
+	case err != nil && !c.complete:
+		slog.Warn("cannot read "+c.What+" from the catalog; going without them until it answers", "err", err)
+	case err != nil:
+		slog.Warn("cannot read "+c.What+" from the catalog; keeping the last ones", "err", err)
+	case complete:
+		c.val, c.complete, c.next = v, true, now.Add(c.TTL)
+	case !c.complete:
+		c.val = v
+	default:
+		slog.Warn("the catalog has not read every source again yet; keeping the last " + c.What)
+	}
+	c.read = true
+	return c.val, c.complete
+}
+
+// Forget drops what the cache holds, so the next Load reads afresh.
+func (c *Cache[T]) Forget() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	var zero T
+	c.val, c.read, c.complete = zero, false, false
+}

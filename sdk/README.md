@@ -5,7 +5,7 @@ optional: the plugin protocol is plain HTTP, and every SDK only wraps it.
 
 | Directory | Module | Packages |
 |---|---|---|
-| [`go/`](go) | `kigumi.sadman.xyz/kigumi-plugins/sdk/go` | `authz`: ask `permission.v1` whether the user may do something, batched and fail-closed; no provider means permissions are off. `logs`: log the way core reads it. `editurl`: edit link patterns for sources. `entitymatch`: the entity matches of catalog-entity-ui.v1, with `not` |
+| [`go/`](go) | `kigumi.sadman.xyz/kigumi-plugins/sdk/go` | `authz`: ask `permission.v1` whether the user may do something, batched and fail-closed; no provider means permissions are off. `logs`: log the way core reads it. `editurl`: edit link patterns for sources. `entitymatch`: the entity matches of catalog-entity-ui.v1, with `not`. `catalog`: list catalog.v1 entities and cache them, knowing whether the catalog had read every source |
 
 The plugins in this repository use the Go SDK through a `replace` directive in
 their `go.mod`:
@@ -78,3 +78,29 @@ ok := m.Matches(entitymatch.Entity{Kind: e.Kind, Type: specType, Annotations: e.
 
 An extension's answer depends on the catalog's `Kigumi-Match` header, so make
 its ETag depend on it too.
+
+## `catalog`
+
+```go
+cc := &catalog.Client{Core: os.Getenv("KIGUMI_CORE"), Token: os.Getenv("KIGUMI_TOKEN")}
+hooks := &catalog.Cache[[]webhook]{What: "webhooks", TTL: 30 * time.Second,
+	Fetch: func(ctx context.Context) ([]webhook, bool, error) {
+		var out []webhook
+		complete, err := cc.List(ctx, "webhook.notify.kigumi", "", func(b json.RawMessage) { /* decode, append */ })
+		return out, complete, err
+	}}
+
+list, complete := hooks.Load(ctx)
+if !complete {
+	// Something missing may be in a source the catalog has not read yet:
+	// do not act on its absence (defaults, denials); wait or answer 503.
+}
+```
+
+The catalog may answer before every source has, such as while a git source
+still clones, and says so with `complete: false`. `List` pages through a kind,
+as the plugin or, with an `X-Kigumi-Identity` token, as that person, and
+reports whether every page was complete; a kind the catalog does not load, or
+no catalog, is none, completely. `Cache` keeps the last complete answer: an
+incomplete one replaces only another incomplete one and is asked again after
+`Retry`, so a catalog that restarts takes nothing away.
