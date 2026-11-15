@@ -11,6 +11,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -50,8 +51,8 @@ type config struct {
 	// inbox is tried before it fails.
 	DeliveryAttempts int
 	MaxDeliveries    int
-	// GroupDefaults are the settings of a group that has not chosen its own.
-	GroupDefaults groupSettings
+	// GroupDefaults are the routing of a group without a NotificationPolicy.
+	GroupDefaults groupDefaults
 	// PersonalEmail is whether a person's own email gets what names them,
 	// on topics they have not chosen for.
 	PersonalEmail bool
@@ -72,7 +73,7 @@ type server struct {
 
 	silences   *silences
 	prefs      *jsonMap[prefs]
-	groups     *jsonMap[groupSettings]
+	policies   *policyCache
 	deliveries *deliveryLog
 	channels   *channelCache
 	people     *peopleCache
@@ -98,10 +99,6 @@ func newServer(name, token, dataDir, core, baseURL string) (*server, error) {
 	if err != nil {
 		return nil, err
 	}
-	gr, err := openJSONMap[groupSettings](dataDir, groupsFileName)
-	if err != nil {
-		return nil, err
-	}
 	dl, err := openDeliveries(dataDir)
 	if err != nil {
 		return nil, err
@@ -121,12 +118,12 @@ func newServer(name, token, dataDir, core, baseURL string) (*server, error) {
 
 		silences:   sil,
 		prefs:      pr,
-		groups:     gr,
 		deliveries: dl,
 		authz:      &authz.Client{Core: core, Token: token, HTTP: client},
 		baseURL:    strings.TrimRight(baseURL, "/"),
 	}
 	s.channels = &channelCache{s: s}
+	s.policies = &policyCache{s: s}
 	s.people = &peopleCache{s: s}
 	s.topics = &topicCache{s: s}
 	s.limiter = &limiter{buckets: map[string]*bucket{}}
@@ -231,8 +228,8 @@ func parseConfig(raw []byte) (*config, error) {
 		if d.Email != nil {
 			g.Email = *d.Email
 		}
-		if err := g.check(); err != nil {
-			return nil, fmt.Errorf("invalid groupDefaults: %v", err)
+		if !slices.Contains(severities, g.MinSeverity) {
+			return nil, errors.New("invalid groupDefaults: minSeverity is info, warning or danger")
 		}
 	}
 	if in.PersonalEmail != nil {
@@ -244,7 +241,7 @@ func parseConfig(raw []byte) (*config, error) {
 func defaultConfig() *config {
 	return &config{RetentionDays: defaultRetentionDays, MaxPerUser: defaultMaxPerUser, MaxRecipients: defaultMaxRecipients,
 		SendsPerMinute: defaultSendsPerMinute, DeliveryAttempts: defaultAttempts, MaxDeliveries: defaultMaxDeliveries,
-		GroupDefaults: defaultGroup()}
+		GroupDefaults: groupDefaults{Inbox: true, MinSeverity: "info"}}
 }
 
 // applyConfig validates raw and makes it current; an invalid one changes
@@ -330,7 +327,7 @@ func (s *server) manifest() map[string]any {
 					"description": "How often a delivery on email, a webhook or another channel is tried before it fails, waiting twice as long each time from 30 seconds up to an hour"},
 				"groupDefaults": map[string]any{
 					"type": "object", "additionalProperties": false,
-					"description": "The settings of a group that has not chosen its own; a group's own settings, made on the settings page, win",
+					"description": "The routing of a group without a NotificationPolicy in the catalog; a policy replaces it whole",
 					"properties": map[string]any{
 						"inbox":       map[string]any{"type": "boolean", "default": true, "description": "Members get it in their inboxes"},
 						"minSeverity": map[string]any{"type": "string", "enum": severities, "default": "info", "description": "What is less severe is left out"},
@@ -351,13 +348,12 @@ func (s *server) manifest() map[string]any {
 // permission; manage includes read.
 var areas = []struct{ id, read, manage string }{
 	{"deliveries", "See every delivery, not only your own and your groups'", "Try anyone's failed delivery again"},
-	{"groups", "See every group's notification settings", "Change any group's notification settings"},
-	{"silences", "See everyone's silences", "Make silences for everyone, and end anyone's"},
+	{"silences", "See everyone's silences", "Make silences for everyone, any group or any person, and end anyone's"},
 }
 
-// myGroupsPermission lets members change their own groups' settings, make
-// silences for them and see what went to them; the admin permissions are
-// for everyone's.
+// myGroupsPermission lets members make silences for their own groups and
+// see what went to them; the admin permissions are for everyone's. A
+// group's routing is its NotificationPolicy's, changed in the catalog.
 func (s *server) myGroupsPermission() string { return s.name + ".groups.manage" }
 
 // adminPermission names an area's read or manage permission.
@@ -376,7 +372,7 @@ func (s *server) adminPermissions() []string {
 
 func (s *server) permissionList() []map[string]string {
 	out := []map[string]string{{"name": s.myGroupsPermission(),
-		"description": "Change the notification settings of groups you are in, make silences for them and see what went to them; without a permission plugin every member may"}}
+		"description": "Make silences for groups you are in and see what went to them; without a permission plugin every member may"}}
 	for _, a := range areas {
 		out = append(out,
 			map[string]string{"name": s.adminPermission(a.id, "read"), "description": a.read},
@@ -412,11 +408,20 @@ func (s *server) run(ctx context.Context, interval time.Duration) {
 // coreGet fetches path from core, as the plugin, into v. It answers the
 // status core gave when it is not 200.
 func (s *server) coreGet(ctx context.Context, path string, v any) (int, error) {
+	return s.coreGetAs(ctx, path, "", v)
+}
+
+// coreGetAs is coreGet for the person whose identity raw is, so the
+// provider answers what they may see; as the plugin when raw is "".
+func (s *server) coreGetAs(ctx context.Context, path, raw string, v any) (int, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.core+path, nil)
 	if err != nil {
 		return 0, err
 	}
 	req.Header.Set("Authorization", "Bearer "+s.coreTok)
+	if raw != "" {
+		req.Header.Set(identityHeader, raw)
+	}
 	resp, err := s.client.Do(req)
 	if err != nil {
 		return 0, err

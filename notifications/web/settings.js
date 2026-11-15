@@ -1,7 +1,7 @@
 // The settings page: the viewer's choices per topic and per group, and
-// the settings of the groups they are in; under /admin/, only the settings
-// of every group with some, and of any group found.
-import { $, ADMIN, access, api, el, refName, shell, tabs, time } from "./common.js";
+// how the groups they are in are routed; under /admin/, only every group's
+// NotificationPolicy. Routing is catalog code, so it is only shown here.
+import { $, ADMIN, api, el, refName, shell, tabs } from "./common.js";
 
 const SEVERITY = { info: "Info", warning: "Warning", danger: "Danger" };
 
@@ -11,7 +11,7 @@ let emailChannel = false;
 let emailDefault = false; // the plugin's personalEmail
 let channels = [];
 let groups = []; // as GET /groups answers them
-let defaults = {}; // a group's settings until it has its own
+let defaults = {}; // the routing of groups without a policy
 
 const prune = (o) => Object.fromEntries(Object.entries(o).filter(([, v]) => v != null && (typeof v !== "object" || Object.keys(v).length)));
 
@@ -83,52 +83,67 @@ function drawMine(groups) {
   }));
 }
 
-function check(name, label, on, disabled, value) {
-  return el("label", {}, el("input", { type: "checkbox", name, checked: on, disabled, value }), label);
+// catalogHref is the catalog's page of the entity ref names.
+const catalogHref = (ref) => {
+  const [kind, rest] = ref.split(":");
+  return `/catalog/${kind}/${rest}`;
+};
+
+const severityText = (min) => (min && min !== "info" ? `${SEVERITY[min] ?? min} and above` : null);
+
+// filterText says what a policy's or a route's filter lets through.
+function filterText(f, all = "Always") {
+  const parts = [severityText(f.minSeverity), f.topics?.length ? f.topics.map((k) => topics.find((t) => t.key === k)?.title || k).join(", ") : null,
+    ...(f.match ?? []).map((m) => `${m.name} ${m.op} ${m.value}`)].filter(Boolean);
+  return parts.length ? parts.join(" · ") : all;
 }
 
-// drawGroups draws each group's settings, to change where the viewer may.
+// routeTarget is where a route goes, as the channels list it: the
+// channel's title, and the destination's title with its name under it.
+function routeTarget(to) {
+  if (to === "email") return { channel: "Email", title: "The group's address", name: "profile.email" };
+  const [id, ...rest] = to.split("/");
+  const c = channels.find((ch) => ch.id === id);
+  const name = rest.join("/");
+  const d = c?.destinations?.find((x) => x.name === name || x.name.endsWith(`/${name}`));
+  return { channel: c?.title || id, title: d?.title || name, name: d?.title ? name : null };
+}
+
+// routesTable draws a policy's routes. They have no order: every one
+// that matches sends.
+function routesTable(routes) {
+  return el("table", { class: "routes" },
+    el("thead", {}, el("tr", {}, el("th", {}, "Channel"), el("th", {}, "Destination"), el("th", {}, "When"))),
+    el("tbody", {}, routes.map((r) => {
+      const t = routeTarget(r.to);
+      return el("tr", {}, el("td", {}, t.channel),
+        el("td", {}, t.title, t.name ? el("div", { class: "k-muted sub" }, t.name) : null),
+        el("td", {}, filterText(r)));
+    })));
+}
+
+// drawGroups draws how each group is routed. Routing is code, a
+// NotificationPolicy in the catalog, so it is shown here, not changed.
 function drawGroups(items) {
   $("group-settings").hidden = !ADMIN && items.length === 0;
-  const destinations = channels.flatMap((c) => (c.destinations ?? []).map((d) => [`${c.id}/${d.name}`, `${c.title || c.id}: ${d.title || d.name}`]));
-  if (ADMIN && items.length === 0) {
-    const d = defaults;
-    const where = ["members' inboxes", d.email ? "the group's email" : null].filter(Boolean).join(" and ");
-    $("groups").replaceChildren(el("p", { class: "k-muted" }, `No group has chosen its own settings, so every group has the defaults: ${SEVERITY[d.minSeverity] ?? d.minSeverity} and above, to ${d.inbox ? where : "no inbox"}.`));
+  const d = defaults;
+  const dflt = `${d.inbox ? "members' inboxes" : "no inboxes"}${d.email ? " and the group's email" : ""}, ${severityText(d.minSeverity) ?? "every severity"}`;
+  const shown = ADMIN ? items.filter((g) => g.policy.ref) : items;
+  const note = el("p", { class: "k-muted" }, `A group without a NotificationPolicy has the defaults: ${dflt}.`);
+  if (shown.length === 0) {
+    $("groups").replaceChildren(note, el("p", { class: "k-muted" }, "No group has a NotificationPolicy you may read."));
     return;
   }
-  $("groups").replaceChildren(...items.map(({ ref, settings: s, mayEdit }) => {
-    const off = !mayEdit;
-    const sev = el("select", { name: "minSeverity", disabled: off }, Object.entries(SEVERITY).map(([v, l]) => el("option", { value: v }, `${l} and above`)));
-    sev.value = s.minSeverity;
-    const form = el("form", { onsubmit: (e) => saveGroup(e, ref) },
-      el("fieldset", {}, el("legend", {}, "Members' inboxes"), el("div", { class: "choices" }, check("inbox", "Each member gets it in their inbox", s.inbox, off))),
-      el("label", {}, "Takes", " ", sev),
-      el("fieldset", {}, el("legend", {}, "Topics it takes (none chosen: all)"),
-        el("div", { class: "choices" }, topics.filter((t) => !t.required).map((t) => check("topic", t.title || t.key, s.topics.includes(t.key), off, t.key)))),
-      emailChannel ? el("fieldset", {}, el("legend", {}, "Email"), el("div", { class: "choices" }, check("email", "Once to the group's own address (its profile.email)", s.email, off))) : null,
-      destinations.length || s.destinations.length ? el("fieldset", {}, el("legend", {}, "Destinations"),
-        el("div", { class: "choices" }, [...new Map([...destinations, ...s.destinations.map((d) => [d, `${d} (gone)`])]).entries()]
-          .map(([v, l]) => check("destination", l, s.destinations.includes(v), off, v)))) : null,
-      el("div", { class: "foot" },
-        mayEdit ? el("button", { type: "submit" }, "Save") : el("span", { class: "k-muted" }, "You may not change this group's settings."),
-        s.updatedBy ? el("span", { class: "k-muted" }, `Changed by ${refName(s.updatedBy)} `, time(s.updatedAt)) : null));
-    return el("article", { class: "k-card group" }, el("h3", {}, refName(ref)), form);
-  }));
-}
-
-async function saveGroup(e, ref) {
-  e.preventDefault();
-  const f = e.target;
-  const values = (name) => [...f.querySelectorAll(`input[name="${name}"]:checked`)].map((b) => b.value);
-  const body = { inbox: f.inbox.checked, minSeverity: f.minSeverity.value, topics: values("topic"), email: !!f.email?.checked, destinations: values("destination") };
-  try {
-    await api(`/groups/${ref.replace(/^group:/, "")}`, { method: "PUT", body: JSON.stringify(body) });
-    shell.notify("Saved.");
-  } catch (err) {
-    shell.notify(err.message, "error");
-  }
-  await load();
+  $("groups").replaceChildren(note, ...shown.map(({ ref, policy: p }) => el("article", { class: "k-card group" },
+    el("h3", {}, refName(ref), p.ref
+      ? el("a", { class: "source", href: catalogHref(p.ref) }, `Policy ${refName(p.ref)}`)
+      : el("span", { class: "k-badge" }, "Defaults")),
+    p.problems?.length ? el("ul", { class: "problems" }, p.problems.map((x) => el("li", { class: "k-tone-danger" }, x))) : null,
+    el("dl", {},
+      el("dt", {}, "Inboxes"), el("dd", {}, p.inbox ? "Each member gets it" : "Off"),
+      el("dt", {}, "Receives"), el("dd", {}, filterText(p, "All notifications")),
+      p.routes.length ? null : [el("dt", {}, "Routes"), el("dd", {}, "None")]),
+    p.routes.length ? routesTable(p.routes) : null)));
 }
 
 async function load() {
@@ -153,18 +168,8 @@ async function load() {
 
 if (ADMIN) {
   $("my-topics").hidden = true;
-  // Finding a group is for changing it.
-  access().then((a) => { $("find").hidden = !a.groups.manage; });
-  $("group-settings").querySelector("p").textContent = "Each group's settings. Groups that have not chosen have the defaults; find one to change its settings. Required topics reach every channel whatever a group takes.";
-  // A group found that has no settings yet gets a card with the defaults.
-  $("find").addEventListener("kigumi:pick", (e) => {
-    const ref = e.detail.value;
-    if (!ref.startsWith("group:")) return;
-    if (!groups.some((g) => g.ref === ref)) groups = [{ ref, settings: { topics: [], destinations: [], ...defaults }, mayEdit: true }, ...groups];
-    drawGroups(groups);
-    $("find").reset();
-  });
-  $("find").addEventListener("submit", (e) => e.preventDefault());
+  $("group-settings").querySelector("h2").textContent = "Group routing";
+  $("group-settings").querySelector("p").textContent = "Every group's NotificationPolicy you may read in the catalog, and what is wrong with each. Policies are changed where the catalog's source is.";
 }
 tabs(ADMIN ? "admin/groups/" : "settings/");
 load();

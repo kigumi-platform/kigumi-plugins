@@ -79,11 +79,10 @@ plugins:
   - name: notify-webhook         # webhooks for notifications, to hooksink (run.sh), a stand-in receiver
     run: ../../notify-webhook/bin/notify-webhook
     config:
-      destinations:              # groups pick these by name under Notifications → Settings
-        - name: ops
-          title: Ops on-call (hooksink)
-          url: http://127.0.0.1:8092/hooks/ops      # http: demo only, and only to this host
-          secretFile: data/webhook-secret           # written by run.sh; hooksink checks the signature
+      # Platform knobs only: which webhooks there are, and who owns each, is
+      # catalog code (Webhook entities, git-catalog/notify-routing.yaml).
+      secretsDir: data/webhook-secrets          # written by run.sh; entities name the files
+      allowedUrls: [http://127.0.0.1:8092/hooks/]   # hooksink: http and loopback, demo only
 
   - name: auth-guest             # last, so a real session always wins over a guest cookie
     run: ../../auth-guest/bin/auth-guest
@@ -125,7 +124,7 @@ plugins:
   - name: catalog
     run: ../../catalog/bin/catalog
     config:
-      extraKindSchemas: [../../permission-rbac/schemas]   # Role, RoleBinding, Policy for permission-rbac
+      extraKindSchemas: [../../permission-rbac/schemas, ../../notify-webhook/schemas, ../../notifications/schemas]   # Role, RoleBinding, Policy; Webhook; NotificationPolicy
       refresh: 2s
       entityList:
         defaults: { kind: Component }    # the list opens on components; pick All for everything

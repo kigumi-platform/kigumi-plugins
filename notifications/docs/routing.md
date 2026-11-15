@@ -4,15 +4,55 @@ The plugin is a hub: senders say what happened and to whom, and the hub decides 
 
 ## Sent to a group
 
-`to: group:default/dev`. The hub asks the catalog for the group's members when it is sent. Each group has settings on **Notifications → Settings**. Its members change them, or, with a permission plugin, those it grants `notifications.groups.manage`; holders of `notifications.admin.groups.manage` change any group's.
+`to: group:default/dev`. The hub asks the catalog for the group's members when it is sent, and routes it by the group's [notification policy](#notification-policies): code in the catalog, reviewed like any other.
 
-| Channel | The group's setting | Who gets it | Each member may override |
+| Channel | The group's policy | Who gets it | Each member may override |
 |---|---|---|---|
-| Inbox | On unless the group turns it off (`groupDefaults.inbox`) | Each direct member, in their own inbox | Yes, for themselves: their copy off for that group, all of it or per topic |
-| Email | Off unless the group turns it on (`groupDefaults.email`); it goes to the group's `profile.email` in the catalog | The group's mailbox, once | No: it is the team's mailbox |
-| Destinations | None unless the group names some, as `<channel>/<name>` (such as `webhook/ops`); the URL and secret are in that channel plugin's config, never here | That endpoint, once | No |
+| Inbox | On unless the policy turns it off (`inbox: false`) | Each direct member, in their own inbox | Yes, for themselves: their copy off for that group, all of it or per topic |
+| Email | A route `to: email`; it goes to the group's `profile.email` in the catalog | The group's mailbox, once | No: it is the team's mailbox |
+| Destinations | A route `to: <channel>/<destination>`, such as `webhook/dev-pager`, to one the channel allows the group, such as the group's own [Webhook](../../notify-webhook#webhook) | That endpoint, once | No |
 
-A group may also take only some topics, and leave out what is below a severity (`minSeverity`), on every channel. A group that has never chosen has `groupDefaults`.
+A group without a policy has the plugin's `groupDefaults`: inbox copies, and email when `groupDefaults.email` is on.
+
+## Notification policies
+
+A `NotificationPolicy` entity says how one group's notifications are routed. It lives with the team's other catalog entities, so routing is changed by a reviewed change to the catalog's source, not on a settings page; **Notifications → Settings** shows it, read-only, with a link to it.
+
+```yaml
+apiVersion: notify.kigumi/v1
+kind: NotificationPolicy
+metadata: {name: dev}
+spec:
+  group: dev
+  minSeverity: info            # what the group takes at all, on every channel
+  routes:
+    - to: email                # the group's profile.email
+      minSeverity: warning
+    - to: webhook/dev-chat     # the Webhook dev-chat, in the policy's namespace
+      topics: [workflow-dagu/run-failed, workflow-dagu/run-recovered]
+    - to: webhook/dev-pager
+      minSeverity: danger
+      match:
+        - {name: label.env, op: "=", value: prod}
+```
+
+| Field | Default | What it does |
+|---|---|---|
+| `group` | | The group it routes. One policy a group; a second for the same group is ignored, and logged. |
+| `inbox` | `true` | Members get it in their inboxes. |
+| `minSeverity` | `info` | Less severe is left out on every channel. |
+| `topics` | all | When set, the only topics (`<plugin>/<topic>`) the group takes. |
+| `match` | | Matchers that must all match, as in a [silence](using.md#what-it-matches-matchers), on `plugin`, `topic`, `severity` and `label.<key>`. |
+| `routes` | none | Where it goes besides inboxes, at most 20. Each has `to` and its own `minSeverity`, `topics` and `match`. |
+
+- **Every matching route sends**, once each: a danger alert can go to the chat and the pager. Two routes to the same destination send once.
+- **Required topics** go on every route, whatever its filter or the policy's.
+- **Who may use a destination** is its channel's to say: a Webhook is its owner's and those it is `sharedWith`. A route to another group's, or to one that is gone, is a failed delivery with the reason, and shows as a problem on the settings page.
+- **A broken policy**, one the hub cannot read, such as a matcher on `recipient`, is ignored, and logged: the group has the defaults until it is fixed. The catalog also flags it against the schema.
+- **Each delivery records its route**, such as `notificationpolicy.notify.kigumi:default/dev to webhook/dev-pager`, under Details.
+- The hub reads policies every 30 seconds, so a merged change applies within a minute of the catalog having it.
+
+The catalog loads the kind from this plugin's `schemas` directory with `extraKindSchemas`.
 
 ## Sent to a person
 
@@ -27,7 +67,7 @@ A group may also take only some topics, and leave out what is below a severity (
 
 - **Required topics.** A topic its sender declares `required`, such as a leaked API token, ignores every setting: it reaches each person's inbox and their own email, and a group's channels whatever the group takes. Only a silence for everyone holds it back.
 - **One copy each.** A person can be reached more than one way: named directly, through a group, or through two groups. They get one inbox copy, kept if any of those ways would deliver it. Its `reason` says why it reached them: `{"type":"direct"}` when named, `{"type":"group","ref":"group:default/dev"}` through a group.
-- **Direct members only.** A group reaches its direct members, not those of groups nested under it, plus its own email and destinations. A sender that wants several groups names each.
+- **Direct members only.** A group reaches its direct members, not those of groups nested under it, plus its policy's routes. A sender that wants several groups names each.
 - **No double email.** Personal email goes only for what names the person. What reaches them through a group goes to the group's mailbox, which the person reads already.
 - **Silences** hold back what they match, within their scope ([using](using.md#silences)). A person reached two ways, one silenced, still gets it the other way.
 - **Who is skipped.** Service accounts and guests get no notifications. A person without `profile.email` gets no email, and the delivery record says so.
@@ -37,7 +77,7 @@ A group may also take only some topics, and leave out what is below a severity (
 For each person or group a notification reaches, per channel:
 
 1. Required topic: deliver, unless a silence for everyone holds it back.
-2. The group's settings: inbox on, topic taken, severity at or above `minSeverity`.
+2. The group's policy: inbox on, the policy takes it, and for each other channel a route that matches.
 3. The person's choices: their topic choice, then their choice for that group.
 4. Silences: the person's, the group's and everyone's, each within its scope.
 5. Deliver: the inbox at once; other channels through the [delivery record](administration.md#the-delivery-record).

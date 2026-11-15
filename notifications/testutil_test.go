@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -59,11 +60,17 @@ type fakeCore struct {
 	delivered     []map[string]any
 	// perms nil is no permission.v1 provider; else "<sub> <permission>".
 	perms map[string]bool
+	// policies are the catalog's NotificationPolicy entities; nil is a
+	// catalog that does not load the kind. policyAs is who asked for them.
+	policies []map[string]any
+	policyAs []string
 }
 
 type fakeChannel struct {
 	plugin, id, address string
 	destinations        []string
+	// allowed are the groups each destination allows; "*" when not set.
+	allowed map[string][]string
 }
 
 func newFakeCore(t *testing.T, pub ed25519.PublicKey) *fakeCore {
@@ -86,6 +93,14 @@ func newFakeCore(t *testing.T, pub ed25519.PublicKey) *fakeCore {
 			}})
 		case f.down:
 			w.WriteHeader(http.StatusBadGateway)
+		case r.URL.Path == "/_kigumi/cap/catalog.v1/entities" && r.URL.Query().Get("kind") == policyKind:
+			f.policyAs = append(f.policyAs, r.Header.Get(identityHeader))
+			if f.policies == nil {
+				w.WriteHeader(http.StatusBadRequest)
+				w.Write([]byte(`{"error":{"code":"bad_filter","message":"unknown kind"}}`))
+				return
+			}
+			json.NewEncoder(w).Encode(map[string]any{"items": f.policies, "total": len(f.policies)})
 		case r.URL.Path == topicsPath:
 			f.topicCalls++
 			json.NewEncoder(w).Encode(map[string]any{"items": f.topics})
@@ -131,9 +146,13 @@ func newFakeCore(t *testing.T, pub ed25519.PublicKey) *fakeCore {
 					continue
 				}
 				if op == "channel" {
-					dests := []map[string]string{}
+					dests := []map[string]any{}
 					for _, d := range c.destinations {
-						dests = append(dests, map[string]string{"name": d})
+						groups := c.allowed[d]
+						if groups == nil {
+							groups = []string{"*"}
+						}
+						dests = append(dests, map[string]any{"name": d, "groups": groups})
 					}
 					json.NewEncoder(w).Encode(map[string]any{"id": c.id, "title": c.id, "address": c.address, "destinations": dests})
 					return
@@ -294,4 +313,22 @@ func errCode(t *testing.T, rec *httptest.ResponseRecorder) string {
 	}
 	json.Unmarshal(rec.Body.Bytes(), &e)
 	return e.Error.Code
+}
+
+// policy puts a NotificationPolicy named name in default into the catalog,
+// with spec as JSON, and makes the hub read the policies again.
+func (g *rig) policy(name, spec string) {
+	g.t.Helper()
+	var sp map[string]any
+	if err := json.Unmarshal([]byte(spec), &sp); err != nil {
+		g.t.Fatal(err)
+	}
+	g.core.mu.Lock()
+	g.core.policies = slices.DeleteFunc(g.core.policies, func(p map[string]any) bool { return p["metadata"].(map[string]any)["name"] == name })
+	g.core.policies = append(g.core.policies, map[string]any{"apiVersion": "notify.kigumi/v1", "kind": "NotificationPolicy",
+		"metadata": map[string]any{"name": name, "namespace": "default"}, "spec": sp})
+	g.core.mu.Unlock()
+	g.s.policies.mu.Lock()
+	g.s.policies.byGroup = nil
+	g.s.policies.mu.Unlock()
 }

@@ -21,7 +21,7 @@ import (
 // TestFilesFitSchema checks the example and demo catalogs and the YAML
 // examples in the docs.
 func TestFilesFitSchema(t *testing.T) {
-	s, err := rbacKinds(t).Compile() // the examples have permission-rbac's kinds too
+	s, err := demoKinds(t).Compile() // the examples have the demo's extra kinds too
 	if err != nil {
 		t.Fatal(err)
 	}

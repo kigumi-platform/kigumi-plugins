@@ -2,9 +2,11 @@ package main
 
 import (
 	"os"
+	"path/filepath"
 	"slices"
 	"testing"
 
+	"gopkg.in/yaml.v3"
 	catalogspec "kigumi.sadman.xyz/kigumi/spec/catalog"
 )
 
@@ -18,7 +20,7 @@ func TestExamplesLoad(t *testing.T) {
 	if _, err := os.Stat(examples); err != nil {
 		t.Skip("example catalog not found:", err)
 	}
-	x := loadAll(examples, nil, rbacKinds(t))
+	x := loadAll(examples, nil, demoKinds(t))
 	if len(x.problems) != 0 {
 		t.Fatalf("problems: %v", x.problems)
 	}
@@ -65,7 +67,7 @@ func TestDemoCatalogsMerge(t *testing.T) {
 		}
 		sources = append(sources, &sourceState{name: src[0], docs: docs, problems: probs})
 	}
-	x := buildFromSources("", sources, rbacKinds(t))
+	x := buildFromSources("", sources, demoKinds(t))
 	if len(x.problems) != 0 {
 		t.Fatalf("problems: %v", x.problems)
 	}
@@ -84,14 +86,47 @@ func TestDemoCatalogsMerge(t *testing.T) {
 	if p := x.get("component:default/payments"); !slices.Contains(p.Relations, Relation{"dependencyOf", "component:default/notifications"}) {
 		t.Errorf("payments relations: %v", p.Relations)
 	}
+	// dev's routing, as code: its webhooks and policy relate to the group.
+	dev := x.get("group:default/dev")
+	for _, want := range []Relation{{"ownerOf", "webhook.notify.kigumi:default/dev-pager"}, {"routedBy", "notificationpolicy.notify.kigumi:default/dev"}} {
+		if !slices.Contains(dev.Relations, want) {
+			t.Errorf("dev lacks %v: %v", want, dev.Relations)
+		}
+	}
 }
 
-// rbacKinds are permission-rbac's kinds, from the schemas it ships.
-func rbacKinds(t *testing.T) *catalogspec.KindSet {
+// demoKinds are the extra kinds the demo's catalog loads, from the
+// extraKindSchemas in its kigumi.yml: permission-rbac's, notify-webhook's
+// and the notifications plugin's.
+func demoKinds(t *testing.T) *catalogspec.KindSet {
 	t.Helper()
-	kinds, err := readKinds([]string{"../permission-rbac/schemas"})
-	if err != nil || len(kinds) != 3 {
-		t.Fatal(kinds, err)
+	const demo = "../examples/demo"
+	raw, err := os.ReadFile(demo + "/kigumi.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cfg struct {
+		Plugins []struct {
+			Name   string `yaml:"name"`
+			Config struct {
+				ExtraKindSchemas []string `yaml:"extraKindSchemas"`
+			} `yaml:"config"`
+		} `yaml:"plugins"`
+	}
+	if err := yaml.Unmarshal(raw, &cfg); err != nil {
+		t.Fatal(err)
+	}
+	var dirs []string
+	for _, p := range cfg.Plugins {
+		if p.Name == "catalog" {
+			for _, d := range p.Config.ExtraKindSchemas {
+				dirs = append(dirs, filepath.Join(demo, d))
+			}
+		}
+	}
+	kinds, err := readKinds(dirs)
+	if err != nil || len(kinds) != 5 {
+		t.Fatal(dirs, kinds, err)
 	}
 	set, err := catalogspec.NewKindSet(kinds...)
 	if err != nil {

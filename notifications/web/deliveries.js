@@ -62,6 +62,7 @@ function card(d, m) {
     item("Labels", Object.entries(n.labels ?? {}).map(([k, v]) => el("span", { class: "chip" }, `${k}=${v}`))),
     item("Recipient", d.to.ref),
     item("Channel", d.provider ? `${d.channel}, by ${d.provider}` : d.channel),
+    item("Route", d.route),
     (m?.headers ?? []).filter((h) => !shown.includes(h.name.toLowerCase())).flatMap((h) => item(h.name, h.value)),
     item("Tries", d.attempts ? String(d.attempts) : "none yet"),
     item("Server reply", d.message || d.error),

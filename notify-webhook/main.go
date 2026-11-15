@@ -27,9 +27,10 @@ const usage = `usage:
   notify-webhook --manifest                         print the manifest as JSON (for kigumi validate)
   notify-webhook -h                                 show this help
 
-Environment: KIGUMI_TOKEN (required), KIGUMI_LISTEN (unix:<path>, overrides
---listen), KIGUMI_DATA_DIR (where it remembers what it sent), KIGUMI_CONFIG
-(JSON config; core also pushes it over HTTP).
+Environment: KIGUMI_TOKEN (required), KIGUMI_CORE (to read Webhook entities from
+the catalog), KIGUMI_LISTEN (unix:<path>, overrides --listen), KIGUMI_DATA_DIR
+(where it remembers what it sent), KIGUMI_CONFIG (JSON config; core also pushes
+it over HTTP).
 `
 
 func main() {
@@ -63,14 +64,14 @@ func realMain(args []string, getenv func(string) string, stdout, stderr io.Write
 	if l := getenv("KIGUMI_LISTEN"); l != "" {
 		addr = l
 	}
-	if err := runServer(addr, getenv("KIGUMI_PLUGIN_NAME"), getenv("KIGUMI_TOKEN"), *dataDir, getenv("KIGUMI_CONFIG")); err != nil {
+	if err := runServer(addr, getenv("KIGUMI_PLUGIN_NAME"), getenv("KIGUMI_TOKEN"), *dataDir, getenv("KIGUMI_CONFIG"), getenv("KIGUMI_CORE")); err != nil {
 		fmt.Fprintf(stderr, "notify-webhook: %v\n", err)
 		return 1
 	}
 	return 0
 }
 
-func runServer(addr, name, token, dataDir, rawConfig string) error {
+func runServer(addr, name, token, dataDir, rawConfig, core string) error {
 	switch {
 	case token == "":
 		return errors.New("KIGUMI_TOKEN is required")
@@ -86,6 +87,10 @@ func runServer(addr, name, token, dataDir, rawConfig string) error {
 	}
 	if name != "" {
 		s.name = name
+	}
+	s.core = strings.TrimRight(core, "/")
+	if s.core == "" {
+		slog.Warn("KIGUMI_CORE is not set; no webhooks can be read from the catalog")
 	}
 	applyStartupConfig(s, rawConfig)
 

@@ -8,23 +8,16 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"sync"
-	"time"
 )
 
 const (
 	prefsFileName  = "preferences.json"
-	groupsFileName = "groups.json"
 	maxTopicPrefs  = 500
 	maxGroupTopics = 100
-	maxDestination = 10
 )
 
-var (
-	topicKeyRE    = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}/[a-z][a-z0-9-]{0,62}$`)
-	destinationRE = regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}/[a-z0-9][a-z0-9-]{0,62}$`)
-)
+var topicKeyRE = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}/[a-z][a-z0-9-]{0,62}$`)
 
 // isGroupRef reports whether ref is a group's.
 func isGroupRef(ref string) bool {
@@ -107,75 +100,12 @@ func (p *prefs) check() error {
 	return nil
 }
 
-// groupSettings are a group's choices for what is sent to it. The zero
-// value is not the default: see defaultGroup, and the config's
-// groupDefaults.
-type groupSettings struct {
-	// Inbox is whether members get it in their inboxes.
-	Inbox bool `json:"inbox"`
-	// MinSeverity leaves out what is less severe, on every channel.
-	MinSeverity string `json:"minSeverity"`
-	// Topics, when set, are the only topics ("<plugin>/<topic>") the group
-	// takes, on every channel.
-	Topics []string `json:"topics"`
-	// Email sends it once to the group's own address (profile.email).
-	Email bool `json:"email"`
-	// Destinations are named destinations of destination channels, as
-	// "<channel>/<name>", such as webhook/ops-alerts.
-	Destinations []string  `json:"destinations"`
-	UpdatedBy    string    `json:"updatedBy,omitempty"`
-	Updated      time.Time `json:"updatedAt,omitzero"`
-}
-
-// defaultGroup is a group's settings when neither it nor the config's
-// groupDefaults chose.
-func defaultGroup() groupSettings {
-	return groupSettings{Inbox: true, MinSeverity: "info", Topics: []string{}, Destinations: []string{}}
-}
-
-// takes reports whether the group takes a notification on topic at
-// severity; required topics it always takes.
-func (g groupSettings) takes(topic, severity string, required bool) bool {
-	if required {
-		return true
+func cmpOr[T comparable](v, dflt T) T {
+	var zero T
+	if v == zero {
+		return dflt
 	}
-	if slices.Index(severities, severity) < slices.Index(severities, g.MinSeverity) {
-		return false
-	}
-	return len(g.Topics) == 0 || slices.Contains(g.Topics, topic)
-}
-
-func (g *groupSettings) check() error {
-	if !slices.Contains(severities, g.MinSeverity) {
-		return errors.New("minSeverity is info, warning or danger")
-	}
-	if len(g.Topics) > maxGroupTopics {
-		return fmt.Errorf("at most %d topics", maxGroupTopics)
-	}
-	for _, t := range g.Topics {
-		if !topicKeyRE.MatchString(t) {
-			return fmt.Errorf("topic %q is not plugin/topic", t)
-		}
-	}
-	if len(g.Destinations) > maxDestination {
-		return fmt.Errorf("at most %d destinations", maxDestination)
-	}
-	for _, d := range g.Destinations {
-		if !destinationRE.MatchString(d) {
-			return fmt.Errorf("destination %q is not channel/name", d)
-		}
-	}
-	if g.Topics == nil {
-		g.Topics = []string{}
-	}
-	if g.Destinations == nil {
-		g.Destinations = []string{}
-	}
-	slices.Sort(g.Topics)
-	g.Topics = slices.Compact(g.Topics)
-	slices.Sort(g.Destinations)
-	g.Destinations = slices.Compact(g.Destinations)
-	return nil
+	return v
 }
 
 // jsonMap keeps a map of T by key in a file of the data directory.

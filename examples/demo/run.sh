@@ -98,9 +98,11 @@ fi
 # as a real deployment would.
 (umask 077 && printf '%s\n' kigumi-demo-client-secret > data/oidc-client-secret)
 
-# The webhook signing secret notify-webhook signs with and hooksink checks:
-# random, made once, as Standard Webhooks writes them (whsec_<base64>).
-[ -s data/webhook-secret ] || (umask 077 && printf 'whsec_%s\n' "$(head -c 32 /dev/urandom | base64)" > data/webhook-secret)
+# notify-webhook's secrets, which Webhook entities name: here the signing
+# secret of dev's webhooks (git-catalog/notify-routing.yaml), which hooksink
+# checks. Random, made once, as Standard Webhooks writes them (whsec_<base64>).
+(umask 077 && mkdir -p data/webhook-secrets)
+[ -s data/webhook-secrets/dev-hooks ] || (umask 077 && printf 'whsec_%s\n' "$(head -c 32 /dev/urandom | base64)" > data/webhook-secrets/dev-hooks)
 
 bin=../../auth-basic/bin/auth-basic
 dir=data/auth-basic
@@ -195,7 +197,7 @@ mailsink_pid=$!
 
 # hooksink: webhooks on 127.0.0.1:8092, which notify-webhook sends to. It
 # checks each signature and logs the notification to data/hooksink.log.
-data/bin/hooksink --listen 127.0.0.1:8092 --secret-file data/webhook-secret >data/hooksink.log 2>&1 &
+data/bin/hooksink --listen 127.0.0.1:8092 --secret-file data/webhook-secrets/dev-hooks >data/hooksink.log 2>&1 &
 hooksink_pid=$!
 
 # Dagu, on 127.0.0.1:8090 with its own sign-in, admin / adminpass. Demo

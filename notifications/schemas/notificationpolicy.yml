@@ -1,0 +1,79 @@
+$schema: https://json-schema.org/draft/2020-12/schema
+x-kind: NotificationPolicy
+x-api-version: notify.kigumi/v1
+title: NotificationPolicy spec
+description: >
+  How a group's notifications are routed: whether members get inbox
+  copies, what the group takes, and routes on to its email and to
+  destinations such as its Webhook entities. Every route that matches
+  sends, once each. One a group; a group without one has the
+  notifications plugin's groupDefaults. Read by the notifications plugin;
+  the catalog loads it with extraKindSchemas.
+type: object
+additionalProperties: false
+required: [group]
+properties:
+  group:
+    description: The group it routes, such as `dev` or `group:default/dev`.
+    type: string
+    minLength: 1
+    x-default-kind: group
+    x-allowed-kinds: [group]
+    x-relation: routesFor
+    x-inverse-relation: routedBy
+  inbox:
+    description: Members get it in their inboxes. Default true.
+    type: boolean
+  minSeverity:
+    description: Less severe is left out on every channel. Default info.
+    $ref: "#/$defs/severity"
+  topics:
+    description: When set, the only topics (`<plugin>/<topic>`) the group takes.
+    $ref: "#/$defs/topics"
+  match:
+    description: Every matcher must match for the group to take it.
+    $ref: "#/$defs/match"
+  routes:
+    description: Where what the group takes goes besides inboxes. Required topics go on every route, whatever its filter.
+    type: array
+    maxItems: 20
+    items:
+      type: object
+      additionalProperties: false
+      required: [to]
+      properties:
+        to:
+          description: >
+            `email`, the group's own address (profile.email), or
+            `<channel>/<destination>`, such as `webhook/dev-pager`; a
+            destination without a namespace is in the policy's.
+          type: string
+          pattern: "^(email|[a-z0-9][a-z0-9-]*/[^\\s]+)$"
+        minSeverity: { $ref: "#/$defs/severity" }
+        topics: { $ref: "#/$defs/topics" }
+        match: { $ref: "#/$defs/match" }
+$defs:
+  severity:
+    type: string
+    enum: [info, warning, danger]
+  topics:
+    type: array
+    maxItems: 100
+    items: { type: string, pattern: "^[a-z0-9][a-z0-9-]{0,62}/[a-z][a-z0-9-]{0,62}$" }
+  match:
+    type: array
+    maxItems: 20
+    items:
+      type: object
+      additionalProperties: false
+      required: [name, op, value]
+      properties:
+        name:
+          description: What to compare, `plugin`, `topic`, `severity` or `label.<key>`.
+          type: string
+          pattern: "^(plugin|topic|severity|label\\.[a-z][a-z0-9.-]{0,62})$"
+        op:
+          description: "`=~` and `!~` take a regular expression matching the whole value."
+          type: string
+          enum: ["=", "!=", "=~", "!~"]
+        value: { type: string, maxLength: 200 }

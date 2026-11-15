@@ -7,10 +7,10 @@ kigumi's notifications hub. Other plugins send people notifications through it, 
 - **Inbox and bell:** each person's notifications, the unread first and most severe first, the read greyed after them, with filters and search; nobody reads another's, administrators included.
 - **A hub, not a mailer:** senders say what happened and to whom; the hub picks channels, so channels come and go without senders changing. [Routing](docs/routing.md)
 - **People choose:** per topic, inbox and email; per group, their own inbox copy. Required topics, such as a leaked token, reach everyone anyway.
-- **Groups decide for the team:** whether members get it, which topics and severities, and the team's own email and destinations, once each.
+- **Teams route as code:** a group's NotificationPolicy in the catalog says whether members get it, what the group takes, and routes to the team's email and webhooks by severity, topic and label, each route once. [Routing](docs/routing.md#notification-policies)
 - **Silences** like Alertmanager's: matchers with regular expressions, for yourself, your groups, a person or everyone, from any notification in one click; the group or person is told. [Using it](docs/using.md#silences)
 - **Delivery record:** every email and other delivery with its status, the message as sent, retries with backoff, and Try again. Everyone sees their own; administrators everyone's. [Deliveries](docs/using.md#deliveries)
-- **Administration apart:** everyone's deliveries, group settings and silences under the admin menu, with read and manage permissions per page. [Administration](docs/administration.md)
+- **Administration apart:** everyone's deliveries, group routing and silences under the admin menu, with read and manage permissions per page. [Administration](docs/administration.md)
 - **Safe by default:** plain text only, links stay on kigumi, senders only on their own declared topics, rate limits, audit logs.
 
 ## Documentation
@@ -28,6 +28,14 @@ kigumi's notifications hub. Other plugins send people notifications through it, 
 plugins:
   - name: notifications
     run: ./kigumi-plugins/notifications/bin/notifications
+```
+
+Teams route their notifications with NotificationPolicy entities ([routing](docs/routing.md#notification-policies)); the catalog loads the kind from this plugin's schemas:
+
+```yaml
+  - name: catalog
+    config:
+      extraKindSchemas: [./kigumi-plugins/notifications/schemas]
 ```
 
 A plugin that sends lists `notify.v1` under `optional` and declares its topics:
@@ -49,7 +57,7 @@ notifications:
 | `maxRecipients` | `1000` | How many people one notification may go to, once groups are counted by their members (1 to 10000). |
 | `sendsPerMinute` | `60` | How many notifications each plugin may send a minute, in bursts of as many (1 to 6000). |
 | `deliveryAttempts` | `8` | How many times a delivery to a channel is tried before it is failed (1 to 20). |
-| `groupDefaults.inbox` | `true` | For a group that has not chosen its own settings (on the settings page, which win): whether members get it in their inboxes. |
+| `groupDefaults.inbox` | `true` | For a group without a NotificationPolicy: whether members get it in their inboxes. |
 | `groupDefaults.minSeverity` | `info` | For such a group: what is less severe is left out (`info`, `warning` or `danger`). |
 | `groupDefaults.email` | `false` | For such a group: whether it goes once to the group's own address (`profile.email`). |
 | `personalEmail` | `false` | Whether a person's own email gets what is sent to them by name, on topics they have not chosen for. They can turn it off per topic; required topics go by email anyway. |
@@ -57,4 +65,4 @@ notifications:
 
 ## API
 
-Its pages call `/api/notifications/...` ([openapi.yml](openapi.yml)): the caller's notifications, marking them read and dismissing them; their preferences; group settings; silences; the channels there are; and deliveries, with `scope=all` for everyone's. Other plugins send through `notify.v1` ([sending](docs/sending.md)), and the shell's bell reads `inbox.v1`.
+Its pages call `/api/notifications/...` ([openapi.yml](openapi.yml)): the caller's notifications, marking them read and dismissing them; their preferences; their groups' routing; silences; the channels there are; and deliveries, with `scope=all` for everyone's. Other plugins send through `notify.v1` ([sending](docs/sending.md)), and the shell's bell reads `inbox.v1`.

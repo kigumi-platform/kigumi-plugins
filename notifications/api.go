@@ -19,14 +19,13 @@ import (
 type viewer struct {
 	identity
 	raw    string
-	groups bool // may change their groups' settings (without a permission plugin, yes)
+	groups bool // may silence for their groups and see what went to them (without a permission plugin, yes)
 	all    access
 }
 
 // access is what one may do with everyone's, by area.
 type access struct {
 	Deliveries grant `json:"deliveries"`
-	Groups     grant `json:"groups"`
 	Silences   grant `json:"silences"`
 }
 
@@ -72,12 +71,7 @@ func (s *server) viewer(w http.ResponseWriter, r *http.Request) (viewer, bool) {
 	}
 	g := func(i int) grant { return grant{Read: allow[1+2*i] || allow[2+2*i], Manage: allow[2+2*i]} }
 	// In the order of areas, as TestAreas checks.
-	return viewer{identity: id, raw: raw, groups: allow[0], all: access{g(0), g(1), g(2)}}, true
-}
-
-// mayGroup reports whether v may change group's settings.
-func (v viewer) mayGroup(group string) bool {
-	return v.all.Groups.Manage || v.groups && slices.Contains(v.Groups, group)
+	return viewer{identity: id, raw: raw, groups: allow[0], all: access{g(0), g(1)}}, true
 }
 
 // maySilenceGroup reports whether v may make and end group's silences:
@@ -105,8 +99,6 @@ func (s *server) serveSettings(w http.ResponseWriter, r *http.Request, what, res
 		s.putPrefs(w, r, v)
 	case what == "groups" && rest == "" && get:
 		s.listGroups(w, r, v)
-	case what == "groups" && strings.Count(rest, "/") == 2 && r.Method == http.MethodPut:
-		s.putGroup(w, r, v, "group:"+rest[1:])
 	case what == "silences" && rest == "" && get:
 		s.listSilences(w, r, v)
 	case what == "silences" && rest == "" && r.Method == http.MethodPost:
@@ -195,10 +187,10 @@ func (s *server) putPrefs(w http.ResponseWriter, r *http.Request, v viewer) {
 
 // ---- groups ----
 
+// groupItem is a group's routing, as the settings page shows it.
 type groupItem struct {
-	Ref      string        `json:"ref"`
-	Settings groupSettings `json:"settings"`
-	MayEdit  bool          `json:"mayEdit"`
+	Ref    string  `json:"ref"`
+	Policy *policy `json:"policy"`
 }
 
 // scope reads ?scope=: false for "mine" (the default), true for "all",
@@ -218,66 +210,50 @@ func scope(w http.ResponseWriter, r *http.Request, may bool) (all, ok bool) {
 	return false, false
 }
 
-// listGroups answers the settings of the viewer's groups or, with
-// scope=all for those who may see them, of every group with settings, with the
-// settings of those without.
+// listGroups answers the routing of the viewer's groups or, with
+// scope=all for administrators, every group with a policy. Policies are
+// read as the viewer, so they see only those the catalog lets them, and
+// fresh, with what is wrong with them as the channels are now.
 func (s *server) listGroups(w http.ResponseWriter, r *http.Request, v viewer) {
-	all, ok := scope(w, r, v.all.Groups.Read)
+	all, ok := scope(w, r, v.all.Deliveries.Read || v.all.Silences.Read)
 	if !ok {
 		return
 	}
-	refs := map[string]bool{}
-	if !all {
-		for _, g := range v.Groups {
-			if isGroupRef(g) {
-				refs[g] = true
-			}
+	ps, err := s.fetchPolicies(r.Context(), v.raw)
+	if err != nil {
+		slog.WarnContext(r.Context(), "cannot read notification policies", "err", err)
+		writeError(w, http.StatusServiceUnavailable, "unavailable", "the catalog cannot be asked for notification policies now")
+		return
+	}
+	cfg := s.config()
+	chs := s.channels.all(r.Context())
+	_, email := byAddress(chs, "email")
+	have := byGroup(ps)
+	items := []groupItem{}
+	add := func(ref string, p *policy) {
+		cp := *p
+		cp.Problems = slices.Clone(p.Problems)
+		cp.problems(chs, email)
+		items = append(items, groupItem{ref, &cp})
+	}
+	if all {
+		for ref, p := range have {
+			add(ref, p)
 		}
 	} else {
-		s.groups.mu.RLock()
-		for g := range s.groups.m {
-			refs[g] = true
+		for _, g := range v.Groups {
+			if !isGroupRef(g) {
+				continue
+			}
+			if p := have[g]; p != nil {
+				add(g, p)
+			} else {
+				add(g, defaultPolicy(g, cfg.GroupDefaults))
+			}
 		}
-		s.groups.mu.RUnlock()
-	}
-	items := []groupItem{}
-	for g := range refs {
-		gs, ok := s.groups.get(g)
-		if !ok {
-			gs = s.config().GroupDefaults
-		}
-		items = append(items, groupItem{g, gs, v.mayGroup(g)})
 	}
 	slices.SortFunc(items, func(a, b groupItem) int { return strings.Compare(a.Ref, b.Ref) })
-	writeJSON(w, http.StatusOK, map[string]any{"items": items, "defaults": s.config().GroupDefaults})
-}
-
-func (s *server) putGroup(w http.ResponseWriter, r *http.Request, v viewer, ref string) {
-	if !isGroupRef(ref) {
-		writeError(w, http.StatusNotFound, "not_found", "not a group")
-		return
-	}
-	if !v.mayGroup(ref) {
-		writeError(w, http.StatusForbidden, "forbidden", "you may change only your own groups' notifications")
-		return
-	}
-	var gs groupSettings
-	if !readBody(w, r, &gs) {
-		return
-	}
-	if err := gs.check(); err != nil {
-		writeError(w, http.StatusBadRequest, "bad_request", err.Error())
-		return
-	}
-	gs.UpdatedBy, gs.Updated = v.Sub, s.now().UTC().Truncate(time.Second)
-	if err := s.groups.set(ref, gs, false); err != nil {
-		slog.ErrorContext(r.Context(), "cannot save group settings", "err", err)
-		writeError(w, http.StatusServiceUnavailable, "unavailable", "cannot save the group's choices now")
-		return
-	}
-	slog.InfoContext(r.Context(), "group notification settings changed", "audit", true, "group", ref, "by", v.Sub,
-		"inbox", gs.Inbox, "minSeverity", gs.MinSeverity, "topics", gs.Topics, "email", gs.Email, "destinations", gs.Destinations)
-	writeJSON(w, http.StatusOK, groupItem{ref, gs, true})
+	writeJSON(w, http.StatusOK, map[string]any{"items": items, "defaults": cfg.GroupDefaults})
 }
 
 // ---- silences ----

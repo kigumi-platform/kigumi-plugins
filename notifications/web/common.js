@@ -73,18 +73,18 @@ export function matchersOf(n) {
   return out;
 }
 
-export const refName = (ref) => ref.replace(/^[a-z]+:default\//, "").replace(/^[a-z]+:/, "");
+export const refName = (ref) => ref.replace(/^[a-z.]+:default\//, "").replace(/^[a-z.]+:/, "");
 
 // ADMIN is whether this is an administrator's page, under /admin/: the
 // same page with everyone's, not only the viewer's.
 export const ADMIN = new URL(location.href).pathname.startsWith(`${PREFIX}/admin/`);
 
 // access is what the viewer may do with everyone's, by area:
-// {deliveries, groups, silences}, each {read, manage}; asked once per page.
+// {deliveries, silences}, each {read, manage}; asked once per page.
 const NONE = { read: false, manage: false };
 let granted;
 export function access() {
-  granted ??= api("/preferences").then((p) => p.access, () => ({ deliveries: NONE, groups: NONE, silences: NONE }));
+  granted ??= api("/preferences").then((p) => p.access, () => ({ deliveries: NONE, silences: NONE }));
   return granted;
 }
 
@@ -94,7 +94,7 @@ export async function tabs(current) {
   let pages = [["", "Inbox"], ["settings/", "Settings"], ["silences/", "Silences"], ["deliveries/", "Deliveries"]];
   if (ADMIN) {
     const a = await access();
-    pages = [a.deliveries.read && ["admin/deliveries/", "Deliveries"], a.groups.read && ["admin/groups/", "Group settings"], a.silences.read && ["admin/silences/", "Silences"]].filter(Boolean);
+    pages = [a.deliveries.read && ["admin/deliveries/", "Deliveries"], (a.deliveries.read || a.silences.read) && ["admin/groups/", "Group routing"], a.silences.read && ["admin/silences/", "Silences"]].filter(Boolean);
     // The menu opens Deliveries: without it, the first page they may see.
     if (!pages.some(([path]) => path === current) && pages.length) location.replace(`${PREFIX}/${pages[0][0]}`);
     document.querySelector(".k-title h1").textContent = "Notification administration";

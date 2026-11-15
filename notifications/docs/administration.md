@@ -1,6 +1,6 @@
 # Administration
 
-**Notifications** in the admin section of the user menu has everyone's: every delivery, every group's settings and every silence. It uses the same pages as people's own, under `/notifications/admin/`, so administrators keep their own notifications apart from everyone's. **Your own notifications** links back.
+**Notifications** in the admin section of the user menu has everyone's: every delivery, every group's routing and every silence. It uses the same pages as people's own, under `/notifications/admin/`, so administrators keep their own notifications apart from everyone's. **Your own notifications** links back.
 
 ## Permissions
 
@@ -8,15 +8,13 @@ With a permission plugin, such as [permission-rbac](../../permission-rbac), each
 
 | Permission | For | Allows |
 |---|---|---|
-| `notifications.groups.manage` | Members | Their own groups: change the settings, silence for them, see what went to them |
+| `notifications.groups.manage` | Members | Their own groups: silence for them, see what went to them |
 | `notifications.admin.deliveries.read` | Helpdesk, auditors | Every delivery, and the message each sent |
 | `notifications.admin.deliveries.manage` | Administrators | Try anyone's failed delivery again |
-| `notifications.admin.groups.read` | Helpdesk, auditors | Every group's settings |
-| `notifications.admin.groups.manage` | Administrators | Change any group's settings |
 | `notifications.admin.silences.read` | Helpdesk, auditors | Everyone's silences |
 | `notifications.admin.silences.manage` | Administrators | Silence for everyone, any group or any person, and end anyone's silence |
 
-The menu item shows to holders of any of the `admin` permissions, and each tab to holders of its read or manage permission. A reader sees the pages without Save, Try again or New silence.
+The menu item shows to holders of any of the `admin` permissions, and each tab to holders of its read or manage permission; Group routing to holders of either read. A reader sees the pages without Try again or New silence. No permission changes a group's routing: that is a change to its NotificationPolicy in the catalog, under the catalog's own review.
 
 The [starter policy](../../permission-rbac/examples/policies/starter.yaml) gives every member `notifications.groups.manage` and admins everything. A helpdesk that looks into what went out without changing anything:
 
@@ -27,7 +25,6 @@ metadata: {name: notifications-helpdesk}
 spec:
   permissions:
     - notifications.admin.deliveries.read
-    - notifications.admin.groups.read
     - notifications.admin.silences.read
 ---
 apiVersion: rbac.kigumi/v1
@@ -42,9 +39,9 @@ spec:
 
 Every delivery, newest first, filtered by status and channel. **Everyone's** or **Yours and your teams'**; on everyone's, rows to you are marked **you** and rows to a group you are in **your team**. Details and Try again work as on people's own page ([using](using.md#deliveries)).
 
-## Group settings
+## Group routing
 
-Every group that has chosen its own settings. Find any other group by name to change its settings: until saved, it shows the defaults. When no group has chosen, the page says what the defaults are.
+Every group's NotificationPolicy you may read in the catalog, each linked to its entity, with what is wrong with it as the channels are now, such as a route to a webhook that is gone or the group may not use, and the defaults of groups without one. Read-only: a policy is changed in the catalog's source ([routing](routing.md#notification-policies)). A policy the hub cannot read at all is left out and logged, and its group has the defaults.
 
 ## Silences
 
@@ -80,9 +77,8 @@ Logged with `audit=true`, for a log pipeline or SIEM:
 
 - each send: the sender, topic, `to`, how many people it reached and the `dedupeKey`;
 - each silence made and ended: who, its scope, owner, matchers, times and comment; a silence for everyone with a warning;
-- each change to a group's settings: who and the new settings;
 - each delivery tried again: who and which.
 
 ## Storage
 
-In its data directory, each file mode 0600: inboxes (`inboxes.json`), people's choices (`preferences.json`), group settings (`groups.json`), silences (`silences.json`) and the delivery record (`deliveries.json`). An inbox file that cannot be read is moved to `inboxes.json.corrupt` and the plugin starts empty. One kigumi replica keeps them; several need a shared store, which is not there yet.
+In its data directory, each file mode 0600: inboxes (`inboxes.json`), people's choices (`preferences.json`), silences (`silences.json`) and the delivery record (`deliveries.json`). An inbox file that cannot be read is moved to `inboxes.json.corrupt` and the plugin starts empty. One kigumi replica keeps them; several need a shared store, which is not there yet.

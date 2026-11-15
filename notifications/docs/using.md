@@ -27,15 +27,7 @@ Nobody else reads your inbox, administrators included.
 
 **From your groups.** For each group you are in, whether you get an inbox copy of what is sent to the group, as the group has it unless you choose otherwise, all of it or per topic. Turning a topic off under Topics turns it off here too.
 
-**Group settings.** The settings of your groups, which you can change when you may (see [routing](routing.md#sent-to-a-group)):
-
-- **Members' inboxes:** whether each member gets it in their inbox.
-- **Takes:** what is less severe than this is left out, on every channel.
-- **Topics it takes:** only these, when any are chosen.
-- **Email:** once to the group's own address (its `profile.email` in the catalog).
-- **Destinations:** named destinations of other channels, such as a webhook, once each.
-
-A group that has never chosen has the defaults your administrator set.
+**Your groups' routing.** How what is sent to each of your groups is routed: members' inboxes, what the group receives at all (**Receives**), and its routes to the group's email and destinations such as webhooks, each with what it lets through. It comes from the group's NotificationPolicy in the catalog, linked from the card, and is changed there, as code ([routing](routing.md#notification-policies)). A group without one has the defaults your administrator set. Problems, such as a route to a webhook the group may not use, show on the card.
 
 ## Silences
 
@@ -48,11 +40,11 @@ A silence holds back, for a while, the notifications it matches, like an [Alertm
 | For | Holds back | Seen and ended by | Required topics |
 |---|---|---|---|
 | Just me | What would reach you | You | Never held back |
-| A group of yours | What reaches the group: its members' copies, its email and destinations | Its members who may change its settings | Never held back |
+| A group of yours | What reaches the group: its members' copies, its email and destinations | Its members who may silence for it | Never held back |
 | A person (administrators) | What would reach them | Them, and administrators | Never held back |
 | Everyone (administrators) | Anything | Administrators | Held back, and logged with a warning |
 
-You silence for yourself, and for your groups when you may change their settings. Silences for another person and for everyone are made under [administration](administration.md).
+You silence for yourself, and for your groups when you may (`notifications.groups.manage`; every member without a permission plugin). Silences for another person and for everyone are made under [administration](administration.md).
 
 ### What it matches: matchers
 

@@ -10,7 +10,9 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -24,50 +26,45 @@ const defaultPluginName = "notify-webhook"
 const (
 	pluginVersion         = "0.1.0"
 	maxBodyBytes          = 1 << 20
-	maxDestinations       = 50
+	maxAllowedURLs        = 100
 	defaultTimeout        = 10 * time.Second
 	defaultSendsPerMinute = 60
 )
 
-var (
-	// deliveryIDRE is what the plugin takes as a delivery id: it is the
-	// webhook-id receivers deduplicate on, and goes into sent.json.
-	deliveryIDRE = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
-	// destinationRE is notify-channel.v1's rule for destination names.
-	destinationRE = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
-)
+// deliveryIDRE is what the plugin takes as a delivery id: it is the
+// webhook-id receivers deduplicate on, and goes into sent.json.
+var deliveryIDRE = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
 
+// config is the platform's: where secrets are and which endpoints teams'
+// webhooks may name. The webhooks themselves are catalog entities.
 type config struct {
-	Destinations map[string]*destination
-	order        []string // names, as configured
-	Timeout      time.Duration
-	PerMinute    int
-}
-
-// destination is a named endpoint groups pick. The URL, signing secrets
-// and token stay here, never in the catalog or the hub.
-type destination struct {
-	Name       string
-	Title      string
-	URL        string // or, from a file, URLFile
-	URLFile    string
-	SecretFile string
-	TokenFile  string
-
-	tokens float64 // the send budget, refilled PerMinute a minute
-	filled time.Time
+	SecretsDir  string
+	AllowedURLs []allowedURL
+	Timeout     time.Duration
+	PerMinute   int
 }
 
 type server struct {
-	name   string            // the configured plugin name
-	token  [sha256.Size]byte // sha256 of the bearer token, compared in constant time
-	api    *http.ServeMux
-	sent   *sentLog
-	now    func() time.Time
-	client *http.Client
+	name      string            // the configured plugin name
+	token     [sha256.Size]byte // sha256 of the bearer token, compared in constant time
+	coreToken string
+	core      string // core's URL, to read Webhook entities from the catalog
+	api       *http.ServeMux
+	sent      *sentLog
+	now       func() time.Time
+	client    *http.Client // to the endpoints
+	coreHTTP  *http.Client // to core
+	hooks     *webhookCache
 
-	mu  sync.Mutex
-	cfg *config // nil until configured
+	mu      sync.Mutex
+	cfg     *config            // nil until configured
+	budgets map[string]*budget // each destination's send budget
+}
+
+// budget is a destination's sends: PerMinute a minute, in bursts of as many.
+type budget struct {
+	tokens float64
+	filled time.Time
 }
 
 func newServer(token, dataDir string) (*server, error) {
@@ -75,7 +72,10 @@ func newServer(token, dataDir string) (*server, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &server{name: defaultPluginName, token: sha256.Sum256([]byte(token)), sent: sent, now: time.Now, client: newClient()}
+	s := &server{name: defaultPluginName, token: sha256.Sum256([]byte(token)), coreToken: token, sent: sent, now: time.Now,
+		coreHTTP: &http.Client{Timeout: 10 * time.Second}, budgets: map[string]*budget{}}
+	s.client = newClient(s.config)
+	s.hooks = &webhookCache{s: s}
 	s.api = http.NewServeMux()
 	s.api.HandleFunc("GET /_kigumi/manifest", s.handleManifest)
 	s.api.HandleFunc("GET /_kigumi/health", s.handleHealth)
@@ -123,16 +123,10 @@ func writeError(w http.ResponseWriter, code int, errCode, msg string) {
 
 func parseConfig(raw []byte) (*config, error) {
 	var in struct {
-		Destinations []struct {
-			Name       string `json:"name"`
-			Title      string `json:"title"`
-			URL        string `json:"url"`
-			URLFile    string `json:"urlFile"`
-			SecretFile string `json:"secretFile"`
-			TokenFile  string `json:"tokenFile"`
-		} `json:"destinations"`
-		Timeout        string `json:"timeout"`
-		SendsPerMinute int    `json:"sendsPerMinute"`
+		SecretsDir     string   `json:"secretsDir"`
+		AllowedURLs    []string `json:"allowedUrls"`
+		Timeout        string   `json:"timeout"`
+		SendsPerMinute int      `json:"sendsPerMinute"`
 	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
@@ -142,37 +136,16 @@ func parseConfig(raw []byte) (*config, error) {
 	if dec.More() {
 		return nil, errors.New("invalid config: trailing data")
 	}
-	c := &config{Destinations: map[string]*destination{}, Timeout: defaultTimeout, PerMinute: cmpOr(in.SendsPerMinute, defaultSendsPerMinute)}
-	if len(in.Destinations) > maxDestinations {
-		return nil, fmt.Errorf("invalid config: at most %d destinations", maxDestinations)
+	c := &config{SecretsDir: in.SecretsDir, Timeout: defaultTimeout, PerMinute: cmpOr(in.SendsPerMinute, defaultSendsPerMinute)}
+	if len(in.AllowedURLs) > maxAllowedURLs {
+		return nil, fmt.Errorf("invalid config: allowedUrls: at most %d", maxAllowedURLs)
 	}
-	for i, d := range in.Destinations {
-		field := fmt.Sprintf("destinations[%d]", i)
-		switch {
-		case !destinationRE.MatchString(d.Name):
-			return nil, fmt.Errorf("invalid config: %s.name %q: lower-case letters, digits and '-', up to 63", field, d.Name)
-		case c.Destinations[d.Name] != nil:
-			return nil, fmt.Errorf("invalid config: destination %s named twice", d.Name)
-		case (d.URL == "") == (d.URLFile == ""):
-			return nil, fmt.Errorf("invalid config: %s: url or urlFile, one of them", field)
+	for i, u := range in.AllowedURLs {
+		a, err := parseAllowed(u)
+		if err != nil {
+			return nil, fmt.Errorf("invalid config: allowedUrls[%d]: %v", i, err)
 		}
-		if d.URL != "" {
-			if err := checkURL(d.URL); err != nil {
-				return nil, fmt.Errorf("invalid config: %s.url: %v", field, err)
-			}
-		}
-		// The files are read on every send, so they can be rotated in
-		// place; here only that they can be read at all.
-		for _, f := range []struct{ key, path string }{{"urlFile", d.URLFile}, {"secretFile", d.SecretFile}, {"tokenFile", d.TokenFile}} {
-			if f.path == "" {
-				continue
-			}
-			if _, err := readFile(f.path); err != nil {
-				return nil, fmt.Errorf("invalid config: %s.%s: %v", field, f.key, err)
-			}
-		}
-		c.Destinations[d.Name] = &destination{Name: d.Name, Title: clean(d.Title), URL: d.URL, URLFile: d.URLFile, SecretFile: d.SecretFile, TokenFile: d.TokenFile}
-		c.order = append(c.order, d.Name)
+		c.AllowedURLs = append(c.AllowedURLs, a)
 	}
 	if c.PerMinute < 1 || c.PerMinute > 6000 {
 		return nil, fmt.Errorf("invalid sendsPerMinute %d: want 1 to 6000", c.PerMinute)
@@ -196,24 +169,20 @@ func cmpOr[T comparable](v, dflt T) T {
 }
 
 // applyConfig validates raw and makes it current. A config replaces any
-// earlier one, keeping each destination's send budget; an invalid one
-// changes nothing.
+// earlier one; an invalid one changes nothing.
 func (s *server) applyConfig(raw []byte) error {
 	c, err := parseConfig(raw)
 	if err != nil {
 		return err
 	}
 	s.mu.Lock()
-	for name, d := range c.Destinations {
-		if old := s.cfg; old != nil && old.Destinations[name] != nil && old.PerMinute == c.PerMinute {
-			d.tokens, d.filled = old.Destinations[name].tokens, old.Destinations[name].filled
-		} else {
-			d.tokens, d.filled = float64(c.PerMinute), s.now()
-		}
+	if s.cfg == nil || s.cfg.PerMinute != c.PerMinute {
+		s.budgets = map[string]*budget{}
 	}
 	s.cfg = c
 	s.mu.Unlock()
-	slog.Info("configured", "destinations", c.order)
+	s.hooks.forget()
+	slog.Info("configured", "secretsDir", c.SecretsDir, "allowedUrls", len(c.AllowedURLs))
 	return nil
 }
 
@@ -223,19 +192,25 @@ func (s *server) config() *config {
 	return s.cfg
 }
 
-// take spends one send of d's budget: PerMinute a minute, in bursts of as
-// many. When there is none left it answers how long until there is.
-func (s *server) take(c *config, d *destination) (bool, time.Duration) {
+// take spends one send of the destination's budget: PerMinute a minute,
+// in bursts of as many. When there is none left it answers how long until
+// there is.
+func (s *server) take(c *config, dest string) (bool, time.Duration) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := s.now()
-	rate := float64(c.PerMinute) / 60
-	d.tokens = min(float64(c.PerMinute), d.tokens+now.Sub(d.filled).Seconds()*rate)
-	d.filled = now
-	if d.tokens < 1 {
-		return false, time.Duration((1 - d.tokens) / rate * float64(time.Second))
+	b := s.budgets[dest]
+	if b == nil {
+		b = &budget{tokens: float64(c.PerMinute), filled: now}
+		s.budgets[dest] = b
 	}
-	d.tokens--
+	rate := float64(c.PerMinute) / 60
+	b.tokens = min(float64(c.PerMinute), b.tokens+now.Sub(b.filled).Seconds()*rate)
+	b.filled = now
+	if b.tokens < 1 {
+		return false, time.Duration((1 - b.tokens) / rate * float64(time.Second))
+	}
+	b.tokens--
 	return true, 0
 }
 
@@ -254,21 +229,20 @@ func (s *server) handleConfig(w http.ResponseWriter, r *http.Request) {
 // ---- notify-channel.v1 ----
 
 func (s *server) handleChannel(w http.ResponseWriter, r *http.Request) {
-	dests := []map[string]string{}
-	if c := s.config(); c != nil {
-		for _, name := range c.order {
-			d := map[string]string{"name": name}
-			if t := c.Destinations[name].Title; t != "" {
-				d["title"] = t
-			}
-			dests = append(dests, d)
+	dests := []map[string]any{}
+	hooks, _ := s.hooks.all(r.Context())
+	for _, h := range hooks {
+		d := map[string]any{"name": h.Name, "groups": h.Groups, "source": h.Ref}
+		if h.Title != "" {
+			d["title"] = h.Title
 		}
+		dests = append(dests, d)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"id": "webhook", "title": "Webhook", "address": "destination", "destinations": dests})
 }
 
-// delivery is a notify-channel.v1 delivery. Fields the hub adds later are
-// let through to nobody: the payload is built from the known ones.
+// delivery is a notify-channel.v1 delivery. The payload is built from the
+// fields known here, so what the hub adds later goes nowhere unseen.
 type delivery struct {
 	ID      string `json:"id"`
 	Attempt int    `json:"attempt"`
@@ -298,9 +272,9 @@ type reason struct {
 	Ref  string `json:"ref,omitempty"`
 }
 
-// readDelivery reads and checks a delivery, its destination and the
+// readDelivery reads and checks a delivery, its webhook and the
 // configuration; it writes why not when ok is false.
-func (s *server) readDelivery(w http.ResponseWriter, r *http.Request) (d *delivery, dest *destination, c *config, ok bool) {
+func (s *server) readDelivery(w http.ResponseWriter, r *http.Request) (d *delivery, h *webhook, c *config, ok bool) {
 	d = &delivery{}
 	if err := json.NewDecoder(io.LimitReader(r.Body, maxBodyBytes)).Decode(d); err != nil {
 		writeError(w, http.StatusBadRequest, "bad_request", "invalid body: "+err.Error())
@@ -319,17 +293,30 @@ func (s *server) readDelivery(w http.ResponseWriter, r *http.Request) (d *delive
 		writeError(w, http.StatusServiceUnavailable, "unavailable", "the webhook channel is not configured yet")
 		return nil, nil, nil, false
 	}
-	if dest = c.Destinations[d.To.Destination]; dest == nil {
-		writeError(w, http.StatusUnprocessableEntity, "unknown_destination", fmt.Sprintf("no destination %q is configured", d.To.Destination))
+	hooks, err := s.hooks.all(r.Context())
+	if err != nil && hooks == nil {
+		w.Header().Set("Retry-After", "30")
+		writeError(w, http.StatusServiceUnavailable, "unavailable", "the catalog cannot be asked for webhooks: "+err.Error())
 		return nil, nil, nil, false
 	}
-	return d, dest, c, true
+	i := slices.IndexFunc(hooks, func(h *webhook) bool { return h.Name == d.To.Destination })
+	if i < 0 {
+		writeError(w, http.StatusUnprocessableEntity, "unknown_destination", fmt.Sprintf("the catalog has no webhook %q", d.To.Destination))
+		return nil, nil, nil, false
+	}
+	h = hooks[i]
+	// The hub checks this too; the webhook's owner has the last word.
+	if !slices.Contains(h.Groups, d.To.Ref) {
+		writeError(w, http.StatusUnprocessableEntity, "not_allowed", fmt.Sprintf("%s may not use webhook %s: it is %s's", d.To.Ref, h.Name, h.Groups[0]))
+		return nil, nil, nil, false
+	}
+	return d, h, c, true
 }
 
 // handlePreview answers the request a delivery makes, without making it.
-// Secrets show as what they are, never their value.
+// Secrets show as where they come from, never their value.
 func (s *server) handlePreview(w http.ResponseWriter, r *http.Request) {
-	d, dest, _, ok := s.readDelivery(w, r)
+	d, h, _, ok := s.readDelivery(w, r)
 	if !ok {
 		return
 	}
@@ -340,27 +327,28 @@ func (s *server) handlePreview(w http.ResponseWriter, r *http.Request) {
 	}
 	var pretty bytes.Buffer
 	json.Indent(&pretty, body, "", "  ")
-	where := "(from urlFile)"
-	if dest.URL != "" {
-		where = redactURL(dest.URL)
+	where := "the URL in secret " + h.URLSecret
+	if h.URL != "" {
+		where = redactURL(h.URL)
 	}
 	headers := []map[string]string{
 		{"name": "POST", "value": where},
+		{"name": "Webhook", "value": h.Ref},
 		{"name": "Content-Type", "value": "application/json"},
 		{"name": "webhook-id", "value": d.ID},
 		{"name": "webhook-timestamp", "value": "when it is sent"},
 	}
-	if dest.SecretFile != "" {
-		headers = append(headers, map[string]string{"name": "webhook-signature", "value": "v1,… signed with secretFile"})
+	if h.SigningSecret != "" {
+		headers = append(headers, map[string]string{"name": "webhook-signature", "value": "v1,… signed with secret " + h.SigningSecret})
 	}
-	if dest.TokenFile != "" {
-		headers = append(headers, map[string]string{"name": "Authorization", "value": "Bearer … from tokenFile"})
+	if h.TokenSecret != "" {
+		headers = append(headers, map[string]string{"name": "Authorization", "value": "Bearer … from secret " + h.TokenSecret})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"kind": "http", "headers": headers, "body": pretty.String()})
 }
 
 func (s *server) handleDeliver(w http.ResponseWriter, r *http.Request) {
-	d, dest, c, ok := s.readDelivery(w, r)
+	d, h, c, ok := s.readDelivery(w, r)
 	if !ok {
 		return
 	}
@@ -376,14 +364,14 @@ func (s *server) handleDeliver(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer s.sent.done(d.ID)
-	if ok, wait := s.take(c, dest); !ok {
+	if ok, wait := s.take(c, h.Name); !ok {
 		w.Header().Set("Retry-After", strconv.Itoa(int(wait.Seconds())+1))
-		writeError(w, http.StatusTooManyRequests, "rate_limited", fmt.Sprintf("at most %d requests a minute to %s", c.PerMinute, dest.Name))
+		writeError(w, http.StatusTooManyRequests, "rate_limited", fmt.Sprintf("at most %d requests a minute to %s", c.PerMinute, h.Name))
 		return
 	}
 
-	res := s.post(r.Context(), c, dest, d)
-	log := []any{"delivery", d.ID, "destination", dest.Name, "attempt", d.Attempt}
+	res := s.post(r.Context(), c, h, d)
+	log := []any{"delivery", d.ID, "webhook", h.Ref, "attempt", d.Attempt}
 	switch {
 	case res.retryAfter > 0:
 		slog.WarnContext(r.Context(), "webhook not sent; it will be tried again", append(log, "err", res.message)...)
@@ -416,44 +404,72 @@ func (s *server) handleManifest(w http.ResponseWriter, r *http.Request) {
 
 // manifest is the plugin manifest core fetches from /_kigumi/manifest.
 func (s *server) manifest() map[string]any {
-	file := func(desc string) map[string]any {
-		return map[string]any{"type": "string", "minLength": 1, "description": desc}
-	}
 	return map[string]any{
 		"apiVersion":  "kigumi/v1",
 		"name":        s.name,
 		"version":     pluginVersion,
-		"description": "Sends groups' kigumi notifications to named HTTP endpoints, signed as Standard Webhooks",
+		"description": "Sends groups' kigumi notifications to their Webhook entities' endpoints, signed as Standard Webhooks",
 		"title":       "Webhook notifications",
 		"provides":    []string{"notify-channel.v1"},
+		"requires":    []string{"catalog.v1"},
 		"configSchema": map[string]any{
 			"type":                 "object",
 			"additionalProperties": false,
-			"required":             []string{"destinations"},
 			"properties": map[string]any{
-				"destinations": map[string]any{
-					"type":        "array",
-					"maxItems":    maxDestinations,
-					"description": "The endpoints groups may pick, by name, under Notifications → Settings",
-					"items": map[string]any{
-						"type":                 "object",
-						"additionalProperties": false,
-						"required":             []string{"name"},
-						"properties": map[string]any{
-							"name":       map[string]any{"type": "string", "pattern": destinationRE.String(), "description": "What groups pick it by; webhook/<name> in their settings"},
-							"title":      map[string]any{"type": "string", "description": "What groups see, such as \"Ops on-call\""},
-							"url":        map[string]any{"type": "string", "pattern": "^https?://", "description": "Where it posts: https, or http only to this host"},
-							"urlFile":    file("A file holding the URL, instead of url, for one with a token in it; read on every send"),
-							"secretFile": file("A file holding the signing secret, whsec_<base64> or raw, one a line to sign with each while rotating; read on every send"),
-							"tokenFile":  file("A file holding a token sent as Authorization: Bearer; read on every send"),
-						},
-					},
-				},
+				"secretsDir": map[string]any{"type": "string", "minLength": 1,
+					"description": "The directory of the secrets Webhook entities name (urlSecret, signingSecret, tokenSecret), one file each, such as a mounted Kubernetes Secret; read on every send"},
+				"allowedUrls": map[string]any{"type": "array", "maxItems": maxAllowedURLs, "items": map[string]any{"type": "string", "pattern": "^https?://"},
+					"description": "When set, the only endpoints webhooks may name: URL prefixes, a host may start with *. for its subdomains. Private, loopback and link-local addresses need one"},
 				"timeout": map[string]any{"type": "string", "default": defaultTimeout.String(),
 					"description": "The longest one request may take, as a Go duration from 1s to 1m"},
 				"sendsPerMinute": map[string]any{"type": "integer", "minimum": 1, "maximum": 6000, "default": defaultSendsPerMinute,
-					"description": "How many requests each destination gets a minute, in bursts of as many; the hub tries the rest again later"},
+					"description": "How many requests each webhook gets a minute, in bursts of as many; the hub tries the rest again later"},
 			},
 		},
 	}
+}
+
+// allowedURL is an allowedUrls entry: a scheme, a host or *.domain, an
+// optional port and a path prefix.
+type allowedURL struct {
+	scheme, host, port, path string
+	wildcard                 bool
+}
+
+func parseAllowed(s string) (allowedURL, error) {
+	u, err := url.Parse(s)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+		return allowedURL{}, fmt.Errorf("%q: an http or https URL prefix, without credentials, query or fragment", s)
+	}
+	a := allowedURL{scheme: u.Scheme, host: strings.ToLower(u.Hostname()), port: u.Port(), path: u.Path}
+	if h, ok := strings.CutPrefix(a.host, "*."); ok {
+		a.host, a.wildcard = h, true
+	}
+	if a.path == "" {
+		a.path = "/"
+	}
+	return a, nil
+}
+
+// allows reports whether u is under a.
+func (a allowedURL) allows(u *url.URL) bool {
+	host := strings.ToLower(u.Hostname())
+	hostOK := !a.wildcard && host == a.host || a.wildcard && strings.HasSuffix(host, "."+a.host)
+	path, prefix := u.Path, strings.TrimSuffix(a.path, "/")
+	return u.Scheme == a.scheme && hostOK && u.Port() == a.port &&
+		(path == prefix || strings.HasPrefix(path, prefix+"/"))
+}
+
+// allowed reports whether the config lets a webhook name u, and whether u
+// may reach a private address: only an allowedUrls entry lets it.
+func (c *config) allowed(u *url.URL) (ok, private bool) {
+	if len(c.AllowedURLs) == 0 {
+		return true, false
+	}
+	for _, a := range c.AllowedURLs {
+		if a.allows(u) {
+			return true, true
+		}
+	}
+	return false, false
 }

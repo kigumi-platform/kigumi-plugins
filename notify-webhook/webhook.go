@@ -34,13 +34,74 @@ const (
 	maxRetryAfter  = time.Hour
 )
 
-// newClient never follows a redirect: the endpoint is the one configured,
-// and a signed request is not handed on to wherever an answer points.
-func newClient() *http.Client {
-	return &http.Client{
-		Transport:     http.DefaultTransport.(*http.Transport).Clone(), // honours HTTPS_PROXY
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+// newClient never follows a redirect: the endpoint is the one declared,
+// and a signed request is not handed on to wherever an answer points. It
+// connects only to public addresses, unless the request's context allows
+// private ones (see allowPrivate), checking the address it connects to,
+// so a name that resolves elsewhere later cannot reach inside.
+func newClient(config func() *config) *http.Client {
+	t := http.DefaultTransport.(*http.Transport).Clone() // honours HTTPS_PROXY
+	proxies := proxyAddrs()
+	d := &net.Dialer{Timeout: 10 * time.Second}
+	t.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		if proxies[addr] {
+			return d.DialContext(ctx, network, addr) // the proxy decides where it may go
+		}
+		host, port, err := net.SplitHostPort(addr)
+		if err != nil {
+			return nil, err
+		}
+		ips, err := net.DefaultResolver.LookupIPAddr(ctx, host)
+		if err != nil {
+			return nil, err
+		}
+		private, _ := ctx.Value(privateKey{}).(bool)
+		var last error = errors.New("no address")
+		for _, ip := range ips {
+			if !private && internal(ip.IP) {
+				last = fmt.Errorf("%s is a private address: only an allowedUrls entry lets a webhook reach one", ip.IP)
+				continue
+			}
+			c, err := d.DialContext(ctx, network, net.JoinHostPort(ip.IP.String(), port))
+			if err == nil {
+				return c, nil
+			}
+			last = err
+		}
+		return nil, last
 	}
+	return &http.Client{Transport: t, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+}
+
+type privateKey struct{}
+
+// internal reports whether ip is not a public address: loopback, private,
+// link-local (such as a cloud's metadata service), shared or unspecified.
+func internal(ip net.IP) bool {
+	return ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() ||
+		ip.IsInterfaceLocalMulticast() || ip.IsMulticast() || ip.IsUnspecified() || cgnat.Contains(ip)
+}
+
+var cgnat = &net.IPNet{IP: net.IPv4(100, 64, 0, 0), Mask: net.CIDRMask(10, 32)}
+
+// proxyAddrs are the proxies' host:port, from the environment.
+func proxyAddrs() map[string]bool {
+	out := map[string]bool{}
+	for _, k := range []string{"HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"} {
+		u, err := url.Parse(os.Getenv(k))
+		if err != nil || u.Host == "" {
+			continue
+		}
+		port := u.Port()
+		if port == "" {
+			port = map[string]string{"https": "443"}[u.Scheme]
+			if port == "" {
+				port = "80"
+			}
+		}
+		out[net.JoinHostPort(u.Hostname(), port)] = true
+	}
+	return out
 }
 
 // checkURL allows https anywhere and http only to this host, without
@@ -51,7 +112,7 @@ func checkURL(s string) error {
 	case err != nil || u.Host == "":
 		return errors.New("not an http or https URL")
 	case u.User != nil:
-		return errors.New("credentials in the URL: use tokenFile, or urlFile for the whole URL")
+		return errors.New("credentials in the URL: use tokenSecret, or urlSecret for the whole URL")
 	case u.Fragment != "":
 		return errors.New("a fragment is never sent")
 	case u.Scheme == "https":
@@ -109,13 +170,9 @@ func readFile(path string) (string, error) {
 	return v, nil
 }
 
-// secrets reads the signing secrets of secretFile, one a line: whsec_
-// followed by base64, as Standard Webhooks writes them, or the raw text.
-func secrets(path string) ([][]byte, error) {
-	v, err := readFile(path)
-	if err != nil {
-		return nil, err
-	}
+// secrets reads signing secrets, one a line: whsec_ followed by base64,
+// as Standard Webhooks writes them, or the raw text.
+func secrets(v string) ([][]byte, error) {
 	var out [][]byte
 	for i, line := range strings.Split(v, "\n") {
 		line = strings.TrimSpace(line)
@@ -124,12 +181,13 @@ func secrets(path string) ([][]byte, error) {
 		}
 		key := []byte(line)
 		if b64, ok := strings.CutPrefix(line, "whsec_"); ok {
+			var err error
 			if key, err = base64.StdEncoding.DecodeString(b64); err != nil {
-				return nil, fmt.Errorf("%s: line %d: whsec_ is followed by base64", path, i+1)
+				return nil, fmt.Errorf("line %d: whsec_ is followed by base64", i+1)
 			}
 		}
 		if len(key) < minSecretBytes {
-			return nil, fmt.Errorf("%s: line %d: a secret has at least %d bytes", path, i+1, minSecretBytes)
+			return nil, fmt.Errorf("line %d: a secret has at least %d bytes", i+1, minSecretBytes)
 		}
 		out = append(out, key)
 	}
@@ -194,19 +252,27 @@ func later(status int, wait time.Duration, msg string) result {
 	return result{status: status, retryAfter: wait, message: msg}
 }
 
-// post makes d's request to dest.
-func (s *server) post(ctx context.Context, c *config, dest *destination, d *delivery) result {
-	target := dest.URL
-	if dest.URLFile != "" {
-		v, err := readFile(dest.URLFile)
+// post makes d's request to h's endpoint.
+func (s *server) post(ctx context.Context, c *config, h *webhook, d *delivery) result {
+	target := h.URL
+	if h.URLSecret != "" {
+		v, err := c.secret(h.URLSecret)
 		if err == nil {
 			err = checkURL(strings.TrimSpace(v))
 		}
 		if err != nil {
-			return later(0, retryLater, "urlFile: "+err.Error())
+			return later(0, retryLater, "urlSecret: "+err.Error())
 		}
 		target = strings.TrimSpace(v)
 	}
+	u, _ := url.Parse(target)
+	ok, private := c.allowed(u)
+	if !ok {
+		// Fixed by the platform adding it to allowedUrls, or the team
+		// changing the webhook: until then it is not sent.
+		return result{message: redactURL(target) + " is not in allowedUrls"}
+	}
+	ctx = context.WithValue(ctx, privateKey{}, private)
 	now := s.now()
 	body, err := payload(d, now)
 	if err != nil {
@@ -222,17 +288,21 @@ func (s *server) post(ctx context.Context, c *config, dest *destination, d *deli
 	req.Header.Set("User-Agent", "kigumi-"+defaultPluginName+"/"+pluginVersion)
 	req.Header.Set("webhook-id", d.ID)
 	req.Header.Set("webhook-timestamp", strconv.FormatInt(now.Unix(), 10))
-	if dest.SecretFile != "" {
-		keys, err := secrets(dest.SecretFile)
+	if h.SigningSecret != "" {
+		v, err := c.secret(h.SigningSecret)
+		var keys [][]byte
+		if err == nil {
+			keys, err = secrets(v)
+		}
 		if err != nil {
-			return later(0, retryLater, "secretFile: "+err.Error())
+			return later(0, retryLater, "signingSecret: "+err.Error())
 		}
 		req.Header.Set("webhook-signature", sign(keys, d.ID, now.Unix(), body))
 	}
-	if dest.TokenFile != "" {
-		tok, err := readFile(dest.TokenFile)
+	if h.TokenSecret != "" {
+		tok, err := c.secret(h.TokenSecret)
 		if err != nil {
-			return later(0, retryLater, "tokenFile: "+err.Error())
+			return later(0, retryLater, "tokenSecret: "+err.Error())
 		}
 		req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(tok))
 	}

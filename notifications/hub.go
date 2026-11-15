@@ -30,22 +30,20 @@ type sent struct {
 //     for the topic.
 //   - A required topic reaches everyone's inbox and own email whatever
 //     they chose; only a global silence holds it back.
-//   - Each named group's own email and destinations go out when the group
-//     takes it.
+//   - Each named group's routes go out when the group takes it, every
+//     route that matches, once each: to its email or a destination, such
+//     as its webhook (see policy.go).
 func (s *server) route(ctx context.Context, to []recipient, n sent, cfg *config) (int, error) {
 	now := s.now().UTC()
 	key := n.Plugin + "/" + n.Topic.ID
-	settings := map[string]groupSettings{}
-	groupOf := func(ref string) groupSettings {
-		g, ok := settings[ref]
+	policies := map[string]*policy{}
+	groupOf := func(ref string) *policy {
+		p, ok := policies[ref]
 		if !ok {
-			g, ok = s.groups.get(ref)
-			if !ok {
-				g = cfg.GroupDefaults
-			}
-			settings[ref] = g
+			p = s.policyOf(ctx, ref, cfg)
+			policies[ref] = p
 		}
-		return g
+		return p
 	}
 	subj := func(channel, recipient, via string) *subject {
 		return &subject{Plugin: n.Plugin, Topic: n.Topic.ID, Severity: n.Severity, Channel: channel,
@@ -60,9 +58,10 @@ func (s *server) route(ctx context.Context, to []recipient, n sent, cfg *config)
 		return p
 	}
 	var ds []*delivery
+	viaRoute := ""
 	record := func(ch channel, chID string, addr address, why reason, silence, failed string) {
 		d := &delivery{ID: newID(), Channel: chID, Provider: ch.Plugin, To: addr, Payload: pay(why),
-			Status: statusPending, Created: now, Updated: now}
+			Status: statusPending, Created: now, Updated: now, Route: viaRoute}
 		switch {
 		case silence != "":
 			d.Status, d.Silence = statusSilenced, silence
@@ -84,7 +83,7 @@ func (s *server) route(ctx context.Context, to []recipient, n sent, cfg *config)
 			if why.Type == reasonGroup {
 				via = why.Ref
 				g := groupOf(why.Ref)
-				want = n.Required || want && g.Inbox && g.takes(key, n.Severity, false) && p.groupInbox(why.Ref, key)
+				want = n.Required || want && g.Inbox && g.takes(subj(channelInbox, r.User, via)) && p.groupInbox(why.Ref, key)
 			}
 			if !want {
 				continue
@@ -130,13 +129,21 @@ func (s *server) route(ctx context.Context, to []recipient, n sent, cfg *config)
 	}
 
 	for _, g := range n.Groups {
-		gs := groupOf(g.Ref)
-		if !gs.takes(key, n.Severity, n.Required) {
+		p := groupOf(g.Ref)
+		if !p.takes(subj("", g.Ref, g.Ref)) {
 			continue
 		}
 		why := reason{Type: reasonGroup, Ref: g.Ref}
-		if gs.Email {
-			if ch, ok := byAddress(chs(), "email"); ok {
+		sent := map[string]bool{}
+		for i := range p.Routes {
+			rt := &p.Routes[i]
+			viaRoute = cmpOr(p.Ref, "groupDefaults") + " to " + rt.To
+			if rt.To == routeEmail {
+				ch, ok := byAddress(chs(), "email")
+				if !ok || sent[ch.ID] || !rt.matches(subj(ch.ID, g.Ref, g.Ref)) {
+					continue
+				}
+				sent[ch.ID] = true
 				switch id := s.silences.matching(subj(ch.ID, g.Ref, g.Ref), now); {
 				case id != "":
 					record(ch, ch.ID, address{Ref: g.Ref, Name: g.Name}, why, id, "")
@@ -145,25 +152,24 @@ func (s *server) route(ctx context.Context, to []recipient, n sent, cfg *config)
 				default:
 					record(ch, ch.ID, address{Ref: g.Ref, Name: g.Name, Email: g.Email}, why, "", "")
 				}
+				continue
 			}
-		}
-		for _, dest := range gs.Destinations {
-			chID, name, _ := strings.Cut(dest, "/")
-			addr := address{Ref: g.Ref, Name: g.Name, Destination: name}
-			ch, ok := channelByID(chs(), chID)
-			switch {
-			case !ok:
-				record(channel{}, chID, addr, why, "", "no channel "+chID+" is installed")
-			case !ch.has(name):
-				record(ch, chID, addr, why, "", "channel "+chID+" has no destination "+name)
+			ch, chID, dest, err := p.resolve(rt, chs())
+			addr := address{Ref: g.Ref, Name: g.Name, Destination: dest}
+			if sent[chID+"/"+dest] || !rt.matches(subj(chID, g.Ref, g.Ref)) {
+				continue
+			}
+			sent[chID+"/"+dest] = true
+			switch id := s.silences.matching(subj(chID, g.Ref, g.Ref), now); {
+			case err != nil:
+				record(ch, chID, addr, why, "", err.Error())
+			case id != "":
+				record(ch, chID, addr, why, id, "")
 			default:
-				if id := s.silences.matching(subj(chID, g.Ref, g.Ref), now); id != "" {
-					record(ch, chID, addr, why, id, "")
-				} else {
-					record(ch, chID, addr, why, "", "")
-				}
+				record(ch, chID, addr, why, "", "")
 			}
 		}
+		viaRoute = ""
 	}
 
 	if len(inbox) > 0 {
@@ -187,12 +193,23 @@ func channelByID(chs []channel, id string) (channel, bool) {
 }
 
 func (ch channel) has(dest string) bool {
+	_, ok := ch.destination(dest)
+	return ok
+}
+
+func (ch channel) destination(name string) (destination, bool) {
 	for _, d := range ch.Destinations {
-		if d.Name == dest {
-			return true
+		if d.Name == name {
+			return d, true
 		}
 	}
-	return false
+	return destination{}, false
+}
+
+// allows reports whether group may use the destination name.
+func (ch channel) allows(name, group string) bool {
+	d, ok := ch.destination(name)
+	return ok && d.allows(group)
 }
 
 // ---- people ----

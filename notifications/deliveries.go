@@ -71,13 +71,16 @@ type address struct {
 }
 
 type delivery struct {
-	ID       string    `json:"id"`
-	Channel  string    `json:"channel"`            // inbox, email, webhook, ...
-	Provider string    `json:"provider,omitempty"` // the channel's plugin
-	To       address   `json:"to"`
-	Payload  payload   `json:"notification"`
-	Status   string    `json:"status"`
-	Silence  string    `json:"silence,omitempty"`
+	ID       string  `json:"id"`
+	Channel  string  `json:"channel"`            // inbox, email, webhook, ...
+	Provider string  `json:"provider,omitempty"` // the channel's plugin
+	To       address `json:"to"`
+	Payload  payload `json:"notification"`
+	Status   string  `json:"status"`
+	Silence  string  `json:"silence,omitempty"`
+	// Route is the policy route that sent a group's delivery, such as
+	// "notificationpolicy.notify.kigumi:default/dev route 2".
+	Route    string    `json:"route,omitempty"`
 	Attempts int       `json:"attempts"`
 	Next     time.Time `json:"nextAttemptAt,omitzero"`
 	Error    string    `json:"error,omitempty"`
@@ -246,6 +249,14 @@ type channel struct {
 type destination struct {
 	Name  string `json:"name"`
 	Title string `json:"title,omitempty"`
+	// Groups may pick it: group refs, or "*" for any group. The channel's
+	// administrator decides, so a group cannot send to another's endpoint.
+	Groups []string `json:"groups"`
+}
+
+// allows reports whether group may pick d.
+func (d destination) allows(group string) bool {
+	return slices.Contains(d.Groups, "*") || slices.Contains(d.Groups, group)
 }
 
 // channelCache holds the channels core's providers of notify-channel.v1

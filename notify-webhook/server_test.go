@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -74,6 +75,9 @@ type rig struct {
 	hook *endpoint
 	s    *server
 	now  time.Time
+	// hooks are the catalog's Webhook entities.
+	hooks []map[string]any
+	asked int // how often the catalog was asked
 }
 
 func newRig(t *testing.T) *rig {
@@ -85,31 +89,53 @@ func newRig(t *testing.T) *rig {
 	}
 	s.now = func() time.Time { return g.now }
 	g.s = s
+	core := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer "+testToken || r.URL.Path != "/_kigumi/cap/catalog.v1/entities" || r.URL.Query().Get("kind") != webhookKind {
+			http.Error(w, "unexpected", http.StatusBadRequest)
+			return
+		}
+		g.asked++
+		json.NewEncoder(w).Encode(map[string]any{"items": g.hooks, "total": len(g.hooks)})
+	}))
+	t.Cleanup(core.Close)
+	s.core = core.URL
+	os.Mkdir(filepath.Join(g.dir, "secrets"), 0o700)
+	g.secret("dev-signing", "whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw\n")
+	g.secret("dev-token", "s3cret-token\n")
+	g.secret("dev-url", g.hook.srv.URL+"/ok/secret-path\n")
+	u := g.hook.srv.URL
+	g.hooks = []map[string]any{
+		hook("ops", "group:default/dev", map[string]any{"url": u + "/ok/secret-path", "signingSecret": "dev-signing", "tokenSecret": "dev-token"}),
+		hook("busy", "group:default/dev", map[string]any{"url": u + "/busy"}),
+		hook("limit", "group:default/dev", map[string]any{"url": u + "/limit"}),
+		hook("gone", "group:default/dev", map[string]any{"url": u + "/gone"}),
+		hook("moved", "group:default/dev", map[string]any{"url": u + "/moved"}),
+		hook("hidden", "group:default/dev", map[string]any{"urlSecret": "dev-url"}),
+		hook("down", "group:default/dev", map[string]any{"url": "http://127.0.0.1:1/x/secret-path"}),
+		hook("sre", "group:default/sre", map[string]any{"url": u + "/ok/secret-path", "sharedWith": []string{"group:default/ops"}}),
+	}
+	g.hooks[0]["metadata"].(map[string]any)["title"] = "Ops on-call"
 	g.configure(g.config(""))
 	return g
 }
 
-// file writes a file in the rig's directory and answers its path.
-func (g *rig) file(name, content string) string {
-	p := filepath.Join(g.dir, name)
-	if err := os.WriteFile(p, []byte(content), 0o600); err != nil {
-		g.t.Fatal(err)
-	}
-	return p
+// hook is a Webhook entity named name in default, owned by owner.
+func hook(name, owner string, spec map[string]any) map[string]any {
+	spec["owner"] = owner
+	return map[string]any{"apiVersion": "notify.kigumi/v1", "kind": "Webhook",
+		"metadata": map[string]any{"name": name, "namespace": "default"}, "spec": spec}
 }
 
-// config is a config with a destination per test path; extra goes after
-// the destinations.
+// secret writes a secret into the secrets directory.
+func (g *rig) secret(name, content string) {
+	if err := os.WriteFile(filepath.Join(g.dir, "secrets", name), []byte(content), 0o600); err != nil {
+		g.t.Fatal(err)
+	}
+}
+
+// config is a config allowing the test endpoints; extra goes at the end.
 func (g *rig) config(extra string) string {
-	u := g.hook.srv.URL
-	return fmt.Sprintf(`{"destinations":[
-		{"name":"ops","title":"Ops on-call","url":"%s/ok/secret-path","secretFile":%q,"tokenFile":%q},
-		{"name":"busy","url":"%s/busy"},{"name":"limit","url":"%s/limit"},
-		{"name":"gone","url":"%s/gone"},{"name":"moved","url":"%s/moved"},
-		{"name":"hidden","urlFile":%q},
-		{"name":"down","url":"http://127.0.0.1:1/x/secret-path"}]%s}`,
-		u, g.file("secret", "whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw\n"), g.file("token", "s3cret-token\n"),
-		u, u, u, u, g.file("url", u+"/ok/secret-path\n"), extra)
+	return fmt.Sprintf(`{"secretsDir":%q,"allowedUrls":[%q,"http://127.0.0.1:1/"]%s}`, filepath.Join(g.dir, "secrets"), g.hook.srv.URL+"/", extra)
 }
 
 func (g *rig) configure(cfg string) {
@@ -144,18 +170,47 @@ func TestChannel(t *testing.T) {
 	rec := g.call("GET", "/_kigumi/cap/notify-channel.v1/channel", "")
 	var ch struct {
 		ID, Address  string
-		Destinations []struct{ Name, Title string }
+		Destinations []struct {
+			Name, Title, Source string
+			Groups              []string
+		}
 	}
 	json.Unmarshal(rec.Body.Bytes(), &ch)
-	if rec.Code != 200 || ch.ID != "webhook" || ch.Address != "destination" || len(ch.Destinations) != 7 ||
-		ch.Destinations[0].Name != "ops" || ch.Destinations[0].Title != "Ops on-call" || strings.Contains(rec.Body.String(), "secret") {
+	if rec.Code != 200 || ch.ID != "webhook" || ch.Address != "destination" || len(ch.Destinations) != 8 {
 		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+	ops, sre := ch.Destinations[0], ch.Destinations[7]
+	if ops.Name != "default/ops" || ops.Title != "Ops on-call" || ops.Source != "webhook.notify.kigumi:default/ops" ||
+		fmt.Sprint(sre.Groups) != "[group:default/sre group:default/ops]" || strings.Contains(rec.Body.String(), "secret") {
+		t.Fatalf("%s", rec.Body)
+	}
+	// Asked again only after hooksTTL.
+	g.call("GET", "/_kigumi/cap/notify-channel.v1/channel", "")
+	if g.asked != 1 {
+		t.Errorf("asked the catalog %d times", g.asked)
+	}
+}
+
+// TestBrokenWebhook: an entity that breaks the rules is left out, and the
+// others work.
+func TestBrokenWebhook(t *testing.T) {
+	g := newRig(t)
+	g.hooks = append(g.hooks,
+		hook("noowner", "", map[string]any{"url": "https://hooks.example.com/x"}),
+		hook("user", "user:default/alice", map[string]any{"url": "https://hooks.example.com/x"}),
+		hook("both", "group:default/dev", map[string]any{"url": "https://hooks.example.com/x", "urlSecret": "x"}),
+		hook("plain", "group:default/dev", map[string]any{"url": "http://hooks.example.com/x"}),
+		hook("creds", "group:default/dev", map[string]any{"url": "https://u:p@hooks.example.com/x"}),
+		hook("escape", "group:default/dev", map[string]any{"url": "https://hooks.example.com/x", "tokenSecret": "../etc/passwd"}))
+	rec := g.call("GET", "/_kigumi/cap/notify-channel.v1/channel", "")
+	if n := strings.Count(rec.Body.String(), `"name"`); n != 8 {
+		t.Errorf("%d destinations: %s", n, rec.Body)
 	}
 }
 
 // TestSign checks the signature against Standard Webhooks' own example.
 func TestSign(t *testing.T) {
-	keys, err := secrets(newRig(t).file("s", "whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw\n\nraw-secret-of-sixteen+\n"))
+	keys, err := secrets("whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw\n\nraw-secret-of-sixteen+\n")
 	if err != nil || len(keys) != 2 {
 		t.Fatal(keys, err)
 	}
@@ -166,16 +221,19 @@ func TestSign(t *testing.T) {
 	if two := sign(keys, "m", 1, nil); len(strings.Fields(two)) != 2 {
 		t.Errorf("rotating: %s", two)
 	}
+	if _, err := secrets("too-short"); err == nil || strings.Contains(err.Error(), "too-short") {
+		t.Errorf("short secret: %v", err)
+	}
 }
 
 func TestDeliver(t *testing.T) {
 	g := newRig(t)
-	rec := g.deliver("d1", "ops")
+	rec := g.deliver("d1", "default/ops")
 	if rec.Code != http.StatusAccepted || !strings.Contains(rec.Body.String(), "HTTP 204") {
 		t.Fatalf("%d %s", rec.Code, rec.Body)
 	}
 	r, body := g.hook.got[0], g.hook.bod[0]
-	keys, _ := secrets(filepath.Join(g.dir, "secret"))
+	keys, _ := secrets("whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw")
 	for k, want := range map[string]string{
 		"Content-Type":      "application/json",
 		"Webhook-Id":        "d1",
@@ -200,7 +258,7 @@ func TestDeliver(t *testing.T) {
 		t.Fatal(err)
 	}
 	n := p.Data.Notification
-	if p.Type != "kigumi.notification" || p.Timestamp != "2026-01-01T12:00:00Z" || p.Data.Destination != "ops" ||
+	if p.Type != "kigumi.notification" || p.Timestamp != "2026-01-01T12:00:00Z" || p.Data.Destination != "default/ops" ||
 		p.Data.To["ref"] != "group:default/dev" || p.Data.Reason["type"] != "group" ||
 		n["title"] != "Back up receipts failed" || n["severity"] != "warning" || n["url"] != "https://kigumi.example.com/catalog/x" ||
 		n["labels"].(map[string]any)["dag"] != "receipts-backup" {
@@ -208,7 +266,7 @@ func TestDeliver(t *testing.T) {
 	}
 
 	// Sent once: a retry after a lost answer is not sent again.
-	if rec := g.deliver("d1", "ops"); rec.Code != http.StatusAccepted || !strings.Contains(rec.Body.String(), "sent before") || g.hook.count() != 1 {
+	if rec := g.deliver("d1", "default/ops"); rec.Code != http.StatusAccepted || !strings.Contains(rec.Body.String(), "sent before") || g.hook.count() != 1 {
 		t.Fatalf("again: %d %s, %d requests", rec.Code, rec.Body, g.hook.count())
 	}
 	// Remembered across restarts.
@@ -221,14 +279,18 @@ func TestDeliver(t *testing.T) {
 	}
 }
 
-func TestURLFile(t *testing.T) {
+func TestURLSecret(t *testing.T) {
 	g := newRig(t)
-	if rec := g.deliver("d1", "hidden"); rec.Code != http.StatusAccepted || g.hook.got[0].Header.Get("Webhook-Signature") != "" {
+	if rec := g.deliver("d1", "default/hidden"); rec.Code != http.StatusAccepted || g.hook.got[0].Header.Get("Webhook-Signature") != "" {
 		t.Fatalf("%d %s", rec.Code, rec.Body)
 	}
 	// Read on every send: a bad one is tried again once fixed.
-	g.file("url", "http://example.com/plain")
-	if rec := g.deliver("d2", "hidden"); rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), "unencrypted") {
+	g.secret("dev-url", "http://example.com/plain")
+	if rec := g.deliver("d2", "default/hidden"); rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), "unencrypted") {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+	os.Remove(filepath.Join(g.dir, "secrets", "dev-url"))
+	if rec := g.deliver("d3", "default/hidden"); rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), "urlSecret") {
 		t.Fatalf("%d %s", rec.Code, rec.Body)
 	}
 }
@@ -240,14 +302,15 @@ func TestAnswers(t *testing.T) {
 		code        int
 		has         string
 	}{
-		{"busy", "7", 503, "HTTP 503: down for maintenance"},
-		{"limit", "60", 429, "HTTP 429"},
-		{"gone", "", 422, "HTTP 410: no such hook"},
-		{"moved", "", 422, "not followed"},
-		{"down", "30", 503, "http://127.0.0.1:1/… cannot be reached"},
-		{"nowhere", "", 422, "unknown_destination"},
+		{"default/busy", "7", 503, "HTTP 503: down for maintenance"},
+		{"default/limit", "60", 429, "HTTP 429"},
+		{"default/gone", "", 422, "HTTP 410: no such hook"},
+		{"default/moved", "", 422, "not followed"},
+		{"default/down", "30", 503, "http://127.0.0.1:1/… cannot be reached"},
+		{"default/nowhere", "", 422, "unknown_destination"},
+		{"default/sre", "", 422, "group:default/dev may not use webhook default/sre"},
 	} {
-		rec := g.deliver("d-"+tc.dest, tc.dest)
+		rec := g.deliver("d-"+strings.TrimPrefix(tc.dest, "default/"), tc.dest)
 		if rec.Code != tc.code || rec.Header().Get("Retry-After") != tc.retry || !strings.Contains(rec.Body.String(), tc.has) {
 			t.Errorf("%s: %d %q %s", tc.dest, rec.Code, rec.Header().Get("Retry-After"), rec.Body)
 		}
@@ -255,7 +318,6 @@ func TestAnswers(t *testing.T) {
 			t.Errorf("%s: the URL's path shows: %s", tc.dest, rec.Body)
 		}
 	}
-	// The redirect was not followed.
 	for _, r := range g.hook.got {
 		if r.URL.Path == "/ok/secret-path" {
 			t.Error("followed a redirect")
@@ -266,19 +328,57 @@ func TestAnswers(t *testing.T) {
 	}
 }
 
+// TestAllowedURLs: the platform decides which endpoints webhooks may name,
+// and private addresses need an entry.
+func TestAllowedURLs(t *testing.T) {
+	g := newRig(t)
+	// Not listed: refused for good, until the platform lists it.
+	g.configure(fmt.Sprintf(`{"secretsDir":%q,"allowedUrls":["https://hooks.example.com/"]}`, filepath.Join(g.dir, "secrets")))
+	if rec := g.deliver("d1", "default/ops"); rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), "not in allowedUrls") {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+	// No list: any public endpoint, but never a private address.
+	g.configure(fmt.Sprintf(`{"secretsDir":%q}`, filepath.Join(g.dir, "secrets")))
+	if rec := g.deliver("d2", "default/ops"); rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), "private address") {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+	if g.hook.count() != 0 {
+		t.Error("reached a private address")
+	}
+	for _, tc := range []struct {
+		entry, url string
+		ok         bool
+	}{
+		{"https://hooks.example.com/", "https://hooks.example.com/a/b", true},
+		{"https://hooks.example.com/a/", "https://hooks.example.com/a", true},
+		{"https://hooks.example.com/a", "https://hooks.example.com/ab", false},
+		{"https://*.example.com/", "https://x.y.example.com/", true},
+		{"https://*.example.com/", "https://example.com/", false},
+		{"https://*.example.com/", "https://evilexample.com/", false},
+		{"https://hooks.example.com/", "http://hooks.example.com/", false},
+		{"https://hooks.example.com/", "https://hooks.example.com:8443/", false},
+	} {
+		a, _ := parseAllowed(tc.entry)
+		u, _ := url.Parse(tc.url)
+		if a.allows(u) != tc.ok {
+			t.Errorf("%s allows %s: %v", tc.entry, tc.url, !tc.ok)
+		}
+	}
+}
+
 func TestRateLimit(t *testing.T) {
 	g := newRig(t)
 	g.configure(g.config(`,"sendsPerMinute":1`))
-	g.deliver("d1", "ops")
-	if rec := g.deliver("d2", "ops"); rec.Code != http.StatusTooManyRequests || rec.Header().Get("Retry-After") != "61" {
+	g.deliver("d1", "default/ops")
+	if rec := g.deliver("d2", "default/ops"); rec.Code != http.StatusTooManyRequests || rec.Header().Get("Retry-After") != "61" {
 		t.Fatalf("%d %q", rec.Code, rec.Header().Get("Retry-After"))
 	}
-	// Each destination has its own.
-	if rec := g.deliver("d3", "hidden"); rec.Code != http.StatusAccepted {
-		t.Fatalf("other destination: %d %s", rec.Code, rec.Body)
+	// Each webhook has its own.
+	if rec := g.deliver("d3", "default/hidden"); rec.Code != http.StatusAccepted {
+		t.Fatalf("other webhook: %d %s", rec.Code, rec.Body)
 	}
 	g.now = g.now.Add(time.Minute)
-	if rec := g.deliver("d2", "ops"); rec.Code != http.StatusAccepted {
+	if rec := g.deliver("d2", "default/ops"); rec.Code != http.StatusAccepted {
 		t.Fatalf("a minute on: %d %s", rec.Code, rec.Body)
 	}
 }
@@ -286,17 +386,22 @@ func TestRateLimit(t *testing.T) {
 func TestNotConfigured(t *testing.T) {
 	s, _ := newServer(testToken, t.TempDir())
 	g := &rig{t: t, s: s}
-	if rec := g.deliver("d1", "ops"); rec.Code != http.StatusServiceUnavailable {
+	if rec := g.deliver("d1", "default/ops"); rec.Code != http.StatusServiceUnavailable {
 		t.Fatalf("%d %s", rec.Code, rec.Body)
 	}
+	// Without the catalog, no webhooks.
+	g.configure(`{}`)
 	if rec := g.call("GET", "/_kigumi/cap/notify-channel.v1/channel", ""); !strings.Contains(rec.Body.String(), `"destinations":[]`) {
 		t.Fatalf("%s", rec.Body)
+	}
+	if rec := g.deliver("d1", "default/ops"); rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), "catalog") {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
 	}
 }
 
 func TestPreview(t *testing.T) {
 	g := newRig(t)
-	rec := g.call("POST", "/_kigumi/cap/notify-channel.v1/preview", delivery_("d1", "ops"))
+	rec := g.call("POST", "/_kigumi/cap/notify-channel.v1/preview", delivery_("d1", "default/ops"))
 	var p struct {
 		Kind    string
 		Headers []struct{ Name, Value string }
@@ -304,7 +409,8 @@ func TestPreview(t *testing.T) {
 	}
 	json.Unmarshal(rec.Body.Bytes(), &p)
 	if rec.Code != 200 || p.Kind != "http" || p.Headers[0].Name != "POST" || p.Headers[0].Value != g.hook.srv.URL+"/…" ||
-		!strings.Contains(p.Body, `"title": "Back up receipts failed"`) {
+		p.Headers[1].Value != "webhook.notify.kigumi:default/ops" || !strings.Contains(p.Body, `"title": "Back up receipts failed"`) ||
+		!strings.Contains(rec.Body.String(), "secret dev-signing") {
 		t.Fatalf("%d %s", rec.Code, rec.Body)
 	}
 	for _, secret := range []string{"secret-path", "s3cret-token", "MfKQ9r8"} {
@@ -318,35 +424,20 @@ func TestPreview(t *testing.T) {
 }
 
 func TestConfig(t *testing.T) {
-	g := newRig(t)
-	missing := filepath.Join(g.dir, "missing")
-	short := g.file("short", "too-short")
 	for _, tc := range []struct{ cfg, err string }{
-		{`{"destinations":[]}`, ""},
-		{`{"destinations":[{"name":"a","url":"http://hooks.example.com/x"}]}`, "unencrypted"},
-		{`{"destinations":[{"name":"a","url":"https://u:p@hooks.example.com/x"}]}`, "credentials"},
-		{`{"destinations":[{"name":"a","url":"ftp://hooks.example.com/x"}]}`, "not an http"},
-		{`{"destinations":[{"name":"a","url":"https://h/x"},{"name":"a","url":"https://h/y"}]}`, "named twice"},
-		{`{"destinations":[{"name":"a"}]}`, "url or urlFile"},
-		{`{"destinations":[{"name":"a","url":"https://h/x","urlFile":"/x"}]}`, "url or urlFile"},
-		{`{"destinations":[{"name":"A b","url":"https://h/x"}]}`, "name"},
-		{`{"destinations":[{"name":"a","url":"https://h/x","secretFile":"` + missing + `"}]}`, "secretFile"},
-		{`{"destinations":[{"name":"a","url":"https://h/x"}],"timeout":"2m"}`, "timeout"},
-		{`{"destinations":[{"name":"a","url":"https://h/x"}],"sendsPerMinute":0}`, ""},
-		{`{"destinations":[{"name":"a","url":"https://h/x"}],"sendsPerMinute":9000}`, "sendsPerMinute"},
-		{`{"destinations":[],"later":1}`, "unknown field"},
+		{`{}`, ""},
+		{`{"secretsDir":"/run/secrets","allowedUrls":["https://*.example.com/hooks/","http://127.0.0.1:8092/"],"timeout":"5s","sendsPerMinute":10}`, ""},
+		{`{"allowedUrls":["ftp://x/"]}`, "allowedUrls[0]"},
+		{`{"allowedUrls":["https://u:p@x/"]}`, "allowedUrls[0]"},
+		{`{"allowedUrls":["https://x/?a=1"]}`, "allowedUrls[0]"},
+		{`{"timeout":"2m"}`, "timeout"},
+		{`{"sendsPerMinute":9000}`, "sendsPerMinute"},
+		{`{"destinations":[]}`, "unknown field"},
 	} {
 		_, err := parseConfig([]byte(tc.cfg))
 		if tc.err == "" && err != nil || tc.err != "" && (err == nil || !strings.Contains(err.Error(), tc.err)) {
 			t.Errorf("%s: %v, want %q", tc.cfg, err, tc.err)
 		}
-	}
-	// A secret too short to sign with is found when sending, and tried
-	// again once fixed.
-	g.configure(fmt.Sprintf(`{"destinations":[{"name":"ops","url":"%s/ok/secret-path","secretFile":%q}]}`, g.hook.srv.URL, short))
-	if rec := g.deliver("d1", "ops"); rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), "at least 16 bytes") ||
-		strings.Contains(rec.Body.String(), "too-short") {
-		t.Fatalf("%d %s", rec.Code, rec.Body)
 	}
 }
 

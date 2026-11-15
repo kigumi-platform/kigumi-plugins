@@ -1,33 +1,73 @@
 # notify-webhook
 
-kigumi's webhook channel. With it installed, the [notifications](../notifications/README.md) hub sends a group's notifications to HTTP endpoints the administrator names, such as an incident tool, a chat bridge or an automation, once per notification for the group as a whole.
+kigumi's webhook channel. Teams declare their endpoints as `Webhook` entities in the catalog, such as an incident tool, a chat bridge or an automation, and route their notifications there with a [NotificationPolicy](../notifications/docs/routing.md#notification-policies). The [notifications](../notifications/README.md) hub hands each delivery here, and this plugin sends it, signed.
 
 ## What it does and does not do
 
-- Provides `notify-channel.v1` ([contract](../../kigumi/spec/capabilities/notify-channel.v1/openapi.yml)) as the channel `webhook`, with named destinations. A group picks destinations by name under **Notifications → Settings** (`webhook/ops`); the URLs, secrets and tokens stay in this plugin's config, never in the catalog or the hub, so nobody who can edit a group can point notifications at an address of their choosing.
+- Provides `notify-channel.v1` ([contract](../../kigumi/spec/capabilities/notify-channel.v1/openapi.yml)) as the channel `webhook`. Its destinations are the catalog's `Webhook` entities (kind `Webhook`, group `notify.kigumi`), read with the plugin's token every 30 seconds; when the catalog cannot be asked, the last ones stay.
+- **Everything as code.** A team adds an endpoint with a pull request to the catalog; nothing in kigumi's config changes. Secrets are never written in the catalog: a `Webhook` names them, and the platform provides them in `secretsDir`, such as a mounted Kubernetes Secret or Vault agent's files.
+- **A webhook is its owner's.** Only its owner group, and the groups it is shared with (`sharedWith`), may route to it. The hub routes no other group there, and this plugin refuses a delivery for any other group as well (`422 not_allowed`).
+- **The platform decides where requests may go.** With `allowedUrls`, webhooks may name only those endpoints. Private, loopback and link-local addresses, such as a cloud's metadata service, are never reached unless an `allowedUrls` entry names them; the address is checked as the plugin connects, so a name that resolves elsewhere later cannot reach inside.
 - Signs each request as [Standard Webhooks](https://www.standardwebhooks.com) do, so receivers verify it with any of their libraries, and deduplicate on `webhook-id`.
-- HTTPS only, certificates checked; plain HTTP only to an endpoint on the same host. Redirects are never followed: a signed request goes to the configured URL and nowhere else. `HTTPS_PROXY` is honoured.
+- HTTPS only, certificates checked; plain HTTP only to an endpoint on the same host. Redirects are never followed. `HTTPS_PROXY` is honoured, and then the proxy decides where requests may go.
 - Sends once: a delivery the hub tries again after a lost answer is not sent again. Sent deliveries are remembered for a week in `sent.json` in its data directory (mode 0600).
-- Shows what it sends: the hub's **Deliveries** page asks it (`preview`) for each request, its headers and body, without sending anything. The URL shows as its host only, and secrets as where they come from.
-- Not a chat integration: the body is kigumi's own JSON. To post to a chat tool, point a destination at a bridge or a workflow automation that reshapes it.
+- Shows what it sends: the hub's **Deliveries** page asks it (`preview`) for each request, its headers and body, without sending anything. The URL shows as its host only, and secrets by name.
+- Not a chat integration: the body is kigumi's own JSON. To post to a chat tool, point a webhook at a bridge or a workflow automation that reshapes it.
 
 ## Quick start
 
+The platform installs the plugin, with the catalog loading the `Webhook` kind:
+
 ```yaml
 plugins:
+  - name: catalog
+    config:
+      extraKindSchemas: [./kigumi-plugins/notify-webhook/schemas, ./kigumi-plugins/notifications/schemas]
   - name: notifications
     run: ./kigumi-plugins/notifications/bin/notifications
   - name: notify-webhook
     run: ./kigumi-plugins/notify-webhook/bin/notify-webhook
     config:
-      destinations:
-        - name: ops
-          title: Ops on-call
-          url: https://hooks.example.com/kigumi
-          secretFile: /run/secrets/ops-webhook-secret
+      secretsDir: /run/secrets/kigumi-webhooks
+      allowedUrls: [https://events.pagerduty.com/, https://hooks.example.com/]
 ```
 
-Then, as a member of a group (or an administrator), open **Notifications → Settings**, and under the group's **Destinations** pick **Webhook: Ops on-call**. What the group takes then goes there too, once per notification.
+A team declares its endpoint and routes to it, in the catalog:
+
+```yaml
+apiVersion: notify.kigumi/v1
+kind: Webhook
+metadata:
+  name: dev-pager
+  title: Dev on-call
+spec:
+  owner: dev
+  url: https://events.pagerduty.com/x/kigumi
+  signingSecret: dev-pager-signing        # a file in secretsDir
+---
+apiVersion: notify.kigumi/v1
+kind: NotificationPolicy
+metadata:
+  name: dev
+spec:
+  group: dev
+  routes:
+    - to: webhook/dev-pager               # in the policy's namespace: default/dev-pager
+      minSeverity: danger
+```
+
+## Webhook
+
+| Field | Description |
+|---|---|
+| `spec.owner` | The group whose endpoint it is, such as `dev`. Required. |
+| `spec.sharedWith` | Other groups whose policies may route here too. |
+| `spec.url` | Where it posts: `https`, or `http` only to kigumi's host. No credentials in it. |
+| `spec.urlSecret` | Instead of `url`: the name of a secret holding the URL, for a URL with a token in it, as chat tools issue them. |
+| `spec.signingSecret` | The name of a secret holding the signing secret: `whsec_` and base64, as Standard Webhooks writes them, or raw text of at least 16 bytes; one a line, to sign with each while rotating. Without it, requests are not signed. |
+| `spec.tokenSecret` | The name of a secret holding a token, sent as `Authorization: Bearer`. |
+
+`metadata.title` is what people see for it. Policies route to it as `webhook/<name>` in their own namespace, or `webhook/<namespace>/<name>`. A `Webhook` that breaks these rules is left out and logged; the others work.
 
 ## The request
 
@@ -44,7 +84,7 @@ webhook-signature: v1,<base64 HMAC-SHA256>
   "type": "kigumi.notification",
   "timestamp": "2026-11-15T03:40:00Z",
   "data": {
-    "destination": "ops",
+    "destination": "default/dev-pager",
     "to": {"ref": "group:default/dev", "name": "Dev"},
     "reason": {"type": "group", "ref": "group:default/dev"},
     "notification": {
@@ -68,8 +108,8 @@ webhook-signature: v1,<base64 HMAC-SHA256>
 |---|---|
 | `webhook-id` | The delivery's id, the same on every try: deduplicate on it |
 | `webhook-timestamp` | When this try was sent, in Unix seconds: refuse old ones (Standard Webhooks suggests five minutes) |
-| `webhook-signature` | With `secretFile`: `v1,` and the base64 HMAC-SHA256 of `<webhook-id>.<webhook-timestamp>.<body>`, one per secret, space-separated |
-| `Authorization` | With `tokenFile`: `Bearer <token>` |
+| `webhook-signature` | With `signingSecret`: `v1,` and the base64 HMAC-SHA256 of `<webhook-id>.<webhook-timestamp>.<body>`, one per secret, space-separated |
+| `Authorization` | With `tokenSecret`: `Bearer <token>` |
 | `data.notification` | As the sender wrote it: plain text, never markup. `body`, `url`, `topicTitle` and `labels` only when there are some |
 
 ### Verifying it
@@ -85,7 +125,7 @@ Or by hand: compute the HMAC-SHA256 of `id.timestamp.body` with the secret (the 
 
 ### Rotating a secret
 
-Put the new secret on a second line of `secretFile`: each request is signed with both, so the receiver can switch whenever it likes. Then remove the old line. Files are read on every send, so nothing restarts.
+Put the new secret on a second line of the signing secret's file: each request is signed with both, so the receiver can switch whenever it likes. Then remove the old line. Secrets are read on every send, so nothing restarts.
 
 ## Answers
 
@@ -94,26 +134,21 @@ Put the new secret on a second line of `secretFile`: each request is signed with
 | `2xx` | `202`, with `HTTP <status>` and the start of the answer | Marks it sent |
 | `429` | `429`, with its `Retry-After` (a minute without one) | Tries again then |
 | `408`, `5xx`, or cannot be reached in `timeout` | `503`, with its `Retry-After` (30 seconds without one) | Tries again later, with backoff |
-| A redirect | `422` | Marks it failed: configure the URL it points to |
-| Another `4xx` | `422` | Marks it failed: fix the destination, then **Try again** on **Deliveries** |
+| A redirect | `422` | Marks it failed: point the webhook at where it goes |
+| Another `4xx` | `422` | Marks it failed: fix the webhook, then **Try again** on **Deliveries** |
 
-A destination the hub names that is not configured is `422`. Past `sendsPerMinute` for one destination, `429`. A file that cannot be read when sending is `503`, so the delivery waits until it is fixed. Messages name a URL by its host only, never its path or a secret.
+A webhook the catalog does not have is `422 unknown_destination`, one the group may not use `422 not_allowed`, and a URL outside `allowedUrls` `422`. A secret that cannot be read, or a private address no `allowedUrls` entry names, is `503`, so the delivery waits until it is fixed. Past `sendsPerMinute` for one webhook, `429`. Messages name a URL by its host only, never its path or a secret.
 
 ## Configuration
 
 | Key | Default | Description |
 |---|---|---|
-| `destinations` | — | The endpoints groups may pick, up to 50. Required; may be empty. |
-| `destinations[].name` | — | What groups pick it by, `webhook/<name>` in their settings: lower-case letters, digits and `-`. |
-| `destinations[].title` | the name | What groups see, such as `Ops on-call`. |
-| `destinations[].url` | — | Where it posts: `https`, or `http` only to this host. No credentials in it. |
-| `destinations[].urlFile` | — | A file holding the URL, instead of `url`, for a URL with a token in it, as chat tools issue them. |
-| `destinations[].secretFile` | — | A file holding the signing secret: `whsec_` and base64, as Standard Webhooks writes them, or raw text of at least 16 bytes. One a line, to sign with each while rotating. Without it, requests are not signed. |
-| `destinations[].tokenFile` | — | A file holding a token, sent as `Authorization: Bearer`. |
+| `secretsDir` | none | The directory of the secrets `Webhook` entities name, one file each, such as a mounted Kubernetes Secret. Read on every send, so secrets rotate in place. |
+| `allowedUrls` | any public endpoint | When set, the only endpoints webhooks may name: URL prefixes, such as `https://events.pagerduty.com/`; a host may start with `*.` for its subdomains. Private, loopback and link-local addresses need an entry. |
 | `timeout` | `10s` | The longest one request may take, as a Go duration from `1s` to `1m`. |
-| `sendsPerMinute` | `60` | How many requests each destination gets a minute, in bursts of as many (1 to 6000); the hub tries the rest again later. |
+| `sendsPerMinute` | `60` | How many requests each webhook gets a minute, in bursts of as many (1 to 6000); the hub tries the rest again later. |
 
-The files are read on every send, so they can be rotated in place, and must be readable when the config is applied. Until the plugin is configured, deliveries are `503` and the hub keeps them for later.
+Until it is configured, deliveries are `503` and the hub keeps them for later.
 
 ## Development
 

@@ -109,10 +109,9 @@ paths:
                   access:
                     type: object
                     description: "What you may do with everyone's, by area, for the administration pages: the `<plugin>.admin.<area>.read` and `.manage` permissions (manage includes read)."
-                    required: [deliveries, groups, silences]
+                    required: [deliveries, silences]
                     properties:
                       deliveries: { $ref: "#/components/schemas/Grant" }
-                      groups: { $ref: "#/components/schemas/Grant" }
                       silences: { $ref: "#/components/schemas/Grant" }
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
@@ -138,12 +137,15 @@ paths:
         "503": { $ref: "#/components/responses/Error" }
   /groups:
     get:
-      operationId: listGroupSettings
-      summary: Groups' notification settings
+      operationId: listGroupPolicies
+      summary: Groups' notification routing
       description: >
-        The settings of the groups you are in or, with scope=all and
-        admin.groups.read, of every group that has some, with whether you may
-        change each, and the settings of groups without their own.
+        How the groups you are in are routed or, with scope=all and
+        admin.deliveries.read or admin.silences.read, every group that has a
+        NotificationPolicy you may read in the catalog, each with what is
+        wrong with it as the channels are now. A group without a policy has
+        the defaults. Policies are catalog entities, changed where the
+        catalog's source is, not here.
       parameters:
         - $ref: "#/components/parameters/Scope"
       responses:
@@ -158,33 +160,9 @@ paths:
                   items:
                     type: array
                     items: { $ref: "#/components/schemas/GroupItem" }
-                  defaults: { $ref: "#/components/schemas/GroupSettings" }
+                  defaults: { $ref: "#/components/schemas/GroupDefaults" }
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
-        "503": { $ref: "#/components/responses/Error" }
-  /groups/{namespace}/{name}:
-    parameters:
-      - { name: namespace, in: path, required: true, schema: { type: string } }
-      - { name: name, in: path, required: true, schema: { type: string } }
-    put:
-      operationId: putGroupSettings
-      summary: Change a group's notification settings
-      description: For members who may (the groups.manage permission; every member without a permission plugin) and holders of admin.groups.manage.
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: "#/components/schemas/GroupSettings" }
-      responses:
-        "200":
-          description: Saved.
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/GroupItem" }
-        "400": { $ref: "#/components/responses/Error" }
-        "401": { $ref: "#/components/responses/Error" }
-        "403": { $ref: "#/components/responses/Error" }
-        "404": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }
   /silences:
     get:
@@ -381,10 +359,11 @@ paths:
                           type: array
                           items:
                             type: object
-                            required: [name]
+                            required: [name, groups]
                             properties:
                               name: { type: string }
                               title: { type: string }
+                              groups: { type: array, items: { type: string }, description: 'The groups that may pick it, as refs, or `*` for any group.' }
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }
@@ -473,25 +452,47 @@ components:
       properties:
         inbox: { type: boolean, description: Your inbox copy of what reaches you through the group. }
         topics: { type: object, description: The same per `<plugin>/<topic>`, over inbox., additionalProperties: { type: boolean } }
-    GroupSettings:
+    GroupDefaults:
       type: object
+      description: The routing of groups without a NotificationPolicy (the config's groupDefaults).
       required: [inbox, minSeverity, email]
-      additionalProperties: false
       properties:
-        inbox: { type: boolean, description: Members get it in their inboxes. }
-        minSeverity: { type: string, enum: [info, warning, danger], description: Less severe is left out on every channel; required topics never are. }
-        topics: { type: array, maxItems: 100, items: { type: string }, description: 'When set, the only topics (`<plugin>/<topic>`) the group takes.' }
-        email: { type: boolean, description: Send it once to the group's own address (profile.email in the catalog). }
-        destinations: { type: array, maxItems: 10, items: { type: string }, description: 'Destinations of destination channels, as `<channel>/<name>`, such as `webhook/ops`.' }
-        updatedBy: { type: string, readOnly: true }
-        updatedAt: { type: string, format: date-time, readOnly: true }
+        inbox: { type: boolean }
+        minSeverity: { type: string, enum: [info, warning, danger] }
+        email: { type: boolean, description: Send it to the group's own address (profile.email). }
+    Filter:
+      type: object
+      properties:
+        minSeverity: { type: string, enum: [info, warning, danger], description: Less severe is left out; required topics never are. }
+        topics: { type: array, items: { type: string }, description: 'When any, the only topics (`<plugin>/<topic>`) let through.' }
+        match: { type: array, items: { $ref: "#/components/schemas/Matcher" }, description: 'Every matcher must match; names are `plugin`, `topic`, `severity` and `label.<key>`.' }
+    Policy:
+      description: A group's routing, from its NotificationPolicy entity or the defaults.
+      allOf:
+        - $ref: "#/components/schemas/Filter"
+        - type: object
+          required: [group, inbox, minSeverity, topics, match, routes]
+          properties:
+            ref: { type: string, description: "The NotificationPolicy's ref; absent for the defaults." }
+            group: { type: string }
+            inbox: { type: boolean, description: Members get it in their inboxes. }
+            routes:
+              type: array
+              description: Every route that matches sends it, once each.
+              items:
+                allOf:
+                  - $ref: "#/components/schemas/Filter"
+                  - type: object
+                    required: [to]
+                    properties:
+                      to: { type: string, description: '`email`, the group''s own address, or `<channel>/<destination>` such as `webhook/dev-pager`.' }
+            problems: { type: array, items: { type: string }, description: "What is wrong with it, such as a route to another group's webhook." }
     GroupItem:
       type: object
-      required: [ref, settings, mayEdit]
+      required: [ref, policy]
       properties:
         ref: { type: string }
-        settings: { $ref: "#/components/schemas/GroupSettings" }
-        mayEdit: { type: boolean }
+        policy: { $ref: "#/components/schemas/Policy" }
     Matcher:
       type: object
       required: [name, op, value]
@@ -549,6 +550,7 @@ components:
             required: { type: boolean }
         status: { type: string, enum: [pending, sent, failed, silenced] }
         silence: { type: string, description: The silence that held it back. }
+        route: { type: string, description: 'For a group, the route that sent it: `<policy ref> to <route''s to>`, or `groupDefaults to email`.' }
         attempts: { type: integer }
         nextAttemptAt: { type: string, format: date-time }
         error: { type: string }

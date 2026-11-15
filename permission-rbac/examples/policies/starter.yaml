@@ -46,10 +46,11 @@ spec:
   role: token-maker
   subjects: ["*"]
 ---
-# Members change their own groups' notification settings, make silences for
-# them and see what went to them (the notifications plugin; as it allows
-# without a permission plugin). Only groups they are in: other groups are
-# for holders of notifications.admin.groups.manage.
+# Members make silences for their own groups and see what went to them (the
+# notifications plugin; as it allows without a permission plugin). Only
+# groups they are in: other groups are for holders of
+# notifications.admin.silences.manage. Routing is not a permission: it is
+# each group's NotificationPolicy in the catalog.
 apiVersion: rbac.kigumi/v1
 kind: Role
 metadata: {name: group-notifications}

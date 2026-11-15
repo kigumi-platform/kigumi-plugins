@@ -78,25 +78,8 @@ func (s *silence) check(now time.Time) error {
 	if len(s.Matchers) == 0 || len(s.Matchers) > maxMatchers {
 		return fmt.Errorf("a silence has 1 to %d matchers", maxMatchers)
 	}
-	for i := range s.Matchers {
-		m := &s.Matchers[i]
-		if !slices.Contains(matcherNames, m.Name) && !labelMatcher.MatchString(m.Name) {
-			return fmt.Errorf("matcher %q: name is one of %s or label.<key>", m.Name, strings.Join(matcherNames, ", "))
-		}
-		if len(m.Value) > maxMatcherValue {
-			return fmt.Errorf("matcher %s: value has at most %d characters", m.Name, maxMatcherValue)
-		}
-		switch m.Op {
-		case "=", "!=":
-		case "=~", "!~":
-			re, err := regexp.Compile("^(?:" + m.Value + ")$")
-			if err != nil {
-				return fmt.Errorf("matcher %s: %v", m.Name, err)
-			}
-			m.re = re
-		default:
-			return fmt.Errorf("matcher %s: op is =, !=, =~ or !~", m.Name)
-		}
+	if err := compileMatchers("", s.Matchers, matcherNames); err != nil {
+		return err
 	}
 	switch {
 	case !s.Ends.After(s.Starts):
@@ -116,6 +99,35 @@ func maxTime(a, b time.Time) time.Time {
 		return a
 	}
 	return b
+}
+
+// compileMatchers checks matchers, which may compare names or labels,
+// and compiles their regular expressions. where prefixes the errors.
+func compileMatchers(where string, ms []matcher, names []string) error {
+	if where != "" {
+		where += ": "
+	}
+	for i := range ms {
+		m := &ms[i]
+		if !slices.Contains(names, m.Name) && !labelMatcher.MatchString(m.Name) {
+			return fmt.Errorf("%smatcher %q: name is one of %s or label.<key>", where, m.Name, strings.Join(names, ", "))
+		}
+		if len(m.Value) > maxMatcherValue {
+			return fmt.Errorf("%smatcher %s: value has at most %d characters", where, m.Name, maxMatcherValue)
+		}
+		switch m.Op {
+		case "=", "!=":
+		case "=~", "!~":
+			re, err := regexp.Compile("^(?:" + m.Value + ")$")
+			if err != nil {
+				return fmt.Errorf("%smatcher %s: %v", where, m.Name, err)
+			}
+			m.re = re
+		default:
+			return fmt.Errorf("%smatcher %s: op is =, !=, =~ or !~", where, m.Name)
+		}
+	}
+	return nil
 }
 
 // subject is one delivery as silences see it.

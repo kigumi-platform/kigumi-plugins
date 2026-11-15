@@ -1,0 +1,57 @@
+$schema: https://json-schema.org/draft/2020-12/schema
+x-kind: Webhook
+x-api-version: notify.kigumi/v1
+title: Webhook spec
+description: >
+  An HTTP endpoint a team's notifications go to, signed as Standard
+  Webhooks. Owned by a group: its NotificationPolicy routes notifications
+  here, and so may those of the groups it is shared with. Read by
+  notify-webhook; the catalog loads it with extraKindSchemas. Secrets are
+  never written here: they are named, and notify-webhook reads them from
+  its secretsDir.
+type: object
+additionalProperties: false
+required: [owner]
+oneOf:
+  - required: [url]
+  - required: [urlSecret]
+properties:
+  owner:
+    description: The group whose endpoint it is, such as `dev` or `group:default/dev`.
+    type: string
+    minLength: 1
+    x-default-kind: group
+    x-allowed-kinds: [group]
+    x-relation: ownedBy
+    x-inverse-relation: ownerOf
+  sharedWith:
+    description: Other groups whose policies may route here as well.
+    type: array
+    minItems: 1
+    items: { type: string, minLength: 1 }
+    x-default-kind: group
+    x-allowed-kinds: [group]
+    x-relation: sharedWith
+    x-inverse-relation: usesWebhook
+  url:
+    description: >
+      Where it posts: https, or http only to an endpoint on kigumi's host.
+      No credentials in it; a URL with a token in it goes in urlSecret.
+    type: string
+    pattern: "^https?://"
+  urlSecret:
+    description: The name of a secret holding the URL, for one with a token in it, as chat tools issue them.
+    $ref: "#/$defs/secret"
+  signingSecret:
+    description: >
+      The name of a secret holding the signing secret: whsec_ and base64, or
+      raw text of at least 16 bytes, one a line to sign with each while
+      rotating. Without it, requests are not signed.
+    $ref: "#/$defs/secret"
+  tokenSecret:
+    description: The name of a secret holding a token sent as Authorization Bearer.
+    $ref: "#/$defs/secret"
+$defs:
+  secret:
+    type: string
+    pattern: "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"

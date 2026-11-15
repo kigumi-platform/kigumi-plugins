@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"maps"
 	"net/http"
 	"regexp"
@@ -43,7 +44,7 @@ func (g *rig) deliveriesAs(as who, query string) []map[string]any {
 
 // manages grants w every area's manage permission.
 func manages(w who) []string {
-	return []string{w.sub + " notifications.admin.deliveries.manage", w.sub + " notifications.admin.groups.manage", w.sub + " notifications.admin.silences.manage"}
+	return []string{w.sub + " notifications.admin.deliveries.manage", w.sub + " notifications.admin.silences.manage"}
 }
 
 // allow installs a permission plugin, if none is, that grants these
@@ -130,10 +131,8 @@ func TestGroupSettingsAndOverrides(t *testing.T) {
 	if a, _ := g.inbox(alice); len(a) != 1 || a[0]["reason"].(map[string]any)["type"] != "direct" {
 		t.Errorf("named: %v", a)
 	}
-	// The group turns its inbox off: bob no longer gets it.
-	if res := g.put("/api/notifications/groups/default/dev", `{"inbox":false,"minSeverity":"info","email":false}`, alice); res.StatusCode != 200 {
-		t.Fatal(res.StatusCode)
-	}
+	// The group's policy turns its inbox off: bob no longer gets it.
+	g.policy("dev", `{"group":"group:default/dev","inbox":false}`)
 	g.send("auth-token", `{"to":["group:default/dev"],"topic":"token-expiring","title":"Second","dedupeKey":"2"}`)
 	if b, _ := g.inbox(bob); len(b) != 2 {
 		t.Errorf("group inbox off: %v", b)
@@ -143,33 +142,35 @@ func TestGroupSettingsAndOverrides(t *testing.T) {
 	if b, _ := g.inbox(bob); len(b) != 3 {
 		t.Errorf("required through a group: %v", b)
 	}
-	// Only members change a group's settings.
-	if res := g.put("/api/notifications/groups/default/dev", `{"inbox":true,"minSeverity":"info","email":false}`, bob); res.StatusCode != 403 {
-		t.Errorf("non-member: %d", res.StatusCode)
+	// What the group takes: warning and above, this topic, prod only.
+	g.policy("dev", `{"group":"group:default/dev","minSeverity":"warning","topics":["auth-token/token-expiring"],
+		"match":[{"name":"label.env","op":"=~","value":"prod.*"}]}`)
+	g.send("auth-token", `{"to":["group:default/dev"],"topic":"token-expiring","title":"Info","severity":"info","dedupeKey":"3","labels":{"env":"prod"}}`)
+	g.send("auth-token", `{"to":["group:default/dev"],"topic":"token-expiring","title":"Staging","severity":"warning","dedupeKey":"4","labels":{"env":"staging"}}`)
+	if b, _ := g.inbox(bob); len(b) != 3 {
+		t.Errorf("left out: %v", b)
 	}
-	// With a permission plugin, members need the permission.
-	g.allow()
-	if res := g.put("/api/notifications/groups/default/dev", `{"inbox":true,"minSeverity":"info","email":false}`, alice); res.StatusCode != 403 {
-		t.Errorf("member without permission: %d", res.StatusCode)
+	g.send("auth-token", `{"to":["group:default/dev"],"topic":"token-expiring","title":"Prod","severity":"warning","dedupeKey":"5","labels":{"env":"prod-eu"}}`)
+	if b, _ := g.inbox(bob); len(b) != 4 {
+		t.Errorf("taken: %v", b)
 	}
-	g.allow(alice.sub + " notifications.groups.manage")
-	if res := g.put("/api/notifications/groups/default/dev", `{"inbox":true,"minSeverity":"warning","topics":["auth-token/token-expiring"],"email":false}`, alice); res.StatusCode != 200 {
-		t.Errorf("member with permission: %d", res.StatusCode)
-	}
-	for _, bad := range []string{`{"inbox":true,"minSeverity":"loud","email":false}`, `{"inbox":true,"minSeverity":"info","email":false,"destinations":["x"]}`} {
-		if res := g.put("/api/notifications/groups/default/dev", bad, alice); res.StatusCode != 400 {
-			t.Errorf("%s: %d", bad, res.StatusCode)
-		}
-	}
+	// Groups show their policy, read as the person asking.
 	rec := g.do("GET", "/api/notifications/groups", "", &alice, nil)
-	if !strings.Contains(rec.Body.String(), `"ref":"group:default/dev"`) || !strings.Contains(rec.Body.String(), `"minSeverity":"warning"`) ||
-		!strings.Contains(rec.Body.String(), `"updatedBy":"user:default/alice"`) {
+	if !strings.Contains(rec.Body.String(), `"ref":"notificationpolicy.notify.kigumi:default/dev"`) || !strings.Contains(rec.Body.String(), `"minSeverity":"warning"`) {
 		t.Errorf("groups: %s", rec.Body)
 	}
-	// Below the group's severity it is left out.
-	g.send("auth-token", `{"to":["group:default/dev"],"topic":"token-expiring","title":"Info","severity":"info","dedupeKey":"3"}`)
-	if b, _ := g.inbox(bob); len(b) != 3 {
-		t.Errorf("below minSeverity: %v", b)
+	if as := g.core.policyAs[len(g.core.policyAs)-1]; as == "" {
+		t.Error("policies listed as the plugin, not the person")
+	}
+	// A policy that breaks the rules is none: the group has the defaults.
+	g.policy("dev", `{"group":"group:default/dev","inbox":false,"minSeverity":"loud"}`)
+	g.send("auth-token", `{"to":["group:default/dev"],"topic":"token-expiring","title":"Defaults","severity":"info","dedupeKey":"6"}`)
+	if b, _ := g.inbox(bob); len(b) != 5 {
+		t.Errorf("broken policy: %v", b)
+	}
+	// There is no changing a group's routing here: it is code.
+	if res := g.put("/api/notifications/groups/default/dev", `{"inbox":true}`, alice); res.StatusCode != http.StatusNotFound && res.StatusCode != http.StatusMethodNotAllowed {
+		t.Errorf("put a group: %d", res.StatusCode)
 	}
 }
 
@@ -327,10 +328,10 @@ func TestDeliveryScopes(t *testing.T) {
 	desk := who{sub: "user:default/desk"}
 	root := who{sub: "user:default/root"}
 	g.allow(alice.sub+" notifications.groups.manage", carol.sub+" notifications.groups.manage",
-		desk.sub+" notifications.admin.deliveries.read", desk.sub+" notifications.admin.groups.read", desk.sub+" notifications.admin.silences.read")
+		desk.sub+" notifications.admin.deliveries.read", desk.sub+" notifications.admin.silences.read")
 	g.allow(manages(root)...)
-	g.put("/api/notifications/groups/default/dev", `{"inbox":true,"minSeverity":"info","email":true}`, alice)
-	g.put("/api/notifications/groups/default/qa", `{"inbox":true,"minSeverity":"info","email":true}`, carol)
+	g.policy("dev", `{"group":"group:default/dev","routes":[{"to":"email"}]}`)
+	g.policy("qa", `{"group":"group:default/qa","routes":[{"to":"email"}]}`)
 	g.send("auth-token", expiringTo(`"group:default/dev"`))
 	g.send("auth-token", `{"to":["group:default/qa"],"topic":"token-expiring","title":"QA","dedupeKey":"qa"}`)
 	g.send("auth-token", leaked(`"user:default/alice"`))
@@ -377,20 +378,12 @@ func TestDeliveryScopes(t *testing.T) {
 	}
 	var groups struct {
 		Items    []groupItem   `json:"items"`
-		Defaults groupSettings `json:"defaults"`
+		Defaults groupDefaults `json:"defaults"`
 	}
-	rec := g.do("GET", "/api/notifications/groups?scope=all", "", &root, nil)
+	rec := g.do("GET", "/api/notifications/groups?scope=all", "", &desk, nil)
 	json.Unmarshal(rec.Body.Bytes(), &groups)
-	if len(groups.Items) != 2 || !groups.Items[0].MayEdit || groups.Defaults.MinSeverity != "info" {
+	if len(groups.Items) != 2 || groups.Items[0].Policy.Ref != "notificationpolicy.notify.kigumi:default/dev" || groups.Defaults.MinSeverity != "info" {
 		t.Errorf("every group: %s", rec.Body)
-	}
-	// Read alone shows them, not to change.
-	rec = g.do("GET", "/api/notifications/groups?scope=all", "", &desk, nil)
-	if !strings.Contains(rec.Body.String(), `"mayEdit":false`) || strings.Contains(rec.Body.String(), `"mayEdit":true`) {
-		t.Errorf("groups for a reader: %s", rec.Body)
-	}
-	if res := g.put("/api/notifications/groups/default/qa", `{"inbox":true,"minSeverity":"info"}`, desk); res.StatusCode != http.StatusForbidden {
-		t.Errorf("reader changes a group: %d", res.StatusCode)
 	}
 	if rec := g.do("POST", "/api/notifications/silences", `{"scope":"user","matchers":[{"name":"topic","op":"=","value":"token-expiring"}],"endsAt":"`+g.now.Add(day).Format(time.RFC3339)+`","comment":"mine"}`, &carol, nil); rec.Code != http.StatusCreated {
 		t.Fatalf("carol's silence: %d %s", rec.Code, rec.Body)
@@ -445,7 +438,7 @@ func TestDeliveryScopes(t *testing.T) {
 	if b := silences(carol, ""); !strings.Contains(b, `"for user:default/carol"`) || !strings.Contains(b, `"for group:default/qa"`) {
 		t.Errorf("carol's silences: %s", b)
 	}
-	if b := g.do("GET", "/api/notifications/preferences", "", &desk, nil).Body.String(); !strings.Contains(b, `"access":{"deliveries":{"read":true,"manage":false},"groups":{"read":true,"manage":false},"silences":{"read":true,"manage":false}}`) {
+	if b := g.do("GET", "/api/notifications/preferences", "", &desk, nil).Body.String(); !strings.Contains(b, `"access":{"deliveries":{"read":true,"manage":false},"silences":{"read":true,"manage":false}}`) {
 		t.Errorf("access: %s", b)
 	}
 }
@@ -498,13 +491,17 @@ func TestGroupChannels(t *testing.T) {
 	g := newRig(t)
 	g.core.channels = []fakeChannel{
 		{plugin: "notify-email", id: "email", address: "email"},
-		{plugin: "notify-webhook", id: "webhook", address: "destination", destinations: []string{"ops"}},
+		{plugin: "notify-webhook", id: "webhook", address: "destination", destinations: []string{"ops", "gone"}},
 	}
 	g.core.groups = map[string][]string{"group:default/dev": {"user:default/alice"}, "group:default/qa": {}}
 	g.core.groupEmails = map[string]string{"group:default/dev": "dev@example.com"}
 	carol := who{sub: "user:default/carol", groups: []string{"group:default/qa"}}
 	g.allow(alice.sub+" notifications.groups.manage", carol.sub+" notifications.groups.manage")
-	g.put("/api/notifications/groups/default/dev", `{"inbox":true,"minSeverity":"info","email":true,"destinations":["webhook/ops","webhook/gone"]}`, alice)
+	// Every route that matches, once each: ops twice is one delivery; the
+	// danger-only route is left out.
+	g.policy("dev", `{"group":"group:default/dev","routes":[{"to":"email"},{"to":"webhook/ops"},{"to":"webhook/ops","topics":["auth-token/token-expiring"]},
+		{"to":"webhook/gone"},{"to":"webhook/pager","minSeverity":"danger"}]}`)
+	g.core.channels[1].destinations = []string{"ops", "pager"}
 	g.send("auth-token", expiringTo(`"group:default/dev"`))
 	byChannel := map[string]map[string]any{}
 	for _, d := range g.deliveries("") {
@@ -513,8 +510,11 @@ func TestGroupChannels(t *testing.T) {
 	if d := byChannel["email pending"]; d == nil || d["to"].(map[string]any)["email"] != "dev@example.com" {
 		t.Errorf("group email: %v", byChannel)
 	}
-	if d := byChannel["webhook pending"]; d == nil || d["to"].(map[string]any)["destination"] != "ops" {
+	if d := byChannel["webhook pending"]; d == nil || d["to"].(map[string]any)["destination"] != "ops" || d["route"] != "notificationpolicy.notify.kigumi:default/dev to webhook/ops" {
 		t.Errorf("webhook: %v", byChannel)
+	}
+	if n := len(g.deliveries("")); n != 3 {
+		t.Errorf("%d deliveries, want email, ops and gone", n)
 	}
 	if d := byChannel["webhook failed"]; d == nil || !strings.Contains(d["error"].(string), "no destination gone") {
 		t.Errorf("unknown destination: %v", byChannel)
@@ -535,15 +535,18 @@ func TestGroupChannels(t *testing.T) {
 	if len(silenced) != 1 || silenced[0]["channel"] != "webhook" {
 		t.Errorf("group silence: %v", silenced)
 	}
+	// Danger goes to the pager as well (held back by the same silence).
+	g.send("auth-token", `{"to":["group:default/dev"],"topic":"token-expiring","title":"Bad","severity":"danger","dedupeKey":"d"}`)
+	if d := g.deliveries("?status=silenced"); !slices.ContainsFunc(d, func(x map[string]any) bool { return x["to"].(map[string]any)["destination"] == "pager" }) {
+		t.Errorf("danger route: %v", d)
+	}
 	// Channels are listed for the settings page.
 	rec := g.do("GET", "/api/notifications/channels", "", &alice, nil)
-	if !strings.Contains(rec.Body.String(), `"destinations":[{"name":"ops"}]`) {
+	if !strings.Contains(rec.Body.String(), `{"name":"ops","groups":["*"]}`) {
 		t.Errorf("channels: %s", rec.Body)
 	}
 	// A group with no address records why.
-	if res := g.put("/api/notifications/groups/default/qa", `{"inbox":true,"minSeverity":"info","email":true}`, carol); res.StatusCode != 200 {
-		t.Fatalf("qa settings: %d", res.StatusCode)
-	}
+	g.policy("qa", `{"group":"group:default/qa","routes":[{"to":"email"}]}`)
 	g.send("auth-token", `{"to":["group:default/qa"],"topic":"token-expiring","title":"QA","dedupeKey":"3"}`)
 	if d := g.deliveries("?to=group:default/qa"); len(d) != 1 || !strings.Contains(d[0]["error"].(string), "no email address") {
 		t.Errorf("no address: %v", d)
@@ -637,9 +640,9 @@ func TestDefaults(t *testing.T) {
 	if !strings.Contains(rec.Body.String(), `"emailDefault":true`) {
 		t.Errorf("preferences: %s", rec.Body)
 	}
-	// Their own choices win.
+	// Their own choices win, and a policy replaces the defaults whole.
 	g.put("/api/notifications/preferences", `{"topics":{"auth-token/token-expiring":{"email":false}}}`, alice)
-	g.put("/api/notifications/groups/default/dev", `{"inbox":true,"minSeverity":"info","email":false}`, alice)
+	g.policy("dev", `{"group":"group:default/dev"}`)
 	g.send("auth-token", `{"to":["group:default/dev","user:default/alice"],"topic":"token-expiring","title":"Third","dedupeKey":"3"}`)
 	if n := len(g.deliveries("?channel=email")); n != 2 {
 		t.Errorf("choices did not win: %d", n)
@@ -657,7 +660,7 @@ func TestPreview(t *testing.T) {
 	}
 	g.core.groups = map[string][]string{"group:default/dev": {"user:default/alice"}}
 	g.core.groupEmails = map[string]string{"group:default/dev": "dev@example.com"}
-	g.put("/api/notifications/groups/default/dev", `{"inbox":true,"minSeverity":"info","email":true,"destinations":["webhook/ops"]}`, alice)
+	g.policy("dev", `{"group":"group:default/dev","routes":[{"to":"email"},{"to":"webhook/ops"}]}`)
 	g.send("auth-token", expiringTo(`"group:default/dev"`))
 	ids := map[string]string{}
 	for _, d := range g.deliveries("") {
@@ -739,5 +742,35 @@ func TestSilenceNotice(t *testing.T) {
 	silence(root, "global", "")
 	if got := notices(bob); len(got) != 1 {
 		t.Errorf("bob told of his own or everyone's: %v", got)
+	}
+}
+
+// TestDestinationGroups: a destination's channel says which groups may
+// route to it, so a group's policy cannot send to another team's endpoint.
+func TestDestinationGroups(t *testing.T) {
+	g := newRig(t)
+	g.core.channels = []fakeChannel{{plugin: "notify-webhook", id: "webhook", address: "destination",
+		destinations: []string{"default/ops", "default/all"}, allowed: map[string][]string{"default/ops": {"group:default/dev"}}}}
+	g.core.groups = map[string][]string{"group:default/dev": {"user:default/alice"}, "group:default/qa": {"user:default/carol"}}
+	// A destination without a namespace is in the policy's.
+	g.policy("qa", `{"group":"group:default/qa","routes":[{"to":"webhook/ops"},{"to":"webhook/default/all"}]}`)
+	g.policy("dev", `{"group":"group:default/dev","routes":[{"to":"webhook/ops"}]}`)
+	g.send("auth-token", expiringTo(`"group:default/qa","group:default/dev"`))
+	got := map[string]string{}
+	for _, d := range g.deliveries("") {
+		got[d["to"].(map[string]any)["ref"].(string)+" "+d["to"].(map[string]any)["destination"].(string)] = d["status"].(string) + " " + fmt.Sprint(d["error"])
+	}
+	want := map[string]string{
+		"group:default/qa default/ops":  "failed group:default/qa may not use webhook/default/ops: it is another group's",
+		"group:default/qa default/all":  "pending <nil>",
+		"group:default/dev default/ops": "pending <nil>",
+	}
+	if !maps.Equal(got, want) {
+		t.Errorf("deliveries %v", got)
+	}
+	// The settings page says what is wrong.
+	rec := g.do("GET", "/api/notifications/groups", "", &who{sub: "user:default/carol", groups: []string{"group:default/qa"}}, nil)
+	if !strings.Contains(rec.Body.String(), "route to webhook/ops: group:default/qa may not use webhook/default/ops") {
+		t.Errorf("problems: %s", rec.Body)
 	}
 }
