@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -55,6 +56,10 @@ type fakeCore struct {
 	// nobody providing it.
 	notes    []map[string]any
 	noNotify bool
+	// refuse are the answers, "<status> <Retry-After>", notify.v1 gives
+	// before it takes one; slept are the waits before trying again.
+	refuse []string
+	slept  []time.Duration
 }
 
 func newFakeCore(t *testing.T, pub ed25519.PublicKey) *fakeCore {
@@ -118,6 +123,17 @@ func newFakeCore(t *testing.T, pub ed25519.PublicKey) *fakeCore {
 			if f.noNotify {
 				w.WriteHeader(http.StatusNotFound)
 				w.Write([]byte(`{"error":{"code":"capability_not_found","message":"none"}}`))
+				return
+			}
+			if len(f.refuse) > 0 {
+				status, after, _ := strings.Cut(f.refuse[0], " ")
+				f.refuse = f.refuse[1:]
+				if after != "" {
+					w.Header().Set("Retry-After", after)
+				}
+				code, _ := strconv.Atoi(status)
+				w.WriteHeader(code)
+				w.Write([]byte(`{"error":{"code":"unavailable","message":"x"}}`))
 				return
 			}
 			var n map[string]any
@@ -190,6 +206,7 @@ func newRig(t *testing.T) *rig {
 	core.sign = func(w who) string { w.stale = true; return g.identity(w) }
 	clock := func() time.Time { return g.now }
 	s.now, s.store.now = clock, clock
+	s.sleep = func(d time.Duration) { core.mu.Lock(); core.slept = append(core.slept, d); core.mu.Unlock() }
 	if err := s.applyConfig([]byte(`{}`)); err != nil {
 		t.Fatal(err)
 	}

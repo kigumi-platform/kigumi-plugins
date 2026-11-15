@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -193,5 +194,36 @@ func TestNotifyConfig(t *testing.T) {
 	c, err := parseConfig([]byte(`{"notify":{"expiryWarningDays":[1,14,3]}}`))
 	if err != nil || len(c.Notify.ExpiryWarningDays) != 3 || c.Notify.ExpiryWarningDays[0] != 14 || c.Notify.ExpiryWarningDays[2] != 1 || !c.Notify.Created {
 		t.Errorf("sorted: %+v %v", c, err)
+	}
+}
+
+// TestNotifyRetried checks that a notification notify.v1 answers 503 or
+// 429 for, such as while it waits for the catalog after starting, is tried
+// again after Retry-After, for notifyRetryFor in all, and another failure
+// is not.
+func TestNotifyRetried(t *testing.T) {
+	for _, tt := range []struct {
+		name   string
+		refuse []string
+		notes  int
+		slept  []time.Duration
+	}{
+		{"retried", []string{"503 7", "429 2"}, 1, []time.Duration{7 * time.Second, 2 * time.Second}},
+		{"default and longest wait", []string{"503", "503 9999", "503 0"}, 1, []time.Duration{notifyRetryAfter, maxRetryAfter, notifyRetryAfter}},
+		{"gives up", []string{"503 60", "503 60", "503 60", "503 60"}, 0, []time.Duration{time.Minute, time.Minute, time.Minute}},
+		{"not retried", []string{"400"}, 0, nil},
+	} {
+		g := accountRig(t)
+		g.core.mu.Lock()
+		g.core.refuse = tt.refuse
+		g.core.mu.Unlock()
+		g.create(alice, `{"name":"deploy","account":"`+botSub+`"}`)
+		n := g.sent()
+		g.core.mu.Lock()
+		slept := g.core.slept
+		g.core.mu.Unlock()
+		if len(n) != tt.notes || !slices.Equal(slept, tt.slept) {
+			t.Errorf("%s: %d sent after waiting %v, want %d after %v", tt.name, len(n), slept, tt.notes, tt.slept)
+		}
 	}
 }

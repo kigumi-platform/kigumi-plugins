@@ -28,6 +28,14 @@ const (
 	expiryCheckEvery = 15 * time.Minute
 	firstExpiryCheck = time.Minute
 	notifyTimeout    = 10 * time.Second
+	// notifyRetryFor is how long, waited in all, a notification notify.v1
+	// answers 503 or 429 for is tried again: longer than it holds sends
+	// while the catalog has not read every source after it starts.
+	notifyRetryFor = 3 * time.Minute
+	// notifyRetryAfter is the wait without a Retry-After; maxRetryAfter the
+	// longest one believed.
+	notifyRetryAfter = 5 * time.Second
+	maxRetryAfter    = time.Minute
 )
 
 // topics are the manifest's notifications.
@@ -78,17 +86,47 @@ func whose(r record) string {
 }
 
 // send delivers n in the background: requests do not wait on the
-// notifications plugin, and a failure is only logged.
+// notifications plugin. One it answers 503 or 429 for is tried again after
+// Retry-After, for notifyRetryFor in all; another failure is only logged.
 func (s *server) send(n notice) {
 	s.sending.Add(1)
 	go func() {
 		defer s.sending.Done()
-		ctx, cancel := context.WithTimeout(context.Background(), notifyTimeout)
-		defer cancel()
-		if err := s.deliver(ctx, n); err != nil && !errors.Is(err, errNoNotify) {
-			slog.Warn("cannot send a notification", "topic", n.topic, "owner", n.owner, "err", err)
+		for waited := time.Duration(0); ; {
+			ctx, cancel := context.WithTimeout(context.Background(), notifyTimeout)
+			err := s.deliver(ctx, n)
+			cancel()
+			var later *retryLater
+			if errors.As(err, &later) && waited+later.after <= notifyRetryFor {
+				waited += later.after
+				s.sleep(later.after)
+				continue
+			}
+			if err != nil && !errors.Is(err, errNoNotify) {
+				slog.Warn("cannot send a notification", "topic", n.topic, "owner", n.owner, "err", err)
+			}
+			return
 		}
 	}()
+}
+
+// retryLater is an answer to try again after: 503 or 429.
+type retryLater struct {
+	err   error
+	after time.Duration
+}
+
+func (e *retryLater) Error() string { return e.err.Error() }
+func (e *retryLater) Unwrap() error { return e.err }
+
+// retryAfter reads a Retry-After of seconds, notifyRetryAfter without one,
+// and at most maxRetryAfter.
+func retryAfter(h http.Header) time.Duration {
+	n, err := strconv.Atoi(h.Get("Retry-After"))
+	if err != nil || n < 1 {
+		return notifyRetryAfter
+	}
+	return min(time.Duration(n)*time.Second, maxRetryAfter)
 }
 
 // deliver sends n through notify.v1. A user's tokens go to the user; a
@@ -141,7 +179,11 @@ func (s *server) deliver(ctx context.Context, n notice) error {
 	if resp.StatusCode == http.StatusNotFound && e.Error.Code == "capability_not_found" {
 		return errNoNotify
 	}
-	return fmt.Errorf("%s: status %d %s %s", notifyPath, resp.StatusCode, e.Error.Code, e.Error.Message)
+	err = fmt.Errorf("%s: status %d %s %s", notifyPath, resp.StatusCode, e.Error.Code, e.Error.Message)
+	if resp.StatusCode == http.StatusServiceUnavailable || resp.StatusCode == http.StatusTooManyRequests {
+		return &retryLater{err, retryAfter(resp.Header)}
+	}
+	return err
 }
 
 // mount answers where core mounts this plugin, for links to its pages.

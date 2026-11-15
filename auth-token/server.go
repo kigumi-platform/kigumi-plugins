@@ -78,6 +78,7 @@ type server struct {
 
 	// sending counts notifications on their way, so tests can wait.
 	sending sync.WaitGroup
+	sleep   func(time.Duration) // waits before trying a notification again
 
 	mu      sync.RWMutex
 	cfg     *config // nil until configured
@@ -103,6 +104,7 @@ func newServer(name, token, dataDir, core string) (*server, error) {
 		core:     core,
 		client:   client,
 		now:      time.Now,
+		sleep:    time.Sleep,
 	}
 	s.mux = http.NewServeMux()
 	s.mux.HandleFunc("GET /_kigumi/manifest", s.handleManifest)
