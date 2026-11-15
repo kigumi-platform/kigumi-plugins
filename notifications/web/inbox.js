@@ -95,8 +95,11 @@ function row(n) {
   const from = [n.topicTitle || n.topic, n.plugin, viaGroup(n) ? `to ${groupName(viaGroup(n))}` : null].filter(Boolean).join(" · ");
   const open = n.link ? el("button", { type: "button", class: "secondary", onclick: () => go(n) }, "Open") : null;
   const read = n.read ? null : el("button", { type: "button", class: "secondary", onclick: () => markRead([n.id]) }, "Mark read");
-  // Silence similar ones: a silence for this sender, topic and labels.
-  const similar = new URLSearchParams({ plugin: n.plugin, topic: n.topic });
+  // Silence ones like it: a matcher for each thing it has, so a silence
+  // made unchanged is narrow (a more severe one, or one sent another way,
+  // still comes); removing matchers widens it.
+  const similar = new URLSearchParams({ plugin: n.plugin, topic: n.topic, severity: n.severity });
+  if (viaGroup(n)) similar.set("group", viaGroup(n));
   for (const [k, v] of Object.entries(n.labels ?? {})) similar.set(`label.${k}`, v);
   const silence = el("button", { type: "button", class: "secondary", title: "Silence notifications like this",
     onclick: () => location.assign(`${PREFIX}/silences/?${similar}`) }, "Silence");
