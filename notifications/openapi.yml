@@ -472,7 +472,7 @@ components:
       allOf:
         - $ref: "#/components/schemas/Filter"
         - type: object
-          required: [group, inbox, minSeverity, topics, match, routes]
+          required: [group, inbox, minSeverity, topics, match, routes, mute]
           properties:
             ref: { type: string, description: "The NotificationPolicy's ref; absent for the defaults." }
             group: { type: string }
@@ -487,6 +487,19 @@ components:
                     required: [to]
                     properties:
                       to: { type: string, description: '`email`, the group''s own address, or `<channel>/<destination>` such as `webhook/dev-pager`.' }
+                      activeDuring: { type: array, items: { type: string }, description: 'When set, the schedules (full refs, `schedule:<namespace>/<name>`) the route sends during, any of them active; one that cannot be used counts as active.' }
+                      activeNow: { type: boolean, description: For a route with activeDuring, whether it sends now. }
+            mute:
+              type: array
+              description: The group's recurring silences, held back while any of their schedules is active; never a required topic.
+              items:
+                type: object
+                required: [during, match, comment, activeNow]
+                properties:
+                  during: { type: array, items: { type: string }, description: 'The schedules, as full refs; one that cannot be used mutes nothing.' }
+                  match: { type: array, items: { $ref: "#/components/schemas/Matcher" }, description: 'Every matcher must match for it to be held back; names are `plugin`, `topic`, `severity`, `channel` and `label.<key>`.' }
+                  comment: { type: string, description: Why. }
+                  activeNow: { type: boolean, description: Whether it mutes now. }
             problems: { type: array, items: { type: string }, description: "What is wrong with it, such as a route to another group's webhook." }
     GroupItem:
       type: object
@@ -553,6 +566,7 @@ components:
             required: { type: boolean }
         status: { type: string, enum: [pending, sent, failed, silenced] }
         silence: { type: string, description: The silence that held it back. }
+        mute: { type: string, description: 'The group''s mute that held it back, as `<policy ref> mute[<index>]`.' }
         route: { type: string, description: 'For a group, the route that sent it: `<policy ref> to <route''s to>`, or `groupDefaults to email`.' }
         attempts: { type: integer }
         nextAttemptAt: { type: string, format: date-time }

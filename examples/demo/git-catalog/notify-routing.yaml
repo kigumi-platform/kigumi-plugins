@@ -32,7 +32,13 @@ spec:
   routes:
     - to: email                   # the team's profile.email, to mailsink
       minSeverity: warning
-    - to: webhook/dev-chat        # every workflow failure and recovery
+    - to: webhook/dev-chat        # workflow failures and recoveries, in business hours
       topics: [workflow-dagu/run-failed, workflow-dagu/run-recovered]
+      activeDuring: [business-hours]   # schedules.yaml
     - to: webhook/dev-pager       # anything that is at least a warning pages
       minSeverity: warning
+  mute:
+    - during: [jp-holidays]       # schedules.yaml; danger still gets through
+      match:
+        - {name: severity, op: "!=", value: danger}
+      comment: Public holidays; only danger reaches the team

@@ -31,8 +31,11 @@ type sent struct {
 //   - A required topic reaches everyone's inbox and own email whatever
 //     they chose; only a global silence holds it back.
 //   - Each named group's routes go out when the group takes it, every
-//     route that matches, once each: to its email or a destination, such
-//     as its webhook (see policy.go).
+//     route that matches and is active (activeDuring), once each: to its
+//     email or a destination, such as its webhook (see policy.go).
+//   - A group's mutes hold back, while their schedules are active, what
+//     matches of what reaches people through the group and of its routes,
+//     as the group's silences do; never a required topic.
 func (s *server) route(ctx context.Context, to []recipient, n sent, cfg *config) (int, error) {
 	now := s.now().UTC()
 	key := n.Plugin + "/" + n.Topic.ID
@@ -59,37 +62,50 @@ func (s *server) route(ctx context.Context, to []recipient, n sent, cfg *config)
 	}
 	var ds []*delivery
 	viaRoute := ""
-	record := func(ch channel, chID string, addr address, why reason, silence, failed string) {
+	record := func(ch channel, chID string, addr address, why reason, h held, failed string) {
 		d := &delivery{ID: newID(), Channel: chID, Provider: ch.Plugin, To: addr, Payload: pay(why),
 			Status: statusPending, Created: now, Updated: now, Route: viaRoute}
 		switch {
-		case silence != "":
-			d.Status, d.Silence = statusSilenced, silence
+		case h.silence != "" || h.mute != "":
+			d.Status, d.Silence, d.Mute = statusSilenced, h.silence, h.mute
 		case failed != "":
 			d.Status, d.Error = statusFailed, failed
 		}
 		ds = append(ds, d)
 	}
 	chs := sync.OnceValue(func() []channel { return s.channels.all(ctx) })
+	sched := s.schedules.lookup(ctx)
+	// holder is what holds back d, sent through group g when g is not nil:
+	// a silence first, then one of g's mutes.
+	holder := func(d *subject, g *policy) held {
+		if id := s.silences.matching(d, now); id != "" {
+			return held{silence: id}
+		}
+		if g != nil {
+			return held{mute: g.muting(d, now, sched)}
+		}
+		return held{}
+	}
 
 	var inbox []inboxCopy
 	for _, r := range to {
 		p, _ := s.prefs.get(r.User)
 		var chosen *reason
-		held := ""
+		var hold held
 		for i, why := range r.Reasons {
 			via := ""
+			var g *policy
 			want := n.Required || p.inbox(key)
 			if why.Type == reasonGroup {
 				via = why.Ref
-				g := groupOf(why.Ref)
+				g = groupOf(why.Ref)
 				want = n.Required || want && g.Inbox && g.takes(subj(channelInbox, r.User, via)) && p.groupInbox(why.Ref, key)
 			}
 			if !want {
 				continue
 			}
-			if id := s.silences.matching(subj(channelInbox, r.User, via), now); id != "" {
-				held = id
+			if h := holder(subj(channelInbox, r.User, via), g); h.any() {
+				hold = h
 				continue
 			}
 			chosen = &r.Reasons[i]
@@ -98,8 +114,8 @@ func (s *server) route(ctx context.Context, to []recipient, n sent, cfg *config)
 		switch {
 		case chosen != nil:
 			inbox = append(inbox, inboxCopy{r.User, *chosen})
-		case held != "":
-			record(channel{}, channelInbox, address{Ref: r.User}, r.Reasons[0], held, "")
+		case hold.any():
+			record(channel{}, channelInbox, address{Ref: r.User}, r.Reasons[0], hold, "")
 		}
 
 		direct := r.Reasons[0].Type == reasonDirect
@@ -111,20 +127,20 @@ func (s *server) route(ctx context.Context, to []recipient, n sent, cfg *config)
 			continue
 		}
 		why := r.Reasons[0]
-		if id := s.silences.matching(subj(ch.ID, r.User, ""), now); id != "" {
-			record(ch, ch.ID, address{Ref: r.User}, why, id, "")
+		if h := holder(subj(ch.ID, r.User, ""), nil); h.any() {
+			record(ch, ch.ID, address{Ref: r.User}, why, h, "")
 			continue
 		}
 		u, err := s.people.get(ctx, r.User)
 		switch {
 		case err != nil:
 			slog.Warn("cannot look up a person's email address", "user", r.User, "err", err)
-			record(ch, ch.ID, address{Ref: r.User}, why, "", "cannot look up their email address: "+err.Error())
+			record(ch, ch.ID, address{Ref: r.User}, why, held{}, "cannot look up their email address: "+err.Error())
 		case u.Email != "":
-			record(ch, ch.ID, address{Ref: r.User, Name: u.Name, Email: u.Email}, why, "", "")
+			record(ch, ch.ID, address{Ref: r.User, Name: u.Name, Email: u.Email}, why, held{}, "")
 		case !n.Required:
 			// They asked for email, but the catalog has no address for them.
-			record(ch, ch.ID, address{Ref: r.User, Name: u.Name}, why, "", "the catalog has no email address for them (profile.email)")
+			record(ch, ch.ID, address{Ref: r.User, Name: u.Name}, why, held{}, "the catalog has no email address for them (profile.email)")
 		}
 	}
 
@@ -138,19 +154,22 @@ func (s *server) route(ctx context.Context, to []recipient, n sent, cfg *config)
 		for i := range p.Routes {
 			rt := &p.Routes[i]
 			viaRoute = cmpOr(p.Ref, "groupDefaults") + " to " + rt.To
+			if !rt.activeAt(now, sched) {
+				continue
+			}
 			if rt.To == routeEmail {
 				ch, ok := byAddress(chs(), "email")
 				if !ok || sent[ch.ID] || !rt.matches(subj(ch.ID, g.Ref, g.Ref)) {
 					continue
 				}
 				sent[ch.ID] = true
-				switch id := s.silences.matching(subj(ch.ID, g.Ref, g.Ref), now); {
-				case id != "":
-					record(ch, ch.ID, address{Ref: g.Ref, Name: g.Name}, why, id, "")
+				switch h := holder(subj(ch.ID, g.Ref, g.Ref), p); {
+				case h.any():
+					record(ch, ch.ID, address{Ref: g.Ref, Name: g.Name}, why, h, "")
 				case g.Email == "":
-					record(ch, ch.ID, address{Ref: g.Ref, Name: g.Name}, why, "", "the catalog has no email address for the group (profile.email)")
+					record(ch, ch.ID, address{Ref: g.Ref, Name: g.Name}, why, held{}, "the catalog has no email address for the group (profile.email)")
 				default:
-					record(ch, ch.ID, address{Ref: g.Ref, Name: g.Name, Email: g.Email}, why, "", "")
+					record(ch, ch.ID, address{Ref: g.Ref, Name: g.Name, Email: g.Email}, why, held{}, "")
 				}
 				continue
 			}
@@ -160,13 +179,13 @@ func (s *server) route(ctx context.Context, to []recipient, n sent, cfg *config)
 				continue
 			}
 			sent[chID+"/"+dest] = true
-			switch id := s.silences.matching(subj(chID, g.Ref, g.Ref), now); {
+			switch h := holder(subj(chID, g.Ref, g.Ref), p); {
 			case err != nil:
-				record(ch, chID, addr, why, "", err.Error())
-			case id != "":
-				record(ch, chID, addr, why, id, "")
+				record(ch, chID, addr, why, held{}, err.Error())
+			case h.any():
+				record(ch, chID, addr, why, h, "")
 			default:
-				record(ch, chID, addr, why, "", "")
+				record(ch, chID, addr, why, held{}, "")
 			}
 		}
 		viaRoute = ""
@@ -182,6 +201,12 @@ func (s *server) route(ctx context.Context, to []recipient, n sent, cfg *config)
 	}
 	return len(inbox), nil
 }
+
+// held is what holds a delivery back: a silence, by id, or a group's
+// mute, as policy.muting names it.
+type held struct{ silence, mute string }
+
+func (h held) any() bool { return h.silence != "" || h.mute != "" }
 
 func channelByID(chs []channel, id string) (channel, bool) {
 	for _, ch := range chs {

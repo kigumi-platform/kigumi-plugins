@@ -52,7 +52,63 @@ properties:
         minSeverity: { $ref: "#/$defs/severity" }
         topics: { $ref: "#/$defs/topics" }
         match: { $ref: "#/$defs/match" }
+        activeDuring:
+          description: >
+            When set, the route sends only while any of these schedules is
+            active, such as business hours; required topics too. A schedule
+            the catalog does not have, or cannot use, counts as active, so
+            nothing is lost to a mistake.
+          $ref: "#/$defs/schedules"
+  mute:
+    description: >
+      Recurring silences, scoped to the group: while any schedule of
+      `during` is active, what matches is held back from members' inboxes
+      through the group and from its routes, as a silence of the group's
+      would. Required topics are never held back. A schedule the catalog
+      does not have, or cannot use, mutes nothing.
+    type: array
+    maxItems: 20
+    items:
+      type: object
+      additionalProperties: false
+      required: [during, comment]
+      properties:
+        during:
+          description: The schedules it mutes during, such as `jp-holidays` or `schedule:ops/maintenance`.
+          $ref: "#/$defs/schedules"
+        match:
+          description: Every matcher must match for it to be held back; without any, everything is. Matchers may also compare `channel`, such as `inbox`, `email` or `webhook`.
+          $ref: "#/$defs/muteMatch"
+        comment:
+          description: Why, for whoever finds a notification held back.
+          type: string
+          minLength: 1
+          maxLength: 500
 $defs:
+  schedules:
+    type: array
+    minItems: 1
+    maxItems: 10
+    items:
+      type: string
+      pattern: "^\\s*(schedule:)?([A-Za-z0-9]([A-Za-z0-9._-]{0,62}[A-Za-z0-9])?/)?[A-Za-z0-9]([A-Za-z0-9._-]{0,62}[A-Za-z0-9])?\\s*$"
+  muteMatch:
+    type: array
+    maxItems: 20
+    items:
+      type: object
+      additionalProperties: false
+      required: [name, op, value]
+      properties:
+        name:
+          description: What to compare, `plugin`, `topic`, `severity`, `channel` or `label.<key>`.
+          type: string
+          pattern: "^(plugin|topic|severity|channel|label\\.[a-z][a-z0-9.-]{0,62})$"
+        op:
+          description: "`=~` and `!~` take a regular expression matching the whole value."
+          type: string
+          enum: ["=", "!=", "=~", "!~"]
+        value: { type: string, maxLength: 200 }
   severity:
     type: string
     enum: [info, warning, danger]

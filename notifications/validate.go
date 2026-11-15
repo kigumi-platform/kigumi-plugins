@@ -58,9 +58,10 @@ func (s *server) handleValidate(w http.ResponseWriter, r *http.Request) {
 }
 
 // validatePolicy answers what the hub would do otherwise than p says: a
-// second policy for its group, which is ignored, and routes that cannot
-// send. A destination the hub does not know may come with the same change,
-// so in a check it is a warning.
+// second policy for its group, which is ignored, routes that cannot send,
+// and schedules its mutes and routes name that cannot be used. A
+// destination or schedule the hub does not know may come with the same
+// change, so in a check it is a warning.
 func (s *server) validatePolicy(r *http.Request, p *policy, chs []channel, email, check bool) []validationProblem {
 	var out []validationProblem
 	if first := s.policies.of(r.Context(), p.Group); first != nil && first.Ref != p.Ref {
@@ -73,6 +74,13 @@ func (s *server) validatePolicy(r *http.Request, p *policy, chs []channel, email
 			sev = "warning"
 		}
 		out = append(out, validationProblem{Severity: sev, Field: fmt.Sprintf("spec.routes[%d].to", rp.index), Message: rp.err.Error() + ", so nothing is sent this way"})
+	}
+	for _, sp := range p.scheduleProblems(s.schedules.lookup(r.Context())) {
+		sev := "error"
+		if check && errors.Is(sp.err, errNoSchedule) {
+			sev = "warning"
+		}
+		out = append(out, validationProblem{Severity: sev, Field: sp.field, Message: sp.message()})
 	}
 	return out
 }

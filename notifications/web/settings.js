@@ -1,7 +1,7 @@
 // The settings page: the viewer's choices per topic and per group, and
 // how the groups they are in are routed; under /admin/, only every group's
 // NotificationPolicy. Routing is catalog code, so it is only shown here.
-import { $, ADMIN, api, el, refName, shell, tabs } from "./common.js";
+import { $, ADMIN, api, catalogHref, el, refName, shell, tabs } from "./common.js";
 
 const SEVERITY = { info: "Info", warning: "Warning", danger: "Danger" };
 
@@ -83,11 +83,6 @@ function drawMine(groups) {
     }));
   }
   
-  // catalogHref is the catalog's page of the entity ref names.
-  const catalogHref = (ref) => {
-    const [kind, rest] = ref.split(":");
-    return `/catalog/${kind}/${rest}`;
-  };
   
   const severityText = (min) => (min && min !== "info" ? `${SEVERITY[min] ?? min} and above` : null);
   
@@ -115,8 +110,15 @@ function drawMine(groups) {
     return { channel: c?.title || id, title: d?.title || name, href: d?.source ? catalogHref(d.source) : null, name: d?.title ? name : null };
   }
   
+  // scheduleLinks are schedules, each linked to its catalog page, with
+  // whether what they govern applies now.
+  function scheduleLinks(refs, now, on, off) {
+    return [...refs.flatMap((ref, i) => [i ? ", " : null, el("a", { href: catalogHref(ref) }, refName(ref))]),
+      " ", el("span", { class: `k-badge now ${now ? "k-tone-ok" : ""}` }, now ? on : off)];
+  }
+
   // routesTable draws a policy's routes. They have no order: every one
-  // that matches sends.
+  // that matches, and is active, sends.
   function routesTable(item) {
     return el("table", { class: "routes" },
       el("thead", {}, el("tr", {}, el("th", {}, "Channel"), el("th", {}, "Destination"), el("th", {}, "When"))),
@@ -124,8 +126,20 @@ function drawMine(groups) {
         const t = routeTarget(r.to, item);
         return el("tr", {}, el("td", {}, t.channel),
           el("td", {}, t.href ? el("a", { href: t.href }, t.title) : t.title, t.name ? el("div", { class: "k-muted sub" }, t.name) : null),
-          el("td", {}, filterText(r)));
+          el("td", {}, filterText(r), r.activeDuring?.length
+            ? el("div", { class: "sub" }, "during ", scheduleLinks(r.activeDuring, r.activeNow, "active now", "not now")) : null));
       })));
+  }
+
+  // muteTable draws a policy's mutes: what each holds back, while which
+  // schedules, and why.
+  function muteTable(p) {
+    return el("table", { class: "routes mutes" },
+      el("thead", {}, el("tr", {}, el("th", {}, "Muted during"), el("th", {}, "What"), el("th", {}, "Why"))),
+      el("tbody", {}, p.mute.map((m) => el("tr", {},
+        el("td", {}, scheduleLinks(m.during, m.activeNow, "muting now", "not now")),
+        el("td", {}, filterText(m, "Everything but required topics")),
+        el("td", {}, m.comment)))));
   }
   
   // drawGroups draws how each group is routed. Routing is code, a
@@ -151,7 +165,8 @@ function drawMine(groups) {
         el("dt", {}, "Inboxes"), el("dd", {}, p.inbox ? "Each member gets it" : "Off"),
         el("dt", {}, "Receives"), el("dd", {}, filterText(p, "All notifications")),
         p.routes.length ? null : [el("dt", {}, "Routes"), el("dd", {}, "None")]),
-      p.routes.length ? routesTable(item) : null);
+      p.routes.length ? routesTable(item) : null,
+      p.mute?.length ? muteTable(p) : null);
   }));
 }
 

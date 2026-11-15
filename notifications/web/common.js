@@ -73,6 +73,12 @@ export function matchersOf(n) {
   return out;
 }
 
+// catalogHref is the catalog's page of the entity ref names.
+export const catalogHref = (ref) => {
+  const [kind, rest] = ref.split(":");
+  return `/catalog/${kind}/${rest}`;
+};
+
 export const refName = (ref) => ref.replace(/^[a-z.]+:default\//, "").replace(/^[a-z.]+:/, "");
 
 // ADMIN is whether this is an administrator's page, under /admin/: the

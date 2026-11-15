@@ -78,6 +78,7 @@ type server struct {
 	silences   *silences
 	prefs      *jsonMap[prefs]
 	policies   *policyCache
+	schedules  *scheduleCache
 	deliveries *deliveryLog
 	channels   *channelCache
 	people     *peopleCache
@@ -128,6 +129,7 @@ func newServer(name, token, dataDir, core, baseURL string) (*server, error) {
 	}
 	s.channels = &channelCache{s: s}
 	s.policies = &policyCache{s: s}
+	s.schedules = &scheduleCache{s: s}
 	s.people = &peopleCache{s: s}
 	s.topics = &topicCache{s: s}
 	s.limiter = &limiter{buckets: map[string]*bucket{}}

@@ -1,6 +1,6 @@
 // The delivery record: each delivery, how it went, and trying a failed one
 // again. The viewer's own and their groups', or under /admin/ everyone's.
-import { $, ADMIN, PREFIX, api, el, refName, shell, tabs, time } from "./common.js";
+import { $, ADMIN, PREFIX, api, catalogHref, el, refName, shell, tabs, time } from "./common.js";
 
 const RELATION = { self: "you", group: "your team" };
 const STATUS = { pending: ["Pending", "k-tone-info"], sent: ["Sent", "k-tone-ok"], failed: ["Failed", "k-tone-danger"], silenced: ["Silenced", ""] };
@@ -31,6 +31,10 @@ function status(d) {
   case "failed":
     return [badge, error];
   case "silenced":
+    if (d.mute) {
+      return [el("span", { class: `k-badge ${tone}`, title: "Held back by the group's mute" }, label),
+        el("div", { class: "sub k-muted" }, el("a", { href: catalogHref(d.mute.split(" ")[0]) }, "by the group's mute"))];
+    }
     return [el("span", { class: `k-badge ${tone}`, title: "Held back by a silence" }, label),
       el("div", { class: "sub k-muted" }, el("a", { href: `${PREFIX}/silences/` }, "by a silence"))];
   }
@@ -68,6 +72,7 @@ function card(d, m) {
     item("Server reply", d.message || d.error),
     item("Next try", d.status === "pending" && d.nextAttemptAt ? time(d.nextAttemptAt) : null),
     item("Silenced by", d.silence ? el("a", { href: `${PREFIX}/silences/` }, d.silence) : null),
+    item("Muted by", d.mute ? el("a", { href: catalogHref(d.mute.split(" ")[0]) }, d.mute) : null),
     item("Recorded", time(d.createdAt), d.updatedAt !== d.createdAt ? [", changed ", time(d.updatedAt)] : null),
     item("Delivery", el("code", {}, d.id)));
   return el("article", { class: `mail ${!m || m.kind === "email" ? "email" : "other"}`, "aria-label": "The message as sent" },

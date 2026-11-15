@@ -236,11 +236,12 @@ func (s *server) listGroups(w http.ResponseWriter, r *http.Request, v viewer) {
 	_, email := byAddress(chs, "email")
 	have := byGroup(ps)
 	items := []groupItem{}
+	sched := s.schedules.lookup(r.Context())
+	now := s.now()
 	add := func(ref string, p *policy) {
-		cp := *p
-		cp.Problems = slices.Clone(p.Problems)
-		cp.problems(chs, email)
-		item := groupItem{Ref: ref, Policy: &cp, CanSilence: v.canSilenceGroup(ref)}
+		cp := p.withNow(now, sched)
+		cp.problems(chs, email, sched)
+		item := groupItem{Ref: ref, Policy: cp, CanSilence: v.canSilenceGroup(ref)}
 		if slices.ContainsFunc(cp.Routes, func(rt route) bool { return rt.To == routeEmail }) {
 			item.Email = s.groupEmail(r.Context(), ref, v.raw)
 		}

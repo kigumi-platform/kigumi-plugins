@@ -34,6 +34,14 @@ spec:
       minSeverity: danger
       match:
         - {name: label.env, op: "=", value: prod}
+    - to: webhook/dev-pager    # out of hours, warnings page too
+      minSeverity: warning
+      activeDuring: [out-of-hours]
+  mute:
+    - during: [jp-holidays]    # Schedule entities, by ref
+      match:
+        - {name: severity, op: "!=", value: danger}
+      comment: Holidays; only danger gets through
 ```
 
 | Field | Default | What it does |
@@ -43,15 +51,20 @@ spec:
 | `minSeverity` | `info` | Less severe is left out on every channel. |
 | `topics` | all | When set, the only topics (`<plugin>/<topic>`) the group takes. |
 | `match` | | Matchers that must all match, as in a [silence](using.md#what-it-matches-matchers), on `plugin`, `topic`, `severity` and `label.<key>`. |
-| `routes` | none | Where it goes besides inboxes, at most 20. Each has `to` and its own `minSeverity`, `topics` and `match`. |
+| `routes` | none | Where it goes besides inboxes, at most 20. Each has `to` and its own `minSeverity`, `topics` and `match`, and may have `activeDuring`: schedules it sends during. |
+| `mute` | none | Recurring silences of the group's, at most 20: each holds back what its `match` matches while any schedule of `during` is active, and says why (`comment`). |
 
 - **Every matching route sends**, once each: a danger alert can go to the chat and the pager. Two routes to the same destination send once.
 - **Required topics** go on every route, whatever its filter or the policy's.
 - **Who may use a destination** is its channel's to say: a Webhook is its owner's and those it is `sharedWith`. A route to another group's, or to one that is gone, is a failed delivery with the reason, and shows as a problem on the settings page.
 - **A broken policy**, one the hub cannot read, such as a matcher on `recipient`, is ignored, and logged: the group has the defaults until it is fixed.
-- **Caught in review.** The hub checks policies for the catalog (`entity-validator.v1`) with the same code it routes with: a broken policy, a second one for a group, a route to a channel that is not installed, to a destination that does not exist or that the group may not use. The catalog shows these against the entity on its Problems page, and `kigumi catalog validate --server` fails on them before a change merges; there, a destination not known yet is only a warning, since it may come with the same change.
+- **Caught in review.** The hub checks policies for the catalog (`entity-validator.v1`) with the same code it routes with: a broken policy, a second one for a group, a route to a channel that is not installed, to a destination that does not exist or that the group may not use, a schedule that cannot be used. The catalog shows these against the entity on its Problems page, and `kigumi catalog validate --server` fails on them before a change merges; there, a destination or schedule not known yet is only a warning, since it may come with the same change.
+- **Schedules** are [`Schedule`](../../catalog/docs/kinds.md#schedule) entities, named by ref: `jp-holidays`, or `schedule:ops/maintenance` in another namespace. One schedule serves every policy that names it, so a team's holidays or business hours are written once.
+- **Mutes** hold back, while their schedules are active, what matches of what reaches members' inboxes through the group and of the group's routes, as a silence of the group's would; a mute's matchers may also name the `channel`, such as `email` or `webhook`. The delivery record says which mute held it back. A person named directly is not muted by their group. Required topics are never muted. A silence is for the one-off: an incident, a deploy; a mute is the rule, reviewed with the policy.
+- **`activeDuring`** sends a route only while one of its schedules is active, such as chat in business hours and the pager outside them; required topics too, since they go on every route that is active.
+- **A schedule that cannot be used**, one the catalog does not have or says is wrong, mutes nothing, and a route that names it sends at any time: nothing is lost to a mistake. It shows as a problem on the settings page and against the policy in the catalog.
 - **Each delivery records its route**, such as `notificationpolicy.notify.kigumi:default/dev to webhook/dev-pager`, under Details.
-- The hub reads policies every 30 seconds, so a merged change applies within a minute of the catalog having it.
+- The hub reads policies and schedules every 30 seconds, so a merged change applies within a minute of the catalog having it.
 
 The catalog loads the kind from this plugin's `schemas` directory with `extraKindSchemas`.
 
@@ -78,7 +91,7 @@ The catalog loads the kind from this plugin's `schemas` directory with `extraKin
 For each person or group a notification reaches, per channel:
 
 1. Required topic: deliver, unless a silence for everyone holds it back.
-2. The group's policy: inbox on, the policy takes it, and for each other channel a route that matches.
+2. The group's policy: inbox on, the policy takes it, and for each other channel a route that matches and is active.
 3. The person's choices: their topic choice, then their choice for that group.
-4. Silences: the person's, the group's and everyone's, each within its scope.
+4. Silences, the person's, the group's and everyone's, each within its scope; then the group's mutes.
 5. Deliver: the inbox at once; other channels through the [delivery record](administration.md#the-delivery-record).

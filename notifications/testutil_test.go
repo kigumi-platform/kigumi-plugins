@@ -64,6 +64,8 @@ type fakeCore struct {
 	// catalog that does not load the kind. policyAs is who asked for them.
 	policies []map[string]any
 	policyAs []string
+	// schedules are the catalog's Schedule entities.
+	schedules []map[string]any
 }
 
 type fakeChannel struct {
@@ -104,6 +106,8 @@ func newFakeCore(t *testing.T, pub ed25519.PublicKey) *fakeCore {
 				return
 			}
 			json.NewEncoder(w).Encode(map[string]any{"items": f.policies, "total": len(f.policies)})
+		case r.URL.Path == "/_kigumi/cap/catalog.v1/entities" && r.URL.Query().Get("kind") == scheduleKind:
+			json.NewEncoder(w).Encode(map[string]any{"items": orEmpty(f.schedules), "total": len(f.schedules)})
 		case r.URL.Path == topicsPath:
 			f.topicCalls++
 			json.NewEncoder(w).Encode(map[string]any{"items": f.topics})
@@ -321,6 +325,24 @@ func errCode(t *testing.T, rec *httptest.ResponseRecorder) string {
 	}
 	json.Unmarshal(rec.Body.Bytes(), &e)
 	return e.Error.Code
+}
+
+// schedule puts a Schedule named name in default into the catalog, with
+// spec as JSON, and makes the hub read the schedules again.
+func (g *rig) schedule(name, spec string) {
+	g.t.Helper()
+	var sp map[string]any
+	if err := json.Unmarshal([]byte(spec), &sp); err != nil {
+		g.t.Fatal(err)
+	}
+	g.core.mu.Lock()
+	g.core.schedules = slices.DeleteFunc(g.core.schedules, func(p map[string]any) bool { return p["metadata"].(map[string]any)["name"] == name })
+	g.core.schedules = append(g.core.schedules, map[string]any{"apiVersion": "kigumi/v1", "kind": "Schedule",
+		"metadata": map[string]any{"name": name, "namespace": "default"}, "spec": sp})
+	g.core.mu.Unlock()
+	g.s.schedules.mu.Lock()
+	g.s.schedules.byRef = nil
+	g.s.schedules.mu.Unlock()
 }
 
 // policy puts a NotificationPolicy named name in default into the catalog,
