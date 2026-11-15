@@ -27,6 +27,16 @@ properties:
     x-relation: feeds
     x-inverse-relation: fedBy
   size: { type: integer }
+  consumers:
+    type: array
+    items:
+      type: object
+      properties:
+        by:
+          $ref: "https://kigumi.sadman.xyz/schemas/catalog/entity.yml#/$defs/ref"
+          x-default-kind: group
+          x-relation: consumedBy
+          x-inverse-relation: consumes
 `
 
 const queueCatalog = `apiVersion: kigumi/v1
@@ -45,7 +55,7 @@ spec: {owner: dev, feeds: [q2]}
 apiVersion: queues.acme.com/v1
 kind: Queue
 metadata: {name: q2}
-spec: {owner: secret, size: 3}
+spec: {owner: secret, size: 3, consumers: [{by: dev}, {by: secret}]}
 ---
 apiVersion: kigumi/v1
 kind: Documentation
@@ -90,8 +100,8 @@ func TestExtraKindSchemas(t *testing.T) {
 	}
 	for ref, want := range map[string][]string{
 		"queue.queues.acme.com:default/q1": {"documentedBy=documentation:default/d", "feeds=queue.queues.acme.com:default/q2", "ownedBy=group:default/dev"},
-		"queue.queues.acme.com:default/q2": {"fedBy=queue.queues.acme.com:default/q1", "ownedBy=group:default/secret"},
-		"group:default/dev":                {"ownerOf=queue.queues.acme.com:default/q1"},
+		"queue.queues.acme.com:default/q2": {"consumedBy=group:default/dev", "consumedBy=group:default/secret", "fedBy=queue.queues.acme.com:default/q1", "ownedBy=group:default/secret"},
+		"group:default/dev":                {"consumes=queue.queues.acme.com:default/q2", "ownerOf=queue.queues.acme.com:default/q1"},
 	} {
 		got := relationsOf(get(ref))
 		slices.Sort(got)
@@ -133,6 +143,17 @@ func TestExtraKindRefsRedacted(t *testing.T) {
 	}
 	if e.Spec["size"] != float64(3) {
 		t.Errorf("spec.size = %v, want it kept", e.Spec["size"])
+	}
+	// Ref fields at depth too: each item keeps the refs the user may read.
+	if c, _ := json.Marshal(e.Spec["consumers"]); string(c) != `[{"by":"group:default/dev"},{}]` {
+		t.Errorf("spec.consumers = %s", c)
+	}
+	if !slices.Contains(e.Relations, Relation{"consumedBy", "group:default/dev"}) {
+		t.Errorf("relations %v", e.Relations)
+	}
+	rec = userCall(s, "/_kigumi/cap/catalog.v1/entities/group/default/dev")
+	if !strings.Contains(rec.Body.String(), `{"type":"consumes","targetRef":"queue.queues.acme.com:default/q2"}`) {
+		t.Errorf("the inverse relation of a ref at depth: %s", rec.Body)
 	}
 }
 
@@ -218,7 +239,7 @@ func TestListKinds(t *testing.T) {
 	if q.BuiltIn || q.Name != "Queue" || q.Group != "queues.acme.com" || len(q.Versions) != 1 || q.Versions[0].APIVersion != "queues.acme.com/v1" {
 		t.Fatalf("Queue %+v", q)
 	}
-	if f := q.Versions[0].RefFields; len(f) != 2 || !f[1].List || f[1].AllowedKinds != nil || f[1].DefaultKind != "queue.queues.acme.com" {
+	if f := q.Versions[0].RefFields; len(f) != 3 || !f[1].List || f[1].AllowedKinds != nil || f[1].DefaultKind != "queue.queues.acme.com" || f[2].Name != "consumers[].by" || f[2].List {
 		t.Errorf("Queue fields %+v", f)
 	}
 }

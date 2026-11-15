@@ -277,7 +277,7 @@ func (rs *readSet) redact(x *index, e *Entity) *Entity {
 			kept = append(kept, rel)
 		}
 	}
-	spec := redactSpec(e, x.kinds.Fields(e.APIVersion, e.Kind), hidden)
+	spec := catalogspec.RedactRefs(e.Spec, x.kinds.Fields(e.APIVersion, e.Kind), hidden)
 	if kept == nil && spec == nil {
 		return e
 	}
@@ -289,51 +289,6 @@ func (rs *readSet) redact(x *index, e *Entity) *Entity {
 		c.Spec = spec
 	}
 	return &c
-}
-
-// redactSpec returns a copy of e's spec without the refs hidden reports in
-// its ref fields (fields, its kind's), or nil when there are none. Ref fields hold full refs once
-// loaded; anything else in them is left alone.
-func redactSpec(e *Entity, fields []catalogspec.RefField, hidden func(ref string) bool) map[string]any {
-	var out map[string]any
-	edit := func(k string, v any) {
-		if out == nil {
-			out = make(map[string]any, len(e.Spec))
-			for k, v := range e.Spec {
-				out[k] = v
-			}
-		}
-		if v == nil {
-			delete(out, k)
-		} else {
-			out[k] = v
-		}
-	}
-	for _, f := range fields {
-		switch v := e.Spec[f.Name].(type) {
-		case string:
-			if hidden(v) {
-				edit(f.Name, nil)
-			}
-		case []any:
-			var keep []any
-			drop := false
-			for _, item := range v {
-				if s, ok := item.(string); ok && hidden(s) {
-					drop = true
-					continue
-				}
-				keep = append(keep, item)
-			}
-			if drop {
-				if keep == nil {
-					keep = []any{}
-				}
-				edit(f.Name, keep)
-			}
-		}
-	}
-	return out
 }
 
 // allowed reports whether the user holds a global permission (no resource).
