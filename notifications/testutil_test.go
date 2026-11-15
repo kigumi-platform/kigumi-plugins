@@ -66,6 +66,11 @@ type fakeCore struct {
 	policyAs []string
 	// schedules are the catalog's Schedule entities.
 	schedules []map[string]any
+	// incomplete are the kinds the catalog lists as not having read
+	// every source yet.
+	incomplete map[string]bool
+	// noCatalog answers entity lists as core does with no catalog installed.
+	noCatalog bool
 }
 
 type fakeChannel struct {
@@ -98,6 +103,9 @@ func newFakeCore(t *testing.T, pub ed25519.PublicKey) *fakeCore {
 			}})
 		case f.down:
 			w.WriteHeader(http.StatusBadGateway)
+		case r.URL.Path == "/_kigumi/cap/catalog.v1/entities" && f.noCatalog:
+			w.WriteHeader(http.StatusNotFound)
+			w.Write([]byte(`{"error":{"code":"capability_not_found","message":"no provider for capability catalog.v1"}}`))
 		case r.URL.Path == "/_kigumi/cap/catalog.v1/entities" && r.URL.Query().Get("kind") == policyKind:
 			f.policyAs = append(f.policyAs, r.Header.Get(identityHeader))
 			if f.policies == nil {
@@ -105,9 +113,9 @@ func newFakeCore(t *testing.T, pub ed25519.PublicKey) *fakeCore {
 				w.Write([]byte(`{"error":{"code":"bad_filter","message":"unknown kind"}}`))
 				return
 			}
-			json.NewEncoder(w).Encode(map[string]any{"items": f.policies, "total": len(f.policies)})
+			json.NewEncoder(w).Encode(map[string]any{"items": f.policies, "total": len(f.policies), "complete": !f.incomplete[policyKind]})
 		case r.URL.Path == "/_kigumi/cap/catalog.v1/entities" && r.URL.Query().Get("kind") == scheduleKind:
-			json.NewEncoder(w).Encode(map[string]any{"items": orEmpty(f.schedules), "total": len(f.schedules)})
+			json.NewEncoder(w).Encode(map[string]any{"items": orEmpty(f.schedules), "total": len(f.schedules), "complete": !f.incomplete[scheduleKind]})
 		case r.URL.Path == topicsPath:
 			f.topicCalls++
 			json.NewEncoder(w).Encode(map[string]any{"items": f.topics})
@@ -244,6 +252,7 @@ func newRig(t *testing.T) *rig {
 	}
 	g := &rig{t: t, s: s, core: core, key: key, dir: dir, now: time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)}
 	s.now = func() time.Time { return g.now }
+	s.started = g.now
 	return g
 }
 
@@ -340,9 +349,7 @@ func (g *rig) schedule(name, spec string) {
 	g.core.schedules = append(g.core.schedules, map[string]any{"apiVersion": "kigumi/v1", "kind": "Schedule",
 		"metadata": map[string]any{"name": name, "namespace": "default"}, "spec": sp})
 	g.core.mu.Unlock()
-	g.s.schedules.mu.Lock()
-	g.s.schedules.byRef = nil
-	g.s.schedules.mu.Unlock()
+	g.s.schedules.Forget()
 }
 
 // policy puts a NotificationPolicy named name in default into the catalog,
@@ -358,7 +365,5 @@ func (g *rig) policy(name, spec string) {
 	g.core.policies = append(g.core.policies, map[string]any{"apiVersion": "notify.kigumi/v1", "kind": "NotificationPolicy",
 		"metadata": map[string]any{"name": name, "namespace": "default"}, "spec": sp})
 	g.core.mu.Unlock()
-	g.s.policies.mu.Lock()
-	g.s.policies.byGroup = nil
-	g.s.policies.mu.Unlock()
+	g.s.policies.Forget()
 }

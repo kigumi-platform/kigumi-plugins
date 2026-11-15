@@ -62,12 +62,13 @@ Everything is plain text: no markup reaches an inbox or a mailbox.
 | `403` | `forbidden` | Not a plugin's token |
 | `413` | `too_many_recipients` | More than `maxRecipients` people |
 | `429` | `rate_limited` | Past `sendsPerMinute`; wait `Retry-After` |
-| `503` | `unavailable` | The catalog or core cannot be asked now; try again later |
+| `503` | `unavailable` | The catalog or core cannot be asked now, or, for up to two minutes after the plugin starts, the catalog has not read every source; try again after `Retry-After` |
 
 ## Good senders
 
 - **Skip quietly without it.** Send nothing when `notify.v1` is not installed (`GET /_kigumi/providers/notify.v1` lists none), and never fail your own work because a notification could not be sent.
 - **Send in the background.** Do not make a user wait for a notification.
+- **Try again on `503` and `429`,** after `Retry-After`, for a few minutes in all: just after kigumi starts, sends wait until the catalog has read every source. Keep your `dedupeKey`, so a notification is never shown twice.
 - **Name people and groups, not addresses.** The hub finds addresses and channels, and people choose.
 - **Use `dedupeKey` for anything repeated,** such as a daily reminder, so inboxes do not fill.
 - **Label what people would silence on,** such as the entity it is about and its environment. Keep values stable: a label that changes every time cannot be silenced.

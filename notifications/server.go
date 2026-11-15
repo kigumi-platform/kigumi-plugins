@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/authz"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
 )
 
 // defaultPluginName is the plugin's name unless core configures another
@@ -71,12 +72,14 @@ type server struct {
 	coreTok  string // the plugin's token, for calls to core
 	client   *http.Client
 	now      func() time.Time
+	started  time.Time // until catalogWait after it, sends wait for a complete catalog
 	mux      *http.ServeMux
 	topics   *topicCache
 	limiter  *limiter
 
 	silences   *silences
 	prefs      *jsonMap[prefs]
+	catalog    *catalog.Client
 	policies   *policyCache
 	schedules  *scheduleCache
 	deliveries *deliveryLog
@@ -119,6 +122,7 @@ func newServer(name, token, dataDir, core, baseURL string) (*server, error) {
 		coreTok:  token,
 		client:   client,
 		now:      time.Now,
+		started:  time.Now(),
 		cfg:      defaultConfig(),
 
 		silences:   sil,
@@ -128,8 +132,9 @@ func newServer(name, token, dataDir, core, baseURL string) (*server, error) {
 		baseURL:    strings.TrimRight(baseURL, "/"),
 	}
 	s.channels = &channelCache{s: s}
-	s.policies = &policyCache{s: s}
-	s.schedules = &scheduleCache{s: s}
+	s.catalog = &catalog.Client{Core: core, Token: token, HTTP: client}
+	s.policies = newPolicyCache(s)
+	s.schedules = newScheduleCache(s)
 	s.people = &peopleCache{s: s}
 	s.topics = &topicCache{s: s}
 	s.limiter = &limiter{buckets: map[string]*bucket{}}

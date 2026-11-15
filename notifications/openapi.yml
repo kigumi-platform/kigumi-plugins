@@ -155,12 +155,18 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [items, defaults]
+                required: [items, defaults, complete]
                 properties:
                   items:
                     type: array
                     items: { $ref: "#/components/schemas/GroupItem" }
                   defaults: { $ref: "#/components/schemas/GroupDefaults" }
+                  complete:
+                    type: boolean
+                    description: >
+                      Whether the catalog had read every source: while false, such as just
+                      after kigumi starts, a group's policy may be missing, so it shows the
+                      defaults, and schedules may not be listed yet.
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }
@@ -491,23 +497,32 @@ components:
                       mutedDuring: { type: array, items: { type: string }, description: 'Schedules (full refs) during which what the route sends is held back; one that cannot be used mutes nothing.' }
                       now:
                         type: string
-                        enum: [sending, inactive, muted]
+                        enum: [sending, inactive, muted, unknown]
                         description: >
                           What the route does now by its schedules: sending; inactive, out of
-                          activeDuring, so it does not apply; or muted, in mutedDuring, so what
-                          it sends is held back. Inactive comes first. More values may come:
-                          treat one you do not know as sending.
+                          activeDuring, so it does not apply; muted, in mutedDuring, so what
+                          it sends is held back; or unknown, while the catalog has not read
+                          every source and one of its schedules is not listed yet. Unknown
+                          comes first, then inactive. More values may come: treat one you do
+                          not know as sending.
             mute:
               type: array
               description: The group's recurring silences, held back while any of their schedules is active; never a required topic.
               items:
                 type: object
-                required: [during, match, comment, activeNow]
+                required: [during, match, comment, now]
                 properties:
                   during: { type: array, items: { type: string }, description: 'The schedules, as full refs; one that cannot be used mutes nothing.' }
                   match: { type: array, items: { $ref: "#/components/schemas/Matcher" }, description: 'Every matcher must match for it to be held back; names are `plugin`, `topic`, `severity`, `channel` and `label.<key>`.' }
                   comment: { type: string, description: Why. }
-                  activeNow: { type: boolean, description: Whether it mutes now. }
+                  now:
+                    type: string
+                    enum: [muting, idle, unknown]
+                    description: >
+                      Whether it holds back now: muting, while one of its schedules is
+                      active; idle; or unknown, while the catalog has not read every source
+                      and one of its schedules is not listed yet. More values may come:
+                      treat one you do not know as idle.
             problems: { type: array, items: { type: string }, description: "What is wrong with it, such as a route to another group's webhook." }
     GroupItem:
       type: object

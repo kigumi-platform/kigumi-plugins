@@ -225,7 +225,7 @@ func (s *server) listGroups(w http.ResponseWriter, r *http.Request, v viewer) {
 	if !ok {
 		return
 	}
-	ps, err := s.fetchPolicies(r.Context(), v.raw)
+	ps, complete, err := s.fetchPolicies(r.Context(), v.raw)
 	if err != nil {
 		slog.WarnContext(r.Context(), "cannot read notification policies", "err", err)
 		writeError(w, http.StatusServiceUnavailable, "unavailable", "the catalog cannot be asked for notification policies now")
@@ -237,6 +237,7 @@ func (s *server) listGroups(w http.ResponseWriter, r *http.Request, v viewer) {
 	have := byGroup(ps)
 	items := []groupItem{}
 	sched := s.schedules.lookup(r.Context())
+	_, schedComplete := s.schedules.Load(r.Context())
 	now := s.now()
 	add := func(ref string, p *policy) {
 		cp := p.withNow(now, sched)
@@ -264,7 +265,7 @@ func (s *server) listGroups(w http.ResponseWriter, r *http.Request, v viewer) {
 		}
 	}
 	slices.SortFunc(items, func(a, b groupItem) int { return strings.Compare(a.Ref, b.Ref) })
-	writeJSON(w, http.StatusOK, map[string]any{"items": items, "defaults": cfg.GroupDefaults})
+	writeJSON(w, http.StatusOK, map[string]any{"items": items, "defaults": cfg.GroupDefaults, "complete": complete && schedComplete})
 }
 
 // groupEmail answers group's profile.email as the person whose identity

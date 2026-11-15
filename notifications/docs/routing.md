@@ -69,6 +69,7 @@ spec:
 - **A schedule that cannot be used**, one the catalog does not have or says is wrong, mutes nothing, and a route that names it sends at any time: nothing is lost to a mistake. It shows as a problem on the settings page and against the policy in the catalog.
 - **Each delivery records its route**, such as `notificationpolicy.notify.kigumi:default/dev to webhook/dev-pager`, under Details.
 - The hub reads policies and schedules every 30 seconds, so a merged change applies within a minute of the catalog having it.
+- **Only a complete catalog is routed by.** The catalog may answer before every source has, such as while a git source still clones after a restart, and says so (catalog.v1 `complete`). Until the hub has read policies and schedules from a complete catalog, a send is answered `503` with `Retry-After`, so no group falls back to the defaults, and no mute is skipped, only because its policy or schedule is in a source not read yet; senders try again. Two minutes after the plugin starts it routes with what the catalog has, and logs that it does. A complete answer is kept while the catalog answers incompletely again, such as when the catalog restarts. Meanwhile the settings page says the catalog has not read every source, and a route or mute whose schedule is not listed yet shows *Not known yet* rather than a problem.
 
 The catalog loads the kind from this plugin's `schemas` directory with `extraKindSchemas`.
 

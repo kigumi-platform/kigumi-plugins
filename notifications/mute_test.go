@@ -150,13 +150,13 @@ func TestPolicySchedulesRead(t *testing.T) {
 		t.Error("match nil")
 	}
 	// What the groups list adds is never read from the entity.
-	p, err = read(`{"group":"group:default/dev","mute":[{"during":["a"],"comment":"x","activeNow":true}],"routes":[{"to":"email","activeDuring":["a"],"now":"muted"}]}`)
-	if err != nil || p.Mute[0].ActiveNow != nil || p.Routes[0].Now != "" {
-		t.Errorf("activeNow or now read from the entity: %v %+v", err, p)
+	p, err = read(`{"group":"group:default/dev","mute":[{"during":["a"],"comment":"x","now":"muting"}],"routes":[{"to":"email","activeDuring":["a"],"now":"muted"}]}`)
+	if err != nil || p.Mute[0].Now != "" || p.Routes[0].Now != "" {
+		t.Errorf("now read from the entity: %v %+v", err, p)
 	}
 	// withNow is a copy: the policy the hub routes by is untouched.
 	sched := func(string) (*schedule.Schedule, error) { return nil, errNoSchedule }
-	if cp := p.withNow(time.Now(), sched); cp.Mute[0].ActiveNow == nil || cp.Routes[0].Now != routeSending || p.Mute[0].ActiveNow != nil || p.Routes[0].Now != "" {
+	if cp := p.withNow(time.Now(), sched); cp.Mute[0].Now != muteIdle || cp.Routes[0].Now != routeSending || p.Mute[0].Now != "" || p.Routes[0].Now != "" {
 		t.Errorf("withNow: %+v, policy %+v", cp, p)
 	}
 	for spec, want := range map[string]string{
@@ -195,7 +195,7 @@ func TestGroupsShowSchedules(t *testing.T) {
 	if p.Routes[0].Now != routeInactive || p.Routes[1].Now != routeSending {
 		t.Errorf("routes now: %+v", p.Routes)
 	}
-	if !*p.Mute[0].ActiveNow || *p.Mute[1].ActiveNow {
+	if p.Mute[0].Now != muteMuting || p.Mute[1].Now != muteIdle {
 		t.Errorf("mutes now: %+v", p.Mute)
 	}
 	want := []string{
@@ -206,7 +206,7 @@ func TestGroupsShowSchedules(t *testing.T) {
 		t.Errorf("problems:\n%q\nwant\n%q", p.Problems, want)
 	}
 	// The hub's own policy is untouched.
-	if hp := g.s.policies.of(t.Context(), "group:default/dev"); hp.Mute[0].ActiveNow != nil || len(hp.Problems) != 0 {
+	if hp := g.s.policies.of(t.Context(), "group:default/dev"); hp.Mute[0].Now != "" || len(hp.Problems) != 0 {
 		t.Errorf("the cached policy changed: %+v", hp)
 	}
 	// A route problem with a schedule says what the hub does.

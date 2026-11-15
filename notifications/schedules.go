@@ -4,10 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"log/slog"
-	"sync"
 	"time"
 
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
 	"kigumi.sadman.xyz/kigumi/spec/schedule"
 )
 
@@ -26,39 +25,29 @@ type scheduleEntry struct {
 	err error
 }
 
-// scheduleCache holds the catalog's schedules by ref, read with the
-// plugin's token and asked again after schedulesTTL; when the catalog
-// cannot be asked, the last ones stay.
+// scheduleCache holds the catalog's schedules by ref.
 type scheduleCache struct {
-	s *server
+	catalog.Cache[map[string]scheduleEntry]
+}
 
-	mu      sync.Mutex
-	byRef   map[string]scheduleEntry
-	fetched time.Time
+func newScheduleCache(s *server) *scheduleCache {
+	return &scheduleCache{catalog.Cache[map[string]scheduleEntry]{What: "schedules", TTL: schedulesTTL, Now: s.clock, Fetch: s.fetchSchedules}}
 }
 
 // get answers the schedule ref names, or why it cannot be used: the
-// catalog has none of that name, or the catalog says it is wrong.
+// catalog has none of that name, or the catalog says it is wrong; or,
+// while the catalog has not read every source, that whether it has one
+// is not known.
 func (c *scheduleCache) get(ctx context.Context, ref string) (*schedule.Schedule, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.byRef == nil || c.s.now().Sub(c.fetched) >= schedulesTTL {
-		m, err := c.s.fetchSchedules(ctx)
-		switch {
-		case err == nil:
-			c.byRef, c.fetched = m, c.s.now()
-		case c.byRef == nil:
-			slog.Warn("cannot read schedules from the catalog; nothing is muted or kept from routes by them", "err", err)
-			c.byRef, c.fetched = map[string]scheduleEntry{}, c.s.now().Add(-schedulesTTL+5*time.Second) // ask again soon
-		default:
-			slog.Warn("cannot read schedules from the catalog; keeping the last ones", "err", err)
-		}
+	m, complete := c.Load(ctx)
+	e, ok := m[ref]
+	switch {
+	case ok:
+		return e.s, e.err
+	case !complete:
+		return nil, resolveErr(errScheduleUnknown, "the catalog has not read every source yet, so whether it has schedule %s is not known", ref)
 	}
-	e, ok := c.byRef[ref]
-	if !ok {
-		return nil, resolveErr(errNoSchedule, "the catalog has no schedule %s", ref)
-	}
-	return e.s, e.err
+	return nil, resolveErr(errNoSchedule, "the catalog has no schedule %s", ref)
 }
 
 // lookup is get for ctx, as policies ask for schedules.
@@ -66,10 +55,11 @@ func (c *scheduleCache) lookup(ctx context.Context) schedules {
 	return func(ref string) (*schedule.Schedule, error) { return c.get(ctx, ref) }
 }
 
-// fetchSchedules reads every Schedule the catalog has, as the plugin.
-func (s *server) fetchSchedules(ctx context.Context) (map[string]scheduleEntry, error) {
+// fetchSchedules reads every Schedule the catalog has, as the plugin, and
+// whether the catalog's answer is complete.
+func (s *server) fetchSchedules(ctx context.Context) (map[string]scheduleEntry, bool, error) {
 	out := map[string]scheduleEntry{}
-	err := s.listEntities(ctx, scheduleKind, "", func(b json.RawMessage) {
+	complete, err := s.catalog.List(ctx, scheduleKind, "", func(b json.RawMessage) {
 		var e struct {
 			Metadata struct {
 				Name      string `json:"name"`
@@ -87,5 +77,5 @@ func (s *server) fetchSchedules(ctx context.Context) (map[string]scheduleEntry, 
 		}
 		out[ref] = scheduleEntry{sc, err}
 	})
-	return out, err
+	return out, complete, err
 }

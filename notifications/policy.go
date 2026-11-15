@@ -6,14 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"net/http"
-	"net/url"
 	"slices"
-	"strconv"
 	"strings"
-	"sync"
 	"time"
 
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
 	catalogspec "kigumi.sadman.xyz/kigumi/spec/catalog"
 	"kigumi.sadman.xyz/kigumi/spec/schedule"
 )
@@ -28,8 +25,6 @@ import (
 const (
 	policyKind     = "notificationpolicy.notify.kigumi"
 	policiesTTL    = 30 * time.Second
-	policiesPage   = 1000
-	maxPolicyPages = 100
 	maxRoutes      = 20
 	maxPolicyMatch = 20
 	maxMutes       = 20
@@ -85,7 +80,7 @@ type route struct {
 	MutedDuring []string `json:"mutedDuring,omitempty"`
 	// Now is what the route does now by its schedules, as the groups list
 	// shows it ("" elsewhere): routeSending, routeInactive (out of
-	// ActiveDuring) or routeMuted (in MutedDuring).
+	// ActiveDuring), routeMuted (in MutedDuring) or nowUnknown.
 	Now string `json:"now,omitempty"`
 }
 
@@ -95,12 +90,19 @@ const (
 	routeSending  = "sending"
 	routeInactive = "inactive"
 	routeMuted    = "muted"
+	// nowUnknown is a route or mute whose schedules the catalog has not
+	// listed while it has not read every source.
+	nowUnknown = "unknown"
+	muteMuting = "muting"
+	muteIdle   = "idle"
 )
 
-// nowAt answers what the route does at now: routeSending, routeInactive
-// or routeMuted.
+// nowAt answers what the route does at now: routeSending, routeInactive,
+// routeMuted or nowUnknown.
 func (r *route) nowAt(now time.Time, sched schedules) string {
 	switch {
+	case unknown(r.ActiveDuring, sched) || unknown(r.MutedDuring, sched):
+		return nowUnknown
 	case !r.activeAt(now, sched):
 		return routeInactive
 	case r.mutedAt(now, sched):
@@ -115,9 +117,29 @@ type mute struct {
 	During  []string  `json:"during"`
 	Match   []matcher `json:"match"`
 	Comment string    `json:"comment"`
-	// ActiveNow is whether it mutes now, as the groups list shows it; nil
-	// elsewhere.
-	ActiveNow *bool `json:"activeNow,omitempty"`
+	// Now is whether it mutes now, as the groups list shows it ("" elsewhere):
+	// muteMuting, muteIdle or nowUnknown.
+	Now string `json:"now,omitempty"`
+}
+
+// nowAt answers whether the mute holds back at now: muteMuting, muteIdle
+// or nowUnknown.
+func (m *mute) nowAt(now time.Time, sched schedules) string {
+	switch {
+	case unknown(m.During, sched):
+		return nowUnknown
+	case m.activeAt(now, sched):
+		return muteMuting
+	}
+	return muteIdle
+}
+
+// unknown reports whether any of refs is a schedule not known yet.
+func unknown(refs []string, sched schedules) bool {
+	return slices.ContainsFunc(refs, func(ref string) bool {
+		_, err := sched(ref)
+		return errors.Is(err, errScheduleUnknown)
+	})
 }
 
 // schedules answers a schedule by full ref: nil for one the catalog does
@@ -305,7 +327,7 @@ func readPolicy(e *policyEntity) (*policy, error) {
 		if c := strings.TrimSpace(m.Comment); c == "" || len(m.Comment) > maxMuteComment {
 			return nil, fmt.Errorf("%s.comment: say why, in 1 to %d characters", where, maxMuteComment)
 		}
-		m.ActiveNow = nil
+		m.Now = ""
 	}
 	return p, nil
 }
@@ -358,6 +380,9 @@ var (
 	errNoDestination = errors.New("no such destination")
 	errNotAllowed    = errors.New("destination not allowed")
 	errNoSchedule    = errors.New("no such schedule")
+	// errScheduleUnknown is a schedule the catalog has not listed while it
+	// has not read every source: not a mistake, and not known.
+	errScheduleUnknown = errors.New("schedule not known yet")
 )
 
 // resolveError is one of those, with its own message.
@@ -449,19 +474,19 @@ func (p *policy) scheduleProblems(sched schedules) []scheduleProblem {
 	var out []scheduleProblem
 	for i := range p.Mute {
 		for j, ref := range p.Mute[i].During {
-			if _, err := sched(ref); err != nil {
+			if _, err := sched(ref); err != nil && !errors.Is(err, errScheduleUnknown) {
 				out = append(out, scheduleProblem{fmt.Sprintf("spec.mute[%d].during[%d]", i, j), err, true})
 			}
 		}
 	}
 	for i := range p.Routes {
 		for j, ref := range p.Routes[i].ActiveDuring {
-			if _, err := sched(ref); err != nil {
+			if _, err := sched(ref); err != nil && !errors.Is(err, errScheduleUnknown) {
 				out = append(out, scheduleProblem{fmt.Sprintf("spec.routes[%d].activeDuring[%d]", i, j), err, false})
 			}
 		}
 		for j, ref := range p.Routes[i].MutedDuring {
-			if _, err := sched(ref); err != nil {
+			if _, err := sched(ref); err != nil && !errors.Is(err, errScheduleUnknown) {
 				out = append(out, scheduleProblem{fmt.Sprintf("spec.routes[%d].mutedDuring[%d]", i, j), err, true})
 			}
 		}
@@ -491,40 +516,28 @@ func (p *policy) withNow(now time.Time, sched schedules) *policy {
 		cp.Routes[i].Now = cp.Routes[i].nowAt(now, sched)
 	}
 	for i := range cp.Mute {
-		on := cp.Mute[i].activeAt(now, sched)
-		cp.Mute[i].ActiveNow = &on
+		cp.Mute[i].Now = cp.Mute[i].nowAt(now, sched)
 	}
 	return &cp
 }
 
-// policyCache holds the catalog's policies by group, read with the
-// plugin's token and asked again after policiesTTL; when the catalog
-// cannot be asked, the last ones stay.
+// policyCache holds the catalog's policies by group.
 type policyCache struct {
-	s *server
+	catalog.Cache[map[string]*policy]
+}
 
-	mu      sync.Mutex
-	byGroup map[string]*policy
-	fetched time.Time
+func newPolicyCache(s *server) *policyCache {
+	return &policyCache{catalog.Cache[map[string]*policy]{What: "notification policies", TTL: policiesTTL, Now: s.clock,
+		Fetch: func(ctx context.Context) (map[string]*policy, bool, error) {
+			ps, complete, err := s.fetchPolicies(ctx, "")
+			return byGroup(ps), complete, err
+		}}}
 }
 
 // of answers group's policy, or nil for the defaults.
 func (c *policyCache) of(ctx context.Context, group string) *policy {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.byGroup == nil || c.s.now().Sub(c.fetched) >= policiesTTL {
-		ps, err := c.s.fetchPolicies(ctx, "")
-		switch {
-		case err == nil:
-			c.byGroup, c.fetched = byGroup(ps), c.s.now()
-		case c.byGroup == nil:
-			slog.Warn("cannot read notification policies from the catalog; groups have the defaults", "err", err)
-			c.byGroup, c.fetched = map[string]*policy{}, c.s.now().Add(-policiesTTL+5*time.Second) // ask again soon
-		default:
-			slog.Warn("cannot read notification policies from the catalog; keeping the last ones", "err", err)
-		}
-	}
-	return c.byGroup[group]
+	m, _ := c.Load(ctx)
+	return m[group]
 }
 
 // byGroup keeps the first policy of each group, by ref; another for the
@@ -543,10 +556,11 @@ func byGroup(ps []*policy) map[string]*policy {
 
 // fetchPolicies reads every NotificationPolicy the catalog has: as the
 // plugin, or as the person whose identity raw is, so they see only those
-// they may read. Policies that fail readPolicy are logged and left out.
-func (s *server) fetchPolicies(ctx context.Context, raw string) ([]*policy, error) {
+// they may read, and whether the catalog's answer is complete. Policies
+// that fail readPolicy are logged and left out.
+func (s *server) fetchPolicies(ctx context.Context, raw string) ([]*policy, bool, error) {
 	var out []*policy
-	err := s.listEntities(ctx, policyKind, raw, func(b json.RawMessage) {
+	complete, err := s.catalog.List(ctx, policyKind, raw, func(b json.RawMessage) {
 		var e policyEntity
 		if err := json.Unmarshal(b, &e); err != nil {
 			slog.Warn("ignoring a notification policy that cannot be read", "err", err)
@@ -559,40 +573,7 @@ func (s *server) fetchPolicies(ctx context.Context, raw string) ([]*policy, erro
 		}
 		out = append(out, p)
 	})
-	return out, err
-}
-
-// listEntities calls each with every entity of kind the catalog has, as
-// the plugin or as the person whose identity raw is. A catalog that does
-// not load the kind has none.
-func (s *server) listEntities(ctx context.Context, kind, raw string, each func(json.RawMessage)) error {
-	if s.core == "" {
-		return errors.New("core's address is not known")
-	}
-	for page, offset := 0, 0; ; page++ {
-		if page == maxPolicyPages {
-			return fmt.Errorf("too many %s entities", kind)
-		}
-		var ans struct {
-			Items []json.RawMessage `json:"items"`
-			Total int               `json:"total"`
-		}
-		q := url.Values{"kind": {kind}, "limit": {strconv.Itoa(policiesPage)}, "offset": {strconv.Itoa(offset)}}
-		if _, err := s.coreGetAs(ctx, "/_kigumi/cap/catalog.v1/entities?"+q.Encode(), raw, &ans); err != nil {
-			var ce *coreError
-			if errors.As(err, &ce) && ce.status == http.StatusBadRequest {
-				return nil // the catalog does not load the kind
-			}
-			return err
-		}
-		for _, it := range ans.Items {
-			each(it)
-		}
-		offset += len(ans.Items)
-		if len(ans.Items) == 0 || offset >= ans.Total {
-			return nil
-		}
-	}
+	return out, complete, err
 }
 
 // policyOf answers group's routing: its policy, or the defaults.

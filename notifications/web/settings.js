@@ -12,6 +12,7 @@ let emailDefault = false; // the plugin's personalEmail
 let channels = [];
 let groups = []; // as GET /groups answers them
 let defaults = {}; // the routing of groups without a policy
+let complete = true; // whether the catalog had read every source
 
 const prune = (o) => Object.fromEntries(Object.entries(o).filter(([, v]) => v != null && (typeof v !== "object" || Object.keys(v).length)));
 
@@ -117,8 +118,10 @@ function drawMine(groups) {
   const nowBadge = (text, on) => el("span", { class: `k-badge now ${on ? "k-tone-ok" : ""}` }, text);
 
   // ROUTE_NOW is what a route does now, as the hub says; a value not
-  // known here is sending.
-  const ROUTE_NOW = { "": ["Sending now", true], sending: ["Sending now", true], inactive: ["Not active now", false], muted: ["Muted now", false] };
+  // known here is sending. MUTE_NOW is whether a mute holds back now; a
+  // value not known here is idle.
+  const ROUTE_NOW = { "": ["Sending now", true], sending: ["Sending now", true], inactive: ["Not active now", false], muted: ["Muted now", false], unknown: ["Not known yet", false] };
+  const MUTE_NOW = { "": ["Not now", false], muting: ["Muting now", true], idle: ["Not now", false], unknown: ["Not known yet", false] };
 
   // routesTable draws a policy's routes. They have no order: every one
   // that matches, and is active, sends.
@@ -142,7 +145,7 @@ function drawMine(groups) {
     return el("table", { class: "routes mutes" },
       el("thead", {}, el("tr", {}, el("th", {}, "Muted during"), el("th", {}, "What"), el("th", {}, "Why"))),
       el("tbody", {}, p.mute.map((m) => el("tr", {},
-        el("td", {}, scheduleLinks(m.during), " ", nowBadge(m.activeNow ? "Muting now" : "Not now", m.activeNow)),
+        el("td", {}, scheduleLinks(m.during), " ", nowBadge(...(MUTE_NOW[m.now] ?? MUTE_NOW[""]))),
         el("td", {}, filterText(m, "Everything but required topics")),
         el("td", {}, m.comment)))));
   }
@@ -154,12 +157,15 @@ function drawMine(groups) {
     const d = defaults;
     const dflt = `${d.inbox ? "members' inboxes" : "no inboxes"}${d.email ? " and the group's email" : ""}, ${severityText(d.minSeverity) ?? "every severity"}`;
     const shown = ADMIN ? items.filter((g) => g.policy.ref) : items;
-    const note = el("p", { class: "k-muted" }, `A group without a NotificationPolicy has the defaults: ${dflt}.`);
+    const note = [
+      complete ? null : el("p", { class: "k-tone-warning" }, "The catalog has not read every source yet, such as just after kigumi starts: a group may show the defaults until its policy is read, and schedules may not be known."),
+      el("p", { class: "k-muted" }, `A group without a NotificationPolicy has the defaults: ${dflt}.`),
+    ].filter(Boolean);
     if (shown.length === 0) {
-      $("groups").replaceChildren(note, el("p", { class: "k-muted" }, "No group has a NotificationPolicy you may read."));
+      $("groups").replaceChildren(...note, el("p", { class: "k-muted" }, "No group has a NotificationPolicy you may read."));
       return;
     }
-    $("groups").replaceChildren(note, ...shown.map((item) => {
+    $("groups").replaceChildren(...note, ...shown.map((item) => {
       const { ref, policy: p } = item;
       return el("article", { class: "k-card group" },
       el("h3", {}, refName(ref), p.ref
@@ -185,6 +191,7 @@ async function load() {
     channels = c.items;
     groups = g.items;
     defaults = g.defaults;
+    complete = g.complete;
     if (!ADMIN) {
       drawTopics();
       drawMine(p.groups);
