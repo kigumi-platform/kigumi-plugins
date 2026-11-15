@@ -27,7 +27,7 @@ Nobody else reads your inbox, administrators included.
 
 **From your groups.** For each group you are in, whether you get an inbox copy of what is sent to the group, as the group has it unless you choose otherwise, all of it or per topic. Turning a topic off under Topics turns it off here too.
 
-**Your groups' routing.** How what is sent to each of your groups is routed: members' inboxes, what the group receives at all (**Receives**), and its routes to the group's email and destinations such as webhooks, each with what it lets through. It comes from the group's NotificationPolicy in the catalog, linked from the card, and is changed there, as code ([routing](routing.md#notification-policies)). A group without one has the defaults your administrator set. Problems, such as a route to a webhook the group may not use, show on the card.
+**Your groups' routing.** How what is sent to each of your groups is routed: members' inboxes, what the group receives at all (**Receives**), and its routes to the group's email and destinations such as webhooks, each with what it lets through: the group's address for email, and for a webhook its entity in the catalog, linked, where its URL is. It comes from the group's NotificationPolicy in the catalog, linked from the card, and is changed there, as code ([routing](routing.md#notification-policies)). A group without one has the defaults your administrator set. Problems, such as a route to a webhook the group may not use, show on the card.
 
 ## Silences
 

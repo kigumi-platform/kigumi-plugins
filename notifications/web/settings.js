@@ -65,85 +65,94 @@ function drawMine(groups) {
     };
     const optional = topics.filter((t) => !t.required);
     return el("article", { class: "k-card group" },
-      el("h3", {}, refName(ref)),
-      el("label", { class: "inline" },
-        el("input", { type: "checkbox", checked: g.inbox !== false,
-          onchange: (e) => set((p) => { p.inbox = e.target.checked ? null : false; }) }),
-        "Inbox copies of what is sent to this group"),
-      optional.length ? el("details", { class: "per-topic" },
-        el("summary", {}, `Per topic${Object.keys(g.topics ?? {}).length ? ` (${Object.keys(g.topics).length} set)` : ""}`),
-        el("div", { class: "rows" }, optional.flatMap((t) => {
-          const v = g.topics?.[t.key];
-          const sel = el("select", { "aria-label": `${t.title}: from ${refName(ref)}`,
-            onchange: (e) => set((p) => { p.topics ??= {}; p.topics[t.key] = e.target.value === "" ? null : e.target.value === "on"; }) },
-          el("option", { value: "" }, "As above"), el("option", { value: "on" }, "On"), el("option", { value: "off" }, "Off"));
-          sel.value = v == null ? "" : v ? "on" : "off";
-          return [el("span", {}, t.title || t.id), sel];
-        }))) : null);
-  }));
-}
-
-// catalogHref is the catalog's page of the entity ref names.
-const catalogHref = (ref) => {
-  const [kind, rest] = ref.split(":");
-  return `/catalog/${kind}/${rest}`;
-};
-
-const severityText = (min) => (min && min !== "info" ? `${SEVERITY[min] ?? min} and above` : null);
-
-// filterText says what a policy's or a route's filter lets through.
-function filterText(f, all = "Always") {
-  const parts = [severityText(f.minSeverity), f.topics?.length ? f.topics.map((k) => topics.find((t) => t.key === k)?.title || k).join(", ") : null,
-    ...(f.match ?? []).map((m) => `${m.name} ${m.op} ${m.value}`)].filter(Boolean);
-  return parts.length ? parts.join(" · ") : all;
-}
-
-// routeTarget is where a route goes, as the channels list it: the
-// channel's title, and the destination's title with its name under it.
-function routeTarget(to) {
-  if (to === "email") return { channel: "Email", title: "The group's address", name: "profile.email" };
-  const [id, ...rest] = to.split("/");
-  const c = channels.find((ch) => ch.id === id);
-  const name = rest.join("/");
-  const d = c?.destinations?.find((x) => x.name === name || x.name.endsWith(`/${name}`));
-  return { channel: c?.title || id, title: d?.title || name, name: d?.title ? name : null };
-}
-
-// routesTable draws a policy's routes. They have no order: every one
-// that matches sends.
-function routesTable(routes) {
-  return el("table", { class: "routes" },
-    el("thead", {}, el("tr", {}, el("th", {}, "Channel"), el("th", {}, "Destination"), el("th", {}, "When"))),
-    el("tbody", {}, routes.map((r) => {
-      const t = routeTarget(r.to);
-      return el("tr", {}, el("td", {}, t.channel),
-        el("td", {}, t.title, t.name ? el("div", { class: "k-muted sub" }, t.name) : null),
-        el("td", {}, filterText(r)));
-    })));
-}
-
-// drawGroups draws how each group is routed. Routing is code, a
-// NotificationPolicy in the catalog, so it is shown here, not changed.
-function drawGroups(items) {
-  $("group-settings").hidden = !ADMIN && items.length === 0;
-  const d = defaults;
-  const dflt = `${d.inbox ? "members' inboxes" : "no inboxes"}${d.email ? " and the group's email" : ""}, ${severityText(d.minSeverity) ?? "every severity"}`;
-  const shown = ADMIN ? items.filter((g) => g.policy.ref) : items;
-  const note = el("p", { class: "k-muted" }, `A group without a NotificationPolicy has the defaults: ${dflt}.`);
-  if (shown.length === 0) {
-    $("groups").replaceChildren(note, el("p", { class: "k-muted" }, "No group has a NotificationPolicy you may read."));
-    return;
+        el("h3", {}, refName(ref)),
+        el("label", { class: "inline" },
+          el("input", { type: "checkbox", checked: g.inbox !== false,
+            onchange: (e) => set((p) => { p.inbox = e.target.checked ? null : false; }) }),
+          "Inbox copies of what is sent to this group"),
+        optional.length ? el("details", { class: "per-topic" },
+          el("summary", {}, `Per topic${Object.keys(g.topics ?? {}).length ? ` (${Object.keys(g.topics).length} set)` : ""}`),
+          el("div", { class: "rows" }, optional.flatMap((t) => {
+            const v = g.topics?.[t.key];
+            const sel = el("select", { "aria-label": `${t.title}: from ${refName(ref)}`,
+              onchange: (e) => set((p) => { p.topics ??= {}; p.topics[t.key] = e.target.value === "" ? null : e.target.value === "on"; }) },
+            el("option", { value: "" }, "As above"), el("option", { value: "on" }, "On"), el("option", { value: "off" }, "Off"));
+            sel.value = v == null ? "" : v ? "on" : "off";
+            return [el("span", {}, t.title || t.id), sel];
+          }))) : null);
+    }));
   }
-  $("groups").replaceChildren(note, ...shown.map(({ ref, policy: p }) => el("article", { class: "k-card group" },
-    el("h3", {}, refName(ref), p.ref
-      ? el("a", { class: "source", href: catalogHref(p.ref) }, `Policy ${refName(p.ref)}`)
-      : el("span", { class: "k-badge" }, "Defaults")),
-    p.problems?.length ? el("ul", { class: "problems" }, p.problems.map((x) => el("li", { class: "k-tone-danger" }, x))) : null,
-    el("dl", {},
-      el("dt", {}, "Inboxes"), el("dd", {}, p.inbox ? "Each member gets it" : "Off"),
-      el("dt", {}, "Receives"), el("dd", {}, filterText(p, "All notifications")),
-      p.routes.length ? null : [el("dt", {}, "Routes"), el("dd", {}, "None")]),
-    p.routes.length ? routesTable(p.routes) : null)));
+  
+  // catalogHref is the catalog's page of the entity ref names.
+  const catalogHref = (ref) => {
+    const [kind, rest] = ref.split(":");
+    return `/catalog/${kind}/${rest}`;
+  };
+  
+  const severityText = (min) => (min && min !== "info" ? `${SEVERITY[min] ?? min} and above` : null);
+  
+  // filterText says what a policy's or a route's filter lets through.
+  function filterText(f, all = "Always") {
+    const parts = [severityText(f.minSeverity), f.topics?.length ? f.topics.map((k) => topics.find((t) => t.key === k)?.title || k).join(", ") : null,
+      ...(f.match ?? []).map((m) => `${m.name} ${m.op} ${m.value}`)].filter(Boolean);
+    return parts.length ? parts.join(" · ") : all;
+  }
+  
+  // routeTarget is where a route goes: the channel's title, the
+  // destination's, linked to the entity that declares it, and its name. A
+  // destination without a namespace is in the policy's, as the hub has it.
+  function routeTarget(to, item) {
+    if (to === "email") {
+      return item.email
+        ? { channel: "Email", title: item.email, href: `mailto:${item.email}`, name: "profile.email" }
+        : { channel: "Email", title: "The group's address", name: "none in the catalog (profile.email)" };
+    }
+    const [id, ...rest] = to.split("/");
+    const c = channels.find((ch) => ch.id === id);
+    const name = rest.join("/");
+    const ns = (item.policy.ref || item.ref).split(":")[1].split("/")[0];
+    const d = c?.destinations?.find((x) => x.name === name) ?? c?.destinations?.find((x) => x.name === `${ns}/${name}`);
+    return { channel: c?.title || id, title: d?.title || name, href: d?.source ? catalogHref(d.source) : null, name: d?.title ? name : null };
+  }
+  
+  // routesTable draws a policy's routes. They have no order: every one
+  // that matches sends.
+  function routesTable(item) {
+    return el("table", { class: "routes" },
+      el("thead", {}, el("tr", {}, el("th", {}, "Channel"), el("th", {}, "Destination"), el("th", {}, "When"))),
+      el("tbody", {}, item.policy.routes.map((r) => {
+        const t = routeTarget(r.to, item);
+        return el("tr", {}, el("td", {}, t.channel),
+          el("td", {}, t.href ? el("a", { href: t.href }, t.title) : t.title, t.name ? el("div", { class: "k-muted sub" }, t.name) : null),
+          el("td", {}, filterText(r)));
+      })));
+  }
+  
+  // drawGroups draws how each group is routed. Routing is code, a
+  // NotificationPolicy in the catalog, so it is shown here, not changed.
+  function drawGroups(items) {
+    $("group-settings").hidden = !ADMIN && items.length === 0;
+    const d = defaults;
+    const dflt = `${d.inbox ? "members' inboxes" : "no inboxes"}${d.email ? " and the group's email" : ""}, ${severityText(d.minSeverity) ?? "every severity"}`;
+    const shown = ADMIN ? items.filter((g) => g.policy.ref) : items;
+    const note = el("p", { class: "k-muted" }, `A group without a NotificationPolicy has the defaults: ${dflt}.`);
+    if (shown.length === 0) {
+      $("groups").replaceChildren(note, el("p", { class: "k-muted" }, "No group has a NotificationPolicy you may read."));
+      return;
+    }
+    $("groups").replaceChildren(note, ...shown.map((item) => {
+      const { ref, policy: p } = item;
+      return el("article", { class: "k-card group" },
+      el("h3", {}, refName(ref), p.ref
+        ? el("a", { class: "source", href: catalogHref(p.ref) }, `Policy ${refName(p.ref)}`)
+        : el("span", { class: "k-badge" }, "Defaults")),
+      p.problems?.length ? el("ul", { class: "problems" }, p.problems.map((x) => el("li", { class: "k-tone-danger" }, x))) : null,
+      el("dl", {},
+        el("dt", {}, "Inboxes"), el("dd", {}, p.inbox ? "Each member gets it" : "Off"),
+        el("dt", {}, "Receives"), el("dd", {}, filterText(p, "All notifications")),
+        p.routes.length ? null : [el("dt", {}, "Routes"), el("dd", {}, "None")]),
+      p.routes.length ? routesTable(item) : null);
+  }));
 }
 
 async function load() {

@@ -364,6 +364,7 @@ paths:
                               name: { type: string }
                               title: { type: string }
                               groups: { type: array, items: { type: string }, description: 'The groups that may pick it, as refs, or `*` for any group.' }
+                              source: { type: string, description: The entity it is declared by, such as a Webhook. }
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }
@@ -493,6 +494,7 @@ components:
       properties:
         ref: { type: string }
         policy: { $ref: "#/components/schemas/Policy" }
+        email: { type: string, description: "The group's own address (profile.email), for a policy with an email route, when you may read the group." }
     Matcher:
       type: object
       required: [name, op, value]

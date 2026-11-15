@@ -162,6 +162,15 @@ func TestGroupSettingsAndOverrides(t *testing.T) {
 	if as := g.core.policyAs[len(g.core.policyAs)-1]; as == "" {
 		t.Error("policies listed as the plugin, not the person")
 	}
+	// A policy with an email route shows the group's address.
+	g.core.groupEmails = map[string]string{"group:default/dev": "dev@example.com"}
+	if !strings.Contains(rec.Body.String(), `"ref":"group:default/dev"`) || strings.Contains(rec.Body.String(), `"email":"`) {
+		t.Errorf("no email route, no email: %s", rec.Body)
+	}
+	g.policy("dev", `{"group":"group:default/dev","routes":[{"to":"email"}]}`)
+	if rec := g.do("GET", "/api/notifications/groups", "", &alice, nil); !strings.Contains(rec.Body.String(), `"email":"dev@example.com"`) {
+		t.Errorf("email route: %s", rec.Body)
+	}
 	// A policy that breaks the rules is none: the group has the defaults.
 	g.policy("dev", `{"group":"group:default/dev","inbox":false,"minSeverity":"loud"}`)
 	g.send("auth-token", `{"to":["group:default/dev"],"topic":"token-expiring","title":"Defaults","severity":"info","dedupeKey":"6"}`)

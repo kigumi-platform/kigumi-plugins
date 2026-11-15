@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -191,6 +192,9 @@ func (s *server) putPrefs(w http.ResponseWriter, r *http.Request, v viewer) {
 type groupItem struct {
 	Ref    string  `json:"ref"`
 	Policy *policy `json:"policy"`
+	// Email is the group's own address, for a policy with an email
+	// route, when the viewer may read the group in the catalog.
+	Email string `json:"email,omitempty"`
 }
 
 // scope reads ?scope=: false for "mine" (the default), true for "all",
@@ -234,7 +238,11 @@ func (s *server) listGroups(w http.ResponseWriter, r *http.Request, v viewer) {
 		cp := *p
 		cp.Problems = slices.Clone(p.Problems)
 		cp.problems(chs, email)
-		items = append(items, groupItem{ref, &cp})
+		item := groupItem{Ref: ref, Policy: &cp}
+		if slices.ContainsFunc(cp.Routes, func(rt route) bool { return rt.To == routeEmail }) {
+			item.Email = s.groupEmail(r.Context(), ref, v.raw)
+		}
+		items = append(items, item)
 	}
 	if all {
 		for ref, p := range have {
@@ -254,6 +262,24 @@ func (s *server) listGroups(w http.ResponseWriter, r *http.Request, v viewer) {
 	}
 	slices.SortFunc(items, func(a, b groupItem) int { return strings.Compare(a.Ref, b.Ref) })
 	writeJSON(w, http.StatusOK, map[string]any{"items": items, "defaults": cfg.GroupDefaults})
+}
+
+// groupEmail answers group's profile.email as the person whose identity
+// raw is sees it in the catalog: "" when they may not read the group, or
+// it has none.
+func (s *server) groupEmail(ctx context.Context, group, raw string) string {
+	var e struct {
+		Spec struct {
+			Profile struct {
+				Email string `json:"email"`
+			} `json:"profile"`
+		} `json:"spec"`
+	}
+	ns, name, _ := strings.Cut(strings.TrimPrefix(group, "group:"), "/")
+	if _, err := s.coreGetAs(ctx, "/_kigumi/cap/catalog.v1/entities/group/"+ns+"/"+name, raw, &e); err != nil {
+		return ""
+	}
+	return e.Spec.Profile.Email
 }
 
 // ---- silences ----
