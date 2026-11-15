@@ -375,6 +375,7 @@ span.avatar { box-sizing: border-box; padding-top: .1rem; }
 .inbox .read.danger .dot { box-shadow: inset 0 0 0 1.5px var(--k-danger); }
 .inbox .t { display: block; width: 100%; padding: 0; border: 0; text-align: left; font-size: 0.875rem; line-height: 1.4; overflow-wrap: anywhere; }
 .inbox .unread .t { font-weight: 600; }
+.inbox .read .t { color: var(--k-muted); }
 .inbox .m { display: block; margin-top: 0.15rem; font-size: 0.75rem; color: var(--k-muted); }
 .inbox .ia { display: flex; gap: 0.1rem; }
 .inbox .ia button { display: grid; place-items: center; width: 1.75rem; height: 1.75rem; color: var(--k-muted); }

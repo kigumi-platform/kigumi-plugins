@@ -42,7 +42,9 @@
   .note .title { font-weight: 600; margin: 0; overflow-wrap: anywhere; }
   .note .title a { color: inherit; text-decoration: none; }
   .note .title a:hover, .note .title a:focus-visible { color: var(--k-primary); text-decoration: underline; }
-  .note.read .title { font-weight: 500; }
+  /* Read ones step back: lighter and greyed, so the unread stand out. */
+  .note.read .title { font-weight: 400; color: var(--k-muted); }
+  .note.read .body { color: var(--k-muted); }
   .note .body { margin: 0.25rem 0 0; white-space: pre-line; overflow-wrap: anywhere; }
   .note .meta { margin: 0.35rem 0 0; font-size: 0.8rem; }
   .note .actions { display: flex; gap: 0.25rem; }
