@@ -16,6 +16,8 @@ import (
 	"strings"
 
 	"gopkg.in/yaml.v3"
+
+	catalogspec "kigumi.sadman.xyz/kigumi/spec/catalog"
 )
 
 //go:embed templates/*.html
@@ -749,9 +751,15 @@ func (v *view) TabHref(e *Entity, t item) string {
 // href returns the link for an entity; used by templates.
 func (v *view) Href(e *Entity) string { return entityHref(v.Prefix, e) }
 
-// knownKinds have their own colour; any other kind is drawn grey.
-var knownKinds = map[string]bool{"component": true, "api": true, "resource": true, "system": true,
-	"domain": true, "group": true, "user": true, "serviceaccount": true, "workflow": true, "documentation": true}
+// knownKinds, the built-in ones, have their own colour and icon; any
+// other kind is drawn grey.
+var knownKinds = func() map[string]bool {
+	m := map[string]bool{}
+	for _, k := range catalogspec.Kinds {
+		m[strings.ToLower(k)] = true
+	}
+	return m
+}()
 
 // KindClass is the CSS class that colours an entity of kind.
 func (v *view) KindClass(kind string) string { return kindClass(kind) }

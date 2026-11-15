@@ -1,6 +1,6 @@
 # Entity kinds
 
-The catalog loads ten kinds: the seven Backstage uses, `ServiceAccount`, `Workflow` and `Documentation`. This page says what each is for, which `spec` fields mean something, and gives an example. For the file format, refs and relations in general, see the [README](file-format.md).
+The catalog loads eleven kinds: the seven Backstage uses, `ServiceAccount`, `Workflow`, `Documentation` and `Schedule`. This page says what each is for, which `spec` fields mean something, and gives an example. For the file format, refs and relations in general, see the [README](file-format.md).
 
 The contract for every kind is kigumi's entity schema, [`spec/catalog`](../../../kigumi/spec/catalog) in the kigumi repository: `entity.yml` for what every kind shares and `kinds/<kind>.yml` for each kind's `spec`. The catalog checks the fields that refer to other entities: each must be a ref (a string) or a list of refs to the kinds the tables below name, the first being the kind of a ref that names none. A ref to another kind is left out, with a problem. Every other `spec` field is kept as written, so the `type` and `lifecycle` values listed here are conventions, not a fixed set. Using the common ones keeps catalogs comparable and makes the kind filter and graph easier to read.
 
@@ -297,3 +297,71 @@ spec:
   owner: dev
   memberOf: [deployers]
 ```
+
+## Schedule
+
+When something applies: business hours, an on-call rotation's quiet hours, a maintenance window, a team's holidays. Plugins read a schedule by its ref, such as a notification policy that mutes during it, so one schedule serves every plugin that needs it, and changing it changes them all. It is recurring `intervals`, in [Alertmanager's time interval](https://prometheus.io/docs/alerting/latest/configuration/#time_interval) grammar, and one-off `periods`, all in its `timezone`; it is active when any interval or period is.
+
+<!-- fields: Schedule -->
+| Field | Type | Description |
+|---|---|---|
+| `owner` | ref (`group` or `user`) | Who is responsible for it, a group or a user (`user:<name>`). Required. |
+| `timezone` | text | The IANA time zone its times and dates are in. Such as `Asia/Tokyo`, `Europe/Stockholm`, `UTC`. Required. |
+| `intervals` | list of mappings | Recurring times, as Alertmanager's time intervals: each matches when all the fields it has match, a field it leaves out matching always. A range is `start:end`, both included, or one value. |
+| `periods` | list of mappings | One-off times, such as holidays or a maintenance window. `start` and `end` are each a date, `2027-01-01`, or a time, `2027-01-01T22:00`, in `timezone` unless it says its offset. A date as `end` is included to the end of its day; a time is not. Without `end`, a date `start` is that one day. |
+<!-- /fields -->
+
+Each of `intervals`, matching when all the fields it has match:
+
+<!-- fields: Schedule.intervals -->
+| Field | Type | Description |
+|---|---|---|
+| `times` | list of mappings | Times of day, each from `start` (included) to `end` (not), as `HH:MM`, `end` up to `24:00`. A range never crosses midnight: `22:00`-`06:00` is two, `22:00`-`24:00` and `00:00`-`06:00`. |
+| `weekdays` | list of text | Days of the week, such as `monday:friday` or `saturday`. |
+| `daysOfMonth` | list of text or integers | Days of the month, 1 to 31, or counted back from its last day, -1 to -31, such as `1:5`, `15` or `-3:-1`. |
+| `months` | list of text or integers | Months, by name or 1 to 12, such as `january:march` or `12`. |
+| `years` | list of text or integers | Years, such as `2027` or `2027:2030`. |
+<!-- /fields -->
+
+Each of `intervals[].times`:
+
+<!-- fields: Schedule.intervals.times -->
+| Field | Type | Description |
+|---|---|---|
+| `start` | text | A time of day, `HH:MM`. Required. |
+| `end` | text | A time of day, `HH:MM`. Required. |
+<!-- /fields -->
+
+Each of `periods`:
+
+<!-- fields: Schedule.periods -->
+| Field | Type | Description |
+|---|---|---|
+| `start` | text | A date, `2027-01-01`, or a time, `2027-01-01T22:00`, with its offset or in `timezone`. Required. |
+| `end` | text | A date, `2027-01-01`, or a time, `2027-01-01T22:00`, with its offset or in `timezone`. |
+| `title` | text | What it is, such as `New Year's Day`. |
+<!-- /fields -->
+
+```yaml
+apiVersion: kigumi/v1
+kind: Schedule
+metadata: {name: business-hours, title: Business hours}
+spec:
+  owner: dev
+  timezone: Asia/Tokyo
+  intervals:
+    - weekdays: ["monday:friday"]
+      times: [{start: "09:00", end: "18:00"}]
+---
+apiVersion: kigumi/v1
+kind: Schedule
+metadata: {name: jp-holidays, title: Japanese public holidays}
+spec:
+  owner: platform
+  timezone: Asia/Tokyo
+  periods:
+    - {start: 2027-01-01, title: "New Year's Day"}
+    - {start: 2027-05-03, end: 2027-05-05, title: Golden Week}
+```
+
+kigumi ships no holiday data: it goes stale and differs by country and company. Write holidays as periods, reviewed like any change, or load them from a public or company iCalendar feed with a catalog source. A schedule the catalog cannot use as written, such as one with a time zone that does not exist or a range that ends before it starts, is shown with a problem naming the field, and its readers treat it as missing rather than guess.

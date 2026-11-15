@@ -53,7 +53,7 @@ type testCore struct {
 type testValidator struct {
 	kinds    []string
 	starting bool // core lists it as starting
-	status int // answers validate with this status when set
+	status   int  // answers validate with this status when set
 	// check answers an entity's problems; calls are the modes it was asked in.
 	check func(mode string, e map[string]any) []map[string]string
 	calls []string
@@ -285,6 +285,7 @@ func readSourceDir(root string) []byte {
 			if len(n.Content) == 0 || n.Content[0].Tag == "!!null" {
 				continue
 			}
+			catalogspec.KeepTimestamps(n.Content[0]) // as catalog-source.v1 says
 			var v any
 			n.Content[0].Decode(&v)
 			it := item{Location: rel, Line: n.Content[0].Line, Document: sanitize(v)}

@@ -84,6 +84,7 @@ You don't need it for the demo. kigumi shows runs and logs itself.
 - Run a workflow and you hear how it ended. **Back up receipts** also runs on Dagu's schedule every five minutes and fails about one run in three: dev hears of each failure, and of the next success as "works again".
 - Under **Settings**, choose per topic whether it reaches your inbox and your email, and see how your teams' notifications are routed.
 - Each notification goes to the inbox and by email: to a team's mailbox (`dev@example.com`) and to a person's own address for what names them. The emails go to mailsink, a stand-in mail server that sends nothing on.
+- Schedules are code: [`git-catalog/schedules.yaml`](git-catalog/schedules.yaml) has dev's business hours, a database maintenance window and `jp-holidays`, written by hand (kigumi ships no holiday data). They are `Schedule` entities that plugins read by ref.
 - Team routing is code: dev's webhooks and its NotificationPolicy are catalog entities in [`git-catalog/notify-routing.yaml`](git-catalog/notify-routing.yaml). Warnings go to dev's mailbox (`dev@example.com`) and its pager, workflow failures and recoveries to its chat; both webhooks are hooksink, which checks each signature and logs to `data/hooksink.log`. **Deliveries → Details** shows the request and the route that sent it. Edit the file and run `./run.sh` again to change it.
 - **Silences** hold back what matches, for a while; **Silence** on a notification fills one in. As alice, **Deliveries** shows each email, what it said and how it went.
 
@@ -114,7 +115,7 @@ Dex, Dagu, githttp and mailsink start and stop with the demo.
 | Path | What it is |
 |---|---|
 | [`kigumi.yml`](kigumi.yml) | The kigumi config, with comments on every plugin |
-| [`git-catalog/`](git-catalog) | Services, APIs, workflows and docs, served from a git repository run.sh creates |
+| [`git-catalog/`](git-catalog) | Services, APIs, workflows, docs and schedules, served from a git repository run.sh creates |
 | [`handbook/`](handbook) | The receipts runbook's pages |
 | [`git-docs/`](git-docs) | The Payments API guide, served from a git repository run.sh creates |
 | [`../../catalog-source-fs/examples/catalog/`](../../catalog-source-fs/examples/catalog) | Teams, people and catalog policies, served from a directory |

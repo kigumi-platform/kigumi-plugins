@@ -19,6 +19,8 @@ import (
 	"time"
 
 	"gopkg.in/yaml.v3"
+
+	catalogspec "kigumi.sadman.xyz/kigumi/spec/catalog"
 )
 
 // Problem is something under root that could not be read.
@@ -190,6 +192,7 @@ func parseDocuments(rel string, data []byte) ([]Document, []Problem) {
 		if doc.Kind == yaml.ScalarNode && doc.Tag == "!!null" {
 			continue // empty document
 		}
+		catalogspec.KeepTimestamps(doc) // a date stays the text written
 		var v any
 		if err := doc.Decode(&v); err != nil {
 			probs = append(probs, Problem{rel, doc.Line, "invalid YAML: " + strings.TrimPrefix(err.Error(), "yaml: ")})

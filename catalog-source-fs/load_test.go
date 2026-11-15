@@ -207,3 +207,15 @@ func TestScanFilesSymlinks(t *testing.T) {
 		}
 	}
 }
+
+// TestParseDocumentsTimestamps checks that what YAML reads as a timestamp
+// is sent as the text written, as catalog-source.v1 says.
+func TestParseDocumentsTimestamps(t *testing.T) {
+	docs, probs := parseDocuments("f.yaml", []byte("kind: Schedule\nspec: {periods: [{start: 2027-01-01, end: 2027-01-02T10:00:00+09:00}]}\n"))
+	if len(probs) != 0 || len(docs) != 1 {
+		t.Fatalf("%+v %+v", docs, probs)
+	}
+	if want := `{"kind":"Schedule","spec":{"periods":[{"end":"2027-01-02T10:00:00+09:00","start":"2027-01-01"}]}}`; string(docs[0].Document) != want {
+		t.Errorf("got %s, want %s", docs[0].Document, want)
+	}
+}

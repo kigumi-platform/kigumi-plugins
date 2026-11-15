@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	catalogspec "kigumi.sadman.xyz/kigumi/spec/catalog"
 )
 
 const queueSchema = `x-kind: Queue
@@ -202,7 +204,7 @@ func TestListKinds(t *testing.T) {
 		byRef[k.Ref] = k
 		refs = append(refs, k.Ref)
 	}
-	if len(refs) != 11 || refs[0] != "component" || refs[10] != "queue.queues.acme.com" {
+	if n := len(catalogspec.Kinds) + 1; len(refs) != n || refs[0] != "component" || refs[n-1] != "queue.queues.acme.com" {
 		t.Errorf("kinds %v", refs)
 	}
 	c := byRef["component"]

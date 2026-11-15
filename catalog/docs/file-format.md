@@ -18,7 +18,9 @@ Refs are `kind:namespace/name` with a lowercase kind, for example `user:default/
 | `parent` | group |
 | `documents` | component |
 
-`owner` applies to Component, API, Resource, System, Domain, Workflow and Documentation; `system` to Component, API and Resource; `domain` to System; `dependsOn` to Component and Resource; `providesApis` and `consumesApis` to Component; `memberOf` to User; `members` and `parent` to Group; `documents` to Documentation.
+<!-- ref-fields -->
+`owner` applies to Component, API, Resource, System, Domain, ServiceAccount, Workflow, Documentation and Schedule; `system` to Component, API and Resource; `dependsOn` to Component and Resource; `providesApis` to Component; `consumesApis` to Component; `domain` to System; `parent` to Group; `members` to Group; `memberOf` to User and ServiceAccount; `documents` to Documentation.
+<!-- /ref-fields -->
 
 ## Relations
 
