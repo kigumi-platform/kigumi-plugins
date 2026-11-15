@@ -12,55 +12,72 @@ function to(a) {
   return [el("div", { title: who }, who), where ? el("div", { class: "sub k-muted", title: where }, where) : null];
 }
 
+// status is a delivery's state, and only what needs a look: when a
+// waiting one is tried next, and why it is waiting or failed. The tries
+// are on the badge's tooltip; the server's reply only in Details.
 function status(d) {
   const [label, tone] = STATUS[d.status] ?? [d.status, ""];
-  const detail = d.status === "silenced" ? el("a", { href: `${PREFIX}/silences/` }, "by a silence")
-    : d.error || d.message || (d.status === "pending" && d.nextAttemptAt ? ["next try ", time(d.nextAttemptAt)] : null);
-  return [el("span", { class: `k-badge ${tone}` }, label),
-    d.attempts ? el("div", { class: "sub k-muted" }, `${d.attempts} ${d.attempts === 1 ? "try" : "tries"}`) : null,
-    detail ? el("div", { class: "sub k-muted answer", title: typeof detail === "string" ? detail : null }, detail) : null];
+  const tip = [d.attempts ? `${d.attempts} ${d.attempts === 1 ? "try" : "tries"}` : "not tried yet", d.error].filter(Boolean).join(" · ");
+  const badge = el("span", { class: `k-badge ${tone}`, title: tip }, label);
+  const error = d.error ? el("div", { class: "sub k-muted answer", title: d.error }, d.error) : null;
+  switch (d.status) {
+  case "pending":
+    return [badge, d.nextAttemptAt && d.attempts ? el("div", { class: "sub k-muted" }, "next try ", time(d.nextAttemptAt)) : null, error];
+  case "failed":
+    return [badge, error];
+  case "silenced":
+    return [el("span", { class: `k-badge ${tone}`, title: "Held back by a silence" }, label),
+      el("div", { class: "sub k-muted" }, el("a", { href: `${PREFIX}/silences/` }, "by a silence"))];
+  }
+  return badge;
 }
 
-// message draws a channel's preview: an email as an email, anything else
-// as headers and a body.
-function message(m) {
-  const head = m.headers.map((h) => el("div", { class: "mail-row" }, el("span", { class: "mail-key" }, h.name), el("span", {}, h.value)));
-  return el("article", { class: `mail ${m.kind === "email" ? "email" : "other"}`, "aria-label": "The message as sent" },
-    el("header", { class: "mail-head" }, head), el("pre", { class: "mail-body" }, m.body));
-}
-
-// details is what went out and how it went, for the row under a delivery.
-// With preview, what went out is the message as the channel sent it.
-function details(d, preview) {
+// card draws a delivery as the message that went out, like a mail
+// client: the subject, who from and to with "details" unfolding the
+// delivery's facts, then the text. m is the channel's preview; without one
+// the card is made from the notification's fields.
+function card(d, m) {
   const n = d.notification;
+  const header = (name) => m?.headers.find((h) => h.name.toLowerCase() === name)?.value;
+  const subject = header("subject") ?? n.title;
+  const from = header("from");
+  const to = header("to") ?? [d.to.name || refName(d.to.ref), d.to.email || d.to.destination].filter(Boolean).join(" · ");
+  const body = m ? m.body : [n.body, n.url ? `Open it in kigumi: ${n.url}` : null].filter(Boolean).join("\n\n");
   const item = (term, ...value) => {
     const parts = value.flat(2).filter((v) => v != null && v !== "");
     return parts.length ? [el("dt", {}, term), el("dd", {}, parts)] : [];
   };
-  const why = n.reason?.type === "group" ? `Sent to the group ${refName(n.reason.ref)}` : "Sent to them by name";
-  return el("dl", { class: "details" },
-    preview ? null : item("Title", n.title),
-    preview ? null : item("Text", n.body ? el("span", { class: "text" }, n.body) : null),
-    preview ? null : item("Link", n.url),
+  const why = n.reason?.type === "group" ? `sent to the group ${refName(n.reason.ref)}` : "sent to them by name";
+  // Headers the card does not show above, such as a request's.
+  const shown = ["subject", "from", "to"];
+  const facts = el("dl", { class: "mail-facts" },
     item("Topic", `${n.topicTitle || n.topic} (${n.plugin}/${n.topic})`),
-    item("Severity", n.severity, n.required ? " · required: reaches everyone it is about, whatever they chose" : ""),
-    item("Why", why),
+    item("Why", why, n.required ? "; required, so it reaches everyone it is about whatever they chose" : ""),
+    item("Severity", n.severity),
     item("Labels", Object.entries(n.labels ?? {}).map(([k, v]) => el("span", { class: "chip" }, `${k}=${v}`))),
-    item("To", [d.to.name, d.to.email || d.to.destination, d.to.ref].filter(Boolean).join(" · ")),
+    item("Recipient", d.to.ref),
     item("Channel", d.provider ? `${d.channel}, by ${d.provider}` : d.channel),
-    item("Tries", d.attempts ? `${d.attempts}, the last one's answer below` : null),
-    item("Answer", d.message || d.error),
-    item("Silenced by", d.silence ? el("a", { href: `${PREFIX}/silences/` }, d.silence) : null),
+    (m?.headers ?? []).filter((h) => !shown.includes(h.name.toLowerCase())).map((h) => item(h.name, h.value)),
+    item("Tries", d.attempts ? String(d.attempts) : "none yet"),
+    item("Server reply", d.message || d.error),
     item("Next try", d.status === "pending" && d.nextAttemptAt ? time(d.nextAttemptAt) : null),
-    item("Recorded", time(d.createdAt), d.updatedAt !== d.createdAt ? [", last changed ", time(d.updatedAt)] : null),
+    item("Silenced by", d.silence ? el("a", { href: `${PREFIX}/silences/` }, d.silence) : null),
+    item("Recorded", time(d.createdAt), d.updatedAt !== d.createdAt ? [", changed ", time(d.updatedAt)] : null),
     item("Delivery", el("code", {}, d.id)));
+  return el("article", { class: `mail ${!m || m.kind === "email" ? "email" : "other"}`, "aria-label": "The message as sent" },
+    el("header", { class: "mail-head" },
+      el("div", { class: "mail-top" }, el("h3", { class: "mail-subject" }, subject), el("span", { class: "mail-when" }, time(n.at || d.createdAt))),
+      from ? el("div", { class: "mail-line" }, el("span", { class: "mail-key" }, "From"), from) : null,
+      el("div", { class: "mail-line" }, el("span", { class: "mail-key" }, "To"), to),
+      el("details", { class: "mail-more" }, el("summary", {}, "details"), facts)),
+    el("pre", { class: "mail-body" }, body || "(no text)"));
 }
 
 function row(d) {
   const n = d.notification;
   const retry = d.status === "failed" && d.provider
     ? el("button", { type: "button", class: "secondary", onclick: () => again(d) }, "Try again") : null;
-  const cell = el("td", { colspan: 6 }, details(d));
+  const cell = el("td", { colspan: 6 }, card(d));
   const more = el("tr", { class: "more", hidden: true }, cell);
   let previewed = false;
   const toggle = el("button", { type: "button", class: "secondary", "aria-expanded": "false",
@@ -71,7 +88,7 @@ function row(d) {
         previewed = true;
         try {
           const m = await api(`/deliveries/${encodeURIComponent(d.id)}/preview`);
-          cell.replaceChildren(message(m), details(d, m));
+          cell.replaceChildren(card(d, m));
         } catch {
           // No preview (the channel has none, or cannot now): the fields stay.
         }

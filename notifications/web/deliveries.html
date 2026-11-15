@@ -11,7 +11,7 @@
   [hidden] { display: none !important; }
   .lede { margin-top: -0.25rem; max-width: 46rem; }
   .k-toolbar select { padding: .35rem .5rem; font-size: .875rem; }
-  td { vertical-align: top; }
+  td { vertical-align: middle; }
   td .sub { font-size: .8rem; overflow-wrap: anywhere; }
   /* Columns: all but Notification as narrow as their content, one line
      each; To and Status up to a limit, cut with "…" past it (all of it on
@@ -23,20 +23,27 @@
   td.status .answer { max-width: 15rem; }
   td.k-actions button, #more { padding: .3rem .6rem; min-height: 0; font-size: .8rem; }
   td.k-actions button + button { margin-left: .25rem; }
-  tr.more > td { background: var(--k-surface); }
-  .details { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: .3rem 1rem; margin: .25rem 0; font-size: .875rem; }
-  .details dt { color: var(--k-muted); }
-  .details dd { margin: 0; overflow-wrap: anywhere; }
-  .details .text { white-space: pre-line; }
-  .details .chip { display: inline-block; margin: 0 .25rem .15rem 0; font-family: var(--k-mono, monospace); font-size: .75rem; padding: .05rem .35rem; border: 1px solid var(--k-line); border-radius: .3rem; }
-  .mail { max-width: 46rem; margin: .5rem 0 1rem; background: var(--k-bg); border: 1px solid var(--k-line); border-radius: var(--k-radius); overflow: hidden; }
-  .mail-head { display: grid; gap: .2rem; padding: .75rem 1rem; border-bottom: 1px solid var(--k-line); font-size: .875rem; }
-  .mail-row { display: grid; grid-template-columns: 4.5rem minmax(0, 1fr); gap: .5rem; overflow-wrap: anywhere; }
-  .mail-key { color: var(--k-muted); }
-  .mail.email .mail-row:last-child { font-weight: 600; }
-  .mail-body { margin: 0; padding: 1rem; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; font-size: .9rem; line-height: 1.55; }
+  tr.more > td { padding-top: 0; }
+  /* The message, as a mail client shows it. */
+  .mail { background: var(--k-surface); border: 1px solid var(--k-line); border-radius: var(--k-radius); overflow: hidden; }
+  .mail-head { display: grid; gap: .2rem; padding: .9rem 1.1rem .7rem; border-bottom: 1px solid var(--k-line); font-size: .875rem; }
+  .mail-top { display: flex; gap: 1rem; align-items: baseline; justify-content: space-between; margin-bottom: .2rem; }
+  .mail-subject { margin: 0; font-size: 1.05rem; font-weight: 600; overflow-wrap: anywhere; }
+  .mail-when { flex: none; color: var(--k-muted); font-size: .8rem; }
+  .mail-line { display: flex; gap: .5rem; overflow-wrap: anywhere; }
+  .mail-key { flex: none; width: 2.75rem; color: var(--k-muted); }
+  .mail-more > summary { width: fit-content; margin-left: 3.25rem; color: var(--k-muted); font-size: .8rem; cursor: pointer; }
+  .mail-facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: .25rem 1rem; margin: .5rem 0 .2rem 3.25rem; padding: .6rem .8rem; background: var(--k-bg); border: 1px solid var(--k-line); border-radius: var(--k-radius); font-size: .8rem; }
+  .mail-facts dt { color: var(--k-muted); }
+  .mail-facts dd { margin: 0; overflow-wrap: anywhere; }
+  .mail-facts .chip { display: inline-block; margin: 0 .25rem .15rem 0; font-family: var(--k-mono, monospace); font-size: .75rem; padding: .05rem .35rem; border: 1px solid var(--k-line); border-radius: .3rem; }
+  .mail-body { margin: 0; padding: 1rem 1.1rem 1.2rem; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; font-size: .9rem; line-height: 1.6; }
   .mail.other .mail-body { font-family: var(--k-mono, monospace); font-size: .8rem; }
-  @media (max-width: 640px) { .details { grid-template-columns: 1fr; gap: .1rem; } .details dd { margin-bottom: .4rem; } }
+  @media (max-width: 640px) {
+    .mail-more > summary, .mail-facts { margin-left: 0; }
+    .mail-facts { grid-template-columns: 1fr; gap: .1rem; }
+    .mail-facts dd { margin-bottom: .35rem; }
+  }
 </style>
 </head>
 <body>

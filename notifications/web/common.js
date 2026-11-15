@@ -36,6 +36,7 @@ export const dtf = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", tim
 
 export function relative(d) {
   const s = (d.getTime() - Date.now()) / 1000;
+  if (s > 0 && s < 120) return rtf.format(Math.max(1, Math.round(s)), "second"); // soon, such as a next try
   if (Math.abs(s) < 120) return "Just now";
   const units = [["year", 31536000], ["month", 2592000], ["day", 86400], ["hour", 3600], ["minute", 60]];
   const [unit, size] = units.find(([, n]) => Math.abs(s) >= n) || ["minute", 60];
