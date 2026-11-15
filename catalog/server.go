@@ -55,7 +55,7 @@ type server struct {
 	tones        atomic.Pointer[[]toneRule]        // entity page tones (config entityPage)
 	pageEmpty    atomic.Pointer[string]            // entityPage.empty: hide or show extensions with nothing for an entity
 	listDefaults atomic.Pointer[map[string]string] // entity list default filters (config entityList)
-	sourcesReady atomic.Bool                       // every source listed at start has answered once
+	sourcesReady atomic.Bool                       // discovery has answered once; index.complete says whether every source has
 	validated    atomic.Pointer[validated]         // what entity validators last said (see validators.go)
 	kick         chan struct{}                     // asks the validate loop to run
 

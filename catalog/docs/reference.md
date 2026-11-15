@@ -10,6 +10,7 @@ On start and every `refresh` the plugin asks core for the providers of `catalog-
 - A source that fails (an error status such as `503 source_unavailable`, a timeout, a malformed answer) keeps its last good documents and adds the problem `source <plugin> unavailable: <reason>` until it answers again.
 - A source that is no longer listed is dropped with its entities. If the list itself cannot be fetched, the sources already known keep being polled and a `cannot list catalog sources` problem is shown.
 - The plugin is healthy (`200`) once the sources are listed and each has answered once, successfully or with an error turned into a problem, so the first page is not half empty. Until its first poll the API answers `503 not_configured`.
+- A source that answers only with errors, such as a git source still cloning, adds none of its entities until it answers, so an entity not listed may yet exist. The entities list says so: `complete` is `false` until discovery and every source it lists have answered successfully once, and stays `true` while a source that answered fails, since its last documents stay. Callers that act on an entity being absent, such as notifications falling back to a group's default routing, wait for it.
 
 Each entity remembers where it came from, shown as `Source` on its page: `<plugin>:<location>` and the line, for example `catalog-source-git:services/payments.yaml:12`.
 

@@ -49,6 +49,7 @@ type sourceState struct {
 	docs     []sourceDoc // sorted by location, then position
 	problems []Problem   // reported by the source, Source already "<plugin>:<location>"
 	err      string      // why the last poll failed; "" when it succeeded
+	answered bool        // it has answered once, so docs are its own
 }
 
 // poller holds the state of one applied configuration. Its rounds are
@@ -124,6 +125,7 @@ func (s *server) round(ctx context.Context, p *poller) (idx *index, listed bool)
 	p.built = true
 	idx = buildFromSources(p.listErr, p.sources, p.cfg.Kinds)
 	idx.schema = p.cfg.Schema
+	idx.complete = p.listed && !slices.ContainsFunc(p.sources, func(src *sourceState) bool { return !src.answered })
 	slog.InfoContext(ctx, "catalog loaded", "sources", len(p.sources), "entities", len(idx.entities))
 	if len(idx.problems) > 0 {
 		slog.WarnContext(ctx, "catalog has problems", "count", len(idx.problems))
@@ -152,7 +154,7 @@ func (s *server) refreshSource(ctx context.Context, src *sourceState) bool {
 		src.err = ""
 		return was != ""
 	default:
-		src.docs, src.problems, src.etag, src.err = docs, probs, etag, ""
+		src.docs, src.problems, src.etag, src.err, src.answered = docs, probs, etag, "", true
 		return true
 	}
 }

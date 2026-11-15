@@ -30,6 +30,7 @@ type index struct {
 	problems []Problem            // sorted by source, line, message
 	kinds    *catalogspec.KindSet // the kinds loaded: the built-in ones and those of extraKindSchemas
 	schema   *catalogspec.Schema  // the entity contract with the kinds' schemas; nil for the built-in kinds' only
+	complete bool                 // discovery and every source it listed have answered once
 }
 
 func (x *index) get(ref string) *Entity { return x.byRef[ref] }

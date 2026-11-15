@@ -118,7 +118,7 @@ func (s *server) handleEntities(w http.ResponseWriter, r *http.Request) {
 			page[i] = rs.redact(x, e)
 		}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"items": page, "total": len(all)})
+	writeJSON(w, http.StatusOK, map[string]any{"items": page, "total": len(all), "complete": x.complete})
 }
 
 func (s *server) handleEntity(w http.ResponseWriter, r *http.Request) {

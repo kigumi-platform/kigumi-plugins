@@ -22,6 +22,20 @@ func twoSources(t *testing.T, s *server) (rootA, rootB string) {
 	return rootA, rootB
 }
 
+// complete is what the entities list says of whether every source has
+// answered.
+func complete(t *testing.T, s *server) bool {
+	t.Helper()
+	var ans struct {
+		Complete *bool `json:"complete"`
+	}
+	rec := call(s, "GET", "/_kigumi/cap/catalog.v1/entities", "", testToken)
+	if err := json.Unmarshal(rec.Body.Bytes(), &ans); err != nil || ans.Complete == nil {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+	return *ans.Complete
+}
+
 func problemTexts(x *index) []string {
 	var out []string
 	for _, p := range x.problems {
@@ -104,11 +118,17 @@ func TestFailingSourceKeepsLastDocuments(t *testing.T) {
 	s, ft := newTestServer(t)
 	twoSources(t, s)
 	c := coreOf(s)
+	if !complete(t, s) {
+		t.Fatal("not complete with every source answered")
+	}
 	c.setFail("catalog-source-git", 503)
 	ft.tick()
 	x := s.index()
 	if x.get("component:default/payments") == nil {
 		t.Fatal("documents of a failing source dropped")
+	}
+	if !complete(t, s) {
+		t.Fatal("not complete while a source that answered fails: its documents are kept")
 	}
 	if got := problemTexts(x); len(got) != 1 || got[0] != "catalog-source-git:0 source catalog-source-git unavailable: 503 provider_unavailable: x" {
 		t.Fatalf("%v", got)
@@ -126,7 +146,7 @@ func TestFailingSourceKeepsLastDocuments(t *testing.T) {
 }
 
 func TestSourceNeverAnsweredIsProblemAndHealthy(t *testing.T) {
-	s, _ := newTestServer(t)
+	s, ft := newTestServer(t)
 	c := coreOf(s)
 	c.setSources("down", t.TempDir())
 	c.setFail("down", 502)
@@ -137,6 +157,34 @@ func TestSourceNeverAnsweredIsProblemAndHealthy(t *testing.T) {
 	// It answered, with an error: the catalog is ready, without it.
 	if code := call(s, "GET", "/_kigumi/health", "", testToken).Code; code != 200 {
 		t.Fatalf("health %d", code)
+	}
+	// But its entities are missing, so the list says it is not complete.
+	if complete(t, s) {
+		t.Fatal("complete before a source answered")
+	}
+	c.setFail("down", 0)
+	ft.tick()
+	if !complete(t, s) {
+		t.Fatal("not complete once the source answered")
+	}
+}
+
+func TestSourceAddedLaterIsNotCompleteUntilItAnswers(t *testing.T) {
+	s, ft := newTestServer(t)
+	rootA, rootB := twoSources(t, s)
+	c := coreOf(s)
+	c.setSources("catalog-source-fs", rootA)
+	ft.tick()
+	c.setSources("catalog-source-fs", rootA, "catalog-source-git", rootB)
+	c.setFail("catalog-source-git", 503)
+	ft.tick()
+	if complete(t, s) {
+		t.Fatal("complete before the added source answered")
+	}
+	c.setFail("catalog-source-git", 0)
+	ft.tick()
+	if !complete(t, s) {
+		t.Fatal("not complete once the added source answered")
 	}
 }
 
@@ -223,6 +271,9 @@ func TestProviderListFailure(t *testing.T) {
 	if code := call(s, "GET", "/_kigumi/health", "", testToken).Code; code != 503 {
 		t.Fatalf("health %d before the sources were listed", code)
 	}
+	if complete(t, s) {
+		t.Fatal("complete before the sources were listed")
+	}
 	c.mu.Lock()
 	c.listStatus = 0
 	c.mu.Unlock()
@@ -241,6 +292,9 @@ func TestProviderListFailure(t *testing.T) {
 	ft.tick()
 	if s.index().get("group:default/one") == nil || len(s.index().problems) != 1 {
 		t.Fatalf("%v", problemTexts(s.index()))
+	}
+	if !complete(t, s) {
+		t.Fatal("not complete after a later listing failure: the known sources answered")
 	}
 }
 
