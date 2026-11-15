@@ -1,0 +1,48 @@
+# notify-email
+
+kigumi's email channel. With it installed, the [notifications](../notifications/README.md) hub sends notifications by email, over SMTP: to people who opt in per topic, to everyone for required topics such as a leaked API token, and to groups that turn email on, at the group's own address.
+
+## What it does and does not do
+
+- Provides `notify-channel.v1` ([contract](../../kigumi/spec/capabilities/notify-channel.v1/openapi.yml)) as the channel `email`. The hub decides who gets what, and the address: a person's or group's `profile.email` in the catalog. This plugin only sends.
+- Plain text, never HTML: a notification cannot carry markup or tracking into a mailbox. The subject is the title, after `subjectPrefix` and `Warning:` or `Urgent:` for those severities; the body has the text, a link to kigumi, and why it came (sent to you, or to a group). Control characters are taken out of every header, so a title cannot add headers or recipients.
+- Each email says it is automatic (`Auto-Submitted: auto-generated`), so out-of-office replies stay away. Its `Message-ID` is the delivery's.
+- Sends once: a delivery the hub tries again after a lost answer is not sent again. Sent deliveries are remembered for a week in `sent.json` in its data directory (mode 0600).
+- What the mail server refuses for good (a `5xx` to the recipient or the message) is `422`, and the hub does not try it again. Anything else (the server down or busy, a `4xx`, signing in failing) is `503`, and the hub tries again later, with backoff. Past `sendsPerMinute`, `429` with `Retry-After`.
+- TLS by default: `starttls` refuses a server that cannot upgrade, and certificates are checked. Unencrypted mail (`tls: none`) goes only to a server on the same host, and never with a password. The password is read from a file and never logged.
+- Not a mailing list: no HTML, attachments, digests or unsubscribe links. People choose what reaches them under **Notifications → Settings** in kigumi.
+
+## Quick start
+
+```yaml
+plugins:
+  - name: notifications
+    run: ./kigumi-plugins/notifications/bin/notifications
+  - name: notify-email
+    run: ./kigumi-plugins/notify-email/bin/notify-email
+    config:
+      from: kigumi <kigumi@example.com>
+      smtp:
+        host: smtp.example.com
+        username: kigumi
+        passwordFile: /run/secrets/smtp-password
+```
+
+## Configuration
+
+| Key | Default | Description |
+|---|---|---|
+| `from` | — | Who the emails are from, such as `kigumi <kigumi@example.com>`. Required. |
+| `subjectPrefix` | `[kigumi]` | Put before each subject, so people can filter the emails; empty for none. |
+| `smtp` | — | The mail server: `host` (required), `port` (`587`), `tls` (`starttls`, `tls` for TLS from the start as on port 465, or `none`), and `username` with `passwordFile`, a file holding the password. |
+| `timeout` | `30s` | The longest one email may take to hand to the mail server, as a Go duration from `1s` to `5m`. |
+| `sendsPerMinute` | `60` | How many emails it sends a minute, in bursts of as many (1 to 6000); the hub tries the rest again later. |
+
+Until it is configured, deliveries are `503` and the hub keeps them for later.
+
+## Development
+
+```sh
+make build
+make test
+```

@@ -2,7 +2,8 @@
 # Builds the plugins and Dex, downloads Dagu and gomplate, creates the demo users and the
 # git repositories that catalog-source-git and docs-source-git read, starts
 # Dex (the demo's OpenID Connect provider), Dagu (the workflow engine whose
-# runs catalog-dagu shows) and githttp (which serves the docs repository),
+# runs catalog-dagu shows), githttp (which serves the docs repository) and
+# mailsink (the mail server notify-email sends to, showing what it got),
 # and runs kigumi with examples/demo/kigumi.yml. Needs Go, git and curl, and
 # kigumi: KIGUMI, else built from ../kigumi next to this repository, else
 # on PATH. `make demo` in either repository runs it.
@@ -128,7 +129,7 @@ gitrepo git-catalog
 gitrepo git-docs
 git -C data/git-docs config uploadpack.allowFilter true # docs-source-git leaves big files out
 touch data/git-docs/.git/git-daemon-export-ok          # the one repository githttp serves
-(cd tools && go build -o ../data/bin/githttp ./githttp)
+(cd tools && go build -o ../data/bin/githttp ./githttp && go build -o ../data/bin/mailsink ./mailsink)
 CATALOG_GIT_URL="file://$(pwd)/data/git-catalog"
 export CATALOG_GIT_URL
 # warn logs plugins' answers that break their contracts; make smoke sets enforce.
@@ -138,7 +139,7 @@ export KIGUMI_CONTRACT_CHECK="${KIGUMI_CONTRACT_CHECK:-warn}"
 
 # Dex and kigumi run in the background so this shell can stop both: on exit,
 # Ctrl-C or SIGTERM it stops kigumi, waits for it, then stops Dex.
-dex_pid= dagu_pid= githttp_pid= kigumi_pid=
+dex_pid= dagu_pid= githttp_pid= mailsink_pid= kigumi_pid=
 stop() {
 	trap - EXIT INT TERM
 	set +e # the processes may have exited already
@@ -146,6 +147,7 @@ stop() {
 	[ -n "$dagu_pid" ] && kill "$dagu_pid" 2>/dev/null && wait "$dagu_pid" 2>/dev/null
 	[ -n "$dex_pid" ] && kill "$dex_pid" 2>/dev/null && wait "$dex_pid" 2>/dev/null
 	[ -n "$githttp_pid" ] && kill "$githttp_pid" 2>/dev/null && wait "$githttp_pid" 2>/dev/null
+	[ -n "$mailsink_pid" ] && kill "$mailsink_pid" 2>/dev/null && wait "$mailsink_pid" 2>/dev/null
 }
 trap stop EXIT
 trap 'exit 130' INT
@@ -179,6 +181,11 @@ kill -0 "$dex_pid" 2>/dev/null || { echo "Dex exited; data/dex.log:" >&2; cat da
 # githttp, on 127.0.0.1:8091: data/git-docs, read-only, over plain HTTP.
 data/bin/githttp --listen 127.0.0.1:8091 --root data >data/githttp.log 2>&1 &
 githttp_pid=$!
+
+# mailsink: SMTP on 127.0.0.1:1025, which notify-email sends to; what it got
+# at http://127.0.0.1:8025.
+data/bin/mailsink --smtp 127.0.0.1:1025 --http 127.0.0.1:8025 >data/mailsink.log 2>&1 &
+mailsink_pid=$!
 
 # Dagu, on 127.0.0.1:8090 with its own sign-in, admin / adminpass. Demo
 # only: Dagu reads the password from a file, as a real deployment would, and
@@ -247,6 +254,7 @@ key data/dagu-actions-token kigumi-demo-actions developer || true
 
 echo "open http://127.0.0.1:8080 (Dex: carol@example.com/carolpass; password: alice/alicepass or bob/bobpass1; or continue as guest)"
 echo "Dagu: http://127.0.0.1:8090 (admin/adminpass)"
+echo "Mail notify-email sent: http://127.0.0.1:8025"
 "$kigumi" run -c kigumi.yml &
 kigumi_pid=$!
 wait "$kigumi_pid"

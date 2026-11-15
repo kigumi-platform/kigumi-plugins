@@ -78,6 +78,13 @@ You don't need it for the demo. kigumi shows runs and logs itself.
 - As alice, open **Permissions** to see roles, bindings and policies. Bob doesn't have this page.
 - Policies are in [`policies/`](policies) and in the catalog under `kigumi-system`. Edit one, and the change applies within about 10 seconds.
 
+**Notifications** (the bell, and **Notifications** in the user menu)
+
+- Plugins notify people and teams, such as auth-token when an API token expires soon or is reported leaked.
+- Under **Settings**, choose per topic whether it reaches your inbox and your email, and what a team takes and whether it goes to its mailbox (`dev@example.com`).
+- The emails go to mailsink: read them at http://127.0.0.1:8025.
+- **Silences** hold back what matches, for a while; **Silence** on a notification fills one in. As alice, **Deliveries** shows each email and how it went.
+
 **APIs** (`/api-docs`)
 
 - Browse kigumi's own APIs and send requests as the signed-in user.
@@ -90,8 +97,9 @@ You don't need it for the demo. kigumi shows runs and logs itself.
 | Dex (sign-in provider) | http://127.0.0.1:5556 |
 | Dagu (workflow engine) | http://127.0.0.1:8090 |
 | githttp (git repositories for docs) | http://127.0.0.1:8091 |
+| mailsink (the emails notify-email sent) | http://127.0.0.1:8025 |
 
-Dex, Dagu and githttp start and stop with the demo.
+Dex, Dagu, githttp and mailsink start and stop with the demo.
 
 ## Stop and reset
 

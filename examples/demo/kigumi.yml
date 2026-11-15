@@ -67,6 +67,12 @@ plugins:
   - name: notifications          # the notifications hub: plugins send, each person's inbox in the user menu
     run: ../../notifications/bin/notifications
 
+  - name: notify-email           # email for notifications, to mailsink (run.sh), read at http://127.0.0.1:8025
+    run: ../../notify-email/bin/notify-email
+    config:
+      from: kigumi demo <kigumi@demo.example.com>
+      smtp: {host: 127.0.0.1, port: 1025, tls: none}   # none: demo only, and only to this host
+
   - name: auth-guest             # last, so a real session always wins over a guest cookie
     run: ../../auth-guest/bin/auth-guest
     config:

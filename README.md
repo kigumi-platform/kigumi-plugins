@@ -57,6 +57,7 @@ TechDocs sites with `mkdocs.yml` work as they are.
 | [permission-rbac](permission-rbac/README.md) | Roles, bindings and allow/deny policies with conditions. Default deny |
 | [ui-shell](ui-shell/README.md) | Shared look and navigation, your branding, home page and sign-in page |
 | [notifications](notifications/README.md) | Notifications hub: plugins notify people and teams, and each person's inbox keeps what they were sent |
+| [notify-email](notify-email/README.md) | Email for notifications, over SMTP, to people who opt in and to teams' mailboxes |
 | [api-docs](api-docs/README.md) | Interactive docs for kigumi's own APIs |
 
 ## How they fit together
