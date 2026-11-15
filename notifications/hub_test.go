@@ -162,6 +162,10 @@ func TestGroupSettingsAndOverrides(t *testing.T) {
 	if as := g.core.policyAs[len(g.core.policyAs)-1]; as == "" {
 		t.Error("policies listed as the plugin, not the person")
 	}
+	// Members may silence for their group: the Silences page offers it.
+	if !strings.Contains(rec.Body.String(), `"canSilence":true`) {
+		t.Errorf("canSilence: %s", rec.Body)
+	}
 	// A policy with an email route shows the group's address.
 	g.core.groupEmails = map[string]string{"group:default/dev": "dev@example.com"}
 	if !strings.Contains(rec.Body.String(), `"ref":"group:default/dev"`) || strings.Contains(rec.Body.String(), `"email":"`) {
@@ -180,6 +184,16 @@ func TestGroupSettingsAndOverrides(t *testing.T) {
 	// There is no changing a group's routing here: it is code.
 	if res := g.put("/api/notifications/groups/default/dev", `{"inbox":true}`, alice); res.StatusCode != http.StatusNotFound && res.StatusCode != http.StatusMethodNotAllowed {
 		t.Errorf("put a group: %d", res.StatusCode)
+	}
+	// With a permission plugin, only groups.manage lets a member silence
+	// for the group, and the Silences page offers only what they can.
+	g.allow("user:default/nobody notifications.groups.manage")
+	if rec := g.do("GET", "/api/notifications/groups", "", &alice, nil); !strings.Contains(rec.Body.String(), `"canSilence":false`) {
+		t.Errorf("canSilence without groups.manage: %s", rec.Body)
+	}
+	g.allow(alice.sub + " notifications.groups.manage")
+	if rec := g.do("GET", "/api/notifications/groups", "", &alice, nil); !strings.Contains(rec.Body.String(), `"canSilence":true`) {
+		t.Errorf("canSilence with groups.manage: %s", rec.Body)
 	}
 }
 
@@ -406,10 +420,10 @@ func TestDeliveryScopes(t *testing.T) {
 	if b := silences(root, ""); strings.Contains(b, `"mine"`) {
 		t.Errorf("a manager's own silences show carol's: %s", b)
 	}
-	if b := silences(root, "?scope=all"); !strings.Contains(b, `"mine"`) || !strings.Contains(b, `"mayEnd":true`) {
+	if b := silences(root, "?scope=all"); !strings.Contains(b, `"mine"`) || !strings.Contains(b, `"canEnd":true`) {
 		t.Errorf("everyone's silences: %s", b)
 	}
-	if b := silences(desk, "?scope=all"); !strings.Contains(b, `"mine"`) || strings.Contains(b, `"mayEnd":true`) {
+	if b := silences(desk, "?scope=all"); !strings.Contains(b, `"mine"`) || strings.Contains(b, `"canEnd":true`) {
 		t.Errorf("everyone's silences for a reader: %s", b)
 	}
 	if rec := g.do("POST", "/api/notifications/silences", `{"scope":"global","matchers":[{"name":"topic","op":"=","value":"x"}],"endsAt":"`+g.now.Add(day).Format(time.RFC3339)+`","comment":"x"}`, &desk, nil); rec.Code != http.StatusForbidden {
@@ -440,7 +454,7 @@ func TestDeliveryScopes(t *testing.T) {
 	var carols struct{ Items []silenceItem }
 	json.Unmarshal([]byte(silences(carol, "")), &carols)
 	for _, x := range carols.Items {
-		if x.Comment == "for "+carol.sub && (x.By != root.sub || !x.MayEnd) {
+		if x.Comment == "for "+carol.sub && (x.By != root.sub || !x.CanEnd) {
 			t.Errorf("carol's silence by root: %+v", x)
 		}
 	}

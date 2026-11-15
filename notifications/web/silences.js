@@ -37,7 +37,7 @@ function matcherRow(m = { name: "topic", op: "=", value: "" }) {
 
 function drawScopes(groups) {
   const opts = ADMIN ? [["global:", "Everyone"], ["group:", "A group"], ["user:", "A person"]]
-    : [["user:", "Just me"], ...groups.filter((g) => g.mayEdit).map((g) => [`group:${g.ref}`, `Group ${refName(g.ref)}`])];
+    : [["user:", "Just me"], ...groups.filter((g) => g.canSilence).map((g) => [`group:${g.ref}`, `Group ${refName(g.ref)}`])];
   $("form").scope.replaceChildren(...opts.map(([v, l]) => el("option", { value: v }, l)));
   $("form").scope.dispatchEvent(new Event("change", { bubbles: true }));
 }
@@ -112,7 +112,7 @@ function row(x) {
     el("td", {}, el("div", { class: "chips" }, x.matchers.map((m) => el("span", { class: "chip" }, `${m.name} ${m.op} ${m.value}`)))),
     el("td", {}, x.state === "pending" ? ["from ", time(x.startsAt), el("br"), "to "] : null, time(x.endsAt)),
     el("td", {}, x.comment, el("div", { class: "sub k-muted" }, `by ${refName(x.createdBy)}`, x.endedBy ? `, ended by ${refName(x.endedBy)}` : "")),
-    el("td", { class: "k-actions" }, x.mayEnd ? el("button", { type: "button", class: "secondary", onclick: () => end(x) }, "End") : null));
+    el("td", { class: "k-actions" }, x.canEnd ? el("button", { type: "button", class: "secondary", onclick: () => end(x) }, "End") : null));
 }
 
 async function load() {

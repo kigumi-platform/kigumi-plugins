@@ -75,9 +75,9 @@ func (s *server) viewer(w http.ResponseWriter, r *http.Request) (viewer, bool) {
 	return viewer{identity: id, raw: raw, groups: allow[0], all: access{g(0), g(1)}}, true
 }
 
-// maySilenceGroup reports whether v may make and end group's silences:
+// canSilenceGroup reports whether v can make and end group's silences:
 // their own groups', or any with admin.silences.manage.
-func (v viewer) maySilenceGroup(group string) bool {
+func (v viewer) canSilenceGroup(group string) bool {
 	return v.all.Silences.Manage || v.groups && slices.Contains(v.Groups, group)
 }
 
@@ -195,6 +195,8 @@ type groupItem struct {
 	// Email is the group's own address, for a policy with an email
 	// route, when the viewer may read the group in the catalog.
 	Email string `json:"email,omitempty"`
+	// CanSilence is whether the viewer may make silences for the group.
+	CanSilence bool `json:"canSilence"`
 }
 
 // scope reads ?scope=: false for "mine" (the default), true for "all",
@@ -238,7 +240,7 @@ func (s *server) listGroups(w http.ResponseWriter, r *http.Request, v viewer) {
 		cp := *p
 		cp.Problems = slices.Clone(p.Problems)
 		cp.problems(chs, email)
-		item := groupItem{Ref: ref, Policy: &cp}
+		item := groupItem{Ref: ref, Policy: &cp, CanSilence: v.canSilenceGroup(ref)}
 		if slices.ContainsFunc(cp.Routes, func(rt route) bool { return rt.To == routeEmail }) {
 			item.Email = s.groupEmail(r.Context(), ref, v.raw)
 		}
@@ -287,19 +289,19 @@ func (s *server) groupEmail(ctx context.Context, group, raw string) string {
 type silenceItem struct {
 	silence
 	State  string `json:"state"`
-	MayEnd bool   `json:"mayEnd"`
+	CanEnd bool   `json:"canEnd"`
 }
 
-// mayEnd reports whether v may end (or, owning it, see) silence x: their
+// canEnd reports whether v can end (or, owning it, see) silence x: their
 // own, their groups' when they may change them, any with admin.silences.manage.
-func (v viewer) mayEnd(x *silence) bool {
+func (v viewer) canEnd(x *silence) bool {
 	switch {
 	case v.all.Silences.Manage:
 		return true
 	case x.Scope == scopeUser:
 		return x.Owner == v.Sub
 	case x.Scope == scopeGroup:
-		return v.maySilenceGroup(x.Owner)
+		return v.canSilenceGroup(x.Owner)
 	}
 	return false
 }
@@ -326,7 +328,7 @@ func (s *server) listSilences(w http.ResponseWriter, r *http.Request, v viewer) 
 	now := s.now()
 	items := []silenceItem{}
 	for _, x := range s.silences.visible(func(x *silence) bool { return all || v.sees(x) }) {
-		items = append(items, silenceItem{x, x.state(now), v.mayEnd(&x) && x.state(now) != "expired"})
+		items = append(items, silenceItem{x, x.state(now), v.canEnd(&x) && x.state(now) != "expired"})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": items})
 }
@@ -364,7 +366,7 @@ func (s *server) createSilence(w http.ResponseWriter, r *http.Request, v viewer)
 			return
 		}
 	case scopeGroup:
-		if !isGroupRef(x.Owner) || !v.maySilenceGroup(x.Owner) {
+		if !isGroupRef(x.Owner) || !v.canSilenceGroup(x.Owner) {
 			writeError(w, http.StatusForbidden, "forbidden", "you may silence only for groups you are in and may change")
 			return
 		}
@@ -395,7 +397,7 @@ func (s *server) createSilence(w http.ResponseWriter, r *http.Request, v viewer)
 
 func (s *server) endSilence(w http.ResponseWriter, r *http.Request, v viewer, id string) {
 	now := s.now().UTC().Truncate(time.Second)
-	x, err := s.silences.end(id, v.Sub, now, v.mayEnd)
+	x, err := s.silences.end(id, v.Sub, now, v.canEnd)
 	switch {
 	case errors.Is(err, errNotFound):
 		writeError(w, http.StatusNotFound, "not_found", "no such silence")

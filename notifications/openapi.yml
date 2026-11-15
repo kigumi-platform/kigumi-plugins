@@ -490,9 +490,10 @@ components:
             problems: { type: array, items: { type: string }, description: "What is wrong with it, such as a route to another group's webhook." }
     GroupItem:
       type: object
-      required: [ref, policy]
+      required: [ref, policy, canSilence]
       properties:
         ref: { type: string }
+        canSilence: { type: boolean, description: Whether you may make silences for the group. }
         policy: { $ref: "#/components/schemas/Policy" }
         email: { type: string, description: "The group's own address (profile.email), for a policy with an email route, when you may read the group." }
     Matcher:
@@ -505,7 +506,7 @@ components:
         value: { type: string, maxLength: 200 }
     Silence:
       type: object
-      required: [id, scope, matchers, startsAt, endsAt, comment, createdBy, createdAt, state, mayEnd]
+      required: [id, scope, matchers, startsAt, endsAt, comment, createdBy, createdAt, state, canEnd]
       properties:
         id: { type: string }
         scope: { type: string, enum: [user, group, global] }
@@ -518,7 +519,7 @@ components:
         createdAt: { type: string, format: date-time }
         endedBy: { type: string, description: Who ended it early. }
         state: { type: string, enum: [pending, active, expired] }
-        mayEnd: { type: boolean }
+        canEnd: { type: boolean }
     Delivery:
       type: object
       required: [id, channel, to, notification, status, attempts, createdAt, updatedAt, canRetry]
