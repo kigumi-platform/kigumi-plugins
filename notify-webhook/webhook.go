@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -104,8 +105,31 @@ func proxyAddrs() map[string]bool {
 	return out
 }
 
+// secretURLRE matches the URLs of services whose webhook URL is itself the
+// credential, its token in the path: Slack, Discord, Microsoft Teams and
+// Google Chat. Such a URL goes in urlSecret, never in url. The schema's
+// url has the same pattern under not.
+var secretURLRE = regexp.MustCompile(`^https?://([^/?#]*\.)?(hooks\.slack\.com|discord(app)?\.com/api/webhooks|webhook\.office\.com|outlook\.office(365)?\.com/webhook|chat\.googleapis\.com)([/?#:]|$)`)
+
+// checkPlainURL checks a Webhook's url, which anyone who may read the
+// entity sees: as checkURL, and without what grants access, a query or a
+// known secret URL.
+func checkPlainURL(s string) error {
+	if err := checkURL(s); err != nil {
+		return err
+	}
+	u, _ := url.Parse(s)
+	switch {
+	case u.RawQuery != "" || u.ForceQuery:
+		return errors.New("a query in the URL: everyone who may read the entity sees it; put the whole URL in urlSecret, or a token in tokenSecret")
+	case secretURLRE.MatchString(strings.ToLower(s)):
+		return fmt.Errorf("a %s webhook URL is its credential: put it in urlSecret", u.Hostname())
+	}
+	return nil
+}
+
 // checkURL allows https anywhere and http only to this host, without
-// credentials or a fragment: a token belongs in tokenFile or urlFile.
+// credentials or a fragment: a token belongs in tokenSecret or urlSecret.
 func checkURL(s string) error {
 	u, err := url.Parse(s)
 	switch {

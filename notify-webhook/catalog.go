@@ -150,7 +150,7 @@ func readWebhook(e *entity) (*webhook, error) {
 	case (sp.URL == "") == (sp.URLSecret == ""):
 		return nil, errors.New("spec: url or urlSecret, one of them")
 	case sp.URL != "":
-		if err := checkURL(sp.URL); err != nil {
+		if err := checkPlainURL(sp.URL); err != nil {
 			return nil, fmt.Errorf("spec.url: %v", err)
 		}
 	}

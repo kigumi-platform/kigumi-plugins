@@ -201,6 +201,8 @@ func TestBrokenWebhook(t *testing.T) {
 		hook("both", "group:default/dev", map[string]any{"url": "https://hooks.example.com/x", "urlSecret": "x"}),
 		hook("plain", "group:default/dev", map[string]any{"url": "http://hooks.example.com/x"}),
 		hook("creds", "group:default/dev", map[string]any{"url": "https://u:p@hooks.example.com/x"}),
+		hook("query", "group:default/dev", map[string]any{"url": "https://hooks.example.com/x?token=abc"}),
+		hook("slack", "group:default/dev", map[string]any{"url": "https://hooks.slack.com/services/T0/B0/xyz"}),
 		hook("escape", "group:default/dev", map[string]any{"url": "https://hooks.example.com/x", "tokenSecret": "../etc/passwd"}))
 	rec := g.call("GET", "/_kigumi/cap/notify-channel.v1/channel", "")
 	if n := strings.Count(rec.Body.String(), `"name"`); n != 8 {

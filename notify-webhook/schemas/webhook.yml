@@ -36,9 +36,14 @@ properties:
   url:
     description: >
       Where it posts: https, or http only to an endpoint on kigumi's host.
-      No credentials in it; a URL with a token in it goes in urlSecret.
+      Everyone who may read the entity sees it, so nothing that grants
+      access: no credentials and no query. A URL that is its own
+      credential, as Slack, Discord, Teams and Google Chat issue them,
+      goes in urlSecret.
     type: string
-    pattern: "^https?://"
+    pattern: "^https?://[^?#]*$"
+    not:
+      pattern: "^https?://([^/?#]*\\.)?(hooks\\.slack\\.com|discord(app)?\\.com/api/webhooks|webhook\\.office\\.com|outlook\\.office(365)?\\.com/webhook|chat\\.googleapis\\.com)([/?#:]|$)"
   urlSecret:
     description: The name of a secret holding the URL, for one with a token in it, as chat tools issue them.
     $ref: "#/$defs/secret"

@@ -62,10 +62,12 @@ spec:
 |---|---|
 | `spec.owner` | The group whose endpoint it is, such as `dev`. Required. |
 | `spec.sharedWith` | Other groups whose policies may route here too. |
-| `spec.url` | Where it posts: `https`, or `http` only to kigumi's host. No credentials in it. |
-| `spec.urlSecret` | Instead of `url`: the name of a secret holding the URL, for a URL with a token in it, as chat tools issue them. |
+| `spec.url` | Where it posts: `https`, or `http` only to kigumi's host. Everyone who may read the entity sees it, so nothing that grants access: no credentials and no query. |
+| `spec.urlSecret` | Instead of `url`: the name of a secret holding the URL, for a URL that is its own credential. Slack, Discord, Microsoft Teams and Google Chat issue such URLs, so theirs are refused in `url`. |
 | `spec.signingSecret` | The name of a secret holding the signing secret: `whsec_` and base64, as Standard Webhooks writes them, or raw text of at least 16 bytes; one a line, to sign with each while rotating. Without it, requests are not signed. |
 | `spec.tokenSecret` | The name of a secret holding a token, sent as `Authorization: Bearer`. |
+
+A URL is visible wherever the entity is: on its catalog page and in the catalog's source. So a URL that grants access, with a token in its path or query, always goes in `urlSecret`; the entity then shows only the secret's name. To keep even an endpoint's host from most people, limit who may read the entity with the catalog's [`metadata.access`](../catalog/docs/reference.md).
 
 `metadata.title` is what people see for it. Policies route to it as `webhook/<name>` in their own namespace, or `webhook/<namespace>/<name>`. A `Webhook` that breaks these rules is left out and logged; the others work.
 
