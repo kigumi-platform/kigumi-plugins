@@ -3,7 +3,7 @@
 # git repositories that catalog-source-git and docs-source-git read, starts
 # Dex (the demo's OpenID Connect provider), Dagu (the workflow engine whose
 # runs catalog-dagu shows), githttp (which serves the docs repository) and
-# mailsink (the mail server notify-email sends to, showing what it got),
+# mailsink (a stand-in mail server notify-email sends to),
 # and runs kigumi with examples/demo/kigumi.yml. Needs Go, git and curl, and
 # kigumi: KIGUMI, else built from ../kigumi next to this repository, else
 # on PATH. `make demo` in either repository runs it.
@@ -182,9 +182,9 @@ kill -0 "$dex_pid" 2>/dev/null || { echo "Dex exited; data/dex.log:" >&2; cat da
 data/bin/githttp --listen 127.0.0.1:8091 --root data >data/githttp.log 2>&1 &
 githttp_pid=$!
 
-# mailsink: SMTP on 127.0.0.1:1025, which notify-email sends to; what it got
-# at http://127.0.0.1:8025.
-data/bin/mailsink --smtp 127.0.0.1:1025 --http 127.0.0.1:8025 >data/mailsink.log 2>&1 &
+# mailsink: SMTP on 127.0.0.1:1025, which notify-email sends to. It sends
+# nothing on; Notifications → Deliveries shows each email and how it went.
+data/bin/mailsink --smtp 127.0.0.1:1025 >data/mailsink.log 2>&1 &
 mailsink_pid=$!
 
 # Dagu, on 127.0.0.1:8090 with its own sign-in, admin / adminpass. Demo
@@ -254,7 +254,6 @@ key data/dagu-actions-token kigumi-demo-actions developer || true
 
 echo "open http://127.0.0.1:8080 (Dex: carol@example.com/carolpass; password: alice/alicepass or bob/bobpass1; or continue as guest)"
 echo "Dagu: http://127.0.0.1:8090 (admin/adminpass)"
-echo "Mail notify-email sent: http://127.0.0.1:8025"
 "$kigumi" run -c kigumi.yml &
 kigumi_pid=$!
 wait "$kigumi_pid"

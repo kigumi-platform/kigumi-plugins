@@ -67,7 +67,7 @@ plugins:
   - name: notifications          # the notifications hub: plugins send, each person's inbox in the user menu
     run: ../../notifications/bin/notifications
 
-  - name: notify-email           # email for notifications, to mailsink (run.sh), read at http://127.0.0.1:8025
+  - name: notify-email           # email for notifications, to mailsink (run.sh), a stand-in mail server
     run: ../../notify-email/bin/notify-email
     config:
       from: kigumi demo <kigumi@demo.example.com>
