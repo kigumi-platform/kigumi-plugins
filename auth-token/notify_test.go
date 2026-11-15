@@ -57,7 +57,7 @@ func TestNotifyCreatedForAccount(t *testing.T) {
 	g.create(alice, `{"name":"deploy","account":"`+botSub+`"}`)
 	n := g.sent()
 	if len(n) != 1 || n[0]["topic"] != topicCreated || to(n[0]) != "group:default/dev" || n[0]["link"] != "/tokens/accounts" ||
-		!strings.Contains(n[0]["title"].(string), `"deploy" made of service account Deploy bot`) || !strings.Contains(n[0]["body"].(string), "Alice made it") {
+		!strings.Contains(n[0]["title"].(string), `"deploy" made for service account Deploy bot`) || !strings.Contains(n[0]["body"].(string), "Alice made it") {
 		t.Errorf("created: %v", n)
 	}
 	g.s.applyConfig([]byte(`{"notify":{"created":false}}`))

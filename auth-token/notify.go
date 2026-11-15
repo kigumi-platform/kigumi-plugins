@@ -188,7 +188,7 @@ func (s *server) notifyCreated(cfg *config, rec record) {
 		by = rec.CreatedBy.Sub
 	}
 	s.send(notice{owner: rec.Owner.Sub, topic: topicCreated, severity: "info", dedupeKey: "created-" + rec.ID,
-		title: "API token " + label(rec) + " made" + whose(rec),
+		title: "API token " + label(rec) + " made for" + strings.TrimPrefix(whose(rec), " of"),
 		body:  by + " made it. It expires on " + rec.Expires.Format("2 January 2006") + ". If nobody on your team expected it, revoke it."})
 }
 
