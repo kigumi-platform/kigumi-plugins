@@ -8,6 +8,7 @@ Self-service workflows for [kigumi](https://kigumi.sadman.xyz/kigumi). Teams pic
 - **Guided forms:** fields split into steps, validated as you go, with a review before starting.
 - **Entity tab:** a Workflows tab on catalog entities, listing only the workflows meant for them, with fields filled in from the entity.
 - **Any engine:** each workflow names its engine. [workflow-dagu](../workflow-dagu/README.md) runs them on Dagu, and other engines plug in the same way.
+- **Told how it ended:** the engine notifies who started a run and the workflow's team, such as [workflow-dagu](../workflow-dagu/README.md#notifications); this plugin sends nothing itself.
 
 ## Quick start
 

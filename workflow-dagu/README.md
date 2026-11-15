@@ -171,7 +171,7 @@ With [notifications](../notifications/README.md) (`notify.v1`) installed, the pl
 | `run-succeeded` | info | The run succeeded |
 | `run-cancelled` | info | Someone stopped the run |
 
-**Who hears.** Who started the run in kigumi, of every outcome, unless `notify.starter` is off; they turn off topics they do not want in their settings. And the teams of the Workflows that run the DAG, for the outcomes they choose:
+**Who hears.** Who started the run in kigumi (its `started-by` [label](#run-labels)), of every outcome, unless `notify.starter` is off; they turn off topics they do not want in their settings. And the teams of the Workflows that run the DAG, for the outcomes they choose:
 
 ```yaml
 apiVersion: kigumi/v1
@@ -194,7 +194,7 @@ A run started from one Workflow, with that Workflow's `labels`, tells only its t
 
 **What it says.** The Workflow's title and the outcome, such as "Create a service failed"; who started it and how long it took; a link to the run on the Workflow's Runs tab, or else the Workflow's page. Labels to silence on: `workflow`, `dag`, `status`, and the run's own labels, such as `env`.
 
-**Each run once.** The plugin remembers the runs it told of in `watched-runs.json` in its data directory, so a restart neither repeats nor misses one. A run is tried again at the next check while notify.v1 is busy or down; one it refuses for good is logged and passed over. On its first start, and while notify.v1 is not installed, runs are passed over as they finish, so installing it later does not tell of old ones. Runs that started more than `notify.lookback` ago are not told of.
+**Each run once.** The plugin remembers the runs it told of in `watched-runs.json` in its data directory, so a restart neither repeats nor misses one. A run is tried again at the next check while notify.v1 is busy or down; one it refuses for good is logged and passed over. On its first start, and while notify.v1 is not installed, runs are passed over as they finish, so installing it later does not tell of old ones. Runs that started more than `notify.lookback` ago are not told of. Without a data directory (`KIGUMI_DATA_DIR`, which core gives every plugin it runs), the plugin tells of no runs.
 
 ## Permissions
 
