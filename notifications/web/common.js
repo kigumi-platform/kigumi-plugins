@@ -51,18 +51,32 @@ export function time(at) {
 
 export const refName = (ref) => ref.replace(/^[a-z]+:default\//, "").replace(/^[a-z]+:/, "");
 
-// isManager is whether the viewer may see the delivery record, and so make
-// global silences and change any group: asked once per page.
-let manager;
-export function isManager() {
-  manager ??= api("/deliveries?limit=1").then(() => true, () => false);
-  return manager;
+// ADMIN is whether this is an administrator's page, under /admin/: the
+// same page with everyone's, not only the viewer's.
+export const ADMIN = new URL(location.href).pathname.startsWith(`${PREFIX}/admin/`);
+
+// access is what the viewer may do with everyone's, by area:
+// {deliveries, groups, silences}, each {read, manage}; asked once per page.
+const NONE = { read: false, manage: false };
+let granted;
+export function access() {
+  granted ??= api("/preferences").then((p) => p.access, () => ({ deliveries: NONE, groups: NONE, silences: NONE }));
+  return granted;
 }
 
-// tabs draws the links between the pages into #tabs, current marked.
+// tabs draws the links between the pages into #tabs, current marked: the
+// viewer's own pages, or on an administrator's page those they may see.
 export async function tabs(current) {
-  const pages = [["", "Inbox"], ["settings/", "Settings"], ["silences/", "Silences"]];
-  if (await isManager()) pages.push(["deliveries/", "Deliveries"]);
+  let pages = [["", "Inbox"], ["settings/", "Settings"], ["silences/", "Silences"], ["deliveries/", "Deliveries"]];
+  if (ADMIN) {
+    const a = await access();
+    pages = [a.deliveries.read && ["admin/deliveries/", "Deliveries"], a.groups.read && ["admin/groups/", "Group settings"], a.silences.read && ["admin/silences/", "Silences"]].filter(Boolean);
+    // The menu opens Deliveries: without it, the first page they may see.
+    if (!pages.some(([path]) => path === current) && pages.length) location.replace(`${PREFIX}/${pages[0][0]}`);
+    document.querySelector(".k-title h1").textContent = "Notification administration";
+    document.title = `${document.title} · administration`;
+    $("tabs").after(el("p", { class: "k-muted" }, "Everyone's, not only yours. ", el("a", { href: `${PREFIX}/` }, "Your own notifications")));
+  }
   $("tabs").replaceChildren(...pages.map(([path, label]) =>
     el("a", { href: `${PREFIX}/${path}`, "aria-current": path === current ? "page" : null }, label)));
 }

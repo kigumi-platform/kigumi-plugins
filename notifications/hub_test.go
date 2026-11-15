@@ -20,12 +20,17 @@ func (g *rig) work() {
 	}
 }
 
-// deliveries answers the delivery record, as an administrator sees it.
+// deliveries answers every delivery, as an administrator sees them.
 func (g *rig) deliveries(query string) []map[string]any {
 	g.t.Helper()
 	admin := who{sub: "user:default/root"}
-	g.allow(admin.sub + " notifications.manage")
-	rec := g.do("GET", "/api/notifications/deliveries"+query, "", &admin, nil)
+	g.allow(manages(admin)...)
+	return g.deliveriesAs(admin, "?scope=all&"+strings.TrimPrefix(query, "?"))
+}
+
+func (g *rig) deliveriesAs(as who, query string) []map[string]any {
+	g.t.Helper()
+	rec := g.do("GET", "/api/notifications/deliveries"+query, "", &as, nil)
 	if rec.Code != http.StatusOK {
 		g.t.Fatalf("deliveries: %d %s", rec.Code, rec.Body)
 	}
@@ -34,6 +39,11 @@ func (g *rig) deliveries(query string) []map[string]any {
 	}
 	json.Unmarshal(rec.Body.Bytes(), &out)
 	return out.Items
+}
+
+// manages grants w every area's manage permission.
+func manages(w who) []string {
+	return []string{w.sub + " notifications.admin.deliveries.manage", w.sub + " notifications.admin.groups.manage", w.sub + " notifications.admin.silences.manage"}
 }
 
 // allow installs a permission plugin, if none is, that grants these
@@ -142,7 +152,7 @@ func TestGroupSettingsAndOverrides(t *testing.T) {
 	if res := g.put("/api/notifications/groups/default/dev", `{"inbox":true,"minSeverity":"info","email":false}`, alice); res.StatusCode != 403 {
 		t.Errorf("member without permission: %d", res.StatusCode)
 	}
-	g.allow(alice.sub + " notifications.group-settings")
+	g.allow(alice.sub + " notifications.groups.manage")
 	if res := g.put("/api/notifications/groups/default/dev", `{"inbox":true,"minSeverity":"warning","topics":["auth-token/token-expiring"],"email":false}`, alice); res.StatusCode != 200 {
 		t.Errorf("member with permission: %d", res.StatusCode)
 	}
@@ -205,7 +215,7 @@ func TestSilences(t *testing.T) {
 		t.Errorf("global by a user: %d", rec.Code)
 	}
 	root := who{sub: "user:default/root"}
-	g.allow(root.sub + " notifications.manage")
+	g.allow(root.sub + " notifications.admin.silences.manage")
 	if rec := g.do("POST", "/api/notifications/silences", `{"scope":"global","matchers":[{"name":"topic","op":"=","value":"token-leaked"}],"endsAt":"`+week+`","comment":"drill"}`, &root, nil); rec.Code != http.StatusCreated {
 		t.Fatalf("global: %d %s", rec.Code, rec.Body)
 	}
@@ -299,9 +309,138 @@ func TestEmailDeliveryAndRetries(t *testing.T) {
 	if d := g.deliveries("?status=failed"); len(d) != 1 || d[0]["attempts"] != float64(1) {
 		t.Errorf("permanent: %v", d)
 	}
-	// Only administrators see the record.
-	if rec := g.do("GET", "/api/notifications/deliveries", "", &alice, nil); rec.Code != http.StatusForbidden {
-		t.Errorf("alice sees the record: %d", rec.Code)
+	// Only administrators see everyone's.
+	if rec := g.do("GET", "/api/notifications/deliveries?scope=all", "", &alice, nil); rec.Code != http.StatusForbidden {
+		t.Errorf("alice sees everyone's: %d", rec.Code)
+	}
+}
+
+// People see their own deliveries and their groups'; the record
+// permission shows everyone's, and only managers try others' again.
+func TestDeliveryScopes(t *testing.T) {
+	g := newRig(t)
+	g.core.channels = []fakeChannel{{plugin: "notify-email", id: "email", address: "email"}}
+	g.core.emails = map[string]string{alice.sub: "alice@example.com"}
+	g.core.groups = map[string][]string{"group:default/dev": {alice.sub}, "group:default/qa": {"user:default/carol"}}
+	g.core.groupEmails = map[string]string{"group:default/dev": "dev@example.com", "group:default/qa": "qa@example.com"}
+	carol := who{sub: "user:default/carol", groups: []string{"group:default/qa"}}
+	desk := who{sub: "user:default/desk"}
+	root := who{sub: "user:default/root"}
+	g.allow(alice.sub+" notifications.groups.manage", carol.sub+" notifications.groups.manage",
+		desk.sub+" notifications.admin.deliveries.read", desk.sub+" notifications.admin.groups.read", desk.sub+" notifications.admin.silences.read")
+	g.allow(manages(root)...)
+	g.put("/api/notifications/groups/default/dev", `{"inbox":true,"minSeverity":"info","email":true}`, alice)
+	g.put("/api/notifications/groups/default/qa", `{"inbox":true,"minSeverity":"info","email":true}`, carol)
+	g.send("auth-token", expiringTo(`"group:default/dev"`))
+	g.send("auth-token", `{"to":["group:default/qa"],"topic":"token-expiring","title":"QA","dedupeKey":"qa"}`)
+	g.send("auth-token", leaked(`"user:default/alice"`))
+
+	relations := func(items []map[string]any) map[string]string {
+		out := map[string]string{}
+		for _, d := range items {
+			r, _ := d["relation"].(string)
+			out[d["to"].(map[string]any)["ref"].(string)] = r
+		}
+		return out
+	}
+	if got := relations(g.deliveriesAs(alice, "")); !maps.Equal(got, map[string]string{"group:default/dev": "group", alice.sub: "self"}) {
+		t.Errorf("alice's: %v", got)
+	}
+	if got := relations(g.deliveriesAs(desk, "?scope=all")); len(got) != 3 || got["group:default/qa"] != "" {
+		t.Errorf("everyone's: %v", got)
+	}
+	if rec := g.do("GET", "/api/notifications/deliveries?scope=everything", "", &alice, nil); rec.Code != http.StatusBadRequest {
+		t.Errorf("bad scope: %d", rec.Code)
+	}
+	qa := g.deliveries("?to=group:default/qa")[0]["id"].(string)
+	// Someone else's is not there for alice; the record shows it but only
+	// managers try it again.
+	if rec := g.do("GET", "/api/notifications/deliveries/"+qa+"/preview", "", &alice, nil); rec.Code != http.StatusNotFound {
+		t.Errorf("alice previews qa's: %d", rec.Code)
+	}
+	if rec := g.do("POST", "/api/notifications/deliveries/"+qa+"/retry", "", &alice, nil); rec.Code != http.StatusNotFound {
+		t.Errorf("alice retries qa's: %d", rec.Code)
+	}
+	if rec := g.do("GET", "/api/notifications/deliveries/"+qa+"/preview", "", &desk, nil); rec.Code != http.StatusOK {
+		t.Errorf("desk previews: %d %s", rec.Code, rec.Body)
+	}
+	if rec := g.do("POST", "/api/notifications/deliveries/"+qa+"/retry", "", &desk, nil); rec.Code != http.StatusForbidden {
+		t.Errorf("desk retries: %d", rec.Code)
+	}
+	if rec := g.do("POST", "/api/notifications/deliveries/"+qa+"/retry", "", &root, nil); rec.Code != http.StatusConflict {
+		t.Errorf("manager retries a pending one: %d", rec.Code)
+	}
+
+	// Groups and silences: one's own, or everyone's for managers.
+	if rec := g.do("GET", "/api/notifications/groups?scope=all", "", &alice, nil); rec.Code != http.StatusForbidden {
+		t.Errorf("alice lists every group: %d", rec.Code)
+	}
+	var groups struct {
+		Items    []groupItem   `json:"items"`
+		Defaults groupSettings `json:"defaults"`
+	}
+	rec := g.do("GET", "/api/notifications/groups?scope=all", "", &root, nil)
+	json.Unmarshal(rec.Body.Bytes(), &groups)
+	if len(groups.Items) != 2 || !groups.Items[0].MayEdit || groups.Defaults.MinSeverity != "info" {
+		t.Errorf("every group: %s", rec.Body)
+	}
+	// Read alone shows them, not to change.
+	rec = g.do("GET", "/api/notifications/groups?scope=all", "", &desk, nil)
+	if !strings.Contains(rec.Body.String(), `"mayEdit":false`) || strings.Contains(rec.Body.String(), `"mayEdit":true`) {
+		t.Errorf("groups for a reader: %s", rec.Body)
+	}
+	if res := g.put("/api/notifications/groups/default/qa", `{"inbox":true,"minSeverity":"info"}`, desk); res.StatusCode != http.StatusForbidden {
+		t.Errorf("reader changes a group: %d", res.StatusCode)
+	}
+	if rec := g.do("POST", "/api/notifications/silences", `{"scope":"user","matchers":[{"name":"topic","op":"=","value":"token-expiring"}],"endsAt":"`+g.now.Add(day).Format(time.RFC3339)+`","comment":"mine"}`, &carol, nil); rec.Code != http.StatusCreated {
+		t.Fatalf("carol's silence: %d %s", rec.Code, rec.Body)
+	}
+	silences := func(as who, query string) string {
+		return g.do("GET", "/api/notifications/silences"+query, "", &as, nil).Body.String()
+	}
+	if b := silences(alice, ""); strings.Contains(b, `"mine"`) {
+		t.Errorf("alice sees carol's silence: %s", b)
+	}
+	if b := silences(root, ""); strings.Contains(b, `"mine"`) {
+		t.Errorf("a manager's own silences show carol's: %s", b)
+	}
+	if b := silences(root, "?scope=all"); !strings.Contains(b, `"mine"`) || !strings.Contains(b, `"mayEnd":true`) {
+		t.Errorf("everyone's silences: %s", b)
+	}
+	if b := silences(desk, "?scope=all"); !strings.Contains(b, `"mine"`) || strings.Contains(b, `"mayEnd":true`) {
+		t.Errorf("everyone's silences for a reader: %s", b)
+	}
+	if rec := g.do("POST", "/api/notifications/silences", `{"scope":"global","matchers":[{"name":"topic","op":"=","value":"x"}],"endsAt":"`+g.now.Add(day).Format(time.RFC3339)+`","comment":"x"}`, &desk, nil); rec.Code != http.StatusForbidden {
+		t.Errorf("reader silences everyone: %d", rec.Code)
+	}
+	if b := g.do("GET", "/api/notifications/preferences", "", &desk, nil).Body.String(); !strings.Contains(b, `"access":{"deliveries":{"read":true,"manage":false},"groups":{"read":true,"manage":false},"silences":{"read":true,"manage":false}}`) {
+		t.Errorf("access: %s", b)
+	}
+}
+
+// TestAreas ties the areas to what the viewer gets and the manifest lists.
+func TestAreas(t *testing.T) {
+	b, _ := json.Marshal(access{})
+	var fields []string
+	for _, m := range regexp.MustCompile(`"([a-z]+)":\{`).FindAllStringSubmatch(string(b), -1) {
+		fields = append(fields, m[1])
+	}
+	var ids []string
+	for _, a := range areas {
+		ids = append(ids, a.id)
+	}
+	if !slices.Equal(fields, ids) {
+		t.Errorf("access %v, areas %v", fields, ids)
+	}
+	s := &server{name: "notifications"}
+	var names []string
+	for _, p := range s.permissionList() {
+		names = append(names, p["name"])
+	}
+	for _, want := range append(s.adminPermissions(), "notifications.groups.manage", "notifications.admin.silences.manage") {
+		if !slices.Contains(names, want) {
+			t.Errorf("manifest lacks %s: %v", want, names)
+		}
 	}
 }
 
@@ -332,7 +471,7 @@ func TestGroupChannels(t *testing.T) {
 	g.core.groups = map[string][]string{"group:default/dev": {"user:default/alice"}, "group:default/qa": {}}
 	g.core.groupEmails = map[string]string{"group:default/dev": "dev@example.com"}
 	carol := who{sub: "user:default/carol", groups: []string{"group:default/qa"}}
-	g.allow(alice.sub+" notifications.group-settings", carol.sub+" notifications.group-settings")
+	g.allow(alice.sub+" notifications.groups.manage", carol.sub+" notifications.groups.manage")
 	g.put("/api/notifications/groups/default/dev", `{"inbox":true,"minSeverity":"info","email":true,"destinations":["webhook/ops","webhook/gone"]}`, alice)
 	g.send("auth-token", expiringTo(`"group:default/dev"`))
 	byChannel := map[string]map[string]any{}
@@ -397,7 +536,7 @@ func TestLabels(t *testing.T) {
 // web file is served.
 func TestPagesAndScripts(t *testing.T) {
 	g := newRig(t)
-	src := regexp.MustCompile(`src="(?:\.\./)?assets/([a-z]+\.js)"`)
+	src := regexp.MustCompile(`src="(?:\.\./)*assets/([a-z]+\.js)"`)
 	imp := regexp.MustCompile(`from "\./([a-z]+\.js)"`)
 	served := map[string]bool{}
 	for path, page := range pages {
@@ -497,7 +636,9 @@ func TestPreview(t *testing.T) {
 	if rec := g.do("GET", "/api/notifications/deliveries/"+ids["webhook"]+"/preview", "", &root, nil); rec.Code != 404 || !strings.Contains(rec.Body.String(), "no_preview") {
 		t.Errorf("no preview: %d %s", rec.Code, rec.Body)
 	}
-	if rec := g.do("GET", "/api/notifications/deliveries/"+ids["email"]+"/preview", "", &alice, nil); rec.Code != 403 {
+	// A member the permission plugin does not let change dev's settings
+	// does not see its deliveries.
+	if rec := g.do("GET", "/api/notifications/deliveries/"+ids["email"]+"/preview", "", &alice, nil); rec.Code != 404 {
 		t.Errorf("alice previews: %d", rec.Code)
 	}
 	if rec := g.do("GET", "/api/notifications/deliveries/nope/preview", "", &root, nil); rec.Code != 404 {

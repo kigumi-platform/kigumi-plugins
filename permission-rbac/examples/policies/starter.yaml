@@ -46,6 +46,23 @@ spec:
   role: token-maker
   subjects: ["*"]
 ---
+# Members change their own groups' notification settings, make silences for
+# them and see what went to them (the notifications plugin; as it allows
+# without a permission plugin). Only groups they are in: other groups are
+# for holders of notifications.admin.groups.manage.
+apiVersion: rbac.kigumi/v1
+kind: Role
+metadata: {name: group-notifications}
+spec:
+  permissions: [notifications.groups.manage]
+---
+apiVersion: rbac.kigumi/v1
+kind: RoleBinding
+metadata: {name: members-set-group-notifications}
+spec:
+  role: group-notifications
+  subjects: ["*"]
+---
 # Role, RoleBinding and Policy entities served by a catalog show who is an
 # admin; keep them readable by admins only. Harmless when the catalog does not
 # serve those kinds.

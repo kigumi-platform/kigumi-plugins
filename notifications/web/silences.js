@@ -1,7 +1,8 @@
-// The silences page: the silences the viewer may see, to end theirs, and a
-// form for a new one, filled from the address ("Silence" on a notification
-// opens it with that sender, topic and labels).
-import { $, api, el, isManager, refName, shell, tabs, time } from "./common.js";
+// The silences page: the viewer's silences, their groups' and the global
+// ones, to end theirs, and a form for a new one, filled from the address
+// ("Silence" on a notification opens it with that sender, topic and
+// labels). Under /admin/, everyone's, and new ones for everyone.
+import { $, ADMIN, access, api, el, refName, shell, tabs, time } from "./common.js";
 
 const NAMES = { plugin: "Plugin", topic: "Topic", severity: "Severity", channel: "Channel", recipient: "Recipient", group: "Through group", label: "Label" };
 const OPS = { "=": "is", "!=": "is not", "=~": "matches", "!~": "does not match" };
@@ -22,10 +23,11 @@ function matcherRow(m = { name: "topic", op: "=", value: "" }) {
   return row;
 }
 
-async function drawScopes(groups) {
-  const opts = [["user:", "Just me"], ...groups.filter((g) => g.mayEdit).map((g) => [`group:${g.ref}`, `Group ${refName(g.ref)}`])];
-  if (await isManager()) opts.push(["global:", "Everyone"]);
+function drawScopes(groups) {
+  const opts = ADMIN ? [["global:", "Everyone"]]
+    : [["user:", "Just me"], ...groups.filter((g) => g.mayEdit).map((g) => [`group:${g.ref}`, `Group ${refName(g.ref)}`])];
   $("form").scope.replaceChildren(...opts.map(([v, l]) => el("option", { value: v }, l)));
+  $("form").scope.dispatchEvent(new Event("change", { bubbles: true }));
 }
 
 function openForm(matchers) {
@@ -94,12 +96,12 @@ function row(x) {
 
 async function load() {
   try {
-    const [s, g] = await Promise.all([api("/silences"), api("/groups")]);
+    const [s, g] = await Promise.all([api(ADMIN ? "/silences?scope=all" : "/silences"), ADMIN ? { items: [] } : api("/groups")]);
     const order = { active: 0, pending: 1, expired: 2 };
     const items = s.items.sort((a, b) => order[a.state] - order[b.state] || b.createdAt.localeCompare(a.createdAt));
     $("list").replaceChildren(...items.map(row));
     $("empty").hidden = items.length > 0;
-    if (!$("form").scope.options.length) await drawScopes(g.items);
+    if (!$("form").scope.options.length) drawScopes(g.items);
   } catch (err) {
     shell.notify(`Silences are unavailable (${err.message}).`, "error");
   }
@@ -109,7 +111,9 @@ $("add").addEventListener("click", () => $("matchers").append(matcherRow()));
 $("open-new").addEventListener("click", () => openForm([]));
 $("cancel").addEventListener("click", closeForm);
 
-tabs("silences/");
+tabs(ADMIN ? "admin/silences/" : "silences/");
+// Reading everyone's silences alone makes none.
+if (ADMIN && !(await access()).silences.manage) $("open-new").hidden = true;
 await load();
 // Opened from a notification: a matcher for each thing the address names.
 const q = new URLSearchParams(location.search);

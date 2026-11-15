@@ -1,15 +1,20 @@
-// The delivery record, for administrators: each delivery, how it went, and
-// trying a failed one again.
-import { $, PREFIX, api, el, refName, shell, tabs, time } from "./common.js";
+// The delivery record: each delivery, how it went, and trying a failed one
+// again. The viewer's own and their groups', or under /admin/ everyone's.
+import { $, ADMIN, PREFIX, api, el, refName, shell, tabs, time } from "./common.js";
 
+const RELATION = { self: "you", group: "your team" };
 const STATUS = { pending: ["Pending", "k-tone-info"], sent: ["Sent", "k-tone-ok"], failed: ["Failed", "k-tone-danger"], silenced: ["Silenced", ""] };
 
 let next = "";
 
-function to(a) {
+// to is who a delivery went to; on everyone's page, marked when it is the
+// viewer's or their team's.
+function to(d) {
+  const a = d.to;
   const who = a.name || refName(a.ref);
   const where = a.email || a.destination;
-  return [el("div", { title: who }, who), where ? el("div", { class: "sub k-muted", title: where }, where) : null];
+  const mark = ADMIN && RELATION[d.relation] ? el("span", { class: "k-badge mine" }, RELATION[d.relation]) : null;
+  return [el("div", { title: who }, who, mark ? " " : null, mark), where ? el("div", { class: "sub k-muted", title: where }, where) : null];
 }
 
 // status is a delivery's state, and only what needs a look: when a
@@ -75,7 +80,7 @@ function card(d, m) {
 
 function row(d) {
   const n = d.notification;
-  const retry = d.status === "failed" && d.provider
+  const retry = d.canRetry
     ? el("button", { type: "button", class: "secondary", onclick: () => again(d) }, "Try again") : null;
   const cell = el("td", { colspan: 6 }, card(d));
   const more = el("tr", { class: "more", hidden: true }, cell);
@@ -100,7 +105,7 @@ function row(d) {
     el("td", { class: "fit" }, time(d.createdAt)),
     el("td", { class: "note" }, n.title, el("div", { class: "sub k-muted" }, [n.topicTitle || n.topic, n.plugin].filter(Boolean).join(" · "))),
     el("td", { class: "fit" }, d.channel, d.provider ? el("div", { class: "sub k-muted" }, d.provider) : null),
-    el("td", { class: "to" }, to(d.to)),
+    el("td", { class: "to" }, to(d)),
     el("td", { class: "status" }, status(d)),
     el("td", { class: "k-actions fit" }, toggle, retry)), more];
 }
@@ -117,7 +122,7 @@ async function again(d) {
 
 async function load(more = false) {
   const f = $("filter");
-  const q = new URLSearchParams(Object.entries({ status: f.status.value, channel: f.channel.value, after: more ? next : "" }).filter(([, v]) => v));
+  const q = new URLSearchParams(Object.entries({ scope: ADMIN ? f.scope.value : "", status: f.status.value, channel: f.channel.value, after: more ? next : "" }).filter(([, v]) => v));
   try {
     const page = await api(`/deliveries?${q}`);
     next = page.next;
@@ -127,7 +132,7 @@ async function load(more = false) {
     $("empty").hidden = page.items.length > 0 || $("list").children.length > 0;
     $("more-row").hidden = !next;
   } catch (err) {
-    shell.notify(err.status === 403 ? "Only administrators see the delivery record." : `The delivery record is unavailable (${err.message}).`, "error");
+    shell.notify(err.status === 403 ? "Only administrators see everyone's deliveries." : `Deliveries are unavailable (${err.message}).`, "error");
   }
 }
 
@@ -143,6 +148,10 @@ async function channels() {
 $("filter").addEventListener("change", () => load());
 $("filter").addEventListener("submit", (e) => e.preventDefault());
 $("more").addEventListener("click", () => load(true));
-tabs("deliveries/");
+if (ADMIN) {
+  $("lede").textContent = "Every delivery to a channel other than the inbox, and each inbox copy a silence held back, newest first. Yours and your teams' are marked.";
+  $("filter").scope.hidden = false;
+}
+tabs(ADMIN ? "admin/deliveries/" : "deliveries/");
 channels();
 load();

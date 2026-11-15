@@ -297,15 +297,16 @@ func (s *server) manifest() map[string]any {
 		"provides":    []string{"notify.v1", "inbox.v1"},
 		// The catalog says who is in a group and their addresses; channel
 		// plugins deliver other than to the inbox.
-		"optional": []string{"catalog.v1", "notify-channel.v1", "permission.v1"},
-		"permissions": []map[string]string{
-			{"name": s.managePermission(), "description": "See the delivery record, make global silences and change any group's notification settings"},
-			{"name": s.groupPermission(), "description": "Change the notification settings, and make silences, of groups you are in; without a permission plugin every member may"},
-		},
-		"mount": defaultMount,
+		"optional":    []string{"catalog.v1", "notify-channel.v1", "permission.v1"},
+		"permissions": s.permissionList(),
+		"mount":       defaultMount,
 		"ui": map[string]any{
 			"entry": "/",
-			"menu":  []map[string]any{{"label": "Notifications", "path": "/", "icon": "bell", "order": 40}},
+			"menu": []map[string]any{
+				{"label": "Notifications", "path": "/", "icon": "bell", "order": 40},
+				// Administration, for those who may see any of everyone's.
+				{"label": "Notifications", "path": "/admin/deliveries", "section": "admin", "icon": "bell", "order": 40, "anyPermission": s.adminPermissions()},
+			},
 			// The bell: shells that know inbox.v1 draw the latest
 			// notifications under it, others link to the page.
 			"header": []map[string]any{{"id": "inbox", "label": "Notifications", "path": "/", "icon": "bell", "panel": "inbox.v1"}},
@@ -343,13 +344,44 @@ func (s *server) manifest() map[string]any {
 	}
 }
 
-// managePermission lets one see the delivery record, make global silences
-// and change any group's settings.
-func (s *server) managePermission() string { return s.name + ".manage" }
+// areas are what administrators see and change of everyone's, each with
+// a <plugin>.admin.<area>.read and a <plugin>.admin.<area>.manage
+// permission; manage includes read.
+var areas = []struct{ id, read, manage string }{
+	{"deliveries", "See every delivery, not only your own and your groups'", "Try anyone's failed delivery again"},
+	{"groups", "See every group's notification settings", "Change any group's notification settings"},
+	{"silences", "See everyone's silences", "Make silences for everyone, and end anyone's"},
+}
 
-// groupPermission lets members change their groups' settings and make
-// their silences.
-func (s *server) groupPermission() string { return s.name + ".group-settings" }
+// myGroupsPermission lets members change their own groups' settings, make
+// silences for them and see what went to them; the admin permissions are
+// for everyone's.
+func (s *server) myGroupsPermission() string { return s.name + ".groups.manage" }
+
+// adminPermission names an area's read or manage permission.
+func (s *server) adminPermission(area, verb string) string {
+	return s.name + ".admin." + area + "." + verb
+}
+
+// adminPermissions are every area's read and manage permissions.
+func (s *server) adminPermissions() []string {
+	out := []string{}
+	for _, a := range areas {
+		out = append(out, s.adminPermission(a.id, "read"), s.adminPermission(a.id, "manage"))
+	}
+	return out
+}
+
+func (s *server) permissionList() []map[string]string {
+	out := []map[string]string{{"name": s.myGroupsPermission(),
+		"description": "Change the notification settings of groups you are in, make silences for them and see what went to them; without a permission plugin every member may"}}
+	for _, a := range areas {
+		out = append(out,
+			map[string]string{"name": s.adminPermission(a.id, "read"), "description": a.read},
+			map[string]string{"name": s.adminPermission(a.id, "manage"), "description": a.manage + "; includes read"})
+	}
+	return out
+}
 
 // run forgets notifications and deliveries older than retentionDays, and
 // silences long ended, every interval until ctx ends.

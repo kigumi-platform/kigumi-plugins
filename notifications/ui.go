@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"embed"
 	"encoding/hex"
@@ -36,6 +37,16 @@ func loadAsset(name string) asset {
 	return asset{b, `"` + hex.EncodeToString(sum[:8]) + `"`}
 }
 
+// loadAdminPage loads a page for /admin/<page>/, a level deeper than the
+// others, so it loads its script from two levels up.
+func loadAdminPage(name string) asset {
+	a := loadAsset(name)
+	a.body = bytes.ReplaceAll(a.body, []byte(`src="../assets/`), []byte(`src="../../assets/`))
+	sum := sha256.Sum256(a.body)
+	a.etag = `"` + hex.EncodeToString(sum[:8]) + `"`
+	return a
+}
+
 // pages are the plugin's pages, by path under the mount; scripts their
 // scripts, by name under /assets/.
 var (
@@ -44,6 +55,10 @@ var (
 		"/settings/":   loadAsset("settings.html"),
 		"/silences/":   loadAsset("silences.html"),
 		"/deliveries/": loadAsset("deliveries.html"),
+		// The same pages for administrators, with everyone's.
+		"/admin/deliveries/": loadAdminPage("deliveries.html"),
+		"/admin/groups/":     loadAdminPage("settings.html"),
+		"/admin/silences/":   loadAdminPage("silences.html"),
 	}
 	scripts = map[string]asset{}
 )

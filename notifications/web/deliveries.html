@@ -24,6 +24,7 @@
   td.k-actions button, #more { padding: .3rem .6rem; min-height: 0; font-size: .8rem; }
   td.k-actions button + button { margin-left: .25rem; }
   tr.more > td { padding-top: 0; }
+  .k-badge.mine { font-size: .7rem; padding: .05rem .4rem; vertical-align: .1em; }
   /* The message, as a mail client shows it. */
   .mail { background: var(--k-surface); border: 1px solid var(--k-line); border-radius: var(--k-radius); overflow: hidden; }
   .mail-head { display: grid; gap: .2rem; padding: .9rem 1.1rem .7rem; border-bottom: 1px solid var(--k-line); font-size: .875rem; }
@@ -51,8 +52,12 @@
   <main id="app">
     <div class="k-title"><h1>Notifications</h1></div>
     <nav class="k-tabs" id="tabs" aria-label="Notifications"></nav>
-    <p class="k-muted lede">Each delivery to a channel other than the inbox, and each inbox copy a silence held back, newest first. Failed ones can be tried again.</p>
+    <p class="k-muted lede" id="lede">What went to you and your teams outside kigumi, such as email, and your inbox copies a silence held back, newest first. Failed ones can be tried again.</p>
     <form class="k-toolbar" id="filter">
+      <select name="scope" aria-label="Whose" hidden>
+        <option value="all">Everyone's</option>
+        <option value="mine">Yours and your teams'</option>
+      </select>
       <select name="status" aria-label="Status">
         <option value="">Any status</option>
         <option value="pending">Pending</option>

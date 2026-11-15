@@ -1,6 +1,7 @@
 // The settings page: the viewer's choices per topic and per group, and
-// the settings of the groups they are in.
-import { $, api, el, refName, shell, tabs, time } from "./common.js";
+// the settings of the groups they are in; under /admin/, only the settings
+// of every group with some, and of any group found.
+import { $, ADMIN, access, api, el, refName, shell, tabs, time } from "./common.js";
 
 const SEVERITY = { info: "Info", warning: "Warning", danger: "Danger" };
 
@@ -9,6 +10,8 @@ let saved = {}; // the viewer's choices, as stored
 let emailChannel = false;
 let emailDefault = false; // the plugin's personalEmail
 let channels = [];
+let groups = []; // as GET /groups answers them
+let defaults = {}; // a group's settings until it has its own
 
 const prune = (o) => Object.fromEntries(Object.entries(o).filter(([, v]) => v != null && (typeof v !== "object" || Object.keys(v).length)));
 
@@ -86,8 +89,14 @@ function check(name, label, on, disabled, value) {
 
 // drawGroups draws each group's settings, to change where the viewer may.
 function drawGroups(items) {
-  $("group-settings").hidden = items.length === 0;
+  $("group-settings").hidden = !ADMIN && items.length === 0;
   const destinations = channels.flatMap((c) => (c.destinations ?? []).map((d) => [`${c.id}/${d.name}`, `${c.title || c.id}: ${d.title || d.name}`]));
+  if (ADMIN && items.length === 0) {
+    const d = defaults;
+    const where = ["members' inboxes", d.email ? "the group's email" : null].filter(Boolean).join(" and ");
+    $("groups").replaceChildren(el("p", { class: "k-muted" }, `No group has chosen its own settings, so every group has the defaults: ${SEVERITY[d.minSeverity] ?? d.minSeverity} and above, to ${d.inbox ? where : "no inbox"}.`));
+    return;
+  }
   $("groups").replaceChildren(...items.map(({ ref, settings: s, mayEdit }) => {
     const off = !mayEdit;
     const sev = el("select", { name: "minSeverity", disabled: off }, Object.entries(SEVERITY).map(([v, l]) => el("option", { value: v }, `${l} and above`)));
@@ -124,19 +133,38 @@ async function saveGroup(e, ref) {
 
 async function load() {
   try {
-    const [p, g, c] = await Promise.all([api("/preferences"), api("/groups"), api("/channels")]);
+    const [p, g, c] = await Promise.all([api("/preferences"), api(ADMIN ? "/groups?scope=all" : "/groups"), api("/channels")]);
     topics = p.topics;
     saved = p.saved ?? {};
     emailChannel = p.email;
     emailDefault = p.emailDefault;
     channels = c.items;
-    drawTopics();
-    drawMine(p.groups);
-    drawGroups(g.items);
+    groups = g.items;
+    defaults = g.defaults;
+    if (!ADMIN) {
+      drawTopics();
+      drawMine(p.groups);
+    }
+    drawGroups(groups);
   } catch (err) {
     shell.notify(`Settings are unavailable (${err.message}).`, "error");
   }
 }
 
-tabs("settings/");
+if (ADMIN) {
+  $("my-topics").hidden = true;
+  // Finding a group is for changing it.
+  access().then((a) => { $("find").hidden = !a.groups.manage; });
+  $("group-settings").querySelector("p").textContent = "Each group's settings. Groups that have not chosen have the defaults; find one to change its settings. Required topics reach every channel whatever a group takes.";
+  // A group found that has no settings yet gets a card with the defaults.
+  $("find").addEventListener("kigumi:pick", (e) => {
+    const ref = e.detail.value;
+    if (!ref.startsWith("group:")) return;
+    if (!groups.some((g) => g.ref === ref)) groups = [{ ref, settings: { topics: [], destinations: [], ...defaults }, mayEdit: true }, ...groups];
+    drawGroups(groups);
+    $("find").reset();
+  });
+  $("find").addEventListener("submit", (e) => e.preventDefault());
+}
+tabs(ADMIN ? "admin/groups/" : "settings/");
 load();

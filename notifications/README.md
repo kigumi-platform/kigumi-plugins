@@ -15,7 +15,7 @@ kigumi's notifications hub. Other plugins send people notifications through it, 
 
 The plugin is a hub: senders say what happened and to whom, and the hub decides where it goes. Senders never name a channel, so channels come and go without any sender changing. kigumi's inbox is one channel among others.
 
-**Sent to a group** (`to: group:default/dev`). Each group has settings, on the **Notifications → Settings** page. Its members change them, or, with a permission plugin, those it grants `notifications.group-settings`; holders of `notifications.manage` change any group's.
+**Sent to a group** (`to: group:default/dev`). Each group has settings, on the **Notifications → Settings** page. Its members change them, or, with a permission plugin, those it grants `notifications.groups.manage`; holders of `notifications.admin.groups.manage` change any group's, under [administration](#administration).
 
 | Channel | The group's setting | Who gets it | Each member may override |
 |---|---|---|---|
@@ -48,13 +48,25 @@ A silence holds back, for a while, what matches it, like an Alertmanager silence
 |---|---|---|---|
 | `user` | Anyone, for themselves | What would reach them | Not held back |
 | `group` | Who may change the group's settings | What reaches the group's members through it, and its email and destinations | Not held back |
-| `global` | Holders of `notifications.manage` | What reaches anyone | Held back, and logged with a warning |
+| `global` | Holders of `notifications.admin.silences.manage` | What reaches anyone | Held back, and logged with a warning |
 
 A person reached two ways, one silenced, still gets it the other way. What a silence holds back is in the delivery record as `silenced`, naming it. Silences are logged with `audit=true` when made and ended; ended ones stay listed a week.
 
 ## The delivery record
 
-Each delivery to a channel other than the inbox, and each inbox copy a silence held back, is recorded: the channel, to whom, the notification, its status (`pending`, `sent`, `failed`, `silenced`), attempts and the last error. A worker hands pending ones to their channel in the background, four at a time; sending never waits for it. What fails for a while (`429`, `5xx`, a channel not reachable) is tried again after 30 seconds, then twice as long each time up to an hour, honouring `Retry-After`, up to `deliveryAttempts` tries; what the channel refuses (other `4xx`) is not. Holders of `notifications.manage` see the record on **Notifications → Deliveries**, each delivery with what went out (title, text, link, why, labels) and the last try's answer, and try a failed delivery again. It keeps the newest `maxDeliveries`, for `retentionDays`.
+Each delivery to a channel other than the inbox, and each inbox copy a silence held back, is recorded: the channel, to whom, the notification, its status (`pending`, `sent`, `failed`, `silenced`), attempts and the last error. A worker hands pending ones to their channel in the background, four at a time; sending never waits for it. What fails for a while (`429`, `5xx`, a channel not reachable) is tried again after 30 seconds, then twice as long each time up to an hour, honouring `Retry-After`, up to `deliveryAttempts` tries; what the channel refuses (other `4xx`) is not. Everyone sees their own deliveries and their groups' on **Notifications → Deliveries**: what went to them by name, their inbox copies a silence held back, and what went to a group they are in at the group's own address, when they may change its settings. Each shows the message as its channel sent it (an email's From, To, Subject and text) and the delivery's facts; a failed one can be tried again. The whole record is under [administration](#administration). It keeps the newest `maxDeliveries`, for `retentionDays`.
+
+## Administration
+
+**Notifications** in the admin section of the user menu has everyone's, on the same pages as people's own, so administrators keep their own notifications apart from everyone's. Each page has a read and a manage permission; manage includes read, and the menu item shows to holders of any read or manage permission:
+
+| Page | Read (`notifications.admin.<area>.read`) | Manage (`notifications.admin.<area>.manage`) |
+|---|---|---|
+| Deliveries (`deliveries`) | Every delivery, those to you and your groups marked | Try anyone's failed delivery again |
+| Group settings (`groups`) | Every group with settings, and any group found | Change any group's settings |
+| Silences (`silences`) | Everyone's silences | Make silences for everyone, which hold back required topics too, and end anyone's |
+
+Read alone suits those who look into what went out, such as a helpdesk. `notifications.groups.manage` is for members: their own groups' settings, silences for them, and what went to them; without a permission plugin every member has it, and nobody has the pages above. The API takes `scope=all` on `/deliveries`, `/groups` and `/silences` for the same.
 
 ## Storage
 

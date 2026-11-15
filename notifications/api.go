@@ -14,12 +14,25 @@ import (
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/authz"
 )
 
-// viewer is who calls the plugin's API, with what they may manage.
+// viewer is who calls the plugin's API, with what they may do beyond
+// their own.
 type viewer struct {
 	identity
-	raw     string
-	manager bool // may see the delivery record, make global silences, change any group
-	groups  bool // may change their groups' settings (without a permission plugin, yes)
+	raw    string
+	groups bool // may change their groups' settings (without a permission plugin, yes)
+	all    access
+}
+
+// access is what one may do with everyone's, by area.
+type access struct {
+	Deliveries grant `json:"deliveries"`
+	Groups     grant `json:"groups"`
+	Silences   grant `json:"silences"`
+}
+
+type grant struct {
+	Read   bool `json:"read"`
+	Manage bool `json:"manage"`
 }
 
 // viewer answers the person calling, or writes why there is none. Guests
@@ -42,18 +55,29 @@ func (s *server) viewer(w http.ResponseWriter, r *http.Request) (viewer, bool) {
 		writeError(w, http.StatusForbidden, "forbidden", "only signed-in people have notification settings")
 		return viewer{}, false
 	}
-	allow, enforced, err := s.authz.Authorize(r.Context(), raw, []authz.Check{{Permission: s.managePermission()}, {Permission: s.groupPermission()}})
+	checks := []authz.Check{{Permission: s.myGroupsPermission()}}
+	for _, a := range areas {
+		checks = append(checks, authz.Check{Permission: s.adminPermission(a.id, "read")}, authz.Check{Permission: s.adminPermission(a.id, "manage")})
+	}
+	allow, enforced, err := s.authz.Authorize(r.Context(), raw, checks)
 	if err != nil {
 		slog.WarnContext(r.Context(), "permission check failed", "err", err)
 		writeError(w, http.StatusServiceUnavailable, "permission_unavailable", "cannot check your permissions now; try again shortly")
 		return viewer{}, false
 	}
-	return viewer{identity: id, raw: raw, manager: enforced && allow[0], groups: !enforced || allow[1]}, true
+	if !enforced {
+		// Without a permission plugin members change their groups, and
+		// nobody has everyone's.
+		return viewer{identity: id, raw: raw, groups: true}, true
+	}
+	g := func(i int) grant { return grant{Read: allow[1+2*i] || allow[2+2*i], Manage: allow[2+2*i]} }
+	// In the order of areas, as TestAreas checks.
+	return viewer{identity: id, raw: raw, groups: allow[0], all: access{g(0), g(1), g(2)}}, true
 }
 
 // mayGroup reports whether v may change group's settings and silences.
 func (v viewer) mayGroup(group string) bool {
-	return v.manager || v.groups && slices.Contains(v.Groups, group)
+	return v.all.Groups.Manage || v.groups && slices.Contains(v.Groups, group)
 }
 
 // serveSettings answers /api<mount>/<what>[/...] for preferences,
@@ -142,7 +166,8 @@ func (s *server) getPrefs(w http.ResponseWriter, r *http.Request, v viewer) {
 		}
 	}
 	_, email := byAddress(s.channels.all(r.Context()), "email")
-	writeJSON(w, http.StatusOK, map[string]any{"topics": topics, "groups": groups, "email": email, "emailDefault": cfg.PersonalEmail, "saved": p})
+	writeJSON(w, http.StatusOK, map[string]any{"topics": topics, "groups": groups, "email": email, "emailDefault": cfg.PersonalEmail, "saved": p,
+		"access": v.all})
 }
 
 func (s *server) putPrefs(w http.ResponseWriter, r *http.Request, v viewer) {
@@ -170,16 +195,39 @@ type groupItem struct {
 	MayEdit  bool          `json:"mayEdit"`
 }
 
-// listGroups answers the settings of the viewer's groups, and of every
-// group with settings for those who manage.
-func (s *server) listGroups(w http.ResponseWriter, r *http.Request, v viewer) {
-	refs := map[string]bool{}
-	for _, g := range v.Groups {
-		if isGroupRef(g) {
-			refs[g] = true
+// scope reads ?scope=: false for "mine" (the default), true for "all",
+// which only those may ask for who may; or writes why not.
+func scope(w http.ResponseWriter, r *http.Request, may bool) (all, ok bool) {
+	switch r.URL.Query().Get("scope") {
+	case "", "mine":
+		return false, true
+	case "all":
+		if !may {
+			writeError(w, http.StatusForbidden, "forbidden", "only administrators see everyone's")
+			return false, false
 		}
+		return true, true
 	}
-	if v.manager {
+	writeError(w, http.StatusBadRequest, "bad_request", "scope is mine or all")
+	return false, false
+}
+
+// listGroups answers the settings of the viewer's groups or, with
+// scope=all for those who may see them, of every group with settings, with the
+// settings of those without.
+func (s *server) listGroups(w http.ResponseWriter, r *http.Request, v viewer) {
+	all, ok := scope(w, r, v.all.Groups.Read)
+	if !ok {
+		return
+	}
+	refs := map[string]bool{}
+	if !all {
+		for _, g := range v.Groups {
+			if isGroupRef(g) {
+				refs[g] = true
+			}
+		}
+	} else {
 		s.groups.mu.RLock()
 		for g := range s.groups.m {
 			refs[g] = true
@@ -195,7 +243,7 @@ func (s *server) listGroups(w http.ResponseWriter, r *http.Request, v viewer) {
 		items = append(items, groupItem{g, gs, v.mayGroup(g)})
 	}
 	slices.SortFunc(items, func(a, b groupItem) int { return strings.Compare(a.Ref, b.Ref) })
-	writeJSON(w, http.StatusOK, map[string]any{"items": items})
+	writeJSON(w, http.StatusOK, map[string]any{"items": items, "defaults": s.config().GroupDefaults})
 }
 
 func (s *server) putGroup(w http.ResponseWriter, r *http.Request, v viewer, ref string) {
@@ -235,10 +283,10 @@ type silenceItem struct {
 }
 
 // mayEnd reports whether v may end (or, owning it, see) silence x: their
-// own, their groups' when they may change them, any for managers.
+// own, their groups' when they may change them, any with admin.silences.manage.
 func (v viewer) mayEnd(x *silence) bool {
 	switch {
-	case v.manager:
+	case v.all.Silences.Manage:
 		return true
 	case x.Scope == scopeUser:
 		return x.Owner == v.Sub
@@ -248,16 +296,28 @@ func (v viewer) mayEnd(x *silence) bool {
 	return false
 }
 
-// sees reports whether v sees silence x: their own, their groups' and
+// sees reports whether silence x is v's: their own, their groups' and
 // every global one, so all know what is held back.
 func (v viewer) sees(x *silence) bool {
-	return x.Scope == scopeGlobal || v.mayEnd(x) || x.Scope == scopeGroup && slices.Contains(v.Groups, x.Owner)
+	switch x.Scope {
+	case scopeUser:
+		return x.Owner == v.Sub
+	case scopeGroup:
+		return slices.Contains(v.Groups, x.Owner)
+	}
+	return true
 }
 
+// listSilences answers the viewer's silences, or with scope=all for those
+// who may see them, everyone's.
 func (s *server) listSilences(w http.ResponseWriter, r *http.Request, v viewer) {
+	all, ok := scope(w, r, v.all.Silences.Read)
+	if !ok {
+		return
+	}
 	now := s.now()
 	items := []silenceItem{}
-	for _, x := range s.silences.visible(v.sees) {
+	for _, x := range s.silences.visible(func(x *silence) bool { return all || v.sees(x) }) {
 		items = append(items, silenceItem{x, x.state(now), v.mayEnd(&x) && x.state(now) != "expired"})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": items})
@@ -290,7 +350,7 @@ func (s *server) createSilence(w http.ResponseWriter, r *http.Request, v viewer)
 			return
 		}
 	case scopeGlobal:
-		if !v.manager {
+		if !v.all.Silences.Manage {
 			writeError(w, http.StatusForbidden, "forbidden", "only administrators silence for everyone")
 			return
 		}
@@ -336,9 +396,56 @@ func (s *server) endSilence(w http.ResponseWriter, r *http.Request, v viewer, id
 
 const maxDeliveryPage = 200
 
+// Whose a delivery is, to the viewer.
+const (
+	relationSelf  = "self"  // to them: their own email, or their inbox copy
+	relationGroup = "group" // to a group they are in, at the group's own address
+)
+
+// relation answers whose d is to v: theirs, their group's, or "" for
+// someone else's.
+func (v viewer) relation(d *delivery) string {
+	switch {
+	case d.To.Ref == v.Sub:
+		return relationSelf
+	case isGroupRef(d.To.Ref) && slices.Contains(v.Groups, d.To.Ref):
+		return relationGroup
+	}
+	return ""
+}
+
+// own reports whether d is v's to see and try again without the record:
+// theirs, or their group's when they may change its settings.
+func (v viewer) own(d *delivery) bool {
+	switch v.relation(d) {
+	case relationSelf:
+		return true
+	case relationGroup:
+		return v.groups
+	}
+	return false
+}
+
+func (v viewer) seesDelivery(d *delivery) bool { return v.all.Deliveries.Read || v.own(d) }
+
+func (v viewer) mayRetry(d *delivery) bool { return v.all.Deliveries.Manage || v.own(d) }
+
+// deliveryItem is a delivery as the viewer gets it.
+type deliveryItem struct {
+	delivery
+	Relation string `json:"relation,omitempty"`
+	CanRetry bool   `json:"canRetry"`
+}
+
+func (v viewer) item(d delivery) deliveryItem {
+	return deliveryItem{d, v.relation(&d), d.Status == statusFailed && d.Provider != "" && v.mayRetry(&d)}
+}
+
+// listDeliveries answers the viewer's own deliveries and their groups',
+// or with scope=all and the record permission every delivery.
 func (s *server) listDeliveries(w http.ResponseWriter, r *http.Request, v viewer) {
-	if !v.manager {
-		writeError(w, http.StatusForbidden, "forbidden", "only administrators see the delivery record")
+	all, ok := scope(w, r, v.all.Deliveries.Read)
+	if !ok {
 		return
 	}
 	q := r.URL.Query()
@@ -353,19 +460,19 @@ func (s *server) listDeliveries(w http.ResponseWriter, r *http.Request, v viewer
 	}
 	status, ch, to, note := q.Get("status"), q.Get("channel"), q.Get("to"), q.Get("notification")
 	items, next := s.deliveries.page(func(d *delivery) bool {
-		return (status == "" || d.Status == status) && (ch == "" || d.Channel == ch) && (to == "" || d.To.Ref == to) && (note == "" || d.Payload.ID == note)
+		return (all || v.own(d)) && (status == "" || d.Status == status) && (ch == "" || d.Channel == ch) && (to == "" || d.To.Ref == to) && (note == "" || d.Payload.ID == note)
 	}, q.Get("after"), limit)
-	writeJSON(w, http.StatusOK, map[string]any{"items": orEmpty(items), "next": next})
+	out := make([]deliveryItem, len(items))
+	for i, d := range items {
+		out[i] = v.item(d)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": out, "next": next})
 }
 
 // previewDelivery answers the message a delivery's channel sends for it.
 func (s *server) previewDelivery(w http.ResponseWriter, r *http.Request, v viewer, id string) {
-	if !v.manager {
-		writeError(w, http.StatusForbidden, "forbidden", "only administrators see the delivery record")
-		return
-	}
 	d, ok := s.deliveries.get(id)
-	if !ok {
+	if !ok || !v.seesDelivery(&d) {
 		writeError(w, http.StatusNotFound, "not_found", "no such delivery")
 		return
 	}
@@ -387,13 +494,17 @@ func (s *server) previewDelivery(w http.ResponseWriter, r *http.Request, v viewe
 }
 
 func (s *server) retryDelivery(w http.ResponseWriter, r *http.Request, v viewer, id string) {
-	if !v.manager {
-		writeError(w, http.StatusForbidden, "forbidden", "only administrators retry deliveries")
-		return
-	}
 	now := s.now()
-	var wrong bool
+	var wrong, hidden, refused bool
 	d, err := s.deliveries.update(id, func(d *delivery) {
+		switch {
+		case !v.seesDelivery(d):
+			hidden = true
+			return
+		case !v.mayRetry(d):
+			refused = true
+			return
+		}
 		if d.Status != statusFailed || d.Provider == "" {
 			wrong = true
 			return
@@ -401,14 +512,16 @@ func (s *server) retryDelivery(w http.ResponseWriter, r *http.Request, v viewer,
 		d.Status, d.Attempts, d.Next, d.Updated = statusPending, 0, now, now
 	})
 	switch {
-	case errors.Is(err, errNotFound):
+	case errors.Is(err, errNotFound), hidden:
 		writeError(w, http.StatusNotFound, "not_found", "no such delivery")
 	case err != nil:
 		writeError(w, http.StatusServiceUnavailable, "unavailable", "cannot save the delivery record now")
+	case refused:
+		writeError(w, http.StatusForbidden, "forbidden", "only administrators retry other people's deliveries")
 	case wrong:
 		writeError(w, http.StatusConflict, "not_failed", "only a failed delivery to a channel can be tried again")
 	default:
 		slog.InfoContext(r.Context(), "delivery retried", "audit", true, "delivery", id, "by", v.Sub)
-		writeJSON(w, http.StatusOK, d)
+		writeJSON(w, http.StatusOK, v.item(d))
 	}
 }

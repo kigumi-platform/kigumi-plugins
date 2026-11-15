@@ -29,6 +29,8 @@
   .per-topic { margin-top: .4rem; font-size: .875rem; }
   .per-topic > summary { cursor: pointer; color: var(--k-muted); }
   .per-topic .rows { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .35rem .75rem; align-items: center; margin-top: .5rem; }
+  .find { margin: 0 0 .75rem; max-width: 26rem; }
+  .find input { width: 100%; }
   .per-topic select { padding: .25rem .4rem; font-size: .8rem; }
 </style>
 </head>
@@ -37,7 +39,7 @@
   <main id="app">
     <div class="k-title"><h1>Notifications</h1></div>
     <nav class="k-tabs" id="tabs" aria-label="Notifications"></nav>
-    <section>
+    <section id="my-topics">
       <h2>Topics</h2>
       <p class="k-muted">Where each topic reaches you. Email goes only for what is sent to you by name, to the address in your catalog profile; a group that wants email has its own. Required topics reach you whatever you choose.</p>
       <table>
@@ -54,6 +56,9 @@
     <section id="group-settings" hidden>
       <h2>Group settings</h2>
       <p class="k-muted">What each group takes, and where it goes besides its members' inboxes. Required topics reach every channel whatever a group takes.</p>
+      <form class="find" id="find" hidden>
+        <kigumi-picker name="group"><input type="search" name="group" placeholder="Find a group to change its settings" aria-label="Group" autocomplete="off"></kigumi-picker>
+      </form>
       <div class="groups" id="groups"></div>
     </section>
   </main>
