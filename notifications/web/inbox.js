@@ -1,6 +1,6 @@
 // The inbox page: the user's notifications, newest first, to open, mark
 // read and dismiss.
-import { $, PREFIX, api as call, dtf, el, refName, relative, shell, tabs } from "./common.js";
+import { $, PREFIX, api as call, dtf, el, matchersOf, refName, relative, shell, tabs } from "./common.js";
 
 const api = (path, init) => call("/notifications" + path, init);
 
@@ -93,23 +93,31 @@ function render() {
 function row(n) {
   const at = new Date(n.at);
   const from = [n.topicTitle || n.topic, n.plugin, viaGroup(n) ? `to ${groupName(viaGroup(n))}` : null].filter(Boolean).join(" · ");
-  const open = n.link ? el("button", { type: "button", class: "secondary", onclick: () => go(n) }, "Open") : null;
   const read = n.read ? null : el("button", { type: "button", class: "secondary", onclick: () => markRead([n.id]) }, "Mark read");
   // Silence ones like it: a matcher for each thing it has, so a silence
   // made unchanged is narrow (a more severe one, or one sent another way,
   // still comes); removing matchers widens it.
-  const similar = new URLSearchParams({ plugin: n.plugin, topic: n.topic, severity: n.severity });
-  if (viaGroup(n)) similar.set("group", viaGroup(n));
-  for (const [k, v] of Object.entries(n.labels ?? {})) similar.set(`label.${k}`, v);
+  const similar = new URLSearchParams(matchersOf(n).map((m) => [m.name, m.value]));
   const silence = el("button", { type: "button", class: "secondary", title: "Silence notifications like this",
     onclick: () => location.assign(`${PREFIX}/silences/?${similar}`) }, "Silence");
   const dismiss = el("button", { type: "button", class: "secondary", "aria-label": `Dismiss ${n.title}`, onclick: () => remove(n) }, "Dismiss");
+  // The title opens what it is about, marking it read; a new tab or window
+  // opens it without.
+  const local = n.link?.startsWith("/") && !n.link.startsWith("//");
+  const title = local ? el("a", { href: n.link, onclick: (e) => {
+    if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    e.preventDefault();
+    go(n);
+  } }, n.title) : n.title;
+  const says = n.read ? (n.severity === "info" ? "" : SEVERITY[n.severity]) : `Unread · ${SEVERITY[n.severity] ?? n.severity}`;
+  const dot = says ? el("span", { class: "dot", role: "img", title: says, "aria-label": says }) : el("span", { class: "dot", "aria-hidden": "true" });
   return el("article", { class: `k-card note ${n.read ? "read" : "unread"} ${n.severity}` },
+    dot,
     el("div", {},
-      el("p", { class: "title" }, n.title),
+      el("p", { class: "title" }, title),
       n.body ? el("p", { class: "body" }, n.body) : null,
       el("p", { class: "meta k-muted" }, el("time", { datetime: at.toISOString(), title: dtf.format(at) }, relative(at)), ` · ${from}`)),
-    el("div", { class: "actions" }, open, read, silence, dismiss));
+    el("div", { class: "actions" }, read, silence, dismiss));
 }
 
 async function load() {

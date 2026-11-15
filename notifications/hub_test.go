@@ -677,3 +677,21 @@ func TestPreview(t *testing.T) {
 		t.Errorf("unknown: %d", rec.Code)
 	}
 }
+
+// TestSilenceFields ties the pages' matcher fields (common.js MATCHERS) to
+// the server's.
+func TestSilenceFields(t *testing.T) {
+	js := string(scripts["common.js"].body)
+	start := strings.Index(js, "export const MATCHERS = {")
+	end := strings.Index(js[start:], "\n};")
+	if start < 0 || end < 0 {
+		t.Fatal("no MATCHERS in common.js")
+	}
+	var names []string
+	for _, m := range regexp.MustCompile(`(?m)^  ([a-z]+): \[`).FindAllStringSubmatch(js[start:start+end], -1) {
+		names = append(names, m[1])
+	}
+	if !slices.Equal(names, matcherNames) {
+		t.Errorf("common.js MATCHERS %v, server %v", names, matcherNames)
+	}
+}

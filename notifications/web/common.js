@@ -49,6 +49,30 @@ export function time(at) {
   return el("time", { datetime: d.toISOString(), title: dtf.format(d) }, relative(d));
 }
 
+// MATCHERS are the fields a silence matches, as the server's matcherNames
+// (TestSilenceFields checks), besides label.<key>: each with its label and
+// how a notification in the inbox gives its value, or null where it gives
+// none worth silencing on.
+export const MATCHERS = {
+  plugin: ["Plugin", (n) => n.plugin],
+  topic: ["Topic", (n) => n.topic],
+  severity: ["Severity", (n) => n.severity],
+  channel: ["Channel", null], // an inbox item is the inbox copy: "inbox" would leave its email
+  recipient: ["Recipient", null], // the viewer, whom their own silence covers anyway
+  group: ["Through group", (n) => (n.reason?.type === "group" && n.reason.ref) || null],
+};
+
+// matchersOf answers a matcher for each thing n has, every field above and
+// each label, for a silence of notifications like it.
+export function matchersOf(n) {
+  const out = Object.entries(MATCHERS).flatMap(([name, [, of]]) => {
+    const value = of?.(n);
+    return value ? [{ name, op: "=", value }] : [];
+  });
+  for (const [k, v] of Object.entries(n.labels ?? {})) out.push({ name: `label.${k}`, op: "=", value: v });
+  return out;
+}
+
 export const refName = (ref) => ref.replace(/^[a-z]+:default\//, "").replace(/^[a-z]+:/, "");
 
 // ADMIN is whether this is an administrator's page, under /admin/: the

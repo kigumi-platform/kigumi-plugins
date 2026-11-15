@@ -31,11 +31,17 @@
   }
   #list { display: grid; gap: 0.5rem; }
   .note { display: grid; grid-template-columns: auto 1fr auto; gap: 0.75rem; align-items: start; padding: 0.85rem 1rem; }
-  .note::before { content: ""; width: 0.5rem; height: 0.5rem; margin-top: 0.45rem; border-radius: 50%; background: transparent; }
-  .note.unread::before { background: var(--k-primary); }
-  .note.unread.warning::before { background: var(--k-warning); }
-  .note.unread.danger::before { background: var(--k-danger); }
+  /* Filled while unread, a ring once read for a warning or danger, in the
+     severity's colour; it says which on hover. */
+  .note .dot { width: 0.5rem; height: 0.5rem; margin-top: 0.45rem; border-radius: 50%; }
+  .note.unread .dot { background: var(--k-primary); }
+  .note.unread.warning .dot { background: var(--k-warning); }
+  .note.unread.danger .dot { background: var(--k-danger); }
+  .note.read.warning .dot { box-shadow: inset 0 0 0 1.5px var(--k-warning); }
+  .note.read.danger .dot { box-shadow: inset 0 0 0 1.5px var(--k-danger); }
   .note .title { font-weight: 600; margin: 0; overflow-wrap: anywhere; }
+  .note .title a { color: inherit; text-decoration: none; }
+  .note .title a:hover, .note .title a:focus-visible { color: var(--k-primary); text-decoration: underline; }
   .note.read .title { font-weight: 500; }
   .note .body { margin: 0.25rem 0 0; white-space: pre-line; overflow-wrap: anywhere; }
   .note .meta { margin: 0.35rem 0 0; font-size: 0.8rem; }

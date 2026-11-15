@@ -371,6 +371,8 @@ span.avatar { box-sizing: border-box; padding-top: .1rem; }
 .inbox .unread .dot { background: var(--k-primary); }
 .inbox .unread.warning .dot { background: var(--k-warning); }
 .inbox .unread.danger .dot { background: var(--k-danger); }
+.inbox .read.warning .dot { box-shadow: inset 0 0 0 1.5px var(--k-warning); }
+.inbox .read.danger .dot { box-shadow: inset 0 0 0 1.5px var(--k-danger); }
 .inbox .t { display: block; width: 100%; padding: 0; border: 0; text-align: left; font-size: 0.875rem; line-height: 1.4; overflow-wrap: anywhere; }
 .inbox .unread .t { font-weight: 600; }
 .inbox .m { display: block; margin-top: 0.15rem; font-size: 0.75rem; color: var(--k-muted); }
@@ -480,6 +482,14 @@ function sentTo(n) {
 // Bell shows how many notifications are unread and, when opened, the latest
 // to open, mark read or dismiss. Without an inbox.v1 provider for this user
 // (404, 403) it becomes the item's plain link.
+// dot marks a notification: filled while unread, a ring once read when it
+// is a warning or danger, in its severity's colour, saying so on hover.
+const SEVERITY_LABEL = { info: "Info", warning: "Warning", danger: "Danger" };
+function dot(read, sev) {
+  const says = read ? (sev === "info" ? "" : SEVERITY_LABEL[sev]) : `Unread · ${SEVERITY_LABEL[sev]}`;
+  return says ? h("span", { class: "dot", role: "img", title: says, "aria-label": says }) : h("span", { class: "dot", "aria-hidden": "true" });
+}
+
 class Bell {
   #hooks; // {opening(bell), notify(message, level)} from the shell
   #item;
@@ -561,7 +571,7 @@ class Bell {
         ? h("a", { class: "t", href: n.link, onclick: (e) => this.#go(e, n) }, n.title)
         : h("span", { class: "t" }, n.title);
       return h("li", { class: `${n.read ? "read" : "unread"} ${sev}` },
-        h("span", { class: "dot", "aria-hidden": "true" }),
+        dot(n.read, sev),
         h("div", {}, title, h("span", { class: "m" }, [ago(n.at), typeof n.plugin === "string" ? n.plugin : "", sentTo(n)].filter(Boolean).join(" · "))),
         h("div", { class: "ia" },
           n.read ? null : h("button", { type: "button", title: "Mark read", "aria-label": `Mark read: ${n.title}`,

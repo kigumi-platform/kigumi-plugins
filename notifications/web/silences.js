@@ -2,11 +2,18 @@
 // ones, to end theirs, and a form for a new one, filled from the address
 // ("Silence" on a notification opens it with that sender, topic and
 // labels). Under /admin/, everyone's, and new ones for everyone.
-import { $, ADMIN, access, api, el, refName, shell, tabs, time } from "./common.js";
+import { $, ADMIN, MATCHERS, access, api, el, refName, shell, tabs, time } from "./common.js";
 
-const NAMES = { plugin: "Plugin", topic: "Topic", severity: "Severity", channel: "Channel", recipient: "Recipient", group: "Through group", label: "Label" };
+const NAMES = { ...Object.fromEntries(Object.entries(MATCHERS).map(([name, [label]]) => [name, label])), label: "Label" };
 const OPS = { "=": "is", "!=": "is not", "=~": "matches", "!~": "does not match" };
 const STATE = { active: ["Active", "k-tone-warning"], pending: ["Starts later", "k-tone-info"], expired: ["Ended", ""] };
+
+// recipientChoice offers Recipient where it can narrow the silence: not
+// on one only for the viewer, which covers only what reaches them anyway.
+function recipientChoice(select) {
+  const scope = $("form").scope.value;
+  select.querySelector('option[value="recipient"]').hidden = !ADMIN && scope === "user:";
+}
 
 function matcherRow(m = { name: "topic", op: "=", value: "" }) {
   const isLabel = m.name.startsWith("label.");
@@ -17,8 +24,13 @@ function matcherRow(m = { name: "topic", op: "=", value: "" }) {
   const op = el("select", { "aria-label": "Operator" }, Object.entries(OPS).map(([v, l]) => el("option", { value: v }, l)));
   op.value = m.op;
   const value = el("input", { class: "value", "aria-label": "Value", value: m.value, required: true });
+  // Regular expressions match the whole value; say so where one is asked.
+  const hint = () => { value.placeholder = op.value.includes("~") ? "a regular expression, such as token-.*" : ""; };
+  op.addEventListener("change", hint);
+  hint();
   const row = el("div", { class: "matcher" }, name, key, op, value,
     el("button", { type: "button", class: "secondary", "aria-label": "Remove matcher", onclick: () => row.remove() }, "Remove"));
+  recipientChoice(name);
   row.read = () => ({ name: name.value === "label" ? `label.${key.value.trim()}` : name.value, op: op.value, value: value.value });
   return row;
 }
@@ -47,6 +59,7 @@ function closeForm() {
 $("form").addEventListener("change", (e) => {
   const f = $("form");
   if (e.target.name === "scope") {
+    $("matchers").querySelectorAll('select[aria-label="Field"]').forEach(recipientChoice);
     // An administrator's group or person silence names whom.
     for (const [kind, id] of [["group", "pick-group"], ["user", "pick-user"]]) {
       const on = ADMIN && e.target.value === `${kind}:`;
