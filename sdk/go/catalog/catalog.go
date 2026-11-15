@@ -38,6 +38,16 @@ type Client struct {
 	HTTP  *http.Client // nil = http.DefaultClient
 }
 
+// ErrNoCatalog is core saying no catalog.v1 provider is installed. Whether
+// that is no entities or a misconfiguration is the caller's to say.
+var ErrNoCatalog = errors.New("catalog.v1: no catalog is installed")
+
+// Query is what List lists: every entity of Kind, in Namespace when set.
+type Query struct {
+	Kind      string
+	Namespace string
+}
+
 // Error is an answer from core other than 200, with its error code.
 type Error struct {
 	Status int
@@ -46,33 +56,37 @@ type Error struct {
 
 func (e *Error) Error() string { return fmt.Sprintf("catalog.v1: status %d %s", e.Status, e.Code) }
 
-// List calls each with every entity of kind, as the plugin or, with
+// List calls each with every entity q names, as the plugin or, with
 // identity (an X-Kigumi-Identity token, sent on unchanged), as that
 // person, so they get only those they may read. complete reports whether
 // the catalog had read every source for every page. A catalog that does
-// not load kind, or no catalog installed, has none, completely.
-func (c *Client) List(ctx context.Context, kind, identity string, each func(json.RawMessage)) (complete bool, err error) {
+// not load the kind has none, completely; no catalog installed is
+// ErrNoCatalog.
+func (c *Client) List(ctx context.Context, q Query, identity string, each func(json.RawMessage)) (complete bool, err error) {
 	if c.Core == "" {
 		return false, errors.New("catalog.v1: core's address is not known")
 	}
 	complete = true
 	for page, offset := 0, 0; ; page++ {
 		if page == maxPages {
-			return false, fmt.Errorf("catalog.v1: more than %d %s entities", maxPages*pageSize, kind)
+			return false, fmt.Errorf("catalog.v1: more than %d %s entities", maxPages*pageSize, q.Kind)
 		}
-		q := url.Values{"kind": {kind}, "limit": {strconv.Itoa(pageSize)}, "offset": {strconv.Itoa(offset)}}
+		v := url.Values{"kind": {q.Kind}, "limit": {strconv.Itoa(pageSize)}, "offset": {strconv.Itoa(offset)}}
+		if q.Namespace != "" {
+			v.Set("namespace", q.Namespace)
+		}
 		var ans struct {
 			Items    []json.RawMessage `json:"items"`
 			Total    int               `json:"total"`
 			Complete bool              `json:"complete"`
 		}
-		if err := c.get(ctx, listPath+"?"+q.Encode(), identity, &ans); err != nil {
+		if err := c.get(ctx, listPath+"?"+v.Encode(), identity, &ans); err != nil {
 			var e *Error
 			switch {
 			case errors.As(err, &e) && e.Status == http.StatusBadRequest:
 				return true, nil // the catalog does not load the kind
 			case errors.As(err, &e) && e.Code == "capability_not_found":
-				return true, nil // no catalog is installed
+				return false, ErrNoCatalog
 			}
 			return false, err
 		}

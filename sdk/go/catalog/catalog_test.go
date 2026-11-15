@@ -21,7 +21,7 @@ func fakeCore(t *testing.T, n int, partial bool, status int, code string) (*Clie
 			w.WriteHeader(http.StatusUnauthorized)
 			return
 		}
-		asked = append(asked, r.Header.Get("X-Kigumi-Identity"))
+		asked = append(asked, r.Header.Get("X-Kigumi-Identity")+" "+r.URL.Query().Get("namespace"))
 		if r.URL.Query().Get("kind") != "thing" {
 			w.WriteHeader(status)
 			json.NewEncoder(w).Encode(map[string]any{"error": map[string]string{"code": code, "message": "x"}})
@@ -42,12 +42,12 @@ func TestListPagesAndComplete(t *testing.T) {
 	for _, partial := range []bool{false, true} {
 		c, asked := fakeCore(t, 5, partial, 0, "")
 		var got []string
-		complete, err := c.List(t.Context(), "thing", "id-token", func(b json.RawMessage) { got = append(got, string(b)) })
+		complete, err := c.List(t.Context(), Query{Kind: "thing", Namespace: "ops"}, "id-token", func(b json.RawMessage) { got = append(got, string(b)) })
 		if err != nil || len(got) != 5 || complete == partial {
 			t.Errorf("partial %v: complete %v, %v, %v", partial, complete, err, got)
 		}
-		if len(*asked) != 3 || (*asked)[0] != "id-token" {
-			t.Errorf("asked %v: three pages as the person", *asked)
+		if len(*asked) != 3 || (*asked)[0] != "id-token ops" {
+			t.Errorf("asked %v: three pages as the person, in the namespace", *asked)
 		}
 	}
 }
@@ -60,18 +60,23 @@ func TestListWithoutKindOrCatalog(t *testing.T) {
 		err      bool
 	}{
 		{http.StatusBadRequest, "bad_filter", true, false},
-		{http.StatusNotFound, "capability_not_found", true, false},
+		{http.StatusNotFound, "capability_not_found", false, true},
 		{http.StatusServiceUnavailable, "provider_unavailable", false, true},
 		{http.StatusNotFound, "not_found", false, true},
 	} {
 		c, _ := fakeCore(t, 0, false, tt.status, tt.code)
-		complete, err := c.List(t.Context(), "other", "", func(json.RawMessage) { t.Error("an entity") })
+		complete, err := c.List(t.Context(), Query{Kind: "other"}, "", func(json.RawMessage) { t.Error("an entity") })
 		var e *Error
-		if complete != tt.complete || (err != nil) != tt.err || (tt.err && (!errors.As(err, &e) || e.Status != tt.status || e.Code != tt.code)) {
+		switch {
+		case tt.code == "capability_not_found":
+			if complete || !errors.Is(err, ErrNoCatalog) {
+				t.Errorf("no catalog: complete %v, %v", complete, err)
+			}
+		case complete != tt.complete || (err != nil) != tt.err || (tt.err && (!errors.As(err, &e) || e.Status != tt.status || e.Code != tt.code)):
 			t.Errorf("%d %s: complete %v, %v", tt.status, tt.code, complete, err)
 		}
 	}
-	if _, err := (&Client{}).List(t.Context(), "thing", "", nil); err == nil {
+	if _, err := (&Client{}).List(t.Context(), Query{Kind: "thing"}, "", nil); err == nil {
 		t.Error("no core: no error")
 	}
 }

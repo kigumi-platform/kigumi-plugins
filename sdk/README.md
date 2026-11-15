@@ -86,7 +86,7 @@ cc := &catalog.Client{Core: os.Getenv("KIGUMI_CORE"), Token: os.Getenv("KIGUMI_T
 hooks := &catalog.Cache[[]webhook]{What: "webhooks", TTL: 30 * time.Second,
 	Fetch: func(ctx context.Context) ([]webhook, bool, error) {
 		var out []webhook
-		complete, err := cc.List(ctx, "webhook.notify.kigumi", "", func(b json.RawMessage) { /* decode, append */ })
+		complete, err := cc.List(ctx, catalog.Query{Kind: "webhook.notify.kigumi"}, "", func(b json.RawMessage) { /* decode, append */ })
 		return out, complete, err
 	}}
 
@@ -100,7 +100,8 @@ if !complete {
 The catalog may answer before every source has, such as while a git source
 still clones, and says so with `complete: false`. `List` pages through a kind,
 as the plugin or, with an `X-Kigumi-Identity` token, as that person, and
-reports whether every page was complete; a kind the catalog does not load, or
-no catalog, is none, completely. `Cache` keeps the last complete answer: an
+reports whether every page was complete; a kind the catalog does not load is
+none, completely. No catalog installed is `catalog.ErrNoCatalog`: none for some
+plugins, a misconfiguration for others, such as one reading policies from it. `Cache` keeps the last complete answer: an
 incomplete one replaces only another incomplete one and is asked again after
 `Retry`, so a catalog that restarts takes nothing away.
