@@ -152,13 +152,13 @@ func (s *server) handleSend(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "unknown_topic", "topic "+strconv.Quote(in.Topic)+" is not one the sending plugin declares in its manifest (notifications)")
 		return
 	}
-	if !s.catalogKnown(r.Context()) {
+	if !s.routingKnown(r.Context()) {
 		if s.now().Before(s.started.Add(catalogWait)) {
 			w.Header().Set("Retry-After", strconv.Itoa(int(catalog.DefaultRetry.Seconds())))
-			writeError(w, http.StatusServiceUnavailable, "unavailable", "the catalog has not read every source yet, so who gets this and how is not known; try again shortly")
+			writeError(w, http.StatusServiceUnavailable, "unavailable", "the catalog or the channels have not said everything yet, so who gets this and how is not known; try again shortly")
 			return
 		}
-		slog.WarnContext(r.Context(), "routing with what the catalog has read; it has not read every source", "plugin", sender, "topic", in.Topic)
+		slog.WarnContext(r.Context(), "routing with what the catalog and channels have said; they have not said everything", "plugin", sender, "topic", in.Topic)
 	}
 	cfg := s.config()
 	if wait, ok := s.limiter.take(sender, cfg.SendsPerMinute, s.now()); !ok {

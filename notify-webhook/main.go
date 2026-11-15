@@ -88,8 +88,8 @@ func runServer(addr, name, token, dataDir, rawConfig, core string) error {
 	if name != "" {
 		s.name = name
 	}
-	s.core = strings.TrimRight(core, "/")
-	if s.core == "" {
+	s.catalog.Core = strings.TrimRight(core, "/")
+	if s.catalog.Core == "" {
 		slog.Warn("KIGUMI_CORE is not set; no webhooks can be read from the catalog")
 	}
 	applyStartupConfig(s, rawConfig)

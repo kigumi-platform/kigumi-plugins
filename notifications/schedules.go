@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 
@@ -59,7 +60,7 @@ func (c *scheduleCache) lookup(ctx context.Context) schedules {
 // whether the catalog's answer is complete.
 func (s *server) fetchSchedules(ctx context.Context) (map[string]scheduleEntry, bool, error) {
 	out := map[string]scheduleEntry{}
-	complete, err := s.catalog.List(ctx, scheduleKind, "", func(b json.RawMessage) {
+	complete, err := s.catalog.List(ctx, catalog.Query{Kind: scheduleKind}, "", func(b json.RawMessage) {
 		var e struct {
 			Metadata struct {
 				Name      string `json:"name"`
@@ -77,5 +78,8 @@ func (s *server) fetchSchedules(ctx context.Context) (map[string]scheduleEntry, 
 		}
 		out[ref] = scheduleEntry{sc, err}
 	})
+	if errors.Is(err, catalog.ErrNoCatalog) {
+		return out, true, nil // nothing to route by
+	}
 	return out, complete, err
 }

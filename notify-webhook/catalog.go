@@ -5,15 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
-	"net/http"
-	"net/url"
 	"regexp"
-	"strconv"
 	"strings"
-	"sync"
 	"time"
+
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
 )
 
 // Webhooks are catalog entities of the kind Webhook (notify.kigumi), each
@@ -21,11 +18,8 @@ import (
 // platform only provides the secrets they name.
 
 const (
-	webhookKind  = "webhook.notify.kigumi"
-	hooksTTL     = 30 * time.Second
-	hooksPerPage = 1000
-	maxHookPages = 100
-	maxAnswer    = 16 << 20
+	webhookKind = "webhook.notify.kigumi"
+	hooksTTL    = 30 * time.Second
 )
 
 var (
@@ -46,37 +40,12 @@ type webhook struct {
 	TokenSecret   string
 }
 
-// webhookCache holds the catalog's webhooks, asked again after hooksTTL;
-// when the catalog cannot be asked, the last ones it gave stay.
-type webhookCache struct {
-	s *server
-
-	mu      sync.Mutex
-	list    []*webhook
-	fetched time.Time
-}
-
-func (c *webhookCache) forget() {
-	c.mu.Lock()
-	c.fetched = time.Time{}
-	c.mu.Unlock()
-}
-
-// all answers the webhooks, sorted by ref. With an error, the list is the
-// last good one, nil when there never was one.
-func (c *webhookCache) all(ctx context.Context) ([]*webhook, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.list != nil && c.s.now().Sub(c.fetched) < hooksTTL {
-		return c.list, nil
-	}
-	list, err := c.s.fetchWebhooks(ctx)
-	if err != nil {
-		slog.Warn("cannot read webhooks from the catalog", "err", err)
-		return c.list, err
-	}
-	c.list, c.fetched = list, c.s.now()
-	return list, nil
+// newWebhookCache holds the catalog's webhooks, asked again after
+// hooksTTL. It keeps the last complete answer: one the catalog gave
+// before reading every source does not take webhooks away, and while
+// there never was a complete one, a webhook missing may still come.
+func newWebhookCache(s *server) *catalog.Cache[[]*webhook] {
+	return &catalog.Cache[[]*webhook]{What: "webhooks", TTL: hooksTTL, Now: func() time.Time { return s.now() }, Fetch: s.fetchWebhooks}
 }
 
 // entity is the part of a Webhook entity read here; ref fields come from
@@ -97,37 +66,28 @@ type entity struct {
 	} `json:"spec"`
 }
 
-func (s *server) fetchWebhooks(ctx context.Context) ([]*webhook, error) {
-	if s.core == "" {
-		return nil, errors.New("core's address is not known (KIGUMI_CORE)")
-	}
+// fetchWebhooks reads every Webhook the catalog has, as the plugin, and
+// whether the catalog's answer is complete.
+func (s *server) fetchWebhooks(ctx context.Context) ([]*webhook, bool, error) {
 	list := []*webhook{}
-	for page, offset := 0, 0; ; page++ {
-		if page == maxHookPages {
-			return nil, errors.New("too many webhooks")
+	complete, err := s.catalog.List(ctx, catalog.Query{Kind: webhookKind}, "", func(b json.RawMessage) {
+		var e entity
+		if err := json.Unmarshal(b, &e); err != nil {
+			slog.Warn("ignoring a webhook", "err", err)
+			return
 		}
-		var ans struct {
-			Items []entity `json:"items"`
-			Total int      `json:"total"`
+		h, err := readWebhook(&e)
+		if err != nil {
+			// A broken entity is its team's to fix; the others work.
+			slog.Warn("ignoring a webhook", "ref", webhookKind+":"+e.Metadata.Namespace+"/"+e.Metadata.Name, "err", err)
+			return
 		}
-		q := url.Values{"kind": {webhookKind}, "limit": {strconv.Itoa(hooksPerPage)}, "offset": {strconv.Itoa(offset)}}
-		if err := s.coreGet(ctx, "/_kigumi/cap/catalog.v1/entities?"+q.Encode(), &ans); err != nil {
-			return nil, err
-		}
-		for i := range ans.Items {
-			h, err := readWebhook(&ans.Items[i])
-			if err != nil {
-				// A broken entity is its team's to fix; the others work.
-				slog.Warn("ignoring a webhook", "ref", webhookKind+":"+ans.Items[i].Metadata.Namespace+"/"+ans.Items[i].Metadata.Name, "err", err)
-				continue
-			}
-			list = append(list, h)
-		}
-		offset += len(ans.Items)
-		if len(ans.Items) == 0 || offset >= ans.Total {
-			return list, nil
-		}
+		list = append(list, h)
+	})
+	if errors.Is(err, catalog.ErrNoCatalog) {
+		return list, true, nil // only those of the configuration
 	}
+	return list, complete, err
 }
 
 // readWebhook checks e. The catalog only warns about what its schema says
@@ -160,24 +120,6 @@ func readWebhook(e *entity) (*webhook, error) {
 		}
 	}
 	return h, nil
-}
-
-// coreGet calls core as the plugin and reads a 200 answer into v.
-func (s *server) coreGet(ctx context.Context, path string, v any) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.core+path, nil)
-	if err != nil {
-		return err
-	}
-	req.Header.Set("Authorization", "Bearer "+s.coreToken)
-	resp, err := s.coreHTTP.Do(req)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("the catalog answered %d", resp.StatusCode)
-	}
-	return json.NewDecoder(io.LimitReader(resp.Body, maxAnswer)).Decode(v)
 }
 
 // secret reads a named secret from the secrets directory.

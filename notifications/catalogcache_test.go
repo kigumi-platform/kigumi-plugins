@@ -162,3 +162,50 @@ func TestNoCatalogNothingToWaitFor(t *testing.T) {
 		t.Fatalf("%d %s", rec.Code, rec.Body)
 	}
 }
+
+// TestSendWaitsForChannels checks that sends wait while a channel is still
+// starting or has not listed every destination, and that a channel's
+// incomplete answer takes no destination away from a complete one.
+func TestSendWaitsForChannels(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		set  func(*fakeChannel, bool)
+	}{
+		{"starting", func(c *fakeChannel, on bool) { c.starting = on }},
+		{"incomplete", func(c *fakeChannel, on bool) { c.incomplete = on }},
+	} {
+		g := muteRig(t)
+		g.policy("dev", `{"group":"group:default/dev","routes":[{"to":"webhook/chat"}]}`)
+		g.core.mu.Lock()
+		tt.set(&g.core.channels[1], true)
+		g.core.mu.Unlock()
+		const body = `{"to":["group:default/dev"],"topic":"token-expiring","title":"One","dedupeKey":"1"}`
+		if rec := g.send("auth-token", body); rec.Code != http.StatusServiceUnavailable {
+			t.Fatalf("%s: %d %s", tt.name, rec.Code, rec.Body)
+		}
+		g.core.mu.Lock()
+		tt.set(&g.core.channels[1], false)
+		g.core.mu.Unlock()
+		g.now = g.now.Add(channelsRetry)
+		if rec := g.send("auth-token", body); rec.Code != http.StatusAccepted {
+			t.Fatalf("%s, then ready: %d %s", tt.name, rec.Code, rec.Body)
+		}
+		if got := byTo(g, "One"); got["webhook/chat"] != "pending" {
+			t.Errorf("%s: %v", tt.name, got)
+		}
+	}
+
+	g := muteRig(t)
+	g.policy("dev", `{"group":"group:default/dev","routes":[{"to":"webhook/chat"}]}`)
+	g.s.channels.all(t.Context())
+	g.core.mu.Lock()
+	g.core.channels[1].incomplete, g.core.channels[1].destinations = true, nil
+	g.core.mu.Unlock()
+	g.now = g.now.Add(channelsTTL)
+	if rec := g.send("auth-token", `{"to":["group:default/dev"],"topic":"token-expiring","title":"Two"}`); rec.Code != http.StatusAccepted {
+		t.Fatalf("after a complete answer: %d %s", rec.Code, rec.Body)
+	}
+	if got := byTo(g, "Two"); got["webhook/chat"] != "pending" {
+		t.Errorf("an incomplete answer took a destination away: %v", got)
+	}
+}

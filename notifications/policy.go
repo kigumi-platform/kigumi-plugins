@@ -560,7 +560,7 @@ func byGroup(ps []*policy) map[string]*policy {
 // that fail readPolicy are logged and left out.
 func (s *server) fetchPolicies(ctx context.Context, raw string) ([]*policy, bool, error) {
 	var out []*policy
-	complete, err := s.catalog.List(ctx, policyKind, raw, func(b json.RawMessage) {
+	complete, err := s.catalog.List(ctx, catalog.Query{Kind: policyKind}, raw, func(b json.RawMessage) {
 		var e policyEntity
 		if err := json.Unmarshal(b, &e); err != nil {
 			slog.Warn("ignoring a notification policy that cannot be read", "err", err)
@@ -573,6 +573,9 @@ func (s *server) fetchPolicies(ctx context.Context, raw string) ([]*policy, bool
 		}
 		out = append(out, p)
 	})
+	if errors.Is(err, catalog.ErrNoCatalog) {
+		return out, true, nil // nothing to route by
+	}
 	return out, complete, err
 }
 

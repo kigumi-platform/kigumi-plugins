@@ -4,7 +4,7 @@ kigumi's webhook channel. Teams declare their endpoints as `Webhook` entities in
 
 ## What it does and does not do
 
-- Provides `notify-channel.v1` ([contract](../../kigumi/spec/capabilities/notify-channel.v1/openapi.yml)) as the channel `webhook`. Its destinations are the catalog's `Webhook` entities (kind `Webhook`, group `notify.kigumi`), read with the plugin's token every 30 seconds; when the catalog cannot be asked, the last ones stay.
+- Provides `notify-channel.v1` ([contract](../../kigumi/spec/capabilities/notify-channel.v1/openapi.yml)) as the channel `webhook`. Its destinations are the catalog's `Webhook` entities (kind `Webhook`, group `notify.kigumi`), read with the plugin's token every 30 seconds; when the catalog cannot be asked, the last ones stay. The catalog may answer before it has read every source, such as while a git source still clones after a restart: such an answer takes no webhooks away, and until the catalog has answered completely once, the channel lists the webhooks it has so far.
 - **Everything as code.** A team adds an endpoint with a pull request to the catalog; nothing in kigumi's config changes. Secrets are never written in the catalog: a `Webhook` names them, and the platform provides them in `secretsDir`, such as a mounted Kubernetes Secret or Vault agent's files.
 - **A webhook is its owner's.** Only its owner group, and the groups it is shared with (`sharedWith`), may route to it. The hub routes no other group there, and this plugin refuses a delivery for any other group as well (`422 not_allowed`).
 - **The platform decides where requests may go.** With `allowedUrls`, webhooks may name only those endpoints. Private, loopback and link-local addresses, such as a cloud's metadata service, are never reached unless an `allowedUrls` entry names them; the address is checked as the plugin connects, so a name that resolves elsewhere later cannot reach inside.
@@ -139,7 +139,7 @@ Put the new secret on a second line of the signing secret's file: each request i
 | A redirect | `422` | Marks it failed: point the webhook at where it goes |
 | Another `4xx` | `422` | Marks it failed: fix the webhook, then **Try again** on **Deliveries** |
 
-A webhook the catalog does not have is `422 unknown_destination`, one the group may not use `422 not_allowed`, and a URL outside `allowedUrls` `422`. A secret that cannot be read, or a private address no `allowedUrls` entry names, is `503`, so the delivery waits until it is fixed. Past `sendsPerMinute` for one webhook, `429`. Messages name a URL by its host only, never its path or a secret.
+A webhook the catalog does not have is `422 unknown_destination`; until the catalog has answered once with every source read, one it has not listed may still come, so it is `503` with `Retry-After: 5` and the hub tries again. One the group may not use is `422 not_allowed`, and a URL outside `allowedUrls` `422`. A secret that cannot be read, or a private address no `allowedUrls` entry names, is `503`, so the delivery waits until it is fixed. Past `sendsPerMinute` for one webhook, `429`. Messages name a URL by its host only, never its path or a secret.
 
 ## Configuration
 

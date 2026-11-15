@@ -276,7 +276,7 @@ func (s *server) handleConfig(w http.ResponseWriter, r *http.Request) {
 // ---- notify-channel.v1 ----
 
 func (s *server) handleChannel(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]string{"id": "email", "title": "Email", "address": "email"})
+	writeJSON(w, http.StatusOK, map[string]any{"id": "email", "title": "Email", "address": "email", "complete": true})
 }
 
 // delivery is a notify-channel.v1 delivery. Fields the hub adds later are

@@ -17,6 +17,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
 )
 
 // defaultPluginName is the plugin's name unless core configures another
@@ -45,16 +47,14 @@ type config struct {
 }
 
 type server struct {
-	name      string            // the configured plugin name
-	token     [sha256.Size]byte // sha256 of the bearer token, compared in constant time
-	coreToken string
-	core      string // core's URL, to read Webhook entities from the catalog
-	api       *http.ServeMux
-	sent      *sentLog
-	now       func() time.Time
-	client    *http.Client // to the endpoints
-	coreHTTP  *http.Client // to core
-	hooks     *webhookCache
+	name    string            // the configured plugin name
+	token   [sha256.Size]byte // sha256 of the bearer token, compared in constant time
+	catalog *catalog.Client   // to read Webhook entities; Core is set from KIGUMI_CORE
+	api     *http.ServeMux
+	sent    *sentLog
+	now     func() time.Time
+	client  *http.Client // to the endpoints
+	hooks   *catalog.Cache[[]*webhook]
 
 	mu      sync.Mutex
 	cfg     *config            // nil until configured
@@ -72,10 +72,10 @@ func newServer(token, dataDir string) (*server, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &server{name: defaultPluginName, token: sha256.Sum256([]byte(token)), coreToken: token, sent: sent, now: time.Now,
-		coreHTTP: &http.Client{Timeout: 10 * time.Second}, budgets: map[string]*budget{}}
+	s := &server{name: defaultPluginName, token: sha256.Sum256([]byte(token)), sent: sent, now: time.Now, budgets: map[string]*budget{},
+		catalog: &catalog.Client{Token: token, HTTP: &http.Client{Timeout: 10 * time.Second}}}
 	s.client = newClient(s.config)
-	s.hooks = &webhookCache{s: s}
+	s.hooks = newWebhookCache(s)
 	s.api = http.NewServeMux()
 	s.api.HandleFunc("GET /_kigumi/manifest", s.handleManifest)
 	s.api.HandleFunc("GET /_kigumi/health", s.handleHealth)
@@ -183,7 +183,7 @@ func (s *server) applyConfig(raw []byte) error {
 	}
 	s.cfg = c
 	s.mu.Unlock()
-	s.hooks.forget()
+	s.hooks.Forget()
 	slog.Info("configured", "secretsDir", c.SecretsDir, "allowedUrls", len(c.AllowedURLs))
 	return nil
 }
@@ -232,7 +232,9 @@ func (s *server) handleConfig(w http.ResponseWriter, r *http.Request) {
 
 func (s *server) handleChannel(w http.ResponseWriter, r *http.Request) {
 	dests := []map[string]any{}
-	hooks, _ := s.hooks.all(r.Context())
+	// While the catalog has not read every source, these are the ones it
+	// has listed so far, and the answer says it is not complete.
+	hooks, complete := s.hooks.Load(r.Context())
 	for _, h := range hooks {
 		d := map[string]any{"name": h.Name, "groups": h.Groups, "source": h.Ref}
 		if h.Title != "" {
@@ -240,7 +242,7 @@ func (s *server) handleChannel(w http.ResponseWriter, r *http.Request) {
 		}
 		dests = append(dests, d)
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"id": "webhook", "title": "Webhook", "address": "destination", "destinations": dests})
+	writeJSON(w, http.StatusOK, map[string]any{"id": "webhook", "title": "Webhook", "address": "destination", "destinations": dests, "complete": complete})
 }
 
 // delivery is a notify-channel.v1 delivery. The payload is built from the
@@ -295,13 +297,15 @@ func (s *server) readDelivery(w http.ResponseWriter, r *http.Request) (d *delive
 		writeError(w, http.StatusServiceUnavailable, "unavailable", "the webhook channel is not configured yet")
 		return nil, nil, nil, false
 	}
-	hooks, err := s.hooks.all(r.Context())
-	if err != nil && hooks == nil {
-		w.Header().Set("Retry-After", "30")
-		writeError(w, http.StatusServiceUnavailable, "unavailable", "the catalog cannot be asked for webhooks: "+err.Error())
+	hooks, complete := s.hooks.Load(r.Context())
+	i := slices.IndexFunc(hooks, func(h *webhook) bool { return h.Name == d.To.Destination })
+	if i < 0 && !complete {
+		// It may be in a source the catalog has not read yet, or the
+		// catalog cannot be asked: tried again, not failed for good.
+		w.Header().Set("Retry-After", strconv.Itoa(int(catalog.DefaultRetry.Seconds())))
+		writeError(w, http.StatusServiceUnavailable, "unavailable", fmt.Sprintf("the catalog has not listed every webhook yet, so whether it has %q is not known", d.To.Destination))
 		return nil, nil, nil, false
 	}
-	i := slices.IndexFunc(hooks, func(h *webhook) bool { return h.Name == d.To.Destination })
 	if i < 0 {
 		writeError(w, http.StatusUnprocessableEntity, "unknown_destination", fmt.Sprintf("the catalog has no webhook %q", d.To.Destination))
 		return nil, nil, nil, false

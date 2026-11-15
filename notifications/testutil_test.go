@@ -79,8 +79,9 @@ type fakeChannel struct {
 	// allowed are the groups each destination allows; "*" when not set.
 	allowed map[string][]string
 	// starting answers what it is with 503, as core does for a provider
-	// not up yet.
-	starting bool
+	// not up yet; incomplete says it has not listed every destination.
+	starting   bool
+	incomplete bool
 }
 
 func newFakeCore(t *testing.T, pub ed25519.PublicKey) *fakeCore {
@@ -174,7 +175,7 @@ func newFakeCore(t *testing.T, pub ed25519.PublicKey) *fakeCore {
 						}
 						dests = append(dests, map[string]any{"name": d, "groups": groups})
 					}
-					json.NewEncoder(w).Encode(map[string]any{"id": c.id, "title": c.id, "address": c.address, "destinations": dests})
+					json.NewEncoder(w).Encode(map[string]any{"id": c.id, "title": c.id, "address": c.address, "destinations": dests, "complete": !c.incomplete})
 					return
 				}
 				var d map[string]any

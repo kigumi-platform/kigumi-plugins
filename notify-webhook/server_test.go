@@ -77,7 +77,11 @@ type rig struct {
 	now  time.Time
 	// hooks are the catalog's Webhook entities.
 	hooks []map[string]any
-	asked int // how often the catalog was asked
+	// incomplete is the catalog answering before it read every source;
+	// noCatalog is core answering that no catalog is installed.
+	incomplete bool
+	noCatalog  bool
+	asked      int // how often the catalog was asked
 }
 
 func newRig(t *testing.T) *rig {
@@ -95,10 +99,15 @@ func newRig(t *testing.T) *rig {
 			return
 		}
 		g.asked++
-		json.NewEncoder(w).Encode(map[string]any{"items": g.hooks, "total": len(g.hooks)})
+		if g.noCatalog {
+			w.WriteHeader(http.StatusNotFound)
+			w.Write([]byte(`{"error":{"code":"capability_not_found","message":"x"}}`))
+			return
+		}
+		json.NewEncoder(w).Encode(map[string]any{"items": g.hooks, "total": len(g.hooks), "complete": !g.incomplete})
 	}))
 	t.Cleanup(core.Close)
-	s.core = core.URL
+	s.catalog.Core = core.URL
 	os.Mkdir(filepath.Join(g.dir, "secrets"), 0o700)
 	g.secret("dev-signing", "whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw\n")
 	g.secret("dev-token", "s3cret-token\n")
@@ -385,6 +394,71 @@ func TestRateLimit(t *testing.T) {
 	}
 }
 
+// TestIncompleteCatalog: while the catalog has not read every source, a
+// webhook it has not listed may still come, so a delivery to it is tried
+// again, not failed for good.
+func TestIncompleteCatalog(t *testing.T) {
+	g := newRig(t)
+	g.incomplete = true
+	if rec := g.deliver("d1", "default/ops"); rec.Code != http.StatusAccepted {
+		t.Fatalf("listed: %d %s", rec.Code, rec.Body)
+	}
+	rec := g.deliver("d2", "default/later")
+	if rec.Code != http.StatusServiceUnavailable || rec.Header().Get("Retry-After") != "5" || !strings.Contains(rec.Body.String(), "not known") {
+		t.Fatalf("not listed: %d %q %s", rec.Code, rec.Header().Get("Retry-After"), rec.Body)
+	}
+	channelComplete := func() bool {
+		t.Helper()
+		var ch struct {
+			Complete *bool `json:"complete"`
+		}
+		rec := g.call("GET", "/_kigumi/cap/notify-channel.v1/channel", "")
+		if err := json.Unmarshal(rec.Body.Bytes(), &ch); err != nil || ch.Complete == nil {
+			t.Fatalf("channel: %d %s", rec.Code, rec.Body)
+		}
+		return *ch.Complete
+	}
+	if channelComplete() {
+		t.Error("the channel says it is complete while the catalog is not")
+	}
+	// Once the catalog has read its sources, it is there or it is not.
+	g.incomplete = false
+	g.hooks = append(g.hooks, hook("later", "group:default/dev", map[string]any{"url": g.hook.srv.URL + "/ok/secret-path"}))
+	g.now = g.now.Add(5 * time.Second)
+	if !channelComplete() {
+		t.Error("the channel says it is not complete once the catalog is")
+	}
+	if rec := g.deliver("d2", "default/later"); rec.Code != http.StatusAccepted {
+		t.Fatalf("listed later: %d %s", rec.Code, rec.Body)
+	}
+	if rec := g.deliver("d3", "default/nowhere"); rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), "unknown_destination") {
+		t.Fatalf("complete: %d %s", rec.Code, rec.Body)
+	}
+}
+
+// TestCatalogRestart: a catalog that answers before reading its sources
+// again takes no webhooks away.
+func TestCatalogRestart(t *testing.T) {
+	g := newRig(t)
+	if rec := g.deliver("d1", "default/ops"); rec.Code != http.StatusAccepted {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+	g.incomplete, g.hooks = true, nil
+	g.now = g.now.Add(hooksTTL)
+	if rec := g.deliver("d2", "default/ops"); rec.Code != http.StatusAccepted {
+		t.Fatalf("after a restart: %d %s", rec.Code, rec.Body)
+	}
+	if rec := g.call("GET", "/_kigumi/cap/notify-channel.v1/channel", ""); strings.Count(rec.Body.String(), `"name"`) != 8 || g.asked != 2 {
+		t.Fatalf("asked %d times: %s", g.asked, rec.Body)
+	}
+	// Not even a complete answer is held back from a config change.
+	g.incomplete = false
+	g.configure(g.config(""))
+	if rec := g.deliver("d3", "default/ops"); rec.Code != http.StatusUnprocessableEntity || g.asked != 3 {
+		t.Fatalf("after a config change: %d %s, asked %d times", rec.Code, rec.Body, g.asked)
+	}
+}
+
 func TestNotConfigured(t *testing.T) {
 	s, _ := newServer(testToken, t.TempDir())
 	g := &rig{t: t, s: s}
@@ -505,5 +579,24 @@ func TestValidate(t *testing.T) {
 	}
 	if rec := g.call("POST", "/_kigumi/cap/entity-validator.v1/validate", `{"mode":"later","entities":[]}`); rec.Code != http.StatusBadRequest {
 		t.Errorf("bad mode: %d", rec.Code)
+	}
+}
+
+// TestNoCatalogInstalled: without a catalog there are no catalog webhooks,
+// and that is known, so the channel is complete and a delivery to one is
+// refused rather than asked again.
+func TestNoCatalogInstalled(t *testing.T) {
+	g := newRig(t)
+	g.noCatalog = true
+	var ch struct {
+		Complete     bool
+		Destinations []any
+	}
+	rec := g.call("GET", "/_kigumi/cap/notify-channel.v1/channel", "")
+	if err := json.Unmarshal(rec.Body.Bytes(), &ch); err != nil || !ch.Complete {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+	if rec := g.deliver("d1", "default/ops"); rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
 	}
 }

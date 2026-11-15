@@ -249,6 +249,9 @@ type channel struct {
 	Title        string        `json:"title"`
 	Address      string        `json:"address"`
 	Destinations []destination `json:"destinations,omitempty"`
+	// complete is what the channel said (notify-channel.v1 complete):
+	// whether Destinations lists every one it has.
+	complete bool
 }
 
 type destination struct {
@@ -274,6 +277,8 @@ type channelCache struct {
 	mu      sync.Mutex
 	list    []channel
 	fetched time.Time
+	// complete is whether every channel answered last time, completely.
+	complete bool
 }
 
 // all answers the channels, in kigumi.yml order; the first of an id wins.
@@ -298,15 +303,33 @@ func (c *channelCache) all(ctx context.Context) []channel {
 	}
 	list := []channel{}
 	seen := map[string]bool{}
-	failed := false
+	failed := false  // ask again soon
+	missing := false // a channel that answered nothing yet
 	for _, p := range providers.Items {
-		var ch channel
-		if _, err := c.s.coreGet(ctx, fmt.Sprintf(channelPath, p.Name), &ch); err != nil {
+		var ans struct {
+			channel
+			Complete bool `json:"complete"`
+		}
+		_, err := c.s.coreGet(ctx, fmt.Sprintf(channelPath, p.Name), &ans)
+		ch := ans.channel
+		ch.complete = ans.Complete
+		// An incomplete answer takes nothing away from a complete one.
+		if old := slices.IndexFunc(c.list, func(old channel) bool { return old.Plugin == p.Name }); err == nil && !ch.complete && old >= 0 && c.list[old].complete {
+			failed = true
+			if !seen[c.list[old].ID] {
+				seen[c.list[old].ID] = true
+				list = append(list, c.list[old])
+			}
+			continue
+		}
+		if err != nil {
 			// Starting, or briefly down: what it said last stands, and it is
 			// asked again soon rather than a minute on.
 			slog.Warn("cannot ask a notification channel what it is", "plugin", p.Name, "err", err)
 			failed = true
-			if i := slices.IndexFunc(c.list, func(old channel) bool { return old.Plugin == p.Name }); i >= 0 && !seen[c.list[i].ID] {
+			i := slices.IndexFunc(c.list, func(old channel) bool { return old.Plugin == p.Name })
+			missing = missing || i < 0
+			if i >= 0 && !seen[c.list[i].ID] {
 				seen[c.list[i].ID] = true
 				list = append(list, c.list[i])
 			}
@@ -318,12 +341,23 @@ func (c *channelCache) all(ctx context.Context) []channel {
 		seen[ch.ID] = true
 		ch.Plugin = p.Name
 		list = append(list, ch)
+		failed = failed || !ch.complete
 	}
 	c.list, c.fetched = list, c.s.now()
+	c.complete = !missing && !slices.ContainsFunc(list, func(ch channel) bool { return !ch.complete })
 	if failed {
 		c.fetched = c.fetched.Add(channelsRetry - channelsTTL)
 	}
 	return list
+}
+
+// known reports whether every channel has answered completely, so a
+// channel or destination missing is missing, not starting or loading.
+func (c *channelCache) known(ctx context.Context) bool {
+	c.all(ctx)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.complete
 }
 
 // byAddress answers the first channel delivering to address kind, if any.
