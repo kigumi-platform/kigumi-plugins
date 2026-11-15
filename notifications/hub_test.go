@@ -797,3 +797,32 @@ func TestDestinationGroups(t *testing.T) {
 		t.Errorf("problems: %s", rec.Body)
 	}
 }
+
+// TestSilenceHistory checks that an ended silence stays listed, as Ended,
+// for silenceHistory and is then forgotten, while one still running stays.
+func TestSilenceHistory(t *testing.T) {
+	g := newRig(t)
+	at := func(d time.Duration) string { return g.now.Add(d).Format(time.RFC3339) }
+	for _, c := range []struct{ comment, ends string }{{"short", at(time.Hour)}, {"long", at(30 * day)}} {
+		if rec := g.do("POST", "/api/notifications/silences", `{"scope":"user","matchers":[{"name":"topic","op":"=","value":"x"}],"endsAt":"`+c.ends+`","comment":"`+c.comment+`"}`, &alice, nil); rec.Code != http.StatusCreated {
+			t.Fatalf("make %s: %d %s", c.comment, rec.Code, rec.Body)
+		}
+	}
+	listed := func() string {
+		return g.do("GET", "/api/notifications/silences", "", &alice, nil).Body.String()
+	}
+	g.now = g.now.Add(time.Hour + silenceHistory - time.Minute)
+	if err := g.s.silences.prune(g.now); err != nil {
+		t.Fatal(err)
+	}
+	if b := listed(); !strings.Contains(b, `"comment":"short"`) || !strings.Contains(b, `"state":"expired"`) || !strings.Contains(b, `"canEnd":false`) {
+		t.Errorf("ended, within the history: %s", b)
+	}
+	g.now = g.now.Add(2 * time.Minute)
+	if err := g.s.silences.prune(g.now); err != nil {
+		t.Fatal(err)
+	}
+	if b := listed(); strings.Contains(b, `"comment":"short"`) || !strings.Contains(b, `"comment":"long"`) {
+		t.Errorf("past the history: %s", b)
+	}
+}
