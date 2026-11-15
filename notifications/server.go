@@ -34,6 +34,7 @@ const (
 	defaultSendsPerMinute = 60
 	defaultAttempts       = 8
 	defaultMaxDeliveries  = 10000
+	defaultSilenceHistory = 7
 	maxDays               = 366
 
 	// expireEvery is how often notifications older than retentionDays are
@@ -51,6 +52,9 @@ type config struct {
 	// inbox is tried before it fails.
 	DeliveryAttempts int
 	MaxDeliveries    int
+	// SilenceHistoryDays is how long an ended silence stays listed, for
+	// looking back; the audit log keeps every one.
+	SilenceHistoryDays int
 	// GroupDefaults are the routing of a group without a NotificationPolicy.
 	GroupDefaults groupDefaults
 	// PersonalEmail is whether a person's own email gets what names them,
@@ -180,6 +184,7 @@ func parseConfig(raw []byte) (*config, error) {
 		SendsPerMinute   *int `json:"sendsPerMinute"`
 		DeliveryAttempts *int `json:"deliveryAttempts"`
 		MaxDeliveries    *int `json:"maxDeliveries"`
+		SilenceHistory   *int `json:"silenceHistoryDays"`
 		GroupDefaults    *struct {
 			Inbox       *bool   `json:"inbox"`
 			MinSeverity *string `json:"minSeverity"`
@@ -208,6 +213,7 @@ func parseConfig(raw []byte) (*config, error) {
 		{in.SendsPerMinute, &c.SendsPerMinute, "sendsPerMinute", 1, 6000},
 		{in.DeliveryAttempts, &c.DeliveryAttempts, "deliveryAttempts", 1, 20},
 		{in.MaxDeliveries, &c.MaxDeliveries, "maxDeliveries", 100, 100000},
+		{in.SilenceHistory, &c.SilenceHistoryDays, "silenceHistoryDays", 1, maxDays},
 	} {
 		if o.v == nil {
 			continue
@@ -240,7 +246,7 @@ func parseConfig(raw []byte) (*config, error) {
 
 func defaultConfig() *config {
 	return &config{RetentionDays: defaultRetentionDays, MaxPerUser: defaultMaxPerUser, MaxRecipients: defaultMaxRecipients,
-		SendsPerMinute: defaultSendsPerMinute, DeliveryAttempts: defaultAttempts, MaxDeliveries: defaultMaxDeliveries,
+		SendsPerMinute: defaultSendsPerMinute, DeliveryAttempts: defaultAttempts, MaxDeliveries: defaultMaxDeliveries, SilenceHistoryDays: defaultSilenceHistory,
 		GroupDefaults: groupDefaults{Inbox: true, MinSeverity: "info"}}
 }
 
@@ -317,6 +323,8 @@ func (s *server) manifest() map[string]any {
 			"properties": map[string]any{
 				"retentionDays": map[string]any{"type": "integer", "minimum": 1, "maximum": maxDays, "default": defaultRetentionDays,
 					"description": "How many days a notification stays in an inbox, read or not"},
+				"silenceHistoryDays": map[string]any{"type": "integer", "minimum": 1, "maximum": maxDays, "default": defaultSilenceHistory,
+					"description": "How many days an ended silence stays listed, to look back on; the audit log keeps every one"},
 				"maxPerUser": map[string]any{"type": "integer", "minimum": 10, "maximum": 5000, "default": defaultMaxPerUser,
 					"description": "How many notifications one inbox keeps; the oldest go first"},
 				"maxRecipients": map[string]any{"type": "integer", "minimum": 1, "maximum": 10000, "default": defaultMaxRecipients,
@@ -381,8 +389,13 @@ func (s *server) permissionList() []map[string]string {
 	return out
 }
 
+// pruneSilences forgets silences ended more than silenceHistoryDays ago.
+func (s *server) pruneSilences() error {
+	return s.silences.prune(s.now().Add(-time.Duration(s.config().SilenceHistoryDays) * day))
+}
+
 // run forgets notifications and deliveries older than retentionDays, and
-// silences long ended, every interval until ctx ends.
+// silences ended more than silenceHistoryDays ago, every interval until ctx ends.
 func (s *server) run(ctx context.Context, interval time.Duration) {
 	t := time.NewTicker(interval)
 	defer t.Stop()
@@ -394,7 +407,7 @@ func (s *server) run(ctx context.Context, interval time.Duration) {
 		if err := s.deliveries.expire(cut); err != nil {
 			slog.Error("cannot save the delivery record", "err", err)
 		}
-		if err := s.silences.prune(s.now()); err != nil {
+		if err := s.pruneSilences(); err != nil {
 			slog.Error("cannot save the silences", "err", err)
 		}
 		select {

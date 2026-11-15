@@ -61,6 +61,7 @@ notifications:
 | `groupDefaults.minSeverity` | `info` | For such a group: what is less severe is left out (`info`, `warning` or `danger`). |
 | `groupDefaults.email` | `false` | For such a group: whether it goes once to the group's own address (`profile.email`). |
 | `personalEmail` | `false` | Whether a person's own email gets what is sent to them by name, on topics they have not chosen for. They can turn it off per topic; required topics go by email anyway. |
+| `silenceHistoryDays` | `7` | How many days an ended silence stays listed, marked Ended, to look back on, such as in an incident review (1 to 366). The audit log keeps every silence made and ended. |
 | `maxDeliveries` | `10000` | How many deliveries the record keeps; the oldest go first (100 to 100000). |
 
 ## API

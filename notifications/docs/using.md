@@ -89,7 +89,7 @@ Wildcards are regular expressions ([RE2 syntax](https://github.com/google/re2/wi
 - A silence for a group tells its other members, in their inboxes and on the group's own channels: who made it, until when, what it holds back and why. One an administrator makes for a person tells that person. Silences just for yourself, and for everyone, tell nobody. The topic is **Silence made for you or your group**, which you can turn off like any other.
 - A person reached two ways, one silenced, still gets it the other way.
 - What a silence holds back is recorded as **Silenced** in [deliveries](#deliveries), naming the silence.
-- Ended silences stay listed for a week.
+- Ended silences stay listed, marked Ended, for a week unless your administrator chose otherwise (`silenceHistoryDays`).
 - Making and ending a silence is logged.
 
 ## Deliveries

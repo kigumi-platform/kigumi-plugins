@@ -51,6 +51,8 @@ Everyone's silences, to end any. A new silence is for:
 - **A group:** as its members would silence for it. For a team's maintenance window, on their behalf. Its members are told.
 - **A person:** theirs: it shows on their Silences page, made by you, and they may end it, and they are told. Required topics still reach them. To stop everything to someone, such as an account being closed, silence for everyone with a Recipient matcher.
 
+Ended silences stay listed, marked Ended, for `silenceHistoryDays` (7 by default), for looking back, such as in an incident review; then they are forgotten. The [audit log](#audit) keeps every silence made and ended, for as long as your log pipeline does.
+
 ## The delivery record
 
 Each delivery to a channel other than the inbox, and each inbox copy a silence held back, is recorded: the channel, to whom (with the address), the notification, its status, the tries, the next try, the last error and the channel's last answer. The record keeps the newest `maxDeliveries`, each for `retentionDays` at most.

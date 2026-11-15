@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -799,30 +800,46 @@ func TestDestinationGroups(t *testing.T) {
 }
 
 // TestSilenceHistory checks that an ended silence stays listed, as Ended,
-// for silenceHistory and is then forgotten, while one still running stays.
+// for silenceHistoryDays (7 unless configured) and is then forgotten,
+// while one still running stays.
 func TestSilenceHistory(t *testing.T) {
 	g := newRig(t)
-	at := func(d time.Duration) string { return g.now.Add(d).Format(time.RFC3339) }
-	for _, c := range []struct{ comment, ends string }{{"short", at(time.Hour)}, {"long", at(30 * day)}} {
-		if rec := g.do("POST", "/api/notifications/silences", `{"scope":"user","matchers":[{"name":"topic","op":"=","value":"x"}],"endsAt":"`+c.ends+`","comment":"`+c.comment+`"}`, &alice, nil); rec.Code != http.StatusCreated {
-			t.Fatalf("make %s: %d %s", c.comment, rec.Code, rec.Body)
-		}
-	}
 	listed := func() string {
 		return g.do("GET", "/api/notifications/silences", "", &alice, nil).Body.String()
 	}
-	g.now = g.now.Add(time.Hour + silenceHistory - time.Minute)
-	if err := g.s.silences.prune(g.now); err != nil {
-		t.Fatal(err)
+	for _, c := range []struct {
+		config string
+		days   int
+	}{{`{}`, 7}, {`{"silenceHistoryDays":30}`, 30}} {
+		if err := g.s.applyConfig([]byte(c.config)); err != nil {
+			t.Fatal(err)
+		}
+		short, long := "short"+strconv.Itoa(c.days), "long"+strconv.Itoa(c.days)
+		for _, x := range []struct {
+			comment string
+			ends    time.Duration
+		}{{short, time.Hour}, {long, time.Duration(c.days+30) * day}} {
+			ends := g.now.Add(x.ends).Format(time.RFC3339)
+			if rec := g.do("POST", "/api/notifications/silences", `{"scope":"user","matchers":[{"name":"topic","op":"=","value":"x"}],"endsAt":"`+ends+`","comment":"`+x.comment+`"}`, &alice, nil); rec.Code != http.StatusCreated {
+				t.Fatalf("make %s: %d %s", x.comment, rec.Code, rec.Body)
+			}
+		}
+		g.now = g.now.Add(time.Hour + time.Duration(c.days)*day - time.Minute)
+		if err := g.s.pruneSilences(); err != nil {
+			t.Fatal(err)
+		}
+		if b := listed(); !strings.Contains(b, `"comment":"`+short+`"`) || !strings.Contains(b, `"state":"expired"`) || !strings.Contains(b, `"canEnd":false`) {
+			t.Errorf("%d days: ended, within the history: %s", c.days, b)
+		}
+		g.now = g.now.Add(2 * time.Minute)
+		if err := g.s.pruneSilences(); err != nil {
+			t.Fatal(err)
+		}
+		if b := listed(); strings.Contains(b, `"comment":"`+short+`"`) || !strings.Contains(b, `"comment":"`+long+`"`) {
+			t.Errorf("%d days: past the history: %s", c.days, b)
+		}
 	}
-	if b := listed(); !strings.Contains(b, `"comment":"short"`) || !strings.Contains(b, `"state":"expired"`) || !strings.Contains(b, `"canEnd":false`) {
-		t.Errorf("ended, within the history: %s", b)
-	}
-	g.now = g.now.Add(2 * time.Minute)
-	if err := g.s.silences.prune(g.now); err != nil {
-		t.Fatal(err)
-	}
-	if b := listed(); strings.Contains(b, `"comment":"short"`) || !strings.Contains(b, `"comment":"long"`) {
-		t.Errorf("past the history: %s", b)
+	if err := g.s.applyConfig([]byte(`{"silenceHistoryDays":0}`)); err == nil {
+		t.Error("silenceHistoryDays 0 taken")
 	}
 }

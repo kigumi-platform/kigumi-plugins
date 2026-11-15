@@ -30,8 +30,6 @@ const (
 	maxMatchers      = 10
 	maxMatcherValue  = 200
 	maxComment       = 500
-	// silenceHistory is how long an ended silence stays listed.
-	silenceHistory = 7 * day
 )
 
 // Matcher fields a silence can test, besides label.<key>.
@@ -307,12 +305,12 @@ func (ss *silences) visible(may func(*silence) bool) []silence {
 	return out
 }
 
-// prune forgets silences that ended more than silenceHistory before now.
-func (ss *silences) prune(now time.Time) error {
+// prune forgets silences that ended before cut.
+func (ss *silences) prune(cut time.Time) error {
 	ss.mu.Lock()
 	defer ss.mu.Unlock()
 	n := len(ss.list)
-	ss.list = slices.DeleteFunc(ss.list, func(s *silence) bool { return now.Sub(s.Ends) > silenceHistory })
+	ss.list = slices.DeleteFunc(ss.list, func(s *silence) bool { return s.Ends.Before(cut) })
 	if len(ss.list) == n {
 		return nil
 	}
