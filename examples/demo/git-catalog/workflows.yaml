@@ -38,3 +38,21 @@ spec:
   labels:
     service: "{values.SERVICE}"
     env: "{values.ENV}"
+---
+# Runs on Dagu's schedule too, and fails now and then: dev hears of its
+# failures and recoveries (kigumi/notify-on), and whoever starts it here of
+# how their run ended. Its DAG has no params, so starting it asks nothing.
+apiVersion: kigumi/v1
+kind: Workflow
+metadata:
+  name: receipts-backup
+  title: Back up receipts
+  description: Dump the receipts database and upload it
+  annotations:
+    kigumi/notify: dev
+    kigumi/notify-on: failed, recovered
+spec:
+  type: operations
+  owner: dev
+  engine: workflow-dagu
+  workflow: receipts-backup

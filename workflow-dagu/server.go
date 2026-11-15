@@ -55,6 +55,8 @@ type config struct {
 	// EntityLabels are the labels catalog-dagu finds an entity's runs by. A
 	// run started for an entity, with all of them, is linked there.
 	EntityLabels map[string]string `json:"entityLabels"`
+	// Notify is how runs are told of through notify.v1 (see watch.go).
+	Notify notifyConfig `json:"notify"`
 
 	labels       []label // Labels, read and sorted by key
 	entityLabels []label // EntityLabels, the same
@@ -104,6 +106,9 @@ func readConfig(raw []byte) (*config, error) {
 		}
 		c.entityLabels = append(c.entityLabels, l)
 	}
+	if err := c.Notify.read(); err != nil {
+		return nil, err
+	}
 	return &c, nil
 }
 
@@ -129,10 +134,13 @@ type server struct {
 	client    *http.Client
 	// authz asks permission.v1 through core; Core is set with core.
 	authz authz.Client
+	// watcher tells of finished runs; nil without a data directory.
+	watcher *watcher
+	now     func() time.Time
 }
 
 func newServer(token string) *server {
-	s := &server{name: defaultPluginName, token: sha256.Sum256([]byte(token)), coreToken: token, client: &http.Client{Timeout: daguTimeout}}
+	s := &server{name: defaultPluginName, token: sha256.Sum256([]byte(token)), coreToken: token, client: &http.Client{Timeout: daguTimeout}, now: time.Now}
 	s.authz.Token = token
 	s.mux = http.NewServeMux()
 	s.mux.HandleFunc("GET /_kigumi/manifest", s.handleManifest)
@@ -226,14 +234,15 @@ func (s *server) handleManifest(w http.ResponseWriter, r *http.Request) {
 // manifest is the plugin manifest core fetches from /_kigumi/manifest.
 func (s *server) manifest() map[string]any {
 	return map[string]any{
-		"apiVersion":  "kigumi/v1",
-		"name":        s.name,
-		"version":     pluginVersion,
-		"description": "Starts catalog Workflows in Dagu: their fields come from the DAG's params",
-		"title":       "Dagu workflows",
-		"provides":    []string{capability},
-		"requires":    []string{"catalog.v1"},
-		"optional":    []string{"permission.v1", extensionCapability},
+		"apiVersion":    "kigumi/v1",
+		"name":          s.name,
+		"version":       pluginVersion,
+		"description":   "Starts catalog Workflows in Dagu: their fields come from the DAG's params",
+		"title":         "Dagu workflows",
+		"provides":      []string{capability},
+		"requires":      []string{"catalog.v1"},
+		"optional":      []string{"permission.v1", extensionCapability, "notify.v1"},
+		"notifications": topics,
 		"permissions": []map[string]string{
 			{"name": permRunStart, "description": "Start a run of a catalog Workflow", "resource": "catalog-entity"},
 		},
@@ -247,6 +256,16 @@ func (s *server) manifest() map[string]any {
 				"tokenFile":    map[string]any{"type": "string", "minLength": 1, "description": "File with a Dagu API key (operator role); read on every call, so it can be rotated in place"},
 				"labels":       labelsSchema("Labels added to every run, 1 to 10; use the ones catalog-dagu uses for the workflow kind"),
 				"entityLabels": labelsSchema("The labels catalog-dagu finds an entity's runs by; needed for links to an entity's Runs tab"),
+				"notify": map[string]any{
+					"type":                 "object",
+					"additionalProperties": false,
+					"description":          "Notifications of finished runs, through notify.v1",
+					"properties": map[string]any{
+						"interval": map[string]any{"type": "string", "minLength": 2, "description": "How often Dagu is asked for finished runs, 5s to 10m; default 30s"},
+						"lookback": map[string]any{"type": "string", "minLength": 2, "description": "Runs that started longer ago than this, 1h to 168h, are not told of; default 24h"},
+						"starter":  map[string]any{"type": "boolean", "description": "Tell who started a run in kigumi how it went; default true"},
+					},
+				},
 			},
 		},
 	}

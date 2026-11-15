@@ -1,6 +1,6 @@
 # Sending notifications
 
-For plugin authors. A plugin sends people notifications with `notify.v1` ([contract](../../../kigumi/spec/capabilities/notify.v1/openapi.yml)); the hub decides where each goes ([routing](routing.md)). [auth-token](../../auth-token) is a sender to read.
+For plugin authors. A plugin sends people notifications with `notify.v1` ([contract](../../../kigumi/spec/capabilities/notify.v1/openapi.yml)); the hub decides where each goes ([routing](routing.md)). [auth-token](../../auth-token) and [workflow-dagu](../../workflow-dagu#notifications) are senders to read.
 
 ## Declare your topics
 

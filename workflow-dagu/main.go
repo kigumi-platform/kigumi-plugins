@@ -28,7 +28,8 @@ const usage = `usage:
   workflow-dagu -h                show this help
 
 Server environment: KIGUMI_TOKEN (required), KIGUMI_LISTEN (unix:<path>, overrides
---listen), KIGUMI_CONFIG.
+--listen), KIGUMI_CONFIG, KIGUMI_DATA_DIR (where finished runs are remembered;
+without it, runs are not told of).
 `
 
 func main() {
@@ -61,14 +62,14 @@ func realMain(args []string, getenv func(string) string, stdout, stderr io.Write
 	if l := getenv("KIGUMI_LISTEN"); l != "" {
 		addr = l
 	}
-	if err := runServer(addr, getenv("KIGUMI_PLUGIN_NAME"), getenv("KIGUMI_TOKEN"), getenv("KIGUMI_CONFIG"), getenv("KIGUMI_CORE")); err != nil {
+	if err := runServer(addr, getenv("KIGUMI_PLUGIN_NAME"), getenv("KIGUMI_TOKEN"), getenv("KIGUMI_CONFIG"), getenv("KIGUMI_CORE"), getenv("KIGUMI_DATA_DIR")); err != nil {
 		fmt.Fprintf(stderr, "workflow-dagu: %v\n", err)
 		return 1
 	}
 	return 0
 }
 
-func runServer(addr, name, token, rawConfig, core string) error {
+func runServer(addr, name, token, rawConfig, core, dataDir string) error {
 	if token == "" {
 		return errors.New("KIGUMI_TOKEN is required")
 	}
@@ -91,6 +92,16 @@ func runServer(addr, name, token, rawConfig, core string) error {
 		}
 	}
 
+	if dataDir != "" && s.core != "" {
+		w, err := openWatcher(dataDir, s.now())
+		if err != nil {
+			return err
+		}
+		s.watcher = w
+	} else {
+		slog.Info("no KIGUMI_DATA_DIR; finished runs are not told of")
+	}
+
 	ln, cleanup, err := listen(addr)
 	if err != nil {
 		return err
@@ -102,6 +113,9 @@ func runServer(addr, name, token, rawConfig, core string) error {
 	defer stop()
 	errc := make(chan error, 1)
 	go func() { errc <- hs.Serve(ln) }()
+	if s.watcher != nil {
+		go s.watch(ctx)
+	}
 	slog.Info("listening", "addr", addr)
 
 	select {

@@ -81,6 +81,7 @@ You don't need it for the demo. kigumi shows runs and logs itself.
 **Notifications** (the bell, and **Notifications** in the user menu)
 
 - Plugins notify people and teams, such as auth-token when an API token expires soon or is reported leaked.
+- Run a workflow and you hear how it ended. **Back up receipts** also runs on Dagu's schedule every five minutes and fails about one run in three: dev hears of each failure, and of the next success as "works again".
 - Under **Settings**, choose per topic whether it reaches your inbox and your email, and what a team takes and whether it goes to its mailbox (`dev@example.com`).
 - Each notification goes to the inbox and by email: to a team's mailbox (`dev@example.com`) and to a person's own address for what names them. The emails go to mailsink, a stand-in mail server that sends nothing on.
 - **Silences** hold back what matches, for a while; **Silence** on a notification fills one in. As alice, **Deliveries** shows each email, what it said and how it went.

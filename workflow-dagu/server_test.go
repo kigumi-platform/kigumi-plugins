@@ -39,11 +39,20 @@ type world struct {
 	started  []map[string]any
 	startAns int
 	startMsg string
+
+	// For the watcher: Dagu's finished runs, the catalog's Workflows,
+	// whether notify.v1 is installed and how it answers, and what it got.
+	runs      string
+	workflows string
+	notifyOff bool
+	notifyAns int
+	notified  []map[string]any
 }
 
 func newWorld(t *testing.T) *world {
 	t.Helper()
-	wd := &world{entity: workflowEntity, dag: daguDAG, allow: true, runsTab: true, startAns: 200}
+	wd := &world{entity: workflowEntity, dag: daguDAG, allow: true, runsTab: true, startAns: 200,
+		runs: `{"dagRuns": []}`, workflows: `{"items": []}`, notifyAns: 202}
 	dagu := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer dagu-key" {
 			t.Errorf("Dagu called with %q", r.Header.Get("Authorization"))
@@ -57,6 +66,8 @@ func newWorld(t *testing.T) *world {
 			wd.started = append(wd.started, b)
 			w.WriteHeader(wd.startAns)
 			w.Write([]byte(wd.startMsg))
+		case r.Method == "GET" && r.URL.Path == "/api/v1/dag-runs":
+			w.Write([]byte(wd.runs))
 		default:
 			http.NotFound(w, r)
 		}
@@ -74,6 +85,25 @@ func newWorld(t *testing.T) *world {
 				return
 			}
 			w.Write([]byte(wd.entity))
+		case r.URL.Path == "/_kigumi/cap/catalog.v1/entities":
+			if id != "" || r.URL.Query().Get("kind") != "workflow" {
+				t.Errorf("Workflows listed as %q, kind %q", id, r.URL.Query().Get("kind"))
+			}
+			w.Write([]byte(wd.workflows))
+		case r.URL.Path == "/_kigumi/providers/notify.v1":
+			if wd.notifyOff {
+				w.Write([]byte(`{"items": []}`))
+				return
+			}
+			w.Write([]byte(`{"items": [{"name": "notifications", "status": "ready"}]}`))
+		case r.Method == "POST" && r.URL.Path == "/_kigumi/cap/notify.v1/notifications":
+			if r.Header.Get("Authorization") != "Bearer "+testToken || id != "" {
+				t.Errorf("notify.v1 called with %q as %q", r.Header.Get("Authorization"), id)
+			}
+			var b map[string]any
+			json.NewDecoder(r.Body).Decode(&b)
+			wd.notified = append(wd.notified, b)
+			w.WriteHeader(wd.notifyAns)
 		case r.URL.Path == "/_kigumi/cap/catalog.v1/entities/component/default/abc":
 			w.Write([]byte(`{"kind": "Component", "metadata": {"name": "abc", "namespace": "default"}}`))
 		case r.URL.Path == "/_kigumi/cap/catalog.v1/entities/component/default/other":

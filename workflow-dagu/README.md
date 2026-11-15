@@ -8,6 +8,7 @@ Runs kigumi workflows on [Dagu](https://github.com/dagucloud/dagu). People start
 - **Validation before start:** values are checked before Dagu gets them, and Dagu checks them again.
 - **Labels on every run,** from the workflow and from admin config, so [catalog-dagu](../catalog-dagu/README.md) shows each run on the right entity.
 - **Permission checked** on every start.
+- **Notifications of finished runs** to who started them and the Workflow's team, through [notifications](../notifications/README.md).
 
 ## Quick start
 
@@ -159,6 +160,42 @@ kindLabels:
     workflow: "{name}"
 ```
 
+## Notifications
+
+With [notifications](../notifications/README.md) (`notify.v1`) installed, the plugin tells people how runs ended. It asks Dagu every `notify.interval` for runs that finished, and sends one notification per run:
+
+| Topic | Severity | When |
+|---|---|---|
+| `run-failed` | warning | The run failed, some of its steps failed, or Dagu rejected it |
+| `run-recovered` | info | The DAG succeeded after its last run failed |
+| `run-succeeded` | info | The run succeeded |
+| `run-cancelled` | info | Someone stopped the run |
+
+**Who hears.** Who started the run in kigumi, of every outcome, unless `notify.starter` is off; they turn off topics they do not want in their settings. And the teams of the Workflows that run the DAG, for the outcomes they choose:
+
+```yaml
+apiVersion: kigumi/v1
+kind: Workflow
+metadata:
+  name: receipts-backup
+  annotations:
+    kigumi/notify: dev, user:carol, group:infra/sre   # default: spec.owner
+    kigumi/notify-on: failed, recovered               # default
+spec:
+  owner: dev
+  engine: workflow-dagu
+  workflow: receipts-backup
+```
+
+- `kigumi/notify`: groups and users, comma-separated. A bare name is a group in the Workflow's namespace.
+- `kigumi/notify-on`: `failed`, `recovered`, `succeeded`, `cancelled`, or `finished` for all. With `succeeded`, recoveries come too.
+
+A run started from one Workflow, with that Workflow's `labels`, tells only its team, even when other Workflows run the same DAG. A run started in Dagu, such as on its schedule, tells the teams of every Workflow that runs the DAG. A run of a DAG no Workflow runs, started outside kigumi, tells nobody.
+
+**What it says.** The Workflow's title and the outcome, such as "Create a service failed"; who started it and how long it took; a link to the run on the Workflow's Runs tab, or else the Workflow's page. Labels to silence on: `workflow`, `dag`, `status`, and the run's own labels, such as `env`.
+
+**Each run once.** The plugin remembers the runs it told of in `watched-runs.json` in its data directory, so a restart neither repeats nor misses one. A run is tried again at the next check while notify.v1 is busy or down; one it refuses for good is logged and passed over. On its first start, and while notify.v1 is not installed, runs are passed over as they finish, so installing it later does not tell of old ones. Runs that started more than `notify.lookback` ago are not told of.
+
 ## Permissions
 
 With [permission-rbac](../permission-rbac/README.md) or another permission plugin installed, starting a run needs `workflow.run.start` on the Workflow entity. A Workflow the user can't read can't be started.
@@ -172,6 +209,10 @@ With [permission-rbac](../permission-rbac/README.md) or another permission plugi
 | `labels` | none | Labels added to every run (1 to 10). Use the ones catalog-dagu uses for the `workflow` kind |
 | `entityLabels` | none | The labels catalog-dagu finds an entity's runs by. Needed for links to an entity's Runs tab |
 | `externalUrl` | `url` | Dagu's address for users, when it differs from `url` |
+| `notify` | | [Notifications](#notifications) of finished runs |
+| `notify.interval` | `30s` | How often Dagu is asked for runs that finished, `5s` to `10m` |
+| `notify.lookback` | `24h` | Runs that started longer ago are not told of, `1h` to `168h` |
+| `notify.starter` | `true` | Tell who started a run in kigumi how it ended |
 
 Dagu's community edition allows two API keys, so this one may have to be shared with catalog-dagu's `actionsTokenFile`.
 
