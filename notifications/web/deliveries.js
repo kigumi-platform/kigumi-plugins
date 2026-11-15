@@ -9,7 +9,7 @@ let next = "";
 function to(a) {
   const who = a.name || refName(a.ref);
   const where = a.email || a.destination;
-  return [who, where ? el("div", { class: "sub k-muted" }, where) : null];
+  return [el("div", { title: who }, who), where ? el("div", { class: "sub k-muted", title: where }, where) : null];
 }
 
 function status(d) {
@@ -80,12 +80,12 @@ function row(d) {
       toggle.textContent = more.hidden ? "Details" : "Hide";
     } }, "Details");
   return [el("tr", {},
-    el("td", {}, time(d.createdAt)),
-    el("td", {}, n.title, el("div", { class: "sub k-muted" }, [n.topicTitle || n.topic, n.plugin].filter(Boolean).join(" · "))),
-    el("td", {}, d.channel, d.provider ? el("div", { class: "sub k-muted" }, d.provider) : null),
+    el("td", { class: "fit" }, time(d.createdAt)),
+    el("td", { class: "note" }, n.title, el("div", { class: "sub k-muted" }, [n.topicTitle || n.topic, n.plugin].filter(Boolean).join(" · "))),
+    el("td", { class: "fit" }, d.channel, d.provider ? el("div", { class: "sub k-muted" }, d.provider) : null),
     el("td", { class: "to" }, to(d.to)),
     el("td", { class: "status" }, status(d)),
-    el("td", { class: "k-actions" }, toggle, retry)), more];
+    el("td", { class: "k-actions fit" }, toggle, retry)), more];
 }
 
 async function again(d) {

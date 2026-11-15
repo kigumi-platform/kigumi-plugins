@@ -13,12 +13,14 @@
   .k-toolbar select { padding: .35rem .5rem; font-size: .875rem; }
   td { vertical-align: top; }
   td .sub { font-size: .8rem; overflow-wrap: anywhere; }
-  td.k-actions { white-space: nowrap; }
-  /* To keeps addresses whole; Status a line of the answer, all of it in Details. */
-  td.to { min-width: 13rem; }
-  td.to .sub { overflow-wrap: normal; word-break: keep-all; }
-  td.status { width: 12rem; max-width: 14rem; }
-  td.status .answer { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  /* Columns: all but Notification as narrow as their content, one line
+     each; To and Status up to a limit, cut with "…" past it (all of it on
+     hover and in Details); Notification the rest. */
+  :is(th, td):is(.fit, .to, .status) { width: 1%; white-space: nowrap; }
+  td.to > div, td.status .answer { overflow: hidden; text-overflow: ellipsis; overflow-wrap: normal; }
+  td.to > div { max-width: 16rem; }
+  :is(th, td).note { min-width: 15rem; }
+  td.status .answer { max-width: 15rem; }
   td.k-actions button, #more { padding: .3rem .6rem; min-height: 0; font-size: .8rem; }
   td.k-actions button + button { margin-left: .25rem; }
   tr.more > td { background: var(--k-surface); }
@@ -54,7 +56,7 @@
       <select name="channel" aria-label="Channel"><option value="">Any channel</option></select>
     </form>
     <table>
-      <thead><tr><th>When</th><th>Notification</th><th>Channel</th><th>To</th><th>Status</th><th class="k-actions"></th></tr></thead>
+      <thead><tr><th class="fit">When</th><th class="note">Notification</th><th class="fit">Channel</th><th class="to">To</th><th class="status">Status</th><th class="k-actions fit"></th></tr></thead>
       <tbody id="list"></tbody>
     </table>
     <p class="k-muted" id="empty" hidden>No deliveries.</p>
