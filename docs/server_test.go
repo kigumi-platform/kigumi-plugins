@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -45,6 +46,8 @@ type world struct {
 	// render calls.
 	diagrams bool
 	draws    int
+	// incomplete has the catalog answer before it read every source.
+	incomplete bool
 }
 
 var docEntities = map[string]string{
@@ -197,7 +200,7 @@ func (wd *world) serve(w http.ResponseWriter, r *http.Request) {
 				items = append(items, docEntities[k])
 			}
 		}
-		w.Write([]byte(`{"items": [` + strings.Join(items, ",") + `], "total": 0}`))
+		fmt.Fprintf(w, `{"items": [%s], "total": %d, "complete": %t}`, strings.Join(items, ","), len(items), !wd.incomplete)
 	case strings.HasPrefix(p, "/_kigumi/cap/catalog.v1/entities/"):
 		if !user {
 			wd.t.Errorf("%s: entity read without the user", p)

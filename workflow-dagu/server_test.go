@@ -40,13 +40,17 @@ type world struct {
 	startAns int
 	startMsg string
 
-	// For the watcher: Dagu's finished runs, the catalog's Workflows,
+	// For the watcher: Dagu's finished runs, the catalog's Workflows and
+	// whether it has read every source, how often they were listed,
 	// whether notify.v1 is installed and how it answers, and what it got.
-	runs      string
-	workflows string
-	notifyOff bool
-	notifyAns int
-	notified  []map[string]any
+	runs       string
+	workflows  string
+	incomplete bool
+	noCatalog  bool // core answers that no catalog is installed
+	listed     int
+	notifyOff  bool
+	notifyAns  int
+	notified   []map[string]any
 }
 
 func newWorld(t *testing.T) *world {
@@ -89,7 +93,17 @@ func newWorld(t *testing.T) *world {
 			if id != "" || r.URL.Query().Get("kind") != "workflow" {
 				t.Errorf("Workflows listed as %q, kind %q", id, r.URL.Query().Get("kind"))
 			}
-			w.Write([]byte(wd.workflows))
+			if wd.noCatalog {
+				w.WriteHeader(http.StatusNotFound)
+				w.Write([]byte(`{"error":{"code":"capability_not_found","message":"x"}}`))
+				return
+			}
+			var ans map[string]any
+			json.Unmarshal([]byte(wd.workflows), &ans)
+			items, _ := ans["items"].([]any)
+			ans["total"], ans["complete"] = len(items), !wd.incomplete
+			wd.listed++
+			json.NewEncoder(w).Encode(ans)
 		case r.URL.Path == "/_kigumi/providers/notify.v1":
 			if wd.notifyOff {
 				w.Write([]byte(`{"items": []}`))
@@ -140,6 +154,7 @@ func newWorld(t *testing.T) *world {
 	wd.s = newServer(testToken)
 	wd.s.core = core.URL
 	wd.s.authz.Core = core.URL
+	wd.s.catalog.Core = core.URL
 	cfg, _ := json.Marshal(map[string]any{"url": dagu.URL, "externalUrl": "https://dagu.example.com/", "tokenFile": key,
 		"labels": map[string]string{"service": "{name}", "env": "{labels.env}"}})
 	if rec := wd.call("PUT", "/_kigumi/config", string(cfg)); rec.Code != 204 {

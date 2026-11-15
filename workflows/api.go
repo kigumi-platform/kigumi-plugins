@@ -12,6 +12,8 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
 )
 
 const (
@@ -105,19 +107,26 @@ func validRef(segs []string) bool {
 
 // listWorkflows reads the Workflows the user may read, or writes the error.
 func (s *server) listWorkflows(w http.ResponseWriter, r *http.Request, identity string) ([]entity, bool) {
-	var ans struct {
-		Items []entity `json:"items"`
+	cat := &catalog.Client{Core: s.core, Token: s.coreToken, HTTP: s.client}
+	out := []entity{}
+	var bad error
+	_, err := cat.List(r.Context(), catalog.Query{Kind: "Workflow"}, identity, func(b json.RawMessage) {
+		var e entity
+		if err := json.Unmarshal(b, &e); err != nil {
+			bad = err
+			return
+		}
+		out = append(out, e)
+	})
+	if err == nil {
+		err = bad
 	}
-	code, body, err := s.coreCall(r.Context(), http.MethodGet, identity, "/_kigumi/cap/catalog.v1/entities?kind=Workflow&limit=1000", nil)
-	if err == nil && code == http.StatusOK {
-		err = json.Unmarshal(body, &ans)
-	}
-	if err != nil || code != http.StatusOK {
-		slog.WarnContext(r.Context(), "cannot read the catalog", "status", code, "err", err)
+	if err != nil {
+		slog.WarnContext(r.Context(), "cannot read the catalog", "err", err)
 		writeError(w, http.StatusBadGateway, "catalog_error", "the catalog cannot be read")
 		return nil, false
 	}
-	return ans.Items, true
+	return out, true
 }
 
 // handlePresence answers catalog-entity-ui.v1's presence call: whether a

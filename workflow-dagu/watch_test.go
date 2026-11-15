@@ -25,6 +25,7 @@ func watching(t *testing.T, wd *world) string {
 	}
 	wd.s.watcher = w
 	wd.s.now = func() time.Time { return watchNow }
+	wd.s.started = watchNow
 	return dir
 }
 
@@ -222,5 +223,98 @@ func TestNotifyConfig(t *testing.T) {
 		if tc.err == "" && err != nil || tc.err != "" && (err == nil || !strings.Contains(err.Error(), tc.err)) {
 			t.Errorf("%s: %v, want %q", tc.notify, err, tc.err)
 		}
+	}
+}
+
+// TestWatchWaitsForTheCatalog: while the catalog has not read every source,
+// every run to tell waits, in order, for the next check, even with some of
+// its Workflows read: the one it was started for may be missing.
+func TestWatchWaitsForTheCatalog(t *testing.T) {
+	wd := newWorld(t)
+	watching(t, wd)
+	now := watchNow
+	wd.s.now = func() time.Time { return now }
+	wd.incomplete = true
+	wd.workflows = watchedWorkflows
+	wd.runs = runs(
+		run("old", "o1", "failed", "", -2*time.Hour), // before watching: passed over
+		run("create-service", "r1", "failed", "default/alice", -2*time.Minute),
+		run("cleanup", "c1", "failed", "", -time.Minute),
+	)
+	for range 2 {
+		if err := wd.s.watchOnce(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		if len(wd.notified) != 0 || len(wd.s.watcher.state.Seen) != 1 || wd.s.watcher.state.Last["create-service"] != "" {
+			t.Fatalf("not held: notified %v, state %+v", wd.notified, wd.s.watcher.state)
+		}
+		now = now.Add(10 * time.Second)
+	}
+
+	// Complete: r1 is told; cleanup has no Workflow, so nobody hears.
+	wd.incomplete = false
+	if err := wd.s.watchOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(wd.notified) != 1 || wd.notified[0]["dedupeKey"] != "create-service/r1" {
+		t.Fatalf("notified %v", wd.notified)
+	}
+	if _, ok := wd.s.watcher.state.Seen["cleanup/c1"]; !ok {
+		t.Fatal("cleanup/c1 not passed over once the catalog is complete")
+	}
+
+	// A complete answer is kept for workflowsTTL, and over a later
+	// incomplete one: runs are told with it.
+	listed := wd.listed
+	wd.runs = runs(run("create-service", "r2", "failed", "", 0))
+	if err := wd.s.watchOnce(context.Background()); err != nil || wd.listed != listed || len(wd.notified) != 2 {
+		t.Fatalf("%v, listed %d more, notified %v", err, wd.listed-listed, wd.notified)
+	}
+	wd.incomplete, wd.workflows = true, `{"items": []}`
+	now = now.Add(workflowsTTL + time.Second)
+	wd.runs = runs(run("create-service", "r3", "failed", "", 0))
+	if err := wd.s.watchOnce(context.Background()); err != nil || wd.listed != listed+1 || len(wd.notified) != 3 {
+		t.Fatalf("%v, listed %d more, notified %v", err, wd.listed-listed, wd.notified)
+	}
+}
+
+// TestWatchCatalogWait: runs wait for the catalog only catalogWait after
+// the plugin starts, then are told with the Workflows it has.
+func TestWatchCatalogWait(t *testing.T) {
+	if st := newServer(testToken).started; time.Since(st) > time.Minute {
+		t.Fatalf("started = %v", st)
+	}
+	wd := newWorld(t)
+	watching(t, wd)
+	now := watchNow.Add(catalogWait - time.Second)
+	wd.s.now = func() time.Time { return now }
+	wd.incomplete = true
+	wd.workflows = watchedWorkflows
+	wd.runs = runs(run("create-service", "r1", "failed", "default/alice", -time.Minute))
+	if err := wd.s.watchOnce(context.Background()); err != nil || len(wd.notified) != 0 {
+		t.Fatalf("told before catalogWait: %v %v", err, wd.notified)
+	}
+	now = watchNow.Add(catalogWait)
+	if err := wd.s.watchOnce(context.Background()); err != nil || len(wd.notified) != 1 {
+		t.Fatalf("not told after catalogWait: %v %v", err, wd.notified)
+	}
+	to, _ := json.Marshal(wd.notified[0]["to"])
+	if string(to) != `["group:default/dev","user:default/alice"]` {
+		t.Errorf("to = %s", to)
+	}
+}
+
+// TestWatchNoCatalog: without a catalog no Workflow runs a DAG, and that is
+// known, so runs are passed over at once rather than held.
+func TestWatchNoCatalog(t *testing.T) {
+	wd := newWorld(t)
+	watching(t, wd)
+	wd.noCatalog = true
+	wd.runs = runs(run("cleanup", "c1", "failed", "", -time.Minute))
+	if err := wd.s.watchOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := wd.s.watcher.state.Seen["cleanup/c1"]; !ok || len(wd.notified) != 0 {
+		t.Fatalf("held or told: notified %v, state %+v", wd.notified, wd.s.watcher.state)
 	}
 }

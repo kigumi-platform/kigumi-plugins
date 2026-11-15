@@ -248,7 +248,7 @@ func TestSearchAPI(t *testing.T) {
 	if r := search("q=onboarding", 200); !r.Indexing || len(r.Items) != 0 {
 		t.Errorf("before the first sweep: %+v", r)
 	}
-	if err := wd.s.sweep(t.Context()); err != nil {
+	if _, err := wd.s.sweep(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 
@@ -307,7 +307,7 @@ func TestSearchAPI(t *testing.T) {
 
 func TestSearchPages(t *testing.T) {
 	wd := newWorld(t)
-	if err := wd.s.sweep(t.Context()); err != nil {
+	if _, err := wd.s.sweep(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	body := wd.get("/docs/?q=restart").Body.String()
@@ -343,5 +343,37 @@ func TestIndexConfig(t *testing.T) {
 		if err := s.applyConfig([]byte(bad)); err == nil {
 			t.Errorf("%s: accepted", bad)
 		}
+	}
+}
+
+// TestSweepIncomplete: until the catalog has read every source, a sweep
+// indexes what it lists but neither drops the docs it lacks nor makes the
+// index ready.
+func TestSweepIncomplete(t *testing.T) {
+	wd := newWorld(t)
+	wd.incomplete = true
+	if complete, err := wd.s.sweep(t.Context()); err != nil || complete {
+		t.Fatalf("sweep: %v %v", complete, err)
+	}
+	if wd.s.index.isReady() || wd.s.index.get("default/receipts-runbook") == nil {
+		t.Fatalf("ready %v, indexed %v", wd.s.index.isReady(), wd.s.index.get("default/receipts-runbook") != nil)
+	}
+	wd.incomplete = false
+	if complete, err := wd.s.sweep(t.Context()); err != nil || !complete || !wd.s.index.isReady() {
+		t.Fatalf("sweep: %v %v, ready %v", complete, err, wd.s.index.isReady())
+	}
+
+	saved := docEntities["documentation/ops/receipts-design"]
+	delete(docEntities, "documentation/ops/receipts-design")
+	t.Cleanup(func() { docEntities["documentation/ops/receipts-design"] = saved })
+	wd.incomplete = true
+	wd.s.sweep(t.Context())
+	if wd.s.index.get("ops/receipts-design") == nil {
+		t.Errorf("a doc dropped on an incomplete answer")
+	}
+	wd.incomplete = false
+	wd.s.sweep(t.Context())
+	if wd.s.index.get("ops/receipts-design") != nil {
+		t.Errorf("a doc gone from the catalog is still indexed")
 	}
 }

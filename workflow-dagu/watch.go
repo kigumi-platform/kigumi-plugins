@@ -17,6 +17,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
 )
 
 // Notifications about runs: the watcher asks Dagu, every notify.interval,
@@ -47,10 +49,13 @@ const (
 	// it is not set.
 	annotationNotifyOn = "kigumi/notify-on"
 
-	notifyPath     = "/_kigumi/cap/notify.v1/notifications"
-	watchFileName  = "watched-runs.json"
-	firstWatch     = 10 * time.Second
-	workflowsTTL   = time.Minute
+	notifyPath    = "/_kigumi/cap/notify.v1/notifications"
+	watchFileName = "watched-runs.json"
+	firstWatch    = 10 * time.Second
+	workflowsTTL  = time.Minute
+	// catalogWait is how long after the plugin starts runs wait for the
+	// catalog to read every source before they are told.
+	catalogWait    = 2 * time.Minute
 	maxRunPages    = 10
 	runsPerPage    = 500
 	maxNotifyLabel = 200
@@ -115,14 +120,12 @@ type watchState struct {
 	Last map[string]string `json:"last"`
 }
 
-// watcher keeps the state and the Workflows it last read.
+// watcher keeps the state.
 type watcher struct {
 	path string
 
-	mu        sync.Mutex
-	state     watchState
-	workflows []entity
-	readAt    time.Time
+	mu    sync.Mutex
+	state watchState
 }
 
 func openWatcher(dir string, now time.Time) (*watcher, error) {
@@ -209,7 +212,8 @@ func (s *server) watch(ctx context.Context) {
 }
 
 // watchOnce tells of every run that finished since the last check, oldest
-// first. A run that cannot be told now is tried at the next check.
+// first. A run that cannot be told now, such as while the catalog may not
+// have read its Workflow yet, is tried at the next check.
 func (s *server) watchOnce(ctx context.Context) error {
 	c := s.cfg.Load()
 	if c == nil || s.watcher == nil {
@@ -226,6 +230,11 @@ func (s *server) watchOnce(ctx context.Context) error {
 	w := s.watcher
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	// Whether the catalog's Workflows are complete, read for the first run
+	// told: until they are, a run's Workflow may be missing, and its teams
+	// not told, or the wrong ones. Runs wait catalogWait after the plugin
+	// starts, then are told with the Workflows the catalog has.
+	asked, complete := false, false
 	for i := range runs {
 		r := &runs[i]
 		key := r.Name + "/" + r.ID
@@ -237,6 +246,17 @@ func (s *server) watchOnce(ctx context.Context) error {
 			told := outcome
 			if outcome == outcomeSucceeded && w.state.Last[r.Name] == outcomeFailed {
 				told = outcomeRecovered
+			}
+			if !asked {
+				_, complete = s.workflows.Load(ctx)
+				asked = true
+				if !complete && !s.now().Before(s.started.Add(catalogWait)) {
+					slog.Warn("the catalog has not read every source yet; telling of workflow runs with the workflows it has")
+				}
+			}
+			if !complete && s.now().Before(s.started.Add(catalogWait)) {
+				slog.Info("waiting for the catalog to read every source before telling of workflow runs")
+				break // in order: this one and those after it at the next check
 			}
 			if err := s.tellRun(ctx, c, r, told); err != nil {
 				slog.Warn("cannot tell of a workflow run", "dag", r.Name, "run", r.ID, "err", err)
@@ -297,10 +317,7 @@ func (s *server) finishedRuns(ctx context.Context, c *config, from time.Time) ([
 // tellRun sends one notification of r: to who started it in kigumi, and to
 // the teams of each Workflow running its DAG that hear of this outcome.
 func (s *server) tellRun(ctx context.Context, c *config, r *daguRun, outcome string) error {
-	workflows, err := s.workflowsOf(ctx, r.Name)
-	if err != nil {
-		return err
-	}
+	workflows := s.workflowsOf(ctx, r.Name)
 	if from := startedFrom(c, workflows, r.Labels); len(from) > 0 {
 		workflows = from
 	}
@@ -449,27 +466,10 @@ func list(s string) []string {
 
 // workflowsOf are the Workflows this plugin runs dag for, by ref, read
 // from the catalog at most every workflowsTTL.
-func (s *server) workflowsOf(ctx context.Context, dag string) ([]entity, error) {
-	w := s.watcher
-	if w.workflows == nil || s.now().Sub(w.readAt) > workflowsTTL {
-		var ans struct {
-			Items []entity `json:"items"`
-		}
-		code, err := s.coreGet(ctx, "", "/_kigumi/cap/catalog.v1/entities?kind=workflow&limit=1000", &ans)
-		switch {
-		case err != nil:
-			return nil, fmt.Errorf("the catalog cannot be reached: %w", err)
-		case code != http.StatusOK:
-			return nil, fmt.Errorf("the catalog answered %d", code)
-		}
-		w.workflows = slices.DeleteFunc(ans.Items, func(e entity) bool { return e.Spec["engine"] != s.name })
-		if w.workflows == nil {
-			w.workflows = []entity{}
-		}
-		w.readAt = s.now()
-	}
+func (s *server) workflowsOf(ctx context.Context, dag string) []entity {
+	all, _ := s.workflows.Load(ctx)
 	var out []entity
-	for _, e := range w.workflows {
+	for _, e := range all {
 		if e.Spec["workflow"] == dag {
 			out = append(out, e)
 		}
@@ -477,7 +477,26 @@ func (s *server) workflowsOf(ctx context.Context, dag string) ([]entity, error) 
 	slices.SortFunc(out, func(a, b entity) int {
 		return strings.Compare(namespace(&a)+"/"+a.Metadata.Name, namespace(&b)+"/"+b.Metadata.Name)
 	})
-	return out, nil
+	return out
+}
+
+// fetchWorkflows reads the catalog's Workflows this plugin runs.
+func (s *server) fetchWorkflows(ctx context.Context) ([]entity, bool, error) {
+	var out []entity
+	complete, err := s.catalog.List(ctx, catalog.Query{Kind: "workflow"}, "", func(b json.RawMessage) {
+		var e entity
+		if err := json.Unmarshal(b, &e); err != nil {
+			slog.Warn("ignoring a workflow that cannot be read", "err", err)
+			return
+		}
+		if e.Spec["engine"] == s.name {
+			out = append(out, e)
+		}
+	})
+	if errors.Is(err, catalog.ErrNoCatalog) {
+		return out, true, nil // no Workflows: runs tell nobody
+	}
+	return out, complete, err
 }
 
 // runPage is where the run shows in kigumi: on the Workflow's Runs tab,

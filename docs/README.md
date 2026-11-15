@@ -60,7 +60,7 @@ Users who may read the entity may read its pages.
 |---|---|---|
 | `featured.namespaces` | none | Namespaces whose docs come first on the Docs page, such as your platform's own |
 | `entityTab.match` | no tab | Entities that get the Docs tab: `kinds`, `types`, `annotations`, and `not`, a list of matches of entities to leave out, such as `[{types: [library]}]` (needs a catalog that applies `not`; an older one gets no Docs tab). Documentation entities always get a Pages tab instead, with their own pages |
-| `index.refresh` | `5m` | How often search looks for changed docs and indexes them again; a doc opened after it changed is indexed straight away |
+| `index.refresh` | `5m` | How often search looks for changed docs and indexes them again; a doc opened after it changed is indexed straight away. While the catalog has not read every source, such as after a restart, search looks every 10 seconds, says it is still indexing, and keeps the docs it lacks |
 
 ## Writing pages
 

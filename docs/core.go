@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/entitymatch"
 )
 
@@ -152,20 +153,31 @@ func (s *server) getEntity(ctx context.Context, identity, kind, ns, name string)
 
 // listDocs lists the Documentation entities the user may read.
 func (s *server) listDocs(ctx context.Context, identity string) ([]*entity, error) {
-	c, err := s.coreCall(ctx, identity, "/_kigumi/cap/catalog.v1/entities?kind=Documentation&limit=1000")
-	if err != nil {
-		return nil, err
+	docs, _, err := s.listAllDocs(ctx, identity)
+	return docs, err
+}
+
+// listAllDocs lists them too, and whether the catalog's answer was
+// complete: only then is a doc not listed gone.
+func (s *server) listAllDocs(ctx context.Context, identity string) ([]*entity, bool, error) {
+	cat := &catalog.Client{Core: s.core, Token: s.coreToken, HTTP: s.client}
+	docs := []*entity{}
+	var bad error
+	complete, err := cat.List(ctx, catalog.Query{Kind: docKind}, identity, func(b json.RawMessage) {
+		e := &entity{}
+		if err := json.Unmarshal(b, e); err != nil {
+			bad = err
+			return
+		}
+		docs = append(docs, e)
+	})
+	switch {
+	case err != nil:
+		return nil, false, err
+	case bad != nil:
+		return nil, false, bad
 	}
-	if c.code != http.StatusOK {
-		return nil, fmt.Errorf("the catalog answered %s", c.errorMessage())
-	}
-	var ans struct {
-		Items []*entity `json:"items"`
-	}
-	if err := json.Unmarshal(c.body, &ans); err != nil {
-		return nil, err
-	}
-	return ans.Items, nil
+	return docs, complete, nil
 }
 
 // ---- providers ----

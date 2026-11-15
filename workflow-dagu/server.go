@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/authz"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
 )
 
 // defaultPluginName is the plugin's name unless core configures another
@@ -134,14 +135,24 @@ type server struct {
 	client    *http.Client
 	// authz asks permission.v1 through core; Core is set with core.
 	authz authz.Client
+	// catalog lists entities through core; Core is set with core.
+	catalog catalog.Client
 	// watcher tells of finished runs; nil without a data directory.
 	watcher *watcher
+	// workflows are the catalog's Workflows this plugin runs, for the
+	// watcher.
+	workflows catalog.Cache[[]entity]
+	// started is when the plugin started: until catalogWait after it, runs
+	// wait for the catalog to read every source.
+	started time.Time
 	now     func() time.Time
 }
 
 func newServer(token string) *server {
-	s := &server{name: defaultPluginName, token: sha256.Sum256([]byte(token)), coreToken: token, client: &http.Client{Timeout: daguTimeout}, now: time.Now}
+	s := &server{name: defaultPluginName, token: sha256.Sum256([]byte(token)), coreToken: token, client: &http.Client{Timeout: daguTimeout}, started: time.Now(), now: time.Now}
 	s.authz.Token = token
+	s.catalog = catalog.Client{Token: token, HTTP: s.client}
+	s.workflows = catalog.Cache[[]entity]{What: "workflows", TTL: workflowsTTL, Fetch: s.fetchWorkflows, Now: func() time.Time { return s.now() }}
 	s.mux = http.NewServeMux()
 	s.mux.HandleFunc("GET /_kigumi/manifest", s.handleManifest)
 	s.mux.HandleFunc("GET /_kigumi/health", s.handleHealth)

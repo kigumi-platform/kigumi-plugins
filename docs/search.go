@@ -660,12 +660,15 @@ func (s *server) runIndex(ctx context.Context) {
 		wait := time.Second
 		if st := s.settings.Load(); st != nil && s.core != "" {
 			wait = st.refresh
-			if err := s.sweep(ctx); err != nil {
+			complete, err := s.sweep(ctx)
+			if err != nil {
 				level := slog.LevelWarn
 				if !s.index.isReady() {
 					level = slog.LevelDebug // the catalog may still be starting
 				}
 				slog.Log(ctx, level, "docs search: cannot list the docs", "err", err)
+			}
+			if !complete {
 				wait = min(wait, 10*time.Second)
 			}
 		}
@@ -678,11 +681,13 @@ func (s *server) runIndex(ctx context.Context) {
 }
 
 // sweep indexes every doc whose source changed, as the plugin: the catalog
-// lists it every doc.
-func (s *server) sweep(ctx context.Context) error {
-	docs, err := s.listDocs(ctx, "")
+// lists it every doc. Only a complete answer drops the docs it lacks and
+// makes the index ready: until the catalog has read every source, a doc
+// not listed may yet be there. complete reports whether it was.
+func (s *server) sweep(ctx context.Context) (complete bool, err error) {
+	docs, complete, err := s.listAllDocs(ctx, "")
 	if err != nil {
-		return err
+		return false, err
 	}
 	keys := map[string]bool{}
 	for _, e := range docs {
@@ -692,10 +697,10 @@ func (s *server) sweep(ctx context.Context) error {
 			slog.WarnContext(ctx, "docs search: cannot index a doc", "doc", key, "err", err)
 		}
 	}
-	if ctx.Err() == nil {
+	if complete && ctx.Err() == nil {
 		s.index.keep(keys)
 	}
-	return nil
+	return complete, nil
 }
 
 // indexDoc indexes e unless its source is as it was.

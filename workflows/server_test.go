@@ -2,9 +2,11 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -19,7 +21,9 @@ type world struct {
 	s        *server
 	body     string // the last run asked for
 	targeted bool   // the catalog has a Workflow with targets too
-	startAt  int
+	// catalogDown has the catalog fail to list.
+	catalogDown bool
+	startAt     int
 }
 
 func newWorld(t *testing.T) *world {
@@ -34,11 +38,19 @@ func newWorld(t *testing.T) *world {
 			if r.URL.Query().Get("kind") != "Workflow" {
 				t.Errorf("kind %q", r.URL.Query().Get("kind"))
 			}
-			extra := ""
-			if wd.targeted {
-				extra = ", " + targetedEntity
+			if wd.catalogDown {
+				w.WriteHeader(http.StatusServiceUnavailable)
+				w.Write([]byte(`{"error": {"code": "provider_unavailable", "message": "down"}}`))
+				return
 			}
-			w.Write([]byte(`{"items": [` + workflowEntity + `, {"metadata": {"name": "another", "namespace": "ops"}, "spec": {}}` + extra + `]}`))
+			// One per page, so a listing must read them all.
+			items := []string{workflowEntity, `{"metadata": {"name": "another", "namespace": "ops"}, "spec": {}}`}
+			if wd.targeted {
+				items = append(items, targetedEntity)
+			}
+			offset, _ := strconv.Atoi(r.URL.Query().Get("offset"))
+			page := items[min(offset, len(items)):min(offset+1, len(items))]
+			fmt.Fprintf(w, `{"items": [%s], "total": %d, "complete": true}`, strings.Join(page, ","), len(items))
 		case r.URL.Path == "/_kigumi/cap/catalog.v1/entities/workflow/ops/restart":
 			w.Write([]byte(targetedEntity))
 		case r.URL.Path == "/_kigumi/cap/catalog.v1/entities/component/default/receipts":
@@ -113,6 +125,17 @@ func TestList(t *testing.T) {
 	}
 	if ans.Items[0].Title != "another" || ans.Items[1].Title != "Create a service" || ans.Items[0].Type != "" || ans.Items[1].Type != "scaffold" {
 		t.Errorf("%+v", ans.Items)
+	}
+}
+
+// TestListCatalogDown: a catalog that cannot list is an error, not an
+// empty list.
+func TestListCatalogDown(t *testing.T) {
+	wd := newWorld(t)
+	wd.catalogDown = true
+	rec := wd.call("GET", apiPath, "", "")
+	if rec.Code != 502 || !strings.Contains(rec.Body.String(), "catalog_error") {
+		t.Errorf("%d %s", rec.Code, rec.Body)
 	}
 }
 
