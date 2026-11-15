@@ -61,7 +61,7 @@ const fallbackPrefix = "/catalog"
 // pages are parsed once; each is the layout plus one page template.
 var pages = func() map[string]*template.Template {
 	m := map[string]*template.Template{}
-	for _, name := range []string{"list", "entity", "source", "relations", "dependencies", "extension", "problems", "notfound", "forbidden", "unavailable"} {
+	for _, name := range []string{"list", "entity", "source", "relations", "dependencies", "extension", "problems", "notfound", "forbidden", "unavailable", "loading"} {
 		files := []string{"templates/layout.html", "templates/" + name + ".html"}
 		if name == "entity" || name == "relations" || name == "dependencies" || name == "extension" {
 			files = append(files, "templates/entityhead.html")
@@ -96,6 +96,9 @@ type view struct {
 	NProbs   int
 	// ShowProblems is false when the user may not read problems.
 	ShowProblems bool
+	// Complete is false while the catalog has not read every source, so
+	// an entity may be missing that is not.
+	Complete bool
 
 	Q         string
 	Filters   []filterSelect // the entity list's sidebar
@@ -165,7 +168,7 @@ func (s *server) serveUI(w http.ResponseWriter, r *http.Request) {
 	}
 	prefix := mountPrefix(r)
 	identity := r.Header.Get("X-Kigumi-Identity") // UI requests always come through core with a user
-	v := &view{Prefix: prefix, NProbs: len(s.problems(x)), ShowProblems: !s.enforcing()}
+	v := &view{Prefix: prefix, NProbs: len(s.problems(x)), ShowProblems: !s.enforcing(), Complete: x.complete}
 
 	rest, ok := strings.CutPrefix(r.URL.Path, prefix)
 	if ok && rest == "" {
@@ -385,7 +388,12 @@ func (s *server) uiEntity(w http.ResponseWriter, r *http.Request, x *index, v *v
 	if e != nil && !rs.can(e) {
 		e = nil // same page as a missing entity
 	}
-	if e == nil {
+	switch {
+	case e == nil && !x.complete:
+		w.Header().Set("Retry-After", retryAfterIncomplete)
+		render(w, http.StatusServiceUnavailable, "loading", v)
+		return nil
+	case e == nil:
 		render(w, http.StatusNotFound, "notfound", v)
 		return nil
 	}

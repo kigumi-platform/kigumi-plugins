@@ -286,3 +286,27 @@ func TestListEmailAndAnnotationFilters(t *testing.T) {
 		}
 	}
 }
+
+// incomplete swaps in s's index as one that has not read every source.
+func incomplete(s *server) {
+	x := *s.index()
+	x.complete = false
+	s.idx.Store(&x)
+}
+
+// TestEntityNotCompleteYet checks that, while the catalog has not read
+// every source, an entity it does not have is answered 503 not_complete,
+// to ask again, never 404: it may be in a source not read yet.
+func TestEntityNotCompleteYet(t *testing.T) {
+	s := apiServer(t)
+	incomplete(s)
+	rec := call(s, "GET", "/_kigumi/cap/catalog.v1/entities/component/default/nope", "", testToken)
+	var body struct{ Error struct{ Code string } }
+	json.Unmarshal(rec.Body.Bytes(), &body)
+	if rec.Code != http.StatusServiceUnavailable || body.Error.Code != "not_complete" || rec.Header().Get("Retry-After") != retryAfterIncomplete {
+		t.Errorf("%d %q %s", rec.Code, rec.Header().Get("Retry-After"), rec.Body)
+	}
+	if rec := call(s, "GET", "/_kigumi/cap/catalog.v1/entities/component/default/payments", "", testToken); rec.Code != 200 {
+		t.Errorf("an entity it has: %d", rec.Code)
+	}
+}

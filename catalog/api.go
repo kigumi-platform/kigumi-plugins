@@ -20,6 +20,10 @@ func (s *server) ready(w http.ResponseWriter) *index {
 	return x
 }
 
+// retryAfterIncomplete is the Retry-After, in seconds, of an entity not
+// found while the catalog has not read every source.
+const retryAfterIncomplete = "5"
+
 func badRequest(w http.ResponseWriter, msg string) {
 	writeError(w, http.StatusBadRequest, "bad_filter", msg)
 }
@@ -149,7 +153,13 @@ func (s *server) handleEntity(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	if e == nil {
+	switch {
+	case e == nil && !x.complete:
+		// It may be in a source not read yet: absent is not known.
+		w.Header().Set("Retry-After", retryAfterIncomplete)
+		writeError(w, http.StatusServiceUnavailable, "not_complete", "no entity "+ref+" yet: the catalog has not read every source")
+		return
+	case e == nil:
 		writeError(w, http.StatusNotFound, "entity_not_found", "no entity "+ref)
 		return
 	}

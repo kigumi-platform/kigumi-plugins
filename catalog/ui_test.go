@@ -986,3 +986,22 @@ metadata: {name: new-service, title: Create a service}
 		t.Error("unreadable user linked or named")
 	}
 }
+
+// TestUINotCompleteYet checks that, while the catalog has not read every
+// source, the list says some entities may be missing, and an entity page
+// for one it does not have says it is not loaded yet, with 503.
+func TestUINotCompleteYet(t *testing.T) {
+	s := uiServer(t)
+	const note = "has not read every source yet"
+	if body := get(s, "/catalog/").Body.String(); strings.Contains(body, note) {
+		t.Error("complete catalog says it is not")
+	}
+	incomplete(s)
+	if body := get(s, "/catalog/").Body.String(); !strings.Contains(body, note) {
+		t.Error("list does not say the catalog is incomplete")
+	}
+	rec := get(s, "/catalog/component/default/nope")
+	if rec.Code != http.StatusServiceUnavailable || rec.Header().Get("Retry-After") != retryAfterIncomplete || !strings.Contains(rec.Body.String(), "Not loaded yet") {
+		t.Errorf("%d %s", rec.Code, rec.Body)
+	}
+}

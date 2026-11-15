@@ -4,6 +4,7 @@
 <h1>Entities</h1>
 {{if and .ShowProblems .NProbs}}<a class="k-badge warn" href="{{.Prefix}}/problems">⚠ {{.NProbs}} {{if eq .NProbs 1}}problem{{else}}problems{{end}}</a>{{end}}
 </div>
+{{if not .Complete}}<p class="k-tone-warning">The catalog has not read every source yet, such as just after kigumi starts: some entities may be missing for now.</p>{{end}}
 <div class="entity-list">
 <details class="filters">
 <summary>Filters{{with .Active}} ({{len .}}){{end}}</summary>
