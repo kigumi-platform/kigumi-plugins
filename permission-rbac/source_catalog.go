@@ -7,22 +7,19 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
-	"net/url"
-	"strconv"
+	"slices"
 	"time"
 
 	"gopkg.in/yaml.v3"
 
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
 	catalogspec "kigumi.sadman.xyz/kigumi/spec/catalog"
 )
 
 const (
-	catalogPageSize       = 1000
-	catalogMaxPages       = 1000 // per kind and namespace, whatever the provider's page size
 	catalogRequestTimeout = 2 * time.Second
-	maxCatalogResponse    = 16 << 20
+	maxErrorBody          = 64 << 10
 	catalogSource         = "catalog"
 )
 
@@ -73,132 +70,107 @@ func (e *catalogEntity) ref() string {
 // errProviderUnavailable means core answered 503 provider_unavailable.
 var errProviderUnavailable = errors.New("catalog fetch failed: core answered 503 (provider_unavailable)")
 
-// fetch returns every policy entity of the configured namespaces, sorted by
-// kind, namespace and name as the catalog returns them. An entity of another
-// kind or namespace than the one requested is a problem, not silently dropped:
-// the reload is rejected.
-func (f *catalogFetcher) fetch(ctx context.Context) ([]catalogEntity, []Problem, error) {
+// fetch returns every policy entity of the configured namespaces, in the
+// order the catalog returns them, and whether the catalog's answer was
+// complete: until it is, policies of a source it has not read yet are
+// missing. An entity of another kind than the one requested is a problem, not
+// silently dropped: the reload is rejected.
+func (f *catalogFetcher) fetch(ctx context.Context) ([]catalogEntity, bool, []Problem, error) {
 	var out []catalogEntity
 	var probs []Problem
-	for _, ns := range f.namespaces {
-		for _, kind := range catalogKinds {
-			es, p, err := f.core.list(ctx, kind, ns)
-			if err != nil {
-				return nil, nil, err
-			}
-			for _, e := range es {
-				e.Relations = nil // not part of the document
-				out = append(out, e)
-			}
-			probs = append(probs, p...)
-		}
-	}
-	return out, probs, nil
-}
-
-// list returns every entity of kind in namespace ns ("" = all namespaces). An
-// entity of another kind or namespace is a problem and left out. A listing
-// whose total changes while paging, or that needs more pages than its first
-// total allows, is an error.
-func (c *coreClient) list(ctx context.Context, kind, ns string) ([]catalogEntity, []Problem, error) {
-	client := c.client
-	if client == nil {
-		client = &http.Client{}
-	}
-	in := "all namespaces"
-	if ns != "" {
-		in = ns
-	}
-	var out []catalogEntity
-	var probs []Problem
-	firstTotal, pages, maxPages := 0, 0, 0
-	seen := map[string]bool{}
-	for offset := 0; ; {
-		// The first page's size sets the page count the total needs, plus
-		// one for a short page; beyond that the provider is not honouring
-		// offset. Providers may page smaller than catalogPageSize.
-		if pages > 0 && pages >= maxPages {
-			return nil, nil, fmt.Errorf("catalog fetch failed: %s in %s needs more pages than its total of %d allows", kind, in, firstTotal)
-		}
-		items, total, err := c.page(ctx, client, kind, ns, offset)
+	complete := true
+	for _, kind := range catalogKinds {
+		es, c, p, err := f.core.list(ctx, kind, f.namespaces)
 		if err != nil {
-			return nil, nil, err
+			return nil, false, nil, err
 		}
-		if pages == 0 {
-			firstTotal = total
-			if n := len(items); n > 0 {
-				maxPages = min((total+n-1)/n+1, catalogMaxPages)
-			}
-		} else if total != firstTotal {
-			return nil, nil, fmt.Errorf("catalog fetch failed: total of %s in %s changed while paging (%d, then %d)", kind, in, firstTotal, total)
+		for _, e := range es {
+			e.Relations = nil // not part of the document
+			out = append(out, e)
 		}
-		pages++
-		for _, e := range items {
-			switch {
-			case ns != "" && e.Metadata.Namespace != ns:
-				probs = append(probs, Problem{Source: catalogSource + ":" + e.ref(), Message: "entity outside the configured namespaces"})
-			case catalogspec.KindRefOf(e.APIVersion, e.Kind) != kind:
-				probs = append(probs, Problem{Source: catalogSource + ":" + e.ref(), Message: fmt.Sprintf("entity kind %q (%s) does not match the requested kind %q", e.Kind, e.APIVersion, kind)})
-			case seen[e.ref()]:
-				// A ref seen on an earlier page means offset is not honoured.
-				return nil, nil, fmt.Errorf("catalog fetch failed: %s in %s repeated %s while paging", kind, in, e.ref())
-			default:
-				seen[e.ref()] = true
-				out = append(out, e)
-			}
-		}
-		offset += len(items)
-		if len(items) == 0 || offset >= total {
-			break
-		}
+		complete = complete && c
+		probs = append(probs, p...)
 	}
-	return out, probs, nil
+	return out, complete, probs, nil
 }
 
-func (c *coreClient) page(ctx context.Context, client *http.Client, kind, ns string, offset int) ([]catalogEntity, int, error) {
-	q := url.Values{"kind": {kind}, "limit": {strconv.Itoa(catalogPageSize)}, "offset": {strconv.Itoa(offset)}}
-	if ns != "" {
-		q.Set("namespace", ns)
+// list returns every entity of kind in namespaces (nil = all namespaces),
+// asking for each namespace, and whether every answer was complete.
+// Entities of other namespaces, should the catalog send them, are left
+// out; one of another kind is a problem and left out. A listing that
+// repeats an entity while paging is an error.
+func (c *coreClient) list(ctx context.Context, kind string, namespaces []string) ([]catalogEntity, bool, []Problem, error) {
+	hc := &http.Client{Timeout: catalogRequestTimeout}
+	if c.client != nil {
+		hc = c.client
 	}
-	ctx, cancel := context.WithTimeout(ctx, catalogRequestTimeout)
+	cc := &catalog.Client{Core: c.base, Token: c.token, HTTP: hc}
+	asks := []string{""}
+	if namespaces != nil {
+		asks = namespaces
+	}
+	var out []catalogEntity
+	var probs []Problem
+	complete := true
+	for _, ns := range asks {
+		es, done, ps, err := c.listIn(ctx, cc, kind, ns, namespaces)
+		if err != nil {
+			return nil, false, nil, err
+		}
+		out, probs, complete = append(out, es...), append(probs, ps...), complete && done
+	}
+	return out, complete, probs, nil
+}
+
+// listIn is list for one namespace ("" for all).
+func (c *coreClient) listIn(ctx context.Context, cc *catalog.Client, kind, ns string, namespaces []string) ([]catalogEntity, bool, []Problem, error) {
+	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"/_kigumi/cap/catalog.v1/entities?"+q.Encode(), nil)
-	if err != nil {
-		return nil, 0, err
-	}
-	req.Header.Set("Authorization", "Bearer "+c.token)
-	resp, err := client.Do(req)
-	if err != nil {
-		return nil, 0, fmt.Errorf("catalog fetch failed: %w", err)
-	}
-	defer resp.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(resp.Body, maxCatalogResponse))
-	if err != nil {
-		return nil, 0, fmt.Errorf("catalog fetch failed: %w", err)
-	}
-	if resp.StatusCode != http.StatusOK {
-		var e struct {
-			Error struct {
-				Code string `json:"code"`
-			} `json:"error"`
+	var out []catalogEntity
+	var probs []Problem
+	var bad error
+	seen := map[string]bool{}
+	complete, err := cc.List(ctx, catalog.Query{Kind: kind, Namespace: ns}, "", func(raw json.RawMessage) {
+		if bad != nil {
+			return
 		}
-		json.Unmarshal(body, &e)
-		if resp.StatusCode == http.StatusNotFound && e.Error.Code == "capability_not_found" {
-			return nil, 0, errNoCatalogProvider
+		var e catalogEntity
+		if err := json.Unmarshal(raw, &e); err != nil {
+			bad = fmt.Errorf("catalog fetch failed: bad response: %w", err)
+		} else if seen[e.ref()] {
+			// A ref seen on an earlier page means offset is not honoured.
+			bad = fmt.Errorf("catalog fetch failed: %s repeated %s while paging", kind, e.ref())
 		}
-		if resp.StatusCode == http.StatusServiceUnavailable && e.Error.Code == "provider_unavailable" {
-			return nil, 0, errProviderUnavailable
+		if bad != nil {
+			cancel() // stops paging
+			return
 		}
-		return nil, 0, fmt.Errorf("catalog fetch failed: core answered %d", resp.StatusCode)
+		seen[e.ref()] = true
+		switch {
+		case namespaces != nil && !slices.Contains(namespaces, e.Metadata.Namespace):
+			// not a namespace policies are read from
+		case catalogspec.KindRefOf(e.APIVersion, e.Kind) != kind:
+			probs = append(probs, Problem{Source: catalogSource + ":" + e.ref(), Message: fmt.Sprintf("entity kind %q (%s) does not match the requested kind %q", e.Kind, e.APIVersion, kind)})
+		default:
+			out = append(out, e)
+		}
+	})
+	var ce *catalog.Error
+	switch {
+	case bad != nil:
+		return nil, false, nil, bad
+	case errors.Is(err, catalog.ErrNoCatalog):
+		// A configured catalog source without a catalog is a
+		// misconfiguration, not an empty set.
+		return nil, false, nil, errNoCatalogProvider
+	case errors.As(err, &ce) && ce.Status == http.StatusServiceUnavailable && ce.Code == "provider_unavailable":
+		return nil, false, nil, errProviderUnavailable
+	case errors.As(err, &ce):
+		return nil, false, nil, fmt.Errorf("catalog fetch failed: core answered %d", ce.Status)
+	case err != nil:
+		return nil, false, nil, fmt.Errorf("catalog fetch failed: %w", err)
 	}
-	var page struct {
-		Items []catalogEntity `json:"items"`
-		Total int             `json:"total"`
-	}
-	if err := json.Unmarshal(body, &page); err != nil {
-		return nil, 0, fmt.Errorf("catalog fetch failed: bad response: %w", err)
-	}
-	return page.Items, page.Total, nil
+	return out, complete, probs, nil
 }
 
 // catalogHash identifies a fetched set of entities, to notice catalog changes.

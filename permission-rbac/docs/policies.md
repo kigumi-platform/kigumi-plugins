@@ -114,7 +114,14 @@ unavailable` is shown in the UI and logged. It never widens access:
   every identity that is in any group, the way a deny condition that errors
   denies. Its `user:` subjects and `*` behave as usual.
 
-This problem is the only one that does not reject a reload. permission-rbac
+An incomplete catalog answer (catalog.v1 `complete: false`, such as while a
+git source still clones) may lack groups and `childOf` relations, so it is not
+used: before the first complete answer the hierarchy counts as unavailable, as
+above; after one, the last complete hierarchy stays, with the problem "the
+catalog has not read every source again yet; keeping the last complete group
+hierarchy", until the next complete answer replaces it.
+
+These group hierarchy problems are the only ones that do not reject a reload. permission-rbac
 lists `catalog.v1` as optional; with `inheritDepth` and no catalog source, add
 `requires: [catalog.v1]` too, or the first polls after startup run without the
 hierarchy.

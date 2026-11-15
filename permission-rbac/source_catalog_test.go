@@ -24,8 +24,11 @@ type fakeCatalog struct {
 	requests []string
 	headers  []http.Header
 	kindSwap bool // answer kind=policy listings with the leaked Role
-	pageSize int  // when set, serve at most this many items per page
-	srv      *httptest.Server
+	// incomplete answers complete: false, as a catalog that has not read
+	// every source yet does.
+	incomplete bool
+	pageSize   int // when set, serve at most this many items per page
+	srv        *httptest.Server
 }
 
 func newFakeCatalog(t *testing.T) *fakeCatalog {
@@ -82,13 +85,6 @@ func (f *fakeCatalog) serve(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	// A misbehaving catalog may also return entities of other namespaces.
-	for _, e := range f.entities {
-		md := e["metadata"].(map[string]any)
-		if e["leak"] == true && q.Has("namespace") && kindRefOf(e) == q.Get("kind") && md["namespace"] != q.Get("namespace") {
-			match = append(match, e)
-		}
-	}
 	offset, _ := strconv.Atoi(q.Get("offset"))
 	limit, _ := strconv.Atoi(q.Get("limit"))
 	if f.pageSize > 0 && limit > f.pageSize {
@@ -98,8 +94,10 @@ func (f *fakeCatalog) serve(w http.ResponseWriter, r *http.Request) {
 	for i := offset; i < len(match) && i < offset+limit; i++ {
 		items = append(items, match[i])
 	}
-	json.NewEncoder(w).Encode(map[string]any{"items": items, "total": len(match)})
+	json.NewEncoder(w).Encode(map[string]any{"items": items, "total": len(match), "complete": !f.incomplete})
 }
+
+func (f *fakeCatalog) setIncomplete(v bool) { f.mu.Lock(); f.incomplete = v; f.mu.Unlock() }
 
 // kindRefOf is the kind ref of an entity of the fake catalog.
 func kindRefOf(e map[string]any) string {
@@ -161,34 +159,30 @@ func TestCatalogMergedWithFiles(t *testing.T) {
 	}
 }
 
-func TestCatalogOnlyRequestsConfiguredNamespaces(t *testing.T) {
+func TestCatalogOnlyLoadsConfiguredNamespaces(t *testing.T) {
 	f := newFakeCatalog(t)
-	f.set(roleEnt("kigumi-system", "ok"), roleEnt("team-x", "sneaky"))
-	l := catLoader(f, []string{"kigumi-system"})
+	f.set(roleEnt("kigumi-system", "ok"), roleEnt("team-x", "sneaky"), roleEnt("team-y", "fine"))
+	l := catLoader(f, []string{"kigumi-system", "team-y"})
 	l.Reload(context.Background())
 	set := l.Current()
 	if set == nil {
 		t.Fatalf("problems %v", l.Problems())
 	}
-	if len(set.Roles) != 1 || set.Roles["ok"] == nil {
+	if len(set.Roles) != 2 || set.Roles["ok"] == nil || set.Roles["fine"] == nil {
 		t.Errorf("roles = %v", set.Roles)
 	}
+	// One listing per kind and configured namespace; an entity of another
+	// namespace, should the catalog send it, is left out here too.
 	reqs := f.seen()
-	if len(reqs) != 3 {
+	if len(reqs) != 6 {
 		t.Fatalf("requests = %v", reqs)
 	}
-	for _, r := range reqs {
-		if !strings.Contains(r, "namespace=kigumi-system") || !strings.Contains(r, "limit=1000") {
-			t.Errorf("request %q", r)
-		}
-	}
-	for _, k := range []string{"kind=role.rbac.kigumi&", "kind=rolebinding.rbac.kigumi&", "kind=policy.rbac.kigumi&"} {
-		found := false
-		for _, r := range reqs {
-			found = found || strings.Contains(r, k)
-		}
-		if !found {
-			t.Errorf("no request for %s: %v", k, reqs)
+	for _, k := range []string{"role.rbac.kigumi", "rolebinding.rbac.kigumi", "policy.rbac.kigumi"} {
+		for _, ns := range []string{"kigumi-system", "team-y"} {
+			want := "kind=" + k + "&limit=1000&namespace=" + ns + "&"
+			if !slices.ContainsFunc(reqs, func(r string) bool { return strings.Contains(r, want) }) {
+				t.Errorf("no request with %s: %v", want, reqs)
+			}
 		}
 	}
 }
@@ -342,24 +336,17 @@ func TestCatalogConfig(t *testing.T) {
 	}
 }
 
-func TestCatalogOutOfNamespaceEntityRejectsReload(t *testing.T) {
+func TestCatalogOtherNamespacesIgnored(t *testing.T) {
 	f := newFakeCatalog(t)
-	f.set(roleEnt("ns", "one"))
+	f.set(roleEnt("ns", "one"), roleEnt("team-x", "other"),
+		ent("RoleBinding", "team-x", "b", map[string]any{"role": "one", "subjects": []string{"user:default/mallory"}}))
 	l := catLoader(f, []string{"ns"})
 	l.Reload(context.Background())
-	first := l.Current()
-	if first == nil {
-		t.Fatal("no first load")
+	set := l.Current()
+	if set == nil || len(set.Roles) != 1 || set.Roles["one"] == nil || len(set.Bindings) != 0 {
+		t.Fatalf("set = %+v problems %v", set, l.Problems())
 	}
-	leak := roleEnt("team-x", "leaked")
-	leak["leak"] = true
-	f.set(roleEnt("ns", "one"), roleEnt("ns", "two"), leak)
-	l.Reload(context.Background())
-	if l.Current() != first {
-		t.Error("snapshot replaced")
-	}
-	p := l.Problems()
-	if len(p) != 1 || p[0].Source != "catalog:role.rbac.kigumi:team-x/leaked" || p[0].Message != "entity outside the configured namespaces" {
+	if p := l.Problems(); len(p) != 0 {
 		t.Errorf("problems = %v", p)
 	}
 }
@@ -401,32 +388,12 @@ func TestCatalogPagingIgnoringOffsetTerminates(t *testing.T) {
 		n++
 		json.NewEncoder(w).Encode(map[string]any{"items": []any{roleEnt("ns", "same")}, "total": 5000})
 	})
-	_, _, err := f.fetch(context.Background())
+	_, _, _, err := f.fetch(context.Background())
 	if err == nil {
 		t.Fatal("no error")
 	}
 	if n > 2 {
 		t.Errorf("%d requests, want at most 2", n)
-	}
-}
-
-func TestCatalogTotalChangingWhilePagingIsError(t *testing.T) {
-	f := newFakeCatalog(t)
-	f.set(roleEnt("ns", "one"))
-	l := catLoader(f, []string{"ns"})
-	l.Reload(context.Background())
-	first := l.Current()
-	var n int
-	l.catalog = rawCatalog(t, func(w http.ResponseWriter, r *http.Request) {
-		n++
-		json.NewEncoder(w).Encode(map[string]any{"items": []any{roleEnt("ns", "x"+strconv.Itoa(n))}, "total": 1500 - n})
-	})
-	l.Reload(context.Background())
-	if l.Current() != first {
-		t.Error("snapshot replaced")
-	}
-	if p := l.Problems(); len(p) != 1 || p[0].Source != "catalog" || !strings.Contains(p[0].Message, "changed while paging") {
-		t.Errorf("problems = %v", p)
 	}
 }
 
@@ -458,5 +425,119 @@ func TestCatalogProviderUnavailableBeforeFirstLoadHint(t *testing.T) {
 	want := "catalog provider not available yet; if this persists at startup, list requires: [catalog.v1] for this plugin in kigumi.yml"
 	if p := l.Problems(); len(p) != 1 || p[0].Message != want {
 		t.Errorf("problems = %v", p)
+	}
+}
+
+func TestCatalogIncompleteBeforeCompleteNotReady(t *testing.T) {
+	f := newFakeCatalog(t)
+	f.set(roleEnt("ns", "one"))
+	f.setIncomplete(true)
+	r := newRig(t)
+	r.s.core = f.client()
+	dir := t.TempDir()
+	write(t, dir+"/a.yaml", roleDoc("from-file"))
+	if err := r.s.applyConfig([]byte(`{"sources":[{"files":{"dir":"` + dir + `"}},{"catalog":{"namespaces":["ns"]}}]}`)); err != nil {
+		t.Fatal(err)
+	}
+	l := r.s.current().loader
+	want := "the catalog has not read every source yet; policies are not loaded until it has"
+	if p := l.Problems(); l.Current() != nil || len(p) != 1 || p[0].Source != "catalog" || p[0].Message != want {
+		t.Fatalf("set = %v problems = %v", l.Current(), p)
+	}
+	// Not ready: health and decisions answer 503, as before any first load,
+	// so callers fail closed rather than decide on a partial set.
+	if rec := call(r.s, "GET", "/_kigumi/health", "", testToken); rec.Code != 503 {
+		t.Errorf("health = %d", rec.Code)
+	}
+	if code, out := authorize(r, r.token(t, "user:default/alice"), `{"checks":[{"permission":"a.b"}]}`); code != 503 || codeOf(out) != "policies_unavailable" {
+		t.Errorf("authorize = %d %v", code, out)
+	}
+	// Still incomplete on the next poll: still not loaded.
+	if !l.Reload(context.Background()) || l.Current() != nil {
+		t.Error("incomplete answer loaded on a later poll")
+	}
+	// Once complete, the next poll loads.
+	f.setIncomplete(false)
+	if !l.Reload(context.Background()) || l.Current() == nil || len(l.Current().Roles) != 2 || len(l.Problems()) != 0 {
+		t.Fatalf("complete answer not loaded: %v", l.Problems())
+	}
+	if rec := call(r.s, "GET", "/_kigumi/health", "", testToken); rec.Code != 200 {
+		t.Errorf("health after complete = %d", rec.Code)
+	}
+}
+
+func TestCatalogIncompleteKeepsCompleteSet(t *testing.T) {
+	f := newFakeCatalog(t)
+	f.set(roleEnt("ns", "one"), roleEnt("ns", "two"),
+		ent("Policy", "ns", "deny", map[string]any{"rules": []any{map[string]any{"effect": "deny", "subjects": []string{"*"}, "permissions": []string{"a.b"}}}}))
+	l := catLoader(f, []string{"ns"})
+	l.Reload(context.Background())
+	first := l.Current()
+	if first == nil || len(first.Policies) != 1 {
+		t.Fatalf("no first load: %v", l.Problems())
+	}
+	want := "the catalog has not read every source again yet; keeping the policies last loaded"
+	// An incomplete answer with the same content still says so, and the
+	// next complete one clears it.
+	f.setIncomplete(true)
+	if !l.Reload(context.Background()) || l.Current() != first || len(l.Problems()) != 1 {
+		t.Fatalf("problems = %v", l.Problems())
+	}
+	f.setIncomplete(false)
+	l.Reload(context.Background())
+	if l.Current() == nil || len(l.Current().Policies) != 1 || len(l.Problems()) != 0 {
+		t.Fatalf("not recovered: %v", l.Problems())
+	}
+	first = l.Current()
+	// The catalog restarts and answers before a source: the deny rule and a
+	// role are missing, and the answer must not take them away.
+	f.set(roleEnt("ns", "one"))
+	f.setIncomplete(true)
+	if !l.Reload(context.Background()) {
+		t.Error("Reload reported no attempt")
+	}
+	if l.Current() != first {
+		t.Error("complete set replaced by an incomplete answer")
+	}
+	if p := l.Problems(); len(p) != 1 || p[0].Source != "catalog" || p[0].Message != want {
+		t.Errorf("problems = %v", p)
+	}
+	// Complete again, the new answer replaces the set and clears the problem.
+	f.setIncomplete(false)
+	if !l.Reload(context.Background()) || l.Current() == first || len(l.Current().Roles) != 1 || len(l.Current().Policies) != 0 || len(l.Problems()) != 0 {
+		t.Errorf("complete answer did not replace the set: %v", l.Problems())
+	}
+}
+
+func TestCatalogIncompleteAnyKindIsIncomplete(t *testing.T) {
+	f := rawCatalog(t, func(w http.ResponseWriter, r *http.Request) {
+		// Only the first kind's listing is incomplete.
+		json.NewEncoder(w).Encode(map[string]any{"items": []any{}, "total": 0, "complete": r.URL.Query().Get("kind") != catalogKinds[0]})
+	})
+	_, complete, _, err := f.fetch(context.Background())
+	if err != nil || complete {
+		t.Errorf("complete = %v err = %v", complete, err)
+	}
+}
+
+func TestCatalogIncompleteAnyNamespaceIsIncomplete(t *testing.T) {
+	f := rawCatalog(t, func(w http.ResponseWriter, r *http.Request) {
+		// Only the first namespace's listing is incomplete.
+		json.NewEncoder(w).Encode(map[string]any{"items": []any{}, "total": 0, "complete": r.URL.Query().Get("namespace") != "a"})
+	})
+	_, complete, _, err := f.core.list(context.Background(), catalogKinds[0], []string{"a", "b"})
+	if err != nil || complete {
+		t.Errorf("complete = %v err = %v", complete, err)
+	}
+}
+
+func TestCatalogIgnoringNamespaceFilterIsGuarded(t *testing.T) {
+	f := rawCatalog(t, func(w http.ResponseWriter, r *http.Request) {
+		// A catalog that ignores namespace= sends every namespace's.
+		json.NewEncoder(w).Encode(map[string]any{"items": []any{roleEnt("ns", "ok"), roleEnt("other", "sneaky")}, "total": 2, "complete": true})
+	})
+	es, _, _, err := f.core.list(context.Background(), "role.rbac.kigumi", []string{"ns"})
+	if err != nil || len(es) != 1 || es[0].Metadata.Name != "ok" {
+		t.Errorf("entities = %+v err = %v", es, err)
 	}
 }

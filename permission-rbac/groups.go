@@ -132,17 +132,18 @@ func (ps *PolicySet) expandInherited(tree groupTree) {
 }
 
 // groupTree lists every group of the catalog, in all namespaces, and returns
-// the hierarchy their childOf relations describe.
-func (c *coreClient) groupTree(ctx context.Context) (groupTree, error) {
-	es, probs, err := c.list(ctx, "group", "")
+// the hierarchy their childOf relations describe and whether the catalog's
+// answer was complete.
+func (c *coreClient) groupTree(ctx context.Context) (groupTree, bool, error) {
+	es, complete, probs, err := c.list(ctx, "group", nil)
 	if errors.Is(err, errNoCatalogProvider) {
-		return nil, errors.New("no catalog.v1 provider")
+		return nil, false, errors.New("no catalog.v1 provider")
 	}
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	if len(probs) > 0 {
-		return nil, fmt.Errorf("%s: %s", probs[0].Source, probs[0].Message)
+		return nil, false, fmt.Errorf("%s: %s", probs[0].Source, probs[0].Message)
 	}
 	tree := groupTree{}
 	for _, e := range es {
@@ -156,5 +157,5 @@ func (c *coreClient) groupTree(ctx context.Context) (groupTree, error) {
 	for _, cs := range tree {
 		sort.Strings(cs)
 	}
-	return tree, nil
+	return tree, complete, nil
 }

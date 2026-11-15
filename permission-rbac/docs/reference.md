@@ -37,11 +37,12 @@ catalog provider must load these kinds, of the group `rbac.kigumi`
 its `kind`, `metadata.name` (and `description`) and `spec`; problems and the UI
 show its source as `catalog:<entity ref>` with line `0`.
 
-Only the listed `namespaces` are requested (kinds `role.rbac.kigumi`,
-`rolebinding.rbac.kigumi`, `policy.rbac.kigumi`, 1000 per page; namespaces are lowercase, as in catalog.v1). An entity
-that comes back from another namespace or of another kind than requested is a
-problem (`entity outside the configured namespaces`) and rejects the reload. So
-does a listing whose total changes while paging. This restriction matters: a catalog is writable by many people, and if any
+Only entities of the listed `namespaces` are loaded (each of the kinds
+`role.rbac.kigumi`, `rolebinding.rbac.kigumi`, `policy.rbac.kigumi` is listed
+for each namespace, 1000 per page; namespaces are lowercase, as in catalog.v1);
+entities of other namespaces, should the catalog send them, are left out. An entity of another kind than requested is a
+problem and rejects the reload; so does a listing that repeats an entity while
+paging. This restriction matters: a catalog is writable by many people, and if any
 namespace counted, whoever can create a Role or RoleBinding entity anywhere
 could grant themselves access. List only namespaces that few trusted people
 can write to, such as `kigumi-system`.
@@ -59,6 +60,17 @@ in force, with the problem "catalog source configured but no catalog.v1
 provider". If the catalog is unavailable (`503`, timeout, other errors) the
 active policies stay in force and the problem is shown. Until a first full load
 succeeds, health is `503`.
+
+The catalog may answer before it has read every source (catalog.v1
+`complete: false`), such as after a restart while a git source still clones;
+policies of that source, deny rules among them, are then missing. Such an
+answer is never loaded. Before the first complete answer there are no
+policies: health, `permission.v1` and the UI answer `503`, so callers fail
+closed rather than decide on a partial set, with the problem "the catalog has
+not read every source yet; policies are not loaded until it has". After one,
+the policies last loaded stay in force, with the problem "the catalog has not
+read every source again yet; keeping the policies last loaded". The next
+complete answer loads as usual.
 
 A new config push replaces the old one: the old poll loop stops and a new loader
 starts. Health is `503` until the new loader has a policy snapshot.

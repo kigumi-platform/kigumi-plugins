@@ -104,6 +104,8 @@ config:
 
 The catalog must load the policy kinds, `Role`, `RoleBinding` and `Policy` in the group `rbac.kigumi` (`apiVersion: rbac.kigumi/v1`): `extraKindSchemas: [<this plugin>/schemas]`. Their refs carry the group, such as `rolebinding.rbac.kigumi:kigumi-system/b`, and so does a resource selector that names them: `kinds: [policy.rbac.kigumi]`. And permission-rbac needs `requires: [catalog.v1]` in `kigumi.yml`.
 
+While the catalog has not read every source (catalog.v1 `complete: false`, such as while a git source clones after a restart), its answer is never loaded: the policies last loaded stay in force, and before the first complete answer there are none, so health and `permission.v1` answer `503` and callers fail closed. See [reference](docs/reference.md#catalog-source).
+
 > [!IMPORTANT]
 > Only list namespaces that few trusted people can write to. Anyone who can create a RoleBinding there can grant themselves access.
 

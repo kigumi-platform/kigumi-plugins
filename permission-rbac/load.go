@@ -198,6 +198,9 @@ type loader struct {
 	lastCat    string // hash of the catalog entities of the last attempt
 	needGroups bool   // the last attempted set uses inheritDepth
 	lastGroups string // hash of the group hierarchy of the last attempt, or its error
+	// fullTree is the last group hierarchy from a complete catalog answer,
+	// kept while the catalog answers incompletely; nil before one.
+	fullTree groupTree
 
 	snap atomic.Pointer[snapshot]
 }
@@ -251,11 +254,25 @@ func (l *loader) logNew(old *snapshot, probs []Problem) {
 
 // groups fetches the group hierarchy. When it is unavailable the tree is nil,
 // the problem says what that means, and key names the error so a persisting
-// failure does not count as a change.
+// failure does not count as a change. An incomplete catalog answer may lack
+// groups and childOf relations, so it never replaces a complete one: the last
+// complete hierarchy stays, with a problem saying so, and before one the
+// hierarchy is unavailable.
 func (l *loader) groups(ctx context.Context) (tree groupTree, probs []Problem, key string) {
 	err := errors.New("no catalog.v1 client (KIGUMI_CORE unset)")
+	complete := false
 	if l.core != nil {
-		tree, err = l.core.groupTree(ctx)
+		tree, complete, err = l.core.groupTree(ctx)
+	}
+	if err == nil && !complete {
+		if l.fullTree != nil {
+			msg := "the catalog has not read every source again yet; keeping the last complete group hierarchy"
+			return l.fullTree, []Problem{{Source: groupsSource, Message: msg}}, "incomplete: " + l.fullTree.hash()
+		}
+		tree, err = nil, errors.New("the catalog has not read every source yet")
+	}
+	if err == nil {
+		l.fullTree = tree
 	}
 	if err != nil {
 		msg := "group hierarchy unavailable; inheritDepth is ignored and deny rules with an inheritDepth match every group member: " + err.Error()
@@ -315,8 +332,9 @@ func (l *loader) Reload(ctx context.Context) bool {
 	if l.catalog != nil {
 		// The catalog has no mtime, so it is fetched on every poll and compared.
 		var fp []Problem
+		var complete bool
 		var err error
-		catEntities, fp, err = l.catalog.fetch(ctx)
+		catEntities, complete, fp, err = l.catalog.fetch(ctx)
 		if ctx.Err() != nil {
 			return false // superseded; leave the snapshot and problems alone
 		}
@@ -327,6 +345,19 @@ func (l *loader) Reload(ctx context.Context) bool {
 			msg := err.Error()
 			if errors.Is(err, errProviderUnavailable) && l.load().set == nil {
 				msg = "catalog provider not available yet; if this persists at startup, list requires: [catalog.v1] for this plugin in kigumi.yml"
+			}
+			l.fail([]Problem{{Source: catalogSource, Message: msg}})
+			return true
+		}
+		if !complete {
+			// Policies of a source the catalog has not read yet are missing,
+			// deny rules among them: an incomplete answer never replaces the
+			// active set, and before a complete one there is none, so
+			// decisions answer 503 as before any first load.
+			l.scanned, l.lastScan = false, nil // retry on the next poll
+			msg := "the catalog has not read every source again yet; keeping the policies last loaded"
+			if l.load().set == nil {
+				msg = "the catalog has not read every source yet; policies are not loaded until it has"
 			}
 			l.fail([]Problem{{Source: catalogSource, Message: msg}})
 			return true

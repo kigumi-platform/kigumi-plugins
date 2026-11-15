@@ -324,3 +324,50 @@ spec:
 		t.Errorf("api = %s", rec.Body)
 	}
 }
+
+func TestInheritDepthIncompleteCatalog(t *testing.T) {
+	f := newFakeCatalog(t)
+	f.set(orgGroups()...)
+	f.setIncomplete(true)
+	l, _ := inheritLoader(t, f, ", inheritDepth: 1")
+	ctx := context.Background()
+	// Before a complete answer the hierarchy is unavailable: direct members
+	// only, and the set still loads, as when the catalog fails.
+	l.Reload(ctx)
+	p := l.Problems()
+	if len(p) != 1 || p[0].Source != groupsSource || !strings.Contains(p[0].Message, "group hierarchy unavailable") || !strings.Contains(p[0].Message, "not read every source yet") {
+		t.Fatalf("problems %v", p)
+	}
+	if l.Current() == nil || allowed(l.Current(), member("platform")) || !allowed(l.Current(), member("engineering")) {
+		t.Fatal("incomplete hierarchy used before a complete one")
+	}
+	// Complete: inheritance applies.
+	f.setIncomplete(false)
+	if !l.Reload(ctx) || len(l.Problems()) != 0 || !allowed(l.Current(), member("platform")) {
+		t.Fatalf("complete hierarchy not used: %v", l.Problems())
+	}
+	// Incomplete again, without platform's childOf: the last complete
+	// hierarchy stays, with a problem saying so.
+	gs := orgGroups()
+	gs[1] = groupEnt("default", "platform")
+	f.set(gs...)
+	f.setIncomplete(true)
+	if !l.Reload(ctx) {
+		t.Fatal("incomplete answer not noticed")
+	}
+	p = l.Problems()
+	if len(p) != 1 || p[0].Source != groupsSource || !strings.Contains(p[0].Message, "keeping the last complete group hierarchy") {
+		t.Errorf("problems %v", p)
+	}
+	if !allowed(l.Current(), member("platform")) {
+		t.Error("complete hierarchy replaced by an incomplete answer")
+	}
+	if l.Reload(ctx) {
+		t.Error("a persisting incomplete answer counted as a change")
+	}
+	// Complete again: the new hierarchy replaces the kept one.
+	f.setIncomplete(false)
+	if !l.Reload(ctx) || len(l.Problems()) != 0 || allowed(l.Current(), member("platform")) {
+		t.Errorf("complete hierarchy did not replace the kept one: %v", l.Problems())
+	}
+}
