@@ -83,6 +83,8 @@ func newServer(token, dataDir string) (*server, error) {
 	s.api.HandleFunc("GET /_kigumi/cap/notify-channel.v1/channel", s.handleChannel)
 	s.api.HandleFunc("POST /_kigumi/cap/notify-channel.v1/deliveries", s.handleDeliver)
 	s.api.HandleFunc("POST /_kigumi/cap/notify-channel.v1/preview", s.handlePreview)
+	s.api.HandleFunc("GET /_kigumi/cap/entity-validator.v1/kinds", s.handleValidatedKinds)
+	s.api.HandleFunc("POST /_kigumi/cap/entity-validator.v1/validate", s.handleValidate)
 	s.api.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "not_found", "no such endpoint")
 	})
@@ -410,7 +412,7 @@ func (s *server) manifest() map[string]any {
 		"version":     pluginVersion,
 		"description": "Sends groups' kigumi notifications to their Webhook entities' endpoints, signed as Standard Webhooks",
 		"title":       "Webhook notifications",
-		"provides":    []string{"notify-channel.v1"},
+		"provides":    []string{"notify-channel.v1", validatorCapability},
 		"requires":    []string{"catalog.v1"},
 		"configSchema": map[string]any{
 			"type":                 "object",

@@ -176,6 +176,27 @@ func checkFilter(where, min string, topics []string, match []matcher) error {
 	return compileMatchers(where+".match", match, policyMatcherNames)
 }
 
+// Why a route cannot be resolved; errNoDestination may be a destination
+// still to come, as in a change that adds it with the policy.
+var (
+	errNoChannel     = errors.New("no such channel")
+	errNoDestination = errors.New("no such destination")
+	errNotAllowed    = errors.New("destination not allowed")
+)
+
+// resolveError is one of those, with its own message.
+type resolveError struct {
+	kind error
+	msg  string
+}
+
+func (e *resolveError) Error() string        { return e.msg }
+func (e *resolveError) Is(target error) bool { return target == e.kind }
+
+func resolveErr(kind error, format string, a ...any) error {
+	return &resolveError{kind, fmt.Sprintf(format, a...)}
+}
+
 // resolve is the channel and destination a route goes to: a destination
 // without a namespace is in the policy's, when the channel names its
 // destinations by namespace.
@@ -183,7 +204,7 @@ func (p *policy) resolve(r *route, chs []channel) (channel, string, string, erro
 	chID, dest, _ := strings.Cut(r.To, "/")
 	ch, ok := channelByID(chs, chID)
 	if !ok {
-		return channel{}, chID, dest, fmt.Errorf("no channel %s is installed", chID)
+		return channel{}, chID, dest, resolveErr(errNoChannel, "no channel %s is installed", chID)
 	}
 	if !ch.has(dest) && !strings.Contains(dest, "/") && p.Ref != "" {
 		_, rest, _ := strings.Cut(p.Ref, ":")
@@ -194,26 +215,44 @@ func (p *policy) resolve(r *route, chs []channel) (channel, string, string, erro
 	}
 	switch {
 	case !ch.has(dest):
-		return ch, chID, dest, fmt.Errorf("channel %s has no destination %s", chID, dest)
+		return ch, chID, dest, resolveErr(errNoDestination, "channel %s has no destination %s", chID, dest)
 	case !ch.allows(dest, p.Group):
-		return ch, chID, dest, fmt.Errorf("%s may not use %s/%s: it is another group's", p.Group, chID, dest)
+		return ch, chID, dest, resolveErr(errNotAllowed, "%s may not use %s/%s: it is another group's", p.Group, chID, dest)
 	}
 	return ch, chID, dest, nil
 }
 
-// problems adds what is wrong with p's routes as the channels are now.
-func (p *policy) problems(chs []channel, email bool) {
+// routeProblem is what is wrong with one of a policy's routes.
+type routeProblem struct {
+	index int
+	to    string
+	err   error
+}
+
+func (rp routeProblem) Error() string { return "route to " + rp.to + ": " + rp.err.Error() }
+
+// routeProblems are what is wrong with p's routes as the channels are now.
+func (p *policy) routeProblems(chs []channel, email bool) []routeProblem {
+	var out []routeProblem
 	for i := range p.Routes {
 		r := &p.Routes[i]
 		if r.To == routeEmail {
 			if !email {
-				p.Problems = append(p.Problems, "route to email: no email channel is installed")
+				out = append(out, routeProblem{i, r.To, resolveErr(errNoChannel, "no email channel is installed")})
 			}
 			continue
 		}
 		if _, _, _, err := p.resolve(r, chs); err != nil {
-			p.Problems = append(p.Problems, fmt.Sprintf("route to %s: %v", r.To, err))
+			out = append(out, routeProblem{i, r.To, err})
 		}
+	}
+	return out
+}
+
+// problems adds what is wrong with p's routes as the channels are now.
+func (p *policy) problems(chs []channel, email bool) {
+	for _, rp := range p.routeProblems(chs, email) {
+		p.Problems = append(p.Problems, rp.Error())
 	}
 }
 

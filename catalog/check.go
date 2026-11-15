@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"io"
@@ -162,6 +163,34 @@ func (s *server) handleCheck(w http.ResponseWriter, r *http.Request) {
 		for _, l := range d.e.links {
 			if _, ok := at[l.target]; !ok && x.get(l.target) == nil {
 				add(d.file, d.line, "error", "spec."+l.field+" of "+d.e.Ref()+" refers to missing entity "+l.target)
+			}
+		}
+	}
+	// The rules of the plugins that own the kinds. A validator that cannot
+	// be asked fails the check: what it would have said is unknown.
+	var proposed []*Entity
+	for _, d := range docs {
+		if at[d.e.Ref()].e == d.e {
+			proposed = append(proposed, d.e)
+		}
+	}
+	if len(proposed) > 0 {
+		vs, err := s.listValidators(r.Context())
+		if err != nil {
+			add("", 0, "error", "cannot list entity validators: "+err.Error())
+		}
+		for _, v := range vs {
+			name := v.Name
+			got, err := s.runValidator(r.Context(), name, "check", proposed)
+			if err != nil {
+				add("", 0, "error", "entity validator "+name+" unavailable: "+err.Error())
+				continue
+			}
+			for _, e := range proposed {
+				d := at[e.Ref()]
+				for _, p := range got[e.Ref()] {
+					add(d.file, d.line, cmp.Or(p.Severity, "error"), p.text(e.Ref(), name))
+				}
 			}
 		}
 	}

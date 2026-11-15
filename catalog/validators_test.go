@@ -1,0 +1,160 @@
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+)
+
+const validated2 = `apiVersion: kigumi/v1
+kind: Group
+metadata: {name: dev}
+---
+apiVersion: kigumi/v1
+kind: Component
+metadata: {name: good}
+spec: {owner: dev}
+---
+apiVersion: kigumi/v1
+kind: Component
+metadata: {name: bad}
+spec: {owner: dev, lifecycle: wrong}
+`
+
+// lifecycleRule is a validator of components that says what is wrong with
+// a lifecycle of "wrong", and warns of one missing.
+func lifecycleRule(mode string, e map[string]any) []map[string]string {
+	spec, _ := e["spec"].(map[string]any)
+	switch spec["lifecycle"] {
+	case "wrong":
+		return []map[string]string{{"severity": "error", "message": "not a lifecycle", "field": "spec.lifecycle"}}
+	case nil:
+		return []map[string]string{{"severity": "warning", "message": "no lifecycle (" + mode + ")"}}
+	}
+	return nil
+}
+
+func problemsJSON(t *testing.T, s *server) string {
+	t.Helper()
+	return call(s, "GET", "/_kigumi/cap/catalog.v1/problems", "", testToken).Body.String()
+}
+
+// TestValidatorsOnLoad checks that the catalog asks each validator about
+// the entities of its kinds after a load and shows the problems against
+// them, keeps loading the entities, drops problems of entities gone, and
+// says when a validator cannot be asked.
+func TestValidatorsOnLoad(t *testing.T) {
+	s, ft := newTestServer(t)
+	c := coreOf(s)
+	v := &testValidator{kinds: []string{"component"}, check: lifecycleRule}
+	c.setValidator("lifecycles", v)
+	root := t.TempDir()
+	writeFile(t, root, "all.yaml", validated2)
+	configure(t, s, root, "")
+
+	want := testSource + `:all.yaml","line":10,"message":"component:default/bad: spec.lifecycle: not a lifecycle (lifecycles)"`
+	eventually(t, "validation", func() bool { return strings.Contains(problemsJSON(t, s), want) })
+	if b := problemsJSON(t, s); !strings.Contains(b, `"message":"warning: component:default/good: no lifecycle (load) (lifecycles)"`) {
+		t.Errorf("warning: %s", b)
+	}
+	// Problems never keep an entity out.
+	if s.index().get("component:default/bad") == nil {
+		t.Error("an entity a validator objects to is not loaded")
+	}
+	// Only the kinds it names were sent.
+	c.mu.Lock()
+	sent := fmt.Sprint(v.sent)
+	c.mu.Unlock()
+	if strings.Contains(sent, "group:") || !strings.Contains(sent, "component:default/bad") {
+		t.Errorf("sent %s", sent)
+	}
+
+	// An entity gone takes its problems with it, before the validator is
+	// asked again.
+	c.mu.Lock()
+	v.status = 503
+	c.mu.Unlock()
+	writeFile(t, root, "all.yaml", strings.Split(validated2, "---\napiVersion: kigumi/v1\nkind: Component\nmetadata: {name: bad}")[0])
+	ft.tick()
+	if b := problemsJSON(t, s); strings.Contains(b, "component:default/bad") {
+		t.Errorf("problems of an entity gone: %s", b)
+	}
+	// A validator that cannot be asked is a problem of its own.
+	eventually(t, "unavailable validator", func() bool {
+		return strings.Contains(problemsJSON(t, s), "entity validator lifecycles unavailable: 503 provider_unavailable")
+	})
+	if bad := c.bad; len(bad) > 0 {
+		t.Errorf("requests that broke the rules: %v", bad)
+	}
+}
+
+// TestValidatorsOnCheck checks that catalog.v1 check asks the validators
+// about the proposed entities, in mode check, and fails when one cannot be
+// asked.
+func TestValidatorsOnCheck(t *testing.T) {
+	s, _ := newTestServer(t)
+	c := coreOf(s)
+	v := &testValidator{kinds: []string{"component"}, check: lifecycleRule}
+	c.setValidator("lifecycles", v)
+	configure(t, s, t.TempDir(), "")
+
+	files := func() string {
+		b, _ := json.Marshal(map[string]any{"files": []map[string]string{{"name": "new.yaml", "content": validated2}}})
+		return string(b)
+	}
+	check := func() []checkProblem {
+		rec := call(s, "POST", "/_kigumi/cap/catalog.v1/check", files(), testToken)
+		var out struct{ Problems []checkProblem }
+		json.Unmarshal(rec.Body.Bytes(), &out)
+		return out.Problems
+	}
+	got := map[string]bool{}
+	for _, p := range check() {
+		got[fmt.Sprintf("%s:%d: %s: %s", p.File, p.Line, p.Severity, p.Message)] = true
+	}
+	for _, want := range []string{
+		"new.yaml:10: error: component:default/bad: spec.lifecycle: not a lifecycle (lifecycles)",
+		"new.yaml:5: warning: component:default/good: no lifecycle (check) (lifecycles)",
+	} {
+		if !got[want] {
+			t.Errorf("missing %q in %v", want, got)
+		}
+	}
+	c.mu.Lock()
+	v.status = 503
+	c.mu.Unlock()
+	if ps := check(); len(ps) == 0 || ps[len(ps)-1].Severity != "error" || !strings.Contains(ps[len(ps)-1].Message, "entity validator lifecycles unavailable") {
+		t.Errorf("unavailable validator: %v", ps)
+	}
+}
+
+// TestValidatorStarting checks that a validator still starting is not
+// reported as unavailable after a load but asked soon after, while a check
+// fails on it.
+func TestValidatorStarting(t *testing.T) {
+	soon := validateSoon
+	validateSoon = 10 * time.Millisecond
+	t.Cleanup(func() { validateSoon = soon })
+	s, _ := newTestServer(t)
+	c := coreOf(s)
+	v := &testValidator{kinds: []string{"component"}, check: lifecycleRule, starting: true}
+	c.setValidator("lifecycles", v)
+	root := t.TempDir()
+	writeFile(t, root, "all.yaml", validated2)
+	configure(t, s, root, "")
+
+	files, _ := json.Marshal(map[string]any{"files": []map[string]string{{"name": "new.yaml", "content": validated2}}})
+	if b := call(s, "POST", "/_kigumi/cap/catalog.v1/check", string(files), testToken).Body.String(); !strings.Contains(b, `"severity":"error","message":"entity validator lifecycles unavailable`) {
+		t.Errorf("check with a validator starting: %s", b)
+	}
+	time.Sleep(50 * time.Millisecond)
+	if b := problemsJSON(t, s); strings.Contains(b, "lifecycles") {
+		t.Errorf("a validator starting is reported: %s", b)
+	}
+	c.mu.Lock()
+	v.starting = false
+	c.mu.Unlock()
+	eventually(t, "validation once started", func() bool { return strings.Contains(problemsJSON(t, s), "not a lifecycle (lifecycles)") })
+}

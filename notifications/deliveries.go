@@ -38,6 +38,7 @@ const (
 	providersPath      = "/_kigumi/providers/notify-channel.v1"
 
 	channelsTTL   = time.Minute
+	channelsRetry = 5 * time.Second // when a channel could not say what it is
 	firstBackoff  = 30 * time.Second
 	maxBackoff    = time.Hour
 	workEvery     = 2 * time.Second
@@ -293,10 +294,18 @@ func (c *channelCache) all(ctx context.Context) []channel {
 	}
 	list := []channel{}
 	seen := map[string]bool{}
+	failed := false
 	for _, p := range providers.Items {
 		var ch channel
 		if _, err := c.s.coreGet(ctx, fmt.Sprintf(channelPath, p.Name), &ch); err != nil {
+			// Starting, or briefly down: what it said last stands, and it is
+			// asked again soon rather than a minute on.
 			slog.Warn("cannot ask a notification channel what it is", "plugin", p.Name, "err", err)
+			failed = true
+			if i := slices.IndexFunc(c.list, func(old channel) bool { return old.Plugin == p.Name }); i >= 0 && !seen[c.list[i].ID] {
+				seen[c.list[i].ID] = true
+				list = append(list, c.list[i])
+			}
 			continue
 		}
 		if seen[ch.ID] || (ch.Address != "email" && ch.Address != "destination") {
@@ -307,6 +316,9 @@ func (c *channelCache) all(ctx context.Context) []channel {
 		list = append(list, ch)
 	}
 	c.list, c.fetched = list, c.s.now()
+	if failed {
+		c.fetched = c.fetched.Add(channelsRetry - channelsTTL)
+	}
 	return list
 }
 

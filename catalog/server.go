@@ -56,6 +56,8 @@ type server struct {
 	pageEmpty    atomic.Pointer[string]            // entityPage.empty: hide or show extensions with nothing for an entity
 	listDefaults atomic.Pointer[map[string]string] // entity list default filters (config entityList)
 	sourcesReady atomic.Bool                       // every source listed at start has answered once
+	validated    atomic.Pointer[validated]         // what entity validators last said (see validators.go)
+	kick         chan struct{}                     // asks the validate loop to run
 
 	// core is core's local URL for capability calls; empty means permissions
 	// cannot be enforced. The npMu fields remember core's answer that nobody
@@ -242,7 +244,14 @@ func (s *server) applyConfig(raw []byte) error {
 	}
 	s.cur, s.cancel = p, cancel
 	ticks, stop := s.newTicker(c.Refresh)
-	s.wg.Add(1)
+	if s.kick == nil {
+		s.kick = make(chan struct{}, 1)
+	}
+	s.wg.Add(2)
+	go func() {
+		defer s.wg.Done()
+		s.validateLoop(ctx, s.kick)
+	}()
 	s.mu.Unlock()
 
 	go func() {
@@ -272,6 +281,7 @@ func (s *server) poll(ctx context.Context, p *poller) {
 	}
 	if idx != nil {
 		s.idx.Store(idx)
+		kickValidation(s.kick)
 	}
 	if listed {
 		s.sourcesReady.Store(true)
@@ -314,7 +324,7 @@ func (s *server) manifest() map[string]any {
 		"description": "Software catalog merged from every catalog-source.v1 provider, with a read-only UI",
 		"provides":    []string{"catalog.v1", pickerCapability},
 		"requires":    []string{"catalog-source.v1"},
-		"optional":    []string{"permission.v1", extensionCapability},
+		"optional":    []string{"permission.v1", extensionCapability, validatorCapability},
 		"mount":       "/catalog",
 		"public":      []string{"/assets/"}, // the extension loader and frame script, loaded by sandboxed frames
 		"permissions": []map[string]string{

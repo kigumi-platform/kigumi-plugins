@@ -843,3 +843,105 @@ func TestSilenceHistory(t *testing.T) {
 		t.Error("silenceHistoryDays 0 taken")
 	}
 }
+
+// TestValidatePolicies checks that the catalog learns, in review, what the
+// hub would do otherwise than a policy says: a broken policy, a second one
+// for a group, and routes that cannot send, a destination yet to come being
+// a warning in a check.
+func TestValidatePolicies(t *testing.T) {
+	g := newRig(t)
+	g.core.channels = []fakeChannel{{plugin: "notify-webhook", id: "webhook", address: "destination",
+		destinations: []string{"default/ops"}, allowed: map[string][]string{"default/ops": {"group:default/dev"}}}}
+	g.policy("dev", `{"group":"group:default/dev","routes":[{"to":"webhook/ops"}]}`)
+	if rec := g.do("GET", "/_kigumi/cap/entity-validator.v1/kinds", "", nil, nil); !strings.Contains(rec.Body.String(), `"items":["notificationpolicy.notify.kigumi"]`) {
+		t.Fatalf("kinds: %s", rec.Body)
+	}
+	ent := func(name, spec string) string {
+		return `{"apiVersion":"notify.kigumi/v1","kind":"NotificationPolicy","metadata":{"name":"` + name + `","namespace":"default"},"spec":` + spec + `}`
+	}
+	validate := func(mode string, ents ...string) map[string]string {
+		t.Helper()
+		rec := g.do("POST", "/_kigumi/cap/entity-validator.v1/validate", `{"mode":"`+mode+`","entities":[`+strings.Join(ents, ",")+`]}`, nil, nil)
+		var ans struct {
+			Items []struct {
+				Ref      string              `json:"ref"`
+				Problems []validationProblem `json:"problems"`
+			} `json:"items"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &ans); err != nil || rec.Code != 200 {
+			t.Fatalf("%d %s", rec.Code, rec.Body)
+		}
+		got := map[string]string{}
+		for _, it := range ans.Items {
+			for _, p := range it.Problems {
+				got[strings.TrimPrefix(it.Ref, policyKind+":default/")] += p.Severity + " " + p.Field + ": " + p.Message + "; "
+			}
+		}
+		return got
+	}
+	ents := []string{
+		ent("dev", `{"group":"group:default/dev","routes":[{"to":"webhook/ops"}]}`),
+		ent("dev2", `{"group":"group:default/dev"}`),
+		ent("qa", `{"group":"group:default/qa","routes":[{"to":"email"},{"to":"webhook/ops"},{"to":"webhook/new"},{"to":"pager/x"}]}`),
+		ent("broken", `{"group":"group:default/qa","match":[{"name":"recipient","op":"=","value":"x"}]}`),
+	}
+	got := validate("load", ents...)
+	for name, want := range map[string]string{
+		"dev2":   "error spec.group: group:default/dev has a notification policy already, notificationpolicy.notify.kigumi:default/dev; only one applies",
+		"qa":     "error spec.routes[0].to: no email channel is installed",
+		"broken": "error : spec.match: matcher \"recipient\"",
+	} {
+		if !strings.Contains(got[name], want) {
+			t.Errorf("%s: %q, want %q", name, got[name], want)
+		}
+	}
+	for _, want := range []string{
+		"error spec.routes[1].to: group:default/qa may not use webhook/default/ops: it is another group's",
+		"error spec.routes[2].to: channel webhook has no destination new",
+		"error spec.routes[3].to: no channel pager is installed",
+	} {
+		if !strings.Contains(got["qa"], want) {
+			t.Errorf("qa: %q, want %q", got["qa"], want)
+		}
+	}
+	if got["dev"] != "" {
+		t.Errorf("dev: %q", got["dev"])
+	}
+	// In a check, a destination the hub does not know yet may come with it.
+	if got := validate("check", ents[2]); !strings.Contains(got["qa"], "warning spec.routes[2].to: channel webhook has no destination") || !strings.Contains(got["qa"], "error spec.routes[1].to") {
+		t.Errorf("check: %q", got["qa"])
+	}
+	if rec := g.do("POST", "/_kigumi/cap/entity-validator.v1/validate", `{"mode":"later","entities":[]}`, nil, nil); rec.Code != http.StatusBadRequest {
+		t.Errorf("bad mode: %d", rec.Code)
+	}
+}
+
+// TestChannelStarting checks that a channel that cannot say what it is yet,
+// such as one still starting, is asked again within seconds, and that one
+// briefly down keeps what it said last.
+func TestChannelStarting(t *testing.T) {
+	g := newRig(t)
+	g.core.channels = []fakeChannel{{plugin: "notify-webhook", id: "webhook", address: "destination", destinations: []string{"default/ops"}, starting: true}}
+	has := func() bool { _, ok := channelByID(g.s.channels.all(context.Background()), "webhook"); return ok }
+	if has() {
+		t.Fatal("a channel still starting is listed")
+	}
+	g.core.mu.Lock()
+	g.core.channels[0].starting = false
+	g.core.mu.Unlock()
+	g.now = g.now.Add(channelsRetry - time.Second)
+	if has() {
+		t.Error("asked again sooner than channelsRetry")
+	}
+	g.now = g.now.Add(2 * time.Second)
+	if !has() {
+		t.Fatal("not asked again after channelsRetry")
+	}
+	g.core.mu.Lock()
+	g.core.channels[0].starting = true
+	g.core.mu.Unlock()
+	g.now = g.now.Add(channelsTTL)
+	if !has() {
+		t.Error("a channel briefly down lost what it said last")
+	}
+}

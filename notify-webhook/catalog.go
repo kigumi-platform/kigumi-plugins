@@ -182,11 +182,20 @@ func (s *server) coreGet(ctx context.Context, path string, v any) error {
 
 // secret reads a named secret from the secrets directory.
 func (c *config) secret(name string) (string, error) {
+	p, err := c.secretPath(name)
+	if err != nil {
+		return "", err
+	}
+	return readFile(p)
+}
+
+// secretPath is where a named secret is, in the secrets directory.
+func (c *config) secretPath(name string) (string, error) {
 	if c.SecretsDir == "" {
 		return "", errors.New("no secretsDir is configured")
 	}
 	if !secretNameRE.MatchString(name) || strings.Contains(name, "..") {
 		return "", fmt.Errorf("%q is not a secret's name", name)
 	}
-	return readFile(c.SecretsDir + "/" + name)
+	return c.SecretsDir + "/" + name, nil
 }

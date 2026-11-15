@@ -163,7 +163,7 @@ func (s *server) serveUI(w http.ResponseWriter, r *http.Request) {
 	}
 	prefix := mountPrefix(r)
 	identity := r.Header.Get("X-Kigumi-Identity") // UI requests always come through core with a user
-	v := &view{Prefix: prefix, NProbs: len(x.problems), ShowProblems: !s.enforcing()}
+	v := &view{Prefix: prefix, NProbs: len(s.problems(x)), ShowProblems: !s.enforcing()}
 
 	rest, ok := strings.CutPrefix(r.URL.Path, prefix)
 	if ok && rest == "" {
@@ -200,7 +200,7 @@ func (s *server) serveUI(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		v.ShowProblems = true
-		v.Problems = x.problems
+		v.Problems = s.problems(x)
 		render(w, http.StatusOK, "problems", v)
 	case len(segs) == 3:
 		// A user's Owned card reads what their groups own, a relation further.

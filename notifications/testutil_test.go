@@ -30,7 +30,7 @@ const (
 // protocol, the notify.v1 and inbox.v1 contracts and the plugin's own API
 // document.
 var contracts = plugintest.New(testToken).
-	Provides("notify.v1", "inbox.v1").
+	Provides("notify.v1", "inbox.v1", "entity-validator.v1").
 	API(defaultMount, openapiDoc, "/openapi.yml").
 	Config("README.md")
 
@@ -71,6 +71,9 @@ type fakeChannel struct {
 	destinations        []string
 	// allowed are the groups each destination allows; "*" when not set.
 	allowed map[string][]string
+	// starting answers what it is with 503, as core does for a provider
+	// not up yet.
+	starting bool
 }
 
 func newFakeCore(t *testing.T, pub ed25519.PublicKey) *fakeCore {
@@ -144,6 +147,11 @@ func newFakeCore(t *testing.T, pub ed25519.PublicKey) *fakeCore {
 			for _, c := range f.channels {
 				if c.plugin != plugin {
 					continue
+				}
+				if op == "channel" && c.starting {
+					w.WriteHeader(http.StatusServiceUnavailable)
+					w.Write([]byte(`{"error":{"code":"provider_unavailable","message":"x"}}`))
+					return
 				}
 				if op == "channel" {
 					dests := []map[string]any{}

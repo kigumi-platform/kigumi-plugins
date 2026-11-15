@@ -172,5 +172,5 @@ func (s *server) handleProblems(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"items": x.problems})
+	writeJSON(w, http.StatusOK, map[string]any{"items": s.problems(x)})
 }

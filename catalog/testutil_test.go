@@ -42,6 +42,97 @@ type testCore struct {
 	full       map[string]int    // 200 answers per source
 	bad        []string          // requests that broke the rules
 	hold       chan struct{}     // when set, documents calls wait for it to close
+
+	// validators are the entity-validator.v1 providers, by name, in
+	// validatorNames order.
+	validatorNames []string
+	validators     map[string]*testValidator
+}
+
+// testValidator stands in for an entity-validator.v1 provider.
+type testValidator struct {
+	kinds    []string
+	starting bool // core lists it as starting
+	status int // answers validate with this status when set
+	// check answers an entity's problems; calls are the modes it was asked in.
+	check func(mode string, e map[string]any) []map[string]string
+	calls []string
+	sent  [][]string // the refs of each validate call
+}
+
+// setValidator adds or replaces an entity-validator.v1 provider.
+func (c *testCore) setValidator(name string, v *testValidator) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.validators == nil {
+		c.validators = map[string]*testValidator{}
+	}
+	if _, ok := c.validators[name]; !ok {
+		c.validatorNames = append(c.validatorNames, name)
+	}
+	c.validators[name] = v
+}
+
+func (c *testCore) handleValidator(w http.ResponseWriter, r *http.Request) bool {
+	if r.URL.Path == "/_kigumi/providers/entity-validator.v1" {
+		items := []map[string]string{}
+		for _, n := range c.validatorNames {
+			status := "ready"
+			if c.validators[n].starting {
+				status = "starting"
+			}
+			items = append(items, map[string]string{"name": n, "status": status})
+		}
+		json.NewEncoder(w).Encode(map[string]any{"items": items})
+		return true
+	}
+	rest, ok := strings.CutPrefix(r.URL.Path, "/_kigumi/cap/entity-validator.v1@")
+	if !ok {
+		return false
+	}
+	name, op, _ := strings.Cut(rest, "/")
+	v := c.validators[name]
+	switch {
+	case v == nil:
+		w.WriteHeader(404)
+		w.Write([]byte(`{"error":{"code":"capability_not_found","message":"x"}}`))
+	case v.starting: // as core answers for a provider not up yet
+		w.WriteHeader(503)
+		w.Write([]byte(`{"error":{"code":"provider_unavailable","message":"x"}}`))
+	case op == "kinds" && r.Method == "GET":
+		json.NewEncoder(w).Encode(map[string]any{"items": v.kinds})
+	case op == "validate" && r.Method == "POST":
+		var in struct {
+			Mode     string           `json:"mode"`
+			Entities []map[string]any `json:"entities"`
+		}
+		json.NewDecoder(r.Body).Decode(&in)
+		v.calls = append(v.calls, in.Mode)
+		if v.status != 0 {
+			w.WriteHeader(v.status)
+			w.Write([]byte(`{"error":{"code":"provider_unavailable","message":"x"}}`))
+			return true
+		}
+		var refs []string
+		items := []map[string]any{}
+		for _, e := range in.Entities {
+			m, _ := e["metadata"].(map[string]any)
+			ref := strings.ToLower(fmt.Sprint(e["kind"])) + ":" + fmt.Sprint(m["namespace"]) + "/" + fmt.Sprint(m["name"])
+			if av := fmt.Sprint(e["apiVersion"]); strings.Contains(av, ".") {
+				group, _, _ := strings.Cut(av, "/")
+				ref = strings.ToLower(fmt.Sprint(e["kind"])) + "." + group + ":" + fmt.Sprint(m["namespace"]) + "/" + fmt.Sprint(m["name"])
+			}
+			refs = append(refs, ref)
+			if ps := v.check(in.Mode, e); len(ps) > 0 {
+				items = append(items, map[string]any{"ref": ref, "problems": ps})
+			}
+		}
+		v.sent = append(v.sent, refs)
+		json.NewEncoder(w).Encode(map[string]any{"items": items})
+	default:
+		w.WriteHeader(400)
+	}
+	return true
 }
 
 var (
@@ -90,8 +181,13 @@ func (c *testCore) counts(name string) (calls, full int) {
 
 func (c *testCore) handle(w http.ResponseWriter, r *http.Request) {
 	c.mu.Lock()
-	if r.Header.Get("Authorization") != "Bearer "+testToken || r.Header.Get("X-Kigumi-Identity") != "" || r.Method != "GET" {
+	validate := strings.HasPrefix(r.URL.Path, "/_kigumi/cap/entity-validator.v1@") && strings.HasSuffix(r.URL.Path, "/validate")
+	if r.Header.Get("Authorization") != "Bearer "+testToken || r.Header.Get("X-Kigumi-Identity") != "" || (r.Method != "GET" && !validate) {
 		c.bad = append(c.bad, r.Method+" "+r.URL.Path)
+	}
+	if c.handleValidator(w, r) {
+		c.mu.Unlock()
+		return
 	}
 	if r.URL.Path == "/_kigumi/providers/catalog-source.v1" {
 		defer c.mu.Unlock()

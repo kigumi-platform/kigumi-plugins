@@ -458,3 +458,52 @@ func TestProtocol(t *testing.T) {
 		t.Errorf("without a token: %d", rec.Code)
 	}
 }
+
+// TestValidate checks that the catalog learns what keeps a Webhook from
+// being used, in review: what readWebhook refuses, a URL outside
+// allowedUrls and a secret not in secretsDir.
+func TestValidate(t *testing.T) {
+	g := newRig(t)
+	if rec := g.call("GET", "/_kigumi/cap/entity-validator.v1/kinds", ""); !strings.Contains(rec.Body.String(), `"items":["webhook.notify.kigumi"]`) {
+		t.Fatalf("kinds: %s", rec.Body)
+	}
+	u := g.hook.srv.URL
+	ents := []map[string]any{
+		hook("fine", "group:default/dev", map[string]any{"url": u + "/x", "signingSecret": "dev-signing"}),
+		hook("outside", "group:default/dev", map[string]any{"url": "https://hooks.example.com/x"}),
+		hook("nosecret", "group:default/dev", map[string]any{"url": u + "/x", "signingSecret": "missing", "tokenSecret": "dev-token"}),
+		hook("slack", "group:default/dev", map[string]any{"url": "https://hooks.slack.com/services/T0/B0/xyz"}),
+	}
+	body, _ := json.Marshal(map[string]any{"mode": "check", "entities": ents})
+	rec := g.call("POST", "/_kigumi/cap/entity-validator.v1/validate", string(body))
+	var ans struct {
+		Items []struct {
+			Ref      string              `json:"ref"`
+			Problems []validationProblem `json:"problems"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &ans); err != nil || rec.Code != 200 {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+	got := map[string]string{}
+	for _, it := range ans.Items {
+		for _, p := range it.Problems {
+			got[strings.TrimPrefix(it.Ref, webhookKind+":default/")] += p.Severity + " " + p.Field + " " + p.Message + "; "
+		}
+	}
+	for name, want := range map[string]string{
+		"outside":  "spec.url hooks.example.com is not in notify-webhook's allowedUrls",
+		"nosecret": "spec.signingSecret no secret missing in notify-webhook's secretsDir",
+		"slack":    "error  spec.url: a hooks.slack.com webhook URL is its credential",
+	} {
+		if !strings.Contains(got[name], want) {
+			t.Errorf("%s: %q, want %q", name, got[name], want)
+		}
+	}
+	if got["fine"] != "" || len(got) != 3 {
+		t.Errorf("problems: %v", got)
+	}
+	if rec := g.call("POST", "/_kigumi/cap/entity-validator.v1/validate", `{"mode":"later","entities":[]}`); rec.Code != http.StatusBadRequest {
+		t.Errorf("bad mode: %d", rec.Code)
+	}
+}
