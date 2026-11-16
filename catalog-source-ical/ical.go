@@ -54,6 +54,7 @@ func periods(cal *ical.Calendar, loc *time.Location, from, to time.Time) ([]peri
 		}
 		probs = append(probs, what+": "+fmt.Sprintf(format, a...))
 	}
+	z := newZones(cal)
 	events := cal.Events()
 	// The times of recurring events that one of their own replaces.
 	moved := map[string]map[string]bool{}
@@ -62,7 +63,7 @@ func periods(cal *ical.Calendar, loc *time.Location, from, to time.Time) ([]peri
 		if rid == nil {
 			continue
 		}
-		t, err := rid.DateTime(loc)
+		t, err := z.dateTime(rid, loc)
 		if err != nil {
 			bad(e, "cannot read RECURRENCE-ID: %v", err)
 			continue
@@ -86,12 +87,12 @@ func periods(cal *ical.Calendar, loc *time.Location, from, to time.Time) ([]peri
 		allDay := isDate(start)
 		// In its own zone: TZID's, UTC, or else loc, which a recurring
 		// event keeps its time of day in.
-		t0, err := start.DateTime(loc)
+		t0, err := z.dateTime(start, loc)
 		if err != nil {
 			bad(e, "cannot read its start: %v", err)
 			continue
 		}
-		days, dur, err := length(e, allDay, t0, loc)
+		days, dur, err := length(z, e, allDay, t0, loc)
 		if err != nil {
 			bad(e, "cannot read its end: %v", err)
 			continue
@@ -112,7 +113,7 @@ func periods(cal *ical.Calendar, loc *time.Location, from, to time.Time) ([]peri
 			}
 			continue
 		}
-		set, err := recurrence(e, t0, loc)
+		set, err := recurrence(z, e, t0, loc)
 		if err != nil {
 			bad(e, "cannot read when it recurs: %v", err)
 			continue
@@ -152,9 +153,9 @@ func periods(cal *ical.Calendar, loc *time.Location, from, to time.Time) ([]peri
 // length answers how long an event is: in days for an all-day one, else
 // in time. Without DTEND or DURATION, an all-day event is one day and
 // another an instant (RFC 5545 3.6.1).
-func length(e ical.Event, allDay bool, start time.Time, loc *time.Location) (int, time.Duration, error) {
+func length(z *zones, e ical.Event, allDay bool, start time.Time, loc *time.Location) (int, time.Duration, error) {
 	if end := e.Props.Get(ical.PropDateTimeEnd); end != nil {
-		t, err := end.DateTime(loc)
+		t, err := z.dateTime(end, loc)
 		if err != nil {
 			return 0, 0, err
 		}
@@ -183,7 +184,7 @@ func length(e ical.Event, allDay bool, start time.Time, loc *time.Location) (int
 
 // recurrence answers when a recurring event happens, from its RRULE, RDATE
 // and EXDATE, each of which may list several times.
-func recurrence(e ical.Event, start time.Time, loc *time.Location) (*rrule.Set, error) {
+func recurrence(z *zones, e ical.Event, start time.Time, loc *time.Location) (*rrule.Set, error) {
 	set := &rrule.Set{}
 	if p := e.Props.Get(ical.PropRecurrenceRule); p != nil {
 		opt, err := rrule.StrToROptionInLocation(p.Value, start.Location())
@@ -205,7 +206,7 @@ func recurrence(e ical.Event, start time.Time, loc *time.Location) (*rrule.Set, 
 			for _, v := range strings.Split(p.Value, ",") {
 				one := p
 				one.Value = strings.TrimSpace(v)
-				t, err := one.DateTime(loc)
+				t, err := z.dateTime(&one, loc)
 				if err != nil {
 					return nil, fmt.Errorf("%s: %v", name, err)
 				}

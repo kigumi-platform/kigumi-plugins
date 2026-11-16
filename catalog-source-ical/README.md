@@ -76,7 +76,18 @@ A `Schedule` holds at most 2000 periods. A feed with more events in its window k
 - The event's `SUMMARY` is the period's title.
 - The window moves with today, so periods that have ended drop out and new ones appear.
 
-An event whose time zone Go does not know, such as a Windows zone name (`Tokyo Standard Time`) in some Exchange feeds, is left out with a problem.
+## Time zones
+
+An event's `TZID` is read the way Python's icalendar and Mozilla's calendar code read it:
+
+1. An IANA name, such as `Asia/Tokyo`.
+2. A Windows time zone ID or display name, as Exchange and Outlook write them, such as `Tokyo Standard Time` or `(UTC+09:00) Osaka, Sapporo, Tokyo`, by the [CLDR](https://cldr.unicode.org/) table.
+3. An IANA name after a prefix, such as `/mozilla.org/20050126_1/Europe/Berlin`.
+4. The feed's own `VTIMEZONE` for it, which RFC 5545 requires for every `TZID`: its `X-LIC-LOCATION` when that is an IANA name, else its rules, summer time included.
+
+Abbreviations such as `JST` are not guessed, as many name several zones (`IST`, `CST`): a feed that writes `TZID:JST` defines it in its `VTIMEZONE`, and that is used. An event whose zone none of these finds is left out with a problem.
+
+To update the Windows table, change `cldrRelease` in `windowszones_gen.go` and run `go generate`.
 
 ## Precedence
 
