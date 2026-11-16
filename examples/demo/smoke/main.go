@@ -245,11 +245,11 @@ func apiTokens(alice, bob, guest *user) {
 		}
 		return strings.Join(out, ",")
 	}
-	if got := menu(bob); got != "account:/tokens/" {
-		fail(bob, http.MethodGet, "/_kigumi/me", "menu "+got+", want account:/tokens/")
+	if want := "account:/notifications/,account:/tokens/,account:/tokens/accounts"; menu(bob) != want {
+		fail(bob, http.MethodGet, "/_kigumi/me", "menu "+menu(bob)+", want "+want)
 	}
-	if got := menu(alice); got != "account:/tokens/,admin:/tokens/all" {
-		fail(alice, http.MethodGet, "/_kigumi/me", "menu "+got+", want account:/tokens/,admin:/tokens/all")
+	if want := "account:/notifications/,account:/tokens/,account:/tokens/accounts,admin:/notifications/admin/deliveries,admin:/tokens/all"; menu(alice) != want {
+		fail(alice, http.MethodGet, "/_kigumi/me", "menu "+menu(alice)+", want "+want)
 	}
 	bob.get("/tokens/")
 	bob.get("/tokens/assets/tokens.js")
@@ -387,7 +387,7 @@ func apiTokens(alice, bob, guest *user) {
 	var list struct {
 		Items []token `json:"items"`
 	}
-	if bob.getJSON("/api/tokens/tokens", &list) && (len(list.Items) == 0 || list.Items[0].ID != made.Item.ID || list.Items[0].LastUsed == nil) {
+	if bob.getJSON("/api/tokens/tokens", &list) && !slices.ContainsFunc(list.Items, func(t token) bool { return t.ID == made.Item.ID && t.LastUsed != nil }) {
 		fail(bob, http.MethodGet, "/api/tokens/tokens", "the token is not listed as used")
 	}
 	bob.get("/api/tokens/tokens?all=true", http.StatusForbidden)
