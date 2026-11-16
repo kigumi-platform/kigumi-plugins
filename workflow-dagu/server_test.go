@@ -244,6 +244,9 @@ func TestDescribe(t *testing.T) {
 	if len(ans.Fields) != 5 || ans.Fields[0].Name != "NAME" || !ans.CanStart {
 		t.Errorf("%+v", ans)
 	}
+	if b := rec.Body.String(); !strings.Contains(b, `"engine":{"href":"https://dagu.example.com/dags/create-service","title":"Dagu"}`) {
+		t.Errorf("engine: %s", b)
+	}
 	wd.allow = false
 	if b := wd.call("GET", describePath, "").Body.String(); !strings.Contains(b, `"canStart":false`) {
 		t.Errorf("denied: %s", b)
@@ -638,7 +641,7 @@ func TestDescribeTriggers(t *testing.T) {
 		 {"kind": "at", "at": "2026-12-01T09:00:00+09:00"}], "upcomingRuns": ` + upcoming + extra + `}` + top + `}`
 	}
 	wd.dag = dag("", "")
-	want := map[string]any{"id": "schedule", "type": "cron", "title": "Dagu schedule", "canSuspend": true,
+	want := map[string]any{"id": "schedule", "type": "cron", "title": "Schedule", "canSuspend": true,
 		"description": "0 9 * * 1 fires on the business days of calendar jp. Once at 2026-12-01T09:00:00+09:00.",
 		"crons":       []any{"0 2 * * *", "0 9 * * 1"}, "timezone": "Asia/Tokyo", "suspended": false,
 		"upcoming": []any{"2026-11-17T02:00:00+09:00", "2026-11-18T02:00:00+09:00", "2026-11-19T02:00:00+09:00",

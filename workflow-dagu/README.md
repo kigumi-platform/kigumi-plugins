@@ -8,6 +8,7 @@ Runs kigumi workflows on [Dagu](https://github.com/dagucloud/dagu). People start
 - **Validation before start:** values are checked before Dagu gets them, and Dagu checks them again.
 - **Labels on every run,** from the workflow and from admin config, so [catalog-dagu](../catalog-dagu/README.md) shows each run on the right entity.
 - **Permission checked** on every start.
+- **Engine named:** the workflow's page says it runs on Dagu, linked to the DAG in Dagu (`externalUrl`).
 - **Schedule shown, paused and resumed:** a DAG's `schedule` is the workflow's trigger, with its crons, zone, whether it is suspended and its next runs as Dagu works them out. One-off and calendar entries are told in words. Who may pauses and resumes it from the workflow's page, which suspends the DAG in Dagu, as Dagu's own suspend does; the DAG file keeps the schedule. Change the schedule itself in the DAG file.
 - **Notifications of finished runs** to who started them and the Workflow's team, through [notifications](../notifications/README.md).
 

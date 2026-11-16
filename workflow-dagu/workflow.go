@@ -190,7 +190,8 @@ func (s *server) handleDescribe(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	may, err := s.mayStart(r.Context(), c)
-	ans := map[string]any{"fields": formFields(d.fields), "canStart": may && err == nil}
+	ans := map[string]any{"fields": formFields(d.fields), "canStart": may && err == nil,
+		"engine": map[string]string{"title": "Dagu", "href": c.cfg.ExternalURL + "/dags/" + url.PathEscape(c.dag)}}
 	if t := d.trigger(); t != nil {
 		manage, err := s.may(r.Context(), c, permTriggerManage)
 		t.CanSuspend = manage && err == nil
@@ -255,7 +256,7 @@ func (d *described) trigger() *trigger {
 	if len(a.DAG.Schedule) == 0 {
 		return nil
 	}
-	t := &trigger{ID: scheduleTrigger, Type: "cron", Title: "Dagu schedule", Suspended: a.Suspended || a.DAG.UpcomingRunsHold == "suspended"}
+	t := &trigger{ID: scheduleTrigger, Type: "cron", Title: "Schedule", Suspended: a.Suspended || a.DAG.UpcomingRunsHold == "suspended"}
 	var notes []string
 	for _, e := range a.DAG.Schedule {
 		switch {
