@@ -264,7 +264,7 @@ optional-chaining forms above, which yield a value instead of an error.
 |---|---|---|
 | `plugin.access` | type `plugin`, ref = plugin name | core, before serving a plugin |
 | `catalog.entity.read` | type `catalog-entity`, ref = entity ref, attributes = the full entity | catalog plugins |
-| `catalog.problems.read` | none | catalog plugins, for the problems endpoint and page |
+| `catalog.problems.read` | none | catalog plugins: every problem; without it, the problems of the entities the user may read |
 | `permission.policy.read` | none | this plugin's UI and API |
 
 Plugins also declare the permissions they check in their manifests; the UI

@@ -190,7 +190,7 @@ func TestCatalogExampleLoads(t *testing.T) {
 func TestDemoGuestPolicies(t *testing.T) {
 	var docs []any
 	var probs []Problem
-	for _, f := range []string{"examples/policies/starter.yaml", "../examples/demo/policies/guests.yaml", "../examples/demo/policies/problems.yaml"} {
+	for _, f := range []string{"examples/policies/starter.yaml", "../examples/demo/policies/guests.yaml"} {
 		data, err := os.ReadFile(f)
 		if err != nil {
 			t.Fatal(err)
@@ -235,7 +235,8 @@ func TestDemoGuestPolicies(t *testing.T) {
 		{"dev opens the catalog", bob, plugin("catalog"), true},
 		{"dev reads a resource", bob, entity("resource:default/payments-db"), true},
 		{"dev reads a user", bob, entity("user:default/alice"), true},
-		{"dev reads problems", bob, Check{Permission: "catalog.problems.read"}, true},
+		{"dev reads every problem", bob, Check{Permission: "catalog.problems.read"}, false}, // only their entities'
+
 	}
 	for _, tc := range cases {
 		if got := ps.Decide(tc.id, tc.check, nil); got.Allow != tc.allow {

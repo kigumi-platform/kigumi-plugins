@@ -54,7 +54,7 @@ func TestValidatorsOnLoad(t *testing.T) {
 	writeFile(t, root, "all.yaml", validated2)
 	configure(t, s, root, "")
 
-	want := testSource + `:all.yaml","line":10,"message":"component:default/bad: spec.lifecycle: not a lifecycle (lifecycles)"`
+	want := testSource + `:all.yaml","line":10,"message":"component:default/bad: spec.lifecycle: not a lifecycle (lifecycles)","entity":"component:default/bad"`
 	eventually(t, "validation", func() bool { return strings.Contains(problemsJSON(t, s), want) })
 	if b := problemsJSON(t, s); !strings.Contains(b, `"message":"warning: component:default/good: no lifecycle (load) (lifecycles)"`) {
 		t.Errorf("warning: %s", b)

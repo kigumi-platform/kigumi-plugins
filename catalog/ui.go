@@ -93,9 +93,10 @@ type personView struct {
 type view struct {
 	Prefix   string
 	Problems []Problem
-	NProbs   int
-	// ShowProblems is false when the user may not read problems.
-	ShowProblems bool
+	// NProbs is how many problems the user may see, on the list.
+	NProbs int
+	// EntityProblems are the problems of the entity of the page.
+	EntityProblems []Problem
 	// Complete is false while the catalog has not read every source, so
 	// an entity may be missing that is not.
 	Complete bool
@@ -171,7 +172,7 @@ func (s *server) serveUI(w http.ResponseWriter, r *http.Request) {
 	}
 	prefix := mountPrefix(r)
 	identity := r.Header.Get("X-Kigumi-Identity") // UI requests always come through core with a user
-	v := &view{Prefix: prefix, NProbs: len(s.problems(x)), ShowProblems: !s.enforcing(), Complete: x.complete}
+	v := &view{Prefix: prefix, Complete: x.complete}
 
 	rest, ok := strings.CutPrefix(r.URL.Path, prefix)
 	if ok && rest == "" {
@@ -198,17 +199,12 @@ func (s *server) serveUI(w http.ResponseWriter, r *http.Request) {
 		h.Set("Cache-Control", "no-cache")
 		w.Write(webAssets[rest])
 	case rest == "/problems":
-		ok, err := s.allowed(r.Context(), identity, permProblemsRead)
+		ps, err := s.visibleProblems(r.Context(), identity, x)
 		if err != nil {
 			render(w, http.StatusServiceUnavailable, "unavailable", v)
 			return
 		}
-		if !ok {
-			render(w, http.StatusForbidden, "forbidden", v)
-			return
-		}
-		v.ShowProblems = true
-		v.Problems = s.problems(x)
+		v.Problems = ps
 		render(w, http.StatusOK, "problems", v)
 	case len(segs) == 3:
 		// A user's Owned card reads what their groups own, a relation further.
@@ -387,7 +383,6 @@ func (s *server) uiEntity(w http.ResponseWriter, r *http.Request, x *index, v *v
 		render(w, http.StatusServiceUnavailable, "unavailable", v)
 		return nil
 	}
-	v.ShowProblems = rs.allows(permProblemsRead)
 	v.reads = rs
 	if e != nil && !rs.can(e) && findable {
 		if err := s.discover(r.Context(), identity, rs, []*Entity{e}); err != nil {
@@ -419,6 +414,11 @@ func (s *server) uiEntity(w http.ResponseWriter, r *http.Request, x *index, v *v
 		return nil
 	}
 	v.Entity = rs.redact(x, e)
+	for _, p := range s.problems(x) {
+		if p.Entity == e.Ref() {
+			v.EntityProblems = append(v.EntityProblems, p)
+		}
+	}
 	return v.Entity
 }
 
@@ -604,7 +604,7 @@ func (s *server) listPage(w http.ResponseWriter, r *http.Request, x *index, v *v
 		render(w, http.StatusServiceUnavailable, "unavailable", v)
 		return
 	}
-	v.ShowProblems = rs.allows(permProblemsRead)
+	v.NProbs = len(problemsFor(s.problems(x), x, rs))
 	// What the user may only find shows too, as stubs: asked about at once.
 	var hidden, found []*Entity
 	if rs.enforced {

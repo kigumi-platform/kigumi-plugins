@@ -35,14 +35,7 @@ var validateSoon = 5 * time.Second
 
 // validated is what the validators last said of the catalog's entities.
 type validated struct {
-	problems []refProblem
-}
-
-// refProblem is a problem with the entity it is about, to drop it once the
-// entity is gone; "" for one about no entity.
-type refProblem struct {
-	Problem
-	ref string
+	problems []Problem
 }
 
 // validatorProblem is one problem a validator reports.
@@ -79,8 +72,8 @@ func (s *server) problems(x *index) []Problem {
 	}
 	out := slices.Clip(x.problems)
 	for _, p := range v.problems {
-		if p.ref == "" || x.byRef[p.ref] != nil {
-			out = append(out, p.Problem)
+		if p.Entity == "" || x.byRef[p.Entity] != nil {
+			out = append(out, p)
 		}
 	}
 	return out
@@ -114,11 +107,11 @@ func (s *server) validateLoop(ctx context.Context, kick <-chan struct{}) {
 
 // validateIndex asks every validator about the entities of its kinds. One
 // still starting is left for a moment later (starting), not reported.
-func (s *server) validateIndex(ctx context.Context, x *index) (out []refProblem, starting bool) {
+func (s *server) validateIndex(ctx context.Context, x *index) (out []Problem, starting bool) {
 	vs, err := s.listValidators(ctx)
 	if err != nil {
 		slog.WarnContext(ctx, "cannot list entity validators", "err", err)
-		return []refProblem{{Problem: Problem{Message: "cannot list entity validators: " + err.Error()}}}, false
+		return []Problem{{Message: "cannot list entity validators: " + err.Error()}}, false
 	}
 	for _, v := range vs {
 		name := v.Name
@@ -129,12 +122,12 @@ func (s *server) validateIndex(ctx context.Context, x *index) (out []refProblem,
 		got, err := s.runValidator(ctx, name, "load", x.entities)
 		if err != nil {
 			slog.WarnContext(ctx, "entity validator unavailable", "validator", name, "err", err)
-			out = append(out, refProblem{Problem: Problem{Message: "entity validator " + name + " unavailable: " + err.Error()}})
+			out = append(out, Problem{Message: "entity validator " + name + " unavailable: " + err.Error()})
 			continue
 		}
 		for _, e := range x.entities {
 			for _, p := range got[e.Ref()] {
-				out = append(out, refProblem{Problem{e.Source, e.Line, p.problemText(e.Ref(), name)}, e.Ref()})
+				out = append(out, Problem{e.Source, e.Line, p.problemText(e.Ref(), name), e.Ref()})
 			}
 		}
 	}

@@ -16,10 +16,14 @@ import (
 // Problem is a document or entity that could not be loaded cleanly, or a
 // source that could not be read. Source is "<plugin>:<location>" for a
 // document, the plugin name for a whole source, or empty for the catalog.
+//
+// Entity is the ref of the loaded entity it is about, empty for a problem no
+// entity came from; who may read the entity may see the problem.
 type Problem struct {
 	Source  string `json:"source"`
 	Line    int    `json:"line"`
 	Message string `json:"message"`
+	Entity  string `json:"entity,omitempty"`
 }
 
 // index is an immutable snapshot of the catalog. A new one is built on every
@@ -65,7 +69,7 @@ func buildIndex(ents []*Entity, probs []Problem) *index {
 		case e.precedence > first.precedence:
 			x.entities[at[ref]] = e
 		case e.precedence == first.precedence:
-			probs = append(probs, Problem{e.Source, e.Line, "duplicate entity " + ref + ", already defined in " + first.Source + ":" + itoa(first.Line)})
+			probs = append(probs, Problem{e.Source, e.Line, "duplicate entity " + ref + ", already defined in " + first.Source + ":" + itoa(first.Line), ref})
 			continue
 		default:
 			continue
@@ -73,6 +77,16 @@ func buildIndex(ents []*Entity, probs []Problem) *index {
 		x.byRef[ref] = e
 	}
 	x.addRelations(&probs)
+	// A problem at the place an entity was loaded from is about it.
+	from := map[string]string{}
+	for _, e := range x.entities {
+		from[e.Source+"\x00"+itoa(e.Line)] = e.Ref()
+	}
+	for i, p := range probs {
+		if p.Entity == "" {
+			probs[i].Entity = from[p.Source+"\x00"+itoa(p.Line)]
+		}
+	}
 	sort.Slice(x.entities, func(i, j int) bool {
 		a, b := x.entities[i], x.entities[j]
 		if a.Kind != b.Kind {
@@ -111,7 +125,7 @@ func (x *index) addRelations(probs *[]Problem) {
 			e.Relations = append(e.Relations, Relation{l.fwd, l.target})
 			t := x.byRef[l.target]
 			if t == nil {
-				*probs = append(*probs, Problem{e.Source, e.Line, "spec." + l.field + " of " + e.Ref() + " refers to missing entity " + l.target})
+				*probs = append(*probs, Problem{e.Source, e.Line, "spec." + l.field + " of " + e.Ref() + " refers to missing entity " + l.target, e.Ref()})
 				continue
 			}
 			t.Relations = append(t.Relations, Relation{l.rev, e.Ref()})

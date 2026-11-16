@@ -171,16 +171,10 @@ func (s *server) handleProblems(w http.ResponseWriter, r *http.Request) {
 	if x == nil {
 		return
 	}
-	if id := callerIdentity(r); id != "" {
-		ok, err := s.allowed(r.Context(), id, permProblemsRead)
-		if err != nil {
-			permissionUnavailable(w)
-			return
-		}
-		if !ok {
-			writeError(w, http.StatusForbidden, "forbidden", "not allowed to read problems")
-			return
-		}
+	ps, err := s.visibleProblems(r.Context(), callerIdentity(r), x)
+	if err != nil {
+		permissionUnavailable(w)
+		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"items": s.problems(x)})
+	writeJSON(w, http.StatusOK, map[string]any{"items": ps})
 }

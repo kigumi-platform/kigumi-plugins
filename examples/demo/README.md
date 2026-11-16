@@ -23,7 +23,7 @@ Sign in on the sign-in page with any of these:
 | User | Password | Signs in with | Group | Can |
 |---|---|---|---|---|
 | `alice` | `alicepass` | Username and password | admins | Everything, including the Permissions page and restricted components |
-| `bob` | `bobpass1` | Username and password | dev | What dev owns, the directory and what is shared; the rest of the catalog only found (Limited). Problems, start and stop workflows |
+| `bob` | `bobpass1` | Username and password | dev | What dev owns, the directory and what is shared; the rest of the catalog only found (Limited). The problems of what he reads, start and stop workflows |
 | `carol@example.com` | `carolpass` | Sign in with Dex (single sign-on) | dev | Same as bob |
 | Guest | none | Continue as guest | guest | Home, and kigumi's own docs and API docs |
 

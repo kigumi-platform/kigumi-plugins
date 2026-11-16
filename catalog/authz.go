@@ -358,3 +358,42 @@ func (s *server) allowed(ctx context.Context, identity, permission string) (bool
 	}
 	return !enforced || allow[0], nil
 }
+
+// visibleProblems is what of the catalog's problems the user whose identity
+// this is may see, as problemsFor; every one for a call without a user.
+func (s *server) visibleProblems(ctx context.Context, identity string, x *index) ([]Problem, error) {
+	all := s.problems(x)
+	if identity == "" {
+		return all, nil
+	}
+	var about []*Entity
+	seen := map[string]bool{}
+	for _, p := range all {
+		if e := x.get(p.Entity); e != nil && !seen[p.Entity] {
+			seen[p.Entity] = true
+			about = append(about, e)
+		}
+	}
+	rs, err := s.readable(ctx, identity, x, about, "", permProblemsRead)
+	if err != nil {
+		return nil, err
+	}
+	return problemsFor(all, x, rs), nil
+}
+
+// problemsFor is what of ps rs lets the user see: every one with
+// catalog.problems.read, else those about entities they may read, as they
+// see the entities. A problem about no entity, such as a file that cannot
+// be read or a source that is down, needs catalog.problems.read.
+func problemsFor(ps []Problem, x *index, rs *readSet) []Problem {
+	if rs.allows(permProblemsRead) {
+		return ps
+	}
+	out := []Problem{}
+	for _, p := range ps {
+		if e := x.get(p.Entity); e != nil && rs.can(e) {
+			out = append(out, p)
+		}
+	}
+	return out
+}

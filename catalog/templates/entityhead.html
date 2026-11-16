@@ -20,6 +20,9 @@
 <script type="module" src="{{$.Prefix}}/assets/source.js"></script>
 {{if .Metadata.Description}}<p>{{.Metadata.Description}}</p>{{end}}
 {{with $.Tone.Banner}}<p class="k-banner{{with $.Tone.Tone}} k-tone-{{.}}{{end}}" role="note">{{.}}</p>
+{{end}}{{with $.EntityProblems}}<details class="k-banner k-tone-warning entity-problems"><summary>⚠ {{len .}} {{if eq (len .) 1}}problem{{else}}problems{{end}} loading this entity</summary>
+<ul>{{range .}}<li>{{.Message}}{{if .Line}} <span class="k-muted">({{.Source}}, line {{.Line}})</span>{{end}}</li>
+{{end}}</ul></details>
 {{end}}<nav class="k-tabs{{with $.Tone.Tone}} k-tone-{{.}}{{end}}" aria-label="Entity">
 <a href="{{$.Href .}}"{{if eq $.Tab ""}} aria-current="page"{{end}}>Overview</a>
 {{range $.Tabs}}<a href="{{$.TabHref $.Entity .}}"{{if eq $.Tab .Ref}} aria-current="page"{{end}}>{{.Title}}</a>

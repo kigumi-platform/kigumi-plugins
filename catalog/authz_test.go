@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -319,27 +320,61 @@ func TestAuthzChunking(t *testing.T) {
 	}
 }
 
-func TestAuthzProblemsNeedPermission(t *testing.T) {
-	s, f := authzServer(t, authzFixture, "")
+// Problems are seen as the entities they are about: all with
+// catalog.problems.read, else those of entities the user may read; one about
+// no entity needs the permission.
+func TestAuthzProblemsVisibility(t *testing.T) {
+	doc := authzFixture + "---\napiVersion: kigumi/v1\nkind: Group\nmetadata: {name: g5}\nspec: {parent: nope}\n---\nnot: an entity\n"
+	s, f := authzServer(t, doc, "")
+	problems := func() []Problem {
+		t.Helper()
+		rec := userCall(s, "/_kigumi/cap/catalog.v1/problems")
+		var out struct{ Items []Problem }
+		if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &out) != nil {
+			t.Fatalf("%d %s", rec.Code, rec.Body)
+		}
+		return out.Items
+	}
+	if ps := problems(); len(ps) != 3 {
+		t.Fatalf("with catalog.problems.read: %+v", ps)
+	}
 	f.deny = func(c map[string]any) bool { return c["permission"] == "catalog.problems.read" }
-	rec := userCall(s, "/_kigumi/cap/catalog.v1/problems")
-	if rec.Code != 403 {
-		t.Fatalf("%d %s", rec.Code, rec.Body)
+	ps := problems()
+	if len(ps) != 1 || ps[0].Entity != "group:default/g5" || !strings.Contains(ps[0].Message, "nope") {
+		t.Fatalf("an entity's problems: %+v", ps)
 	}
-	if rec := get(s, "/catalog/problems", userHdr, "a.b.c"); rec.Code != 403 {
-		t.Fatalf("ui %d", rec.Code)
+	body := get(s, "/catalog/problems", userHdr, "a.b.c").Body.String()
+	if !strings.Contains(body, "nope") || strings.Contains(body, "missing apiVersion") {
+		t.Errorf("page: %s", body)
 	}
-	f.deny = nil
-	if rec := userCall(s, "/_kigumi/cap/catalog.v1/problems"); rec.Code != 200 {
-		t.Fatal(rec.Code)
+	f.deny = func(c map[string]any) bool {
+		return c["permission"] == "catalog.problems.read" || refOf(c) == "group:default/g5"
 	}
-	if rec := get(s, "/catalog/problems", userHdr, "a.b.c"); rec.Code != 200 {
-		t.Fatal(rec.Code)
+	if ps := problems(); len(ps) != 0 {
+		t.Fatalf("an unreadable entity's problems: %+v", ps)
+	}
+	if rec := get(s, "/catalog/problems", userHdr, "a.b.c"); rec.Code != 200 || strings.Contains(rec.Body.String(), "nope") {
+		t.Errorf("page %d", rec.Code)
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if f.perms[0] != "catalog.problems.read" {
+	if !slices.Contains(f.perms, "catalog.problems.read") {
 		t.Fatal(f.perms)
+	}
+}
+
+// An entity's page shows its problems.
+func TestEntityProblemsBanner(t *testing.T) {
+	doc := authzFixture + "---\napiVersion: kigumi/v1\nkind: Group\nmetadata: {name: g5}\nspec: {parent: nope}\n"
+	s, f := authzServer(t, doc, "")
+	f.deny = func(c map[string]any) bool { return c["permission"] == "catalog.problems.read" }
+	for _, p := range []string{"/catalog/group/default/g5", "/catalog/group/default/g5/relations"} {
+		if b := get(s, p, userHdr, "a.b.c").Body.String(); !strings.Contains(b, "1 problem loading this entity") || !strings.Contains(b, "refers to missing entity group:default/nope") {
+			t.Errorf("%s: no banner", p)
+		}
+	}
+	if b := get(s, "/catalog/group/default/g1", userHdr, "a.b.c").Body.String(); strings.Contains(b, "loading this entity") {
+		t.Error("banner on an entity without problems")
 	}
 }
 
@@ -639,7 +674,15 @@ func TestAuthzUIProblemsLinkNeedsPermission(t *testing.T) {
 			t.Fatalf("%s links to problems", p)
 		}
 	}
+	// Without catalog.problems.read, the problems of entities the user may
+	// read count.
 	f.deny = func(c map[string]any) bool { return c["permission"] == "catalog.problems.read" }
+	if !strings.Contains(get(s, "/catalog/", userHdr, "a.b.c").Body.String(), link) {
+		t.Fatal("link missing for the problems of a readable entity")
+	}
+	f.deny = func(c map[string]any) bool {
+		return c["permission"] == "catalog.problems.read" || refOf(c) == "group:default/g5"
+	}
 	if strings.Contains(get(s, "/catalog/", userHdr, "a.b.c").Body.String(), "/catalog/problems") {
 		t.Fatal("link shown when denied")
 	}

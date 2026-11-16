@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -95,6 +96,10 @@ func TestDuplicateAcrossSourcesFirstSourceWins(t *testing.T) {
 	got := problemTexts(x)
 	if len(got) != 1 || got[0] != "second:a.yaml:2 duplicate entity group:default/dup, already defined in first:z.yaml:1" {
 		t.Fatalf("%v", got)
+	}
+	// The duplicate is a problem of the entity that won.
+	if p := x.problems[0]; p.Entity != "group:default/dup" {
+		t.Errorf("entity %q", p.Entity)
 	}
 }
 
@@ -327,7 +332,7 @@ func TestDocumentsKeepYAMLTypes(t *testing.T) {
 	  {"location":"c.yaml","line":1,"document":{"apiVersion":"kigumi/v1","kind":"Group","metadata":{"name":["x"]}}}
 	],"problems":[{"location":"d.yaml","line":2,"message":"invalid YAML: bad"}]}`
 	docs, probs, err := parseDocuments("src", []byte(raw))
-	if err != nil || len(docs) != 3 || len(probs) != 1 || probs[0] != (Problem{"src:d.yaml", 2, "invalid YAML: bad"}) {
+	if err != nil || len(docs) != 3 || len(probs) != 1 || probs[0] != (Problem{"src:d.yaml", 2, "invalid YAML: bad", ""}) {
 		t.Fatalf("%v %d %v", err, len(docs), probs)
 	}
 	x := buildFromSources("", []*sourceState{{name: "src", docs: docs, problems: probs}}, nil)
@@ -473,5 +478,26 @@ func TestOrigin(t *testing.T) {
 		if !strings.Contains(body, want) {
 			t.Errorf("page lacks %s", want)
 		}
+	}
+}
+
+// A problem at the place an entity was loaded from is about that entity; one
+// elsewhere, about none.
+func TestProblemEntities(t *testing.T) {
+	e := &Entity{APIVersion: "kigumi/v1", Kind: "Group", Metadata: Metadata{Name: "g", Namespace: "default"}, Spec: map[string]any{}, Source: "s:a.yaml", Line: 3}
+	x := buildIndex([]*Entity{e}, []Problem{
+		{"s:a.yaml", 3, "editUrl bad", ""},
+		{"s:a.yaml", 9, "invalid YAML", ""},
+		{"s:b.yaml", 3, "elsewhere", ""},
+		{"s", 0, "source s unavailable", ""},
+		{"s:a.yaml", 9, "named", "group:default/other"},
+	})
+	got := map[string]string{}
+	for _, p := range x.problems {
+		got[p.Message] = p.Entity
+	}
+	want := map[string]string{"editUrl bad": "group:default/g", "invalid YAML": "", "elsewhere": "", "source s unavailable": "", "named": "group:default/other"}
+	if !maps.Equal(got, want) {
+		t.Errorf("got %v, want %v", got, want)
 	}
 }
