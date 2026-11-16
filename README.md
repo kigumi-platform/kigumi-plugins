@@ -27,6 +27,7 @@ Install several at once. Users pick on one sign-in page.
 | [catalog-source-git](catalog-source-git/README.md) | Loads catalog files from a git repository |
 | [catalog-source-fs](catalog-source-fs/README.md) | Loads catalog files from a directory |
 | [catalog-source-signins](catalog-source-signins/README.md) | Lists the users who sign in, and their groups, where your own catalog files do not |
+| [catalog-source-ical](catalog-source-ical/README.md) | Loads calendars, from iCalendar feeds or CalDAV, as schedules: holidays, maintenance windows, freezes |
 | [catalog-api-docs](catalog-api-docs/README.md) | Interactive OpenAPI docs on catalog API pages |
 
 Backstage `catalog-info.yaml` files work as they are.
@@ -86,6 +87,7 @@ flowchart TB
         srcgit("catalog-source-git")
         srcfs("catalog-source-fs")
         srcsign("catalog-source-signins")
+        srcical("catalog-source-ical")
         apidocs("catalog-api-docs")
     end
 
@@ -106,18 +108,20 @@ flowchart TB
         idp[("Identity provider")]
         git[("Git")]
         dagu[("Dagu")]
+        cal[("Calendars")]
     end
 
     core -- "auth.v1" --> signin
     core -- "permission.v1 · ui.v1" --> platform
     core --> catalog
-    catalog -- "catalog-source.v1" --> srcgit & srcfs & srcsign
+    catalog -- "catalog-source.v1" --> srcgit & srcfs & srcsign & srcical
     core -- "signin-observer.v1" --> srcsign
     catalog -- "catalog-entity-ui.v1" --> apidocs & catdagu & workflows & docs
     docs -- "docs-source.v1" --> docsgit & docsfs
     workflows -- "workflow.v1" --> wfdagu
     oidc --> idp
     srcgit & docsgit --> git
+    srcical --> cal
     wfdagu & catdagu --> dagu
 
     classDef user fill:#0ea5e91f,stroke:#0ea5e9,stroke-width:1.5px
