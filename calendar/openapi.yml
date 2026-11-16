@@ -1,0 +1,153 @@
+openapi: 3.1.0
+info:
+  title: calendar
+  version: 0.1.0
+  description: >
+    The plugin's own API, under `/api<mount>` (`/api/calendar` by default),
+    which its pages call: the events of the catalog's schedules and of every
+    calendar-source.v1 provider the caller may access, in layers named
+    `<plugin>/<id>`, and the caller's choice of layers. Everyone sees only
+    what they may read. Guests and service accounts see the layers'
+    defaults and keep no choices. Calls that change something must come
+    from this site's own pages (`Sec-Fetch-Site` or `Origin`) or from
+    outside a browser.
+paths:
+  /events:
+    get:
+      operationId: listEvents
+      summary: Events in a time range
+      description: >
+        Every layer of every source the caller may see, with whether it
+        shows for them, and the events of those not disabled that overlap
+        [from, to), in order of start. A source that does not answer is
+        listed under unavailable and the answer is not complete; a source
+        that has not read everything yet makes it not complete too, so
+        the page can say events may be missing.
+      parameters:
+        - name: from
+          in: query
+          required: true
+          description: The range's start, an RFC 3339 time with its offset.
+          schema: { type: string, format: date-time }
+        - name: to
+          in: query
+          required: true
+          description: The range's end, not included; after from and at most 366 days after it.
+          schema: { type: string, format: date-time }
+        - name: entity
+          in: query
+          required: false
+          description: Only the events about this entity, an entity ref in full form, such as group:default/platform.
+          schema: { type: string, maxLength: 512 }
+      responses:
+        "200":
+          description: The layers and events.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [layers, events, complete, unavailable]
+                properties:
+                  layers:
+                    type: array
+                    items: { $ref: "#/components/schemas/Layer" }
+                  events:
+                    type: array
+                    items: { $ref: "#/components/schemas/Event" }
+                  complete: { type: boolean, description: False when events may be missing. }
+                  unavailable:
+                    type: array
+                    description: The sources that did not answer, and why.
+                    items:
+                      type: object
+                      required: [source, message]
+                      properties:
+                        source: { type: string, description: The plugin. }
+                        message: { type: string }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+  /prefs:
+    get:
+      operationId: getPrefs
+      summary: Your choice of layers
+      description: The layers the caller turned on (true) or off (false), in place of their defaults. Guests and service accounts have none.
+      responses:
+        "200":
+          description: The choices.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Prefs" }
+        "401": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+    put:
+      operationId: putPrefs
+      summary: Choose your layers
+      description: Replaces the caller's choices; an empty `layers` goes back to the defaults. A layer need not exist, so a choice about one that is gone or not up yet is kept.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/Prefs" }
+      responses:
+        "200":
+          description: The choices, as saved.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Prefs" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "500": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+components:
+  responses:
+    Error:
+      description: An error.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+  schemas:
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code: { type: string, examples: [bad_range, bad_entity, forbidden] }
+            message: { type: string }
+    Prefs:
+      type: object
+      required: [layers]
+      additionalProperties: false
+      properties:
+        layers:
+          type: object
+          maxProperties: 500
+          propertyNames: { pattern: "^[a-z0-9][a-z0-9-]{0,62}/[a-z0-9][a-z0-9-]{0,62}$" }
+          additionalProperties: { type: boolean }
+    Layer:
+      type: object
+      required: [id, source, title, color, on]
+      properties:
+        id: { type: string, description: "`<plugin>/<id>`, such as calendar/holidays." }
+        source: { type: string, description: The plugin it comes from. }
+        title: { type: string }
+        description: { type: string }
+        color: { type: string, enum: [blue, green, red, orange, yellow, purple, teal, gray] }
+        on: { type: boolean, description: Whether it shows for the caller, by their choice or its default. }
+    Event:
+      type: object
+      required: [id, layer, title, start, end, allDay]
+      properties:
+        id: { type: string, description: "`<plugin>/<the source's id>`." }
+        layer: { type: string, description: The id of one of the answer's layers. }
+        title: { type: string }
+        description: { type: string }
+        allDay: { type: boolean, description: "True for whole days: start and end are then dates, YYYY-MM-DD." }
+        start: { type: string }
+        end: { type: string, description: Not included. }
+        entity: { type: string, description: The catalog entity it comes from, in full form. }
+        link: { type: string, description: A page about it on this site. }

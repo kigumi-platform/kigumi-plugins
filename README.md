@@ -58,6 +58,7 @@ TechDocs sites with `mkdocs.yml` work as they are.
 | [permission-rbac](permission-rbac/README.md) | Roles, bindings and allow/deny policies with conditions. Default deny |
 | [ui-shell](ui-shell/README.md) | Shared look and navigation, your branding, home page and sign-in page |
 | [notifications](notifications/README.md) | Notifications hub: plugins notify people and teams, teams route theirs as code, and each person's inbox keeps what they were sent |
+| [calendar](calendar/README.md) | One calendar of the catalog's schedules, such as holidays and business hours, and of plugins' events, such as maintenance windows, in layers each person turns on and off |
 | [notify-email](notify-email/README.md) | Email for notifications, over SMTP, to people who opt in and to teams' mailboxes |
 | [notify-webhook](notify-webhook/README.md) | Webhooks for notifications: teams declare them as catalog entities and route to them by policy, signed as Standard Webhooks |
 | [api-docs](api-docs/README.md) | Interactive docs for kigumi's own APIs |
@@ -80,6 +81,7 @@ flowchart TB
         rbac("permission-rbac")
         shell("ui-shell")
         apiref("api-docs")
+        calendar("calendar")
     end
 
     subgraph catalogArea["Software catalog"]
@@ -136,11 +138,11 @@ flowchart TB
     class user user
     class core core
     class oidc,basic,guest signin
-    class catalog,srcgit,srcfs,srcsign,apidocs catalog
+    class catalog,srcgit,srcfs,srcsign,srcical,apidocs catalog
     class workflows,wfdagu,catdagu workflow
     class docs,docsgit,docsfs docs
-    class rbac,shell,apiref platform
-    class idp,git,dagu ext
+    class rbac,shell,apiref,calendar platform
+    class idp,git,dagu,cal ext
     style signin fill:#db27770a,stroke:#db277780,stroke-width:1px
     style platform fill:#d977060a,stroke:#d9770680,stroke-width:1px
     style catalogArea fill:#7c3aed0a,stroke:#7c3aed80,stroke-width:1px

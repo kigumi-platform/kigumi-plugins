@@ -1,0 +1,229 @@
+package main
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"regexp"
+	"slices"
+	"sort"
+	"strings"
+	"sync/atomic"
+	"time"
+
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/identity"
+)
+
+// defaultPluginName is the plugin's name unless core configures another
+// (KIGUMI_PLUGIN_NAME), which lets one binary run as several plugins.
+const defaultPluginName = "calendar"
+
+const (
+	pluginVersion = "0.1.0"
+	defaultMount  = "/calendar"
+	maxBodyBytes  = 1 << 20
+	callTimeout   = 30 * time.Second
+
+	sourceCapability = "calendar-source.v1"
+)
+
+// colors are the layer colors calendar-source.v1 allows, which the page
+// draws in its theme.
+var colors = []string{"blue", "green", "red", "orange", "yellow", "purple", "teal", "gray"}
+
+var (
+	// layerIDRE is a provider's layer id, as calendar-source.v1 has it.
+	layerIDRE = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
+	// layerNameRE is a layer's name here, <plugin>/<id>.
+	layerNameRE = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}/[a-z0-9][a-z0-9-]{0,62}$`)
+)
+
+// layerSetting is what the admin says of a layer.
+type layerSetting struct {
+	Disabled bool   `json:"disabled"`
+	Default  string `json:"default"`
+	Title    string `json:"title"`
+	Color    string `json:"color"`
+}
+
+// settings is what the current config makes.
+type settings struct {
+	layers map[string]layerSetting // by layer name
+}
+
+type server struct {
+	name     string            // the configured plugin name
+	token    [sha256.Size]byte // sha256 of the bearer token, compared in constant time
+	mux      *http.ServeMux
+	settings atomic.Pointer[settings]
+
+	// core is core's local URL for capability calls; coreToken our token.
+	core      string
+	coreToken string
+	client    *http.Client
+	catalog   *catalog.Client
+	verifier  *identity.Verifier
+	prefs     *prefStore
+	now       func() time.Time
+}
+
+func newServer(name, token, dataDir, core string) (*server, error) {
+	prefs, err := openPrefs(dataDir)
+	if err != nil {
+		return nil, err
+	}
+	client := &http.Client{Timeout: callTimeout}
+	s := &server{
+		name:      name,
+		token:     sha256.Sum256([]byte(token)),
+		core:      core,
+		coreToken: token,
+		client:    client,
+		catalog:   &catalog.Client{Core: core, Token: token, HTTP: client},
+		verifier:  identity.NewVerifier(core, name, client),
+		prefs:     prefs,
+		now:       time.Now,
+	}
+	s.mux = http.NewServeMux()
+	s.mux.HandleFunc("GET /_kigumi/manifest", s.handleManifest)
+	s.mux.HandleFunc("GET /_kigumi/health", s.handleHealth)
+	s.mux.HandleFunc("PUT /_kigumi/config", s.handleConfig)
+	s.mux.HandleFunc("/", s.serveAPI)
+	return s, nil
+}
+
+// ServeHTTP checks the bearer token on every request before routing.
+func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if !s.tokenOK(r) {
+		w.Header().Set("WWW-Authenticate", "Bearer")
+		writeError(w, http.StatusUnauthorized, "unauthorized", "missing or invalid plugin token")
+		return
+	}
+	s.mux.ServeHTTP(w, r)
+}
+
+func (s *server) tokenOK(r *http.Request) bool {
+	h := r.Header.Get("Authorization")
+	const prefix = "Bearer "
+	if len(h) <= len(prefix) || !strings.EqualFold(h[:len(prefix)], prefix) {
+		return false
+	}
+	got := sha256.Sum256([]byte(h[len(prefix):]))
+	return subtle.ConstantTimeCompare(got[:], s.token[:]) == 1
+}
+
+func writeJSON(w http.ResponseWriter, code int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(code)
+	json.NewEncoder(w).Encode(v)
+}
+
+func writeError(w http.ResponseWriter, code int, errCode, msg string) {
+	writeJSON(w, code, map[string]any{"error": map[string]string{"code": errCode, "message": msg}})
+}
+
+// applyConfig checks raw and makes the server ready.
+func (s *server) applyConfig(raw []byte) error {
+	var in struct {
+		Layers map[string]layerSetting `json:"layers"`
+	}
+	if t := bytes.TrimSpace(raw); len(t) == 0 || t[0] != '{' {
+		return errors.New("invalid config: a JSON object is required")
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&in); err != nil {
+		return fmt.Errorf("invalid config: %w", err)
+	}
+	if dec.More() {
+		return errors.New("invalid config: trailing data")
+	}
+	st := &settings{layers: map[string]layerSetting{}}
+	names := make([]string, 0, len(in.Layers))
+	for n := range in.Layers {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	for _, n := range names {
+		l := in.Layers[n]
+		switch {
+		case !layerNameRE.MatchString(n):
+			return fmt.Errorf("invalid config: layers: %q is not a layer, <plugin>/<id>, such as %s/holidays", n, s.name)
+		case l.Default != "" && l.Default != "on" && l.Default != "off":
+			return fmt.Errorf("invalid config: layers.%s.default: want on or off, got %q", n, l.Default)
+		case l.Color != "" && !slices.Contains(colors, l.Color):
+			return fmt.Errorf("invalid config: layers.%s.color: want one of %s, got %q", n, strings.Join(colors, ", "), l.Color)
+		case len([]rune(l.Title)) > maxLayerTitle:
+			return fmt.Errorf("invalid config: layers.%s.title: at most %d characters", n, maxLayerTitle)
+		}
+		st.layers[n] = l
+	}
+	s.settings.Store(st)
+	return nil
+}
+
+func (s *server) handleConfig(w http.ResponseWriter, r *http.Request) {
+	raw, err := io.ReadAll(io.LimitReader(r.Body, maxBodyBytes))
+	if err == nil {
+		err = s.applyConfig(raw)
+	}
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_config", err.Error())
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *server) handleHealth(w http.ResponseWriter, r *http.Request) {
+	if s.settings.Load() == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"status": "not configured"})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+func (s *server) handleManifest(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, s.manifest())
+}
+
+// manifest is the plugin manifest core fetches from /_kigumi/manifest.
+func (s *server) manifest() map[string]any {
+	return map[string]any{
+		"apiVersion":  "kigumi/v1",
+		"name":        s.name,
+		"version":     pluginVersion,
+		"description": "Calendar: the catalog's schedules and the events of calendar sources, such as holidays and maintenance windows, in layers",
+		"requires":    []string{"catalog.v1"},
+		"optional":    []string{sourceCapability},
+		"mount":       defaultMount,
+		"api":         map[string]any{"openapi": "/openapi.yml"},
+		"configSchema": map[string]any{
+			"type":                 "object",
+			"additionalProperties": false,
+			"properties": map[string]any{
+				"layers": map[string]any{
+					"description":   "Settings of layers, by name: <plugin>/<id>, such as calendar/holidays for the catalog's holiday schedules",
+					"type":          "object",
+					"propertyNames": map[string]any{"pattern": layerNameRE.String()},
+					"additionalProperties": map[string]any{
+						"description":          "A layer's settings",
+						"type":                 "object",
+						"additionalProperties": false,
+						"properties": map[string]any{
+							"disabled": map[string]any{"type": "boolean", "default": false, "description": "Leave the layer out of the calendar for everyone"},
+							"default":  map[string]any{"type": "string", "enum": []string{"on", "off"}, "default": "on", "description": "Whether the layer shows for someone who has not turned it on or off"},
+							"title":    map[string]any{"type": "string", "maxLength": maxLayerTitle, "description": "The name to show in place of the provider's"},
+							"color":    map[string]any{"type": "string", "enum": colors, "description": "The color to draw it in, in place of the provider's"},
+						},
+					},
+				},
+			},
+		},
+	}
+}
