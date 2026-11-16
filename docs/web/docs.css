@@ -65,6 +65,8 @@
 .doc-content blockquote > :last-child { margin-bottom: 0; }
 .doc-content table, .doc-table { display: block; max-width: 100%; overflow: auto; border-collapse: collapse; }
 .doc-content th, .doc-content td, .doc-table th, .doc-table td { padding: .4rem .7rem; text-align: left; border: 1px solid var(--k-line); }
+/* The kit's tables drop the last row's line; a doc's are framed. */
+.doc-content tr:last-child > td, .doc-table tr:last-child > td { border-bottom: 1px solid var(--k-line); }
 .doc-content th, .doc-table th { background: var(--k-soft); }
 .doc-content hr { border: 0; border-top: 1px solid var(--k-line); }
 .doc-content li > input[type=checkbox] { margin-right: .4rem; }
