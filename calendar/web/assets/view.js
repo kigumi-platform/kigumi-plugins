@@ -306,12 +306,19 @@ export function calendarView(root, opts) {
       layerList.replaceChildren(el("li", { class: "cal-muted" }, opts.entity ? "Nothing is scheduled about this." : "No layers yet. Schedules in the catalog and calendar sources add them."));
       return;
     }
+    // The same layers again: only their state changes, so the list is
+    // kept, and the focus with it, as a keyboard user toggles them.
+    const shown = [...layerList.querySelectorAll("input")];
+    if (shown.length === layers.length && shown.every((input, i) => input.dataset.layer === layers[i].id)) {
+      shown.forEach((input, i) => { input.checked = layers[i].on; });
+      return;
+    }
     const sources = new Set(layers.map((l) => l.source));
     layerList.replaceChildren(...layers.map((l) => el("li", {},
       el("label", { title: l.description || null },
-        el("input", { type: "checkbox", checked: l.on, onchange: (e) => toggle(l, e.target.checked) }),
-        el("span", { class: `cal-swatch ${colorClass(l.color)}` }),
-        el("span", {}, l.title, sources.size > 1 ? el("small", { class: "cal-muted" }, ` ${l.source}`) : null)))));
+        // The checkbox is drawn in the layer's colour, as its key.
+        el("input", { type: "checkbox", class: colorClass(l.color), checked: l.on, "data-layer": l.id, onchange: (e) => toggle(state.data.layers.find((x) => x.id === l.id), e.target.checked) }),
+        el("span", { class: "cal-layer-name" }, l.title, sources.size > 1 ? el("small", { class: "cal-muted" }, l.source) : null)))));
   }
 
   function chip(ev, layer, { day, time = true } = {}) {
