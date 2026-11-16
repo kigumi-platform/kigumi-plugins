@@ -88,9 +88,35 @@ Every link is a normal full page load; the shell only makes it look smooth:
 
 ## Icons
 
-Icon names (`spec.Icons` in kigumi's spec module) for `ui.nav.icon` and an auth plugin's `icon`: `home`, `list`, `shield`, `users`, `user`, `settings`, `box`, `book`, `code`, `database`, `git-branch`, `rocket`, `chart`, `key`, `lock`, `search`, `server`, `cloud`, `file`, `layers`, `bell`, `calendar`. On a nav item an unknown name shows the label's first letter; an auth plugin rejects it.
+<!-- icons: made by go test -update from web/icons.svg -->
+Icons a plugin may name (`spec.Icons` in kigumi's spec module), for `ui.nav.icon` and an auth plugin's `icon`. On a nav item an unknown name shows the label's first letter; an auth plugin rejects it.
 
-Besides these the sprite has `more`, `braces`, `copy`, `check`, `download`, `link`, `external` and `edit` for pages (`<svg><use href="/_kigumi/ui/icons.svg#i-more"/></svg>`).
+| Icon | Name | Icon | Name | Icon | Name |
+|---|---|---|---|---|---|
+| ![home](icons/home.svg) | `home` | ![list](icons/list.svg) | `list` | ![shield](icons/shield.svg) | `shield` |
+| ![users](icons/users.svg) | `users` | ![user](icons/user.svg) | `user` | ![settings](icons/settings.svg) | `settings` |
+| ![box](icons/box.svg) | `box` | ![book](icons/book.svg) | `book` | ![code](icons/code.svg) | `code` |
+| ![database](icons/database.svg) | `database` | ![git-branch](icons/git-branch.svg) | `git-branch` | ![rocket](icons/rocket.svg) | `rocket` |
+| ![chart](icons/chart.svg) | `chart` | ![key](icons/key.svg) | `key` | ![lock](icons/lock.svg) | `lock` |
+| ![search](icons/search.svg) | `search` | ![server](icons/server.svg) | `server` | ![cloud](icons/cloud.svg) | `cloud` |
+| ![file](icons/file.svg) | `file` | ![layers](icons/layers.svg) | `layers` | ![bell](icons/bell.svg) | `bell` |
+| ![calendar](icons/calendar.svg) | `calendar` | | | | |
+
+Pages may also use these, which are not nav icons, as `<svg><use href="/_kigumi/ui/icons.svg#i-more"/></svg>`:
+
+| Icon | Name | For |
+|---|---|---|
+| ![more](icons/more.svg) | `more` | More actions, a menu |
+| ![braces](icons/braces.svg) | `braces` | Code or data, such as JSON |
+| ![copy](icons/copy.svg) | `copy` | Copy to the clipboard |
+| ![check](icons/check.svg) | `check` | Done, or copied |
+| ![download](icons/download.svg) | `download` | Download |
+| ![link](icons/link.svg) | `link` | A link |
+| ![external](icons/external.svg) | `external` | Opens outside, in a new tab |
+| ![edit](icons/edit.svg) | `edit` | Edit |
+
+The icons are [Lucide](https://lucide.dev)'s, under the ISC licence ([LICENSE-icons](../web/LICENSE-icons)).
+<!-- /icons -->
 
 ## Served files
 
