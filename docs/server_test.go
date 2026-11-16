@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"kigumi.sadman.xyz/kigumi/spec/plugintest"
 )
@@ -41,6 +42,7 @@ type world struct {
 	// hidden are entities the user may not read.
 	hidden map[string]bool
 	trees  int // tree calls answered with 200
+	asks   int // tree calls
 	reads  int // file calls
 	// diagrams has a diagram.v1 provider draw d2; draws counts its
 	// render calls.
@@ -98,6 +100,7 @@ func newWorld(t *testing.T) *world {
 	core := httptest.NewServer(http.HandlerFunc(wd.serve))
 	t.Cleanup(core.Close)
 	wd.s = newServer(testToken)
+	wd.s.sites.fresh = 0 // a change shows at once
 	wd.s.core = core.URL
 	if err := wd.s.applyConfig([]byte(`{"featured": {"namespaces": ["kigumi-system"]}, "entityTab": {"match": {"kinds": ["Component"]}}}`)); err != nil {
 		t.Fatal(err)
@@ -150,6 +153,7 @@ func (wd *world) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		rev := wd.rev[q.Get("source")] + "r1" + wd.edit[q.Get("source")]
 		if strings.HasSuffix(p, "/tree") {
+			wd.asks++
 			if r.Header.Get("If-None-Match") == `"`+rev+`"` {
 				w.WriteHeader(http.StatusNotModified)
 				return
@@ -392,6 +396,32 @@ func TestCache(t *testing.T) {
 	wd.rev["fs:handbook/main"] = "x"
 	wd.mu.Unlock()
 	mustContain(t, "changed", wd.get("/docs/kigumi-system/handbook/onboarding").Body.String(), "Changed")
+}
+
+// A page and its images, asked for together, share one look at the tree;
+// a change shows once treeFresh is up.
+func TestFresh(t *testing.T) {
+	wd := newWorld(t)
+	wd.s.sites.fresh = time.Hour
+	wd.get("/docs/kigumi-system/handbook/onboarding")
+	for range 5 {
+		if rec := wd.get("/docs/kigumi-system/handbook/img/logo.png"); rec.Code != 200 {
+			t.Fatalf("logo: %d", rec.Code)
+		}
+	}
+	if wd.asks != 1 {
+		t.Fatalf("a page and five images ask for the tree %d times, want 1", wd.asks)
+	}
+	wd.mu.Lock()
+	wd.files["fs:handbook/main"]["onboarding.md"] = "# Changed\n"
+	wd.rev["fs:handbook/main"] = "x"
+	wd.mu.Unlock()
+	mustNotContain(t, "fresh", wd.get("/docs/kigumi-system/handbook/onboarding").Body.String(), "Changed")
+	wd.s.sites.fresh = 0
+	mustContain(t, "stale", wd.get("/docs/kigumi-system/handbook/onboarding").Body.String(), "Changed")
+	if wd.asks != 2 {
+		t.Fatalf("tree asked %d times, want 2", wd.asks)
+	}
 }
 
 func TestHub(t *testing.T) {

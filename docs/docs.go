@@ -13,18 +13,25 @@ import (
 
 const maxSites = 32 // sites kept rendered
 
+// treeFresh is how long a site is shown without asking its source whether
+// it changed. A page and its images come in a burst; each asked, they wait
+// on one another while the source looks over its files again.
+const treeFresh = 2 * time.Second
+
 // siteCache keeps rendered sites by Documentation entity, source and
 // mount, until their source's revision changes.
 type siteCache struct {
 	mu      sync.Mutex
 	entries map[string]*siteEntry
+	fresh   time.Duration // treeFresh, or less in tests
 }
 
 type siteEntry struct {
 	mu    sync.Mutex // held while the site is checked or built
 	site  *site
-	etag  string // of the tree the site was built from
-	langs string // the languages drawn on the server when it was built
+	etag  string    // of the tree the site was built from
+	asked time.Time // when the source last said the tree was etag
+	langs string    // the languages drawn on the server when it was built
 	used  time.Time
 }
 
@@ -73,9 +80,13 @@ func (s *server) loadDoc(ctx context.Context, identity, prefix, ns, name string)
 	ent := s.sites.entry(base + "\x00" + provider + "\x00" + source)
 	ent.mu.Lock()
 	defer ent.mu.Unlock()
-	t, etag, changed, err := s.fetchTree(ctx, provider, source, ent.etag)
-	if err != nil {
-		return &doc{entity: e, provider: provider}, err
+	var t *tree
+	etag, changed := ent.etag, false
+	if ent.site == nil || time.Since(ent.asked) >= s.sites.fresh {
+		if t, etag, changed, err = s.fetchTree(ctx, provider, source, ent.etag); err != nil {
+			return &doc{entity: e, provider: provider}, err
+		}
+		ent.asked = time.Now()
 	}
 	dg := &diagramSet{store: s.diagrams, prefix: prefix}
 	if p, err := s.providers(ctx, false); err == nil {
