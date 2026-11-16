@@ -25,7 +25,10 @@ const (
 	otherPage = "Other"
 )
 
-var nameRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
+var (
+	nameRE    = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
+	triggerRE = regexp.MustCompile(`^[A-Za-z0-9_.:-]{1,128}$`) // workflow.v1's
+)
 
 // entity is the part of a Workflow entity used here.
 type entity struct {
@@ -54,6 +57,7 @@ type trigger struct {
 	Crons       []string `json:"crons,omitempty"`
 	Timezone    string   `json:"timezone,omitempty"`
 	Suspended   bool     `json:"suspended"`
+	CanSuspend  bool     `json:"canSuspend"`
 	Upcoming    []string `json:"upcoming,omitempty"`
 }
 
@@ -112,6 +116,8 @@ func (s *server) serveAPI(w http.ResponseWriter, r *http.Request, rest string) {
 		s.handleWorkflow(w, r, identity, segs[0], segs[1])
 	case len(segs) == 3 && segs[2] == "runs" && r.Method == http.MethodPost && validRef(segs):
 		s.handleStart(w, r, identity, segs[0], segs[1])
+	case len(segs) == 5 && segs[2] == "triggers" && segs[4] == "suspended" && r.Method == http.MethodPut && validRef(segs) && triggerRE.MatchString(segs[3]):
+		s.handleSuspend(w, r, identity, segs[0], segs[1], segs[3])
 	default:
 		writeError(w, http.StatusNotFound, "not_found", "no such endpoint")
 	}
@@ -308,9 +314,20 @@ func pages(steps []step, fields []field) []page {
 }
 
 // handleStart hands the run to the engine, which checks the user and the
-// values itself. Only a JSON body is taken, which a form on another site
-// cannot send.
+// values itself.
 func (s *server) handleStart(w http.ResponseWriter, r *http.Request, identity, ns, name string) {
+	s.forward(w, r, identity, ns, name, http.MethodPost, "/runs")
+}
+
+// handleSuspend hands a trigger's pause or resume to the engine, which
+// checks the user itself.
+func (s *server) handleSuspend(w http.ResponseWriter, r *http.Request, identity, ns, name, id string) {
+	s.forward(w, r, identity, ns, name, http.MethodPut, "/triggers/"+url.PathEscape(id)+"/suspended")
+}
+
+// forward passes a change to the Workflow's engine, at sub below its path.
+// Only a JSON body is taken, which a form on another site cannot send.
+func (s *server) forward(w http.ResponseWriter, r *http.Request, identity, ns, name, method, sub string) {
 	if t, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type")); t != "application/json" {
 		writeError(w, http.StatusUnsupportedMediaType, "bad_content_type", "the body must be JSON")
 		return
@@ -324,7 +341,7 @@ func (s *server) handleStart(w http.ResponseWriter, r *http.Request, identity, n
 	if e == nil {
 		return
 	}
-	code, ans, err := s.coreCall(r.Context(), http.MethodPost, identity, enginePath(e, ns, name)+"/runs", body)
+	code, ans, err := s.coreCall(r.Context(), method, identity, enginePath(e, ns, name)+sub, body)
 	if err != nil {
 		slog.WarnContext(r.Context(), "workflow engine cannot be reached", "err", err)
 		writeError(w, http.StatusBadGateway, "engine_error", "the workflow engine cannot be reached")

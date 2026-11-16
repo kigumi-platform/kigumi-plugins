@@ -69,6 +69,10 @@ func newWorld(t *testing.T) *world {
 				triggers = `, "triggers": ` + wd.triggers
 			}
 			w.Write([]byte(`{"fields": [{"name": "NAME", "type": "string"}, {"name": "ENV", "type": "string"}, {"name": "EXTRA", "type": "boolean"}], "canStart": true` + triggers + `}`))
+		case r.URL.Path == "/_kigumi/cap/workflow.v1@workflow-dagu/workflows/default/new-service/triggers/schedule/suspended" && r.Method == "PUT":
+			b, _ := io.ReadAll(r.Body)
+			wd.body = string(b)
+			w.Write([]byte(`{"id": "schedule", "type": "cron", "suspended": true, "canSuspend": true}`))
 		case r.URL.Path == "/_kigumi/cap/workflow.v1@workflow-dagu/workflows/default/new-service/runs" && r.Method == "POST":
 			b, _ := io.ReadAll(r.Body)
 			wd.body = string(b)
@@ -209,7 +213,7 @@ func TestForm(t *testing.T) {
 func TestFormTriggers(t *testing.T) {
 	wd := newWorld(t)
 	one := `{"id": "schedule", "type": "cron", "title": "Nightly", "description": "d", "crons": ["0 2 * * *"],
-	 "timezone": "Asia/Tokyo", "suspended": true, "upcoming": ["2026-11-17T02:00:00+09:00"], "secret": "x"}`
+	 "timezone": "Asia/Tokyo", "suspended": true, "canSuspend": true, "upcoming": ["2026-11-17T02:00:00+09:00"], "secret": "x"}`
 	wd.triggers = "[" + one + strings.Repeat(`, {"id": "t", "type": "cron", "suspended": false}`, 60) + "]"
 	rec := wd.call("GET", apiPath+"/default/new-service", "", "")
 	var ans struct{ Triggers []map[string]any }
@@ -217,11 +221,11 @@ func TestFormTriggers(t *testing.T) {
 		t.Fatalf("%d %s", rec.Code, rec.Body)
 	}
 	want := map[string]any{"id": "schedule", "type": "cron", "title": "Nightly", "description": "d", "crons": []any{"0 2 * * *"},
-		"timezone": "Asia/Tokyo", "suspended": true, "upcoming": []any{"2026-11-17T02:00:00+09:00"}}
+		"timezone": "Asia/Tokyo", "suspended": true, "canSuspend": true, "upcoming": []any{"2026-11-17T02:00:00+09:00"}}
 	if len(ans.Triggers) != maxTriggers || !reflect.DeepEqual(ans.Triggers[0], want) {
 		t.Errorf("%d triggers, first %v", len(ans.Triggers), ans.Triggers[0])
 	}
-	if got := ans.Triggers[1]; !reflect.DeepEqual(got, map[string]any{"id": "t", "type": "cron", "suspended": false}) {
+	if got := ans.Triggers[1]; !reflect.DeepEqual(got, map[string]any{"id": "t", "type": "cron", "suspended": false, "canSuspend": false}) {
 		t.Errorf("second %v", got)
 	}
 }
@@ -468,5 +472,28 @@ func TestPresence(t *testing.T) {
 	}
 	if rec := wd.call("GET", "/_kigumi/cap/catalog-entity-ui.v1/extensions", "", ""); !strings.Contains(rec.Body.String(), `"presence":true`) {
 		t.Errorf("the tab does not declare presence: %s", rec.Body)
+	}
+}
+
+// A trigger's pause or resume goes to the engine, as JSON only, and its
+// answer comes back.
+func TestSuspendTrigger(t *testing.T) {
+	wd := newWorld(t)
+	path := apiPath + "/default/new-service/triggers/schedule/suspended"
+	const body = `{"suspended": true}`
+	rec := wd.call("PUT", path, body, "application/json")
+	if rec.Code != 200 || wd.body != body || !strings.Contains(rec.Body.String(), `"suspended": true`) {
+		t.Errorf("%d %s, sent %s", rec.Code, rec.Body, wd.body)
+	}
+	if rec := wd.call("PUT", path, body, "text/plain"); rec.Code != 415 {
+		t.Errorf("not JSON: %d", rec.Code)
+	}
+	for _, p := range []string{apiPath + "/default/new-service/triggers/a%2Fb/suspended", apiPath + "/default/new-service/triggers/" + strings.Repeat("x", 129) + "/suspended"} {
+		if rec := wd.call("PUT", p, body, "application/json"); rec.Code != 404 {
+			t.Errorf("%s: %d", p, rec.Code)
+		}
+	}
+	if rec := wd.call("POST", path, body, "application/json"); rec.Code != 404 {
+		t.Errorf("POST: %d", rec.Code)
 	}
 }

@@ -102,6 +102,43 @@ paths:
         "422": { $ref: "#/components/responses/Error" }
         "502": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }
+  /workflows/{namespace}/{name}/triggers/{id}/suspended:
+    parameters:
+      - $ref: "#/components/parameters/Namespace"
+      - $ref: "#/components/parameters/Name"
+      - { name: id, in: path, required: true, schema: { type: string, pattern: "^[A-Za-z0-9_.:-]{1,128}$" } }
+    put:
+      operationId: suspendWorkflowTrigger
+      summary: Pause or resume a trigger
+      description: >
+        Hands the change to the Workflow's engine, which checks the user.
+        The engine's answer, success or error, is passed on.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [suspended]
+              properties:
+                suspended: { type: boolean }
+      responses:
+        "200":
+          description: The trigger as it is now.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Trigger" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "415":
+          description: The body is not JSON (bad_content_type).
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "422": { $ref: "#/components/responses/Error" }
+        "502": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
   /workflows/{namespace}/{name}/runs:
     parameters:
       - $ref: "#/components/parameters/Namespace"
@@ -210,6 +247,7 @@ components:
         crons: { type: array, items: { type: string } }
         timezone: { type: string }
         suspended: { type: boolean }
+        canSuspend: { type: boolean, description: The user may pause and resume it here. }
         upcoming: { type: array, items: { type: string, format: date-time } }
     Workflow:
       type: object

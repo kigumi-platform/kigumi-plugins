@@ -86,23 +86,43 @@ function read(f, form) {
 }
 
 // triggersView shows what starts runs without anyone pressing start, as the
-// engine has it: shown only, changed where the engine keeps it.
-function triggersView(triggers) {
+// engine has it. Who may pauses and resumes a trigger here, through
+// suspend(t, suspended), which answers the trigger as it is then; anything
+// else is changed where the engine keeps it.
+function triggersView(triggers, suspend) {
   if (!triggers?.length) return null;
-  return el("section", { className: "wf-triggers" }, el("h2", {}, "Runs automatically"), ...triggers.map(triggerView));
+  return el("section", { className: "wf-triggers" }, el("h2", {}, "Runs automatically"), ...triggers.map((t) => triggerView(t, suspend)));
 }
 
 const maxNext = 3;
 
-function triggerView(t) {
+function triggerView(t, suspend) {
   const crons = t.crons ?? [];
   const next = (t.upcoming ?? []).slice(0, maxNext);
-  return el("div", { className: "wf-trigger" },
-    el("p", { className: "wf-trigger-head" }, el("strong", {}, t.title || "Trigger"),
-      t.suspended ? el("span", { className: "k-badge k-tone-warning" }, "Paused") : null),
+  const name = t.title || "Trigger";
+  let node;
+  const error = el("p", { className: "wf-error", role: "alert" });
+  async function toggle(e) {
+    const pausing = !t.suspended;
+    if (pausing && !confirm(`Pause ${name}? It starts no runs until it is resumed.`)) return;
+    const button = e.currentTarget;
+    button.disabled = true;
+    try {
+      node.replaceWith(triggerView(await suspend(t, pausing), suspend));
+    } catch (err) {
+      button.disabled = false;
+      error.textContent = err.message;
+    }
+  }
+  node = el("div", { className: "wf-trigger" },
+    el("p", { className: "wf-trigger-head" }, el("strong", {}, name),
+      t.suspended ? el("span", { className: "k-badge k-tone-warning" }, "Paused") : null,
+      t.canSuspend ? el("button", { type: "button", className: "wf-trigger-toggle", onclick: toggle }, t.suspended ? "Resume" : "Pause") : null),
     crons.length ? el("p", {}, ...crons.flatMap((c, i) => [i ? ", " : null, el("code", {}, c)]), t.timezone ? ` in ${t.timezone}` : null) : null,
     t.description ? el("p", { className: "k-muted" }, t.description) : null,
-    next.length ? el("p", {}, "Next: ", ...next.flatMap((iso, i) => [i ? " · " : null, moment(iso, t.timezone)])) : null);
+    next.length ? el("p", {}, "Next: ", ...next.flatMap((iso, i) => [i ? " · " : null, moment(iso, t.timezone)])) : null,
+    error);
+  return node;
 }
 
 const local = new Intl.DateTimeFormat(undefined, { weekday: "short", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", timeZoneName: "short" });
@@ -135,8 +155,16 @@ export async function startForm(o) {
   const answer = await res.json().catch(() => null);
   if (!res.ok) throw new Error(answer?.error?.message ?? `The server answered ${res.status}.`);
   const { workflow, pages, canStart, prefill, entity, triggers } = answer;
+  async function suspend(t, suspended) {
+    const res = await o.call(`${path}/triggers/${encodeURIComponent(t.id)}/suspended`, {
+      method: "PUT", headers: { "Content-Type": "application/json", Accept: "application/json" }, body: JSON.stringify({ suspended }),
+    });
+    const ans = await res.json().catch(() => null);
+    if (!res.ok) throw new Error(ans?.error?.message ?? `The server answered ${res.status}.`);
+    return ans;
+  }
   const head = [...o.top(workflow), workflow.description ? el("p", {}, workflow.description) : null,
-    entity ? el("p", { className: "k-muted" }, `For ${entity}`) : null, triggersView(triggers)];
+    entity ? el("p", { className: "k-muted" }, `For ${entity}`) : null, triggersView(triggers, suspend)];
   if (!canStart) {
     show(...head.filter(Boolean), banner("You may not start this workflow.", "warning"));
     return;
