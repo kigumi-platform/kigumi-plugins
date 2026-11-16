@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
 )
@@ -60,6 +61,15 @@ type trigger struct {
 	CanSuspend  bool     `json:"canSuspend"`
 	Upcoming    []string `json:"upcoming,omitempty"`
 }
+
+// engine is the engine as it names itself in workflow.v1.
+type engine struct {
+	Title string `json:"title"`
+	Href  string `json:"href,omitempty"`
+}
+
+// maxEngineTitle is workflow.v1's bound on engine.title.
+const maxEngineTitle = 60
 
 // maxTriggers is workflow.v1's bound, kept whatever an engine answers.
 const maxTriggers = 50
@@ -258,6 +268,7 @@ func (s *server) handleWorkflow(w http.ResponseWriter, r *http.Request, identity
 		Fields   []field   `json:"fields"`
 		CanStart bool      `json:"canStart"`
 		Triggers []trigger `json:"triggers"`
+		Engine   *engine   `json:"engine"`
 	}
 	if err := json.Unmarshal(body, &ans); err != nil {
 		slog.WarnContext(r.Context(), "malformed answer from the workflow engine", "err", err)
@@ -267,6 +278,13 @@ func (s *server) handleWorkflow(w http.ResponseWriter, r *http.Request, identity
 	form := map[string]any{"workflow": e.item(), "pages": pages(e.Spec.Steps, ans.Fields), "canStart": ans.CanStart, "prefill": e.prefill(t)}
 	if t != nil {
 		form["entity"] = t.title()
+	}
+	if en := ans.Engine; en != nil && en.Title != "" && utf8.RuneCountInString(en.Title) <= maxEngineTitle {
+		// Only a web address is a link: never javascript: or the like.
+		if u, err := url.Parse(en.Href); err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
+			en.Href = ""
+		}
+		form["engine"] = en
 	}
 	if len(ans.Triggers) > 0 {
 		form["triggers"] = ans.Triggers[:min(len(ans.Triggers), maxTriggers)]

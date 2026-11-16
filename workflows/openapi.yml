@@ -91,6 +91,13 @@ paths:
                     type: object
                     additionalProperties: { type: string }
                   entity: { type: string, description: "With `entity`: the entity's title." }
+                  engine:
+                    type: object
+                    required: [title]
+                    description: The engine as it names itself, such as Dagu; href, a web address, where to see the workflow there.
+                    properties:
+                      title: { type: string }
+                      href: { type: string }
                   triggers:
                     type: array
                     description: What starts runs without anyone pressing start, as the engine has it; left out without any.

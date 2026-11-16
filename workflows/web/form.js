@@ -85,6 +85,15 @@ function read(f, form) {
   return f.type === "integer" || f.type === "number" ? Number(n.value) : n.value;
 }
 
+// engineView says which engine runs the workflow, linked to it there.
+function engineView(engine) {
+  if (!engine?.title) return null;
+  const tag = engine.href
+    ? el("a", { className: "k-badge", href: engine.href, target: "_blank", rel: "noopener", title: `Open in ${engine.title} (new tab)` }, `${engine.title} ↗`)
+    : el("span", { className: "k-badge" }, engine.title);
+  return el("p", { className: "wf-engine k-muted" }, "Runs on ", tag);
+}
+
 // triggersView shows what starts runs without anyone pressing start, as the
 // engine has it. Who may pauses and resumes a trigger here, through
 // suspend(t, suspended), which answers the trigger as it is then; anything
@@ -154,7 +163,7 @@ export async function startForm(o) {
   const res = await o.call(path + query, { headers: { Accept: "application/json" } });
   const answer = await res.json().catch(() => null);
   if (!res.ok) throw new Error(answer?.error?.message ?? `The server answered ${res.status}.`);
-  const { workflow, pages, canStart, prefill, entity, triggers } = answer;
+  const { workflow, pages, canStart, prefill, entity, triggers, engine } = answer;
   async function suspend(t, suspended) {
     const res = await o.call(`${path}/triggers/${encodeURIComponent(t.id)}/suspended`, {
       method: "PUT", headers: { "Content-Type": "application/json", Accept: "application/json" }, body: JSON.stringify({ suspended }),
@@ -163,7 +172,7 @@ export async function startForm(o) {
     if (!res.ok) throw new Error(ans?.error?.message ?? `The server answered ${res.status}.`);
     return ans;
   }
-  const head = [...o.top(workflow), workflow.description ? el("p", {}, workflow.description) : null,
+  const head = [...o.top(workflow), engineView(engine), workflow.description ? el("p", {}, workflow.description) : null,
     entity ? el("p", { className: "k-muted" }, `For ${entity}`) : null, triggersView(triggers, suspend)];
   if (!canStart) {
     show(...head.filter(Boolean), banner("You may not start this workflow.", "warning"));

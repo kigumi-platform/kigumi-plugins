@@ -26,6 +26,7 @@ type world struct {
 	catalogDown bool
 	startAt     int
 	triggers    string // the engine's triggers of new-service, JSON
+	engine      string // how the engine names itself there, JSON
 }
 
 func newWorld(t *testing.T) *world {
@@ -67,6 +68,9 @@ func newWorld(t *testing.T) *world {
 			triggers := ""
 			if wd.triggers != "" {
 				triggers = `, "triggers": ` + wd.triggers
+			}
+			if wd.engine != "" {
+				triggers += `, "engine": ` + wd.engine
 			}
 			w.Write([]byte(`{"fields": [{"name": "NAME", "type": "string"}, {"name": "ENV", "type": "string"}, {"name": "EXTRA", "type": "boolean"}], "canStart": true` + triggers + `}`))
 		case r.URL.Path == "/_kigumi/cap/workflow.v1@workflow-dagu/workflows/default/new-service/triggers/schedule/suspended" && r.Method == "PUT":
@@ -495,5 +499,27 @@ func TestSuspendTrigger(t *testing.T) {
 	}
 	if rec := wd.call("POST", path, body, "application/json"); rec.Code != 404 {
 		t.Errorf("POST: %d", rec.Code)
+	}
+}
+
+// The engine's name is passed on, with its link only when it is a web
+// address.
+func TestFormEngine(t *testing.T) {
+	wd := newWorld(t)
+	for in, want := range map[string]string{
+		`{"title": "Dagu", "href": "https://dagu.example/dags/x", "x": 1}`: `"engine":{"title":"Dagu","href":"https://dagu.example/dags/x"}`,
+		`{"title": "Dagu", "href": "javascript:alert(1)"}`:                 `"engine":{"title":"Dagu"}`,
+		`{"title": "Dagu", "href": "//evil.example/x"}`:                    `"engine":{"title":"Dagu"}`,
+		`{"title": "Dagu", "href": "https:///x"}`:                          `"engine":{"title":"Dagu"}`,
+		`{"title": "Dagu"}`:                            `"engine":{"title":"Dagu"}`,
+		`{"title": "` + strings.Repeat("é", 60) + `"}`: `"engine":{"title":"` + strings.Repeat("é", 60) + `"}`,
+		`{"title": "` + strings.Repeat("x", 61) + `"}`: "",
+		`{"title": ""}`:                                "",
+	} {
+		wd.engine = in
+		body := wd.call("GET", apiPath+"/default/new-service", "", "").Body.String()
+		if want == "" && strings.Contains(body, `"engine"`) || want != "" && !strings.Contains(body, want) {
+			t.Errorf("%s: %s", in, body)
+		}
 	}
 }
