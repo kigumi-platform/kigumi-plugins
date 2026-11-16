@@ -8,7 +8,7 @@ Self-service workflows for [kigumi](https://kigumi.sadman.xyz/kigumi). Teams pic
 - **Guided forms:** fields split into steps, validated as you go, with a review before starting.
 - **Runs automatically:** a workflow the engine starts on its own, such as on a schedule, shows that above its form: the cron, the zone, whether it is paused and the next runs, in your own time. Who may (`workflow.trigger.manage`, checked by the engine) pauses and resumes it there; the engine logs who and tells the team. Change the schedule itself where the engine keeps it, such as the DAG file.
 - **Entity tab:** a Workflows tab on catalog entities, listing only the workflows meant for them, with fields filled in from the entity.
-- **Any engine:** each workflow names its engine. [workflow-dagu](../workflow-dagu/README.md) runs them on Dagu, and other engines plug in the same way.
+- **Any engine:** each workflow names its engine. [workflow-dagu](../workflow-dagu/README.md) runs them on Dagu, and other engines plug in the same way. The page says which, "Runs on Dagu", by the engine plugin's `title` in `kigumi.yml` (else its own), linked to the workflow in the engine.
 - **Told how it ended:** the engine notifies who started a run and the workflow's team, such as [workflow-dagu](../workflow-dagu/README.md#notifications); this plugin sends nothing itself.
 
 ## Quick start

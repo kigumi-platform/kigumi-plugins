@@ -94,7 +94,7 @@ paths:
                   engine:
                     type: object
                     required: [title]
-                    description: The engine as it names itself, such as Dagu; href, a web address, where to see the workflow there.
+                    description: The engine the workflow runs on, by its plugin's title, such as Dagu (prod); href, a web address, where to see the workflow there.
                     properties:
                       title: { type: string }
                       href: { type: string }

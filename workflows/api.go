@@ -12,7 +12,6 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"unicode/utf8"
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
 )
@@ -62,14 +61,12 @@ type trigger struct {
 	Upcoming    []string `json:"upcoming,omitempty"`
 }
 
-// engine is the engine as it names itself in workflow.v1.
+// engine is the engine a workflow runs on, for the page: its plugin's
+// title, as core names it, and where to see the workflow there.
 type engine struct {
 	Title string `json:"title"`
 	Href  string `json:"href,omitempty"`
 }
-
-// maxEngineTitle is workflow.v1's bound on engine.title.
-const maxEngineTitle = 60
 
 // maxTriggers is workflow.v1's bound, kept whatever an engine answers.
 const maxTriggers = 50
@@ -265,10 +262,10 @@ func (s *server) handleWorkflow(w http.ResponseWriter, r *http.Request, identity
 		return
 	}
 	var ans struct {
-		Fields   []field   `json:"fields"`
-		CanStart bool      `json:"canStart"`
-		Triggers []trigger `json:"triggers"`
-		Engine   *engine   `json:"engine"`
+		Fields     []field   `json:"fields"`
+		CanStart   bool      `json:"canStart"`
+		Triggers   []trigger `json:"triggers"`
+		EngineHref string    `json:"engineHref"`
 	}
 	if err := json.Unmarshal(body, &ans); err != nil {
 		slog.WarnContext(r.Context(), "malformed answer from the workflow engine", "err", err)
@@ -279,17 +276,38 @@ func (s *server) handleWorkflow(w http.ResponseWriter, r *http.Request, identity
 	if t != nil {
 		form["entity"] = t.title()
 	}
-	if en := ans.Engine; en != nil && en.Title != "" && utf8.RuneCountInString(en.Title) <= maxEngineTitle {
-		// Only a web address is a link: never javascript: or the like.
-		if u, err := url.Parse(en.Href); err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
-			en.Href = ""
-		}
-		form["engine"] = en
+	en := engine{Title: s.engineTitle(r.Context(), identity, e.Spec.Engine)}
+	// Only a web address is a link: never javascript: or the like.
+	if u, err := url.Parse(ans.EngineHref); err == nil && (u.Scheme == "https" || u.Scheme == "http") && u.Host != "" {
+		en.Href = ans.EngineHref
 	}
+	form["engine"] = en
 	if len(ans.Triggers) > 0 {
 		form["triggers"] = ans.Triggers[:min(len(ans.Triggers), maxTriggers)]
 	}
 	writeJSON(w, http.StatusOK, form)
+}
+
+// engineTitle names the engine plugin as core does, by the title the
+// operator gives it, else its own; its name when core does not say.
+func (s *server) engineTitle(ctx context.Context, identity, name string) string {
+	code, body, err := s.coreCall(ctx, http.MethodGet, identity, "/_kigumi/providers/workflow.v1", nil)
+	var ans struct {
+		Items []struct {
+			Name  string `json:"name"`
+			Title string `json:"title"`
+		} `json:"items"`
+	}
+	if err != nil || code != http.StatusOK || json.Unmarshal(body, &ans) != nil {
+		slog.WarnContext(ctx, "cannot list the workflow engines", "status", code, "err", err)
+		return name
+	}
+	for _, p := range ans.Items {
+		if p.Name == name && p.Title != "" {
+			return p.Title
+		}
+	}
+	return name
 }
 
 // pages arranges fields as steps say. A step's unknown field is left out; a

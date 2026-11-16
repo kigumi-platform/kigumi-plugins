@@ -26,7 +26,8 @@ type world struct {
 	catalogDown bool
 	startAt     int
 	triggers    string // the engine's triggers of new-service, JSON
-	engine      string // how the engine names itself there, JSON
+	engineHref  string // where the engine says the workflow is, JSON
+	providers   string // core's workflow.v1 providers, JSON; "" is an error
 }
 
 func newWorld(t *testing.T) *world {
@@ -69,10 +70,17 @@ func newWorld(t *testing.T) *world {
 			if wd.triggers != "" {
 				triggers = `, "triggers": ` + wd.triggers
 			}
-			if wd.engine != "" {
-				triggers += `, "engine": ` + wd.engine
+			if wd.engineHref != "" {
+				triggers += `, "engineHref": ` + wd.engineHref
 			}
 			w.Write([]byte(`{"fields": [{"name": "NAME", "type": "string"}, {"name": "ENV", "type": "string"}, {"name": "EXTRA", "type": "boolean"}], "canStart": true` + triggers + `}`))
+		case r.URL.Path == "/_kigumi/providers/workflow.v1":
+			if wd.providers == "" { // an error, whatever its body says
+				w.WriteHeader(http.StatusServiceUnavailable)
+				w.Write([]byte(`{"items": [{"name": "workflow-dagu", "title": "Wrong"}]}`))
+				return
+			}
+			w.Write([]byte(wd.providers))
 		case r.URL.Path == "/_kigumi/cap/workflow.v1@workflow-dagu/workflows/default/new-service/triggers/schedule/suspended" && r.Method == "PUT":
 			b, _ := io.ReadAll(r.Body)
 			wd.body = string(b)
@@ -502,24 +510,33 @@ func TestSuspendTrigger(t *testing.T) {
 	}
 }
 
-// The engine's name is passed on, with its link only when it is a web
-// address.
+// The engine is named by its plugin's title as core gives it, else its
+// name, and linked only by a web address.
 func TestFormEngine(t *testing.T) {
 	wd := newWorld(t)
+	wd.providers = `{"items": [{"name": "other", "title": "Other"}, {"name": "workflow-dagu", "title": "Dagu (prod)", "status": "ready"}]}`
 	for in, want := range map[string]string{
-		`{"title": "Dagu", "href": "https://dagu.example/dags/x", "x": 1}`: `"engine":{"title":"Dagu","href":"https://dagu.example/dags/x"}`,
-		`{"title": "Dagu", "href": "javascript:alert(1)"}`:                 `"engine":{"title":"Dagu"}`,
-		`{"title": "Dagu", "href": "//evil.example/x"}`:                    `"engine":{"title":"Dagu"}`,
-		`{"title": "Dagu", "href": "https:///x"}`:                          `"engine":{"title":"Dagu"}`,
-		`{"title": "Dagu"}`:                            `"engine":{"title":"Dagu"}`,
-		`{"title": "` + strings.Repeat("é", 60) + `"}`: `"engine":{"title":"` + strings.Repeat("é", 60) + `"}`,
-		`{"title": "` + strings.Repeat("x", 61) + `"}`: "",
-		`{"title": ""}`:                                "",
+		`"https://dagu.example/dags/x"`: `"engine":{"title":"Dagu (prod)","href":"https://dagu.example/dags/x"}`,
+		`"javascript:alert(1)"`:         `"engine":{"title":"Dagu (prod)"}`,
+		`"//evil.example/x"`:            `"engine":{"title":"Dagu (prod)"}`,
+		`"https:///x"`:                  `"engine":{"title":"Dagu (prod)"}`,
+		``:                              `"engine":{"title":"Dagu (prod)"}`,
 	} {
-		wd.engine = in
-		body := wd.call("GET", apiPath+"/default/new-service", "", "").Body.String()
-		if want == "" && strings.Contains(body, `"engine"`) || want != "" && !strings.Contains(body, want) {
+		wd.engineHref = in
+		if body := wd.call("GET", apiPath+"/default/new-service", "", "").Body.String(); !strings.Contains(body, want) {
 			t.Errorf("%s: %s", in, body)
+		}
+	}
+	wd.engineHref = ""
+	for providers, want := range map[string]string{
+		`{"items": [{"name": "other", "title": "Other"}]}`:    "workflow-dagu",
+		`{"items": [{"name": "workflow-dagu", "title": ""}]}`: "workflow-dagu",
+		``:     "workflow-dagu",
+		`nope`: "workflow-dagu",
+	} {
+		wd.providers = providers
+		if body := wd.call("GET", apiPath+"/default/new-service", "", "").Body.String(); !strings.Contains(body, `"engine":{"title":"`+want+`"}`) {
+			t.Errorf("%s: %s", providers, body)
 		}
 	}
 }
