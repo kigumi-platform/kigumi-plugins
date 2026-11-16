@@ -12,7 +12,7 @@ spec: {}
 ---
 apiVersion: kigumi/v1
 kind: Group
-metadata: {name: g2}
+metadata: {name: g2, title: Team Two}
 spec: {}
 ---
 apiVersion: kigumi/v1
@@ -53,7 +53,7 @@ func discoverServer(t *testing.T) (*server, *fakeCore) {
 func TestDiscoverList(t *testing.T) {
 	s, f := discoverServer(t)
 	body := get(s, "/catalog/", userHdr, "a.b.c").Body.String()
-	if !strings.Contains(body, "Secret Thing") || !strings.Contains(body, "Limited") || !strings.Contains(body, "Owned by g2<") {
+	if !strings.Contains(body, "Secret Thing") || !strings.Contains(body, "Limited") || !strings.Contains(body, "Owned by Team Two<") {
 		t.Errorf("limited row missing: %s", body)
 	}
 	for _, hidden := range []string{"hidden words", "c-gone", "gone words"} {
@@ -117,7 +117,7 @@ func TestDiscoverPage(t *testing.T) {
 	rec := get(s, "/catalog/component/default/c-secret", userHdr, "a.b.c")
 	body := rec.Body.String()
 	if rec.Code != 200 || !strings.Contains(body, "Limited") || !strings.Contains(body, "component:default/c-secret") ||
-		!strings.Contains(body, `href="/catalog/group/default/g2"`) || !strings.Contains(body, "ask its owner") {
+		!strings.Contains(body, `href="/catalog/group/default/g2">Team Two<`) || !strings.Contains(body, "ask its owner") {
 		t.Fatalf("%d %s", rec.Code, body)
 	}
 	for _, hidden := range []string{"hidden words", "hush-life", "hush-type", "View YAML"} {
@@ -138,12 +138,13 @@ func TestDiscoverPage(t *testing.T) {
 	}
 }
 
-// The owner is a link only when the user may read it.
+// The owner is a link, by its title, only when the user may read it; else
+// the name in its ref, and no title.
 func TestDiscoverPageOwnerHidden(t *testing.T) {
 	s, f := discoverServer(t)
 	f.deny = func(c map[string]any) bool { return refOf(c) == "group:default/g2" || discoverDeny(c) }
 	body := get(s, "/catalog/component/default/c-secret", userHdr, "a.b.c").Body.String()
-	if !strings.Contains(body, "group:default/g2") || strings.Contains(body, `href="/catalog/group/default/g2"`) {
+	if !strings.Contains(body, "<dd>g2</dd>") || strings.Contains(body, `href="/catalog/group/default/g2"`) || strings.Contains(body, "Team Two") {
 		t.Errorf("owner: %s", body)
 	}
 }
@@ -186,7 +187,7 @@ func TestStub(t *testing.T) {
 func TestDiscoverListFilterCounts(t *testing.T) {
 	s, _ := discoverServer(t)
 	body := get(s, "/catalog/", userHdr, "a.b.c").Body.String()
-	for _, want := range []string{">Component (2)<", ">g2 (1)<", ">service (1)<"} {
+	for _, want := range []string{">Component (2)<", ">Team Two (1)<", ">service (1)<"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("no option %s", want)
 		}
@@ -199,8 +200,8 @@ func TestDiscoverListFilterCounts(t *testing.T) {
 	// An owner the user may not read is no option.
 	s2, f2 := discoverServer(t)
 	f2.deny = func(c map[string]any) bool { return refOf(c) == "group:default/g2" || discoverDeny(c) }
-	if body := get(s2, "/catalog/", userHdr, "a.b.c").Body.String(); strings.Contains(body, ">g2 (") {
-		t.Error("unreadable owner is an option")
+	if body := get(s2, "/catalog/", userHdr, "a.b.c").Body.String(); strings.Contains(body, ">g2 (") || strings.Contains(body, "Team Two") || !strings.Contains(body, "Owned by g2<") {
+		t.Error("unreadable owner is an option, or named by its title")
 	}
 }
 

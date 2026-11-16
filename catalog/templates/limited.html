@@ -8,7 +8,7 @@
 <p>You can see that this exists and who owns it, but not its details.{{with $.Owner}} To see more, ask its owner for access.{{end}}</p>
 <dl class="limited">
 <dt>Entity ref</dt><dd><code>{{.Ref}}</code></dd>
-{{with $.Owner}}<dt>Owner</dt><dd>{{if .Href}}<a href="{{.Href}}">{{.Target}}</a>{{else}}{{.Target}}{{end}}</dd>
+{{with $.Owner}}<dt>Owner</dt><dd>{{if .Href}}<a href="{{.Href}}">{{$.OwnerName $.Entity}}</a>{{else}}{{$.OwnerName $.Entity}}{{end}}</dd>
 {{end}}</dl>
 {{end}}
 {{end}}

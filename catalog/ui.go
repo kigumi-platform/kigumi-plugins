@@ -141,6 +141,7 @@ type view struct {
 	DepsName, DepsNone string
 
 	reads *readSet
+	x     *index // set with reads, for names of what it lets the user read
 	// Owner is the owner of an entity the user may only find, on its page.
 	Owner *relView
 }
@@ -394,7 +395,7 @@ func (s *server) uiEntity(w http.ResponseWriter, r *http.Request, x *index, v *v
 			return nil
 		}
 		if rs.limited(e) {
-			v.Entity = stub(e)
+			v.Entity, v.reads, v.x = stub(e), rs, x
 			for _, rel := range v.Entity.Relations {
 				v.Owner = &relView{Type: rel.Type, Target: rel.TargetRef}
 				if t := x.get(rel.TargetRef); t != nil && rs.can(t) {
@@ -646,7 +647,7 @@ func (s *server) listPage(w http.ResponseWriter, r *http.Request, x *index, v *v
 	if ok {
 		matches = listMatches(x, rs, f, qf)
 	}
-	v.reads = rs
+	v.reads, v.x = rs, x
 	v.paginate(matches, r.URL.Query().Get("page"))
 	render(w, http.StatusOK, "list", v)
 }
@@ -684,13 +685,17 @@ func listMatches(x *index, rs *readSet, f map[string]string, qf Filter) []*Entit
 	return matches
 }
 
-// OwnerName names e's owner briefly, by its name; "" without one. For
-// templates.
+// OwnerName names e's owner: its title when the user may read it, else the
+// name in its ref; "" without one. For templates.
 func (v *view) OwnerName(e *Entity) string {
 	for _, rel := range e.Relations {
-		if rel.Type == "ownedBy" {
-			return rel.TargetRef[strings.LastIndex(rel.TargetRef, "/")+1:]
+		if rel.Type != "ownedBy" {
+			continue
 		}
+		if t := v.x.get(rel.TargetRef); t != nil && v.reads.can(t) && t.Metadata.Title != "" {
+			return t.Metadata.Title
+		}
+		return rel.TargetRef[strings.LastIndex(rel.TargetRef, "/")+1:]
 	}
 	return ""
 }
