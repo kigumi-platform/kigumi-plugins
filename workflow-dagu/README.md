@@ -8,7 +8,7 @@ Runs kigumi workflows on [Dagu](https://github.com/dagucloud/dagu). People start
 - **Validation before start:** values are checked before Dagu gets them, and Dagu checks them again.
 - **Labels on every run,** from the workflow and from admin config, so [catalog-dagu](../catalog-dagu/README.md) shows each run on the right entity.
 - **Permission checked** on every start.
-- **Schedule shown:** a DAG's `schedule` is the workflow's trigger, with its crons, zone, whether it is suspended and its next runs as Dagu works them out. One-off and calendar entries are told in words. Change the schedule in the DAG file.
+- **Schedule shown, paused and resumed:** a DAG's `schedule` is the workflow's trigger, with its crons, zone, whether it is suspended and its next runs as Dagu works them out. One-off and calendar entries are told in words. Who may pauses and resumes it from the workflow's page, which suspends the DAG in Dagu, as Dagu's own suspend does; the DAG file keeps the schedule. Change the schedule itself in the DAG file.
 - **Notifications of finished runs** to who started them and the Workflow's team, through [notifications](../notifications/README.md).
 
 ## Quick start
@@ -171,6 +171,7 @@ With [notifications](../notifications/README.md) (`notify.v1`) installed, the pl
 | `run-recovered` | info | The DAG succeeded after its last run failed |
 | `run-succeeded` | info | The run succeeded |
 | `run-cancelled` | info | Someone stopped the run |
+| `trigger-changed` | info | Someone paused or resumed the DAG's schedule in kigumi; told to the Workflow's teams, whatever `kigumi/notify-on` says |
 
 **Who hears.** Who started the run in kigumi (its `started-by` [label](#run-labels)), of every outcome, unless `notify.starter` is off; they turn off topics they do not want in their settings. And the teams of the Workflows that run the DAG, for the outcomes they choose:
 
@@ -199,7 +200,7 @@ A run started from one Workflow, with that Workflow's `labels`, tells only its t
 
 ## Permissions
 
-With [permission-rbac](../permission-rbac/README.md) or another permission plugin installed, starting a run needs `workflow.run.start` on the Workflow entity. A Workflow the user can't read can't be started.
+With [permission-rbac](../permission-rbac/README.md) or another permission plugin installed, starting a run needs `workflow.run.start` on the Workflow entity, and pausing or resuming its schedule `workflow.trigger.manage`. Each pause and resume is logged with who did it, and the Workflow's team is told. A Workflow the user can't read can't be started or paused.
 
 ## Configuration
 

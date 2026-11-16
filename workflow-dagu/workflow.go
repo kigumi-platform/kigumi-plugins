@@ -23,7 +23,8 @@ import (
 )
 
 const (
-	permRunStart = "workflow.run.start"
+	permRunStart      = "workflow.run.start"
+	permTriggerManage = "workflow.trigger.manage"
 
 	extensionCapability = "catalog-entity-ui.v1"
 	// runsPlugin shows a run on the catalog page, when it is installed.
@@ -161,8 +162,13 @@ func (s *server) coreGet(ctx context.Context, identity, path string, out any, hd
 }
 
 func (s *server) mayStart(ctx context.Context, c *call) (bool, error) {
+	return s.may(ctx, c, permRunStart)
+}
+
+// may checks perm on the Workflow for the user.
+func (s *server) may(ctx context.Context, c *call, perm string) (bool, error) {
 	return s.authz.Allowed(ctx, c.identity, authz.Check{
-		Permission: permRunStart,
+		Permission: perm,
 		Resource:   &authz.Resource{Type: "catalog-entity", Ref: "workflow:" + namespace(c.entity) + "/" + c.entity.Metadata.Name, Attributes: c.raw},
 	})
 }
@@ -186,6 +192,8 @@ func (s *server) handleDescribe(w http.ResponseWriter, r *http.Request) {
 	may, err := s.mayStart(r.Context(), c)
 	ans := map[string]any{"fields": formFields(d.fields), "canStart": may && err == nil}
 	if t := d.trigger(); t != nil {
+		manage, err := s.may(r.Context(), c, permTriggerManage)
+		t.CanSuspend = manage && err == nil
 		ans["triggers"] = []*trigger{t}
 	}
 	writeJSON(w, http.StatusOK, ans)
@@ -224,10 +232,14 @@ type trigger struct {
 	Crons       []string `json:"crons,omitempty"`
 	Timezone    string   `json:"timezone,omitempty"`
 	Suspended   bool     `json:"suspended"`
+	CanSuspend  bool     `json:"canSuspend"`
 	Upcoming    []string `json:"upcoming,omitempty"`
 }
 
 const (
+	// scheduleTrigger is the id of the one trigger a DAG has.
+	scheduleTrigger = "schedule"
+
 	maxCrons    = 10
 	maxCronLen  = 200
 	maxUpcoming = 5
@@ -243,7 +255,7 @@ func (d *described) trigger() *trigger {
 	if len(a.DAG.Schedule) == 0 {
 		return nil
 	}
-	t := &trigger{ID: "schedule", Type: "cron", Title: "Dagu schedule", Suspended: a.Suspended || a.DAG.UpcomingRunsHold == "suspended"}
+	t := &trigger{ID: scheduleTrigger, Type: "cron", Title: "Dagu schedule", Suspended: a.Suspended || a.DAG.UpcomingRunsHold == "suspended"}
 	var notes []string
 	for _, e := range a.DAG.Schedule {
 		switch {

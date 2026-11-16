@@ -38,6 +38,7 @@ var topics = []map[string]any{
 	{"id": topicRecovered, "title": "Workflow works again", "description": "A workflow of your team's succeeded after its last run failed"},
 	{"id": topicSucceeded, "title": "Workflow run succeeded", "description": "A workflow run you started, or of your team's workflows, succeeded"},
 	{"id": topicCancelled, "title": "Workflow run cancelled", "description": "A workflow run you started, or of your team's workflows, was stopped"},
+	{"id": topicTrigger, "title": "Workflow schedule paused or resumed", "description": "Someone paused or resumed the schedule of one of your team's workflows"},
 }
 
 const (

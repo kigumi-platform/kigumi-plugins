@@ -159,6 +159,7 @@ func newServer(token string) *server {
 	s.mux.HandleFunc("PUT /_kigumi/config", s.handleConfig)
 	s.mux.HandleFunc("GET /_kigumi/cap/"+capability+"/workflows/{namespace}/{name}", s.handleDescribe)
 	s.mux.HandleFunc("POST /_kigumi/cap/"+capability+"/workflows/{namespace}/{name}/runs", s.handleStart)
+	s.mux.HandleFunc("PUT /_kigumi/cap/"+capability+"/workflows/{namespace}/{name}/triggers/{id}/suspended", s.handleSuspend)
 	s.mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "not_found", "no such endpoint")
 	})
@@ -256,6 +257,7 @@ func (s *server) manifest() map[string]any {
 		"notifications": topics,
 		"permissions": []map[string]string{
 			{"name": permRunStart, "description": "Start a run of a catalog Workflow", "resource": "catalog-entity"},
+			{"name": permTriggerManage, "description": "Pause and resume the schedule of a catalog Workflow's DAG", "resource": "catalog-entity"},
 		},
 		"configSchema": map[string]any{
 			"type":                 "object",

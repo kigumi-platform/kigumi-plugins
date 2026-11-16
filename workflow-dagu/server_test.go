@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -32,15 +33,21 @@ const daguDAG = `{"dag": {"paramDefs": [
 
 // world is a fake core and a fake Dagu.
 type world struct {
-	s        *server
-	entity   string
-	dag      string // what Dagu says of the DAG
-	allow    bool
-	noPerm   bool
-	runsTab  bool // catalog-dagu is installed and shows workflows
-	started  []map[string]any
-	startAns int
-	startMsg string
+	s      *server
+	entity string
+	dag    string // what Dagu says of the DAG
+	allow  bool
+	noPerm bool
+	deny   string // a permission refused even when allow
+	// suspended is whether Dagu has the DAG suspended; suspends what it
+	// was asked to set, and suspendAns how it answers.
+	suspended  bool
+	suspends   []bool
+	suspendAns int
+	runsTab    bool // catalog-dagu is installed and shows workflows
+	started    []map[string]any
+	startAns   int
+	startMsg   string
 
 	// For the watcher: Dagu's finished runs, the catalog's Workflows and
 	// whether it has read every source, how often they were listed,
@@ -57,7 +64,7 @@ type world struct {
 
 func newWorld(t *testing.T) *world {
 	t.Helper()
-	wd := &world{entity: workflowEntity, dag: daguDAG, allow: true, runsTab: true, startAns: 200,
+	wd := &world{entity: workflowEntity, dag: daguDAG, allow: true, runsTab: true, startAns: 200, suspendAns: 200,
 		runs: `{"dagRuns": []}`, workflows: `{"items": []}`, notifyAns: 202}
 	dagu := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer dagu-key" {
@@ -65,7 +72,18 @@ func newWorld(t *testing.T) *world {
 		}
 		switch {
 		case r.Method == "GET" && r.URL.Path == "/api/v1/dags/create-service":
+			if wd.suspended {
+				w.Write([]byte(strings.TrimSuffix(strings.TrimSpace(wd.dag), "}") + `, "suspended": true}`))
+				return
+			}
 			w.Write([]byte(wd.dag))
+		case r.Method == "POST" && r.URL.Path == "/api/v1/dags/create-service/suspend":
+			var b struct{ Suspend bool }
+			json.NewDecoder(r.Body).Decode(&b)
+			wd.suspends = append(wd.suspends, b.Suspend)
+			if w.WriteHeader(wd.suspendAns); wd.suspendAns == 200 {
+				wd.suspended = b.Suspend
+			}
 		case r.Method == "POST" && r.URL.Path == "/api/v1/dags/create-service/start":
 			var b map[string]any
 			json.NewDecoder(r.Body).Decode(&b)
@@ -130,7 +148,12 @@ func newWorld(t *testing.T) *world {
 				w.Write([]byte(`{"error":{"code":"provider_unavailable","message":"down"}}`))
 				return
 			}
-			json.NewEncoder(w).Encode(map[string]any{"results": []map[string]any{{"allow": wd.allow}}})
+			var b struct{ Checks []struct{ Permission string } }
+			json.NewDecoder(r.Body).Decode(&b)
+			if len(b.Checks) != 1 || b.Checks[0].Permission == "" {
+				t.Errorf("checks %+v", b.Checks)
+			}
+			json.NewEncoder(w).Encode(map[string]any{"results": []map[string]any{{"allow": wd.allow && b.Checks[0].Permission != wd.deny}}})
 		case r.URL.Path == "/_kigumi/providers/catalog-entity-ui.v1":
 			if !wd.runsTab {
 				w.Write([]byte(`{"items": [{"name": "catalog-api-docs", "status": "ready"}]}`))
@@ -615,7 +638,7 @@ func TestDescribeTriggers(t *testing.T) {
 		 {"kind": "at", "at": "2026-12-01T09:00:00+09:00"}], "upcomingRuns": ` + upcoming + extra + `}` + top + `}`
 	}
 	wd.dag = dag("", "")
-	want := map[string]any{"id": "schedule", "type": "cron", "title": "Dagu schedule",
+	want := map[string]any{"id": "schedule", "type": "cron", "title": "Dagu schedule", "canSuspend": true,
 		"description": "0 9 * * 1 fires on the business days of calendar jp. Once at 2026-12-01T09:00:00+09:00.",
 		"crons":       []any{"0 2 * * *", "0 9 * * 1"}, "timezone": "Asia/Tokyo", "suspended": false,
 		"upcoming": []any{"2026-11-17T02:00:00+09:00", "2026-11-18T02:00:00+09:00", "2026-11-19T02:00:00+09:00",
@@ -623,6 +646,15 @@ func TestDescribeTriggers(t *testing.T) {
 	if got := describe()["triggers"]; !reflect.DeepEqual(got, []any{want}) {
 		t.Errorf("triggers %v,\nwant %v", got, want)
 	}
+	wd.deny = permTriggerManage
+	if tr := describe()["triggers"].([]any)[0].(map[string]any); tr["canSuspend"] != false || describe()["canStart"] != true {
+		t.Errorf("without %s: %v", permTriggerManage, tr)
+	}
+	wd.deny, wd.noPerm = "", true
+	if tr := describe()["triggers"].([]any)[0].(map[string]any); tr["canSuspend"] != false {
+		t.Errorf("permissions down: %v", tr)
+	}
+	wd.noPerm = false
 	// While none of the upcoming runs will start, none are told.
 	for name, c := range map[string][2]string{
 		"suspended":       {"", `, "suspended": true`},
@@ -653,5 +685,68 @@ func TestDescribeTriggers(t *testing.T) {
 	}
 	if _, ok := tr["timezone"]; ok {
 		t.Errorf("zone without upcoming runs: %v", tr)
+	}
+}
+
+const suspendPath = describePath + "/triggers/schedule/suspended"
+
+// Pausing the schedule suspends the DAG in Dagu, for a user who may, and
+// tells the Workflow's team who did; setting what it is changes nothing.
+func TestSuspendTrigger(t *testing.T) {
+	wd := newWorld(t)
+	wd.entity = strings.Replace(workflowEntity, `"metadata": {`, `"metadata": {"title": "New service", `, 1)
+	wd.entity = strings.Replace(wd.entity, `"workflow": "create-service"`, `"workflow": "create-service", "owner": "dev"`, 1)
+	wd.dag = `{"dag": {"schedule": [{"expression": "0 2 * * *"}], "upcomingRuns": [{"time": "2026-11-17T02:00:00+09:00", "timezone": "Asia/Tokyo"}]}}`
+	rec := wd.call("PUT", suspendPath, `{"suspended": true}`)
+	var tr map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &tr); err != nil || rec.Code != 200 {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+	if tr["suspended"] != true || tr["canSuspend"] != true || tr["upcoming"] != nil || !slices.Equal(wd.suspends, []bool{true}) {
+		t.Errorf("%v, Dagu asked %v", tr, wd.suspends)
+	}
+	if len(wd.notified) != 1 {
+		t.Fatalf("notified %v", wd.notified)
+	}
+	n := wd.notified[0]
+	if n["topic"] != topicTrigger || n["title"] != "New service paused" || !strings.HasPrefix(n["body"].(string), "Paused by alice:") ||
+		!reflect.DeepEqual(n["to"], []any{"group:default/dev"}) {
+		t.Errorf("notified %v", n)
+	}
+	// Again: no change, nobody told.
+	if rec := wd.call("PUT", suspendPath, `{"suspended": true}`); rec.Code != 200 || len(wd.suspends) != 1 || len(wd.notified) != 1 {
+		t.Errorf("again: %d %s, Dagu asked %v", rec.Code, rec.Body, wd.suspends)
+	}
+	rec = wd.call("PUT", suspendPath, `{"suspended": false}`)
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"suspended":false`) || !strings.Contains(rec.Body.String(), `"upcoming":["2026-11-17T02:00:00+09:00"]`) ||
+		len(wd.notified) != 2 || wd.notified[1]["title"] != "New service resumed" {
+		t.Errorf("resume: %d %s %v", rec.Code, rec.Body, wd.notified)
+	}
+	for name, c := range map[string]struct {
+		path, body string
+		setup      func()
+		code       int
+	}{
+		"no permission":    {suspendPath, `{"suspended": true}`, func() { wd.deny = permTriggerManage }, 403},
+		"permissions down": {suspendPath, `{"suspended": true}`, func() { wd.noPerm = true }, 503},
+		"other trigger":    {describePath + "/triggers/other/suspended", `{"suspended": true}`, func() {}, 404},
+		"no body":          {suspendPath, `{}`, func() {}, 400},
+		"extra field":      {suspendPath, `{"suspended": true, "x": 1}`, func() {}, 400},
+		"no schedule":      {suspendPath, `{"suspended": true}`, func() { wd.dag = daguDAG }, 404},
+		"unreadable":       {suspendPath, `{"suspended": true}`, func() { wd.entity = "" }, 404},
+		"dagu refuses":     {suspendPath, `{"suspended": true}`, func() { wd.suspendAns = 500 }, 502},
+	} {
+		saved, entity, dag := len(wd.suspends), wd.entity, wd.dag
+		c.setup()
+		if rec := wd.call("PUT", c.path, c.body); rec.Code != c.code {
+			t.Errorf("%s: %d %s", name, rec.Code, rec.Body)
+		}
+		if name != "dagu refuses" && len(wd.suspends) != saved {
+			t.Errorf("%s: Dagu asked", name)
+		}
+		wd.deny, wd.noPerm, wd.entity, wd.dag, wd.suspendAns = "", false, entity, dag, 200
+	}
+	if len(wd.notified) != 2 {
+		t.Errorf("told of a change that failed: %v", wd.notified[2:])
 	}
 }
