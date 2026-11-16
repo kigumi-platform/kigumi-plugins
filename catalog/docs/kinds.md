@@ -307,6 +307,7 @@ When something applies: business hours, an on-call rotation's quiet hours, a mai
 |---|---|---|
 | `owner` | ref (`group` or `user`) | Who is responsible for it, a group or a user (`user:<name>`). Required. |
 | `timezone` | text | The IANA time zone its times and dates are in. Such as `Asia/Tokyo`, `Europe/Stockholm`, `UTC`. Required. |
+| `type` | text | What kind of schedule it is, which plugins may group it by, such as a calendar showing holidays apart from business hours. Any name; these are the usual ones. Such as `business-hours`, `holidays`, `maintenance`, `freeze`, `on-call`. |
 | `intervals` | list of mappings | Recurring times, as Alertmanager's time intervals: each matches when all the fields it has match, a field it leaves out matching always. A range is `start:end`, both included, or one value. |
 | `periods` | list of mappings | One-off times, such as holidays or a maintenance window. `start` and `end` are each a date, `2027-01-01`, or a time, `2027-01-01T22:00`, in `timezone` unless it says its offset. A date as `end` is included to the end of its day; a time is not. Without `end`, a date `start` is that one day. |
 <!-- /fields -->
