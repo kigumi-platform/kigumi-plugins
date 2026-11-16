@@ -191,7 +191,7 @@ func (s *server) handleDescribe(w http.ResponseWriter, r *http.Request) {
 	}
 	may, err := s.mayStart(r.Context(), c)
 	ans := map[string]any{"fields": formFields(d.fields), "canStart": may && err == nil,
-		"engine": map[string]string{"title": c.cfg.EngineTitle, "href": c.cfg.ExternalURL + "/dags/" + url.PathEscape(c.dag)}}
+		"engineHref": c.cfg.ExternalURL + "/dags/" + url.PathEscape(c.dag)}
 	if t := d.trigger(); t != nil {
 		manage, err := s.may(r.Context(), c, permTriggerManage)
 		t.CanSuspend = manage && err == nil
@@ -238,9 +238,6 @@ type trigger struct {
 }
 
 const (
-	defaultEngineTitle = "Dagu"
-	maxEngineTitle     = 60 // workflow.v1's bound
-
 	// scheduleTrigger is the id of the one trigger a DAG has.
 	scheduleTrigger = "schedule"
 

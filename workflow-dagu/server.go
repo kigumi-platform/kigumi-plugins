@@ -15,7 +15,6 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
-	"unicode/utf8"
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/authz"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
@@ -59,9 +58,6 @@ type config struct {
 	EntityLabels map[string]string `json:"entityLabels"`
 	// Notify is how runs are told of through notify.v1 (see watch.go).
 	Notify notifyConfig `json:"notify"`
-	// EngineTitle is the engine's name on workflow pages, so that two Dagu
-	// instances, such as prod and staging, are told apart.
-	EngineTitle string `json:"engineTitle"`
 
 	labels       []label // Labels, read and sorted by key
 	entityLabels []label // EntityLabels, the same
@@ -113,12 +109,6 @@ func readConfig(raw []byte) (*config, error) {
 	}
 	if err := c.Notify.read(); err != nil {
 		return nil, err
-	}
-	switch n := utf8.RuneCountInString(c.EngineTitle); {
-	case n == 0:
-		c.EngineTitle = defaultEngineTitle
-	case n > maxEngineTitle || strings.TrimSpace(c.EngineTitle) != c.EngineTitle:
-		return nil, fmt.Errorf("invalid config: engineTitle: 1 to %d characters, no space around", maxEngineTitle)
 	}
 	return &c, nil
 }
@@ -260,7 +250,7 @@ func (s *server) manifest() map[string]any {
 		"name":          s.name,
 		"version":       pluginVersion,
 		"description":   "Starts catalog Workflows in Dagu: their fields come from the DAG's params",
-		"title":         "Dagu workflows",
+		"title":         "Dagu",
 		"provides":      []string{capability},
 		"requires":      []string{"catalog.v1"},
 		"optional":      []string{"permission.v1", extensionCapability, "notify.v1"},
@@ -275,7 +265,6 @@ func (s *server) manifest() map[string]any {
 			"required":             []string{"url"},
 			"properties": map[string]any{
 				"url":          map[string]any{"type": "string", "pattern": "^https?://", "description": "Dagu's base URL, as kigumi reaches it"},
-				"engineTitle":  map[string]any{"type": "string", "minLength": 1, "maxLength": maxEngineTitle, "description": "The engine's name on workflow pages, such as Dagu (prod) beside Dagu (staging); default Dagu"},
 				"externalUrl":  map[string]any{"type": "string", "pattern": "^https?://", "description": "Dagu's address for users, when it differs from url; default url"},
 				"tokenFile":    map[string]any{"type": "string", "minLength": 1, "description": "File with a Dagu API key (operator role); read on every call, so it can be rotated in place"},
 				"labels":       labelsSchema("Labels added to every run, 1 to 10; use the ones catalog-dagu uses for the workflow kind"),

@@ -216,24 +216,18 @@ func TestConfig(t *testing.T) {
 	for raw, want := range map[string]string{
 		`[]`:                     "JSON object",
 		`{"labels": {"a": "b"}}`: "url",
-		`{"url": "http://x", "externalUrl": "x", "labels": {"a": "b"}}`:         "externalUrl",
-		`{"url": "http://x", "labels": {"started-by": "b"}}`:                    "set by the plugin",
-		`{"url": "http://x", "labels": {"A": "b"}}`:                             "label key",
-		`{"url": "http://x", "labels": {"a": "b"}, "nope": 1}`:                  "nope",
-		`{"url": "http://x", "engineTitle": " Dagu"}`:                           "engineTitle",
-		`{"url": "http://x", "engineTitle": "Dagu "}`:                           "engineTitle",
-		`{"url": "http://x", "engineTitle": "` + strings.Repeat("x", 61) + `"}`: "engineTitle",
+		`{"url": "http://x", "externalUrl": "x", "labels": {"a": "b"}}`: "externalUrl",
+		`{"url": "http://x", "labels": {"started-by": "b"}}`:            "set by the plugin",
+		`{"url": "http://x", "labels": {"A": "b"}}`:                     "label key",
+		`{"url": "http://x", "labels": {"a": "b"}, "nope": 1}`:          "nope",
 	} {
 		if _, err := readConfig([]byte(raw)); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%s: %v", raw, err)
 		}
 	}
 	c, err := readConfig([]byte(`{"url": "http://dagu:8090/", "labels": {"a": "{name}"}}`))
-	if err != nil || c.URL != "http://dagu:8090" || c.ExternalURL != c.URL || c.EngineTitle != "Dagu" {
+	if err != nil || c.URL != "http://dagu:8090" || c.ExternalURL != c.URL {
 		t.Errorf("%+v %v", c, err)
-	}
-	if c, err := readConfig([]byte(`{"url": "http://x", "engineTitle": "` + strings.Repeat("é", 60) + `"}`)); err != nil || c.EngineTitle != strings.Repeat("é", 60) {
-		t.Errorf("60 characters: %v", err)
 	}
 }
 
@@ -250,7 +244,7 @@ func TestDescribe(t *testing.T) {
 	if len(ans.Fields) != 5 || ans.Fields[0].Name != "NAME" || !ans.CanStart {
 		t.Errorf("%+v", ans)
 	}
-	if b := rec.Body.String(); !strings.Contains(b, `"engine":{"href":"https://dagu.example.com/dags/create-service","title":"Dagu"}`) {
+	if b := rec.Body.String(); !strings.Contains(b, `"engineHref":"https://dagu.example.com/dags/create-service"`) {
 		t.Errorf("engine: %s", b)
 	}
 	wd.allow = false
@@ -718,7 +712,7 @@ func TestSuspendTrigger(t *testing.T) {
 		t.Fatalf("notified %v", wd.notified)
 	}
 	n := wd.notified[0]
-	if n["topic"] != topicTrigger || n["title"] != "New service paused" || !strings.HasPrefix(n["body"].(string), "Paused by alice:") ||
+	if n["topic"] != topicTrigger || n["title"] != "New service paused" || !strings.HasPrefix(n["body"].(string), "Paused by alice: its schedule starts no runs") ||
 		!reflect.DeepEqual(n["to"], []any{"group:default/dev"}) {
 		t.Errorf("notified %v", n)
 	}
@@ -757,14 +751,5 @@ func TestSuspendTrigger(t *testing.T) {
 	}
 	if len(wd.notified) != 2 {
 		t.Errorf("told of a change that failed: %v", wd.notified[2:])
-	}
-	// Another instance says its own name.
-	wd.s.cfg.Load().EngineTitle = "Dagu (prod)"
-	if b := wd.call("GET", describePath, "").Body.String(); !strings.Contains(b, `"title":"Dagu (prod)"`) {
-		t.Errorf("engine title: %s", b)
-	}
-	wd.call("PUT", suspendPath, `{"suspended": true}`)
-	if len(wd.notified) != 3 || !strings.Contains(wd.notified[2]["body"].(string), "its schedule in Dagu (prod) starts") {
-		t.Errorf("notified %v", wd.notified[2:])
 	}
 }

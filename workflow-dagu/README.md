@@ -8,7 +8,7 @@ Runs kigumi workflows on [Dagu](https://github.com/dagucloud/dagu). People start
 - **Validation before start:** values are checked before Dagu gets them, and Dagu checks them again.
 - **Labels on every run,** from the workflow and from admin config, so [catalog-dagu](../catalog-dagu/README.md) shows each run on the right entity.
 - **Permission checked** on every start.
-- **Engine named:** the workflow's page says it runs on Dagu, or the `engineTitle` you give, such as `Dagu (prod)`, linked to the DAG in Dagu (`externalUrl`).
+- **Engine named:** the workflow's page says it runs on Dagu, linked to the DAG in Dagu (`externalUrl`). Running two, such as prod and staging, give each a `title` in `kigumi.yml`, such as `Dagu (prod)`, and that is the name shown.
 - **Schedule shown, paused and resumed:** a DAG's `schedule` is the workflow's trigger, with its crons, zone, whether it is suspended and its next runs as Dagu works them out. One-off and calendar entries are told in words. Who may pauses and resumes it from the workflow's page, which suspends the DAG in Dagu, as Dagu's own suspend does; the DAG file keeps the schedule. Change the schedule itself in the DAG file.
 - **Notifications of finished runs** to who started them and the Workflow's team, through [notifications](../notifications/README.md).
 
@@ -212,7 +212,6 @@ With [permission-rbac](../permission-rbac/README.md) or another permission plugi
 | `labels` | none | Labels added to every run (1 to 10). Use the ones catalog-dagu uses for the `workflow` kind |
 | `entityLabels` | none | The labels catalog-dagu finds an entity's runs by. Needed for links to an entity's Runs tab |
 | `externalUrl` | `url` | Dagu's address for users, when it differs from `url` |
-| `engineTitle` | `Dagu` | The engine's name on workflow pages and in notifications of a paused schedule, up to 60 characters, such as `Dagu (prod)`, so two instances are told apart |
 | `notify` | | [Notifications](#notifications) of finished runs |
 | `notify.interval` | `30s` | How often Dagu is asked for runs that finished, `5s` to `10m` |
 | `notify.lookback` | `24h` | Runs that started longer ago are not told of, `1h` to `168h` |
