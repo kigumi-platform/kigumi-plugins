@@ -320,7 +320,9 @@ header :focus-visible { outline-color: var(--k-header-fg, var(--k-primary)); }
 #menu-btn { display: none; }
 
 .user { position: relative; display: flex; align-items: center; gap: 0.5rem; }
-.ubtn { display: flex; align-items: center; gap: 0.5rem; height: 2.15rem; padding: 0 0.45rem 0 0.25rem;
+/* The left padding insets the avatar as much as .ibtn insets its icon, so
+   theme, bell and avatar sit evenly apart. */
+.ubtn { display: flex; align-items: center; gap: 0.5rem; height: 2.15rem; padding: 0 0.45rem 0 0.55rem;
   font-size: 0.875rem; font-weight: 500; max-width: 14rem; }
 .ubtn .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ubtn .icon { width: 0.9rem; color: var(--k-header-fg, var(--k-muted)); }
@@ -351,7 +353,7 @@ span.avatar { box-sizing: border-box; padding-top: .1rem; }
 .pop .acts .ic > svg, .pop .acts .ic > .noicon { width: 1rem; height: 1rem; flex: none; color: var(--k-muted); }
 .pop .sect { padding: 0.35rem 0.65rem 0.15rem; font-size: 0.72rem; font-weight: 600; letter-spacing: 0.04em;
   text-transform: uppercase; color: var(--k-muted); }
-.hitems { display: flex; align-items: center; gap: 0.15rem; }
+.hitems { display: flex; align-items: center; gap: 0.35rem; }
 .hitems:empty { display: none; }
 .bell { position: relative; }
 .bell > .ibtn { position: relative; }
