@@ -178,23 +178,116 @@ func (s *server) handleDescribe(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	fields, code, err := s.fields(r.Context(), c)
+	d, code, err := s.describe(r.Context(), c)
 	if err != nil {
 		writeError(w, code, errorCode(code), err.Error())
 		return
 	}
 	may, err := s.mayStart(r.Context(), c)
-	writeJSON(w, http.StatusOK, map[string]any{"fields": formFields(fields), "canStart": may && err == nil})
+	ans := map[string]any{"fields": formFields(d.fields), "canStart": may && err == nil}
+	if t := d.trigger(); t != nil {
+		ans["triggers"] = []*trigger{t}
+	}
+	writeJSON(w, http.StatusOK, ans)
+}
+
+// dagAnswer is what Dagu says of a DAG, the part used here.
+type dagAnswer struct {
+	DAG struct {
+		ParamDefs []field `json:"paramDefs"`
+		Schedule  []struct {
+			Expression string `json:"expression"`
+			At         string `json:"at"`
+			Calendar   string `json:"calendar"`
+		} `json:"schedule"`
+		UpcomingRuns []struct {
+			Time     string `json:"time"`
+			Timezone string `json:"timezone"`
+		} `json:"upcomingRuns"`
+		UpcomingRunsHold string `json:"upcomingRunsHold"`
+	} `json:"dag"`
+	Suspended bool `json:"suspended"`
+}
+
+// described is a DAG as describeWorkflow answers it.
+type described struct {
+	fields []field
+	dag    *dagAnswer
+}
+
+// trigger is workflow.v1's.
+type trigger struct {
+	ID          string   `json:"id"`
+	Type        string   `json:"type"`
+	Title       string   `json:"title,omitempty"`
+	Description string   `json:"description,omitempty"`
+	Crons       []string `json:"crons,omitempty"`
+	Timezone    string   `json:"timezone,omitempty"`
+	Suspended   bool     `json:"suspended"`
+	Upcoming    []string `json:"upcoming,omitempty"`
+}
+
+const (
+	maxCrons    = 10
+	maxCronLen  = 200
+	maxUpcoming = 5
+	maxDescLen  = 1000
+)
+
+// trigger is the DAG's schedule as one trigger, nil without one: Dagu
+// suspends a DAG's schedule as a whole. Its cron entries are the crons;
+// one-off and calendar entries are told in words. Upcoming runs are left
+// out while none of them will start.
+func (d *described) trigger() *trigger {
+	a := d.dag
+	if len(a.DAG.Schedule) == 0 {
+		return nil
+	}
+	t := &trigger{ID: "schedule", Type: "cron", Title: "Dagu schedule", Suspended: a.Suspended || a.DAG.UpcomingRunsHold == "suspended"}
+	var notes []string
+	for _, e := range a.DAG.Schedule {
+		switch {
+		case e.At != "":
+			notes = append(notes, "Once at "+e.At+".")
+		case e.Expression != "" && len(e.Expression) <= maxCronLen && len(t.Crons) < maxCrons:
+			t.Crons = append(t.Crons, e.Expression)
+			if e.Calendar != "" {
+				notes = append(notes, e.Expression+" fires on the business days of calendar "+e.Calendar+".")
+			}
+		}
+	}
+	if a.DAG.UpcomingRunsHold == "schedulerPaused" {
+		notes = append(notes, "Dagu's scheduler is paused, so it starts no runs.")
+	}
+	if desc := strings.Join(notes, " "); utf8.RuneCountInString(desc) <= maxDescLen {
+		t.Description = desc
+	} else {
+		t.Description = string([]rune(desc)[:maxDescLen-1]) + "…"
+	}
+	if len(a.DAG.UpcomingRuns) > 0 {
+		t.Timezone = a.DAG.UpcomingRuns[0].Timezone
+	}
+	if !t.Suspended && a.DAG.UpcomingRunsHold == "" {
+		for _, u := range a.DAG.UpcomingRuns[:min(len(a.DAG.UpcomingRuns), maxUpcoming)] {
+			t.Upcoming = append(t.Upcoming, u.Time)
+		}
+	}
+	return t
 }
 
 // fields reads the named params of the DAG; positional ones have no name to
 // show or to send.
 func (s *server) fields(ctx context.Context, c *call) ([]field, int, error) {
-	var ans struct {
-		DAG struct {
-			ParamDefs []field `json:"paramDefs"`
-		} `json:"dag"`
+	d, code, err := s.describe(ctx, c)
+	if err != nil {
+		return nil, code, err
 	}
+	return d.fields, 0, nil
+}
+
+// describe reads the DAG from Dagu.
+func (s *server) describe(ctx context.Context, c *call) (*described, int, error) {
+	var ans dagAnswer
 	status, _, err := s.dagu(ctx, c.cfg, http.MethodGet, "/api/v1/dags/"+url.PathEscape(c.dag), nil, &ans)
 	switch {
 	case err != nil:
@@ -208,7 +301,7 @@ func (s *server) fields(ctx context.Context, c *call) ([]field, int, error) {
 	if out == nil {
 		out = []field{}
 	}
-	return out, 0, nil
+	return &described{out, &ans}, 0, nil
 }
 
 // handleStart checks the user and the values, then starts the run. Dagu

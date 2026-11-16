@@ -3,10 +3,12 @@ package main
 import (
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -583,5 +585,73 @@ func TestRunParams(t *testing.T) {
 	wd.call("POST", startPath, goodStart)
 	if p := wd.started[0]["params"].(string); strings.Contains(p, "KIGUMI_") {
 		t.Errorf("%s", p)
+	}
+}
+
+// The DAG's schedule is one trigger: its crons, its zone and next runs as
+// Dagu works them out, and in words what is not a cron.
+func TestDescribeTriggers(t *testing.T) {
+	wd := newWorld(t)
+	describe := func() map[string]any {
+		t.Helper()
+		rec := wd.call("GET", describePath, "")
+		var ans map[string]any
+		if err := json.Unmarshal(rec.Body.Bytes(), &ans); err != nil || rec.Code != 200 {
+			t.Fatalf("%d %s", rec.Code, rec.Body)
+		}
+		return ans
+	}
+	if _, ok := describe()["triggers"]; ok {
+		t.Error("a DAG without a schedule has triggers")
+	}
+	upcoming := `[{"time": "2026-11-17T02:00:00+09:00", "scheduleIndex": 0, "timezone": "Asia/Tokyo"},
+	 {"time": "2026-11-18T02:00:00+09:00", "scheduleIndex": 0, "timezone": "Asia/Tokyo"},
+	 {"time": "2026-11-19T02:00:00+09:00", "scheduleIndex": 0, "timezone": "Asia/Tokyo"},
+	 {"time": "2026-11-20T02:00:00+09:00", "scheduleIndex": 0, "timezone": "Asia/Tokyo"},
+	 {"time": "2026-11-21T02:00:00+09:00", "scheduleIndex": 0, "timezone": "Asia/Tokyo"},
+	 {"time": "2026-11-22T02:00:00+09:00", "scheduleIndex": 0, "timezone": "Asia/Tokyo"}]`
+	dag := func(extra, top string) string {
+		return `{"dag": {"paramDefs": [], "schedule": [{"expression": "0 2 * * *"}, {"kind": "cron", "expression": "0 9 * * 1", "calendar": "jp"},
+		 {"kind": "at", "at": "2026-12-01T09:00:00+09:00"}], "upcomingRuns": ` + upcoming + extra + `}` + top + `}`
+	}
+	wd.dag = dag("", "")
+	want := map[string]any{"id": "schedule", "type": "cron", "title": "Dagu schedule",
+		"description": "0 9 * * 1 fires on the business days of calendar jp. Once at 2026-12-01T09:00:00+09:00.",
+		"crons":       []any{"0 2 * * *", "0 9 * * 1"}, "timezone": "Asia/Tokyo", "suspended": false,
+		"upcoming": []any{"2026-11-17T02:00:00+09:00", "2026-11-18T02:00:00+09:00", "2026-11-19T02:00:00+09:00",
+			"2026-11-20T02:00:00+09:00", "2026-11-21T02:00:00+09:00"}}
+	if got := describe()["triggers"]; !reflect.DeepEqual(got, []any{want}) {
+		t.Errorf("triggers %v,\nwant %v", got, want)
+	}
+	// While none of the upcoming runs will start, none are told.
+	for name, c := range map[string][2]string{
+		"suspended":       {"", `, "suspended": true`},
+		"held suspended":  {`, "upcomingRunsHold": "suspended"`, ""},
+		"scheduler pause": {`, "upcomingRunsHold": "schedulerPaused"`, ""},
+	} {
+		wd.dag = dag(c[0], c[1])
+		tr := describe()["triggers"].([]any)[0].(map[string]any)
+		if _, ok := tr["upcoming"]; ok || tr["suspended"] != (name != "scheduler pause") {
+			t.Errorf("%s: %v", name, tr)
+		}
+		if paused := strings.Contains(tr["description"].(string), "scheduler is paused"); paused != (name == "scheduler pause") {
+			t.Errorf("%s: %v", name, tr)
+		}
+	}
+	// Bounds: at most 10 crons, none too long, the words cut.
+	entries := []string{`{"expression": "` + strings.Repeat("1", 201) + `"}`}
+	for i := range 12 {
+		entries = append(entries, fmt.Sprintf(`{"expression": "%d * * * *", "calendar": "%s"}`, i, strings.Repeat("c", 100)))
+	}
+	wd.dag = `{"dag": {"schedule": [` + strings.Join(entries, ",") + `]}}`
+	tr := describe()["triggers"].([]any)[0].(map[string]any)
+	if crons := tr["crons"].([]any); len(crons) != 10 || crons[9] != "9 * * * *" {
+		t.Errorf("crons %v", crons)
+	}
+	if d := []rune(tr["description"].(string)); len(d) != 1000 || d[999] != '…' {
+		t.Errorf("description of %d runes", len(d))
+	}
+	if _, ok := tr["timezone"]; ok {
+		t.Errorf("zone without upcoming runs: %v", tr)
 	}
 }
