@@ -178,9 +178,12 @@ func (t *tally) options(selected string) []filterOption {
 // A default (named in defaulted) that is not among its dropdown's options
 // falls back to All: it is removed from f, so the list is not filtered by it
 // either. The kind is settled first, since it narrows the other dropdowns.
-func listFilters(x *index, rs *readSet, readable []*Entity, f map[string]string, defaulted map[string]bool) []filterSelect {
+// found, the entities the user may only find, count only in what finds them:
+// kind, namespace and owner.
+func listFilters(x *index, rs *readSet, readable, found []*Entity, f map[string]string, defaulted map[string]bool) []filterSelect {
 	kind := x.filterKind(f["kind"])
-	if defaulted["kind"] && !slices.ContainsFunc(readable, func(e *Entity) bool { return e.KindRef() == kind }) {
+	ofKind := func(e *Entity) bool { return e.KindRef() == kind }
+	if defaulted["kind"] && !slices.ContainsFunc(readable, ofKind) && !slices.ContainsFunc(found, ofKind) {
 		delete(f, "kind")
 		kind = ""
 	}
@@ -216,6 +219,17 @@ func listFilters(x *index, rs *readSet, readable []*Entity, f map[string]string,
 			if rel.Type == "ownedBy" {
 				tallies["owner"].add(rel.TargetRef)
 			}
+		}
+	}
+	for _, e := range found {
+		namespaces[e.Metadata.Namespace] = true
+		tallies["kind"].add(e.KindRef())
+		if kind != "" && e.KindRef() != kind {
+			continue
+		}
+		tallies["namespace"].add(e.Metadata.Namespace)
+		for _, rel := range rs.redact(x, stub(e)).Relations {
+			tallies["owner"].add(rel.TargetRef) // a stub's only relation is ownedBy
 		}
 	}
 	// The kind is matched as a kind ref and the owner as a full ref; select

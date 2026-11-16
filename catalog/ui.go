@@ -3,7 +3,6 @@ package main
 import (
 	"bytes"
 	"cmp"
-	"context"
 	"embed"
 	"encoding/json"
 	"html/template"
@@ -605,7 +604,25 @@ func (s *server) listPage(w http.ResponseWriter, r *http.Request, x *index, v *v
 		return
 	}
 	v.ShowProblems = rs.allows(permProblemsRead)
-	v.Filters = listFilters(x, rs, rs.filter(x.entities), f, defaulted)
+	// What the user may only find shows too, as stubs: asked about at once.
+	var hidden, found []*Entity
+	if rs.enforced {
+		for _, e := range x.entities {
+			if !rs.can(e) {
+				hidden = append(hidden, e)
+			}
+		}
+	}
+	if err := s.discover(r.Context(), identity, rs, hidden); err != nil {
+		render(w, http.StatusServiceUnavailable, "unavailable", v)
+		return
+	}
+	for _, e := range hidden {
+		if rs.limited(e) {
+			found = append(found, e)
+		}
+	}
+	v.Filters = listFilters(x, rs, rs.filter(x.entities), found, f, defaulted)
 	v.Active = activeFilters(f)
 	v.Carry = carriedFilters(f, defaults)
 	// Clear filters shows All, so the defaults are cleared too.
@@ -627,11 +644,7 @@ func (s *server) listPage(w http.ResponseWriter, r *http.Request, x *index, v *v
 		ok = false
 	}
 	if ok {
-		matches = s.listMatches(r.Context(), identity, x, rs, f, qf)
-		if matches == nil {
-			render(w, http.StatusServiceUnavailable, "unavailable", v)
-			return
-		}
+		matches = listMatches(x, rs, f, qf)
 	}
 	v.reads = rs
 	v.paginate(matches, r.URL.Query().Get("page"))
@@ -642,8 +655,8 @@ func (s *server) listPage(w http.ResponseWriter, r *http.Request, x *index, v *v
 // that match it and, as stubs, those they may only find. Entities are found
 // only by what finding shows (kind, namespace, owner, and name or title in a
 // search), so a filter on anything else, or a search matching only what is
-// hidden, never finds one. Nil when permissions cannot be checked.
-func (s *server) listMatches(ctx context.Context, identity string, x *index, rs *readSet, f map[string]string, qf Filter) []*Entity {
+// hidden, never finds one. rs knows what the user may find.
+func listMatches(x *index, rs *readSet, f map[string]string, qf Filter) []*Entity {
 	matches := []*Entity{}
 	findable := rs.enforced
 	for name := range f {
@@ -660,21 +673,11 @@ func (s *server) listMatches(ctx context.Context, identity string, x *index, rs 
 	q := strings.ToLower(qf.Q)
 	wide := qf
 	wide.Q = ""
-	var hidden []*Entity
-	all := x.query(wide)
-	for _, e := range all {
-		if !rs.can(e) && (strings.Contains(strings.ToLower(e.Metadata.Name), q) || strings.Contains(strings.ToLower(e.Metadata.Title), q)) {
-			hidden = append(hidden, e)
-		}
-	}
-	if err := s.discover(ctx, identity, rs, hidden); err != nil {
-		return nil
-	}
-	for _, e := range all {
+	for _, e := range x.query(wide) {
 		switch {
 		case rs.can(e) && (q == "" || textMatches(e, q)):
 			matches = append(matches, e)
-		case rs.limited(e): // only the hidden ones were asked about
+		case rs.limited(e) && (strings.Contains(strings.ToLower(e.Metadata.Name), q) || strings.Contains(strings.ToLower(e.Metadata.Title), q)):
 			matches = append(matches, stub(e))
 		}
 	}

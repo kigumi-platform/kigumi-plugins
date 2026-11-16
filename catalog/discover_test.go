@@ -180,3 +180,38 @@ func TestStub(t *testing.T) {
 		t.Errorf("without owner: %+v", c)
 	}
 }
+
+// Filters count what may be found where finding shows it: kind, namespace
+// and owner, never type, lifecycle or tag.
+func TestDiscoverListFilterCounts(t *testing.T) {
+	s, _ := discoverServer(t)
+	body := get(s, "/catalog/", userHdr, "a.b.c").Body.String()
+	for _, want := range []string{">Component (2)<", ">g2 (1)<", ">service (1)<"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("no option %s", want)
+		}
+	}
+	for _, hidden := range []string{"hush-type", "hush-life", ">t (2)<"} {
+		if strings.Contains(body, hidden) {
+			t.Errorf("option shows %s", hidden)
+		}
+	}
+	// An owner the user may not read is no option.
+	s2, f2 := discoverServer(t)
+	f2.deny = func(c map[string]any) bool { return refOf(c) == "group:default/g2" || discoverDeny(c) }
+	if body := get(s2, "/catalog/", userHdr, "a.b.c").Body.String(); strings.Contains(body, ">g2 (") {
+		t.Error("unreadable owner is an option")
+	}
+}
+
+// A default kind of which the user may only find entities still applies.
+func TestDiscoverListDefaultKind(t *testing.T) {
+	s, f := authzServer(t, discoverFixture, `,"entityList":{"defaults":{"kind":"Component"}}`)
+	f.deny = func(c map[string]any) bool {
+		return refOf(c) == "component:default/c-open" || discoverDeny(c)
+	}
+	body := get(s, "/catalog/", userHdr, "a.b.c").Body.String()
+	if !strings.Contains(body, " selected>Component (1)<") || !strings.Contains(body, "Secret Thing") || strings.Contains(body, ">g1<") {
+		t.Errorf("default kind not kept: %s", body)
+	}
+}
