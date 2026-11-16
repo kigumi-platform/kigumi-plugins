@@ -35,7 +35,7 @@ On the element:
 - `name` asks for a named picker, such as `user` or `group`, which `kigumi.yml` maps to a picker and its parameters (`pickers`, served at `GET /_kigumi/pickers`; `user` and `group` default to the catalog's entity picker). The operator decides what answers, so use a name for a role many pages share. The element takes no parameters then: the name may point at another plugin, whose parameters differ.
 - `source` names the picker as `<plugin>/<id>`, and the element's other attributes are its parameters (comma-separated for several values). Use it for a field of its own, such as production services of one team. Renaming the plugin changes the source.
 
-Set one, not both; an unknown name gives no suggestions. Suggestions are only what the user may see, as the providing plugin decides; with the plugin access check on, the user must also be allowed that plugin. Picking one puts its value in the input and fires `kigumi:pick` with `{value, label, description?}`; `Enter` then picks instead of submitting the form. `limit` sets how many to show (default 8). The input stays an ordinary field: a value can be typed, and without the picker it gets no suggestions. The value is only a suggestion the user chose: check it again where it is used.
+Set one, not both; an unknown name gives no suggestions. Suggestions are only what the user may see, as the providing plugin decides; with the plugin access check on, the user must also be allowed that plugin. Picking one puts its value in the input, fires `input` (with `detail.kigumiPick: true`) and `change` on it, as typing would, so form code that listens to the input sees it, then fires `kigumi:pick` with `{value, label, description?}` on the element; `Enter` then picks instead of submitting the form. `limit` sets how many to show (default 8). The input stays an ordinary field: a value can be typed, and without the picker it gets no suggestions. The value is only a suggestion the user chose: check it again where it is used.
 
 ```html
 <kigumi-picker name="user"><input name="approver" placeholder="Find a user"></kigumi-picker>
@@ -63,6 +63,19 @@ The theme button switches between light and dark: its icon shows the theme in ef
 The top bar reads `/_kigumi/me`: `user`, `login` (where to sign in: the chooser below when there are several ways, else the one login page) and `logout` (the sign-out path of the provider that signed this user in). Signed-in users get a user menu with Your profile, a link to `profile` when it is set, Signed-in devices, a link to `sessions` (the shell's `<mount>/sessions` page, set when core keeps sessions), and Sign out, a `POST` to `logout`; guests see "Guest" and a Sign in link to `login` with `?next=` set to the current page, and no Sign out. When `/_kigumi/nav` answers `401` and `login` is set, the shell redirects there with `?next=` set to the current page. When `/_kigumi/me` or `/_kigumi/nav` is unavailable, the shell shows a banner and the page itself still works.
 
 Plugins add icons to the top bar with `ui.header` in their manifest; `/_kigumi/me` lists those the user may see as `header`, and the shell draws them for signed-in users, left of the user menu, in the order of the `header` config key when it is set. An item is a link to its page, unless its `panel` names a capability the shell knows. Today that is `inbox.v1`: the item becomes a bell with a badge of unread notifications (polled each minute while the tab is visible) and a dropdown of the latest, each with when, who sent it and the group it came through (its `reason`), to open (marking it read), mark read or dismiss, plus Mark all read and a link to the whole inbox. When `inbox.v1` answers `404` or `403` the bell is the plain link. After the bell changes the inbox it fires `kigumi:inbox-changed` on `document` with `detail.source` `"shell"`; a page that changes the inbox fires the same event with its own source, and the bell reloads for any source but `"shell"`.
+
+## Events
+
+The events kigumi's pages fire for plugin code, all as `CustomEvent`s with their data in `detail`. A test in ui-shell fails when a page fires a `kigumi:` event this table does not have.
+
+| Event | Fired on | When | `detail` | Bubbles |
+|---|---|---|---|---|
+| `kigumi:pick` | `<kigumi-picker>` | A suggestion is picked, after `input` and `change` on its `<input>` | `{value, label, description?}` | yes |
+| `kigumi:inbox-changed` | `document` | The inbox changed: the shell's bell fires it, and so does any page that changes the inbox, such as the notifications page; reload unless `source` is your own | `{source}`, who changed it, such as `"shell"` or `"notifications"` | no |
+| `kigumi:theme` | An entity tab's or card's element ([`catalog-entity-ui.v1`](../../../kigumi/spec/capabilities/catalog-entity-ui.v1/openapi.yml)) | The page's theme changed | `{theme}`, `light` or `dark` | no |
+| `kigumi:viewport` | An entity tab's or card's element ([`catalog-entity-ui.v1`](../../../kigumi/spec/capabilities/catalog-entity-ui.v1/openapi.yml)) | The part of the element in view changed | `{viewport: {top, height}}` | no |
+
+The catalog's sandbox frame and the page that holds it also pass `kigumi:ready` and `kigumi:init` between them as `postMessage`s: they are its own, and no plugin sends or receives them.
 
 ## Navigation
 
