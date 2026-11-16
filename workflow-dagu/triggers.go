@@ -103,9 +103,10 @@ func (s *server) tellTrigger(r *http.Request, c *call, suspended bool) error {
 	if who == "" {
 		return errors.New("the identity names nobody")
 	}
-	title, body := what+" paused", "Paused by "+who+": its schedule in Dagu starts no runs until it is resumed."
+	in := c.cfg.EngineTitle
+	title, body := what+" paused", "Paused by "+who+": its schedule in "+in+" starts no runs until it is resumed."
 	if !suspended {
-		title, body = what+" resumed", "Resumed by "+who+": its schedule in Dagu starts runs again."
+		title, body = what+" resumed", "Resumed by "+who+": its schedule in "+in+" starts runs again."
 	}
 	return s.notify(r.Context(), map[string]any{"to": to, "topic": topicTrigger, "title": title, "body": body, "severity": "info",
 		"dedupeKey": fmt.Sprintf("%s/%s/%t/%d", c.dag, scheduleTrigger, suspended, time.Now().UnixNano()),
