@@ -39,6 +39,7 @@ type layer struct {
 	Title       string `json:"title"`
 	Description string `json:"description,omitempty"`
 	Color       string `json:"color,omitempty"`
+	Default     string `json:"default,omitempty"` // "on" or "off"
 }
 
 // event is a time something happens, as calendar-source.v1 answers it.

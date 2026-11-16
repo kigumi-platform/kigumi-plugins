@@ -39,7 +39,7 @@ plugins:
 | `entityTab.match` | `{kinds: [group, schedule]}` | `kinds`, `types`, `annotations`, and `not`, a list of matches of entities to leave out, such as `[{types: [library]}]` (needs a catalog that applies `not`; an older one gets no tab) |
 | `layers` | `{}` | Settings of layers, by name, `<plugin>/<id>`: `calendar/holidays` for the catalog's schedules of type `holidays`, `calendar/other` for those without a type, `<plugin>/<id>` for a provider's |
 | `layers.*.disabled` | `false` | Leave the layer out for everyone |
-| `layers.*.default` | `on` | `on` or `off`: whether the layer shows for someone who has not chosen |
+| `layers.*.default` | the provider's, else `on` | `on` or `off`: whether the layer shows for someone who has not chosen. Providers may ship a layer off, such as notifications' mutes and routes |
 | `layers.*.title` | the provider's | The name to show, at most 64 characters |
 | `layers.*.color` | the provider's | One of `blue`, `green`, `red`, `orange`, `yellow`, `purple`, `teal` and `gray`, drawn in the page's theme |
 

@@ -32,7 +32,7 @@ const (
 // protocol, the notify.v1 and inbox.v1 contracts and the plugin's own API
 // document.
 var contracts = plugintest.New(testToken).
-	Provides("notify.v1", "inbox.v1", "entity-validator.v1").
+	Provides("notify.v1", "inbox.v1", "entity-validator.v1", "calendar-source.v1").
 	API(defaultMount, openapiDoc, "/openapi.yml").
 	Config("README.md")
 

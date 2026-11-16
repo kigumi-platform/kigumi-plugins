@@ -13,9 +13,9 @@ import (
 
 // The plugin's own layers are the catalog's Schedule entities, one layer
 // for each schedule type, read as the viewer and expanded with
-// spec/schedule, as notification policies read them. A plugin cannot
-// provide and use a capability, so these are not a calendar-source.v1
-// provider of their own; they answer the same way.
+// spec/schedule, as notification policies read them. The plugin answers
+// them as its own calendar-source.v1 provider (provide.go) and to its own
+// page, in-process.
 
 const (
 	scheduleKind = "schedule"
@@ -121,23 +121,13 @@ func typeTitle(t string) string {
 	return strings.ToUpper(t[:1]) + strings.ReplaceAll(t[1:], "-", " ")
 }
 
-// scheduleEvents answers when sc is active in w, as events of layer. Whole
-// days are its dates in its zone, so it asks for whole days, and a period
-// cut at w's edge keeps its dates, and times keep their own start and end;
-// check then leaves out the times that end before w or start after it.
+// scheduleEvents answers when sc is active in w, as events of layer:
+// whole days its dates in its zone, times their own start and end
+// (Schedule.DaySpans).
 func scheduleEvents(e *scheduleEntity, sc *schedule.Schedule, layer string, w window) []event {
-	loc := sc.Location()
-	day := func(t time.Time) time.Time {
-		t = t.In(loc)
-		return time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, loc)
-	}
-	from, to := day(w.from), day(w.to)
-	if to.Before(w.to) {
-		to = to.AddDate(0, 0, 1)
-	}
 	ref, name := e.ref(), e.title()
 	var out []event
-	for _, sp := range sc.Spans(from, to) {
+	for _, sp := range sc.DaySpans(w.from, w.to) {
 		ev := event{Layer: layer, Title: name, AllDay: sp.AllDay, Entity: ref}
 		if t := clean(sp.Title, maxTitle); t != "" {
 			ev.Title, ev.Description = t, name

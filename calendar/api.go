@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	_ "embed"
 	"encoding/json"
 	"errors"
@@ -160,7 +161,9 @@ func (s *server) handleEvents(w http.ResponseWriter, r *http.Request, st *settin
 				disabled[l.ID] = true
 				continue
 			}
-			sl := shownLayer{ID: name, Source: res.source, Title: l.Title, Description: l.Description, Color: l.Color, On: set.Default != "off"}
+			// The admin's default, else the provider's.
+			def := cmp.Or(set.Default, l.Default)
+			sl := shownLayer{ID: name, Source: res.source, Title: l.Title, Description: l.Description, Color: l.Color, On: def != "off"}
 			if set.Title != "" {
 				sl.Title = set.Title
 			}

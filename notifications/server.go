@@ -149,6 +149,7 @@ func newServer(name, token, dataDir, core, baseURL string) (*server, error) {
 	s.mux.HandleFunc("POST "+inboxDismissPath, s.handleInboxDismiss)
 	s.mux.HandleFunc("GET "+validatePath+"/kinds", s.handleValidatedKinds)
 	s.mux.HandleFunc("POST "+validatePath+"/validate", s.handleValidate)
+	s.mux.HandleFunc("GET "+calendarEventsPath, s.handleCalendarEvents)
 	s.mux.HandleFunc("/", s.serveUI)
 	return s, nil
 }
@@ -173,9 +174,13 @@ func (s *server) tokenOK(r *http.Request) bool {
 	return subtle.ConstantTimeCompare(got[:], s.token[:]) == 1
 }
 
+// writeJSON writes v; answers are not kept unless the handler set a
+// Cache-Control of its own.
 func writeJSON(w http.ResponseWriter, code int, v any) {
 	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("Cache-Control", "no-store")
+	if w.Header().Get("Cache-Control") == "" {
+		w.Header().Set("Cache-Control", "no-store")
+	}
 	w.WriteHeader(code)
 	json.NewEncoder(w).Encode(v)
 }
@@ -307,7 +312,7 @@ func (s *server) manifest() map[string]any {
 		"version":     pluginVersion,
 		"description": "Notifications: other plugins send people notifications, and each person's inbox keeps them",
 		"title":       "Notifications",
-		"provides":    []string{"notify.v1", "inbox.v1", validatorCapability},
+		"provides":    []string{"notify.v1", "inbox.v1", validatorCapability, calendarCapability},
 		// The catalog says who is in a group and their addresses; channel
 		// plugins deliver other than to the inbox.
 		"optional":    []string{"catalog.v1", "notify-channel.v1", "permission.v1"},

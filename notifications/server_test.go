@@ -22,7 +22,7 @@ func TestManifest(t *testing.T) {
 		Optional []string `json:"optional"`
 		Mount    string   `json:"mount"`
 	}
-	if err := json.Unmarshal(rec.Body.Bytes(), &m); err != nil || strings.Join(m.Provides, ",") != "notify.v1,inbox.v1,entity-validator.v1" || m.Mount != defaultMount {
+	if err := json.Unmarshal(rec.Body.Bytes(), &m); err != nil || strings.Join(m.Provides, ",") != "notify.v1,inbox.v1,entity-validator.v1,calendar-source.v1" || m.Mount != defaultMount {
 		t.Fatalf("%v %s", err, rec.Body)
 	}
 	if rec := g.do("GET", "/_kigumi/health", "", nil, nil); rec.Code != 200 {

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -333,6 +334,27 @@ func TestLayerSettings(t *testing.T) {
 	}
 	if len(a.Events) != 13 { // off by default still answers its events
 		t.Errorf("%d events, want 13", len(a.Events))
+	}
+}
+
+// A provider's default applies unless the admin says otherwise; anything
+// but off is on.
+func TestLayerDefault(t *testing.T) {
+	g := newRig(t, `{"layers":{"ops/forced":{"default":"on"},"ops/hidden":{"default":"off"}}}`)
+	g.core.sources = []*fakeSource{{name: "ops", answer: `{"layers":[{"id":"quiet","title":"Q","default":"off"},{"id":"loud","title":"L","default":"on"},{"id":"plain","title":"P"},{"id":"odd","title":"O","default":"maybe"},{"id":"forced","title":"F","default":"off"},{"id":"hidden","title":"H"}],"events":[],"complete":true}`}}
+	a := g.events(alice, jan)
+	got := map[string]bool{}
+	for _, l := range a.Layers {
+		got[l.ID] = l.On
+	}
+	want := map[string]bool{"ops/quiet": false, "ops/loud": true, "ops/plain": true, "ops/odd": true, "ops/forced": true, "ops/hidden": false}
+	if !maps.Equal(got, want) {
+		t.Errorf("on = %v, want %v", got, want)
+	}
+	// The viewer's choice beats both.
+	g.do("PUT", "/api/calendar/prefs", `{"layers":{"ops/quiet":true}}`, &alice, nil)
+	if a := g.events(alice, jan); !a.Layers[0].On {
+		t.Error("choice did not turn the layer on")
 	}
 }
 

@@ -2,9 +2,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
-	"errors"
-	"fmt"
 	"time"
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
@@ -59,27 +56,5 @@ func (c *scheduleCache) lookup(ctx context.Context) schedules {
 // fetchSchedules reads every Schedule the catalog has, as the plugin, and
 // whether the catalog's answer is complete.
 func (s *server) fetchSchedules(ctx context.Context) (map[string]scheduleEntry, bool, error) {
-	out := map[string]scheduleEntry{}
-	complete, err := s.catalog.List(ctx, catalog.Query{Kind: scheduleKind}, "", func(b json.RawMessage) {
-		var e struct {
-			Metadata struct {
-				Name      string `json:"name"`
-				Namespace string `json:"namespace"`
-			} `json:"metadata"`
-			Spec map[string]any `json:"spec"`
-		}
-		if json.Unmarshal(b, &e) != nil {
-			return
-		}
-		ref := scheduleKind + ":" + e.Metadata.Namespace + "/" + e.Metadata.Name
-		sc, err := schedule.Parse(e.Spec)
-		if err != nil {
-			err = fmt.Errorf("schedule %s cannot be used: %v", ref, err)
-		}
-		out[ref] = scheduleEntry{sc, err}
-	})
-	if errors.Is(err, catalog.ErrNoCatalog) {
-		return out, true, nil // nothing to route by
-	}
-	return out, complete, err
+	return s.fetchSchedulesAs(ctx, "")
 }
