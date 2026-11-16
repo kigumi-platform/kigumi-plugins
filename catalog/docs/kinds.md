@@ -20,7 +20,7 @@ Every kind takes the same `metadata`. Pages show the title, followed by the name
 | `access` | any | Permissions the entity grants itself, kept as written for the `permission.v1` provider to read. permission-rbac reads a list of `{role, permissions}`. |
 <!-- /fields -->
 
-The `kigumi/` annotations kigumi gives a meaning are in the [entity reference](../../../kigumi/spec/catalog/README.md#annotations).
+The `kigumi/` annotations kigumi gives a meaning are in the [entity reference](../../../kigumi/docs/catalog-entities.md#annotations).
 
 `links` are links to what is outside the catalog, such as the entity's repository, a dashboard or a chat channel, in Backstage's shape:
 
@@ -48,7 +48,7 @@ The Overview's Links card lists them in order, each with its icon, title and the
 | [Workflow](#workflow) | Something people can start: a form, then a run | indigo |
 | [Documentation](#documentation) | A set of documentation pages | lime |
 
-Any other kind, loaded through `extraKindSchemas`, is a group's, such as permission-rbac's `Role`, `RoleBinding` and `Policy` in `rbac.kigumi` (`apiVersion: rbac.kigumi/v1`), and is shown in grey, labelled with its group where the list offers kinds. Its refs and pages name it with the group, `policy.rbac.kigumi:kigumi-system/guard`; a file, a URL or the kind filter may leave the group out while one loaded group has the kind. Its `spec` is kept as written, unless the kind's schema declares ref fields: those hold full refs once loaded and make relations, as a built-in kind's do, and any ref may name the kind. Entity page layouts, pickers and extensions select kinds by kind ref exactly: `component` is the built-in kind only, `policy.rbac.kigumi` permission-rbac's, so installing another group's kind never changes what they select. A kind's schema serves `extraKindSchemas`, `kigumi catalog validate --extra-kind-schemas` and editors alike (see [other kinds](../../../kigumi/spec/catalog/README.md#other-kinds)).
+Any other kind, loaded through `extraKindSchemas`, is a group's, such as permission-rbac's `Role`, `RoleBinding` and `Policy` in `rbac.kigumi` (`apiVersion: rbac.kigumi/v1`), and is shown in grey, labelled with its group where the list offers kinds. Its refs and pages name it with the group, `policy.rbac.kigumi:kigumi-system/guard`; a file, a URL or the kind filter may leave the group out while one loaded group has the kind. Its `spec` is kept as written, unless the kind's schema declares ref fields: those hold full refs once loaded and make relations, as a built-in kind's do, and any ref may name the kind. Entity page layouts, pickers and extensions select kinds by kind ref exactly: `component` is the built-in kind only, `policy.rbac.kigumi` permission-rbac's, so installing another group's kind never changes what they select. A kind's schema serves `extraKindSchemas`, `kigumi catalog validate --extra-kind-schemas` and editors alike (see [other kinds](../../../kigumi/docs/catalog-entities.md#other-kinds)).
 
 ## Component
 
