@@ -29,14 +29,37 @@ type sourceResult struct {
 }
 
 // gather asks the plugin's own schedules and every calendar-source.v1
-// provider the viewer may access, at once, for w, as the viewer.
-func (s *server) gather(ctx context.Context, raw string, w window, entity string) []sourceResult {
-	ctx, cancel := context.WithTimeout(ctx, sourceTimeout)
+// provider the viewer may access, at once, for w, as the viewer. Each
+// answer is checked once and kept for ttl, so a page opened again soon
+// asks no source again.
+func (s *server) gather(ctx context.Context, v viewer, w window, entity string, ttl time.Duration) []sourceResult {
+	// A source's answer may be shared with other requests, so asking it is
+	// not cut short when this one goes away.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), sourceTimeout)
 	defer cancel()
+	key := viewerKey(v) + "\x00" + w.from.Format(time.RFC3339) + "\x00" + w.to.Format(time.RFC3339) + "\x00" + entity
+	ask := func(source string, fetch func() (*answer, time.Duration, error)) (*answer, error) {
+		return s.cache.get(source+"\x00"+key, ttl, func() (*answer, time.Duration, error) {
+			a, age, err := fetch()
+			if err != nil {
+				slog.WarnContext(ctx, "calendar source unavailable", "source", source, "err", err)
+				return nil, age, err
+			}
+			if dropped := a.check(w); len(dropped) > 0 {
+				slog.WarnContext(ctx, "calendar source answered what calendar-source.v1 does not allow; left out", "source", source, "dropped", dropped)
+			}
+			return a, age, nil
+		})
+	}
 	own := sourceResult{source: s.name}
 	var wg sync.WaitGroup
-	wg.Go(func() { own.ans, own.err = s.scheduleAnswer(ctx, raw, w, entity) })
-	providers, err := s.providers(ctx, raw)
+	wg.Go(func() {
+		own.ans, own.err = ask(s.name, func() (*answer, time.Duration, error) {
+			a, err := s.scheduleAnswer(ctx, v.raw, w, entity)
+			return a, -1, err
+		})
+	})
+	providers, err := s.providers(ctx, v.raw)
 	var results []sourceResult
 	if err != nil {
 		slog.WarnContext(ctx, "cannot list the calendar sources", "err", err)
@@ -51,21 +74,12 @@ func (s *server) gather(ctx context.Context, raw string, w window, entity string
 			r.err = fmt.Errorf("not ready (%s)", p.status)
 			continue
 		}
-		wg.Go(func() { r.ans, r.err = s.askSource(ctx, raw, p.name, w, entity) })
+		wg.Go(func() {
+			r.ans, r.err = ask(p.name, func() (*answer, time.Duration, error) { return s.askSource(ctx, v.raw, p.name, w, entity) })
+		})
 	}
 	wg.Wait()
-	results = append([]sourceResult{own}, results...)
-	for i := range results {
-		r := &results[i]
-		if r.err != nil {
-			slog.WarnContext(ctx, "calendar source unavailable", "source", r.source, "err", r.err)
-			continue
-		}
-		if dropped := r.ans.check(w); len(dropped) > 0 {
-			slog.WarnContext(ctx, "calendar source answered what calendar-source.v1 does not allow; left out", "source", r.source, "dropped", dropped)
-		}
-	}
-	return results
+	return append([]sourceResult{own}, results...)
 }
 
 type provider struct{ name, status string }
@@ -79,7 +93,7 @@ func (s *server) providers(ctx context.Context, raw string) ([]provider, error) 
 			Status string `json:"status"`
 		} `json:"items"`
 	}
-	code, body, err := s.coreGet(ctx, raw, "/_kigumi/providers/"+sourceCapability)
+	code, _, body, err := s.coreGet(ctx, raw, "/_kigumi/providers/"+sourceCapability)
 	switch {
 	case err != nil:
 		return nil, err
@@ -96,37 +110,39 @@ func (s *server) providers(ctx context.Context, raw string) ([]provider, error) 
 	return out, nil
 }
 
-// askSource asks one provider for its events in w.
-func (s *server) askSource(ctx context.Context, raw, name string, w window, entity string) (*answer, error) {
+// askSource asks one provider for its events in w, and how long it says
+// its answer may be kept.
+func (s *server) askSource(ctx context.Context, raw, name string, w window, entity string) (*answer, time.Duration, error) {
 	q := url.Values{"from": {w.from.Format(time.RFC3339)}, "to": {w.to.Format(time.RFC3339)}}
 	if entity != "" {
 		q.Set("entity", entity)
 	}
-	code, body, err := s.coreGet(ctx, raw, "/_kigumi/cap/"+sourceCapability+"@"+url.PathEscape(name)+"/events?"+q.Encode())
+	code, hdr, body, err := s.coreGet(ctx, raw, "/_kigumi/cap/"+sourceCapability+"@"+url.PathEscape(name)+"/events?"+q.Encode())
 	switch {
 	case err != nil:
-		return nil, err
+		return nil, -1, err
 	case code != http.StatusOK:
-		return nil, fmt.Errorf("answered %s", errorMessage(code, body))
+		return nil, -1, fmt.Errorf("answered %s", errorMessage(code, body))
 	}
-	return decodeAnswer(body)
+	a, err := decodeAnswer(body)
+	return a, maxAge(hdr), err
 }
 
 // coreGet calls core as the plugin, for the viewer whose identity raw is.
-func (s *server) coreGet(ctx context.Context, raw, path string) (int, []byte, error) {
+func (s *server) coreGet(ctx context.Context, raw, path string) (int, http.Header, []byte, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.core+path, nil)
 	if err != nil {
-		return 0, nil, err
+		return 0, nil, nil, err
 	}
 	req.Header.Set("Authorization", "Bearer "+s.coreToken)
 	req.Header.Set(identity.Header, raw)
 	resp, err := s.client.Do(req)
 	if err != nil {
-		return 0, nil, err
+		return 0, nil, nil, err
 	}
 	defer resp.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxAnswer))
-	return resp.StatusCode, body, err
+	return resp.StatusCode, resp.Header, body, err
 }
 
 // errorMessage is the message of an error answer, or its status.

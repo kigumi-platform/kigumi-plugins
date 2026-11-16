@@ -26,8 +26,10 @@ const (
 )
 
 // contracts checks every response the tests get against the plugin
-// protocol and the plugin's own API document.
+// protocol, the calendar-source.v1 contract and the plugin's own API
+// document.
 var contracts = plugintest.New(testToken).
+	Provides(sourceCapability).
 	API(defaultMount, openapiDoc, "/openapi.yml").
 	Config("README.md")
 
@@ -42,7 +44,11 @@ type fakeSource struct {
 	status string // as core lists it; "" is ready
 	code   int    // what its events answer; 0 is 200
 	answer string // the 200 body
-	asked  []string
+	// cacheControl is its answer's Cache-Control; gate, when set, holds
+	// each answer until it can receive.
+	cacheControl string
+	gate         chan struct{}
+	asked        []string
 }
 
 // fakeCore serves core's JWKS, the catalog's schedules and the
@@ -74,6 +80,9 @@ func newFakeCore(t *testing.T, pub ed25519.PublicKey) *fakeCore {
 	t.Helper()
 	f := &fakeCore{pub: pub}
 	f.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if gate := f.gateFor(r.URL.Path); gate != nil {
+			<-gate
+		}
 		f.mu.Lock()
 		defer f.mu.Unlock()
 		if r.URL.Path == "/_kigumi/jwks" {
@@ -122,6 +131,9 @@ func newFakeCore(t *testing.T, pub ed25519.PublicKey) *fakeCore {
 					continue
 				}
 				s.asked = append(s.asked, sub+" "+r.URL.RawQuery)
+				if s.cacheControl != "" {
+					w.Header().Set("Cache-Control", s.cacheControl)
+				}
 				if s.code != 0 {
 					w.WriteHeader(s.code)
 					w.Write([]byte(`{"error":{"code":"source_unavailable","message":"the feed is down"}}`))
@@ -139,6 +151,25 @@ func newFakeCore(t *testing.T, pub ed25519.PublicKey) *fakeCore {
 	}))
 	t.Cleanup(f.srv.Close)
 	return f
+}
+
+// gateFor answers the gate of the source path asks, if any.
+func (f *fakeCore) gateFor(path string) chan struct{} {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, s := range f.sources {
+		if strings.HasPrefix(path, "/_kigumi/cap/"+sourceCapability+"@"+s.name+"/") {
+			return s.gate
+		}
+	}
+	return nil
+}
+
+// asked answers how many times source was asked.
+func (f *fakeCore) asked(s *fakeSource) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(s.asked)
 }
 
 // subOf reads the sub of an identity token without checking it, as the

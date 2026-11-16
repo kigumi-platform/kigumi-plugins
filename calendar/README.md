@@ -11,6 +11,8 @@ Shows when things happen, in one calendar: public holidays and business hours fr
 - Admins leave layers out, turn them off by default, or rename and recolor them.
 - Each person's choice of layers is kept on the server, so it follows them to another browser.
 - A source that is down, slow or still loading does not hold the calendar up: it says which, and that events may be missing.
+- Each person's answers from each source are kept for a short while, so reloading or paging back asks no source again; requests that ask the same at once share one call.
+- It provides `calendar-source.v1` itself, with its schedule layers, so other plugins that read calendar sources get the schedules too.
 
 ## Quick start
 
@@ -30,6 +32,7 @@ plugins:
 
 | Key | Default | Description |
 |---|---|---|
+| `cacheTTL` | `30s` | How long each person's answers from each source are kept, from `0s`, keeping nothing, to `5m`. A source may ask for less with `Cache-Control` |
 | `layers` | `{}` | Settings of layers, by name, `<plugin>/<id>`: `calendar/holidays` for the catalog's schedules of type `holidays`, `calendar/other` for those without a type, `<plugin>/<id>` for a provider's |
 | `layers.*.disabled` | `false` | Leave the layer out for everyone |
 | `layers.*.default` | `on` | `on` or `off`: whether the layer shows for someone who has not chosen |
@@ -44,7 +47,9 @@ With `entity`, a schedule's events show for the schedule itself and for every en
 
 ## Calendar sources
 
-To add events, provide `calendar-source.v1`: answer `GET /_kigumi/cap/calendar-source.v1/events?from=&to=&entity=` with your layers and the events in the range, as the user calls it. The calendar asks every provider at once, for 10 seconds at most, and checks what each answers: a layer or event the contract does not allow is left out and logged, a link off this site dropped. A provider cannot also use the capability, which is why this plugin reads the schedules itself.
+To add events, provide `calendar-source.v1`: answer `GET /_kigumi/cap/calendar-source.v1/events?from=&to=&entity=` with your layers and the events in the range, as the user calls it. The calendar asks every provider at once, for 10 seconds at most, and checks what each answers: a layer or event the contract does not allow is left out and logged, a link off this site dropped. A failed answer is kept for 5 seconds at most, so a source that is down is not asked by every page, and shows again soon after it is back.
+
+The plugin is a provider too: it answers `calendar-source.v1` with its schedule layers for any plugin, with `Cache-Control: max-age=30`, and answers its own page with the same in-process. Core lets a plugin provide a many-provider capability and use the others; it never lists the plugin to itself, and refuses a provider that calls the capability while answering it.
 
 ## API
 

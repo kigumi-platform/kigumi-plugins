@@ -31,6 +31,7 @@ const (
 	callTimeout   = 30 * time.Second
 
 	sourceCapability = "calendar-source.v1"
+	eventsPath       = "/_kigumi/cap/" + sourceCapability + "/events"
 )
 
 // colors are the layer colors calendar-source.v1 allows, which the page
@@ -54,7 +55,8 @@ type layerSetting struct {
 
 // settings is what the current config makes.
 type settings struct {
-	layers map[string]layerSetting // by layer name
+	layers   map[string]layerSetting // by layer name
+	cacheTTL time.Duration           // how long sources' answers are kept
 }
 
 type server struct {
@@ -70,6 +72,7 @@ type server struct {
 	catalog   *catalog.Client
 	verifier  *identity.Verifier
 	prefs     *prefStore
+	cache     *answerCache
 	now       func() time.Time
 }
 
@@ -90,10 +93,12 @@ func newServer(name, token, dataDir, core string) (*server, error) {
 		prefs:     prefs,
 		now:       time.Now,
 	}
+	s.cache = newAnswerCache(func() time.Time { return s.now() })
 	s.mux = http.NewServeMux()
 	s.mux.HandleFunc("GET /_kigumi/manifest", s.handleManifest)
 	s.mux.HandleFunc("GET /_kigumi/health", s.handleHealth)
 	s.mux.HandleFunc("PUT /_kigumi/config", s.handleConfig)
+	s.mux.HandleFunc("GET "+eventsPath, s.handleSourceEvents)
 	s.mux.HandleFunc("/", s.serveAPI)
 	return s, nil
 }
@@ -131,7 +136,8 @@ func writeError(w http.ResponseWriter, code int, errCode, msg string) {
 // applyConfig checks raw and makes the server ready.
 func (s *server) applyConfig(raw []byte) error {
 	var in struct {
-		Layers map[string]layerSetting `json:"layers"`
+		Layers   map[string]layerSetting `json:"layers"`
+		CacheTTL *string                 `json:"cacheTTL"`
 	}
 	if t := bytes.TrimSpace(raw); len(t) == 0 || t[0] != '{' {
 		return errors.New("invalid config: a JSON object is required")
@@ -144,7 +150,14 @@ func (s *server) applyConfig(raw []byte) error {
 	if dec.More() {
 		return errors.New("invalid config: trailing data")
 	}
-	st := &settings{layers: map[string]layerSetting{}}
+	st := &settings{layers: map[string]layerSetting{}, cacheTTL: defaultCacheTTL}
+	if in.CacheTTL != nil {
+		d, err := time.ParseDuration(*in.CacheTTL)
+		if err != nil || d < 0 || d > maxCacheTTL {
+			return fmt.Errorf("invalid config: cacheTTL %q: want a Go duration from 0s, keeping nothing, to 5m, such as 30s", *in.CacheTTL)
+		}
+		st.cacheTTL = d
+	}
 	names := make([]string, 0, len(in.Layers))
 	for n := range in.Layers {
 		names = append(names, n)
@@ -199,6 +212,7 @@ func (s *server) manifest() map[string]any {
 		"name":        s.name,
 		"version":     pluginVersion,
 		"description": "Calendar: the catalog's schedules and the events of calendar sources, such as holidays and maintenance windows, in layers",
+		"provides":    []string{sourceCapability},
 		"requires":    []string{"catalog.v1"},
 		"optional":    []string{sourceCapability},
 		"mount":       defaultMount,
@@ -207,6 +221,7 @@ func (s *server) manifest() map[string]any {
 			"type":                 "object",
 			"additionalProperties": false,
 			"properties": map[string]any{
+				"cacheTTL": map[string]any{"type": "string", "default": "30s", "description": "How long each person's answers from each source are kept, as a Go duration from 0s, keeping nothing, to 5m; a source may ask for less"},
 				"layers": map[string]any{
 					"description":   "Settings of layers, by name: <plugin>/<id>, such as calendar/holidays for the catalog's holiday schedules",
 					"type":          "object",

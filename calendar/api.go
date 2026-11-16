@@ -145,7 +145,7 @@ func (s *server) handleEvents(w http.ResponseWriter, r *http.Request, st *settin
 		Complete    bool          `json:"complete"`
 		Unavailable []unavailable `json:"unavailable"`
 	}{Layers: []shownLayer{}, Events: []event{}, Complete: true, Unavailable: []unavailable{}}
-	for _, res := range s.gather(r.Context(), v.raw, win, entity) {
+	for _, res := range s.gather(r.Context(), v, win, entity, st.cacheTTL) {
 		if res.err != nil {
 			out.Complete = false
 			out.Unavailable = append(out.Unavailable, unavailable{res.source, clean(res.err.Error(), 300)})

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -220,7 +221,7 @@ func TestEntityScope(t *testing.T) {
 }
 
 func TestSources(t *testing.T) {
-	g := newRig(t, "")
+	g := newRig(t, `{"cacheTTL":"0s"}`) // sources change as it goes
 	ok := &fakeSource{name: "ops", answer: `{"layers":[{"id":"maint","title":"Maintenance","description":"Windows","color":"orange"},{"id":"freeze","title":""},{"id":"Bad"},{"id":"maint","title":"twice"}],
 		"events":[
 		 {"id":"m1","layer":"maint","title":"DB upgrade","start":"2027-01-05T01:00:00Z","end":"2027-01-05T03:00:00Z","allDay":false,"entity":"resource:default/db","link":"/catalog/resource/default/db","description":"d"},
@@ -285,7 +286,7 @@ func TestSources(t *testing.T) {
 }
 
 func TestSourcesFail(t *testing.T) {
-	g := newRig(t, "")
+	g := newRig(t, `{"cacheTTL":"0s"}`) // sources change as it goes
 	g.withSchedules()
 	g.core.noProviders = true
 	a := g.events(alice, jan)
@@ -346,17 +347,20 @@ func TestConfig(t *testing.T) {
 		`{"layers":{"calendar/holidays":{"color":"pink"}}}`,
 		`{"layers":{"calendar/holidays":{"title":"` + strings.Repeat("x", maxLayerTitle+1) + `"}}}`,
 		`{"layers":{"calendar/holidays":{"hidden":true}}}`,
+		`{"cacheTTL":"soon"}`,
+		`{"cacheTTL":"-1s"}`,
+		`{"cacheTTL":"5m1s"}`,
 		`{} {}`,
 	} {
 		if rec := g.do("PUT", "/_kigumi/config", bad, nil, nil); rec.Code != http.StatusBadRequest {
 			t.Errorf("config %s: %d", bad, rec.Code)
 		}
 	}
-	good := `{"layers":{"calendar/holidays":{"default":"on","color":"red","title":"` + strings.Repeat("x", maxLayerTitle) + `","disabled":false}}}`
+	good := `{"cacheTTL":"5m","layers":{"calendar/holidays":{"default":"on","color":"red","title":"` + strings.Repeat("x", maxLayerTitle) + `","disabled":false}}}`
 	if rec := g.do("PUT", "/_kigumi/config", good, nil, nil); rec.Code != http.StatusNoContent {
 		t.Errorf("config %s: %d %s", good, rec.Code, rec.Body)
 	}
-	if rec := g.do("GET", "/_kigumi/manifest", "", nil, nil); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"optional":["calendar-source.v1"]`) {
+	if rec := g.do("GET", "/_kigumi/manifest", "", nil, nil); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"optional":["calendar-source.v1"]`) || !strings.Contains(rec.Body.String(), `"provides":["calendar-source.v1"]`) {
 		t.Errorf("manifest: %d %s", rec.Code, rec.Body)
 	}
 }
@@ -599,4 +603,62 @@ func TestEventsJSON(t *testing.T) {
 	if string(b) != `{"id":"i","layer":"l","title":"t","allDay":false,"start":"s","end":"e"}` {
 		t.Errorf("event = %s", b)
 	}
+}
+
+// The plugin provides calendar-source.v1 with its schedule layers.
+func TestSourceEndpoint(t *testing.T) {
+	g := newRig(t, "")
+	g.withSchedules()
+	ask := func(as *who, query string) *httptest.ResponseRecorder {
+		return g.do("GET", eventsPath+"?"+query, "", as, nil)
+	}
+	rec := ask(&alice, jan+"&entity="+url.QueryEscape("schedule:default/jp-holidays"))
+	var a answer
+	json.Unmarshal(rec.Body.Bytes(), &a)
+	if rec.Code != 200 || rec.Header().Get("Cache-Control") != "max-age=30" {
+		t.Fatalf("%d %q %s", rec.Code, rec.Header().Get("Cache-Control"), rec.Body)
+	}
+	var ids []string
+	for _, l := range a.Layers {
+		ids = append(ids, l.ID)
+	}
+	if want := []string{"holidays", "business-hours", "other"}; !slices.Equal(ids, want) || len(a.Events) != 2 || a.Events[0].Layer != "holidays" || !a.Complete {
+		t.Errorf("layers %v, events %+v", ids, a.Events)
+	}
+	if g.core.catalogAs[0] != alice.sub {
+		t.Errorf("listed as %q", g.core.catalogAs[0])
+	}
+	// In order of start, across schedules.
+	json.Unmarshal(ask(&alice, jan).Body.Bytes(), &a)
+	if !slices.IsSortedFunc(a.Events, func(x, y event) int { return strings.Compare(utcStart(x), utcStart(y)) }) || len(a.Events) != 13 {
+		t.Errorf("%d events, not in order: %v", len(a.Events), a.Events)
+	}
+	for _, c := range []struct {
+		as    *who
+		query string
+		code  int
+		err   string
+	}{
+		{nil, jan, 401, "unauthenticated"},
+		{&alice, "from=2027-01-01T00:00:00Z", 400, "bad_range"},
+		{&alice, jan + "&entity=platform", 400, "bad_entity"},
+	} {
+		if rec := ask(c.as, c.query); rec.Code != c.code || !strings.Contains(rec.Body.String(), c.err) {
+			t.Errorf("%s: %d %s", c.query, rec.Code, rec.Body)
+		}
+	}
+	g.core.noCatalog = true
+	if rec := ask(&alice, jan); rec.Code != 503 || !strings.Contains(rec.Body.String(), "source_unavailable") {
+		t.Errorf("no catalog: %d %s", rec.Code, rec.Body)
+	}
+}
+
+// utcStart is e's start in UTC, a date as midnight, for ordering.
+func utcStart(e event) string {
+	layout := time.RFC3339
+	if e.AllDay {
+		layout = dateLayout
+	}
+	t, _ := time.Parse(layout, e.Start)
+	return t.UTC().Format(time.RFC3339)
 }
