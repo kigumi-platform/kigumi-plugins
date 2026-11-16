@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/identity"
 )
 
 const (
@@ -44,14 +46,14 @@ func itemOf(n note) item {
 // X-Kigumi-Identity, "" for a guest or a service account, who have none.
 // It writes why there is no answer when ok is false.
 func (s *server) owner(w http.ResponseWriter, r *http.Request) (user string, ok bool) {
-	raw := r.Header.Get(identityHeader)
+	raw := r.Header.Get(identity.Header)
 	if raw == "" {
 		writeError(w, http.StatusUnauthorized, "unauthenticated", "sign in to see your notifications")
 		return "", false
 	}
 	id, err := s.verifier.Verify(r.Context(), raw)
 	switch {
-	case errors.Is(err, errKeysUnavailable):
+	case errors.Is(err, identity.ErrUnavailable):
 		writeError(w, http.StatusServiceUnavailable, "unavailable", "cannot check who you are now; try again shortly")
 		return "", false
 	case err != nil:

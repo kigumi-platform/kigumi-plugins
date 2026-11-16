@@ -13,12 +13,13 @@ import (
 	"time"
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/authz"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/identity"
 )
 
 // viewer is who calls the plugin's API, with what they may do beyond
 // their own.
 type viewer struct {
-	identity
+	identity.Identity
 	raw    string
 	groups bool // may silence for their groups and see what went to them (without a permission plugin, yes)
 	all    access
@@ -38,14 +39,14 @@ type grant struct {
 // viewer answers the person calling, or writes why there is none. Guests
 // and service accounts have no notifications to choose about.
 func (s *server) viewer(w http.ResponseWriter, r *http.Request) (viewer, bool) {
-	raw := r.Header.Get(identityHeader)
+	raw := r.Header.Get(identity.Header)
 	if raw == "" {
 		writeError(w, http.StatusUnauthorized, "unauthenticated", "sign in to change your notifications")
 		return viewer{}, false
 	}
 	id, err := s.verifier.Verify(r.Context(), raw)
 	switch {
-	case errors.Is(err, errKeysUnavailable):
+	case errors.Is(err, identity.ErrUnavailable):
 		writeError(w, http.StatusServiceUnavailable, "unavailable", "cannot check who you are now; try again shortly")
 		return viewer{}, false
 	case err != nil:
@@ -68,11 +69,11 @@ func (s *server) viewer(w http.ResponseWriter, r *http.Request) (viewer, bool) {
 	if !enforced {
 		// Without a permission plugin members change their groups, and
 		// nobody has everyone's.
-		return viewer{identity: id, raw: raw, groups: true}, true
+		return viewer{Identity: id, raw: raw, groups: true}, true
 	}
 	g := func(i int) grant { return grant{Read: allow[1+2*i] || allow[2+2*i], Manage: allow[2+2*i]} }
 	// In the order of areas, as TestAreas checks.
-	return viewer{identity: id, raw: raw, groups: allow[0], all: access{g(0), g(1)}}, true
+	return viewer{Identity: id, raw: raw, groups: allow[0], all: access{g(0), g(1)}}, true
 }
 
 // canSilenceGroup reports whether v can make and end group's silences:

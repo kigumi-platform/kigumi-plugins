@@ -5,7 +5,7 @@ optional: the plugin protocol is plain HTTP, and every SDK only wraps it.
 
 | Directory | Module | Packages |
 |---|---|---|
-| [`go/`](go) | `kigumi.sadman.xyz/kigumi-plugins/sdk/go` | `authz`: ask `permission.v1` whether the user may do something, batched and fail-closed; no provider means permissions are off. `logs`: log the way core reads it. `editurl`: edit link patterns for sources. `entitymatch`: the entity matches of catalog-entity-ui.v1, with `not`. `catalog`: list catalog.v1 entities and cache them, knowing whether the catalog had read every source |
+| [`go/`](go) | `kigumi.sadman.xyz/kigumi-plugins/sdk/go` | `authz`: ask `permission.v1` whether the user may do something, batched and fail-closed; no provider means permissions are off. `logs`: log the way core reads it. `editurl`: edit link patterns for sources. `entitymatch`: the entity matches of catalog-entity-ui.v1, with `not`. `catalog`: list catalog.v1 entities and cache them, knowing whether the catalog had read every source. `identity`: check the X-Kigumi-Identity token of a request made for a person |
 
 The plugins in this repository use the Go SDK through a `replace` directive in
 their `go.mod`:
@@ -31,6 +31,26 @@ if err != nil || !ok {
 `Authorize` asks many checks in one go and reports whether permissions are
 enforced at all. Declare `permission.v1` in the manifest's `optional` list and
 the permissions you check in its `permissions` list.
+
+## `identity`
+
+```go
+v := identity.NewVerifier(os.Getenv("KIGUMI_CORE"), os.Getenv("KIGUMI_PLUGIN_NAME"), nil)
+id, err := v.Verify(r.Context(), r.Header.Get(identity.Header))
+switch {
+case errors.Is(err, identity.ErrUnavailable):
+	// 503: core's keys could not be fetched; the token may be fine
+case err != nil:
+	// 401
+}
+// id.Sub, id.Groups, id.Guest, id.Name, id.Email, id.IdP, id.RecentSignIn
+```
+
+Core signs the token for the plugin it calls (EdDSA, audience the plugin's
+name, at most five minutes), with keys it publishes at `/_kigumi/jwks`. The
+verifier fetches them once, again when a token names a key it does not know
+(at most every 30 seconds), and shares one fetch among concurrent requests.
+Forward the token unchanged when you call a capability for the person.
 
 ## `logs`
 

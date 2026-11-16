@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/authz"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/identity"
 )
 
 // A service account is a ServiceAccount catalog entity, for pipelines and
@@ -382,10 +383,10 @@ func (s *server) handlePresence(w http.ResponseWriter, r *http.Request) {
 	answer := func(present bool) {
 		writeJSON(w, http.StatusOK, map[string]any{"items": map[string]any{"tokens": map[string]bool{"present": present}}})
 	}
-	raw := r.Header.Get(identityHeader)
+	raw := r.Header.Get(identity.Header)
 	id, err := s.verifier.Verify(r.Context(), raw)
 	switch {
-	case !isAccount(sub) && !strings.HasPrefix(sub, "user:") || raw == "" || errors.Is(err, errInvalidIdentity) || id.Guest:
+	case !isAccount(sub) && !strings.HasPrefix(sub, "user:") || raw == "" || errors.Is(err, identity.ErrInvalid) || id.Guest:
 		answer(false)
 		return
 	case err != nil:

@@ -19,6 +19,8 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 
 	"kigumi.sadman.xyz/kigumi/spec/plugintest"
+
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/identity"
 )
 
 const (
@@ -93,12 +95,12 @@ func newFakeCore(t *testing.T, pub ed25519.PublicKey) *fakeCore {
 	f.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
 		defer f.mu.Unlock()
-		if r.Header.Get("Authorization") != "Bearer "+testToken && r.URL.Path != jwksPathOnCore {
+		if r.Header.Get("Authorization") != "Bearer "+testToken && r.URL.Path != "/_kigumi/jwks" {
 			w.WriteHeader(http.StatusUnauthorized)
 			return
 		}
 		switch {
-		case r.URL.Path == jwksPathOnCore:
+		case r.URL.Path == "/_kigumi/jwks":
 			json.NewEncoder(w).Encode(map[string]any{"keys": []map[string]string{
 				{"kty": "OKP", "crv": "Ed25519", "kid": testKid, "x": base64.RawURLEncoding.EncodeToString(f.pub)},
 			}})
@@ -108,7 +110,7 @@ func newFakeCore(t *testing.T, pub ed25519.PublicKey) *fakeCore {
 			w.WriteHeader(http.StatusNotFound)
 			w.Write([]byte(`{"error":{"code":"capability_not_found","message":"no provider for capability catalog.v1"}}`))
 		case r.URL.Path == "/_kigumi/cap/catalog.v1/entities" && r.URL.Query().Get("kind") == policyKind:
-			f.policyAs = append(f.policyAs, r.Header.Get(identityHeader))
+			f.policyAs = append(f.policyAs, r.Header.Get(identity.Header))
 			if f.policies == nil {
 				w.WriteHeader(http.StatusBadRequest)
 				w.Write([]byte(`{"error":{"code":"bad_filter","message":"unknown kind"}}`))
@@ -217,7 +219,7 @@ func newFakeCore(t *testing.T, pub ed25519.PublicKey) *fakeCore {
 			}
 			json.NewDecoder(r.Body).Decode(&in)
 			claims := jwt.MapClaims{}
-			jwt.ParseWithClaims(r.Header.Get(identityHeader), claims, func(*jwt.Token) (any, error) { return f.pub, nil })
+			jwt.ParseWithClaims(r.Header.Get(identity.Header), claims, func(*jwt.Token) (any, error) { return f.pub, nil })
 			sub, _ := claims["sub"].(string)
 			var res []map[string]bool
 			for _, c := range in.Checks {
@@ -295,7 +297,7 @@ func (g *rig) do(method, path, body string, as *who, hdr map[string]string) *htt
 		req.Header.Set("Content-Type", "application/json")
 	}
 	if as != nil {
-		req.Header.Set(identityHeader, g.identity(*as))
+		req.Header.Set(identity.Header, g.identity(*as))
 	}
 	for k, v := range hdr {
 		req.Header.Set(k, v)

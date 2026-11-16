@@ -10,6 +10,8 @@ import (
 	"net/http"
 	"regexp"
 	"strings"
+
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/identity"
 )
 
 //go:embed web
@@ -62,7 +64,7 @@ func mountPrefix(r *http.Request) string {
 // to make tokens, so the page leaves out New token. Unknown is false: the
 // API checks again when a token is made.
 func (s *server) mayNotCreate(r *http.Request) bool {
-	raw := r.Header.Get(identityHeader)
+	raw := r.Header.Get(identity.Header)
 	if raw == "" {
 		return false
 	}

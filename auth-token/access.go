@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/authz"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/identity"
 )
 
 // A token may be narrowed to scopes, the plugins it may read or write, and
@@ -142,7 +143,7 @@ func (s *server) accessOptions(w http.ResponseWriter, r *http.Request, c caller)
 			writeAccountError(w, r, err)
 			return
 		}
-		c = caller{identity{Sub: a.Sub, Groups: a.Groups}, a.raw}
+		c = caller{identity.Identity{Sub: a.Sub, Groups: a.Groups}, a.raw}
 	}
 	perms, enforced, err := s.grantables(r, c)
 	if err != nil {

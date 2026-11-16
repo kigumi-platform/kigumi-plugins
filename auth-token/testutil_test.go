@@ -19,6 +19,8 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 
 	"kigumi.sadman.xyz/kigumi/spec/plugintest"
+
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/identity"
 )
 
 const (
@@ -69,7 +71,7 @@ func newFakeCore(t *testing.T, pub ed25519.PublicKey) *fakeCore {
 		f.mu.Lock()
 		defer f.mu.Unlock()
 		switch r.URL.Path {
-		case jwksPathOnCore:
+		case "/_kigumi/jwks":
 			json.NewEncoder(w).Encode(map[string]any{"keys": []map[string]string{
 				{"kty": "OKP", "crv": "Ed25519", "kid": testKid, "x": base64.RawURLEncoding.EncodeToString(f.pub)},
 			}})
@@ -168,7 +170,7 @@ func newFakeCore(t *testing.T, pub ed25519.PublicKey) *fakeCore {
 			}
 			json.NewDecoder(r.Body).Decode(&in)
 			claims := jwt.MapClaims{}
-			jwt.ParseWithClaims(r.Header.Get(identityHeader), claims, func(*jwt.Token) (any, error) { return f.pub, nil })
+			jwt.ParseWithClaims(r.Header.Get(identity.Header), claims, func(*jwt.Token) (any, error) { return f.pub, nil })
 			sub, _ := claims["sub"].(string)
 			var res []map[string]bool
 			for _, c := range in.Checks {
@@ -254,7 +256,7 @@ func (g *rig) do(method, path, body string, as *who, hdr map[string]string) *htt
 		req.Header.Set("Content-Type", "application/json")
 	}
 	if as != nil {
-		req.Header.Set(identityHeader, g.identity(*as))
+		req.Header.Set(identity.Header, g.identity(*as))
 	}
 	for k, v := range hdr {
 		req.Header.Set(k, v)

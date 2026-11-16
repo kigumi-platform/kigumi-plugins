@@ -19,6 +19,7 @@ import (
 	"unicode"
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/authz"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/identity"
 )
 
 // defaultPluginName is the plugin's name unless core configures another
@@ -69,7 +70,7 @@ type server struct {
 	dataDir  string
 	token    [sha256.Size]byte // sha256 of the bearer token, compared in constant time
 	store    *store
-	verifier *verifier
+	verifier *identity.Verifier
 	authz    *authz.Client
 	core     string // core's local URL
 	client   *http.Client
@@ -99,7 +100,7 @@ func newServer(name, token, dataDir, core string) (*server, error) {
 		dataDir:  dataDir,
 		token:    sha256.Sum256([]byte(token)),
 		store:    st,
-		verifier: &verifier{keys: newKeyStore(core+jwksPathOnCore, client), audience: name},
+		verifier: identity.NewVerifier(core, name, client),
 		authz:    &authz.Client{Core: core, Token: token, HTTP: client},
 		core:     core,
 		client:   client,

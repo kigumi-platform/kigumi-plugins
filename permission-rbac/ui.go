@@ -11,6 +11,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/identity"
 )
 
 //go:embed templates/*.html
@@ -180,7 +182,7 @@ var errForbidden = errors.New("forbidden")
 // policies. The error is errForbidden, errInvalidIdentity, errKeysUnavailable
 // or errNotReady.
 func (s *server) authorizePolicyRead(r *http.Request) (Identity, snapshot, *running, error) {
-	tok := r.Header.Get(identityHeader)
+	tok := r.Header.Get(identity.Header)
 	if tok == "" {
 		return Identity{}, snapshot{}, nil, errForbidden
 	}
@@ -223,7 +225,7 @@ func (s *server) serveAPI(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, s.view(r, snap))
 	case errors.Is(err, errForbidden):
 		writeError(w, http.StatusForbidden, "forbidden", "you may not read policies")
-	case errors.Is(err, errKeysUnavailable):
+	case errors.Is(err, identity.ErrUnavailable):
 		writeError(w, http.StatusServiceUnavailable, errIdentityDown, "cannot fetch core's identity keys")
 	case errors.Is(err, errNotReady):
 		writeError(w, http.StatusServiceUnavailable, "policies_unavailable", "policies are not loaded")
@@ -262,7 +264,7 @@ func (s *server) serveUI(w http.ResponseWriter, r *http.Request) {
 		render(w, http.StatusOK, "policies", p)
 	case errors.Is(err, errForbidden):
 		render(w, http.StatusForbidden, "forbidden", p)
-	case errors.Is(err, errKeysUnavailable), errors.Is(err, errNotReady):
+	case errors.Is(err, identity.ErrUnavailable), errors.Is(err, errNotReady):
 		http.Error(w, "permission-rbac is not ready yet", http.StatusServiceUnavailable)
 	default:
 		http.Error(w, "the identity token is not valid", http.StatusUnauthorized)

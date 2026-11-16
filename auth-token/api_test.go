@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/identity"
 )
 
 func listOf(t *testing.T, g *rig, path string, as who) ([]item, bool) {
@@ -117,7 +119,7 @@ func TestWhoMayManage(t *testing.T) {
 	if rec := g.do("GET", "/api/tokens/tokens", "", &bad, nil); rec.Code != http.StatusUnauthorized {
 		t.Errorf("identity without sub: %d", rec.Code)
 	}
-	if rec := g.do("GET", "/api/tokens/tokens", "", nil, map[string]string{identityHeader: "junk"}); rec.Code != http.StatusUnauthorized {
+	if rec := g.do("GET", "/api/tokens/tokens", "", nil, map[string]string{identity.Header: "junk"}); rec.Code != http.StatusUnauthorized {
 		t.Errorf("junk identity: %d", rec.Code)
 	}
 }

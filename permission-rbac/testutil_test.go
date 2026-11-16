@@ -178,7 +178,7 @@ func newRig(t *testing.T) *rig {
 	t.Helper()
 	core := newFakeCore(t)
 	key := core.addKey(testKid)
-	s := newServer(testPlugin, testToken, core.jwksURL(), nil)
+	s := newServer(testPlugin, testToken, core.srv.URL, nil)
 	s.newTicker = (&fakeTicks{ch: make(chan time.Time)}).newTicker
 	t.Cleanup(s.Close)
 	return &rig{s, core, key}

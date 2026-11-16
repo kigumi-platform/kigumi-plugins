@@ -1,4 +1,10 @@
-package main
+// Package identity checks the X-Kigumi-Identity token core sends with a
+// request made for a person: an EdDSA JWT core signs for the plugin it
+// calls, verified with core's keys (GET /_kigumi/jwks), which are fetched
+// once and again when a token names a key not yet known, at most every
+// 30 seconds. Answer 401 for ErrInvalid and 503 for ErrUnavailable: core's
+// keys could not be fetched, and the token may well be fine.
+package identity
 
 import (
 	"context"
@@ -17,6 +23,9 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 )
 
+// Header carries the token.
+const Header = "X-Kigumi-Identity"
+
 const (
 	jwtIssuer        = "kigumi"
 	jwtLeeway        = 30 * time.Second
@@ -25,16 +34,15 @@ const (
 	jwksRetryBackoff = 2 * time.Second
 	maxTokenLife     = 5 * time.Minute
 	maxJWKSBytes     = 1 << 20
-	jwksPathOnCore   = "/_kigumi/jwks"
-	identityHeader   = "X-Kigumi-Identity"
+	jwksPath         = "/_kigumi/jwks"
 )
 
 var (
-	// errInvalidIdentity: the token is not acceptable. Callers answer 401.
-	errInvalidIdentity = errors.New("invalid identity")
-	// errKeysUnavailable: core's keys could not be fetched and none are cached.
-	// Callers answer 503; the token may well be fine.
-	errKeysUnavailable = errors.New("identity keys unavailable")
+	// ErrInvalid is a token that is not acceptable: answer 401.
+	ErrInvalid = errors.New("invalid identity")
+	// ErrUnavailable is core's keys that could not be fetched, none being
+	// known yet: answer 503.
+	ErrUnavailable = errors.New("identity keys unavailable")
 )
 
 // keyStore caches core's Ed25519 public keys by kid. An unknown kid triggers a
@@ -77,11 +85,11 @@ func (k *keyStore) key(ctx context.Context, kid string) (ed25519.PublicKey, erro
 		if len(k.keys) == 0 {
 			if now.Before(k.downUntil) {
 				k.mu.Unlock()
-				return nil, fmt.Errorf("%w: recent fetch failed", errKeysUnavailable)
+				return nil, fmt.Errorf("%w: recent fetch failed", ErrUnavailable)
 			}
 		} else if now.Sub(k.lastFetch) < jwksRefetchGap {
 			k.mu.Unlock()
-			return nil, fmt.Errorf("%w: unknown key id", errInvalidIdentity)
+			return nil, fmt.Errorf("%w: unknown key id", ErrInvalid)
 		}
 		f = &keyFetch{done: make(chan struct{})}
 		k.inflight, k.lastFetch = f, now
@@ -92,7 +100,7 @@ func (k *keyStore) key(ctx context.Context, kid string) (ed25519.PublicKey, erro
 		select {
 		case <-f.done:
 		case <-ctx.Done():
-			return nil, fmt.Errorf("%w: %v", errKeysUnavailable, ctx.Err())
+			return nil, fmt.Errorf("%w: %v", ErrUnavailable, ctx.Err())
 		}
 	}
 
@@ -102,9 +110,9 @@ func (k *keyStore) key(ctx context.Context, kid string) (ed25519.PublicKey, erro
 		return pub, nil
 	}
 	if len(k.keys) == 0 {
-		return nil, fmt.Errorf("%w: no keys from core", errKeysUnavailable)
+		return nil, fmt.Errorf("%w: no keys from core", ErrUnavailable)
 	}
-	return nil, fmt.Errorf("%w: unknown key id", errInvalidIdentity)
+	return nil, fmt.Errorf("%w: unknown key id", ErrInvalid)
 }
 
 // runFetch performs the request for f without holding mu and publishes the
@@ -181,8 +189,8 @@ type identityClaims struct {
 	RecentSignIn bool `json:"recentSignIn"`
 }
 
-// identity is the user of a request, as core signed it.
-type identity struct {
+// Identity is the user of a request, as core signed it.
+type Identity struct {
 	Sub    string
 	Groups []string
 	Guest  bool
@@ -194,16 +202,23 @@ type identity struct {
 	RecentSignIn bool
 }
 
-// verifier checks identity tokens issued by core for this plugin. Copied
-// from permission-rbac; plugins share no code.
-type verifier struct {
+// Verifier checks the identity tokens core issues for one plugin.
+type Verifier struct {
 	keys     *keyStore
 	audience string
 }
 
-// Verify returns the identity in token. The error wraps errInvalidIdentity
-// or errKeysUnavailable.
-func (v *verifier) Verify(ctx context.Context, token string) (identity, error) {
+// NewVerifier answers a verifier of the tokens core, at its address (such
+// as KIGUMI_CORE), issues for the plugin audience, which is its name
+// (KIGUMI_PLUGIN_NAME). client fetches core's keys; nil for a default
+// with a short timeout.
+func NewVerifier(core, audience string, client *http.Client) *Verifier {
+	return &Verifier{keys: newKeyStore(strings.TrimSuffix(core, "/")+jwksPath, client), audience: audience}
+}
+
+// Verify answers the identity in token, the value of the Header a request
+// came with. The error wraps ErrInvalid or ErrUnavailable.
+func (v *Verifier) Verify(ctx context.Context, token string) (Identity, error) {
 	var claims identityClaims
 	_, err := jwt.ParseWithClaims(token, &claims, func(t *jwt.Token) (any, error) {
 		kid, _ := t.Header["kid"].(string)
@@ -219,17 +234,17 @@ func (v *verifier) Verify(ctx context.Context, token string) (identity, error) {
 		jwt.WithExpirationRequired(),
 	)
 	if err != nil {
-		if errors.Is(err, errKeysUnavailable) {
-			return identity{}, errKeysUnavailable
+		if errors.Is(err, ErrUnavailable) {
+			return Identity{}, ErrUnavailable
 		}
-		return identity{}, fmt.Errorf("%w: %v", errInvalidIdentity, err)
+		return Identity{}, fmt.Errorf("%w: %v", ErrInvalid, err)
 	}
 	// Core issues short-lived tokens; one claiming a far-off exp is not one of its.
 	if claims.ExpiresAt == nil || claims.ExpiresAt.After(time.Now().Add(maxTokenLife+jwtLeeway)) {
-		return identity{}, fmt.Errorf("%w: exp too far in the future", errInvalidIdentity)
+		return Identity{}, fmt.Errorf("%w: exp too far in the future", ErrInvalid)
 	}
 	if claims.Subject == "" {
-		return identity{}, fmt.Errorf("%w: missing sub", errInvalidIdentity)
+		return Identity{}, fmt.Errorf("%w: missing sub", ErrInvalid)
 	}
-	return identity{Sub: claims.Subject, Groups: claims.Groups, Guest: claims.Guest, Name: claims.Name, Email: claims.Email, IdP: claims.IdP, RecentSignIn: claims.RecentSignIn}, nil
+	return Identity{Sub: claims.Subject, Groups: claims.Groups, Guest: claims.Guest, Name: claims.Name, Email: claims.Email, IdP: claims.IdP, RecentSignIn: claims.RecentSignIn}, nil
 }

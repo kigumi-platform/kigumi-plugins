@@ -12,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/identity"
 )
 
 const (
@@ -43,13 +45,13 @@ type server struct {
 	wg     sync.WaitGroup
 }
 
-// newServer builds a server for plugin name. jwksURL is core's JWKS endpoint;
-// client fetches it (nil = default with a 2 s timeout).
-func newServer(name, token, jwksURL string, client *http.Client) *server {
+// newServer builds a server for plugin name. core is core's address, whose
+// identity keys client fetches (nil = default with a 2 s timeout).
+func newServer(name, token, core string, client *http.Client) *server {
 	s := &server{
 		name:      name,
 		token:     sha256.Sum256([]byte(token)),
-		verifier:  &verifier{keys: newKeyStore(jwksURL, client), audience: name},
+		verifier:  &verifier{identity.NewVerifier(core, name, client)},
 		newTicker: realTicker,
 	}
 	s.api = http.NewServeMux()
@@ -294,7 +296,7 @@ type authorizeResult struct {
 // identityFrom verifies the request's identity token and writes the error
 // response itself when it cannot. ok is false after a response was written.
 func (s *server) identityFrom(w http.ResponseWriter, r *http.Request) (id Identity, ok bool) {
-	tok := r.Header.Get(identityHeader)
+	tok := r.Header.Get(identity.Header)
 	if tok == "" {
 		writeError(w, http.StatusBadRequest, errNoIdentity, "a permission check needs X-Kigumi-Identity")
 		return id, false
@@ -303,7 +305,7 @@ func (s *server) identityFrom(w http.ResponseWriter, r *http.Request) (id Identi
 	switch {
 	case err == nil:
 		return id, true
-	case errors.Is(err, errKeysUnavailable):
+	case errors.Is(err, identity.ErrUnavailable):
 		writeError(w, http.StatusServiceUnavailable, errIdentityDown, "cannot fetch core's identity keys")
 	default:
 		writeError(w, http.StatusUnauthorized, errBadIdentity, "the identity token is not valid")

@@ -15,6 +15,7 @@ import (
 	"unicode/utf8"
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/authz"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/identity"
 )
 
 const maxNameLen = 64
@@ -100,7 +101,7 @@ func orEmpty(l []string) []string {
 
 // caller is the signed-in user of a management request.
 type caller struct {
-	id  identity
+	id  identity.Identity
 	raw string // their X-Kigumi-Identity, for permission checks
 }
 
@@ -109,14 +110,14 @@ type caller struct {
 // token cannot make or revoke tokens, so a leaked one cannot outlive its
 // expiry by making more.
 func (s *server) caller(w http.ResponseWriter, r *http.Request) (caller, bool) {
-	raw := r.Header.Get(identityHeader)
+	raw := r.Header.Get(identity.Header)
 	if raw == "" {
 		writeError(w, http.StatusUnauthorized, "unauthenticated", "sign in to manage API tokens")
 		return caller{}, false
 	}
 	id, err := s.verifier.Verify(r.Context(), raw)
 	switch {
-	case errors.Is(err, errKeysUnavailable):
+	case errors.Is(err, identity.ErrUnavailable):
 		writeError(w, http.StatusServiceUnavailable, "identity_unavailable", "cannot check who you are now; try again shortly")
 		return caller{}, false
 	case err != nil:
@@ -314,7 +315,7 @@ func (s *server) listTokens(w http.ResponseWriter, r *http.Request, c caller, cf
 	writeJSON(w, http.StatusOK, out)
 }
 
-func ownerOf(id identity) owner {
+func ownerOf(id identity.Identity) owner {
 	return owner{Sub: id.Sub, Name: id.Name, Email: id.Email}
 }
 
@@ -366,7 +367,7 @@ func (s *server) createToken(w http.ResponseWriter, r *http.Request, c caller, c
 			writeAccountError(w, r, err)
 			return
 		}
-		as, tokOwner, what = caller{identity{Sub: a.Sub, Groups: a.Groups}, a.raw}, owner{Sub: a.Sub, Name: a.Name}, "the account has"
+		as, tokOwner, what = caller{identity.Identity{Sub: a.Sub, Groups: a.Groups}, a.raw}, owner{Sub: a.Sub, Name: a.Name}, "the account has"
 	}
 	can, deny := s.canCreate, "you may not make API tokens; ask an administrator"
 	if in.Account != "" {

@@ -83,7 +83,7 @@ func runServer(addr, name, token, core, rawConfig string) error {
 	if core == "" {
 		return errors.New("KIGUMI_CORE is required")
 	}
-	s := newServer(name, token, strings.TrimRight(core, "/")+jwksPathOnCore, nil)
+	s := newServer(name, token, core, nil)
 	defer s.Close()
 	s.core = &coreClient{base: strings.TrimRight(core, "/"), token: token}
 	applyStartupConfig(s, rawConfig)

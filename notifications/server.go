@@ -18,6 +18,7 @@ import (
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/authz"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/identity"
 )
 
 // defaultPluginName is the plugin's name unless core configures another
@@ -67,7 +68,7 @@ type server struct {
 	name     string // the configured plugin name
 	token    [sha256.Size]byte
 	store    *store
-	verifier *verifier
+	verifier *identity.Verifier
 	core     string // core's local URL
 	coreTok  string // the plugin's token, for calls to core
 	client   *http.Client
@@ -117,7 +118,7 @@ func newServer(name, token, dataDir, core, baseURL string) (*server, error) {
 		name:     name,
 		token:    sha256.Sum256([]byte(token)),
 		store:    st,
-		verifier: &verifier{keys: newKeyStore(core+jwksPathOnCore, client), audience: name},
+		verifier: identity.NewVerifier(core, name, client),
 		core:     core,
 		coreTok:  token,
 		client:   client,
@@ -442,7 +443,7 @@ func (s *server) coreGetAs(ctx context.Context, path, raw string, v any) (int, e
 	}
 	req.Header.Set("Authorization", "Bearer "+s.coreTok)
 	if raw != "" {
-		req.Header.Set(identityHeader, raw)
+		req.Header.Set(identity.Header, raw)
 	}
 	resp, err := s.client.Do(req)
 	if err != nil {
