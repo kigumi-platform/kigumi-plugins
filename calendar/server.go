@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/entitymatch"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/identity"
 )
 
@@ -57,6 +58,7 @@ type layerSetting struct {
 type settings struct {
 	layers   map[string]layerSetting // by layer name
 	cacheTTL time.Duration           // how long sources' answers are kept
+	tab      *tabAnswers             // the catalog-entity-ui.v1 answers
 }
 
 type server struct {
@@ -99,7 +101,13 @@ func newServer(name, token, dataDir, core string) (*server, error) {
 	s.mux.HandleFunc("GET /_kigumi/health", s.handleHealth)
 	s.mux.HandleFunc("PUT /_kigumi/config", s.handleConfig)
 	s.mux.HandleFunc("GET "+eventsPath, s.handleSourceEvents)
-	s.mux.HandleFunc("/", s.serveAPI)
+	s.mux.HandleFunc("GET /_kigumi/cap/"+extensionCapability+"/extensions", s.handleExtensions)
+	s.mux.HandleFunc("GET /_kigumi/cap/"+extensionCapability+"/presence", s.handlePresence)
+	s.mux.HandleFunc("/_kigumi/", func(w http.ResponseWriter, r *http.Request) {
+		writeError(w, http.StatusNotFound, "not_found", "no such endpoint")
+	})
+	s.mux.HandleFunc("/api/", s.serveAPI)
+	s.mux.HandleFunc("/", s.serveUI)
 	return s, nil
 }
 
@@ -138,6 +146,10 @@ func (s *server) applyConfig(raw []byte) error {
 	var in struct {
 		Layers   map[string]layerSetting `json:"layers"`
 		CacheTTL *string                 `json:"cacheTTL"`
+		// EntityTab is a pointer so that a tab without a match is an error.
+		EntityTab *struct {
+			Match *entitymatch.Match `json:"match"`
+		} `json:"entityTab"`
 	}
 	if t := bytes.TrimSpace(raw); len(t) == 0 || t[0] != '{' {
 		return errors.New("invalid config: a JSON object is required")
@@ -158,6 +170,17 @@ func (s *server) applyConfig(raw []byte) error {
 		}
 		st.cacheTTL = d
 	}
+	tab := defaultTab
+	if in.EntityTab != nil {
+		if in.EntityTab.Match == nil {
+			return errors.New("invalid config: entityTab: a match is required")
+		}
+		if err := in.EntityTab.Match.Check(); err != nil {
+			return fmt.Errorf("invalid config: entityTab.match.%w", err)
+		}
+		tab = *in.EntityTab.Match
+	}
+	st.tab = newTabAnswers(tab)
 	names := make([]string, 0, len(in.Layers))
 	for n := range in.Layers {
 		names = append(names, n)
@@ -212,16 +235,27 @@ func (s *server) manifest() map[string]any {
 		"name":        s.name,
 		"version":     pluginVersion,
 		"description": "Calendar: the catalog's schedules and the events of calendar sources, such as holidays and maintenance windows, in layers",
-		"provides":    []string{sourceCapability},
+		"provides":    []string{sourceCapability, extensionCapability},
 		"requires":    []string{"catalog.v1"},
 		"optional":    []string{sourceCapability},
 		"mount":       defaultMount,
+		"public":      []string{"/assets/"}, // the tab, loaded by sandboxed frames
+		"ui":          map[string]any{"entry": "/", "nav": map[string]any{"label": "Calendar", "icon": "calendar", "order": 35}},
 		"api":         map[string]any{"openapi": "/openapi.yml"},
 		"configSchema": map[string]any{
 			"type":                 "object",
 			"additionalProperties": false,
 			"properties": map[string]any{
 				"cacheTTL": map[string]any{"type": "string", "default": "30s", "description": "How long each person's answers from each source are kept, as a Go duration from 0s, keeping nothing, to 5m; a source may ask for less"},
+				"entityTab": map[string]any{
+					"description":          "The entities that get the Calendar tab, with the events about them; groups and schedules unless given",
+					"type":                 "object",
+					"additionalProperties": false,
+					"required":             []string{"match"},
+					"properties": map[string]any{
+						"match": entitymatch.Schema("Entities that get the Calendar tab: kinds, types, annotations, and not, entities to leave out (needs a catalog that applies not)"),
+					},
+				},
 				"layers": map[string]any{
 					"description":   "Settings of layers, by name: <plugin>/<id>, such as calendar/holidays for the catalog's holiday schedules",
 					"type":          "object",

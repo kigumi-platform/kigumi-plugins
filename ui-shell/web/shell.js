@@ -21,7 +21,7 @@ const CACHE_KEY = "kigumi.shell.v1";
 const THEMES = ["system", "light", "dark"];
 const LEVELS = ["info", "ok", "warning", "error"];
 const ICON_NAMES = new Set(["home", "list", "shield", "users", "user", "settings", "box", "book", "code",
-  "database", "git-branch", "rocket", "chart", "key", "lock", "search", "server", "cloud", "file", "layers", "bell"]);
+  "database", "git-branch", "rocket", "chart", "key", "lock", "search", "server", "cloud", "file", "layers", "bell", "calendar"]);
 const UNAVAILABLE = "Navigation unavailable. The page still works; try reloading in a moment.";
 const SVG_NS = "http://www.w3.org/2000/svg";
 

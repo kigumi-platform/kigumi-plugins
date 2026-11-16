@@ -26,10 +26,10 @@ const (
 )
 
 // contracts checks every response the tests get against the plugin
-// protocol, the calendar-source.v1 contract and the plugin's own API
-// document.
+// protocol, the calendar-source.v1 and catalog-entity-ui.v1 contracts and
+// the plugin's own API document.
 var contracts = plugintest.New(testToken).
-	Provides(sourceCapability).
+	Provides(sourceCapability, extensionCapability).
 	API(defaultMount, openapiDoc, "/openapi.yml").
 	Config("README.md")
 

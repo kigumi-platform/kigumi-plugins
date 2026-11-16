@@ -8,6 +8,7 @@ metadata:
   name: business-hours
   title: Dev business hours
 spec:
+  type: business-hours
   owner: dev
   timezone: Asia/Tokyo
   intervals:
@@ -20,6 +21,7 @@ metadata:
   name: jp-holidays
   title: Japanese public holidays
 spec:
+  type: holidays
   owner: admins
   timezone: Asia/Tokyo
   periods:
@@ -46,6 +48,7 @@ metadata:
   title: Database maintenance windows
   description: Monthly patching, first Sunday night, and one-off upgrades
 spec:
+  type: maintenance
   owner: dev
   timezone: Asia/Tokyo
   intervals:

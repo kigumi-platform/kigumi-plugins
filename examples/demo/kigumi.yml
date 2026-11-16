@@ -70,6 +70,12 @@ plugins:
       groupDefaults: {email: true}   # teams' mailboxes (profile.email) get what is sent to them, as well as members' inboxes
       personalEmail: true            # and people's own email what names them; each can turn it off on the settings page
 
+  - name: calendar               # the catalog's schedules and calendar sources' events, in layers; a Calendar tab on groups and schedules
+    run: ../../calendar/bin/calendar
+    config:
+      layers:
+        calendar/business-hours: {default: "off"}   # every weekday: there for those who turn it on
+
   - name: notify-email           # email for notifications, to mailsink (run.sh), a stand-in mail server
     run: ../../notify-email/bin/notify-email
     config:

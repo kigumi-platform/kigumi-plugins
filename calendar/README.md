@@ -12,6 +12,8 @@ Shows when things happen, in one calendar: public holidays and business hours fr
 - Each person's choice of layers is kept on the server, so it follows them to another browser.
 - A source that is down, slow or still loading does not hold the calendar up: it says which, and that events may be missing.
 - Each person's answers from each source are kept for a short while, so reloading or paging back asks no source again; requests that ask the same at once share one call.
+- A page with the month, a week with its hours, or the coming 30 days as a list, in the browser's time zone; weeks start on the locale's first day. Keys: `t` today, `j`/`k` next and previous, `m`, `w` and `a` the views. The address keeps the view and date, so it can be shared.
+- A Calendar tab on groups and schedules, or the entities the admin chooses, with the events about the entity: a group's schedules and the events sources say are about it.
 - It provides `calendar-source.v1` itself, with its schedule layers, so other plugins that read calendar sources get the schedules too.
 
 ## Quick start
@@ -33,6 +35,8 @@ plugins:
 | Key | Default | Description |
 |---|---|---|
 | `cacheTTL` | `30s` | How long each person's answers from each source are kept, from `0s`, keeping nothing, to `5m`. A source may ask for less with `Cache-Control` |
+| `entityTab` | groups and schedules | The entities that get the Calendar tab, with the events about them |
+| `entityTab.match` | `{kinds: [group, schedule]}` | `kinds`, `types`, `annotations`, and `not`, a list of matches of entities to leave out, such as `[{types: [library]}]` (needs a catalog that applies `not`; an older one gets no tab) |
 | `layers` | `{}` | Settings of layers, by name, `<plugin>/<id>`: `calendar/holidays` for the catalog's schedules of type `holidays`, `calendar/other` for those without a type, `<plugin>/<id>` for a provider's |
 | `layers.*.disabled` | `false` | Leave the layer out for everyone |
 | `layers.*.default` | `on` | `on` or `off`: whether the layer shows for someone who has not chosen |
@@ -50,6 +54,10 @@ With `entity`, a schedule's events show for the schedule itself and for every en
 To add events, provide `calendar-source.v1`: answer `GET /_kigumi/cap/calendar-source.v1/events?from=&to=&entity=` with your layers and the events in the range, as the user calls it. The calendar asks every provider at once, for 10 seconds at most, and checks what each answers: a layer or event the contract does not allow is left out and logged, a link off this site dropped. A failed answer is kept for 5 seconds at most, so a source that is down is not asked by every page, and shows again soon after it is back.
 
 The plugin is a provider too: it answers `calendar-source.v1` with its schedule layers for any plugin, with `Cache-Control: max-age=30`, and answers its own page with the same in-process. Core lets a plugin provide a many-provider capability and use the others; it never lists the plugin to itself, and refuses a provider that calls the capability while answering it.
+
+## Pages
+
+The page is at the plugin's mount, in the menu. The tab and the page share their scripts under `/assets/`, which core serves without a user (`public`) so the catalog's sandboxed frames can load them. The tab brings its own styles and time grid, so it runs in a frame, never in the catalog's kit mode, and draws into its own shadow root, so it runs natively too.
 
 ## API
 

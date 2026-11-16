@@ -350,6 +350,9 @@ func TestConfig(t *testing.T) {
 		`{"cacheTTL":"soon"}`,
 		`{"cacheTTL":"-1s"}`,
 		`{"cacheTTL":"5m1s"}`,
+		`{"entityTab":{}}`,
+		`{"entityTab":{"match":{"kinds":["group"]},"extra":1}}`,
+		`{"entityTab":{"match":{"not":[{}]}}}`,
 		`{} {}`,
 	} {
 		if rec := g.do("PUT", "/_kigumi/config", bad, nil, nil); rec.Code != http.StatusBadRequest {
@@ -360,7 +363,7 @@ func TestConfig(t *testing.T) {
 	if rec := g.do("PUT", "/_kigumi/config", good, nil, nil); rec.Code != http.StatusNoContent {
 		t.Errorf("config %s: %d %s", good, rec.Code, rec.Body)
 	}
-	if rec := g.do("GET", "/_kigumi/manifest", "", nil, nil); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"optional":["calendar-source.v1"]`) || !strings.Contains(rec.Body.String(), `"provides":["calendar-source.v1"]`) {
+	if rec := g.do("GET", "/_kigumi/manifest", "", nil, nil); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"optional":["calendar-source.v1"]`) || !strings.Contains(rec.Body.String(), `"provides":["calendar-source.v1","catalog-entity-ui.v1"]`) {
 		t.Errorf("manifest: %d %s", rec.Code, rec.Body)
 	}
 }
@@ -402,7 +405,8 @@ func TestRequests(t *testing.T) {
 		{"POST", "/api/calendar/events", &alice, 405, "method_not_allowed"},
 		{"DELETE", "/api/calendar/prefs", &alice, 405, "method_not_allowed"},
 		{"GET", "/api/calendar/nope", &alice, 404, "not_found"},
-		{"GET", "/elsewhere", &alice, 404, "not_found"},
+		{"GET", "/api/elsewhere", &alice, 404, "not_found"},
+		{"GET", "/_kigumi/elsewhere", nil, 404, "not_found"},
 	} {
 		rec := g.do(c.method, c.path, "", c.as, nil)
 		if rec.Code != c.code || !strings.Contains(rec.Body.String(), `"code":"`+c.errCode+`"`) {

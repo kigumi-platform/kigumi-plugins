@@ -33,7 +33,7 @@ metadata:
       type: repo                              # optional, at most 64 characters: what the link is
 ```
 
-The Overview's Links card lists them in order, each with its icon, title and the host it goes to, and opens them in a new tab. `icon` is one of `link`, `home`, `list`, `shield`, `users`, `user`, `settings`, `box`, `book`, `code`, `database`, `git-branch`, `rocket`, `chart`, `key`, `lock`, `search`, `server`, `cloud`, `file`, `layers` and `bell`; pages load no icons from other sites. An entity has at most 50 links. A link without a usable URL is left out, an unknown icon shows as `link` and a title that is too long is cut, each with a problem on the entity, which still loads.
+The Overview's Links card lists them in order, each with its icon, title and the host it goes to, and opens them in a new tab. `icon` is one of `link`, `home`, `list`, `shield`, `users`, `user`, `settings`, `box`, `book`, `code`, `database`, `git-branch`, `rocket`, `chart`, `key`, `lock`, `search`, `server`, `cloud`, `file`, `layers`, `bell` and `calendar`; pages load no icons from other sites. An entity has at most 50 links. A link without a usable URL is left out, an unknown icon shows as `link` and a title that is too long is cut, each with a problem on the entity, which still loads.
 
 | Kind | What it is | Colour in the UI |
 |---|---|---|
