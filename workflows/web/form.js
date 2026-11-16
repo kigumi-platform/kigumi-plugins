@@ -85,6 +85,41 @@ function read(f, form) {
   return f.type === "integer" || f.type === "number" ? Number(n.value) : n.value;
 }
 
+// triggersView shows what starts runs without anyone pressing start, as the
+// engine has it: shown only, changed where the engine keeps it.
+function triggersView(triggers) {
+  if (!triggers?.length) return null;
+  return el("section", { className: "wf-triggers" }, el("h2", {}, "Runs automatically"), ...triggers.map(triggerView));
+}
+
+const maxNext = 3;
+
+function triggerView(t) {
+  const crons = t.crons ?? [];
+  const next = (t.upcoming ?? []).slice(0, maxNext);
+  return el("div", { className: "wf-trigger" },
+    el("p", { className: "wf-trigger-head" }, el("strong", {}, t.title || "Trigger"),
+      t.suspended ? el("span", { className: "k-badge k-tone-warning" }, "Paused") : null),
+    crons.length ? el("p", {}, ...crons.flatMap((c, i) => [i ? ", " : null, el("code", {}, c)]), t.timezone ? ` in ${t.timezone}` : null) : null,
+    t.description ? el("p", { className: "k-muted" }, t.description) : null,
+    next.length ? el("p", {}, "Next: ", ...next.flatMap((iso, i) => [i ? " · " : null, moment(iso, t.timezone)])) : null);
+}
+
+const local = new Intl.DateTimeFormat(undefined, { weekday: "short", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", timeZoneName: "short" });
+
+// moment is a time in the viewer's zone, and in the trigger's on hover.
+function moment(iso, zone) {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  let there;
+  try {
+    there = zone ? new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short", timeZone: zone }).format(d) + ` (${zone})` : undefined;
+  } catch {
+    there = undefined; // a zone this browser does not know
+  }
+  return el("time", { dateTime: iso, title: there }, local.format(d));
+}
+
 // startForm draws a workflow's form with o:
 // - namespace, name and entity (a ref, or nothing), the workflow and who for;
 // - call(path, init), the fetch of the plugin's workflows API;
@@ -99,9 +134,9 @@ export async function startForm(o) {
   const res = await o.call(path + query, { headers: { Accept: "application/json" } });
   const answer = await res.json().catch(() => null);
   if (!res.ok) throw new Error(answer?.error?.message ?? `The server answered ${res.status}.`);
-  const { workflow, pages, canStart, prefill, entity } = answer;
+  const { workflow, pages, canStart, prefill, entity, triggers } = answer;
   const head = [...o.top(workflow), workflow.description ? el("p", {}, workflow.description) : null,
-    entity ? el("p", { className: "k-muted" }, `For ${entity}`) : null];
+    entity ? el("p", { className: "k-muted" }, `For ${entity}`) : null, triggersView(triggers)];
   if (!canStart) {
     show(...head.filter(Boolean), banner("You may not start this workflow.", "warning"));
     return;

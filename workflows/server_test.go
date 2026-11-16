@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strconv"
 	"strings"
 	"testing"
@@ -24,6 +25,7 @@ type world struct {
 	// catalogDown has the catalog fail to list.
 	catalogDown bool
 	startAt     int
+	triggers    string // the engine's triggers of new-service, JSON
 }
 
 func newWorld(t *testing.T) *world {
@@ -62,7 +64,11 @@ func newWorld(t *testing.T) *world {
 		case r.URL.Path == "/_kigumi/cap/catalog.v1/entities/workflow/default/new-service":
 			w.Write([]byte(workflowEntity))
 		case r.URL.Path == "/_kigumi/cap/workflow.v1@workflow-dagu/workflows/default/new-service":
-			w.Write([]byte(`{"fields": [{"name": "NAME", "type": "string"}, {"name": "ENV", "type": "string"}, {"name": "EXTRA", "type": "boolean"}], "canStart": true}`))
+			triggers := ""
+			if wd.triggers != "" {
+				triggers = `, "triggers": ` + wd.triggers
+			}
+			w.Write([]byte(`{"fields": [{"name": "NAME", "type": "string"}, {"name": "ENV", "type": "string"}, {"name": "EXTRA", "type": "boolean"}], "canStart": true` + triggers + `}`))
 		case r.URL.Path == "/_kigumi/cap/workflow.v1@workflow-dagu/workflows/default/new-service/runs" && r.Method == "POST":
 			b, _ := io.ReadAll(r.Body)
 			wd.body = string(b)
@@ -192,6 +198,31 @@ func TestForm(t *testing.T) {
 	}
 	if strings.Join(got, "|") != "Service: NAME|Deploy: ENV|Other: EXTRA" || !ans.CanStart || ans.Workflow.Title != "Create a service" {
 		t.Errorf("%v %+v", got, ans)
+	}
+	if strings.Contains(rec.Body.String(), "triggers") {
+		t.Errorf("triggers without any: %s", rec.Body)
+	}
+}
+
+// The engine's triggers are passed on as workflow.v1 documents them, no
+// more of them than it allows.
+func TestFormTriggers(t *testing.T) {
+	wd := newWorld(t)
+	one := `{"id": "schedule", "type": "cron", "title": "Nightly", "description": "d", "crons": ["0 2 * * *"],
+	 "timezone": "Asia/Tokyo", "suspended": true, "upcoming": ["2026-11-17T02:00:00+09:00"], "secret": "x"}`
+	wd.triggers = "[" + one + strings.Repeat(`, {"id": "t", "type": "cron", "suspended": false}`, 60) + "]"
+	rec := wd.call("GET", apiPath+"/default/new-service", "", "")
+	var ans struct{ Triggers []map[string]any }
+	if err := json.Unmarshal(rec.Body.Bytes(), &ans); err != nil || rec.Code != 200 {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+	want := map[string]any{"id": "schedule", "type": "cron", "title": "Nightly", "description": "d", "crons": []any{"0 2 * * *"},
+		"timezone": "Asia/Tokyo", "suspended": true, "upcoming": []any{"2026-11-17T02:00:00+09:00"}}
+	if len(ans.Triggers) != maxTriggers || !reflect.DeepEqual(ans.Triggers[0], want) {
+		t.Errorf("%d triggers, first %v", len(ans.Triggers), ans.Triggers[0])
+	}
+	if got := ans.Triggers[1]; !reflect.DeepEqual(got, map[string]any{"id": "t", "type": "cron", "suspended": false}) {
+		t.Errorf("second %v", got)
 	}
 }
 

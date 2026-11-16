@@ -44,6 +44,22 @@ type entity struct {
 	} `json:"spec"`
 }
 
+// trigger is a trigger as workflow.v1 gives it; only what it documents is
+// passed on.
+type trigger struct {
+	ID          string   `json:"id"`
+	Type        string   `json:"type"`
+	Title       string   `json:"title,omitempty"`
+	Description string   `json:"description,omitempty"`
+	Crons       []string `json:"crons,omitempty"`
+	Timezone    string   `json:"timezone,omitempty"`
+	Suspended   bool     `json:"suspended"`
+	Upcoming    []string `json:"upcoming,omitempty"`
+}
+
+// maxTriggers is workflow.v1's bound, kept whatever an engine answers.
+const maxTriggers = 50
+
 type step struct {
 	Title  string   `json:"title"`
 	Fields []string `json:"fields"`
@@ -233,8 +249,9 @@ func (s *server) handleWorkflow(w http.ResponseWriter, r *http.Request, identity
 		return
 	}
 	var ans struct {
-		Fields   []field `json:"fields"`
-		CanStart bool    `json:"canStart"`
+		Fields   []field   `json:"fields"`
+		CanStart bool      `json:"canStart"`
+		Triggers []trigger `json:"triggers"`
 	}
 	if err := json.Unmarshal(body, &ans); err != nil {
 		slog.WarnContext(r.Context(), "malformed answer from the workflow engine", "err", err)
@@ -244,6 +261,9 @@ func (s *server) handleWorkflow(w http.ResponseWriter, r *http.Request, identity
 	form := map[string]any{"workflow": e.item(), "pages": pages(e.Spec.Steps, ans.Fields), "canStart": ans.CanStart, "prefill": e.prefill(t)}
 	if t != nil {
 		form["entity"] = t.title()
+	}
+	if len(ans.Triggers) > 0 {
+		form["triggers"] = ans.Triggers[:min(len(ans.Triggers), maxTriggers)]
 	}
 	writeJSON(w, http.StatusOK, form)
 }

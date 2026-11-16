@@ -91,6 +91,10 @@ paths:
                     type: object
                     additionalProperties: { type: string }
                   entity: { type: string, description: "With `entity`: the entity's title." }
+                  triggers:
+                    type: array
+                    description: What starts runs without anyone pressing start, as the engine has it; left out without any.
+                    items: { $ref: "#/components/schemas/Trigger" }
         "400": { $ref: "#/components/responses/Error" }
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
@@ -194,6 +198,19 @@ components:
           properties:
             code: { type: string, examples: [unauthenticated, not_found, catalog_error, engine_error] }
             message: { type: string }
+    Trigger:
+      type: object
+      description: A trigger as workflow.v1 describes it.
+      required: [id, type, suspended]
+      properties:
+        id: { type: string }
+        type: { type: string, examples: [cron] }
+        title: { type: string }
+        description: { type: string }
+        crons: { type: array, items: { type: string } }
+        timezone: { type: string }
+        suspended: { type: boolean }
+        upcoming: { type: array, items: { type: string, format: date-time } }
     Workflow:
       type: object
       required: [namespace, name, title]
