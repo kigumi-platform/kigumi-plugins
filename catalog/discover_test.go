@@ -1,0 +1,182 @@
+package main
+
+import (
+	"strings"
+	"testing"
+)
+
+const discoverFixture = `apiVersion: kigumi/v1
+kind: Group
+metadata: {name: g1}
+spec: {}
+---
+apiVersion: kigumi/v1
+kind: Group
+metadata: {name: g2}
+spec: {}
+---
+apiVersion: kigumi/v1
+kind: Component
+metadata: {name: c-open, description: open words, tags: [t]}
+spec: {type: service, lifecycle: production, owner: g1}
+---
+apiVersion: kigumi/v1
+kind: Component
+metadata: {name: c-secret, title: Secret Thing, description: hidden words, tags: [t]}
+spec: {type: hush-type, lifecycle: hush-life, owner: g2}
+---
+apiVersion: kigumi/v1
+kind: Component
+metadata: {name: c-gone, description: gone words}
+spec: {type: service, lifecycle: production, owner: g1}
+`
+
+// discoverDeny: nobody reads c-secret or c-gone; c-secret may be found.
+func discoverDeny(c map[string]any) bool {
+	switch refOf(c) {
+	case "component:default/c-secret":
+		return c["permission"] != permEntityDiscover
+	case "component:default/c-gone":
+		return true
+	}
+	return false
+}
+
+func discoverServer(t *testing.T) (*server, *fakeCore) {
+	s, f := authzServer(t, discoverFixture, "")
+	f.deny = discoverDeny
+	return s, f
+}
+
+// The list shows an entity the user may only find as a limited row: its
+// name, title and owner, nothing else.
+func TestDiscoverList(t *testing.T) {
+	s, f := discoverServer(t)
+	body := get(s, "/catalog/", userHdr, "a.b.c").Body.String()
+	if !strings.Contains(body, "Secret Thing") || !strings.Contains(body, "Limited") || !strings.Contains(body, "Owned by g2<") {
+		t.Errorf("limited row missing: %s", body)
+	}
+	for _, hidden := range []string{"hidden words", "c-gone", "gone words"} {
+		if strings.Contains(body, hidden) {
+			t.Errorf("list shows %q", hidden)
+		}
+	}
+	if !strings.Contains(body, "open words") {
+		t.Error("readable row lost its description")
+	}
+	// Discover is asked only about what may not be read, with the entity.
+	f.mu.Lock()
+	n := 0
+	for _, p := range f.perms {
+		if p == permEntityDiscover {
+			n++
+		}
+	}
+	f.mu.Unlock()
+	if n != 2 {
+		t.Errorf("%d discover checks, want 2 (c-secret, c-gone)", n)
+	}
+}
+
+// Entities are found only by what finding shows: kind, namespace, owner,
+// and name or title.
+func TestDiscoverListFilters(t *testing.T) {
+	s, _ := discoverServer(t)
+	for query, want := range map[string]bool{
+		"?q=secret":               true,
+		"?q=c-secret":             true,
+		"?q=hidden":               false, // only in the description
+		"?kind=component":         true,
+		"?namespace=default":      true,
+		"?owner=g2":               true,
+		"?owner=g1":               false,
+		"?tag=t":                  false,
+		"?lifecycle=hush-life":    false,
+		"?type=hush-type":         false,
+		"?kind=component&q=thing": true,
+		"?kind=group":             false,
+	} {
+		body := get(s, "/catalog/"+query, userHdr, "a.b.c").Body.String()
+		if got := strings.Contains(body, "Secret Thing"); got != want {
+			t.Errorf("%s: found %v, want %v", query, got, want)
+		}
+		if strings.Contains(body, "hidden words") || strings.Contains(body, "c-gone") {
+			t.Errorf("%s: shows what is hidden", query)
+		}
+	}
+	// A readable entity still matches its description.
+	if body := get(s, "/catalog/?q=open+words", userHdr, "a.b.c").Body.String(); !strings.Contains(body, "c-open") {
+		t.Error("search by description lost")
+	}
+}
+
+// The page of an entity the user may only find is the limited page; every
+// other page of it, and the API, is as for a missing entity.
+func TestDiscoverPage(t *testing.T) {
+	s, _ := discoverServer(t)
+	rec := get(s, "/catalog/component/default/c-secret", userHdr, "a.b.c")
+	body := rec.Body.String()
+	if rec.Code != 200 || !strings.Contains(body, "Limited") || !strings.Contains(body, "component:default/c-secret") ||
+		!strings.Contains(body, `href="/catalog/group/default/g2"`) || !strings.Contains(body, "ask its owner") {
+		t.Fatalf("%d %s", rec.Code, body)
+	}
+	for _, hidden := range []string{"hidden words", "hush-life", "hush-type", "View YAML"} {
+		if strings.Contains(body, hidden) {
+			t.Errorf("limited page shows %q", hidden)
+		}
+	}
+	for _, p := range []string{"/catalog/component/default/c-secret/source", "/catalog/component/default/c-secret/relations",
+		"/catalog/component/default/c-secret/dependencies", "/catalog/component/default/c-gone"} {
+		if rec := get(s, p, userHdr, "a.b.c"); rec.Code != 404 {
+			t.Errorf("%s: %d", p, rec.Code)
+		}
+	}
+	for _, p := range []string{"/entities/component/default/c-secret", "/entities?kind=component"} {
+		if rec := userCall(s, p); strings.Contains(rec.Body.String(), "c-secret") {
+			t.Errorf("API %s shows c-secret: %d %s", p, rec.Code, rec.Body)
+		}
+	}
+}
+
+// The owner is a link only when the user may read it.
+func TestDiscoverPageOwnerHidden(t *testing.T) {
+	s, f := discoverServer(t)
+	f.deny = func(c map[string]any) bool { return refOf(c) == "group:default/g2" || discoverDeny(c) }
+	body := get(s, "/catalog/component/default/c-secret", userHdr, "a.b.c").Body.String()
+	if !strings.Contains(body, "group:default/g2") || strings.Contains(body, `href="/catalog/group/default/g2"`) {
+		t.Errorf("owner: %s", body)
+	}
+}
+
+// A failed discover check is an outage, not an empty answer.
+func TestDiscoverUnavailable(t *testing.T) {
+	s, f := discoverServer(t)
+	calls := 0
+	f.hook = func() {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		if calls++; calls > 1 {
+			f.status = 500
+		}
+	}
+	if rec := get(s, "/catalog/", userHdr, "a.b.c"); rec.Code != 503 {
+		t.Errorf("list: %d", rec.Code)
+	}
+	f.status, calls = 0, 0
+	if rec := get(s, "/catalog/component/default/c-secret", userHdr, "a.b.c"); rec.Code != 503 {
+		t.Errorf("page: %d", rec.Code)
+	}
+}
+
+func TestStub(t *testing.T) {
+	e := &Entity{APIVersion: "kigumi/v1", Kind: "Component", Metadata: Metadata{Name: "n", Namespace: "ns", Title: "T", Description: "d", Tags: []string{"x"}},
+		Spec: map[string]any{"owner": "g", "type": "service"}, Relations: []Relation{{"ownedBy", "group:ns/g"}, {"dependsOn", "component:ns/o"}}}
+	c := stub(e)
+	if c.Metadata.Description != "" || c.Metadata.Tags != nil || len(c.Spec) != 1 || c.Spec["owner"] != "g" ||
+		len(c.Relations) != 1 || c.Relations[0].Type != "ownedBy" || c.Metadata.Title != "T" || c.Ref() != e.Ref() {
+		t.Errorf("%+v", c)
+	}
+	if c := stub(&Entity{Kind: "Group", Metadata: Metadata{Name: "n"}, Relations: []Relation{{"ownedBy", "x"}}}); len(c.Spec) != 0 || len(c.Relations) != 0 {
+		t.Errorf("without owner: %+v", c)
+	}
+}

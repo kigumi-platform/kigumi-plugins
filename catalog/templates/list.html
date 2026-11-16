@@ -36,7 +36,7 @@
 <td><a href="{{$.Href .}}">{{template "label" .}}</a>{{template "aka" .}}</td>
 <td><span class="k-badge kind {{$.KindClass .KindRef}}">{{.Kind}}</span></td>
 <td>{{.Metadata.Namespace}}</td>
-<td>{{.Metadata.Description}}</td>
+<td>{{if $.Limited .}}<span class="k-badge" title="You may find this entity, not read it">Limited</span>{{with $.OwnerName .}} <span class="k-muted">Owned by {{.}}</span>{{end}}{{else}}{{.Metadata.Description}}{{end}}</td>
 </tr>
 {{end}}
 </tbody>

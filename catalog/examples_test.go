@@ -59,8 +59,19 @@ func TestDemoCatalogsMerge(t *testing.T) {
 			t.Skip("demo catalog not found:", err)
 		}
 	}
+	// run.sh writes the public holidays into the repository each run; a
+	// stand-in takes their place.
+	git := t.TempDir()
+	if err := os.CopyFS(git, os.DirFS(gitCatalog)); err != nil {
+		t.Fatal(err)
+	}
+	holidays := "apiVersion: kigumi/v1\nkind: Schedule\nmetadata: {name: jp-holidays}\n" +
+		"spec: {type: holidays, owner: dev, timezone: Asia/Tokyo, periods: [{start: 2027-01-01, end: 2027-01-01}]}\n"
+	if err := os.WriteFile(git+"/jp-holidays.yaml", []byte(holidays), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	var sources []*sourceState
-	for _, src := range [][2]string{{"catalog-source-fs", examples}, {"catalog-source-git", gitCatalog}} {
+	for _, src := range [][2]string{{"catalog-source-fs", examples}, {"catalog-source-git", git}} {
 		docs, probs, err := parseDocuments(src[0], readSourceDir(src[1]))
 		if err != nil {
 			t.Fatal(err)

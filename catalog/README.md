@@ -151,6 +151,7 @@ With [permission-rbac](../permission-rbac/README.md) or another permission plugi
 | Permission | Allows |
 |---|---|
 | `catalog.entity.read` | Seeing an entity. Checked per entity, so lists, counts, relations and filters only show what the user may read |
+| `catalog.entity.discover` | Finding an entity without reading it: the catalog's list and the entity's page show only that it exists, its title and its owner, marked Limited, so people can find who to ask. Only on the catalog's pages; the API and other plugins see readable entities only |
 | `catalog.problems.read` | Seeing the Problems page |
 
 Without a permission plugin, everyone signed in sees everything.

@@ -1,0 +1,14 @@
+{{define "title"}}{{template "label" .Entity}}{{end}}
+{{define "content"}}
+{{with .Entity}}
+<p><a href="{{$.Prefix}}/">Entities</a> / <span class="k-badge kind {{$.KindClass .KindRef}}">{{.Kind}}</span> <span class="k-badge" title="You may find this entity, not read it">Limited</span></p>
+<div class="k-title">
+<h1><span>{{template "label" .}}{{template "aka" .}}</span></h1>
+</div>
+<p>You can see that this exists and who owns it, but not its details.{{with $.Owner}} To see more, ask its owner for access.{{end}}</p>
+<dl class="limited">
+<dt>Entity ref</dt><dd><code>{{.Ref}}</code></dd>
+{{with $.Owner}}<dt>Owner</dt><dd>{{if .Href}}<a href="{{.Href}}">{{.Target}}</a>{{else}}{{.Target}}{{end}}</dd>
+{{end}}</dl>
+{{end}}
+{{end}}

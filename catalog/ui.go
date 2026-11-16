@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"cmp"
+	"context"
 	"embed"
 	"encoding/json"
 	"html/template"
@@ -61,7 +62,7 @@ const fallbackPrefix = "/catalog"
 // pages are parsed once; each is the layout plus one page template.
 var pages = func() map[string]*template.Template {
 	m := map[string]*template.Template{}
-	for _, name := range []string{"list", "entity", "source", "relations", "dependencies", "extension", "problems", "notfound", "forbidden", "unavailable", "loading"} {
+	for _, name := range []string{"list", "entity", "source", "relations", "dependencies", "extension", "problems", "limited", "notfound", "forbidden", "unavailable", "loading"} {
 		files := []string{"templates/layout.html", "templates/" + name + ".html"}
 		if name == "entity" || name == "relations" || name == "dependencies" || name == "extension" {
 			files = append(files, "templates/entityhead.html")
@@ -141,6 +142,8 @@ type view struct {
 	DepsName, DepsNone string
 
 	reads *readSet
+	// Owner is the owner of an entity the user may only find, on its page.
+	Owner *relView
 }
 
 var prefixRE = regexp.MustCompile(`^(/[A-Za-z0-9._~-]+)+$`)
@@ -213,7 +216,7 @@ func (s *server) serveUI(w http.ResponseWriter, r *http.Request) {
 		if strings.EqualFold(segs[0], "user") {
 			hops = 1
 		}
-		e := s.uiEntity(w, r, x, v, identity, segs, hops)
+		e := s.uiEntity(w, r, x, v, identity, segs, hops, true)
 		if e == nil {
 			return
 		}
@@ -369,8 +372,9 @@ func (v *view) Described(rows []personView) bool {
 // redacted for the user. When there is none to show it renders the error page
 // and returns nil; an entity the user may not read looks missing. Readability
 // is asked in one batch for the entity, the entities up to hops relations
-// away and their relation targets; v.reads keeps the answer.
-func (s *server) uiEntity(w http.ResponseWriter, r *http.Request, x *index, v *view, identity string, segs []string, hops int) *Entity {
+// away and their relation targets; v.reads keeps the answer. With findable,
+// an entity the user may only find renders the limited page instead.
+func (s *server) uiEntity(w http.ResponseWriter, r *http.Request, x *index, v *view, identity string, segs []string, hops int, findable bool) *Entity {
 	ref := x.refOf(segs[0], segs[1], segs[2])
 	e := x.get(ref)
 	var asked []*Entity
@@ -385,6 +389,23 @@ func (s *server) uiEntity(w http.ResponseWriter, r *http.Request, x *index, v *v
 	}
 	v.ShowProblems = rs.allows(permProblemsRead)
 	v.reads = rs
+	if e != nil && !rs.can(e) && findable {
+		if err := s.discover(r.Context(), identity, rs, []*Entity{e}); err != nil {
+			render(w, http.StatusServiceUnavailable, "unavailable", v)
+			return nil
+		}
+		if rs.limited(e) {
+			v.Entity = stub(e)
+			for _, rel := range v.Entity.Relations {
+				v.Owner = &relView{Type: rel.Type, Target: rel.TargetRef}
+				if t := x.get(rel.TargetRef); t != nil && rs.can(t) {
+					v.Owner.Href = entityHref(v.Prefix, t)
+				}
+			}
+			render(w, http.StatusOK, "limited", v)
+			return nil
+		}
+	}
 	if e != nil && !rs.can(e) {
 		e = nil // same page as a missing entity
 	}
@@ -413,7 +434,7 @@ func (s *server) sourcePage(w http.ResponseWriter, r *http.Request, x *index, v 
 		render(w, http.StatusNotFound, "notfound", v)
 		return
 	}
-	e := s.uiEntity(w, r, x, v, identity, segs, 0)
+	e := s.uiEntity(w, r, x, v, identity, segs, 0, false)
 	if e == nil {
 		return
 	}
@@ -469,7 +490,7 @@ func (s *server) relationsPage(w http.ResponseWriter, r *http.Request, x *index,
 	}
 	// Readability of everything within depth hops: the neighbourhood one hop
 	// short of it plus its relation targets.
-	e := s.uiEntity(w, r, x, v, identity, segs, depth-1)
+	e := s.uiEntity(w, r, x, v, identity, segs, depth-1, false)
 	if e == nil {
 		return
 	}
@@ -519,7 +540,7 @@ type depSection struct {
 // dependenciesPage lists what the entity depends on, what depends on it and
 // the APIs between them.
 func (s *server) dependenciesPage(w http.ResponseWriter, r *http.Request, x *index, v *view, identity string, segs []string) {
-	e := s.uiEntity(w, r, x, v, identity, segs, 0)
+	e := s.uiEntity(w, r, x, v, identity, segs, 0, false)
 	if e == nil {
 		return
 	}
@@ -544,7 +565,7 @@ func (s *server) dependenciesPage(w http.ResponseWriter, r *http.Request, x *ind
 
 // containsPage lists the parts of a system or domain.
 func (s *server) containsPage(w http.ResponseWriter, r *http.Request, x *index, v *view, identity string, segs []string) {
-	e := s.uiEntity(w, r, x, v, identity, segs, 0)
+	e := s.uiEntity(w, r, x, v, identity, segs, 0, false)
 	if e == nil {
 		return
 	}
@@ -606,15 +627,73 @@ func (s *server) listPage(w http.ResponseWriter, r *http.Request, x *index, v *v
 		ok = false
 	}
 	if ok {
+		matches = s.listMatches(r.Context(), identity, x, rs, f, qf)
+		if matches == nil {
+			render(w, http.StatusServiceUnavailable, "unavailable", v)
+			return
+		}
+	}
+	v.reads = rs
+	v.paginate(matches, r.URL.Query().Get("page"))
+	render(w, http.StatusOK, "list", v)
+}
+
+// listMatches is what the list shows for qf: the entities the user may read
+// that match it and, as stubs, those they may only find. Entities are found
+// only by what finding shows (kind, namespace, owner, and name or title in a
+// search), so a filter on anything else, or a search matching only what is
+// hidden, never finds one. Nil when permissions cannot be checked.
+func (s *server) listMatches(ctx context.Context, identity string, x *index, rs *readSet, f map[string]string, qf Filter) []*Entity {
+	matches := []*Entity{}
+	findable := rs.enforced
+	for name := range f {
+		findable = findable && (name == "kind" || name == "namespace" || name == "owner")
+	}
+	if !findable {
 		for _, e := range x.query(qf) {
 			if rs.can(e) {
 				matches = append(matches, e)
 			}
 		}
+		return matches
 	}
-	v.paginate(matches, r.URL.Query().Get("page"))
-	render(w, http.StatusOK, "list", v)
+	q := strings.ToLower(qf.Q)
+	wide := qf
+	wide.Q = ""
+	var hidden []*Entity
+	all := x.query(wide)
+	for _, e := range all {
+		if !rs.can(e) && (strings.Contains(strings.ToLower(e.Metadata.Name), q) || strings.Contains(strings.ToLower(e.Metadata.Title), q)) {
+			hidden = append(hidden, e)
+		}
+	}
+	if err := s.discover(ctx, identity, rs, hidden); err != nil {
+		return nil
+	}
+	for _, e := range all {
+		switch {
+		case rs.can(e) && (q == "" || textMatches(e, q)):
+			matches = append(matches, e)
+		case rs.limited(e): // only the hidden ones were asked about
+			matches = append(matches, stub(e))
+		}
+	}
+	return matches
 }
+
+// OwnerName names e's owner briefly, by its name; "" without one. For
+// templates.
+func (v *view) OwnerName(e *Entity) string {
+	for _, rel := range e.Relations {
+		if rel.Type == "ownedBy" {
+			return rel.TargetRef[strings.LastIndex(rel.TargetRef, "/")+1:]
+		}
+	}
+	return ""
+}
+
+// Limited reports whether e is shown only as found, not read; for templates.
+func (v *view) Limited(e *Entity) bool { return v.reads.limited(e) }
 
 // pageSize is the number of entities on one page of the list.
 const pageSize = 50
@@ -737,7 +816,7 @@ func (v *view) Loader() bool {
 // extensionPage shows an extension tab: segs are kind, namespace, name, "-",
 // plugin and extension id.
 func (s *server) extensionPage(w http.ResponseWriter, r *http.Request, x *index, v *view, identity string, segs []string) {
-	if s.uiEntity(w, r, x, v, identity, segs[:3], 0) == nil {
+	if s.uiEntity(w, r, x, v, identity, segs[:3], 0, false) == nil {
 		return
 	}
 	v.Tab = segs[4] + "/" + segs[5]

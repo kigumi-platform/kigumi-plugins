@@ -15,9 +15,12 @@ import (
 )
 
 const (
-	permEntityRead   = "catalog.entity.read"
-	permProblemsRead = "catalog.problems.read"
-	typeEntity       = "catalog-entity"
+	permEntityRead = "catalog.entity.read"
+	// permEntityDiscover lets someone who may not read an entity find it:
+	// see that it exists and who owns it, and nothing else.
+	permEntityDiscover = "catalog.entity.discover"
+	permProblemsRead   = "catalog.problems.read"
+	typeEntity         = "catalog-entity"
 
 	authorizeChunk   = 1000 // most checks core accepts in one call
 	authorizeTimeout = 2 * time.Second
@@ -165,6 +168,7 @@ type readSet struct {
 	enforced bool
 	ok       map[string]bool // entity ref -> readable
 	global   map[string]bool
+	found    map[string]bool // entity ref -> may be found, though not read; see discover
 }
 
 // readable checks entity.read for entities and for every relation target that
@@ -229,6 +233,59 @@ func (s *server) readable(ctx context.Context, identity string, x *index, entiti
 		rs.global[g] = allow[len(allow)-len(globals)+i]
 	}
 	return rs, nil
+}
+
+// discover asks, for es, entities rs does not let the user read, whether
+// they may find them (catalog.entity.discover), in one batch, and keeps the
+// answer in rs.
+func (s *server) discover(ctx context.Context, identity string, rs *readSet, es []*Entity) error {
+	if !rs.enforced {
+		return nil
+	}
+	var checks []authzCheck
+	var refs []string
+	seen := map[string]bool{}
+	for _, e := range es {
+		if ref := e.Ref(); !seen[ref] {
+			seen[ref] = true
+			refs = append(refs, ref)
+			checks = append(checks, authzCheck{permEntityDiscover, &authzResource{typeEntity, ref, e}})
+		}
+	}
+	if len(checks) == 0 {
+		return nil
+	}
+	allow, enforced, err := s.authorize(ctx, identity, checks)
+	if err != nil {
+		slog.ErrorContext(ctx, "permission check failed", "err", err)
+		return err
+	}
+	rs.found = map[string]bool{}
+	for i, ref := range refs {
+		rs.found[ref] = enforced && allow[i]
+	}
+	return nil
+}
+
+// limited reports whether e may be found but not read.
+func (rs *readSet) limited(e *Entity) bool {
+	return rs != nil && rs.enforced && !rs.ok[e.Ref()] && rs.found[e.Ref()]
+}
+
+// stub is e as someone who may only find it sees it: its kind, name, title
+// and owner, and nothing else.
+func stub(e *Entity) *Entity {
+	c := &Entity{APIVersion: e.APIVersion, Kind: e.Kind, Spec: map[string]any{}, Relations: []Relation{},
+		Metadata: Metadata{Name: e.Metadata.Name, Namespace: e.Metadata.Namespace, Title: e.Metadata.Title}}
+	if o := specString(e, "owner"); o != "" {
+		c.Spec["owner"] = o
+		for _, rel := range e.Relations {
+			if rel.Type == "ownedBy" {
+				c.Relations = append(c.Relations, rel)
+			}
+		}
+	}
+	return c
 }
 
 // can reports whether e may be read.
