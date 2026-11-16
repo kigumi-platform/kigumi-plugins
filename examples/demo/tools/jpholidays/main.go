@@ -109,6 +109,9 @@ kind: Schedule
 metadata:
   name: jp-holidays
   title: Japanese public holidays
+  access:   # everyone reads them, whoever owns them
+    - role: everyone
+      permissions: [catalog.entity.read]
 spec:
   type: holidays
   owner: admins

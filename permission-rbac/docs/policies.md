@@ -276,78 +276,58 @@ or policy allows it.
 
 ## Starter policy set
 
-Members of `group:default/admins` can do everything; everyone (guests included)
-can open plugins and read catalog entities. The same files live in
-`examples/policies/`. For policies stored as catalog entities, see
-`../catalog-source-fs/examples/catalog/kigumi-system/`; `../examples/demo` runs both
-together.
+[`examples/policies/`](../examples/policies/starter.yaml) is closed by
+default, as an organisation of departments and teams needs:
+
+- Members of `group:default/admins` can do everything.
+- Everyone can open plugins (except this one), make API tokens and read the
+  directory: User and Group entities, so they can find people and teams.
+- Everyone reads what their groups own and what the groups below them own
+  (`ownerDepth >= 0`): a team reads its own, a department its teams'. Group
+  members read their group's NotificationPolicy; everyone reads kigumi's own
+  documentation in `kigumi-system`.
+- Everything else in the catalog everyone can only find
+  (`catalog.entity.discover`): the catalog shows that it exists, its title and
+  its owner, marked Limited, so they know who to ask.
+- Owners share an entity with everyone through `metadata.access` and the
+  `everyone` role, when `resourceGrants.allowedPermissions` allows it:
+
+  ```yaml
+  metadata:
+    access:
+      - role: everyone
+        permissions: [catalog.entity.read]
+  ```
+
+  Share with one department the same way, with a role of your own bound to
+  its group.
+- Role, RoleBinding and Policy entities, and the admins group, are for admins
+  only: others neither read nor find them.
+- `viewer` reads the whole catalog; bind it to those who should, such as
+  auditors or a service account that looks entities up.
+
+### Open or closed catalog
+
+An open catalog, where everyone reads every entity, helps people find what
+exists; a closed one keeps departments' and teams' entities to themselves and
+those they share with, and still lets everyone find who owns what. To open
+it, load [`examples/policies-open/`](../examples/policies-open/open.yaml) as
+well: it binds `viewer` to everyone. The deny rules still hide policy
+entities and the admins group.
 
 ```yaml
-apiVersion: rbac.kigumi/v1
-kind: Role
-metadata: { name: admin }
-spec:
-  permissions: ["*"]
----
-apiVersion: rbac.kigumi/v1
-kind: Role
-metadata: { name: viewer }
-spec:
-  permissions: [plugin.access, catalog.entity.read]
----
-apiVersion: rbac.kigumi/v1
-kind: RoleBinding
-metadata: { name: admins }
-spec:
-  role: admin
-  subjects: [group:default/admins]
----
-apiVersion: rbac.kigumi/v1
-kind: RoleBinding
-metadata: { name: everyone-views }
-spec:
-  role: viewer
-  subjects: ["*"]
----
-apiVersion: rbac.kigumi/v1
-kind: Role
-metadata: { name: token-maker }
-spec:
-  permissions: [auth-token.create, auth-token.service-accounts.tokens]
----
-apiVersion: rbac.kigumi/v1
-kind: RoleBinding
-metadata: { name: everyone-makes-tokens }
-spec:
-  role: token-maker
-  subjects: ["*"]
----
-apiVersion: rbac.kigumi/v1
-kind: Policy
-metadata: { name: hide-policy-entities }
-spec:
-  rules:
-    - effect: deny
-      subjects: ["*"]
-      permissions: [catalog.entity.read]
-      resources: { types: [catalog-entity], kinds: [role.rbac.kigumi, rolebinding.rbac.kigumi, policy.rbac.kigumi] }
-      when: '!("group:default/admins" in user.groups)'
----
-apiVersion: rbac.kigumi/v1
-kind: Policy
-metadata: { name: hide-permissions-plugin }
-spec:
-  rules:
-    - effect: deny
-      subjects: ["*"]
-      permissions: [plugin.access]
-      resources: { types: [plugin], refs: [permission-rbac] }
-      when: '!("group:default/admins" in user.groups)'
+sources:
+  - files: {dir: permission-rbac/examples/policies}
+  - files: {dir: permission-rbac/examples/policies-open}   # open catalog
 ```
+
+For policies stored as catalog entities, see
+`../catalog-source-fs/examples/catalog/kigumi-system/`; `../examples/demo` runs
+both together.
 
 Core uses `plugin.access` both to list a plugin in the nav and to let users open
 it, so deny it for plugins a group should not see. `refs` must match the
-plugin's `name` in `kigumi.yml`; the policy above hides this plugin from
+plugin's `name` in `kigumi.yml`; the starter set hides this plugin from
 non-admins.
 
 The `hide-policy-entities` policy is only relevant with the catalog source: see [policies in the catalog](reference.md#catalog-source)
@@ -358,7 +338,7 @@ on who can read policy entities.
 Guest access is an auth plugin (`auth-guest`): core gives guests the identity
 `user:default/guest` in `group:default/guest`, with `user.guest` true. Write
 guest rules against that group (or `user.guest` in a `when`). The starter
-set's `everyone-views` (`subjects: ["*"]`) includes guests, and a binding can
+set's grants to everyone (`subjects: ["*"]`) include guests, and a binding can
 only add, so narrowing what guests see takes a deny rule. The demo does that in
 `../examples/demo/policies/guests.yaml`: guests may open the home page and the
 sign-in plugins, and nothing else.

@@ -63,7 +63,14 @@ spec:
 ---
 apiVersion: kigumi/v1
 kind: API
-metadata: {name: payments-api, description: Take and refund card payments}
+metadata:
+  name: payments-api
+  description: Take and refund card payments
+  # Published to everyone, whoever owns it (with permission-rbac's starter
+  # set and catalog.entity.read in resourceGrants.allowedPermissions).
+  access:
+    - role: everyone
+      permissions: [catalog.entity.read]
 spec:
   type: openapi
   lifecycle: production

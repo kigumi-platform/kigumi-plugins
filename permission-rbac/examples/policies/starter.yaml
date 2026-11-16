@@ -1,8 +1,15 @@
-# Starter policy set: members of group admins can do anything; everyone can
-# open plugins, read catalog entities and make API tokens. Replace "default/admins" with your
-# own admin group. "*" in a grant is every person, never a service account:
-# bind roles to service accounts, or their groups, yourself. The deny rules'
-# "*" covers service accounts too.
+# Starter policy set, closed by default: members of group admins can do
+# anything; everyone can open plugins, make API tokens and read the directory
+# (users and groups), and reads what their groups own, and what the groups
+# below them own. Everything else in the catalog they can only find: see that
+# it exists, its title and its owner, to know who to ask. Owners share an
+# entity through metadata.access (the everyone role below), within the
+# permissions resourceGrants.allowedPermissions allows. For an open catalog,
+# everyone reading everything, load ../policies-open as well.
+#
+# Replace "default/admins" with your own admin group. "*" in a grant is every
+# person, never a service account: bind roles to service accounts, or their
+# groups, yourself. The deny rules' "*" covers service accounts too.
 apiVersion: rbac.kigumi/v1
 kind: Role
 metadata: {name: admin}
@@ -22,11 +29,73 @@ spec:
   role: admin
   subjects: [group:default/admins]
 ---
+# viewer reads the whole catalog; bind it to those who should, such as
+# auditors or a service account that looks entities up.
+apiVersion: rbac.kigumi/v1
+kind: Role
+metadata: {name: member}
+spec:
+  permissions: [plugin.access]
+---
 apiVersion: rbac.kigumi/v1
 kind: RoleBinding
-metadata: {name: everyone-views}
+metadata: {name: everyone-opens-plugins}
 spec:
-  role: viewer
+  role: member
+  subjects: ["*"]
+---
+# Who reads which catalog entities.
+apiVersion: rbac.kigumi/v1
+kind: Policy
+metadata: {name: catalog-access}
+spec:
+  rules:
+    # The directory: everyone finds people and teams, and who to ask.
+    - effect: allow
+      subjects: ["*"]
+      permissions: [catalog.entity.read]
+      resources: {types: [catalog-entity], kinds: [user, group]}
+    # What your groups own, and what the groups below them own: a department
+    # reads its teams' entities. ownerDepth == 0 would be the owners only.
+    - effect: allow
+      subjects: ["*"]
+      permissions: [catalog.entity.read]
+      resources: {types: [catalog-entity]}
+      when: ownerDepth >= 0
+    # Notification policies belong to the group they route for.
+    - effect: allow
+      subjects: ["*"]
+      permissions: [catalog.entity.read]
+      resources: {types: [catalog-entity], kinds: [notificationpolicy.notify.kigumi]}
+      when: ref(resource.?spec.?group.orValue(""), "group") in user.groups
+    # kigumi's own documentation.
+    - effect: allow
+      subjects: ["*"]
+      permissions: [catalog.entity.read]
+      resources: {types: [catalog-entity], kinds: [documentation], namespaces: [kigumi-system]}
+    # Everything else can be found: its title and owner, nothing more.
+    - effect: allow
+      subjects: ["*"]
+      permissions: [catalog.entity.discover]
+      resources: {types: [catalog-entity]}
+---
+# A handle every person holds, granting nothing by itself: an owner shares an
+# entity with everyone through it, in the entity's metadata:
+#
+#   access:
+#     - role: everyone
+#       permissions: [catalog.entity.read]
+apiVersion: rbac.kigumi/v1
+kind: Role
+metadata: {name: everyone}
+spec:
+  permissions: []
+---
+apiVersion: rbac.kigumi/v1
+kind: RoleBinding
+metadata: {name: everyone}
+spec:
+  role: everyone
   subjects: ["*"]
 ---
 # Everyone may make personal API tokens, and tokens for the service accounts
@@ -65,8 +134,8 @@ spec:
   subjects: ["*"]
 ---
 # Role, RoleBinding and Policy entities served by a catalog show who is an
-# admin; keep them readable by admins only. Harmless when the catalog does not
-# serve those kinds.
+# admin; keep them for admins only, not even found by others. Harmless when
+# the catalog does not serve those kinds.
 apiVersion: rbac.kigumi/v1
 kind: Policy
 metadata: {name: hide-policy-entities}
@@ -74,7 +143,7 @@ spec:
   rules:
     - effect: deny
       subjects: ["*"]
-      permissions: [catalog.entity.read]
+      permissions: [catalog.entity.read, catalog.entity.discover]
       resources: {types: [catalog-entity], kinds: [role.rbac.kigumi, rolebinding.rbac.kigumi, policy.rbac.kigumi]}
       when: '!("group:default/admins" in user.groups)'
 ---
@@ -91,4 +160,17 @@ spec:
       subjects: ["*"]
       permissions: [plugin.access]
       resources: {types: [plugin], refs: [permission-rbac]}
+      when: '!("group:default/admins" in user.groups)'
+---
+# The admins group is for admins only: others neither read nor find it, and
+# what it owns names it without a link.
+apiVersion: rbac.kigumi/v1
+kind: Policy
+metadata: {name: hide-admins-group}
+spec:
+  rules:
+    - effect: deny
+      subjects: ["*"]
+      permissions: [catalog.entity.read, catalog.entity.discover]
+      resources: {types: [catalog-entity], refs: [group:default/admins]}
       when: '!("group:default/admins" in user.groups)'

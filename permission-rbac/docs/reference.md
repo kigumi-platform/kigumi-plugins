@@ -116,7 +116,7 @@ startup, list requires: [catalog.v1] for this plugin in kigumi.yml".
 `POST /_kigumi/cap/permission.v1/authorize` with
 `{"checks": [{"permission": "catalog.entity.read", "resource": {"type": "catalog-entity", "ref": "component:default/payments", "attributes": {...}}}]}`
 (1 to 1000 checks, body at most 1 MiB; `resource` optional) returns
-`{"results": [{"allow": true, "reason": "rolebinding/everyone-views"}]}` in the
+`{"results": [{"allow": true, "reason": "policy/catalog-access#1"}]}` in the
 same order.
 
 | Status | Code | When |

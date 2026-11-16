@@ -181,11 +181,11 @@ plugins:
     config:
       pollInterval: 2s
       sources:
-        - files: {dir: ../../permission-rbac/examples/policies}   # starter set
+        - files: {dir: ../../permission-rbac/examples/policies}   # starter set, closed: owners read, everyone finds; add policies-open for an open catalog
         - files: {dir: policies}                                  # demo additions, guests.yaml among them
         - catalog: {namespaces: [kigumi-system]}                  # catalog-source-fs examples/catalog/kigumi-system
       resourceGrants:
-        allowedPermissions: [catalog.entity.update]   # what metadata.access may grant
+        allowedPermissions: [catalog.entity.read, catalog.entity.update]   # what metadata.access may grant: sharing, as payments-api and the holidays do, and editing
 
   - name: api-docs               # kigumi's own APIs, rendered with Scalar
     run: ../../api-docs/bin/api-docs

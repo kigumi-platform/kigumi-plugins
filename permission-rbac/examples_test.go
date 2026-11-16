@@ -10,54 +10,112 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// The starter policy set in examples/policies must load cleanly and behave as
-// the README says.
-func TestExamplesLoad(t *testing.T) {
-	l := newLoader("examples/policies")
+// examplesLoader loads dirs with the example catalog's groups: engineering
+// above admins and dev.
+func examplesLoader(t *testing.T, dirs ...string) *PolicySet {
+	t.Helper()
+	f := newFakeCatalog(t)
+	f.set(groupEnt("default", "engineering"), groupEnt("default", "admins", "group:default/engineering"),
+		groupEnt("default", "dev", "group:default/engineering"))
+	l := newLoader(dirs...)
+	l.core = f.client()
 	l.Reload(context.Background())
 	if probs := l.Problems(); len(probs) != 0 {
 		t.Fatalf("problems: %v", probs)
 	}
-	ps := l.Current()
-	if ps == nil {
+	if l.Current() == nil {
 		t.Fatal("no snapshot")
 	}
+	return l.Current()
+}
+
+// entityCheck is a check of permission on a catalog entity with metadata md
+// and spec.
+func entityCheck(permission, ref string, md, spec map[string]any) Check {
+	return Check{Permission: permission, Resource: &Resource{Type: "catalog-entity", Ref: ref,
+		Attributes: map[string]any{"metadata": md, "spec": spec}}}
+}
+
+// The starter policy set in examples/policies must load cleanly and behave as
+// its comments say: closed, with the directory, owners and departments
+// reading, and the rest found only; with examples/policies-open as well,
+// everyone reads.
+func TestExamplesLoad(t *testing.T) {
+	closed := examplesLoader(t, "examples/policies")
+	open := examplesLoader(t, "examples/policies", "examples/policies-open")
 	admin := Identity{Sub: "user:default/root", Groups: []string{"group:default/admins"}}
-	user := Identity{Sub: "user:default/bob"}
+	dev := Identity{Sub: "user:default/bob", Groups: []string{"group:default/dev"}}
+	eng := Identity{Sub: "user:default/head", Groups: []string{"group:default/engineering"}}
+	bot := Identity{Sub: "serviceaccount:default/bot", Groups: []string{"group:default/dev"}}
+	owned := func(permission, name, owner string) Check {
+		return entityCheck(permission, "component:default/"+name, map[string]any{"name": name}, map[string]any{"owner": owner})
+	}
+	shared := entityCheck("catalog.entity.read", "api:default/shared", map[string]any{"name": "shared",
+		"access": []any{map[string]any{"role": "everyone", "permissions": []any{"catalog.entity.read"}}}}, map[string]any{"owner": "group:default/admins"})
+	policyFor := func(group string) Check {
+		return entityCheck("catalog.entity.read", "notificationpolicy.notify.kigumi:default/"+group, map[string]any{}, map[string]any{"group": "group:default/" + group})
+	}
+	ref := func(permission, ref string) Check {
+		return Check{Permission: permission, Resource: &Resource{Type: "catalog-entity", Ref: ref, Attributes: map[string]any{}}}
+	}
+	read, discover := "catalog.entity.read", "catalog.entity.discover"
+	reads := []string{"catalog.entity.read"}
 	cases := []struct {
-		id    Identity
-		perm  string
-		allow bool
+		name   string
+		id     Identity
+		check  Check
+		grants []string
+		closed bool
+		open   bool
 	}{
-		{admin, "anything.goes", true},
-		{admin, "permission.policy.read", true},
-		{user, "plugin.access", true},
-		{user, "catalog.entity.read", true},
-		{user, "catalog.entity.update", false},
-		{user, "permission.policy.read", false},
-	}
-	policy := &Resource{Type: "catalog-entity", Ref: "rolebinding.rbac.kigumi:kigumi-system/dev"}
-	if got := ps.Decide(user, Check{Permission: "catalog.entity.read", Resource: policy}, nil); got.Allow {
-		t.Errorf("user reads a rolebinding entity: %+v", got)
-	}
-	if got := ps.Decide(admin, Check{Permission: "catalog.entity.read", Resource: policy}, nil); !got.Allow {
-		t.Errorf("admin cannot read a rolebinding entity: %+v", got)
+		{"admin anything", admin, Check{Permission: "anything.goes"}, nil, true, true},
+		{"admin reads policy entities", admin, ref(read, "rolebinding.rbac.kigumi:kigumi-system/dev"), nil, true, true},
+		{"admin reads what dev owns", admin, owned(read, "payments", "dev"), nil, true, true},
+		{"dev opens plugins", dev, Check{Permission: "plugin.access"}, nil, true, true},
+		{"dev makes tokens", dev, Check{Permission: "auth-token.create"}, nil, true, true},
+		{"dev reads what dev owns", dev, owned(read, "payments", "group:default/dev"), nil, true, true},
+		{"dev reads what dev owns, short ref", dev, owned(read, "payments", "dev"), nil, true, true},
+		{"dev reads what they own", dev, owned(read, "mine", "user:default/bob"), nil, true, true},
+		{"dev reads what admins own", dev, owned(read, "ledger", "admins"), nil, false, true},
+		{"dev finds what admins own", dev, owned(discover, "ledger", "admins"), nil, true, true},
+		{"dev reads what nobody owns", dev, owned(read, "orphan", ""), nil, false, true},
+		{"dev reads a shared entity", dev, shared, reads, true, true},
+		{"sharing needs allowedPermissions", dev, shared, nil, false, true},
+		{"dev updates what dev owns", dev, owned("catalog.entity.update", "payments", "dev"), nil, false, false},
+		{"dev reads a user", dev, ref(read, "user:default/alice"), nil, true, true},
+		{"dev reads a group", dev, ref(read, "group:default/dev"), nil, true, true},
+		{"dev reads the admins group", dev, ref(read, "group:default/admins"), nil, false, false},
+		{"dev finds the admins group", dev, ref(discover, "group:default/admins"), nil, false, false},
+		{"dev reads dev's notification policy", dev, policyFor("dev"), nil, true, true},
+		{"dev reads another notification policy", dev, policyFor("ops"), nil, false, true},
+		{"dev reads kigumi's docs", dev, ref(read, "documentation:kigumi-system/kigumi"), nil, true, true},
+		{"dev reads other kigumi-system docs kinds", dev, ref(read, "component:kigumi-system/x"), nil, false, true},
+		{"dev reads policy entities", dev, ref(read, "rolebinding.rbac.kigumi:kigumi-system/dev"), nil, false, false},
+		{"dev finds policy entities", dev, ref(discover, "policy.rbac.kigumi:kigumi-system/p"), nil, false, false},
+		{"dev reads policies", dev, Check{Permission: "permission.policy.read"}, nil, false, false},
+		{"a department reads what its teams own", eng, owned(read, "payments", "dev"), nil, true, true},
+		{"a team does not read what its department owns", dev, owned(read, "roadmap", "engineering"), nil, false, true},
+		{"a service account gets nothing from *", bot, owned(read, "payments", "dev"), nil, false, false},
+		{"a service account opens no plugin", bot, Check{Permission: "plugin.access"}, nil, false, false},
 	}
 	for _, tc := range cases {
-		if got := ps.Decide(tc.id, Check{Permission: tc.perm}, nil); got.Allow != tc.allow {
-			t.Errorf("%s %s = %+v, want allow=%v", tc.id.Sub, tc.perm, got, tc.allow)
+		if got := closed.Decide(tc.id, tc.check, tc.grants); got.Allow != tc.closed {
+			t.Errorf("closed: %s: %+v, want allow=%v", tc.name, got, tc.closed)
+		}
+		if got := open.Decide(tc.id, tc.check, tc.grants); got.Allow != tc.open {
+			t.Errorf("open: %s: %+v, want allow=%v", tc.name, got, tc.open)
 		}
 	}
 	// Non-admins must not see (or open) this plugin; other plugins stay open.
 	self := Check{Permission: "plugin.access", Resource: &Resource{Type: "plugin", Ref: "permission-rbac"}}
 	other := Check{Permission: "plugin.access", Resource: &Resource{Type: "plugin", Ref: "catalog-fs"}}
-	if got := ps.Decide(user, self, nil); got.Allow {
+	if got := closed.Decide(dev, self, nil); got.Allow {
 		t.Errorf("user opens the permission-rbac plugin: %+v", got)
 	}
-	if got := ps.Decide(user, other, nil); !got.Allow {
+	if got := closed.Decide(dev, other, nil); !got.Allow {
 		t.Errorf("user cannot open catalog-fs: %+v", got)
 	}
-	if got := ps.Decide(admin, self, nil); !got.Allow {
+	if got := closed.Decide(admin, self, nil); !got.Allow {
 		t.Errorf("admin cannot open the permission-rbac plugin: %+v", got)
 	}
 }
@@ -99,6 +157,7 @@ func TestCatalogExampleLoads(t *testing.T) {
 		"metadata": map[string]any{"name": "ledger", "labels": map[string]any{"tier": "restricted"}},
 	}}
 	payments := &Resource{Type: "catalog-entity", Ref: "component:default/payments", Attributes: map[string]any{
+		"spec": map[string]any{"owner": "group:default/dev"},
 		"metadata": map[string]any{"name": "payments", "access": []any{
 			map[string]any{"role": "payments-maintainer", "permissions": []any{"catalog.entity.update"}},
 		}},
@@ -113,7 +172,7 @@ func TestCatalogExampleLoads(t *testing.T) {
 	}{
 		{"admin reads restricted", alice, Check{"catalog.entity.read", ledger}, nil, true},
 		{"dev reads restricted", bob, Check{"catalog.entity.read", ledger}, nil, false},
-		{"dev reads unlabelled", bob, Check{"catalog.entity.read", payments}, nil, true},
+		{"dev reads what dev owns", bob, Check{"catalog.entity.read", payments}, nil, true},
 		{"dev updates through metadata.access", bob, Check{"catalog.entity.update", payments}, update, true},
 		{"grant outside allowedPermissions", bob, Check{"catalog.entity.update", payments}, nil, false},
 		{"anyone makes API tokens", bob, Check{"auth-token.create", nil}, nil, true},
@@ -146,7 +205,8 @@ func TestDemoGuestPolicies(t *testing.T) {
 	guest := Identity{Sub: "user:default/guest", Groups: []string{"group:default/guest"}, Guest: true}
 	bob := Identity{Sub: "user:default/bob", Groups: []string{"group:default/dev"}}
 	entity := func(ref string) Check {
-		return Check{Permission: "catalog.entity.read", Resource: &Resource{Type: "catalog-entity", Ref: ref}}
+		return Check{Permission: "catalog.entity.read", Resource: &Resource{Type: "catalog-entity", Ref: ref,
+			Attributes: map[string]any{"spec": map[string]any{"owner": "group:default/dev"}}}}
 	}
 	plugin := func(name string) Check {
 		return Check{Permission: "plugin.access", Resource: &Resource{Type: "plugin", Ref: name}}

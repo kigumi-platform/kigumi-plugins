@@ -3,9 +3,9 @@
 # the home page (ui-shell), the sign-in plugins, to sign in properly or out,
 # the Docs page and API docs (kigumi's own APIs), and read the Documentation
 # entities in kigumi-system, but no other plugin and no other catalog entity.
-# The starter set's everyone-views binding lets every identity, guests
-# included, open plugins and read entities, and a binding can only add, so
-# this deny takes the rest away from guests again.
+# The starter set's grants to everyone ("*") let every identity, guests
+# included, open plugins, read the directory and find entities, and a grant
+# can only add, so this deny takes the rest away from guests again.
 apiVersion: rbac.kigumi/v1
 kind: Policy
 metadata: {name: guests-kigumi-docs-only}

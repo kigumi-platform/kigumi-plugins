@@ -1,0 +1,9 @@
+# Open catalog: load this directory as well as ../policies, and everyone reads
+# every catalog entity, except what the starter set's deny rules hide (policy
+# entities, the admins group). Bindings only add, so this needs nothing else.
+apiVersion: rbac.kigumi/v1
+kind: RoleBinding
+metadata: {name: everyone-views}
+spec:
+  role: viewer
+  subjects: ["*"]

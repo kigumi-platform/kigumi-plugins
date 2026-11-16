@@ -23,7 +23,7 @@ Sign in on the sign-in page with any of these:
 | User | Password | Signs in with | Group | Can |
 |---|---|---|---|---|
 | `alice` | `alicepass` | Username and password | admins | Everything, including the Permissions page and restricted components |
-| `bob` | `bobpass1` | Username and password | dev | Catalog (no restricted components), Problems, start and stop workflows |
+| `bob` | `bobpass1` | Username and password | dev | What dev owns, the directory and what is shared; the rest of the catalog only found (Limited). Problems, start and stop workflows |
 | `carol@example.com` | `carolpass` | Sign in with Dex (single sign-on) | dev | Same as bob |
 | Guest | none | Continue as guest | guest | Home, and kigumi's own docs and API docs |
 
@@ -56,7 +56,7 @@ You don't need it for the demo. kigumi shows runs and logs itself.
 - Filter and search entities, then open `receipts` and its **Relations** graph.
 - Compare `receipts` (red, production) with `receipts-dev` (green, dev): pages are coloured by environment.
 - Open `payments-api` for interactive API docs on the **Definition** tab.
-- Sign in as alice, then bob: bob doesn't see `ledger`, a restricted component.
+- Sign in as alice, then bob: the catalog is closed by default. Bob reads what dev owns, the people and teams, `payments-api` (shared with everyone through `metadata.access`) and the holidays; `ledger` and `ledger-api`, owned by admins, he only finds: marked Limited, with their owner and nothing else. The admins group itself he doesn't see.
 
 **Workflows** (`/workflows`)
 
