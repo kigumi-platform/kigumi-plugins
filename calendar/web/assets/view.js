@@ -416,16 +416,20 @@ export function calendarView(root, opts) {
   }
 
   function details(ev, layer) {
-    dialog.replaceChildren(
+    const links = [
+      ev.entity && ev.entity !== opts.entity ? link(opts.entityPath(ev.entity), `About ${refName(ev.entity)}`) : null,
+      ev.link ? link(ev.link, "Open") : null,
+    ].filter(Boolean);
+    // el, not replaceChildren, drops what is left out: replaceChildren
+    // would write null as text.
+    dialog.replaceChildren(...el("div", {},
       el("div", { class: "cal-dialog-head" },
         el("h2", {}, ev.title),
         el("button", { type: "button", class: "cal-icon", "aria-label": "Close", onclick: () => dialog.close() }, "×")),
       el("p", {}, when(ev)),
       el("p", { class: "cal-dialog-layer" }, el("span", { class: `cal-swatch ${colorClass(layer.color)}` }), layer.title),
       ev.description ? el("p", { class: "cal-description" }, ev.description) : null,
-      ev.entity || ev.link ? el("p", { class: "cal-dialog-links" },
-        ev.entity && ev.entity !== opts.entity ? link(opts.entityPath(ev.entity), `About ${refName(ev.entity)}`) : null,
-        ev.link ? link(ev.link, "Open") : null) : null);
+      links.length ? el("p", { class: "cal-dialog-links" }, links) : null).childNodes);
     dialog.showModal();
   }
 
