@@ -47,7 +47,7 @@ func (ps *PolicySet) Decide(id Identity, c Check, grants []string) Result {
 			if r.Effect != "deny" || !ruleMatches(r, id, c) {
 				continue
 			}
-			if ok, err := evalWhen(r.WhenProg, id, c); ok || err != nil {
+			if ok, err := ps.evalWhen(r.WhenProg, id, c); ok || err != nil {
 				return Result{false, fmt.Sprintf("policy/%s#%d", p.Name, i)}
 			}
 		}
@@ -59,7 +59,7 @@ func (ps *PolicySet) Decide(id Identity, c Check, grants []string) Result {
 			!selectorMatches(b.Resources, c.Resource) {
 			continue
 		}
-		if ok, err := evalWhen(b.WhenProg, id, c); ok && err == nil {
+		if ok, err := ps.evalWhen(b.WhenProg, id, c); ok && err == nil {
 			return Result{true, "rolebinding/" + b.Name}
 		}
 	}
@@ -68,7 +68,7 @@ func (ps *PolicySet) Decide(id Identity, c Check, grants []string) Result {
 			if r.Effect != "allow" || !ruleMatches(r, id, c) {
 				continue
 			}
-			if ok, err := evalWhen(r.WhenProg, id, c); ok && err == nil {
+			if ok, err := ps.evalWhen(r.WhenProg, id, c); ok && err == nil {
 				return Result{true, fmt.Sprintf("policy/%s#%d", p.Name, i)}
 			}
 		}
@@ -122,7 +122,7 @@ func (ps *PolicySet) holdsUnscoped(role string, id Identity, c Check) bool {
 		if b.Role != role || b.Resources != nil || !subjectMatches(b.Subjects, b.Expanded, id, false) {
 			continue
 		}
-		if ok, err := evalWhen(b.WhenProg, id, c); ok && err == nil {
+		if ok, err := ps.evalWhen(b.WhenProg, id, c); ok && err == nil {
 			return true
 		}
 	}

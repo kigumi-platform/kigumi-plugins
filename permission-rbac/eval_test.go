@@ -301,11 +301,11 @@ func TestRefFunctionInCEL(t *testing.T) {
 		{`ref("group:", "user")`, ""},
 		{`ref("group:ns/", "user")`, ""},
 	} {
-		prog, err := compileWhen(tc.expr + ` == "` + tc.want + `"`)
+		prog, _, err := compileWhen(tc.expr + ` == "` + tc.want + `"`)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if ok, err := evalWhen(prog, Identity{}, Check{}); err != nil || !ok {
+		if ok, err := (*PolicySet)(nil).evalWhen(prog, Identity{}, Check{}); err != nil || !ok {
 			t.Errorf("%s: ok=%v err=%v", tc.expr, ok, err)
 		}
 	}

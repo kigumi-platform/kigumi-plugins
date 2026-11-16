@@ -196,7 +196,7 @@ type loader struct {
 	lastScan   [][]fileInfo
 	scanned    bool
 	lastCat    string // hash of the catalog entities of the last attempt
-	needGroups bool   // the last attempted set uses inheritDepth
+	needGroups bool   // the last attempted set uses inheritDepth or ownerDepth
 	lastGroups string // hash of the group hierarchy of the last attempt, or its error
 	// fullTree is the last group hierarchy from a complete catalog answer,
 	// kept while the catalog answers incompletely; nil before one.
@@ -275,7 +275,7 @@ func (l *loader) groups(ctx context.Context) (tree groupTree, probs []Problem, k
 		l.fullTree = tree
 	}
 	if err != nil {
-		msg := "group hierarchy unavailable; inheritDepth is ignored and deny rules with an inheritDepth match every group member: " + err.Error()
+		msg := "group hierarchy unavailable; inheritDepth is ignored, ownerDepth counts only owners that are the caller or their own groups, and deny rules with an inheritDepth match every group member: " + err.Error()
 		return nil, []Problem{{Source: groupsSource, Message: msg}}, "error: " + msg
 	}
 	return tree, nil, tree.hash()
@@ -372,7 +372,7 @@ func (l *loader) Reload(ctx context.Context) bool {
 		changed = changed || catHash != l.lastCat
 	}
 	// The group hierarchy is fetched only while some binding or rule has an
-	// inheritDepth. Unlike the documents, an unavailable hierarchy does not
+	// inheritDepth or reads ownerDepth. Unlike the documents, an unavailable hierarchy does not
 	// reject the reload: the set falls back to direct membership and says so.
 	var tree groupTree
 	var groupProbs []Problem
@@ -402,7 +402,7 @@ func (l *loader) Reload(ctx context.Context) bool {
 	probs = append(probs, bp...)
 	// While the documents are rejected the active set keeps the hierarchy it
 	// was built with, as it keeps everything else.
-	l.needGroups = set.usesInheritDepth()
+	l.needGroups = set.needsGroups()
 	if l.needGroups && !fetchedGroups && !fetchGroups() {
 		return false // superseded
 	}

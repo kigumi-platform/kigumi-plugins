@@ -225,11 +225,20 @@ Variables:
 | `permission` | the permission being checked |
 | `resource` | the resource attributes map (`{}` with no resource or no attributes) |
 | `resourceType`, `resourceRef` | strings, `""` without a resource |
+| `ownerDepth` | how far below the caller the resource's owner (`spec.owner`, a group unless it names another kind) is: `0` when the owner is the caller or one of their groups, `n` when it is a group `n` levels below one of their groups, `-1` when neither or without an owner |
 
 `ref(s, defaultKind)` normalizes an entity ref the way catalog.v1 does:
 `ref("team-a", "group")` and `ref("group:team-a", "group")` give
 `group:default/team-a`; a full ref gets a lowercased kind; empty input gives `""`.
 Example: `ref(resource.spec.owner, "group") in user.groups`.
+
+`ownerDepth` follows the group hierarchy (`childOf` relations), as
+`inheritDepth` does, so a department sees what its teams own:
+`ownerDepth >= 0` is the owners and every group above them, `ownerDepth == 0`
+the owners only, `ownerDepth <= 1` the owners and their parent groups. It is
+worked out only when a condition reads it, and the hierarchy is fetched only
+while one does. Without the hierarchy it is only ever `0` or `-1`, with a
+problem saying so.
 
 Optional types are enabled. Reading a field that is not there is an error, not
 `null`. Write conditions that survive missing data:

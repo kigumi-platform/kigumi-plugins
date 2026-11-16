@@ -97,10 +97,14 @@ func expand(subjects []string, depth int, tree groupTree, deny bool) *expansion 
 	return x
 }
 
-// usesInheritDepth reports whether any binding or rule has an inheritDepth.
-func (ps *PolicySet) usesInheritDepth() bool {
+// needsGroups reports whether any binding or rule has an inheritDepth, or a
+// condition reads ownerDepth.
+func (ps *PolicySet) needsGroups() bool {
 	if ps == nil {
 		return false
+	}
+	if ps.usesOwner {
+		return true
 	}
 	for _, b := range ps.Bindings {
 		if b.InheritDepth > 0 {
@@ -118,9 +122,15 @@ func (ps *PolicySet) usesInheritDepth() bool {
 }
 
 // expandInherited precomputes, before the set is published, the groups each
-// binding and rule with an inheritDepth matches. tree is nil when the
-// hierarchy is unavailable.
+// binding and rule with an inheritDepth matches, and each group's parents for
+// ownerDepth. tree is nil when the hierarchy is unavailable.
 func (ps *PolicySet) expandInherited(tree groupTree) {
+	ps.parents = map[string][]string{}
+	for parent, children := range tree {
+		for _, c := range children {
+			ps.parents[c] = append(ps.parents[c], parent)
+		}
+	}
 	for _, b := range ps.Bindings {
 		b.Expanded = expand(b.Subjects, b.InheritDepth, tree, false)
 	}

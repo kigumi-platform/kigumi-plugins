@@ -91,6 +91,11 @@ type PolicySet struct {
 	Roles    map[string]*Role
 	Bindings []*RoleBinding
 	Policies []*Policy
+	// usesOwner is whether a condition reads ownerDepth, which needs the
+	// group hierarchy; parents maps each group to its parent groups, set by
+	// expandInherited.
+	usesOwner bool
+	parents   map[string][]string
 }
 
 var (
@@ -188,7 +193,8 @@ func Build(docs []any) (*PolicySet, []Problem) {
 		if strings.TrimSpace(src) == "" {
 			return nil
 		}
-		prog, err := compileWhen(src)
+		prog, usesOwner, err := compileWhen(src)
+		set.usesOwner = set.usesOwner || usesOwner
 		if err != nil {
 			probs = append(probs, Problem{m.Source, line, fmt.Sprintf("%s: invalid when: %v", what, err)})
 		}
