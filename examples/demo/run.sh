@@ -126,12 +126,15 @@ gitrepo() {
 	[ -d "$repo/.git" ] || git -C "$repo" init --quiet --initial-branch=main
 	find "$repo" -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {} +
 	cp -R "$1"/. "$repo"/
+	# jp-holidays, the public holidays from last year to two years ahead.
+	[ "$1" = git-catalog ] && data/bin/jpholidays -out "$repo/jp-holidays.yaml"
 	git -C "$repo" add -A
 	if ! git -C "$repo" rev-parse --quiet --verify HEAD >/dev/null || ! git -C "$repo" diff --cached --quiet; then
 		git -C "$repo" -c user.name=demo -c user.email=demo@localhost -c commit.gpgsign=false \
 			commit --quiet -m "Update the demo $1"
 	fi
 }
+(cd tools && go build -o ../data/bin/jpholidays ./jpholidays)
 gitrepo git-catalog
 gitrepo git-docs
 git -C data/git-docs config uploadpack.allowFilter true # docs-source-git leaves big files out

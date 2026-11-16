@@ -39,7 +39,7 @@ spec:
     - to: webhook/dev-pager       # anything that is at least a warning pages
       minSeverity: warning
   mute:
-    - during: [jp-holidays]       # schedules.yaml; danger still gets through
+    - during: [jp-holidays]       # written by run.sh (tools/jpholidays); danger still gets through
       match:
         - {name: severity, op: "!=", value: danger}
       comment: Public holidays; only danger reaches the team
