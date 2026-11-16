@@ -76,7 +76,7 @@ A user name belongs to the account at the provider (its `sub`) that first signed
 - the provider may give a departed person's name to a new hire;
 - a user may be able to change their own name at the provider.
 
-When the name should go to the other account, such as the new hire, end the old user's sessions and revoke their API tokens, then release the name. Releasing needs the plugin's `.manage` permission (`auth-oidc.manage` by default); without a permission plugin nobody may.
+When the name should go to the other account, such as the new hire, end the old user's sessions and revoke their API tokens, then release the name. Releasing needs the plugin's `.usernames.manage` permission (`auth-oidc.usernames.manage` by default); without a permission plugin nobody may.
 
 ```sh
 curl -X DELETE https://kigumi.example.com/api/oidc/subjects/carol -H 'Authorization: Bearer kgm_...'

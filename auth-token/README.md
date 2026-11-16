@@ -15,7 +15,7 @@ API tokens for [kigumi](https://kigumi.sadman.xyz/kigumi). People make tokens on
 - **Easy to find in leaks.** Tokens look like `kgm_` followed by 38 letters and digits, and end in a checksum. Secret scanners can find them, and the plugin rejects mistyped ones without looking anything up.
 - **No tokens from tokens.** Only someone who signed in some other way can make or revoke tokens. A leaked token cannot make more tokens to outlast its own expiry.
 - **Service accounts.** A pipeline gets a token of a service account, a `ServiceAccount` catalog entity its team owns, not of a person: it keeps working when people leave, and has what the account's groups may do. See [Service accounts](#service-accounts).
-- **Administration.** People with the `auth-token.manage` permission see every user's tokens. They can revoke any token, or all of one person's tokens when that person leaves.
+- **Administration.** People with the `auth-token.tokens.manage` permission see every user's tokens. They can revoke any token, or all of one person's tokens when that person leaves.
 - **Clear failures.** A request with an expired, revoked or mistyped token gets `401`, never guest access.
 
 ## Quick start
@@ -79,11 +79,11 @@ Without the key a token was made under, the token stops working. The plugin logs
 
 | Permission | Lets a user |
 |---|---|
-| `auth-token.create` | Make tokens. Without it a user keeps, renames and revokes the tokens they have, and the page says to ask an administrator |
-| `auth-token.service-accounts.tokens` | Make tokens for the service accounts your groups own. Without it a member still sees, renames and revokes their tokens on **Service account tokens** in the user menu, which every signed-in user has, and the page says to ask an administrator |
-| `auth-token.manage` | See every user's tokens, and revoke any of them; make, see and revoke any service account's tokens. **API tokens** under Administration in the user menu opens this page |
+| `auth-token.tokens.create` | Make tokens. Without it a user keeps, renames and revokes the tokens they have, and the page says to ask an administrator |
+| `auth-token.service-account-tokens.create` | Make tokens for the service accounts your groups own. Without it a member still sees, renames and revokes their tokens on **Service account tokens** in the user menu, which every signed-in user has, and the page says to ask an administrator |
+| `auth-token.tokens.manage` | See every user's tokens, and revoke any of them; make, see and revoke any service account's tokens. **API tokens** under Administration in the user menu opens this page |
 
-Without a `permission.v1` provider, everyone who signs in, except guests, has `auth-token.create` and `auth-token.service-accounts.tokens`, and nobody has `auth-token.manage`. With one, a user has what it grants: permission-rbac's starter set lets everyone make tokens (the `everyone-makes-tokens` binding); bind its `token-maker` role to some groups instead to limit who may. Taking `auth-token.create` away leaves existing tokens working; revoke them to end them.
+Without a `permission.v1` provider, everyone who signs in, except guests, has `auth-token.tokens.create` and `auth-token.service-account-tokens.create`, and nobody has `auth-token.tokens.manage`. With one, a user has what it grants: permission-rbac's starter set lets everyone make tokens (the `everyone-makes-tokens` binding); bind its `token-maker` role to some groups instead to limit who may. Taking `auth-token.tokens.create` away leaves existing tokens working; revoke them to end them.
 
 ## How a token's access is checked
 
@@ -107,7 +107,7 @@ Use scopes to keep a token to the plugins a job needs. Add a permission list whe
 
 When a token is made:
 
-- Making one needs `auth-token.create`. Choosing scopes or a permission list needs no further permission, because they only narrow.
+- Making one needs `auth-token.tokens.create`. Choosing scopes or a permission list needs no further permission, because they only narrow.
 - Making one needs a recent sign-in, as does an administrator looking up another user's token: the user signed in within core's `auth.sessions.recentSignIn` (15 minutes by default). Otherwise the answer is `403 recent_sign_in_required`, and the page asks the user to confirm it's them, sending them to sign in again (`/_kigumi/reauth`) and back. So a stolen browser session cannot turn into a lasting credential. A request made with an API token never counts as recent.
 - A scope must name a plugin kigumi runs, `core` or `*`.
 - The permissions offered are those another plugin declares that you hold, plus those that apply to resources. You may hold a resource permission for some resources only, and the token can then use it only where you may. Anything else is refused (`400`), including permissions you do not hold, `plugin.access`, and this plugin's own permissions: a token cannot make or manage tokens.
@@ -141,13 +141,13 @@ A CI pipeline should not call kigumi as the person who set it up: their access i
    ```
 
 2. **Grant it access** as you would a person: its groups' bindings apply, and a RoleBinding may name it (`serviceaccount:default/deploy-bot`).
-3. **Make a token.** A member of the owning group opens **Service account tokens** in the user menu, picks the account and makes a token, as with their own: with a recent sign-in, `auth-token.service-accounts.tokens`, and limited, if they like, to what the account holds. Make one token per pipeline: each records who made it, and revoking one stops only that pipeline.
+3. **Make a token.** A member of the owning group opens **Service account tokens** in the user menu, picks the account and makes a token, as with their own: with a recent sign-in, `auth-token.service-account-tokens.create`, and limited, if they like, to what the account holds. Make one token per pipeline: each records who made it, and revoking one stops only that pipeline.
 
 A service account's token:
 
 - **Acts as the account**, with the account's groups as the catalog says now; never as its maker. It does not stop when its maker leaves.
 - **Lives while the account does.** kigumi refuses it once the account's entity, or its owner group, is gone from the catalog. An account gone for an hour has its tokens end for good (**Account removed**), so an account made later under the same name never brings them back. No sign-in keeps it alive: it still expires, and stops when unused for `maxIdleDays`.
-- **Is the owning team's.** Any member sees, renames and revokes it, with or without the permission to make tokens; nobody else finds it, except those with `auth-token.manage`.
+- **Is the owning team's.** Any member sees, renames and revokes it, with or without the permission to make tokens; nobody else finds it, except those with `auth-token.tokens.manage`.
 
 A service account's catalog page has a **Tokens** card for its owning group's members and administrators: how many tokens are in force, when the next one expires, when one was last used, and a link to manage them. Others do not see it, unless the catalog's `entityPage.empty` is `show`.
 

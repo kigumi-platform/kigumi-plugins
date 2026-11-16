@@ -148,7 +148,7 @@ func TestServiceAccountPermissions(t *testing.T) {
 	if rec := g.do("POST", "/api/tokens/tokens", `{"account":"`+botSub+`"}`, &alice, nil); rec.Code != 403 || errCode(t, rec) != "forbidden" {
 		t.Errorf("create without the permission: %d %s", rec.Code, rec.Body)
 	}
-	g.core.perms[alice.sub+" auth-token.service-accounts.tokens"] = true
+	g.core.perms[alice.sub+" auth-token.service-account-tokens.create"] = true
 	g.s.authz.Reset()
 	stale := alice
 	stale.stale = true
@@ -164,7 +164,7 @@ func TestServiceAccountPermissions(t *testing.T) {
 	// An administrator acts for any account, but the accounts page lists
 	// only their own groups': there may be hundreds. They find others' on
 	// the page of every user's tokens.
-	g.core.perms[bob.sub+" auth-token.manage"] = true
+	g.core.perms[bob.sub+" auth-token.tokens.manage"] = true
 	g.s.authz.Reset()
 	if subs, create := accountsOf(t, g, bob); len(subs) != 0 || !create {
 		t.Errorf("admin's accounts %v %v", subs, create)
@@ -199,7 +199,7 @@ func TestServiceAccountPermissions(t *testing.T) {
 func TestServiceAccountAccess(t *testing.T) {
 	g := accountRig(t)
 	g.core.perms = map[string]bool{
-		alice.sub + " auth-token.service-accounts.tokens": true,
+		alice.sub + " auth-token.service-account-tokens.create": true,
 		alice.sub + " workflows.view":                     true,
 		botSub + " workflows.run":                         true,
 	}
@@ -295,7 +295,7 @@ func TestAccountCard(t *testing.T) {
 		}
 		return fmt.Sprint(strings.Contains(rec.Body.String(), `"present":true`))
 	}
-	g.core.perms = map[string]bool{bob.sub + " auth-token.manage": true}
+	g.core.perms = map[string]bool{bob.sub + " auth-token.tokens.manage": true}
 	carolNoManage := carol
 	for _, c := range []struct {
 		w      *who

@@ -72,7 +72,7 @@ func TestExamplesLoad(t *testing.T) {
 		{"admin reads policy entities", admin, ref(read, "rolebinding.rbac.kigumi:kigumi-system/dev"), nil, true, true},
 		{"admin reads what dev owns", admin, owned(read, "payments", "dev"), nil, true, true},
 		{"dev opens plugins", dev, Check{Permission: "plugin.access"}, nil, true, true},
-		{"dev makes tokens", dev, Check{Permission: "auth-token.create"}, nil, true, true},
+		{"dev makes tokens", dev, Check{Permission: "auth-token.tokens.create"}, nil, true, true},
 		{"dev reads what dev owns", dev, owned(read, "payments", "group:default/dev"), nil, true, true},
 		{"dev reads what dev owns, short ref", dev, owned(read, "payments", "dev"), nil, true, true},
 		{"dev reads what they own", dev, owned(read, "mine", "user:default/bob"), nil, true, true},
@@ -175,8 +175,8 @@ func TestCatalogExampleLoads(t *testing.T) {
 		{"dev reads what dev owns", bob, Check{"catalog.entity.read", payments}, nil, true},
 		{"dev updates through metadata.access", bob, Check{"catalog.entity.update", payments}, update, true},
 		{"grant outside allowedPermissions", bob, Check{"catalog.entity.update", payments}, nil, false},
-		{"anyone makes API tokens", bob, Check{"auth-token.create", nil}, nil, true},
-		{"anyone makes their service accounts' tokens", bob, Check{"auth-token.service-accounts.tokens", nil}, nil, true},
+		{"anyone makes API tokens", bob, Check{"auth-token.tokens.create", nil}, nil, true},
+		{"anyone makes their service accounts' tokens", bob, Check{"auth-token.service-account-tokens.create", nil}, nil, true},
 	}
 	for _, tc := range cases {
 		if got := ps.Decide(tc.id, tc.check, tc.grants); got.Allow != tc.allow {

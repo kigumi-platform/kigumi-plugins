@@ -27,7 +27,7 @@ func TestManifest(t *testing.T) {
 		t.Fatalf("%d %v", rec.Code, err)
 	}
 	if m.Name != defaultPluginName || m.Auth.Login == nil || *m.Auth.Login || !m.Auth.ServiceAccounts || len(m.UI.Menu) != 3 ||
-		m.UI.Menu[1].Permission != "" || m.UI.Menu[2].Permission != "auth-token.manage" {
+		m.UI.Menu[1].Permission != "" || m.UI.Menu[2].Permission != "auth-token.tokens.manage" {
 		t.Errorf("manifest %s", rec.Body)
 	}
 }
@@ -38,7 +38,7 @@ func TestPrintManifest(t *testing.T) {
 	if code := realMain([]string{"-manifest"}, func(k string) string { return env[k] }, &out, &errOut); code != 0 {
 		t.Fatalf("exit %d: %s", code, errOut.String())
 	}
-	if !strings.Contains(out.String(), `"name": "tokens"`) || !strings.Contains(out.String(), `"tokens.manage"`) {
+	if !strings.Contains(out.String(), `"name": "tokens"`) || !strings.Contains(out.String(), `"tokens.tokens.manage"`) {
 		t.Errorf("manifest %s", out.String())
 	}
 }

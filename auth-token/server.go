@@ -296,11 +296,11 @@ func (s *server) handleManifest(w http.ResponseWriter, r *http.Request) {
 }
 
 // managePermission lets a user see and revoke every user's tokens.
-func (s *server) managePermission() string { return s.name + ".manage" }
+func (s *server) managePermission() string { return s.name + ".tokens.manage" }
 
 // createPermission lets a user make tokens. Without a permission.v1
 // provider everyone may.
-func (s *server) createPermission() string { return s.name + ".create" }
+func (s *server) createPermission() string { return s.name + ".tokens.create" }
 
 // manifest is the plugin manifest core fetches from /_kigumi/manifest.
 func (s *server) manifest() map[string]any {

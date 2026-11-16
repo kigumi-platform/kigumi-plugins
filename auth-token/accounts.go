@@ -47,7 +47,7 @@ func isAccount(sub string) bool { return strings.HasPrefix(sub, accountPrefix) }
 
 // accountPermission lets a user make tokens for the service accounts their
 // groups own. Without a permission.v1 provider everyone may.
-func (s *server) accountPermission() string { return s.name + ".service-accounts.tokens" }
+func (s *server) accountPermission() string { return s.name + ".service-account-tokens.create" }
 
 // account is a service account as core reads it from its entity.
 type account struct {

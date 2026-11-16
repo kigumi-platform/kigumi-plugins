@@ -54,7 +54,7 @@ func TestOneAccountPerUserName(t *testing.T) {
 	if rec := env.release("carol", "user:default/admin"); rec.Code != 403 {
 		t.Errorf("no permission plugin: %d %s", rec.Code, rec.Body)
 	}
-	env.core.perms = map[string]bool{"user:default/admin auth-oidc.manage": true}
+	env.core.perms = map[string]bool{"user:default/admin auth-oidc.usernames.manage": true}
 	if err := env.s.applyConfig(fmt.Appendf(nil, `{"issuer":%q,"clientId":"kigumi","clientSecretFile":%q,"usernameClaim":"email","emailDomains":["example.com","acme.example"]}`, env.idp.url(), env.secretFile())); err != nil {
 		t.Fatal(err)
 	}

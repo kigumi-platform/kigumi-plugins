@@ -230,7 +230,7 @@ func sessions(alice, bob, guest *user) {
 // logout signs u out at core, which keeps its session.
 // apiTokens checks auth-token: the user menu links its pages; bob makes a
 // token and a tool uses it as bob, with bob's permissions; a token cannot
-// make tokens; only alice (an admin, holding auth-token.manage) sees every
+// make tokens; only alice (an admin, holding auth-token.tokens.manage) sees every
 // user's; a revoked token, or one sent with a guest cookie, gets 401.
 func apiTokens(alice, bob, guest *user) {
 	menu := func(u *user) string {

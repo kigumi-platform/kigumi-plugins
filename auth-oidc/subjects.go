@@ -99,7 +99,7 @@ func (st *subjectStore) saveLocked() error {
 }
 
 // managePermission lets a user release user names.
-func (s *server) managePermission() string { return s.name + ".manage" }
+func (s *server) managePermission() string { return s.name + ".usernames.manage" }
 
 // permissions answers the client for permission checks at core.
 func (s *server) permissions() *authz.Client {

@@ -14,8 +14,8 @@ info:
 
     A token may also act as a service account (a `ServiceAccount` catalog
     entity), for a pipeline: the members of the group that owns the account
-    make (with the plugin's `.service-accounts.tokens` permission), list,
-    rename and revoke its tokens, and those with `.manage` may for any
+    make (with the plugin's `.service-account-tokens.create` permission), list,
+    rename and revoke its tokens, and those with `.tokens.manage` may for any
     account. Such a token has what the account's groups may do, not what
     its maker may, and keeps working while the account's entity and owner
     group are in the catalog.
@@ -26,7 +26,7 @@ paths:
       summary: API tokens
       description: >
         The caller's tokens, newest first, and the limits on new ones. Lists
-        of other users' tokens (`all`, `user`) need the plugin's `.manage`
+        of other users' tokens (`all`, `user`) need the plugin's `.tokens.manage`
         permission, come in pages (`limit`, `cursor`, `next`) and take
         filters (`status`, `kind`, `q`). Listing one's own tokens also brings the name, email and
         groups they act as up to date.
@@ -36,7 +36,7 @@ paths:
           required: false
           description: >
             A service account's tokens, by its ref, for members of the group
-            that owns it and those with the plugin's `.manage` permission;
+            that owns it and those with the plugin's `.tokens.manage` permission;
             each with who made it. Not paged.
           schema: { type: string, examples: ["serviceaccount:default/deploy-bot"] }
         - name: all
@@ -88,7 +88,7 @@ paths:
                     items: { $ref: "#/components/schemas/Token" }
                   next: { type: string, description: "With all or user: the cursor of the next page; absent on the last. The caller's own list is not paged." }
                   manage: { type: boolean, description: The caller may see and revoke every user's tokens. }
-                  create: { type: boolean, description: "The caller may make tokens (the plugin's `.create` permission; everyone may without a permission plugin)." }
+                  create: { type: boolean, description: "The caller may make tokens (the plugin's `.tokens.create` permission; everyone may without a permission plugin)." }
                   limits:
                     type: object
                     required: [maxLifetimeDays, defaultLifetimeDays, maxPerUser]
@@ -120,10 +120,10 @@ paths:
       description: >
         Makes a token that acts as the caller and answers it: the only time
         it is shown. Only its hash is kept. With a permission plugin the
-        caller needs the plugin's `.create` permission (403 forbidden
+        caller needs the plugin's `.tokens.create` permission (403 forbidden
         without it). With `account`, the token acts as that service account
         instead: the caller must be in the group that owns it and have the
-        plugin's `.service-accounts.tokens` permission, or have `.manage`.
+        plugin's `.service-account-tokens.create` permission, or have `.tokens.manage`.
         Either way it needs a recent sign-in.
       requestBody:
         required: true
@@ -193,7 +193,7 @@ paths:
       summary: Revoke all of a user's tokens
       description: >
         Revokes every token in force of `user`: the caller's own, a service
-        account's their group owns, or anyone's with the plugin's `.manage`
+        account's their group owns, or anyone's with the plugin's `.tokens.manage`
         permission, as when someone leaves. They stay listed as ended, revoked by the caller.
       parameters:
         - name: user
@@ -271,7 +271,7 @@ paths:
       summary: Service accounts the caller may act for
       description: >
         The service accounts in the catalog that the caller's groups own, by
-        ref; empty without a catalog. Those with the plugin's `.manage`
+        ref; empty without a catalog. Those with the plugin's `.tokens.manage`
         permission find any other account's tokens with `GET
         /tokens?user=<account ref>`.
       responses:
@@ -286,7 +286,7 @@ paths:
                   items:
                     type: array
                     items: { $ref: "#/components/schemas/Account" }
-                  create: { type: boolean, description: "The caller may make tokens for them (the plugin's `.service-accounts.tokens` or `.manage` permission; everyone may without a permission plugin)." }
+                  create: { type: boolean, description: "The caller may make tokens for them (the plugin's `.service-account-tokens.create` or `.tokens.manage` permission; everyone may without a permission plugin)." }
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }
@@ -297,7 +297,7 @@ paths:
       description: >
         Answers the token sent, ended or not, with its owner: one of the
         caller's, a service account's their group owns, or anyone's with the
-        plugin's `.manage` permission, as when
+        plugin's `.tokens.manage` permission, as when
         a token is found leaked. Another user's token is not found for
         others. The token goes in the body to keep it out of URLs and logs.
       requestBody:
@@ -424,7 +424,7 @@ paths:
       summary: Revoke a token
       description: >
         Revokes one of the caller's tokens, a service account's their group
-        owns, or anyone's with the plugin's `.manage` permission; other
+        owns, or anyone's with the plugin's `.tokens.manage` permission; other
         users' tokens are not found for others.
         Anything using it loses access at once. It stays listed as ended,
         with who revoked it, for historyDays. With `reason=leaked` it ends

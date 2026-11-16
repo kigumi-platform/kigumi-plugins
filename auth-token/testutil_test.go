@@ -154,7 +154,7 @@ func newFakeCore(t *testing.T, pub ed25519.PublicKey) *fakeCore {
 				`{"name":"workflows.run","description":"Run workflows","plugin":"workflows"},` +
 				`{"name":"workflows.run","description":"Run workflows","plugin":"workflows-b"},` +
 				`{"name":"workflows.view","description":"See workflows","plugin":"workflows"},` +
-				`{"name":"auth-token.manage","description":"Manage tokens","plugin":"auth-token"}]}`))
+				`{"name":"auth-token.tokens.manage","description":"Manage tokens","plugin":"auth-token"}]}`))
 		case "/_kigumi/cap/permission.v1/authorize":
 			if f.down {
 				w.WriteHeader(http.StatusBadGateway)

@@ -54,7 +54,7 @@ func TestPageWithoutCreate(t *testing.T) {
 	if p := page(alice); !strings.Contains(p, `id="new">`) || !strings.Contains(p, `id="no-create" hidden`) {
 		t.Errorf("no provider: %s", p)
 	}
-	g.core.perms = map[string]bool{bob.sub + " auth-token.create": true}
+	g.core.perms = map[string]bool{bob.sub + " auth-token.tokens.create": true}
 	g.s.authz.Reset()
 	if p := page(alice); !strings.Contains(p, `id="new" hidden>`) || strings.Contains(p, `id="no-create" hidden`) {
 		t.Errorf("not allowed: %s", p)

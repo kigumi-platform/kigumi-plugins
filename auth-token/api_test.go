@@ -201,7 +201,7 @@ func TestManage(t *testing.T) {
 		t.Errorf("all, no provider: %d", rec.Code)
 	}
 
-	g.core.perms = map[string]bool{bob.sub + " auth-token.manage": true, alice.sub + " auth-token.create": true}
+	g.core.perms = map[string]bool{bob.sub + " auth-token.tokens.manage": true, alice.sub + " auth-token.tokens.create": true}
 	g.s.authz.Reset()
 	if rec := g.do("GET", "/api/tokens/tokens?all=true", "", &alice, nil); rec.Code != http.StatusForbidden {
 		t.Errorf("all, not allowed: %d", rec.Code)
@@ -298,7 +298,7 @@ func TestRename(t *testing.T) {
 	}
 
 	// Someone else's token is not found, for an administrator too.
-	g.core.perms = map[string]bool{alice.sub + " auth-token.manage": true}
+	g.core.perms = map[string]bool{alice.sub + " auth-token.tokens.manage": true}
 	g.s.authz.Reset()
 	if rec := g.do("PATCH", "/api/tokens/tokens/"+bobs, `{"name":"x"}`, &alice, nil); rec.Code != http.StatusNotFound {
 		t.Errorf("another user's: %d", rec.Code)
@@ -337,7 +337,7 @@ func TestCreatePermission(t *testing.T) {
 	}
 	g.create(alice, `{}`)
 
-	g.core.perms = map[string]bool{bob.sub + " auth-token.create": true}
+	g.core.perms = map[string]bool{bob.sub + " auth-token.tokens.create": true}
 	g.s.authz.Reset()
 	if rec := g.do("POST", "/api/tokens/tokens", `{}`, &alice, nil); rec.Code != http.StatusForbidden {
 		t.Errorf("not allowed: %d %s", rec.Code, rec.Body)
@@ -440,7 +440,7 @@ func TestScopes(t *testing.T) {
 
 func TestPermissionLimits(t *testing.T) {
 	g := newRig(t)
-	g.core.perms = map[string]bool{alice.sub + " " + g.s.createPermission(): true, alice.sub + " workflows.view": true, alice.sub + " auth-token.manage": true}
+	g.core.perms = map[string]bool{alice.sub + " " + g.s.createPermission(): true, alice.sub + " workflows.view": true, alice.sub + " auth-token.tokens.manage": true}
 	rec := g.do("GET", "/api/tokens/tokens/access", "", &alice, nil)
 	var opts struct {
 		Permissions []grantable `json:"permissions"`
@@ -459,7 +459,7 @@ func TestPermissionLimits(t *testing.T) {
 	if a := g.do("POST", "/_kigumi/cap/auth.v1/authenticate", string(body), nil, nil).Body.String(); !strings.Contains(a, `"permissions":["catalog.entity.read","workflows.view"]`) {
 		t.Errorf("answer %s", a)
 	}
-	for _, p := range []string{"workflows.run", "plugin.access", "auth-token.manage", "nope.nope"} {
+	for _, p := range []string{"workflows.run", "plugin.access", "auth-token.tokens.manage", "nope.nope"} {
 		if rec := g.do("POST", "/api/tokens/tokens", `{"permissions":["`+p+`"]}`, &alice, nil); rec.Code != 400 || !strings.Contains(rec.Body.String(), "you cannot limit") {
 			t.Errorf("%s: %d %s", p, rec.Code, rec.Body)
 		}
@@ -486,7 +486,7 @@ func TestLookup(t *testing.T) {
 	if rec := look(alice, bobs); rec.Code != http.StatusNotFound {
 		t.Errorf("bob's: %d", rec.Code)
 	}
-	g.core.perms = map[string]bool{alice.sub + " auth-token.manage": true}
+	g.core.perms = map[string]bool{alice.sub + " auth-token.tokens.manage": true}
 	g.s.authz.Reset()
 	if rec := look(alice, bobs); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), bob.sub) {
 		t.Errorf("bob's, managing: %d %s", rec.Code, rec.Body)
@@ -553,7 +553,7 @@ func TestRevokeLeaked(t *testing.T) {
 
 func TestListPages(t *testing.T) {
 	g := newRig(t)
-	g.core.perms = map[string]bool{alice.sub + " auth-token.manage": true, alice.sub + " auth-token.create": true, bob.sub + " auth-token.create": true}
+	g.core.perms = map[string]bool{alice.sub + " auth-token.tokens.manage": true, alice.sub + " auth-token.tokens.create": true, bob.sub + " auth-token.tokens.create": true}
 	var ids []string // newest first
 	for i := range 5 {
 		g.now = g.now.Add(time.Minute)
@@ -636,7 +636,7 @@ func TestRecentSignIn(t *testing.T) {
 		t.Errorf("own lookup: %d %s", rec.Code, rec.Body)
 	}
 	// An administrator looking up someone else's needs one.
-	g.core.perms = map[string]bool{bob.sub + " auth-token.manage": true}
+	g.core.perms = map[string]bool{bob.sub + " auth-token.tokens.manage": true}
 	g.s.authz.Reset()
 	staleBob := bob
 	staleBob.stale = true

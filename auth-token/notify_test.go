@@ -70,7 +70,7 @@ func TestNotifyCreatedForAccount(t *testing.T) {
 
 func TestNotifyRevoked(t *testing.T) {
 	g := newRig(t)
-	g.core.perms = map[string]bool{bob.sub + " auth-token.manage": true, alice.sub + " auth-token.create": true}
+	g.core.perms = map[string]bool{bob.sub + " auth-token.tokens.manage": true, alice.sub + " auth-token.tokens.create": true}
 	_, mine := g.create(alice, `{"name":"a"}`)
 	if rec := g.do("DELETE", "/api/tokens/tokens/"+mine, "", &alice, nil); rec.Code != http.StatusNoContent {
 		t.Fatal(rec.Code)
