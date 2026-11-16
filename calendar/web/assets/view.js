@@ -296,7 +296,7 @@ export function calendarView(root, opts) {
         el("button", { type: "button", onclick: load }, "Try again")));
     }
     const d = state.data;
-    for (const u of d?.unavailable ?? []) out.push(el("p", { class: "cal-note warn" }, `${u.source} could not answer, so its events are missing: ${u.message}`));
+    for (const u of d?.unavailable ?? []) out.push(el("p", { class: "cal-note warn" }, `${u.sourceTitle} could not answer, so its events are missing: ${u.message}`));
     if (d && !d.complete && !d.unavailable?.length) out.push(el("p", { class: "cal-note warn" }, "Some sources are still loading, so events may be missing. Reload in a moment."));
     notes.replaceChildren(...out);
   }
@@ -313,12 +313,21 @@ export function calendarView(root, opts) {
       shown.forEach((input, i) => { input.checked = layers[i].on; });
       return;
     }
-    const sources = new Set(layers.map((l) => l.source));
-    layerList.replaceChildren(...layers.map((l) => el("li", {},
+    const item = (l) => el("li", {},
       el("label", { title: l.description || null },
         // The checkbox is drawn in the layer's colour, as its key.
         el("input", { type: "checkbox", class: colorClass(l.color), checked: l.on, "data-layer": l.id, onchange: (e) => toggle(state.data.layers.find((x) => x.id === l.id), e.target.checked) }),
-        el("span", { class: "cal-layer-name" }, l.title, sources.size > 1 ? el("small", { class: "cal-muted" }, l.source) : null)))));
+        el("span", { class: "cal-layer-name" }, l.title)));
+    // Layers come source by source; with more than one source, each is
+    // headed by its name.
+    const groups = Map.groupBy(layers, (l) => l.source);
+    if (groups.size === 1) {
+      layerList.replaceChildren(...layers.map(item));
+      return;
+    }
+    layerList.replaceChildren(...[...groups.values()].map((ls) => el("li", { class: "cal-layer-group" },
+      el("span", { class: "cal-layer-source", "aria-hidden": "true" }, ls[0].sourceTitle),
+      el("ul", { "aria-label": ls[0].sourceTitle }, ...ls.map(item)))));
   }
 
   function chip(ev, layer, { day, time = true } = {}) {

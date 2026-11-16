@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/base64"
@@ -41,6 +42,7 @@ func TestMain(m *testing.M) {
 // fakeSource is a calendar-source.v1 provider behind the fake core.
 type fakeSource struct {
 	name   string
+	title  string // as core lists it; "" is the name
 	status string // as core lists it; "" is ready
 	code   int    // what its events answer; 0 is 200
 	answer string // the 200 body
@@ -121,7 +123,7 @@ func newFakeCore(t *testing.T, pub ed25519.PublicKey) *fakeCore {
 				if st == "" {
 					st = "ready"
 				}
-				items = append(items, map[string]string{"name": s.name, "status": st})
+				items = append(items, map[string]string{"name": s.name, "title": cmp.Or(s.title, s.name), "status": st})
 			}
 			json.NewEncoder(w).Encode(map[string]any{"items": items})
 		case strings.HasPrefix(r.URL.Path, "/_kigumi/cap/"+sourceCapability+"@"):

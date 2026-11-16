@@ -19,11 +19,14 @@ const (
 	// shown as unavailable, so it cannot hold the page up.
 	sourceTimeout = 10 * time.Second
 	maxAnswer     = 16 << 20
+	// ownTitle heads the plugin's own layers: the catalog's schedules.
+	ownTitle = "Schedules"
 )
 
 // sourceResult is what one source answered, or why it did not.
 type sourceResult struct {
 	source string // the plugin
+	title  string // its name for people
 	ans    *answer
 	err    error
 }
@@ -51,7 +54,7 @@ func (s *server) gather(ctx context.Context, v viewer, w window, entity string, 
 			return a, age, nil
 		})
 	}
-	own := sourceResult{source: s.name}
+	own := sourceResult{source: s.name, title: ownTitle}
 	var wg sync.WaitGroup
 	wg.Go(func() {
 		own.ans, own.err = ask(s.name, func() (*answer, time.Duration, error) {
@@ -63,10 +66,10 @@ func (s *server) gather(ctx context.Context, v viewer, w window, entity string, 
 	var results []sourceResult
 	if err != nil {
 		slog.WarnContext(ctx, "cannot list the calendar sources", "err", err)
-		results = []sourceResult{{source: sourceCapability, err: fmt.Errorf("cannot list the calendar sources: %v", err)}}
+		results = []sourceResult{{source: sourceCapability, title: "Calendar sources", err: fmt.Errorf("cannot list the calendar sources: %v", err)}}
 	}
 	for _, p := range providers {
-		results = append(results, sourceResult{source: p.name})
+		results = append(results, sourceResult{source: p.name, title: p.title})
 	}
 	for i, p := range providers {
 		r := &results[i]
@@ -82,7 +85,7 @@ func (s *server) gather(ctx context.Context, v viewer, w window, entity string, 
 	return append([]sourceResult{own}, results...)
 }
 
-type provider struct{ name, status string }
+type provider struct{ name, title, status string }
 
 // providers lists the calendar-source.v1 providers the viewer may access,
 // in kigumi.yml order. None installed is none.
@@ -90,6 +93,7 @@ func (s *server) providers(ctx context.Context, raw string) ([]provider, error) 
 	var list struct {
 		Items []struct {
 			Name   string `json:"name"`
+			Title  string `json:"title"`
 			Status string `json:"status"`
 		} `json:"items"`
 	}
@@ -105,7 +109,7 @@ func (s *server) providers(ctx context.Context, raw string) ([]provider, error) 
 	}
 	out := make([]provider, 0, len(list.Items))
 	for _, it := range list.Items {
-		out = append(out, provider{it.Name, it.Status})
+		out = append(out, provider{it.Name, it.Title, it.Status})
 	}
 	return out, nil
 }

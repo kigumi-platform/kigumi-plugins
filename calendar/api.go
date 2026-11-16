@@ -113,6 +113,7 @@ func (s *server) viewer(w http.ResponseWriter, r *http.Request) (viewer, bool) {
 type shownLayer struct {
 	ID          string `json:"id"` // <plugin>/<id>
 	Source      string `json:"source"`
+	SourceTitle string `json:"sourceTitle"`
 	Title       string `json:"title"`
 	Description string `json:"description,omitempty"`
 	Color       string `json:"color"`
@@ -120,8 +121,9 @@ type shownLayer struct {
 }
 
 type unavailable struct {
-	Source  string `json:"source"`
-	Message string `json:"message"`
+	Source      string `json:"source"`
+	SourceTitle string `json:"sourceTitle"`
+	Message     string `json:"message"`
 }
 
 // handleEvents answers every source's layers and events for the range, the
@@ -149,7 +151,7 @@ func (s *server) handleEvents(w http.ResponseWriter, r *http.Request, st *settin
 	for _, res := range s.gather(r.Context(), v, win, entity, st.cacheTTL) {
 		if res.err != nil {
 			out.Complete = false
-			out.Unavailable = append(out.Unavailable, unavailable{res.source, clean(res.err.Error(), 300)})
+			out.Unavailable = append(out.Unavailable, unavailable{res.source, res.title, clean(res.err.Error(), 300)})
 			continue
 		}
 		out.Complete = out.Complete && res.ans.Complete
@@ -163,7 +165,7 @@ func (s *server) handleEvents(w http.ResponseWriter, r *http.Request, st *settin
 			}
 			// The admin's default, else the provider's.
 			def := cmp.Or(set.Default, l.Default)
-			sl := shownLayer{ID: name, Source: res.source, Title: l.Title, Description: l.Description, Color: l.Color, On: def != "off"}
+			sl := shownLayer{ID: name, Source: res.source, SourceTitle: res.title, Title: l.Title, Description: l.Description, Color: l.Color, On: def != "off"}
 			if set.Title != "" {
 				sl.Title = set.Title
 			}

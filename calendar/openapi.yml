@@ -60,9 +60,10 @@ paths:
                     description: The sources that did not answer, and why.
                     items:
                       type: object
-                      required: [source, message]
+                      required: [source, sourceTitle, message]
                       properties:
                         source: { type: string, description: The plugin. }
+                        sourceTitle: { type: string, description: The plugin's name for people. }
                         message: { type: string }
         "400": { $ref: "#/components/responses/Error" }
         "401": { $ref: "#/components/responses/Error" }
@@ -130,10 +131,15 @@ components:
           additionalProperties: { type: boolean }
     Layer:
       type: object
-      required: [id, source, title, color, on]
+      required: [id, source, sourceTitle, title, color, on]
       properties:
         id: { type: string, description: "`<plugin>/<id>`, such as calendar/holidays." }
         source: { type: string, description: The plugin it comes from. }
+        sourceTitle:
+          type: string
+          description: >
+            The name for people of the plugin it comes from, as core names
+            providers; Schedules for the catalog's schedules.
         title: { type: string }
         description: { type: string }
         color: { type: string, enum: [blue, green, red, orange, yellow, purple, teal, gray] }

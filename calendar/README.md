@@ -5,7 +5,7 @@ Shows when things happen, in one calendar: public holidays and business hours fr
 ## Features
 
 - A layer for each schedule `type` in the catalog, such as `holidays`, `business-hours`, `maintenance`, `freeze` or `on-call`, and one for schedules without a type. Schedules come from catalog files or from a calendar feed ([catalog-source-ical](../catalog-source-ical/README.md)).
-- The layers of every `calendar-source.v1` provider, named `<plugin>/<id>`.
+- The layers of every `calendar-source.v1` provider, named `<plugin>/<id>`, listed under the provider's name (its nav label or manifest `title`) when there is more than one source.
 - Each person sees only what they may read: the schedules the catalog lets them read, and the providers `plugin.access` lets them use, each asked as that person.
 - Events about one entity, such as the schedules a group owns.
 - Admins leave layers out, turn them off by default, or rename and recolor them.

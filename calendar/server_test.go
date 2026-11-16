@@ -98,7 +98,7 @@ func TestScheduleEvents(t *testing.T) {
 	}
 	for _, l := range a.Layers {
 		want := map[string]string{"calendar/holidays": "red", "calendar/business-hours": "green", "calendar/other": "gray"}[l.ID]
-		if l.Color != want || !l.On || l.Source != "calendar" {
+		if l.Color != want || !l.On || l.Source != "calendar" || l.SourceTitle != ownTitle {
 			t.Errorf("layer %+v, want color %s, on, source calendar", l, want)
 		}
 	}
@@ -223,7 +223,7 @@ func TestEntityScope(t *testing.T) {
 
 func TestSources(t *testing.T) {
 	g := newRig(t, `{"cacheTTL":"0s"}`) // sources change as it goes
-	ok := &fakeSource{name: "ops", answer: `{"layers":[{"id":"maint","title":"Maintenance","description":"Windows","color":"orange"},{"id":"freeze","title":""},{"id":"Bad"},{"id":"maint","title":"twice"}],
+	ok := &fakeSource{name: "ops", title: "Operations", answer: `{"layers":[{"id":"maint","title":"Maintenance","description":"Windows","color":"orange"},{"id":"freeze","title":""},{"id":"Bad"},{"id":"maint","title":"twice"}],
 		"events":[
 		 {"id":"m1","layer":"maint","title":"DB upgrade","start":"2027-01-05T01:00:00Z","end":"2027-01-05T03:00:00Z","allDay":false,"entity":"resource:default/db","link":"/catalog/resource/default/db","description":"d"},
 		 {"id":"f1","layer":"freeze","title":"Code freeze","start":"2027-01-02","end":"2027-01-04","allDay":true,"link":"//evil.example.com/x","entity":"not a ref"},
@@ -235,7 +235,7 @@ func TestSources(t *testing.T) {
 		 {"id":"x5","layer":"maint","title":"Later","start":"2027-03-05","end":"2027-03-06","allDay":true},
 		 {"id":"x6","layer":"maint","title":"Earlier","start":"2026-12-30T00:00:00Z","end":"2026-12-31T00:00:00Z","allDay":false}
 		],"complete":true}`}
-	starting := &fakeSource{name: "slow", status: "starting"}
+	starting := &fakeSource{name: "slow", title: "Slow", status: "starting"}
 	down := &fakeSource{name: "down", code: http.StatusServiceUnavailable}
 	partial := &fakeSource{name: "partial", answer: `{"layers":[{"id":"a","title":"A"}],"events":[],"complete":false}`}
 	g.core.sources = []*fakeSource{ok, starting, down, partial}
@@ -243,7 +243,7 @@ func TestSources(t *testing.T) {
 	if want := []string{"ops/maint", "ops/freeze", "partial/a"}; !slices.Equal(layerIDs(a), want) {
 		t.Errorf("layers = %v, want %v", layerIDs(a), want)
 	}
-	if l := a.Layers[0]; l.Source != "ops" || l.Title != "Maintenance" || l.Description != "Windows" || l.Color != "orange" || !l.On {
+	if l := a.Layers[0]; l.Source != "ops" || l.SourceTitle != "Operations" || l.Title != "Maintenance" || l.Description != "Windows" || l.Color != "orange" || !l.On {
 		t.Errorf("layer %+v", l)
 	}
 	if l := a.Layers[1]; l.Title != "freeze" || l.Color != colorFor("ops/freeze") {
@@ -263,9 +263,9 @@ func TestSources(t *testing.T) {
 	}
 	var gone []string
 	for _, u := range a.Unavailable {
-		gone = append(gone, u.Source+": "+u.Message)
+		gone = append(gone, u.Source+" "+u.SourceTitle+": "+u.Message)
 	}
-	if want := []string{"slow: not ready (starting)", "down: answered 503: the feed is down"}; !slices.Equal(gone, want) {
+	if want := []string{"slow Slow: not ready (starting)", "down down: answered 503: the feed is down"}; !slices.Equal(gone, want) {
 		t.Errorf("unavailable = %q, want %q", gone, want)
 	}
 	if len(ok.asked) != 1 || !strings.HasPrefix(ok.asked[0], alice.sub+" ") || len(starting.asked) != 0 {
@@ -291,7 +291,7 @@ func TestSourcesFail(t *testing.T) {
 	g.withSchedules()
 	g.core.noProviders = true
 	a := g.events(alice, jan)
-	if a.Complete || len(a.Unavailable) != 1 || a.Unavailable[0].Source != sourceCapability || len(a.Layers) != 3 {
+	if a.Complete || len(a.Unavailable) != 1 || a.Unavailable[0].Source != sourceCapability || a.Unavailable[0].SourceTitle != "Calendar sources" || len(a.Layers) != 3 {
 		t.Errorf("providers down: complete %v, unavailable %v, layers %v", a.Complete, a.Unavailable, layerIDs(a))
 	}
 	g.core.noProviders = false
@@ -305,7 +305,7 @@ func TestSourcesFail(t *testing.T) {
 		t.Errorf("catalog not complete: complete %v, %d events", a.Complete, len(a.Events))
 	}
 	g.core.incomplete, g.core.noCatalog = false, true
-	if a := g.events(alice, jan); a.Complete || len(a.Unavailable) != 1 || a.Unavailable[0].Source != "calendar" || a.Unavailable[0].Message != "no catalog is installed" {
+	if a := g.events(alice, jan); a.Complete || len(a.Unavailable) != 1 || a.Unavailable[0].Source != "calendar" || a.Unavailable[0].SourceTitle != ownTitle || a.Unavailable[0].Message != "no catalog is installed" {
 		t.Errorf("no catalog: %+v", a)
 	}
 }
