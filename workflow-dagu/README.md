@@ -58,7 +58,7 @@ spec:
     env: prod
 ```
 
-Templates use [catalog-dagu's fields](../catalog-dagu/README.md#matching-runs-to-entities), plus `{values.<field>}` for form values. A label whose value is missing is left out.
+Label values are [templates](../guides/expressions.md#templates) of the Workflow entity's fields, and here may also name `{values.<field>}`, what the form gave a field. Dagu lowercases label values, so the plugin does too. A label whose value is missing is left out.
 
 ## Run params
 

@@ -1,104 +1,30 @@
 package main
 
 import (
-	"errors"
 	"fmt"
 	"regexp"
 	"strings"
+
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/entitytemplate"
 )
 
-// Labels are templates of an entity's fields: literal text with fields in
-// braces, such as "{name}" or "{namespace}/{name}". The fields are name,
-// namespace, kind (lowercase), spec.<field> (a string), labels.<key> and
-// annotations.<key>.
+// Labels are entitytemplate templates of an entity's fields, such as
+// "{name}" or "{namespace}/{name}". Dagu lowercases label values.
 
 const maxLabelValue = 255
 
-var (
-	fieldRE = regexp.MustCompile(`^(name|namespace|kind|(spec|labels|annotations)\.[A-Za-z0-9][A-Za-z0-9_./-]*)$`)
-	// Dagu's rule for label values, which it lowercases. Anything else, a
-	// comma or a glob character among them, would change the filter.
-	labelValueRE = regexp.MustCompile(`^[a-z0-9][a-z0-9_./-]*$`)
-)
+// Dagu's rule for label values, which it lowercases. Anything else, a comma
+// or a glob character among them, would change the filter.
+var labelValueRE = regexp.MustCompile(`^[a-z0-9][a-z0-9_./-]*$`)
 
 type label struct {
-	key   string
-	parts []part
+	key  string
+	tmpl *entitytemplate.Template
 }
 
-// part is literal text or, with field set, an entity field.
-type part struct {
-	text  string
-	field bool
-}
-
-func parseTemplate(t string) ([]part, error) {
-	var out []part
-	for t != "" {
-		i := strings.IndexAny(t, "{}")
-		switch {
-		case i < 0:
-			out = append(out, part{text: t})
-			t = ""
-		case t[i] == '}':
-			return nil, errors.New("'}' without '{'")
-		default:
-			if i > 0 {
-				out = append(out, part{text: t[:i]})
-			}
-			j := strings.IndexByte(t[i:], '}')
-			if j < 0 {
-				return nil, errors.New("'{' without '}'")
-			}
-			f := t[i+1 : i+j]
-			if !fieldRE.MatchString(f) {
-				return nil, fmt.Errorf("unknown field {%s}: want name, namespace, kind, spec.<field>, labels.<key> or annotations.<key>", f)
-			}
-			out = append(out, part{text: f, field: true})
-			t = t[i+j+1:]
-		}
-	}
-	if len(out) == 0 {
-		return nil, errors.New("empty")
-	}
-	return out, nil
-}
-
-// entity is what the templates read of a catalog entity.
+// entity is a catalog entity, what the templates read of it.
 type entity struct {
-	Kind     string `json:"kind"`
-	Metadata struct {
-		Name        string            `json:"name"`
-		Namespace   string            `json:"namespace"`
-		Labels      map[string]string `json:"labels"`
-		Annotations map[string]string `json:"annotations"`
-	} `json:"metadata"`
-	Spec map[string]any `json:"spec"`
-}
-
-func (e *entity) field(f string) (string, bool) {
-	switch f {
-	case "name":
-		return e.Metadata.Name, e.Metadata.Name != ""
-	case "namespace":
-		if e.Metadata.Namespace == "" {
-			return "default", true
-		}
-		return e.Metadata.Namespace, true
-	case "kind":
-		return strings.ToLower(e.Kind), e.Kind != ""
-	}
-	group, key, _ := strings.Cut(f, ".")
-	var v string
-	switch group {
-	case "spec":
-		v, _ = e.Spec[key].(string)
-	case "labels":
-		v = e.Metadata.Labels[key]
-	case "annotations":
-		v = e.Metadata.Annotations[key]
-	}
-	return v, v != ""
+	entitytemplate.Entity
 }
 
 // selector builds the Dagu label filter for e: key=value for each label,
@@ -108,24 +34,11 @@ func (e *entity) field(f string) (string, bool) {
 func selector(labels []label, e *entity) (sel string, ok bool, err error) {
 	var pairs []string
 	for _, l := range labels {
-		var b strings.Builder
-		missing := false
-		for _, p := range l.parts {
-			if !p.field {
-				b.WriteString(p.text)
-				continue
-			}
-			v, ok := e.field(p.text)
-			if !ok {
-				missing = true
-				break
-			}
-			b.WriteString(v)
-		}
-		if missing {
+		v, ok := l.tmpl.Expand(&e.Entity, nil)
+		if !ok {
 			continue
 		}
-		v := strings.ToLower(b.String())
+		v = strings.ToLower(v)
 		if len(v) > maxLabelValue || !labelValueRE.MatchString(v) {
 			return "", false, fmt.Errorf("label %s: %q is not a Dagu label value (letters, digits, '_', '.', '/', '-')", l.key, v)
 		}

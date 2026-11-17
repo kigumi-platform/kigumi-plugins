@@ -5,31 +5,20 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
-	"regexp"
 	"slices"
 	"strings"
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/entitymatch"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/entitytemplate"
 )
 
 // A Workflow can name the entities it is for in spec.targets, and fill form
 // fields from them with spec.prefill. Its form then opens for one entity,
-// from that entity's tab.
-
-var templateFieldRE = regexp.MustCompile(`\{([^{}]*)\}`)
+// from that entity's tab. Prefills are entitytemplate templates.
 
 // target is the entity a workflow is opened for.
 type target struct {
-	APIVersion string `json:"apiVersion"`
-	Kind       string `json:"kind"`
-	Metadata   struct {
-		Name        string            `json:"name"`
-		Namespace   string            `json:"namespace"`
-		Title       string            `json:"title"`
-		Labels      map[string]string `json:"labels"`
-		Annotations map[string]string `json:"annotations"`
-	} `json:"metadata"`
-	Spec map[string]any `json:"spec"`
+	entitytemplate.Entity
 }
 
 func (t *target) ref() string {
@@ -49,41 +38,6 @@ func matches(m *entitymatch.Match, t *target) bool {
 	return m.Matches(entitymatch.Entity{APIVersion: t.APIVersion, Kind: t.Kind, Type: ty, Annotations: t.Metadata.Annotations})
 }
 
-// field reads a template field: name, namespace, kind (lowercase),
-// spec.<field> (a string), labels.<key> or annotations.<key>.
-func (t *target) field(f string) string {
-	switch f {
-	case "name":
-		return t.Metadata.Name
-	case "namespace":
-		return t.Metadata.Namespace
-	case "kind":
-		return strings.ToLower(t.Kind)
-	}
-	group, key, _ := strings.Cut(f, ".")
-	switch group {
-	case "spec":
-		v, _ := t.Spec[key].(string)
-		return v
-	case "labels":
-		return t.Metadata.Labels[key]
-	case "annotations":
-		return t.Metadata.Annotations[key]
-	}
-	return ""
-}
-
-// expand fills tmpl in; ok is false when t has no value for a field of it.
-func (t *target) expand(tmpl string) (v string, ok bool) {
-	ok = true
-	v = templateFieldRE.ReplaceAllStringFunc(tmpl, func(m string) string {
-		s := t.field(m[1 : len(m)-1])
-		ok = ok && s != ""
-		return s
-	})
-	return v, ok
-}
-
 // appliesTo says e names t in spec.targets. A Workflow that does not, or
 // whose targets cannot be read, is for no entity: one team's mistake should
 // not take the list from everyone.
@@ -98,15 +52,20 @@ func (e *entity) appliesTo(t *target) bool {
 }
 
 // prefill is what t fills in of the form, by field. A field t has no value
-// for is left to the user.
+// for, or whose template does not parse, is left to the user.
 func (e *entity) prefill(t *target) map[string]string {
 	out := map[string]string{}
 	var templates map[string]string
 	if t == nil || json.Unmarshal(e.Spec.Prefill, &templates) != nil {
 		return out
 	}
-	for name, tmpl := range templates {
-		if v, ok := t.expand(tmpl); ok {
+	for name, s := range templates {
+		tmpl, err := entitytemplate.Parse(s)
+		if err != nil {
+			slog.Warn("cannot read a prefill template", "workflow", e.Metadata.Namespace+"/"+e.Metadata.Name, "field", name, "err", err)
+			continue
+		}
+		if v, ok := tmpl.Expand(&t.Entity, nil); ok {
 			out[name] = v
 		}
 	}

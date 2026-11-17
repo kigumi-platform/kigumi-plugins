@@ -174,8 +174,10 @@ func (s *server) may(ctx context.Context, c *call, perm string) (bool, error) {
 }
 
 func namespace(e *entity) string {
-	ns, _ := e.field("namespace")
-	return ns
+	if e.Metadata.Namespace == "" {
+		return "default"
+	}
+	return e.Metadata.Namespace
 }
 
 // handleDescribe answers with the fields of the Workflow's DAG.

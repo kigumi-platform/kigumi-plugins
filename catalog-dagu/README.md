@@ -37,16 +37,7 @@ labels: [service=receipts, env=prod]
 
 The `labels` config turns an entity into the labels its runs carry. With the quick start config, entity `receipts` labelled `env: prod` shows runs labelled `service=receipts` and `env=prod`. Moving to another engine changes config, not entities.
 
-Templates are text with fields in braces, such as `"{name}"` or `"ci-{name}"`:
-
-| Field | Value |
-|---|---|
-| `name`, `namespace` | the entity's name and namespace |
-| `kind` | its kind, lowercase |
-| `spec.<field>` | a text field of its `spec` |
-| `labels.<key>`, `annotations.<key>` | one of its labels or annotations |
-
-A label whose field is missing is left out. An entity with no labels at all shows no runs, never every run.
+Label values are [templates](../guides/expressions.md#templates) of the entity's fields, such as `"{name}"` or `"ci-{name}"`; `values.<field>` is not one here, since there is no form. Dagu lowercases label values, so the plugin does too, and a value Dagu would not take as a label is an error. A label whose field is missing is left out. An entity with no labels at all shows no runs, never every run.
 
 Give one kind its own labels with `kindLabels`:
 

@@ -21,6 +21,7 @@ import (
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/authz"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/entitymatch"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/entitytemplate"
 )
 
 // defaultPluginName is the plugin's name unless core configures another
@@ -156,11 +157,11 @@ func readLabels(name string, templates map[string]string) ([]label, error) {
 		if !labelKeyRE.MatchString(key) {
 			return nil, fmt.Errorf("invalid config: %s: %q is not a Dagu label key (lowercase letters, digits, '_', '.', '-', at most 63)", name, key)
 		}
-		parts, err := parseTemplate(tmpl)
+		t, err := entitytemplate.Parse(tmpl)
 		if err != nil {
 			return nil, fmt.Errorf("invalid config: %s.%s: %v", name, key, err)
 		}
-		out = append(out, label{key, parts})
+		out = append(out, label{key, t})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].key < out[j].key })
 	return out, nil
@@ -415,7 +416,7 @@ func (s *server) manifest() map[string]any {
 				"actionsTokenFile": map[string]any{"type": "string", "minLength": 1, "description": "File with a Dagu API key for actions (operator, or developer to delete); unset, no actions"},
 				"refresh":          map[string]any{"type": "string", "minLength": 1, "description": "How often an open page checks for new runs, as a Go duration, default 15s; 0s turns it off"},
 				"runningRefresh":   map[string]any{"type": "string", "minLength": 1, "description": "How often an open page checks while a run is going, as a Go duration, default 5s"},
-				"labels":           labelsSchema("Labels an entity's runs carry, 1 to 10; each value a template such as \"{name}\" or \"{labels.env}\" with the entity's name, namespace, kind, spec.<field>, labels.<key> or annotations.<key>"),
+				"labels":           labelsSchema("Labels an entity's runs carry, 1 to 10; each value a template such as \"{name}\" or \"{labels.env}\" of the entity's fields: name, namespace, kind, spec.<path>, labels.<key> or annotations.<key>"),
 				"kindLabels": map[string]any{
 					"description":          "Labels for entities of one kind, by kind, in place of labels",
 					"type":                 "object",

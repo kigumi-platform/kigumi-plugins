@@ -4,12 +4,15 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
 	"strconv"
 	"strings"
 	"testing"
+
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/entitytemplate"
 )
 
 const testToken = "tok"
@@ -373,7 +376,7 @@ func TestEntityForm(t *testing.T) {
 func TestBadTargets(t *testing.T) {
 	var e entity
 	json.Unmarshal([]byte(`{"spec": {"targets": "all", "prefill": 1}}`), &e)
-	x := &target{Kind: "Component"}
+	x := &target{entitytemplate.Entity{Kind: "Component"}}
 	if e.appliesTo(x) || len(e.prefill(x)) != 0 {
 		t.Error("read")
 	}
@@ -429,9 +432,24 @@ func TestExtensions(t *testing.T) {
 	}
 }
 
+// A prefill template that does not parse, a typo among them, is left to the
+// user rather than filled with nothing; the rest are filled.
+func TestPrefillTemplates(t *testing.T) {
+	var e entity
+	json.Unmarshal([]byte(`{"metadata": {"name": "w"}, "spec": {"prefill": {"TYPO": "{nmae}", "BRACE": "a}", "NESTED": "{spec.a.b}",
+ "NS": "{namespace}/{name}", "KIND": "{kind}", "GONE": "{spec.a.nope}"}}}`), &e)
+	x := &target{entitytemplate.Entity{Kind: "Component", Spec: map[string]any{"a": map[string]any{"b": "deep"}}}}
+	x.Metadata.Name = "receipts"
+	got := e.prefill(x)
+	want := map[string]string{"NESTED": "deep", "NS": "default/receipts", "KIND": "component"}
+	if !maps.Equal(got, want) {
+		t.Errorf("prefill: %v, want %v", got, want)
+	}
+}
+
 func TestTargetsNot(t *testing.T) {
-	svc := &target{Kind: "Component", Spec: map[string]any{"type": "service"}}
-	lib := &target{Kind: "Component", Spec: map[string]any{"type": "library"}}
+	svc := &target{entitytemplate.Entity{Kind: "Component", Spec: map[string]any{"type": "service"}}}
+	lib := &target{entitytemplate.Entity{Kind: "Component", Spec: map[string]any{"type": "library"}}}
 	for targets, want := range map[string][2]bool{
 		`[{"kinds": ["component"], "not": [{"types": ["library"]}]}]`:     {true, false},
 		`[{"kinds": ["component"], "not": [{}]}]`:                         {false, false}, // a bad not selects nothing

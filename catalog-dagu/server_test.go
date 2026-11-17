@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/entitymatch"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/entitytemplate"
 )
 
 const testToken = "tok"
@@ -359,7 +360,8 @@ func TestRunsErrors(t *testing.T) {
 }
 
 func TestTemplates(t *testing.T) {
-	e := &entity{Kind: "Component"}
+	e := &entity{}
+	e.Kind = "Component"
 	e.Metadata.Name = "receipts"
 	e.Metadata.Namespace = "payments-prod"
 	e.Metadata.Annotations = map[string]string{"argocd/app": "Receipts-App"}
@@ -375,11 +377,11 @@ func TestTemplates(t *testing.T) {
 		"{labels.env}":             "",
 		"fixed":                    "fixed",
 	} {
-		parts, err := parseTemplate(tmpl)
+		tp, err := entitytemplate.Parse(tmpl)
 		if err != nil {
 			t.Fatalf("%s: %v", tmpl, err)
 		}
-		sel, ok, err := selector([]label{{"k", parts}}, e)
+		sel, ok, err := selector([]label{{"k", tp}}, e)
 		if err != nil || ok != (want != "") || (ok && sel != "k="+want) {
 			t.Errorf("%s: %q %v %v", tmpl, sel, ok, err)
 		}
@@ -405,12 +407,17 @@ func TestRunsPermission(t *testing.T) {
 }
 
 func TestKindLabels(t *testing.T) {
+	// There is no form here: values.<field> is not a field.
+	if _, err := readConfig([]byte(`{"url": "http://x", "labels": {"service": "{values.x}"}}`)); err == nil || !strings.Contains(err.Error(), "unknown field") {
+		t.Errorf("values field: %v", err)
+	}
 	c, err := readConfig([]byte(`{"url": "http://x", "labels": {"service": "{name}"}, "kindLabels": {"workflow": {"workflow": "{name}"}}}`))
 	if err != nil {
 		t.Fatal(err)
 	}
 	for kind, want := range map[string]string{"Component": "service=a", "Workflow": "workflow=a"} {
-		e := &entity{Kind: kind}
+		e := &entity{}
+		e.Kind = kind
 		e.Metadata.Name = "a"
 		if sel, _, err := selector(c.labelsOf(e), e); err != nil || sel != want {
 			t.Errorf("%s: %q %v", kind, sel, err)

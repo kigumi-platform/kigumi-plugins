@@ -111,7 +111,7 @@ spec:
 
 Each target is a match of `kinds`, `types` and `annotations` (`"*"` for any value), with `not`, a list of such matches of entities to leave out: `{kinds: [component], not: [{types: [library]}]}`. An entity any target selects is one the workflow is for; a target with an empty or nested `not` entry selects nothing.
 
-On a matching entity, the form opens in a dialog with prefilled fields locked. A field the entity has no value for stays editable. Workflows without `targets` show only on the Workflows page. Templates use the same fields as [catalog-dagu](../catalog-dagu/README.md#matching-runs-to-entities).
+On a matching entity, the form opens in a dialog with prefilled fields locked. A field the entity has no value for stays editable. Workflows without `targets` show only on the Workflows page. Prefills are [templates](../guides/expressions.md#templates) of the entity's fields; a template that does not parse, such as one with a misspelt field, prefills nothing and is logged.
 
 The lock is a convenience, not a security control: the engine checks every run the same way.
 
