@@ -212,7 +212,9 @@ The `reason` in each result names the deciding rule.
 
 ## Conditions (CEL)
 
-`when` is a [CEL](https://cel.dev) expression that must return a bool. It is
+`when` is a [CEL](https://cel.dev) expression that must return a bool, the
+only expression language kigumi has besides [field
+templates](../../guides/expressions.md). It is
 compiled when policies load; a compile error is a problem with file and line.
 Evaluation is limited to a cost of 10000. A `when` that is empty or only
 whitespace means no condition.
