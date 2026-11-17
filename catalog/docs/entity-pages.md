@@ -126,7 +126,8 @@ config:
 
 - The first layout whose `match` selects the entity is used. Every field given must hold, and a field holds when any of its values does:
   - `kinds` (any case), `types` (`spec.type`), `lifecycles` (`spec.lifecycle`, any case), `namespaces`, `tags`;
-  - `owners` and `systems`: entity refs, with the kind `group` or `system` and the namespace `default` when left out (`team-a`, `user:alice`, `ops/platform`), held by the entity's `ownedBy` or `partOf` relation;
+  - `owners`, `systems` and `environments`: entity refs, with the kind `group`, `system` or `environment` and the namespace `default` when left out (`team-a`, `user:alice`, `ops/platform`), held by the entity's `ownedBy`, `partOf` or `inEnvironment` relation;
+  - `tiers`: an [Environment](kinds.md#environment)'s own tier, or that of the Environment the entity is in (`production`, `staging`, `testing`, `development` or `other`); an entity in none, or in one the catalog does not have, has no tier;
   - `labels` and `annotations`: `{key: value}`, `"*"` for any value;
   - `not`: entities to leave out, as a list of matches with these fields: an entity any entry selects is not selected, such as `not: [{namespaces: ["sandbox-*"]}, {lifecycles: [deprecated]}]`. Each entry needs at least one field and has no `not` of its own.
 
@@ -154,17 +155,17 @@ Cards have no fixed height. Something too big for a card belongs in a tab, or in
 config:
   entityPage:
     tones:
-      - name: prod
-        match: { labels: { env: prod } }
+      - name: production
+        match: { tiers: [production] }
         tone: danger
         bar: true
-        badge: "env: prod"
+        badge: "env: production"
         banner: Production environment. Make changes with care.
-      - name: dev
-        match: { labels: { env: dev } }
+      - name: development
+        match: { tiers: [development, testing] }
         tone: ok
         bar: true
-        badge: "env: dev"
+        badge: "env: development"
       - name: deprecated
         match: { lifecycles: [deprecated] }
         tone: warning
@@ -173,7 +174,7 @@ config:
 
 - `tone` (`info`, `ok`, `warning` or `danger`) colours a line over the entity's header, the current tab, the badge and the banner, on every tab of the entity. Tones are kit.css colours (`--k-info`, `--k-ok`, `--k-warning`, `--k-danger`) with their light and dark values; a rule cannot set a colour of its own.
 - `bar: true` paints the site's top bar in the tone instead of the line, so that it cannot be missed: production against dev, say. Without it the top bar keeps its colour.
-- `badge` (up to 30 characters of plain text) is a badge in the tone beside the entity's kind and lifecycle, to say why the page is coloured: `env: prod`, say. The lifecycle badge itself is never coloured, so that it is not taken for the environment.
+- `badge` (up to 30 characters of plain text) is a badge in the tone beside the entity's kind and lifecycle, to say why the page is coloured: `env: production`, say. The lifecycle badge itself is never coloured, so that it is not taken for the environment.
 - `banner` (up to 200 characters of plain text) is a notice under the entity's title, in the tone.
 
-Environments are not lifecycles: `spec.lifecycle` says where a thing is in its life (`experimental`, `production`, `deprecated`), so mark the environment with a label (`env: prod`) and match on that.
+Environments are not lifecycles: `spec.lifecycle` says where a thing is in its life (`experimental`, `production`, `deprecated`), and `spec.environment` where it runs. Match on `tiers`, not on environment names or labels: a rule for `production` colours `prod-eu`, `prod-jp` and whatever production environment is declared next, with nothing to keep in step.

@@ -1,6 +1,6 @@
 # Entity kinds
 
-The catalog loads eleven kinds: the seven Backstage uses, `ServiceAccount`, `Workflow`, `Documentation` and `Schedule`. This page says what each is for, which `spec` fields mean something, and gives an example. For the file format, refs and relations in general, see the [README](file-format.md).
+The catalog loads twelve kinds: the seven Backstage uses, `ServiceAccount`, `Workflow`, `Documentation`, `Schedule` and `Environment`. This page says what each is for, which `spec` fields mean something, and gives an example. For the file format, refs and relations in general, see the [README](file-format.md).
 
 The contract for every kind is kigumi's entity schema, [`spec/catalog`](../../../kigumi/spec/catalog) in the kigumi repository: `entity.yml` for what every kind shares and `kinds/<kind>.yml` for each kind's `spec`. The catalog checks the fields that refer to other entities: each must be a ref (a string) or a list of refs to the kinds the tables below name, the first being the kind of a ref that names none. A ref to another kind is left out, with a problem. Every other `spec` field is kept as written, so the `type` and `lifecycle` values listed here are conventions, not a fixed set. Using the common ones keeps catalogs comparable and makes the kind filter and graph easier to read.
 
@@ -47,6 +47,8 @@ The Overview's Links card lists them in order, each with its icon, title and the
 | [ServiceAccount](#serviceaccount) | A non-human identity a team owns, such as a CI pipeline | teal |
 | [Workflow](#workflow) | Something people can start: a form, then a run | indigo |
 | [Documentation](#documentation) | A set of documentation pages | lime |
+| [Schedule](#schedule) | When something applies, such as business hours or a change freeze | fuchsia |
+| [Environment](#environment) | A place software runs, such as production in Europe | rose |
 
 Any other kind, loaded through `extraKindSchemas`, is a group's, such as permission-rbac's `Role`, `RoleBinding` and `Policy` in `rbac.kigumi` (`apiVersion: rbac.kigumi/v1`), and is shown in grey, labelled with its group where the list offers kinds. Its refs and pages name it with the group, `policy.rbac.kigumi:kigumi-system/guard`; a file, a URL or the kind filter may leave the group out while one loaded group has the kind. Its `spec` is kept as written, unless the kind's schema declares ref fields: those hold full refs once loaded and make relations, as a built-in kind's do, and any ref may name the kind. Entity page layouts, pickers and extensions select kinds by kind ref exactly: `component` is the built-in kind only, `policy.rbac.kigumi` permission-rbac's, so installing another group's kind never changes what they select. A kind's schema serves `extraKindSchemas`, `kigumi catalog validate --extra-kind-schemas` and editors alike (see [other kinds](../../../kigumi/docs/catalog-entities.md#other-kinds)).
 
@@ -60,6 +62,7 @@ Software that is built, deployed and owned: a service, a website, a library.
 | `type` | text | What it is, by convention, not from a fixed set. Such as `service`, `website`, `library`, `worker`, `cli`, `job`. |
 | `lifecycle` | text | Where it is in its life, by convention, not from a fixed set. Such as `experimental`, `production`, `deprecated`. |
 | `owner` | ref (`group` or `user`) | Who is responsible for it, a group or a user (`user:<name>`). |
+| `environment` | ref (`environment`) | The environment it runs in, when it is one deployment of something: leave it out for what runs everywhere, such as a service that is deployed to every environment. |
 | `system` | ref (`system`) | The system it belongs to. |
 | `dependsOn` | list of refs (`component` or `resource`) | Components or resources it needs; write `resource:<name>` for a resource. |
 | `providesApis` | list of refs (`api`) | APIs it serves. |
@@ -117,6 +120,7 @@ Something a component needs to run but you do not build: a database, a bucket, a
 |---|---|---|
 | `type` | text | What it is, by convention, not from a fixed set. Such as `database`, `s3-bucket`, `queue`, `cluster`. |
 | `owner` | ref (`group` or `user`) | Who is responsible for it, a group or a user (`user:<name>`). |
+| `environment` | ref (`environment`) | The environment it runs in, when it is one deployment of something: leave it out for what runs everywhere, such as a service that is deployed to every environment. |
 | `system` | ref (`system`) | The system it belongs to. |
 | `dependsOn` | list of refs (`component` or `resource`) | Components or resources it needs, such as the cluster a database runs on. |
 <!-- /fields -->
@@ -366,3 +370,33 @@ spec:
 ```
 
 kigumi ships no holiday data: it goes stale and differs by country and company. Write holidays as periods, reviewed like any change, or load them from a public or company iCalendar feed with a catalog source. A schedule the catalog cannot use as written, such as one with a time zone that does not exist or a range that ends before it starts, is shown with a problem naming the field, and its readers treat it as missing rather than guess.
+
+## Environment
+
+A place software runs, such as production in Europe, a team's staging or a shared sandbox. A component or resource that is one deployment of something names the environment it runs in with `environment`; one that runs everywhere, such as a service deployed to every environment, leaves it out. The environment does not list them: its page shows what is in it (`environmentOf`).
+
+<!-- fields: Environment -->
+| Field | Type | Description |
+|---|---|---|
+| `owner` | ref (`group` or `user`) | Who is responsible for it, a group or a user (`user:<name>`). Required. |
+| `tier` | one of `production`, `staging`, `testing`, `development`, `other` | What class of place it is. `other` is any that is none of these, such as a sandbox; finer detail, such as a region, goes in labels. Required. |
+<!-- /fields -->
+
+`tier` is from a fixed set, so policies and plugins tell production from the rest by tier, never by name or label: `prod-eu` and `prod-jp` are both `production`, and a new production environment is treated as one the moment it is declared. Finer detail, such as a region or a cloud account, goes in labels. permission-rbac's `tier()` reads it, so a policy can, for example, refuse runs that touch production during a change freeze.
+
+```yaml
+apiVersion: kigumi/v1
+kind: Environment
+metadata: {name: prod-eu, title: Production (EU), labels: {region: eu-north-1}}
+spec:
+  owner: platform
+  tier: production
+---
+apiVersion: kigumi/v1
+kind: Component
+metadata: {name: payments-eu}
+spec:
+  type: service
+  owner: payments
+  environment: prod-eu
+```

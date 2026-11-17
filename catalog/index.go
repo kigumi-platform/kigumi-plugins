@@ -77,6 +77,9 @@ func buildIndex(ents []*Entity, probs []Problem) *index {
 		x.byRef[ref] = e
 	}
 	x.addRelations(&probs)
+	for _, e := range x.entities {
+		e.tier = x.tierOf(e)
+	}
 	// A problem at the place an entity was loaded from is about it.
 	from := map[string]string{}
 	for _, e := range x.entities {
@@ -115,6 +118,20 @@ func buildIndex(ents []*Entity, probs []Problem) *index {
 		x.problems = []Problem{}
 	}
 	return x
+}
+
+// tierOf is e's tier: an Environment's own, else that of the Environment
+// its spec.environment names, else "". A tier that is not one of the
+// contract's is none.
+func (x *index) tierOf(e *Entity) string {
+	env := e
+	if !e.is("Environment") {
+		env = x.byRef[specString(e, "environment")]
+	}
+	if env == nil || !slices.Contains(catalogspec.Tiers, specString(env, "tier")) {
+		return ""
+	}
+	return specString(env, "tier")
 }
 
 // addRelations computes relations in both directions from the entities' links.

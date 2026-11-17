@@ -29,6 +29,9 @@ type Entity struct {
 	// definition of the entity (catalog-source.v1 precedence).
 	precedence precedence
 	links      []link
+	// tier is an Environment's own tier, or that of the Environment it is
+	// in; "" when it has none that is one of the contract's.
+	tier string
 }
 
 type Metadata struct {

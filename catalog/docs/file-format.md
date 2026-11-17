@@ -10,6 +10,7 @@ Refs are `kind:namespace/name` with a lowercase kind, for example `user:default/
 |---|---|
 | `owner` | group |
 | `system` | system |
+| `environment` | environment |
 | `domain` | domain |
 | `dependsOn` | component |
 | `providesApis`, `consumesApis` | api |
@@ -19,7 +20,7 @@ Refs are `kind:namespace/name` with a lowercase kind, for example `user:default/
 | `documents` | component |
 
 <!-- ref-fields -->
-`owner` applies to Component, API, Resource, System, Domain, ServiceAccount, Workflow, Documentation and Schedule; `system` to Component, API and Resource; `dependsOn` to Component and Resource; `providesApis` to Component; `consumesApis` to Component; `domain` to System; `parent` to Group; `members` to Group; `memberOf` to User and ServiceAccount; `documents` to Documentation.
+`owner` applies to Component, API, Resource, System, Domain, ServiceAccount, Workflow, Documentation, Schedule and Environment; `environment` to Component and Resource; `system` to Component, API and Resource; `dependsOn` to Component and Resource; `providesApis` to Component; `consumesApis` to Component; `domain` to System; `parent` to Group; `members` to Group; `memberOf` to User and ServiceAccount; `documents` to Documentation.
 <!-- /ref-fields -->
 
 ## Relations
@@ -30,6 +31,7 @@ Relations are computed from the spec fields, in both directions, and listed on e
 |---|---|---|
 | `owner` | `ownedBy` | `ownerOf` |
 | `system`, `System.domain` | `partOf` | `hasPart` |
+| `environment` | `inEnvironment` | `environmentOf` |
 | `dependsOn` | `dependsOn` | `dependencyOf` |
 | `providesApis` | `providesApi` | `apiProvidedBy` |
 | `consumesApis` | `consumesApi` | `apiConsumedBy` |

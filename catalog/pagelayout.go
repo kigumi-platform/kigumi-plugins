@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/entitymatch"
+	catalogspec "kigumi.sadman.xyz/kigumi/spec/catalog"
 )
 
 // Entity page layouts: the operator's choice (config entityPage) of which
@@ -122,8 +123,8 @@ type toneRule struct {
 
 // layoutMatch selects entities: every field given must match, and a field
 // matches when any of its values does; an entity that an entry of Not
-// selects is left out. Owners and Systems hold full refs once checkLayouts
-// has read them.
+// selects is left out. Owners, Systems and Environments hold full refs once
+// checkLayouts has read them.
 type layoutMatch struct {
 	Kinds       []string          `json:"kinds"`
 	Types       []string          `json:"types"`
@@ -134,7 +135,11 @@ type layoutMatch struct {
 	Labels      map[string]string `json:"labels"`
 	Owners      []string          `json:"owners"`
 	Systems     []string          `json:"systems"`
-	Not         []layoutMatch     `json:"not"`
+	// Environments are the Environments it is in; Tiers are tiers, an
+	// Environment's own or that of the one it is in.
+	Environments []string      `json:"environments"`
+	Tiers        []string      `json:"tiers"`
+	Not          []layoutMatch `json:"not"`
 }
 
 // matches reports whether m selects e. e is the entity as the catalog has
@@ -171,7 +176,8 @@ func (m *layoutMatch) fields(e *Entity) bool {
 	return inFold(m.Kinds, e.KindRef()) && in(m.Types, specString(e, "type")) &&
 		in(m.Namespaces, e.Metadata.Namespace) && inFold(m.Lifecycles, specString(e, "lifecycle")) && tagged &&
 		keyed(m.Labels, e.Metadata.Labels) && keyed(m.Annotations, e.Metadata.Annotations) &&
-		related("ownedBy", m.Owners) && related("partOf", m.Systems)
+		related("ownedBy", m.Owners) && related("partOf", m.Systems) &&
+		related("inEnvironment", m.Environments) && in(m.Tiers, e.tier)
 }
 
 // glob reports whether s matches pattern, where each * stands for any run
@@ -204,7 +210,8 @@ func (m *layoutMatch) everything() bool {
 // anything reports whether m's fields, all but Not, select every entity.
 func (m *layoutMatch) anything() bool {
 	return len(m.Kinds) == 0 && len(m.Types) == 0 && len(m.Annotations) == 0 && len(m.Namespaces) == 0 &&
-		len(m.Lifecycles) == 0 && len(m.Tags) == 0 && len(m.Labels) == 0 && len(m.Owners) == 0 && len(m.Systems) == 0
+		len(m.Lifecycles) == 0 && len(m.Tags) == 0 && len(m.Labels) == 0 && len(m.Owners) == 0 && len(m.Systems) == 0 &&
+		len(m.Environments) == 0 && len(m.Tiers) == 0
 }
 
 // layoutItem is one entry of a layout's tabs or cards: a ref, written alone
@@ -329,13 +336,18 @@ func (m *layoutMatch) check(where string) error {
 	return m.readRefs(where + ".match")
 }
 
-// readRefs turns the match's owners and systems into full refs; where names
-// the match in errors.
+// readRefs turns the match's owners, systems and environments into full
+// refs, and checks its tiers; where names the match in errors.
 func (m *layoutMatch) readRefs(where string) error {
+	for _, t := range m.Tiers {
+		if !strings.Contains(t, "*") && !slices.Contains(catalogspec.Tiers, t) {
+			return fmt.Errorf("%s.tiers: %q is not one of %s", where, t, strings.Join(catalogspec.Tiers, ", "))
+		}
+	}
 	for _, f := range []struct {
 		name, defKind string
 		refs          []string
-	}{{"owners", "group", m.Owners}, {"systems", "system", m.Systems}} {
+	}{{"owners", "group", m.Owners}, {"systems", "system", m.Systems}, {"environments", "environment", m.Environments}} {
 		for j, s := range f.refs {
 			ref, err := refPattern(s, f.defKind)
 			if err != nil {
@@ -913,15 +925,17 @@ var entityPageSchema = func() map[string]any {
 	}
 	fields := func() map[string]any {
 		return map[string]any{
-			"kinds":       strs("Entity kinds, in any case"),
-			"types":       strs("Values of spec.type"),
-			"namespaces":  strs("Namespaces"),
-			"lifecycles":  strs("Values of spec.lifecycle, in any case"),
-			"tags":        strs("Tags"),
-			"owners":      strs("Owners, as entity refs (kind group and namespace default when left out), held by the ownedBy relation"),
-			"systems":     strs("Systems, as entity refs (kind system and namespace default when left out), held by the partOf relation"),
-			"annotations": keyed(`Annotations the entity must have: "*" for any value, otherwise this exact value`),
-			"labels":      keyed(`Labels the entity must have: "*" for any value, otherwise this exact value`),
+			"kinds":        strs("Entity kinds, in any case"),
+			"types":        strs("Values of spec.type"),
+			"namespaces":   strs("Namespaces"),
+			"lifecycles":   strs("Values of spec.lifecycle, in any case"),
+			"tags":         strs("Tags"),
+			"owners":       strs("Owners, as entity refs (kind group and namespace default when left out), held by the ownedBy relation"),
+			"systems":      strs("Systems, as entity refs (kind system and namespace default when left out), held by the partOf relation"),
+			"environments": strs("Environments it is in, as entity refs (kind environment and namespace default when left out), held by the inEnvironment relation"),
+			"tiers":        strs("Tiers, " + strings.Join(catalogspec.Tiers, ", ") + ": an Environment's own, or that of the Environment it is in"),
+			"annotations":  keyed(`Annotations the entity must have: "*" for any value, otherwise this exact value`),
+			"labels":       keyed(`Labels the entity must have: "*" for any value, otherwise this exact value`),
 		}
 	}
 	matchProps := fields()

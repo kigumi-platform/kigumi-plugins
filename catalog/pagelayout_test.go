@@ -3,8 +3,12 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"os"
+	"slices"
 	"strings"
 	"testing"
+
+	catalogspec "kigumi.sadman.xyz/kigumi/spec/catalog"
 )
 
 func pageRefs(items []item) string {
@@ -502,6 +506,90 @@ func TestGlob(t *testing.T) {
 	} {
 		if got := glob(tt.pattern, tt.s); got != tt.want {
 			t.Errorf("glob(%q, %q) = %v", tt.pattern, tt.s, got)
+		}
+	}
+}
+
+const envFixture = `apiVersion: kigumi/v1
+kind: Environment
+metadata: {name: prod-eu}
+spec: {owner: ops, tier: production}
+---
+apiVersion: kigumi/v1
+kind: Environment
+metadata: {name: odd}
+spec: {owner: ops, tier: prod}
+---
+apiVersion: kigumi/v1
+kind: Component
+metadata: {name: a}
+spec: {owner: ops, environment: prod-eu}
+---
+apiVersion: kigumi/v1
+kind: Component
+metadata: {name: b}
+spec: {owner: ops, environment: odd}
+---
+apiVersion: kigumi/v1
+kind: Component
+metadata: {name: c}
+spec: {owner: ops}
+---
+apiVersion: kigumi/v1
+kind: Component
+metadata: {name: d}
+spec: {owner: ops, environment: gone}
+`
+
+// Pages match by tier, an Environment's own or that of the one an entity
+// is in, and by the Environments an entity is in.
+func TestLayoutMatchTiers(t *testing.T) {
+	doc, err := os.ReadFile("docs/entity-pages.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tiers := catalogspec.Tiers
+	if want := "(`" + strings.Join(tiers[:len(tiers)-1], "`, `") + "` or `" + tiers[len(tiers)-1] + "`)"; !strings.Contains(string(doc), want) {
+		t.Errorf("docs/entity-pages.md does not list the tiers: %s", want)
+	}
+	root := t.TempDir()
+	writeFile(t, root, "all.yaml", envFixture)
+	x := loadAll(root, nil, nil)
+	names := []string{"environment:default/prod-eu", "environment:default/odd", "component:default/a", "component:default/b", "component:default/c", "component:default/d"}
+	for match, want := range map[string][]string{
+		`{"tiers": ["production"]}`:                           {"environment:default/prod-eu", "component:default/a"},
+		`{"tiers": ["*"]}`:                                    {"environment:default/prod-eu", "component:default/a"},
+		`{"tiers": ["staging", "prod*"]}`:                     {"environment:default/prod-eu", "component:default/a"},
+		`{"tiers": ["development"]}`:                          nil,
+		`{"environments": ["prod-eu"]}`:                       {"component:default/a"},
+		`{"environments": ["environment:default/o*"]}`:        {"component:default/b"},
+		`{"kinds": ["component"], "not": [{"tiers": ["*"]}]}`: {"component:default/b", "component:default/c", "component:default/d"},
+	} {
+		cfg, err := parseConfig([]byte(`{"entityPage": {"tones": [{"name": "t", "tone": "danger", "match": ` + match + `}]}}`))
+		if err != nil {
+			t.Fatalf("%s: %v", match, err)
+		}
+		var got []string
+		for _, n := range names {
+			e := x.get(n)
+			if e == nil {
+				t.Fatalf("fixture: %s", n)
+			}
+			if toneFor(cfg.Tones, e) != nil {
+				got = append(got, n)
+			}
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("%s: %v", match, got)
+		}
+	}
+	for match, want := range map[string]string{
+		`{"tiers": ["prod"]}`:            `invalid entityPage tone t.match.tiers: "prod" is not one of production, staging, testing, development, other`,
+		`{"not": [{"tiers": ["live"]}]}`: `invalid entityPage tone t.match.not[0].tiers: "live" is not one of`,
+	} {
+		_, err := parseConfig([]byte(`{"entityPage": {"tones": [{"name": "t", "tone": "danger", "match": ` + match + `}]}}`))
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: %v", match, err)
 		}
 	}
 }
