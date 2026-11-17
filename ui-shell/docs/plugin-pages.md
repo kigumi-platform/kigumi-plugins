@@ -115,7 +115,7 @@ Pages may also use these, which are not nav icons, as `<svg><use href="/_kigumi/
 | ![external](icons/external.svg) | `external` | Opens outside, in a new tab |
 | ![edit](icons/edit.svg) | `edit` | Edit |
 
-The icons are [Lucide](https://lucide.dev)'s, under the ISC licence ([LICENSE-icons](../web/LICENSE-icons)).
+The icons are [Lucide](https://lucide.dev)'s, under the ISC licence, in `web/LICENSE-icons`.
 <!-- /icons -->
 
 ## Served files

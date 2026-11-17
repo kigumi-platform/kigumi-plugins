@@ -75,7 +75,7 @@ func TestIconDocs(t *testing.T) {
 		}
 		fmt.Fprintf(&b, "| ![%s](icons/%s.svg) | `%s` | %s |\n", name, name, name, use)
 	}
-	b.WriteString("\nThe icons are [Lucide](https://lucide.dev)'s, under the ISC licence ([LICENSE-icons](../web/LICENSE-icons)).\n<!-- /icons -->")
+	b.WriteString("\nThe icons are [Lucide](https://lucide.dev)'s, under the ISC licence, in `web/LICENSE-icons`.\n<!-- /icons -->")
 	for _, name := range names {
 		if !slices.Contains(knownIcons, name) && !slices.Contains(pageIcons, name) {
 			t.Errorf("the sprite has %s, which is neither a known nor a page icon", name)
