@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/celx"
 )
 
 // A feed is a built-in kind of the catalog that a condition function reads,
@@ -125,7 +127,7 @@ func (ps *PolicySet) use(f *feed, set feedSet) []Problem {
 // whose spec cannot be read, and any while the kind is unavailable, are
 // errors.
 func (ps *PolicySet) lookup(f *feed, s string) (any, error) {
-	r := NormalizeRef(s, f.kind)
+	r := celx.NormalizeRef(s, f.kind)
 	kind, _, _, ok := parseRef(r)
 	switch {
 	case !ok:

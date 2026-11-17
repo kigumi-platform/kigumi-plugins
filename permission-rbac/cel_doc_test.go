@@ -9,6 +9,8 @@ import (
 	"testing"
 
 	"cel.dev/cel-go/cel"
+
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/celx"
 )
 
 // The Conditions section of docs/policies.md is the reference for what a
@@ -89,7 +91,7 @@ func TestCELDocumented(t *testing.T) {
 			t.Errorf("CEL function %s is not described in docs/policies.md", name)
 		}
 	}
-	if !strings.Contains(section, "cost of "+strconv.Itoa(celCostLimit)) {
-		t.Errorf("docs/policies.md does not give the cost limit, %d", celCostLimit)
+	if !strings.Contains(section, "cost of "+strconv.Itoa(celx.CostLimit)) {
+		t.Errorf("docs/policies.md does not give the cost limit, %d", celx.CostLimit)
 	}
 }

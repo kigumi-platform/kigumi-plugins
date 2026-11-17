@@ -10,10 +10,9 @@ import (
 	"cel.dev/cel-go/common/ast"
 	"cel.dev/cel-go/common/types"
 	"cel.dev/cel-go/common/types/ref"
-)
 
-// celCostLimit bounds the work one condition may do per evaluation.
-const celCostLimit = 10000
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/celx"
+)
 
 // celEnv is shared by every condition: compiled once, safe for concurrent use.
 var celEnv = mustEnv()
@@ -34,14 +33,8 @@ func mustEnv() *cel.Env {
 		// the check's now.
 		cel.Function(activeDuringFn,
 			cel.Overload("activeDuring_string", []*cel.Type{cel.StringType}, cel.BoolType, cel.LateFunctionBinding())),
-		cel.Function(tierFn,
-			cel.Overload("tier_map", []*cel.Type{strMap}, cel.StringType, cel.LateFunctionBinding()),
-			cel.Overload("tier_string", []*cel.Type{cel.StringType}, cel.StringType, cel.LateFunctionBinding())),
-		cel.Function("ref",
-			cel.Overload("ref_string_string", []*cel.Type{cel.StringType, cel.StringType}, cel.StringType,
-				cel.BinaryBinding(func(s, kind ref.Val) ref.Val {
-					return types.String(NormalizeRef(string(s.(types.String)), string(kind.(types.String))))
-				}))),
+		celx.Tier(),
+		celx.Ref(),
 	)
 	if err != nil {
 		panic("permission-rbac: building CEL environment: " + err.Error())
@@ -95,33 +88,8 @@ func compileWhen(src string) (cel.Program, condUses, error) {
 			}
 		}
 	}))
-	prog, err := celEnv.Program(checked, cel.CostLimit(celCostLimit))
+	prog, err := celEnv.Program(checked, cel.CostLimit(celx.CostLimit))
 	return prog, uses, err
-}
-
-// NormalizeRef normalizes an entity ref like catalog.v1: the kind is lowercased,
-// a missing kind takes defaultKind and a missing namespace becomes "default".
-// An empty input or empty name yields "".
-func NormalizeRef(s, defaultKind string) string {
-	s = strings.TrimSpace(s)
-	if s == "" {
-		return ""
-	}
-	kind := defaultKind
-	if k, rest, ok := strings.Cut(s, ":"); ok {
-		if k != "" {
-			kind = k
-		}
-		s = rest
-	}
-	ns, name, ok := strings.Cut(s, "/")
-	if !ok {
-		ns, name = "default", s
-	}
-	if name == "" {
-		return ""
-	}
-	return strings.ToLower(kind) + ":" + ns + "/" + name
 }
 
 // parseRef splits kind:namespace/name; ok is false for anything else.
@@ -180,13 +148,7 @@ func (ps *PolicySet) evalWhen(prog cel.Program, id Identity, c Check) (bool, err
 			}
 			return types.Bool(active)
 		},
-		tierFn: func(_ string, args ...ref.Val) ref.Val {
-			t, err := ps.tier(args[0])
-			if err != nil {
-				return types.NewErr("%s", err.Error())
-			}
-			return types.String(t)
-		},
+		celx.TierFn: celx.TierBinding(ps.envTier),
 	})
 	if err != nil {
 		return false, err
@@ -210,7 +172,7 @@ func (ps *PolicySet) evalWhen(prog cel.Program, id Identity, c Check) (bool, err
 func (ps *PolicySet) ownerDepth(id Identity, attrs map[string]any) int {
 	spec, _ := attrs["spec"].(map[string]any)
 	s, _ := spec["owner"].(string)
-	owner := NormalizeRef(s, "group")
+	owner := celx.NormalizeRef(s, "group")
 	switch {
 	case owner == "":
 		return -1

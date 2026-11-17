@@ -8,7 +8,7 @@ replace kigumi.sadman.xyz/kigumi-plugins/sdk/go => ../sdk/go
 
 require (
 	kigumi.sadman.xyz/kigumi-plugins/sdk/go v0.0.0-00010101000000-000000000000
-	kigumi.sadman.xyz/kigumi/spec v0.0.0-00010101000000-000000000000
+	kigumi.sadman.xyz/kigumi/spec v0.0.0
 	oss.terrastruct.com/d2 v0.7.2
 )
 

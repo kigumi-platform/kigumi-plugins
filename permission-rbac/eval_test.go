@@ -3,6 +3,8 @@ package main
 import (
 	"strings"
 	"testing"
+
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/celx"
 )
 
 // mustSet parses and builds YAML policy documents, failing on any problem.
@@ -285,8 +287,8 @@ func TestNormalizeRef(t *testing.T) {
 		{"group:ns/", "user", ""},
 	}
 	for _, tc := range cases {
-		if got := NormalizeRef(tc.in, tc.kind); got != tc.want {
-			t.Errorf("NormalizeRef(%q,%q)=%q, want %q", tc.in, tc.kind, got, tc.want)
+		if got := celx.NormalizeRef(tc.in, tc.kind); got != tc.want {
+			t.Errorf("celx.NormalizeRef(%q,%q)=%q, want %q", tc.in, tc.kind, got, tc.want)
 		}
 	}
 }

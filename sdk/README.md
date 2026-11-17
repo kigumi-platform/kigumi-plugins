@@ -5,7 +5,7 @@ optional: the plugin protocol is plain HTTP, and every SDK only wraps it.
 
 | Directory | Module | Packages |
 |---|---|---|
-| [`go/`](go) | `kigumi.sadman.xyz/kigumi-plugins/sdk/go` | `authz`: ask `permission.v1` whether the user may do something, batched and fail-closed; no provider means permissions are off. `logs`: log the way core reads it. `editurl`: edit link patterns for sources. `entitymatch`: the entity matches of catalog-entity-ui.v1, with `not`. `entitytemplate`: field templates such as `{namespace}/{name}`, filled in from an entity. `catalog`: list catalog.v1 entities and cache them, knowing whether the catalog had read every source. `identity`: check the X-Kigumi-Identity token of a request made for a person |
+| [`go/`](go) | `kigumi.sadman.xyz/kigumi-plugins/sdk/go` | `authz`: ask `permission.v1` whether the user may do something, batched and fail-closed; no provider means permissions are off. `logs`: log the way core reads it. `editurl`: edit link patterns for sources. `entitymatch`: the entity matches of catalog-entity-ui.v1, with `not`. `entitytemplate`: field templates such as `{namespace}/{name}`, filled in from an entity. `catalog`: list catalog.v1 entities and cache them, knowing whether the catalog had read every source. `identity`: check the X-Kigumi-Identity token of a request made for a person. `celx`: the CEL functions kigumi's expressions share, `ref` and `tier` |
 
 The plugins in this repository use the Go SDK through a `replace` directive in
 their `go.mod`:
@@ -96,6 +96,27 @@ v, ok := t.Expand(&e, nil)
 `Parse(s, entitytemplate.Values)` also takes `{values.<field>}`, filled from
 the map `Expand` is given. The fields are listed in
 [Expressions](../guides/expressions.md#templates), made from `Fields`.
+
+## `celx`
+
+```go
+env, err := cel.NewEnv(cel.OptionalTypes(), cel.Variable("entity", cel.DynType),
+	celx.Ref(), celx.Tier())
+prog, err := env.Program(ast, cel.CostLimit(celx.CostLimit))
+
+// For each evaluation: tier reads the Environments the plugin has.
+vars, err := cel.FunctionVars(map[string]any{"entity": e},
+	map[string]cel.LateBoundFunction{celx.TierFn: celx.TierBinding(envTier)})
+out, _, err := prog.Eval(vars)
+```
+
+`ref(s, defaultKind)` normalizes an entity ref as catalog.v1 does, and
+`tier(e)` gives an entity's tier from its Environment, or `tier(s)` that of
+the Environment a ref names. Every plugin that offers them uses this package,
+so they mean the same in permission-rbac's policies and catalog-validation's
+rules. `envTier` answers the tier of the Environment a full ref names, or why
+it cannot: the plugin fetches the catalog's Environments only while an
+expression calls `tier`.
 
 ## `entitymatch`
 
