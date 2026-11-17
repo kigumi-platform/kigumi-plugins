@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"testing"
+	"time"
 
 	"gopkg.in/yaml.v3"
 )
@@ -170,13 +171,13 @@ func TestCatalogExampleLoads(t *testing.T) {
 		grants []string
 		allow  bool
 	}{
-		{"admin reads restricted", alice, Check{"catalog.entity.read", ledger}, nil, true},
-		{"dev reads restricted", bob, Check{"catalog.entity.read", ledger}, nil, false},
-		{"dev reads what dev owns", bob, Check{"catalog.entity.read", payments}, nil, true},
-		{"dev updates through metadata.access", bob, Check{"catalog.entity.update", payments}, update, true},
-		{"grant outside allowedPermissions", bob, Check{"catalog.entity.update", payments}, nil, false},
-		{"anyone makes API tokens", bob, Check{"auth-token.tokens.create", nil}, nil, true},
-		{"anyone makes their service accounts' tokens", bob, Check{"auth-token.service-account-tokens.create", nil}, nil, true},
+		{"admin reads restricted", alice, Check{Permission: "catalog.entity.read", Resource: ledger}, nil, true},
+		{"dev reads restricted", bob, Check{Permission: "catalog.entity.read", Resource: ledger}, nil, false},
+		{"dev reads what dev owns", bob, Check{Permission: "catalog.entity.read", Resource: payments}, nil, true},
+		{"dev updates through metadata.access", bob, Check{Permission: "catalog.entity.update", Resource: payments}, update, true},
+		{"grant outside allowedPermissions", bob, Check{Permission: "catalog.entity.update", Resource: payments}, nil, false},
+		{"anyone makes API tokens", bob, Check{Permission: "auth-token.tokens.create"}, nil, true},
+		{"anyone makes their service accounts' tokens", bob, Check{Permission: "auth-token.service-account-tokens.create"}, nil, true},
 	}
 	for _, tc := range cases {
 		if got := ps.Decide(tc.id, tc.check, tc.grants); got.Allow != tc.allow {
@@ -241,6 +242,81 @@ func TestDemoGuestPolicies(t *testing.T) {
 	for _, tc := range cases {
 		if got := ps.Decide(tc.id, tc.check, nil); got.Allow != tc.allow {
 			t.Errorf("%s: %+v, want allow=%v", tc.name, got, tc.allow)
+		}
+	}
+}
+
+// demoEntity reads the entity name from a file of the demo's catalog.
+func demoEntity(t *testing.T, file, name string) map[string]any {
+	t.Helper()
+	data, err := os.ReadFile("../examples/demo/git-catalog/" + file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dec := yaml.NewDecoder(bytes.NewReader(data))
+	for {
+		var e map[string]any
+		if err := dec.Decode(&e); err == io.EOF {
+			t.Fatalf("%s has no %s", file, name)
+		} else if err != nil {
+			t.Fatal(err)
+		}
+		if md, _ := e["metadata"].(map[string]any); md["name"] == name {
+			return e
+		}
+	}
+}
+
+// The demo's change freeze stops dev from production runs from December 20
+// to January 5, Tokyo time: restarting receipts, which says env: prod, or
+// creating a service with ENV prod; never admins, nor other runs.
+func TestDemoChangeFreeze(t *testing.T) {
+	f := newFakeCatalog(t)
+	f.set(groupEnt("default", "engineering"), groupEnt("default", "admins", "group:default/engineering"),
+		groupEnt("default", "dev", "group:default/engineering"), demoEntity(t, "schedules.yaml", "change-freeze"))
+	l := newLoader("examples/policies", "../examples/demo/policies")
+	l.core = f.client()
+	l.Reload(context.Background())
+	if probs := l.Problems(); len(probs) != 0 || l.Current() == nil {
+		t.Fatalf("problems: %v", probs)
+	}
+	ps := l.Current()
+	workflow := func(name string) *Resource {
+		return &Resource{Type: "catalog-entity", Ref: "workflow:default/" + name, Attributes: demoEntity(t, "workflows.yaml", name)}
+	}
+	restart := func(target string) Check {
+		return Check{Permission: "workflow.run.start", Resource: workflow("restart-service"),
+			Context: map[string]any{"target": demoEntity(t, "environments.yaml", target), "labels": map[string]any{"service": target}}}
+	}
+	create := func(env string) Check {
+		return Check{Permission: "workflow.run.start", Resource: workflow("new-service"),
+			Context: map[string]any{"labels": map[string]any{"service": "x", "env": env}}}
+	}
+	bob := Identity{Sub: "user:default/bob", Groups: []string{"group:default/dev"}}
+	alice := Identity{Sub: "user:default/alice", Groups: []string{"group:default/admins"}}
+	tokyo, _ := time.LoadLocation("Asia/Tokyo")
+	nov, xmas := time.Date(2026, 11, 17, 12, 0, 0, 0, tokyo), time.Date(2026, 12, 25, 12, 0, 0, 0, tokyo)
+	for _, c := range []struct {
+		name  string
+		at    time.Time
+		id    Identity
+		check Check
+		allow bool
+	}{
+		{"dev restarts receipts in November", nov, bob, restart("receipts"), true},
+		{"dev restarts receipts on December 25", xmas, bob, restart("receipts"), false},
+		{"dev restarts receipts as the freeze starts", time.Date(2026, 12, 20, 0, 0, 0, 0, tokyo), bob, restart("receipts"), false},
+		{"dev restarts receipts on January 5", time.Date(2027, 1, 5, 23, 59, 0, 0, tokyo), bob, restart("receipts"), false},
+		{"dev restarts receipts on January 6", time.Date(2027, 1, 6, 0, 0, 0, 0, tokyo), bob, restart("receipts"), true},
+		{"dev restarts receipts-dev on December 25", xmas, bob, restart("receipts-dev"), true},
+		{"dev creates a prod service on December 25", xmas, bob, create("prod"), false},
+		{"dev creates a dev service on December 25", xmas, bob, create("dev"), true},
+		{"dev may start restarts at all on December 25", xmas, bob, Check{Permission: "workflow.run.start", Resource: workflow("restart-service")}, true},
+		{"admin restarts receipts on December 25", xmas, alice, restart("receipts"), true},
+	} {
+		ps.clock = clockAt(c.at)
+		if r := ps.Decide(c.id, c.check, nil); r.Allow != c.allow {
+			t.Errorf("%s: %+v", c.name, r)
 		}
 	}
 }

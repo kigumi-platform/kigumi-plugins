@@ -26,6 +26,9 @@ type Resource struct {
 type Check struct {
 	Permission string
 	Resource   *Resource
+	// Context is facts about the action, named by the permission's plugin,
+	// such as a workflow run's labels and target.
+	Context map[string]any
 }
 
 // Result is a decision and the rule that made it.

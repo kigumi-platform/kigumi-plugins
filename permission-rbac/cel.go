@@ -27,6 +27,7 @@ func mustEnv() *cel.Env {
 		cel.Variable("permission", cel.StringType),
 		cel.Variable("resourceType", cel.StringType),
 		cel.Variable("resourceRef", cel.StringType),
+		cel.Variable("context", strMap),
 		cel.Variable(ownerDepthVar, cel.IntType),
 		cel.Variable("now", cel.TimestampType),
 		// Bound for each check, to the set's Schedules and the check's now.
@@ -139,7 +140,10 @@ func (ps *PolicySet) evalWhen(prog cel.Program, id Identity, c Check) (bool, err
 	if groups == nil {
 		groups = []string{}
 	}
-	attrs := map[string]any{}
+	attrs, ctx := map[string]any{}, c.Context
+	if ctx == nil {
+		ctx = map[string]any{}
+	}
 	var rtype, rref string
 	if c.Resource != nil {
 		rtype, rref = c.Resource.Type, c.Resource.Ref
@@ -156,6 +160,7 @@ func (ps *PolicySet) evalWhen(prog cel.Program, id Identity, c Check) (bool, err
 		"permission":   c.Permission,
 		"resourceType": rtype,
 		"resourceRef":  rref,
+		"context":      ctx,
 		"now":          now,
 		// Worked out only when a condition reads it.
 		ownerDepthVar: func() any { return ps.ownerDepth(id, attrs) },

@@ -227,6 +227,7 @@ Variables:
 | `permission` | the permission being checked |
 | `resource` | the resource attributes map (`{}` with no resource or no attributes) |
 | `resourceType`, `resourceRef` | strings, `""` without a resource |
+| `context` | facts about the action rather than the resource, `{}` without them: the keys are named by the plugin that owns the permission, in its manifest; for `workflow.run.start`, `target`, the entity a run is started for, and `labels`, the run's labels |
 | `now` | the time of the check, a timestamp: `now < timestamp("2027-01-31T00:00:00Z")` grants until then |
 | `ownerDepth` | how far below the caller the resource's owner (`spec.owner`, a group unless it names another kind) is: `0` when the owner is the caller or one of their groups, `n` when it is a group `n` levels below one of their groups, `-1` when neither or without an owner |
 
@@ -248,6 +249,8 @@ applies within a poll.
 
 ```yaml
 # No production workflow runs during a change freeze, except by release managers.
+# A run is on production when the entity it is started for says env: prod, or
+# its own labels do (a Workflow's spec.labels, such as env: "{values.ENV}").
 apiVersion: rbac.kigumi/v1
 kind: Policy
 metadata: {name: change-freeze}
@@ -256,10 +259,9 @@ spec:
     - effect: deny
       subjects: ["*"]
       permissions: [workflow.run.start]
-      resources: {types: [catalog-entity]}
       when: >-
         activeDuring("kigumi-system/change-freeze")
-        && resource.?metadata.?labels[?"env"].orValue("") == "prod"
+        && "prod" in [context.?target.?metadata.?labels[?"env"].orValue(""), context.?labels[?"env"].orValue("")]
         && !("group:default/release-managers" in user.groups)
 ```
 

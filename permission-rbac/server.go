@@ -285,6 +285,7 @@ type authorizeRequest struct {
 			Ref        string         `json:"ref"`
 			Attributes map[string]any `json:"attributes"`
 		} `json:"resource"`
+		Context map[string]any `json:"context"`
 	} `json:"checks"`
 }
 
@@ -339,7 +340,7 @@ func (s *server) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadRequest, "bad_request", "checks["+strconv.Itoa(i)+"]: invalid permission name")
 			return
 		}
-		checks[i].Permission = c.Permission
+		checks[i].Permission, checks[i].Context = c.Permission, c.Context
 		if c.Resource != nil {
 			if c.Resource.Type == "" || c.Resource.Ref == "" {
 				writeError(w, http.StatusBadRequest, "bad_request", "checks["+strconv.Itoa(i)+"]: resource needs type and ref")

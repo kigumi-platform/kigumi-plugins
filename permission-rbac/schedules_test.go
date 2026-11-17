@@ -86,9 +86,14 @@ func TestActiveDuringDocExample(t *testing.T) {
 	if p := ps.useSchedules(set); len(p) > 0 {
 		t.Fatal(p)
 	}
+	// A run for an entity with env, or a run whose own labels have it.
 	run := func(env string) Check {
-		return Check{Permission: "workflow.run.start", Resource: &Resource{Type: "catalog-entity", Ref: "workflow:default/deploy",
-			Attributes: map[string]any{"metadata": map[string]any{"labels": map[string]any{"env": env}}}}}
+		return Check{Permission: "workflow.run.start", Resource: &Resource{Type: "catalog-entity", Ref: "workflow:default/deploy"},
+			Context: map[string]any{"target": map[string]any{"metadata": map[string]any{"labels": map[string]any{"env": env}}}}}
+	}
+	labelled := func(env string) Check {
+		return Check{Permission: "workflow.run.start", Resource: &Resource{Type: "catalog-entity", Ref: "workflow:default/deploy"},
+			Context: map[string]any{"labels": map[string]any{"env": env}}}
 	}
 	dev, rm := member("dev"), member("release-managers")
 	for _, c := range []struct {
@@ -101,10 +106,13 @@ func TestActiveDuringDocExample(t *testing.T) {
 		{outFreeze, dev, run("prod"), true},
 		{inFreeze, rm, run("prod"), true},
 		{inFreeze, dev, run("staging"), true},
+		{inFreeze, dev, labelled("prod"), false},
+		{inFreeze, dev, labelled("staging"), true},
+		{inFreeze, dev, Check{Permission: "workflow.run.start"}, true}, // may they start at all: no run yet
 	} {
 		ps.clock = clockAt(c.at)
 		if r := ps.Decide(c.id, c.check, nil); r.Allow != c.allow {
-			t.Errorf("%v %v %v: %+v", c.at, c.id.Groups, c.check.Resource.Attributes, r)
+			t.Errorf("%v %v %v: %+v", c.at, c.id.Groups, c.check.Context, r)
 		}
 	}
 	// Without the Schedules the deny rule errors, and so denies.

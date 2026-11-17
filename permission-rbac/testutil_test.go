@@ -275,6 +275,10 @@ spec:
       permissions: [catalog.entity.read]
       resources: {kinds: [component]}
       when: 'resource.spec.lifecycle == "production"'
+    - effect: deny
+      subjects: [user:default/mallory]
+      permissions: [catalog.entity.read]
+      when: 'context.?labels[?"env"].orValue("") == "prod"'
 `
 
 func jwtHS256() jwt.SigningMethod { return jwt.SigningMethodHS256 }

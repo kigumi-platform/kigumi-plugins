@@ -191,6 +191,8 @@ func TestAuthorize(t *testing.T) {
 			[]authorizeResult{{true, "rolebinding/everyone-views"}, {false, "default-deny"}, {true, "rolebinding/everyone-views"}}, 200},
 		{"deny rule with condition", mallory, `{"checks":[{"permission":"catalog.entity.read","resource":` + prod + `},{"permission":"catalog.entity.read","resource":` + dev + `}]}`,
 			[]authorizeResult{{false, "policy/lockdown#0"}, {true, "rolebinding/everyone-views"}}, 200},
+		{"deny rule reading the context", mallory, `{"checks":[{"permission":"catalog.entity.read","resource":` + dev + `,"context":{"labels":{"env":"prod"}}},{"permission":"catalog.entity.read","resource":` + dev + `,"context":{"labels":{"env":"stg"}}},{"permission":"catalog.entity.read"}]}`,
+			[]authorizeResult{{false, "policy/lockdown#1"}, {true, "rolebinding/everyone-views"}, {true, "rolebinding/everyone-views"}}, 200},
 		{"resource attributes optional", plain, `{"checks":[{"permission":"catalog.entity.read","resource":{"type":"catalog-entity","ref":"component:default/x"}}]}`,
 			[]authorizeResult{{true, "rolebinding/everyone-views"}}, 200},
 	}

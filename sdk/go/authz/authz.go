@@ -38,10 +38,13 @@ type Resource struct {
 }
 
 // Check is one question: may the user have Permission on Resource (nil for
-// a global permission)?
+// a global permission)? Context holds facts about the action rather than
+// the resource, such as the labels of a run being started; the plugin that
+// owns Permission names its keys.
 type Check struct {
-	Permission string    `json:"permission"`
-	Resource   *Resource `json:"resource,omitempty"`
+	Permission string         `json:"permission"`
+	Resource   *Resource      `json:"resource,omitempty"`
+	Context    map[string]any `json:"context,omitempty"`
 }
 
 // Client calls permission.v1 at Core with the plugin's Token.
