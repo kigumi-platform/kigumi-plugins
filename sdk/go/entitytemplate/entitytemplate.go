@@ -1,0 +1,183 @@
+// Package entitytemplate fills field templates with a catalog entity's
+// fields: literal text with fields in braces, such as "{name}" or
+// "{namespace}/{name}". Plugins take them in config and in entities, for
+// label values, form prefills and the like, so every template a user writes
+// has the same fields and the same rules.
+//
+//	t, err := entitytemplate.Parse("{namespace}/{name}")
+//	v, ok := t.Expand(&e, nil) // ok is false when e has no value for a field
+package entitytemplate
+
+import (
+	"errors"
+	"fmt"
+	"regexp"
+	"slices"
+	"strings"
+)
+
+// Field is a field a template may name, as the docs list it.
+type Field struct {
+	Name  string // as written, <...> for a key the user picks
+	Means string
+	group string // the group this field's key is in, "" for a field of its own
+}
+
+// Values is the group of what a form gave its fields, which only the
+// plugins that have a form's values offer: Parse(s, Values).
+const Values = "values"
+
+// Fields is every field, in the order the docs list them.
+var Fields = []Field{
+	{Name: "name", Means: "the entity's name"},
+	{Name: "namespace", Means: "its namespace, `default` when it has none"},
+	{Name: "kind", Means: "its kind, lowercase, such as `component`"},
+	{Name: "spec.<path>", Means: "a string in its spec, with dots into nested maps: `spec.type`, `spec.profile.email`", group: "spec"},
+	{Name: "labels.<key>", Means: "a label's value", group: "labels"},
+	{Name: "annotations.<key>", Means: "an annotation's value, such as `annotations.kigumi/created-by`", group: "annotations"},
+	{Name: "values.<field>", Means: "what the form gave a field, where a template is filled in for a run: workflow-dagu's labels", group: Values},
+}
+
+const maxTemplate = 1000
+
+var keyRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_./-]*$`)
+
+// Entity is what templates read of a catalog entity, as catalog.v1 answers
+// it. Plugins may embed it in their own type.
+type Entity struct {
+	APIVersion string `json:"apiVersion"`
+	Kind       string `json:"kind"`
+	Metadata   struct {
+		Name        string            `json:"name"`
+		Namespace   string            `json:"namespace"`
+		Title       string            `json:"title"`
+		Labels      map[string]string `json:"labels"`
+		Annotations map[string]string `json:"annotations"`
+	} `json:"metadata"`
+	Spec map[string]any `json:"spec"`
+}
+
+// Template is a parsed template.
+type Template struct {
+	src   string
+	parts []part
+}
+
+// part is literal text or, with field set, a field.
+type part struct {
+	text  string
+	field bool
+}
+
+// Parse reads a template. A field must be one of Fields; those of a group
+// such as Values only when extra names it.
+func Parse(s string, extra ...string) (*Template, error) {
+	if s == "" {
+		return nil, errors.New("empty")
+	}
+	if len(s) > maxTemplate {
+		return nil, fmt.Errorf("longer than %d characters", maxTemplate)
+	}
+	t := &Template{src: s}
+	for rest := s; rest != ""; {
+		i := strings.IndexAny(rest, "{}")
+		switch {
+		case i < 0:
+			t.parts = append(t.parts, part{text: rest})
+			rest = ""
+		case rest[i] == '}':
+			return nil, errors.New("'}' without '{'")
+		default:
+			if i > 0 {
+				t.parts = append(t.parts, part{text: rest[:i]})
+			}
+			j := strings.IndexByte(rest[i:], '}')
+			if j < 0 {
+				return nil, errors.New("'{' without '}'")
+			}
+			f := rest[i+1 : i+j]
+			if !known(f, extra) {
+				return nil, fmt.Errorf("unknown field {%s}: want %s", f, names(extra))
+			}
+			t.parts = append(t.parts, part{text: f, field: true})
+			rest = rest[i+j+1:]
+		}
+	}
+	return t, nil
+}
+
+func known(f string, extra []string) bool {
+	group, key, dotted := strings.Cut(f, ".")
+	for _, fd := range Fields {
+		if fd.group == Values && !slices.Contains(extra, Values) {
+			continue
+		}
+		if fd.group == "" && !dotted && f == fd.Name || fd.group != "" && dotted && group == fd.group && keyRE.MatchString(key) {
+			return true
+		}
+	}
+	return false
+}
+
+func names(extra []string) string {
+	var out []string
+	for _, fd := range Fields {
+		if fd.group != Values || slices.Contains(extra, Values) {
+			out = append(out, fd.Name)
+		}
+	}
+	return strings.Join(out[:len(out)-1], ", ") + " or " + out[len(out)-1]
+}
+
+// String is the template as written.
+func (t *Template) String() string { return t.src }
+
+// Expand fills t in from e and values. ok is false when e has no value, or
+// an empty one, for a field of t.
+func (t *Template) Expand(e *Entity, values map[string]string) (v string, ok bool) {
+	var b strings.Builder
+	for _, p := range t.parts {
+		if !p.field {
+			b.WriteString(p.text)
+			continue
+		}
+		s := field(e, values, p.text)
+		if s == "" {
+			return "", false
+		}
+		b.WriteString(s)
+	}
+	return b.String(), true
+}
+
+func field(e *Entity, values map[string]string, f string) string {
+	switch f {
+	case "name":
+		return e.Metadata.Name
+	case "namespace":
+		if e.Metadata.Namespace == "" {
+			return "default"
+		}
+		return e.Metadata.Namespace
+	case "kind":
+		return strings.ToLower(e.Kind)
+	}
+	group, key, _ := strings.Cut(f, ".")
+	switch group {
+	case "spec":
+		var v any = e.Spec
+		for k := range strings.SplitSeq(key, ".") {
+			m, _ := v.(map[string]any)
+			v = m[k]
+		}
+		s, _ := v.(string)
+		return s
+	case "labels":
+		return e.Metadata.Labels[key]
+	case "annotations":
+		return e.Metadata.Annotations[key]
+	case Values:
+		return values[key]
+	}
+	return ""
+}

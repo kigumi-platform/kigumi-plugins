@@ -5,7 +5,7 @@ optional: the plugin protocol is plain HTTP, and every SDK only wraps it.
 
 | Directory | Module | Packages |
 |---|---|---|
-| [`go/`](go) | `kigumi.sadman.xyz/kigumi-plugins/sdk/go` | `authz`: ask `permission.v1` whether the user may do something, batched and fail-closed; no provider means permissions are off. `logs`: log the way core reads it. `editurl`: edit link patterns for sources. `entitymatch`: the entity matches of catalog-entity-ui.v1, with `not`. `catalog`: list catalog.v1 entities and cache them, knowing whether the catalog had read every source. `identity`: check the X-Kigumi-Identity token of a request made for a person |
+| [`go/`](go) | `kigumi.sadman.xyz/kigumi-plugins/sdk/go` | `authz`: ask `permission.v1` whether the user may do something, batched and fail-closed; no provider means permissions are off. `logs`: log the way core reads it. `editurl`: edit link patterns for sources. `entitymatch`: the entity matches of catalog-entity-ui.v1, with `not`. `entitytemplate`: field templates such as `{namespace}/{name}`, filled in from an entity. `catalog`: list catalog.v1 entities and cache them, knowing whether the catalog had read every source. `identity`: check the X-Kigumi-Identity token of a request made for a person |
 
 The plugins in this repository use the Go SDK through a `replace` directive in
 their `go.mod`:
@@ -78,6 +78,24 @@ doc.EditURL = p.Expand("catalog/teams/org.yaml", map[string]string{"branch": "ma
 A pattern must be an `http` or `https` URL without credentials, contain
 `{path}`, and have its placeholders after the host. Values keep their slashes
 and are otherwise escaped, so they are safe in the path and in the query.
+
+## `entitytemplate`
+
+```go
+// When the config is read: a template an admin wrote is checked once.
+t, err := entitytemplate.Parse(cfg.Labels["service"])
+if err != nil {
+	return fmt.Errorf("labels.service: %w", err)
+}
+
+// For an entity: ok is false when it has no value for a field of t.
+var e entitytemplate.Entity // as catalog.v1 answers it; embed it in your own type
+v, ok := t.Expand(&e, nil)
+```
+
+`Parse(s, entitytemplate.Values)` also takes `{values.<field>}`, filled from
+the map `Expand` is given. The fields are listed in
+[Expressions](../guides/expressions.md#templates), made from `Fields`.
 
 ## `entitymatch`
 
