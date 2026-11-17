@@ -5,6 +5,7 @@ What you write in config and catalog files that kigumi works out for you, and in
 | Where | What it does | Language |
 |---|---|---|
 | permission-rbac `when` on a RoleBinding or a Policy's rule | decides whether the rule applies | [CEL](#conditions-cel) |
+| catalog-validation a ValidationRule's `spec.expression` | decides whether an entity passes the rule | [CEL](#conditions-cel) |
 | workflow-dagu `labels` in config, a Workflow's `spec.labels` | the labels a run gets, so its entity can find it | [template](#templates) |
 | catalog-dagu `labels` in config | the labels an entity's runs carry | [template](#templates) |
 | a Workflow's `spec.prefill` (workflows) | form fields filled in from the entity the form is opened for | [template](#templates) |
@@ -15,6 +16,8 @@ Which entities something applies to, such as an entity tab's `match` or a Workfl
 ## Conditions (CEL)
 
 A `when` is a [CEL](https://cel.dev) expression that returns a bool, such as `ref(resource.spec.owner, "group") in user.groups`, `ownerDepth >= 0` or `activeDuring("kigumi-system/change-freeze")`, true while that [Schedule](../../kigumi/docs/catalog-entities.md#schedule) is. Its variables, its functions, its cost limit and how a missing field behaves are in [Conditions](../permission-rbac/docs/policies.md#conditions-cel) of the policy reference.
+
+A ValidationRule's `expression` is CEL too, over the one variable `entity`, true when the entity passes, such as `has(entity.spec.environment)`; see [catalog-validation](../catalog-validation/README.md#expressions). The functions the two share, `ref` and `tier`, are one implementation, [`sdk/go/celx`](../sdk/README.md#celx), so they mean the same in both.
 
 ## Templates
 

@@ -1,0 +1,47 @@
+# The platform's validation rules, in kigumi-system, so they apply to every
+# namespace (catalog-validation's globalNamespaces). An entity that breaks
+# one still loads, with a problem; an error would fail kigumi catalog
+# validate in review.
+#
+# services-name-environment is a warning while teams catch up, as a new
+# rule usually starts: payments, ledger and notifications have no
+# environment yet. Make it an error once none are left.
+apiVersion: validation.kigumi/v1
+kind: ValidationRule
+metadata:
+  name: services-name-environment
+  namespace: kigumi-system
+  title: Services name their environment
+  description: Policies such as the change freeze ask a service's tier, which comes from its Environment.
+spec:
+  owner: admins
+  match: {kinds: [component, resource], types: [service, database]}
+  severity: warning
+  expression: >-
+    entity.spec.?lifecycle.orValue("") == "deprecated" || has(entity.spec.environment)
+  message: A deployed service or database names the Environment it runs in, so policies know its tier.
+  field: spec.environment
+---
+apiVersion: validation.kigumi/v1
+kind: ValidationRule
+metadata:
+  name: production-names
+  namespace: kigumi-system
+  title: Nothing in production is named -dev
+spec:
+  owner: admins
+  match: {kinds: [component, resource]}
+  expression: tier(entity) != "production" || !entity.metadata.name.endsWith("-dev")
+  message: Nothing in production is named -dev; rename it, or check its spec.environment.
+---
+apiVersion: validation.kigumi/v1
+kind: ValidationRule
+metadata:
+  name: environments-in-kigumi-system
+  namespace: kigumi-system
+  title: Environments are the platform's
+spec:
+  owner: admins
+  match: {kinds: [environment]}
+  expression: entity.metadata.namespace == "kigumi-system"
+  message: Environments go in kigumi-system, where only admins write, since policies trust their tier.

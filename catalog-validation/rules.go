@@ -1,0 +1,276 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"regexp"
+	"slices"
+	"sort"
+	"strings"
+	"time"
+
+	"cel.dev/cel-go/cel"
+	"cel.dev/cel-go/common/ast"
+
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/celx"
+	catalogspec "kigumi.sadman.xyz/kigumi/spec/catalog"
+)
+
+// Rules are catalog entities of the kind ValidationRule (validation.kigumi),
+// so the platform and teams write them as code, reviewed like any change.
+
+const (
+	ruleKind      = "validationrule.validation.kigumi"
+	rulesTTL      = 10 * time.Second
+	maxKinds      = 20
+	maxExpression = 2000
+	maxMessage    = 300
+	maxProblems   = 50 // what entity-validator.v1 takes for one entity
+)
+
+var (
+	kindRefRE = regexp.MustCompile(`^[a-z][a-z0-9]*(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$`)
+	fieldRE   = regexp.MustCompile(`^[A-Za-z0-9_.\[\]-]{1,200}$`)
+)
+
+// celEnv is every rule's: the entity, ref and tier, as kigumi's other
+// expressions have them.
+var celEnv = mustEnv()
+
+func mustEnv() *cel.Env {
+	env, err := cel.NewEnv(
+		cel.OptionalTypes(),
+		cel.Variable("entity", cel.MapType(cel.StringType, cel.DynType)),
+		celx.Ref(),
+		celx.Tier(),
+	)
+	if err != nil {
+		panic("catalog-validation: building CEL environment: " + err.Error())
+	}
+	return env
+}
+
+// entity is an entity as catalog.v1 answers it: what matching reads, and
+// the whole of it as the rule's expression reads it.
+type entity struct {
+	APIVersion string `json:"apiVersion"`
+	Kind       string `json:"kind"`
+	Metadata   struct {
+		Name      string            `json:"name"`
+		Namespace string            `json:"namespace"`
+		Labels    map[string]string `json:"labels"`
+	} `json:"metadata"`
+	Spec map[string]any `json:"spec"`
+	raw  map[string]any
+}
+
+func readEntity(b json.RawMessage) (*entity, error) {
+	e := &entity{}
+	if err := json.Unmarshal(b, e); err != nil {
+		return nil, err
+	}
+	if err := json.Unmarshal(b, &e.raw); err != nil {
+		return nil, err
+	}
+	return e, nil
+}
+
+func (e *entity) kindRef() string { return catalogspec.KindRefOf(e.APIVersion, e.Kind) }
+
+func (e *entity) ref() string {
+	return e.kindRef() + ":" + e.Metadata.Namespace + "/" + e.Metadata.Name
+}
+
+// rule is a ValidationRule as this plugin applies it.
+type rule struct {
+	ref       string
+	namespace string
+	kinds     []string
+	types     []string
+	spaces    []string // match.namespaces
+	labels    map[string]string
+	severity  string
+	message   string
+	field     string
+	prog      cel.Program
+	usesTier  bool
+}
+
+// ruleSpec is the spec of a ValidationRule.
+type ruleSpec struct {
+	Owner string `json:"owner"`
+	Match struct {
+		Kinds      []string          `json:"kinds"`
+		Types      []string          `json:"types"`
+		Namespaces []string          `json:"namespaces"`
+		Labels     map[string]string `json:"labels"`
+	} `json:"match"`
+	Severity   string `json:"severity"`
+	Expression string `json:"expression"`
+	Message    string `json:"message"`
+	Field      string `json:"field"`
+}
+
+// readRule reads a ValidationRule entity. An error says why the rule is
+// not applied; it is the problem shown on the rule.
+func readRule(e *entity) (*rule, error) {
+	b, _ := json.Marshal(e.Spec)
+	var sp ruleSpec
+	if err := json.Unmarshal(b, &sp); err != nil {
+		return nil, fmt.Errorf("spec: %v", err)
+	}
+	r := &rule{ref: e.ref(), namespace: e.Metadata.Namespace, kinds: sp.Match.Kinds, types: sp.Match.Types,
+		spaces: sp.Match.Namespaces, labels: sp.Match.Labels, severity: sp.Severity, message: strings.TrimSpace(sp.Message), field: sp.Field}
+	if r.severity == "" {
+		r.severity = "error"
+	}
+	switch {
+	case sp.Owner == "":
+		return nil, errors.New("spec.owner: required, so someone answers for the rule")
+	case len(r.kinds) == 0 || len(r.kinds) > maxKinds:
+		return nil, fmt.Errorf("spec.match.kinds: 1 to %d kind refs", maxKinds)
+	case r.severity != "error" && r.severity != "warning":
+		return nil, fmt.Errorf("spec.severity: %q, want error or warning", r.severity)
+	case r.message == "" || len([]rune(r.message)) > maxMessage:
+		return nil, fmt.Errorf("spec.message: 1 to %d characters", maxMessage)
+	case r.field != "" && !fieldRE.MatchString(r.field):
+		return nil, fmt.Errorf("spec.field: %q is not a dotted path, such as spec.environment", r.field)
+	case strings.TrimSpace(sp.Expression) == "" || len(sp.Expression) > maxExpression:
+		return nil, fmt.Errorf("spec.expression: 1 to %d characters", maxExpression)
+	}
+	for _, k := range r.kinds {
+		if !kindRefRE.MatchString(k) {
+			return nil, fmt.Errorf("spec.match.kinds: %q is not a kind ref, such as component or webhook.notify.kigumi", k)
+		}
+	}
+	prog, usesTier, err := compile(sp.Expression)
+	if err != nil {
+		return nil, fmt.Errorf("spec.expression: %v", err)
+	}
+	r.prog, r.usesTier = prog, usesTier
+	return r, nil
+}
+
+// compile compiles an expression, which must give a bool, and says whether
+// it calls tier.
+func compile(src string) (cel.Program, bool, error) {
+	checked, iss := celEnv.Compile(src)
+	if iss != nil && iss.Err() != nil {
+		return nil, false, iss.Err()
+	}
+	if t := checked.OutputType(); !t.IsAssignableType(cel.BoolType) && !t.IsAssignableType(cel.DynType) {
+		return nil, false, fmt.Errorf("must give a bool, not %s", t)
+	}
+	usesTier := false
+	ast.PreOrderVisit(checked.NativeRep().Expr(), ast.NewExprVisitor(func(e ast.Expr) {
+		usesTier = usesTier || e.Kind() == ast.CallKind && e.AsCall().FunctionName() == celx.TierFn
+	}))
+	prog, err := celEnv.Program(checked, cel.CostLimit(celx.CostLimit))
+	return prog, usesTier, err
+}
+
+// applies reports whether r checks e, whose kind ref is kref. A rule
+// applies to its own namespace, or to every one when global.
+func (r *rule) applies(e *entity, kref string, global bool) bool {
+	if !slices.Contains(r.kinds, kref) || !global && e.Metadata.Namespace != r.namespace {
+		return false
+	}
+	if len(r.spaces) > 0 && !slices.Contains(r.spaces, e.Metadata.Namespace) {
+		return false
+	}
+	if t, _ := e.Spec["type"].(string); len(r.types) > 0 && !slices.ContainsFunc(r.types, func(w string) bool { return strings.EqualFold(w, t) }) {
+		return false
+	}
+	for k, v := range r.labels {
+		if got, ok := e.Metadata.Labels[k]; !ok || v != "*" && v != got {
+			return false
+		}
+	}
+	return true
+}
+
+// check evaluates r on e: whether it passes, or why it could not be told.
+func (r *rule) check(e *entity, envTier func(string) (string, error)) (bool, error) {
+	vars, err := cel.FunctionVars(map[string]any{"entity": e.raw},
+		map[string]cel.LateBoundFunction{celx.TierFn: celx.TierBinding(envTier)})
+	if err != nil {
+		return false, err
+	}
+	out, _, err := r.prog.Eval(vars)
+	if err != nil {
+		return false, err
+	}
+	ok, isBool := out.Value().(bool)
+	if !isBool {
+		return false, errors.New("the expression did not give a bool")
+	}
+	return ok, nil
+}
+
+// ruleSet is the catalog's rules that can be applied, and the kinds they
+// check.
+type ruleSet struct {
+	rules    []*rule
+	kinds    []string
+	usesTier bool
+}
+
+// fetchRules reads every ValidationRule the catalog has, in every
+// namespace, as the plugin. A rule that cannot be applied is left out:
+// validating it says why.
+func (s *server) fetchRules(ctx context.Context) (*ruleSet, bool, error) {
+	rs := &ruleSet{}
+	complete, err := s.catalog.List(ctx, catalog.Query{Kind: ruleKind}, "", func(b json.RawMessage) {
+		e, err := readEntity(b)
+		if err != nil {
+			slog.Warn("ignoring a validation rule", "err", err)
+			return
+		}
+		r, err := readRule(e)
+		if err != nil {
+			slog.Warn("ignoring a validation rule", "ref", e.ref(), "err", err)
+			return
+		}
+		rs.rules = append(rs.rules, r)
+		rs.usesTier = rs.usesTier || r.usesTier
+		for _, k := range r.kinds {
+			if !slices.Contains(rs.kinds, k) {
+				rs.kinds = append(rs.kinds, k)
+			}
+		}
+	})
+	if errors.Is(err, catalog.ErrNoCatalog) {
+		return nil, false, err
+	}
+	sort.Slice(rs.rules, func(i, j int) bool { return rs.rules[i].ref < rs.rules[j].ref })
+	sort.Strings(rs.kinds)
+	return rs, complete, err
+}
+
+// envSet is the catalog's Environments by ref: each one's tier, or why it
+// has none that can be used.
+type envSet map[string]envEntry
+
+type envEntry struct {
+	tier string
+	err  error
+}
+
+func (s *server) fetchEnvironments(ctx context.Context) (envSet, bool, error) {
+	set := envSet{}
+	complete, err := s.catalog.List(ctx, catalog.Query{Kind: "environment"}, "", func(b json.RawMessage) {
+		if e, err := readEntity(b); err == nil {
+			set[e.ref()] = envOf(e)
+		}
+	})
+	return set, complete, err
+}
+
+func envOf(e *entity) envEntry {
+	t, _ := e.Spec["tier"].(string)
+	return envEntry{t, celx.CheckTier(t)}
+}

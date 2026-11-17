@@ -1,0 +1,74 @@
+$schema: https://json-schema.org/draft/2020-12/schema
+x-kind: ValidationRule
+x-api-version: validation.kigumi/v1
+title: ValidationRule spec
+description: >
+  A check every entity it matches must pass, written as a CEL expression:
+  a naming pattern, a field a kind must have, the tiers a team may use. An
+  entity that fails it still loads, with a problem: an error fails
+  kigumi catalog validate, so the change does not merge; a warning only
+  shows. A rule in one of catalog-validation's globalNamespaces applies to
+  every namespace; any other applies to its own only. Read by
+  catalog-validation; the catalog loads it with extraKindSchemas.
+type: object
+additionalProperties: false
+required: [owner, match, expression, message]
+properties:
+  owner:
+    description: Who answers for the rule, a group or a user (`user:<name>`).
+    type: string
+    minLength: 1
+    x-default-kind: group
+    x-allowed-kinds: [group, user]
+    x-relation: ownedBy
+    x-inverse-relation: ownerOf
+  match:
+    description: >
+      The entities it checks: every field given must hold, a field holding
+      when any of its values does.
+    type: object
+    additionalProperties: false
+    required: [kinds]
+    properties:
+      kinds:
+        description: >
+          Kinds, as kind refs: `component`, `environment`, or another
+          group's with its group, such as `webhook.notify.kigumi`.
+        type: array
+        minItems: 1
+        maxItems: 20
+        items: { type: string, pattern: "^[a-z][a-z0-9]*(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$" }
+      types:
+        description: Values of `spec.type`, in any case.
+        type: array
+        minItems: 1
+        items: { type: string, minLength: 1 }
+      namespaces:
+        description: Namespaces, within those the rule applies to.
+        type: array
+        minItems: 1
+        items: { type: string, minLength: 1 }
+      labels:
+        description: Labels the entity must have, `"*"` for any value.
+        type: object
+        minProperties: 1
+        additionalProperties: { type: string }
+  severity:
+    description: "`error`, the default, fails kigumi catalog validate; `warning` only shows."
+    enum: [error, warning]
+  expression:
+    description: >
+      A CEL expression over `entity`, the entity as catalog.v1 answers it,
+      true when the entity passes. It may call `ref` and `tier`.
+    type: string
+    minLength: 1
+    maxLength: 2000
+  message:
+    description: What is wrong and how to fix it, shown on each entity that fails.
+    type: string
+    minLength: 1
+    maxLength: 300
+  field:
+    description: The field the problem is about, as a dotted path such as `spec.environment`.
+    type: string
+    pattern: "^[A-Za-z0-9_.\\[\\]-]{1,200}$"

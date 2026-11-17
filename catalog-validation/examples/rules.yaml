@@ -1,0 +1,38 @@
+# Rules a platform team might start with, in its global namespace
+# (globalNamespaces: [kigumi-system]). Each is a check every entity it
+# matches must pass; one that fails still loads, with a problem.
+apiVersion: validation.kigumi/v1
+kind: ValidationRule
+metadata:
+  name: services-name-environment
+  namespace: kigumi-system
+  description: Policies such as a change freeze ask a service's tier, which comes from its Environment.
+spec:
+  owner: admins
+  match: {kinds: [component, resource], types: [service, database]}
+  expression: has(entity.spec.environment)
+  message: A deployed service or database must name the Environment it runs in.
+  field: spec.environment
+---
+apiVersion: validation.kigumi/v1
+kind: ValidationRule
+metadata:
+  name: production-names
+  namespace: kigumi-system
+spec:
+  owner: admins
+  match: {kinds: [component, resource]}
+  severity: warning
+  expression: tier(entity) != "production" || !entity.metadata.name.endsWith("-dev")
+  message: Nothing in production is named -dev; rename it, or check its spec.environment.
+---
+apiVersion: validation.kigumi/v1
+kind: ValidationRule
+metadata:
+  name: environments-owned-by-platform
+  namespace: kigumi-system
+spec:
+  owner: admins
+  match: {kinds: [environment]}
+  expression: entity.metadata.namespace == "kigumi-system"
+  message: Environments go in kigumi-system, where only the platform's owners write, since policies trust their tier.

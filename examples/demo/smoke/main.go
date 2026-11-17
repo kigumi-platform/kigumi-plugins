@@ -43,6 +43,7 @@ func main() {
 		browse(u, u == alice)
 	}
 	startRun(bob)
+	validationRules(alice)
 	guestOnly(guest)
 	sessions(alice, bob, guest)
 	apiTokens(alice, bob, guest)
@@ -706,6 +707,21 @@ func runDetail(u *user, ref string, x run) {
 		u.get("/api/catalog-dagu/step-outputs?" + r + s)
 	}
 	u.get("/api/catalog-dagu/run?ref="+q(ref)+"&dag="+q(x.DAG)+"&id=nope", http.StatusNotFound)
+}
+
+// validationRules waits for catalog-validation's warning on a service with
+// no environment: the rule is catalog code, which the catalog applies
+// through entity-validator.v1, and shows with its problems.
+func validationRules(u *user) {
+	const path, want = "/api/_cap/catalog.v1/problems", "ValidationRule kigumi-system/services-name-environment"
+	deadline := time.Now().Add(90 * time.Second)
+	for !bytes.Contains(u.get(path), []byte(want)) {
+		if time.Now().After(deadline) {
+			fail(u, http.MethodGet, path, "no problem from "+want+" in 90 seconds")
+			return
+		}
+		time.Sleep(2 * time.Second)
+	}
 }
 
 // startRun starts Restart a service on receipts-dev as bob, which goes

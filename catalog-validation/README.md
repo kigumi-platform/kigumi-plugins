@@ -1,0 +1,139 @@
+# catalog-validation
+
+Checks catalog entities against rules the platform and teams write as code:
+a field a kind must have, a naming pattern, the tiers a namespace may use. A
+rule is a `ValidationRule` entity with a [CEL](https://cel.dev) expression,
+reviewed like any other change. The plugin provides `entity-validator.v1`,
+so the catalog shows each broken rule as a problem on the entity, and
+`kigumi catalog validate --server` fails the change before it merges.
+
+## What it does and does not do
+
+- **It never blocks.** An entity that breaks a rule still loads, with a
+  problem. An `error` fails `kigumi catalog validate`, so a pipeline that
+  runs it keeps the change from merging; a `warning` only shows.
+- **It checks entities, not people.** Who may do what is
+  [permission-rbac](../permission-rbac/README.md)'s: a policy decides when
+  someone acts, a rule decides what a correct entity looks like before
+  anyone acts on it. Policies trust what rules keep correct, such as a
+  freeze that asks an entity's `tier()`, which is only as good as its
+  `spec.environment`.
+- **Rules are the catalog's.** The plugin's configuration only says which
+  namespaces' rules apply everywhere.
+
+## Quick start
+
+```yaml
+plugins:
+  - name: catalog
+    config:
+      extraKindSchemas: [../catalog-validation/schemas]   # ValidationRule
+  - name: catalog-validation
+    run: ./catalog-validation/bin/catalog-validation
+    requires: [catalog.v1]
+    config:
+      globalNamespaces: [kigumi-system]   # only the platform's owners write here
+```
+
+```yaml
+apiVersion: validation.kigumi/v1
+kind: ValidationRule
+metadata:
+  name: services-name-environment
+  namespace: kigumi-system
+  description: Policies ask a service's tier, which comes from its Environment.
+spec:
+  owner: admins
+  match: {kinds: [component, resource], types: [service, database]}
+  expression: has(entity.spec.environment)
+  message: A deployed service or database must name the Environment it runs in.
+  field: spec.environment
+```
+
+## ValidationRule
+
+| Field | Description |
+|---|---|
+| `spec.owner` | Who answers for the rule, a group or a user (`user:<name>`). Required. |
+| `spec.match` | The entities it checks: every field given must hold, a field holding when any of its values does. Required. |
+| `spec.match.kinds` | Kinds, as kind refs: `component`, `environment`, or another group's with its group, such as `webhook.notify.kigumi`. 1 to 20. Required. |
+| `spec.match.types` | Values of `spec.type`, in any case. |
+| `spec.match.namespaces` | Namespaces, within those the rule applies to. |
+| `spec.match.labels` | Labels the entity must have, `"*"` for any value. |
+| `spec.severity` | `error`, the default, fails `kigumi catalog validate`; `warning` only shows. |
+| `spec.expression` | A CEL expression, true when the entity passes. Up to 2000 characters. Required. |
+| `spec.message` | What is wrong and how to fix it, shown on each entity that fails, followed by the rule's name. Up to 300 characters. Required. |
+| `spec.field` | The field the problem is about, as a dotted path such as `spec.environment`. |
+
+A rule applies to the entities in its own namespace. A rule in one of
+`globalNamespaces` applies to every namespace: put the platform's rules
+there and let only the platform's owners write it, as permission-rbac's
+policies. So a team can hold itself to a convention of its own, but never
+another team. A team's rule that names other namespaces in
+`match.namespaces` gets a warning, since it never checks them.
+
+A rule that cannot be applied, such as one whose expression does not
+compile, has a problem saying why, and checks nothing until it is fixed.
+
+## Expressions
+
+The expression has one variable, `entity`: the entity as catalog.v1 answers
+it, refs full and relations included. It has the functions kigumi's other
+expressions have (see [Expressions](../guides/expressions.md)), the same as
+in permission-rbac's policies, from [`sdk/go/celx`](../sdk/README.md#celx):
+
+- `ref(s, defaultKind)` normalizes an entity ref as catalog.v1 does.
+- `tier(e)` is the tier of an entity, `production`, `staging`, `testing`,
+  `development` or `other`: an Environment's own, else that of the
+  Environment its `spec.environment` names, else `""`. `tier(s)` is that of
+  the Environment a ref names.
+
+Optional types are on. Reading a field that is not there is an error, not
+`null`: write `has(entity.spec.environment)` or
+`entity.spec.?environment.orValue("")`. A rule that cannot tell, because
+its expression errors or gives no bool, fails the entity with why, so a
+gap is seen rather than passed. Evaluation is limited to a cost of 10000.
+
+```cel
+// Names in production end in -prod.
+tier(entity) != "production" || entity.metadata.name.endsWith("-prod")
+
+// This namespace deploys to staging and development only.
+tier(entity) in ["", "staging", "development"]
+
+// Every service says who pays for it.
+has(entity.metadata.labels) && "cost-center" in entity.metadata.labels
+```
+
+The catalog's Environments are read only while a rule calls `tier`. While
+checking a change (`kigumi catalog validate --server`), the Environments in
+the change count over the catalog's, so a change that adds an Environment
+and what runs in it checks as one; an Environment neither has is a
+warning there, since it may come in another change, and an error once
+loaded.
+
+## When rules apply
+
+The plugin reads the rules from the catalog at most every 10 seconds, and
+the catalog asks its validators again whenever it loads and every minute,
+so a merged rule shows on the entities it fails within a minute. Until the
+catalog has once listed every rule, the plugin answers `503`: checking
+without a rule that is still loading would pass what it fails. The catalog
+shows that as a problem, and asks again.
+
+A changed rule applies once it is in the catalog: checking a change runs the
+catalog's rules on it, and checks the changed rule itself, not yet what it
+would say of the rest.
+
+## Configuration
+
+| Key | Default | Description |
+|---|---|---|
+| `globalNamespaces` | none | Namespaces whose rules apply to every namespace, such as `kigumi-system`. Let only the platform's owners write there. A rule anywhere else applies to its own namespace only. |
+
+## Development
+
+```sh
+make build   # bin/catalog-validation and bin/plugin.yml
+make test
+```
