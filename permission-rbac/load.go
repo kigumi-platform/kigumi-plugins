@@ -201,6 +201,12 @@ type loader struct {
 	// fullTree is the last group hierarchy from a complete catalog answer,
 	// kept while the catalog answers incompletely; nil before one.
 	fullTree groupTree
+	// needSchedules, lastSchedules and fullSchedules are the same for the
+	// catalog's Schedules, which activeDuring reads.
+	needSchedules bool
+	lastSchedules string
+	fullSchedules scheduleSet
+	fullSchedKey  string
 
 	snap atomic.Pointer[snapshot]
 }
@@ -279,6 +285,33 @@ func (l *loader) groups(ctx context.Context) (tree groupTree, probs []Problem, k
 		return nil, []Problem{{Source: groupsSource, Message: msg}}, "error: " + msg
 	}
 	return tree, nil, tree.hash()
+}
+
+// schedules fetches the catalog's Schedules, as groups fetches the
+// hierarchy: an incomplete answer keeps the last complete one, and when they
+// are unavailable the set is nil, so activeDuring errors and the problem
+// says what that means.
+func (l *loader) schedules(ctx context.Context) (set scheduleSet, probs []Problem, key string) {
+	err := errors.New("no catalog.v1 client (KIGUMI_CORE unset)")
+	complete := false
+	if l.core != nil {
+		set, key, complete, err = l.core.schedules(ctx)
+	}
+	if err == nil && !complete {
+		if l.fullSchedules != nil {
+			msg := "the catalog has not read every source again yet; keeping the Schedules last read"
+			return l.fullSchedules, []Problem{{Source: schedulesSource, Message: msg}}, "incomplete: " + l.fullSchedKey
+		}
+		set, err = nil, errors.New("the catalog has not read every source yet")
+	}
+	if err == nil {
+		l.fullSchedules, l.fullSchedKey = set, key
+	}
+	if err != nil {
+		msg := "Schedules unavailable; activeDuring is an error, so deny rules that call it deny and allow rules that call it grant nothing: " + err.Error()
+		return nil, []Problem{{Source: schedulesSource, Message: msg}}, "error: " + msg
+	}
+	return set, nil, key
 }
 
 func sameScans(a, b [][]fileInfo) bool {
@@ -388,6 +421,20 @@ func (l *loader) Reload(ctx context.Context) bool {
 		}
 		changed = changed || groupKey != l.lastGroups
 	}
+	var scheds scheduleSet
+	var schedProbs []Problem
+	schedKey, fetchedScheds := "", false
+	fetchScheds := func() bool {
+		fetchedScheds = true
+		scheds, schedProbs, schedKey = l.schedules(ctx)
+		return ctx.Err() == nil
+	}
+	if l.needSchedules {
+		if !fetchScheds() {
+			return false // superseded
+		}
+		changed = changed || schedKey != l.lastSchedules
+	}
 	if !changed {
 		return false
 	}
@@ -410,12 +457,24 @@ func (l *loader) Reload(ctx context.Context) bool {
 		tree, groupProbs, groupKey = nil, nil, "" // fetched for the previous set only
 	}
 	l.lastGroups = groupKey
-	probs = append(probs, groupProbs...)
-	sortProblems(probs)
-	if len(probs) > len(groupProbs) {
+	l.needSchedules = set.needsSchedules()
+	if l.needSchedules && !fetchedScheds && !fetchScheds() {
+		return false // superseded
+	}
+	if !l.needSchedules {
+		scheds, schedProbs, schedKey = nil, nil, ""
+	}
+	l.lastSchedules = schedKey
+	// Problems of what the catalog has now do not reject the documents.
+	soft := append(groupProbs, schedProbs...)
+	if len(probs) > 0 {
+		probs = append(probs, soft...)
+		sortProblems(probs)
 		l.fail(probs)
 		return true
 	}
+	probs = append(soft, set.useSchedules(scheds)...)
+	sortProblems(probs)
 	set.expandInherited(tree)
 	old := l.load()
 	l.logNew(old, probs)

@@ -14,7 +14,7 @@ Which entities something applies to, such as an entity tab's `match` or a Workfl
 
 ## Conditions (CEL)
 
-A `when` is a [CEL](https://cel.dev) expression that returns a bool, such as `ref(resource.spec.owner, "group") in user.groups` or `ownerDepth >= 0`. Its variables, its functions, its cost limit and how a missing field behaves are in [Conditions](../permission-rbac/docs/policies.md#conditions-cel) of the policy reference.
+A `when` is a [CEL](https://cel.dev) expression that returns a bool, such as `ref(resource.spec.owner, "group") in user.groups`, `ownerDepth >= 0` or `activeDuring("kigumi-system/change-freeze")`, true while that [Schedule](../../kigumi/docs/catalog-entities.md#schedule) is. Its variables, its functions, its cost limit and how a missing field behaves are in [Conditions](../permission-rbac/docs/policies.md#conditions-cel) of the policy reference.
 
 ## Templates
 

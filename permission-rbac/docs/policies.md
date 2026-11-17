@@ -227,12 +227,46 @@ Variables:
 | `permission` | the permission being checked |
 | `resource` | the resource attributes map (`{}` with no resource or no attributes) |
 | `resourceType`, `resourceRef` | strings, `""` without a resource |
+| `now` | the time of the check, a timestamp: `now < timestamp("2027-01-31T00:00:00Z")` grants until then |
 | `ownerDepth` | how far below the caller the resource's owner (`spec.owner`, a group unless it names another kind) is: `0` when the owner is the caller or one of their groups, `n` when it is a group `n` levels below one of their groups, `-1` when neither or without an owner |
 
 `ref(s, defaultKind)` normalizes an entity ref the way catalog.v1 does:
 `ref("team-a", "group")` and `ref("group:team-a", "group")` give
 `group:default/team-a`; a full ref gets a lowercased kind; empty input gives `""`.
 Example: `ref(resource.spec.owner, "group") in user.groups`.
+
+`activeDuring(s)` is true while the [Schedule](../../../kigumi/docs/catalog-entities.md#schedule)
+`s` names is active: inside one of its intervals or periods, in its time zone.
+`s` is a ref as `ref` reads it, with kind `schedule`: `activeDuring("change-freeze")`
+reads `schedule:default/change-freeze`. A Schedule the catalog does not have,
+or cannot read, is an error, and so is any Schedule while the catalog's
+Schedules are unavailable; as with every error, a deny rule then denies and an
+allow rule grants nothing. A Schedule named as a literal that the catalog does
+not have is also a problem when the policies load. The Schedules are read only
+while a condition calls `activeDuring`, on each poll, so a change to one
+applies within a poll.
+
+```yaml
+# No production workflow runs during a change freeze, except by release managers.
+apiVersion: rbac.kigumi/v1
+kind: Policy
+metadata: {name: change-freeze}
+spec:
+  rules:
+    - effect: deny
+      subjects: ["*"]
+      permissions: [workflow.run.start]
+      resources: {types: [catalog-entity]}
+      when: >-
+        activeDuring("kigumi-system/change-freeze")
+        && resource.?metadata.?labels[?"env"].orValue("") == "prod"
+        && !("group:default/release-managers" in user.groups)
+```
+
+Whoever can change a Schedule changes when such a rule applies: name
+Schedules from a namespace only the policy's authors write, such as
+`kigumi-system`, not a team's own. Each Schedule is also on the calendar, so
+everyone sees the freeze coming.
 
 `ownerDepth` follows the group hierarchy (`childOf` relations), as
 `inheritDepth` does, so a department sees what its teams own:

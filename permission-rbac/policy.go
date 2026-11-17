@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"cel.dev/cel-go/cel"
 	"gopkg.in/yaml.v3"
@@ -96,6 +97,14 @@ type PolicySet struct {
 	// expandInherited.
 	usesOwner bool
 	parents   map[string][]string
+	// usesSchedules is whether a condition calls activeDuring, which needs
+	// the catalog's Schedules; scheduleRefs are those conditions name as
+	// literals, and schedules is what the catalog has, set by useSchedules.
+	usesSchedules bool
+	scheduleRefs  []scheduleRef
+	schedules     scheduleSet
+	// clock is the time of a check; time.Now when nil.
+	clock func() time.Time
 }
 
 var (
@@ -193,8 +202,12 @@ func Build(docs []any) (*PolicySet, []Problem) {
 		if strings.TrimSpace(src) == "" {
 			return nil
 		}
-		prog, usesOwner, err := compileWhen(src)
-		set.usesOwner = set.usesOwner || usesOwner
+		prog, uses, err := compileWhen(src)
+		set.usesOwner = set.usesOwner || uses.owner
+		set.usesSchedules = set.usesSchedules || uses.schedules
+		for _, r := range uses.refs {
+			set.scheduleRefs = append(set.scheduleRefs, scheduleRef{r, Problem{Source: m.Source, Line: line, Message: what}})
+		}
 		if err != nil {
 			probs = append(probs, Problem{m.Source, line, fmt.Sprintf("%s: invalid when: %v", what, err)})
 		}

@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"cel.dev/cel-go/cel"
+	"cel.dev/cel-go/common/ast"
 	"cel.dev/cel-go/common/types"
 	"cel.dev/cel-go/common/types/ref"
 )
@@ -27,6 +28,10 @@ func mustEnv() *cel.Env {
 		cel.Variable("resourceType", cel.StringType),
 		cel.Variable("resourceRef", cel.StringType),
 		cel.Variable(ownerDepthVar, cel.IntType),
+		cel.Variable("now", cel.TimestampType),
+		// Bound for each check, to the set's Schedules and the check's now.
+		cel.Function(activeDuringFn,
+			cel.Overload("activeDuring_string", []*cel.Type{cel.StringType}, cel.BoolType, cel.LateFunctionBinding())),
 		cel.Function("ref",
 			cel.Overload("ref_string_string", []*cel.Type{cel.StringType, cel.StringType}, cel.StringType,
 				cel.BinaryBinding(func(s, kind ref.Val) ref.Val {
@@ -43,22 +48,46 @@ func mustEnv() *cel.Env {
 // the resource's owner is; see PolicySet.ownerDepth.
 const ownerDepthVar = "ownerDepth"
 
-// compileWhen compiles a condition, and says whether it uses ownerDepth.
+// activeDuringFn is the condition function saying whether a Schedule is
+// active now; see PolicySet.activeDuring.
+const activeDuringFn = "activeDuring"
+
+// condUses is what a condition needs beyond the check: the group hierarchy
+// for ownerDepth, the catalog's Schedules for activeDuring, and the refs of
+// the Schedules it names as literals, which can be checked when it loads.
+type condUses struct {
+	owner     bool
+	schedules bool
+	refs      []string
+}
+
+// compileWhen compiles a condition, and says what it uses.
 // The result type must be bool (or dyn, which is checked at evaluation time).
-func compileWhen(src string) (cel.Program, bool, error) {
-	ast, iss := celEnv.Compile(src)
+func compileWhen(src string) (cel.Program, condUses, error) {
+	var uses condUses
+	checked, iss := celEnv.Compile(src)
 	if iss != nil && iss.Err() != nil {
-		return nil, false, iss.Err()
+		return nil, uses, iss.Err()
 	}
-	if t := ast.OutputType(); !t.IsAssignableType(cel.BoolType) && !t.IsAssignableType(cel.DynType) {
-		return nil, false, fmt.Errorf("condition must evaluate to bool, got %s", t)
+	if t := checked.OutputType(); !t.IsAssignableType(cel.BoolType) && !t.IsAssignableType(cel.DynType) {
+		return nil, uses, fmt.Errorf("condition must evaluate to bool, got %s", t)
 	}
-	usesOwner := false
-	for _, r := range ast.NativeRep().ReferenceMap() {
-		usesOwner = usesOwner || r.Name == ownerDepthVar
+	for _, r := range checked.NativeRep().ReferenceMap() {
+		uses.owner = uses.owner || r.Name == ownerDepthVar
 	}
-	prog, err := celEnv.Program(ast, cel.CostLimit(celCostLimit))
-	return prog, usesOwner, err
+	ast.PreOrderVisit(checked.NativeRep().Expr(), ast.NewExprVisitor(func(e ast.Expr) {
+		if e.Kind() != ast.CallKind || e.AsCall().FunctionName() != activeDuringFn {
+			return
+		}
+		uses.schedules = true
+		if args := e.AsCall().Args(); len(args) == 1 && args[0].Kind() == ast.LiteralKind {
+			if s, ok := args[0].AsLiteral().(types.String); ok {
+				uses.refs = append(uses.refs, string(s))
+			}
+		}
+	}))
+	prog, err := celEnv.Program(checked, cel.CostLimit(celCostLimit))
+	return prog, uses, err
 }
 
 // NormalizeRef normalizes an entity ref like catalog.v1: the kind is lowercased,
@@ -118,7 +147,8 @@ func (ps *PolicySet) evalWhen(prog cel.Program, id Identity, c Check) (bool, err
 			attrs = c.Resource.Attributes
 		}
 	}
-	out, _, err := prog.Eval(map[string]any{
+	now := ps.now()
+	act, err := cel.FunctionVars(map[string]any{
 		"user": map[string]any{
 			"sub": id.Sub, "groups": groups, "guest": id.Guest, "name": id.Name, "email": id.Email,
 		},
@@ -126,9 +156,22 @@ func (ps *PolicySet) evalWhen(prog cel.Program, id Identity, c Check) (bool, err
 		"permission":   c.Permission,
 		"resourceType": rtype,
 		"resourceRef":  rref,
+		"now":          now,
 		// Worked out only when a condition reads it.
 		ownerDepthVar: func() any { return ps.ownerDepth(id, attrs) },
+	}, map[string]cel.LateBoundFunction{
+		activeDuringFn: func(_ string, args ...ref.Val) ref.Val {
+			active, err := ps.activeDuring(string(args[0].(types.String)), now)
+			if err != nil {
+				return types.NewErr("%s", err.Error())
+			}
+			return types.Bool(active)
+		},
 	})
+	if err != nil {
+		return false, err
+	}
+	out, _, err := prog.Eval(act)
 	if err != nil {
 		return false, err
 	}
