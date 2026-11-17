@@ -155,18 +155,18 @@ plugins:
           - name: resources
             match: { kinds: [resource] }
             cards: [{ ref: catalog/metadata, width: medium }, { ref: catalog/related, width: medium }]
-        tones:                           # environments by label, then lifecycles
-          - name: prod
-            match: { labels: { env: prod } }
+        tones:                           # environments by tier, then lifecycles
+          - name: production
+            match: { tiers: [production] }
             tone: danger
             bar: true
-            badge: "env: prod"
+            badge: "env: production"
             banner: Production environment. Make changes with care.
-          - name: dev
-            match: { labels: { env: dev } }
+          - name: development
+            match: { tiers: [development] }
             tone: ok
             bar: true
-            badge: "env: dev"
+            badge: "env: development"
           - name: deprecated
             match: { lifecycles: [deprecated] }
             tone: warning
@@ -205,7 +205,6 @@ plugins:
       match: {kinds: [component, workflow]}
       labels:                     # the Dagu labels an entity's runs carry
         service: "{name}"
-        env: "{labels.env}"
       kindLabels:                 # a Workflow's runs carry its name instead
         workflow:
           workflow: "{name}"
@@ -219,7 +218,6 @@ plugins:
         workflow: "{name}"
       entityLabels:               # catalog-dagu's labels: a run with them links to that entity
         service: "{name}"
-        env: "{labels.env}"
 
   - name: workflows              # the Workflows page: form, review, start
     run: ../../workflows/bin/workflows

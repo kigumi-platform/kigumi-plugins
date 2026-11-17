@@ -714,7 +714,7 @@ func runDetail(u *user, ref string, x run) {
 func startRun(u *user) {
 	const ref = "component:default/receipts-dev"
 	path := "/api/workflows/workflows/default/restart-service/runs"
-	u.postJSON(path, map[string]any{"id": runID(), "values": map[string]string{"SERVICE": "receipts-dev", "ENV": "staging"}}, http.StatusUnprocessableEntity)
+	u.postJSON(path, map[string]any{"id": runID(), "values": map[string]string{"SERVICE": "receipts-dev", "REASON": strings.Repeat("x", 101)}}, http.StatusUnprocessableEntity)
 	u.do(http.MethodPost, path, "text/plain", strings.NewReader("{}"), http.StatusUnsupportedMediaType)
 	u.postJSON("/api/workflows/workflows/default/nope/runs", map[string]any{"id": runID(), "values": map[string]string{}}, http.StatusNotFound)
 
@@ -722,7 +722,7 @@ func startRun(u *user) {
 		ID string `json:"id"`
 	}
 	start := map[string]any{"id": runID(), "entity": ref, "values": map[string]string{
-		"SERVICE": "receipts-dev", "ENV": "dev", "REASON": "make smoke",
+		"SERVICE": "receipts-dev", "REASON": "make smoke", // ENVIRONMENT is filled from the entity
 	}}
 	b := u.postJSON(path, start, http.StatusCreated)
 	if b == nil || json.Unmarshal(b, &started) != nil || started.ID == "" {

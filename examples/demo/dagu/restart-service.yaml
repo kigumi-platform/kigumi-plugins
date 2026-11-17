@@ -7,12 +7,11 @@ params:
     title: Service
     default: receipts
     required: true
-  - name: ENV
+  - name: ENVIRONMENT
     type: string
     title: Environment
-    enum: [dev, prod]
-    default: prod
-    required: true
+    description: The Environment it runs in, filled from the service's catalog entity.
+    max_length: 200
   - name: REASON
     type: string
     title: Reason
@@ -22,7 +21,7 @@ steps:
   - name: restart
     description: Restart each replica
     script: |
-      echo "restarting ${SERVICE} in ${ENV}: ${REASON:-no reason given}"
+      echo "restarting ${SERVICE} in ${ENVIRONMENT:-every environment}: ${REASON:-no reason given}"
       for i in 1 2 3; do
         echo "replica ${i}/3 ready"
         sleep 0.5

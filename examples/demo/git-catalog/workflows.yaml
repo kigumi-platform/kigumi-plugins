@@ -13,7 +13,7 @@ spec:
   workflow: create-service
   labels:
     service: "{values.NAME}"
-    env: "{values.ENV}"
+    environment: "kigumi-system/{values.ENV}"   # an Environment ref, for policies to ask its tier
   steps:
     - {title: Service, fields: [NAME, LANGUAGE]}
     - {title: Deploy, fields: [ENV, REPLICAS, PUBLIC]}
@@ -34,10 +34,9 @@ spec:
     - {kinds: [component], types: [service]}
   prefill:
     SERVICE: "{name}"
-    ENV: "{labels.env}"
+    ENVIRONMENT: "{spec.environment}"
   labels:
     service: "{values.SERVICE}"
-    env: "{values.ENV}"
 ---
 # Runs on Dagu's schedule too, and fails now and then: dev hears of its
 # failures and recoveries (kigumi/notify-on), and whoever starts it here of

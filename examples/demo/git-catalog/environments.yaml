@@ -1,18 +1,50 @@
-# The receipts service and its database, each deployed to production
-# (env: prod) and development (env: dev), and a deprecated service, so the
-# demo's entity tones colour them (see the catalog's entityPage in
-# kigumi.yml).
+# Where software runs: production, staging and development, each with its
+# tier. They are in kigumi-system, which only admins write, since policies
+# such as the change freeze ask by tier. The receipts service and its
+# database are each deployed to production and development, so the demo's
+# entity tones colour them by tier (see the catalog's entityPage in
+# kigumi.yml), and invoices, deprecated, runs nowhere in particular.
+apiVersion: kigumi/v1
+kind: Environment
+metadata:
+  name: prod
+  namespace: kigumi-system
+  title: Production
+spec:
+  owner: group:default/admins
+  tier: production
+---
+apiVersion: kigumi/v1
+kind: Environment
+metadata:
+  name: staging
+  namespace: kigumi-system
+  title: Staging
+spec:
+  owner: group:default/admins
+  tier: staging
+---
+apiVersion: kigumi/v1
+kind: Environment
+metadata:
+  name: dev
+  namespace: kigumi-system
+  title: Development
+spec:
+  owner: group:default/admins
+  tier: development
+---
 apiVersion: kigumi/v1
 kind: Component
 metadata:
   name: receipts
   description: Stores payment receipts, in production
-  labels: {env: prod}
 spec:
   type: service
   lifecycle: production
   owner: dev
   system: billing
+  environment: kigumi-system/prod
   dependsOn: [resource:receipts-db]
 ---
 apiVersion: kigumi/v1
@@ -20,12 +52,12 @@ kind: Component
 metadata:
   name: receipts-dev
   description: Stores payment receipts, the development deployment
-  labels: {env: dev}
 spec:
   type: service
   lifecycle: experimental
   owner: dev
   system: billing
+  environment: kigumi-system/dev
   dependsOn: [resource:receipts-db-dev]
 ---
 apiVersion: kigumi/v1
@@ -33,22 +65,22 @@ kind: Resource
 metadata:
   name: receipts-db
   description: Receipts PostgreSQL database
-  labels: {env: prod}
 spec:
   type: database
   owner: dev
   system: billing
+  environment: kigumi-system/prod
 ---
 apiVersion: kigumi/v1
 kind: Resource
 metadata:
   name: receipts-db-dev
   description: Receipts PostgreSQL database for development
-  labels: {env: dev}
 spec:
   type: database
   owner: dev
   system: billing
+  environment: kigumi-system/dev
 ---
 apiVersion: kigumi/v1
 kind: Component

@@ -268,12 +268,13 @@ func demoEntity(t *testing.T, file, name string) map[string]any {
 }
 
 // The demo's change freeze stops dev from production runs from December 20
-// to January 5, Tokyo time: restarting receipts, which says env: prod, or
-// creating a service with ENV prod; never admins, nor other runs.
+// to January 5, Tokyo time: restarting receipts, which is in production, or
+// creating a service in prod; never admins, nor other runs.
 func TestDemoChangeFreeze(t *testing.T) {
 	f := newFakeCatalog(t)
 	f.set(groupEnt("default", "engineering"), groupEnt("default", "admins", "group:default/engineering"),
-		groupEnt("default", "dev", "group:default/engineering"), demoEntity(t, "schedules.yaml", "change-freeze"))
+		groupEnt("default", "dev", "group:default/engineering"), demoEntity(t, "schedules.yaml", "change-freeze"),
+		demoEntity(t, "environments.yaml", "prod"), demoEntity(t, "environments.yaml", "staging"), demoEntity(t, "environments.yaml", "dev"))
 	l := newLoader("examples/policies", "../examples/demo/policies")
 	l.core = f.client()
 	l.Reload(context.Background())
@@ -290,7 +291,7 @@ func TestDemoChangeFreeze(t *testing.T) {
 	}
 	create := func(env string) Check {
 		return Check{Permission: "workflow.run.start", Resource: workflow("new-service"),
-			Context: map[string]any{"labels": map[string]any{"service": "x", "env": env}}}
+			Context: map[string]any{"labels": map[string]any{"service": "x", "environment": "kigumi-system/" + env}}}
 	}
 	bob := Identity{Sub: "user:default/bob", Groups: []string{"group:default/dev"}}
 	alice := Identity{Sub: "user:default/alice", Groups: []string{"group:default/admins"}}
@@ -311,6 +312,7 @@ func TestDemoChangeFreeze(t *testing.T) {
 		{"dev restarts receipts-dev on December 25", xmas, bob, restart("receipts-dev"), true},
 		{"dev creates a prod service on December 25", xmas, bob, create("prod"), false},
 		{"dev creates a dev service on December 25", xmas, bob, create("dev"), true},
+		{"dev creates a staging service on December 25", xmas, bob, create("staging"), true},
 		{"dev may start restarts at all on December 25", xmas, bob, Check{Permission: "workflow.run.start", Resource: workflow("restart-service")}, true},
 		{"admin restarts receipts on December 25", xmas, alice, restart("receipts"), true},
 	} {
