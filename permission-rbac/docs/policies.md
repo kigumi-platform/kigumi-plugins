@@ -251,20 +251,26 @@ applies within a poll.
 or each of `context.entities`: an
 [Environment](../../../kigumi/docs/catalog-entities.md#environment)'s own
 `tier`, else the tier of the Environment its `spec.environment` names, else
-`""` for one that names none, such as a service that runs everywhere. Tiers
+`""` for one that names none, such as a service that runs everywhere.
+`tier(s)` of a string is the tier of the Environment `s` names, a ref as
+`ref` reads it with kind `environment`, and `""` for `""`: for a run that
+makes what is not in the catalog yet, whose labels name the environment it
+goes to. Tiers
 are `production`, `staging`, `testing`, `development` and `other`. Ask by
 tier, never by an environment's name: `tier(resource) == "production"` holds
 for `prod-eu` and `prod-jp` alike, and for the next production environment the
 moment it is declared. An Environment the catalog does not have, one without
-a usable tier, an `e` that is not an entity, and any entity that names an
-environment while the catalog's Environments are unavailable, are errors. The
-Environments are read only while a condition calls `tier`, on each poll.
+a usable tier, and any while the catalog's Environments are unavailable, are
+errors; one named as a literal that the catalog does not have is also a
+problem when the policies load. The Environments are read only while a
+condition calls `tier`, on each poll.
 
 ```yaml
 # No production workflow runs during a change freeze, except by release managers.
 # A run is on production when an entity it touches is in a production
 # environment, or, for a run that makes what is not in the catalog yet, when
-# its own labels say so (a Workflow's spec.labels, such as tier: "{values.TIER}").
+# the environment its labels name is (a Workflow's spec.labels, such as
+# environment: "{values.ENVIRONMENT}").
 apiVersion: rbac.kigumi/v1
 kind: Policy
 metadata: {name: change-freeze}
@@ -276,7 +282,7 @@ spec:
       when: >-
         activeDuring("kigumi-system/change-freeze")
         && (context.?entities.orValue([]).exists(e, tier(e) == "production")
-            || context.?labels[?"tier"].orValue("") == "production")
+            || tier(context.?labels[?"environment"].orValue("")) == "production")
         && !("group:default/release-managers" in user.groups)
 ```
 

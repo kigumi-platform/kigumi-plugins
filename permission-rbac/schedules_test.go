@@ -97,9 +97,9 @@ func TestActiveDuringDocExample(t *testing.T) {
 		return Check{Permission: "workflow.run.start", Resource: &Resource{Type: "catalog-entity", Ref: "workflow:default/deploy"},
 			Context: map[string]any{"entities": []any{inEnv("Component", ""), inEnv("Resource", "environment:default/"+env)}}}
 	}
-	labelled := func(tier string) Check {
+	labelled := func(env string) Check {
 		return Check{Permission: "workflow.run.start", Resource: &Resource{Type: "catalog-entity", Ref: "workflow:default/deploy"},
-			Context: map[string]any{"labels": map[string]any{"tier": tier}}}
+			Context: map[string]any{"labels": map[string]any{"environment": env}}}
 	}
 	dev, rm := member("dev"), member("release-managers")
 	for _, c := range []struct {
@@ -113,7 +113,7 @@ func TestActiveDuringDocExample(t *testing.T) {
 		{inFreeze, rm, run("prod-eu"), true},
 		{inFreeze, dev, run("staging"), true},
 		{inFreeze, dev, run("gone"), false}, // an unknown environment errors, and so denies
-		{inFreeze, dev, labelled("production"), false},
+		{inFreeze, dev, labelled("prod-eu"), false},
 		{inFreeze, dev, labelled("staging"), true},
 		{inFreeze, dev, Check{Permission: "workflow.run.start"}, true}, // may they start at all: no run yet
 	} {

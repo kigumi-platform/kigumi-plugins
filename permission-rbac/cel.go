@@ -35,7 +35,8 @@ func mustEnv() *cel.Env {
 		cel.Function(activeDuringFn,
 			cel.Overload("activeDuring_string", []*cel.Type{cel.StringType}, cel.BoolType, cel.LateFunctionBinding())),
 		cel.Function(tierFn,
-			cel.Overload("tier_map", []*cel.Type{strMap}, cel.StringType, cel.LateFunctionBinding())),
+			cel.Overload("tier_map", []*cel.Type{strMap}, cel.StringType, cel.LateFunctionBinding()),
+			cel.Overload("tier_string", []*cel.Type{cel.StringType}, cel.StringType, cel.LateFunctionBinding())),
 		cel.Function("ref",
 			cel.Overload("ref_string_string", []*cel.Type{cel.StringType, cel.StringType}, cel.StringType,
 				cel.BinaryBinding(func(s, kind ref.Val) ref.Val {

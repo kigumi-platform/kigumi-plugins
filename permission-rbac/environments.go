@@ -33,12 +33,16 @@ func checkTier(t string) error {
 	return nil
 }
 
-// tier is the tier of the entity e, a catalog entity as JSON: an
-// Environment's own, else that of the Environment its spec.environment
-// names, else "" for one that names none. An Environment the catalog does
-// not have, and one without a usable tier, are errors: a deny rule that
-// asks then denies, a rule that grants grants nothing.
+// tier is the tier of e: of a catalog entity as JSON, an Environment's
+// own, else that of the Environment its spec.environment names, else ""
+// for one that names none; of a string, that of the Environment it names,
+// a ref as ref() reads it with kind environment, "" for "". An Environment
+// the catalog does not have, and one without a usable tier, are errors: a
+// deny rule that asks then denies, a rule that grants grants nothing.
 func (ps *PolicySet) tier(e ref.Val) (string, error) {
+	if s, ok := e.(types.String); ok {
+		return ps.envTier(string(s))
+	}
 	if slices.Contains(catalogspec.CoreAPIVersions(), str(e, "apiVersion")) && str(e, "kind") == "Environment" {
 		t := str(e, "spec", "tier")
 		if err := checkTier(t); err != nil {
@@ -46,13 +50,17 @@ func (ps *PolicySet) tier(e ref.Val) (string, error) {
 		}
 		return t, nil
 	}
-	s := str(e, "spec", "environment")
+	return ps.envTier(str(e, "spec", "environment"))
+}
+
+// envTier is the tier of the Environment s names, "" for "".
+func (ps *PolicySet) envTier(s string) (string, error) {
 	if s == "" {
 		return "", nil
 	}
 	v, err := ps.lookup(environmentFeed, s)
 	if err != nil {
-		return "", fmt.Errorf("tier(): %w", err)
+		return "", fmt.Errorf("tier(%q): %w", s, err)
 	}
 	return v.(string), nil
 }

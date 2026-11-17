@@ -54,15 +54,20 @@ func TestTier(t *testing.T) {
 		{"in one with a bad tier", loaded, inEnv("Component", "environment:default/broken"), "", "environment:default/broken cannot be read"},
 		{"in what is not an Environment", loaded, inEnv("Component", "group:default/dev"), "", "group:default/dev is not an Environment"},
 		{"without Environments", &PolicySet{}, inEnv("Component", "environment:default/prod-eu"), "", "the catalog's Environments are unavailable"},
-		{"not an entity", loaded, "prod-eu", "", "no such overload"},
+		{"a ref", loaded, "prod-eu", "production", ""},
+		{"a full ref", loaded, "environment:default/dev", "development", ""},
+		{"an empty ref", &PolicySet{}, "", "", ""},
+		{"a ref the catalog has not", loaded, "gone", "", `tier("gone"): the catalog has no environment:default/gone`},
+		{"not an entity or ref", loaded, 42, "", "no such overload"},
 	} {
 		ok, err := c.ps.evalWhen(prog, Identity{}, Check{Context: map[string]any{"e": c.e, "want": c.want}})
 		if (err == nil) != (c.err == "") || err != nil && !strings.Contains(err.Error(), c.err) || err == nil && !ok {
 			t.Errorf("%s: %v %v, want %q %q", c.name, ok, err, c.want, c.err)
 		}
 	}
-	if _, _, err := compileWhen(`tier("prod-eu") == "production"`); err == nil {
-		t.Error("tier of a string compiled")
+	// A literal ref is checked when the policies load.
+	if _, uses, _ := compileWhen(`tier("prod-eu") == "production"`); len(uses.refs) != 1 || uses.refs[0].f != environmentFeed {
+		t.Errorf("literal ref: %v", uses.refs)
 	}
 }
 
