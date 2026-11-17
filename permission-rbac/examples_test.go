@@ -286,7 +286,7 @@ func TestDemoChangeFreeze(t *testing.T) {
 	}
 	restart := func(target string) Check {
 		return Check{Permission: "workflow.run.start", Resource: workflow("restart-service"),
-			Context: map[string]any{"target": demoEntity(t, "environments.yaml", target), "labels": map[string]any{"service": target}}}
+			Context: map[string]any{"entities": []any{demoEntity(t, "environments.yaml", target)}, "labels": map[string]any{"service": target}}}
 	}
 	create := func(env string) Check {
 		return Check{Permission: "workflow.run.start", Resource: workflow("new-service"),

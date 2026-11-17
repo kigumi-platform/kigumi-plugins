@@ -227,7 +227,7 @@ Variables:
 | `permission` | the permission being checked |
 | `resource` | the resource attributes map (`{}` with no resource or no attributes) |
 | `resourceType`, `resourceRef` | strings, `""` without a resource |
-| `context` | facts about the action rather than the resource, `{}` without them: the keys are named by the plugin that owns the permission, in its manifest; for `workflow.run.start`, `target`, the entity a run is started for, and `labels`, the run's labels |
+| `context` | facts about the action rather than the resource, `{}` without them: the keys are named by the plugin that owns the permission, in its manifest; for `workflow.run.start`, `target`, the entity a run is started for, `entities`, every entity it touches, the target among them, and `labels`, the run's labels: rules about what a run may touch, such as a freeze, read `entities`; rules about whose run it is, such as owners only, read `target` |
 | `now` | the time of the check, a timestamp: `now < timestamp("2027-01-31T00:00:00Z")` grants until then |
 | `ownerDepth` | how far below the caller the resource's owner (`spec.owner`, a group unless it names another kind) is: `0` when the owner is the caller or one of their groups, `n` when it is a group `n` levels below one of their groups, `-1` when neither or without an owner |
 
@@ -247,10 +247,24 @@ not have is also a problem when the policies load. The Schedules are read only
 while a condition calls `activeDuring`, on each poll, so a change to one
 applies within a poll.
 
+`tier(e)` is the tier of the entity `e`, such as `resource`, `context.target`
+or each of `context.entities`: an
+[Environment](../../../kigumi/docs/catalog-entities.md#environment)'s own
+`tier`, else the tier of the Environment its `spec.environment` names, else
+`""` for one that names none, such as a service that runs everywhere. Tiers
+are `production`, `staging`, `testing`, `development` and `other`. Ask by
+tier, never by an environment's name: `tier(resource) == "production"` holds
+for `prod-eu` and `prod-jp` alike, and for the next production environment the
+moment it is declared. An Environment the catalog does not have, one without
+a usable tier, an `e` that is not an entity, and any entity that names an
+environment while the catalog's Environments are unavailable, are errors. The
+Environments are read only while a condition calls `tier`, on each poll.
+
 ```yaml
 # No production workflow runs during a change freeze, except by release managers.
-# A run is on production when the entity it is started for says env: prod, or
-# its own labels do (a Workflow's spec.labels, such as env: "{values.ENV}").
+# A run is on production when an entity it touches is in a production
+# environment, or, for a run that makes what is not in the catalog yet, when
+# its own labels say so (a Workflow's spec.labels, such as tier: "{values.TIER}").
 apiVersion: rbac.kigumi/v1
 kind: Policy
 metadata: {name: change-freeze}
@@ -261,7 +275,8 @@ spec:
       permissions: [workflow.run.start]
       when: >-
         activeDuring("kigumi-system/change-freeze")
-        && "prod" in [context.?target.?metadata.?labels[?"env"].orValue(""), context.?labels[?"env"].orValue("")]
+        && (context.?entities.orValue([]).exists(e, tier(e) == "production")
+            || context.?labels[?"tier"].orValue("") == "production")
         && !("group:default/release-managers" in user.groups)
 ```
 
@@ -269,6 +284,11 @@ Whoever can change a Schedule changes when such a rule applies: name
 Schedules from a namespace only the policy's authors write, such as
 `kigumi-system`, not a team's own. Each Schedule is also on the calendar, so
 everyone sees the freeze coming.
+
+Likewise, whoever can change an Environment's tier, or an entity's
+`spec.environment`, changes what such a rule treats as production: keep
+Environments where only the platform's owners write, and review a change of
+`environment` as your catalog's source reviews any change.
 
 `ownerDepth` follows the group hierarchy (`childOf` relations), as
 `inheritDepth` does, so a department sees what its teams own:

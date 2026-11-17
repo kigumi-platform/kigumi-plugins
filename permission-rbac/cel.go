@@ -30,9 +30,12 @@ func mustEnv() *cel.Env {
 		cel.Variable("context", strMap),
 		cel.Variable(ownerDepthVar, cel.IntType),
 		cel.Variable("now", cel.TimestampType),
-		// Bound for each check, to the set's Schedules and the check's now.
+		// Bound for each check, to the set's Schedules and Environments and
+		// the check's now.
 		cel.Function(activeDuringFn,
 			cel.Overload("activeDuring_string", []*cel.Type{cel.StringType}, cel.BoolType, cel.LateFunctionBinding())),
+		cel.Function(tierFn,
+			cel.Overload("tier_map", []*cel.Type{strMap}, cel.StringType, cel.LateFunctionBinding())),
 		cel.Function("ref",
 			cel.Overload("ref_string_string", []*cel.Type{cel.StringType, cel.StringType}, cel.StringType,
 				cel.BinaryBinding(func(s, kind ref.Val) ref.Val {
@@ -54,12 +57,12 @@ const ownerDepthVar = "ownerDepth"
 const activeDuringFn = "activeDuring"
 
 // condUses is what a condition needs beyond the check: the group hierarchy
-// for ownerDepth, the catalog's Schedules for activeDuring, and the refs of
-// the Schedules it names as literals, which can be checked when it loads.
+// for ownerDepth, the feeds its functions read, and the entities it names
+// as literals, which can be checked when it loads.
 type condUses struct {
-	owner     bool
-	schedules bool
-	refs      []string
+	owner bool
+	feeds []*feed
+	refs  []feedRef
 }
 
 // compileWhen compiles a condition, and says what it uses.
@@ -77,13 +80,17 @@ func compileWhen(src string) (cel.Program, condUses, error) {
 		uses.owner = uses.owner || r.Name == ownerDepthVar
 	}
 	ast.PreOrderVisit(checked.NativeRep().Expr(), ast.NewExprVisitor(func(e ast.Expr) {
-		if e.Kind() != ast.CallKind || e.AsCall().FunctionName() != activeDuringFn {
+		if e.Kind() != ast.CallKind {
 			return
 		}
-		uses.schedules = true
+		f := feedOf(e.AsCall().FunctionName())
+		if f == nil {
+			return
+		}
+		uses.feeds = append(uses.feeds, f)
 		if args := e.AsCall().Args(); len(args) == 1 && args[0].Kind() == ast.LiteralKind {
 			if s, ok := args[0].AsLiteral().(types.String); ok {
-				uses.refs = append(uses.refs, string(s))
+				uses.refs = append(uses.refs, feedRef{f: f, ref: string(s)})
 			}
 		}
 	}))
@@ -171,6 +178,13 @@ func (ps *PolicySet) evalWhen(prog cel.Program, id Identity, c Check) (bool, err
 				return types.NewErr("%s", err.Error())
 			}
 			return types.Bool(active)
+		},
+		tierFn: func(_ string, args ...ref.Val) ref.Val {
+			t, err := ps.tier(args[0])
+			if err != nil {
+				return types.NewErr("%s", err.Error())
+			}
+			return types.String(t)
 		},
 	})
 	if err != nil {

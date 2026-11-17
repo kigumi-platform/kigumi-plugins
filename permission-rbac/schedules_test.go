@@ -25,11 +25,11 @@ func TestActiveDuring(t *testing.T) {
 	f := newFakeCatalog(t)
 	f.set(freezeEnt("default", "change-freeze"), freezeEnt("kigumi-system", "freeze"),
 		ent("Schedule", "default", "broken", map[string]any{"owner": "platform", "timezone": "Nowhere/City"}))
-	set, _, _, err := f.client().schedules(context.Background())
+	set, _, _, err := f.client().feed(context.Background(), scheduleFeed)
 	if err != nil {
 		t.Fatal(err)
 	}
-	ps := &PolicySet{schedules: set}
+	ps := &PolicySet{feedData: map[*feed]feedSet{scheduleFeed: set}}
 	for _, c := range []struct {
 		ref    string
 		at     time.Time
@@ -77,23 +77,29 @@ func TestActiveDuringDocExample(t *testing.T) {
 		t.Fatal(probs)
 	}
 	ps, probs := Build(docs)
-	if len(probs) > 0 || !ps.needsSchedules() {
-		t.Fatalf("problems %v, needs Schedules %v", probs, ps.needsSchedules())
+	if len(probs) > 0 || !ps.needs(scheduleFeed) {
+		t.Fatalf("problems %v, needs Schedules %v", probs, ps.needs(scheduleFeed))
+	}
+	if !ps.needs(environmentFeed) {
+		t.Fatal("the example does not read tiers")
 	}
 	f := newFakeCatalog(t)
-	f.set(freezeEnt("kigumi-system", "change-freeze"))
-	set, _, _, _ := f.client().schedules(context.Background())
-	if p := ps.useSchedules(set); len(p) > 0 {
-		t.Fatal(p)
+	f.set(freezeEnt("kigumi-system", "change-freeze"), envEnt("prod-eu", "production"), envEnt("staging", "staging"))
+	for _, fd := range []*feed{scheduleFeed, environmentFeed} {
+		set, _, _, _ := f.client().feed(context.Background(), fd)
+		if p := ps.use(fd, set); len(p) > 0 {
+			t.Fatal(p)
+		}
 	}
-	// A run for an entity with env, or a run whose own labels have it.
+	// A run touching an entity in an environment, among others in none, or a
+	// run whose own labels give the tier.
 	run := func(env string) Check {
 		return Check{Permission: "workflow.run.start", Resource: &Resource{Type: "catalog-entity", Ref: "workflow:default/deploy"},
-			Context: map[string]any{"target": map[string]any{"metadata": map[string]any{"labels": map[string]any{"env": env}}}}}
+			Context: map[string]any{"entities": []any{inEnv("Component", ""), inEnv("Resource", "environment:default/"+env)}}}
 	}
-	labelled := func(env string) Check {
+	labelled := func(tier string) Check {
 		return Check{Permission: "workflow.run.start", Resource: &Resource{Type: "catalog-entity", Ref: "workflow:default/deploy"},
-			Context: map[string]any{"labels": map[string]any{"env": env}}}
+			Context: map[string]any{"labels": map[string]any{"tier": tier}}}
 	}
 	dev, rm := member("dev"), member("release-managers")
 	for _, c := range []struct {
@@ -102,11 +108,12 @@ func TestActiveDuringDocExample(t *testing.T) {
 		check Check
 		allow bool
 	}{
-		{inFreeze, dev, run("prod"), false},
-		{outFreeze, dev, run("prod"), true},
-		{inFreeze, rm, run("prod"), true},
+		{inFreeze, dev, run("prod-eu"), false},
+		{outFreeze, dev, run("prod-eu"), true},
+		{inFreeze, rm, run("prod-eu"), true},
 		{inFreeze, dev, run("staging"), true},
-		{inFreeze, dev, labelled("prod"), false},
+		{inFreeze, dev, run("gone"), false}, // an unknown environment errors, and so denies
+		{inFreeze, dev, labelled("production"), false},
 		{inFreeze, dev, labelled("staging"), true},
 		{inFreeze, dev, Check{Permission: "workflow.run.start"}, true}, // may they start at all: no run yet
 	} {
@@ -116,9 +123,9 @@ func TestActiveDuringDocExample(t *testing.T) {
 		}
 	}
 	// Without the Schedules the deny rule errors, and so denies.
-	ps.useSchedules(nil)
+	ps.use(scheduleFeed, nil)
 	ps.clock = clockAt(outFreeze)
-	if r := ps.Decide(dev, run("prod"), nil); r.Allow || r.Reason != "policy/change-freeze#0" {
+	if r := ps.Decide(dev, run("prod-eu"), nil); r.Allow || r.Reason != "policy/change-freeze#0" {
 		t.Errorf("Schedules unavailable: %+v", r)
 	}
 }
@@ -207,7 +214,7 @@ func TestSchedulesLoader(t *testing.T) {
 	f.setIncomplete(true)
 	f.set()
 	l.Reload(ctx)
-	if p := l.Problems(); len(p) != 1 || p[0].Source != schedulesSource || !strings.Contains(p[0].Message, "keeping the Schedules") || !denied(outFreeze) {
+	if p := l.Problems(); len(p) != 1 || p[0].Source != scheduleFeed.source() || !strings.Contains(p[0].Message, "keeping the Schedules") || !denied(outFreeze) {
 		t.Errorf("incomplete: %v", p)
 	}
 	// The catalog fails: a problem, and activeDuring errors, so the deny
@@ -215,7 +222,7 @@ func TestSchedulesLoader(t *testing.T) {
 	f.setIncomplete(false)
 	f.fail(500, "x")
 	l.Reload(ctx)
-	if p := l.Problems(); len(p) != 1 || p[0].Source != schedulesSource || !strings.Contains(p[0].Message, "Schedules unavailable") || !denied(outFreeze) {
+	if p := l.Problems(); len(p) != 1 || p[0].Source != scheduleFeed.source() || !strings.Contains(p[0].Message, "Schedules unavailable") || !denied(outFreeze) {
 		t.Errorf("failure: %v", p)
 	}
 	if l.Reload(ctx) {
@@ -225,5 +232,32 @@ func TestSchedulesLoader(t *testing.T) {
 	write(t, dir+"/p.yaml", "apiVersion: rbac.kigumi/v1\nkind: Role\nmetadata: {name: r}\nspec: {permissions: [a.b]}\n")
 	if !l.Reload(ctx) || len(l.Problems()) != 0 {
 		t.Errorf("Schedules no longer used: %v", l.Problems())
+	}
+}
+
+// A rule about whose run it is reads context.target: devs restart only what
+// their team owns, whatever else the run touches.
+func TestContextTarget(t *testing.T) {
+	doc := "apiVersion: rbac.kigumi/v1\nkind: Policy\nmetadata: {name: p}\nspec:\n  rules:\n    - effect: allow\n      subjects: [\"*\"]\n" +
+		"      permissions: [workflow.run.start]\n      when: 'ref(context.?target.?spec.?owner.orValue(\"\"), \"group\") in user.groups'\n"
+	docs, _ := ParseDocuments("t.yaml", []byte(doc))
+	ps, probs := Build(docs)
+	if len(probs) > 0 {
+		t.Fatal(probs)
+	}
+	owned := func(owner string) map[string]any { return map[string]any{"spec": map[string]any{"owner": owner}} }
+	run := func(target map[string]any) Check {
+		c := Check{Permission: "workflow.run.start", Context: map[string]any{"entities": []any{owned("dev"), owned("ops")}}}
+		if target != nil {
+			c.Context["target"] = target
+		}
+		return c
+	}
+	dev := member("dev")
+	if !ps.Decide(dev, run(owned("dev")), nil).Allow {
+		t.Error("owner's run denied")
+	}
+	if ps.Decide(dev, run(owned("ops")), nil).Allow || ps.Decide(dev, run(nil), nil).Allow {
+		t.Error("run of another team's entity, or of none, allowed")
 	}
 }

@@ -97,12 +97,12 @@ type PolicySet struct {
 	// expandInherited.
 	usesOwner bool
 	parents   map[string][]string
-	// usesSchedules is whether a condition calls activeDuring, which needs
-	// the catalog's Schedules; scheduleRefs are those conditions name as
-	// literals, and schedules is what the catalog has, set by useSchedules.
-	usesSchedules bool
-	scheduleRefs  []scheduleRef
-	schedules     scheduleSet
+	// feedsUsed are the feeds whose functions a condition calls; feedRefs
+	// are the entities conditions name as literals, and feedData is what the
+	// catalog has of each, set by use.
+	feedsUsed map[*feed]bool
+	feedRefs  []feedRef
+	feedData  map[*feed]feedSet
 	// clock is the time of a check; time.Now when nil.
 	clock func() time.Time
 }
@@ -204,9 +204,15 @@ func Build(docs []any) (*PolicySet, []Problem) {
 		}
 		prog, uses, err := compileWhen(src)
 		set.usesOwner = set.usesOwner || uses.owner
-		set.usesSchedules = set.usesSchedules || uses.schedules
+		for _, f := range uses.feeds {
+			if set.feedsUsed == nil {
+				set.feedsUsed = map[*feed]bool{}
+			}
+			set.feedsUsed[f] = true
+		}
 		for _, r := range uses.refs {
-			set.scheduleRefs = append(set.scheduleRefs, scheduleRef{r, Problem{Source: m.Source, Line: line, Message: what}})
+			r.where = Problem{Source: m.Source, Line: line, Message: what}
+			set.feedRefs = append(set.feedRefs, r)
 		}
 		if err != nil {
 			probs = append(probs, Problem{m.Source, line, fmt.Sprintf("%s: invalid when: %v", what, err)})
