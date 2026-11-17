@@ -1,0 +1,17 @@
+# No production workflow runs during the year-end change freeze, the
+# kigumi-system/change-freeze Schedule, which is on the calendar too. A run is
+# on production when the entity it is started for says env: prod, such as
+# restarting payments, or its own labels do, such as creating a service with
+# ENV prod. Admins, the release managers here, may still run them.
+apiVersion: rbac.kigumi/v1
+kind: Policy
+metadata: {name: change-freeze}
+spec:
+  rules:
+    - effect: deny
+      subjects: ["*"]
+      permissions: [workflow.run.start]
+      when: >-
+        activeDuring("kigumi-system/change-freeze")
+        && "prod" in [context.?target.?metadata.?labels[?"env"].orValue(""), context.?labels[?"env"].orValue("")]
+        && !("group:default/admins" in user.groups)

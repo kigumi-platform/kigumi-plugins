@@ -32,3 +32,21 @@ spec:
       times: [{start: "22:00", end: "24:00"}]
   periods:
     - {start: "2026-12-05T22:00", end: "2026-12-06T02:00", title: Postgres 18 upgrade}
+---
+# The year-end change freeze, which policies/change-freeze.yaml enforces. In
+# kigumi-system, which only the platform team writes: whoever can change it
+# changes when the freeze applies.
+apiVersion: kigumi/v1
+kind: Schedule
+metadata:
+  name: change-freeze
+  namespace: kigumi-system
+  title: Year-end change freeze
+  description: No production changes from December 20 to January 5, except by admins
+spec:
+  type: freeze
+  owner: admins
+  timezone: Asia/Tokyo
+  intervals:
+    - {months: [december], daysOfMonth: ["20:31"]}
+    - {months: [january], daysOfMonth: ["1:5"]}
