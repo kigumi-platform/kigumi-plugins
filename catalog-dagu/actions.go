@@ -150,10 +150,8 @@ func (s *server) handleAction(w http.ResponseWriter, r *http.Request) {
 		writeError(w, code, errorCode(code), err.Error())
 		return
 	}
-	may, err := s.authz.Allowed(r.Context(), identity, authz.Check{
-		Permission: act.perm,
-		Resource:   &authz.Resource{Type: "catalog-entity", Ref: m[0], Attributes: raw},
-	})
+	res := &authz.Resource{Type: "catalog-entity", Ref: m[0], Attributes: raw}
+	may, err := s.authz.Allowed(r.Context(), identity, authz.Check{Permission: act.perm, Resource: res})
 	switch {
 	case err != nil:
 		slog.WarnContext(r.Context(), "permission check failed", "err", err)
@@ -168,8 +166,9 @@ func (s *server) handleAction(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnprocessableEntity, "bad_label", err.Error())
 		return
 	}
+	var labels []string
 	if ok {
-		ok, err = s.daguHasRun(r.Context(), st.cfg, sel, req.DAG, req.ID)
+		labels, ok, err = s.daguHasRun(r.Context(), st.cfg, sel, req.DAG, req.ID)
 		if err != nil {
 			slog.WarnContext(r.Context(), "cannot look up the Dagu run", "dag", req.DAG, "err", err)
 			writeError(w, http.StatusBadGateway, "dagu_error", err.Error())
@@ -178,6 +177,30 @@ func (s *server) handleAction(w http.ResponseWriter, r *http.Request) {
 	}
 	if !ok {
 		writeError(w, http.StatusNotFound, "not_found", "no such run of this entity")
+		return
+	}
+	// Again for this run, with its labels as context.labels, the entity it
+	// is for as context.target and every entity it touches as
+	// context.entities, so a policy can tell a production run from others
+	// (a re-run of one included). A Workflow is not what its runs are for,
+	// so it is neither.
+	cx := map[string]any{"labels": labelMap(labels)}
+	var entities []json.RawMessage
+	if !strings.EqualFold(e.Kind, "workflow") {
+		cx["target"] = raw
+		entities = append(entities, raw)
+	}
+	if len(entities) > 0 {
+		cx["entities"] = entities
+	}
+	may, err = s.authz.Allowed(r.Context(), identity, authz.Check{Permission: act.perm, Resource: res, Context: cx})
+	switch {
+	case err != nil:
+		slog.WarnContext(r.Context(), "permission check failed", "err", err)
+		writeError(w, http.StatusServiceUnavailable, "permission_unavailable", "permissions cannot be checked")
+		return
+	case !may:
+		writeError(w, http.StatusForbidden, "forbidden", "a policy forbids this action on this run")
 		return
 	}
 	var body any
@@ -231,19 +254,30 @@ func (s *server) begin(w http.ResponseWriter, r *http.Request) (*state, string, 
 }
 
 // daguHasRun reports whether run id of dag is one the selector sel finds,
-// asked as the list is, with the read token.
-func (s *server) daguHasRun(ctx context.Context, c *config, sel, dag, id string) (bool, error) {
+// asked as the list is, with the read token, and the run's labels.
+func (s *server) daguHasRun(ctx context.Context, c *config, sel, dag, id string) ([]string, bool, error) {
 	q := url.Values{"labels": {sel}, "name": {dag}, "dagRunId": {id}, "limit": {"50"}}
 	ans, err := s.daguList(ctx, c, q)
 	if err != nil {
-		return false, err
+		return nil, false, err
 	}
 	for _, r := range ans.Runs {
 		if r.DAG == dag && r.ID == id {
-			return true, nil
+			return r.Labels, true, nil
 		}
 	}
-	return false, nil
+	return nil, false, nil
+}
+
+// labelMap turns Dagu's key=value labels into key to value; a label
+// without = has the value "".
+func labelMap(labels []string) map[string]string {
+	m := make(map[string]string, len(labels))
+	for _, l := range labels {
+		k, v, _ := strings.Cut(l, "=")
+		m[k] = v
+	}
+	return m
 }
 
 // dagu calls Dagu with the key in tokenFile, read on each call so it can be

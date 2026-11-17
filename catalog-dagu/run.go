@@ -204,7 +204,7 @@ func (s *server) target(w http.ResponseWriter, r *http.Request) (*runTarget, boo
 		return nil, false
 	}
 	if ok {
-		if ok, err = s.daguHasRun(r.Context(), st.cfg, sel, dag, id); err != nil {
+		if _, ok, err = s.daguHasRun(r.Context(), st.cfg, sel, dag, id); err != nil {
 			slog.WarnContext(r.Context(), "cannot look up the Dagu run", "dag", dag, "err", err)
 			writeError(w, http.StatusBadGateway, "dagu_error", err.Error())
 			return nil, false

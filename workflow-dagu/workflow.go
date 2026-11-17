@@ -165,12 +165,53 @@ func (s *server) mayStart(ctx context.Context, c *call) (bool, error) {
 	return s.may(ctx, c, permRunStart)
 }
 
+// mayStartRun checks workflow.run.start again for the run about to start,
+// with its labels (key=value pairs) as context.labels, the entity it is
+// started for as context.target and every entity it touches, the target
+// among them, as context.entities, each as the catalog answered it, so a
+// policy can tell a production run from others.
+func (s *server) mayStartRun(ctx context.Context, c *call, labels []string, t *target, ents *runEntities) (bool, error) {
+	byKey := make(map[string]string, len(labels))
+	for _, l := range labels {
+		k, v, _ := strings.Cut(l, "=")
+		byKey[k] = v
+	}
+	cx := map[string]any{"labels": byKey}
+	if t != nil {
+		cx["target"] = t.raw
+	}
+	if len(ents.raw) > 0 {
+		cx["entities"] = ents.raw
+	}
+	return s.authz.Allowed(ctx, c.identity, s.check(c, permRunStart, cx))
+}
+
+// runEntities is every entity a run touches, once each by ref, in the
+// order added: today the one it is started for.
+type runEntities struct {
+	refs []string
+	raw  []json.RawMessage
+}
+
+func (r *runEntities) add(ref string, raw json.RawMessage) {
+	if !slices.Contains(r.refs, ref) {
+		r.refs = append(r.refs, ref)
+		r.raw = append(r.raw, raw)
+	}
+}
+
 // may checks perm on the Workflow for the user.
 func (s *server) may(ctx context.Context, c *call, perm string) (bool, error) {
-	return s.authz.Allowed(ctx, c.identity, authz.Check{
+	return s.authz.Allowed(ctx, c.identity, s.check(c, perm, nil))
+}
+
+// check is perm on the Workflow, with the action's context if any.
+func (s *server) check(c *call, perm string, cx map[string]any) authz.Check {
+	return authz.Check{
 		Permission: perm,
 		Resource:   &authz.Resource{Type: "catalog-entity", Ref: "workflow:" + namespace(c.entity) + "/" + c.entity.Metadata.Name, Attributes: c.raw},
-	})
+		Context:    cx,
+	}
 }
 
 func namespace(e *entity) string {
@@ -341,6 +382,21 @@ func (s *server) handleStart(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "bad_run", "malformed run id")
 		return
 	}
+	// The entity the run is for, read as the user: one they cannot read is
+	// refused, not dropped.
+	var t *target
+	if req.Entity != "" {
+		var code int
+		var err error
+		if t, code, err = s.readTarget(r.Context(), c, req.Entity); err != nil {
+			ecode := "upstream_error"
+			if code == http.StatusUnprocessableEntity {
+				ecode = "bad_entity"
+			}
+			writeError(w, code, ecode, err.Error())
+			return
+		}
+	}
 	may, err := s.mayStart(r.Context(), c)
 	switch {
 	case err != nil:
@@ -356,12 +412,21 @@ func (s *server) handleStart(w http.ResponseWriter, r *http.Request) {
 		writeError(w, code, errorCode(code), err.Error())
 		return
 	}
+	if req.Values == nil {
+		req.Values = map[string]any{}
+	}
+	if t != nil {
+		if problems := enforcePrefill(c.entity, t, formFields(fields), req.Values); len(problems) > 0 {
+			writeInvalid(w, "some values differ from what "+t.ref+" sets", problems)
+			return
+		}
+	}
 	params, problems := validate(formFields(fields), req.Values)
 	if len(problems) > 0 {
 		writeInvalid(w, "some values do not fit the workflow", problems)
 		return
 	}
-	s.addRunParams(r.Context(), c, fields, req.Entity, params)
+	s.addRunParams(c, fields, t, params)
 	c.entity.values = labelValues(fields, params)
 	labels, tied, err := runLabels(c.cfg.labels, c.entity)
 	if err != nil {
@@ -370,6 +435,20 @@ func (s *server) handleStart(w http.ResponseWriter, r *http.Request) {
 	}
 	if by := startedBy(c.identity); by != "" {
 		labels = append(labels, startedByLabel+"="+by)
+	}
+	var ents runEntities
+	if t != nil {
+		ents.add(t.ref, t.raw)
+	}
+	may, err = s.mayStartRun(r.Context(), c, labels, t, &ents)
+	switch {
+	case err != nil:
+		slog.WarnContext(r.Context(), "permission check failed", "err", err)
+		writeError(w, http.StatusServiceUnavailable, "permission_unavailable", "permissions cannot be checked")
+		return
+	case !may:
+		writeError(w, http.StatusForbidden, "forbidden", "a policy forbids this run")
+		return
 	}
 	b, err := json.Marshal(params)
 	if err != nil {
@@ -385,7 +464,7 @@ func (s *server) handleStart(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadGateway, "dagu_error", "Dagu cannot be reached")
 	case status >= 200 && status < 300, status == http.StatusConflict && strings.Contains(msg, "already exists"):
 		slog.InfoContext(r.Context(), "workflow run started", "dag", c.dag, "run", req.ID, "by", startedBy(c.identity))
-		href, external := s.runLink(r.Context(), c, s.runsEntity(r.Context(), c, req.Entity, labels), tied, req.ID)
+		href, external := s.runLink(r.Context(), c, s.runsEntity(c, t, labels), tied, req.ID)
 		writeJSON(w, http.StatusCreated, map[string]any{"id": req.ID, "href": href, "external": external})
 	case status == http.StatusBadRequest:
 		writeInvalid(w, "Dagu: "+msg, map[string]string{})
@@ -520,20 +599,13 @@ func startedBy(identity string) string {
 	return v
 }
 
-// runsEntity reads the entity ref names, as the user, if a run with labels
-// shows on its page, and otherwise answers nil: the ref is only a wish.
-func (s *server) runsEntity(ctx context.Context, c *call, ref string, labels []string) *entity {
-	kind, rest, ok := strings.Cut(ref, ":")
-	ns, name, ok2 := strings.Cut(rest, "/")
-	if !ok || !ok2 || !nameRE.MatchString(kind) || !nameRE.MatchString(ns) || !nameRE.MatchString(name) {
+// runsEntity is t's entity if a run with labels shows on its page, and
+// otherwise nil.
+func (s *server) runsEntity(c *call, t *target, labels []string) *entity {
+	if t == nil {
 		return nil
 	}
-	var e entity
-	path := "/_kigumi/cap/catalog.v1/entities/" + url.PathEscape(kind) + "/" + url.PathEscape(ns) + "/" + url.PathEscape(name)
-	if code, err := s.coreGet(ctx, c.identity, path, &e); err != nil || code != http.StatusOK {
-		return nil
-	}
-	sel, ok, err := selector(c.cfg.entityLabels, &e)
+	sel, ok, err := selector(c.cfg.entityLabels, t.e)
 	if err != nil || !ok {
 		return nil
 	}
@@ -542,7 +614,7 @@ func (s *server) runsEntity(ctx context.Context, c *call, ref string, labels []s
 			return nil
 		}
 	}
-	return &e
+	return t.e
 }
 
 // runLink is where to see the run: on the page of the entity it was started

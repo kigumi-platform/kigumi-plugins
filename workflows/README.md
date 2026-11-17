@@ -113,7 +113,7 @@ Each target is a match of `kinds`, `types` and `annotations` (`"*"` for any valu
 
 On a matching entity, the form opens in a dialog with prefilled fields locked. A field the entity has no value for stays editable. Workflows without `targets` show only on the Workflows page. Prefills are [templates](../guides/expressions.md#templates) of the entity's fields; a template that does not parse, such as one with a misspelt field, prefills nothing and is logged.
 
-The lock is a convenience, not a security control: the engine checks every run the same way.
+The lock is a convenience; the engine enforces it: workflow-dagu fills a prefilled field left out and refuses a run that gives it another value, so a run started for an entity through the API cannot get around it.
 
 The tab shows only on entities with a workflow for them that the user may read, unless the catalog's [`empty`](../catalog/docs/entity-pages.md#empty-tabs-and-cards) says to show it anyway, such as when workflows come and go and an empty tab is clearer than one that appears and disappears.
 

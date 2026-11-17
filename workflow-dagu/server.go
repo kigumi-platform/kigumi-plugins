@@ -256,7 +256,7 @@ func (s *server) manifest() map[string]any {
 		"optional":      []string{"permission.v1", extensionCapability, "notify.v1"},
 		"notifications": topics,
 		"permissions": []map[string]string{
-			{"name": permRunStart, "description": "Start a run of a catalog Workflow", "resource": "catalog-entity"},
+			{"name": permRunStart, "description": "Start a run of a catalog Workflow. A run starting is checked again with context labels, target and entities (see README)", "resource": "catalog-entity"},
 			{"name": permTriggerManage, "description": "Pause and resume the schedule of a catalog Workflow's DAG", "resource": "catalog-entity"},
 		},
 		"configSchema": map[string]any{

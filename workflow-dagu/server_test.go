@@ -39,6 +39,10 @@ type world struct {
 	allow  bool
 	noPerm bool
 	deny   string // a permission refused even when allow
+	// denyRun refuses checks that carry a context; checks is every check
+	// asked, as sent.
+	denyRun bool
+	checks  []map[string]any
 	// suspended is whether Dagu has the DAG suspended; suspends what it
 	// was asked to set, and suspendAns how it answers.
 	suspended  bool
@@ -140,6 +144,8 @@ func newWorld(t *testing.T) *world {
 			w.WriteHeader(wd.notifyAns)
 		case r.URL.Path == "/_kigumi/cap/catalog.v1/entities/component/default/abc":
 			w.Write([]byte(`{"kind": "Component", "metadata": {"name": "abc", "namespace": "default"}}`))
+		case r.URL.Path == "/_kigumi/cap/catalog.v1/entities/component/default/receipts":
+			w.Write([]byte(receiptsEntity))
 		case r.URL.Path == "/_kigumi/cap/catalog.v1/entities/component/default/other":
 			w.Write([]byte(`{"kind": "Component", "metadata": {"name": "other", "namespace": "default"}}`))
 		case r.URL.Path == "/_kigumi/cap/permission.v1/authorize":
@@ -148,12 +154,15 @@ func newWorld(t *testing.T) *world {
 				w.Write([]byte(`{"error":{"code":"provider_unavailable","message":"down"}}`))
 				return
 			}
-			var b struct{ Checks []struct{ Permission string } }
+			var b struct{ Checks []map[string]any }
 			json.NewDecoder(r.Body).Decode(&b)
-			if len(b.Checks) != 1 || b.Checks[0].Permission == "" {
+			if len(b.Checks) != 1 || b.Checks[0]["permission"] == "" {
 				t.Errorf("checks %+v", b.Checks)
 			}
-			json.NewEncoder(w).Encode(map[string]any{"results": []map[string]any{{"allow": wd.allow && b.Checks[0].Permission != wd.deny}}})
+			wd.checks = append(wd.checks, b.Checks...)
+			_, hasContext := b.Checks[0]["context"]
+			allow := wd.allow && b.Checks[0]["permission"] != wd.deny && !(wd.denyRun && hasContext)
+			json.NewEncoder(w).Encode(map[string]any{"results": []map[string]any{{"allow": allow}}})
 		case r.URL.Path == "/_kigumi/providers/catalog-entity-ui.v1":
 			if !wd.runsTab {
 				w.Write([]byte(`{"items": [{"name": "catalog-api-docs", "status": "ready"}]}`))
@@ -332,6 +341,106 @@ func TestStartRefused(t *testing.T) {
 	}
 	if len(wd.started) != 0 {
 		t.Error("started something")
+	}
+}
+
+// receiptsEntity is a production component that prefills fields.
+const receiptsEntity = `{"kind": "Component", "metadata": {"name": "receipts", "namespace": "default", "labels": {"env": "prod"}}, "spec": {"replicas": "3"}}`
+
+// prefilled is the Workflow with spec.prefill: NAME from the name, ENV from
+// labels.env, REPLICAS from spec.replicas, RATIO from a field receipts lacks,
+// PUBLIC from a template that does not parse.
+var prefilled = strings.Replace(workflowEntity, `"engine":`,
+	`"prefill": {"NAME": "{name}", "ENV": "{labels.env}", "REPLICAS": "{spec.replicas}", "RATIO": "{spec.ratio}", "PUBLIC": "{nmae}"}, "engine":`, 1)
+
+// TestStartTarget: a run for an entity sends the entity as context.target
+// and in context.entities,
+// and the Workflow's spec.prefill holds the values to it.
+func TestStartTarget(t *testing.T) {
+	start := func(wd *world, values string) *httptest.ResponseRecorder {
+		return wd.call("POST", startPath, `{"id": "run-1", "values": `+values+`, "entity": "component:default/receipts"}`)
+	}
+	// NAME is 2-5 lowercase letters, so receipts cannot be a NAME: give
+	// the Workflow a NAME prefill only where it fits.
+	wd := newWorld(t)
+	wd.entity = strings.Replace(prefilled, `"NAME": "{name}", `, ``, 1)
+	// Missing prefilled values are filled in; RATIO (no value on the
+	// target) and PUBLIC (a template that does not parse) stay free.
+	rec := start(wd, `{"NAME": "abc", "RATIO": 0.5, "PUBLIC": true}`)
+	if rec.Code != 201 || len(wd.started) != 1 {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+	var params map[string]any
+	json.Unmarshal([]byte(wd.started[0]["params"].(string)), &params)
+	if params["ENV"] != "prod" || params["REPLICAS"] != 3.0 || params["RATIO"] != 0.5 || params["PUBLIC"] != true {
+		t.Errorf("params %v", params)
+	}
+	ctx, _ := json.Marshal(wd.checks[len(wd.checks)-1]["context"])
+	var target map[string]any
+	json.Unmarshal([]byte(receiptsEntity), &target)
+	want, _ := json.Marshal(map[string]any{"labels": map[string]string{"service": "new-service", "started-by": "default/alice"}, "target": target, "entities": []any{target}})
+	if string(ctx) != string(want) {
+		t.Errorf("context %s, want %s", ctx, want)
+	}
+	// The same values given are fine, typed as the form types them.
+	wd.started = nil
+	if rec := start(wd, `{"NAME": "abc", "ENV": "prod", "REPLICAS": 3}`); rec.Code != 201 {
+		t.Errorf("same values: %d %s", rec.Code, rec.Body)
+	}
+	// Another value is refused, and Dagu is not asked.
+	for values, field := range map[string]string{`{"NAME": "abc", "ENV": "dev"}`: "ENV", `{"NAME": "abc", "REPLICAS": 4}`: "REPLICAS"} {
+		wd.started = nil
+		rec := start(wd, values)
+		if rec.Code != 422 || !strings.Contains(rec.Body.String(), `"`+field+`":"must be \"`) ||
+			!strings.Contains(rec.Body.String(), "from component:default/receipts") || len(wd.started) != 0 {
+			t.Errorf("%s: %d %s", values, rec.Code, rec.Body)
+		}
+	}
+	// Without an entity there is no target and no prefill.
+	wd.checks, wd.started = nil, nil
+	if rec := wd.call("POST", startPath, `{"id": "run-1", "values": {"NAME": "abc", "ENV": "dev"}}`); rec.Code != 201 {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+	last := wd.checks[len(wd.checks)-1]["context"].(map[string]any)
+	if _, ok := last["entities"]; ok {
+		t.Error("entities without an entity")
+	}
+	if _, ok := last["target"]; ok {
+		t.Error("target without an entity")
+	}
+}
+
+// TestStartRunContext: the start is checked twice, first without context
+// (may the user start this Workflow at all), then with the run's labels as
+// context.labels, so a policy can refuse a production run.
+func TestStartRunContext(t *testing.T) {
+	wd := newWorld(t)
+	if rec := wd.call("POST", startPath, goodStart); rec.Code != 201 {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+	if len(wd.checks) != 2 {
+		t.Fatalf("checks %v", wd.checks)
+	}
+	if _, ok := wd.checks[0]["context"]; ok || wd.checks[0]["permission"] != permRunStart {
+		t.Errorf("first check %v", wd.checks[0])
+	}
+	second, _ := json.Marshal(wd.checks[1])
+	want := `{"context":{"labels":{"service":"new-service","started-by":"default/alice"}},"permission":"workflow.run.start",`
+	if !strings.HasPrefix(string(second), want) || !strings.Contains(string(second), `"ref":"workflow:default/new-service"`) {
+		t.Errorf("second check %s", second)
+	}
+
+	wd = newWorld(t)
+	wd.denyRun = true
+	rec := wd.call("POST", startPath, goodStart)
+	if rec.Code != 403 || !strings.Contains(rec.Body.String(), "a policy forbids this run") {
+		t.Errorf("run denied: %d %s", rec.Code, rec.Body)
+	}
+	if len(wd.started) != 0 {
+		t.Error("Dagu called for a denied run")
+	}
+	if rec := wd.call("GET", describePath, ""); rec.Code != 200 || !strings.Contains(rec.Body.String(), `"canStart":true`) {
+		t.Errorf("describe must not carry run context: %d %s", rec.Code, rec.Body)
 	}
 }
 
@@ -515,11 +624,21 @@ func TestStartLinksToEntity(t *testing.T) {
 		t.Errorf("%v", ans)
 	}
 	const onWorkflow = "/catalog/workflow/default/new-service/-/catalog-dagu/workflows#run=create-service/run-1"
-	for _, entity := range []string{"component:default/other", "component:default/gone", "nonsense"} {
+	wd = newWorld(t)
+	wd.entity = strings.Replace(workflowEntity, `"engine":`, labelled, 1)
+	if ans := start(wd, "component:default/other"); ans["href"] != onWorkflow {
+		t.Errorf("other: %v", ans)
+	}
+	// An entity the user cannot read, or a malformed ref, is refused, not
+	// dropped, and Dagu is not asked.
+	for _, entity := range []string{"component:default/gone", "nonsense", "component:default/"} {
 		wd := newWorld(t)
-		wd.entity = strings.Replace(workflowEntity, `"engine":`, labelled, 1)
-		if ans := start(wd, entity); ans["href"] != onWorkflow {
-			t.Errorf("%s: %v", entity, ans)
+		rec := wd.call("POST", startPath, `{"id": "run-1", "values": {"NAME": "abc"}, "entity": "`+entity+`"}`)
+		if rec.Code != 422 || !strings.Contains(rec.Body.String(), `"code":"bad_entity"`) || !strings.Contains(rec.Body.String(), "no such entity") || len(wd.started) != 0 {
+			t.Errorf("%s: %d %s, started %d", entity, rec.Code, rec.Body, len(wd.started))
+		}
+		if len(wd.checks) != 0 {
+			t.Errorf("%s: checked permissions before the entity", entity)
 		}
 	}
 }
@@ -576,7 +695,7 @@ func TestRunParams(t *testing.T) {
 	if rec := wd.call("POST", startPath, `{"id": "run-1", "values": {"NAME": "abc", "KIGUMI_STARTED_BY": "user:default/root"}}`); rec.Code != 422 {
 		t.Errorf("form set a run param: %d %s", rec.Code, rec.Body)
 	}
-	for entity, want := range map[string]string{"Component:default/abc": "component:default/abc", "component:default/gone": "", "nonsense": ""} {
+	for entity, want := range map[string]string{"Component:default/abc": "component:default/abc", "": ""} {
 		wd.started = nil
 		if rec := wd.call("POST", startPath, `{"id": "run-1", "values": {"NAME": "abc"}, "entity": "`+entity+`"}`); rec.Code != 201 {
 			t.Fatalf("%d %s", rec.Code, rec.Body)

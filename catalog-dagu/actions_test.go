@@ -123,3 +123,62 @@ func TestActions(t *testing.T) {
 		t.Errorf("GET: %d", rec.Code)
 	}
 }
+
+// TestActionContext: an action is checked twice, first without context,
+// then with the run's labels, as Dagu reports them, as context.labels, so a
+// change freeze cannot be bypassed by re-running a production run.
+func TestActionContext(t *testing.T) {
+	s, seen := fakes(t)
+	withActions(t, s)
+	run := func(action string) string {
+		return `{"ref":"component:default/receipts","dag":"deploy receipts","id":"r1","action":"` + action + `"}`
+	}
+	for _, action := range []string{"rerun", "retry", "stop", "delete"} {
+		checksSeen = nil
+		call(s, "POST", "/api/catalog-dagu/actions", run(action), "X-Kigumi-Identity", "id")
+		if len(checksSeen) != 2 {
+			t.Fatalf("%s: checks %v", action, checksSeen)
+		}
+		if _, ok := checksSeen[0]["context"]; ok {
+			t.Errorf("%s: first check has context: %v", action, checksSeen[0])
+		}
+		ctx, _ := json.Marshal(checksSeen[1]["context"])
+		const receipts = `{"kind":"Component","metadata":{"labels":{"env":"Prod"},"name":"receipts","namespace":"default"},"spec":{"owner":"team-a"}}`
+		if string(ctx) != `{"entities":[`+receipts+`],"labels":{"env":"prod","service":"receipts","started-by":"default/alice","team":"team-team-a"},"target":`+receipts+`}` {
+			t.Errorf("%s: context %s", action, ctx)
+		}
+	}
+	// On a Workflow's runs, the Workflow is neither target nor among the
+	// entities; the labels apply.
+	checksSeen = nil
+	wf := `{"ref":"workflow:default/deploy","dag":"deploy receipts","id":"r1","action":"rerun"}`
+	if rec := call(s, "POST", "/api/catalog-dagu/actions", wf, "X-Kigumi-Identity", "id"); rec.Code != 204 || len(checksSeen) != 2 {
+		t.Fatalf("workflow rerun: %d %s, checks %v", rec.Code, rec.Body, checksSeen)
+	}
+	if ctx, _ := json.Marshal(checksSeen[1]["context"]); string(ctx) != `{"labels":{"env":"prod","service":"receipts","started-by":"default/alice","team":"team-team-a"}}` {
+		t.Errorf("workflow: context %s", ctx)
+	}
+	if rec := call(s, "POST", "/api/catalog-dagu/actions", wf, "X-Kigumi-Identity", "frozen"); rec.Code != 403 {
+		t.Errorf("workflow frozen: %d %s", rec.Code, rec.Body)
+	}
+	// The buttons' pre-check carries none.
+	checksSeen = nil
+	call(s, "GET", "/api/catalog-dagu/permissions?ref=component:default/receipts", "", "X-Kigumi-Identity", "id")
+	for _, c := range checksSeen {
+		if _, ok := c["context"]; ok {
+			t.Errorf("permissions check has context: %v", c)
+		}
+	}
+
+	for _, action := range []string{"rerun", "retry", "stop", "delete"} {
+		*seen = nil
+		rec := call(s, "POST", "/api/catalog-dagu/actions", run(action), "X-Kigumi-Identity", "frozen")
+		if rec.Code != 403 || !strings.Contains(rec.Body.String(), "a policy forbids") {
+			t.Errorf("%s frozen: %d %s", action, rec.Code, rec.Body)
+		}
+		// Only the lookup reached Dagu, not the action.
+		if len(*seen) != 1 || (*seen)[0].URL.Path != "/api/v1/dag-runs" {
+			t.Errorf("%s frozen: Dagu asked %d times", action, len(*seen))
+		}
+	}
+}

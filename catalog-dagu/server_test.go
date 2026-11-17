@@ -171,6 +171,9 @@ func TestAssets(t *testing.T) {
 // lastReschedule is the body of the last reschedule the fake Dagu got.
 var lastReschedule string
 
+// checksSeen is every permission check the fake core got, as sent.
+var checksSeen []map[string]any
+
 // fakes starts a catalog that knows two entities and a Dagu that answers
 // the runs it is asked for, recording the request.
 func fakes(t *testing.T) (s *server, dagu *[]*http.Request) {
@@ -184,7 +187,12 @@ func fakes(t *testing.T) (s *server, dagu *[]*http.Request) {
 		case "/_kigumi/cap/permission.v1/authorize":
 			// Identity "nobody" is denied, "nologs" may do all but read
 			// logs, "noperm" finds no provider, "down" a provider that
-			// cannot answer; anyone else may.
+			// cannot answer, "frozen" may not act on a run labelled
+			// env=prod; anyone else may.
+			raw, _ := io.ReadAll(r.Body)
+			var all struct{ Checks []map[string]any }
+			json.Unmarshal(raw, &all)
+			checksSeen = append(checksSeen, all.Checks...)
 			var body struct {
 				Checks []struct {
 					Permission string
@@ -194,7 +202,7 @@ func fakes(t *testing.T) (s *server, dagu *[]*http.Request) {
 					}
 				}
 			}
-			json.NewDecoder(r.Body).Decode(&body)
+			json.Unmarshal(raw, &body)
 			for _, c := range body.Checks {
 				if !strings.HasPrefix(c.Permission, "workflow.run.") && c.Permission != permLogRead || c.Resource.Type != "catalog-entity" ||
 					!strings.HasSuffix(c.Resource.Ref, "/"+c.Resource.Attributes.Metadata.Name) {
@@ -205,7 +213,10 @@ func fakes(t *testing.T) (s *server, dagu *[]*http.Request) {
 			answer := func(allow bool) {
 				res := make([]map[string]bool, len(body.Checks))
 				for i, c := range body.Checks {
-					res[i] = map[string]bool{"allow": allow && (c.Permission != permLogRead || r.Header.Get("X-Kigumi-Identity") != "nologs")}
+					ctx, _ := all.Checks[i]["context"].(map[string]any)
+					labels, _ := ctx["labels"].(map[string]any)
+					frozen := r.Header.Get("X-Kigumi-Identity") == "frozen" && labels["env"] == "prod"
+					res[i] = map[string]bool{"allow": allow && !frozen && (c.Permission != permLogRead || r.Header.Get("X-Kigumi-Identity") != "nologs")}
 				}
 				json.NewEncoder(w).Encode(map[string]any{"results": res})
 			}
@@ -222,6 +233,8 @@ func fakes(t *testing.T) (s *server, dagu *[]*http.Request) {
 			}
 		case "/_kigumi/cap/catalog.v1/entities/component/default/receipts":
 			w.Write([]byte(`{"kind": "Component", "metadata": {"name": "receipts", "namespace": "default", "labels": {"env": "Prod"}}, "spec": {"owner": "team-a"}}`))
+		case "/_kigumi/cap/catalog.v1/entities/workflow/default/deploy":
+			w.Write([]byte(`{"kind": "Workflow", "metadata": {"name": "deploy", "namespace": "default", "labels": {"env": "prod"}}, "spec": {"owner": "team-a"}}`))
 		case "/_kigumi/cap/catalog.v1/entities/component/default/bare":
 			w.Write([]byte(`{"kind": "Component", "metadata": {"name": "bare"}}`))
 		case "/_kigumi/cap/catalog.v1/entities/component/default/odd":
@@ -272,7 +285,8 @@ func fakes(t *testing.T) (s *server, dagu *[]*http.Request) {
 			return
 		}
 		w.Write([]byte(`{"dagRuns": [{"name": "deploy receipts", "dagRunId": "r1", "status": 4, "statusLabel": "succeeded",
-			"startedAt": "2026-11-06T20:37:56+09:00", "finishedAt": "2026-11-06T20:37:57+09:00", "triggerType": "manual"}], "nextCursor": "abc="}`))
+			"startedAt": "2026-11-06T20:37:56+09:00", "finishedAt": "2026-11-06T20:37:57+09:00", "triggerType": "manual",
+			"labels": ["env=prod", "service=receipts", "team=team-team-a", "started-by=default/alice"]}], "nextCursor": "abc="}`))
 	}))
 	t.Cleanup(d.Close)
 	tokenFile := filepath.Join(t.TempDir(), "token")

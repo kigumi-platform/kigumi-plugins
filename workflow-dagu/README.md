@@ -68,7 +68,7 @@ A DAG can be told about its run by declaring params with these names. The plugin
 |---|---|
 | `KIGUMI_STARTED_BY` | The user who started the run, such as `user:default/alice` |
 | `KIGUMI_WORKFLOW` | The Workflow entity, such as `workflow:default/new-service` |
-| `KIGUMI_ENTITY` | The entity the run was started from, such as `component:default/payments`, when the user may read it; `""` otherwise |
+| `KIGUMI_ENTITY` | The entity the run was started from, such as `component:default/payments`; `""` when none |
 | `KIGUMI_VALUES` | Every field's value as one JSON object, with the form's types and the defaults of fields left empty, such as `{"NAME":"payments","REPLICAS":2,"PUBLIC":false}` |
 
 Declare them as strings with `default: ""` and not `required`; a DAG that declares none is sent none (Dagu refuses params a DAG does not declare). Dagu's own `DAG_RUN_ID` names the run.
@@ -202,6 +202,10 @@ A run started from one Workflow, with that Workflow's `labels`, tells only its t
 ## Permissions
 
 With [permission-rbac](../permission-rbac/README.md) or another permission plugin installed, starting a run needs `workflow.run.start` on the Workflow entity, and pausing or resuming its schedule `workflow.trigger.manage`. Each pause and resume is logged with who did it, and the Workflow's team is told. A Workflow the user can't read can't be started or paused.
+
+When a run starts, `workflow.run.start` is checked again with the run's labels (the Workflow's `spec.labels`, the configured labels and `started-by`) as `context.labels`, `context.target`, the entity the run is for, and `context.entities`, every entity it touches, the target among them, so a [policy](../permission-rbac/docs/policies.md#conditions-cel) can tell production runs from others, for example to block them during a change freeze. A refused run is never sent to Dagu.
+
+A run started for an entity must be for one the user can read; otherwise it is refused (`bad_entity`). The Workflow's `spec.prefill` is enforced here too, not only locked in the form: a prefilled field the entity has a value for takes that value when left out and is refused when given another, so a caller cannot start a run for a dev entity with production values. A field the entity has no value for, or whose template does not parse, stays free.
 
 ## Configuration
 

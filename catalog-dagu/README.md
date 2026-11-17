@@ -61,6 +61,8 @@ With [permission-rbac](../permission-rbac/README.md) or another permission plugi
 
 Actions reach only the runs that belong to that entity, and users see only the actions they may take.
 
+An action on a run is checked again with the run's labels, as Dagu reports them, as `context.labels`, `context.target`, the entity the run is for (the entity acted on; none for a Workflow's own runs), and `context.entities`, every entity it touches, the target among them, so a [policy](../permission-rbac/docs/policies.md#conditions-cel) can tell production runs from others: a change freeze that blocks `workflow.run.start` on production runs also blocks retrying or re-running one.
+
 ```yaml
 apiVersion: rbac.kigumi/v1
 kind: Role

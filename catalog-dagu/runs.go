@@ -41,6 +41,9 @@ type run struct {
 	FinishedAt string `json:"finishedAt,omitempty"`
 	Trigger    string `json:"trigger,omitempty"`
 	URL        string `json:"url"`
+	// Labels are the run's Dagu labels, key=value; for permission checks,
+	// not shown.
+	Labels []string `json:"-"`
 }
 
 type runsAnswer struct {
@@ -258,12 +261,13 @@ func (s *server) daguList(ctx context.Context, c *config, q url.Values) (*runsAn
 	}
 	var out struct {
 		DAGRuns []struct {
-			Name        string `json:"name"`
-			DAGRunID    string `json:"dagRunId"`
-			StatusLabel string `json:"statusLabel"`
-			StartedAt   string `json:"startedAt"`
-			FinishedAt  string `json:"finishedAt"`
-			TriggerType string `json:"triggerType"`
+			Name        string   `json:"name"`
+			DAGRunID    string   `json:"dagRunId"`
+			StatusLabel string   `json:"statusLabel"`
+			StartedAt   string   `json:"startedAt"`
+			FinishedAt  string   `json:"finishedAt"`
+			TriggerType string   `json:"triggerType"`
+			Labels      []string `json:"labels"`
 		} `json:"dagRuns"`
 		NextCursor string `json:"nextCursor"`
 	}
@@ -279,6 +283,7 @@ func (s *server) daguList(ctx context.Context, c *config, q url.Values) (*runsAn
 			StartedAt:  d.StartedAt,
 			FinishedAt: d.FinishedAt,
 			Trigger:    d.TriggerType,
+			Labels:     d.Labels,
 			URL:        c.ExternalURL + "/dag-runs/" + url.PathEscape(d.Name) + "/" + url.PathEscape(d.DAGRunID),
 		})
 	}
