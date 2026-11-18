@@ -115,6 +115,15 @@ in brackets when the title is more than a change of case of it. */}}
 .legend .k-badge { margin-right: .35rem; }
 h1 .aka { font-size: .6em; font-weight: 400; letter-spacing: 0; }
 .problem-by { display: block; font-size: .85rem; }
+/* The entity's problems open from their summary, a whole-width button
+   with a chevron that turns when open. */
+.entity-problems > summary { display: flex; align-items: center; gap: .4rem; cursor: pointer; user-select: none; list-style: none; }
+.entity-problems > summary::-webkit-details-marker { display: none; }
+.entity-problems > summary::after { content: ""; margin-left: auto; width: .5rem; height: .5rem; border: solid currentColor;
+  border-width: 0 2px 2px 0; transform: rotate(45deg); transition: transform .15s; opacity: .7; }
+.entity-problems[open] > summary::after { transform: rotate(-135deg); }
+.entity-problems > summary:hover::after { opacity: 1; }
+.entity-problems[open] > summary { margin-bottom: .5rem; }
 .entity-problems li + li, table.problems td .problem-by { margin-top: .25rem; }
 .entity-problems .k-badge, table.problems .k-badge { font-size: .75rem; margin-right: .25rem; }
 .k-badge.warn { color: color-mix(in oklab, var(--k-danger) 80%, var(--k-fg)); background: color-mix(in oklab, var(--k-danger) 10%, var(--k-surface));
