@@ -52,7 +52,7 @@ func (e *entity) ownLabels() ([]label, error) {
 		if !ok {
 			return nil, fmt.Errorf("spec.labels.%s: a template is required", key)
 		}
-		l, err := readLabel(key, tmpl)
+		l, err := readLabel(key, tmpl, entitytemplate.Values)
 		if err != nil {
 			return nil, fmt.Errorf("spec.labels: %v", err)
 		}
@@ -61,15 +61,16 @@ func (e *entity) ownLabels() ([]label, error) {
 	return out, nil
 }
 
-// readLabel checks a label key and reads its template.
-func readLabel(key, tmpl string) (label, error) {
+// readLabel checks a label key and reads its template, which may name the
+// groups of fields too, such as entitytemplate.Values.
+func readLabel(key, tmpl string, groups ...string) (label, error) {
 	if !labelKeyRE.MatchString(key) {
 		return label{}, fmt.Errorf("%q is not a Dagu label key (lowercase letters, digits, '_', '.', '-', at most 63 characters)", key)
 	}
 	if key == startedByLabel || key == workflowLabel {
 		return label{}, fmt.Errorf("%s is set by the plugin", key)
 	}
-	t, err := entitytemplate.Parse(tmpl, entitytemplate.Values)
+	t, err := entitytemplate.Parse(tmpl, groups...)
 	if err != nil {
 		return label{}, fmt.Errorf("%s: %v", key, err)
 	}

@@ -220,10 +220,12 @@ plugins:
     config:
       url: http://127.0.0.1:8090
       tokenFile: data/dagu-actions-token    # shared: Dagu's community edition allows two API keys
-      labels:                     # on every run, over a Workflow's own; catalog-dagu finds the runs by it
+      labels:                     # on every run, over a Workflow's own
         workflow: "{name}"
-      entityLabels:               # catalog-dagu's labels: a run with them links to that entity
+      entityLabels:               # how a component's runs are found; a run with them links to that entity
         service: "{name}"
+      match: {kinds: [component, workflow]}   # whose runs are shown; the components and Workflows of this engine
+      refresh: 15s                # how often a caller may poll for runs, 5s while one is going (runningRefresh)
 
   - name: workflows              # the Workflows page: form, review, start
     run: ../../workflows/bin/workflows

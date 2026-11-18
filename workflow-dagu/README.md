@@ -1,13 +1,14 @@
 # workflow-dagu
 
-Runs kigumi workflows on [Dagu](https://github.com/dagucloud/dagu). People start them from the [workflows](../workflows/README.md) plugin; this plugin turns a Dagu DAG into a form and starts the run.
+Runs kigumi workflows on [Dagu](https://github.com/dagucloud/dagu). People start them from the [workflows](../workflows/README.md) plugin; this plugin turns a Dagu DAG into a form, starts the run, and shows and acts on the runs of catalog entities.
 
 ## Features
 
 - **Forms from DAG params:** types, titles, descriptions, choices, defaults and limits become form fields.
 - **Validation before start:** values are checked before Dagu gets them, and Dagu checks them again.
-- **Labels on every run,** from the workflow and from admin config, so [catalog-dagu](../catalog-dagu/README.md) shows each run on the right entity.
-- **Permission checked** on every start.
+- **Labels on every run,** from the workflow and from admin config, so each run is found on the right entity.
+- **Runs of an entity:** its runs, newest first, one run with its steps, outputs and logs, and stop, cancel, retry, run again and delete, as [workflow.v1](#runs) answers them.
+- **Permission checked** on every start and every action.
 - **Engine named:** the workflow's page says it runs on Dagu, linked to the DAG in Dagu (`externalUrl`). Running two, such as prod and staging, give each a `title` in `kigumi.yml`, such as `Dagu (prod)`, and that is the name shown.
 - **Schedule shown, paused and resumed:** a DAG's `schedule` is the workflow's trigger, with its crons, zone, whether it is suspended and its next runs as Dagu works them out. One-off and calendar entries are told in words. Who may pauses and resumes it from the workflow's page, which suspends the DAG in Dagu, as Dagu's own suspend does; the DAG file keeps the schedule. Change the schedule itself in the DAG file.
 - **Notifications of finished runs** to who started them and the Workflow's team, through [notifications](../notifications/README.md).
@@ -144,6 +145,33 @@ With cookiecutter, the step hands it the fields it needs: `cookiecutter --no-inp
 
 What the run writes reaches the catalog as any other file does: put a `catalog-info.yaml` where a catalog source reads, such as the new repository, and the entity appears once the source reads it. A step can check it first with `kigumi catalog validate`, which fails on what the catalog would not load, so a broken template fails the run instead of the catalog. The [demo](../examples/demo)'s `create-service` renders `examples/demo/templates/service` this way.
 
+## Runs
+
+Runs are seen through an entity, found by Dagu labels. A Workflow's runs are the runs of its DAG, `spec.workflow`, found by Dagu's name filter, so runs Dagu started itself, such as on its schedule, show too. They are not found by labels: a Workflow in another namespace, or one that runs another DAG, could share them. A Workflow with no valid `spec.workflow` has no runs. Any other entity's runs are found by `entityLabels`, or by `kindLabels` for its kind, templates of that entity's fields such as `service: "{name}"`; they read the entity's fields only, as there are no form values to read when runs are looked up. An entity with none of the fields a label needs has no runs, and Dagu is not asked, as an empty filter would list every run.
+
+Only entities that `match` selects have runs here, components unless set. A template such as `{name}` finds the runs of whatever entity has that name, so without `match` a group or user named like a component would show that component's runs. For an entity outside `match`, the list of runs is empty and every other run call is not found. A Workflow is selected by `match` like any entity, and must also have `engine` set to this plugin; to show Workflow runs, include its kind:
+
+```yaml
+config:
+  labels:
+    workflow: "{name}"
+  entityLabels:
+    service: "{name}"
+  match: {kinds: [component, workflow]}
+```
+
+**Run ids** are `<DAG name>~<Dagu run id>`, each half letters, digits, `_`, `.` and `-`, so one id fits a path segment. Anything else is not found, as a run of another entity is. A run whose DAG name or id does not fit is left out of lists.
+
+**Status.** Dagu's statuses are told as workflow.v1's: not started and queued as `queued`; waiting (an approval) as `waiting`; running and retrying as `running`; succeeded; failed, rejected and partially succeeded as `failed`; aborted and cancelled as `cancelled`. The run's `statusLabel` keeps Dagu's word where it differs, such as "partially succeeded". A status this plugin does not know is `failed` with Dagu's word as its label, and is logged once. A run's title is its DAG's name, and its `trigger` is how Dagu says it started: manual, schedule (also catchup), retry, rerun, api (webhook) or other.
+
+**Actions.** A run lists the actions its state allows and the user's permissions cover: stop while it runs or waits, cancel while it is queued, retry once it failed or was aborted, and run again and delete once it has finished. Retry runs it again under the same run id; run again starts a new run with the same params, of the DAG as it was for that run, or as its file is now with `current`. An action the state does not allow is refused (409) before Dagu is asked.
+
+**Steps.** Each step has its status, times, error, what it waits for and whether it has outputs. Its commands, script, output variable, preconditions, timeout, and the DAG a call step runs with its params are in `detail`; paths on Dagu's host and executor settings are not passed on. A sub-DAG's runs are `children`. The run's params are shown as Dagu reports them, one line of `NAME=value` pairs: when a value has a space, the pairs cannot be told apart, and the line is the one param `params`.
+
+**Logs.** A page is at most 1000 lines, each cut at 16 KiB, from a line number counted from 0, or the end of the log without one. The plugin asks Dagu for exactly that page, never the whole log. A download is the whole log as text, at most 8 MiB of it. The run's own log has no stderr.
+
+**Refresh.** `refresh` and `runningRefresh` are how often a caller may poll again, in lists and run details. With `0s` for either, the hint is left out.
+
 ## Links to runs
 
 After starting, users get a link to the run:
@@ -152,15 +180,7 @@ After starting, users get a link to the run:
 - Otherwise: the run on the Workflow's catalog page, when catalog-dagu shows runs there.
 - Otherwise: the run in Dagu.
 
-To show runs on Workflow pages, give catalog-dagu the same labels for the `workflow` kind:
-
-```yaml
-# catalog-dagu config
-match: {kinds: [component, workflow]}
-kindLabels:
-  workflow:
-    workflow: "{name}"
-```
+catalog-dagu shows runs on Workflow pages when it has the same labels for the `workflow` kind (`kindLabels.workflow`, and a `match` with `workflow`).
 
 ## Notifications
 
@@ -201,31 +221,61 @@ A run started from one Workflow, with that Workflow's `labels`, tells only its t
 
 ## Permissions
 
-With [permission-rbac](../permission-rbac/README.md) or another permission plugin installed, starting a run needs `workflow.run.start` on the Workflow entity, and pausing or resuming its schedule `workflow.trigger.manage`. Each pause and resume is logged with who did it, and the Workflow's team is told. A Workflow the user can't read can't be started or paused.
+With [permission-rbac](../permission-rbac/README.md) or another permission plugin installed, each call is checked on the entity:
+
+| Permission | Allows |
+|---|---|
+| `workflow.run.start` | Starting a run of a Workflow; retry and Run again |
+| `workflow.run.read` | Seeing the runs of an entity |
+| `workflow.log.read` | Reading a run's logs |
+| `workflow.run.stop` | Stop and Cancel |
+| `workflow.run.delete` | Delete |
+| `workflow.trigger.manage` | Pausing and resuming a Workflow's schedule |
+
+A run is seen only through an entity the user can read and holds `workflow.run.read` on, and only if it is one of that entity's runs, found by its labels, or for a Workflow by its DAG (see [Runs](#runs)). Any other run is not found, the same answer as one that does not exist, so a permission on one entity never reaches another's runs. Users see only the actions they may take.
+
+Starting a run needs `workflow.run.start` on the Workflow entity, and pausing or resuming its schedule `workflow.trigger.manage`. Each pause and resume is logged with who did it, and the Workflow's team is told. A Workflow the user can't read can't be started or paused.
 
 When a run starts, `workflow.run.start` is checked again with the run's labels (the Workflow's `spec.labels`, the configured labels, `started-by` and `kigumi-workflow`) as `context.labels`, `context.target`, the entity the run is for, `context.fields`, its [entity fields](../workflows/README.md#entity-fields), and `context.entities`, every entity it touches, the target and the fields' among them, so a [policy](../permission-rbac/docs/policies.md#conditions-cel) can tell production runs from others, for example to block them during a change freeze. A refused run is never sent to Dagu.
 
-Every entity a check gets, the Workflow as the resource and those in the context, is the catalog's entity in full, read by the plugin after the user's own read says they may use it. The user's view leaves out refs to entities they may not read, such as a production service's Environment, and a freeze judged on it would let them through. What they can read gets only their view: the prefill, the labels and the run's params.
+An action on a run is checked again the same way, with the run's labels as Dagu reports them, `context.target`, the entity the run is for (the entity acted on; none for a Workflow's own runs), and `context.entities`, the target among them: a change freeze that blocks `workflow.run.start` on production runs also blocks retrying or re-running one.
 
-**Entity fields.** A field the Workflow's `spec.fields` makes an entity field must be a text param of the DAG (`bad_fields` otherwise). Its refs are read as the user and made full (`environment:kigumi-system/prod`), and a field left out takes the DAG's default first, so the run never gets an entity that was not checked; then the DAG's own checks, such as a pattern, apply to the full refs. Every entity field is sent, `""` when empty, so its param appears once in the run's params, which [catalog-dagu](../catalog-dagu/README.md#permissions) reads back to check a retry or rerun the same way.
+Every entity a check gets, the one acted on as the resource and those in the context, is the catalog's entity in full, read by the plugin after the user's own read says they may use it. The user's view leaves out refs to entities they may not read, such as a production service's Environment, and a freeze judged on it would let them through. What they can read gets only their view: the prefill, the labels and the run's params.
+
+**Entity fields.** A field the Workflow's `spec.fields` makes an entity field must be a text param of the DAG (`bad_fields` otherwise). Its refs are read as the user and made full (`environment:kigumi-system/prod`), and a field left out takes the DAG's default first, so the run never gets an entity that was not checked; then the DAG's own checks, such as a pattern, apply to the full refs. Every entity field is sent, `""` when empty, so its param appears once in the run's params.
+
+Retrying or running again a run this plugin started (its `kigumi-workflow` label) reads its entity fields again, from the Workflow and the run's params, as the user, into `context.fields` and `context.entities`, as when it started. It is refused when that cannot be done: a Workflow the user may not read (403), or a field's value that cannot be told from Dagu's params, or entities that no longer resolve (409, `fields_unresolved`). Dagu reports a run's params as one line of `NAME=value` pairs, values unquoted, so a field's param is believed only when its name starts a pair exactly once. Stopping, cancelling and deleting do not need them. A run started in Dagu itself, such as on its schedule, has no such label and no entity fields.
 
 A run started for an entity must be for one the user can read; otherwise it is refused (`bad_entity`). The Workflow's `spec.prefill` is enforced here too, not only locked in the form: a prefilled field the entity has a value for takes that value when left out and is refused when given another, so a caller cannot start a run for a dev entity with production values. A field the entity has no value for, or whose template does not parse, stays free.
+
+```yaml
+apiVersion: rbac.kigumi/v1
+kind: Role
+metadata: {name: workflow-operator}
+spec:
+  permissions: ["workflow.*.read", workflow.run.start, workflow.run.stop]
+```
 
 ## Configuration
 
 | Key | Default | Description |
 |---|---|---|
 | `url` | required | Dagu's base URL |
-| `tokenFile` | none | File with a Dagu API key (`operator` role). Read on every call, so it can be rotated in place |
-| `labels` | none | Labels added to every run (1 to 10). Use the ones catalog-dagu uses for the `workflow` kind |
-| `entityLabels` | none | The labels catalog-dagu finds an entity's runs by. Needed for links to an entity's Runs tab |
+| `tokenFile` | none | File with a Dagu API key. It starts runs, reads them and acts on them, so it needs the `operator` role, and `developer` to delete a run. Read on every call, so it can be rotated in place |
+| `labels` | none | Labels added to every run (1 to 10) |
+| `entityLabels` | none | The labels another entity's runs are found by, templates of its fields. A run started for an entity with all of them is linked there |
+| `kindLabels` | none | Other labels for one kind, in place of `entityLabels`. Not `workflow`: a Workflow's runs are its DAG's |
+| `match` | `{kinds: [component]}` | The entities whose runs are shown: `kinds`, `types`, `annotations` |
+| `match.not` | none | Entities to leave out, as a list of matches with those fields, such as `[{types: [library]}]` |
 | `externalUrl` | `url` | Dagu's address for users, when it differs from `url` |
+| `refresh` | `15s` | How often a caller may poll again for runs. `0s` leaves the hint out |
+| `runningRefresh` | `5s` | Same, while a run is queued, waiting or running. `0s` leaves the hint out |
 | `notify` | | [Notifications](#notifications) of finished runs |
 | `notify.interval` | `30s` | How often Dagu is asked for runs that finished, `5s` to `10m` |
 | `notify.lookback` | `24h` | Runs that started longer ago are not told of, `1h` to `168h` |
 | `notify.starter` | `true` | Tell who started a run in kigumi how it ended |
 
-Dagu's community edition allows two API keys, so this one may have to be shared with catalog-dagu's `actionsTokenFile`.
+Dagu's community edition allows two API keys, so this one may have to be shared with catalog-dagu's `actionsTokenFile` while both are installed.
 
 ## Development
 

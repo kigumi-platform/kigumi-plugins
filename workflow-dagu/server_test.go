@@ -38,7 +38,8 @@ type world struct {
 	dag    string // what Dagu says of the DAG
 	allow  bool
 	noPerm bool
-	deny   string // a permission refused even when allow
+	deny   string          // a permission refused even when allow
+	denied map[string]bool // more permissions refused even when allow
 	// denyRun refuses checks that carry a context; checks is every check
 	// asked, as sent.
 	denyRun bool
@@ -69,9 +70,15 @@ type world struct {
 	catalogAns int
 	full       map[string]string
 	listed     int
-	notifyOff  bool
-	notifyAns  int
-	notified   []map[string]any
+	// hook answers a Dagu request first when it is set and says it did; the
+	// run tests' Dagu is there. daguURL and key are where the plugin finds
+	// Dagu, for configuring it again.
+	hook      func(w http.ResponseWriter, r *http.Request) bool
+	daguURL   string
+	key       string
+	notifyOff bool
+	notifyAns int
+	notified  []map[string]any
 }
 
 func newWorld(t *testing.T) *world {
@@ -81,6 +88,9 @@ func newWorld(t *testing.T) *world {
 	dagu := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer dagu-key" {
 			t.Errorf("Dagu called with %q", r.Header.Get("Authorization"))
+		}
+		if wd.hook != nil && wd.hook(w, r) {
+			return
 		}
 		switch {
 		case r.Method == "GET" && r.URL.Path == "/api/v1/dags/create-service":
@@ -183,13 +193,20 @@ func newWorld(t *testing.T) *world {
 			}
 			var b struct{ Checks []map[string]any }
 			json.NewDecoder(r.Body).Decode(&b)
-			if len(b.Checks) != 1 || b.Checks[0]["permission"] == "" {
-				t.Errorf("checks %+v", b.Checks)
+			if len(b.Checks) == 0 {
+				t.Errorf("no checks")
+			}
+			results := make([]map[string]any, len(b.Checks))
+			for i, c := range b.Checks {
+				if c["permission"] == "" {
+					t.Errorf("checks %+v", b.Checks)
+				}
+				_, hasContext := c["context"]
+				perm, _ := c["permission"].(string)
+				results[i] = map[string]any{"allow": wd.allow && perm != wd.deny && !wd.denied[perm] && !(wd.denyRun && hasContext)}
 			}
 			wd.checks = append(wd.checks, b.Checks...)
-			_, hasContext := b.Checks[0]["context"]
-			allow := wd.allow && b.Checks[0]["permission"] != wd.deny && !(wd.denyRun && hasContext)
-			json.NewEncoder(w).Encode(map[string]any{"results": []map[string]any{{"allow": allow}}})
+			json.NewEncoder(w).Encode(map[string]any{"results": results})
 		case r.URL.Path == "/_kigumi/providers/catalog-entity-ui.v1":
 			if !wd.runsTab {
 				w.Write([]byte(`{"items": [{"name": "catalog-api-docs", "status": "ready"}]}`))
@@ -212,6 +229,7 @@ func newWorld(t *testing.T) *world {
 	t.Cleanup(core.Close)
 	key := filepath.Join(t.TempDir(), "key")
 	os.WriteFile(key, []byte("dagu-key\n"), 0o600)
+	wd.daguURL, wd.key = dagu.URL, key
 	wd.s = newServer(testToken)
 	wd.s.core = core.URL
 	wd.s.authz.Core = core.URL

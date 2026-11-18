@@ -120,15 +120,27 @@ func errorCode(code int) string {
 // entity reads a Workflow for the user: one they may not read is not
 // found. It answers it as they read it, and in full for permission checks.
 func (s *server) entity(ctx context.Context, identity, ns, name string) (*entity, json.RawMessage, int, error) {
+	e, raw, code, err := s.entityOf(ctx, identity, "workflow:"+ns+"/"+name)
+	if code == http.StatusNotFound {
+		err = errors.New("no such workflow")
+	}
+	return e, raw, code, err
+}
+
+// entityOf reads the entity ref names (kind:namespace/name) for the user: one
+// they may not read is not found. It answers it as they read it, and in full
+// for permission checks only (see catalog.Client's Read). On failure code is
+// the status to answer with.
+func (s *server) entityOf(ctx context.Context, identity, ref string) (*entity, json.RawMessage, int, error) {
 	if s.core == "" {
 		return nil, nil, http.StatusServiceUnavailable, errors.New("core's address is not known")
 	}
-	read, err := s.catalog.Read(ctx, "workflow:"+ns+"/"+name, identity)
+	read, err := s.catalog.Read(ctx, ref, identity)
 	switch {
 	case errors.Is(err, catalog.ErrNotFound):
-		return nil, nil, http.StatusNotFound, errors.New("no such workflow")
+		return nil, nil, http.StatusNotFound, errors.New("no such entity")
 	case err != nil:
-		slog.WarnContext(ctx, "cannot read a workflow", "err", err)
+		slog.WarnContext(ctx, "cannot read an entity", "err", err)
 		return nil, nil, http.StatusBadGateway, errors.New("the catalog cannot be read")
 	}
 	var e entity
