@@ -187,6 +187,7 @@ Something people can start from the [`workflows`](../../workflows/README.md) plu
 | `targets` | list of matches | The entities it can be started from, in their Workflows tab, each a match of `kinds`, `types` and `annotations` (`"*"` for any value), with `not`, matches to leave out. Without it, it shows on the Workflows page only. |
 | `prefill` | mapping of text | Form fields filled from the entity it is started from, field name to template, such as `"{name}"` or `"{labels.env}"`; fields are `name`, `namespace`, `kind`, `spec.<field>`, `labels.<key>` and `annotations.<key>`. |
 | `labels` | mapping of text | Labels for its runs, if the engine takes them, as templates with the fields of prefill and `{values.<field>}` for the form's values. |
+| `fields` | mapping | What kigumi adds to the engine's form fields, by field name. An `entity` field takes catalog entities: the form suggests those its `entity` match selects, as the user may read them, and the engine reads each one as the user, refusing one they may not read or the match does not select, hands the run its full ref (`kind:namespace/name`, comma-separated when `multiple`), and adds it to what workflow.run.start is checked with. The field must be text in the engine. |
 | `steps` | list of mappings | The pages of the form, each with a `title` and its `fields`. Without it, one page; fields in no step go on a last page. |
 <!-- /fields -->
 

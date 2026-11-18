@@ -180,15 +180,38 @@ func (s *server) handleAction(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Again for this run, with its labels as context.labels, the entity it
-	// is for as context.target and every entity it touches as
-	// context.entities, so a policy can tell a production run from others
-	// (a re-run of one included). A Workflow is not what its runs are for,
-	// so it is neither.
+	// is for as context.target, for a retry or rerun its entity fields as
+	// context.fields, and every entity it touches as context.entities, so
+	// a policy can tell a production run from others (a re-run of one
+	// included). A Workflow is not what its runs are for, so it is neither.
 	cx := map[string]any{"labels": labelMap(labels)}
 	var entities []json.RawMessage
 	if !strings.EqualFold(e.Kind, "workflow") {
 		cx["target"] = raw
 		entities = append(entities, raw)
+	}
+	// A retry or rerun starts the run again: its entity fields count as
+	// they did when it started, read again as the user.
+	if act.perm == permRunStart {
+		fields, err := s.runFields(r.Context(), st.cfg, identity, labelMap(labels), req.DAG, req.ID)
+		var ef *errFields
+		switch {
+		case errors.As(err, &ef):
+			writeError(w, ef.code, "fields_unresolved", ef.msg)
+			return
+		case err != nil:
+			slog.WarnContext(r.Context(), "cannot check the run's fields", "dag", req.DAG, "run", req.ID, "err", err)
+			writeError(w, http.StatusBadGateway, "upstream_error", "the run's fields cannot be checked")
+			return
+		}
+		for i, ref := range fields.Refs {
+			if ref != strings.ToLower(m[0]) {
+				entities = append(entities, fields.Entities[i])
+			}
+		}
+		if len(fields.Context) > 0 {
+			cx["fields"] = fields.Context
+		}
 	}
 	if len(entities) > 0 {
 		cx["entities"] = entities

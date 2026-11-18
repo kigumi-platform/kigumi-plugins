@@ -2,6 +2,8 @@
 // on the Workflows page or in a dialog over an entity's page. The server
 // checks everything again.
 
+import { entityInput } from "./entityfield.js";
+
 export function el(tag, props = {}, ...children) {
   const n = document.createElement(tag);
   for (const [k, v] of Object.entries(props)) {
@@ -25,9 +27,13 @@ export function runLink(run, props = {}) {
 const label = (f) => f.title || f.name;
 const sentence = (s) => `${s[0].toUpperCase()}${s.slice(1)}.`;
 
-// text is how a value reads on the review page.
-function text(f, v) {
+// text is how a value reads on the review page: an entity field's refs by
+// the titles picked, when known.
+function text(f, v, titles) {
   if (f.type === "boolean") return v ? "Yes" : "No";
+  if (f.entity && v) {
+    return String(v).split(",").map((ref) => (titles.get(ref) ? `${titles.get(ref)} (${ref})` : ref)).join(", ");
+  }
   return v === undefined || v === "" ? "Not set" : String(v);
 }
 
@@ -184,6 +190,13 @@ export async function startForm(o) {
   // What the entity fills in is not the user's to change.
   const locked = (f) => Object.hasOwn(prefill, f.name);
   for (const p of pages) for (const f of p.fields) if (locked(f)) values[f.name] = typed(f, prefill[f.name]);
+  // An entity field's titles, by ref, as its options named them.
+  const titles = new Map();
+  async function options(f, q) {
+    const res = await o.call(`${path}/fields/${encodeURIComponent(f.name)}/options?q=${encodeURIComponent(q)}`, { headers: { Accept: "application/json" } });
+    if (!res.ok) return [];
+    return (await res.json()).items ?? [];
+  }
   let errors = {};
   let notice = "";
   let at = 0;
@@ -215,6 +228,10 @@ export async function startForm(o) {
   function fieldRow(f) {
     const help = f.description ? el("p", { className: "wf-help" }, f.description) : null;
     const error = errors[f.name] ? el("p", { className: "wf-error" }, sentence(errors[f.name])) : null;
+    if (f.entity) {
+      const { box, node } = entityInput(f, values[f.name], { el, titles, locked: locked(f), options: (q) => options(f, q) });
+      return el("div", { className: "wf-field" }, el("label", { htmlFor: box.id }, label(f)), node, help, error);
+    }
     const control = input(f, values[f.name]);
     control.disabled = locked(f);
     if (f.type === "boolean") {
@@ -253,7 +270,7 @@ export async function startForm(o) {
     const heading = el("h2", { tabIndex: -1 }, "Review");
     const groups = pages.flatMap((p, i) => [
       el("h3", {}, p.title, el("button", { type: "button", className: "secondary", onclick: () => go(i) }, "Edit")),
-      el("dl", {}, ...p.fields.flatMap((f) => [el("dt", {}, label(f)), el("dd", {}, text(f, values[f.name]))])),
+      el("dl", {}, ...p.fields.flatMap((f) => [el("dt", {}, label(f)), el("dd", {}, text(f, values[f.name], titles))])),
     ]);
     const start = el("button", { type: "button", onclick: () => submit(start) }, "Start workflow");
     return el("section", { className: "wf-page wf-review" }, heading, notice ? banner(notice, "danger") : null, ...groups,

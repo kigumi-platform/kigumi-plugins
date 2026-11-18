@@ -579,6 +579,22 @@ func browse(u *user, admin bool) {
 		}
 	}
 	u.get("/api/workflows/workflows/default/restart-service?entity=" + q("component:default/receipts-dev"))
+	// An entity field's options: the catalog's Environments, which only
+	// admins may read; to bob they are none.
+	var opts struct {
+		Items []struct {
+			Ref string `json:"ref"`
+		} `json:"items"`
+	}
+	if u.getJSON("/api/workflows/workflows/default/restart-service/fields/ENVIRONMENT/options?q=dev", &opts) &&
+		admin != slices.ContainsFunc(opts.Items, func(o struct {
+			Ref string `json:"ref"`
+		}) bool {
+			return o.Ref == "environment:kigumi-system/dev"
+		}) {
+		fail(u, http.MethodGet, "/api/workflows/workflows/default/restart-service/fields/ENVIRONMENT/options", "kigumi-system/dev offered wrongly")
+	}
+	u.get("/api/workflows/workflows/default/restart-service/fields/SERVICE/options", http.StatusNotFound)
 	u.get("/api/workflows/workflows/default/nope", http.StatusNotFound)
 	u.get("/api/workflows/workflows?entity=bad", http.StatusBadRequest)
 
@@ -731,6 +747,8 @@ func startRun(u *user) {
 	const ref = "component:default/receipts-dev"
 	path := "/api/workflows/workflows/default/restart-service/runs"
 	u.postJSON(path, map[string]any{"id": runID(), "values": map[string]string{"SERVICE": "receipts-dev", "REASON": strings.Repeat("x", 101)}}, http.StatusUnprocessableEntity)
+	// An entity field takes only entities its match selects.
+	u.postJSON(path, map[string]any{"id": runID(), "values": map[string]string{"SERVICE": "receipts-dev", "NOTIFY": "environment:kigumi-system/dev"}}, http.StatusUnprocessableEntity)
 	u.do(http.MethodPost, path, "text/plain", strings.NewReader("{}"), http.StatusUnsupportedMediaType)
 	u.postJSON("/api/workflows/workflows/default/nope/runs", map[string]any{"id": runID(), "values": map[string]string{}}, http.StatusNotFound)
 
@@ -738,7 +756,7 @@ func startRun(u *user) {
 		ID string `json:"id"`
 	}
 	start := map[string]any{"id": runID(), "entity": ref, "values": map[string]string{
-		"SERVICE": "receipts-dev", "REASON": "make smoke", // ENVIRONMENT is filled from the entity
+		"SERVICE": "receipts-dev", "REASON": "make smoke", "NOTIFY": "bob, group:default/dev", // ENVIRONMENT is filled from the entity
 	}}
 	b := u.postJSON(path, start, http.StatusCreated)
 	if b == nil || json.Unmarshal(b, &started) != nil || started.ID == "" {
@@ -761,6 +779,8 @@ func startRun(u *user) {
 			runDetail(u, ref, x)
 			u.postJSON("/api/catalog-dagu/actions", map[string]string{"ref": ref, "dag": x.DAG, "id": x.ID, "action": "stop"}, http.StatusConflict)
 			u.postJSON("/api/catalog-dagu/actions", map[string]string{"ref": ref, "dag": x.DAG, "id": x.ID, "action": "explode"}, http.StatusBadRequest, http.StatusUnprocessableEntity)
+			// A rerun reads the run's entity fields back from its params.
+			u.postJSON("/api/catalog-dagu/actions", map[string]string{"ref": ref, "dag": x.DAG, "id": x.ID, "action": "rerun"}, http.StatusNoContent)
 			return
 		}
 		if i >= 0 {

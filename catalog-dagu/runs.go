@@ -15,6 +15,7 @@ import (
 	"strings"
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/authz"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
 )
 
 const (
@@ -188,36 +189,32 @@ func (s *server) handlePresence(w http.ResponseWriter, r *http.Request) {
 	answer(len(ans.Runs) > 0)
 }
 
-// entity reads the entity from catalog.v1 as the user, also as it came for
-// permission checks. On failure code is the status to answer with.
+// entity reads the entity for the user: one they may not read is not found.
+// It answers it as they read it, for its labels and what they see, and in
+// full, for permission checks only (see catalog.Client's Read). On failure
+// code is the status to answer with.
 func (s *server) entity(ctx context.Context, identity, kind, ns, name string) (*entity, json.RawMessage, int, error) {
 	if s.core == "" {
 		return nil, nil, http.StatusServiceUnavailable, errors.New("the catalog cannot be reached")
 	}
-	u := s.core + "/_kigumi/cap/catalog.v1/entities/" + url.PathEscape(kind) + "/" + url.PathEscape(ns) + "/" + url.PathEscape(name)
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
-	if err != nil {
-		return nil, nil, http.StatusInternalServerError, err
-	}
-	req.Header.Set("Authorization", "Bearer "+s.coreToken)
-	req.Header.Set("X-Kigumi-Identity", identity)
-	resp, err := s.client.Do(req)
-	if err != nil {
-		return nil, nil, http.StatusBadGateway, errors.New("the catalog cannot be reached")
-	}
-	defer resp.Body.Close()
+	read, err := s.catalog().Read(ctx, kind+":"+ns+"/"+name, identity)
 	switch {
-	case resp.StatusCode == http.StatusNotFound:
+	case errors.Is(err, catalog.ErrNotFound):
 		return nil, nil, http.StatusNotFound, errors.New("no such entity")
-	case resp.StatusCode != http.StatusOK:
-		return nil, nil, http.StatusBadGateway, errors.New("the catalog answered " + resp.Status)
+	case err != nil:
+		slog.WarnContext(ctx, "cannot read an entity", "err", err)
+		return nil, nil, http.StatusBadGateway, errors.New("the catalog cannot be read")
 	}
-	var raw json.RawMessage
 	var e entity
-	if err := json.NewDecoder(io.LimitReader(resp.Body, maxEntity)).Decode(&raw); err != nil || json.Unmarshal(raw, &e) != nil {
+	if err := json.Unmarshal(read.AsUser, &e); err != nil {
 		return nil, nil, http.StatusBadGateway, errors.New("malformed entity")
 	}
-	return &e, raw, 0, nil
+	return &e, read.Full, 0, nil
+}
+
+// catalog reads catalog.v1 through core with the plugin's token.
+func (s *server) catalog() *catalog.Client {
+	return &catalog.Client{Core: s.core, Token: s.coreToken, HTTP: s.client}
 }
 
 // daguRuns asks Dagu for the runs whose labels match sel.

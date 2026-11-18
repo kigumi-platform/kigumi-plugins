@@ -18,7 +18,11 @@ spec:
     - {title: Service, fields: [NAME, LANGUAGE]}
     - {title: Deploy, fields: [ENV, REPLICAS, PUBLIC]}
 ---
-# No steps: its fields share one page.
+# No steps: its fields share one page. ENVIRONMENT and NOTIFY are entity
+# fields: the form offers the catalog's Environments, and its users and
+# groups, and workflow-dagu sends their full refs. Started from a service,
+# the service's Environment is filled in; from the Workflows page, one is
+# chosen, and the change freeze sees it either way.
 apiVersion: kigumi/v1
 kind: Workflow
 metadata:
@@ -35,6 +39,9 @@ spec:
   prefill:
     SERVICE: "{name}"
     ENVIRONMENT: "{spec.environment}"
+  fields:
+    ENVIRONMENT: {entity: {kinds: [environment]}}
+    NOTIFY: {entity: {kinds: [user, group]}, multiple: true, maxItems: 5}
   labels:
     service: "{values.SERVICE}"
 ---

@@ -33,6 +33,10 @@ const (
 
 	// startedByLabel names who started a run; it is not the operator's to set.
 	startedByLabel = "started-by"
+	// workflowLabel names the Workflow a run was started from, as
+	// namespace/name, so catalog-dagu can resolve its entity fields again
+	// for a retry or rerun; it is not the operator's to set either.
+	workflowLabel = "kigumi-workflow"
 )
 
 // Dagu's own rules for label keys (at most 63 characters); values are
@@ -256,7 +260,7 @@ func (s *server) manifest() map[string]any {
 		"optional":      []string{"permission.v1", extensionCapability, "notify.v1"},
 		"notifications": topics,
 		"permissions": []map[string]string{
-			{"name": permRunStart, "description": "Start a run of a catalog Workflow. A run starting is checked again with context labels, target and entities (see README)", "resource": "catalog-entity"},
+			{"name": permRunStart, "description": "Start a run of a catalog Workflow. A run starting is checked again with context labels, target, fields and entities (see README)", "resource": "catalog-entity"},
 			{"name": permTriggerManage, "description": "Pause and resume the schedule of a catalog Workflow's DAG", "resource": "catalog-entity"},
 		},
 		"configSchema": map[string]any{

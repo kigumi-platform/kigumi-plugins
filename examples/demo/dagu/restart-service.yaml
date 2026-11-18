@@ -12,6 +12,11 @@ params:
     title: Environment
     description: The Environment it runs in, filled from the service's catalog entity.
     max_length: 200
+  - name: NOTIFY
+    type: string
+    title: Notify
+    description: People and groups to notify when it is done.
+    max_length: 2000
   - name: REASON
     type: string
     title: Reason
@@ -26,3 +31,5 @@ steps:
         echo "replica ${i}/3 ready"
         sleep 0.5
       done
+      [ -n "${NOTIFY}" ] && echo "notifying ${NOTIFY}"
+      exit 0

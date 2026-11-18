@@ -31,6 +31,11 @@ type world struct {
 	triggers    string // the engine's triggers of new-service, JSON
 	engineHref  string // where the engine says the workflow is, JSON
 	providers   string // core's workflow.v1 providers, JSON; "" is an error
+	// fields is new-service's spec.fields, JSON; options the catalog's
+	// entities by kind, JSON items, and optionsAsked its queries for them.
+	fields       string
+	options      map[string]string
+	optionsAsked []string
 }
 
 func newWorld(t *testing.T) *world {
@@ -41,6 +46,10 @@ func newWorld(t *testing.T) *world {
 			t.Errorf("%s not called as the user", r.URL.Path)
 		}
 		switch {
+		case r.URL.Path == "/_kigumi/cap/catalog.v1/entities" && r.URL.Query().Get("kind") != "Workflow":
+			// An entity field's options.
+			wd.optionsAsked = append(wd.optionsAsked, r.URL.Query().Encode())
+			fmt.Fprintf(w, `{"items": [%s], "total": 1, "complete": true}`, wd.options[r.URL.Query().Get("kind")])
 		case r.URL.Path == "/_kigumi/cap/catalog.v1/entities":
 			if r.URL.Query().Get("kind") != "Workflow" {
 				t.Errorf("kind %q", r.URL.Query().Get("kind"))
@@ -67,7 +76,11 @@ func newWorld(t *testing.T) *world {
 		case r.URL.Path == "/_kigumi/cap/workflow.v1@workflow-dagu/workflows/ops/restart":
 			w.Write([]byte(`{"fields": [{"name": "NAME", "type": "string"}], "canStart": true}`))
 		case r.URL.Path == "/_kigumi/cap/catalog.v1/entities/workflow/default/new-service":
-			w.Write([]byte(workflowEntity))
+			e := workflowEntity
+			if wd.fields != "" {
+				e = strings.Replace(e, `"engine":`, `"fields": `+wd.fields+`, "engine":`, 1)
+			}
+			w.Write([]byte(e))
 		case r.URL.Path == "/_kigumi/cap/workflow.v1@workflow-dagu/workflows/default/new-service":
 			triggers := ""
 			if wd.triggers != "" {
@@ -555,6 +568,62 @@ func TestFormEngine(t *testing.T) {
 		wd.providers = providers
 		if body := wd.call("GET", apiPath+"/default/new-service", "", "").Body.String(); !strings.Contains(body, `"engine":{"title":"`+want+`"}`) {
 			t.Errorf("%s: %s", providers, body)
+		}
+	}
+}
+
+// TestEntityFields: the form marks the Workflow's entity fields, and their
+// options are the catalog's entities of their kinds the match selects.
+func TestEntityFields(t *testing.T) {
+	wd := newWorld(t)
+	wd.fields = `{"ENV": {"entity": {"kinds": ["Environment"]}}, "NAME": {"entity": {"kinds": ["user", "group"], "not": [{"types": ["bot"]}]}, "multiple": true, "maxItems": 3}}`
+	rec := wd.call("GET", apiPath+"/default/new-service", "", "")
+	if rec.Code != 200 {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+	var form struct{ Pages []page }
+	json.Unmarshal(rec.Body.Bytes(), &form)
+	marks := map[string]string{}
+	for _, p := range form.Pages {
+		for _, f := range p.Fields {
+			b, _ := json.Marshal(f["entity"])
+			marks[f["name"].(string)] = string(b)
+		}
+	}
+	if want := map[string]string{"NAME": `{"kinds":["user","group"],"maxItems":3,"multiple":true}`, "ENV": `{"kinds":["environment"],"maxItems":1,"multiple":false}`, "EXTRA": "null"}; !reflect.DeepEqual(marks, want) {
+		t.Errorf("marks %v", marks)
+	}
+
+	wd.options = map[string]string{
+		"user": `{"apiVersion": "kigumi/v1", "kind": "User", "metadata": {"name": "zed", "namespace": "default", "title": "Zed"}},
+			{"apiVersion": "kigumi/v1", "kind": "User", "metadata": {"name": "robot", "namespace": "default"}, "spec": {"type": "bot"}}`,
+		"group": `{"apiVersion": "kigumi/v1", "kind": "Group", "metadata": {"name": "Admins", "namespace": "team-a", "description": "Who runs it"}}`,
+	}
+	rec = wd.call("GET", apiPath+"/default/new-service/fields/NAME/options?q=a", "", "")
+	if rec.Code != 200 {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+	if want := `{"items":[{"ref":"group:team-a/admins","title":"Admins","description":"Who runs it"},{"ref":"user:default/zed","title":"Zed"}]}`; strings.TrimSpace(rec.Body.String()) != want {
+		t.Errorf("options %s", rec.Body)
+	}
+	if want := []string{"kind=user&limit=50&q=a", "kind=group&limit=50&q=a"}; !reflect.DeepEqual(wd.optionsAsked, want) {
+		t.Errorf("asked %v", wd.optionsAsked)
+	}
+
+	for path, code := range map[string]int{
+		"/default/new-service/fields/EXTRA/options":                             404,
+		"/default/new-service/fields/NOPE/options":                              404,
+		"/default/new-service/fields/ENV/options?q=" + strings.Repeat("x", 201): 400,
+	} {
+		if rec := wd.call("GET", apiPath+path, "", ""); rec.Code != code {
+			t.Errorf("%s: %d %s", path, rec.Code, rec.Body)
+		}
+	}
+
+	wd.fields = `{"ENV": {"entity": {}}}`
+	for _, path := range []string{"/default/new-service", "/default/new-service/fields/ENV/options"} {
+		if rec := wd.call("GET", apiPath+path, "", ""); rec.Code != 422 || !strings.Contains(rec.Body.String(), "bad_workflow") {
+			t.Errorf("bad fields %s: %d %s", path, rec.Code, rec.Body)
 		}
 	}
 }

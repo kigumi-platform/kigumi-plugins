@@ -5,12 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
-	"net/url"
 	"slices"
 	"strconv"
 	"strings"
 
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/entitytemplate"
 )
 
@@ -74,12 +75,14 @@ func formValues(fields []field, params map[string]any) string {
 // lowercased, and the catalog's answer.
 type target struct {
 	ref string
-	e   *entity
-	raw json.RawMessage
+	e   *entity         // as the user reads it
+	raw json.RawMessage // in full, for the permission check only
 }
 
-// readTarget reads the entity ref names as the user. A malformed ref, or
-// one the user cannot read, answers 422; a catalog that cannot answer 502.
+// readTarget reads the entity ref names for the user: as they read it, for
+// the prefill, and in full, for the permission check only. A malformed ref,
+// or one the user cannot read, answers 422; a catalog that cannot answer
+// 502.
 func (s *server) readTarget(ctx context.Context, c *call, ref string) (*target, int, error) {
 	ref = strings.ToLower(ref)
 	kind, rest, ok := strings.Cut(ref, ":")
@@ -87,22 +90,19 @@ func (s *server) readTarget(ctx context.Context, c *call, ref string) (*target, 
 	if !ok || !ok2 || !nameRE.MatchString(kind) || !nameRE.MatchString(ns) || !nameRE.MatchString(name) {
 		return nil, http.StatusUnprocessableEntity, errors.New("no such entity")
 	}
-	var raw json.RawMessage
-	path := "/_kigumi/cap/catalog.v1/entities/" + url.PathEscape(kind) + "/" + url.PathEscape(ns) + "/" + url.PathEscape(name)
-	code, err := s.coreGet(ctx, c.identity, path, &raw)
+	read, err := s.catalog.Read(ctx, ref, c.identity)
 	switch {
-	case err != nil:
-		return nil, http.StatusBadGateway, errors.New("the catalog cannot be reached")
-	case code == http.StatusNotFound || code == http.StatusForbidden:
+	case errors.Is(err, catalog.ErrNotFound):
 		return nil, http.StatusUnprocessableEntity, errors.New("no such entity")
-	case code != http.StatusOK:
-		return nil, http.StatusBadGateway, errors.New("the catalog answered with an error")
+	case err != nil:
+		slog.WarnContext(ctx, "cannot read an entity", "err", err)
+		return nil, http.StatusBadGateway, errors.New("the catalog cannot be reached")
 	}
 	var e entity
-	if err := json.Unmarshal(raw, &e); err != nil {
+	if err := json.Unmarshal(read.AsUser, &e); err != nil {
 		return nil, http.StatusBadGateway, errors.New("malformed answer from the catalog")
 	}
-	return &target{ref, &e, raw}, 0, nil
+	return &target{ref, &e, read.Full}, 0, nil
 }
 
 // enforcePrefill holds values to the Workflow's spec.prefill for t: a field

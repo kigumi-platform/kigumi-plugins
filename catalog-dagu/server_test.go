@@ -171,6 +171,17 @@ func TestAssets(t *testing.T) {
 // lastReschedule is the body of the last reschedule the fake Dagu got.
 var lastReschedule string
 
+// extraRunLabels are more labels the fake Dagu's runs have, and
+// extraEntities more entities the fake catalog has, by path after
+// /_kigumi/cap/catalog.v1/entities/.
+var (
+	extraRunLabels []string
+	extraEntities  map[string]string
+	// fullEntities are what the plugin reads in full instead, by the same
+	// path.
+	fullEntities map[string]string
+)
+
 // checksSeen is every permission check the fake core got, as sent.
 var checksSeen []map[string]any
 
@@ -179,8 +190,15 @@ var checksSeen []map[string]any
 func fakes(t *testing.T) (s *server, dagu *[]*http.Request) {
 	t.Helper()
 	catalog := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("X-Kigumi-Identity") == "" || r.Header.Get("Authorization") != "Bearer "+testToken {
+		if r.Header.Get("Authorization") != "Bearer "+testToken ||
+			r.Header.Get("X-Kigumi-Identity") == "" && !strings.HasPrefix(r.URL.Path, "/_kigumi/cap/catalog.v1/entities/") {
 			http.Error(w, "no", 401)
+			return
+		}
+		// The plugin's own read, in full: what the closed catalog keeps from
+		// the user.
+		if full, ok := fullEntities[strings.TrimPrefix(r.URL.Path, "/_kigumi/cap/catalog.v1/entities/")]; ok && r.Header.Get("X-Kigumi-Identity") == "" {
+			w.Write([]byte(full))
 			return
 		}
 		switch r.URL.Path {
@@ -240,6 +258,14 @@ func fakes(t *testing.T) (s *server, dagu *[]*http.Request) {
 		case "/_kigumi/cap/catalog.v1/entities/component/default/odd":
 			w.Write([]byte(`{"kind": "Component", "metadata": {"name": "odd", "labels": {"env": "prod,team=x"}}}`))
 		default:
+			if e, ok := extraEntities[strings.TrimPrefix(r.URL.Path, "/_kigumi/cap/catalog.v1/entities/")]; ok {
+				if e == "403" {
+					w.WriteHeader(http.StatusForbidden)
+				} else {
+					w.Write([]byte(e))
+				}
+				return
+			}
 			http.NotFound(w, r)
 		}
 	}))
@@ -263,7 +289,7 @@ func fakes(t *testing.T) (s *server, dagu *[]*http.Request) {
 			case r.Header.Get("Authorization") != "Bearer dagu-ops":
 				http.Error(w, `{"code":"unauthorized"}`, 401)
 			case strings.HasSuffix(r.URL.Path, "/retry"):
-				if b, _ := io.ReadAll(r.Body); string(b) != `{"dagRunId":"r1"}` {
+				if b, _ := io.ReadAll(r.Body); string(b) != `{"dagRunId":"r1"}` && string(b) != `{"dagRunId":"f1"}` {
 					http.Error(w, `{"message":"bad retry body"}`, 500)
 					return
 				}
@@ -284,9 +310,14 @@ func fakes(t *testing.T) (s *server, dagu *[]*http.Request) {
 			http.Error(w, `{"code":"unauthorized"}`, 401)
 			return
 		}
-		w.Write([]byte(`{"dagRuns": [{"name": "deploy receipts", "dagRunId": "r1", "status": 4, "statusLabel": "succeeded",
+		id := "r1"
+		if r.URL.Query().Get("dagRunId") == "f1" {
+			id = "f1" // a run of TestActionFields
+		}
+		labels, _ := json.Marshal(append([]string{"env=prod", "service=receipts", "team=team-team-a", "started-by=default/alice"}, extraRunLabels...))
+		w.Write([]byte(`{"dagRuns": [{"name": "deploy receipts", "dagRunId": "` + id + `", "status": 4, "statusLabel": "succeeded",
 			"startedAt": "2026-11-06T20:37:56+09:00", "finishedAt": "2026-11-06T20:37:57+09:00", "triggerType": "manual",
-			"labels": ["env=prod", "service=receipts", "team=team-team-a", "started-by=default/alice"]}], "nextCursor": "abc="}`))
+			"labels": ` + string(labels) + `}], "nextCursor": "abc="}`))
 	}))
 	t.Cleanup(d.Close)
 	tokenFile := filepath.Join(t.TempDir(), "token")

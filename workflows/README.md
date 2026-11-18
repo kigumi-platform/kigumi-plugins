@@ -7,6 +7,7 @@ Self-service workflows for [kigumi](https://kigumi.sadman.xyz/kigumi). Teams pic
 - **Workflows page:** every workflow the user may read, grouped into categories you define.
 - **Guided forms:** fields split into steps, validated as you go, with a review before starting.
 - **Runs automatically:** a workflow the engine starts on its own, such as on a schedule, shows that above its form: the cron, the zone, whether it is paused and the next runs, in your own time. Who may (`workflow.trigger.manage`, checked by the engine) pauses and resumes it there; the engine logs who and tells the team. Change the schedule itself where the engine keeps it, such as the DAG file.
+- **Entity fields:** a field that takes catalog entities, one or several, suggested as you type from those the field's match selects and you may read.
 - **Entity tab:** a Workflows tab on catalog entities, listing only the workflows meant for them, with fields filled in from the entity.
 - **Any engine:** each workflow names its engine. [workflow-dagu](../workflow-dagu/README.md) runs them on Dagu, and other engines plug in the same way. The page says which, "Runs on Dagu", by the engine plugin's `title` in `kigumi.yml` (else its own), linked to the workflow in the engine.
 - **Told how it ended:** the engine notifies who started a run and the workflow's team, such as [workflow-dagu](../workflow-dagu/README.md#notifications); this plugin sends nothing itself.
@@ -42,6 +43,45 @@ spec:
 ```
 
 The form's fields come from the engine. `steps` puts them on pages. Fields in no step go on a last page.
+
+## Entity fields
+
+`spec.fields` makes a field take catalog entities rather than text: the
+form suggests the entities the field's `entity` match selects, among those
+the user may read, and shows the chosen ones as chips. The engine's field
+must be text; the run gets full refs, comma-separated when `multiple`.
+
+```yaml
+spec:
+  fields:
+    ENVIRONMENT:
+      entity: {kinds: [environment]}
+    NOTIFY:                          # people and teams, no bots, up to 5
+      entity:
+        kinds: [user, group]
+        not: [{types: [bot]}]
+      multiple: true
+      maxItems: 5                    # 1 to 50; 10 when left out
+    SERVICE:
+      entity:
+        kinds: [component]
+        types: [service, website]
+        annotations: {pagerduty.com/service-id: ""}   # with the annotation, any value
+```
+
+| Field | Description |
+|---|---|
+| `entity` | The entities it takes: `kinds` (kind refs, 1 to 20; a ref typed without a kind takes the first), `types` (`spec.type`), `annotations`, and `not`, entries whose entities are left out. Every part given must hold. Required. |
+| `multiple` | Several entities, comma-separated. |
+| `maxItems` | How many a multiple field takes, 1 to 50, 10 when left out. |
+
+The suggestions come from the catalog as the user reads it, so an entity
+they may not read is never offered; a ref they type is taken as it is. The
+engine checks the refs again when the run starts, as workflow.v1 asks: an
+entity they may not read, or that the match does not select, refuses the
+run, saying which. It gives the policy the entities in full, as
+`context.fields` and in `context.entities`, so a rule can tell where a run
+promotes to from where it promotes from.
 
 ## How a run starts
 

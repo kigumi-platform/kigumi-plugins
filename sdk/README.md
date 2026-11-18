@@ -5,7 +5,7 @@ optional: the plugin protocol is plain HTTP, and every SDK only wraps it.
 
 | Directory | Module | Packages |
 |---|---|---|
-| [`go/`](go) | `kigumi.sadman.xyz/kigumi-plugins/sdk/go` | `authz`: ask `permission.v1` whether the user may do something, batched and fail-closed; no provider means permissions are off. `logs`: log the way core reads it. `editurl`: edit link patterns for sources. `entitymatch`: the entity matches of catalog-entity-ui.v1, with `not`. `entitytemplate`: field templates such as `{namespace}/{name}`, filled in from an entity. `catalog`: list catalog.v1 entities and cache them, knowing whether the catalog had read every source. `identity`: check the X-Kigumi-Identity token of a request made for a person. `celx`: the CEL functions kigumi's expressions share, `ref` and `tier`. `glob`: the patterns kigumi's selectors take, `*` for any run of characters |
+| [`go/`](go) | `kigumi.sadman.xyz/kigumi-plugins/sdk/go` | `authz`: ask `permission.v1` whether the user may do something, batched and fail-closed; no provider means permissions are off. `logs`: log the way core reads it. `editurl`: edit link patterns for sources. `entitymatch`: the entity matches of catalog-entity-ui.v1, with `not`. `entitytemplate`: field templates such as `{namespace}/{name}`, filled in from an entity. `catalog`: list catalog.v1 entities and cache them, knowing whether the catalog had read every source, and read one for a permission check about a person. `identity`: check the X-Kigumi-Identity token of a request made for a person. `celx`: the CEL functions kigumi's expressions share, `ref` and `tier`. `glob`: the patterns kigumi's selectors take, `*` for any run of characters. `workflowfields`: a Workflow's entity fields, read and resolved as workflow.v1 says, for workflow engines |
 
 The plugins in this repository use the Go SDK through a `replace` directive in
 their `go.mod`:
@@ -151,6 +151,21 @@ layouts and catalog-validation's rules do, so a pattern means the same
 everywhere. Say in your docs whether a missing field matches: kigumi's
 selectors match none, not even `*`.
 
+## `workflowfields`
+
+```go
+fields, err := workflowfields.Parse(workflow.Spec) // spec.fields; an error is the Workflow's
+got, problems, err := workflowfields.Resolve(ctx, fields, values, catalogClient, identity)
+// problems by field -> invalid_values; got.Values are the full refs to send,
+// got.Refs/got.Entities go in context.entities, got.Context is context.fields,
+// both in full (see catalog's Read).
+```
+
+An engine resolves the fields when it starts a run and again wherever it
+retries or reruns one, from the values the run kept, so a policy sees the
+same entities each time. A ref without a kind takes the field's first kind,
+one without a namespace `default`.
+
 ## `catalog`
 
 ```go
@@ -177,3 +192,23 @@ none, completely. No catalog installed is `catalog.ErrNoCatalog`: none for some
 plugins, a misconfiguration for others, such as one reading policies from it. `Cache` keeps the last complete answer: an
 incomplete one replaces only another incomplete one and is asked again after
 `Retry`, so a catalog that restarts takes nothing away.
+
+### Reading for a permission check
+
+```go
+e, err := cc.Read(ctx, "component:default/receipts", identity)
+if errors.Is(err, catalog.ErrNotFound) { /* they may not read it: 404/422 */ }
+check := authz.Check{Permission: "x.y.z",
+	Resource: &authz.Resource{Type: "catalog-entity", Ref: ref, Attributes: e.Full},
+	Context:  map[string]any{"target": e.Full}}
+// Show the person e.AsUser, and fill their values from it.
+```
+
+The closed catalog leaves out of what a person reads the refs to entities
+they may not read, such as a production service's `spec.environment`. A
+policy given that view would judge what they can see rather than what is
+true, and let past a change freeze anyone kept out of the Environments.
+So an entity in a permission check, as resource attributes or in the
+context, is read by `Read`: as the person, to decide whether they may use
+it at all, then as the plugin, in full. The full entity goes to the
+permission check only, never into what they can read.

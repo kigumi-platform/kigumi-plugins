@@ -48,7 +48,7 @@ params:
 
 ## Run labels
 
-A run gets the workflow's `spec.labels`, then the labels from config. Config wins on the same key, so admins have the final say. `started-by` is always set to who started it.
+A run gets the workflow's `spec.labels`, then the labels from config. Config wins on the same key, so admins have the final say. `started-by` is always set to who started it, and `kigumi-workflow` to the Workflow, as `namespace/name`; neither can be configured.
 
 ```yaml
 kind: Workflow
@@ -203,7 +203,11 @@ A run started from one Workflow, with that Workflow's `labels`, tells only its t
 
 With [permission-rbac](../permission-rbac/README.md) or another permission plugin installed, starting a run needs `workflow.run.start` on the Workflow entity, and pausing or resuming its schedule `workflow.trigger.manage`. Each pause and resume is logged with who did it, and the Workflow's team is told. A Workflow the user can't read can't be started or paused.
 
-When a run starts, `workflow.run.start` is checked again with the run's labels (the Workflow's `spec.labels`, the configured labels and `started-by`) as `context.labels`, `context.target`, the entity the run is for, and `context.entities`, every entity it touches, the target among them, so a [policy](../permission-rbac/docs/policies.md#conditions-cel) can tell production runs from others, for example to block them during a change freeze. A refused run is never sent to Dagu.
+When a run starts, `workflow.run.start` is checked again with the run's labels (the Workflow's `spec.labels`, the configured labels, `started-by` and `kigumi-workflow`) as `context.labels`, `context.target`, the entity the run is for, `context.fields`, its [entity fields](../workflows/README.md#entity-fields), and `context.entities`, every entity it touches, the target and the fields' among them, so a [policy](../permission-rbac/docs/policies.md#conditions-cel) can tell production runs from others, for example to block them during a change freeze. A refused run is never sent to Dagu.
+
+Every entity a check gets, the Workflow as the resource and those in the context, is the catalog's entity in full, read by the plugin after the user's own read says they may use it. The user's view leaves out refs to entities they may not read, such as a production service's Environment, and a freeze judged on it would let them through. What they can read gets only their view: the prefill, the labels and the run's params.
+
+**Entity fields.** A field the Workflow's `spec.fields` makes an entity field must be a text param of the DAG (`bad_fields` otherwise). Its refs are read as the user and made full (`environment:kigumi-system/prod`), and a field left out takes the DAG's default first, so the run never gets an entity that was not checked; then the DAG's own checks, such as a pattern, apply to the full refs. Every entity field is sent, `""` when empty, so its param appears once in the run's params, which [catalog-dagu](../catalog-dagu/README.md#permissions) reads back to check a retry or rerun the same way.
 
 A run started for an entity must be for one the user can read; otherwise it is refused (`bad_entity`). The Workflow's `spec.prefill` is enforced here too, not only locked in the form: a prefilled field the entity has a value for takes that value when left out and is refused when given another, so a caller cannot start a run for a dev entity with production values. A field the entity has no value for, or whose template does not parse, stays free.
 

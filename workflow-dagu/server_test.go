@@ -60,6 +60,14 @@ type world struct {
 	workflows  string
 	incomplete bool
 	noCatalog  bool // core answers that no catalog is installed
+	// catalog is more entities the catalog has, by path after
+	// /_kigumi/cap/catalog.v1/entities/, read as the user ("403" refuses);
+	// catalogAns, when set, is how it answers for them instead. full is
+	// what the plugin's own read gets instead of what the user reads, by
+	// the same path: what the closed catalog keeps from the user.
+	catalog    map[string]string
+	catalogAns int
+	full       map[string]string
 	listed     int
 	notifyOff  bool
 	notifyAns  int
@@ -103,10 +111,14 @@ func newWorld(t *testing.T) *world {
 	t.Cleanup(dagu.Close)
 	core := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		id := r.Header.Get("X-Kigumi-Identity")
+		if full, ok := wd.full[strings.TrimPrefix(r.URL.Path, "/_kigumi/cap/catalog.v1/entities/")]; ok && id == "" {
+			w.Write([]byte(full))
+			return
+		}
 		switch {
 		case r.URL.Path == "/_kigumi/cap/catalog.v1/entities/workflow/default/new-service":
-			if id != testIdentity {
-				t.Errorf("catalog not called as the user: %q", id)
+			if id != testIdentity && id != "" {
+				t.Errorf("catalog called as %q", id)
 			}
 			if wd.entity == "" {
 				http.NotFound(w, r)
@@ -142,6 +154,21 @@ func newWorld(t *testing.T) *world {
 			json.NewDecoder(r.Body).Decode(&b)
 			wd.notified = append(wd.notified, b)
 			w.WriteHeader(wd.notifyAns)
+		case wd.catalog != nil && strings.HasPrefix(r.URL.Path, "/_kigumi/cap/catalog.v1/entities/") && r.URL.Path != "/_kigumi/cap/catalog.v1/entities/workflow/default/new-service":
+			if id != testIdentity && id != "" {
+				t.Errorf("catalog called as %q", id)
+			}
+			e, ok := wd.catalog[strings.TrimPrefix(r.URL.Path, "/_kigumi/cap/catalog.v1/entities/")]
+			switch {
+			case wd.catalogAns != 0:
+				w.WriteHeader(wd.catalogAns)
+			case !ok:
+				http.NotFound(w, r)
+			case e == "403":
+				w.WriteHeader(http.StatusForbidden)
+			default:
+				w.Write([]byte(e))
+			}
 		case r.URL.Path == "/_kigumi/cap/catalog.v1/entities/component/default/abc":
 			w.Write([]byte(`{"kind": "Component", "metadata": {"name": "abc", "namespace": "default"}}`))
 		case r.URL.Path == "/_kigumi/cap/catalog.v1/entities/component/default/receipts":
@@ -318,7 +345,7 @@ func TestStart(t *testing.T) {
 		t.Errorf("%v", b)
 	}
 	labels, _ := json.Marshal(b["labels"])
-	if string(labels) != `["service=new-service","started-by=default/alice"]` {
+	if string(labels) != `["service=new-service","started-by=default/alice","kigumi-workflow=default/new-service"]` {
 		t.Errorf("labels %s", labels)
 	}
 }
@@ -378,7 +405,7 @@ func TestStartTarget(t *testing.T) {
 	ctx, _ := json.Marshal(wd.checks[len(wd.checks)-1]["context"])
 	var target map[string]any
 	json.Unmarshal([]byte(receiptsEntity), &target)
-	want, _ := json.Marshal(map[string]any{"labels": map[string]string{"service": "new-service", "started-by": "default/alice"}, "target": target, "entities": []any{target}})
+	want, _ := json.Marshal(map[string]any{"labels": map[string]string{"service": "new-service", "started-by": "default/alice", "kigumi-workflow": "default/new-service"}, "target": target, "entities": []any{target}})
 	if string(ctx) != string(want) {
 		t.Errorf("context %s, want %s", ctx, want)
 	}
@@ -425,7 +452,7 @@ func TestStartRunContext(t *testing.T) {
 		t.Errorf("first check %v", wd.checks[0])
 	}
 	second, _ := json.Marshal(wd.checks[1])
-	want := `{"context":{"labels":{"service":"new-service","started-by":"default/alice"}},"permission":"workflow.run.start",`
+	want := `{"context":{"labels":{"kigumi-workflow":"default/new-service","service":"new-service","started-by":"default/alice"}},"permission":"workflow.run.start",`
 	if !strings.HasPrefix(string(second), want) || !strings.Contains(string(second), `"ref":"workflow:default/new-service"`) {
 		t.Errorf("second check %s", second)
 	}
@@ -576,10 +603,10 @@ func TestStartLabels(t *testing.T) {
 	}
 	for labels, want := range map[string]string{
 		// Values of the form, defaults, fixed text; config has the last word.
-		`{"app": "{values.NAME}", "env": "{values.ENV}", "n": "{values.REPLICAS}", "p": "{values.PUBLIC}", "team": "platform"}`: `["app=abc","env=dev","n=2","p=false","service=new-service","team=platform","started-by=default/alice"]`,
-		`{"service": "receipts"}`: `["service=new-service","started-by=default/alice"]`,
+		`{"app": "{values.NAME}", "env": "{values.ENV}", "n": "{values.REPLICAS}", "p": "{values.PUBLIC}", "team": "platform"}`: `["app=abc","env=dev","n=2","p=false","service=new-service","team=platform","started-by=default/alice","kigumi-workflow=default/new-service"]`,
+		`{"service": "receipts"}`: `["service=new-service","started-by=default/alice","kigumi-workflow=default/new-service"]`,
 		// A field without a value replaces nothing and is left out.
-		`{"env": "dev", "x": "{values.NOPE}"}`: `["env=dev","service=new-service","started-by=default/alice"]`,
+		`{"env": "dev", "x": "{values.NOPE}"}`: `["env=dev","service=new-service","started-by=default/alice","kigumi-workflow=default/new-service"]`,
 	} {
 		wd := newWorld(t)
 		wd.entity = own(labels)
@@ -870,5 +897,122 @@ func TestSuspendTrigger(t *testing.T) {
 	}
 	if len(wd.notified) != 2 {
 		t.Errorf("told of a change that failed: %v", wd.notified[2:])
+	}
+}
+
+// TestStartEntityFields: the Workflow's entity fields are read as the user,
+// sent as full refs, every one of them even when empty, and given to the
+// run's check as context.fields and in context.entities.
+func TestStartEntityFields(t *testing.T) {
+	const fieldsDAG = `{"dag": {"paramDefs": [
+ {"name": "NAME", "type": "string", "required": true},
+ {"name": "TO", "type": "string"},
+ {"name": "ENV", "type": "string", "default": "dev", "pattern": "^environment:"},
+ {"name": "OWNER", "type": "string"},
+ {"name": "REPLICAS", "type": "integer"}]}}`
+	const fields = `"fields": {"TO": {"entity": {"kinds": ["user", "group"]}, "multiple": true},
+ "ENV": {"entity": {"kinds": ["environment"]}}, "OWNER": {"entity": {"kinds": ["group"]}}}, "engine":`
+	alice := `{"apiVersion": "kigumi/v1", "kind": "User", "metadata": {"name": "alice", "namespace": "default"}}`
+	admins := `{"apiVersion": "kigumi/v1", "kind": "Group", "metadata": {"name": "admins", "namespace": "default"}}`
+	dev := `{"apiVersion": "kigumi/v1", "kind": "Environment", "metadata": {"name": "dev", "namespace": "default"}}`
+	fresh := func() *world {
+		wd := newWorld(t)
+		wd.dag = fieldsDAG
+		wd.entity = strings.Replace(workflowEntity, `"engine":`, fields, 1)
+		wd.catalog = map[string]string{"user/default/alice": alice, "group/default/admins": admins, "environment/default/dev": dev,
+			"group/default/secret": "403"}
+		return wd
+	}
+	start := func(wd *world, values string) *httptest.ResponseRecorder {
+		return wd.call("POST", startPath, `{"id": "run-1", "values": `+values+`}`)
+	}
+
+	wd := fresh()
+	if rec := start(wd, `{"NAME": "abc", "TO": "Alice, group:default/admins"}`); rec.Code != 201 {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+	var params map[string]any
+	json.Unmarshal([]byte(wd.started[0]["params"].(string)), &params)
+	if want := map[string]any{"NAME": "abc", "TO": "user:default/alice,group:default/admins", "ENV": "environment:default/dev", "OWNER": ""}; !reflect.DeepEqual(params, want) {
+		t.Errorf("params %v", params)
+	}
+	ctx, _ := json.Marshal(wd.checks[len(wd.checks)-1]["context"])
+	var cx struct {
+		Fields   map[string]json.RawMessage
+		Entities []map[string]any
+	}
+	json.Unmarshal(ctx, &cx)
+	var to []map[string]any
+	json.Unmarshal(cx.Fields["TO"], &to)
+	var env map[string]any
+	json.Unmarshal(cx.Fields["ENV"], &env)
+	if len(cx.Fields) != 2 || len(to) != 2 || env["kind"] != "Environment" || len(cx.Entities) != 3 {
+		t.Errorf("context %s", ctx)
+	}
+
+	// A value that is not an entity the field takes, or one the user may
+	// not read, is refused, and Dagu is not asked.
+	for values, field := range map[string]string{
+		`{"NAME": "abc", "TO": "alice,bob"}`:             "TO",
+		`{"NAME": "abc", "ENV": "prod"}`:                 "ENV",
+		`{"NAME": "abc", "OWNER": "alice"}`:              "OWNER",
+		`{"NAME": "abc", "OWNER": "user:default/alice"}`: "OWNER",
+		`{"NAME": "abc", "ENV": 3}`:                      "ENV",
+		`{"NAME": "abc", "OWNER": "secret"}`:             "OWNER",
+	} {
+		wd.started = nil
+		rec := start(wd, values)
+		if rec.Code != 422 || !strings.Contains(rec.Body.String(), `"`+field+`":`) || len(wd.started) != 0 {
+			t.Errorf("%s: %d %s", values, rec.Code, rec.Body)
+		}
+	}
+
+	// A catalog that cannot answer is not an entity that is not there.
+	wd.started, wd.catalogAns = nil, 500
+	if rec := start(wd, `{"NAME": "abc"}`); rec.Code != 502 || len(wd.started) != 0 {
+		t.Errorf("catalog down: %d %s", rec.Code, rec.Body)
+	}
+
+	// A field the DAG does not take as text is the Workflow's mistake.
+	for _, bad := range []string{`"NOPE": {"entity": {"kinds": ["user"]}}`, `"REPLICAS": {"entity": {"kinds": ["user"]}}`, `"TO": {"entity": {}}`} {
+		wd := fresh()
+		wd.entity = strings.Replace(workflowEntity, `"engine":`, `"fields": {`+bad+`}, "engine":`, 1)
+		if rec := start(wd, `{"NAME": "abc"}`); rec.Code != 422 || !strings.Contains(rec.Body.String(), "bad_fields") || len(wd.started) != 0 {
+			t.Errorf("%s: %d %s", bad, rec.Code, rec.Body)
+		}
+	}
+}
+
+// TestRunContextIsFull: the permission check judges the run by the catalog's
+// entities in full, not by what the user may see: the closed catalog keeps
+// from them the refs to entities they may not read, such as a production
+// service's Environment, and a freeze must still stop them. What they can
+// read, such as the run's params, gets only their view.
+func TestRunContextIsFull(t *testing.T) {
+	wd := newWorld(t)
+	wd.entity = strings.Replace(workflowEntity, `"engine":`, `"prefill": {"NAME": "{spec.nick}"}, "engine":`, 1)
+	fullReceipts := strings.Replace(receiptsEntity, `"spec": {`, `"spec": {"environment": "environment:ops/prod", "nick": "zed", `, 1)
+	fullWorkflow := strings.Replace(wd.entity, `"engine":`, `"owner": "group:default/hidden", "engine":`, 1)
+	wd.full = map[string]string{"component/default/receipts": fullReceipts, "workflow/default/new-service": fullWorkflow}
+	rec := wd.call("POST", startPath, `{"id": "run-1", "values": {"NAME": "abc"}, "entity": "component:default/receipts"}`)
+	if rec.Code != 201 {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+	var params map[string]any
+	json.Unmarshal([]byte(wd.started[0]["params"].(string)), &params)
+	if params["NAME"] != "abc" {
+		t.Errorf("the prefill read what the user may not: %v", params)
+	}
+	var full, wf any
+	json.Unmarshal([]byte(fullReceipts), &full)
+	json.Unmarshal([]byte(fullWorkflow), &wf)
+	for i, c := range wd.checks {
+		if !reflect.DeepEqual(c["resource"].(map[string]any)["attributes"], wf) {
+			t.Errorf("check %d: attributes %v", i, c["resource"])
+		}
+	}
+	cx := wd.checks[len(wd.checks)-1]["context"].(map[string]any)
+	if !reflect.DeepEqual(cx["target"], full) || !reflect.DeepEqual(cx["entities"], []any{full}) {
+		t.Errorf("context %v", cx)
 	}
 }

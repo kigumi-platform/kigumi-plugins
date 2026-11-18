@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -179,6 +180,44 @@ func TestActionContext(t *testing.T) {
 		// Only the lookup reached Dagu, not the action.
 		if len(*seen) != 1 || (*seen)[0].URL.Path != "/api/v1/dag-runs" {
 			t.Errorf("%s frozen: Dagu asked %d times", action, len(*seen))
+		}
+	}
+}
+
+// TestChecksAreFull: every permission check about an entity's runs gets the
+// entity as the catalog has it, not the user's view, which leaves out refs
+// to entities they may not read, such as its Environment: a change freeze
+// must stop a rerun of a production service whoever asks.
+func TestChecksAreFull(t *testing.T) {
+	s, _ := fakes(t)
+	withActions(t, s)
+	const full = `{"kind": "Component", "metadata": {"name": "receipts", "namespace": "default", "labels": {"env": "Prod"}}, "spec": {"owner": "team-a", "environment": "environment:ops/prod"}}`
+	fullEntities = map[string]string{"component/default/receipts": full}
+	t.Cleanup(func() { fullEntities = nil })
+	var want any
+	json.Unmarshal([]byte(full), &want)
+	const run = "ref=component:default/receipts&dag=deploy%20receipts&id=r1"
+	for _, c := range []struct{ method, path, body string }{
+		{"GET", "/api/catalog-dagu/permissions?ref=component:default/receipts", ""},
+		{"GET", "/api/catalog-dagu/runs?ref=component:default/receipts", ""},
+		{"GET", "/api/catalog-dagu/run?" + run, ""},
+		{"GET", "/api/catalog-dagu/logs?" + run + "&step=build&stream=stdout", ""},
+		{"POST", "/api/catalog-dagu/actions", `{"ref":"component:default/receipts","dag":"deploy receipts","id":"r1","action":"rerun"}`},
+	} {
+		checksSeen = nil
+		rec := call(s, c.method, c.path, c.body, "X-Kigumi-Identity", "id")
+		if rec.Code >= 300 || len(checksSeen) == 0 {
+			t.Errorf("%s: %d %s, %d checks", c.path, rec.Code, rec.Body, len(checksSeen))
+			continue
+		}
+		for _, ch := range checksSeen {
+			if got := ch["resource"].(map[string]any)["attributes"]; !reflect.DeepEqual(got, want) {
+				t.Errorf("%s %v: attributes %v", c.path, ch["permission"], got)
+			}
+			cx, _ := ch["context"].(map[string]any)
+			if cx != nil && (!reflect.DeepEqual(cx["target"], want) || !reflect.DeepEqual(cx["entities"], []any{want})) {
+				t.Errorf("%s: context %v", c.path, cx)
+			}
 		}
 	}
 }

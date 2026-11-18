@@ -134,3 +134,67 @@ func TestCache(t *testing.T) {
 	next = answer{"x", false, nil}
 	load("x", false, 8)
 }
+
+// TestRead: the person's read decides whether they may, and the plugin's
+// gives the facts, which keep what the person's view leaves out.
+func TestRead(t *testing.T) {
+	var asked []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		id := r.Header.Get("X-Kigumi-Identity")
+		asked = append(asked, id+" "+r.URL.Path)
+		if r.Header.Get("Authorization") != "Bearer tok" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		switch r.URL.Path {
+		case listPath + "/component/default/web":
+			if id == "" {
+				w.Write([]byte(`{"spec": {"environment": "environment:ops/prod"}}`))
+			} else {
+				w.Write([]byte(`{"spec": {}}`))
+			}
+		case listPath + "/component/default/secret":
+			w.WriteHeader(http.StatusForbidden)
+		case listPath + "/component/default/racing":
+			if id == "" {
+				w.WriteHeader(http.StatusNotFound)
+			} else {
+				w.Write([]byte(`{}`))
+			}
+		case listPath + "/component/default/down":
+			w.WriteHeader(http.StatusServiceUnavailable)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	c := &Client{Core: srv.URL, Token: "tok"}
+	ctx := context.Background()
+	e, err := c.Read(ctx, "component:default/web", "alice")
+	if err != nil || string(e.AsUser) != `{"spec": {}}` || string(e.Full) != `{"spec": {"environment": "environment:ops/prod"}}` {
+		t.Errorf("web: %v %+v", err, e)
+	}
+	if want := []string{"alice " + listPath + "/component/default/web", " " + listPath + "/component/default/web"}; len(asked) != 2 || asked[0] != want[0] || asked[1] != want[1] {
+		t.Errorf("asked %q", asked)
+	}
+	for ref, want := range map[string]error{
+		"component:default/missing": ErrNotFound,
+		"component:default/secret":  ErrNotFound,
+		"component:default/racing":  ErrNotFound,
+		"no-ref":                    ErrNotFound,
+	} {
+		asked = nil
+		if _, err := c.Read(ctx, ref, "alice"); !errors.Is(err, want) {
+			t.Errorf("%s: %v", ref, err)
+		}
+		if ref != "component:default/racing" && len(asked) > 1 {
+			t.Errorf("%s: read in full what the person may not read: %q", ref, asked)
+		}
+	}
+	if _, err := c.Read(ctx, "component:default/down", "alice"); err == nil || errors.Is(err, ErrNotFound) {
+		t.Errorf("down: %v", err)
+	}
+	if _, err := c.Read(ctx, "component:default/web", ""); err == nil {
+		t.Error("read with no person")
+	}
+}

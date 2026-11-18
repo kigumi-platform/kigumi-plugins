@@ -400,7 +400,7 @@ func (s *server) manifest() map[string]any {
 		"api":         map[string]any{"openapi": "/openapi.yml"},
 		"permissions": []map[string]string{
 			{"name": permRunRead, "description": "See the workflow runs of a catalog entity", "resource": "catalog-entity"},
-			{"name": permRunStart, "description": "Retry a workflow run of a catalog entity, or run it again; checked with the run's context labels, target and entities (see README)", "resource": "catalog-entity"},
+			{"name": permRunStart, "description": "Retry a workflow run of a catalog entity, or run it again; checked with the run's context labels, target, fields and entities (see README)", "resource": "catalog-entity"},
 			{"name": permRunStop, "description": "Stop a running workflow run of a catalog entity, or cancel a queued one; checked with the run's context (see README)", "resource": "catalog-entity"},
 			{"name": permRunDelete, "description": "Delete a finished workflow run of a catalog entity; checked with the run's context (see README)", "resource": "catalog-entity"},
 			{"name": permLogRead, "description": "Read the logs of a workflow run of a catalog entity", "resource": "catalog-entity"},

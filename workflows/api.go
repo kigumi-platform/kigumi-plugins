@@ -44,6 +44,7 @@ type entity struct {
 		Steps   []step          `json:"steps"`
 		Targets json.RawMessage `json:"targets"` // see target.go
 		Prefill json.RawMessage `json:"prefill"`
+		Fields  any             `json:"fields"` // entity fields, see fields.go
 	} `json:"spec"`
 }
 
@@ -123,6 +124,8 @@ func (s *server) serveAPI(w http.ResponseWriter, r *http.Request, rest string) {
 		s.handleWorkflow(w, r, identity, segs[0], segs[1])
 	case len(segs) == 3 && segs[2] == "runs" && r.Method == http.MethodPost && validRef(segs):
 		s.handleStart(w, r, identity, segs[0], segs[1])
+	case len(segs) == 5 && segs[2] == "fields" && segs[4] == "options" && r.Method == http.MethodGet && validRef(segs):
+		s.handleOptions(w, r, identity, segs[0], segs[1], segs[3])
 	case len(segs) == 5 && segs[2] == "triggers" && segs[4] == "suspended" && r.Method == http.MethodPut && validRef(segs) && triggerRE.MatchString(segs[3]):
 		s.handleSuspend(w, r, identity, segs[0], segs[1], segs[3])
 	default:
@@ -272,6 +275,12 @@ func (s *server) handleWorkflow(w http.ResponseWriter, r *http.Request, identity
 		writeError(w, http.StatusBadGateway, "engine_error", "malformed answer from the workflow engine")
 		return
 	}
+	entityFields, err := e.entityFields()
+	if err != nil {
+		writeError(w, http.StatusUnprocessableEntity, "bad_workflow", err.Error())
+		return
+	}
+	markEntityFields(ans.Fields, entityFields)
 	form := map[string]any{"workflow": e.item(), "pages": pages(e.Spec.Steps, ans.Fields), "canStart": ans.CanStart, "prefill": e.prefill(t)}
 	if t != nil {
 		form["entity"] = t.title()

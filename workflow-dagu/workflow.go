@@ -19,6 +19,7 @@ import (
 	"unicode/utf8"
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/authz"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/entitymatch"
 )
 
@@ -58,7 +59,9 @@ type field struct {
 	Pattern     string   `json:"pattern,omitempty"`
 }
 
-// call is what both operations start from: the Workflow, read as the user.
+// call is what both operations start from: the Workflow, read as the user
+// (entity) and in full for permission checks only (raw; see
+// catalog.Client's Read).
 type call struct {
 	cfg      *config
 	identity string
@@ -113,27 +116,25 @@ func errorCode(code int) string {
 	return "upstream_error"
 }
 
-// entity reads a Workflow from the catalog as the user, so one they may not
-// read is not found.
+// entity reads a Workflow for the user: one they may not read is not
+// found. It answers it as they read it, and in full for permission checks.
 func (s *server) entity(ctx context.Context, identity, ns, name string) (*entity, json.RawMessage, int, error) {
 	if s.core == "" {
 		return nil, nil, http.StatusServiceUnavailable, errors.New("core's address is not known")
 	}
-	var raw json.RawMessage
-	code, err := s.coreGet(ctx, identity, "/_kigumi/cap/catalog.v1/entities/workflow/"+url.PathEscape(ns)+"/"+url.PathEscape(name), &raw)
+	read, err := s.catalog.Read(ctx, "workflow:"+ns+"/"+name, identity)
 	switch {
-	case err != nil:
-		return nil, nil, http.StatusBadGateway, errors.New("the catalog cannot be reached")
-	case code == http.StatusNotFound:
+	case errors.Is(err, catalog.ErrNotFound):
 		return nil, nil, http.StatusNotFound, errors.New("no such workflow")
-	case code != http.StatusOK:
-		return nil, nil, http.StatusBadGateway, errors.New("the catalog answered with an error")
+	case err != nil:
+		slog.WarnContext(ctx, "cannot read a workflow", "err", err)
+		return nil, nil, http.StatusBadGateway, errors.New("the catalog cannot be read")
 	}
 	var e entity
-	if err := json.Unmarshal(raw, &e); err != nil {
+	if err := json.Unmarshal(read.AsUser, &e); err != nil {
 		return nil, nil, http.StatusBadGateway, errors.New("malformed answer from the catalog")
 	}
-	return &e, raw, 0, nil
+	return &e, read.Full, 0, nil
 }
 
 // coreGet calls core with our token, for the user when identity is set, and
@@ -167,10 +168,11 @@ func (s *server) mayStart(ctx context.Context, c *call) (bool, error) {
 
 // mayStartRun checks workflow.run.start again for the run about to start,
 // with its labels (key=value pairs) as context.labels, the entity it is
-// started for as context.target and every entity it touches, the target
-// among them, as context.entities, each as the catalog answered it, so a
-// policy can tell a production run from others.
-func (s *server) mayStartRun(ctx context.Context, c *call, labels []string, t *target, ents *runEntities) (bool, error) {
+// started for as context.target, its entity fields as context.fields and
+// every entity it touches, the target and the fields' among them, as
+// context.entities, each as the catalog answered it, so a policy can tell
+// a production run from others.
+func (s *server) mayStartRun(ctx context.Context, c *call, labels []string, t *target, ents *runEntities, fields map[string]any) (bool, error) {
 	byKey := make(map[string]string, len(labels))
 	for _, l := range labels {
 		k, v, _ := strings.Cut(l, "=")
@@ -183,11 +185,14 @@ func (s *server) mayStartRun(ctx context.Context, c *call, labels []string, t *t
 	if len(ents.raw) > 0 {
 		cx["entities"] = ents.raw
 	}
+	if len(fields) > 0 {
+		cx["fields"] = fields
+	}
 	return s.authz.Allowed(ctx, c.identity, s.check(c, permRunStart, cx))
 }
 
 // runEntities is every entity a run touches, once each by ref, in the
-// order added: today the one it is started for.
+// order added: the one it is started for, then its entity fields'.
 type runEntities struct {
 	refs []string
 	raw  []json.RawMessage
@@ -421,11 +426,16 @@ func (s *server) handleStart(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	resolved, ok := s.resolveFields(w, r.Context(), c, formFields(fields), req.Values)
+	if !ok {
+		return
+	}
 	params, problems := validate(formFields(fields), req.Values)
 	if len(problems) > 0 {
 		writeInvalid(w, "some values do not fit the workflow", problems)
 		return
 	}
+	resolved.send(params)
 	s.addRunParams(c, fields, t, params)
 	c.entity.values = labelValues(fields, params)
 	labels, tied, err := runLabels(c.cfg.labels, c.entity)
@@ -436,11 +446,15 @@ func (s *server) handleStart(w http.ResponseWriter, r *http.Request) {
 	if by := startedBy(c.identity); by != "" {
 		labels = append(labels, startedByLabel+"="+by)
 	}
+	labels = append(labels, workflowLabel+"="+namespace(c.entity)+"/"+c.entity.Metadata.Name)
 	var ents runEntities
 	if t != nil {
 		ents.add(t.ref, t.raw)
 	}
-	may, err = s.mayStartRun(r.Context(), c, labels, t, &ents)
+	for i, ref := range resolved.Refs {
+		ents.add(ref, resolved.Entities[i])
+	}
+	may, err = s.mayStartRun(r.Context(), c, labels, t, &ents, resolved.Context)
 	switch {
 	case err != nil:
 		slog.WarnContext(r.Context(), "permission check failed", "err", err)

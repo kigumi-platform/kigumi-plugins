@@ -1,5 +1,6 @@
 // Package catalog lists entities from the catalog.v1 provider, through
-// core, and caches what a plugin acts on. The catalog may answer before
+// core, caches what a plugin acts on, and reads an entity for a permission
+// check about a person (Read). The catalog may answer before
 // every source has (catalog.v1 complete false), leaving out what those
 // sources hold, such as while a git source still clones: a plugin that
 // acts on an entity being absent, such as falling back to defaults or
@@ -17,6 +18,7 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 )
@@ -99,6 +101,60 @@ func (c *Client) List(ctx context.Context, q Query, identity string, each func(j
 			return complete, nil
 		}
 	}
+}
+
+// ErrNotFound is an entity the person may not read, or that is not there,
+// which is the same to them.
+var ErrNotFound = errors.New("catalog.v1: no such entity")
+
+// Entity is one entity, read for a permission check about a person.
+type Entity struct {
+	// AsUser is the entity as the person reads it: the closed catalog
+	// leaves out refs to entities they may not read, such as an
+	// spec.environment. Show them this, and fill their values from it.
+	AsUser json.RawMessage
+	// Full is the entity as the catalog has it, for permission checks
+	// (resource attributes, context) only: a policy judges the action by
+	// what is true, not by what the person may see. Never show it to them
+	// or put it in what they can read, such as a run's params.
+	Full json.RawMessage
+}
+
+// Read reads the entity ref names (kind:namespace/name, a full ref) for a
+// permission check about the person identity is: first as them, so one
+// they may not read is ErrNotFound, then as the plugin, in full. A
+// policy given AsUser would miss what the person may not see, such as a
+// production service's Environment, and let them past a change freeze.
+func (c *Client) Read(ctx context.Context, ref, identity string) (*Entity, error) {
+	if c.Core == "" {
+		return nil, errors.New("catalog.v1: core's address is not known")
+	}
+	if identity == "" {
+		return nil, errors.New("catalog.v1: Read is for a person; give their identity")
+	}
+	kind, rest, ok := strings.Cut(ref, ":")
+	ns, name, ok2 := strings.Cut(rest, "/")
+	if !ok || !ok2 || kind == "" || ns == "" || name == "" {
+		return nil, ErrNotFound
+	}
+	path := listPath + "/" + url.PathEscape(kind) + "/" + url.PathEscape(ns) + "/" + url.PathEscape(name)
+	var out Entity
+	err := c.get(ctx, path, identity, &out.AsUser)
+	if e := (*Error)(nil); errors.As(err, &e) && (e.Status == http.StatusNotFound || e.Status == http.StatusForbidden) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	// Gone between the two reads is gone.
+	err = c.get(ctx, path, "", &out.Full)
+	if e := (*Error)(nil); errors.As(err, &e) && e.Status == http.StatusNotFound {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &out, nil
 }
 
 func (c *Client) get(ctx context.Context, path, identity string, v any) error {
