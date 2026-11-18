@@ -66,12 +66,12 @@ spec:
       entity:
         kinds: [component]
         types: [service, website]
-        annotations: {pagerduty.com/service-id: ""}   # with the annotation, any value
+        annotations: {pagerduty.com/service-id: "*"}  # with the annotation, any value
 ```
 
 | Field | Description |
 |---|---|
-| `entity` | The entities it takes: `kinds` (kind refs, 1 to 20; a ref typed without a kind takes the first), `types` (`spec.type`), `annotations`, and `not`, entries whose entities are left out. Every part given must hold. Required. |
+| `entity` | The entities it takes: `kinds` (kind refs, 1 to 20; a ref typed without a kind takes the first), `types` (`spec.type`, exactly), `annotations` (a value, or `"*"` for any), and `not`, entries whose entities are left out. Every part given must hold. Required. |
 | `multiple` | Several entities, comma-separated. |
 | `maxItems` | How many a multiple field takes, 1 to 50, 10 when left out. |
 
