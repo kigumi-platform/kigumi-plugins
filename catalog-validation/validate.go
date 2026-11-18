@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/glob"
 )
 
 // maxMessageOut is the longest problem message entity-validator.v1 takes.
@@ -99,12 +101,18 @@ func (v *validation) ruleProblems(e *entity) []problem {
 		return nil
 	}
 	var out []problem
-	for _, ns := range r.spaces {
-		if ns != r.namespace {
-			out = append(out, problem{Severity: "warning", Field: "spec.match.namespaces", Message: clip(fmt.Sprintf(
-				"a rule in namespace %s checks %s only, never %s; to check other namespaces, put it in one of catalog-validation's globalNamespaces (%s)",
-				r.namespace, r.namespace, ns, strings.Join(v.cfg.GlobalNamespaces, ", ")), maxMessageOut)})
+	move := fmt.Sprintf("to check other namespaces, put it in one of catalog-validation's globalNamespaces (%s)", strings.Join(v.cfg.GlobalNamespaces, ", "))
+	for _, p := range r.spaces {
+		var msg string
+		switch {
+		case p == r.namespace:
+			continue
+		case glob.Match(p, r.namespace):
+			msg = fmt.Sprintf("a rule in namespace %s checks %s only, never the other namespaces %q names; %s", r.namespace, r.namespace, p, move)
+		default:
+			msg = fmt.Sprintf("a rule in namespace %s checks %s only, never %s; %s", r.namespace, r.namespace, p, move)
 		}
+		out = append(out, problem{Severity: "warning", Field: "spec.match.namespaces", Message: clip(msg, maxMessageOut)})
 	}
 	return out
 }

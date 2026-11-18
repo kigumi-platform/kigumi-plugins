@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/entitymatch"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/glob"
 	catalogspec "kigumi.sadman.xyz/kigumi/spec/catalog"
 )
 
@@ -144,7 +145,7 @@ type layoutMatch struct {
 
 // matches reports whether m selects e. e is the entity as the catalog has
 // it, not as one user may see it, so a layout is the same for everyone. Every
-// value may be a glob (see glob); kinds and lifecycles are compared in any
+// value may be a glob (see glob.Match); kinds and lifecycles are compared in any
 // case.
 func (m *layoutMatch) matches(e *Entity) bool {
 	return m.fields(e) && !slices.ContainsFunc(m.Not, func(n layoutMatch) bool { return n.fields(e) })
@@ -154,14 +155,14 @@ func (m *layoutMatch) matches(e *Entity) bool {
 func (m *layoutMatch) fields(e *Entity) bool {
 	// A field the entity does not have matches no pattern, not even "*".
 	in := func(patterns []string, s string) bool {
-		return len(patterns) == 0 || s != "" && slices.ContainsFunc(patterns, func(p string) bool { return glob(p, s) })
+		return len(patterns) == 0 || s != "" && slices.ContainsFunc(patterns, func(p string) bool { return glob.Match(p, s) })
 	}
 	inFold := func(patterns []string, s string) bool {
-		return len(patterns) == 0 || s != "" && slices.ContainsFunc(patterns, func(p string) bool { return glob(strings.ToLower(p), strings.ToLower(s)) })
+		return len(patterns) == 0 || s != "" && slices.ContainsFunc(patterns, func(p string) bool { return glob.Match(strings.ToLower(p), strings.ToLower(s)) })
 	}
 	keyed := func(want, got map[string]string) bool {
 		for k, v := range want {
-			if g, ok := got[k]; !ok || !glob(v, g) {
+			if g, ok := got[k]; !ok || !glob.Match(v, g) {
 				return false
 			}
 		}
@@ -178,29 +179,6 @@ func (m *layoutMatch) fields(e *Entity) bool {
 		keyed(m.Labels, e.Metadata.Labels) && keyed(m.Annotations, e.Metadata.Annotations) &&
 		related("ownedBy", m.Owners) && related("partOf", m.Systems) &&
 		related("inEnvironment", m.Environments) && in(m.Tiers, e.tier)
-}
-
-// glob reports whether s matches pattern, where each * stands for any run
-// of characters and the rest must be equal: "*-prod" matches "payments-prod"
-// but not "payments-prod-eu".
-func glob(pattern, s string) bool {
-	parts := strings.Split(pattern, "*")
-	if len(parts) == 1 {
-		return pattern == s
-	}
-	first, last := parts[0], parts[len(parts)-1]
-	if len(s) < len(first)+len(last) || !strings.HasPrefix(s, first) || !strings.HasSuffix(s, last) {
-		return false
-	}
-	s = s[len(first) : len(s)-len(last)]
-	for _, p := range parts[1 : len(parts)-1] {
-		i := strings.Index(s, p)
-		if i < 0 {
-			return false
-		}
-		s = s[i+len(p):]
-	}
-	return true
 }
 
 func (m *layoutMatch) everything() bool {

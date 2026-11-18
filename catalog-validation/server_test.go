@@ -53,7 +53,8 @@ func (f *fakeCatalog) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	items := []map[string]any{}
 	for _, e := range f.entities {
-		if catalogspec.KindRefOf(e["apiVersion"].(string), e["kind"].(string)) == kind {
+		ns := r.URL.Query().Get("namespace")
+		if catalogspec.KindRefOf(e["apiVersion"].(string), e["kind"].(string)) == kind && (ns == "" || e["metadata"].(map[string]any)["namespace"] == ns) {
 			items = append(items, e)
 		}
 	}

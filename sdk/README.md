@@ -5,7 +5,7 @@ optional: the plugin protocol is plain HTTP, and every SDK only wraps it.
 
 | Directory | Module | Packages |
 |---|---|---|
-| [`go/`](go) | `kigumi.sadman.xyz/kigumi-plugins/sdk/go` | `authz`: ask `permission.v1` whether the user may do something, batched and fail-closed; no provider means permissions are off. `logs`: log the way core reads it. `editurl`: edit link patterns for sources. `entitymatch`: the entity matches of catalog-entity-ui.v1, with `not`. `entitytemplate`: field templates such as `{namespace}/{name}`, filled in from an entity. `catalog`: list catalog.v1 entities and cache them, knowing whether the catalog had read every source. `identity`: check the X-Kigumi-Identity token of a request made for a person. `celx`: the CEL functions kigumi's expressions share, `ref` and `tier` |
+| [`go/`](go) | `kigumi.sadman.xyz/kigumi-plugins/sdk/go` | `authz`: ask `permission.v1` whether the user may do something, batched and fail-closed; no provider means permissions are off. `logs`: log the way core reads it. `editurl`: edit link patterns for sources. `entitymatch`: the entity matches of catalog-entity-ui.v1, with `not`. `entitytemplate`: field templates such as `{namespace}/{name}`, filled in from an entity. `catalog`: list catalog.v1 entities and cache them, knowing whether the catalog had read every source. `identity`: check the X-Kigumi-Identity token of a request made for a person. `celx`: the CEL functions kigumi's expressions share, `ref` and `tier`. `glob`: the patterns kigumi's selectors take, `*` for any run of characters |
 
 The plugins in this repository use the Go SDK through a `replace` directive in
 their `go.mod`:
@@ -138,6 +138,18 @@ ok := m.Matches(entitymatch.Entity{Kind: e.Kind, Type: specType, Annotations: e.
 
 An extension's answer depends on the catalog's `Kigumi-Match` header, so make
 its ETag depend on it too.
+
+## `glob`
+
+```go
+glob.Match("*-prod", "payments-prod")    // true
+glob.Match("*-prod", "payments-prod-eu") // false: the pattern is the whole value
+```
+
+Take it for any selector whose values may be patterns, as the catalog's page
+layouts and catalog-validation's rules do, so a pattern means the same
+everywhere. Say in your docs whether a missing field matches: kigumi's
+selectors match none, not even `*`.
 
 ## `catalog`
 

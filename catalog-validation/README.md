@@ -55,11 +55,11 @@ spec:
 | Field | Description |
 |---|---|
 | `spec.owner` | Who answers for the rule, a group or a user (`user:<name>`). Required. |
-| `spec.match` | The entities it checks: every field given must hold, a field holding when any of its values does. Required. |
+| `spec.match` | The entities it checks: every field given must hold, a field holding when any of its values does. Namespaces, types and label values are patterns, `*` standing for any run of characters (`team-*`, `*-prod`), matched against the whole value; an entity without the field matches none, not even `*`. Required. |
 | `spec.match.kinds` | Kinds, as kind refs: `component`, `environment`, or another group's with its group, such as `webhook.notify.kigumi`. 1 to 20. Required. |
-| `spec.match.types` | Values of `spec.type`, in any case. |
-| `spec.match.namespaces` | Namespaces, within those the rule applies to. |
-| `spec.match.labels` | Labels the entity must have, `"*"` for any value. |
+| `spec.match.types` | Values of `spec.type`, in any case, or patterns of them. |
+| `spec.match.namespaces` | Namespaces, or patterns of them, within those the rule applies to. |
+| `spec.match.labels` | Labels the entity must have, each value a pattern: `"*"` for any value. |
 | `spec.severity` | `error`, the default, fails `kigumi catalog validate`; `warning` only shows. |
 | `spec.expression` | A CEL expression, true when the entity passes. Up to 2000 characters. Required. |
 | `spec.message` | What is wrong and how to fix it, shown on each entity that fails. The catalog shows the field and a link to the rule with it, so the message names neither. Up to 300 characters. Required. |
@@ -124,9 +124,39 @@ catalog has once listed every rule, the plugin answers `503`: checking
 without a rule that is still loading would pass what it fails. The catalog
 shows that as a problem, and asks again.
 
-A changed rule applies once it is in the catalog: checking a change runs the
-catalog's rules on it, and checks the changed rule itself, not yet what it
-would say of the rest.
+## Changing a rule
+
+Checking a change (`kigumi catalog validate --server`) applies its rules
+as they would be once merged: a new rule checks the rest of the change, a
+changed one checks it in place of the catalog's, and one that cannot be
+applied, such as an expression that does not compile, takes the catalog's
+out, as merging it would. Loading applies the catalog's rules only.
+
+Each rule the change adds or changes also says what it would newly fail
+among the entities already in the catalog, as a warning on the rule:
+
+```text
+rules.yaml:1: warning: validationrule.validation.kigumi:kigumi-system/services-name-environment:
+  merged, this rule would newly fail 40 entities now in the catalog, 38 as errors and 2 as
+  warnings: 35 in default, 5 in team-a. To let their owners fix them first, merge it with
+  severity warning and make it an error later. (catalog-validation)
+```
+
+Newly is what passes it now, or fails it with a warning that would be an
+error: a rule changed only in its wording says nothing. The entities in the
+change are left out, as they are checked as proposed. It names counts and
+namespaces, never entities, since whoever reads the pipeline's log may not
+read them; the entities show their problems once it merges. It is a
+warning, so reviewers decide: a rule that would fail many teams' entities
+rolls out as a `warning` first, then becomes an `error` once they are
+fixed. At most 20000 entities are tried, which it says.
+
+The catalog sends the plugin the entities of the kinds the catalog's rules
+check, so a change's rule for a kind no rule checks yet checks that kind's
+entities in the change only once it is merged; it still says what it would
+fail in the catalog. A rule deleted in a change still applies to the
+change, as the check sees no deletion. The catalog checks a change in
+batches of 1000 entities, and a rule applies to those in its own batch.
 
 ## Configuration
 

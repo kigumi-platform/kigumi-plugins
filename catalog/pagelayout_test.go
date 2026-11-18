@@ -484,32 +484,6 @@ func TestTones(t *testing.T) {
 	}
 }
 
-func TestGlob(t *testing.T) {
-	for _, tt := range []struct {
-		pattern, s string
-		want       bool
-	}{
-		{"payments-prod", "payments-prod", true},
-		{"payments-prod", "payments-dev", false},
-		{"*-prod", "payments-prod", true},
-		{"*-prod", "payments-prod-eu", false},
-		{"*-prod", "product", false},
-		{"*-prod*", "payments-prod-eu", true},
-		{"payments-*", "payments-dev", true},
-		{"payments-*", "billing-dev", false},
-		{"a*b*c", "abc", true},
-		{"a*b*c", "axxbyyc", true},
-		{"a*b*c", "acb", false},
-		{"ab*ba", "aba", false},
-		{"*", "", true},
-		{"*", "anything", true},
-	} {
-		if got := glob(tt.pattern, tt.s); got != tt.want {
-			t.Errorf("glob(%q, %q) = %v", tt.pattern, tt.s, got)
-		}
-	}
-}
-
 const envFixture = `apiVersion: kigumi/v1
 kind: Environment
 metadata: {name: prod-eu}

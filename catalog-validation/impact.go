@@ -1,0 +1,110 @@
+package main
+
+import (
+	"cmp"
+	"context"
+	"encoding/json"
+	"fmt"
+	"slices"
+	"strings"
+
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
+)
+
+// maxImpact bounds the catalog entities a proposed rule is tried on.
+const maxImpact = 20000
+
+// maxImpactNamespaces bounds the namespaces an impact names.
+const maxImpactNamespaces = 5
+
+// severityRank orders outcomes: passing (or not checked), a warning, an
+// error.
+var severityRank = map[string]int{"": 0, "warning": 1, "error": 2}
+
+// impact says what r, a rule a change proposes, would newly fail among the
+// catalog's entities once merged in place of old, the catalog's rule by
+// its ref (nil for a new one): those that pass now, or fail it with a
+// warning that becomes an error. Entities the change has are left out, as
+// they are checked as proposed. It is a warning on the rule, so the change
+// may still merge: a rule can roll out as a warning first. It names
+// counts and namespaces, never entities, since a check's output goes to
+// whoever reads the pipeline's log. nil when it fails nothing new.
+func (s *server) impact(ctx context.Context, v *validation, old, r *rule, inChange map[string]bool) *problem {
+	merged := &validation{cfg: v.cfg, batch: v.batch, envs: v.envs, envsComplete: v.envsComplete}
+	outcome := func(r *rule, e *entity, kref string) string {
+		if r == nil || !r.applies(e, kref, merged.global(r)) {
+			return ""
+		}
+		if ok, err := r.check(e, merged.envTier); err == nil && ok {
+			return ""
+		}
+		return r.severity
+	}
+	q := catalog.Query{}
+	if !merged.global(r) {
+		q.Namespace = r.namespace
+	}
+	bySeverity, byNamespace := map[string]int{}, map[string]int{}
+	tried, complete := 0, true
+	for _, kind := range r.kinds {
+		q.Kind = kind
+		done, err := s.catalog.List(ctx, q, "", func(b json.RawMessage) {
+			e, err := readEntity(b)
+			if err != nil || inChange[e.ref()] || tried == maxImpact {
+				return
+			}
+			tried++
+			kref := e.kindRef()
+			if now := outcome(r, e, kref); severityRank[now] > severityRank[outcome(old, e, kref)] {
+				bySeverity[now]++
+				byNamespace[e.Metadata.Namespace]++
+			}
+		})
+		if err != nil {
+			return &problem{Severity: "warning", Message: clip("cannot tell what this rule would fail among the catalog's entities: "+err.Error(), maxMessageOut)}
+		}
+		complete = complete && done
+	}
+	n := bySeverity["error"] + bySeverity["warning"]
+	if n == 0 {
+		return nil
+	}
+	var sev []string
+	if c := bySeverity["error"]; c > 0 {
+		sev = append(sev, plural(c, "as an error", "as errors"))
+	}
+	if c := bySeverity["warning"]; c > 0 {
+		sev = append(sev, plural(c, "as a warning", "as warnings"))
+	}
+	spaces := make([]string, 0, len(byNamespace))
+	for ns := range byNamespace {
+		spaces = append(spaces, ns)
+	}
+	slices.SortFunc(spaces, func(a, b string) int { return cmp.Or(byNamespace[b]-byNamespace[a], strings.Compare(a, b)) })
+	var where []string
+	for _, ns := range spaces[:min(len(spaces), maxImpactNamespaces)] {
+		where = append(where, fmt.Sprintf("%d in %s", byNamespace[ns], ns))
+	}
+	if more := len(spaces) - maxImpactNamespaces; more > 0 {
+		where = append(where, plural(more, "more namespace", "more namespaces"))
+	}
+	msg := fmt.Sprintf("merged, this rule would newly fail %s now in the catalog, %s: %s",
+		plural(n, "entity", "entities"), strings.Join(sev, " and "), strings.Join(where, ", "))
+	switch {
+	case tried == maxImpact:
+		msg += fmt.Sprintf("; of the first %d tried, so there may be more", maxImpact)
+	case !complete:
+		msg += "; the catalog has not read every source, so there may be more"
+	}
+	if bySeverity["error"] > 0 {
+		msg += ". To let their owners fix them first, merge it with severity warning and make it an error later"
+	}
+	return &problem{Severity: "warning", Message: clip(msg+".", maxMessageOut)} // on the rule itself, so naming no rule
+}
+
+func plural(n int, one, many string) string {
+	if n == 1 {
+		return "1 " + one
+	}
+	return fmt.Sprintf("%d %s", n, many)
+}

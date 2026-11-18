@@ -39,17 +39,17 @@ properties:
         maxItems: 20
         items: { type: string, pattern: "^[a-z][a-z0-9]*(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$" }
       types:
-        description: Values of `spec.type`, in any case.
+        description: Values of `spec.type`, in any case; `*` stands for any run of characters, such as `service*`.
         type: array
         minItems: 1
         items: { type: string, minLength: 1 }
       namespaces:
-        description: Namespaces, within those the rule applies to.
+        description: Namespaces, within those the rule applies to; `*` stands for any run of characters, such as `team-*`.
         type: array
         minItems: 1
         items: { type: string, minLength: 1 }
       labels:
-        description: Labels the entity must have, `"*"` for any value.
+        description: Labels the entity must have, each value a pattern where `*` stands for any run of characters, `"*"` for any value.
         type: object
         minProperties: 1
         additionalProperties: { type: string }

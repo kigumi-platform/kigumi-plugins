@@ -17,6 +17,7 @@ import (
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/celx"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/glob"
 	catalogspec "kigumi.sadman.xyz/kigumi/spec/catalog"
 )
 
@@ -170,19 +171,23 @@ func compile(src string) (cel.Program, bool, error) {
 }
 
 // applies reports whether r checks e, whose kind ref is kref. A rule
-// applies to its own namespace, or to every one when global.
+// applies to its own namespace, or to every one when global. Namespaces,
+// types and label values are patterns (glob.Match), types in any
+// case; an entity without the field matches none, not even "*".
 func (r *rule) applies(e *entity, kref string, global bool) bool {
 	if !slices.Contains(r.kinds, kref) || !global && e.Metadata.Namespace != r.namespace {
 		return false
 	}
-	if len(r.spaces) > 0 && !slices.Contains(r.spaces, e.Metadata.Namespace) {
+	if len(r.spaces) > 0 && !slices.ContainsFunc(r.spaces, func(p string) bool { return glob.Match(p, e.Metadata.Namespace) }) {
 		return false
 	}
-	if t, _ := e.Spec["type"].(string); len(r.types) > 0 && !slices.ContainsFunc(r.types, func(w string) bool { return strings.EqualFold(w, t) }) {
+	if t, _ := e.Spec["type"].(string); len(r.types) > 0 && (t == "" || !slices.ContainsFunc(r.types, func(p string) bool {
+		return glob.Match(strings.ToLower(p), strings.ToLower(t))
+	})) {
 		return false
 	}
-	for k, v := range r.labels {
-		if got, ok := e.Metadata.Labels[k]; !ok || v != "*" && v != got {
+	for k, p := range r.labels {
+		if got, ok := e.Metadata.Labels[k]; !ok || !glob.Match(p, got) {
 			return false
 		}
 	}
@@ -215,6 +220,48 @@ type ruleSet struct {
 	usesTier bool
 }
 
+// add adds r to rs.
+func (rs *ruleSet) add(r *rule) {
+	rs.rules = append(rs.rules, r)
+	rs.usesTier = rs.usesTier || r.usesTier
+	for _, k := range r.kinds {
+		if !slices.Contains(rs.kinds, k) {
+			rs.kinds = append(rs.kinds, k)
+		}
+	}
+}
+
+// get is the rule by ref, nil when rs has none.
+func (rs *ruleSet) get(ref string) *rule {
+	for _, r := range rs.rules {
+		if r.ref == ref {
+			return r
+		}
+	}
+	return nil
+}
+
+// with is rs as it would be once the rules a change proposes merge: each
+// one in place of the catalog's by its ref, or added. proposed has every
+// rule the change has by ref, nil for one that cannot be applied, which
+// takes the catalog's out as merging it would. rs is not changed.
+func (rs *ruleSet) with(proposed map[string]*rule) *ruleSet {
+	out := &ruleSet{}
+	for _, r := range rs.rules {
+		if _, ok := proposed[r.ref]; !ok {
+			out.add(r)
+		}
+	}
+	for _, r := range proposed {
+		if r != nil {
+			out.add(r)
+		}
+	}
+	sort.Slice(out.rules, func(i, j int) bool { return out.rules[i].ref < out.rules[j].ref })
+	sort.Strings(out.kinds)
+	return out
+}
+
 // fetchRules reads every ValidationRule the catalog has, in every
 // namespace, as the plugin. A rule that cannot be applied is left out:
 // validating it says why.
@@ -231,13 +278,7 @@ func (s *server) fetchRules(ctx context.Context) (*ruleSet, bool, error) {
 			slog.Warn("ignoring a validation rule", "ref", e.ref(), "err", err)
 			return
 		}
-		rs.rules = append(rs.rules, r)
-		rs.usesTier = rs.usesTier || r.usesTier
-		for _, k := range r.kinds {
-			if !slices.Contains(rs.kinds, k) {
-				rs.kinds = append(rs.kinds, k)
-			}
-		}
+		rs.add(r)
 	})
 	if errors.Is(err, catalog.ErrNoCatalog) {
 		return nil, false, err

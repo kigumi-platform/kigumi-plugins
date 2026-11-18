@@ -249,17 +249,40 @@ func (s *server) handleValidate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	v := &validation{rules: rs, cfg: s.config(), check: in.Mode == "check", batch: envSet{}}
+	inChange := map[string]bool{}
+	// A change's rules apply to it as they would once merged, and each
+	// one says what it would newly fail in the catalog.
+	var proposed map[string]*rule
 	for _, e := range ents {
-		if e.kindRef() == "environment" {
+		inChange[e.ref()] = true
+		switch e.kindRef() {
+		case "environment":
 			v.batch[e.ref()] = envOf(e)
+		case ruleKind:
+			if v.check {
+				r, _ := readRule(e) // a rule that cannot be applied says why on itself
+				if proposed == nil {
+					proposed = map[string]*rule{}
+				}
+				proposed[e.ref()] = r
+			}
 		}
 	}
-	if rs.usesTier {
+	if proposed != nil {
+		v.rules = rs.with(proposed)
+	}
+	if rs.usesTier || v.rules.usesTier {
 		v.envs, v.envsComplete = s.envs.Load(r.Context())
 	}
 	items := []map[string]any{}
 	for _, e := range ents {
-		if ps := v.problems(e); len(ps) > 0 {
+		ps := v.problems(e)
+		if pr := proposed[e.ref()]; pr != nil {
+			if p := s.impact(r.Context(), v, rs.get(pr.ref), pr, inChange); p != nil {
+				ps = append(ps, *p)[:min(len(ps)+1, maxProblems)]
+			}
+		}
+		if len(ps) > 0 {
 			items = append(items, map[string]any{"ref": e.ref(), "problems": ps})
 		}
 	}

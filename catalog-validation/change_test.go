@@ -1,0 +1,157 @@
+package main
+
+import (
+	"strings"
+	"testing"
+)
+
+func withLabels(e map[string]any, labels map[string]any) map[string]any {
+	e["metadata"].(map[string]any)["labels"] = labels
+	return e
+}
+
+// Namespaces, types and label values are patterns: * for any run, the
+// whole value, types in any case; a field the entity has not matches none.
+func TestMatchGlobs(t *testing.T) {
+	h := newHarness(t)
+	h.cat.set(validationRule("kigumi-system", "globs", []any{"component"}, `false`, "x", map[string]any{"match": map[string]any{
+		"kinds": []any{"component"}, "namespaces": []any{"team-*"}, "types": []any{"SERV*"}, "labels": map[string]any{"env": "*-prod"}}}))
+	prod := map[string]any{"env": "eu-prod"}
+	got := h.validate("load",
+		withLabels(comp("team-a", "hit", "service", ""), prod),
+		withLabels(comp("team-b", "hit-too", "service-mesh", ""), prod),
+		withLabels(comp("default", "other-ns", "service", ""), prod),
+		withLabels(comp("team-a", "other-type", "library", ""), prod),
+		withLabels(comp("team-a", "no-type", "", ""), prod),
+		withLabels(comp("team-a", "other-label", "service", ""), map[string]any{"env": "eu-prod-2"}),
+		comp("team-a", "no-label", "service", ""),
+	)
+	if len(got) != 2 || got["component:team-a/hit"] == nil || got["component:team-b/hit-too"] == nil {
+		t.Errorf("%v", got)
+	}
+	// "*" is any value, but not none.
+	h.cat.set(validationRule("kigumi-system", "typed", []any{"component"}, `false`, "x", map[string]any{"match": map[string]any{"kinds": []any{"component"}, "types": []any{"*"}}}))
+	h.s.rules.Forget()
+	if got := h.validate("load", comp("default", "typed", "library", ""), comp("default", "untyped", "", "")); len(got) != 1 || got["component:default/typed"] == nil {
+		t.Errorf("types *: %v", got)
+	}
+}
+
+// A team's rule naming namespaces beyond its own says so, a pattern that
+// takes in its own as well.
+func TestScopeWarningPatterns(t *testing.T) {
+	h := newHarness(t)
+	r := validationRule("team-a", "r", []any{"component"}, `true`, "x", map[string]any{"match": map[string]any{
+		"kinds": []any{"component"}, "namespaces": []any{"team-a", "team-*", "team-b"}}})
+	got := h.validate("load", r)[ruleKind+":team-a/r"]
+	if len(got) != 2 || !strings.Contains(got[0].Message, `never the other namespaces "team-*" names`) || !strings.Contains(got[1].Message, "never team-b;") {
+		t.Errorf("%v", got)
+	}
+}
+
+// A change's rules apply to the rest of it as they would once merged: a
+// new one, a changed one in place of the catalog's, and one that cannot
+// be applied taking the catalog's out. Loading uses the catalog's.
+func TestChangeRulesApply(t *testing.T) {
+	h := newHarness(t)
+	h.cat.set(teamPrefix, needsEnv)
+	stricter := validationRule("team-a", "prefix", []any{"component"}, `entity.metadata.name.startsWith("a-x")`, "longer prefix.", nil)
+	broken := validationRule("kigumi-system", "services-name-environment", []any{"component"}, `nope(`, "x", nil)
+	added := validationRule("team-a", "added", []any{"component"}, `false`, "added says no.", map[string]any{"severity": "warning"})
+	a := comp("team-a", "a-thing", "service", "")
+	got := h.validate("check", stricter, broken, added, a)
+	var msgs []string
+	for _, p := range got["component:team-a/a-thing"] {
+		msgs = append(msgs, p.Severity+" "+p.Message+" "+p.Rule)
+	}
+	want := []string{"warning added says no. " + ruleKind + ":team-a/added", "error longer prefix. " + ruleKind + ":team-a/prefix"}
+	if strings.Join(msgs, "|") != strings.Join(want, "|") {
+		t.Errorf("check: %q\nwant %q", msgs, want)
+	}
+	// The catalog's rules, as they are, on load: the changed ones are not
+	// the catalog's yet.
+	got = h.validate("load", stricter, broken, added, a)
+	if p := got["component:team-a/a-thing"]; len(p) != 1 || p[0].Rule != ruleKind+":kigumi-system/services-name-environment" {
+		t.Errorf("load: %v", p)
+	}
+}
+
+// A changed rule says what it would newly fail among the catalog's
+// entities, by severity and namespace, without naming any, as a warning on
+// itself: not what fails already, not the change's own entities.
+func TestChangeRuleImpact(t *testing.T) {
+	h := newHarness(t)
+	warnEnv := validationRule("kigumi-system", "env", []any{"component"}, `has(entity.spec.environment)`, "no env.", map[string]any{"severity": "warning"})
+	cat := []map[string]any{warnEnv, environment("kigumi-system", "prod", "production")}
+	for _, c := range []struct{ ns, name, env string }{
+		{"default", "d1", ""}, {"default", "d2", ""}, {"default", "d3", "kigumi-system/prod"},
+		{"team-a", "a1", ""}, {"team-b", "b1", "kigumi-system/prod"}, {"default", "in-change", ""},
+	} {
+		cat = append(cat, comp(c.ns, c.name, "service", c.env))
+	}
+	h.cat.set(cat...)
+	impact := func(rule map[string]any, extra ...map[string]any) *problem {
+		t.Helper()
+		ps := h.validate("check", append([]map[string]any{rule}, extra...)...)[ruleKind+":"+rule["metadata"].(map[string]any)["namespace"].(string)+"/"+rule["metadata"].(map[string]any)["name"].(string)]
+		for _, p := range ps {
+			if strings.HasPrefix(p.Message, "merged, ") || strings.HasPrefix(p.Message, "cannot tell") {
+				return &p
+			}
+		}
+		return nil
+	}
+	inChange := comp("default", "in-change", "service", "kigumi-system/prod")
+
+	// Unchanged: nothing new.
+	if p := impact(warnEnv); p != nil {
+		t.Errorf("unchanged rule: %v", p)
+	}
+	// warning to error: those failing it now become errors, but for the
+	// one the change fixes.
+	asError := validationRule("kigumi-system", "env", []any{"component"}, `has(entity.spec.environment)`, "no env.", nil)
+	p := impact(asError, inChange)
+	want := "merged, this rule would newly fail 3 entities now in the catalog, 3 as errors: 2 in default, 1 in team-a. To let their owners fix them first, merge it with severity warning and make it an error later."
+	if p == nil || p.Severity != "warning" || p.Message != want || p.Rule != "" {
+		t.Errorf("as error: %+v\nwant %q", p, want)
+	}
+	// A new rule failing the rest, as warnings, in more namespaces than named.
+	all := []map[string]any{validationRule("kigumi-system", "names", []any{"component"}, `entity.metadata.name == "d1"`, "x", map[string]any{"severity": "warning"})}
+	extra := cat
+	for _, ns := range []string{"n1", "n2", "n3", "n4", "n5"} {
+		extra = append(extra, comp(ns, "x", "service", ""))
+	}
+	h.cat.set(extra...)
+	p = impact(all[0])
+	want = "merged, this rule would newly fail 10 entities now in the catalog, 10 as warnings: 3 in default, 1 in n1, 1 in n2, 1 in n3, 1 in n4, 3 more namespaces."
+	if p == nil || p.Message != want {
+		t.Errorf("new rule: %+v\nwant %q", p, want)
+	}
+	// A team's rule: its own namespace only, which the catalog is asked for.
+	team := validationRule("team-a", "t", []any{"component"}, `false`, "x", nil)
+	if p := impact(team); p == nil || !strings.Contains(p.Message, "newly fail 1 entity now in the catalog, 1 as an error: 1 in team-a.") {
+		t.Errorf("team rule: %+v", p)
+	}
+	// What the catalog has not all read yet may be more.
+	h.cat.incomplete = true
+	if p := impact(team); p == nil || !strings.Contains(p.Message, "the catalog has not read every source, so there may be more") {
+		t.Errorf("incomplete: %+v", p)
+	}
+	// One the catalog cannot be asked about is a warning saying so, once
+	// the rules are known.
+	h.cat.status = 500
+	if p := impact(team); p == nil || p.Severity != "warning" || !strings.HasPrefix(p.Message, "cannot tell what this rule would fail among the catalog's entities: ") {
+		t.Errorf("catalog failing: %+v", p)
+	}
+}
+
+// A change's rule that calls tier reads the catalog's Environments, though
+// no rule of the catalog's does.
+func TestChangeRuleTier(t *testing.T) {
+	h := newHarness(t)
+	h.cat.set(teamPrefix, environment("kigumi-system", "prod", "production"))
+	r := validationRule("kigumi-system", "no-prod", []any{"component"}, `tier(entity) != "production"`, "not in production.", nil)
+	got := h.validate("check", r, comp("default", "c", "service", "environment:kigumi-system/prod"))["component:default/c"]
+	if len(got) != 1 || got[0].Message != "not in production." {
+		t.Errorf("%v", got)
+	}
+}
