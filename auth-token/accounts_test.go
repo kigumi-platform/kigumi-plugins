@@ -200,8 +200,8 @@ func TestServiceAccountAccess(t *testing.T) {
 	g := accountRig(t)
 	g.core.perms = map[string]bool{
 		alice.sub + " auth-token.service-account-tokens.create": true,
-		alice.sub + " workflows.view":                     true,
-		botSub + " workflows.run":                         true,
+		alice.sub + " workflows.view":                           true,
+		botSub + " workflows.run":                               true,
 	}
 	rec := g.do("GET", "/api/tokens/tokens/access?account="+url.QueryEscape(botSub), "", &alice, nil)
 	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"workflows.run"`) || strings.Contains(rec.Body.String(), `"workflows.view"`) {
