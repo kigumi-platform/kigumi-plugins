@@ -72,7 +72,7 @@ func TestWatchTells(t *testing.T) {
 	n := wd.notified[0]
 	want := map[string]any{
 		"topic": topicFailed, "severity": "warning", "title": "Create a service failed", "dedupeKey": "create-service/r1",
-		"link": "/catalog/workflow/default/new-service/-/catalog-dagu/workflows#run=create-service/r1",
+		"link": "/catalog/workflow/default/new-service/-/workflows/runs#run=workflow-dagu/create-service~r1",
 		"body": "Started by alice, took 2m0s.\nRun r1 of create-service.",
 	}
 	for k, v := range want {

@@ -1,5 +1,5 @@
 # Builds, tests and deploys receipts to production. Its labels are the ones
-# catalog-dagu builds for the receipts entity (kigumi.yml): service from the
+# workflow-dagu builds for the receipts entity (kigumi.yml): service from the
 # name, env from the env label. A graph, so the run page has branches to
 # draw, and steps that print enough to read in the logs: checks beside the
 # build, test suites beside each other, a canary before the rollout.

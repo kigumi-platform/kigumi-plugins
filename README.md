@@ -36,9 +36,8 @@ Backstage `catalog-info.yaml` files work as they are.
 
 | Plugin | What it does |
 |---|---|
-| [workflows](workflows/README.md) | Self-service workflows: guided forms that start runs, from a Workflows page or an entity's page |
+| [workflows](workflows/README.md) | Self-service workflows: guided forms that start runs, from a Workflows page or an entity's page, and their runs, graphs and logs on entity pages |
 | [workflow-dagu](workflow-dagu/README.md) | Runs workflows on [Dagu](https://github.com/dagucloud/dagu) |
-| [catalog-dagu](catalog-dagu/README.md) | Live Dagu runs, graphs and logs on catalog entities |
 
 ### Docs
 
@@ -97,7 +96,6 @@ flowchart TB
     subgraph wf["Workflows"]
         workflows("workflows")
         wfdagu("workflow-dagu")
-        catdagu("catalog-dagu")
     end
 
     subgraph docsArea["Docs"]
@@ -119,13 +117,13 @@ flowchart TB
     core --> catalog
     catalog -- "catalog-source.v1" --> srcgit & srcfs & srcsign & srcical
     core -- "signin-observer.v1" --> srcsign
-    catalog -- "catalog-entity-ui.v1" --> apidocs & catdagu & workflows & docs
+    catalog -- "catalog-entity-ui.v1" --> apidocs & workflows & docs
     docs -- "docs-source.v1" --> docsgit & docsfs
     workflows -- "workflow.v1" --> wfdagu
     oidc --> idp
     srcgit & docsgit --> git
     srcical --> cal
-    wfdagu & catdagu --> dagu
+    wfdagu --> dagu
 
     classDef user fill:#0ea5e91f,stroke:#0ea5e9,stroke-width:1.5px
     classDef core fill:#2563eb2e,stroke:#2563eb,stroke-width:2px
@@ -140,7 +138,7 @@ flowchart TB
     class core core
     class oidc,basic,guest signin
     class catalog,srcgit,srcfs,srcsign,srcical,apidocs catalog
-    class workflows,wfdagu,catdagu workflow
+    class workflows,wfdagu workflow
     class docs,docsgit,docsfs docs
     class rbac,shell,apiref,calendar platform
     class idp,git,dagu,cal ext

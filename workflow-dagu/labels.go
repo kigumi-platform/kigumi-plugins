@@ -80,8 +80,8 @@ func readLabel(key, tmpl string, groups ...string) (label, error) {
 // runLabels is the labels a run of e gets: the Workflow's own, then the
 // configured ones, which replace those with the same key. A configured
 // label with a field e does not have is left out and replaces nothing.
-// tied says a configured label is among them, what catalog-dagu can find
-// the run by.
+// tied says a configured label is among them, what the Runs tab of the workflows plugin
+// can find the run by.
 func runLabels(configured []label, e *entity) (labels []string, tied bool, err error) {
 	own, err := e.ownLabels()
 	if err != nil {

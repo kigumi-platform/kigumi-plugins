@@ -177,10 +177,10 @@ config:
 After starting, users get a link to the run:
 
 - Started from an entity's Workflows tab: the entity's **Runs** tab, when the run has all of `entityLabels`.
-- Otherwise: the run on the Workflow's catalog page, when catalog-dagu shows runs there.
+- Otherwise: the run on the Workflow's catalog page, when the [workflows](../workflows/README.md#runs) plugin shows runs there.
 - Otherwise: the run in Dagu.
 
-catalog-dagu shows runs on Workflow pages when it has the same labels for the `workflow` kind (`kindLabels.workflow`, and a `match` with `workflow`).
+The workflows plugin shows runs on Workflow pages when its `runs.match` has `workflow` (the default does) and this plugin has labels for the `workflow` kind (`kindLabels.workflow`, and a `match` with `workflow`).
 
 ## Notifications
 
@@ -274,8 +274,6 @@ spec:
 | `notify.interval` | `30s` | How often Dagu is asked for runs that finished, `5s` to `10m` |
 | `notify.lookback` | `24h` | Runs that started longer ago are not told of, `1h` to `168h` |
 | `notify.starter` | `true` | Tell who started a run in kigumi how it ended |
-
-Dagu's community edition allows two API keys, so this one may have to be shared with catalog-dagu's `actionsTokenFile` while both are installed.
 
 ## Development
 

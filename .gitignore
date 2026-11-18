@@ -9,7 +9,6 @@ bin/
 /*/auth-token
 /*/catalog
 /*/catalog-api-docs
-/*/catalog-dagu
 /*/catalog-fs
 /*/catalog-source-fs
 /*/catalog-source-git

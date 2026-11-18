@@ -1,4 +1,4 @@
-# Labelled for no entity: catalog-dagu shows it nowhere.
+# Labelled for no entity: the Runs tab shows it nowhere.
 description: Clean up old artifacts
 labels: [team=platform]
 steps:

@@ -505,7 +505,7 @@ func (s *server) fetchWorkflows(ctx context.Context) ([]entity, bool, error) {
 func (s *server) runPage(ctx context.Context, e *entity, r *daguRun) string {
 	c := &call{}
 	if tab := s.runsTab(ctx, c, e); tab != "" {
-		return tab + "#run=" + url.PathEscape(r.Name) + "/" + r.ID
+		return tab + s.runFragment(r.Name, r.ID)
 	}
 	catalog := s.providers(ctx, "catalog.v1")
 	if len(catalog) == 0 || catalog[0].Mount == "" {

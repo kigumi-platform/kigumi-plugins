@@ -17,8 +17,8 @@ type runFields struct {
 }
 
 // send sets every entity field in params, "" when empty, so the run's
-// params name each exactly once, which catalog-dagu relies on to read
-// them back for a retry or rerun.
+// params name each exactly once, which a retry or rerun relies on to read
+// them back.
 func (f *runFields) send(params map[string]any) {
 	for _, name := range f.names {
 		params[name] = f.Values[name]

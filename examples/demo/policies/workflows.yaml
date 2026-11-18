@@ -1,4 +1,4 @@
-# Workflow runs (catalog-dagu). Developers may see runs and, once there are
+# Workflow runs (workflows, workflow-dagu). Developers may see runs and, once there are
 # logs, their logs (workflow.*.read is every workflow permission ending in
 # .read), and stop, retry and run them again. Only admins, who have
 # everything from the starter set, may delete runs.

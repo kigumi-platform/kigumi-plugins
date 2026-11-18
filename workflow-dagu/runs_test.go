@@ -39,6 +39,8 @@ type fakeDagu struct {
 	seen []*http.Request
 	// acted is each action asked of it, "METHOD path body".
 	acted []string
+	// slow is a Dagu that answers a rerun's id before its lists have it.
+	slow bool
 	// refuse is the status an action's path suffix is answered with.
 	refuse map[string]int
 	// failList is a status the list is answered with when set.
@@ -147,6 +149,10 @@ func (d *fakeDagu) serve(w http.ResponseWriter, r *http.Request) bool {
 		case strings.HasSuffix(p, "/reschedule"):
 			// A new run, with the labels of the one it comes from.
 			name := strings.Split(rest, "/")[0]
+			if d.slow {
+				w.Write([]byte(`{"dagRunId": "new2", "queued": true}`))
+				return true
+			}
 			for _, from := range d.runs {
 				if from.name == name && strings.HasPrefix(rest, name+"/"+from.id+"/") {
 					d.runs = append([]fakeRun{{name, "new1", "queued", "rerun", from.labels}}, d.runs...)
@@ -986,6 +992,14 @@ func TestRunActions(t *testing.T) {
 			t.Errorf("%s: answered %v, want %s", tc.action, got["id"], wantID)
 		}
 	}
+	// A rerun Dagu has queued but does not list yet is still the new run.
+	rw.d.slow = true
+	if code, body := rw.act("deploy-receipts~r1", actionBody("rerun")); code != 200 {
+		t.Errorf("unlisted rerun: %d %s", code, body)
+	} else if got := decode(t, body); got["id"] != "deploy-receipts~new2" || got["status"] != "queued" || got["trigger"] != "rerun" || got["workflow"] == nil {
+		t.Errorf("unlisted rerun: %s", body)
+	}
+	rw.d.slow = false
 	if code, body := rw.act("deploy-receipts~r1", `{"entity": "`+rcptRef+`", "action": "rerun", "current": true}`); code != 200 || !strings.HasSuffix(rw.d.acted[len(rw.d.acted)-1], `{"useCurrentDagFile":true}`) {
 		t.Errorf("rerun current: %d %s, asked %q", code, body, rw.d.acted)
 	}

@@ -109,7 +109,7 @@ config:
     layouts:
       - name: services
         match: {kinds: [component], types: [service]}
-        tabs: [catalog/relations, catalog/dependencies, workflows/workflows, catalog-dagu/workflows]
+        tabs: [catalog/relations, catalog/dependencies, workflows/workflows, workflows/runs]
     tones:
       - name: prod
         match: {labels: {env: prod}}

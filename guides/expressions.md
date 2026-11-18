@@ -7,7 +7,6 @@ What you write in config and catalog files that kigumi works out for you, and in
 | permission-rbac `when` on a RoleBinding or a Policy's rule | decides whether the rule applies | [CEL](#conditions-cel) |
 | catalog-validation a ValidationRule's `spec.expression` | decides whether an entity passes the rule | [CEL](#conditions-cel) |
 | workflow-dagu `labels` in config, a Workflow's `spec.labels` | the labels a run gets, so its entity can find it | [template](#templates) |
-| catalog-dagu `labels` in config | the labels an entity's runs carry | [template](#templates) |
 | a Workflow's `spec.prefill` (workflows) | form fields filled in from the entity the form is opened for | [template](#templates) |
 | what a workflow writes, such as a new repository | your tool, such as gomplate or cookiecutter, run by the workflow | [your own](../workflow-dagu/README.md#templates) |
 

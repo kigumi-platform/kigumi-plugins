@@ -2,7 +2,7 @@
 # Builds the plugins and Dex, downloads Dagu and gomplate, creates the demo users and the
 # git repositories that catalog-source-git and docs-source-git read, starts
 # Dex (the demo's OpenID Connect provider), Dagu (the workflow engine whose
-# runs catalog-dagu shows), githttp (which serves the docs repository) and
+# runs the workflows plugin shows), githttp (which serves the docs repository) and
 # mailsink (a stand-in mail server notify-email sends to), hooksink (a
 # stand-in webhook receiver notify-webhook sends to),
 # and runs kigumi with examples/demo/kigumi.yml. Needs Go, git and curl, and
@@ -240,11 +240,10 @@ until curl -fsS -o /dev/null "$dagu/health" 2>/dev/null; do
 	sleep 0.1
 done
 kill -0 "$dagu_pid" 2>/dev/null || { echo "Dagu exited; data/dagu.log:" >&2; cat data/dagu.log >&2; exit 1; }
-# API keys, the two Dagu's community edition allows: a viewer key that lists
-# runs (data/dagu-token) and a developer key for run actions and workflow-dagu
-# (data/dagu-actions-token; operator could do all but delete). Each is made again when missing or no longer
-# taken. On a new viewer key, every workflow runs once so the entity pages
-# have runs to show.
+# API key: a developer key (data/dagu-actions-token; operator could do all but
+# delete) that workflow-dagu uses to list runs, start them and act on them. It
+# is made again when missing or no longer taken. On a new key, every workflow
+# runs once so the entity pages have runs to show.
 json() { sed -n "s/.*\"$1\":\"\([^\"]*\)\".*/\1/p"; }
 jwt=
 key() { # key <file> <name> <role>: 0 when it made a new key
@@ -259,14 +258,13 @@ key() { # key <file> <name> <role>: 0 when it made a new key
 	[ -n "$k" ] || { echo "could not create a Dagu API key; data/dagu.log:" >&2; cat data/dagu.log >&2; exit 1; }
 	(umask 077 && printf '%s\n' "$k" > "$1")
 }
-if key data/dagu-token kigumi-demo viewer; then
+if key data/dagu-actions-token kigumi-demo-actions developer; then
 	for dag in dagu/*.yaml; do
 		[ "$dag" != dagu/create-service.yaml ] || continue # needs its form filled in
 		curl -fsS -o /dev/null -H "Authorization: Bearer $jwt" -H 'Content-Type: application/json' -d '{}' \
 			"$dagu/dags/$(basename "$dag" .yaml)/start"
 	done
 fi
-key data/dagu-actions-token kigumi-demo-actions developer || true
 
 echo "open http://127.0.0.1:8080 (Dex: carol@example.com/carolpass; password: alice/alicepass or bob/bobpass1; or continue as guest)"
 echo "Dagu: http://127.0.0.1:8090 (admin/adminpass)"

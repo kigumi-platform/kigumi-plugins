@@ -184,10 +184,17 @@ func (s *server) handleRunAction(w http.ResponseWriter, r *http.Request) {
 			newID = made.DAGRunID
 		}
 	}
+	found := false
 	if q, has, err := sc.query(s.name); err == nil && has {
-		if fresh, found, err := s.daguHasRun(r.Context(), c, q, dag, newID); err == nil && found {
+		var fresh *dagRun
+		if fresh, found, err = s.daguHasRun(r.Context(), c, q, dag, newID); err == nil && found {
 			now = fresh
 		}
+	}
+	// Dagu queues a rerun before its lists have it: the answer is the new
+	// run as queued, with the labels it takes from the one it reruns.
+	if !found && newID != id {
+		now = &dagRun{Name: dag, DAGRunID: newID, StatusLabel: "queued", TriggerType: "rerun", Labels: run.Labels}
 	}
 	info, ok := s.info(c, now, perms)
 	if !ok {

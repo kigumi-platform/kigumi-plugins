@@ -49,7 +49,7 @@ type world struct {
 	suspended  bool
 	suspends   []bool
 	suspendAns int
-	runsTab    bool // catalog-dagu is installed and shows workflows
+	runsTab    bool // the workflows plugin is installed and shows runs
 	started    []map[string]any
 	startAns   int
 	startMsg   string
@@ -212,16 +212,17 @@ func newWorld(t *testing.T) *world {
 				w.Write([]byte(`{"items": [{"name": "catalog-api-docs", "status": "ready"}]}`))
 				return
 			}
-			w.Write([]byte(`{"items": [{"name": "catalog-dagu", "status": "ready"}]}`))
+			w.Write([]byte(`{"items": [{"name": "workflows", "status": "ready"}]}`))
 		case r.URL.Path == "/_kigumi/providers/catalog.v1":
 			w.Write([]byte(`{"items": [{"name": "catalog", "status": "ready", "mount": "/catalog"}]}`))
-		case r.URL.Path == "/_kigumi/cap/catalog-entity-ui.v1@catalog-dagu/extensions":
+		case r.URL.Path == "/_kigumi/cap/catalog-entity-ui.v1@workflows/extensions":
 			if r.Header.Get("Kigumi-Match") != "not" {
 				w.WriteHeader(http.StatusBadRequest) // asked as the catalog asks
 				return
 			}
-			w.Write([]byte(`{"items": [{"id": "runs", "placement": "card", "match": {"kinds": ["workflow"]}},
-			 {"id": "workflows", "placement": "tab", "match": {"kinds": ["component", "workflow"]}}]}`))
+			w.Write([]byte(`{"items": [{"id": "runs-card", "placement": "card", "match": {"kinds": ["workflow"]}},
+			 {"id": "workflows", "placement": "tab", "match": {"kinds": ["component", "workflow"]}},
+			 {"id": "runs", "placement": "tab", "match": {"kinds": ["component", "workflow"]}}]}`))
 		default:
 			http.NotFound(w, r)
 		}
@@ -529,13 +530,13 @@ func TestRunLink(t *testing.T) {
 		}
 	}
 	read()
-	if ans.Href != "/catalog/workflow/default/new-service/-/catalog-dagu/workflows#run=create-service/run-1" || ans.External {
+	if ans.Href != "/catalog/workflow/default/new-service/-/workflows/runs#run=workflow-dagu/create-service~run-1" || ans.External {
 		t.Errorf("%+v", ans)
 	}
 	wd.runsTab = false
 	read()
 	if ans.Href != "https://dagu.example.com/dag-runs/create-service/run-1" || !ans.External {
-		t.Errorf("no catalog-dagu: %+v", ans)
+		t.Errorf("no workflows plugin: %+v", ans)
 	}
 }
 
@@ -664,11 +665,11 @@ func TestStartLinksToEntity(t *testing.T) {
 	}
 	wd := newWorld(t)
 	wd.entity = strings.Replace(workflowEntity, `"engine":`, labelled, 1)
-	const onEntity = "/catalog/component/default/abc/-/catalog-dagu/workflows#run=create-service/run-1"
+	const onEntity = "/catalog/component/default/abc/-/workflows/runs#run=workflow-dagu/create-service~run-1"
 	if ans := start(wd, "component:default/abc"); ans["href"] != onEntity || ans["external"] != false || ans["runId"] != "create-service~run-1" {
 		t.Errorf("%v", ans)
 	}
-	const onWorkflow = "/catalog/workflow/default/new-service/-/catalog-dagu/workflows#run=create-service/run-1"
+	const onWorkflow = "/catalog/workflow/default/new-service/-/workflows/runs#run=workflow-dagu/create-service~run-1"
 	wd = newWorld(t)
 	wd.entity = strings.Replace(workflowEntity, `"engine":`, labelled, 1)
 	if ans := start(wd, "component:default/other"); ans["href"] != onWorkflow {

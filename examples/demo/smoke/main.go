@@ -600,9 +600,11 @@ func browse(u *user, admin bool) {
 
 	docs(u)
 
-	u.get("/api/catalog-dagu/runs", http.StatusBadRequest)
-	u.get("/api/catalog-dagu/runs?ref="+q("component:default/nope"), http.StatusNotFound)
-	u.get("/api/catalog-dagu/nope", http.StatusNotFound)
+	u.get("/api/workflows/runs", http.StatusBadRequest)
+	u.get("/api/workflows/runs?entity=bad", http.StatusBadRequest)
+	u.get("/api/workflows/runs?entity="+q("component:default/nope"), http.StatusOK) // no engine has runs of it
+	u.get("/api/workflows/runs/nope/x~y?entity="+q("component:default/receipts"), http.StatusNotFound)
+	u.get("/api/workflows/runs/"+engine+"/bad%20id?entity="+q("component:default/receipts"), http.StatusBadRequest)
 	u.get("/api/catalog-api-docs/summary?ref=" + q("api:default/payments-api"))
 	u.get("/api/catalog-api-docs/summary?ref="+q("api:default/nope"), http.StatusNotFound)
 }
@@ -674,55 +676,77 @@ func docs(u *user) {
 	u.get("/api/docs/docs?entity=bad", http.StatusBadRequest)
 }
 
+// engine is the plugin name of the workflow engine, which with a run's id
+// addresses it in the workflows API.
+const engine = "workflow-dagu"
+
 type run struct {
-	DAG    string `json:"dag"`
+	Engine string `json:"engine"`
 	ID     string `json:"id"`
 	Status string `json:"status"`
 }
 
-// runs reads an entity's Dagu runs, a second page, and the newest run with
-// its log, log file and first step's outputs.
+// runPath is where the workflows plugin serves a run seen through ref, from
+// sub, such as "/log", on.
+func runPath(x run, sub, ref string) string {
+	return "/api/workflows/runs/" + q(x.Engine) + "/" + q(x.ID) + sub + "?entity=" + q(ref)
+}
+
+// runs reads an entity's runs from every engine, a second page, and the
+// newest run with its log, log file and first step's outputs.
 func runs(u *user, ref string) {
 	var page struct {
-		Runs []run  `json:"runs"`
-		Next string `json:"next"`
+		Items      []run  `json:"items"`
+		NextCursor string `json:"nextCursor"`
 	}
-	r := "ref=" + q(ref)
-	u.get("/api/catalog-dagu/permissions?" + r)
-	if !u.getJSON("/api/catalog-dagu/runs?limit=2&"+r, &page) {
+	r := "entity=" + q(ref)
+	if !u.getJSON("/api/workflows/runs?limit=2&"+r, &page) {
 		return
 	}
-	if page.Next != "" {
-		u.get("/api/catalog-dagu/runs?limit=2&cursor=" + q(page.Next) + "&" + r)
+	if page.NextCursor != "" {
+		u.get("/api/workflows/runs?limit=2&cursor=" + q(page.NextCursor) + "&" + r)
 	}
-	if len(page.Runs) > 0 {
-		runDetail(u, ref, page.Runs[0])
+	if len(page.Items) > 0 {
+		runDetail(u, ref, page.Items[0])
 	}
 }
 
+// runDetail reads a run, its logs, a step's log from a line on, its log file
+// and outputs, then a run id the engine has not got and the run through an
+// entity it does not belong to, which neither is found.
 func runDetail(u *user, ref string, x run) {
-	r := "ref=" + q(ref) + "&dag=" + q(x.DAG) + "&id=" + q(x.ID)
 	var d struct {
 		Steps []struct {
-			Name string `json:"name"`
+			ID string `json:"id"`
 		} `json:"steps"`
-		Logs bool `json:"logs"`
+		Logs *struct {
+			Run   bool `json:"run"`
+			Steps bool `json:"steps"`
+		} `json:"logs"`
 	}
-	if !u.getJSON("/api/catalog-dagu/run?"+r, &d) {
+	if !u.getJSON(runPath(x, "", ref), &d) {
 		return
 	}
-	if !d.Logs {
-		return
+	if d.Logs != nil && d.Logs.Run {
+		u.get(runPath(x, "/log", ref))
+		u.get(runPath(x, "/log/file", ref))
 	}
-	u.get("/api/catalog-dagu/logs?" + r)
-	u.get("/api/catalog-dagu/log-file?" + r)
-	if len(d.Steps) > 0 {
-		s := "&step=" + q(d.Steps[0].Name)
-		u.get("/api/catalog-dagu/logs?" + r + s + "&stream=stdout&offset=1")
-		u.get("/api/catalog-dagu/log-file?" + r + s + "&stream=stderr")
-		u.get("/api/catalog-dagu/step-outputs?" + r + s)
+	if d.Logs != nil && d.Logs.Steps && len(d.Steps) > 0 {
+		s := "&step=" + q(d.Steps[0].ID)
+		u.get(runPath(x, "/log", ref) + s + "&stream=stdout&offset=1")
+		u.get(runPath(x, "/log/file", ref) + s + "&stream=stderr")
+		u.get(runPath(x, "/steps/"+q(d.Steps[0].ID)+"/outputs", ref))
 	}
-	u.get("/api/catalog-dagu/run?ref="+q(ref)+"&dag="+q(x.DAG)+"&id=nope", http.StatusNotFound)
+	dag, _, _ := strings.Cut(x.ID, "~")
+	u.get(runPath(run{Engine: x.Engine, ID: dag + "~nope"}, "", ref), http.StatusNotFound)
+	u.get(runPath(x, "", "component:default/nope"), http.StatusNotFound)
+	// A run is seen only through its own entity: through another one the
+	// user may read, it is not found, as a missing one is.
+	other := "component:default/receipts-dev"
+	if ref == other {
+		other = "component:default/receipts"
+	}
+	u.get(runPath(x, "", other), http.StatusNotFound)
 }
 
 // validationRules waits for catalog-validation's warning on a service with
@@ -742,7 +766,7 @@ func validationRules(u *user) {
 
 // startRun starts Restart a service on receipts-dev as bob, which goes
 // through workflows to workflow-dagu (workflow.v1), waits for the run to
-// finish in catalog-dagu, then asks to stop it, which Dagu refuses.
+// finish in the workflows API, then asks to stop it, which Dagu refuses.
 func startRun(u *user) {
 	const ref = "component:default/receipts-dev"
 	path := "/api/workflows/workflows/default/restart-service/runs"
@@ -768,26 +792,33 @@ func startRun(u *user) {
 	deadline := time.Now().Add(2 * time.Minute)
 	for {
 		var page struct {
-			Runs []run `json:"runs"`
+			Items []run `json:"items"`
 		}
-		if !u.getJSON("/api/catalog-dagu/runs?limit=10&ref="+q(ref), &page) {
+		if !u.getJSON("/api/workflows/runs?limit=20&entity="+q(ref), &page) {
 			return
 		}
-		i := slices.IndexFunc(page.Runs, func(x run) bool { return x.ID == started.ID })
-		if i >= 0 && !slices.Contains([]string{"queued", "running", "not_started"}, page.Runs[i].Status) {
-			x := page.Runs[i]
+		i := slices.IndexFunc(page.Items, func(x run) bool { return strings.HasSuffix(x.ID, "~"+started.ID) })
+		if i >= 0 && !slices.Contains([]string{"queued", "waiting", "running"}, page.Items[i].Status) {
+			x := page.Items[i]
 			runDetail(u, ref, x)
-			u.postJSON("/api/catalog-dagu/actions", map[string]string{"ref": ref, "dag": x.DAG, "id": x.ID, "action": "stop"}, http.StatusConflict)
-			u.postJSON("/api/catalog-dagu/actions", map[string]string{"ref": ref, "dag": x.DAG, "id": x.ID, "action": "explode"}, http.StatusBadRequest, http.StatusUnprocessableEntity)
+			act := func(action string, want ...int) []byte {
+				return u.postJSON("/api/workflows/runs/"+q(x.Engine)+"/"+q(x.ID)+"/actions", map[string]string{"entity": ref, "action": action}, want...)
+			}
+			act("stop", http.StatusConflict)
+			act("explode", http.StatusBadRequest, http.StatusUnprocessableEntity)
+			act("delete", http.StatusForbidden) // only admins may delete runs
 			// A rerun reads the run's entity fields back from its params.
-			u.postJSON("/api/catalog-dagu/actions", map[string]string{"ref": ref, "dag": x.DAG, "id": x.ID, "action": "rerun"}, http.StatusNoContent)
+			var again run
+			if b := act("rerun", http.StatusOK); b == nil || json.Unmarshal(b, &again) != nil || again.ID == "" || again.ID == x.ID {
+				fail(u, http.MethodPost, "/api/workflows/runs/"+x.Engine+"/"+x.ID+"/actions", "no new run from the rerun")
+			}
 			return
 		}
 		if i >= 0 {
-			runDetail(u, ref, page.Runs[i]) // live, as the Runs tab polls it
+			runDetail(u, ref, page.Items[i]) // live, as the Runs tab polls it
 		}
 		if time.Now().After(deadline) {
-			fail(u, http.MethodGet, "/api/catalog-dagu/runs", "run "+started.ID+" did not finish in 2 minutes")
+			fail(u, http.MethodGet, "/api/workflows/runs", "run "+started.ID+" did not finish in 2 minutes")
 			return
 		}
 		time.Sleep(time.Second)
@@ -803,7 +834,7 @@ func guestOnly(u *user) {
 	u.get("/api/_cap/catalog.v1/entities") // none it may read
 	u.get("/catalog/", http.StatusForbidden)
 	u.get("/api/workflows/workflows", http.StatusForbidden)
-	u.get("/api/catalog-dagu/runs?ref="+q("component:default/receipts"), http.StatusForbidden)
+	u.get("/api/workflows/runs?entity="+q("component:default/receipts"), http.StatusForbidden)
 
 	// kigumi's own docs and APIs, and nothing of anyone else's.
 	u.get("/api-docs/")

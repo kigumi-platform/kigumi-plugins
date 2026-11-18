@@ -29,8 +29,10 @@ const (
 	permTriggerManage = "workflow.trigger.manage"
 
 	extensionCapability = "catalog-entity-ui.v1"
-	// runsPlugin shows a run on the catalog page, when it is installed.
-	runsPlugin = "catalog-dagu"
+	// runsPlugin shows a run on the catalog page, when it is installed, in
+	// the tab runsTabID.
+	runsPlugin = "workflows"
+	runsTabID  = "runs"
 
 	maxAnswer = 4 << 20
 	maxStart  = 64 << 10
@@ -621,18 +623,18 @@ func (s *server) runsEntity(c *call, t *target, labels []string) *entity {
 }
 
 // runLink is where to see the run: on the page of the entity it was started
-// for, or else of the Workflow, when catalog-dagu shows that entity's runs to
-// this user, else in Dagu, which is external.
+// for, or else of the Workflow, when the workflows plugin shows that entity's
+// runs to this user, else in Dagu, which is external.
 func (s *server) runLink(ctx context.Context, c *call, on *entity, tied bool, id string) (string, bool) {
 	dag := url.PathEscape(c.dag)
 	if on != nil {
 		if tab := s.runsTab(ctx, c, on); tab != "" {
-			return tab + "#run=" + dag + "/" + id, false
+			return tab + s.runFragment(c.dag, id), false
 		}
 	}
 	if tied {
 		if tab := s.runsTab(ctx, c, c.entity); tab != "" {
-			return tab + "#run=" + dag + "/" + id, false
+			return tab + s.runFragment(c.dag, id), false
 		}
 	}
 	return c.cfg.ExternalURL + "/dag-runs/" + dag + "/" + id, true
@@ -644,7 +646,13 @@ type provider struct {
 	Mount  string `json:"mount"`
 }
 
-// runsTab is the path of e's catalog-dagu tab, or "" when there is none, for
+// runFragment is what opens a run in the Runs tab: this engine and the run's
+// id, as the tab takes them.
+func (s *server) runFragment(dag, id string) string {
+	return "#run=" + url.PathEscape(s.name) + "/" + url.PathEscape(runID(dag, id))
+}
+
+// runsTab is the path of e's Runs tab of the workflows plugin, or "" when there is none, for
 // any reason: another link does instead.
 func (s *server) runsTab(ctx context.Context, c *call, e *entity) string {
 	providers := func(capability string) []provider {
@@ -672,7 +680,7 @@ func (s *server) runsTab(ctx context.Context, c *call, e *entity) string {
 		return ""
 	}
 	for _, x := range ans.Items {
-		if x.Placement == "tab" && x.matches(e) {
+		if x.Placement == "tab" && x.ID == runsTabID && x.matches(e) {
 			return strings.TrimRight(catalog[0].Mount, "/") + "/" + strings.ToLower(e.Kind) + "/" + namespace(e) + "/" + e.Metadata.Name + "/-/" + runsPlugin + "/" + x.ID
 		}
 	}

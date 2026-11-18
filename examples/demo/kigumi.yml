@@ -8,7 +8,7 @@
 # repository, or ./run.sh, which builds the plugins and Dex, downloads Dagu
 # and gomplate, creates the users, the
 # repository and the OIDC client secret file, starts Dex and Dagu (whose
-# workflow runs catalog-dagu shows) and runs core from this directory. It
+# workflow runs the workflows plugin shows) and runs core from this directory. It
 # needs only Go, git and curl (and the kigumi binary).
 #
 # This file sets what the demo needs. Every option: core's in kigumi's
@@ -147,11 +147,11 @@ plugins:
               - catalog/dependencies
               - catalog-api-docs/apis
               - { ref: workflows/workflows, empty: show }   # workflows come and go: keep the tab where people look for it
-              - catalog-dagu/workflows
+              - workflows/runs
               - docs/docs
             cards:
               - [{ ref: catalog/metadata, width: small }, catalog/related]
-              - [{ ref: catalog/links, width: small }, catalog-dagu/runs]
+              - [{ ref: catalog/links, width: small }, workflows/runs-card]
           - name: resources
             match: { kinds: [resource] }
             cards: [{ ref: catalog/metadata, width: medium }, { ref: catalog/related, width: medium }]
@@ -202,24 +202,11 @@ plugins:
       entityTab:                  # the APIs tab: the APIs a component provides and consumes, a system's own
         match: {kinds: [component, system]}
 
-  - name: catalog-dagu           # Dagu workflow runs on components (receipts, receipts-dev)
-    run: ../../catalog-dagu/bin/catalog-dagu
-    config:
-      url: http://127.0.0.1:8090  # Dagu, started by run.sh with the DAGs in dagu/
-      tokenFile: data/dagu-token  # a viewer API key, created by run.sh
-      actionsTokenFile: data/dagu-actions-token   # a developer API key for stop, retry, run again and delete
-      match: {kinds: [component, workflow]}
-      labels:                     # the Dagu labels an entity's runs carry
-        service: "{name}"
-      kindLabels:                 # a Workflow's runs carry its name instead
-        workflow:
-          workflow: "{name}"
-
   - name: workflow-dagu          # starts Workflow entities in Dagu
     run: ../../workflow-dagu/bin/workflow-dagu
     config:
       url: http://127.0.0.1:8090
-      tokenFile: data/dagu-actions-token    # shared: Dagu's community edition allows two API keys
+      tokenFile: data/dagu-actions-token    # a developer API key, created by run.sh
       labels:                     # on every run, over a Workflow's own
         workflow: "{name}"
       entityLabels:               # how a component's runs are found; a run with them links to that entity
