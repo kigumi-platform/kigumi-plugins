@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"reflect"
 	"slices"
 	"strconv"
@@ -112,7 +113,15 @@ func (d *fakeDagu) serve(w http.ResponseWriter, r *http.Request) bool {
 			w.WriteHeader(d.failList)
 			return true
 		}
-		d.list(w, r)
+		d.list(w, r, "")
+	case r.Method == "GET" && !strings.Contains(rest, "/"):
+		// Exactly the runs of the DAG, as Dagu lists them.
+		if d.failList != 0 {
+			w.WriteHeader(d.failList)
+			return true
+		}
+		name, _ := url.PathUnescape(rest)
+		d.list(w, r, name)
 	case r.Method == "GET" && !strings.HasSuffix(rest, "/dequeue"):
 		if lines, ok := d.logs[rest+"|"+r.URL.Query().Get("stream")]; ok && strings.HasSuffix(rest, "/log") {
 			d.page(w, r, lines)
@@ -144,7 +153,8 @@ func (d *fakeDagu) serve(w http.ResponseWriter, r *http.Request) bool {
 					break
 				}
 			}
-			w.Write([]byte(`{"dagRunId": "new1"}`))
+			// Verified against a real Dagu: it answers the new id and queued.
+			w.Write([]byte(`{"dagRunId": "new1", "queued": true}`))
 		case r.Method == "DELETE":
 			w.WriteHeader(204)
 		default:
@@ -154,13 +164,13 @@ func (d *fakeDagu) serve(w http.ResponseWriter, r *http.Request) bool {
 	return true
 }
 
-func (d *fakeDagu) list(w http.ResponseWriter, r *http.Request) {
+func (d *fakeDagu) list(w http.ResponseWriter, r *http.Request, exact string) {
 	q := r.URL.Query()
 	limit, _ := strconv.Atoi(q.Get("limit"))
 	var out []map[string]any
 	for _, run := range d.runs {
-		// Dagu's name filter matches by prefix, so the plugin compares the answer.
-		ok := strings.HasPrefix(run.name, q.Get("name"))
+		// Dagu's name filter matches part of a name, so the plugin compares the answer.
+		ok := strings.Contains(run.name, q.Get("name")) && (exact == "" || run.name == exact)
 		ok = ok && (q.Get("dagRunId") == "" || q.Get("dagRunId") == run.id)
 		for _, want := range strings.Split(q.Get("labels"), ",") {
 			ok = ok && (want == "" || slices.Contains(run.labels, want))
@@ -436,12 +446,15 @@ func TestRuns(t *testing.T) {
 	}
 
 	// A Workflow's runs are its DAG's, found by name and not by labels.
+	// It is listed from the DAG's own endpoint, so a DAG whose name contains
+	// this one's is not in the page.
+	rw.d.runs = append(rw.d.runs, fakeRun{"pre-create-service-2", "x1", "succeeded", "manual", nil})
 	_, body = rw.get(runsPath + "?entity=workflow:default/new-service")
 	if got := itemsOf(t, body); len(got) != 1 || got["create-service~wf1"] == nil {
 		t.Errorf("workflow runs: %s", body)
 	}
-	if q := rw.d.seen[len(rw.d.seen)-1].URL.Query(); q.Get("name") != "create-service" || q.Has("labels") {
-		t.Errorf("workflow asked %s", rw.d.seen[len(rw.d.seen)-1].URL)
+	if u := rw.d.seen[len(rw.d.seen)-1].URL; u.Path != "/api/v1/dag-runs/create-service" || u.Query().Has("name") || u.Query().Has("labels") {
+		t.Errorf("workflow asked %s", u)
 	}
 	// A kind with labels of its own.
 	rw.configure(t, map[string]any{"match": map[string]any{"kinds": []string{"group"}}, "kindLabels": map[string]any{"group": map[string]string{"team": "{name}"}}})
@@ -800,10 +813,10 @@ func TestRunDetail(t *testing.T) {
 	if d := details("deploy"); !reflect.DeepEqual(d["Precondition"], []string{"$ENV == prod|text"}) || !reflect.DeepEqual(d["Timeout"], []string{"60s|text"}) || !reflect.DeepEqual(d["Script"], []string{"kubectl apply|code"}) {
 		t.Errorf("deploy detail %v", d)
 	}
-	if nightly["status"] != "running" || nightly["retryCount"] != 2.0 || !reflect.DeepEqual(strs(nightly["children"]), []string{"cleanup~s1"}) {
+	if nightly["status"] != "running" || nightly["retryCount"] != 2.0 || nightly["children"] != nil {
 		t.Errorf("nightly %v", nightly)
 	}
-	if d := details("nightly"); !reflect.DeepEqual(d["Calls"], []string{"cleanup|text"}) || !reflect.DeepEqual(d["Call parameters"], []string{"AGE=3|code"}) {
+	if d := details("nightly"); !reflect.DeepEqual(d["Calls"], []string{"cleanup|text"}) || !reflect.DeepEqual(d["Call parameters"], []string{"AGE=3|code"}) || !reflect.DeepEqual(d["Sub-run"], []string{"cleanup s1|text"}) {
 		t.Errorf("nightly detail %v", d)
 	}
 	if by["lint"]["status"] != "skipped" || by["odd"]["status"] != "failed" || by["odd"]["error"] != "boom" {

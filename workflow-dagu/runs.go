@@ -48,7 +48,6 @@ const (
 	maxSteps     = 500
 	maxHandlers  = 50
 	maxDetails   = 50
-	maxChildren  = 100
 	maxDepends   = 500
 )
 
@@ -473,15 +472,24 @@ func (s *server) handleRuns(w http.ResponseWriter, r *http.Request) {
 	if cursor != "" {
 		dq.Set("cursor", cursor)
 	}
-	runs, next, err := s.daguList(r.Context(), c, dq)
+	// A Workflow's runs are listed from its DAG's own endpoint: the name
+	// filter of the general list matches part of a name, so its pages would
+	// hold runs of other DAGs.
+	pinned := dq.Get("name")
+	var runs []dagRun
+	var next string
+	if pinned != "" {
+		dq.Del("name")
+		runs, next, err = s.daguListPath(r.Context(), c, "/api/v1/dag-runs/"+url.PathEscape(pinned), dq)
+	} else {
+		runs, next, err = s.daguList(r.Context(), c, dq)
+	}
 	if err != nil {
 		slog.WarnContext(r.Context(), "cannot list Dagu runs", "err", err)
 		writeError(w, http.StatusBadGateway, "dagu_error", err.Error())
 		return
 	}
-	// Dagu's name filter matches part of a name, so the runs of another DAG
-	// whose name starts with this one's are left out here.
-	pinned := dq.Get("name")
+	// Runs of another DAG are left out whatever Dagu answers.
 	for i := range runs {
 		if pinned != "" && runs[i].Name != pinned {
 			continue
@@ -496,11 +504,16 @@ func (s *server) handleRuns(w http.ResponseWriter, r *http.Request) {
 
 // daguList asks Dagu for runs with the query q.
 func (s *server) daguList(ctx context.Context, c *config, q url.Values) ([]dagRun, string, error) {
+	return s.daguListPath(ctx, c, "/api/v1/dag-runs", q)
+}
+
+// daguListPath is daguList for the list at path.
+func (s *server) daguListPath(ctx context.Context, c *config, path string, q url.Values) ([]dagRun, string, error) {
 	var out struct {
 		DAGRuns    []dagRun `json:"dagRuns"`
 		NextCursor string   `json:"nextCursor"`
 	}
-	if err := s.daguGet(ctx, c, "/api/v1/dag-runs?"+q.Encode(), &out); err != nil {
+	if err := s.daguGet(ctx, c, path+"?"+q.Encode(), &out); err != nil {
 		if errors.Is(err, errDaguNotFound) {
 			err = errors.New("Dagu answered Not Found")
 		}
@@ -573,7 +586,6 @@ type step struct {
 	Error       string       `json:"error,omitempty"`
 	Depends     []string     `json:"depends,omitempty"`
 	Outputs     bool         `json:"outputs,omitempty"`
-	Children    []string     `json:"children,omitempty"`
 	Detail      []stepDetail `json:"detail,omitempty"`
 }
 
@@ -642,14 +654,15 @@ func (s *server) step(n *daguNode, names map[string]string) step {
 			out.Depends = append(out.Depends, clip(d, 256))
 		}
 	}
-	for _, r := range n.SubRuns {
-		if partRE.MatchString(r.DAGName) && partRE.MatchString(r.DAGRunID) && len(out.Children) < maxChildren {
-			out.Children = append(out.Children, runID(r.DAGName, r.DAGRunID))
-		}
-	}
 	add := func(label, value, format string) {
 		if value != "" && len(out.Detail) < maxDetails {
 			out.Detail = append(out.Detail, stepDetail{label, clip(value, maxText), format})
+		}
+	}
+	// A sub-run cannot be got as a run here, so it is told by name and id.
+	for _, r := range n.SubRuns {
+		if partRE.MatchString(r.DAGName) && partRE.MatchString(r.DAGRunID) {
+			add("Sub-run", r.DAGName+" "+r.DAGRunID, "text")
 		}
 	}
 	if st.ID != "" && st.ID != st.Name {
