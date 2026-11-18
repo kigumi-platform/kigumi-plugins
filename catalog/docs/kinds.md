@@ -35,22 +35,22 @@ metadata:
 
 The Overview's Links card lists them in order, each with its icon, title and the host it goes to, and opens them in a new tab. `icon` is one of `link`, `home`, `list`, `shield`, `users`, `user`, `settings`, `box`, `book`, `code`, `database`, `git-branch`, `rocket`, `chart`, `key`, `lock`, `search`, `server`, `cloud`, `file`, `layers`, `bell` and `calendar`; pages load no icons from other sites. An entity has at most 50 links. A link without a usable URL is left out, an unknown icon shows as `link` and a title that is too long is cut, each with a problem on the entity, which still loads.
 
-| Kind | What it is | Colour in the UI |
-|---|---|---|
-| [Component](#component) | A piece of software you build and run | blue |
-| [API](#api) | An interface a component offers to others | violet |
-| [Resource](#resource) | Infrastructure a component needs at run time | orange |
-| [System](#system) | A group of components, APIs and resources that work together | green |
-| [Domain](#domain) | A business area that groups systems | cyan |
-| [Group](#group) | A team or other unit of people | pink |
-| [User](#user) | A person | amber |
-| [ServiceAccount](#serviceaccount) | A non-human identity a team owns, such as a CI pipeline | teal |
-| [Workflow](#workflow) | Something people can start: a form, then a run | indigo |
-| [Documentation](#documentation) | A set of documentation pages | lime |
-| [Schedule](#schedule) | When something applies, such as business hours or a change freeze | fuchsia |
-| [Environment](#environment) | A place software runs, such as production in Europe | rose |
+| Kind | What it is |
+|---|---|
+| [Component](#component) | A piece of software you build and run |
+| [API](#api) | An interface a component offers to others |
+| [Resource](#resource) | Infrastructure a component needs at run time |
+| [System](#system) | A group of components, APIs and resources that work together |
+| [Domain](#domain) | A business area that groups systems |
+| [Group](#group) | A team or other unit of people |
+| [User](#user) | A person |
+| [ServiceAccount](#serviceaccount) | A non-human identity a team owns, such as a CI pipeline |
+| [Workflow](#workflow) | Something people can start: a form, then a run |
+| [Documentation](#documentation) | A set of documentation pages |
+| [Schedule](#schedule) | When something applies, such as business hours or a change freeze |
+| [Environment](#environment) | A place software runs, such as production in Europe |
 
-Any other kind, loaded through `extraKindSchemas`, is a group's, such as permission-rbac's `Role`, `RoleBinding` and `Policy` in `rbac.kigumi` (`apiVersion: rbac.kigumi/v1`), and is shown in grey, labelled with its group where the list offers kinds. Its refs and pages name it with the group, `policy.rbac.kigumi:kigumi-system/guard`; a file, a URL or the kind filter may leave the group out while one loaded group has the kind. Its `spec` is kept as written, unless the kind's schema declares ref fields: those hold full refs once loaded and make relations, as a built-in kind's do, and any ref may name the kind. Entity page layouts, pickers and extensions select kinds by kind ref exactly: `component` is the built-in kind only, `policy.rbac.kigumi` permission-rbac's, so installing another group's kind never changes what they select. A kind's schema serves `extraKindSchemas`, `kigumi catalog validate --extra-kind-schemas` and editors alike (see [other kinds](../../../kigumi/docs/catalog-entities.md#other-kinds)).
+Any other kind, loaded through `extraKindSchemas`, is a group's, such as permission-rbac's `Role`, `RoleBinding` and `Policy` in `rbac.kigumi` (`apiVersion: rbac.kigumi/v1`), and is drawn in grey, its kind named with its group where the list offers kinds. Its refs and pages name it with the group, `policy.rbac.kigumi:kigumi-system/guard`; a file, a URL or the kind filter may leave the group out while one loaded group has the kind. Its `spec` is kept as written, unless the kind's schema declares ref fields: those hold full refs once loaded and make relations, as a built-in kind's do, and any ref may name the kind. Entity page layouts, pickers and extensions select kinds by kind ref exactly: `component` is the built-in kind only, `policy.rbac.kigumi` permission-rbac's, so installing another group's kind never changes what they select. A kind's schema serves `extraKindSchemas`, `kigumi catalog validate --extra-kind-schemas` and editors alike (see [other kinds](../../../kigumi/docs/catalog-entities.md#other-kinds)).
 
 ## Component
 
