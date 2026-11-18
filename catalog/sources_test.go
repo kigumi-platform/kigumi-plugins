@@ -332,7 +332,7 @@ func TestDocumentsKeepYAMLTypes(t *testing.T) {
 	  {"location":"c.yaml","line":1,"document":{"apiVersion":"kigumi/v1","kind":"Group","metadata":{"name":["x"]}}}
 	],"problems":[{"location":"d.yaml","line":2,"message":"invalid YAML: bad"}]}`
 	docs, probs, err := parseDocuments("src", []byte(raw))
-	if err != nil || len(docs) != 3 || len(probs) != 1 || probs[0] != (Problem{"src:d.yaml", 2, "invalid YAML: bad", ""}) {
+	if err != nil || len(docs) != 3 || len(probs) != 1 || probs[0] != loadError("src:d.yaml", 2, "invalid YAML: bad", "") {
 		t.Fatalf("%v %d %v", err, len(docs), probs)
 	}
 	x := buildFromSources("", []*sourceState{{name: "src", docs: docs, problems: probs}}, nil)
@@ -486,11 +486,11 @@ func TestOrigin(t *testing.T) {
 func TestProblemEntities(t *testing.T) {
 	e := &Entity{APIVersion: "kigumi/v1", Kind: "Group", Metadata: Metadata{Name: "g", Namespace: "default"}, Spec: map[string]any{}, Source: "s:a.yaml", Line: 3}
 	x := buildIndex([]*Entity{e}, []Problem{
-		{"s:a.yaml", 3, "editUrl bad", ""},
-		{"s:a.yaml", 9, "invalid YAML", ""},
-		{"s:b.yaml", 3, "elsewhere", ""},
-		{"s", 0, "source s unavailable", ""},
-		{"s:a.yaml", 9, "named", "group:default/other"},
+		loadError("s:a.yaml", 3, "editUrl bad", ""),
+		loadError("s:a.yaml", 9, "invalid YAML", ""),
+		loadError("s:b.yaml", 3, "elsewhere", ""),
+		loadError("s", 0, "source s unavailable", ""),
+		loadError("s:a.yaml", 9, "named", "group:default/other"),
 	})
 	got := map[string]string{}
 	for _, p := range x.problems {
@@ -499,5 +499,29 @@ func TestProblemEntities(t *testing.T) {
 	want := map[string]string{"editUrl bad": "group:default/g", "invalid YAML": "", "elsewhere": "", "source s unavailable": "", "named": "group:default/other"}
 	if !maps.Equal(got, want) {
 		t.Errorf("got %v, want %v", got, want)
+	}
+}
+
+// What a source cannot read is an error; what the catalog loads anyway,
+// leaving a field out or taking a default, a warning.
+func TestSourceProblemSeverity(t *testing.T) {
+	raw := `{"items":[{"location":"a.yaml","line":1,"editUrl":"javascript:x","precedence":"loud","createdAt":"yesterday",` +
+		`"document":{"apiVersion":"kigumi/v1","kind":"Component","metadata":{"name":"a"}}}],"problems":[{"location":"b.yaml","line":2,"message":"invalid YAML"}]}`
+	_, probs, err := parseDocuments("src", []byte(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	for _, p := range probs {
+		got[p.Message] = p.Severity
+	}
+	want := map[string]string{
+		"invalid YAML": "error",
+		"editUrl must be an http or https URL; no Edit link":      "warning",
+		`unknown precedence "loud"; taken as curated`:             "warning",
+		`createdAt "yesterday" is not an RFC 3339 time; left out`: "warning",
+	}
+	if !maps.Equal(got, want) {
+		t.Errorf("%v\nwant %v", got, want)
 	}
 }

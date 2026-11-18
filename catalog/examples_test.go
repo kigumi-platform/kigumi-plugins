@@ -136,7 +136,7 @@ func demoKinds(t *testing.T) *catalogspec.KindSet {
 		}
 	}
 	kinds, err := readKinds(dirs)
-	if err != nil || len(kinds) != 5 {
+	if err != nil || len(kinds) != 6 {
 		t.Fatal(dirs, kinds, err)
 	}
 	set, err := catalogspec.NewKindSet(kinds...)

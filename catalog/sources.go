@@ -277,12 +277,12 @@ func parseDocuments(name string, raw []byte) ([]sourceDoc, []Problem, error) {
 	}
 	docs, probs := []sourceDoc{}, []Problem{}
 	for _, p := range out.Problems {
-		probs = append(probs, Problem{name + ":" + p.Location, p.Line, p.Message, ""})
+		probs = append(probs, loadError(name+":"+p.Location, p.Line, p.Message, ""))
 	}
 	for _, it := range out.Items {
 		n, err := jsonToNode(it.Document)
 		if err != nil {
-			probs = append(probs, Problem{name + ":" + it.Location, it.Line, "unreadable document: " + err.Error(), ""})
+			probs = append(probs, loadError(name+":"+it.Location, it.Line, "unreadable document: "+err.Error(), ""))
 			continue
 		}
 		if n == nil {
@@ -291,17 +291,17 @@ func parseDocuments(name string, raw []byte) ([]sourceDoc, []Problem, error) {
 		// The page links to it, so it is held to an entity link's rules.
 		if it.EditURL != "" {
 			if msg := catalogspec.CheckLinkURL(it.EditURL); msg != "" {
-				probs = append(probs, Problem{name + ":" + it.Location, it.Line, "editUrl " + msg + "; no Edit link", ""})
+				probs = append(probs, loadWarning(name+":"+it.Location, it.Line, "editUrl "+msg+"; no Edit link"))
 				it.EditURL = ""
 			}
 		}
 		prec, ok := precedences[it.Precedence]
 		if !ok {
-			probs = append(probs, Problem{name + ":" + it.Location, it.Line, "unknown precedence " + strconv.Quote(it.Precedence) + "; taken as curated", ""})
+			probs = append(probs, loadWarning(name+":"+it.Location, it.Line, "unknown precedence "+strconv.Quote(it.Precedence)+"; taken as curated"))
 		}
 		h, msgs := parseHistory(it.CreatedAt, it.CreatedBy, it.UpdatedAt, it.UpdatedBy)
 		for _, m := range msgs {
-			probs = append(probs, Problem{name + ":" + it.Location, it.Line, m, ""})
+			probs = append(probs, loadWarning(name+":"+it.Location, it.Line, m))
 		}
 		docs = append(docs, sourceDoc{it.Location, it.Line, it.EditURL, prec, h, n})
 	}
@@ -380,19 +380,19 @@ func buildFromSources(listErr string, sources []*sourceState, kinds *catalogspec
 	var ents []*Entity
 	var probs []Problem
 	if listErr != "" {
-		probs = append(probs, Problem{"", 0, "cannot list catalog sources: " + listErr, ""})
+		probs = append(probs, loadError("", 0, "cannot list catalog sources: "+listErr, ""))
 	}
 	for _, src := range sources {
 		probs = append(probs, src.problems...)
 		if src.err != "" {
-			probs = append(probs, Problem{src.name, 0, "source " + src.name + " unavailable: " + src.err, ""})
+			probs = append(probs, loadError(src.name, 0, "source "+src.name+" unavailable: "+src.err, ""))
 		}
 		for _, d := range src.docs {
 			where := src.name + ":" + d.location
 			e, msgs := decodeEntity(d.node, kinds)
 			for _, m := range msgs {
 				// The node came from JSON, so YAML errors know no line of their own.
-				probs = append(probs, Problem{where, d.line, strings.ReplaceAll(m, "line 0: ", ""), ""})
+				probs = append(probs, loadError(where, d.line, strings.ReplaceAll(m, "line 0: ", ""), ""))
 			}
 			if e != nil {
 				e.Source, e.Line, e.EditURL, e.precedence, e.History = where, d.line, d.editURL, d.prec, d.history

@@ -19,7 +19,7 @@ spec:
   severity: warning
   expression: >-
     entity.spec.?lifecycle.orValue("") == "deprecated" || has(entity.spec.environment)
-  message: A deployed service or database names the Environment it runs in, so policies know its tier.
+  message: "No environment: set it to the Environment this runs in, such as kigumi-system/prod, so policies such as the change freeze know its tier."
   field: spec.environment
 ---
 apiVersion: validation.kigumi/v1
@@ -32,7 +32,7 @@ spec:
   owner: admins
   match: {kinds: [component, resource]}
   expression: tier(entity) != "production" || !entity.metadata.name.endsWith("-dev")
-  message: Nothing in production is named -dev; rename it, or check its spec.environment.
+  message: "Named -dev but runs in production: rename it, or fix its spec.environment."
 ---
 apiVersion: validation.kigumi/v1
 kind: ValidationRule
@@ -44,4 +44,4 @@ spec:
   owner: admins
   match: {kinds: [environment]}
   expression: entity.metadata.namespace == "kigumi-system"
-  message: Environments go in kigumi-system, where only admins write, since policies trust their tier.
+  message: "An Environment outside kigumi-system: move it there, where only admins write, since policies trust its tier."

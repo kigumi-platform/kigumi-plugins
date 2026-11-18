@@ -92,11 +92,11 @@ type personView struct {
 // view is the data for every page.
 type view struct {
 	Prefix   string
-	Problems []Problem
+	Problems problemRows
 	// NProbs is how many problems the user may see, on the list.
 	NProbs int
 	// EntityProblems are the problems of the entity of the page.
-	EntityProblems []Problem
+	EntityProblems problemRows
 	// Complete is false while the catalog has not read every source, so
 	// an entity may be missing that is not.
 	Complete bool
@@ -199,12 +199,12 @@ func (s *server) serveUI(w http.ResponseWriter, r *http.Request) {
 		h.Set("Cache-Control", "no-cache")
 		w.Write(webAssets[rest])
 	case rest == "/problems":
-		ps, err := s.visibleProblems(r.Context(), identity, x)
+		ps, rs, err := s.visibleProblems(r.Context(), identity, x)
 		if err != nil {
 			render(w, http.StatusServiceUnavailable, "unavailable", v)
 			return
 		}
-		v.Problems = ps
+		v.Problems = rowsOf(v.Prefix, x, rs, ps)
 		render(w, http.StatusOK, "problems", v)
 	case len(segs) == 3:
 		// A user's Owned card reads what their groups own, a relation further.
@@ -374,9 +374,16 @@ func (s *server) uiEntity(w http.ResponseWriter, r *http.Request, x *index, v *v
 	ref := x.refOf(segs[0], segs[1], segs[2])
 	e := x.get(ref)
 	var asked []*Entity
+	var probs []Problem
 	probe := ref
 	if e != nil {
-		asked, probe = neighbourhood(x, e, hops, maxAsked), ""
+		for _, p := range s.problems(x) {
+			if p.Entity == ref {
+				probs = append(probs, p)
+			}
+		}
+		// The rules its problems name are asked too, to link the readable.
+		asked, probe = problemEntities(x, probs, neighbourhood(x, e, hops, maxAsked)), ""
 	}
 	rs, err := s.readable(r.Context(), identity, x, asked, probe, permProblemsRead)
 	if err != nil {
@@ -414,11 +421,7 @@ func (s *server) uiEntity(w http.ResponseWriter, r *http.Request, x *index, v *v
 		return nil
 	}
 	v.Entity = rs.redact(x, e)
-	for _, p := range s.problems(x) {
-		if p.Entity == e.Ref() {
-			v.EntityProblems = append(v.EntityProblems, p)
-		}
-	}
+	v.EntityProblems = rowsOf(v.Prefix, x, rs, probs)
 	return v.Entity
 }
 

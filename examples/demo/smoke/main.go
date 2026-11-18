@@ -713,7 +713,7 @@ func runDetail(u *user, ref string, x run) {
 // no environment: the rule is catalog code, which the catalog applies
 // through entity-validator.v1, and shows with its problems.
 func validationRules(u *user) {
-	const path, want = "/api/_cap/catalog.v1/problems", "ValidationRule kigumi-system/services-name-environment"
+	const path, want = "/api/_cap/catalog.v1/problems", `"plugin":"catalog-validation","rule":"validationrule.validation.kigumi:kigumi-system/services-name-environment"`
 	deadline := time.Now().Add(90 * time.Second)
 	for !bytes.Contains(u.get(path), []byte(want)) {
 		if time.Now().After(deadline) {

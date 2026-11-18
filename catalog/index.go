@@ -19,11 +19,31 @@ import (
 //
 // Entity is the ref of the loaded entity it is about, empty for a problem no
 // entity came from; who may read the entity may see the problem.
+//
+// A validator's problem has Plugin, the validator, and may have Field and
+// Rule, the ref of the entity that states the rule broken; Message then
+// says only what is wrong and how to fix it.
 type Problem struct {
-	Source  string `json:"source"`
-	Line    int    `json:"line"`
-	Message string `json:"message"`
-	Entity  string `json:"entity,omitempty"`
+	Source   string `json:"source"`
+	Line     int    `json:"line"`
+	Severity string `json:"severity"` // error or warning
+	Message  string `json:"message"`
+	Entity   string `json:"entity,omitempty"`
+	Field    string `json:"field,omitempty"`
+	Plugin   string `json:"plugin,omitempty"`
+	Rule     string `json:"rule,omitempty"`
+}
+
+// loadError is a problem that keeps the catalog from loading something as
+// written.
+func loadError(source string, line int, msg, entity string) Problem {
+	return Problem{Source: source, Line: line, Severity: "error", Message: msg, Entity: entity}
+}
+
+// loadWarning is a problem with what the catalog loads anyway, though
+// likely not as meant.
+func loadWarning(source string, line int, msg string) Problem {
+	return Problem{Source: source, Line: line, Severity: "warning", Message: msg}
 }
 
 // index is an immutable snapshot of the catalog. A new one is built on every
@@ -69,7 +89,7 @@ func buildIndex(ents []*Entity, probs []Problem) *index {
 		case e.precedence > first.precedence:
 			x.entities[at[ref]] = e
 		case e.precedence == first.precedence:
-			probs = append(probs, Problem{e.Source, e.Line, "duplicate entity " + ref + ", already defined in " + first.Source + ":" + itoa(first.Line), ref})
+			probs = append(probs, loadError(e.Source, e.Line, "duplicate entity "+ref+", already defined in "+first.Source+":"+itoa(first.Line), ref))
 			continue
 		default:
 			continue
@@ -142,7 +162,7 @@ func (x *index) addRelations(probs *[]Problem) {
 			e.Relations = append(e.Relations, Relation{l.fwd, l.target})
 			t := x.byRef[l.target]
 			if t == nil {
-				*probs = append(*probs, Problem{e.Source, e.Line, "spec." + l.field + " of " + e.Ref() + " refers to missing entity " + l.target, e.Ref()})
+				*probs = append(*probs, Problem{Source: e.Source, Line: e.Line, Severity: "error", Message: "refers to missing entity " + l.target, Entity: e.Ref(), Field: "spec." + l.field})
 				continue
 			}
 			t.Relations = append(t.Relations, Relation{l.rev, e.Ref()})

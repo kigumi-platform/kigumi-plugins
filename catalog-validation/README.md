@@ -46,7 +46,7 @@ spec:
   owner: admins
   match: {kinds: [component, resource], types: [service, database]}
   expression: has(entity.spec.environment)
-  message: A deployed service or database must name the Environment it runs in.
+  message: "No environment: set it to the Environment this runs in, such as kigumi-system/prod."
   field: spec.environment
 ```
 
@@ -62,7 +62,7 @@ spec:
 | `spec.match.labels` | Labels the entity must have, `"*"` for any value. |
 | `spec.severity` | `error`, the default, fails `kigumi catalog validate`; `warning` only shows. |
 | `spec.expression` | A CEL expression, true when the entity passes. Up to 2000 characters. Required. |
-| `spec.message` | What is wrong and how to fix it, shown on each entity that fails, followed by the rule's name. Up to 300 characters. Required. |
+| `spec.message` | What is wrong and how to fix it, shown on each entity that fails. The catalog shows the field and a link to the rule with it, so the message names neither. Up to 300 characters. Required. |
 | `spec.field` | The field the problem is about, as a dotted path such as `spec.environment`. |
 
 A rule applies to the entities in its own namespace. A rule in one of

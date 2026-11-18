@@ -189,9 +189,9 @@ func TestValidate(t *testing.T) {
 		comp("team-b", "b-thing", "library", ""),
 	)
 	want := map[string][]problem{
-		"component:default/nowhere":      {{"error", "A service must name the Environment it runs in. (ValidationRule kigumi-system/services-name-environment)", "spec.environment"}},
-		"component:default/receipts-dev": {{"warning", "Nothing in production is named -dev. (ValidationRule kigumi-system/production-names)", ""}},
-		"component:team-a/b-thing":       {{"error", "team-a's components start with a-. (ValidationRule team-a/prefix)", ""}},
+		"component:default/nowhere":      {{"error", "A service must name the Environment it runs in.", "spec.environment", ruleKind + ":kigumi-system/services-name-environment"}},
+		"component:default/receipts-dev": {{"warning", "Nothing in production is named -dev.", "", ruleKind + ":kigumi-system/production-names"}},
+		"component:team-a/b-thing":       {{"error", "team-a's components start with a-.", "", ruleKind + ":team-a/prefix"}},
 	}
 	if !equalProblems(got, want) {
 		t.Errorf("got %v\nwant %v", got, want)
@@ -300,7 +300,7 @@ func TestRuleProblems(t *testing.T) {
 	}
 	// What only evaluating shows, such as a field that is not a bool, is a
 	// problem on what it checks.
-	if p := got["component:default/c"]; len(p) != 1 || !strings.Contains(p[0].Message, "the rule could not check it: the expression did not give a bool (ValidationRule kigumi-system/not-bool)") {
+	if p := got["component:default/c"]; len(p) != 1 || !strings.HasSuffix(p[0].Message, "the rule could not check it: the expression did not give a bool") || p[0].Rule != ruleKind+":kigumi-system/not-bool" {
 		t.Errorf("not a bool: %v", p)
 	}
 	// One that is not a bool when compiled is a problem on the rule.

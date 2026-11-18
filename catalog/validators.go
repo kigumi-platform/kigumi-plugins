@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -43,24 +44,27 @@ type validatorProblem struct {
 	Severity string `json:"severity"`
 	Message  string `json:"message"`
 	Field    string `json:"field,omitempty"`
+	Rule     string `json:"rule,omitempty"`
 }
 
-// text is the problem as people read it: what, where and who says so.
+// text is the problem in one line, as a check reports it: what, where and
+// who says so.
 func (p validatorProblem) text(ref, plugin string) string {
 	msg := ref + ": "
 	if p.Field != "" {
 		msg += p.Field + ": "
 	}
-	return msg + p.Message + " (" + plugin + ")"
+	by := plugin
+	if p.Rule != "" {
+		by += ", rule " + p.Rule
+	}
+	return msg + p.Message + " (" + by + ")"
 }
 
-// problemText is p in the catalog's problems, which have no severity of
-// their own.
-func (p validatorProblem) problemText(ref, plugin string) string {
-	if p.Severity == "warning" {
-		return "warning: " + p.text(ref, plugin)
-	}
-	return p.text(ref, plugin)
+// problem is p in the catalog's problems, of the entity e.
+func (p validatorProblem) problem(e *Entity, plugin string) Problem {
+	return Problem{Source: e.Source, Line: e.Line, Severity: cmp.Or(p.Severity, "error"), Message: p.Message,
+		Entity: e.Ref(), Field: p.Field, Plugin: plugin, Rule: p.Rule}
 }
 
 // problems are x's problems and what the validators last said of its
@@ -111,7 +115,7 @@ func (s *server) validateIndex(ctx context.Context, x *index) (out []Problem, st
 	vs, err := s.listValidators(ctx)
 	if err != nil {
 		slog.WarnContext(ctx, "cannot list entity validators", "err", err)
-		return []Problem{{Message: "cannot list entity validators: " + err.Error()}}, false
+		return []Problem{loadError("", 0, "cannot list entity validators: "+err.Error(), "")}, false
 	}
 	for _, v := range vs {
 		name := v.Name
@@ -122,12 +126,12 @@ func (s *server) validateIndex(ctx context.Context, x *index) (out []Problem, st
 		got, err := s.runValidator(ctx, name, "load", x.entities)
 		if err != nil {
 			slog.WarnContext(ctx, "entity validator unavailable", "validator", name, "err", err)
-			out = append(out, Problem{Message: "entity validator " + name + " unavailable: " + err.Error()})
+			out = append(out, loadError("", 0, "entity validator "+name+" unavailable: "+err.Error(), ""))
 			continue
 		}
 		for _, e := range x.entities {
 			for _, p := range got[e.Ref()] {
-				out = append(out, Problem{e.Source, e.Line, p.problemText(e.Ref(), name), e.Ref()})
+				out = append(out, p.problem(e, name))
 			}
 		}
 	}

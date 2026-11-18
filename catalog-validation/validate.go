@@ -14,6 +14,7 @@ type problem struct {
 	Severity string `json:"severity"`
 	Message  string `json:"message"`
 	Field    string `json:"field,omitempty"`
+	Rule     string `json:"rule,omitempty"` // the ValidationRule's ref, which the catalog links
 }
 
 // validation is one validate request: the rules, the config, and the
@@ -71,7 +72,7 @@ func (v *validation) problems(e *entity) []problem {
 		}
 		v.unseen = false
 		ok, err := r.check(e, v.envTier)
-		p := problem{Severity: r.severity, Field: r.field, Message: r.message}
+		p := problem{Severity: r.severity, Field: r.field, Message: r.message, Rule: r.ref}
 		switch {
 		case err != nil:
 			// A rule that cannot tell fails closed, so the gap is seen.
@@ -82,7 +83,7 @@ func (v *validation) problems(e *entity) []problem {
 		case ok:
 			continue
 		}
-		p.Message = clip(p.Message+" ("+ruleName(r.ref)+")", maxMessageOut)
+		p.Message = clip(p.Message, maxMessageOut)
 		out = append(out, p)
 	}
 	return out[:min(len(out), maxProblems)]
@@ -106,12 +107,6 @@ func (v *validation) ruleProblems(e *entity) []problem {
 		}
 	}
 	return out
-}
-
-// ruleName is how problems name a rule: ValidationRule <namespace>/<name>.
-func ruleName(ref string) string {
-	_, nsName, _ := strings.Cut(ref, ":")
-	return "ValidationRule " + nsName
 }
 
 func clip(s string, n int) string {

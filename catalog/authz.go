@@ -360,25 +360,37 @@ func (s *server) allowed(ctx context.Context, identity, permission string) (bool
 }
 
 // visibleProblems is what of the catalog's problems the user whose identity
-// this is may see, as problemsFor; every one for a call without a user.
-func (s *server) visibleProblems(ctx context.Context, identity string, x *index) ([]Problem, error) {
+// this is may see, as problemsFor; every one for a call without a user. rs
+// also answers for the rules they name, which a page links to when the
+// user may read them.
+func (s *server) visibleProblems(ctx context.Context, identity string, x *index) ([]Problem, *readSet, error) {
 	all := s.problems(x)
 	if identity == "" {
-		return all, nil
+		return all, &readSet{}, nil
 	}
-	var about []*Entity
+	rs, err := s.readable(ctx, identity, x, problemEntities(x, all, nil), "", permProblemsRead)
+	if err != nil {
+		return nil, nil, err
+	}
+	return problemsFor(all, x, rs), rs, nil
+}
+
+// problemEntities are asked, then the entities ps are about and the rules
+// they name, each once.
+func problemEntities(x *index, ps []Problem, asked []*Entity) []*Entity {
 	seen := map[string]bool{}
-	for _, p := range all {
-		if e := x.get(p.Entity); e != nil && !seen[p.Entity] {
-			seen[p.Entity] = true
-			about = append(about, e)
+	for _, e := range asked {
+		seen[e.Ref()] = true
+	}
+	for _, p := range ps {
+		for _, ref := range []string{p.Entity, p.Rule} {
+			if e := x.get(ref); e != nil && !seen[ref] {
+				seen[ref] = true
+				asked = append(asked, e)
+			}
 		}
 	}
-	rs, err := s.readable(ctx, identity, x, about, "", permProblemsRead)
-	if err != nil {
-		return nil, err
-	}
-	return problemsFor(all, x, rs), nil
+	return asked
 }
 
 // problemsFor is what of ps rs lets the user see: every one with

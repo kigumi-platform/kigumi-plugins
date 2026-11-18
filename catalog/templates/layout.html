@@ -114,6 +114,9 @@ in brackets when the title is more than a change of case of it. */}}
 .graph a:focus { outline: none; }
 .legend .k-badge { margin-right: .35rem; }
 h1 .aka { font-size: .6em; font-weight: 400; letter-spacing: 0; }
+.problem-by { display: block; font-size: .85rem; }
+.entity-problems li + li, table.problems td .problem-by { margin-top: .25rem; }
+.entity-problems .k-badge, table.problems .k-badge { font-size: .75rem; margin-right: .25rem; }
 .k-badge.warn { color: color-mix(in oklab, var(--k-danger) 80%, var(--k-fg)); background: color-mix(in oklab, var(--k-danger) 10%, var(--k-surface));
   border-color: color-mix(in oklab, var(--k-danger) 35%, var(--k-line)); }
 a.k-badge.warn:hover { text-decoration: none; border-color: var(--k-danger); }
@@ -227,3 +230,8 @@ h1 .avatar { width: 2.6rem; height: 2.6rem; font-size: 1.4rem; }
 </kigumi-shell>
 </body>
 </html>{{end}}
+{{/* problem is one problem, without its entity: severity, field and message,
+then who says so and where. */}}
+{{define "problem"}}<span class="k-badge k-tone-{{if eq .Severity "warning"}}warning{{else}}danger{{end}}">{{.Severity}}</span>
+{{with .Field}}<code>{{.}}</code> {{end}}{{.Message}}
+{{if or .Rule .Plugin .Source}}<span class="problem-by k-muted">{{with .Rule}}rule {{if $.RuleHref}}<a href="{{$.RuleHref}}">{{$.RuleName}}</a>{{else}}{{$.RuleName}}{{end}}{{end}}{{with .Plugin}}{{if $.Rule}} · {{end}}{{.}}{{end}}{{with .Source}}{{if or $.Rule $.Plugin}} · {{end}}{{.}}{{if $.Line}}, line {{$.Line}}{{end}}{{end}}</span>{{end}}{{end}}

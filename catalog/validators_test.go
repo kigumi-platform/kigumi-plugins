@@ -21,6 +21,10 @@ apiVersion: kigumi/v1
 kind: Component
 metadata: {name: bad}
 spec: {owner: dev, lifecycle: wrong}
+---
+apiVersion: kigumi/v1
+kind: Group
+metadata: {name: lifecycle-rules}
 `
 
 // lifecycleRule is a validator of components that says what is wrong with
@@ -29,7 +33,7 @@ func lifecycleRule(mode string, e map[string]any) []map[string]string {
 	spec, _ := e["spec"].(map[string]any)
 	switch spec["lifecycle"] {
 	case "wrong":
-		return []map[string]string{{"severity": "error", "message": "not a lifecycle", "field": "spec.lifecycle"}}
+		return []map[string]string{{"severity": "error", "message": "not a lifecycle", "field": "spec.lifecycle", "rule": "group:default/lifecycle-rules"}}
 	case nil:
 		return []map[string]string{{"severity": "warning", "message": "no lifecycle (" + mode + ")"}}
 	}
@@ -54,10 +58,30 @@ func TestValidatorsOnLoad(t *testing.T) {
 	writeFile(t, root, "all.yaml", validated2)
 	configure(t, s, root, "")
 
-	want := testSource + `:all.yaml","line":10,"message":"component:default/bad: spec.lifecycle: not a lifecycle (lifecycles)","entity":"component:default/bad"`
+	want := testSource + `:all.yaml","line":10,"severity":"error","message":"not a lifecycle","entity":"component:default/bad","field":"spec.lifecycle","plugin":"lifecycles","rule":"group:default/lifecycle-rules"`
 	eventually(t, "validation", func() bool { return strings.Contains(problemsJSON(t, s), want) })
-	if b := problemsJSON(t, s); !strings.Contains(b, `"message":"warning: component:default/good: no lifecycle (load) (lifecycles)"`) {
+	if b := problemsJSON(t, s); !strings.Contains(b, `"severity":"warning","message":"no lifecycle (load)","entity":"component:default/good","plugin":"lifecycles"}`) {
 		t.Errorf("warning: %s", b)
+	}
+	// The entity's page shows them without its ref, with the rule linked
+	// and who says so.
+	for path, want := range map[string][]string{
+		"/catalog/component/default/bad": {`k-banner k-tone-danger entity-problems`, `⚠ 1 error about this entity`,
+			`<code>spec.lifecycle</code> not a lifecycle`,
+			`rule <a href="/catalog/group/default/lifecycle-rules">Group default/lifecycle-rules</a> · lifecycles · ` + testSource + `:all.yaml, line 10`},
+		"/catalog/component/default/good": {`k-banner k-tone-warning entity-problems`, `⚠ 1 warning about this entity`, `no lifecycle (load)
+<span class="problem-by k-muted">lifecycles · `},
+		"/catalog/problems": {`<a href="/catalog/component/default/bad">component:default/bad</a>`, `>Group default/lifecycle-rules</a>`},
+	} {
+		b := get(s, path).Body.String()
+		for _, w := range want {
+			if !strings.Contains(b, w) {
+				t.Errorf("%s: no %q in\n%s", path, w, b)
+			}
+		}
+		if strings.Contains(b, "component:default/bad: ") {
+			t.Errorf("%s: problem repeats its entity", path)
+		}
 	}
 	// Problems never keep an entity out.
 	if s.index().get("component:default/bad") == nil {
@@ -115,7 +139,7 @@ func TestValidatorsOnCheck(t *testing.T) {
 		got[fmt.Sprintf("%s:%d: %s: %s", p.File, p.Line, p.Severity, p.Message)] = true
 	}
 	for _, want := range []string{
-		"new.yaml:10: error: component:default/bad: spec.lifecycle: not a lifecycle (lifecycles)",
+		"new.yaml:10: error: component:default/bad: spec.lifecycle: not a lifecycle (lifecycles, rule group:default/lifecycle-rules)",
 		"new.yaml:5: warning: component:default/good: no lifecycle (check) (lifecycles)",
 	} {
 		if !got[want] {
@@ -156,5 +180,5 @@ func TestValidatorStarting(t *testing.T) {
 	c.mu.Lock()
 	v.starting = false
 	c.mu.Unlock()
-	eventually(t, "validation once started", func() bool { return strings.Contains(problemsJSON(t, s), "not a lifecycle (lifecycles)") })
+	eventually(t, "validation once started", func() bool { return strings.Contains(problemsJSON(t, s), `"message":"not a lifecycle"`) })
 }

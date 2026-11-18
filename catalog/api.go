@@ -171,7 +171,7 @@ func (s *server) handleProblems(w http.ResponseWriter, r *http.Request) {
 	if x == nil {
 		return
 	}
-	ps, err := s.visibleProblems(r.Context(), callerIdentity(r), x)
+	ps, _, err := s.visibleProblems(r.Context(), callerIdentity(r), x)
 	if err != nil {
 		permissionUnavailable(w)
 		return

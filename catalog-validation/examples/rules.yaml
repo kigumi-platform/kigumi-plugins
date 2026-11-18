@@ -11,7 +11,7 @@ spec:
   owner: admins
   match: {kinds: [component, resource], types: [service, database]}
   expression: has(entity.spec.environment)
-  message: A deployed service or database must name the Environment it runs in.
+  message: "No environment: set it to the Environment this runs in, such as kigumi-system/prod, so policies know its tier."
   field: spec.environment
 ---
 apiVersion: validation.kigumi/v1
@@ -24,7 +24,7 @@ spec:
   match: {kinds: [component, resource]}
   severity: warning
   expression: tier(entity) != "production" || !entity.metadata.name.endsWith("-dev")
-  message: Nothing in production is named -dev; rename it, or check its spec.environment.
+  message: "Named -dev but runs in production: rename it, or fix its spec.environment."
 ---
 apiVersion: validation.kigumi/v1
 kind: ValidationRule
@@ -35,4 +35,4 @@ spec:
   owner: admins
   match: {kinds: [environment]}
   expression: entity.metadata.namespace == "kigumi-system"
-  message: Environments go in kigumi-system, where only the platform's owners write, since policies trust their tier.
+  message: "An Environment outside kigumi-system: move it there, where only the platform's owners write, since policies trust its tier."

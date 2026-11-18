@@ -369,11 +369,11 @@ func TestEntityProblemsBanner(t *testing.T) {
 	s, f := authzServer(t, doc, "")
 	f.deny = func(c map[string]any) bool { return c["permission"] == "catalog.problems.read" }
 	for _, p := range []string{"/catalog/group/default/g5", "/catalog/group/default/g5/relations"} {
-		if b := get(s, p, userHdr, "a.b.c").Body.String(); !strings.Contains(b, "1 problem loading this entity") || !strings.Contains(b, "refers to missing entity group:default/nope") {
+		if b := get(s, p, userHdr, "a.b.c").Body.String(); !strings.Contains(b, "⚠ 1 error about this entity") || !strings.Contains(b, "<code>spec.parent</code> refers to missing entity group:default/nope") {
 			t.Errorf("%s: no banner", p)
 		}
 	}
-	if b := get(s, "/catalog/group/default/g1", userHdr, "a.b.c").Body.String(); strings.Contains(b, "loading this entity") {
+	if b := get(s, "/catalog/group/default/g1", userHdr, "a.b.c").Body.String(); strings.Contains(b, "about this entity") {
 		t.Error("banner on an entity without problems")
 	}
 }
@@ -858,5 +858,35 @@ func TestAuthzAPIOwnerFilterHidesUnreadableOwner(t *testing.T) {
 	f.deny = nil
 	if body := userCall(s, q).Body.String(); !strings.Contains(body, `"total":1`) {
 		t.Fatalf("readable owner: %s", body)
+	}
+}
+
+// A problem links its rule only when the user may read the rule, on the
+// entity's page and the Problems page alike.
+func TestProblemRuleLinkAuthz(t *testing.T) {
+	s, _ := newTestServer(t)
+	f := newFakeCore(t)
+	s.core = f.srv.URL
+	coreOf(s).setValidator("rules", &testValidator{kinds: []string{"group"}, check: func(_ string, e map[string]any) []map[string]string {
+		if e["metadata"].(map[string]any)["name"] != "g1" {
+			return nil
+		}
+		return []map[string]string{{"severity": "warning", "message": "m", "rule": "group:default/g2"}}
+	}})
+	root := t.TempDir()
+	writeFile(t, root, "all.yaml", authzFixture)
+	configure(t, s, root, "")
+	eventually(t, "validation", func() bool { return strings.Contains(problemsJSON(t, s), `"rule":"group:default/g2"`) })
+	link := `rule <a href="/catalog/group/default/g2">Group default/g2</a>`
+	for _, p := range []string{"/catalog/group/default/g1", "/catalog/problems"} {
+		if b := get(s, p, userHdr, "a.b.c").Body.String(); !strings.Contains(b, link) {
+			t.Errorf("%s: no rule link in\n%s", p, b)
+		}
+	}
+	f.deny = denyRefs("group:default/g2")
+	for _, p := range []string{"/catalog/group/default/g1", "/catalog/problems"} {
+		if b := get(s, p, userHdr, "a.b.c").Body.String(); strings.Contains(b, link) || !strings.Contains(b, "rule Group default/g2") {
+			t.Errorf("%s: rule the user may not read: %s", p, b)
+		}
 	}
 }

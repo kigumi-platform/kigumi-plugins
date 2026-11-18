@@ -3,10 +3,10 @@
 <p><a href="{{.Prefix}}/">Entities</a> / Problems</p>
 <h1>Problems</h1>
 {{if .Problems}}
-<table>
-<thead><tr><th>Source</th><th>Line</th><th>Message</th></tr></thead>
+<table class="problems">
+<thead><tr><th>Entity</th><th>Problem</th></tr></thead>
 <tbody>
-{{range .Problems}}<tr><td>{{if .Source}}{{.Source}}{{else}}<span class="k-muted">(catalog)</span>{{end}}</td><td>{{if .Line}}{{.Line}}{{end}}</td><td>{{.Message}}</td></tr>
+{{range .Problems}}<tr><td>{{if .EntityHref}}<a href="{{.EntityHref}}">{{.Entity}}</a>{{else if .Entity}}{{.Entity}}{{else}}<span class="k-muted">none</span>{{end}}</td><td>{{template "problem" .}}</td></tr>
 {{end}}
 </tbody>
 </table>
