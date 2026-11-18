@@ -399,7 +399,7 @@ func TestExtensions(t *testing.T) {
 	wd := newWorld(t)
 	const path = "/_kigumi/cap/catalog-entity-ui.v1/extensions"
 	wd.s.applyConfig([]byte(`{}`))
-	if rec := wd.call("GET", path, "", ""); !strings.Contains(rec.Body.String(), `"items":[]`) {
+	if rec := wd.call("GET", path, "", ""); strings.Contains(rec.Body.String(), "workflows-tab") {
 		t.Errorf("no tab: %s", rec.Body)
 	}
 	wd.s.applyConfig([]byte(tabConfig))
@@ -440,7 +440,7 @@ func TestExtensions(t *testing.T) {
 		t.Errorf("with not: %s", with.Body)
 	}
 	without := ask()
-	if !strings.Contains(without.Body.String(), `"items":[]`) || without.Header().Get("ETag") == with.Header().Get("ETag") {
+	if strings.Contains(without.Body.String(), "workflows-tab") || without.Header().Get("ETag") == with.Header().Get("ETag") {
 		t.Errorf("without not: %s", without.Body)
 	}
 }

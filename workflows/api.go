@@ -6,12 +6,12 @@ import (
 	"encoding/json"
 	"io"
 	"log/slog"
-	"mime"
 	"net/http"
 	"net/url"
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
 )
@@ -107,13 +107,8 @@ func (e *entity) item() listItem {
 // serveAPI answers the page's calls below /api<mount>/workflows, all as the
 // signed-in user.
 func (s *server) serveAPI(w http.ResponseWriter, r *http.Request, rest string) {
-	identity := r.Header.Get("X-Kigumi-Identity")
-	if identity == "" {
-		writeError(w, http.StatusUnauthorized, "unauthenticated", "sign in to use workflows")
-		return
-	}
-	if s.core == "" {
-		writeError(w, http.StatusServiceUnavailable, "unavailable", "core's address is not known")
+	identity, ok := s.signedIn(w, r)
+	if !ok {
 		return
 	}
 	segs := strings.Split(strings.Trim(rest, "/"), "/")
@@ -131,6 +126,20 @@ func (s *server) serveAPI(w http.ResponseWriter, r *http.Request, rest string) {
 	default:
 		writeError(w, http.StatusNotFound, "not_found", "no such endpoint")
 	}
+}
+
+// signedIn gives the user's identity, or writes the error.
+func (s *server) signedIn(w http.ResponseWriter, r *http.Request) (string, bool) {
+	identity := r.Header.Get("X-Kigumi-Identity")
+	if identity == "" {
+		writeError(w, http.StatusUnauthorized, "unauthenticated", "sign in to use workflows")
+		return "", false
+	}
+	if s.core == "" {
+		writeError(w, http.StatusServiceUnavailable, "unavailable", "core's address is not known")
+		return "", false
+	}
+	return identity, true
 }
 
 func validRef(segs []string) bool {
@@ -162,27 +171,50 @@ func (s *server) listWorkflows(w http.ResponseWriter, r *http.Request, identity 
 }
 
 // handlePresence answers catalog-entity-ui.v1's presence call: whether a
-// Workflow the user may read is for the entity.
+// Workflow the user may read is for the entity, and whether some engine has
+// runs of it. What cannot be told is left out, so the catalog shows it.
 func (s *server) handlePresence(w http.ResponseWriter, r *http.Request) {
 	identity := r.Header.Get("X-Kigumi-Identity")
-	if identity == "" || s.core == "" {
+	st := s.settings.Load()
+	if identity == "" || s.core == "" || st == nil {
 		writeError(w, http.StatusServiceUnavailable, "unavailable", "asked without a user, or core's address is not known")
 		return
 	}
-	if r.URL.Query().Get("entity") == "" {
+	ref := r.URL.Query().Get("entity")
+	if ref == "" {
 		writeError(w, http.StatusBadRequest, "bad_entity", "entity must be kind:namespace/name")
 		return
 	}
-	t, ok := s.targetOf(w, r, identity)
+	t, ok := s.readTarget(w, r, identity, ref)
 	if !ok {
 		return
 	}
-	all, ok := s.listWorkflows(w, r, identity)
-	if !ok {
-		return
+	// The engines are asked while the catalog is read: the catalog waits.
+	var runs, known bool
+	var wg sync.WaitGroup
+	if matches(st.runs, t) {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			runs, known = s.runsPresent(r.Context(), identity, ref)
+		}()
 	}
-	present := slices.ContainsFunc(all, func(e entity) bool { return e.appliesTo(t) })
-	writeJSON(w, http.StatusOK, map[string]any{"items": map[string]any{"workflows": map[string]bool{"present": present}}})
+	items := map[string]any{}
+	if st.tab != nil && matches(st.tab, t) {
+		all, ok := s.listWorkflows(w, r, identity)
+		if !ok {
+			wg.Wait()
+			return
+		}
+		present := slices.ContainsFunc(all, func(e entity) bool { return e.appliesTo(t) })
+		items["workflows"] = map[string]bool{"present": present}
+	}
+	wg.Wait()
+	if known {
+		items[runsCardID] = map[string]bool{"present": runs}
+		items[runsTabID] = map[string]bool{"present": runs}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": items})
 }
 
 func (s *server) handleList(w http.ResponseWriter, r *http.Request, identity string) {
@@ -359,9 +391,67 @@ func pages(steps []step, fields []field) []page {
 }
 
 // handleStart hands the run to the engine, which checks the user and the
-// values itself.
+// values itself. An engine that has the run's page here, which it says with
+// runId, gets the run shown there, on the entity's runs tab, rather than in
+// the engine.
 func (s *server) handleStart(w http.ResponseWriter, r *http.Request, identity, ns, name string) {
-	s.forward(w, r, identity, ns, name, http.MethodPost, "/runs")
+	body, ok := requireJSON(w, r)
+	if !ok {
+		return
+	}
+	e := s.workflowEntity(w, r, identity, ns, name)
+	if e == nil {
+		return
+	}
+	code, ans, err := s.coreCall(r.Context(), http.MethodPost, identity, enginePath(e, ns, name)+"/runs", body)
+	if err != nil {
+		slog.WarnContext(r.Context(), "workflow engine cannot be reached", "err", err)
+		writeError(w, http.StatusBadGateway, "engine_error", "the workflow engine cannot be reached")
+		return
+	}
+	if code == http.StatusCreated {
+		ans = s.linkRun(r.Context(), identity, e.Spec.Engine, ns, name, body, ans)
+	}
+	relay(w, code, ans)
+}
+
+// linkRun points a started run's answer at its page here, when it has one: on
+// the entity the run was started for, else on the Workflow, whichever the
+// engine shows the run through. The answer is the engine's otherwise.
+func (s *server) linkRun(ctx context.Context, identity, engine, ns, name string, started, ans []byte) []byte {
+	var out map[string]any
+	if json.Unmarshal(ans, &out) != nil {
+		return ans
+	}
+	runID, _ := out["runId"].(string)
+	if _, has := out["runId"]; has && !runIDRE.MatchString(runID) {
+		// Not an id of workflow.v1: not passed on.
+		delete(out, "runId")
+		if b, err := json.Marshal(out); err == nil {
+			return b
+		}
+		return ans
+	}
+	if runID == "" {
+		return ans
+	}
+	var req struct {
+		Entity string `json:"entity"`
+	}
+	json.Unmarshal(started, &req)
+	for _, ref := range []string{req.Entity, "workflow:" + ns + "/" + name} {
+		if ref == "" {
+			continue
+		}
+		if href := s.runPage(ctx, identity, engine, runID, ref); href != "" {
+			out["href"], out["external"] = href, false
+			if b, err := json.Marshal(out); err == nil {
+				return b
+			}
+			return ans
+		}
+	}
+	return ans
 }
 
 // handleSuspend hands a trigger's pause or resume to the engine, which
@@ -373,13 +463,8 @@ func (s *server) handleSuspend(w http.ResponseWriter, r *http.Request, identity,
 // forward passes a change to the Workflow's engine, at sub below its path.
 // Only a JSON body is taken, which a form on another site cannot send.
 func (s *server) forward(w http.ResponseWriter, r *http.Request, identity, ns, name, method, sub string) {
-	if t, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type")); t != "application/json" {
-		writeError(w, http.StatusUnsupportedMediaType, "bad_content_type", "the body must be JSON")
-		return
-	}
-	body, err := io.ReadAll(io.LimitReader(r.Body, maxStart))
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "bad_request", "the body cannot be read")
+	body, ok := requireJSON(w, r)
+	if !ok {
 		return
 	}
 	e := s.workflowEntity(w, r, identity, ns, name)

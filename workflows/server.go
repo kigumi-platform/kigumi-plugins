@@ -31,7 +31,17 @@ const (
 	callTimeout   = 15 * time.Second
 
 	extensionCapability = "catalog-entity-ui.v1"
+
+	// runsTabID is the runs tab's id, so part of its address.
+	runsTabID = "runs"
+	// runsCardID is the card's; presence is answered for both.
+	runsCardID = "runs-card"
 )
+
+// defaultRunsMatch is where the runs card and tab show unless config says.
+func defaultRunsMatch() *entitymatch.Match {
+	return &entitymatch.Match{Kinds: []string{"component", "workflow"}}
+}
 
 // typeRE is what a configured category's type looks like.
 var typeRE = regexp.MustCompile(`^[a-z0-9][a-z0-9_.-]{0,62}$`)
@@ -45,7 +55,8 @@ type category struct {
 // settings is what the current config makes.
 type settings struct {
 	categories []category
-	tab        *entitymatch.Match  // the entities with the tab; nil, none
+	tab        *entitymatch.Match  // the entities with the Workflows tab; nil, none
+	runs       *entitymatch.Match  // the entities with the runs card and tab
 	answers    [2]extensionsAnswer // the catalog-entity-ui.v1 answer, for a catalog without and with not
 	withheld   sync.Once           // logs that the tab is withheld from a catalog without not
 }
@@ -54,7 +65,7 @@ type settings struct {
 type extensionsAnswer struct {
 	body     []byte
 	etag     string
-	withheld bool // the tab is left out: its match has not, which the catalog does not apply
+	withheld bool // an extension is left out: its match has not, which the catalog does not apply
 }
 
 type server struct {
@@ -68,10 +79,19 @@ type server struct {
 	core      string
 	coreToken string
 	client    *http.Client
+	// streamClient has no overall timeout, for a log file that is long; its
+	// request ends with the caller's.
+	streamClient *http.Client
+
+	// engineTimeout is how long an engine has to list runs; presenceTimeout
+	// the same for the catalog's presence call, which waits less.
+	engineTimeout   time.Duration
+	presenceTimeout time.Duration
 }
 
 func newServer(token string) *server {
-	s := &server{name: defaultPluginName, token: sha256.Sum256([]byte(token)), coreToken: token, client: &http.Client{Timeout: callTimeout}}
+	s := &server{name: defaultPluginName, token: sha256.Sum256([]byte(token)), coreToken: token, client: &http.Client{Timeout: callTimeout},
+		streamClient: &http.Client{}, engineTimeout: engineTimeout, presenceTimeout: presenceTimeout}
 	s.mux = http.NewServeMux()
 	s.mux.HandleFunc("GET /_kigumi/manifest", s.handleManifest)
 	s.mux.HandleFunc("GET /_kigumi/health", s.handleHealth)
@@ -119,6 +139,9 @@ func (s *server) applyConfig(raw []byte) error {
 		EntityTab  *struct {
 			Match *entitymatch.Match `json:"match"`
 		} `json:"entityTab"`
+		Runs *struct {
+			Match *entitymatch.Match `json:"match"`
+		} `json:"runs"`
 	}
 	if t := bytes.TrimSpace(raw); len(t) == 0 || t[0] != '{' {
 		return errors.New("invalid config: a JSON object is required")
@@ -153,33 +176,47 @@ func (s *server) applyConfig(raw []byte) error {
 		}
 		st.tab = in.EntityTab.Match
 	}
+	st.runs = defaultRunsMatch()
+	if in.Runs != nil {
+		if in.Runs.Match == nil {
+			return errors.New("invalid config: runs: a match is required")
+		}
+		if err := in.Runs.Match.Check(); err != nil {
+			return fmt.Errorf("invalid config: runs.match.%w", err)
+		}
+		st.runs = in.Runs.Match
+	}
 	for i, withNot := range []bool{false, true} {
-		st.answers[i] = extensionsFor(st.tab, withNot)
+		st.answers[i] = extensionsFor(st.tab, st.runs, withNot)
 	}
 	s.settings.Store(st)
 	s.configured.Store(true)
 	return nil
 }
 
-// extensionsFor is the catalog-entity-ui.v1 answer: the tab, drawn with the
-// page's kit, on the entities tab selects. withNot says the catalog applies
-// not; one that does not gets no tab when tab has a not, which it would
-// ignore.
-func extensionsFor(tab *entitymatch.Match, withNot bool) extensionsAnswer {
-	ans := extensionsAnswer{withheld: tab != nil && !withNot && len(tab.Not) > 0}
+// extensionsFor is the catalog-entity-ui.v1 answer: the Workflows tab on the
+// entities tab selects, and the runs card and tab on those runs selects, all
+// drawn with the page's kit. withNot says the catalog applies not; one that
+// does not gets no extension whose match has a not, which it would ignore.
+func extensionsFor(tab, runs *entitymatch.Match, withNot bool) extensionsAnswer {
+	ans := extensionsAnswer{}
 	items := []any{}
-	if tab != nil && !ans.withheld {
-		items = append(items, map[string]any{
-			"id":        "workflows",
-			"title":     "Workflows",
-			"placement": "tab",
-			"module":    "/assets/tab.js",
-			"element":   "workflows-tab",
-			"match":     tab,
-			"kit":       true,
-			"presence":  true,
-		})
+	add := func(m *entitymatch.Match, item map[string]any) {
+		if m == nil {
+			return
+		}
+		if !withNot && len(m.Not) > 0 {
+			ans.withheld = true
+			return
+		}
+		item["match"] = m
+		item["kit"] = true
+		item["presence"] = true
+		items = append(items, item)
 	}
+	add(tab, map[string]any{"id": "workflows", "title": "Workflows", "placement": "tab", "module": "/assets/tab.js", "element": "workflows-tab"})
+	add(runs, map[string]any{"id": runsCardID, "title": "Workflow runs", "placement": "card", "module": "/assets/runs.js", "element": "workflows-runs-card"})
+	add(runs, map[string]any{"id": runsTabID, "title": "Runs", "placement": "tab", "module": "/assets/runs.js", "element": "workflows-runs-tab"})
 	b, err := json.Marshal(map[string]any{"items": items})
 	if err != nil {
 		panic(err)
@@ -202,7 +239,7 @@ func (s *server) handleExtensions(w http.ResponseWriter, r *http.Request) {
 	}
 	if ans.withheld {
 		st.withheld.Do(func() {
-			slog.WarnContext(r.Context(), "Workflows tab left out: entityTab.match has not, which the catalog does not apply; upgrade the catalog")
+			slog.WarnContext(r.Context(), "a tab or card left out: its match has not, which the catalog does not apply; upgrade the catalog")
 		})
 	}
 	h := w.Header()
@@ -246,7 +283,7 @@ func (s *server) manifest() map[string]any {
 		"apiVersion":  "kigumi/v1",
 		"name":        s.name,
 		"version":     pluginVersion,
-		"description": "Start catalog Workflows: a form page by page, a review, then a run in their engine",
+		"description": "Start catalog Workflows: a form page by page, a review, then a run in their engine; and see their runs, from every engine",
 		"provides":    []string{extensionCapability},
 		"requires":    []string{"catalog.v1", "workflow.v1"},
 		"public":      []string{"/assets/"}, // the tab, loaded by sandboxed frames
@@ -277,6 +314,15 @@ func (s *server) manifest() map[string]any {
 					"required":             []string{"match"},
 					"properties": map[string]any{
 						"match": entitymatch.Schema("The entities that get the Workflows tab"),
+					},
+				},
+				"runs": map[string]any{
+					"description":          "The runs card on the Overview and the Runs tab of catalog entities, with the runs every workflow engine has for them; unset, on components and workflows",
+					"type":                 "object",
+					"additionalProperties": false,
+					"required":             []string{"match"},
+					"properties": map[string]any{
+						"match": entitymatch.Schema("The entities that get the runs card and tab"),
 					},
 				},
 			},

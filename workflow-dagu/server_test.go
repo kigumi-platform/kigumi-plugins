@@ -665,7 +665,7 @@ func TestStartLinksToEntity(t *testing.T) {
 	wd := newWorld(t)
 	wd.entity = strings.Replace(workflowEntity, `"engine":`, labelled, 1)
 	const onEntity = "/catalog/component/default/abc/-/catalog-dagu/workflows#run=create-service/run-1"
-	if ans := start(wd, "component:default/abc"); ans["href"] != onEntity || ans["external"] != false {
+	if ans := start(wd, "component:default/abc"); ans["href"] != onEntity || ans["external"] != false || ans["runId"] != "create-service~run-1" {
 		t.Errorf("%v", ans)
 	}
 	const onWorkflow = "/catalog/workflow/default/new-service/-/catalog-dagu/workflows#run=create-service/run-1"

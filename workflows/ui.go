@@ -87,6 +87,12 @@ func (s *server) serveUI(w http.ResponseWriter, r *http.Request) {
 		s.serveAPI(w, r, rest)
 		return
 	}
+	if rest, ok := strings.CutPrefix(r.URL.Path, "/api"+prefix+"/runs"); ok && (rest == "" || rest[0] == '/') {
+		if identity, ok := s.signedIn(w, r); ok {
+			s.serveRuns(w, r, identity, rest)
+		}
+		return
+	}
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		w.Header().Set("Allow", "GET, HEAD")
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)

@@ -467,7 +467,8 @@ func (s *server) handleStart(w http.ResponseWriter, r *http.Request) {
 	case status >= 200 && status < 300, status == http.StatusConflict && strings.Contains(msg, "already exists"):
 		slog.InfoContext(r.Context(), "workflow run started", "dag", c.dag, "run", req.ID, "by", startedBy(c.identity))
 		href, external := s.runLink(r.Context(), c, s.runsEntity(c, t, labels), tied, req.ID)
-		writeJSON(w, http.StatusCreated, map[string]any{"id": req.ID, "href": href, "external": external})
+		// runId is the id the run operations take, which names the DAG too.
+		writeJSON(w, http.StatusCreated, map[string]any{"id": req.ID, "href": href, "external": external, "runId": runID(c.dag, req.ID)})
 	case status == http.StatusBadRequest:
 		writeInvalid(w, "Dagu: "+msg, map[string]string{})
 	case status == http.StatusUnauthorized || status == http.StatusForbidden:

@@ -81,9 +81,28 @@ func (s *server) targetOf(w http.ResponseWriter, r *http.Request, identity strin
 	if ref == "" {
 		return nil, true
 	}
-	kind, rest, ok := strings.Cut(ref, ":")
+	t, ok := s.readTarget(w, r, identity, ref)
+	if !ok {
+		return nil, false
+	}
+	if st := s.settings.Load(); st == nil || st.tab == nil || !matches(st.tab, t) {
+		writeError(w, http.StatusNotFound, "not_found", "this entity has no workflows")
+		return nil, false
+	}
+	return t, true
+}
+
+// splitRef splits an entity ref, kind:namespace/name.
+func splitRef(ref string) (kind, ns, name string, ok bool) {
+	kind, rest, ok1 := strings.Cut(ref, ":")
 	ns, name, ok2 := strings.Cut(rest, "/")
-	if !ok || !ok2 || !nameRE.MatchString(kind) || !nameRE.MatchString(ns) || !nameRE.MatchString(name) {
+	return kind, ns, name, ok1 && ok2 && nameRE.MatchString(kind) && nameRE.MatchString(ns) && nameRE.MatchString(name)
+}
+
+// readTarget reads the entity ref names, as the user, or writes the error.
+func (s *server) readTarget(w http.ResponseWriter, r *http.Request, identity, ref string) (*target, bool) {
+	kind, ns, name, ok := splitRef(ref)
+	if !ok {
 		writeError(w, http.StatusBadRequest, "bad_entity", "entity must be kind:namespace/name")
 		return nil, false
 	}
@@ -99,10 +118,6 @@ func (s *server) targetOf(w http.ResponseWriter, r *http.Request, identity strin
 		slog.WarnContext(r.Context(), "cannot read the catalog", "status", code)
 		writeError(w, http.StatusBadGateway, "catalog_error", "the catalog cannot be read")
 	default:
-		if st := s.settings.Load(); st == nil || st.tab == nil || !matches(st.tab, &t) {
-			writeError(w, http.StatusNotFound, "not_found", "this entity has no workflows")
-			return nil, false
-		}
 		return &t, true
 	}
 	return nil, false

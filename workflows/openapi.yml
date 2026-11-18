@@ -7,6 +7,13 @@ info:
     which its pages call as the signed-in user. Workflows are catalog
     Workflow entities; the engine each one names (`spec.engine`, a workflow.v1
     provider) describes its fields and starts its runs.
+
+
+    The runs of an entity, from every engine, are under `/runs`. They are
+    seen through an entity, which every call names: the engines check the
+    user's permission on it and that the run is its own, and this plugin
+    decides nothing. A run is addressed by its engine, the plugin's name, and
+    its id, which is the engine's.
 paths:
   /workflows:
     get:
@@ -206,7 +213,10 @@ paths:
       summary: Start a run
       description: >
         Hands the values to the Workflow's engine, which checks the user and
-        the values. The engine's answer, success or error, is passed on.
+        the values. The engine's answer, success or error, is passed on. When
+        it gives `runId` and the run can be seen on the runs tab of the
+        entity it was started for, else of the Workflow, `href` is that tab
+        opened at the run (`external` false) instead of the engine's link.
       requestBody:
         required: true
         content:
@@ -236,6 +246,7 @@ paths:
                   id: { type: string }
                   href: { type: string }
                   external: { type: boolean }
+                  runId: { $ref: "#/components/schemas/RunId" }
         "400": { $ref: "#/components/responses/Error" }
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
@@ -258,8 +269,224 @@ paths:
                             additionalProperties: { type: string }
         "502": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }
+  /runs:
+    get:
+      operationId: listRuns
+      summary: The runs of an entity, from every engine
+      description: >
+        Asks every workflow.v1 engine in parallel, each for at most five
+        seconds, and merges the answers, newest first by `startedAt`, else
+        `queuedAt`; runs with neither come last. An engine that keeps no runs
+        (it leaves the operation out) or that the user may not read runs of
+        has none here, which is not a failure. An engine that fails or is too
+        slow is named in `unavailable` and the rest is shown. `nextCursor` is
+        opaque; it holds each engine's place, so no run comes twice or is
+        missed from one page to the next.
+      parameters:
+        - $ref: "#/components/parameters/RunEntity"
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 20 }, description: How many runs at most. }
+        - { name: cursor, in: query, schema: { type: string, maxLength: 8192 }, description: The nextCursor of the page before. }
+      responses:
+        "200":
+          description: A page of runs.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/RunInfo" }
+                  nextCursor: { type: string, maxLength: 8192, description: Left out when no engine has more runs. }
+                  unavailable:
+                    type: array
+                    description: The engines that did not answer, so the list may lack their runs; left out when all did.
+                    items:
+                      type: object
+                      required: [engine, title]
+                      properties:
+                        engine: { type: string, description: The plugin's name. }
+                        title: { type: string }
+                  refresh:
+                    $ref: "#/components/schemas/Refresh"
+        "400":
+          description: A malformed entity (bad_entity), limit (bad_limit) or cursor (bad_cursor).
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "502": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+  /runs/{engine}/{id}:
+    parameters:
+      - $ref: "#/components/parameters/Engine"
+      - $ref: "#/components/parameters/RunId"
+    get:
+      operationId: getRun
+      summary: A run with its steps
+      description: >
+        Passed to the engine, which answers for the user and the entity; its
+        status and error are passed on. `engine` must be a workflow.v1
+        provider now (else 404), and `id` a run id (else 400).
+      parameters:
+        - $ref: "#/components/parameters/RunEntity"
+      responses:
+        "200":
+          description: The run.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RunDetail" }
+        "400": { $ref: "#/components/responses/RunError" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "502": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+  /runs/{engine}/{id}/log:
+    parameters:
+      - $ref: "#/components/parameters/Engine"
+      - $ref: "#/components/parameters/RunId"
+    get:
+      operationId: getRunLog
+      summary: A page of a run's log
+      description: >
+        Passed to the engine: up to 1000 lines from the 0-based `offset`, or
+        the last page without one.
+      parameters:
+        - $ref: "#/components/parameters/RunEntity"
+        - { name: step, in: query, schema: { type: string, maxLength: 256 }, description: A step's id; left out, the run's own log. }
+        - { name: stream, in: query, schema: { type: string, enum: [stdout, stderr], default: stdout } }
+        - { name: offset, in: query, schema: { type: integer, minimum: 0 }, description: The 0-based number of the first line wanted. }
+      responses:
+        "200":
+          description: A page of lines.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LogPage" }
+        "400": { $ref: "#/components/responses/RunError" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "502": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+  /runs/{engine}/{id}/log/file:
+    parameters:
+      - $ref: "#/components/parameters/Engine"
+      - $ref: "#/components/parameters/RunId"
+    get:
+      operationId: getRunLogFile
+      summary: Download a run's whole log
+      description: >
+        The engine's log as plain text, passed on as it arrives, as an
+        attachment.
+      parameters:
+        - $ref: "#/components/parameters/RunEntity"
+        - { name: step, in: query, schema: { type: string, maxLength: 256 }, description: A step's id; left out, the run's own log. }
+        - { name: stream, in: query, schema: { type: string, enum: [stdout, stderr], default: stdout } }
+      responses:
+        "200":
+          description: The log.
+          headers:
+            Content-Disposition:
+              description: attachment, with a file name.
+              schema: { type: string }
+          content:
+            text/plain:
+              schema: { type: string }
+        "400": { $ref: "#/components/responses/RunError" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "502": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+  /runs/{engine}/{id}/steps/{step}/outputs:
+    parameters:
+      - $ref: "#/components/parameters/Engine"
+      - $ref: "#/components/parameters/RunId"
+      - { name: step, in: path, required: true, schema: { type: string, maxLength: 256 }, description: A step's id. }
+    get:
+      operationId: getStepOutputs
+      summary: A step's outputs
+      description: Passed to the engine.
+      parameters:
+        - $ref: "#/components/parameters/RunEntity"
+      responses:
+        "200":
+          description: The outputs.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [outputs]
+                properties:
+                  outputs:
+                    type: object
+                    additionalProperties: { type: string }
+        "400": { $ref: "#/components/responses/RunError" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "502": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+  /runs/{engine}/{id}/actions:
+    parameters:
+      - $ref: "#/components/parameters/Engine"
+      - $ref: "#/components/parameters/RunId"
+    post:
+      operationId: runAction
+      summary: Act on a run
+      description: >
+        Passed to the engine, which checks the user's permission and the run's
+        state. Only a JSON body is taken, which a form on another site cannot
+        send.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [entity, action]
+              properties:
+                entity: { type: string, description: The ref of the entity the run is seen through. }
+                action: { type: string, enum: [stop, cancel, retry, rerun, delete] }
+                current: { type: boolean, description: Run again with the Workflow's definition as it is now; only a rerun takes it. }
+      responses:
+        "200":
+          description: The run as it is now; for a rerun, the new run.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RunInfo" }
+        "204":
+          description: The run is deleted.
+        "400": { $ref: "#/components/responses/RunError" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "415":
+          description: The body is not JSON (bad_content_type).
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "422": { $ref: "#/components/responses/Error" }
+        "502": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
 components:
   parameters:
+    Engine:
+      name: engine
+      in: path
+      required: true
+      schema: { type: string }
+      description: The name of a workflow.v1 provider plugin.
+    RunId:
+      name: id
+      in: path
+      required: true
+      schema: { $ref: "#/components/schemas/RunId" }
+    RunEntity:
+      name: entity
+      in: query
+      required: true
+      description: The ref of the entity the runs are seen through, `kind:namespace/name`.
+      schema: { type: string, examples: ["component:default/payments"] }
     Entity:
       name: entity
       in: query
@@ -282,6 +509,11 @@ components:
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
+    RunError:
+      description: A malformed entity (bad_entity), run id (bad_run), step (bad_step), stream (bad_stream) or offset (bad_offset), or what the engine answers.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
   schemas:
     Error:
       type: object
@@ -293,6 +525,89 @@ components:
           properties:
             code: { type: string, examples: [unauthenticated, not_found, catalog_error, engine_error] }
             message: { type: string }
+    RunId:
+      type: string
+      pattern: "^[A-Za-z0-9_.:~-]{1,256}$"
+      description: An engine's id of a run, opaque here.
+    Refresh:
+      type: object
+      required: [idle, running]
+      description: Seconds between polls, a hint of the engines, the smallest of theirs.
+      properties:
+        idle: { type: integer, minimum: 1 }
+        running: { type: integer, minimum: 1 }
+    RunInfo:
+      type: object
+      description: A run as workflow.v1 has it, and its engine.
+      required: [id, status, title, actions, engine, engineTitle]
+      properties:
+        engine: { type: string, description: The engine's plugin name, which with id addresses the run. }
+        engineTitle: { type: string, description: The engine's title, as core names it. }
+        id: { $ref: "#/components/schemas/RunId" }
+        status: { type: string, enum: [queued, waiting, running, succeeded, failed, cancelled] }
+        statusLabel: { type: string, description: The engine's own word for the status. }
+        title: { type: string, description: What ran. }
+        workflow: { type: string, description: The ref of the Workflow it ran from, if any. }
+        queuedAt: { type: string, format: date-time }
+        startedAt: { type: string, format: date-time }
+        finishedAt: { type: string, format: date-time }
+        startedBy: { type: string, description: The ref of the person who started it, if known. }
+        trigger: { type: string, enum: [manual, schedule, retry, rerun, api, other] }
+        labels: { type: object, additionalProperties: { type: string } }
+        href: { type: string, pattern: "^https?://", description: Where to see the run in the engine; left out when it has no web address. }
+        actions:
+          type: array
+          description: What the user may do to the run now; offer these and no others.
+          items: { type: string, enum: [stop, cancel, retry, rerun, delete] }
+    StepDetail:
+      type: object
+      required: [label, value]
+      properties:
+        label: { type: string }
+        value: { type: string }
+        format: { type: string, enum: [text, code], default: text }
+    Step:
+      type: object
+      required: [id, name, status]
+      properties:
+        id: { type: string, description: The engine's id of the step, which the log and outputs calls take. }
+        name: { type: string }
+        status: { type: string, enum: [queued, waiting, running, succeeded, failed, cancelled, skipped, not_started] }
+        description: { type: string }
+        startedAt: { type: string, format: date-time }
+        finishedAt: { type: string, format: date-time }
+        retryCount: { type: integer, minimum: 0 }
+        error: { type: string }
+        depends: { type: array, items: { type: string }, description: The ids of the steps it waits for. }
+        outputs: { type: boolean, description: It has outputs to ask for. }
+        children: { type: array, items: { $ref: "#/components/schemas/RunId" }, description: The ids of the runs it started. }
+        detail: { type: array, items: { $ref: "#/components/schemas/StepDetail" } }
+    RunDetail:
+      description: A run with its steps.
+      allOf:
+        - $ref: "#/components/schemas/RunInfo"
+        - type: object
+          properties:
+            params: { type: object, additionalProperties: { type: string } }
+            error: { type: string }
+            logs:
+              type: object
+              required: [run, steps]
+              description: Which logs the user may read and the engine has; left out when none.
+              properties:
+                run: { type: boolean }
+                steps: { type: boolean }
+            steps: { type: array, items: { $ref: "#/components/schemas/Step" } }
+            handlers: { type: array, items: { $ref: "#/components/schemas/Step" } }
+            outputs: { type: object, additionalProperties: { type: string } }
+            refresh: { $ref: "#/components/schemas/Refresh" }
+    LogPage:
+      type: object
+      required: [from, lines, total]
+      properties:
+        from: { type: integer, minimum: 0, description: The 0-based number of the first line. }
+        lines: { type: array, items: { type: string } }
+        total: { type: integer, minimum: 0 }
     Trigger:
       type: object
       description: A trigger as workflow.v1 describes it.
