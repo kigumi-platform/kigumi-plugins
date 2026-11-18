@@ -100,8 +100,7 @@ the map `Expand` is given. The fields are listed in
 ## `celx`
 
 ```go
-env, err := cel.NewEnv(cel.OptionalTypes(), cel.Variable("entity", cel.DynType),
-	celx.Ref(), celx.Tier())
+env, err := cel.NewEnv(append(celx.Options(), cel.Variable("entity", cel.DynType))...)
 prog, err := env.Program(ast, cel.CostLimit(celx.CostLimit))
 
 // For each evaluation: tier reads the Environments the plugin has.
@@ -110,11 +109,13 @@ vars, err := cel.FunctionVars(map[string]any{"entity": e},
 out, _, err := prog.Eval(vars)
 ```
 
-`ref(s, defaultKind)` normalizes an entity ref as catalog.v1 does, and
-`tier(e)` gives an entity's tier from its Environment, or `tier(s)` that of
-the Environment a ref names. Every plugin that offers them uses this package,
-so they mean the same in permission-rbac's policies and catalog-validation's
-rules. `envTier` answers the tier of the Environment a full ref names, or why
+`Options` are the functions every kigumi expression has: CEL's standard
+ones, its strings extension at a fixed version, `ref(s, defaultKind)`, which
+normalizes an entity ref as catalog.v1 does, and `tier(e)`, an entity's
+tier from its Environment, or `tier(s)`, that of the Environment a ref
+names. Every plugin that takes CEL builds on them, so they mean the same in
+permission-rbac's policies and catalog-validation's rules; the
+[guide](../guides/expressions.md#functions) lists them, from a test. `envTier` answers the tier of the Environment a full ref names, or why
 it cannot: the plugin fetches the catalog's Environments only while an
 expression calls `tier`.
 

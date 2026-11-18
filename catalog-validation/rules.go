@@ -42,12 +42,8 @@ var (
 var celEnv = mustEnv()
 
 func mustEnv() *cel.Env {
-	env, err := cel.NewEnv(
-		cel.OptionalTypes(),
-		cel.Variable("entity", cel.MapType(cel.StringType, cel.DynType)),
-		celx.Ref(),
-		celx.Tier(),
-	)
+	env, err := cel.NewEnv(append(celx.Options(),
+		cel.Variable("entity", cel.MapType(cel.StringType, cel.DynType)))...)
 	if err != nil {
 		panic("catalog-validation: building CEL environment: " + err.Error())
 	}

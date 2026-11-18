@@ -78,9 +78,12 @@ compile, has a problem saying why, and checks nothing until it is fixed.
 ## Expressions
 
 The expression has one variable, `entity`: the entity as catalog.v1 answers
-it, refs full and relations included. It has the functions kigumi's other
-expressions have (see [Expressions](../guides/expressions.md)), the same as
-in permission-rbac's policies, from [`sdk/go/celx`](../sdk/README.md#celx):
+it, refs full and relations included. It has the functions every kigumi expression has, the same as in
+permission-rbac's policies, from [`sdk/go/celx`](../sdk/README.md#celx):
+CEL's standard ones, such as `startsWith`, `endsWith`, `contains` and
+`matches` (RE2), its strings extension, such as `lowerAscii`, `split` and
+`replace`, and these two; all of them, with an example each, are in
+[Functions](../guides/expressions.md#functions).
 
 - `ref(s, defaultKind)` normalizes an entity ref as catalog.v1 does.
 - `tier(e)` is the tier of an entity, `production`, `staging`, `testing`,

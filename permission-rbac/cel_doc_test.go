@@ -82,7 +82,12 @@ func TestCELDocumented(t *testing.T) {
 		}
 	}
 
-	base, err := cel.NewEnv(cel.OptionalTypes())
+	// The functions every kigumi expression has are in guides/expressions.md,
+	// from sdk/go/celx; this section links there and describes its own.
+	if !strings.Contains(section, "(../../guides/expressions.md#functions)") {
+		t.Error("docs/policies.md does not link to the functions of guides/expressions.md")
+	}
+	base, err := cel.NewEnv(celx.Options()...)
 	if err != nil {
 		t.Fatal(err)
 	}

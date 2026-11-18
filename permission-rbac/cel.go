@@ -19,8 +19,7 @@ var celEnv = mustEnv()
 
 func mustEnv() *cel.Env {
 	strMap := cel.MapType(cel.StringType, cel.DynType)
-	env, err := cel.NewEnv(
-		cel.OptionalTypes(),
+	env, err := cel.NewEnv(append(celx.Options(),
 		cel.Variable("user", strMap),
 		cel.Variable("resource", strMap),
 		cel.Variable("permission", cel.StringType),
@@ -33,9 +32,7 @@ func mustEnv() *cel.Env {
 		// the check's now.
 		cel.Function(activeDuringFn,
 			cel.Overload("activeDuring_string", []*cel.Type{cel.StringType}, cel.BoolType, cel.LateFunctionBinding())),
-		celx.Tier(),
-		celx.Ref(),
-	)
+	)...)
 	if err != nil {
 		panic("permission-rbac: building CEL environment: " + err.Error())
 	}

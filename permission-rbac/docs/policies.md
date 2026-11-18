@@ -231,6 +231,12 @@ Variables:
 | `now` | the time of the check, a timestamp: `now < timestamp("2027-01-31T00:00:00Z")` grants until then |
 | `ownerDepth` | how far below the caller the resource's owner (`spec.owner`, a group unless it names another kind) is: `0` when the owner is the caller or one of their groups, `n` when it is a group `n` levels below one of their groups, `-1` when neither or without an owner |
 
+Functions: CEL's standard ones, its strings extension, `ref` and `tier`,
+as every kigumi expression has them, with an example each, are in
+[Functions](../../guides/expressions.md#functions): `startsWith`,
+`endsWith`, `contains`, `matches` (RE2), `split`, `lowerAscii` and more.
+Conditions add `activeDuring`.
+
 `ref(s, defaultKind)` normalizes an entity ref the way catalog.v1 does:
 `ref("team-a", "group")` and `ref("group:team-a", "group")` give
 `group:default/team-a`; a full ref gets a lowercased kind; empty input gives `""`.

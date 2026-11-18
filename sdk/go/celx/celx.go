@@ -1,9 +1,11 @@
-// Package celx is the CEL that kigumi's expressions share, so a function
-// means the same in every plugin that offers it: ref, which normalizes an
-// entity ref as catalog.v1 does, and tier, which reads an entity's tier
-// from its Environment. A plugin adds what it offers to its own
-// environment, with its own variables, and binds tier for each evaluation
-// to the Environments it has.
+// Package celx is the CEL that kigumi's expressions share, so every plugin
+// that takes CEL offers the same functions, meaning the same: CEL's
+// standard ones, its strings extension, ref, which normalizes an entity
+// ref as catalog.v1 does, and tier, which reads an entity's tier from its
+// Environment. A plugin builds its environment from Options with its own
+// variables, and binds tier for each evaluation to the Environments it
+// has. guides/expressions.md lists the functions, from a test that runs
+// each of its examples.
 package celx
 
 import (
@@ -15,6 +17,7 @@ import (
 	"cel.dev/cel-go/common/types"
 	"cel.dev/cel-go/common/types/ref"
 	"cel.dev/cel-go/common/types/traits"
+	"cel.dev/cel-go/ext"
 
 	catalogspec "kigumi.sadman.xyz/kigumi/spec/catalog"
 )
@@ -25,6 +28,17 @@ const CostLimit = 10000
 // TierFn is the name of the tier function, which a plugin binds for each
 // evaluation with TierBinding.
 const TierFn = "tier"
+
+// Options are the CEL every kigumi expression has: optional types, the
+// strings extension at a fixed version, so an upgrade of cel-go changes
+// nothing by itself, ref and tier.
+func Options() []cel.EnvOption {
+	return []cel.EnvOption{cel.OptionalTypes(), ext.Strings(ext.StringsVersion(stringsVersion)), Ref(), Tier()}
+}
+
+// stringsVersion is the version of CEL's strings extension: 5 has cost
+// estimates, so its functions count toward CostLimit.
+const stringsVersion = 5
 
 // Ref declares ref(s, defaultKind), which normalizes an entity ref as
 // NormalizeRef does.

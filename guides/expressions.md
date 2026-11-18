@@ -19,6 +19,38 @@ A `when` is a [CEL](https://cel.dev) expression that returns a bool, such as `re
 
 A ValidationRule's `expression` is CEL too, over the one variable `entity`, true when the entity passes, such as `has(entity.spec.environment)`; see [catalog-validation](../catalog-validation/README.md#expressions). The functions the two share, `ref` and `tier`, are one implementation, [`sdk/go/celx`](../sdk/README.md#celx), so they mean the same in both.
 
+### Functions
+
+Every CEL expression kigumi takes, a policy's `when` or a ValidationRule's `expression`, has the same functions: CEL's [standard ones](https://github.com/google/cel-spec/blob/master/doc/langdef.md#list-of-standard-definitions), its [strings extension](https://pkg.go.dev/cel.dev/cel-go/ext#Strings) and kigumi's `ref` and `tier`, one implementation for every plugin ([`sdk/go/celx`](../sdk/README.md#celx)). The examples below are true of a component `payments-prod`, in namespace `default`, owned by `dev`, tagged `go` and `pci`, labelled `cost-center: cc-42` and in the Environment `prod`, a production one; a test runs each.
+
+<!-- functions: each example is run by go test in sdk/go/celx -->
+| Function | Gives | Example |
+|---|---|---|
+| `has(x.f)` | whether a field is there; reading one that is not is an error | `has(entity.spec.environment)` |
+| `x.?f.orValue(d)` | a field, or `d` when it is not there | `entity.spec.?lifecycle.orValue("none") == "none"` |
+| `in` | whether a list has a value, or a map a key | `"pci" in entity.metadata.tags && "cost-center" in entity.metadata.labels` |
+| `size(x)` | the length of a string, list or map | `size(entity.metadata.name) <= 63` |
+| `startsWith(s)` | whether a string starts with `s` | `entity.metadata.name.startsWith("payments-")` |
+| `endsWith(s)` | whether a string ends with `s` | `entity.metadata.name.endsWith("-prod")` |
+| `contains(s)` | whether a string has `s` in it | `entity.spec.owner.contains("dev")` |
+| `matches(re)` | whether a string matches an [RE2](https://github.com/google/re2/wiki/Syntax) regular expression anywhere; anchor it with `^` and `$` for all of it | `entity.metadata.name.matches("^[a-z][a-z0-9-]*-prod$")` |
+| `exists(v, p)`, `all(v, p)`, `exists_one(v, p)` | whether `p` holds for some, every or exactly one item of a list, or key of a map | `entity.metadata.tags.all(t, t.matches("^[a-z]+$"))` |
+| `filter(v, p)`, `map(v, f)` | the items for which `p` holds; each item made into `f` | `entity.metadata.tags.filter(t, t != "go").map(t, t.upperAscii()) == ["PCI"]` |
+| `lowerAscii()`, `upperAscii()` | a string in lower or upper case | `entity.kind.lowerAscii() == "component"` |
+| `split(sep)`, `join(sep)` | a string split into a list; a list of strings joined | `entity.metadata.name.split("-")[0] == "payments"` |
+| `replace(old, new)` | a string with every `old` replaced | `entity.metadata.name.replace("-prod", "") == "payments"` |
+| `trim()` | a string without the spaces around it | `" payments ".trim() == "payments"` |
+| `indexOf(s)`, `lastIndexOf(s)`, `substring(start, end)`, `charAt(i)` | where `s` is, from 0, or -1; part of a string; one character | `entity.metadata.name.substring(0, entity.metadata.name.indexOf("-")) == "payments"` |
+| `format(list)` | a string with `%s`, `%d` and the like filled in, in order | `"%s/%s".format([entity.metadata.namespace, entity.metadata.name]) == "default/payments-prod"` |
+| `strings.quote(s)`, `reverse()` | a string quoted as CEL writes it; a string backwards | `size(strings.quote("prod")) == 6 && "prod".reverse() == "dorp"` |
+| `int(x)`, `string(x)`, `double(x)` | a value converted | `int("42") + 1 == 43` |
+| `timestamp(s)`, `duration(s)` | a time, from RFC 3339; a length of time, such as `"90m"`; compare and add them | `timestamp("2027-01-01T00:00:00Z") + duration("24h") == timestamp("2027-01-02T00:00:00Z")` |
+| `ref(s, defaultKind)` | an entity ref as catalog.v1 writes it in full: a ref without a kind takes `defaultKind`, without a namespace `default` | `ref(entity.spec.owner, "group") == "group:default/dev"` |
+| `tier(e)`, `tier(s)` | an entity's tier, `production`, `staging`, `testing`, `development` or `other`: an Environment's own, else that of the Environment its `spec.environment` names, else `""`; or that of the Environment a ref names | `tier(entity) == "production" && tier("prod") == "production"` |
+<!-- /functions -->
+
+Each plugin adds its own: permission-rbac `activeDuring` and the variables of [its conditions](../permission-rbac/docs/policies.md#conditions-cel), catalog-validation the variable `entity` ([rules](../catalog-validation/README.md#expressions)).
+
 ## Templates
 
 A template is text with fields in braces, filled in from a catalog entity: `{name}`, `{namespace}/{name}`, `svc-{spec.type}`.
