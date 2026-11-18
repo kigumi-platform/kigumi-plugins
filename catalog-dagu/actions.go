@@ -14,12 +14,13 @@ import (
 	"strings"
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/authz"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/workflowruns"
 )
 
 const (
-	permRunStart  = "workflow.run.start"
-	permRunStop   = "workflow.run.stop"
-	permRunDelete = "workflow.run.delete"
+	permRunStart  = workflowruns.PermRunStart
+	permRunStop   = workflowruns.PermRunStop
+	permRunDelete = workflowruns.PermRunDelete
 
 	maxActionBody = 4 << 10
 )
@@ -31,23 +32,22 @@ var (
 	runIDRE = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,128}$`)
 )
 
-// actions are what a user may do to a run: the permission each needs, and
-// the Dagu call that does it.
+// actions are what a user may do to a run: the Dagu call that does each;
+// the permission each needs is workflowruns.Permission's.
 var actions = map[string]struct {
-	perm   string
 	method string
 	path   string // after /api/v1/dag-runs/<dag>/<id>
 	body   func(req actionRequest) any
 }{
-	"stop":   {permRunStop, http.MethodPost, "/stop", nil},
-	"cancel": {permRunStop, http.MethodGet, "/dequeue", nil}, // a queued run
-	"retry":  {permRunStart, http.MethodPost, "/retry", func(req actionRequest) any { return map[string]string{"dagRunId": req.ID} }},
+	workflowruns.ActionStop:   {http.MethodPost, "/stop", nil},
+	workflowruns.ActionCancel: {http.MethodGet, "/dequeue", nil}, // a queued run
+	workflowruns.ActionRetry:  {http.MethodPost, "/retry", func(req actionRequest) any { return map[string]string{"dagRunId": req.ID} }},
 	// Dagu's reschedule: a new run with the same parameters, of the DAG as
 	// it was for that run, or as its file is now.
-	"rerun": {permRunStart, http.MethodPost, "/reschedule", func(req actionRequest) any {
+	workflowruns.ActionRerun: {http.MethodPost, "/reschedule", func(req actionRequest) any {
 		return map[string]bool{"useCurrentDagFile": req.Current}
 	}},
-	"delete": {permRunDelete, http.MethodDelete, "", nil},
+	workflowruns.ActionDelete: {http.MethodDelete, "", nil},
 }
 
 // allowed is what the signed-in user may do to an entity's runs, for the
@@ -127,6 +127,8 @@ func (s *server) handleAction(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	act, known := actions[req.Action]
+	perm, permitted := workflowruns.Permission(req.Action)
+	known = known && permitted
 	m := refRE.FindStringSubmatch(req.Ref)
 	switch {
 	case !known:
@@ -151,7 +153,7 @@ func (s *server) handleAction(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	res := &authz.Resource{Type: "catalog-entity", Ref: m[0], Attributes: raw}
-	may, err := s.authz.Allowed(r.Context(), identity, authz.Check{Permission: act.perm, Resource: res})
+	may, err := s.authz.Allowed(r.Context(), identity, authz.Check{Permission: perm, Resource: res})
 	switch {
 	case err != nil:
 		slog.WarnContext(r.Context(), "permission check failed", "err", err)
@@ -184,15 +186,18 @@ func (s *server) handleAction(w http.ResponseWriter, r *http.Request) {
 	// context.fields, and every entity it touches as context.entities, so
 	// a policy can tell a production run from others (a re-run of one
 	// included). A Workflow is not what its runs are for, so it is neither.
-	cx := map[string]any{"labels": labelMap(labels)}
-	var entities []json.RawMessage
+	var (
+		ents   workflowruns.Entities
+		target json.RawMessage
+	)
 	if !strings.EqualFold(e.Kind, "workflow") {
-		cx["target"] = raw
-		entities = append(entities, raw)
+		target = raw
+		ents.Add(strings.ToLower(m[0]), raw)
 	}
+	var runFields map[string]any
 	// A retry or rerun starts the run again: its entity fields count as
 	// they did when it started, read again as the user.
-	if act.perm == permRunStart {
+	if perm == permRunStart {
 		fields, err := s.runFields(r.Context(), st.cfg, identity, labelMap(labels), req.DAG, req.ID)
 		var ef *errFields
 		switch {
@@ -206,17 +211,13 @@ func (s *server) handleAction(w http.ResponseWriter, r *http.Request) {
 		}
 		for i, ref := range fields.Refs {
 			if ref != strings.ToLower(m[0]) {
-				entities = append(entities, fields.Entities[i])
+				ents.Add(ref, fields.Entities[i])
 			}
 		}
-		if len(fields.Context) > 0 {
-			cx["fields"] = fields.Context
-		}
+		runFields = fields.Context
 	}
-	if len(entities) > 0 {
-		cx["entities"] = entities
-	}
-	may, err = s.authz.Allowed(r.Context(), identity, authz.Check{Permission: act.perm, Resource: res, Context: cx})
+	cx := workflowruns.Context(labels, target, &ents, runFields)
+	may, err = s.authz.Allowed(r.Context(), identity, authz.Check{Permission: perm, Resource: res, Context: cx})
 	switch {
 	case err != nil:
 		slog.WarnContext(r.Context(), "permission check failed", "err", err)

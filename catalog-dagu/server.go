@@ -22,6 +22,7 @@ import (
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/authz"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/entitymatch"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/entitytemplate"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/workflowruns"
 )
 
 // defaultPluginName is the plugin's name unless core configures another
@@ -36,7 +37,7 @@ const (
 	maxLabels     = 10
 	daguTimeout   = 5 * time.Second
 
-	permRunRead = "workflow.run.read"
+	permRunRead = workflowruns.PermRunRead
 
 	defaultRefresh        = 15 * time.Second
 	defaultRunningRefresh = 5 * time.Second

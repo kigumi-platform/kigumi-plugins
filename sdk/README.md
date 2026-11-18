@@ -5,7 +5,7 @@ optional: the plugin protocol is plain HTTP, and every SDK only wraps it.
 
 | Directory | Module | Packages |
 |---|---|---|
-| [`go/`](go) | `kigumi.sadman.xyz/kigumi-plugins/sdk/go` | `authz`: ask `permission.v1` whether the user may do something, batched and fail-closed; no provider means permissions are off. `logs`: log the way core reads it. `editurl`: edit link patterns for sources. `entitymatch`: the entity matches of catalog-entity-ui.v1, with `not`. `entitytemplate`: field templates such as `{namespace}/{name}`, filled in from an entity. `catalog`: list catalog.v1 entities and cache them, knowing whether the catalog had read every source, and read one for a permission check about a person. `identity`: check the X-Kigumi-Identity token of a request made for a person. `celx`: the CEL functions kigumi's expressions share, `ref` and `tier`. `glob`: the patterns kigumi's selectors take, `*` for any run of characters. `workflowfields`: a Workflow's entity fields, read and resolved as workflow.v1 says, for workflow engines |
+| [`go/`](go) | `kigumi.sadman.xyz/kigumi-plugins/sdk/go` | `authz`: ask `permission.v1` whether the user may do something, batched and fail-closed; no provider means permissions are off. `logs`: log the way core reads it. `editurl`: edit link patterns for sources. `entitymatch`: the entity matches of catalog-entity-ui.v1, with `not`. `entitytemplate`: field templates such as `{namespace}/{name}`, filled in from an entity. `catalog`: list catalog.v1 entities and cache them, knowing whether the catalog had read every source, and read one for a permission check about a person. `identity`: check the X-Kigumi-Identity token of a request made for a person. `celx`: the CEL functions kigumi's expressions share, `ref` and `tier`. `glob`: the patterns kigumi's selectors take, `*` for any run of characters. `workflowfields`: a Workflow's entity fields, read and resolved as workflow.v1 says, for workflow engines. `workflowruns`: what workflow engines share when they show and act on runs: workflow.v1's statuses and actions, the permission each action needs, the context of a permission check on a run, and log pages |
 
 The plugins in this repository use the Go SDK through a `replace` directive in
 their `go.mod`:
@@ -165,6 +165,23 @@ An engine resolves the fields when it starts a run and again wherever it
 retries or reruns one, from the values the run kept, so a policy sees the
 same entities each time. A ref without a kind takes the field's first kind,
 one without a namespace `default`.
+
+## `workflowruns`
+
+```go
+perm, ok := workflowruns.Permission(workflowruns.ActionRetry) // workflow.run.start
+var ents workflowruns.Entities                                // once each by ref, in order
+ents.Add(ref, raw)
+cx := workflowruns.Context(labels, target, &ents, fields.Context) // labels "k=v"
+page := workflowruns.Page(workflowruns.Lines(content), nil)        // the tail; or &offset
+```
+
+Every engine checks an action with the same permission and the same context
+(`labels` always; `target`, `entities` and `fields` when there are any), so a
+policy answers alike whichever engine ran. `Page` gives at most `MaxLogLines`
+lines, each cut at `MaxLineBytes` on a character boundary, with `from`
+0-based as workflow.v1 says. A test ties the statuses, actions and limits to
+workflow.v1's openapi.yml.
 
 ## `catalog`
 

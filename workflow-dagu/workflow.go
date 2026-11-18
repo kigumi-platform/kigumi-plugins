@@ -21,10 +21,11 @@ import (
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/authz"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/entitymatch"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/workflowruns"
 )
 
 const (
-	permRunStart      = "workflow.run.start"
+	permRunStart      = workflowruns.PermRunStart
 	permTriggerManage = "workflow.trigger.manage"
 
 	extensionCapability = "catalog-entity-ui.v1"
@@ -172,37 +173,12 @@ func (s *server) mayStart(ctx context.Context, c *call) (bool, error) {
 // every entity it touches, the target and the fields' among them, as
 // context.entities, each as the catalog answered it, so a policy can tell
 // a production run from others.
-func (s *server) mayStartRun(ctx context.Context, c *call, labels []string, t *target, ents *runEntities, fields map[string]any) (bool, error) {
-	byKey := make(map[string]string, len(labels))
-	for _, l := range labels {
-		k, v, _ := strings.Cut(l, "=")
-		byKey[k] = v
-	}
-	cx := map[string]any{"labels": byKey}
+func (s *server) mayStartRun(ctx context.Context, c *call, labels []string, t *target, ents *workflowruns.Entities, fields map[string]any) (bool, error) {
+	var raw json.RawMessage
 	if t != nil {
-		cx["target"] = t.raw
+		raw = t.raw
 	}
-	if len(ents.raw) > 0 {
-		cx["entities"] = ents.raw
-	}
-	if len(fields) > 0 {
-		cx["fields"] = fields
-	}
-	return s.authz.Allowed(ctx, c.identity, s.check(c, permRunStart, cx))
-}
-
-// runEntities is every entity a run touches, once each by ref, in the
-// order added: the one it is started for, then its entity fields'.
-type runEntities struct {
-	refs []string
-	raw  []json.RawMessage
-}
-
-func (r *runEntities) add(ref string, raw json.RawMessage) {
-	if !slices.Contains(r.refs, ref) {
-		r.refs = append(r.refs, ref)
-		r.raw = append(r.raw, raw)
-	}
+	return s.authz.Allowed(ctx, c.identity, s.check(c, permRunStart, workflowruns.Context(labels, raw, ents, fields)))
 }
 
 // may checks perm on the Workflow for the user.
@@ -447,12 +423,12 @@ func (s *server) handleStart(w http.ResponseWriter, r *http.Request) {
 		labels = append(labels, startedByLabel+"="+by)
 	}
 	labels = append(labels, workflowLabel+"="+namespace(c.entity)+"/"+c.entity.Metadata.Name)
-	var ents runEntities
+	var ents workflowruns.Entities
 	if t != nil {
-		ents.add(t.ref, t.raw)
+		ents.Add(t.ref, t.raw)
 	}
 	for i, ref := range resolved.Refs {
-		ents.add(ref, resolved.Entities[i])
+		ents.Add(ref, resolved.Entities[i])
 	}
 	may, err = s.mayStartRun(r.Context(), c, labels, t, &ents, resolved.Context)
 	switch {
