@@ -660,10 +660,12 @@ class KigumiPicker extends (globalThis.HTMLElement ?? class {}) {
       if (!byGroup.has(g)) byGroup.set(g, []);
       byGroup.get(g).push(it);
     }
-    // Once any section has a heading, rows without a group get one too, so
-    // none reads as part of the section drawn above it.
-    const headed = sections.length > 0 || [...byGroup.keys()].some(Boolean);
-    for (const [title, list] of byGroup) sections.push({ title: title || (headed ? STRINGS.other : ""), items: list });
+    // Headings tell sections apart, so there are none for one section, such
+    // as a picker of one kind; with more, rows without a group get one too,
+    // so none reads as part of the section drawn above it.
+    const headed = sections.length + byGroup.size > 1;
+    for (const [title, list] of byGroup) sections.push({ title: headed ? title || STRINGS.other : "", items: list });
+    if (!headed) for (const s of sections) s.title = "";
     this.#rows = sections.flatMap((s) => s.items);
     if (next && !this.#full()) this.#rows.push({ more: true });
     if (!this.#rows.length) {
@@ -725,6 +727,15 @@ class KigumiPicker extends (globalThis.HTMLElement ?? class {}) {
     return !!this.#pop && !this.#pop.hidden && this.#rows.length > 0;
   }
 
+  // #reveal scrolls li into the list's view and, for the first row of a
+  // group, its heading too, so the keyboard never leaves it hidden.
+  #reveal(li) {
+    const group = li.closest(".k-picker-group");
+    const title = group?.querySelector(".k-picker-group-title");
+    if (title && group.querySelector("li[data-i]") === li) title.scrollIntoView({ block: "nearest" });
+    li.scrollIntoView({ block: "nearest" });
+  }
+
   // #mark makes row i the active one: marked, announced to assistive
   // technology through the box, and previewed. -1 marks none.
   #mark(i, scroll = true) {
@@ -732,7 +743,7 @@ class KigumiPicker extends (globalThis.HTMLElement ?? class {}) {
     for (const li of this.#list.querySelectorAll("li[data-i]")) {
       const on = Number(li.dataset.i) === i;
       li.setAttribute("aria-selected", String(on));
-      if (on && scroll) li.scrollIntoView({ block: "nearest" });
+      if (on && scroll) this.#reveal(li);
     }
     if (i >= 0) this.#box.setAttribute("aria-activedescendant", `${this.#id}-${i}`);
     else this.#box.removeAttribute("aria-activedescendant");
@@ -750,11 +761,12 @@ class KigumiPicker extends (globalThis.HTMLElement ?? class {}) {
       this.#box.removeAttribute("aria-describedby");
       return;
     }
-    this.#preview.replaceChildren(
+    this.#preview.replaceChildren(...[
       h("strong", { class: "k-picker-preview-title" }, it.label),
       why ? h("p", { class: "k-picker-why" }, fill(STRINGS.cannotPick, { why })) : null,
       detail.length ? h("dl", {}, ...detail.slice(0, 8).flatMap((d) => [h("dt", {}, d.label), h("dd", {}, d.value)])) : null,
-      href ? h("a", { href, target: "_blank", rel: "noopener noreferrer", tabindex: -1 }, STRINGS.open) : null);
+      href ? h("a", { href, target: "_blank", rel: "noopener noreferrer", tabindex: -1 }, STRINGS.open) : null,
+    ].filter(Boolean));
     this.#preview.hidden = false;
     this.#box.setAttribute("aria-describedby", this.#preview.id);
   }
