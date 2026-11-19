@@ -265,18 +265,8 @@ spec:
 | `labels` | none | Labels added to every run (1 to 10) |
 | `entityLabels` | none | The labels another entity's runs are found by, templates of its fields. A run started for an entity with all of them is linked there |
 | `kindLabels` | none | Other labels for one kind, in place of `entityLabels`. Not `workflow`: a Workflow's runs are its DAG's |
-| `match` | `{kinds: [component]}` | The entities whose runs are shown, as an entity selector (kigumi's docs/catalog-entities.md, "Entity selectors") |
-| `match.kinds` | | Kinds, such as `component` |
-| `match.types` | | Patterns of `spec.type`, without regard to case |
-| `match.lifecycles` | | Patterns of `spec.lifecycle`, without regard to case |
-| `match.tiers` | | Tiers of the entity's environment |
-| `match.namespaces`, `match.names`, `match.tags` | | Patterns of the namespace, name and tags |
-| `match.labels`, `match.annotations`, `match.fields` | | Key (or dotted path in `metadata` or `spec`) to the pattern its value must match; `"*"` for any |
-| `match.owners`, `match.systems`, `match.environments` | | Refs of what the entity is owned by, part of or in |
-| `match.relations` | | Relations the entity must have, `{type, targets}` |
-| `match.problems` | | `none` or `no-errors` |
-| `match.owners` with `me` or `my-groups`, and `match.groupDepth` | | Selects nothing here: runs are listed without a user to ask for |
-| `match.not` | none | Entities to leave out, as a list of matches with those fields, such as `[{types: [library]}]` |
+| `match` | `{kinds: [component]}` | The entities whose runs are shown, as an entity selector (kigumi's docs/catalog-entities.md, "Entity selectors"): `kinds`, `types`, `lifecycles`, `tiers`, `namespaces`, `names`, `tags`, `labels`, `annotations`, `owners`, `systems`, `environments`, `relations`, `fields`, `problems` and `not` |
+| `match.owners` with `me` or `my-groups`, `match.groupDepth` | | Select nothing here: runs are listed without a user to ask for |
 | `match.filter` | | CEL, not supported by this plugin: a match that sets it is refused |
 | `externalUrl` | `url` | Dagu's address for users, when it differs from `url` |
 | `refresh` | `15s` | How often a caller may poll again for runs. `0s` leaves the hint out |

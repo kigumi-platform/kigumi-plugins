@@ -155,3 +155,71 @@ func TestChangeRuleTier(t *testing.T) {
 		t.Errorf("%v", got)
 	}
 }
+
+// A rule's match is an entity selector: names, tags and not select too.
+func TestMatchSelector(t *testing.T) {
+	h := newHarness(t)
+	h.cat.set(validationRule("kigumi-system", "sel", []any{"component"}, `false`, "x", map[string]any{"match": map[string]any{
+		"kinds": []any{"component"}, "names": []any{"pay-*"},
+		"not": []any{map[string]any{"types": []any{"library"}}}}}))
+	got := h.validate("load",
+		comp("default", "pay-api", "service", ""),
+		comp("default", "pay-lib", "library", ""),
+		comp("default", "other", "service", ""),
+	)
+	if len(got) != 1 || got["component:default/pay-api"] == nil {
+		t.Errorf("%v", got)
+	}
+}
+
+// A rule in a namespace that is not global checks that namespace only,
+// whatever its match says; a global one checks every namespace.
+func TestRuleOwnNamespace(t *testing.T) {
+	h := newHarness(t)
+	match := map[string]any{"match": map[string]any{"kinds": []any{"component"}, "namespaces": []any{"*"}}}
+	h.cat.set(validationRule("team-a", "mine", []any{"component"}, `false`, "x", match),
+		validationRule("kigumi-system", "everyone", []any{"component"}, `entity.metadata.name != "all"`, "y", match))
+	got := h.validate("load", comp("team-a", "c", "service", ""), comp("team-b", "c", "service", ""), comp("team-b", "all", "service", ""))
+	if p := got["component:team-a/c"]; len(p) != 1 || p[0].Rule != ruleKind+":team-a/mine" {
+		t.Errorf("team-a: %v", p)
+	}
+	if p := got["component:team-b/c"]; len(p) != 0 {
+		t.Errorf("team-b: %v", p)
+	}
+	if p := got["component:team-b/all"]; len(p) != 1 || p[0].Rule != ruleKind+":kigumi-system/everyone" {
+		t.Errorf("global: %v", p)
+	}
+}
+
+// A match asking for what a rule cannot know, the user looking, a tier or
+// problems, is a problem on the rule, which is not applied.
+func TestRuleMatchNeedsNoViewer(t *testing.T) {
+	h := newHarness(t)
+	for name, tt := range map[string]struct {
+		match map[string]any
+		want  string
+	}{
+		"me":               {map[string]any{"owners": []any{"me"}}, "spec.match: me and my-groups"},
+		"my-groups in not": {map[string]any{"not": []any{map[string]any{"owners": []any{"my-groups"}}}}, "spec.match: me and my-groups"},
+		"relation me":      {map[string]any{"relations": []any{map[string]any{"type": "hasMember", "targets": []any{"me"}}}}, "spec.match: me and my-groups"},
+		"tiers":            {map[string]any{"tiers": []any{"production"}}, "spec.match: tiers cannot be told"},
+		"problems":         {map[string]any{"problems": "none"}, "spec.match: problems cannot be told"},
+		"filter":           {map[string]any{"filter": "true"}, "spec.match.filter is not supported"},
+		"bad ref":          {map[string]any{"owners": []any{"a/b/c"}}, "spec.match.owners[0]"},
+	} {
+		match := map[string]any{"kinds": []any{"component"}}
+		for k, v := range tt.match {
+			match[k] = v
+		}
+		r := validationRule("kigumi-system", "r", []any{"component"}, `false`, "x", map[string]any{"match": match})
+		h.cat.set(r)
+		h.s.rules.Forget()
+		got := h.validate("load", r, comp("default", "c", "service", ""))
+		if p := got[ruleKind+":kigumi-system/r"]; len(p) != 1 || !strings.Contains(p[0].Message, tt.want) {
+			t.Errorf("%s: %v", name, p)
+		}
+		if p := got["component:default/c"]; len(p) != 0 {
+			t.Errorf("%s: the rule was applied: %v", name, p)
+		}
+	}
+}

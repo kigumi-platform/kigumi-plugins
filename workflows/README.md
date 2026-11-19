@@ -150,7 +150,7 @@ spec:
     ENV: "{labels.env}"
 ```
 
-Each target is a match of `kinds`, `types` and `annotations` (`"*"` for any value), with `not`, a list of such matches of entities to leave out: `{kinds: [component], not: [{types: [library]}]}`. An entity any target selects is one the workflow is for; a target with an empty or nested `not` entry selects nothing.
+Each target is an entity selector (kigumi's docs/catalog-entities.md, "Entity selectors"), such as `{kinds: [component], not: [{types: [library]}]}`. An entity any target selects is one the workflow is for; a target that is not a valid selector selects nothing.
 
 On a matching entity, the form opens in a dialog with prefilled fields locked. A field the entity has no value for stays editable. Workflows without `targets` show only on the Workflows page. Prefills are [templates](../guides/expressions.md#templates) of the entity's fields; a template that does not parse, such as one with a misspelt field, prefills nothing and is logged.
 
@@ -177,8 +177,8 @@ By default the card and tab are on components and workflows. As with the catalog
 | Key | Default | Description |
 |---|---|---|
 | `categories` | none | Sections of the Workflows page, in order: `type` and `title` |
-| `runs.match` | `{kinds: [component, workflow]}` | Entities that get the runs card and the Runs tab: `kinds`, `types`, `annotations`, and `not` (needs a catalog that applies `not`; an older one gets neither) |
-| `entityTab.match` | no tab | Entities that get the tab: `kinds`, `types`, `annotations`, and `not`, a list of matches of entities to leave out, such as `[{types: [library]}]` (needs a catalog that applies `not`; an older one gets no tab) |
+| `runs.match` | `{kinds: [component, workflow]}` | Entities that get the runs card and the Runs tab: an entity selector (kigumi's docs/catalog-entities.md, "Entity selectors"), including `not` (needs a catalog that applies `not`; an older one gets neither) |
+| `entityTab.match` | no tab | Entities that get the tab: an entity selector (kigumi's docs/catalog-entities.md, "Entity selectors"), including `not`, a list of matches of entities to leave out, such as `[{types: [library]}]` (needs a catalog that applies `not`; an older one gets no tab) |
 
 ## Development
 

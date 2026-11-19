@@ -55,11 +55,8 @@ spec:
 | Field | Description |
 |---|---|
 | `spec.owner` | Who answers for the rule, a group or a user (`user:<name>`). Required. |
-| `spec.match` | The entities it checks: every field given must hold, a field holding when any of its values does. Namespaces, types and label values are patterns, `*` standing for any run of characters (`team-*`, `*-prod`), matched against the whole value; an entity without the field matches none, not even `*`. Required. |
-| `spec.match.kinds` | Kinds, as kind refs: `component`, `environment`, or another group's with its group, such as `webhook.notify.kigumi`. 1 to 20. Required. |
-| `spec.match.types` | Values of `spec.type`, in any case, or patterns of them. |
-| `spec.match.namespaces` | Namespaces, or patterns of them, within those the rule applies to. |
-| `spec.match.labels` | Labels the entity must have, each value a pattern: `"*"` for any value. |
+| `spec.match` | The entities it checks: an entity selector (kigumi's docs/catalog-entities.md, "Entity selectors"), including `not` to leave entities out. Not `me` and `my-groups` (a rule is checked for no user), `tiers` or `problems` (the validator knows neither; call `tier` in the expression): such a rule is not applied, with a problem saying so. Required. |
+| `spec.match.kinds` | Kinds, as lowercase kind refs: `component`, `environment`, or another group's with its group, such as `webhook.notify.kigumi`. 1 to 20. Required. |
 | `spec.severity` | `error`, the default, fails `kigumi catalog validate`; `warning` only shows. |
 | `spec.expression` | A CEL expression, true when the entity passes. Up to 2000 characters. Required. |
 | `spec.message` | What is wrong and how to fix it, shown on each entity that fails. The catalog shows the field and a link to the rule with it, so the message names neither. Up to 300 characters. Required. |

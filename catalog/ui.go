@@ -786,15 +786,16 @@ func (s *server) addItems(r *http.Request, v *view, identity string) bool {
 	}
 	// Ask only about what would be hidden: not the tab shown, nor cards
 	// off the Overview, nor what empty says to show anyway.
-	l := layoutFor(ls, match)
+	sel := s.selection(r.Context(), identity, match)
+	l := layoutFor(ls, sel)
 	ask := slices.DeleteFunc(slices.Clone(exts), func(x *extension) bool {
 		ref := x.Plugin + "/" + x.ID
 		return ref == v.Tab || x.Placement == "card" && v.Tab != "" || emptyOf(l, empty.global, ref) != "hide"
 	})
 	empty.absent = s.absentExtensions(r.Context(), identity, v.Entity.Ref(), ask)
-	v.Tabs, v.Cards, v.Layout = pageItems(ls, match, exts, empty)
+	v.Tabs, v.Cards, v.Layout = pageItems(ls, match, sel, exts, empty)
 	if p := s.tones.Load(); p != nil {
-		if t := toneFor(*p, match); t != nil {
+		if t := toneFor(*p, sel); t != nil {
 			v.Tone = *t
 		}
 	}

@@ -10,7 +10,7 @@ What you write in config and catalog files that kigumi works out for you, and in
 | a Workflow's `spec.prefill` (workflows) | form fields filled in from the entity the form is opened for | [template](#templates) |
 | what a workflow writes, such as a new repository | your tool, such as gomplate or cookiecutter, run by the workflow | [your own](../workflow-dagu/README.md#templates) |
 
-Which entities something applies to, such as an entity tab's `match` or a Workflow's `spec.targets`, is a selector of kinds, types and annotations, not an expression.
+Which entities something applies to, such as an entity tab's `match` or a Workflow's `spec.targets`, is an entity selector (kigumi's docs/catalog-entities.md, "Entity selectors"), not an expression.
 
 ## Conditions (CEL)
 

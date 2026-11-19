@@ -62,8 +62,8 @@ type extension struct {
 }
 
 // matches reports whether the extension applies to e.
-func (x *extension) matches(e *Entity) bool {
-	return x.Match.Matches(e.forMatch())
+func (x *extension) matches(sel selection) bool {
+	return sel.selects(&x.Match)
 }
 
 // ModuleURL is where the browser imports the extension's module from.
@@ -121,6 +121,7 @@ func (s *server) extensionsFor(ctx context.Context, identity string, e *Entity) 
 		slog.WarnContext(ctx, "cannot list entity extensions", "err", err)
 		return nil
 	}
+	sel := s.selection(ctx, identity, e)
 	lists := make([][]extension, len(providers))
 	var wg sync.WaitGroup
 	for i, p := range providers {
@@ -137,7 +138,7 @@ func (s *server) extensionsFor(ctx context.Context, identity string, e *Entity) 
 	var out []*extension
 	for _, l := range lists {
 		for i := range l {
-			if l[i].matches(e) {
+			if l[i].matches(sel) {
 				out = append(out, &l[i])
 			}
 		}
@@ -314,14 +315,67 @@ func (x *extension) problem() string {
 	return ""
 }
 
-// forMatch is e as an entity selector looks at it. The catalog does not
-// count its problems here.
-func (e *Entity) forMatch() entitymatch.Entity {
+// forMatch is e as an entity selector looks at it, with the problems the
+// catalog has found (ps, those of every entity) counted for it.
+func (e *Entity) forMatch(ps []Problem) entitymatch.Entity {
 	b, err := json.Marshal(e)
 	if err != nil {
 		return entitymatch.Entity{}
 	}
 	m, _ := entitymatch.FromJSON(b)
 	m.Tier, m.TierKnown = e.tier, true
+	ref := e.Ref()
+	for _, p := range ps {
+		if p.Entity == ref {
+			m.Problems++
+			if p.Severity == "error" {
+				m.ErrorProblems++
+			}
+		}
+	}
+	m.ProblemsKnown = true
 	return m
+}
+
+// selection is an entity as selectors see it, with who answers the user
+// looking at it, what me and my-groups are, for a selector that asks.
+// who is nil, or answers nil, when there is no user to know.
+type selection struct {
+	entity entitymatch.Entity
+	who    func(m *entitymatch.Match) *entitymatch.Identity
+}
+
+// selection is e for the user whose X-Kigumi-Identity is identity. Who
+// they are is found once, when a selector first asks, from the verified
+// token as the query finds it; when that cannot be told, me and my-groups
+// select nothing.
+func (s *server) selection(ctx context.Context, identity string, e *Entity) selection {
+	x := s.index()
+	var ps []Problem
+	if x != nil {
+		ps = s.problems(x)
+	}
+	var once sync.Once
+	var who *entitymatch.Identity
+	return selection{entity: e.forMatch(ps), who: func(m *entitymatch.Match) *entitymatch.Identity {
+		once.Do(func() {
+			if x == nil {
+				return
+			}
+			var err error
+			if who, err = s.who(ctx, identity, x, m); err != nil {
+				slog.WarnContext(ctx, "cannot tell who is looking at an entity", "err", err)
+				who = nil
+			}
+		})
+		return who
+	}}
+}
+
+func (sel selection) selects(m *entitymatch.Match) bool {
+	var who *entitymatch.Identity
+	if sel.who != nil && m.UsesIdentity() {
+		who = sel.who(m)
+	}
+	return m.MatchesFor(sel.entity, who)
 }

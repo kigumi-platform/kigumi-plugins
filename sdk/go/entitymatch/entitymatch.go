@@ -195,7 +195,7 @@ func (m *Match) Check() error {
 		switch {
 		case len(n.Not) > 0:
 			return fmt.Errorf("not[%d]: an entry has no not of its own", i)
-		case n.selectsAll():
+		case n.SelectsAll():
 			return fmt.Errorf("not[%d]: give some field; an empty entry leaves out every entity", i)
 		}
 		if err := n.checkOwn(); err != nil {
@@ -228,7 +228,9 @@ func (m *Match) checkOwn() error {
 	return nil
 }
 
-func (m *Match) selectsAll() bool {
+// SelectsAll reports whether m selects every entity: it has no field, not even
+// not, but perhaps groupDepth.
+func (m *Match) SelectsAll() bool {
 	n := *m
 	n.GroupDepth = 0 // alone it selects nothing in particular
 	b, _ := json.Marshal(n)
@@ -238,11 +240,7 @@ func (m *Match) selectsAll() bool {
 // UsesIdentity reports whether m, or an entry of its not, asks for me or
 // my-groups, so that a caller need find out who the user is only when it
 // matters.
-func (m *Match) UsesIdentity() bool { return m.usesIdentity() }
-
-// usesIdentity reports whether m, or an entry of its not, asks for me or
-// my-groups.
-func (m *Match) usesIdentity() bool {
+func (m *Match) UsesIdentity() bool {
 	isWho := func(s string) bool { return s == "me" || s == "my-groups" }
 	if slices.ContainsFunc(m.Owners, isWho) {
 		return true
@@ -252,7 +250,7 @@ func (m *Match) usesIdentity() bool {
 			return true
 		}
 	}
-	return slices.ContainsFunc(m.Not, func(n Match) bool { return n.usesIdentity() })
+	return slices.ContainsFunc(m.Not, func(n Match) bool { return n.UsesIdentity() })
 }
 
 // uses reports whether m, or one of its not entries, asks for what has.
@@ -268,7 +266,7 @@ func (m *Match) Matches(e Entity) bool { return m.MatchesFor(e, nil) }
 // asks for me or my-groups, in itself or in an entry of its not, selects
 // nothing when who is nil.
 func (m *Match) MatchesFor(e Entity, who *Identity) bool {
-	if who == nil && m.usesIdentity() {
+	if who == nil && m.UsesIdentity() {
 		return false
 	}
 	// A match on what the caller did not tell selects nothing, rather

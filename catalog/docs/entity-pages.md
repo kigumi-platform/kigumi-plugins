@@ -33,7 +33,7 @@ sequenceDiagram
 
 ## Entity extensions
 
-Other plugins add tabs and Overview cards to entity pages by providing `catalog-entity-ui.v1` ([contract](https://kigumi.sadman.xyz/kigumi/spec/capabilities/catalog-entity-ui.v1/openapi.yml)); installing such a plugin is all it takes. On each entity page the catalog asks core for the providers the user may access, takes each one's extension list (cached, asked again with `If-None-Match` every 10 s; on failure the last good list stays) and keeps those whose `match` selects the entity: its `kinds` (kind refs, matched exactly: `component`, or `policy.rbac.kigumi` for another group's kind), `types` and `annotations`, less the entities an entry of its `not` selects. The catalog asks with `Kigumi-Match: not`, so providers know it applies `not`:
+Other plugins add tabs and Overview cards to entity pages by providing `catalog-entity-ui.v1` ([contract](https://kigumi.sadman.xyz/kigumi/spec/capabilities/catalog-entity-ui.v1/openapi.yml)); installing such a plugin is all it takes. On each entity page the catalog asks core for the providers the user may access, takes each one's extension list (cached, asked again with `If-None-Match` every 10 s; on failure the last good list stays) and keeps those whose `match` selects the entity. A `match` is an entity selector (kigumi's docs/catalog-entities.md, "Entity selectors"), which the catalog evaluates for the user looking at the page, so `me` and `my-groups` are that user and their groups. The catalog asks with `Kigumi-Match: not`, so providers know it applies `not`:
 
 - a `tab` is listed after Dependencies and opens its own page with the entity header;
 - a `card` is a titled box on the Overview tab, beside other plugins' cards. Its optional `width` (`small`, `medium`, the default, `large`, `full` or `fill`) is how wide it asks to be; a layout can change it.
@@ -124,16 +124,9 @@ config:
         hide: [catalog/spec]
 ```
 
-- The first layout whose `match` selects the entity is used. Every field given must hold, and a field holds when any of its values does:
-  - `kinds` (any case), `types` (`spec.type`), `lifecycles` (`spec.lifecycle`, any case), `namespaces`, `tags`;
-  - `owners`, `systems` and `environments`: entity refs, with the kind `group`, `system` or `environment` and the namespace `default` when left out (`team-a`, `user:alice`, `ops/platform`), held by the entity's `ownedBy`, `partOf` or `inEnvironment` relation;
-  - `tiers`: an [Environment](kinds.md#environment)'s own tier, or that of the Environment the entity is in (`production`, `staging`, `testing`, `development` or `other`); an entity in none, or in one the catalog does not have, has no tier;
-  - `labels` and `annotations`: `{key: value}`, `"*"` for any value;
-  - `not`: entities to leave out, as a list of matches with these fields: an entity any entry selects is not selected, such as `not: [{namespaces: ["sandbox-*"]}, {lifecycles: [deprecated]}]`. Each entry needs at least one field and has no `not` of its own.
+- The first layout whose `match` selects the entity is used. A `match` is an entity selector (kigumi's docs/catalog-entities.md, "Entity selectors"): every field given must hold, and `kinds` are exact kind refs, not globs. `me` and `my-groups` are the user looking at the page, so a layout can differ by user; `problems` counts the problems the catalog has with the entity, whoever sees the page.
 
-  Every value may use `*` for any run of characters, matched against the whole value: `namespaces: ["*-prod"]` matches every team's prod namespace such as `payments-prod`, but not `payments-prod-eu`, and `owners: ["payments-*"]` every `payments-` group. A field the entity does not have matches nothing, not even `*`.
-
-  The entity is matched as the catalog has it, not as the user may read it, so every user gets the same layout. A layout without `match` selects every entity, so it goes last. An entity no layout selects gets the default page.
+  The entity is matched as the catalog has it, not as the user may read it. A layout without `match` selects every entity, so it goes last. An entity no layout selects gets the default page.
 - `extends: <layout>` takes every field the layout leaves out, but `match`, from that layout (which may extend another). A list given replaces the other layout's, it is not added to it.
 - Tabs and cards are named `<plugin>/<id>`, or `<plugin>/*` for all of a plugin's, in their own order. The catalog's own are the tabs `catalog/relations`, `catalog/dependencies` and `catalog/contains` and the cards `catalog/metadata`, `catalog/links` (the entity's `metadata.links`, left out when it has none), `catalog/related` (the relations table), `catalog/spec` and, on groups only, `catalog/subgroups` and `catalog/members`, which show on every group, empty or not, and, on users only, `catalog/groups` and `catalog/owned`: what the user owns, directly or through the groups they are a member of. These cards and the header of user and group pages show a `profile.picture` that is an inline image (a `data:image/` URL of at most 32 KiB) and the first letter of the name otherwise, in a circle for a person and a rounded square for a group: pages load no images from other sites. Overview is always the first tab.
 - An entry is a name or `{ref, width, height, tone, title}`. `width` (cards only) is `small`, `medium`, `large`, `full` or `fill`; it overrides the layout's `cardWidth` and the card's own. `height` (cards only) overrides the layout's `cardHeight` for the card. `tone` (cards only) gives the card a coloured edge, to point to it. `title` (1 to 40 characters) replaces the tab's or card's.
@@ -143,7 +136,7 @@ config:
 - `hide` lists tabs and cards never to show. A hidden tab's page is not found.
 - `cardWidth`: the width of the cards the layout gives none, in place of their own.
 - `cardHeight`: `row` (the default) makes the cards in a row as tall as the tallest, `content` each as tall as its own content.
-- A layout never shows what the user could not see otherwise: the tabs and cards of a plugin the user may not access, that is down or whose `match` does not select the entity are left out wherever the layout puts them. So one layout serves every user, and naming a plugin that is not installed is not an error.
+- A layout never shows what the user could not see otherwise: the tabs and cards of a plugin the user may not access, that is down or whose `match` does not select the entity are left out wherever the layout puts them. So a layout needs no access rules of its own, and naming a plugin that is not installed is not an error.
 
 Cards have no fixed height. Something too big for a card belongs in a tab, or in a dialog the card opens. A malformed layout keeps the config from being applied, with a message naming the layout and entry.
 

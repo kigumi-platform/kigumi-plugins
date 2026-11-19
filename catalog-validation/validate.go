@@ -69,7 +69,7 @@ func (v *validation) problems(e *entity) []problem {
 		out = append(out, v.ruleProblems(e)...)
 	}
 	for _, r := range v.rules.rules {
-		if !r.applies(e, kref, v.global(r)) {
+		if !r.applies(e, v.global(r)) {
 			continue
 		}
 		v.unseen = false

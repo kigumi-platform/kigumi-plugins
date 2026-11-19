@@ -17,7 +17,7 @@ import (
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/celx"
-	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/glob"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/entitymatch"
 	catalogspec "kigumi.sadman.xyz/kigumi/spec/catalog"
 )
 
@@ -63,6 +63,9 @@ type entity struct {
 	} `json:"metadata"`
 	Spec map[string]any `json:"spec"`
 	raw  map[string]any
+	// sel is the entity as a selector looks at it. Its tier and problems
+	// are not known: readRule refuses a match that asks for them.
+	sel entitymatch.Entity
 }
 
 func readEntity(b json.RawMessage) (*entity, error) {
@@ -71,6 +74,10 @@ func readEntity(b json.RawMessage) (*entity, error) {
 		return nil, err
 	}
 	if err := json.Unmarshal(b, &e.raw); err != nil {
+		return nil, err
+	}
+	var err error
+	if e.sel, err = entitymatch.FromJSON(b); err != nil {
 		return nil, err
 	}
 	return e, nil
@@ -86,10 +93,9 @@ func (e *entity) ref() string {
 type rule struct {
 	ref       string
 	namespace string
-	kinds     []string
-	types     []string
+	match     entitymatch.Match
+	kinds     []string // match.kinds
 	spaces    []string // match.namespaces
-	labels    map[string]string
 	severity  string
 	message   string
 	field     string
@@ -100,12 +106,7 @@ type rule struct {
 // ruleSpec is the spec of a ValidationRule.
 type ruleSpec struct {
 	Owner string `json:"owner"`
-	Match struct {
-		Kinds      []string          `json:"kinds"`
-		Types      []string          `json:"types"`
-		Namespaces []string          `json:"namespaces"`
-		Labels     map[string]string `json:"labels"`
-	} `json:"match"`
+	Match      entitymatch.Match `json:"match"`
 	Severity   string `json:"severity"`
 	Expression string `json:"expression"`
 	Message    string `json:"message"`
@@ -120,8 +121,8 @@ func readRule(e *entity) (*rule, error) {
 	if err := json.Unmarshal(b, &sp); err != nil {
 		return nil, fmt.Errorf("spec: %v", err)
 	}
-	r := &rule{ref: e.ref(), namespace: e.Metadata.Namespace, kinds: sp.Match.Kinds, types: sp.Match.Types,
-		spaces: sp.Match.Namespaces, labels: sp.Match.Labels, severity: sp.Severity, message: strings.TrimSpace(sp.Message), field: sp.Field}
+	r := &rule{ref: e.ref(), namespace: e.Metadata.Namespace, match: sp.Match, kinds: sp.Match.Kinds,
+		spaces: sp.Match.Namespaces, severity: sp.Severity, message: strings.TrimSpace(sp.Message), field: sp.Field}
 	if r.severity == "" {
 		r.severity = "error"
 	}
@@ -143,6 +144,9 @@ func readRule(e *entity) (*rule, error) {
 		if !kindRefRE.MatchString(k) {
 			return nil, fmt.Errorf("spec.match.kinds: %q is not a kind ref, such as component or webhook.notify.kigumi", k)
 		}
+	}
+	if err := checkMatch(&sp.Match); err != nil {
+		return nil, err
 	}
 	prog, usesTier, err := compile(sp.Expression)
 	if err != nil {
@@ -170,28 +174,41 @@ func compile(src string) (cel.Program, bool, error) {
 	return prog, usesTier, err
 }
 
-// applies reports whether r checks e, whose kind ref is kref. A rule
-// applies to its own namespace, or to every one when global. Namespaces,
-// types and label values are patterns (glob.Match), types in any
-// case; an entity without the field matches none, not even "*".
-func (r *rule) applies(e *entity, kref string, global bool) bool {
-	if !slices.Contains(r.kinds, kref) || !global && e.Metadata.Namespace != r.namespace {
-		return false
+// checkMatch says what a rule's match may not have, beyond what the
+// selector allows: a rule is checked for no user and the validator knows
+// neither an entity's tier nor its problems (the expression has tier), so a
+// match on them could not be told.
+func checkMatch(m *entitymatch.Match) error {
+	if err := m.Check(); err != nil {
+		return fmt.Errorf("spec.match.%v", err)
 	}
-	if len(r.spaces) > 0 && !slices.ContainsFunc(r.spaces, func(p string) bool { return glob.Match(p, e.Metadata.Namespace) }) {
-		return false
-	}
-	if t, _ := e.Spec["type"].(string); len(r.types) > 0 && (t == "" || !slices.ContainsFunc(r.types, func(p string) bool {
-		return glob.Match(strings.ToLower(p), strings.ToLower(t))
-	})) {
-		return false
-	}
-	for k, p := range r.labels {
-		if got, ok := e.Metadata.Labels[k]; !ok || !glob.Match(p, got) {
-			return false
+	var bad func(m *entitymatch.Match) string
+	bad = func(m *entitymatch.Match) string {
+		switch {
+		case m.UsesIdentity():
+			return "me and my-groups are the user looking, and a rule is checked for no one"
+		case len(m.Tiers) > 0:
+			return "tiers cannot be told here; call tier in the expression"
+		case m.Problems != "":
+			return "problems cannot be told here, as the rules are among the validators that find them"
 		}
+		for i := range m.Not {
+			if msg := bad(&m.Not[i]); msg != "" {
+				return msg
+			}
+		}
+		return ""
 	}
-	return true
+	if msg := bad(m); msg != "" {
+		return errors.New("spec.match: " + msg)
+	}
+	return nil
+}
+
+// applies reports whether r checks e: the entity is one its match selects,
+// in the rule's own namespace or, for a global rule, any.
+func (r *rule) applies(e *entity, global bool) bool {
+	return (global || e.Metadata.Namespace == r.namespace) && r.match.Matches(e.sel)
 }
 
 // check evaluates r on e: whether it passes, or why it could not be told.

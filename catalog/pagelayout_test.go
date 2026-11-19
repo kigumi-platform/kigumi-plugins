@@ -3,12 +3,11 @@ package main
 import (
 	"encoding/json"
 	"fmt"
-	"os"
 	"slices"
 	"strings"
 	"testing"
 
-	catalogspec "kigumi.sadman.xyz/kigumi/spec/catalog"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/entitymatch"
 )
 
 func pageRefs(items []item) string {
@@ -283,6 +282,10 @@ func TestEntityPageLayout(t *testing.T) {
 	})
 }
 
+// selectionOf is e as a layout sees it for no user, the catalog having no
+// problems with it.
+func selectionOf(e *Entity) selection { return selection{entity: e.forMatch(nil)} }
+
 func TestLayoutMatch(t *testing.T) {
 	root := t.TempDir()
 	writeFile(t, root, "all.yaml", relFixture)
@@ -307,48 +310,52 @@ func TestLayoutMatch(t *testing.T) {
 		"owner, short ref":      {`{"owners": ["team-a"]}`, true, false},
 		"owner, user ref":       {`{"owners": ["user:alice"]}`, false, true},
 		"system":                {`{"systems": ["shop"]}`, true, false},
-		"kind glob, any case":   {`{"kinds": ["COMP*"]}`, true, true},
+		"kind, any case":        {`{"kinds": ["COMPONENT"]}`, true, true},
 		"lifecycle glob":        {`{"lifecycles": ["prod*"]}`, true, false},
 		"lifecycle *":           {`{"lifecycles": ["*"]}`, true, true},
 		"tag glob":              {`{"tags": ["pc*"]}`, true, false},
 		"label value glob":      {`{"labels": {"tier": "sil*"}}`, false, true},
-		"owner glob":            {`{"owners": ["team-*"]}`, true, false},
-		"owner glob, any kind":  {`{"owners": ["user:*"]}`, false, true},
-		"system glob":           {`{"systems": ["sh*"]}`, true, false},
 		"all fields must hold":  {`{"kinds": ["component"], "owners": ["team-a"], "tags": ["go"]}`, false, false},
 		"not":                   {`{"not": [{"owners": ["team-a"]}]}`, false, true},
 		"not, any entry":        {`{"not": [{"tags": ["pci"]}, {"labels": {"tier": "silver"}}]}`, false, false},
 		"not, all fields":       {`{"not": [{"tags": ["pci"], "systems": ["other"]}]}`, true, true},
-		"not glob":              {`{"kinds": ["component"], "not": [{"owners": ["user:*"]}]}`, true, false},
+		"not, ref":              {`{"kinds": ["component"], "not": [{"owners": ["user:alice"]}]}`, true, false},
+		"names":                 {`{"names": ["pay*"]}`, true, false},
+		"fields":                {`{"fields": {"spec.lifecycle": "prod*"}}`, true, false},
+		"relations":             {`{"relations": [{"type": "ownedBy", "targets": ["group:default/team-a"]}]}`, true, false},
 	} {
 		cfg, err := parseConfig([]byte(`{"entityPage": {"layouts": [{"name": "a", "match": ` + tt.match + `}]}}`))
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
 		m := cfg.Layouts[0].Match
-		if got := m.matches(payments); got != tt.payments {
+		if got := selectionOf(payments).selects(&m); got != tt.payments {
 			t.Errorf("%s: payments %v", name, got)
 		}
-		if got := m.matches(ledger); got != tt.ledg {
+		if got := selectionOf(ledger).selects(&m); got != tt.ledg {
 			t.Errorf("%s: ledger %v", name, got)
 		}
 	}
 	cfg, err := parseConfig([]byte(`{"entityPage": {"layouts": [{"name": "a", "match": {"lifecycles": ["*"]}}]}}`))
-	if pg := x.get("resource:default/pg"); err != nil || pg == nil || cfg.Layouts[0].Match.matches(pg) {
+	if pg := x.get("resource:default/pg"); err != nil || pg == nil || selectionOf(pg).selects(&cfg.Layouts[0].Match) {
 		t.Errorf("no lifecycle: * must not match (%v)", err)
 	}
 	if _, err := parseConfig([]byte(`{"entityPage": {"layouts": [{"name": "a", "match": {"owners": ["team/*/x"]}}]}}`)); err == nil ||
 		!strings.Contains(err.Error(), "layout a.match.owners") {
 		t.Errorf("bad owner glob: %v", err)
 	}
-	if _, err := parseConfig([]byte(`{"entityPage": {"layouts": [{"name": "a", "match": {"owners": ["nokind:x"]}}]}}`)); err == nil ||
+	if _, err := parseConfig([]byte(`{"entityPage": {"layouts": [{"name": "a", "match": {"owners": ["team-*"]}}]}}`)); err == nil ||
 		!strings.Contains(err.Error(), "layout a.match.owners") {
-		t.Errorf("bad owner: %v", err)
+		t.Errorf("owner glob: %v", err)
+	}
+	if _, err := parseConfig([]byte(`{"entityPage": {"layouts": [{"name": "a", "match": {"kinds": ["comp*"]}}]}}`)); err == nil ||
+		!strings.Contains(err.Error(), "layout a.match.kinds") {
+		t.Errorf("kind glob: %v", err)
 	}
 	for match, want := range map[string]string{
-		`{"not": [{}]}`: "layout a.match.not[0]: give at least one field",
+		`{"not": [{}]}`: "layout a.match.not[0]: give some field",
 		`{"not": [{"kinds": ["x"], "not": [{"kinds": ["y"]}]}]}`: "layout a.match.not[0]: an entry has no not",
-		`{"not": [{"owners": ["nokind:x"]}]}`:                    "layout a.match.not[0].owners",
+		`{"not": [{"owners": ["a/b/c"]}]}`:                       "layout a.match.not[0]",
 	} {
 		if _, err := parseConfig([]byte(`{"entityPage": {"layouts": [{"name": "a", "match": ` + match + `}]}}`)); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%s: %v, want %q", match, err, want)
@@ -375,7 +382,7 @@ func TestLayoutExtends(t *testing.T) {
 		apis.CardHeight != "content" || len(apis.Hide) != 1 || len(apis.Match.Kinds) != 1 || len(apis.Match.Owners) != 0 {
 		t.Errorf("apis %+v", apis)
 	}
-	if len(team.Cards) != 1 || team.Cards[0].Ref != "catalog/metadata" || team.Match.Owners[0] != "group:default/team-a" {
+	if len(team.Cards) != 1 || team.Cards[0].Ref != "catalog/metadata" || team.Match.Owners[0] != "team-a" {
 		t.Errorf("team %+v", team)
 	}
 	for name, tt := range map[string]struct{ layouts, want string }{
@@ -470,7 +477,7 @@ func TestTones(t *testing.T) {
 		"no name":     {`"tones": [{"tone": "ok"}]`, "tones[0].name"},
 		"name twice":  {`"tones": [{"name": "a", "tone": "ok", "match": {"tags": ["x"]}}, {"name": "a", "tone": "ok"}]`, "used twice"},
 		"unreachable": {`"tones": [{"name": "a", "tone": "ok"}, {"name": "b", "tone": "ok"}]`, "tone b: can never be used"},
-		"owner":       {`"tones": [{"name": "a", "tone": "ok", "match": {"owners": ["nokind:x"]}}]`, "tone a.match.owners"},
+		"owner":       {`"tones": [{"name": "a", "tone": "ok", "match": {"owners": ["a/b/c"]}}]`, "tone a.match.owners"},
 		"banner":      {`"tones": [{"name": "a", "tone": "ok", "banner": "` + strings.Repeat("x", 201) + `"}]`, "banner: longer than 200"},
 		"badge":       {`"tones": [{"name": "a", "tone": "ok", "badge": "` + strings.Repeat("x", 31) + `"}]`, "badge: longer than 30"},
 		"layout tone": {`"layouts": [{"name": "a", "tone": "ok"}]`, "unknown field"},
@@ -518,26 +525,17 @@ spec: {owner: ops, environment: gone}
 // Pages match by tier, an Environment's own or that of the one an entity
 // is in, and by the Environments an entity is in.
 func TestLayoutMatchTiers(t *testing.T) {
-	doc, err := os.ReadFile("docs/entity-pages.md")
-	if err != nil {
-		t.Fatal(err)
-	}
-	tiers := catalogspec.Tiers
-	if want := "(`" + strings.Join(tiers[:len(tiers)-1], "`, `") + "` or `" + tiers[len(tiers)-1] + "`)"; !strings.Contains(string(doc), want) {
-		t.Errorf("docs/entity-pages.md does not list the tiers: %s", want)
-	}
 	root := t.TempDir()
 	writeFile(t, root, "all.yaml", envFixture)
 	x := loadAll(root, nil, nil)
 	names := []string{"environment:default/prod-eu", "environment:default/odd", "component:default/a", "component:default/b", "component:default/c", "component:default/d"}
 	for match, want := range map[string][]string{
-		`{"tiers": ["production"]}`:                           {"environment:default/prod-eu", "component:default/a"},
-		`{"tiers": ["*"]}`:                                    {"environment:default/prod-eu", "component:default/a"},
-		`{"tiers": ["staging", "prod*"]}`:                     {"environment:default/prod-eu", "component:default/a"},
-		`{"tiers": ["development"]}`:                          nil,
-		`{"environments": ["prod-eu"]}`:                       {"component:default/a"},
-		`{"environments": ["environment:default/o*"]}`:        {"component:default/b"},
-		`{"kinds": ["component"], "not": [{"tiers": ["*"]}]}`: {"component:default/b", "component:default/c", "component:default/d"},
+		`{"tiers": ["production"]}`:                                    {"environment:default/prod-eu", "component:default/a"},
+		`{"tiers": ["staging", "production"]}`:                         {"environment:default/prod-eu", "component:default/a"},
+		`{"tiers": ["development"]}`:                                   nil,
+		`{"environments": ["prod-eu"]}`:                                {"component:default/a"},
+		`{"environments": ["environment:default/odd"]}`:                {"component:default/b"},
+		`{"kinds": ["component"], "not": [{"tiers": ["production"]}]}`: {"component:default/b", "component:default/c", "component:default/d"},
 	} {
 		cfg, err := parseConfig([]byte(`{"entityPage": {"tones": [{"name": "t", "tone": "danger", "match": ` + match + `}]}}`))
 		if err != nil {
@@ -549,7 +547,7 @@ func TestLayoutMatchTiers(t *testing.T) {
 			if e == nil {
 				t.Fatalf("fixture: %s", n)
 			}
-			if toneFor(cfg.Tones, e) != nil {
+			if toneFor(cfg.Tones, selectionOf(e)) != nil {
 				got = append(got, n)
 			}
 		}
@@ -558,12 +556,56 @@ func TestLayoutMatchTiers(t *testing.T) {
 		}
 	}
 	for match, want := range map[string]string{
-		`{"tiers": ["prod"]}`:            `invalid entityPage tone t.match.tiers: "prod" is not one of production, staging, testing, development, other`,
-		`{"not": [{"tiers": ["live"]}]}`: `invalid entityPage tone t.match.not[0].tiers: "live" is not one of`,
+		`{"tiers": ["prod"]}`:            `invalid entityPage tone t.match.tiers[0]: value must be one of 'production', 'staging'`,
+		`{"not": [{"tiers": ["live"]}]}`: `invalid entityPage tone t.match.not[0].tiers[0]`,
 	} {
 		_, err := parseConfig([]byte(`{"entityPage": {"tones": [{"name": "t", "tone": "danger", "match": ` + match + `}]}}`))
 		if err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%s: %v", match, err)
+		}
+	}
+}
+
+// A layout's match is for the user looking: me and my-groups are theirs,
+// and problems are those the catalog has found with the entity.
+func TestLayoutMatchViewer(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, root, "all.yaml", relFixture)
+	x := loadAll(root, nil, nil)
+	payments, ledger := x.get("component:default/payments"), x.get("component:default/ledger")
+	if payments == nil || ledger == nil {
+		t.Fatal("fixture")
+	}
+	alice := &entitymatch.Identity{Ref: "user:default/alice", Groups: []string{"group:default/team-a"}}
+	for name, tt := range map[string]struct {
+		match          entitymatch.Match
+		who            *entitymatch.Identity
+		payments, ledg bool
+	}{
+		"my-groups":       {entitymatch.Match{Owners: []string{"my-groups"}}, alice, true, false},
+		"me":              {entitymatch.Match{Owners: []string{"me"}}, alice, false, true},
+		"no user":         {entitymatch.Match{Owners: []string{"my-groups"}}, nil, false, false},
+		"not my-groups":   {entitymatch.Match{Not: []entitymatch.Match{{Owners: []string{"my-groups"}}}}, alice, false, true},
+		"no problems":     {entitymatch.Match{Problems: "none"}, nil, true, true},
+	} {
+		for e, want := range map[*Entity]bool{payments: tt.payments, ledger: tt.ledg} {
+			who := tt.who
+			sel := selection{entity: e.forMatch(nil), who: func(*entitymatch.Match) *entitymatch.Identity { return who }}
+			if got := sel.selects(&tt.match); got != want {
+				t.Errorf("%s: %s %v", name, e.Ref(), got)
+			}
+		}
+	}
+	// Problems are counted for the entity they are about.
+	ps := []Problem{{Entity: payments.Ref(), Severity: "warning"}, {Entity: ledger.Ref(), Severity: "error"}}
+	none, noErrors := entitymatch.Match{Problems: "none"}, entitymatch.Match{Problems: "no-errors"}
+	for _, e := range []struct {
+		e              *Entity
+		none, noErrors bool
+	}{{payments, false, true}, {ledger, false, false}, {x.get("resource:default/pg"), true, true}} {
+		sel := selection{entity: e.e.forMatch(ps)}
+		if sel.selects(&none) != e.none || sel.selects(&noErrors) != e.noErrors {
+			t.Errorf("problems of %s: none %v, no-errors %v", e.e.Ref(), sel.selects(&none), sel.selects(&noErrors))
 		}
 	}
 }

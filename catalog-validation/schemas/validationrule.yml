@@ -24,35 +24,24 @@ properties:
     x-inverse-relation: ownerOf
   match:
     description: >
-      The entities it checks: every field given must hold, a field holding
-      when any of its values does.
-    type: object
-    additionalProperties: false
+      The entities it checks, an entity selector (kigumi's
+      docs/catalog-entities.md, "Entity selectors"), with `kinds` required.
+      `me` and `my-groups`, `tiers` and `problems` are not allowed: a rule is
+      checked for no user and the validator does not know an entity's tier
+      (the expression can call `tier`) or its problems. A rule in a namespace
+      that is not global checks that namespace only, whatever `namespaces`
+      says.
+    $ref: https://kigumi.sadman.xyz/schemas/catalog/selector.yml
     required: [kinds]
     properties:
       kinds:
         description: >
-          Kinds, as kind refs: `component`, `environment`, or another
-          group's with its group, such as `webhook.notify.kigumi`.
+          Kinds, as lowercase kind refs: `component`, `environment`, or
+          another group's with its group, such as `webhook.notify.kigumi`.
         type: array
         minItems: 1
         maxItems: 20
         items: { type: string, pattern: "^[a-z][a-z0-9]*(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$" }
-      types:
-        description: Values of `spec.type`, in any case; `*` stands for any run of characters, such as `service*`.
-        type: array
-        minItems: 1
-        items: { type: string, minLength: 1 }
-      namespaces:
-        description: Namespaces, within those the rule applies to; `*` stands for any run of characters, such as `team-*`.
-        type: array
-        minItems: 1
-        items: { type: string, minLength: 1 }
-      labels:
-        description: Labels the entity must have, each value a pattern where `*` stands for any run of characters, `"*"` for any value.
-        type: object
-        minProperties: 1
-        additionalProperties: { type: string }
   severity:
     description: "`error`, the default, fails kigumi catalog validate; `warning` only shows."
     enum: [error, warning]

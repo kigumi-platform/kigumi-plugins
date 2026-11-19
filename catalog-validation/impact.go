@@ -31,8 +31,8 @@ var severityRank = map[string]int{"": 0, "warning": 1, "error": 2}
 // whoever reads the pipeline's log. nil when it fails nothing new.
 func (s *server) impact(ctx context.Context, v *validation, old, r *rule, inChange map[string]bool) *problem {
 	merged := &validation{cfg: v.cfg, batch: v.batch, envs: v.envs, envsComplete: v.envsComplete}
-	outcome := func(r *rule, e *entity, kref string) string {
-		if r == nil || !r.applies(e, kref, merged.global(r)) {
+	outcome := func(r *rule, e *entity) string {
+		if r == nil || !r.applies(e, merged.global(r)) {
 			return ""
 		}
 		if ok, err := r.check(e, merged.envTier); err == nil && ok {
@@ -54,8 +54,7 @@ func (s *server) impact(ctx context.Context, v *validation, old, r *rule, inChan
 				return
 			}
 			tried++
-			kref := e.kindRef()
-			if now := outcome(r, e, kref); severityRank[now] > severityRank[outcome(old, e, kref)] {
+			if now := outcome(r, e); severityRank[now] > severityRank[outcome(old, e)] {
 				bySeverity[now]++
 				byNamespace[e.Metadata.Namespace]++
 			}

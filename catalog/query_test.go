@@ -1,8 +1,10 @@
 package main
 
 import (
+	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"net/http/httptest"
@@ -11,6 +13,7 @@ import (
 	"time"
 
 	golangjwt "github.com/golang-jwt/jwt/v5"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/entitymatch"
 )
 
 // searchFixture is a small organization: people, a group tree, a system, an
@@ -595,4 +598,33 @@ func forge(t *testing.T, f *fakeCore, sub string) string {
 		t.Fatal(err)
 	}
 	return out
+}
+
+// Entity pages and extensions match me and my-groups for the user looking,
+// told by the verified token alone, as the query does.
+func TestSelectionViewerIsVerified(t *testing.T) {
+	s, f := authzServer(t, searchFixture, "")
+	x := s.index()
+	solo, pay := x.get("component:default/solo"), x.get("component:default/pay")
+	if solo == nil || pay == nil {
+		t.Fatal("fixture")
+	}
+	forged := "h." + base64.RawURLEncoding.EncodeToString([]byte(`{"sub":"user:default/asmith"}`)) + ".s"
+	me, mine := entitymatch.Match{Owners: []string{"me"}}, entitymatch.Match{Owners: []string{"my-groups"}}
+	for name, c := range map[string]struct {
+		token    string
+		me, mine bool
+	}{
+		"signed": {f.token("user:default/asmith", false), true, true},
+		"forged": {forged, false, false},
+		"guest":  {f.token("user:default/asmith", true), false, false},
+		"none":   {"", false, false},
+	} {
+		if got := s.selection(context.Background(), c.token, solo).selects(&me); got != c.me {
+			t.Errorf("%s: me selects solo: %v", name, got)
+		}
+		if got := s.selection(context.Background(), c.token, pay).selects(&mine); got != c.mine {
+			t.Errorf("%s: my-groups selects pay: %v", name, got)
+		}
+	}
 }

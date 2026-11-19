@@ -176,7 +176,7 @@ func TestExtensionMatch(t *testing.T) {
 		{"not, any entry", extensionMatch{Not: []extensionMatch{{Types: []string{"website"}}, {Annotations: map[string]string{"tier": "1"}}}}, false},
 	} {
 		x := &extension{Match: tt.m}
-		if got := x.matches(e); got != tt.want {
+		if got := x.matches(selectionOf(e)); got != tt.want {
 			t.Errorf("%s: %v", tt.name, got)
 		}
 	}
