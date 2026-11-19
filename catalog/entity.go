@@ -6,6 +6,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/entitymatch"
 	catalogspec "kigumi.sadman.xyz/kigumi/spec/catalog"
 )
 
@@ -32,6 +33,28 @@ type Entity struct {
 	// tier is an Environment's own tier, or that of the Environment it is
 	// in; "" when it has none that is one of the contract's.
 	tier string
+	// ref, search and sel are made when the index is built (prepare): the
+	// ref, the text a search looks in, and the entity as a selector looks
+	// at it.
+	ref    string
+	search searchText
+	sel    entitymatch.Entity
+}
+
+// key is the entity's ref, as Ref answers it.
+func (e *Entity) key() string {
+	if e.ref != "" {
+		return e.ref
+	}
+	return e.Ref()
+}
+
+// prepare makes what searches and selectors read, once the entity's
+// relations and tier are known.
+func (e *Entity) prepare() {
+	e.ref = e.Ref()
+	e.search = newSearchText(e)
+	e.sel = matchEntity(e)
 }
 
 type Metadata struct {

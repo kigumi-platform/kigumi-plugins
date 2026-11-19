@@ -1,0 +1,282 @@
+package main
+
+import (
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"slices"
+	"sort"
+	"strings"
+	"unicode"
+
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/entitymatch"
+)
+
+// searchText is the text of an entity that a search looks in, lowercased
+// once when the index is built.
+type searchText struct {
+	ref, name, title, description, display, email string
+}
+
+func newSearchText(e *Entity) searchText {
+	p, _ := e.Spec["profile"].(map[string]any)
+	display, _ := p["displayName"].(string)
+	return searchText{
+		ref: strings.ToLower(e.Ref()), name: strings.ToLower(e.Metadata.Name), title: strings.ToLower(e.Metadata.Title),
+		description: strings.ToLower(e.Metadata.Description), display: strings.ToLower(display), email: strings.ToLower(profileEmail(e)),
+	}
+}
+
+// text is the entity's search text; an entity the index did not prepare
+// (a test's) has it made on the spot.
+func (e *Entity) text() searchText {
+	if e.search.ref == "" {
+		return newSearchText(e)
+	}
+	return e.search
+}
+
+// Ranks of one word of a search, best first.
+const (
+	rankExact = iota // the entity's ref or name
+	rankName         // starts its name
+	rankTitle        // starts a word of its title or display name
+	rankOther        // anywhere in its name, title, description, display name or email
+)
+
+// tokens splits a search text into the lowercase words that must all match.
+func tokens(q string) []string { return strings.Fields(strings.ToLower(q)) }
+
+// rank reports whether every word is in the entity's text and how well: the
+// ranks of the words, added up, lower being better.
+func (t *searchText) rank(words []string) (int, bool) {
+	total := 0
+	for _, w := range words {
+		r, ok := t.rankWord(w)
+		if !ok {
+			return 0, false
+		}
+		total += r
+	}
+	return total, true
+}
+
+func (t *searchText) rankWord(w string) (int, bool) {
+	switch {
+	case w == t.ref || w == t.name:
+		return rankExact, true
+	case strings.HasPrefix(t.name, w):
+		return rankName, true
+	case wordPrefix(t.title, w) || wordPrefix(t.display, w):
+		return rankTitle, true
+	}
+	for _, s := range [...]string{t.name, t.title, t.description, t.display, t.email} {
+		if strings.Contains(s, w) {
+			return rankOther, true
+		}
+	}
+	return 0, false
+}
+
+// wordPrefix reports whether a word of s, a run of letters and digits,
+// starts with prefix.
+func wordPrefix(s, prefix string) bool {
+	prev := true // a word may start at the beginning
+	for i, r := range s {
+		if prev && isWordRune(r) && strings.HasPrefix(s[i:], prefix) {
+			return true
+		}
+		prev = !isWordRune(r)
+	}
+	return false
+}
+
+func isWordRune(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }
+
+// hit is an entity a search found: its rank and where it is in the index,
+// which is its place among those of the same rank.
+type hit struct{ rank, at int }
+
+func (h hit) before(o hit) bool { return h.rank < o.rank || h.rank == o.rank && h.at < o.at }
+
+// problemCounts are how many problems each entity has, by ref: all of them
+// and those of severity error.
+type problemCounts map[string][2]int
+
+// matchEntity is e as a selector looks at it, with what the catalog knows
+// of it that its JSON does not say. Its kind is the kind ref, with no
+// apiVersion, which says the same and costs a search no allocation.
+func matchEntity(e *Entity) entitymatch.Entity {
+	me := entitymatch.Entity{
+		Kind: e.KindRef(), Namespace: e.Metadata.Namespace, Name: e.Metadata.Name,
+		Type: specString(e, "type"), Lifecycle: specString(e, "lifecycle"),
+		Tags: e.Metadata.Tags, Labels: e.Metadata.Labels, Annotations: e.Metadata.Annotations,
+		Spec: e.Spec, Tier: e.tier, TierKnown: true,
+	}
+	for _, r := range e.Relations {
+		me.Relations = append(me.Relations, entitymatch.Relation{Type: r.Type, Target: r.TargetRef})
+	}
+	return me
+}
+
+// metadataMap is the metadata a selector's fields read by path.
+func metadataMap(e *Entity) map[string]any {
+	strs := func(m map[string]string) map[string]any {
+		out := make(map[string]any, len(m))
+		for k, v := range m {
+			out[k] = v
+		}
+		return out
+	}
+	m := map[string]any{"name": e.Metadata.Name, "namespace": e.Metadata.Namespace,
+		"labels": strs(e.Metadata.Labels), "annotations": strs(e.Metadata.Annotations)}
+	if e.Metadata.Title != "" {
+		m["title"] = e.Metadata.Title
+	}
+	if e.Metadata.Description != "" {
+		m["description"] = e.Metadata.Description
+	}
+	return m
+}
+
+// readsMetadata reports whether m, or an entry of its not, reads the
+// metadata by path.
+func readsMetadata(m *entitymatch.Match) bool {
+	return len(m.Fields) > 0 || slices.ContainsFunc(m.Not, func(n entitymatch.Match) bool { return len(n.Fields) > 0 })
+}
+
+// resolveKinds makes the kinds of m, and of its not entries, kind refs, as
+// the catalog resolves a kind as written; one it does not load, or that is
+// of several groups, selects nothing. It leaves m's own lists alone.
+func (x *index) resolveKinds(m entitymatch.Match) entitymatch.Match {
+	m.Kinds = x.kindRefs(m.Kinds)
+	if len(m.Not) > 0 {
+		m.Not = slices.Clone(m.Not)
+		for i := range m.Not {
+			m.Not[i].Kinds = x.kindRefs(m.Not[i].Kinds)
+		}
+	}
+	return m
+}
+
+func (x *index) kindRefs(kinds []string) []string {
+	if len(kinds) == 0 {
+		return kinds
+	}
+	out := make([]string, len(kinds))
+	for i, k := range kinds {
+		out[i] = x.filterKind(k)
+	}
+	return out
+}
+
+// search finds the entities that m, resolved by resolveKinds, selects for
+// who, which have every word of a search, in the order a page shows them:
+// best first, then as the index has them. Without words that is the index's
+// order. counts are the problems of the entities.
+func (x *index) search(m *entitymatch.Match, who *entitymatch.Identity, words []string, counts problemCounts) []hit {
+	meta := readsMetadata(m)
+	var hits []hit
+	for at, e := range x.entities {
+		me := e.sel
+		if me.Name == "" { // not prepared
+			me = matchEntity(e)
+		}
+		c := counts[e.key()]
+		me.Problems, me.ErrorProblems, me.ProblemsKnown = c[0], c[1], true
+		if meta {
+			me.Metadata = metadataMap(e)
+		}
+		if !m.MatchesFor(me, who) {
+			continue
+		}
+		rank := 0
+		if len(words) > 0 {
+			t := e.text()
+			var ok bool
+			if rank, ok = t.rank(words); !ok {
+				continue
+			}
+		}
+		hits = append(hits, hit{rank, at})
+	}
+	if len(words) > 0 {
+		sort.Slice(hits, func(i, j int) bool { return hits[i].before(hits[j]) })
+	}
+	return hits
+}
+
+// whoIs is the user a selector is applied for, from their entity: the ref
+// of the user, the groups they are a direct member of, and each group's
+// parents through childOf, as permission-rbac reads them.
+func (x *index) whoIs(ref string) *entitymatch.Identity {
+	who := &entitymatch.Identity{Ref: ref}
+	if u := x.get(strings.ToLower(ref)); u != nil {
+		for _, r := range u.Relations {
+			if r.Type == "memberOf" && strings.HasPrefix(r.TargetRef, "group:") {
+				who.Groups = append(who.Groups, r.TargetRef)
+			}
+		}
+	}
+	who.Parents = func(group string) []string {
+		var out []string
+		if g := x.get(group); g != nil {
+			for _, r := range g.Relations {
+				if r.Type == "childOf" && strings.HasPrefix(r.TargetRef, "group:") {
+					out = append(out, r.TargetRef)
+				}
+			}
+		}
+		return out
+	}
+	return who
+}
+
+// A cursor says where a search stopped: the last entity of the page, by
+// rank and place in the index and by ref, which finds it if the index
+// changed, and which search it is for. Opaque to callers.
+type cursor struct {
+	Bound string `json:"b"`
+	Rank  int    `json:"r"`
+	At    int    `json:"i"`
+	Ref   string `json:"e"`
+}
+
+var errBadCursor = errors.New("not a cursor of this search: ask for the first page again")
+
+// bind is what a cursor is bound to: the selector, as it is written
+// (canonically), and the words of the search text.
+func bind(m entitymatch.Match, words []string) string {
+	b, _ := json.Marshal(m)
+	sum := sha256.Sum256(append(b, "\x00"+strings.Join(words, " ")...))
+	return hex.EncodeToString(sum[:12])
+}
+
+func (c cursor) encode() string {
+	b, _ := json.Marshal(c)
+	return base64.RawURLEncoding.EncodeToString(b)
+}
+
+func decodeCursor(s, bound string) (cursor, error) {
+	var c cursor
+	b, err := base64.RawURLEncoding.DecodeString(s)
+	if err != nil || json.Unmarshal(b, &c) != nil || c.Bound != bound {
+		return cursor{}, errBadCursor
+	}
+	return c, nil
+}
+
+// after is where in hits a page after c starts.
+func (x *index) after(hits []hit, c cursor) int {
+	at := c.At
+	if at < 0 || at >= len(x.entities) || x.entities[at].Ref() != c.Ref {
+		// The index changed since: the entity may be elsewhere now.
+		if i := slices.IndexFunc(x.entities, func(e *Entity) bool { return e.Ref() == c.Ref }); i >= 0 {
+			at = i
+		}
+	}
+	last := hit{c.Rank, at}
+	return sort.Search(len(hits), func(i int) bool { return last.before(hits[i]) })
+}

@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/identity"
 	catalogspec "kigumi.sadman.xyz/kigumi/spec/catalog"
 	"net/http"
 	"slices"
@@ -77,6 +78,14 @@ type server struct {
 	sourceCore   string
 	sourceClient *http.Client
 
+	// verifier checks the identity token when a search needs to know who
+	// the user is; it is made for the core and name it was first needed with.
+	idMu         sync.Mutex
+	verifier     *identity.Verifier
+	verifierCore string
+	verifierName string
+	counts       atomic.Pointer[countsCache] // problems per entity (see query.go)
+
 	extensions extensionCache // catalog-entity-ui.v1 answers (see extensions.go)
 	presence   presenceCache  // catalog-entity-ui.v1 presence answers (see presence.go)
 
@@ -94,6 +103,7 @@ func newServer(token string) *server {
 	s.api.HandleFunc("GET /_kigumi/health", s.handleHealth)
 	s.api.HandleFunc("PUT /_kigumi/config", s.handleConfig)
 	s.api.HandleFunc("GET /_kigumi/cap/catalog.v1/entities", s.handleEntities)
+	s.api.HandleFunc("POST /_kigumi/cap/catalog.v1/entities/query", s.handleQuery)
 	s.api.HandleFunc("GET /_kigumi/cap/catalog.v1/entities/{kind}/{namespace}/{name}", s.handleEntity)
 	s.api.HandleFunc("GET /_kigumi/cap/catalog.v1/problems", s.handleProblems)
 	s.api.HandleFunc("POST /_kigumi/cap/catalog.v1/check", s.handleCheck)
@@ -101,6 +111,7 @@ func newServer(token string) *server {
 	s.api.HandleFunc("GET /_kigumi/cap/catalog.v1/schema", s.handleSchema)
 	s.api.HandleFunc("GET /_kigumi/cap/picker.v1/pickers", s.handlePickers)
 	s.api.HandleFunc("GET /_kigumi/cap/picker.v1/pickers/{id}", s.handleSuggest)
+	s.api.HandleFunc("GET /_kigumi/cap/picker.v1/pickers/{id}/values", s.handleLookup)
 	s.api.HandleFunc("/_kigumi/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "not_found", "no such endpoint")
 	})

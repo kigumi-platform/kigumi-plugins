@@ -114,6 +114,11 @@ type Identity struct {
 	// Parents answers the parent groups of a group, those its childOf
 	// relations name, for groupDepth. Nil means there are none.
 	Parents func(groupRef string) []string
+
+	// mu and memo keep groups' answers, so a selector applied to many
+	// entities for one user finds the user's groups once per depth.
+	mu   sync.Mutex
+	memo map[int][]string
 }
 
 // FromJSON reads an entity as catalog.v1 answers it. It leaves Tier and the
@@ -229,6 +234,11 @@ func (m *Match) selectsAll() bool {
 	b, _ := json.Marshal(n)
 	return string(b) == "{}"
 }
+
+// UsesIdentity reports whether m, or an entry of its not, asks for me or
+// my-groups, so that a caller need find out who the user is only when it
+// matters.
+func (m *Match) UsesIdentity() bool { return m.usesIdentity() }
 
 // usesIdentity reports whether m, or an entry of its not, asks for me or
 // my-groups.
@@ -440,6 +450,20 @@ func (w *Identity) groups(depth int) []string {
 	if w == nil {
 		return nil
 	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if all, ok := w.memo[depth]; ok {
+		return all
+	}
+	all := w.walk(depth)
+	if w.memo == nil {
+		w.memo = map[int][]string{}
+	}
+	w.memo[depth] = all
+	return all
+}
+
+func (w *Identity) walk(depth int) []string {
 	var all, frontier []string
 	seen := map[string]bool{}
 	add := func(g string) {

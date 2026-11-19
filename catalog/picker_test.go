@@ -4,57 +4,48 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strings"
 	"testing"
+
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/entitymatch"
 )
 
-const pickerFixture = `apiVersion: kigumi/v1
-kind: User
-metadata: {name: asmith}
-spec: {profile: {displayName: Alice Smith, email: alice@corp.example}, memberOf: [team-a]}
----
-apiVersion: kigumi/v1
-kind: User
-metadata: {name: bob}
-spec: {profile: {displayName: Bob}, memberOf: [team-a]}
----
-apiVersion: kigumi/v1
-kind: Group
-metadata: {name: team-a, title: Team A}
-spec: {type: team, children: []}
----
-apiVersion: kigumi/v1
-kind: Group
-metadata: {name: team-b}
-spec: {type: team, children: []}
----
-apiVersion: kigumi/v1
-kind: Component
-metadata: {name: payments, tags: [java], labels: {tier: gold}}
-spec: {type: service, lifecycle: production, owner: team-a}
----
-apiVersion: kigumi/v1
-kind: Component
-metadata: {name: ledger, namespace: finance}
-spec: {type: library, lifecycle: experimental, owner: group:default/team-b}
-`
+const pickerFixture = searchFixture
 
-func suggest(t *testing.T, s *server, query string) (int, []map[string]string) {
+type pickerAnswer struct {
+	Items      []map[string]any
+	NextCursor string
+}
+
+// suggest asks the entity picker for suggestions as the user whose identity
+// is who[0], an opaque one by default.
+func suggest(t *testing.T, s *server, query string, who ...string) (int, []map[string]any) {
 	t.Helper()
-	rec := userCall(s, "/_kigumi/cap/picker.v1/pickers/entity"+query)
-	var out struct{ Items []map[string]string }
+	code, a := pick(t, s, query, who...)
+	return code, a.Items
+}
+
+func pick(t *testing.T, s *server, query string, who ...string) (int, pickerAnswer) {
+	t.Helper()
+	token := "tok.en.sig"
+	if len(who) > 0 {
+		token = who[0]
+	}
+	rec := call(s, "GET", "/_kigumi/cap/picker.v1/pickers/entity"+query, "", testToken, userHdr, token)
+	var out pickerAnswer
 	if rec.Code == 200 {
 		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
 			t.Fatal(err)
 		}
 	}
-	return rec.Code, out.Items
+	return rec.Code, out
 }
 
-func values(items []map[string]string) string {
+func values(items []map[string]any) string {
 	var v []string
 	for _, it := range items {
-		v = append(v, it["value"])
+		v = append(v, it["value"].(string))
 	}
 	return strings.Join(v, " ")
 }
@@ -71,8 +62,59 @@ func TestPickerList(t *testing.T) {
 			}
 		}
 	}
-	if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &out) != nil || len(out.Items) != 1 || out.Items[0].ID != "entity" || len(out.Items[0].Params) != 7 {
+	if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &out) != nil || len(out.Items) != 1 || out.Items[0].ID != "entity" {
 		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+	declared := map[string]bool{}
+	for _, p := range out.Items[0].Params {
+		declared[p.Name] = p.Multiple
+	}
+	// Every parameter the selector's query form has is declared, with
+	// multiple where a comma separates values.
+	full := entitymatch.Match{Kinds: []string{"a"}, Types: []string{"a"}, Lifecycles: []string{"a"}, Tiers: []string{"production"},
+		Namespaces: []string{"a"}, Names: []string{"a"}, Tags: []string{"a"}, Labels: map[string]string{"a": "b"},
+		Annotations: map[string]string{"a": "b"}, Owners: []string{"a"}, Systems: []string{"a"}, Environments: []string{"a"},
+		Relations: []entitymatch.RelationMatch{{Type: "a", Targets: []string{"b"}}}, Fields: map[string]string{"spec.a": "b"},
+		Problems: "none", GroupDepth: 1}
+	for name := range full.Params() {
+		if _, ok := declared[name]; !ok {
+			t.Errorf("the picker does not declare %s, which the selector's query form has", name)
+		}
+	}
+	if len(declared) != len(full.Params()) {
+		t.Errorf("declared %v, the selector's query form has %v", declared, full.Params())
+	}
+	for _, name := range []string{"kind", "owner", "tag", "relation"} {
+		if !declared[name] {
+			t.Errorf("%s should be multiple", name)
+		}
+	}
+	for _, name := range []string{"label", "problems", "groupDepth"} {
+		if declared[name] {
+			t.Errorf("%s should not be multiple", name)
+		}
+	}
+	// Each declared parameter is one the picker takes.
+	s2, _ := authzServer(t, pickerFixture, "")
+	for name := range declared {
+		v := "a"
+		switch name {
+		case "label", "annotation":
+			v = "a=b"
+		case "field":
+			v = "spec.a=b"
+		case "relation":
+			v = "hasMember:user:default/a"
+		case "tier":
+			v = "production"
+		case "problems":
+			v = "none"
+		case "groupDepth":
+			v = "1"
+		}
+		if code, _ := suggest(t, s2, "?"+name+"="+url.QueryEscape(v)); code != 200 {
+			t.Errorf("%s=%s: %d", name, v, code)
+		}
 	}
 }
 
@@ -82,13 +124,21 @@ func TestPickerSuggests(t *testing.T) {
 	for query, want := range map[string]string{
 		"?q=smith&kind=User":                          "user:default/asmith",
 		"?q=corp.example":                             "user:default/asmith",
-		"?kind=User,Group":                            "group:default/team-a group:default/team-b user:default/asmith",
-		"?kind=component&owner=team-a":                "component:default/payments",
-		"?owner=group:default/team-a,team-b":          "component:default/payments component:finance/ledger",
+		"?kind=User,Group&limit=50":                   "group:default/platform group:default/team-a group:default/team-b user:default/asmith",
+		"?kind=component&owner=team-a&q=pay":          "component:default/pay component:default/payments component:default/mypay",
+		"?owner=group:default/team-a,team-b&q=ledger": "component:finance/ledger",
 		"?namespace=finance":                          "component:finance/ledger",
-		"?type=SERVICE":                               "component:default/payments",
+		"?type=SERVICE&q=payments":                    "component:default/payments",
 		"?lifecycle=experimental,production&tag=java": "component:default/payments",
-		"?label=tier=gold":                            "component:default/payments",
+		"?label=tier=gold&label=team=a":               "component:default/payments",
+		"?label=tier=gold&label=team=b":               "",
+		"?tier=production&kind=component":             "component:default/payments",
+		"?system=billing":                             "component:default/payments",
+		"?environment=prod-eu":                        "component:default/payments",
+		"?field=spec.region=eu-*":                     "component:default/payments",
+		"?name=pay*&kind=component":                   "component:default/pay component:default/payments",
+		"?relation=hasMember:user:default/asmith":     "group:default/team-a",
+		"?problems=no-errors&q=broken":                "",
 		"?q=nothing-matches":                          "",
 	} {
 		code, items := suggest(t, s, query)
@@ -113,6 +163,160 @@ func TestPickerSuggests(t *testing.T) {
 	}
 }
 
+// With nothing typed the first suggestions are the catalog's, and pages follow
+// from one to the next; a search is best first.
+func TestPickerEmptyQueryAndPaging(t *testing.T) {
+	s, _ := authzServer(t, pickerFixture, "")
+	_, a := pick(t, s, "?limit=4")
+	if len(a.Items) != 4 || a.NextCursor == "" || values(a.Items) != "component:default/broken component:default/checkout component:default/mypay component:default/pay" {
+		t.Fatalf("empty q: %q %q", values(a.Items), a.NextCursor)
+	}
+	var all []string
+	cur := ""
+	for range 20 {
+		_, a := pick(t, s, "?limit=4&cursor="+url.QueryEscape(cur))
+		all = append(all, values(a.Items))
+		if cur = a.NextCursor; cur == "" {
+			break
+		}
+	}
+	_, every := pick(t, s, "?limit=50")
+	if strings.Join(all, " ") != values(every.Items) || len(every.Items) != 15 {
+		t.Errorf("paged %q\nall %q", strings.Join(all, " "), values(every.Items))
+	}
+	if _, a := pick(t, s, "?q=pay"); values(a.Items) != "component:default/pay component:default/payments component:default/checkout component:default/mypay component:finance/ledger" {
+		t.Errorf("best first: %s", values(a.Items))
+	}
+	for _, q := range []string{"?cursor=nope", "?q=pay&cursor=" + url.QueryEscape(a.NextCursor)} {
+		if code, _ := pick(t, s, q); code != 400 {
+			t.Errorf("%s: %d", q, code)
+		}
+	}
+}
+
+// A suggestion says what the entity is, where it is, and what of it a user
+// may know.
+func TestPickerSuggestionIsRich(t *testing.T) {
+	s, f := authzServer(t, pickerFixture, "")
+	_, items := suggest(t, s, "?q=payments&name=payments")
+	if len(items) != 1 {
+		t.Fatalf("%v", items)
+	}
+	b, _ := json.Marshal(items[0])
+	want := `{"badges":[{"label":"tier: production","tone":"info"},{"label":"production","tone":"ok"}],` +
+		`"description":"component:default/payments","detail":[{"label":"Owner","value":"Team A"},{"label":"System","value":"billing"},` +
+		`{"label":"Environment","value":"prod-eu"},{"label":"Description","value":"Card payments"}],"group":"Component",` +
+		`"href":"/catalog/component/default/payments","label":"Payments","value":"component:default/payments"}`
+	if string(b) != want {
+		t.Errorf("got  %s\nwant %s", b, want)
+	}
+	// The kind as written is the group, for any kind.
+	_, items = suggest(t, s, "?kind=user&q=bob")
+	if items[0]["group"] != "User" {
+		t.Errorf("%v", items[0])
+	}
+	// A page's link follows where the catalog is mounted.
+	rec := call(s, "GET", "/_kigumi/cap/picker.v1/pickers/entity?q=payments&name=payments", "", testToken, userHdr, "t", "X-Forwarded-Prefix", "/x/catalog")
+	if !strings.Contains(rec.Body.String(), `"/x/catalog/component/default/payments"`) {
+		t.Errorf("%s", rec.Body)
+	}
+	// What the user may not read is not named in what they see.
+	f.deny = denyRefs("group:default/team-a", "system:default/billing")
+	_, items = suggest(t, s, "?q=payments&name=payments")
+	b, _ = json.Marshal(items[0]["detail"])
+	if strings.Contains(string(b), "Team A") || strings.Contains(string(b), "billing") || !strings.Contains(string(b), "prod-eu") {
+		t.Errorf("detail %s", b)
+	}
+	// An entity with errors says how many.
+	f.deny = nil
+	_, items = suggest(t, s, "?q=broken")
+	if items[0]["problems"] != float64(1) {
+		t.Errorf("problems: %v", items[0])
+	}
+	if _, items = suggest(t, s, "?q=payments&name=payments"); items[0]["problems"] != nil {
+		t.Errorf("no errors, no count: %v", items[0])
+	}
+}
+
+func lookup(s *server, values ...string) (int, []map[string]any) {
+	q := url.Values{"value": values}
+	rec := userCall(s, "/_kigumi/cap/picker.v1/pickers/entity/values?"+q.Encode())
+	var out struct{ Items []map[string]any }
+	json.Unmarshal(rec.Body.Bytes(), &out)
+	return rec.Code, out.Items
+}
+
+// Values are named in the order given. One that is missing, and one the user
+// may not read, are answered the same.
+func TestPickerLookup(t *testing.T) {
+	s, f := authzServer(t, pickerFixture, "")
+	f.deny = denyRefs("user:default/bob")
+	code, items := lookup(s, "user:default/asmith", "user:default/bob", "user:default/nobody", "group:default/team-a", "component:finance/ledger", "not a ref", "group:team-a")
+	if code != 200 || len(items) != 7 {
+		t.Fatalf("%d %v", code, items)
+	}
+	b, _ := json.Marshal(items)
+	for i, want := range []string{
+		`"value":"user:default/asmith"`, `{"missing":true,"value":"user:default/bob"}`, `{"missing":true,"value":"user:default/nobody"}`,
+		`"value":"group:default/team-a"`, `"value":"component:finance/ledger"`, `{"missing":true,"value":"not a ref"}`, `"value":"group:default/team-a"`,
+	} {
+		if got, _ := json.Marshal(items[i]); !strings.Contains(string(got), want) {
+			t.Errorf("%d: %s, want %s", i, got, want)
+		}
+	}
+	if items[0]["label"] != "Alice Smith" || items[3]["label"] != "Team A" || items[0]["group"] != "User" {
+		t.Errorf("%s", b)
+	}
+	// The same, byte for byte, apart from the value, so nothing tells them apart.
+	hidden, _ := json.Marshal(items[1])
+	gone, _ := json.Marshal(items[2])
+	if strings.ReplaceAll(string(hidden), "bob", "nobody") != string(gone) {
+		t.Errorf("%s and %s differ", hidden, gone)
+	}
+	// Every unreadable and every missing value: nothing.
+	f.deny = func(map[string]any) bool { return true }
+	_, items = lookup(s, "user:default/asmith", "user:default/nobody")
+	if len(items) != 2 || items[0]["missing"] != true || items[1]["missing"] != true || items[0]["label"] != nil {
+		t.Errorf("%v", items)
+	}
+}
+
+func TestPickerLookupErrors(t *testing.T) {
+	s, f := authzServer(t, pickerFixture, "")
+	many := make([]string, 51)
+	for i := range many {
+		many[i] = fmt.Sprintf("user:default/u%d", i)
+	}
+	if code, _ := lookup(s); code != 400 {
+		t.Errorf("none: %d", code)
+	}
+	if code, _ := lookup(s, many...); code != 400 {
+		t.Errorf("51: %d", code)
+	}
+	if code, items := lookup(s, many[:50]...); code != 200 || len(items) != 50 {
+		t.Errorf("50: %d", code)
+	}
+	if code, _ := lookup(s, strings.Repeat("x", 513)); code != 400 {
+		t.Errorf("long: %d", code)
+	}
+	if code, _ := lookup(s, ""); code != 400 {
+		t.Errorf("empty: %d", code)
+	}
+	if rec := userCall(s, "/_kigumi/cap/picker.v1/pickers/repos/values?value=a"); rec.Code != 404 {
+		t.Errorf("no picker: %d", rec.Code)
+	}
+	if rec := call(s, "GET", "/_kigumi/cap/picker.v1/pickers/entity/values?value=user:default/asmith", "", testToken); rec.Code != 401 {
+		t.Errorf("no user: %d", rec.Code)
+	}
+	// Down is down, for what exists and what does not.
+	f.status = 503
+	for _, v := range []string{"user:default/asmith", "user:default/nobody"} {
+		if code, _ := lookup(s, v); code != 503 {
+			t.Errorf("%s: %d", v, code)
+		}
+	}
+}
+
 func TestPickerChecksOnlyWhatItShows(t *testing.T) {
 	var doc strings.Builder
 	for i := range 250 {
@@ -130,13 +334,21 @@ func TestPickerChecksOnlyWhatItShows(t *testing.T) {
 func TestPickerErrors(t *testing.T) {
 	s, f := authzServer(t, pickerFixture, "")
 	for query, want := range map[string]int{
-		"/entity?limit=0":                       400,
-		"/entity?limit=51":                      400,
-		"/entity?color=red":                     400,
-		"/entity?label=tier":                    400,
-		"/entity?owner=a:b:c":                   400,
-		"/entity?q=" + strings.Repeat("x", 257): 400,
-		"/repos":                                404,
+		"/entity?limit=0":                             400,
+		"/entity?limit=51":                            400,
+		"/entity?color=red":                           400,
+		"/entity?label=tier":                          400,
+		"/entity?label=a=b&label=a=c":                 400,
+		"/entity?owner=a:b:c":                         400,
+		"/entity?tier=prod":                           400,
+		"/entity?groupDepth=9":                        400,
+		"/entity?groupDepth=x":                        400,
+		"/entity?problems=some":                       400,
+		"/entity?relation=hasMember":                  400,
+		"/entity?field=status.x=1":                    400,
+		"/entity?q=" + strings.Repeat("x", 257):       400,
+		"/entity?cursor=" + strings.Repeat("x", 1025): 400,
+		"/repos": 404,
 	} {
 		if rec := userCall(s, "/_kigumi/cap/picker.v1/pickers"+query); rec.Code != want {
 			t.Errorf("%.40s: %d %s", query, rec.Code, rec.Body)

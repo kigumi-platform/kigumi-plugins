@@ -1,6 +1,9 @@
 package main
 
 import (
+	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -10,6 +13,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	golangjwt "github.com/golang-jwt/jwt/v5"
 )
 
 const authzFixture = `apiVersion: kigumi/v1
@@ -49,11 +54,33 @@ type fakeCore struct {
 	badToken bool
 	raw      int    // answers with this status and body verbatim when set
 	hook     func() // runs at the start of every request, before it is answered
+
+	// key signs the identities of tokens, which core's keys (jwks) verify.
+	key  ed25519.PrivateKey
+	jwks map[string]any
+}
+
+// token is the identity core would send for sub, signed for the catalog.
+func (f *fakeCore) token(sub string, guest bool) string {
+	claims := golangjwt.MapClaims{"iss": "kigumi", "aud": "catalog", "sub": sub, "guest": guest, "exp": time.Now().Add(2 * time.Minute).Unix()}
+	tok := golangjwt.NewWithClaims(golangjwt.SigningMethodEdDSA, claims)
+	tok.Header["kid"] = "k1"
+	out, err := tok.SignedString(f.key)
+	if err != nil {
+		panic(err)
+	}
+	return out
 }
 
 func newFakeCore(t *testing.T) *fakeCore {
 	t.Helper()
 	f := &fakeCore{}
+	pub, key, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.key = key
+	f.jwks = map[string]any{"keys": []map[string]string{{"kty": "OKP", "crv": "Ed25519", "kid": "k1", "x": base64.RawURLEncoding.EncodeToString(pub)}}}
 	f.srv = httptest.NewServer(http.HandlerFunc(f.handle))
 	t.Cleanup(f.srv.Close)
 	return f
@@ -65,6 +92,10 @@ func (f *fakeCore) handle(w http.ResponseWriter, r *http.Request) {
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if r.URL.Path == "/_kigumi/jwks" {
+		json.NewEncoder(w).Encode(f.jwks)
+		return
+	}
 	if r.URL.Path != "/_kigumi/cap/permission.v1/authorize" || r.Method != "POST" {
 		http.NotFound(w, r)
 		return

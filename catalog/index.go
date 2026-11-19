@@ -100,6 +100,9 @@ func buildIndex(ents []*Entity, probs []Problem) *index {
 	for _, e := range x.entities {
 		e.tier = x.tierOf(e)
 	}
+	for _, e := range x.entities {
+		e.prepare()
+	}
 	// A problem at the place an entity was loaded from is about it.
 	from := map[string]string{}
 	for _, e := range x.entities {
@@ -189,18 +192,20 @@ type Filter struct {
 	Lifecycle   string      // case-insensitive match on spec.lifecycle
 	Tag         string      // one of metadata.tags (exact)
 	Labels      [][2]string // key, value pairs; all must match
-	Q           string      // case-insensitive substring of name, title or description
+	Q           string      // words that all must be in name, title or description (see textMatches); results are ranked
 	Email       string      // case-insensitive match on spec.profile.email
 	Annotations [][2]string // key, value pairs (exact); all must match
 	// AnnotationKeys are annotations the entity must have, with any value.
 	AnnotationKeys []string
 }
 
-// query returns the matching entities in index order.
+// query returns the matching entities in index order, or best first with
+// a search text (Q), ties in index order.
 func (x *index) query(f Filter) []*Entity {
-	q := strings.ToLower(f.Q)
+	words := tokens(f.Q)
 	f.Kind = x.filterKind(f.Kind)
 	out := []*Entity{}
+	var ranks []int
 	for _, e := range x.entities {
 		if f.Kind != "" && e.KindRef() != f.Kind {
 			continue
@@ -229,10 +234,27 @@ func (x *index) query(f Filter) []*Entity {
 		if f.Email != "" && !strings.EqualFold(profileEmail(e), f.Email) {
 			continue
 		}
-		if q != "" && !textMatches(e, q) {
-			continue
+		if len(words) > 0 {
+			t := e.text()
+			rank, ok := t.rank(words)
+			if !ok {
+				continue
+			}
+			ranks = append(ranks, rank)
 		}
 		out = append(out, e)
+	}
+	if len(ranks) > 0 {
+		order := make([]int, len(out))
+		for i := range order {
+			order[i] = i
+		}
+		sort.SliceStable(order, func(i, j int) bool { return ranks[order[i]] < ranks[order[j]] })
+		ranked := make([]*Entity, len(out))
+		for i, at := range order {
+			ranked[i] = out[at]
+		}
+		out = ranked
 	}
 	return out
 }
@@ -261,21 +283,16 @@ func specString(e *Entity, key string) string {
 	return s
 }
 
-// profileEmail returns spec.profile.email, or "" when absent or not a string.
-// textMatches reports whether lowercase q is in e's name, title or
-// description, or its spec.profile displayName or email (Users and Groups),
-// ignoring case.
+// textMatches reports whether every word of q, split on spaces, is in e's
+// name, title or description, or its spec.profile displayName or email
+// (Users and Groups), ignoring case.
 func textMatches(e *Entity, q string) bool {
-	p, _ := e.Spec["profile"].(map[string]any)
-	name, _ := p["displayName"].(string)
-	for _, s := range []string{e.Metadata.Name, e.Metadata.Title, e.Metadata.Description, name, profileEmail(e)} {
-		if strings.Contains(strings.ToLower(s), q) {
-			return true
-		}
-	}
-	return false
+	t := e.text()
+	_, ok := t.rank(tokens(q))
+	return ok
 }
 
+// profileEmail returns spec.profile.email, or "" when absent or not a string.
 func profileEmail(e *Entity) string {
 	p, _ := e.Spec["profile"].(map[string]any)
 	s, _ := p["email"].(string)
