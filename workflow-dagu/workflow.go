@@ -697,8 +697,7 @@ type extension struct {
 // matches is the catalog's rule for what an extension applies to; a match
 // with a bad not selects nothing, as the catalog ignores the extension.
 func (x *extension) matches(e *entity) bool {
-	t, _ := e.Spec["type"].(string)
-	return x.Match.Check() == nil && x.Match.Matches(entitymatch.Entity{APIVersion: e.APIVersion, Kind: e.Kind, Type: t, Annotations: e.Metadata.Annotations})
+	return x.Match.Check() == nil && x.Match.Matches(e.ForMatch())
 }
 
 // dagu calls Dagu with the configured key, read on each call so it can be

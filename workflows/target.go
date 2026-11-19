@@ -34,8 +34,7 @@ func (t *target) title() string {
 
 // matches is the catalog's rule for what an extension applies to.
 func matches(m *entitymatch.Match, t *target) bool {
-	ty, _ := t.Spec["type"].(string)
-	return m.Matches(entitymatch.Entity{APIVersion: t.APIVersion, Kind: t.Kind, Type: ty, Annotations: t.Metadata.Annotations})
+	return m.Matches(t.ForMatch())
 }
 
 // appliesTo says e names t in spec.targets. A Workflow that does not, or

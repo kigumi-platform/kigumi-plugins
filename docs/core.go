@@ -92,13 +92,29 @@ type entity struct {
 		Namespace   string            `json:"namespace"`
 		Title       string            `json:"title"`
 		Description string            `json:"description"`
+		Labels      map[string]string `json:"labels"`
 		Annotations map[string]string `json:"annotations"`
+		Tags        []string          `json:"tags"`
 	} `json:"metadata"`
 	Spec      map[string]any `json:"spec"`
 	Relations []struct {
 		Type      string `json:"type"`
 		TargetRef string `json:"targetRef"`
 	} `json:"relations"`
+}
+
+// forMatch is e as an entity selector looks at it.
+func (e *entity) forMatch() entitymatch.Entity {
+	m := entitymatch.Entity{
+		APIVersion: e.APIVersion, Kind: e.Kind, Namespace: e.Metadata.Namespace, Name: e.Metadata.Name,
+		Type: e.spec("type"), Lifecycle: e.spec("lifecycle"), Tags: e.Metadata.Tags, Labels: e.Metadata.Labels,
+		Annotations: e.Metadata.Annotations, Spec: e.Spec,
+		Metadata: map[string]any{"name": e.Metadata.Name, "namespace": e.Metadata.Namespace, "title": e.Metadata.Title, "description": e.Metadata.Description},
+	}
+	for _, r := range e.Relations {
+		m.Relations = append(m.Relations, entitymatch.Relation{Type: r.Type, Target: r.TargetRef})
+	}
+	return m
 }
 
 func (e *entity) ref() string {

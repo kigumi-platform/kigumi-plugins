@@ -44,7 +44,7 @@ const docKind = "Documentation"
 
 // matches is the catalog's rule for what an extension applies to.
 func matches(m *entitymatch.Match, e *entity) bool {
-	return m.Matches(entitymatch.Entity{APIVersion: e.APIVersion, Kind: e.Kind, Type: e.spec("type"), Annotations: e.Metadata.Annotations})
+	return m.Matches(e.forMatch())
 }
 
 // settings is what the current config makes.

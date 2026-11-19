@@ -20,7 +20,6 @@ import (
 	"unicode/utf8"
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/authz"
-	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/entitymatch"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/workflowruns"
 )
 
@@ -389,11 +388,7 @@ func (s *server) require(w http.ResponseWriter, r *http.Request, sc *runScope, n
 // component would show that component's runs.
 func (sc *runScope) query(engine string) (q url.Values, ok bool, err error) {
 	c, e := sc.cfg, sc.e
-	var t string
-	if v, isString := e.Spec["type"].(string); isString {
-		t = v
-	}
-	if !c.match.Matches(entitymatch.Entity{APIVersion: e.APIVersion, Kind: e.Kind, Type: t, Annotations: e.Metadata.Annotations}) {
+	if !c.match.Matches(e.ForMatch()) {
 		return nil, false, nil
 	}
 	labels := c.entityLabels

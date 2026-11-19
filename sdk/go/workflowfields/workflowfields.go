@@ -239,17 +239,9 @@ func Resolve(ctx context.Context, fields map[string]Field, values map[string]any
 // Selects reports whether the field's match selects raw, an entity as
 // catalog.v1 answers it.
 func (f Field) Selects(raw json.RawMessage) bool {
-	var e struct {
-		APIVersion string `json:"apiVersion"`
-		Kind       string `json:"kind"`
-		Metadata   struct {
-			Annotations map[string]string `json:"annotations"`
-		} `json:"metadata"`
-		Spec map[string]any `json:"spec"`
-	}
-	if json.Unmarshal(raw, &e) != nil {
+	e, err := entitymatch.FromJSON(raw)
+	if err != nil {
 		return false
 	}
-	t, _ := e.Spec["type"].(string)
-	return f.Match.Matches(entitymatch.Entity{APIVersion: e.APIVersion, Kind: e.Kind, Type: t, Annotations: e.Metadata.Annotations})
+	return f.Match.Matches(e)
 }

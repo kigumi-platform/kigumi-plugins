@@ -5,7 +5,7 @@ optional: the plugin protocol is plain HTTP, and every SDK only wraps it.
 
 | Directory | Module | Packages |
 |---|---|---|
-| [`go/`](go) | `kigumi.sadman.xyz/kigumi-plugins/sdk/go` | `authz`: ask `permission.v1` whether the user may do something, batched and fail-closed; no provider means permissions are off. `logs`: log the way core reads it. `editurl`: edit link patterns for sources. `entitymatch`: the entity matches of catalog-entity-ui.v1, with `not`. `entitytemplate`: field templates such as `{namespace}/{name}`, filled in from an entity. `catalog`: list catalog.v1 entities and cache them, knowing whether the catalog had read every source, and read one for a permission check about a person. `identity`: check the X-Kigumi-Identity token of a request made for a person. `celx`: the CEL functions kigumi's expressions share, `ref` and `tier`. `glob`: the patterns kigumi's selectors take, `*` for any run of characters. `workflowfields`: a Workflow's entity fields, read and resolved as workflow.v1 says, for workflow engines. `workflowruns`: what workflow engines share when they show and act on runs: workflow.v1's statuses and actions, the permission each action needs, the context of a permission check on a run, and log pages |
+| [`go/`](go) | `kigumi.sadman.xyz/kigumi-plugins/sdk/go` | `authz`: ask `permission.v1` whether the user may do something, batched and fail-closed; no provider means permissions are off. `logs`: log the way core reads it. `editurl`: edit link patterns for sources. `entitymatch`: the entity selector of `kigumi/spec/catalog` (selector.yml), as a type: match, check and read it from a query string. `entitytemplate`: field templates such as `{namespace}/{name}`, filled in from an entity. `catalog`: list catalog.v1 entities and cache them, knowing whether the catalog had read every source, and read one for a permission check about a person. `identity`: check the X-Kigumi-Identity token of a request made for a person. `celx`: the CEL functions kigumi's expressions share, `ref` and `tier`. `glob`: the patterns kigumi's selectors take, `*` for any run of characters. `workflowfields`: a Workflow's entity fields, read and resolved as workflow.v1 says, for workflow engines. `workflowruns`: what workflow engines share when they show and act on runs: workflow.v1's statuses and actions, the permission each action needs, the context of a permission check on a run, and log pages |
 
 The plugins in this repository use the Go SDK through a `replace` directive in
 their `go.mod`:
@@ -133,8 +133,21 @@ m := cfg.Match.Exclude(entitymatch.Match{Kinds: []string{"Documentation"}})
 if !entitymatch.Supports(r, "not") { /* leave the tab out, or fall back */ }
 
 // On the plugin's own API: the same rule the catalog applies.
-ok := m.Matches(entitymatch.Entity{Kind: e.Kind, Type: specType, Annotations: e.Metadata.Annotations})
+e, err := entitymatch.FromJSON(raw) // a catalog.v1 entity; set e.Tier and e.Problems when selectors may ask
+ok := m.Matches(e)                  // me and my-groups select nothing without a user:
+ok = m.MatchesFor(e, &entitymatch.Identity{Ref: "user:default/alice", Groups: groups, Parents: parents})
+
+// The query-string form (kind, type, owner, label=k=v, relation=type:target...):
+q := m.Params()
+m, err = entitymatch.FromParams(r.URL.Query())
 ```
+
+`Match` is the selector of `kigumi/spec/catalog/selector.yml`; its reference is
+"Entity selectors" in kigumi's `docs/catalog-entities.md`. `Check` validates
+against that schema and refuses `filter` (CEL), which is not evaluated here,
+and a `not` entry that is empty. `Schema` is the core schema, for a configSchema.
+The caller sets what the catalog computes and the JSON does not hold: `Entity.Tier`
+and the problem counts. `not` and `filter` have no query form.
 
 An extension's answer depends on the catalog's `Kigumi-Match` header, so make
 its ETag depend on it too.

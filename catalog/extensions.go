@@ -63,7 +63,7 @@ type extension struct {
 
 // matches reports whether the extension applies to e.
 func (x *extension) matches(e *Entity) bool {
-	return x.Match.Matches(entitymatch.Entity{APIVersion: e.APIVersion, Kind: e.Kind, Type: specString(e, "type"), Annotations: e.Metadata.Annotations})
+	return x.Match.Matches(e.forMatch())
 }
 
 // ModuleURL is where the browser imports the extension's module from.
@@ -312,4 +312,16 @@ func (x *extension) problem() string {
 		return "match." + err.Error()
 	}
 	return ""
+}
+
+// forMatch is e as an entity selector looks at it. The catalog does not
+// count its problems here.
+func (e *Entity) forMatch() entitymatch.Entity {
+	b, err := json.Marshal(e)
+	if err != nil {
+		return entitymatch.Entity{}
+	}
+	m, _ := entitymatch.FromJSON(b)
+	m.Tier, m.TierKnown = e.tier, true
+	return m
 }

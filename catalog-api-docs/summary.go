@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"gopkg.in/yaml.v3"
+
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/entitymatch"
 )
 
 const (
@@ -70,16 +72,34 @@ type catalogEntity struct {
 		Name        string            `json:"name"`
 		Namespace   string            `json:"namespace"`
 		Title       string            `json:"title"`
+		Labels      map[string]string `json:"labels"`
 		Annotations map[string]string `json:"annotations"`
+		Tags        []string          `json:"tags"`
 	} `json:"metadata"`
 	Spec struct {
 		Type       string `json:"type"`
+		Lifecycle  string `json:"lifecycle"`
 		Definition any    `json:"definition"`
 	} `json:"spec"`
 	Relations []struct {
 		Type      string `json:"type"`
 		TargetRef string `json:"targetRef"`
 	} `json:"relations"`
+}
+
+// forMatch is e as an entity selector looks at it. Of spec it has the type
+// and lifecycle only, so a match on fields sees nothing else.
+func (e *catalogEntity) forMatch() entitymatch.Entity {
+	m := entitymatch.Entity{
+		APIVersion: e.APIVersion, Kind: e.Kind, Namespace: e.Metadata.Namespace, Name: e.Metadata.Name,
+		Type: e.Spec.Type, Lifecycle: e.Spec.Lifecycle, Tags: e.Metadata.Tags, Labels: e.Metadata.Labels, Annotations: e.Metadata.Annotations,
+		Spec:     map[string]any{"type": e.Spec.Type, "lifecycle": e.Spec.Lifecycle},
+		Metadata: map[string]any{"name": e.Metadata.Name, "namespace": e.Metadata.Namespace, "title": e.Metadata.Title},
+	}
+	for _, r := range e.Relations {
+		m.Relations = append(m.Relations, entitymatch.Relation{Type: r.Type, Target: r.TargetRef})
+	}
+	return m
 }
 
 // definition is the entity's spec.definition as text, "" when it has none.

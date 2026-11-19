@@ -14,6 +14,8 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/entitymatch"
 )
 
 // Field is a field a template may name, as the docs list it.
@@ -53,8 +55,30 @@ type Entity struct {
 		Title       string            `json:"title"`
 		Labels      map[string]string `json:"labels"`
 		Annotations map[string]string `json:"annotations"`
+		Tags        []string          `json:"tags"`
 	} `json:"metadata"`
-	Spec map[string]any `json:"spec"`
+	Spec      map[string]any `json:"spec"`
+	Relations []struct {
+		Type      string `json:"type"`
+		TargetRef string `json:"targetRef"`
+	} `json:"relations"`
+}
+
+// ForMatch is e as an entity selector looks at it. Its Tier and problems
+// are not known here: set them when the selectors may ask.
+func (e Entity) ForMatch() entitymatch.Entity {
+	m := entitymatch.Entity{
+		APIVersion: e.APIVersion, Kind: e.Kind, Namespace: e.Metadata.Namespace, Name: e.Metadata.Name,
+		Tags: e.Metadata.Tags, Labels: e.Metadata.Labels, Annotations: e.Metadata.Annotations, Spec: e.Spec,
+		Metadata: map[string]any{"name": e.Metadata.Name, "namespace": e.Metadata.Namespace, "title": e.Metadata.Title,
+			"labels": asAny(e.Metadata.Labels), "annotations": asAny(e.Metadata.Annotations)},
+	}
+	m.Type, _ = e.Spec["type"].(string)
+	m.Lifecycle, _ = e.Spec["lifecycle"].(string)
+	for _, r := range e.Relations {
+		m.Relations = append(m.Relations, entitymatch.Relation{Type: r.Type, Target: r.TargetRef})
+	}
+	return m
 }
 
 // Template is a parsed template.
@@ -180,4 +204,12 @@ func field(e *Entity, values map[string]string, f string) string {
 		return values[key]
 	}
 	return ""
+}
+
+func asAny(m map[string]string) map[string]any {
+	out := make(map[string]any, len(m))
+	for k, v := range m {
+		out[k] = v
+	}
+	return out
 }
