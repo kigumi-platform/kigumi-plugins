@@ -61,6 +61,7 @@ func TestRenderFailsWithoutMarker(t *testing.T) {
 		return fstest.MapFS{
 			"web/kit.css":              {Data: []byte(":root {\n  --k-primary: #2457c5;\n}\n")},
 			"web/shell.js":             {Data: []byte("const CONFIG = {};\nexport {};\n")},
+			"web/picker.js":            {Data: []byte("export {};\n")},
 			"web/icons.svg":            {Data: []byte("<svg/>")},
 			"web/inter.woff2":          {Data: []byte("wOF2")},
 			"web/jetbrains-mono.woff2": {Data: []byte("wOF2")},

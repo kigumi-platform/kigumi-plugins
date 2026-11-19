@@ -571,7 +571,8 @@ a.k-card:hover {
 }
 
 /* <kigumi-picker> around an input: suggestions open below it. In a
-   toolbar it takes the input's place. */
+   toolbar it takes the input's place. With multiple, a field holds the
+   chosen values as chips and a text box. */
 kigumi-picker {
   position: relative;
   display: inline-flex;
@@ -583,40 +584,228 @@ kigumi-picker > input {
   min-width: 0;
 }
 
+kigumi-picker[multiple] {
+  display: flex;
+  min-width: min(100%, 18rem);
+}
+
 .k-toolbar > kigumi-picker {
   flex: 1 1 14rem;
   min-width: 0;
 }
 
-.k-picker-list {
+/* Text for assistive technology only, such as a live region. */
+.k-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.k-picker-field {
+  display: flex;
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.3rem;
+  min-width: 0;
+  padding: 0.25rem 0.4rem;
+  background: var(--k-surface);
+  border: 1px solid var(--k-line);
+  border-radius: var(--k-radius);
+}
+
+.k-picker-field:hover {
+  border-color: color-mix(in oklab, var(--k-line) 60%, var(--k-muted));
+}
+
+.k-picker-field:focus-within {
+  border-color: var(--k-primary);
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--k-primary) 25%, transparent);
+}
+
+.k-picker-field > input {
+  flex: 1 1 8rem;
+  width: auto;
+  min-width: 6rem;
+  margin: 0;
+  background: none;
+  border: 0;
+  box-shadow: none;
+}
+
+.k-picker-field > input:focus-visible {
+  border: 0;
+  box-shadow: none;
+}
+
+.k-picker-chips {
+  display: contents;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.k-picker-chips[hidden] {
+  display: none;
+}
+
+.k-picker-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.15rem;
+  max-width: 100%;
+  min-height: 1.75rem;
+  padding: 0 0.2rem 0 0.6rem;
+  font-size: 0.85rem;
+  background: var(--k-soft);
+  border: 1px solid var(--k-line);
+  border-radius: 999px;
+}
+
+.k-picker-chip[tabindex]:focus-visible {
+  outline: 2px solid var(--k-primary);
+  outline-offset: 1px;
+}
+
+.k-picker-chip:not(:has(button)) {
+  padding-right: 0.6rem;
+}
+
+.k-picker-chip-label {
+  min-width: 0;
+  max-width: 18rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* A missing value is dashed and says so in words, not only in its look. */
+.k-picker-chip-missing {
+  color: var(--k-warning);
+  border-style: dashed;
+}
+
+.k-picker-chip-note {
+  font-size: 0.75rem;
+  font-weight: 500;
+  text-transform: uppercase;
+}
+
+.k-picker-chip-remove {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 1.5rem;
+  min-width: 0;
+  height: 1.5rem;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  color: var(--k-muted);
+  font-size: 1rem;
+  line-height: 1;
+  background: none;
+  border: 0;
+  border-radius: 999px;
+  box-shadow: none;
+}
+
+.k-picker-chip-remove:hover {
+  color: var(--k-fg);
+  background: var(--k-line);
+  filter: none;
+}
+
+.k-picker-pop {
   position: absolute;
   z-index: 20;
   top: calc(100% + 0.25rem);
   left: 0;
   right: 0;
-  max-height: 18rem;
-  margin: 0;
-  padding: 0.25rem;
-  overflow-y: auto;
-  list-style: none;
+  overflow: hidden;
   background: var(--k-surface);
   border: 1px solid var(--k-line);
   border-radius: var(--k-radius);
   box-shadow: 0 10px 28px -10px rgb(0 0 0 / 0.3);
 }
 
-.k-picker-list > li {
+.k-picker-list,
+.k-picker-list ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.k-picker-list {
+  max-height: 18rem;
+  padding: 0.25rem;
+  overflow-y: auto;
+}
+
+.k-picker-group-title {
+  display: block;
+  padding: 0.4rem 0.6rem 0.2rem;
+  color: var(--k-muted);
+  font-size: 0.75rem;
+  font-weight: 600;
+  text-transform: uppercase;
+}
+
+.k-picker-list li[role="option"] {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: 0.6rem;
+  min-height: 2rem;
   padding: 0.45rem 0.6rem;
   border-radius: calc(var(--k-radius) - 2px);
   cursor: pointer;
 }
 
-.k-picker-list > li:hover,
-.k-picker-list > li[aria-selected="true"] {
+.k-picker-list li[role="option"]:hover,
+.k-picker-list li[role="option"][aria-selected="true"] {
   background: var(--k-soft);
+}
+
+/* The active row has a ring as well as a fill, so it shows without colour. */
+.k-picker-list li[role="option"][aria-selected="true"] {
+  outline: 2px solid var(--k-primary);
+  outline-offset: -2px;
+}
+
+.k-picker-list li[aria-disabled="true"] {
+  color: var(--k-muted);
+  cursor: not-allowed;
+}
+
+.k-picker-more {
+  justify-content: center;
+  color: var(--k-primary);
+  font-weight: 500;
+}
+
+.k-picker-icon {
+  flex: none;
+  width: 1rem;
+  height: 1rem;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  color: var(--k-muted);
+}
+
+.k-picker-main {
+  display: flex;
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 0.6rem;
+  min-width: 0;
 }
 
 .k-picker-label {
@@ -630,6 +819,42 @@ kigumi-picker > input {
   font-size: 0.85rem;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.k-picker-why {
+  flex-basis: 100%;
+  margin: 0;
+  color: var(--k-muted);
+  font-size: 0.8rem;
+}
+
+.k-picker-list mark {
+  color: inherit;
+  font-weight: 700;
+  background: color-mix(in oklab, var(--k-primary) 22%, transparent);
+  border-radius: 2px;
+}
+
+.k-picker-preview {
+  padding: 0.5rem 0.8rem 0.6rem;
+  font-size: 0.85rem;
+  border-top: 1px solid var(--k-line);
+}
+
+.k-picker-preview dl {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 0.15rem 0.8rem;
+  margin: 0.3rem 0;
+}
+
+.k-picker-preview dt {
+  color: var(--k-muted);
+}
+
+.k-picker-preview dd {
+  margin: 0;
+  overflow-wrap: anywhere;
 }
 
 /* A modal dialog: <dialog class="k-dialog"><header><h2>…</h2></header>

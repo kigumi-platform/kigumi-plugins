@@ -49,7 +49,7 @@ func render(cfg config) (*assetSet, error) {
 }
 
 // renderFrom is render over any file system holding kit.css, shell.js,
-// icons.svg and the fonts, either at its root or under web/.
+// picker.js, icons.svg and the fonts, either at its root or under web/.
 func renderFrom(files fs.FS, cfg config) (*assetSet, error) {
 	if st, err := fs.Stat(files, "web"); err == nil && st.IsDir() {
 		sub, err := fs.Sub(files, "web")
@@ -113,6 +113,10 @@ func renderFrom(files fs.FS, cfg config) (*assetSet, error) {
 	}
 	js = bytes.Replace(js, []byte(configLine), []byte("const CONFIG = "+string(conf)+";"), 1)
 
+	picker, err := read("picker.js")
+	if err != nil {
+		return nil, err
+	}
 	icons, err := read("icons.svg")
 	if err != nil {
 		return nil, err
@@ -120,6 +124,7 @@ func renderFrom(files fs.FS, cfg config) (*assetSet, error) {
 	set := assetSet{
 		"kit.css":   newAsset(css, "text/css; charset=utf-8"),
 		"shell.js":  newAsset(js, "text/javascript; charset=utf-8"),
+		"picker.js": newAsset(picker, "text/javascript; charset=utf-8"),
 		"icons.svg": newAsset(icons, "image/svg+xml"),
 	}
 	for name, img := range images {

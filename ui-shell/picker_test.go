@@ -1,0 +1,176 @@
+package main
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+)
+
+// The picker is its own module: served next to shell.js, with the type a
+// module script needs, and loaded by the shell.
+func TestPickerModuleServed(t *testing.T) {
+	s := newTestServer(t)
+	if rec := do(s, "PUT", "/_kigumi/config", `{}`); rec.Code != 204 {
+		t.Fatalf("config: %d %s", rec.Code, rec.Body)
+	}
+	rec := do(s, "GET", "/_kigumi/cap/ui.v1/picker.js", "")
+	if rec.Code != 200 {
+		t.Fatalf("picker.js: %d %s", rec.Code, rec.Body)
+	}
+	if ct := rec.Header().Get("Content-Type"); ct != "text/javascript; charset=utf-8" {
+		t.Errorf("picker.js content type %q", ct)
+	}
+	if !strings.Contains(rec.Body.String(), `customElements.define("kigumi-picker"`) {
+		t.Error("picker.js does not define <kigumi-picker>")
+	}
+	shell := do(s, "GET", "/_kigumi/cap/ui.v1/shell.js", "").Body.String()
+	if !strings.Contains(shell, `import "./picker.js";`) {
+		t.Error("shell.js does not load picker.js")
+	}
+	if strings.Contains(shell, "kigumi-picker") {
+		t.Error("shell.js still has picker code")
+	}
+}
+
+var (
+	attrsRE    = regexp.MustCompile(`(?s)export const ATTRS = \[(.*?)\];`)
+	attrRowRE  = regexp.MustCompile("(?m)^\\| `([a-z-]+)` \\|")
+	pickerHead = "## `<kigumi-picker>`"
+)
+
+func pickerAttrs(t *testing.T) []string {
+	t.Helper()
+	src, err := os.ReadFile("web/picker.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := attrsRE.FindSubmatch(src)
+	if m == nil {
+		t.Fatal("picker.js has no `export const ATTRS = [...]`")
+	}
+	var attrs []string
+	for _, q := range regexp.MustCompile(`"([a-z-]+)"`).FindAllSubmatch(m[1], -1) {
+		attrs = append(attrs, string(q[1]))
+	}
+	if !strings.Contains(string(src), "new Set([...ATTRS,") {
+		t.Error("picker.js: the attributes that are not parameters must be built from ATTRS")
+	}
+	return attrs
+}
+
+// The attributes table of <kigumi-picker> in the docs is the list the
+// element observes and does not send as parameters: every one documented,
+// none documented that the element does not have.
+func TestPickerAttributesDocumented(t *testing.T) {
+	attrs := pickerAttrs(t)
+	doc, err := os.ReadFile("docs/plugin-pages.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, rest, ok := strings.Cut(string(doc), pickerHead)
+	if !ok {
+		t.Fatal("docs/plugin-pages.md has no " + pickerHead + " section")
+	}
+	section, _, _ := strings.Cut(rest, "\n### ")
+	_, table, ok := strings.Cut(section, "| Attribute | Meaning |")
+	if !ok {
+		t.Fatal("no attributes table in the picker section")
+	}
+	var documented []string
+	for _, m := range attrRowRE.FindAllStringSubmatch(table, -1) {
+		documented = append(documented, m[1])
+	}
+	for _, a := range attrs {
+		if !slices.Contains(documented, a) {
+			t.Errorf("attribute %q of picker.js is not in the docs table", a)
+		}
+	}
+	for _, a := range documented {
+		if !slices.Contains(attrs, a) {
+			t.Errorf("attribute %q is in the docs table, not in picker.js ATTRS", a)
+		}
+	}
+}
+
+func node(t *testing.T) string {
+	t.Helper()
+	p, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node is not installed")
+	}
+	return p
+}
+
+// Both scripts parse; they are copied as .mjs because they are modules.
+func TestScriptsParse(t *testing.T) {
+	n := node(t)
+	dir := t.TempDir()
+	for _, f := range []string{"picker.js", "shell.js"} {
+		b, err := os.ReadFile(filepath.Join("web", f))
+		if err != nil {
+			t.Fatal(err)
+		}
+		p := filepath.Join(dir, strings.TrimSuffix(f, ".js")+".mjs")
+		if err := os.WriteFile(p, b, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if out, err := exec.Command(n, "--check", p).CombinedOutput(); err != nil {
+			t.Errorf("node --check %s: %v\n%s", f, err, out)
+		}
+	}
+}
+
+// The helpers that need no page, run in node: parsing values, marking
+// matches, recents, the kinds' icons and the links a preview may open.
+func TestPickerHelpers(t *testing.T) {
+	n := node(t)
+	dir := t.TempDir()
+	b, err := os.ReadFile("web/picker.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "picker.mjs"), b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	script := `
+import assert from "node:assert/strict";
+import * as p from "./picker.mjs";
+assert.deepEqual(p.parseValues(" a, b ,,a,c "), ["a", "b", "c"]);
+assert.deepEqual(p.parseValues(""), []);
+assert.deepEqual(p.parseValues(null), []);
+assert.equal(p.joinValues(["a", "b"]), "a,b");
+assert.equal(p.clampInt("99", 1, 50, 10), 50);
+assert.equal(p.clampInt("0", 1, 50, 10), 1);
+assert.equal(p.clampInt("x", 1, 50, 10), 10);
+assert.equal(p.clampInt(null, 1, 50, 10), 10);
+assert.deepEqual(p.markParts("Team Alpha", "alp"), [{ text: "Team ", hit: false }, { text: "Alp", hit: true }, { text: "ha", hit: false }]);
+assert.deepEqual(p.markParts("abc", ""), [{ text: "abc", hit: false }]);
+assert.deepEqual(p.markParts("a<b>c", "<b>"), [{ text: "a", hit: false }, { text: "<b>", hit: true }, { text: "c", hit: false }]);
+assert.equal(p.markParts("foo bar", "bar foo").filter((x) => x.hit).map((x) => x.text).join("|"), "foo|bar");
+assert.equal(p.kindIcon("Component"), "box");
+assert.equal(p.kindIcon("Groups"), "users");
+assert.equal(p.kindIcon("Recent"), "");
+assert.equal(p.safeHref("/catalog/x"), "/catalog/x");
+assert.equal(p.safeHref("https://x.test/a"), "https://x.test/a");
+assert.equal(p.safeHref("//evil.test"), "");
+assert.equal(p.safeHref("/\\evil.test"), "");
+assert.equal(p.safeHref("javascript:alert(1)"), "");
+assert.deepEqual(p.pushRecent(["a", "b"], "b"), ["b", "a"]);
+assert.equal(p.pushRecent("abcdefghij".split(""), "z").length, 8);
+assert.equal(p.recentsKey("user:default/ana", "source:catalog/entity", new URLSearchParams("kind=User&a=1")),
+  "kigumi.picker.recent:user:default/ana:source:catalog/entity?a=1&kind=User");
+assert.equal(p.fill("At most {n}", { n: 3 }), "At most 3");
+assert.ok(p.ATTRS.includes("allow-custom"));
+`
+	file := filepath.Join(dir, "check.mjs")
+	if err := os.WriteFile(file, []byte(script), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command(n, file).CombinedOutput(); err != nil {
+		t.Errorf("helpers: %v\n%s", err, out)
+	}
+}

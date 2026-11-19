@@ -30,21 +30,6 @@ On the element:
 | `confirm({title, message, confirm, tone, checkbox})` | Asks in a modal dialog; resolves `true` when the user agrees, `false` for Cancel or Escape. `confirm` labels the agreeing button (default `OK`); `tone: "danger"` styles it as destructive and focuses Cancel; `checkbox: {label, checked}` asks one option with the question, and the answer is then `{confirmed, checked}` (as the catalog's extension `confirm`; an older shell answers a boolean, the box left unticked). Feature-detect it (`shell.confirm ? … : confirm(…)`) on older shells |
 | `theme` | `"system"`, `"light"` or `"dark"`; settable, stored in `localStorage` key `kigumi.theme` and applied as `<html data-theme>` |
 
-`shell.js` also defines `<kigumi-picker>`, which suggests values as one types in the `<input>` it wraps, from a [`picker.v1`](../../../kigumi/spec/capabilities/picker.v1/openapi.yml) picker, named one of two ways:
-
-- `name` asks for a named picker, such as `user` or `group`, which `kigumi.yml` maps to a picker and its parameters (`pickers`, served at `GET /_kigumi/pickers`; `user` and `group` default to the catalog's entity picker). The operator decides what answers, so use a name for a role many pages share. The element takes no parameters then: the name may point at another plugin, whose parameters differ.
-- `source` names the picker as `<plugin>/<id>`, and the element's other attributes are its parameters (comma-separated for several values). Use it for a field of its own, such as production services of one team. Renaming the plugin changes the source.
-
-Set one, not both; an unknown name gives no suggestions. Suggestions are only what the user may see, as the providing plugin decides; with the plugin access check on, the user must also be allowed that plugin. Picking one puts its value in the input, fires `input` (with `detail.kigumiPick: true`) and `change` on it, as typing would, so form code that listens to the input sees it, then fires `kigumi:pick` with `{value, label, description?}` on the element; `Enter` then picks instead of submitting the form. `limit` sets how many to show (default 8). The input stays an ordinary field: a value can be typed, and without the picker it gets no suggestions. The value is only a suggestion the user chose: check it again where it is used.
-
-```html
-<kigumi-picker name="user"><input name="approver" placeholder="Find a user"></kigumi-picker>
-<kigumi-picker source="catalog/entity" kind="User,Group"><input name="owner" placeholder="Find an owner"></kigumi-picker>
-<kigumi-picker source="catalog/entity" kind="Component" owner="group:default/team-a" type="service"><input name="service"></kigumi-picker>
-```
-
-Any plugin can add pickers by providing `picker.v1`, such as `github/repos` for a plugin named `github`.
-
 `user` and `nav` exist as soon as the element is defined:
 
 ```html
@@ -64,6 +49,70 @@ The top bar reads `/_kigumi/me`: `user`, `login` (where to sign in: the chooser 
 
 Plugins add icons to the top bar with `ui.header` in their manifest; `/_kigumi/me` lists those the user may see as `header`, and the shell draws them for signed-in users, left of the user menu, in the order of the `header` config key when it is set. An item is a link to its page, unless its `panel` names a capability the shell knows. Today that is `inbox.v1`: the item becomes a bell with a badge of unread notifications (polled each minute while the tab is visible) and a dropdown of the latest, each with when, who sent it and the group it came through (its `reason`), to open (marking it read), mark read or dismiss, plus Mark all read and a link to the whole inbox. When `inbox.v1` answers `404` or `403` the bell is the plain link. After the bell changes the inbox it fires `kigumi:inbox-changed` on `document` with `detail.source` `"shell"`; a page that changes the inbox fires the same event with its own source, and the bell reloads for any source but `"shell"`.
 
+## `<kigumi-picker>`
+
+`shell.js` loads `picker.js`, which defines `<kigumi-picker>`: it suggests values as one types in the `<input>` it wraps, from a [`picker.v1`](../../../kigumi/spec/capabilities/picker.v1/openapi.yml) picker, named one of two ways:
+
+- `name` asks for a named picker, such as `user` or `group`, which `kigumi.yml` maps to a picker and its parameters (`pickers`, served at `GET /_kigumi/pickers`; `user` and `group` default to the catalog's entity picker). The operator decides what answers, so use a name for a role many pages share. The element takes no parameters then: the name may point at another plugin, whose parameters differ.
+- `source` names the picker as `<plugin>/<id>`, and the element's other attributes are its parameters (comma-separated for several values). Use it for a field of its own, such as production services of one team. Renaming the plugin changes the source.
+
+Set one, not both; an unknown name gives no suggestions. Suggestions are only what the user may see, as the providing plugin decides; with the plugin access check on, the user must also be allowed that plugin.
+
+```html
+<kigumi-picker name="user"><input name="approver" placeholder="Find a user"></kigumi-picker>
+<kigumi-picker source="catalog/entity" kind="User,Group"><input name="owner" placeholder="Find an owner"></kigumi-picker>
+<kigumi-picker source="catalog/entity" kind="Component" owner="group:default/team-a" type="service" multiple max="5" required><input name="services"></kigumi-picker>
+```
+
+The element's own attributes are these; any other attribute (but `data-*`, `aria-*` and the usual global ones) is a parameter of the picker.
+
+| Attribute | Meaning |
+|---|---|
+| `name` | A named picker, as above |
+| `source` | A picker as `<plugin>/<id>`, as above |
+| `multiple` | Choose several: the chosen ones show as chips |
+| `max` | Most values when `multiple`, 10 by default, at most 50 |
+| `min` | Fewest values when `multiple`; the form does not submit with fewer |
+| `required` | At least one value; with `multiple` the form checks it, with one value the input is `required` |
+| `placeholder` | The box's hint, while nothing is chosen |
+| `value` | The value to start with, comma-separated when `multiple` (the input's own `value` does as well); the picker names each one for the user |
+| `allow-custom` | With `multiple`, take what is typed (on `Enter`, `,` or leaving the box) when it is not a suggestion. With one value the input always takes what is typed |
+| `disabled` | The box does not take input and the values are not sent |
+| `readonly` | The values show, and cannot be changed |
+| `limit` | How many suggestions per page, 8 by default, at most 50 |
+
+### Value
+
+The input you wrap holds the value, so a form, a `FormData` or `input.value` reads one string.
+
+- One value: the input stays a plain input holding the value. One can type a value, and without the picker (unknown name, `403`, `404`) or before the script runs it is just a text field. Picking one puts its value in the input.
+- `multiple`: the input becomes `type="hidden"` and holds the values comma-separated, such as `user:default/ana,user:default/bo`; a value never holds a comma, so one string is enough. A text box takes its place on the page, with the input's `id`, `aria-label`, `placeholder` and classes, so a `<label for>` still names it. `element.value` reads and sets the same string.
+
+The value is only what the user chose: **the server that takes it checks every value again**, as the user, whatever the picker offered, because a browser can send anything. A value the user may not see, or that is gone, shows as a chip marked "missing" and is sent unless the user removes it.
+
+### What the user gets
+
+- Suggestions open when the box gets the focus, with nothing typed: the ones the user chose before, then the picker's first suggestions. They update as one types (after a short pause) and are listed under the `group` they name, with the typed words marked.
+- A suggestion may carry badges (always text, with a tone), a count of problems, and facts and a link that show in a card below the list for the marked one. One that has a `disabled` reason is listed, with the reason, and cannot be picked. A group that names a built-in kind (User, Group, Component, System and so on) gets that kind's icon.
+- When the picker has more, the last row is "Load more".
+- With `multiple` the chosen values are chips. `Backspace` in an empty box removes the last; `←` from an empty box goes to the chips, `←` and `→` move between them, `Delete` removes the one with the focus, and each has a button to remove it. Picking leaves the list open and offers the rest; a value removed is offered again.
+- `↑` and `↓` mark a suggestion, `Enter` picks it (and does not submit the form), `Escape` closes the list. The control is a combobox in the ARIA authoring practices' sense, and says how many suggestions there are, and what was added or removed, in a live region.
+- Recents are values the user picked from this picker with these parameters, kept in the browser's `localStorage` per user (at most 8, values only, never labels) and named again through the picker's lookup. They are a convenience of that browser: they are not kept when the user is not known, or when storage is blocked.
+- A value that is in the input before the user does anything, or that the page sets, is named through `lookup` when the picker has it, and shown as it is when it does not (`404`).
+- With `multiple`, `required`, `min` and `max` are checked by the browser's own form validation.
+
+Events:
+
+- `input` and `change` on the wrapped input, as typing would fire them; the `input` from a pick has `detail.kigumiPick: true`.
+- `kigumi:pick` on the element, with `{value, label, description?}`.
+- `kigumi:remove` on the element, with `{value}`.
+
+They bubble and are in the Events table below. `kigumi:pick` and `kigumi:remove` fire only for what the user did, not for `value` set by the page.
+
+### Adding a picker
+
+Any plugin can add pickers by providing [`picker.v1`](../../../kigumi/spec/capabilities/picker.v1/openapi.yml), such as `github/repos` for a plugin named `github`: list them, answer `suggest` (empty `q` for the first suggestions, `nextCursor` to page) and, if you can, `lookup` so stored values show with their labels. Answer only what the calling user may see, and give each suggestion the `group`, `badges`, `detail`, `href` and `disabled` that help the user choose. The element then works with it as `source="github/repos"`, or under a `name` the operator maps to it. Nothing else is needed on the page.
+
 ## Events
 
 The events kigumi's pages fire for plugin code, all as `CustomEvent`s with their data in `detail`. A test in ui-shell fails when a page fires a `kigumi:` event this table does not have.
@@ -71,6 +120,7 @@ The events kigumi's pages fire for plugin code, all as `CustomEvent`s with their
 | Event | Fired on | When | `detail` | Bubbles |
 |---|---|---|---|---|
 | `kigumi:pick` | `<kigumi-picker>` | A suggestion is picked, after `input` and `change` on its `<input>` | `{value, label, description?}` | yes |
+| `kigumi:remove` | `<kigumi-picker>` | A chosen value is removed (`multiple`), after `input` and `change` on its `<input>` | `{value}` | yes |
 | `kigumi:inbox-changed` | `document` | The inbox changed: the shell's bell fires it, and so does any page that changes the inbox, such as the notifications page; reload unless `source` is your own | `{source}`, who changed it, such as `"shell"` or `"notifications"` | no |
 | `kigumi:theme` | An entity tab's or card's element ([`catalog-entity-ui.v1`](../../../kigumi/spec/capabilities/catalog-entity-ui.v1/openapi.yml)) | The page's theme changed | `{theme}`, `light` or `dark` | no |
 | `kigumi:viewport` | An entity tab's or card's element ([`catalog-entity-ui.v1`](../../../kigumi/spec/capabilities/catalog-entity-ui.v1/openapi.yml)) | The part of the element in view changed | `{viewport: {top, height}}` | no |
@@ -120,4 +170,4 @@ The icons are [Lucide](https://lucide.dev)'s, under the ISC licence, in `web/LIC
 
 ## Served files
 
-`GET|HEAD /_kigumi/cap/ui.v1/{kit.css,shell.js,icons.svg,inter.woff2,jetbrains-mono.woff2}`, plus `logo`, `logo-dark` and `favicon` when configured (with the type found in the file), each with a strong `ETag`; a matching `If-None-Match` gives `304`. The fonts are sent with `Cache-Control: public, max-age=604800`, the rest with `no-cache`. A page whose CSP sets `default-src` needs `font-src 'self'`.
+`GET|HEAD /_kigumi/cap/ui.v1/{kit.css,shell.js,picker.js,icons.svg,inter.woff2,jetbrains-mono.woff2}`, plus `logo`, `logo-dark` and `favicon` when configured (with the type found in the file), each with a strong `ETag`; a matching `If-None-Match` gives `304`. The fonts are sent with `Cache-Control: public, max-age=604800`, the rest with `no-cache`. A page whose CSP sets `default-src` needs `font-src 'self'`.
