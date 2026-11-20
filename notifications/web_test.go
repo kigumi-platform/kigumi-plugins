@@ -101,3 +101,20 @@ func TestPagesReadDocumentedFields(t *testing.T) {
 		t.Errorf("%v read .%s, which openapi.yml does not document: a field the API lost, or a built-in for jsBuiltins", unknown[n], n)
 	}
 }
+
+// A member silences for one of their own groups, found with the catalog's
+// picker among the groups they are a member of; the page has no list of its
+// own, and the server still checks the group on submit.
+func TestSilencesPageOwnGroupPicker(t *testing.T) {
+	src, err := os.ReadFile("web/silences.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	page := string(src)
+	if !strings.Contains(page, `<kigumi-picker source="catalog/entity" kind="group" relation="hasMember:me"><input type="search" name="mygroup"`) {
+		t.Error("the member's group is not found with the catalog picker for the groups they belong to")
+	}
+	if strings.Contains(page, "<datalist") {
+		t.Error("the page keeps a datalist of groups")
+	}
+}

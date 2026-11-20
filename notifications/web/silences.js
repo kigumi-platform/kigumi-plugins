@@ -43,17 +43,16 @@ const myGroup = (typed) => myGroups.find((ref) => ref === typed.trim() || refNam
 
 // drawScopes offers whose a new silence can be: for an administrator,
 // everyone, a group or a person; for anyone else, themselves or one of
-// the groups they can silence for, found by name.
+// the groups they can silence for, found in the catalog's picker.
 function drawScopes(groups) {
   myGroups = groups.filter((g) => g.canSilence).map((g) => g.ref);
   const opts = ADMIN ? [["global:", "Everyone"], ["group:", "A group"], ["user:", "A person"]]
     : [["user:", "Just me"], ...(myGroups.length ? [["group:", "A group of yours"]] : [])];
   $("form").scope.replaceChildren(...opts.map(([v, l]) => el("option", { value: v }, l)));
-  $("my-groups").replaceChildren(...myGroups.map((ref) => el("option", { value: refName(ref) })));
-  // With one group there is nothing to find.
+  // With one group there is nothing to find: it is filled in and kept.
   const f = $("form");
-  f.mygroup.readOnly = myGroups.length === 1;
-  if (myGroups.length === 1) f.mygroup.value = refName(myGroups[0]);
+  f.mygroup.closest("kigumi-picker").toggleAttribute("readonly", myGroups.length === 1);
+  if (myGroups.length === 1) f.mygroup.value = myGroups[0];
   f.scope.dispatchEvent(new Event("change", { bubbles: true }));
 }
 
@@ -68,7 +67,8 @@ function closeForm() {
   $("new").hidden = true;
   $("open-new").hidden = false;
   $("form").reset();
-  if (myGroups.length === 1) $("form").mygroup.value = refName(myGroups[0]);
+  // The picker puts back its first value after a reset, a tick later.
+  if (myGroups.length === 1) setTimeout(() => { $("form").mygroup.value = myGroups[0]; });
   history.replaceState(null, "", location.pathname);
 }
 
