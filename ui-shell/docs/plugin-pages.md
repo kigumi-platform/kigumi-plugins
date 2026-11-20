@@ -109,6 +109,15 @@ Events:
 
 They bubble and are in the Events table below. `kigumi:pick` and `kigumi:remove` fire only for what the user did, not for `value` set by the page.
 
+### In sandboxed extensions
+
+An extension of the [catalog's entity pages](../../catalog/docs/entity-pages.md) runs in a sandboxed frame with no origin of its own: no cookies, no storage, and an icon sprite it cannot draw from another origin. `<kigumi-picker>` works there all the same, by the mode the extension runs in:
+
+- `kit`: the page draws the element, so `<kigumi-picker>` is the page's own and works as above. The extension sees the value change on its input (`input` and `change`, and the input's `value`) and the focus move (`focusin`, `focusout`), and nothing else of it: no suggestions, no `kigumi:pick` or `kigumi:remove`, and not the picker's keys and clicks.
+- `frame` (and a dialog an extension opens): the picker runs in the frame. The page makes its `picker.v1` calls and the named pickers request as the user and answers the frame with the status and text, and keeps the recents, so the picker is the same as on a page and the extension also sees its events.
+
+`configurePicker` in `picker.js` is how the sandbox hands the frame's picker those means (a transport for the calls, the user, the recents and the icon sprite). Only the sandbox calls it: a plugin page does not.
+
 ### Adding a picker
 
 Any plugin can add pickers by providing [`picker.v1`](../../../kigumi/spec/capabilities/picker.v1/openapi.yml), such as `github/repos` for a plugin named `github`: list them, answer `suggest` (empty `q` for the first suggestions, `nextCursor` to page) and, if you can, `lookup` so stored values show with their labels. Answer only what the calling user may see, and give each suggestion the `group`, `badges`, `detail`, `href` and `disabled` that help the user choose. The element then works with it as `source="github/repos"`, or under a `name` the operator maps to it. Nothing else is needed on the page.

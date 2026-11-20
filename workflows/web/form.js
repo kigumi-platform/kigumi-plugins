@@ -159,9 +159,7 @@ function moment(iso, zone) {
 // - show(...nodes), which puts nodes in place;
 // - top(workflow), what goes above the description;
 // - finish(run), what goes under the message once the run has started;
-// - history, whether the browser's Back walks the steps;
-// - openPage(), when the form cannot draw <kigumi-picker>, as in a dialog's
-//   frame: a form with an entity field then points to its page instead.
+// - history, whether the browser's Back walks the steps.
 export async function startForm(o) {
   const { show } = o;
   const path = `/${encodeURIComponent(o.namespace)}/${encodeURIComponent(o.name)}`;
@@ -182,12 +180,6 @@ export async function startForm(o) {
     entity ? el("p", { className: "k-muted" }, `For ${entity}`) : null, triggersView(triggers, suspend)];
   if (!canStart) {
     show(...head.filter(Boolean), banner("You may not start this workflow.", "warning"));
-    return;
-  }
-
-  if (o.openPage && pages.some((p) => p.fields.some((f) => f.entity))) {
-    show(...head.filter(Boolean), el("p", {}, "This workflow picks entities from the catalog, which only its own page can do."),
-      el("div", { className: "wf-nav" }, el("button", { type: "button", onclick: o.openPage }, "Open the workflow")));
     return;
   }
 

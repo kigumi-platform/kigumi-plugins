@@ -124,9 +124,9 @@ engine gives the policy the entities in full, as `context.fields` and in
 `context.entities`, so a rule can tell where a run promotes to from where it
 promotes from.
 
-A form in the entity page's dialog cannot draw the picker (its frame has no
-`<kigumi-picker>` yet): for a workflow with an entity field the dialog offers
-to open the workflow's own page, with the entity.
+A form in the entity page's dialog draws the picker as the workflow's own page
+does: the dialog's frame runs `<kigumi-picker>`, and the page makes its calls
+as the user.
 
 ## How a run starts
 

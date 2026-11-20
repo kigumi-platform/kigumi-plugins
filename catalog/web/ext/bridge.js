@@ -3,12 +3,15 @@
 // extension once it listens. Its only way out is the kigumi context bridged
 // over a MessageChannel: fetch to its plugin's API, navigate, dialogs,
 // questions, notices, actions, keyboard shortcuts, the theme, the part in
-// view and, for a tab, the page's fragment.
+// view and, for a tab, the page's fragment. A frame that draws
+// <kigumi-picker> also makes picker.v1 calls (and asks for the named pickers)
+// as the user, through ./pickers.js, which allows no other call.
 
 import { setAction } from "./actions.js";
 import { confirmOptions, dialogOptions, openConfirm, openDialog } from "./dialog.js";
 import { setKey } from "./keymap.js";
 import { notifier } from "./notify.js";
+import { handlePicker } from "./pickers.js";
 import { MOUNT_TIMEOUT, navigate, onTheme, request, theme, visiblePart, watchViewport } from "./shared.js";
 
 const SANDBOX = "allow-scripts allow-popups allow-popups-to-escape-sandbox allow-downloads";
@@ -88,6 +91,12 @@ export function openSandbox({ frame, place, d, data, layout, viewportBox, onMess
           request(d.api, m.request ?? {}).then(
             (answer) => port.postMessage({ type: "fetch", id: m.id, answer }),
             (err) => port.postMessage({ type: "fetch", id: m.id, error: String(err?.message ?? err) }),
+          );
+          break;
+        case "picker":
+          handlePicker(m).then(
+            (answer) => port.postMessage({ type: "picker", id: m.id, answer }),
+            (err) => port.postMessage({ type: "picker", id: m.id, error: String(err?.message ?? err) }),
           );
           break;
         case "keymap-set":

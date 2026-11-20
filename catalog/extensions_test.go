@@ -322,6 +322,7 @@ func TestExtensionTabsAndCards(t *testing.T) {
 			"/catalog/assets/ext/notify.js":      "export function notifier",
 			"/catalog/assets/ext/actions.js":     "export function setAction",
 			"/catalog/assets/ext/keymap.js":      "export function setKey",
+			"/catalog/assets/ext/pickers.js":     "export async function handlePicker",
 			"/catalog/assets/sandbox/sandbox.js": "kigumi:ready",
 			"/catalog/assets/sandbox/mirror.js":  "startMirror",
 		} {

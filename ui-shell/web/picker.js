@@ -56,7 +56,6 @@ const DEFAULT_MAX = 10;
 const MAX_MAX = 50;
 const RECENT_MAX = 8;
 const SOURCE_RE = /^([a-z0-9][a-z0-9-]*)\/([a-z0-9][a-z0-9-]*)$/;
-const ICONS = "/_kigumi/ui/icons.svg";
 const SVG_NS = "http://www.w3.org/2000/svg";
 
 // The built-in kinds' icons, from icons.svg, in one place. A suggestion
@@ -163,20 +162,91 @@ export function pushRecent(list, v) {
   return [v, ...list.filter((x) => x !== v)].slice(0, RECENT_MAX);
 }
 
-function readRecents(key) {
+// recentList is v as a list of recent values: the non-empty strings in it,
+// at most RECENT_MAX, or none when it is no list.
+function recentList(v) {
+  return Array.isArray(v) ? v.filter((x) => typeof x === "string" && x).slice(0, RECENT_MAX) : [];
+}
+
+// ---- the transport ----
+
+// Everything the picker takes from outside the element goes through one
+// transport, so that a page where the usual means do not exist can supply
+// its own with configurePicker (a sandboxed frame has no cookies, no
+// storage of its own and a sprite it cannot reach). The default is what a
+// page of the shell does. It is the only place that talks to the network,
+// the shell's user or the browser's storage; a test keeps it so.
+//
+//   get(path, signal)      -> Promise<Response>, a GET as the signed-in user
+//   sub()                  -> Promise<string>, the user's ref, "" for none
+//   recents.read(key)      -> Promise<string[]>
+//   recents.write(key, v)  -> Promise<void>
+//   icons                  the URL of the icon sprite; "" when it is inline
+//                          in the document, so that a link is just #i-name
+
+// ---- the default transport (start) ----
+const defaultTransport = {
+  get: (path, signal) => fetch(path, { credentials: "same-origin", headers: { Accept: "application/json" }, signal }),
+  async sub() {
+    try {
+      const user = await document.querySelector("kigumi-shell")?.user;
+      return user && !user.guest && typeof user.sub === "string" ? user.sub : "";
+    } catch {
+      return "";
+    }
+  },
+  recents: {
+    async read(key) {
+      try {
+        return JSON.parse(localStorage.getItem(key) ?? "[]");
+      } catch {
+        return [];
+      }
+    },
+    async write(key, list) {
+      try {
+        localStorage.setItem(key, JSON.stringify(list));
+      } catch {
+        // Storage blocked or full: recents are a convenience.
+      }
+    },
+  },
+  icons: "/_kigumi/ui/icons.svg",
+};
+// ---- the default transport (end) ----
+
+let transport = defaultTransport;
+let namedPickers = null; // promise of name -> {source, params}, fetched once per page
+
+// configurePicker replaces parts of the transport: the keys it names, and
+// no others, so a missing one keeps the default. It is for the sandbox that
+// runs extensions (catalog's sandbox.js); a plugin's page does not call it.
+export function configurePicker(t) {
+  const next = { ...transport, recents: { ...transport.recents } };
+  if (typeof t?.get === "function") next.get = t.get;
+  if (typeof t?.sub === "function") next.sub = t.sub;
+  if (typeof t?.recents?.read === "function") next.recents.read = t.recents.read;
+  if (typeof t?.recents?.write === "function") next.recents.write = t.recents.write;
+  if (typeof t?.icons === "string") next.icons = t.icons;
+  transport = next;
+  namedPickers = null;
+}
+
+// readRecents is the recent values kept under key, whatever the transport
+// answers: a list of at most RECENT_MAX non-empty strings, or none.
+export async function readRecents(key) {
   try {
-    const v = JSON.parse(localStorage.getItem(key) ?? "[]");
-    return Array.isArray(v) ? v.filter((x) => typeof x === "string" && x).slice(0, RECENT_MAX) : [];
+    return recentList(await transport.recents.read(key));
   } catch {
     return [];
   }
 }
 
-function writeRecents(key, list) {
+async function writeRecents(key, list) {
   try {
-    localStorage.setItem(key, JSON.stringify(list));
+    await transport.recents.write(key, list);
   } catch {
-    // Storage blocked or full: recents are a convenience.
+    // Recents are a convenience.
   }
 }
 
@@ -210,7 +280,7 @@ function icon(name) {
   svg.setAttribute("aria-hidden", "true");
   svg.setAttribute("viewBox", "0 0 24 24");
   const use = document.createElementNS(SVG_NS, "use");
-  use.setAttribute("href", `${ICONS}#i-${name}`);
+  use.setAttribute("href", `${transport.icons}#i-${name}`);
   svg.append(use);
   return svg;
 }
@@ -225,10 +295,12 @@ function marked(text, q) {
 let pickerIDs = 0;
 const missingSources = new Set(); // sources core said are not there or not allowed
 const noLookup = new Set(); // sources that answered no to lookup
-let namedPickers = null; // promise of name -> {source, params}, fetched once per page
 
-function loadNamedPickers() {
-  namedPickers ??= fetch("/_kigumi/pickers", { credentials: "same-origin", headers: { Accept: "application/json" } })
+// loadNamedPickers is the named pickers kigumi.yml maps, as a Map of name to
+// picker, asked for once; an answer that is not one gives none.
+export function loadNamedPickers() {
+  namedPickers ??= Promise.resolve()
+    .then(() => transport.get("/_kigumi/pickers"))
     .then((res) => (res.ok ? res.json() : { items: [] }))
     .then((body) => new Map((Array.isArray(body?.items) ? body.items : [])
       .filter((p) => typeof p?.name === "string" && typeof p.source === "string")
@@ -239,10 +311,10 @@ function loadNamedPickers() {
 
 // currentSub is the signed-in user's ref, or "" when there is none to tell:
 // recents are kept per user, and for nobody otherwise.
-async function currentSub() {
+export async function currentSub() {
   try {
-    const user = await document.querySelector("kigumi-shell")?.user;
-    return user && !user.guest && typeof user.sub === "string" ? user.sub : "";
+    const sub = await transport.sub();
+    return typeof sub === "string" ? sub : "";
   } catch {
     return "";
   }
@@ -592,9 +664,8 @@ class KigumiPicker extends (globalThis.HTMLElement ?? class {}) {
     return { ...t, base: `/api/_cap/picker.v1@${m[1]}/pickers/${m[2]}` };
   }
 
-  async #get(href, signal) {
-    const res = await fetch(href, { credentials: "same-origin", headers: { Accept: "application/json" }, signal });
-    return res;
+  #get(href, signal) {
+    return transport.get(href, signal);
   }
 
   // ---- asking ----
@@ -645,7 +716,7 @@ class KigumiPicker extends (globalThis.HTMLElement ?? class {}) {
     if (!sub) return [];
     const ep = await this.#endpoint();
     if (!ep) return [];
-    const values = readRecents(recentsKey(sub, ep.id, ep.params)).filter((v) => !this.#chosen(v));
+    const values = (await readRecents(recentsKey(sub, ep.id, ep.params))).filter((v) => !this.#chosen(v));
     if (!values.length) return [];
     // Every recent value is looked up, not only unnamed ones: the provider
     // answers the whole row (detail, badges, link) and the user's access
@@ -667,7 +738,7 @@ class KigumiPicker extends (globalThis.HTMLElement ?? class {}) {
     const ep = sub && (await this.#endpoint());
     if (!ep) return;
     const key = recentsKey(sub, ep.id, ep.params);
-    writeRecents(key, pushRecent(readRecents(key), value));
+    await writeRecents(key, pushRecent(await readRecents(key), value));
   }
 
   #chosen(value) {

@@ -12,6 +12,11 @@
 //   tree itself (mirror.js), playing what the user does back here.
 //
 // A dialog's frame (kigumi.dialog.open) fills the dialog the page draws.
+//
+// Except in the kit layout, the frame can draw <kigumi-picker>: the page's
+// picker.js runs here with a transport over the port (the page makes its
+// picker.v1 calls as the user and keeps its recents), and the icon sprite is
+// inline in the document. In the kit layout the page draws the picker.
 
 import { actionOptions } from "../ext/actions.js";
 import { notifyOptions } from "../ext/notify.js";
@@ -383,11 +388,11 @@ async function start(init, port) {
   if (layout === "fill") addEventListener("scroll", () => setViewport(visible), { passive: true });
 
   port.onmessage = ({ data: m }) => {
-    if (m?.type === "fetch" || m?.type === "dialog" || m?.type === "confirm") {
+    if (m?.type === "fetch" || m?.type === "dialog" || m?.type === "confirm" || m?.type === "picker") {
       const p = pending.get(m.id);
       if (!p) return;
       pending.delete(m.id);
-      m.error ? p.reject(m.type === "fetch" ? new TypeError(m.error) : new Error(m.error)) : p.resolve(m);
+      m.error ? p.reject(m.type === "fetch" || m.type === "picker" ? new TypeError(m.error) : new Error(m.error)) : p.resolve(m);
     } else if (m?.type === "hash") {
       if (typeof m.hash === "string" && m.hash !== location.hash) {
         mirror?.activate();
@@ -434,7 +439,56 @@ async function start(init, port) {
     });
   }).observe(document.body);
 
+  // pickerFrame makes <kigumi-picker> work here: the icon sprite goes inline
+  // at the start of the body, since a sprite from another origin does not
+  // draw in an opaque one, and picker.js takes its calls from the page. The
+  // extension starts without either that fails.
+  const pickerFrame = async () => {
+    try {
+      const res = await fetch("/_kigumi/ui/icons.svg");
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const sprite = document.createElement("div");
+      sprite.id = "kigumi-icons";
+      sprite.setAttribute("aria-hidden", "true");
+      sprite.style.display = "none";
+      sprite.innerHTML = await res.text();
+      document.body.prepend(sprite);
+    } catch (err) {
+      console.warn("kigumi-picker: no icons:", err);
+    }
+    try {
+      const { configurePicker } = await import("/_kigumi/ui/picker.js");
+      // pickerAsk is a request to the page, left when signal aborts.
+      const pickerAsk = (payload, signal) => {
+        if (signal?.aborted) return Promise.reject(new DOMException("Aborted", "AbortError"));
+        return new Promise((resolve, reject) => {
+          const answer = ask("picker", payload).then((m) => m.answer);
+          const abort = () => reject(new DOMException("Aborted", "AbortError"));
+          signal?.addEventListener("abort", abort, { once: true });
+          answer.then(resolve, reject).finally(() => signal?.removeEventListener("abort", abort));
+        });
+      };
+      configurePicker({
+        async get(path, signal) {
+          const a = await pickerAsk({ op: "get", path }, signal);
+          const status = Number(a?.status);
+          if (!Number.isInteger(status) || status < 200 || status > 599) throw new TypeError("picker: no answer");
+          return new Response([204, 205, 304].includes(status) ? null : String(a.body ?? ""), { status });
+        },
+        sub: async () => (await pickerAsk({ op: "sub" })).sub,
+        recents: {
+          read: async (key) => (await pickerAsk({ op: "recents-read", key })).list,
+          write: async (key, list) => void (await pickerAsk({ op: "recents-write", key, list })),
+        },
+        icons: "",
+      });
+    } catch (err) {
+      console.warn("kigumi-picker: not available:", err);
+    }
+  };
+
   (async () => {
+    if (layout !== "kit") await pickerFrame();
     await import(init.module);
     await customElements.whenDefined(init.element);
     el = document.createElement(init.element);

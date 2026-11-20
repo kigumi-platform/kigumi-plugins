@@ -8,6 +8,13 @@
 // URLs. So an extension looks as kigumi does and cannot restyle the page.
 // What the user does to the copy is sent to the frame and played back on the
 // element's nodes; a link the element lets through is then followed here.
+//
+// <kigumi-picker> is allowed too, and is the page's own element: it becomes
+// the real picker here and makes its calls as the user, so the extension
+// never sees the suggestions. The extension reads the value from the input
+// it put in the picker (its input and change events, and the input's value
+// when it asks); of the picker's own clicks and keys, and kigumi:pick and
+// kigumi:remove, nothing reaches it.
 
 import { openSandbox } from "./bridge.js";
 import { scrollToOffset } from "./shared.js";
@@ -35,6 +42,9 @@ const DROPPED_ATTRS = new Set(["id", "style", "srcdoc", "srcset", "autofocus", "
 const KIT_CLASS = /^(k-[a-z0-9-]+|secondary)$/;
 const CALLS = new Set(["focus", "blur", "scrollIntoView", "select", "show", "showModal", "close", "showPopover", "hidePopover", "togglePopover"]);
 const MAX_NODES = 50000;
+const PICKER = "kigumi-picker";
+// What the extension hears of a picker: the value changing, and the focus.
+const PICKER_EVENTS = new Set(["input", "change", "focusin", "focusout"]);
 // What the user does that the element may listen for.
 const EVENTS = [
   "click",
@@ -101,6 +111,7 @@ class Mirror {
   #host;
   #link = null; // the link last clicked, until the frame says to follow it
   #labelled = null; // the control a label click is about to click
+  #pickers = new WeakMap(); // picker element -> the input it was built with
 
   constructor(host, plugin, send) {
     this.#host = host;
@@ -131,7 +142,8 @@ class Mirror {
         break;
       case "kids": {
         const el = this.#nodes.get(String(a));
-        if (el) this.#setKids(el, b);
+        // A picker owns its children from when it is built.
+        if (el && !this.#pickers.has(el)) this.#setKids(el, b);
         break;
       }
       case "attr": {
@@ -188,7 +200,7 @@ class Mirror {
 
   #allowed(tag, svg) {
     if (svg) return SVG.has(tag);
-    if (HTML.has(tag)) return true;
+    if (HTML.has(tag) || tag === PICKER) return true;
     // The plugin's own custom elements, by the name it owns: drawn as
     // unknown elements here, never as an element the page defines.
     return tag.startsWith(`${this.#plugin}-`) && /^[a-z][a-z0-9]*(-[a-z0-9]+)+$/.test(tag) && !customElements.get(tag);
@@ -203,6 +215,10 @@ class Mirror {
     for (const [name, value] of Object.entries(item.attrs ?? {})) this.#setAttr(el, name, value);
     this.#setKids(el, item.kids);
     for (const [name, value] of Object.entries(item.props ?? {})) this.#setProp(el, name, value);
+    // The picker takes its input when it is added to the page, and builds
+    // around it then; the input stays tracked by its id, so what the frame
+    // sets on it still gets there.
+    if (tag === PICKER && !svg) this.#pickers.set(el, el.querySelector("input"));
     return el;
   }
 
@@ -280,7 +296,17 @@ class Mirror {
     if (this.#handled.has(e)) return;
     this.#handled.add(e);
     const path = e.composedPath();
-    const target = path.find((n) => this.#ids.has(n) && n !== this.#host);
+    let target = path.find((n) => this.#ids.has(n) && n !== this.#host);
+    // What is inside a picker is its own: the extension hears the value
+    // change and the focus move, as of the input it put in, and no more.
+    const picker = path.find((n) => this.#pickers.has(n));
+    if (picker) {
+      target = this.#pickers.get(picker);
+      if (!target || !PICKER_EVENTS.has(e.type) || !this.#ids.has(target)) return;
+      // With several values the picker's own text box types too: that is
+      // not the value changing.
+      if ((e.type === "input" || e.type === "change") && !path.includes(target)) return;
+    }
     if (!target) return;
     const toggles = target instanceof HTMLInputElement && (target.type === "checkbox" || target.type === "radio");
     // The frame's own playback of a click on a box or a label makes these.

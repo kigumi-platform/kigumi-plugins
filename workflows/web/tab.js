@@ -25,7 +25,7 @@ function card(w, k) {
       return;
     }
     k.dialog
-      .open({ element: FORM, title: w.title, size: "large", data: { namespace: w.namespace, name: w.name, entity: k.entityRef, href: w.href } })
+      .open({ element: FORM, title: w.title, size: "large", data: { namespace: w.namespace, name: w.name, entity: k.entityRef } })
       .catch((err) => k.notify?.(`Cannot open the workflow: ${err.message}`, { tone: "danger" }));
   });
   a.append(el("h3", w.title));
@@ -80,14 +80,8 @@ class Form extends HTMLElement {
     style.href = new URL("./workflows.css", import.meta.url).href;
     document.head.append(style);
     const show = (...nodes) => this.replaceChildren(...nodes.filter(Boolean));
-    const { href, ...data } = k.dialog.data;
     startForm({
-      ...data,
-      // The dialog's frame has no <kigumi-picker>: an entity field is picked on the workflow's page.
-      openPage: () => {
-        k.dialog.close();
-        k.navigate(href);
-      },
+      ...k.dialog.data,
       call: (path, init) => k.fetch(`/workflows${path}`, init),
       show,
       top: () => [],

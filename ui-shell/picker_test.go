@@ -165,6 +165,46 @@ assert.equal(p.recentsKey("user:default/ana", "source:catalog/entity", new URLSe
   "kigumi.picker.recent:user:default/ana:source:catalog/entity?a=1&kind=User");
 assert.equal(p.fill("At most {n}", { n: 3 }), "At most 3");
 assert.ok(p.ATTRS.includes("allow-custom"));
+
+// A configured transport is what the picker uses, key by key.
+const asked = [];
+p.configurePicker({
+  get: async (path) => {
+    asked.push(path);
+    return new Response(JSON.stringify({ items: [{ name: "user", source: "catalog/entity" }, { name: 5 }] }), { status: 200 });
+  },
+  sub: async () => "user:default/ana",
+  recents: { read: async () => ["a", "", 5, "b", "c", "d", "e", "f", "g", "h", "i"] },
+  bogus: () => assert.fail("unknown keys are ignored"),
+});
+assert.deepEqual([...(await p.loadNamedPickers()).keys()], ["user"]);
+await p.loadNamedPickers();
+assert.deepEqual(asked, ["/_kigumi/pickers"]);
+assert.equal(await p.currentSub(), "user:default/ana");
+assert.deepEqual(await p.readRecents("k"), ["a", "b", "c", "d", "e", "f", "g", "h"]);
+
+// Configuring again forgets the named pickers asked for, and keeps the keys it does not name.
+p.configurePicker({ recents: { read: async () => "not a list" } });
+await p.loadNamedPickers();
+assert.equal(asked.length, 2);
+assert.equal(await p.currentSub(), "user:default/ana");
+assert.deepEqual(await p.readRecents("k"), []);
+
+// A transport that fails, or answers with nonsense, gives no sub, no recents and no named pickers.
+p.configurePicker({
+  get: async () => {
+    throw new TypeError("network");
+  },
+  sub: async () => 42,
+  recents: {
+    read: async () => {
+      throw new Error("storage");
+    },
+  },
+});
+assert.equal((await p.loadNamedPickers()).size, 0);
+assert.equal(await p.currentSub(), "");
+assert.deepEqual(await p.readRecents("k"), []);
 `
 	file := filepath.Join(dir, "check.mjs")
 	if err := os.WriteFile(file, []byte(script), 0o600); err != nil {
@@ -230,5 +270,31 @@ func TestPickerRecentsLookedUpWhole(t *testing.T) {
 	}
 	if body := src[i : i+j]; !strings.Contains(body, "this.#lookup(values, signal)") {
 		t.Errorf("#recents does not look up every recent value:\n%s", body)
+	}
+}
+
+// The network, the shell's user and the browser's storage are reached from
+// the default transport only, so a sandbox that replaces it replaces them all.
+func TestPickerOneTransport(t *testing.T) {
+	b, err := os.ReadFile("web/picker.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := string(b)
+	const start, end = "// ---- the default transport (start) ----", "// ---- the default transport (end) ----"
+	i, j := strings.Index(src, start), strings.Index(src, end)
+	if i < 0 || j < i {
+		t.Fatal("web/picker.js lacks the default transport markers")
+	}
+	outside := src[:i] + src[j:]
+	for _, use := range []string{"fetch(", "localStorage", "sessionStorage", "kigumi-shell", "XMLHttpRequest", "/_kigumi/ui/icons.svg"} {
+		if strings.Contains(outside, use) {
+			t.Errorf("web/picker.js uses %s outside the default transport", use)
+		}
+	}
+	for _, use := range []string{"fetch(", "localStorage", "kigumi-shell", "/_kigumi/ui/icons.svg"} {
+		if !strings.Contains(src[i:j], use) {
+			t.Errorf("the default transport does not use %s", use)
+		}
 	}
 }
