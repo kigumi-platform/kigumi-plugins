@@ -1,6 +1,9 @@
 # Where software runs: production, staging and development, each with its
 # tier. They are in kigumi-system, which only admins write, since policies
-# such as the change freeze ask by tier. The receipts service and its
+# such as the change freeze ask by tier. Everyone may read them
+# (metadata.access, which permission-rbac's resourceGrants allows for reads),
+# so the form of restart-service can offer them to developers, who may use
+# all but production for it (policies/workflows.yaml). The receipts service and its
 # database are each deployed to production and development, so the demo's
 # entity tones colour them by tier (see the catalog's entityPage in
 # kigumi.yml), and invoices, deprecated, runs nowhere in particular.
@@ -10,6 +13,8 @@ metadata:
   name: prod
   namespace: kigumi-system
   title: Production
+  access:
+    - {role: everyone, permissions: [catalog.entity.read]}
 spec:
   owner: group:default/admins
   tier: production
@@ -20,6 +25,8 @@ metadata:
   name: staging
   namespace: kigumi-system
   title: Staging
+  access:
+    - {role: everyone, permissions: [catalog.entity.read]}
 spec:
   owner: group:default/admins
   tier: staging
@@ -30,6 +37,8 @@ metadata:
   name: dev
   namespace: kigumi-system
   title: Development
+  access:
+    - {role: everyone, permissions: [catalog.entity.read]}
 spec:
   owner: group:default/admins
   tier: development

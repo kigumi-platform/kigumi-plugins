@@ -10,6 +10,11 @@
 // tier and problems, and who me and my-groups are, and it is what the form's
 // picker asks, so a value is taken exactly when the picker offered it. Find
 // asks it for one value.
+//
+// A field may also say requires, a permission the user must hold on each
+// entity they pick. Check builds that question, so the engine, which asks it
+// of every value, and the picker, which asks it of every row it offers, ask
+// exactly the same.
 package workflowfields
 
 import (
@@ -23,6 +28,7 @@ import (
 	"slices"
 	"strings"
 
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/authz"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/entitymatch"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/glob"
@@ -41,6 +47,8 @@ var (
 	fieldNameRE = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,128}$`)
 	nameRE      = regexp.MustCompile(`^[a-z0-9]([a-z0-9._-]{0,62}[a-z0-9])?$`)
 	kindRE      = regexp.MustCompile(`^[a-z][a-z0-9]*(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$`)
+	// permissionRE is permission.v1's pattern for a permission name.
+	permissionRE = regexp.MustCompile(`^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)+$`)
 )
 
 // Field is an entity field: the entities its selector selects, one or, when
@@ -50,6 +58,9 @@ type Field struct {
 	Match    entitymatch.Match
 	Multiple bool
 	MaxItems int
+	// Requires is the permission the user must hold on each entity they pick,
+	// or "" for none.
+	Requires string
 }
 
 // Parse reads a Workflow's spec.fields. An error says what is wrong with
@@ -67,6 +78,7 @@ func Parse(spec map[string]any) (map[string]Field, error) {
 		Entity   *entitymatch.Match `json:"entity"`
 		Multiple bool               `json:"multiple"`
 		MaxItems int                `json:"maxItems"`
+		Requires string             `json:"requires"`
 	}
 	dec := json.NewDecoder(bytes.NewReader(b))
 	dec.DisallowUnknownFields()
@@ -88,6 +100,8 @@ func Parse(spec map[string]any) (map[string]Field, error) {
 			return nil, fmt.Errorf("%s.entity.kinds: 1 to %d kinds", where, maxKinds)
 		case f.MaxItems < 0 || f.MaxItems > maxMaxItems:
 			return nil, fmt.Errorf("%s.maxItems: 1 to %d", where, maxMaxItems)
+		case f.Requires != "" && !permissionRE.MatchString(f.Requires):
+			return nil, fmt.Errorf("%s.requires: %q is not a permission name, such as workflow.field.use", where, f.Requires)
 		}
 		for _, k := range f.Entity.Kinds {
 			if !kindRE.MatchString(strings.ToLower(k)) {
@@ -104,7 +118,7 @@ func Parse(spec map[string]any) (map[string]Field, error) {
 				max = DefaultMaxItems
 			}
 		}
-		out[name] = Field{Name: name, Match: *f.Entity, Multiple: f.Multiple, MaxItems: max}
+		out[name] = Field{Name: name, Match: *f.Entity, Multiple: f.Multiple, MaxItems: max, Requires: f.Requires}
 	}
 	return out, nil
 }
@@ -190,15 +204,58 @@ type Resolved struct {
 	Context map[string]any
 }
 
+// Authorizer asks permission.v1 for a person, as authz.Client's
+// AllowedBatch does: one answer per check, true where permissions are off,
+// and an error, to be treated as every check denied, when it cannot answer.
+type Authorizer interface {
+	AllowedBatch(ctx context.Context, identity string, checks []authz.Check) ([]bool, error)
+}
+
+// Context is what a field's requires check is told besides the entity: the
+// Workflow and the entity the run is for, each in full as the catalog has it.
+type Context struct {
+	Workflow json.RawMessage
+	// Target is empty when the run is not for an entity.
+	Target json.RawMessage
+}
+
+// Check is the question whether the user may use the entity, whose full ref
+// is ref and which is raw in full, for the field: f.Requires on it, with the
+// context workflow, field and, when there is one, target. It is the one
+// question the engine and the picker both ask. Call it only for a field with
+// Requires.
+func (f Field) Check(ref string, raw json.RawMessage, cx Context) authz.Check {
+	facts := map[string]any{"workflow": cx.Workflow, "field": f.Name}
+	if len(cx.Target) > 0 {
+		facts["target"] = cx.Target
+	}
+	return authz.Check{
+		Permission: f.Requires,
+		Resource:   &authz.Resource{Type: "catalog-entity", Ref: ref, Attributes: raw},
+		Context:    facts,
+	}
+}
+
+// Denied is the problem to give for a value the user may not use for a field
+// with Requires. It never says why: the rules behind it are not the user's
+// to read.
+func Denied(ref string) string {
+	return fmt.Sprintf("you may not use %s for this field", ref)
+}
+
 // Resolve reads what values give the entity fields for the person
 // identity is: the token core forwarded for them, which the catalog turns
 // into me and my-groups, never anything the caller was told. problems says,
 // by field, what is wrong with a value: not refs, too many, an entity they
-// may not read, or one the field's selector does not select for them,
-// which the catalog says (Find); the entity is then read in full. A field
-// left out, or empty, resolves to nothing; whether it is required is the
-// engine's to say. err is a catalog that cannot answer.
-func Resolve(ctx context.Context, fields map[string]Field, values map[string]any, c Catalog, identity string) (*Resolved, map[string]string, error) {
+// may not read, one the field's selector does not select for them, which
+// the catalog says (Find), or, for a field with Requires, one they do not
+// hold it on (Denied); the entity is then read in full. The Requires checks
+// of every value of every field are asked together, once, of a, with cx.
+// A field left out, or empty, resolves to nothing; whether it is required
+// is the engine's to say. err is a catalog or a permission check that cannot
+// answer: the engine refuses the run, as it never takes a value it could not
+// check.
+func Resolve(ctx context.Context, fields map[string]Field, values map[string]any, c Catalog, a Authorizer, identity string, cx Context) (*Resolved, map[string]string, error) {
 	out := &Resolved{Values: map[string]string{}, Context: map[string]any{}}
 	problems := map[string]string{}
 	names := make([]string, 0, len(fields))
@@ -206,6 +263,15 @@ func Resolve(ctx context.Context, fields map[string]Field, values map[string]any
 		names = append(names, name)
 	}
 	slices.Sort(names)
+	type taken struct {
+		name string
+		refs []string
+		got  []json.RawMessage
+	}
+	var all []taken
+	var checks []authz.Check
+	type asked struct{ name, ref string } // what each check is about
+	var about []asked
 	for _, name := range names {
 		f := fields[name]
 		v := values[name]
@@ -250,16 +316,43 @@ func Resolve(ctx context.Context, fields map[string]Field, values map[string]any
 		if len(refs) == 0 {
 			continue
 		}
-		out.Values[name] = strings.Join(refs, ",")
-		if f.Multiple {
-			out.Context[name] = got
-		} else {
-			out.Context[name] = got[0]
+		all = append(all, taken{name, refs, got})
+		if f.Requires != "" {
+			for i, ref := range refs {
+				checks = append(checks, f.Check(ref, got[i], cx))
+				about = append(about, asked{name, ref})
+			}
 		}
-		for i, ref := range refs {
+	}
+	if len(checks) > 0 {
+		allow, err := a.AllowedBatch(ctx, identity, checks)
+		if err != nil {
+			return nil, nil, err
+		}
+		if len(allow) != len(checks) {
+			return nil, nil, errors.New("workflowfields: the permission check answered for a different number of values")
+		}
+		for i, ok := range allow {
+			if _, again := problems[about[i].name]; !ok && !again {
+				problems[about[i].name] = Denied(about[i].ref)
+			}
+		}
+	}
+	for _, t := range all {
+		if _, bad := problems[t.name]; bad {
+			continue
+		}
+		f := fields[t.name]
+		out.Values[t.name] = strings.Join(t.refs, ",")
+		if f.Multiple {
+			out.Context[t.name] = t.got
+		} else {
+			out.Context[t.name] = t.got[0]
+		}
+		for i, ref := range t.refs {
 			if !slices.Contains(out.Refs, ref) {
 				out.Refs = append(out.Refs, ref)
-				out.Entities = append(out.Entities, got[i])
+				out.Entities = append(out.Entities, t.got[i])
 			}
 		}
 	}

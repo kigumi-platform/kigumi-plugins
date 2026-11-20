@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/authz"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/workflowfields"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/workflowruns"
 )
@@ -110,11 +111,15 @@ func (s *server) handleRunAction(w http.ResponseWriter, r *http.Request) {
 	// A retry or rerun starts the run again: its entity fields count as
 	// they did when it started, read again as the user.
 	if perm == workflowruns.PermRunStart {
-		fields, err := s.recheckFields(r.Context(), c, identity, labelMap(run.Labels), dag, id)
+		fields, err := s.recheckFields(r.Context(), c, identity, target, labelMap(run.Labels), dag, id)
 		var ef *errFields
 		switch {
 		case errors.As(err, &ef):
 			writeError(w, ef.code, "fields_unresolved", ef.msg)
+			return
+		case errors.Is(err, authz.ErrUnavailable):
+			slog.WarnContext(r.Context(), "permission check failed", "err", err)
+			writeError(w, http.StatusServiceUnavailable, "permission_unavailable", "permissions cannot be checked")
 			return
 		case err != nil:
 			slog.WarnContext(r.Context(), "cannot check the run's fields", "dag", dag, "run", id, "err", err)
@@ -218,8 +223,11 @@ func (e *errFields) Error() string { return e.msg }
 // kept, so retrying or rerunning it is checked against the same entities as
 // starting it was, as they are now. A run without the label has none. It
 // fails closed: a Workflow the user cannot read, values that cannot be read
-// back, or entities that no longer resolve refuse the action.
-func (s *server) recheckFields(ctx context.Context, c *config, identity string, labels map[string]string, dag, id string) (*workflowfields.Resolved, error) {
+// back, or entities that no longer resolve refuse the action, and so does a
+// permission check that cannot be answered. A field with requires is checked
+// again too, with the Workflow and target, the entity acted on, nil for a
+// Workflow's own run.
+func (s *server) recheckFields(ctx context.Context, c *config, identity string, target json.RawMessage, labels map[string]string, dag, id string) (*workflowfields.Resolved, error) {
 	wf, ok := labels[workflowLabel]
 	if !ok {
 		return &workflowfields.Resolved{}, nil
@@ -228,7 +236,7 @@ func (s *server) recheckFields(ctx context.Context, c *config, identity string, 
 	if !ok || !nameRE.MatchString(ns) || !nameRE.MatchString(name) {
 		return nil, &errFields{http.StatusConflict, "the run's " + workflowLabel + " label is not namespace/name"}
 	}
-	e, _, code, err := s.entity(ctx, identity, ns, name)
+	e, wfRaw, code, err := s.entity(ctx, identity, ns, name)
 	switch {
 	case code == http.StatusNotFound:
 		return nil, &errFields{http.StatusForbidden, "you cannot read workflow:" + wf + ", which this run was started from, so its fields cannot be checked"}
@@ -258,7 +266,7 @@ func (s *server) recheckFields(ctx context.Context, c *config, identity string, 
 		}
 		values[name] = v
 	}
-	resolved, problems, err := workflowfields.Resolve(ctx, fields, values, &s.catalog, identity)
+	resolved, problems, err := workflowfields.Resolve(ctx, fields, values, &s.catalog, &s.authz, identity, workflowfields.Context{Workflow: wfRaw, Target: target})
 	if err != nil {
 		return nil, err
 	}

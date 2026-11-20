@@ -101,6 +101,23 @@ func (c *Client) Allowed(ctx context.Context, identity string, check Check) (boo
 	return !enforced || allow[0], nil
 }
 
+// AllowedBatch asks every check at once, as Allowed asks one: each answer is
+// true when permissions are off or its check is allowed. err (wrapping
+// ErrUnavailable) means every check is denied.
+func (c *Client) AllowedBatch(ctx context.Context, identity string, checks []Check) ([]bool, error) {
+	allow, enforced, err := c.Authorize(ctx, identity, checks)
+	if err != nil {
+		return nil, err
+	}
+	if !enforced {
+		allow = make([]bool, len(checks))
+		for i := range allow {
+			allow[i] = true
+		}
+	}
+	return allow, nil
+}
+
 // Reset forgets that nobody provides permission.v1, for example after a
 // config push, and ignores answers to calls already under way.
 func (c *Client) Reset() {

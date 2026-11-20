@@ -51,6 +51,7 @@ type fakeCore struct {
 	body     string        // overrides the answer when set
 	delay    time.Duration // before answering
 	deny     func(check map[string]any) bool
+	failIf   func(check map[string]any) bool // answers 503 to a call with any such check
 	badToken bool
 	raw      int    // answers with this status and body verbatim when set
 	hook     func() // runs at the start of every request, before it is answered
@@ -112,6 +113,11 @@ func (f *fakeCore) handle(w http.ResponseWriter, r *http.Request) {
 		f.perms = append(f.perms, c["permission"].(string))
 	}
 	time.Sleep(f.delay)
+	if f.failIf != nil && slices.ContainsFunc(req.Checks, f.failIf) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+		w.Write([]byte(`{"error":{"code":"provider_unavailable","message":"x"}}`))
+		return
+	}
 	if f.raw != 0 {
 		w.WriteHeader(f.raw)
 		w.Write([]byte(f.body))

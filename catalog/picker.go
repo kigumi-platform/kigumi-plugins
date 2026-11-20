@@ -1,9 +1,13 @@
 package main
 
 import (
+	"context"
 	"errors"
+	"log/slog"
+	"maps"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -19,7 +23,12 @@ const (
 	// pickerBatch is how many matches are checked for read access at a time:
 	// a short query matches much of the catalog, but only limit are shown.
 	pickerBatch = 100
+	// requiresParam names a permission the user must hold on each entity.
+	requiresParam = "requires"
 )
+
+// permissionRE is permission.v1's pattern for a permission name.
+var permissionRE = regexp.MustCompile(`^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)+$`)
 
 // entityPickerParams are the parameters that narrow the entity picker: the
 // query-string form of an entity selector (entitymatch.FromParams), which a
@@ -48,7 +57,7 @@ var entityPickerParams = []struct {
 }
 
 func (s *server) handlePickers(w http.ResponseWriter, r *http.Request) {
-	params := make([]map[string]any, 0, len(entityPickerParams))
+	params := make([]map[string]any, 0, len(entityPickerParams)+1)
 	for _, p := range entityPickerParams {
 		item := map[string]any{"name": p.name, "description": p.description}
 		if p.multiple {
@@ -56,6 +65,7 @@ func (s *server) handlePickers(w http.ResponseWriter, r *http.Request) {
 		}
 		params = append(params, item)
 	}
+	params = append(params, map[string]any{"name": requiresParam, "description": "A permission the user must hold on each entity, such as workflow.field.use; one they do not hold it on is listed, disabled"})
 	writeJSON(w, http.StatusOK, map[string]any{"items": []map[string]any{{
 		"id": entityPicker, "label": "Catalog entity",
 		"description": "Entities in the catalog that you may read, by name, title, description or profile",
@@ -66,6 +76,8 @@ func (s *server) handlePickers(w http.ResponseWriter, r *http.Request) {
 // pickerSelector reads the entity picker's parameters from q as an entity
 // selector. It returns a message for the first one it cannot take.
 func pickerSelector(q url.Values) (entitymatch.Match, string) {
+	q = maps.Clone(q)
+	delete(q, requiresParam) // not part of the selector; see pickerRequires
 	for name := range q {
 		switch name {
 		case "q", "limit", "cursor":
@@ -87,6 +99,44 @@ func pickerSelector(q url.Values) (entitymatch.Match, string) {
 		return m, err.Error()
 	}
 	return m, ""
+}
+
+// pickerRequires reads the entity picker's requires parameter: the
+// permission each suggestion is checked for, "" for none. It returns a message
+// when there is more than one or it is not a permission name.
+func pickerRequires(q url.Values) (string, string) {
+	vs := q[requiresParam]
+	switch {
+	case len(vs) == 0:
+		return "", ""
+	case len(vs) > 1 || !permissionRE.MatchString(vs[0]):
+		return "", requiresParam + " must be one permission name, such as workflow.field.use"
+	}
+	return vs[0], ""
+}
+
+// useReasons checks, as the user and in one batch, the permission requires on
+// each of es, as the entity in full without context, and gives for each the
+// text of its disabled: "" where they hold it. A check that cannot be
+// answered is the answer for every entity, which the picker lists, disabled:
+// nothing is offered that was not checked. Without a permission provider
+// permissions are off, so none is disabled.
+func (s *server) useReasons(ctx context.Context, identity, requires string, es []*Entity) []string {
+	if requires == "" || len(es) == 0 {
+		return make([]string, len(es))
+	}
+	checks := make([]authzCheck, len(es))
+	for i, e := range es {
+		checks[i] = authzCheck{requires, &authzResource{typeEntity, e.Ref(), e}}
+	}
+	allow, enforced, err := s.authorize(ctx, identity, checks)
+	if err != nil {
+		slog.WarnContext(ctx, "cannot check who may use entities", "permission", requires, "err", err)
+	}
+	if err == nil && !enforced {
+		return make([]string, len(es))
+	}
+	return picker.Reasons(len(es), allow, err)
 }
 
 // handleSuggest serves picker.v1 suggestions: entities matching q and the
@@ -114,6 +164,11 @@ func (s *server) handleSuggest(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "bad_param", msg)
 		return
 	}
+	requires, msg := pickerRequires(req.Params)
+	if msg != "" {
+		writeError(w, http.StatusBadRequest, "bad_param", msg)
+		return
+	}
 	who, ok := s.whoOrFail(w, r, token, x, &m)
 	if !ok {
 		return
@@ -129,8 +184,14 @@ func (s *server) handleSuggest(w http.ResponseWriter, r *http.Request) {
 	}
 	counts, prefix := s.problemCounts(x), mountPrefix(r)
 	items := make([]map[string]any, len(page))
+	shown := make([]*Entity, len(page))
 	for i, f := range page {
-		items[i] = suggestion(x, f, prefix, counts)
+		items[i], shown[i] = suggestion(x, f, prefix, counts), f.e
+	}
+	for i, reason := range s.useReasons(r.Context(), token, requires, shown) {
+		if reason != "" {
+			items[i]["disabled"] = reason
+		}
 	}
 	out := map[string]any{"items": items}
 	if next != "" {
@@ -141,7 +202,9 @@ func (s *server) handleSuggest(w http.ResponseWriter, r *http.Request) {
 
 // handleLookup serves picker.v1 lookup: what suggest shows for each value
 // given, in order, or that it is missing. An entity the user may not read is
-// missing, as one that does not exist is.
+// missing, as one that does not exist is. With requires, one they may read
+// but not use is named, disabled, so a value they kept shows why it will be
+// refused.
 func (s *server) handleLookup(w http.ResponseWriter, r *http.Request) {
 	if r.PathValue("id") != entityPicker {
 		writeError(w, http.StatusNotFound, "picker_not_found", "no picker "+strconv.Quote(r.PathValue("id")))
@@ -158,6 +221,11 @@ func (s *server) handleLookup(w http.ResponseWriter, r *http.Request) {
 	req, err := picker.ParseLookup(r)
 	if err != nil {
 		picker.Reject(w, err)
+		return
+	}
+	requires, msg := pickerRequires(req.Params)
+	if msg != "" {
+		writeError(w, http.StatusBadRequest, "bad_param", msg)
 		return
 	}
 	values := req.Values
@@ -180,12 +248,20 @@ func (s *server) handleLookup(w http.ResponseWriter, r *http.Request) {
 	}
 	counts, prefix := s.problemCounts(x), mountPrefix(r)
 	items := make([]map[string]any, len(values))
+	var shown []*Entity
+	var rows []map[string]any
 	for i, e := range ents {
 		if e == nil || !rs.can(e) {
 			items[i] = map[string]any{"value": values[i], "missing": true}
 			continue
 		}
 		items[i] = suggestion(x, found{e, rs}, prefix, counts)
+		shown, rows = append(shown, e), append(rows, items[i])
+	}
+	for i, reason := range s.useReasons(r.Context(), token, requires, shown) {
+		if reason != "" {
+			rows[i]["disabled"] = reason
+		}
 	}
 	picker.WriteAnswer(w, map[string]any{"items": items})
 }

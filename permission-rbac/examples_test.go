@@ -322,3 +322,50 @@ func TestDemoChangeFreeze(t *testing.T) {
 		}
 	}
 }
+
+// The demo lets dev use any Environment but a production one for a Workflow's
+// entity field that requires workflow.field.use, with the Workflow, field and
+// target as context; admins may use every one; and nothing else is granted
+// by it: not that permission on a user, nor another permission on an
+// Environment.
+func TestDemoFieldUse(t *testing.T) {
+	f := newFakeCatalog(t)
+	f.set(groupEnt("default", "engineering"), groupEnt("default", "admins", "group:default/engineering"),
+		groupEnt("default", "dev", "group:default/engineering"), demoEntity(t, "schedules.yaml", "change-freeze"),
+		demoEntity(t, "environments.yaml", "prod"), demoEntity(t, "environments.yaml", "staging"), demoEntity(t, "environments.yaml", "dev"))
+	l := newLoader("examples/policies", "../examples/demo/policies")
+	l.core = f.client()
+	l.Reload(context.Background())
+	if probs := l.Problems(); len(probs) != 0 || l.Current() == nil {
+		t.Fatalf("problems: %v", probs)
+	}
+	ps := l.Current()
+	use := func(permission, env string) Check {
+		return Check{Permission: permission,
+			Resource: &Resource{Type: "catalog-entity", Ref: "environment:kigumi-system/" + env, Attributes: demoEntity(t, "environments.yaml", env)},
+			Context: map[string]any{"workflow": demoEntity(t, "workflows.yaml", "restart-service"), "field": "ENVIRONMENT",
+				"target": demoEntity(t, "environments.yaml", "dev")}}
+	}
+	bob := Identity{Sub: "user:default/bob", Groups: []string{"group:default/dev"}}
+	alice := Identity{Sub: "user:default/alice", Groups: []string{"group:default/admins"}}
+	for _, c := range []struct {
+		name  string
+		id    Identity
+		check Check
+		allow bool
+	}{
+		{"dev uses development", bob, use("workflow.field.use", "dev"), true},
+		{"dev uses staging", bob, use("workflow.field.use", "staging"), true},
+		{"dev uses production", bob, use("workflow.field.use", "prod"), false},
+		{"dev updates development", bob, use("catalog.entity.update", "dev"), false},
+		{"dev deletes runs on development", bob, use("workflow.run.delete", "dev"), false},
+		{"dev uses a user", bob, Check{Permission: "workflow.field.use", Resource: &Resource{Type: "catalog-entity", Ref: "user:default/alice",
+			Attributes: map[string]any{"apiVersion": "kigumi/v1", "kind": "User", "metadata": map[string]any{"name": "alice"}}}}, false},
+		{"admin uses production", alice, use("workflow.field.use", "prod"), true},
+		{"admin uses development", alice, use("workflow.field.use", "dev"), true},
+	} {
+		if r := ps.Decide(c.id, c.check, nil); r.Allow != c.allow {
+			t.Errorf("%s: %+v", c.name, r)
+		}
+	}
+}

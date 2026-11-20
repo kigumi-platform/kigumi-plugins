@@ -6,7 +6,9 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"unicode"
 
 	"gopkg.in/yaml.v3"
 
@@ -122,5 +124,38 @@ func TestSchemasRejectWhatDoesNotLoad(t *testing.T) {
 			}
 			t.Errorf("schema takes what does not load (%s):\n%s", tt.msg, tt.doc)
 		})
+	}
+}
+
+// kindPattern is the pattern a selector's kinds take: a built-in kind, in
+// any letter case, or a kind ref with its group. The built-in kinds are
+// core's (catalogspec.Kinds), so a kind core adds is taken here too.
+func kindPattern() string {
+	var alts []string
+	for _, k := range catalogspec.Kinds {
+		var b strings.Builder
+		for _, r := range strings.ToLower(k) {
+			if unicode.IsLetter(r) {
+				b.WriteString("[" + string(unicode.ToUpper(r)) + string(r) + "]")
+			} else {
+				b.WriteRune(r)
+			}
+		}
+		alts = append(alts, b.String())
+	}
+	return "^(" + strings.Join(alts, "|") + `|[A-Za-z][A-Za-z0-9]*(\\.[A-Za-z0-9-]+)+)$`
+}
+
+// The schemas' kinds pattern names every built-in kind core has.
+func TestSchemaKindsAreCores(t *testing.T) {
+	want := `pattern: "` + kindPattern() + `"`
+	for _, f := range []string{"schemas/policy.yml", "schemas/rolebinding.yml"} {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(b), want) {
+			t.Errorf("%s: the kinds pattern is not core's built-in kinds; it should be\n%s", f, want)
+		}
 	}
 }

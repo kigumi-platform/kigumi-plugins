@@ -29,7 +29,8 @@ if err != nil || !ok {
 ```
 
 `Authorize` asks many checks in one go and reports whether permissions are
-enforced at all. Declare `permission.v1` in the manifest's `optional` list and
+enforced at all; `AllowedBatch` does the same and gives one answer for each,
+true where permissions are off. Declare `permission.v1` in the manifest's `optional` list and
 the permissions you check in its `permissions` list.
 
 ## `identity`
@@ -180,18 +181,23 @@ mux.HandleFunc("GET /_kigumi/cap/picker.v1/pickers/{id}", func(w http.ResponseWr
 })
 ```
 
-`Suggestion`, `Badge`, `Detail`, `SuggestPage`, `LookupItem` (`Found`, or `Missing` for a value that does not exist or that the user may not see, which lookup does not tell apart), `Picker`, `Param` and `Error` are the schemas of [`picker.v1`](../../kigumi/spec/capabilities/picker.v1/openapi.yml), and `ParseLookup` reads a lookup with the contract's limits (1 to 50 values of up to 512 characters). A test ties each type's fields and each limit to the contract, so a provider that uses them answers as it says. What to suggest, and to whom, is the provider's: it checks `Params` against what its listing declares. [Pickers](../guides/pickers.md#writing-a-provider) shows a whole provider, which the package also runs as its example, and one in Node.
+`Suggestion`, `Badge`, `Detail`, `SuggestPage`, `LookupItem` (`Found`, or `Missing` for a value that does not exist or that the user may not see, which lookup does not tell apart), `Picker`, `Param` and `Error` are the schemas of [`picker.v1`](../../kigumi/spec/capabilities/picker.v1/openapi.yml), and `ParseLookup` reads a lookup with the contract's limits (1 to 50 values of up to 512 characters). A test ties each type's fields and each limit to the contract, so a provider that uses them answers as it says. `Reasons` turns a batch permission check of a page of suggestions into their `disabled` text, `NotPermitted` for a denied one and `PermissionsUnavailable` for all of them when the check could not be answered. What to suggest, and to whom, is the provider's: it checks `Params` against what its listing declares. [Pickers](../guides/pickers.md#writing-a-provider) shows a whole provider, which the package also runs as its example, and one in Node.
 
 ## `workflowfields`
 
 ```go
 fields, err := workflowfields.Parse(workflow.Spec) // spec.fields; an error is the Workflow's
-got, problems, err := workflowfields.Resolve(ctx, fields, values, catalogClient, identity)
-// problems by field -> invalid_values; got.Values are the full refs to send,
+cx := workflowfields.Context{Workflow: workflowFull, Target: targetFullOrNil} // for requires
+got, problems, err := workflowfields.Resolve(ctx, fields, values, catalogClient, authzClient, identity, cx)
+// problems by field -> invalid_values; err is a catalog or permission check that
+// cannot answer: refuse the run. got.Values are the full refs to send,
 // got.Refs/got.Entities go in context.entities, got.Context is context.fields,
 // both in full (see catalog's Read).
 ```
 
+A field with `requires` has every value checked, in one `AllowedBatch` call as the
+user, by `Field.Check`, which the workflows picker asks the same way, so the form and
+the engine ask one question; a denied value is the problem `workflowfields.Denied`.
 An engine resolves the fields when it starts a run and again wherever it
 retries or reruns one, from the values the run kept, so a policy sees the
 same entities each time. A ref without a kind takes the field's first kind,

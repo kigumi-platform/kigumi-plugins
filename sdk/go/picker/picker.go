@@ -35,6 +35,33 @@ const (
 	MaxValue     = 512  // the longest value
 )
 
+// What a suggestion's Disabled says when a permission check, rather than the
+// picker's own rules, keeps it from being picked. The words are the same in
+// every picker and never say why: the rules behind a denial are not the
+// user's to read.
+const (
+	NotPermitted           = "You may not use this here"
+	PermissionsUnavailable = "Permissions cannot be checked now"
+)
+
+// Reasons turns the answers of a batch permission check of n suggestions into
+// their Disabled text: "" for one that is allowed, NotPermitted for one that
+// is denied. When the check could not be answered (err, or an answer that is
+// not for n suggestions) every one is PermissionsUnavailable, so the picker
+// fails closed and still answers: nothing is offered that was not checked.
+func Reasons(n int, allow []bool, err error) []string {
+	out := make([]string, n)
+	for i := range out {
+		switch {
+		case err != nil || len(allow) != n:
+			out[i] = PermissionsUnavailable
+		case !allow[i]:
+			out[i] = NotPermitted
+		}
+	}
+	return out
+}
+
 // Badge is a short label beside a suggestion's label. Tone is neutral, info,
 // ok, warn or danger; it says how the badge looks, and the label is always
 // text, so a colour never says it alone.

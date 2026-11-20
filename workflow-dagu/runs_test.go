@@ -1256,6 +1256,54 @@ func TestRunActionFields(t *testing.T) {
 	}
 }
 
+// TestRunActionFieldRequires: a retry or rerun checks a field's requires again
+// as the user, so a value they may no longer use refuses it, and so does a
+// permission check that cannot be answered; before Dagu acts.
+func TestRunActionFieldRequires(t *testing.T) {
+	rw := newRunWorld(t)
+	for k, v := range map[string]string{
+		"workflow/default/promote": `{"kind": "Workflow", "metadata": {"name": "promote", "namespace": "default"},
+			"spec": {"fields": {"ENV": {"entity": {"kinds": ["environment"]}, "requires": "workflow.field.use"}}}}`,
+		"environment/default/prod": `{"apiVersion": "kigumi/v1", "kind": "Environment", "metadata": {"name": "prod", "namespace": "default"}}`,
+	} {
+		rw.catalog[k] = v
+	}
+	rw.d.runs[slices.IndexFunc(rw.d.runs, func(r fakeRun) bool { return r.id == "f1" })].labels = append(slices.Clone(receiptsLabels[:3]), "kigumi-workflow=default/promote")
+	rw.d.reads["deploy-receipts/f1"] = `{"dagRunDetails": {"name": "deploy-receipts", "dagRunId": "f1", "params": "ENV=environment:default/prod"}}`
+	for _, action := range []string{"rerun", "retry"} {
+		rw.checks, rw.d.acted = nil, nil
+		if code, body := rw.act("deploy-receipts~f1", actionBody(action)); code != 200 {
+			t.Fatalf("%s: %d %s", action, code, body)
+		}
+		use := useChecks(rw.checks)
+		if len(use) != 1 || use[0]["resource"].(map[string]any)["ref"] != "environment:default/prod" {
+			t.Errorf("%s: %v", action, rw.checks)
+		}
+		cx := use[0]["context"].(map[string]any)
+		target := cx["target"].(map[string]any)
+		if cx["field"] != "ENV" || cx["workflow"].(map[string]any)["kind"] != "Workflow" || target["kind"] != "Component" {
+			t.Errorf("%s: context %v", action, cx)
+		}
+	}
+	for name, c := range map[string]struct {
+		setup func()
+		code  int
+		want  string
+	}{
+		"denied":     {func() { rw.denyUse = []string{"environment:default/prod"} }, 409, "you may not use environment:default/prod for this field"},
+		"cannot ask": {func() { rw.downUse = true }, 503, "permission_unavailable"},
+	} {
+		rw.denyUse, rw.downUse = nil, false
+		c.setup()
+		for _, action := range []string{"rerun", "retry"} {
+			rw.checks, rw.d.acted = nil, nil
+			if code, body := rw.act("deploy-receipts~f1", actionBody(action)); code != c.code || !strings.Contains(body, c.want) || len(rw.d.acted) != 0 {
+				t.Errorf("%s %s: %d %s", name, action, code, body)
+			}
+		}
+	}
+}
+
 func TestRunParam(t *testing.T) {
 	for _, c := range []struct {
 		params, name, want string

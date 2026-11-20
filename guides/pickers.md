@@ -145,6 +145,42 @@ spec:
       maxItems: 5
 ```
 
+## Only what the user may use
+
+A selector says which entities a field takes; it cannot say which of them this user may use. Reading is not using: everyone may read the Environments, and developers may still not restart a service in production. A field's `requires` names a permission the user must hold on each entity they pick, checked as them with the entity as the resource (its ref, in full) and the context `workflow`, the Workflow in full, `field`, the field's name, and `target`, the entity the run is for in full, left out when there is none. A policy decides, such as permission-rbac's; the permission is `workflow.field.use`, declared by the workflows plugin.
+
+<!-- test: sdk/go/workflowfields requires -->
+```yaml
+apiVersion: kigumi/v1
+kind: Workflow
+metadata:
+  name: restart-service
+spec:
+  owner: platform
+  engine: workflow-dagu
+  workflow: restart-service
+  fields:
+    ENVIRONMENT:                     # any environment the user may read, but only those they may use
+      entity: {kinds: [environment]}
+      requires: workflow.field.use
+    NOTIFY:                          # no requires: whatever they may read
+      entity: {kinds: [user, group]}
+      multiple: true
+```
+
+The picker shows it. For a field with `requires`, the `workflows/field` picker asks `permission.v1` once for each page of rows, as the user, with the question the engine asks of a value (`Field.Check` of `sdk/go/workflowfields`), and sets `disabled` on each row they may not use. The row is still listed, so they see it exists, and cannot be picked; `lookup` says the same of a value the form kept. The text is the same everywhere and never says why: "You may not use this here". If `permission.v1` cannot answer, every row is disabled, "Permissions cannot be checked now", and the picker still answers: nothing is offered that was not checked. A provider that does the same uses `picker.Reasons`, which gives each row its text.
+
+The catalog's `entity` picker takes the same idea for any field, as the parameter `requires`, a permission name. Each suggestion is checked as the user with the entity as the resource, in full, and no context:
+
+<!-- test: ui-shell -->
+```html
+<kigumi-picker source="catalog/entity" kind="environment" tier="development,staging" requires="workflow.field.use">
+  <input name="environment">
+</kigumi-picker>
+```
+
+Only the engine's check is the check. A picker only shows what the user may do; the engine asks again when the run starts, and when it is retried or run again, and refuses a value they may not use, saying `you may not use <ref> for this field` and no more. A check it cannot get answered refuses the run: it fails closed, as every permission check does. Where nobody provides `permission.v1`, permissions are off, and nothing is disabled or refused.
+
 ## Writing a provider
 
 A provider is a plugin that provides `picker.v1` and serves its three operations under `/_kigumi/cap/picker.v1`, for core to call with the plugin's own bearer token and, for a user, their `X-Kigumi-Identity`. The plugin protocol itself, its manifest, token and health, is in kigumi's `docs/plugin-development.md`.
@@ -493,5 +529,6 @@ An extension of the catalog's entity pages runs in a sandboxed frame, with no or
 - The catalog applies a selector as the user it asks for: it reads only what they may read, and `me` and `my-groups` are theirs. A provider enforces its own access the same way, whatever the picker was asked.
 - `lookup` answers `missing` alike for a value that does not exist and one the user may not see, so it never tells a user that something they cannot see exists.
 - A picker only suggests. Whoever takes the value checks it again as the user: an engine resolves a Workflow's entity fields when the run starts (`workflowfields.Resolve`, and `Find` for one value), asking the catalog about each with the field's selector narrowed to that entity, so a value is taken exactly when the picker offered it, and one the user may not read or the selector does not select refuses the run.
+- `requires` is checked twice, with one question: the picker marks a row it lists `disabled` for the user (`Field.Check` of `sdk/go/workflowfields` builds the question for the workflows picker and the engine alike), and the engine asks again for each value as the user, before the run starts and when it is retried or run again, which is the check that holds. Neither says why a value was denied.
 - A frame gets from the page only `picker.v1` GETs, and the named pickers list, made as the user.
 - Nothing is filtered in the browser that the server has not: a page's own filtering of suggestions is for looks, never for trust.

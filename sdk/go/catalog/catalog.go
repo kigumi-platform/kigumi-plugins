@@ -208,14 +208,31 @@ func (c *Client) Read(ctx context.Context, ref, identity string) (*Entity, error
 		return nil, err
 	}
 	// Gone between the two reads is gone.
-	err = c.get(ctx, path, "", &out.Full)
-	if e := (*Error)(nil); errors.As(err, &e) && e.Status == http.StatusNotFound {
-		return nil, ErrNotFound
-	}
-	if err != nil {
+	if out.Full, err = c.ReadFull(ctx, ref); err != nil {
 		return nil, err
 	}
 	return &out, nil
+}
+
+// ReadFull reads the entity ref names (kind:namespace/name, a full ref) as
+// the plugin, in full, without asking whether any person may read it: for a
+// permission check about an entity the person has already been shown, such as
+// a row of a picker. ErrNotFound for one that is not there.
+func (c *Client) ReadFull(ctx context.Context, ref string) (json.RawMessage, error) {
+	if c.Core == "" {
+		return nil, errors.New("catalog.v1: core's address is not known")
+	}
+	kind, rest, ok := strings.Cut(ref, ":")
+	ns, name, ok2 := strings.Cut(rest, "/")
+	if !ok || !ok2 || kind == "" || ns == "" || name == "" {
+		return nil, ErrNotFound
+	}
+	var full json.RawMessage
+	err := c.get(ctx, listPath+"/"+url.PathEscape(kind)+"/"+url.PathEscape(ns)+"/"+url.PathEscape(name), "", &full)
+	if e := (*Error)(nil); errors.As(err, &e) && e.Status == http.StatusNotFound {
+		return nil, ErrNotFound
+	}
+	return full, err
 }
 
 func (c *Client) get(ctx context.Context, path, identity string, v any) error {

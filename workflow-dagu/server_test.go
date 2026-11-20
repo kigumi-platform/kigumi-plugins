@@ -39,8 +39,13 @@ type world struct {
 	dag    string // what Dagu says of the DAG
 	allow  bool
 	noPerm bool
-	deny   string          // a permission refused even when allow
-	denied map[string]bool // more permissions refused even when allow
+	deny   string // a permission refused even when allow
+	// denyUse are the refs workflow.field.use is refused on; useBatches is
+	// how many checks of it each call carried.
+	denyUse    []string
+	downUse    bool // permission.v1 cannot answer a check of workflow.field.use
+	useBatches []int
+	denied     map[string]bool // more permissions refused even when allow
 	// denyRun refuses checks that carry a context; checks is every check
 	// asked, as sent.
 	denyRun bool
@@ -235,17 +240,31 @@ func newWorld(t *testing.T) *world {
 			}
 			var b struct{ Checks []map[string]any }
 			json.NewDecoder(r.Body).Decode(&b)
+			if wd.downUse && len(useChecks(b.Checks)) > 0 {
+				w.WriteHeader(http.StatusServiceUnavailable)
+				return
+			}
 			if len(b.Checks) == 0 {
 				t.Errorf("no checks")
 			}
 			results := make([]map[string]any, len(b.Checks))
+			use := 0
 			for i, c := range b.Checks {
 				if c["permission"] == "" {
 					t.Errorf("checks %+v", b.Checks)
 				}
 				_, hasContext := c["context"]
 				perm, _ := c["permission"].(string)
-				results[i] = map[string]any{"allow": wd.allow && perm != wd.deny && !wd.denied[perm] && !(wd.denyRun && hasContext)}
+				allow := wd.allow && perm != wd.deny && !wd.denied[perm] && !(wd.denyRun && hasContext)
+				if perm == "workflow.field.use" {
+					use++
+					ref, _ := c["resource"].(map[string]any)["ref"].(string)
+					allow = allow && !slices.Contains(wd.denyUse, ref)
+				}
+				results[i] = map[string]any{"allow": allow}
+			}
+			if use > 0 {
+				wd.useBatches = append(wd.useBatches, use)
 			}
 			wd.checks = append(wd.checks, b.Checks...)
 			json.NewEncoder(w).Encode(map[string]any{"results": results})
@@ -1041,6 +1060,93 @@ func TestStartEntityFields(t *testing.T) {
 		if rec := start(wd, `{"NAME": "abc"}`); rec.Code != 422 || !strings.Contains(rec.Body.String(), "bad_fields") || len(wd.started) != 0 {
 			t.Errorf("%s: %d %s", bad, rec.Code, rec.Body)
 		}
+	}
+}
+
+// useChecks are the workflow.field.use checks among checks.
+func useChecks(checks []map[string]any) []map[string]any {
+	var out []map[string]any
+	for _, c := range checks {
+		if c["permission"] == "workflow.field.use" {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// TestStartFieldRequires: a field with requires has each value checked as the
+// user, all in one call, with the entity in full as the resource and the
+// Workflow, the field and the target as context; a denied value is refused
+// for the field with no reason, a check that cannot be answered refuses the
+// run, and Dagu is asked in neither case.
+func TestStartFieldRequires(t *testing.T) {
+	const fieldsDAG = `{"dag": {"paramDefs": [
+ {"name": "NAME", "type": "string", "required": true},
+ {"name": "ENV", "type": "string"},
+ {"name": "TO", "type": "string"}]}}`
+	const fields = `"fields": {"ENV": {"entity": {"kinds": ["environment"]}, "requires": "workflow.field.use"},
+ "TO": {"entity": {"kinds": ["user"]}, "multiple": true, "requires": "workflow.field.use"}}, "engine":`
+	fresh := func() *world {
+		wd := newWorld(t)
+		wd.dag = fieldsDAG
+		wd.entity = strings.Replace(workflowEntity, `"engine":`, fields, 1)
+		wd.catalog = map[string]string{
+			"environment/default/prod":   `{"apiVersion": "kigumi/v1", "kind": "Environment", "metadata": {"name": "prod", "namespace": "default"}}`,
+			"environment/default/dev":    `{"apiVersion": "kigumi/v1", "kind": "Environment", "metadata": {"name": "dev", "namespace": "default"}}`,
+			"user/default/alice":         `{"apiVersion": "kigumi/v1", "kind": "User", "metadata": {"name": "alice", "namespace": "default"}}`,
+			"user/default/bob":           `{"apiVersion": "kigumi/v1", "kind": "User", "metadata": {"name": "bob", "namespace": "default"}}`,
+			"component/default/receipts": receiptsEntity,
+		}
+		wd.denyUse = []string{"environment:default/prod"}
+		return wd
+	}
+	start := func(wd *world, values string) *httptest.ResponseRecorder {
+		return wd.call("POST", startPath, `{"id": "run-1", "values": `+values+`}`)
+	}
+
+	wd := fresh()
+	if rec := start(wd, `{"NAME": "abc", "ENV": "dev", "TO": "alice,bob"}`); rec.Code != 201 {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+	if !reflect.DeepEqual(wd.useBatches, []int{3}) {
+		t.Errorf("the values were asked in calls of %v, want one of 3", wd.useBatches)
+	}
+	use := useChecks(wd.checks)
+	res := use[0]["resource"].(map[string]any)
+	cx := use[0]["context"].(map[string]any)
+	if res["type"] != "catalog-entity" || res["ref"] != "environment:default/dev" || res["attributes"].(map[string]any)["kind"] != "Environment" ||
+		cx["field"] != "ENV" || cx["workflow"].(map[string]any)["kind"] != "Workflow" {
+		t.Errorf("check %v", use[0])
+	}
+	if _, ok := cx["target"]; ok {
+		t.Errorf("a target without one: %v", cx)
+	}
+	wd.started = nil
+	if rec := start(wd, `{"NAME": "abc", "ENV": "prod", "TO": "alice"}`); rec.Code != 422 || !strings.Contains(rec.Body.String(), `you may not use environment:default/prod for this field`) || len(wd.started) != 0 {
+		t.Errorf("denied: %d %s", rec.Code, rec.Body)
+	}
+
+	// For an entity, it is the target of the check, in full.
+	wd.denyUse, wd.checks = nil, nil
+	if rec := wd.call("POST", startPath, `{"id": "run-2", "values": {"NAME": "abc", "ENV": "dev"}, "entity": "component:default/receipts"}`); rec.Code != 201 {
+		t.Fatalf("with a target: %d %s", rec.Code, rec.Body)
+	}
+	if cx := useChecks(wd.checks)[0]["context"].(map[string]any); cx["target"].(map[string]any)["kind"] != "Component" {
+		t.Errorf("target: %v", cx)
+	}
+
+	// Permissions that cannot be asked are no permission.
+	wd = fresh()
+	wd.downUse = true
+	if rec := start(wd, `{"NAME": "abc", "ENV": "dev"}`); rec.Code != 503 || len(wd.started) != 0 {
+		t.Errorf("permissions down: %d %s", rec.Code, rec.Body)
+	}
+
+	// A field without requires asks nothing.
+	wd = fresh()
+	wd.entity = strings.Replace(workflowEntity, `"engine":`, `"fields": {"ENV": {"entity": {"kinds": ["environment"]}}}, "engine":`, 1)
+	if rec := start(wd, `{"NAME": "abc", "ENV": "prod"}`); rec.Code != 201 || len(wd.useBatches) != 0 {
+		t.Errorf("no requires: %d %s %v", rec.Code, rec.Body, wd.useBatches)
 	}
 }
 

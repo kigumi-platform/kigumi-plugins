@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 
@@ -73,6 +74,11 @@ func TestPickerList(t *testing.T) {
 			t.Errorf("parameter %q: not a name picker.v1 allows", p.Name)
 		}
 	}
+	// requires is not the selector's: it asks a permission of each suggestion.
+	if multiple, ok := declared["requires"]; !ok || multiple {
+		t.Errorf("requires: declared %v, multiple %v", ok, multiple)
+	}
+	delete(declared, "requires")
 	// Every parameter the selector's query form has is declared, with
 	// multiple where a comma separates values.
 	full := entitymatch.Match{Kinds: []string{"a"}, Types: []string{"a"}, Lifecycles: []string{"a"}, Tiers: []string{"production"},
@@ -384,4 +390,89 @@ func sum(xs []int) int {
 		n += x
 	}
 	return n
+}
+
+// With requires, each suggestion is checked for that permission as the user,
+// all in one call, as the entity in full and with no context: one they may
+// read but not use is listed with disabled; one they may use is not.
+func TestPickerRequires(t *testing.T) {
+	s, f := authzServer(t, pickerFixture, "")
+	var asked []map[string]any
+	f.deny = func(c map[string]any) bool {
+		if c["permission"] != "workflow.field.use" {
+			return false
+		}
+		asked = append(asked, c)
+		return refOf(c) == "group:default/team-b"
+	}
+	code, items := suggest(t, s, "?kind=Group&requires=workflow.field.use&limit=50")
+	if code != 200 || len(items) != 3 {
+		t.Fatalf("%d %v", code, items)
+	}
+	for _, it := range items {
+		want := ""
+		if it["value"] == "group:default/team-b" {
+			want = picker.NotPermitted
+		}
+		if got, _ := it["disabled"].(string); got != want {
+			t.Errorf("%v: disabled %q, want %q", it["value"], got, want)
+		}
+	}
+	if len(asked) != len(items) {
+		t.Fatalf("asked %d checks for %d suggestions", len(asked), len(items))
+	}
+	for _, c := range asked {
+		res, _ := c["resource"].(map[string]any)
+		attrs, _ := res["attributes"].(map[string]any)
+		if _, hasContext := c["context"]; hasContext || res["type"] != "catalog-entity" || attrs["kind"] != "Group" || attrs["metadata"] == nil {
+			t.Errorf("check %v", c)
+		}
+	}
+	if _, chunks := f.stats(); !slices.Contains(chunks, 3) {
+		t.Errorf("batches %v: the page's checks were not asked together", chunks)
+	}
+
+	// Lookup says the same of a value that is kept.
+	rec := userCall(s, "/_kigumi/cap/picker.v1/pickers/entity/values?requires=workflow.field.use&value=group:default/team-a&value=group:default/team-b&value=group:default/nobody")
+	var found []map[string]any
+	var answer struct{ Items []map[string]any }
+	json.Unmarshal(rec.Body.Bytes(), &answer)
+	found = answer.Items
+	if len(found) != 3 || found[0]["disabled"] != nil || found[1]["disabled"] != picker.NotPermitted || found[2]["missing"] != true {
+		t.Errorf("lookup: %v", found)
+	}
+	if _, chunks := f.stats(); !slices.Contains(chunks, 3) {
+		t.Errorf("batches %v: the page's checks were not asked together", chunks)
+	}
+
+	// Without requires nothing is asked of it and nothing is disabled.
+	f.mu.Lock()
+	f.perms = nil
+	f.mu.Unlock()
+	if _, items := suggest(t, s, "?kind=Group&limit=50"); items[1]["disabled"] != nil || slices.Contains(f.perms, "workflow.field.use") {
+		t.Errorf("no requires: %v %v", items, f.perms)
+	}
+
+	// A check of the permission that cannot be answered disables every row,
+	// and the picker still answers, in suggest and in lookup.
+	f.failIf = func(c map[string]any) bool { return c["permission"] == "workflow.field.use" }
+	code, items = suggest(t, s, "?kind=Group&limit=50&requires=workflow.field.use")
+	if code != 200 || len(items) != 3 || items[0]["disabled"] != picker.PermissionsUnavailable || items[2]["disabled"] != picker.PermissionsUnavailable {
+		t.Errorf("permissions down: %d %v", code, items)
+	}
+	rec = userCall(s, "/_kigumi/cap/picker.v1/pickers/entity/values?requires=workflow.field.use&value=group:default/team-a&value=group:default/nobody")
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), picker.PermissionsUnavailable) || !strings.Contains(rec.Body.String(), `"missing":true`) {
+		t.Errorf("lookup, permissions down: %d %s", rec.Code, rec.Body)
+	}
+	f.failIf = nil
+
+	// requires is one permission name, in suggest and in lookup.
+	for _, bad := range []string{"requires=Use", "requires=use", "requires=workflow.field.use&requires=a.b.c", "requires="} {
+		if rec := userCall(s, "/_kigumi/cap/picker.v1/pickers/entity?"+bad); rec.Code != 400 || !strings.Contains(rec.Body.String(), "bad_param") {
+			t.Errorf("%s: %d %s", bad, rec.Code, rec.Body)
+		}
+		if rec := userCall(s, "/_kigumi/cap/picker.v1/pickers/entity/values?value=group:default/team-a&"+bad); rec.Code != 400 {
+			t.Errorf("lookup %s: %d %s", bad, rec.Code, rec.Body)
+		}
+	}
 }

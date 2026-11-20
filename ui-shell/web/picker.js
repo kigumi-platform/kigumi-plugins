@@ -24,6 +24,7 @@ const STRINGS = {
   remove: "Remove {label}",
   missing: "missing",
   missingWhy: "This value does not exist, or you may not see it.",
+  notAllowed: "not allowed",
   recent: "Recent",
   other: "Suggestions",
   loadMore: "Load more",
@@ -493,10 +494,11 @@ class KigumiPicker extends (globalThis.HTMLElement ?? class {}) {
       this.#lookupMissingInfo([v]);
       return;
     }
-    if (!info.missing && (!info.label || info.label === v)) return hide();
+    if (!info.missing && !info.disabled && (!info.label || info.label === v)) return hide();
     d.replaceChildren(...[
       h("span", { class: "k-picker-display-label" }, info.missing ? v : info.label),
       info.missing ? h("span", { class: "k-picker-chip-note", title: STRINGS.missingWhy }, STRINGS.missing) : null,
+      info.disabled ? h("span", { class: "k-picker-chip-note", title: info.disabled }, STRINGS.notAllowed) : null,
     ].filter(Boolean));
     const box = this.#input;
     Object.assign(d.style, { left: `${box.offsetLeft}px`, top: `${box.offsetTop}px`, width: `${box.offsetWidth}px`, height: `${box.offsetHeight}px` });
@@ -590,9 +592,11 @@ class KigumiPicker extends (globalThis.HTMLElement ?? class {}) {
     this.#chips.replaceChildren(...this.#values.map((value) => {
       const info = this.#info.get(value);
       const label = this.#label(value);
-      return h("li", { class: `k-picker-chip${info?.missing ? " k-picker-chip-missing" : ""}`, tabindex: -1, "data-value": value, title: info?.missing ? STRINGS.missingWhy : value },
+      const bad = info?.missing || info?.disabled;
+      return h("li", { class: `k-picker-chip${bad ? " k-picker-chip-missing" : ""}`, tabindex: -1, "data-value": value, title: info?.missing ? STRINGS.missingWhy : info?.disabled || value },
         h("span", { class: "k-picker-chip-label" }, label),
         info?.missing ? h("span", { class: "k-picker-chip-note" }, STRINGS.missing) : null,
+        info?.disabled ? h("span", { class: "k-picker-chip-note" }, STRINGS.notAllowed) : null,
         locked ? null : h("button", { type: "button", class: "k-picker-chip-remove", tabindex: -1, "aria-label": fill(STRINGS.remove, { label }) }, "×"));
     }));
   }
@@ -1111,6 +1115,9 @@ class KigumiPicker extends (globalThis.HTMLElement ?? class {}) {
 function infoOf(it) {
   const info = { label: it.label };
   if (typeof it.description === "string") info.description = it.description;
+  // A value the provider says cannot be picked, such as a kept one the user
+  // may no longer use, is drawn as such rather than as an ordinary choice.
+  if (typeof it.disabled === "string" && it.disabled) info.disabled = it.disabled;
   return info;
 }
 

@@ -2,6 +2,7 @@ package picker
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -321,3 +322,31 @@ func TestParamNameIsTheContracts(t *testing.T) {
 		}
 	}
 }
+
+// Reasons gives each suggestion its Disabled text, one for every suggestion
+// when the check could not be answered, and the texts fit the contract's
+// limit for disabled.
+func TestReasons(t *testing.T) {
+	if got := Reasons(3, []bool{true, false, true}, nil); !reflect.DeepEqual(got, []string{"", NotPermitted, ""}) {
+		t.Errorf("answered: %q", got)
+	}
+	for name, c := range map[string]struct {
+		allow []bool
+		err   error
+	}{"error": {nil, errUnavailable}, "error with answers": {[]bool{true, true}, errUnavailable}, "short answer": {[]bool{true}, nil}} {
+		if got := Reasons(2, c.allow, c.err); !reflect.DeepEqual(got, []string{PermissionsUnavailable, PermissionsUnavailable}) {
+			t.Errorf("%s: %q", name, got)
+		}
+	}
+	if got := Reasons(0, nil, nil); len(got) != 0 {
+		t.Errorf("none: %q", got)
+	}
+	max := at(t, contract(t), "components", "schemas", "Suggestion", "properties", "disabled")["maxLength"]
+	for _, text := range []string{NotPermitted, PermissionsUnavailable} {
+		if max != nil && len(text) > max.(int) {
+			t.Errorf("%q is longer than the contract's %v", text, max)
+		}
+	}
+}
+
+var errUnavailable = errors.New("unavailable")

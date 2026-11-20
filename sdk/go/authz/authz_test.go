@@ -96,3 +96,35 @@ func TestFailsClosed(t *testing.T) {
 		t.Errorf("no core: Allowed = %v, %v", ok, err)
 	}
 }
+
+func TestAllowedBatch(t *testing.T) {
+	srv, calls := fakeCore(t, func(w http.ResponseWriter, checks []Check) {
+		res := []map[string]bool{}
+		for _, c := range checks {
+			res = append(res, map[string]bool{"allow": c.Permission == "a.read"})
+		}
+		json.NewEncoder(w).Encode(map[string]any{"results": res})
+	})
+	c := &Client{Core: srv.URL, Token: "tok"}
+	allow, err := c.AllowedBatch(context.Background(), "id", []Check{{Permission: "a.read"}, {Permission: "a.write"}, {Permission: "a.read"}})
+	if err != nil || len(allow) != 3 || !allow[0] || allow[1] || !allow[2] || calls.Load() != 1 {
+		t.Fatalf("allow = %v, %v, calls = %d", allow, err, calls.Load())
+	}
+
+	// Nobody provides permission.v1: permissions are off, so all are allowed.
+	off, _ := fakeCore(t, func(w http.ResponseWriter, _ []Check) {
+		w.WriteHeader(http.StatusNotFound)
+		w.Write([]byte(`{"error":{"code":"capability_not_found","message":"no provider"}}`))
+	})
+	c = &Client{Core: off.URL, Token: "tok"}
+	if allow, err := c.AllowedBatch(context.Background(), "id", []Check{{Permission: "a.write"}, {Permission: "a.write"}}); err != nil || len(allow) != 2 || !allow[0] || !allow[1] {
+		t.Errorf("permissions off: allow = %v, %v", allow, err)
+	}
+
+	// A provider that cannot answer is an error, never an allowance.
+	down, _ := fakeCore(t, func(w http.ResponseWriter, _ []Check) { w.WriteHeader(http.StatusServiceUnavailable) })
+	c = &Client{Core: down.URL, Token: "tok"}
+	if allow, err := c.AllowedBatch(context.Background(), "id", []Check{{Permission: "a.read"}}); allow != nil || !errors.Is(err, ErrUnavailable) {
+		t.Errorf("unavailable: allow = %v, %v", allow, err)
+	}
+}

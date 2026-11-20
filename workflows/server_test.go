@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -34,13 +35,19 @@ type world struct {
 	// fields is new-service's spec.fields, JSON. entities are more the
 	// catalog has, by the path after /_kigumi/cap/catalog.v1/entities/
 	// ("403" is one the user may not read); the plugin's own read, without
-	// an identity, gets the same. queried is what queryEntities was asked,
+	// an identity, gets the same, and may read any entity. queried is what queryEntities was asked,
 	// each with its identity, and queryAns, when set, its answer.
 	fields    string
 	entities  map[string]string
 	queried   []map[string]any
 	queryAns  string
 	queryCode int
+	// permission.v1: denyUse are the refs workflow.field.use is refused on,
+	// permDown has it fail, and permitted is every batch of checks it was
+	// asked, as it was sent.
+	denyUse   []string
+	permDown  bool
+	permitted [][]map[string]any
 }
 
 func newWorld(t *testing.T) *world {
@@ -48,7 +55,7 @@ func newWorld(t *testing.T) *world {
 	wd := &world{startAt: 201}
 	core := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		entity, isEntity := wd.entities[strings.TrimPrefix(r.URL.Path, "/_kigumi/cap/catalog.v1/entities/")]
-		if r.Header.Get("X-Kigumi-Identity") != "user-token" && !(isEntity && r.Header.Get("X-Kigumi-Identity") == "") {
+		if r.Header.Get("X-Kigumi-Identity") != "user-token" && !(r.Method == "GET" && strings.HasPrefix(r.URL.Path, "/_kigumi/cap/catalog.v1/entities/") && r.Header.Get("X-Kigumi-Identity") == "") {
 			t.Errorf("%s not called as the user", r.URL.Path)
 		}
 		switch {
@@ -87,6 +94,20 @@ func newWorld(t *testing.T) *world {
 			w.Write([]byte(serviceEntity))
 		case r.URL.Path == "/_kigumi/cap/catalog.v1/entities/component/default/db":
 			w.Write([]byte(databaseEntity))
+		case r.URL.Path == "/_kigumi/cap/permission.v1/authorize":
+			if wd.permDown || r.Header.Get("Authorization") != "Bearer "+testToken {
+				w.WriteHeader(http.StatusServiceUnavailable)
+				return
+			}
+			var in struct{ Checks []map[string]any }
+			json.NewDecoder(r.Body).Decode(&in)
+			wd.permitted = append(wd.permitted, in.Checks)
+			results := make([]map[string]bool, len(in.Checks))
+			for i, c := range in.Checks {
+				ref, _ := c["resource"].(map[string]any)["ref"].(string)
+				results[i] = map[string]bool{"allow": c["permission"] == "workflow.field.use" && !slices.Contains(wd.denyUse, ref)}
+			}
+			json.NewEncoder(w).Encode(map[string]any{"results": results})
 		case r.URL.Path == "/_kigumi/cap/workflow.v1@workflow-dagu/workflows/ops/restart":
 			w.Write([]byte(`{"fields": [{"name": "NAME", "type": "string"}], "canStart": true}`))
 		case r.URL.Path == "/_kigumi/cap/catalog.v1/entities/workflow/default/new-service":
@@ -131,6 +152,7 @@ func newWorld(t *testing.T) *world {
 	t.Cleanup(core.Close)
 	wd.s = newServer(testToken)
 	wd.s.core = core.URL
+	wd.s.authz.Core = core.URL
 	return wd
 }
 

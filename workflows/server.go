@@ -17,6 +17,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/authz"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/entitymatch"
 )
 
@@ -79,6 +80,9 @@ type server struct {
 	core      string
 	coreToken string
 	client    *http.Client
+	// authz asks permission.v1 through core, for the entity fields that say
+	// requires; Core is set with core.
+	authz authz.Client
 	// streamClient has no overall timeout, for a log file that is long; its
 	// request ends with the caller's.
 	streamClient *http.Client
@@ -92,6 +96,7 @@ type server struct {
 func newServer(token string) *server {
 	s := &server{name: defaultPluginName, token: sha256.Sum256([]byte(token)), coreToken: token, client: &http.Client{Timeout: callTimeout},
 		streamClient: &http.Client{}, engineTimeout: engineTimeout, presenceTimeout: presenceTimeout}
+	s.authz.Token = token
 	s.mux = http.NewServeMux()
 	s.mux.HandleFunc("GET /_kigumi/manifest", s.handleManifest)
 	s.mux.HandleFunc("GET /_kigumi/health", s.handleHealth)
@@ -193,6 +198,7 @@ func (s *server) applyConfig(raw []byte) error {
 		st.answers[i] = extensionsFor(st.tab, st.runs, withNot)
 	}
 	s.settings.Store(st)
+	s.authz.Reset()
 	s.configured.Store(true)
 	return nil
 }
@@ -289,10 +295,14 @@ func (s *server) manifest() map[string]any {
 		"description": "Start catalog Workflows: a form page by page, a review, then a run in their engine; and see their runs, from every engine",
 		"provides":    []string{extensionCapability, pickerCapability},
 		"requires":    []string{"catalog.v1", "workflow.v1"},
-		"public":      []string{"/assets/"}, // the tab, loaded by sandboxed frames
-		"mount":       defaultPrefix,
-		"api":         map[string]any{"openapi": "/openapi.yml"},
-		"ui":          map[string]any{"entry": "/", "nav": map[string]any{"label": "Workflows", "icon": "rocket", "order": 30}},
+		"optional":    []string{"permission.v1"},
+		"permissions": []map[string]string{
+			{"name": permFieldUse, "description": "Use a catalog entity for an entity field whose requires names this permission, with context workflow, field and target (see README)", "resource": "catalog-entity"},
+		},
+		"public": []string{"/assets/"}, // the tab, loaded by sandboxed frames
+		"mount":  defaultPrefix,
+		"api":    map[string]any{"openapi": "/openapi.yml"},
+		"ui":     map[string]any{"entry": "/", "nav": map[string]any{"label": "Workflows", "icon": "rocket", "order": 30}},
 		"configSchema": map[string]any{
 			"type":                 "object",
 			"additionalProperties": false,

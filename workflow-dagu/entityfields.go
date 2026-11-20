@@ -2,11 +2,13 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
 	"slices"
 
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/authz"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/workflowfields"
 )
 
@@ -29,8 +31,10 @@ func (f *runFields) send(params map[string]any) {
 // values as the user, as workflow.v1 asks, and puts their full refs in
 // values, so the DAG's own checks then apply to what is sent. A field left
 // out takes its default first, so the run never gets an entity that was
-// not checked. It writes the error when it cannot.
-func (s *server) resolveFields(w http.ResponseWriter, ctx context.Context, c *call, fields []field, values map[string]any) (*runFields, bool) {
+// not checked. A field with requires is checked too, as the user, with the
+// Workflow and the target t, nil when there is none. It writes the error
+// when it cannot.
+func (s *server) resolveFields(w http.ResponseWriter, ctx context.Context, c *call, t *target, fields []field, values map[string]any) (*runFields, bool) {
 	entityFields, err := workflowfields.Parse(c.entity.Spec)
 	if err == nil {
 		err = checkEntityFields(entityFields, fields)
@@ -47,7 +51,16 @@ func (s *server) resolveFields(w http.ResponseWriter, ctx context.Context, c *ca
 			values[name] = fmt.Sprint(f.Default)
 		}
 	}
-	resolved, problems, err := workflowfields.Resolve(ctx, entityFields, values, &s.catalog, c.identity)
+	cx := workflowfields.Context{Workflow: c.raw}
+	if t != nil {
+		cx.Target = t.raw
+	}
+	resolved, problems, err := workflowfields.Resolve(ctx, entityFields, values, &s.catalog, &s.authz, c.identity, cx)
+	if errors.Is(err, authz.ErrUnavailable) {
+		slog.WarnContext(ctx, "permission check failed", "err", err)
+		writeError(w, http.StatusServiceUnavailable, "permission_unavailable", "permissions cannot be checked")
+		return nil, false
+	}
 	if err != nil {
 		slog.WarnContext(ctx, "cannot read entity fields", "err", err)
 		writeError(w, http.StatusBadGateway, "upstream_error", "the catalog cannot be reached")

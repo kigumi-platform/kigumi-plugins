@@ -89,6 +89,7 @@ spec:
 | `entity` | The entities it takes: an entity selector with `kinds`. Required. |
 | `multiple` | Several entities, comma-separated. |
 | `maxItems` | How many a multiple field takes, 1 to 50, 10 when left out. |
+| `requires` | A permission the user must hold on each entity they pick, such as `workflow.field.use`; see [Only what the user may use](#only-what-the-user-may-use). |
 
 ### The picker
 
@@ -102,7 +103,7 @@ plugin's name, then `field`). Its parameters:
 |---|---|
 | `workflow` | The Workflow, as a ref such as `workflow:default/restart-service`. A Workflow the user may not read has no picker (`404 picker_not_found`). |
 | `field` | The entity field's name in `spec.fields`. |
-| `target` | The entity the form is for, as a ref, when it is for one. Accepted, and checked to be a ref; no selector looks at it yet. |
+| `target` | The entity the form is for, as a ref, when it is for one. Checked to be a ref. No selector looks at it; a field with `requires` reads it, as the user and in full, for the check's context, and answers `400 bad_param` for one they may not read. |
 
 `suggest` asks the catalog (`queryEntities`) as the user with the field's
 selector, so the catalog applies all of it, `tiers`, `problems`, `me` and
@@ -125,6 +126,40 @@ or that the selector does not select, refuses the run, saying which. The
 engine gives the policy the entities in full, as `context.fields` and in
 `context.entities`, so a rule can tell where a run promotes to from where it
 promotes from.
+
+### Only what the user may use
+
+A selector says which entities a field takes; `requires` says which of those
+the user may use. Give a field a permission name, and each entity they pick
+must pass it, checked as them with the entity as the resource (type
+`catalog-entity`, its ref, the entity in full) and the context `workflow`,
+the Workflow in full, `field`, the field's name, and `target`, the entity the
+run is for in full, left out when there is none. The plugin declares
+`workflow.field.use` for it, and a [policy](../permission-rbac/docs/policies.md)
+decides; this demo lets developers use every Environment but a production one:
+
+```yaml
+spec:
+  fields:
+    ENVIRONMENT:
+      entity: {kinds: [environment]}
+      requires: workflow.field.use
+```
+
+The `field` picker asks `permission.v1` once for each page of rows, as the
+user, with the very question the engine asks (`Field.Check` of
+`sdk/go/workflowfields`), and lists a row they may not use with `disabled`,
+"You may not use this here": they see it exists and cannot pick it. `lookup`
+says the same of a value the form kept, so one they may not use shows why it
+will be refused. The reason never names a rule. If `permission.v1` cannot
+answer, every row is disabled, "Permissions cannot be checked now", and the
+picker still answers: nothing is offered that was not checked. Where nobody
+provides `permission.v1`, permissions are off and nothing is disabled.
+
+The picker only shows it. The engine checks every value again when the run
+starts and when it is retried or run again, and refuses a value the user may
+not use, saying `you may not use <ref> for this field`; a check it cannot get
+answered refuses the run too.
 
 A form in the entity page's dialog draws the picker as the workflow's own page
 does: the dialog's frame runs `<kigumi-picker>`, and the page makes its calls

@@ -67,6 +67,20 @@ func TestGuideBlocksAreAllMarked(t *testing.T) {
 	}
 }
 
+// The guide gives the texts of a row a permission check disables, as the
+// package has them, so the guide and the pickers never say two things.
+func TestGuideDisabledTexts(t *testing.T) {
+	b, err := os.ReadFile(guidePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, text := range []string{picker.NotPermitted, picker.PermissionsUnavailable} {
+		if !strings.Contains(string(b), `"`+text+`"`) {
+			t.Errorf("the guide does not give %q", text)
+		}
+	}
+}
+
 // What the guide shows as example_test.go is that file, whole.
 func TestGuideGoExampleIsTheFile(t *testing.T) {
 	src, err := os.ReadFile("example_test.go")

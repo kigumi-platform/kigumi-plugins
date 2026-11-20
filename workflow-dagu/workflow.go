@@ -416,7 +416,7 @@ func (s *server) handleStart(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	resolved, ok := s.resolveFields(w, r.Context(), c, formFields(fields), req.Values)
+	resolved, ok := s.resolveFields(w, r.Context(), c, t, formFields(fields), req.Values)
 	if !ok {
 		return
 	}

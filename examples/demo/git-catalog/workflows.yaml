@@ -22,7 +22,10 @@ spec:
 # fields: the form offers the catalog's Environments, and its users and
 # groups, and workflow-dagu sends their full refs. Started from a service,
 # the service's Environment is filled in; from the Workflows page, one is
-# chosen, and the change freeze sees it either way.
+# chosen, and the change freeze sees it either way. ENVIRONMENT also
+# requires workflow.field.use on the Environment chosen: developers may use
+# any but production (policies/workflows.yaml), so the form lists production
+# as one they cannot pick, and the engine refuses it all the same.
 apiVersion: kigumi/v1
 kind: Workflow
 metadata:
@@ -40,7 +43,7 @@ spec:
     SERVICE: "{name}"
     ENVIRONMENT: "{spec.environment}"
   fields:
-    ENVIRONMENT: {entity: {kinds: [environment]}}
+    ENVIRONMENT: {entity: {kinds: [environment]}, requires: workflow.field.use}
     NOTIFY: {entity: {kinds: [user, group]}, multiple: true, maxItems: 5}
   labels:
     service: "{values.SERVICE}"

@@ -298,3 +298,34 @@ func TestPickerOneTransport(t *testing.T) {
 		}
 	}
 }
+
+// A row the provider marks disabled cannot be picked, whether by click or by
+// Enter (both go through #pick), and a value the user kept that lookup marks
+// disabled is drawn as one that cannot be used, as a chip and as a single
+// value's label: these are checked in the source, as the page is not run here.
+func TestPickerDisabled(t *testing.T) {
+	b, err := os.ReadFile("web/picker.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := string(b)
+	pick := src[strings.Index(src, "  #pick(i) {"):]
+	pick = pick[:strings.Index(pick, "\n  }\n")]
+	if !strings.Contains(pick, `if (typeof it.disabled === "string") {`) || strings.Index(pick, "it.disabled") > strings.Index(pick, "#add(") {
+		t.Error("#pick does not refuse a disabled row before it takes the value")
+	}
+	for _, via := range []string{"this.#pick(this.#active)", "this.#pick(Number(li.dataset.i))"} {
+		if !strings.Contains(src, via) {
+			t.Errorf("picker.js has no %s: a way to pick that the disabled check may not cover", via)
+		}
+	}
+	if n := strings.Count(src, "this.#pick("); n != 2 {
+		t.Errorf("%d callers of #pick, two (Enter and click) are known to be covered", n)
+	}
+	if !strings.Contains(src, `info.disabled = it.disabled`) || !strings.Contains(src, "STRINGS.notAllowed") {
+		t.Error("a kept value that lookup marks disabled is not drawn as one that cannot be used")
+	}
+	if strings.Count(src, "STRINGS.notAllowed") < 2 || !strings.Contains(src, `"aria-disabled": why ? "true" : null`) {
+		t.Error("the chip, the single value's label and the row must all say a disabled value is not allowed")
+	}
+}

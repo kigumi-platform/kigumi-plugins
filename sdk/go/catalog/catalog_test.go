@@ -199,6 +199,22 @@ func TestRead(t *testing.T) {
 	if _, err := c.Read(ctx, "component:default/web", ""); err == nil {
 		t.Error("read with no person")
 	}
+
+	// ReadFull is the plugin's own read, in full, with no person asked.
+	asked = nil
+	full, err := c.ReadFull(ctx, "component:default/web")
+	if err != nil || string(full) != `{"spec": {"environment": "environment:ops/prod"}}` || len(asked) != 1 || asked[0] != " "+listPath+"/component/default/web" {
+		t.Errorf("full: %v %s %q", err, full, asked)
+	}
+	if _, err := c.ReadFull(ctx, "component:default/missing"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("full, missing: %v", err)
+	}
+	if _, err := c.ReadFull(ctx, "no-ref"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("full, no ref: %v", err)
+	}
+	if _, err := c.ReadFull(ctx, "component:default/down"); err == nil || errors.Is(err, ErrNotFound) {
+		t.Errorf("full, down: %v", err)
+	}
 }
 
 func TestQueryEntities(t *testing.T) {

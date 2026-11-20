@@ -717,7 +717,7 @@ kigumi-picker[multiple] {
   white-space: nowrap;
 }
 
-/* A missing value is dashed and says so in words, not only in its look. */
+/* A missing value, or one the user may not use, is dashed and says so in words, not only in its look. */
 .k-picker-chip-missing {
   color: var(--k-warning);
   border-style: dashed;

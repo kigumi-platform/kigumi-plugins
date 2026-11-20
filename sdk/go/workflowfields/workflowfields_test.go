@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/authz"
 	sdkcatalog "kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/entitymatch"
 )
@@ -32,6 +33,9 @@ func TestParse(t *testing.T) {
 	if fs["ENV"].MaxItems != 1 || fs["NOTIFY"].MaxItems != DefaultMaxItems || fs["FEW"].MaxItems != 3 {
 		t.Errorf("max items: %+v", fs)
 	}
+	if r := mustParse(t, `{"A":{"entity":{"kinds":["user"]},"requires":"workflow.field.use"},"B":{"entity":{"kinds":["user"]}}}`); r["A"].Requires != "workflow.field.use" || r["B"].Requires != "" {
+		t.Errorf("requires: %+v", r)
+	}
 	// The whole selector is taken, with what only the catalog can tell.
 	all := mustParse(t, `{"A":{"entity":{"kinds":["component"],"types":["service"],"tiers":["production"],"owners":["me","my-groups"],"relations":[{"type":"dependsOn","targets":["component:default/db"]}],"fields":{"spec.region":"eu-*"},"problems":"no-errors","groupDepth":2,"not":[{"lifecycles":["deprecated"]}]}}}`)
 	if m := all["A"].Match; m.Tiers[0] != "production" || m.GroupDepth != 2 || m.Owners[1] != "my-groups" || m.Problems != "no-errors" || len(m.Not) != 1 {
@@ -53,6 +57,9 @@ func TestParse(t *testing.T) {
 		`{"A":{"entity":{"kinds":["user"],"filter":"true"}}}`,
 		`{"A":{"entity":{"kinds":["user"],"not":[{"not":[{"types":["bot"]}]}]}}}`,
 		`{"A":{"entity":{"kinds":["user"],"problems":"some"}}}`,
+		`{"A":{"entity":{"kinds":["user"]},"requires":"Use"}}`,
+		`{"A":{"entity":{"kinds":["user"]},"requires":"use"}}`,
+		`{"A":{"entity":{"kinds":["user"]},"requires":"workflow.field.use now"}}`,
 	} {
 		var spec map[string]any
 		json.Unmarshal([]byte(`{"fields":`+bad+`}`), &spec)
@@ -177,7 +184,7 @@ func newCatalog(t *testing.T) *catalogFake {
 func TestResolve(t *testing.T) {
 	fs := mustParse(t, `{"ENV":{"entity":{"kinds":["environment"]}},"TO":{"entity":{"kinds":["user","group"],"not":[{"types":["bot"]}]},"multiple":true},"SVC":{"entity":{"kinds":["component"],"types":["service"]}},"ME":{"entity":{"kinds":["user"]}}}`)
 	cat := newCatalog(t)
-	got, problems, err := Resolve(context.Background(), fs, map[string]any{"ENV": "prod", "TO": "alice,group:default/admins", "SVC": "api", "ME": "alice"}, cat, "alice")
+	got, problems, err := Resolve(context.Background(), fs, map[string]any{"ENV": "prod", "TO": "alice,group:default/admins", "SVC": "api", "ME": "alice"}, cat, nil, "alice", Context{})
 	if err != nil || len(problems) > 0 {
 		t.Fatal(problems, err)
 	}
@@ -208,7 +215,7 @@ func TestResolve(t *testing.T) {
 		}
 	}
 
-	_, problems, _ = Resolve(context.Background(), fs, map[string]any{"ENV": "dev", "TO": "alice,robot", "SVC": "web"}, cat, "alice")
+	_, problems, _ = Resolve(context.Background(), fs, map[string]any{"ENV": "dev", "TO": "alice,robot", "SVC": "web"}, cat, nil, "alice", Context{})
 	for f, want := range map[string]string{"ENV": "no entity environment:default/dev", "TO": "user:default/robot is not one", "SVC": "component:default/web is not one"} {
 		if !strings.Contains(problems[f], want) {
 			t.Errorf("%s: %q", f, problems[f])
@@ -216,14 +223,14 @@ func TestResolve(t *testing.T) {
 	}
 
 	cat.reads, cat.queries = nil, nil
-	got, problems, _ = Resolve(context.Background(), fs, map[string]any{"ENV": "", "OTHER": "x"}, cat, "alice")
+	got, problems, _ = Resolve(context.Background(), fs, map[string]any{"ENV": "", "OTHER": "x"}, cat, nil, "alice", Context{})
 	if len(problems) > 0 || len(got.Values) > 0 || len(cat.reads) > 0 || len(cat.queries) > 0 {
 		t.Errorf("empty: %v %v %v %v", problems, got.Values, cat.reads, cat.queries)
 	}
 
 	down := errors.New("down")
 	cat.down = down
-	if _, _, err := Resolve(context.Background(), fs, map[string]any{"ENV": "prod"}, cat, "alice"); !errors.Is(err, down) {
+	if _, _, err := Resolve(context.Background(), fs, map[string]any{"ENV": "prod"}, cat, nil, "alice", Context{}); !errors.Is(err, down) {
 		t.Errorf("catalog down: %v", err)
 	}
 }
@@ -255,7 +262,7 @@ func TestResolveMeAndMyGroups(t *testing.T) {
 		{"bob", "MEMBER", "admins", false},
 		{"mallory", "MINE", "admins", false}, // the catalog does not know them
 	} {
-		_, problems, err := Resolve(ctx, fs, map[string]any{c.field: c.value}, cat, c.who)
+		_, problems, err := Resolve(ctx, fs, map[string]any{c.field: c.value}, cat, nil, c.who, Context{})
 		if err != nil || (len(problems) == 0) != c.ok {
 			t.Errorf("%s %s=%s: %v %v, want ok %v", c.who, c.field, c.value, problems, err, c.ok)
 		}
@@ -275,17 +282,17 @@ func TestResolveTierAndProblemsByCatalog(t *testing.T) {
 	  "SVC":{"entity":{"kinds":["component"],"problems":"no-errors"}}}`)
 	cat := newCatalog(t)
 	ctx := context.Background()
-	got, problems, err := Resolve(ctx, fs, map[string]any{"ENV": "prod", "SVC": "api"}, cat, "alice")
+	got, problems, err := Resolve(ctx, fs, map[string]any{"ENV": "prod", "SVC": "api"}, cat, nil, "alice", Context{})
 	if err != nil || len(problems) > 0 || got.Values["ENV"] != "environment:default/prod" {
 		t.Fatalf("%v %v %v", got, problems, err)
 	}
-	_, problems, _ = Resolve(ctx, fs, map[string]any{"ENV": "staging", "SVC": "web"}, cat, "alice")
+	_, problems, _ = Resolve(ctx, fs, map[string]any{"ENV": "staging", "SVC": "web"}, cat, nil, "alice", Context{})
 	if !strings.Contains(problems["ENV"], "is not one this field takes") || !strings.Contains(problems["SVC"], "is not one this field takes") {
 		t.Errorf("tier and problems: %v", problems)
 	}
 	// What the catalog says about the tier changes the answer.
 	cat.tiers["environment:default/staging"] = "production"
-	_, problems, _ = Resolve(ctx, fs, map[string]any{"ENV": "staging"}, cat, "alice")
+	_, problems, _ = Resolve(ctx, fs, map[string]any{"ENV": "staging"}, cat, nil, "alice", Context{})
 	if len(problems) > 0 {
 		t.Errorf("the catalog now says production: %v", problems)
 	}
@@ -346,5 +353,100 @@ func TestFind(t *testing.T) {
 	}
 	if _, ok, _ := fs["ANY"].Find(ctx, cat, "bob", "component:default/api"); !ok {
 		t.Error("another person's reading")
+	}
+}
+
+// authFake answers requires checks: it denies the refs in deny, and records
+// every batch it is asked.
+type authFake struct {
+	deny    []string
+	err     error
+	batches [][]authz.Check
+	who     []string
+}
+
+func (a *authFake) AllowedBatch(_ context.Context, identity string, checks []authz.Check) ([]bool, error) {
+	a.batches, a.who = append(a.batches, checks), append(a.who, identity)
+	if a.err != nil {
+		return nil, a.err
+	}
+	allow := make([]bool, len(checks))
+	for i, c := range checks {
+		allow[i] = !slices.Contains(a.deny, c.Resource.Ref)
+	}
+	return allow, nil
+}
+
+// A field with requires has every value checked, all in one call as the
+// person, with the question Check builds; a denied value is a problem that
+// gives no reason, and is not resolved.
+func TestResolveRequires(t *testing.T) {
+	fs := mustParse(t, `{"ENV":{"entity":{"kinds":["environment"]},"requires":"workflow.field.use"},"TO":{"entity":{"kinds":["user","group"]},"multiple":true,"requires":"workflow.field.use"},"SVC":{"entity":{"kinds":["component"]}}}`)
+	cat := newCatalog(t)
+	cx := Context{Workflow: json.RawMessage(`{"kind":"Workflow"}`), Target: json.RawMessage(`{"kind":"Component"}`)}
+	values := map[string]any{"ENV": "staging", "TO": "alice,group:default/admins", "SVC": "api"}
+
+	a := &authFake{}
+	got, problems, err := Resolve(context.Background(), fs, values, cat, a, "alice", cx)
+	if err != nil || len(problems) > 0 {
+		t.Fatal(problems, err)
+	}
+	if len(a.batches) != 1 || len(a.batches[0]) != 3 || a.who[0] != "alice" {
+		t.Fatalf("batches %v as %v, want one of 3 checks (SVC has no requires) as alice", a.batches, a.who)
+	}
+	// The same question the picker asks, from Check.
+	for i, c := range []struct{ field, ref string }{{"ENV", "environment:default/staging"}, {"TO", "user:default/alice"}, {"TO", "group:default/admins"}} {
+		if want := fs[c.field].Check(c.ref, json.RawMessage(cat.entities[c.ref]), cx); !reflect.DeepEqual(a.batches[0][i], want) {
+			t.Errorf("check %d is %+v, want %+v", i, a.batches[0][i], want)
+		}
+	}
+	if len(got.Values) != 3 {
+		t.Errorf("values %v", got.Values)
+	}
+
+	a = &authFake{deny: []string{"environment:default/prod", "group:default/admins"}}
+	got, problems, err = Resolve(context.Background(), fs, map[string]any{"ENV": "prod", "TO": "alice,group:default/admins", "SVC": "api"}, cat, a, "alice", cx)
+	if err != nil || len(a.batches) != 1 {
+		t.Fatal(err, a.batches)
+	}
+	if problems["ENV"] != "you may not use environment:default/prod for this field" || problems["TO"] != "you may not use group:default/admins for this field" || len(problems) != 2 {
+		t.Errorf("problems %v", problems)
+	}
+	if _, ok := got.Values["ENV"]; ok || got.Values["SVC"] != "component:default/api" || len(got.Refs) != 1 {
+		t.Errorf("a denied field resolved: %v %v", got.Values, got.Refs)
+	}
+
+	// A value that fails before the check is not asked about; a field
+	// without requires is never asked.
+	a = &authFake{}
+	_, problems, _ = Resolve(context.Background(), fs, map[string]any{"ENV": "dev", "SVC": "api"}, cat, a, "alice", cx)
+	if len(a.batches) != 0 || problems["ENV"] == "" {
+		t.Errorf("asked for what is not taken: %v %v", a.batches, problems)
+	}
+
+	// A check that cannot be answered is an error, so the engine refuses.
+	down := errors.New("down")
+	if _, _, err := Resolve(context.Background(), fs, values, cat, &authFake{err: down}, "alice", cx); !errors.Is(err, down) {
+		t.Errorf("authorizer down: %v", err)
+	}
+}
+
+// Check asks about the entity in full, with the Workflow, the field and,
+// only when there is one, the target.
+func TestCheck(t *testing.T) {
+	f := mustParse(t, `{"ENV":{"entity":{"kinds":["environment"]},"requires":"workflow.field.use"}}`)["ENV"]
+	raw := json.RawMessage(`{"kind":"Environment"}`)
+	c := f.Check("environment:default/prod", raw, Context{Workflow: json.RawMessage(`{"kind":"Workflow"}`)})
+	b, err := json.Marshal(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const want = `{"permission":"workflow.field.use","resource":{"type":"catalog-entity","ref":"environment:default/prod","attributes":{"kind":"Environment"}},"context":{"field":"ENV","workflow":{"kind":"Workflow"}}}`
+	if string(b) != want {
+		t.Errorf("without a target: %s", b)
+	}
+	c = f.Check("environment:default/prod", raw, Context{Workflow: json.RawMessage(`{}`), Target: json.RawMessage(`{"kind":"Component"}`)})
+	if string(c.Context["target"].(json.RawMessage)) != `{"kind":"Component"}` {
+		t.Errorf("target: %v", c.Context)
 	}
 }

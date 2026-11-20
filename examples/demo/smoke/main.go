@@ -581,31 +581,61 @@ func browse(u *user, admin bool) {
 	}
 	u.get("/api/workflows/workflows/default/restart-service?entity=" + q("component:default/receipts-dev"))
 	// An entity field's picker (picker.v1, as the browser reaches it): the
-	// catalog's Environments, which only admins may read; to bob they are
-	// none. The field picker's lookup names a value the same way.
+	// catalog's Environments, which everyone may read (metadata.access). The
+	// field requires workflow.field.use, which admins hold on every one and
+	// developers on all but production, so bob is offered production
+	// disabled, and alice nothing disabled. The field picker's lookup says
+	// the same of a value the form kept. The target is the service the form
+	// is for, which the check is told of.
 	const field = "/api/_cap/picker.v1@workflows/pickers/field"
 	fieldQuery := func(name string) string {
 		return "?workflow=" + q("workflow:default/restart-service") + "&field=" + name
 	}
 	type offered struct {
 		Items []struct {
-			Value   string `json:"value"`
-			Missing bool   `json:"missing"`
+			Value    string `json:"value"`
+			Missing  bool   `json:"missing"`
+			Disabled string `json:"disabled"`
 		} `json:"items"`
 	}
-	const dev = "environment:kigumi-system/dev"
-	var picked, named offered
-	if u.getJSON(field+fieldQuery("ENVIRONMENT")+"&q=dev", &picked) &&
-		admin != slices.ContainsFunc(picked.Items, func(o struct {
-			Value   string `json:"value"`
-			Missing bool   `json:"missing"`
-		}) bool {
-			return o.Value == dev
-		}) {
-		fail(u, http.MethodGet, field, dev+" offered wrongly")
+	const prod, dev = "environment:kigumi-system/prod", "environment:kigumi-system/dev"
+	// disabledOf is what the picker says of each Environment: whether it is
+	// listed or named, and its disabled text.
+	disabledOf := func(o offered) map[string]string {
+		out := map[string]string{}
+		for _, it := range o.Items {
+			if !it.Missing {
+				out[it.Value] = it.Disabled
+			}
+		}
+		return out
 	}
-	if u.getJSON(field+"/values"+fieldQuery("ENVIRONMENT")+"&value="+q(dev), &named) && (len(named.Items) != 1 || named.Items[0].Missing == admin) {
-		fail(u, http.MethodGet, field+"/values", dev+" named wrongly")
+	target := "&target=" + q("component:default/receipts-dev")
+	var picked, named offered
+	if u.getJSON(field+fieldQuery("ENVIRONMENT")+target+"&limit=50&q=", &picked) {
+		got := disabledOf(picked)
+		_, hasProd := got[prod]
+		_, hasDev := got[dev]
+		if !hasProd || !hasDev || got[dev] != "" || (got[prod] != "") != !admin {
+			fail(u, http.MethodGet, field, fmt.Sprintf("the Environments are offered as %v, want production disabled for developers only and development never", got))
+		}
+	}
+	if u.getJSON(field+"/values"+fieldQuery("ENVIRONMENT")+target+"&value="+q(prod)+"&value="+q(dev), &named) {
+		got := disabledOf(named)
+		_, hasProd := got[prod]
+		_, hasDev := got[dev]
+		if len(named.Items) != 2 || !hasProd || !hasDev || got[dev] != "" || (got[prod] != "") != !admin {
+			fail(u, http.MethodGet, field+"/values", fmt.Sprintf("the Environments are named as %v, want production disabled for developers only and development never", got))
+		}
+	}
+	// A field without requires disables nothing, for anyone.
+	var team offered
+	if u.getJSON(field+fieldQuery("NOTIFY")+"&limit=50&q=", &team) {
+		for _, it := range team.Items {
+			if it.Disabled != "" {
+				fail(u, http.MethodGet, field, it.Value+" of a field with no requires is disabled")
+			}
+		}
 	}
 	u.get(field+fieldQuery("SERVICE"), http.StatusNotFound) // not an entity field
 	u.get(field+"?workflow="+q("workflow:default/nope")+"&field=ENVIRONMENT", http.StatusNotFound)
@@ -628,8 +658,8 @@ func browse(u *user, admin bool) {
 // pickers checks the catalog's entity picker (picker.v1, as the browser
 // reaches it) and the named pickers pages ask for by role. Only admins page
 // through it, since they read enough of the closed catalog to have a second
-// page; and an Environment of kigumi-system, which only admins may read, is
-// named to them and is missing to everyone else, as one that does not exist.
+// page; and the admins group, which only admins may read, is named to them and
+// is missing to everyone else, as one that does not exist.
 func pickers(u *user, admin bool) {
 	const entity = "/api/_cap/picker.v1@catalog/pickers/entity"
 	type item struct {
@@ -682,18 +712,22 @@ func pickers(u *user, admin bool) {
 		}
 	}
 
-	// Asked of the Environment alone, so that a closed catalog is the only
-	// thing that tells admins from the others.
-	const dev, gone = "environment:kigumi-system/dev", "environment:kigumi-system/no-such-environment"
+	// Asked of the admins group alone, so that a closed catalog is the only
+	// thing that tells admins from the others: the starter policies keep the
+	// admins group to admins. The Environments, shared with everyone, are
+	// named to both.
+	const admins, shared, gone = "group:default/admins", "environment:kigumi-system/dev", "group:default/no-such-group"
 	var got answer
-	if u.getJSON(entity+"/values?value="+q(dev)+"&value="+q(gone), &got) {
+	if u.getJSON(entity+"/values?value="+q(admins)+"&value="+q(gone)+"&value="+q(shared), &got) {
 		switch {
-		case len(got.Items) != 2:
-			fail(u, http.MethodGet, entity+"/values", fmt.Sprintf("%d items for 2 values", len(got.Items)))
-		case got.Items[0].Value != dev || got.Items[0].Missing == admin || admin && got.Items[0].Label == "":
-			fail(u, http.MethodGet, entity+"/values", fmt.Sprintf("%s is %+v", dev, got.Items[0]))
+		case len(got.Items) != 3:
+			fail(u, http.MethodGet, entity+"/values", fmt.Sprintf("%d items for 3 values", len(got.Items)))
+		case got.Items[0].Value != admins || got.Items[0].Missing == admin || admin && got.Items[0].Label == "":
+			fail(u, http.MethodGet, entity+"/values", fmt.Sprintf("%s is %+v", admins, got.Items[0]))
 		case got.Items[1].Value != gone || !got.Items[1].Missing:
 			fail(u, http.MethodGet, entity+"/values", fmt.Sprintf("%s is %+v, want missing", gone, got.Items[1]))
+		case got.Items[2].Value != shared || got.Items[2].Missing || got.Items[2].Label == "":
+			fail(u, http.MethodGet, entity+"/values", fmt.Sprintf("%s is %+v, want it named to everyone", shared, got.Items[2]))
 		}
 	}
 	u.get(entity+"/values", http.StatusBadRequest)
@@ -864,6 +898,15 @@ func startRun(u *user) {
 	u.postJSON(path, map[string]any{"id": runID(), "values": map[string]string{"SERVICE": "receipts-dev", "REASON": strings.Repeat("x", 101)}}, http.StatusUnprocessableEntity)
 	// An entity field takes only entities its selector selects.
 	u.postJSON(path, map[string]any{"id": runID(), "values": map[string]string{"SERVICE": "receipts-dev", "NOTIFY": "environment:kigumi-system/dev"}}, http.StatusUnprocessableEntity)
+	// ENVIRONMENT requires workflow.field.use, which developers hold on every
+	// Environment but production: bob is refused, for that field and with no
+	// reason, though he may read it. Development, below, is taken (it is what
+	// receipts-dev's prefill fills in).
+	const prod = "environment:kigumi-system/prod"
+	if b := u.postJSON(path, map[string]any{"id": runID(), "values": map[string]string{"SERVICE": "receipts", "ENVIRONMENT": prod}}, http.StatusUnprocessableEntity); b != nil &&
+		(!strings.Contains(string(b), `"ENVIRONMENT"`) || !strings.Contains(string(b), "you may not use "+prod+" for this field")) {
+		fail(u, http.MethodPost, path, "production is not refused for the ENVIRONMENT field: "+string(b))
+	}
 	u.do(http.MethodPost, path, "text/plain", strings.NewReader("{}"), http.StatusUnsupportedMediaType)
 	u.postJSON("/api/workflows/workflows/default/nope/runs", map[string]any{"id": runID(), "values": map[string]string{}}, http.StatusNotFound)
 

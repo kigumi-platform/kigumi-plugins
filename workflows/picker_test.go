@@ -3,9 +3,12 @@ package main
 import (
 	"encoding/json"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/picker"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/workflowfields"
+	"maps"
 	"net/http/httptest"
 	"net/url"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -255,5 +258,115 @@ func TestFieldPickerLookup(t *testing.T) {
 	}
 	if rec := askPicker(wd, "/entity/values", params("a")); rec.Code != 404 {
 		t.Errorf("another picker: %d", rec.Code)
+	}
+}
+
+// A field with requires has each row checked, all in one call, as the user,
+// with the question the engine asks of a value (workflowfields's Check): a
+// row they may not use is listed with disabled, one they may is not.
+func TestFieldPickerRequires(t *testing.T) {
+	wd := pickerWorld(t)
+	wd.fields = `{"ENV": {"entity": {"kinds": ["environment"]}, "requires": "workflow.field.use"}, "TEAM": {"entity": {"kinds": ["group"]}}}`
+	wd.entities["environment/default/dev"] = `{"apiVersion": "kigumi/v1", "kind": "Environment", "metadata": {"name": "dev"}, "spec": {"tier": "development"}}`
+	wd.denyUse = []string{"environment:default/prod"}
+	wd.queryAns = `{"items": [` + wd.entities["environment/default/prod"] + `, ` + wd.entities["environment/default/dev"] + `], "complete": true}`
+	env := url.Values{"workflow": {"workflow:default/new-service"}, "field": {"ENV"}}
+	with := func(k, v string) url.Values {
+		p := url.Values{}
+		maps.Copy(p, env)
+		p.Set(k, v)
+		return p
+	}
+
+	// The same question as the engine's, built by the one function.
+	workflow := strings.Replace(workflowEntity, `"engine":`, `"fields": `+wd.fields+`, "engine":`, 1)
+	fields, err := workflowfields.Parse(map[string]any{"fields": json.RawMessage(wd.fields)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	asked := func(cx workflowfields.Context) []map[string]any {
+		var out []map[string]any
+		for _, ref := range []string{"environment:default/prod", "environment:default/dev"} {
+			b, _ := json.Marshal(fields["ENV"].Check(ref, json.RawMessage(wd.entities[strings.Replace(ref, ":", "/", 1)]), cx))
+			var m map[string]any
+			json.Unmarshal(b, &m)
+			out = append(out, m)
+		}
+		return out
+	}
+
+	rec := askPicker(wd, "/field", env)
+	if rec.Code != 200 {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+	items := decodeItems(t, rec)
+	if len(items) != 2 || items[0]["disabled"] != picker.NotPermitted || items[1]["disabled"] != nil {
+		t.Errorf("rows %v", items)
+	}
+	if len(wd.permitted) != 1 || !reflect.DeepEqual(wd.permitted[0], asked(workflowfields.Context{Workflow: json.RawMessage(workflow)})) {
+		t.Errorf("asked %v\nwant %v", wd.permitted, asked(workflowfields.Context{Workflow: json.RawMessage(workflow)}))
+	}
+
+	// With a target, it is in the context, in full.
+	wd.permitted = nil
+	if rec := askPicker(wd, "/field", with("target", "component:default/receipts")); rec.Code != 200 {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+	if want := asked(workflowfields.Context{Workflow: json.RawMessage(workflow), Target: json.RawMessage(serviceEntity)}); len(wd.permitted) != 1 || !reflect.DeepEqual(wd.permitted[0], want) {
+		t.Errorf("with a target: asked %v\nwant %v", wd.permitted, want)
+	}
+	// A target the user may not read is no form of theirs.
+	wd.entities["component/default/hidden"] = "403"
+	if rec := askPicker(wd, "/field", with("target", "component:default/hidden")); rec.Code != 400 || !strings.Contains(rec.Body.String(), "bad_param") {
+		t.Errorf("hidden target: %d %s", rec.Code, rec.Body)
+	}
+
+	// Lookup says the same of a value that is kept, in one call, and a value
+	// that is not there is missing, not checked.
+	wd.permitted = nil
+	rec = askPicker(wd, "/field/values", url.Values{"workflow": env["workflow"], "field": {"ENV"}, "value": {"environment:default/prod", "environment:default/dev", "environment:default/gone"}})
+	items = decodeItems(t, rec)
+	if rec.Code != 200 || len(items) != 3 || items[0]["disabled"] != picker.NotPermitted || items[1]["disabled"] != nil || items[2]["missing"] != true || len(wd.permitted) != 1 || len(wd.permitted[0]) != 2 {
+		t.Errorf("lookup: %d %s (asked %d)", rec.Code, rec.Body, len(wd.permitted))
+	}
+
+	// Permissions that cannot be asked disable every row, and the picker still answers.
+	wd.permDown = true
+	rec = askPicker(wd, "/field", env)
+	items = decodeItems(t, rec)
+	if rec.Code != 200 || len(items) != 2 || items[0]["disabled"] != picker.PermissionsUnavailable || items[1]["disabled"] != picker.PermissionsUnavailable {
+		t.Errorf("permissions down: %d %s", rec.Code, rec.Body)
+	}
+	rec = askPicker(wd, "/field/values", url.Values{"workflow": env["workflow"], "field": {"ENV"}, "value": {"environment:default/dev", "environment:default/gone"}})
+	items = decodeItems(t, rec)
+	if rec.Code != 200 || len(items) != 2 || items[0]["disabled"] != picker.PermissionsUnavailable || items[1]["missing"] != true {
+		t.Errorf("lookup, permissions down: %d %s", rec.Code, rec.Body)
+	}
+	wd.permDown = false
+
+	// A field without requires asks nothing and disables nothing.
+	wd.permitted = nil
+	wd.queryAns = `{"items": [` + wd.entities["group/default/admins"] + `], "complete": true}`
+	rec = askPicker(wd, "/field", url.Values{"workflow": env["workflow"], "field": {"TEAM"}})
+	if items = decodeItems(t, rec); len(items) != 1 || items[0]["disabled"] != nil || len(wd.permitted) != 0 {
+		t.Errorf("no requires: %s (asked %v)", rec.Body, wd.permitted)
+	}
+}
+
+// The permission the plugin declares is the one a field's requires usually
+// names, described for the one who writes its policy.
+func TestManifestDeclaresFieldUse(t *testing.T) {
+	var m struct {
+		Optional    []string
+		Permissions []struct{ Name, Description, Resource string }
+	}
+	json.Unmarshal(newWorld(t).call("GET", "/_kigumi/manifest", "", "").Body.Bytes(), &m)
+	if len(m.Permissions) != 1 || m.Permissions[0].Name != "workflow.field.use" || m.Permissions[0].Resource != "catalog-entity" || !slices.Contains(m.Optional, "permission.v1") {
+		t.Fatalf("manifest %+v", m)
+	}
+	for _, key := range []string{"workflow", "field", "target"} {
+		if !strings.Contains(m.Permissions[0].Description, key) {
+			t.Errorf("the description does not name the context key %s: %s", key, m.Permissions[0].Description)
+		}
 	}
 }

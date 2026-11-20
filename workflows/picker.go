@@ -2,6 +2,7 @@ package main
 
 import (
 	"cmp"
+	"context"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -9,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/authz"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/entitymatch"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/picker"
@@ -21,9 +23,16 @@ import (
 // Workflow's own data, so the Workflow and the field are its parameters;
 // its suggestions are the catalog's answer to the field's entity selector,
 // for the user, so they are exactly the values the engine takes.
+//
+// A field that says requires (a permission) has each row checked, as the
+// user, with the question the engine asks of a value (workflowfields.Field's
+// Check): a row they may not use is listed, disabled, so they see it is
+// there. The engine checks again when the run starts.
 const (
 	pickerCapability = picker.Capability
 	fieldPicker      = "field"
+	// permFieldUse is the permission a field's requires usually names.
+	permFieldUse = "workflow.field.use"
 )
 
 func (s *server) handlePickers(w http.ResponseWriter, r *http.Request) {
@@ -33,7 +42,7 @@ func (s *server) handlePickers(w http.ResponseWriter, r *http.Request) {
 		"params": []map[string]any{
 			{"name": "workflow", "description": "The Workflow, as a ref such as workflow:default/new-service"},
 			{"name": "field", "description": "The name of the entity field in the Workflow's spec.fields"},
-			{"name": "target", "description": "The entity the form is for, as a ref, when it is for one"},
+			{"name": "target", "description": "The entity the form is for, as a ref, when it is for one; a field whose requires is a permission asks it with the target"},
 		},
 	}}})
 }
@@ -44,6 +53,10 @@ type pickerCall struct {
 	identity string
 	field    workflowfields.Field
 	cat      *catalog.Client
+	// az and cx are for a field with requires: who answers, and the Workflow
+	// and target the question is asked with.
+	az *authz.Client
+	cx workflowfields.Context
 }
 
 // pickerParams are the parameters each picker operation takes besides the
@@ -113,7 +126,87 @@ func (s *server) readPickerCall(w http.ResponseWriter, r *http.Request, op strin
 		writeError(w, http.StatusNotFound, "picker_not_found", "no such workflow or field")
 		return nil, false
 	}
-	return &pickerCall{identity, f, &catalog.Client{Core: s.core, Token: s.coreToken, HTTP: s.client}}, true
+	c := &pickerCall{identity: identity, field: f, cat: &catalog.Client{Core: s.core, Token: s.coreToken, HTTP: s.client}, az: &s.authz}
+	if f.Requires != "" && !c.readContext(w, r, "workflow:"+ns+"/"+name, q.Get("target")) {
+		return nil, false
+	}
+	return c, true
+}
+
+// readContext reads, as the user and in full, the Workflow and the target (a
+// ref, "" for none) a requires check is asked with, as the engine does, or
+// writes the error.
+func (c *pickerCall) readContext(w http.ResponseWriter, r *http.Request, workflow, target string) bool {
+	wf, err := c.cat.Read(r.Context(), workflow, c.identity)
+	switch {
+	case errors.Is(err, catalog.ErrNotFound):
+		writeError(w, http.StatusNotFound, "picker_not_found", "no such workflow or field")
+		return false
+	case err != nil:
+		unavailable(w, r, err)
+		return false
+	}
+	c.cx.Workflow = wf.Full
+	if target == "" {
+		return true
+	}
+	t, err := c.cat.Read(r.Context(), target, c.identity)
+	switch {
+	case errors.Is(err, catalog.ErrNotFound):
+		writeError(w, http.StatusBadRequest, "bad_param", "target is not an entity you may read")
+		return false
+	case err != nil:
+		unavailable(w, r, err)
+		return false
+	}
+	c.cx.Target = t.Full
+	return true
+}
+
+// disable sets disabled on the rows the user may not use for a field with
+// requires, from one check of all of them, as the user. A row is the entity
+// the catalog gave, so the check is asked of it in full, as the engine asks
+// it. A permission check that cannot be answered disables every row, with
+// text that says so: nothing is offered that was not checked, and the picker
+// still answers.
+func (c *pickerCall) disable(ctx context.Context, rows []map[string]any) {
+	if c.field.Requires == "" || len(rows) == 0 {
+		return
+	}
+	var (
+		checked []map[string]any
+		checks  []authz.Check
+		err     error
+	)
+	for _, row := range rows {
+		ref, _ := row["value"].(string)
+		raw, e := c.cat.ReadFull(ctx, ref)
+		if errors.Is(e, catalog.ErrNotFound) { // gone since it was listed
+			row["disabled"] = picker.NotPermitted
+			continue
+		}
+		if e != nil {
+			err = e
+			break
+		}
+		checked, checks = append(checked, row), append(checks, c.field.Check(ref, raw, c.cx))
+	}
+	var allow []bool
+	if err == nil {
+		allow, err = c.az.AllowedBatch(ctx, c.identity, checks)
+	}
+	if err != nil {
+		slog.WarnContext(ctx, "cannot check who may use an entity for a field", "err", err)
+		for _, row := range rows {
+			row["disabled"] = picker.PermissionsUnavailable
+		}
+		return
+	}
+	for i, reason := range picker.Reasons(len(checks), allow, nil) {
+		if reason != "" {
+			checked[i]["disabled"] = reason
+		}
+	}
 }
 
 func contains(list []string, s string) bool {
@@ -159,6 +252,7 @@ func (s *server) handleSuggest(w http.ResponseWriter, r *http.Request) {
 			items = append(items, it)
 		}
 	}
+	c.disable(r.Context(), items)
 	out := map[string]any{"items": items}
 	if page.NextCursor != "" {
 		out["nextCursor"] = page.NextCursor
@@ -171,7 +265,9 @@ func (s *server) handleSuggest(w http.ResponseWriter, r *http.Request) {
 // entity ref, that does not exist or that the user may not read is missing,
 // all alike. As the contract has it, an entity the field's selector does not
 // select is named all the same: the engine, which asks the catalog about
-// each value, is what refuses it.
+// each value, is what refuses it. A value the user may not use for a field
+// with requires is named too, disabled, as in suggest, so a form that kept
+// it shows why it will be refused.
 func (s *server) handleLookup(w http.ResponseWriter, r *http.Request) {
 	c, ok := s.readPickerCall(w, r, "lookup")
 	if !ok {
@@ -186,6 +282,7 @@ func (s *server) handleLookup(w http.ResponseWriter, r *http.Request) {
 	one := c.field
 	one.Multiple, one.MaxItems = false, 1
 	items := make([]map[string]any, len(values))
+	var found []map[string]any
 	for i, v := range values {
 		items[i] = map[string]any{"value": v, "missing": true}
 		refs, problem := one.Refs(v)
@@ -202,8 +299,10 @@ func (s *server) handleLookup(w http.ResponseWriter, r *http.Request) {
 		}
 		if it, ok := suggestion(e.AsUser); ok {
 			items[i] = it
+			found = append(found, it)
 		}
 	}
+	c.disable(r.Context(), found)
 	picker.WriteAnswer(w, map[string]any{"items": items})
 }
 
