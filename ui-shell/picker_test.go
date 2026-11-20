@@ -213,3 +213,22 @@ func TestPickerNoNullChildren(t *testing.T) {
 		}
 	}
 }
+
+// Recent values are offered as the provider answers them now, in full, not
+// rebuilt from the label the picker remembers, which has no detail, badges
+// or link and keeps a row the user may no longer pick.
+func TestPickerRecentsLookedUpWhole(t *testing.T) {
+	b, err := os.ReadFile("web/picker.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := string(b)
+	i := strings.Index(src, "async #recents(")
+	j := strings.Index(src[i:], "\n  }\n")
+	if i < 0 || j < 0 {
+		t.Fatal("no #recents in web/picker.js")
+	}
+	if body := src[i : i+j]; !strings.Contains(body, "this.#lookup(values, signal)") {
+		t.Errorf("#recents does not look up every recent value:\n%s", body)
+	}
+}

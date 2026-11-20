@@ -647,7 +647,10 @@ class KigumiPicker extends (globalThis.HTMLElement ?? class {}) {
     if (!ep) return [];
     const values = readRecents(recentsKey(sub, ep.id, ep.params)).filter((v) => !this.#chosen(v));
     if (!values.length) return [];
-    const got = await this.#lookup(values.filter((v) => !this.#info.get(v)?.label), signal);
+    // Every recent value is looked up, not only unnamed ones: the provider
+    // answers the whole row (detail, badges, link) and the user's access
+    // as it is now, so one since hidden or disabled is not offered as before.
+    const got = await this.#lookup(values, signal);
     const out = [];
     for (const v of values) {
       const it = got?.get(v);
