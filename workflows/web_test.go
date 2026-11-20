@@ -36,3 +36,23 @@ func TestWebNamesNoEngine(t *testing.T) {
 		}
 	}
 }
+
+// An entity field is a <kigumi-picker> of the field picker; the control and
+// the options endpoint it replaced are gone.
+func TestFormUsesPicker(t *testing.T) {
+	form := string(assets["form.js"].body)
+	for _, want := range []string{`"kigumi-picker"`, `"kigumi:pick"`, "source: f.entity.source", "workflow:", "openPage"} {
+		if !strings.Contains(form, want) {
+			t.Errorf("form.js has no %s", want)
+		}
+	}
+	if strings.Contains(form, "/options") || strings.Contains(form, "entityfield") {
+		t.Error("form.js still uses the options endpoint or entityfield.js")
+	}
+	if _, ok := assets["entityfield.js"]; ok {
+		t.Error("entityfield.js is served")
+	}
+	if strings.Contains(string(assets["workflows.css"].body), "wf-chip") {
+		t.Error("workflows.css styles chips")
+	}
+}

@@ -4,11 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
 	sdkcatalog "kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/entitymatch"
 )
 
 func mustParse(t *testing.T, fields string) map[string]Field {
@@ -29,6 +32,11 @@ func TestParse(t *testing.T) {
 	if fs["ENV"].MaxItems != 1 || fs["NOTIFY"].MaxItems != DefaultMaxItems || fs["FEW"].MaxItems != 3 {
 		t.Errorf("max items: %+v", fs)
 	}
+	// The whole selector is taken, with what only the catalog can tell.
+	all := mustParse(t, `{"A":{"entity":{"kinds":["component"],"types":["service"],"tiers":["production"],"owners":["me","my-groups"],"relations":[{"type":"dependsOn","targets":["component:default/db"]}],"fields":{"spec.region":"eu-*"},"problems":"no-errors","groupDepth":2,"not":[{"lifecycles":["deprecated"]}]}}}`)
+	if m := all["A"].Match; m.Tiers[0] != "production" || m.GroupDepth != 2 || m.Owners[1] != "my-groups" || m.Problems != "no-errors" || len(m.Not) != 1 {
+		t.Errorf("selector: %+v", m)
+	}
 	if fs, err := Parse(map[string]any{}); err != nil || len(fs) != 0 {
 		t.Errorf("no fields: %v %v", fs, err)
 	}
@@ -40,6 +48,11 @@ func TestParse(t *testing.T) {
 		`{"A":{"entity":{"kinds":["user"],"not":[{}]}}}`,
 		`{"A B":{"entity":{"kinds":["user"]}}}`,
 		`{"A":{"entity":{"kinds":["user"]},"other":1}}`,
+		`{"A":{"entity":{"kinds":["user"],"colour":"red"}}}`,
+		`{"A":{"entity":{"kinds":["user"],"tiers":["live"]}}}`,
+		`{"A":{"entity":{"kinds":["user"],"filter":"true"}}}`,
+		`{"A":{"entity":{"kinds":["user"],"not":[{"not":[{"types":["bot"]}]}]}}}`,
+		`{"A":{"entity":{"kinds":["user"],"problems":"some"}}}`,
 	} {
 		var spec map[string]any
 		json.Unmarshal([]byte(`{"fields":`+bad+`}`), &spec)
@@ -75,30 +88,96 @@ func TestRefs(t *testing.T) {
 	}
 }
 
+// catalogFake is a catalog that applies selectors as the real one does: for
+// the person a token names, with tiers and problems it alone knows.
+type catalogFake struct {
+	t        *testing.T
+	entities map[string]string // full ref to the entity's JSON
+	tiers    map[string]string // full ref to its tier
+	errors   map[string]int    // full ref to its error problems
+	people   map[string]*entitymatch.Identity
+	hidden   map[string][]string // token to the refs it may not read
+	queries  []sdkcatalog.Select
+	asked    []string // who asked, for each query
+	reads    []string
+	down     error
+}
+
+func (c *catalogFake) readable(token, ref string) bool {
+	_, ok := c.entities[ref]
+	return ok && c.people[token] != nil && !slices.Contains(c.hidden[token], ref)
+}
+
+func (c *catalogFake) Read(_ context.Context, ref, token string) (*sdkcatalog.Entity, error) {
+	c.reads = append(c.reads, token+" "+ref)
+	if c.down != nil {
+		return nil, c.down
+	}
+	if !c.readable(token, ref) {
+		return nil, sdkcatalog.ErrNotFound
+	}
+	// The person's view hides what the policy must still see.
+	return &sdkcatalog.Entity{AsUser: json.RawMessage(`{}`), Full: json.RawMessage(c.entities[ref])}, nil
+}
+
+func (c *catalogFake) QueryEntities(_ context.Context, token string, in sdkcatalog.Select) (*sdkcatalog.Page, error) {
+	c.queries, c.asked = append(c.queries, in), append(c.asked, token)
+	if c.down != nil {
+		return nil, c.down
+	}
+	who := c.people[token]
+	if who == nil {
+		return nil, &sdkcatalog.Error{Status: 401, Code: "invalid_identity"}
+	}
+	refs := slices.Sorted(maps.Keys(c.entities))
+	page := &sdkcatalog.Page{Complete: true}
+	for _, ref := range refs {
+		if !c.readable(token, ref) {
+			continue
+		}
+		raw := json.RawMessage(c.entities[ref])
+		e, err := entitymatch.FromJSON(raw)
+		if err != nil {
+			c.t.Fatal(err)
+		}
+		e.Tier, e.TierKnown = c.tiers[ref], true
+		e.ErrorProblems, e.Problems, e.ProblemsKnown = c.errors[ref], c.errors[ref], true
+		if in.Selector.MatchesFor(e, who) {
+			page.Items = append(page.Items, raw)
+		}
+	}
+	return page, nil
+}
+
+func newCatalog(t *testing.T) *catalogFake {
+	return &catalogFake{t: t,
+		entities: map[string]string{
+			"environment:default/prod":          `{"apiVersion":"kigumi/v1","kind":"Environment","metadata":{"name":"prod"},"spec":{"tier":"production"}}`,
+			"environment:default/staging":       `{"apiVersion":"kigumi/v1","kind":"Environment","metadata":{"name":"staging"},"spec":{"tier":"staging"}}`,
+			"user:default/alice":                `{"apiVersion":"kigumi/v1","kind":"User","metadata":{"name":"alice"}}`,
+			"user:default/bob":                  `{"apiVersion":"kigumi/v1","kind":"User","metadata":{"name":"bob"}}`,
+			"group:default/admins":              `{"apiVersion":"kigumi/v1","kind":"Group","metadata":{"name":"admins"}}`,
+			"group:default/ops":                 `{"apiVersion":"kigumi/v1","kind":"Group","metadata":{"name":"ops"}}`,
+			"user:default/robot":                `{"apiVersion":"kigumi/v1","kind":"User","metadata":{"name":"robot"},"spec":{"type":"bot"}}`,
+			"component:default/web":             `{"apiVersion":"kigumi/v1","kind":"Component","metadata":{"name":"web"},"spec":{"type":"website"}}`,
+			"component:default/api":             `{"apiVersion":"kigumi/v1","kind":"Component","metadata":{"name":"api"},"spec":{"type":"service"}}`,
+			"component:team-b/api":              `{"apiVersion":"kigumi/v1","kind":"Component","metadata":{"namespace":"team-b","name":"api"},"spec":{"type":"service"}}`,
+			"webhook.notify.kigumi:default/ops": `{"apiVersion":"notify.kigumi/v1","kind":"Webhook","metadata":{"name":"ops"}}`,
+		},
+		tiers:  map[string]string{"environment:default/prod": "production", "environment:default/staging": "staging", "component:default/api": "production"},
+		errors: map[string]int{"component:default/web": 2},
+		people: map[string]*entitymatch.Identity{
+			"alice": {Ref: "user:default/alice", Groups: []string{"group:default/admins"}},
+			"bob":   {Ref: "user:default/bob", Groups: []string{"group:default/ops"}},
+		},
+		hidden: map[string][]string{},
+	}
+}
+
 func TestResolve(t *testing.T) {
 	fs := mustParse(t, `{"ENV":{"entity":{"kinds":["environment"]}},"TO":{"entity":{"kinds":["user","group"],"not":[{"types":["bot"]}]},"multiple":true},"SVC":{"entity":{"kinds":["component"],"types":["service"]}},"ME":{"entity":{"kinds":["user"]}}}`)
-	catalog := map[string]string{
-		"environment:default/prod": `{"apiVersion":"kigumi/v1","kind":"Environment","metadata":{"name":"prod"}}`,
-		"user:default/alice":       `{"apiVersion":"kigumi/v1","kind":"User","metadata":{"name":"alice"}}`,
-		"group:default/admins":     `{"apiVersion":"kigumi/v1","kind":"Group","metadata":{"name":"admins"}}`,
-		"user:default/robot":       `{"apiVersion":"kigumi/v1","kind":"User","metadata":{"name":"robot"},"spec":{"type":"bot"}}`,
-		"component:default/web":    `{"apiVersion":"kigumi/v1","kind":"Component","metadata":{"name":"web"},"spec":{"type":"website"}}`,
-		"component:default/api":    `{"apiVersion":"kigumi/v1","kind":"Component","metadata":{"name":"api"},"spec":{"type":"service"}}`,
-	}
-	var asked []string
-	get := reader(func(_ context.Context, ref, identity string) (*sdkcatalog.Entity, error) {
-		if identity != "alice" {
-			t.Errorf("read for %q", identity)
-		}
-		asked = append(asked, ref)
-		raw, ok := catalog[ref]
-		if !ok {
-			return nil, sdkcatalog.ErrNotFound
-		}
-		// The person's view hides what the policy must still see.
-		return &sdkcatalog.Entity{AsUser: json.RawMessage(`{}`), Full: json.RawMessage(raw)}, nil
-	})
-	got, problems, err := Resolve(context.Background(), fs, map[string]any{"ENV": "prod", "TO": "alice,group:default/admins", "SVC": "api", "ME": "alice"}, get, "alice")
+	cat := newCatalog(t)
+	got, problems, err := Resolve(context.Background(), fs, map[string]any{"ENV": "prod", "TO": "alice,group:default/admins", "SVC": "api", "ME": "alice"}, cat, "alice")
 	if err != nil || len(problems) > 0 {
 		t.Fatal(problems, err)
 	}
@@ -108,7 +187,7 @@ func TestResolve(t *testing.T) {
 	if want := []string{"environment:default/prod", "user:default/alice", "component:default/api", "group:default/admins"}; !reflect.DeepEqual(got.Refs, want) || len(got.Entities) != 4 {
 		t.Errorf("refs %v", got.Refs)
 	}
-	if string(got.Entities[2]) != catalog["component:default/api"] {
+	if string(got.Entities[2]) != cat.entities["component:default/api"] {
 		t.Errorf("entities out of step with refs: %s", got.Entities[2])
 	}
 	if _, ok := got.Context["ENV"].(json.RawMessage); !ok {
@@ -117,28 +196,155 @@ func TestResolve(t *testing.T) {
 	if l, ok := got.Context["TO"].([]json.RawMessage); !ok || len(l) != 2 {
 		t.Errorf("multiple field context %T", got.Context["TO"])
 	}
+	// Every call was for the person, whom the catalog knows by the token.
+	for _, who := range cat.asked {
+		if who != "alice" {
+			t.Errorf("asked as %q", who)
+		}
+	}
+	for _, r := range cat.reads {
+		if !strings.HasPrefix(r, "alice ") {
+			t.Errorf("read as %q", r)
+		}
+	}
 
-	_, problems, _ = Resolve(context.Background(), fs, map[string]any{"ENV": "staging", "TO": "alice,robot", "SVC": "web"}, get, "alice")
-	for f, want := range map[string]string{"ENV": "no entity environment:default/staging", "TO": "user:default/robot is not one", "SVC": "component:default/web is not one"} {
+	_, problems, _ = Resolve(context.Background(), fs, map[string]any{"ENV": "dev", "TO": "alice,robot", "SVC": "web"}, cat, "alice")
+	for f, want := range map[string]string{"ENV": "no entity environment:default/dev", "TO": "user:default/robot is not one", "SVC": "component:default/web is not one"} {
 		if !strings.Contains(problems[f], want) {
 			t.Errorf("%s: %q", f, problems[f])
 		}
 	}
 
-	asked = nil
-	got, problems, _ = Resolve(context.Background(), fs, map[string]any{"ENV": "", "OTHER": "x"}, get, "alice")
-	if len(problems) > 0 || len(got.Values) > 0 || len(asked) > 0 {
-		t.Errorf("empty: %v %v %v", problems, got.Values, asked)
+	cat.reads, cat.queries = nil, nil
+	got, problems, _ = Resolve(context.Background(), fs, map[string]any{"ENV": "", "OTHER": "x"}, cat, "alice")
+	if len(problems) > 0 || len(got.Values) > 0 || len(cat.reads) > 0 || len(cat.queries) > 0 {
+		t.Errorf("empty: %v %v %v %v", problems, got.Values, cat.reads, cat.queries)
 	}
 
 	down := errors.New("down")
-	if _, _, err := Resolve(context.Background(), fs, map[string]any{"ENV": "prod"}, reader(func(context.Context, string, string) (*sdkcatalog.Entity, error) { return nil, down }), "alice"); !errors.Is(err, down) {
+	cat.down = down
+	if _, _, err := Resolve(context.Background(), fs, map[string]any{"ENV": "prod"}, cat, "alice"); !errors.Is(err, down) {
 		t.Errorf("catalog down: %v", err)
 	}
 }
 
-type reader func(ctx context.Context, ref, identity string) (*sdkcatalog.Entity, error)
+// me and my-groups are the person starting the run, as the catalog knows
+// them from their identity: the same value is taken for one and not another.
+func TestResolveMeAndMyGroups(t *testing.T) {
+	fs := mustParse(t, `{
+	  "MINE":{"entity":{"kinds":["group"],"owners":["my-groups"]}},
+	  "MEMBER":{"entity":{"kinds":["group"],"relations":[{"type":"hasMember","targets":["me"]}]}}}`)
+	cat := newCatalog(t)
+	owned := func(ref string) string {
+		return `{"apiVersion":"kigumi/v1","kind":"Group","metadata":{"name":"` + strings.TrimPrefix(ref, "group:default/") + `"},"relations":[{"type":"ownedBy","targetRef":"` + ref + `"},{"type":"hasMember","targetRef":"` + map[string]string{"group:default/admins": "user:default/alice", "group:default/ops": "user:default/bob"}[ref] + `"}]}`
+	}
+	cat.entities["group:default/admins"] = owned("group:default/admins")
+	cat.entities["group:default/ops"] = owned("group:default/ops")
+	ctx := context.Background()
+	for _, c := range []struct {
+		who, field, value string
+		ok                bool
+	}{
+		{"alice", "MINE", "admins", true},
+		{"alice", "MINE", "ops", false},
+		{"bob", "MINE", "ops", true},
+		{"bob", "MINE", "admins", false},
+		{"alice", "MEMBER", "admins", true},
+		{"alice", "MEMBER", "ops", false},
+		{"bob", "MEMBER", "ops", true},
+		{"bob", "MEMBER", "admins", false},
+		{"mallory", "MINE", "admins", false}, // the catalog does not know them
+	} {
+		_, problems, err := Resolve(ctx, fs, map[string]any{c.field: c.value}, cat, c.who)
+		if err != nil || (len(problems) == 0) != c.ok {
+			t.Errorf("%s %s=%s: %v %v, want ok %v", c.who, c.field, c.value, problems, err, c.ok)
+		}
+	}
+	// The selector the catalog got is the field's, with me and my-groups as
+	// written: the engine does not resolve them.
+	if q := cat.queries[0].Selector; !reflect.DeepEqual(q.Owners, []string{"my-groups"}) || !reflect.DeepEqual(q.Kinds, []string{"group"}) {
+		t.Errorf("queried with %+v", q)
+	}
+}
 
-func (r reader) Read(ctx context.Context, ref, identity string) (*sdkcatalog.Entity, error) {
-	return r(ctx, ref, identity)
+// tiers and problems are the catalog's to say: the engine cannot tell them
+// from the entity, so it asks the catalog, and trusts only its answer.
+func TestResolveTierAndProblemsByCatalog(t *testing.T) {
+	fs := mustParse(t, `{
+	  "ENV":{"entity":{"kinds":["environment"],"tiers":["production"]}},
+	  "SVC":{"entity":{"kinds":["component"],"problems":"no-errors"}}}`)
+	cat := newCatalog(t)
+	ctx := context.Background()
+	got, problems, err := Resolve(ctx, fs, map[string]any{"ENV": "prod", "SVC": "api"}, cat, "alice")
+	if err != nil || len(problems) > 0 || got.Values["ENV"] != "environment:default/prod" {
+		t.Fatalf("%v %v %v", got, problems, err)
+	}
+	_, problems, _ = Resolve(ctx, fs, map[string]any{"ENV": "staging", "SVC": "web"}, cat, "alice")
+	if !strings.Contains(problems["ENV"], "is not one this field takes") || !strings.Contains(problems["SVC"], "is not one this field takes") {
+		t.Errorf("tier and problems: %v", problems)
+	}
+	// What the catalog says about the tier changes the answer.
+	cat.tiers["environment:default/staging"] = "production"
+	_, problems, _ = Resolve(ctx, fs, map[string]any{"ENV": "staging"}, cat, "alice")
+	if len(problems) > 0 {
+		t.Errorf("the catalog now says production: %v", problems)
+	}
+}
+
+// Find asks with the field's selector narrowed to the value's namespace and
+// name, and never more than the field takes.
+func TestFind(t *testing.T) {
+	fs := mustParse(t, `{
+	  "ANY":{"entity":{"kinds":["component"],"types":["service"]}},
+	  "WEB":{"entity":{"kinds":["component"],"names":["web-*","api"],"namespaces":["default","team-*"]}},
+	  "HOOK":{"entity":{"kinds":["webhook.notify.kigumi"]}}}`)
+	cat := newCatalog(t)
+	ctx := context.Background()
+
+	raw, ok, err := fs["ANY"].Find(ctx, cat, "alice", "component:team-b/api")
+	if err != nil || !ok || !strings.Contains(string(raw), "team-b") {
+		t.Fatalf("%s %v %v", raw, ok, err)
+	}
+	q := cat.queries[0].Selector
+	if !reflect.DeepEqual(q.Namespaces, []string{"team-b"}) || !reflect.DeepEqual(q.Names, []string{"api"}) || !reflect.DeepEqual(q.Kinds, []string{"component"}) || !reflect.DeepEqual(q.Types, []string{"service"}) {
+		t.Errorf("pinned %+v: the field's selector, narrowed to the entity", q)
+	}
+	// The field's own selector is not changed.
+	if len(fs["ANY"].Match.Names) != 0 || len(fs["ANY"].Match.Namespaces) != 0 {
+		t.Errorf("the field's selector was changed: %+v", fs["ANY"].Match)
+	}
+
+	// A namespace or name no pattern of the field takes is not asked.
+	cat.queries = nil
+	for _, ref := range []string{"component:default/other", "component:other/api"} {
+		if _, ok, err := fs["WEB"].Find(ctx, cat, "alice", ref); ok || err != nil {
+			t.Errorf("%s: %v %v", ref, ok, err)
+		}
+	}
+	if len(cat.queries) != 0 {
+		t.Errorf("asked about what no pattern takes: %+v", cat.queries)
+	}
+	if _, ok, _ := fs["WEB"].Find(ctx, cat, "alice", "component:team-b/api"); !ok {
+		t.Error("a name and namespace of the field's patterns")
+	}
+
+	// Another kind of the same name and namespace is not this one.
+	if _, ok, _ := fs["ANY"].Find(ctx, cat, "alice", "user:default/alice"); ok {
+		t.Error("a user is not a component")
+	}
+	// A kind alone names a kind of a group, which the entity's kind ref has.
+	if _, ok, _ := fs["HOOK"].Find(ctx, cat, "alice", "webhook:default/ops"); !ok {
+		t.Error("webhook for webhook.notify.kigumi")
+	}
+	if _, ok, _ := fs["HOOK"].Find(ctx, cat, "alice", "webhook.notify.kigumi:default/ops"); !ok {
+		t.Error("webhook.notify.kigumi")
+	}
+	// What the person may not read is not there.
+	cat.hidden["alice"] = []string{"component:default/api"}
+	if _, ok, _ := fs["ANY"].Find(ctx, cat, "alice", "component:default/api"); ok {
+		t.Error("an entity the person may not read was found")
+	}
+	if _, ok, _ := fs["ANY"].Find(ctx, cat, "bob", "component:default/api"); !ok {
+		t.Error("another person's reading")
+	}
 }

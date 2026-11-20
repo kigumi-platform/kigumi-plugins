@@ -9,6 +9,7 @@
 package catalog
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -21,10 +22,13 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/entitymatch"
 )
 
 const (
 	listPath    = "/_kigumi/cap/catalog.v1/entities"
+	queryPath   = listPath + "/query"
 	pageSize    = 1000 // the most catalog.v1 lists at once
 	maxPages    = 100
 	maxResponse = 64 << 20
@@ -103,6 +107,63 @@ func (c *Client) List(ctx context.Context, q Query, identity string, each func(j
 	}
 }
 
+// Select is what QueryEntities asks: the entities Selector picks that Q
+// finds, a page of at most Limit (1 to 100; the catalog's default, 20, when
+// 0), after Cursor, the NextCursor of the page before for the same selector
+// and Q.
+type Select struct {
+	Selector entitymatch.Match
+	Q        string
+	Limit    int
+	Cursor   string
+}
+
+// Page is a page of entities, as the user the query was made for may read
+// them, best first. NextCursor is empty on the last page. Complete is as
+// for List.
+type Page struct {
+	Items      []json.RawMessage
+	NextCursor string
+	Complete   bool
+}
+
+// QueryEntities asks the catalog (queryEntities) for the entities in.Selector
+// picks, as the person identity is: the catalog applies the whole selector
+// itself, including what an entity's JSON does not say (its tier, its
+// problems) and the person (me, my-groups), and answers only what they may
+// read. A selector the catalog refuses is an *Error with status 400; no
+// catalog installed is ErrNoCatalog.
+func (c *Client) QueryEntities(ctx context.Context, identity string, in Select) (*Page, error) {
+	if c.Core == "" {
+		return nil, errors.New("catalog.v1: core's address is not known")
+	}
+	if identity == "" {
+		return nil, errors.New("catalog.v1: QueryEntities is for a person; give their identity")
+	}
+	body := map[string]any{"selector": in.Selector}
+	if in.Q != "" {
+		body["q"] = in.Q
+	}
+	if in.Limit > 0 {
+		body["limit"] = in.Limit
+	}
+	if in.Cursor != "" {
+		body["cursor"] = in.Cursor
+	}
+	var ans struct {
+		Items      []json.RawMessage `json:"items"`
+		NextCursor string            `json:"nextCursor"`
+		Complete   bool              `json:"complete"`
+	}
+	if err := c.do(ctx, http.MethodPost, queryPath, identity, body, &ans); err != nil {
+		if e := (*Error)(nil); errors.As(err, &e) && e.Code == "capability_not_found" {
+			return nil, ErrNoCatalog
+		}
+		return nil, err
+	}
+	return &Page{ans.Items, ans.NextCursor, ans.Complete}, nil
+}
+
 // ErrNotFound is an entity the person may not read, or that is not there,
 // which is the same to them.
 var ErrNotFound = errors.New("catalog.v1: no such entity")
@@ -158,9 +219,26 @@ func (c *Client) Read(ctx context.Context, ref, identity string) (*Entity, error
 }
 
 func (c *Client) get(ctx context.Context, path, identity string, v any) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.Core+path, nil)
+	return c.do(ctx, http.MethodGet, path, identity, nil, v)
+}
+
+// do calls core, with body as JSON when it is not nil, and decodes the
+// answer into v.
+func (c *Client) do(ctx context.Context, method, path, identity string, body any, v any) error {
+	var in io.Reader
+	if body != nil {
+		b, err := json.Marshal(body)
+		if err != nil {
+			return err
+		}
+		in = bytes.NewReader(b)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, c.Core+path, in)
 	if err != nil {
 		return err
+	}
+	if in != nil {
+		req.Header.Set("Content-Type", "application/json")
 	}
 	req.Header.Set("Authorization", "Bearer "+c.Token)
 	if identity != "" {
@@ -175,15 +253,15 @@ func (c *Client) get(ctx context.Context, path, identity string, v any) error {
 		return err
 	}
 	defer resp.Body.Close()
-	body := io.LimitReader(resp.Body, maxResponse)
+	out := io.LimitReader(resp.Body, maxResponse)
 	if resp.StatusCode != http.StatusOK {
 		var e struct {
 			Error struct{ Code string } `json:"error"`
 		}
-		json.NewDecoder(body).Decode(&e)
+		json.NewDecoder(out).Decode(&e)
 		return &Error{resp.StatusCode, e.Error.Code}
 	}
-	return json.NewDecoder(body).Decode(v)
+	return json.NewDecoder(out).Decode(v)
 }
 
 // Cache holds what a plugin last read from the catalog and reads it again

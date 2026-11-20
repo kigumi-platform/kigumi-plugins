@@ -1,14 +1,20 @@
 // Package workflowfields reads the entity fields of a catalog Workflow
 // (spec.fields) and resolves what a run gives them, as workflow.v1 has
 // every engine do: each value is refs to catalog entities the user
-// starting the run may read, which must be ones the field's match
-// selects; the permission check gets them in full. An engine
-// resolves them before it starts a run, and again wherever a run is retried
-// or run again, so the permission check sees the same entities.
+// starting the run may read, which must be ones the field's entity
+// selector (selector.yml) selects; the permission check gets them in full.
+// An engine resolves them before it starts a run, and again wherever a run
+// is retried or run again, so the permission check sees the same entities.
+//
+// The catalog applies the selector, as the user: it alone knows an entity's
+// tier and problems, and who me and my-groups are, and it is what the form's
+// picker asks, so a value is taken exactly when the picker offered it. Find
+// asks it for one value.
 package workflowfields
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -19,6 +25,7 @@ import (
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/entitymatch"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/glob"
 )
 
 const (
@@ -36,7 +43,7 @@ var (
 	kindRE      = regexp.MustCompile(`^[a-z][a-z0-9]*(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$`)
 )
 
-// Field is an entity field: the entities its match selects, one or, when
+// Field is an entity field: the entities its selector selects, one or, when
 // Multiple, up to MaxItems.
 type Field struct {
 	Name     string
@@ -104,7 +111,7 @@ func Parse(spec map[string]any) (map[string]Field, error) {
 
 // Refs reads a value of f: one ref, or several comma-separated when f is
 // multiple, each made full and lowercase, a ref without a kind taking
-// the match's first and one without a namespace default. Repeats count
+// the selector's first and one without a namespace default. Repeats count
 // once. problem says why the value cannot be read.
 func (f Field) Refs(v any) (refs []string, problem string) {
 	s, ok := v.(string)
@@ -156,6 +163,18 @@ type Reader interface {
 	Read(ctx context.Context, ref, identity string) (*catalog.Entity, error)
 }
 
+// Querier asks the catalog which entities a selector picks for a person, as
+// catalog.Client's QueryEntities does.
+type Querier interface {
+	QueryEntities(ctx context.Context, identity string, in catalog.Select) (*catalog.Page, error)
+}
+
+// Catalog is what Resolve needs of the catalog: *catalog.Client.
+type Catalog interface {
+	Reader
+	Querier
+}
+
 // Resolved is what a run's entity fields hold.
 type Resolved struct {
 	// Values are the run's values for the fields: the full refs,
@@ -172,12 +191,14 @@ type Resolved struct {
 }
 
 // Resolve reads what values give the entity fields for the person
-// identity is. problems says, by field, what is wrong with a value: not
-// refs, too many, an entity they may not read, or one the field's match
-// does not select, in full. A field left out, or empty, resolves to
-// nothing; whether it is required is the engine's to say. err is a
-// catalog that cannot answer.
-func Resolve(ctx context.Context, fields map[string]Field, values map[string]any, r Reader, identity string) (*Resolved, map[string]string, error) {
+// identity is: the token core forwarded for them, which the catalog turns
+// into me and my-groups, never anything the caller was told. problems says,
+// by field, what is wrong with a value: not refs, too many, an entity they
+// may not read, or one the field's selector does not select for them,
+// which the catalog says (Find); the entity is then read in full. A field
+// left out, or empty, resolves to nothing; whether it is required is the
+// engine's to say. err is a catalog that cannot answer.
+func Resolve(ctx context.Context, fields map[string]Field, values map[string]any, c Catalog, identity string) (*Resolved, map[string]string, error) {
 	out := &Resolved{Values: map[string]string{}, Context: map[string]any{}}
 	problems := map[string]string{}
 	names := make([]string, 0, len(fields))
@@ -198,7 +219,7 @@ func Resolve(ctx context.Context, fields map[string]Field, values map[string]any
 		}
 		var got []json.RawMessage
 		for _, ref := range refs {
-			e, err := r.Read(ctx, ref, identity)
+			e, err := c.Read(ctx, ref, identity)
 			if errors.Is(err, catalog.ErrNotFound) {
 				problem = fmt.Sprintf("no entity %s, or you may not read it", ref)
 				break
@@ -207,7 +228,16 @@ func Resolve(ctx context.Context, fields map[string]Field, values map[string]any
 				return nil, nil, err
 			}
 			raw := e.Full
-			if !f.Selects(raw) {
+			// Asked for the entity as it is, not as the value spelled it.
+			canonical, ok := EntityRef(raw)
+			if !ok {
+				return nil, nil, fmt.Errorf("workflowfields: the catalog answered something that is not an entity for %s", ref)
+			}
+			_, taken, err := f.Find(ctx, c, identity, canonical)
+			if err != nil {
+				return nil, nil, err
+			}
+			if !taken {
 				problem = fmt.Sprintf("%s is not one this field takes", ref)
 				break
 			}
@@ -236,12 +266,72 @@ func Resolve(ctx context.Context, fields map[string]Field, values map[string]any
 	return out, problems, nil
 }
 
-// Selects reports whether the field's match selects raw, an entity as
-// catalog.v1 answers it.
-func (f Field) Selects(raw json.RawMessage) bool {
+// EntityRef is the full lowercase ref of an entity as catalog.v1 answers it,
+// the value of a field that takes it.
+func EntityRef(raw json.RawMessage) (string, bool) {
 	e, err := entitymatch.FromJSON(raw)
-	if err != nil {
-		return false
+	if err != nil || e.Name == "" {
+		return "", false
 	}
-	return f.Match.Matches(e)
+	return strings.ToLower(entitymatch.KindRef(e.APIVersion, e.Kind) + ":" + cmp.Or(e.Namespace, "default") + "/" + e.Name), true
+}
+
+// Find asks the catalog, as the person identity is, whether the field's
+// selector selects the entity ref names (a full ref, as Refs gives them),
+// and answers the entity as they see it, the same as the picker shows for
+// it. It asks with the field's selector narrowed to the entity's namespace
+// and name, so the catalog applies all of it for that person: me,
+// my-groups, tiers, problems, not. ok is false for an entity that is not
+// there, that the person may not read, or that the selector does not
+// select: the three look alike, as they do to a user. The ref's kind is
+// matched as the entity's kind ref (policy.rbac.kigumi) or as its kind alone
+// (policy).
+func (f Field) Find(ctx context.Context, q Querier, identity, ref string) (raw json.RawMessage, ok bool, err error) {
+	kind, rest, _ := strings.Cut(ref, ":")
+	ns, name, _ := strings.Cut(rest, "/")
+	m, ok := f.pinned(ns, name)
+	if !ok {
+		return nil, false, nil
+	}
+	page, err := q.QueryEntities(ctx, identity, catalog.Select{Selector: m, Limit: maxFind})
+	if err != nil {
+		return nil, false, err
+	}
+	for _, item := range page.Items {
+		e, err := entitymatch.FromJSON(item)
+		if err != nil {
+			continue
+		}
+		have := strings.ToLower(entitymatch.KindRef(e.APIVersion, e.Kind))
+		if (kind == have || kind == strings.ToLower(e.Kind)) && cmp.Or(e.Namespace, "default") == ns && e.Name == name {
+			return item, true, nil
+		}
+	}
+	return nil, false, nil
+}
+
+// maxFind is how many entities of one namespace and name Find asks for,
+// the most catalog.v1 answers at once: at most one in each kind it takes.
+const maxFind = 100
+
+// pinned is the field's selector narrowed to the namespace and name given.
+// Patterns are globs, so the narrowing is the entity's own namespace and
+// name when some pattern of the field takes them (or it has none), and
+// nothing, false, when none does. Nothing else changes, so what the
+// selector says about kinds, tiers, owners and the rest still holds.
+func (f Field) pinned(ns, name string) (entitymatch.Match, bool) {
+	m := f.Match
+	var ok bool
+	if m.Namespaces, ok = pin(m.Namespaces, ns); !ok {
+		return m, false
+	}
+	m.Names, ok = pin(m.Names, name)
+	return m, ok
+}
+
+func pin(patterns []string, v string) ([]string, bool) {
+	if len(patterns) == 0 || slices.ContainsFunc(patterns, func(p string) bool { return glob.Match(p, v) }) {
+		return []string{v}, true
+	}
+	return nil, false
 }

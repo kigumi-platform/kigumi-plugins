@@ -7,7 +7,7 @@ Self-service workflows for [kigumi](https://kigumi.sadman.xyz/kigumi). Teams pic
 - **Workflows page:** every workflow the user may read, grouped into categories you define.
 - **Guided forms:** fields split into steps, validated as you go, with a review before starting.
 - **Runs automatically:** a workflow the engine starts on its own, such as on a schedule, shows that above its form: the cron, the zone, whether it is paused and the next runs, in your own time. Who may (`workflow.trigger.manage`, checked by the engine) pauses and resumes it there; the engine logs who and tells the team. Change the schedule itself where the engine keeps it, such as the DAG file.
-- **Entity fields:** a field that takes catalog entities, one or several, suggested as you type from those the field's match selects and you may read.
+- **Entity fields:** a field that takes catalog entities, one or several, suggested as you type from those an entity selector selects and you may read, with `me` and `my-groups` as the user starting the run.
 - **Entity tab:** a Workflows tab on catalog entities, listing only the workflows meant for them, with fields filled in from the entity.
 - **Runs from every engine:** a Runs tab and a card on entity pages, with the runs of all engines merged, newest first, each marked with its engine; a run's steps as a graph or timeline, their outputs and logs, and stop, retry, run again and delete for who may.
 - **Any engine:** each workflow names its engine. [workflow-dagu](../workflow-dagu/README.md) runs them on Dagu, and other engines plug in the same way. The page says which, "Runs on Dagu", by the engine plugin's `title` in `kigumi.yml` (else its own), linked to the workflow in the engine.
@@ -48,41 +48,85 @@ The form's fields come from the engine. `steps` puts them on pages. Fields in no
 ## Entity fields
 
 `spec.fields` makes a field take catalog entities rather than text: the
-form suggests the entities the field's `entity` match selects, among those
-the user may read, and shows the chosen ones as chips. The engine's field
-must be text; the run gets full refs, comma-separated when `multiple`.
+form suggests the entities the field's `entity` selects, among those the
+user may read, and shows the chosen ones as chips. The engine's field must
+be text; the run gets full refs, comma-separated when `multiple`.
+
+`entity` is an [entity selector](../../kigumi/docs/catalog-entities.md#entity-selectors),
+the same one every match in kigumi takes, with `kinds` required (1 to 20; a ref typed without a
+kind takes the first). So a field can pick by kind, type, lifecycle, tier,
+namespace, name, tag, label, annotation, owner, system, environment,
+relation, a `spec` or `metadata` field, problems, and leave some out with
+`not`. `me` and `my-groups` in `owners` and `relations` are the user who is
+starting the run.
 
 ```yaml
 spec:
   fields:
     ENVIRONMENT:
-      entity: {kinds: [environment]}
+      entity: {kinds: [environment], tiers: [production, staging]}
     NOTIFY:                          # people and teams, no bots, up to 5
       entity:
         kinds: [user, group]
         not: [{types: [bot]}]
       multiple: true
       maxItems: 5                    # 1 to 50; 10 when left out
-    SERVICE:
+    SERVICE:                         # services of the user's teams, with no errors
       entity:
         kinds: [component]
         types: [service, website]
+        owners: [my-groups]
+        problems: no-errors
         annotations: {pagerduty.com/service-id: "*"}  # with the annotation, any value
+    TEAM:                            # a group the user is a member of
+      entity:
+        kinds: [group]
+        relations: [{type: hasMember, targets: [me]}]
 ```
 
 | Field | Description |
 |---|---|
-| `entity` | The entities it takes: `kinds` (kind refs, 1 to 20; a ref typed without a kind takes the first), `types` (`spec.type`, exactly), `annotations` (a value, or `"*"` for any), and `not`, entries whose entities are left out. Every part given must hold. Required. |
+| `entity` | The entities it takes: an entity selector with `kinds`. Required. |
 | `multiple` | Several entities, comma-separated. |
 | `maxItems` | How many a multiple field takes, 1 to 50, 10 when left out. |
 
-The suggestions come from the catalog as the user reads it, so an entity
-they may not read is never offered; a ref they type is taken as it is. The
-engine checks the refs again when the run starts, as workflow.v1 asks: an
-entity they may not read, or that the match does not select, refuses the
-run, saying which. It gives the policy the entities in full, as
-`context.fields` and in `context.entities`, so a rule can tell where a run
-promotes to from where it promotes from.
+### The picker
+
+The plugin provides the [`picker.v1`](../../kigumi/spec/capabilities/picker.v1/openapi.yml)
+picker `field`, which the form draws as `<kigumi-picker source="workflows/field">` (the
+plugin's name, then `field`). Its parameters:
+
+| Parameter | |
+|---|---|
+| `workflow` | The Workflow, as a ref such as `workflow:default/restart-service`. A Workflow the user may not read has no picker (`404 picker_not_found`). |
+| `field` | The entity field's name in `spec.fields`. |
+| `target` | The entity the form is for, as a ref, when it is for one. Accepted, and checked to be a ref; no selector looks at it yet. |
+
+`suggest` asks the catalog (`queryEntities`) as the user with the field's
+selector, so the catalog applies all of it, `tiers`, `problems`, `me` and
+`my-groups` included, and ranks the search, pages with its cursor and
+answers only what the user may read. Each row is the entity's name, its ref,
+its kind as the group, its lifecycle as a badge, and its owner, system,
+environment and description as the preview. The catalog's answer has no
+tier or problem counts, so the rows show none. `lookup` names the values
+already in the form, such as ones the entity filled in; a value that is not
+there, that the user may not read or that is not a ref is `missing`, the
+same for each. An entity the selector does not select is named all the same,
+as picker.v1 has it, and refused when the run starts.
+
+The picker only suggests. The engine checks again when the run starts, as
+workflow.v1 asks: it reads each ref as the user and asks the catalog, as the
+user and with the field's selector narrowed to that entity's namespace and
+name (`sdk/go/workflowfields`), so a value is taken exactly when the picker
+offered it, tiers and `my-groups` included. An entity the user may not read,
+or that the selector does not select, refuses the run, saying which. The
+engine gives the policy the entities in full, as `context.fields` and in
+`context.entities`, so a rule can tell where a run promotes to from where it
+promotes from.
+
+A form in the entity page's dialog cannot draw the picker (its frame has no
+`<kigumi-picker>` yet): for a workflow with an entity field the dialog offers
+to open the workflow's own page, with the entity.
 
 ## How a run starts
 

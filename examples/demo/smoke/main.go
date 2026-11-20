@@ -579,22 +579,37 @@ func browse(u *user, admin bool) {
 		}
 	}
 	u.get("/api/workflows/workflows/default/restart-service?entity=" + q("component:default/receipts-dev"))
-	// An entity field's options: the catalog's Environments, which only
-	// admins may read; to bob they are none.
-	var opts struct {
+	// An entity field's picker (picker.v1, as the browser reaches it): the
+	// catalog's Environments, which only admins may read; to bob they are
+	// none. The field picker's lookup names a value the same way.
+	const field = "/api/_cap/picker.v1@workflows/pickers/field"
+	fieldQuery := func(name string) string {
+		return "?workflow=" + q("workflow:default/restart-service") + "&field=" + name
+	}
+	type offered struct {
 		Items []struct {
-			Ref string `json:"ref"`
+			Value   string `json:"value"`
+			Missing bool   `json:"missing"`
 		} `json:"items"`
 	}
-	if u.getJSON("/api/workflows/workflows/default/restart-service/fields/ENVIRONMENT/options?q=dev", &opts) &&
-		admin != slices.ContainsFunc(opts.Items, func(o struct {
-			Ref string `json:"ref"`
+	const dev = "environment:kigumi-system/dev"
+	var picked, named offered
+	if u.getJSON(field+fieldQuery("ENVIRONMENT")+"&q=dev", &picked) &&
+		admin != slices.ContainsFunc(picked.Items, func(o struct {
+			Value   string `json:"value"`
+			Missing bool   `json:"missing"`
 		}) bool {
-			return o.Ref == "environment:kigumi-system/dev"
+			return o.Value == dev
 		}) {
-		fail(u, http.MethodGet, "/api/workflows/workflows/default/restart-service/fields/ENVIRONMENT/options", "kigumi-system/dev offered wrongly")
+		fail(u, http.MethodGet, field, dev+" offered wrongly")
 	}
-	u.get("/api/workflows/workflows/default/restart-service/fields/SERVICE/options", http.StatusNotFound)
+	if u.getJSON(field+"/values"+fieldQuery("ENVIRONMENT")+"&value="+q(dev), &named) && (len(named.Items) != 1 || named.Items[0].Missing == admin) {
+		fail(u, http.MethodGet, field+"/values", dev+" named wrongly")
+	}
+	u.get(field+fieldQuery("SERVICE"), http.StatusNotFound) // not an entity field
+	u.get(field+"?workflow="+q("workflow:default/nope")+"&field=ENVIRONMENT", http.StatusNotFound)
+	// The endpoint the form used before the picker is gone.
+	u.get("/api/workflows/workflows/default/restart-service/fields/ENVIRONMENT/options", http.StatusNotFound)
 	u.get("/api/workflows/workflows/default/nope", http.StatusNotFound)
 	u.get("/api/workflows/workflows?entity=bad", http.StatusBadRequest)
 
@@ -771,7 +786,7 @@ func startRun(u *user) {
 	const ref = "component:default/receipts-dev"
 	path := "/api/workflows/workflows/default/restart-service/runs"
 	u.postJSON(path, map[string]any{"id": runID(), "values": map[string]string{"SERVICE": "receipts-dev", "REASON": strings.Repeat("x", 101)}}, http.StatusUnprocessableEntity)
-	// An entity field takes only entities its match selects.
+	// An entity field takes only entities its selector selects.
 	u.postJSON(path, map[string]any{"id": runID(), "values": map[string]string{"SERVICE": "receipts-dev", "NOTIFY": "environment:kigumi-system/dev"}}, http.StatusUnprocessableEntity)
 	u.do(http.MethodPost, path, "text/plain", strings.NewReader("{}"), http.StatusUnsupportedMediaType)
 	u.postJSON("/api/workflows/workflows/default/nope/runs", map[string]any{"id": runID(), "values": map[string]string{}}, http.StatusNotFound)

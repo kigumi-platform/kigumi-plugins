@@ -44,17 +44,3 @@ workflows-form .wf-triggers { max-width: none; }
 .wf-engine { display: flex; align-items: center; gap: .4rem; margin: -.4rem 0 .8rem; font-size: .85rem; }
 .wf-engine a.k-badge { text-decoration: none; }
 .wf-engine a.k-badge:hover { text-decoration: underline; }
-
-/* An entity field: the entities chosen as chips, then a box suggesting more.
-   Under .wf-entity, to win over the kit's .k-form rules for li and button. */
-.wf-entity { display: grid; gap: .4rem; }
-.wf-entity .wf-entity-box { position: relative; }
-.wf-entity .wf-entity-box > input { width: 100%; }
-.wf-entity .wf-chips { display: flex; flex-wrap: wrap; gap: .35rem; margin: 0; padding: 0; list-style: none; }
-.wf-entity .wf-chips[hidden] { display: none; }
-.wf-entity .wf-chip { display: inline-flex; align-items: center; gap: .2rem; max-width: 100%; margin: 0; padding: .15rem .2rem .15rem .6rem; font-size: .85rem; background: var(--k-soft); border: 1px solid var(--k-line); border-radius: 999px; }
-.wf-entity .wf-chip > span { flex: 0 1 auto; min-width: 0; max-width: 18rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.wf-entity .wf-chip:not(:has(button)) { padding-right: .6rem; }
-.wf-entity .wf-chip-remove { display: grid; flex: none; place-items: center; width: 1.4rem; min-width: 0; height: 1.4rem; min-height: 0; margin: 0; padding: 0; color: var(--k-muted); font-size: 1rem; line-height: 1; background: none; border: 0; border-radius: 999px; box-shadow: none; }
-.wf-entity .wf-chip-remove:hover { color: var(--k-fg); background: var(--k-line); filter: none; }
-.wf-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }

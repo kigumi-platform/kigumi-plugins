@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -81,6 +82,45 @@ type world struct {
 	notified  []map[string]any
 }
 
+// query is catalog.v1's queryEntities over the entities of wd.catalog the
+// user may read, with their tier as an Environment says it, for the user
+// testIdentity names.
+func (wd *world) query(t *testing.T, w http.ResponseWriter, r *http.Request) {
+	t.Helper()
+	if r.Header.Get("X-Kigumi-Identity") != testIdentity {
+		t.Errorf("entities queried as %q", r.Header.Get("X-Kigumi-Identity"))
+		w.WriteHeader(http.StatusUnauthorized)
+		return
+	}
+	if wd.catalogAns != 0 {
+		w.WriteHeader(wd.catalogAns)
+		return
+	}
+	var in struct {
+		Selector entitymatch.Match `json:"selector"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+		t.Fatal(err)
+	}
+	who := &entitymatch.Identity{Ref: "user:default/alice", Groups: []string{"group:default/admins"}}
+	items := []json.RawMessage{}
+	for _, k := range slices.Sorted(maps.Keys(wd.catalog)) {
+		if wd.catalog[k] == "403" {
+			continue
+		}
+		e, err := entitymatch.FromJSON(json.RawMessage(wd.catalog[k]))
+		if err != nil {
+			t.Fatal(err)
+		}
+		e.Tier, e.TierKnown = fmt.Sprint(e.Spec["tier"]), e.Spec["tier"] != nil
+		e.ProblemsKnown = true
+		if in.Selector.MatchesFor(e, who) {
+			items = append(items, json.RawMessage(wd.catalog[k]))
+		}
+	}
+	json.NewEncoder(w).Encode(map[string]any{"items": items, "complete": true})
+}
+
 func newWorld(t *testing.T) *world {
 	t.Helper()
 	wd := &world{entity: workflowEntity, dag: daguDAG, allow: true, runsTab: true, startAns: 200, suspendAns: 200,
@@ -126,6 +166,8 @@ func newWorld(t *testing.T) *world {
 			return
 		}
 		switch {
+		case r.Method == "POST" && r.URL.Path == "/_kigumi/cap/catalog.v1/entities/query":
+			wd.query(t, w, r)
 		case r.URL.Path == "/_kigumi/cap/catalog.v1/entities/workflow/default/new-service":
 			if id != testIdentity && id != "" {
 				t.Errorf("catalog called as %q", id)
@@ -998,6 +1040,46 @@ func TestStartEntityFields(t *testing.T) {
 		wd.entity = strings.Replace(workflowEntity, `"engine":`, `"fields": {`+bad+`}, "engine":`, 1)
 		if rec := start(wd, `{"NAME": "abc"}`); rec.Code != 422 || !strings.Contains(rec.Body.String(), "bad_fields") || len(wd.started) != 0 {
 			t.Errorf("%s: %d %s", bad, rec.Code, rec.Body)
+		}
+	}
+}
+
+// TestStartEntityFieldSelectors: a field's whole entity selector holds,
+// as the catalog applies it for the user who starts the run: a tier the
+// entity's JSON does not say, and me, which the plugin never works out.
+func TestStartEntityFieldSelectors(t *testing.T) {
+	const fieldsDAG = `{"dag": {"paramDefs": [
+ {"name": "NAME", "type": "string", "required": true},
+ {"name": "ENV", "type": "string"},
+ {"name": "TEAM", "type": "string"}]}}`
+	const fields = `"fields": {"ENV": {"entity": {"kinds": ["environment"], "tiers": ["production"]}},
+ "TEAM": {"entity": {"kinds": ["group"], "relations": [{"type": "hasMember", "targets": ["me"]}]}}}, "engine":`
+	wd := newWorld(t)
+	wd.dag = fieldsDAG
+	wd.entity = strings.Replace(workflowEntity, `"engine":`, fields, 1)
+	wd.catalog = map[string]string{
+		"environment/default/prod": `{"apiVersion": "kigumi/v1", "kind": "Environment", "metadata": {"name": "prod"}, "spec": {"tier": "production"}}`,
+		"environment/default/dev":  `{"apiVersion": "kigumi/v1", "kind": "Environment", "metadata": {"name": "dev"}, "spec": {"tier": "development"}}`,
+		"group/default/admins": `{"apiVersion": "kigumi/v1", "kind": "Group", "metadata": {"name": "admins"},
+			"relations": [{"type": "hasMember", "targetRef": "user:default/alice"}]}`,
+		"group/default/ops": `{"apiVersion": "kigumi/v1", "kind": "Group", "metadata": {"name": "ops"},
+			"relations": [{"type": "hasMember", "targetRef": "user:default/bob"}]}`,
+	}
+	start := func(values string) *httptest.ResponseRecorder {
+		return wd.call("POST", startPath, `{"id": "run-1", "values": `+values+`}`)
+	}
+	if rec := start(`{"NAME": "abc", "ENV": "prod", "TEAM": "admins"}`); rec.Code != 201 {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+	for values, field := range map[string]string{
+		`{"NAME": "abc", "ENV": "dev"}`:     "ENV",
+		`{"NAME": "abc", "TEAM": "ops"}`:    "TEAM",
+		`{"NAME": "abc", "TEAM": "nobody"}`: "TEAM",
+	} {
+		wd.started = nil
+		rec := start(values)
+		if rec.Code != 422 || !strings.Contains(rec.Body.String(), `"`+field+`":`) || len(wd.started) != 0 {
+			t.Errorf("%s: %d %s", values, rec.Code, rec.Body)
 		}
 	}
 }

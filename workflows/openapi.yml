@@ -99,11 +99,13 @@ paths:
                                   An entity field (the Workflow's
                                   `spec.fields`): its value is entity refs,
                                   full refs comma-separated when `multiple`,
-                                  of the kinds given; the field's options
-                                  offer them.
-                                required: [kinds, multiple, maxItems]
+                                  of the entities its entity selector
+                                  selects. The form draws it as a
+                                  `<kigumi-picker>` of `source`, with the
+                                  parameters `workflow` and `field`.
+                                required: [source, multiple, maxItems]
                                 properties:
-                                  kinds: { type: array, items: { type: string }, description: "Kind refs; a ref without a kind takes the first." }
+                                  source: { type: string, description: "The field picker of this plugin as `<plugin>/<id>`, such as `workflows/field` (picker.v1, see the README)." }
                                   multiple: { type: boolean }
                                   maxItems: { type: integer, description: "How many it takes: 1 unless multiple." }
                   canStart: { type: boolean }
@@ -125,44 +127,6 @@ paths:
         "400": { $ref: "#/components/responses/Error" }
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
-        "404": { $ref: "#/components/responses/Error" }
-        "422": { $ref: "#/components/responses/Error" }
-        "502": { $ref: "#/components/responses/Error" }
-        "503": { $ref: "#/components/responses/Error" }
-  /workflows/{namespace}/{name}/fields/{field}/options:
-    parameters:
-      - $ref: "#/components/parameters/Namespace"
-      - $ref: "#/components/parameters/Name"
-      - { name: field, in: path, required: true, schema: { type: string }, description: An entity field of the Workflow. }
-    get:
-      operationId: getFieldOptions
-      summary: The entities an entity field offers
-      description: >
-        The catalog's entities the field's match selects, as the user may see
-        them, by title, at most 20. Only suggestions: the engine checks the
-        refs a run is started with again, as the user.
-      parameters:
-        - { name: q, in: query, schema: { type: string, maxLength: 200 }, description: "Only entities whose name, title or description has it, in any case." }
-      responses:
-        "200":
-          description: The options.
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [items]
-                properties:
-                  items:
-                    type: array
-                    items:
-                      type: object
-                      required: [ref, title]
-                      properties:
-                        ref: { type: string, description: "The full entity ref, lowercase, the value to send." }
-                        title: { type: string }
-                        description: { type: string }
-        "400": { $ref: "#/components/responses/Error" }
-        "401": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
         "422": { $ref: "#/components/responses/Error" }
         "502": { $ref: "#/components/responses/Error" }

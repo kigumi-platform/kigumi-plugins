@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"testing"
 	"time"
+
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/entitymatch"
 )
 
 // fakeCore lists n entities of kind "thing" a page at a time, the second
@@ -196,5 +198,50 @@ func TestRead(t *testing.T) {
 	}
 	if _, err := c.Read(ctx, "component:default/web", ""); err == nil {
 		t.Error("read with no person")
+	}
+}
+
+func TestQueryEntities(t *testing.T) {
+	var got map[string]any
+	var who, method string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer tok" || r.URL.Path != queryPath {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		who, method = r.Header.Get("X-Kigumi-Identity"), r.Method
+		got = nil
+		json.NewDecoder(r.Body).Decode(&got)
+		if got["q"] == "bad" {
+			w.WriteHeader(http.StatusBadRequest)
+			json.NewEncoder(w).Encode(map[string]any{"error": map[string]string{"code": "bad_selector", "message": "x"}})
+			return
+		}
+		json.NewEncoder(w).Encode(map[string]any{"items": []map[string]int{{"i": 1}}, "nextCursor": "c2", "complete": true})
+	}))
+	t.Cleanup(srv.Close)
+	c := &Client{Core: srv.URL, Token: "tok"}
+	page, err := c.QueryEntities(t.Context(), "id-token", Select{Selector: entitymatch.Match{Kinds: []string{"group"}, Tiers: []string{"production"}}, Q: "ops", Limit: 5, Cursor: "c1"})
+	if err != nil || len(page.Items) != 1 || page.NextCursor != "c2" || !page.Complete {
+		t.Fatalf("%+v %v", page, err)
+	}
+	if who != "id-token" || method != http.MethodPost {
+		t.Errorf("%s as %q: as the person", method, who)
+	}
+	if b, _ := json.Marshal(got); string(b) != `{"cursor":"c1","limit":5,"q":"ops","selector":{"kinds":["group"],"tiers":["production"]}}` {
+		t.Errorf("body %s", b)
+	}
+	// Nothing but the selector is sent when the rest is not given.
+	if _, err := c.QueryEntities(t.Context(), "id-token", Select{}); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := json.Marshal(got); string(b) != `{"selector":{}}` {
+		t.Errorf("empty body %s", b)
+	}
+	if _, err := c.QueryEntities(t.Context(), "id-token", Select{Q: "bad"}); err == nil || !errors.As(err, new(*Error)) {
+		t.Errorf("a refused selector: %v", err)
+	}
+	if _, err := c.QueryEntities(t.Context(), "", Select{}); err == nil {
+		t.Error("asked without a person")
 	}
 }

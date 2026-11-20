@@ -119,8 +119,6 @@ func (s *server) serveAPI(w http.ResponseWriter, r *http.Request, rest string) {
 		s.handleWorkflow(w, r, identity, segs[0], segs[1])
 	case len(segs) == 3 && segs[2] == "runs" && r.Method == http.MethodPost && validRef(segs):
 		s.handleStart(w, r, identity, segs[0], segs[1])
-	case len(segs) == 5 && segs[2] == "fields" && segs[4] == "options" && r.Method == http.MethodGet && validRef(segs):
-		s.handleOptions(w, r, identity, segs[0], segs[1], segs[3])
 	case len(segs) == 5 && segs[2] == "triggers" && segs[4] == "suspended" && r.Method == http.MethodPut && validRef(segs) && triggerRE.MatchString(segs[3]):
 		s.handleSuspend(w, r, identity, segs[0], segs[1], segs[3])
 	default:
@@ -246,23 +244,34 @@ func (s *server) handleList(w http.ResponseWriter, r *http.Request, identity str
 	writeJSON(w, http.StatusOK, map[string]any{"items": items, "categories": categories})
 }
 
+// loadWorkflow reads the Workflow as the user: core's status when it is not
+// 200, and an error when core cannot be reached or answers what is not an
+// entity.
+func (s *server) loadWorkflow(ctx context.Context, identity, ns, name string) (*entity, int, error) {
+	code, body, err := s.coreCall(ctx, http.MethodGet, identity, "/_kigumi/cap/catalog.v1/entities/workflow/"+url.PathEscape(ns)+"/"+url.PathEscape(name), nil)
+	if err != nil || code != http.StatusOK {
+		return nil, code, err
+	}
+	var e entity
+	if err := json.Unmarshal(body, &e); err != nil {
+		return nil, code, err
+	}
+	return &e, code, nil
+}
+
 // workflowEntity reads the Workflow, or writes the error.
 func (s *server) workflowEntity(w http.ResponseWriter, r *http.Request, identity, ns, name string) *entity {
-	code, body, err := s.coreCall(r.Context(), http.MethodGet, identity, "/_kigumi/cap/catalog.v1/entities/workflow/"+url.PathEscape(ns)+"/"+url.PathEscape(name), nil)
-	var e entity
+	e, code, err := s.loadWorkflow(r.Context(), identity, ns, name)
 	switch {
-	case err != nil:
-		slog.WarnContext(r.Context(), "cannot read the catalog", "err", err)
-		writeError(w, http.StatusBadGateway, "catalog_error", "the catalog cannot be read")
-	case code == http.StatusNotFound:
+	case code == http.StatusNotFound && err == nil:
 		writeError(w, http.StatusNotFound, "not_found", "no such workflow")
-	case code != http.StatusOK || json.Unmarshal(body, &e) != nil:
-		slog.WarnContext(r.Context(), "cannot read the catalog", "status", code)
+	case err != nil || code != http.StatusOK:
+		slog.WarnContext(r.Context(), "cannot read the catalog", "status", code, "err", err)
 		writeError(w, http.StatusBadGateway, "catalog_error", "the catalog cannot be read")
 	case !nameRE.MatchString(e.Spec.Engine):
 		writeError(w, http.StatusUnprocessableEntity, "bad_workflow", "the workflow has no spec.engine")
 	default:
-		return &e
+		return e
 	}
 	return nil
 }
@@ -312,7 +321,7 @@ func (s *server) handleWorkflow(w http.ResponseWriter, r *http.Request, identity
 		writeError(w, http.StatusUnprocessableEntity, "bad_workflow", err.Error())
 		return
 	}
-	markEntityFields(ans.Fields, entityFields)
+	s.markEntityFields(ans.Fields, entityFields)
 	form := map[string]any{"workflow": e.item(), "pages": pages(e.Spec.Steps, ans.Fields), "canStart": ans.CanStart, "prefill": e.prefill(t)}
 	if t != nil {
 		form["entity"] = t.title()

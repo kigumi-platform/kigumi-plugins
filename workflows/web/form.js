@@ -2,8 +2,6 @@
 // on the Workflows page or in a dialog over an entity's page. The server
 // checks everything again.
 
-import { entityInput } from "./entityfield.js";
-
 export function el(tag, props = {}, ...children) {
   const n = document.createElement(tag);
   for (const [k, v] of Object.entries(props)) {
@@ -28,7 +26,7 @@ const label = (f) => f.title || f.name;
 const sentence = (s) => `${s[0].toUpperCase()}${s.slice(1)}.`;
 
 // text is how a value reads on the review page: an entity field's refs by
-// the titles picked, when known.
+// the labels of what was picked, when known.
 function text(f, v, titles) {
   if (f.type === "boolean") return v ? "Yes" : "No";
   if (f.entity && v) {
@@ -161,7 +159,9 @@ function moment(iso, zone) {
 // - show(...nodes), which puts nodes in place;
 // - top(workflow), what goes above the description;
 // - finish(run), what goes under the message once the run has started;
-// - history, whether the browser's Back walks the steps.
+// - history, whether the browser's Back walks the steps;
+// - openPage(), when the form cannot draw <kigumi-picker>, as in a dialog's
+//   frame: a form with an entity field then points to its page instead.
 export async function startForm(o) {
   const { show } = o;
   const path = `/${encodeURIComponent(o.namespace)}/${encodeURIComponent(o.name)}`;
@@ -185,18 +185,19 @@ export async function startForm(o) {
     return;
   }
 
+  if (o.openPage && pages.some((p) => p.fields.some((f) => f.entity))) {
+    show(...head.filter(Boolean), el("p", {}, "This workflow picks entities from the catalog, which only its own page can do."),
+      el("div", { className: "wf-nav" }, el("button", { type: "button", onclick: o.openPage }, "Open the workflow")));
+    return;
+  }
+
   const values = {};
   for (const p of pages) for (const f of p.fields) if (f.default !== undefined) values[f.name] = f.default;
   // What the entity fills in is not the user's to change.
   const locked = (f) => Object.hasOwn(prefill, f.name);
   for (const p of pages) for (const f of p.fields) if (locked(f)) values[f.name] = typed(f, prefill[f.name]);
-  // An entity field's titles, by ref, as its options named them.
+  // An entity field's labels, by ref, as the picker named what was picked.
   const titles = new Map();
-  async function options(f, q) {
-    const res = await o.call(`${path}/fields/${encodeURIComponent(f.name)}/options?q=${encodeURIComponent(q)}`, { headers: { Accept: "application/json" } });
-    if (!res.ok) return [];
-    return (await res.json()).items ?? [];
-  }
   let errors = {};
   let notice = "";
   let at = 0;
@@ -225,12 +226,31 @@ export async function startForm(o) {
     history.replaceState({ step: 0 }, "");
   }
 
+  // entityPicker draws an entity field as a <kigumi-picker> of the field
+  // picker, wrapping the input whose value the form reads: the refs,
+  // comma-separated. Its attributes are set one by one, as the element's
+  // properties are not the attributes. The server checks every ref again.
+  function entityPicker(f) {
+    const box = el("input", { id: `f-${f.name}`, name: f.name, type: "text", autocomplete: "off", value: values[f.name] ?? "" });
+    const picker = el("kigumi-picker", {}, box);
+    const attrs = {
+      source: f.entity.source, workflow: `workflow:${o.namespace}/${o.name}`, field: f.name, target: o.entity || null,
+      multiple: f.entity.multiple, max: f.entity.multiple ? f.entity.maxItems : null,
+      required: !!f.required, readonly: locked(f),
+    };
+    for (const [k, v] of Object.entries(attrs)) {
+      if (v !== null && v !== false) picker.setAttribute(k, v === true ? "" : String(v));
+    }
+    picker.addEventListener("kigumi:pick", (e) => titles.set(e.detail.value, e.detail.label));
+    return { box, picker };
+  }
+
   function fieldRow(f) {
     const help = f.description ? el("p", { className: "wf-help" }, f.description) : null;
     const error = errors[f.name] ? el("p", { className: "wf-error" }, sentence(errors[f.name])) : null;
     if (f.entity) {
-      const { box, node } = entityInput(f, values[f.name], { el, titles, locked: locked(f), options: (q) => options(f, q) });
-      return el("div", { className: "wf-field" }, el("label", { htmlFor: box.id }, label(f)), node, help, error);
+      const { box, picker } = entityPicker(f);
+      return el("div", { className: "wf-field" }, el("label", { htmlFor: box.id }, label(f)), picker, help, error);
     }
     const control = input(f, values[f.name]);
     control.disabled = locked(f);
@@ -255,7 +275,8 @@ export async function startForm(o) {
       className: "k-form",
       onsubmit: (e) => e.preventDefault(),
       onkeydown: (e) => {
-        if (e.key !== "Enter" || !(e.target instanceof HTMLInputElement)) return;
+        // An Enter a control used, such as a picker picking, is not a step.
+        if (e.key !== "Enter" || e.defaultPrevented || !(e.target instanceof HTMLInputElement)) return;
         e.preventDefault();
         next();
       },
