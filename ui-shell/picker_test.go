@@ -174,3 +174,42 @@ assert.ok(p.ATTRS.includes("allow-custom"));
 		t.Errorf("helpers: %v\n%s", err, out)
 	}
 }
+
+// replaceChildren and append draw null as the text "null": every call in
+// picker.js that may pass one filters it out first.
+func TestPickerNoNullChildren(t *testing.T) {
+	b, err := os.ReadFile("web/picker.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := string(b)
+	for _, call := range []string{".replaceChildren(", ".append("} {
+		for i := 0; ; {
+			j := strings.Index(src[i:], call)
+			if j < 0 {
+				break
+			}
+			start := i + j
+			// own is the call's arguments less those of calls nested in
+			// them, such as h(), which drops null itself.
+			end, depth, own := start+len(call), 1, []byte{}
+			for ; end < len(src) && depth > 0; end++ {
+				switch src[end] {
+				case '(':
+					depth++
+				case ')':
+					depth--
+				}
+				if depth == 1 {
+					own = append(own, src[end])
+				}
+			}
+			args := src[start:end]
+			if strings.Contains(string(own), ": null") && !strings.Contains(args, ".filter(Boolean)") {
+				line := strings.Count(src[:start], "\n") + 1
+				t.Errorf("web/picker.js:%d: %s may pass null", line, strings.TrimSuffix(call, "("))
+			}
+			i = end
+		}
+	}
+}

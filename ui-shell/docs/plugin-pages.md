@@ -53,7 +53,7 @@ Plugins add icons to the top bar with `ui.header` in their manifest; `/_kigumi/m
 
 `shell.js` loads `picker.js`, which defines `<kigumi-picker>`: it suggests values as one types in the `<input>` it wraps, from a [`picker.v1`](../../../kigumi/spec/capabilities/picker.v1/openapi.yml) picker, named one of two ways:
 
-- `name` asks for a named picker, such as `user` or `group`, which `kigumi.yml` maps to a picker and its parameters (`pickers`, served at `GET /_kigumi/pickers`; `user` and `group` default to the catalog's entity picker). The operator decides what answers, so use a name for a role many pages share. The element takes no parameters then: the name may point at another plugin, whose parameters differ.
+- `name` asks for a named picker, such as `user` or `group`, which `kigumi.yml` maps to a picker and its parameters (`pickers`, served at `GET /_kigumi/pickers`; `user`, `group` and `serviceaccount` default to the catalog's entity picker). The operator decides what answers, so use a name for a role many pages share. The element takes no parameters then: the name may point at another plugin, whose parameters differ.
 - `source` names the picker as `<plugin>/<id>`, and the element's other attributes are its parameters (comma-separated for several values). Use it for a field of its own, such as production services of one team. Renaming the plugin changes the source.
 
 Set one, not both; an unknown name gives no suggestions. Suggestions are only what the user may see, as the providing plugin decides; with the plugin access check on, the user must also be allowed that plugin.
@@ -85,7 +85,7 @@ The element's own attributes are these; any other attribute (but `data-*`, `aria
 
 The input you wrap holds the value, so a form, a `FormData` or `input.value` reads one string.
 
-- One value: the input stays a plain input holding the value. One can type a value, and without the picker (unknown name, `403`, `404`) or before the script runs it is just a text field. Picking one puts its value in the input.
+- One value: the input stays a plain input holding the value. One can type a value, and without the picker (unknown name, `403`, `404`) or before the script runs it is just a text field. Picking one puts its value in the input. While the box has no focus, the value's name is drawn over it, such as `Bob` for `user:default/bob`, from the pick or, for a value the page or the URL set, from the picker's `lookup`; one that does not exist or the user may not see is marked missing. The input keeps the value, so forms send the ref; focusing the box shows it to edit. What the user typed is shown as typed.
 - `multiple`: the input becomes `type="hidden"` and holds the values comma-separated, such as `user:default/ana,user:default/bo`; a value never holds a comma, so one string is enough. A text box takes its place on the page, with the input's `id`, `aria-label`, `placeholder` and classes, so a `<label for>` still names it. `element.value` reads and sets the same string.
 
 The value is only what the user chose: **the server that takes it checks every value again**, as the user, whatever the picker offered, because a browser can send anything. A value the user may not see, or that is gone, shows as a chip marked "missing" and is sent unless the user removes it.

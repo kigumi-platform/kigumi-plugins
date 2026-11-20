@@ -281,6 +281,17 @@ func TestPickerLookup(t *testing.T) {
 	}
 }
 
+// Callers send the picker's own parameters with lookup, as with suggest;
+// the entity picker names a value without them, so it takes and ignores them.
+func TestPickerLookupTakesParams(t *testing.T) {
+	s, _ := authzServer(t, pickerFixture, "")
+	q := url.Values{"value": {"user:default/asmith"}, "kind": {"User,Group"}, "owner": {"me"}}
+	rec := userCall(s, "/_kigumi/cap/picker.v1/pickers/entity/values?"+q.Encode())
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"label":"Alice Smith"`) {
+		t.Errorf("%d %s", rec.Code, rec.Body)
+	}
+}
+
 func TestPickerLookupErrors(t *testing.T) {
 	s, f := authzServer(t, pickerFixture, "")
 	many := make([]string, 51)

@@ -183,6 +183,16 @@ function writeRecents(key, list) {
 // ---- DOM helpers ----
 
 // h builds an element. Strings among children become text nodes, never HTML.
+// errorCode is the code of an error answer, such as picker_not_found, or "".
+async function errorCode(res) {
+  try {
+    const body = await res.clone().json();
+    return typeof body?.code === "string" ? body.code : typeof body?.error?.code === "string" ? body.error.code : "";
+  } catch {
+    return "";
+  }
+}
+
 function h(tag, attrs = {}, ...children) {
   const el = document.createElement(tag);
   for (const [k, v] of Object.entries(attrs)) {
@@ -266,6 +276,8 @@ class KigumiPicker extends (globalThis.HTMLElement ?? class {}) {
   #initial = "";
   #placeholder = ""; // the page's, shown while nothing is chosen
   #disabled = false; // whether this element disabled a single value's input
+  #display = null; // a single value's label, drawn over the input while it has no focus
+  #typed = false; // whether a single value is what the user typed, not picked or set
 
   get #multiple() {
     return this.hasAttribute("multiple");
@@ -300,7 +312,7 @@ class KigumiPicker extends (globalThis.HTMLElement ?? class {}) {
     this.#pop = h("div", { class: "k-picker-pop", hidden: true }, this.#list, this.#preview);
     this.#status = h("p", { class: "k-sr", role: "status" });
     if (this.#multiple) this.#buildMultiple();
-    else this.#box = input;
+    else this.#buildSingle();
     this.append(this.#pop, this.#status);
     const box = this.#box;
     box.setAttribute("role", "combobox");
@@ -363,6 +375,64 @@ class KigumiPicker extends (globalThis.HTMLElement ?? class {}) {
     input.after(this.#field);
     this.#box = box;
     this.#placeholder = box.getAttribute("placeholder") ?? "";
+  }
+
+  // #buildSingle keeps the page's input as the box and the value, and adds
+  // the label drawn over it: the input holds a ref, which forms send, while
+  // a person reads the name. A page that sets input.value is seen too, so
+  // its value is named as well.
+  #buildSingle() {
+    const input = this.#input;
+    this.#box = input;
+    this.#display = h("span", { id: `${this.#id}-display`, class: "k-picker-display", "aria-hidden": "true", hidden: true });
+    input.after(this.#display);
+    const describedBy = input.getAttribute("aria-describedby");
+    input.setAttribute("aria-describedby", describedBy ? `${describedBy} ${this.#display.id}` : this.#display.id);
+    const native = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value");
+    Object.defineProperty(input, "value", {
+      configurable: true,
+      get() {
+        return native.get.call(this);
+      },
+      set: (v) => {
+        native.set.call(input, v);
+        this.#typed = false;
+        this.#showLabel();
+      },
+    });
+  }
+
+  // #showLabel draws a single value's label over the input while it has no
+  // focus: the name of a picked or set value, or the value marked missing
+  // when it does not exist or the user may not see it. What the user typed
+  // is shown as typed, and a value nothing is known of yet is looked up.
+  #showLabel() {
+    const d = this.#display;
+    if (!d) return;
+    const v = this.#input.value.trim();
+    const info = this.#info.get(v);
+    const hide = () => {
+      d.hidden = true;
+      this.#input.classList.remove("k-picker-labelled");
+    };
+    if (this.#focused || !v || this.#typed) return hide();
+    if (!info) {
+      hide();
+      this.#lookupMissingInfo([v]);
+      return;
+    }
+    if (!info.missing && (!info.label || info.label === v)) return hide();
+    d.replaceChildren(...[
+      h("span", { class: "k-picker-display-label" }, info.missing ? v : info.label),
+      info.missing ? h("span", { class: "k-picker-chip-note", title: STRINGS.missingWhy }, STRINGS.missing) : null,
+    ].filter(Boolean));
+    const box = this.#input;
+    Object.assign(d.style, { left: `${box.offsetLeft}px`, top: `${box.offsetTop}px`, width: `${box.offsetWidth}px`, height: `${box.offsetHeight}px` });
+    const cs = getComputedStyle(box);
+    d.style.paddingLeft = `calc(${cs.paddingLeft} + ${cs.borderLeftWidth})`;
+    d.style.paddingRight = `calc(${cs.paddingRight} + ${cs.borderRightWidth})`;
+    d.hidden = false;
+    box.classList.add("k-picker-labelled");
   }
 
   // #sync applies the attributes to the controls.
@@ -535,10 +605,15 @@ class KigumiPicker extends (globalThis.HTMLElement ?? class {}) {
   async #lookup(values, signal) {
     const ep = await this.#endpoint();
     if (!ep || noLookup.has(ep.source) || !values.length) return null;
-    const qs = new URLSearchParams(values.slice(0, 50).map((v) => ["value", v]));
+    // The picker's own parameters go too: a picker that depends on them,
+    // such as one workflow field's, names nothing without them.
+    const qs = new URLSearchParams(ep.params);
+    for (const v of values.slice(0, 50)) qs.append("value", v);
     try {
       const res = await this.#get(`${ep.base}/values?${qs}`, signal);
-      if (res.status === 404 || res.status === 405) noLookup.add(ep.source);
+      // A provider without lookup answers 404 or 405, and is not asked
+      // again; picker_not_found is about these parameters, not lookup.
+      if (res.status === 405 || (res.status === 404 && (await errorCode(res)) !== "picker_not_found")) noLookup.add(ep.source);
       if (res.status === 403) missingSources.add(ep.source);
       if (!res.ok) return null;
       const body = await res.json();
@@ -562,6 +637,7 @@ class KigumiPicker extends (globalThis.HTMLElement ?? class {}) {
     if (!got) return;
     for (const [v, it] of got) this.#info.set(v, it.missing ? { missing: true } : infoOf(it));
     this.#drawChips();
+    this.#showLabel();
   }
 
   async #recents(signal) {
@@ -626,7 +702,8 @@ class KigumiPicker extends (globalThis.HTMLElement ?? class {}) {
       if (!abort.signal.aborted) this.#close();
       return;
     }
-    if (abort.signal.aborted || !this.#focused || this.#text() !== q) return;
+    // An answer for what is no longer asked, such as before more was typed, is dropped.
+    if (abort.signal.aborted || !this.#focused || this.#focusText() !== q) return;
     const items = (Array.isArray(body?.items) ? body.items : []).filter(validItem);
     for (const it of [...recent, ...items]) this.#info.set(it.value, infoOf(it));
     const next = typeof body?.nextCursor === "string" ? body.nextCursor : "";
@@ -811,6 +888,7 @@ class KigumiPicker extends (globalThis.HTMLElement ?? class {}) {
       }
     } else {
       this.#close();
+      this.#info.set(it.value, infoOf(it));
       this.#input.value = it.value;
       this.#fire(true);
     }
@@ -837,16 +915,24 @@ class KigumiPicker extends (globalThis.HTMLElement ?? class {}) {
 
   #onFocus = () => {
     this.#focused = true;
-    if (!this.#locked) this.#search(this.#text());
+    this.#showLabel();
+    if (!this.#locked) this.#search(this.#focusText());
   };
+
+  // #focusText is what to search for when the box gets the focus: what the
+  // user typed, but not a value picked or set, which would find only itself.
+  #focusText() {
+    return this.#multiple || this.#typed ? this.#text() : "";
+  }
 
   // Clicked again while it has the focus, such as after Escape.
   #onBoxClick = () => {
-    if (!this.#open && !this.#locked) this.#search(this.#text());
+    if (!this.#open && !this.#locked) this.#search(this.#focusText());
   };
 
   #onInput = (e) => {
     if (e.detail?.kigumiPick || this.#locked) return;
+    if (!this.#multiple) this.#typed = true;
     clearTimeout(this.#timer);
     const q = this.#text();
     this.#timer = setTimeout(() => this.#search(q), PICKER_DELAY);
@@ -875,11 +961,15 @@ class KigumiPicker extends (globalThis.HTMLElement ?? class {}) {
       case "Enter":
       case ",":
         if (e.key === "," && !(this.#multiple && this.hasAttribute("allow-custom"))) return;
+        // A key the picker uses is its own: neither the form nor a page's
+        // handler (such as one going to the next step) sees it.
         if (open && this.#active >= 0 && e.key === "Enter") {
           e.preventDefault(); // pick, without submitting the form
+          e.stopPropagation();
           this.#pick(this.#active);
         } else if (this.#multiple && this.#text()) {
           e.preventDefault(); // never a half-typed value sent with the form
+          e.stopPropagation();
           if (this.hasAttribute("allow-custom")) this.#custom();
         }
         return;
@@ -910,6 +1000,7 @@ class KigumiPicker extends (globalThis.HTMLElement ?? class {}) {
 
   #onBlur = () => {
     this.#focused = false;
+    this.#showLabel();
     clearTimeout(this.#timer);
     this.#abort?.abort();
     this.#close();

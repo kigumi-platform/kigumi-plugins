@@ -584,6 +584,36 @@ kigumi-picker > input {
   min-width: 0;
 }
 
+/* A single value's name, drawn over its input while the input has no
+   focus; the input keeps the value, which forms send. */
+.k-picker-display {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+  overflow: hidden;
+  box-sizing: border-box;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.k-picker-display[hidden] {
+  display: none;
+}
+
+.k-picker-display-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+kigumi-picker > input.k-picker-labelled {
+  color: transparent;
+}
+
+kigumi-picker > input.k-picker-labelled::placeholder {
+  color: transparent;
+}
+
 kigumi-picker[multiple] {
   display: flex;
   min-width: min(100%, 18rem);
@@ -653,8 +683,12 @@ kigumi-picker[multiple] {
   display: none;
 }
 
+/* A chip keeps its width and wraps to the next line rather than shrinking
+   its name away beside a wide text box; a long name is cut at the label's
+   max-width instead. */
 .k-picker-chip {
   display: inline-flex;
+  flex: none;
   align-items: center;
   gap: 0.15rem;
   max-width: 100%;
@@ -695,7 +729,8 @@ kigumi-picker[multiple] {
   text-transform: uppercase;
 }
 
-.k-picker-chip-remove {
+/* Above a page's form rules (.k-form button is full width). */
+.k-picker-chip > .k-picker-chip-remove {
   display: grid;
   flex: none;
   place-items: center;
@@ -714,7 +749,7 @@ kigumi-picker[multiple] {
   box-shadow: none;
 }
 
-.k-picker-chip-remove:hover {
+.k-picker-chip > .k-picker-chip-remove:hover {
   color: var(--k-fg);
   background: var(--k-line);
   filter: none;
