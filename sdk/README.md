@@ -5,7 +5,7 @@ optional: the plugin protocol is plain HTTP, and every SDK only wraps it.
 
 | Directory | Module | Packages |
 |---|---|---|
-| [`go/`](go) | `kigumi.sadman.xyz/kigumi-plugins/sdk/go` | `authz`: ask `permission.v1` whether the user may do something, batched and fail-closed; no provider means permissions are off. `logs`: log the way core reads it. `editurl`: edit link patterns for sources. `entitymatch`: the entity selector of `kigumi/spec/catalog` (selector.yml), as a type: match, check and read it from a query string. `entitytemplate`: field templates such as `{namespace}/{name}`, filled in from an entity. `catalog`: list catalog.v1 entities and cache them, knowing whether the catalog had read every source, and read one for a permission check about a person. `identity`: check the X-Kigumi-Identity token of a request made for a person. `celx`: the CEL functions kigumi's expressions share, `ref` and `tier`. `glob`: the patterns kigumi's selectors take, `*` for any run of characters. `workflowfields`: a Workflow's entity fields, read and resolved as workflow.v1 says, for workflow engines. `workflowruns`: what workflow engines share when they show and act on runs: workflow.v1's statuses and actions, the permission each action needs, the context of a permission check on a run, and log pages |
+| [`go/`](go) | `kigumi.sadman.xyz/kigumi-plugins/sdk/go` | `authz`: ask `permission.v1` whether the user may do something, batched and fail-closed; no provider means permissions are off. `logs`: log the way core reads it. `editurl`: edit link patterns for sources. `entitymatch`: the entity selector of `kigumi/spec/catalog` (selector.yml), as a type: match, check and read it from a query string. `entitytemplate`: field templates such as `{namespace}/{name}`, filled in from an entity. `catalog`: list catalog.v1 entities and cache them, knowing whether the catalog had read every source, and read one for a permission check about a person. `identity`: check the X-Kigumi-Identity token of a request made for a person. `celx`: the CEL functions kigumi's expressions share, `ref` and `tier`. `glob`: the patterns kigumi's selectors take, `*` for any run of characters. `picker`: write a `picker.v1` provider: the types of its answers, its limits, the reading of its requests and its error answers, tied to the contract. `workflowfields`: a Workflow's entity fields, read and resolved as workflow.v1 says, for workflow engines. `workflowruns`: what workflow engines share when they show and act on runs: workflow.v1's statuses and actions, the permission each action needs, the context of a permission check on a run, and log pages |
 
 The plugins in this repository use the Go SDK through a `replace` directive in
 their `go.mod`:
@@ -163,6 +163,24 @@ Take it for any selector whose values may be patterns, as the catalog's page
 layouts and catalog-validation's rules do, so a pattern means the same
 everywhere. Say in your docs whether a missing field matches: kigumi's
 selectors match none, not even `*`.
+
+## `picker`
+
+```go
+mux.HandleFunc("GET /_kigumi/cap/picker.v1/pickers/{id}", func(w http.ResponseWriter, r *http.Request) {
+	if _, ok := picker.RequireIdentity(w, r); !ok { // 401: a picker's answer is for a user
+		return
+	}
+	req, err := picker.ParseSuggest(r) // q, limit (10 by default, at most 50), cursor, and the picker's own Params
+	if err != nil {
+		picker.Reject(w, err) // 400 bad_param, with the contract's error body
+		return
+	}
+	picker.WriteAnswer(w, picker.SuggestPage{Items: []picker.Suggestion{{Value: "aws/eu-west-1", Label: "Europe (Ireland)"}}})
+})
+```
+
+`Suggestion`, `Badge`, `Detail`, `SuggestPage`, `LookupItem` (`Found`, or `Missing` for a value that does not exist or that the user may not see, which lookup does not tell apart), `Picker`, `Param` and `Error` are the schemas of [`picker.v1`](../../kigumi/spec/capabilities/picker.v1/openapi.yml), and `ParseLookup` reads a lookup with the contract's limits (1 to 50 values of up to 512 characters). A test ties each type's fields and each limit to the contract, so a provider that uses them answers as it says. What to suggest, and to whom, is the provider's: it checks `Params` against what its listing declares. [Pickers](../guides/pickers.md#writing-a-provider) shows a whole provider, which the package also runs as its example, and one in Node.
 
 ## `workflowfields`
 

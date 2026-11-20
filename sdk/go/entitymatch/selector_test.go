@@ -340,7 +340,7 @@ var bodyOnly = []string{"not", "filter"}
 // paramNames are the query parameters of the fields, as the docs name them.
 var paramNames = map[string]string{"kinds": "kind", "types": "type", "lifecycles": "lifecycle", "tiers": "tier", "namespaces": "namespace",
 	"names": "name", "tags": "tag", "labels": "label", "annotations": "annotation", "owners": "owner", "systems": "system",
-	"environments": "environment", "relations": "relation", "fields": "field", "problems": "problems", "groupDepth": "groupDepth"}
+	"environments": "environment", "relations": "relation", "fields": "field", "problems": "problems", "groupDepth": "group-depth"}
 
 // full is a match with every field set.
 func full(t *testing.T) Match {
@@ -386,7 +386,7 @@ func TestParamsTie(t *testing.T) {
 }
 
 func TestFromParams(t *testing.T) {
-	q, _ := url.ParseQuery("kind=component,api&kind=system&type=web-*&label=env=prod*&label=tier=*&owner=me,dev&relation=hasMember:me,user:a&relation=dependsOn:resource:db&field=spec.region=eu-*&problems=none&groupDepth=1&q=ignored")
+	q, _ := url.ParseQuery("kind=component,api&kind=system&type=web-*&label=env=prod*&label=tier=*&owner=me,dev&relation=hasMember:me,user:a&relation=dependsOn:resource:db&field=spec.region=eu-*&problems=none&group-depth=1&q=ignored")
 	m, err := FromParams(q)
 	if err != nil {
 		t.Fatal(err)
@@ -397,7 +397,7 @@ func TestFromParams(t *testing.T) {
 	if !reflect.DeepEqual(m, want) {
 		t.Errorf("%+v", m)
 	}
-	for _, bad := range []string{"label=novalue", "label=a=1&label=a=2", "relation=hasMember", "relation=:me", "relation=x:", "groupDepth=x", "field==x"} {
+	for _, bad := range []string{"label=novalue", "label=a=1&label=a=2", "relation=hasMember", "relation=:me", "relation=x:", "group-depth=x", "field==x"} {
 		q, _ := url.ParseQuery(bad)
 		if _, err := FromParams(q); err == nil {
 			t.Errorf("%s: no error", bad)

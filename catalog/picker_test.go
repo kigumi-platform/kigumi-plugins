@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/entitymatch"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/picker"
 )
 
 const pickerFixture = searchFixture
@@ -68,6 +69,9 @@ func TestPickerList(t *testing.T) {
 	declared := map[string]bool{}
 	for _, p := range out.Items[0].Params {
 		declared[p.Name] = p.Multiple
+		if !picker.ValidParamName(p.Name) {
+			t.Errorf("parameter %q: not a name picker.v1 allows", p.Name)
+		}
 	}
 	// Every parameter the selector's query form has is declared, with
 	// multiple where a comma separates values.
@@ -89,7 +93,7 @@ func TestPickerList(t *testing.T) {
 			t.Errorf("%s should be multiple", name)
 		}
 	}
-	for _, name := range []string{"label", "problems", "groupDepth"} {
+	for _, name := range []string{"label", "problems", "group-depth"} {
 		if declared[name] {
 			t.Errorf("%s should not be multiple", name)
 		}
@@ -109,7 +113,7 @@ func TestPickerList(t *testing.T) {
 			v = "production"
 		case "problems":
 			v = "none"
-		case "groupDepth":
+		case "group-depth":
 			v = "1"
 		}
 		if code, _ := suggest(t, s2, "?"+name+"="+url.QueryEscape(v)); code != 200 {
@@ -352,8 +356,8 @@ func TestPickerErrors(t *testing.T) {
 		"/entity?label=a=b&label=a=c":                 400,
 		"/entity?owner=a:b:c":                         400,
 		"/entity?tier=prod":                           400,
-		"/entity?groupDepth=9":                        400,
-		"/entity?groupDepth=x":                        400,
+		"/entity?group-depth=9":                       400,
+		"/entity?group-depth=x":                       400,
 		"/entity?problems=some":                       400,
 		"/entity?relation=hasMember":                  400,
 		"/entity?field=status.x=1":                    400,

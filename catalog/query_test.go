@@ -408,7 +408,7 @@ func TestQueryMeAndMyGroups(t *testing.T) {
 	if values(items) != "group:default/team-b" {
 		t.Errorf("picker relation: %s", values(items))
 	}
-	_, items = suggest(t, s, "?kind=component&owner=my-groups&groupDepth=1&q=tool", alice)
+	_, items = suggest(t, s, "?kind=component&owner=my-groups&group-depth=1&q=tool", alice)
 	if values(items) != "component:default/platform-tool" {
 		t.Errorf("picker groupDepth: %s", values(items))
 	}

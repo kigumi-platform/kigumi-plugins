@@ -26,7 +26,8 @@ func TestReadmeListsEveryPackage(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, d := range dirs {
-		if !d.IsDir() || strings.HasPrefix(d.Name(), ".") {
+		// internal holds what the SDK's own tests share, not a package to use.
+		if !d.IsDir() || strings.HasPrefix(d.Name(), ".") || d.Name() == "internal" {
 			continue
 		}
 		name := "`" + d.Name() + "`"

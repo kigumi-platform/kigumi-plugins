@@ -16,7 +16,7 @@ import (
 // repeated to add more; label=key=pattern, annotation=key=pattern and
 // field=path=pattern, repeated for each pair; relation=type:target,
 // repeated for each relation, with a comma between its targets; problems
-// and groupDepth, as the match has them. A match's not and filter have no
+// and group-depth, the match's groupDepth. A match's not and filter have no
 // query form: they are for a request's body.
 var listParams = []struct {
 	param string
@@ -93,10 +93,10 @@ func FromParams(q url.Values) (Match, error) {
 	if vs := q["problems"]; len(vs) > 0 {
 		m.Problems = vs[len(vs)-1]
 	}
-	if vs := q["groupDepth"]; len(vs) > 0 {
+	if vs := q["group-depth"]; len(vs) > 0 {
 		n, err := strconv.Atoi(vs[len(vs)-1])
 		if err != nil {
-			return Match{}, fmt.Errorf("groupDepth: %q is not a number", vs[len(vs)-1])
+			return Match{}, fmt.Errorf("group-depth: %q is not a number", vs[len(vs)-1])
 		}
 		m.GroupDepth = n
 	}
@@ -124,7 +124,7 @@ func (m Match) Params() url.Values {
 		q.Set("problems", m.Problems)
 	}
 	if m.GroupDepth != 0 {
-		q.Set("groupDepth", strconv.Itoa(m.GroupDepth))
+		q.Set("group-depth", strconv.Itoa(m.GroupDepth))
 	}
 	return q
 }

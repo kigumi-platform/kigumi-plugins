@@ -92,6 +92,8 @@ spec:
 
 ### The picker
 
+The [Pickers guide](../guides/pickers.md#workflow-entity-fields) shows entity fields and the selectors they take.
+
 The plugin provides the [`picker.v1`](../../kigumi/spec/capabilities/picker.v1/openapi.yml)
 picker `field`, which the form draws as `<kigumi-picker source="workflows/field">` (the
 plugin's name, then `field`). Its parameters:

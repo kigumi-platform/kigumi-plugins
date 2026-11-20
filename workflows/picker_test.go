@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/picker"
 	"net/http/httptest"
 	"net/url"
 	"reflect"
@@ -54,6 +55,9 @@ func TestFieldPickerListing(t *testing.T) {
 	var names []string
 	for _, p := range out.Items[0].Params {
 		names = append(names, p.Name)
+		if !picker.ValidParamName(p.Name) {
+			t.Errorf("parameter %q: not a name picker.v1 allows", p.Name)
+		}
 	}
 	if !reflect.DeepEqual(names, []string{"workflow", "field", "target"}) {
 		t.Errorf("params %v", names)

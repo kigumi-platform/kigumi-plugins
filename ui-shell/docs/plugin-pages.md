@@ -51,7 +51,7 @@ Plugins add icons to the top bar with `ui.header` in their manifest; `/_kigumi/m
 
 ## `<kigumi-picker>`
 
-`shell.js` loads `picker.js`, which defines `<kigumi-picker>`: it suggests values as one types in the `<input>` it wraps, from a [`picker.v1`](../../../kigumi/spec/capabilities/picker.v1/openapi.yml) picker, named one of two ways:
+`shell.js` loads `picker.js`, which defines `<kigumi-picker>`: it suggests values as one types in the `<input>` it wraps, from a [`picker.v1`](../../../kigumi/spec/capabilities/picker.v1/openapi.yml) picker, named one of two ways (the [Pickers guide](../../guides/pickers.md) has more examples, how to write a provider and who checks what):
 
 - `name` asks for a named picker, such as `user` or `group`, which `kigumi.yml` maps to a picker and its parameters (`pickers`, served at `GET /_kigumi/pickers`; `user`, `group` and `serviceaccount` default to the catalog's entity picker). The operator decides what answers, so use a name for a role many pages share. The element takes no parameters then: the name may point at another plugin, whose parameters differ.
 - `source` names the picker as `<plugin>/<id>`, and the element's other attributes are its parameters (comma-separated for several values). Use it for a field of its own, such as production services of one team. Renaming the plugin changes the source.

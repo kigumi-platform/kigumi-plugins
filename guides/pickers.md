@@ -1,0 +1,497 @@
+# Pickers
+
+How a form field suggests values as the user types, and how to add one. A picker is a [`picker.v1`](../../kigumi/spec/capabilities/picker.v1/openapi.yml) provider's answer to "what can this field take?", asked for the signed-in user, so it offers only what that user may see. The page draws it with the shell's `<kigumi-picker>` element; plugins that want to suggest their own things provide `picker.v1`.
+
+A picker is only for the user's convenience. Whoever receives the chosen value checks it again, whatever the picker offered, because a browser can send any value ([Who checks what](#who-checks-what)).
+
+## Where pickers are used
+
+| Where | Picker | Who answers |
+|---|---|---|
+| a Workflow's entity fields, on its form (workflows) | `source="workflows/field"`, with the Workflow and the field | workflows, which asks the catalog with the field's [selector](#the-entity-selector) |
+| the sessions page, to find a user (ui-shell) | `name="user"` | the catalog's `entity` picker |
+| the tokens page, to filter by user or service account (auth-token) | `name="user"`, `name="serviceaccount"` | the catalog's `entity` picker |
+| silences, to choose a group, one of your groups or a person (notifications) | `name="group"`, `source="catalog/entity"` with `relation="hasMember:me"`, `name="user"` | the catalog's `entity` picker |
+| sandboxed extensions of entity pages (catalog) | any, [as below](#in-sandboxed-extensions) | whoever the page names |
+
+The catalog provides `entity`, which suggests any entity the user may read and is narrowed by an entity selector; core's [named pickers](#named-pickers) `user`, `group` and `serviceaccount` are that picker with a `kind`. Workflows provides `field`. Any other plugin may provide its own.
+
+## Using `<kigumi-picker>`
+
+`shell.js` loads `picker.js`, which defines the element. It wraps an `<input>` and suggests values for it, from a picker named one of two ways: `name` for a [named picker](#named-pickers), or `source`, as `<plugin>/<id>`, with the element's other attributes as the picker's parameters. Set one, not both.
+
+<!-- test: ui-shell -->
+```html
+<kigumi-picker name="user"><input name="approver" placeholder="Find a user"></kigumi-picker>
+<kigumi-picker source="catalog/entity" kind="Component" owner="my-groups" type="service,website"><input name="service"></kigumi-picker>
+```
+
+The element's own attributes are these; any other attribute, except `data-*`, `aria-*` and the usual global ones such as `class` and `id`, is a parameter of the picker. HTML makes attribute names lowercase, so picker.v1 has parameter names in lowercase only, such as the entity picker's `group-depth`.
+
+<!-- attributes: a test in ui-shell keeps this table to the element's ATTRS -->
+| Attribute | Meaning |
+|---|---|
+| `name` | A named picker |
+| `source` | A picker as `<plugin>/<id>` |
+| `multiple` | Choose several: the chosen ones show as chips |
+| `max` | Most values when `multiple`, 10 by default, at most 50 |
+| `min` | Fewest values when `multiple`; the form does not submit with fewer |
+| `required` | At least one value |
+| `placeholder` | The box's hint, while nothing is chosen |
+| `value` | The value to start with, comma-separated when `multiple` |
+| `allow-custom` | With `multiple`, take what is typed when it is not a suggestion; with one value the input always takes what is typed |
+| `disabled` | The box does not take input and the values are not sent |
+| `readonly` | The values show, and cannot be changed |
+| `limit` | How many suggestions per page, 8 by default, at most 50 |
+<!-- /attributes -->
+
+### Value
+
+The wrapped input holds the value, so a form, a `FormData` or `input.value` reads one string. One value is a plain input holding the value, which one can also type; without the picker (an unknown name, a provider that is down) it is just a text field. With `multiple` the input becomes `type="hidden"` and holds the values comma-separated, such as `user:default/ana,user:default/bo`, and a text box takes its place on the page; a value never holds a comma, so one string is enough.
+
+Values the page sets, with `value` or the input's own `value`, are named through the picker's `lookup`: `Bob` for `user:default/bob`, as a suggestion would show it. A value that does not exist, or that the user may not see, shows as missing, and stays in the input until the user removes it; the server that takes it decides what to do. A picker without `lookup` shows the raw value.
+
+<!-- test: ui-shell -->
+```html
+<kigumi-picker source="catalog/entity" kind="environment" value="environment:default/prod"><input name="environment"></kigumi-picker>
+<kigumi-picker name="group" multiple max="3" min="1" allow-custom value="group:default/payments,group:default/platform"><input name="teams"></kigumi-picker>
+```
+
+The element also offers recents: the values the user picked before from this picker with these parameters, which the browser keeps per user (at most 8, values only) and names again through `lookup`, so one never shows a row the user may no longer pick. They are kept only when the user is known and storage is not blocked.
+
+### Keyboard and events
+
+`↑` and `↓` mark a suggestion, `Enter` picks it and does not submit the form, `Escape` closes the list. With `multiple`, `Backspace` in an empty box removes the last value, `←` and `→` move between the chips, and `Delete` removes the one with the focus. The control is a combobox and says in a live region how many suggestions there are and what was added or removed.
+
+`input` and `change` fire on the wrapped input as typing would; the `input` of a pick has `detail.kigumiPick: true`. `kigumi:pick` fires on the element with `{value, label, description?}` and `kigumi:remove` with `{value}`, both only for what the user did, not for a value the page set.
+
+<!-- test: ui-shell -->
+```js
+const picker = document.querySelector("kigumi-picker[name=group]");
+picker.addEventListener("kigumi:pick", (e) => console.log("picked", e.detail.value, e.detail.label));
+picker.addEventListener("kigumi:remove", (e) => console.log("removed", e.detail.value));
+picker.querySelector("input").addEventListener("change", (e) => console.log("now", e.target.value.split(",")));
+```
+
+## The entity selector
+
+An entity selector describes a set of catalog entities: `kinds`, `types`, `lifecycles`, `tiers`, owners, systems, relations, labels and so on, all of which must hold. Its fields, and what each one means, are in kigumi's [Entity selectors](../../kigumi/docs/catalog-entities.md#entity-selectors), the reference; this guide only shows it used. The catalog's `entity` picker takes it as query parameters, as attributes of the element, and a Workflow's entity field takes it as YAML; both are the same selector, so a value is offered exactly when the field takes it.
+
+`me` and `my-groups` are the signed-in user, and the groups they are a direct member of (with `groupDepth`, their parent groups too). The catalog takes them from the caller's verified identity, never from a parameter, so a selector that uses them selects nothing when there is no user.
+
+The examples are run against a small catalog, for the user alice, who is in the groups `payments` and `platform`. An entity's tier is that of the environment it is in.
+
+<!-- fixture: read by go test in sdk/go/entitymatch -->
+| Entity | Type | Lifecycle | Tier | Errors | Tags | Relations |
+|---|---|---|---|---|---|---|
+| `component:default/payments-api` | service | production | | 0 | pci | ownedBy group:default/payments; partOf system:default/checkout; inEnvironment environment:default/prod |
+| `component:default/payments-web` | website | production | | 0 | | ownedBy group:default/payments; partOf system:default/checkout; inEnvironment environment:default/prod |
+| `component:default/ledger` | service | deprecated | | 1 | pci | ownedBy group:default/finance; inEnvironment environment:default/prod |
+| `component:default/search` | service | experimental | | 0 | | ownedBy group:default/platform; inEnvironment environment:default/staging |
+| `component:default/tooling` | library | production | | 0 | | ownedBy group:default/engineering |
+| `environment:default/prod` | | | production | 0 | | |
+| `environment:default/staging` | | | staging | 0 | | |
+| `environment:default/dev` | | | development | 0 | | |
+| `group:default/payments` | | | | 0 | | hasMember user:default/alice; childOf group:default/engineering |
+| `group:default/finance` | | | | 0 | | hasMember user:default/bob |
+| `group:default/platform` | | | | 0 | | hasMember user:default/alice, user:default/bob |
+| `group:default/engineering` | | | | 0 | | |
+<!-- /fixture -->
+
+<!-- selectors: each row is run by go test in sdk/go/entitymatch -->
+| Want | In a Workflow's field | As attributes | Selects |
+|---|---|---|---|
+| Components owned by my groups | `entity: {kinds: [component], owners: [my-groups]}` | `kind="component" owner="my-groups"` | `component:default/payments-api`, `component:default/payments-web`, `component:default/search` |
+| and by their parent groups | `entity: {kinds: [component], owners: [my-groups], groupDepth: 1}` | `kind="component" owner="my-groups" group-depth="1"` | `component:default/payments-api`, `component:default/payments-web`, `component:default/search`, `component:default/tooling` |
+| Groups I'm a member of | `entity: {kinds: [group], relations: [{type: hasMember, targets: [me]}]}` | `kind="group" relation="hasMember:me"` | `group:default/payments`, `group:default/platform` |
+| Production environments | `entity: {kinds: [environment], tiers: [production]}` | `kind="environment" tier="production"` | `environment:default/prod` |
+| Components that run in production | `entity: {kinds: [component], tiers: [production]}` | `kind="component" tier="production"` | `component:default/payments-api`, `component:default/payments-web`, `component:default/ledger` |
+| Components of the checkout system | `entity: {kinds: [component], systems: [checkout]}` | `kind="component" system="checkout"` | `component:default/payments-api`, `component:default/payments-web` |
+| Services that are not deprecated | `entity: {kinds: [component], types: [service], not: [{lifecycles: [deprecated]}]}` | none: `not` has no attribute | `component:default/payments-api`, `component:default/search` |
+| The same, by listing the lifecycles | `entity: {kinds: [component], types: [service], lifecycles: [production, experimental]}` | `kind="component" type="service" lifecycle="production,experimental"` | `component:default/payments-api`, `component:default/search` |
+| Card-handling components with no errors | `entity: {kinds: [component], tags: [pci], problems: no-errors}` | `kind="component" tag="pci" problems="no-errors"` | `component:default/payments-api` |
+<!-- /selectors -->
+
+In attributes, a parameter takes comma-separated values of which any may match. One value is all an attribute can give: `label`, `annotation` and `field` (as `key=pattern`) and `relation` (as `type:target`) are repeated in a query string to add more, which an element cannot do, and `not` and `filter` have no query form at all. A selector that needs them is a Workflow field's.
+
+## Workflow entity fields
+
+A Workflow's `spec.fields` adds to the engine's form fields; an `entity` field takes catalog entities. The form draws it as `<kigumi-picker source="workflows/field">` with the Workflow and the field as parameters, which suggests what the catalog selects for the user. `multiple` takes several, comma-separated, up to `maxItems` (1 to 50, 10 when left out). The engine checks every value again when the run starts. The field must be text in the engine; workflows and the engines say more.
+
+<!-- test: sdk/go/workflowfields -->
+```yaml
+apiVersion: kigumi/v1
+kind: Workflow
+metadata:
+  name: promote-service
+spec:
+  owner: platform
+  engine: workflow-dagu
+  workflow: promote-service
+  fields:
+    ENVIRONMENT:                     # one production or staging environment
+      entity: {kinds: [environment], tiers: [production, staging]}
+    SERVICE:                         # services of the user's teams, with no errors
+      entity:
+        kinds: [component]
+        types: [service]
+        owners: [my-groups]
+        problems: no-errors
+    NOTIFY:                          # people and teams, up to 5
+      entity:
+        kinds: [user, group]
+        not: [{types: [bot]}]
+      multiple: true
+      maxItems: 5
+```
+
+## Writing a provider
+
+A provider is a plugin that provides `picker.v1` and serves its three operations under `/_kigumi/cap/picker.v1`, for core to call with the plugin's own bearer token and, for a user, their `X-Kigumi-Identity`. The plugin protocol itself, its manifest, token and health, is in kigumi's `docs/plugin-development.md`.
+
+| Operation | What it answers |
+|---|---|
+| `GET /pickers` | The pickers it has: `id`, `label`, and the `params` that narrow each one (`multiple` for one that takes comma-separated values). |
+| `GET /pickers/{id}?q=&limit=&cursor=` | At most `limit` suggestions (10 by default, at most 50) matching `q`, best first, as `{items: [...], nextCursor?}`. An empty `q` asks for the first suggestions. With more matches, answer a `nextCursor` of your own, which the caller sends back as `cursor` with the same `q` and parameters. |
+| `GET /pickers/{id}/values?value=...` | Optional. For each of 1 to 50 values, in order, what suggest would show for it, or `{value, missing: true}`. Without it (`404`) callers show raw values. |
+
+A suggestion has a `value` (what the field takes) and a `label`, and may have a `description`, a `group` to list it under, `badges` (a `label` and a `tone`, always text), `detail` rows for the preview, an `href`, a `disabled` reason (it is still listed, so the user sees why it cannot be picked) and a `problems` count. The contract has the limits.
+
+<!-- test: sdk/go/picker suggest -->
+```json
+{
+  "items": [
+    {
+      "value": "aws/eu-west-1",
+      "label": "Europe (Ireland)",
+      "description": "aws/eu-west-1",
+      "group": "AWS",
+      "badges": [{"label": "default", "tone": "info"}],
+      "detail": [{"label": "Country", "value": "Ireland"}],
+      "href": "https://aws.amazon.com/about-aws/global-infrastructure/regions_az/"
+    },
+    {"value": "aws/eu-north-1", "label": "Europe (Stockholm)", "disabled": "not enabled for this account"}
+  ],
+  "nextCursor": "2"
+}
+```
+
+Lookup answers each value as suggest would show it. A value that does not exist and one the user may not see are answered alike, as missing, so that an answer never tells a user that something they cannot see exists.
+
+<!-- test: sdk/go/picker lookup -->
+```json
+{"items": [{"value": "aws/eu-west-1", "label": "Europe (Ireland)"}, {"value": "aws/mars-1", "missing": true}]}
+```
+
+Errors are `{"error": {"code", "message"}}`: `401` without a user, `404 picker_not_found` for a picker that is not there (or, for one shaped by data such as a Workflow's, that the user may not see), `400 bad_param` for a parameter the picker does not declare or a bad value, and `503` when it cannot answer.
+
+<!-- test: sdk/go/picker error -->
+```json
+{"error": {"code": "bad_param", "message": "limit must be an integer from 1 to 50"}}
+```
+
+### In Go
+
+[`sdk/go/picker`](../sdk/README.md#picker) has the types of the answers, the limits, the reading of requests and the answers for errors, each tied by a test to the contract. This is a whole provider of a fixed list, which also runs as the package's example: it ranks what starts with the typed text before what only has it inside, pages with a cursor of its own, narrows by a `cloud` parameter and answers `missing` for a value it does not have.
+
+<!-- test: sdk/go/picker example_test.go -->
+```go
+package picker_test
+
+import (
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"strconv"
+	"strings"
+
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/picker"
+)
+
+type region struct{ cloud, id, name, country string }
+
+var regions = []region{
+	{"aws", "eu-west-1", "Europe (Ireland)", "Ireland"},
+	{"aws", "eu-central-1", "Europe (Frankfurt)", "Germany"},
+	{"aws", "us-east-1", "US East (N. Virginia)", "United States"},
+	{"gcp", "europe-west1", "Belgium", "Belgium"},
+	{"gcp", "us-east1", "South Carolina", "United States"},
+}
+
+func (r region) suggestion() picker.Suggestion {
+	return picker.Suggestion{
+		Value:       r.cloud + "/" + r.id,
+		Label:       r.name,
+		Description: r.cloud + "/" + r.id,
+		Group:       strings.ToUpper(r.cloud),
+		Detail:      []picker.Detail{{Label: "Country", Value: r.country}},
+	}
+}
+
+// rank is how well r matches what the user typed: 0 when its name or its
+// id starts with it, 1 when it is anywhere in them, -1 when it is not.
+func (r region) rank(q string) int {
+	name := strings.ToLower(r.name)
+	switch {
+	case strings.HasPrefix(name, q) || strings.HasPrefix(r.id, q):
+		return 0
+	case strings.Contains(name+" "+r.cloud+"/"+r.id, q):
+		return 1
+	}
+	return -1
+}
+
+func regionsProvider() http.Handler {
+	mux := http.NewServeMux()
+	const base = "/_kigumi/cap/picker.v1/pickers"
+
+	mux.HandleFunc("GET "+base, func(w http.ResponseWriter, r *http.Request) {
+		picker.WriteJSON(w, http.StatusOK, picker.Listing{Items: []picker.Picker{{
+			ID: "regions", Label: "Cloud region",
+			Params: []picker.Param{{Name: "cloud", Description: "aws or gcp", Multiple: true}},
+		}}})
+	})
+
+	// which reads the parameters a call has besides its own, and the cloud
+	// they narrow it to; none means every cloud.
+	which := func(w http.ResponseWriter, params map[string][]string) ([]string, bool) {
+		for name := range params {
+			if name != "cloud" {
+				picker.WriteError(w, http.StatusBadRequest, "bad_param", "the picker takes no parameter "+strconv.Quote(name))
+				return nil, false
+			}
+		}
+		var clouds []string
+		for _, v := range params["cloud"] {
+			clouds = append(clouds, strings.Split(v, ",")...)
+		}
+		return clouds, true
+	}
+
+	mux.HandleFunc("GET "+base+"/{id}", func(w http.ResponseWriter, r *http.Request) {
+		if r.PathValue("id") != "regions" {
+			picker.WriteError(w, http.StatusNotFound, "picker_not_found", "no such picker")
+			return
+		}
+		if _, ok := picker.RequireIdentity(w, r); !ok {
+			return
+		}
+		req, err := picker.ParseSuggest(r)
+		if err != nil {
+			picker.Reject(w, err)
+			return
+		}
+		clouds, ok := which(w, req.Params)
+		if !ok {
+			return
+		}
+		// The cursor is how many matches the earlier pages took.
+		skip, _ := strconv.Atoi(req.Cursor)
+		var matches []region
+		for rank := 0; rank <= 1; rank++ {
+			for _, g := range regions {
+				if g.rank(strings.ToLower(req.Q)) == rank && (clouds == nil || slices.Contains(clouds, g.cloud)) {
+					matches = append(matches, g)
+				}
+			}
+		}
+		page := picker.SuggestPage{}
+		for _, g := range matches[min(skip, len(matches)):min(skip+req.Limit, len(matches))] {
+			page.Items = append(page.Items, g.suggestion())
+		}
+		if skip+req.Limit < len(matches) {
+			page.NextCursor = strconv.Itoa(skip + req.Limit)
+		}
+		picker.WriteAnswer(w, page)
+	})
+
+	mux.HandleFunc("GET "+base+"/{id}/values", func(w http.ResponseWriter, r *http.Request) {
+		if r.PathValue("id") != "regions" {
+			picker.WriteError(w, http.StatusNotFound, "picker_not_found", "no such picker")
+			return
+		}
+		if _, ok := picker.RequireIdentity(w, r); !ok {
+			return
+		}
+		req, err := picker.ParseLookup(r)
+		if err != nil {
+			picker.Reject(w, err)
+			return
+		}
+		page := picker.LookupPage{}
+		for _, v := range req.Values {
+			item := picker.Missing(v)
+			for _, g := range regions {
+				if g.cloud+"/"+g.id == v {
+					item = picker.Found(g.suggestion())
+				}
+			}
+			page.Items = append(page.Items, item)
+		}
+		picker.WriteAnswer(w, page)
+	})
+	return mux
+}
+
+func get(h http.Handler, path string) {
+	req := httptest.NewRequest("GET", path, nil)
+	req.Header.Set(picker.IdentityHeader, "a user's token")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	fmt.Print(rec.Code, " ", rec.Body.String())
+}
+
+func Example() {
+	h := regionsProvider()
+	const base = "/_kigumi/cap/picker.v1/pickers/regions"
+
+	// What starts with the typed text comes before what only has it inside.
+	get(h, base+"?q=e&limit=2")
+	get(h, base+"?q=e&limit=2&cursor=2")
+	// A value that is there is named; one that is not is missing.
+	get(h, base+"/values?value=gcp/us-east1&value=aws/mars-1")
+	// A parameter the picker does not have is the caller's mistake.
+	get(h, base+"?region=eu")
+
+	// Output:
+	// 200 {"items":[{"value":"aws/eu-west-1","label":"Europe (Ireland)","description":"aws/eu-west-1","group":"AWS","detail":[{"label":"Country","value":"Ireland"}]},{"value":"aws/eu-central-1","label":"Europe (Frankfurt)","description":"aws/eu-central-1","group":"AWS","detail":[{"label":"Country","value":"Germany"}]}],"nextCursor":"2"}
+	// 200 {"items":[{"value":"gcp/europe-west1","label":"Belgium","description":"gcp/europe-west1","group":"GCP","detail":[{"label":"Country","value":"Belgium"}]},{"value":"aws/us-east-1","label":"US East (N. Virginia)","description":"aws/us-east-1","group":"AWS","detail":[{"label":"Country","value":"United States"}]}],"nextCursor":"4"}
+	// 200 {"items":[{"value":"gcp/us-east1","label":"South Carolina","description":"gcp/us-east1","group":"GCP","detail":[{"label":"Country","value":"United States"}]},{"value":"aws/mars-1","missing":true}]}
+	// 400 {"error":{"code":"bad_param","message":"the picker takes no parameter \"region\""}}
+}
+```
+
+The same package says who the call is for: `picker.RequireIdentity` answers `401` without a user, and a provider that suggests different things to different users verifies the token with [`sdk/go/identity`](../sdk/README.md#identity) and asks its own sources as that user.
+
+### In another language
+
+Nothing needs the SDK: the contract is plain HTTP. This provider of the same list is Node's own `http` module, with no packages. A test runs it and checks its answers against the contract.
+
+<!-- test: sdk/go/picker node -->
+```js
+// A picker.v1 provider of cloud regions. It leaves out the plugin protocol's
+// manifest, health and bearer token, which a real plugin serves.
+const http = require("node:http");
+
+const regions = [
+  { value: "aws/eu-west-1", label: "Europe (Ireland)", cloud: "aws", country: "Ireland" },
+  { value: "aws/eu-central-1", label: "Europe (Frankfurt)", cloud: "aws", country: "Germany" },
+  { value: "aws/us-east-1", label: "US East (N. Virginia)", cloud: "aws", country: "United States" },
+  { value: "gcp/europe-west1", label: "Belgium", cloud: "gcp", country: "Belgium" },
+  { value: "gcp/us-east1", label: "South Carolina", cloud: "gcp", country: "United States" },
+];
+
+const send = (res, status, body) => {
+  res.writeHead(status, { "content-type": "application/json", "cache-control": "no-store" });
+  res.end(JSON.stringify(body));
+};
+const fail = (res, status, code, message) => send(res, status, { error: { code, message } });
+
+const suggestion = (r) => ({
+  value: r.value,
+  label: r.label,
+  description: r.value,
+  group: r.cloud.toUpperCase(),
+  detail: [{ label: "Country", value: r.country }],
+});
+
+// rank is 0 when the label or the value starts with what was typed, 1 when it
+// is anywhere in them, and -1 when it is not.
+const rank = (r, q) => {
+  const label = r.label.toLowerCase();
+  const id = r.value.split("/")[1];
+  if (label.startsWith(q) || id.startsWith(q)) return 0;
+  return (label + " " + r.value).includes(q) ? 1 : -1;
+};
+
+http
+  .createServer((req, res) => {
+    const url = new URL(req.url, "http://localhost");
+    const m = url.pathname.match(/^\/_kigumi\/cap\/picker\.v1\/pickers(?:\/([^/]+)(\/values)?)?$/);
+    if (req.method !== "GET" || !m) return fail(res, 404, "not_found", "no such endpoint");
+    const [, id, values] = m;
+    if (!id) return send(res, 200, { items: [{ id: "regions", label: "Cloud region", params: [] }] });
+    if (id !== "regions") return fail(res, 404, "picker_not_found", "no such picker");
+    // Calls are made for a user: the provider suggests what they may see.
+    if (!req.headers["x-kigumi-identity"]) return fail(res, 401, "unauthenticated", "picker calls are made for a user");
+
+    if (values) {
+      const asked = url.searchParams.getAll("value");
+      if (asked.length < 1 || asked.length > 50 || asked.some((v) => v === "" || v.length > 512)) {
+        return fail(res, 400, "bad_param", "give from 1 to 50 values, each up to 512 characters");
+      }
+      return send(res, 200, {
+        items: asked.map((v) => {
+          const r = regions.find((r) => r.value === v);
+          return r ? suggestion(r) : { value: v, missing: true };
+        }),
+      });
+    }
+
+    // The picker has no parameters, and no paging: it answers a page of
+    // limit matches and no nextCursor.
+    for (const name of url.searchParams.keys()) {
+      if (!["q", "limit", "cursor"].includes(name)) return fail(res, 400, "bad_param", `the picker takes no parameter "${name}"`);
+    }
+    const q = (url.searchParams.get("q") ?? "").toLowerCase();
+    const limit = Number(url.searchParams.get("limit") ?? 10);
+    if (q.length > 256 || !Number.isInteger(limit) || limit < 1 || limit > 50) {
+      return fail(res, 400, "bad_param", "q is up to 256 characters and limit from 1 to 50");
+    }
+    const items = regions
+      .map((r) => [r, rank(r, q)])
+      .filter(([, score]) => score >= 0)
+      .sort((a, b) => a[1] - b[1])
+      .slice(0, limit)
+      .map(([r]) => suggestion(r));
+    send(res, 200, { items });
+  })
+  .listen(Number(process.env.PORT ?? 8080));
+```
+
+### The manifest
+
+The plugin says it provides `picker.v1` in its manifest, and a Go plugin prints it with `--manifest`.
+
+<!-- test: sdk/go/picker manifest -->
+```yaml
+apiVersion: kigumi/v1
+name: regions
+version: 0.1.0
+description: Cloud regions, for forms that take one
+provides: [picker.v1]
+```
+
+Core lists a many-provider capability's providers, so nothing else is needed: pages use the picker as `source="regions/regions"` (the plugin's name, then the picker's `id`). Renaming the plugin in `kigumi.yml` changes the source.
+
+## Named pickers
+
+A named picker is a role that `kigumi.yml` maps to a picker and its parameters, so many pages ask for `name="user"` and the operator decides what answers. `GET /_kigumi/pickers` lists them for pages. Unless `pickers` sets them, `user`, `group` and `serviceaccount` are the catalog's `entity` picker with `kind: User`, `kind: Group` and `kind: ServiceAccount`. The key is a name of up to 63 lowercase letters, digits and hyphens, and each `params` value is a string or a list of strings, any of which may match (core sends a list comma-separated, so an item has no comma).
+
+<!-- test: sdk/go/picker config -->
+```yaml
+pickers:
+  user:
+    source: catalog/entity
+    params:
+      kind: [User]
+  region:
+    source: regions/regions
+    params:
+      cloud: [aws]
+```
+
+A page asks `<kigumi-picker name="region">`, and gives it no parameters: the name may point at another plugin, whose parameters differ. Core checks each named picker against the plugin's listing when the plugin answers, and leaves one out, with a warning, that names an unknown picker or a parameter its listing does not declare, so declare every parameter, and `multiple` for one that takes several values. Use a name for a role many pages share, and `source` for a field of its own.
+
+## In sandboxed extensions
+
+An extension of the catalog's entity pages runs in a sandboxed frame, with no origin of its own. `<kigumi-picker>` works there by the extension's mode. In `kit` mode the page draws the element, which makes its calls as the user, and the extension sees only the input's `input` and `change` events and its value, never the suggestions. In `frame` mode, and in a dialog the extension opens, the picker runs in the frame, and the page relays its `picker.v1` GETs and the list of named pickers as the user, and keeps its recents; the extension sees the events too. The frame can ask for nothing else of the page. [Entity pages](../catalog/docs/entity-pages.md) has the modes.
+
+## Who checks what
+
+- The catalog applies a selector as the user it asks for: it reads only what they may read, and `me` and `my-groups` are theirs. A provider enforces its own access the same way, whatever the picker was asked.
+- `lookup` answers `missing` alike for a value that does not exist and one the user may not see, so it never tells a user that something they cannot see exists.
+- A picker only suggests. Whoever takes the value checks it again as the user: an engine resolves a Workflow's entity fields when the run starts (`workflowfields.Resolve`, and `Find` for one value), asking the catalog about each with the field's selector narrowed to that entity, so a value is taken exactly when the picker offered it, and one the user may not read or the selector does not select refuses the run.
+- A frame gets from the page only `picker.v1` GETs, and the named pickers list, made as the user.
+- Nothing is filtered in the browser that the server has not: a page's own filtering of suggestions is for looks, never for trust.

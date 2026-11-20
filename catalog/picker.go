@@ -8,17 +8,14 @@ import (
 	"strings"
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/entitymatch"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/picker"
 )
 
 // The catalog's picker.v1 picker "entity" suggests entities the user may
 // read, for fields that take an entity ref.
 const (
-	pickerCapability = "picker.v1"
+	pickerCapability = picker.Capability
 	entityPicker     = "entity"
-	pickerLimit      = 10
-	pickerMaxLimit   = 50
-	pickerMaxQuery   = maxQueryText
-	pickerMaxLookup  = 50
 	// pickerBatch is how many matches are checked for read access at a time:
 	// a short query matches much of the catalog, but only limit are shown.
 	pickerBatch = 100
@@ -47,7 +44,7 @@ var entityPickerParams = []struct {
 	{"field", "A metadata or spec field as path=pattern, such as spec.region=eu-*; repeat for more", false},
 	{"relation", "A relation as type:target, such as hasMember:me; targets may be several, comma-separated; repeat for more", true},
 	{"problems", "none for entities with no problems, no-errors for none with errors", false},
-	{"groupDepth", "How many parent groups my-groups reaches, 0 to 5", false},
+	{"group-depth", "How many parent groups my-groups reaches, 0 to 5", false},
 }
 
 func (s *server) handlePickers(w http.ResponseWriter, r *http.Request) {
@@ -99,36 +96,20 @@ func (s *server) handleSuggest(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "picker_not_found", "no picker "+strconv.Quote(r.PathValue("id")))
 		return
 	}
-	token := callerIdentity(r)
-	if token == "" {
-		writeError(w, http.StatusUnauthorized, "unauthenticated", "picker calls are made for a user")
+	token, ok := picker.RequireIdentity(w, r)
+	if !ok {
 		return
 	}
 	x := s.ready(w)
 	if x == nil {
 		return
 	}
-	q := r.URL.Query()
-	text := q.Get("q")
-	if len(text) > pickerMaxQuery {
-		writeError(w, http.StatusBadRequest, "bad_param", "q is longer than "+strconv.Itoa(pickerMaxQuery)+" characters")
+	req, err := picker.ParseSuggest(r)
+	if err != nil {
+		picker.Reject(w, err)
 		return
 	}
-	cur := q.Get("cursor")
-	if len(cur) > maxCursorLen {
-		writeError(w, http.StatusBadRequest, "bad_param", "cursor is longer than "+strconv.Itoa(maxCursorLen)+" characters")
-		return
-	}
-	limit := pickerLimit
-	if v := q.Get("limit"); v != "" {
-		n, err := strconv.Atoi(v)
-		if err != nil || n < 1 || n > pickerMaxLimit {
-			writeError(w, http.StatusBadRequest, "bad_param", "limit must be an integer from 1 to "+strconv.Itoa(pickerMaxLimit))
-			return
-		}
-		limit = n
-	}
-	m, msg := pickerSelector(q)
+	m, msg := pickerSelector(req.Params)
 	if msg != "" {
 		writeError(w, http.StatusBadRequest, "bad_param", msg)
 		return
@@ -137,7 +118,7 @@ func (s *server) handleSuggest(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	page, next, err := s.search(r.Context(), token, x, m, who, text, limit, cur)
+	page, next, err := s.search(r.Context(), token, x, m, who, req.Q, req.Limit, req.Cursor)
 	switch {
 	case errors.Is(err, errBadCursor):
 		writeError(w, http.StatusBadRequest, "bad_param", err.Error())
@@ -155,8 +136,7 @@ func (s *server) handleSuggest(w http.ResponseWriter, r *http.Request) {
 	if next != "" {
 		out["nextCursor"] = next
 	}
-	w.Header().Set("Cache-Control", "no-store")
-	writeJSON(w, http.StatusOK, out)
+	picker.WriteAnswer(w, out)
 }
 
 // handleLookup serves picker.v1 lookup: what suggest shows for each value
@@ -167,27 +147,23 @@ func (s *server) handleLookup(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "picker_not_found", "no picker "+strconv.Quote(r.PathValue("id")))
 		return
 	}
-	token := callerIdentity(r)
-	if token == "" {
-		writeError(w, http.StatusUnauthorized, "unauthenticated", "picker calls are made for a user")
+	token, ok := picker.RequireIdentity(w, r)
+	if !ok {
 		return
 	}
 	x := s.ready(w)
 	if x == nil {
 		return
 	}
-	values := r.URL.Query()["value"]
-	if len(values) == 0 || len(values) > pickerMaxLookup {
-		writeError(w, http.StatusBadRequest, "bad_param", "give from 1 to "+strconv.Itoa(pickerMaxLookup)+" values")
+	req, err := picker.ParseLookup(r)
+	if err != nil {
+		picker.Reject(w, err)
 		return
 	}
+	values := req.Values
 	var asked []*Entity
 	ents := make([]*Entity, len(values))
 	for i, v := range values {
-		if v == "" || len(v) > 512 {
-			writeError(w, http.StatusBadRequest, "bad_param", "a value is empty or longer than 512 characters")
-			return
-		}
 		if ref, err := x.kinds.ParseRef(v, ""); err == nil {
 			if e := x.get(ref); e != nil {
 				ents[i] = e
@@ -211,8 +187,7 @@ func (s *server) handleLookup(w http.ResponseWriter, r *http.Request) {
 		}
 		items[i] = suggestion(x, found{e, rs}, prefix, counts)
 	}
-	w.Header().Set("Cache-Control", "no-store")
-	writeJSON(w, http.StatusOK, map[string]any{"items": items})
+	picker.WriteAnswer(w, map[string]any{"items": items})
 }
 
 // suggestion is the entity picker's answer for f: its ref, named by its

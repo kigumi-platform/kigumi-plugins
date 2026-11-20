@@ -41,6 +41,7 @@ func main() {
 
 	for _, u := range []*user{alice, bob} {
 		browse(u, u == alice)
+		pickers(u, u == alice)
 	}
 	startRun(bob)
 	validationRules(alice)
@@ -622,6 +623,81 @@ func browse(u *user, admin bool) {
 	u.get("/api/workflows/runs/"+engine+"/bad%20id?entity="+q("component:default/receipts"), http.StatusBadRequest)
 	u.get("/api/catalog-api-docs/summary?ref=" + q("api:default/payments-api"))
 	u.get("/api/catalog-api-docs/summary?ref="+q("api:default/nope"), http.StatusNotFound)
+}
+
+// pickers checks the catalog's entity picker (picker.v1, as the browser
+// reaches it) and the named pickers pages ask for by role. Only admins page
+// through it, since they read enough of the closed catalog to have a second
+// page; and an Environment of kigumi-system, which only admins may read, is
+// named to them and is missing to everyone else, as one that does not exist.
+func pickers(u *user, admin bool) {
+	const entity = "/api/_cap/picker.v1@catalog/pickers/entity"
+	type item struct {
+		Value   string `json:"value"`
+		Label   string `json:"label"`
+		Missing bool   `json:"missing"`
+	}
+	type answer struct {
+		Items      []item `json:"items"`
+		NextCursor string `json:"nextCursor"`
+	}
+
+	var named struct {
+		Items []struct {
+			Name   string              `json:"name"`
+			Source string              `json:"source"`
+			Params map[string][]string `json:"params"`
+		} `json:"items"`
+	}
+	if u.getJSON("/_kigumi/pickers", &named) {
+		for name, kind := range map[string]string{"user": "User", "group": "Group", "serviceaccount": "ServiceAccount"} {
+			i := slices.IndexFunc(named.Items, func(p struct {
+				Name   string              `json:"name"`
+				Source string              `json:"source"`
+				Params map[string][]string `json:"params"`
+			}) bool {
+				return p.Name == name
+			})
+			if i < 0 {
+				fail(u, http.MethodGet, "/_kigumi/pickers", "no named picker "+name)
+			} else if p := named.Items[i]; p.Source != "catalog/entity" || !slices.Equal(p.Params["kind"], []string{kind}) {
+				fail(u, http.MethodGet, "/_kigumi/pickers", fmt.Sprintf("named picker %s is %s %v", name, p.Source, p.Params))
+			}
+		}
+	}
+
+	if admin {
+		var first, second answer
+		if u.getJSON(entity+"?limit=1", &first) {
+			switch {
+			case len(first.Items) != 1 || first.NextCursor == "":
+				fail(u, http.MethodGet, entity, fmt.Sprintf("limit=1 gave %d items and nextCursor %q, want 1 and a cursor", len(first.Items), first.NextCursor))
+			case u.getJSON(entity+"?limit=1&cursor="+q(first.NextCursor), &second):
+				if len(second.Items) != 1 || second.Items[0].Value == first.Items[0].Value {
+					fail(u, http.MethodGet, entity, fmt.Sprintf("the cursor's page is %v after %v, want another entity", second.Items, first.Items))
+				}
+				// A cursor is for the search that gave it.
+				u.get(entity+"?limit=1&q=receipts&cursor="+q(first.NextCursor), http.StatusBadRequest)
+			}
+		}
+	}
+
+	// Asked of the Environment alone, so that a closed catalog is the only
+	// thing that tells admins from the others.
+	const dev, gone = "environment:kigumi-system/dev", "environment:kigumi-system/no-such-environment"
+	var got answer
+	if u.getJSON(entity+"/values?value="+q(dev)+"&value="+q(gone), &got) {
+		switch {
+		case len(got.Items) != 2:
+			fail(u, http.MethodGet, entity+"/values", fmt.Sprintf("%d items for 2 values", len(got.Items)))
+		case got.Items[0].Value != dev || got.Items[0].Missing == admin || admin && got.Items[0].Label == "":
+			fail(u, http.MethodGet, entity+"/values", fmt.Sprintf("%s is %+v", dev, got.Items[0]))
+		case got.Items[1].Value != gone || !got.Items[1].Missing:
+			fail(u, http.MethodGet, entity+"/values", fmt.Sprintf("%s is %+v, want missing", gone, got.Items[1]))
+		}
+	}
+	u.get(entity+"/values", http.StatusBadRequest)
+	u.get("/api/_cap/picker.v1@catalog/pickers/nope", http.StatusNotFound)
 }
 
 // docs reads every doc's home page, the receipts runbook's other pages, its
