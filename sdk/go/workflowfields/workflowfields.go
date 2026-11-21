@@ -559,13 +559,23 @@ func EntityRef(raw json.RawMessage) (string, bool) {
 // matched as the entity's kind ref (policy.rbac.kigumi) or as its kind alone
 // (policy).
 func (f Field) Find(ctx context.Context, q Querier, identity, ref string, sel entitymatch.Match) (raw json.RawMessage, ok bool, err error) {
+	return f.find(ctx, q, identity, ref, sel, false)
+}
+
+// FindRow is Find with the item's "row" too, the picker.v1 suggestion the
+// catalog's entity picker shows for it, for a picker that names the value.
+func (f Field) FindRow(ctx context.Context, q Querier, identity, ref string, sel entitymatch.Match) (raw json.RawMessage, ok bool, err error) {
+	return f.find(ctx, q, identity, ref, sel, true)
+}
+
+func (f Field) find(ctx context.Context, q Querier, identity, ref string, sel entitymatch.Match, rows bool) (raw json.RawMessage, ok bool, err error) {
 	kind, rest, _ := strings.Cut(ref, ":")
 	ns, name, _ := strings.Cut(rest, "/")
 	m, ok := pinned(sel, ns, name)
 	if !ok {
 		return nil, false, nil
 	}
-	page, err := q.QueryEntities(ctx, identity, catalog.Select{Selector: m, Limit: maxFind, Discover: f.Discover})
+	page, err := q.QueryEntities(ctx, identity, catalog.Select{Selector: m, Limit: maxFind, Discover: f.Discover, Rows: rows})
 	if err != nil {
 		return nil, false, err
 	}

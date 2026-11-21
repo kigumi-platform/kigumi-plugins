@@ -113,7 +113,9 @@ func (c *Client) List(ctx context.Context, q Query, identity string, each func(j
 // Q and Starred. Starred lists the person's starred entities first, each
 // item marked "starred": true. Discover also answers the entities the person
 // may only find, with only what finding shows, each marked "limited": true
-// (Limited): for a caller that names what is picked and shows no more.
+// (Limited): for a caller that names what is picked and shows no more. Rows
+// gives each item its "row", the picker.v1 suggestion the catalog's entity
+// picker shows for it.
 type Select struct {
 	Selector entitymatch.Match
 	Q        string
@@ -121,6 +123,7 @@ type Select struct {
 	Cursor   string
 	Starred  bool
 	Discover bool
+	Rows     bool
 }
 
 // Limited says a QueryEntities item is one the person may only find: never
@@ -167,6 +170,9 @@ func (c *Client) QueryEntities(ctx context.Context, identity string, in Select) 
 	}
 	if in.Discover {
 		body["discover"] = true
+	}
+	if in.Rows {
+		body["rows"] = true
 	}
 	if in.Starred {
 		body["starred"] = true

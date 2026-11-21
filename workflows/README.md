@@ -114,10 +114,12 @@ selector, so the catalog applies all of it, `tiers`, `problems`, `me` and
 `my-groups` included, and ranks the search, pages with its cursor and
 answers only what the user may read. It asks for the user's
 [starred entities](../catalog/README.md#starred-entities) first (`starred`),
-which the rows mark `starred`, so the form lists them under Starred. Each row is the entity's name, its ref,
-its kind as the group, its lifecycle as a badge, and its owner, system,
-environment and description as the preview. The catalog's answer has no
-tier or problem counts, so the rows show none. `lookup` names the values
+which the rows mark `starred`, so the form lists them under Starred. Each
+row is the one the catalog's own entity picker shows (`rows`): the entity's
+name and ref, its kind, its tier and lifecycle as badges, its count of
+problems, its owner, system, environment and description named as the user
+may see them, and its page, so a field's rows read exactly as the catalog's.
+`lookup` names the values
 already in the form, such as ones the entity filled in; a value that is not
 there, that the user may not read or that is not a ref is `missing`, the
 same for each. An entity the user may read that the field does not take now
@@ -190,7 +192,7 @@ ref, name or title, kind and owner), which the element tags "Limited". It is
 found only as the catalog's list finds it, by `kinds`, `namespaces`,
 `names` and `owners` and what is typed in its name or title, so a field narrowed by
 anything else offers only what the user may read. `lookup` names a kept one
-the same way. The page cannot ask for it: the picker takes no `view`.
+the same way. The page cannot ask for it: the picker takes no `discover` parameter.
 
 The engine takes such a value through the same question (`Resolve` of
 `sdk/go/workflowfields`), reads the entity in full only for the permission
@@ -271,7 +273,7 @@ spec:
 
 Each target is an entity selector (kigumi's docs/catalog-entities.md, "Entity selectors"), such as `{kinds: [component], not: [{types: [library]}]}`. An entity any target selects is one the workflow is for; a target that is not a valid selector selects nothing. The tab has no user, tier or problems to look at, so a target that asks for `me`, `my-groups`, `tiers` or `problems` selects nothing, and it compares kinds as written: a kind that is not built in needs its group (`policy.rbac.kigumi`, not `policy`).
 
-On a matching entity, the form opens in a dialog with prefilled fields locked. A field the entity has no value for stays editable. Workflows without `targets` show only on the Workflows page. A target is matched here, not by the catalog, so it cannot have a `filter` (a CEL expression): one is refused like any other mistake. Prefills are [templates](../guides/expressions.md#templates) of the entity's fields; a template that does not parse, such as one with a misspelt field, prefills nothing and is logged.
+On a matching entity, the form opens in a dialog with prefilled fields locked. A field the entity has no value for stays editable. Workflows without `targets` show only on the Workflows page. A target is matched here, except an entry with `tiers`, `problems`, `me`, `my-groups` or a `filter`, which only the catalog can tell: the plugin asks the catalog about that entity, as the user, with the whole entry, once a request and only when its `kinds` take the entity, as an entity field's value is asked. If the catalog cannot answer, the entry takes nothing. Prefills are [templates](../guides/expressions.md#templates) of the entity's fields; a template that does not parse, such as one with a misspelt field, prefills nothing and is logged.
 
 The lock is a convenience; the engine enforces it: workflow-dagu fills a prefilled field left out and refuses a run that gives it another value, so a run started for an entity through the API cannot get around it.
 
@@ -300,7 +302,7 @@ The plugin provides [`entity-validator.v1`](../../kigumi/spec/capabilities/entit
 | An entity field the form cannot use: a name that is not one, no `entity`, kinds that are not kinds, `maxItems` outside 1 to 50, a `requires` that is not a permission name, a `where` that does not read (one problem for each field) | error |
 | Entity fields whose `where` take each other's values in a circle, or more than 20 fields | error |
 | An entity field's `where` that reads the entity the run is for (`{spec.system}`, `{name}`) in a Workflow without `spec.targets`, which is never started for one, so the field takes nothing (`spec.fields.<NAME>.where`) | error |
-| A `spec.targets` entry that is not an entity selector, or that the tab can never match: a misspelt key, a `filter`, `me`, `my-groups`, `tiers`, `problems`, or a kind that is not built in written without its group (`spec.targets[<i>]`), which then selects no entity | error |
+| A `spec.targets` entry that is not an entity selector, or that the tab can never match: a misspelt key, a `filter` that does not compile, or a kind that is not built in written without its group (`spec.targets[<i>]`), which then selects no entity | error |
 | A `spec.prefill` template that does not parse (`spec.prefill.<FIELD>`), which leaves the field empty | error |
 | A `spec.prefill` in a Workflow without `spec.targets`, which fills nothing | warning |
 | A `requires` that no plugin declares as a permission, from core's list of the declared permissions; skipped when core cannot say | warning |

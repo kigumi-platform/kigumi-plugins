@@ -204,7 +204,8 @@ func (s *server) handlePresence(w http.ResponseWriter, r *http.Request) {
 			wg.Wait()
 			return
 		}
-		present := slices.ContainsFunc(all, func(e entity) bool { return e.appliesTo(t) })
+		ask := s.askerFor(r.Context(), identity, t)
+		present := slices.ContainsFunc(all, func(e entity) bool { return e.appliesTo(t, ask) })
 		items["workflows"] = map[string]bool{"present": present}
 	}
 	wg.Wait()
@@ -225,9 +226,10 @@ func (s *server) handleList(w http.ResponseWriter, r *http.Request, identity str
 		return
 	}
 	items := make([]listItem, 0, len(all))
+	ask := s.askerFor(r.Context(), identity, t)
 	for i := range all {
 		e := &all[i]
-		if t != nil && !e.appliesTo(t) {
+		if t != nil && !e.appliesTo(t, ask) {
 			continue
 		}
 		item := e.item()
@@ -291,7 +293,7 @@ func (s *server) handleWorkflow(w http.ResponseWriter, r *http.Request, identity
 	if !ok {
 		return
 	}
-	if t != nil && !e.appliesTo(t) {
+	if t != nil && !e.appliesTo(t, s.askerFor(r.Context(), identity, t)) {
 		writeError(w, http.StatusNotFound, "not_found", "this workflow is not for that entity")
 		return
 	}

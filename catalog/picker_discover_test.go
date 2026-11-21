@@ -23,32 +23,32 @@ func limitedRows(items []map[string]any) []string {
 	return out
 }
 
-// With view=discover, the picker also offers what the user may only find,
+// With discover=true, the picker also offers what the user may only find,
 // as the list's Limited row shows it: ref, title or name, kind, owner and
 // its page, marked limited. Readable rows answer as without it.
 func TestPickerDiscover(t *testing.T) {
 	s, _ := discoverServer(t)
 	_, read := suggest(t, s, "?kind=component")
-	code, items := suggest(t, s, "?kind=component&view=discover")
+	code, items := suggest(t, s, "?kind=component&discover=true")
 	if code != 200 || values(items) != "component:default/c-open component:default/c-secret" {
 		t.Fatalf("%d %v", code, items)
 	}
 	if values(read) != "component:default/c-open" || limitedRows(read) != nil {
-		t.Errorf("without view: %v", read)
+		t.Errorf("without discover: %v", read)
 	}
 	a, _ := json.Marshal(items[0])
 	b, _ := json.Marshal(read[0])
 	if string(a) != string(b) {
-		t.Errorf("a readable row differs with view=discover:\n%s\n%s", a, b)
+		t.Errorf("a readable row differs with discover=true:\n%s\n%s", a, b)
 	}
 	got, _ := json.Marshal(items[1])
 	want := `{"description":"component:default/c-secret","detail":[{"label":"Owner","value":"Team Two"}],"group":"Component","href":"/catalog/component/default/c-secret","label":"Secret Thing","limited":true,"value":"component:default/c-secret"}`
 	if string(got) != want {
 		t.Errorf("limited row\n%s\nwant\n%s", got, want)
 	}
-	// view=read is the default.
-	if _, items := suggest(t, s, "?kind=component&view=read"); values(items) != values(read) {
-		t.Errorf("view=read: %v", items)
+	// discover=false is the default.
+	if _, items := suggest(t, s, "?kind=component&discover=false"); values(items) != values(read) {
+		t.Errorf("discover=false: %v", items)
 	}
 }
 
@@ -57,7 +57,7 @@ func TestPickerDiscover(t *testing.T) {
 func TestPickerDiscoverOwnerHidden(t *testing.T) {
 	s, f := discoverServer(t)
 	f.deny = func(c map[string]any) bool { return refOf(c) == "group:default/g2" || discoverDeny(c) }
-	_, items := suggest(t, s, "?q=secret&view=discover")
+	_, items := suggest(t, s, "?q=secret&discover=true")
 	if len(items) != 1 {
 		t.Fatalf("%v", items)
 	}
@@ -98,7 +98,7 @@ func TestPickerDiscoverFinding(t *testing.T) {
 		"kind=component&tag=t":                 false,
 		"owner=group:default/g2&problems=none": false,
 	} {
-		q := "?view=discover"
+		q := "?discover=true"
 		if query != "" {
 			q += "&" + query
 		}
@@ -130,14 +130,14 @@ func TestPickerDiscoverFinding(t *testing.T) {
 }
 
 // Without catalog.entity.discover, nothing of an entity the user may not
-// read is offered with view=discover, nor named by lookup. With permissions
+// read is offered with discover=true, nor named by lookup. With permissions
 // off everything is readable, so nothing is limited.
 func TestPickerDiscoverNeedsThePermission(t *testing.T) {
 	s, f := discoverServer(t)
 	f.deny = func(c map[string]any) bool {
 		return strings.HasPrefix(refOf(c), "component:default/c-") && refOf(c) != "component:default/c-open"
 	}
-	rec := userCall(s, "/_kigumi/cap/picker.v1/pickers/entity?view=discover")
+	rec := userCall(s, "/_kigumi/cap/picker.v1/pickers/entity?discover=true")
 	if rec.Code != 200 || strings.Contains(rec.Body.String(), "c-secret") || strings.Contains(rec.Body.String(), "Secret") {
 		t.Errorf("found without discover: %d %s", rec.Code, rec.Body)
 	}
@@ -146,18 +146,18 @@ func TestPickerDiscoverNeedsThePermission(t *testing.T) {
 	}
 
 	open, _ := authzServer(t, discoverFixture, "")
-	_, items := suggest(t, open, "?view=discover&kind=component")
+	_, items := suggest(t, open, "?discover=true&kind=component")
 	if values(items) != "component:default/c-gone component:default/c-open component:default/c-secret" || limitedRows(items) != nil {
 		t.Errorf("all readable: %v", items)
 	}
 }
 
-// view=discover with requires is refused: requires asks a permission of the
-// entity in full, which the user may not read. So is a view the picker
+// discover=true with requires is refused: requires asks a permission of the
+// entity in full, which the user may not read. So is a discover value the picker
 // does not have, or two. All as picker.v1's error.
 func TestPickerDiscoverRefused(t *testing.T) {
 	s, f := discoverServer(t)
-	for _, q := range []string{"view=discover&requires=workflow.field.use", "view=all", "view=", "view=read&view=discover", "view=Discover"} {
+	for _, q := range []string{"discover=true&requires=workflow.field.use", "discover=all", "discover=", "discover=false&discover=true", "discover=True"} {
 		for _, path := range []string{"/_kigumi/cap/picker.v1/pickers/entity?", "/_kigumi/cap/picker.v1/pickers/entity/values?value=component:default/c-secret&"} {
 			f.mu.Lock()
 			f.perms = nil
@@ -180,14 +180,14 @@ func TestPickerDiscoverRefused(t *testing.T) {
 	}
 }
 
-// Lookup with view=discover names a value the user may only find by its
+// Lookup with discover=true names a value the user may only find by its
 // Limited row, not as missing; one the picker would not find it by is named
 // too, disabled as not offered. One they may neither read nor find, and
 // one that does not exist, are missing alike.
 func TestPickerDiscoverLookup(t *testing.T) {
 	s, _ := discoverServer(t)
 	vals := []string{"component:default/c-secret", "component:default/c-gone", "component:default/nope", "component:default/c-open"}
-	q := url.Values{"value": vals, "view": {"discover"}}
+	q := url.Values{"value": vals, "discover": {"true"}}
 	rec := userCall(s, "/_kigumi/cap/picker.v1/pickers/entity/values?"+q.Encode())
 	var out pickerAnswer
 	if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &out) != nil || len(out.Items) != 4 {
@@ -210,15 +210,15 @@ func TestPickerDiscoverLookup(t *testing.T) {
 			t.Errorf("lookup shows %q", hidden)
 		}
 	}
-	// Without view=discover it is missing, as before.
+	// Without discover=true it is missing, as before.
 	if _, items := lookup(s, "component:default/c-secret"); items[0]["missing"] != true || items[0]["label"] != nil {
-		t.Errorf("without view: %v", items)
+		t.Errorf("without discover: %v", items)
 	}
 	// Parameters suggest would not find it by leave it named, not offered;
 	// those it would, offered.
 	for params, offered := range map[string]bool{"kind=component": true, "owner=group:default/g2": true, "owner=group:default/g1": false,
 		"tag=t": false, "type=hush-type": false, "kind=group": false} {
-		rec := userCall(s, "/_kigumi/cap/picker.v1/pickers/entity/values?view=discover&value=component:default/c-secret&"+params)
+		rec := userCall(s, "/_kigumi/cap/picker.v1/pickers/entity/values?discover=true&value=component:default/c-secret&"+params)
 		var out pickerAnswer
 		json.Unmarshal(rec.Body.Bytes(), &out)
 		if len(out.Items) != 1 || out.Items[0]["label"] != "Secret Thing" {
@@ -233,7 +233,7 @@ func TestPickerDiscoverLookup(t *testing.T) {
 
 // Where an entity the user may only find falls among the suggestions says
 // nothing of what is hidden: it ranks by its ref, name and title, as all
-// rows do with view=discover when those have every word. A display name it
+// rows do with discover=true when those have every word. A display name it
 // starts a word of would rank it first.
 func TestPickerDiscoverRank(t *testing.T) {
 	doc := `apiVersion: kigumi/v1
@@ -248,17 +248,17 @@ spec: {profile: {displayName: Payroll}}
 `
 	s, f := authzServer(t, doc, "")
 	f.deny = func(c map[string]any) bool { return c["permission"] != permEntityDiscover }
-	if _, items := suggest(t, s, "?q=pay&view=discover"); values(items) != "group:default/x-pay group:default/y-pay" {
+	if _, items := suggest(t, s, "?q=pay&discover=true"); values(items) != "group:default/x-pay group:default/y-pay" {
 		t.Errorf("ranked by what is hidden: %v", items)
 	}
-	// A cursor of one view is not one of the other, which ranks otherwise.
+	// A cursor without discover is not one with it, which ranks otherwise.
 	f.deny = nil
 	_, page := pick(t, s, "?q=pay&limit=1")
 	if page.NextCursor == "" {
 		t.Fatal("no cursor")
 	}
-	if code, _ := suggest(t, s, "?q=pay&limit=1&view=discover&cursor="+page.NextCursor); code != 400 {
-		t.Errorf("a cursor of view=read taken by view=discover: %d", code)
+	if code, _ := suggest(t, s, "?q=pay&limit=1&discover=true&cursor="+page.NextCursor); code != 400 {
+		t.Errorf("a cursor of discover=false taken by discover=true: %d", code)
 	}
 }
 
@@ -327,5 +327,29 @@ func TestQueryDiscoverByName(t *testing.T) {
 	rec := query(s, "tok", `{"selector":{"kinds":["component"],"namespaces":["default"],"names":["c-secret"]},"discover":true}`)
 	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"limited":true`) || !strings.Contains(rec.Body.String(), `"c-secret"`) {
 		t.Errorf("%d %s", rec.Code, rec.Body)
+	}
+}
+
+// queryEntities with rows gives each item the entity picker's own row for
+// it, readable and limited alike, so a picker of another plugin shows it as
+// the catalog's does; without rows there is none.
+func TestQueryRowsAreThePickers(t *testing.T) {
+	s, _ := discoverServer(t)
+	_, want := suggest(t, s, "?kind=component&discover=true")
+	rec := query(s, "tok", `{"selector":{"kinds":["component"]},"discover":true,"rows":true}`)
+	var a struct{ Items []map[string]any }
+	if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &a) != nil || len(a.Items) != len(want) || len(want) != 2 {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+	for i, it := range a.Items {
+		got, _ := json.Marshal(it["row"])
+		w, _ := json.Marshal(want[i])
+		if string(got) != string(w) {
+			t.Errorf("row %d\n%s\nthe picker's\n%s", i, got, w)
+		}
+	}
+	rec = query(s, "tok", `{"selector":{"kinds":["component"]}}`)
+	if strings.Contains(rec.Body.String(), `"row"`) {
+		t.Errorf("a row without rows: %s", rec.Body)
 	}
 }

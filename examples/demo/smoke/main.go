@@ -695,6 +695,7 @@ func dependentFields(u *user, admin bool) {
 			Value    string `json:"value"`
 			Missing  bool   `json:"missing"`
 			Disabled string `json:"disabled"`
+			Href     string `json:"href"`
 			Detail   []struct {
 				Label string `json:"label"`
 				Value string `json:"value"`
@@ -720,8 +721,10 @@ func dependentFields(u *user, admin bool) {
 					owner = d.Value
 				}
 			}
-			if owner != dev {
-				fail(u, http.MethodGet, field, fmt.Sprintf("with the team %s, SERVICE offers %s, owned by %q", dev, it.Value, owner))
+			// The row is the catalog's: the owner named as the user sees it,
+			// the dev group's title, and the entity's page.
+			if owner != "Dev" || !strings.HasPrefix(it.Href, "/catalog/component/") {
+				fail(u, http.MethodGet, field, fmt.Sprintf("with the team %s, SERVICE offers %s, owned by %q, page %q", dev, it.Value, owner, it.Href))
 			}
 		}
 	}

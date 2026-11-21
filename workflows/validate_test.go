@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/entitymatch"
 	"strings"
 	"testing"
 
@@ -59,7 +60,7 @@ func TestValidate(t *testing.T) {
 		"unlisted": `"fields": {"A": {"entity": {"kinds": ["component"]}, "requires": "workflow.field.use"}}`,
 		"no entity": `"fields": {"A": {"entity": {"kinds": ["component"]}, "where": {"systems": ["{spec.system}"], "names": ["{name}-*", "{values.B}"]}}, "B": {"entity": {"kinds": ["component"]}}},
 			"prefill": {"A": "{name}"}`,
-		"tab cannot tell": `"targets": [{"kinds": ["component"], "owners": ["me"]}, {"kinds": ["component"], "not": [{"tiers": ["production"]}]}, {"kinds": ["component"], "problems": "none"}, {"kinds": ["policy"]}]`,
+		"catalog tells": `"targets": [{"kinds": ["component"], "owners": ["me"]}, {"kinds": ["component"], "not": [{"tiers": ["production"]}]}, {"kinds": ["component"], "problems": "none"}, {"kinds": ["component"], "filter": "tier(entity) == 'production'"}, {"kinds": ["policy"]}]`,
 	})
 	want := map[string][]string{
 		"fields": {
@@ -75,11 +76,10 @@ func TestValidate(t *testing.T) {
 			"error spec.fields.A.where: reads {name}, {spec.system} of the entity the run is for, but the Workflow has no spec.targets",
 			"warning spec.prefill: fills the form from the entity the run is for, but the Workflow has no spec.targets",
 		},
-		"tab cannot tell": {
-			"error spec.targets[0]: me, my-groups and a filter that reads user need a user, and the tab has none to look at; the entry selects no entity",
-			"error spec.targets[1]: tiers cannot be told by the tab",
-			"error spec.targets[2]: problems cannot be told by the tab",
-			`error spec.targets[3]: kinds[0]: "policy" is not a built-in kind`,
+		// The catalog tells me, tiers, problems and filters: only the kind
+		// the tab never takes as written is wrong.
+		"catalog tells": {
+			`error spec.targets[4]: kinds[0]: "policy" is not a built-in kind`,
 		},
 	}
 	for name, ws := range want {
@@ -137,7 +137,8 @@ func TestValidateLimits(t *testing.T) {
 }
 
 // The Workflow's problems name exactly the targets the tab takes as
-// selecting nothing, though the entity has all they ask of its own fields.
+// selecting nothing, though the entity has all they ask of its own fields
+// and the catalog says yes to all it is asked.
 func TestValidateTargetsTieTab(t *testing.T) {
 	svc := &target{entitytemplate.Entity{APIVersion: "kigumi/v1", Kind: "Component", Spec: map[string]any{"type": "service"}}}
 	pol := &target{entitytemplate.Entity{APIVersion: "rbac.kigumi/v1", Kind: "Policy"}}
@@ -163,8 +164,8 @@ func TestValidateTargetsTieTab(t *testing.T) {
 			t.Fatal(err)
 		}
 		ps := validateWorkflow(&e, func() map[string]bool { return nil })
-		if reported := len(ps) > 0; reported == e.appliesTo(tt.t) {
-			t.Errorf("%s: problems %v, but the tab takes it: %v", tt.entry, ps, e.appliesTo(tt.t))
+		if reported := len(ps) > 0; reported == e.appliesTo(tt.t, yes{}) {
+			t.Errorf("%s: problems %v, but the tab takes it: %v", tt.entry, ps, e.appliesTo(tt.t, yes{}))
 		}
 	}
 }
@@ -202,3 +203,8 @@ func TestValidateFieldsTieParse(t *testing.T) {
 		}
 	}
 }
+
+// yes is a catalog that takes every entry it is asked about.
+type yes struct{}
+
+func (yes) takes(entitymatch.Match) bool { return true }

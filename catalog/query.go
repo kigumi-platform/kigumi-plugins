@@ -302,11 +302,12 @@ func (s *server) handleQuery(w http.ResponseWriter, r *http.Request) {
 		Cursor   string          `json:"cursor"`
 		Starred  bool            `json:"starred"`
 		Discover bool            `json:"discover"`
+		Rows     bool            `json:"rows"`
 	}
 	dec := json.NewDecoder(bytes.NewReader(body))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&req); err != nil || dec.More() {
-		msg := "the request body is not an object with selector, q, limit, cursor, starred and discover"
+		msg := "the request body is not an object with selector, q, limit, cursor, starred, discover and rows"
 		if err != nil {
 			msg += ": " + err.Error()
 		}
@@ -353,19 +354,34 @@ func (s *server) handleQuery(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	items := make([]any, len(page))
+	var counts problemCounts
+	if req.Rows {
+		counts = s.problemCounts(x)
+	}
+	prefix := mountPrefix(r)
 	for i, f := range page {
+		var item map[string]any
 		if !f.rs.can(f.e) {
 			// Only what finding shows, as the list's Limited row.
 			st := stub(f.e)
 			st.Metadata.Labels, st.Metadata.Annotations, st.Metadata.Tags = map[string]string{}, map[string]string{}, []string{}
-			items[i] = limitedEntity{st, true}
-			continue
+			item = asMap(st)
+			item["limited"] = true
+			if req.Rows {
+				item["row"] = limitedSuggestion(x, f, prefix)
+			}
+		} else {
+			item = asMap(f.rs.redact(x, f.e))
+			if f.starred {
+				item["starred"] = true
+			}
+			if req.Rows {
+				// The entity picker's row, so a picker of another plugin shows
+				// it exactly as the catalog's does.
+				item["row"] = suggestion(x, f, prefix, counts)
+			}
 		}
-		e := f.rs.redact(x, f.e)
-		items[i] = e
-		if f.starred {
-			items[i] = starredEntity{e, true}
-		}
+		items[i] = item
 	}
 	out := map[string]any{"items": items, "complete": x.complete}
 	if next != "" {
@@ -375,17 +391,15 @@ func (s *server) handleQuery(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
-// starredEntity is an entity of a query's answer marked starred.
-type starredEntity struct {
-	*Entity
-	Starred bool `json:"starred"`
-}
-
-// limitedEntity is an entity the user may only find, asked for with
-// discover: its stub, marked limited.
-type limitedEntity struct {
-	*Entity
-	Limited bool `json:"limited"`
+// asMap is e as its JSON object, to add an answer's marks to; numbers
+// stay as written.
+func asMap(e *Entity) map[string]any {
+	b, _ := json.Marshal(e)
+	dec := json.NewDecoder(bytes.NewReader(b))
+	dec.UseNumber()
+	var m map[string]any
+	dec.Decode(&m)
+	return m
 }
 
 // userStars is the stars of the user the identity token says, none (but not

@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"cmp"
+	"context"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -11,8 +12,10 @@ import (
 	"slices"
 	"strings"
 
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/entitymatch"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/entitytemplate"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/workflowfields"
 )
 
 // A Workflow can name the entities it is for in spec.targets, and fill form
@@ -40,10 +43,17 @@ func matches(m *entitymatch.Match, t *target) bool {
 	return m.Matches(t.ForMatch())
 }
 
+// asker answers whether a target entry that needs the catalog, one with
+// tiers, problems, me, my-groups or a filter, takes the entity: catalogAsker.
+type asker interface {
+	takes(m entitymatch.Match) bool
+}
+
 // appliesTo says e names t in spec.targets. A Workflow that does not, or
 // whose targets cannot be read, is for no entity: one team's mistake should
-// not take the list from everyone.
-func (e *entity) appliesTo(t *target) bool {
+// not take the list from everyone. An entry the tab cannot tell alone is
+// asked of the catalog (ask), only once its kinds take t.
+func (e *entity) appliesTo(t *target, ask asker) bool {
 	var targets []json.RawMessage
 	if json.Unmarshal(e.Spec.Targets, &targets) != nil {
 		return false
@@ -52,16 +62,61 @@ func (e *entity) appliesTo(t *target) bool {
 	// misspelt key, selects nothing, rather than more than its author meant.
 	return slices.ContainsFunc(targets, func(raw json.RawMessage) bool {
 		m, err := readTarget(raw)
-		return err == nil && matches(&m, t)
+		switch {
+		case err != nil:
+			return false
+		case m.Asks() == "" && !m.HasFilter():
+			return matches(&m, t)
+		}
+		kinds := entitymatch.Match{Kinds: m.Kinds}
+		return matches(&kinds, t) && ask != nil && ask.takes(m)
 	})
 }
 
+// catalogAsker asks the catalog, as the user, whether a target entry takes
+// t, for the entries the tab cannot tell alone: the catalog knows tiers,
+// problems and who me and my-groups are, and applies the whole entry, as
+// the engine's fields are applied (workflowfields' Find). Each entry is
+// asked once a request. One the catalog cannot answer takes nothing.
+type catalogAsker struct {
+	ctx      context.Context
+	cat      workflowfields.Querier
+	identity string
+	t        *target
+	answers  map[string]bool
+}
+
+// askerFor is the catalogAsker of a request about t, for the user identity
+// is; nil when there is no target.
+func (s *server) askerFor(ctx context.Context, identity string, t *target) asker {
+	if t == nil {
+		return nil
+	}
+	return &catalogAsker{ctx: ctx, cat: &catalog.Client{Core: s.core, Token: s.coreToken, HTTP: s.client}, identity: identity, t: t}
+}
+
+func (a *catalogAsker) takes(m entitymatch.Match) bool {
+	key, _ := json.Marshal(m)
+	if ok, done := a.answers[string(key)]; done {
+		return ok
+	}
+	_, ok, err := workflowfields.Field{}.Find(a.ctx, a.cat, a.identity, strings.ToLower(a.t.ref()), m)
+	if err != nil {
+		slog.WarnContext(a.ctx, "cannot ask the catalog whether a workflow is for an entity", "entity", a.t.ref(), "err", err)
+		ok = false
+	}
+	if a.answers == nil {
+		a.answers = map[string]bool{}
+	}
+	a.answers[string(key)] = ok
+	return ok
+}
+
 // readTarget reads one entry of spec.targets strictly: a key a selector
-// does not have is an error, not dropped, as is what Check refuses, a kind
-// the tab never takes as written (CheckKindRefs) and what the tab cannot
-// tell, which has no user, tier or problems to look at. The tab and the
-// Workflow's problems both read entries with it, so an entry the page
-// reports is one that selects nothing.
+// does not have is an error, not dropped, as is what CheckWithFilter
+// refuses and a kind the tab never takes as written (CheckKindRefs). The
+// tab and the Workflow's problems both read entries with it, so an entry
+// the page reports is one that selects nothing.
 func readTarget(raw json.RawMessage) (entitymatch.Match, error) {
 	var m entitymatch.Match
 	dec := json.NewDecoder(bytes.NewReader(raw))
@@ -69,16 +124,8 @@ func readTarget(raw json.RawMessage) (entitymatch.Match, error) {
 	if err := dec.Decode(&m); err != nil {
 		return entitymatch.Match{}, errors.New(strings.TrimPrefix(err.Error(), "json: "))
 	}
-	if err := cmp.Or(m.Check(), m.CheckKindRefs()); err != nil {
+	if err := cmp.Or(m.CheckWithFilter(), m.CheckKindRefs()); err != nil {
 		return m, err
-	}
-	switch m.Asks() {
-	case "user":
-		return m, errors.New("me, my-groups and a filter that reads user need a user, and the tab has none to look at")
-	case "tiers":
-		return m, errors.New("tiers cannot be told by the tab")
-	case "problems":
-		return m, errors.New("problems cannot be told by the tab")
 	}
 	return m, nil
 }

@@ -1,7 +1,6 @@
 package main
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -361,7 +360,7 @@ func (s *server) handleSuggest(w http.ResponseWriter, r *http.Request) {
 		picker.WriteAnswer(w, ans)
 		return
 	}
-	page, err := c.cat.QueryEntities(r.Context(), c.identity, catalog.Select{Selector: c.sel, Q: req.Q, Limit: req.Limit, Cursor: req.Cursor, Starred: true, Discover: c.field.Discover})
+	page, err := c.cat.QueryEntities(r.Context(), c.identity, catalog.Select{Selector: c.sel, Q: req.Q, Limit: req.Limit, Cursor: req.Cursor, Starred: true, Discover: c.field.Discover, Rows: true})
 	if e := (*catalog.Error)(nil); errors.As(err, &e) && e.Status == http.StatusBadRequest && strings.Contains(e.Code, "cursor") {
 		writeError(w, http.StatusBadRequest, "bad_param", "cursor is not one this picker gave for this search")
 		return
@@ -372,7 +371,7 @@ func (s *server) handleSuggest(w http.ResponseWriter, r *http.Request) {
 	}
 	items := make([]map[string]any, 0, len(page.Items))
 	for _, raw := range page.Items[:min(len(page.Items), req.Limit)] {
-		if it, ok := suggestion(raw); ok {
+		if it, ok := rowOf(raw); ok {
 			items = append(items, it)
 		}
 	}
@@ -422,27 +421,24 @@ func (s *server) handleLookup(w http.ResponseWriter, r *http.Request) {
 		var raw json.RawMessage
 		taken := false
 		if !c.waits() {
-			if raw, taken, err = one.Find(r.Context(), c.cat, c.identity, refs[0], c.sel); err != nil {
+			if raw, taken, err = one.FindRow(r.Context(), c.cat, c.identity, refs[0], c.sel); err != nil {
 				unavailable(w, r, err)
 				return
 			}
 		}
 		if !taken {
-			e, err := c.cat.Read(r.Context(), refs[0], c.identity)
-			if errors.Is(err, catalog.ErrNotFound) {
-				continue
-			}
-			if err != nil {
+			// Named by any selector: the entity as the user sees it.
+			if raw, taken, err = one.FindRow(r.Context(), c.cat, c.identity, refs[0], entitymatch.Match{}); err != nil {
 				unavailable(w, r, err)
 				return
 			}
-			if it, ok := suggestion(e.AsUser); ok {
+			if it, ok := rowOf(raw); taken && ok {
 				it["disabled"] = picker.NotOffered
 				items[i] = it
 			}
 			continue
 		}
-		if it, ok := suggestion(raw); ok {
+		if it, ok := rowOf(raw); ok {
 			items[i] = it
 			found = append(found, it)
 		}
@@ -451,90 +447,19 @@ func (s *server) handleLookup(w http.ResponseWriter, r *http.Request) {
 	picker.WriteAnswer(w, map[string]any{"items": items})
 }
 
-// suggestion is the picker's answer for an entity as the catalog gave it for
-// the user: its full ref, named by its profile's display name, title or
-// name, its kind as the group, its lifecycle as a badge, and what it is
-// related to as detail, and starred when the catalog lists it first as one
-// the user starred; limited when the user may only find it, of which the
-// catalog gives only what finding shows, so the row has no more. The
-// catalog's JSON has neither the entity's tier
-// nor its problems, so the row has no badge for the tier and no count, and
-// it has no link: the plugin does not know where the catalog's pages are.
-func suggestion(raw json.RawMessage) (map[string]any, bool) {
-	ref, ok := workflowfields.EntityRef(raw)
-	if !ok {
-		return nil, false
-	}
+// rowOf is the picker's answer for an entity as the catalog gave it for the
+// user: the row its entity picker shows for it (queryEntities rows), so a
+// field's rows are the catalog's, with its tier, problems, page, related
+// entities named as the user may see them, and starred or limited.
+func rowOf(raw json.RawMessage) (map[string]any, bool) {
 	var e struct {
-		APIVersion string `json:"apiVersion"`
-		Kind       string `json:"kind"`
-		Metadata   struct {
-			Name        string `json:"name"`
-			Title       string `json:"title"`
-			Description string `json:"description"`
-		} `json:"metadata"`
-		Spec struct {
-			Lifecycle string `json:"lifecycle"`
-			Profile   struct {
-				DisplayName string `json:"displayName"`
-			} `json:"profile"`
-		} `json:"spec"`
-		Relations []struct {
-			Type      string `json:"type"`
-			TargetRef string `json:"targetRef"`
-		} `json:"relations"`
-		Starred bool `json:"starred"`
-		Limited bool `json:"limited"`
+		Row map[string]any `json:"row"`
 	}
-	if json.Unmarshal(raw, &e) != nil {
+	if json.Unmarshal(raw, &e) != nil || e.Row == nil {
 		return nil, false
 	}
-	label := cmp.Or(e.Spec.Profile.DisplayName, e.Metadata.Title, e.Metadata.Name)
-	group := e.Kind
-	if _, g, ok := strings.Cut(entitymatch.KindRef(e.APIVersion, e.Kind), "."); ok {
-		group += " (" + g + ")"
+	if v, _ := e.Row["value"].(string); v == "" {
+		return nil, false
 	}
-	out := map[string]any{"value": ref, "label": truncate(label, 128), "group": truncate(group, 64)}
-	if label != ref {
-		out["description"] = truncate(ref, 256)
-	}
-	if l := e.Spec.Lifecycle; l != "" {
-		tone := map[string]string{"production": "ok", "experimental": "warn", "deprecated": "danger"}[strings.ToLower(l)]
-		out["badges"] = []map[string]string{{"label": truncate(l, 32), "tone": cmp.Or(tone, "neutral")}}
-	}
-	var detail []map[string]string
-	add := func(label, value string) {
-		if value != "" {
-			detail = append(detail, map[string]string{"label": label, "value": truncate(value, 256)})
-		}
-	}
-	related := func(typ, prefix string) string {
-		for _, rel := range e.Relations {
-			if rel.Type == typ && strings.HasPrefix(rel.TargetRef, prefix) {
-				return rel.TargetRef
-			}
-		}
-		return ""
-	}
-	add("Owner", related("ownedBy", ""))
-	add("System", related("partOf", "system:"))
-	add("Environment", related("inEnvironment", "environment:"))
-	add("Description", e.Metadata.Description)
-	if len(detail) > 0 {
-		out["detail"] = detail
-	}
-	if e.Starred {
-		out["starred"] = true
-	}
-	if e.Limited {
-		out["limited"] = true
-	}
-	return out, true
-}
-
-func truncate(s string, n int) string {
-	if r := []rune(s); len(r) > n {
-		return string(r[:n-1]) + "…"
-	}
-	return s
+	return e.Row, true
 }

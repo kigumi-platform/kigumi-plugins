@@ -77,11 +77,13 @@ func TestFieldPickerListing(t *testing.T) {
 
 // Suggestions are the catalog's answer to the field's own selector, for the
 // user, with q, the limit and the cursor handed on, and their starred
-// entities first, marked as the catalog marks them.
+// entities first; each row is the one the catalog gives (rows), as it is.
 func TestFieldPickerSuggest(t *testing.T) {
 	wd := pickerWorld(t)
+	row := `{"value": "group:default/admins", "label": "Admins", "group": "Group", "href": "/catalog/group/default/admins", "badges": [{"label": "tier: production", "tone": "info"}], "problems": 2}`
+	admins := `{"row": ` + row + `, ` + strings.TrimPrefix(strings.TrimSpace(wd.entities["group/default/admins"]), "{")
 	starred := `{"starred": true, ` + strings.TrimPrefix(strings.TrimSpace(wd.entities["webhook.notify.kigumi/default/ops"]), "{")
-	wd.queryAns = `{"items": [` + wd.entities["group/default/admins"] + `, ` + starred + `], "nextCursor": "c2", "complete": true}`
+	wd.queryAns = `{"items": [` + admins + `, ` + starred + `], "nextCursor": "c2", "complete": true}`
 	rec := askPicker(wd, "/field", url.Values{"workflow": {"workflow:default/new-service"}, "field": {"TEAM"}, "q": {"adm"}, "limit": {"5"}, "cursor": {"c1"}, "target": {"component:default/receipts"}})
 	if rec.Code != 200 {
 		t.Fatalf("%d %s", rec.Code, rec.Body)
@@ -89,7 +91,7 @@ func TestFieldPickerSuggest(t *testing.T) {
 	if len(wd.queried) != 1 {
 		t.Fatalf("queried %v", wd.queried)
 	}
-	want := `{"cursor":"c1","limit":5,"q":"adm","selector":{"kinds":["group"],"not":[{"names":["legacy-*"]}],"problems":"no-errors","relations":[{"targets":["me"],"type":"hasMember"}],"tiers":["production"]},"starred":true}`
+	want := `{"cursor":"c1","limit":5,"q":"adm","rows":true,"selector":{"kinds":["group"],"not":[{"names":["legacy-*"]}],"problems":"no-errors","relations":[{"targets":["me"],"type":"hasMember"}],"tiers":["production"]},"starred":true}`
 	if got, _ := json.Marshal(wd.queried[0]); string(got) != want {
 		t.Errorf("the catalog was asked\n%s\nwant the field's selector, as written:\n%s", got, want)
 	}
@@ -98,10 +100,12 @@ func TestFieldPickerSuggest(t *testing.T) {
 		t.Fatalf("%s", rec.Body)
 	}
 	a, _ := json.Marshal(items[0])
-	if want := `{"badges":[{"label":"production","tone":"ok"}],"description":"group:default/admins","detail":[{"label":"Owner","value":"group:default/platform"},{"label":"System","value":"system:default/core"},{"label":"Description","value":"Who runs it"}],"group":"Group","label":"Admins","value":"group:default/admins"}`; string(a) != want {
-		t.Errorf("row %s\nwant %s", a, want)
+	var w map[string]any
+	json.Unmarshal([]byte(row), &w)
+	if b, _ := json.Marshal(w); string(a) != string(b) {
+		t.Errorf("row %s\nwant the catalog's %s", a, b)
 	}
-	if items[1]["value"] != "webhook.notify.kigumi:default/ops" || items[1]["label"] != "Ops hook" || items[1]["group"] != "Webhook (notify.kigumi)" || items[1]["starred"] != true {
+	if items[1]["value"] != "webhook.notify.kigumi:default/ops" || items[1]["starred"] != true {
 		t.Errorf("row %v", items[1])
 	}
 	var all struct{ NextCursor string }
@@ -114,7 +118,7 @@ func TestFieldPickerSuggest(t *testing.T) {
 	// field asked for is the one whose selector is used.
 	wd.queried, wd.queryAns = nil, `{"items": [], "complete": true}`
 	rec = askPicker(wd, "/field", url.Values{"workflow": {"workflow:default/new-service"}, "field": {"ENV"}})
-	if got, _ := json.Marshal(wd.queried[0]); rec.Code != 200 || string(got) != `{"limit":10,"selector":{"kinds":["environment"]},"starred":true}` {
+	if got, _ := json.Marshal(wd.queried[0]); rec.Code != 200 || string(got) != `{"limit":10,"rows":true,"selector":{"kinds":["environment"]},"starred":true}` {
 		t.Errorf("%d %s: %s", rec.Code, rec.Body, got)
 	}
 }
@@ -190,8 +194,8 @@ func TestFieldPickerSuggestErrors(t *testing.T) {
 	}
 }
 
-// A page never chooses what a field offers: the field picker takes no view
-// parameter. Only a field that says discover asks the catalog for what the
+// A page never chooses what a field offers: the field picker takes no
+// discover parameter. Only a field that says discover asks the catalog for what the
 // user may only find, and shows those rows as the catalog gives them,
 // limited, with only what finding shows; a field without it never asks.
 func TestFieldPickerDiscover(t *testing.T) {
@@ -203,23 +207,24 @@ func TestFieldPickerDiscover(t *testing.T) {
 	}
 	json.Unmarshal(rec.Body.Bytes(), &listing)
 	for _, p := range listing.Items[0].Params {
-		if p.Name == "view" {
-			t.Error("the field picker declares view")
+		if p.Name == "discover" {
+			t.Error("the field picker declares discover")
 		}
 	}
 	for _, path := range []string{"/field", "/field/values"} {
-		for _, view := range []string{"discover", "read"} {
-			params := url.Values{"workflow": {"workflow:default/new-service"}, "field": {"TEAM"}, "view": {view}, "value": {"group:default/admins"}}
+		for _, v := range []string{"true", "false"} {
+			params := url.Values{"workflow": {"workflow:default/new-service"}, "field": {"TEAM"}, "discover": {v}, "value": {"group:default/admins"}}
 			if path == "/field" {
 				params.Del("value")
 			}
 			wd.queried = nil
 			if rec := askPicker(wd, path, params); rec.Code != 400 || !strings.Contains(rec.Body.String(), "bad_param") || len(wd.queried) != 0 {
-				t.Errorf("%s view=%s: %d %s (queried %v)", path, view, rec.Code, rec.Body, wd.queried)
+				t.Errorf("%s discover=%s: %d %s (queried %v)", path, v, rec.Code, rec.Body, wd.queried)
 			}
 		}
 	}
-	limited := `{"apiVersion": "kigumi/v1", "kind": "Component", "metadata": {"name": "vault", "namespace": "default", "title": "Vault"}, "spec": {"owner": "group:default/sec"}, "relations": [{"type": "ownedBy", "targetRef": "group:default/sec"}], "limited": true}`
+	limited := `{"apiVersion": "kigumi/v1", "kind": "Component", "metadata": {"name": "vault", "namespace": "default", "title": "Vault"}, "spec": {"owner": "group:default/sec"}, "relations": [{"type": "ownedBy", "targetRef": "group:default/sec"}], "limited": true,
+		"row": {"value": "component:default/vault", "label": "Vault", "group": "Component", "limited": true, "detail": [{"label": "Owner", "value": "sec"}]}}`
 	wd.queryAns = `{"items": [` + limited + `], "complete": true}`
 	for field, discover := range map[string]bool{"TEAM": false, "REPO": true} {
 		wd.queried = nil
@@ -228,14 +233,14 @@ func TestFieldPickerDiscover(t *testing.T) {
 			t.Errorf("%s: the catalog was asked %v", field, wd.queried)
 		}
 		for k := range wd.queried[0] {
-			if !slices.Contains([]string{"selector", "q", "limit", "starred", "discover"}, k) {
+			if !slices.Contains([]string{"selector", "q", "limit", "starred", "discover", "rows"}, k) {
 				t.Errorf("%s: the catalog was asked %s", field, k)
 			}
 		}
 		if field == "REPO" {
 			items := decodeItems(t, rec)
 			got, _ := json.Marshal(items)
-			want := `[{"description":"component:default/vault","detail":[{"label":"Owner","value":"group:default/sec"}],"group":"Component","label":"Vault","limited":true,"value":"component:default/vault"}]`
+			want := `[{"detail":[{"label":"Owner","value":"sec"}],"group":"Component","label":"Vault","limited":true,"value":"component:default/vault"}]`
 			if string(got) != want {
 				t.Errorf("limited row\n%s\nwant\n%s", got, want)
 			}
@@ -250,8 +255,9 @@ func TestFieldPickerDiscover(t *testing.T) {
 	for f := range reflect.TypeFor[catalog.Select]().Fields() {
 		fields = append(fields, f.Name)
 	}
-	// starred only orders what the user may read; discover is the field's.
-	if !slices.Equal(fields, []string{"Selector", "Q", "Limit", "Cursor", "Starred", "Discover"}) {
+	// starred only orders what the user may read; discover is the field's;
+	// rows asks only how the catalog shows what it answers.
+	if !slices.Equal(fields, []string{"Selector", "Q", "Limit", "Cursor", "Starred", "Discover", "Rows"}) {
 		t.Errorf("catalog.Select has %v: a field the picker could hand on needs this test's thought", fields)
 	}
 }
@@ -273,7 +279,7 @@ func TestFieldPickerWorkflowNotReadable(t *testing.T) {
 // ref is missing alike.
 func TestFieldPickerLookup(t *testing.T) {
 	wd := pickerWorld(t)
-	wd.queryAns = `{"items": [` + wd.entities["group/default/admins"] + `], "complete": true}`
+	wd.queryAns = `{"items": [` + wd.entities["group/default/admins"] + `, ` + wd.entities["environment/default/prod"] + `], "complete": true}`
 	params := func(values ...string) url.Values {
 		return url.Values{"workflow": {"workflow:default/new-service"}, "field": {"TEAM"}, "value": values}
 	}
@@ -285,7 +291,7 @@ func TestFieldPickerLookup(t *testing.T) {
 	if len(items) != 5 {
 		t.Fatalf("%s", rec.Body)
 	}
-	if items[0]["value"] != "group:default/admins" || items[0]["label"] != "Admins" || items[0]["missing"] != nil {
+	if items[0]["value"] != "group:default/admins" || items[0]["label"] != "admins" || items[0]["missing"] != nil {
 		t.Errorf("named: %v", items[0])
 	}
 	// What the user may not read looks like what is not there.
@@ -562,7 +568,9 @@ func TestFieldPickerWhere(t *testing.T) {
 	if len(items) != 2 || items[0]["label"] != "pay" || items[0]["missing"] != nil || items[1]["missing"] != true {
 		t.Errorf("lookup: %v", items)
 	}
-	if len(wd.queried) != 2 {
+	// Once each with the field's selector, and once more for gone, which
+	// it does not take, by any selector, to name it if the user may read it.
+	if len(wd.queried) != 3 {
 		t.Fatalf("lookup asked the catalog %d times", len(wd.queried))
 	}
 	wantWhere, _, _ := fs["SERVICE"].Selector(&tgt, map[string]string{"TEAM": "group:default/dev"})
@@ -576,7 +584,14 @@ func TestFieldPickerWhere(t *testing.T) {
 		t.Errorf("not selected: %v", items)
 	}
 	wd.queried = nil
-	if items := lookup("target", target); items[0]["missing"] != true || len(wd.queried) != 0 {
+	// While it waits, its selector is never asked: only whether the user
+	// may read each value, to name it.
+	items = lookup("target", target)
+	asksSelector := slices.ContainsFunc(wd.queried, func(q map[string]any) bool {
+		sel, _ := q["selector"].(map[string]any)
+		return len(sel) != 2 || sel["names"] == nil || sel["namespaces"] == nil
+	})
+	if items[0]["missing"] != true || asksSelector {
 		t.Errorf("waiting: %v %v", items, wd.queried)
 	}
 }

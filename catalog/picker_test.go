@@ -76,29 +76,22 @@ func TestPickerList(t *testing.T) {
 			t.Errorf("parameter %q: not a name picker.v1 allows", p.Name)
 		}
 	}
-	// requires and view are not the selector's: one asks a permission of
-	// each suggestion, the other says which entities are offered. The
-	// listing names each view the picker takes, and the picker takes each.
-	for _, own := range []string{"requires", "view"} {
+	// requires and discover are not the selector's: one asks a permission of
+	// each suggestion, the other says which entities are offered.
+	for _, own := range []string{"requires", "discover"} {
 		if multiple, ok := declared[own]; !ok || multiple {
 			t.Errorf("%s: declared %v, multiple %v", own, ok, multiple)
 		}
 		delete(declared, own)
 	}
-	if len(described["view"]) > 256 {
-		t.Errorf("the view parameter's description is longer than picker.v1 allows: %q", described["view"])
+	if len(described["discover"]) > 256 {
+		t.Errorf("the discover parameter's description is longer than picker.v1 allows: %q", described["discover"])
 	}
 	s1, _ := authzServer(t, pickerFixture, "")
-	for _, v := range pickerViews {
-		if !strings.Contains(described["view"], v.name+", "+v.description) {
-			t.Errorf("the listing does not describe view=%s: %q", v.name, described["view"])
+	for q, want := range map[string]int{"?discover=true": 200, "?discover=false": 200, "?discover=yes": 400} {
+		if code, _ := suggest(t, s1, q); code != want {
+			t.Errorf("%s: %d, want %d", q, code, want)
 		}
-		if code, _ := suggest(t, s1, "?view="+v.name); code != 200 {
-			t.Errorf("view=%s: %d", v.name, code)
-		}
-	}
-	if code, _ := suggest(t, s1, "?view=everything"); code != 400 {
-		t.Errorf("a view the listing does not name: %d", code)
 	}
 	// Every parameter the selector's query form has is declared, with
 	// multiple where a comma separates values.

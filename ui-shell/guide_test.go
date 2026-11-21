@@ -70,7 +70,7 @@ func entityParams() []string {
 	}
 	// requires and view are the picker's own, not the selector's: a
 	// permission each suggestion is checked for, and which entities it offers.
-	out := []string{"requires", "view"}
+	out := []string{"requires", "discover"}
 	for name := range m.Params() {
 		out = append(out, name)
 	}

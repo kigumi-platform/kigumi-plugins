@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
-	"slices"
 	"strconv"
 	"strings"
 
@@ -26,19 +25,12 @@ const (
 	pickerBatch = 100
 	// requiresParam names a permission the user must hold on each entity.
 	requiresParam = "requires"
-	// viewParam says which entities are offered: pickerViews.
-	viewParam    = "view"
-	viewDiscover = "discover"
+	// discoverParam, true, also offers the entities the user may only find,
+	// for a field that only names an entity, such as an owner, as a
+	// Workflow field's discover does. Never with requires, which asks a
+	// permission of the entity in full.
+	discoverParam = "discover"
 )
-
-// pickerViews are the values of the view parameter, the default first: the
-// entities the user may read, or also those they may only find, for a field
-// that only names an entity, such as an owner. Never with requires, which
-// asks a permission of the entity in full.
-var pickerViews = []struct{ name, description string }{
-	{"read", "the entities you may read, the default"},
-	{viewDiscover, "also those you may only find, by kind, namespace, name, owner and name or title, marked limited; not with requires"},
-}
 
 // permissionRE is permission.v1's pattern for a permission name.
 var permissionRE = regexp.MustCompile(`^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)+$`)
@@ -79,11 +71,7 @@ func (s *server) handlePickers(w http.ResponseWriter, r *http.Request) {
 		params = append(params, item)
 	}
 	params = append(params, map[string]any{"name": requiresParam, "description": "A permission the user must hold on each entity, such as workflow.field.use; one they do not hold it on is listed, disabled"})
-	views := make([]string, len(pickerViews))
-	for i, v := range pickerViews {
-		views[i] = v.name + ", " + v.description
-	}
-	params = append(params, map[string]any{"name": viewParam, "description": "Which entities: " + strings.Join(views, "; or ")})
+	params = append(params, map[string]any{"name": discoverParam, "description": "true also offers the entities you may only find, by kind, namespace, name, owner and name or title, marked limited; not with requires"})
 	item := map[string]any{
 		"id": entityPicker, "label": "Catalog entity",
 		"description": "Entities in the catalog that you may read, by name, title, description or profile",
@@ -100,7 +88,7 @@ func (s *server) handlePickers(w http.ResponseWriter, r *http.Request) {
 func pickerSelector(q url.Values) (entitymatch.Match, string) {
 	q = maps.Clone(q)
 	delete(q, requiresParam) // not part of the selector; see pickerRequires
-	delete(q, viewParam)     // nor this; see pickerView
+	delete(q, discoverParam) // nor this; see pickerDiscover
 	for name := range q {
 		switch name {
 		case "q", "limit", "cursor":
@@ -138,26 +126,22 @@ func pickerRequires(q url.Values) (string, string) {
 	return vs[0], ""
 }
 
-// pickerView reads the entity picker's view parameter: whether it also
-// offers entities the user may only find. It returns a message for a value
-// that is not one of pickerViews, more than one, and discover with requires,
-// which needs the entity in full.
-func pickerView(q url.Values) (bool, string) {
-	vs := q[viewParam]
+// pickerDiscover reads the entity picker's discover parameter: whether it
+// also offers entities the user may only find. It returns a message for a
+// value that is not true or false, more than one, and discover with
+// requires, which needs the entity in full.
+func pickerDiscover(q url.Values) (bool, string) {
+	vs := q[discoverParam]
 	if len(vs) == 0 {
 		return false, ""
 	}
-	names := make([]string, len(pickerViews))
-	for i, v := range pickerViews {
-		names[i] = v.name
-	}
 	switch {
-	case len(vs) > 1 || !slices.Contains(names, vs[0]):
-		return false, viewParam + " must be one of " + strings.Join(names, ", ")
-	case vs[0] == viewDiscover && len(q[requiresParam]) > 0:
-		return false, viewParam + "=" + viewDiscover + " cannot go with " + requiresParam + ", which needs entities the user may read"
+	case len(vs) > 1 || vs[0] != "true" && vs[0] != "false":
+		return false, discoverParam + " must be true or false"
+	case vs[0] == "true" && len(q[requiresParam]) > 0:
+		return false, discoverParam + "=true cannot go with " + requiresParam + ", which needs entities the user may read"
 	}
-	return vs[0] == viewDiscover, ""
+	return vs[0] == "true", ""
 }
 
 // useReasons checks, as the user and in one batch, the permission requires on
@@ -186,7 +170,7 @@ func (s *server) useReasons(ctx context.Context, identity, requires string, es [
 
 // handleSuggest serves picker.v1 suggestions: entities matching q and the
 // picker's parameters that the user may read, best first, a page at a time,
-// the user's starred ones first (see search); with view=discover, also those
+// the user's starred ones first (see search); with discover=true, also those
 // they may only find, as limited rows.
 func (s *server) handleSuggest(w http.ResponseWriter, r *http.Request) {
 	if r.PathValue("id") != entityPicker {
@@ -216,7 +200,7 @@ func (s *server) handleSuggest(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "bad_param", msg)
 		return
 	}
-	discover, msg := pickerView(req.Params)
+	discover, msg := pickerDiscover(req.Params)
 	if msg != "" {
 		writeError(w, http.StatusBadRequest, "bad_param", msg)
 		return
@@ -264,7 +248,7 @@ func (s *server) handleSuggest(w http.ResponseWriter, r *http.Request) {
 // picker's parameters leave out is named, disabled as not offered, so a kept
 // value keeps its name but is not picked again; with requires, one they may
 // read but not use is named, disabled, so a value they kept shows why it
-// will be refused. With view=discover, one they may only find is named as
+// will be refused. With discover=true, one they may only find is named as
 // its limited row, disabled when suggest would not find it.
 func (s *server) handleLookup(w http.ResponseWriter, r *http.Request) {
 	if r.PathValue("id") != entityPicker {
@@ -294,7 +278,7 @@ func (s *server) handleLookup(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "bad_param", msg)
 		return
 	}
-	discover, msg := pickerView(req.Params)
+	discover, msg := pickerDiscover(req.Params)
 	if msg != "" {
 		writeError(w, http.StatusBadRequest, "bad_param", msg)
 		return

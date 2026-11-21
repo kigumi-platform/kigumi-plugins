@@ -1,9 +1,11 @@
 package main
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"io"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/workflowfields"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -37,11 +39,13 @@ type world struct {
 	// ("403" is one the user may not read); the plugin's own read, without
 	// an identity, gets the same, and may read any entity. queried is what queryEntities was asked,
 	// each with its identity, and queryAns, when set, its answer.
-	fields    string
-	entities  map[string]string
-	queried   []map[string]any
-	queryAns  string
-	queryCode int
+	fields   string
+	entities map[string]string
+	queried  []map[string]any
+	queryAns string
+	// targetedDef, when set, is the targeted Workflow instead of targetedEntity.
+	targetedDef string
+	queryCode   int
 	// permission.v1: denyUse are the refs workflow.field.use is refused on,
 	// permDown has it fail, and permitted is every batch of checks it was
 	// asked, as it was sent.
@@ -80,7 +84,7 @@ func newWorld(t *testing.T) *world {
 			if wd.queryCode != 0 {
 				w.WriteHeader(wd.queryCode)
 			}
-			w.Write([]byte(wd.queryAns))
+			w.Write(withRows(t, narrowed([]byte(wd.queryAns), b["selector"]), b["rows"] == true))
 		case r.URL.Path == "/_kigumi/cap/catalog.v1/entities":
 			if r.URL.Query().Get("kind") != "Workflow" {
 				t.Errorf("kind %q", r.URL.Query().Get("kind"))
@@ -93,7 +97,7 @@ func newWorld(t *testing.T) *world {
 			// One per page, so a listing must read them all.
 			items := []string{workflowEntity, `{"metadata": {"name": "another", "namespace": "ops"}, "spec": {}}`}
 			if wd.targeted {
-				items = append(items, targetedEntity)
+				items = append(items, cmp.Or(wd.targetedDef, targetedEntity))
 			}
 			offset, _ := strconv.Atoi(r.URL.Query().Get("offset"))
 			page := items[min(offset, len(items)):min(offset+1, len(items))]
@@ -436,7 +440,7 @@ func TestBadTargets(t *testing.T) {
 	var e entity
 	json.Unmarshal([]byte(`{"spec": {"targets": "all", "prefill": 1}}`), &e)
 	x := &target{entitytemplate.Entity{Kind: "Component"}}
-	if e.appliesTo(x) || len(e.prefill(x)) != 0 {
+	if e.appliesTo(x, nil) || len(e.prefill(x)) != 0 {
 		t.Error("read")
 	}
 }
@@ -518,7 +522,7 @@ func TestTargetsNot(t *testing.T) {
 	} {
 		var e entity
 		json.Unmarshal([]byte(`{"spec": {"targets": `+targets+`}}`), &e)
-		if got := [2]bool{e.appliesTo(svc), e.appliesTo(lib)}; got != want {
+		if got := [2]bool{e.appliesTo(svc, nil), e.appliesTo(lib, nil)}; got != want {
 			t.Errorf("%s: %v, want %v", targets, got, want)
 		}
 	}
@@ -665,5 +669,120 @@ func TestEntityFields(t *testing.T) {
 	wd.fields = `{"ENV": {"entity": {}}}`
 	if rec := wd.call("GET", apiPath+"/default/new-service", "", ""); rec.Code != 422 || !strings.Contains(rec.Body.String(), "bad_workflow") {
 		t.Errorf("bad fields: %d %s", rec.Code, rec.Body)
+	}
+}
+
+// withRows is a queryEntities answer with, when rows were asked for, each
+// item's row as a catalog would give it, which the field picker shows as
+// it is: the entity's ref, its name and, for a limited one, that it is.
+func withRows(t *testing.T, ans []byte, rows bool) []byte {
+	var page map[string]any
+	if !rows || json.Unmarshal(ans, &page) != nil {
+		return ans
+	}
+	items, _ := page["items"].([]any)
+	for _, it := range items {
+		e, _ := it.(map[string]any)
+		if e == nil || e["row"] != nil {
+			continue
+		}
+		raw, _ := json.Marshal(e)
+		ref, ok := workflowfields.EntityRef(raw)
+		if !ok {
+			continue
+		}
+		md, _ := e["metadata"].(map[string]any)
+		row := map[string]any{"value": ref, "label": md["name"]}
+		for _, mark := range []string{"limited", "starred"} {
+			if e[mark] == true {
+				row[mark] = true
+			}
+		}
+		e["row"] = row
+	}
+	out, err := json.Marshal(page)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+// narrowed is a queryEntities answer to a question about one value (a
+// selector with names) narrowed by its kinds, names and namespaces, written
+// out (no patterns), as a catalog would.
+func narrowed(ans []byte, selector any) []byte {
+	sel, _ := selector.(map[string]any)
+	var page map[string]any
+	if sel == nil || sel["names"] == nil || json.Unmarshal(ans, &page) != nil {
+		return ans
+	}
+	has := func(key, v string) bool {
+		list, ok := sel[key].([]any)
+		if !ok {
+			return true
+		}
+		for _, x := range list {
+			if s, _ := x.(string); strings.EqualFold(s, v) {
+				return true
+			}
+		}
+		return false
+	}
+	items, _ := page["items"].([]any)
+	kept := []any{}
+	for _, it := range items {
+		raw, _ := json.Marshal(it)
+		ref, ok := workflowfields.EntityRef(raw)
+		if !ok {
+			continue
+		}
+		kind, rest, _ := strings.Cut(ref, ":")
+		ns, name, _ := strings.Cut(rest, "/")
+		if has("kinds", kind) && has("namespaces", ns) && has("names", name) {
+			kept = append(kept, it)
+		}
+	}
+	page["items"] = kept
+	out, _ := json.Marshal(page)
+	return out
+}
+
+// An entry the tab cannot tell alone, with tiers, problems, me, my-groups or
+// a filter, is asked of the catalog as the user, pinned to the entity, once a
+// request and only when its kinds take the entity; one the catalog cannot
+// answer takes nothing.
+func TestEntityListTargetsAskTheCatalog(t *testing.T) {
+	wd := newWorld(t)
+	wd.targeted = true
+	wd.targetedDef = `{"metadata": {"name": "restart", "namespace": "ops"}, "spec": {"type": "operations", "engine": "workflow-dagu",
+		"targets": [{"kinds": ["component"], "tiers": ["production"]}, {"kinds": ["resource"], "owners": ["me"]}]}}`
+	if err := wd.s.applyConfig([]byte(tabConfig)); err != nil {
+		t.Fatal(err)
+	}
+	listed := func() int {
+		t.Helper()
+		wd.queried = nil
+		var ans struct{ Items []listItem }
+		rec := wd.call("GET", apiPath+"?entity=component:default/receipts", "", "")
+		if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &ans) != nil {
+			t.Fatalf("%d %s", rec.Code, rec.Body)
+		}
+		return len(ans.Items)
+	}
+	wd.queryAns = `{"items": [` + serviceEntity + `], "complete": true}`
+	if n := listed(); n != 1 {
+		t.Errorf("the catalog takes it: %d listed", n)
+	}
+	want := `[{"limit":100,"selector":{"kinds":["component"],"names":["receipts"],"namespaces":["default"],"tiers":["production"]}}]`
+	if got, _ := json.Marshal(wd.queried); string(got) != want {
+		t.Errorf("asked\n%s\nwant\n%s", got, want)
+	}
+	wd.queryAns = `{"items": [], "complete": true}`
+	if n := listed(); n != 0 {
+		t.Errorf("the catalog does not take it: %d listed", n)
+	}
+	wd.queryCode, wd.queryAns = http.StatusServiceUnavailable, `{"error": {"code": "provider_unavailable", "message": "down"}}`
+	if n := listed(); n != 0 {
+		t.Errorf("the catalog cannot answer: %d listed", n)
 	}
 }

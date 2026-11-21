@@ -226,14 +226,14 @@ Only the engine's check is the check. A picker only shows what the user may do; 
 
 ## Entities the user may only find
 
-In a closed catalog a user may find entities they may not read (`catalog.entity.discover`): the catalog's list shows them as Limited rows, with their name, title and owner. A field that only names an entity, such as an owner, can offer them too, with the `entity` picker's `view="discover"`:
+In a closed catalog a user may find entities they may not read (`catalog.entity.discover`): the catalog's list shows them as Limited rows, with their name, title and owner. A field that only names an entity, such as an owner, can offer them too, with the `entity` picker's `discover="true"`, as a Workflow field's `discover: true` does:
 
 <!-- test: ui-shell -->
 ```html
-<kigumi-picker source="catalog/entity" kind="group" view="discover"><input name="owner"></kigumi-picker>
+<kigumi-picker source="catalog/entity" kind="group" discover="true"><input name="owner"></kigumi-picker>
 ```
 
-Such a row is what the Limited row shows, marked `limited`, and the element tags it "Limited"; it is found only as the list finds it, by `kind`, `namespace`, `name` and `owner` and what is typed in its name or title, so a field narrowed by anything else offers only what the user may read. Use it only where the server that takes the value accepts a ref the user may only find. A page never sets it on a Workflow's entity field: `workflows/field` has no view. The Workflow's author does, with the field's `discover` (see [workflows](../workflows/README.md#entities-the-user-may-only-find)), and the engine then takes such a value through the same question. `view="discover"` with `requires` is refused, as is a field with both.
+Such a row is what the Limited row shows, marked `limited`, and the element tags it "Limited"; it is found only as the list finds it, by `kind`, `namespace`, `name` and `owner` and what is typed in its name or title, so a field narrowed by anything else offers only what the user may read. Use it only where the server that takes the value accepts a ref the user may only find. A page never sets it on a Workflow's entity field: `workflows/field` takes no `discover`. The Workflow's author does, with the field's `discover` (see [workflows](../workflows/README.md#entities-the-user-may-only-find)), and the engine then takes such a value through the same question. `discover="true"` with `requires` is refused, as is a field with both.
 
 ## Fields that depend on others
 
@@ -652,6 +652,6 @@ An extension of the catalog's entity pages runs in a sandboxed frame, with no or
 - `lookup` answers `missing` alike for a value that does not exist and one the user may not see, so it never tells a user that something they cannot see exists.
 - A picker only suggests. Whoever takes the value checks it again as the user: an engine resolves a Workflow's entity fields when the run starts (`workflowfields.Resolve`, and `Find` for one value), asking the catalog about each with the field's selector narrowed to that entity, so a value is taken exactly when the picker offered it, and one the user may not read or the selector does not select refuses the run.
 - `requires` is checked twice, with one question: the picker marks a row it lists `disabled` for the user (`Field.Check` of `sdk/go/workflowfields` builds the question for the workflows picker and the engine alike), and the engine asks again for each value as the user, before the run starts and when it is retried or run again, which is the check that holds. Neither says why a value was denied.
-- `view="discover"` offers an entity the user may only find exactly as the catalog's list finds and shows it, never more. The server that takes such a ref checks it as it checks any other; a field with `requires`, which needs the entity in full, never offers it, and a Workflow's field only when its author says `discover`.
+- `discover="true"` offers an entity the user may only find exactly as the catalog's list finds and shows it, never more. The server that takes such a ref checks it as it checks any other; a field with `requires`, which needs the entity in full, never offers it, and a Workflow's field only when its author says `discover`.
 - A frame gets from the page only `picker.v1` GETs, and the named pickers list, made as the user.
 - Nothing is filtered in the browser that the server has not: a page's own filtering of suggestions is for looks, never for trust.
