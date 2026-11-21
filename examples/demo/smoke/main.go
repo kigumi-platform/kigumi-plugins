@@ -638,6 +638,7 @@ func browse(u *user, admin bool) {
 		}
 	}
 	u.get(field+fieldQuery("SERVICE"), http.StatusNotFound) // not an entity field
+	dependentFields(u)
 	u.get(field+"?workflow="+q("workflow:default/nope")+"&field=ENVIRONMENT", http.StatusNotFound)
 	// The endpoint the form used before the picker is gone.
 	u.get("/api/workflows/workflows/default/restart-service/fields/ENVIRONMENT/options", http.StatusNotFound)
@@ -653,6 +654,70 @@ func browse(u *user, admin bool) {
 	u.get("/api/workflows/runs/"+engine+"/bad%20id?entity="+q("component:default/receipts"), http.StatusBadRequest)
 	u.get("/api/catalog-api-docs/summary?ref=" + q("api:default/payments-api"))
 	u.get("/api/catalog-api-docs/summary?ref="+q("api:default/nope"), http.StatusNotFound)
+}
+
+// dependentFields checks restart-team-service, whose SERVICE field takes only
+// the components its TEAM owns (spec.fields.SERVICE.where): the field picker
+// offers nothing, with a notice, until a team is given, then only that team's
+// components; lookup names a component of another team missing; and starting
+// the workflow with one is refused for the field. As the picker and the
+// engine fill the same where in, they cannot disagree.
+func dependentFields(u *user) {
+	const (
+		field = "/api/_cap/picker.v1@workflows/pickers/field"
+		dev   = "group:default/dev"
+		other = "component:default/ledger" // owned by admins, not dev
+	)
+	base := "?workflow=" + q("workflow:default/restart-team-service") + "&field=SERVICE"
+	type offered struct {
+		Items []struct {
+			Value   string `json:"value"`
+			Missing bool   `json:"missing"`
+			Detail  []struct {
+				Label string `json:"label"`
+				Value string `json:"value"`
+			} `json:"detail"`
+		} `json:"items"`
+		Notice string `json:"notice"`
+	}
+	// Until a team is given nothing is offered, and the notice says why.
+	var none offered
+	if u.getJSON(field+base+"&limit=50&values="+q("TEAM="), &none) && (len(none.Items) != 0 || none.Notice == "") {
+		fail(u, http.MethodGet, field, fmt.Sprintf("with no team, SERVICE offers %d components and the notice %q, want none and a notice", len(none.Items), none.Notice))
+	}
+	// With a team, only what it owns.
+	var mine offered
+	if u.getJSON(field+base+"&limit=50&values="+q("TEAM="+dev), &mine) {
+		if len(mine.Items) == 0 || mine.Notice != "" {
+			fail(u, http.MethodGet, field, fmt.Sprintf("with the team %s, SERVICE offers %d components and the notice %q, want some and no notice", dev, len(mine.Items), mine.Notice))
+		}
+		for _, it := range mine.Items {
+			owner := ""
+			for _, d := range it.Detail {
+				if d.Label == "Owner" {
+					owner = d.Value
+				}
+			}
+			if owner != dev {
+				fail(u, http.MethodGet, field, fmt.Sprintf("with the team %s, SERVICE offers %s, owned by %q", dev, it.Value, owner))
+			}
+		}
+	}
+	// A component of another team is not named, as it is not offered.
+	var named offered
+	if u.getJSON(field+"/values"+base+"&values="+q("TEAM="+dev)+"&value="+q(other), &named) && (len(named.Items) != 1 || !named.Items[0].Missing) {
+		fail(u, http.MethodGet, field+"/values", fmt.Sprintf("%s, owned by another team, is named for the team %s: %+v", other, dev, named.Items))
+	}
+	// A bad pair of values is the caller's mistake.
+	u.get(field+base+"&values=TEAM", http.StatusBadRequest)
+	// Starting the workflow fills the same where in: a component the team
+	// does not own is refused for SERVICE, and so is one with no team.
+	path := "/api/workflows/workflows/default/restart-team-service/runs"
+	for _, values := range []map[string]string{{"TEAM": dev, "SERVICE": other}, {"SERVICE": "payments"}} {
+		if b := u.postJSON(path, map[string]any{"id": runID(), "values": values}, http.StatusUnprocessableEntity); b != nil && !strings.Contains(string(b), `"SERVICE"`) {
+			fail(u, http.MethodPost, path, fmt.Sprintf("%v is not refused for the SERVICE field: %s", values, b))
+		}
+	}
 }
 
 // pickers checks the catalog's entity picker (picker.v1, as the browser

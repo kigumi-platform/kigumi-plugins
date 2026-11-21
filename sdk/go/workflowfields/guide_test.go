@@ -1,10 +1,12 @@
 package workflowfields
 
 import (
+	"reflect"
 	"testing"
 
 	"gopkg.in/yaml.v3"
 
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/entitytemplate"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/internal/guide"
 	catalogspec "kigumi.sadman.xyz/kigumi/spec/catalog"
 )
@@ -98,5 +100,57 @@ func TestGuideRequires(t *testing.T) {
 	}
 	if len(fields) != 2 || fields["ENVIRONMENT"].Requires != "workflow.field.use" || fields["NOTIFY"].Requires != "" {
 		t.Errorf("the fields are %+v", fields)
+	}
+}
+
+// The Workflow the guide shows for where is a valid Workflow of the catalog's
+// contract, and the package reads it as the guide says: SERVICE depends on
+// TEAM, and filled in for a system and a team it selects that team's services
+// of that system; with no team it waits.
+func TestGuideWhere(t *testing.T) {
+	blocks, err := guide.Read(guidePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var mine []guide.Block
+	for _, b := range guide.For(blocks, "sdk/go/workflowfields") {
+		if b.Arg == "where" {
+			mine = append(mine, b)
+		}
+	}
+	if len(mine) != 1 || mine[0].Lang != "yaml" {
+		t.Fatalf("%d blocks marked where, want the one yaml", len(mine))
+	}
+	var doc map[string]any
+	if err := yaml.Unmarshal([]byte(mine[0].Text), &doc); err != nil {
+		t.Fatal(err)
+	}
+	set, err := catalogspec.NewKindSet()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sch, err := set.Compile()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if probs := sch.Validate(doc); len(probs) > 0 {
+		t.Errorf("not a valid Workflow: %v", probs)
+	}
+	fields, err := Parse(doc["spec"].(map[string]any))
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := fields["SERVICE"]
+	if len(fields) != 2 || fields["TEAM"].Where != nil || !reflect.DeepEqual(svc.DependsOn(), []string{"TEAM"}) {
+		t.Fatalf("the fields are %+v", fields)
+	}
+	sys := &entitytemplate.Entity{Kind: "System"}
+	sys.Metadata.Name = "billing"
+	m, waiting, err := svc.Selector(sys, map[string]string{"TEAM": "group:default/dev"})
+	if err != nil || len(waiting) > 0 || !reflect.DeepEqual(m.Owners, []string{"group:default/dev"}) || !reflect.DeepEqual(m.Systems, []string{"billing"}) || !reflect.DeepEqual(m.Kinds, []string{"component"}) {
+		t.Errorf("filled: %+v %v %v", m, waiting, err)
+	}
+	if _, waiting, _ := svc.Selector(sys, nil); !reflect.DeepEqual(waiting, []string{"TEAM"}) {
+		t.Errorf("no team waits on %v", waiting)
 	}
 }

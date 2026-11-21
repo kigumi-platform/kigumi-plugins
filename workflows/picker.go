@@ -13,6 +13,7 @@ import (
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/authz"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/entitymatch"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/entitytemplate"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/picker"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/workflowfields"
 )
@@ -28,6 +29,13 @@ import (
 // user, with the question the engine asks of a value (workflowfields.Field's
 // Check): a row they may not use is listed, disabled, so they see it is
 // there. The engine checks again when the run starts.
+//
+// A field may also say where, which depends on the entity the run is for and
+// on what the form gave other fields: the form sends those as values, repeated
+// NAME=value pairs, and the suggestions are the catalog's answer to the
+// selector workflowfields.Field's Selector fills in from them, the one the
+// engine applies too. While it cannot be filled in the picker offers nothing
+// and says what it waits for, as a notice.
 const (
 	pickerCapability = picker.Capability
 	fieldPicker      = "field"
@@ -42,7 +50,8 @@ func (s *server) handlePickers(w http.ResponseWriter, r *http.Request) {
 		"params": []map[string]any{
 			{"name": "workflow", "description": "The Workflow, as a ref such as workflow:default/new-service"},
 			{"name": "field", "description": "The name of the entity field in the Workflow's spec.fields"},
-			{"name": "target", "description": "The entity the form is for, as a ref, when it is for one; a field whose requires is a permission asks it with the target"},
+			{"name": "target", "description": "The entity the form is for, as a ref, when it is for one; a field whose requires is a permission asks it with the target, and one whose where names the entity fills it in from it"},
+			{"name": "values", "description": "What the form has in the fields that the field's where selector takes the value of, as repeated NAME=value pairs, an empty value as NAME=; the other pairs are ignored. A value is the refs picked, comma-separated for a field that takes several"},
 		},
 	}}})
 }
@@ -57,6 +66,42 @@ type pickerCall struct {
 	// and target the question is asked with.
 	az *authz.Client
 	cx workflowfields.Context
+	// sel is the selector the field takes now: its entity selector, with its
+	// where filled in. While waiting says what it cannot be filled in
+	// without (workflowfields.Selector's waitingOn), or selErr why the filled
+	// selector is no selector, the field takes nothing and sel is empty.
+	sel     entitymatch.Match
+	waiting []string
+	selErr  error
+}
+
+// Limits of the values parameter, as many as a Workflow has fields, and as
+// long as the most refs a field takes.
+const (
+	maxPickerValues     = 20
+	maxPickerValueBytes = 4096
+)
+
+// readValues reads the values parameter: NAME=value pairs, each name once.
+func readValues(pairs []string) (map[string]string, error) {
+	if len(pairs) > maxPickerValues {
+		return nil, errors.New("values may have at most " + strconv.Itoa(maxPickerValues) + " pairs")
+	}
+	out := map[string]string{}
+	for _, p := range pairs {
+		name, v, ok := strings.Cut(p, "=")
+		switch {
+		case !ok || name == "":
+			return nil, errors.New("values must be NAME=value pairs, such as TEAM=group:default/dev")
+		case len(name) > 128 || len(v) > maxPickerValueBytes:
+			return nil, errors.New("a value of values is too long")
+		}
+		if _, dup := out[name]; dup {
+			return nil, errors.New("values has " + name + " twice")
+		}
+		out[name] = strings.TrimSpace(v)
+	}
+	return out, nil
 }
 
 // pickerParams are the parameters each picker operation takes besides the
@@ -80,7 +125,7 @@ func (s *server) readPickerCall(w http.ResponseWriter, r *http.Request, op strin
 	q := r.URL.Query()
 	for name := range q {
 		switch name {
-		case "workflow", "field", "target":
+		case "workflow", "field", "target", "values":
 		default:
 			if !contains(pickerParams[op], name) {
 				writeError(w, http.StatusBadRequest, "bad_param", "the picker takes no parameter "+strconv.Quote(name))
@@ -96,6 +141,11 @@ func (s *server) readPickerCall(w http.ResponseWriter, r *http.Request, op strin
 	fieldName := q.Get("field")
 	if fieldName == "" {
 		writeError(w, http.StatusBadRequest, "bad_param", "field is required: the name of an entity field of the workflow")
+		return nil, false
+	}
+	values, err := readValues(q["values"])
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "bad_param", err.Error())
 		return nil, false
 	}
 	if t := q.Get("target"); t != "" {
@@ -127,11 +177,75 @@ func (s *server) readPickerCall(w http.ResponseWriter, r *http.Request, op strin
 		return nil, false
 	}
 	c := &pickerCall{identity: identity, field: f, cat: &catalog.Client{Core: s.core, Token: s.coreToken, HTTP: s.client}, az: &s.authz}
-	if f.Requires != "" && !c.readContext(w, r, "workflow:"+ns+"/"+name, q.Get("target")) {
+	if (f.Requires != "" || f.Where != nil) && !c.readContext(w, r, "workflow:"+ns+"/"+name, q.Get("target")) {
+		return nil, false
+	}
+	if err := c.fill(values); err != nil {
+		slog.WarnContext(r.Context(), "the target is not an entity", "err", err)
+		unavailable(w, r, err)
 		return nil, false
 	}
 	return c, true
 }
+
+// fill sets the selector the field takes, from the target read and the values
+// the form sent, those the field's where selector takes only. Its own selector is
+// used as it is when it has no where.
+func (c *pickerCall) fill(values map[string]string) error {
+	var target *entitytemplate.Entity
+	if len(c.cx.Target) > 0 {
+		target = new(entitytemplate.Entity)
+		if err := json.Unmarshal(c.cx.Target, target); err != nil {
+			return err
+		}
+	}
+	mine := map[string]string{}
+	for _, name := range c.field.DependsOn() {
+		mine[name] = values[name]
+	}
+	c.sel, c.waiting, c.selErr = c.field.Selector(target, mine)
+	return nil
+}
+
+// notice says why the field offers nothing now, as the picker.v1 answer's
+// notice, or "" when it offers what it selects. It names a field as the
+// Workflow does: the form's label is the engine's, which this plugin does not
+// ask here.
+func (c *pickerCall) notice() string {
+	fields := c.waitingFields()
+	var target []string
+	for _, w := range c.waiting {
+		if workflowfields.IsTarget(w) {
+			target = append(target, w)
+		}
+	}
+	switch {
+	case len(fields) > 0:
+		return "Choose " + strings.Join(fields, " and ") + " first"
+	case len(target) > 0 && target[0] == workflowfields.Target:
+		return "Choose the entity this runs for first"
+	case len(target) > 0:
+		return "The entity this runs for has no " + strings.TrimPrefix(target[0], workflowfields.Target+".")
+	case c.selErr != nil:
+		return "Nothing fits what you chose in the other fields"
+	}
+	return ""
+}
+
+// waitingFields are the form fields the field waits for, as the values
+// parameters name them: the page says which to fill first with its labels.
+func (c *pickerCall) waitingFields() []string {
+	var fields []string
+	for _, w := range c.waiting {
+		if !workflowfields.IsTarget(w) {
+			fields = append(fields, w)
+		}
+	}
+	return fields
+}
+
+// waits says whether the field takes nothing for now.
+func (c *pickerCall) waits() bool { return len(c.waiting) > 0 || c.selErr != nil }
 
 // readContext reads, as the user and in full, the Workflow and the target (a
 // ref, "" for none) a requires check is asked with, as the engine does, or
@@ -237,7 +351,15 @@ func (s *server) handleSuggest(w http.ResponseWriter, r *http.Request) {
 		picker.Reject(w, err)
 		return
 	}
-	page, err := c.cat.QueryEntities(r.Context(), c.identity, catalog.Select{Selector: c.field.Match, Q: req.Q, Limit: req.Limit, Cursor: req.Cursor})
+	if c.waits() {
+		ans := map[string]any{"items": []map[string]any{}, "notice": c.notice()}
+		if fields := c.waitingFields(); len(fields) > 0 {
+			ans["waiting"] = fields
+		}
+		picker.WriteAnswer(w, ans)
+		return
+	}
+	page, err := c.cat.QueryEntities(r.Context(), c.identity, catalog.Select{Selector: c.sel, Q: req.Q, Limit: req.Limit, Cursor: req.Cursor})
 	if e := (*catalog.Error)(nil); errors.As(err, &e) && e.Status == http.StatusBadRequest && strings.Contains(e.Code, "cursor") {
 		writeError(w, http.StatusBadRequest, "bad_param", "cursor is not one this picker gave for this search")
 		return
@@ -263,9 +385,11 @@ func (s *server) handleSuggest(w http.ResponseWriter, r *http.Request) {
 // handleLookup serves picker.v1 lookup: what suggest shows for each value,
 // in order, from the entity as the user reads it. A value that is not an
 // entity ref, that does not exist or that the user may not read is missing,
-// all alike. As the contract has it, an entity the field's selector does not
-// select is named all the same: the engine, which asks the catalog about
-// each value, is what refuses it. A value the user may not use for a field
+// all alike. A field with a where also has a value missing that its selector,
+// as it is filled in now, does not select, so a form that kept one the other
+// fields no longer allow knows. Without one, as the contract has it, an
+// entity the field's selector does not select is named all the same: the
+// engine, which asks the catalog about each value, is what refuses it. A value the user may not use for a field
 // with requires is named too, disabled, as in suggest, so a form that kept
 // it shows why it will be refused.
 func (s *server) handleLookup(w http.ResponseWriter, r *http.Request) {
@@ -289,15 +413,30 @@ func (s *server) handleLookup(w http.ResponseWriter, r *http.Request) {
 		if problem != "" || len(refs) != 1 {
 			continue
 		}
-		e, err := c.cat.Read(r.Context(), refs[0], c.identity)
-		if errors.Is(err, catalog.ErrNotFound) {
-			continue
+		var raw json.RawMessage
+		if c.field.Where != nil {
+			if c.waits() {
+				continue
+			}
+			var taken bool
+			if raw, taken, err = one.Find(r.Context(), c.cat, c.identity, refs[0], c.sel); err != nil {
+				unavailable(w, r, err)
+				return
+			} else if !taken {
+				continue
+			}
+		} else {
+			e, err := c.cat.Read(r.Context(), refs[0], c.identity)
+			if errors.Is(err, catalog.ErrNotFound) {
+				continue
+			}
+			if err != nil {
+				unavailable(w, r, err)
+				return
+			}
+			raw = e.AsUser
 		}
-		if err != nil {
-			unavailable(w, r, err)
-			return
-		}
-		if it, ok := suggestion(e.AsUser); ok {
+		if it, ok := suggestion(raw); ok {
 			items[i] = it
 			found = append(found, it)
 		}

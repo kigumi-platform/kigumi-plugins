@@ -91,10 +91,16 @@ type Suggestion struct {
 }
 
 // SuggestPage is the answer to suggest. NextCursor is left out when there
-// are no more; a provider that does not page never sets it.
+// are no more; a provider that does not page never sets it. Notice is a
+// sentence, at most 256 characters, for the caller to show in place of the
+// rows, such as why there are none yet. Waiting names the caller's form
+// fields that must hold a value first, as the values=NAME=value parameters
+// name them, so a form can say so with its own labels.
 type SuggestPage struct {
 	Items      []Suggestion `json:"items"`
 	NextCursor string       `json:"nextCursor,omitempty"`
+	Notice     string       `json:"notice,omitempty"`
+	Waiting    []string     `json:"waiting,omitempty"`
 }
 
 // MarshalJSON answers an empty list as [], never null.

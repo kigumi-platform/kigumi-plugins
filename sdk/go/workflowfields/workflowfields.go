@@ -24,6 +24,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
@@ -31,6 +32,7 @@ import (
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/authz"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/entitymatch"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/entitytemplate"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/glob"
 )
 
@@ -61,6 +63,9 @@ type Field struct {
 	// Requires is the permission the user must hold on each entity they pick,
 	// or "" for none.
 	Requires string
+	// Where is what narrows Match for each run, nil for none. Selector
+	// merges the two, so use that, not Match, to select entities.
+	Where *Where
 }
 
 // Parse reads a Workflow's spec.fields. An error says what is wrong with
@@ -75,10 +80,11 @@ func Parse(spec map[string]any) (map[string]Field, error) {
 		return nil, err
 	}
 	var in map[string]struct {
-		Entity   *entitymatch.Match `json:"entity"`
-		Multiple bool               `json:"multiple"`
-		MaxItems int                `json:"maxItems"`
-		Requires string             `json:"requires"`
+		Entity   *entitymatch.Match         `json:"entity"`
+		Multiple bool                       `json:"multiple"`
+		MaxItems int                        `json:"maxItems"`
+		Requires string                     `json:"requires"`
+		Where    map[string]json.RawMessage `json:"where"`
 	}
 	dec := json.NewDecoder(bytes.NewReader(b))
 	dec.DisallowUnknownFields()
@@ -87,6 +93,12 @@ func Parse(spec map[string]any) (map[string]Field, error) {
 	}
 	if len(in) > maxFields {
 		return nil, fmt.Errorf("spec.fields: at most %d", maxFields)
+	}
+	var rawEntities map[string]struct {
+		Entity map[string]json.RawMessage `json:"entity"`
+	}
+	if err := json.Unmarshal(b, &rawEntities); err != nil {
+		return nil, fmt.Errorf("spec.fields: %v", err)
 	}
 	out := make(map[string]Field, len(in))
 	for name, f := range in {
@@ -118,7 +130,19 @@ func Parse(spec map[string]any) (map[string]Field, error) {
 				max = DefaultMaxItems
 			}
 		}
-		out[name] = Field{Name: name, Match: *f.Entity, Multiple: f.Multiple, MaxItems: max, Requires: f.Requires}
+		field := Field{Name: name, Match: *f.Entity, Multiple: f.Multiple, MaxItems: max, Requires: f.Requires}
+		if f.Where != nil {
+			if field.Where, err = parseWhere(f.Where, rawEntities[name].Entity); err == nil {
+				err = field.Where.sampleSelectors(field.Match)
+			}
+			if err != nil {
+				return nil, fmt.Errorf("%s.%v", where, err)
+			}
+		}
+		out[name] = field
+	}
+	if _, err := Order(out); err != nil {
+		return nil, fmt.Errorf("spec.fields: %v", err)
 	}
 	return out, nil
 }
@@ -168,6 +192,48 @@ func (f Field) normalize(s string) (string, bool) {
 		return "", false
 	}
 	return kind + ":" + ns + "/" + s, true
+}
+
+// Order is the names of the fields in the order to resolve them: a field
+// after each entity field its where selector takes a value of ({values.X}), the
+// others by name. A field that depends on itself, or fields that depend on
+// each other in a circle, are an error that names the circle, such as
+// "SERVICE -> TEAM -> SERVICE depend on each other".
+func Order(fields map[string]Field) ([]string, error) {
+	names := make([]string, 0, len(fields))
+	for name := range fields {
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	var out, path []string
+	done := map[string]bool{}
+	var visit func(name string) error
+	visit = func(name string) error {
+		if i := slices.Index(path, name); i >= 0 {
+			return fmt.Errorf("where goes in a circle, %s: a field cannot depend on itself, or on a field that depends on it", strings.Join(append(path[i:], name), " -> "))
+		}
+		if done[name] {
+			return nil
+		}
+		path = append(path, name)
+		for _, dep := range fields[name].DependsOn() {
+			if _, ok := fields[dep]; ok {
+				if err := visit(dep); err != nil {
+					return err
+				}
+			}
+		}
+		path = path[:len(path)-1]
+		done[name] = true
+		out = append(out, name)
+		return nil
+	}
+	for _, name := range names {
+		if err := visit(name); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
 }
 
 // Reader reads an entity for a permission check about a person, as
@@ -258,33 +324,66 @@ func Denied(ref string) string {
 func Resolve(ctx context.Context, fields map[string]Field, values map[string]any, c Catalog, a Authorizer, identity string, cx Context) (*Resolved, map[string]string, error) {
 	out := &Resolved{Values: map[string]string{}, Context: map[string]any{}}
 	problems := map[string]string{}
-	names := make([]string, 0, len(fields))
-	for name := range fields {
-		names = append(names, name)
+	order, err := Order(fields)
+	if err != nil {
+		return nil, nil, err
 	}
-	slices.Sort(names)
+	var target *entitytemplate.Entity
+	if len(cx.Target) > 0 {
+		target = new(entitytemplate.Entity)
+		if err := json.Unmarshal(cx.Target, target); err != nil {
+			return nil, nil, fmt.Errorf("workflowfields: the target is not an entity: %w", err)
+		}
+	}
+	// text is what each field has so far, as a field that depends on it sees
+	// it: an entity field's, once resolved, as its full refs.
+	text := map[string]string{}
+	for name, v := range values {
+		if v != nil {
+			if s, ok := v.(string); ok {
+				text[name] = s
+			} else {
+				text[name] = fmt.Sprint(v)
+			}
+		}
+	}
 	type taken struct {
-		name string
 		refs []string
 		got  []json.RawMessage
 	}
-	var all []taken
+	all := map[string]taken{}
 	var checks []authz.Check
 	type asked struct{ name, ref string } // what each check is about
 	var about []asked
-	for _, name := range names {
+	for _, name := range order {
 		f := fields[name]
 		v := values[name]
 		if v == nil || v == "" {
+			delete(text, name)
 			continue
 		}
 		refs, problem := f.Refs(v)
 		if problem != "" {
 			problems[name] = problem
+			delete(text, name)
 			continue
+		}
+		sel, waiting, err := f.Selector(target, text)
+		switch {
+		case slices.ContainsFunc(f.DependsOn(), func(dep string) bool { _, bad := problems[dep]; return bad }):
+			// The field it depends on is already refused, and says why.
+			delete(text, name)
+			continue
+		case err != nil:
+			problem = "the form's other values leave nothing to take: " + err.Error()
+		case len(waiting) > 0:
+			problem = Waiting(waiting)
 		}
 		var got []json.RawMessage
 		for _, ref := range refs {
+			if problem != "" {
+				break
+			}
 			e, err := c.Read(ctx, ref, identity)
 			if errors.Is(err, catalog.ErrNotFound) {
 				problem = fmt.Sprintf("no entity %s, or you may not read it", ref)
@@ -299,7 +398,7 @@ func Resolve(ctx context.Context, fields map[string]Field, values map[string]any
 			if !ok {
 				return nil, nil, fmt.Errorf("workflowfields: the catalog answered something that is not an entity for %s", ref)
 			}
-			_, taken, err := f.Find(ctx, c, identity, canonical)
+			_, taken, err := f.Find(ctx, c, identity, canonical, sel)
 			if err != nil {
 				return nil, nil, err
 			}
@@ -311,12 +410,14 @@ func Resolve(ctx context.Context, fields map[string]Field, values map[string]any
 		}
 		if problem != "" {
 			problems[name] = problem
+			delete(text, name)
 			continue
 		}
+		text[name] = strings.Join(refs, ",")
 		if len(refs) == 0 {
 			continue
 		}
-		all = append(all, taken{name, refs, got})
+		all[name] = taken{refs, got}
 		if f.Requires != "" {
 			for i, ref := range refs {
 				checks = append(checks, f.Check(ref, got[i], cx))
@@ -338,16 +439,17 @@ func Resolve(ctx context.Context, fields map[string]Field, values map[string]any
 			}
 		}
 	}
-	for _, t := range all {
-		if _, bad := problems[t.name]; bad {
+	for _, name := range slices.Sorted(maps.Keys(fields)) {
+		t, ok := all[name]
+		if _, bad := problems[name]; bad || !ok {
 			continue
 		}
-		f := fields[t.name]
-		out.Values[t.name] = strings.Join(t.refs, ",")
+		f := fields[name]
+		out.Values[name] = strings.Join(t.refs, ",")
 		if f.Multiple {
-			out.Context[t.name] = t.got
+			out.Context[name] = t.got
 		} else {
-			out.Context[t.name] = t.got[0]
+			out.Context[name] = t.got[0]
 		}
 		for i, ref := range t.refs {
 			if !slices.Contains(out.Refs, ref) {
@@ -357,6 +459,28 @@ func Resolve(ctx context.Context, fields map[string]Field, values map[string]any
 		}
 	}
 	return out, problems, nil
+}
+
+// Waiting is the problem to give for a value of a field that waits on
+// others (Selector's waitingOn): which field is empty, or that the run needs
+// an entity.
+func Waiting(waitingOn []string) string {
+	var fields, target []string
+	for _, w := range waitingOn {
+		if IsTarget(w) {
+			target = append(target, w)
+		} else {
+			fields = append(fields, w)
+		}
+	}
+	switch {
+	case len(fields) > 0:
+		return "depends on " + strings.Join(fields, " and ") + ", which is empty"
+	case len(target) > 0 && target[0] == Target:
+		return "needs a target: the entity the run is for"
+	default:
+		return "needs " + strings.TrimPrefix(target[0], Target+".") + " of the entity the run is for"
+	}
 }
 
 // EntityRef is the full lowercase ref of an entity as catalog.v1 answers it,
@@ -369,20 +493,20 @@ func EntityRef(raw json.RawMessage) (string, bool) {
 	return strings.ToLower(entitymatch.KindRef(e.APIVersion, e.Kind) + ":" + cmp.Or(e.Namespace, "default") + "/" + e.Name), true
 }
 
-// Find asks the catalog, as the person identity is, whether the field's
-// selector selects the entity ref names (a full ref, as Refs gives them),
-// and answers the entity as they see it, the same as the picker shows for
-// it. It asks with the field's selector narrowed to the entity's namespace
-// and name, so the catalog applies all of it for that person: me,
+// Find asks the catalog, as the person identity is, whether the selector sel,
+// the field's for the run (Selector), selects the entity ref names (a full
+// ref, as Refs gives them), and answers the entity as they see it, the same
+// as the picker shows for it. It asks with sel narrowed to the entity's
+// namespace and name, so the catalog applies all of it for that person: me,
 // my-groups, tiers, problems, not. ok is false for an entity that is not
 // there, that the person may not read, or that the selector does not
 // select: the three look alike, as they do to a user. The ref's kind is
 // matched as the entity's kind ref (policy.rbac.kigumi) or as its kind alone
 // (policy).
-func (f Field) Find(ctx context.Context, q Querier, identity, ref string) (raw json.RawMessage, ok bool, err error) {
+func (f Field) Find(ctx context.Context, q Querier, identity, ref string, sel entitymatch.Match) (raw json.RawMessage, ok bool, err error) {
 	kind, rest, _ := strings.Cut(ref, ":")
 	ns, name, _ := strings.Cut(rest, "/")
-	m, ok := f.pinned(ns, name)
+	m, ok := pinned(sel, ns, name)
 	if !ok {
 		return nil, false, nil
 	}
@@ -407,13 +531,12 @@ func (f Field) Find(ctx context.Context, q Querier, identity, ref string) (raw j
 // the most catalog.v1 answers at once: at most one in each kind it takes.
 const maxFind = 100
 
-// pinned is the field's selector narrowed to the namespace and name given.
+// pinned is the selector sel narrowed to the namespace and name given.
 // Patterns are globs, so the narrowing is the entity's own namespace and
 // name when some pattern of the field takes them (or it has none), and
 // nothing, false, when none does. Nothing else changes, so what the
 // selector says about kinds, tiers, owners and the rest still holds.
-func (f Field) pinned(ns, name string) (entitymatch.Match, bool) {
-	m := f.Match
+func pinned(m entitymatch.Match, ns, name string) (entitymatch.Match, bool) {
 	var ok bool
 	if m.Namespaces, ok = pin(m.Namespaces, ns); !ok {
 		return m, false

@@ -95,6 +95,8 @@ spec:
 
 The [Pickers guide](../guides/pickers.md#workflow-entity-fields) shows entity fields and the selectors they take.
 
+A field may also have `where`, an entity selector whose strings are templates filled in for each run, from the entity the run is for and from the values of other fields (`owners: ["{values.TEAM}"]`); the [Pickers guide](../guides/pickers.md#fields-that-depend-on-others) has the rules. The form gives such a field's picker `depends` (the names of those fields, in the form's `entity.depends`), and each request carries their values as `values`. While the where cannot be filled in the picker offers nothing and says why in a `notice`, such as "Choose TEAM first" (it names a field as the Workflow does, not by the form's label, which the engine owns). Its lookup uses the same filled selector, so a value no longer offered is missing. A form shows one page at a time, so a field that depends on one from another page gets its value as a hidden control.
+
 The plugin provides the [`picker.v1`](../../kigumi/spec/capabilities/picker.v1/openapi.yml)
 picker `field`, which the form draws as `<kigumi-picker source="workflows/field">` (the
 plugin's name, then `field`). Its parameters:
@@ -103,7 +105,8 @@ plugin's name, then `field`). Its parameters:
 |---|---|
 | `workflow` | The Workflow, as a ref such as `workflow:default/restart-service`. A Workflow the user may not read has no picker (`404 picker_not_found`). |
 | `field` | The entity field's name in `spec.fields`. |
-| `target` | The entity the form is for, as a ref, when it is for one. Checked to be a ref. No selector looks at it; a field with `requires` reads it, as the user and in full, for the check's context, and answers `400 bad_param` for one they may not read. |
+| `values` | Repeated `NAME=value` pairs: what the form has in the fields the field's `where` takes the value of (`NAME=` for an empty one); other names are ignored. At most 20 pairs, each value at most 4096 bytes; a malformed or repeated pair is `400 bad_param`. |
+| `target` | The entity the form is for, as a ref, when it is for one. Checked to be a ref. A field with `where` fills it in from the target; a field with `requires` reads it, as the user and in full, for the check's context, and answers `400 bad_param` for one they may not read. |
 
 `suggest` asks the catalog (`queryEntities`) as the user with the field's
 selector, so the catalog applies all of it, `tiers`, `problems`, `me` and

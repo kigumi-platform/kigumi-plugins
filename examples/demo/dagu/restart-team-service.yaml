@@ -1,0 +1,31 @@
+# Restarts one of a team's services, as far as a demo can. Started from the
+# Workflows page; TEAM and SERVICE are entity fields (the Workflow's
+# spec.fields), and SERVICE only takes what TEAM owns.
+description: Roll a team's service's replicas one at a time
+shell: bash
+params:
+  - name: TEAM
+    type: string
+    title: Team
+    description: The group that owns the service, a full ref once resolved.
+    max_length: 200
+  - name: SERVICE
+    type: string
+    title: Service
+    description: A service of that team, a full ref once resolved.
+    max_length: 200
+  - name: REASON
+    type: string
+    title: Reason
+    description: Kept with the run.
+    max_length: 100
+steps:
+  - name: restart
+    description: Restart each replica
+    script: |
+      echo "restarting ${SERVICE:-nothing} of ${TEAM:-no team}: ${REASON:-no reason given}"
+      for i in 1 2 3; do
+        echo "replica ${i}/3 ready"
+        sleep 0.5
+      done
+      exit 0

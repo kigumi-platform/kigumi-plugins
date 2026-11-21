@@ -2,6 +2,8 @@ package main
 
 import (
 	"encoding/json"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/entitymatch"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/entitytemplate"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/picker"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/workflowfields"
 	"maps"
@@ -62,7 +64,7 @@ func TestFieldPickerListing(t *testing.T) {
 			t.Errorf("parameter %q: not a name picker.v1 allows", p.Name)
 		}
 	}
-	if !reflect.DeepEqual(names, []string{"workflow", "field", "target"}) {
+	if !reflect.DeepEqual(names, []string{"workflow", "field", "target", "values"}) {
 		t.Errorf("params %v", names)
 	}
 	var m struct{ Provides []string }
@@ -368,5 +370,140 @@ func TestManifestDeclaresFieldUse(t *testing.T) {
 		if !strings.Contains(m.Permissions[0].Description, key) {
 			t.Errorf("the description does not name the context key %s: %s", key, m.Permissions[0].Description)
 		}
+	}
+}
+
+// A field whose where takes what the form has in another field and the
+// entity the run is for: the picker offers what the filled selector selects,
+// the selector workflowfields gives, and while it cannot be filled in it
+// offers nothing and says what it waits for.
+func TestFieldPickerWhere(t *testing.T) {
+	wd := pickerWorld(t)
+	wd.fields = `{"TEAM": {"entity": {"kinds": ["group"]}},
+		"SERVICE": {"entity": {"kinds": ["component"], "types": ["service"]}, "where": {"owners": ["{values.TEAM}"], "labels": {"env": "{labels.env}"}}}}`
+	pay := `{"apiVersion": "kigumi/v1", "kind": "Component", "metadata": {"name": "pay"}, "spec": {"type": "service"}}`
+	wd.queryAns = `{"items": [` + pay + `], "complete": true}`
+	const target = "component:default/receipts" // has the label env=prod
+	params := func(kv ...string) url.Values {
+		v := url.Values{"workflow": {"workflow:default/new-service"}, "field": {"SERVICE"}}
+		for i := 0; i < len(kv); i += 2 {
+			v.Add(kv[i], kv[i+1])
+		}
+		return v
+	}
+	var waiting []string
+	notice := func(rec *httptest.ResponseRecorder) (string, []map[string]any) {
+		t.Helper()
+		var out struct {
+			Items   []map[string]any
+			Notice  string
+			Waiting []string
+		}
+		if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &out) != nil || out.Items == nil {
+			t.Fatalf("%d %s", rec.Code, rec.Body)
+		}
+		waiting = out.Waiting
+		return out.Notice, out.Items
+	}
+
+	// Waiting: nothing is offered, nothing is asked of the catalog, and the notice says why.
+	for name, c := range map[string]struct {
+		params url.Values
+		want   string
+	}{
+		"no team":        {params("target", target), "Choose TEAM first"},
+		"empty team":     {params("target", target, "values", "TEAM="), "Choose TEAM first"},
+		"another value":  {params("target", target, "values", "OTHER=x"), "Choose TEAM first"},
+		"no target":      {params("values", "TEAM=group:default/dev"), "Choose the entity this runs for first"},
+		"nothing at all": {params(), "Choose TEAM first"},
+	} {
+		wd.queried = nil
+		rec := askPicker(wd, "/field", c.params)
+		if n, items := notice(rec); n != c.want || len(items) != 0 || len(wd.queried) != 0 {
+			t.Errorf("%s: %q %v, asked %v; want %q", name, n, items, wd.queried, c.want)
+		}
+		// The form fields it waits for are named too, for the page to label.
+		if want := strings.HasPrefix(c.want, "Choose TEAM"); want != slices.Equal(waiting, []string{"TEAM"}) || !want && waiting != nil {
+			t.Errorf("%s: waiting %v", name, waiting)
+		}
+	}
+
+	// Filled: the catalog is asked with exactly what Field.Selector gives.
+	wd.queried = nil
+	rec := askPicker(wd, "/field", params("target", target, "values", "TEAM=group:default/dev,group:default/ops", "values", "OTHER=x"))
+	if n, items := notice(rec); n != "" || len(items) != 1 || items[0]["value"] != "component:default/pay" {
+		t.Fatalf("%q %v", n, items)
+	}
+	var spec map[string]any
+	json.Unmarshal([]byte(`{"fields": `+wd.fields+`}`), &spec)
+	fs, err := workflowfields.Parse(spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var tgt entitytemplate.Entity
+	json.Unmarshal([]byte(serviceEntity), &tgt)
+	want, waiting, err := fs["SERVICE"].Selector(&tgt, map[string]string{"TEAM": "group:default/dev,group:default/ops"})
+	if err != nil || len(waiting) > 0 {
+		t.Fatal(waiting, err)
+	}
+	same := func(got any, want entitymatch.Match) bool {
+		wb, _ := json.Marshal(want)
+		var w any
+		json.Unmarshal(wb, &w)
+		return reflect.DeepEqual(got, w)
+	}
+	got, _ := json.Marshal(wd.queried[0]["selector"])
+	if !same(wd.queried[0]["selector"], want) || !strings.Contains(string(got), `"owners":["group:default/dev","group:default/ops"]`) || !strings.Contains(string(got), `"labels":{"env":"prod"}`) {
+		t.Errorf("the catalog was asked\n%s\nwant what Field.Selector gives\n%+v", got, want)
+	}
+
+	// A value that fills in to a selector that is no selector offers nothing, and says so.
+	wd.queried = nil
+	if n, items := notice(askPicker(wd, "/field", params("target", target, "values", "TEAM=a b"))); n != "Nothing fits what you chose in the other fields" || len(items) != 0 || len(wd.queried) != 0 {
+		t.Errorf("bad value: %q %v %v", n, items, wd.queried)
+	}
+
+	// A field of the form that the where does not take is ignored, not asked about.
+	for name, v := range map[string][]string{
+		"not a pair": {"TEAM"},
+		"no name":    {"=x"},
+		"twice":      {"TEAM=a", "TEAM=b"},
+		"too long":   {"TEAM=" + strings.Repeat("x", maxPickerValueBytes+1)},
+		"too many":   slices.Repeat([]string{"A=1"}, maxPickerValues+1),
+	} {
+		q := params("target", target)
+		q["values"] = v
+		if rec := askPicker(wd, "/field", q); rec.Code != 400 || !strings.Contains(rec.Body.String(), "bad_param") {
+			t.Errorf("%s: %d %s", name, rec.Code, rec.Body)
+		}
+	}
+
+	// Lookup uses the same selector: what it selects is named, what it does not is missing, and
+	// while the field waits every value is.
+	lookup := func(kv ...string) []map[string]any {
+		t.Helper()
+		return decodeItems(t, askPicker(wd, "/field/values", params(append(kv, "value", "component:default/pay", "value", "component:default/gone")...)))
+	}
+	wd.queried = nil
+	items := lookup("target", target, "values", "TEAM=group:default/dev")
+	if len(items) != 2 || items[0]["label"] != "pay" || items[0]["missing"] != nil || items[1]["missing"] != true {
+		t.Errorf("lookup: %v", items)
+	}
+	if len(wd.queried) != 2 {
+		t.Fatalf("lookup asked the catalog %d times", len(wd.queried))
+	}
+	wantWhere, _, _ := fs["SERVICE"].Selector(&tgt, map[string]string{"TEAM": "group:default/dev"})
+	wantWhere.Namespaces, wantWhere.Names = []string{"default"}, []string{"pay"}
+	if !same(wd.queried[0]["selector"], wantWhere) {
+		t.Errorf("lookup asked\n%v\nwant\n%+v", wd.queried[0]["selector"], wantWhere)
+	}
+	// The catalog no longer selects it: missing.
+	wd.queryAns = `{"items": [], "complete": true}`
+	if items := lookup("target", target, "values", "TEAM=group:default/dev"); items[0]["missing"] != true {
+		t.Errorf("not selected: %v", items)
+	}
+	wd.queried = nil
+	if items := lookup("target", target); items[0]["missing"] != true || len(wd.queried) != 0 {
+		t.Errorf("waiting: %v %v", items, wd.queried)
 	}
 }

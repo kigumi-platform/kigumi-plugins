@@ -1304,6 +1304,40 @@ func TestRunActionFieldRequires(t *testing.T) {
 	}
 }
 
+// TestRunActionDependentFields: a retry or rerun fills a field's where selector again
+// with what the run was given, the other fields' values included, so an entity
+// the team no longer owns refuses it.
+func TestRunActionDependentFields(t *testing.T) {
+	rw := newRunWorld(t)
+	for k, v := range map[string]string{
+		"workflow/default/promote": `{"kind": "Workflow", "metadata": {"name": "promote", "namespace": "default"},
+			"spec": {"fields": {"TEAM": {"entity": {"kinds": ["group"]}},
+				"SVC": {"entity": {"kinds": ["component"]}, "where": {"owners": ["{values.TEAM}"], "labels": {"env": "{values.ENV}"}}}}}}`,
+		"group/default/ops": `{"apiVersion": "kigumi/v1", "kind": "Group", "metadata": {"name": "ops", "namespace": "default"}}`,
+		"group/default/dev": `{"apiVersion": "kigumi/v1", "kind": "Group", "metadata": {"name": "dev", "namespace": "default"}}`,
+		"component/default/pay": `{"apiVersion": "kigumi/v1", "kind": "Component", "metadata": {"name": "pay", "namespace": "default", "labels": {"env": "prod"}},
+			"relations": [{"type": "ownedBy", "targetRef": "group:default/ops"}]}`,
+	} {
+		rw.catalog[k] = v
+	}
+	f1 := &rw.d.runs[slices.IndexFunc(rw.d.runs, func(r fakeRun) bool { return r.id == "f1" })]
+	f1.labels = append(slices.Clone(receiptsLabels[:3]), "kigumi-workflow=default/promote")
+	for params, code := range map[string]int{
+		"ENV=prod TEAM=group:default/ops SVC=component:default/pay": 200,
+		"ENV=prod TEAM=group:default/dev SVC=component:default/pay": 409, // dev does not own it
+		"ENV=dev TEAM=group:default/ops SVC=component:default/pay":  409, // wrong env label
+		"TEAM=group:default/ops SVC=component:default/pay":          409, // cannot tell ENV
+	} {
+		rw.d.reads["deploy-receipts/f1"] = `{"dagRunDetails": {"name": "deploy-receipts", "dagRunId": "f1", "params": "` + params + `"}}`
+		for _, action := range []string{"rerun", "retry"} {
+			rw.checks, rw.d.acted = nil, nil
+			if got, body := rw.act("deploy-receipts~f1", actionBody(action)); got != code {
+				t.Errorf("%s %s: %d %s, want %d", params, action, got, body, code)
+			}
+		}
+	}
+}
+
 func TestRunParam(t *testing.T) {
 	for _, c := range []struct {
 		params, name, want string

@@ -816,6 +816,12 @@ kigumi-picker[multiple] {
   cursor: not-allowed;
 }
 
+.k-picker-notice {
+  padding: 0.5rem 0.75rem;
+  color: var(--k-muted);
+  font-size: 0.9rem;
+}
+
 .k-picker-more {
   justify-content: center;
   color: var(--k-primary);

@@ -165,6 +165,14 @@ assert.equal(p.recentsKey("user:default/ana", "source:catalog/entity", new URLSe
   "kigumi.picker.recent:user:default/ana:source:catalog/entity?a=1&kind=User");
 assert.equal(p.fill("At most {n}", { n: 3 }), "At most 3");
 assert.ok(p.ATTRS.includes("allow-custom"));
+assert.ok(p.ATTRS.includes("depends"));
+assert.deepEqual(p.dependNames(" TEAM  ENV TEAM\n"), ["TEAM", "ENV"]);
+assert.deepEqual(p.dependNames(null), []);
+assert.deepEqual(p.dependNames(""), []);
+// A control that is not there is sent as empty, as an empty one is; a value keeps its commas and equal signs.
+assert.deepEqual(p.dependValues(["TEAM", "ENV", "X"], (n) => ({ TEAM: "group:default/a,group:default/b", ENV: "" })[n]), ["TEAM=group:default/a,group:default/b", "ENV=", "X="]);
+assert.deepEqual(p.dependValues([], () => "x"), []);
+assert.deepEqual(p.dependValues(["A"], () => "k=v"), ["A=k=v"]);
 
 // A configured transport is what the picker uses, key by key.
 const asked = [];
@@ -327,5 +335,75 @@ func TestPickerDisabled(t *testing.T) {
 	}
 	if strings.Count(src, "STRINGS.notAllowed") < 2 || !strings.Contains(src, `"aria-disabled": why ? "true" : null`) {
 		t.Error("the chip, the single value's label and the row must all say a disabled value is not allowed")
+	}
+}
+
+// What a picker depends on goes with every request, the suggestions and the
+// lookup alike (recents are looked up, so they too), and not into the key its
+// recents are kept under; a change in one of them re-asks about the chosen
+// values and removes those no longer offered, saying so; a notice is shown in
+// place of rows. The page is not run here, so these are checked in the source.
+func TestPickerDepends(t *testing.T) {
+	b, err := os.ReadFile("web/picker.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := string(b)
+	body := func(start string) string {
+		t.Helper()
+		i := strings.Index(src, start)
+		if i < 0 {
+			t.Fatalf("no %s in web/picker.js", start)
+		}
+		j := strings.Index(src[i:], "\n  }\n")
+		return src[i : i+j]
+	}
+	for _, fn := range []string{"async #lookup(", "async #search("} {
+		if !strings.Contains(body(fn), `.append("values", d)`) || !strings.Contains(body(fn), "of ep.values") {
+			t.Errorf("%s does not send the values of what the picker depends on", fn)
+		}
+	}
+	if !strings.Contains(body("async #endpoint("), "values: this.#dependValues()") {
+		t.Error("#endpoint does not read what the picker depends on")
+	}
+	if strings.Contains(src, "recentsKey(sub, ep.id, ep.params, ") || strings.Contains(src, "recentsKey(sub, ep.id, ep.values") || !strings.Contains(src, "recentsKey(sub, ep.id, ep.params)") {
+		t.Error("recents are kept per the picker's parameters alone, not the values it depends on")
+	}
+	re := body("async #revalidate(")
+	for _, want := range []string{"this.#lookup(chosen)", "it.missing", `typeof it.disabled === "string"`, "this.#dropped(gone)", "this.#search(this.#focusText())"} {
+		if !strings.Contains(re, want) {
+			t.Errorf("#revalidate lacks %s", want)
+		}
+	}
+	dropped := body("  #dropped(")
+	for _, want := range []string{"STRINGS.removedWhy", "this.#commit(true, false)", "this.#fire(false)", `"kigumi:remove"`, "this.#announce("} {
+		if !strings.Contains(dropped, want) {
+			t.Errorf("#dropped lacks %s", want)
+		}
+	}
+	// A picker waiting for fields names them by the page's own labels.
+	wait := body("  #waitingNotice(")
+	for _, want := range []string{"body?.waiting", "own.includes(n)", "STRINGS.chooseFirst", "this.#labelOf(n)"} {
+		if !strings.Contains(wait, want) {
+			t.Errorf("#waitingNotice lacks %s", want)
+		}
+	}
+	if !strings.Contains(src, "this.#waitingNotice(body, ") {
+		t.Error("the suggest answer's waiting is not read")
+	}
+	on := body("  #onDepend = ")
+	if !strings.Contains(on, "DEPENDS_DELAY") || !strings.Contains(on, `getAttribute("depends")`) || !strings.Contains(on, "e.target === this.#input") {
+		t.Errorf("#onDepend: %s", on)
+	}
+	for _, ev := range []string{`"input", this.#onDepend`, `"change", this.#onDepend`} {
+		if strings.Count(src, ev) != 2 { // added once, removed once
+			t.Errorf("%s is not added and removed", ev)
+		}
+	}
+	if !strings.Contains(src, `typeof body?.notice === "string"`) || !strings.Contains(body("  #showNotice("), "this.#announce(notice)") || !strings.Contains(body("  #render() {"), "this.#showNotice(notice)") {
+		t.Error("a suggest answer's notice is not shown in place of the rows and said")
+	}
+	if !strings.Contains(src, `removedWhy: "Removed {label}: no longer offered"`) {
+		t.Error("the removal says no why")
 	}
 }

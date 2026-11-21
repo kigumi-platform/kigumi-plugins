@@ -195,6 +195,8 @@ got, problems, err := workflowfields.Resolve(ctx, fields, values, catalogClient,
 // both in full (see catalog's Read).
 ```
 
+A field with `where` is filled in per run: `field.Selector(target, values)` (target an `*entitytemplate.Entity`, nil for none) gives the merged selector the picker and `Resolve` both use, and what it waits on (`waitingOn`, with `workflowfields.Target` for the run's entity); `Order` and `Parse` refuse fields that depend on each other in a circle, and `Find` takes the selector to ask with. `entitytemplate` gains `Fields`, `Sole` and `ExpandWith`, and `picker.SuggestPage` a `Notice`.
+
 A field with `requires` has every value checked, in one `AllowedBatch` call as the
 user, by `Field.Check`, which the workflows picker asks the same way, so the form and
 the engine ask one question; a denied value is the problem `workflowfields.Denied`.

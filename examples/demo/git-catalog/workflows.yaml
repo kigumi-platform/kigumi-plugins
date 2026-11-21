@@ -48,6 +48,29 @@ spec:
   labels:
     service: "{values.SERVICE}"
 ---
+# SERVICE depends on TEAM: its `where` takes the owners from what the form
+# has in TEAM, so choosing a team offers only that team's services, and
+# changing the team removes a service it does not own from the form. Until a
+# team is chosen the field offers nothing. workflow-dagu fills the same
+# `where` in when the run starts, so a service the team does not own is
+# refused all the same, and when the run is retried.
+apiVersion: kigumi/v1
+kind: Workflow
+metadata:
+  name: restart-team-service
+  title: Restart a team's service
+  description: Choose a team, then one of the services it owns
+spec:
+  type: operations
+  owner: dev
+  engine: workflow-dagu
+  workflow: restart-team-service
+  fields:
+    TEAM: {entity: {kinds: [group]}}
+    SERVICE:
+      entity: {kinds: [component], types: [service]}
+      where: {owners: ["{values.TEAM}"]}
+---
 # Runs on Dagu's schedule too, and fails now and then: dev hears of its
 # failures and recoveries (kigumi/notify-on), and whoever starts it here of
 # how their run ended. Its DAG has no params, so starting it asks nothing.

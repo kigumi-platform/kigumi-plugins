@@ -63,7 +63,7 @@ A template is text with fields in braces, filled in from a catalog entity: `{nam
 | `{spec.<path>}` | a string in its spec, with dots into nested maps: `spec.type`, `spec.profile.email` |
 | `{labels.<key>}` | a label's value |
 | `{annotations.<key>}` | an annotation's value, such as `annotations.kigumi/created-by` |
-| `{values.<field>}` | what the form gave a field, where a template is filled in for a run: workflow-dagu's labels |
+| `{values.<field>}` | what the form gave a field, where a template is filled in for a run: workflow-dagu's labels and a Workflow field's `where` |
 <!-- /fields -->
 
 - A field with no value, or an empty one, leaves the template without a value. What that means is up to where it is used: a label is left out, a prefilled field is left to the user.

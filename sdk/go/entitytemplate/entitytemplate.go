@@ -37,7 +37,7 @@ var Fields = []Field{
 	{Name: "spec.<path>", Means: "a string in its spec, with dots into nested maps: `spec.type`, `spec.profile.email`", group: "spec"},
 	{Name: "labels.<key>", Means: "a label's value", group: "labels"},
 	{Name: "annotations.<key>", Means: "an annotation's value, such as `annotations.kigumi/created-by`", group: "annotations"},
-	{Name: "values.<field>", Means: "what the form gave a field, where a template is filled in for a run: workflow-dagu's labels", group: Values},
+	{Name: "values.<field>", Means: "what the form gave a field, where a template is filled in for a run: workflow-dagu's labels and a Workflow field's `where`", group: Values},
 }
 
 const maxTemplate = 1000
@@ -157,15 +157,23 @@ func names(extra []string) string {
 func (t *Template) String() string { return t.src }
 
 // Expand fills t in from e and values. ok is false when e has no value, or
-// an empty one, for a field of t.
+// an empty one, for a field of t. A nil e has none for any field but those
+// of values.
 func (t *Template) Expand(e *Entity, values map[string]string) (v string, ok bool) {
+	return t.ExpandWith(func(f string) string { return field(e, values, f) })
+}
+
+// ExpandWith fills t in with what get answers for each field, as written:
+// "name", "spec.type", "values.region". ok is false when get answers "" for
+// a field of t.
+func (t *Template) ExpandWith(get func(field string) string) (v string, ok bool) {
 	var b strings.Builder
 	for _, p := range t.parts {
 		if !p.field {
 			b.WriteString(p.text)
 			continue
 		}
-		s := field(e, values, p.text)
+		s := get(p.text)
 		if s == "" {
 			return "", false
 		}
@@ -174,7 +182,35 @@ func (t *Template) Expand(e *Entity, values map[string]string) (v string, ok boo
 	return b.String(), true
 }
 
+// Fields lists the fields t names, as written ("name", "spec.system",
+// "values.TEAM"), each once, in the order they first appear.
+func (t *Template) Fields() []string {
+	var out []string
+	for _, p := range t.parts {
+		if p.field && !slices.Contains(out, p.text) {
+			out = append(out, p.text)
+		}
+	}
+	return out
+}
+
+// Sole is the field t is made of when it is nothing else, such as "values.TEAM"
+// for "{values.TEAM}", and ok is false for a template with any other text or
+// more than one field.
+func (t *Template) Sole() (field string, ok bool) {
+	if len(t.parts) == 1 && t.parts[0].field {
+		return t.parts[0].text, true
+	}
+	return "", false
+}
+
 func field(e *Entity, values map[string]string, f string) string {
+	if group, key, _ := strings.Cut(f, "."); group == Values {
+		return values[key]
+	}
+	if e == nil {
+		return ""
+	}
 	switch f {
 	case "name":
 		return e.Metadata.Name
@@ -200,8 +236,6 @@ func field(e *Entity, values map[string]string, f string) string {
 		return e.Metadata.Labels[key]
 	case "annotations":
 		return e.Metadata.Annotations[key]
-	case Values:
-		return values[key]
 	}
 	return ""
 }

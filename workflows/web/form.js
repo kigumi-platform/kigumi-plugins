@@ -229,6 +229,8 @@ export async function startForm(o) {
       source: f.entity.source, workflow: `workflow:${o.namespace}/${o.name}`, field: f.name, target: o.entity || null,
       multiple: f.entity.multiple, max: f.entity.multiple ? f.entity.maxItems : null,
       required: !!f.required, readonly: locked(f),
+      // The controls whose values narrow what it offers, named as the form names them.
+      depends: f.entity.depends?.length ? f.entity.depends.join(" ") : null,
     };
     for (const [k, v] of Object.entries(attrs)) {
       if (v !== null && v !== false) picker.setAttribute(k, v === true ? "" : String(v));
@@ -252,6 +254,17 @@ export async function startForm(o) {
     return el("div", { className: "wf-field" }, el("label", { htmlFor: control.id }, label(f)), control, help, error);
   }
 
+  // carried are the values of fields on other pages that a picker on this
+  // page depends on, as hidden controls of the form, which is where the
+  // picker reads them, with their labels, by which it names one to fill
+  // first. A form shows one page at a time.
+  function carried(p) {
+    const here = new Set(p.fields.map((f) => f.name));
+    const names = new Set(p.fields.flatMap((f) => f.entity?.depends ?? []).filter((n) => !here.has(n)));
+    const byName = new Map(pages.flatMap((q) => q.fields).map((f) => [f.name, f]));
+    return [...names].map((n) => el("input", { type: "hidden", name: n, value: values[n] ?? "", "data-label": byName.has(n) ? label(byName.get(n)) : n }));
+  }
+
   function pageForm(p) {
     const heading = el("h2", { tabIndex: -1 }, p.title);
     // Not a submit: a dialog's sandboxed frame does not allow forms.
@@ -272,7 +285,7 @@ export async function startForm(o) {
         e.preventDefault();
         next();
       },
-    }, ...p.fields.map(fieldRow),
+    }, ...p.fields.map(fieldRow), ...carried(p),
     el("div", { className: "wf-nav" },
       at > 0 ? el("button", { type: "button", className: "secondary", onclick: back }, "Back") : null,
       el("button", { type: "button", onclick: next }, "Next")));

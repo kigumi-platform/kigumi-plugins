@@ -308,7 +308,7 @@ func TestFind(t *testing.T) {
 	cat := newCatalog(t)
 	ctx := context.Background()
 
-	raw, ok, err := fs["ANY"].Find(ctx, cat, "alice", "component:team-b/api")
+	raw, ok, err := fs["ANY"].Find(ctx, cat, "alice", "component:team-b/api", fs["ANY"].Match)
 	if err != nil || !ok || !strings.Contains(string(raw), "team-b") {
 		t.Fatalf("%s %v %v", raw, ok, err)
 	}
@@ -324,34 +324,34 @@ func TestFind(t *testing.T) {
 	// A namespace or name no pattern of the field takes is not asked.
 	cat.queries = nil
 	for _, ref := range []string{"component:default/other", "component:other/api"} {
-		if _, ok, err := fs["WEB"].Find(ctx, cat, "alice", ref); ok || err != nil {
+		if _, ok, err := fs["WEB"].Find(ctx, cat, "alice", ref, fs["WEB"].Match); ok || err != nil {
 			t.Errorf("%s: %v %v", ref, ok, err)
 		}
 	}
 	if len(cat.queries) != 0 {
 		t.Errorf("asked about what no pattern takes: %+v", cat.queries)
 	}
-	if _, ok, _ := fs["WEB"].Find(ctx, cat, "alice", "component:team-b/api"); !ok {
+	if _, ok, _ := fs["WEB"].Find(ctx, cat, "alice", "component:team-b/api", fs["WEB"].Match); !ok {
 		t.Error("a name and namespace of the field's patterns")
 	}
 
 	// Another kind of the same name and namespace is not this one.
-	if _, ok, _ := fs["ANY"].Find(ctx, cat, "alice", "user:default/alice"); ok {
+	if _, ok, _ := fs["ANY"].Find(ctx, cat, "alice", "user:default/alice", fs["ANY"].Match); ok {
 		t.Error("a user is not a component")
 	}
 	// A kind alone names a kind of a group, which the entity's kind ref has.
-	if _, ok, _ := fs["HOOK"].Find(ctx, cat, "alice", "webhook:default/ops"); !ok {
+	if _, ok, _ := fs["HOOK"].Find(ctx, cat, "alice", "webhook:default/ops", fs["HOOK"].Match); !ok {
 		t.Error("webhook for webhook.notify.kigumi")
 	}
-	if _, ok, _ := fs["HOOK"].Find(ctx, cat, "alice", "webhook.notify.kigumi:default/ops"); !ok {
+	if _, ok, _ := fs["HOOK"].Find(ctx, cat, "alice", "webhook.notify.kigumi:default/ops", fs["HOOK"].Match); !ok {
 		t.Error("webhook.notify.kigumi")
 	}
 	// What the person may not read is not there.
 	cat.hidden["alice"] = []string{"component:default/api"}
-	if _, ok, _ := fs["ANY"].Find(ctx, cat, "alice", "component:default/api"); ok {
+	if _, ok, _ := fs["ANY"].Find(ctx, cat, "alice", "component:default/api", fs["ANY"].Match); ok {
 		t.Error("an entity the person may not read was found")
 	}
-	if _, ok, _ := fs["ANY"].Find(ctx, cat, "bob", "component:default/api"); !ok {
+	if _, ok, _ := fs["ANY"].Find(ctx, cat, "bob", "component:default/api", fs["ANY"].Match); !ok {
 		t.Error("another person's reading")
 	}
 }

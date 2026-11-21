@@ -122,10 +122,12 @@ func TestGuideExamples(t *testing.T) {
 	for _, b := range guide.For(guideBlocks(t), dir) {
 		seen[b.Arg] = true
 		switch b.Arg {
-		case "suggest", "lookup", "error":
+		case "suggest", "notice", "lookup", "error":
 			// The path is the operation's, as the contract writes it.
 			path, status := base+"/{id}", 200
 			switch b.Arg {
+			case "notice":
+				path = base + "/{id}"
 			case "lookup":
 				path += "/values"
 			case "error":
@@ -154,7 +156,7 @@ func TestGuideExamples(t *testing.T) {
 			t.Errorf("line %d: no test knows what %q is", b.Line, b.Arg)
 		}
 	}
-	for _, want := range []string{"suggest", "lookup", "error", "manifest", "config", "node", "example_test.go"} {
+	for _, want := range []string{"suggest", "notice", "lookup", "error", "manifest", "config", "node", "example_test.go"} {
 		if !seen[want] {
 			t.Errorf("the guide has no %s example", want)
 		}

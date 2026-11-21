@@ -1190,6 +1190,56 @@ func TestStartEntityFieldSelectors(t *testing.T) {
 	}
 }
 
+// TestStartDependentFields: a field whose where takes the value of another
+// takes only what the filled selector selects, one that waits is refused
+// with the field it waits on, and the same holds for the target.
+func TestStartDependentFields(t *testing.T) {
+	const dag = `{"dag": {"paramDefs": [
+ {"name": "NAME", "type": "string", "required": true},
+ {"name": "TEAM", "type": "string"},
+ {"name": "SERVICE", "type": "string"}]}}`
+	const fields = `"fields": {"TEAM": {"entity": {"kinds": ["group"]}},
+ "SERVICE": {"entity": {"kinds": ["component"]}, "where": {"owners": ["{values.TEAM}"], "names": ["{name}-*"]}}}, "engine":`
+	wd := newWorld(t)
+	wd.dag = dag
+	wd.entity = strings.Replace(workflowEntity, `"engine":`, fields, 1)
+	svc := func(name, owner string) string {
+		return `{"apiVersion": "kigumi/v1", "kind": "Component", "metadata": {"name": "` + name + `"},
+			"relations": [{"type": "ownedBy", "targetRef": "` + owner + `"}]}`
+	}
+	wd.catalog = map[string]string{
+		"group/default/dev":     `{"apiVersion": "kigumi/v1", "kind": "Group", "metadata": {"name": "dev"}}`,
+		"group/default/ops":     `{"apiVersion": "kigumi/v1", "kind": "Group", "metadata": {"name": "ops"}}`,
+		"component/default/a-1": svc("a-1", "group:default/dev"),
+		"component/default/a-2": svc("a-2", "group:default/ops"),
+		"component/default/b-1": svc("b-1", "group:default/dev"),
+	}
+	start := func(values, entity string) *httptest.ResponseRecorder {
+		wd.started = nil
+		return wd.call("POST", startPath, `{"id": "run-1", "values": `+values+`, "entity": "`+entity+`"}`)
+	}
+	const target = "component:default/a"
+	wd.catalog["component/default/a"] = `{"apiVersion": "kigumi/v1", "kind": "Component", "metadata": {"name": "a"}}`
+	if rec := start(`{"NAME": "x", "TEAM": "dev", "SERVICE": "a-1"}`, target); rec.Code != 201 {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+	for _, c := range []struct{ values, entity, field, why string }{
+		{`{"NAME": "x", "TEAM": "dev", "SERVICE": "a-2"}`, target, "SERVICE", "not one this field takes"}, // ops owns it
+		{`{"NAME": "x", "TEAM": "dev", "SERVICE": "b-1"}`, target, "SERVICE", "not one this field takes"}, // another name
+		{`{"NAME": "x", "SERVICE": "a-1"}`, target, "SERVICE", "depends on TEAM, which is empty"},
+		{`{"NAME": "x", "TEAM": "dev", "SERVICE": "a-1"}`, "", "SERVICE", "needs"}, // no target for {name}
+	} {
+		rec := start(c.values, c.entity)
+		if rec.Code != 422 || !strings.Contains(rec.Body.String(), `"`+c.field+`":`) || !strings.Contains(rec.Body.String(), c.why) || len(wd.started) != 0 {
+			t.Errorf("%s: %d %s", c.values, rec.Code, rec.Body)
+		}
+	}
+	// Left empty, a field that waits is no problem.
+	if rec := start(`{"NAME": "x"}`, target); rec.Code != 201 {
+		t.Errorf("empty: %d %s", rec.Code, rec.Body)
+	}
+}
+
 // TestRunContextIsFull: the permission check judges the run by the catalog's
 // entities in full, not by what the user may see: the closed catalog keeps
 // from them the refs to entities they may not read, such as a production

@@ -645,6 +645,11 @@ func TestEntityFields(t *testing.T) {
 		}
 	}
 
+	// A field whose where takes the values of others says which, as the controls are named.
+	wd.fields = `{"ENV": {"entity": {"kinds": ["environment"]}}, "NAME": {"entity": {"kinds": ["group"]}, "where": {"owners": ["{values.ENV}"], "labels": {"x": "{values.EXTRA}"}}}}`
+	if want := map[string]string{"ENV": `{"maxItems":1,"multiple":false,"source":"flows/field"}`, "NAME": `{"depends":["ENV","EXTRA"],"maxItems":1,"multiple":false,"source":"flows/field"}`, "EXTRA": "null"}; !reflect.DeepEqual(marks(), want) {
+		t.Errorf("depends: %v", marks())
+	}
 	wd.fields = `{"ENV": {"entity": {}}}`
 	if rec := wd.call("GET", apiPath+"/default/new-service", "", ""); rec.Code != 422 || !strings.Contains(rec.Body.String(), "bad_workflow") {
 		t.Errorf("bad fields: %d %s", rec.Code, rec.Body)

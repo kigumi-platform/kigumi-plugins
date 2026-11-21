@@ -80,6 +80,7 @@ The element's own attributes are these; any other attribute (but `data-*`, `aria
 | `disabled` | The box does not take input and the values are not sent |
 | `readonly` | The values show, and cannot be changed |
 | `limit` | How many suggestions per page, 8 by default, at most 50 |
+| `depends` | The names of other controls in the same form (or the page, outside a form), space-separated, whose values narrow what this picker offers, such as `TEAM` for the services of the team chosen there; see [Dependent pickers](#dependent-pickers) |
 
 ### Value
 
@@ -108,6 +109,21 @@ Events:
 - `kigumi:remove` on the element, with `{value}`.
 
 They bubble and are in the Events table below. `kigumi:pick` and `kigumi:remove` fire only for what the user did, not for `value` set by the page.
+
+### Dependent pickers
+
+With `depends="TEAM ENV"` the picker sends the current value of the controls named `TEAM` and `ENV` with every request, suggest and lookup alike, as repeated `values=NAME=value` parameters (`values=ENV=` for an empty one or one that is not there), read when the request is made from the closest `<form>`, or the document outside one. A [`picker.v1`](../../../kigumi/spec/capabilities/picker.v1/openapi.yml) picker that declares a `values` parameter narrows its answer by them (the workflows plugin's `field` picker does, for a Workflow's `where`); one that does not rejects the parameter, so use `depends` only with one that does. Recents stay per the picker's own parameters, and are looked up with the current values, so one no longer offered is dropped.
+
+When the value of a control it depends on changes (`input` or `change`, after a short pause), the picker asks again about what is chosen: values that come back missing or not allowed are removed, `input`, `change` and `kigumi:remove` fire for them, and the live region says, for example, "Removed Payments API: no longer offered". A box that has the focus then searches again.
+
+A suggest answer may carry a `notice`, a sentence such as "Choose Team first": the list shows it in place of rows, and the live region says it.
+
+```html
+<form>
+  <kigumi-picker source="workflows/field" workflow="workflow:default/restart-service" field="TEAM"><input name="TEAM"></kigumi-picker>
+  <kigumi-picker source="workflows/field" workflow="workflow:default/restart-service" field="SERVICE" depends="TEAM"><input name="SERVICE"></kigumi-picker>
+</form>
+```
 
 ### In sandboxed extensions
 

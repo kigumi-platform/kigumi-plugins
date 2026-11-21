@@ -43,6 +43,7 @@ The element's own attributes are these; any other attribute, except `data-*`, `a
 | `disabled` | The box does not take input and the values are not sent |
 | `readonly` | The values show, and cannot be changed |
 | `limit` | How many suggestions per page, 8 by default, at most 50 |
+| `depends` | Names of other controls in the same form, space-separated, whose values narrow what it offers, as [below](#fields-that-depend-on-others) |
 <!-- /attributes -->
 
 ### Value
@@ -180,6 +181,51 @@ The catalog's `entity` picker takes the same idea for any field, as the paramete
 ```
 
 Only the engine's check is the check. A picker only shows what the user may do; the engine asks again when the run starts, and when it is retried or run again, and refuses a value they may not use, saying `you may not use <ref> for this field` and no more. A check it cannot get answered refuses the run: it fails closed, as every permission check does. Where nobody provides `permission.v1`, permissions are off, and nothing is disabled or refused.
+
+## Fields that depend on others
+
+A field may take only what fits what the form has in another field, or the entity the run is for: services of the team just chosen, environments in the target's system. Its `where` is an entity selector, beside `entity`, whose strings are [templates](expressions.md#templates), filled in for each run. `{values.TEAM}` is what the form has in TEAM (for an entity field, its refs), and the entity fields of the target are the ones `prefill` has: `{name}`, `{namespace}`, `{spec.system}`, `{labels.env}`. The field takes an entity when `entity` and the filled `where` both select it, so `where` may have `types`, `lifecycles`, `namespaces`, `names`, `tags`, `labels`, `annotations`, `owners`, `systems`, `environments`, `relations` and `fields`, but not `kinds`, `tiers`, `problems`, `groupDepth`, `not` or `filter`, and none that `entity` has too (`relations` add to its own), so the two never contradict each other.
+
+<!-- test: sdk/go/workflowfields where -->
+```yaml
+apiVersion: kigumi/v1
+kind: Workflow
+metadata:
+  name: restart-team-service
+spec:
+  owner: platform
+  engine: workflow-dagu
+  workflow: restart-team-service
+  targets:
+    - {kinds: [system]}
+  fields:
+    TEAM:                            # any group
+      entity: {kinds: [group]}
+    SERVICE:                         # a service of that team, in the system the run is for
+      entity: {kinds: [component], types: [service]}
+      where:
+        owners: ["{values.TEAM}"]
+        systems: ["{name}"]
+```
+
+While a template cannot be filled in, because TEAM is empty or the run has no entity, the field takes nothing: the `workflows/field` picker offers no rows and answers `waiting: ["TEAM"]`, which the form shows in the list as "Choose Team first", by the label it gives TEAM, and a `notice` saying the same for a caller that draws no form; the engine refuses a value for it, "depends on TEAM, which is empty". A list item that is only one placeholder, such as `"{values.TEAM}"`, makes one item of each ref when the field is `multiple`. Fields that depend on each other in a circle, itself included, are refused when the Workflow is read, and the engine resolves the others in the order they need.
+
+The form gives the picker the names of what it depends on, in `depends`, and the picker sends each one's value with every request, as `values=NAME=value`:
+
+<!-- test: ui-shell -->
+```html
+<form>
+  <kigumi-picker source="workflows/field" workflow="workflow:default/restart-team-service" field="TEAM"><input name="TEAM"></kigumi-picker>
+  <kigumi-picker source="workflows/field" workflow="workflow:default/restart-team-service" field="SERVICE" depends="TEAM"><input name="SERVICE"></kigumi-picker>
+</form>
+```
+
+When TEAM changes, the picker asks again about what SERVICE holds and removes what is no longer offered ("Removed Payments API: no longer offered"), as `lookup` with the new values says it missing or not allowed. The selector is the one place that is filled in: the picker, its lookup and the engine all call `Field.Selector` of `sdk/go/workflowfields`, so a value is taken exactly when the form offered it. Your own picker.v1 provider can do the same: answer no rows with `waiting`, the names of the `values=NAME=value` parameters it needs first, which `<kigumi-picker depends>` sends, and `notice`, a sentence of at most 256 characters for a caller that cannot say it in its own words.
+
+<!-- test: sdk/go/picker notice -->
+```json
+{"items": [], "waiting": ["TEAM"], "notice": "Choose TEAM first"}
+```
 
 ## Writing a provider
 

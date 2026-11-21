@@ -98,3 +98,36 @@ func TestParseErrors(t *testing.T) {
 		t.Errorf("at the limit: %v", err)
 	}
 }
+
+// Fields and Sole say what a template is made of, and a template filled with
+// no entity has the form's values only.
+func TestTemplateParts(t *testing.T) {
+	tmpl, err := Parse("{values.TEAM}-{spec.system}-{values.TEAM}", Values)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(tmpl.Fields(), " "); got != "values.TEAM spec.system" {
+		t.Errorf("Fields: %q", got)
+	}
+	if f, ok := tmpl.Sole(); ok {
+		t.Errorf("Sole: %q for a template of three fields", f)
+	}
+	one, _ := Parse("{values.TEAM}", Values)
+	if f, ok := one.Sole(); !ok || f != "values.TEAM" {
+		t.Errorf("Sole: %q %v", f, ok)
+	}
+	text, _ := Parse("x{values.TEAM}", Values)
+	if _, ok := text.Sole(); ok {
+		t.Error("Sole: a template with text")
+	}
+	if v, ok := one.Expand(nil, map[string]string{"TEAM": "dev"}); !ok || v != "dev" {
+		t.Errorf("no entity, a value: %q %v", v, ok)
+	}
+	if _, ok := mustParse(t, "{name}").Expand(nil, nil); ok {
+		t.Error("no entity, a name: expanded")
+	}
+	v, ok := tmpl.ExpandWith(func(f string) string { return map[string]string{"values.TEAM": "a", "spec.system": "b"}[f] })
+	if !ok || v != "a-b-a" {
+		t.Errorf("ExpandWith: %q %v", v, ok)
+	}
+}

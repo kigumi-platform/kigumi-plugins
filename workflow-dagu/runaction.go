@@ -258,13 +258,26 @@ func (s *server) recheckFields(ctx context.Context, c *config, identity string, 
 	if err := s.daguGet(ctx, c, runPath(dag, id), &raw); err != nil {
 		return nil, err
 	}
+	// The entity fields, and the other fields their where takes the value of,
+	// which decide what an entity field may take.
 	values := map[string]any{}
-	for name := range fields {
+	read := func(name string) error {
 		v, ok := runParam(raw.Details.Params, name)
 		if !ok {
-			return nil, &errFields{http.StatusConflict, "cannot tell what the run gave " + name + ", so its entities cannot be checked again"}
+			return &errFields{http.StatusConflict, "cannot tell what the run gave " + name + ", so its entities cannot be checked again"}
 		}
 		values[name] = v
+		return nil
+	}
+	for name, f := range fields {
+		for _, n := range append([]string{name}, f.DependsOn()...) {
+			if _, done := values[n]; done {
+				continue
+			}
+			if err := read(n); err != nil {
+				return nil, err
+			}
+		}
 	}
 	resolved, problems, err := workflowfields.Resolve(ctx, fields, values, &s.catalog, &s.authz, identity, workflowfields.Context{Workflow: wfRaw, Target: target})
 	if err != nil {

@@ -17,6 +17,15 @@
 // the hidden holder of the values, comma-separated, and a text box with
 // the chosen ones as chips takes its place. Values never hold commas.
 //
+// depends names the form controls whose values narrow what the picker offers,
+// such as a field that takes the services of the team chosen in another:
+// "TEAM" or "TEAM ENV", the controls' names. Each request carries their
+// values as repeated `values=NAME=value` parameters (an empty one as
+// `values=NAME=`), read when it is made from the closest <form>, or the
+// document without one, so the picker offers what fits what the form holds
+// now. When one changes, the chosen values that are no longer offered are
+// removed, and the user is told.
+//
 // Everything the user reads is in STRINGS, so one table translates it.
 
 const STRINGS = {
@@ -33,6 +42,9 @@ const STRINGS = {
   none: "No suggestions",
   added: "Added {label}",
   removed: "Removed {label}",
+  removedWhy: "Removed {label}: no longer offered",
+  chooseFirst: "Choose {fields} first",
+  and: " and ",
   atMost: "At most {n}",
   full: "No more can be added: at most {n}",
   chooseOne: "Choose at least one.",
@@ -46,12 +58,13 @@ const STRINGS = {
 
 // The element's own attributes, never a picker parameter. This list is the
 // one source: the element observes it, and the docs table is tied to it.
-export const ATTRS = ["name", "source", "multiple", "max", "min", "required", "placeholder", "value", "allow-custom", "disabled", "readonly", "limit"];
+export const ATTRS = ["name", "source", "multiple", "max", "min", "required", "placeholder", "value", "allow-custom", "disabled", "readonly", "limit", "depends"];
 // Attributes every element may have, also never a parameter.
 const GLOBAL_ATTRS = ["class", "id", "style", "hidden", "title", "lang", "dir", "slot", "role", "tabindex"];
 const PICKER_OWN = new Set([...ATTRS, ...GLOBAL_ATTRS]);
 
 const PICKER_DELAY = 150;
+const DEPENDS_DELAY = 250;
 const DEFAULT_LIMIT = 8;
 const DEFAULT_MAX = 10;
 const MAX_MAX = 50;
@@ -161,6 +174,19 @@ export function recentsKey(sub, target, params) {
 // pushRecent puts v first in a list of recent values, once, at most RECENT_MAX.
 export function pushRecent(list, v) {
   return [v, ...list.filter((x) => x !== v)].slice(0, RECENT_MAX);
+}
+
+// dependNames reads the depends attribute: the names it lists, once each.
+export function dependNames(attr) {
+  return [...new Set(String(attr ?? "").split(/\s+/).filter(Boolean))];
+}
+
+// dependValues are the `NAME=value` pairs of the controls names, read with
+// read(name), which answers a control's value, or nothing for one that is
+// not there: that is sent as empty, as an empty one is, so the provider can
+// tell it has no value yet.
+export function dependValues(names, read) {
+  return names.map((name) => `${name}=${String(read(name) ?? "")}`);
 }
 
 // recentList is v as a list of recent values: the non-empty strings in it,
@@ -339,10 +365,11 @@ class KigumiPicker extends (globalThis.HTMLElement ?? class {}) {
   #id = "";
   #values = []; // the chosen values, when multiple
   #info = new Map(); // value -> {label, description?, missing?}
-  #offered = { recent: [], items: [], next: "", q: "" }; // the last answer
+  #offered = { recent: [], items: [], next: "", q: "", notice: "" }; // the last answer
   #rows = []; // what the list shows, in order: suggestions and the load more row
   #active = -1;
   #timer = 0;
+  #dependTimer = 0;
   #abort = null;
   #focused = false;
   #sub = null; // promise of the user's ref
@@ -404,6 +431,8 @@ class KigumiPicker extends (globalThis.HTMLElement ?? class {}) {
     this.#pop.addEventListener("click", this.#onClick);
     this.#list.addEventListener("mouseover", this.#onHover);
     input.form?.addEventListener("reset", this.#onReset);
+    this.#scope.addEventListener("input", this.#onDepend);
+    this.#scope.addEventListener("change", this.#onDepend);
     if (this.hasAttribute("name")) loadNamedPickers();
     this.#setValue(this.#initial, false);
     this.#sync();
@@ -413,6 +442,11 @@ class KigumiPicker extends (globalThis.HTMLElement ?? class {}) {
     clearTimeout(this.#timer);
     this.#abort?.abort();
     this.#input?.form?.removeEventListener("reset", this.#onReset);
+    if (this.#input) {
+      this.#scope.removeEventListener("input", this.#onDepend);
+      this.#scope.removeEventListener("change", this.#onDepend);
+    }
+    clearTimeout(this.#dependTimer);
   }
 
   attributeChangedCallback(name, was, now) {
@@ -632,6 +666,55 @@ class KigumiPicker extends (globalThis.HTMLElement ?? class {}) {
     });
   };
 
+  // ---- what it depends on ----
+
+  // #onDepend notices a control named by depends change, and, after a pause,
+  // asks again what is offered. The picker's own value is never one it
+  // depends on, so a pick does not start it.
+  #onDepend = (e) => {
+    const name = e.target?.name;
+    if (!name || e.target === this.#input || !dependNames(this.getAttribute("depends")).includes(name)) return;
+    clearTimeout(this.#dependTimer);
+    this.#dependTimer = setTimeout(() => this.#revalidate(), DEPENDS_DELAY);
+  };
+
+  // #revalidate looks up the chosen values with the form's values as they are
+  // now, removes those no longer offered (missing, or not allowed), says so,
+  // and, when the box has the focus, searches again.
+  async #revalidate() {
+    const chosen = this.#multiple ? [...this.#values] : parseValues(this.#input.value);
+    if (chosen.length) {
+      const got = await this.#lookup(chosen);
+      if (got && this.isConnected) {
+        // The form may have changed again while the answer was coming.
+        const gone = chosen.filter((v) => {
+          const it = got.get(v);
+          return it && (it.missing || typeof it.disabled === "string");
+        });
+        const same = this.#multiple ? gone.every((v) => this.#values.includes(v)) : this.#input.value.trim() === chosen[0];
+        if (gone.length && same) this.#dropped(gone);
+        for (const [v, it] of got) if (!gone.includes(v)) this.#info.set(v, infoOf(it));
+      }
+    }
+    if (this.#focused && !this.#locked) this.#search(this.#focusText());
+  }
+
+  // #dropped takes values out that are no longer offered, as the user
+  // removing them would, and tells the user why.
+  #dropped(gone) {
+    const labels = gone.map((v) => fill(STRINGS.removedWhy, { label: this.#label(v) }));
+    if (this.#multiple) {
+      this.#values = this.#values.filter((v) => !gone.includes(v));
+      this.#commit(true, false);
+    } else {
+      this.#input.value = "";
+      this.#fire(false);
+    }
+    this.#announce(labels.join(". "));
+    for (const value of gone) this.dispatchEvent(new CustomEvent("kigumi:remove", { bubbles: true, detail: { value } }));
+    if (!this.#pop.hidden) this.#render();
+  }
+
   // ---- the picker to ask ----
 
   // #target is the picker to ask, {source, params}, or null without a usable
@@ -665,7 +748,48 @@ class KigumiPicker extends (globalThis.HTMLElement ?? class {}) {
     const t = await this.#target();
     const m = t && SOURCE_RE.exec(t.source);
     if (!m || missingSources.has(t.source)) return null;
-    return { ...t, base: `/api/_cap/picker.v1@${m[1]}/pickers/${m[2]}` };
+    // The values are asked now, not kept: they go to every request but are
+    // not part of what recents are kept under.
+    return { ...t, values: this.#dependValues(), base: `/api/_cap/picker.v1@${m[1]}/pickers/${m[2]}` };
+  }
+
+  // #scope is where the controls named by depends are: the closest form, or
+  // the document.
+  get #scope() {
+    return this.#input?.form ?? document;
+  }
+
+  // #dependValues are the values of the controls depends names, as
+  // `NAME=value`.
+  #dependValues() {
+    return dependValues(dependNames(this.getAttribute("depends")), (name) => this.#control(name)?.value);
+  }
+
+  // #control is the form control a name in depends names.
+  #control(name) {
+    const scope = this.#scope;
+    const c = scope.elements ? scope.elements.namedItem(name) : document.getElementsByName(name)[0];
+    return c instanceof RadioNodeList ? c[0] : c;
+  }
+
+  // #labelOf is what the page calls the control a name in depends names: its
+  // label, else its aria-label or data-label, else the name.
+  #labelOf(name) {
+    let c = this.#control(name);
+    // A picker of several values keeps them in a hidden input: its text box
+    // is the one labelled.
+    if (c?.type === "hidden") c = c.closest("kigumi-picker")?.querySelector("input:not([type=hidden])") ?? c;
+    const text = c?.labels?.[0]?.textContent || c?.getAttribute?.("aria-label") || c?.dataset?.label || "";
+    return text.trim() || name;
+  }
+
+  // #waitingNotice says which fields to fill first, by the page's labels,
+  // when the answer names them and they are ones this picker depends on;
+  // else the picker's own sentence.
+  #waitingNotice(body, notice) {
+    const own = dependNames(this.getAttribute("depends"));
+    const names = Array.isArray(body?.waiting) ? body.waiting.filter((n) => typeof n === "string" && own.includes(n)) : [];
+    return names.length ? fill(STRINGS.chooseFirst, { fields: names.map((n) => this.#labelOf(n)).join(STRINGS.and) }) : notice;
   }
 
   #get(href, signal) {
@@ -683,6 +807,7 @@ class KigumiPicker extends (globalThis.HTMLElement ?? class {}) {
     // The picker's own parameters go too: a picker that depends on them,
     // such as one workflow field's, names nothing without them.
     const qs = new URLSearchParams(ep.params);
+    for (const d of ep.values) qs.append("values", d);
     for (const v of values.slice(0, 50)) qs.append("value", v);
     try {
       const res = await this.#get(`${ep.base}/values?${qs}`, signal);
@@ -762,6 +887,7 @@ class KigumiPicker extends (globalThis.HTMLElement ?? class {}) {
       return;
     }
     const params = new URLSearchParams(ep.params);
+    for (const d of ep.values) params.append("values", d);
     params.set("q", q);
     params.set("limit", String(clampInt(this.getAttribute("limit"), 1, 50, DEFAULT_LIMIT)));
     if (cursor) params.set("cursor", cursor);
@@ -785,9 +911,12 @@ class KigumiPicker extends (globalThis.HTMLElement ?? class {}) {
     const items = (Array.isArray(body?.items) ? body.items : []).filter(validItem);
     for (const it of [...recent, ...items]) this.#info.set(it.value, infoOf(it));
     const next = typeof body?.nextCursor === "string" ? body.nextCursor : "";
+    // A sentence the picker gives to show in place of rows, such as why
+    // there are none yet.
+    const notice = this.#waitingNotice(body, typeof body?.notice === "string" ? body.notice : "");
     this.#offered = cursor
-      ? { ...this.#offered, items: [...this.#offered.items, ...items], next }
-      : { recent, items, next, q };
+      ? { ...this.#offered, items: [...this.#offered.items, ...items], next, notice }
+      : { recent, items, next, q, notice };
     this.#render();
   }
 
@@ -803,7 +932,7 @@ class KigumiPicker extends (globalThis.HTMLElement ?? class {}) {
   #render() {
     if (this.#locked) return;
     const was = this.#rows[this.#active];
-    const { recent, items, next, q } = this.#offered;
+    const { recent, items, next, q, notice } = this.#offered;
     const recentValues = new Set(recent.map((it) => it.value));
     const sections = [];
     const shown = recent.filter((it) => !this.#chosen(it.value));
@@ -824,8 +953,9 @@ class KigumiPicker extends (globalThis.HTMLElement ?? class {}) {
     this.#rows = sections.flatMap((s) => s.items);
     if (next && !this.#full()) this.#rows.push({ more: true });
     if (!this.#rows.length) {
-      this.#announce(STRINGS.none);
       this.#close();
+      if (notice) this.#showNotice(notice);
+      else this.#announce(STRINGS.none);
       return;
     }
     let i = 0;
@@ -845,6 +975,13 @@ class KigumiPicker extends (globalThis.HTMLElement ?? class {}) {
     this.#mark(keep, false);
     const n = this.#rows.filter((r) => !r.more).length;
     this.#announce(plural(STRINGS.suggestions, n));
+  }
+
+  // #showNotice shows the picker's sentence in the list's place, and says it.
+  #showNotice(notice) {
+    this.#list.replaceChildren(h("li", { class: "k-picker-notice", role: "presentation" }, notice));
+    this.#pop.hidden = false;
+    this.#announce(notice);
   }
 
   #row(it, i, q) {
@@ -1031,7 +1168,7 @@ class KigumiPicker extends (globalThis.HTMLElement ?? class {}) {
         this.#move(this.#active <= 0 ? this.#rows.length - 1 : this.#active - 1);
         return;
       case "Escape":
-        if (!open) return;
+        if (!open && (!this.#pop || this.#pop.hidden)) return;
         e.preventDefault();
         e.stopPropagation(); // not also the dialog the picker is in
         this.#close();

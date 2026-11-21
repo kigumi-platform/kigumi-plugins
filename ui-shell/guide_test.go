@@ -104,6 +104,13 @@ func TestGuidePickerHTML(t *testing.T) {
 			for _, a := range htmlAttrRE.FindAllStringSubmatch(tag[1], -1) {
 				attrs[a[1]] = a[2]
 			}
+			if d, ok := attrs["depends"]; ok {
+				for _, n := range strings.Fields(d) {
+					if !strings.Contains(b.text, `<input name="`+n+`"`) {
+						t.Errorf("line %d: %s depends on %s, which no input of the example has", b.line, tag[0], n)
+					}
+				}
+			}
 			_, named := attrs["name"]
 			source, sourced := attrs["source"]
 			if named == sourced {
