@@ -91,4 +91,9 @@ func TestPickerCreateLinkDrawn(t *testing.T) {
 	if err != nil || !strings.Contains(string(css), ".k-picker-create") {
 		t.Errorf("kit.css has no .k-picker-create: %v", err)
 	}
+	// Its display would beat the hidden attribute, which then shows the
+	// link beside the box, squeezing it.
+	if !strings.Contains(string(css), ".k-picker-create[hidden] {\n  display: none;") {
+		t.Error("kit.css does not hide a hidden create link")
+	}
 }

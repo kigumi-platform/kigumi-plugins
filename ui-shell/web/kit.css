@@ -1280,6 +1280,11 @@ kigumi-shell[bare]:not(:defined) {
   text-decoration: none;
 }
 
+/* display: block above would show it while hidden, beside the box. */
+.k-picker-create[hidden] {
+  display: none;
+}
+
 .k-picker-create:hover,
 .k-picker-create:focus-visible {
   text-decoration: underline;
