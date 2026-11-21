@@ -18,7 +18,7 @@
   .filters > summary { cursor: pointer; font-size: .875rem; font-weight: 500; }
   .filters form { display: grid; gap: .7rem; margin: .7rem 0 .35rem; }
   .filters label { min-width: 0; font-size: .8rem; color: var(--k-muted); }
-  .filters select { width: 100%; min-width: 0; padding: .35rem .5rem; font-size: .875rem; }
+  .filters select { width: 100%; min-width: 0; }
   .filter-actions { font-size: .875rem; }
   @media (min-width: 900px) {
     .inbox { grid-template-columns: 14.5rem minmax(0, 1fr); }
@@ -46,9 +46,8 @@
   .note.read .title { font-weight: 400; color: var(--k-muted); }
   .note.read .body { color: var(--k-muted); }
   .note .body { margin: 0.25rem 0 0; white-space: pre-line; overflow-wrap: anywhere; }
-  .note .meta { margin: 0.35rem 0 0; font-size: 0.8rem; }
+  .note .k-meta { margin: 0.35rem 0 0; }
   .note .actions { display: flex; gap: 0.25rem; }
-  .note .actions button { padding: 0.3rem 0.6rem; min-height: 0; font-size: 0.8rem; }
 </style>
 </head>
 <body>
@@ -61,7 +60,7 @@
     <nav class="k-tabs" id="tabs" aria-label="Notifications"></nav>
     <p class="k-muted lede">What kigumi and its plugins tell you, such as that an API token of yours expires soon. They stay here for a while, read or not.</p>
     <div class="inbox">
-      <details class="filters">
+      <details class="filters k-small">
         <summary>Filters</summary>
         <form id="filter">
           <label>Status <select name="status"></select></label>

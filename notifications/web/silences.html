@@ -20,19 +20,16 @@
   .row2 { display: grid; gap: .8rem; grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr)); }
   #matchers { display: grid; gap: .4rem; }
   .matcher { display: flex; flex-wrap: wrap; gap: .4rem; align-items: center; }
-  .matcher input, .matcher select { min-width: 0; padding: .35rem .5rem; font-size: .875rem; }
+  .matcher input, .matcher select { min-width: 0; }
   .matcher > select:first-child { flex: 0 1 9rem; }
   .matcher .key { flex: 0 1 8rem; }
   .matcher > select:nth-of-type(2) { flex: 0 1 10rem; }
   .matcher .value { flex: 1 1 10rem; }
-  .matcher button, #add { padding: .3rem .6rem; min-height: 0; font-size: .8rem; }
   .actions { display: flex; gap: .5rem; flex-wrap: wrap; }
   .chips { display: flex; flex-wrap: wrap; gap: .25rem; }
   .chip { font-family: var(--k-mono, monospace); font-size: .75rem; padding: .1rem .4rem; border: 1px solid var(--k-line); border-radius: .3rem; overflow-wrap: anywhere; }
   td { vertical-align: top; }
-  td .sub { font-size: .8rem; }
   tr.expired { opacity: .65; }
-  td.k-actions button { padding: .3rem .6rem; min-height: 0; font-size: .8rem; }
 </style>
 </head>
 <body>
@@ -62,7 +59,7 @@
         <fieldset>
           <legend>What it holds back: all of these must match. Regular expressions match the whole value.</legend>
           <div id="matchers"></div>
-          <div><button type="button" class="secondary" id="add">Add a matcher</button></div>
+          <div><button type="button" class="secondary k-small" id="add">Add a matcher</button></div>
         </fieldset>
         <label>Why <input name="comment" required maxlength="500" placeholder="Such as: the receipts deploy is noisy during the migration"></label>
         <p class="k-muted" id="note" hidden></p>

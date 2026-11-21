@@ -92,7 +92,7 @@ class Form extends HTMLElement {
             k.navigate(run.href);
           },
         })),
-        node("div", { className: "wf-nav" }, node("button", { type: "button", onclick: () => k.dialog.close() }, "Done")),
+        node("div", { className: "wf-nav k-toolbar" }, node("button", { type: "button", onclick: () => k.dialog.close() }, "Done")),
       ],
     }).catch((err) => show(banner(err.message, "danger")));
   }

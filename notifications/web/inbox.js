@@ -116,8 +116,8 @@ function row(n) {
     el("div", {},
       el("p", { class: "title" }, title),
       n.body ? el("p", { class: "body" }, n.body) : null,
-      el("p", { class: "meta k-muted" }, el("time", { datetime: at.toISOString(), title: dtf.format(at) }, relative(at)), ` · ${from}`)),
-    el("div", { class: "actions" }, read, silence, dismiss));
+      el("p", { class: "k-meta" }, el("time", { datetime: at.toISOString(), title: dtf.format(at) }, relative(at)), ` · ${from}`)),
+    el("div", { class: "actions k-small" }, read, silence, dismiss));
 }
 
 async function load() {

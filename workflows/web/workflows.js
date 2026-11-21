@@ -25,7 +25,7 @@ async function listPage() {
       w.description ? el("p", { className: "k-muted" }, w.description) : null);
   const parts = sections(items, categories).map((s) =>
     el("section", { className: "wf-group" },
-      s.title ? el("h2", {}, s.title) : null,
+      s.title ? el("h2", { className: "k-subhead" }, s.title) : null,
       el("div", { className: "k-grid" }, ...s.items.map(card))));
   show(el("h1", {}, "Workflows"), ...(items.length ? parts : [el("p", { className: "k-muted" }, "No workflows yet.")]));
 }

@@ -10,7 +10,6 @@
 <style>
   [hidden] { display: none !important; }
   .lede { margin-top: -0.25rem; max-width: 46rem; }
-  td { vertical-align: middle; }
   td time, td .k-badge { white-space: nowrap; }
   td code { font-size: 0.8rem; }
   #create { max-width: 34rem; margin: 1rem 0 1.5rem; }
@@ -22,7 +21,6 @@
     background: var(--k-soft); border: 1px solid var(--k-line); border-radius: var(--k-radius); }
   #created pre { margin: 0.5rem 0 0; }
   .who { display: grid; }
-  .who .k-muted { font-size: 0.8rem; }
   .name { display: flex; gap: 0.25rem; align-items: center; }
   .name .edit { display: inline-grid; place-items: center; padding: 0.3rem; min-height: 0;
     background: none; border: 0; color: var(--k-muted); cursor: pointer; border-radius: var(--k-radius); }
@@ -35,7 +33,7 @@
   #custom > p { margin: 0 0 0.5rem; font-size: 0.85rem; }
   #custom table { width: 100%; }
   #custom td select { width: auto; }
-  #custom td .k-muted { display: block; font-size: 0.8rem; }
+  #custom td .k-meta { display: block; }
   #perms { margin-top: 1rem; }
   #perms > p { margin: 0 0 0.5rem; }
   #perms input[type=search] { width: 100%; margin-bottom: 0.5rem; }
@@ -48,7 +46,6 @@
   .perm-list input[type=checkbox] { flex: none; width: 1rem; height: 1rem; margin: 0.2rem 0 0; }
   .perm-list label > span { display: block; min-width: 0; }
   .perm-list label code { display: block; width: fit-content; margin-top: 0.15rem; font-size: 0.8rem; }
-  .perm-list label .k-muted { font-size: 0.8rem; }
   .perm-list h3 label { align-items: center; margin: 0; font-weight: 600; }
   .perm-list h3 input[type=checkbox] { margin: 0; }
   .perm-list .unreachable { display: block; font-size: 0.8rem; color: var(--k-warning); }
@@ -133,7 +130,7 @@
         <label class="check"><input type="radio" name="access" value="custom"> Custom <span class="k-muted">— choose the plugins, and optionally the permissions</span></label>
         <div id="custom" hidden>
           <p class="k-muted">Read lets the token look things up; write lets it change them too. The token never does more than {{if .Accounts}}the account{{else}}you{{end}} may.</p>
-          <table class="scopes">
+          <table class="scopes k-middle">
             <thead><tr><th>Plugin</th><th>Access</th></tr></thead>
             <tbody></tbody>
           </table>
@@ -157,7 +154,7 @@
     </section>
   {{end}}
     <p class="k-muted" id="status" role="status">Loading…</p>
-    <table id="list" hidden>
+    <table id="list" class="k-middle" hidden>
       <thead><tr>{{if .All}}<th>Owner</th>{{end}}<th>Name</th><th>Token</th><th>Created</th><th>Expires</th><th>Last used</th><th class="k-actions" aria-label="Actions"></th></tr></thead>
       <tbody></tbody>
     </table>
@@ -165,7 +162,7 @@
     <details id="ended-box" hidden>
       <summary>Ended (<span id="ended-count">0</span>)</summary>
       <p class="k-muted">Tokens that no longer work: revoked, reported leaked, expired, or unused for too long. They are listed for a while, then deleted.</p>
-      <table id="ended">
+      <table id="ended" class="k-middle">
         <thead><tr><th>Name</th><th>Token</th><th>Created</th><th>Ended</th><th>Last used</th></tr></thead>
         <tbody></tbody>
       </table>

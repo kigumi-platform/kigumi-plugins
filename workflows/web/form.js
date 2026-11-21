@@ -130,7 +130,7 @@ function triggerView(t, suspend) {
   node = el("div", { className: "wf-trigger" },
     el("p", { className: "wf-trigger-head" }, el("strong", {}, name),
       t.suspended ? el("span", { className: "k-badge k-tone-warning" }, "Paused") : null,
-      t.canSuspend ? el("button", { type: "button", className: "wf-trigger-toggle", onclick: toggle }, t.suspended ? "Resume" : "Pause") : null),
+      t.canSuspend ? el("button", { type: "button", className: "wf-trigger-toggle k-small", onclick: toggle }, t.suspended ? "Resume" : "Pause") : null),
     crons.length ? el("p", {}, ...crons.flatMap((c, i) => [i ? ", " : null, el("code", {}, c)]), t.timezone ? ` in ${t.timezone}` : null) : null,
     t.description ? el("p", { className: "k-muted" }, t.description) : null,
     next.length ? el("p", {}, "Next: ", ...next.flatMap((iso, i) => [i ? " · " : null, moment(iso, t.timezone)])) : null,
@@ -286,7 +286,7 @@ export async function startForm(o) {
         next();
       },
     }, ...p.fields.map(fieldRow), ...carried(p),
-    el("div", { className: "wf-nav" },
+    el("div", { className: "wf-nav k-toolbar" },
       at > 0 ? el("button", { type: "button", className: "secondary", onclick: back }, "Back") : null,
       el("button", { type: "button", onclick: next }, "Next")));
     return el("section", { className: "wf-page" }, heading, form);
@@ -295,12 +295,12 @@ export async function startForm(o) {
   function reviewPage() {
     const heading = el("h2", { tabIndex: -1 }, "Review");
     const groups = pages.flatMap((p, i) => [
-      el("h3", {}, p.title, el("button", { type: "button", className: "secondary", onclick: () => go(i) }, "Edit")),
+      el("h3", {}, p.title, el("button", { type: "button", className: "secondary k-small", onclick: () => go(i) }, "Edit")),
       el("dl", {}, ...p.fields.flatMap((f) => [el("dt", {}, label(f)), el("dd", {}, text(f, values[f.name], titles))])),
     ]);
     const start = el("button", { type: "button", onclick: () => submit(start) }, "Start workflow");
     return el("section", { className: "wf-page wf-review" }, heading, notice ? banner(notice, "danger") : null, ...groups,
-      el("div", { className: "wf-nav" }, el("button", { type: "button", className: "secondary", onclick: back }, "Back"), start));
+      el("div", { className: "wf-nav k-toolbar" }, el("button", { type: "button", className: "secondary", onclick: back }, "Back"), start));
   }
 
   async function submit(button) {

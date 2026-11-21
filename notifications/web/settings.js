@@ -48,7 +48,7 @@ function drawTopics() {
   $("topics").replaceChildren(...topics.map((t) => el("tr", {},
     el("td", {},
       el("div", { class: "topic-title" }, t.title || t.id, " ", t.required ? el("span", { class: "k-badge k-tone-warning" }, "Required") : null),
-      el("div", { class: "topic-desc k-muted" }, [t.description, t.plugin].filter(Boolean).join(" · "))),
+      el("div", { class: "k-meta" }, [t.description, t.plugin].filter(Boolean).join(" · "))),
     topicCell(t, "inbox"),
     emailChannel ? topicCell(t, "email") : null)));
 }
@@ -71,7 +71,7 @@ function drawMine(groups) {
           el("input", { type: "checkbox", checked: g.inbox !== false,
             onchange: (e) => set((p) => { p.inbox = e.target.checked ? null : false; }) }),
           "Inbox copies of what is sent to this group"),
-        optional.length ? el("details", { class: "per-topic" },
+        optional.length ? el("details", { class: "per-topic k-small" },
           el("summary", {}, `Per topic${Object.keys(g.topics ?? {}).length ? ` (${Object.keys(g.topics).length} set)` : ""}`),
           el("div", { class: "rows" }, optional.flatMap((t) => {
             const v = g.topics?.[t.key];
@@ -131,7 +131,7 @@ function drawMine(groups) {
       el("tbody", {}, item.policy.routes.map((r) => {
         const t = routeTarget(r.to, item);
         return el("tr", {}, el("td", {}, t.channel),
-          el("td", {}, t.href ? el("a", { href: t.href }, t.title) : t.title, t.name ? el("div", { class: "k-muted sub" }, t.name) : null),
+          el("td", {}, t.href ? el("a", { href: t.href }, t.title) : t.title, t.name ? el("div", { class: "sub k-meta" }, t.name) : null),
           el("td", {}, filterText(r),
             r.activeDuring?.length ? el("div", { class: "sub" }, "during ", scheduleLinks(r.activeDuring)) : null,
             r.mutedDuring?.length ? el("div", { class: "sub" }, "muted during ", scheduleLinks(r.mutedDuring)) : null,

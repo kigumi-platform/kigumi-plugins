@@ -28,7 +28,7 @@ function matcherRow(m = { name: "topic", op: "=", value: "" }) {
   const hint = () => { value.placeholder = op.value.includes("~") ? "a regular expression, such as token-.*" : ""; };
   op.addEventListener("change", hint);
   hint();
-  const row = el("div", { class: "matcher" }, name, key, op, value,
+  const row = el("div", { class: "matcher k-small" }, name, key, op, value,
     el("button", { type: "button", class: "secondary", "aria-label": "Remove matcher", onclick: () => row.remove() }, "Remove"));
   recipientChoice(name);
   row.read = () => ({ name: name.value === "label" ? `label.${key.value.trim()}` : name.value, op: op.value, value: value.value });
@@ -136,7 +136,7 @@ function row(x) {
     el("td", {}, scope),
     el("td", {}, el("div", { class: "chips" }, x.matchers.map((m) => el("span", { class: "chip" }, `${m.name} ${m.op} ${m.value}`)))),
     el("td", {}, x.state === "pending" ? ["from ", time(x.startsAt), el("br"), "to "] : null, time(x.endsAt)),
-    el("td", {}, x.comment, el("div", { class: "sub k-muted" }, `by ${refName(x.createdBy)}`, x.endedBy ? `, ended by ${refName(x.endedBy)}` : "")),
+    el("td", {}, x.comment, el("div", { class: "k-meta" }, `by ${refName(x.createdBy)}`, x.endedBy ? `, ended by ${refName(x.endedBy)}` : "")),
     el("td", { class: "k-actions" }, x.canEnd ? el("button", { type: "button", class: "secondary", onclick: () => end(x) }, "End") : null));
 }
 

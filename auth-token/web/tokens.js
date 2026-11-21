@@ -110,7 +110,7 @@ function lastUsed(it) {
   if (!from?.ip) return at;
   const ua = agent(from.userAgent);
   return el("div", { class: "who" }, at,
-    el("span", { class: "k-muted", title: from.userAgent ? String(from.userAgent) : null },
+    el("span", { class: "k-meta", title: from.userAgent ? String(from.userAgent) : null },
       String(from.ip) + (ua ? " · " + ua : "")));
 }
 
@@ -123,7 +123,7 @@ function ended(it) {
   const by = e.by ? " by " + String(e.by) : "";
   return el("div", { class: "who" },
     el("span", { class: "k-badge k-tone-danger", title: dtf.format(d) + by }, ENDINGS[e.reason] || String(e.reason)),
-    el("span", { class: "k-muted", title: dtf.format(d) }, relative(d) + by));
+    el("span", { class: "k-meta", title: dtf.format(d) }, relative(d) + by));
 }
 
 // expiry says when a token in force expires, or stops unless it is used
@@ -138,7 +138,7 @@ function expiry(it) {
   const soon = d.getTime() - Date.now() < 7 * DAY;
   const t = soon ? el("span", { class: "k-badge k-tone-warning", title: dtf.format(d) }, "Expires " + relative(d)) : when(it.expires, { rel: true });
   if (!idle || isNaN(idle)) return t;
-  return el("div", { class: "who" }, t, el("span", { class: "k-muted", title: dtf.format(idle) }, "Stops if unused until " + df.format(idle)));
+  return el("div", { class: "who" }, t, el("span", { class: "k-meta", title: dtf.format(idle) }, "Stops if unused until " + df.format(idle)));
 }
 
 // revoke ends a token after asking, as leaked when the user ticks so;
@@ -192,7 +192,7 @@ function ownerActive(a) {
     return el("span", { class: "k-badge k-tone-danger", title: "Their tokens do not work until they sign in" }, "Owner must sign in");
   }
   const until = a.until ? new Date(a.until) : null;
-  const last = el("span", { class: "k-muted", title: dtf.format(new Date(a.lastActive)) }, "Active " + relative(new Date(a.lastActive)).toLowerCase());
+  const last = el("span", { class: "k-meta", title: dtf.format(new Date(a.lastActive)) }, "Active " + relative(new Date(a.lastActive)).toLowerCase());
   if (!until || isNaN(until)) return last;
   const left = until.getTime() - Date.now();
   if (left <= 0) {
@@ -280,7 +280,7 @@ function render(items, reload, more = false) {
   body[more ? "append" : "replaceChildren"](...items.map((it) => el("tr", { "data-id": it.id },
     ALL ? el("td", {}, el("div", { class: "who" },
       el("span", {}, String(it.owner?.name || it.owner?.sub || "")),
-      it.owner?.name ? el("span", { class: "k-muted" }, String(it.owner.sub)) : null,
+      it.owner?.name ? el("span", { class: "k-meta" }, String(it.owner.sub)) : null,
       ownerActive(it.owner?.active))) : null,
     nameCell(it, reload),
     el("td", {}, el("code", {}, String(it.hint) + "…")),
@@ -437,7 +437,7 @@ async function loadChoices() {
   const rows = [...plugins].sort((a, b) => a[1].localeCompare(b[1]));
   rows.push(["core", "Kigumi", "Your sign-in sessions"], ["*", "Everything else", "Plugins not listed here, and any added later"]);
   body.replaceChildren(...rows.map(([name, title, note]) => el("tr", {},
-    el("td", {}, title, el("span", { class: "k-muted" }, note || name)),
+    el("td", {}, title, el("span", { class: "k-meta" }, note || name)),
     el("td", {}, el("select", { "data-plugin": name, "aria-label": "Access to " + title },
       ...LEVELS.map(([v, label]) => el("option", { value: v }, label)))))));
 
@@ -464,7 +464,7 @@ async function loadChoices() {
         ...ps.map((p) => el("label", { "data-search": (p.name + " " + p.description).toLowerCase(), "data-group": String(plugin), "data-row": row },
           el("input", { type: "checkbox", value: String(p.name) }),
           el("span", {}, String(p.description || p.name),
-            p.some ? el("span", { class: "k-muted" }, ACCOUNTS ? " — only where the account has it" : " — only where you have it") : null,
+            p.some ? el("span", { class: "k-meta" }, ACCOUNTS ? " — only where the account has it" : " — only where you have it") : null,
             el("code", {}, String(p.name)),
             el("span", { class: "unreachable", hidden: "" }, "Needs access to " + where + " above to be of use")))),
       ];

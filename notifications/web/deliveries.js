@@ -14,7 +14,7 @@ function to(d) {
   const who = a.name || refName(a.ref);
   const where = a.email || a.destination;
   const mark = ADMIN && RELATION[d.relation] ? el("span", { class: "k-badge mine" }, RELATION[d.relation]) : null;
-  return [el("div", { title: who }, who, mark ? " " : null, mark), where ? el("div", { class: "sub k-muted", title: where }, where) : null];
+  return [el("div", { title: who }, who, mark ? " " : null, mark), where ? el("div", { class: "sub k-meta", title: where }, where) : null];
 }
 
 // status is a delivery's state, and only what needs a look: when a
@@ -24,19 +24,19 @@ function status(d) {
   const [label, tone] = STATUS[d.status] ?? [d.status, ""];
   const tip = [d.attempts ? `${d.attempts} ${d.attempts === 1 ? "try" : "tries"}` : "not tried yet", d.error].filter(Boolean).join(" · ");
   const badge = el("span", { class: `k-badge ${tone}`, title: tip }, label);
-  const error = d.error ? el("div", { class: "sub k-muted answer", title: d.error }, d.error) : null;
+  const error = d.error ? el("div", { class: "sub k-meta answer", title: d.error }, d.error) : null;
   switch (d.status) {
   case "pending":
-    return [badge, d.nextAttemptAt && d.attempts ? el("div", { class: "sub k-muted" }, "next try ", time(d.nextAttemptAt)) : null, error];
+    return [badge, d.nextAttemptAt && d.attempts ? el("div", { class: "sub k-meta" }, "next try ", time(d.nextAttemptAt)) : null, error];
   case "failed":
     return [badge, error];
   case "silenced":
     if (d.mute) {
       return [el("span", { class: `k-badge ${tone}`, title: "Held back by the group's mute" }, label),
-        el("div", { class: "sub k-muted" }, el("a", { href: catalogHref(d.mute.split(" ")[0]) }, d.mute.includes(" routes[") ? "by its route's schedule" : "by the group's mute"))];
+        el("div", { class: "sub k-meta" }, el("a", { href: catalogHref(d.mute.split(" ")[0]) }, d.mute.includes(" routes[") ? "by its route's schedule" : "by the group's mute"))];
     }
     return [el("span", { class: `k-badge ${tone}`, title: "Held back by a silence" }, label),
-      el("div", { class: "sub k-muted" }, el("a", { href: `${PREFIX}/silences/` }, "by a silence"))];
+      el("div", { class: "sub k-meta" }, el("a", { href: `${PREFIX}/silences/` }, "by a silence"))];
   }
   return badge;
 }
@@ -109,8 +109,8 @@ function row(d) {
     } }, "Details");
   return [el("tr", {},
     el("td", { class: "fit" }, time(d.createdAt)),
-    el("td", { class: "note" }, n.title, el("div", { class: "sub k-muted" }, [n.topicTitle || n.topic, n.plugin].filter(Boolean).join(" · "))),
-    el("td", { class: "fit" }, d.channel, d.provider ? el("div", { class: "sub k-muted" }, d.provider) : null),
+    el("td", { class: "note" }, n.title, el("div", { class: "sub k-meta" }, [n.topicTitle || n.topic, n.plugin].filter(Boolean).join(" · "))),
+    el("td", { class: "fit" }, d.channel, d.provider ? el("div", { class: "sub k-meta" }, d.provider) : null),
     el("td", { class: "to" }, to(d)),
     el("td", { class: "status" }, status(d)),
     el("td", { class: "k-actions fit" }, toggle, retry)), more];

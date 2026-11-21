@@ -253,6 +253,12 @@ tr:last-child > td {
   border-bottom: 0;
 }
 
+/* A table of one-line rows, such as a list with actions: cells centred
+   vertically instead of at the top. */
+table.k-middle :is(th, td) {
+  vertical-align: middle;
+}
+
 /* A row's actions, such as its .k-menu: the last column, as narrow as its
    content and at the row's end. <th class="k-actions"> and <td class="k-actions"> */
 th.k-actions,
@@ -283,6 +289,12 @@ form {
 .k-form textarea,
 .k-form button {
   width: 100%;
+}
+
+/* A row of controls in a form, such as Back and Next, keeps each control
+   its own width. */
+.k-form .k-toolbar :is(button, select) {
+  width: auto;
 }
 
 /* A login page's content: its heading, then the way in. */
@@ -504,6 +516,18 @@ a.k-card:hover {
 .k-card > :first-child { margin-top: 0; }
 .k-card > :last-child { margin-bottom: 0; }
 
+/* A card's footer, such as its owner and when it changed: at the bottom,
+   so cards side by side in a grid line their footers up. */
+.k-card:has(> .k-card-foot) {
+  display: flex;
+  flex-direction: column;
+}
+
+.k-card > .k-card-foot {
+  margin-top: auto;
+  padding-top: 0.5rem;
+}
+
 .k-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr));
@@ -526,6 +550,35 @@ a.k-card:hover {
 
 .k-muted {
   color: var(--k-muted);
+}
+
+/* Secondary details beside or under the main text, such as when, by whom
+   or a short note: small and muted. */
+.k-meta {
+  color: var(--k-muted);
+  font-size: 0.8rem;
+}
+
+/* A heading over a group, such as a grid of cards or a short list: an h2
+   or h3 for the outline, sized for what it heads. */
+.k-subhead {
+  margin: 0 0 0.7rem;
+  font-size: 1.05rem;
+}
+
+/* Compact controls: on a button, input or select, or on an element whose
+   controls should all be compact, such as filters above a table. A row's
+   actions (td.k-actions) are compact without it. */
+:is(button, select, input:not([type="checkbox"], [type="radio"])).k-small,
+.k-small :is(button, select, input:not([type="checkbox"], [type="radio"])),
+td.k-actions :is(button, select) {
+  padding: 0.3rem 0.6rem;
+  font-size: 0.8rem;
+  line-height: 1.3;
+}
+
+td.k-actions :is(button, select, .k-menu) + :is(button, select, .k-menu) {
+  margin-inline-start: 0.25rem;
 }
 
 .k-toolbar {

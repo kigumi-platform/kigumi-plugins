@@ -1,6 +1,5 @@
 /* The list: a section for each type. */
 .wf-group { margin: 1.4rem 0 1.8rem; }
-.wf-group h2 { margin: 0 0 .7rem; font-size: 1.05rem; }
 .wf-group h3 { margin: 0 0 .3rem; font-size: 1rem; }
 
 /* The form's steps: numbered, the current one marked, the ones done linked. */
@@ -21,16 +20,13 @@ workflows-form .wf-page { max-width: none; }
 .wf-check > label { display: flex; align-items: center; gap: .5rem; }
 .wf-help { margin: 0; color: var(--k-muted); font-size: .85rem; }
 .wf-error { margin: 0; color: var(--k-danger); font-size: .85rem; }
-.wf-nav { display: flex; gap: .6rem; margin-top: 1.2rem; }
-.wf-nav button { width: auto; }
-.k-form .wf-nav button { width: auto; }
+.wf-nav { margin-top: 1.2rem; }
 
 .wf-review h3 { display: flex; align-items: center; justify-content: space-between; margin: 1.2rem 0 .4rem; }
 .wf-review h3:first-of-type { margin-top: 0; }
 .wf-review dl { display: grid; grid-template-columns: minmax(8rem, auto) 1fr; gap: .35rem 1.2rem; margin: 0; }
 .wf-review dt { color: var(--k-muted); }
 .wf-review dd { margin: 0; overflow-wrap: anywhere; }
-.wf-review h3 button { padding: .15rem .6rem; font-size: .8rem; }
 
 /* What starts runs by itself, above the form. */
 .wf-triggers { max-width: 36rem; margin: 1rem 0; padding: .75rem 1rem; border: 1px solid var(--k-line); border-radius: var(--k-radius); }
@@ -39,7 +35,7 @@ workflows-form .wf-triggers { max-width: none; }
 .wf-trigger p { margin: .2rem 0; overflow-wrap: anywhere; }
 .wf-trigger + .wf-trigger { margin-top: .6rem; padding-top: .6rem; border-top: 1px solid var(--k-line); }
 .wf-trigger-head { display: flex; align-items: center; gap: .5rem; }
-.wf-trigger-toggle { margin-left: auto; padding: .15rem .7rem; font-size: .85rem; width: auto; }
+.wf-trigger-toggle { margin-left: auto; width: auto; }
 .wf-trigger .wf-error:empty { display: none; }
 .wf-engine { display: flex; align-items: center; gap: .4rem; margin: -.4rem 0 .8rem; font-size: .85rem; }
 .wf-engine a.k-badge { text-decoration: none; }

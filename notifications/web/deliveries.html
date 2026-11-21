@@ -10,9 +10,7 @@
 <style>
   [hidden] { display: none !important; }
   .lede { margin-top: -0.25rem; max-width: 46rem; }
-  .k-toolbar select { padding: .35rem .5rem; font-size: .875rem; }
-  td { vertical-align: middle; }
-  td .sub { font-size: .8rem; overflow-wrap: anywhere; }
+  td .sub { overflow-wrap: anywhere; }
   /* Columns: all but Notification as narrow as their content, one line
      each; To and Status up to a limit, cut with "…" past it (all of it on
      hover and in Details); Notification the rest. */
@@ -21,8 +19,6 @@
   td.to > div { max-width: 16rem; }
   :is(th, td).note { min-width: 15rem; }
   td.status .answer { max-width: 15rem; }
-  td.k-actions button, #more { padding: .3rem .6rem; min-height: 0; font-size: .8rem; }
-  td.k-actions button + button { margin-left: .25rem; }
   tr.more > td { padding-top: 0; }
   .k-badge.mine { font-size: .7rem; padding: .05rem .4rem; vertical-align: .1em; }
   /* The message, as a mail client shows it. */
@@ -53,7 +49,7 @@
     <div class="k-title"><h1>Notifications</h1></div>
     <nav class="k-tabs" id="tabs" aria-label="Notifications"></nav>
     <p class="k-muted lede" id="lede">What went to you and your teams outside kigumi, such as email, and your inbox copies a silence held back, newest first. Failed ones can be tried again.</p>
-    <form class="k-toolbar" id="filter">
+    <form class="k-toolbar k-small" id="filter">
       <select name="scope" aria-label="Whose" hidden>
         <option value="all">Everyone's</option>
         <option value="mine">Yours and your teams'</option>
@@ -67,12 +63,12 @@
       </select>
       <select name="channel" aria-label="Channel"><option value="">Any channel</option></select>
     </form>
-    <table>
+    <table class="k-middle">
       <thead><tr><th class="fit">When</th><th class="note">Notification</th><th class="fit">Channel</th><th class="to">To</th><th class="status">Status</th><th class="k-actions fit"></th></tr></thead>
       <tbody id="list"></tbody>
     </table>
     <p class="k-muted" id="empty" hidden>No deliveries.</p>
-    <p id="more-row" hidden><button type="button" class="secondary" id="more">More</button></p>
+    <p id="more-row" hidden><button type="button" class="secondary k-small" id="more">More</button></p>
   </main>
 </kigumi-shell>
 </body>

@@ -11,7 +11,6 @@
   /* kit.css lays out buttons and titles with display, which beats hidden. */
   [hidden] { display: none !important; }
   /* Rows are one line high: centre the text on the row's button. */
-  td { vertical-align: middle; }
   td time { white-space: nowrap; }
   #admin { margin-top: 2.5rem; }
   #theirs-title .ref { margin-left: 0.5rem; font-size: 0.85rem; font-weight: 400; }
@@ -25,7 +24,7 @@
   </div>
   <p class="k-muted lede">Where you are signed in to {{.Title}}. Sign out any device you do not recognise.</p>
   <p class="k-muted" id="status" role="status">Loading…</p>
-  <table id="mine" hidden>
+  <table id="mine" class="k-middle" hidden>
     <thead><tr><th>Device</th><th>Signed in with</th><th>Last active</th><th>Signed in</th><th>From</th><th class="k-actions" aria-label="Actions"></th></tr></thead>
     <tbody></tbody>
   </table>
@@ -42,7 +41,7 @@
         <button type="button" class="danger" id="everywhere">Sign out everywhere</button>
       </div>
       <p class="k-muted" id="theirs-status" role="status"></p>
-      <table id="theirs-table" hidden>
+      <table id="theirs-table" class="k-middle" hidden>
         <thead><tr><th>Device</th><th>Signed in with</th><th>Last active</th><th>Signed in</th><th>From</th><th class="k-actions" aria-label="Actions"></th></tr></thead>
         <tbody></tbody>
       </table>

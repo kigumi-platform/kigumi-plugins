@@ -311,7 +311,7 @@ func TestSearchPages(t *testing.T) {
 		t.Fatal(err)
 	}
 	body := wd.get("/docs/?q=restart").Body.String()
-	mustContain(t, "hub", body, "<h2>Pages</h2>", `href="/docs/default/receipts-runbook/"`, "<mark>Restart</mark>", `class="doc-result-doc k-muted">Receipts runbook</span>`)
+	mustContain(t, "hub", body, `<h2 class="k-subhead">Pages</h2>`, `href="/docs/default/receipts-runbook/"`, "<mark>Restart</mark>", `class="doc-result-doc k-muted">Receipts runbook</span>`)
 	mustNotContain(t, "hub", body, "Featured", "zebracorn")
 	body = wd.get("/docs/?q=restart&type=adr").Body.String() // the filters narrow the pages too
 	mustContain(t, "type", body, "Receipts design")
