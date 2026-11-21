@@ -5,7 +5,7 @@ optional: the plugin protocol is plain HTTP, and every SDK only wraps it.
 
 | Directory | Module | Packages |
 |---|---|---|
-| [`go/`](go) | `kigumi.sadman.xyz/kigumi-plugins/sdk/go` | `authz`: ask `permission.v1` whether the user may do something, batched and fail-closed; no provider means permissions are off. `logs`: log the way core reads it. `editurl`: edit link patterns for sources. `entitymatch`: the entity selector of `kigumi/spec/catalog` (selector.yml), as a type: match, check and read it from a query string. `entitytemplate`: field templates such as `{namespace}/{name}`, filled in from an entity. `catalog`: list catalog.v1 entities and cache them, knowing whether the catalog had read every source, and read one for a permission check about a person. `identity`: check the X-Kigumi-Identity token of a request made for a person. `celx`: the CEL functions kigumi's expressions share, `ref` and `tier`. `glob`: the patterns kigumi's selectors take, `*` for any run of characters. `picker`: write a `picker.v1` provider: the types of its answers, its limits, the reading of its requests and its error answers, tied to the contract. `workflowfields`: a Workflow's entity fields, read and resolved as workflow.v1 says, for workflow engines. `workflowruns`: what workflow engines share when they show and act on runs: workflow.v1's statuses and actions, the permission each action needs, the context of a permission check on a run, and log pages |
+| [`go/`](go) | `kigumi.sadman.xyz/kigumi-plugins/sdk/go` | `authz`: ask `permission.v1` whether the user may do something, batched and fail-closed; no provider means permissions are off. `logs`: log the way core reads it. `editurl`: edit link patterns for sources. `entitymatch`: the entity selector of `kigumi/spec/catalog` (selector.yml), as a type: match, check and read it from a query string. `entitytemplate`: field templates such as `{namespace}/{name}` or `{name|slug}`, filled in from an entity. `catalog`: list catalog.v1 entities and cache them, knowing whether the catalog had read every source, and read one for a permission check about a person. `identity`: check the X-Kigumi-Identity token of a request made for a person. `celx`: the CEL functions kigumi's expressions share, `ref` and `tier`. `glob`: the patterns kigumi's selectors take, `*` for any run of characters. `picker`: write a `picker.v1` provider: the types of its answers, its limits, the reading of its requests and its error answers, tied to the contract. `workflowfields`: a Workflow's entity fields, read and resolved as workflow.v1 says, for workflow engines. `workflowruns`: what workflow engines share when they show and act on runs: workflow.v1's statuses and actions, the permission each action needs, the context of a permission check on a run, and log pages |
 
 The plugins in this repository use the Go SDK through a `replace` directive in
 their `go.mod`:
@@ -95,8 +95,9 @@ v, ok := t.Expand(&e, nil)
 ```
 
 `Parse(s, entitytemplate.Values)` also takes `{values.<field>}`, filled from
-the map `Expand` is given. The fields are listed in
-[Expressions](../guides/expressions.md#templates), made from `Fields`.
+the map `Expand` is given. The fields and pipes (`{values.SERVICE|name|slug}`)
+are listed in [Expressions](../guides/expressions.md#templates), made from
+`Fields` and `Pipes`.
 
 ## `celx`
 

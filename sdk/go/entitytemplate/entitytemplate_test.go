@@ -177,9 +177,78 @@ func TestRefParts(t *testing.T) {
 	if _, ok := tm.Sole(); ok {
 		t.Error("a field with a part is the sole field, so a multiple field's refs would be split before the part is taken")
 	}
-	for _, bad := range []string{"{values.SERVICE|title}", "{name|}", "{values.SERVICE|name|kind}", "{values.SERVICE| name}"} {
+	for _, bad := range []string{"{values.SERVICE|title}", "{name|}", "{values.SERVICE| name}"} {
 		if _, err := Parse(bad, Values); err == nil {
 			t.Errorf("%s parses", bad)
 		}
 	}
 }
+
+// Pipes change a value in turn, left to right; a pipe that answers ""
+// leaves the template without a value.
+func TestPipes(t *testing.T) {
+	values := map[string]string{
+		"SERVICE": "component:team-a/Payments-API", "TEXT": "  Payments API v2 ", "LONG": strings.Repeat("ab-", 30),
+		"UNI": "über_Größe", "DASH": "--", "64": strings.Repeat("a", 64), "MANY": "group:default/a, group:default/b",
+	}
+	for _, c := range []struct {
+		tmpl, want string
+		ok         bool
+	}{
+		{"{values.TEXT|trim}", "Payments API v2", true},
+		{"{values.TEXT|trim|lowercase}", "payments api v2", true},
+		{"{values.TEXT|uppercase}", "  PAYMENTS API V2 ", true},
+		{"{values.SERVICE|name|titlecase}", "Payments API", true},
+		{"{values.UNI|titlecase}", "Über Größe", true},
+		{"{values.TEXT|titlecase}", "Payments API V2", true},
+		{"{values.SERVICE|name|snakecase}", "payments_api", true},
+		{"{values.SERVICE|name|snakecase|uppercase}", "PAYMENTS_API", true},
+		{"{values.TEXT|snakecase}", "payments_api_v2", true},
+		{"{values.TEXT|slug}", "payments-api-v2", true},
+		{"{values.UNI|slug}", "ber-gr-e", true},
+		{"{values.LONG|slug}", strings.TrimSuffix(strings.Repeat("ab-", 21), "-"), true},
+		{"{values.DASH|slug}", "", false},
+		{"{values.64|slug}", strings.Repeat("a", 63), true},
+		{"{values.SERVICE|name|first:3}", "Pay", true},
+		{"{values.SERVICE|name|last:3}", "API", true},
+		{"{values.SERVICE|name|first:100}", "Payments-API", true},
+		{"{values.SERVICE|name|first:5|last:3}", "yme", true},
+		{"{values.UNI|first:2}", "üb", true},
+		{"{values.UNI|last:2}", "ße", true},
+		{"{values.SERVICE|namespace|uppercase}-{values.SERVICE|name|slug}", "TEAM-A-payments-api", true},
+		{"{values.SERVICE|name|kind}", "", false},
+		{"{values.MANY|lowercase}", "group:default/a, group:default/b", true},
+		{"{values.MANY|name|uppercase}", "", false},
+	} {
+		tm, err := Parse(c.tmpl, Values)
+		if err != nil {
+			t.Errorf("%s: %v", c.tmpl, err)
+			continue
+		}
+		if got, ok := tm.Expand(nil, values); got != c.want || ok != c.ok {
+			t.Errorf("%s = %q, %v; want %q, %v", c.tmpl, got, ok, c.want, c.ok)
+		}
+	}
+	if got, _ := Parse("{values.LONG|slug}", Values); len(must(got.Expand(nil, values))) > 63 {
+		t.Error("a DNS label longer than 63")
+	}
+	for _, bad := range []string{
+		"{name|first}", "{name|first:}", "{name|first:0}", "{name|first:1001}", "{name|first:-1}", "{name|first:+3}",
+		"{name|first:03}", "{name|first:3:4}", "{name|last:x}", "{name|uppercase:3}", "{name|name:1}", "{name|lowercase|}",
+		"{name|lower}", "{name|upper}", "{name|dnslabel}", "{name|title}", "{name|join}", "{name|split}",
+	} {
+		if _, err := Parse(bad, Values); err == nil {
+			t.Errorf("%s parses", bad)
+		}
+	}
+	if _, err := Parse("{name|first:1000}", Values); err != nil {
+		t.Errorf("first:1000: %v", err)
+	}
+	if tm, _ := Parse("{values.TEXT|trim}", Values); tm == nil {
+		t.Error("{values.TEXT|trim} does not parse")
+	} else if _, ok := tm.Sole(); ok {
+		t.Error("a field with a pipe is the sole field")
+	}
+}
+
+func must(v string, _ bool) string { return v }

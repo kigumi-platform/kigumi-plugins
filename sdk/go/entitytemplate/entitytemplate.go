@@ -1,7 +1,7 @@
 // Package entitytemplate fills field templates with a catalog entity's
 // fields: literal text with fields in braces, such as "{name}" or
-// "{namespace}/{name}". A field that holds an entity ref may be followed by
-// a part of it: "{values.SERVICE|name}". Plugins take them in config and in entities, for
+// "{namespace}/{name}". A field may be followed by pipes, each changing its
+// value in turn: "{values.SERVICE|name}", "{name|slug}", "{name|snakecase|uppercase}", "{name|first:20}". Plugins take them in config and in entities, for
 // label values, form prefills and the like, so every template a user writes
 // has the same fields and the same rules.
 //
@@ -15,6 +15,8 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/entitymatch"
 )
@@ -41,12 +43,50 @@ var Fields = []Field{
 	{Name: "values.<field>", Means: "what the form gave a field, where a template is filled in for a run: workflow-dagu's labels and a Workflow field's `where`", group: Values},
 }
 
-// Parts are what may follow a field after "|": a part of the entity ref
-// the field holds, in the order the docs list them.
-var Parts = []Field{
-	{Name: "name", Means: "the ref's name: `receipts` of `component:default/receipts`"},
-	{Name: "namespace", Means: "its namespace, `default` when it has none"},
-	{Name: "kind", Means: "its kind, lowercase; no value when the ref has none, such as `dev`"},
+// Pipe is what may follow a field after "|": it changes the value, and
+// leaves no value by answering "".
+type Pipe struct {
+	Name  string
+	Arg   string // "<n>" for a pipe that takes a count, "|first:3"; "" for none
+	Means string
+	do    func(s string, n int) string
+}
+
+// Pipes is every pipe, in the order the docs list them. A pipe reads nothing
+// but the value, and takes no argument but a count: templates are not a
+// language.
+var Pipes = []Pipe{
+	{"name", "", "the name of the entity ref the value is: `receipts` of `component:default/receipts`", ref("name")},
+	{"namespace", "", "its namespace, `default` when it has none", ref("namespace")},
+	{"kind", "", "its kind, lowercase; no value when the ref has none, such as `dev`", ref("kind")},
+	{"trim", "", "the value without spaces at either end", plain(strings.TrimSpace)},
+	{"lowercase", "", "the value in lowercase", plain(strings.ToLower)},
+	{"uppercase", "", "the value in uppercase", plain(strings.ToUpper)},
+	{"titlecase", "", "words split at `-`, `_`, `.` and spaces, each with a capital first letter, joined by one space: `payments-api` is `Payments Api`, `API-gateway` is `API Gateway`", plain(titleCase)},
+	{"snakecase", "", "lowercase, every run of characters other than `a-z` and `0-9` one `_`, none at either end: `payments-api` is `payments_api`, and `{x|snakecase|uppercase}` is `PAYMENTS_API`", plain(snakeCase)},
+	{"slug", "", "lowercase, every run of characters other than `a-z` and `0-9` one `-`, none at either end, at most 63 characters: a DNS label, as Kubernetes names take: `Payments API v2` is `payments-api-v2`", plain(slug)},
+	{"first", "<n>", "the first n characters, all of a shorter value: `{x|first:3}` of `payments` is `pay`; n is 1 to 1000", first},
+	{"last", "<n>", "the last n characters: `{x|last:4}` of `payments` is `ents`, and `{x|first:5|last:3}` is `yme`, the letters 3 to 5", last},
+}
+
+const maxCount = 1000
+
+func plain(f func(string) string) func(string, int) string {
+	return func(s string, _ int) string { return f(s) }
+}
+
+func ref(which string) func(string, int) string {
+	return func(s string, _ int) string { return refPart(s, which) }
+}
+
+func first(s string, n int) string {
+	r := []rune(s)
+	return string(r[:min(n, len(r))])
+}
+
+func last(s string, n int) string {
+	r := []rune(s)
+	return string(r[len(r)-min(n, len(r)):])
 }
 
 const maxTemplate = 1000
@@ -96,12 +136,43 @@ type Template struct {
 	parts []part
 }
 
-// part is literal text or, with field set, a field, and of a field the
-// part of the ref it holds to take (Parts), "" for all of it.
+// part is literal text or, with field set, a field and the pipes its value
+// goes through, in order.
 type part struct {
 	text  string
 	field bool
-	ref   string
+	pipes []pipe
+}
+
+// pipe is a pipe as a template uses it, with its count.
+type pipe struct {
+	Pipe
+	n int
+}
+
+var countRE = regexp.MustCompile(`^[1-9][0-9]{0,3}$`)
+
+// parsePipe reads one pipe as written after "|": "uppercase", "first:3".
+func parsePipe(written string) (pipe, error) {
+	name, arg, hasArg := strings.Cut(written, ":")
+	k := slices.IndexFunc(Pipes, func(p Pipe) bool { return p.Name == name })
+	if k < 0 {
+		return pipe{}, fmt.Errorf("unknown pipe |%s: want %s", written, pipeNames())
+	}
+	pp := pipe{Pipe: Pipes[k]}
+	switch {
+	case pp.Arg == "" && hasArg:
+		return pipe{}, fmt.Errorf("|%s takes no count", name)
+	case pp.Arg == "":
+		return pp, nil
+	case !countRE.MatchString(arg):
+		return pipe{}, fmt.Errorf("|%s takes a count from 1 to %d: |%s:3", name, maxCount, name)
+	}
+	fmt.Sscan(arg, &pp.n)
+	if pp.n > maxCount {
+		return pipe{}, fmt.Errorf("|%s takes a count from 1 to %d: |%s:3", name, maxCount, name)
+	}
+	return pp, nil
 }
 
 // Parse reads a template. A field must be one of Fields; those of a group
@@ -130,14 +201,21 @@ func Parse(s string, extra ...string) (*Template, error) {
 			if j < 0 {
 				return nil, errors.New("'{' without '}'")
 			}
-			f, ref, piped := strings.Cut(rest[i+1:i+j], "|")
+			f, piped, _ := strings.Cut(rest[i+1:i+j], "|")
 			if !known(f, extra) {
 				return nil, fmt.Errorf("unknown field {%s}: want %s", f, names(extra))
 			}
-			if piped && !slices.ContainsFunc(Parts, func(p Field) bool { return p.Name == ref }) {
-				return nil, fmt.Errorf("unknown part |%s of {%s}: want %s", ref, f, partNames())
+			p := part{text: f, field: true}
+			if piped != "" || strings.HasSuffix(rest[i+1:i+j], "|") {
+				for written := range strings.SplitSeq(piped, "|") {
+					pp, err := parsePipe(written)
+					if err != nil {
+						return nil, fmt.Errorf("{%s|%s}: %v", f, piped, err)
+					}
+					p.pipes = append(p.pipes, pp)
+				}
 			}
-			t.parts = append(t.parts, part{text: f, field: true, ref: ref})
+			t.parts = append(t.parts, p)
 			rest = rest[i+j+1:]
 		}
 	}
@@ -167,9 +245,13 @@ func names(extra []string) string {
 	return strings.Join(out[:len(out)-1], ", ") + " or " + out[len(out)-1]
 }
 
-func partNames() string {
+func pipeNames() string {
 	var out []string
-	for _, p := range Parts {
+	for _, p := range Pipes {
+		if p.Arg != "" {
+			out = append(out, p.Name+":"+p.Arg)
+			continue
+		}
 		out = append(out, p.Name)
 	}
 	return strings.Join(out[:len(out)-1], ", ") + " or " + out[len(out)-1]
@@ -187,8 +269,8 @@ func (t *Template) Expand(e *Entity, values map[string]string) (v string, ok boo
 
 // ExpandWith fills t in with what get answers for each field, as written
 // and without a part: "name", "spec.type", "values.region". ok is false when
-// get answers "" for a field of t, or a field with a part holds no single
-// entity ref with that part.
+// get answers "" for a field of t, or a pipe of a field answers "", such as
+// |name of a value that is not one entity ref.
 func (t *Template) ExpandWith(get func(field string) string) (v string, ok bool) {
 	var b strings.Builder
 	for _, p := range t.parts {
@@ -197,8 +279,8 @@ func (t *Template) ExpandWith(get func(field string) string) (v string, ok bool)
 			continue
 		}
 		s := get(p.text)
-		if p.ref != "" {
-			s = refPart(s, p.ref)
+		for _, pipe := range p.pipes {
+			s = pipe.do(s, pipe.n)
 		}
 		if s == "" {
 			return "", false
@@ -208,7 +290,7 @@ func (t *Template) ExpandWith(get func(field string) string) (v string, ok bool)
 	return b.String(), true
 }
 
-// Fields lists the fields t names, as written but without a part ("name",
+// Fields lists the fields t names, as written but without pipes ("name",
 // "spec.system", "values.TEAM" of "{values.TEAM|name}"), each once, in the
 // order they first appear.
 func (t *Template) Fields() []string {
@@ -223,9 +305,9 @@ func (t *Template) Fields() []string {
 
 // Sole is the field t is made of when it is nothing else, such as "values.TEAM"
 // for "{values.TEAM}", and ok is false for a template with any other text,
-// more than one field or a part of one.
+// more than one field or a field with pipes.
 func (t *Template) Sole() (field string, ok bool) {
-	if len(t.parts) == 1 && t.parts[0].field && t.parts[0].ref == "" {
+	if len(t.parts) == 1 && t.parts[0].field && len(t.parts[0].pipes) == 0 {
 		return t.parts[0].text, true
 	}
 	return "", false
@@ -292,6 +374,43 @@ func refPart(s, which string) string {
 		return strings.ToLower(kind)
 	}
 	return ""
+}
+
+// titleCase capitalizes the first letter of each word of s, words split at
+// "-", "_", "." and spaces, and joins them with one space.
+func titleCase(s string) string {
+	words := strings.FieldsFunc(s, func(r rune) bool { return r == '-' || r == '_' || r == '.' || unicode.IsSpace(r) })
+	for i, w := range words {
+		r, n := utf8.DecodeRuneInString(w)
+		words[i] = string(unicode.ToUpper(r)) + w[n:]
+	}
+	return strings.Join(words, " ")
+}
+
+const maxSlug = 63
+
+func slug(s string) string {
+	v := separated(strings.ToLower(s), '-')
+	if len(v) > maxSlug {
+		v = strings.TrimRight(v[:maxSlug], "-")
+	}
+	return v
+}
+
+func snakeCase(s string) string { return separated(strings.ToLower(s), '_') }
+
+// separated is s with every run of characters other than a-z and 0-9 one
+// sep, and none at either end.
+func separated(s string, sep byte) string {
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		if c := s[i]; c >= 'a' && c <= 'z' || c >= '0' && c <= '9' {
+			b.WriteByte(c)
+		} else if b.Len() > 0 && !strings.HasSuffix(b.String(), string(sep)) {
+			b.WriteByte(sep)
+		}
+	}
+	return strings.TrimSuffix(b.String(), string(sep))
 }
 
 func asAny(m map[string]string) map[string]any {

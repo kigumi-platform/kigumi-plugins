@@ -84,19 +84,28 @@ A template is text with fields in braces, filled in from a catalog entity: `{nam
 | `{values.<field>}` | what the form gave a field, where a template is filled in for a run: workflow-dagu's labels and a Workflow field's `where` |
 <!-- /fields -->
 
-A field that holds an entity ref, such as an entity field's value, may be followed by `|` and a part of the ref, `{values.SERVICE|name}`, to take only that part: `receipts` of `component:default/receipts`, which suits a label or a name an engine wants. A short ref (`dev`, `team-a/payments`) has its parts too, but no kind.
+A field may be followed by pipes, each after a `|`, that change its value in turn, left to right: `{values.SERVICE|name}` is `receipts` of `component:default/receipts`, `{values.SERVICE|name|slug}` a name Kubernetes takes, `{values.TEAM|name|snakecase|uppercase}` an environment variable's name. `name`, `namespace` and `kind` take a part of the entity ref the value is; a short ref (`dev`, `team-a/payments`) has its parts too, but no kind.
 
-<!-- parts: made by go test -update in sdk/go/entitytemplate -->
-| Part | Value |
+<!-- pipes: made by go test -update in sdk/go/entitytemplate -->
+| Pipe | Value |
 |---|---|
-| `\|name` | the ref's name: `receipts` of `component:default/receipts` |
+| `\|name` | the name of the entity ref the value is: `receipts` of `component:default/receipts` |
 | `\|namespace` | its namespace, `default` when it has none |
 | `\|kind` | its kind, lowercase; no value when the ref has none, such as `dev` |
-<!-- /parts -->
+| `\|trim` | the value without spaces at either end |
+| `\|lowercase` | the value in lowercase |
+| `\|uppercase` | the value in uppercase |
+| `\|titlecase` | words split at `-`, `_`, `.` and spaces, each with a capital first letter, joined by one space: `payments-api` is `Payments Api`, `API-gateway` is `API Gateway` |
+| `\|snakecase` | lowercase, every run of characters other than `a-z` and `0-9` one `_`, none at either end: `payments-api` is `payments_api`, and `{x\|snakecase\|uppercase}` is `PAYMENTS_API` |
+| `\|slug` | lowercase, every run of characters other than `a-z` and `0-9` one `-`, none at either end, at most 63 characters: a DNS label, as Kubernetes names take: `Payments API v2` is `payments-api-v2` |
+| `\|first:<n>` | the first n characters, all of a shorter value: `{x\|first:3}` of `payments` is `pay`; n is 1 to 1000 |
+| `\|last:<n>` | the last n characters: `{x\|last:4}` of `payments` is `ents`, and `{x\|first:5\|last:3}` is `yme`, the letters 3 to 5 |
+<!-- /pipes -->
 
 - A field with no value, or an empty one, leaves the template without a value. What that means is up to where it is used: a label is left out, a prefilled field is left to the user.
 - `spec.<path>` reads a string only; a number, list or map is no value.
-- A field with a part is no value when it holds anything but one ref: an empty value, a multiple field's refs, or text that is not a ref.
+- `name`, `namespace` and `kind` are no value when the value is anything but one ref: an empty value, a multiple field's refs, or text that is not a ref. A pipe that leaves no value, such as `slug` of `--`, leaves the template without one.
+- Pipes take no argument but the count of `first` and `last`, and read nothing but the value. There are no defaults, replacements, lists (join, split), conditions or lookups: what needs them belongs in [CEL](#conditions-cel) or in the engine's own tools, which have the run's values (`KIGUMI_VALUES`).
 - A field that is not one of these, a `{` without its `}` and a `}` without its `{` are errors, as is a template longer than 1000 characters. There is no escape: a template cannot hold a literal brace.
 - Dagu lowercases label values, and takes only letters, digits, `_`, `.`, `/` and `-`: a label whose value has anything else is an error.
 
