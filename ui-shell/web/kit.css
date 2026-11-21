@@ -666,11 +666,15 @@ kigumi-picker[multiple] {
   box-shadow: 0 0 0 3px color-mix(in oklab, var(--k-primary) 25%, transparent);
 }
 
+/* Its padding and the field's (0.25rem) add up to a plain input's
+   (0.5rem), so a picker of several values is as tall as any other input
+   until its chips wrap. */
 .k-picker-field > input {
   flex: 1 1 8rem;
   width: auto;
   min-width: 6rem;
   margin: 0;
+  padding: 0.25rem 0.3rem;
   background: none;
   border: 0;
   box-shadow: none;

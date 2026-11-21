@@ -97,3 +97,22 @@ func TestPickerCreateLinkDrawn(t *testing.T) {
 		t.Error("kit.css does not hide a hidden create link")
 	}
 }
+
+// A picker of several values is as tall as a plain input: its field's
+// padding and its input's add up to a plain input's.
+func TestPickerMultipleHeight(t *testing.T) {
+	css, err := os.ReadFile("web/kit.css")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := string(css)
+	for _, want := range []string{
+		"input,\nselect,\ntextarea {\n  max-width: 100%;\n  padding: 0.5rem 0.7rem;",
+		".k-picker-field {\n  display: flex;\n  flex: 1 1 auto;\n  flex-wrap: wrap;\n  align-items: center;\n  gap: 0.3rem;\n  min-width: 0;\n  padding: 0.25rem 0.4rem;",
+		"  margin: 0;\n  padding: 0.25rem 0.3rem;",
+	} {
+		if !strings.Contains(src, want) {
+			t.Errorf("kit.css lacks %q: the paddings no longer add up", want)
+		}
+	}
+}
