@@ -66,8 +66,19 @@ A template is text with fields in braces, filled in from a catalog entity: `{nam
 | `{values.<field>}` | what the form gave a field, where a template is filled in for a run: workflow-dagu's labels and a Workflow field's `where` |
 <!-- /fields -->
 
+A field that holds an entity ref, such as an entity field's value, may be followed by `|` and a part of the ref, `{values.SERVICE|name}`, to take only that part: `receipts` of `component:default/receipts`, which suits a label or a name an engine wants. A short ref (`dev`, `team-a/payments`) has its parts too, but no kind.
+
+<!-- parts: made by go test -update in sdk/go/entitytemplate -->
+| Part | Value |
+|---|---|
+| `\|name` | the ref's name: `receipts` of `component:default/receipts` |
+| `\|namespace` | its namespace, `default` when it has none |
+| `\|kind` | its kind, lowercase; no value when the ref has none, such as `dev` |
+<!-- /parts -->
+
 - A field with no value, or an empty one, leaves the template without a value. What that means is up to where it is used: a label is left out, a prefilled field is left to the user.
 - `spec.<path>` reads a string only; a number, list or map is no value.
+- A field with a part is no value when it holds anything but one ref: an empty value, a multiple field's refs, or text that is not a ref.
 - A field that is not one of these, a `{` without its `}` and a `}` without its `{` are errors, as is a template longer than 1000 characters. There is no escape: a template cannot hold a literal brace.
 - Dagu lowercases label values, and takes only letters, digits, `_`, `.`, `/` and `-`: a label whose value has anything else is an error.
 

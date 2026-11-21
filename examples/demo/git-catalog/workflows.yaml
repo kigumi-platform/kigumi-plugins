@@ -18,11 +18,13 @@ spec:
     - {title: Service, fields: [NAME, LANGUAGE]}
     - {title: Deploy, fields: [ENV, REPLICAS, PUBLIC]}
 ---
-# No steps: its fields share one page. ENVIRONMENT and NOTIFY are entity
-# fields: the form offers the catalog's Environments, and its users and
-# groups, and workflow-dagu sends their full refs. Started from a service,
-# the service's Environment is filled in; from the Workflows page, one is
-# chosen, and the change freeze sees it either way. ENVIRONMENT also
+# No steps: its fields share one page. SERVICE, ENVIRONMENT and NOTIFY are
+# entity fields: the form offers the catalog's services, its Environments,
+# and its users and groups, and workflow-dagu sends their full refs; the
+# service label takes only SERVICE's name ({values.SERVICE|name}), as
+# entityLabels finds a service's runs by its name. Started from a service,
+# the service itself and its Environment are filled in and locked; from the
+# Workflows page, both are chosen, and the change freeze sees it either way. ENVIRONMENT also
 # requires workflow.field.use on the Environment chosen: developers may use
 # any but production (policies/workflows.yaml), so the form lists production
 # as one they cannot pick, and the engine refuses it all the same.
@@ -40,20 +42,22 @@ spec:
   targets:
     - {kinds: [component], types: [service]}
   prefill:
-    SERVICE: "{name}"
+    SERVICE: "{kind}:{namespace}/{name}"
     ENVIRONMENT: "{spec.environment}"
   fields:
+    SERVICE: {entity: {kinds: [component], types: [service]}}
     ENVIRONMENT: {entity: {kinds: [environment]}, requires: workflow.field.use}
     NOTIFY: {entity: {kinds: [user, group]}, multiple: true, maxItems: 5}
   labels:
-    service: "{values.SERVICE}"
+    service: "{values.SERVICE|name}"   # the name, which finds the service's runs (entityLabels)
 ---
 # SERVICE depends on TEAM: its `where` takes the owners from what the form
 # has in TEAM, so choosing a team offers only that team's services, and
 # changing the team removes a service it does not own from the form. Until a
 # team is chosen the field offers nothing. workflow-dagu fills the same
 # `where` in when the run starts, so a service the team does not own is
-# refused all the same, and when the run is retried.
+# refused all the same, and when the run is retried. Owned by admins, it is
+# for them only: in the closed catalog no one else can see it.
 apiVersion: kigumi/v1
 kind: Workflow
 metadata:
@@ -62,7 +66,7 @@ metadata:
   description: Choose a team, then one of the services it owns
 spec:
   type: operations
-  owner: dev
+  owner: admins
   engine: workflow-dagu
   workflow: restart-team-service
   fields:

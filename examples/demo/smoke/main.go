@@ -637,8 +637,19 @@ func browse(u *user, admin bool) {
 			}
 		}
 	}
-	u.get(field+fieldQuery("SERVICE"), http.StatusNotFound) // not an entity field
-	dependentFields(u)
+	// SERVICE is an entity field too: the catalog's services, and nothing else.
+	var services offered
+	if u.getJSON(field+fieldQuery("SERVICE")+"&limit=50&q=", &services) {
+		if len(services.Items) == 0 {
+			fail(u, http.MethodGet, field, "SERVICE offers no services")
+		}
+		for _, it := range services.Items {
+			if !strings.HasPrefix(it.Value, "component:") {
+				fail(u, http.MethodGet, field, "SERVICE offers "+it.Value+", which is not a component")
+			}
+		}
+	}
+	dependentFields(u, admin)
 	u.get(field+"?workflow="+q("workflow:default/nope")+"&field=ENVIRONMENT", http.StatusNotFound)
 	// The endpoint the form used before the picker is gone.
 	u.get("/api/workflows/workflows/default/restart-service/fields/ENVIRONMENT/options", http.StatusNotFound)
@@ -661,14 +672,22 @@ func browse(u *user, admin bool) {
 // offers nothing, with a notice, until a team is given, then only that team's
 // components; lookup names a component of another team missing; and starting
 // the workflow with one is refused for the field. As the picker and the
-// engine fill the same where in, they cannot disagree.
-func dependentFields(u *user) {
+// engine fill the same where in, they cannot disagree. The Workflow is owned
+// by admins, and for them only: to anyone else it does not exist.
+func dependentFields(u *user, admin bool) {
 	const (
 		field = "/api/_cap/picker.v1@workflows/pickers/field"
 		dev   = "group:default/dev"
 		other = "component:default/ledger" // owned by admins, not dev
 	)
 	base := "?workflow=" + q("workflow:default/restart-team-service") + "&field=SERVICE"
+	if !admin {
+		u.get("/api/workflows/workflows/default/restart-team-service", http.StatusNotFound)
+		u.get(field+base+"&values="+q("TEAM="+dev), http.StatusNotFound)
+		u.postJSON("/api/workflows/workflows/default/restart-team-service/runs",
+			map[string]any{"id": runID(), "values": map[string]string{"TEAM": dev, "SERVICE": "component:default/payments"}}, http.StatusNotFound)
+		return
+	}
 	type offered struct {
 		Items []struct {
 			Value   string `json:"value"`

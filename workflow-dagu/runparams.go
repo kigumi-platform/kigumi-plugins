@@ -13,6 +13,7 @@ import (
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/entitytemplate"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/workflowfields"
 )
 
 // A DAG may declare params with these names to be told about its run, such
@@ -108,10 +109,13 @@ func (s *server) readTarget(ctx context.Context, c *call, ref string) (*target, 
 // enforcePrefill holds values to the Workflow's spec.prefill for t: a field
 // t has a value for must have that value, and takes it when left out. A
 // field t has no value for, or whose template does not parse, stays free,
-// as the workflows plugin leaves it. It answers what is wrong by field.
+// as the workflows plugin leaves it. An entity field's value is held to it
+// as refs, so a short ref of the same entity is the same value. It answers
+// what is wrong by field.
 func enforcePrefill(wf *entity, t *target, fields []field, values map[string]any) map[string]string {
 	problems := map[string]string{}
 	templates, _ := wf.Spec["prefill"].(map[string]any)
+	entityFields, _ := workflowfields.Parse(wf.Spec)
 	for name, src := range templates {
 		str, ok := src.(string)
 		if !ok {
@@ -126,7 +130,7 @@ func enforcePrefill(wf *entity, t *target, fields []field, values map[string]any
 			continue
 		}
 		if v := values[name]; v != nil && v != "" {
-			if formString(v) != want {
+			if !samePrefill(entityFields, name, formString(v), want) {
 				problems[name] = fmt.Sprintf("must be %q, from %s", want, t.ref)
 			}
 			continue
@@ -136,6 +140,23 @@ func enforcePrefill(wf *entity, t *target, fields []field, values map[string]any
 		}
 	}
 	return problems
+}
+
+// samePrefill is whether got is the value want of the field name: the same
+// refs for an entity field, in any order, else the same text.
+func samePrefill(entityFields map[string]workflowfields.Field, name, got, want string) bool {
+	f, ok := entityFields[name]
+	if !ok {
+		return got == want
+	}
+	a, problem := f.Refs(got)
+	b, wantProblem := f.Refs(want)
+	if problem != "" || wantProblem != "" {
+		return got == want
+	}
+	slices.Sort(a)
+	slices.Sort(b)
+	return slices.Equal(a, b)
 }
 
 // formString is a form value as text, as a template would write it.

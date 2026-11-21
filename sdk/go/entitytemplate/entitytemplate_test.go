@@ -131,3 +131,55 @@ func TestTemplateParts(t *testing.T) {
 		t.Errorf("ExpandWith: %q %v", v, ok)
 	}
 }
+
+// A field followed by a part takes that part of the one entity ref it holds,
+// and no value when it holds anything else; Fields and Sole see the field
+// without its part, so what a template depends on stays the field.
+func TestRefParts(t *testing.T) {
+	values := map[string]string{
+		"SERVICE": "component:default/receipts", "SHORT": "dev", "NS": "team-a/payments",
+		"MANY": "group:default/a, group:default/b", "EMPTY": "", "BAD": "component:/x", "NOKIND": ":default/x",
+	}
+	e := entity(t)
+	e.Spec["owner"] = "group:default/dev"
+	for _, c := range []struct {
+		tmpl, want string
+		ok         bool
+	}{
+		{"{values.SERVICE|name}", "receipts", true},
+		{"{values.SERVICE|namespace}", "default", true},
+		{"{values.SERVICE|kind}", "component", true},
+		{"{values.SHORT|name}", "dev", true},
+		{"{values.SHORT|namespace}", "default", true},
+		{"{values.SHORT|kind}", "", false},
+		{"{values.NS|namespace}/{values.NS|name}", "team-a/payments", true},
+		{"{values.MANY|name}", "", false},
+		{"{values.EMPTY|name}", "", false},
+		{"{values.BAD|name}", "", false},
+		{"{values.NOKIND|name}", "", false},
+		{"{spec.owner|name}", "dev", true},
+		{"svc-{values.SERVICE|name}", "svc-receipts", true},
+	} {
+		tm, err := Parse(c.tmpl, Values)
+		if err != nil {
+			t.Errorf("%s: %v", c.tmpl, err)
+			continue
+		}
+		if got, ok := tm.Expand(e, values); got != c.want || ok != c.ok {
+			t.Errorf("%s = %q, %v; want %q, %v", c.tmpl, got, ok, c.want, c.ok)
+		}
+	}
+	tm, _ := Parse("{values.SERVICE|name}-{values.SERVICE}", Values)
+	if got := tm.Fields(); len(got) != 1 || got[0] != "values.SERVICE" {
+		t.Errorf("Fields = %q, want [values.SERVICE]", got)
+	}
+	tm, _ = Parse("{values.SERVICE|name}", Values)
+	if _, ok := tm.Sole(); ok {
+		t.Error("a field with a part is the sole field, so a multiple field's refs would be split before the part is taken")
+	}
+	for _, bad := range []string{"{values.SERVICE|title}", "{name|}", "{values.SERVICE|name|kind}", "{values.SERVICE| name}"} {
+		if _, err := Parse(bad, Values); err == nil {
+			t.Errorf("%s parses", bad)
+		}
+	}
+}

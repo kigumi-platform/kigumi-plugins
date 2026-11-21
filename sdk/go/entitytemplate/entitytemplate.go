@@ -1,6 +1,7 @@
 // Package entitytemplate fills field templates with a catalog entity's
 // fields: literal text with fields in braces, such as "{name}" or
-// "{namespace}/{name}". Plugins take them in config and in entities, for
+// "{namespace}/{name}". A field that holds an entity ref may be followed by
+// a part of it: "{values.SERVICE|name}". Plugins take them in config and in entities, for
 // label values, form prefills and the like, so every template a user writes
 // has the same fields and the same rules.
 //
@@ -38,6 +39,14 @@ var Fields = []Field{
 	{Name: "labels.<key>", Means: "a label's value", group: "labels"},
 	{Name: "annotations.<key>", Means: "an annotation's value, such as `annotations.kigumi/created-by`", group: "annotations"},
 	{Name: "values.<field>", Means: "what the form gave a field, where a template is filled in for a run: workflow-dagu's labels and a Workflow field's `where`", group: Values},
+}
+
+// Parts are what may follow a field after "|": a part of the entity ref
+// the field holds, in the order the docs list them.
+var Parts = []Field{
+	{Name: "name", Means: "the ref's name: `receipts` of `component:default/receipts`"},
+	{Name: "namespace", Means: "its namespace, `default` when it has none"},
+	{Name: "kind", Means: "its kind, lowercase; no value when the ref has none, such as `dev`"},
 }
 
 const maxTemplate = 1000
@@ -87,10 +96,12 @@ type Template struct {
 	parts []part
 }
 
-// part is literal text or, with field set, a field.
+// part is literal text or, with field set, a field, and of a field the
+// part of the ref it holds to take (Parts), "" for all of it.
 type part struct {
 	text  string
 	field bool
+	ref   string
 }
 
 // Parse reads a template. A field must be one of Fields; those of a group
@@ -119,11 +130,14 @@ func Parse(s string, extra ...string) (*Template, error) {
 			if j < 0 {
 				return nil, errors.New("'{' without '}'")
 			}
-			f := rest[i+1 : i+j]
+			f, ref, piped := strings.Cut(rest[i+1:i+j], "|")
 			if !known(f, extra) {
 				return nil, fmt.Errorf("unknown field {%s}: want %s", f, names(extra))
 			}
-			t.parts = append(t.parts, part{text: f, field: true})
+			if piped && !slices.ContainsFunc(Parts, func(p Field) bool { return p.Name == ref }) {
+				return nil, fmt.Errorf("unknown part |%s of {%s}: want %s", ref, f, partNames())
+			}
+			t.parts = append(t.parts, part{text: f, field: true, ref: ref})
 			rest = rest[i+j+1:]
 		}
 	}
@@ -153,6 +167,14 @@ func names(extra []string) string {
 	return strings.Join(out[:len(out)-1], ", ") + " or " + out[len(out)-1]
 }
 
+func partNames() string {
+	var out []string
+	for _, p := range Parts {
+		out = append(out, p.Name)
+	}
+	return strings.Join(out[:len(out)-1], ", ") + " or " + out[len(out)-1]
+}
+
 // String is the template as written.
 func (t *Template) String() string { return t.src }
 
@@ -163,9 +185,10 @@ func (t *Template) Expand(e *Entity, values map[string]string) (v string, ok boo
 	return t.ExpandWith(func(f string) string { return field(e, values, f) })
 }
 
-// ExpandWith fills t in with what get answers for each field, as written:
-// "name", "spec.type", "values.region". ok is false when get answers "" for
-// a field of t.
+// ExpandWith fills t in with what get answers for each field, as written
+// and without a part: "name", "spec.type", "values.region". ok is false when
+// get answers "" for a field of t, or a field with a part holds no single
+// entity ref with that part.
 func (t *Template) ExpandWith(get func(field string) string) (v string, ok bool) {
 	var b strings.Builder
 	for _, p := range t.parts {
@@ -174,6 +197,9 @@ func (t *Template) ExpandWith(get func(field string) string) (v string, ok bool)
 			continue
 		}
 		s := get(p.text)
+		if p.ref != "" {
+			s = refPart(s, p.ref)
+		}
 		if s == "" {
 			return "", false
 		}
@@ -182,8 +208,9 @@ func (t *Template) ExpandWith(get func(field string) string) (v string, ok bool)
 	return b.String(), true
 }
 
-// Fields lists the fields t names, as written ("name", "spec.system",
-// "values.TEAM"), each once, in the order they first appear.
+// Fields lists the fields t names, as written but without a part ("name",
+// "spec.system", "values.TEAM" of "{values.TEAM|name}"), each once, in the
+// order they first appear.
 func (t *Template) Fields() []string {
 	var out []string
 	for _, p := range t.parts {
@@ -195,10 +222,10 @@ func (t *Template) Fields() []string {
 }
 
 // Sole is the field t is made of when it is nothing else, such as "values.TEAM"
-// for "{values.TEAM}", and ok is false for a template with any other text or
-// more than one field.
+// for "{values.TEAM}", and ok is false for a template with any other text,
+// more than one field or a part of one.
 func (t *Template) Sole() (field string, ok bool) {
-	if len(t.parts) == 1 && t.parts[0].field {
+	if len(t.parts) == 1 && t.parts[0].field && t.parts[0].ref == "" {
 		return t.parts[0].text, true
 	}
 	return "", false
@@ -236,6 +263,33 @@ func field(e *Entity, values map[string]string, f string) string {
 		return e.Metadata.Labels[key]
 	case "annotations":
 		return e.Metadata.Annotations[key]
+	}
+	return ""
+}
+
+// refPart is the part of the entity ref s, as catalog.v1 writes one
+// ("kind:namespace/name", the kind and namespace optional), "" when s is
+// not one ref, such as a multiple field's refs, comma-separated.
+func refPart(s, which string) string {
+	s = strings.TrimSpace(s)
+	kind, rest, hasKind := strings.Cut(s, ":")
+	if !hasKind {
+		kind, rest = "", s
+	}
+	ns, name, hasNS := strings.Cut(rest, "/")
+	if !hasNS {
+		ns, name = "default", rest
+	}
+	if name == "" || ns == "" || hasKind && kind == "" || strings.ContainsAny(name, ":/,") || strings.ContainsAny(ns+kind, ":/, ") {
+		return ""
+	}
+	switch which {
+	case "name":
+		return name
+	case "namespace":
+		return ns
+	case "kind":
+		return strings.ToLower(kind)
 	}
 	return ""
 }
