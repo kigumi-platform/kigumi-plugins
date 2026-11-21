@@ -358,9 +358,11 @@ span.avatar { box-sizing: border-box; padding-top: .1rem; }
   text-transform: uppercase; color: var(--k-muted); }
 .hitems { display: flex; align-items: center; gap: 0.35rem; }
 .hitems:empty { display: none; }
-.bell { position: relative; }
+.bell { position: relative; margin-right: 0.35rem; }
 .bell > .ibtn { position: relative; }
-.badge { position: absolute; top: 0.05rem; right: 0; min-width: 1.05rem; height: 1.05rem; padding: 0 0.28rem; border-radius: 999px;
+/* The badge starts at the bell's top right and grows rightward, so "99+"
+   leaves the bell in view. */
+.badge { position: absolute; top: 0.05rem; left: calc(50% + 0.1rem); min-width: 1.05rem; height: 1.05rem; padding: 0 0.28rem; border-radius: 999px;
   font-size: 0.66rem; font-weight: 600; line-height: 1.05rem; text-align: center; color: #fff; background: var(--k-danger);
   box-shadow: 0 0 0 2px var(--k-header-bg, var(--k-bg)); }
 .inbox { width: 23rem; padding: 0; }
