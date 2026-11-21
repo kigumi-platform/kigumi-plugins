@@ -209,6 +209,35 @@ $("popups").addEventListener("change", (e) => {
   savePrefs();
 });
 
+// Desktop notifications are this browser's, so the shell keeps them, not
+// the preferences; a shell without them shows nothing.
+const DESKTOP_TEXT = {
+  on: "On in this browser: what would pop up shows on the desktop instead while kigumi is open but not in front, such as behind another app.",
+  off: "What would pop up can show on the desktop instead while kigumi is open but not in front, such as behind another app. Turned on per browser.",
+  denied: "This browser blocks kigumi's notifications; allow them in its site settings to turn them on here.",
+};
+const desktop = shell.desktopNotifications;
+function drawDesktop(state) {
+  const text = DESKTOP_TEXT[state];
+  $("desktop").hidden = !text;
+  if (!text) return;
+  $("desktop-text").textContent = text;
+  const toggle = $("desktop-toggle");
+  toggle.hidden = state === "denied";
+  toggle.textContent = state === "on" ? "Turn off" : "Turn on";
+}
+if (desktop && !ADMIN) {
+  drawDesktop(desktop.state);
+  $("desktop-toggle").addEventListener("click", async () => {
+    drawDesktop(desktop.state === "on" ? desktop.disable() : await desktop.enable());
+  });
+  // The browser's permission can change in its site settings while the
+  // page is open.
+  const redraw = () => drawDesktop(desktop.state);
+  document.addEventListener("visibilitychange", redraw);
+  navigator.permissions?.query({ name: "notifications" }).then((p) => p.addEventListener("change", redraw), () => {});
+}
+
 if (ADMIN) {
   $("my-popups").hidden = true;
   $("my-topics").hidden = true;

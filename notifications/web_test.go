@@ -23,7 +23,8 @@ var jsBuiltins = strings.Fields(`
 	pathname placeholder readOnly setCustomValidity preventDefault push querySelector remove replace
 	replaceChildren replaceState round search set setAttribute shiftKey size
 	slice some split startsWith stringify target textContent toISOString trim
-	whenDefined`)
+	whenDefined
+	desktopNotifications enable disable permissions`)
 
 // TestPagesReadDocumentedFields fails when a page reads a property that is
 // neither a field openapi.yml documents, a form control of the pages nor a

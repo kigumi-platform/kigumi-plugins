@@ -21,7 +21,7 @@ func TestPopups(t *testing.T) {
 	}
 	script := `
 import assert from "node:assert/strict";
-import { fresh, summary, RECENT, KEEP } from "./popups.mjs";
+import { elsewhere, fresh, summary, where, RECENT, KEEP } from "./popups.mjs";
 
 const now = Date.parse("2026-11-21T12:00:00Z");
 const at = (ms) => new Date(now - ms).toISOString();
@@ -58,6 +58,29 @@ assert.deepEqual(summary([n("a", "info"), n("b", "danger")], "all"), { text: "2 
 assert.deepEqual(summary([n("a", "danger"), n("b", "danger"), n("c", "danger")], "urgent"), { text: "3 new urgent notifications", tone: "danger", item: null });
 assert.equal(summary([n("a", "info"), n("b", "warning")], "all").tone, "warning");
 assert.equal(summary([n("a", "info"), n("b", "info")], "all").tone, "info");
+
+// Another tab in view lately keeps the news; this tab's own word, an old
+// word, or none does not.
+assert.equal(elsewhere("b " + (now - 1000), "a", now, 5000), true);
+assert.equal(elsewhere("a " + (now - 1000), "a", now, 5000), false);
+assert.equal(elsewhere("b " + (now - 5000), "a", now, 5000), false);
+assert.equal(elsewhere("b " + (now - 4999), "a", now, 5000), true);
+assert.equal(elsewhere(null, "a", now, 5000), false);
+assert.equal(elsewhere("", "a", now, 5000), false);
+assert.equal(elsewhere("b soon", "a", now, 5000), false);
+
+// Where this tab shows it: a focused tab pops up, whatever else; another tab
+// in view keeps it; else the desktop when on (a window behind another app
+// too); else a pop-up only on a page still in sight.
+const w = (focused, visible, desktop, elsewhere) => where({ focused, visible, desktop, elsewhere });
+assert.equal(w(true, true, true, true), "page");
+assert.equal(w(true, true, false, false), "page");
+assert.equal(w(false, true, true, true), "");
+assert.equal(w(false, false, true, true), "");
+assert.equal(w(false, true, true, false), "desktop");
+assert.equal(w(false, false, true, false), "desktop");
+assert.equal(w(false, true, false, false), "page");
+assert.equal(w(false, false, false, false), "");
 console.log("ok");
 `
 	if err := os.WriteFile(filepath.Join(dir, "test.mjs"), []byte(script), 0o600); err != nil {

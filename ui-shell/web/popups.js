@@ -33,3 +33,22 @@ export function summary(items, choice) {
   const what = choice === "all" ? "new notifications" : "new urgent notifications";
   return { text: `${items.length} ${what}`, tone, item: null };
 }
+
+// elsewhere answers whether stamp ("<tab> <ms>", a tab's word that it is in
+// view) is another tab's than tab and no older than within at now: a tab
+// out of view leaves the news to it.
+export function elsewhere(stamp, tab, now, within) {
+  const [by, at] = (stamp ?? "").split(" ");
+  return by !== tab && now - Number(at) < within;
+}
+
+// where answers where this tab shows what is new: "page" (a pop-up),
+// "desktop" or "" (nowhere; another tab, or nobody, sees it). A focused tab
+// pops up; another tab in view keeps the news; else the desktop when on,
+// else a pop-up on a page still in sight, such as on another screen.
+export function where({ focused, visible, desktop, elsewhere }) {
+  if (focused) return "page";
+  if (elsewhere) return "";
+  if (desktop) return "desktop";
+  return visible ? "page" : "";
+}

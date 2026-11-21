@@ -1,6 +1,6 @@
 // The picker element is its own module.
 import "./picker.js";
-import { fresh, summary } from "./popups.js";
+import { elsewhere, fresh, summary, where } from "./popups.js";
 
 const CONFIG = {};
 const ICONS = "/_kigumi/ui/icons.svg";
@@ -498,6 +498,64 @@ function setPopped(ids) {
     localStorage.setItem(POPPED, JSON.stringify(ids));
   } catch {}
 }
+// inboxLock runs f with no other tab deciding what to pop up, where the
+// browser has locks.
+const inboxLock = (f) => (navigator.locks?.request ? navigator.locks.request("kigumi.inbox-popups", f) : f());
+
+// Desktop notifications: the browser's own, for what would pop up, while a
+// kigumi tab is open but none is in view: focused, so a window behind
+// another app is not. The user turns them on per browser (DESKTOP), which
+// asks the browser's permission. A tab in view says so (SEEN_AT: its id
+// and the time), and while another has lately, the others leave the news
+// to its pop-ups.
+const DESKTOP = "kigumi.desktop-notifications";
+const SEEN_AT = "kigumi.inbox-in-view";
+const IN_VIEW_FOR = INBOX_POLL + 10000;
+const canDesktop = typeof Notification === "function";
+function store(key, value) {
+  try {
+    if (value == null) localStorage.removeItem(key);
+    else localStorage.setItem(key, value);
+  } catch {}
+}
+function stored(key) {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+const TAB = Math.random().toString(36).slice(2);
+// clip shortens text for a desktop notification, which shows a few lines.
+const clip = (text) => (typeof text !== "string" ? "" : text.length > 200 ? text.slice(0, 199).trimEnd() + "…" : text);
+const desktopOn = () => canDesktop && Notification.permission === "granted" && stored(DESKTOP) === "on";
+function inView(yes) {
+  if (yes) store(SEEN_AT, `${TAB} ${Date.now()}`);
+  else if (stored(SEEN_AT)?.startsWith(`${TAB} `)) store(SEEN_AT, null);
+}
+const visible = () => document.visibilityState === "visible";
+const focused = () => visible() && document.hasFocus();
+const anotherInView = () => elsewhere(stored(SEEN_AT), TAB, Date.now(), IN_VIEW_FOR);
+const desktopNotifications = {
+  // state is "on", "off", "denied" (the browser blocks them for the site)
+  // or "unsupported".
+  get state() {
+    if (!canDesktop) return "unsupported";
+    if (Notification.permission === "denied") return "denied";
+    return desktopOn() ? "on" : "off";
+  },
+  // enable asks the browser's permission, from a click, and answers state.
+  async enable() {
+    if (!canDesktop) return "unsupported";
+    const p = Notification.permission === "default" ? await Notification.requestPermission() : Notification.permission;
+    if (p === "granted") store(DESKTOP, "on");
+    return this.state;
+  },
+  disable() {
+    store(DESKTOP, null);
+    return this.state;
+  },
+};
 const rtf = new Intl.RelativeTimeFormat(undefined, { numeric: "auto" });
 
 function ago(at) {
@@ -532,7 +590,11 @@ class Bell {
   #link;
   #data = null;
   #timer = 0;
-  #onVisible = () => { if (document.visibilityState === "visible") this.refresh(); };
+  #onVisible = () => {
+    inView(focused());
+    if (visible() || (desktopOn() && !anotherInView())) this.refresh();
+  };
+  #onFocus = () => inView(focused());
   #onChanged = (e) => { if (e.detail?.source !== "shell") this.refresh(); };
 
   constructor(item, link, hooks) {
@@ -547,6 +609,8 @@ class Bell {
     this.el = h("div", { class: "bell" }, this.btn, this.pop);
     this.#timer = setInterval(this.#onVisible, INBOX_POLL);
     document.addEventListener("visibilitychange", this.#onVisible);
+    addEventListener("focus", this.#onFocus);
+    addEventListener("blur", this.#onFocus);
     document.addEventListener(INBOX_EVENT, this.#onChanged);
     this.refresh();
   }
@@ -554,6 +618,8 @@ class Bell {
   stop() {
     clearInterval(this.#timer);
     document.removeEventListener("visibilitychange", this.#onVisible);
+    removeEventListener("focus", this.#onFocus);
+    removeEventListener("blur", this.#onFocus);
     document.removeEventListener(INBOX_EVENT, this.#onChanged);
   }
 
@@ -594,17 +660,43 @@ class Bell {
     this.#popup(items, data.popups);
   }
 
-  // #popup pops up what is new, as the user chose (inbox.v1's popups),
-  // while the page is in view; one pop-up for several.
+  // #popup pops up what is new, as the user chose (inbox.v1's popups):
+  // on the page while it is focused, else on the desktop when the user
+  // turned that on and no kigumi tab is in view (popups.js where); one
+  // for several.
   #popup(items, choice) {
-    if (document.visibilityState !== "visible") return;
-    const { seen, show } = fresh(items, choice, popped(), Date.now());
-    setPopped(seen);
-    if (!show.length) return;
-    const s = summary(show, choice);
-    const n = s.item;
-    const href = n ? (isPath(n.link) ? n.link : this.#data.page) : this.#data.page;
-    this.#hooks.popup({ text: s.text, tone: s.tone, href, onopen: n && isPath(n.link) ? (e) => this.#go(e, n) : null });
+    const here = focused();
+    inView(here);
+    const to = where({ focused: here, visible: visible(), desktop: desktopOn(), elsewhere: anotherInView() });
+    if (!to) return;
+    inboxLock(() => {
+      const { seen, show } = fresh(items, choice, popped(), Date.now());
+      setPopped(seen);
+      if (!show.length) return;
+      const s = summary(show, choice);
+      const n = s.item;
+      const opens = n && isPath(n.link);
+      if (to === "desktop") return this.#desktop(s, n, opens);
+      this.#hooks.popup({ text: s.text, tone: s.tone, href: opens ? n.link : this.#data.page, onopen: opens ? (e) => this.#go(e, n) : null });
+    });
+  }
+
+
+  // #desktop shows s as a desktop notification; clicking it brings this
+  // tab forward and opens the notification, marking it read, or the inbox.
+  #desktop(s, n, opens) {
+    const note = new Notification(s.text, {
+      body: clip(n?.body) || TITLE,
+      tag: n ? `kigumi-${n.id}` : "kigumi-inbox",
+      icon: FAVICON ?? LOGO ?? undefined,
+    });
+    note.onclick = async () => {
+      window.focus();
+      note.close();
+      if (!opens) return location.assign(this.#data.page);
+      if (!n.read) await this.#act("read", { ids: [n.id] });
+      location.assign(n.link);
+    };
   }
 
   #draw() {
@@ -692,6 +784,10 @@ class KigumiShell extends HTMLElement {
 
   /** "system", "light" or "dark"; setting it saves and applies the choice. */
   get theme() { return currentTheme; }
+
+  /** Desktop notifications in this browser: state, enable() (from a
+   * click), disable(). */
+  get desktopNotifications() { return desktopNotifications; }
   set theme(value) {
     currentTheme = THEMES.includes(value) ? value : "system";
     saveTheme(currentTheme);
