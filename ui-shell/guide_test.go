@@ -68,9 +68,9 @@ func entityParams() []string {
 		Annotations: map[string]string{"k": "k"}, Fields: map[string]string{"k": "k"},
 		Relations: []entitymatch.RelationMatch{{Type: "k", Targets: []string{"k"}}}, Problems: "none", GroupDepth: 1,
 	}
-	// requires is the picker's own, not the selector's: a permission each
-	// suggestion is checked for.
-	out := []string{"requires"}
+	// requires and view are the picker's own, not the selector's: a
+	// permission each suggestion is checked for, and which entities it offers.
+	out := []string{"requires", "view"}
 	for name := range m.Params() {
 		out = append(out, name)
 	}

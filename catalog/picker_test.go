@@ -59,8 +59,9 @@ func TestPickerList(t *testing.T) {
 		Items []struct {
 			ID     string
 			Params []struct {
-				Name     string
-				Multiple bool
+				Name        string
+				Description string
+				Multiple    bool
 			}
 		}
 	}
@@ -68,17 +69,37 @@ func TestPickerList(t *testing.T) {
 		t.Fatalf("%d %s", rec.Code, rec.Body)
 	}
 	declared := map[string]bool{}
+	described := map[string]string{}
 	for _, p := range out.Items[0].Params {
-		declared[p.Name] = p.Multiple
+		declared[p.Name], described[p.Name] = p.Multiple, p.Description
 		if !picker.ValidParamName(p.Name) {
 			t.Errorf("parameter %q: not a name picker.v1 allows", p.Name)
 		}
 	}
-	// requires is not the selector's: it asks a permission of each suggestion.
-	if multiple, ok := declared["requires"]; !ok || multiple {
-		t.Errorf("requires: declared %v, multiple %v", ok, multiple)
+	// requires and view are not the selector's: one asks a permission of
+	// each suggestion, the other says which entities are offered. The
+	// listing names each view the picker takes, and the picker takes each.
+	for _, own := range []string{"requires", "view"} {
+		if multiple, ok := declared[own]; !ok || multiple {
+			t.Errorf("%s: declared %v, multiple %v", own, ok, multiple)
+		}
+		delete(declared, own)
 	}
-	delete(declared, "requires")
+	if len(described["view"]) > 256 {
+		t.Errorf("the view parameter's description is longer than picker.v1 allows: %q", described["view"])
+	}
+	s1, _ := authzServer(t, pickerFixture, "")
+	for _, v := range pickerViews {
+		if !strings.Contains(described["view"], v.name+", "+v.description) {
+			t.Errorf("the listing does not describe view=%s: %q", v.name, described["view"])
+		}
+		if code, _ := suggest(t, s1, "?view="+v.name); code != 200 {
+			t.Errorf("view=%s: %d", v.name, code)
+		}
+	}
+	if code, _ := suggest(t, s1, "?view=everything"); code != 400 {
+		t.Errorf("a view the listing does not name: %d", code)
+	}
 	// Every parameter the selector's query form has is declared, with
 	// multiple where a comma separates values.
 	full := entitymatch.Match{Kinds: []string{"a"}, Types: []string{"a"}, Lifecycles: []string{"a"}, Tiers: []string{"production"},

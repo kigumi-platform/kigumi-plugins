@@ -72,6 +72,8 @@ const STRINGS = {
   problems: { one: "{n} problem", other: "{n} problems" },
   open: "Open",
   cannotPick: "Cannot be picked: {why}",
+  limited: "Limited",
+  limitedWhy: "You may find this but not read it, so little of it is shown.",
   placeholderMore: "Find another",
   unavailable: "{label} is unavailable",
   createNew: "Create new\u2026",
@@ -767,11 +769,12 @@ class KigumiPicker extends (globalThis.HTMLElement ?? class {}) {
       this.#lookupMissingInfo([v]);
       return;
     }
-    if (!info.missing && !info.disabled && (!info.label || info.label === v)) return hide();
+    if (!info.missing && !info.disabled && !info.limited && (!info.label || info.label === v)) return hide();
     d.replaceChildren(...[
       h("span", { class: "k-picker-display-label" }, info.missing ? v : info.label),
       info.missing ? h("span", { class: "k-picker-chip-note", title: STRINGS.missingWhy }, STRINGS.missing) : null,
       info.disabled ? h("span", { class: "k-picker-chip-note", title: info.disabled }, STRINGS.notAllowed) : null,
+      info.limited ? h("span", { class: "k-picker-chip-note", title: STRINGS.limitedWhy }, STRINGS.limited) : null,
     ].filter(Boolean));
     const box = this.#input;
     Object.assign(d.style, { left: `${box.offsetLeft}px`, top: `${box.offsetTop}px`, width: `${box.offsetWidth}px`, height: `${box.offsetHeight}px` });
@@ -870,6 +873,7 @@ class KigumiPicker extends (globalThis.HTMLElement ?? class {}) {
         h("span", { class: "k-picker-chip-label" }, label),
         info?.missing ? h("span", { class: "k-picker-chip-note" }, STRINGS.missing) : null,
         info?.disabled ? h("span", { class: "k-picker-chip-note" }, STRINGS.notAllowed) : null,
+        info?.limited ? h("span", { class: "k-picker-chip-note", title: STRINGS.limitedWhy }, STRINGS.limited) : null,
         locked ? null : h("button", { type: "button", class: "k-picker-chip-remove", tabindex: -1, "aria-label": fill(STRINGS.remove, { label }) }, "×"));
     }));
   }
@@ -1267,6 +1271,7 @@ class KigumiPicker extends (globalThis.HTMLElement ?? class {}) {
       ic ? icon(ic) : null,
       h("span", { class: "k-picker-main" },
         h("span", { class: "k-picker-label" }, ...marked(it.label, q)),
+        it.limited === true ? h("span", { class: "k-badge", title: STRINGS.limitedWhy }, STRINGS.limited) : null,
         typeof it.description === "string" && it.description ? h("span", { class: "k-picker-ref" }, ...marked(it.description, q)) : null,
         why ? h("span", { class: "k-picker-why" }, fill(STRINGS.cannotPick, { why })) : null),
       ...(Array.isArray(it.badges) ? it.badges : []).filter((b) => typeof b?.label === "string" && b.label).slice(0, 5)
@@ -1318,12 +1323,14 @@ class KigumiPicker extends (globalThis.HTMLElement ?? class {}) {
   }
 
   // #showPreview shows the facts the active row has: its detail, where to
-  // open it and, for one that cannot be picked, why.
+  // open it and, for one that cannot be picked, why; for a limited one, that
+  // it is limited.
   #showPreview(it) {
     const detail = Array.isArray(it?.detail) ? it.detail.filter((d) => typeof d?.label === "string" && typeof d.value === "string") : [];
     const href = safeHref(it?.href);
     const why = typeof it?.disabled === "string" ? it.disabled : "";
-    if (!it || it.more || (!detail.length && !href && !why)) {
+    const limited = it?.limited === true;
+    if (!it || it.more || (!detail.length && !href && !why && !limited)) {
       this.#preview.hidden = true;
       this.#box.removeAttribute("aria-describedby");
       return;
@@ -1331,6 +1338,7 @@ class KigumiPicker extends (globalThis.HTMLElement ?? class {}) {
     this.#preview.replaceChildren(...[
       h("strong", { class: "k-picker-preview-title" }, it.label),
       why ? h("p", { class: "k-picker-why" }, fill(STRINGS.cannotPick, { why })) : null,
+      limited ? h("p", { class: "k-picker-why" }, STRINGS.limitedWhy) : null,
       detail.length ? h("dl", {}, ...detail.slice(0, 8).flatMap((d) => [h("dt", {}, d.label), h("dd", {}, d.value)])) : null,
       href ? h("a", { href, target: "_blank", rel: "noopener noreferrer", tabindex: -1 }, STRINGS.open) : null,
     ].filter(Boolean));
@@ -1532,6 +1540,8 @@ function infoOf(it) {
   // A value the provider says cannot be picked, such as a kept one the user
   // may no longer use, is drawn as such rather than as an ordinary choice.
   if (typeof it.disabled === "string" && it.disabled) info.disabled = it.disabled;
+  // One the user may only find is said to be limited wherever it shows.
+  if (it.limited === true) info.limited = true;
   return info;
 }
 

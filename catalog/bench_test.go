@@ -42,7 +42,7 @@ func benchSearch(b *testing.B, m entitymatch.Match, who *entitymatch.Identity, q
 	b.ReportAllocs()
 	b.ResetTimer()
 	for range b.N {
-		page, _, err := s.search(context.Background(), "", x, m, who, q, 20, "")
+		page, _, err := s.search(context.Background(), "", x, m, who, q, 20, "", false)
 		if err != nil || len(page) == 0 {
 			b.Fatal(err, len(page))
 		}
@@ -73,7 +73,7 @@ func BenchmarkSelectorMyGroups(b *testing.B) {
 	b.ReportAllocs()
 	b.ResetTimer()
 	for range b.N {
-		if page, _, err := s.search(context.Background(), "", x, m, who, "", 20, ""); err != nil || len(page) == 0 {
+		if page, _, err := s.search(context.Background(), "", x, m, who, "", 20, "", false); err != nil || len(page) == 0 {
 			b.Fatal(err, len(page))
 		}
 	}

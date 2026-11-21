@@ -30,6 +30,12 @@ func newSearchText(e *Entity) searchText {
 	}
 }
 
+// shown is the search text of what finding an entity shows: its ref, name
+// and title.
+func (t *searchText) shown() *searchText {
+	return &searchText{ref: t.ref, name: t.name, title: t.title}
+}
+
 // text is the entity's search text; an entity the index did not prepare
 // (a test's) has it made on the spot.
 func (e *Entity) text() searchText {
@@ -206,8 +212,11 @@ func (x *index) kindRefs(kinds []string) []string {
 // search finds the entities that m, resolved by resolveKinds, selects for
 // who, which have every word of a search, in the order a page shows them:
 // best first, then as the index has them. Without words that is the index's
-// order. counts are the problems of the entities.
-func (x *index) search(m *entitymatch.Match, who *entitymatch.Identity, words []string, counts problemCounts) []hit {
+// order. counts are the problems of the entities. With found, which is for
+// a search that also lists entities the user may only find, an entity whose
+// ref, name and title have every word ranks by those alone (shown), so that
+// where one they may only find falls says nothing of what is hidden.
+func (x *index) search(m *entitymatch.Match, who *entitymatch.Identity, words []string, counts problemCounts, found bool) []hit {
 	meta := readsMetadata(m)
 	var hits []hit
 	for at, e := range x.entities {
@@ -220,6 +229,11 @@ func (x *index) search(m *entitymatch.Match, who *entitymatch.Identity, words []
 			var ok bool
 			if rank, ok = t.rank(words); !ok {
 				continue
+			}
+			if found {
+				if r, ok := t.shown().rank(words); ok {
+					rank = r
+				}
 			}
 		}
 		hits = append(hits, hit{rank, at})
@@ -307,10 +321,15 @@ type cursor struct {
 var errBadCursor = errors.New("not a cursor of this search: ask for the first page again")
 
 // bind is what a cursor is bound to: the selector, as it is written
-// (canonically), and the words of the search text.
-func bind(m entitymatch.Match, words []string) string {
+// (canonically), the words of the search text, and whether the search lists
+// entities the user may only find, which ranks them otherwise.
+func bind(m entitymatch.Match, words []string, found bool) string {
 	b, _ := json.Marshal(m)
-	sum := sha256.Sum256(append(b, "\x00"+strings.Join(words, " ")...))
+	b = append(b, "\x00"+strings.Join(words, " ")...)
+	if found {
+		b = append(b, "\x00found"...)
+	}
+	sum := sha256.Sum256(b)
 	return hex.EncodeToString(sum[:12])
 }
 

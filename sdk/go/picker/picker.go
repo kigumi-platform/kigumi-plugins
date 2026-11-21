@@ -93,6 +93,7 @@ type Suggestion struct {
 	Href        string   `json:"href,omitempty"`        // where to open it: a path or an http(s) URL
 	Disabled    string   `json:"disabled,omitempty"`    // why it cannot be picked; it is still listed
 	Problems    int      `json:"problems,omitempty"`    // how many problems of severity error it has
+	Limited     bool     `json:"limited,omitempty"`     // the user may only find it, not read it: only what finding shows is set
 }
 
 // SuggestPage is the answer to suggest. NextCursor is left out when there

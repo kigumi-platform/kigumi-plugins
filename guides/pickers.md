@@ -211,6 +211,17 @@ The catalog's `entity` picker takes the same idea for any field, as the paramete
 
 Only the engine's check is the check. A picker only shows what the user may do; the engine asks again when the run starts, and when it is retried or run again, and refuses a value they may not use, saying `you may not use <ref> for this field` and no more. A check it cannot get answered refuses the run: it fails closed, as every permission check does. Where nobody provides `permission.v1`, permissions are off, and nothing is disabled or refused.
 
+## Entities the user may only find
+
+In a closed catalog a user may find entities they may not read (`catalog.entity.discover`): the catalog's list shows them as Limited rows, with their name, title and owner. A field that only names an entity, such as an owner, can offer them too, with the `entity` picker's `view="discover"`:
+
+<!-- test: ui-shell -->
+```html
+<kigumi-picker source="catalog/entity" kind="group" view="discover"><input name="owner"></kigumi-picker>
+```
+
+Such a row is what the Limited row shows, marked `limited`, and the element tags it "Limited"; it is found only as the list finds it, by `kind`, `namespace` and `owner` and what is typed in its name or title, so a field narrowed by anything else offers only what the user may read. Use it only where the server that takes the value accepts a ref the user may only find. Never for a Workflow's entity fields, which the engine reads in full: `workflows/field` has no view, and `view="discover"` with `requires` is refused.
+
 ## Fields that depend on others
 
 A field may take only what fits what the form has in another field, or the entity the run is for: services of the team just chosen, environments in the target's system. Its `where` is an entity selector, beside `entity`, whose strings are [templates](expressions.md#templates), filled in for each run. `{values.TEAM}` is what the form has in TEAM (for an entity field, its refs), and the entity fields of the target are the ones `prefill` has: `{name}`, `{namespace}`, `{spec.system}`, `{labels.env}`. The field takes an entity when `entity` and the filled `where` both select it, so `where` may have `types`, `lifecycles`, `namespaces`, `names`, `tags`, `labels`, `annotations`, `owners`, `systems`, `environments`, `relations` and `fields`, but not `kinds`, `tiers`, `problems`, `groupDepth`, `not` or `filter`, and none that `entity` has too (`relations` add to its own), so the two never contradict each other.
@@ -289,7 +300,7 @@ A provider is a plugin that provides `picker.v1` and serves its three operations
 | `GET /pickers/{id}?q=&limit=&cursor=` | At most `limit` suggestions (10 by default, at most 50) matching `q`, best first, as `{items: [...], nextCursor?}`. An empty `q` asks for the first suggestions. With more matches, answer a `nextCursor` of your own, which the caller sends back as `cursor` with the same `q` and parameters. |
 | `GET /pickers/{id}/values?value=...` | Optional. For each of 1 to 50 values, in order, what suggest would show for it, or `{value, missing: true}`. Without it (`404`) callers show raw values. |
 
-A suggestion has a `value` (what the field takes) and a `label`, and may have a `description`, a `group` to list it under, `badges` (a `label` and a `tone`, always text), `detail` rows for the preview, an `href`, a `disabled` reason (it is still listed, so the user sees why it cannot be picked) and a `problems` count. The contract has the limits.
+A suggestion has a `value` (what the field takes) and a `label`, and may have a `description`, a `group` to list it under, `badges` (a `label` and a `tone`, always text), `detail` rows for the preview, an `href`, a `disabled` reason (it is still listed, so the user sees why it cannot be picked), a `problems` count and `limited` (the user may only find it, not read it, so the row has only what finding shows; the element says "Limited"). The contract has the limits.
 
 <!-- test: sdk/go/picker suggest -->
 ```json
@@ -628,5 +639,6 @@ An extension of the catalog's entity pages runs in a sandboxed frame, with no or
 - `lookup` answers `missing` alike for a value that does not exist and one the user may not see, so it never tells a user that something they cannot see exists.
 - A picker only suggests. Whoever takes the value checks it again as the user: an engine resolves a Workflow's entity fields when the run starts (`workflowfields.Resolve`, and `Find` for one value), asking the catalog about each with the field's selector narrowed to that entity, so a value is taken exactly when the picker offered it, and one the user may not read or the selector does not select refuses the run.
 - `requires` is checked twice, with one question: the picker marks a row it lists `disabled` for the user (`Field.Check` of `sdk/go/workflowfields` builds the question for the workflows picker and the engine alike), and the engine asks again for each value as the user, before the run starts and when it is retried or run again, which is the check that holds. Neither says why a value was denied.
+- `view="discover"` offers an entity the user may only find exactly as the catalog's list finds and shows it, never more. The server that takes such a ref checks it as it checks any other; a field that needs the entity in full (a Workflow's, or one with `requires`) never offers it.
 - A frame gets from the page only `picker.v1` GETs, and the named pickers list, made as the user.
 - Nothing is filtered in the browser that the server has not: a page's own filtering of suggestions is for looks, never for trust.

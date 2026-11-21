@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"maps"
 	"net/http"
 	"strconv"
 	"strings"
@@ -93,10 +94,15 @@ type countsCache struct {
 // the user whose identity is token may read (every one for a call without
 // a user), best first after the cursor, and the cursor of the next page,
 // "" for none. Permissions are asked for in batches, and no more of them
-// than a page needs. It fails closed: errPermissionUnavailable.
-func (s *server) search(ctx context.Context, token string, x *index, m entitymatch.Match, who *entitymatch.Identity, text string, limit int, cur string) (page []found, next string, err error) {
+// than a page needs. It fails closed: errPermissionUnavailable. With
+// discover, the page also has the entities the user may only find
+// (catalog.entity.discover) that finding finds, as the list finds them: only
+// when m is narrowed by findBy alone, and text is in their name or title
+// (foundBy); rs.limited says which they are.
+func (s *server) search(ctx context.Context, token string, x *index, m entitymatch.Match, who *entitymatch.Identity, text string, limit int, cur string, discover bool) (page []found, next string, err error) {
 	words := tokens(text)
-	bound := bind(m, words)
+	discover = discover && token != "" && findableBy(m)
+	bound := bind(m, words, discover)
 	var after cursor
 	if cur != "" {
 		if after, err = decodeCursor(cur, bound); err != nil {
@@ -112,7 +118,7 @@ func (s *server) search(ctx context.Context, token string, x *index, m entitymat
 	// the match without its filters on the whole entity, so each readable
 	// entity is then tested with all of it on its view (offers).
 	narrowed := rm.WithoutFilters()
-	hits := x.search(&narrowed, who, words, counts)
+	hits := x.search(&narrowed, who, words, counts, discover)
 	pos := 0
 	if cur != "" {
 		pos = x.after(hits, after)
@@ -131,8 +137,19 @@ func (s *server) search(ctx context.Context, token string, x *index, m entitymat
 				return nil, "", err
 			}
 		}
+		if discover {
+			var hidden []*Entity
+			for _, e := range batch {
+				if !rs.can(e) {
+					hidden = append(hidden, e)
+				}
+			}
+			if err = s.discover(ctx, token, rs, hidden); err != nil {
+				return nil, "", err
+			}
+		}
 		for i, e := range batch {
-			if !rs.can(e) || !x.onView(rm, who, e, rs, counts) {
+			if !rs.can(e) && !(rs.limited(e) && foundBy(e, text)) || !x.onView(rm, who, e, rs, counts) {
 				continue
 			}
 			if len(page) == limit {
@@ -150,6 +167,13 @@ func (s *server) search(ctx context.Context, token string, x *index, m entitymat
 		next = cursor{bound, last.rank, last.at, x.entities[last.at].Ref()}.encode()
 	}
 	return page, next, nil
+}
+
+// findableBy is findable for a selector: whether it is narrowed by findBy
+// alone, as its query-string form names its fields, with no not or filter,
+// which have none.
+func findableBy(m entitymatch.Match) bool {
+	return len(m.Not) == 0 && !m.HasFilter() && findable(maps.Keys(m.Params()))
 }
 
 // handleQuery serves catalog.v1 queryEntities.
@@ -205,7 +229,7 @@ func (s *server) handleQuery(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	page, next, err := s.search(r.Context(), token, x, m, who, req.Q, limit, req.Cursor)
+	page, next, err := s.search(r.Context(), token, x, m, who, req.Q, limit, req.Cursor, false)
 	switch {
 	case errors.Is(err, errBadCursor):
 		writeError(w, http.StatusBadRequest, "bad_cursor", err.Error())

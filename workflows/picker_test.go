@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/entitymatch"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/entitytemplate"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/picker"
@@ -184,6 +185,51 @@ func TestFieldPickerSuggestErrors(t *testing.T) {
 	contracts.Handler(wd.s).ServeHTTP(rec, req)
 	if rec.Code != 401 {
 		t.Errorf("no identity: %d %s", rec.Code, rec.Body)
+	}
+}
+
+// A workflow field needs entities the user may read in full, as the engine
+// reads them, so the field picker never offers the catalog's discover view:
+// it takes no view parameter, and asks queryEntities only what Select has,
+// which has no view either.
+func TestFieldPickerNeverDiscovers(t *testing.T) {
+	wd := pickerWorld(t)
+	wd.queryAns = `{"items": [], "complete": true}`
+	var listing struct {
+		Items []struct{ Params []struct{ Name string } }
+	}
+	json.Unmarshal(wd.call("GET", pickerBase, "", "").Body.Bytes(), &listing)
+	for _, p := range listing.Items[0].Params {
+		if p.Name == "view" {
+			t.Error("the field picker declares view")
+		}
+	}
+	for _, path := range []string{"/field", "/field/values"} {
+		for _, view := range []string{"discover", "read"} {
+			params := url.Values{"workflow": {"workflow:default/new-service"}, "field": {"TEAM"}, "view": {view}, "value": {"group:default/admins"}}
+			if path == "/field" {
+				params.Del("value")
+			}
+			wd.queried = nil
+			if rec := askPicker(wd, path, params); rec.Code != 400 || !strings.Contains(rec.Body.String(), "bad_param") || len(wd.queried) != 0 {
+				t.Errorf("%s view=%s: %d %s (queried %v)", path, view, rec.Code, rec.Body, wd.queried)
+			}
+		}
+	}
+	askPicker(wd, "/field", url.Values{"workflow": {"workflow:default/new-service"}, "field": {"TEAM"}, "q": {"a"}, "cursor": {"c"}})
+	for _, body := range wd.queried {
+		for k := range body {
+			if !slices.Contains([]string{"selector", "q", "limit", "cursor"}, k) {
+				t.Errorf("the catalog was asked %s: %v", k, body)
+			}
+		}
+	}
+	var fields []string
+	for f := range reflect.TypeFor[catalog.Select]().Fields() {
+		fields = append(fields, f.Name)
+	}
+	if !slices.Equal(fields, []string{"Selector", "Q", "Limit", "Cursor"}) {
+		t.Errorf("catalog.Select has %v: a field the picker could hand on, such as a view, needs this test's thought", fields)
 	}
 }
 

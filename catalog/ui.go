@@ -7,7 +7,9 @@ import (
 	"encoding/json"
 	"html/template"
 	"io/fs"
+	"iter"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -657,16 +659,12 @@ func (s *server) listPage(w http.ResponseWriter, r *http.Request, x *index, v *v
 
 // listMatches is what the list shows for qf: the entities the user may read
 // that match it and, as stubs, those they may only find. Entities are found
-// only by what finding shows (kind, namespace, owner, and name or title in a
-// search), so a filter on anything else, or a search matching only what is
-// hidden, never finds one. rs knows what the user may find.
+// only by what finding shows (findable, foundBy), so a filter on anything
+// else, or a search matching only what is hidden, never finds one. rs knows
+// what the user may find.
 func listMatches(x *index, rs *readSet, f map[string]string, qf Filter) []*Entity {
 	matches := []*Entity{}
-	findable := rs.enforced
-	for name := range f {
-		findable = findable && (name == "kind" || name == "namespace" || name == "owner")
-	}
-	if !findable {
+	if !rs.enforced || !findable(maps.Keys(f)) {
 		for _, e := range x.query(qf) {
 			if rs.can(e) {
 				matches = append(matches, e)
@@ -674,28 +672,53 @@ func listMatches(x *index, rs *readSet, f map[string]string, qf Filter) []*Entit
 		}
 		return matches
 	}
-	q := strings.ToLower(qf.Q)
 	wide := qf
 	wide.Q = ""
 	for _, e := range x.query(wide) {
 		switch {
-		case rs.can(e) && (q == "" || textMatches(e, q)):
+		case rs.can(e) && (qf.Q == "" || textMatches(e, strings.ToLower(qf.Q))):
 			matches = append(matches, e)
-		case rs.limited(e) && (strings.Contains(strings.ToLower(e.Metadata.Name), q) || strings.Contains(strings.ToLower(e.Metadata.Title), q)):
+		case rs.limited(e) && foundBy(e, qf.Q):
 			matches = append(matches, stub(e))
 		}
 	}
 	return matches
 }
 
+// findBy are the filters, of the list and of the entity picker alike, by
+// which an entity the user may only find is found: what finding shows of it.
+var findBy = []string{"kind", "namespace", "owner"}
+
+// findable reports whether a search narrowed by the filters named may find
+// entities the user may only find: it is narrowed by findBy alone.
+func findable(names iter.Seq[string]) bool {
+	for name := range names {
+		if !slices.Contains(findBy, name) {
+			return false
+		}
+	}
+	return true
+}
+
+// foundBy reports whether the search text q finds e when the user may only
+// find it: q, ignoring case, is in its name or title, which finding shows.
+// An empty q finds it.
+func foundBy(e *Entity, q string) bool {
+	q = strings.ToLower(q)
+	return strings.Contains(strings.ToLower(e.Metadata.Name), q) || strings.Contains(strings.ToLower(e.Metadata.Title), q)
+}
+
 // OwnerName names e's owner: its title when the user may read it, else the
 // name in its ref; "" without one. For templates.
-func (v *view) OwnerName(e *Entity) string {
+func (v *view) OwnerName(e *Entity) string { return ownerName(v.x, v.reads, e) }
+
+// ownerName is OwnerName for the user whose readable entities are rs.
+func ownerName(x *index, rs *readSet, e *Entity) string {
 	for _, rel := range e.Relations {
 		if rel.Type != "ownedBy" {
 			continue
 		}
-		if t := v.x.get(rel.TargetRef); t != nil && v.reads.can(t) && t.Metadata.Title != "" {
+		if t := x.get(rel.TargetRef); t != nil && rs.can(t) && t.Metadata.Title != "" {
 			return t.Metadata.Title
 		}
 		return rel.TargetRef[strings.LastIndex(rel.TargetRef, "/")+1:]

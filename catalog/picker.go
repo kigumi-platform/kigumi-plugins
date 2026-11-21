@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -25,7 +26,19 @@ const (
 	pickerBatch = 100
 	// requiresParam names a permission the user must hold on each entity.
 	requiresParam = "requires"
+	// viewParam says which entities are offered: pickerViews.
+	viewParam    = "view"
+	viewDiscover = "discover"
 )
+
+// pickerViews are the values of the view parameter, the default first: the
+// entities the user may read, or also those they may only find, for a field
+// that only names an entity, such as an owner. Never with requires, which
+// asks a permission of the entity in full.
+var pickerViews = []struct{ name, description string }{
+	{"read", "the entities you may read, the default"},
+	{viewDiscover, "also those you may only find, by kind, namespace, owner and name or title, marked limited; not with requires"},
+}
 
 // permissionRE is permission.v1's pattern for a permission name.
 var permissionRE = regexp.MustCompile(`^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)+$`)
@@ -66,6 +79,11 @@ func (s *server) handlePickers(w http.ResponseWriter, r *http.Request) {
 		params = append(params, item)
 	}
 	params = append(params, map[string]any{"name": requiresParam, "description": "A permission the user must hold on each entity, such as workflow.field.use; one they do not hold it on is listed, disabled"})
+	views := make([]string, len(pickerViews))
+	for i, v := range pickerViews {
+		views[i] = v.name + ", " + v.description
+	}
+	params = append(params, map[string]any{"name": viewParam, "description": "Which entities: " + strings.Join(views, "; or ")})
 	item := map[string]any{
 		"id": entityPicker, "label": "Catalog entity",
 		"description": "Entities in the catalog that you may read, by name, title, description or profile",
@@ -82,6 +100,7 @@ func (s *server) handlePickers(w http.ResponseWriter, r *http.Request) {
 func pickerSelector(q url.Values) (entitymatch.Match, string) {
 	q = maps.Clone(q)
 	delete(q, requiresParam) // not part of the selector; see pickerRequires
+	delete(q, viewParam)     // nor this; see pickerView
 	for name := range q {
 		switch name {
 		case "q", "limit", "cursor":
@@ -119,6 +138,28 @@ func pickerRequires(q url.Values) (string, string) {
 	return vs[0], ""
 }
 
+// pickerView reads the entity picker's view parameter: whether it also
+// offers entities the user may only find. It returns a message for a value
+// that is not one of pickerViews, more than one, and discover with requires,
+// which needs the entity in full.
+func pickerView(q url.Values) (bool, string) {
+	vs := q[viewParam]
+	if len(vs) == 0 {
+		return false, ""
+	}
+	names := make([]string, len(pickerViews))
+	for i, v := range pickerViews {
+		names[i] = v.name
+	}
+	switch {
+	case len(vs) > 1 || !slices.Contains(names, vs[0]):
+		return false, viewParam + " must be one of " + strings.Join(names, ", ")
+	case vs[0] == viewDiscover && len(q[requiresParam]) > 0:
+		return false, viewParam + "=" + viewDiscover + " cannot go with " + requiresParam + ", which needs entities the user may read"
+	}
+	return vs[0] == viewDiscover, ""
+}
+
 // useReasons checks, as the user and in one batch, the permission requires on
 // each of es, as the entity in full without context, and gives for each the
 // text of its disabled: "" where they hold it. A check that cannot be
@@ -144,7 +185,8 @@ func (s *server) useReasons(ctx context.Context, identity, requires string, es [
 }
 
 // handleSuggest serves picker.v1 suggestions: entities matching q and the
-// picker's parameters that the user may read, best first, a page at a time.
+// picker's parameters that the user may read, best first, a page at a time;
+// with view=discover, also those they may only find, as limited rows.
 func (s *server) handleSuggest(w http.ResponseWriter, r *http.Request) {
 	if r.PathValue("id") != entityPicker {
 		writeError(w, http.StatusNotFound, "picker_not_found", "no picker "+strconv.Quote(r.PathValue("id")))
@@ -173,11 +215,16 @@ func (s *server) handleSuggest(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "bad_param", msg)
 		return
 	}
+	discover, msg := pickerView(req.Params)
+	if msg != "" {
+		writeError(w, http.StatusBadRequest, "bad_param", msg)
+		return
+	}
 	who, ok := s.whoOrFail(w, r, token, x, &m)
 	if !ok {
 		return
 	}
-	page, next, err := s.search(r.Context(), token, x, m, who, req.Q, req.Limit, req.Cursor)
+	page, next, err := s.search(r.Context(), token, x, m, who, req.Q, req.Limit, req.Cursor, discover)
 	switch {
 	case errors.Is(err, errBadCursor):
 		writeError(w, http.StatusBadRequest, "bad_param", err.Error())
@@ -188,13 +235,19 @@ func (s *server) handleSuggest(w http.ResponseWriter, r *http.Request) {
 	}
 	counts, prefix := s.problemCounts(x), mountPrefix(r)
 	items := make([]map[string]any, len(page))
-	shown := make([]*Entity, len(page))
+	var shown []*Entity
+	var rows []map[string]any
 	for i, f := range page {
-		items[i], shown[i] = suggestion(x, f, prefix, counts), f.e
+		if f.rs.limited(f.e) {
+			items[i] = limitedSuggestion(x, f, prefix)
+			continue
+		}
+		items[i] = suggestion(x, f, prefix, counts)
+		shown, rows = append(shown, f.e), append(rows, items[i])
 	}
 	for i, reason := range s.useReasons(r.Context(), token, requires, shown) {
 		if reason != "" {
-			items[i]["disabled"] = reason
+			rows[i]["disabled"] = reason
 		}
 	}
 	out := map[string]any{"items": items}
@@ -210,7 +263,8 @@ func (s *server) handleSuggest(w http.ResponseWriter, r *http.Request) {
 // picker's parameters leave out is named, disabled as not offered, so a kept
 // value keeps its name but is not picked again; with requires, one they may
 // read but not use is named, disabled, so a value they kept shows why it
-// will be refused.
+// will be refused. With view=discover, one they may only find is named as
+// its limited row, disabled when suggest would not find it.
 func (s *server) handleLookup(w http.ResponseWriter, r *http.Request) {
 	if r.PathValue("id") != entityPicker {
 		writeError(w, http.StatusNotFound, "picker_not_found", "no picker "+strconv.Quote(r.PathValue("id")))
@@ -239,6 +293,11 @@ func (s *server) handleLookup(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "bad_param", msg)
 		return
 	}
+	discover, msg := pickerView(req.Params)
+	if msg != "" {
+		writeError(w, http.StatusBadRequest, "bad_param", msg)
+		return
+	}
 	who, ok := s.whoOrFail(w, r, token, x, &m)
 	if !ok {
 		return
@@ -262,12 +321,33 @@ func (s *server) handleLookup(w http.ResponseWriter, r *http.Request) {
 		permissionUnavailable(w)
 		return
 	}
+	if discover {
+		var hidden []*Entity
+		for _, e := range asked {
+			if !rs.can(e) {
+				hidden = append(hidden, e)
+			}
+		}
+		if err := s.discover(r.Context(), token, rs, hidden); err != nil {
+			permissionUnavailable(w)
+			return
+		}
+	}
+	finds := findableBy(m)
 	counts, prefix := s.problemCounts(x), mountPrefix(r)
 	items := make([]map[string]any, len(values))
 	var shown []*Entity
 	var rows []map[string]any
 	for i, e := range ents {
-		if e == nil || !rs.can(e) {
+		switch {
+		case e != nil && rs.limited(e):
+			// Named as finding shows it; offered only as suggest finds it.
+			items[i] = limitedSuggestion(x, found{e, rs}, prefix)
+			if !finds || !x.offers(rm, who, e, rs, counts) {
+				items[i]["disabled"] = picker.NotOffered
+			}
+			continue
+		case e == nil || !rs.can(e):
 			items[i] = map[string]any{"value": values[i], "missing": true}
 			continue
 		}
@@ -349,6 +429,28 @@ func suggestion(x *index, f found, prefix string, counts problemCounts) map[stri
 	}
 	if n := counts[e.key()][1]; n > 0 {
 		out["problems"] = n
+	}
+	return out
+}
+
+// limitedSuggestion is the entity picker's answer for f, an entity the user
+// may only find: what the list's Limited row shows of it, its ref, named by
+// its title or name, its kind as the group, and its owner as detail, named
+// as the row names it; where its page is, which shows the same; and that it
+// is limited. Nothing else: no description, badges or problems.
+func limitedSuggestion(x *index, f found, prefix string) map[string]any {
+	e := stub(f.e)
+	ref, label := e.Ref(), e.Metadata.Title
+	if label == "" {
+		label = e.Metadata.Name
+	}
+	out := map[string]any{"value": ref, "label": truncate(label, 128), "group": truncate(x.kindLabel(e.KindRef()), 64),
+		"href": entityHref(prefix, e), "limited": true}
+	if label != ref {
+		out["description"] = ref
+	}
+	if o := ownerName(x, f.rs, e); o != "" {
+		out["detail"] = []map[string]string{{"label": "Owner", "value": truncate(o, 256)}}
 	}
 	return out
 }

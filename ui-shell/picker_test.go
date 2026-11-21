@@ -540,6 +540,46 @@ func TestPickerDisabled(t *testing.T) {
 	}
 }
 
+// A row the provider marks limited, which the user may only find, says so in
+// text, as a row, in its preview, as a chip and as a single value's label,
+// and stays a row that may be picked. Checked in the source, as the page is
+// not run here.
+func TestPickerLimited(t *testing.T) {
+	b, err := os.ReadFile("web/picker.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := string(b)
+	// part is the method, or function, that starts with start.
+	part := func(start string) string {
+		p := src[strings.Index(src, start):]
+		end := "\n" + start[:len(start)-len(strings.TrimLeft(start, " "))] + "}\n"
+		return p[:strings.Index(p, end)]
+	}
+	for start, want := range map[string]string{
+		"  #row(it, i, q) {":    `it.limited === true ? h("span", { class: "k-badge", title: STRINGS.limitedWhy }, STRINGS.limited)`,
+		"  #showPreview(it) {":  `limited ? h("p", { class: "k-picker-why" }, STRINGS.limitedWhy)`,
+		"  #drawChips() {":      `info?.limited ? h("span", { class: "k-picker-chip-note", title: STRINGS.limitedWhy }, STRINGS.limited)`,
+		"  #showLabel() {":      `info.limited ? h("span", { class: "k-picker-chip-note", title: STRINGS.limitedWhy }, STRINGS.limited)`,
+		"function infoOf(it) {": `if (it.limited === true) info.limited = true;`,
+	} {
+		if !strings.Contains(part(start), want) {
+			t.Errorf("%s lacks %s", strings.TrimSpace(start), want)
+		}
+	}
+	if !strings.Contains(part("  #showLabel() {"), "!info.limited &&") {
+		t.Error("#showLabel hides a limited value's label, and so that it is limited")
+	}
+	if strings.Contains(part("  #pick(i) {"), "limited") {
+		t.Error("#pick treats a limited row otherwise: it may be picked")
+	}
+	for _, key := range []string{"limited:", "limitedWhy:"} {
+		if !strings.Contains(src[:strings.Index(src, "};")], "  "+key+" ") {
+			t.Errorf("STRINGS has no %s", key)
+		}
+	}
+}
+
 // A locked picker, such as a form field filled in for the entity the form is
 // for, keeps showing its value's name when focused, as a ref is all that is
 // typed there, and looks disabled while its input stays enabled, so forms
