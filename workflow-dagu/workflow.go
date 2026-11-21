@@ -467,7 +467,12 @@ func (s *server) handleStart(w http.ResponseWriter, r *http.Request) {
 		slog.WarnContext(r.Context(), "Dagu cannot be reached", "dag", c.dag, "err", err)
 		writeError(w, http.StatusBadGateway, "dagu_error", "Dagu cannot be reached")
 	case status >= 200 && status < 300, status == http.StatusConflict && strings.Contains(msg, "already exists"):
-		slog.InfoContext(r.Context(), "workflow run started", "dag", c.dag, "run", req.ID, "by", startedBy(c.identity))
+		attrs := []any{"dag", c.dag, "run", req.ID, "by", startedBy(c.identity)}
+		if len(resolved.Limited) > 0 {
+			// Values the user may only find: the record says which.
+			attrs = append(attrs, "discovered", resolved.Limited)
+		}
+		slog.InfoContext(r.Context(), "workflow run started", attrs...)
 		href, external := s.runLink(r.Context(), c, s.runsEntity(c, t, labels), tied, req.ID)
 		// runId is the id the run operations take, which names the DAG too.
 		writeJSON(w, http.StatusCreated, map[string]any{"id": req.ID, "href": href, "external": external, "runId": runID(c.dag, req.ID)})

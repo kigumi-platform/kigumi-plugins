@@ -301,11 +301,12 @@ func (s *server) handleQuery(w http.ResponseWriter, r *http.Request) {
 		Limit    *int            `json:"limit"`
 		Cursor   string          `json:"cursor"`
 		Starred  bool            `json:"starred"`
+		Discover bool            `json:"discover"`
 	}
 	dec := json.NewDecoder(bytes.NewReader(body))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&req); err != nil || dec.More() {
-		msg := "the request body is not an object with selector, q, limit, cursor and starred"
+		msg := "the request body is not an object with selector, q, limit, cursor, starred and discover"
 		if err != nil {
 			msg += ": " + err.Error()
 		}
@@ -342,7 +343,7 @@ func (s *server) handleQuery(w http.ResponseWriter, r *http.Request) {
 	if req.Starred {
 		stars = s.userStars(r.Context(), token)
 	}
-	page, next, err := s.search(r.Context(), token, x, m, who, req.Q, limit, req.Cursor, false, stars)
+	page, next, err := s.search(r.Context(), token, x, m, who, req.Q, limit, req.Cursor, req.Discover, stars)
 	switch {
 	case errors.Is(err, errBadCursor):
 		writeError(w, http.StatusBadRequest, "bad_cursor", err.Error())
@@ -353,6 +354,13 @@ func (s *server) handleQuery(w http.ResponseWriter, r *http.Request) {
 	}
 	items := make([]any, len(page))
 	for i, f := range page {
+		if !f.rs.can(f.e) {
+			// Only what finding shows, as the list's Limited row.
+			st := stub(f.e)
+			st.Metadata.Labels, st.Metadata.Annotations, st.Metadata.Tags = map[string]string{}, map[string]string{}, []string{}
+			items[i] = limitedEntity{st, true}
+			continue
+		}
 		e := f.rs.redact(x, f.e)
 		items[i] = e
 		if f.starred {
@@ -371,6 +379,13 @@ func (s *server) handleQuery(w http.ResponseWriter, r *http.Request) {
 type starredEntity struct {
 	*Entity
 	Starred bool `json:"starred"`
+}
+
+// limitedEntity is an entity the user may only find, asked for with
+// discover: its stub, marked limited.
+type limitedEntity struct {
+	*Entity
+	Limited bool `json:"limited"`
 }
 
 // userStars is the stars of the user the identity token says, none (but not

@@ -44,6 +44,7 @@ func main() {
 		pickers(u, u == alice)
 	}
 	startRun(bob)
+	discoverField(bob)
 	validationRules(alice)
 	guestOnly(guest)
 	sessions(alice, bob, guest)
@@ -972,6 +973,35 @@ func validationRules(u *user) {
 			return
 		}
 		time.Sleep(2 * time.Second)
+	}
+}
+
+// discoverField asks, as bob, for ledger, which he may only find: Request
+// access's COMPONENT says discover, so its picker offers ledger as a limited
+// row, with only what finding shows, and the run takes it; Restart a
+// service's SERVICE does not, so neither its picker nor its engine does.
+func discoverField(u *user) {
+	const ledger = "component:default/ledger"
+	pickerPath := "/api/_cap/picker.v1@workflows/pickers/field?workflow=" + q("workflow:default/request-access") + "&field=COMPONENT&q=ledger"
+	var got struct {
+		Items []map[string]any `json:"items"`
+	}
+	if !u.getJSON(pickerPath, &got) {
+		return
+	}
+	if len(got.Items) != 1 || got.Items[0]["value"] != ledger || got.Items[0]["limited"] != true {
+		fail(u, http.MethodGet, pickerPath, fmt.Sprintf("want ledger as a limited row, got %v", got.Items))
+	} else if _, ok := got.Items[0]["badges"]; ok || strings.Contains(fmt.Sprint(got.Items[0]), "admins only") {
+		fail(u, http.MethodGet, pickerPath, fmt.Sprintf("a limited row shows more than finding: %v", got.Items[0]))
+	}
+	plain := "/api/_cap/picker.v1@workflows/pickers/field?workflow=" + q("workflow:default/restart-service") + "&field=SERVICE&q=ledger"
+	if u.getJSON(plain, &got) && len(got.Items) != 0 {
+		fail(u, http.MethodGet, plain, fmt.Sprintf("a field without discover offers %v", got.Items))
+	}
+	u.postJSON("/api/workflows/workflows/default/request-access/runs", map[string]any{"id": runID(), "values": map[string]string{"COMPONENT": ledger, "REASON": "make smoke"}}, http.StatusCreated)
+	if b := u.postJSON("/api/workflows/workflows/default/restart-service/runs", map[string]any{"id": runID(), "values": map[string]string{"SERVICE": ledger}}, http.StatusUnprocessableEntity); b != nil &&
+		!strings.Contains(string(b), "no entity "+ledger+", or you may not read it") {
+		fail(u, http.MethodPost, "restart-service", "ledger is not refused as unreadable: "+string(b))
 	}
 }
 

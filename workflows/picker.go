@@ -340,7 +340,9 @@ func unavailable(w http.ResponseWriter, r *http.Request, err error) {
 
 // handleSuggest serves picker.v1 suggestions: the entities the field's
 // selector picks and q finds, as the catalog answers for the user, best
-// first and their starred ones before the rest, a page at a time.
+// first and their starred ones before the rest, a page at a time. A field
+// with discover also has those the user may only find, as limited rows:
+// the catalog answers them with only what finding shows.
 func (s *server) handleSuggest(w http.ResponseWriter, r *http.Request) {
 	c, ok := s.readPickerCall(w, r, "suggest")
 	if !ok {
@@ -359,7 +361,7 @@ func (s *server) handleSuggest(w http.ResponseWriter, r *http.Request) {
 		picker.WriteAnswer(w, ans)
 		return
 	}
-	page, err := c.cat.QueryEntities(r.Context(), c.identity, catalog.Select{Selector: c.sel, Q: req.Q, Limit: req.Limit, Cursor: req.Cursor, Starred: true})
+	page, err := c.cat.QueryEntities(r.Context(), c.identity, catalog.Select{Selector: c.sel, Q: req.Q, Limit: req.Limit, Cursor: req.Cursor, Starred: true, Discover: c.field.Discover})
 	if e := (*catalog.Error)(nil); errors.As(err, &e) && e.Status == http.StatusBadRequest && strings.Contains(e.Code, "cursor") {
 		writeError(w, http.StatusBadRequest, "bad_param", "cursor is not one this picker gave for this search")
 		return
@@ -453,7 +455,9 @@ func (s *server) handleLookup(w http.ResponseWriter, r *http.Request) {
 // the user: its full ref, named by its profile's display name, title or
 // name, its kind as the group, its lifecycle as a badge, and what it is
 // related to as detail, and starred when the catalog lists it first as one
-// the user starred. The catalog's JSON has neither the entity's tier
+// the user starred; limited when the user may only find it, of which the
+// catalog gives only what finding shows, so the row has no more. The
+// catalog's JSON has neither the entity's tier
 // nor its problems, so the row has no badge for the tier and no count, and
 // it has no link: the plugin does not know where the catalog's pages are.
 func suggestion(raw json.RawMessage) (map[string]any, bool) {
@@ -480,6 +484,7 @@ func suggestion(raw json.RawMessage) (map[string]any, bool) {
 			TargetRef string `json:"targetRef"`
 		} `json:"relations"`
 		Starred bool `json:"starred"`
+		Limited bool `json:"limited"`
 	}
 	if json.Unmarshal(raw, &e) != nil {
 		return nil, false
@@ -520,6 +525,9 @@ func suggestion(raw json.RawMessage) (map[string]any, bool) {
 	}
 	if e.Starred {
 		out["starred"] = true
+	}
+	if e.Limited {
+		out["limited"] = true
 	}
 	return out, true
 }

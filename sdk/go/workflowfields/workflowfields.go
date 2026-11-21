@@ -11,6 +11,11 @@
 // picker asks, so a value is taken exactly when the picker offered it. Find
 // asks it for one value.
 //
+// A field that says discover also takes entities the user may only find
+// (catalog.entity.discover): the catalog answers them, as it does the
+// picker, with only what finding shows, and the engine reads them in full
+// only for the permission check; the run gets their refs, as any value's.
+//
 // A field may also say requires, a permission the user must hold on each
 // entity they pick. Check builds that question, so the engine, which asks it
 // of every value, and the picker, which asks it of every row it offers, ask
@@ -66,6 +71,9 @@ type Field struct {
 	// Where is what narrows Match for each run, nil for none. Selector
 	// merges the two, so use that, not Match, to select entities.
 	Where *Where
+	// Discover is a field that also takes entities the user may only find,
+	// found as the catalog's list finds them. Never with Requires.
+	Discover bool
 }
 
 // Parse reads a Workflow's spec.fields. An error says what is wrong with
@@ -85,6 +93,7 @@ func Parse(spec map[string]any) (map[string]Field, error) {
 		MaxItems int                        `json:"maxItems"`
 		Requires string                     `json:"requires"`
 		Where    map[string]json.RawMessage `json:"where"`
+		Discover bool                       `json:"discover"`
 	}
 	dec := json.NewDecoder(bytes.NewReader(b))
 	dec.DisallowUnknownFields()
@@ -114,6 +123,8 @@ func Parse(spec map[string]any) (map[string]Field, error) {
 			return nil, fmt.Errorf("%s.maxItems: 1 to %d", where, maxMaxItems)
 		case f.Requires != "" && !permissionRE.MatchString(f.Requires):
 			return nil, fmt.Errorf("%s.requires: %q is not a permission name, such as workflow.field.use", where, f.Requires)
+		case f.Discover && f.Requires != "":
+			return nil, fmt.Errorf("%s: discover and requires together: requires is asked of the entity in full, which a user who may only find it does not see", where)
 		}
 		for _, k := range f.Entity.Kinds {
 			if !kindRE.MatchString(strings.ToLower(k)) {
@@ -130,7 +141,7 @@ func Parse(spec map[string]any) (map[string]Field, error) {
 				max = DefaultMaxItems
 			}
 		}
-		field := Field{Name: name, Match: *f.Entity, Multiple: f.Multiple, MaxItems: max, Requires: f.Requires}
+		field := Field{Name: name, Match: *f.Entity, Multiple: f.Multiple, MaxItems: max, Requires: f.Requires, Discover: f.Discover}
 		if f.Where != nil {
 			if field.Where, err = parseWhere(f.Where, rawEntities[name].Entity); err == nil {
 				err = field.Where.sampleSelectors(field.Match)
@@ -249,10 +260,18 @@ type Querier interface {
 	QueryEntities(ctx context.Context, identity string, in catalog.Select) (*catalog.Page, error)
 }
 
+// FullReader reads an entity in full as the plugin, as catalog.Client's
+// ReadFull does: for the permission check about a value the person may
+// only find.
+type FullReader interface {
+	ReadFull(ctx context.Context, ref string) (json.RawMessage, error)
+}
+
 // Catalog is what Resolve needs of the catalog: *catalog.Client.
 type Catalog interface {
 	Reader
 	Querier
+	FullReader
 }
 
 // Resolved is what a run's entity fields hold.
@@ -268,6 +287,9 @@ type Resolved struct {
 	// Context is context.fields: field name to the entity in full, or to
 	// the list of them for a multiple field.
 	Context map[string]any
+	// Limited are the refs among Refs the person may only find, taken by a
+	// field with Discover: for the engine's record of the run.
+	Limited []string
 }
 
 // Authorizer asks permission.v1 for a person, as authz.Client's
@@ -348,8 +370,9 @@ func Resolve(ctx context.Context, fields map[string]Field, values map[string]any
 		}
 	}
 	type taken struct {
-		refs []string
-		got  []json.RawMessage
+		refs    []string
+		got     []json.RawMessage
+		limited []string
 	}
 	all := map[string]taken{}
 	var checks []authz.Check
@@ -380,31 +403,58 @@ func Resolve(ctx context.Context, fields map[string]Field, values map[string]any
 			problem = Waiting(waiting)
 		}
 		var got []json.RawMessage
+		var limited []string
 		for _, ref := range refs {
 			if problem != "" {
 				break
 			}
 			e, err := c.Read(ctx, ref, identity)
-			if errors.Is(err, catalog.ErrNotFound) {
+			var raw json.RawMessage
+			canonical := ref
+			switch {
+			case errors.Is(err, catalog.ErrNotFound) && f.Discover:
+				// Perhaps one they may only find: Find says, as the
+				// picker's row did.
+			case errors.Is(err, catalog.ErrNotFound):
 				problem = fmt.Sprintf("no entity %s, or you may not read it", ref)
+			case err != nil:
+				return nil, nil, err
+			default:
+				raw = e.Full
+				// Asked for the entity as it is, not as the value spelled it.
+				var ok bool
+				if canonical, ok = EntityRef(raw); !ok {
+					return nil, nil, fmt.Errorf("workflowfields: the catalog answered something that is not an entity for %s", ref)
+				}
+			}
+			if problem != "" {
 				break
 			}
-			if err != nil {
-				return nil, nil, err
-			}
-			raw := e.Full
-			// Asked for the entity as it is, not as the value spelled it.
-			canonical, ok := EntityRef(raw)
-			if !ok {
-				return nil, nil, fmt.Errorf("workflowfields: the catalog answered something that is not an entity for %s", ref)
-			}
-			_, taken, err := f.Find(ctx, c, identity, canonical, sel)
+			item, taken, err := f.Find(ctx, c, identity, canonical, sel)
 			if err != nil {
 				return nil, nil, err
 			}
 			if !taken {
 				problem = fmt.Sprintf("%s is not one this field takes", ref)
+				if raw == nil {
+					// Not there, not theirs to find, or not taken look alike.
+					problem = fmt.Sprintf("no entity %s, or you may not read it", ref)
+				}
 				break
+			}
+			if raw == nil {
+				if !catalog.Limited(item) {
+					// Readable after all, between the two questions: ask again.
+					return nil, nil, fmt.Errorf("workflowfields: %s changed while it was read", ref)
+				}
+				// In full, for the permission check only, never for the run.
+				if raw, err = c.ReadFull(ctx, canonical); errors.Is(err, catalog.ErrNotFound) {
+					problem = fmt.Sprintf("no entity %s, or you may not read it", ref)
+					break
+				} else if err != nil {
+					return nil, nil, err
+				}
+				limited = append(limited, ref)
 			}
 			got = append(got, raw)
 		}
@@ -417,7 +467,7 @@ func Resolve(ctx context.Context, fields map[string]Field, values map[string]any
 		if len(refs) == 0 {
 			continue
 		}
-		all[name] = taken{refs, got}
+		all[name] = taken{refs, got, limited}
 		if f.Requires != "" {
 			for i, ref := range refs {
 				checks = append(checks, f.Check(ref, got[i], cx))
@@ -455,6 +505,11 @@ func Resolve(ctx context.Context, fields map[string]Field, values map[string]any
 			if !slices.Contains(out.Refs, ref) {
 				out.Refs = append(out.Refs, ref)
 				out.Entities = append(out.Entities, t.got[i])
+			}
+		}
+		for _, ref := range t.limited {
+			if !slices.Contains(out.Limited, ref) {
+				out.Limited = append(out.Limited, ref)
 			}
 		}
 	}
@@ -510,7 +565,7 @@ func (f Field) Find(ctx context.Context, q Querier, identity, ref string, sel en
 	if !ok {
 		return nil, false, nil
 	}
-	page, err := q.QueryEntities(ctx, identity, catalog.Select{Selector: m, Limit: maxFind})
+	page, err := q.QueryEntities(ctx, identity, catalog.Select{Selector: m, Limit: maxFind, Discover: f.Discover})
 	if err != nil {
 		return nil, false, err
 	}

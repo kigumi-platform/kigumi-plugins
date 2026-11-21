@@ -51,6 +51,24 @@ spec:
   labels:
     service: "{values.SERVICE|name}"   # the name, which finds the service's runs (entityLabels)
 ---
+# COMPONENT says discover, so the form also offers the components the user
+# may only find (catalog.entity.discover), as limited rows: one asks access
+# to what one cannot read yet. Permissions decide who finds what; the run
+# gets the component's ref and nothing more of it.
+apiVersion: kigumi/v1
+kind: Workflow
+metadata:
+  name: request-access
+  title: Request access
+  description: Ask the owners of a component for access to it
+spec:
+  type: operations
+  owner: dev
+  engine: workflow-dagu
+  workflow: request-access
+  fields:
+    COMPONENT: {entity: {kinds: [component]}, discover: true}
+---
 # SERVICE depends on TEAM: its `where` takes the owners from what the form
 # has in TEAM, so choosing a team offers only that team's services, and
 # changing the team removes a service it does not own from the form. Until a

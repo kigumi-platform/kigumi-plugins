@@ -67,7 +67,7 @@ func TestPickerDiscoverOwnerHidden(t *testing.T) {
 }
 
 // An entity the user may only find is found only as the list finds it: by
-// kind, namespace and owner, and a search in its name or title. Any other
+// kind, namespace, name and owner, and a search in its name or title. Any other
 // parameter, or a search matching only what is hidden, never finds it, and
 // no answer shows what is hidden.
 func TestPickerDiscoverFinding(t *testing.T) {
@@ -91,7 +91,7 @@ func TestPickerDiscoverFinding(t *testing.T) {
 		"type=hush-type":                       false,
 		"type=*":                               false,
 		"lifecycle=hush-life":                  false,
-		"name=c-secret":                        false,
+		"name=c-secret":                        true,
 		"field=spec.type=hush-type":            false,
 		"field=metadata.name=c-secret":         false,
 		"relation=ownedBy:group:default/g2":    false,
@@ -259,5 +259,73 @@ spec: {profile: {displayName: Payroll}}
 	}
 	if code, _ := suggest(t, s, "?q=pay&limit=1&view=discover&cursor="+page.NextCursor); code != 400 {
 		t.Errorf("a cursor of view=read taken by view=discover: %d", code)
+	}
+}
+
+// queryEntities with discover answers what the user may only find as its
+// stub, marked limited, found as the list finds it; without discover, or
+// for a call without a user, it is not there.
+func TestQueryDiscover(t *testing.T) {
+	s, _ := discoverServer(t)
+	ask := func(token, body string) []map[string]any {
+		t.Helper()
+		rec := query(s, token, body)
+		var a struct{ Items []map[string]any }
+		if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &a) != nil {
+			t.Fatalf("%s: %d %s", body, rec.Code, rec.Body)
+		}
+		return a.Items
+	}
+	names := func(items []map[string]any) string {
+		var out []string
+		for _, it := range items {
+			n := it["metadata"].(map[string]any)["name"].(string)
+			if it["limited"] == true {
+				n += "(limited)"
+			}
+			out = append(out, n)
+		}
+		return strings.Join(out, " ")
+	}
+	sel := `{"selector":{"kinds":["component"]}`
+	if got := names(ask("tok", sel+`}`)); got != "c-open" {
+		t.Errorf("without discover: %s", got)
+	}
+	items := ask("tok", sel+`,"discover":true}`)
+	if got := names(items); got != "c-open c-secret(limited)" {
+		t.Fatalf("with discover: %s", got)
+	}
+	got, _ := json.Marshal(items[1])
+	want := `{"apiVersion":"kigumi/v1","kind":"Component","limited":true,"metadata":{"annotations":{},"labels":{},"name":"c-secret","namespace":"default","tags":[],"title":"Secret Thing"},"relations":[{"targetRef":"group:default/g2","type":"ownedBy"}],"spec":{"owner":"group:default/g2"}}`
+	if string(got) != want {
+		t.Errorf("limited item\n%s\nwant\n%s", got, want)
+	}
+	for _, hidden := range hiddenOfSecret {
+		if strings.Contains(string(got), hidden) {
+			t.Errorf("limited item shows %q", hidden)
+		}
+	}
+	for body, want := range map[string]string{
+		`{"selector":{"kinds":["component"],"types":["hush-type"]},"discover":true}`: "", // not a finding field
+		`{"selector":{"kinds":["component"]},"q":"hidden","discover":true}`:          "", // only in its description
+		`{"selector":{"kinds":["component"]},"q":"secret","discover":true}`:          "c-secret(limited)",
+		`{"selector":{"kinds":["component"],"owners":["g2"]},"discover":true}`:       "c-secret(limited)",
+	} {
+		if got := names(ask("tok", body)); got != want {
+			t.Errorf("%s: %q, want %q", body, got, want)
+		}
+	}
+	if got := names(ask("", sel+`,"discover":true}`)); strings.Contains(got, "limited") {
+		t.Errorf("a call without a user: %s", got)
+	}
+}
+
+// One value asked about by its ref, as an engine asks of a Workflow field's
+// value, is found by its name too: what finding shows.
+func TestQueryDiscoverByName(t *testing.T) {
+	s, _ := discoverServer(t)
+	rec := query(s, "tok", `{"selector":{"kinds":["component"],"namespaces":["default"],"names":["c-secret"]},"discover":true}`)
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"limited":true`) || !strings.Contains(rec.Body.String(), `"c-secret"`) {
+		t.Errorf("%d %s", rec.Code, rec.Body)
 	}
 }

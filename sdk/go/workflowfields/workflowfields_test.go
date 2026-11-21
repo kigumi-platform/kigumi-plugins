@@ -41,6 +41,9 @@ func TestParse(t *testing.T) {
 	if m := all["A"].Match; m.Tiers[0] != "production" || m.GroupDepth != 2 || m.Owners[1] != "my-groups" || m.Problems != "no-errors" || len(m.Not) != 1 {
 		t.Errorf("selector: %+v", m)
 	}
+	if d := mustParse(t, `{"A":{"entity":{"kinds":["user"]},"discover":true},"B":{"entity":{"kinds":["user"]}}}`); !d["A"].Discover || d["B"].Discover {
+		t.Errorf("discover: %+v", d)
+	}
 	if f := mustParse(t, `{"A":{"entity":{"kinds":["user"],"filter":"true"}}}`); f["A"].Match.Filter != "true" {
 		t.Errorf("filter: %+v", f["A"].Match)
 	}
@@ -63,6 +66,7 @@ func TestParse(t *testing.T) {
 		`{"A":{"entity":{"kinds":["user"]},"requires":"Use"}}`,
 		`{"A":{"entity":{"kinds":["user"]},"requires":"use"}}`,
 		`{"A":{"entity":{"kinds":["user"]},"requires":"workflow.field.use now"}}`,
+		`{"A":{"entity":{"kinds":["user"]},"requires":"workflow.field.use","discover":true}}`,
 	} {
 		var spec map[string]any
 		json.Unmarshal([]byte(`{"fields":`+bad+`}`), &spec)
@@ -107,6 +111,8 @@ type catalogFake struct {
 	errors   map[string]int    // full ref to its error problems
 	people   map[string]*entitymatch.Identity
 	hidden   map[string][]string // token to the refs it may not read
+	findable map[string][]string // token to the refs among hidden it may find
+	full     []string            // refs read in full
 	queries  []sdkcatalog.Select
 	asked    []string // who asked, for each query
 	reads    []string
@@ -142,21 +148,42 @@ func (c *catalogFake) QueryEntities(_ context.Context, token string, in sdkcatal
 	refs := slices.Sorted(maps.Keys(c.entities))
 	page := &sdkcatalog.Page{Complete: true}
 	for _, ref := range refs {
-		if !c.readable(token, ref) {
-			continue
-		}
 		raw := json.RawMessage(c.entities[ref])
+		limited := false
+		if !c.readable(token, ref) {
+			if !in.Discover || !slices.Contains(c.findable[token], ref) {
+				continue
+			}
+			limited = true
+		}
 		e, err := entitymatch.FromJSON(raw)
 		if err != nil {
 			c.t.Fatal(err)
 		}
 		e.Tier, e.TierKnown = c.tiers[ref], true
 		e.ErrorProblems, e.Problems, e.ProblemsKnown = c.errors[ref], c.errors[ref], true
-		if in.Selector.MatchesFor(e, who) {
-			page.Items = append(page.Items, raw)
+		if !in.Selector.MatchesFor(e, who) {
+			continue
 		}
+		if limited {
+			// Only what finding shows.
+			raw, _ = json.Marshal(map[string]any{"apiVersion": e.APIVersion, "kind": e.Kind, "metadata": map[string]any{"name": e.Name, "namespace": e.Namespace}, "limited": true})
+		}
+		page.Items = append(page.Items, raw)
 	}
 	return page, nil
+}
+
+func (c *catalogFake) ReadFull(_ context.Context, ref string) (json.RawMessage, error) {
+	c.full = append(c.full, ref)
+	if c.down != nil {
+		return nil, c.down
+	}
+	raw, ok := c.entities[ref]
+	if !ok {
+		return nil, sdkcatalog.ErrNotFound
+	}
+	return json.RawMessage(raw), nil
 }
 
 func newCatalog(t *testing.T) *catalogFake {
@@ -180,7 +207,8 @@ func newCatalog(t *testing.T) *catalogFake {
 			"alice": {Ref: "user:default/alice", Groups: []string{"group:default/admins"}},
 			"bob":   {Ref: "user:default/bob", Groups: []string{"group:default/ops"}},
 		},
-		hidden: map[string][]string{},
+		hidden:   map[string][]string{},
+		findable: map[string][]string{},
 	}
 }
 
@@ -511,5 +539,55 @@ func TestFilterField(t *testing.T) {
 	}
 	if find("WHERE", "alice", "component:default/api") || !find("WHERE", "alice", "component:team-b/api") {
 		t.Error("where and filter must both hold")
+	}
+}
+
+// A field with discover takes an entity the user may only find, as the
+// catalog answers it to them: the run gets its ref, the permission check
+// the entity in full, read as the plugin, and Limited names it. A field
+// without discover, an entity not theirs to find, or one the selector does
+// not take, is refused as one they may not read.
+func TestResolveDiscover(t *testing.T) {
+	fs := mustParse(t, `{"REPO":{"entity":{"kinds":["component"]},"discover":true},"PLAIN":{"entity":{"kinds":["component"]}},"SVC":{"entity":{"kinds":["component"],"types":["service"]},"discover":true}}`)
+	cat := newCatalog(t)
+	cat.hidden["bob"] = []string{"component:default/api", "component:default/web", "component:team-b/api"}
+	cat.findable["bob"] = []string{"component:default/api", "component:default/web"}
+	got, problems, err := Resolve(context.Background(), fs, map[string]any{"REPO": "api"}, cat, nil, "bob", Context{})
+	if err != nil || len(problems) > 0 {
+		t.Fatal(problems, err)
+	}
+	if got.Values["REPO"] != "component:default/api" || !slices.Equal(got.Limited, []string{"component:default/api"}) {
+		t.Errorf("values %v limited %v", got.Values, got.Limited)
+	}
+	if string(got.Entities[0]) != cat.entities["component:default/api"] || !slices.Equal(cat.full, []string{"component:default/api"}) {
+		t.Errorf("in full: %s, read %v", got.Entities, cat.full)
+	}
+	if last := cat.queries[len(cat.queries)-1]; !last.Discover {
+		t.Errorf("the catalog was not asked with discover: %+v", last)
+	}
+	for values, want := range map[string]string{
+		"PLAIN=api":       "no entity component:default/api, or you may not read it",
+		"REPO=team-b/api": "no entity component:team-b/api, or you may not read it",  // not theirs to find
+		"SVC=web":         "no entity component:default/web, or you may not read it", // not a service
+		"REPO=nope":       "no entity component:default/nope, or you may not read it",
+	} {
+		name, v, _ := strings.Cut(values, "=")
+		cat.full, cat.queries = nil, nil
+		_, problems, err := Resolve(context.Background(), fs, map[string]any{name: v}, cat, nil, "bob", Context{})
+		if err != nil || problems[name] != want {
+			t.Errorf("%s: %v %v, want %q", values, problems, err, want)
+		}
+		// A field without discover asks no more of one they may not read.
+		if name == "PLAIN" && len(cat.queries) != 0 {
+			t.Errorf("%s: asked the catalog %+v", values, cat.queries)
+		}
+		if len(cat.full) != 0 {
+			t.Errorf("%s: read in full %v", values, cat.full)
+		}
+	}
+	// A value they may read is taken as before, and is not limited.
+	got, problems, err = Resolve(context.Background(), fs, map[string]any{"REPO": "api"}, cat, nil, "alice", Context{})
+	if err != nil || len(problems) > 0 || got.Limited != nil || got.Values["REPO"] != "component:default/api" {
+		t.Errorf("readable: %+v %v %v", got, problems, err)
 	}
 }

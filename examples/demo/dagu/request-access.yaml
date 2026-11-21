@@ -1,0 +1,21 @@
+# Asks for access to a component, as far as a demo can. Started from the
+# Workflows page; the component may be one the user may only find.
+description: Ask the owners of a component for access to it
+shell: bash
+params:
+  - name: COMPONENT
+    type: string
+    title: Component
+    description: The component's catalog entity, a full ref once resolved.
+    required: true
+  - name: REASON
+    type: string
+    title: Reason
+    description: Why you need it, for the owners.
+    max_length: 200
+steps:
+  - name: request
+    description: Send the request to the component's owners
+    script: |
+      echo "access to ${COMPONENT} asked: ${REASON:-no reason given}"
+      exit 0

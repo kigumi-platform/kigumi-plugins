@@ -90,6 +90,7 @@ spec:
 | `multiple` | Several entities, comma-separated. |
 | `maxItems` | How many a multiple field takes, 1 to 50, 10 when left out. |
 | `requires` | A permission the user must hold on each entity they pick, such as `workflow.field.use`; see [Only what the user may use](#only-what-the-user-may-use). |
+| `discover` | Also entities the user may only find, not read; see [Entities the user may only find](#entities-the-user-may-only-find). Not with `requires`. |
 
 ### The picker
 
@@ -167,6 +168,36 @@ The picker only shows it. The engine checks every value again when the run
 starts and when it is retried or run again, and refuses a value the user may
 not use, saying `you may not use <ref> for this field`; a check it cannot get
 answered refuses the run too.
+
+### Entities the user may only find
+
+Some fields name what the user cannot read yet, such as the component they
+ask access to. A field that says `discover` also takes entities the user may
+only find (the catalog's `catalog.entity.discover`), and the permission
+decides, as the user, who finds which: without it they find none.
+
+```yaml
+spec:
+  fields:
+    COMPONENT:
+      entity: {kinds: [component]}
+      discover: true
+```
+
+The `field` picker asks the catalog with `discover` and lists such an entity
+as the catalog answers it: a limited row with only what finding shows (its
+ref, name or title, kind and owner), which the element tags "Limited". It is
+found only as the catalog's list finds it, by `kinds`, `namespaces`,
+`names` and `owners` and what is typed in its name or title, so a field narrowed by
+anything else offers only what the user may read. `lookup` names a kept one
+the same way. The page cannot ask for it: the picker takes no `view`.
+
+The engine takes such a value through the same question (`Resolve` of
+`sdk/go/workflowfields`), reads the entity in full only for the permission
+check, and gives the run its full ref, as for any value, and nothing more of
+it. workflow-dagu logs the run's start with the refs the user could only
+find (`discovered`). `requires` is refused with `discover`, as it is asked of
+the entity in full. This demo's Request access offers every component.
 
 A form in the entity page's dialog draws the picker as the workflow's own page
 does: the dialog's frame runs `<kigumi-picker>`, and the page makes its calls

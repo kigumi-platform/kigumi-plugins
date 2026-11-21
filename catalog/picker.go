@@ -37,7 +37,7 @@ const (
 // asks a permission of the entity in full.
 var pickerViews = []struct{ name, description string }{
 	{"read", "the entities you may read, the default"},
-	{viewDiscover, "also those you may only find, by kind, namespace, owner and name or title, marked limited; not with requires"},
+	{viewDiscover, "also those you may only find, by kind, namespace, name, owner and name or title, marked limited; not with requires"},
 }
 
 // permissionRE is permission.v1's pattern for a permission name.

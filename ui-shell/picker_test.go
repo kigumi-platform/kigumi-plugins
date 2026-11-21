@@ -557,8 +557,8 @@ func TestPickerLimited(t *testing.T) {
 		return p[:strings.Index(p, end)]
 	}
 	for start, want := range map[string]string{
-		"  #row(it, i, q) {":    `it.limited === true ? h("span", { class: "k-badge", title: STRINGS.limitedWhy }, STRINGS.limited)`,
-		"  #showPreview(it) {":  `limited ? h("p", { class: "k-picker-why" }, STRINGS.limitedWhy)`,
+		"  #row(it, i, q) {": `it.limited === true ? h("span", { class: "k-badge", title: STRINGS.limitedWhy }, STRINGS.limited)`,
+		"export function previewCard(it, { open = true, full = false } = {}) {": `limited ? h("p", { class: "k-picker-why" }, STRINGS.limitedWhy)`,
 		"  #drawChips() {":      `info?.limited ? h("span", { class: "k-picker-chip-note", title: STRINGS.limitedWhy }, STRINGS.limited)`,
 		"  #showLabel() {":      `info.limited ? h("span", { class: "k-picker-chip-note", title: STRINGS.limitedWhy }, STRINGS.limited)`,
 		"function infoOf(it) {": `if (it.limited === true) info.limited = true;`,
@@ -566,6 +566,11 @@ func TestPickerLimited(t *testing.T) {
 		if !strings.Contains(part(start), want) {
 			t.Errorf("%s lacks %s", strings.TrimSpace(start), want)
 		}
+	}
+	// The card, the rows' and <kigumi-entity-ref>'s, has something to show
+	// for a limited row that has nothing else.
+	if !strings.Contains(part("export function previewCard(it, { open = true, full = false } = {}) {"), "!limited &&") {
+		t.Error("previewCard shows no card for a limited row with nothing else")
 	}
 	if !strings.Contains(part("  #showLabel() {"), "!info.limited &&") {
 		t.Error("#showLabel hides a limited value's label, and so that it is limited")

@@ -187,7 +187,7 @@ func (t *tally) options(selected string) []filterOption {
 // falls back to All: it is removed from f, so the list is not filtered by it
 // either. The kind is settled first, since it narrows the other dropdowns.
 // found, the entities the user may only find, count only in what finds them:
-// kind, namespace and owner. starred are the user's stars, by ref; Starred
+// kind, namespace, name and owner. starred are the user's stars, by ref; Starred
 // counts those they may read, and is left out when there are none.
 func listFilters(x *index, rs *readSet, readable, found []*Entity, starred map[string]bool, f map[string]string, defaulted map[string]bool) []filterSelect {
 	kind := x.filterKind(f["kind"])

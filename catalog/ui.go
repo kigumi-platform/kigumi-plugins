@@ -719,7 +719,9 @@ func listMatches(x *index, rs *readSet, f map[string]string, qf Filter) []*Entit
 
 // findBy are the filters, of the list and of the entity picker alike, by
 // which an entity the user may only find is found: what finding shows of it.
-var findBy = []string{"kind", "namespace", "owner"}
+// name is there for one value asked about by its ref, as an engine asks of a
+// Workflow field's value.
+var findBy = []string{"kind", "namespace", "name", "owner"}
 
 // findable reports whether a search narrowed by the filters named may find
 // entities the user may only find: it is narrowed by findBy alone.

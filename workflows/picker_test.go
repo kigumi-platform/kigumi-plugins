@@ -190,17 +190,18 @@ func TestFieldPickerSuggestErrors(t *testing.T) {
 	}
 }
 
-// A workflow field needs entities the user may read in full, as the engine
-// reads them, so the field picker never offers the catalog's discover view:
-// it takes no view parameter, and asks queryEntities only what Select has,
-// which has no view either.
-func TestFieldPickerNeverDiscovers(t *testing.T) {
+// A page never chooses what a field offers: the field picker takes no view
+// parameter. Only a field that says discover asks the catalog for what the
+// user may only find, and shows those rows as the catalog gives them,
+// limited, with only what finding shows; a field without it never asks.
+func TestFieldPickerDiscover(t *testing.T) {
 	wd := pickerWorld(t)
-	wd.queryAns = `{"items": [], "complete": true}`
+	wd.fields = `{"TEAM": {"entity": {"kinds": ["group"]}}, "REPO": {"entity": {"kinds": ["component"]}, "discover": true}}`
+	rec := wd.call("GET", pickerBase, "", "")
 	var listing struct {
 		Items []struct{ Params []struct{ Name string } }
 	}
-	json.Unmarshal(wd.call("GET", pickerBase, "", "").Body.Bytes(), &listing)
+	json.Unmarshal(rec.Body.Bytes(), &listing)
 	for _, p := range listing.Items[0].Params {
 		if p.Name == "view" {
 			t.Error("the field picker declares view")
@@ -218,21 +219,40 @@ func TestFieldPickerNeverDiscovers(t *testing.T) {
 			}
 		}
 	}
-	// starred only orders what the user may read; it widens nothing.
-	askPicker(wd, "/field", url.Values{"workflow": {"workflow:default/new-service"}, "field": {"TEAM"}, "q": {"a"}, "cursor": {"c"}})
-	for _, body := range wd.queried {
-		for k := range body {
-			if !slices.Contains([]string{"selector", "q", "limit", "cursor", "starred"}, k) {
-				t.Errorf("the catalog was asked %s: %v", k, body)
+	limited := `{"apiVersion": "kigumi/v1", "kind": "Component", "metadata": {"name": "vault", "namespace": "default", "title": "Vault"}, "spec": {"owner": "group:default/sec"}, "relations": [{"type": "ownedBy", "targetRef": "group:default/sec"}], "limited": true}`
+	wd.queryAns = `{"items": [` + limited + `], "complete": true}`
+	for field, discover := range map[string]bool{"TEAM": false, "REPO": true} {
+		wd.queried = nil
+		rec := askPicker(wd, "/field", url.Values{"workflow": {"workflow:default/new-service"}, "field": {field}, "q": {"v"}})
+		if len(wd.queried) != 1 || (wd.queried[0]["discover"] == true) != discover {
+			t.Errorf("%s: the catalog was asked %v", field, wd.queried)
+		}
+		for k := range wd.queried[0] {
+			if !slices.Contains([]string{"selector", "q", "limit", "starred", "discover"}, k) {
+				t.Errorf("%s: the catalog was asked %s", field, k)
 			}
 		}
+		if field == "REPO" {
+			items := decodeItems(t, rec)
+			got, _ := json.Marshal(items)
+			want := `[{"description":"component:default/vault","detail":[{"label":"Owner","value":"group:default/sec"}],"group":"Component","label":"Vault","limited":true,"value":"component:default/vault"}]`
+			if string(got) != want {
+				t.Errorf("limited row\n%s\nwant\n%s", got, want)
+			}
+		}
+	}
+	// A kept value they may only find is named as the row was.
+	rec = askPicker(wd, "/field/values", url.Values{"workflow": {"workflow:default/new-service"}, "field": {"REPO"}, "value": {"component:default/vault"}})
+	if items := decodeItems(t, rec); len(items) != 1 || items[0]["limited"] != true || items[0]["missing"] != nil {
+		t.Errorf("lookup: %s", rec.Body)
 	}
 	var fields []string
 	for f := range reflect.TypeFor[catalog.Select]().Fields() {
 		fields = append(fields, f.Name)
 	}
-	if !slices.Equal(fields, []string{"Selector", "Q", "Limit", "Cursor", "Starred"}) {
-		t.Errorf("catalog.Select has %v: a field the picker could hand on, such as a view, needs this test's thought", fields)
+	// starred only orders what the user may read; discover is the field's.
+	if !slices.Equal(fields, []string{"Selector", "Q", "Limit", "Cursor", "Starred", "Discover"}) {
+		t.Errorf("catalog.Select has %v: a field the picker could hand on needs this test's thought", fields)
 	}
 }
 
