@@ -218,3 +218,7 @@ make demo     # the demo, to try a change by hand
 `make smoke` and `make demo` build kigumi from the core repository next to this one (`../kigumi`), or use `KIGUMI`. `make smoke` needs the demo's ports (8080, 8090, 5556) free.
 
 Commit messages follow [Conventional Commits](https://www.conventionalcommits.org/), scoped by plugin: `feat(auth-basic): add users CLI`.
+
+## License
+
+Apache License 2.0: see [LICENSE](LICENSE) and [NOTICE](NOTICE). Bundled third-party fonts and icons keep their own licenses, in the LICENSE files beside them (`ui-shell/web/LICENSE-fonts`, `ui-shell/web/LICENSE-icons`).
