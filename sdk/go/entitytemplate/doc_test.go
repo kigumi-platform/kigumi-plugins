@@ -28,8 +28,8 @@ func TestFieldsDocumented(t *testing.T) {
 	b.WriteString("| Field | Value |\n|---|---|\n")
 	for _, f := range Fields {
 		fmt.Fprintf(&b, "| `{%s}` | %s |\n", f.Name, f.Means)
-		example := strings.NewReplacer("<path>", "a.b", "<key>", "k", "<field>", "f").Replace(f.Name)
-		if _, err := Parse("{"+example+"}", Values); err != nil {
+		example := strings.NewReplacer("<field above>", "spec.a", "<path>", "a.b", "<key>", "k", "<field>", "f").Replace(f.Name)
+		if _, err := Parse("{"+example+"}", Values, Entities); err != nil {
 			t.Errorf("%s, as {%s}: %v", f.Name, example, err)
 		}
 	}

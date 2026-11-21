@@ -60,7 +60,7 @@ spec:
     env: prod
 ```
 
-Label values are [templates](../guides/expressions.md#templates) of the Workflow entity's fields, and here may also name `{values.<field>}`, what the form gave a field. Dagu lowercases label values, so the plugin does too. A label whose value is missing is left out.
+Label values are [templates](../guides/expressions.md#templates) of the Workflow entity's fields, and here may also name `{values.<field>}`, what the form gave a field, and `{entities.<field>.<path>}`, a field of the entity an entity field holds, read when the run starts as the user starting it sees it (`system: "{entities.SERVICE.spec.system|name}"`). Dagu lowercases label values, so the plugin does too. A label whose value is missing is left out.
 
 ## Run params
 
@@ -274,6 +274,7 @@ The plugin provides [`entity-validator.v1`](../../kigumi/spec/capabilities/entit
 | An entity field the DAG has no text param for (`spec.fields.<NAME>`) | error |
 | An entity field's `where` that takes `{values.X}` of a field the DAG has no param for (`spec.fields.<NAME>.where`), so the field waits for it and takes nothing | error |
 | A label that takes `{values.X}` of a field the DAG has no param for (`spec.labels.<KEY>`), which no run then has | warning |
+| A label that reads `{entities.X...}` of a field that is not an entity field taking one entity and not discovering (`spec.labels.<KEY>`), which no run then has | warning |
 | A `spec.prefill` field, or one in `spec.steps`, that the DAG has no param for, which is left out | warning |
 | Dagu that cannot be asked: the params are not checked | warning |
 

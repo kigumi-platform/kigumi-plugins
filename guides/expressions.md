@@ -82,6 +82,7 @@ A template is text with fields in braces, filled in from a catalog entity: `{nam
 | `{labels.<key>}` | a label's value |
 | `{annotations.<key>}` | an annotation's value, such as `annotations.kigumi/created-by` |
 | `{values.<field>}` | what the form gave a field, where a template is filled in for a run: workflow-dagu's labels and a Workflow field's `where` |
+| `{entities.<field>.<field above>}` | a field above of the entity an entity field holds, read from the catalog as the person starting the run sees it: `entities.SERVICE.spec.system`, `entities.SERVICE.labels.team`; where `values` are, for a field that takes one entity and does not discover |
 <!-- /fields -->
 
 A field may be followed by pipes, each after a `|`, that change its value in turn, left to right: `{values.SERVICE|name}` is `receipts` of `component:default/receipts`, `{values.SERVICE|name|slug}` a name Kubernetes takes, `{values.TEAM|name|snakecase|uppercase}` an environment variable's name. `name`, `namespace` and `kind` take a part of the entity ref the value is; a short ref (`dev`, `team-a/payments`) has its parts too, but no kind.
@@ -104,6 +105,7 @@ A field may be followed by pipes, each after a `|`, that change its value in tur
 
 - A field with no value, or an empty one, leaves the template without a value. What that means is up to where it is used: a label is left out, a prefilled field is left to the user.
 - `spec.<path>` reads a string only; a number, list or map is no value.
+- `entities.<field>.…` reads the entity a form's entity field holds, one hop and as the person sees it: `{entities.SERVICE.spec.system}`. It is offered where `values` are and the plugin reads those entities: a Workflow field's `where` ([Pickers](pickers.md#fields-that-depend-on-others)) and workflow-dagu's labels. The field must take one entity and not discover; an entity they may not read, or a field it lacks, is no value.
 - `name`, `namespace` and `kind` are no value when the value is anything but one ref: an empty value, a multiple field's refs, or text that is not a ref. A pipe that leaves no value, such as `slug` of `--`, leaves the template without one.
 - Pipes take no argument but the count of `first` and `last`, and read nothing but the value. There are no defaults, replacements, lists (join, split), conditions or lookups: what needs them belongs in [CEL](#conditions-cel) or in the engine's own tools, which have the run's values (`KIGUMI_VALUES`).
 - A field that is not one of these, a `{` without its `}` and a `}` without its `{` are errors, as is a template longer than 1000 characters. There is no escape: a template cannot hold a literal brace.

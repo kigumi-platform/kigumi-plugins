@@ -50,6 +50,7 @@ spec:
     NOTIFY: {entity: {kinds: [user, group]}, multiple: true, maxItems: 5}
   labels:
     service: "{values.SERVICE|name}"   # the name, which finds the service's runs (entityLabels)
+    system: "{entities.SERVICE.spec.system|name}"   # read from the service, as the user sees it
 ---
 # COMPONENT says discover, so the form also offers the components the user
 # may only find (catalog.entity.discover), as limited rows: one asks access
@@ -74,8 +75,11 @@ spec:
 # changing the team removes a service it does not own from the form. Until a
 # team is chosen the field offers nothing. workflow-dagu fills the same
 # `where` in when the run starts, so a service the team does not own is
-# refused all the same, and when the run is retried. Owned by admins, it is
-# for them only: in the closed catalog no one else can see it.
+# refused all the same, and when the run is retried. ENVIRONMENT reads the
+# chosen service itself ({entities.SERVICE...}, one hop, as the user sees
+# it): it offers only the Environment that service runs in, its
+# spec.environment. Owned by admins, it is for them only: in the closed
+# catalog no one else can see it.
 apiVersion: kigumi/v1
 kind: Workflow
 metadata:
@@ -92,6 +96,11 @@ spec:
     SERVICE:
       entity: {kinds: [component], types: [service]}
       where: {owners: ["{values.TEAM}"]}
+    ENVIRONMENT:
+      entity: {kinds: [environment]}
+      where:
+        namespaces: ["{entities.SERVICE.spec.environment|namespace}"]
+        names: ["{entities.SERVICE.spec.environment|name}"]
 ---
 # Runs on Dagu's schedule too, and fails now and then: dev hears of its
 # failures and recoveries (kigumi/notify-on), and whoever starts it here of

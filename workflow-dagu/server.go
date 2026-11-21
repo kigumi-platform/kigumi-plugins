@@ -134,7 +134,7 @@ func readConfig(raw []byte) (*config, error) {
 		return nil, fmt.Errorf("invalid config: labels: at most %d", maxLabels)
 	}
 	for key, tmpl := range c.Labels {
-		l, err := readLabel(key, tmpl, entitytemplate.Values)
+		l, err := readLabel(key, tmpl, entitytemplate.Values, entitytemplate.Entities)
 		if err != nil {
 			return nil, fmt.Errorf("invalid config: labels: %v", err)
 		}

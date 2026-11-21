@@ -521,7 +521,7 @@ func TestFieldPickerWhere(t *testing.T) {
 	}
 	var tgt entitytemplate.Entity
 	json.Unmarshal([]byte(serviceEntity), &tgt)
-	want, waiting, err := fs["SERVICE"].Selector(&tgt, map[string]string{"TEAM": "group:default/dev,group:default/ops"})
+	want, waiting, err := fs["SERVICE"].Selector(&tgt, map[string]string{"TEAM": "group:default/dev,group:default/ops"}, nil)
 	if err != nil || len(waiting) > 0 {
 		t.Fatal(waiting, err)
 	}
@@ -573,7 +573,7 @@ func TestFieldPickerWhere(t *testing.T) {
 	if len(wd.queried) != 3 {
 		t.Fatalf("lookup asked the catalog %d times", len(wd.queried))
 	}
-	wantWhere, _, _ := fs["SERVICE"].Selector(&tgt, map[string]string{"TEAM": "group:default/dev"})
+	wantWhere, _, _ := fs["SERVICE"].Selector(&tgt, map[string]string{"TEAM": "group:default/dev"}, nil)
 	wantWhere.Namespaces, wantWhere.Names = []string{"default"}, []string{"pay"}
 	if !same(wd.queried[0]["selector"], wantWhere) {
 		t.Errorf("lookup asked\n%v\nwant\n%+v", wd.queried[0]["selector"], wantWhere)
@@ -593,5 +593,59 @@ func TestFieldPickerWhere(t *testing.T) {
 	})
 	if items[0]["missing"] != true || asksSelector {
 		t.Errorf("waiting: %v %v", items, wd.queried)
+	}
+}
+
+// A field whose where reads a field of the entity another field holds: the
+// picker reads that entity as the user, from the form's value, and asks
+// the catalog with what it reads; until then it waits, and an entity without
+// the field offers nothing, saying so.
+func TestFieldPickerEntities(t *testing.T) {
+	wd := pickerWorld(t)
+	wd.fields = `{"SERVICE": {"entity": {"kinds": ["component"]}},
+		"ENV": {"entity": {"kinds": ["environment"]}, "where": {"names": ["{entities.SERVICE.spec.env}"]}}}`
+	wd.entities = map[string]string{
+		"component/default/pay":    `{"apiVersion": "kigumi/v1", "kind": "Component", "metadata": {"name": "pay"}, "spec": {"env": "prod"}}`,
+		"component/default/shy":    `{"apiVersion": "kigumi/v1", "kind": "Component", "metadata": {"name": "shy"}, "spec": {}}`,
+		"component/default/secret": "403",
+	}
+	wd.queryAns = `{"items": [{"apiVersion": "kigumi/v1", "kind": "Environment", "metadata": {"name": "prod"}}], "complete": true}`
+	ask := func(values ...string) (notice string, waiting []string, items int) {
+		t.Helper()
+		q := url.Values{"workflow": {"workflow:default/new-service"}, "field": {"ENV"}}
+		for _, v := range values {
+			q.Add("values", v)
+		}
+		rec := askPicker(wd, "/field", q)
+		var out struct {
+			Items   []map[string]any
+			Notice  string
+			Waiting []string
+		}
+		if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &out) != nil {
+			t.Fatalf("%v: %d %s", values, rec.Code, rec.Body)
+		}
+		return out.Notice, out.Waiting, len(out.Items)
+	}
+	wd.queried = nil
+	if n, w, items := ask("SERVICE=component:default/pay"); n != "" || w != nil || items != 1 {
+		t.Fatalf("pay: %q %v %d", n, w, items)
+	}
+	if got, _ := json.Marshal(wd.queried[0]["selector"]); !strings.Contains(string(got), `"names":["prod"]`) {
+		t.Errorf("the catalog was asked %s", got)
+	}
+	for name, c := range map[string]struct {
+		values  []string
+		notice  string
+		waiting []string
+	}{
+		"no service": {nil, "Choose SERVICE first", []string{"SERVICE"}},
+		"unreadable": {[]string{"SERVICE=component:default/secret"}, "Choose SERVICE first", []string{"SERVICE"}},
+		"no env":     {[]string{"SERVICE=component:default/shy"}, "What you chose in SERVICE has no spec.env", nil},
+	} {
+		wd.queried = nil
+		if n, w, items := ask(c.values...); n != c.notice || !slices.Equal(w, c.waiting) || items != 0 || len(wd.queried) != 0 {
+			t.Errorf("%s: %q %v %d, asked %v", name, n, w, items, wd.queried)
+		}
 	}
 }

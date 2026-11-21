@@ -1,6 +1,7 @@
 package workflowfields
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -117,6 +118,7 @@ type catalogFake struct {
 	asked    []string // who asked, for each query
 	reads    []string
 	down     error
+	views    map[string]string // full ref to the entity as people see it, {} when not set
 }
 
 func (c *catalogFake) readable(token, ref string) bool {
@@ -133,7 +135,8 @@ func (c *catalogFake) Read(_ context.Context, ref, token string) (*sdkcatalog.En
 		return nil, sdkcatalog.ErrNotFound
 	}
 	// The person's view hides what the policy must still see.
-	return &sdkcatalog.Entity{AsUser: json.RawMessage(`{}`), Full: json.RawMessage(c.entities[ref])}, nil
+	view := cmp.Or(c.views[ref], `{}`)
+	return &sdkcatalog.Entity{AsUser: json.RawMessage(view), Full: json.RawMessage(c.entities[ref])}, nil
 }
 
 func (c *catalogFake) QueryEntities(_ context.Context, token string, in sdkcatalog.Select) (*sdkcatalog.Page, error) {
@@ -508,7 +511,7 @@ func TestFilterField(t *testing.T) {
 	ctx := context.Background()
 	find := func(field, who, ref string) bool {
 		f := fs[field]
-		m, _, err := f.Selector(nil, nil)
+		m, _, err := f.Selector(nil, nil, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -533,7 +536,7 @@ func TestFilterField(t *testing.T) {
 		}
 	}
 	// A where is added to the filter, which it does not change.
-	m, waiting, err := fs["WHERE"].Selector(nil, nil)
+	m, waiting, err := fs["WHERE"].Selector(nil, nil, nil)
 	if err != nil || len(waiting) > 0 || m.Filter != fs["WHERE"].Match.Filter || !reflect.DeepEqual(m.Namespaces, []string{"team-b"}) {
 		t.Errorf("selector with where: %+v %v %v", m, waiting, err)
 	}

@@ -96,7 +96,7 @@ spec:
 
 The [Pickers guide](../guides/pickers.md#workflow-entity-fields) shows entity fields and the selectors they take.
 
-A field may also have `where`, an entity selector whose strings are templates filled in for each run, from the entity the run is for and from the values of other fields (`owners: ["{values.TEAM}"]`); the [Pickers guide](../guides/pickers.md#fields-that-depend-on-others) has the rules. The form gives such a field's picker `depends` (the names of those fields, in the form's `entity.depends`), and each request carries their values as `values`. While the where cannot be filled in the picker offers nothing and says why in a `notice`, such as "Choose TEAM first" (it names a field as the Workflow does, not by the form's label, which the engine owns). Its lookup uses the same filled selector, so a value no longer offered is missing. A form shows one page at a time, so a field that depends on one from another page gets its value as a hidden control.
+A field may also have `where`, an entity selector whose strings are templates filled in for each run, from the entity the run is for, from the values of other fields (`owners: ["{values.TEAM}"]`) and from the entities those fields hold, one hop (`names: ["{entities.SERVICE.spec.environment|name}"]`, read as the user); the [Pickers guide](../guides/pickers.md#fields-that-depend-on-others) has the rules. The form gives such a field's picker `depends` (the names of those fields, in the form's `entity.depends`), and each request carries their values as `values`. While the where cannot be filled in the picker offers nothing and says why in a `notice`, such as "Choose TEAM first" (it names a field as the Workflow does, not by the form's label, which the engine owns). Its lookup uses the same filled selector, so a value no longer offered is missing. A form shows one page at a time, so a field that depends on one from another page gets its value as a hidden control.
 
 The plugin provides the [`picker.v1`](../../kigumi/spec/capabilities/picker.v1/openapi.yml)
 picker `field`, which the form draws as `<kigumi-picker source="workflows/field">` (the
@@ -106,7 +106,7 @@ plugin's name, then `field`). Its parameters:
 |---|---|
 | `workflow` | The Workflow, as a ref such as `workflow:default/restart-service`. A Workflow the user may not read has no picker (`404 picker_not_found`). |
 | `field` | The entity field's name in `spec.fields`. |
-| `values` | Repeated `NAME=value` pairs: what the form has in the fields the field's `where` takes the value of (`NAME=` for an empty one); other names are ignored. At most 20 pairs, each value at most 4096 bytes; a malformed or repeated pair is `400 bad_param`. |
+| `values` | Repeated `NAME=value` pairs: what the form has in the fields the field's `where` takes the value of, or reads the entity of (`NAME=` for an empty one); other names are ignored. The picker reads each such entity as the user. At most 20 pairs, each value at most 4096 bytes; a malformed or repeated pair is `400 bad_param`. |
 | `target` | The entity the form is for, as a ref, when it is for one. Checked to be a ref. A field with `where` fills it in from the target; a field with `requires` reads it, as the user and in full, for the check's context, and answers `400 bad_param` for one they may not read. |
 
 `suggest` asks the catalog (`queryEntities`) as the user with the field's
@@ -301,6 +301,7 @@ The plugin provides [`entity-validator.v1`](../../kigumi/spec/capabilities/entit
 |---|---|
 | An entity field the form cannot use: a name that is not one, no `entity`, kinds that are not kinds, `maxItems` outside 1 to 50, a `requires` that is not a permission name, a `where` that does not read (one problem for each field) | error |
 | Entity fields whose `where` take each other's values in a circle, or more than 20 fields | error |
+| An entity field's `where` that reads the entity of a field that is not an entity field of the Workflow, is `multiple`, or discovers (`{entities.X...}`) | error |
 | An entity field's `where` that reads the entity the run is for (`{spec.system}`, `{name}`) in a Workflow without `spec.targets`, which is never started for one, so the field takes nothing (`spec.fields.<NAME>.where`) | error |
 | A `spec.targets` entry that is not an entity selector, or that the tab can never match: a misspelt key, a `filter` that does not compile, or a kind that is not built in written without its group (`spec.targets[<i>]`), which then selects no entity | error |
 | A `spec.prefill` template that does not parse (`spec.prefill.<FIELD>`), which leaves the field empty | error |

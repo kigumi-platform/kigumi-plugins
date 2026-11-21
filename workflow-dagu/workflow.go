@@ -428,6 +428,7 @@ func (s *server) handleStart(w http.ResponseWriter, r *http.Request) {
 	resolved.send(params)
 	s.addRunParams(c, fields, t, params)
 	c.entity.values = labelValues(fields, params)
+	c.entity.entities = resolved.AsUser
 	labels, tied, err := runLabels(c.cfg.labels, c.entity)
 	if err != nil {
 		writeError(w, http.StatusUnprocessableEntity, "bad_label", err.Error())

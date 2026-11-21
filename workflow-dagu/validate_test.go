@@ -52,6 +52,7 @@ func TestValidateWorkflows(t *testing.T) {
 		"names": ours + `"labels": {"service": "{values.NOPE}"}, "fields": {"NAME": {"entity": {"kinds": ["component"]}, "where": {"names": ["{values.GONE|name}"]}}},
 			"prefill": {"LATER": "{name}"}, "steps": [{"fields": ["NAME", "MISSING"]}]`,
 		"not text":  ours + `"fields": {"REPLICAS": {"entity": {"kinds": ["component"]}}}`,
+		"reads": ours + `"labels": {"a": "{entities.NAME.spec.x}", "b": "{entities.ENV.name}", "c": "{entities.GONE.name}"}, "fields": {"NAME": {"entity": {"kinds": ["component"]}}, "ENV": {"entity": {"kinds": ["environment"]}, "multiple": true}}`,
 		"labels":    ours + `"labels": {"Bad Key": "{name}"}`,
 		"no dag":    `"engine": "workflow-dagu", "workflow": "nope"`,
 		"bad dag":   `"engine": "workflow-dagu", "workflow": "a/b"`,
@@ -66,12 +67,17 @@ func TestValidateWorkflows(t *testing.T) {
 			"warning spec.steps[0].fields[1]: the DAG has no param MISSING, so the page does not show it",
 		},
 		"not text": {"error spec.fields.REPLICAS: the DAG's param REPLICAS is integer, not text"},
+		"reads": {
+			"warning spec.labels.b: reads the entity in ENV, which is not an entity field that takes one entity and does not discover, so no run has the label",
+			"warning spec.labels.c: takes the value of GONE, which the DAG has no param for, so no run has the label",
+			"warning spec.labels.c: reads the entity in GONE, which is not an entity field that takes one entity and does not discover, so no run has the label",
+		},
 		"labels":   {`error spec.labels: "Bad Key" is not a Dagu label key`},
 		"no dag":   {"error spec.workflow: Dagu has no workflow nope, so the workflow can be neither described nor started"},
 		"bad dag":  {"error spec.workflow: not a DAG name"},
 	}
 	got := validateCall(t, wd, "load", specs)
-	for _, name := range []string{"fine", "names", "not text", "labels", "no dag", "bad dag", "elsewhere", "unparsed"} {
+	for _, name := range []string{"fine", "names", "not text", "reads", "labels", "no dag", "bad dag", "elsewhere", "unparsed"} {
 		gs, ws := got[name], want[name]
 		if len(gs) != len(ws) {
 			t.Errorf("%s: %q, want %q", name, gs, ws)

@@ -1,6 +1,7 @@
 # Restarts one of a team's services, as far as a demo can. Started from the
-# Workflows page; TEAM and SERVICE are entity fields (the Workflow's
-# spec.fields), and SERVICE only takes what TEAM owns.
+# Workflows page; TEAM, SERVICE and ENVIRONMENT are entity fields (the
+# Workflow's spec.fields): SERVICE only takes what TEAM owns, and ENVIRONMENT
+# only the Environment that service runs in.
 description: Roll a team's service's replicas one at a time
 shell: bash
 params:
@@ -14,6 +15,11 @@ params:
     title: Service
     description: A service of that team, a full ref once resolved.
     max_length: 200
+  - name: ENVIRONMENT
+    type: string
+    title: Environment
+    description: The Environment the service runs in, a full ref once resolved.
+    max_length: 200
   - name: REASON
     type: string
     title: Reason
@@ -23,7 +29,7 @@ steps:
   - name: restart
     description: Restart each replica
     script: |
-      echo "restarting ${SERVICE:-nothing} of ${TEAM:-no team}: ${REASON:-no reason given}"
+      echo "restarting ${SERVICE:-nothing} of ${TEAM:-no team} in ${ENVIRONMENT:-no environment}: ${REASON:-no reason given}"
       for i in 1 2 3; do
         echo "replica ${i}/3 ready"
         sleep 0.5

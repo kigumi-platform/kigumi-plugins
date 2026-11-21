@@ -107,7 +107,8 @@ func TestGuideRequires(t *testing.T) {
 // The Workflow the guide shows for where is a valid Workflow of the catalog's
 // contract, and the package reads it as the guide says: SERVICE depends on
 // TEAM, and filled in for a system and a team it selects that team's services
-// of that system; with no team it waits.
+// of that system; with no team it waits. ENVIRONMENT reads SERVICE's entity:
+// the Environment its spec.environment names, and it waits for one.
 func TestGuideWhere(t *testing.T) {
 	blocks, err := guide.Read(guidePath)
 	if err != nil {
@@ -142,17 +143,26 @@ func TestGuideWhere(t *testing.T) {
 		t.Fatal(err)
 	}
 	svc := fields["SERVICE"]
-	if len(fields) != 2 || fields["TEAM"].Where != nil || !reflect.DeepEqual(svc.DependsOn(), []string{"TEAM"}) {
+	if len(fields) != 3 || fields["TEAM"].Where != nil || !reflect.DeepEqual(svc.DependsOn(), []string{"TEAM"}) || !reflect.DeepEqual(fields["ENVIRONMENT"].Reads(), []string{"SERVICE"}) {
 		t.Fatalf("the fields are %+v", fields)
 	}
 	sys := &entitytemplate.Entity{Kind: "System"}
 	sys.Metadata.Name = "billing"
-	m, waiting, err := svc.Selector(sys, map[string]string{"TEAM": "group:default/dev"})
+	m, waiting, err := svc.Selector(sys, map[string]string{"TEAM": "group:default/dev"}, nil)
 	if err != nil || len(waiting) > 0 || !reflect.DeepEqual(m.Owners, []string{"group:default/dev"}) || !reflect.DeepEqual(m.Systems, []string{"billing"}) || !reflect.DeepEqual(m.Kinds, []string{"component"}) {
 		t.Errorf("filled: %+v %v %v", m, waiting, err)
 	}
-	if _, waiting, _ := svc.Selector(sys, nil); !reflect.DeepEqual(waiting, []string{"TEAM"}) {
+	if _, waiting, _ := svc.Selector(sys, nil, nil); !reflect.DeepEqual(waiting, []string{"TEAM"}) {
 		t.Errorf("no team waits on %v", waiting)
+	}
+	env := fields["ENVIRONMENT"]
+	pay := &entitytemplate.Entity{Kind: "Component", Spec: map[string]any{"environment": "kigumi-system/dev"}}
+	m, waiting, err = env.Selector(sys, nil, map[string]*entitytemplate.Entity{"SERVICE": pay})
+	if err != nil || len(waiting) > 0 || !reflect.DeepEqual(m.Names, []string{"dev"}) || !reflect.DeepEqual(m.Namespaces, []string{"kigumi-system"}) {
+		t.Errorf("environment filled: %+v %v %v", m, waiting, err)
+	}
+	if _, waiting, _ := env.Selector(sys, nil, nil); !reflect.DeepEqual(waiting, []string{"SERVICE"}) {
+		t.Errorf("no service waits on %v", waiting)
 	}
 }
 

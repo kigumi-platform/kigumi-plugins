@@ -259,7 +259,14 @@ spec:
       where:
         owners: ["{values.TEAM}"]
         systems: ["{name}"]
+    ENVIRONMENT:                     # the Environment that service runs in, read from it
+      entity: {kinds: [environment]}
+      where:
+        namespaces: ["{entities.SERVICE.spec.environment|namespace}"]
+        names: ["{entities.SERVICE.spec.environment|name}"]
 ```
+
+`{entities.SERVICE.spec.environment}` reads the entity SERVICE holds, one hop: any field a template takes of an entity (`name`, `spec.<path>`, `labels.<key>` ...), read from the catalog as the user sees it, so what the closed catalog keeps from them is no value. SERVICE must be an entity field of the same Workflow that takes one entity and does not `discover` (a found entity shows no fields); anything else is refused when the Workflow is read. The field depends on SERVICE as on a `{values.SERVICE}`, and while the entity there lacks the field it offers nothing, saying so ("What you chose in SERVICE has no spec.environment"); the engine refuses a value then, "the entity in SERVICE has no spec.environment". The picker reads SERVICE's entity for each request and the engine again when the run starts, both as the user, through `Field.ReadEntities` and `Resolve`. It is one hop only: `entities.SERVICE` never reads further, into the entities SERVICE's own fields name.
 
 While a template cannot be filled in, because TEAM is empty or the run has no entity, the field takes nothing: the `workflows/field` picker offers no rows and answers `waiting: ["TEAM"]`, which the form shows in the list as "Choose Team first", by the label it gives TEAM, and a `notice` saying the same for a caller that draws no form; the engine refuses a value for it, "depends on TEAM, which is empty". A list item that is only one placeholder, such as `"{values.TEAM}"`, makes one item of each ref when the field is `multiple`. Fields that depend on each other in a circle, itself included, are refused when the Workflow is read, and the engine resolves the others in the order they need.
 

@@ -735,6 +735,18 @@ func dependentFields(u *user, admin bool) {
 	}
 	// A bad pair of values is the caller's mistake.
 	u.get(field+base+"&values=TEAM", http.StatusBadRequest)
+	// ENVIRONMENT reads the service chosen, one hop: only the Environment it
+	// runs in, and nothing, with a notice, until a service is chosen.
+	envs := "?workflow=" + q("workflow:default/restart-team-service") + "&field=ENVIRONMENT&limit=50"
+	var env offered
+	if u.getJSON(field+envs+"&values="+q("SERVICE=component:default/receipts-dev"), &env) &&
+		(len(env.Items) != 1 || env.Items[0].Value != "environment:kigumi-system/dev" || env.Notice != "") {
+		fail(u, http.MethodGet, field, fmt.Sprintf("for receipts-dev, ENVIRONMENT offers %+v and the notice %q, want only its development Environment", env.Items, env.Notice))
+	}
+	var noEnv offered
+	if u.getJSON(field+envs, &noEnv) && (len(noEnv.Items) != 0 || noEnv.Notice == "") {
+		fail(u, http.MethodGet, field, fmt.Sprintf("with no service, ENVIRONMENT offers %d and the notice %q, want none and a notice", len(noEnv.Items), noEnv.Notice))
+	}
 	// Starting the workflow fills the same where in: a component the team
 	// does not own is refused for SERVICE, and so is one with no team.
 	path := "/api/workflows/workflows/default/restart-team-service/runs"
@@ -742,6 +754,11 @@ func dependentFields(u *user, admin bool) {
 		if b := u.postJSON(path, map[string]any{"id": runID(), "values": values}, http.StatusUnprocessableEntity); b != nil && !strings.Contains(string(b), `"SERVICE"`) {
 			fail(u, http.MethodPost, path, fmt.Sprintf("%v is not refused for the SERVICE field: %s", values, b))
 		}
+	}
+	// And an Environment the service does not run in is refused for ENVIRONMENT.
+	wrongEnv := map[string]string{"TEAM": dev, "SERVICE": "receipts-dev", "ENVIRONMENT": "environment:kigumi-system/prod"}
+	if b := u.postJSON(path, map[string]any{"id": runID(), "values": wrongEnv}, http.StatusUnprocessableEntity); b != nil && !strings.Contains(string(b), `"ENVIRONMENT"`) {
+		fail(u, http.MethodPost, path, "production is not refused for receipts-dev's ENVIRONMENT: "+string(b))
 	}
 }
 
@@ -896,9 +913,10 @@ func docs(u *user) {
 const engine = "workflow-dagu"
 
 type run struct {
-	Engine string `json:"engine"`
-	ID     string `json:"id"`
-	Status string `json:"status"`
+	Engine string            `json:"engine"`
+	ID     string            `json:"id"`
+	Status string            `json:"status"`
+	Labels map[string]string `json:"labels"`
 }
 
 // runPath is where the workflows plugin serves a run seen through ref, from
@@ -1053,6 +1071,10 @@ func startRun(u *user) {
 		i := slices.IndexFunc(page.Items, func(x run) bool { return strings.HasSuffix(x.ID, "~"+started.ID) })
 		if i >= 0 && !slices.Contains([]string{"queued", "waiting", "running"}, page.Items[i].Status) {
 			x := page.Items[i]
+			// The system label reads SERVICE's entity (entities.SERVICE.spec.system).
+			if x.Labels["system"] != "billing" {
+				fail(u, http.MethodGet, "/api/workflows/runs", fmt.Sprintf("run %s has the labels %v, want system=billing from its service", x.ID, x.Labels))
+			}
 			runDetail(u, ref, x)
 			act := func(action string, want ...int) []byte {
 				return u.postJSON("/api/workflows/runs/"+q(x.Engine)+"/"+q(x.ID)+"/actions", map[string]string{"entity": ref, "action": action}, want...)

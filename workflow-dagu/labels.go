@@ -12,7 +12,8 @@ import (
 
 // Labels are entitytemplate templates of an entity's fields, such as
 // "{name}" or "{namespace}/{name}", which may also name values.<field>, what
-// the form gave a field. Dagu lowercases label values.
+// the form gave a field, and entities.<field>.<path>, a field of the entity
+// an entity field holds, as the user sees it. Dagu lowercases label values.
 
 const maxLabelValue = 255
 
@@ -31,6 +32,9 @@ type entity struct {
 	entitytemplate.Entity
 
 	values map[string]string // of the run being started
+	// entities are the run's entity fields' entities as the user starting it
+	// sees them, by field name, for entities.<field>.<path>.
+	entities map[string]*entitytemplate.Entity
 }
 
 // ownLabels reads the labels the Workflow itself asks for, spec.labels.
@@ -52,7 +56,7 @@ func (e *entity) ownLabels() ([]label, error) {
 		if !ok {
 			return nil, fmt.Errorf("spec.labels.%s: a template is required", key)
 		}
-		l, err := readLabel(key, tmpl, entitytemplate.Values)
+		l, err := readLabel(key, tmpl, entitytemplate.Values, entitytemplate.Entities)
 		if err != nil {
 			return nil, fmt.Errorf("spec.labels: %v", err)
 		}
@@ -62,7 +66,7 @@ func (e *entity) ownLabels() ([]label, error) {
 }
 
 // readLabel checks a label key and reads its template, which may name the
-// groups of fields too, such as entitytemplate.Values.
+// groups of fields too, such as entitytemplate.Values and Entities.
 func readLabel(key, tmpl string, groups ...string) (label, error) {
 	if !labelKeyRE.MatchString(key) {
 		return label{}, fmt.Errorf("%q is not a Dagu label key (lowercase letters, digits, '_', '.', '-', at most 63 characters)", key)
@@ -119,7 +123,7 @@ func runLabels(configured []label, e *entity) (labels []string, tied bool, err e
 func selector(labels []label, e *entity) (sel string, ok bool, err error) {
 	var pairs []string
 	for _, l := range labels {
-		v, ok := l.tmpl.Expand(&e.Entity, e.values)
+		v, ok := l.tmpl.ExpandRun(&e.Entity, e.values, e.entities)
 		if !ok {
 			continue
 		}

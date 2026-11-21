@@ -152,6 +152,19 @@ func Parse(spec map[string]any) (map[string]Field, error) {
 		}
 		out[name] = field
 	}
+	for _, name := range slices.Sorted(maps.Keys(out)) {
+		for _, read := range out[name].Reads() {
+			r, ok := out[read]
+			switch {
+			case !ok:
+				return nil, fmt.Errorf("spec.fields.%s.where: {entities.%s...}: %s is not an entity field of this Workflow", name, read, read)
+			case r.Multiple:
+				return nil, fmt.Errorf("spec.fields.%s.where: {entities.%s...}: %s is multiple, and a template reads one entity", name, read, read)
+			case r.Discover:
+				return nil, fmt.Errorf("spec.fields.%s.where: {entities.%s...}: %s discovers, and an entity the user may only find shows no fields", name, read, read)
+			}
+		}
+	}
 	if _, err := Order(out); err != nil {
 		return nil, fmt.Errorf("spec.fields: %v", err)
 	}
@@ -290,6 +303,10 @@ type Resolved struct {
 	// Limited are the refs among Refs the person may only find, taken by a
 	// field with Discover: for the engine's record of the run.
 	Limited []string
+	// AsUser is each field's entity as the person sees it, for a field that
+	// takes one and does not discover, by field name: what templates read
+	// of it ({entities.SERVICE.spec.system}), such as an engine's labels.
+	AsUser map[string]*entitytemplate.Entity
 }
 
 // Authorizer asks permission.v1 for a person, as authz.Client's
@@ -344,7 +361,7 @@ func Denied(ref string) string {
 // answer: the engine refuses the run, as it never takes a value it could not
 // check.
 func Resolve(ctx context.Context, fields map[string]Field, values map[string]any, c Catalog, a Authorizer, identity string, cx Context) (*Resolved, map[string]string, error) {
-	out := &Resolved{Values: map[string]string{}, Context: map[string]any{}}
+	out := &Resolved{Values: map[string]string{}, Context: map[string]any{}, AsUser: map[string]*entitytemplate.Entity{}}
 	problems := map[string]string{}
 	order, err := Order(fields)
 	if err != nil {
@@ -375,6 +392,9 @@ func Resolve(ctx context.Context, fields map[string]Field, values map[string]any
 		limited []string
 	}
 	all := map[string]taken{}
+	// seen is each single field's entity as the person sees it, once
+	// resolved, for the fields whose where reads it.
+	seen := map[string]*entitytemplate.Entity{}
 	var checks []authz.Check
 	type asked struct{ name, ref string } // what each check is about
 	var about []asked
@@ -391,7 +411,7 @@ func Resolve(ctx context.Context, fields map[string]Field, values map[string]any
 			delete(text, name)
 			continue
 		}
-		sel, waiting, err := f.Selector(target, text)
+		sel, waiting, err := f.Selector(target, text, seen)
 		switch {
 		case slices.ContainsFunc(f.DependsOn(), func(dep string) bool { _, bad := problems[dep]; return bad }):
 			// The field it depends on is already refused, and says why.
@@ -404,6 +424,7 @@ func Resolve(ctx context.Context, fields map[string]Field, values map[string]any
 		}
 		var got []json.RawMessage
 		var limited []string
+		var asUser *entitytemplate.Entity
 		for _, ref := range refs {
 			if problem != "" {
 				break
@@ -421,6 +442,12 @@ func Resolve(ctx context.Context, fields map[string]Field, values map[string]any
 				return nil, nil, err
 			default:
 				raw = e.Full
+				if !f.Multiple {
+					asUser = new(entitytemplate.Entity)
+					if err := json.Unmarshal(e.AsUser, asUser); err != nil {
+						return nil, nil, fmt.Errorf("workflowfields: the catalog answered something that is not an entity for %s: %w", ref, err)
+					}
+				}
 				// Asked for the entity as it is, not as the value spelled it.
 				var ok bool
 				if canonical, ok = EntityRef(raw); !ok {
@@ -467,6 +494,9 @@ func Resolve(ctx context.Context, fields map[string]Field, values map[string]any
 		if len(refs) == 0 {
 			continue
 		}
+		if asUser != nil && len(limited) == 0 {
+			seen[name] = asUser
+		}
 		all[name] = taken{refs, got, limited}
 		if f.Requires != "" {
 			for i, ref := range refs {
@@ -512,25 +542,66 @@ func Resolve(ctx context.Context, fields map[string]Field, values map[string]any
 				out.Limited = append(out.Limited, ref)
 			}
 		}
+		if e := seen[name]; e != nil {
+			out.AsUser[name] = e
+		}
 	}
 	return out, problems, nil
+}
+
+// ReadEntities reads, as the person identity is, the entity each field of
+// f.Reads holds in values, what the form gave the fields, for Selector, as
+// a picker does before it offers anything. fields are the Workflow's. A
+// field whose value is empty, not one ref, or an entity the person may not
+// read is left out, so f waits on it. err is a catalog that cannot answer.
+func (f Field) ReadEntities(ctx context.Context, r Reader, identity string, fields map[string]Field, values map[string]string) (map[string]*entitytemplate.Entity, error) {
+	out := map[string]*entitytemplate.Entity{}
+	for _, name := range f.Reads() {
+		from, ok := fields[name]
+		if !ok || values[name] == "" {
+			continue
+		}
+		refs, problem := from.Refs(values[name])
+		if problem != "" || len(refs) != 1 {
+			continue
+		}
+		e, err := r.Read(ctx, refs[0], identity)
+		if errors.Is(err, catalog.ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		seen := new(entitytemplate.Entity)
+		if err := json.Unmarshal(e.AsUser, seen); err != nil {
+			return nil, fmt.Errorf("workflowfields: the catalog answered something that is not an entity for %s: %w", refs[0], err)
+		}
+		out[name] = seen
+	}
+	return out, nil
 }
 
 // Waiting is the problem to give for a value of a field that waits on
 // others (Selector's waitingOn): which field is empty, or that the run needs
 // an entity.
 func Waiting(waitingOn []string) string {
-	var fields, target []string
+	var fields, lacking, target []string
 	for _, w := range waitingOn {
-		if IsTarget(w) {
+		switch {
+		case IsTarget(w):
 			target = append(target, w)
-		} else {
+		case strings.Contains(w, "."):
+			lacking = append(lacking, w)
+		default:
 			fields = append(fields, w)
 		}
 	}
 	switch {
 	case len(fields) > 0:
 		return "depends on " + strings.Join(fields, " and ") + ", which is empty"
+	case len(lacking) > 0:
+		field, of, _ := strings.Cut(lacking[0], ".")
+		return "the entity in " + field + " has no " + of
 	case len(target) > 0 && target[0] == Target:
 		return "needs a target: the entity the run is for"
 	default:

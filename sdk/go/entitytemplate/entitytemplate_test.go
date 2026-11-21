@@ -252,3 +252,58 @@ func TestPipes(t *testing.T) {
 }
 
 func must(v string, _ bool) string { return v }
+
+// A field of the group Entities reads a field of the entity an entity field
+// holds, one hop, and only where the plugin offers the group; pipes follow.
+func TestEntities(t *testing.T) {
+	svc := &Entity{Kind: "Component", Spec: map[string]any{"system": "Payments Core", "owner": "group:default/dev"}}
+	svc.Metadata.Name = "receipts"
+	svc.Metadata.Labels = map[string]string{"team": "dev"}
+	entities := map[string]*Entity{"SERVICE": svc}
+	for _, c := range []struct {
+		tmpl, want string
+		ok         bool
+	}{
+		{"{entities.SERVICE.spec.system}", "Payments Core", true},
+		{"{entities.SERVICE.spec.system|slug}", "payments-core", true},
+		{"{entities.SERVICE.name}", "receipts", true},
+		{"{entities.SERVICE.namespace}", "default", true},
+		{"{entities.SERVICE.kind}", "component", true},
+		{"{entities.SERVICE.labels.team}", "dev", true},
+		{"{entities.SERVICE.spec.owner|name}", "dev", true},
+		{"{entities.SERVICE.spec.missing}", "", false},
+		{"{entities.OTHER.name}", "", false},
+		{"{values.SERVICE}/{entities.SERVICE.name}", "component:default/receipts/receipts", true},
+	} {
+		tm, err := Parse(c.tmpl, Values, Entities)
+		if err != nil {
+			t.Errorf("%s: %v", c.tmpl, err)
+			continue
+		}
+		got, ok := tm.ExpandRun(nil, map[string]string{"SERVICE": "component:default/receipts"}, entities)
+		if got != c.want || ok != c.ok {
+			t.Errorf("%s = %q, %v; want %q, %v", c.tmpl, got, ok, c.want, c.ok)
+		}
+		if got, ok := tm.Expand(nil, map[string]string{"SERVICE": "x"}); ok && strings.Contains(c.tmpl, "entities.") {
+			t.Errorf("%s without entities = %q", c.tmpl, got)
+		}
+	}
+	if _, err := Parse("{entities.SERVICE.name}", Values); err == nil {
+		t.Error("entities parse where the plugin does not offer them")
+	}
+	for _, bad := range []string{
+		"{entities.SERVICE}", "{entities.SERVICE.}", "{entities.SERVICE.spec}", "{entities.SERVICE.values.X}",
+		"{entities.SERVICE.entities.TEAM.name}", "{entities.SERVICE.title}", "{entities.9X.name}", "{entities.SER_VICE.name}",
+		"{entities..name}",
+	} {
+		if _, err := Parse(bad, Values, Entities); err == nil {
+			t.Errorf("%s parses", bad)
+		}
+	}
+	if name, of, ok := EntityField("entities.SERVICE.spec.a.b"); !ok || name != "SERVICE" || of != "spec.a.b" {
+		t.Errorf("EntityField = %q %q %v", name, of, ok)
+	}
+	if _, _, ok := EntityField("values.SERVICE"); ok {
+		t.Error("EntityField of a value")
+	}
+}

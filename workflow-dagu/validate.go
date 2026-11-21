@@ -137,7 +137,8 @@ func validateWorkflow(e *entity, check bool, params func(dag string) *dagParams)
 	missing := func(names []string) []string {
 		return slices.DeleteFunc(slices.Clone(names), p.has)
 	}
-	if fields, err := workflowfields.Parse(e.Spec); err == nil { // else the workflows plugin says why
+	fields, fieldsErr := workflowfields.Parse(e.Spec)
+	if fieldsErr == nil { // else the workflows plugin says why
 		if err := checkEntityFields(fields, p.fields); err != nil {
 			path, msg := splitProblem(err.Error())
 			add("error", path, msg)
@@ -152,6 +153,11 @@ func validateWorkflow(e *entity, check bool, params func(dag string) *dagParams)
 	for _, l := range labels {
 		if gone := missing(valueFields(l.tmpl)); len(gone) > 0 {
 			add("warning", "spec.labels."+l.key, "takes the value of "+strings.Join(gone, " and ")+", which the DAG has no param for, so no run has the label")
+		}
+		for _, name := range entityReads(l.tmpl) {
+			if f, ok := fields[name]; fieldsErr == nil && (!ok || f.Multiple || f.Discover) {
+				add("warning", "spec.labels."+l.key, "reads the entity in "+name+", which is not an entity field that takes one entity and does not discover, so no run has the label")
+			}
 		}
 	}
 	if prefill, ok := e.Spec["prefill"].(map[string]any); ok {
@@ -175,12 +181,24 @@ func validateWorkflow(e *entity, check bool, params func(dag string) *dagParams)
 }
 
 // valueFields is the form fields a template takes the values of
-// ({values.X}), each once.
+// ({values.X}, or {entities.X...} of the entity it holds), each once.
 func valueFields(t *entitytemplate.Template) []string {
-	var out []string
+	out := entityReads(t)
 	for _, f := range t.Fields() {
 		if key, ok := strings.CutPrefix(f, entitytemplate.Values+"."); ok && !slices.Contains(out, key) {
 			out = append(out, key)
+		}
+	}
+	return out
+}
+
+// entityReads is the form fields whose entities a template reads
+// ({entities.X...}), each once.
+func entityReads(t *entitytemplate.Template) []string {
+	var out []string
+	for _, f := range t.Fields() {
+		if name, _, ok := entitytemplate.EntityField(f); ok && !slices.Contains(out, name) {
+			out = append(out, name)
 		}
 	}
 	return out

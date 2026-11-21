@@ -148,7 +148,7 @@ func parseTemplates(in []string) ([]*entitytemplate.Template, error) {
 	}
 	out := make([]*entitytemplate.Template, len(in))
 	for i, s := range in {
-		t, err := entitytemplate.Parse(s, entitytemplate.Values)
+		t, err := entitytemplate.Parse(s, entitytemplate.Values, entitytemplate.Entities)
 		if err != nil {
 			return nil, fmt.Errorf("%q: %v", s, err)
 		}
@@ -175,16 +175,36 @@ func (n *Where) templates() []*entitytemplate.Template {
 }
 
 // DependsOn is the names of the form fields whose values the where uses
-// ({values.X}), sorted, each once, whether or not they are entity fields.
+// ({values.X}) or whose entities it reads ({entities.X.spec.system}),
+// sorted, each once, whether or not they are entity fields.
 func (f Field) DependsOn() []string {
+	out := f.Reads()
+	if f.Where == nil {
+		return nil
+	}
+	for _, t := range f.Where.templates() {
+		for _, name := range t.Fields() {
+			if key, ok := strings.CutPrefix(name, entitytemplate.Values+"."); ok && !slices.Contains(out, key) {
+				out = append(out, key)
+			}
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+// Reads is the names of the entity fields whose entities the where reads
+// ({entities.X.spec.system}), sorted, each once: Selector needs each one's
+// entity as the person sees it.
+func (f Field) Reads() []string {
 	if f.Where == nil {
 		return nil
 	}
 	var out []string
 	for _, t := range f.Where.templates() {
 		for _, name := range t.Fields() {
-			if key, ok := strings.CutPrefix(name, entitytemplate.Values+"."); ok && !slices.Contains(out, key) {
-				out = append(out, key)
+			if field, _, ok := entitytemplate.EntityField(name); ok && !slices.Contains(out, field) {
+				out = append(out, field)
 			}
 		}
 	}
@@ -202,7 +222,7 @@ func (f Field) TargetFields() []string {
 	var out []string
 	for _, t := range f.Where.templates() {
 		for _, name := range t.Fields() {
-			if !strings.HasPrefix(name, entitytemplate.Values+".") && !slices.Contains(out, name) {
+			if !strings.HasPrefix(name, entitytemplate.Values+".") && !strings.HasPrefix(name, entitytemplate.Entities+".") && !slices.Contains(out, name) {
 				out = append(out, name)
 			}
 		}
@@ -213,25 +233,34 @@ func (f Field) TargetFields() []string {
 
 // Selector is the selector the field takes for a run: its entity selector
 // with its where selector filled in, from the entity the run is for (target, nil for
-// none) and from values, what the form gave the other fields, each entity
-// field's as its full refs, comma-separated.
+// none), from values, what the form gave the other fields, each entity
+// field's as its full refs, comma-separated, and from entities, the entity
+// each field of Reads holds, as the person sees it, by field name.
 //
 // A list item that is nothing but one {values.X}, whose value has commas
 // in it (a multiple field's), makes one item of each part, trimmed, empty
 // parts left out; any other template is filled in as it is. A template that
 // cannot be filled in leaves the field waiting: waitingOn names what it
-// needs, the form fields (an empty value is as good as none), Target when
-// there is no entity, or Target followed by a field the entity does not have;
+// needs, the form fields (an empty value, or an entity field's entity not
+// among entities, is as good as none), a form field followed by a field
+// its entity does not have ("SERVICE.spec.system"), Target when there is no
+// entity, or Target followed by a field the entity does not have;
 // the selector is then empty and must not be used, as the field takes
 // nothing yet. err is a filled selector that is not valid, such as an owner
 // that is not a ref: the field takes nothing, and err says why.
-func (f Field) Selector(target *entitytemplate.Entity, values map[string]string) (m entitymatch.Match, waitingOn []string, err error) {
+func (f Field) Selector(target *entitytemplate.Entity, values map[string]string, entities map[string]*entitytemplate.Entity) (m entitymatch.Match, waitingOn []string, err error) {
 	if f.Where == nil {
 		return f.Match, nil, nil
 	}
 	return f.Where.apply(f.Match, func(name string) (string, string) {
 		if key, ok := strings.CutPrefix(name, entitytemplate.Values+"."); ok {
 			return values[key], key
+		}
+		if field, of, ok := entitytemplate.EntityField(name); ok {
+			if entities[field] == nil {
+				return "", field
+			}
+			return entitytemplate.Get(nil, nil, entities, name), field + "." + of
 		}
 		t, _ := entitytemplate.Parse("{"+name+"}", entitytemplate.Values)
 		v, _ := t.Expand(target, nil)

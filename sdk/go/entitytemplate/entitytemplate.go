@@ -32,6 +32,14 @@ type Field struct {
 // plugins that have a form's values offer: Parse(s, Values).
 const Values = "values"
 
+// Entities is the group of the entities a form's entity fields hold, one
+// hop: a field of the entity the field takes, read from the catalog as the
+// person sees it, "{entities.SERVICE.spec.system}". Only the plugins that
+// read those entities offer it: Parse(s, Values, Entities).
+const Entities = "entities"
+
+var entityFieldRE = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9]{0,63}$`)
+
 // Fields is every field, in the order the docs list them.
 var Fields = []Field{
 	{Name: "name", Means: "the entity's name"},
@@ -41,6 +49,7 @@ var Fields = []Field{
 	{Name: "labels.<key>", Means: "a label's value", group: "labels"},
 	{Name: "annotations.<key>", Means: "an annotation's value, such as `annotations.kigumi/created-by`", group: "annotations"},
 	{Name: "values.<field>", Means: "what the form gave a field, where a template is filled in for a run: workflow-dagu's labels and a Workflow field's `where`", group: Values},
+	{Name: "entities.<field>.<field above>", Means: "a field above of the entity an entity field holds, read from the catalog as the person starting the run sees it: `entities.SERVICE.spec.system`, `entities.SERVICE.labels.team`; where `values` are, for a field that takes one entity and does not discover", group: Entities},
 }
 
 // Pipe is what may follow a field after "|": it changes the value, and
@@ -225,7 +234,11 @@ func Parse(s string, extra ...string) (*Template, error) {
 func known(f string, extra []string) bool {
 	group, key, dotted := strings.Cut(f, ".")
 	for _, fd := range Fields {
-		if fd.group == Values && !slices.Contains(extra, Values) {
+		if offered(fd, extra) && fd.group == Entities && group == Entities {
+			_, _, ok := EntityField(f)
+			return ok
+		}
+		if !offered(fd, extra) || fd.group == Entities {
 			continue
 		}
 		if fd.group == "" && !dotted && f == fd.Name || fd.group != "" && dotted && group == fd.group && keyRE.MatchString(key) {
@@ -235,10 +248,31 @@ func known(f string, extra []string) bool {
 	return false
 }
 
+// offered says whether a template parsed with extra may name fd: the
+// groups Values and Entities only when extra names them.
+func offered(fd Field, extra []string) bool {
+	return fd.group != Values && fd.group != Entities || slices.Contains(extra, fd.group)
+}
+
+// EntityField splits a field of the group Entities, as Fields names it,
+// "entities.SERVICE.spec.system", into the form's field and the field of its
+// entity: "SERVICE" and "spec.system". ok is false for any other field.
+func EntityField(f string) (field, of string, ok bool) {
+	rest, ok := strings.CutPrefix(f, Entities+".")
+	if !ok {
+		return "", "", false
+	}
+	field, of, _ = strings.Cut(rest, ".")
+	if !entityFieldRE.MatchString(field) || !known(of, nil) {
+		return "", "", false
+	}
+	return field, of, true
+}
+
 func names(extra []string) string {
 	var out []string
 	for _, fd := range Fields {
-		if fd.group != Values || slices.Contains(extra, Values) {
+		if offered(fd, extra) {
 			out = append(out, fd.Name)
 		}
 	}
@@ -264,7 +298,14 @@ func (t *Template) String() string { return t.src }
 // an empty one, for a field of t. A nil e has none for any field but those
 // of values.
 func (t *Template) Expand(e *Entity, values map[string]string) (v string, ok bool) {
-	return t.ExpandWith(func(f string) string { return field(e, values, f) })
+	return t.ExpandRun(e, values, nil)
+}
+
+// ExpandRun is Expand with the entities the form's entity fields hold, by
+// field name, for the fields of the group Entities: a field whose entity is
+// not among them has no value.
+func (t *Template) ExpandRun(e *Entity, values map[string]string, entities map[string]*Entity) (v string, ok bool) {
+	return t.ExpandWith(func(f string) string { return Get(e, values, entities, f) })
 }
 
 // ExpandWith fills t in with what get answers for each field, as written
@@ -313,9 +354,14 @@ func (t *Template) Sole() (field string, ok bool) {
 	return "", false
 }
 
-func field(e *Entity, values map[string]string, f string) string {
+// Get is the value of the field f, as written without pipes, of e, values
+// and entities as ExpandRun reads them, "" for none.
+func Get(e *Entity, values map[string]string, entities map[string]*Entity, f string) string {
 	if group, key, _ := strings.Cut(f, "."); group == Values {
 		return values[key]
+	}
+	if name, of, ok := EntityField(f); ok {
+		return Get(entities[name], nil, nil, of)
 	}
 	if e == nil {
 		return ""

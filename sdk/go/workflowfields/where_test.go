@@ -3,6 +3,7 @@ package workflowfields
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"reflect"
 	"slices"
 	"strings"
@@ -52,7 +53,7 @@ func TestParseWhere(t *testing.T) {
 	}
 	all := map[string]string{"TEAM": "group:default/dev", "ENV": "environment:default/prod", "DB": "resource:default/db"}
 	for name, f := range fs {
-		_, waiting, _ := f.Selector(nil, all)
+		_, waiting, _ := f.Selector(nil, all, nil)
 		if slices.Contains(waiting, Target) != (len(f.TargetFields()) > 0) {
 			t.Errorf("%s waits on %q, but reads %q of the target", name, waiting, f.TargetFields())
 		}
@@ -106,7 +107,7 @@ func TestSelector(t *testing.T) {
 	sys.Metadata.Labels = map[string]string{"tier": "gold"}
 	full := map[string]string{"TEAM": "group:default/dev", "DB": "resource:default/a, resource:default/b,,"}
 
-	m, waiting, err := svc.Selector(sys, full)
+	m, waiting, err := svc.Selector(sys, full, nil)
 	if err != nil || len(waiting) > 0 {
 		t.Fatal(waiting, err)
 	}
@@ -143,7 +144,7 @@ func TestSelector(t *testing.T) {
 		if c.name == "target without the label" {
 			c.target.Metadata.Labels = nil
 		}
-		m, waiting, err := svc.Selector(c.target, c.values)
+		m, waiting, err := svc.Selector(c.target, c.values, nil)
 		if !reflect.DeepEqual(waiting, c.waiting) || (c.err == "") != (err == nil) || err != nil && !strings.Contains(err.Error(), c.err) {
 			t.Errorf("%s: waiting %v, err %v; want %v, %q", c.name, waiting, err, c.waiting, c.err)
 		}
@@ -152,12 +153,12 @@ func TestSelector(t *testing.T) {
 		}
 	}
 	// A field without where is its own selector, whatever it is given.
-	if m, waiting, err := fs["PLAIN"].Selector(nil, nil); err != nil || waiting != nil || !reflect.DeepEqual(m, fs["PLAIN"].Match) {
+	if m, waiting, err := fs["PLAIN"].Selector(nil, nil, nil); err != nil || waiting != nil || !reflect.DeepEqual(m, fs["PLAIN"].Match) {
 		t.Errorf("plain: %+v %v %v", m, waiting, err)
 	}
 	// A text with a comma in it is one item, unless it is nothing but the placeholder.
 	text := mustParse(t, `{"A":{"entity":{"kinds":["component"]},"where":{"names":["a-{values.X}"]}}}`)["A"]
-	if m, _, err := text.Selector(nil, map[string]string{"X": "b,c"}); err != nil || !reflect.DeepEqual(m.Names, []string{"a-b,c"}) {
+	if m, _, err := text.Selector(nil, map[string]string{"X": "b,c"}, nil); err != nil || !reflect.DeepEqual(m.Names, []string{"a-b,c"}) {
 		t.Errorf("text: %+v %v", m.Names, err)
 	}
 	if !IsTarget(Target) || IsTarget("TEAM") {
@@ -175,6 +176,8 @@ func TestWaiting(t *testing.T) {
 		{[]string{Target}, "needs a target"},
 		{[]string{Target + ".spec.system"}, "needs spec.system of the entity"},
 		{[]string{"TEAM", Target}, "depends on TEAM, which is empty"},
+		{[]string{"SERVICE.spec.env"}, "the entity in SERVICE has no spec.env"},
+		{[]string{"TEAM", "SERVICE.spec.env"}, "depends on TEAM, which is empty"},
 	} {
 		if got := Waiting(c.in); !strings.HasPrefix(got, c.want) {
 			t.Errorf("%v: %q, want %q", c.in, got, c.want)
@@ -221,7 +224,7 @@ func TestResolveDependent(t *testing.T) {
 			asked = q.Selector
 		}
 	}
-	sel, _, err := fs["SVC"].Selector(target(t, string(shop)), map[string]string{"TEAM": "group:default/ops"})
+	sel, _, err := fs["SVC"].Selector(target(t, string(shop)), map[string]string{"TEAM": "group:default/ops"}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -249,5 +252,103 @@ func TestResolveDependent(t *testing.T) {
 	// The field it depends on is refused: that is said, and not a second thing about SVC.
 	if _, problems := run(map[string]any{"TEAM": "nobody", "SVC": "pay"}, Context{Target: shop}); len(problems) != 1 || !strings.Contains(problems["TEAM"], "no entity") {
 		t.Errorf("team refused: %v", problems)
+	}
+}
+
+// A where may read a field of the entity another field holds, one hop:
+// from the entity as the person sees it, never in full. The field depends
+// on the one it reads, and waits while that is empty or its entity lacks
+// the field.
+func TestEntitiesOneHop(t *testing.T) {
+	fs := mustParse(t, `{
+	  "SERVICE":{"entity":{"kinds":["component"]}},
+	  "ENV":{"entity":{"kinds":["environment"]},"where":{"names":["{entities.SERVICE.spec.env|lowercase}"]}}}`)
+	if order, err := Order(fs); err != nil || !reflect.DeepEqual(order, []string{"SERVICE", "ENV"}) {
+		t.Fatalf("order %v %v", order, err)
+	}
+	if got := fs["ENV"].DependsOn(); !reflect.DeepEqual(got, []string{"SERVICE"}) {
+		t.Errorf("DependsOn = %v", got)
+	}
+	if got := fs["ENV"].Reads(); !reflect.DeepEqual(got, []string{"SERVICE"}) {
+		t.Errorf("Reads = %v", got)
+	}
+	if got := fs["ENV"].TargetFields(); len(got) != 0 {
+		t.Errorf("TargetFields = %v", got)
+	}
+	cat := newCatalog(t)
+	cat.entities["component:default/pay"] = `{"apiVersion":"kigumi/v1","kind":"Component","metadata":{"name":"pay"},"spec":{"env":"prod"}}`
+	cat.views = map[string]string{"component:default/pay": `{"apiVersion":"kigumi/v1","kind":"Component","metadata":{"name":"pay"},"spec":{"env":"PROD"}}`}
+	// What the person may not see of it, the field reads as missing.
+	cat.entities["component:default/shy"] = `{"apiVersion":"kigumi/v1","kind":"Component","metadata":{"name":"shy"},"spec":{"env":"staging"}}`
+	cat.views["component:default/shy"] = `{"apiVersion":"kigumi/v1","kind":"Component","metadata":{"name":"shy"},"spec":{}}`
+	ctx := context.Background()
+	run := func(values map[string]any) (*Resolved, map[string]string) {
+		t.Helper()
+		got, problems, err := Resolve(ctx, fs, values, cat, nil, "alice", Context{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got, problems
+	}
+	got, problems := run(map[string]any{"SERVICE": "pay", "ENV": "prod"})
+	if len(problems) > 0 || got.Values["ENV"] != "environment:default/prod" {
+		t.Fatalf("%v %v", got, problems)
+	}
+	if e := got.AsUser["SERVICE"]; e == nil || e.Spec["env"] != "PROD" {
+		t.Errorf("AsUser = %+v, want the person's view", got.AsUser)
+	}
+	if _, problems := run(map[string]any{"SERVICE": "pay", "ENV": "staging"}); !strings.Contains(problems["ENV"], "not one this field takes") {
+		t.Errorf("staging: %v", problems)
+	}
+	if _, problems := run(map[string]any{"SERVICE": "shy", "ENV": "staging"}); problems["ENV"] != "the entity in SERVICE has no spec.env" {
+		t.Errorf("redacted: %v", problems)
+	}
+	if _, problems := run(map[string]any{"ENV": "prod"}); problems["ENV"] != "depends on SERVICE, which is empty" {
+		t.Errorf("no service: %v", problems)
+	}
+	if _, problems := run(map[string]any{"SERVICE": "nothing", "ENV": "prod"}); len(problems) != 1 || problems["SERVICE"] == "" {
+		t.Errorf("service refused: %v", problems)
+	}
+
+	// The picker reads the same entities, as the person, from the form's values.
+	seen, err := fs["ENV"].ReadEntities(ctx, cat, "alice", fs, map[string]string{"SERVICE": "pay"})
+	if err != nil || seen["SERVICE"] == nil || seen["SERVICE"].Spec["env"] != "PROD" {
+		t.Fatalf("ReadEntities = %+v %v", seen, err)
+	}
+	if m, waiting, err := fs["ENV"].Selector(nil, nil, seen); err != nil || len(waiting) > 0 || !reflect.DeepEqual(m.Names, []string{"prod"}) {
+		t.Errorf("Selector = %+v %v %v", m, waiting, err)
+	}
+	for name, values := range map[string]map[string]string{
+		"empty": {"SERVICE": ""}, "unreadable": {"SERVICE": "nothing"}, "two": {"SERVICE": "pay,shy"},
+	} {
+		if seen, err := fs["ENV"].ReadEntities(ctx, cat, "alice", fs, values); err != nil || len(seen) != 0 {
+			t.Errorf("%s: %+v %v", name, seen, err)
+		}
+	}
+	if _, waiting, _ := fs["ENV"].Selector(nil, nil, nil); !reflect.DeepEqual(waiting, []string{"SERVICE"}) {
+		t.Errorf("no entity read: waiting %v", waiting)
+	}
+	cat.down = errors.New("down")
+	if _, err := fs["ENV"].ReadEntities(ctx, cat, "alice", fs, map[string]string{"SERVICE": "pay"}); err == nil {
+		t.Error("a catalog that cannot answer is no error")
+	}
+}
+
+// A where reads only a field that takes one entity it shows: not a field
+// that is not there, a multiple one, one that discovers, or itself.
+func TestEntitiesRefused(t *testing.T) {
+	for want, fields := range map[string]string{
+		"is not an entity field": `{"ENV":{"entity":{"kinds":["environment"]},"where":{"names":["{entities.NOPE.name}"]}}}`,
+		"is multiple": `{"S":{"entity":{"kinds":["component"]},"multiple":true},
+			"ENV":{"entity":{"kinds":["environment"]},"where":{"names":["{entities.S.name}"]}}}`,
+		"discovers": `{"S":{"entity":{"kinds":["component"]},"discover":true},
+			"ENV":{"entity":{"kinds":["environment"]},"where":{"names":["{entities.S.name}"]}}}`,
+		"circle": `{"ENV":{"entity":{"kinds":["environment"]},"where":{"names":["{entities.ENV.name}"]}}}`,
+		"unknown field": `{"S":{"entity":{"kinds":["component"]}},
+			"ENV":{"entity":{"kinds":["environment"]},"where":{"names":["{entities.S.title}"]}}}`,
+	} {
+		if err := parseErr(t, fields); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: %v", want, err)
+		}
 	}
 }

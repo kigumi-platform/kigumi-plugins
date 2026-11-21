@@ -179,18 +179,19 @@ func (s *server) readPickerCall(w http.ResponseWriter, r *http.Request, op strin
 	if (f.Requires != "" || f.Where != nil) && !c.readContext(w, r, "workflow:"+ns+"/"+name, q.Get("target")) {
 		return nil, false
 	}
-	if err := c.fill(values); err != nil {
-		slog.WarnContext(r.Context(), "the target is not an entity", "err", err)
+	if err := c.fill(r.Context(), fields, values); err != nil {
+		slog.WarnContext(r.Context(), "cannot fill the field's selector", "err", err)
 		unavailable(w, r, err)
 		return nil, false
 	}
 	return c, true
 }
 
-// fill sets the selector the field takes, from the target read and the values
-// the form sent, those the field's where selector takes only. Its own selector is
-// used as it is when it has no where.
-func (c *pickerCall) fill(values map[string]string) error {
+// fill sets the selector the field takes, from the target read, the values
+// the form sent, those the field's where selector takes only, and the
+// entities of those values it reads ({entities.X...}), read as the user. Its
+// own selector is used as it is when it has no where.
+func (c *pickerCall) fill(ctx context.Context, fields map[string]workflowfields.Field, values map[string]string) error {
 	var target *entitytemplate.Entity
 	if len(c.cx.Target) > 0 {
 		target = new(entitytemplate.Entity)
@@ -202,7 +203,11 @@ func (c *pickerCall) fill(values map[string]string) error {
 	for _, name := range c.field.DependsOn() {
 		mine[name] = values[name]
 	}
-	c.sel, c.waiting, c.selErr = c.field.Selector(target, mine)
+	seen, err := c.field.ReadEntities(ctx, c.cat, c.identity, fields, mine)
+	if err != nil {
+		return err
+	}
+	c.sel, c.waiting, c.selErr = c.field.Selector(target, mine, seen)
 	return nil
 }
 
@@ -212,15 +217,21 @@ func (c *pickerCall) fill(values map[string]string) error {
 // ask here.
 func (c *pickerCall) notice() string {
 	fields := c.waitingFields()
-	var target []string
+	var target, lacking []string
 	for _, w := range c.waiting {
-		if workflowfields.IsTarget(w) {
+		switch {
+		case workflowfields.IsTarget(w):
 			target = append(target, w)
+		case strings.Contains(w, "."):
+			lacking = append(lacking, w)
 		}
 	}
 	switch {
 	case len(fields) > 0:
 		return "Choose " + strings.Join(fields, " and ") + " first"
+	case len(lacking) > 0:
+		field, of, _ := strings.Cut(lacking[0], ".")
+		return "What you chose in " + field + " has no " + of
 	case len(target) > 0 && target[0] == workflowfields.Target:
 		return "Choose the entity this runs for first"
 	case len(target) > 0:
@@ -236,7 +247,7 @@ func (c *pickerCall) notice() string {
 func (c *pickerCall) waitingFields() []string {
 	var fields []string
 	for _, w := range c.waiting {
-		if !workflowfields.IsTarget(w) {
+		if !workflowfields.IsTarget(w) && !strings.Contains(w, ".") {
 			fields = append(fields, w)
 		}
 	}

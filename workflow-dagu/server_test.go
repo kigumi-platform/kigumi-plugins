@@ -1273,3 +1273,35 @@ func TestRunContextIsFull(t *testing.T) {
 		t.Errorf("context %v", cx)
 	}
 }
+
+// TestStartLabelsReadEntities: a label may read a field of the entity an
+// entity field holds, as the user starting the run sees it, never in full;
+// with the field empty the label is left out.
+func TestStartLabelsReadEntities(t *testing.T) {
+	const dag = `{"dag": {"paramDefs": [
+ {"name": "NAME", "type": "string", "required": true},
+ {"name": "SERVICE", "type": "string"}]}}`
+	const spec = `"labels": {"system": "{entities.SERVICE.spec.system|slug}"},
+ "fields": {"SERVICE": {"entity": {"kinds": ["component"]}}}, "engine":`
+	wd := newWorld(t)
+	wd.dag = dag
+	wd.entity = strings.Replace(workflowEntity, `"engine":`, spec, 1)
+	wd.catalog = map[string]string{
+		"component/default/pay": `{"apiVersion": "kigumi/v1", "kind": "Component", "metadata": {"name": "pay"}, "spec": {"system": "Payments Core"}}`,
+	}
+	wd.full = map[string]string{
+		"component/default/pay": `{"apiVersion": "kigumi/v1", "kind": "Component", "metadata": {"name": "pay"}, "spec": {"system": "hidden"}}`,
+	}
+	for values, want := range map[string]string{
+		`{"NAME": "x", "SERVICE": "pay"}`: `["service=new-service","system=payments-core","started-by=default/alice","kigumi-workflow=default/new-service"]`,
+		`{"NAME": "x"}`:                   `["service=new-service","started-by=default/alice","kigumi-workflow=default/new-service"]`,
+	} {
+		wd.started = nil
+		if rec := wd.call("POST", startPath, `{"id": "run-1", "values": `+values+`}`); rec.Code != 201 {
+			t.Fatalf("%s: %d %s", values, rec.Code, rec.Body)
+		}
+		if got, _ := json.Marshal(wd.started[0]["labels"]); string(got) != want {
+			t.Errorf("%s: %s", values, got)
+		}
+	}
+}
