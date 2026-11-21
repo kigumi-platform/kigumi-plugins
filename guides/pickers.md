@@ -60,6 +60,10 @@ Values the page sets, with `value` or the input's own `value`, are named through
 
 The element also offers recents: the values the user picked before from this picker with these parameters, which the browser keeps per user (at most 8, values only) and names again through `lookup`, so one never shows a row the user may no longer pick. They are kept only when the user is known and storage is not blocked.
 
+### Create new
+
+A provider may list a `createHref` for a picker (a path or an http(s) URL). The element then ends the suggestions with a "Create new..." link, opened in a new tab, when nothing is suggested or nothing suggested is what was typed. It is no option: the arrow keys skip it, `Tab` reaches it. The catalog's `entity` picker has one when `pickerCreateHref` is configured.
+
 ### Keyboard and events
 
 `↑` and `↓` mark a suggestion, `Enter` picks it and does not submit the form, `Escape` closes the list. With `multiple`, `Backspace` in an empty box removes the last value, `←` and `→` move between the chips, and `Delete` removes the one with the focus. The control is a combobox and says in a live region how many suggestions there are and what was added or removed.
@@ -73,6 +77,27 @@ picker.addEventListener("kigumi:pick", (e) => console.log("picked", e.detail.val
 picker.addEventListener("kigumi:remove", (e) => console.log("removed", e.detail.value));
 picker.querySelector("input").addEventListener("change", (e) => console.log("now", e.target.value.split(",")));
 ```
+
+### Several sources in one field
+
+A field can draw its suggestions from several pickers at once, such as components and the repositories of another plugin in one box. Put a `<kigumi-picker-source>` for each inside the picker, and give the picker itself no `name` or `source` (if it has one anyway, the children win and the console warns). Each child has `source` or `name`, exactly as a picker would, and the parameters of its own source as its other attributes; `label` is the heading for its rows when the provider gives them no `group`, and what the field calls it when it fails. `label` is the child's own, never a parameter.
+
+<!-- test: ui-shell -->
+```html
+<kigumi-picker multiple max="5">
+  <kigumi-picker-source source="catalog/entity" kind="component" label="Components"></kigumi-picker-source>
+  <kigumi-picker-source source="catalog/entity" kind="resource" owner="my-groups" label="My resources"></kigumi-picker-source>
+  <kigumi-picker-source name="group"></kigumi-picker-source>
+  <input name="targets">
+</kigumi-picker>
+```
+
+- Every source is asked at the same time with the same text, each with its own parameters. The rows are listed in the order the sources are written, and each source's rows in the order its provider gives them (the rank is the provider's); a group is the `group` of the rows, else the child's `label`.
+- A value is only the provider's string, so the form cannot tell which source gave it: sources in one field should give values that cannot be confused, such as entity refs and repository URLs. One value offered by two sources is listed by each.
+- A source that fails, takes more than 5 seconds, or is not there or not allowed (`403`, `404`) shows one line, "Components is unavailable", at its place, which cannot be picked and is said in the live region; the others still show. A source's `notice` shows in its place when it has no rows. "Load more" asks the next page of every source that has one.
+- A value is the string its provider gave, so two sources can give the same one. The field remembers which source it showed or picked a value from, and names the values it was given (`value`, the form) by asking every source's `lookup`: the first source, in the order written, that does not say missing names it, and it is missing only when all that answered say so. Give sources whose values cannot collide, such as different kinds, when it matters.
+- Recents are kept for the whole set of sources (each one's source and parameters, sorted), so they do not change with the order the children are written in. `depends`, `limit`, the preview, icons and the keyboard work as for one source.
+- The picker reads its children when it is connected: adding, removing or changing a `<kigumi-picker-source>` afterwards changes nothing. One child is the same as the picker with that source.
 
 ## The entity selector
 
@@ -145,6 +170,10 @@ spec:
       multiple: true
       maxItems: 5
 ```
+
+### Mistakes show on the Workflow
+
+A Workflow whose `spec.fields`, `spec.targets` or `spec.prefill` the form cannot use is still loaded; the workflows plugin answers [`entity-validator.v1`](../workflows/README.md#checks) for it, so each mistake shows with the Workflow in the catalog, at its field, such as `spec.fields.TEAM.where.owners`, and fails `kigumi catalog validate --server` before the change merges. A `requires` that names no declared permission is a warning, since the field then offers every entity as disabled.
 
 ## Only what the user may use
 
@@ -226,6 +255,29 @@ When TEAM changes, the picker asks again about what SERVICE holds and removes wh
 ```json
 {"items": [], "waiting": ["TEAM"], "notice": "Choose TEAM first"}
 ```
+
+## Anything else: filter
+
+When no field of the selector says it, an entity selector's `filter` does: a [CEL](expressions.md#selector-filters) expression, true of the entities it selects, over `entity` and `user`. It is for a Workflow's field, a layout's `match` and a `queryEntities` body, never for a query string, so `<kigumi-picker>` has no attribute for it.
+
+<!-- test: sdk/go/workflowfields filter -->
+```yaml
+apiVersion: kigumi/v1
+kind: Workflow
+metadata:
+  name: deploy-service
+spec:
+  owner: platform
+  engine: workflow-dagu
+  workflow: deploy-service
+  fields:
+    SERVICE:                         # a service that depends on something, as the user sees it
+      entity:
+        kinds: [component]
+        filter: "entity.spec.type == 'service' && entity.relations.exists(r, r.type == 'dependsOn')"
+```
+
+The catalog applies it for the user, to the entity as they may see it: a field or a relation a closed catalog hides from them is not there to filter on. An expression that errors for an entity, such as reading a field it does not have, leaves that entity out and the rest are still offered; one that does not compile is a problem with the Workflow, found when it is read. The engine checks a value again by asking the catalog the same, so a value is taken exactly when the picker offered it.
 
 ## Writing a provider
 

@@ -26,6 +26,25 @@
 // now. When one changes, the chosen values that are no longer offered are
 // removed, and the user is told.
 //
+// Several sources in one field: <kigumi-picker-source> children, each a
+// source (or a name) with its own parameters and an optional label, and no
+// source or name on the picker itself:
+//
+//   <kigumi-picker multiple>
+//     <kigumi-picker-source source="catalog/entity" kind="component" label="Components"></kigumi-picker-source>
+//     <kigumi-picker-source name="github-repos"></kigumi-picker-source>
+//     <input name="targets">
+//   </kigumi-picker>
+//
+// Every source is asked at once with the same text, each with its own
+// parameters, cursor and a time limit; the answers are drawn in the order the
+// sources are written, each source's rows in its own order, under the group
+// the provider gives or else the source's label. One that fails, times out,
+// or is not there or not allowed shows a line "<label> is unavailable" in its
+// place; the others still show. The children are read when the element is
+// connected; changing them later changes nothing. One source, or none as a
+// child, is the picker as before.
+//
 // Everything the user reads is in STRINGS, so one table translates it.
 
 const STRINGS = {
@@ -54,6 +73,8 @@ const STRINGS = {
   open: "Open",
   cannotPick: "Cannot be picked: {why}",
   placeholderMore: "Find another",
+  unavailable: "{label} is unavailable",
+  createNew: "Create new\u2026",
 };
 
 // The element's own attributes, never a picker parameter. This list is the
@@ -62,7 +83,13 @@ export const ATTRS = ["name", "source", "multiple", "max", "min", "required", "p
 // Attributes every element may have, also never a parameter.
 const GLOBAL_ATTRS = ["class", "id", "style", "hidden", "title", "lang", "dir", "slot", "role", "tabindex"];
 const PICKER_OWN = new Set([...ATTRS, ...GLOBAL_ATTRS]);
+// The attributes of a <kigumi-picker-source> that are its own, never a
+// parameter of its source: which source, and what to call it.
+export const SOURCE_ATTRS = ["name", "source", "label"];
+const SOURCE_OWN = new Set([...SOURCE_ATTRS, ...GLOBAL_ATTRS]);
 
+// How long one source of several may take to answer, in milliseconds.
+export const SOURCE_TIMEOUT = 5000;
 const PICKER_DELAY = 150;
 const DEPENDS_DELAY = 250;
 const DEFAULT_LIMIT = 8;
@@ -167,8 +194,109 @@ export function safeHref(href) {
 // its name or source and parameters, so a picker narrowed to one kind never
 // offers what another kind chose.
 export function recentsKey(sub, target, params) {
-  const sorted = [...params].sort((a, b) => (a[0] + a[1] < b[0] + b[1] ? -1 : 1));
-  return `kigumi.picker.recent:${sub}:${target}?${new URLSearchParams(sorted)}`;
+  return `kigumi.picker.recent:${sub}:${target}?${sortedParams(params)}`;
+}
+
+function sortedParams(params) {
+  return new URLSearchParams([...params].sort((a, b) => (a[0] + a[1] < b[0] + b[1] ? -1 : 1)));
+}
+
+// sourcesKey is the {id, params} that recents are kept under for a picker's
+// sources ({id, params} each): one source's own, so one source keeps what it
+// kept alone; several, the sorted set of them all, so the order they are
+// written in does not matter.
+export function sourcesKey(sources) {
+  if (sources.length === 1) return { id: sources[0].id, params: sources[0].params };
+  const parts = sources.map((s) => `${s.id}?${sortedParams(s.params)}`).sort();
+  return { id: `sources:${parts.join("|")}`, params: new URLSearchParams() };
+}
+
+// mergeSections draws the answers of the sources, in the order given, as
+// parts to list in that order: {kind: "rows", title, items, source} for a
+// group of one source's rows, {kind: "notice", text, source} for a source
+// that has no row to show and a sentence, and {kind: "unavailable", label,
+// source} after the rows (if any) of one that failed. answers are {label,
+// heading, items, notice, failed} per source: label is what a failure names,
+// heading what its rows without a group are listed under. Each source's rows
+// keep its own order (the rank is the provider's) and are listed under their
+// group, else the heading, else other, but only when there is more than one
+// section, counting lead, the sections drawn before these (recents): one
+// section needs no heading. Values in hide (chosen, or listed in recents) are
+// left out.
+export function mergeSections(answers, { hide = new Set(), lead = 0, other = "" } = {}) {
+  const parts = [];
+  answers.forEach((a, source) => {
+    if (!a) return;
+    const byGroup = new Map();
+    for (const it of a.items ?? []) {
+      if (hide.has(it.value)) continue;
+      const g = typeof it.group === "string" ? it.group : "";
+      if (!byGroup.has(g)) byGroup.set(g, []);
+      byGroup.get(g).push(it);
+    }
+    for (const [group, items] of byGroup) parts.push({ kind: "rows", title: group || a.heading || other, items, source });
+    if (!byGroup.size && a.notice) parts.push({ kind: "notice", text: a.notice, source });
+    if (a.failed) parts.push({ kind: "unavailable", label: a.label, source });
+  });
+  const headed = lead + parts.filter((p) => p.kind === "rows").length > 1;
+  if (!headed) for (const p of parts) if (p.kind === "rows") p.title = "";
+  return { parts, headed };
+}
+
+// lookupMerge names values from several sources' lookups: maps holds, per
+// source, a Map of value to item (a missing one is {value, missing: true}),
+// or null for one that did not answer. order is the indexes of the sources
+// to prefer, first first: the first that has the value not missing names it;
+// it is missing only when every source that has it says so; one no source
+// mentions is not in the result.
+export function lookupMerge(order, maps) {
+  const out = new Map();
+  for (const i of order) {
+    for (const [v, it] of maps[i] ?? []) {
+      if (!it.missing) {
+        if (!out.has(v) || out.get(v).missing) out.set(v, it);
+      } else if (!out.has(v)) out.set(v, it);
+    }
+  }
+  return out;
+}
+
+// fetchSource makes one source's GET (get(href, signal) -> Promise<Response>)
+// and reads its JSON, within timeout milliseconds (none when 0), or until
+// signal aborts. It answers {ok: true, body}, or {ok: false, status?, res?,
+// timedOut?, aborted?}: aborted when signal did, which is not the source's
+// failing. The clock is injectable, for a test.
+export async function fetchSource(get, href, signal, { timeout = SOURCE_TIMEOUT, setTimer = setTimeout, clearTimer = clearTimeout } = {}) {
+  const ac = new AbortController();
+  const stop = () => ac.abort();
+  if (signal?.aborted) ac.abort();
+  else signal?.addEventListener("abort", stop, { once: true });
+  let timedOut = false;
+  const timer = timeout > 0 ? setTimer(() => {
+    timedOut = true;
+    ac.abort();
+  }, timeout) : null;
+  // Raced, so that a transport that ignores its signal is let go too.
+  const gone = new Promise((_, reject) => {
+    if (ac.signal.aborted) reject(new Error("aborted"));
+    else ac.signal.addEventListener("abort", () => reject(new Error("aborted")), { once: true });
+  });
+  gone.catch(() => {});
+  try {
+    return await Promise.race([
+      gone,
+      (async () => {
+        const res = await get(href, ac.signal);
+        if (!res.ok) return { ok: false, status: res.status, res };
+        return { ok: true, body: await res.json() };
+      })(),
+    ]);
+  } catch {
+    return { ok: false, timedOut, aborted: !!signal?.aborted };
+  } finally {
+    if (timer !== null) clearTimer(timer);
+    signal?.removeEventListener("abort", stop);
+  }
 }
 
 // pushRecent puts v first in a list of recent values, once, at most RECENT_MAX.
@@ -257,6 +385,7 @@ export function configurePicker(t) {
   if (typeof t?.icons === "string") next.icons = t.icons;
   transport = next;
   namedPickers = null;
+  createHrefs.clear();
 }
 
 // readRecents is the recent values kept under key, whatever the transport
@@ -336,6 +465,34 @@ export function loadNamedPickers() {
   return namedPickers;
 }
 
+// sourceTarget is the picker an element's attributes ([[name, value], ...])
+// ask for, {source, params, id}, or null without a usable one: an unknown
+// name, or both name and source. own is the set of attribute names that are
+// the element's and not parameters.
+export async function sourceTarget(attrs, own) {
+  const get = (n) => attrs.find(([k]) => k === n)?.[1] ?? null;
+  const name = get("name");
+  if (name !== null) {
+    if (get("source") !== null) {
+      console.warn("kigumi-picker: set name or source, not both");
+      return null;
+    }
+    const p = (await loadNamedPickers()).get(name);
+    if (!p) return null;
+    const params = new URLSearchParams();
+    for (const [k, v] of Object.entries(p.params || {})) {
+      if (Array.isArray(v)) params.set(k, v.join(","));
+    }
+    return { source: p.source, params, id: `name:${name}` };
+  }
+  const params = new URLSearchParams();
+  for (const [k, v] of attrs) {
+    if (!own.has(k) && !k.startsWith("data-") && !k.startsWith("aria-")) params.set(k, v);
+  }
+  const source = get("source") || "";
+  return { source, params, id: `source:${source}` };
+}
+
 // currentSub is the signed-in user's ref, or "" when there is none to tell:
 // recents are kept per user, and for nobody otherwise.
 export async function currentSub() {
@@ -344,6 +501,77 @@ export async function currentSub() {
     return typeof sub === "string" ? sub : "";
   } catch {
     return "";
+  }
+}
+
+// ---- the "Create new" link ----
+
+const createHrefs = new Map(); // plugin -> promise of picker id -> createHref
+
+// createHrefOf is the createHref the picker source (plugin/id) lists, safe to
+// open, or "": it is asked once per plugin, and an answer that is not a
+// listing gives none.
+export function createHrefOf(source) {
+  const m = SOURCE_RE.exec(source);
+  if (!m) return Promise.resolve("");
+  if (!createHrefs.has(m[1])) {
+    createHrefs.set(m[1], Promise.resolve()
+      .then(() => transport.get(`/api/_cap/picker.v1@${m[1]}/pickers`))
+      .then((res) => (res.ok ? res.json() : { items: [] }))
+      .then((body) => new Map((Array.isArray(body?.items) ? body.items : []).map((p) => [p?.id, safeHref(p?.createHref)])))
+      .catch(() => new Map()));
+  }
+  return createHrefs.get(m[1]).then((ids) => ids.get(m[2]) || "");
+}
+
+// wantsCreate says the link is offered for what was typed: nothing is
+// suggested, or something is typed and no suggestion is named so.
+export function wantsCreate(q, items) {
+  const t = String(q ?? "").trim().toLowerCase();
+  return items.length === 0 || (t !== "" && !items.some((it) => String(it.label).toLowerCase() === t || String(it.value).toLowerCase() === t));
+}
+
+// CreateLink is the link after the suggestions that opens createHref in a
+// new tab. It is no option: the arrow keys never reach it, Tab does. It sits
+// in the popup under the list, or, when the popup has no rows, under the box.
+class CreateLink {
+  #host;
+  #pop;
+  #a = h("a", { class: "k-picker-create", target: "_blank", rel: "noopener noreferrer", hidden: true }, STRINGS.createNew);
+  #seq = 0;
+
+  constructor(host, pop) {
+    this.#host = host;
+    this.#pop = pop;
+    // A mouse press must not blur the box, which closes the list.
+    this.#a.addEventListener("mousedown", (e) => e.preventDefault());
+    host.addEventListener("focusout", (e) => {
+      if (!host.contains(e.relatedTarget)) this.hide();
+    });
+    host.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") this.hide();
+    });
+    host.append(this.#a);
+  }
+
+  hide() {
+    this.#seq++;
+    this.#a.hidden = true;
+  }
+
+  // sync shows the link for q, given the items offered, going where the
+  // first of sources (in the order they are written) that lists one says.
+  async sync(sources, q, items) {
+    const seq = ++this.#seq;
+    const href = wantsCreate(q, items) ? (await Promise.all(sources.map(createHrefOf))).find(Boolean) ?? "" : "";
+    if (seq !== this.#seq) return;
+    if (!href) {
+      this.#a.hidden = true;
+      return;
+    }
+    this.#a.href = href;
+    (this.#pop.hidden ? this.#host : this.#pop).append(this.#a);
+    this.#a.hidden = false;
   }
 }
 
@@ -360,12 +588,16 @@ class KigumiPicker extends (globalThis.HTMLElement ?? class {}) {
   #chips = null;
   #pop = null;
   #list = null;
+  #create = null; // the "Create new" link
   #preview = null;
   #status = null;
   #id = "";
   #values = []; // the chosen values, when multiple
   #info = new Map(); // value -> {label, description?, missing?}
-  #offered = { recent: [], items: [], next: "", q: "", notice: "" }; // the last answer
+  #offered = { recent: [], answers: [], q: "" }; // the last answer: recents, and per source {items, next, notice, failed}
+  #kids = []; // the <kigumi-picker-source> children's attributes, read when connected
+  #origin = new Map(); // value -> index of the source it was shown or picked from
+  #from = new WeakMap(); // row -> index of its source
   #rows = []; // what the list shows, in order: suggestions and the load more row
   #active = -1;
   #timer = 0;
@@ -407,6 +639,12 @@ class KigumiPicker extends (globalThis.HTMLElement ?? class {}) {
     this.#input = input;
     this.#id = `k-picker-${++pickerIDs}`;
     this.#initial = this.getAttribute("value") ?? input.value;
+    this.#kids = [...this.children].filter((c) => c.localName === "kigumi-picker-source").map((c) => ({
+      attrs: [...c.attributes].map((a) => [a.name, a.value]),
+    }));
+    if (this.#kids.length && (this.hasAttribute("name") || this.hasAttribute("source"))) {
+      console.warn("kigumi-picker: with <kigumi-picker-source> children, name and source of the picker are ignored");
+    }
     this.#list = h("ul", { id: this.#id, role: "listbox", class: "k-picker-list" });
     this.#preview = h("div", { id: `${this.#id}-preview`, class: "k-picker-preview", hidden: true });
     this.#pop = h("div", { class: "k-picker-pop", hidden: true }, this.#list, this.#preview);
@@ -433,7 +671,7 @@ class KigumiPicker extends (globalThis.HTMLElement ?? class {}) {
     input.form?.addEventListener("reset", this.#onReset);
     this.#scope.addEventListener("input", this.#onDepend);
     this.#scope.addEventListener("change", this.#onDepend);
-    if (this.hasAttribute("name")) loadNamedPickers();
+    if (this.hasAttribute("name") || this.#kids.some((k) => k.attrs.some(([n]) => n === "name"))) loadNamedPickers();
     this.#setValue(this.#initial, false);
     this.#sync();
   }
@@ -718,40 +956,38 @@ class KigumiPicker extends (globalThis.HTMLElement ?? class {}) {
 
   // ---- the picker to ask ----
 
-  // #target is the picker to ask, {source, params}, or null without a usable
-  // one: an unknown name, or both name and source.
-  async #target() {
-    const name = this.getAttribute("name");
-    if (name !== null) {
-      if (this.hasAttribute("source")) {
-        console.warn("kigumi-picker: set name or source, not both");
-        return null;
-      }
-      const p = (await loadNamedPickers()).get(name);
-      if (!p) return null;
-      const params = new URLSearchParams();
-      for (const [k, v] of Object.entries(p.params || {})) {
-        if (Array.isArray(v)) params.set(k, v.join(","));
-      }
-      return { source: p.source, params, id: `name:${name}` };
+  // #sources are the pickers to ask, one per child, or the element's own
+  // alone: {label, heading, t}, t being the picker ({source, params, id}) or
+  // null without a usable one. label is what a failure names, heading what
+  // the source's rows without a group are listed under (only a label given).
+  async #sources() {
+    if (!this.#kids.length) {
+      const attrs = [...this.attributes].map((a) => [a.name, a.value]);
+      const t = await sourceTarget(attrs, PICKER_OWN);
+      return [{ label: t?.source || this.getAttribute("name") || "", heading: "", t }];
     }
-    const params = new URLSearchParams();
-    for (const { name, value } of this.attributes) {
-      if (!PICKER_OWN.has(name) && !name.startsWith("data-") && !name.startsWith("aria-")) params.set(name, value);
-    }
-    const source = this.getAttribute("source") || "";
-    return { source, params, id: `source:${source}` };
+    return Promise.all(this.#kids.map(async ({ attrs }) => {
+      const t = await sourceTarget(attrs, SOURCE_OWN);
+      const label = attrs.find(([n]) => n === "label")?.[1] ?? "";
+      const own = attrs.find(([n]) => n === "name" || n === "source")?.[1] ?? "";
+      return { label: label || own, heading: label, t };
+    }));
   }
 
-  // #endpoint is the base path of the picker, with its parameters, or null
-  // without a usable one.
-  async #endpoint() {
-    const t = await this.#target();
+  // #endpoint is the base path of a picker (a #sources t), with its
+  // parameters, or null without a usable one.
+  #endpoint(t) {
     const m = t && SOURCE_RE.exec(t.source);
     if (!m || missingSources.has(t.source)) return null;
     // The values are asked now, not kept: they go to every request but are
     // not part of what recents are kept under.
     return { ...t, values: this.#dependValues(), base: `/api/_cap/picker.v1@${m[1]}/pickers/${m[2]}` };
+  }
+
+  // #endpoints are the sources, each with its endpoint (null when it has
+  // none to ask).
+  async #endpoints() {
+    return (await this.#sources()).map((s) => ({ ...s, ep: this.#endpoint(s.t) }));
   }
 
   // #scope is where the controls named by depends are: the closest form, or
@@ -799,35 +1035,47 @@ class KigumiPicker extends (globalThis.HTMLElement ?? class {}) {
 
   // ---- asking ----
 
-  // #lookup names values through the picker's lookup, as a Map of value to
+  // #lookup names values through the pickers' lookup, as a Map of value to
   // item, or null when it cannot (no lookup, no picker, an error): the raw
-  // values show then.
+  // values show then. With several sources all are asked, and the first one
+  // in order that has the value (the one it was shown or picked from first)
+  // names it.
   async #lookup(values, signal) {
-    const ep = await this.#endpoint();
-    if (!ep || noLookup.has(ep.source) || !values.length) return null;
-    // The picker's own parameters go too: a picker that depends on them,
-    // such as one workflow field's, names nothing without them.
-    const qs = new URLSearchParams(ep.params);
-    for (const d of ep.values) qs.append("values", d);
-    for (const v of values.slice(0, 50)) qs.append("value", v);
-    try {
-      const res = await this.#get(`${ep.base}/values?${qs}`, signal);
+    if (!values.length) return null;
+    const sources = await this.#endpoints();
+    const maps = await Promise.all(sources.map(async ({ ep }) => {
+      if (!ep || noLookup.has(ep.source)) return null;
+      // The picker's own parameters go too: a picker that depends on them,
+      // such as one workflow field's, names nothing without them.
+      const qs = new URLSearchParams(ep.params);
+      for (const d of ep.values) qs.append("values", d);
+      for (const v of values.slice(0, 50)) qs.append("value", v);
+      const r = await fetchSource((href, sig) => this.#get(href, sig), `${ep.base}/values?${qs}`, signal, { timeout: sources.length > 1 ? SOURCE_TIMEOUT : 0 });
+      const res = r.res;
       // A provider without lookup answers 404 or 405, and is not asked
       // again; picker_not_found is about these parameters, not lookup.
-      if (res.status === 405 || (res.status === 404 && (await errorCode(res)) !== "picker_not_found")) noLookup.add(ep.source);
-      if (res.status === 403) missingSources.add(ep.source);
-      if (!res.ok) return null;
-      const body = await res.json();
+      if (res && (res.status === 405 || (res.status === 404 && (await errorCode(res)) !== "picker_not_found"))) noLookup.add(ep.source);
+      if (res?.status === 403) missingSources.add(ep.source);
+      if (!r.ok) return null;
       const out = new Map();
-      for (const it of Array.isArray(body?.items) ? body.items : []) {
+      for (const it of Array.isArray(r.body?.items) ? r.body.items : []) {
         if (typeof it?.value !== "string") continue;
         if (it.missing === true) out.set(it.value, { value: it.value, missing: true });
         else if (validItem(it)) out.set(it.value, it);
       }
       return out;
-    } catch {
-      return null;
+    }));
+    if (maps.every((m) => m === null)) return null;
+    const order = sources.map((_, i) => i);
+    const out = lookupMerge(order, maps);
+    for (const v of values) {
+      const o = this.#origin.get(v);
+      if (o !== undefined && o !== 0 && o < order.length) {
+        const it = lookupMerge([o, ...order.filter((i) => i !== o)], maps).get(v);
+        if (it) out.set(v, it);
+      }
     }
+    return out;
   }
 
   // #lookupMissingInfo names the chosen values nothing is known of yet.
@@ -844,9 +1092,9 @@ class KigumiPicker extends (globalThis.HTMLElement ?? class {}) {
   async #recents(signal) {
     const sub = await (this.#sub ??= currentSub());
     if (!sub) return [];
-    const ep = await this.#endpoint();
-    if (!ep) return [];
-    const values = (await readRecents(recentsKey(sub, ep.id, ep.params))).filter((v) => !this.#chosen(v));
+    const key = await this.#recentsKey(sub);
+    if (!key) return [];
+    const values = (await readRecents(key)).filter((v) => !this.#chosen(v));
     if (!values.length) return [];
     // Every recent value is looked up, not only unnamed ones: the provider
     // answers the whole row (detail, badges, link) and the user's access
@@ -863,11 +1111,19 @@ class KigumiPicker extends (globalThis.HTMLElement ?? class {}) {
     return out;
   }
 
+  // #recentsKey is where this picker's recents are kept for the user sub: by
+  // all of its sources, usable now or not, or "" when it has none.
+  async #recentsKey(sub) {
+    const targets = (await this.#sources()).map((s) => s.t).filter(Boolean);
+    if (!targets.length) return "";
+    const { id, params } = sourcesKey(targets);
+    return recentsKey(sub, id, params);
+  }
+
   async #remember(value) {
     const sub = await (this.#sub ??= currentSub());
-    const ep = sub && (await this.#endpoint());
-    if (!ep) return;
-    const key = recentsKey(sub, ep.id, ep.params);
+    const key = sub && (await this.#recentsKey(sub));
+    if (!key) return;
     await writeRecents(key, pushRecent(await readRecents(key), value));
   }
 
@@ -875,50 +1131,60 @@ class KigumiPicker extends (globalThis.HTMLElement ?? class {}) {
     return this.#multiple && this.#values.includes(value);
   }
 
-  // #search asks for the suggestions for q, or the next page of them with
-  // cursor. Nothing on screen changes until the answer is in, so the list
-  // does not flicker between searches.
-  async #search(q, cursor = "") {
+  // #search asks for the suggestions for q in every source, or, with more,
+  // the next page of those that have one. Nothing on screen changes until the
+  // answers are in, so the list does not flicker between searches.
+  async #search(q, more = false) {
     this.#abort?.abort();
     const abort = (this.#abort = new AbortController());
-    const ep = await this.#endpoint();
+    const sources = await this.#endpoints();
     if (abort.signal.aborted) return;
-    if (!ep) {
+    // One source is the picker as it always was: it closes on a failure.
+    const solo = sources.length === 1;
+    if (solo && !sources[0].ep) {
       this.#close();
       return;
     }
-    const params = new URLSearchParams(ep.params);
-    for (const d of ep.values) params.append("values", d);
-    params.set("q", q);
-    params.set("limit", String(clampInt(this.getAttribute("limit"), 1, 50, DEFAULT_LIMIT)));
-    if (cursor) params.set("cursor", cursor);
-    let body;
-    let recent = [];
-    try {
-      const [res, rec] = await Promise.all([
-        this.#get(`${ep.base}?${params}`, abort.signal),
-        q === "" && !cursor ? this.#recents(abort.signal) : [],
-      ]);
-      if (res.status === 403 || res.status === 404) missingSources.add(ep.source);
-      if (!res.ok) throw new Error(String(res.status));
-      body = await res.json();
-      recent = rec;
-    } catch {
-      if (!abort.signal.aborted) this.#close();
+    const was = more ? this.#offered.answers : [];
+    const limit = String(clampInt(this.getAttribute("limit"), 1, 50, DEFAULT_LIMIT));
+    const [got, rec] = await Promise.all([
+      Promise.all(sources.map(async ({ ep }, i) => {
+        if (more && !was[i]?.next) return null; // nothing more of this one
+        if (!ep) return { ok: false };
+        const params = new URLSearchParams(ep.params);
+        for (const d of ep.values) params.append("values", d);
+        params.set("q", q);
+        params.set("limit", limit);
+        if (more) params.set("cursor", was[i].next);
+        const r = await fetchSource((href, sig) => this.#get(href, sig), `${ep.base}?${params}`, abort.signal, { timeout: solo ? 0 : SOURCE_TIMEOUT });
+        if (r.status === 403 || r.status === 404) missingSources.add(ep.source);
+        return r;
+      })),
+      q === "" && !more ? this.#recents(abort.signal) : [],
+    ]);
+    if (abort.signal.aborted) return;
+    if (solo && got[0] && !got[0].ok) {
+      this.#close();
       return;
     }
     // An answer for what is no longer asked, such as before more was typed, is dropped.
-    if (abort.signal.aborted || !this.#focused || this.#focusText() !== q) return;
-    const items = (Array.isArray(body?.items) ? body.items : []).filter(validItem);
-    for (const it of [...recent, ...items]) this.#info.set(it.value, infoOf(it));
-    const next = typeof body?.nextCursor === "string" ? body.nextCursor : "";
-    // A sentence the picker gives to show in place of rows, such as why
-    // there are none yet.
-    const notice = this.#waitingNotice(body, typeof body?.notice === "string" ? body.notice : "");
-    this.#offered = cursor
-      ? { ...this.#offered, items: [...this.#offered.items, ...items], next, notice }
-      : { recent, items, next, q, notice };
+    if (!this.#focused || this.#focusText() !== q) return;
+    const answers = sources.map((s, i) => {
+      const r = got[i];
+      if (r === null) return was[i];
+      const prior = more && was[i] ? was[i] : { items: [] };
+      if (!r.ok) return { ...prior, next: "", notice: "", failed: true, label: s.label, heading: s.heading };
+      const items = (Array.isArray(r.body?.items) ? r.body.items : []).filter(validItem);
+      const next = typeof r.body?.nextCursor === "string" ? r.body.nextCursor : "";
+      // A sentence the picker gives to show in place of rows, such as why
+      // there are none yet.
+      const notice = this.#waitingNotice(r.body, typeof r.body?.notice === "string" ? r.body.notice : "");
+      return { items: [...prior.items, ...items], next, notice, failed: false, label: s.label, heading: s.heading };
+    });
+    for (const it of [...rec, ...answers.flatMap((a) => a?.items ?? [])]) this.#info.set(it.value, infoOf(it));
+    this.#offered = more ? { ...this.#offered, answers } : { recent: rec, answers, q };
     this.#render();
+    (this.#create ??= new CreateLink(this, this.#pop)).sync(sources.map((s) => s.t?.source ?? ""), q, [...this.#offered.recent, ...answers.flatMap((a) => a?.items ?? [])]);
   }
 
   // #text is what has been typed, trimmed.
@@ -929,43 +1195,42 @@ class KigumiPicker extends (globalThis.HTMLElement ?? class {}) {
   // ---- the list ----
 
   // #render draws the last answer, less what is chosen, keeping the row
-  // that was marked if it is still there.
+  // that was marked if it is still there: the recents, then each source's
+  // rows in the order the sources are written (see mergeSections), with a
+  // line in the place of a source that is unavailable or has a sentence to say.
   #render() {
     if (this.#locked) return;
     const was = this.#rows[this.#active];
-    const { recent, items, next, q, notice } = this.#offered;
+    const { recent, answers, q } = this.#offered;
     const recentValues = new Set(recent.map((it) => it.value));
-    const sections = [];
     const shown = recent.filter((it) => !this.#chosen(it.value));
-    if (shown.length) sections.push({ title: STRINGS.recent, items: shown });
-    const byGroup = new Map();
-    for (const it of items) {
-      if (this.#chosen(it.value) || recentValues.has(it.value)) continue;
-      const g = typeof it.group === "string" ? it.group : "";
-      if (!byGroup.has(g)) byGroup.set(g, []);
-      byGroup.get(g).push(it);
-    }
+    const hide = new Set([...recentValues, ...(this.#multiple ? this.#values : [])]);
     // Headings tell sections apart, so there are none for one section, such
     // as a picker of one kind; with more, rows without a group get one too,
     // so none reads as part of the section drawn above it.
-    const headed = sections.length + byGroup.size > 1;
-    for (const [title, list] of byGroup) sections.push({ title: headed ? title || STRINGS.other : "", items: list });
-    if (!headed) for (const s of sections) s.title = "";
-    this.#rows = sections.flatMap((s) => s.items);
-    if (next && !this.#full()) this.#rows.push({ more: true });
+    const { parts, headed } = mergeSections(answers, { hide, lead: shown.length ? 1 : 0, other: STRINGS.other });
+    const sections = [];
+    if (shown.length) sections.push({ kind: "rows", title: headed ? STRINGS.recent : "", items: shown, source: -1 });
+    sections.push(...parts);
+    const rowParts = sections.filter((p) => p.kind === "rows");
+    this.#rows = rowParts.flatMap((p) => p.items);
+    for (const p of rowParts) for (const it of p.items) if (p.source >= 0) this.#from.set(it, p.source);
+    if (answers.some((a) => a?.next) && !this.#full()) this.#rows.push({ more: true });
+    const lines = parts.filter((p) => p.kind !== "rows").map((p) => (p.kind === "notice" ? p.text : fill(STRINGS.unavailable, { label: p.label })));
     if (!this.#rows.length) {
       this.#close();
-      if (notice) this.#showNotice(notice);
+      if (lines.length) this.#showNotice(lines);
       else this.#announce(STRINGS.none);
       return;
     }
     let i = 0;
-    const nodes = sections.map((s) => {
-      const lis = s.items.map((it) => this.#row(it, i++, q));
-      if (!s.title) return lis;
+    const nodes = sections.map((p) => {
+      if (p.kind !== "rows") return this.#line(p.kind === "notice" ? p.text : fill(STRINGS.unavailable, { label: p.label }));
+      const lis = p.items.map((it) => this.#row(it, i++, q));
+      if (!p.title) return lis;
       const heading = `${this.#id}-g${i}`;
       return h("li", { role: "group", "aria-labelledby": heading, class: "k-picker-group" },
-        h("span", { id: heading, class: "k-picker-group-title", role: "presentation" }, s.title),
+        h("span", { id: heading, class: "k-picker-group-title", role: "presentation" }, p.title),
         h("ul", { role: "presentation" }, ...lis));
     });
     if (this.#rows.at(-1)?.more) nodes.push(this.#moreRow(i));
@@ -975,14 +1240,21 @@ class KigumiPicker extends (globalThis.HTMLElement ?? class {}) {
     const keep = was ? this.#rows.findIndex((r) => r.value === was.value && !r.more === !was.more) : -1;
     this.#mark(keep, false);
     const n = this.#rows.filter((r) => !r.more).length;
-    this.#announce(plural(STRINGS.suggestions, n));
+    this.#announce([plural(STRINGS.suggestions, n), ...lines].join(". "));
   }
 
-  // #showNotice shows the picker's sentence in the list's place, and says it.
-  #showNotice(notice) {
-    this.#list.replaceChildren(h("li", { class: "k-picker-notice", role: "presentation" }, notice));
+  // #line is a line of the list that is no suggestion: a source's sentence,
+  // or that it is unavailable.
+  #line(text) {
+    return h("li", { class: "k-picker-notice", role: "presentation" }, text);
+  }
+
+  // #showNotice shows lines (sentences of the pickers, or that one is
+  // unavailable) in the list's place, and says them.
+  #showNotice(lines) {
+    this.#list.replaceChildren(...lines.map((l) => this.#line(l)));
     this.#pop.hidden = false;
-    this.#announce(notice);
+    this.#announce(lines.join(". "));
   }
 
   #row(it, i, q) {
@@ -1087,6 +1359,8 @@ class KigumiPicker extends (globalThis.HTMLElement ?? class {}) {
       this.#announce(fill(STRINGS.cannotPick, { why: it.disabled }));
       return;
     }
+    const from = this.#from.get(it);
+    if (from !== undefined) this.#origin.set(it.value, from);
     const detail = { value: it.value, label: it.label };
     if (typeof it.description === "string") detail.description = it.description;
     if (this.#multiple) {
@@ -1113,8 +1387,8 @@ class KigumiPicker extends (globalThis.HTMLElement ?? class {}) {
   }
 
   #loadMore() {
-    const { next, q } = this.#offered;
-    if (next) this.#search(q, next);
+    const { answers, q } = this.#offered;
+    if (answers.some((a) => a?.next)) this.#search(q, true);
   }
 
   // #custom takes what is typed as it is: the server checks every value.

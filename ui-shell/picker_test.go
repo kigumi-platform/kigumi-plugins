@@ -223,6 +223,203 @@ assert.deepEqual(await p.readRecents("k"), []);
 	}
 }
 
+// Several sources in one field, the logic that needs no page, run in node:
+// merging the answers in the order the sources are written, naming values
+// from several lookups, the key recents are kept under, a source's time limit
+// (with a clock of the test's own) and what a source element asks for.
+func TestPickerSourcesHelpers(t *testing.T) {
+	n := node(t)
+	dir := t.TempDir()
+	b, err := os.ReadFile("web/picker.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "picker.mjs"), b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	script := `
+import assert from "node:assert/strict";
+import * as p from "./picker.mjs";
+const it = (value, group) => (group === undefined ? { value, label: value } : { value, label: value, group });
+
+// mergeSections: the sources in the order they are written, each one's rows in its order, under group else heading.
+{
+  const a = { label: "A", heading: "Components", items: [it("a2"), it("a1", "Team"), it("a3")] };
+  const b = { label: "B", heading: "", items: [it("b1")] };
+  const { parts, headed } = p.mergeSections([a, b], { other: "Suggestions" });
+  assert.equal(headed, true);
+  assert.deepEqual(parts.map((x) => [x.kind, x.title, x.source, x.items.map((i) => i.value)]), [
+    ["rows", "Components", 0, ["a2", "a3"]],
+    ["rows", "Team", 0, ["a1"]],
+    ["rows", "Suggestions", 1, ["b1"]],
+  ]);
+  // The order of the sources is the order of the parts, whoever answered first.
+  assert.deepEqual(p.mergeSections([b, a], { other: "S" }).parts.map((x) => x.source), [0, 1, 1]);
+}
+// One section needs no heading; recents before it make two.
+{
+  const one = p.mergeSections([{ label: "A", heading: "H", items: [it("x")] }], { other: "S" });
+  assert.equal(one.headed, false);
+  assert.equal(one.parts[0].title, "");
+  assert.equal(p.mergeSections([{ label: "A", heading: "H", items: [it("x")] }], { other: "S", lead: 1 }).parts[0].title, "H");
+}
+// What is hidden (chosen, in recents) is left out, and a source left with no row says its sentence.
+{
+  const { parts } = p.mergeSections([{ label: "A", items: [it("x")], notice: "Choose Team first" }, { label: "B", items: [it("y")], notice: "ignored" }], { hide: new Set(["x"]), other: "S" });
+  assert.deepEqual(parts.map((x) => [x.kind, x.text ?? x.items.map((i) => i.value).join()]), [["notice", "Choose Team first"], ["rows", "y"]]);
+}
+// A source that failed shows one line, at its place, after the rows it had; the others still show.
+{
+  const { parts } = p.mergeSections([{ label: "A", items: [it("a")] }, { label: "GitHub", items: [], failed: true }, { label: "C", items: [it("c")] }], { other: "S" });
+  assert.deepEqual(parts.map((x) => [x.kind, x.source, x.label ?? ""]), [["rows", 0, ""], ["unavailable", 1, "GitHub"], ["rows", 2, ""]]);
+}
+assert.deepEqual(p.mergeSections([], {}).parts, []);
+
+// lookupMerge: the first that has the value not missing wins, in the order given; missing only when all say so.
+{
+  const A = new Map([["v", { value: "v", label: "from A" }], ["w", { value: "w", missing: true }], ["m", { value: "m", missing: true }]]);
+  const B = new Map([["v", { value: "v", label: "from B" }], ["w", { value: "w", label: "w in B" }], ["m", { value: "m", missing: true }]]);
+  const got = p.lookupMerge([0, 1, 2], [A, B, null]);
+  assert.equal(got.get("v").label, "from A");
+  assert.equal(got.get("w").label, "w in B");
+  assert.equal(got.get("m").missing, true);
+  assert.equal(got.has("zz"), false);
+  assert.equal(p.lookupMerge([1, 0], [A, B]).get("v").label, "from B");
+  assert.equal(p.lookupMerge([0, 1], [null, null]).size, 0);
+}
+
+// sourcesKey: one source keeps its own key; several are one set, whatever order they are written in.
+{
+  const x = { id: "source:catalog/entity", params: new URLSearchParams("kind=Component&a=1") };
+  const y = { id: "name:github-repos", params: new URLSearchParams() };
+  const one = p.sourcesKey([x]);
+  assert.equal(p.recentsKey("u", one.id, one.params), p.recentsKey("u", x.id, x.params));
+  const k1 = p.sourcesKey([x, y]), k2 = p.sourcesKey([y, { ...x, params: new URLSearchParams("a=1&kind=Component") }]);
+  assert.equal(p.recentsKey("u", k1.id, k1.params), p.recentsKey("u", k2.id, k2.params));
+  const k3 = p.sourcesKey([x, { id: "name:other", params: new URLSearchParams() }]);
+  assert.notEqual(p.recentsKey("u", k1.id, k1.params), p.recentsKey("u", k3.id, k3.params));
+  const k4 = p.sourcesKey([{ ...x, params: new URLSearchParams("kind=System") }, y]);
+  assert.notEqual(p.recentsKey("u", k1.id, k1.params), p.recentsKey("u", k4.id, k4.params));
+}
+
+// fetchSource: the answer, a status, and a time limit on the injected clock.
+{
+  const json = (status, body) => async () => new Response(JSON.stringify(body), { status });
+  assert.deepEqual(await p.fetchSource(json(200, { items: [] }), "/x", undefined), { ok: true, body: { items: [] } });
+  const bad = await p.fetchSource(json(403, {}), "/x", undefined);
+  assert.equal(bad.ok, false);
+  assert.equal(bad.status, 403);
+  let fire;
+  const cleared = [];
+  const clock = { timeout: 5000, setTimer: (fn, ms) => ((fire = fn), assert.equal(ms, 5000), 7), clearTimer: (t) => cleared.push(t) };
+  // A source that never answers, even one that ignores its signal, is let go when the time is up.
+  const hang = () => new Promise(() => {});
+  const pending = p.fetchSource(hang, "/x", undefined, clock);
+  fire();
+  const timed = await pending;
+  assert.equal(timed.ok, false);
+  assert.equal(timed.timedOut, true);
+  assert.equal(timed.aborted, false);
+  assert.deepEqual(cleared, [7]);
+  // One that answers in time is not cut off, and its timer is cleared.
+  cleared.length = 0;
+  assert.equal((await p.fetchSource(json(200, {}), "/x", undefined, clock)).ok, true);
+  assert.deepEqual(cleared, [7]);
+  // The caller's own abort is not the source's failure.
+  const ac = new AbortController();
+  const gone = p.fetchSource(hang, "/x", ac.signal, clock);
+  ac.abort();
+  const r = await gone;
+  assert.equal(r.aborted, true);
+  assert.equal(r.timedOut, false);
+  // No time limit with 0.
+  let armed = false;
+  await p.fetchSource(json(200, {}), "/x", undefined, { timeout: 0, setTimer: () => (armed = true) });
+  assert.equal(armed, false);
+  // Nothing that is not JSON is taken for an answer.
+  assert.equal((await p.fetchSource(async () => new Response("nope", { status: 200 }), "/x", undefined)).ok, false);
+}
+
+// sourceTarget: a source element's own attributes are not parameters; name takes none.
+{
+  p.configurePicker({ get: async () => new Response(JSON.stringify({ items: [{ name: "repos", source: "github/repos", params: { org: ["a", "b"] } }] }), { status: 200 }) });
+  const own = new Set(p.SOURCE_ATTRS);
+  const t = await p.sourceTarget([["source", "catalog/entity"], ["label", "Components"], ["kind", "component"], ["data-x", "1"], ["aria-label", "y"]], new Set([...own, "class"]));
+  assert.equal(t.source, "catalog/entity");
+  assert.deepEqual([...t.params], [["kind", "component"]]);
+  assert.equal(t.id, "source:catalog/entity");
+  const named = await p.sourceTarget([["name", "repos"], ["label", "Repos"]], own);
+  assert.equal(named.source, "github/repos");
+  assert.equal(named.params.get("org"), "a,b");
+  assert.equal(named.id, "name:repos");
+  assert.equal(await p.sourceTarget([["name", "nope"]], own), null);
+  const warned = [];
+  const warn = console.warn;
+  console.warn = (m) => warned.push(m);
+  assert.equal(await p.sourceTarget([["name", "repos"], ["source", "a/b"]], own), null);
+  console.warn = warn;
+  assert.equal(warned.length, 1);
+}
+`
+	file := filepath.Join(dir, "check.mjs")
+	if err := os.WriteFile(file, []byte(script), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command(n, file).CombinedOutput(); err != nil {
+		t.Errorf("sources helpers: %v\n%s", err, out)
+	}
+}
+
+// The wiring of several sources, checked in the source as the page is not run
+// here: every source is asked in one go with its own cursor, a failure is a
+// line and not an end of the list, and lookup asks them all.
+func TestPickerSourcesWiring(t *testing.T) {
+	b, err := os.ReadFile("web/picker.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := string(b)
+	body := func(start string) string {
+		t.Helper()
+		i := strings.Index(src, start)
+		if i < 0 {
+			t.Fatalf("no %s in web/picker.js", start)
+		}
+		j := strings.Index(src[i:], "\n  }\n")
+		return src[i : i+j]
+	}
+	search := body("async #search(")
+	for _, want := range []string{"Promise.all(sources.map(", "fetchSource(", "SOURCE_TIMEOUT", "was[i].next", `params.set("cursor", was[i].next)`, "this.#endpoints()"} {
+		if !strings.Contains(search, want) {
+			t.Errorf("#search lacks %s", want)
+		}
+	}
+	if !strings.Contains(body("async #lookup("), "lookupMerge(") || !strings.Contains(body("async #lookup("), "sources.map(") {
+		t.Error("#lookup does not ask every source and merge the answers")
+	}
+	if !strings.Contains(body("  #render() {"), "mergeSections(") || !strings.Contains(src, "STRINGS.unavailable") {
+		t.Error("#render does not draw the sources with mergeSections and the unavailable line")
+	}
+	if !strings.Contains(src, "new Set([...SOURCE_ATTRS, ...GLOBAL_ATTRS])") || !strings.Contains(src, "sourceTarget(attrs, SOURCE_OWN)") {
+		t.Error("a source element's own attributes (name, source, label) are not kept from its parameters")
+	}
+	// The kit of the catalog's extensions mirrors the children too, or a
+	// picker drawn on the page would have no sources.
+	kit, err := os.ReadFile("../catalog/web/ext/kit.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(kit), `const PICKER_SOURCE = "kigumi-picker-source";`) || !strings.Contains(string(kit), "tag === PICKER_SOURCE") {
+		t.Error("catalog/web/ext/kit.js does not allow <kigumi-picker-source>")
+	}
+	if !strings.Contains(src, `unavailable: "{label} is unavailable"`) {
+		t.Error("the unavailable sentence is not in STRINGS")
+	}
+	if !strings.Contains(src, `c.localName === "kigumi-picker-source"`) || !strings.Contains(src, "name and source of the picker are ignored") {
+		t.Error("the picker does not read its source children, or does not warn that its own name and source are ignored")
+	}
+}
+
 // replaceChildren and append draw null as the text "null": every call in
 // picker.js that may pass one filters it out first.
 func TestPickerNoNullChildren(t *testing.T) {
@@ -389,10 +586,10 @@ func TestPickerDepends(t *testing.T) {
 			t.Errorf("%s does not send the values of what the picker depends on", fn)
 		}
 	}
-	if !strings.Contains(body("async #endpoint("), "values: this.#dependValues()") {
+	if !strings.Contains(body("  #endpoint("), "values: this.#dependValues()") {
 		t.Error("#endpoint does not read what the picker depends on")
 	}
-	if strings.Contains(src, "recentsKey(sub, ep.id, ep.params, ") || strings.Contains(src, "recentsKey(sub, ep.id, ep.values") || !strings.Contains(src, "recentsKey(sub, ep.id, ep.params)") {
+	if strings.Contains(src, "recentsKey(sub, id, params, ") || strings.Contains(src, "recentsKey(sub, id, ep.values") || strings.Count(src, "recentsKey(sub, id, params)") != 1 || !strings.Contains(body("async #recentsKey("), "sourcesKey(targets)") {
 		t.Error("recents are kept per the picker's parameters alone, not the values it depends on")
 	}
 	re := body("async #revalidate(")
@@ -414,7 +611,7 @@ func TestPickerDepends(t *testing.T) {
 			t.Errorf("#waitingNotice lacks %s", want)
 		}
 	}
-	if !strings.Contains(src, "this.#waitingNotice(body, ") {
+	if !strings.Contains(src, "this.#waitingNotice(r.body, ") {
 		t.Error("the suggest answer's waiting is not read")
 	}
 	on := body("  #onDepend = ")
@@ -426,7 +623,7 @@ func TestPickerDepends(t *testing.T) {
 			t.Errorf("%s is not added and removed", ev)
 		}
 	}
-	if !strings.Contains(src, `typeof body?.notice === "string"`) || !strings.Contains(body("  #showNotice("), "this.#announce(notice)") || !strings.Contains(body("  #render() {"), "this.#showNotice(notice)") {
+	if !strings.Contains(src, `typeof r.body?.notice === "string"`) || !strings.Contains(body("  #showNotice("), "this.#announce(lines.join") || !strings.Contains(body("  #render() {"), "this.#showNotice(lines)") {
 		t.Error("a suggest answer's notice is not shown in place of the rows and said")
 	}
 	if !strings.Contains(src, `removedWhy: "Removed {label}: no longer offered"`) {

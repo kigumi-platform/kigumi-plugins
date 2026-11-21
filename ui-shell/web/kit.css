@@ -1269,3 +1269,33 @@ kigumi-shell[bare]:not(:defined) {
     animation-duration: 150ms;
   }
 }
+
+/* The link after the suggestions that creates a new one; in the popup it is
+   a row under the list, with none it is a card under the box. */
+.k-picker-create {
+  display: block;
+  padding: 0.5rem 0.75rem;
+  color: var(--k-primary);
+  font-weight: 500;
+  text-decoration: none;
+}
+
+.k-picker-create:hover,
+.k-picker-create:focus-visible {
+  text-decoration: underline;
+}
+
+.k-picker-pop > .k-picker-create {
+  border-top: 1px solid var(--k-line);
+}
+
+kigumi-picker > .k-picker-create:not([hidden]) {
+  position: absolute;
+  z-index: 20;
+  top: calc(100% + 0.25rem);
+  left: 0;
+  right: 0;
+  background: var(--k-surface);
+  border: 1px solid var(--k-line);
+  border-radius: var(--k-radius);
+}

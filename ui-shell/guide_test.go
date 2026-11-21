@@ -50,7 +50,9 @@ func guideBlocks(t *testing.T, dir string) []guideBlock {
 }
 
 var (
-	pickerTagRE  = regexp.MustCompile(`<kigumi-picker\b([^>]*)>`)
+	// A picker, its attributes and what is inside it up to its end tag.
+	pickerTagRE  = regexp.MustCompile(`(?s)<kigumi-picker(\s[^>]*)?>(.*?)</kigumi-picker>`)
+	sourceTagRE  = regexp.MustCompile(`<kigumi-picker-source\b([^>]*)>`)
 	htmlAttrRE   = regexp.MustCompile(`([^\s=]+)(?:="([^"]*)")?`)
 	globalAttrRE = regexp.MustCompile(`(?s)const GLOBAL_ATTRS = \[(.*?)\];`)
 	quotedRE     = regexp.MustCompile(`"([a-z-]+)"`)
@@ -75,10 +77,21 @@ func entityParams() []string {
 	return out
 }
 
+func htmlAttrs(tag string) map[string]string {
+	attrs := map[string]string{}
+	for _, a := range htmlAttrRE.FindAllStringSubmatch(tag, -1) {
+		attrs[a[1]] = a[2]
+	}
+	return attrs
+}
+
 // Every <kigumi-picker> of the guide's html examples names a picker one way,
 // uses the element's own attributes as the element has them, gives
 // parameters only to a source (and, for the catalog's entity picker, ones it
-// has) and writes every attribute in the lowercase HTML gives it.
+// has) and writes every attribute in the lowercase HTML gives it. One with
+// <kigumi-picker-source> children names no picker itself, and each child
+// names one the same way: `source` or `name`, with `label` and the
+// parameters of its source.
 func TestGuidePickerHTML(t *testing.T) {
 	own := pickerAttrs(t)
 	src, err := os.ReadFile("web/picker.js")
@@ -89,55 +102,89 @@ func TestGuidePickerHTML(t *testing.T) {
 	if m == nil {
 		t.Fatal("picker.js has no GLOBAL_ATTRS")
 	}
+	var global []string
 	for _, q := range quotedRE.FindAllSubmatch(m[1], -1) {
-		own = append(own, string(q[1]))
+		global = append(global, string(q[1]))
+	}
+	srcAttrs := regexp.MustCompile(`(?s)export const SOURCE_ATTRS = \[(.*?)\];`).FindSubmatch(src)
+	if srcAttrs == nil {
+		t.Fatal("picker.js has no SOURCE_ATTRS")
+	}
+	var sourceOwn []string
+	for _, q := range quotedRE.FindAllSubmatch(srcAttrs[1], -1) {
+		sourceOwn = append(sourceOwn, string(q[1]))
 	}
 	entity := entityParams()
-	elements := 0
+	// checkSource checks the attributes of an element that names a picker:
+	// the picker itself, or a <kigumi-picker-source>; elementOwn are the
+	// attributes that are its own.
+	checkSource := func(b guideBlock, tag string, attrs map[string]string, elementOwn []string) {
+		_, named := attrs["name"]
+		source, sourced := attrs["source"]
+		if named == sourced {
+			t.Errorf("line %d: %s names its picker by `name` or `source`, one of them", b.line, tag)
+		}
+		for a := range attrs {
+			switch {
+			case slices.Contains(elementOwn, a), slices.Contains(global, a), strings.HasPrefix(a, "data-"), strings.HasPrefix(a, "aria-"):
+			case a != strings.ToLower(a):
+				t.Errorf("line %d: attribute %s is not lowercase, as HTML makes it", b.line, a)
+			case named:
+				t.Errorf("line %d: %s gives the named picker the parameter %s", b.line, tag, a)
+			case source == "catalog/entity" && !slices.Contains(entity, a):
+				t.Errorf("line %d: %s is not a parameter of the entity picker (%v)", b.line, a, entity)
+			}
+		}
+	}
+	elements, children := 0, 0
 	for _, b := range guideBlocks(t, "ui-shell") {
 		if b.lang != "html" {
 			continue
 		}
-		for _, tag := range pickerTagRE.FindAllStringSubmatch(b.text, -1) {
+		for _, el := range pickerTagRE.FindAllStringSubmatch(b.text, -1) {
 			elements++
-			attrs := map[string]string{}
-			for _, a := range htmlAttrRE.FindAllStringSubmatch(tag[1], -1) {
-				attrs[a[1]] = a[2]
-			}
+			tag := "<kigumi-picker" + el[1] + ">"
+			attrs := htmlAttrs(el[1])
 			if d, ok := attrs["depends"]; ok {
 				for _, n := range strings.Fields(d) {
 					if !strings.Contains(b.text, `<input name="`+n+`"`) {
-						t.Errorf("line %d: %s depends on %s, which no input of the example has", b.line, tag[0], n)
+						t.Errorf("line %d: %s depends on %s, which no input of the example has", b.line, tag, n)
 					}
 				}
-			}
-			_, named := attrs["name"]
-			source, sourced := attrs["source"]
-			if named == sourced {
-				t.Errorf("line %d: %s names its picker by `name` or `source`, one of them", b.line, tag[0])
 			}
 			if _, multiple := attrs["multiple"]; !multiple {
 				for _, a := range []string{"max", "min", "allow-custom"} {
 					if _, ok := attrs[a]; ok {
-						t.Errorf("line %d: %s has %s without multiple", b.line, tag[0], a)
+						t.Errorf("line %d: %s has %s without multiple", b.line, tag, a)
 					}
 				}
 			}
-			for a := range attrs {
-				switch {
-				case slices.Contains(own, a), strings.HasPrefix(a, "data-"), strings.HasPrefix(a, "aria-"):
-				case a != strings.ToLower(a):
-					t.Errorf("line %d: attribute %s is not lowercase, as HTML makes it", b.line, a)
-				case named:
-					t.Errorf("line %d: %s gives the named picker the parameter %s", b.line, tag[0], a)
-				case source == "catalog/entity" && !slices.Contains(entity, a):
-					t.Errorf("line %d: %s is not a parameter of the entity picker (%v)", b.line, a, entity)
+			kids := sourceTagRE.FindAllStringSubmatch(el[2], -1)
+			if len(kids) == 0 {
+				checkSource(b, tag, attrs, own)
+				continue
+			}
+			for _, a := range []string{"name", "source"} {
+				if _, ok := attrs[a]; ok {
+					t.Errorf("line %d: %s has %s and <kigumi-picker-source> children: its sources are the children's", b.line, tag, a)
 				}
+			}
+			for a := range attrs {
+				if a != strings.ToLower(a) || (!slices.Contains(own, a) && !slices.Contains(global, a) && !strings.HasPrefix(a, "data-") && !strings.HasPrefix(a, "aria-")) {
+					t.Errorf("line %d: %s has %s, which a picker with several sources does not take (its parameters are its sources')", b.line, tag, a)
+				}
+			}
+			for _, k := range kids {
+				children++
+				checkSource(b, k[0], htmlAttrs(k[1]), sourceOwn)
 			}
 		}
 	}
 	if elements < 4 {
 		t.Errorf("%d <kigumi-picker> elements in the guide's html", elements)
+	}
+	if children < 3 {
+		t.Errorf("%d <kigumi-picker-source> elements in the guide's html", children)
 	}
 }
 

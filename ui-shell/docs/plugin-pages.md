@@ -110,6 +110,15 @@ Events:
 
 They bubble and are in the Events table below. `kigumi:pick` and `kigumi:remove` fire only for what the user did, not for `value` set by the page.
 
+### Several sources in one field
+
+A picker takes several sources as `<kigumi-picker-source>` children, and then has no `name` or `source` of its own (if it does, the children win and the console warns). A child has `source` or `name`, as the picker would, its source's parameters as its other attributes, and `label`, the heading for its rows that have no `group` and what the field calls it when it fails (`name`, `source` and `label` are the child's own, never parameters). The [Pickers guide](../../guides/pickers.md#several-sources-in-one-field) has an example.
+
+- All sources are asked at once with the same text, each with its own parameters and cursor, and within 5 seconds. The rows come in the order the sources are written, each source's rows in the order it gave them, under their `group`, else the child's `label`.
+- A source that fails, times out, or answers `403` or `404` shows a line "`<label>` is unavailable" at its place, which cannot be picked and is said in the live region; the others still show. A source's `notice` shows in its place when it has no rows. "Load more" asks every source that has a next page.
+- Values are the providers' strings, so sources can collide. The picker remembers which source it showed or picked a value from, and names a value through every source's `lookup`: the first in the order written that does not say missing wins; missing only when all that answered say it. Recents are kept for the whole set of sources, sorted, not by the order written.
+- The children are read when the element is connected; changing them later changes nothing. In a sandboxed extension's `kit` mode the page's copy of the picker gets its `<kigumi-picker-source>` children too, with their attributes.
+
 ### Dependent pickers
 
 With `depends="TEAM ENV"` the picker sends the current value of the controls named `TEAM` and `ENV` with every request, suggest and lookup alike, as repeated `values=NAME=value` parameters (`values=ENV=` for an empty one or one that is not there), read when the request is made from the closest `<form>`, or the document outside one. A [`picker.v1`](../../../kigumi/spec/capabilities/picker.v1/openapi.yml) picker that declares a `values` parameter narrows its answer by them (the workflows plugin's `field` picker does, for a Workflow's `where`); one that does not rejects the parameter, so use `depends` only with one that does. Recents stay per the picker's own parameters, and are looked up with the current values, so one no longer offered is dropped.

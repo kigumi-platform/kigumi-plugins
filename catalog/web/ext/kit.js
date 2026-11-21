@@ -14,7 +14,10 @@
 // never sees the suggestions. The extension reads the value from the input
 // it put in the picker (its input and change events, and the input's value
 // when it asks); of the picker's own clicks and keys, and kigumi:pick and
-// kigumi:remove, nothing reaches it.
+// kigumi:remove, nothing reaches it. Its <kigumi-picker-source> children (the
+// several sources of one field) are allowed too, with their attributes as
+// any element's: the picker reads them when it is built, so what the
+// extension changes in them later changes nothing.
 
 import { openSandbox } from "./bridge.js";
 import { scrollToOffset } from "./shared.js";
@@ -43,6 +46,8 @@ const KIT_CLASS = /^(k-[a-z0-9-]+|secondary)$/;
 const CALLS = new Set(["focus", "blur", "scrollIntoView", "select", "show", "showModal", "close", "showPopover", "hidePopover", "togglePopover"]);
 const MAX_NODES = 50000;
 const PICKER = "kigumi-picker";
+// A picker's sources, when it has several: its children, read when it is built.
+const PICKER_SOURCE = "kigumi-picker-source";
 // What the extension hears of a picker: the value changing, and the focus.
 const PICKER_EVENTS = new Set(["input", "change", "focusin", "focusout"]);
 // What the user does that the element may listen for.
@@ -200,7 +205,7 @@ class Mirror {
 
   #allowed(tag, svg) {
     if (svg) return SVG.has(tag);
-    if (HTML.has(tag) || tag === PICKER) return true;
+    if (HTML.has(tag) || tag === PICKER || tag === PICKER_SOURCE) return true;
     // The plugin's own custom elements, by the name it owns: drawn as
     // unknown elements here, never as an element the page defines.
     return tag.startsWith(`${this.#plugin}-`) && /^[a-z][a-z0-9]*(-[a-z0-9]+)+$/.test(tag) && !customElements.get(tag);
