@@ -309,7 +309,7 @@ func (x *extension) problem() string {
 		slices.ContainsFunc(strings.Split(x.Module[1:], "/"), func(seg string) bool { return seg == "" || seg == "." || seg == ".." }):
 		return "module must be a path under the mount"
 	}
-	if err := x.Match.Check(); err != nil {
+	if err := x.Match.CheckWithFilter(); err != nil {
 		return "match." + err.Error()
 	}
 	return ""
@@ -343,6 +343,10 @@ func (e *Entity) forMatch(ps []Problem) entitymatch.Entity {
 type selection struct {
 	entity entitymatch.Entity
 	who    func(m *entitymatch.Match) *entitymatch.Identity
+	// view answers the entity as the user may see it, for a filter, which
+	// reads that and never the whole entity; false when it cannot be told.
+	// Nil is that.
+	view func() (entitymatch.Entity, bool)
 }
 
 // selection is e for the user whose X-Kigumi-Identity is identity. Who
@@ -357,7 +361,27 @@ func (s *server) selection(ctx context.Context, identity string, e *Entity) sele
 	}
 	var once sync.Once
 	var who *entitymatch.Identity
-	return selection{entity: e.forMatch(ps), who: func(m *entitymatch.Match) *entitymatch.Identity {
+	var viewOnce sync.Once
+	var view entitymatch.Entity
+	var viewOK bool
+	return selection{entity: e.forMatch(ps), view: func() (entitymatch.Entity, bool) {
+		viewOnce.Do(func() {
+			if x == nil {
+				return
+			}
+			rs, err := s.readable(ctx, identity, x, []*Entity{e}, "")
+			if err != nil {
+				slog.WarnContext(ctx, "cannot tell what an entity looks like to its viewer", "err", err)
+				return
+			}
+			if !rs.can(e) {
+				return
+			}
+			view, viewOK = rs.redact(x, e).forMatch(ps), true
+			view.EnvTier = envTierFor(x, rs)
+		})
+		return view, viewOK
+	}, who: func(m *entitymatch.Match) *entitymatch.Identity {
 		once.Do(func() {
 			if x == nil {
 				return
@@ -377,5 +401,16 @@ func (sel selection) selects(m *entitymatch.Match) bool {
 	if sel.who != nil && m.UsesIdentity() {
 		who = sel.who(m)
 	}
-	return m.MatchesFor(sel.entity, who)
+	e := sel.entity
+	if m.HasFilter() {
+		// Never the whole entity: the user's view, or nothing.
+		var ok bool
+		if sel.view == nil {
+			return false
+		}
+		if e, ok = sel.view(); !ok {
+			return false
+		}
+	}
+	return m.MatchesFor(e, who)
 }

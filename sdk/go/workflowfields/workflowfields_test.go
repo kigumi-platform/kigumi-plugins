@@ -41,6 +41,9 @@ func TestParse(t *testing.T) {
 	if m := all["A"].Match; m.Tiers[0] != "production" || m.GroupDepth != 2 || m.Owners[1] != "my-groups" || m.Problems != "no-errors" || len(m.Not) != 1 {
 		t.Errorf("selector: %+v", m)
 	}
+	if f := mustParse(t, `{"A":{"entity":{"kinds":["user"],"filter":"true"}}}`); f["A"].Match.Filter != "true" {
+		t.Errorf("filter: %+v", f["A"].Match)
+	}
 	if fs, err := Parse(map[string]any{}); err != nil || len(fs) != 0 {
 		t.Errorf("no fields: %v %v", fs, err)
 	}
@@ -54,7 +57,7 @@ func TestParse(t *testing.T) {
 		`{"A":{"entity":{"kinds":["user"]},"other":1}}`,
 		`{"A":{"entity":{"kinds":["user"],"colour":"red"}}}`,
 		`{"A":{"entity":{"kinds":["user"],"tiers":["live"]}}}`,
-		`{"A":{"entity":{"kinds":["user"],"filter":"true"}}}`,
+		`{"A":{"entity":{"kinds":["user"],"filter":"true ||"}}}`,
 		`{"A":{"entity":{"kinds":["user"],"not":[{"not":[{"types":["bot"]}]}]}}}`,
 		`{"A":{"entity":{"kinds":["user"],"problems":"some"}}}`,
 		`{"A":{"entity":{"kinds":["user"]},"requires":"Use"}}`,
@@ -448,5 +451,65 @@ func TestCheck(t *testing.T) {
 	c = f.Check("environment:default/prod", raw, Context{Workflow: json.RawMessage(`{}`), Target: json.RawMessage(`{"kind":"Component"}`)})
 	if string(c.Context["target"].(json.RawMessage)) != `{"kind":"Component"}` {
 		t.Errorf("target: %v", c.Context)
+	}
+}
+
+// An entity field's filter is read with the Workflow, and the catalog is
+// asked with it: Find and Resolve take what it selects for that person, and
+// nothing it does not.
+func TestFilterField(t *testing.T) {
+	for name, in := range map[string]string{
+		"syntax":   `{"A":{"entity":{"kinds":["component"],"filter":"entity."}}}`,
+		"not bool": `{"A":{"entity":{"kinds":["component"],"filter":"1 + 1"}}}`,
+		"in not":   `{"A":{"entity":{"kinds":["component"],"not":[{"filter":"entity."}]}}}`,
+		"where":    `{"A":{"entity":{"kinds":["component"]},"where":{"filter":"true"}}}`,
+	} {
+		var spec map[string]any
+		if err := json.Unmarshal([]byte(`{"fields":`+in+`}`), &spec); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Parse(spec); err == nil || !strings.Contains(err.Error(), "filter") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	fs := mustParse(t, `{
+	  "SVC":{"entity":{"kinds":["component"],"filter":"entity.spec.type == 'service' && user != null && user.ref == 'user:default/alice'"}},
+	  "NOT":{"entity":{"kinds":["component"],"not":[{"filter":"entity.spec.type == 'service'"}]}},
+	  "WHERE":{"entity":{"kinds":["component"],"filter":"entity.spec.type == 'service'"},"where":{"namespaces":["team-b"]}}}`)
+	cat := newCatalog(t)
+	ctx := context.Background()
+	find := func(field, who, ref string) bool {
+		f := fs[field]
+		m, _, err := f.Selector(nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, ok, err := f.Find(ctx, cat, who, ref, m)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ok
+	}
+	for _, c := range []struct {
+		field, who, ref string
+		want            bool
+	}{
+		{"SVC", "alice", "component:default/api", true},
+		{"SVC", "alice", "component:default/web", false},
+		{"SVC", "bob", "component:default/api", false}, // user is bob
+		{"NOT", "alice", "component:default/web", true},
+		{"NOT", "alice", "component:default/api", false},
+	} {
+		if got := find(c.field, c.who, c.ref); got != c.want {
+			t.Errorf("%s as %s: %s is %v", c.field, c.who, c.ref, got)
+		}
+	}
+	// A where is added to the filter, which it does not change.
+	m, waiting, err := fs["WHERE"].Selector(nil, nil)
+	if err != nil || len(waiting) > 0 || m.Filter != fs["WHERE"].Match.Filter || !reflect.DeepEqual(m.Namespaces, []string{"team-b"}) {
+		t.Errorf("selector with where: %+v %v %v", m, waiting, err)
+	}
+	if find("WHERE", "alice", "component:default/api") || !find("WHERE", "alice", "component:team-b/api") {
+		t.Error("where and filter must both hold")
 	}
 }

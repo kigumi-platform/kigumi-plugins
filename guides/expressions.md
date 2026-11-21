@@ -8,6 +8,7 @@ What you write in config and catalog files that kigumi works out for you, and in
 | catalog-validation a ValidationRule's `spec.expression` | decides whether an entity passes the rule | [CEL](#conditions-cel) |
 | workflow-dagu `labels` in config, a Workflow's `spec.labels` | the labels a run gets, so its entity can find it | [template](#templates) |
 | a Workflow's `spec.prefill` (workflows) | form fields filled in from the entity the form is opened for | [template](#templates) |
+| a selector's `filter`: an entity tab's, page layout's or tone's `match`, a Workflow's entity field, and catalog.v1 `queryEntities` | decides whether an entity the selector's other fields pick is selected | [CEL](#selector-filters) |
 | what a workflow writes, such as a new repository | your tool, such as gomplate or cookiecutter, run by the workflow | [your own](../workflow-dagu/README.md#templates) |
 
 Which entities something applies to, such as an entity tab's `match` or a Workflow's `spec.targets`, is an entity selector (kigumi's docs/catalog-entities.md, "Entity selectors"), not an expression; [Pickers](pickers.md#the-entity-selector) has examples of them.
@@ -49,6 +50,23 @@ Every CEL expression kigumi takes, a policy's `when` or a ValidationRule's `expr
 <!-- /functions -->
 
 Each plugin adds its own: permission-rbac `activeDuring` and the variables of [its conditions](../permission-rbac/docs/policies.md#conditions-cel), catalog-validation the variable `entity` ([rules](../catalog-validation/README.md#expressions)).
+
+### Selector filters
+
+An [entity selector](pickers.md#the-entity-selector) may have a `filter`, a CEL expression for what its other fields cannot say: a field's value compared with another, a count, a test on a list. It must be true of the entity, as well as every other field of the selector. It has the [functions](#functions) above and two variables: `entity`, the entity as catalog.v1 answers it, as the user making the request may see it, so what a closed catalog hides from them is not there, and `user`, `{ref, groups}` of the verified caller, the groups as `my-groups` takes them (`groupDepth` widens them), or `null` for a call without a user or for a guest, so write `user != null && ...` where that matters. Its cost is limited to 10000, as every expression here is.
+
+A filter fails closed. When it errors for an entity, as reading a field the entity does not have does, costs too much or is not a bool, that entity is not selected; the query is still answered, with the entities it did select. One that does not compile, or whose type is not a bool, is refused where the selector is read: `bad_selector` for catalog.v1, and a problem with the Workflow, the layout or the extension. A filter may be in an entry of `not`. It is part of a selector in a body or a file, never of its query-string form, which a page or a link can write: a `<kigumi-picker>` has no attribute for one.
+
+<!-- filters: each example is run by go test in sdk/go/entitymatch -->
+| Selects | `filter` |
+|---|---|
+| a service in the EU | `entity.spec.type == "service" && entity.spec.region.startsWith("eu-")` |
+| one with a dependency | `entity.relations.exists(r, r.type == "dependsOn")` |
+| one in a production environment | `tier(entity) == "production"` |
+| one my groups own, whoever the catalog calls them | `user != null && ref(entity.spec.owner, "group") in user.groups` |
+<!-- /filters -->
+
+Where a plugin cannot show the user's view of an entity, it refuses a selector that has a filter: catalog-validation's ValidationRule `match` (its `expression` is the place for CEL), the entity tabs of docs, catalog-api-docs and calendar, and workflows' own `match`es, and workflow-dagu's `match`. Each says so in its README.
 
 ## Templates
 

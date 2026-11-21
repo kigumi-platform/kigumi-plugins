@@ -104,7 +104,17 @@ func (s *server) search(ctx context.Context, token string, x *index, m entitymat
 		}
 	}
 	rm := x.resolveKinds(m)
-	hits := x.search(&rm, who, words, s.problemCounts(x))
+	counts := s.problemCounts(x)
+	// A filter reads the entity as the user may see it, which is known only
+	// once what they may read is: the index narrows down with the match
+	// without its filters, and each readable entity is then tested with all
+	// of it, on the entity as redacted for the user.
+	narrowed := rm
+	filtered := rm.HasFilter()
+	if filtered {
+		narrowed = rm.WithoutFilters()
+	}
+	hits := x.search(&narrowed, who, words, counts)
 	pos := 0
 	if cur != "" {
 		pos = x.after(hits, after)
@@ -124,7 +134,7 @@ func (s *server) search(ctx context.Context, token string, x *index, m entitymat
 			}
 		}
 		for i, e := range batch {
-			if !rs.can(e) {
+			if !rs.can(e) || filtered && !rm.MatchesFor(viewOf(x, rs, e, counts), who) {
 				continue
 			}
 			if len(page) == limit {
@@ -244,7 +254,7 @@ func parseSelector(raw json.RawMessage) (entitymatch.Match, error) {
 	if err := dec.Decode(&m); err != nil {
 		return m, errors.New("selector: " + strings.TrimPrefix(err.Error(), "json: "))
 	}
-	if err := m.Check(); err != nil {
+	if err := m.CheckWithFilter(); err != nil {
 		return m, errors.New("selector: " + err.Error())
 	}
 	return m, nil

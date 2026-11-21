@@ -17,7 +17,9 @@ import (
 // field=path=pattern, repeated for each pair; relation=type:target,
 // repeated for each relation, with a comma between its targets; problems
 // and group-depth, the match's groupDepth. A match's not and filter have no
-// query form: they are for a request's body.
+// query form: they are for a request's body. A filter in particular is CEL that
+// the catalog runs, and a query string is what a page or a link can put
+// together, so no parameter may carry one.
 var listParams = []struct {
 	param string
 	field func(*Match) *[]string

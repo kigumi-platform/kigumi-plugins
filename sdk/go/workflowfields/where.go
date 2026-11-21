@@ -228,7 +228,7 @@ func (f Field) Selector(target *entitytemplate.Entity, values map[string]string)
 func (n *Where) apply(base entitymatch.Match, get func(field string) (value, waits string)) (entitymatch.Match, []string, error) {
 	m, waiting, err := n.fill(base, get)
 	if err == nil && len(waiting) == 0 {
-		err = m.Check()
+		err = m.CheckWithFilter()
 	}
 	if err != nil || len(waiting) > 0 {
 		m = entitymatch.Match{}
@@ -324,5 +324,5 @@ func (n *Where) sampleSelectors(base entitymatch.Match) error {
 			}
 		}
 	}
-	return m.Check()
+	return m.CheckWithFilter()
 }

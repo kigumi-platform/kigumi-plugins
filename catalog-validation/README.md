@@ -55,7 +55,7 @@ spec:
 | Field | Description |
 |---|---|
 | `spec.owner` | Who answers for the rule, a group or a user (`user:<name>`). Required. |
-| `spec.match` | The entities it checks: an entity selector (kigumi's docs/catalog-entities.md, "Entity selectors"), including `not` to leave entities out. Not `me` and `my-groups` (a rule is checked for no user), `tiers` or `problems` (the validator knows neither; call `tier` in the expression): such a rule is not applied, with a problem saying so. Required. |
+| `spec.match` | The entities it checks: an entity selector (kigumi's docs/catalog-entities.md, "Entity selectors"), including `not` to leave entities out. Not a `filter` (CEL: a rule checked on its own has no user's view of an entity, and the CEL of a rule is its `expression`), nor `me` and `my-groups` (a rule is checked for no user), `tiers` or `problems` (the validator knows neither; call `tier` in the expression): such a rule is not applied, with a problem saying so. Required. |
 | `spec.match.kinds` | Kinds, as lowercase kind refs: `component`, `environment`, or another group's with its group, such as `webhook.notify.kigumi`. 1 to 20. Required. |
 | `spec.severity` | `error`, the default, fails `kigumi catalog validate`; `warning` only shows. |
 | `spec.expression` | A CEL expression, true when the entity passes. Up to 2000 characters. Required. |

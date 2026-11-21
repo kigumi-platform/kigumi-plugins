@@ -59,8 +59,11 @@ type Match struct {
 	Problems     string            `json:"problems,omitempty"`
 	GroupDepth   int               `json:"groupDepth,omitempty"`
 	Not          []Match           `json:"not,omitempty"`
-	// Filter is CEL, which no evaluator here supports yet: Check refuses a
-	// match that sets it, so that nothing ignores it silently.
+	// Filter is a CEL expression over entity and user that must give true.
+	// Check refuses it, so that nothing ignores it silently, where the
+	// caller does not say it can apply it: see CheckWithFilter. It has no
+	// query-string form, so that a page cannot put CEL into a request's
+	// parameters.
 	Filter string `json:"filter,omitempty"`
 }
 
@@ -103,6 +106,10 @@ type Entity struct {
 	// sets them, and ProblemsKnown, which says it did.
 	Problems, ErrorProblems int
 	ProblemsKnown           bool
+	// EnvTier answers the tier of the Environment a full ref names, for
+	// the tier function of a filter, or why it cannot. Nil means none can
+	// be told, so a filter that calls tier selects nothing.
+	EnvTier func(ref string) (string, error)
 }
 
 // Identity is the user a selector is applied for, for me and my-groups.
@@ -183,12 +190,19 @@ func schema() (*catalogspec.Schema, error) {
 // Check reports what is wrong with m: what selector.yml does not allow
 // (limits, refs, patterns), a not entry that is empty, so would leave out
 // every entity, or has a not of its own, and a filter, which is not
-// supported here.
-func (m *Match) Check() error {
+// supported here: use CheckWithFilter where it is.
+func (m *Match) Check() error { return m.check(false) }
+
+// CheckWithFilter is Check for a caller that applies the filter, with the
+// entity as the user may see it: it takes a filter, and says why one that
+// is not CEL that gives a bool, up to MaxFilter characters, is not valid.
+func (m *Match) CheckWithFilter() error { return m.check(true) }
+
+func (m *Match) check(filter bool) error {
 	if len(m.Not) > MaxNot {
 		return fmt.Errorf("not: at most %d entries", MaxNot)
 	}
-	if err := m.checkOwn(); err != nil {
+	if err := m.checkOwn(filter); err != nil {
 		return err
 	}
 	for i, n := range m.Not {
@@ -198,7 +212,7 @@ func (m *Match) Check() error {
 		case n.SelectsAll():
 			return fmt.Errorf("not[%d]: give some field; an empty entry leaves out every entity", i)
 		}
-		if err := n.checkOwn(); err != nil {
+		if err := n.checkOwn(filter); err != nil {
 			return fmt.Errorf("not[%d]: %w", i, err)
 		}
 	}
@@ -221,9 +235,15 @@ func (m *Match) Check() error {
 }
 
 // checkOwn is what Check says of the fields of m itself.
-func (m *Match) checkOwn() error {
-	if m.Filter != "" {
+func (m *Match) checkOwn(filter bool) error {
+	if m.Filter == "" {
+		return nil
+	}
+	if !filter {
 		return fmt.Errorf("filter is not supported here")
+	}
+	if _, err := compileFilter(m.Filter); err != nil {
+		return fmt.Errorf("filter: %v", err)
 	}
 	return nil
 }
@@ -238,9 +258,13 @@ func (m *Match) SelectsAll() bool {
 }
 
 // UsesIdentity reports whether m, or an entry of its not, asks for me or
-// my-groups, so that a caller need find out who the user is only when it
-// matters.
-func (m *Match) UsesIdentity() bool {
+// my-groups, or has a filter that reads user, so that a caller need find out
+// who the user is only when it matters.
+func (m *Match) UsesIdentity() bool { return m.asksWho() || m.usesUserVar() }
+
+// asksWho is UsesIdentity without the filters: a match that does selects
+// nothing when there is no user, where a filter sees user as null.
+func (m *Match) asksWho() bool {
 	isWho := func(s string) bool { return s == "me" || s == "my-groups" }
 	if slices.ContainsFunc(m.Owners, isWho) {
 		return true
@@ -250,7 +274,7 @@ func (m *Match) UsesIdentity() bool {
 			return true
 		}
 	}
-	return slices.ContainsFunc(m.Not, func(n Match) bool { return n.UsesIdentity() })
+	return slices.ContainsFunc(m.Not, func(n Match) bool { return n.asksWho() })
 }
 
 // uses reports whether m, or one of its not entries, asks for what has.
@@ -266,7 +290,7 @@ func (m *Match) Matches(e Entity) bool { return m.MatchesFor(e, nil) }
 // asks for me or my-groups, in itself or in an entry of its not, selects
 // nothing when who is nil.
 func (m *Match) MatchesFor(e Entity, who *Identity) bool {
-	if who == nil && m.UsesIdentity() {
+	if who == nil && m.asksWho() {
 		return false
 	}
 	// A match on what the caller did not tell selects nothing, rather
@@ -319,13 +343,17 @@ func (m *Match) fields(e Entity, who *Identity) bool {
 	switch m.Problems {
 	case "":
 	case "none":
-		return e.Problems == 0
+		if e.Problems != 0 {
+			return false
+		}
 	case "no-errors":
-		return e.ErrorProblems == 0
+		if e.ErrorProblems != 0 {
+			return false
+		}
 	default:
 		return false
 	}
-	return true
+	return m.filterHolds(e, who)
 }
 
 const defaultNamespace = "default"

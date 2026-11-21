@@ -36,7 +36,7 @@ plugins:
 |---|---|---|
 | `cacheTTL` | `30s` | How long each person's answers from each source are kept, from `0s`, keeping nothing, to `5m`. A source may ask for less with `Cache-Control` |
 | `entityTab` | groups and schedules | The entities that get the Calendar tab, with the events about them |
-| `entityTab.match` | `{kinds: [group, schedule]}` | an entity selector (kigumi's docs/catalog-entities.md, "Entity selectors"), including `not`, a list of matches of entities to leave out, such as `[{types: [library]}]` (needs a catalog that applies `not`; an older one gets no tab) |
+| `entityTab.match` | `{kinds: [group, schedule]}` | an entity selector (kigumi's docs/catalog-entities.md, "Entity selectors"), including `not`, a list of matches of entities to leave out, such as `[{types: [library]}]` (needs a catalog that applies `not`; an older one gets no tab). A `filter` (CEL) is refused here: an older catalog would ignore it and show the tab on every entity the other fields select |
 | `layers` | `{}` | Settings of layers, by name, `<plugin>/<id>`: `calendar/holidays` for the catalog's schedules of type `holidays`, `calendar/other` for those without a type, `<plugin>/<id>` for a provider's |
 | `layers.*.disabled` | `false` | Leave the layer out for everyone |
 | `layers.*.default` | the provider's, else `on` | `on` or `off`: whether the layer shows for someone who has not chosen. Providers may ship a layer off, such as notifications' mutes and routes |

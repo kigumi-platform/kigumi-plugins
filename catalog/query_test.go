@@ -533,7 +533,11 @@ func TestQueryErrors(t *testing.T) {
 		"wrong type":       {`{"selector":{"kinds":"user"}}`, "bad_selector"},
 		"bad tier":         {`{"selector":{"tiers":["prod"]}}`, "bad_selector"},
 		"bad ref":          {`{"selector":{"owners":["a:b:c"]}}`, "bad_selector"},
-		"filter":           {`{"selector":{"filter":"true"}}`, "bad_selector"},
+		"filter syntax":    {`{"selector":{"filter":"entity."}}`, "bad_selector"},
+		"filter unknown":   {`{"selector":{"filter":"nope == 1"}}`, "bad_selector"},
+		"filter not bool":  {`{"selector":{"filter":"1 + 1"}}`, "bad_selector"},
+		"filter too long":  {`{"selector":{"filter":"` + strings.Repeat("a", 2001) + `"}}`, "bad_selector"},
+		"not filter":       {`{"selector":{"not":[{"filter":"entity."}]}}`, "bad_selector"},
 		"nested not":       {`{"selector":{"not":[{"not":[{"kinds":["user"]}]}]}}`, "bad_selector"},
 		"empty not":        {`{"selector":{"not":[{}]}}`, "bad_selector"},
 		"bad field path":   {`{"selector":{"fields":{"status.x":"*"}}}`, "bad_selector"},
@@ -547,6 +551,9 @@ func TestQueryErrors(t *testing.T) {
 		if rec.Code != 400 || errorCode(rec) != c.code {
 			t.Errorf("%s: %d %s", name, rec.Code, rec.Body)
 		}
+	}
+	if rec := query(s, "tok", `{"selector":{"filter":"entity."}}`); !strings.Contains(rec.Body.String(), "filter") {
+		t.Errorf("the message does not name the filter: %s", rec.Body)
 	}
 	// The message says what is wrong.
 	rec := query(s, "tok", `{"selector":{"tiers":["prod"]}}`)

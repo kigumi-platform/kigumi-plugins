@@ -145,10 +145,18 @@ m, err = entitymatch.FromParams(r.URL.Query())
 
 `Match` is the selector of `kigumi/spec/catalog/selector.yml`; its reference is
 "Entity selectors" in kigumi's `docs/catalog-entities.md`. `Check` validates
-against that schema and refuses `filter` (CEL), which is not evaluated here,
-and a `not` entry that is empty. `Schema` is the core schema, for a configSchema.
+against that schema and refuses `filter` (CEL) and a `not` entry that is empty.
+`CheckWithFilter` is `Check` for a caller that applies filters, with the entity as
+the user may see it: it takes one, compiled once and kept (at most 256 are), and
+says why a filter that does not compile or give a bool is not valid. `Matches` and
+`MatchesFor` evaluate it over `entity` and `user` (null without `who`), failing
+closed: an error, a cost over `celx.CostLimit` or a non-bool selects nothing.
+`Entity.EnvTier` serves the filter's `tier`. `HasFilter` and `WithoutFilters` let a
+caller narrow down first and apply the filter later, on the user's view of what is
+left. `Schema` is the core schema, for a configSchema.
 The caller sets what the catalog computes and the JSON does not hold: `Entity.Tier`
-and the problem counts. `not` and `filter` have no query form.
+and the problem counts. `not` and `filter` have no query form, so that a page
+cannot bring CEL into a request's parameters.
 
 An extension's answer depends on the catalog's `Kigumi-Match` header, so make
 its ETag depend on it too.

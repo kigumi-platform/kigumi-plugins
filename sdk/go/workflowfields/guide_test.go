@@ -1,6 +1,7 @@
 package workflowfields
 
 import (
+	"context"
 	"reflect"
 	"testing"
 
@@ -152,5 +153,59 @@ func TestGuideWhere(t *testing.T) {
 	}
 	if _, waiting, _ := svc.Selector(sys, nil); !reflect.DeepEqual(waiting, []string{"TEAM"}) {
 		t.Errorf("no team waits on %v", waiting)
+	}
+}
+
+// The Workflow the guide shows for filter is a valid Workflow of the
+// catalog's contract, and the field takes what its filter says, as the
+// catalog is asked: a service that depends on something.
+func TestGuideFilter(t *testing.T) {
+	blocks, err := guide.Read(guidePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var mine []guide.Block
+	for _, b := range guide.For(blocks, "sdk/go/workflowfields") {
+		if b.Arg == "filter" {
+			mine = append(mine, b)
+		}
+	}
+	if len(mine) != 1 || mine[0].Lang != "yaml" {
+		t.Fatalf("%d blocks marked filter, want the one yaml", len(mine))
+	}
+	var doc map[string]any
+	if err := yaml.Unmarshal([]byte(mine[0].Text), &doc); err != nil {
+		t.Fatal(err)
+	}
+	set, err := catalogspec.NewKindSet()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sch, err := set.Compile()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if probs := sch.Validate(doc); len(probs) > 0 {
+		t.Errorf("not a valid Workflow: %v", probs)
+	}
+	fields, err := Parse(doc["spec"].(map[string]any))
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := fields["SERVICE"]
+	if len(fields) != 1 || svc.Match.Filter == "" {
+		t.Fatalf("the fields are %+v", fields)
+	}
+	cat := newCatalog(t)
+	cat.entities["component:default/api"] = `{"apiVersion":"kigumi/v1","kind":"Component","metadata":{"name":"api"},"spec":{"type":"service"},"relations":[{"type":"dependsOn","targetRef":"resource:default/db"}]}`
+	ctx := context.Background()
+	for ref, want := range map[string]bool{"component:default/api": true, "component:team-b/api": false, "component:default/web": false} {
+		_, ok, err := svc.Find(ctx, cat, "alice", ref, svc.Match)
+		if err != nil || ok != want {
+			t.Errorf("%s: %v %v, want %v", ref, ok, err, want)
+		}
+	}
+	if q := cat.queries[0].Selector; q.Filter != svc.Match.Filter {
+		t.Errorf("the catalog was asked %q, not the field's filter", q.Filter)
 	}
 }

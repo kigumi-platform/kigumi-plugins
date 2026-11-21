@@ -191,7 +191,7 @@ func checkLayouts(ls []pageLayout) error {
 		if i > 0 && ls[i-1].Match.SelectsAll() {
 			return fmt.Errorf("%s: can never be used, layout %s before it matches every entity", where, ls[i-1].Name)
 		}
-		if err := l.Match.Check(); err != nil {
+		if err := l.Match.CheckWithFilter(); err != nil {
 			return fmt.Errorf("%s.match.%v", where, err)
 		}
 		if l.Others != "" && l.Others != "append" && l.Others != "hide" {
@@ -242,7 +242,7 @@ func checkTones(rs []toneRule) error {
 		if i > 0 && rs[i-1].Match.SelectsAll() {
 			return fmt.Errorf("%s: can never be used, tone %s before it matches every entity", where, rs[i-1].Name)
 		}
-		if err := r.Match.Check(); err != nil {
+		if err := r.Match.CheckWithFilter(); err != nil {
 			return fmt.Errorf("%s.match.%v", where, err)
 		}
 		if !slices.Contains(tones, r.Tone) {

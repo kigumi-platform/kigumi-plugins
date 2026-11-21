@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"sort"
 	"strings"
@@ -119,6 +120,31 @@ func matchEntity(e *Entity) entitymatch.Entity {
 		me.Relations = append(me.Relations, entitymatch.Relation{Type: r.Type, Target: r.TargetRef})
 	}
 	return me
+}
+
+// viewOf is e as the user whose readable entities are rs may see it, as a
+// selector's filter reads it: its relations and refs to entities they may
+// not read are left out, as the answer to them leaves them out. Its tier
+// call knows only the Environments they may read.
+func viewOf(x *index, rs *readSet, e *Entity, counts problemCounts) entitymatch.Entity {
+	v := rs.redact(x, e).forMatch(nil)
+	c := counts[e.key()]
+	v.Problems, v.ErrorProblems = c[0], c[1]
+	v.EnvTier = envTierFor(x, rs)
+	return v
+}
+
+// envTierFor answers the tier of an Environment of x that the user may read,
+// for a filter's tier function. One they may not read, or that is not
+// there, is an error, so that it looks the same.
+func envTierFor(x *index, rs *readSet) func(string) (string, error) {
+	return func(ref string) (string, error) {
+		env := x.get(strings.ToLower(ref))
+		if env == nil || !env.is("Environment") || !rs.can(env) {
+			return "", fmt.Errorf("no environment %s", ref)
+		}
+		return env.tier, nil
+	}
 }
 
 // metadataMap is the metadata a selector's fields read by path.

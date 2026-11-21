@@ -120,7 +120,7 @@ func Parse(spec map[string]any) (map[string]Field, error) {
 				return nil, fmt.Errorf("%s.entity.kinds: %q is not a kind", where, k)
 			}
 		}
-		if err := f.Entity.Check(); err != nil {
+		if err := f.Entity.CheckWithFilter(); err != nil {
 			return nil, fmt.Errorf("%s.entity: %v", where, err)
 		}
 		max := 1
