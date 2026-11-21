@@ -148,6 +148,11 @@ a.k-badge.warn:hover { text-decoration: none; border-color: var(--k-danger); }
 .card-row { align-self: stretch; }
 .card[class*="k-tone-"] { border-left: 4px solid var(--k-tone); }
 .card-full, .cards-heading { grid-column: 1 / -1; }
+/* The Star toggle beside the title; pressed, its star takes the warning
+   colour, and its label says Starred. */
+.entity-star { display: inline-flex; align-items: center; gap: .35rem; padding: .3rem .7rem; font-size: .875rem; }
+.entity-star svg { flex: none; width: 16px; height: 16px; }
+.entity-star[aria-pressed="true"] svg { color: var(--k-warning); }
 /* The menu's Edit link leaves kigumi: the external mark says so. */
 .k-menu > div svg.entity-edit-out { width: .75rem; height: .75rem; margin-left: -.2rem; opacity: .7; }
 /* The Links card: icon, title and the host it goes to. */

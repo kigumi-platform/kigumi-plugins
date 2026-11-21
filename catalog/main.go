@@ -29,7 +29,9 @@ const usage = `usage:
 Environment: KIGUMI_TOKEN (required), KIGUMI_LISTEN (unix:<path>, overrides
 --listen), KIGUMI_CONFIG (JSON config; core also pushes it over HTTP), KIGUMI_CORE
 (core's local URL, used to list and read the catalog sources and to ask
-permission.v1 which entities a user may read).
+permission.v1 which entities a user may read), KIGUMI_DATA_DIR (where the
+users' starred entities are kept; core sets it for a managed plugin, and
+without it nobody can star).
 `
 
 func main() {
@@ -62,18 +64,26 @@ func realMain(args []string, getenv func(string) string, stdout, stderr io.Write
 	if l := getenv("KIGUMI_LISTEN"); l != "" {
 		addr = l
 	}
-	if err := runServer(addr, getenv("KIGUMI_PLUGIN_NAME"), getenv("KIGUMI_TOKEN"), getenv("KIGUMI_CONFIG"), getenv("KIGUMI_CORE")); err != nil {
+	if err := runServer(addr, getenv("KIGUMI_PLUGIN_NAME"), getenv("KIGUMI_TOKEN"), getenv("KIGUMI_DATA_DIR"), getenv("KIGUMI_CONFIG"), getenv("KIGUMI_CORE")); err != nil {
 		fmt.Fprintf(stderr, "catalog: %v\n", err)
 		return 1
 	}
 	return 0
 }
 
-func runServer(addr, name, token, rawConfig, core string) error {
+func runServer(addr, name, token, dataDir, rawConfig, core string) error {
 	if token == "" {
 		return errors.New("KIGUMI_TOKEN is required")
 	}
 	s := newServer(token)
+	if dataDir == "" {
+		slog.Warn("KIGUMI_DATA_DIR is not set; nobody can star entities")
+	} else {
+		var err error
+		if s.stars, err = openStars(dataDir); err != nil {
+			return err
+		}
+	}
 	if name != "" {
 		s.name = name
 	}

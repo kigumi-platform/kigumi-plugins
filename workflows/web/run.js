@@ -164,6 +164,42 @@ function el(tag, text, attrs = {}) {
   return e;
 }
 
+// REF is an entity ref in full, kind:namespace/name.
+const REF = /^[a-z0-9][a-z0-9.-]*:[a-z0-9][a-z0-9._-]*\/[^\s/,]+$/i;
+
+// entityRef is ref as a link to its catalog page, in a <kigumi-entity-ref>,
+// which previews the entity on hover and focus with what the user may read
+// (the kit's, from ui-shell's picker.js); text that is no ref stays text.
+// The link opens the page (k.navigate), leaving the dialog.
+function entityRef(k, ref) {
+  if (!REF.test(ref ?? "")) return document.createTextNode(ref ?? "");
+  let href;
+  try {
+    href = k.entityPath(ref);
+  } catch {
+    return document.createTextNode(ref);
+  }
+  const a = el("a", ref, { href });
+  a.addEventListener("click", (e) => {
+    if (e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+    e.preventDefault();
+    k.navigate(href);
+  });
+  const box = el("kigumi-entity-ref", null, { ref });
+  box.append(a);
+  return box;
+}
+
+// refs is a value with each entity ref in it, comma-separated as a field
+// of several holds them, an entityRef; null when not every part is one.
+function refs(k, value) {
+  const parts = String(value).split(",");
+  if (!parts.every((p) => REF.test(p))) return null;
+  const out = el("span");
+  parts.forEach((p, i) => out.append(...(i ? [", "] : []), entityRef(k, p)));
+  return out;
+}
+
 function date(s) {
   const d = s ? new Date(s) : null;
   return d && !Number.isNaN(d.getTime()) ? d : null;
@@ -514,12 +550,14 @@ class Run extends HTMLElement {
     const facts = el("div", null, { class: "facts" });
     const fact = (name, value, attrs) => {
       const s = el("span", `${name} `, attrs);
-      s.append(el("b", value));
+      const b = el("b");
+      b.append(...[value].flat());
+      s.append(b);
       facts.append(s);
     };
     if (start) fact("Started", start.toLocaleString(), { title: start.toISOString() });
     if (start) fact("Duration", duration(start, end), { "data-clock": end ? null : "run" });
-    if (r.trigger) fact("Trigger", r.startedBy ? `${r.trigger} by ${r.startedBy}` : r.trigger);
+    if (r.trigger) fact("Trigger", r.startedBy ? [`${r.trigger} by `, entityRef(this.kigumi, r.startedBy)] : r.trigger);
     const id = el("span", null, { class: "k-muted" });
     id.append("Run ", el("code", r.id));
     const title = el("b", r.title);
@@ -860,7 +898,7 @@ class Run extends HTMLElement {
     for (const [k, v, attrs] of rows) {
       if (v == null || v === "") continue;
       const dd = el("dd", null, attrs);
-      dd.append(v);
+      dd.append(...[v].flat());
       dl.append(el("dt", k), dd);
     }
     return dl;
@@ -876,13 +914,13 @@ class Run extends HTMLElement {
     out.push(
       this.#facts([
         ["Status", badge(r.status, r.statusLabel)],
-        ["Workflow", r.workflow],
+        ["Workflow", r.workflow && entityRef(this.kigumi, r.workflow)],
         ["Steps", Object.entries(counts).map(([st, n]) => `${n} ${label(st)}`).join(", ")],
         ["Queued", date(r.queuedAt)?.toLocaleString()],
         ["Started", start?.toLocaleString()],
         ["Finished", end?.toLocaleString()],
         ["Duration", duration(start, end), { "data-clock": start && !end ? "run" : null }],
-        ["Trigger", r.startedBy && r.trigger ? `${r.trigger} by ${r.startedBy}` : r.trigger || r.startedBy],
+        ["Trigger", r.startedBy ? [...(r.trigger ? [`${r.trigger} by `] : []), entityRef(this.kigumi, r.startedBy)] : r.trigger],
       ]),
     );
     const params = Object.entries(r.params).sort(([a], [b]) => a.localeCompare(b));
@@ -902,10 +940,11 @@ class Run extends HTMLElement {
     return out;
   }
 
-  // pairs shows name and value pairs, a long value in a block of its own.
+  // pairs shows name and value pairs, a long value in a block of its own
+  // and entity refs as entityRefs.
   #pairs(entries) {
     const box = el("div", null, { class: "out" });
-    for (const [k, v] of entries) box.append(el("span", k, { class: "k" }), el("pre", v));
+    for (const [k, v] of entries) box.append(el("span", k, { class: "k" }), refs(this.kigumi, v) ?? el("pre", v));
     return box;
   }
 

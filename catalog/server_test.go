@@ -46,6 +46,10 @@ func (f *fakeTicks) tick() {
 func newTestServer(t *testing.T) (*server, *fakeTicks) {
 	t.Helper()
 	s := newServer(testToken)
+	var err error
+	if s.stars, err = openStars(t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
 	ft := &fakeTicks{ch: make(chan time.Time)}
 	s.newTicker = ft.newTicker
 	c := newTestCore(t)

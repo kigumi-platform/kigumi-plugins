@@ -18,6 +18,10 @@
 // several sources of one field) are allowed too, with their attributes as
 // any element's: the picker reads them when it is built, so what the
 // extension changes in them later changes nothing.
+//
+// <kigumi-entity-ref> is the page's own as well: it previews the entity it
+// names from what the catalog answers the user, on the page, so the
+// extension never sees the card either.
 
 import { openSandbox } from "./bridge.js";
 import { scrollToOffset } from "./shared.js";
@@ -48,6 +52,8 @@ const MAX_NODES = 50000;
 const PICKER = "kigumi-picker";
 // A picker's sources, when it has several: its children, read when it is built.
 const PICKER_SOURCE = "kigumi-picker-source";
+// An entity ref with its preview card.
+const ENTITY_REF = "kigumi-entity-ref";
 // What the extension hears of a picker: the value changing, and the focus.
 const PICKER_EVENTS = new Set(["input", "change", "focusin", "focusout"]);
 // What the user does that the element may listen for.
@@ -205,7 +211,7 @@ class Mirror {
 
   #allowed(tag, svg) {
     if (svg) return SVG.has(tag);
-    if (HTML.has(tag) || tag === PICKER || tag === PICKER_SOURCE) return true;
+    if (HTML.has(tag) || tag === PICKER || tag === PICKER_SOURCE || tag === ENTITY_REF) return true;
     // The plugin's own custom elements, by the name it owns: drawn as
     // unknown elements here, never as an element the page defines.
     return tag.startsWith(`${this.#plugin}-`) && /^[a-z][a-z0-9]*(-[a-z0-9]+)+$/.test(tag) && !customElements.get(tag);

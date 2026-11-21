@@ -27,6 +27,7 @@ var pageIconUses = map[string]string{
 	"link":     "A link",
 	"external": "Opens outside, in a new tab",
 	"edit":     "Edit",
+	"star":     "Star, or starred",
 }
 
 var (

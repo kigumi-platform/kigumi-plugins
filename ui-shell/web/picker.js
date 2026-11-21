@@ -53,6 +53,7 @@ const STRINGS = {
   missing: "missing",
   missingWhy: "This value does not exist, or you may not see it.",
   notAllowed: "not allowed",
+  starred: "Starred",
   recent: "Recent",
   other: "Suggestions",
   loadMore: "Load more",
@@ -243,6 +244,24 @@ export function mergeSections(answers, { hide = new Set(), lead = 0, other = "" 
   const headed = lead + parts.filter((p) => p.kind === "rows").length > 1;
   if (!headed) for (const p of parts) if (p.kind === "rows") p.title = "";
   return { parts, headed };
+}
+
+// starredRows are the rows the sources mark starred, which the provider
+// lists first as the user's: {item, source} in the order the sources are
+// written, each source's in its own order, once each and none in hide. They
+// are drawn first, under Starred, before the recents, and the other sections
+// leave them out.
+export function starredRows(answers, hide = new Set()) {
+  const out = [];
+  const seen = new Set(hide);
+  answers.forEach((a, source) => {
+    for (const it of a?.items ?? []) {
+      if (it.starred !== true || seen.has(it.value)) continue;
+      seen.add(it.value);
+      out.push({ item: it, source });
+    }
+  });
+  return out;
 }
 
 // lookupMerge names values from several sources' lookups: maps holds, per
@@ -1201,26 +1220,32 @@ class KigumiPicker extends (globalThis.HTMLElement ?? class {}) {
   // ---- the list ----
 
   // #render draws the last answer, less what is chosen, keeping the row
-  // that was marked if it is still there: the recents, then each source's
-  // rows in the order the sources are written (see mergeSections), with a
-  // line in the place of a source that is unavailable or has a sentence to say.
+  // that was marked if it is still there: the starred rows (starredRows),
+  // the recents that are not among them, then each source's other rows in
+  // the order the sources are written (see mergeSections), with a line in
+  // the place of a source that is unavailable or has a sentence to say.
   #render() {
     if (this.#locked) return;
     const was = this.#rows[this.#active];
     const { recent, answers, q } = this.#offered;
-    const recentValues = new Set(recent.map((it) => it.value));
-    const shown = recent.filter((it) => !this.#chosen(it.value));
-    const hide = new Set([...recentValues, ...(this.#multiple ? this.#values : [])]);
+    const chosen = new Set(this.#multiple ? this.#values : []);
+    const starred = starredRows(answers, chosen);
+    const starredValues = new Set(starred.map((r) => r.item.value));
+    const shown = recent.filter((it) => !chosen.has(it.value) && !starredValues.has(it.value));
+    const hide = new Set([...starredValues, ...recent.map((it) => it.value), ...chosen]);
     // Headings tell sections apart, so there are none for one section, such
     // as a picker of one kind; with more, rows without a group get one too,
     // so none reads as part of the section drawn above it.
-    const { parts, headed } = mergeSections(answers, { hide, lead: shown.length ? 1 : 0, other: STRINGS.other });
+    const lead = (starred.length ? 1 : 0) + (shown.length ? 1 : 0);
+    const { parts, headed } = mergeSections(answers, { hide, lead, other: STRINGS.other });
     const sections = [];
+    if (starred.length) sections.push({ kind: "rows", title: headed ? STRINGS.starred : "", items: starred.map((r) => r.item), source: -1 });
     if (shown.length) sections.push({ kind: "rows", title: headed ? STRINGS.recent : "", items: shown, source: -1 });
     sections.push(...parts);
     const rowParts = sections.filter((p) => p.kind === "rows");
     this.#rows = rowParts.flatMap((p) => p.items);
     for (const p of rowParts) for (const it of p.items) if (p.source >= 0) this.#from.set(it, p.source);
+    for (const r of starred) this.#from.set(r.item, r.source);
     if (answers.some((a) => a?.next) && !this.#full()) this.#rows.push({ more: true });
     const lines = parts.filter((p) => p.kind !== "rows").map((p) => (p.kind === "notice" ? p.text : fill(STRINGS.unavailable, { label: p.label })));
     if (!this.#rows.length) {
@@ -1322,26 +1347,15 @@ class KigumiPicker extends (globalThis.HTMLElement ?? class {}) {
     this.#showPreview(this.#rows[i]);
   }
 
-  // #showPreview shows the facts the active row has: its detail, where to
-  // open it and, for one that cannot be picked, why; for a limited one, that
-  // it is limited.
+  // #showPreview shows the active row's preview card (previewCard).
   #showPreview(it) {
-    const detail = Array.isArray(it?.detail) ? it.detail.filter((d) => typeof d?.label === "string" && typeof d.value === "string") : [];
-    const href = safeHref(it?.href);
-    const why = typeof it?.disabled === "string" ? it.disabled : "";
-    const limited = it?.limited === true;
-    if (!it || it.more || (!detail.length && !href && !why && !limited)) {
+    const parts = it && !it.more ? previewCard(it) : [];
+    if (!parts.length) {
       this.#preview.hidden = true;
       this.#box.removeAttribute("aria-describedby");
       return;
     }
-    this.#preview.replaceChildren(...[
-      h("strong", { class: "k-picker-preview-title" }, it.label),
-      why ? h("p", { class: "k-picker-why" }, fill(STRINGS.cannotPick, { why })) : null,
-      limited ? h("p", { class: "k-picker-why" }, STRINGS.limitedWhy) : null,
-      detail.length ? h("dl", {}, ...detail.slice(0, 8).flatMap((d) => [h("dt", {}, d.label), h("dd", {}, d.value)])) : null,
-      href ? h("a", { href, target: "_blank", rel: "noopener noreferrer", tabindex: -1 }, STRINGS.open) : null,
-    ].filter(Boolean));
+    this.#preview.replaceChildren(...parts);
     this.#preview.hidden = false;
     this.#box.setAttribute("aria-describedby", this.#preview.id);
   }
@@ -1532,6 +1546,167 @@ class KigumiPicker extends (globalThis.HTMLElement ?? class {}) {
     this.#box.focus();
   };
 }
+
+// ---- the preview card ----
+
+// previewCard is the card of facts about a suggestion, the nodes to put in
+// it: its label, why it cannot be picked, its badges and detail, and a link
+// to open it. One card, wherever a suggestion or an entity ref is previewed:
+// the picker's marked row and <kigumi-entity-ref>. It is none ([]) when the
+// suggestion has nothing beyond its label to show, unless full, which shows
+// the label and its second line too. open: false leaves the link out, for a
+// ref that is a link already.
+export function previewCard(it, { open = true, full = false } = {}) {
+  const detail = Array.isArray(it?.detail) ? it.detail.filter((d) => typeof d?.label === "string" && typeof d.value === "string") : [];
+  const badges = (Array.isArray(it?.badges) ? it.badges : []).filter((b) => typeof b?.label === "string" && b.label).slice(0, 5);
+  const href = open ? safeHref(it?.href) : "";
+  const why = typeof it?.disabled === "string" ? it.disabled : "";
+  const limited = it?.limited === true;
+  const second = full && typeof it?.description === "string" ? it.description : "";
+  if (typeof it?.label !== "string" || (!detail.length && !href && !why && !limited && !(full && (badges.length || second)))) return [];
+  return [
+    h("strong", { class: "k-picker-preview-title" }, it.label),
+    second ? h("span", { class: "k-picker-ref" }, second) : null,
+    full && badges.length ? h("span", { class: "k-picker-preview-badges" }, ...badges.map((b) => h("span", { class: `k-badge ${TONES[b.tone] ?? ""}`.trim() }, b.label))) : null,
+    why ? h("p", { class: "k-picker-why" }, fill(STRINGS.cannotPick, { why })) : null,
+    limited ? h("p", { class: "k-picker-why" }, STRINGS.limitedWhy) : null,
+    detail.length ? h("dl", {}, ...detail.slice(0, 8).flatMap((d) => [h("dt", {}, d.label), h("dd", {}, d.value)])) : null,
+    href ? h("a", { href, target: "_blank", rel: "noopener noreferrer", tabindex: -1 }, STRINGS.open) : null,
+  ].filter(Boolean);
+}
+
+// ---- <kigumi-entity-ref> ----
+
+// <kigumi-entity-ref> previews the entity it names in the preview card
+// (previewCard), from what the catalog's entity picker answers the user
+// (lookup): hovered, or when the focus is in it, such as on the link it
+// wraps; Escape, or the pointer or focus leaving, hides it. Its content is
+// the page's, shown as it is: an entity the user may not read, one that
+// is gone, or no answer shows no card and no error. Answers are kept for
+// the page, one lookup per ref.
+//
+//   <kigumi-entity-ref ref="component:default/payments"><a href="/catalog/component/default/payments">payments</a></kigumi-entity-ref>
+//
+// source names another picker of entities, <plugin>/<id>, than the
+// catalog's (catalog/entity), such as a catalog plugin of another name.
+export const ENTITY_REF_ATTRS = ["ref", "source"];
+const DEFAULT_ENTITY_SOURCE = "catalog/entity";
+// An entity ref in full: kind:namespace/name, which never holds a comma.
+const ENTITY_REF_RE = /^[a-z0-9][a-z0-9.-]*:[a-z0-9][a-z0-9._-]*\/[^\s/,]+$/i;
+const HOVER_DELAY = 300;
+const LEAVE_DELAY = 150;
+const previews = new Map(); // source + "\n" + ref -> promise of the suggestion, or null
+
+// entityPreview is what the picker source says of ref, a suggestion, or
+// null for a missing one or no answer; asked once per page.
+export function entityPreview(source, ref) {
+  const m = SOURCE_RE.exec(source);
+  if (!m || !ENTITY_REF_RE.test(ref)) return Promise.resolve(null);
+  const key = `${source}\n${ref}`;
+  if (!previews.has(key)) {
+    previews.set(key, Promise.resolve()
+      .then(() => transport.get(`/api/_cap/picker.v1@${m[1]}/pickers/${m[2]}/values?${new URLSearchParams({ value: ref })}`))
+      .then((res) => (res.ok ? res.json() : null))
+      .then((body) => {
+        const it = Array.isArray(body?.items) ? body.items[0] : null;
+        return validItem(it) && it.value === ref && !it.missing ? it : null;
+      })
+      .catch(() => null));
+  }
+  return previews.get(key);
+}
+
+let entityRefIDs = 0;
+
+class KigumiEntityRef extends (globalThis.HTMLElement ?? class {}) {
+  #card = null;
+  #timer = 0;
+  #seq = 0;
+  #by = null; // the element the card describes while shown for the focus
+
+  connectedCallback() {
+    this.addEventListener("pointerenter", this.#onEnter);
+    this.addEventListener("pointerleave", this.#onLeave);
+    this.addEventListener("focusin", this.#onFocus);
+    this.addEventListener("focusout", this.#onBlur);
+  }
+
+  disconnectedCallback() {
+    this.#hide();
+  }
+
+  #onEnter = () => {
+    clearTimeout(this.#timer);
+    if (!this.#shown) this.#timer = setTimeout(() => this.#show(null), HOVER_DELAY);
+  };
+
+  #onLeave = () => {
+    clearTimeout(this.#timer);
+    if (!this.contains(document.activeElement)) this.#timer = setTimeout(() => this.#hide(), LEAVE_DELAY);
+  };
+
+  #onFocus = (e) => {
+    clearTimeout(this.#timer);
+    this.#show(e.target);
+  };
+
+  #onBlur = (e) => {
+    if (!this.contains(e.relatedTarget)) this.#hide();
+  };
+
+  // Escape hides the card wherever the focus is, as WCAG's content on hover
+  // or focus asks, and is the page's otherwise.
+  #onKey = (e) => {
+    if (e.key !== "Escape" || !this.#shown) return;
+    e.stopPropagation();
+    this.#hide();
+  };
+
+  get #shown() {
+    return !!this.#card && !this.#card.hidden;
+  }
+
+  async #show(by) {
+    const seq = ++this.#seq;
+    const ref = this.getAttribute("ref") ?? "";
+    const it = await entityPreview(this.getAttribute("source") || DEFAULT_ENTITY_SOURCE, ref);
+    if (seq !== this.#seq || !this.isConnected) return;
+    const parts = it ? previewCard(it, { open: !this.querySelector("a[href]"), full: true }) : [];
+    if (!parts.length) return;
+    this.#card ??= h("div", { id: `kigumi-entity-ref-${++entityRefIDs}`, class: "k-picker-preview k-entity-card", role: "tooltip", popover: "manual", hidden: true });
+    this.#card.replaceChildren(...parts);
+    if (!this.#card.isConnected) this.append(this.#card);
+    this.#card.hidden = false;
+    this.#card.showPopover?.();
+    this.#place();
+    document.addEventListener("keydown", this.#onKey, true);
+    this.#by = by;
+    by?.setAttribute("aria-describedby", this.#card.id);
+  }
+
+  // #place puts the card under the ref, or above it when there is no room
+  // below, and inside the window.
+  #place() {
+    const r = this.getBoundingClientRect();
+    const c = this.#card.getBoundingClientRect();
+    const top = r.bottom + 4 + c.height > innerHeight && r.top - 4 - c.height > 0 ? r.top - 4 - c.height : r.bottom + 4;
+    this.#card.style.left = `${Math.max(4, Math.min(r.left, innerWidth - c.width - 4))}px`;
+    this.#card.style.top = `${top}px`;
+  }
+
+  #hide() {
+    clearTimeout(this.#timer);
+    this.#seq++;
+    document.removeEventListener("keydown", this.#onKey, true);
+    if (this.#by?.getAttribute("aria-describedby") === this.#card?.id) this.#by.removeAttribute("aria-describedby");
+    this.#by = null;
+    if (!this.#shown) return;
+    this.#card.hidePopover?.();
+    this.#card.hidden = true;
+  }
+}
+
+if (globalThis.customElements && !customElements.get("kigumi-entity-ref")) customElements.define("kigumi-entity-ref", KigumiEntityRef);
 
 // infoOf is what the picker remembers of a suggestion.
 function infoOf(it) {

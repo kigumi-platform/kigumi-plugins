@@ -109,13 +109,15 @@ func (c *Client) List(ctx context.Context, q Query, identity string, each func(j
 
 // Select is what QueryEntities asks: the entities Selector picks that Q
 // finds, a page of at most Limit (1 to 100; the catalog's default, 20, when
-// 0), after Cursor, the NextCursor of the page before for the same selector
-// and Q.
+// 0), after Cursor, the NextCursor of the page before for the same selector,
+// Q and Starred. Starred lists the person's starred entities first, each
+// item marked "starred": true.
 type Select struct {
 	Selector entitymatch.Match
 	Q        string
 	Limit    int
 	Cursor   string
+	Starred  bool
 }
 
 // Page is a page of entities, as the user the query was made for may read
@@ -149,6 +151,9 @@ func (c *Client) QueryEntities(ctx context.Context, identity string, in Select) 
 	}
 	if in.Cursor != "" {
 		body["cursor"] = in.Cursor
+	}
+	if in.Starred {
+		body["starred"] = true
 	}
 	var ans struct {
 		Items      []json.RawMessage `json:"items"`

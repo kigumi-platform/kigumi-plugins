@@ -77,12 +77,20 @@ type relView struct {
 	Type, Target, Href string
 }
 
+// starView is the star toggle of an entity's page: whether the user starred
+// it, and the API path that stars and unstars it.
+type starView struct {
+	Starred bool
+	API     string
+}
+
 // personView is a row of a group's Subgroups or Members card or a user's
 // Groups or Owned card. Name is the target's ref when the catalog does not have it, and
-// Href is then empty. Kind, Owner and OwnerHref are the Owned card's.
+// Href is then empty. Kind, Owner and OwnerHref are the Owned card's; Ref
+// is the target's full ref, for its preview, on the Metadata card's.
 type personView struct {
-	Name, Href, Type, Email, Description string
-	Kind, Owner, OwnerHref               string
+	Name, Href, Type, Email, Description, Ref string
+	Kind, Owner, OwnerHref                    string
 	// Picture is the inline image to show, else Initial on a background of
 	// Hue. Group shapes it as a group's.
 	Picture template.URL
@@ -93,7 +101,10 @@ type personView struct {
 
 // view is the data for every page.
 type view struct {
-	Prefix   string
+	Prefix string
+	// Picker is the catalog's entity picker, <plugin>/entity, which an
+	// entity ref's preview card (<kigumi-entity-ref>) asks.
+	Picker   string
 	Problems problemRows
 	// NProbs is how many problems the user may see, on the list.
 	NProbs int
@@ -143,6 +154,12 @@ type view struct {
 	Deps               []depSection
 	DepsName, DepsNone string
 
+	// Star is the entity page's star toggle, for a user who may star; nil
+	// otherwise. starred is the entity list's: the user's stars they may
+	// read, by ref, for its Starred filter.
+	Star    *starView
+	starred map[string]bool
+
 	reads *readSet
 	x     *index // set with reads, for names of what it lets the user read
 	// Owner is the owner of an entity the user may only find, on its page.
@@ -174,7 +191,7 @@ func (s *server) serveUI(w http.ResponseWriter, r *http.Request) {
 	}
 	prefix := mountPrefix(r)
 	identity := r.Header.Get("X-Kigumi-Identity") // UI requests always come through core with a user
-	v := &view{Prefix: prefix, Complete: x.complete}
+	v := &view{Prefix: prefix, Picker: s.name + "/" + entityPicker, Complete: x.complete}
 
 	rest, ok := strings.CutPrefix(r.URL.Path, prefix)
 	if ok && rest == "" {
@@ -313,7 +330,7 @@ func originRows(x *index, rs *readSet, prefix string, e *Entity) []personView {
 		row := personView{Name: ref, Type: o.label}
 		if full, err := parseRef(ref, o.kind); err == nil {
 			if t := x.get(full); t != nil && rs.can(t) {
-				row.Name, row.Href = displayName(t), entityHref(prefix, t)
+				row.Name, row.Href, row.Ref = displayName(t), entityHref(prefix, t), t.Ref()
 			}
 		}
 		rows = append(rows, row)
@@ -424,6 +441,10 @@ func (s *server) uiEntity(w http.ResponseWriter, r *http.Request, x *index, v *v
 	}
 	v.Entity = rs.redact(x, e)
 	v.EntityProblems = rowsOf(v.Prefix, x, rs, probs)
+	if user, _ := s.starrer(r.Context(), identity); user != "" && s.stars != nil {
+		v.Star = &starView{slices.Contains(s.stars.list(user), e.key()),
+			"/api" + v.Prefix + "/stars/" + e.KindRef() + "/" + e.Metadata.Namespace + "/" + e.Metadata.Name}
+	}
 	return v.Entity
 }
 
@@ -628,7 +649,15 @@ func (s *server) listPage(w http.ResponseWriter, r *http.Request, x *index, v *v
 			found = append(found, e)
 		}
 	}
-	v.Filters = listFilters(x, rs, rs.filter(x.entities), found, f, defaulted)
+	if user, _ := s.starrer(r.Context(), identity); user != "" {
+		v.starred = map[string]bool{}
+		for _, ref := range s.stars.list(user) {
+			if e := x.get(ref); e != nil && rs.can(e) {
+				v.starred[ref] = true
+			}
+		}
+	}
+	v.Filters = listFilters(x, rs, rs.filter(x.entities), found, v.starred, f, defaulted)
 	v.Active = activeFilters(f)
 	v.Carry = carriedFilters(f, defaults)
 	// Clear filters shows All, so the defaults are cleared too.
@@ -651,6 +680,9 @@ func (s *server) listPage(w http.ResponseWriter, r *http.Request, x *index, v *v
 	}
 	if ok {
 		matches = listMatches(x, rs, f, qf)
+	}
+	if f["starred"] != "" {
+		matches = slices.DeleteFunc(matches, func(e *Entity) bool { return !v.starred[e.key()] })
 	}
 	v.reads, v.x = rs, x
 	v.paginate(matches, r.URL.Query().Get("page"))

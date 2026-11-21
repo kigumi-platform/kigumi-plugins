@@ -34,7 +34,7 @@ annotations. */}}
 <dt>Source</dt><dd>{{.Source}}:{{.Line}}</dd>
 {{with .History}}{{with .Created}}<dt>Created</dt><dd title="{{$.Entity.History.CreatedTitle}}">{{.}}</dd>{{end}}
 {{with .Updated}}<dt>Updated</dt><dd title="{{$.Entity.History.UpdatedTitle}}">{{.}}</dd>{{end}}{{end}}
-{{range $.Origin}}<dt>{{.Type}}</dt><dd>{{if .Href}}<a href="{{.Href}}">{{.Name}}</a>{{else}}{{.Name}} <span class="k-muted">(not in catalog)</span>{{end}}</dd>
+{{range $.Origin}}<dt>{{.Type}}</dt><dd>{{if .Href}}<kigumi-entity-ref ref="{{.Ref}}" source="{{$.Picker}}"><a href="{{.Href}}">{{.Name}}</a></kigumi-entity-ref>{{else}}{{.Name}} <span class="k-muted">(not in catalog)</span>{{end}}</dd>
 {{end}}{{if .Metadata.Tags}}<dt>Tags</dt><dd>{{range .Metadata.Tags}}{{.}} {{end}}</dd>{{end}}
 </dl>
 {{if .Metadata.Labels}}<h3>Labels</h3>
@@ -83,7 +83,7 @@ annotations. */}}
 <table>
 <thead><tr><th>Type</th><th>Target</th></tr></thead>
 <tbody>
-{{range .Relations}}<tr><td>{{.Type}}</td><td>{{if .Href}}<a href="{{.Href}}">{{.Target}}</a>{{else}}{{.Target}} <span class="k-muted">(not in catalog)</span>{{end}}</td></tr>
+{{range .Relations}}<tr><td>{{.Type}}</td><td>{{if .Href}}<kigumi-entity-ref ref="{{.Target}}" source="{{$.Picker}}"><a href="{{.Href}}">{{.Target}}</a></kigumi-entity-ref>{{else}}{{.Target}} <span class="k-muted">(not in catalog)</span>{{end}}</td></tr>
 {{end}}
 </tbody>
 </table>

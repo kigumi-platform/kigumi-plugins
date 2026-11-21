@@ -8,6 +8,8 @@ import (
 	"io"
 	"maps"
 	"net/http"
+	"slices"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -27,6 +29,8 @@ const (
 type found struct {
 	e  *Entity
 	rs *readSet
+	// starred is an entity the user starred, listed first (see starredHits).
+	starred bool
 }
 
 // errIdentityDown is core's keys, which say who the user is, not reachable.
@@ -38,8 +42,22 @@ var errIdentityDown = errors.New("cannot check who the user is")
 // is identity.ErrInvalid, and core's keys being down errIdentityDown. Only
 // the verified token says who the user is, never a parameter.
 func (s *server) who(ctx context.Context, token string, x *index, m *entitymatch.Match) (*entitymatch.Identity, error) {
-	if token == "" || s.core == "" || !m.UsesIdentity() {
+	if !m.UsesIdentity() {
 		return nil, nil
+	}
+	sub, err := s.signedIn(ctx, token)
+	if sub == "" {
+		return nil, err
+	}
+	return x.whoIs(sub), nil
+}
+
+// signedIn is the ref of the user the identity token says, "" for none (no
+// token, no core to check it with) and for a guest. An invalid token is
+// identity.ErrInvalid, and core's keys being down errIdentityDown.
+func (s *server) signedIn(ctx context.Context, token string) (string, error) {
+	if token == "" || s.core == "" {
+		return "", nil
 	}
 	s.idMu.Lock()
 	if s.verifier == nil || s.verifierCore != s.core || s.verifierName != s.name {
@@ -50,13 +68,23 @@ func (s *server) who(ctx context.Context, token string, x *index, m *entitymatch
 	id, err := v.Verify(ctx, token)
 	switch {
 	case errors.Is(err, identity.ErrUnavailable):
-		return nil, errIdentityDown
+		return "", errIdentityDown
 	case err != nil:
-		return nil, err
+		return "", err
 	case id.Guest:
-		return nil, nil
+		return "", nil
 	}
-	return x.whoIs(id.Sub), nil
+	return id.Sub, nil
+}
+
+// starrer is the user whose stars a call with the identity token reads: a
+// signed-in user, never a guest or a service account, else "".
+func (s *server) starrer(ctx context.Context, token string) (string, error) {
+	sub, err := s.signedIn(ctx, token)
+	if !strings.HasPrefix(sub, "user:") {
+		sub = ""
+	}
+	return sub, err
 }
 
 // problemCounts is how many problems each entity of x has, as the validators
@@ -93,22 +121,16 @@ type countsCache struct {
 // search runs a selector search for the caller: up to limit entities that
 // the user whose identity is token may read (every one for a call without
 // a user), best first after the cursor, and the cursor of the next page,
-// "" for none. Permissions are asked for in batches, and no more of them
-// than a page needs. It fails closed: errPermissionUnavailable. With
-// discover, the page also has the entities the user may only find
-// (catalog.entity.discover) that finding finds, as the list finds them: only
-// when m is narrowed by findBy alone, and text is in their name or title
-// (foundBy); rs.limited says which they are.
-func (s *server) search(ctx context.Context, token string, x *index, m entitymatch.Match, who *entitymatch.Identity, text string, limit int, cur string, discover bool) (page []found, next string, err error) {
+// "" for none. With stars (the user's, asked for: non-nil), the starred
+// entities come first (starredHits). Permissions are asked for in batches,
+// and no more of them than a page needs. It fails closed:
+// errPermissionUnavailable. With discover, the page also has the entities
+// the user may only find (catalog.entity.discover) that finding finds, as
+// the list finds them: only when m is narrowed by findBy alone, and text is
+// in their name or title (foundBy); rs.limited says which they are.
+func (s *server) search(ctx context.Context, token string, x *index, m entitymatch.Match, who *entitymatch.Identity, text string, limit int, cur string, discover bool, stars []string) (page []found, next string, err error) {
 	words := tokens(text)
 	discover = discover && token != "" && findableBy(m)
-	bound := bind(m, words, discover)
-	var after cursor
-	if cur != "" {
-		if after, err = decodeCursor(cur, bound); err != nil {
-			return nil, "", err
-		}
-	}
 	rm := x.resolveKinds(m)
 	counts := s.problemCounts(x)
 	// The selector is the caller's, so it is applied to the entity as the
@@ -119,6 +141,20 @@ func (s *server) search(ctx context.Context, token string, x *index, m entitymat
 	// entity is then tested with all of it on its view (offers).
 	narrowed := rm.WithoutFilters()
 	hits := x.search(&narrowed, who, words, counts, discover)
+	var first map[int]bool
+	if stars != nil {
+		if first, err = s.starredHits(ctx, token, x, rm, who, hits, len(words) == 0, counts, stars); err != nil {
+			return nil, "", err
+		}
+		hits = starFirst(hits, first)
+	}
+	bound := bind(m, words, discover, x.refsAt(first), stars != nil)
+	var after cursor
+	if cur != "" {
+		if after, err = decodeCursor(cur, bound); err != nil {
+			return nil, "", err
+		}
+	}
 	pos := 0
 	if cur != "" {
 		pos = x.after(hits, after)
@@ -156,7 +192,7 @@ func (s *server) search(ctx context.Context, token string, x *index, m entitymat
 				more = true // one is left beyond the page
 				break
 			}
-			page = append(page, found{e, rs})
+			page = append(page, found{e, rs, first[hits[pos+i].at]})
 			last = hits[pos+i]
 		}
 		pos = end
@@ -176,6 +212,78 @@ func findableBy(m entitymatch.Match) bool {
 	return len(m.Not) == 0 && !m.HasFilter() && findable(maps.Keys(m.Params()))
 }
 
+// starBoost lifts the rank of a starred hit above every other's.
+const starBoost = 1 << 20
+
+// starredHits are the places in the index of the hits that the user starred
+// (stars) that they may read now and the whole selector takes on their view,
+// as the page would show them: in hits' order, and with few (no search text)
+// the first starredFirst of them. Only those are asked about, at once, so a
+// star of an entity they may not read, or that is gone, changes nothing in
+// the answer.
+func (s *server) starredHits(ctx context.Context, token string, x *index, rm entitymatch.Match, who *entitymatch.Identity, hits []hit, few bool, counts problemCounts, stars []string) (map[int]bool, error) {
+	if len(stars) == 0 {
+		return nil, nil
+	}
+	starred := make(map[string]bool, len(stars))
+	for _, r := range stars {
+		starred[r] = true
+	}
+	var asked []*Entity
+	var at []int
+	for _, h := range hits {
+		if e := x.entities[h.at]; starred[e.key()] {
+			asked, at = append(asked, e), append(at, h.at)
+		}
+	}
+	if len(asked) == 0 {
+		return nil, nil
+	}
+	rs := &readSet{}
+	if token != "" {
+		var err error
+		if rs, err = s.readable(ctx, token, x, asked, ""); err != nil {
+			return nil, err
+		}
+	}
+	out := map[int]bool{}
+	for i, e := range asked {
+		if few && len(out) == starredFirst {
+			break
+		}
+		if rs.can(e) && x.onView(rm, who, e, rs, counts) {
+			out[at[i]] = true
+		}
+	}
+	return out, nil
+}
+
+// starFirst is hits with those at the places first lifted before the rest,
+// each group keeping its order.
+func starFirst(hits []hit, first map[int]bool) []hit {
+	if len(first) == 0 {
+		return hits
+	}
+	out := slices.Clone(hits)
+	for i := range out {
+		if first[out[i].at] {
+			out[i].rank -= starBoost
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].before(out[j]) })
+	return out
+}
+
+// refsAt is the refs of the entities at the places at, in index order.
+func (x *index) refsAt(at map[int]bool) []string {
+	places := slices.Sorted(maps.Keys(at))
+	refs := make([]string, len(places))
+	for i, p := range places {
+		refs[i] = x.entities[p].key()
+	}
+	return refs
+}
+
 // handleQuery serves catalog.v1 queryEntities.
 func (s *server) handleQuery(w http.ResponseWriter, r *http.Request) {
 	x := s.ready(w)
@@ -192,11 +300,12 @@ func (s *server) handleQuery(w http.ResponseWriter, r *http.Request) {
 		Q        string          `json:"q"`
 		Limit    *int            `json:"limit"`
 		Cursor   string          `json:"cursor"`
+		Starred  bool            `json:"starred"`
 	}
 	dec := json.NewDecoder(bytes.NewReader(body))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&req); err != nil || dec.More() {
-		msg := "the request body is not an object with selector, q, limit and cursor"
+		msg := "the request body is not an object with selector, q, limit, cursor and starred"
 		if err != nil {
 			msg += ": " + err.Error()
 		}
@@ -229,7 +338,11 @@ func (s *server) handleQuery(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	page, next, err := s.search(r.Context(), token, x, m, who, req.Q, limit, req.Cursor, false)
+	var stars []string
+	if req.Starred {
+		stars = s.userStars(r.Context(), token)
+	}
+	page, next, err := s.search(r.Context(), token, x, m, who, req.Q, limit, req.Cursor, false, stars)
 	switch {
 	case errors.Is(err, errBadCursor):
 		writeError(w, http.StatusBadRequest, "bad_cursor", err.Error())
@@ -238,9 +351,13 @@ func (s *server) handleQuery(w http.ResponseWriter, r *http.Request) {
 		permissionUnavailable(w)
 		return
 	}
-	items := make([]*Entity, len(page))
+	items := make([]any, len(page))
 	for i, f := range page {
-		items[i] = f.rs.redact(x, f.e)
+		e := f.rs.redact(x, f.e)
+		items[i] = e
+		if f.starred {
+			items[i] = starredEntity{e, true}
+		}
 	}
 	out := map[string]any{"items": items, "complete": x.complete}
 	if next != "" {
@@ -248,6 +365,24 @@ func (s *server) handleQuery(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, out)
+}
+
+// starredEntity is an entity of a query's answer marked starred.
+type starredEntity struct {
+	*Entity
+	Starred bool `json:"starred"`
+}
+
+// userStars is the stars of the user the identity token says, none (but not
+// nil, as asked) for a call without a user, a guest or a service account. A
+// token that cannot be checked has none too: stars only order an answer,
+// which is the user's whoever they are.
+func (s *server) userStars(ctx context.Context, token string) []string {
+	user, _ := s.starrer(ctx, token)
+	if stars := s.stars.list(user); stars != nil {
+		return stars
+	}
+	return []string{}
 }
 
 // whoOrFail is who, answering the request with why not when it cannot.

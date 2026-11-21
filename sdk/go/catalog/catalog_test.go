@@ -237,14 +237,14 @@ func TestQueryEntities(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 	c := &Client{Core: srv.URL, Token: "tok"}
-	page, err := c.QueryEntities(t.Context(), "id-token", Select{Selector: entitymatch.Match{Kinds: []string{"group"}, Tiers: []string{"production"}}, Q: "ops", Limit: 5, Cursor: "c1"})
+	page, err := c.QueryEntities(t.Context(), "id-token", Select{Selector: entitymatch.Match{Kinds: []string{"group"}, Tiers: []string{"production"}}, Q: "ops", Limit: 5, Cursor: "c1", Starred: true})
 	if err != nil || len(page.Items) != 1 || page.NextCursor != "c2" || !page.Complete {
 		t.Fatalf("%+v %v", page, err)
 	}
 	if who != "id-token" || method != http.MethodPost {
 		t.Errorf("%s as %q: as the person", method, who)
 	}
-	if b, _ := json.Marshal(got); string(b) != `{"cursor":"c1","limit":5,"q":"ops","selector":{"kinds":["group"],"tiers":["production"]}}` {
+	if b, _ := json.Marshal(got); string(b) != `{"cursor":"c1","limit":5,"q":"ops","selector":{"kinds":["group"],"tiers":["production"]},"starred":true}` {
 		t.Errorf("body %s", b)
 	}
 	// Nothing but the selector is sent when the rest is not given.

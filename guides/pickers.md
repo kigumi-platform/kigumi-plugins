@@ -60,6 +60,19 @@ Values the page sets, with `value` or the input's own `value`, are named through
 
 The element also offers recents: the values the user picked before from this picker with these parameters, which the browser keeps per user (at most 8, values only) and names again through `lookup`, so one never shows a row the user may no longer pick: a recent that is missing, or not offered or allowed here now, is left out. They are kept only when the user is known and storage is not blocked.
 
+### Starred
+
+Rows a provider marks `starred` come first, under Starred, then the recents, then the rest; a value is listed once, so a starred one is never also a recent or in its group. The catalog's `entity` picker marks the user's [starred entities](../catalog/README.md#starred-entities), which they star on an entity's page: with nothing typed the first ten its parameters take, with text every starred match, before the better matches of the rest. The workflows plugin's field picker asks the catalog for them too (`queryEntities` with `starred`), so a Workflow's entity fields have them. Stars are kept on the server, per user; one of an entity the user may no longer read is shown nowhere.
+
+### Preview
+
+The marked row's `detail`, `disabled` reason and `href` show in a card under the list. The same card shows wherever a page shows an entity ref in a [`<kigumi-entity-ref>`](../ui-shell/docs/plugin-pages.md#kigumi-entity-ref), on hover or focus, from the catalog's `lookup` as the user, so it shows only what they may read:
+
+<!-- test: ui-shell -->
+```html
+<kigumi-entity-ref ref="component:default/payments"><a href="/catalog/component/default/payments">payments</a></kigumi-entity-ref>
+```
+
 ### Create new
 
 A provider may list a `createHref` for a picker (a path or an http(s) URL). The element then ends the suggestions with a "Create new..." link, opened in a new tab, when nothing is suggested or nothing suggested is what was typed. It is no option: the arrow keys skip it, `Tab` reaches it. The catalog's `entity` picker has one when `pickerCreateHref` is configured.
@@ -300,7 +313,7 @@ A provider is a plugin that provides `picker.v1` and serves its three operations
 | `GET /pickers/{id}?q=&limit=&cursor=` | At most `limit` suggestions (10 by default, at most 50) matching `q`, best first, as `{items: [...], nextCursor?}`. An empty `q` asks for the first suggestions. With more matches, answer a `nextCursor` of your own, which the caller sends back as `cursor` with the same `q` and parameters. |
 | `GET /pickers/{id}/values?value=...` | Optional. For each of 1 to 50 values, in order, what suggest would show for it, or `{value, missing: true}`. Without it (`404`) callers show raw values. |
 
-A suggestion has a `value` (what the field takes) and a `label`, and may have a `description`, a `group` to list it under, `badges` (a `label` and a `tone`, always text), `detail` rows for the preview, an `href`, a `disabled` reason (it is still listed, so the user sees why it cannot be picked), a `problems` count and `limited` (the user may only find it, not read it, so the row has only what finding shows; the element says "Limited"). The contract has the limits.
+A suggestion has a `value` (what the field takes) and a `label`, and may have a `description`, a `group` to list it under, `badges` (a `label` and a `tone`, always text), `detail` rows for the preview, an `href`, a `disabled` reason (it is still listed, so the user sees why it cannot be picked), a `problems` count `limited` (the user may only find it, not read it, so the row has only what finding shows; the element says "Limited") and `starred` (the user starred it; list those first). The contract has the limits.
 
 <!-- test: sdk/go/picker suggest -->
 ```json

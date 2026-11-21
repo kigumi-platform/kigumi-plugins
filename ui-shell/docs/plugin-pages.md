@@ -93,8 +93,9 @@ The value is only what the user chose: **the server that takes it checks every v
 
 ### What the user gets
 
-- Suggestions open when the box gets the focus, with nothing typed: the ones the user chose before, then the picker's first suggestions. They update as one types (after a short pause) and are listed under the `group` they name, with the typed words marked.
-- A suggestion may carry badges (always text, with a tone), a count of problems, and facts and a link that show in a card below the list for the marked one. One that has a `disabled` reason is listed, with the reason, and cannot be picked; a value kept in the box that `lookup` marks `disabled` shows as not allowed, with the reason on hover. One marked `limited`, which the user may only find, not read, is tagged "Limited" as a row, in its card, as a chip and as a kept value's label, and may be picked. A group that names a built-in kind (User, Group, Component, System and so on) gets that kind's icon.
+- Suggestions open when the box gets the focus, with nothing typed: the user's starred ones, then the ones the user chose before, then the picker's first suggestions. They update as one types (after a short pause) and are listed under the `group` they name, with the typed words marked.
+- Rows a provider marks `starred` (the catalog's entity picker marks the user's [starred entities](../../catalog/README.md#starred-entities), and lists them first) come first, under Starred, in the order the provider gave them; a value among them is not listed again, under Recent or its group.
+- A suggestion may carry badges (always text, with a tone), a count of problems, and facts and a link that show in a card below the list for the marked one: the same card as [`<kigumi-entity-ref>`](#kigumi-entity-ref)'s. One that has a `disabled` reason is listed, with the reason, and cannot be picked; a value kept in the box that `lookup` marks `disabled` shows as not allowed, with the reason on hover. One marked `limited`, which the user may only find, not read, is tagged "Limited" as a row, in its card, as a chip and as a kept value's label, and may be picked. A group that names a built-in kind (User, Group, Component, System and so on) gets that kind's icon.
 - When the picker has more, the last row is "Load more".
 - With `multiple` the chosen values are chips. `Backspace` in an empty box removes the last; `←` from an empty box goes to the chips, `←` and `→` move between them, `Delete` removes the one with the focus, and each has a button to remove it. Picking leaves the list open and offers the rest; a value removed is offered again.
 - `↑` and `↓` mark a suggestion, `Enter` picks it (and does not submit the form), `Escape` closes the list. The control is a combobox in the ARIA authoring practices' sense, and says how many suggestions there are, and what was added or removed, in a live region.
@@ -147,6 +148,23 @@ An extension of the [catalog's entity pages](../../catalog/docs/entity-pages.md)
 
 Any plugin can add pickers by providing [`picker.v1`](../../../kigumi/spec/capabilities/picker.v1/openapi.yml), such as `github/repos` for a plugin named `github`: list them, answer `suggest` (empty `q` for the first suggestions, `nextCursor` to page) and, if you can, `lookup` so stored values show with their labels. Answer only what the calling user may see, and give each suggestion the `group`, `badges`, `detail`, `href` and `disabled` that help the user choose. The element then works with it as `source="github/repos"`, or under a `name` the operator maps to it. Nothing else is needed on the page.
 
+## `<kigumi-entity-ref>`
+
+`picker.js` also defines `<kigumi-entity-ref>`, which shows a card about the entity it names, the picker's preview card, wherever a page shows an entity ref: the catalog's Related card and dependencies, the workflows plugin's runs. Wrap the ref as the page shows it, a link or text:
+
+```html
+<kigumi-entity-ref ref="component:default/payments"><a href="/catalog/component/default/payments">payments</a></kigumi-entity-ref>
+```
+
+| Attribute | Meaning |
+|---|---|
+| `ref` | The entity's ref in full, `kind:namespace/name` |
+| `source` | The [`picker.v1`](../../../kigumi/spec/capabilities/picker.v1/openapi.yml) picker that names it, `<plugin>/<id>`; default `catalog/entity`, the catalog's entity picker (set it when the catalog plugin has another name) |
+
+- The card shows when the pointer rests on the element, or at once when the focus is in it (on the link it wraps), and hides when both leave or on `Escape`; the pointer can move onto it. It is a tooltip (`role="tooltip"`) that the focused link is described by. It has the entity's name, ref, badges (kind, tier, lifecycle) and facts (owner, system, environment, description), and an Open link when the element wraps no link.
+- What it shows is the picker's `lookup` for the ref, asked as the user when first wanted and kept for the page, so it shows only what the user may read. For an entity they may not read, one that is gone, or no answer, there is no card and no error: the page's content is all there is.
+- In a sandboxed extension's `kit` mode the page draws the element as its own, so the card works there and the extension sees nothing of it.
+
 ## Events
 
 The events kigumi's pages fire for plugin code, all as `CustomEvent`s with their data in `detail`. A test in ui-shell fails when a page fires a `kigumi:` event this table does not have.
@@ -198,6 +216,7 @@ Pages may also use these, which are not nav icons, as `<svg><use href="/_kigumi/
 | ![link](icons/link.svg) | `link` | A link |
 | ![external](icons/external.svg) | `external` | Opens outside, in a new tab |
 | ![edit](icons/edit.svg) | `edit` | Edit |
+| ![star](icons/star.svg) | `star` | Star, or starred |
 
 The icons are [Lucide](https://lucide.dev)'s, under the ISC licence, in `web/LICENSE-icons`.
 <!-- /icons -->

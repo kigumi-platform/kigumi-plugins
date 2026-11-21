@@ -6,7 +6,7 @@ The software catalog for [kigumi](https://kigumi.sadman.xyz/kigumi): every servi
 
 - **One catalog from many sources:** git repositories, directories and more, merged into one. Entities can refer to each other across sources.
 - **Backstage compatible:** `catalog-info.yaml` files work as they are.
-- **Find anything:** search and filter by kind, type, owner, lifecycle, tag and namespace.
+- **Find anything:** search and filter by kind, type, owner, lifecycle, tag, namespace and your stars.
 - **Relations graph:** explore what an entity owns, depends on and belongs to.
 - **Extensible entity pages:** other plugins add tabs and cards, such as API docs or workflow runs.
 - **Layouts and tones:** arrange pages per kind or team, and colour production apart from dev.
@@ -14,6 +14,7 @@ The software catalog for [kigumi](https://kigumi.sadman.xyz/kigumi): every servi
 - **Problems page:** invalid YAML, broken references and unreachable sources, with file and line, and the rules of the plugins that own each kind (`entity-validator.v1`), such as a notification policy routing to another team's webhook.
 - **Sign-in from the catalog:** groups and profiles can come from catalog `User` and `Group` entities.
 - **Entity picker:** forms anywhere suggest entities as you type, best first, through `picker.v1`; any [entity selector](../../kigumi/docs/catalog-entities.md#entity-selectors) narrows it.
+- **Starred entities:** star what you use, and find it first in every picker and under the list's Starred filter.
 
 ## Quick start
 
@@ -151,6 +152,17 @@ With `pickerCreateHref` set, the `entity` picker lists it as `createHref`, and t
 <kigumi-picker source="catalog/entity" kind="group" relation="hasMember:me"><input name="team"></kigumi-picker>
 ```
 
+## Starred entities
+
+A signed-in user stars an entity with the Star button beside its title on its page (pressed, it reads Starred; again unstars). Their starred entities then come first:
+
+- in the [entity picker](#entity-picker) and every picker that asks `catalog.v1` for them (the workflows plugin's field picker does): with nothing typed the first ten the picker's selector takes, in the catalog's order, under a Starred heading; with text every starred match, before the better matches of the rest. A row is never listed twice;
+- on the entity list, under its Starred filter (`?starred=true`), beside the others, which counts them as it counts the rest. It shows only for a user who has starred something they may read.
+
+Stars are per user, kept by this plugin in its data directory (`KIGUMI_DATA_DIR`, which core sets for a managed plugin: `<dataDir>/<plugin>/stars.json`), at most 200 each. Guests and service accounts have none. Starring needs read access to the entity. A star is kept when the entity goes, or the user may no longer read it, and is then left out of every answer, and out of every count and order, as if it were never made; it shows again when the entity and the access are back. The 200 count it, so unstarring is always possible. One replica keeps the stars: several need a shared store. Without a data directory nobody can star. The [Catalog reference](docs/reference.md#stars-api) has the API.
+
+Wherever the catalog's pages show an entity ref, in the Related card and as who created the entity with which Workflow, it is a [`<kigumi-entity-ref>`](../ui-shell/docs/plugin-pages.md#kigumi-entity-ref): pointing at it or tabbing to it shows a card of what the user may read of the entity, the picker's own preview card.
+
 ## Permissions
 
 With [permission-rbac](../permission-rbac/README.md) or another permission plugin installed:
@@ -170,7 +182,7 @@ Without a permission plugin, everyone signed in sees everything.
 | `refresh` | `10s` | How often to check sources for changes |
 | `extraKindSchemas` | `[]` | Schemas of kinds that are not built in, each a group's, such as `[./kigumi-plugins/permission-rbac/schemas]` for `Role`, `RoleBinding` and `Policy` in `rbac.kigumi`: files, or directories of `*.yaml`, `*.yml` and `*.json` files, relative to kigumi's working directory. Their kinds load, their ref fields make relations as a built-in kind's do, and the check operation checks their entities against them. Every kind that is not built in needs one. See [other kinds](../../kigumi/docs/catalog-entities.md#other-kinds) |
 | `pickerCreateHref` | unset | Where the [entity picker](#entity-picker)'s "Create new" link goes: a path such as `/catalog/new`, or an http(s) URL, offered after the suggestions when nothing it suggests is what was typed. The catalog has no page that creates entities, so it names yours, such as a [Workflow](../workflows/README.md)'s page; unset, no link |
-| `entityList.defaults` | `{}` | The entity list's filters when it opens, by filter: `kind`, `type`, `owner`, `lifecycle`, `tag`, `namespace`. For example `{kind: Component}`. A default that matches nothing the user may read falls back to All |
+| `entityList.defaults` | `{}` | The entity list's filters when it opens, by filter: `kind`, `type`, `owner`, `lifecycle`, `tag`, `namespace`, `starred` (any value: the user's [starred entities](#starred-entities)). For example `{kind: Component}`. A default that matches nothing the user may read falls back to All |
 | `entityPage.empty` | `hide` | Whether a plugin's tab or card that has nothing for the entity shows: `hide` or `show`. Layouts and their entries can set their own. See [Empty tabs and cards](docs/entity-pages.md#empty-tabs-and-cards) |
 | `entityPage.layouts` | `[]` | How entity pages arrange tabs and cards. See [Entity pages](docs/entity-pages.md) |
 | `entityPage.tones` | `[]` | How entity pages are coloured. See [Entity pages](docs/entity-pages.md#entity-tones) |

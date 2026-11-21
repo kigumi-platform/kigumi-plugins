@@ -16,7 +16,12 @@ var listParams = []struct{ name, label string }{
 	{"lifecycle", "Lifecycle"},
 	{"tag", "Tag"},
 	{"namespace", "Namespace"},
+	{"starred", "Starred"},
 }
+
+// starredOn is the Starred filter's one value: only the user's starred
+// entities. Any other non-empty value is read as it.
+const starredOn = "true"
 
 // entityListSchema is the config's entityList in the manifest's
 // configSchema: a default per list filter.
@@ -43,7 +48,7 @@ var entityListSchema = func() map[string]any {
 func checkListDefaults(d map[string]string) error {
 	for name, v := range d {
 		if !slices.ContainsFunc(listParams, func(p struct{ name, label string }) bool { return p.name == name }) {
-			return fmt.Errorf("entityList.defaults: %q is not a list filter (want kind, type, owner, lifecycle, tag or namespace)", name)
+			return fmt.Errorf("entityList.defaults: %q is not a list filter (want kind, type, owner, lifecycle, tag, namespace or starred)", name)
 		}
 		if strings.TrimSpace(v) == "" {
 			return fmt.Errorf("entityList.defaults.%s: empty; leave it out for All", name)
@@ -84,8 +89,11 @@ func listFilter(q url.Values, defaults map[string]string) (f map[string]string, 
 		if v == "" {
 			continue
 		}
-		if p.name == "namespace" {
+		switch p.name {
+		case "namespace":
 			v = strings.ToLower(v)
+		case "starred":
+			v = starredOn
 		}
 		f[p.name] = v
 	}
@@ -179,8 +187,9 @@ func (t *tally) options(selected string) []filterOption {
 // falls back to All: it is removed from f, so the list is not filtered by it
 // either. The kind is settled first, since it narrows the other dropdowns.
 // found, the entities the user may only find, count only in what finds them:
-// kind, namespace and owner.
-func listFilters(x *index, rs *readSet, readable, found []*Entity, f map[string]string, defaulted map[string]bool) []filterSelect {
+// kind, namespace and owner. starred are the user's stars, by ref; Starred
+// counts those they may read, and is left out when there are none.
+func listFilters(x *index, rs *readSet, readable, found []*Entity, starred map[string]bool, f map[string]string, defaulted map[string]bool) []filterSelect {
 	kind := x.filterKind(f["kind"])
 	ofKind := func(e *Entity) bool { return e.KindRef() == kind }
 	if defaulted["kind"] && !slices.ContainsFunc(readable, ofKind) && !slices.ContainsFunc(found, ofKind) {
@@ -189,9 +198,10 @@ func listFilters(x *index, rs *readSet, readable, found []*Entity, f map[string]
 	}
 	tallies := map[string]*tally{
 		"kind": newTally(true), "type": newTally(true), "owner": newTally(false),
-		"lifecycle": newTally(true), "tag": newTally(false), "namespace": newTally(false),
+		"lifecycle": newTally(true), "tag": newTally(false), "namespace": newTally(false), "starred": newTally(false),
 	}
 	tallies["kind"].labels = x.kindLabel
+	tallies["starred"].labels = func(string) string { return "Starred" }
 	tallies["owner"].labels = func(ref string) string {
 		if t := x.get(ref); t != nil && rs.can(t) && t.Metadata.Title != "" {
 			return t.Metadata.Title
@@ -208,6 +218,9 @@ func listFilters(x *index, rs *readSet, readable, found []*Entity, f map[string]
 		tallies["type"].add(specString(e, "type"))
 		tallies["lifecycle"].add(specString(e, "lifecycle"))
 		tallies["namespace"].add(e.Metadata.Namespace)
+		if starred[e.key()] {
+			tallies["starred"].add(starredOn)
+		}
 		var tags []string
 		for _, tag := range e.Metadata.Tags {
 			if !slices.Contains(tags, tag) {

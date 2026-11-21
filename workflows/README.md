@@ -111,7 +111,9 @@ plugin's name, then `field`). Its parameters:
 `suggest` asks the catalog (`queryEntities`) as the user with the field's
 selector, so the catalog applies all of it, `tiers`, `problems`, `me` and
 `my-groups` included, and ranks the search, pages with its cursor and
-answers only what the user may read. Each row is the entity's name, its ref,
+answers only what the user may read. It asks for the user's
+[starred entities](../catalog/README.md#starred-entities) first (`starred`),
+which the rows mark `starred`, so the form lists them under Starred. Each row is the entity's name, its ref,
 its kind as the group, its lifecycle as a badge, and its owner, system,
 environment and description as the preview. The catalog's answer has no
 tier or problem counts, so the rows show none. `lookup` names the values
@@ -256,7 +258,7 @@ config:
     match: {kinds: [component, workflow], not: [{types: [library]}]}
 ```
 
-By default the card and tab are on components and workflows. As with the catalog's [`empty`](../catalog/docs/entity-pages.md#empty-tabs-and-cards), they show only on entities some engine has runs of. A run opens in a dialog over the tab, at `#run=<engine>/<run id>`; starting a workflow from its form links there when the engine says how, rather than to the engine.
+By default the card and tab are on components and workflows. As with the catalog's [`empty`](../catalog/docs/entity-pages.md#empty-tabs-and-cards), they show only on entities some engine has runs of. A run opens in a dialog over the tab, at `#run=<engine>/<run id>`; starting a workflow from its form links there when the engine says how, rather than to the engine. There, who started it, the Workflow and each parameter that holds entity refs link to their catalog pages as [`<kigumi-entity-ref>`](../ui-shell/docs/plugin-pages.md#kigumi-entity-ref)s, which preview the entity on hover or focus with what the user may read.
 
 ## Checks
 

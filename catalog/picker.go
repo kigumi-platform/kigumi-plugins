@@ -185,8 +185,9 @@ func (s *server) useReasons(ctx context.Context, identity, requires string, es [
 }
 
 // handleSuggest serves picker.v1 suggestions: entities matching q and the
-// picker's parameters that the user may read, best first, a page at a time;
-// with view=discover, also those they may only find, as limited rows.
+// picker's parameters that the user may read, best first, a page at a time,
+// the user's starred ones first (see search); with view=discover, also those
+// they may only find, as limited rows.
 func (s *server) handleSuggest(w http.ResponseWriter, r *http.Request) {
 	if r.PathValue("id") != entityPicker {
 		writeError(w, http.StatusNotFound, "picker_not_found", "no picker "+strconv.Quote(r.PathValue("id")))
@@ -224,7 +225,7 @@ func (s *server) handleSuggest(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	page, next, err := s.search(r.Context(), token, x, m, who, req.Q, req.Limit, req.Cursor, discover)
+	page, next, err := s.search(r.Context(), token, x, m, who, req.Q, req.Limit, req.Cursor, discover, s.userStars(r.Context(), token))
 	switch {
 	case errors.Is(err, errBadCursor):
 		writeError(w, http.StatusBadRequest, "bad_param", err.Error())
@@ -342,7 +343,7 @@ func (s *server) handleLookup(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case e != nil && rs.limited(e):
 			// Named as finding shows it; offered only as suggest finds it.
-			items[i] = limitedSuggestion(x, found{e, rs}, prefix)
+			items[i] = limitedSuggestion(x, found{e: e, rs: rs}, prefix)
 			if !finds || !x.offers(rm, who, e, rs, counts) {
 				items[i]["disabled"] = picker.NotOffered
 			}
@@ -351,7 +352,7 @@ func (s *server) handleLookup(w http.ResponseWriter, r *http.Request) {
 			items[i] = map[string]any{"value": values[i], "missing": true}
 			continue
 		}
-		items[i] = suggestion(x, found{e, rs}, prefix, counts)
+		items[i] = suggestion(x, found{e: e, rs: rs}, prefix, counts)
 		if !x.offers(rm, who, e, rs, counts) {
 			items[i]["disabled"] = picker.NotOffered
 			continue
@@ -370,7 +371,8 @@ func (s *server) handleLookup(w http.ResponseWriter, r *http.Request) {
 // profile's display name, title or name, with its kind as the group, its
 // tier and lifecycle as badges (the tier named as one, so the two never
 // read alike), what it is related to as
-// detail, where its page is, and how many errors it has. Of what it is
+// detail, where its page is, how many errors it has, and whether it is
+// listed first as starred. Of what it is
 // related to, only what the user may read is named.
 func suggestion(x *index, f found, prefix string, counts problemCounts) map[string]any {
 	e := f.e
@@ -429,6 +431,9 @@ func suggestion(x *index, f found, prefix string, counts problemCounts) map[stri
 	}
 	if n := counts[e.key()][1]; n > 0 {
 		out["problems"] = n
+	}
+	if f.starred {
+		out["starred"] = true
 	}
 	return out
 }

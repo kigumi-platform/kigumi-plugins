@@ -911,6 +911,40 @@ kigumi-picker[multiple] {
   overflow-wrap: anywhere;
 }
 
+.k-picker-preview-title,
+.k-picker-preview > .k-picker-ref {
+  display: block;
+}
+
+.k-picker-preview-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  margin-top: 0.3rem;
+}
+
+/* The preview card of <kigumi-entity-ref>: the picker's preview, on its
+   own over the page, under the ref (placed by the element). */
+.k-entity-card {
+  position: fixed;
+  inset: auto;
+  z-index: 30;
+  width: max-content;
+  max-width: min(22rem, calc(100vw - 8px));
+  margin: 0;
+  color: var(--k-fg);
+  text-align: left;
+  white-space: normal;
+  background: var(--k-surface);
+  border: 1px solid var(--k-line);
+  border-radius: var(--k-radius);
+  box-shadow: 0 10px 28px -10px rgb(0 0 0 / 0.3);
+}
+
+.k-entity-card[hidden] {
+  display: none;
+}
+
 /* A modal dialog: <dialog class="k-dialog"><header><h2>…</h2></header>
    <p>…</p><footer><button>…</button></footer></dialog>, opened with
    showModal(). The shell's confirm() draws one. */

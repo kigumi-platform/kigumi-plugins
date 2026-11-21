@@ -91,6 +91,10 @@ type server struct {
 	verifierName string
 	counts       atomic.Pointer[countsCache] // problems per entity (see query.go)
 
+	// stars are the users' starred entities (see stars.go); nil without a
+	// data directory, when nobody has any.
+	stars *starStore
+
 	extensions extensionCache // catalog-entity-ui.v1 answers (see extensions.go)
 	presence   presenceCache  // catalog-entity-ui.v1 presence answers (see presence.go)
 
@@ -148,11 +152,14 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnauthorized, "unauthorized", "missing or invalid plugin token")
 		return
 	}
-	if strings.HasPrefix(r.URL.Path, "/_kigumi/") {
+	switch {
+	case strings.HasPrefix(r.URL.Path, "/_kigumi/"):
 		s.api.ServeHTTP(w, r)
-		return
+	case strings.HasPrefix(r.URL.Path, "/api/"):
+		s.serveAPI(w, r)
+	default:
+		s.serveUI(w, r)
 	}
-	s.serveUI(w, r)
 }
 
 func (s *server) tokenOK(r *http.Request) bool {
@@ -360,7 +367,8 @@ func (s *server) manifest() map[string]any {
 			{"name": permEntityDiscover, "description": "Find a catalog entity without reading it: see in lists, on its page and in pickers that ask for it only that it exists, its title and its owner", "resource": "catalog-entity"},
 			{"name": permProblemsRead, "description": "Read the catalog's problems: entities that failed to load"},
 		},
-		"ui": map[string]any{"entry": "/", "nav": map[string]any{"label": "Catalog", "icon": "list", "order": 10}},
+		"ui":  map[string]any{"entry": "/", "nav": map[string]any{"label": "Catalog", "icon": "list", "order": 10}},
+		"api": map[string]any{"openapi": "/openapi.yml"},
 		"configSchema": map[string]any{
 			"type":                 "object",
 			"additionalProperties": false,

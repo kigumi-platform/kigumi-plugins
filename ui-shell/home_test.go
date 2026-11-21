@@ -222,7 +222,7 @@ var knownIcons = spec.Icons
 
 // pageIcons are in the sprite for pages to use, as in
 // <svg><use href="/_kigumi/ui/icons.svg#i-more"/></svg>, but are not nav icons.
-var pageIcons = []string{"more", "braces", "copy", "check", "download", "link", "external", "edit"}
+var pageIcons = []string{"more", "braces", "copy", "check", "download", "link", "external", "edit", "star"}
 
 func TestSessionsPage(t *testing.T) {
 	s := newTestServer(t)

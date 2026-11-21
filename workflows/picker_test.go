@@ -76,10 +76,12 @@ func TestFieldPickerListing(t *testing.T) {
 }
 
 // Suggestions are the catalog's answer to the field's own selector, for the
-// user, with q, the limit and the cursor handed on.
+// user, with q, the limit and the cursor handed on, and their starred
+// entities first, marked as the catalog marks them.
 func TestFieldPickerSuggest(t *testing.T) {
 	wd := pickerWorld(t)
-	wd.queryAns = `{"items": [` + wd.entities["group/default/admins"] + `, ` + wd.entities["webhook.notify.kigumi/default/ops"] + `], "nextCursor": "c2", "complete": true}`
+	starred := `{"starred": true, ` + strings.TrimPrefix(strings.TrimSpace(wd.entities["webhook.notify.kigumi/default/ops"]), "{")
+	wd.queryAns = `{"items": [` + wd.entities["group/default/admins"] + `, ` + starred + `], "nextCursor": "c2", "complete": true}`
 	rec := askPicker(wd, "/field", url.Values{"workflow": {"workflow:default/new-service"}, "field": {"TEAM"}, "q": {"adm"}, "limit": {"5"}, "cursor": {"c1"}, "target": {"component:default/receipts"}})
 	if rec.Code != 200 {
 		t.Fatalf("%d %s", rec.Code, rec.Body)
@@ -87,7 +89,7 @@ func TestFieldPickerSuggest(t *testing.T) {
 	if len(wd.queried) != 1 {
 		t.Fatalf("queried %v", wd.queried)
 	}
-	want := `{"cursor":"c1","limit":5,"q":"adm","selector":{"kinds":["group"],"not":[{"names":["legacy-*"]}],"problems":"no-errors","relations":[{"targets":["me"],"type":"hasMember"}],"tiers":["production"]}}`
+	want := `{"cursor":"c1","limit":5,"q":"adm","selector":{"kinds":["group"],"not":[{"names":["legacy-*"]}],"problems":"no-errors","relations":[{"targets":["me"],"type":"hasMember"}],"tiers":["production"]},"starred":true}`
 	if got, _ := json.Marshal(wd.queried[0]); string(got) != want {
 		t.Errorf("the catalog was asked\n%s\nwant the field's selector, as written:\n%s", got, want)
 	}
@@ -99,7 +101,7 @@ func TestFieldPickerSuggest(t *testing.T) {
 	if want := `{"badges":[{"label":"production","tone":"ok"}],"description":"group:default/admins","detail":[{"label":"Owner","value":"group:default/platform"},{"label":"System","value":"system:default/core"},{"label":"Description","value":"Who runs it"}],"group":"Group","label":"Admins","value":"group:default/admins"}`; string(a) != want {
 		t.Errorf("row %s\nwant %s", a, want)
 	}
-	if items[1]["value"] != "webhook.notify.kigumi:default/ops" || items[1]["label"] != "Ops hook" || items[1]["group"] != "Webhook (notify.kigumi)" {
+	if items[1]["value"] != "webhook.notify.kigumi:default/ops" || items[1]["label"] != "Ops hook" || items[1]["group"] != "Webhook (notify.kigumi)" || items[1]["starred"] != true {
 		t.Errorf("row %v", items[1])
 	}
 	var all struct{ NextCursor string }
@@ -112,7 +114,7 @@ func TestFieldPickerSuggest(t *testing.T) {
 	// field asked for is the one whose selector is used.
 	wd.queried, wd.queryAns = nil, `{"items": [], "complete": true}`
 	rec = askPicker(wd, "/field", url.Values{"workflow": {"workflow:default/new-service"}, "field": {"ENV"}})
-	if got, _ := json.Marshal(wd.queried[0]); rec.Code != 200 || string(got) != `{"limit":10,"selector":{"kinds":["environment"]}}` {
+	if got, _ := json.Marshal(wd.queried[0]); rec.Code != 200 || string(got) != `{"limit":10,"selector":{"kinds":["environment"]},"starred":true}` {
 		t.Errorf("%d %s: %s", rec.Code, rec.Body, got)
 	}
 }
@@ -216,10 +218,11 @@ func TestFieldPickerNeverDiscovers(t *testing.T) {
 			}
 		}
 	}
+	// starred only orders what the user may read; it widens nothing.
 	askPicker(wd, "/field", url.Values{"workflow": {"workflow:default/new-service"}, "field": {"TEAM"}, "q": {"a"}, "cursor": {"c"}})
 	for _, body := range wd.queried {
 		for k := range body {
-			if !slices.Contains([]string{"selector", "q", "limit", "cursor"}, k) {
+			if !slices.Contains([]string{"selector", "q", "limit", "cursor", "starred"}, k) {
 				t.Errorf("the catalog was asked %s: %v", k, body)
 			}
 		}
@@ -228,7 +231,7 @@ func TestFieldPickerNeverDiscovers(t *testing.T) {
 	for f := range reflect.TypeFor[catalog.Select]().Fields() {
 		fields = append(fields, f.Name)
 	}
-	if !slices.Equal(fields, []string{"Selector", "Q", "Limit", "Cursor"}) {
+	if !slices.Equal(fields, []string{"Selector", "Q", "Limit", "Cursor", "Starred"}) {
 		t.Errorf("catalog.Select has %v: a field the picker could hand on, such as a view, needs this test's thought", fields)
 	}
 }

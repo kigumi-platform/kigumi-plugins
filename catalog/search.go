@@ -321,13 +321,17 @@ type cursor struct {
 var errBadCursor = errors.New("not a cursor of this search: ask for the first page again")
 
 // bind is what a cursor is bound to: the selector, as it is written
-// (canonically), the words of the search text, and whether the search lists
-// entities the user may only find, which ranks them otherwise.
-func bind(m entitymatch.Match, words []string, found bool) string {
+// (canonically), the words of the search text, whether the search lists
+// entities the user may only find, which ranks them otherwise, and, when
+// starred entities were asked to come first, the refs of those that do.
+func bind(m entitymatch.Match, words []string, found bool, first []string, starred bool) string {
 	b, _ := json.Marshal(m)
 	b = append(b, "\x00"+strings.Join(words, " ")...)
 	if found {
 		b = append(b, "\x00found"...)
+	}
+	if starred {
+		b = append(b, "\x00starred\x00"+strings.Join(first, " ")...)
 	}
 	sum := sha256.Sum256(b)
 	return hex.EncodeToString(sum[:12])

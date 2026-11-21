@@ -1,0 +1,117 @@
+openapi: 3.1.0
+info:
+  title: catalog
+  version: 0.1.0
+  description: >
+    The plugin's own API, under `/api<mount>` (`/api/catalog` by default),
+    which its pages call: the caller's starred entities. Only signed-in
+    people star; guests and service accounts have none. A star is kept
+    while the entity is gone or the caller may not read it, and is then
+    left out of every answer, so no answer tells an entity the caller may
+    not read from one that is not there; it shows again when they may.
+    Calls that change something must come from this site's own pages
+    (`Sec-Fetch-Site` or `Origin`) or from outside a browser.
+paths:
+  /stars:
+    get:
+      operationId: listStars
+      summary: Your starred entities
+      description: >
+        The entities the caller starred that they may read now, the latest
+        starred first. Empty for guests, service accounts and calls without
+        a user.
+      responses:
+        "200":
+          description: The starred entities.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    maxItems: 200
+                    items: { $ref: "#/components/schemas/Star" }
+        "401": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+  /stars/{kind}/{namespace}/{name}:
+    parameters:
+      - { name: kind, in: path, required: true, description: The kind ref, such as component or policy.rbac.kigumi., schema: { type: string, examples: [component] } }
+      - { name: namespace, in: path, required: true, schema: { type: string, examples: [default] } }
+      - { name: name, in: path, required: true, schema: { type: string, examples: [payments] } }
+    put:
+      operationId: star
+      summary: Star an entity
+      description: >
+        Stars the entity for the caller, who must be able to read it: one
+        they may not read is not found, as one that is not there. Starring
+        one starred already changes nothing. At most 200 per person,
+        counting the stars of entities they cannot see now (too_many_stars).
+      responses:
+        "204": { description: Starred. }
+        "401": { $ref: "#/components/responses/Error" }
+        "403":
+          description: A guest, a service account or a call without a user, or a change not from this site's pages (forbidden).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "404":
+          description: No such entity, or not one the caller may read (entity_not_found).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "409":
+          description: The caller has 200 stars already (too_many_stars).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "500": { $ref: "#/components/responses/Error" }
+        "503":
+          description: >
+            Not ready yet (not_configured), permissions or the caller cannot be
+            checked (permission_unavailable, identity_unavailable), no such
+            entity yet while the catalog has not read every source
+            (not_complete, with Retry-After), or the catalog keeps no stars,
+            having no data directory (stars_unavailable).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+    delete:
+      operationId: unstar
+      summary: Unstar an entity
+      description: Removes the caller's star, whether or not they may read the entity now or it exists; one not starred changes nothing.
+      responses:
+        "204": { description: Not starred. }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "500": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+components:
+  responses:
+    Error:
+      description: An error.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+  schemas:
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code: { type: string, examples: [forbidden, entity_not_found, too_many_stars] }
+            message: { type: string }
+    Star:
+      type: object
+      required: [ref, kind, href]
+      additionalProperties: false
+      properties:
+        ref: { type: string, description: "The entity's full ref, such as component:default/payments." }
+        kind: { type: string, description: The entity's kind as written, such as Component. }
+        title: { type: string }
+        description: { type: string }
+        href: { type: string, description: The entity's page. }

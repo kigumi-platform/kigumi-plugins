@@ -60,3 +60,21 @@ func TestFormUsesPicker(t *testing.T) {
 		t.Error("workflows.css styles chips")
 	}
 }
+
+// The run page shows its entity refs, who started it, the Workflow and the
+// parameters that are refs, as <kigumi-entity-ref>s, the kit's one preview
+// card, linking to their catalog pages.
+func TestRunShowsEntityRefs(t *testing.T) {
+	run := string(assets["run.js"].body)
+	for _, want := range []string{
+		`el("kigumi-entity-ref", null, { ref })`, "k.entityPath(ref)",
+		"entityRef(this.kigumi, r.startedBy)", "entityRef(this.kigumi, r.workflow)", "refs(this.kigumi, v) ?? el(\"pre\", v)",
+	} {
+		if !strings.Contains(run, want) {
+			t.Errorf("run.js has no %s", want)
+		}
+	}
+	if strings.Contains(run, "by ${r.startedBy}") {
+		t.Error("run.js still shows who started a run as text")
+	}
+}
