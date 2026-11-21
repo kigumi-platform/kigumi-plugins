@@ -59,6 +59,7 @@ type calendarEvent struct {
 	Start       string `json:"start"`
 	End         string `json:"end"`
 	Entity      string `json:"entity"`
+	Owner       string `json:"owner"`
 
 	at time.Time // Start, for ordering
 }
@@ -139,7 +140,7 @@ func policyEvents(ps []*policy, scheds map[string]scheduleEntry, from, to time.T
 					continue
 				}
 				for _, sp := range e.s.DaySpans(from, to) {
-					ev := calendarEvent{Layer: layer, Title: title, Description: description, AllDay: sp.AllDay, Entity: p.Group, at: sp.Start}
+					ev := calendarEvent{Layer: layer, Title: title, Description: description, AllDay: sp.AllDay, Entity: p.Group, Owner: p.Group, at: sp.Start}
 					if sp.AllDay {
 						ev.Start, ev.End = sp.Start.Format(time.DateOnly), sp.End.Format(time.DateOnly)
 					} else {

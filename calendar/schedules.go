@@ -126,9 +126,15 @@ func typeTitle(t string) string {
 // (Schedule.DaySpans).
 func scheduleEvents(e *scheduleEntity, sc *schedule.Schedule, layer string, w window) []event {
 	ref, name := e.ref(), e.title()
+	owner := ""
+	for _, r := range e.Relations {
+		if r.Type == "ownedBy" {
+			owner = r.TargetRef
+		}
+	}
 	var out []event
 	for _, sp := range sc.DaySpans(w.from, w.to) {
-		ev := event{Layer: layer, Title: name, AllDay: sp.AllDay, Entity: ref}
+		ev := event{Layer: layer, Title: name, AllDay: sp.AllDay, Entity: ref, Owner: owner}
 		if t := clean(sp.Title, maxTitle); t != "" {
 			ev.Title, ev.Description = t, name
 		}

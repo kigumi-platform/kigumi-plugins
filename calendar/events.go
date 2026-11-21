@@ -52,6 +52,7 @@ type event struct {
 	Start       string `json:"start"`
 	End         string `json:"end"`
 	Entity      string `json:"entity,omitempty"`
+	Owner       string `json:"owner,omitempty"`
 	Link        string `json:"link,omitempty"`
 
 	at time.Time // Start, for ordering
@@ -171,6 +172,9 @@ func (a *answer) check(w window) (dropped []string) {
 		e.Description = clean(e.Description, maxDesc)
 		if len(e.Entity) > maxRef || !entityRefRE.MatchString(e.Entity) {
 			e.Entity = ""
+		}
+		if len(e.Owner) > maxRef || !entityRefRE.MatchString(e.Owner) {
+			e.Owner = ""
 		}
 		if len(e.Link) > maxRef || !linkRE.MatchString(e.Link) {
 			e.Link = ""

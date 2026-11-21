@@ -125,6 +125,44 @@
 .cal-col .cal-ev { position: absolute; flex-direction: column; justify-content: flex-start; align-items: stretch; align-content: flex-start; gap: 0; min-height: 1.15rem; box-sizing: border-box; border-right: 1px solid var(--cal-surface) !important; }
 .cal-now { position: absolute; left: 0; right: 0; height: 2px; background: var(--k-danger, #c62828); pointer-events: none; }
 
+/* Timeline: rows of bars across the days, the row names kept in view as
+   it scrolls sideways. The days' columns lie behind every row. */
+.cal-tl-controls { display: flex; flex-wrap: wrap; gap: .5rem 1rem; align-items: center; justify-content: flex-end; }
+.cal-tl-controls[hidden] { display: none; }
+.cal-tl-controls label { display: inline-flex; gap: .4rem; align-items: center; font-size: .875rem; }
+.cal-select { font: inherit; font-size: .875rem; color: inherit; background: var(--cal-surface); border: 1px solid var(--cal-line); border-radius: var(--cal-radius); padding: .3rem .5rem; }
+.cal-tl { --cal-lane: 1.6rem; --label: 11rem; border: 1px solid var(--cal-line); border-radius: var(--cal-radius); background: var(--cal-surface); overflow-x: auto; }
+.cal-tl-grid { position: relative; min-width: calc(var(--label) + var(--days) * var(--day)); }
+.cal-tl-row { display: flex; position: relative; border-bottom: 1px solid var(--cal-line); }
+.cal-tl-row:last-child { border-bottom: 0; }
+.cal-tl-label { flex: none; width: var(--label); box-sizing: border-box; padding: .35rem .6rem; position: sticky; left: 0; z-index: 2; background: var(--cal-surface); border-right: 1px solid var(--cal-line); font-size: .85rem; display: flex; align-items: flex-start; }
+.cal-tl-head .cal-tl-label { align-items: flex-end; font-size: .75rem; }
+.cal-tl-name { display: flex; gap: .45rem; align-items: center; min-width: 0; overflow-wrap: anywhere; }
+.cal-tl-scale { flex: 1; position: relative; height: 2.6rem; }
+.cal-tl-months, .cal-tl-ticks { position: absolute; left: 0; right: 0; height: 1.3rem; }
+.cal-tl-ticks { top: 1.3rem; }
+.cal-tl-month, .cal-tl-tick { position: absolute; top: 0; overflow: hidden; white-space: nowrap; text-overflow: clip; font-size: .7rem; padding: .15rem .3rem; box-sizing: border-box; }
+.cal-tl-month { font-weight: 600; border-left: 1px solid var(--cal-line); overflow: clip; }
+/* clip, not hidden: hidden would make the band its own scroller, and the
+   name would stick to it rather than to the timeline's box. */
+.cal-tl-month > span { position: sticky; left: calc(var(--label) + .3rem); }
+.cal-tl-tick { color: var(--cal-muted); font-variant-numeric: tabular-nums; }
+.cal-tl-tick.today { color: var(--cal-primary); font-weight: 600; }
+.cal-tl-cols { position: absolute; top: 0; bottom: 0; left: var(--label); right: 0; display: grid; grid-template-columns: repeat(var(--days), minmax(0, 1fr)); pointer-events: none; }
+.cal-tl-day { border-left: 1px solid color-mix(in oklab, var(--cal-line) 60%, transparent); }
+.scale-weeks .cal-tl-day { border-left-color: transparent; }
+.cal-tl-day.first { border-left: 1px solid var(--cal-line); }
+.cal-tl-day.weekend { background: color-mix(in oklab, var(--cal-soft) 70%, transparent); }
+.cal-tl-day.today { background: color-mix(in oklab, var(--cal-primary) 9%, transparent); }
+.cal-tl .cal-now { top: 0; bottom: 0; right: auto; width: 2px; height: auto; }
+.cal-tl-track { flex: 1; position: relative; min-height: calc(var(--lanes, 1) * var(--cal-lane) + .5rem); box-sizing: border-box; }
+.cal-tl-bar { position: absolute; margin-top: .25rem; height: calc(var(--cal-lane) - .25rem); box-sizing: border-box; align-items: center !important; justify-content: flex-start !important; z-index: 1; }
+.cal-tl-bar.cut-start { border-left-style: dashed !important; }
+.cal-tl-bar.cut-end { border-top-right-radius: 0 !important; border-bottom-right-radius: 0 !important; }
+@media (max-width: 36rem) {
+  .cal-tl { --label: 7rem; }
+}
+
 /* Agenda */
 .cal-agenda { display: grid; gap: 1rem; }
 .cal-agenda-day h3 { margin: 0 0 .35rem; font-size: .9rem; }

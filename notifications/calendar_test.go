@@ -44,7 +44,7 @@ func calendarRig(t *testing.T) *rig {
 func eventLines(a calendarAnswer) []string {
 	var out []string
 	for _, e := range a.Events {
-		out = append(out, e.Layer+" "+e.Start+" "+e.End+" "+e.Title+" "+e.Entity)
+		out = append(out, e.Layer+" "+e.Start+" "+e.End+" "+e.Title+" "+e.Entity+" "+e.Owner)
 	}
 	return out
 }
@@ -61,9 +61,9 @@ func TestCalendarEvents(t *testing.T) {
 		t.Errorf("layers %+v", a.Layers)
 	}
 	want := []string{
-		"routes 2027-01-04T18:00:00Z 2027-01-04T23:00:00Z dev: sends to webhook/pager group:default/dev",
-		"mutes 2027-01-09 2027-01-11 dev: notifications muted group:default/dev",
-		"mutes 2027-01-09 2027-01-11 dev: webhook/chat muted group:default/dev",
+		"routes 2027-01-04T18:00:00Z 2027-01-04T23:00:00Z dev: sends to webhook/pager group:default/dev group:default/dev",
+		"mutes 2027-01-09 2027-01-11 dev: notifications muted group:default/dev group:default/dev",
+		"mutes 2027-01-09 2027-01-11 dev: webhook/chat muted group:default/dev group:default/dev",
 	}
 	if got := eventLines(a); !slices.Equal(got, want) {
 		t.Errorf("events\n got %q\nwant %q", got, want)

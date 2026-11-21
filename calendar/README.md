@@ -12,7 +12,8 @@ Shows when things happen, in one calendar: public holidays and business hours fr
 - Each person's choice of layers is kept on the server, so it follows them to another browser.
 - A source that is down, slow or still loading does not hold the calendar up: it says which, and that events may be missing.
 - Each person's answers from each source are kept for a short while, so reloading or paging back asks no source again; requests that ask the same at once share one call.
-- A page with the month, a week with its hours, or the coming 30 days as a list, in the browser's time zone; weeks start on the locale's first day. Keys: `t` today, `j`/`k` next and previous, `m`, `w` and `a` the views. The address keeps the view and date, so it can be shared.
+- A page with the month, a week with its hours, a timeline, or the coming 30 days as a list, in the browser's time zone; weeks start on the locale's first day. Keys: `t` today, `j`/`k` next and previous, `m`, `w`, `l` and `a` the views, `+`/`-` zoom a timeline in and out. The address keeps the view and date, and a timeline's scale and rows, so it can be shared.
+- A timeline, with a row for each layer, each owner (a team) or each entity, and its events as bars across the days, so what overlaps shows at a glance: a release freeze against maintenance windows and holidays, or which teams are frozen when. Overlapping events in a row stack; each row reads as a list for keyboards and screen readers; its Scale (Quarters, Months, Weeks, Days, the default, or Hours) sets how wide a day is, and zooming steps through them (the − and + buttons, `+`/`-`, Ctrl or ⌘ and the wheel, or a pinch, at the pointer), and scrolls sideways without end, loading the days around what is in view, its row names kept in view, opening at now. A bar is as long as its event, at least wide enough to click, so zooming in is how a short one's title gets room; its title stays in it, cut short, whole in its tooltip and details, and Entity rows name each schedule beside its bars.
 - A Calendar tab on groups and schedules, or the entities the admin chooses, with the events about the entity: a group's schedules and the events sources say are about it.
 - It provides `calendar-source.v1` itself, with its schedule layers, so other plugins that read calendar sources get the schedules too.
 
@@ -46,6 +47,8 @@ plugins:
 ## Schedules
 
 The plugin's own layers are named `<this plugin>/<type>`. A schedule's events are its periods and the occurrences of its recurrences, with their titles, and the times its intervals match each day, joined where they touch. All-day periods are dates in the schedule's zone, the end not included; other times have their offset. A schedule the catalog finds wrong is left out; the catalog's Problems page says why.
+
+A schedule's events carry its owner (its `ownedBy` relation), so a timeline can show a row for each team; a provider's events carry theirs as calendar-source.v1's optional `owner`.
 
 With `entity`, a schedule's events show for the schedule itself and for every entity it relates to, such as the group that owns it.
 

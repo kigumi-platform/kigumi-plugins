@@ -156,4 +156,5 @@ components:
         start: { type: string }
         end: { type: string, description: Not included. }
         entity: { type: string, description: The catalog entity it comes from, in full form. }
+        owner: { type: string, description: "Who is responsible for it, in full form, such as group:default/platform." }
         link: { type: string, description: A page about it on this site. }

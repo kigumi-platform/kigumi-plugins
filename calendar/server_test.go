@@ -126,7 +126,7 @@ func TestScheduleEvents(t *testing.T) {
 		t.Errorf("events:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
 	e := a.Events[0]
-	if e.ID != "calendar/schedule:default/jp-holidays@2027-01-01" || e.Entity != "schedule:default/jp-holidays" || !e.AllDay {
+	if e.ID != "calendar/schedule:default/jp-holidays@2027-01-01" || e.Entity != "schedule:default/jp-holidays" || e.Owner != "group:default/platform" || !e.AllDay {
 		t.Errorf("first event %+v", e)
 	}
 	if !a.Complete || len(a.Unavailable) != 0 {
@@ -225,8 +225,8 @@ func TestSources(t *testing.T) {
 	g := newRig(t, `{"cacheTTL":"0s"}`) // sources change as it goes
 	ok := &fakeSource{name: "ops", title: "Operations", answer: `{"layers":[{"id":"maint","title":"Maintenance","description":"Windows","color":"orange"},{"id":"freeze","title":""},{"id":"Bad"},{"id":"maint","title":"twice"}],
 		"events":[
-		 {"id":"m1","layer":"maint","title":"DB upgrade","start":"2027-01-05T01:00:00Z","end":"2027-01-05T03:00:00Z","allDay":false,"entity":"resource:default/db","link":"/catalog/resource/default/db","description":"d"},
-		 {"id":"f1","layer":"freeze","title":"Code freeze","start":"2027-01-02","end":"2027-01-04","allDay":true,"link":"//evil.example.com/x","entity":"not a ref"},
+		 {"id":"m1","layer":"maint","title":"DB upgrade","start":"2027-01-05T01:00:00Z","end":"2027-01-05T03:00:00Z","allDay":false,"entity":"resource:default/db","owner":"group:default/dba","link":"/catalog/resource/default/db","description":"d"},
+		 {"id":"f1","layer":"freeze","title":"Code freeze","start":"2027-01-02","end":"2027-01-04","allDay":true,"link":"//evil.example.com/x","entity":"not a ref","owner":"dba"},
 		 {"id":"x1","layer":"nope","title":"No layer","start":"2027-01-05","end":"2027-01-06","allDay":true},
 		 {"id":"x2","layer":"maint","title":"Backwards","start":"2027-01-05T03:00:00Z","end":"2027-01-05T01:00:00Z","allDay":false},
 		 {"id":"x3","layer":"maint","title":"Bad date","start":"2027-01-05T03:00:00Z","end":"2027-01-06","allDay":false},
@@ -252,10 +252,10 @@ func TestSources(t *testing.T) {
 	if want := []string{"ops/freeze Code freeze 2027-01-02..2027-01-04", "ops/maint DB upgrade 2027-01-05T01:00:00Z..2027-01-05T03:00:00Z (d)"}; !slices.Equal(eventLines(a), want) {
 		t.Errorf("events = %q, want %q", eventLines(a), want)
 	}
-	if e := a.Events[1]; e.ID != "ops/m1" || e.Entity != "resource:default/db" || e.Link != "/catalog/resource/default/db" {
+	if e := a.Events[1]; e.ID != "ops/m1" || e.Entity != "resource:default/db" || e.Owner != "group:default/dba" || e.Link != "/catalog/resource/default/db" {
 		t.Errorf("event %+v", e)
 	}
-	if e := a.Events[0]; e.Link != "" || e.Entity != "" {
+	if e := a.Events[0]; e.Link != "" || e.Entity != "" || e.Owner != "" {
 		t.Errorf("event kept link %q, entity %q", e.Link, e.Entity)
 	}
 	if a.Complete {
