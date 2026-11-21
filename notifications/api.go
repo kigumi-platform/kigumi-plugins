@@ -179,7 +179,7 @@ func (s *server) putPrefs(w http.ResponseWriter, r *http.Request, v viewer) {
 		writeError(w, http.StatusBadRequest, "bad_request", err.Error())
 		return
 	}
-	if err := s.prefs.set(v.Sub, p, len(p.Topics) == 0 && len(p.Groups) == 0); err != nil {
+	if err := s.prefs.set(v.Sub, p, p.empty()); err != nil {
 		slog.ErrorContext(r.Context(), "cannot save preferences", "err", err)
 		writeError(w, http.StatusServiceUnavailable, "unavailable", "cannot save your choices now")
 		return

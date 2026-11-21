@@ -193,6 +193,7 @@ async function load() {
     defaults = g.defaults;
     complete = g.complete;
     if (!ADMIN) {
+      $("popups").value = saved.popups ?? "urgent";
       drawTopics();
       drawMine(p.groups);
     }
@@ -202,7 +203,14 @@ async function load() {
   }
 }
 
+// Urgent is the default, so it is kept as no choice.
+$("popups").addEventListener("change", (e) => {
+  saved.popups = e.target.value === "urgent" ? null : e.target.value;
+  savePrefs();
+});
+
 if (ADMIN) {
+  $("my-popups").hidden = true;
   $("my-topics").hidden = true;
   $("group-settings").querySelector("h2").textContent = "Group routing";
   $("group-settings").querySelector("p").textContent = "Every group's NotificationPolicy you may read in the catalog, and what is wrong with each. Policies are changed where the catalog's source is.";

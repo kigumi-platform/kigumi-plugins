@@ -1,5 +1,6 @@
 // The picker element is its own module.
 import "./picker.js";
+import { fresh, summary } from "./popups.js";
 
 const CONFIG = {};
 const ICONS = "/_kigumi/ui/icons.svg";
@@ -23,6 +24,7 @@ const NAV_KEY = "kigumi.nav";
 const CACHE_KEY = "kigumi.shell.v1";
 const THEMES = ["system", "light", "dark"];
 const LEVELS = ["info", "ok", "warning", "error"];
+const POPUP_FOR = 8000; // how long a pop-up stays when not pointed at
 const ICON_NAMES = new Set(["home", "list", "shield", "users", "user", "settings", "box", "book", "code",
   "database", "git-branch", "rocket", "chart", "key", "lock", "search", "server", "cloud", "file", "layers", "bell", "calendar"]);
 const UNAVAILABLE = "Navigation unavailable. The page still works; try reloading in a moment.";
@@ -436,6 +438,13 @@ main:focus-visible { outline: none; }
 .toast.ok::before { background: var(--k-ok); }
 .toast.warning::before { background: var(--k-warning); }
 .toast.error::before { background: var(--k-danger); }
+.toast.popup .msg { min-width: 0; overflow-wrap: anywhere; }
+.toast.popup a { flex: none; font-weight: 600; color: var(--k-primary); text-decoration: none; }
+.toast.popup a:hover { text-decoration: underline; }
+.toast.popup .x { flex: none; display: inline-grid; place-items: center; width: 1.4rem; height: 1.4rem; margin-right: -0.35rem;
+  color: var(--k-muted); background: none; border: 0; border-radius: 4px; cursor: pointer; }
+.toast.popup .x:hover { color: var(--k-fg); }
+.toast.popup .x svg { width: 0.9rem; height: 0.9rem; }
 @keyframes rise { from { opacity: 0; transform: translateY(6px); } }
 
 :host([bare]) main { display: grid; place-items: center; min-height: calc(100dvh - var(--bar)); max-width: none; padding: 2rem 1rem; }
@@ -470,6 +479,25 @@ const INBOX_EVENT = "kigumi:inbox-changed";
 const INBOX_API = "/api/_cap/inbox.v1/inbox";
 const INBOX_LIMIT = 8;
 const INBOX_POLL = 60000;
+// POPPED is where the bell keeps the notifications it has popped up, in
+// every tab, so each pops up once; for the visit only where storage is
+// refused.
+const POPPED = "kigumi.inbox-popped";
+let poppedHere = [];
+function popped() {
+  try {
+    const v = JSON.parse(localStorage.getItem(POPPED) ?? "[]");
+    return Array.isArray(v) ? v.filter((id) => typeof id === "string") : [];
+  } catch {
+    return poppedHere;
+  }
+}
+function setPopped(ids) {
+  poppedHere = ids;
+  try {
+    localStorage.setItem(POPPED, JSON.stringify(ids));
+  } catch {}
+}
 const rtf = new Intl.RelativeTimeFormat(undefined, { numeric: "auto" });
 
 function ago(at) {
@@ -499,7 +527,7 @@ function dot(read, sev) {
 }
 
 class Bell {
-  #hooks; // {opening(bell), notify(message, level)} from the shell
+  #hooks; // {opening(bell), notify(message, level), popup({text, tone, href, onopen})} from the shell
   #item;
   #link;
   #data = null;
@@ -563,6 +591,20 @@ class Bell {
     this.badge.hidden = n <= 0;
     this.btn.setAttribute("aria-label", n > 0 ? `${this.#item.label}, ${n} unread` : this.#item.label);
     if (this.isOpen) this.#draw();
+    this.#popup(items, data.popups);
+  }
+
+  // #popup pops up what is new, as the user chose (inbox.v1's popups),
+  // while the page is in view; one pop-up for several.
+  #popup(items, choice) {
+    if (document.visibilityState !== "visible") return;
+    const { seen, show } = fresh(items, choice, popped(), Date.now());
+    setPopped(seen);
+    if (!show.length) return;
+    const s = summary(show, choice);
+    const n = s.item;
+    const href = n ? (isPath(n.link) ? n.link : this.#data.page) : this.#data.page;
+    this.#hooks.popup({ text: s.text, tone: s.tone, href, onopen: n && isPath(n.link) ? (e) => this.#go(e, n) : null });
   }
 
   #draw() {
@@ -714,6 +756,27 @@ class KigumiShell extends HTMLElement {
     const toast = h("div", { class: `toast ${LEVELS.includes(level) ? level : "info"}` }, String(message));
     this.#root.toasts.append(toast);
     setTimeout(() => toast.remove(), 5000);
+  }
+
+  // #popup shows a new notification: its text, a link to open it and a
+  // close button. It stays while pointed at or focused, so it can be read
+  // and opened.
+  #popup({ text, tone, href, onopen }) {
+    if (!this.#root) this.#render();
+    const level = tone === "danger" ? "error" : LEVELS.includes(tone) ? tone : "info";
+    let timer = 0;
+    const toast = h("div", { class: `toast popup ${level}` },
+      h("span", { class: "msg" }, String(text)),
+      h("a", { href, onclick: (e) => { toast.remove(); onopen?.(e); } }, "Open"),
+      h("button", { type: "button", class: "x", "aria-label": "Close", title: "Close", onclick: () => toast.remove() }, glyph("close")));
+    const hide = () => { timer = setTimeout(() => toast.remove(), POPUP_FOR); };
+    const hold = () => clearTimeout(timer);
+    toast.addEventListener("pointerenter", hold);
+    toast.addEventListener("pointerleave", hide);
+    toast.addEventListener("focusin", hold);
+    toast.addEventListener("focusout", (e) => { if (!toast.contains(e.relatedTarget)) hide(); });
+    this.#root.toasts.append(toast);
+    hide();
   }
 
   /** Asks a question in a modal dialog and resolves with whether the user
@@ -983,7 +1046,7 @@ class KigumiShell extends HTMLElement {
     for (const item of items) {
       const link = h("a", { class: "ibtn", href: item.href, "aria-label": item.label, title: item.label }, navIcon(item));
       if (item.panel === "inbox.v1" && !this.#bell) {
-        this.#bell = new Bell(item, link, { opening: (b) => this.#closeMenus(b), notify: (m, l) => this.notify(m, l) });
+        this.#bell = new Bell(item, link, { opening: (b) => this.#closeMenus(b), notify: (m, l) => this.notify(m, l), popup: (p) => this.#popup(p) });
         box.append(this.#bell.el);
       } else {
         box.append(link);

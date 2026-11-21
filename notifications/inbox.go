@@ -86,7 +86,12 @@ func (s *server) handleInbox(w http.ResponseWriter, r *http.Request) {
 	for _, n := range box[:min(limit, len(box))] {
 		items = append(items, itemOf(n))
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"unread": unread, "items": items, "page": mountPrefix(r) + "/"})
+	answer := map[string]any{"unread": unread, "items": items, "page": mountPrefix(r) + "/"}
+	if user != "" {
+		p, _ := s.prefs.get(user)
+		answer["popups"] = p.popups()
+	}
+	writeJSON(w, http.StatusOK, answer)
 }
 
 // handleInboxRead serves inbox.v1: marks the user's notifications read.

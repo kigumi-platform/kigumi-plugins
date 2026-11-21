@@ -453,6 +453,10 @@ components:
           type: object
           description: By group ref; a group left out is inbox on.
           additionalProperties: { $ref: "#/components/schemas/GroupPref" }
+        popups:
+          type: string
+          enum: [off, urgent, all]
+          description: Which new notifications pop up while kigumi is open, besides the bell's count; left out, urgent (danger only).
     GroupPref:
       type: object
       additionalProperties: false

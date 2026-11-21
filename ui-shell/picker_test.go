@@ -105,11 +105,11 @@ func node(t *testing.T) string {
 	return p
 }
 
-// Both scripts parse; they are copied as .mjs because they are modules.
+// The scripts parse; they are copied as .mjs because they are modules.
 func TestScriptsParse(t *testing.T) {
 	n := node(t)
 	dir := t.TempDir()
-	for _, f := range []string{"picker.js", "shell.js"} {
+	for _, f := range []string{"picker.js", "popups.js", "shell.js"} {
 		b, err := os.ReadFile(filepath.Join("web", f))
 		if err != nil {
 			t.Fatal(err)

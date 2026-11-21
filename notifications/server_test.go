@@ -269,6 +269,56 @@ func TestInboxV1(t *testing.T) {
 	}
 }
 
+// The inbox says which new notifications the person wants to pop up:
+// urgent until they choose, then their choice; no one's for a caller with
+// no inbox.
+func TestInboxPopups(t *testing.T) {
+	g := newRig(t)
+	popups := func(as who) any {
+		t.Helper()
+		var out map[string]any
+		rec := g.do("GET", inboxPath, "", &as, nil)
+		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+			t.Fatalf("%v %s", err, rec.Body)
+		}
+		return out["popups"]
+	}
+	if got := popups(alice); got != "urgent" {
+		t.Errorf("default: %v", got)
+	}
+	for _, v := range []string{"all", "off", "urgent"} {
+		if res := g.put("/api/notifications/preferences", `{"popups":"`+v+`"}`, alice); res.StatusCode != 200 {
+			t.Fatalf("%s: %d", v, res.StatusCode)
+		}
+		if got := popups(alice); got != v {
+			t.Errorf("chose %s: %v", v, got)
+		}
+	}
+	g.put("/api/notifications/preferences", `{"popups":"all"}`, alice)
+	if got := popups(bob); got != "urgent" {
+		t.Errorf("bob has alice's choice: %v", got)
+	}
+	if res := g.put("/api/notifications/preferences", `{"popups":"some"}`, alice); res.StatusCode != 400 {
+		t.Errorf("bad choice: %d", res.StatusCode)
+	}
+	if got := popups(alice); got != "all" {
+		t.Errorf("a refused choice changed it: %v", got)
+	}
+	// A choice of popups alone is kept; clearing it goes back to urgent.
+	if p, ok := g.s.prefs.get(alice.sub); !ok || p.Popups != "all" {
+		t.Errorf("kept: %+v %v", p, ok)
+	}
+	g.put("/api/notifications/preferences", `{}`, alice)
+	if got := popups(alice); got != "urgent" {
+		t.Errorf("cleared: %v", got)
+	}
+	for _, w := range []who{{sub: "user:default/guest", guest: true}, {sub: "serviceaccount:default/bot"}} {
+		if got := popups(w); got != nil {
+			t.Errorf("%s: %v", w.sub, got)
+		}
+	}
+}
+
 func TestDismiss(t *testing.T) {
 	g := newRig(t)
 	g.send("auth-token", expiring)

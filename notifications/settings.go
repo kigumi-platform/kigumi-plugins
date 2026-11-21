@@ -8,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
+	"strings"
 	"sync"
 )
 
@@ -26,11 +28,23 @@ func isGroupRef(ref string) bool {
 }
 
 // prefs are one person's choices. A topic is "<plugin>/<topic>". Unset
-// is the default: inbox on, personal email as the config's personalEmail.
+// is the default: inbox on, personal email as the config's personalEmail,
+// danger notifications popping up.
 type prefs struct {
 	Topics map[string]topicPref `json:"topics,omitempty"`
 	Groups map[string]groupPref `json:"groups,omitempty"`
+	Popups string               `json:"popups,omitempty"`
 }
+
+// popupChoices are inbox.v1's popups: which new notifications pop up while
+// kigumi is open.
+var popupChoices = []string{"off", "urgent", "all"}
+
+// popups is the person's popups choice, urgent when they made none.
+func (p prefs) popups() string { return cmpOr(p.Popups, "urgent") }
+
+// empty reports whether p holds no choice, so it need not be kept.
+func (p prefs) empty() bool { return len(p.Topics) == 0 && len(p.Groups) == 0 && p.Popups == "" }
 
 // topicPref is a person's choice for a topic, wherever it comes from:
 // their inbox, and their own email for what is sent to them by name.
@@ -76,6 +90,9 @@ func (p prefs) groupInbox(group, topic string) bool {
 }
 
 func (p *prefs) check() error {
+	if p.Popups != "" && !slices.Contains(popupChoices, p.Popups) {
+		return fmt.Errorf("popups is one of %s", strings.Join(popupChoices, ", "))
+	}
 	if len(p.Topics) > maxTopicPrefs || len(p.Groups) > maxTopicPrefs {
 		return fmt.Errorf("at most %d topics and %d groups", maxTopicPrefs, maxTopicPrefs)
 	}

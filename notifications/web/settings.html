@@ -39,6 +39,17 @@
   <main id="app">
     <div class="k-title"><h1>Notifications</h1></div>
     <nav class="k-tabs" id="tabs" aria-label="Notifications"></nav>
+    <section id="my-popups">
+      <h2>Pop-ups</h2>
+      <p class="k-muted">New notifications can pop up in a corner of the page while kigumi is open, besides the bell's count. Each pops up once, in one tab.</p>
+      <label class="inline">Pop up
+        <select id="popups">
+          <option value="urgent">Urgent ones (danger)</option>
+          <option value="all">All new notifications</option>
+          <option value="off">None</option>
+        </select>
+      </label>
+    </section>
     <section id="my-topics">
       <h2>Topics</h2>
       <p class="k-muted">Where each topic reaches you. Email goes only for what is sent to you by name, to the address in your catalog profile; a group that wants email has its own. Required topics reach you whatever you choose.</p>
