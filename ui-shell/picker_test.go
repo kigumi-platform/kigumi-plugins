@@ -338,6 +338,32 @@ func TestPickerDisabled(t *testing.T) {
 	}
 }
 
+// A locked picker, such as a form field filled in for the entity the form is
+// for, keeps showing its value's name when focused, as a ref is all that is
+// typed there, and looks disabled while its input stays enabled, so forms
+// send it. The page is not run here, so these are checked in the source.
+func TestPickerLockedLooksLocked(t *testing.T) {
+	b, err := os.ReadFile("web/picker.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := string(b)
+	show := src[strings.Index(src, "  #showLabel() {"):]
+	show = show[:strings.Index(show, "\n  }\n")]
+	if !strings.Contains(show, "(this.#focused && !this.#locked)") {
+		t.Error("#showLabel hides a locked picker's name when it is focused")
+	}
+	css, err := os.ReadFile("web/kit.css")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"kigumi-picker[readonly] > input,", "kigumi-picker[readonly] > .k-picker-display,", "kigumi-picker[readonly] > .k-picker-field {"} {
+		if !strings.Contains(string(css), want) {
+			t.Errorf("kit.css lacks %q: a read-only picker does not look locked", want)
+		}
+	}
+}
+
 // What a picker depends on goes with every request, the suggestions and the
 // lookup alike (recents are looked up, so they too), and not into the key its
 // recents are kept under; a change in one of them re-asks about the chosen

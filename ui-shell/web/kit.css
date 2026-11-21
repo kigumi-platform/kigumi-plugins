@@ -606,6 +606,15 @@ kigumi-picker > input {
   text-overflow: ellipsis;
 }
 
+/* A read-only picker, such as a form field filled in and locked, looks
+   like a disabled field, but its input stays enabled so forms send it. */
+kigumi-picker[readonly] > input,
+kigumi-picker[readonly] > .k-picker-display,
+kigumi-picker[readonly] > .k-picker-field {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
 kigumi-picker > input.k-picker-labelled {
   color: transparent;
 }

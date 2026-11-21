@@ -510,7 +510,8 @@ class KigumiPicker extends (globalThis.HTMLElement ?? class {}) {
   }
 
   // #showLabel draws a single value's label over the input while it has no
-  // focus: the name of a picked or set value, or the value marked missing
+  // focus, or always when the picker is locked, as nothing can be typed
+  // there: the name of a picked or set value, or the value marked missing
   // when it does not exist or the user may not see it. What the user typed
   // is shown as typed, and a value nothing is known of yet is looked up.
   #showLabel() {
@@ -522,7 +523,7 @@ class KigumiPicker extends (globalThis.HTMLElement ?? class {}) {
       d.hidden = true;
       this.#input.classList.remove("k-picker-labelled");
     };
-    if (this.#focused || !v || this.#typed) return hide();
+    if ((this.#focused && !this.#locked) || !v || this.#typed) return hide();
     if (!info) {
       hide();
       this.#lookupMissingInfo([v]);
