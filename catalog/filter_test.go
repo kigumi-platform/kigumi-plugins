@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"net/url"
 	"strings"
 	"testing"
 
@@ -100,6 +101,46 @@ func TestQueryFilterIsTheUsersView(t *testing.T) {
 	probe := `{"selector":{"names":["checkout"],"filter":"tier('prod-eu') == 'production'"}}`
 	if got := queryOK(t, s, "tok", probe).refs(); got != "" {
 		t.Errorf("a hidden environment's tier read by ref: %s", got)
+	}
+}
+
+// Every field of a selector, not only its filter, reads the entity as the
+// user sees it: selecting by an owner, a relation or a ref field they may
+// not read selects nothing, so no query tells them who owns what. The
+// picker's suggest and lookup say the same.
+func TestQueryFieldsAreTheUsersView(t *testing.T) {
+	s, f := authzServer(t, searchFixture, "")
+	both := "component:default/checkout component:finance/ledger"
+	sels := map[string]string{
+		"owners":    `{"kinds":["component"],"owners":["group:default/team-b"]}`,
+		"relations": `{"kinds":["component"],"relations":[{"type":"ownedBy","targets":["group:default/team-b"]}]}`,
+		"fields":    `{"kinds":["component"],"fields":{"spec.owner":"group:default/team-b"}}`,
+	}
+	for name, sel := range sels {
+		if got := queryOK(t, s, "tok", `{"selector":`+sel+`}`).refs(); got != both {
+			t.Fatalf("with nothing hidden, %s: %s", name, got)
+		}
+	}
+	f.deny = denyRefs("group:default/team-b")
+	for name, sel := range sels {
+		if got := queryOK(t, s, "tok", `{"selector":`+sel+`}`).refs(); got != "" {
+			t.Errorf("a hidden owner selected by %s: %s", name, got)
+		}
+	}
+	// What is not hidden still selects as before.
+	if got := queryOK(t, s, "tok", `{"selector":{"kinds":["component"],"names":["checkout","ledger"]}}`).refs(); got != both {
+		t.Errorf("unhidden fields: %s", got)
+	}
+	// The entity picker offers and names them the same way.
+	q := url.Values{"kind": {"component"}, "owner": {"group:default/team-b"}, "q": {""}}
+	rec := userCall(s, "/_kigumi/cap/picker.v1/pickers/entity?"+q.Encode())
+	if rec.Code != 200 || strings.Contains(rec.Body.String(), "checkout") {
+		t.Errorf("suggest by a hidden owner: %d %s", rec.Code, rec.Body)
+	}
+	q = url.Values{"kind": {"component"}, "owner": {"group:default/team-b"}, "value": {"component:default/checkout"}}
+	rec = userCall(s, "/_kigumi/cap/picker.v1/pickers/entity/values?"+q.Encode())
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"disabled":"Not offered here"`) {
+		t.Errorf("lookup by a hidden owner: %d %s", rec.Code, rec.Body)
 	}
 }
 

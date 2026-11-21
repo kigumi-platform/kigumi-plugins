@@ -127,7 +127,12 @@ func matchEntity(e *Entity) entitymatch.Entity {
 // not read are left out, as the answer to them leaves them out. Its tier
 // call knows only the Environments they may read.
 func viewOf(x *index, rs *readSet, e *Entity, counts problemCounts) entitymatch.Entity {
-	v := rs.redact(x, e).forMatch(nil)
+	return viewIn(x, rs, rs.redact(x, e), e, counts)
+}
+
+// viewIn is viewOf of e, whose redaction for rs is r.
+func viewIn(x *index, rs *readSet, r, e *Entity, counts problemCounts) entitymatch.Entity {
+	v := r.forMatch(nil)
 	c := counts[e.key()]
 	v.Problems, v.ErrorProblems = c[0], c[1]
 	v.EnvTier = envTierFor(x, rs)
@@ -243,15 +248,24 @@ func (x *index) selects(m *entitymatch.Match, meta bool, who *entitymatch.Identi
 
 // offers says the selector m (kinds resolved) takes e, which the user whose
 // readable entities are rs may read: all of m but its filter as the index
-// looks at e, and its filter on e as redacted for them. It is what a search
-// lists, and what a picker's lookup tells apart from what it no longer
-// offers.
+// looks at e, and then all of it on e as the user sees it (onView). It is
+// what a search lists, and what a picker's lookup tells apart from what it
+// no longer offers.
 func (x *index) offers(m entitymatch.Match, who *entitymatch.Identity, e *Entity, rs *readSet, counts problemCounts) bool {
-	if !m.HasFilter() {
-		return x.selects(&m, readsMetadata(&m), who, e, counts)
-	}
 	narrowed := m.WithoutFilters()
-	return x.selects(&narrowed, readsMetadata(&narrowed), who, e, counts) && m.MatchesFor(viewOf(x, rs, e, counts), who)
+	return x.selects(&narrowed, readsMetadata(&narrowed), who, e, counts) && x.onView(m, who, e, rs, counts)
+}
+
+// onView says m takes e as the user whose readable entities are rs sees it,
+// for an e the index has selected with m without its filters. Their view
+// differs only where something is redacted, or for a filter, which reads
+// the view alone; otherwise the index's answer stands.
+func (x *index) onView(m entitymatch.Match, who *entitymatch.Identity, e *Entity, rs *readSet, counts problemCounts) bool {
+	v := rs.redact(x, e)
+	if v == e && !m.HasFilter() {
+		return true
+	}
+	return m.MatchesFor(viewIn(x, rs, v, e, counts), who)
 }
 
 // whoIs is the user a selector is applied for, from their entity: the ref

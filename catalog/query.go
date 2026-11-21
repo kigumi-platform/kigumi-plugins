@@ -105,15 +105,13 @@ func (s *server) search(ctx context.Context, token string, x *index, m entitymat
 	}
 	rm := x.resolveKinds(m)
 	counts := s.problemCounts(x)
-	// A filter reads the entity as the user may see it, which is known only
-	// once what they may read is: the index narrows down with the match
-	// without its filters, and each readable entity is then tested with all
-	// of it, on the entity as redacted for the user.
-	narrowed := rm
-	filtered := rm.HasFilter()
-	if filtered {
-		narrowed = rm.WithoutFilters()
-	}
+	// The selector is the caller's, so it is applied to the entity as the
+	// user may see it, never to what is redacted from them: else selecting
+	// by an owner or relation they cannot see would tell them it is there.
+	// What they may read is known only after the index narrows down, with
+	// the match without its filters on the whole entity, so each readable
+	// entity is then tested with all of it on its view (offers).
+	narrowed := rm.WithoutFilters()
 	hits := x.search(&narrowed, who, words, counts)
 	pos := 0
 	if cur != "" {
@@ -134,9 +132,7 @@ func (s *server) search(ctx context.Context, token string, x *index, m entitymat
 			}
 		}
 		for i, e := range batch {
-			// The index has selected e with all but the filter; offers
-			// would ask that again.
-			if !rs.can(e) || filtered && !rm.MatchesFor(viewOf(x, rs, e, counts), who) {
+			if !rs.can(e) || !x.onView(rm, who, e, rs, counts) {
 				continue
 			}
 			if len(page) == limit {
