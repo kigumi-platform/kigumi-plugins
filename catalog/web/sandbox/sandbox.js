@@ -20,6 +20,7 @@
 
 import { actionOptions } from "../ext/actions.js";
 import { notifyOptions } from "../ext/notify.js";
+import { combo, shortcut } from "../ext/keys.js";
 import { entityPath } from "../ext/paths.js";
 
 // The frame has an opaque origin, where Web Storage throws. Libraries that
@@ -190,7 +191,7 @@ let started = false;
 
 async function start(init, port) {
   const pending = new Map();
-  const bound = new Map(); // keymap id -> f
+  const bound = new Map(); // keymap id -> {f, combo}
   const actions = new Map(); // action id -> run
   let nextID = 0;
   let el;
@@ -223,6 +224,20 @@ async function start(init, port) {
           return (await ask("dialog-open", { options })).result;
         },
       };
+  // The page does not hear keys pressed while the focus is in the frame:
+  // the frame's own shortcuts run here then, the latest bound for a key.
+  // Only the user's: the kit layout plays keys back here, which the page
+  // has run already.
+  addEventListener("keydown", (e) => {
+    if (!e.isTrusted) return;
+    const c = shortcut(e);
+    const b = c && [...bound.values()].findLast((b) => b.combo === c);
+    if (!b) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    b.f({ key: e.key, code: e.code, ctrlKey: e.ctrlKey, metaKey: e.metaKey, altKey: e.altKey, shiftKey: e.shiftKey, repeat: e.repeat });
+  }, true);
+
   if (init.dialog) {
     // A dialog's box is padded, as a card's is.
     document.body.style.padding = "1rem";
@@ -253,7 +268,11 @@ async function start(init, port) {
     keymap: {
       set(keys, f) {
         const id = ++nextID;
-        bound.set(id, f);
+        let c = null;
+        try {
+          c = combo(keys);
+        } catch {} // the page says why
+        bound.set(id, { f, combo: c });
         port.postMessage({ type: "keymap-set", id, keys: String(keys) });
         return () => {
           if (bound.delete(id)) port.postMessage({ type: "keymap-unset", id });
@@ -399,11 +418,11 @@ async function start(init, port) {
         location.hash = m.hash;
       }
     } else if (m?.type === "key") {
-      const f = bound.get(m.id);
-      if (f) {
+      const b = bound.get(m.id);
+      if (b) {
         // A key the user pressed: the element may scroll the page for it.
         mirror?.activate();
-        f(m.key);
+        b.f(m.key);
       }
     } else if (m?.type === "keymap" || m?.type === "actions") {
       console.warn(m.error);
