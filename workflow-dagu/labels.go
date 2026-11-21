@@ -1,13 +1,17 @@
 package main
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/entitytemplate"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/workflowfields"
+	catalogspec "kigumi.sadman.xyz/kigumi/spec/catalog"
 )
 
 // Labels are entitytemplate templates of an entity's fields, such as
@@ -114,6 +118,64 @@ func runLabels(configured []label, e *entity) (labels []string, tied bool, err e
 	}
 	sort.Strings(labels)
 	return labels, tied, nil
+}
+
+// refProblem says why a label's template can never be a Dagu label value: it
+// takes a field that holds an entity ref (kind:namespace/name), whose ':'
+// Dagu refuses, with no pipe that takes a part of it, such as |name. Which
+// fields hold refs the kinds' schemas say: the Workflow's own (spec.owner),
+// an entity field's value ({values.X}) and its entity's ({entities.X...}).
+// kinds are the kinds of the entity the template reads, lowercase, nil for
+// any: a Workflow's labels read the Workflow, entityLabels the entities of
+// match. fields are the Workflow's entity fields, nil when not known, as for
+// the configured labels: then values and entities are not checked. "" is
+// none.
+func refProblem(t *entitytemplate.Template, kinds []string, fields map[string]workflowfields.Field) string {
+	for _, f := range t.Fields() {
+		sample, ok := refSample(f, kinds, fields)
+		if !ok {
+			continue
+		}
+		v, _ := t.ExpandWith(func(g string) string {
+			if g == f {
+				return sample
+			}
+			return "x"
+		})
+		if !labelValueRE.MatchString(strings.ToLower(v)) {
+			return fmt.Sprintf("{%s} holds an entity ref, such as %s, and Dagu labels take no ':'; take a part of it with a pipe, such as {%s|name}", f, sample, f)
+		}
+	}
+	return ""
+}
+
+// refSample is a ref the field f of a label's template may hold, such as
+// system:default/x, and ok is false for a field that holds no ref.
+func refSample(f string, kinds []string, fields map[string]workflowfields.Field) (string, bool) {
+	if key, ok := strings.CutPrefix(f, entitytemplate.Values+"."); ok {
+		if x, ok := fields[key]; ok {
+			return strings.ToLower(x.Match.Kinds[0]) + ":default/x", true
+		}
+		return "", false
+	}
+	path := f
+	if name, of, ok := entitytemplate.EntityField(f); ok {
+		x, ok := fields[name]
+		if !ok {
+			return "", false
+		}
+		kinds, path = x.Match.Kinds, of
+	}
+	name, ok := strings.CutPrefix(path, "spec.")
+	if !ok {
+		return "", false
+	}
+	for _, rf := range catalogspec.RefFields {
+		if rf.Name == name && (kinds == nil || slices.ContainsFunc(kinds, func(k string) bool { return strings.EqualFold(k, rf.Kind) })) {
+			return cmp.Or(rf.DefaultKind, "component") + ":default/x", true
+		}
+	}
+	return "", false
 }
 
 // selector builds the Dagu label filter for e: key=value for each label,

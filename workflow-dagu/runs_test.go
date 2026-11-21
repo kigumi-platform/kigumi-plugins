@@ -381,17 +381,24 @@ func TestRunID(t *testing.T) {
 
 func TestRunConfig(t *testing.T) {
 	for raw, want := range map[string]string{
-		`{"url": "http://x", "kindLabels": {"Group": {"a": "b"}}}`:                            "lowercase kind",
-		`{"url": "http://x", "kindLabels": {"workflow": {"a": "b"}}}`:                         "its DAG",
-		`{"url": "http://x", "kindLabels": {"group": {}}}`:                                    "at least one label",
-		`{"url": "http://x", "kindLabels": {"group": {"a": "{values.X}"}}}`:                   "kindLabels.group",
-		`{"url": "http://x", "entityLabels": {"a": "{values.X}"}}`:                            "entityLabels",
-		`{"url": "http://x", "entityLabels": {"a": "{no}"}}`:                                  "unknown field",
-		`{"url": "http://x", "match": {"not": [{}]}}`:                                         "match.not[0]",
-		`{"url": "http://x", "refresh": "soon"}`:                                              "refresh: want",
-		`{"url": "http://x", "refresh": "500ms"}`:                                             "refresh: want",
-		`{"url": "http://x", "runningRefresh": "2h"}`:                                         "runningRefresh: want",
-		`{"url": "http://x", "labels": {"a": "{values.X}"}, "entityLabels": {"b": "{name}"}}`: "",
+		`{"url": "http://x", "kindLabels": {"Group": {"a": "b"}}}`:                                     "lowercase kind",
+		`{"url": "http://x", "kindLabels": {"workflow": {"a": "b"}}}`:                                  "its DAG",
+		`{"url": "http://x", "kindLabels": {"group": {}}}`:                                             "at least one label",
+		`{"url": "http://x", "kindLabels": {"group": {"a": "{values.X}"}}}`:                            "kindLabels.group",
+		`{"url": "http://x", "entityLabels": {"a": "{values.X}"}}`:                                     "entityLabels",
+		`{"url": "http://x", "entityLabels": {"a": "{no}"}}`:                                           "unknown field",
+		`{"url": "http://x", "match": {"not": [{}]}}`:                                                  "match.not[0]",
+		`{"url": "http://x", "refresh": "soon"}`:                                                       "refresh: want",
+		`{"url": "http://x", "refresh": "500ms"}`:                                                      "refresh: want",
+		`{"url": "http://x", "runningRefresh": "2h"}`:                                                  "runningRefresh: want",
+		`{"url": "http://x", "labels": {"a": "{values.X}"}, "entityLabels": {"b": "{name}"}}`:          "",
+		`{"url": "http://x", "labels": {"a": "{spec.owner}"}}`:                                         "labels: a: {spec.owner} holds an entity ref",
+		`{"url": "http://x", "entityLabels": {"s": "{spec.system}"}}`:                                  "entityLabels: s: {spec.system} holds an entity ref, such as system:default/x",
+		`{"url": "http://x", "entityLabels": {"s": "{spec.system|name}"}}`:                             "",
+		`{"url": "http://x", "entityLabels": {"s": "{spec.system}"}, "match": {"types": ["service"]}}`: "entityLabels: s: {spec.system} holds",
+		`{"url": "http://x", "entityLabels": {"s": "{spec.system}"}, "match": {"kinds": ["user"]}}`:    "",
+		`{"url": "http://x", "kindLabels": {"group": {"p": "{spec.parent}"}}}`:                         "kindLabels.group: p: {spec.parent} holds an entity ref",
+		`{"url": "http://x", "kindLabels": {"user": {"p": "{spec.parent}"}}}`:                          "",
 	} {
 		_, err := readConfig([]byte(raw))
 		if want == "" && err != nil || want != "" && (err == nil || !strings.Contains(err.Error(), want)) {

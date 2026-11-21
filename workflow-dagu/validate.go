@@ -154,6 +154,9 @@ func validateWorkflow(e *entity, check bool, params func(dag string) *dagParams)
 		if gone := missing(valueFields(l.tmpl)); len(gone) > 0 {
 			add("warning", "spec.labels."+l.key, "takes the value of "+strings.Join(gone, " and ")+", which the DAG has no param for, so no run has the label")
 		}
+		if p := refProblem(l.tmpl, []string{"workflow"}, fields); p != "" {
+			add("error", "spec.labels."+l.key, p+"; no run of it starts until it is fixed")
+		}
 		for _, name := range entityReads(l.tmpl) {
 			if f, ok := fields[name]; fieldsErr == nil && (!ok || f.Multiple || f.Discover) {
 				add("warning", "spec.labels."+l.key, "reads the entity in "+name+", which is not an entity field that takes one entity and does not discover, so no run has the label")

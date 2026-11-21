@@ -138,6 +138,9 @@ func readConfig(raw []byte) (*config, error) {
 		if err != nil {
 			return nil, fmt.Errorf("invalid config: labels: %v", err)
 		}
+		if p := refProblem(l.tmpl, []string{"workflow"}, nil); p != "" {
+			return nil, fmt.Errorf("invalid config: labels: %s: %s", key, p)
+		}
 		c.labels = append(c.labels, l)
 	}
 	sort.Slice(c.labels, func(i, j int) bool { return c.labels[i].key < c.labels[j].key })
@@ -153,6 +156,9 @@ func readConfig(raw []byte) (*config, error) {
 			return nil, errors.New("invalid config: kindLabels.workflow: a Workflow's runs are its DAG's")
 		}
 		if c.kindLabels[kind], err = readEntityLabels("kindLabels."+kind, labels); err != nil {
+			return nil, err
+		}
+		if err := refLabels("kindLabels."+kind, c.kindLabels[kind], []string{kind}); err != nil {
 			return nil, err
 		}
 		if len(c.kindLabels[kind]) == 0 {
@@ -171,6 +177,9 @@ func readConfig(raw []byte) (*config, error) {
 	}
 	if err := cmp.Or(c.match.Check(), c.match.CheckKindRefs()); err != nil {
 		return nil, fmt.Errorf("invalid config: match.%w", err)
+	}
+	if err := refLabels("entityLabels", c.entityLabels, c.match.Kinds); err != nil {
+		return nil, err
 	}
 	if err := c.Notify.read(); err != nil {
 		return nil, err
@@ -195,6 +204,18 @@ func readEntityLabels(name string, templates map[string]string) ([]label, error)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].key < out[j].key })
 	return out, nil
+}
+
+// refLabels refuses a label of labels, read on entities of kinds (nil for
+// any), whose template takes an entity ref with no pipe to take a part of it
+// (refProblem).
+func refLabels(name string, labels []label, kinds []string) error {
+	for _, l := range labels {
+		if p := refProblem(l.tmpl, kinds, nil); p != "" {
+			return fmt.Errorf("invalid config: %s: %s: %s", name, l.key, p)
+		}
+	}
+	return nil
 }
 
 // seconds reads a refresh interval: 0, or from a second to an hour.

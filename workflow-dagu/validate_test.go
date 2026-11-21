@@ -47,12 +47,13 @@ func TestValidateWorkflows(t *testing.T) {
 		t.Fatalf("%d %s", rec.Code, rec.Body)
 	}
 	specs := map[string]string{
-		"fine": ours + `"labels": {"service": "{values.NAME}", "env": "{labels.env}"}, "fields": {"NAME": {"entity": {"kinds": ["component"]}, "where": {"owners": ["{values.ENV}"]}}},
+		"fine": ours + `"labels": {"service": "{values.NAME|name}", "env": "{labels.env}", "team": "T-{spec.owner|name}", "sys": "{entities.NAME.spec.system|slug}"}, "fields": {"NAME": {"entity": {"kinds": ["component"]}, "where": {"owners": ["{values.ENV}"]}}},
 			"prefill": {"ENV": "{name}"}, "steps": [{"title": "One", "fields": ["NAME", "ENV"]}]`,
 		"names": ours + `"labels": {"service": "{values.NOPE}"}, "fields": {"NAME": {"entity": {"kinds": ["component"]}, "where": {"names": ["{values.GONE|name}"]}}},
 			"prefill": {"LATER": "{name}"}, "steps": [{"fields": ["NAME", "MISSING"]}]`,
 		"not text":  ours + `"fields": {"REPLICAS": {"entity": {"kinds": ["component"]}}}`,
-		"reads": ours + `"labels": {"a": "{entities.NAME.spec.x}", "b": "{entities.ENV.name}", "c": "{entities.GONE.name}"}, "fields": {"NAME": {"entity": {"kinds": ["component"]}}, "ENV": {"entity": {"kinds": ["environment"]}, "multiple": true}}`,
+		"refs":      ours + `"labels": {"a": "{values.NAME}", "b": "{entities.NAME.spec.system|uppercase}", "c": "{spec.owner}", "d": "{values.NAME|name}-{values.NAME}", "e": "{values.ENV}", "f": "{entities.NAME.spec.type}"}, "fields": {"NAME": {"entity": {"kinds": ["component"]}}}`,
+		"reads":     ours + `"labels": {"a": "{entities.NAME.spec.x}", "b": "{entities.ENV.name}", "c": "{entities.GONE.name}"}, "fields": {"NAME": {"entity": {"kinds": ["component"]}}, "ENV": {"entity": {"kinds": ["environment"]}, "multiple": true}}`,
 		"labels":    ours + `"labels": {"Bad Key": "{name}"}`,
 		"no dag":    `"engine": "workflow-dagu", "workflow": "nope"`,
 		"bad dag":   `"engine": "workflow-dagu", "workflow": "a/b"`,
@@ -67,17 +68,23 @@ func TestValidateWorkflows(t *testing.T) {
 			"warning spec.steps[0].fields[1]: the DAG has no param MISSING, so the page does not show it",
 		},
 		"not text": {"error spec.fields.REPLICAS: the DAG's param REPLICAS is integer, not text"},
+		"refs": {
+			"error spec.labels.a: {values.NAME} holds an entity ref, such as component:default/x, and Dagu labels take no ':'; take a part of it with a pipe, such as {values.NAME|name}; no run of it starts until it is fixed",
+			"error spec.labels.b: {entities.NAME.spec.system} holds an entity ref, such as system:default/x, and Dagu labels take no ':'; take a part of it with a pipe, such as {entities.NAME.spec.system|name}; no run of it starts until it is fixed",
+			"error spec.labels.c: {spec.owner} holds an entity ref, such as group:default/x, and Dagu labels take no ':'; take a part of it with a pipe, such as {spec.owner|name}; no run of it starts until it is fixed",
+			"error spec.labels.d: {values.NAME} holds an entity ref, such as component:default/x, and Dagu labels take no ':'; take a part of it with a pipe, such as {values.NAME|name}; no run of it starts until it is fixed",
+		},
 		"reads": {
 			"warning spec.labels.b: reads the entity in ENV, which is not an entity field that takes one entity and does not discover, so no run has the label",
 			"warning spec.labels.c: takes the value of GONE, which the DAG has no param for, so no run has the label",
 			"warning spec.labels.c: reads the entity in GONE, which is not an entity field that takes one entity and does not discover, so no run has the label",
 		},
-		"labels":   {`error spec.labels: "Bad Key" is not a Dagu label key`},
-		"no dag":   {"error spec.workflow: Dagu has no workflow nope, so the workflow can be neither described nor started"},
-		"bad dag":  {"error spec.workflow: not a DAG name"},
+		"labels":  {`error spec.labels: "Bad Key" is not a Dagu label key`},
+		"no dag":  {"error spec.workflow: Dagu has no workflow nope, so the workflow can be neither described nor started"},
+		"bad dag": {"error spec.workflow: not a DAG name"},
 	}
 	got := validateCall(t, wd, "load", specs)
-	for _, name := range []string{"fine", "names", "not text", "reads", "labels", "no dag", "bad dag", "elsewhere", "unparsed"} {
+	for _, name := range []string{"fine", "names", "not text", "reads", "refs", "labels", "no dag", "bad dag", "elsewhere", "unparsed"} {
 		gs, ws := got[name], want[name]
 		if len(gs) != len(ws) {
 			t.Errorf("%s: %q, want %q", name, gs, ws)

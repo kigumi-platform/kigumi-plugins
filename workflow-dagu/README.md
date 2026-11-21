@@ -60,7 +60,7 @@ spec:
     env: prod
 ```
 
-Label values are [templates](../guides/expressions.md#templates) of the Workflow entity's fields, and here may also name `{values.<field>}`, what the form gave a field, and `{entities.<field>.<path>}`, a field of the entity an entity field holds, read when the run starts as the user starting it sees it (`system: "{entities.SERVICE.spec.system|name}"`). Dagu lowercases label values, so the plugin does too. A label whose value is missing is left out.
+Label values are [templates](../guides/expressions.md#templates) of the Workflow entity's fields, and here may also name `{values.<field>}`, what the form gave a field, and `{entities.<field>.<path>}`, a field of the entity an entity field holds, read when the run starts as the user starting it sees it (`system: "{entities.SERVICE.spec.system|name}"`). Dagu lowercases label values, so the plugin does too. A label whose value is missing is left out. Dagu label values take no `:`, so a field that holds an entity ref (`spec.owner`, an entity field's `{values.X}`, `{entities.X.spec.system}`, as the kinds' schemas say) needs a pipe that takes a part of it, such as `|name`; a Workflow label without one is an error (see Validation), and a configured label (`labels`, `entityLabels`, `kindLabels`) without one is refused at start.
 
 ## Run params
 
@@ -275,6 +275,7 @@ The plugin provides [`entity-validator.v1`](../../kigumi/spec/capabilities/entit
 | An entity field's `where` that takes `{values.X}` of a field the DAG has no param for (`spec.fields.<NAME>.where`), so the field waits for it and takes nothing | error |
 | A label that takes `{values.X}` of a field the DAG has no param for (`spec.labels.<KEY>`), which no run then has | warning |
 | A label that reads `{entities.X...}` of a field that is not an entity field taking one entity and not discovering (`spec.labels.<KEY>`), which no run then has | warning |
+| A label that takes a field holding an entity ref with no pipe that takes a part of it, such as `{spec.owner}` for `{spec.owner\|name}` (`spec.labels.<KEY>`), which Dagu refuses, so no run starts | error |
 | A `spec.prefill` field, or one in `spec.steps`, that the DAG has no param for, which is left out | warning |
 | Dagu that cannot be asked: the params are not checked | warning |
 
