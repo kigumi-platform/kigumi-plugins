@@ -228,6 +228,15 @@ func TestPipes(t *testing.T) {
 		{"{values.MAIL|after:com}", "", false},
 		{"{values.REPO|after:/}", "sub/repo", true},
 		{"{values.REPO|after:/|after:/}", "repo", true},
+		{"{values.REPO|afterlast:/}", "repo", true},
+		{"{values.REPO|beforelast:/}", "org/sub", true},
+		{"{values.REPO|beforelast:/|afterlast:/}", "sub", true},
+		{"{values.MAIL|afterlast:.}", "com", true},
+		{"{values.MAIL|beforelast:.}", "alice.smith@corp", true},
+		{"{values.MAIL|afterlast:#}", "", false},
+		{"{values.MAIL|beforelast:#}", "", false},
+		{"{values.MAIL|beforelast:alice}", "", false},
+		{"{values.REPO|afterlast:/s}", "ub/repo", true},
 		{"{values.SERVICE|before::}", "component", true},
 		{"{values.TEXT|trim|before: }", "Payments", true},
 		{"{values.TEXT|after:API |uppercase}", "V2 ", true},
@@ -248,7 +257,7 @@ func TestPipes(t *testing.T) {
 		"{name|first}", "{name|first:}", "{name|first:0}", "{name|first:1001}", "{name|first:-1}", "{name|first:+3}",
 		"{name|first:03}", "{name|first:3:4}", "{name|last:x}", "{name|uppercase:3}", "{name|name:1}", "{name|lowercase|}",
 		"{name|lower}", "{name|upper}", "{name|dnslabel}", "{name|title}", "{name|join}", "{name|split}",
-		"{name|before}", "{name|after:}", "{name|before:{}", "{name|after:" + strings.Repeat("é", 65) + "}",
+		"{name|before}", "{name|after:}", "{name|afterlast}", "{name|beforelast:}", "{name|before:{}", "{name|after:" + strings.Repeat("é", 65) + "}",
 	} {
 		if _, err := Parse(bad, Values); err == nil {
 			t.Errorf("%s parses", bad)

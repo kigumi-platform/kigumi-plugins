@@ -84,6 +84,8 @@ var Pipes = []Pipe{
 	{"last", "<n>", "the last n characters: `{x|last:4}` of `payments` is `ents`, and `{x|first:5|last:3}` is `yme`, the letters 3 to 5", last},
 	{"before", "<text>", "what comes before the first text in the value, no value when it has none: `{x|before:@}` of `alice@corp.com` is `alice`; text is 1 to 64 characters, with no `{`, `}` or `|`", before},
 	{"after", "<text>", "what comes after the first text in the value, no value when it has none: `{x|after:@}` of `alice@corp.com` is `corp.com`, `{x|after:/}` of `org/repo` is `repo`", after},
+	{"beforelast", "<text>", "what comes before the last text in the value, no value when it has none: `{x|beforelast:/}` of `org/sub/repo` is `org/sub`", beforeLast},
+	{"afterlast", "<text>", "what comes after the last text in the value, no value when it has none: `{x|afterlast:/}` of `org/sub/repo` is `repo`, `{x|afterlast:.}` of `report.tar.gz` is `gz`", afterLast},
 }
 
 const (
@@ -120,6 +122,22 @@ func before(s string, a arg) string {
 func after(s string, a arg) string {
 	_, v, _ := strings.Cut(s, a.text)
 	return v
+}
+
+func beforeLast(s string, a arg) string {
+	i := strings.LastIndex(s, a.text)
+	if i < 0 {
+		return ""
+	}
+	return s[:i]
+}
+
+func afterLast(s string, a arg) string {
+	i := strings.LastIndex(s, a.text)
+	if i < 0 {
+		return ""
+	}
+	return s[i+len(a.text):]
 }
 
 const maxTemplate = 1000
