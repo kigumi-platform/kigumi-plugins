@@ -60,7 +60,7 @@ spec: {owner: secret, size: 3, consumers: [{by: dev}, {by: secret}]}
 apiVersion: kigumi/v1
 kind: Documentation
 metadata: {name: d}
-spec: {documents: [queue:q1]}
+spec: {source: "fs:docs/d", documents: [queue:q1]}
 `
 
 // queueConfig writes the Queue schema and answers the config fields that

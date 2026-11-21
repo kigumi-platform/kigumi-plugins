@@ -78,7 +78,7 @@ func TestDemoCatalogsMerge(t *testing.T) {
 		}
 		sources = append(sources, &sourceState{name: src[0], docs: docs, problems: probs})
 	}
-	x := buildFromSources("", sources, demoKinds(t))
+	x := buildFromSources("", sources, demoKinds(t), nil)
 	if len(x.problems) != 0 {
 		t.Fatalf("problems: %v", x.problems)
 	}

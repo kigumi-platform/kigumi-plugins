@@ -309,7 +309,7 @@ func loadAll(root string, _ []string, kinds *catalogspec.KindSet) *index {
 	if err != nil {
 		panic(err)
 	}
-	return buildFromSources("", []*sourceState{{name: testSource, docs: docs, problems: probs}}, kinds)
+	return buildFromSources("", []*sourceState{{name: testSource, docs: docs, problems: probs}}, kinds, nil)
 }
 
 func writeFile(t *testing.T, root, rel, content string) {

@@ -123,7 +123,11 @@ func (s *server) round(ctx context.Context, p *poller) (idx *index, listed bool)
 		return nil, p.listed
 	}
 	p.built = true
-	idx = buildFromSources(p.listErr, p.sources, p.cfg.Kinds)
+	schema := p.cfg.Schema
+	if schema == nil {
+		schema, _ = entitySchema()
+	}
+	idx = buildFromSources(p.listErr, p.sources, p.cfg.Kinds, schema)
 	idx.schema = p.cfg.Schema
 	idx.complete = p.listed && !slices.ContainsFunc(p.sources, func(src *sourceState) bool { return !src.answered })
 	slog.InfoContext(ctx, "catalog loaded", "sources", len(p.sources), "entities", len(idx.entities))
@@ -375,8 +379,11 @@ func numbers(v any) any {
 
 // buildFromSources decodes every source's documents, in source order then
 // location order, and builds the merged index. Each entity's Source is
-// "<plugin>:<location>".
-func buildFromSources(listErr string, sources []*sourceState, kinds *catalogspec.KindSet) *index {
+// "<plugin>:<location>". What schema (the entity contract with the kinds'
+// schemas; nil for no check) says of an entity the catalog could read is a
+// warning about it, as catalog.v1 check and kigumi catalog validate say: the
+// entity loads, and its page shows why it may not be as meant.
+func buildFromSources(listErr string, sources []*sourceState, kinds *catalogspec.KindSet, schema *catalogspec.Schema) *index {
 	var ents []*Entity
 	var probs []Problem
 	if listErr != "" {
@@ -397,6 +404,11 @@ func buildFromSources(listErr string, sources []*sourceState, kinds *catalogspec
 			if e != nil {
 				e.Source, e.Line, e.EditURL, e.precedence, e.History = where, d.line, d.editURL, d.prec, d.history
 				ents = append(ents, e)
+			}
+			if len(msgs) == 0 {
+				for _, m := range schemaWarnings(schema, d.node) {
+					probs = append(probs, loadWarning(where, d.line, m))
+				}
 			}
 		}
 	}

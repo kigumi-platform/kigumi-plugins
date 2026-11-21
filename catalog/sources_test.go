@@ -335,7 +335,7 @@ func TestDocumentsKeepYAMLTypes(t *testing.T) {
 	if err != nil || len(docs) != 3 || len(probs) != 1 || probs[0] != loadError("src:d.yaml", 2, "invalid YAML: bad", "") {
 		t.Fatalf("%v %d %v", err, len(docs), probs)
 	}
-	x := buildFromSources("", []*sourceState{{name: "src", docs: docs, problems: probs}}, nil)
+	x := buildFromSources("", []*sourceState{{name: "src", docs: docs, problems: probs}}, nil, nil)
 	e := x.get("component:default/x")
 	if e == nil || e.Line != 3 || e.Source != "src:a.yaml" {
 		t.Fatalf("%+v", e)
@@ -389,7 +389,7 @@ func TestPrecedenceAcrossSources(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			x := buildFromSources("", tt.sources, nil)
+			x := buildFromSources("", tt.sources, nil, nil)
 			if e := x.get("user:default/carol"); e == nil || e.Metadata.Title != tt.want {
 				t.Fatalf("%+v", e)
 			}
@@ -414,7 +414,7 @@ func TestHistory(t *testing.T) {
 		t.Fatal(err, probs)
 	}
 	s, _ := newTestServer(t)
-	s.idx.Store(buildFromSources("", []*sourceState{{name: "git", docs: docs}}, nil))
+	s.idx.Store(buildFromSources("", []*sourceState{{name: "git", docs: docs}}, nil, nil))
 	now = func() time.Time { return time.Date(2026, 11, 13, 9, 0, 0, 0, time.UTC) }
 	t.Cleanup(func() { now = time.Now })
 
@@ -469,7 +469,7 @@ func TestOrigin(t *testing.T) {
 		t.Fatal(err)
 	}
 	s, _ := newTestServer(t)
-	s.idx.Store(buildFromSources("", []*sourceState{{name: "git", docs: docs}}, nil))
+	s.idx.Store(buildFromSources("", []*sourceState{{name: "git", docs: docs}}, nil, nil))
 	body := get(s, "/catalog/component/default/svc").Body.String()
 	for _, want := range []string{
 		`<dt>Created by</dt><dd><a href="/catalog/user/default/alice">Alice A</a></dd>`,
@@ -523,5 +523,44 @@ func TestSourceProblemSeverity(t *testing.T) {
 	}
 	if !maps.Equal(got, want) {
 		t.Errorf("%v\nwant %v", got, want)
+	}
+}
+
+// What the entity contract says of a loaded entity is a warning about it,
+// the same words catalog.v1 check gives for its file: the entity loads all
+// the same. An entity the catalog cannot read gets its error only.
+func TestSchemaWarningsOnEntities(t *testing.T) {
+	raw := `{"items":[
+	  {"location":"w.yaml","line":1,"document":{"apiVersion":"kigumi/v1","kind":"Workflow","metadata":{"name":"w"},"spec":{"type":"operations","owner":"dev","engine":"e","workflow":"w","targets":[{"kinds":["component"],"colour":"red"}]}}},
+	  {"location":"ok.yaml","line":1,"document":{"apiVersion":"kigumi/v1","kind":"Group","metadata":{"name":"dev"},"spec":{"type":"team"}}},
+	  {"location":"bad.yaml","line":1,"document":{"apiVersion":"kigumi/v1","kind":"Group","metadata":{"name":["x"]}}}
+	]}`
+	docs, _, err := parseDocuments("src", []byte(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	schema, err := entitySchema()
+	if err != nil {
+		t.Fatal(err)
+	}
+	x := buildFromSources("", []*sourceState{{name: "src", docs: docs}}, nil, schema)
+	if x.get("workflow:default/w") == nil {
+		t.Fatal("an entity the contract warns about is not loaded")
+	}
+	var got []string
+	for _, p := range x.problems {
+		got = append(got, p.Severity+" "+p.Entity+" "+p.Message)
+	}
+	want := "warning workflow:default/w spec.targets[0]: additional properties 'colour' not allowed"
+	if !slices.Contains(got, want) {
+		t.Errorf("problems %q lack %q", got, want)
+	}
+	for _, g := range got {
+		if strings.Contains(g, "group:default/dev") || strings.HasPrefix(g, "warning") && strings.Contains(g, "bad.yaml") {
+			t.Errorf("unexpected problem %q", g)
+		}
+	}
+	if n := len(got); n != 2 {
+		t.Errorf("%d problems %q, want the warning and bad.yaml's error", n, got)
 	}
 }
