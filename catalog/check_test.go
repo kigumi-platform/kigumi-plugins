@@ -73,6 +73,8 @@ func TestCheck(t *testing.T) {
 			nil, []string{`a.yaml:1: error: unknown kind "Servce"`}},
 		{"contract warning", map[string]string{"a.yaml": "apiVersion: kigumi/v1\nkind: Workflow\nmetadata: {name: w}\nspec: {engine: x}\n"},
 			[]string{"workflow:default/w"}, []string{"a.yaml:1: warning: spec: missing property 'workflow'"}},
+		{"selector kinds", map[string]string{"a.yaml": "apiVersion: kigumi/v1\nkind: Workflow\nmetadata: {name: w}\nspec: {engine: x, workflow: w, targets: [{kinds: [role, polcy]}]}\n"},
+			[]string{"workflow:default/w"}, []string{`a.yaml:1: warning: spec.targets[0].kinds[1]: unknown kind "polcy"; as written it selects nothing`}},
 		{"extra kind", map[string]string{"a.yaml": "apiVersion: rbac.kigumi/v1\nkind: Role\nmetadata: {name: admin}\nspec: {permissions: ['*']}\n"},
 			[]string{"role.rbac.kigumi:default/admin"}, nil},
 		{"YAML error", map[string]string{"a.yaml": "kind: [\n"}, nil, []string{"a.yaml:0: error: "}},
@@ -155,5 +157,35 @@ func TestCheckUnreadable(t *testing.T) {
 	f.deny = nil
 	if _, out := checkCall(t, s, files, userHdr, "tok.en.sig"); out.Entities[0].Existing == nil || out.Entities[0].Existing.Source == "" {
 		t.Errorf("readable existing %+v", out.Entities[0].Existing)
+	}
+}
+
+// What the catalog's index and check say of a selector's kinds is what its
+// queries do with them: a kind it reports is one a query resolves to no
+// kind, and the entity loads with the warning.
+func TestSelectorKindsTieQueries(t *testing.T) {
+	s, _ := newTestServer(t)
+	root := t.TempDir()
+	writeFile(t, root, "all.yaml", liveCatalog+"---\napiVersion: kigumi/v1\nkind: Workflow\nmetadata: {name: w}\nspec: {engine: x, workflow: w, fields: {A: {entity: {kinds: [group, grp]}}}}\n")
+	configure(t, s, root, `"extraKindSchemas": [`+jsonString("../permission-rbac/schemas")+`]`)
+	x := s.index()
+	for _, k := range []string{"component", "Component", "component.kigumi", "compnent", "role", "Role.rbac.kigumi",
+		"role.acme.com", "policy", "policy.rbac.kigumi", "nope.kigumi"} {
+		reported := len(x.kinds.CheckSelector(map[string]any{"kinds": []any{k}})) > 0
+		if none := x.filterKind(k) == "-"; reported != none {
+			t.Errorf("%s: reported %v, but a query resolves it to no kind: %v", k, reported, none)
+		}
+	}
+	if x.get("workflow:default/w") == nil {
+		t.Fatal("the Workflow did not load")
+	}
+	var got []string
+	for _, p := range x.problems {
+		if p.Severity == "warning" && strings.Contains(p.Message, "kinds[") {
+			got = append(got, p.Message)
+		}
+	}
+	if want := `spec.fields.A.entity.kinds[1]: unknown kind "grp"; as written it selects nothing`; len(got) != 1 || got[0] != want {
+		t.Errorf("load warnings %q, want %q", got, want)
 	}
 }

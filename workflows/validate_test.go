@@ -4,6 +4,9 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/entitytemplate"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/workflowfields"
 )
 
 // validate runs the catalog's call for the Workflows, spec being the part of
@@ -54,6 +57,9 @@ func TestValidate(t *testing.T) {
 		"others":   `"targets": [{"kinds": ["component"]}, {"not": [{}]}, {"kinds": ["component"], "colour": "red"}], "prefill": {"X": "{nope}", "Y": "{name"}`,
 		"shape":    `"fields": ["a"], "targets": {"kinds": "x"}, "prefill": []`,
 		"unlisted": `"fields": {"A": {"entity": {"kinds": ["component"]}, "requires": "workflow.field.use"}}`,
+		"no entity": `"fields": {"A": {"entity": {"kinds": ["component"]}, "where": {"systems": ["{spec.system}"], "names": ["{name}-*", "{values.B}"]}}, "B": {"entity": {"kinds": ["component"]}}},
+			"prefill": {"A": "{name}"}`,
+		"tab cannot tell": `"targets": [{"kinds": ["component"], "owners": ["me"]}, {"kinds": ["component"], "not": [{"tiers": ["production"]}]}, {"kinds": ["component"], "problems": "none"}, {"kinds": ["policy"]}]`,
 	})
 	want := map[string][]string{
 		"fields": {
@@ -65,6 +71,16 @@ func TestValidate(t *testing.T) {
 		"circle": {"error spec.fields: where goes in a circle, A -> B -> A"},
 		"others": {"error spec.targets[1]: ", "error spec.targets[2]: ", "error spec.prefill.X: ", "error spec.prefill.Y: "},
 		"shape":  {"error spec.fields: must be an object", "error spec.targets: must be a list", "error spec.prefill: must be an object"},
+		"no entity": {
+			"error spec.fields.A.where: reads {name}, {spec.system} of the entity the run is for, but the Workflow has no spec.targets",
+			"warning spec.prefill: fills the form from the entity the run is for, but the Workflow has no spec.targets",
+		},
+		"tab cannot tell": {
+			"error spec.targets[0]: me, my-groups and a filter that reads user need a user, and the tab has none to look at; the entry selects no entity",
+			"error spec.targets[1]: tiers cannot be told by the tab",
+			"error spec.targets[2]: problems cannot be told by the tab",
+			`error spec.targets[3]: kinds[0]: "policy" is not a built-in kind`,
+		},
 	}
 	for name, ws := range want {
 		gs := got[name]
@@ -114,8 +130,75 @@ func TestValidateLimits(t *testing.T) {
 	if len(got["many"]) != 50 {
 		t.Errorf("%d problems", len(got["many"]))
 	}
-	got = validate(t, newWorld(t), map[string]string{"long": `"prefill": {"X": "{` + strings.Repeat("y", 900) + `}"}`})
+	got = validate(t, newWorld(t), map[string]string{"long": `"targets": [{"kinds": ["component"]}], "prefill": {"X": "{` + strings.Repeat("y", 900) + `}"}`})
 	if len(got["long"]) != 1 || len(got["long"][0]) > 500+len("error spec.prefill.X: ") {
 		t.Errorf("%q", got["long"])
+	}
+}
+
+// The Workflow's problems name exactly the targets the tab takes as
+// selecting nothing, though the entity has all they ask of its own fields.
+func TestValidateTargetsTieTab(t *testing.T) {
+	svc := &target{entitytemplate.Entity{APIVersion: "kigumi/v1", Kind: "Component", Spec: map[string]any{"type": "service"}}}
+	pol := &target{entitytemplate.Entity{APIVersion: "rbac.kigumi/v1", Kind: "Policy"}}
+	for _, tt := range []struct {
+		entry string
+		t     *target
+	}{
+		{`{"kinds": ["component"], "types": ["service"]}`, svc},
+		{`{"kinds": ["component"], "not": [{"types": ["library"]}]}`, svc},
+		{`{"kinds": ["component"], "nmes": ["x"]}`, svc},
+		{`{"kinds": ["component"], "not": [{}]}`, svc},
+		{`{"kinds": ["component"], "filter": "true"}`, svc},
+		{`{"kinds": ["component"], "owners": ["my-groups"]}`, svc},
+		{`{"kinds": ["component"], "not": [{"relations": [{"type": "ownedBy", "targets": ["me"]}]}]}`, svc},
+		{`{"kinds": ["component"], "tiers": ["production"]}`, svc},
+		{`{"kinds": ["component"], "not": [{"problems": "none"}]}`, svc},
+		{`{"kinds": ["component.kigumi"]}`, svc},
+		{`{"kinds": ["policy"]}`, pol},
+		{`{"kinds": ["policy.rbac.kigumi"]}`, pol},
+	} {
+		var e entity
+		if err := json.Unmarshal([]byte(`{"spec": {"targets": [`+tt.entry+`]}}`), &e); err != nil {
+			t.Fatal(err)
+		}
+		ps := validateWorkflow(&e, func() map[string]bool { return nil })
+		if reported := len(ps) > 0; reported == e.appliesTo(tt.t) {
+			t.Errorf("%s: problems %v, but the tab takes it: %v", tt.entry, ps, e.appliesTo(tt.t))
+		}
+	}
+}
+
+// The Workflow's problems refuse exactly the entity fields the engine's
+// workflowfields.Parse refuses, whatever is wrong with them.
+func TestValidateFieldsTieParse(t *testing.T) {
+	for _, fields := range []string{
+		`{"A": {"entity": {"kinds": ["component"]}}}`,
+		`{"A": {"entity": {"kinds": ["component"]}, "multple": true}}`,
+		`{"A": {"entity": {"kinds": ["component"], "nmes": ["x"]}}}`,
+		`{"A": {"entity": {"kinds": ["component"], "filter": "entity.metadata.name.startsWith("}}}`,
+		`{"A": {"entity": {"kinds": ["component"], "filter": "entity.metadata.name"}}}`,
+		`{"A": {"entity": {"kinds": ["component"], "filter": "user != null && entity.metadata.name in user.groups"}}}`,
+		`{"A": {"entity": {"kinds": ["component"]}, "where": {"names": ["{values.B|nope}"]}}, "B": {"entity": {"kinds": ["group"]}}}`,
+		`{"A": {"entity": {"kinds": ["component"]}, "where": {"names": ["{values.B|name}"]}}, "B": {"entity": {"kinds": ["group"]}}}`,
+		`{"A": {"entity": {"kinds": ["component"]}, "where": {"names": ["{target.name}"]}}}`,
+		`{"A": {"entity": {"kinds": ["component"]}, "where": {"kinds": ["group"]}}}`,
+		`{"A": {"entity": {"kinds": ["component"]}, "where": {"owners": ["{values.A}"]}}}`,
+		`{"A": {"entity": {"kinds": ["component"], "owners": ["x"]}, "where": {"owners": ["{values.B}"]}}, "B": {"entity": {"kinds": ["group"]}}}`,
+		`{"A": {"entity": {"kinds": []}}}`,
+	} {
+		var spec map[string]any
+		if err := json.Unmarshal([]byte(`{"fields": `+fields+`}`), &spec); err != nil {
+			t.Fatal(err)
+		}
+		_, err := workflowfields.Parse(spec)
+		var e entity
+		if err := json.Unmarshal([]byte(`{"spec": {"targets": [{"kinds": ["component"]}], "fields": `+fields+`}}`), &e); err != nil {
+			t.Fatal(err)
+		}
+		ps := validateWorkflow(&e, func() map[string]bool { return nil })
+		if (len(ps) > 0) != (err != nil) {
+			t.Errorf("%s: problems %v, Parse %v", fields, ps, err)
+		}
 	}
 }

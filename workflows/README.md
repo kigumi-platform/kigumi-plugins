@@ -236,7 +236,7 @@ spec:
     ENV: "{labels.env}"
 ```
 
-Each target is an entity selector (kigumi's docs/catalog-entities.md, "Entity selectors"), such as `{kinds: [component], not: [{types: [library]}]}`. An entity any target selects is one the workflow is for; a target that is not a valid selector selects nothing.
+Each target is an entity selector (kigumi's docs/catalog-entities.md, "Entity selectors"), such as `{kinds: [component], not: [{types: [library]}]}`. An entity any target selects is one the workflow is for; a target that is not a valid selector selects nothing. The tab has no user, tier or problems to look at, so a target that asks for `me`, `my-groups`, `tiers` or `problems` selects nothing, and it compares kinds as written: a kind that is not built in needs its group (`policy.rbac.kigumi`, not `policy`).
 
 On a matching entity, the form opens in a dialog with prefilled fields locked. A field the entity has no value for stays editable. Workflows without `targets` show only on the Workflows page. A target is matched here, not by the catalog, so it cannot have a `filter` (a CEL expression): one is refused like any other mistake. Prefills are [templates](../guides/expressions.md#templates) of the entity's fields; a template that does not parse, such as one with a misspelt field, prefills nothing and is logged.
 
@@ -266,11 +266,13 @@ The plugin provides [`entity-validator.v1`](../../kigumi/spec/capabilities/entit
 |---|---|
 | An entity field the form cannot use: a name that is not one, no `entity`, kinds that are not kinds, `maxItems` outside 1 to 50, a `requires` that is not a permission name, a `where` that does not read (one problem for each field) | error |
 | Entity fields whose `where` take each other's values in a circle, or more than 20 fields | error |
-| A `spec.targets` entry that is not an entity selector (`spec.targets[<i>]`), which then selects no entity | error |
+| An entity field's `where` that reads the entity the run is for (`{spec.system}`, `{name}`) in a Workflow without `spec.targets`, which is never started for one, so the field takes nothing (`spec.fields.<NAME>.where`) | error |
+| A `spec.targets` entry that is not an entity selector, or that the tab can never match: a misspelt key, a `filter`, `me`, `my-groups`, `tiers`, `problems`, or a kind that is not built in written without its group (`spec.targets[<i>]`), which then selects no entity | error |
 | A `spec.prefill` template that does not parse (`spec.prefill.<FIELD>`), which leaves the field empty | error |
+| A `spec.prefill` in a Workflow without `spec.targets`, which fills nothing | warning |
 | A `requires` that no plugin declares as a permission, from core's list of the declared permissions; skipped when core cannot say | warning |
 
-The engine checks the rest when it describes the Workflow, such as the form fields of `spec.steps` and the values a `where` takes (`{values.X}` naming a field the engine's form lacks is not seen here, as it needs the engine).
+The same code reads a Workflow for the form and for these checks, so a problem shown is exactly what the form does otherwise. The catalog reports a kind a selector names that it does not load (a warning, on every kind's selectors). The engine checks the rest, such as the form fields of `spec.steps` and the values a `where` takes: workflow-dagu reports a `{values.X}` naming a field the DAG has no param for.
 
 ## Configuration
 

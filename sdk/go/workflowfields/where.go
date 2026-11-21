@@ -192,6 +192,25 @@ func (f Field) DependsOn() []string {
 	return out
 }
 
+// TargetFields is the fields of the entity the run is for that the where
+// selector reads ({spec.system}, {name}), as written without a part, sorted,
+// each once: a field with some takes nothing in a run for no entity.
+func (f Field) TargetFields() []string {
+	if f.Where == nil {
+		return nil
+	}
+	var out []string
+	for _, t := range f.Where.templates() {
+		for _, name := range t.Fields() {
+			if !strings.HasPrefix(name, entitytemplate.Values+".") && !slices.Contains(out, name) {
+				out = append(out, name)
+			}
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
 // Selector is the selector the field takes for a run: its entity selector
 // with its where selector filled in, from the entity the run is for (target, nil for
 // none) and from values, what the form gave the other fields, each entity

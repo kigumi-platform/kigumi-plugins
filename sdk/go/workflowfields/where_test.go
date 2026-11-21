@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -43,6 +44,18 @@ func TestParseWhere(t *testing.T) {
 	}
 	if fs["TEAM"].Where != nil || fs["TEAM"].DependsOn() != nil {
 		t.Errorf("a field without where: %+v", fs["TEAM"])
+	}
+	// TargetFields are what a run for no entity waits for, whatever the
+	// form gives.
+	if got := strings.Join(fs["SVC"].TargetFields(), " "); got != "name namespace spec.region" {
+		t.Errorf("target fields %q", got)
+	}
+	all := map[string]string{"TEAM": "group:default/dev", "ENV": "environment:default/prod", "DB": "resource:default/db"}
+	for name, f := range fs {
+		_, waiting, _ := f.Selector(nil, all)
+		if slices.Contains(waiting, Target) != (len(f.TargetFields()) > 0) {
+			t.Errorf("%s waits on %q, but reads %q of the target", name, waiting, f.TargetFields())
+		}
 	}
 	// relations may be in both, and are added.
 	mustParse(t, `{"A":{"entity":{"kinds":["group"],"relations":[{"type":"hasMember","targets":["me"]}]},"where":{"relations":[{"type":"childOf","targets":["{values.B}"]}]}},"B":{"entity":{"kinds":["group"]}}}`)

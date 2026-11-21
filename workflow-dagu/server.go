@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/json"
@@ -168,7 +169,7 @@ func readConfig(raw []byte) (*config, error) {
 	if c.Match != nil {
 		c.match = *c.Match
 	}
-	if err := c.match.Check(); err != nil {
+	if err := cmp.Or(c.match.Check(), c.match.CheckKindRefs()); err != nil {
 		return nil, fmt.Errorf("invalid config: match.%w", err)
 	}
 	if err := c.Notify.read(); err != nil {
@@ -263,6 +264,8 @@ func newServer(token string) *server {
 	s.mux.HandleFunc("GET /_kigumi/cap/"+capability+"/runs/{id}/log/file", s.handleRunLogFile)
 	s.mux.HandleFunc("GET /_kigumi/cap/"+capability+"/runs/{id}/steps/{step}/outputs", s.handleStepOutputs)
 	s.mux.HandleFunc("POST /_kigumi/cap/"+capability+"/runs/{id}/actions", s.handleRunAction)
+	s.mux.HandleFunc("GET /_kigumi/cap/"+validatorCapability+"/kinds", s.handleValidatedKinds)
+	s.mux.HandleFunc("POST /_kigumi/cap/"+validatorCapability+"/validate", s.handleValidate)
 	s.mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "not_found", "no such endpoint")
 	})
@@ -354,7 +357,7 @@ func (s *server) manifest() map[string]any {
 		"version":       pluginVersion,
 		"description":   "Starts catalog Workflows in Dagu, whose fields come from the DAG's params, and shows and acts on the runs of catalog entities",
 		"title":         "Dagu",
-		"provides":      []string{capability},
+		"provides":      []string{capability, validatorCapability},
 		"requires":      []string{"catalog.v1"},
 		"optional":      []string{"permission.v1", extensionCapability, "notify.v1"},
 		"notifications": topics,

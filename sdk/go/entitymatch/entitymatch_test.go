@@ -34,6 +34,61 @@ func TestMatchesGroupKinds(t *testing.T) {
 	}
 }
 
+// CheckKindRefs refuses exactly the kinds Matches never takes for an entity
+// of the kind they name, so a caller that applies matches itself reports
+// what selects nothing; in not too.
+func TestCheckKindRefsTiesMatches(t *testing.T) {
+	universe := []Entity{
+		{APIVersion: "kigumi/v1", Kind: "Component"}, {APIVersion: "backstage.io/v1alpha1", Kind: "Component"},
+		{APIVersion: "kigumi/v1", Kind: "Group"}, {APIVersion: "rbac.kigumi/v1", Kind: "Policy"},
+		{APIVersion: "opa.acme.com/v1", Kind: "Policy"},
+	}
+	for _, k := range []string{"component", "Component", "component.kigumi", "group", "Group.Kigumi",
+		"policy", "Policy", "policy.rbac.kigumi", "Policy.RBAC.kigumi", "policy.opa.acme.com"} {
+		m := Match{Kinds: []string{k}}
+		selects := false
+		for _, e := range universe {
+			selects = selects || m.Matches(e)
+		}
+		err := m.CheckKindRefs()
+		if (err == nil) != selects {
+			t.Errorf("%s: CheckKindRefs %v, but Matches selects some entity: %v", k, err, selects)
+		}
+		n := Match{Not: []Match{m}}
+		if (n.CheckKindRefs() == nil) != selects {
+			t.Errorf("not %s: CheckKindRefs %v", k, n.CheckKindRefs())
+		}
+		if err != nil && !strings.HasPrefix(n.CheckKindRefs().Error(), "not[0].kinds[0]: ") {
+			t.Errorf("not %s: %v, want the path", k, n.CheckKindRefs())
+		}
+	}
+}
+
+// Asks names what Matches cannot tell of an entity that does not say its
+// tier and problems, for no user: exactly the matches it then selects
+// nothing of, though the entity has all they ask of its own fields.
+func TestAsksTiesMatches(t *testing.T) {
+	e := Entity{APIVersion: "kigumi/v1", Kind: "Component", Name: "pay", Relations: []Relation{{"ownedBy", "group:default/dev"}}}
+	for match, want := range map[string]string{
+		`{"kinds": ["component"]}`:                       "",
+		`{"owners": ["dev"], "not": [{"names": ["x"]}]}`: "",
+		`{"owners": ["me"]}`:                             "user",
+		`{"not": [{"relations": [{"type": "ownedBy", "targets": ["my-groups"]}]}]}`: "user",
+		`{"tiers": ["production"]}`:                                    "tiers",
+		`{"not": [{"tiers": ["staging"]}]}`:                            "tiers",
+		`{"problems": "none"}`:                                         "problems",
+		`{"not": [{"problems": "no-errors"}], "kinds": ["component"]}`: "problems",
+	} {
+		m := parse(t, match)
+		if got := m.Asks(); got != want {
+			t.Errorf("%s: Asks %q, want %q", match, got, want)
+		}
+		if m.Matches(e) != (want == "") {
+			t.Errorf("%s: Matches %v, but Asks %q", match, m.Matches(e), want)
+		}
+	}
+}
+
 func TestMatches(t *testing.T) {
 	svc := Entity{APIVersion: "kigumi/v1", Kind: "Component", Type: "service", Annotations: map[string]string{"argocd/app": "pay"}}
 	lib := Entity{APIVersion: "backstage.io/v1alpha1", Kind: "Component", Type: "library"}

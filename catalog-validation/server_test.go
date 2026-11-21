@@ -285,18 +285,29 @@ func TestRuleProblems(t *testing.T) {
 		map[string]any{"match": map[string]any{"kinds": []any{"component"}, "namespaces": []any{"team-a", "team-b"}}})
 	global := validationRule("kigumi-system", "global", []any{"component"}, `true`, "x",
 		map[string]any{"match": map[string]any{"kinds": []any{"component"}, "namespaces": []any{"team-b"}}})
-	h.cat.set(broken, notBool, badKind, reach, global)
-	got := h.validate("load", broken, notBool, badKind, reach, global, comp("default", "c", "service", ""))
+	// A key the selector does not have, and a kind the plugin, which
+	// matches kind refs as written, never takes, are not applied either:
+	// the one would check more than meant, the other nothing.
+	misspelt := validationRule("kigumi-system", "misspelt", []any{"component"}, `true`, "x",
+		map[string]any{"match": map[string]any{"kinds": []any{"component"}, "nmes": []any{"pay-*"}}})
+	groupless := validationRule("kigumi-system", "groupless", []any{"policy"}, `true`, "x", nil)
+	h.cat.set(broken, notBool, badKind, reach, global, misspelt, groupless)
+	got := h.validate("load", broken, notBool, badKind, reach, global, misspelt, groupless, comp("default", "c", "service", ""))
 	for ref, want := range map[string]string{
-		ruleKind + ":kigumi-system/broken":   "spec.expression: ERROR",
-		ruleKind + ":kigumi-system/bad-kind": `spec.match.kinds: "Component" is not a kind ref`,
-		ruleKind + ":team-a/reach":           "a rule in namespace team-a checks team-a only, never team-b; to check other namespaces, put it in one of catalog-validation's globalNamespaces (kigumi-system)",
+		ruleKind + ":kigumi-system/broken":    "spec.expression: ERROR",
+		ruleKind + ":kigumi-system/bad-kind":  `spec.match.kinds: "Component" is not a kind ref`,
+		ruleKind + ":kigumi-system/misspelt":  `spec: unknown field "nmes"`,
+		ruleKind + ":kigumi-system/groupless": `spec.match.kinds[0]: "policy" is not a built-in kind`,
+		ruleKind + ":team-a/reach":            "a rule in namespace team-a checks team-a only, never team-b; to check other namespaces, put it in one of catalog-validation's globalNamespaces (kigumi-system)",
 	} {
-		if p := got[ref]; len(p) != 1 || !strings.Contains(p[0].Message, want) {
+		if p := got[ref]; len(p) != 1 || !strings.HasPrefix(p[0].Field+": "+p[0].Message, want) && !strings.Contains(p[0].Message, want) {
 			t.Errorf("%s: %v", ref, p)
 		}
 	}
-	if got[ruleKind+":team-a/reach"][0].Severity != "warning" || len(got) != 4 {
+	if p := got[ruleKind+":kigumi-system/groupless"]; len(p) != 1 || p[0].Field != "spec.match.kinds[0]" {
+		t.Errorf("the problem's field: %v", p)
+	}
+	if got[ruleKind+":team-a/reach"][0].Severity != "warning" || len(got) != 6 {
 		t.Errorf("%v", got)
 	}
 	// What only evaluating shows, such as a field that is not a bool, is a
@@ -307,7 +318,7 @@ func TestRuleProblems(t *testing.T) {
 	// One that is not a bool when compiled is a problem on the rule.
 	h.cat.set(validationRule("kigumi-system", "string", []any{"component"}, `"x"`, "x", nil))
 	h.s.rules.Forget()
-	if p := h.validate("load", validationRule("kigumi-system", "string", []any{"component"}, `"x"`, "x", nil))[ruleKind+":kigumi-system/string"]; len(p) != 1 || !strings.Contains(p[0].Message, "spec.expression: must give a bool, not string; the rule is not applied until it is fixed") {
+	if p := h.validate("load", validationRule("kigumi-system", "string", []any{"component"}, `"x"`, "x", nil))[ruleKind+":kigumi-system/string"]; len(p) != 1 || p[0].Field != "spec.expression" || p[0].Message != "must give a bool, not string; the rule is not applied until it is fixed" {
 		t.Errorf("string: %v", p)
 	}
 }

@@ -215,7 +215,7 @@ func TestRuleMatchNeedsNoViewer(t *testing.T) {
 		h.cat.set(r)
 		h.s.rules.Forget()
 		got := h.validate("load", r, comp("default", "c", "service", ""))
-		if p := got[ruleKind+":kigumi-system/r"]; len(p) != 1 || !strings.Contains(p[0].Message, tt.want) {
+		if p := got[ruleKind+":kigumi-system/r"]; len(p) != 1 || !strings.Contains(strings.TrimPrefix(p[0].Field+": ", ": ")+p[0].Message, tt.want) {
 			t.Errorf("%s: %v", name, p)
 		}
 		if p := got["component:default/c"]; len(p) != 0 {

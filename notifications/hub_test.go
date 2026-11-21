@@ -889,7 +889,7 @@ func TestValidatePolicies(t *testing.T) {
 	for name, want := range map[string]string{
 		"dev2":   "error spec.group: group:default/dev has a notification policy already, notificationpolicy.notify.kigumi:default/dev; only one applies",
 		"qa":     "error spec.routes[0].to: no email channel is installed",
-		"broken": "error : spec.match: matcher \"recipient\"",
+		"broken": "error spec.match: matcher \"recipient\"",
 	} {
 		if !strings.Contains(got[name], want) {
 			t.Errorf("%s: %q, want %q", name, got[name], want)

@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/json"
@@ -175,7 +176,7 @@ func (s *server) applyConfig(raw []byte) error {
 		if in.EntityTab.Match == nil {
 			return errors.New("invalid config: entityTab: a match is required")
 		}
-		if err := in.EntityTab.Match.Check(); err != nil {
+		if err := cmp.Or(in.EntityTab.Match.Check(), in.EntityTab.Match.CheckKindRefs()); err != nil {
 			return fmt.Errorf("invalid config: entityTab.match.%w", err)
 		}
 		tab = *in.EntityTab.Match

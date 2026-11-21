@@ -95,7 +95,8 @@ func (v *validation) problems(e *entity) []problem {
 func (v *validation) ruleProblems(e *entity) []problem {
 	r, err := readRule(e)
 	if err != nil {
-		return []problem{{Severity: "error", Message: clip(err.Error()+"; the rule is not applied until it is fixed", maxMessageOut)}}
+		field, msg := splitProblem(err.Error())
+		return []problem{{Severity: "error", Field: field, Message: clip(msg+"; the rule is not applied until it is fixed", maxMessageOut)}}
 	}
 	if v.global(r) {
 		return nil
@@ -115,6 +116,15 @@ func (v *validation) ruleProblems(e *entity) []problem {
 		out = append(out, problem{Severity: "warning", Field: "spec.match.namespaces", Message: clip(msg, maxMessageOut)})
 	}
 	return out
+}
+
+// splitProblem splits an error of readRule, "spec.match.kinds: what", into
+// its path and what; one without a path is all message.
+func splitProblem(s string) (path, msg string) {
+	if p, m, ok := strings.Cut(s, ": "); ok && strings.HasPrefix(p, "spec.") && !strings.ContainsAny(p, " ") {
+		return p, m
+	}
+	return "", s
 }
 
 func clip(s string, n int) string {

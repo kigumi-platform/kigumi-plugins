@@ -173,7 +173,7 @@ spec:
 
 ### Mistakes show on the Workflow
 
-A Workflow whose `spec.fields`, `spec.targets` or `spec.prefill` the form cannot use is still loaded; the workflows plugin answers [`entity-validator.v1`](../workflows/README.md#checks) for it, so each mistake shows with the Workflow in the catalog, at its field, such as `spec.fields.TEAM.where.owners`, and fails `kigumi catalog validate --server` before the change merges. A `requires` that names no declared permission is a warning, since the field then offers every entity as disabled.
+A Workflow whose `spec.fields`, `spec.targets` or `spec.prefill` the form cannot use is still loaded; the workflows plugin answers [`entity-validator.v1`](../workflows/README.md#checks) for it, so each mistake shows with the Workflow in the catalog, at its field, such as `spec.fields.TEAM.where.owners`, and fails `kigumi catalog validate --server` before the change merges. A `requires` that names no declared permission is a warning, since the field then offers every entity as disabled. A `where` that reads the entity the run is for in a Workflow without `spec.targets` is an error, as the field then takes nothing. The catalog itself warns of a kind a selector names that it does not load, and the engine of a `{values.X}` naming a field its form does not have (workflow-dagu: a DAG param), so every name a selector or template holds is checked before it merges.
 
 ## Only what the user may use
 

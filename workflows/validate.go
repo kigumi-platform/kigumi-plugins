@@ -102,9 +102,11 @@ func (s *server) declaredPermissions(r *http.Request) map[string]bool {
 }
 
 // validateWorkflow answers what is wrong with e, one problem for each field
-// where it can: what workflowfields.Parse refuses, a target that cannot be
-// read, a prefill template that does not parse and, as a warning, a requires
-// no plugin declares (declared is asked only when there is one).
+// where it can: what workflowfields.Parse refuses, a where that reads the
+// entity the run is for of a Workflow that is for no entity, a target that
+// cannot be read, a prefill template that does not parse and, as warnings,
+// a prefill of a Workflow for no entity and a requires no plugin declares
+// (declared is asked only when there is one).
 func validateWorkflow(e *entity, declared func() map[string]bool) []validationProblem {
 	var out []validationProblem
 	add := func(sev, field, msg string) {
@@ -132,6 +134,9 @@ func validateWorkflow(e *entity, declared func() map[string]bool) []validationPr
 				path, msg := splitProblem(err.Error())
 				add("error", path, msg)
 				continue
+			}
+			if reads := parsed[name].TargetFields(); len(reads) > 0 && !hasTargets(e) {
+				add("error", "spec.fields."+name+".where", "reads {"+strings.Join(reads, "}, {")+"} of the entity the run is for, but the Workflow has no spec.targets, so a run is for no entity and the field takes nothing")
 			}
 			if f := parsed[name]; f.Requires != "" {
 				if d := declared(); d != nil && !d[f.Requires] {
@@ -174,8 +179,18 @@ func validateWorkflow(e *entity, declared func() map[string]bool) []validationPr
 				add("error", "spec.prefill."+name, "the template is not read, so the field is left empty: "+err.Error())
 			}
 		}
+		if len(templates) > 0 && !hasTargets(e) {
+			add("warning", "spec.prefill", "fills the form from the entity the run is for, but the Workflow has no spec.targets, so it is started for no entity and fills nothing")
+		}
 	}
 	return out
+}
+
+// hasTargets reports whether e is for some entity: its spec.targets has an
+// entry. One that cannot be read is reported on its own.
+func hasTargets(e *entity) bool {
+	var targets []json.RawMessage
+	return json.Unmarshal(e.Spec.Targets, &targets) == nil && len(targets) > 0
 }
 
 // splitProblem splits an error of workflowfields.Parse, "spec.fields.X.y:

@@ -132,6 +132,8 @@ func newRunsWorld(t *testing.T, engines ...string) *runsWorld {
 			w.Write([]byte(`{"kind": "Component", "metadata": {"name": "other", "namespace": "default"}, "spec": {"type": "service"}}`))
 		case p == "/_kigumi/cap/catalog.v1/entities/library/default/lib":
 			w.Write([]byte(`{"kind": "Library", "metadata": {"name": "lib", "namespace": "default"}, "spec": {}}`))
+		case p == "/_kigumi/cap/catalog.v1/entities/api/default/lib":
+			w.Write([]byte(`{"kind": "API", "metadata": {"name": "lib", "namespace": "default"}, "spec": {}}`))
 		case p == "/_kigumi/cap/catalog.v1/entities/workflow/default/new-service":
 			w.Write([]byte(workflowEntity))
 		case strings.HasPrefix(p, "/_kigumi/cap/workflow.v1@"):
@@ -673,24 +675,26 @@ func TestRunsMatchConfig(t *testing.T) {
 		!strings.Contains(rec.Body.String(), `"element":"workflows-runs-tab"`) || !strings.Contains(rec.Body.String(), `"element":"workflows-runs-card"`) {
 		t.Errorf("default: %s", rec.Body)
 	}
-	if err := rw.s.applyConfig([]byte(`{"runs": {"match": {"kinds": ["library"]}}}`)); err != nil {
+	if err := rw.s.applyConfig([]byte(`{"runs": {"match": {"kinds": ["api"]}}}`)); err != nil {
 		t.Fatal(err)
 	}
 	rec := rw.call("GET", path+"extensions", "", "")
-	if strings.Contains(rec.Body.String(), `"component"`) || !strings.Contains(rec.Body.String(), `"kinds":["library"]`) {
+	if strings.Contains(rec.Body.String(), `"component"`) || !strings.Contains(rec.Body.String(), `"kinds":["api"]`) {
 		t.Errorf("configured: %s", rec.Body)
 	}
-	if rec := rw.call("GET", path+"presence?entity=library:default/lib", "", ""); !strings.Contains(rec.Body.String(), `"runs":{"present":true}`) {
+	if rec := rw.call("GET", path+"presence?entity=api:default/lib", "", ""); !strings.Contains(rec.Body.String(), `"runs":{"present":true}`) {
 		t.Errorf("%s", rec.Body)
 	}
 	if rec := rw.call("GET", path+"presence?entity="+runsEntity, "", ""); strings.Contains(rec.Body.String(), "runs") {
 		t.Errorf("an entity not matched: %s", rec.Body)
 	}
 	for bad, want := range map[string]string{
-		`{"runs": {}}`:                                  "runs: a match is required",
-		`{"runs": {"match": {"not": [{}]}}}`:            "runs.match.not[0]",
-		`{"runs": {"match": {}, "nope": 1}}`:            "nope",
-		`{"runs": {"match": {"kinds": ["a"]}, "x": 1}}`: "x",
+		`{"runs": {}}`:                                                         "runs: a match is required",
+		`{"runs": {"match": {"not": [{}]}}}`:                                   "runs.match.not[0]",
+		`{"runs": {"match": {}, "nope": 1}}`:                                   "nope",
+		`{"runs": {"match": {"kinds": ["a"]}, "x": 1}}`:                        "x",
+		`{"runs": {"match": {"kinds": ["policy"]}}}`:                           `runs.match.kinds[0]: "policy" is not a built-in kind`,
+		`{"entityTab": {"match": {"not": [{"kinds": ["component.kigumi"]}]}}}`: "entityTab.match.not[0].kinds[0]: a built-in kind is written without its group",
 	} {
 		if err := rw.s.applyConfig([]byte(bad)); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%s: %v", bad, err)

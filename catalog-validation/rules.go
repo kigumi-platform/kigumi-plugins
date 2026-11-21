@@ -1,6 +1,8 @@
 package main
 
 import (
+	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -105,12 +107,12 @@ type rule struct {
 
 // ruleSpec is the spec of a ValidationRule.
 type ruleSpec struct {
-	Owner string `json:"owner"`
+	Owner      string            `json:"owner"`
 	Match      entitymatch.Match `json:"match"`
-	Severity   string `json:"severity"`
-	Expression string `json:"expression"`
-	Message    string `json:"message"`
-	Field      string `json:"field"`
+	Severity   string            `json:"severity"`
+	Expression string            `json:"expression"`
+	Message    string            `json:"message"`
+	Field      string            `json:"field"`
 }
 
 // readRule reads a ValidationRule entity. An error says why the rule is
@@ -118,8 +120,12 @@ type ruleSpec struct {
 func readRule(e *entity) (*rule, error) {
 	b, _ := json.Marshal(e.Spec)
 	var sp ruleSpec
-	if err := json.Unmarshal(b, &sp); err != nil {
-		return nil, fmt.Errorf("spec: %v", err)
+	// Strictly, as the schema: a misspelt key of the match would leave the
+	// rule checking more than its author meant.
+	dec := json.NewDecoder(bytes.NewReader(b))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&sp); err != nil {
+		return nil, fmt.Errorf("spec: %v", strings.TrimPrefix(err.Error(), "json: "))
 	}
 	r := &rule{ref: e.ref(), namespace: e.Metadata.Namespace, match: sp.Match, kinds: sp.Match.Kinds,
 		spaces: sp.Match.Namespaces, severity: sp.Severity, message: strings.TrimSpace(sp.Message), field: sp.Field}
@@ -177,30 +183,19 @@ func compile(src string) (cel.Program, bool, error) {
 // checkMatch says what a rule's match may not have, beyond what the
 // selector allows: a rule is checked for no user and the validator knows
 // neither an entity's tier nor its problems (the expression has tier), so a
-// match on them could not be told.
+// match on them could not be told, and the plugin matches a kind by its kind
+// ref, as written.
 func checkMatch(m *entitymatch.Match) error {
-	if err := m.Check(); err != nil {
+	if err := cmp.Or(m.Check(), m.CheckKindRefs()); err != nil {
 		return fmt.Errorf("spec.match.%v", err)
 	}
-	var bad func(m *entitymatch.Match) string
-	bad = func(m *entitymatch.Match) string {
-		switch {
-		case m.UsesIdentity():
-			return "me and my-groups are the user looking, and a rule is checked for no one"
-		case len(m.Tiers) > 0:
-			return "tiers cannot be told here; call tier in the expression"
-		case m.Problems != "":
-			return "problems cannot be told here, as the rules are among the validators that find them"
-		}
-		for i := range m.Not {
-			if msg := bad(&m.Not[i]); msg != "" {
-				return msg
-			}
-		}
-		return ""
-	}
-	if msg := bad(m); msg != "" {
-		return errors.New("spec.match: " + msg)
+	switch m.Asks() {
+	case "user":
+		return errors.New("spec.match: me and my-groups are the user looking, and a rule is checked for no one")
+	case "tiers":
+		return errors.New("spec.match: tiers cannot be told here; call tier in the expression")
+	case "problems":
+		return errors.New("spec.match: problems cannot be told here, as the rules are among the validators that find them")
 	}
 	return nil
 }

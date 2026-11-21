@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 )
 
 // entity-validator.v1: the catalog asks what is wrong with
@@ -46,7 +47,8 @@ func (s *server) handleValidate(w http.ResponseWriter, r *http.Request) {
 		var ps []validationProblem
 		p, err := readPolicy(e)
 		if err != nil {
-			ps = append(ps, validationProblem{Severity: "error", Message: err.Error() + "; the group has the defaults until it is fixed"})
+			field, msg := splitProblem(err.Error())
+			ps = append(ps, validationProblem{Severity: "error", Field: field, Message: msg + "; the group has the defaults until it is fixed"})
 		} else {
 			ps = s.validatePolicy(r, p, chs, email, in.Mode == "check")
 		}
@@ -83,4 +85,13 @@ func (s *server) validatePolicy(r *http.Request, p *policy, chs []channel, email
 		out = append(out, validationProblem{Severity: sev, Field: sp.field, Message: sp.message()})
 	}
 	return out
+}
+
+// splitProblem splits an error of readPolicy, "spec.mute[0].match: what",
+// into its path and what; one without a path is all message.
+func splitProblem(s string) (path, msg string) {
+	if p, m, ok := strings.Cut(s, ": "); ok && strings.HasPrefix(p, "spec.") && !strings.ContainsAny(p, " ") {
+		return p, m
+	}
+	return "", s
 }

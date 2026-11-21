@@ -228,10 +228,10 @@ func parseConfig(raw []byte) (*config, error) {
 		return nil, fmt.Errorf("invalid extraKindSchemas: %w", err)
 	}
 	if in.EntityPage != nil {
-		if err := checkLayouts(in.EntityPage.Layouts); err != nil {
+		if err := checkLayouts(in.EntityPage.Layouts, c.Kinds); err != nil {
 			return nil, fmt.Errorf("invalid %w", err)
 		}
-		if err := checkTones(in.EntityPage.Tones); err != nil {
+		if err := checkTones(in.EntityPage.Tones, c.Kinds); err != nil {
 			return nil, fmt.Errorf("invalid %w", err)
 		}
 		if e := in.EntityPage.Empty; e != "" && !slices.Contains(empties, e) {

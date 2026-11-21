@@ -183,6 +183,8 @@ func TestSchemaTakesWhatApplies(t *testing.T) {
 		"bad severity":        {"owner": "admins", "match": map[string]any{"kinds": []any{"component"}}, "expression": "true", "message": "x", "severity": "fatal"},
 		"bad field":           {"owner": "admins", "match": map[string]any{"kinds": []any{"component"}}, "expression": "true", "message": "x", "field": "spec environment"},
 		"no owner":            {"match": map[string]any{"kinds": []any{"component"}}, "expression": "true", "message": "x"},
+		"unknown match key":   {"owner": "admins", "match": map[string]any{"kinds": []any{"component"}, "nmes": []any{"x"}}, "expression": "true", "message": "x"},
+		"unknown spec key":    {"owner": "admins", "match": map[string]any{"kinds": []any{"component"}}, "expression": "true", "message": "x", "severty": "warning"},
 	} {
 		doc := map[string]any{"apiVersion": "validation.kigumi/v1", "kind": "ValidationRule", "metadata": map[string]any{"name": "r"}, "spec": spec}
 		raw, _ := json.Marshal(doc)

@@ -248,6 +248,38 @@ func (m *Match) checkOwn(filter bool) error {
 	return nil
 }
 
+// CheckKindRefs says what is wrong with the kinds of m, and of the entries of
+// its not, for a caller that applies m itself with Matches, which compares
+// each to an entity's kind ref (KindRef) as it is: a kind that is not built
+// in, written without its group, and a built-in kind written with its group
+// select nothing there, where the catalog's queries resolve them. Which
+// kinds the catalog loads it cannot tell: the catalog's check reports a
+// kind it does not.
+func (m *Match) CheckKindRefs() error {
+	check := func(prefix string, kinds []string) error {
+		for i, k := range kinds {
+			kind, group, qualified := strings.Cut(strings.ToLower(k), ".")
+			_, builtIn := catalogspec.KindOf(kind)
+			switch {
+			case !qualified && !builtIn:
+				return fmt.Errorf("%skinds[%d]: %q is not a built-in kind, and another group's kind is written with its group, as kind.group; as written it selects nothing", prefix, i, k)
+			case qualified && group == catalogspec.CoreGroup:
+				return fmt.Errorf("%skinds[%d]: a built-in kind is written without its group, as %s; as written it selects nothing", prefix, i, kind)
+			}
+		}
+		return nil
+	}
+	if err := check("", m.Kinds); err != nil {
+		return err
+	}
+	for i, n := range m.Not {
+		if err := check(fmt.Sprintf("not[%d].", i), n.Kinds); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // SelectsAll reports whether m selects every entity: it has no field, not even
 // not, but perhaps groupDepth.
 func (m *Match) SelectsAll() bool {
@@ -275,6 +307,24 @@ func (m *Match) asksWho() bool {
 		}
 	}
 	return slices.ContainsFunc(m.Not, func(n Match) bool { return n.asksWho() })
+}
+
+// Asks is what m, or an entry of its not, asks for beyond the entity's own
+// fields, which a caller tells Matches apart from the entity: "user" for me
+// or my-groups, or a filter that reads user, then "tiers", then "problems";
+// "" for none. A caller that never has one to tell, such as one that applies
+// matches for no user, refuses a match that asks for it, which would select
+// nothing there.
+func (m *Match) Asks() string {
+	switch {
+	case m.UsesIdentity():
+		return "user"
+	case m.uses(func(n *Match) bool { return len(n.Tiers) > 0 }):
+		return "tiers"
+	case m.uses(func(n *Match) bool { return n.Problems != "" }):
+		return "problems"
+	}
+	return ""
 }
 
 // uses reports whether m, or one of its not entries, asks for what has.

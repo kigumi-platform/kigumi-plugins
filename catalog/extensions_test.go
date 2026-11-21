@@ -201,6 +201,7 @@ func TestExtensionProblems(t *testing.T) {
 		"query":           func(x *extension) { x.Module = "/m.js?x" },
 		"backslash":       func(x *extension) { x.Module = `/\evil.example/m.js` },
 		"empty not":       func(x *extension) { x.Match.Not = []extensionMatch{{}} },
+		"group-less kind": func(x *extension) { x.Match.Kinds = []string{"component", "policy"} },
 		"nested not": func(x *extension) {
 			x.Match.Not = []extensionMatch{{Kinds: []string{"a"}, Not: []extensionMatch{{Kinds: []string{"b"}}}}}
 		},

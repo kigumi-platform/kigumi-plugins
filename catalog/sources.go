@@ -406,7 +406,7 @@ func buildFromSources(listErr string, sources []*sourceState, kinds *catalogspec
 				ents = append(ents, e)
 			}
 			if len(msgs) == 0 {
-				for _, m := range schemaWarnings(schema, d.node) {
+				for _, m := range schemaWarnings(schema, kinds, d.node) {
 					probs = append(probs, loadWarning(where, d.line, m))
 				}
 			}

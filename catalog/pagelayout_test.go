@@ -363,8 +363,31 @@ func TestLayoutMatch(t *testing.T) {
 	}
 	// A match with only not does not select every entity, so a layout can
 	// follow it.
-	if _, err := parseConfig([]byte(`{"entityPage": {"layouts": [{"name": "a", "match": {"not": [{"kinds": ["x"]}]}}, {"name": "b"}]}}`)); err != nil {
+	if _, err := parseConfig([]byte(`{"entityPage": {"layouts": [{"name": "a", "match": {"not": [{"kinds": ["api"]}]}}, {"name": "b"}]}}`)); err != nil {
 		t.Errorf("after a match with not: %v", err)
+	}
+	// A kind the catalog does not load, or that the catalog's own matching
+	// never takes as written, selects nothing: refused, layouts and tones
+	// alike, where it is.
+	policy := `"extraKindSchemas": ["../permission-rbac/schemas"], `
+	for match, want := range map[string]string{
+		`{"kinds": ["api", "compnent"]}`:            `a.match.kinds[1]: unknown kind "compnent"`,
+		`{"not": [{"kinds": ["policy.acme.com"]}]}`: `a.match.not[0].kinds[0]: unknown kind "policy.acme.com"`,
+		`{"kinds": ["policy"]}`:                     `a.match.kinds[0]: "policy" is not a built-in kind`,
+		`{"kinds": ["component.kigumi"]}`:           `a.match.kinds[0]: a built-in kind is written without its group`,
+	} {
+		for _, list := range []string{"layouts", "tones"} {
+			cfg := `{` + policy + `"entityPage": {"` + list + `": [{"name": "a", "tone": "info", "match": ` + match + `}]}}`
+			if list == "layouts" {
+				cfg = strings.Replace(cfg, `"tone": "info", `, "", 1)
+			}
+			if _, err := parseConfig([]byte(cfg)); err == nil || !strings.Contains(err.Error(), want) {
+				t.Errorf("%s %s: %v, want %q", list, match, err, want)
+			}
+		}
+	}
+	if _, err := parseConfig([]byte(`{` + policy + `"entityPage": {"layouts": [{"name": "a", "match": {"kinds": ["policy.rbac.kigumi", "API"]}}]}}`)); err != nil {
+		t.Errorf("kinds it loads, as Matches takes them: %v", err)
 	}
 }
 
@@ -582,11 +605,11 @@ func TestLayoutMatchViewer(t *testing.T) {
 		who            *entitymatch.Identity
 		payments, ledg bool
 	}{
-		"my-groups":       {entitymatch.Match{Owners: []string{"my-groups"}}, alice, true, false},
-		"me":              {entitymatch.Match{Owners: []string{"me"}}, alice, false, true},
-		"no user":         {entitymatch.Match{Owners: []string{"my-groups"}}, nil, false, false},
-		"not my-groups":   {entitymatch.Match{Not: []entitymatch.Match{{Owners: []string{"my-groups"}}}}, alice, false, true},
-		"no problems":     {entitymatch.Match{Problems: "none"}, nil, true, true},
+		"my-groups":     {entitymatch.Match{Owners: []string{"my-groups"}}, alice, true, false},
+		"me":            {entitymatch.Match{Owners: []string{"me"}}, alice, false, true},
+		"no user":       {entitymatch.Match{Owners: []string{"my-groups"}}, nil, false, false},
+		"not my-groups": {entitymatch.Match{Not: []entitymatch.Match{{Owners: []string{"my-groups"}}}}, alice, false, true},
+		"no problems":   {entitymatch.Match{Problems: "none"}, nil, true, true},
 	} {
 		for e, want := range map[*Entity]bool{payments: tt.payments, ledger: tt.ledg} {
 			who := tt.who

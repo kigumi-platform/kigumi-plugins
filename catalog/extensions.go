@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -309,7 +310,7 @@ func (x *extension) problem() string {
 		slices.ContainsFunc(strings.Split(x.Module[1:], "/"), func(seg string) bool { return seg == "" || seg == "." || seg == ".." }):
 		return "module must be a path under the mount"
 	}
-	if err := x.Match.CheckWithFilter(); err != nil {
+	if err := cmp.Or(x.Match.CheckWithFilter(), x.Match.CheckKindRefs()); err != nil {
 		return "match." + err.Error()
 	}
 	return ""

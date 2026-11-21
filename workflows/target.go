@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -56,9 +57,11 @@ func (e *entity) appliesTo(t *target) bool {
 }
 
 // readTarget reads one entry of spec.targets strictly: a key a selector
-// does not have is an error, not dropped, as is what Check refuses. The
-// tab and the Workflow's problems both read entries with it, so an entry
-// the page reports is one that selects nothing.
+// does not have is an error, not dropped, as is what Check refuses, a kind
+// the tab never takes as written (CheckKindRefs) and what the tab cannot
+// tell, which has no user, tier or problems to look at. The tab and the
+// Workflow's problems both read entries with it, so an entry the page
+// reports is one that selects nothing.
 func readTarget(raw json.RawMessage) (entitymatch.Match, error) {
 	var m entitymatch.Match
 	dec := json.NewDecoder(bytes.NewReader(raw))
@@ -66,7 +69,18 @@ func readTarget(raw json.RawMessage) (entitymatch.Match, error) {
 	if err := dec.Decode(&m); err != nil {
 		return entitymatch.Match{}, errors.New(strings.TrimPrefix(err.Error(), "json: "))
 	}
-	return m, m.Check()
+	if err := cmp.Or(m.Check(), m.CheckKindRefs()); err != nil {
+		return m, err
+	}
+	switch m.Asks() {
+	case "user":
+		return m, errors.New("me, my-groups and a filter that reads user need a user, and the tab has none to look at")
+	case "tiers":
+		return m, errors.New("tiers cannot be told by the tab")
+	case "problems":
+		return m, errors.New("problems cannot be told by the tab")
+	}
+	return m, nil
 }
 
 // prefill is what t fills in of the form, by field. A field t has no value

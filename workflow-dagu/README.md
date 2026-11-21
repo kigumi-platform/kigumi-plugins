@@ -12,6 +12,7 @@ Runs kigumi workflows on [Dagu](https://github.com/dagucloud/dagu). People start
 - **Engine named:** the workflow's page says it runs on Dagu, linked to the DAG in Dagu (`externalUrl`). Running two, such as prod and staging, give each a `title` in `kigumi.yml`, such as `Dagu (prod)`, and that is the name shown.
 - **Schedule shown, paused and resumed:** a DAG's `schedule` is the workflow's trigger, with its crons, zone, whether it is suspended and its next runs as Dagu works them out. One-off and calendar entries are told in words. Who may pauses and resumes it from the workflow's page, which suspends the DAG in Dagu, as Dagu's own suspend does; the DAG file keeps the schedule. Change the schedule itself in the DAG file.
 - **Notifications of finished runs** to who started them and the Workflow's team, through [notifications](../notifications/README.md).
+- **Checks** of the Workflows it runs, on their catalog pages and in `kigumi catalog validate --server`: see [Checks](#checks).
 
 ## Quick start
 
@@ -261,6 +262,20 @@ metadata: {name: workflow-operator}
 spec:
   permissions: ["workflow.*.read", workflow.run.start, workflow.run.stop]
 ```
+
+## Checks
+
+The plugin provides [`entity-validator.v1`](../../kigumi/spec/capabilities/entity-validator.v1/openapi.yml) for the Workflows whose `spec.engine` is it, with what only the engine can tell: what it refuses when it shows or starts one, and the form fields a Workflow names that the DAG has no param for. It reads each DAG from Dagu, once a check, and checks with the code it starts runs with, so a problem is exactly what a run would do otherwise. The [workflows](../workflows/README.md#checks) plugin checks the rest.
+
+| Problem | Severity |
+|---|---|
+| `spec.workflow` that is not a DAG name, or a DAG Dagu does not have | error; a missing DAG is a warning in a check, where it may come with the change |
+| `spec.labels` that a run cannot have: a key Dagu does not take, one the plugin sets, a template that does not parse | error, as every run of it fails |
+| An entity field the DAG has no text param for (`spec.fields.<NAME>`) | error |
+| An entity field's `where` that takes `{values.X}` of a field the DAG has no param for (`spec.fields.<NAME>.where`), so the field waits for it and takes nothing | error |
+| A label that takes `{values.X}` of a field the DAG has no param for (`spec.labels.<KEY>`), which no run then has | warning |
+| A `spec.prefill` field, or one in `spec.steps`, that the DAG has no param for, which is left out | warning |
+| Dagu that cannot be asked: the params are not checked | warning |
 
 ## Configuration
 

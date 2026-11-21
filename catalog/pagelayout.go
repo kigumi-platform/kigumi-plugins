@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"cmp"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"regexp"
 	"slices"
@@ -11,6 +12,7 @@ import (
 	"unicode/utf8"
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/entitymatch"
+	catalogspec "kigumi.sadman.xyz/kigumi/spec/catalog"
 )
 
 // Entity page layouts: the operator's choice (config entityPage) of which
@@ -165,9 +167,10 @@ func builtin(list []item, ref string) bool {
 	return slices.ContainsFunc(list, func(it item) bool { return it.Ref == ref })
 }
 
-// checkLayouts says what is wrong with the configured layouts, or nil. It
-// resolves extends and reads the refs in matches, in place.
-func checkLayouts(ls []pageLayout) error {
+// checkLayouts says what is wrong with the configured layouts, or nil, the
+// catalog loading kinds. It resolves extends and reads the refs in matches,
+// in place.
+func checkLayouts(ls []pageLayout, kinds *catalogspec.KindSet) error {
 	if len(ls) > maxLayouts {
 		return fmt.Errorf("at most %d layouts", maxLayouts)
 	}
@@ -191,7 +194,7 @@ func checkLayouts(ls []pageLayout) error {
 		if i > 0 && ls[i-1].Match.SelectsAll() {
 			return fmt.Errorf("%s: can never be used, layout %s before it matches every entity", where, ls[i-1].Name)
 		}
-		if err := l.Match.CheckWithFilter(); err != nil {
+		if err := checkMatch(&l.Match, kinds); err != nil {
 			return fmt.Errorf("%s.match.%v", where, err)
 		}
 		if l.Others != "" && l.Others != "append" && l.Others != "hide" {
@@ -222,9 +225,9 @@ func checkLayouts(ls []pageLayout) error {
 	return nil
 }
 
-// checkTones says what is wrong with the configured tone rules, or nil, and
-// reads the refs in their matches.
-func checkTones(rs []toneRule) error {
+// checkTones says what is wrong with the configured tone rules, or nil, the
+// catalog loading kinds, and reads the refs in their matches.
+func checkTones(rs []toneRule, kinds *catalogspec.KindSet) error {
 	if len(rs) > maxLayouts {
 		return fmt.Errorf("at most %d tones", maxLayouts)
 	}
@@ -242,7 +245,7 @@ func checkTones(rs []toneRule) error {
 		if i > 0 && rs[i-1].Match.SelectsAll() {
 			return fmt.Errorf("%s: can never be used, tone %s before it matches every entity", where, rs[i-1].Name)
 		}
-		if err := r.Match.CheckWithFilter(); err != nil {
+		if err := checkMatch(&r.Match, kinds); err != nil {
 			return fmt.Errorf("%s.match.%v", where, err)
 		}
 		if !slices.Contains(tones, r.Tone) {
@@ -256,6 +259,28 @@ func checkTones(rs []toneRule) error {
 		}
 	}
 	return nil
+}
+
+// checkMatch says what is wrong with a match of the config, which the
+// catalog applies itself as Matches does: what the selector does not allow,
+// and a kind the catalog does not load or that Matches never takes as
+// written.
+func checkMatch(m *entitymatch.Match, kinds *catalogspec.KindSet) error {
+	if err := m.CheckWithFilter(); err != nil {
+		return err
+	}
+	b, err := json.Marshal(m)
+	if err != nil {
+		return err
+	}
+	var doc any
+	if err := json.Unmarshal(b, &doc); err != nil {
+		return err
+	}
+	if ps := kinds.CheckSelector(doc); len(ps) > 0 {
+		return errors.New(ps[0].String())
+	}
+	return m.CheckKindRefs()
 }
 
 // toneFor is the first tone rule that selects sel, or nil.

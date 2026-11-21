@@ -49,10 +49,11 @@ type checkProblem struct {
 	Message  string `json:"message"`
 }
 
-// schemaWarnings is what schema says of the document node, one message a
+// schemaWarnings is what schema says of the document node, and the kinds
+// its entity selectors name that kinds does not load, one message a
 // problem; none for a nil schema. The catalog's index and its check both ask
 // it, so an entity's page says what a check of its file says.
-func schemaWarnings(schema *catalogspec.Schema, node *yaml.Node) []string {
+func schemaWarnings(schema *catalogspec.Schema, kinds *catalogspec.KindSet, node *yaml.Node) []string {
 	if schema == nil {
 		return nil
 	}
@@ -61,7 +62,7 @@ func schemaWarnings(schema *catalogspec.Schema, node *yaml.Node) []string {
 		return nil
 	}
 	var out []string
-	for _, p := range schema.Validate(v) {
+	for _, p := range append(schema.Validate(v), kinds.SelectorProblems(v)...) {
 		out = append(out, p.String())
 	}
 	return out
@@ -147,7 +148,7 @@ func (s *server) handleCheck(w http.ResponseWriter, r *http.Request) {
 			if len(msgs) > 0 {
 				continue // the catalog's problems first, as kigumi catalog validate
 			}
-			for _, m := range schemaWarnings(schema, node) {
+			for _, m := range schemaWarnings(schema, x.kinds, node) {
 				add(f.Name, node.Line, "warning", m)
 			}
 		}
