@@ -41,7 +41,7 @@ func TestFieldsDocumented(t *testing.T) {
 	for _, p := range Pipes {
 		written, example := p.Name, p.Name
 		if p.Arg != "" {
-			written, example = p.Name+":"+p.Arg, p.Name+":3"
+			written, example = p.Name+":"+p.Arg, p.Name+":"+map[string]string{"<n>": "3", "<text>": "@"}[p.Arg]
 		}
 		fmt.Fprintf(&pb, "| `\\|%s` | %s |\n", written, strings.ReplaceAll(p.Means, "|", `\|`)) // a table cell takes | only escaped, in code too
 		if _, err := Parse("{values.f|"+example+"}", Values); err != nil {

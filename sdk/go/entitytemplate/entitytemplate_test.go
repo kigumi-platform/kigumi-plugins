@@ -138,7 +138,7 @@ func TestTemplateParts(t *testing.T) {
 func TestRefParts(t *testing.T) {
 	values := map[string]string{
 		"SERVICE": "component:default/receipts", "SHORT": "dev", "NS": "team-a/payments",
-		"MANY": "group:default/a, group:default/b", "EMPTY": "", "BAD": "component:/x", "NOKIND": ":default/x",
+		"MANY": "group:default/a, group:default/b", "MAIL": "alice.smith@corp.com", "REPO": "org/sub/repo", "EMPTY": "", "BAD": "component:/x", "NOKIND": ":default/x",
 	}
 	e := entity(t)
 	e.Spec["owner"] = "group:default/dev"
@@ -189,7 +189,7 @@ func TestRefParts(t *testing.T) {
 func TestPipes(t *testing.T) {
 	values := map[string]string{
 		"SERVICE": "component:team-a/Payments-API", "TEXT": "  Payments API v2 ", "LONG": strings.Repeat("ab-", 30),
-		"UNI": "über_Größe", "DASH": "--", "64": strings.Repeat("a", 64), "MANY": "group:default/a, group:default/b",
+		"UNI": "über_Größe", "DASH": "--", "64": strings.Repeat("a", 64), "MANY": "group:default/a, group:default/b", "MAIL": "alice.smith@corp.com", "REPO": "org/sub/repo",
 	}
 	for _, c := range []struct {
 		tmpl, want string
@@ -219,6 +219,18 @@ func TestPipes(t *testing.T) {
 		{"{values.SERVICE|name|kind}", "", false},
 		{"{values.MANY|lowercase}", "group:default/a, group:default/b", true},
 		{"{values.MANY|name|uppercase}", "", false},
+		{"{values.MAIL|before:@}", "alice.smith", true},
+		{"{values.MAIL|after:@}", "corp.com", true},
+		{"{values.MAIL|after:.}", "smith@corp.com", true},
+		{"{values.MAIL|before:.}", "alice", true},
+		{"{values.MAIL|before:#}", "", false},
+		{"{values.MAIL|after:#}", "", false},
+		{"{values.MAIL|after:com}", "", false},
+		{"{values.REPO|after:/}", "sub/repo", true},
+		{"{values.REPO|after:/|after:/}", "repo", true},
+		{"{values.SERVICE|before::}", "component", true},
+		{"{values.TEXT|trim|before: }", "Payments", true},
+		{"{values.TEXT|after:API |uppercase}", "V2 ", true},
 	} {
 		tm, err := Parse(c.tmpl, Values)
 		if err != nil {
@@ -236,6 +248,7 @@ func TestPipes(t *testing.T) {
 		"{name|first}", "{name|first:}", "{name|first:0}", "{name|first:1001}", "{name|first:-1}", "{name|first:+3}",
 		"{name|first:03}", "{name|first:3:4}", "{name|last:x}", "{name|uppercase:3}", "{name|name:1}", "{name|lowercase|}",
 		"{name|lower}", "{name|upper}", "{name|dnslabel}", "{name|title}", "{name|join}", "{name|split}",
+		"{name|before}", "{name|after:}", "{name|before:{}", "{name|after:" + strings.Repeat("é", 65) + "}",
 	} {
 		if _, err := Parse(bad, Values); err == nil {
 			t.Errorf("%s parses", bad)
@@ -243,6 +256,9 @@ func TestPipes(t *testing.T) {
 	}
 	if _, err := Parse("{name|first:1000}", Values); err != nil {
 		t.Errorf("first:1000: %v", err)
+	}
+	if _, err := Parse("{name|after:"+strings.Repeat("é", 64)+"}", Values); err != nil {
+		t.Errorf("after: 64 characters: %v", err)
 	}
 	if tm, _ := Parse("{values.TEXT|trim}", Values); tm == nil {
 		t.Error("{values.TEXT|trim} does not parse")

@@ -101,13 +101,15 @@ A field may be followed by pipes, each after a `|`, that change its value in tur
 | `\|slug` | lowercase, every run of characters other than `a-z` and `0-9` one `-`, none at either end, at most 63 characters: a DNS label, as Kubernetes names take: `Payments API v2` is `payments-api-v2` |
 | `\|first:<n>` | the first n characters, all of a shorter value: `{x\|first:3}` of `payments` is `pay`; n is 1 to 1000 |
 | `\|last:<n>` | the last n characters: `{x\|last:4}` of `payments` is `ents`, and `{x\|first:5\|last:3}` is `yme`, the letters 3 to 5 |
+| `\|before:<text>` | what comes before the first text in the value, no value when it has none: `{x\|before:@}` of `alice@corp.com` is `alice`; text is 1 to 64 characters, with no `{`, `}` or `\|` |
+| `\|after:<text>` | what comes after the first text in the value, no value when it has none: `{x\|after:@}` of `alice@corp.com` is `corp.com`, `{x\|after:/}` of `org/repo` is `repo` |
 <!-- /pipes -->
 
 - A field with no value, or an empty one, leaves the template without a value. What that means is up to where it is used: a label is left out, a prefilled field is left to the user.
 - `spec.<path>` reads a string only; a number, list or map is no value.
 - `entities.<field>.…` reads the entity a form's entity field holds, one hop and as the person sees it: `{entities.SERVICE.spec.system}`. It is offered where `values` are and the plugin reads those entities: a Workflow field's `where` ([Pickers](pickers.md#fields-that-depend-on-others)) and workflow-dagu's labels. The field must take one entity and not discover; an entity they may not read, or a field it lacks, is no value.
 - `name`, `namespace` and `kind` are no value when the value is anything but one ref: an empty value, a multiple field's refs, or text that is not a ref. A pipe that leaves no value, such as `slug` of `--`, leaves the template without one.
-- Pipes take no argument but the count of `first` and `last`, and read nothing but the value. There are no defaults, replacements, lists (join, split), conditions or lookups: what needs them belongs in [CEL](#conditions-cel) or in the engine's own tools, which have the run's values (`KIGUMI_VALUES`).
+- Pipes take no argument but the count of `first` and `last` and the literal text of `before` and `after`, and read nothing but the value. `before` and `after` cut at the first match; chain them for a later one: `{x|after:/|after:/}` of `org/sub/repo` is `repo`. There are no defaults, replacements, lists (join, split), conditions or lookups: what needs them belongs in [CEL](#conditions-cel) or in the engine's own tools, which have the run's values (`KIGUMI_VALUES`).
 - A field that is not one of these, a `{` without its `}` and a `}` without its `{` are errors, as is a template longer than 1000 characters. There is no escape: a template cannot hold a literal brace.
 - Dagu lowercases label values, and takes only letters, digits, `_`, `.`, `/` and `-`: a label whose value has anything else is an error.
 

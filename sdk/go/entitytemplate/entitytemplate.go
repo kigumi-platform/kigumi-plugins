@@ -56,14 +56,20 @@ var Fields = []Field{
 // leaves no value by answering "".
 type Pipe struct {
 	Name  string
-	Arg   string // "<n>" for a pipe that takes a count, "|first:3"; "" for none
+	Arg   string // "<n>" for a pipe that takes a count, "|first:3", "<text>" for one that takes text, "|before:@"; "" for none
 	Means string
-	do    func(s string, n int) string
+	do    func(s string, a arg) string
+}
+
+// arg is what a pipe takes after ":": a count or text.
+type arg struct {
+	n    int
+	text string
 }
 
 // Pipes is every pipe, in the order the docs list them. A pipe reads nothing
-// but the value, and takes no argument but a count: templates are not a
-// language.
+// but the value, and takes no argument but a count or a literal text:
+// templates are not a language.
 var Pipes = []Pipe{
 	{"name", "", "the name of the entity ref the value is: `receipts` of `component:default/receipts`", ref("name")},
 	{"namespace", "", "its namespace, `default` when it has none", ref("namespace")},
@@ -76,26 +82,44 @@ var Pipes = []Pipe{
 	{"slug", "", "lowercase, every run of characters other than `a-z` and `0-9` one `-`, none at either end, at most 63 characters: a DNS label, as Kubernetes names take: `Payments API v2` is `payments-api-v2`", plain(slug)},
 	{"first", "<n>", "the first n characters, all of a shorter value: `{x|first:3}` of `payments` is `pay`; n is 1 to 1000", first},
 	{"last", "<n>", "the last n characters: `{x|last:4}` of `payments` is `ents`, and `{x|first:5|last:3}` is `yme`, the letters 3 to 5", last},
+	{"before", "<text>", "what comes before the first text in the value, no value when it has none: `{x|before:@}` of `alice@corp.com` is `alice`; text is 1 to 64 characters, with no `{`, `}` or `|`", before},
+	{"after", "<text>", "what comes after the first text in the value, no value when it has none: `{x|after:@}` of `alice@corp.com` is `corp.com`, `{x|after:/}` of `org/repo` is `repo`", after},
 }
 
-const maxCount = 1000
+const (
+	maxCount = 1000
+	maxText  = 64
+)
 
-func plain(f func(string) string) func(string, int) string {
-	return func(s string, _ int) string { return f(s) }
+func plain(f func(string) string) func(string, arg) string {
+	return func(s string, _ arg) string { return f(s) }
 }
 
-func ref(which string) func(string, int) string {
-	return func(s string, _ int) string { return refPart(s, which) }
+func ref(which string) func(string, arg) string {
+	return func(s string, _ arg) string { return refPart(s, which) }
 }
 
-func first(s string, n int) string {
+func first(s string, a arg) string {
 	r := []rune(s)
-	return string(r[:min(n, len(r))])
+	return string(r[:min(a.n, len(r))])
 }
 
-func last(s string, n int) string {
+func last(s string, a arg) string {
 	r := []rune(s)
-	return string(r[len(r)-min(n, len(r)):])
+	return string(r[len(r)-min(a.n, len(r)):])
+}
+
+func before(s string, a arg) string {
+	v, _, ok := strings.Cut(s, a.text)
+	if !ok {
+		return ""
+	}
+	return v
+}
+
+func after(s string, a arg) string {
+	_, v, _ := strings.Cut(s, a.text)
+	return v
 }
 
 const maxTemplate = 1000
@@ -153,15 +177,16 @@ type part struct {
 	pipes []pipe
 }
 
-// pipe is a pipe as a template uses it, with its count.
+// pipe is a pipe as a template uses it, with its count or text.
 type pipe struct {
 	Pipe
-	n int
+	arg
 }
 
 var countRE = regexp.MustCompile(`^[1-9][0-9]{0,3}$`)
 
-// parsePipe reads one pipe as written after "|": "uppercase", "first:3".
+// parsePipe reads one pipe as written after "|": "uppercase", "first:3",
+// "before:@". Text is all after the first ':', so "before::" takes ":".
 func parsePipe(written string) (pipe, error) {
 	name, arg, hasArg := strings.Cut(written, ":")
 	k := slices.IndexFunc(Pipes, func(p Pipe) bool { return p.Name == name })
@@ -173,6 +198,12 @@ func parsePipe(written string) (pipe, error) {
 	case pp.Arg == "" && hasArg:
 		return pipe{}, fmt.Errorf("|%s takes no count", name)
 	case pp.Arg == "":
+		return pp, nil
+	case pp.Arg == "<text>":
+		if arg == "" || utf8.RuneCountInString(arg) > maxText || strings.ContainsAny(arg, "{") {
+			return pipe{}, fmt.Errorf("|%s takes a text of 1 to %d characters, with no '{', '}' or '|': |%s:@", name, maxText, name)
+		}
+		pp.text = arg
 		return pp, nil
 	case !countRE.MatchString(arg):
 		return pipe{}, fmt.Errorf("|%s takes a count from 1 to %d: |%s:3", name, maxCount, name)
@@ -321,7 +352,7 @@ func (t *Template) ExpandWith(get func(field string) string) (v string, ok bool)
 		}
 		s := get(p.text)
 		for _, pipe := range p.pipes {
-			s = pipe.do(s, pipe.n)
+			s = pipe.do(s, pipe.arg)
 		}
 		if s == "" {
 			return "", false

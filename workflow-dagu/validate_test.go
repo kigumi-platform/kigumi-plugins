@@ -47,12 +47,12 @@ func TestValidateWorkflows(t *testing.T) {
 		t.Fatalf("%d %s", rec.Code, rec.Body)
 	}
 	specs := map[string]string{
-		"fine": ours + `"labels": {"service": "{values.NAME|name}", "env": "{labels.env}", "team": "T-{spec.owner|name}", "sys": "{entities.NAME.spec.system|slug}"}, "fields": {"NAME": {"entity": {"kinds": ["component"]}, "where": {"owners": ["{values.ENV}"]}}},
+		"fine": ours + `"labels": {"service": "{values.NAME|name}", "env": "{labels.env}", "team": "T-{spec.owner|name}", "o": "{spec.owner|after:/}", "sys": "{entities.NAME.spec.system|slug}"}, "fields": {"NAME": {"entity": {"kinds": ["component"]}, "where": {"owners": ["{values.ENV}"]}}},
 			"prefill": {"ENV": "{name}"}, "steps": [{"title": "One", "fields": ["NAME", "ENV"]}]`,
 		"names": ours + `"labels": {"service": "{values.NOPE}"}, "fields": {"NAME": {"entity": {"kinds": ["component"]}, "where": {"names": ["{values.GONE|name}"]}}},
 			"prefill": {"LATER": "{name}"}, "steps": [{"fields": ["NAME", "MISSING"]}]`,
 		"not text":  ours + `"fields": {"REPLICAS": {"entity": {"kinds": ["component"]}}}`,
-		"refs":      ours + `"labels": {"a": "{values.NAME}", "b": "{entities.NAME.spec.system|uppercase}", "c": "{spec.owner}", "d": "{values.NAME|name}-{values.NAME}", "e": "{values.ENV}", "f": "{entities.NAME.spec.type}"}, "fields": {"NAME": {"entity": {"kinds": ["component"]}}}`,
+		"refs":      ours + `"labels": {"a": "{values.NAME}", "b": "{entities.NAME.spec.system|uppercase}", "c": "{spec.owner}", "d": "{values.NAME|name}-{values.NAME}", "e": "{values.ENV}", "f": "{entities.NAME.spec.type}", "g": "{spec.owner|before:/}"}, "fields": {"NAME": {"entity": {"kinds": ["component"]}}}`,
 		"reads":     ours + `"labels": {"a": "{entities.NAME.spec.x}", "b": "{entities.ENV.name}", "c": "{entities.GONE.name}"}, "fields": {"NAME": {"entity": {"kinds": ["component"]}}, "ENV": {"entity": {"kinds": ["environment"]}, "multiple": true}}`,
 		"labels":    ours + `"labels": {"Bad Key": "{name}"}`,
 		"no dag":    `"engine": "workflow-dagu", "workflow": "nope"`,
@@ -73,6 +73,7 @@ func TestValidateWorkflows(t *testing.T) {
 			"error spec.labels.b: {entities.NAME.spec.system} holds an entity ref, such as system:default/x, and Dagu labels take no ':'; take a part of it with a pipe, such as {entities.NAME.spec.system|name}; no run of it starts until it is fixed",
 			"error spec.labels.c: {spec.owner} holds an entity ref, such as group:default/x, and Dagu labels take no ':'; take a part of it with a pipe, such as {spec.owner|name}; no run of it starts until it is fixed",
 			"error spec.labels.d: {values.NAME} holds an entity ref, such as component:default/x, and Dagu labels take no ':'; take a part of it with a pipe, such as {values.NAME|name}; no run of it starts until it is fixed",
+			"error spec.labels.g: {spec.owner} holds an entity ref, such as group:default/x, and Dagu labels take no ':'; take a part of it with a pipe, such as {spec.owner|name}; no run of it starts until it is fixed",
 		},
 		"reads": {
 			"warning spec.labels.b: reads the entity in ENV, which is not an entity field that takes one entity and does not discover, so no run has the label",
