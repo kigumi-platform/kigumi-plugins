@@ -45,7 +45,7 @@ plugins:
 
 ## Schedules
 
-The plugin's own layers are named `<this plugin>/<type>`. A schedule's events are its periods, with their titles, and the times its intervals match each day, joined where they touch. All-day periods are dates in the schedule's zone, the end not included; other times have their offset. A schedule the catalog finds wrong is left out; the catalog's Problems page says why.
+The plugin's own layers are named `<this plugin>/<type>`. A schedule's events are its periods and the occurrences of its recurrences, with their titles, and the times its intervals match each day, joined where they touch. All-day periods are dates in the schedule's zone, the end not included; other times have their offset. A schedule the catalog finds wrong is left out; the catalog's Problems page says why.
 
 With `entity`, a schedule's events show for the schedule itself and for every entity it relates to, such as the group that owns it.
 

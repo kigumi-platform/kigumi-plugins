@@ -243,7 +243,7 @@ Conditions add `activeDuring`.
 Example: `ref(resource.spec.owner, "group") in user.groups`.
 
 `activeDuring(s)` is true while the [Schedule](../../../kigumi/docs/catalog-entities.md#schedule)
-`s` names is active: inside one of its intervals or periods, in its time zone.
+`s` names is active: inside one of its intervals, periods or recurrences' occurrences, in its time zone.
 `s` is a ref as `ref` reads it, with kind `schedule`: `activeDuring("change-freeze")`
 reads `schedule:default/change-freeze`. A Schedule the catalog does not have,
 or cannot read, is an error, and so is any Schedule while the catalog's
