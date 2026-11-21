@@ -1,0 +1,188 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/entitymatch"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/entitytemplate"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/workflowfields"
+)
+
+// entity-validator.v1: the catalog asks what is wrong with Workflow entities
+// as far as the form is concerned, and gets what the plugin would refuse or
+// ignore: entity fields workflowfields.Parse rejects, targets that select
+// nothing, prefill templates that do not parse, and a requires no plugin
+// declares. The engine owns the rest: it checks the Workflow's own form
+// fields and steps when it describes the Workflow.
+
+const (
+	validatorCapability = "entity-validator.v1"
+	maxValidateBody     = 32 << 20
+	maxProblems         = 50  // per entity, entity-validator.v1's limit
+	maxMessage          = 500 // per problem
+)
+
+type validationProblem struct {
+	Severity string `json:"severity"`
+	Message  string `json:"message"`
+	Field    string `json:"field,omitempty"`
+}
+
+func (s *server) handleValidatedKinds(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]any{"items": []string{"workflow"}})
+}
+
+func (s *server) handleValidate(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Mode     string `json:"mode"`
+		Entities []struct {
+			APIVersion string `json:"apiVersion"`
+			Kind       string `json:"kind"`
+			entity
+		} `json:"entities"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxValidateBody)).Decode(&in); err != nil || (in.Mode != "load" && in.Mode != "check") {
+		writeError(w, http.StatusBadRequest, "bad_request", `want {"mode": "load" or "check", "entities": [...]}`)
+		return
+	}
+	var declared map[string]bool // read when a field says requires; nil when unknown
+	items := []map[string]any{}
+	for i := range in.Entities {
+		e := &in.Entities[i]
+		ps := validateWorkflow(&e.entity, func() map[string]bool {
+			if declared == nil {
+				declared = s.declaredPermissions(r)
+			}
+			return declared
+		})
+		if len(ps) == 0 {
+			continue
+		}
+		if len(ps) > maxProblems {
+			ps = ps[:maxProblems]
+		}
+		ref := entitymatch.KindRef(e.APIVersion, e.Kind) + ":" + e.Metadata.Namespace + "/" + e.Metadata.Name
+		items = append(items, map[string]any{"ref": ref, "problems": ps})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": items})
+}
+
+// declaredPermissions is the names of the permissions the plugins declare,
+// as core lists them, or nil when it cannot be told: a requires is then not
+// judged.
+func (s *server) declaredPermissions(r *http.Request) map[string]bool {
+	if s.core == "" {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
+	defer cancel()
+	code, body, err := s.coreCall(ctx, http.MethodGet, "", "/_kigumi/permissions", nil)
+	if err != nil || code != http.StatusOK {
+		return nil
+	}
+	var ans struct {
+		Items []struct {
+			Name string `json:"name"`
+		} `json:"items"`
+	}
+	if json.Unmarshal(body, &ans) != nil {
+		return nil
+	}
+	out := make(map[string]bool, len(ans.Items))
+	for _, it := range ans.Items {
+		out[it.Name] = true
+	}
+	return out
+}
+
+// validateWorkflow answers what is wrong with e, one problem for each field
+// where it can: what workflowfields.Parse refuses, a target that cannot be
+// read, a prefill template that does not parse and, as a warning, a requires
+// no plugin declares (declared is asked only when there is one).
+func validateWorkflow(e *entity, declared func() map[string]bool) []validationProblem {
+	var out []validationProblem
+	add := func(sev, field, msg string) {
+		if len(msg) > maxMessage {
+			msg = msg[:maxMessage-3] + "..."
+		}
+		out = append(out, validationProblem{Severity: sev, Field: field, Message: msg})
+	}
+
+	if raw := e.Spec.Fields; raw != nil {
+		fields, ok := raw.(map[string]any)
+		if !ok {
+			add("error", "spec.fields", "must be an object of field names to entity fields")
+		}
+		names := make([]string, 0, len(fields))
+		for name := range fields {
+			names = append(names, name)
+		}
+		slices.Sort(names)
+		failed := false
+		for _, name := range names {
+			parsed, err := workflowfields.Parse(map[string]any{"fields": map[string]any{name: fields[name]}})
+			if err != nil {
+				failed = true
+				path, msg := splitProblem(err.Error())
+				add("error", path, msg)
+				continue
+			}
+			if f := parsed[name]; f.Requires != "" {
+				if d := declared(); d != nil && !d[f.Requires] {
+					add("warning", "spec.fields."+name+".requires", "no plugin declares the permission "+f.Requires+", so it is never granted by name; check the spelling, or install the plugin that declares it")
+				}
+			}
+		}
+		if ok && !failed { // what only the fields together can be: a circle, too many
+			if _, err := workflowfields.Parse(map[string]any{"fields": fields}); err != nil {
+				path, msg := splitProblem(err.Error())
+				add("error", path, msg)
+			}
+		}
+	}
+
+	if len(e.Spec.Targets) > 0 && string(e.Spec.Targets) != "null" {
+		var targets []json.RawMessage
+		if err := json.Unmarshal(e.Spec.Targets, &targets); err != nil {
+			add("error", "spec.targets", "must be a list of entity selectors, which makes the workflow one for no entity")
+		}
+		for i, raw := range targets {
+			if _, err := readTarget(raw); err != nil {
+				add("error", "spec.targets["+strconv.Itoa(i)+"]", err.Error()+"; the entry selects no entity")
+			}
+		}
+	}
+
+	if len(e.Spec.Prefill) > 0 && string(e.Spec.Prefill) != "null" {
+		var templates map[string]string
+		if err := json.Unmarshal(e.Spec.Prefill, &templates); err != nil {
+			add("error", "spec.prefill", "must be an object of form field names to templates, such as {name}")
+		}
+		names := make([]string, 0, len(templates))
+		for name := range templates {
+			names = append(names, name)
+		}
+		slices.Sort(names)
+		for _, name := range names {
+			if _, err := entitytemplate.Parse(templates[name]); err != nil {
+				add("error", "spec.prefill."+name, "the template is not read, so the field is left empty: "+err.Error())
+			}
+		}
+	}
+	return out
+}
+
+// splitProblem splits an error of workflowfields.Parse, "spec.fields.X.y:
+// what", into its path and what; one without a path is all message.
+func splitProblem(s string) (path, msg string) {
+	if p, m, ok := strings.Cut(s, ": "); ok && strings.HasPrefix(p, "spec.") && !strings.ContainsAny(p, " ") {
+		return p, m
+	}
+	return "", s
+}

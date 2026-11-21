@@ -476,3 +476,37 @@ func TestPickerRequires(t *testing.T) {
 		}
 	}
 }
+
+// pickerCreateHref is the entity picker's createHref: none unless
+// configured, and only a path or an http(s) URL, as picker.v1 says.
+func TestPickerCreateHref(t *testing.T) {
+	listed := func(s *server) string {
+		rec := userCall(s, "/_kigumi/cap/picker.v1/pickers")
+		var out struct{ Items []struct{ CreateHref string } }
+		if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &out) != nil || len(out.Items) != 1 {
+			t.Fatalf("%d %s", rec.Code, rec.Body)
+		}
+		return out.Items[0].CreateHref
+	}
+	s, _ := authzServer(t, pickerFixture, "")
+	if h := listed(s); h != "" {
+		t.Errorf("unset: createHref %q", h)
+	}
+	if strings.Contains(userCall(s, "/_kigumi/cap/picker.v1/pickers").Body.String(), "createHref") {
+		t.Error("unset: createHref is listed")
+	}
+	s, _ = authzServer(t, pickerFixture, `"pickerCreateHref": "/workflows/default/new-entity"`)
+	if h := listed(s); h != "/workflows/default/new-entity" {
+		t.Errorf("createHref %q", h)
+	}
+	for _, bad := range []string{"//evil.test", "javascript:alert(1)", "new", "/\\evil.test", "ftp://x"} {
+		if _, err := parseConfig([]byte(`{"pickerCreateHref": "` + strings.ReplaceAll(bad, `\`, `\\`) + `"}`)); err == nil {
+			t.Errorf("%q is taken", bad)
+		}
+	}
+	for _, ok := range []string{"/", "/a", "https://x.test/new", "http://x.test"} {
+		if _, err := parseConfig([]byte(`{"pickerCreateHref": "` + ok + `"}`)); err != nil {
+			t.Errorf("%q: %v", ok, err)
+		}
+	}
+}

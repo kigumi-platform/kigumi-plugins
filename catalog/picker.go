@@ -66,11 +66,15 @@ func (s *server) handlePickers(w http.ResponseWriter, r *http.Request) {
 		params = append(params, item)
 	}
 	params = append(params, map[string]any{"name": requiresParam, "description": "A permission the user must hold on each entity, such as workflow.field.use; one they do not hold it on is listed, disabled"})
-	writeJSON(w, http.StatusOK, map[string]any{"items": []map[string]any{{
+	item := map[string]any{
 		"id": entityPicker, "label": "Catalog entity",
 		"description": "Entities in the catalog that you may read, by name, title, description or profile",
 		"params":      params,
-	}}})
+	}
+	if h := s.createHref.Load(); h != nil && *h != "" {
+		item["createHref"] = *h
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": []map[string]any{item}})
 }
 
 // pickerSelector reads the entity picker's parameters from q as an entity

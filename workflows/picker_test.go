@@ -69,7 +69,7 @@ func TestFieldPickerListing(t *testing.T) {
 	}
 	var m struct{ Provides []string }
 	json.Unmarshal(newWorld(t).call("GET", "/_kigumi/manifest", "", "").Body.Bytes(), &m)
-	if !reflect.DeepEqual(m.Provides, []string{"catalog-entity-ui.v1", "picker.v1"}) {
+	if !reflect.DeepEqual(m.Provides, []string{"catalog-entity-ui.v1", "picker.v1", "entity-validator.v1"}) {
 		t.Errorf("provides %v", m.Provides)
 	}
 }

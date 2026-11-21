@@ -12,6 +12,7 @@ import (
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/identity"
 	catalogspec "kigumi.sadman.xyz/kigumi/spec/catalog"
 	"net/http"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -42,6 +43,9 @@ type config struct {
 	// ListDefaults are the entity list's filters when the query does not
 	// name them (config entityList.defaults), by filter name.
 	ListDefaults map[string]string
+	// PickerCreateHref is where the entity picker's "Create new" link goes
+	// (config pickerCreateHref); "" for no link.
+	PickerCreateHref string
 }
 
 type server struct {
@@ -56,6 +60,7 @@ type server struct {
 	tones        atomic.Pointer[[]toneRule]        // entity page tones (config entityPage)
 	pageEmpty    atomic.Pointer[string]            // entityPage.empty: hide or show extensions with nothing for an entity
 	listDefaults atomic.Pointer[map[string]string] // entity list default filters (config entityList)
+	createHref   atomic.Pointer[string]            // the entity picker's createHref (config pickerCreateHref)
 	sourcesReady atomic.Bool                       // discovery has answered once; index.complete says whether every source has
 	validated    atomic.Pointer[validated]         // what entity validators last said (see validators.go)
 	kick         chan struct{}                     // asks the validate loop to run
@@ -172,10 +177,15 @@ func writeError(w http.ResponseWriter, code int, errCode, msg string) {
 
 // ---- config ----
 
+// createHrefRE is what picker.v1 takes of a createHref: a path, not a
+// protocol-relative one, or an http(s) URL.
+var createHrefRE = regexp.MustCompile(`^(/[^/\\]|/$|https?://)`)
+
 func parseConfig(raw []byte) (*config, error) {
 	var in struct {
 		Refresh          *string  `json:"refresh"`
 		ExtraKindSchemas []string `json:"extraKindSchemas"`
+		PickerCreateHref *string  `json:"pickerCreateHref"`
 		EntityPage       *struct {
 			Layouts []pageLayout `json:"layouts"`
 			Tones   []toneRule   `json:"tones"`
@@ -200,6 +210,12 @@ func parseConfig(raw []byte) (*config, error) {
 			return nil, fmt.Errorf("invalid refresh %q: want a Go duration of at least 1s, such as 10s", *in.Refresh)
 		}
 		c.Refresh = d
+	}
+	if h := in.PickerCreateHref; h != nil {
+		if *h != "" && !createHrefRE.MatchString(*h) || len(*h) > 2048 {
+			return nil, fmt.Errorf("invalid pickerCreateHref %q: want a path such as /catalog/new, or an http(s) URL", *h)
+		}
+		c.PickerCreateHref = *h
 	}
 	kinds, err := readKinds(in.ExtraKindSchemas)
 	if err != nil {
@@ -244,6 +260,7 @@ func (s *server) applyConfig(raw []byte) error {
 	p := &poller{cfg: c}
 	s.layouts.Store(&c.Layouts)
 	s.listDefaults.Store(&c.ListDefaults)
+	s.createHref.Store(&c.PickerCreateHref)
 	s.tones.Store(&c.Tones)
 	s.pageEmpty.Store(&c.PageEmpty)
 	s.resetNoProvider() // ask core again whether permission.v1 is provided
@@ -350,6 +367,7 @@ func (s *server) manifest() map[string]any {
 			"properties": map[string]any{
 				"refresh":          map[string]any{"type": "string", "default": "10s", "description": "How often to poll the sources, as a Go duration of at least 1s"},
 				"extraKindSchemas": map[string]any{"type": "array", "items": map[string]any{"type": "string", "minLength": 1}, "default": []string{}, "description": "Schemas of kinds that are not built in, each a group's (x-kind and x-api-version), such as permission-rbac's Policy in rbac.kigumi: files or directories of *.yaml, *.yml and *.json files, relative to kigumi's working directory. Their kinds load with their ref fields' relations, and the check operation checks their entities against them"},
+				"pickerCreateHref": map[string]any{"type": "string", "pattern": createHrefRE.String(), "maxLength": 2048, "description": "Where the entity picker's Create new link goes, a path such as /catalog/new or an http(s) URL, shown when nothing it suggests is what was typed; unset, no link"},
 				"entityPage":       entityPageSchema,
 				"entityList":       entityListSchema,
 			},

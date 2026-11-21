@@ -106,6 +106,8 @@ func newServer(token string) *server {
 	s.mux.HandleFunc("GET /_kigumi/cap/"+pickerCapability+"/pickers", s.handlePickers)
 	s.mux.HandleFunc("GET /_kigumi/cap/"+pickerCapability+"/pickers/{id}", s.handleSuggest)
 	s.mux.HandleFunc("GET /_kigumi/cap/"+pickerCapability+"/pickers/{id}/values", s.handleLookup)
+	s.mux.HandleFunc("GET /_kigumi/cap/"+validatorCapability+"/kinds", s.handleValidatedKinds)
+	s.mux.HandleFunc("POST /_kigumi/cap/"+validatorCapability+"/validate", s.handleValidate)
 	s.mux.HandleFunc("/", s.serveUI)
 	return s
 }
@@ -293,7 +295,7 @@ func (s *server) manifest() map[string]any {
 		"name":        s.name,
 		"version":     pluginVersion,
 		"description": "Start catalog Workflows: a form page by page, a review, then a run in their engine; and see their runs, from every engine",
-		"provides":    []string{extensionCapability, pickerCapability},
+		"provides":    []string{extensionCapability, pickerCapability, validatorCapability},
 		"requires":    []string{"catalog.v1", "workflow.v1"},
 		"optional":    []string{"permission.v1"},
 		"permissions": []map[string]string{

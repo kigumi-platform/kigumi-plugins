@@ -1,7 +1,9 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -41,13 +43,30 @@ func matches(m *entitymatch.Match, t *target) bool {
 // whose targets cannot be read, is for no entity: one team's mistake should
 // not take the list from everyone.
 func (e *entity) appliesTo(t *target) bool {
-	var targets []entitymatch.Match
+	var targets []json.RawMessage
 	if json.Unmarshal(e.Spec.Targets, &targets) != nil {
 		return false
 	}
-	// An entry with a bad not selects nothing, rather than more than its
-	// author meant.
-	return slices.ContainsFunc(targets, func(m entitymatch.Match) bool { return m.Check() == nil && matches(&m, t) })
+	// An entry that is not a selector, such as one with a bad not or a
+	// misspelt key, selects nothing, rather than more than its author meant.
+	return slices.ContainsFunc(targets, func(raw json.RawMessage) bool {
+		m, err := readTarget(raw)
+		return err == nil && matches(&m, t)
+	})
+}
+
+// readTarget reads one entry of spec.targets strictly: a key a selector
+// does not have is an error, not dropped, as is what Check refuses. The
+// tab and the Workflow's problems both read entries with it, so an entry
+// the page reports is one that selects nothing.
+func readTarget(raw json.RawMessage) (entitymatch.Match, error) {
+	var m entitymatch.Match
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&m); err != nil {
+		return entitymatch.Match{}, errors.New(strings.TrimPrefix(err.Error(), "json: "))
+	}
+	return m, m.Check()
 }
 
 // prefill is what t fills in of the form, by field. A field t has no value

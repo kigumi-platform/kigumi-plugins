@@ -48,12 +48,22 @@ type world struct {
 	denyUse   []string
 	permDown  bool
 	permitted [][]map[string]any
+	// permsAns is core's list of the declared permissions, JSON; "" is an error.
+	permsAns string
 }
 
 func newWorld(t *testing.T) *world {
 	t.Helper()
 	wd := &world{startAt: 201}
 	core := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/_kigumi/permissions" { // plugins ask as themselves
+			if r.Header.Get("Authorization") != "Bearer "+testToken || wd.permsAns == "" {
+				w.WriteHeader(http.StatusServiceUnavailable)
+				return
+			}
+			w.Write([]byte(wd.permsAns))
+			return
+		}
 		entity, isEntity := wd.entities[strings.TrimPrefix(r.URL.Path, "/_kigumi/cap/catalog.v1/entities/")]
 		if r.Header.Get("X-Kigumi-Identity") != "user-token" && !(r.Method == "GET" && strings.HasPrefix(r.URL.Path, "/_kigumi/cap/catalog.v1/entities/") && r.Header.Get("X-Kigumi-Identity") == "") {
 			t.Errorf("%s not called as the user", r.URL.Path)
@@ -500,9 +510,11 @@ func TestTargetsNot(t *testing.T) {
 	svc := &target{entitytemplate.Entity{Kind: "Component", Spec: map[string]any{"type": "service"}}}
 	lib := &target{entitytemplate.Entity{Kind: "Component", Spec: map[string]any{"type": "library"}}}
 	for targets, want := range map[string][2]bool{
-		`[{"kinds": ["component"], "not": [{"types": ["library"]}]}]`:     {true, false},
-		`[{"kinds": ["component"], "not": [{}]}]`:                         {false, false}, // a bad not selects nothing
-		`[{"kinds": ["component"], "not": [{}]}, {"types": ["library"]}]`: {false, true},
+		`[{"kinds": ["component"], "not": [{"types": ["library"]}]}]`:         {true, false},
+		`[{"kinds": ["component"], "not": [{}]}]`:                             {false, false}, // a bad not selects nothing
+		`[{"kinds": ["component"], "not": [{}]}, {"types": ["library"]}]`:     {false, true},
+		`[{"kinds": ["component"], "colour": "red"}]`:                         {false, false}, // a misspelt key selects nothing, not every component
+		`[{"kinds": ["component"], "colour": "red"}, {"types": ["library"]}]`: {false, true},
 	} {
 		var e entity
 		json.Unmarshal([]byte(`{"spec": {"targets": `+targets+`}}`), &e)

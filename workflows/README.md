@@ -236,7 +236,7 @@ spec:
 
 Each target is an entity selector (kigumi's docs/catalog-entities.md, "Entity selectors"), such as `{kinds: [component], not: [{types: [library]}]}`. An entity any target selects is one the workflow is for; a target that is not a valid selector selects nothing.
 
-On a matching entity, the form opens in a dialog with prefilled fields locked. A field the entity has no value for stays editable. Workflows without `targets` show only on the Workflows page. Prefills are [templates](../guides/expressions.md#templates) of the entity's fields; a template that does not parse, such as one with a misspelt field, prefills nothing and is logged.
+On a matching entity, the form opens in a dialog with prefilled fields locked. A field the entity has no value for stays editable. Workflows without `targets` show only on the Workflows page. A target is matched here, not by the catalog, so it cannot have a `filter` (a CEL expression): one is refused like any other mistake. Prefills are [templates](../guides/expressions.md#templates) of the entity's fields; a template that does not parse, such as one with a misspelt field, prefills nothing and is logged.
 
 The lock is a convenience; the engine enforces it: workflow-dagu fills a prefilled field left out and refuses a run that gives it another value, so a run started for an entity through the API cannot get around it.
 
@@ -255,6 +255,20 @@ config:
 ```
 
 By default the card and tab are on components and workflows. As with the catalog's [`empty`](../catalog/docs/entity-pages.md#empty-tabs-and-cards), they show only on entities some engine has runs of. A run opens in a dialog over the tab, at `#run=<engine>/<run id>`; starting a workflow from its form links there when the engine says how, rather than to the engine.
+
+## Checks
+
+The plugin provides [`entity-validator.v1`](../../kigumi/spec/capabilities/entity-validator.v1/openapi.yml) for the `Workflow` kind, so a mistake that would leave a form field empty, or a workflow off an entity's tab, shows on the Workflow's catalog page, and in `kigumi catalog validate --server`, instead of on someone's form. Checks never block anything. Each problem names its field, `spec.fields.<NAME>...` for entity fields:
+
+| Problem | Severity |
+|---|---|
+| An entity field the form cannot use: a name that is not one, no `entity`, kinds that are not kinds, `maxItems` outside 1 to 50, a `requires` that is not a permission name, a `where` that does not read (one problem for each field) | error |
+| Entity fields whose `where` take each other's values in a circle, or more than 20 fields | error |
+| A `spec.targets` entry that is not an entity selector (`spec.targets[<i>]`), which then selects no entity | error |
+| A `spec.prefill` template that does not parse (`spec.prefill.<FIELD>`), which leaves the field empty | error |
+| A `requires` that no plugin declares as a permission, from core's list of the declared permissions; skipped when core cannot say | warning |
+
+The engine checks the rest when it describes the Workflow, such as the form fields of `spec.steps` and the values a `where` takes (`{values.X}` naming a field the engine's form lacks is not seen here, as it needs the engine).
 
 ## Configuration
 
