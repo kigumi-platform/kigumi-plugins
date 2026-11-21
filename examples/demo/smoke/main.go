@@ -670,7 +670,8 @@ func browse(u *user, admin bool) {
 // dependentFields checks restart-team-service, whose SERVICE field takes only
 // the components its TEAM owns (spec.fields.SERVICE.where): the field picker
 // offers nothing, with a notice, until a team is given, then only that team's
-// components; lookup names a component of another team missing; and starting
+// components; lookup names a component of another team, which admins may
+// read, disabled as not offered; and starting
 // the workflow with one is refused for the field. As the picker and the
 // engine fill the same where in, they cannot disagree. The Workflow is owned
 // by admins, and for them only: to anyone else it does not exist.
@@ -690,9 +691,10 @@ func dependentFields(u *user, admin bool) {
 	}
 	type offered struct {
 		Items []struct {
-			Value   string `json:"value"`
-			Missing bool   `json:"missing"`
-			Detail  []struct {
+			Value    string `json:"value"`
+			Missing  bool   `json:"missing"`
+			Disabled string `json:"disabled"`
+			Detail   []struct {
 				Label string `json:"label"`
 				Value string `json:"value"`
 			} `json:"detail"`
@@ -724,7 +726,7 @@ func dependentFields(u *user, admin bool) {
 	}
 	// A component of another team is not named, as it is not offered.
 	var named offered
-	if u.getJSON(field+"/values"+base+"&values="+q("TEAM="+dev)+"&value="+q(other), &named) && (len(named.Items) != 1 || !named.Items[0].Missing) {
+	if u.getJSON(field+"/values"+base+"&values="+q("TEAM="+dev)+"&value="+q(other), &named) && (len(named.Items) != 1 || named.Items[0].Missing || named.Items[0].Disabled != "Not offered here") { // sdk/go/picker.NotOffered
 		fail(u, http.MethodGet, field+"/values", fmt.Sprintf("%s, owned by another team, is named for the team %s: %+v", other, dev, named.Items))
 	}
 	// A bad pair of values is the caller's mistake.

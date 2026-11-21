@@ -50,7 +50,7 @@ The element's own attributes are these; any other attribute, except `data-*`, `a
 
 The wrapped input holds the value, so a form, a `FormData` or `input.value` reads one string. One value is a plain input holding the value, which one can also type; without the picker (an unknown name, a provider that is down) it is just a text field. With `multiple` the input becomes `type="hidden"` and holds the values comma-separated, such as `user:default/ana,user:default/bo`, and a text box takes its place on the page; a value never holds a comma, so one string is enough.
 
-Values the page sets, with `value` or the input's own `value`, are named through the picker's `lookup`: `Bob` for `user:default/bob`, as a suggestion would show it. A value that does not exist, or that the user may not see, shows as missing, and stays in the input until the user removes it; the server that takes it decides what to do. A picker without `lookup` shows the raw value.
+Values the page sets, with `value` or the input's own `value`, are named through the picker's `lookup`: `Bob` for `user:default/bob`, as a suggestion would show it. A value that does not exist, or that the user may not see, shows as missing; one they may see that the picker, with its parameters, would not offer now shows its name marked as not allowed ("Not offered here"). Either stays in the input until the user removes it; the server that takes it decides what to do. A picker without `lookup` shows the raw value.
 
 <!-- test: ui-shell -->
 ```html
@@ -58,7 +58,7 @@ Values the page sets, with `value` or the input's own `value`, are named through
 <kigumi-picker name="group" multiple max="3" min="1" allow-custom value="group:default/payments,group:default/platform"><input name="teams"></kigumi-picker>
 ```
 
-The element also offers recents: the values the user picked before from this picker with these parameters, which the browser keeps per user (at most 8, values only) and names again through `lookup`, so one never shows a row the user may no longer pick. They are kept only when the user is known and storage is not blocked.
+The element also offers recents: the values the user picked before from this picker with these parameters, which the browser keeps per user (at most 8, values only) and names again through `lookup`, so one never shows a row the user may no longer pick: a recent that is missing, or not offered or allowed here now, is left out. They are kept only when the user is known and storage is not blocked.
 
 ### Create new
 

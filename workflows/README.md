@@ -117,8 +117,10 @@ environment and description as the preview. The catalog's answer has no
 tier or problem counts, so the rows show none. `lookup` names the values
 already in the form, such as ones the entity filled in; a value that is not
 there, that the user may not read or that is not a ref is `missing`, the
-same for each. An entity the selector does not select is named all the same,
-as picker.v1 has it, and refused when the run starts.
+same for each. An entity the user may read that the field does not take now
+(another kind, its filter, its `where`, or a field it waits on) is named
+disabled, "Not offered here", as picker.v1 has it: the form keeps its name,
+and the engine refuses it when the run starts.
 
 The picker only suggests. The engine checks again when the run starts, as
 workflow.v1 asks: it reads each ref as the user and asks the catalog, as the

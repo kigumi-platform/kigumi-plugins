@@ -291,14 +291,29 @@ func TestPickerLookup(t *testing.T) {
 	}
 }
 
-// Callers send the picker's own parameters with lookup, as with suggest;
-// the entity picker names a value without them, so it takes and ignores them.
+// Callers send the picker's own parameters with lookup, as with suggest: a
+// value they would offer is named as suggest names it, and one the user may
+// read that they leave out is named too, disabled as not offered, so a kept
+// value keeps its name and is not picked again.
 func TestPickerLookupTakesParams(t *testing.T) {
 	s, _ := authzServer(t, pickerFixture, "")
-	q := url.Values{"value": {"user:default/asmith"}, "kind": {"User,Group"}, "owner": {"me"}}
-	rec := userCall(s, "/_kigumi/cap/picker.v1/pickers/entity/values?"+q.Encode())
-	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"label":"Alice Smith"`) {
-		t.Errorf("%d %s", rec.Code, rec.Body)
+	for kind, disabled := range map[string]string{"User,Group": "", "Group": picker.NotOffered, "": ""} {
+		q := url.Values{"value": {"user:default/asmith"}}
+		if kind != "" {
+			q.Set("kind", kind)
+		}
+		rec := userCall(s, "/_kigumi/cap/picker.v1/pickers/entity/values?"+q.Encode())
+		var body struct {
+			Items []map[string]any `json:"items"`
+		}
+		json.Unmarshal(rec.Body.Bytes(), &body)
+		if rec.Code != 200 || len(body.Items) != 1 || body.Items[0]["label"] != "Alice Smith" || body.Items[0]["missing"] != nil {
+			t.Errorf("kind %q: %d %s", kind, rec.Code, rec.Body)
+			continue
+		}
+		if got, _ := body.Items[0]["disabled"].(string); got != disabled {
+			t.Errorf("kind %q: disabled %q, want %q", kind, got, disabled)
+		}
 	}
 }
 

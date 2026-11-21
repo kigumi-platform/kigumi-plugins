@@ -206,16 +206,7 @@ func (x *index) search(m *entitymatch.Match, who *entitymatch.Identity, words []
 	meta := readsMetadata(m)
 	var hits []hit
 	for at, e := range x.entities {
-		me := e.sel
-		if me.Name == "" { // not prepared
-			me = matchEntity(e)
-		}
-		c := counts[e.key()]
-		me.Problems, me.ErrorProblems, me.ProblemsKnown = c[0], c[1], true
-		if meta {
-			me.Metadata = metadataMap(e)
-		}
-		if !m.MatchesFor(me, who) {
+		if !x.selects(m, meta, who, e, counts) {
 			continue
 		}
 		rank := 0
@@ -232,6 +223,35 @@ func (x *index) search(m *entitymatch.Match, who *entitymatch.Identity, words []
 		sort.Slice(hits, func(i, j int) bool { return hits[i].before(hits[j]) })
 	}
 	return hits
+}
+
+// selects says m selects e for who, as the index looks at it: everything
+// but a filter, which reads the user's view (see offers). meta is whether m
+// reads metadata by path (readsMetadata).
+func (x *index) selects(m *entitymatch.Match, meta bool, who *entitymatch.Identity, e *Entity, counts problemCounts) bool {
+	me := e.sel
+	if me.Name == "" { // not prepared
+		me = matchEntity(e)
+	}
+	c := counts[e.key()]
+	me.Problems, me.ErrorProblems, me.ProblemsKnown = c[0], c[1], true
+	if meta {
+		me.Metadata = metadataMap(e)
+	}
+	return m.MatchesFor(me, who)
+}
+
+// offers says the selector m (kinds resolved) takes e, which the user whose
+// readable entities are rs may read: all of m but its filter as the index
+// looks at e, and its filter on e as redacted for them. It is what a search
+// lists, and what a picker's lookup tells apart from what it no longer
+// offers.
+func (x *index) offers(m entitymatch.Match, who *entitymatch.Identity, e *Entity, rs *readSet, counts problemCounts) bool {
+	if !m.HasFilter() {
+		return x.selects(&m, readsMetadata(&m), who, e, counts)
+	}
+	narrowed := m.WithoutFilters()
+	return x.selects(&narrowed, readsMetadata(&narrowed), who, e, counts) && m.MatchesFor(viewOf(x, rs, e, counts), who)
 }
 
 // whoIs is the user a selector is applied for, from their entity: the ref

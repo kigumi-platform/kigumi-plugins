@@ -413,19 +413,19 @@ func (s *server) handleLookup(w http.ResponseWriter, r *http.Request) {
 		if problem != "" || len(refs) != 1 {
 			continue
 		}
+		// The field's selector as the engine applies it (Find): a value it
+		// takes is named, one the user may read that it does not take now
+		// (another kind, a filter, a where, or one still waiting) is named
+		// disabled as not offered, and one they may not read is missing.
 		var raw json.RawMessage
-		if c.field.Where != nil {
-			if c.waits() {
-				continue
-			}
-			var taken bool
+		taken := false
+		if !c.waits() {
 			if raw, taken, err = one.Find(r.Context(), c.cat, c.identity, refs[0], c.sel); err != nil {
 				unavailable(w, r, err)
 				return
-			} else if !taken {
-				continue
 			}
-		} else {
+		}
+		if !taken {
 			e, err := c.cat.Read(r.Context(), refs[0], c.identity)
 			if errors.Is(err, catalog.ErrNotFound) {
 				continue
@@ -434,7 +434,11 @@ func (s *server) handleLookup(w http.ResponseWriter, r *http.Request) {
 				unavailable(w, r, err)
 				return
 			}
-			raw = e.AsUser
+			if it, ok := suggestion(e.AsUser); ok {
+				it["disabled"] = picker.NotOffered
+				items[i] = it
+			}
+			continue
 		}
 		if it, ok := suggestion(raw); ok {
 			items[i] = it

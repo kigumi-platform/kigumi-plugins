@@ -206,9 +206,11 @@ func (s *server) handleSuggest(w http.ResponseWriter, r *http.Request) {
 
 // handleLookup serves picker.v1 lookup: what suggest shows for each value
 // given, in order, or that it is missing. An entity the user may not read is
-// missing, as one that does not exist is. With requires, one they may read
-// but not use is named, disabled, so a value they kept shows why it will be
-// refused.
+// missing, as one that does not exist is. One they may read that the
+// picker's parameters leave out is named, disabled as not offered, so a kept
+// value keeps its name but is not picked again; with requires, one they may
+// read but not use is named, disabled, so a value they kept shows why it
+// will be refused.
 func (s *server) handleLookup(w http.ResponseWriter, r *http.Request) {
 	if r.PathValue("id") != entityPicker {
 		writeError(w, http.StatusNotFound, "picker_not_found", "no picker "+strconv.Quote(r.PathValue("id")))
@@ -227,11 +229,21 @@ func (s *server) handleLookup(w http.ResponseWriter, r *http.Request) {
 		picker.Reject(w, err)
 		return
 	}
+	m, msg := pickerSelector(req.Params)
+	if msg != "" {
+		writeError(w, http.StatusBadRequest, "bad_param", msg)
+		return
+	}
 	requires, msg := pickerRequires(req.Params)
 	if msg != "" {
 		writeError(w, http.StatusBadRequest, "bad_param", msg)
 		return
 	}
+	who, ok := s.whoOrFail(w, r, token, x, &m)
+	if !ok {
+		return
+	}
+	rm := x.resolveKinds(m)
 	values := req.Values
 	var asked []*Entity
 	ents := make([]*Entity, len(values))
@@ -260,6 +272,10 @@ func (s *server) handleLookup(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		items[i] = suggestion(x, found{e, rs}, prefix, counts)
+		if !x.offers(rm, who, e, rs, counts) {
+			items[i]["disabled"] = picker.NotOffered
+			continue
+		}
 		shown, rows = append(shown, e), append(rows, items[i])
 	}
 	for i, reason := range s.useReasons(r.Context(), token, requires, shown) {

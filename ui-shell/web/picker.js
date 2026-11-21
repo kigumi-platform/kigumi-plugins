@@ -1103,7 +1103,9 @@ class KigumiPicker extends (globalThis.HTMLElement ?? class {}) {
     const out = [];
     for (const v of values) {
       const it = got?.get(v);
-      if (it?.missing) continue; // gone, or not the user's to see
+      // Gone, not the user's to see, or not offered or allowed here now: a
+      // recent is a shortcut, and offers only what can be picked.
+      if (it?.missing || typeof it?.disabled === "string") continue;
       if (it) out.push(it);
       else if (this.#info.get(v)?.label) out.push({ value: v, ...this.#info.get(v) });
       else out.push({ value: v, label: v });

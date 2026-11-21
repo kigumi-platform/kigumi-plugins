@@ -198,10 +198,13 @@ func TestFieldPickerWorkflowNotReadable(t *testing.T) {
 	}
 }
 
-// Lookup names each value from the entity as the user reads it, and a value
-// that is not there, is not readable or is not a ref is missing alike.
+// Lookup names each value the field takes from the entity as the user reads
+// it; one the user may read that the field does not take is named disabled,
+// as not offered; and a value that is not there, is not readable or is not a
+// ref is missing alike.
 func TestFieldPickerLookup(t *testing.T) {
 	wd := pickerWorld(t)
+	wd.queryAns = `{"items": [` + wd.entities["group/default/admins"] + `], "complete": true}`
 	params := func(values ...string) url.Values {
 		return url.Values{"workflow": {"workflow:default/new-service"}, "field": {"TEAM"}, "value": values}
 	}
@@ -226,15 +229,16 @@ func TestFieldPickerLookup(t *testing.T) {
 	if items[4]["missing"] != nil || items[4]["value"] != "group:default/admins" {
 		t.Errorf("partial ref: %v", items[4])
 	}
-	// An entity the field's selector does not select is named all the same,
-	// as the contract has it; the engine refuses it.
+	// An entity the field's selector does not select keeps its name, but
+	// is not offered: the engine would refuse it.
 	rec = askPicker(wd, "/field/values", url.Values{"workflow": {"workflow:default/new-service"}, "field": {"TEAM"}, "value": {"environment:default/prod"}})
-	if it := decodeItems(t, rec); len(it) != 1 || it[0]["label"] != "prod" {
+	if it := decodeItems(t, rec); len(it) != 1 || it[0]["label"] != "prod" || it[0]["disabled"] != picker.NotOffered {
 		t.Errorf("not selected: %s", rec.Body)
 	}
-	// The selector is the catalog's to apply: lookup never asks it.
-	if len(wd.queried) != 0 {
-		t.Errorf("queried %v", wd.queried)
+	// The selector is the catalog's to apply: lookup asks it, as the engine
+	// does.
+	if len(wd.queried) == 0 {
+		t.Error("lookup did not ask the catalog with the field's selector")
 	}
 	// A single field takes one value; a comma is not a ref.
 	rec = askPicker(wd, "/field/values", url.Values{"workflow": {"workflow:default/new-service"}, "field": {"ENV"}, "value": {"prod,dev"}})

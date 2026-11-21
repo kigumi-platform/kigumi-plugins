@@ -476,6 +476,11 @@ func TestPickerRecentsLookedUpWhole(t *testing.T) {
 	if body := src[i : i+j]; !strings.Contains(body, "this.#lookup(values, signal)") {
 		t.Errorf("#recents does not look up every recent value:\n%s", body)
 	}
+	// A recent is a shortcut: one lookup says missing, or not offered or
+	// allowed here, is left out rather than offered to be refused.
+	if body := src[i : i+j]; !strings.Contains(body, `if (it?.missing || typeof it?.disabled === "string") continue;`) {
+		t.Errorf("#recents offers a recent lookup disables:\n%s", body)
+	}
 }
 
 // The network, the shell's user and the browser's storage are reached from

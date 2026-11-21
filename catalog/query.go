@@ -134,6 +134,8 @@ func (s *server) search(ctx context.Context, token string, x *index, m entitymat
 			}
 		}
 		for i, e := range batch {
+			// The index has selected e with all but the filter; offers
+			// would ask that again.
 			if !rs.can(e) || filtered && !rm.MatchesFor(viewOf(x, rs, e, counts), who) {
 				continue
 			}

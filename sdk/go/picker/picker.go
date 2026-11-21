@@ -44,6 +44,11 @@ const (
 	PermissionsUnavailable = "Permissions cannot be checked now"
 )
 
+// NotOffered is a lookup item's Disabled for a value the user may see that
+// the picker, with the parameters it was asked with, would not offer: a
+// kept value keeps its name, and is not picked again.
+const NotOffered = "Not offered here"
+
 // Reasons turns the answers of a batch permission check of n suggestions into
 // their Disabled text: "" for one that is allowed, NotPermitted for one that
 // is denied. When the check could not be answered (err, or an answer that is
