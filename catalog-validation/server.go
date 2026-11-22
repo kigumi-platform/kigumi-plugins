@@ -123,6 +123,11 @@ func parseConfig(raw []byte) (*config, error) {
 		if !namespaceRE.MatchString(ns) {
 			return nil, fmt.Errorf("invalid config: globalNamespaces[%d]: %q is not a namespace", i, ns)
 		}
+		// Everyone writes entities to default, so a rule there would bind the
+		// whole catalog: global namespaces are for those who run kigumi only.
+		if ns == "default" {
+			return nil, fmt.Errorf("invalid config: globalNamespaces[%d]: default cannot be global: anyone who may add an entity there could set rules for every namespace; use a namespace only those who run kigumi may write to, such as kigumi-system", i)
+		}
 	}
 	return &config{GlobalNamespaces: in.GlobalNamespaces}, nil
 }

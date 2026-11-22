@@ -1,0 +1,79 @@
+$schema: https://json-schema.org/draft/2020-12/schema
+x-kind: DefaultRule
+x-api-version: defaults.kigumi/v1
+title: DefaultRule spec
+description: >
+  Fields every entity it matches gets when its author left them out, such
+  as an env label taken from the namespace or a default lifecycle. The
+  catalog fills a field in only where the entity has no value, and shows
+  which rule set it; the source keeps the entity as written. A rule in one
+  of the catalog's globalNamespaces applies to every namespace; any
+  other applies to its own only, and may not set spec.owner or
+  metadata.access. Read by catalog-defaults; the catalog loads it with
+  extraKindSchemas.
+type: object
+additionalProperties: false
+required: [owner, match, set]
+properties:
+  owner:
+    description: Who answers for the rule, a group or a user (`user:<name>`).
+    type: string
+    minLength: 1
+    x-default-kind: group
+    x-allowed-kinds: [group, user]
+    x-relation: ownedBy
+    x-inverse-relation: ownerOf
+  match:
+    description: >
+      The entities it fills in, an entity selector (kigumi's
+      docs/catalog-entities.md, "Entity selectors"), with `kinds` required.
+      `me` and `my-groups`, `tiers`, `problems`, `owners`, `systems`,
+      `environments` and `relations` are not allowed: a rule is applied for
+      no user, before the catalog knows an entity's tier, problems or
+      relations; match a ref field with `fields`, such as `spec.owner`. A
+      rule in a namespace that is not global fills in that namespace only,
+      whatever `namespaces` says.
+    $ref: https://kigumi.sadman.xyz/schemas/catalog/selector.yml
+    required: [kinds]
+    properties:
+      kinds:
+        description: >
+          Kinds, as lowercase kind refs: `component`, `resource`, or another
+          group's with its group. Configuration kinds, of a group ending in
+          `.kigumi`, are never filled in.
+        type: array
+        minItems: 1
+        maxItems: 20
+        items: { type: string, pattern: "^[a-z][a-z0-9]*(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$" }
+  when:
+    description: >
+      A CEL expression over `entity`, the entity as its source has it, true
+      when the rule fills it in. It may call `ref`, not `tier`.
+    type: string
+    maxLength: 2000
+  set:
+    description: >
+      The fields to fill in, as a map in the entity's shape. A map recurses;
+      a string is a template, such as `'{namespace|afterlast:-}'`; any
+      other value is filled in as written.
+    type: object
+    minProperties: 1
+    additionalProperties: false
+    properties:
+      metadata:
+        description: Labels, annotations, title, description, tags, links and access; never the name or namespace.
+        type: object
+        minProperties: 1
+        additionalProperties: false
+        properties:
+          labels: { type: object, minProperties: 1, additionalProperties: { type: string, minLength: 1 } }
+          annotations: { type: object, minProperties: 1, additionalProperties: { type: string, minLength: 1 } }
+          title: { type: string, minLength: 1 }
+          description: { type: string, minLength: 1 }
+          tags: { type: array, items: { type: string } }
+          links: { type: array }
+          access: { type: object, minProperties: 1 }
+      spec:
+        description: Any field of the entity's spec; spec.owner only from a rule in a global namespace.
+        type: object
+        minProperties: 1

@@ -9,6 +9,8 @@
 {{else if .Is "catalog/metadata"}}{{template "metadata" $}}
 {{else if .Is "catalog/links"}}{{template "links" $.Entity}}
 {{else if .Is "catalog/spec"}}<pre>{{$.SpecYAML}}</pre>
+{{with $.SpecFills}}<ul class="spec-fills">{{range .}}<li><code>{{.Field}}</code> {{template "filled" .}}</li>
+{{end}}</ul>{{end}}
 {{else if .Is "catalog/related"}}{{template "related" $}}
 {{else if .Is "catalog/subgroups"}}{{template "subgroups" $}}
 {{else if .Is "catalog/members"}}{{template "members" $}}
@@ -35,13 +37,17 @@ annotations. */}}
 {{with .History}}{{with .Created}}<dt>Created</dt><dd title="{{$.Entity.History.CreatedTitle}}">{{.}}</dd>{{end}}
 {{with .Updated}}<dt>Updated</dt><dd title="{{$.Entity.History.UpdatedTitle}}">{{.}}</dd>{{end}}{{end}}
 {{range $.Origin}}<dt>{{.Type}}</dt><dd>{{if .Href}}<kigumi-entity-ref ref="{{.Ref}}" source="{{$.Picker}}"><a href="{{.Href}}">{{.Name}}</a></kigumi-entity-ref>{{else}}{{.Name}} <span class="k-muted">(not in catalog)</span>{{end}}</dd>
-{{end}}{{if .Metadata.Tags}}<dt>Tags</dt><dd>{{range .Metadata.Tags}}{{.}} {{end}}</dd>{{end}}
+{{end}}{{if .Metadata.Tags}}<dt>Tags</dt><dd>{{range .Metadata.Tags}}{{.}} {{end}}{{with $.FillMark "metadata" "tags"}}{{template "filled" .}}{{end}}</dd>{{end}}
 </dl>
 {{if .Metadata.Labels}}<h3>Labels</h3>
-<dl>{{range $k, $v := .Metadata.Labels}}<dt>{{$k}}</dt><dd>{{$v}}</dd>{{end}}</dl>{{end}}
+<dl>{{range $k, $v := .Metadata.Labels}}<dt>{{$k}}</dt><dd>{{$v}}{{with $.FillMark "metadata" "labels" $k}} {{template "filled" .}}{{end}}</dd>{{end}}</dl>{{end}}
 {{if .Metadata.Annotations}}<h3>Annotations</h3>
-<dl>{{range $k, $v := .Metadata.Annotations}}<dt>{{$k}}</dt><dd>{{$v}}</dd>{{end}}</dl>{{end}}
+<dl>{{range $k, $v := .Metadata.Annotations}}<dt>{{$k}}</dt><dd>{{$v}}{{with $.FillMark "metadata" "annotations" $k}} {{template "filled" .}}{{end}}</dd>{{end}}</dl>{{end}}
 {{end}}{{end}}
+{{/* filled marks a field an entity-defaults provider filled in, which the
+entity's file leaves out: a small word, saying who in its tooltip and to
+assistive technology, linking to the rule when the user may read it. */}}
+{{define "filled"}}{{if .RuleHref}}<a class="k-meta fill-mark" href="{{.RuleHref}}" title="{{.Text}}">{{else}}<span class="k-meta fill-mark" title="{{.Text}}">{{end}}default{{if .Stale}} (last known){{end}}<span class="k-sr">: {{.Who}}</span>{{if .RuleHref}}</a>{{else}}</span>{{end}}{{end}}
 {{define "personname"}}{{if .Href}}<span class="person">{{template "avatar" .}}<a href="{{.Href}}">{{.Name}}</a></span>{{else}}{{.Name}} <span class="k-muted">(not in catalog)</span>{{end}}{{end}}
 {{define "subgroups"}}{{if .Subgroups}}
 <table>

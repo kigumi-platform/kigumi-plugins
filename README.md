@@ -57,6 +57,7 @@ TechDocs sites with `mkdocs.yml` work as they are.
 | [permission-rbac](permission-rbac/README.md) | Roles, bindings and allow/deny policies with conditions. Default deny |
 | [ui-shell](ui-shell/README.md) | Shared look and navigation, your branding, home page and sign-in page |
 | [catalog-validation](catalog-validation/README.md) | Rules as code: ValidationRule entities, CEL checks every entity they match must pass, shown as problems and failing `kigumi catalog validate` in review |
+| [catalog-defaults](catalog-defaults/README.md) | Defaults as code: DefaultRule entities fill in the fields an entity left out, such as an `env` label from its namespace, the same for every source |
 | [notifications](notifications/README.md) | Notifications hub: plugins notify people and teams, teams route theirs as code, and each person's inbox keeps what they were sent |
 | [calendar](calendar/README.md) | One calendar of the catalog's schedules, such as holidays and business hours, and of plugins' events, such as maintenance windows, in layers each person turns on and off |
 | [notify-email](notify-email/README.md) | Email for notifications, over SMTP, to people who opt in and to teams' mailboxes |

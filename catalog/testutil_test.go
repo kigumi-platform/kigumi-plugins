@@ -47,6 +47,137 @@ type testCore struct {
 	// validatorNames order.
 	validatorNames []string
 	validators     map[string]*testValidator
+
+	// defaulters are the entity-defaults.v1 providers, by name, in
+	// defaulterNames order; defaultsListStatus answers their list with
+	// this status when set.
+	defaulterNames     []string
+	defaulters         map[string]*testDefaulter
+	defaultsListStatus int
+}
+
+// testDefaulter stands in for an entity-defaults.v1 provider.
+type testDefaulter struct {
+	kinds    []string // its inputs
+	starting bool     // core lists it as starting
+	status   int      // answers defaults with this status when set
+	// fill answers an entity's fills, given the inputs; problems are the
+	// answer's problems.
+	fill     func(mode string, e map[string]any, inputs []map[string]any) []map[string]any
+	problems []map[string]string
+	// calls are the modes it was asked in; sent the refs of each call and
+	// got the refs of its inputs.
+	calls  []string
+	sent   [][]string
+	got    [][]string
+	global []string // the globalNamespaces of the last call
+}
+
+// setDefaulter adds or replaces an entity-defaults.v1 provider.
+func (c *testCore) setDefaulter(name string, d *testDefaulter) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.defaulters == nil {
+		c.defaulters = map[string]*testDefaulter{}
+	}
+	if _, ok := c.defaulters[name]; !ok {
+		c.defaulterNames = append(c.defaulterNames, name)
+	}
+	c.defaulters[name] = d
+}
+
+// sentRefOf is the full ref of an entity as the catalog sends it.
+func sentRefOf(e map[string]any) string {
+	m, _ := e["metadata"].(map[string]any)
+	kind := strings.ToLower(fmt.Sprint(e["kind"]))
+	if av := fmt.Sprint(e["apiVersion"]); strings.Contains(av, ".") {
+		group, _, _ := strings.Cut(av, "/")
+		kind += "." + group
+	}
+	return kind + ":" + fmt.Sprint(m["namespace"]) + "/" + fmt.Sprint(m["name"])
+}
+
+func (c *testCore) handleDefaulter(w http.ResponseWriter, r *http.Request) bool {
+	if r.URL.Path == "/_kigumi/providers/entity-defaults.v1" {
+		if c.defaultsListStatus != 0 {
+			w.WriteHeader(c.defaultsListStatus)
+			w.Write([]byte(`{"error":{"code":"internal","message":"x"}}`))
+			return true
+		}
+		items := []map[string]string{}
+		for _, n := range c.defaulterNames {
+			status := "ready"
+			if c.defaulters[n].starting {
+				status = "starting"
+			}
+			items = append(items, map[string]string{"name": n, "status": status})
+		}
+		json.NewEncoder(w).Encode(map[string]any{"items": items})
+		return true
+	}
+	rest, ok := strings.CutPrefix(r.URL.Path, "/_kigumi/cap/entity-defaults.v1@")
+	if !ok {
+		return false
+	}
+	name, op, _ := strings.Cut(rest, "/")
+	d := c.defaulters[name]
+	switch {
+	case d == nil:
+		w.WriteHeader(404)
+		w.Write([]byte(`{"error":{"code":"capability_not_found","message":"x"}}`))
+	case d.starting:
+		w.WriteHeader(503)
+		w.Write([]byte(`{"error":{"code":"provider_unavailable","message":"x"}}`))
+	case op == "inputs" && r.Method == "GET":
+		items := d.kinds
+		if items == nil {
+			items = []string{}
+		}
+		json.NewEncoder(w).Encode(map[string]any{"items": items})
+	case op == "defaults" && r.Method == "POST":
+		var in struct {
+			Mode     string           `json:"mode"`
+			Entities []map[string]any `json:"entities"`
+			Inputs   []map[string]any `json:"inputs"`
+			Global   []string         `json:"globalNamespaces"`
+		}
+		if json.NewDecoder(r.Body).Decode(&in) != nil || len(in.Entities) == 0 || len(in.Entities) > 1000 || in.Inputs == nil || in.Global == nil {
+			c.bad = append(c.bad, "defaults request breaks the contract")
+		}
+		d.calls, d.global = append(d.calls, in.Mode), in.Global
+		if d.status != 0 {
+			w.WriteHeader(d.status)
+			w.Write([]byte(`{"error":{"code":"provider_unavailable","message":"x"}}`))
+			return true
+		}
+		var refs, inputs []string
+		for _, e := range in.Inputs {
+			inputs = append(inputs, sentRefOf(e))
+		}
+		items := []map[string]any{}
+		for _, e := range in.Entities {
+			if _, ok := e["relations"]; ok {
+				c.bad = append(c.bad, "entity sent with relations")
+			}
+			ref := sentRefOf(e)
+			refs = append(refs, ref)
+			if d.fill == nil {
+				continue
+			}
+			if set := d.fill(in.Mode, e, in.Inputs); len(set) > 0 {
+				items = append(items, map[string]any{"ref": ref, "set": set})
+			}
+		}
+		d.sent, d.got = append(d.sent, refs), append(d.got, inputs)
+		probs := d.problems
+		if probs == nil {
+			probs = []map[string]string{}
+		}
+		json.NewEncoder(w).Encode(map[string]any{"items": items, "problems": probs})
+	default:
+		w.WriteHeader(400)
+	}
+	return true
 }
 
 // testValidator stands in for an entity-validator.v1 provider.
@@ -181,11 +312,12 @@ func (c *testCore) counts(name string) (calls, full int) {
 
 func (c *testCore) handle(w http.ResponseWriter, r *http.Request) {
 	c.mu.Lock()
-	validate := strings.HasPrefix(r.URL.Path, "/_kigumi/cap/entity-validator.v1@") && strings.HasSuffix(r.URL.Path, "/validate")
+	validate := strings.HasPrefix(r.URL.Path, "/_kigumi/cap/entity-validator.v1@") && strings.HasSuffix(r.URL.Path, "/validate") ||
+		strings.HasPrefix(r.URL.Path, "/_kigumi/cap/entity-defaults.v1@") && strings.HasSuffix(r.URL.Path, "/defaults")
 	if r.Header.Get("Authorization") != "Bearer "+testToken || r.Header.Get("X-Kigumi-Identity") != "" || (r.Method != "GET" && !validate) {
 		c.bad = append(c.bad, r.Method+" "+r.URL.Path)
 	}
-	if c.handleValidator(w, r) {
+	if c.handleValidator(w, r) || c.handleDefaulter(w, r) {
 		c.mu.Unlock()
 		return
 	}

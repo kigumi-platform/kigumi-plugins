@@ -383,8 +383,9 @@ func TestRequests(t *testing.T) {
 		t.Errorf("health: %d", rec.Code)
 	}
 	for body, code := range map[string]int{
-		`{"globalNamespaces": ["kigumi-system"]}`:   http.StatusNoContent,
-		`{"globalNamespaces": ["Not A Namespace"]}`: http.StatusBadRequest,
+		`{"globalNamespaces": ["kigumi-system"]}`:            http.StatusNoContent,
+		`{"globalNamespaces": ["Not A Namespace"]}`:          http.StatusBadRequest,
+		`{"globalNamespaces": ["kigumi-system", "default"]}`: http.StatusBadRequest,
 		`{"other": 1}`: http.StatusBadRequest,
 	} {
 		if rec := h.call("PUT", "/_kigumi/config", body); rec.Code != code {

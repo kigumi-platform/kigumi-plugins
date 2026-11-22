@@ -20,6 +20,11 @@ type Entity struct {
 	// History is when, and by whom, the source says the definition was
 	// created and last changed; nil when it does not say.
 	History *History `json:"history,omitempty" yaml:"-"`
+	// Defaults are the fields entity-defaults.v1 providers filled in, which
+	// its file left out (see defaults.go); authored is the entity as its
+	// source has it, nil when nothing was filled in.
+	Defaults []Fill `json:"defaults,omitempty" yaml:"-"`
+	authored *Entity
 
 	// Where the entity was defined, where it is edited ("" for nowhere, as
 	// its source says) and the references it makes; not part of the API.

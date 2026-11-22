@@ -119,6 +119,19 @@ func (s *server) handleCheck(w http.ResponseWriter, r *http.Request) {
 	add := func(file string, line int, severity, msg string) {
 		problems = append(problems, checkProblem{file, line, severity, msg})
 	}
+	// Each file's documents, decoded as written, or what is wrong with the
+	// file, in order; what the documents say comes once defaults are known.
+	type part struct {
+		file  string
+		line  int
+		node  *yaml.Node
+		e     *Entity
+		msgs  []string
+		yaml  string // the file's YAML error, in place of a document
+		first bool   // the first document of its ref, which defaults fill in
+	}
+	var parts []part
+	seen := map[string]bool{}
 	for _, f := range in.Files {
 		dec := yaml.NewDecoder(strings.NewReader(f.Content))
 		for {
@@ -128,7 +141,7 @@ func (s *server) handleCheck(w http.ResponseWriter, r *http.Request) {
 				break
 			}
 			if err != nil {
-				add(f.Name, 0, "error", strings.TrimPrefix(err.Error(), "yaml: "))
+				parts = append(parts, part{file: f.Name, yaml: strings.TrimPrefix(err.Error(), "yaml: ")})
 				break
 			}
 			if len(n.Content) == 0 {
@@ -139,17 +152,60 @@ func (s *server) handleCheck(w http.ResponseWriter, r *http.Request) {
 				continue // only comments, as catalog sources skip it
 			}
 			e, msgs := decodeEntity(node, x.kinds)
-			for _, m := range msgs {
-				add(f.Name, node.Line, "error", m)
+			pt := part{file: f.Name, line: node.Line, node: node, e: e, msgs: msgs}
+			if e != nil && !seen[e.Ref()] {
+				seen[e.Ref()], pt.first = true, true
 			}
-			if e != nil {
-				docs = append(docs, doc{f.Name, node.Line, e})
-			}
-			if len(msgs) > 0 {
-				continue // the catalog's problems first, as kigumi catalog validate
-			}
-			for _, m := range schemaWarnings(schema, x.kinds, node) {
-				add(f.Name, node.Line, "warning", m)
+			parts = append(parts, pt)
+		}
+	}
+	// What the entity-defaults providers would fill in, as the catalog does
+	// before its own checks and the validators'.
+	var written []*Entity
+	for _, pt := range parts {
+		if pt.first {
+			written = append(written, pt.e)
+		}
+	}
+	d := s.checkDefaults(r.Context(), x, written)
+	for _, pt := range parts {
+		if pt.yaml != "" {
+			add(pt.file, 0, "error", pt.yaml)
+			continue
+		}
+		node, e, msgs := pt.node, pt.e, pt.msgs
+		var refused []refusal
+		if pt.first {
+			f := fillIn(node, e, msgs, d.Fills[e.Ref()], x.kinds, x.global)
+			node, e, msgs, refused = f.node, f.e, f.msgs, f.refused
+		}
+		for _, m := range msgs {
+			add(pt.file, pt.line, "error", m)
+		}
+		for _, rf := range refused {
+			add(pt.file, pt.line, "error", fillText(e.Ref(), rf))
+		}
+		if e != nil {
+			docs = append(docs, doc{pt.file, pt.line, e})
+		}
+		if len(msgs) > 0 {
+			continue // the catalog's problems first, as kigumi catalog validate
+		}
+		for _, m := range schemaWarnings(schema, x.kinds, node) {
+			add(pt.file, pt.line, "warning", m)
+		}
+	}
+	for _, p := range d.Problems {
+		add("", 0, "error", p.Message)
+	}
+	for _, sp := range d.Said {
+		for _, pt := range parts {
+			if pt.first && pt.e.Ref() == sp.Ref {
+				severity := sp.Severity
+				if severity != "warning" {
+					severity = "error"
+				}
+				add(pt.file, pt.line, severity, validatorProblem{Message: sp.Message, Field: sp.Field}.text(sp.Ref, sp.Plugin))
 			}
 		}
 	}

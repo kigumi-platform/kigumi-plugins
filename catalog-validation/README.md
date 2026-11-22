@@ -159,7 +159,7 @@ batches of 1000 entities, and a rule applies to those in its own batch.
 
 | Key | Default | Description |
 |---|---|---|
-| `globalNamespaces` | none | Namespaces whose rules apply to every namespace, such as `kigumi-system`. Let only the platform's owners write there. A rule anywhere else applies to its own namespace only. |
+| `globalNamespaces` | none | Namespaces whose rules apply to every namespace, such as `kigumi-system`; a rule anywhere else applies to its own namespace only. A rule here binds the whole catalog, so give write access to these namespaces (repository permissions, CODEOWNERS, RBAC) only to those who run kigumi. `default` is refused: anyone may add entities there. |
 
 ## Development
 

@@ -1,0 +1,21 @@
+# The platform's defaults, in kigumi-system, so they fill in entities in
+# every namespace (the catalog's globalNamespaces). A default fills only
+# what an entity's file leaves out; the entity's page marks each field it
+# filled, and its Source tab still shows the file as written.
+#
+# team-label gives every service, resource and API a `team` label naming
+# its owner, so a search or policy can ask labels.team without each team
+# writing it.
+apiVersion: defaults.kigumi/v1
+kind: DefaultRule
+metadata:
+  name: team-label
+  namespace: kigumi-system
+  title: Team label from the owner
+spec:
+  owner: admins
+  match: {kinds: [component, resource, api]}
+  set:
+    metadata:
+      labels:
+        team: '{spec.owner|name}'

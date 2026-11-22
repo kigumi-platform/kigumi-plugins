@@ -1,0 +1,47 @@
+# Rules a platform team might start with, in its global namespace
+# (the catalog's globalNamespaces: [kigumi-system]). Each fills in what an entity it
+# matches left out; a value the entity has always stays.
+apiVersion: defaults.kigumi/v1
+kind: DefaultRule
+metadata:
+  name: env-from-namespace
+  namespace: kigumi-system
+  title: Environment label from the namespace
+  description: Namespaces are named <team>-<env>, such as payments-prod.
+spec:
+  owner: admins
+  match: {kinds: [component, resource]}
+  when: entity.metadata.namespace.contains("-")
+  set:
+    metadata:
+      labels:
+        env: '{namespace|afterlast:-}'
+---
+apiVersion: defaults.kigumi/v1
+kind: DefaultRule
+metadata:
+  name: services-in-production
+  namespace: kigumi-system
+  title: Services are in production unless they say otherwise
+spec:
+  owner: admins
+  match: {kinds: [component], types: [service]}
+  set:
+    spec:
+      lifecycle: production
+    metadata:
+      annotations:
+        kigumi/runbook: 'https://runbooks.example.com/{name}'
+---
+apiVersion: defaults.kigumi/v1
+kind: DefaultRule
+metadata:
+  name: unowned-to-platform
+  namespace: kigumi-system
+  title: Unowned resources belong to the platform team
+spec:
+  owner: admins
+  match: {kinds: [resource]}
+  set:
+    spec:
+      owner: group:kigumi-system/platform

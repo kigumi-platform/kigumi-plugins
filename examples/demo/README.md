@@ -57,6 +57,7 @@ You don't need it for the demo. kigumi shows runs and logs itself.
 - Compare `receipts` (red, production) with `receipts-dev` (green, dev): pages are coloured by environment.
 - Open `payments-api` for interactive API docs on the **Definition** tab.
 - Sign in as alice, then bob: the catalog is closed by default. Bob reads what dev owns, the people and teams, `payments-api` (shared with everyone through `metadata.access`) and the holidays; `ledger` and `ledger-api`, owned by admins, he only finds: marked Limited, with their owner and nothing else. The admins group itself he doesn't see.
+- Defaults fill in what entity files leave out: the platform's DefaultRule in [`git-catalog/defaults.yaml`](git-catalog/defaults.yaml) gives each service, resource and API a `team` label from its owner. On `receipts`, the label is marked **default**, with the rule it came from; the **Source** tab still shows the file as written.
 
 **Workflows** (`/workflows`)
 

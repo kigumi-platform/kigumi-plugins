@@ -171,8 +171,8 @@ type readSet struct {
 	found    map[string]bool // entity ref -> may be found, though not read; see discover
 }
 
-// readable checks entity.read for entities and for every relation target that
-// exists in x, in one batch with the optional global permissions. probe, when
+// readable checks entity.read for entities and for every relation target and
+// fill rule that exists in x, in one batch with the optional global permissions. probe, when
 // set, is a ref that does not exist: it is asked about only so that an outage
 // shows the same as for an existing ref; its answer is ignored. Without a
 // permission provider nothing is asked and everything is readable.
@@ -202,6 +202,12 @@ func (s *server) readable(ctx context.Context, identity string, x *index, entiti
 		}
 		for _, ref := range originRefs(e) {
 			if t := x.get(ref); t != nil {
+				add(t)
+			}
+		}
+		// The rules that filled its fields, which it shows and links.
+		for _, f := range e.Defaults {
+			if t := x.get(f.Rule); t != nil {
 				add(t)
 			}
 		}
@@ -335,7 +341,31 @@ func (rs *readSet) redact(x *index, e *Entity) *Entity {
 		}
 	}
 	spec := catalogspec.RedactRefs(e.Spec, x.kinds.Fields(e.APIVersion, e.Kind), hidden)
-	if kept == nil && spec == nil {
+	// What defaults filled in: no rule the user may not read, and nothing
+	// of a field redacted away.
+	var fills []Fill
+	for i, f := range e.Defaults {
+		g := f
+		if hidden(f.Rule) {
+			g.Rule = ""
+		}
+		if spec != nil && f.Path[0] == "spec" && !hasPath(spec, f.Path[1:]) {
+			g.Path = nil
+		}
+		if g.Rule != f.Rule || g.Path == nil {
+			if fills == nil {
+				fills = append(make([]Fill, 0, len(e.Defaults)), e.Defaults[:i]...)
+			}
+		}
+		if fills != nil && g.Path != nil {
+			fills = append(fills, g)
+		}
+	}
+	var authored *Entity
+	if e.authored != nil {
+		authored = rs.redact(x, e.authored)
+	}
+	if kept == nil && spec == nil && fills == nil && authored == e.authored {
 		return e
 	}
 	c := *e
@@ -345,7 +375,21 @@ func (rs *readSet) redact(x *index, e *Entity) *Entity {
 	if spec != nil {
 		c.Spec = spec
 	}
+	if fills != nil {
+		c.Defaults = fills
+	}
+	c.authored = authored
 	return &c
+}
+
+// hasPath reports whether m has a value at path.
+func hasPath(m map[string]any, path []string) bool {
+	v, ok := m[path[0]]
+	if !ok || len(path) == 1 {
+		return ok
+	}
+	sub, _ := v.(map[string]any)
+	return sub != nil && hasPath(sub, path[1:])
 }
 
 // allowed reports whether the user holds a global permission (no resource).

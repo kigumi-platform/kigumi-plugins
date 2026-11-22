@@ -57,18 +57,21 @@ type sourceState struct {
 type poller struct {
 	cfg *config
 
-	mu      sync.Mutex
-	built   bool           // a round has built an index
-	listed  bool           // discovery has answered once
-	listErr string         // why the last discovery failed; "" when it succeeded
-	sources []*sourceState // in the order core lists them
+	mu       sync.Mutex
+	built    bool           // a round has built an index
+	listed   bool           // discovery has answered once
+	listErr  string         // why the last discovery failed; "" when it succeeded
+	sources  []*sourceState // in the order core lists them
+	defaults defaultsState  // the entity-defaults.v1 providers (see defaults.go)
 }
 
-// round lists the sources, asks each one (in parallel) for its documents and
-// returns a freshly built index when anything changed since the last round,
-// or nil when nothing did. listed reports whether every source core listed
-// has now answered at least once.
-func (s *server) round(ctx context.Context, p *poller) (idx *index, listed bool) {
+// round lists the sources, asks each one (in parallel) for its documents,
+// has the entity-defaults providers fill them in and returns a freshly built
+// index when anything changed since the last round, or nil when nothing
+// did. listed reports whether every source core listed has now answered at
+// least once; soon, that a defaults provider is starting, so the next round
+// should come before the next refresh.
+func (s *server) round(ctx context.Context, p *poller) (idx *index, listed, soon bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	changed := !p.built
@@ -119,22 +122,58 @@ func (s *server) round(ctx context.Context, p *poller) (idx *index, listed bool)
 	for _, u := range updated {
 		changed = changed || u
 	}
-	if !changed {
-		return nil, p.listed
+	// The defaults providers are asked again when the documents changed,
+	// when one could not be asked last time and when core lists others.
+	provs, provErr := s.listProviders(ctx, defaultsCapability)
+	if !changed && !p.defaults.pending && provErr == nil && sameProviders(provs, p.defaults.providers) {
+		return nil, p.listed, false
 	}
-	p.built = true
+	docs, probs := decodeSources(p.listErr, p.sources, p.cfg.Kinds)
+	kept := keptEntities(docs)
+	var fill []*Entity
+	for _, e := range kept {
+		if !configKind(e.KindRef()) {
+			fill = append(fill, e)
+		}
+	}
+	d := s.loadDefaults(ctx, &p.defaults, provs, provErr, fill, kept, p.cfg.GlobalNamespaces)
+	if ctx.Err() != nil {
+		return nil, p.listed, false // shutting down or replaced: nothing to publish
+	}
+	fp := d.fingerprint()
+	if !changed && fp == p.defaults.last {
+		return nil, p.listed, d.soon
+	}
+	p.built, p.defaults.last = true, fp
 	schema := p.cfg.Schema
 	if schema == nil {
 		schema, _ = entitySchema()
 	}
-	idx = buildFromSources(p.listErr, p.sources, p.cfg.Kinds, schema)
-	idx.schema = p.cfg.Schema
-	idx.complete = p.listed && !slices.ContainsFunc(p.sources, func(src *sourceState) bool { return !src.answered })
+	idx = buildDecoded(docs, probs, d, p.cfg.Kinds, schema, p.cfg.GlobalNamespaces)
+	idx.schema, idx.global = p.cfg.Schema, p.cfg.GlobalNamespaces
+	// Consumers that act on an entity being absent wait for every source,
+	// and for every defaults provider to have answered: a field it fills,
+	// such as an owner, may decide what they do.
+	idx.complete = p.listed && !slices.ContainsFunc(p.sources, func(src *sourceState) bool { return !src.answered }) && d.complete
 	slog.InfoContext(ctx, "catalog loaded", "sources", len(p.sources), "entities", len(idx.entities))
 	if len(idx.problems) > 0 {
 		slog.WarnContext(ctx, "catalog has problems", "count", len(idx.problems))
 	}
-	return idx, p.listed
+	return idx, p.listed, d.soon
+}
+
+// sameProviders reports whether core lists the providers known, in the same
+// order, none of them starting.
+func sameProviders(provs []validatorInfo, known []*defaultsProvider) bool {
+	if len(provs) != len(known) {
+		return false
+	}
+	for i, v := range provs {
+		if v.Name != known[i].name || v.Status == "starting" {
+			return false
+		}
+	}
+	return true
 }
 
 // refreshSource asks one source for its documents, sending the tag of its last
@@ -378,38 +417,124 @@ func numbers(v any) any {
 }
 
 // buildFromSources decodes every source's documents, in source order then
-// location order, and builds the merged index. Each entity's Source is
-// "<plugin>:<location>". What schema (the entity contract with the kinds'
-// schemas; nil for no check) says of an entity the catalog could read is a
-// warning about it, as catalog.v1 check and kigumi catalog validate say: the
-// entity loads, and its page shows why it may not be as meant.
+// location order, and builds the merged index, with nothing filled in by
+// entity-defaults providers.
 func buildFromSources(listErr string, sources []*sourceState, kinds *catalogspec.KindSet, schema *catalogspec.Schema) *index {
-	var ents []*Entity
+	docs, probs := decodeSources(listErr, sources, kinds)
+	return buildDecoded(docs, probs, nil, kinds, schema, nil)
+}
+
+// decodedDoc is one source document decoded as its source has it, before
+// entity-defaults providers fill it in.
+type decodedDoc struct {
+	where string // "<plugin>:<location>"
+	doc   sourceDoc
+	e     *Entity // nil when it cannot be used
+	msgs  []string
+	// kept is whether the index keeps this definition of its ref: of
+	// several, the one of highest precedence, the first of the same.
+	kept bool
+}
+
+// decodeSources decodes every source's documents, in source order then
+// location order, with the problems of the sources themselves.
+func decodeSources(listErr string, sources []*sourceState, kinds *catalogspec.KindSet) ([]*decodedDoc, []Problem) {
+	var docs []*decodedDoc
 	var probs []Problem
 	if listErr != "" {
 		probs = append(probs, loadError("", 0, "cannot list catalog sources: "+listErr, ""))
 	}
+	kept := map[string]*decodedDoc{}
 	for _, src := range sources {
 		probs = append(probs, src.problems...)
 		if src.err != "" {
 			probs = append(probs, loadError(src.name, 0, "source "+src.name+" unavailable: "+src.err, ""))
 		}
 		for _, d := range src.docs {
-			where := src.name + ":" + d.location
 			e, msgs := decodeEntity(d.node, kinds)
-			for _, m := range msgs {
-				// The node came from JSON, so YAML errors know no line of their own.
-				probs = append(probs, loadError(where, d.line, strings.ReplaceAll(m, "line 0: ", ""), ""))
+			dd := &decodedDoc{where: src.name + ":" + d.location, doc: d, e: e, msgs: msgs}
+			docs = append(docs, dd)
+			if e == nil {
+				continue
 			}
-			if e != nil {
-				e.Source, e.Line, e.EditURL, e.precedence, e.History = where, d.line, d.editURL, d.prec, d.history
-				ents = append(ents, e)
-			}
-			if len(msgs) == 0 {
-				for _, m := range schemaWarnings(schema, kinds, d.node) {
-					probs = append(probs, loadWarning(where, d.line, m))
+			// As buildIndex picks, so only the definition it keeps is filled in.
+			if first := kept[e.Ref()]; first == nil || d.prec > first.doc.prec {
+				if first != nil {
+					first.kept = false
 				}
+				dd.kept, kept[e.Ref()] = true, dd
 			}
+		}
+	}
+	return docs, probs
+}
+
+// keptEntities are the entities the index keeps of docs, as their sources
+// have them, in order.
+func keptEntities(docs []*decodedDoc) []*Entity {
+	var out []*Entity
+	for _, d := range docs {
+		if d.kept {
+			out = append(out, d.e)
+		}
+	}
+	return out
+}
+
+// buildDecoded fills in the decoded documents with what the defaults
+// providers answered (d; nil for nothing), and builds the merged index. Each
+// entity's Source is "<plugin>:<location>". What schema (the entity contract
+// with the kinds' schemas; nil for no check) says of an entity the catalog
+// could read, as filled in, is a warning about it, as catalog.v1 check and
+// kigumi catalog validate say: the entity loads, and its page shows why it
+// may not be as meant. A fill the catalog refuses, and what the providers
+// say, are problems of the entities they are about.
+func buildDecoded(docs []*decodedDoc, probs []Problem, d *defaulted, kinds *catalogspec.KindSet, schema *catalogspec.Schema, global []string) *index {
+	var ents []*Entity
+	at := map[string]*Entity{} // ref → the entity kept, for the providers' problems
+	for _, dd := range docs {
+		node, e, msgs := dd.doc.node, dd.e, dd.msgs
+		var refused []refusal
+		if e != nil && dd.kept && d != nil {
+			f := fillIn(node, e, msgs, d.Fills[e.Ref()], kinds, global)
+			node, e, msgs, refused = f.node, f.e, f.msgs, f.refused
+		}
+		for _, m := range msgs {
+			// The node came from JSON, so YAML errors know no line of their own.
+			probs = append(probs, loadError(dd.where, dd.doc.line, strings.ReplaceAll(m, "line 0: ", ""), ""))
+		}
+		if e != nil {
+			e.Source, e.Line, e.EditURL, e.precedence, e.History = dd.where, dd.doc.line, dd.doc.editURL, dd.doc.prec, dd.doc.history
+			if e.authored != nil {
+				e.authored.Source, e.authored.Line = e.Source, e.Line
+			}
+			ents = append(ents, e)
+			if dd.kept {
+				at[e.Ref()] = e
+			}
+			for _, r := range refused {
+				probs = append(probs, fillProblem(e, r))
+			}
+		}
+		if len(msgs) == 0 {
+			for _, m := range schemaWarnings(schema, kinds, node) {
+				probs = append(probs, loadWarning(dd.where, dd.doc.line, m))
+			}
+		}
+	}
+	if d != nil {
+		probs = append(probs, d.Problems...)
+		for _, sp := range d.Said {
+			p := Problem{Source: sp.Plugin, Severity: sp.Severity, Message: sp.Message, Field: sp.Field, Plugin: sp.Plugin}
+			if p.Severity != "warning" {
+				p.Severity = "error"
+			}
+			if e := at[sp.Ref]; e != nil {
+				p.Source, p.Line, p.Entity = e.Source, e.Line, e.Ref()
+			} else if sp.Ref != "" {
+				p.Message = sp.Ref + ": " + p.Message
+			}
+			probs = append(probs, p)
 		}
 	}
 	x := buildIndex(ents, probs)

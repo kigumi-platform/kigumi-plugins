@@ -123,6 +123,8 @@ type view struct {
 	Pager     pager
 	Entity    *Entity
 	SpecYAML  string
+	// SpecFills mark the fields of the Spec card defaults filled in.
+	SpecFills []*fillMark
 	Relations []relView
 	// Subgroups and Members are a group's, for its cards; Groups and Owned a
 	// user's.
@@ -132,8 +134,11 @@ type view struct {
 	// label.
 	Origin []personView
 
-	// Format is "yaml" or "json" and Source the entity in it, on the source page.
+	// Format is "yaml" or "json" and Source the entity in it, on the source
+	// page; Filled is how many fields defaults providers filled in, which
+	// it leaves out.
 	Format, Source string
+	Filled         int
 
 	// Tab is the ref of the entity tab shown ("catalog/relations", an
 	// extension's "<plugin>/<id>"), or "" for Overview.
@@ -240,6 +245,11 @@ func (s *server) serveUI(w http.ResponseWriter, r *http.Request) {
 			spec = []byte(err.Error())
 		}
 		v.SpecYAML = string(spec)
+		for _, f := range e.Defaults {
+			if f.Path[0] == "spec" {
+				v.SpecFills = append(v.SpecFills, v.fillMark(f))
+			}
+		}
 		s.addItems(r, v, identity)
 		for _, rel := range e.Relations {
 			rv := relView{Type: rel.Type, Target: rel.TargetRef}
@@ -377,6 +387,35 @@ func (v *view) Face() *personView {
 	return &personView{Picture: profilePicture(e), Initial: initial(name), Hue: nameHue(name), Group: e.is("Group")}
 }
 
+// fillMark is how the entity page marks a field an entity-defaults
+// provider filled in: who and, linked when the user may read it, the rule.
+type fillMark struct {
+	Fill
+	RuleHref string
+}
+
+// Field is the field under spec, dotted, as the Spec card lists it.
+func (m *fillMark) Field() string { return strings.Join(m.Path[1:], ".") }
+
+// FillMark answers the mark of the entity's field at path, nil when its
+// file sets it; for templates.
+func (v *view) FillMark(path ...string) *fillMark {
+	for _, f := range v.Entity.Defaults {
+		if slices.Equal(f.Path, path) {
+			return v.fillMark(f)
+		}
+	}
+	return nil
+}
+
+func (v *view) fillMark(f Fill) *fillMark {
+	m := &fillMark{Fill: f}
+	if t := v.x.get(f.Rule); t != nil && v.reads.can(t) {
+		m.RuleHref = entityHref(v.Prefix, t)
+	}
+	return m
+}
+
 // Described reports whether any of rows has a description, so a table has no
 // empty Description column; for templates.
 func (v *view) Described(rows []personView) bool {
@@ -409,7 +448,7 @@ func (s *server) uiEntity(w http.ResponseWriter, r *http.Request, x *index, v *v
 		render(w, http.StatusServiceUnavailable, "unavailable", v)
 		return nil
 	}
-	v.reads = rs
+	v.reads, v.x = rs, x
 	if e != nil && !rs.can(e) && findable {
 		if err := s.discover(r.Context(), identity, rs, []*Entity{e}); err != nil {
 			render(w, http.StatusServiceUnavailable, "unavailable", v)
@@ -464,6 +503,10 @@ func (s *server) sourcePage(w http.ResponseWriter, r *http.Request, x *index, v 
 	if e == nil {
 		return
 	}
+	// As its source has it: what defaults providers filled in is not in
+	// the file, and the entity's page marks it.
+	v.Filled = len(e.Defaults)
+	e = e.asAuthored()
 	var (
 		body []byte
 		err  error

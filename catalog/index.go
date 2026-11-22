@@ -54,7 +54,8 @@ type index struct {
 	problems []Problem            // sorted by source, line, message
 	kinds    *catalogspec.KindSet // the kinds loaded: the built-in ones and those of extraKindSchemas
 	schema   *catalogspec.Schema  // the entity contract with the kinds' schemas; nil for the built-in kinds' only
-	complete bool                 // discovery and every source it listed have answered once
+	complete bool                 // discovery and every source it listed, and every defaults provider, have answered once
+	global   []string             // config globalNamespaces, for the fills catalog.v1 check makes
 }
 
 func (x *index) get(ref string) *Entity { return x.byRef[ref] }

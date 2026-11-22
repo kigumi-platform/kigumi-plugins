@@ -46,6 +46,10 @@ type config struct {
 	// PickerCreateHref is where the entity picker's "Create new" link goes
 	// (config pickerCreateHref); "" for no link.
 	PickerCreateHref string
+	// GlobalNamespaces are the namespaces whose rules may fill in who may
+	// see an entity, spec.owner and metadata.access (config
+	// globalNamespaces; see defaults.go).
+	GlobalNamespaces []string
 }
 
 type server struct {
@@ -184,6 +188,12 @@ func writeError(w http.ResponseWriter, code int, errCode, msg string) {
 
 // ---- config ----
 
+// namespaceRE is a namespace, as catalog-validation's globalNamespaces take
+// it; maxGlobal bounds how many.
+var namespaceRE = regexp.MustCompile(`^[a-z0-9]([a-z0-9._-]{0,62}[a-z0-9])?$`)
+
+const maxGlobal = 50
+
 // createHrefRE is what picker.v1 takes of a createHref: a path, not a
 // protocol-relative one, or an http(s) URL.
 var createHrefRE = regexp.MustCompile(`^(/[^/\\]|/$|https?://)`)
@@ -193,6 +203,7 @@ func parseConfig(raw []byte) (*config, error) {
 		Refresh          *string  `json:"refresh"`
 		ExtraKindSchemas []string `json:"extraKindSchemas"`
 		PickerCreateHref *string  `json:"pickerCreateHref"`
+		GlobalNamespaces []string `json:"globalNamespaces"`
 		EntityPage       *struct {
 			Layouts []pageLayout `json:"layouts"`
 			Tones   []toneRule   `json:"tones"`
@@ -224,6 +235,21 @@ func parseConfig(raw []byte) (*config, error) {
 		}
 		c.PickerCreateHref = *h
 	}
+	if len(in.GlobalNamespaces) > maxGlobal {
+		return nil, fmt.Errorf("invalid config: globalNamespaces: at most %d", maxGlobal)
+	}
+	for i, ns := range in.GlobalNamespaces {
+		if !namespaceRE.MatchString(ns) {
+			return nil, fmt.Errorf("invalid config: globalNamespaces[%d]: %q is not a namespace", i, ns)
+		}
+		// Everyone writes entities to default, so a rule there would bind the
+		// whole catalog and could fill owner and access: global namespaces
+		// are for those who run kigumi only.
+		if ns == "default" {
+			return nil, fmt.Errorf("invalid config: globalNamespaces[%d]: default cannot be global: anyone who may add an entity there could set rules for every namespace; use a namespace only those who run kigumi may write to, such as kigumi-system", i)
+		}
+	}
+	c.GlobalNamespaces = in.GlobalNamespaces
 	kinds, err := readKinds(in.ExtraKindSchemas)
 	if err != nil {
 		return nil, fmt.Errorf("invalid extraKindSchemas: %w", err)
@@ -292,13 +318,22 @@ func (s *server) applyConfig(raw []byte) error {
 	go func() {
 		defer s.wg.Done()
 		defer stop()
-		s.poll(ctx, p)
+		// A defaults provider still starting is asked again soon, not at
+		// the next refresh.
+		var soon <-chan time.Time
+		if s.poll(ctx, p) {
+			soon = time.After(defaultsSoon)
+		}
 		for {
 			select {
 			case <-ctx.Done():
 				return
 			case <-ticks:
-				s.poll(ctx, p)
+			case <-soon:
+			}
+			soon = nil
+			if s.poll(ctx, p) {
+				soon = time.After(defaultsSoon)
 			}
 		}
 	}()
@@ -306,13 +341,13 @@ func (s *server) applyConfig(raw []byte) error {
 }
 
 // poll runs one round for p and publishes its result while p is still the
-// current poller.
-func (s *server) poll(ctx context.Context, p *poller) {
-	idx, listed := s.round(ctx, p)
+// current poller. It reports whether to poll again soon.
+func (s *server) poll(ctx context.Context, p *poller) (soon bool) {
+	idx, listed, soon := s.round(ctx, p)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.cur != p || ctx.Err() != nil {
-		return
+		return false
 	}
 	if idx != nil {
 		s.idx.Store(idx)
@@ -321,6 +356,7 @@ func (s *server) poll(ctx context.Context, p *poller) {
 	if listed {
 		s.sourcesReady.Store(true)
 	}
+	return soon
 }
 
 func (s *server) handleConfig(w http.ResponseWriter, r *http.Request) {
@@ -359,7 +395,7 @@ func (s *server) manifest() map[string]any {
 		"description": "Software catalog merged from every catalog-source.v1 provider, with a read-only UI",
 		"provides":    []string{"catalog.v1", pickerCapability},
 		"requires":    []string{"catalog-source.v1"},
-		"optional":    []string{"permission.v1", extensionCapability, validatorCapability},
+		"optional":    []string{"permission.v1", extensionCapability, validatorCapability, defaultsCapability},
 		"mount":       "/catalog",
 		"public":      []string{"/assets/"}, // the extension loader and frame script, loaded by sandboxed frames
 		"permissions": []map[string]string{
@@ -376,8 +412,10 @@ func (s *server) manifest() map[string]any {
 				"refresh":          map[string]any{"type": "string", "default": "10s", "description": "How often to poll the sources, as a Go duration of at least 1s"},
 				"extraKindSchemas": map[string]any{"type": "array", "items": map[string]any{"type": "string", "minLength": 1}, "default": []string{}, "description": "Schemas of kinds that are not built in, each a group's (x-kind and x-api-version), such as permission-rbac's Policy in rbac.kigumi: files or directories of *.yaml, *.yml and *.json files, relative to kigumi's working directory. Their kinds load with their ref fields' relations, and the check operation checks their entities against them"},
 				"pickerCreateHref": map[string]any{"type": "string", "pattern": createHrefRE.String(), "maxLength": 2048, "description": "Where the entity picker's Create new link goes, a path such as /catalog/new or an http(s) URL, shown when nothing it suggests is what was typed; unset, no link"},
-				"entityPage":       entityPageSchema,
-				"entityList":       entityListSchema,
+				"globalNamespaces": map[string]any{"type": "array", "maxItems": maxGlobal, "items": map[string]any{"type": "string", "pattern": namespaceRE.String()}, "default": []string{},
+					"description": "Namespaces whose rules apply to the whole catalog and alone may fill in who may see or own what, metadata.access and owner and membership ref fields such as spec.owner, through an entity-defaults.v1 provider, such as kigumi-system; give write access to them only to those who run kigumi. Not default, which everyone writes to. A fill of owner or access from a rule anywhere else is refused"},
+				"entityPage": entityPageSchema,
+				"entityList": entityListSchema,
 			},
 		},
 	}

@@ -12,6 +12,6 @@
 <a href="{{$.Href .}}/source?format=json"{{if eq $.Format "json"}} aria-current="page"{{end}}>JSON</a>
 </nav>
 <pre><code id="entity-source">{{$.Source}}</code></pre>
-<p class="k-muted">As served by the catalog API{{if .Relations}}, relations included{{end}}. Defined in {{.Source}}:{{.Line}}.</p>
+<p class="k-muted">{{if $.Filled}}As its source has it, refs full{{if .Relations}}, relations included{{end}}: without the {{if eq $.Filled 1}}field{{else}}{{$.Filled}} fields{{end}} entity-defaults providers filled in, which the catalog API and the entity's page include{{else}}As served by the catalog API{{if .Relations}}, relations included{{end}}{{end}}. Defined in {{.Source}}:{{.Line}}.</p>
 {{end}}
 {{end}}

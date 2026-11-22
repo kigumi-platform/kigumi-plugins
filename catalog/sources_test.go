@@ -196,8 +196,12 @@ func TestSourceAddedLaterIsNotCompleteUntilItAnswers(t *testing.T) {
 func TestBadAnswerIsProblem(t *testing.T) {
 	s, _ := newTestServer(t)
 	bad := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if strings.HasPrefix(r.URL.Path, "/_kigumi/providers/") {
+		switch {
+		case r.URL.Path == "/_kigumi/providers/catalog-source.v1":
 			w.Write([]byte(`{"items":[{"name":"odd","status":"ready"}]}`))
+			return
+		case strings.HasPrefix(r.URL.Path, "/_kigumi/providers/"):
+			w.Write([]byte(`{"items":[]}`))
 			return
 		}
 		w.Write([]byte(`{"items": [`))
@@ -319,7 +323,8 @@ func TestNoCoreIsProblem(t *testing.T) {
 	s, _ := newTestServer(t)
 	s.sourceCore = ""
 	applyAndWait(t, s, `{}`)
-	if got := problemTexts(s.index()); len(got) != 1 || !strings.Contains(got[0], "KIGUMI_CORE is not set") {
+	// Neither the sources nor the defaults providers can be listed.
+	if got := problemTexts(s.index()); len(got) != 2 || !strings.Contains(got[0], "KIGUMI_CORE is not set") || !strings.Contains(got[1], "entity-defaults providers: KIGUMI_CORE is not set") {
 		t.Fatalf("%v", got)
 	}
 }

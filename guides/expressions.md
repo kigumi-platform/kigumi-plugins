@@ -6,6 +6,8 @@ What you write in config and catalog files that kigumi works out for you, and in
 |---|---|---|
 | permission-rbac `when` on a RoleBinding or a Policy's rule | decides whether the rule applies | [CEL](#conditions-cel) |
 | catalog-validation a ValidationRule's `spec.expression` | decides whether an entity passes the rule | [CEL](#conditions-cel) |
+| catalog-defaults a DefaultRule's `spec.when` | decides whether the rule fills an entity in | [CEL](#conditions-cel) |
+| catalog-defaults a string in a DefaultRule's `spec.set` | the value a field the entity left out gets | [template](#templates) |
 | workflow-dagu `labels` in config, a Workflow's `spec.labels` | the labels a run gets, so its entity can find it | [template](#templates) |
 | a Workflow's `spec.prefill` (workflows) | form fields filled in from the entity the form is opened for | [template](#templates) |
 | a selector's `filter`: an entity tab's, page layout's or tone's `match`, a Workflow's entity field, and catalog.v1 `queryEntities` | decides whether an entity the selector's other fields pick is selected | [CEL](#selector-filters) |
@@ -66,7 +68,7 @@ A filter fails closed. When it errors for an entity, as reading a field the enti
 | one my groups own, whoever the catalog calls them | `user != null && ref(entity.spec.owner, "group") in user.groups` |
 <!-- /filters -->
 
-Where a plugin cannot show the user's view of an entity, it refuses a selector that has a filter: catalog-validation's ValidationRule `match` (its `expression` is the place for CEL), the entity tabs of docs, catalog-api-docs and calendar, and workflows' own `match`es, and workflow-dagu's `match`. Each says so in its README.
+Where a plugin cannot show the user's view of an entity, it refuses a selector that has a filter: catalog-validation's ValidationRule `match` (its `expression` is the place for CEL), catalog-defaults' DefaultRule `match` (its `when` is), the entity tabs of docs, catalog-api-docs and calendar, and workflows' own `match`es, and workflow-dagu's `match`. Each says so in its README.
 
 ## Templates
 

@@ -46,6 +46,7 @@ func main() {
 	startRun(bob)
 	discoverField(bob)
 	validationRules(alice)
+	entityDefaults(alice)
 	guestOnly(guest)
 	sessions(alice, bob, guest)
 	apiTokens(alice, bob, guest)
@@ -991,6 +992,42 @@ func validationRules(u *user) {
 	for !bytes.Contains(u.get(path), []byte(want)) {
 		if time.Now().After(deadline) {
 			fail(u, http.MethodGet, path, "no problem from "+want+" in 90 seconds")
+			return
+		}
+		time.Sleep(2 * time.Second)
+	}
+}
+
+// entityDefaults waits for the platform's team-label DefaultRule
+// (git-catalog/defaults.yaml) to fill in receipts' team label, which its
+// file leaves out, and for the catalog to say who filled it.
+func entityDefaults(u *user) {
+	const path = "/api/_cap/catalog.v1/entities/component/default/receipts"
+	const rule = "defaultrule.defaults.kigumi:kigumi-system/team-label"
+	deadline := time.Now().Add(90 * time.Second)
+	type fill struct {
+		Path   []string `json:"path"`
+		Plugin string   `json:"plugin"`
+		Rule   string   `json:"rule"`
+	}
+	for {
+		var e struct {
+			Metadata struct {
+				Labels map[string]string `json:"labels"`
+			} `json:"metadata"`
+			Defaults []fill `json:"defaults"`
+		}
+		if !u.getJSON(path, &e) {
+			return
+		}
+		filled := slices.ContainsFunc(e.Defaults, func(d fill) bool {
+			return slices.Equal(d.Path, []string{"metadata", "labels", "team"}) && d.Plugin == "catalog-defaults" && d.Rule == rule
+		})
+		if e.Metadata.Labels["team"] == "dev" && filled {
+			return
+		}
+		if time.Now().After(deadline) {
+			fail(u, http.MethodGet, path, fmt.Sprintf("no team label filled in by %s in 90 seconds: labels %v, defaults %v", rule, e.Metadata.Labels, e.Defaults))
 			return
 		}
 		time.Sleep(2 * time.Second)

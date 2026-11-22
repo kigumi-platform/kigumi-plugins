@@ -176,7 +176,8 @@ func (s *server) runValidator(ctx context.Context, name, mode string, ents []*En
 	return out, nil
 }
 
-// validatorInfo is an entity-validator.v1 provider as core lists it.
+// validatorInfo is an entity-validator.v1 or entity-defaults.v1 provider
+// as core lists it.
 type validatorInfo struct {
 	Name   string `json:"name"`
 	Status string `json:"status"`
@@ -184,12 +185,17 @@ type validatorInfo struct {
 
 // listValidators asks core for the entity-validator.v1 providers.
 func (s *server) listValidators(ctx context.Context) ([]validatorInfo, error) {
+	return s.listProviders(ctx, validatorCapability)
+}
+
+// listProviders asks core for the providers of capability, in its order.
+func (s *server) listProviders(ctx context.Context, capability string) ([]validatorInfo, error) {
 	ctx, cancel := context.WithTimeout(ctx, listTimeout)
 	defer cancel()
 	var out struct {
 		Items []validatorInfo `json:"items"`
 	}
-	if err := s.coreJSON(ctx, http.MethodGet, "/_kigumi/providers/"+validatorCapability, nil, &out); err != nil {
+	if err := s.coreJSON(ctx, http.MethodGet, "/_kigumi/providers/"+capability, nil, &out); err != nil {
 		return nil, err
 	}
 	var vs []validatorInfo

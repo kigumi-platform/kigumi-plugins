@@ -130,7 +130,8 @@ plugins:
   - name: catalog
     run: ../../catalog/bin/catalog
     config:
-      extraKindSchemas: [../../permission-rbac/schemas, ../../notify-webhook/schemas, ../../notifications/schemas, ../../catalog-validation/schemas]   # Role, RoleBinding, Policy; Webhook; NotificationPolicy; ValidationRule
+      extraKindSchemas: [../../permission-rbac/schemas, ../../notify-webhook/schemas, ../../notifications/schemas, ../../catalog-validation/schemas, ../../catalog-defaults/schemas]   # Role, RoleBinding, Policy; Webhook; NotificationPolicy; ValidationRule; DefaultRule
+      globalNamespaces: [kigumi-system]   # DefaultRules here fill in every namespace and may set owner, access and membership
       refresh: 2s
       entityList:
         defaults: { kind: Component }    # the list opens on components; pick All for everything
@@ -174,6 +175,9 @@ plugins:
           - name: experimental
             match: { lifecycles: [experimental] }
             tone: info
+
+  - name: catalog-defaults       # DefaultRule entities (git-catalog/defaults.yaml) fill in what entities leave out
+    run: ../../catalog-defaults/bin/catalog-defaults
 
   - name: catalog-validation     # ValidationRule entities (git-catalog/validation.yaml) checked against the catalog
     run: ../../catalog-validation/bin/catalog-validation
