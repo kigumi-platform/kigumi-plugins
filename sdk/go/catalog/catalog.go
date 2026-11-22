@@ -21,6 +21,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/entitymatch"
@@ -328,6 +329,7 @@ type Cache[T any] struct {
 	read     bool // asked at least once since Forget
 	complete bool // val is a complete answer
 	next     time.Time
+	stale    atomic.Bool // Invalidate was called: read again at the next Load
 }
 
 // Load answers what the catalog has, reading it again first when due,
@@ -340,9 +342,10 @@ func (c *Cache[T]) Load(ctx context.Context) (T, bool) {
 	if c.Now != nil {
 		now = c.Now()
 	}
-	if c.read && now.Before(c.next) {
+	if c.read && now.Before(c.next) && !c.stale.Load() {
 		return c.val, c.complete
 	}
+	c.stale.Store(false)
 	v, complete, err := c.Fetch(ctx)
 	retry := c.Retry
 	if retry == 0 {

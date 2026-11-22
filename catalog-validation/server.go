@@ -182,6 +182,7 @@ func (s *server) manifest() map[string]any {
 		"title":       "Catalog validation",
 		"provides":    []string{validatorCapability},
 		"requires":    []string{"catalog.v1"},
+		"events":      map[string]any{"subscribes": []string{catalog.EntityChanged}},
 		"configSchema": map[string]any{
 			"type":                 "object",
 			"additionalProperties": false,

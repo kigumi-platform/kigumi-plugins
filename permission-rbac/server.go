@@ -8,11 +8,13 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/identity"
 )
 
@@ -39,6 +41,9 @@ type server struct {
 	// newTicker is replaceable so tests can drive polling without sleeping.
 	newTicker func(time.Duration) (<-chan time.Time, func())
 
+	// kick reloads at once, as when the catalog says a policy changed.
+	kick chan struct{}
+
 	mu     sync.Mutex
 	cur    *running
 	cancel context.CancelFunc // stops the current poll loop
@@ -53,6 +58,7 @@ func newServer(name, token, core string, client *http.Client) *server {
 		token:     sha256.Sum256([]byte(token)),
 		verifier:  &verifier{identity.NewVerifier(core, name, client)},
 		newTicker: realTicker,
+		kick:      make(chan struct{}, 1),
 	}
 	s.api = http.NewServeMux()
 	s.api.HandleFunc("GET /_kigumi/manifest", s.handleManifest)
@@ -68,6 +74,23 @@ func newServer(name, token, core string, client *http.Client) *server {
 func realTicker(d time.Duration) (<-chan time.Time, func()) {
 	t := time.NewTicker(d)
 	return t.C, t.Stop
+}
+
+// catalogChanged reloads soon after the catalog changed one of the kinds
+// rbac reads, in a namespace it reads, when the config reads the catalog;
+// changes in a burst make one reload.
+func (s *server) catalogChanged(c catalog.Change) {
+	run := s.current()
+	if run == nil || run.cfg.CatalogNamespaces == nil {
+		return
+	}
+	if ns := run.cfg.CatalogNamespaces; c.Namespace != "" && len(ns) > 0 && !slices.Contains(ns, c.Namespace) {
+		return
+	}
+	select {
+	case s.kick <- struct{}{}:
+	default:
+	}
 }
 
 // Close stops the poll loop.
@@ -171,7 +194,7 @@ func (s *server) applyConfig(raw []byte) error {
 	go func() {
 		defer s.wg.Done()
 		defer stop()
-		l.Run(ctx, ticks)
+		l.Run(ctx, ticks, s.kick)
 	}()
 	return nil
 }
@@ -213,6 +236,7 @@ func (s *server) manifest() map[string]any {
 		"description": "Role-based permissions: roles, role bindings and allow/deny policies with CEL conditions",
 		"provides":    []string{"permission.v1"},
 		"optional":    []string{"catalog.v1"},
+		"events":      map[string]any{"subscribes": []string{catalog.EntityChanged}},
 		"mount":       fallbackPrefix,
 		"permissions": []map[string]string{
 			{"name": policyReadPerm, "description": "Read the loaded roles, role bindings and policies, in the UI and API"},

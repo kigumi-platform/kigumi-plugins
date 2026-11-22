@@ -18,6 +18,7 @@ import (
 	"syscall"
 	"time"
 
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/events"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/logs"
 )
 
@@ -91,6 +92,8 @@ func runServer(addr, name, token, dataDir, rawConfig, core string) error {
 	s.sourceCore = s.core
 	if s.core == "" {
 		slog.Warn("KIGUMI_CORE is not set; no sources can be read and permissions are not enforced")
+	} else {
+		s.events = events.NewPublisher(s.core, token)
 	}
 	defer s.Close()
 	applyStartupConfig(s, rawConfig)
@@ -106,6 +109,9 @@ func runServer(addr, name, token, dataDir, rawConfig, core string) error {
 	defer stop()
 	errc := make(chan error, 1)
 	go func() { errc <- hs.Serve(ln) }()
+	if s.events != nil {
+		go s.events.Run(ctx)
+	}
 	slog.Info("listening", "addr", addr)
 
 	select {

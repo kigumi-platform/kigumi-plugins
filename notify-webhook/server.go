@@ -418,6 +418,7 @@ func (s *server) manifest() map[string]any {
 		"title":       "Webhook notifications",
 		"provides":    []string{"notify-channel.v1", validatorCapability},
 		"requires":    []string{"catalog.v1"},
+		"events":      map[string]any{"subscribes": []string{catalog.EntityChanged}},
 		"configSchema": map[string]any{
 			"type":                 "object",
 			"additionalProperties": false,

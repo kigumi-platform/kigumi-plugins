@@ -19,6 +19,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/entitymatch"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/health"
 )
@@ -83,6 +84,8 @@ type server struct {
 	// health is what /_kigumi/health answers: Configured gates traffic,
 	// SearchIndexed, which runIndex sets, is for admins.
 	health health.Conditions
+	// reindex has runIndex look at the docs at once (reindexSoon).
+	reindex chan struct{}
 }
 
 func newServer(token string) *server {
@@ -91,6 +94,7 @@ func newServer(token string) *server {
 	s.sites.fresh = treeFresh
 	s.diagrams = newDiagramStore()
 	s.health.ReadyWhen("Configured")
+	s.reindex = make(chan struct{}, 1)
 	s.mux = http.NewServeMux()
 	s.mux.HandleFunc("GET /_kigumi/manifest", s.handleManifest)
 	s.mux.HandleFunc("GET /_kigumi/health", s.handleHealth)
@@ -301,6 +305,7 @@ func (s *server) manifest() map[string]any {
 		"description": "Documentation: the pages of catalog Documentation entities, on a Docs page and on the entities they document",
 		"provides":    []string{extensionCapability},
 		"requires":    []string{"catalog.v1", "docs-source.v1"},
+		"events":      map[string]any{"subscribes": []string{catalog.EntityChanged}},
 		"optional":    []string{diagramCapability},
 		"public":      []string{"/-/assets/"}, // the tab, loaded by sandboxed frames
 		"mount":       defaultPrefix,

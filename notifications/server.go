@@ -343,7 +343,7 @@ func (s *server) manifest() map[string]any {
 		"events": map[string]any{"publishes": []map[string]any{{
 			"type": s.inboxChanged(), "visibility": "browser",
 			"description": "A user's inbox changed: a notification arrived, was read, dismissed or expired. Browsers ask for the inbox again",
-		}}},
+		}}, "subscribes": []string{catalog.EntityChanged}},
 		"ui": map[string]any{
 			"entry": "/",
 			"menu": []map[string]any{

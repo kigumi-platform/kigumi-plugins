@@ -198,14 +198,21 @@ func TestLoaderRun(t *testing.T) {
 	dir := t.TempDir()
 	write(t, filepath.Join(dir, "a.yaml"), roleDoc("one"))
 	l := newLoader(dir)
-	ticks := make(chan time.Time)
+	ticks, kick := make(chan time.Time), make(chan struct{})
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
-	go func() { l.Run(ctx, ticks); close(done) }()
+	go func() { l.Run(ctx, ticks, kick); close(done) }()
 	ticks <- time.Now()
 	ticks <- time.Now() // unbuffered: first tick fully processed
 	if l.Current() == nil {
 		t.Error("tick did not load")
+	}
+	before := l.Current()
+	write(t, filepath.Join(dir, "a.yaml"), roleDoc("two"))
+	kick <- struct{}{}
+	kick <- struct{}{} // unbuffered: first kick fully processed
+	if l.Current() == before {
+		t.Error("kick did not load")
 	}
 	cancel()
 	<-done

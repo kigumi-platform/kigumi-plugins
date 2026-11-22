@@ -380,6 +380,7 @@ func (s *server) manifest() map[string]any {
 		"title":         "Dagu",
 		"provides":      []string{capability, validatorCapability},
 		"requires":      []string{"catalog.v1"},
+		"events":        map[string]any{"subscribes": []string{catalog.EntityChanged}},
 		"optional":      []string{"permission.v1", extensionCapability, "notify.v1"},
 		"notifications": topics,
 		"permissions": []map[string]string{

@@ -19,6 +19,7 @@ import (
 	"syscall"
 	"time"
 
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/logs"
 )
 
@@ -114,6 +115,12 @@ func runServer(addr, name, token, rawConfig, core, dataDir string) error {
 	defer stop()
 	errc := make(chan error, 1)
 	go func() { errc <- hs.Serve(ln) }()
+	if s.core != "" {
+		// A Workflow that changed is read again at once.
+		w := catalog.NewWatcher(s.core, token, catalog.WatcherOptions{})
+		s.workflows.Watch(w, "workflow")
+		go w.Run(ctx)
+	}
 	if s.watcher != nil {
 		go s.watch(ctx)
 	}

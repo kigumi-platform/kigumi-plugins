@@ -56,6 +56,7 @@ type index struct {
 	schema   *catalogspec.Schema  // the entity contract with the kinds' schemas; nil for the built-in kinds' only
 	complete bool                 // discovery and every source it listed, and every defaults provider, have answered once
 	global   []string             // config globalNamespaces, for the fills catalog.v1 check makes
+	fp       fingerprints         // the entities' hashes, for change events (see events.go)
 }
 
 func (x *index) get(ref string) *Entity { return x.byRef[ref] }

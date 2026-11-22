@@ -24,6 +24,9 @@ const (
 	DefaultResync = 10 * time.Minute
 	// headTimeout bounds asking core for the head.
 	headTimeout = 10 * time.Second
+	// startQuiet is how long after it starts an Informer takes core not
+	// answering, or answering 503, as core starting, logged at debug.
+	startQuiet = time.Minute
 	// maxLine is the longest line of a stream an Informer reads.
 	maxLine = 1 << 20
 )
@@ -79,6 +82,7 @@ type Informer struct {
 	log         *slog.Logger
 
 	retryMin, retryMax, stableFor time.Duration
+	quiet                         time.Duration // startQuiet
 
 	listMu sync.Mutex // one List at a time
 	rv     atomic.Pointer[string]
@@ -86,13 +90,15 @@ type Informer struct {
 	live   atomic.Bool
 	// forbidden is set once a 403 has been logged, until a call succeeds.
 	forbidden bool
+	// started is when Run began: core still starting then is no news.
+	started time.Time
 }
 
 // NewInformer makes an Informer for core (KIGUMI_CORE) and token
 // (KIGUMI_TOKEN).
 func NewInformer(core, token string, opts InformerOptions) *Informer {
 	i := &Informer{core: strings.TrimSuffix(core, "/"), token: token, opts: opts, http: opts.HTTP, log: opts.Log,
-		retryMin: retryMin, retryMax: retryMax, stableFor: time.Minute}
+		retryMin: retryMin, retryMax: retryMax, stableFor: time.Minute, quiet: startQuiet}
 	if i.http == nil {
 		i.http = &http.Client{}
 	}
@@ -139,6 +145,7 @@ func (e *statusError) Error() string { return fmt.Sprintf("core answered %d: %s"
 
 // Run lists and watches until ctx ends.
 func (i *Informer) Run(ctx context.Context) {
+	i.started = time.Now()
 	resyncNow := make(chan struct{}, 1)
 	if i.opts.Resync > 0 {
 		go i.resync(ctx, resyncNow)
@@ -207,6 +214,11 @@ func (i *Informer) failed(msg string, err error, in time.Duration) {
 			i.log.Error(msg+" (does the manifest subscribe to these types in events.subscribes?)", "err", err, "in", in)
 			return
 		}
+		i.log.Debug(msg, "err", err, "in", in)
+		return
+	}
+	if !i.synced.Load() && time.Since(i.started) < i.quiet && (se == nil || se.code == http.StatusServiceUnavailable) {
+		// Core may still be starting.
 		i.log.Debug(msg, "err", err, "in", in)
 		return
 	}

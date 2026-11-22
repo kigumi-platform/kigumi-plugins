@@ -20,6 +20,7 @@ import (
 	"syscall"
 	"time"
 
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/logs"
 )
 
@@ -95,6 +96,13 @@ func runServer(addr, name, token, rawConfig, core string) error {
 	defer stop()
 	errc := make(chan error, 1)
 	go func() { errc <- hs.Serve(ln) }()
+	if s.catalog.Core != "" {
+		// A rule or Environment that changed is read again at once.
+		w := catalog.NewWatcher(s.catalog.Core, token, catalog.WatcherOptions{})
+		s.rules.Watch(w, ruleKind)
+		s.envs.Watch(w, "environment")
+		go w.Run(ctx)
+	}
 	slog.Info("listening", "addr", addr)
 
 	select {

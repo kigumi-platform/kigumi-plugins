@@ -19,6 +19,7 @@ import (
 	"syscall"
 	"time"
 
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/logs"
 )
 
@@ -101,6 +102,12 @@ func runServer(addr, name, token, rawConfig, core string) error {
 	defer stop()
 	errc := make(chan error, 1)
 	go func() { errc <- hs.Serve(ln) }()
+	if s.core != "" {
+		// A Documentation entity that changed is indexed again at once.
+		w := catalog.NewWatcher(s.core, token, catalog.WatcherOptions{})
+		w.On([]string{docKind}, func(catalog.Change) { s.reindexSoon() })
+		go w.Run(ctx)
+	}
 	go s.runIndex(ctx)
 	slog.Info("listening", "addr", addr)
 

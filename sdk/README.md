@@ -5,7 +5,7 @@ optional: the plugin protocol is plain HTTP, and every SDK only wraps it.
 
 | Directory | Module | Packages |
 |---|---|---|
-| [`go/`](go) | `kigumi.sadman.xyz/kigumi-plugins/sdk/go` | `authz`: ask `permission.v1` whether the user may do something, batched and fail-closed; no provider means permissions are off. `logs`: log the way core reads it. `editurl`: edit link patterns for sources. `entitymatch`: the entity selector of `kigumi/spec/catalog` (selector.yml), as a type: match, check and read it from a query string. `entitytemplate`: field templates such as `{namespace}/{name}` or `{name|slug}`, filled in from an entity. `catalog`: list catalog.v1 entities and cache them, knowing whether the catalog had read every source, and read one for a permission check about a person. `identity`: check the X-Kigumi-Identity token of a request made for a person. `celx`: the CEL functions kigumi's expressions share, `ref` and `tier`. `glob`: the patterns kigumi's selectors take, `*` for any run of characters. `picker`: write a `picker.v1` provider: the types of its answers, its limits, the reading of its requests and its error answers, tied to the contract. `workflowfields`: a Workflow's entity fields, read and resolved as workflow.v1 says, for workflow engines. `workflowruns`: what workflow engines share when they show and act on runs: workflow.v1's statuses and actions, the permission each action needs, the context of a permission check on a run, and log pages. `events`: publish events through core's event hub without blocking the change, queued, batched and retried in order, and watch them with an `Informer` that lists then watches, relisting when its version is gone and resyncing. `controller`: reconcile by key, idempotently, from a rate-limited work queue that never hands one key to two workers and backs off a failing key. `health`: answer `/_kigumi/health` with Kubernetes-style conditions, ready when the ones that gate traffic are True |
+| [`go/`](go) | `kigumi.sadman.xyz/kigumi-plugins/sdk/go` | `authz`: ask `permission.v1` whether the user may do something, batched and fail-closed; no provider means permissions are off. `logs`: log the way core reads it. `editurl`: edit link patterns for sources. `entitymatch`: the entity selector of `kigumi/spec/catalog` (selector.yml), as a type: match, check and read it from a query string. `entitytemplate`: field templates such as `{namespace}/{name}` or `{name|slug}`, filled in from an entity. `catalog`: list catalog.v1 entities and cache them, knowing whether the catalog had read every source, hear their changes at once (`Watcher`), and read one for a permission check about a person. `identity`: check the X-Kigumi-Identity token of a request made for a person. `celx`: the CEL functions kigumi's expressions share, `ref` and `tier`. `glob`: the patterns kigumi's selectors take, `*` for any run of characters. `picker`: write a `picker.v1` provider: the types of its answers, its limits, the reading of its requests and its error answers, tied to the contract. `workflowfields`: a Workflow's entity fields, read and resolved as workflow.v1 says, for workflow engines. `workflowruns`: what workflow engines share when they show and act on runs: workflow.v1's statuses and actions, the permission each action needs, the context of a permission check on a run, and log pages. `events`: publish events through core's event hub without blocking the change, queued, batched and retried in order, and watch them with an `Informer` that lists then watches, relisting when its version is gone and resyncing. `controller`: reconcile by key, idempotently, from a rate-limited work queue that never hands one key to two workers and backs off a failing key. `health`: answer `/_kigumi/health` with Kubernetes-style conditions, ready when the ones that gate traffic are True |
 
 The plugins in this repository use the Go SDK through a `replace` directive in
 their `go.mod`:
@@ -323,6 +323,20 @@ none, completely. No catalog installed is `catalog.ErrNoCatalog`: none for some
 plugins, a misconfiguration for others, such as one reading policies from it. `Cache` keeps the last complete answer: an
 incomplete one replaces only another incomplete one and is asked again after
 `Retry`, so a catalog that restarts takes nothing away.
+
+### Hearing changes at once
+
+The catalog tells core's event hub which entities changed (`catalog.entity.changed.v1`, see catalog.v1). A `Watcher` hears them and calls what is registered for their kinds, so a plugin sees a change in moments instead of when its cache expires:
+
+```go
+// manifest: "events": {"subscribes": ["catalog.entity.changed.v1"]}
+w := catalog.NewWatcher(core, token, catalog.WatcherOptions{})
+hooks.Watch(w, "webhook.notify.kigumi") // the cache reads again at its next Load
+w.On([]string{"Policy"}, func(c catalog.Change) { kick() }) // or wake a loop
+go w.Run(ctx)
+```
+
+Kinds are named as a `Query` names them: a kind ref, or a bare kind name, which matches the kind in every group. Handlers also hear `Relist` when the watcher may have missed changes (when it starts, after core restarted, every resync), and a change `Many` when the catalog changed more than 500 entities at once: read the kind again. Events are hints, so keep the cache's TTL or the loop's interval as the safety net; `Invalidate` keeps what the cache holds until the next read, so a failed read loses nothing. Handlers run in order on the watcher's goroutine and must not block.
 
 ### Reading for a permission check
 

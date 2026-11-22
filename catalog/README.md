@@ -15,6 +15,8 @@ The software catalog for [kigumi](https://kigumi.sadman.xyz/kigumi): every servi
 - **Entity defaults:** plugins fill in what entity files leave out (`entity-defaults.v1`), such as an `env` label from the namespace, only where a file has no value, never into rules and policies, and each field is marked with who filled it. See [Entity defaults](docs/reference.md#entity-defaults).
 - **Sign-in from the catalog:** groups and profiles can come from catalog `User` and `Group` entities.
 - **Entity picker:** forms anywhere suggest entities as you type, best first, through `picker.v1`; any [entity selector](../../kigumi/docs/catalog-entities.md#entity-selectors) narrows it.
+- **Live changes:** each time sources change what the catalog serves, it tells core's event hub which entities were created, updated or deleted (`catalog.entity.changed.v1`), so plugins that read the catalog, such as permissions, webhooks, notification routing, workflows, validation and docs, act on a change in moments instead of at their next poll.
+- **Health conditions:** its health check reports `Configured` and `SourcesListed` (which gate traffic), `Complete` (every source has answered) and `Loaded` (entities, warnings and errors), shown on core's Status page.
 - **Starred entities:** star what you use, and find it first in every picker and under the list's Starred filter.
 
 ## Quick start

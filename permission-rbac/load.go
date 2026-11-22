@@ -522,13 +522,14 @@ func (l *loader) Reload(ctx context.Context) bool {
 }
 
 // Run reloads on every tick until ctx ends.
-func (l *loader) Run(ctx context.Context, ticks <-chan time.Time) {
+func (l *loader) Run(ctx context.Context, ticks <-chan time.Time, kick <-chan struct{}) {
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-ticks:
-			l.Reload(ctx)
+		case <-kick:
 		}
+		l.Reload(ctx)
 	}
 }

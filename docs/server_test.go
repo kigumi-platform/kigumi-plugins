@@ -786,3 +786,20 @@ func TestServerDrawnDiagrams(t *testing.T) {
 		t.Errorf("not a key: %d", rec.Code)
 	}
 }
+
+// A burst of catalog changes asks for one sweep, at once.
+func TestReindexSoon(t *testing.T) {
+	s := newServer(testToken)
+	s.reindexSoon()
+	s.reindexSoon()
+	select {
+	case <-s.reindex:
+	default:
+		t.Fatal("no sweep asked for")
+	}
+	select {
+	case <-s.reindex:
+		t.Fatal("a burst asked for two sweeps")
+	default:
+	}
+}

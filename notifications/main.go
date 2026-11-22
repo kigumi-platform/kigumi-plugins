@@ -20,6 +20,7 @@ import (
 	"syscall"
 	"time"
 
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/logs"
 )
 
@@ -102,6 +103,14 @@ func runServer(addr, name, token, dataDir, rawConfig, core, baseURL string) erro
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
 	defer stop()
 	go s.events.Run(ctx)
+	if core != "" {
+		// A NotificationPolicy or Schedule that changed is read again at
+		// once, not when its cache expires.
+		w := catalog.NewWatcher(strings.TrimRight(core, "/"), token, catalog.WatcherOptions{})
+		s.policies.Watch(w, policyKind)
+		s.schedules.Watch(w, scheduleKind)
+		go w.Run(ctx)
+	}
 	go s.run(ctx, expireEvery)
 	go s.work(ctx)
 	errc := make(chan error, 1)

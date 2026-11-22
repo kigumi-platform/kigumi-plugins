@@ -18,6 +18,7 @@ import (
 	"syscall"
 	"time"
 
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/logs"
 )
 
@@ -99,6 +100,9 @@ func runServer(addr, name, token, core, rawConfig string) error {
 	defer stop()
 	errc := make(chan error, 1)
 	go func() { errc <- hs.Serve(ln) }()
+	w := catalog.NewWatcher(strings.TrimRight(core, "/"), token, catalog.WatcherOptions{})
+	w.On(catalogKinds, s.catalogChanged)
+	go w.Run(ctx)
 	slog.Info("listening", "addr", addr)
 
 	select {

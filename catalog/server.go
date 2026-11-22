@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/events"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/health"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/identity"
 	catalogspec "kigumi.sadman.xyz/kigumi/spec/catalog"
@@ -67,6 +68,7 @@ type server struct {
 	listDefaults atomic.Pointer[map[string]string] // entity list default filters (config entityList)
 	createHref   atomic.Pointer[string]            // the entity picker's createHref (config pickerCreateHref)
 	health       health.Conditions
+	events       *events.Publisher         // nil without core: no change events
 	sourcesReady atomic.Bool               // discovery has answered once; index.complete says whether every source has
 	validated    atomic.Pointer[validated] // what entity validators last said (see validators.go)
 	kick         chan struct{}             // asks the validate loop to run
@@ -348,16 +350,23 @@ func (s *server) applyConfig(raw []byte) error {
 func (s *server) poll(ctx context.Context, p *poller) (soon bool) {
 	idx, listed, soon := s.round(ctx, p)
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	if s.cur != p || ctx.Err() != nil {
+		s.mu.Unlock()
 		return false
 	}
+	var old *index
 	if idx != nil {
-		s.idx.Store(idx)
+		old = s.idx.Swap(idx)
 		kickValidation(s.kick)
 	}
 	if listed {
 		s.sourcesReady.Store(true)
+	}
+	s.mu.Unlock()
+	// Out of the lock, on the poller's goroutine: its rounds run one after
+	// another, so the events keep the order of the swaps.
+	if idx != nil {
+		s.publishChanges(old, idx)
 	}
 	return soon
 }
@@ -426,6 +435,7 @@ func (s *server) manifest() map[string]any {
 		"optional":    []string{"permission.v1", extensionCapability, validatorCapability, defaultsCapability},
 		"mount":       "/catalog",
 		"public":      []string{"/assets/"}, // the extension loader and frame script, loaded by sandboxed frames
+		"events":      map[string]any{"publishes": []map[string]any{s.entityChangedType()}},
 		"permissions": []map[string]string{
 			{"name": permEntityRead, "description": "Read a catalog entity: in lists, searches, relations and its page", "resource": "catalog-entity"},
 			{"name": permEntityDiscover, "description": "Find a catalog entity without reading it: see in lists, on its page and in pickers that ask for it only that it exists, its title and its owner", "resource": "catalog-entity"},

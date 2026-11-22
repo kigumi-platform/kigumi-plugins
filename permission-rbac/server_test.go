@@ -1,6 +1,8 @@
 package main
 
 import (
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
+
 	"bytes"
 	"encoding/json"
 	"fmt"
@@ -413,5 +415,49 @@ func TestOpenAPIDocument(t *testing.T) {
 	}
 	if rec := call(r.s, "POST", "/api/permissions/openapi.yml", "", testToken, "X-Forwarded-Prefix", "/permissions"); rec.Code == 200 {
 		t.Errorf("POST openapi: %d", rec.Code)
+	}
+}
+
+// A catalog change of a namespace rbac reads kicks a reload; one of
+// another namespace, or with no catalog source, does not; a burst makes
+// one.
+func TestCatalogChangedKicks(t *testing.T) {
+	s := newServer("rbac", "tok", "", nil)
+	kicked := func() bool {
+		select {
+		case <-s.kick:
+			return true
+		default:
+			return false
+		}
+	}
+	ch := catalog.Change{Kind: "policy.rbac.kigumi", KindName: "Policy", Namespace: "default", Name: "p", Change: catalog.Updated}
+	s.catalogChanged(ch)
+	if kicked() {
+		t.Error("kicked before any config")
+	}
+	s.cur = &running{cfg: &config{}}
+	s.catalogChanged(ch)
+	if kicked() {
+		t.Error("kicked without a catalog source")
+	}
+	s.cur = &running{cfg: &config{CatalogNamespaces: []string{"default"}}}
+	s.catalogChanged(catalog.Change{Kind: "policy.rbac.kigumi", Namespace: "other", Name: "p", Change: catalog.Updated})
+	if kicked() {
+		t.Error("kicked for another namespace")
+	}
+	s.catalogChanged(ch)
+	s.catalogChanged(ch)
+	if !kicked() || kicked() {
+		t.Error("a burst did not kick once")
+	}
+	s.catalogChanged(catalog.Change{Change: catalog.Relist})
+	if !kicked() {
+		t.Error("relist did not kick")
+	}
+	s.cur = &running{cfg: &config{CatalogNamespaces: []string{}}}
+	s.catalogChanged(catalog.Change{Kind: "policy.rbac.kigumi", Namespace: "any", Name: "p", Change: catalog.Updated})
+	if !kicked() {
+		t.Error("every namespace did not kick")
 	}
 }

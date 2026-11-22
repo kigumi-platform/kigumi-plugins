@@ -362,3 +362,29 @@ func TestInformerForbiddenRetried(t *testing.T) {
 		t.Errorf("%d warnings logged, want 1 (the 401)", n)
 	}
 }
+
+// While core starts, a 503 or no answer is logged at debug, for a while;
+// later, a warning.
+func TestInformerQuietWhileCoreStarts(t *testing.T) {
+	for _, c := range []struct {
+		quiet time.Duration
+		warns int
+	}{{time.Hour, 0}, {0, 2}} {
+		f, srv := newFakeHub(t, "e.1")
+		f.headAnswers = []int{503, 503}
+		var log lockedBuffer
+		rec := &recorder{}
+		inf := NewInformer(srv.URL, "tok", InformerOptions{List: rec.list, OnEvent: rec.onEvent, Resync: -1,
+			Log: slog.New(slog.NewTextHandler(&log, &slog.HandlerOptions{Level: slog.LevelDebug}))})
+		inf.retryMin, inf.retryMax, inf.quiet = 5*time.Millisecond, 20*time.Millisecond, c.quiet
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan struct{})
+		go func() { inf.Run(ctx); close(done) }()
+		eventually(t, "synced", inf.HasSynced)
+		cancel()
+		<-done
+		if n := strings.Count(log.String(), "level=WARN"); n != c.warns {
+			t.Errorf("quiet %v: %d warnings, want %d:\n%s", c.quiet, n, c.warns, log.String())
+		}
+	}
+}

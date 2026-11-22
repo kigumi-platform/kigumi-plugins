@@ -684,7 +684,17 @@ func (s *server) runIndex(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-time.After(wait):
+		case <-s.reindex:
 		}
+	}
+}
+
+// reindexSoon has runIndex look at the docs at once, as when the catalog
+// says a Documentation entity changed; a burst makes one sweep.
+func (s *server) reindexSoon() {
+	select {
+	case s.reindex <- struct{}{}:
+	default:
 	}
 }
 

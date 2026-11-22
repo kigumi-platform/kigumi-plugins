@@ -59,6 +59,7 @@ func main() {
 	apiTokens(alice, bob, guest)
 	cliLogin(bob)
 	violations(anon)
+	entityEvents(alice)
 	selfHealing(alice, bob)
 	logout(alice)
 
@@ -430,6 +431,66 @@ func apiTokens(alice, bob, guest *user) {
 	guest.get("/api/docs/docs", http.StatusUnauthorized)
 	guest.bearer = ""
 	guest.get("/api/docs/docs")
+}
+
+// entityEvents checks the catalog's change events end to end: every
+// plugin that reads the catalog watches them, and an entity added to a
+// source, then removed, reaches the hub as created, then deleted.
+func entityEvents(alice *user) {
+	const typ = "catalog.entity.changed.v1"
+	var ws struct {
+		Items []struct {
+			Kind, Who string
+			Types     []string
+		}
+	}
+	if alice.getJSON("/_kigumi/events/watchers", &ws) {
+		for _, p := range []string{"permission-rbac", "notify-webhook", "notifications", "workflow-dagu", "catalog-validation", "docs"} {
+			if !slices.ContainsFunc(ws.Items, func(w struct {
+				Kind, Who string
+				Types     []string
+			}) bool {
+				return w.Kind == "plugin" && w.Who == p && slices.Contains(w.Types, typ)
+			}) {
+				fail(alice, http.MethodGet, "/_kigumi/events/watchers", p+" does not watch "+typ)
+			}
+		}
+	}
+	dir := filepath.Join("..", "data", "services", "smoke-live")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		fail(alice, "", "", err.Error())
+		return
+	}
+	defer os.RemoveAll(dir)
+	file := filepath.Join(dir, "catalog-info.yaml")
+	os.WriteFile(file, []byte("apiVersion: backstage.io/v1alpha1\nkind: Component\nmetadata:\n  name: smoke-live\nspec:\n  type: service\n  lifecycle: experimental\n  owner: group:default/dev\n"), 0o644)
+	subject := "component:default/smoke-live"
+	heard := func(change string) bool {
+		path := "/_kigumi/events?all=true&types=" + typ + "&subject=" + q(subject) + "&limit=50"
+		deadline := time.Now().Add(20 * time.Second)
+		for time.Now().Before(deadline) {
+			var out struct {
+				Items []struct {
+					Data struct{ Change string }
+				}
+			}
+			if alice.getJSON(path, &out) && slices.ContainsFunc(out.Items, func(e struct {
+				Data struct{ Change string }
+			}) bool {
+				return e.Data.Change == change
+			}) {
+				return true
+			}
+			time.Sleep(500 * time.Millisecond)
+		}
+		fail(alice, http.MethodGet, path, "no "+change+" event for "+subject)
+		return false
+	}
+	if !heard("created") {
+		return
+	}
+	os.RemoveAll(dir)
+	heard("deleted")
 }
 
 // pluginStatus is a plugin's line in core's /_kigumi/status.
