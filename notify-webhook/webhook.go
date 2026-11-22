@@ -270,6 +270,16 @@ type result struct {
 	status     int
 	retryAfter time.Duration
 	message    string
+	// reason and note are the Webhook's Delivering condition: what anyone
+	// who may read the entity may see, so never the endpoint's answer, a
+	// secret's path or a URL.
+	reason, note string
+}
+
+// because sets r's reason and note.
+func (r result) because(reason, note string) result {
+	r.reason, r.note = reason, note
+	return r
 }
 
 func later(status int, wait time.Duration, msg string) result {
@@ -285,7 +295,7 @@ func (s *server) post(ctx context.Context, c *config, h *webhook, d *delivery) r
 			err = checkURL(strings.TrimSpace(v))
 		}
 		if err != nil {
-			return later(0, retryLater, "urlSecret: "+err.Error())
+			return later(0, retryLater, "urlSecret: "+err.Error()).because("SecretMissing", "Secret "+h.URLSecret+" (urlSecret) cannot be read; it is tried again")
 		}
 		target = strings.TrimSpace(v)
 	}
@@ -294,19 +304,19 @@ func (s *server) post(ctx context.Context, c *config, h *webhook, d *delivery) r
 	if !ok {
 		// Fixed by the platform adding it to allowedUrls, or the team
 		// changing the webhook: until then it is not sent.
-		return result{message: redactURL(target) + " is not in allowedUrls"}
+		return result{message: redactURL(target) + " is not in allowedUrls"}.because("URLNotAllowed", "The URL is not in the plugin's allowedUrls; not sent")
 	}
 	ctx = context.WithValue(ctx, privateKey{}, private)
 	now := s.now()
 	body, err := payload(d, now)
 	if err != nil {
-		return result{message: err.Error()}
+		return result{message: err.Error()}.because("Rejected", "The notification cannot be encoded; not sent")
 	}
 	ctx, cancel := context.WithTimeout(ctx, c.Timeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, target, bytes.NewReader(body))
 	if err != nil {
-		return later(0, retryLater, "the URL cannot be used")
+		return later(0, retryLater, "the URL cannot be used").because("URLNotAllowed", "The URL cannot be used; it is tried again")
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("User-Agent", "kigumi-"+defaultPluginName+"/"+pluginVersion)
@@ -319,14 +329,14 @@ func (s *server) post(ctx context.Context, c *config, h *webhook, d *delivery) r
 			keys, err = secrets(v)
 		}
 		if err != nil {
-			return later(0, retryLater, "signingSecret: "+err.Error())
+			return later(0, retryLater, "signingSecret: "+err.Error()).because("SecretMissing", "Secret "+h.SigningSecret+" (signingSecret) cannot be read; it is tried again")
 		}
 		req.Header.Set("webhook-signature", sign(keys, d.ID, now.Unix(), body))
 	}
 	if h.TokenSecret != "" {
 		tok, err := c.secret(h.TokenSecret)
 		if err != nil {
-			return later(0, retryLater, "tokenSecret: "+err.Error())
+			return later(0, retryLater, "tokenSecret: "+err.Error()).because("SecretMissing", "Secret "+h.TokenSecret+" (tokenSecret) cannot be read; it is tried again")
 		}
 		req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(tok))
 	}
@@ -338,25 +348,26 @@ func (s *server) post(ctx context.Context, c *config, h *webhook, d *delivery) r
 		if errors.As(err, &ue) {
 			err = ue.Err
 		}
-		return later(0, retryLater, redactURL(target)+" cannot be reached: "+err.Error())
+		return later(0, retryLater, redactURL(target)+" cannot be reached: "+err.Error()).because("Unreachable", "The endpoint cannot be reached; it is tried again")
 	}
 	defer resp.Body.Close()
 	b, _ := io.ReadAll(io.LimitReader(resp.Body, maxFileBytes))
+	answered := "The endpoint answered HTTP " + strconv.Itoa(resp.StatusCode)
 	msg := "HTTP " + strconv.Itoa(resp.StatusCode)
 	if a := excerpt(b); a != "" {
 		msg += ": " + a
 	}
 	switch code := resp.StatusCode; {
 	case code >= 200 && code < 300:
-		return result{sent: true, status: code, message: msg}
+		return result{sent: true, status: code, message: msg}.because("Delivered", "The last notification was sent; "+answered)
 	case code == http.StatusTooManyRequests:
-		return later(code, retryAfter(resp.Header.Get("Retry-After"), now, time.Minute), msg)
+		return later(code, retryAfter(resp.Header.Get("Retry-After"), now, time.Minute), msg).because("RateLimited", answered+"; it is tried again")
 	case code == http.StatusRequestTimeout || code >= 500:
-		return later(code, retryAfter(resp.Header.Get("Retry-After"), now, retryLater), msg)
+		return later(code, retryAfter(resp.Header.Get("Retry-After"), now, retryLater), msg).because("EndpointFailing", answered+"; it is tried again")
 	case code >= 300 && code < 400:
-		return result{status: code, message: msg + " (a redirect, not followed: configure the URL it points to)"}
+		return result{status: code, message: msg + " (a redirect, not followed: configure the URL it points to)"}.because("Rejected", answered+", a redirect, not followed; not sent")
 	}
-	return result{status: resp.StatusCode, message: msg}
+	return result{status: resp.StatusCode, message: msg}.because("Rejected", answered+"; not sent")
 }
 
 // retryAfter reads a Retry-After header, seconds or a date, up to an hour.

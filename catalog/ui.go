@@ -110,6 +110,8 @@ type view struct {
 	NProbs int
 	// EntityProblems are the problems of the entity of the page.
 	EntityProblems problemRows
+	// EntityStatus is what plugins report about the entity; nil for none.
+	EntityStatus *statusView
 	// Complete is false while the catalog has not read every source, so
 	// an entity may be missing that is not.
 	Complete bool
@@ -480,6 +482,7 @@ func (s *server) uiEntity(w http.ResponseWriter, r *http.Request, x *index, v *v
 	}
 	v.Entity = rs.redact(x, e)
 	v.EntityProblems = rowsOf(v.Prefix, x, rs, probs)
+	v.EntityStatus = s.statusOf(x, e)
 	if user, _ := s.starrer(r.Context(), identity); user != "" && s.stars != nil {
 		v.Star = &starView{slices.Contains(s.stars.list(user), e.key()),
 			"/api" + v.Prefix + "/stars/" + e.KindRef() + "/" + e.Metadata.Namespace + "/" + e.Metadata.Name}

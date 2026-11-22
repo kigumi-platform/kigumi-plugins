@@ -12,6 +12,7 @@ kigumi's webhook channel. Teams declare their endpoints as `Webhook` entities in
 - HTTPS only, certificates checked; plain HTTP only to an endpoint on the same host. Redirects are never followed. `HTTPS_PROXY` is honoured, and then the proxy decides where requests may go.
 - Sends once: a delivery the hub tries again after a lost answer is not sent again. Sent deliveries are remembered for a week in `sent.json` in its data directory (mode 0600).
 - Shows what it sends: the hub's **Deliveries** page asks it (`preview`) for each request, its headers and body, without sending anything. The URL shows as its host only, and secrets by name.
+- Shows how each webhook is doing on its catalog page (`entity-status.v1`): `Ready` says whether it can be sent to (`Configured`, or `SecretMissing`, `URLNotAllowed`, `Invalid`), read again at each change and every 30 seconds; `Delivering` how the last delivery went (`Delivered`, `EndpointFailing`, `RateLimited`, `Unreachable`, `Rejected`, `SecretMissing`, `URLNotAllowed`). Whoever may read the webhook sees them, so they name a secret but never its path, the URL or what the endpoint answered.
 - Not a chat integration: the body is kigumi's own JSON. To post to a chat tool, point a webhook at a bridge or a workflow automation that reshapes it.
 
 ## Quick start

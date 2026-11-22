@@ -338,6 +338,21 @@ go w.Run(ctx)
 
 Kinds are named as a `Query` names them: a kind ref, or a bare kind name, which matches the kind in every group. Handlers also hear `Relist` when the watcher may have missed changes (when it starts, after core restarted, every resync), and a change `Many` when the catalog changed more than 500 entities at once: read the kind again. Events are hints, so keep the cache's TTL or the loop's interval as the safety net; `Invalidate` keeps what the cache holds until the next read, so a failed read loses nothing. Handlers run in order on the watcher's goroutine and must not block.
 
+### Reporting status on entities
+
+A plugin that acts on catalog entities reports what it observes about each through `entity-status.v1`, and the catalog shows it on the entity's page, as a Kubernetes controller writes an object's status:
+
+```go
+// manifest: "optional": ["entity-status.v1"]
+st := catalog.NewStatusReporter(core, token)
+go st.Run(ctx)
+st.Report("webhook.notify.kigumi:default/dev-chat",
+	catalog.Condition{Type: "Ready", Status: "False", Reason: "SecretMissing", Message: "Secret dev-hooks cannot be read"})
+st.Clear(ref) // when the plugin no longer acts on it
+```
+
+`Report` never blocks: `Run` sends the latest status of each entity once, skips what the catalog has already, tries again while it is away, and sends everything again every two minutes (`WithStatusResend`), since the catalog keeps statuses in memory. Whoever may read the entity sees the message: never a secret, a secret's path or a URL the entity does not show. The catalog keeps `lastTransitionTime`, marks a status stale when the entity changes after it, and forgets it with the entity.
+
 ### Reading for a permission check
 
 ```go

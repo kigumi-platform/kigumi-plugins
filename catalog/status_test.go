@@ -1,0 +1,138 @@
+package main
+
+import (
+	"crypto/sha256"
+	"encoding/json"
+	"strings"
+	"testing"
+	"time"
+)
+
+const statusPath = "/_kigumi/cap/entity-status.v1/entities/group/default/g1"
+
+func report(s *server, body string, hdr ...string) int {
+	return call(s, "PUT", statusPath, body, testToken, append([]string{"X-Kigumi-Caller", "hooks"}, hdr...)...).Code
+}
+
+func statusesOf(t *testing.T, s *server, hdr ...string) []entityStatus {
+	t.Helper()
+	rec := call(s, "GET", statusPath, "", testToken, hdr...)
+	if rec.Code != 200 {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+	var out struct{ Items []entityStatus }
+	json.Unmarshal(rec.Body.Bytes(), &out)
+	return out.Items
+}
+
+func TestEntityStatusAPI(t *testing.T) {
+	s, f := authzServer(t, authzFixture, "")
+	now := time.Unix(1000, 0)
+	s.now = func() time.Time { return now }
+	ok := `{"conditions":[{"type":"Delivering","status":"True","reason":"Delivered","message":"The last delivery was sent"}]}`
+	for name, c := range map[string]struct {
+		body string
+		hdr  []string
+		code int
+	}{
+		"for a person":  {ok, []string{userHdr, "tok.en.sig"}, 403},
+		"core itself":   {ok, []string{"X-Kigumi-Caller", "kigumi"}, 403},
+		"no conditions": {`{"conditions":[]}`, nil, 400},
+		"lower type":    {`{"conditions":[{"type":"ready","status":"True"}]}`, nil, 400},
+		"bad status":    {`{"conditions":[{"type":"Ready","status":"Yes"}]}`, nil, 400},
+		"bad reason":    {`{"conditions":[{"type":"Ready","status":"True","reason":"all good"}]}`, nil, 400},
+		"twice":         {`{"conditions":[{"type":"Ready","status":"True"},{"type":"Ready","status":"False"}]}`, nil, 400},
+		"unknown field": {`{"conditions":[{"type":"Ready","status":"True","extra":1}]}`, nil, 400},
+		"long message":  {`{"conditions":[{"type":"Ready","status":"True","message":"` + strings.Repeat("x", 501) + `"}]}`, nil, 400},
+		"ok":            {ok, nil, 204},
+	} {
+		if code := report(s, c.body, c.hdr...); code != c.code {
+			t.Errorf("%s: %d, want %d", name, code, c.code)
+		}
+	}
+	if code := call(s, "PUT", "/_kigumi/cap/entity-status.v1/entities/group/default/nope", ok, testToken, "X-Kigumi-Caller", "hooks").Code; code != 404 {
+		t.Errorf("unknown entity: %d", code)
+	}
+	got := statusesOf(t, s)
+	if len(got) != 1 || got[0].Plugin != "hooks" || got[0].Stale || len(got[0].Conditions) != 1 || !got[0].Conditions[0].LastTransitionTime.Equal(now.UTC()) {
+		t.Fatalf("%+v", got)
+	}
+
+	// The same status later keeps its transition time; another moves it.
+	now = now.Add(time.Minute)
+	report(s, `{"conditions":[{"type":"Delivering","status":"True","reason":"Delivered","message":"Sent again"}]}`)
+	if c := statusesOf(t, s)[0].Conditions[0]; !c.LastTransitionTime.Equal(time.Unix(1000, 0).UTC()) || c.Message != "Sent again" {
+		t.Errorf("same status: %+v", c)
+	}
+	now = now.Add(time.Minute)
+	report(s, `{"conditions":[{"type":"Delivering","status":"False","reason":"Rejected","message":"The endpoint answered 500"}]}`)
+	if c := statusesOf(t, s)[0].Conditions[0]; !c.LastTransitionTime.Equal(now.UTC()) || c.Status != "False" {
+		t.Errorf("new status: %+v", c)
+	}
+
+	// As a person: only of an entity they may read.
+	if got := statusesOf(t, s, userHdr, "tok.en.sig"); len(got) != 1 {
+		t.Errorf("as a person: %+v", got)
+	}
+	f.deny = denyRefs("group:default/g1")
+	if rec := call(s, "GET", statusPath, "", testToken, userHdr, "tok.en.sig"); rec.Code != 404 {
+		t.Errorf("unreadable entity: %d %s", rec.Code, rec.Body)
+	}
+	f.deny = nil
+
+	if code := call(s, "DELETE", statusPath, "", testToken, "X-Kigumi-Caller", "hooks").Code; code != 204 {
+		t.Errorf("delete: %d", code)
+	}
+	if got := statusesOf(t, s); len(got) != 0 {
+		t.Errorf("after delete: %+v", got)
+	}
+}
+
+// A status the entity changed after is stale; one of an entity gone goes.
+func TestEntityStatusStaleAndPruned(t *testing.T) {
+	st := newStatusStore()
+	a, b := sha256.Sum256([]byte("a")), sha256.Sum256([]byte("b"))
+	conds := func() []statusCondition { return []statusCondition{{Type: "Ready", Status: "True"}} }
+	if changed, _ := st.set("group:default/g1", "p", conds(), a, time.Unix(1, 0)); !changed {
+		t.Fatal("first report changed nothing")
+	}
+	if changed, _ := st.set("group:default/g1", "p", conds(), a, time.Unix(2, 0)); changed {
+		t.Error("the same report changed something")
+	}
+	if got := st.of("group:default/g1", a); len(got) != 1 || got[0].Stale || !got[0].Updated.Equal(time.Unix(1, 0).UTC()) {
+		t.Errorf("%+v", got)
+	}
+	if got := st.of("group:default/g1", b); !got[0].Stale {
+		t.Error("not stale after the entity changed")
+	}
+	// Reporting the same again after the entity changed is not stale.
+	if changed, _ := st.set("group:default/g1", "p", conds(), b, time.Unix(3, 0)); !changed || st.of("group:default/g1", b)[0].Stale {
+		t.Error("still stale after reporting on the changed entity")
+	}
+	st.set("group:default/g9", "p", conds(), a, time.Unix(1, 0))
+	st.prune(buildIndex([]*Entity{{APIVersion: "kigumi/v1", Kind: "Group", Metadata: Metadata{Namespace: "default", Name: "g1"}, Spec: map[string]any{}}}, nil))
+	if st.n != 1 || len(st.of("group:default/g9", a)) != 0 || len(st.of("group:default/g1", a)) != 1 {
+		t.Errorf("prune: n=%d", st.n)
+	}
+	for i := range maxReportersEach - 1 {
+		st.set("group:default/g1", "p"+string(rune('a'+i)), conds(), a, time.Unix(1, 0))
+	}
+	if _, err := st.set("group:default/g1", "late", conds(), a, time.Unix(1, 0)); err == nil {
+		t.Error("more reporters than the limit")
+	}
+}
+
+// The entity's page shows what plugins report, open when one fails.
+func TestEntityStatusOnPage(t *testing.T) {
+	s, _ := authzServer(t, authzFixture, "")
+	report(s, `{"conditions":[{"type":"Delivering","status":"False","reason":"Rejected","message":"The endpoint answered 500"}]}`)
+	b := get(s, "/catalog/group/default/g1").Body.String()
+	for _, w := range []string{`entity-status" open>`, "Status: 1 plugin reports 1 problem", "<strong>hooks</strong>", "Delivering: Rejected", "The endpoint answered 500"} {
+		if !strings.Contains(b, w) {
+			t.Errorf("no %q in the page", w)
+		}
+	}
+	if b := get(s, "/catalog/group/default/g2").Body.String(); strings.Contains(b, `entity-problems entity-status"`) {
+		t.Error("a status panel without statuses")
+	}
+}

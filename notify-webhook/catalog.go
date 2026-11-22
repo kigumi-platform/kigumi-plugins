@@ -76,6 +76,7 @@ func (s *server) fetchWebhooks(ctx context.Context) ([]*webhook, bool, error) {
 			slog.Warn("ignoring a webhook", "err", err)
 			return
 		}
+		s.reportReady(&e)
 		h, err := readWebhook(&e)
 		if err != nil {
 			// A broken entity is its team's to fix; the others work.
@@ -140,4 +141,60 @@ func (c *config) secretPath(name string) (string, error) {
 		return "", fmt.Errorf("%q is not a secret's name", name)
 	}
 	return c.SecretsDir + "/" + name, nil
+}
+
+// reportReady reports whether e can be sent to as its Ready condition,
+// from what the validator says of it: the entity as written, its URL
+// allowed, its secrets there. Without a configuration it waits.
+func (s *server) reportReady(e *entity) {
+	c := s.config()
+	if c == nil || s.status == nil {
+		return
+	}
+	ref := webhookKind + ":" + e.Metadata.Namespace + "/" + e.Metadata.Name
+	ps := c.validate(e)
+	if len(ps) == 0 {
+		s.status.Report(ref, catalog.Condition{Type: "Ready", Status: "True", Reason: "Configured", Message: "Notifications routed here are sent"})
+		return
+	}
+	reason := "Invalid"
+	switch ps[0].Field {
+	case "spec.url":
+		reason = "URLNotAllowed"
+	case "spec.urlSecret", "spec.signingSecret", "spec.tokenSecret":
+		reason = "SecretMissing"
+	}
+	s.status.Report(ref, catalog.Condition{Type: "Ready", Status: "False", Reason: reason, Message: clip(ps[0].Message, 500)})
+}
+
+// reconcile reads the Webhooks again at each change the Watcher hears
+// and every hooksTTL, so each one's Ready condition follows its entity,
+// the configuration and the secrets directory.
+func (s *server) reconcile(ctx context.Context, w *catalog.Watcher) {
+	kick := make(chan struct{}, 1)
+	w.On([]string{webhookKind}, func(catalog.Change) {
+		select {
+		case kick <- struct{}{}:
+		default:
+		}
+	})
+	t := time.NewTicker(hooksTTL)
+	defer t.Stop()
+	for {
+		s.hooks.Load(ctx)
+		select {
+		case <-ctx.Done():
+			return
+		case <-kick:
+		case <-t.C:
+		}
+	}
+}
+
+// clip is s cut to at most n characters.
+func clip(s string, n int) string {
+	if r := []rune(s); len(r) > n {
+		return string(r[:n-1]) + "…"
+	}
+	return s
 }

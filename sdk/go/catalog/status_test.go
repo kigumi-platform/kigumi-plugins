@@ -1,0 +1,126 @@
+package catalog
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"sync"
+	"testing"
+	"time"
+)
+
+type statusCall struct {
+	method, path string
+	conds        []Condition
+}
+
+// statusCore answers status calls with the codes in answers, then 204.
+func statusCore(t *testing.T, answers ...int) (*httptest.Server, func() []statusCall) {
+	var mu sync.Mutex
+	var calls []statusCall
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer tok" {
+			t.Errorf("token %q", r.Header.Get("Authorization"))
+		}
+		var in struct{ Conditions []Condition }
+		b, _ := io.ReadAll(r.Body)
+		json.Unmarshal(b, &in)
+		mu.Lock()
+		calls = append(calls, statusCall{r.Method, r.URL.EscapedPath(), in.Conditions})
+		code := 204
+		if len(answers) > 0 {
+			code, answers = answers[0], answers[1:]
+		}
+		mu.Unlock()
+		w.WriteHeader(code)
+	}))
+	t.Cleanup(srv.Close)
+	return srv, func() []statusCall {
+		mu.Lock()
+		defer mu.Unlock()
+		return append([]statusCall(nil), calls...)
+	}
+}
+
+func waitCalls(t *testing.T, calls func() []statusCall, n int) []statusCall {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for len(calls()) < n {
+		if time.Now().After(deadline) {
+			t.Fatalf("%d calls, want %d: %+v", len(calls()), n, calls())
+		}
+		time.Sleep(time.Millisecond)
+	}
+	time.Sleep(20 * time.Millisecond) // and no more
+	return calls()
+}
+
+func TestStatusReporter(t *testing.T) {
+	srv, calls := statusCore(t, 503)
+	r := NewStatusReporter(srv.URL+"/", "tok", WithStatusResend(0))
+	ok := Condition{Type: "Delivering", Status: "True", Reason: "Delivered"}
+	bad := Condition{Type: "Delivering", Status: "False", Reason: "Rejected", Message: "The endpoint answered 500"}
+	// Before Run: only the latest of each ref is sent.
+	r.Report("webhook.notify.kigumi:team-a/ops hook", ok)
+	r.Report("webhook.notify.kigumi:team-a/ops hook", bad)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go r.Run(ctx)
+	// 503 first, then sent again.
+	got := waitCalls(t, calls, 2)
+	if got[1].method != "PUT" || got[1].path != "/_kigumi/cap/entity-status.v1/entities/webhook.notify.kigumi/team-a/ops%20hook" ||
+		len(got[1].conds) != 1 || got[1].conds[0] != bad {
+		t.Fatalf("%+v", got)
+	}
+	// What the catalog has is not sent again; a change is; a clear deletes.
+	r.Report("webhook.notify.kigumi:team-a/ops hook", bad)
+	r.Report("webhook.notify.kigumi:team-a/ops hook", ok)
+	got = waitCalls(t, calls, 3)
+	if len(got) != 3 || got[2].conds[0] != ok {
+		t.Fatalf("%+v", got)
+	}
+	r.Clear("webhook.notify.kigumi:team-a/ops hook")
+	r.Clear("webhook.notify.kigumi:team-a/never")
+	got = waitCalls(t, calls, 4)
+	if len(got) != 4 || got[3].method != "DELETE" {
+		t.Fatalf("%+v", got)
+	}
+	// After a resend, everything the catalog should have goes again.
+	r.Report("component:default/a", ok)
+	waitCalls(t, calls, 5)
+	r.ResendAll()
+	if got = waitCalls(t, calls, 6); len(got) != 6 || got[5].path != "/_kigumi/cap/entity-status.v1/entities/component/default/a" {
+		t.Fatalf("%+v", got)
+	}
+}
+
+// A refusal is dropped, not retried; a 404 entity is not retried either.
+func TestStatusReporterRefused(t *testing.T) {
+	srv, calls := statusCore(t, 400, 404)
+	r := NewStatusReporter(srv.URL, "tok", WithStatusResend(0))
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go r.Run(ctx)
+	r.Report("component:default/a", Condition{Type: "Ready", Status: "Yes"})
+	waitCalls(t, calls, 1)
+	r.Report("component:default/gone", Condition{Type: "Ready", Status: "True"})
+	waitCalls(t, calls, 2)
+	time.Sleep(700 * time.Millisecond) // longer than the first retry's wait
+	if got := calls(); len(got) != 2 {
+		t.Fatalf("%+v", got)
+	}
+	// Not a full ref: nothing is sent.
+	r.Report("a", Condition{Type: "Ready", Status: "True"})
+	if got := waitCalls(t, calls, 2); len(got) != 2 {
+		t.Fatalf("%+v", got)
+	}
+}
+
+func TestNilStatusReporter(t *testing.T) {
+	var r *StatusReporter
+	r.Report("component:default/a", Condition{Type: "Ready", Status: "True"})
+	r.Clear("component:default/a")
+	r.ResendAll()
+}

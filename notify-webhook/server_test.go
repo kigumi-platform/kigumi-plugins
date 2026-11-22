@@ -1,10 +1,12 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -14,6 +16,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
 )
 
 const testToken = "test-token"
@@ -598,5 +602,85 @@ func TestNoCatalogInstalled(t *testing.T) {
 	}
 	if rec := g.deliver("d1", "default/ops"); rec.Code != http.StatusUnprocessableEntity {
 		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+}
+
+// statuses has g's server report to a fake core, answering what it
+// reported by ref and condition type, once n have come.
+func (g *rig) statuses(n int) func() map[string]catalog.Condition {
+	var mu sync.Mutex
+	got := map[string]catalog.Condition{}
+	core := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var in struct{ Conditions []catalog.Condition }
+		json.NewDecoder(r.Body).Decode(&in)
+		mu.Lock()
+		got[strings.TrimPrefix(r.URL.Path, "/_kigumi/cap/entity-status.v1/entities/")+" "+in.Conditions[0].Type] = in.Conditions[0]
+		mu.Unlock()
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	g.t.Cleanup(core.Close)
+	ctx, cancel := context.WithCancel(context.Background())
+	g.t.Cleanup(cancel)
+	g.s.status = catalog.NewStatusReporter(core.URL, testToken, catalog.WithStatusResend(0))
+	go g.s.status.Run(ctx)
+	return func() map[string]catalog.Condition {
+		deadline := time.Now().Add(5 * time.Second)
+		for {
+			mu.Lock()
+			if len(got) >= n || time.Now().After(deadline) {
+				defer mu.Unlock()
+				return maps.Clone(got)
+			}
+			mu.Unlock()
+			time.Sleep(time.Millisecond)
+		}
+	}
+}
+
+// statusSafe fails when a status message tells more than anyone who may
+// read the entity may know.
+func (g *rig) statusSafe(name string, c catalog.Condition) {
+	if strings.Contains(c.Message, "secret-path") || strings.Contains(c.Message, "127.0.0.1") || strings.Contains(c.Message, g.dir) {
+		g.t.Errorf("%s: message tells too much: %q", name, c.Message)
+	}
+}
+
+// Each delivery reports how it went on the Webhook's page, saying what
+// failed but never the endpoint's answer or where it is.
+func TestDeliveryStatus(t *testing.T) {
+	g := newRig(t)
+	want := map[string]string{"ops": "True Delivered", "busy": "False EndpointFailing", "gone": "False Rejected",
+		"moved": "False Rejected", "down": "False Unreachable", "hidden": "False SecretMissing"}
+	wait := g.statuses(len(g.hooks) + len(want)) // Ready of each, Delivering of these
+	os.Remove(filepath.Join(g.dir, "secrets", "dev-url"))
+	for name := range want {
+		g.deliver("s-"+name, "default/"+name)
+	}
+	got := wait()
+	for name, w := range want {
+		c := got[webhookKind+"/default/"+name+" Delivering"]
+		if c.Status+" "+c.Reason != w {
+			t.Errorf("%s: %+v, want %s", name, c, w)
+		}
+		g.statusSafe(name, c)
+	}
+}
+
+// Each Webhook read reports whether it can be sent to.
+func TestReadyStatus(t *testing.T) {
+	g := newRig(t)
+	g.hooks = append(g.hooks, hook("outside", "group:default/dev", map[string]any{"url": "https://outside.example.com/x"}))
+	os.Remove(filepath.Join(g.dir, "secrets", "dev-url"))
+	want := map[string]string{"ops": "True Configured", "hidden": "False SecretMissing", "outside": "False URLNotAllowed"}
+	wait := g.statuses(len(g.hooks))
+	g.s.hooks.Invalidate()
+	g.s.hooks.Load(context.Background())
+	got := wait()
+	for name, w := range want {
+		c := got[webhookKind+"/default/"+name+" Ready"]
+		if c.Status+" "+c.Reason != w {
+			t.Errorf("%s: %+v, want %s", name, c, w)
+		}
+		g.statusSafe(name, c)
 	}
 }

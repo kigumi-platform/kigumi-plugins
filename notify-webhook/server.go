@@ -55,6 +55,7 @@ type server struct {
 	now     func() time.Time
 	client  *http.Client // to the endpoints
 	hooks   *catalog.Cache[[]*webhook]
+	status  *catalog.StatusReporter // each Webhook's Delivering condition; nil without core
 
 	mu      sync.Mutex
 	cfg     *config            // nil until configured
@@ -377,6 +378,7 @@ func (s *server) handleDeliver(w http.ResponseWriter, r *http.Request) {
 	}
 
 	res := s.post(r.Context(), c, h, d)
+	s.reportDelivery(h, res)
 	log := []any{"delivery", d.ID, "webhook", h.Ref, "attempt", d.Attempt}
 	switch {
 	case res.retryAfter > 0:
@@ -400,6 +402,19 @@ func (s *server) handleDeliver(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusAccepted, map[string]string{"message": res.message})
 }
 
+// reportDelivery reports how h's last delivery went, as its Delivering
+// condition on the entity's page: False until one is sent again.
+func (s *server) reportDelivery(h *webhook, res result) {
+	if res.reason == "" {
+		return
+	}
+	status := "False"
+	if res.sent {
+		status = "True"
+	}
+	s.status.Report(h.Ref, catalog.Condition{Type: "Delivering", Status: status, Reason: res.reason, Message: res.note})
+}
+
 func (s *server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
@@ -418,6 +433,7 @@ func (s *server) manifest() map[string]any {
 		"title":       "Webhook notifications",
 		"provides":    []string{"notify-channel.v1", validatorCapability},
 		"requires":    []string{"catalog.v1"},
+		"optional":    []string{"entity-status.v1"},
 		"events":      map[string]any{"subscribes": []string{catalog.EntityChanged}},
 		"configSchema": map[string]any{
 			"type":                 "object",

@@ -16,6 +16,7 @@ The software catalog for [kigumi](https://kigumi.sadman.xyz/kigumi): every servi
 - **Sign-in from the catalog:** groups and profiles can come from catalog `User` and `Group` entities.
 - **Entity picker:** forms anywhere suggest entities as you type, best first, through `picker.v1`; any [entity selector](../../kigumi/docs/catalog-entities.md#entity-selectors) narrows it.
 - **Live changes:** each time sources change what the catalog serves, it tells core's event hub which entities were created, updated or deleted (`catalog.entity.changed.v1`), so plugins that read the catalog, such as permissions, webhooks, notification routing, workflows, validation and docs, act on a change in moments instead of at their next poll.
+- **Entity status:** plugins that act on entities report what they observe about each as conditions (`entity-status.v1`, such as a Webhook's `Ready` and `Delivering`), shown under **Status** on the entity's page, open when one is `False`; nobody edits them. They live in memory, kept by plugin, the transition times its own; one the entity changed after shows as possibly out of date, and an entity's go with it.
 - **Health conditions:** its health check reports `Configured` and `SourcesListed` (which gate traffic), `Complete` (every source has answered) and `Loaded` (entities, warnings and errors), shown on core's Status page.
 - **Starred entities:** star what you use, and find it first in every picker and under the list's Starred filter.
 

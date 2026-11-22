@@ -60,6 +60,7 @@ func main() {
 	cliLogin(bob)
 	violations(anon)
 	entityEvents(alice)
+	entityStatus(alice)
 	selfHealing(alice, bob)
 	logout(alice)
 
@@ -436,6 +437,28 @@ func apiTokens(alice, bob, guest *user) {
 // entityEvents checks the catalog's change events end to end: every
 // plugin that reads the catalog watches them, and an entity added to a
 // source, then removed, reaches the hub as created, then deleted.
+// entityStatus checks that what a plugin observes about an entity shows
+// on its page: notify-webhook reports each Webhook's Ready condition as it
+// reads them, through entity-status.v1, to the catalog.
+func entityStatus(alice *user) {
+	path := "/catalog/webhook.notify.kigumi/default/dev-chat"
+	want := []string{"Status: 1 plugin reports all is well", "<strong>notify-webhook</strong>", ">Ready</span> Notifications routed here are sent"}
+	deadline := time.Now().Add(40 * time.Second)
+	var page string
+	for time.Now().Before(deadline) {
+		page = string(alice.get(path))
+		if !slices.ContainsFunc(want, func(w string) bool { return !strings.Contains(page, w) }) {
+			return
+		}
+		time.Sleep(time.Second)
+	}
+	for _, w := range want {
+		if !strings.Contains(page, w) {
+			fail(alice, http.MethodGet, path, "no "+w)
+		}
+	}
+}
+
 func entityEvents(alice *user) {
 	const typ = "catalog.entity.changed.v1"
 	var ws struct {

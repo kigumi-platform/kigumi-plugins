@@ -69,6 +69,7 @@ type server struct {
 	createHref   atomic.Pointer[string]            // the entity picker's createHref (config pickerCreateHref)
 	health       health.Conditions
 	events       *events.Publisher         // nil without core: no change events
+	statuses     *statusStore              // what plugins observe about entities (see status.go)
 	sourcesReady atomic.Bool               // discovery has answered once; index.complete says whether every source has
 	validated    atomic.Pointer[validated] // what entity validators last said (see validators.go)
 	kick         chan struct{}             // asks the validate loop to run
@@ -116,6 +117,7 @@ func newServer(token string) *server {
 	s := &server{name: defaultPluginName, token: sha256.Sum256([]byte(token)), newTicker: realTicker, coreToken: token, now: time.Now,
 		client: &http.Client{Timeout: authorizeTimeout}, sourceClient: &http.Client{Timeout: sourceTimeout}}
 	s.health.ReadyWhen("Configured", "SourcesListed")
+	s.statuses = newStatusStore()
 	s.api = http.NewServeMux()
 	s.api.HandleFunc("GET /_kigumi/manifest", s.handleManifest)
 	s.api.HandleFunc("GET /_kigumi/health", s.handleHealth)
@@ -126,6 +128,9 @@ func newServer(token string) *server {
 	s.api.HandleFunc("GET /_kigumi/cap/catalog.v1/problems", s.handleProblems)
 	s.api.HandleFunc("POST /_kigumi/cap/catalog.v1/check", s.handleCheck)
 	s.api.HandleFunc("GET /_kigumi/cap/catalog.v1/kinds", s.handleKinds)
+	s.api.HandleFunc("GET /_kigumi/cap/"+statusCapability+"/entities/{kind}/{namespace}/{name}", s.handleListStatus)
+	s.api.HandleFunc("PUT /_kigumi/cap/"+statusCapability+"/entities/{kind}/{namespace}/{name}", s.handleSetStatus)
+	s.api.HandleFunc("DELETE /_kigumi/cap/"+statusCapability+"/entities/{kind}/{namespace}/{name}", s.handleClearStatus)
 	s.api.HandleFunc("GET /_kigumi/cap/catalog.v1/schema", s.handleSchema)
 	s.api.HandleFunc("GET /_kigumi/cap/picker.v1/pickers", s.handlePickers)
 	s.api.HandleFunc("GET /_kigumi/cap/picker.v1/pickers/{id}", s.handleSuggest)
@@ -366,6 +371,7 @@ func (s *server) poll(ctx context.Context, p *poller) (soon bool) {
 	// Out of the lock, on the poller's goroutine: its rounds run one after
 	// another, so the events keep the order of the swaps.
 	if idx != nil {
+		s.statuses.prune(idx)
 		s.publishChanges(old, idx)
 	}
 	return soon
@@ -430,7 +436,7 @@ func (s *server) manifest() map[string]any {
 		"name":        s.name,
 		"version":     pluginVersion,
 		"description": "Software catalog merged from every catalog-source.v1 provider, with a read-only UI",
-		"provides":    []string{"catalog.v1", pickerCapability},
+		"provides":    []string{"catalog.v1", pickerCapability, statusCapability},
 		"requires":    []string{"catalog-source.v1"},
 		"optional":    []string{"permission.v1", extensionCapability, validatorCapability, defaultsCapability},
 		"mount":       "/catalog",

@@ -25,6 +25,11 @@
 {{end}}{{with $.EntityProblems}}<details class="k-banner k-tone-{{.Tone}} entity-problems"><summary>⚠ {{.Summary}} about this entity</summary>
 <ul>{{range .}}<li>{{template "problem" .}}</li>
 {{end}}</ul></details>
+{{end}}{{with $.EntityStatus}}<details class="k-banner k-tone-{{.Tone}} entity-problems entity-status"{{if .Failing}} open{{end}}><summary>{{if .Failing}}⚠{{else}}✓{{end}} Status: {{.Summary}}</summary>
+<ul>{{range .Items}}<li><strong>{{.Plugin}}</strong>{{if .Stale}} <span class="k-badge" title="The entity changed since {{.Plugin}} last reported">may be out of date</span>{{end}}
+<ul>{{range .Conditions}}<li><span class="k-badge k-tone-{{if eq .Status "True"}}ok{{else if eq .Status "False"}}warning{{else}}info{{end}}" title="{{.Type}} is {{.Status}} since {{.LastTransitionTime.Format "2006-01-02 15:04:05 MST"}}">{{.Type}}{{if ne .Status "True"}}: {{or .Reason .Status}}{{end}}</span>{{with .Message}} {{.}}{{end}}</li>
+{{end}}</ul></li>
+{{end}}</ul></details>
 {{end}}<nav class="k-tabs{{with $.Tone.Tone}} k-tone-{{.}}{{end}}" aria-label="Entity">
 <a href="{{$.Href .}}"{{if eq $.Tab ""}} aria-current="page"{{end}}>Overview</a>
 {{range $.Tabs}}<a href="{{$.TabHref $.Entity .}}"{{if eq $.Tab .Ref}} aria-current="page"{{end}}>{{.Title}}</a>
