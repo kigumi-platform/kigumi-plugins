@@ -48,6 +48,16 @@ type store struct {
 
 	mu    sync.Mutex
 	boxes map[string][]note // user ref -> notifications, newest first
+
+	// onChange, when set, hears whose inboxes changed, once saved.
+	onChange func(users ...string)
+}
+
+// changed tells onChange whose inboxes changed.
+func (st *store) changed(users ...string) {
+	if st.onChange != nil && len(users) > 0 {
+		st.onChange(users...)
+	}
 }
 
 // openStore loads dir's file. One that cannot be parsed is set aside, not
@@ -107,6 +117,11 @@ func (st *store) deliver(to []inboxCopy, n note, max int) error {
 		}
 		return err
 	}
+	users := make([]string, 0, len(to))
+	for _, rc := range to {
+		users = append(users, rc.User)
+	}
+	st.changed(users...)
 	return nil
 }
 
@@ -184,6 +199,7 @@ func (st *store) change(user string, f func([]note) []note) (int, error) {
 		st.boxes[user] = old
 		return 0, err
 	}
+	st.changed(user)
 	return unread, nil
 }
 
@@ -191,23 +207,27 @@ func (st *store) change(user string, f func([]note) []note) (int, error) {
 func (st *store) expire(cut time.Time) error {
 	st.mu.Lock()
 	defer st.mu.Unlock()
-	changed := false
+	var changed []string
 	for u, box := range st.boxes {
 		kept := slices.DeleteFunc(slices.Clone(box), func(n note) bool { return n.At.Before(cut) })
 		if len(kept) == len(box) {
 			continue
 		}
-		changed = true
+		changed = append(changed, u)
 		if len(kept) == 0 {
 			delete(st.boxes, u)
 		} else {
 			st.boxes[u] = kept
 		}
 	}
-	if !changed {
+	if len(changed) == 0 {
 		return nil
 	}
-	return st.saveLocked()
+	if err := st.saveLocked(); err != nil {
+		return err
+	}
+	st.changed(changed...)
+	return nil
 }
 
 func (st *store) saveLocked() error {

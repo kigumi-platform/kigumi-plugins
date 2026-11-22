@@ -101,6 +101,7 @@ func runServer(addr, name, token, dataDir, rawConfig, core, baseURL string) erro
 	hs := &http.Server{Handler: logs.Middleware(s), ReadHeaderTimeout: 10 * time.Second}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
 	defer stop()
+	go s.events.Run(ctx)
 	go s.run(ctx, expireEvery)
 	go s.work(ctx)
 	errc := make(chan error, 1)

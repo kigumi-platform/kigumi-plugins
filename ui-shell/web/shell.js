@@ -470,6 +470,135 @@ main:focus-visible { outline: none; }
 
 // ---- the element ----
 
+// ---- live events: core's event hub, one stream per browser ----
+
+// The tab holding EVENTS_LOCK leads: it keeps the one stream of core's
+// event hub open (GET /_kigumi/events, the browser-visible events
+// addressed to this user, without data) and passes each event to every
+// tab on EVENTS_CHANNEL; when it closes, another tab takes the lock and
+// the stream over. An event only says that something changed: listeners
+// ask for it as they would anyway. relist tells them they may have missed
+// some (a new stream, or one core could not resume), so they reload what
+// they show. Pages keep a slow poll as a safety net while live, and their
+// usual one while not.
+const EVENTS_URL = "/_kigumi/events?watch=true";
+const EVENTS_LOCK = "kigumi.events";
+const EVENTS_CHANNEL = "kigumi.events";
+// A stream core refused (signed out, too many open) is tried again after
+// EVENTS_RETRY, doubling up to EVENTS_RETRY_MAX.
+const EVENTS_RETRY = 30000;
+const EVENTS_RETRY_MAX = 300000;
+
+class LiveEvents {
+  #listeners = new Map(); // type or "*" -> Set of functions
+  #live = false;
+  #started = false;
+  #chan = typeof BroadcastChannel === "function" ? new BroadcastChannel(EVENTS_CHANNEL) : null;
+  #leading = false;
+
+  constructor() {
+    this.#chan?.addEventListener("message", (e) => this.#hear(e.data, false));
+  }
+
+  /** Whether events arrive now, in this tab. */
+  get live() { return this.#live; }
+
+  /** Calls fn with each event of type ("*" for all), and with
+   * {type: "relist", relist: true} when some may have been missed.
+   * Answers a function that stops it. */
+  on(type, fn) {
+    if (typeof type !== "string" || typeof fn !== "function") return () => {};
+    if (!this.#listeners.has(type)) this.#listeners.set(type, new Set());
+    this.#listeners.get(type).add(fn);
+    return () => this.#listeners.get(type)?.delete(fn);
+  }
+
+  // start joins the browser's stream, leading it when no tab does.
+  start() {
+    if (this.#started || typeof EventSource !== "function") return;
+    this.#started = true;
+    if (this.#chan) this.#chan.postMessage({ kind: "hello" });
+    if (navigator.locks?.request) navigator.locks.request(EVENTS_LOCK, () => this.#lead());
+    else this.#lead();
+  }
+
+  // #lead holds the stream for as long as the tab lives: the lock is
+  // released only when it closes.
+  #lead() {
+    this.#leading = true;
+    let retry = EVENTS_RETRY;
+    let fresh = true; // the next ready follows a gap: tell listeners to relist
+    const open = () => {
+      const src = new EventSource(EVENTS_URL);
+      src.addEventListener("ready", (e) => {
+        let relist = fresh;
+        try { relist = relist || JSON.parse(e.data).relist === true; } catch {}
+        fresh = false;
+        retry = EVENTS_RETRY;
+        this.#post({ kind: "status", live: true });
+        if (relist) this.#post({ kind: "relist" });
+      });
+      src.onmessage = (e) => {
+        try {
+          const ev = JSON.parse(e.data);
+          if (ev && typeof ev.type === "string") this.#post({ kind: "event", event: ev });
+        } catch {}
+      };
+      src.onerror = () => {
+        // CONNECTING: the browser reconnects by itself, resuming from the
+        // last event it had. CLOSED: core refused; try again later, afresh.
+        if (src.readyState !== EventSource.CLOSED) return;
+        this.#post({ kind: "status", live: false });
+        fresh = true;
+        setTimeout(open, retry);
+        retry = Math.min(retry * 2, EVENTS_RETRY_MAX);
+      };
+    };
+    open();
+    return new Promise(() => {});
+  }
+
+  // #post tells every tab, this one included.
+  #post(msg) {
+    this.#chan?.postMessage(msg);
+    this.#hear(msg, true);
+  }
+
+  #hear(msg, own) {
+    if (!msg || typeof msg !== "object") return;
+    switch (msg.kind) {
+      case "hello":
+        // A new tab asks how things are.
+        if (this.#leading && !own) this.#chan?.postMessage({ kind: "status", live: this.#live });
+        return;
+      case "status":
+        if (this.#live === (msg.live === true)) return;
+        this.#live = msg.live === true;
+        this.#emit("status", { type: "status", live: this.#live });
+        return;
+      case "relist":
+        this.#emit("*", { type: "relist", relist: true }, true);
+        return;
+      case "event":
+        if (msg.event && typeof msg.event.type === "string") this.#emit(msg.event.type, msg.event);
+    }
+  }
+
+  // #emit calls type's listeners and, but for status, everyone's ("*");
+  // with all, every listener of every type once.
+  #emit(type, ev, all = false) {
+    const fns = new Set();
+    for (const [t, set] of this.#listeners) {
+      if (all || t === type || (t === "*" && type !== "status")) for (const fn of set) fns.add(fn);
+    }
+    for (const fn of fns) {
+      try { fn(ev); } catch (err) { console.error(err); }
+    }
+  }
+}
+
+const liveEvents = new LiveEvents();
+
 // ---- the bell: a header item whose panel is inbox.v1 ----
 
 // INBOX_EVENT is fired on the document when the bell or a page changes the
@@ -479,6 +608,9 @@ const INBOX_EVENT = "kigumi:inbox-changed";
 const INBOX_API = "/api/_cap/inbox.v1/inbox";
 const INBOX_LIMIT = 8;
 const INBOX_POLL = 60000;
+// INBOX_POLL_LIVE is how often the bell asks anyway while the provider's
+// inbox.changed events arrive, in case one was lost.
+const INBOX_POLL_LIVE = 300000;
 // POPPED is where the bell keeps the notifications it has popped up, in
 // every tab, so each pops up once; for the visit only where storage is
 // refused.
@@ -590,9 +722,24 @@ class Bell {
   #link;
   #data = null;
   #timer = 0;
+  #soon = 0;
+  #asked = 0; // when the bell last asked for the inbox
+  #offEvents = [];
   #onVisible = () => {
     inView(focused());
     if (visible() || (desktopOn() && !anotherInView())) this.refresh();
+  };
+  // #onTick runs every INBOX_POLL: it keeps this tab's in-view mark fresh
+  // and asks for the inbox, only every INBOX_POLL_LIVE while live.
+  #onTick = () => {
+    if (liveEvents.live && Date.now() - this.#asked < INBOX_POLL_LIVE - 1000) inView(focused());
+    else this.#onVisible();
+  };
+  // #onEvent asks soon after the inbox changed (or may have), once for a
+  // burst.
+  #onEvent = () => {
+    clearTimeout(this.#soon);
+    this.#soon = setTimeout(this.#onVisible, 200);
   };
   #onFocus = () => inView(focused());
   #onChanged = (e) => { if (e.detail?.source !== "shell") this.refresh(); };
@@ -607,7 +754,10 @@ class Bell {
     this.btn.append(this.badge);
     this.pop = h("div", { class: "pop inbox", id: "inbox-menu", hidden: true });
     this.el = h("div", { class: "bell" }, this.btn, this.pop);
-    this.#timer = setInterval(this.#onVisible, INBOX_POLL);
+    this.#timer = setInterval(this.#onTick, INBOX_POLL);
+    // The inbox.v1 provider publishes <plugin>.inbox.changed.v1 to the
+    // user whenever their inbox changes.
+    if (typeof item.plugin === "string") this.#offEvents.push(liveEvents.on(`${item.plugin}.inbox.changed.v1`, this.#onEvent));
     document.addEventListener("visibilitychange", this.#onVisible);
     addEventListener("focus", this.#onFocus);
     addEventListener("blur", this.#onFocus);
@@ -617,6 +767,8 @@ class Bell {
 
   stop() {
     clearInterval(this.#timer);
+    clearTimeout(this.#soon);
+    for (const off of this.#offEvents) off();
     document.removeEventListener("visibilitychange", this.#onVisible);
     removeEventListener("focus", this.#onFocus);
     removeEventListener("blur", this.#onFocus);
@@ -636,6 +788,7 @@ class Bell {
   }
 
   async refresh() {
+    this.#asked = Date.now();
     try {
       this.#show(await fetchJSON(`${INBOX_API}?limit=${INBOX_LIMIT}`));
     } catch (err) {
@@ -788,6 +941,10 @@ class KigumiShell extends HTMLElement {
   /** Desktop notifications in this browser: state, enable() (from a
    * click), disable(). */
   get desktopNotifications() { return desktopNotifications; }
+
+  /** Live events from core's event hub: on(type, fn) answers a function
+   * that stops it; live says whether they arrive now. */
+  get events() { return liveEvents; }
   set theme(value) {
     currentTheme = THEMES.includes(value) ? value : "system";
     saveTheme(currentTheme);
@@ -1137,6 +1294,7 @@ class KigumiShell extends HTMLElement {
     box.replaceChildren();
     const u = me?.user && typeof me.user === "object" ? me.user : null;
     if (!u || u.guest) return;
+    liveEvents.start();
     let items = Array.isArray(me.header) ? me.header.filter((i) => i && isPath(i.href) && typeof i.label === "string") : [];
     if (HEADER) items = HEADER.map((ref) => items.find((i) => `${i.plugin}/${i.id}` === ref)).filter(Boolean);
     for (const item of items) {

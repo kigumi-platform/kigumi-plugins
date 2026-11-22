@@ -5,7 +5,7 @@ optional: the plugin protocol is plain HTTP, and every SDK only wraps it.
 
 | Directory | Module | Packages |
 |---|---|---|
-| [`go/`](go) | `kigumi.sadman.xyz/kigumi-plugins/sdk/go` | `authz`: ask `permission.v1` whether the user may do something, batched and fail-closed; no provider means permissions are off. `logs`: log the way core reads it. `editurl`: edit link patterns for sources. `entitymatch`: the entity selector of `kigumi/spec/catalog` (selector.yml), as a type: match, check and read it from a query string. `entitytemplate`: field templates such as `{namespace}/{name}` or `{name|slug}`, filled in from an entity. `catalog`: list catalog.v1 entities and cache them, knowing whether the catalog had read every source, and read one for a permission check about a person. `identity`: check the X-Kigumi-Identity token of a request made for a person. `celx`: the CEL functions kigumi's expressions share, `ref` and `tier`. `glob`: the patterns kigumi's selectors take, `*` for any run of characters. `picker`: write a `picker.v1` provider: the types of its answers, its limits, the reading of its requests and its error answers, tied to the contract. `workflowfields`: a Workflow's entity fields, read and resolved as workflow.v1 says, for workflow engines. `workflowruns`: what workflow engines share when they show and act on runs: workflow.v1's statuses and actions, the permission each action needs, the context of a permission check on a run, and log pages |
+| [`go/`](go) | `kigumi.sadman.xyz/kigumi-plugins/sdk/go` | `authz`: ask `permission.v1` whether the user may do something, batched and fail-closed; no provider means permissions are off. `logs`: log the way core reads it. `editurl`: edit link patterns for sources. `entitymatch`: the entity selector of `kigumi/spec/catalog` (selector.yml), as a type: match, check and read it from a query string. `entitytemplate`: field templates such as `{namespace}/{name}` or `{name|slug}`, filled in from an entity. `catalog`: list catalog.v1 entities and cache them, knowing whether the catalog had read every source, and read one for a permission check about a person. `identity`: check the X-Kigumi-Identity token of a request made for a person. `celx`: the CEL functions kigumi's expressions share, `ref` and `tier`. `glob`: the patterns kigumi's selectors take, `*` for any run of characters. `picker`: write a `picker.v1` provider: the types of its answers, its limits, the reading of its requests and its error answers, tied to the contract. `workflowfields`: a Workflow's entity fields, read and resolved as workflow.v1 says, for workflow engines. `workflowruns`: what workflow engines share when they show and act on runs: workflow.v1's statuses and actions, the permission each action needs, the context of a permission check on a run, and log pages. `events`: publish events through core's event hub without blocking the change, queued, batched and retried in order |
 
 The plugins in this repository use the Go SDK through a `replace` directive in
 their `go.mod`:
@@ -65,6 +65,18 @@ slog.InfoContext(r.Context(), "entity saved", "ref", ref) // logged with request
 Core reads each line as a record, at its level, and logs it with the plugin's
 name. Log with the request's context so a request can be followed from
 core's log line into the plugin's.
+
+## `events`
+
+Publish the event types your manifest declares (`events.publishes`) through core's event hub. An event is a hint that something you own changed, never the state: watchers ask you for the current state, so a lost event only delays them until they list again. `Publish` therefore never blocks or fails the change: it queues (dropping the oldest past 10,000 events, `WithMaxQueue`), and `Run` sends the queue in order, in batches of up to 500, waiting and trying again while core is away, busy (`429`, honouring `Retry-After`) or not yet ready for the plugin, and dropping with an error log what core refuses as wrong (an undeclared type, data off its schema). Publish after the state is saved.
+
+```go
+pub := events.NewPublisher(os.Getenv("KIGUMI_CORE"), os.Getenv("KIGUMI_TOKEN"))
+go pub.Run(ctx) // sends what is queued for a moment more once ctx ends
+
+// after saving:
+pub.Publish(events.Event{Type: "notifications.inbox.changed.v1", Subject: user, To: []string{user}})
+```
 
 ## `editurl`
 

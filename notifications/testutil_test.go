@@ -73,6 +73,8 @@ type fakeCore struct {
 	incomplete map[string]bool
 	// noCatalog answers entity lists as core does with no catalog installed.
 	noCatalog bool
+	// events are the events the plugin published.
+	events []map[string]any
 }
 
 type fakeChannel struct {
@@ -119,6 +121,12 @@ func newFakeCore(t *testing.T, pub ed25519.PublicKey) *fakeCore {
 			json.NewEncoder(w).Encode(map[string]any{"items": f.policies, "total": len(f.policies), "complete": !f.incomplete[policyKind]})
 		case r.URL.Path == "/_kigumi/cap/catalog.v1/entities" && r.URL.Query().Get("kind") == scheduleKind:
 			json.NewEncoder(w).Encode(map[string]any{"items": orEmpty(f.schedules), "total": len(f.schedules), "complete": !f.incomplete[scheduleKind]})
+		case r.URL.Path == "/_kigumi/events" && r.Method == http.MethodPost:
+			var in struct{ Events []map[string]any }
+			json.NewDecoder(r.Body).Decode(&in)
+			f.events = append(f.events, in.Events...)
+			w.WriteHeader(http.StatusAccepted)
+			w.Write([]byte(`{"items":[]}`))
 		case r.URL.Path == topicsPath:
 			f.topicCalls++
 			json.NewEncoder(w).Encode(map[string]any{"items": f.topics})

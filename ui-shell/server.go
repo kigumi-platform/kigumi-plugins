@@ -247,7 +247,8 @@ func (s *server) manifest() map[string]any {
 		"mount":       "/home",
 		// Branding files (css, logo, favicon) are read from the host.
 		"runtime": map[string]any{"localFs": true},
-		"ui":      map[string]any{"entry": "/", "nav": map[string]any{"label": "Home", "icon": "home", "order": 0}},
+		"ui": map[string]any{"entry": "/", "nav": map[string]any{"label": "Home", "icon": "home", "order": 0},
+			"menu": []map[string]any{{"label": "Events", "path": "/events", "section": "admin", "icon": "chart", "order": 90, "permission": "core.events.watch"}}},
 		"configSchema": map[string]any{
 			"type":                 "object",
 			"additionalProperties": false,

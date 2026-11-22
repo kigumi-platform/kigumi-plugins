@@ -9,6 +9,7 @@ The look and feel of [kigumi](https://kigumi.sadman.xyz/kigumi): one top bar, si
 - **Home page** at `/` with every tool the user may open.
 - **Sign-in page** that lists every way to sign in.
 - **Signed-in devices:** users see where they are signed in and sign out any device; admins with `core.sessions.manage` do the same for anyone.
+- **Live events:** one stream of core's event hub per browser, held by one tab and shared with the others, so the bell (and any page, through `shell.events`) hears at once when something changed; polling stays as the safety net. Admins with `core.events.watch` get an **Events** page (user menu, admin): live events with their data, who watches and how far behind, and the event types plugins publish.
 - **Fast navigation:** cached chrome, smooth page transitions and prefetch on hover.
 - **Design kit** (`kit.css`) for plugin authors: plain HTML looks right with no classes.
 - Self-contained: fonts and icons are bundled.

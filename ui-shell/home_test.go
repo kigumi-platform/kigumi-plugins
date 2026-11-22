@@ -262,3 +262,28 @@ func TestSessionsPage(t *testing.T) {
 		t.Error("the user menu does not link the sessions page")
 	}
 }
+
+func TestEventsPage(t *testing.T) {
+	s := newTestServer(t)
+	rec := do(s, "GET", "/home/events", "", "X-Forwarded-Prefix", "/home")
+	if rec.Code != 200 || rec.Header().Get("Cache-Control") != "no-store" || rec.Header().Get("X-Frame-Options") != "DENY" {
+		t.Fatalf("events: %d %v", rec.Code, rec.Header())
+	}
+	body := rec.Body.String()
+	for _, want := range []string{
+		"<title>Events · kigumi</title>", "<kigumi-shell>", `"/_kigumi/event-types"`, `"/_kigumi/events/watchers"`,
+		`new EventSource("/_kigumi/events?" + q)`, `all: "true"`, "core.events.watch",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("events page lacks %q", want)
+		}
+	}
+	if strings.Contains(body, "innerHTML") {
+		t.Error("events page uses innerHTML")
+	}
+	// The user menu links it for holders of core.events.watch.
+	menu := s.manifest()["ui"].(map[string]any)["menu"].([]map[string]any)
+	if len(menu) != 1 || menu[0]["path"] != "/events" || menu[0]["permission"] != "core.events.watch" || menu[0]["section"] != "admin" {
+		t.Errorf("menu %v", menu)
+	}
+}

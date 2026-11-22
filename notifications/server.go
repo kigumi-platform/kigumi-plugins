@@ -18,6 +18,7 @@ import (
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/authz"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/events"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/identity"
 )
 
@@ -65,9 +66,12 @@ type config struct {
 }
 
 type server struct {
-	name     string // the configured plugin name
-	token    [sha256.Size]byte
-	store    *store
+	name  string // the configured plugin name
+	token [sha256.Size]byte
+	store *store
+	// events tells core's event hub whose inbox changed, so their
+	// browsers ask for it at once.
+	events   *events.Publisher
 	verifier *identity.Verifier
 	core     string // core's local URL
 	coreTok  string // the plugin's token, for calls to core
@@ -118,6 +122,7 @@ func newServer(name, token, dataDir, core, baseURL string) (*server, error) {
 		name:     name,
 		token:    sha256.Sum256([]byte(token)),
 		store:    st,
+		events:   events.NewPublisher(core, token),
 		verifier: identity.NewVerifier(core, name, client),
 		core:     core,
 		coreTok:  token,
@@ -151,7 +156,22 @@ func newServer(name, token, dataDir, core, baseURL string) (*server, error) {
 	s.mux.HandleFunc("POST "+validatePath+"/validate", s.handleValidate)
 	s.mux.HandleFunc("GET "+calendarEventsPath, s.handleCalendarEvents)
 	s.mux.HandleFunc("/", s.serveUI)
+	st.onChange = s.inboxesChanged
 	return s, nil
+}
+
+// inboxChanged is the event type that says a user's inbox changed.
+func (s *server) inboxChanged() string { return s.name + ".inbox.changed.v1" }
+
+// inboxesChanged publishes, for each of users, that their inbox changed,
+// addressed to them alone: their browsers ask for the inbox, which says
+// what. It never blocks, as the store calls it holding its lock.
+func (s *server) inboxesChanged(users ...string) {
+	evs := make([]events.Event, len(users))
+	for i, u := range users {
+		evs[i] = events.Event{Type: s.inboxChanged(), Subject: u, To: []string{u}}
+	}
+	s.events.Publish(evs...)
 }
 
 // ServeHTTP checks the bearer token on every request before routing.
@@ -320,6 +340,10 @@ func (s *server) manifest() map[string]any {
 		"mount":       defaultMount,
 		// The hub's own topic, sent as any other.
 		"notifications": []map[string]any{{"id": topicSilenceMade.ID, "title": topicSilenceMade.Title, "description": topicSilenceMade.Description}},
+		"events": map[string]any{"publishes": []map[string]any{{
+			"type": s.inboxChanged(), "visibility": "browser",
+			"description": "A user's inbox changed: a notification arrived, was read, dismissed or expired. Browsers ask for the inbox again",
+		}}},
 		"ui": map[string]any{
 			"entry": "/",
 			"menu": []map[string]any{

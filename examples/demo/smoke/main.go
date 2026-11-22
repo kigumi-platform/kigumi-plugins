@@ -256,9 +256,22 @@ func apiTokens(alice, bob, guest *user) {
 	if want := "account:/notifications/,account:/tokens/,account:/tokens/accounts"; menu(bob) != want {
 		fail(bob, http.MethodGet, "/_kigumi/me", "menu "+menu(bob)+", want "+want)
 	}
-	if want := "account:/notifications/,account:/tokens/,account:/tokens/accounts,admin:/notifications/admin/deliveries,admin:/tokens/all"; menu(alice) != want {
+	if want := "account:/notifications/,account:/tokens/,account:/tokens/accounts,admin:/notifications/admin/deliveries,admin:/tokens/all,admin:/home/events"; menu(alice) != want {
 		fail(alice, http.MethodGet, "/_kigumi/me", "menu "+menu(alice)+", want "+want)
 	}
+	// The event hub: alice, an admin, sees every event type and who
+	// watches; bob neither.
+	var types struct {
+		Items []struct{ Type, Visibility string } `json:"items"`
+	}
+	if alice.getJSON("/_kigumi/event-types", &types) && !slices.ContainsFunc(types.Items, func(t struct{ Type, Visibility string }) bool {
+		return t.Type == "notifications.inbox.changed.v1" && t.Visibility == "browser"
+	}) {
+		fail(alice, http.MethodGet, "/_kigumi/event-types", "no notifications.inbox.changed.v1")
+	}
+	alice.get("/_kigumi/events/watchers")
+	bob.get("/_kigumi/events/watchers", http.StatusForbidden)
+	bob.get("/_kigumi/event-types", http.StatusForbidden)
 	bob.get("/tokens/")
 	bob.get("/tokens/assets/tokens.js")
 

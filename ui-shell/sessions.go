@@ -13,14 +13,32 @@ var sessionsHTML string
 
 var sessionsTmpl = template.Must(template.New("sessions").Parse(sessionsHTML))
 
+//go:embed web/events.html
+var eventsHTML string
+
+var eventsTmpl = template.Must(template.New("events").Parse(eventsHTML))
+
 // renderSessions serves the signed-in devices page at <mount>/sessions: the
 // user's sessions from core's /_kigumi/sessions, each with a sign-out, and
 // for users who may manage sessions, another user's. /_kigumi/me links it
 // from the user menu when core keeps sessions.
 func (s *server) renderSessions(w http.ResponseWriter, r *http.Request) {
+	s.renderAdmin(w, r, sessionsTmpl, "sessions")
+}
+
+// renderEvents serves the events page at <mount>/events, for users with
+// core.events.watch, whom the user menu links it for: core's event hub's
+// live events, watchers and their lag, and event types, all from core's
+// /_kigumi/events endpoints, which check the permission again.
+func (s *server) renderEvents(w http.ResponseWriter, r *http.Request) {
+	s.renderAdmin(w, r, eventsTmpl, "events")
+}
+
+// renderAdmin serves a page of core's data the browser fetches itself.
+func (s *server) renderAdmin(w http.ResponseWriter, r *http.Request, tmpl *template.Template, page string) {
 	var buf bytes.Buffer
-	if err := sessionsTmpl.Execute(&buf, homeData{Prefix: mountPrefix(r), Title: s.title()}); err != nil {
-		slog.ErrorContext(r.Context(), "render", "page", "sessions", "err", err)
+	if err := tmpl.Execute(&buf, homeData{Prefix: mountPrefix(r), Title: s.title()}); err != nil {
+		slog.ErrorContext(r.Context(), "render", "page", page, "err", err)
 		writeError(w, http.StatusInternalServerError, "internal", "cannot render the page")
 		return
 	}
