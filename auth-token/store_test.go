@@ -30,7 +30,10 @@ func rec(id, sub string, created time.Time, life time.Duration) *record {
 }
 
 // add creates token "tok-<id>" for r.
-func add(s *store, r *record, max int) error { return s.create(r, "tok-"+r.ID, max) }
+func add(s *store, r *record, max int) error {
+	_, err := s.create(r, "tok-"+r.ID, max, nil)
+	return err
+}
 
 func TestStorePersists(t *testing.T) {
 	s, now := testStore(t)

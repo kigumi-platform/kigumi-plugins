@@ -22,6 +22,7 @@
   #created pre { margin: 0.5rem 0 0; }
   .who { display: grid; }
   .name { display: flex; gap: 0.25rem; align-items: center; }
+  td > .k-meta { display: block; }
   .name .edit { display: inline-grid; place-items: center; padding: 0.3rem; min-height: 0;
     background: none; border: 0; color: var(--k-muted); cursor: pointer; border-radius: var(--k-radius); }
   .name .edit:hover { color: inherit; background: var(--k-soft); }
@@ -161,7 +162,7 @@
     {{if .All}}<div class="k-toolbar more"><button type="button" class="secondary" id="more" hidden>Load more</button></div>{{else}}
     <details id="ended-box" hidden>
       <summary>Ended (<span id="ended-count">0</span>)</summary>
-      <p class="k-muted">Tokens that no longer work: revoked, reported leaked, expired, or unused for too long. They are listed for a while, then deleted.</p>
+      <p class="k-muted">Tokens that no longer work: revoked, reported leaked, expired, unused for too long, signed out, or replaced by signing the same tool in again. They are listed for a while, then deleted.</p>
       <table id="ended" class="k-middle">
         <thead><tr><th>Name</th><th>Token</th><th>Created</th><th>Ended</th><th>Last used</th></tr></thead>
         <tbody></tbody>

@@ -172,3 +172,16 @@ func badChecksum(tok string) string {
 	}
 	return tok[:len(tok)-1] + "x"
 }
+
+func TestConfigCLILifetime(t *testing.T) {
+	for raw, want := range map[string]int{`{}`: 90, `{"maxLifetimeDays":30}`: 30, `{"cliLogin":{"maxLifetimeDays":7}}`: 7, `{"maxLifetimeDays":30,"cliLogin":{"maxLifetimeDays":30}}`: 30} {
+		if c, err := parseConfig([]byte(raw)); err != nil || c.CLILogin.MaxLifetimeDays != want {
+			t.Errorf("%s: %+v %v, want %d", raw, c, err, want)
+		}
+	}
+	for _, raw := range []string{`{"maxLifetimeDays":30,"cliLogin":{"maxLifetimeDays":31}}`, `{"cliLogin":{"maxLifetimeDays":0}}`} {
+		if _, err := parseConfig([]byte(raw)); err == nil || !strings.Contains(err.Error(), "cliLogin.maxLifetimeDays") {
+			t.Errorf("%s: %v", raw, err)
+		}
+	}
+}

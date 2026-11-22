@@ -1,0 +1,175 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{if .Device}}Sign in a device{{else}}Sign in from the command line{{end}}</title>
+<link rel="stylesheet" href="/_kigumi/ui/kit.css">
+<script type="module" blocking="render" src="/_kigumi/ui/shell.js"></script>
+<script type="module" src="{{.Prefix}}/assets/cli.js"></script>
+<style>
+  [hidden] { display: none !important; }
+  /* One column in the middle, as sign-in pages are. */
+  .cli-wrap { max-width: 32rem; margin: 2rem auto 3rem; }
+  .cli-svg { width: 1.1rem; height: 1.1rem; flex: none; vertical-align: -0.2em; }
+  .cli-head { text-align: center; margin-bottom: 1.25rem; }
+  .cli-head h1 { margin: 0.75rem 0 0.35rem; font-size: 1.6rem; }
+  .cli-head p { margin: 0; }
+  .cli-icon { display: inline-flex; align-items: center; justify-content: center; width: 3.25rem; height: 3.25rem; border-radius: 0.9rem;
+    background: color-mix(in srgb, var(--k-primary) 14%, transparent); color: var(--k-primary); }
+  .cli-icon .cli-svg { width: 1.6rem; height: 1.6rem; }
+  .cli-icon.small { width: 2.5rem; height: 2.5rem; border-radius: 0.7rem; }
+  .cli-icon.small .cli-svg { width: 1.25rem; height: 1.25rem; }
+  .cli-as { display: flex; align-items: center; justify-content: center; gap: 0.5rem; margin: 0 0 1.25rem; color: var(--k-muted); }
+  .cli-as strong { color: var(--k-fg); }
+  .cli-card { padding: 1.5rem; }
+  .cli-lede { max-width: 32rem; margin: 0 auto 1rem; text-align: center; }
+
+  /* The code: a box per letter, as the terminal shows it, XXXX-XXXX. */
+  #code-form { text-align: center; }
+  .codebox { display: flex; align-items: center; justify-content: center; gap: 0.4rem; margin: 0.25rem 0 1rem; }
+  .codebox-box, #code-form input.codebox-box { box-sizing: border-box; width: 2.9rem; height: 3.5rem; padding: 0; margin: 0;
+    display: inline-flex; align-items: center; justify-content: center; text-align: center;
+    font-family: var(--k-mono, "JetBrains Mono", monospace); font-size: 1.6rem; font-weight: 600; text-transform: uppercase;
+    border: 1px solid var(--k-line); border-radius: var(--k-radius); background: var(--k-soft); color: var(--k-fg); }
+  #code-form input.codebox-box { background: var(--k-surface, transparent); caret-color: var(--k-primary); transition: border-color 0.1s; }
+  #code-form input.codebox-box:focus { outline: 2px solid var(--k-primary); outline-offset: 1px; border-color: var(--k-primary); }
+  .codebox-dash { color: var(--k-muted); font-size: 1.5rem; padding: 0 0.15rem; }
+  .cli-help { margin: 0 0 1.25rem; font-size: 0.9rem; }
+  .cli-wide { width: 100%; justify-content: center; }
+  .cli-links { display: flex; justify-content: center; gap: 0.5rem; margin-top: 0.75rem; flex-wrap: wrap; }
+  .cli-links button { display: inline-flex; align-items: center; gap: 0.4rem; }
+
+  /* The request: who asks, from where, for what. */
+  .cli-card-head { display: flex; align-items: center; gap: 0.85rem; margin-bottom: 1.25rem; }
+  .cli-card-head h2 { margin: 0; font-size: 1.15rem; }
+  .cli-card-head p { margin: 0.1rem 0 0; }
+  .cli-card-head > div { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  .cli-countdown { display: inline-flex; align-items: center; gap: 0.3rem; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .cli-code-row { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: 0.75rem 1rem; margin-bottom: 1rem;
+    border-radius: var(--k-radius); background: var(--k-soft); }
+  .cli-code-row .codebox { margin: 0; gap: 0.25rem; }
+  .cli-code-row .codebox-box { width: 1.8rem; height: 2.2rem; font-size: 1rem; background: var(--k-surface, transparent); }
+  .cli-code-row .codebox-dash { font-size: 1rem; }
+  #client:focus { outline: none; }
+  .cli-facts { list-style: none; padding: 0; margin: 0 0 1.25rem; display: grid; gap: 0.75rem; }
+  .cli-facts li { display: flex; gap: 0.75rem; align-items: flex-start; }
+  .cli-facts li > .cli-svg { margin-top: 0.15rem; color: var(--k-muted); }
+  .cli-facts li > div { display: flex; flex-direction: column; min-width: 0; overflow-wrap: anywhere; }
+  .cli-facts .k-badge { margin-left: 0.35rem; }
+  .cli-section { border-top: 1px solid var(--k-line); padding-top: 1rem; margin-bottom: 1rem; }
+  .cli-section h3 { display: flex; align-items: center; gap: 0.5rem; margin: 0 0 0.5rem; font-size: 0.95rem; }
+  .cli-section h3 .cli-svg { color: var(--k-muted); }
+  #approval .access .k-banner { margin: 0 0 0.5rem; }
+  #approval .access p { margin: 0.25rem 0; }
+  #approval .access table { width: 100%; margin-top: 0.5rem; }
+  #approval .access td select { width: auto; }
+  #approval .access td .k-meta { display: block; }
+  #approval .check { display: flex; gap: 0.4rem; align-items: center; font-weight: normal; margin: 0.3rem 0; }
+  #approval .check select { width: auto; }
+  #lifetime input { width: 5rem; }
+  #approval > .k-banner { margin: 0 0 1rem; }
+  .cli-warn { display: flex; gap: 0.6rem; align-items: flex-start; }
+  .cli-warn .cli-svg { margin-top: 0.15rem; color: var(--k-tone, var(--k-warning)); }
+  .cli-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 0.75rem; }
+  .cli-actions button { display: inline-flex; align-items: center; justify-content: center; gap: 0.45rem; padding-block: 0.65rem; }
+
+  /* The answer, once given. */
+  .cli-result { text-align: center; padding: 2rem 1.5rem; }
+  .cli-result h2 { margin: 0.85rem 0 0.35rem; }
+  .cli-result p { margin: 0; }
+  .cli-result-icon { display: inline-flex; align-items: center; justify-content: center; width: 3.5rem; height: 3.5rem; border-radius: 50%;
+    background: color-mix(in srgb, var(--k-tone) 16%, transparent); color: var(--k-tone); }
+  .cli-result-icon .cli-svg { width: 1.75rem; height: 1.75rem; }
+  .cli-result.k-tone-info .cli-result-icon .cli-svg { animation: cli-pulse 1.2s ease-in-out infinite; }
+  @keyframes cli-pulse { 50% { opacity: 0.35; } }
+  @media (prefers-reduced-motion: reduce) { .cli-result.k-tone-info .cli-result-icon .cli-svg { animation: none; } }
+  @media (max-width: 480px) {
+    .cli-wrap { margin-top: 1rem; }
+    .cli-card { padding: 1.1rem; }
+    .codebox { gap: 0.25rem; }
+    .codebox-box, #code-form input.codebox-box { width: 2.25rem; height: 2.9rem; font-size: 1.25rem; }
+    .cli-code-row { flex-direction: column; align-items: flex-start; }
+  }
+</style>
+</head>
+<body>
+<kigumi-shell>
+  <main id="app" data-prefix="{{.Prefix}}" data-device="{{.Device}}" data-login="{{.Login}}" data-no-signin="{{.NoSignIn}}" data-result="{{.Result}}">
+  <div class="cli-wrap">
+    <div class="cli-head">
+      <span class="cli-icon"><svg class="cli-svg" aria-hidden="true"><use href="/_kigumi/ui/icons.svg#i-terminal"/></svg></span>
+      <h1>Authorize a command-line tool</h1>
+    {{if or .NoSignIn .NoDevice .Result}}
+    {{else if .Device}}
+      <p class="k-muted" id="code-lede">Enter the code your terminal shows to sign that tool in as you.</p>
+    {{else}}
+      <p class="k-muted" id="lede">A tool on this computer asks to sign in as you.</p>
+    {{end}}
+    </div>
+    <p class="cli-as" id="as" hidden><svg class="cli-svg" aria-hidden="true"><use href="/_kigumi/ui/icons.svg#i-user"/></svg><span>Signing in as <strong id="as-name"></strong></span></p>
+  {{if and .Device (not .NoSignIn) (not .NoDevice)}}
+    <form class="k-card cli-card" id="code-form" method="get">
+      <input type="hidden" name="code" value="{{.Code}}">
+      <div id="code-boxes"></div>
+      <span class="k-sr" id="code-text"></span>
+      <p class="k-muted cli-help" id="code-help">Run <code>kigumi login --device</code> to get a code. It works for 10 minutes.</p>
+      <button type="submit" class="cli-wide" id="code-continue">Continue</button>
+      <div class="cli-links">
+        <button type="button" class="secondary k-small" id="code-copy" data-k-copy="code-text" hidden><svg class="cli-svg" aria-hidden="true"><use href="/_kigumi/ui/icons.svg#i-copy"/></svg>Copy code</button>
+        <button type="button" class="secondary k-small" id="code-other" hidden><svg class="cli-svg" aria-hidden="true"><use href="/_kigumi/ui/icons.svg#i-edit"/></svg>Enter a different code</button>
+      </div>
+    </form>
+  {{end}}
+  {{if .NoSignIn}}
+    <section class="k-card cli-result k-tone-warning" id="no-signin">
+      <span class="cli-result-icon"><svg class="cli-svg" aria-hidden="true"><use href="/_kigumi/ui/icons.svg#i-lock"/></svg></span>
+      <h2>Command-line sign-in is not allowed</h2>
+      <p class="k-muted">Your access does not include signing in command-line tools. Ask an administrator if you need it.</p>
+    </section>
+  {{else if .NoDevice}}
+    <section class="k-card cli-result k-tone-warning" id="no-device">
+      <span class="cli-result-icon"><svg class="cli-svg" aria-hidden="true"><use href="/_kigumi/ui/icons.svg#i-monitor"/></svg></span>
+      <h2>Device sign-in is turned off</h2>
+      <p class="k-muted">Run <code>kigumi login</code> on a machine with a browser instead.</p>
+    </section>
+  {{end}}
+    <p class="k-muted cli-lede" id="status" role="status">{{if not (or .Device .NoSignIn .Result)}}Loading…{{end}}</p>
+    <section class="k-card cli-card" id="approval" hidden aria-labelledby="client">
+      <header class="cli-card-head">
+        <span class="cli-icon small"><svg class="cli-svg" aria-hidden="true"><use href="/_kigumi/ui/icons.svg#i-terminal"/></svg></span>
+        <div>
+          <h2 id="client"></h2>
+          <p class="k-muted" id="client-sub">wants to sign in as you</p>
+        </div>
+        <span class="k-badge cli-countdown" id="countdown" title="Time left to answer"><svg class="cli-svg" aria-hidden="true"><use href="/_kigumi/ui/icons.svg#i-clock"/></svg><span id="countdown-text"></span></span>
+      </header>
+      <div class="cli-code-row" id="code-row" hidden>
+        <span class="k-meta">Check the code matches your terminal</span>
+        <div id="code-dd"></div>
+      </div>
+      <ul class="cli-facts">
+        <li><svg class="cli-svg" aria-hidden="true"><use href="/_kigumi/ui/icons.svg#i-monitor"/></svg><div><span class="k-meta">Client</span><span id="agent"></span></div></li>
+        <li><svg class="cli-svg" aria-hidden="true"><use href="/_kigumi/ui/icons.svg#i-globe"/></svg><div><span class="k-meta">Requested from</span><span id="from"></span></div></li>
+        <li><svg class="cli-svg" aria-hidden="true"><use href="/_kigumi/ui/icons.svg#i-clock"/></svg><div><span class="k-meta">Started</span><span id="started"></span></div></li>
+        <li><svg class="cli-svg" aria-hidden="true"><use href="/_kigumi/ui/icons.svg#i-terminal"/></svg><div><span class="k-meta">Sign-in method</span><span id="flow"></span></div></li>
+      </ul>
+      <div class="cli-section access-section"><h3><svg class="cli-svg" aria-hidden="true"><use href="/_kigumi/ui/icons.svg#i-shield"/></svg>Access</h3><div id="access"></div></div>
+      <div class="cli-section"><h3><svg class="cli-svg" aria-hidden="true"><use href="/_kigumi/ui/icons.svg#i-calendar"/></svg>Token lasts</h3><div id="lifetime"></div></div>
+      <div class="k-banner k-tone-info cli-warn" id="replaces" role="note" hidden><svg class="cli-svg" aria-hidden="true"><use href="/_kigumi/ui/icons.svg#i-key"/></svg><span id="replaces-text"></span></div>
+      <div class="k-banner k-tone-warning cli-warn" role="note"><svg class="cli-svg" aria-hidden="true"><use href="/_kigumi/ui/icons.svg#i-alert"/></svg><span>Authorize only if you just ran this command yourself. Anyone with the token can act as you.</span></div>
+      <div class="cli-actions">
+        <button type="button" class="secondary" id="deny"><svg class="cli-svg" aria-hidden="true"><use href="/_kigumi/ui/icons.svg#i-x"/></svg>Deny</button>
+        <button type="button" id="approve"><svg class="cli-svg" aria-hidden="true"><use href="/_kigumi/ui/icons.svg#i-check"/></svg>Authorize</button>
+      </div>
+    </section>
+    <section class="k-card cli-result" id="done" hidden role="status">
+      <span class="cli-result-icon" id="done-icon"></span>
+      <h2 id="done-title"></h2>
+      <p class="k-muted" id="done-text"></p>
+    </section>
+  </div>
+  </main>
+</kigumi-shell>
+</body>
+</html>

@@ -930,6 +930,13 @@ func TestReauth(t *testing.T) {
 	authTime := func() any { return env.core.lastTicket()["authTime"] }
 	now := env.clock().UTC()
 
+	// Core's hint goes to the provider as login_hint, only with reauth.
+	if q := mustQuery(t, env.do("GET", "/oidc/login?login=L1&reauth=1&loginHint=alice", nil).Header().Get("Location")); q.Get("login_hint") != "alice" {
+		t.Errorf("hinted reauth request %v", q)
+	}
+	if q := mustQuery(t, env.do("GET", "/oidc/login?login=L1&loginHint=alice", nil).Header().Get("Location")); q.Has("login_hint") {
+		t.Errorf("plain request took the hint %v", q)
+	}
 	// An ordinary sign-in asks nothing more; core takes the sign-in itself.
 	if q := mustQuery(t, env.startLogin("L1")); q.Has("prompt") || q.Has("max_age") {
 		t.Errorf("ordinary authorization request %v", q)

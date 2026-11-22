@@ -44,7 +44,7 @@ func TestNotifyManifestTopics(t *testing.T) {
 	for _, n := range m.Notifications {
 		got[n.ID] = n.Required
 	}
-	if len(got) != 4 || !got[topicLeaked] || got[topicExpiring] || !strings.Contains(strings.Join(m.Optional, ","), "notify.v1") {
+	if len(got) != 5 || !got[topicLeaked] || got[topicCLI] || got[topicExpiring] || !strings.Contains(strings.Join(m.Optional, ","), "notify.v1") {
 		t.Errorf("manifest: %+v", m)
 	}
 }

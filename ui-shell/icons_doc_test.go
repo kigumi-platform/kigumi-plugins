@@ -20,14 +20,22 @@ const docIconStroke = "#71717a"
 // pageIconUses says what each page icon is for, in the docs.
 var pageIconUses = map[string]string{
 	"more":     "More actions, a menu",
-	"braces":   "Code or data, such as JSON",
+	"edit":     "Edit",
 	"copy":     "Copy to the clipboard",
-	"check":    "Done, or copied",
 	"download": "Download",
 	"link":     "A link",
 	"external": "Opens outside, in a new tab",
-	"edit":     "Edit",
-	"star":     "Star, or starred",
+
+	"check": "Done, or copied",
+	"x":     "Close, deny or remove",
+	"alert": "A warning",
+	"star":  "Star, or starred",
+
+	"braces":   "Code or data, such as JSON",
+	"terminal": "A command line or command-line tool",
+	"monitor":  "A computer or device",
+	"globe":    "An address on the network, or the web",
+	"clock":    "When, or time left",
 }
 
 var (
@@ -119,5 +127,21 @@ func TestIconDocs(t *testing.T) {
 		if b, err := os.ReadFile(filepath.Join("docs/icons", name+".svg")); err != nil || string(b) != svg {
 			t.Errorf("docs/icons/%s.svg is not the sprite's: run go test -update", name)
 		}
+	}
+}
+
+// TestSpriteOrder keeps the sprite in the order the docs list the icons:
+// the nav icons as spec.Icons has them, then the page icons by group.
+func TestSpriteOrder(t *testing.T) {
+	sprite, err := os.ReadFile("web/icons.svg")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, m := range symbolRE.FindAllStringSubmatch(string(sprite), -1) {
+		names = append(names, m[1])
+	}
+	if want := append(slices.Clone(knownIcons), pageIcons...); !slices.Equal(names, want) {
+		t.Errorf("sprite order %v, want %v", names, want)
 	}
 }

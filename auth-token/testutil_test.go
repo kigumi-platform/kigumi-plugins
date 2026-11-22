@@ -31,7 +31,7 @@ const (
 // contracts checks every response the tests get against the plugin
 // protocol, the auth.v1 contract and the plugin's own API document.
 var contracts = plugintest.New(testToken).
-	Provides("auth.v1", "catalog-entity-ui.v1").
+	Provides("auth.v1", "catalog-entity-ui.v1", "cli-login.v1").
 	API(defaultMount, openapiDoc, "/openapi.yml").
 	Config("README.md")
 

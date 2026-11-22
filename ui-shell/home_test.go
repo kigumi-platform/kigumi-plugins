@@ -221,8 +221,14 @@ func TestPathCheck(t *testing.T) {
 var knownIcons = spec.Icons
 
 // pageIcons are in the sprite for pages to use, as in
-// <svg><use href="/_kigumi/ui/icons.svg#i-more"/></svg>, but are not nav icons.
-var pageIcons = []string{"more", "braces", "copy", "check", "download", "link", "external", "edit", "star"}
+// <svg><use href="/_kigumi/ui/icons.svg#i-more"/></svg>, but are not nav
+// icons. They are kept in groups, in the sprite and the docs too: what a
+// button does, then how a thing stands, then what a thing is.
+var pageIcons = []string{
+	"more", "edit", "copy", "download", "link", "external", // actions
+	"check", "x", "alert", "star", // states
+	"braces", "terminal", "monitor", "globe", "clock", // things
+}
 
 func TestSessionsPage(t *testing.T) {
 	s := newTestServer(t)

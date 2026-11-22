@@ -74,6 +74,7 @@ func TestExamplesLoad(t *testing.T) {
 		{"admin reads what dev owns", admin, owned(read, "payments", "dev"), nil, true, true},
 		{"dev opens plugins", dev, Check{Permission: "plugin.access"}, nil, true, true},
 		{"dev makes tokens", dev, Check{Permission: "auth-token.tokens.create"}, nil, true, true},
+		{"dev signs command-line tools in", dev, Check{Permission: "auth-token.cli-tokens.create"}, nil, true, true},
 		{"dev reads what dev owns", dev, owned(read, "payments", "group:default/dev"), nil, true, true},
 		{"dev reads what dev owns, short ref", dev, owned(read, "payments", "dev"), nil, true, true},
 		{"dev reads what they own", dev, owned(read, "mine", "user:default/bob"), nil, true, true},
@@ -177,6 +178,7 @@ func TestCatalogExampleLoads(t *testing.T) {
 		{"dev updates through metadata.access", bob, Check{Permission: "catalog.entity.update", Resource: payments}, update, true},
 		{"grant outside allowedPermissions", bob, Check{Permission: "catalog.entity.update", Resource: payments}, nil, false},
 		{"anyone makes API tokens", bob, Check{Permission: "auth-token.tokens.create"}, nil, true},
+		{"anyone signs command-line tools in", bob, Check{Permission: "auth-token.cli-tokens.create"}, nil, true},
 		{"anyone makes their service accounts' tokens", bob, Check{Permission: "auth-token.service-account-tokens.create"}, nil, true},
 	}
 	for _, tc := range cases {

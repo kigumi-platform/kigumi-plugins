@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -37,10 +38,11 @@ type item struct {
 	Permissions []string   `json:"permissions"`         // empty: every permission its owner has
 	Owner       *itemOwner `json:"owner,omitempty"`     // in lists of other users' tokens
 	CreatedBy   *itemOwner `json:"createdBy,omitempty"` // who made it, when known
+	Client      *tool      `json:"client,omitempty"`    // the command-line tool it was made for, by signing it in
 }
 
-// itemEnd is how a token ended: when, why (revoked, leaked, expired or
-// unused) and, when a user ended it, who.
+// itemEnd is how a token ended: when, why (one of endReasons) and, when a
+// user ended it, who.
 type itemEnd struct {
 	At     time.Time `json:"at"`
 	Reason string    `json:"reason"`
@@ -59,7 +61,7 @@ type itemOwner struct {
 
 func (s *server) item(r record, withOwner bool) item {
 	it := item{ID: r.ID, Name: r.Name, Hint: r.Hint, Created: r.Created, Expires: r.Expires,
-		Scopes: orEmpty(r.Scopes), Permissions: orEmpty(r.Permissions)}
+		Scopes: orEmpty(r.Scopes), Permissions: orEmpty(r.Permissions), Client: r.Client}
 	idle := s.maxIdle()
 	if e, ended := r.end(s.now(), idle); ended {
 		it.Ended = &itemEnd{At: e.At, Reason: e.Reason, By: e.By}
@@ -159,6 +161,16 @@ func (s *server) canManage(r *http.Request, c caller) (bool, error) {
 // permission.v1 provider.
 func (s *server) canCreate(r *http.Request, c caller) (bool, error) {
 	allow, enforced, err := s.authz.Authorize(r.Context(), c.raw, []authz.Check{{Permission: s.createPermission()}})
+	if err != nil {
+		return false, err
+	}
+	return !enforced || allow[0], nil
+}
+
+// canSignIn reports whether c may approve command-line sign-ins: everyone
+// may without a permission.v1 provider.
+func (s *server) canSignIn(r *http.Request, c caller) (bool, error) {
+	allow, enforced, err := s.authz.Authorize(r.Context(), c.raw, []authz.Check{{Permission: s.cliPermission()}})
 	if err != nil {
 		return false, err
 	}
@@ -400,31 +412,47 @@ func (s *server) createToken(w http.ResponseWriter, r *http.Request, c caller, c
 	if !ok {
 		return
 	}
-	tok, err := newToken()
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "internal", "cannot make a token")
-		return
-	}
-	id, err := newID()
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "internal", "cannot make a token")
-		return
-	}
-	now := s.now().UTC().Truncate(time.Second)
-	rec := &record{ID: id, Hint: tok[:hintLen], Name: name, Scopes: scopes, Permissions: perms, Owner: tokOwner,
-		CreatedBy: ownerOf(c.id), Created: now, Expires: now.Add(time.Duration(days) * 24 * time.Hour)}
-	switch err := s.store.create(rec, tok, cfg.MaxPerUser); {
+	rec := &record{Name: name, Scopes: scopes, Permissions: perms, Owner: tokOwner, CreatedBy: ownerOf(c.id)}
+	tok, err := s.mint(r.Context(), cfg, rec, days, nil)
+	switch {
 	case errors.Is(err, errTooMany):
 		writeError(w, http.StatusConflict, "too_many_tokens", what+" "+strconv.Itoa(cfg.MaxPerUser)+" tokens already; revoke one first")
 		return
 	case err != nil:
-		slog.ErrorContext(r.Context(), "cannot save tokens", "err", err)
+		slog.ErrorContext(r.Context(), "cannot make a token", "err", err)
 		writeError(w, http.StatusInternalServerError, "internal", "cannot save the token")
 		return
 	}
-	slog.InfoContext(r.Context(), "API token created", "audit", true, "token", rec.ID, "name", rec.Name, "scopes", rec.Scopes, "permissions", rec.Permissions, "owner", rec.Owner.Sub, "by", rec.CreatedBy.Sub, "expires", rec.Expires)
-	s.notifyCreated(cfg, *rec)
 	writeJSON(w, http.StatusCreated, map[string]any{"token": tok, "item": s.item(*rec, false)})
+}
+
+// mint makes the token rec describes, lasting days, and answers it: the
+// token is kept only as its hash, and rec gets its id, hint and dates. The
+// owner's tokens in force that replace selects (nil for none) end as
+// replaced in the same write, and do not count against maxPerUser. Tokens
+// made on the pages and by signing a command-line tool in both come here,
+// so both are logged and told alike; audit adds to the log line.
+func (s *server) mint(ctx context.Context, cfg *config, rec *record, days int, replace func(*record) bool, audit ...any) (string, error) {
+	tok, err := newToken()
+	if err != nil {
+		return "", err
+	}
+	if rec.ID, err = newID(); err != nil {
+		return "", err
+	}
+	now := s.now().UTC().Truncate(time.Second)
+	rec.Hint, rec.Created, rec.Expires = tok[:hintLen], now, now.Add(time.Duration(days)*day)
+	replaced, err := s.store.create(rec, tok, cfg.MaxPerUser, replace)
+	if err != nil {
+		return "", err
+	}
+	for _, old := range replaced {
+		slog.InfoContext(ctx, "API token ended", "audit", true, "token", old.ID, "name", old.Name, "owner", old.Owner.Sub, "by", rec.Owner.Sub, "reason", endReplaced, "replacedBy", rec.ID)
+	}
+	attrs := append([]any{"audit", true, "token", rec.ID, "name", rec.Name, "scopes", rec.Scopes, "permissions", rec.Permissions, "owner", rec.Owner.Sub, "by", rec.CreatedBy.Sub, "expires", rec.Expires}, audit...)
+	slog.InfoContext(ctx, "API token created", attrs...)
+	s.notifyCreated(cfg, *rec)
+	return tok, nil
 }
 
 // revokeToken ends a token of the caller's, of a service account their

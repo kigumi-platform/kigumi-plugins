@@ -98,15 +98,18 @@ spec:
   role: everyone
   subjects: ["*"]
 ---
-# Everyone may make personal API tokens, and tokens for the service accounts
-# their groups own (the auth-token plugin; guests never can). Drop this
-# binding, or bind token-maker to some groups only, to limit who may. Rename
-# the permissions if the plugin has another name.
+# Everyone may make personal API tokens, sign command-line tools in as
+# themselves (kigumi login), and make tokens for the service accounts their
+# groups own (the auth-token plugin; guests never can). Drop this binding,
+# or bind token-maker to some groups only, to limit who may; move
+# auth-token.cli-tokens.create to a role of its own to allow command-line
+# sign-in without personal tokens. Rename the permissions if the plugin has
+# another name.
 apiVersion: rbac.kigumi/v1
 kind: Role
 metadata: {name: token-maker}
 spec:
-  permissions: [auth-token.tokens.create, auth-token.service-account-tokens.create]
+  permissions: [auth-token.tokens.create, auth-token.cli-tokens.create, auth-token.service-account-tokens.create]
 ---
 apiVersion: rbac.kigumi/v1
 kind: RoleBinding

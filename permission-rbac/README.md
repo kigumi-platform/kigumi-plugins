@@ -25,7 +25,7 @@ plugins:
         - files: {dir: /etc/kigumi/policies}
 ```
 
-Start from [`examples/policies/`](examples/policies), closed by default: admins can do everything; everyone can open plugins, make API tokens and read the directory, reads what their groups and the groups below them own, and can only find the rest of the catalog (its title and owner). Load [`examples/policies-open/`](examples/policies-open) as well for an open catalog. See [Open or closed catalog](docs/policies.md#open-or-closed-catalog).
+Start from [`examples/policies/`](examples/policies), closed by default: admins can do everything; everyone can open plugins, make API tokens, sign command-line tools in and read the directory, reads what their groups and the groups below them own, and can only find the rest of the catalog (its title and owner). Load [`examples/policies-open/`](examples/policies-open) as well for an open catalog. See [Open or closed catalog](docs/policies.md#open-or-closed-catalog).
 
 ## How it works
 

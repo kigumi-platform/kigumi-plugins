@@ -8,6 +8,8 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -51,6 +53,7 @@ func main() {
 	guestOnly(guest)
 	sessions(alice, bob, guest)
 	apiTokens(alice, bob, guest)
+	cliLogin(bob)
 	violations(anon)
 	logout(alice)
 
@@ -1072,6 +1075,85 @@ spec:
 		}
 	}
 	fail(u, http.MethodPost, path, fmt.Sprintf("no team-label change in the check's defaults: %s", b))
+}
+
+// cliLogin signs a command-line tool in as bob with the device flow, as
+// kigumi login --device does: the tool starts the login and waits, bob
+// enters its code and approves in the browser, and the tool takes a
+// read-only token, which acts as bob until the tool signs out.
+func cliLogin(bob *user) {
+	const base = "/api/_cap/cli-login.v1"
+	tool := newUser("kigumi cli")
+	verifier := strings.Repeat("smoke-verifier-", 4)
+	sum := sha256.Sum256([]byte(verifier))
+	var started struct {
+		LoginID         string `json:"loginId"`
+		Interval        int    `json:"interval"`
+		UserCode        string `json:"userCode"`
+		VerificationURI string `json:"verificationUri"`
+	}
+	b := tool.postJSON(base+"/start", map[string]any{
+		"flow": "device", "client": map[string]string{"name": "kigumi", "host": "smoke-host"},
+		"codeChallenge": base64.RawURLEncoding.EncodeToString(sum[:]), "codeChallengeMethod": "S256", "scopes": []string{"*:read"},
+	})
+	if b == nil || json.Unmarshal(b, &started) != nil || started.UserCode == "" || started.VerificationURI == "" {
+		fail(tool, http.MethodPost, base+"/start", fmt.Sprintf("no device login: %s", b))
+		return
+	}
+	take := map[string]string{"loginId": started.LoginID, "codeVerifier": verifier}
+	if b := tool.postJSON(base+"/token", take, http.StatusBadRequest); !strings.Contains(string(b), "authorization_pending") {
+		fail(tool, http.MethodPost, base+"/token", fmt.Sprintf("before approval: %s", b))
+	}
+
+	bob.get(started.VerificationURI + "?code=" + url.QueryEscape(started.UserCode))
+	var login struct {
+		ID string `json:"id"`
+	}
+	b = bob.postJSON("/api/tokens/cli/lookup", map[string]string{"userCode": started.UserCode})
+	if b == nil || json.Unmarshal(b, &login) != nil || login.ID == "" {
+		fail(bob, http.MethodPost, "/api/tokens/cli/lookup", fmt.Sprintf("no login for the code: %s", b))
+		return
+	}
+	if bob.postJSON("/api/tokens/cli/"+login.ID+"/approve", map[string]any{}) == nil {
+		return
+	}
+
+	time.Sleep(time.Duration(started.Interval) * time.Second) // as often as the tool may ask
+	var got struct {
+		Token  string   `json:"token"`
+		Name   string   `json:"name"`
+		Scopes []string `json:"scopes"`
+		User   struct {
+			Sub string `json:"sub"`
+		} `json:"user"`
+	}
+	b = tool.postJSON(base+"/token", take)
+	if b == nil || json.Unmarshal(b, &got) != nil || got.Token == "" || got.User.Sub != "user:default/bob" ||
+		got.Name != "kigumi on smoke-host" || !slices.Equal(got.Scopes, []string{"*:read"}) {
+		fail(tool, http.MethodPost, base+"/token", fmt.Sprintf("token answer: name %q, scopes %v, user %q", got.Name, got.Scopes, got.User.Sub))
+		return
+	}
+	if b := tool.postJSON(base+"/token", take, http.StatusBadRequest); !strings.Contains(string(b), "invalid_grant") {
+		fail(tool, http.MethodPost, base+"/token", fmt.Sprintf("taken twice: %s", b))
+	}
+
+	signedIn := newUser("kigumi cli, signed in")
+	signedIn.bearer = got.Token
+	var me struct {
+		User *struct {
+			Sub string `json:"sub"`
+		} `json:"user"`
+	}
+	if signedIn.getJSON("/_kigumi/me", &me) && (me.User == nil || me.User.Sub != "user:default/bob") {
+		fail(signedIn, http.MethodGet, "/_kigumi/me", fmt.Sprintf("the token acts as %v, want bob", me.User))
+	}
+	if b := tool.postJSON(base+"/logout", map[string]string{"token": got.Token}); !strings.Contains(string(b), `"revoked":true`) {
+		fail(tool, http.MethodPost, base+"/logout", fmt.Sprintf("logout: %s", b))
+	}
+	me.User = nil
+	if signedIn.getJSON("/_kigumi/me", &me) && me.User != nil {
+		fail(signedIn, http.MethodGet, "/_kigumi/me", "the token still acts as "+me.User.Sub+" after signing out")
+	}
 }
 
 // discoverField asks, as bob, for ledger, which he may only find: Request

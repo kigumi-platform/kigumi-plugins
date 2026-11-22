@@ -54,6 +54,13 @@ type config struct {
 	KeyFile             string
 	PreviousKeyFiles    []string
 	Notify              notifyConfig
+	CLILogin            cliLoginConfig
+}
+
+// cliLoginConfig is how command-line tools may sign in (cli-login.v1).
+type cliLoginConfig struct {
+	Device          bool // the device flow, for machines without a browser
+	MaxLifetimeDays int  // the longest their tokens last; at most maxLifetimeDays
 }
 
 // notifyConfig is what the plugin tells people through notify.v1. A leak
@@ -62,6 +69,7 @@ type notifyConfig struct {
 	ExpiryWarningDays []int  // longest first
 	Created           bool   // a service account's team, of a token made for it
 	Revoked           bool   // an owner, of their token someone else revoked
+	CLISignIn         bool   // an owner, of a command-line tool signed in as them
 	LeakGroup         string // a group also told of leaks, such as security
 }
 
@@ -76,6 +84,7 @@ type server struct {
 	client   *http.Client
 	now      func() time.Time
 	mux      *http.ServeMux
+	logins   *logins // command-line sign-ins waiting for their person
 
 	// sending counts notifications on their way, so tests can wait.
 	sending sync.WaitGroup
@@ -107,6 +116,7 @@ func newServer(name, token, dataDir, core string) (*server, error) {
 		now:      time.Now,
 		sleep:    time.Sleep,
 	}
+	s.logins = newLogins(func() time.Time { return s.now() })
 	s.mux = http.NewServeMux()
 	s.mux.HandleFunc("GET /_kigumi/manifest", s.handleManifest)
 	s.mux.HandleFunc("GET /_kigumi/health", s.handleHealth)
@@ -114,6 +124,9 @@ func newServer(name, token, dataDir, core string) (*server, error) {
 	s.mux.HandleFunc("POST /_kigumi/cap/auth.v1/authenticate", s.handleAuthenticate)
 	s.mux.HandleFunc("GET /_kigumi/cap/catalog-entity-ui.v1/extensions", handleExtensions)
 	s.mux.HandleFunc("GET /_kigumi/cap/catalog-entity-ui.v1/presence", s.handlePresence)
+	s.mux.HandleFunc("POST /_kigumi/cap/cli-login.v1/start", s.handleLoginStart)
+	s.mux.HandleFunc("POST /_kigumi/cap/cli-login.v1/token", s.handleLoginToken)
+	s.mux.HandleFunc("POST /_kigumi/cap/cli-login.v1/logout", s.handleLogout)
 	s.mux.HandleFunc("/", s.serveUI)
 	return s, nil
 }
@@ -164,8 +177,13 @@ func parseConfig(raw []byte) (*config, error) {
 			ExpiryWarningDays *[]int `json:"expiryWarningDays"`
 			Created           *bool  `json:"created"`
 			Revoked           *bool  `json:"revoked"`
+			CLISignIn         *bool  `json:"cliSignIn"`
 			LeakGroup         string `json:"leakGroup"`
 		} `json:"notify"`
+		CLILogin struct {
+			Device          *bool `json:"device"`
+			MaxLifetimeDays *int  `json:"maxLifetimeDays"`
+		} `json:"cliLogin"`
 	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
@@ -177,7 +195,7 @@ func parseConfig(raw []byte) (*config, error) {
 	}
 	c := &config{MaxLifetimeDays: defaultMaxLifetimeDays, DefaultLifetimeDays: defaultDefaultLifetimeDays, MaxPerUser: defaultMaxPerUser,
 		MaxIdleDays: defaultMaxIdleDays, HistoryDays: defaultHistoryDays, KeyFile: in.KeyFile, PreviousKeyFiles: in.PreviousKeyFiles}
-	c.Notify = notifyConfig{ExpiryWarningDays: []int{7, 1}, Created: true, Revoked: true, LeakGroup: in.Notify.LeakGroup}
+	c.Notify = notifyConfig{ExpiryWarningDays: []int{7, 1}, Created: true, Revoked: true, CLISignIn: true, LeakGroup: in.Notify.LeakGroup}
 	if in.Notify.ExpiryWarningDays != nil {
 		c.Notify.ExpiryWarningDays = slices.Clone(*in.Notify.ExpiryWarningDays)
 	}
@@ -186,6 +204,13 @@ func parseConfig(raw []byte) (*config, error) {
 	}
 	if in.Notify.Revoked != nil {
 		c.Notify.Revoked = *in.Notify.Revoked
+	}
+	if in.Notify.CLISignIn != nil {
+		c.Notify.CLISignIn = *in.Notify.CLISignIn
+	}
+	c.CLILogin = cliLoginConfig{Device: true}
+	if in.CLILogin.Device != nil {
+		c.CLILogin.Device = *in.CLILogin.Device
 	}
 	if err := c.Notify.check(); err != nil {
 		return nil, err
@@ -207,6 +232,10 @@ func parseConfig(raw []byte) (*config, error) {
 	if in.MaxPerUser != nil {
 		c.MaxPerUser = *in.MaxPerUser
 	}
+	c.CLILogin.MaxLifetimeDays = c.MaxLifetimeDays
+	if in.CLILogin.MaxLifetimeDays != nil {
+		c.CLILogin.MaxLifetimeDays = *in.CLILogin.MaxLifetimeDays
+	}
 	switch {
 	case c.MaxLifetimeDays < 1 || c.MaxLifetimeDays > maxLifetimeLimit:
 		return nil, fmt.Errorf("invalid maxLifetimeDays %d: want 1 to %d", c.MaxLifetimeDays, maxLifetimeLimit)
@@ -218,6 +247,8 @@ func parseConfig(raw []byte) (*config, error) {
 		return nil, fmt.Errorf("invalid maxIdleDays %d: want 0 (never) to %d", c.MaxIdleDays, maxLifetimeLimit)
 	case c.HistoryDays < 1 || c.HistoryDays > maxLifetimeLimit:
 		return nil, fmt.Errorf("invalid historyDays %d: want 1 to %d", c.HistoryDays, maxLifetimeLimit)
+	case c.CLILogin.MaxLifetimeDays < 1 || c.CLILogin.MaxLifetimeDays > c.MaxLifetimeDays:
+		return nil, fmt.Errorf("invalid cliLogin.maxLifetimeDays %d: want 1 to maxLifetimeDays (%d)", c.CLILogin.MaxLifetimeDays, c.MaxLifetimeDays)
 	}
 	return c, nil
 }
@@ -302,6 +333,10 @@ func (s *server) managePermission() string { return s.name + ".tokens.manage" }
 // provider everyone may.
 func (s *server) createPermission() string { return s.name + ".tokens.create" }
 
+// cliPermission lets a user approve command-line sign-ins (kigumi login).
+// Without a permission.v1 provider everyone may.
+func (s *server) cliPermission() string { return s.name + ".cli-tokens.create" }
+
 // manifest is the plugin manifest core fetches from /_kigumi/manifest.
 func (s *server) manifest() map[string]any {
 	return map[string]any{
@@ -310,7 +345,7 @@ func (s *server) manifest() map[string]any {
 		"version":     pluginVersion,
 		"description": "API tokens: tools call kigumi's API as the user who made the token, or pipelines as a service account, with what it may do",
 		"title":       "API tokens",
-		"provides":    []string{"auth.v1", "catalog-entity-ui.v1"},
+		"provides":    []string{"auth.v1", "catalog-entity-ui.v1", "cli-login.v1"},
 		"public":      []string{accountCardModule}, // the catalog card, loaded by sandboxed frames
 		"optional":    []string{"permission.v1", "catalog.v1", "notify.v1"},
 		// What it tells people about their tokens.
@@ -334,6 +369,7 @@ func (s *server) manifest() map[string]any {
 		"auth": map[string]any{"label": "API tokens", "icon": "key", "login": false, "serviceAccounts": true},
 		"permissions": []map[string]string{
 			{"name": s.createPermission(), "description": "Make API tokens; without a permission plugin everyone may"},
+			{"name": s.cliPermission(), "description": "Approve command-line sign-ins (kigumi login); without a permission plugin everyone may"},
 			{"name": s.managePermission(), "description": "See and revoke every user's API tokens, and make tokens for any service account"},
 			{"name": s.accountPermission(), "description": "Make tokens for the service accounts your groups own; without a permission plugin everyone in the owning group may"},
 		},
@@ -355,6 +391,14 @@ func (s *server) manifest() map[string]any {
 					"description": "File holding the secret key tokens are hashed with (HMAC-SHA256), at least 32 bytes, such as a mounted secret; unset, a key the plugin makes in its data directory"},
 				"previousKeyFiles": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "default": []string{},
 					"description": "Files of keys used before keyFile, so tokens made under them keep working; each is moved to keyFile when next used"},
+				"cliLogin": map[string]any{"type": "object", "additionalProperties": false,
+					"description": "How command-line tools, such as kigumi login, may sign in as people (cli-login.v1)",
+					"properties": map[string]any{
+						"device": map[string]any{"type": "boolean", "default": true,
+							"description": "Allow the device flow, which signs in a machine without a browser with a code entered on another device; false leaves only the browser (loopback) flow"},
+						"maxLifetimeDays": map[string]any{"type": "integer", "minimum": 1, "maximum": maxLifetimeLimit,
+							"description": "The longest a command-line tool's token may last, in days; at most maxLifetimeDays, and maxLifetimeDays when unset"},
+					}},
 				"notify": map[string]any{"type": "object", "additionalProperties": false,
 					"description": "What owners are told through a notifications plugin (notify.v1); a token reported leaked is always told",
 					"properties": map[string]any{
@@ -365,6 +409,8 @@ func (s *server) manifest() map[string]any {
 							"description": "Tell a service account's team when someone makes it a token"},
 						"revoked": map[string]any{"type": "boolean", "default": true,
 							"description": "Tell owners when someone else revokes their token"},
+						"cliSignIn": map[string]any{"type": "boolean", "default": true,
+							"description": "Tell people when a command-line tool, such as kigumi login, is signed in as them"},
 						"leakGroup": map[string]any{"type": "string",
 							"description": "A group also told when a token is reported leaked, such as group:default/security"},
 					}},

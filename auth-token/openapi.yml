@@ -19,6 +19,13 @@ info:
     account. Such a token has what the account's groups may do, not what
     its maker may, and keeps working while the account's entity and owner
     group are in the catalog.
+
+    A person signs a command-line tool, such as `kigumi login`, in through
+    the cli-login.v1 capability the plugin provides: the tool starts a
+    login there, and the person approves it on the plugin's pages
+    (`<mount>/cli?login=<id>`, or `<mount>/device` with the code the tool
+    shows), which call the `/cli` operations here. Approving makes an
+    ordinary token of the person's, which the tool then takes.
 paths:
   /tokens:
     get:
@@ -455,6 +462,200 @@ paths:
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
         "500": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }
+  /cli/lookup:
+    post:
+      operationId: lookupLogin
+      summary: Find a device sign-in by its code
+      description: >
+        Answers the command-line sign-in waiting for its person whose user
+        code is sent, as the tool shows it (`WDJB-MJHT`), in any case and
+        with or without the dash, for the device page. A person may enter
+        10 wrong codes in 10 minutes; more get 429 rate_limited.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [userCode]
+              additionalProperties: false
+              properties:
+                userCode: { type: string, examples: ["WDJB-MJHT"] }
+      responses:
+        "200":
+          description: The sign-in.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Login" }
+        "400":
+          description: A malformed body (bad_request).
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404":
+          description: No sign-in waiting with that code (not_found).
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "409":
+          description: The sign-in was approved or denied already (answered).
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "410":
+          description: The sign-in expired before anyone answered it (expired).
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "415":
+          description: The body is not JSON (unsupported_media_type).
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "429":
+          description: Too many wrong codes lately (rate_limited).
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "503": { $ref: "#/components/responses/Error" }
+  /cli/{id}:
+    get:
+      operationId: getLogin
+      summary: A loopback sign-in
+      description: >
+        Answers the loopback command-line sign-in the tool opened the
+        authorize page for, while it waits for its person. A device sign-in
+        is not found here: the person finds it by entering its code.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: The sign-in.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Login" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404":
+          description: No such sign-in, or it expired a while ago (not_found).
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "409":
+          description: The sign-in was approved or denied already (answered).
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "410":
+          description: The sign-in expired before anyone answered it (expired).
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "503": { $ref: "#/components/responses/Error" }
+  /cli/{id}/approve:
+    post:
+      operationId: approveLogin
+      summary: Approve a sign-in
+      description: >
+        Approves a command-line sign-in as the caller, who then owns and
+        made the token the tool takes, with the scopes, permissions and
+        lifetime the tool asked for. It needs the plugin's
+        `.cli-tokens.create` permission (403 forbidden; everyone has it
+        without a permission plugin), apart from `.tokens.create`, which
+        gates only making tokens on the page; a recent sign-in (403 recent_sign_in_required) and the
+        scopes and permissions being the caller's to give (400). For a
+        loopback sign-in it answers where to send the browser: the tool's
+        redirectUri with a one-time `code` and the tool's `state`.
+
+
+        The person may narrow what the tool asked for, never widen it, as
+        on an OAuth consent page: each field sent replaces what was asked,
+        and a field left out, or no body, approves it as asked. The token is
+        made with what was approved.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                scopes:
+                  type: array
+                  maxItems: 50
+                  items: { type: string, pattern: "^(\\*|[a-z][a-z0-9-]{0,62}):(read|write)$" }
+                  description: >
+                    Each must be one the tool asked for or narrower, as core
+                    reads scopes: `*` names every plugin, kigumi's own API
+                    (`core`) included, and write includes read. So `*:write`
+                    covers any scope, `*:read` any `<plugin>:read`, and
+                    `<plugin>:write` `<plugin>:read`; a request for full
+                    access (no scopes) covers any list. Empty is full access,
+                    so it is refused when the tool asked for scopes (400).
+                permissions:
+                  type: array
+                  maxItems: 50
+                  items: { type: string }
+                  description: >
+                    Some of the permissions the tool asked for. Empty is no
+                    limit, so it is refused when the tool asked for a list
+                    (400). When it asked for none, a list narrows the token
+                    to permissions the caller holds.
+                expiresInDays: { type: integer, minimum: 1, description: "At most the days the tool asked for." }
+      responses:
+        "200":
+          description: Approved.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LoginAnswer" }
+        "400":
+          description: >
+            A malformed body, more than the tool asked for, a lifetime over
+            the plugin's cliLogin.maxLifetimeDays, or a scope or permission
+            the caller cannot have (bad_request).
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404":
+          description: No such sign-in, or it expired a while ago (not_found).
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "409":
+          description: >
+            The sign-in was answered already (answered), or the caller has
+            maxPerUser tokens in force, not counting those the sign-in
+            replaces (too_many_tokens).
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "410":
+          description: The sign-in expired before anyone answered it (expired).
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "415":
+          description: A body that is not JSON (unsupported_media_type).
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "503": { $ref: "#/components/responses/Error" }
+  /cli/{id}/deny:
+    post:
+      operationId: denyLogin
+      summary: Deny a sign-in
+      description: >
+        Denies a command-line sign-in: the tool hears access_denied and no
+        token is made. For a loopback sign-in it answers where to send the
+        browser: the tool's redirectUri with `error=access_denied` and the
+        tool's `state`.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Denied.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LoginAnswer" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404":
+          description: No such sign-in, or it expired a while ago (not_found).
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "409":
+          description: The sign-in was answered already (answered).
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "410":
+          description: The sign-in expired before anyone answered it (expired).
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "503": { $ref: "#/components/responses/Error" }
 components:
   responses:
     Error:
@@ -463,6 +664,56 @@ components:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
   schemas:
+    Login:
+      type: object
+      description: A command-line sign-in waiting for its person, as the approval page shows it.
+      required: [id, flow, client, sameAddress, created, expires, scopes, permissions, expiresInDays, maxLifetimeDays]
+      properties:
+        id: { type: string }
+        flow: { type: string, enum: [loopback, device], description: "loopback: the tool waits on this computer; device: on another machine, with a code." }
+        client:
+          type: object
+          description: The tool, as it names itself.
+          required: [name, host]
+          properties:
+            name: { type: string, examples: [kigumi] }
+            version: { type: string }
+            host: { type: string, description: "The machine it runs on.", examples: [laptop-7] }
+        from:
+          type: object
+          description: Where the tool started the sign-in from, as core saw it; absent when not known.
+          required: [ip]
+          properties:
+            ip: { type: string, examples: [192.0.2.7] }
+            userAgent: { type: string, maxLength: 256, description: "The tool, as it names itself; untrusted text.", examples: ["kigumi/1.4.0 (linux/amd64)"] }
+        yourIp: { type: string, description: "The address the caller asks from, as core saw it; absent when not known.", examples: [192.0.2.7] }
+        sameAddress:
+          type: boolean
+          description: >
+            Whether the sign-in came from the caller's own address: a hint
+            for the person, not a check, since a device sign-in from another
+            machine comes from another address.
+        created: { type: string, format: date-time }
+        expires: { type: string, format: date-time, description: "When the sign-in expires unless answered." }
+        scopes: { type: array, items: { type: string }, description: "What the token may call, as for createToken; empty for every plugin." }
+        permissions: { type: array, items: { type: string }, description: "The only permissions it may be allowed; empty for every permission." }
+        expiresInDays: { type: integer, minimum: 1, description: "How long the token lasts once made, as the tool asked; the person may shorten it." }
+        maxLifetimeDays: { type: integer, minimum: 1, description: "The longest the person may approve: expiresInDays, or less when the plugin's cliLogin.maxLifetimeDays has been lowered since." }
+        replaces:
+          type: object
+          description: >
+            The caller's token in force that approving ends, as it replaces
+            the token they signed the same tool in with on the same host
+            (in any case) before; the latest when there are several.
+          required: [id, name, created]
+          properties:
+            id: { type: string }
+            name: { type: string, examples: ["kigumi CLI on laptop-7"] }
+            created: { type: string, format: date-time }
+    LoginAnswer:
+      type: object
+      properties:
+        redirect: { type: string, description: "For a loopback sign-in: where to send the browser.", examples: ["http://127.0.0.1:49152/callback?code=...&state=..."] }
     Account:
       type: object
       description: A service account, as its catalog entity says.
@@ -521,13 +772,15 @@ components:
             at: { type: string, format: date-time }
             reason:
               type: string
-              enum: [revoked, leaked, expired, unused, removed]
+              enum: [revoked, leaked, expired, unused, removed, replaced, signed-out]
               description: >
                 revoked by its owner or an administrator (by), leaked
                 (reported by whoever held it, or revoked as leaked by a
                 user, by), expired, unused for
-                maxIdleDays, or its service account removed from the
-                catalog (for an hour).
+                maxIdleDays, its service account removed from the
+                catalog (for an hour), replaced by signing the same
+                command-line tool in again on the same machine, or
+                signed-out by its tool.
             by: { type: string, description: The user who revoked it, as leaked or not., examples: ["user:default/alice"] }
         createdBy:
           type: object
@@ -539,6 +792,18 @@ components:
             email: { type: string }
         scopes: { type: array, items: { type: string }, description: "The plugins it may read or write; empty for every plugin." }
         permissions: { type: array, items: { type: string }, description: "The only permissions it may be allowed; empty for every permission its owner has." }
+        client:
+          type: object
+          description: >
+            The command-line tool the token was made for, when it was made by
+            signing one in (cli-login.v1). Signing the same tool in again on
+            the same host replaces it.
+          required: [kind, host, flow]
+          properties:
+            kind: { type: string, enum: [cli] }
+            name: { type: string, examples: [kigumi] }
+            host: { type: string, examples: [laptop-7] }
+            flow: { type: string, enum: [loopback, device] }
         owner:
           type: object
           description: In lists of other users' tokens, and of a service account's.

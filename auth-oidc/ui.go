@@ -214,6 +214,11 @@ func (s *server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		// the provider in force; auth_time then says when they did.
 		q.Set("prompt", "login")
 		q.Set("max_age", "0")
+		// Core's hint of who it is, so the provider can fill their
+		// account in; the ID token still says who signed in.
+		if hint := r.URL.Query().Get("loginHint"); hint != "" {
+			q.Set("login_hint", hint)
+		}
 	}
 	authURL.RawQuery = q.Encode()
 	w.Header().Set("Cache-Control", "no-store")

@@ -21,6 +21,7 @@ const (
 	topicExpiring = "token-expiring"
 	topicRevoked  = "token-revoked"
 	topicLeaked   = "token-leaked"
+	topicCLI      = "cli-sign-in"
 
 	notifyPath = "/_kigumi/cap/notify.v1/notifications"
 	// expiryCheckEvery is how often tokens are checked for one that stops
@@ -48,6 +49,8 @@ var topics = []map[string]any{
 		"description": "An administrator or a teammate revoked an API token of yours, or of your team's service accounts"},
 	{"id": topicLeaked, "title": "API token reported leaked", "required": true,
 		"description": "An API token of yours, or of your team's service accounts, was reported leaked and revoked"},
+	{"id": topicCLI, "title": "Command-line tool signed in",
+		"description": "A command-line tool, such as kigumi login, was signed in as you and got an API token"},
 }
 
 // errNoNotify is notify.v1 not being installed: nothing to send to, and
@@ -232,6 +235,27 @@ func (s *server) notifyCreated(cfg *config, rec record) {
 	s.send(notice{owner: rec.Owner.Sub, topic: topicCreated, severity: "info", dedupeKey: "created-" + rec.ID,
 		title: "API token " + label(rec) + " made for" + strings.TrimPrefix(whose(rec), " of"),
 		body:  by + " made it. It expires on " + rec.Expires.Format("2 January 2006") + ". If nobody on your team expected it, revoke it."})
+}
+
+// notifyCLISignIn tells a person that a command-line tool was signed in as
+// them, from where, so a sign-in they did not make stands out. They
+// approved it themselves, but on a page that someone else may have sent
+// them to.
+func (s *server) notifyCLISignIn(cfg *config, rec record, from client) {
+	if !cfg.Notify.CLISignIn || rec.Client == nil {
+		return
+	}
+	where := "an unknown address"
+	if from.IP != "" {
+		where = from.IP
+	}
+	if from.UserAgent != "" {
+		where += " (" + from.UserAgent + ")"
+	}
+	s.send(notice{owner: rec.Owner.Sub, topic: topicCLI, severity: "info", dedupeKey: "cli-sign-in-" + rec.ID,
+		title: rec.Client.Name + " signed in on " + rec.Client.Host,
+		body: "The request came from " + where + ". Its token " + label(rec) + " expires on " + rec.Expires.Format("2 January 2006") +
+			". If you did not run it yourself, revoke the token on your API tokens page."})
 }
 
 // notifyEnded tells the owners of tokens that ended, one notification per

@@ -292,6 +292,14 @@ func TestReauthForm(t *testing.T) {
 			t.Errorf("reauth form lacks %s: %s", want, body)
 		}
 	}
+	// Core's hint fills the username in, and the password has the focus.
+	hinted := env.do("GET", "/auth/login?login=L1&reauth=1&loginHint=alice", "", nil).Body.String()
+	if !strings.Contains(hinted, `value="alice" autocomplete="username" required`) || !strings.Contains(hinted, `autocomplete="current-password" autofocus`) {
+		t.Errorf("hinted reauth form: %s", hinted)
+	}
+	if body := env.do("GET", "/auth/login?login=L1&loginHint=alice", "", nil).Body.String(); strings.Contains(body, `value="alice"`) {
+		t.Errorf("a plain sign-in took the hint: %s", body)
+	}
 	if body := env.do("GET", "/auth/login?login=L1", "", nil).Body.String(); strings.Contains(body, "reauth") {
 		t.Errorf("ordinary form says reauth: %s", body)
 	}

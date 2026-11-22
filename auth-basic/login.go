@@ -36,9 +36,9 @@ var loginTmpl = template.Must(template.New("login").Parse(`<!doctype html>
 {{if .Error}}<p class="k-error" role="alert">invalid username or password</p>{{end}}
 {{if .Unavailable}}<p class="k-error" role="alert">Sign-in is unavailable right now. Try again shortly.</p>{{end}}
 <label>Username
-<input id="username" name="username" value="{{.Username}}" autocomplete="username" autofocus required></label>
+<input id="username" name="username" value="{{.Username}}" autocomplete="username"{{if not .Username}} autofocus{{end}} required></label>
 <label>Password
-<input id="password" name="password" type="password" autocomplete="current-password" required></label>
+<input id="password" name="password" type="password" autocomplete="current-password"{{if .Username}} autofocus{{end}} required></label>
 <input type="hidden" name="login" value="{{.Login}}">
 {{if .Reauth}}<input type="hidden" name="reauth" value="1">{{end}}
 <button type="submit">{{if .Reauth}}Confirm{{else}}Sign in{{end}}</button>
@@ -128,7 +128,14 @@ func (s *server) handleLoginForm(w http.ResponseWriter, r *http.Request) {
 		s.startLogin(w, r, r.URL.Query().Get("next"))
 		return
 	}
-	s.renderLogin(w, r, http.StatusOK, loginView{Login: login, Reauth: r.URL.Query().Get("reauth") == "1"})
+	v := loginView{Login: login, Reauth: r.URL.Query().Get("reauth") == "1"}
+	if v.Reauth {
+		// Core's hint of who is proving again who they are: filled in, so
+		// they only type their password. Only a hint; the form checks
+		// whatever is sent.
+		v.Username = r.URL.Query().Get("loginHint")
+	}
+	s.renderLogin(w, r, http.StatusOK, v)
 }
 
 func (s *server) handleLoginSubmit(w http.ResponseWriter, r *http.Request) {

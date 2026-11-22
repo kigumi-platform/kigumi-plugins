@@ -36,7 +36,16 @@ const (
 	endExpired = "expired"
 	endUnused  = "unused"  // not used for maxIdleDays
 	endRemoved = "removed" // its service account left the catalog
+	// endReplaced is a command-line tool's token ended by signing the tool
+	// in again on the same machine (cli-login.v1), endSignedOut one ended
+	// by signing it out; both by its owner.
+	endReplaced  = "replaced"
+	endSignedOut = "signed-out"
 )
+
+// endReasons are every reason a token ends for, as the API and the pages
+// name them.
+var endReasons = []string{endRevoked, endLeaked, endExpired, endUnused, endRemoved, endReplaced, endSignedOut}
 
 // owner is the user a token acts as. Name and email, as they were when the
 // owner last used this plugin's pages, are for lists only: core gives a
@@ -72,9 +81,22 @@ type record struct {
 	Ended     time.Time `json:"ended,omitzero"`
 	EndReason string    `json:"endReason,omitempty"`
 	EndedBy   string    `json:"endedBy,omitempty"`
+	// Client is the command-line tool the token was made for by signing it
+	// in, when it was.
+	Client *tool `json:"client,omitempty"`
 	// Warned is the warning day (notify.expiryWarningDays) its owner was
 	// last told it stops within; 0 for none.
 	Warned int `json:"warned,omitempty"`
+}
+
+// tool is a command-line tool a token was made for by signing it in
+// (cli-login.v1): its kind (cli), its name, the machine it runs on and how
+// the person approved it (loopback or device).
+type tool struct {
+	Kind string `json:"kind"`
+	Name string `json:"name,omitempty"`
+	Host string `json:"host"`
+	Flow string `json:"flow"`
 }
 
 // client is where a request came from, as core reports it.
@@ -279,31 +301,61 @@ func (s *store) find(tok string) (record, bool) {
 }
 
 // create adds r for the token tok, hashed under the current key, unless
-// its owner has max tokens in force already.
-func (s *store) create(r *record, tok string, max int) error {
+// its owner has max tokens in force already. The owner's tokens in force
+// that replace selects (nil for none) end as replaced, by the owner, in the
+// same write, and do not count; create answers them as they were.
+func (s *store) create(r *record, tok string, max int, replace func(*record) bool) ([]record, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if len(s.keys) == 0 {
-		return errNoKey
+		return nil, errNoKey
 	}
 	r.Hash, r.Key = s.keys[0].sum(tok), s.keys[0].id
 	now := s.now()
 	n := 0
+	var old []*record
 	for _, o := range s.byID {
-		if _, ended := o.end(now, s.maxIdle); o.Owner.Sub == r.Owner.Sub && !ended {
-			n++
+		if _, ended := o.end(now, s.maxIdle); o.Owner.Sub != r.Owner.Sub || ended {
+			continue
 		}
+		if replace != nil && replace(o) {
+			old = append(old, o)
+			continue
+		}
+		n++
 	}
 	if n >= max {
-		return errTooMany
+		return nil, errTooMany
+	}
+	was := make([]record, len(old))
+	at := now.UTC().Truncate(time.Second)
+	for i, o := range old {
+		was[i] = *o
+		o.Ended, o.EndReason, o.EndedBy, o.LastFrom = at, endReplaced, r.Owner.Sub, client{}
 	}
 	s.byID[r.ID], s.byHash[r.Hash] = r, r
 	if err := s.save(); err != nil {
 		delete(s.byID, r.ID)
 		delete(s.byHash, r.Hash)
-		return err
+		for i, o := range old {
+			*o = was[i]
+		}
+		return nil, err
 	}
-	return nil
+	return was, nil
+}
+
+// inForce counts the tokens in force that match selects.
+func (s *store) inForce(match func(*record) bool) int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	n := 0
+	for _, r := range s.byID {
+		if _, ended := s.ended(r); !ended && match(r) {
+			n++
+		}
+	}
+	return n
 }
 
 // get answers the token id.

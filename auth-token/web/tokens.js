@@ -115,7 +115,8 @@ function lastUsed(it) {
 }
 
 // ENDINGS name why a token ended.
-const ENDINGS = { revoked: "Revoked", leaked: "Leaked", expired: "Expired", unused: "Unused", removed: "Account removed" };
+const ENDINGS = { revoked: "Revoked", leaked: "Leaked", expired: "Expired", unused: "Unused", removed: "Account removed",
+  replaced: "Replaced by a new sign-in", "signed-out": "Signed out" };
 
 // ended says how a token ended: why, when and who revoked it.
 function ended(it) {
@@ -212,7 +213,10 @@ function nameCell(it, reload) {
   // Who made it, when not its owner, as for a service account's token.
   const maker = it.createdBy && it.owner && it.createdBy.sub !== it.owner.sub
     ? el("span", { class: "k-muted" }, "Made by " + String(it.createdBy.name || it.createdBy.sub)) : null;
-  if (ALL || it.ended) return el("td", {}, el("div", { class: "name" }, name, badge), maker);
+  // The command-line tool it was made for, by signing it in.
+  const tool = it.client?.host
+    ? el("span", { class: "k-meta" }, "Signed in from the command line on " + String(it.client.host)) : null;
+  if (ALL || it.ended) return el("td", {}, el("div", { class: "name" }, name, badge), maker, tool);
   const cell = el("td", {});
   const edit = el("button", { type: "button", class: "edit",
     "aria-label": it.name ? "Rename " + it.name : "Name this token",
@@ -220,6 +224,7 @@ function nameCell(it, reload) {
   edit.addEventListener("click", () => rename(it, cell, reload));
   cell.append(el("div", { class: "name" }, name, edit, badge));
   if (maker) cell.append(maker);
+  if (tool) cell.append(tool);
   return cell;
 }
 
@@ -435,7 +440,7 @@ async function loadChoices() {
     if (!plugins.has(d.plugin) || d.group === "plugin") plugins.set(d.plugin, String(d.title || d.plugin));
   }
   const rows = [...plugins].sort((a, b) => a[1].localeCompare(b[1]));
-  rows.push(["core", "Kigumi", "Your sign-in sessions"], ["*", "Everything else", "Plugins not listed here, and any added later"]);
+  rows.push(["core", "Core API", "Your sign-in sessions"], ["*", "Everything else", "Plugins not listed here, and any added later"]);
   body.replaceChildren(...rows.map(([name, title, note]) => el("tr", {},
     el("td", {}, title, el("span", { class: "k-meta" }, note || name)),
     el("td", {}, el("select", { "data-plugin": name, "aria-label": "Access to " + title },
@@ -447,7 +452,7 @@ async function loadChoices() {
   if (perms?.length) {
     // A permission is grouped under the plugin that declares it, and needs
     // that plugin's row above (kigumi's own, core's) to be of use.
-    const titleOf = (plugin) => plugin === CORE_PLUGIN ? "Kigumi" : plugins.get(plugin) || String(plugin);
+    const titleOf = (plugin) => plugin === CORE_PLUGIN ? "Core API" : plugins.get(plugin) || String(plugin);
     const rowOf = (plugin) => plugin === CORE_PLUGIN ? "core" : plugins.has(plugin) ? String(plugin) : "*";
     const groups = new Map();
     for (const p of perms) {

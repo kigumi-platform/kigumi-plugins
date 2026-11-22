@@ -210,14 +210,20 @@ Pages may also use these, which are not nav icons, as `<svg><use href="/_kigumi/
 | Icon | Name | For |
 |---|---|---|
 | ![more](icons/more.svg) | `more` | More actions, a menu |
-| ![braces](icons/braces.svg) | `braces` | Code or data, such as JSON |
+| ![edit](icons/edit.svg) | `edit` | Edit |
 | ![copy](icons/copy.svg) | `copy` | Copy to the clipboard |
-| ![check](icons/check.svg) | `check` | Done, or copied |
 | ![download](icons/download.svg) | `download` | Download |
 | ![link](icons/link.svg) | `link` | A link |
 | ![external](icons/external.svg) | `external` | Opens outside, in a new tab |
-| ![edit](icons/edit.svg) | `edit` | Edit |
+| ![check](icons/check.svg) | `check` | Done, or copied |
+| ![x](icons/x.svg) | `x` | Close, deny or remove |
+| ![alert](icons/alert.svg) | `alert` | A warning |
 | ![star](icons/star.svg) | `star` | Star, or starred |
+| ![braces](icons/braces.svg) | `braces` | Code or data, such as JSON |
+| ![terminal](icons/terminal.svg) | `terminal` | A command line or command-line tool |
+| ![monitor](icons/monitor.svg) | `monitor` | A computer or device |
+| ![globe](icons/globe.svg) | `globe` | An address on the network, or the web |
+| ![clock](icons/clock.svg) | `clock` | When, or time left |
 
 The icons are [Lucide](https://lucide.dev)'s, under the ISC licence, in `web/LICENSE-icons`.
 <!-- /icons -->
