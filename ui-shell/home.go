@@ -46,7 +46,9 @@ type homeData struct {
 // page serves browser GET and HEAD requests. Core forwards the full request
 // path, so the home page is at the mount itself (prefix or prefix + "/");
 // <prefix>/login is the login chooser, <prefix>/sessions the signed-in
-// devices page and <prefix>/events the event hub's admin page; any other path is an HTML "Not found" page in the shell.
+// devices page, <prefix>/events the event hub's admin page and
+// <prefix>/status the plugins' status page; any other path is an HTML
+// "Not found" page in the shell.
 func (s *server) page(w http.ResponseWriter, r *http.Request) {
 	prefix := mountPrefix(r)
 	if r.URL.Path == prefix+"/login" {
@@ -59,6 +61,10 @@ func (s *server) page(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.URL.Path == prefix+"/events" {
 		s.renderEvents(w, r)
+		return
+	}
+	if r.URL.Path == prefix+"/status" {
+		s.renderStatus(w, r)
 		return
 	}
 	if r.URL.Path == prefix || r.URL.Path == prefix+"/" {

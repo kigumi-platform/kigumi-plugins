@@ -283,7 +283,28 @@ func TestEventsPage(t *testing.T) {
 	}
 	// The user menu links it for holders of core.events.watch.
 	menu := s.manifest()["ui"].(map[string]any)["menu"].([]map[string]any)
-	if len(menu) != 1 || menu[0]["path"] != "/events" || menu[0]["permission"] != "core.events.watch" || menu[0]["section"] != "admin" {
+	if len(menu) != 2 || menu[1]["path"] != "/events" || menu[1]["permission"] != "core.events.watch" || menu[1]["section"] != "admin" {
+		t.Errorf("menu %v", menu)
+	}
+}
+
+func TestStatusPage(t *testing.T) {
+	s := newTestServer(t)
+	rec := do(s, "GET", "/home/status", "", "X-Forwarded-Prefix", "/home")
+	if rec.Code != 200 || rec.Header().Get("Cache-Control") != "no-store" || rec.Header().Get("X-Frame-Options") != "DENY" {
+		t.Fatalf("status: %d %v", rec.Code, rec.Header())
+	}
+	body := rec.Body.String()
+	for _, want := range []string{"<title>Status · kigumi</title>", "<kigumi-shell>", `fetch("/_kigumi/status"`, "core.status.read"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("status page lacks %q", want)
+		}
+	}
+	if strings.Contains(body, "innerHTML") {
+		t.Error("status page uses innerHTML")
+	}
+	menu := s.manifest()["ui"].(map[string]any)["menu"].([]map[string]any)
+	if menu[0]["path"] != "/status" || menu[0]["permission"] != "core.status.read" || menu[0]["section"] != "admin" {
 		t.Errorf("menu %v", menu)
 	}
 }

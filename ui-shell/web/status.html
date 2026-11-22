@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Status · {{.Title}}</title>
+<link rel="stylesheet" href="/_kigumi/ui/kit.css">
+<script type="module" blocking="render" src="/_kigumi/ui/shell.js"></script>
+<style>
+  .lede { margin-top: -0.25rem; }
+  [hidden] { display: none !important; }
+  td time, td.num { white-space: nowrap; }
+  td.num { text-align: right; font-variant-numeric: tabular-nums; }
+  .conds { display: flex; flex-wrap: wrap; gap: 0.25rem; }
+  td .k-meta { display: block; margin-top: 0.25rem; }
+</style>
+</head>
+<body>
+<kigumi-shell>
+  <div class="k-title">
+    <h1>Status</h1>
+    <button type="button" class="secondary k-small" id="refresh" hidden>Refresh</button>
+  </div>
+  <p class="k-muted lede">Every plugin as core's health monitor sees it, every 2 seconds: whether it takes traffic, what it reports about itself, its restarts and its circuit breaker.</p>
+  <p class="k-muted" id="status" role="status">Loading…</p>
+
+  <div id="page" hidden>
+    <p id="summary"></p>
+    <table id="plugins" class="k-middle">
+      <thead><tr><th>Plugin</th><th>Status</th><th>Since</th><th>Conditions</th><th class="num">Restarts</th><th>Breaker</th></tr></thead>
+      <tbody></tbody>
+    </table>
+    <p class="k-muted k-meta">A plugin answering its health check with anything but 200 is unhealthy: core stops sending it traffic until it is ready, without restarting it. One that stops answering at all for three checks in a row is restarted; those restarts count as unresponsive. A breaker opens after five failed calls in a row, and core then answers for the plugin at once, until a trial call succeeds.</p>
+  </div>
+  <script type="module">
+    await customElements.whenDefined("kigumi-shell");
+    const $ = (id) => document.getElementById(id);
+
+    function el(tag, attrs = {}, ...kids) {
+      const n = document.createElement(tag);
+      for (const [k, v] of Object.entries(attrs)) {
+        if (v == null) continue;
+        n.setAttribute(k, v);
+      }
+      n.append(...kids.filter((k) => k != null));
+      return n;
+    }
+    const muted = (text) => el("span", { class: "k-muted" }, text);
+
+    const dtf = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "medium" });
+    const rtf = new Intl.RelativeTimeFormat(undefined, { numeric: "auto" });
+    function ago(iso) {
+      const d = new Date(iso);
+      if (!iso || isNaN(d)) return muted("Unknown");
+      const s = Math.round((d - Date.now()) / 1000);
+      const [n, unit] = Math.abs(s) < 60 ? [s, "second"] : Math.abs(s) < 3600 ? [Math.round(s / 60), "minute"] : Math.abs(s) < 172800 ? [Math.round(s / 3600), "hour"] : [Math.round(s / 86400), "day"];
+      return el("time", { datetime: d.toISOString(), title: dtf.format(d) }, rtf.format(n, unit));
+    }
+
+    const tones = { ready: "ok", degraded: "warning", starting: "info", unhealthy: "danger", stopped: "danger" };
+    const labels = { ready: "Ready", degraded: "Degraded", starting: "Starting", unhealthy: "Unhealthy", stopped: "Stopped" };
+    function badge(text, tone, title) {
+      return el("span", { class: "k-badge" + (tone ? " k-tone-" + tone : ""), title }, text);
+    }
+
+    function conditions(p) {
+      const list = Array.isArray(p.conditions) ? p.conditions : [];
+      if (!list.length) return p.message && p.status !== "ready" ? el("span", {}, String(p.message)) : muted("None reported");
+      const box = el("div", { class: "conds" }, ...list.map((c) => badge(
+        String(c.type) + (c.reason ? ": " + c.reason : ""),
+        c.status === "True" ? "ok" : c.status === "False" ? "warning" : null,
+        [String(c.type) + " is " + c.status, c.message].filter(Boolean).join(". "))));
+      if (p.message && p.status !== "ready") return el("div", {}, box, el("span", { class: "k-muted k-meta" }, String(p.message)));
+      return box;
+    }
+
+    function breaker(b) {
+      if (!b) return muted("Unknown");
+      const load = (b.inFlight || b.streams) ? el("span", { class: "k-muted k-meta" }, b.inFlight + " in flight, " + b.streams + " streams") : null;
+      if (b.state === "open") return el("div", {}, badge("Open", "danger", b.failures + " failures in a row"), el("span", { class: "k-muted k-meta" }, "Retrying ", ago(b.until)), load);
+      if (b.state === "half-open") return el("div", {}, badge("Trying again", "warning"), load);
+      const trips = b.trips ? el("span", { class: "k-muted k-meta" }, "Opened " + b.trips + (b.trips === 1 ? " time" : " times")) : null;
+      return el("div", {}, badge("Closed", b.failures ? "warning" : null, b.failures ? b.failures + " failures in a row" : "Calls go through"), trips, load);
+    }
+
+    function restarts(p) {
+      if (!p.restarts) return "0";
+      const why = p.lastRestartReason === "LivenessFailed" ? "it stopped answering" : "it exited";
+      return el("span", { title: "Last " + (p.lastRestart ? dtf.format(new Date(p.lastRestart)) : "") + ", as " + why },
+        String(p.restarts), p.livenessRestarts ? el("span", { class: "k-muted k-meta" }, p.livenessRestarts + " unresponsive") : null);
+    }
+
+    async function load() {
+      let res, body = null;
+      try {
+        res = await fetch("/_kigumi/status", { headers: { Accept: "application/json" }, credentials: "same-origin" });
+        body = await res.json();
+      } catch {}
+      const status = $("status");
+      if (!res || res.status !== 200) {
+        if (res?.status === 401) status.textContent = "Sign in to see the status.";
+        else if (res?.status === 403) status.textContent = "Seeing the status needs the core.status.read permission.";
+        else status.textContent = "Core did not answer" + (res ? " (HTTP " + res.status + ")" : "") + ". Try again shortly.";
+        status.hidden = false;
+        return false;
+      }
+      const items = Array.isArray(body?.items) ? body.items : [];
+      $("plugins").tBodies[0].replaceChildren(...items.map((p) => el("tr", {},
+        el("td", {}, el("strong", {}, String(p.name)), el("span", { class: "k-muted k-meta" }, String(p.version || ""))),
+        el("td", {}, badge(labels[p.status] || String(p.status), tones[p.status])),
+        el("td", {}, ago(p.since)),
+        el("td", {}, conditions(p)),
+        el("td", { class: "num" }, restarts(p)),
+        el("td", {}, breaker(p.breaker)))));
+      const down = items.filter((p) => p.status !== "ready");
+      $("summary").replaceChildren(down.length
+        ? badge(down.length + " of " + items.length + " plugins need attention", "warning")
+        : badge("All " + items.length + " plugins ready", "ok"));
+      status.hidden = true;
+      $("page").hidden = false;
+      $("refresh").hidden = false;
+      return true;
+    }
+
+    $("refresh").addEventListener("click", load);
+    if (await load()) setInterval(() => { if (document.visibilityState === "visible") load(); }, 5000);
+  </script>
+</kigumi-shell>
+</body>
+</html>

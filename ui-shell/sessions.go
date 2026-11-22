@@ -18,6 +18,11 @@ var eventsHTML string
 
 var eventsTmpl = template.Must(template.New("events").Parse(eventsHTML))
 
+//go:embed web/status.html
+var statusHTML string
+
+var statusTmpl = template.Must(template.New("status").Parse(statusHTML))
+
 // renderSessions serves the signed-in devices page at <mount>/sessions: the
 // user's sessions from core's /_kigumi/sessions, each with a sign-out, and
 // for users who may manage sessions, another user's. /_kigumi/me links it
@@ -32,6 +37,14 @@ func (s *server) renderSessions(w http.ResponseWriter, r *http.Request) {
 // /_kigumi/events endpoints, which check the permission again.
 func (s *server) renderEvents(w http.ResponseWriter, r *http.Request) {
 	s.renderAdmin(w, r, eventsTmpl, "events")
+}
+
+// renderStatus serves the status page at <mount>/status, for users with
+// core.status.read, whom the user menu links it for: every plugin's
+// status, conditions, restarts and circuit breaker from core's
+// /_kigumi/status, which checks the permission again.
+func (s *server) renderStatus(w http.ResponseWriter, r *http.Request) {
+	s.renderAdmin(w, r, statusTmpl, "status")
 }
 
 // renderAdmin serves a page of core's data the browser fetches itself.

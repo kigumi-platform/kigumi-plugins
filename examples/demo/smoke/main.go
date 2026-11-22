@@ -18,9 +18,13 @@ import (
 	"net/http/cookiejar"
 	"net/url"
 	"os"
+	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
+	"strconv"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -55,6 +59,7 @@ func main() {
 	apiTokens(alice, bob, guest)
 	cliLogin(bob)
 	violations(anon)
+	selfHealing(alice, bob)
 	logout(alice)
 
 	if len(failures) > 0 {
@@ -256,7 +261,7 @@ func apiTokens(alice, bob, guest *user) {
 	if want := "account:/notifications/,account:/tokens/,account:/tokens/accounts"; menu(bob) != want {
 		fail(bob, http.MethodGet, "/_kigumi/me", "menu "+menu(bob)+", want "+want)
 	}
-	if want := "account:/notifications/,account:/tokens/,account:/tokens/accounts,admin:/notifications/admin/deliveries,admin:/tokens/all,admin:/home/events"; menu(alice) != want {
+	if want := "account:/notifications/,account:/tokens/,account:/tokens/accounts,admin:/notifications/admin/deliveries,admin:/tokens/all,admin:/home/status,admin:/home/events"; menu(alice) != want {
 		fail(alice, http.MethodGet, "/_kigumi/me", "menu "+menu(alice)+", want "+want)
 	}
 	// The event hub: alice, an admin, sees every event type and who
@@ -425,6 +430,91 @@ func apiTokens(alice, bob, guest *user) {
 	guest.get("/api/docs/docs", http.StatusUnauthorized)
 	guest.bearer = ""
 	guest.get("/api/docs/docs")
+}
+
+// pluginStatus is a plugin's line in core's /_kigumi/status.
+type pluginStatus struct {
+	Name, Status     string
+	Restarts         int
+	LivenessRestarts int
+	Breaker          struct{ State string }
+}
+
+func statusOf(u *user, name string) (pluginStatus, bool) {
+	var out struct{ Items []pluginStatus }
+	if !u.getJSON("/_kigumi/status", &out) {
+		return pluginStatus{}, false
+	}
+	for _, p := range out.Items {
+		if p.Name == name {
+			return p, true
+		}
+	}
+	return pluginStatus{}, false
+}
+
+// pidOf finds the pid of the running plugin binary named name.
+func pidOf(name string) int {
+	dirs, _ := os.ReadDir("/proc")
+	for _, d := range dirs {
+		pid, err := strconv.Atoi(d.Name())
+		if err != nil {
+			continue
+		}
+		if exe, err := os.Readlink("/proc/" + d.Name() + "/exe"); err == nil && filepath.Base(exe) == name {
+			return pid
+		}
+	}
+	return 0
+}
+
+// selfHealing breaks a plugin twice, as chaos: a crash (SIGKILL), which
+// its supervisor restarts, and a hang (SIGSTOP), which core's liveness
+// check sees after three polls and ends, so the supervisor restarts it
+// too. Each time the plugin comes back ready, with the restart counted.
+// alice holds core.status.read; bob does not.
+func selfHealing(alice, bob *user) {
+	const victim = "diagram-d2"
+	bob.get("/_kigumi/status", http.StatusForbidden)
+	before, ok := statusOf(alice, victim)
+	if !ok || before.Status != "ready" || before.Breaker.State != "closed" {
+		fail(alice, http.MethodGet, "/_kigumi/status", fmt.Sprintf("%s: %+v before", victim, before))
+		return
+	}
+	if runtime.GOOS != "linux" {
+		return
+	}
+	waitFor := func(what string, cond func(pluginStatus) bool) bool {
+		deadline := time.Now().Add(40 * time.Second)
+		for time.Now().Before(deadline) {
+			if p, ok := statusOf(alice, victim); ok && cond(p) {
+				return true
+			}
+			time.Sleep(500 * time.Millisecond)
+		}
+		p, _ := statusOf(alice, victim)
+		fail(alice, http.MethodGet, "/_kigumi/status", fmt.Sprintf("%s: not %s in time: %+v", victim, what, p))
+		return false
+	}
+	pid := pidOf(victim)
+	if pid == 0 {
+		fail(alice, "", "", "no "+victim+" process to break")
+		return
+	}
+	syscall.Kill(pid, syscall.SIGKILL)
+	if !waitFor("restarted after a crash", func(p pluginStatus) bool {
+		return p.Status == "ready" && p.Restarts == before.Restarts+1 && p.LivenessRestarts == before.LivenessRestarts
+	}) {
+		return
+	}
+	if pid = pidOf(victim); pid == 0 {
+		fail(alice, "", "", "no "+victim+" process after its restart")
+		return
+	}
+	syscall.Kill(pid, syscall.SIGSTOP)
+	waitFor("restarted after it hung", func(p pluginStatus) bool {
+		return p.Status == "ready" && p.Restarts == before.Restarts+2 && p.LivenessRestarts == before.LivenessRestarts+1
+	})
 }
 
 func logout(u *user) {

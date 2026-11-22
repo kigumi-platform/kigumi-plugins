@@ -5,7 +5,7 @@ optional: the plugin protocol is plain HTTP, and every SDK only wraps it.
 
 | Directory | Module | Packages |
 |---|---|---|
-| [`go/`](go) | `kigumi.sadman.xyz/kigumi-plugins/sdk/go` | `authz`: ask `permission.v1` whether the user may do something, batched and fail-closed; no provider means permissions are off. `logs`: log the way core reads it. `editurl`: edit link patterns for sources. `entitymatch`: the entity selector of `kigumi/spec/catalog` (selector.yml), as a type: match, check and read it from a query string. `entitytemplate`: field templates such as `{namespace}/{name}` or `{name|slug}`, filled in from an entity. `catalog`: list catalog.v1 entities and cache them, knowing whether the catalog had read every source, and read one for a permission check about a person. `identity`: check the X-Kigumi-Identity token of a request made for a person. `celx`: the CEL functions kigumi's expressions share, `ref` and `tier`. `glob`: the patterns kigumi's selectors take, `*` for any run of characters. `picker`: write a `picker.v1` provider: the types of its answers, its limits, the reading of its requests and its error answers, tied to the contract. `workflowfields`: a Workflow's entity fields, read and resolved as workflow.v1 says, for workflow engines. `workflowruns`: what workflow engines share when they show and act on runs: workflow.v1's statuses and actions, the permission each action needs, the context of a permission check on a run, and log pages. `events`: publish events through core's event hub without blocking the change, queued, batched and retried in order |
+| [`go/`](go) | `kigumi.sadman.xyz/kigumi-plugins/sdk/go` | `authz`: ask `permission.v1` whether the user may do something, batched and fail-closed; no provider means permissions are off. `logs`: log the way core reads it. `editurl`: edit link patterns for sources. `entitymatch`: the entity selector of `kigumi/spec/catalog` (selector.yml), as a type: match, check and read it from a query string. `entitytemplate`: field templates such as `{namespace}/{name}` or `{name|slug}`, filled in from an entity. `catalog`: list catalog.v1 entities and cache them, knowing whether the catalog had read every source, and read one for a permission check about a person. `identity`: check the X-Kigumi-Identity token of a request made for a person. `celx`: the CEL functions kigumi's expressions share, `ref` and `tier`. `glob`: the patterns kigumi's selectors take, `*` for any run of characters. `picker`: write a `picker.v1` provider: the types of its answers, its limits, the reading of its requests and its error answers, tied to the contract. `workflowfields`: a Workflow's entity fields, read and resolved as workflow.v1 says, for workflow engines. `workflowruns`: what workflow engines share when they show and act on runs: workflow.v1's statuses and actions, the permission each action needs, the context of a permission check on a run, and log pages. `events`: publish events through core's event hub without blocking the change, queued, batched and retried in order, and watch them with an `Informer` that lists then watches, relisting when its version is gone and resyncing. `controller`: reconcile by key, idempotently, from a rate-limited work queue that never hands one key to two workers and backs off a failing key |
 
 The plugins in this repository use the Go SDK through a `replace` directive in
 their `go.mod`:
@@ -77,6 +77,41 @@ go pub.Run(ctx) // sends what is queued for a moment more once ctx ends
 // after saving:
 pub.Publish(events.Event{Type: "notifications.inbox.changed.v1", Subject: user, To: []string{user}})
 ```
+
+Watch the types your manifest subscribes to (`events.subscribes`) with an `Informer`, as Kubernetes' informers do: it takes the hub's head, calls `List` to read the owner's state, then watches from the head, moving its version on with each event and bookmark. After a disconnect it watches again from the last version, backing off from 500 ms to 30 s; when that version is gone (`410`, a core restart) it lists again; and it calls `List` every `Resync` (10 minutes ±10%, negative for never) while the watch stays open, so a missed event heals by itself. `401` and `403` (the plugin not registered yet, a manifest without the subscription) are tried again, a `403` logged as an error once. `OnEvent` gets each `events.Received` (a CloudEvent with its `ResourceVersion`) and must return quickly: enqueue a key. `HasSynced` is true once `List` has succeeded, `Live` while a stream is open. Give `HTTP` a client without a `Timeout`: a stream lasts minutes.
+
+An event is a hint and the owner's state the truth, so pair the informer with a `controller` that reconciles by key:
+
+```go
+ctl := controller.New("greetings", func(ctx context.Context, key string) (controller.Result, error) {
+	g, err := owner.Get(ctx, key) // the current state, not what the event said
+	if errors.Is(err, errNotFound) {
+		return controller.Result{}, forget(ctx, key)
+	}
+	if err != nil {
+		return controller.Result{}, err // retried with backoff
+	}
+	return controller.Result{}, apply(ctx, key, g)
+}, controller.Options{Workers: 4})
+
+inf := events.NewInformer(os.Getenv("KIGUMI_CORE"), os.Getenv("KIGUMI_TOKEN"), events.InformerOptions{
+	Types: []string{"hello.greeting.*"},
+	List: func(ctx context.Context) error {
+		keys, err := owner.Keys(ctx)
+		ctl.Enqueue(keys...)
+		return err
+	},
+	OnEvent: func(ev events.Received) { ctl.Enqueue(ev.Subject) },
+})
+go inf.Run(ctx)
+go ctl.Run(ctx)
+```
+
+## `controller`
+
+A controller reconciles by key, as Kubernetes' controllers do: the `Reconciler` reads the desired and the actual state for a key now and makes them meet, so it must be idempotent and must not rely on the event that queued the key, which may be late, repeated or missing (the informer's resync queues every key again). An error or a panic (recovered, logged with the key) retries the key after a backoff from 100 ms doubling to 5 minutes, ±10% (`BaseBackoff`, `MaxBackoff`); a success forgets its backoff, and `Result.RequeueAfter` reconciles it again later. `Run` runs `Workers` workers until its context ends, then waits for the reconciles in flight. `Stats` counts reconciles, errors and panics, with the last error, for health conditions and metrics.
+
+`Queue` is the work queue beneath, with client-go's semantics: a key added while it waits waits once, a key added while a worker has it (between `Get` and `Done`) is queued again after `Done`, so two workers never hold one key; `AddRateLimited` adds it after its backoff, `Forget` resets that, `AddAfter` adds it later and `ShutDown` makes `Get` answer shutdown.
 
 ## `editurl`
 
