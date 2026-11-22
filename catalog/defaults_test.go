@@ -666,6 +666,104 @@ func TestDefaultsRuleOnlyCheck(t *testing.T) {
 	}
 }
 
+// TestDefaultsCheckEffects checks that a check of rules says what they
+// would change of the fields filled in on the catalog's other entities, by
+// rule: fields filled that are not now, filled with another value, and no
+// longer filled, at the rule's file and line when the files hold it; that
+// a check of no rule says nothing of it, nor one a provider could not
+// answer; and that only entities the caller may read count.
+func TestDefaultsCheckEffects(t *testing.T) {
+	const newRule = "defaultrule.defaults.kigumi:kigumi-system/new"
+	const overRule = "defaultrule.defaults.kigumi:kigumi-system/over"
+	fill := func(mode string, e map[string]any, in []map[string]any) []map[string]any {
+		out := envFill(mode, e, in)
+		for _, i := range in {
+			switch sentRefOf(i) {
+			case newRule:
+				out = append(out, map[string]any{"path": []string{"metadata", "labels", "tier"}, "value": "gold", "rule": newRule})
+			case overRule: // first, so it wins env
+				out = append([]map[string]any{{"path": []string{"metadata", "labels", "env"}, "value": "dev", "rule": overRule}}, out...)
+			}
+		}
+		return out
+	}
+	s, f := authzServer(t, defaultsFixture, defaultsConfig(t))
+	c := coreOf(s)
+	c.setDefaulter("defs", &testDefaulter{kinds: []string{"defaultrule.defaults.kigumi"}, fill: fill})
+	applyAndWait(t, s, "{"+strings.TrimPrefix(defaultsConfig(t), ",")+"}")
+	eventually(t, "env filled", func() bool {
+		return dig(entityJSON(t, s, "component/default/c1"), "metadata", "labels", "env") == "dev"
+	})
+	check := func(user bool, files string) map[string]any {
+		t.Helper()
+		body, _ := json.Marshal(map[string]any{"files": []map[string]string{{"name": "rules.yaml", "content": files}}})
+		hdr := []string{}
+		if user {
+			hdr = []string{userHdr, "tok.en.sig"}
+		}
+		rec := call(s, "POST", "/_kigumi/cap/catalog.v1/check", string(body), testToken, hdr...)
+		var m map[string]any
+		if err := json.Unmarshal(rec.Body.Bytes(), &m); err != nil || rec.Code != 200 {
+			t.Fatalf("check: %d %s", rec.Code, rec.Body)
+		}
+		return m
+	}
+	effects := func(m map[string]any) string { // in checkEffect's field order
+		b, _ := json.Marshal(m["defaults"])
+		var es []checkEffect
+		json.Unmarshal(b, &es)
+		b, _ = json.Marshal(es)
+		return string(b)
+	}
+	const env = "apiVersion: defaults.kigumi/v1\nkind: DefaultRule\nmetadata: {name: env, namespace: kigumi-system}\n"
+	const added = "---\napiVersion: defaults.kigumi/v1\nkind: DefaultRule\nmetadata: {name: new, namespace: kigumi-system}\nspec: {}\n"
+
+	// c1 and the group have env dev from the rule; c2 its own.
+	got := effects(check(false, env+"spec: {env: prod}\n"+added))
+	want := `[{"rule":"` + envRule + `","plugin":"defs","file":"rules.yaml","line":1,"entities":2,"filled":0,"changed":2,"unfilled":0,"examples":["component:default/c1","group:default/dev"]},` +
+		`{"rule":"` + newRule + `","plugin":"defs","file":"rules.yaml","line":6,"entities":3,"filled":3,"changed":0,"unfilled":0,"examples":["component:default/c1","component:default/c2","group:default/dev"]}]`
+	if got != want {
+		t.Errorf("changed and added:\n got %s\nwant %s", got, want)
+	}
+	// A null value is refused, so the rule no longer fills env.
+	got = effects(check(false, env+"spec: {}\n"))
+	want = `[{"rule":"` + envRule + `","plugin":"defs","file":"rules.yaml","line":1,"entities":2,"filled":0,"changed":0,"unfilled":2,"examples":["component:default/c1","group:default/dev"]}]`
+	if got != want {
+		t.Errorf("unfilled:\n got %s\nwant %s", got, want)
+	}
+	// A rule filling env first takes it from the env rule, with the same value.
+	got = effects(check(false, "apiVersion: defaults.kigumi/v1\nkind: DefaultRule\nmetadata: {name: over, namespace: kigumi-system}\nspec: {}\n"))
+	want = `[{"rule":"` + envRule + `","plugin":"defs","entities":2,"filled":0,"changed":0,"unfilled":2,"examples":["component:default/c1","group:default/dev"]},` +
+		`{"rule":"` + overRule + `","plugin":"defs","file":"rules.yaml","line":1,"entities":2,"filled":2,"changed":0,"unfilled":0,"examples":["component:default/c1","group:default/dev"]}]`
+	if got != want {
+		t.Errorf("taken over:\n got %s\nwant %s", got, want)
+	}
+	if got := effects(check(false, env+"spec: {env: dev}\n")); got != "[]" {
+		t.Errorf("unchanged rule: %s", got)
+	}
+	if m := check(false, "apiVersion: kigumi/v1\nkind: Component\nmetadata: {name: c3}\nspec: {type: service}\n"); m["defaults"] != nil {
+		t.Errorf("no rule in the files: %v", m["defaults"])
+	}
+
+	// Only what the caller may read.
+	f.mu.Lock()
+	f.deny = denyRefs("group:default/dev")
+	f.mu.Unlock()
+	got = effects(check(true, env+"spec: {env: prod}\n"))
+	want = `[{"rule":"` + envRule + `","plugin":"defs","file":"rules.yaml","line":1,"entities":1,"filled":0,"changed":1,"unfilled":0,"examples":["component:default/c1"]}]`
+	if got != want {
+		t.Errorf("readable only:\n got %s\nwant %s", got, want)
+	}
+
+	// A provider that cannot answer leaves what would change unknown.
+	c.mu.Lock()
+	c.defaulters["defs"].status = 500
+	c.mu.Unlock()
+	if m := check(false, env+"spec: {env: prod}\n"); m["defaults"] != nil {
+		t.Errorf("provider down: %v", m["defaults"])
+	}
+}
+
 // TestDefaultsRuleRedacted checks that a fill's rule the user may not read
 // is left out of the entity answer, like a relation to it.
 func TestDefaultsRuleRedacted(t *testing.T) {

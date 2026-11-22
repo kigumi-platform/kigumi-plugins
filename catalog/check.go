@@ -279,5 +279,34 @@ func (s *server) handleCheck(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"entities": out, "problems": problems})
+	answer := map[string]any{"entities": out, "problems": problems}
+	// What the files change of the fields filled in on the catalog's other
+	// entities, such as a changed rule's, when the files hold a provider's
+	// inputs and every provider answered: of a provider not asked, what
+	// would change is unknown. Only entities the caller may read count.
+	if d.others != nil && !d.failed {
+		show := func(*Entity) bool { return true }
+		if id := callerIdentity(r); id != "" {
+			var ents []*Entity
+			for ref := range d.others {
+				if e := x.get(ref); e != nil {
+					ents = append(ents, e)
+				}
+			}
+			rs, err := s.readable(r.Context(), id, x, ents, "")
+			if err != nil {
+				permissionUnavailable(w)
+				return
+			}
+			show = rs.can
+		}
+		effects := defaultsEffects(x, d.others, show)
+		for i, c := range effects {
+			if d, ok := at[c.Rule]; ok && c.Rule != "" {
+				effects[i].File, effects[i].Line = d.file, d.line
+			}
+		}
+		answer["defaults"] = effects
+	}
+	writeJSON(w, http.StatusOK, answer)
 }

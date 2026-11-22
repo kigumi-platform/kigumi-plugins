@@ -47,6 +47,7 @@ func main() {
 	discoverField(bob)
 	validationRules(alice)
 	entityDefaults(alice)
+	defaultsCheck(alice)
 	guestOnly(guest)
 	sessions(alice, bob, guest)
 	apiTokens(alice, bob, guest)
@@ -1032,6 +1033,45 @@ func entityDefaults(u *user) {
 		}
 		time.Sleep(2 * time.Second)
 	}
+}
+
+// defaultsCheck checks a change to the team-label rule, as a pipeline
+// would before merging it: the check says what the rule would change of
+// the team labels it fills in on the catalog's entities.
+func defaultsCheck(u *user) {
+	const path = "/api/_cap/catalog.v1/check"
+	const rule = "defaultrule.defaults.kigumi:kigumi-system/team-label"
+	changed := `apiVersion: defaults.kigumi/v1
+kind: DefaultRule
+metadata: {name: team-label, namespace: kigumi-system}
+spec:
+  owner: admins
+  match: {kinds: [component, resource, api]}
+  set:
+    metadata:
+      labels:
+        team: 'team-{spec.owner|name}'
+`
+	b := u.postJSON(path, map[string]any{"files": []map[string]string{{"name": "defaults.yaml", "content": changed}}})
+	if b == nil {
+		return
+	}
+	var got struct {
+		Defaults []struct {
+			Rule, Plugin, File      string
+			Line, Entities, Changed int
+		} `json:"defaults"`
+	}
+	if err := json.Unmarshal(b, &got); err != nil {
+		fail(u, http.MethodPost, path, "answer: "+err.Error())
+		return
+	}
+	for _, d := range got.Defaults {
+		if d.Rule == rule && d.Plugin == "catalog-defaults" && d.File == "defaults.yaml" && d.Line == 1 && d.Entities > 0 && d.Changed == d.Entities {
+			return
+		}
+	}
+	fail(u, http.MethodPost, path, fmt.Sprintf("no team-label change in the check's defaults: %s", b))
 }
 
 // discoverField asks, as bob, for ledger, which he may only find: Request

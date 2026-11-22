@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -179,6 +180,11 @@ type defaulted struct {
 	Problems []Problem                `json:"problems"` // the catalog's own: a provider that cannot be listed or asked
 	complete bool                     // every provider listed has answered once since start
 	soon     bool                     // one is starting: load again soon
+	// A check's only: the fills for the catalog's entities the files do
+	// not hold, by ref, when the files hold a provider's input kinds (nil
+	// otherwise), and whether a provider could not be asked.
+	others map[string][]pendingFill
+	failed bool
 }
 
 // fingerprint tells two answers apart, so a load whose answers are the same
@@ -433,12 +439,14 @@ func defaultsBase(name string) string {
 // fill in of written, the entities of the files catalog.v1 check reads, as
 // written, with its inputs the catalog's merged with the files' (a file's in
 // place of the catalog's of the same ref), so a pipeline sees what a new or
-// changed rule does before it merges. When the files hold entities of a
+// changed rule does before it merges. When the files hold entities of any
 // provider's input kinds, such as its rules, the catalog's other entities
-// go too, so the provider can say what is wrong with those rules even when
-// no file holds an entity they fill; only the files' entities are filled
-// in. Nothing is kept, and a provider that cannot be asked, starting or
-// not, is an error: what it would fill in is unknown.
+// go to every provider too: a provider can say what is wrong with those
+// rules even when no file holds an entity they fill, and what all of them
+// answer for the others, as which provider fills a field first decides,
+// tells what the files change of them (others). Only the files' entities
+// are filled in. Nothing is kept, and a provider that cannot be asked,
+// starting or not, is an error: what it would fill in is unknown.
 func (s *server) checkDefaults(ctx context.Context, x *index, written []*Entity) *defaulted {
 	d := &defaulted{Fills: map[string][]pendingFill{}}
 	if len(written) == 0 {
@@ -447,6 +455,7 @@ func (s *server) checkDefaults(ctx context.Context, x *index, written []*Entity)
 	provs, err := s.listProviders(ctx, defaultsCapability)
 	if err != nil {
 		d.Problems = append(d.Problems, loadError("", 0, "cannot list entity-defaults providers: "+err.Error(), ""))
+		d.failed = true
 		return d
 	}
 	byRef := map[string]*Entity{}
@@ -471,15 +480,44 @@ func (s *server) checkDefaults(ctx context.Context, x *index, written []*Entity)
 	for _, e := range byRef {
 		pool = append(pool, e)
 	}
-	for _, v := range provs {
-		got, said, err := s.checkProvider(ctx, v.Name, written, ents, others, pool, x.global)
+	kinds := make([][]string, len(provs))
+	for i, v := range provs {
+		k, err := s.defaultsInputs(ctx, v.Name)
 		if err != nil {
 			d.Problems = append(d.Problems, loadError("", 0, "entity-defaults provider "+v.Name+" unavailable: "+err.Error(), ""))
+			d.failed = true
 			continue
 		}
-		for _, e := range ents {
-			for _, f := range got[sentRef(e)].set {
-				d.Fills[sentRef(e)] = append(d.Fills[sentRef(e)], pendingFill{f.Path, f.Value, f.Rule, v.Name, false})
+		kinds[i] = k
+		if slices.ContainsFunc(written, func(e *Entity) bool { return slices.Contains(k, e.KindRef()) }) {
+			d.others = map[string][]pendingFill{}
+		}
+	}
+	send := ents
+	if d.others != nil {
+		send = append(slices.Clip(ents), others...)
+		for _, e := range others {
+			d.others[sentRef(e)] = nil
+		}
+	}
+	for i, v := range provs {
+		if kinds[i] == nil {
+			continue
+		}
+		got, said, err := s.checkProvider(ctx, v.Name, kinds[i], send, pool, x.global)
+		if err != nil {
+			d.Problems = append(d.Problems, loadError("", 0, "entity-defaults provider "+v.Name+" unavailable: "+err.Error(), ""))
+			d.failed = true
+			continue
+		}
+		for _, e := range send {
+			ref := sentRef(e)
+			to := d.Fills
+			if !inFiles[ref] {
+				to = d.others
+			}
+			for _, f := range got[ref].set {
+				to[ref] = append(to[ref], pendingFill{f.Path, f.Value, f.Rule, v.Name, false})
 			}
 		}
 		for _, pr := range said {
@@ -490,19 +528,10 @@ func (s *server) checkDefaults(ctx context.Context, x *index, written []*Entity)
 	return d
 }
 
-// checkProvider asks provider name, in mode check, for the fills of ents,
-// with its inputs taken from pool, and of others too when written holds an
-// entity of its input kinds. It answers the fills by ref and every problem
-// it says.
-func (s *server) checkProvider(ctx context.Context, name string, written []*Entity, ents, others []sentEntity, pool []*Entity, global []string) (map[string]cachedAnswer, []defaultsProblem, error) {
-	kinds, err := s.defaultsInputs(ctx, name)
-	if err != nil {
-		return nil, nil, err
-	}
-	send := ents
-	if slices.ContainsFunc(written, func(e *Entity) bool { return slices.Contains(kinds, e.KindRef()) }) {
-		send = append(slices.Clip(ents), others...)
-	}
+// checkProvider asks provider name, whose inputs are kinds, in mode check,
+// for the fills of send, with its inputs taken from pool. It answers the
+// fills by ref and every problem it says.
+func (s *server) checkProvider(ctx context.Context, name string, kinds []string, send []sentEntity, pool []*Entity, global []string) (map[string]cachedAnswer, []defaultsProblem, error) {
 	inputs := inputsOf(pool, kinds)
 	got := map[string]cachedAnswer{}
 	var said []defaultsProblem
@@ -520,6 +549,135 @@ func (s *server) checkProvider(ctx context.Context, name string, written []*Enti
 		said = append(said, o...)
 	}
 	return got, said, nil
+}
+
+// checkEffect is what the files of a check would change, for one rule (or
+// a provider's own configuration, without rule), of the fields filled in
+// on the catalog's entities the files do not hold (catalog.v1 CheckResult
+// defaults): on how many entities, how many fields it would fill that are
+// not now, fill with another value, and no longer fill, and some of the
+// entities.
+type checkEffect struct {
+	Rule     string   `json:"rule,omitempty"`
+	Plugin   string   `json:"plugin"`
+	File     string   `json:"file,omitempty"`
+	Line     int      `json:"line,omitempty"`
+	Entities int      `json:"entities"`
+	Filled   int      `json:"filled"`
+	Changed  int      `json:"changed"`
+	Unfilled int      `json:"unfilled"`
+	Examples []string `json:"examples,omitempty"`
+}
+
+// maxEffectExamples is how many entities a checkEffect names at most.
+const maxEffectExamples = 10
+
+// defaultsEffects compares, for each of the catalog's entities in others
+// with the fills the providers would answer with a check's files, the
+// fields filled in now with those the fills would fill in, applied as a
+// load applies them, and answers what changes by rule and plugin, in that
+// order. Only entities show allows are counted, so a caller learns nothing
+// of entities it may not read.
+func defaultsEffects(x *index, others map[string][]pendingFill, show func(*Entity) bool) []checkEffect {
+	type who = fillWho
+	byWho := map[who]*checkEffect{}
+	refs := slices.Sorted(maps.Keys(others))
+	for _, ref := range refs {
+		e := x.get(ref)
+		if e == nil || !show(e) {
+			continue
+		}
+		now := filledFields(e)
+		a := e.asAuthored()
+		after := map[string]filledField{}
+		if node := entityNode(a); node != nil {
+			f := fillIn(node, a, nil, others[ref], x.kinds, x.global)
+			if f.e != a {
+				after = filledFields(f.e)
+			}
+		}
+		touched := map[who]bool{}
+		at := func(w who) *checkEffect {
+			if byWho[w] == nil {
+				byWho[w] = &checkEffect{Rule: w.rule, Plugin: w.plugin}
+			}
+			touched[w] = true
+			return byWho[w]
+		}
+		for _, k := range slices.Sorted(maps.Keys(now)) {
+			n := now[k]
+			p, ok := after[k]
+			switch {
+			case !ok || p.who != n.who:
+				at(n.who).Unfilled++
+			case p.value != n.value:
+				at(n.who).Changed++
+			}
+		}
+		for _, k := range slices.Sorted(maps.Keys(after)) {
+			if p, n := after[k], now[k]; n.who != p.who {
+				at(p.who).Filled++
+			}
+		}
+		for w := range touched {
+			c := byWho[w]
+			c.Entities++
+			if len(c.Examples) < maxEffectExamples {
+				c.Examples = append(c.Examples, ref)
+			}
+		}
+	}
+	out := []checkEffect{}
+	for _, c := range byWho {
+		out = append(out, *c)
+	}
+	slices.SortFunc(out, func(a, b checkEffect) int {
+		return cmp.Or(strings.Compare(a.Rule, b.Rule), strings.Compare(a.Plugin, b.Plugin))
+	})
+	return out
+}
+
+// fillWho is who filled a field in: the rule, when one says so, and the
+// plugin.
+type fillWho struct{ rule, plugin string }
+
+// filledField is a field filled in: who filled it and the hash of its value.
+type filledField struct {
+	who   fillWho
+	value string
+}
+
+// filledFields are the fields filled in on e, by path.
+func filledFields(e *Entity) map[string]filledField {
+	out := map[string]filledField{}
+	if len(e.Defaults) == 0 {
+		return out
+	}
+	var doc map[string]any
+	b, _ := json.Marshal(sendable(e))
+	_ = json.Unmarshal(b, &doc)
+	for _, f := range e.Defaults {
+		var v any = doc
+		for _, k := range f.Path {
+			m, _ := v.(map[string]any)
+			v = m[k]
+		}
+		out[strings.Join(f.Path, "\x00")] = filledField{fillWho{f.Rule, f.Plugin}, hashOf(v)}
+	}
+	return out
+}
+
+// entityNode is e's document as a node, as a load reads one from JSON.
+func entityNode(e *Entity) *yaml.Node {
+	b, err := json.Marshal(sendable(e))
+	if err != nil {
+		return nil
+	}
+	var n yaml.Node
+	if yaml.Unmarshal(b, &n) != nil || len(n.Content) == 0 {
+		return nil
+	}
+	return n.Content[0]
 }
 
 // filling is what of the entity-defaults providers' answers went into one

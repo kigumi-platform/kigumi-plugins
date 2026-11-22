@@ -199,7 +199,16 @@ The catalog asks the plugin whenever it loads, with every DefaultRule as
 `inputs`, and keeps the answer while the entity and the rules do not
 change, so a merged rule shows on the entities it fills in with the next
 load. Checking a change (`kigumi catalog validate --server`) asks it the
-same way, for the proposed entities.
+same way, for the proposed entities. When the change holds a rule, the
+catalog's other entities are asked about too, and the check notes what
+each rule would change of them before it merges:
+
+```
+rules.yaml:9: note: defaultrule.defaults.kigumi:kigumi-system/team-label (catalog-defaults) would fill 12 fields and stop filling 3 on 8 entities in the catalog, such as component:default/a, component:default/b, component:default/c and 5 more
+```
+
+A note never fails the check; it shows a reviewer how far the rule
+reaches, counting only entities the token may read.
 
 ## Configuration
 
