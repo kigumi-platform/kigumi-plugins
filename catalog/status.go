@@ -12,6 +12,8 @@ import (
 	"sync"
 	"time"
 	"unicode/utf8"
+
+	sdkcatalog "kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
 )
 
 // The catalog keeps what plugins observe about entities (entity-status.v1):
@@ -25,7 +27,6 @@ const (
 	maxReportersEach    = 32     // plugins reporting on one entity
 	maxStatuses         = 200000 // statuses in all
 	coreCaller          = "kigumi"
-	readyCondition      = "Ready" // the type every plugin acting on an entity reports
 )
 
 func boolInt(b bool) int {
@@ -54,9 +55,9 @@ func (c *statusCondition) problem() string {
 		return ""
 	}
 	switch c.Severity {
-	case "Info":
+	case sdkcatalog.SeverityInfo:
 		return ""
-	case "Warning":
+	case sdkcatalog.SeverityWarning:
 		return "warning"
 	}
 	return "danger"
@@ -258,7 +259,7 @@ func readConditions(raw []json.RawMessage) ([]statusCondition, error) {
 			return nil, fmt.Errorf("conditions[%d].status: True, False or Unknown", i)
 		case c.Reason != "" && !camelRE.MatchString(c.Reason):
 			return nil, fmt.Errorf("conditions[%d].reason: CamelCase", i)
-		case c.Severity != "" && c.Severity != "Error" && c.Severity != "Warning" && c.Severity != "Info":
+		case c.Severity != "" && !slices.Contains([]string{sdkcatalog.SeverityError, sdkcatalog.SeverityWarning, sdkcatalog.SeverityInfo}, c.Severity):
 			return nil, fmt.Errorf("conditions[%d].severity: Error, Warning or Info", i)
 		case utf8.RuneCountInString(c.Message) > maxStatusMessage:
 			return nil, fmt.Errorf("conditions[%d].message: at most %d characters", i, maxStatusMessage)
@@ -344,7 +345,7 @@ func (s *server) statusOf(x *index, e *Entity) *statusView {
 	for i := range items {
 		// Ready, each plugin's summary, comes first.
 		slices.SortStableFunc(items[i].Conditions, func(a, b statusCondition) int {
-			return boolInt(b.Type == readyCondition) - boolInt(a.Type == readyCondition)
+			return boolInt(b.Type == sdkcatalog.ConditionReady) - boolInt(a.Type == sdkcatalog.ConditionReady)
 		})
 	}
 	for _, it := range items {
