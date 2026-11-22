@@ -18,6 +18,7 @@ import (
 
 	"github.com/golang-jwt/jwt/v5"
 
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
 	"kigumi.sadman.xyz/kigumi/spec/plugintest"
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/identity"
@@ -75,6 +76,9 @@ type fakeCore struct {
 	noCatalog bool
 	// events are the events the plugin published.
 	events []map[string]any
+	// statuses are the conditions the plugin reported, by entity path
+	// (kind/namespace/name) and type, as the catalog keeps them.
+	statuses map[string]map[string]catalog.Condition
 }
 
 type fakeChannel struct {
@@ -127,6 +131,21 @@ func newFakeCore(t *testing.T, pub ed25519.PublicKey) *fakeCore {
 			f.events = append(f.events, in.Events...)
 			w.WriteHeader(http.StatusAccepted)
 			w.Write([]byte(`{"items":[]}`))
+		case strings.HasPrefix(r.URL.Path, "/_kigumi/cap/entity-status.v1/entities/"):
+			ref := strings.TrimPrefix(r.URL.Path, "/_kigumi/cap/entity-status.v1/entities/")
+			var in struct{ Conditions []catalog.Condition }
+			json.NewDecoder(r.Body).Decode(&in)
+			if f.statuses == nil {
+				f.statuses = map[string]map[string]catalog.Condition{}
+			}
+			delete(f.statuses, ref) // a report replaces all the plugin reported
+			for _, c := range in.Conditions {
+				if f.statuses[ref] == nil {
+					f.statuses[ref] = map[string]catalog.Condition{}
+				}
+				f.statuses[ref][c.Type] = c
+			}
+			w.WriteHeader(http.StatusNoContent)
 		case r.URL.Path == topicsPath:
 			f.topicCalls++
 			json.NewEncoder(w).Encode(map[string]any{"items": f.topics})

@@ -109,7 +109,19 @@ func runServer(addr, name, token, dataDir, rawConfig, core, baseURL string) erro
 		w := catalog.NewWatcher(strings.TrimRight(core, "/"), token, catalog.WatcherOptions{})
 		s.policies.Watch(w, policyKind)
 		s.schedules.Watch(w, scheduleKind)
+		// How each policy routes, and whether it or a schedule holds
+		// anything back now, shows on their pages.
+		s.status = catalog.NewStatusReporter(strings.TrimRight(core, "/"), token)
+		kick := make(chan struct{}, 1)
+		w.On([]string{policyKind, scheduleKind}, func(catalog.Change) {
+			select {
+			case kick <- struct{}{}:
+			default:
+			}
+		})
 		go w.Run(ctx)
+		go s.status.Run(ctx)
+		go s.reconcileStatus(ctx, kick)
 	}
 	go s.run(ctx, expireEvery)
 	go s.work(ctx)

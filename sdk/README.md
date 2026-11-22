@@ -348,10 +348,11 @@ st := catalog.NewStatusReporter(core, token)
 go st.Run(ctx)
 st.Report("webhook.notify.kigumi:default/dev-chat",
 	catalog.Condition{Type: "Ready", Status: "False", Reason: "SecretMissing", Message: "Secret dev-hooks cannot be read"})
-st.Clear(ref) // when the plugin no longer acts on it
+st.Remove(ref, "Delivering") // drop conditions no longer observed
+st.Clear(ref)                // when the plugin no longer acts on it
 ```
 
-`Report` never blocks: `Run` sends the latest status of each entity once, skips what the catalog has already, tries again while it is away, and sends everything again every two minutes (`WithStatusResend`), since the catalog keeps statuses in memory. Whoever may read the entity sees the message: never a secret, a secret's path or a URL the entity does not show. The catalog keeps `lastTransitionTime`, marks a status stale when the entity changes after it, and forgets it with the entity.
+A False condition's `Severity` says whether the entity's page counts it as a problem: `SeverityError` (the default), `SeverityWarning`, or `SeverityInfo` for one that is not, such as a schedule off now or one paused on purpose. `Report` sets the conditions it is given, each replacing the one of its type, and keeps the others, as Kubernetes' `SetStatusCondition` does; the catalog gets them all at each send, since a report replaces everything the plugin said of the entity. `Report`, `Remove` and `Clear` never block: `Run` sends each entity's latest conditions once, skips what the catalog has already, tries again while it is away, and sends everything again every two minutes (`WithStatusResend`), since the catalog keeps statuses in memory. Whoever may read the entity sees the message: never a secret, a secret's path or a URL the entity does not show. The catalog keeps `lastTransitionTime`, marks a status stale when the entity changes after it, and forgets it with the entity.
 
 ### Reading for a permission check
 

@@ -605,16 +605,21 @@ func TestNoCatalogInstalled(t *testing.T) {
 	}
 }
 
-// statuses has g's server report to a fake core, answering what it
-// reported by ref and condition type, once n have come.
+// statuses has g's server report to a fake core, answering the
+// conditions the catalog would have, by ref and type, once n are there.
 func (g *rig) statuses(n int) func() map[string]catalog.Condition {
 	var mu sync.Mutex
 	got := map[string]catalog.Condition{}
 	core := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var in struct{ Conditions []catalog.Condition }
 		json.NewDecoder(r.Body).Decode(&in)
+		ref := strings.TrimPrefix(r.URL.Path, "/_kigumi/cap/entity-status.v1/entities/")
 		mu.Lock()
-		got[strings.TrimPrefix(r.URL.Path, "/_kigumi/cap/entity-status.v1/entities/")+" "+in.Conditions[0].Type] = in.Conditions[0]
+		// As the catalog does, a report replaces all the plugin reported.
+		maps.DeleteFunc(got, func(k string, _ catalog.Condition) bool { return strings.HasPrefix(k, ref+" ") })
+		for _, c := range in.Conditions {
+			got[ref+" "+c.Type] = c
+		}
 		mu.Unlock()
 		w.WriteHeader(http.StatusNoContent)
 	}))
@@ -649,8 +654,8 @@ func (g *rig) statusSafe(name string, c catalog.Condition) {
 // failed but never the endpoint's answer or where it is.
 func TestDeliveryStatus(t *testing.T) {
 	g := newRig(t)
-	want := map[string]string{"ops": "True Delivered", "busy": "False EndpointFailing", "gone": "False Rejected",
-		"moved": "False Rejected", "down": "False Unreachable", "hidden": "False SecretMissing"}
+	want := map[string]string{"ops": "True Delivered", "busy": "False EndpointFailing Warning", "gone": "False Rejected",
+		"moved": "False Rejected", "down": "False Unreachable Warning", "hidden": "False SecretMissing Warning"}
 	wait := g.statuses(len(g.hooks) + len(want)) // Ready of each, Delivering of these
 	os.Remove(filepath.Join(g.dir, "secrets", "dev-url"))
 	for name := range want {
@@ -659,7 +664,7 @@ func TestDeliveryStatus(t *testing.T) {
 	got := wait()
 	for name, w := range want {
 		c := got[webhookKind+"/default/"+name+" Delivering"]
-		if c.Status+" "+c.Reason != w {
+		if strings.TrimSpace(c.Status+" "+c.Reason+" "+c.Severity) != w {
 			t.Errorf("%s: %+v, want %s", name, c, w)
 		}
 		g.statusSafe(name, c)

@@ -408,11 +408,14 @@ func (s *server) reportDelivery(h *webhook, res result) {
 	if res.reason == "" {
 		return
 	}
-	status := "False"
-	if res.sent {
-		status = "True"
+	c := catalog.Condition{Type: "Delivering", Status: "False", Reason: res.reason, Message: res.note}
+	switch {
+	case res.sent:
+		c.Status = "True"
+	case res.retryAfter > 0:
+		c.Severity = catalog.SeverityWarning // tried again: it may yet go
 	}
-	s.status.Report(h.Ref, catalog.Condition{Type: "Delivering", Status: status, Reason: res.reason, Message: res.note})
+	s.status.Report(h.Ref, c)
 }
 
 func (s *server) handleHealth(w http.ResponseWriter, r *http.Request) {

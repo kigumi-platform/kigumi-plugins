@@ -119,6 +119,10 @@ func runServer(addr, name, token, rawConfig, core, dataDir string) error {
 		// A Workflow that changed is read again at once.
 		w := catalog.NewWatcher(s.core, token, catalog.WatcherOptions{})
 		s.workflows.Watch(w, "workflow")
+		// Whether Dagu has each Workflow's DAG, and how it last ran, shows
+		// on its page.
+		s.status = catalog.NewStatusReporter(s.core, token)
+		s.startStatus(ctx, w)
 		go w.Run(ctx)
 	}
 	if s.watcher != nil {

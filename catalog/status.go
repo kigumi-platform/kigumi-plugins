@@ -35,7 +35,34 @@ type statusCondition struct {
 	Status             string    `json:"status"`
 	Reason             string    `json:"reason,omitempty"`
 	Message            string    `json:"message,omitempty"`
+	Severity           string    `json:"severity,omitempty"` // of a False one: Error (""), Warning or Info
 	LastTransitionTime time.Time `json:"lastTransitionTime"`
+}
+
+// problem is how bad c is on the entity's page: "" for none, else
+// "danger" or "warning".
+func (c *statusCondition) problem() string {
+	if c.Status != "False" {
+		return ""
+	}
+	switch c.Severity {
+	case "Info":
+		return ""
+	case "Warning":
+		return "warning"
+	}
+	return "danger"
+}
+
+// Tone is the badge's tone on the entity's page.
+func (c statusCondition) Tone() string {
+	switch {
+	case c.Status == "True":
+		return "ok"
+	case c.Status == "False" && c.problem() != "":
+		return c.problem()
+	}
+	return "info"
 }
 
 // entityStatus is one plugin's status of one entity.
@@ -223,6 +250,8 @@ func readConditions(raw []json.RawMessage) ([]statusCondition, error) {
 			return nil, fmt.Errorf("conditions[%d].status: True, False or Unknown", i)
 		case c.Reason != "" && !camelRE.MatchString(c.Reason):
 			return nil, fmt.Errorf("conditions[%d].reason: CamelCase", i)
+		case c.Severity != "" && c.Severity != "Error" && c.Severity != "Warning" && c.Severity != "Info":
+			return nil, fmt.Errorf("conditions[%d].severity: Error, Warning or Info", i)
 		case utf8.RuneCountInString(c.Message) > maxStatusMessage:
 			return nil, fmt.Errorf("conditions[%d].message: at most %d characters", i, maxStatusMessage)
 		case slices.ContainsFunc(out, func(o statusCondition) bool { return o.Type == c.Type }):
@@ -269,15 +298,17 @@ func (s *server) handleListStatus(w http.ResponseWriter, r *http.Request) {
 // statusView is an entity's statuses on its page.
 type statusView struct {
 	Items []entityStatus
-	// Failing counts the conditions that are False.
+	// Failing counts the conditions that are problems: False, and not of
+	// severity Info; tone is the worst one's, danger or warning.
 	Failing int
+	tone    string
 }
 
 func (v *statusView) Tone() string {
-	if v.Failing > 0 {
-		return "warning"
+	if v.tone == "" {
+		return "ok"
 	}
-	return "ok"
+	return v.tone
 }
 
 func (v *statusView) Summary() string {
@@ -304,8 +335,15 @@ func (s *server) statusOf(x *index, e *Entity) *statusView {
 	v := &statusView{Items: items}
 	for _, it := range items {
 		for _, c := range it.Conditions {
-			if c.Status == "False" {
+			switch c.problem() {
+			case "danger":
 				v.Failing++
+				v.tone = "danger"
+			case "warning":
+				v.Failing++
+				if v.tone == "" {
+					v.tone = "warning"
+				}
 			}
 		}
 	}

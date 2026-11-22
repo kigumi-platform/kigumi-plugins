@@ -87,6 +87,9 @@ func runServer(addr, name, token, core, rawConfig string) error {
 	s := newServer(name, token, core, nil)
 	defer s.Close()
 	s.core = &coreClient{base: strings.TrimRight(core, "/"), token: token}
+	// Whether each policy entity is in force shows on its page, from the
+	// first load on.
+	s.status = catalog.NewStatusReporter(strings.TrimRight(core, "/"), token)
 	applyStartupConfig(s, rawConfig)
 
 	ln, cleanup, err := listen(addr)
@@ -103,6 +106,7 @@ func runServer(addr, name, token, core, rawConfig string) error {
 	w := catalog.NewWatcher(strings.TrimRight(core, "/"), token, catalog.WatcherOptions{})
 	w.On(catalogKinds, s.catalogChanged)
 	go w.Run(ctx)
+	go s.status.Run(ctx)
 	slog.Info("listening", "addr", addr)
 
 	select {

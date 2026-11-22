@@ -43,6 +43,11 @@ type server struct {
 
 	// kick reloads at once, as when the catalog says a policy changed.
 	kick chan struct{}
+	// status reports whether each policy entity is in force; nil without
+	// core (see status.go).
+	status   *catalog.StatusReporter
+	statusMu sync.Mutex
+	reported map[string]bool // the refs reported on
 
 	mu     sync.Mutex
 	cur    *running
@@ -174,6 +179,7 @@ func (s *server) applyConfig(raw []byte) error {
 	// the truth.
 	l := newLoader(c.Dirs...)
 	l.core = s.core
+	l.onBuilt = s.reportBuilt
 	if c.CatalogNamespaces != nil {
 		if s.core == nil {
 			return errors.New("invalid config: a catalog source needs KIGUMI_CORE")
@@ -235,7 +241,7 @@ func (s *server) manifest() map[string]any {
 		"version":     pluginVersion,
 		"description": "Role-based permissions: roles, role bindings and allow/deny policies with CEL conditions",
 		"provides":    []string{"permission.v1"},
-		"optional":    []string{"catalog.v1"},
+		"optional":    []string{"catalog.v1", "entity-status.v1"},
 		"events":      map[string]any{"subscribes": []string{catalog.EntityChanged}},
 		"mount":       fallbackPrefix,
 		"permissions": []map[string]string{

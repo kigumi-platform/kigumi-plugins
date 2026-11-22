@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -50,7 +51,7 @@ func (s *server) handleValidate(w http.ResponseWriter, r *http.Request) {
 			field, msg := splitProblem(err.Error())
 			ps = append(ps, validationProblem{Severity: "error", Field: field, Message: msg + "; the group has the defaults until it is fixed"})
 		} else {
-			ps = s.validatePolicy(r, p, chs, email, in.Mode == "check")
+			ps = s.validatePolicy(r.Context(), p, chs, email, in.Mode == "check")
 		}
 		if len(ps) > 0 {
 			items = append(items, map[string]any{"ref": ref, "problems": ps})
@@ -64,9 +65,9 @@ func (s *server) handleValidate(w http.ResponseWriter, r *http.Request) {
 // and schedules its mutes and routes name that cannot be used. A
 // destination or schedule the hub does not know may come with the same
 // change, so in a check it is a warning.
-func (s *server) validatePolicy(r *http.Request, p *policy, chs []channel, email, check bool) []validationProblem {
+func (s *server) validatePolicy(ctx context.Context, p *policy, chs []channel, email, check bool) []validationProblem {
 	var out []validationProblem
-	if first := s.policies.of(r.Context(), p.Group); first != nil && first.Ref != p.Ref {
+	if first := s.policies.of(ctx, p.Group); first != nil && first.Ref != p.Ref {
 		out = append(out, validationProblem{Severity: "error", Field: "spec.group",
 			Message: fmt.Sprintf("%s has a notification policy already, %s; only one applies, so this one is ignored", p.Group, first.Ref)})
 	}
@@ -77,7 +78,7 @@ func (s *server) validatePolicy(r *http.Request, p *policy, chs []channel, email
 		}
 		out = append(out, validationProblem{Severity: sev, Field: fmt.Sprintf("spec.routes[%d].to", rp.index), Message: rp.err.Error() + ", so nothing is sent this way"})
 	}
-	for _, sp := range p.scheduleProblems(s.schedules.lookup(r.Context())) {
+	for _, sp := range p.scheduleProblems(s.schedules.lookup(ctx)) {
 		sev := "error"
 		if check && errors.Is(sp.err, errNoSchedule) {
 			sev = "warning"

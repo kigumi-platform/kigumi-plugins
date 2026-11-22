@@ -43,6 +43,7 @@ func TestEntityStatusAPI(t *testing.T) {
 		"bad reason":    {`{"conditions":[{"type":"Ready","status":"True","reason":"all good"}]}`, nil, 400},
 		"twice":         {`{"conditions":[{"type":"Ready","status":"True"},{"type":"Ready","status":"False"}]}`, nil, 400},
 		"unknown field": {`{"conditions":[{"type":"Ready","status":"True","extra":1}]}`, nil, 400},
+		"bad severity":  {`{"conditions":[{"type":"Ready","status":"False","severity":"Fatal"}]}`, nil, 400},
 		"long message":  {`{"conditions":[{"type":"Ready","status":"True","message":"` + strings.Repeat("x", 501) + `"}]}`, nil, 400},
 		"ok":            {ok, nil, 204},
 	} {
@@ -134,5 +135,25 @@ func TestEntityStatusOnPage(t *testing.T) {
 	}
 	if b := get(s, "/catalog/group/default/g2").Body.String(); strings.Contains(b, `entity-problems entity-status"`) {
 		t.Error("a status panel without statuses")
+	}
+}
+
+// A False condition of severity Info is no problem; the worst sets the tone.
+func TestEntityStatusSeverity(t *testing.T) {
+	s, _ := authzServer(t, authzFixture, "")
+	page := func() string { return get(s, "/catalog/group/default/g1").Body.String() }
+	report(s, `{"conditions":[{"type":"Active","status":"False","reason":"OutOfWindow","severity":"Info"}]}`)
+	if b := page(); !strings.Contains(b, `k-tone-ok entity-problems entity-status">`) || !strings.Contains(b, "1 plugin reports all is well") ||
+		!strings.Contains(b, `k-badge k-tone-info" title="Active is False`) {
+		t.Errorf("info: %s", b)
+	}
+	report(s, `{"conditions":[{"type":"Active","status":"False","severity":"Info"},{"type":"Delivering","status":"False","severity":"Warning"}]}`)
+	if b := page(); !strings.Contains(b, `k-tone-warning entity-problems entity-status" open>`) || !strings.Contains(b, "reports 1 problem") {
+		t.Errorf("warning: %s", b)
+	}
+	report(s, `{"conditions":[{"type":"Ready","status":"False"},{"type":"Delivering","status":"False","severity":"Warning"}]}`)
+	if b := page(); !strings.Contains(b, `k-tone-danger entity-problems entity-status" open>`) || !strings.Contains(b, "reports 2 problems") ||
+		!strings.Contains(b, `k-badge k-tone-danger" title="Ready is False`) {
+		t.Errorf("error: %s", b)
 	}
 }

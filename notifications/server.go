@@ -71,7 +71,10 @@ type server struct {
 	store *store
 	// events tells core's event hub whose inbox changed, so their
 	// browsers ask for it at once.
-	events   *events.Publisher
+	events *events.Publisher
+	// status reports what the hub observes about policies and schedules;
+	// nil without core (see status.go).
+	status   *catalog.StatusReporter
 	verifier *identity.Verifier
 	core     string // core's local URL
 	coreTok  string // the plugin's token, for calls to core
@@ -335,7 +338,7 @@ func (s *server) manifest() map[string]any {
 		"provides":    []string{"notify.v1", "inbox.v1", validatorCapability, calendarCapability},
 		// The catalog says who is in a group and their addresses; channel
 		// plugins deliver other than to the inbox.
-		"optional":    []string{"catalog.v1", "notify-channel.v1", "permission.v1"},
+		"optional":    []string{"catalog.v1", "entity-status.v1", "notify-channel.v1", "permission.v1"},
 		"permissions": s.permissionList(),
 		"mount":       defaultMount,
 		// The hub's own topic, sent as any other.

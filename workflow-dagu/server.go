@@ -263,6 +263,9 @@ type server struct {
 	// wait for the catalog to read every source.
 	started time.Time
 	now     func() time.Time
+	// status reports what Dagu does with each Workflow; nil without core
+	// (see status.go).
+	status *catalog.StatusReporter
 	// unknownStatus remembers the Dagu statuses already warned about.
 	unknownStatus sync.Map
 }
@@ -381,7 +384,7 @@ func (s *server) manifest() map[string]any {
 		"provides":      []string{capability, validatorCapability},
 		"requires":      []string{"catalog.v1"},
 		"events":        map[string]any{"subscribes": []string{catalog.EntityChanged}},
-		"optional":      []string{"permission.v1", extensionCapability, "notify.v1"},
+		"optional":      []string{"permission.v1", extensionCapability, "notify.v1", "entity-status.v1"},
 		"notifications": topics,
 		"permissions": []map[string]string{
 			{"name": permRunStart, "description": "Start a run of a catalog Workflow. A run starting is checked again with context labels, target, fields and entities (see README)", "resource": "catalog-entity"},

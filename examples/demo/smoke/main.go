@@ -437,24 +437,34 @@ func apiTokens(alice, bob, guest *user) {
 // entityEvents checks the catalog's change events end to end: every
 // plugin that reads the catalog watches them, and an entity added to a
 // source, then removed, reaches the hub as created, then deleted.
-// entityStatus checks that what a plugin observes about an entity shows
-// on its page: notify-webhook reports each Webhook's Ready condition as it
-// reads them, through entity-status.v1, to the catalog.
+// entityStatus checks that what plugins observe about entities shows on
+// their pages, through entity-status.v1, reported by each plugin as it
+// reconciles: a Webhook's Ready (notify-webhook), a Role's Applied
+// (permission-rbac), a NotificationPolicy's Ready (notifications), a
+// Schedule's Active and a Workflow's Ready (workflow-dagu).
 func entityStatus(alice *user) {
-	path := "/catalog/webhook.notify.kigumi/default/dev-chat"
-	want := []string{"Status: 1 plugin reports all is well", "<strong>notify-webhook</strong>", ">Ready</span> Notifications routed here are sent"}
-	deadline := time.Now().Add(40 * time.Second)
-	var page string
-	for time.Now().Before(deadline) {
-		page = string(alice.get(path))
-		if !slices.ContainsFunc(want, func(w string) bool { return !strings.Contains(page, w) }) {
-			return
+	for path, want := range map[string][]string{
+		"/catalog/webhook.notify.kigumi/default/dev-chat":             {"<strong>notify-webhook</strong>", ">Ready</span> Notifications routed here are sent"},
+		"/catalog/role.rbac.kigumi/kigumi-system/payments-maintainer": {"<strong>permission-rbac</strong>", ">Applied</span> In force"},
+		"/catalog/notificationpolicy.notify.kigumi/default/dev":       {"<strong>notifications</strong>", ">Ready</span> Routes what group:default/dev is sent", ">Muting"},
+		"/catalog/schedule/default/business-hours":                    {"<strong>notifications</strong>", ">Active"},
+		"/catalog/workflow/default/new-service":                       {"<strong>workflow-dagu</strong>", ">Ready</span> Dagu has DAG create-service"},
+	} {
+		// A plugin that started before the ones it depends on reports what
+		// it saw then, and again at its next minute.
+		deadline := time.Now().Add(90 * time.Second)
+		var page string
+		for time.Now().Before(deadline) {
+			page = string(alice.get(path))
+			if !slices.ContainsFunc(want, func(w string) bool { return !strings.Contains(page, w) }) {
+				break
+			}
+			time.Sleep(time.Second)
 		}
-		time.Sleep(time.Second)
-	}
-	for _, w := range want {
-		if !strings.Contains(page, w) {
-			fail(alice, http.MethodGet, path, "no "+w)
+		for _, w := range want {
+			if !strings.Contains(page, w) {
+				fail(alice, http.MethodGet, path, "no "+w)
+			}
 		}
 	}
 }

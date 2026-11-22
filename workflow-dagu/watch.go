@@ -265,6 +265,7 @@ func (s *server) watchOnce(ctx context.Context) error {
 			}
 		}
 		w.state.Seen[key] = r.finished
+		s.reportRun(ctx, r)
 		if outcome != outcomeCancelled {
 			w.state.Last[r.Name] = outcome
 		}

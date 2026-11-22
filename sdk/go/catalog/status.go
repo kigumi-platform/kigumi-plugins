@@ -37,10 +37,23 @@ type Condition struct {
 	Status  string `json:"status"` // True, False or Unknown
 	Reason  string `json:"reason,omitempty"`
 	Message string `json:"message,omitempty"` // for whoever may read the entity: no secrets
+	// Severity is how bad being False is: Error ("", the default) or
+	// Warning, problems the entity's page counts, or Info, none, such as
+	// a schedule that is off now.
+	Severity string `json:"severity,omitempty"`
 }
 
+// The severities of a False Condition.
+const (
+	SeverityError   = "Error"
+	SeverityWarning = "Warning"
+	SeverityInfo    = "Info"
+)
+
 // StatusReporter sends the plugin's statuses of entities to the catalog.
-// Report never blocks: Run sends the latest status of each entity, once,
+// It keeps each entity's conditions, by type, as the plugin set them last,
+// and the catalog's copy of them follows: Report and Remove never block,
+// and Run sends each entity's latest conditions, all of them, once,
 // skipping what the catalog has already, and tries again while the
 // catalog is away. Make one with NewStatusReporter and run Run.
 type StatusReporter struct {
@@ -50,9 +63,10 @@ type StatusReporter struct {
 	resend      time.Duration
 
 	mu      sync.Mutex
-	want    map[string][]Condition // ref -> latest; nil conditions: clear
+	want    map[string][]Condition // ref -> the conditions set; none: clear
 	sent    map[string][]Condition // ref -> what the catalog has
-	pending []string               // refs to send, oldest first
+	dirty   map[string]bool        // refs to send
+	pending []string               // the dirty refs, oldest first
 	wake    chan struct{}
 }
 
@@ -74,21 +88,43 @@ func WithStatusResend(d time.Duration) StatusOption { return func(r *StatusRepor
 func NewStatusReporter(core, token string, opts ...StatusOption) *StatusReporter {
 	r := &StatusReporter{core: strings.TrimSuffix(core, "/"), token: token, http: &http.Client{Timeout: 10 * time.Second},
 		log: slog.Default(), resend: DefaultStatusResend,
-		want: map[string][]Condition{}, sent: map[string][]Condition{}, wake: make(chan struct{}, 1)}
+		want: map[string][]Condition{}, sent: map[string][]Condition{}, dirty: map[string]bool{}, wake: make(chan struct{}, 1)}
 	for _, o := range opts {
 		o(r)
 	}
 	return r
 }
 
-// Report sets the plugin's status of the entity ref (kind:namespace/name,
-// a full ref) to conds. Reporting what the catalog has already sends
-// nothing. A nil StatusReporter reports nothing.
+// Report sets conditions of the entity ref (kind:namespace/name, a full
+// ref), each replacing the one of its type, as Kubernetes'
+// SetStatusCondition does; the plugin's other conditions of ref stay.
+// Setting what the catalog has already sends nothing. A nil
+// StatusReporter reports nothing.
 func (r *StatusReporter) Report(ref string, conds ...Condition) {
 	if r == nil || len(conds) == 0 {
 		return
 	}
-	r.queue(ref, slices.Clone(conds))
+	r.change(ref, func(cur []Condition) []Condition {
+		for _, c := range conds {
+			if i := slices.IndexFunc(cur, func(o Condition) bool { return o.Type == c.Type }); i >= 0 {
+				cur[i] = c
+			} else {
+				cur = append(cur, c)
+			}
+		}
+		return cur
+	})
+}
+
+// Remove drops the conditions of types from ref's, as when the plugin no
+// longer observes them.
+func (r *StatusReporter) Remove(ref string, types ...string) {
+	if r == nil {
+		return
+	}
+	r.change(ref, func(cur []Condition) []Condition {
+		return slices.DeleteFunc(cur, func(c Condition) bool { return slices.Contains(types, c.Type) })
+	})
 }
 
 // Clear forgets the plugin's status of ref, as when it no longer acts on
@@ -97,24 +133,38 @@ func (r *StatusReporter) Clear(ref string) {
 	if r == nil {
 		return
 	}
-	r.queue(ref, nil)
+	r.change(ref, func([]Condition) []Condition { return nil })
 }
 
-func (r *StatusReporter) queue(ref string, conds []Condition) {
+// change applies fn to a copy of ref's conditions and marks ref to send
+// when they then differ from what the catalog has.
+func (r *StatusReporter) change(ref string, fn func([]Condition) []Condition) {
 	r.mu.Lock()
-	if _, waiting := r.want[ref]; !waiting {
-		// Nothing to send for what the catalog has, or a clear of nothing.
-		if sent, known := r.sent[ref]; known && slices.Equal(sent, conds) || !known && conds == nil {
-			r.mu.Unlock()
-			return
-		}
-		r.pending = append(r.pending, ref)
+	cur := fn(slices.Clone(r.want[ref]))
+	if len(cur) == 0 {
+		delete(r.want, ref)
+	} else {
+		r.want[ref] = cur
 	}
-	r.want[ref] = conds
+	sent, known := r.sent[ref]
+	same := known && slices.Equal(sent, cur) || !known && len(cur) == 0
+	if same || r.dirty[ref] {
+		r.mu.Unlock()
+		return // nothing to send, or sent with what it is then
+	}
+	r.mark(ref)
 	r.mu.Unlock()
 	select {
 	case r.wake <- struct{}{}:
 	default:
+	}
+}
+
+// mark has ref sent; r.mu is held.
+func (r *StatusReporter) mark(ref string) {
+	if !r.dirty[ref] {
+		r.dirty[ref] = true
+		r.pending = append(r.pending, ref)
 	}
 }
 
@@ -125,11 +175,14 @@ func (r *StatusReporter) ResendAll() {
 		return
 	}
 	r.mu.Lock()
-	sent := r.sent
 	r.sent = map[string][]Condition{}
+	for ref := range r.want {
+		r.mark(ref)
+	}
 	r.mu.Unlock()
-	for ref, conds := range sent {
-		r.queue(ref, conds)
+	select {
+	case r.wake <- struct{}{}:
+	default:
 	}
 }
 
@@ -161,7 +214,7 @@ func (r *StatusReporter) Run(ctx context.Context) {
 		case ctx.Err() != nil:
 			return
 		case retry:
-			r.requeue(ref, conds)
+			r.requeue(ref)
 			r.log.Warn("cannot report an entity's status yet; trying again", "ref", ref, "err", err, "in", backoff)
 			select {
 			case <-ctx.Done():
@@ -177,7 +230,7 @@ func (r *StatusReporter) Run(ctx context.Context) {
 	}
 }
 
-// take is the oldest ref to send and its latest conditions.
+// take is the oldest ref to send and its conditions now, nil to clear.
 func (r *StatusReporter) take() (string, []Condition, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -186,20 +239,15 @@ func (r *StatusReporter) take() (string, []Condition, bool) {
 	}
 	ref := r.pending[0]
 	r.pending = r.pending[1:]
-	conds := r.want[ref]
-	delete(r.want, ref)
-	return ref, conds, true
+	delete(r.dirty, ref)
+	return ref, slices.Clone(r.want[ref]), true
 }
 
-// requeue puts ref back, unless a newer status came meanwhile.
-func (r *StatusReporter) requeue(ref string, conds []Condition) {
+// requeue has ref sent again later.
+func (r *StatusReporter) requeue(ref string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if _, newer := r.want[ref]; newer {
-		return
-	}
-	r.want[ref] = conds
-	r.pending = append(r.pending, ref)
+	r.mark(ref)
 }
 
 // send puts (or with nil conds, deletes) ref's status. retry is for an

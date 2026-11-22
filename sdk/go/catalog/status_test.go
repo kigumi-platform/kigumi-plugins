@@ -124,3 +124,33 @@ func TestNilStatusReporter(t *testing.T) {
 	r.Clear("component:default/a")
 	r.ResendAll()
 }
+
+// Conditions of other types stay: each report sends them all.
+func TestStatusReporterMerges(t *testing.T) {
+	srv, calls := statusCore(t)
+	r := NewStatusReporter(srv.URL, "tok", WithStatusResend(0))
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go r.Run(ctx)
+	ready := Condition{Type: "Ready", Status: "True"}
+	r.Report("component:default/a", ready)
+	waitCalls(t, calls, 1)
+	r.Report("component:default/a", Condition{Type: "Delivering", Status: "False"})
+	got := waitCalls(t, calls, 2)
+	if c := got[1].conds; len(c) != 2 || c[0] != ready || c[1].Type != "Delivering" {
+		t.Fatalf("%+v", got[1])
+	}
+	r.Remove("component:default/a", "Delivering")
+	got = waitCalls(t, calls, 3)
+	if c := got[2].conds; got[2].method != "PUT" || len(c) != 1 || c[0] != ready {
+		t.Fatalf("%+v", got[2])
+	}
+	r.Remove("component:default/a", "Ready")
+	if got = waitCalls(t, calls, 4); got[3].method != "DELETE" {
+		t.Fatalf("%+v", got[3])
+	}
+	r.Remove("component:default/a", "Ready") // nothing left: nothing sent
+	if got = waitCalls(t, calls, 4); len(got) != 4 {
+		t.Fatalf("%+v", got)
+	}
+}

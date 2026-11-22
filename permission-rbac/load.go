@@ -205,6 +205,11 @@ type loader struct {
 	feeds map[*feed]*feedState
 
 	snap atomic.Pointer[snapshot]
+
+	// onBuilt, when set, hears each set built from the documents: the refs
+	// of the catalog's documents, the problems, and whether the set is in
+	// force now or rejected for them. It must not block.
+	onBuilt func(refs []string, probs []Problem, inForce bool)
 }
 
 func newLoader(dirs ...string) *loader { return &loader{dirs: dirs} }
@@ -501,6 +506,7 @@ func (l *loader) Reload(ctx context.Context) bool {
 	if len(probs) > 0 {
 		probs = append(probs, soft...)
 		sortProblems(probs)
+		l.built(catEntities, probs, false)
 		l.fail(probs)
 		return true
 	}
@@ -517,8 +523,21 @@ func (l *loader) Reload(ctx context.Context) bool {
 	old := l.load()
 	l.logNew(old, probs)
 	l.snap.Store(&snapshot{set: set, problems: probs, loadedAt: time.Now()})
+	l.built(catEntities, probs, true)
 	slog.Info("policies loaded", "documents", len(docs))
 	return true
+}
+
+// built tells onBuilt of a set built from es.
+func (l *loader) built(es []catalogEntity, probs []Problem, inForce bool) {
+	if l.onBuilt == nil || l.catalog == nil {
+		return
+	}
+	refs := make([]string, len(es))
+	for i := range es {
+		refs[i] = es[i].ref()
+	}
+	l.onBuilt(refs, probs, inForce)
 }
 
 // Run reloads on every tick until ctx ends.
