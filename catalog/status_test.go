@@ -157,3 +157,17 @@ func TestEntityStatusSeverity(t *testing.T) {
 		t.Errorf("error: %s", b)
 	}
 }
+
+// Ready, each plugin's summary, comes first on the page.
+func TestEntityStatusReadyFirst(t *testing.T) {
+	s, _ := authzServer(t, authzFixture, "")
+	report(s, `{"conditions":[{"type":"Delivering","status":"True"},{"type":"Ready","status":"True"}]}`)
+	b := get(s, "/catalog/group/default/g1").Body.String()
+	if r, d := strings.Index(b, `title="Ready is True`), strings.Index(b, `title="Delivering is True`); r < 0 || d < 0 || r > d {
+		t.Errorf("Ready at %d, Delivering at %d", r, d)
+	}
+	// The API answers them as reported.
+	if c := statusesOf(t, s)[0].Conditions; c[0].Type != "Delivering" {
+		t.Errorf("%+v", c)
+	}
+}

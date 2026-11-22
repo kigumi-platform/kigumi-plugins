@@ -76,13 +76,13 @@ func (s *server) reportWorkflows(ctx context.Context) bool {
 		switch {
 		case a.code == http.StatusNotFound:
 			s.status.Remove(ref, "Scheduled")
-			s.status.Report(ref, catalog.Condition{Type: "Ready", Status: "False", Reason: "NotFound",
+			s.status.Report(ref, catalog.Condition{Type: catalog.ConditionReady, Status: "False", Reason: "NotFound",
 				Message: "Dagu has no DAG " + dag + ", so the Workflow cannot run"})
 		case a.err != nil:
 			// What Dagu does is not known: the other conditions stay.
-			s.status.Report(ref, catalog.Condition{Type: "Ready", Status: "Unknown", Reason: "EngineUnavailable", Message: a.err.Error()})
+			s.status.Report(ref, catalog.Condition{Type: catalog.ConditionReady, Status: "Unknown", Reason: "EngineUnavailable", Message: a.err.Error()})
 		default:
-			s.status.Report(ref, catalog.Condition{Type: "Ready", Status: "True", Reason: "Found", Message: "Dagu has DAG " + dag})
+			s.status.Report(ref, catalog.Condition{Type: catalog.ConditionReady, Status: "True", Reason: "Found", Message: "Dagu has DAG " + dag})
 			switch {
 			case len(a.d.dag.DAG.Schedule) == 0:
 				s.status.Remove(ref, "Scheduled")

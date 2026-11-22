@@ -43,6 +43,12 @@ type Condition struct {
 	Severity string `json:"severity,omitempty"`
 }
 
+// ConditionReady is the condition type every plugin that acts on an
+// entity reports: True when it does as the entity says, False with why
+// when it cannot, summing up its other conditions, so tools ask every
+// plugin the same question. The other types are each plugin's own.
+const ConditionReady = "Ready"
+
 // The severities of a False Condition.
 const (
 	SeverityError   = "Error"

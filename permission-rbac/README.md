@@ -11,7 +11,7 @@ Access control for [kigumi](https://kigumi.sadman.xyz/kigumi): roles, role bindi
 - **Group inheritance:** let sub-teams inherit a parent team's access.
 - **Owner-granted access:** entities can share access themselves, within limits you set.
 - **Fails closed:** a broken policy file never opens anything. The last good set stays in force.
-- **In force or not, on each entity's page:** each Role, RoleBinding and Policy entity shows its `Applied` condition (`entity-status.v1`): `InForce`, `Invalid` with its own problem, or `Held` when another document's problem keeps the whole change out, as the plugin loads all documents or none.
+- **In force or not, on each entity's page:** each Role, RoleBinding and Policy entity shows its `Ready` condition (`entity-status.v1`): `InForce`, `Invalid` with its own problem, or `Held` when another document's problem keeps the whole change out, as the plugin loads all documents or none.
 - **Policy page** at `/permissions`: roles, bindings, rules, problems, and every permission plugins declare.
 - Changes apply within seconds, no restart.
 

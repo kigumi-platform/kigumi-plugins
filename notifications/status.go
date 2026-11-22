@@ -84,7 +84,7 @@ func (s *server) reportStatus(ctx context.Context) error {
 		p, err := readPolicy(&e)
 		if err != nil {
 			s.status.Remove(ref, "Muting")
-			s.status.Report(ref, catalog.Condition{Type: "Ready", Status: "False", Reason: "Invalid",
+			s.status.Report(ref, catalog.Condition{Type: catalog.ConditionReady, Status: "False", Reason: "Invalid",
 				Message: clip(err.Error()+"; the group has the defaults until it is fixed", maxStatusMessage)})
 			return
 		}
@@ -102,7 +102,7 @@ func (s *server) reportStatus(ctx context.Context) error {
 // policyReady is a policy's Ready condition from its problems.
 func policyReady(ps []validationProblem, group string) catalog.Condition {
 	if len(ps) == 0 {
-		return catalog.Condition{Type: "Ready", Status: "True", Reason: "InEffect", Message: "Routes what " + group + " is sent"}
+		return catalog.Condition{Type: catalog.ConditionReady, Status: "True", Reason: "InEffect", Message: "Routes what " + group + " is sent"}
 	}
 	reason, severity := "ScheduleProblem", catalog.SeverityWarning // it still routes, at any time
 	switch f := ps[0].Field; {
@@ -118,7 +118,7 @@ func policyReady(ps []validationProblem, group string) catalog.Condition {
 	if len(ps) > 1 {
 		msg += fmt.Sprintf(" (and %d more problems)", len(ps)-1)
 	}
-	return catalog.Condition{Type: "Ready", Status: "False", Reason: reason, Message: clip(msg, maxStatusMessage), Severity: severity}
+	return catalog.Condition{Type: catalog.ConditionReady, Status: "False", Reason: reason, Message: clip(msg, maxStatusMessage), Severity: severity}
 }
 
 // policyMuting is whether p holds anything back at now by its schedules.

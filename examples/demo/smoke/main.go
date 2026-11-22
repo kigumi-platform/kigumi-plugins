@@ -439,13 +439,13 @@ func apiTokens(alice, bob, guest *user) {
 // source, then removed, reaches the hub as created, then deleted.
 // entityStatus checks that what plugins observe about entities shows on
 // their pages, through entity-status.v1, reported by each plugin as it
-// reconciles: a Webhook's Ready (notify-webhook), a Role's Applied
+// reconciles: a Webhook's Ready (notify-webhook), a Role's Ready
 // (permission-rbac), a NotificationPolicy's Ready (notifications), a
 // Schedule's Active and a Workflow's Ready (workflow-dagu).
 func entityStatus(alice *user) {
 	for path, want := range map[string][]string{
 		"/catalog/webhook.notify.kigumi/default/dev-chat":             {"<strong>notify-webhook</strong>", ">Ready</span> Notifications routed here are sent"},
-		"/catalog/role.rbac.kigumi/kigumi-system/payments-maintainer": {"<strong>permission-rbac</strong>", ">Applied</span> In force"},
+		"/catalog/role.rbac.kigumi/kigumi-system/payments-maintainer": {"<strong>permission-rbac</strong>", ">Ready</span> In force"},
 		"/catalog/notificationpolicy.notify.kigumi/default/dev":       {"<strong>notifications</strong>", ">Ready</span> Routes what group:default/dev is sent", ">Muting"},
 		"/catalog/schedule/default/business-hours":                    {"<strong>notifications</strong>", ">Active"},
 		"/catalog/workflow/default/new-service":                       {"<strong>workflow-dagu</strong>", ">Ready</span> Dagu has DAG create-service"},

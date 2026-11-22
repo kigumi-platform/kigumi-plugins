@@ -154,7 +154,7 @@ func (s *server) reportReady(e *entity) {
 	ref := webhookKind + ":" + e.Metadata.Namespace + "/" + e.Metadata.Name
 	ps := c.validate(e)
 	if len(ps) == 0 {
-		s.status.Report(ref, catalog.Condition{Type: "Ready", Status: "True", Reason: "Configured", Message: "Notifications routed here are sent"})
+		s.status.Report(ref, catalog.Condition{Type: catalog.ConditionReady, Status: "True", Reason: "Configured", Message: "Notifications routed here are sent"})
 		return
 	}
 	reason := "Invalid"
@@ -164,7 +164,7 @@ func (s *server) reportReady(e *entity) {
 	case "spec.urlSecret", "spec.signingSecret", "spec.tokenSecret":
 		reason = "SecretMissing"
 	}
-	s.status.Report(ref, catalog.Condition{Type: "Ready", Status: "False", Reason: reason, Message: clip(ps[0].Message, 500)})
+	s.status.Report(ref, catalog.Condition{Type: catalog.ConditionReady, Status: "False", Reason: reason, Message: clip(ps[0].Message, 500)})
 }
 
 // reconcile reads the Webhooks again at each change the Watcher hears

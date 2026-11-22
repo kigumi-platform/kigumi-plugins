@@ -8,14 +8,11 @@ import (
 )
 
 // Each Role, RoleBinding and Policy entity shows on its page whether it
-// is in force (entity-status.v1), as its Applied condition. The plugin
+// is in force (entity-status.v1), as its Ready condition. The plugin
 // loads the documents all or none: one with a problem keeps the whole
 // change out, so an entity without one of its own may be held back too.
 
-const (
-	appliedCondition = "Applied"
-	maxStatusMessage = 500
-)
+const maxStatusMessage = 500
 
 // reportBuilt reports each catalog document of a set just built: in
 // force, held back by other documents' problems, or invalid itself; and
@@ -38,18 +35,18 @@ func (s *server) reportBuilt(refs []string, probs []Problem, inForce bool) {
 	now := make(map[string]bool, len(refs))
 	for _, ref := range refs {
 		now[ref] = true
-		c := catalog.Condition{Type: appliedCondition, Status: "True", Reason: "InForce", Message: "In force"}
+		c := catalog.Condition{Type: catalog.ConditionReady, Status: "True", Reason: "InForce", Message: "In force"}
 		switch msgs := own[ref]; {
 		case len(msgs) > 0:
 			msg := msgs[0]
 			if len(msgs) > 1 {
 				msg += fmt.Sprintf(" (and %d more problems)", len(msgs)-1)
 			}
-			c = catalog.Condition{Type: appliedCondition, Status: "False", Reason: "Invalid",
+			c = catalog.Condition{Type: catalog.ConditionReady, Status: "False", Reason: "Invalid",
 				Message: clip("Not in force, nor are other changes until it is fixed: " + msg)}
 		case !inForce:
 			n := len(others)
-			c = catalog.Condition{Type: appliedCondition, Status: "False", Reason: "Held", Severity: catalog.SeverityWarning,
+			c = catalog.Condition{Type: catalog.ConditionReady, Status: "False", Reason: "Held", Severity: catalog.SeverityWarning,
 				Message: fmt.Sprintf("Not in force yet: %d other policy %s problems, which keep every change out until they are fixed", n, plural(n, "document has", "documents have"))}
 		}
 		s.status.Report(ref, c)

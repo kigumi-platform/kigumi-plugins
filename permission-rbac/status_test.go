@@ -14,7 +14,7 @@ import (
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
 )
 
-// statusCatalog stands in for the catalog's entity-status.v1: the Applied
+// statusCatalog stands in for the catalog's entity-status.v1: the Ready
 // condition of each entity, gone when cleared.
 type statusCatalog struct {
 	mu  sync.Mutex
@@ -32,6 +32,9 @@ func newStatusCatalog(t *testing.T, s *server) *statusCatalog {
 		sc.n++
 		delete(sc.got, ref)
 		if r.Method == http.MethodPut {
+			if len(in.Conditions) != 1 || in.Conditions[0].Type != catalog.ConditionReady {
+				t.Errorf("%s: %+v, want Ready alone", ref, in.Conditions)
+			}
 			sc.got[ref] = in.Conditions[0]
 		}
 		sc.mu.Unlock()
@@ -63,7 +66,7 @@ func (sc *statusCatalog) after(t *testing.T, n int) map[string]catalog.Condition
 	}
 }
 
-func TestAppliedStatus(t *testing.T) {
+func TestReadyStatus(t *testing.T) {
 	f := newFakeCatalog(t)
 	s := &server{}
 	sc := newStatusCatalog(t, s)

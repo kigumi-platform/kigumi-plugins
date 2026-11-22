@@ -25,7 +25,15 @@ const (
 	maxReportersEach    = 32     // plugins reporting on one entity
 	maxStatuses         = 200000 // statuses in all
 	coreCaller          = "kigumi"
+	readyCondition      = "Ready" // the type every plugin acting on an entity reports
 )
+
+func boolInt(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
+}
 
 var camelRE = regexp.MustCompile(`^[A-Z][A-Za-z0-9]{0,63}$`)
 
@@ -333,6 +341,12 @@ func (s *server) statusOf(x *index, e *Entity) *statusView {
 		return nil
 	}
 	v := &statusView{Items: items}
+	for i := range items {
+		// Ready, each plugin's summary, comes first.
+		slices.SortStableFunc(items[i].Conditions, func(a, b statusCondition) int {
+			return boolInt(b.Type == readyCondition) - boolInt(a.Type == readyCondition)
+		})
+	}
 	for _, it := range items {
 		for _, c := range it.Conditions {
 			switch c.problem() {
