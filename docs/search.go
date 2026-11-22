@@ -668,6 +668,14 @@ func (s *server) runIndex(ctx context.Context) {
 				}
 				slog.Log(ctx, level, "docs search: cannot list the docs", "err", err)
 			}
+			switch {
+			case err != nil && ctx.Err() == nil:
+				s.health.Set("SearchIndexed", false, "CatalogUnavailable", "Cannot list the docs from the catalog: "+err.Error())
+			case !complete:
+				s.health.Set("SearchIndexed", false, "WaitingForCatalog", "Search waits for the catalog to list every doc")
+			case err == nil:
+				s.health.Set("SearchIndexed", true, "Indexed", "")
+			}
 			if !complete {
 				wait = min(wait, 10*time.Second)
 			}

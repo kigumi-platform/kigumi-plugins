@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/entitymatch"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/health"
 )
 
 // defaultPluginName is the plugin's name unless core configures another
@@ -79,6 +80,9 @@ type server struct {
 	sites    siteCache
 	index    searchIndex
 	diagrams *diagramStore
+	// health is what /_kigumi/health answers: Configured gates traffic,
+	// SearchIndexed, which runIndex sets, is for admins.
+	health health.Conditions
 }
 
 func newServer(token string) *server {
@@ -86,6 +90,7 @@ func newServer(token string) *server {
 	s.sites.entries = map[string]*siteEntry{}
 	s.sites.fresh = treeFresh
 	s.diagrams = newDiagramStore()
+	s.health.ReadyWhen("Configured")
 	s.mux = http.NewServeMux()
 	s.mux.HandleFunc("GET /_kigumi/manifest", s.handleManifest)
 	s.mux.HandleFunc("GET /_kigumi/health", s.handleHealth)
@@ -276,10 +281,11 @@ func (s *server) handleConfig(w http.ResponseWriter, r *http.Request) {
 
 func (s *server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	if s.settings.Load() == nil {
-		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"status": "not configured"})
-		return
+		s.health.Set("Configured", false, "WaitingForConfig", "Waiting for its config from core")
+	} else {
+		s.health.Set("Configured", true, "Configured", "")
 	}
-	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+	s.health.Write(w)
 }
 
 func (s *server) handleManifest(w http.ResponseWriter, r *http.Request) {

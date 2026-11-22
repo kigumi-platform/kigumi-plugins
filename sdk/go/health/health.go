@@ -1,0 +1,205 @@
+// Package health answers a plugin's GET /_kigumi/health with its
+// conditions, as Kubernetes' status conditions: each an aspect of the
+// plugin's state, such as Configured or SourcesSynced, True, False or
+// Unknown, with a reason for programs, a message for people and when it
+// last changed. Core polls the answer every 2 seconds: 200 means ready for
+// traffic, any other answer alive but not ready, and no answer at all, for
+// three polls, a hung plugin it restarts. Admins see the conditions on
+// core's status page and in kigumi status.
+//
+// A plugin keeps one Conditions, sets each condition when it changes, or
+// as it answers, and writes the answer with Write:
+//
+//	func (s *server) handleHealth(w http.ResponseWriter, r *http.Request) {
+//		s.health.Set("Configured", s.cfg.Load() != nil, "", "")
+//		s.health.Write(w)
+//	}
+//
+// Answer quickly, without the locks your work holds: an answer that does
+// not come is a hang.
+package health
+
+import (
+	"encoding/json"
+	"net/http"
+	"regexp"
+	"slices"
+	"sync"
+	"time"
+)
+
+// The status values of a condition.
+const (
+	True    = "True"
+	False   = "False"
+	Unknown = "Unknown"
+)
+
+// Condition is one aspect of the plugin's state.
+type Condition struct {
+	// Type is CamelCase, such as Configured or SourcesSynced.
+	Type string `json:"type"`
+	// Status is True, False or Unknown.
+	Status string `json:"status"`
+	// Reason is a CamelCase word for programs, such as WaitingForSources.
+	Reason string `json:"reason,omitempty"`
+	// Message is a sentence for people.
+	Message string `json:"message,omitempty"`
+	// LastTransitionTime is when Status last changed.
+	LastTransitionTime time.Time `json:"lastTransitionTime"`
+}
+
+// MaxConditions is the most core keeps; Set past it panics.
+const MaxConditions = 16
+
+var camel = regexp.MustCompile(`^[A-Z][A-Za-z0-9]{0,63}$`)
+
+// Conditions are the plugin's conditions. The zero value is ready to use
+// and safe for concurrent use.
+type Conditions struct {
+	mu    sync.Mutex
+	list  []Condition // in the order first set
+	now   func() time.Time
+	ready func([]Condition) bool
+}
+
+// SetReady replaces the rule Write answers 200 by: by default, when no
+// condition is False. A condition that does not gate traffic, such as one
+// that some optional provider is away, is better left out of the rule
+// than set True.
+func (c *Conditions) SetReady(ready func([]Condition) bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.ready = ready
+}
+
+// ReadyWhen makes Write answer 200 only when each of types is set and
+// True; the other conditions are for admins only.
+func (c *Conditions) ReadyWhen(types ...string) {
+	c.SetReady(func(l []Condition) bool {
+		for _, t := range types {
+			if !slices.ContainsFunc(l, func(x Condition) bool { return x.Type == t && x.Status == True }) {
+				return false
+			}
+		}
+		return true
+	})
+}
+
+// Set sets condition typ to True when ok, else False, with reason and
+// message. Its LastTransitionTime moves only when its status changes. Set
+// panics on a type or reason core would drop: neither is data.
+func (c *Conditions) Set(typ string, ok bool, reason, message string) {
+	st := False
+	if ok {
+		st = True
+	}
+	c.SetStatus(typ, st, reason, message)
+}
+
+// SetStatus sets condition typ to status, one of True, False and Unknown.
+func (c *Conditions) SetStatus(typ, status, reason, message string) {
+	if !camel.MatchString(typ) || reason != "" && !camel.MatchString(reason) {
+		panic("health: condition type and reason must be CamelCase: " + typ + " " + reason)
+	}
+	if status != True && status != False && status != Unknown {
+		panic("health: condition status must be True, False or Unknown: " + status)
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	now := time.Now
+	if c.now != nil {
+		now = c.now
+	}
+	i := slices.IndexFunc(c.list, func(x Condition) bool { return x.Type == typ })
+	if i < 0 {
+		if len(c.list) == MaxConditions {
+			panic("health: more than 16 conditions")
+		}
+		c.list = append(c.list, Condition{Type: typ, LastTransitionTime: now().UTC()})
+		i = len(c.list) - 1
+	}
+	x := &c.list[i]
+	if x.Status != "" && x.Status != status {
+		x.LastTransitionTime = now().UTC()
+	}
+	x.Status, x.Reason, x.Message = status, reason, message
+}
+
+// Remove drops condition typ.
+func (c *Conditions) Remove(typ string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.list = slices.DeleteFunc(c.list, func(x Condition) bool { return x.Type == typ })
+}
+
+// Get returns condition typ and whether it is set.
+func (c *Conditions) Get(typ string) (Condition, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	i := slices.IndexFunc(c.list, func(x Condition) bool { return x.Type == typ })
+	if i < 0 {
+		return Condition{}, false
+	}
+	return c.list[i], true
+}
+
+// List returns a copy of the conditions, in the order first set; never
+// nil, so the answer has an array.
+func (c *Conditions) List() []Condition {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return append([]Condition{}, c.list...)
+}
+
+// Ready reports whether Write answers 200.
+func (c *Conditions) Ready() bool {
+	c.mu.Lock()
+	ready, list := c.ready, slices.Clone(c.list)
+	c.mu.Unlock()
+	if ready != nil {
+		return ready(list)
+	}
+	return !slices.ContainsFunc(list, func(x Condition) bool { return x.Status == False })
+}
+
+// Answer is the health answer: 200 and status "ok" when ready, else 503
+// with the message of the first False condition, or its type, as status;
+// "not ready" when a gating condition is not set yet.
+type Answer struct {
+	Status     string      `json:"status"`
+	Conditions []Condition `json:"conditions"`
+}
+
+// Answer returns the HTTP status and body Write sends.
+func (c *Conditions) Answer() (int, Answer) {
+	list := c.List()
+	if c.Ready() {
+		return http.StatusOK, Answer{Status: "ok", Conditions: list}
+	}
+	text := "not ready"
+	for _, x := range list {
+		if x.Status == False {
+			text = x.Message
+			if text == "" {
+				text = x.Type + " is False"
+			}
+			break
+		}
+	}
+	return http.StatusServiceUnavailable, Answer{Status: text, Conditions: list}
+}
+
+// Write answers the health check: 200 when ready, else 503, with the
+// conditions.
+func (c *Conditions) Write(w http.ResponseWriter) {
+	code, a := c.Answer()
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(code)
+	_ = json.NewEncoder(w).Encode(a)
+}
+
+// ServeHTTP serves Write, so a plugin may route GET /_kigumi/health to
+// its Conditions.
+func (c *Conditions) ServeHTTP(w http.ResponseWriter, _ *http.Request) { c.Write(w) }

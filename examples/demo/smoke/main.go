@@ -507,6 +507,10 @@ func selfHealing(alice, bob *user) {
 	}) {
 		return
 	}
+	// The restart may be quicker than a poll: let core see the new
+	// process ready, so a hang counts against the short liveness limit,
+	// not the startup one.
+	time.Sleep(3 * time.Second)
 	if pid = pidOf(victim); pid == 0 {
 		fail(alice, "", "", "no "+victim+" process after its restart")
 		return

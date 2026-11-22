@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/health"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/identity"
 	catalogspec "kigumi.sadman.xyz/kigumi/spec/catalog"
 	"net/http"
@@ -65,9 +66,10 @@ type server struct {
 	pageEmpty    atomic.Pointer[string]            // entityPage.empty: hide or show extensions with nothing for an entity
 	listDefaults atomic.Pointer[map[string]string] // entity list default filters (config entityList)
 	createHref   atomic.Pointer[string]            // the entity picker's createHref (config pickerCreateHref)
-	sourcesReady atomic.Bool                       // discovery has answered once; index.complete says whether every source has
-	validated    atomic.Pointer[validated]         // what entity validators last said (see validators.go)
-	kick         chan struct{}                     // asks the validate loop to run
+	health       health.Conditions
+	sourcesReady atomic.Bool               // discovery has answered once; index.complete says whether every source has
+	validated    atomic.Pointer[validated] // what entity validators last said (see validators.go)
+	kick         chan struct{}             // asks the validate loop to run
 
 	// core is core's local URL for capability calls; empty means permissions
 	// cannot be enforced. The npMu fields remember core's answer that nobody
@@ -111,6 +113,7 @@ type server struct {
 func newServer(token string) *server {
 	s := &server{name: defaultPluginName, token: sha256.Sum256([]byte(token)), newTicker: realTicker, coreToken: token, now: time.Now,
 		client: &http.Client{Timeout: authorizeTimeout}, sourceClient: &http.Client{Timeout: sourceTimeout}}
+	s.health.ReadyWhen("Configured", "SourcesListed")
 	s.api = http.NewServeMux()
 	s.api.HandleFunc("GET /_kigumi/manifest", s.handleManifest)
 	s.api.HandleFunc("GET /_kigumi/health", s.handleHealth)
@@ -371,15 +374,40 @@ func (s *server) handleConfig(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// handleHealth answers ready once configured and discovery has answered;
+// Complete and Loaded tell admins what is missing or broken without
+// holding traffic back.
 func (s *server) handleHealth(w http.ResponseWriter, r *http.Request) {
-	switch {
-	case s.index() == nil:
-		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"status": "not configured"})
-	case !s.sourcesReady.Load():
-		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"status": "waiting for sources"})
-	default:
-		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+	idx := s.index()
+	if idx == nil {
+		s.health.Set("Configured", false, "WaitingForConfig", "Waiting for its config from core")
+	} else {
+		s.health.Set("Configured", true, "Configured", "")
 	}
+	if s.sourcesReady.Load() {
+		s.health.Set("SourcesListed", true, "Listed", "")
+	} else {
+		s.health.Set("SourcesListed", false, "WaitingForSources", "Waiting for catalog sources to answer")
+	}
+	if idx != nil {
+		if idx.complete {
+			s.health.Set("Complete", true, "AllAnswered", "Every source and defaults provider has answered")
+		} else {
+			s.health.Set("Complete", false, "SourcesMissing", "Some sources or defaults providers have not answered yet, so entities may be missing")
+		}
+		errs := 0
+		for _, p := range idx.problems {
+			if p.Severity == "error" {
+				errs++
+			}
+		}
+		if errs == 0 {
+			s.health.Set("Loaded", true, "Loaded", fmt.Sprintf("%d entities, %d warnings", len(idx.entities), len(idx.problems)))
+		} else {
+			s.health.Set("Loaded", false, "LoadErrors", fmt.Sprintf("%d entities; %d documents failed to load (see problems)", len(idx.entities), errs))
+		}
+	}
+	s.health.Write(w)
 }
 
 func (s *server) handleManifest(w http.ResponseWriter, r *http.Request) {

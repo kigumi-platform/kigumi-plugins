@@ -698,8 +698,8 @@ func TestProtocol(t *testing.T) {
 	if rec := call("PUT", "/_kigumi/config", `{}`, testToken); rec.Code != http.StatusNoContent {
 		t.Fatalf("config: %d %s", rec.Code, rec.Body)
 	}
-	if rec := call("GET", "/_kigumi/health", "", testToken); rec.Code != http.StatusOK {
-		t.Fatalf("health: %d", rec.Code)
+	if rec := call("GET", "/_kigumi/health", "", testToken); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `{"type":"Configured","status":"True","reason":"Configured"`) {
+		t.Fatalf("health: %d %s", rec.Code, rec.Body)
 	}
 	// The API is for signed-in users.
 	if rec := call("GET", "/api/docs/docs", "", testToken); rec.Code != http.StatusUnauthorized {

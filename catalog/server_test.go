@@ -138,8 +138,8 @@ func TestManifest(t *testing.T) {
 
 func TestHealthAndConfig(t *testing.T) {
 	s, ft := newTestServer(t)
-	if rec := call(s, "GET", "/_kigumi/health", "", testToken); rec.Code != 503 {
-		t.Fatalf("before config: %d", rec.Code)
+	if rec := call(s, "GET", "/_kigumi/health", "", testToken); rec.Code != 503 || conditionsOf(t, rec.Body.Bytes())["Configured"] != "False" {
+		t.Fatalf("before config: %d %s", rec.Code, rec.Body)
 	}
 	if rec := call(s, "GET", "/_kigumi/cap/catalog.v1/entities", "", testToken); rec.Code != 503 {
 		t.Fatalf("api before config: %d", rec.Code)
@@ -172,6 +172,26 @@ func TestHealthAndConfig(t *testing.T) {
 	if rec := call(s, "GET", "/_kigumi/health", "", testToken); rec.Code != 200 {
 		t.Fatalf("after bad reconfig: %d", rec.Code)
 	}
+	if got := conditionsOf(t, call(s, "GET", "/_kigumi/health", "", testToken).Body.Bytes()); got["Configured"] != "True" || got["SourcesListed"] != "True" || got["Complete"] == "" || got["Loaded"] == "" {
+		t.Errorf("conditions when ready %v", got)
+	}
+}
+
+// conditionsOf maps a health answer's condition types to their status.
+func conditionsOf(t *testing.T, body []byte) map[string]string {
+	t.Helper()
+	var a struct {
+		Status     string
+		Conditions []struct{ Type, Status string }
+	}
+	if err := json.Unmarshal(body, &a); err != nil {
+		t.Fatal(err)
+	}
+	out := map[string]string{}
+	for _, c := range a.Conditions {
+		out[c.Type] = c.Status
+	}
+	return out
 }
 
 func TestDefaultRefresh(t *testing.T) {
