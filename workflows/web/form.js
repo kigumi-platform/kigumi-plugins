@@ -100,14 +100,87 @@ function engineView(engine) {
 
 // triggersView shows what starts runs without anyone pressing start, as the
 // engine has it. Who may pauses and resumes a trigger here, through
-// suspend(t, suspended), which answers the trigger as it is then; anything
-// else is changed where the engine keeps it.
+// suspend(t, body), which answers the trigger as it is then; anything else
+// is changed where the engine keeps it. A pause is an override, as in an
+// incident: it takes a reason and, unless the user says otherwise, when it
+// ends.
 function triggersView(triggers, suspend) {
   if (!triggers?.length) return null;
   return el("section", { className: "wf-triggers" }, el("h2", {}, "Runs automatically"), ...triggers.map((t) => triggerView(t, suspend)));
 }
 
 const maxNext = 3;
+const maxReason = 500;
+const HOUR = 3600 * 1000;
+
+// untilChoices are the ends a pause may be given, the first chosen at
+// first: an hour, four, a day, the next Monday at 09:00 in the viewer's
+// zone, a time of their own, or none.
+function untilChoices(now = new Date()) {
+  const monday = new Date(now);
+  monday.setHours(9, 0, 0, 0);
+  monday.setDate(monday.getDate() + ((8 - monday.getDay()) % 7 || 7));
+  return [
+    { label: "1 hour", at: () => new Date(Date.now() + HOUR) },
+    { label: "4 hours", at: () => new Date(Date.now() + 4 * HOUR) },
+    { label: "24 hours", at: () => new Date(Date.now() + 24 * HOUR) },
+    { label: `Until ${local.format(monday)}`, at: () => monday },
+    { label: "Until a time I choose", custom: true },
+    { label: "Until someone resumes it", at: () => null },
+  ];
+}
+
+// pauseView says who paused t, when, why and until when.
+function pauseView(p) {
+  if (!p) return null;
+  if (p.outside) return el("p", { className: "k-muted" }, "Paused in the engine, outside kigumi: who and why are not known.");
+  const who = String(p.by ?? "").replace(/^user:/, "").replace(/^default\//, "");
+  const parts = [`Paused by ${who || "someone"}`];
+  if (p.at) parts.push(" ", moment(p.at));
+  parts.push(...(p.until ? [", until ", moment(p.until)] : [", until someone resumes it"]));
+  if (p.reason) parts.push(`: ${p.reason}`);
+  return el("p", { className: "wf-pause" }, ...parts);
+}
+
+// pauseForm asks why and until when, and answers the request's body, or
+// null when the user cancels.
+function pauseForm(name, done) {
+  const choices = untilChoices();
+  const reason = el("textarea", { rows: 2, maxLength: maxReason, required: true, placeholder: "Why, for the workflow's team: an incident, a migration, a ticket", "aria-label": "Reason" });
+  const until = el("select", { "aria-label": "How long" }, ...choices.map((c, i) => el("option", { value: String(i) }, c.label)));
+  const custom = el("input", { type: "datetime-local", hidden: true, "aria-label": "Resumes at" });
+  until.addEventListener("change", () => { custom.hidden = !choices[Number(until.value)].custom; });
+  const error = el("p", { className: "wf-error", role: "alert" });
+  const form = el("form", { className: "wf-pause-form", "aria-label": `Pause ${name}` },
+    el("p", { className: "wf-pause-title" }, el("strong", {}, `Pause ${name}`)),
+    el("p", { className: "k-muted" }, "It starts no runs while paused."),
+    el("label", {}, "Reason", reason),
+    el("label", {}, "How long", until, custom),
+    el("p", { className: "k-muted" }, "It resumes by itself then, unless someone resumes or pauses it again first."),
+    el("p", { className: "k-muted" }, "Anyone who may see this workflow reads the reason: keep secrets out of it."),
+    error,
+    el("div", { className: "k-toolbar" },
+      el("button", { type: "submit" }, `Pause ${name}`),
+      el("button", { type: "button", className: "secondary", onclick: () => done(null) }, "Cancel")));
+  form.addEventListener("submit", (e) => {
+    e.preventDefault();
+    const why = reason.value.trim();
+    if (!why) {
+      error.textContent = "Say why it is paused.";
+      return;
+    }
+    const c = choices[Number(until.value)];
+    let at = c.custom ? (custom.value ? new Date(custom.value) : null) : c.at();
+    if (c.custom && (!at || Number.isNaN(at.getTime()))) {
+      error.textContent = "Choose when to resume it.";
+      return;
+    }
+    const body = { suspended: true, reason: why };
+    if (at) body.until = at.toISOString();
+    done(body);
+  });
+  return form;
+}
 
 function triggerView(t, suspend) {
   const crons = t.crons ?? [];
@@ -115,25 +188,41 @@ function triggerView(t, suspend) {
   const name = t.title || "Trigger";
   let node;
   const error = el("p", { className: "wf-error", role: "alert" });
-  async function toggle(e) {
-    const pausing = !t.suspended;
-    if (pausing && !confirm(`Pause ${name}? It starts no runs until it is resumed.`)) return;
-    const button = e.currentTarget;
-    button.disabled = true;
+  async function send(body, button) {
+    if (button) button.disabled = true;
     try {
-      node.replaceWith(triggerView(await suspend(t, pausing), suspend));
+      node.replaceWith(triggerView(await suspend(t, body), suspend));
     } catch (err) {
-      button.disabled = false;
+      if (button) button.disabled = false;
       error.textContent = err.message;
     }
+  }
+  const ask = el("div");
+  function toggle(e) {
+    const button = e.currentTarget;
+    if (t.suspended) {
+      send({ suspended: false }, button);
+      return;
+    }
+    if (ask.firstChild) return;
+    // The form stands in for the button until it is sent or cancelled.
+    button.hidden = true;
+    ask.replaceChildren(pauseForm(name.toLowerCase(), (body) => {
+      ask.replaceChildren();
+      button.hidden = false;
+      if (body) send(body, button);
+    }));
+    ask.querySelector("textarea")?.focus();
   }
   node = el("div", { className: "wf-trigger" },
     el("p", { className: "wf-trigger-head" }, el("strong", {}, name),
       t.suspended ? el("span", { className: "k-badge k-tone-warning" }, "Paused") : null,
       t.canSuspend ? el("button", { type: "button", className: "wf-trigger-toggle k-small", onclick: toggle }, t.suspended ? "Resume" : "Pause") : null),
+    t.suspended ? pauseView(t.pause) : null,
     crons.length ? el("p", {}, ...crons.flatMap((c, i) => [i ? ", " : null, el("code", {}, c)]), t.timezone ? ` in ${t.timezone}` : null) : null,
     t.description ? el("p", { className: "k-muted" }, t.description) : null,
     next.length ? el("p", {}, "Next: ", ...next.flatMap((iso, i) => [i ? " · " : null, moment(iso, t.timezone)])) : null,
+    ask,
     error);
   return node;
 }
@@ -168,9 +257,9 @@ export async function startForm(o) {
   const answer = await res.json().catch(() => null);
   if (!res.ok) throw new Error(answer?.error?.message ?? `The server answered ${res.status}.`);
   const { workflow, pages, canStart, prefill, entity, triggers, engine } = answer;
-  async function suspend(t, suspended) {
+  async function suspend(t, body) {
     const res = await o.call(`${path}/triggers/${encodeURIComponent(t.id)}/suspended`, {
-      method: "PUT", headers: { "Content-Type": "application/json", Accept: "application/json" }, body: JSON.stringify({ suspended }),
+      method: "PUT", headers: { "Content-Type": "application/json", Accept: "application/json" }, body: JSON.stringify(body),
     });
     const ans = await res.json().catch(() => null);
     if (!res.ok) throw new Error(ans?.error?.message ?? `The server answered ${res.status}.`);

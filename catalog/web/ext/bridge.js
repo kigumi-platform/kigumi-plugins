@@ -2,12 +2,14 @@
 // frame with an opaque origin runs ../sandbox/sandbox.js, which asks for the
 // extension once it listens. Its only way out is the kigumi context bridged
 // over a MessageChannel: fetch to its plugin's API, navigate, dialogs,
-// questions, notices, actions, keyboard shortcuts, the theme, the part in
-// view and, for a tab, the page's fragment. A frame that draws
+// questions, notices, actions, keyboard shortcuts, live events about the
+// entity (./events.js), the theme, the part in view and, for a tab, the
+// page's fragment. A frame that draws
 // <kigumi-picker> also makes picker.v1 calls (and asks for the named pickers)
 // as the user, through ./pickers.js, which allows no other call.
 
 import { setAction } from "./actions.js";
+import { entityEvents } from "./events.js";
 import { confirmOptions, dialogOptions, openConfirm, openDialog } from "./dialog.js";
 import { setKey } from "./keymap.js";
 import { notifier } from "./notify.js";
@@ -32,6 +34,8 @@ export function openSandbox({ frame, place, d, data, layout, viewportBox, onMess
     let port;
     const keys = new Map(); // id -> unbind
     const actions = new Map(); // action id -> remove
+    const listening = new Map(); // id -> stop
+    const live = entityEvents(data.entityRef);
     const notify = notifier();
     const timer = setTimeout(() => fail(new Error("the frame did not start")), MOUNT_TIMEOUT);
     const fail = (err) => {
@@ -62,6 +66,7 @@ export function openSandbox({ frame, place, d, data, layout, viewportBox, onMess
         unwatch();
         for (const unbind of keys.values()) unbind();
         for (const remove of actions.values()) remove();
+        for (const stop of listening.values()) stop();
         port.close();
       });
     };
@@ -138,6 +143,20 @@ export function openSandbox({ frame, place, d, data, layout, viewportBox, onMess
         case "action-unset":
           actions.get(String(m.id))?.();
           actions.delete(String(m.id));
+          break;
+        case "live-on":
+          try {
+            if (listening.size >= 32) throw new TypeError("events.on: at most 32 at once");
+            listening.get(m.id)?.();
+            listening.set(m.id, live.on(String(m.eventType ?? ""), (event) => port.postMessage({ type: "live-event", id: m.id, event, live: live.live })));
+            port.postMessage({ type: "live-status", live: live.live });
+          } catch (err) {
+            port.postMessage({ type: "live", error: String(err?.message ?? err) });
+          }
+          break;
+        case "live-off":
+          listening.get(m.id)?.();
+          listening.delete(m.id);
           break;
         case "dialog-open":
           openFramedDialog(d, data, m.options).then(

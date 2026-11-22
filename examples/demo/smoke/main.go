@@ -62,6 +62,7 @@ func main() {
 	entityEvents(alice)
 	entityStatus(alice)
 	selfHealing(alice, bob)
+	liveWorkflows(alice)
 	logout(alice)
 
 	if len(failures) > 0 {
@@ -524,6 +525,93 @@ func entityEvents(alice *user) {
 	}
 	os.RemoveAll(dir)
 	heard("deleted")
+}
+
+// liveWorkflows: workflow-dagu published that startRun's runs changed, for
+// their Workflow and their entity; a schedule paused with a reason and an
+// until resumes by itself then, told as changed; and Dagu hanging, as
+// chaos, shows on a Workflow's page as EngineUnavailable until Dagu
+// answers again, when it is Ready once more.
+func liveWorkflows(alice *user) {
+	heard := func(typ, subject string, wait time.Duration) bool {
+		path := "/_kigumi/events?all=true&types=" + typ + "&subject=" + q(subject) + "&limit=50"
+		deadline := time.Now().Add(wait)
+		for {
+			var out struct{ Items []json.RawMessage }
+			if alice.getJSON(path, &out) && len(out.Items) > 0 {
+				return true
+			}
+			if time.Now().After(deadline) {
+				fail(alice, http.MethodGet, path, "no "+typ+" event for "+subject)
+				return false
+			}
+			time.Sleep(500 * time.Millisecond)
+		}
+	}
+	const runChanged = "workflow-dagu.run.changed.v1"
+	heard(runChanged, "workflow:default/restart-service", 20*time.Second)
+	heard(runChanged, "component:default/receipts-dev", 20*time.Second)
+
+	const wf = "/api/workflows/workflows/default/receipts-backup"
+	const page = "/catalog/workflow/default/receipts-backup"
+	shows := func(what string, wait time.Duration) bool {
+		deadline := time.Now().Add(wait)
+		for {
+			if strings.Contains(string(alice.get(page)), what) {
+				return true
+			}
+			if time.Now().After(deadline) {
+				fail(alice, http.MethodGet, page, "no "+what+" in "+wait.String())
+				return false
+			}
+			time.Sleep(time.Second)
+		}
+	}
+	suspend := wf + "/triggers/schedule/suspended"
+	put := func(body string, want ...int) []byte {
+		return alice.do(http.MethodPut, suspend, "application/json", strings.NewReader(body), want...)
+	}
+	put(`{"suspended": true}`, http.StatusBadRequest) // a pause says why
+	defer put(`{"suspended": false}`, http.StatusOK)
+	until := time.Now().Add(5 * time.Second).UTC().Format(time.RFC3339)
+	b := put(`{"suspended": true, "reason": "make smoke", "until": "`+until+`"}`, http.StatusOK)
+	var t struct {
+		Suspended bool
+		Pause     struct{ By, Reason, Until string }
+	}
+	if b == nil || json.Unmarshal(b, &t) != nil || !t.Suspended || t.Pause.By != "user:default/alice" || t.Pause.Reason != "make smoke" || t.Pause.Until != until {
+		fail(alice, http.MethodPut, suspend, "not paused as asked: "+string(b))
+	}
+	// The pause has the Workflows' status reported at once.
+	shows("Scheduled: Paused</span> Paused by alice", 10*time.Second)
+	deadline := time.Now().Add(75 * time.Second)
+	for {
+		var d struct{ Triggers []struct{ Suspended bool } }
+		if alice.getJSON(wf, &d) && len(d.Triggers) == 1 && !d.Triggers[0].Suspended {
+			break
+		}
+		if time.Now().After(deadline) {
+			fail(alice, http.MethodGet, wf, "the schedule did not resume by itself at its until")
+			return
+		}
+		time.Sleep(time.Second)
+	}
+	heard("workflow-dagu.trigger.changed.v1", "workflow:default/receipts-backup", 10*time.Second)
+
+	if runtime.GOOS != "linux" {
+		return
+	}
+	pid := pidOf("dagu")
+	if pid == 0 {
+		fail(alice, "", "", "no dagu process to hang")
+		return
+	}
+	syscall.Kill(pid, syscall.SIGSTOP)
+	hung := shows("Ready: EngineUnavailable</span>", 100*time.Second)
+	syscall.Kill(pid, syscall.SIGCONT)
+	if hung {
+		shows(">Ready</span> Dagu has DAG receipts-backup", 100*time.Second)
+	}
 }
 
 // pluginStatus is a plugin's line in core's /_kigumi/status.

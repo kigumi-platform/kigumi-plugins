@@ -1,0 +1,178 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/events"
+)
+
+// publishing has wd's server publish to a fake event hub, and answers the
+// events published, once n are there, as "<type> <subject> <to,...>",
+// sorted.
+func publishing(t *testing.T, wd *world) func(n int) []string {
+	var mu sync.Mutex
+	var got []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/_kigumi/events" || r.Header.Get("Authorization") != "Bearer "+testToken {
+			t.Errorf("published to %s", r.URL.Path)
+		}
+		var in struct{ Events []events.Event }
+		json.NewDecoder(r.Body).Decode(&in)
+		mu.Lock()
+		for _, e := range in.Events {
+			if e.Data != nil {
+				t.Errorf("an event with data: %v", e)
+			}
+			got = append(got, e.Type+" "+e.Subject+" "+strings.Join(e.To, ","))
+		}
+		mu.Unlock()
+		w.WriteHeader(http.StatusAccepted)
+	}))
+	t.Cleanup(srv.Close)
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	wd.s.events = events.NewPublisher(srv.URL, testToken)
+	go wd.s.events.Run(ctx)
+	return func(n int) []string {
+		t.Helper()
+		deadline := time.Now().Add(5 * time.Second)
+		for {
+			mu.Lock()
+			out := slices.Clone(got)
+			mu.Unlock()
+			if len(out) >= n || time.Now().After(deadline) {
+				slices.Sort(out)
+				return out
+			}
+			time.Sleep(time.Millisecond)
+		}
+	}
+}
+
+// liveRunOf is a run as Dagu lists it, of status, started for the entity
+// abc by alice.
+func liveRunOf(id, status string) string {
+	r := run("create-service", id, status, "default/alice", 0)
+	return strings.Replace(r, `"service=new-service"`, `"service=new-service","kigumi-entity=component/default/abc"`, 1)
+}
+
+// TestLiveRuns: the first look tells of nothing; a run that changes, comes
+// or goes is told of for its Workflow and its entity, to who started it,
+// the Workflow's team and the entity's owner; one that finishes has the
+// finished runs told of at once.
+func TestLiveRuns(t *testing.T) {
+	wd := newWorld(t)
+	wd.workflows = watchedWorkflows
+	wd.full = map[string]string{"component/default/abc": `{"kind": "Component", "metadata": {"name": "abc", "namespace": "default"}, "spec": {"owner": "payments"}}`}
+	got := publishing(t, wd)
+	ctx := context.Background()
+	look := func() bool {
+		t.Helper()
+		active, err := wd.s.lookAtRuns(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return active
+	}
+
+	wd.runs = runs(liveRunOf("r1", "running"))
+	if !look() {
+		t.Error("a running run is not active")
+	}
+	if !look() {
+		t.Error("still running, not active")
+	}
+	if evs := got(0); len(evs) != 0 {
+		t.Fatalf("told of %v before anything changed", evs)
+	}
+	to := "group:default/dev,group:default/payments,user:default/alice"
+	want := []string{
+		"workflow-dagu.run.changed.v1 component:default/abc " + to,
+		"workflow-dagu.run.changed.v1 workflow:default/new-service " + to,
+	}
+	wd.runs = runs(liveRunOf("r1", "succeeded"))
+	if look() {
+		t.Error("a finished run is active")
+	}
+	if evs := got(2); !slices.Equal(evs, want) {
+		t.Errorf("finished: %q", evs)
+	}
+	select {
+	case <-wd.s.watchKick:
+	default:
+		t.Error("a finished run did not have finished runs told of")
+	}
+	wd.runs = runs(liveRunOf("r1", "succeeded"), liveRunOf("r2", "queued"))
+	if !look() {
+		t.Error("a queued run is not active")
+	}
+	if evs := got(4); len(evs) != 4 {
+		t.Errorf("new run: %q", evs)
+	}
+	select {
+	case <-wd.s.watchKick:
+		t.Error("a queued run had finished runs told of")
+	default:
+	}
+	// r2 deleted: told of with what is known of it, its DAG.
+	wd.runs = runs(liveRunOf("r1", "succeeded"))
+	look()
+	if evs := got(6); len(evs) != 6 {
+		t.Errorf("deleted: %q", evs)
+	}
+	// Dagu away: an error, nothing told, and what was known kept.
+	wd.runs = "not json"
+	if _, err := wd.s.lookAtRuns(ctx); err == nil {
+		t.Error("no error from Dagu's garbage")
+	}
+	wd.runs = runs(liveRunOf("r1", "succeeded"))
+	look()
+	if evs := got(7); len(evs) != 6 {
+		t.Errorf("told after Dagu came back with nothing new: %q", evs[6:])
+	}
+}
+
+// TestLiveRunNobody: a run nobody is likely to watch, such as one Dagu's
+// schedule started of a Workflow without an owner, is published to nobody.
+func TestLiveRunNobody(t *testing.T) {
+	wd := newWorld(t)
+	wd.workflows = `{"items": [{"kind": "Workflow", "metadata": {"name": "new-service", "namespace": "default"},
+	 "spec": {"engine": "workflow-dagu", "workflow": "create-service"}}]}`
+	got := publishing(t, wd)
+	wd.runs = runs(scheduled(run("create-service", "r1", "running", "", 0)))
+	wd.s.lookAtRuns(context.Background())
+	wd.runs = runs(scheduled(run("create-service", "r1", "failed", "", 0)))
+	wd.s.lookAtRuns(context.Background())
+	if evs := got(1); len(evs) != 0 {
+		t.Errorf("published %q", evs)
+	}
+}
+
+// TestLiveStartedLabel: a run started for an entity is labelled with it,
+// and the label is the plugin's own.
+func TestLiveStartedLabel(t *testing.T) {
+	for ref, want := range map[string]string{
+		"component:default/abc":         "component/default/abc",
+		"policy.rbac.kigumi:infra/Main": "policy.rbac.kigumi/infra/main",
+		"component:default/" + strings.Repeat("a", 300): "",
+		"nonsense": "",
+	} {
+		if got := entityLabelValue(ref); got != want {
+			t.Errorf("%s: %q, want %q", ref, got, want)
+		}
+		if want != "" && labelRef(want) != strings.ToLower(ref) {
+			t.Errorf("%s: back is %q", ref, labelRef(want))
+		}
+	}
+	if _, err := readLabel(entityLabel, "{name}"); err == nil {
+		t.Errorf("%s may be set in the config", entityLabel)
+	}
+}

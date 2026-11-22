@@ -10,9 +10,10 @@ Runs kigumi workflows on [Dagu](https://github.com/dagucloud/dagu). People start
 - **Runs of an entity:** its runs, newest first, one run with its steps, outputs and logs, and stop, cancel, retry, run again and delete, as [workflow.v1](#runs) answers them.
 - **Permission checked** on every start and every action.
 - **Engine named:** the workflow's page says it runs on Dagu, linked to the DAG in Dagu (`externalUrl`). Running two, such as prod and staging, give each a `title` in `kigumi.yml`, such as `Dagu (prod)`, and that is the name shown.
-- **Schedule shown, paused and resumed:** a DAG's `schedule` is the workflow's trigger, with its crons, zone, whether it is suspended and its next runs as Dagu works them out. One-off and calendar entries are told in words. Who may pauses and resumes it from the workflow's page, which suspends the DAG in Dagu, as Dagu's own suspend does; the DAG file keeps the schedule. Change the schedule itself in the DAG file.
+- **Schedule shown, paused and resumed:** a DAG's `schedule` is the workflow's trigger, with its crons, zone, whether it is suspended and its next runs as Dagu works them out. One-off and calendar entries are told in words. Who may pauses and resumes it from the workflow's page, which suspends the DAG in Dagu, as Dagu's own suspend does; the DAG file keeps the schedule. Change the schedule itself in the DAG file. A pause is an override, as in an incident, with a reason and an end (see [Pausing](#pausing)).
+- **Live runs:** runs that are queued, start, wait, finish or are deleted are published through core's event hub, so the Runs tab and a run's dialog update at once (see [Live runs](#live-runs)).
 - **Notifications of finished runs** to who started them and the Workflow's team, through [notifications](../notifications/README.md).
-- **Status on the workflow's page** (`entity-status.v1`): `Ready` (Dagu has its DAG, `NotFound`, or `EngineUnavailable`), `Scheduled` (`Active` or `Paused`, for a DAG with a schedule), read again at each change and every minute; and `LastRun` (`Succeeded`, `Failed` or `Cancelled`, with the run and when), as finished runs are seen (with a data directory).
+- **Status on the workflow's page** (`entity-status.v1`): `Ready` (Dagu has its DAG, `NotFound`, or `EngineUnavailable`), `Scheduled` (`Active` or `Paused`, with who paused it and why, for a DAG with a schedule), read again at each change and every minute; and `LastRun` (`Succeeded`, `Failed` or `Cancelled`, with the run and when), as finished runs are seen (with a data directory).
 - **Checks** of the Workflows it runs, on their catalog pages and in `kigumi catalog validate --server`: see [Checks](#checks).
 
 ## Quick start
@@ -174,6 +175,21 @@ config:
 
 **Refresh.** `refresh` and `runningRefresh` are how often a caller may poll again, in lists and run details. With `0s` for either, the hint is left out.
 
+## Live runs
+
+One watcher asks Dagu for its runs, every 2 seconds while one is queued, waiting or running and every 15 seconds otherwise, for every browser at once. Each run that changed is published as `workflow-dagu.run.changed.v1` (`<name>.run.changed.v1` under another name), once with its Workflow as subject and once with the entity it was started for, which a run started in kigumi carries in the label `kigumi-entity` (the plugin's own, like `started-by`). Each goes to who is likely watching: who started the run, the Workflow's team (`kigumi/notify`, else its owner) and the entity's owner. Browsers hear it without data and ask for the runs again, so what they see stays behind its permission; anyone else sees the change at the next poll, every minute while events arrive and as `refresh` says otherwise. A run that finished has the finished runs told of at once, so notifications and `LastRun` follow in seconds, not at the next `notify.interval`. A schedule paused or resumed, in kigumi or in Dagu, is published as `workflow-dagu.trigger.changed.v1` for each Workflow that runs the DAG, to its team.
+
+## Pausing
+
+Dagu keeps whether a DAG's schedule is paused, apart from the DAG file, so pausing it here fights nothing that keeps the file, such as git. The plugin asks Dagu once and never sets it again: a pause is an override, as in an incident, not configuration.
+
+- A pause takes a **reason** (at most 500 characters, shown to everyone who may read the Workflow: keep secrets out of it) and may take an **until**, at most 90 days ahead. The page offers 1 hour, 4 hours, 24 hours, next Monday at 09:00, a time of your own, or until someone resumes it.
+- Who, when, why and until when are kept in `pauses.json` in the data directory; without one, schedules cannot be paused here (409). The trigger answers them as its `pause`; a schedule paused in Dagu itself is `outside`, its who and why not known.
+- **At its until** the plugin resumes the schedule, within 30 seconds, and tells the team. If someone resumed it since, in kigumi or in Dagu, its pause is forgotten and nothing is resumed: only the plugin's own pause ends by itself. If Dagu cannot be reached then, it tries again, and the status says the resume is late.
+- Pausing a paused schedule keeps the new reason and until, and tells the team again. Resuming takes no reason.
+- **Status:** `Scheduled` is `False`, `Paused`, with who, when, until when and why, severity Info; it warns when the pause has no end and is older than 7 days, or its resume is more than 2 minutes late.
+- Schedules paused before this plugin kept pauses show as paused outside kigumi.
+
 ## Links to runs
 
 After starting, users get a link to the run:
@@ -194,7 +210,7 @@ With [notifications](../notifications/README.md) (`notify.v1`) installed, the pl
 | `run-recovered` | info | The DAG succeeded after its last run failed |
 | `run-succeeded` | info | The run succeeded |
 | `run-cancelled` | info | Someone stopped the run |
-| `trigger-changed` | info | Someone paused or resumed the DAG's schedule in kigumi; told to the Workflow's teams, whatever `kigumi/notify-on` says |
+| `trigger-changed` | info | Someone paused or resumed the DAG's schedule in kigumi, changed a pause's reason or until, or a pause ended at its until; told to the Workflow's teams, whatever `kigumi/notify-on` says |
 
 **Who hears.** Who started the run in kigumi (its `started-by` [label](#run-labels)), of every outcome, unless `notify.starter` is off; they turn off topics they do not want in their settings. And the teams of the Workflows that run the DAG, for the outcomes they choose:
 

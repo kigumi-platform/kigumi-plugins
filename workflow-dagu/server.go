@@ -22,6 +22,7 @@ import (
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/entitymatch"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/entitytemplate"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/events"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/workflowruns"
 )
 
@@ -268,10 +269,25 @@ type server struct {
 	status *catalog.StatusReporter
 	// unknownStatus remembers the Dagu statuses already warned about.
 	unknownStatus sync.Map
+	// pauses are the schedules paused through kigumi; nil without a data
+	// directory (see pauses.go).
+	pauses *pauses
+	// live follows runs to publish that they changed (see live.go);
+	// events publishes them, nil without core.
+	live   *live
+	events *events.Publisher
+	// statusKick and watchKick have the status reported, and finished
+	// runs told of, at once.
+	statusKick, watchKick chan struct{}
+	// suspended is whether each DAG's schedule was paused at the last
+	// report, to tell of a change made in Dagu.
+	mu        sync.Mutex
+	suspended map[string]bool
 }
 
 func newServer(token string) *server {
-	s := &server{name: defaultPluginName, token: sha256.Sum256([]byte(token)), coreToken: token, client: &http.Client{Timeout: daguTimeout}, started: time.Now(), now: time.Now}
+	s := &server{name: defaultPluginName, token: sha256.Sum256([]byte(token)), coreToken: token, client: &http.Client{Timeout: daguTimeout}, started: time.Now(), now: time.Now,
+		live: newLive(), statusKick: make(chan struct{}, 1), watchKick: make(chan struct{}, 1), suspended: map[string]bool{}}
 	s.authz.Token = token
 	s.catalog = catalog.Client{Token: token, HTTP: s.client}
 	s.workflows = catalog.Cache[[]entity]{What: "workflows", TTL: workflowsTTL, Fetch: s.fetchWorkflows, Now: func() time.Time { return s.now() }}
@@ -376,14 +392,22 @@ func (s *server) handleManifest(w http.ResponseWriter, r *http.Request) {
 // manifest is the plugin manifest core fetches from /_kigumi/manifest.
 func (s *server) manifest() map[string]any {
 	return map[string]any{
-		"apiVersion":    "kigumi/v1",
-		"name":          s.name,
-		"version":       pluginVersion,
-		"description":   "Starts catalog Workflows in Dagu, whose fields come from the DAG's params, and shows and acts on the runs of catalog entities",
-		"title":         "Dagu",
-		"provides":      []string{capability, validatorCapability},
-		"requires":      []string{"catalog.v1"},
-		"events":        map[string]any{"subscribes": []string{catalog.EntityChanged}},
+		"apiVersion":  "kigumi/v1",
+		"name":        s.name,
+		"version":     pluginVersion,
+		"description": "Starts catalog Workflows in Dagu, whose fields come from the DAG's params, and shows and acts on the runs of catalog entities",
+		"title":       "Dagu",
+		"provides":    []string{capability, validatorCapability},
+		"requires":    []string{"catalog.v1"},
+		"events": map[string]any{
+			"subscribes": []string{catalog.EntityChanged},
+			"publishes": []map[string]any{
+				{"type": s.runChangedType(), "visibility": "browser",
+					"description": "A run of a Workflow was queued, started, waited, finished or was deleted; subject is the Workflow, or the entity the run was started for. Browsers ask for the runs again"},
+				{"type": s.triggerChangedType(), "visibility": "browser",
+					"description": "A Workflow's schedule was paused or resumed, in kigumi or in Dagu; subject is the Workflow. Browsers ask for it again"},
+			},
+		},
 		"optional":      []string{"permission.v1", extensionCapability, "notify.v1", "entity-status.v1"},
 		"notifications": topics,
 		"permissions": []map[string]string{

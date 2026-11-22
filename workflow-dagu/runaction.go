@@ -206,6 +206,7 @@ func (s *server) handleRunAction(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadGateway, "dagu_error", "malformed answer from Dagu")
 		return
 	}
+	s.kickRuns()
 	writeJSON(w, http.StatusOK, info)
 }
 

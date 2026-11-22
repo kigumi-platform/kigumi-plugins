@@ -247,6 +247,10 @@ async function start(init, port) {
     });
   }
 
+  // The extension's events.on listeners, by id, and whether events
+  // arrive, as the page last said.
+  const listeners = new Map();
+  let liveNow = false;
   const context = {
     ...init.context,
     async fetch(path, opts = {}) {
@@ -283,6 +287,21 @@ async function start(init, port) {
     notify(message, options) {
       const n = notifyOptions(message, options);
       port.postMessage({ type: "notify", message: n.message, tone: n.tone });
+    },
+    // Live events about the entity (the page's ext/events.js).
+    events: {
+      get live() {
+        return liveNow;
+      },
+      on(type, f) {
+        if (typeof type !== "string" || typeof f !== "function") throw new TypeError("events.on: a type and a function are required");
+        const id = ++nextID;
+        listeners.set(id, f);
+        port.postMessage({ type: "live-on", id, eventType: type });
+        return () => {
+          if (listeners.delete(id)) port.postMessage({ type: "live-off", id });
+        };
+      },
     },
     // A question the page asks: resolves with whether the user agreed, or
     // with {confirmed, checked} when it has a checkbox.
@@ -424,7 +443,13 @@ async function start(init, port) {
         mirror?.activate();
         b.f(m.key);
       }
-    } else if (m?.type === "keymap" || m?.type === "actions") {
+    } else if (m?.type === "live-event") {
+      liveNow = m.live === true;
+      const f = listeners.get(m.id);
+      if (f && m.event && typeof m.event.type === "string") f(m.event);
+    } else if (m?.type === "live-status") {
+      liveNow = m.live === true;
+    } else if (m?.type === "keymap" || m?.type === "actions" || m?.type === "live") {
       console.warn(m.error);
     } else if (m?.type === "action") {
       const run = actions.get(m.id);

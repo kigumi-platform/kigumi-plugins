@@ -217,6 +217,13 @@ function down(unavailable) {
   return el("p", text, { class: "k-muted", role: "status" });
 }
 
+// RUN_CHANGED is the type of an engine's event that a run changed; SOON
+// how long after one to ask, so a burst asks once; LIVE_POLL the seconds
+// between asks while events arrive.
+const RUN_CHANGED = /^[a-z0-9][a-z0-9-]*\.run\.changed\.v1$/;
+const SOON = 300;
+const LIVE_POLL = 60;
+
 class Runs extends HTMLElement {
   #started = false;
   #runs = []; // shown, newest first
@@ -225,6 +232,8 @@ class Runs extends HTMLElement {
   #note = null; // the engines that did not answer
   #refresh = null;
   #timer = 0;
+  #off = null; // stops hearing live events
+  #soon = 0;
   #clocks = [];
   #clock = 0;
 
@@ -244,6 +253,7 @@ class Runs extends HTMLElement {
     if (!this.kigumi) return;
     addEventListener("hashchange", this.#onHash);
     if (this.#started) {
+      this.#listen();
       this.#schedule();
       this.#startClock();
       return;
@@ -258,6 +268,9 @@ class Runs extends HTMLElement {
 
   disconnectedCallback() {
     removeEventListener("hashchange", this.#onHash);
+    this.#off?.();
+    this.#off = null;
+    clearTimeout(this.#soon);
     clearTimeout(this.#timer);
     clearInterval(this.#clock);
     this.#clock = 0;
@@ -346,7 +359,21 @@ class Runs extends HTMLElement {
     }
     this.replaceChildren(...parts);
     this.#draw();
+    this.#listen();
     this.#schedule();
+  }
+
+  // listen asks again soon after an engine says a run of the entity
+  // changed, or that some such news may have been missed (workflow.v1's
+  // <engine>.run.changed.v1).
+  #listen() {
+    const events = this.kigumi.events;
+    if (this.#off || !events?.on || !this.#tbody) return;
+    this.#off = events.on("*", (e) => {
+      if (!e.relist && !RUN_CHANGED.test(e.type)) return;
+      clearTimeout(this.#soon);
+      this.#soon = setTimeout(() => this.#tick(), SOON);
+    });
   }
 
   // draw shows #runs, or says there are none.
@@ -368,13 +395,15 @@ class Runs extends HTMLElement {
   }
 
   // schedule asks again after the time the engines hint, sooner while a shown
-  // run is not over; never, without a hint.
+  // run is not over; never, without a hint. While live events arrive it
+  // asks only every LIVE_POLL, in case one was lost.
   #schedule() {
     clearTimeout(this.#timer);
     if (!this.#refresh || !this.#tbody) return;
     const active = this.#runs.some((r) => ACTIVE.has(r.status));
-    const secs = active ? this.#refresh.running : this.#refresh.idle;
+    let secs = active ? this.#refresh.running : this.#refresh.idle;
     if (!secs) return;
+    if (this.kigumi.events?.live === true) secs = Math.max(secs, LIVE_POLL);
     this.#timer = setTimeout(() => this.#tick(), secs * 1000);
   }
 

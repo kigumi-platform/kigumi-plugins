@@ -352,6 +352,7 @@ class Run extends HTMLElement {
   #zoom = 0; // the graph's scale; 0 fits it to the pane
   #open = false; // whether the details pane is shown: at first not
   #logs = null; // the LogView, for users who may read logs
+  #off = null; // stops hearing live events
 
   connectedCallback() {
     if (!this.kigumi || this.#parts) return;
@@ -363,6 +364,8 @@ class Run extends HTMLElement {
 
   disconnectedCallback() {
     this.#logs?.stop();
+    this.#off?.();
+    this.#off = null;
     clearTimeout(this.#timer);
     clearInterval(this.#clock);
     this.#resize?.disconnect();
@@ -416,6 +419,13 @@ class Run extends HTMLElement {
     this.#run = await this.#read();
     this.#build();
     this.#schedule();
+    // An engine says a run of the entity changed: if it may be this one,
+    // still going, ask now rather than at the next poll, which follows
+    // its steps and logs.
+    this.#off = this.kigumi.events?.on?.("*", (e) => {
+      if (!e.relist && !/\.run\.changed\.v1$/.test(e.type)) return;
+      if (ACTIVE.has(this.#run.status)) this.#refreshNow();
+    }) ?? null;
   }
 
   // schedule asks again while the run is not over.
@@ -424,18 +434,21 @@ class Run extends HTMLElement {
     const r = this.#run;
     const secs = r.refresh?.running || r.refresh?.idle;
     if (!ACTIVE.has(r.status) || !secs) return;
-    this.#timer = setTimeout(async () => {
-      try {
-        const was = this.#run.status;
-        this.#run = await this.#read();
-        if (was !== this.#run.status || ACTIVE.has(this.#run.status)) this.#outputs.clear();
-        this.#render();
-        this.#logs?.refresh();
-      } catch (err) {
-        console.warn(`${RUN}: refresh failed:`, err);
-      }
-      this.#schedule();
-    }, secs * 1000);
+    this.#timer = setTimeout(() => this.#refreshNow(), secs * 1000);
+  }
+
+  async #refreshNow() {
+    clearTimeout(this.#timer);
+    try {
+      const was = this.#run.status;
+      this.#run = await this.#read();
+      if (was !== this.#run.status || ACTIVE.has(this.#run.status)) this.#outputs.clear();
+      this.#render();
+      this.#logs?.refresh();
+    } catch (err) {
+      console.warn(`${RUN}: refresh failed:`, err);
+    }
+    this.#schedule();
   }
 
   // build makes the parts that stay: the header, tools and panes.

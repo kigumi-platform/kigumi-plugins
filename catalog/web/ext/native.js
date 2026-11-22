@@ -5,6 +5,7 @@ import { setAction } from "./actions.js";
 import { confirmOptions, dialogOptions, openConfirm, openDialog } from "./dialog.js";
 import { setKey } from "./keymap.js";
 import { notifier } from "./notify.js";
+import { entityEvents } from "./events.js";
 import { entityPath } from "./paths.js";
 import { navigate, onTheme, request, setViewportVars, theme, toRequest, toResponse, visiblePart, watchViewport, withTimeout } from "./shared.js";
 
@@ -26,6 +27,7 @@ function place(box, d, data, tag, dialog) {
     keymap: { set: (keys, f) => setKey(el, keys, f, d.placement === "tab" || !!dialog?.close) },
     notify: notifier(),
     confirm: async (options) => openConfirm(confirmOptions(d, options)),
+    events: entityEvents(data.entityRef),
   };
   // Tabs and cards add actions to the entity's menu; dialogs do not.
   if (!dialog?.close) {

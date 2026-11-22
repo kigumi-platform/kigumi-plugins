@@ -11,8 +11,11 @@ import (
 
 // What the engine observes about each Workflow it runs shows on the
 // Workflow's page (entity-status.v1): Ready, whether Dagu has its DAG;
-// Scheduled, for a DAG with a schedule, whether it is paused; and LastRun,
-// how its last finished run went, as the watcher sees runs finish.
+// Scheduled, for a DAG with a schedule, whether it is paused, by whom and
+// why (see pauses.go); and LastRun, how its last finished run went, as the
+// watcher sees runs finish. A schedule found paused or resumed since the
+// last report, as in Dagu, is published as changed; one found resumed has
+// its pause forgotten.
 
 const (
 	statusEvery = time.Minute
@@ -58,6 +61,11 @@ func (s *server) reportWorkflows(ctx context.Context) bool {
 		err  error
 	}
 	dags := map[string]answer{}
+	defer func() {
+		for dag, a := range dags {
+			s.observeSuspended(ctx, dag, a.d, a.err)
+		}
+	}()
 	for i := range all {
 		e := &all[i]
 		dag, _ := e.Spec["workflow"].(string)
@@ -86,14 +94,37 @@ func (s *server) reportWorkflows(ctx context.Context) bool {
 			switch {
 			case len(a.d.dag.DAG.Schedule) == 0:
 				s.status.Remove(ref, "Scheduled")
-			case a.d.dag.Suspended:
-				s.status.Report(ref, catalog.Condition{Type: "Scheduled", Status: "False", Reason: "Paused", Message: "Its schedule is paused: it runs only when started", Severity: catalog.SeverityInfo})
+			case a.d.trigger().Suspended:
+				msg, severity := s.pauseMessage(dag)
+				s.status.Report(ref, catalog.Condition{Type: "Scheduled", Status: "False", Reason: "Paused", Message: msg, Severity: severity})
 			default:
 				s.status.Report(ref, catalog.Condition{Type: "Scheduled", Status: "True", Reason: "Active", Message: "It runs on its schedule"})
 			}
 		}
 	}
 	return complete
+}
+
+// observeSuspended tells of dag's schedule found paused or resumed since
+// the last report, and forgets the pause of one found resumed.
+func (s *server) observeSuspended(ctx context.Context, dag string, d *described, err error) {
+	if err != nil || d == nil {
+		return
+	}
+	t := d.trigger()
+	now := t != nil && t.Suspended
+	if !now {
+		if had, err := s.pauses.forget(dag); had && err == nil {
+			slog.Info("a paused schedule was resumed outside kigumi; forgetting its pause", "dag", dag)
+		}
+	}
+	s.mu.Lock()
+	was, known := s.suspended[dag]
+	s.suspended[dag] = now
+	s.mu.Unlock()
+	if known && was != now {
+		s.triggerChanged(ctx, dag, now, "")
+	}
 }
 
 // reportRun reports r as the LastRun of the Workflows that run its DAG.
@@ -120,14 +151,8 @@ func (s *server) reportRun(ctx context.Context, r *daguRun) {
 
 // startStatus has the Workflows' status follow the catalog through w.
 func (s *server) startStatus(ctx context.Context, w *catalog.Watcher) {
-	kick := make(chan struct{}, 1)
-	w.On([]string{"workflow"}, func(catalog.Change) {
-		select {
-		case kick <- struct{}{}:
-		default:
-		}
-	})
+	w.On([]string{"workflow"}, func(catalog.Change) { s.kickStatus() })
 	go s.status.Run(ctx)
-	go s.reconcileStatus(ctx, kick)
+	go s.reconcileStatus(ctx, s.statusKick)
 	slog.Debug("reporting the status of Workflows")
 }

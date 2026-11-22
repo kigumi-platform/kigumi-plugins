@@ -230,7 +230,7 @@ func (s *server) handleDescribe(w http.ResponseWriter, r *http.Request) {
 	may, err := s.mayStart(r.Context(), c)
 	ans := map[string]any{"fields": formFields(d.fields), "canStart": may && err == nil,
 		"engineHref": c.cfg.ExternalURL + "/dags/" + url.PathEscape(c.dag)}
-	if t := d.trigger(); t != nil {
+	if t := s.triggerOf(d, c.dag); t != nil {
 		manage, err := s.may(r.Context(), c, permTriggerManage)
 		t.CanSuspend = manage && err == nil
 		ans["triggers"] = []*trigger{t}
@@ -271,8 +271,18 @@ type trigger struct {
 	Crons       []string `json:"crons,omitempty"`
 	Timezone    string   `json:"timezone,omitempty"`
 	Suspended   bool     `json:"suspended"`
+	Pause       *pause   `json:"pause,omitempty"`
 	CanSuspend  bool     `json:"canSuspend"`
 	Upcoming    []string `json:"upcoming,omitempty"`
+}
+
+// triggerOf is d's trigger with its pause, nil without a schedule.
+func (s *server) triggerOf(d *described, dag string) *trigger {
+	t := d.trigger()
+	if t != nil && t.Suspended {
+		t.Pause = s.pauseOf(dag)
+	}
+	return t
 }
 
 const (
@@ -461,6 +471,12 @@ func (s *server) handleStart(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "internal", err.Error())
 		return
 	}
+	if t != nil {
+		// What the run's events are about, besides its Workflow (live.go).
+		if v := entityLabelValue(t.ref); v != "" {
+			labels = append(labels, entityLabel+"="+v)
+		}
+	}
 	body := map[string]any{"params": string(b), "dagRunId": req.ID, "labels": labels}
 	status, msg, err := s.dagu(r.Context(), c.cfg, http.MethodPost, "/api/v1/dags/"+url.PathEscape(c.dag)+"/start", body, nil)
 	switch {
@@ -474,6 +490,7 @@ func (s *server) handleStart(w http.ResponseWriter, r *http.Request) {
 			attrs = append(attrs, "discovered", resolved.Limited)
 		}
 		slog.InfoContext(r.Context(), "workflow run started", attrs...)
+		s.kickRuns()
 		href, external := s.runLink(r.Context(), c, s.runsEntity(c, t, labels), tied, req.ID)
 		// runId is the id the run operations take, which names the DAG too.
 		writeJSON(w, http.StatusCreated, map[string]any{"id": req.ID, "href": href, "external": external, "runId": runID(c.dag, req.ID)})

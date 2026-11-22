@@ -58,8 +58,18 @@ type trigger struct {
 	Crons       []string `json:"crons,omitempty"`
 	Timezone    string   `json:"timezone,omitempty"`
 	Suspended   bool     `json:"suspended"`
+	Pause       *pause   `json:"pause,omitempty"`
 	CanSuspend  bool     `json:"canSuspend"`
 	Upcoming    []string `json:"upcoming,omitempty"`
+}
+
+// pause is workflow.v1's Pause, a paused trigger's.
+type pause struct {
+	Outside bool    `json:"outside"`
+	By      string  `json:"by,omitempty"`
+	At      *string `json:"at,omitempty"`
+	Reason  string  `json:"reason,omitempty"`
+	Until   *string `json:"until,omitempty"`
 }
 
 // engine is the engine a workflow runs on, for the page: its plugin's

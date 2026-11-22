@@ -200,6 +200,8 @@ func (s *server) watch(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-t.C:
+		case <-s.watchKick:
+			t.Stop()
 		}
 		if err := s.watchOnce(ctx); err != nil {
 			slog.Warn("cannot check for finished workflow runs", "err", err)
@@ -281,10 +283,26 @@ func (s *server) watchOnce(ctx context.Context) error {
 // finishedRuns asks Dagu for the runs that started since from and ended,
 // oldest finished first.
 func (s *server) finishedRuns(ctx context.Context, c *config, from time.Time) ([]daguRun, error) {
+	runs, err := s.listRuns(ctx, c, from, finishedStatuses)
+	if err != nil {
+		return nil, err
+	}
+	out := slices.DeleteFunc(runs, func(r daguRun) bool { return r.started.IsZero() || r.finished.IsZero() })
+	slices.SortStableFunc(out, func(a, b daguRun) int { return a.finished.Compare(b.finished) })
+	return out, nil
+}
+
+// listRuns asks Dagu for the runs that started since from, of statuses
+// (Dagu's codes; nil for all), with their times read: finished is zero for
+// a run not finished.
+func (s *server) listRuns(ctx context.Context, c *config, from time.Time, statuses []string) ([]daguRun, error) {
 	var out []daguRun
 	cursor := ""
 	for range maxRunPages {
-		q := url.Values{"fromDate": {strconv.FormatInt(from.Unix(), 10)}, "status": finishedStatuses, "limit": {strconv.Itoa(runsPerPage)}}
+		q := url.Values{"fromDate": {strconv.FormatInt(from.Unix(), 10)}, "limit": {strconv.Itoa(runsPerPage)}}
+		if statuses != nil {
+			q["status"] = statuses
+		}
 		if cursor != "" {
 			q.Set("cursor", cursor)
 		}
@@ -300,10 +318,9 @@ func (s *server) finishedRuns(ctx context.Context, c *config, from time.Time) ([
 			return nil, fmt.Errorf("Dagu answered %d: %s", code, msg)
 		}
 		for _, r := range page.DAGRuns {
-			var err1, err2 error
-			r.started, err1 = time.Parse(time.RFC3339, r.StartedAt)
-			r.finished, err2 = time.Parse(time.RFC3339, r.FinishedAt)
-			if err1 == nil && err2 == nil && r.Name != "" && r.ID != "" {
+			r.started, _ = time.Parse(time.RFC3339, r.StartedAt)
+			r.finished, _ = time.Parse(time.RFC3339, r.FinishedAt)
+			if r.Name != "" && r.ID != "" {
 				out = append(out, r)
 			}
 		}
@@ -312,7 +329,6 @@ func (s *server) finishedRuns(ctx context.Context, c *config, from time.Time) ([
 		}
 		cursor = page.NextCursor
 	}
-	slices.SortStableFunc(out, func(a, b daguRun) int { return a.finished.Compare(b.finished) })
 	return out, nil
 }
 

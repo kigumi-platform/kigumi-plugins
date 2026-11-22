@@ -6,7 +6,7 @@ Self-service workflows for [kigumi](https://kigumi.sadman.xyz/kigumi). Teams pic
 
 - **Workflows page:** every workflow the user may read, grouped into categories you define.
 - **Guided forms:** fields split into steps, validated as you go, with a review before starting.
-- **Runs automatically:** a workflow the engine starts on its own, such as on a schedule, shows that above its form: the cron, the zone, whether it is paused and the next runs, in your own time. Who may (`workflow.trigger.manage`, checked by the engine) pauses and resumes it there; the engine logs who and tells the team. Change the schedule itself where the engine keeps it, such as the DAG file.
+- **Runs automatically:** a workflow the engine starts on its own, such as on a schedule, shows that above its form: the cron, the zone, whether it is paused and the next runs, in your own time. Who may (`workflow.trigger.manage`, checked by the engine) pauses and resumes it there, saying why and, unless they choose otherwise, until when; the page shows who paused it, why and until when, and the engine logs who and tells the team. Change the schedule itself where the engine keeps it, such as the DAG file.
 - **Entity fields:** a field that takes catalog entities, one or several, suggested as you type from those an entity selector selects and you may read, with `me` and `my-groups` as the user starting the run.
 - **Entity tab:** a Workflows tab on catalog entities, listing only the workflows meant for them, with fields filled in from the entity.
 - **Runs from every engine:** a Runs tab and a card on entity pages, with the runs of all engines merged, newest first, each marked with its engine; a run's steps as a graph or timeline, their outputs and logs, and stop, retry, run again and delete for who may.
@@ -290,6 +290,8 @@ config:
   runs:
     match: {kinds: [component, workflow], not: [{types: [library]}]}
 ```
+
+The list and a run's dialog update as soon as an engine publishes that a run of the entity changed (workflow.v1's live updates, heard through the page's `events`); while events arrive they ask again only every minute, in case one was lost, and as the engine's `refresh` says otherwise.
 
 By default the card and tab are on components and workflows. As with the catalog's [`empty`](../catalog/docs/entity-pages.md#empty-tabs-and-cards), they show only on entities some engine has runs of. A run opens in a dialog over the tab, at `#run=<engine>/<run id>`; starting a workflow from its form links there when the engine says how, rather than to the engine. There, who started it, the Workflow and each parameter that holds entity refs link to their catalog pages as [`<kigumi-entity-ref>`](../ui-shell/docs/plugin-pages.md#kigumi-entity-ref)s, which preview the entity on hover or focus with what the user may read.
 

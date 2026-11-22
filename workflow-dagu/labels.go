@@ -75,7 +75,7 @@ func readLabel(key, tmpl string, groups ...string) (label, error) {
 	if !labelKeyRE.MatchString(key) {
 		return label{}, fmt.Errorf("%q is not a Dagu label key (lowercase letters, digits, '_', '.', '-', at most 63 characters)", key)
 	}
-	if key == startedByLabel || key == workflowLabel {
+	if key == startedByLabel || key == workflowLabel || key == entityLabel {
 		return label{}, fmt.Errorf("%s is set by the plugin", key)
 	}
 	t, err := entitytemplate.Parse(tmpl, groups...)
