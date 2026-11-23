@@ -23,6 +23,7 @@ import (
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/authz"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/entitymatch"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/logs"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/metrics"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/route"
 	openapiroute "kigumi.sadman.xyz/kigumi-plugins/sdk/go/route/openapi"
@@ -111,8 +112,8 @@ type server struct {
 }
 
 func newServer(token string) *server {
-	s := &server{name: defaultPluginName, token: sha256.Sum256([]byte(token)), coreToken: token, client: &http.Client{Timeout: callTimeout},
-		streamClient: &http.Client{}, engineTimeout: engineTimeout, presenceTimeout: presenceTimeout, now: time.Now}
+	s := &server{name: defaultPluginName, token: sha256.Sum256([]byte(token)), coreToken: token, client: &http.Client{Timeout: callTimeout, Transport: logs.Transport(nil)},
+		streamClient: &http.Client{Transport: logs.Transport(nil)}, engineTimeout: engineTimeout, presenceTimeout: presenceTimeout, now: time.Now}
 	s.authz.Token = token
 	s.metrics = metrics.New(defaultPluginName)
 	s.gateAnswers = s.metrics.Counter("gate_answers_total", "Run gate answers, by reason: StartedInKigumi, Allowed, Suspended or Denied.", "reason")

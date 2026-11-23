@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/logs"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/route"
 )
 
@@ -57,7 +58,7 @@ type server struct {
 
 func newServer(token string) *server {
 	s := &server{name: defaultPluginName, token: sha256.Sum256([]byte(token)), now: time.Now, cfg: &config{},
-		catalog: &catalog.Client{Token: token, HTTP: &http.Client{Timeout: 10 * time.Second}}}
+		catalog: &catalog.Client{Token: token, HTTP: &http.Client{Timeout: 10 * time.Second, Transport: logs.Transport(nil)}}}
 	now := func() time.Time { return s.now() }
 	s.rules = &catalog.Cache[*ruleSet]{What: "validation rules", TTL: rulesTTL, Now: now, Fetch: s.fetchRules}
 	s.envs = &catalog.Cache[envSet]{What: "Environments", TTL: rulesTTL, Now: now, Fetch: s.fetchEnvironments}

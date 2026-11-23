@@ -63,6 +63,7 @@ func realMain(args []string, getenv func(string) string, stdout, stderr io.Write
 		return renderMain(os.Stdin, stdout, stderr)
 	}
 	logs.Setup(stderr, getenv)
+	logs.Propagate(getenv("KIGUMI_CORE")) // calls to core carry the request's id and trace
 
 	addr := *listenAddr
 	if l := getenv("KIGUMI_LISTEN"); l != "" {

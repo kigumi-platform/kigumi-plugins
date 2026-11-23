@@ -23,6 +23,7 @@ import (
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/entitymatch"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/entitytemplate"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/events"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/logs"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/route"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/workflowruns"
 )
@@ -289,7 +290,7 @@ type server struct {
 }
 
 func newServer(token string) *server {
-	s := &server{name: defaultPluginName, token: sha256.Sum256([]byte(token)), coreToken: token, client: &http.Client{Timeout: daguTimeout}, started: time.Now(), now: time.Now,
+	s := &server{name: defaultPluginName, token: sha256.Sum256([]byte(token)), coreToken: token, client: &http.Client{Timeout: daguTimeout, Transport: logs.Transport(nil)}, started: time.Now(), now: time.Now,
 		live: newLive(), statusKick: make(chan struct{}, 1), watchKick: make(chan struct{}, 1), suspended: map[string]bool{}}
 	s.authz.Token = token
 	s.catalog = catalog.Client{Token: token, HTTP: s.client}

@@ -66,3 +66,58 @@ func TestRequestID(t *testing.T) {
 		t.Errorf("an id of %d bytes is kept", len(id))
 	}
 }
+
+const testTrace = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
+
+// TestTrace: the traceparent core sends reaches the logs and, through
+// Propagate, calls to core only, never one elsewhere or a header the
+// caller set.
+func TestTrace(t *testing.T) {
+	defer slog.SetDefault(slog.Default())
+	var buf bytes.Buffer
+	Setup(&buf, func(string) string { return "" })
+	got := map[string]http.Header{}
+	core := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { got["core"+r.URL.Path] = r.Header.Clone() }))
+	defer core.Close()
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { got["other"] = r.Header.Clone() }))
+	defer other.Close()
+	defer coreHost.Store(nil)
+	Propagate(core.URL)
+	client := &http.Client{Transport: Transport(nil)}
+	if _, ok := http.DefaultTransport.(*http.Transport); !ok {
+		t.Error("http.DefaultTransport changed: code that clones it breaks")
+	}
+
+	h := Middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		slog.InfoContext(r.Context(), "handled")
+		for _, u := range []string{core.URL + "/a", other.URL} {
+			req, _ := http.NewRequestWithContext(r.Context(), "GET", u, nil)
+			client.Do(req)
+		}
+		req, _ := http.NewRequestWithContext(r.Context(), "GET", core.URL+"/own", nil)
+		req.Header.Set("traceparent", "00-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-bbbbbbbbbbbbbbbb-01")
+		client.Do(req)
+	}))
+	req := httptest.NewRequest("GET", "/x", nil)
+	req.Header.Set("traceparent", testTrace)
+	req.Header.Set("X-Request-Id", "rid-1")
+	h.ServeHTTP(httptest.NewRecorder(), req)
+
+	if a := got["core/a"]; a.Get("traceparent") != testTrace || a.Get("X-Request-Id") != "rid-1" {
+		t.Errorf("core told %v", a)
+	}
+	if o := got["other"]; o.Get("traceparent") != "" || o.Get("X-Request-Id") != "" {
+		t.Errorf("a call elsewhere carried the trace: %v", o)
+	}
+	if got["core/own"].Get("traceparent") == testTrace {
+		t.Error("the caller's own traceparent was replaced")
+	}
+	if line := buf.String(); !strings.Contains(line, `"trace_id":"4bf92f3577b34da6a3ce929d0e0e4736"`) || !strings.Contains(line, `"span_id":"00f067aa0ba902b7"`) {
+		t.Errorf("log: %s", line)
+	}
+	for _, bad := range []string{"", "01-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01", "00-XYZ"} {
+		if TraceParent(WithTraceParent(context.Background(), bad)) != "" {
+			t.Errorf("%q kept", bad)
+		}
+	}
+}

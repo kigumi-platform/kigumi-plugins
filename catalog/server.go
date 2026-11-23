@@ -13,6 +13,7 @@ import (
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/events"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/health"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/identity"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/logs"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/metrics"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/route"
 	openapiroute "kigumi.sadman.xyz/kigumi-plugins/sdk/go/route/openapi"
@@ -124,7 +125,7 @@ type server struct {
 
 func newServer(token string) *server {
 	s := &server{name: defaultPluginName, token: sha256.Sum256([]byte(token)), newTicker: realTicker, coreToken: token, now: time.Now,
-		client: &http.Client{Timeout: authorizeTimeout}, sourceClient: &http.Client{Timeout: sourceTimeout}}
+		client: &http.Client{Timeout: authorizeTimeout, Transport: logs.Transport(nil)}, sourceClient: &http.Client{Timeout: sourceTimeout, Transport: logs.Transport(nil)}}
 	s.health.ReadyWhen("Configured", "SourcesListed")
 	s.statuses = newStatusStore()
 	s.api = http.NewServeMux()

@@ -5,10 +5,13 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/logs"
 )
 
 var quiet = slog.New(slog.NewTextHandler(io.Discard, nil))
@@ -313,5 +316,36 @@ func TestControllerRunWaits(t *testing.T) {
 	c.Enqueue("b")
 	if c.Stats().Queued != 0 {
 		t.Error("queued after Run ended")
+	}
+}
+
+// TestEnqueueTraced: a key's reconciles run with the trace it was queued
+// with, retries too, until one succeeds; a key queued without one has none.
+func TestEnqueueTraced(t *testing.T) {
+	const tp = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
+	var mu sync.Mutex
+	seen := map[string][]string{}
+	c := New("test", func(ctx context.Context, key string) (Result, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		seen[key] = append(seen[key], logs.TraceParent(ctx))
+		if key == "flaky" && len(seen[key]) < 2 {
+			return Result{}, errors.New("not yet")
+		}
+		return Result{}, nil
+	}, Options{Log: quiet, BaseBackoff: 2 * time.Millisecond, MaxBackoff: 10 * time.Millisecond})
+	run(t, c)
+	c.EnqueueTraced(tp, "flaky")
+	c.EnqueueTraced("not a traceparent", "plain")
+	eventually(t, "both reconciled", func() bool { mu.Lock(); defer mu.Unlock(); return len(seen["flaky"]) == 2 && len(seen["plain"]) == 1 })
+	c.Enqueue("flaky")
+	eventually(t, "flaky again", func() bool { mu.Lock(); defer mu.Unlock(); return len(seen["flaky"]) == 3 })
+	mu.Lock()
+	defer mu.Unlock()
+	if want := []string{tp, tp, ""}; !slices.Equal(seen["flaky"], want) {
+		t.Errorf("flaky ran with %q, want %q", seen["flaky"], want)
+	}
+	if seen["plain"][0] != "" {
+		t.Errorf("plain ran with %q", seen["plain"][0])
 	}
 }

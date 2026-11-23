@@ -14,6 +14,7 @@ import (
 	"sync"
 	"unicode/utf8"
 
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/logs"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/route"
 )
 
@@ -134,7 +135,7 @@ type server struct {
 }
 
 func newServer(name, token string) *server {
-	s := &server{name: name, token: sha256.Sum256([]byte(token)), cfg: defaultConfig(), client: &http.Client{Timeout: coreTimeout}}
+	s := &server{name: name, token: sha256.Sum256([]byte(token)), cfg: defaultConfig(), client: &http.Client{Timeout: coreTimeout, Transport: logs.Transport(nil)}}
 	s.api = http.NewServeMux()
 	s.api.HandleFunc("GET /_kigumi/manifest", s.handleManifest)
 	s.api.HandleFunc("GET /_kigumi/health", s.handleHealth)

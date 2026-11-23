@@ -13,6 +13,8 @@ import (
 	"net/http"
 	"sync"
 	"time"
+
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/logs"
 )
 
 const (
@@ -51,7 +53,7 @@ type Check struct {
 type Client struct {
 	Core  string       // KIGUMI_CORE without a trailing slash
 	Token string       // KIGUMI_TOKEN
-	HTTP  *http.Client // nil = http.DefaultClient
+	HTTP  *http.Client // nil = a client like http.DefaultClient that sends the trace on to core
 	// Now is replaceable for tests; nil = time.Now.
 	Now func() time.Time
 
@@ -201,7 +203,7 @@ func (c *Client) chunk(ctx context.Context, identity string, chunk []Check) ([]D
 	}
 	client := c.HTTP
 	if client == nil {
-		client = http.DefaultClient
+		client = defaultClient
 	}
 	resp, err := client.Do(req)
 	if err != nil {
@@ -243,3 +245,7 @@ func (c *Client) chunk(ctx context.Context, identity string, chunk []Check) ([]D
 	}
 	return ds, true, nil
 }
+
+// defaultClient is the client when none is given: it sends the request's id
+// and trace on to core (see logs.Transport).
+var defaultClient = &http.Client{Transport: logs.Transport(nil)}

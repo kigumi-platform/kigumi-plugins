@@ -25,6 +25,7 @@ import (
 	"time"
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/entitymatch"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/logs"
 )
 
 const (
@@ -42,7 +43,7 @@ const (
 type Client struct {
 	Core  string       // KIGUMI_CORE without a trailing slash
 	Token string       // KIGUMI_TOKEN
-	HTTP  *http.Client // nil = http.DefaultClient
+	HTTP  *http.Client // nil = a client like http.DefaultClient that sends the trace on to core
 }
 
 // ErrNoCatalog is core saying no catalog.v1 provider is installed. Whether
@@ -291,7 +292,7 @@ func (c *Client) do(ctx context.Context, method, path, identity string, body any
 	}
 	hc := c.HTTP
 	if hc == nil {
-		hc = http.DefaultClient
+		hc = defaultClient
 	}
 	resp, err := hc.Do(req)
 	if err != nil {
@@ -375,3 +376,7 @@ func (c *Cache[T]) Forget() {
 	var zero T
 	c.val, c.read, c.complete = zero, false, false
 }
+
+// defaultClient is the client when none is given: it sends the request's id
+// and trace on to core (see logs.Transport).
+var defaultClient = &http.Client{Transport: logs.Transport(nil)}

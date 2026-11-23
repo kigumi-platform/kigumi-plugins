@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/logs"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/route"
 )
 
@@ -75,7 +76,7 @@ func newServer(token, dataDir string) (*server, error) {
 		return nil, err
 	}
 	s := &server{name: defaultPluginName, token: sha256.Sum256([]byte(token)), sent: sent, now: time.Now, budgets: map[string]*budget{},
-		catalog: &catalog.Client{Token: token, HTTP: &http.Client{Timeout: 10 * time.Second}}}
+		catalog: &catalog.Client{Token: token, HTTP: &http.Client{Timeout: 10 * time.Second, Transport: logs.Transport(nil)}}}
 	s.client = newClient(s.config)
 	s.hooks = newWebhookCache(s)
 	s.api = http.NewServeMux()

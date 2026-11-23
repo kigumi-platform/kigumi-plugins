@@ -10,6 +10,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/logs"
 )
 
 // fakeCore takes publishes, answering each in turn with the status
@@ -148,4 +150,42 @@ func TestPublishFlushes(t *testing.T) {
 func TestNilPublisher(t *testing.T) {
 	var p *Publisher
 	p.Publish(ev("x"))
+}
+
+// TestPublishContextTrace: an event published for a request carries the
+// request's trace, unless it names its own, and a received one hands its
+// trace on.
+func TestPublishContextTrace(t *testing.T) {
+	const tp = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
+	const own = "00-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-bbbbbbbbbbbbbbbb-01"
+	got := make(chan []Event, 1)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var in struct{ Events []Event }
+		json.NewDecoder(r.Body).Decode(&in)
+		w.WriteHeader(202)
+		got <- in.Events
+	}))
+	defer srv.Close()
+	p := NewPublisher(srv.URL, "tok", WithLogger(quiet))
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go p.Run(ctx)
+	mine := ev("b")
+	mine.TraceParent = own
+	evs := []Event{ev("a"), mine}
+	p.PublishContext(logs.WithTraceParent(context.Background(), tp), evs...)
+	select {
+	case sent := <-got:
+		if len(sent) != 2 || sent[0].TraceParent != tp || sent[1].TraceParent != own {
+			t.Errorf("sent %+v", sent)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("nothing sent")
+	}
+	if evs[0].TraceParent != "" {
+		t.Error("the caller's events were changed")
+	}
+	if logs.TraceParent(Received{TraceParent: tp}.Context(context.Background())) != tp {
+		t.Error("a received event does not hand its trace on")
+	}
 }

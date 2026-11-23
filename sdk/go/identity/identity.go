@@ -21,6 +21,8 @@ import (
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
+
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/logs"
 )
 
 // Header carries the token.
@@ -67,7 +69,7 @@ type keyFetch struct{ done chan struct{} }
 
 func newKeyStore(url string, client *http.Client) *keyStore {
 	if client == nil {
-		client = &http.Client{Timeout: jwksTimeout}
+		client = &http.Client{Timeout: jwksTimeout, Transport: logs.Transport(nil)}
 	}
 	return &keyStore{url: url, client: client, now: time.Now, keys: map[string]ed25519.PublicKey{}}
 }

@@ -20,6 +20,7 @@ import (
 	"unicode/utf8"
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/authz"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/logs"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/route"
 	openapiroute "kigumi.sadman.xyz/kigumi-plugins/sdk/go/route/openapi"
 
@@ -337,10 +338,10 @@ func newServer(token, dataDir, baseURL string) (*server, error) {
 		token:   sha256.Sum256([]byte(token)),
 		baseURL: strings.TrimRight(baseURL, "/"),
 		now:     time.Now,
-		client:  &http.Client{Timeout: 10 * time.Second},
+		client:  &http.Client{Timeout: 10 * time.Second, Transport: logs.Transport(nil)},
 
 		coreToken:  token,
-		coreClient: &http.Client{Timeout: coreTimeout},
+		coreClient: &http.Client{Timeout: coreTimeout, Transport: logs.Transport(nil)},
 	}
 	now := func() time.Time { return s.now() }
 	var err error

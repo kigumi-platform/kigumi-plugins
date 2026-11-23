@@ -59,6 +59,7 @@ func realMain(args []string, getenv func(string) string, stdout, stderr io.Write
 		return writeManifest(stdout, stderr, getenv("KIGUMI_PLUGIN_NAME"))
 	}
 	logs.Setup(stderr, getenv)
+	logs.Propagate(getenv("KIGUMI_CORE")) // calls to core carry the request's id and trace
 
 	addr := *listenAddr
 	if l := getenv("KIGUMI_LISTEN"); l != "" {

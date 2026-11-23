@@ -57,14 +57,25 @@ Forward the token unchanged when you call a capability for the person.
 
 ```go
 logs.Setup(os.Stderr, os.Getenv)                       // JSON lines at KIGUMI_LOG_LEVEL, as the default logger
-hs := &http.Server{Handler: logs.Middleware(handler)} // each request's X-Request-Id in its context
+logs.Propagate(os.Getenv("KIGUMI_CORE"))               // names core, for Transport
+client := &http.Client{Timeout: 5 * time.Second, Transport: logs.Transport(nil)} // calls to core carry the request's id and trace
+hs := &http.Server{Handler: logs.Middleware(handler)} // each request's X-Request-Id and traceparent in its context
 
-slog.InfoContext(r.Context(), "entity saved", "ref", ref) // logged with request_id
+slog.InfoContext(r.Context(), "entity saved", "ref", ref) // logged with request_id, trace_id and span_id
+req, _ := http.NewRequestWithContext(r.Context(), "GET", core+"/_kigumi/cap/catalog.v1/...", nil) // joins the request's trace
 ```
 
 Core reads each line as a record, at its level, and logs it with the plugin's
 name. Log with the request's context so a request can be followed from
-core's log line into the plugin's.
+core's log line into the plugin's, and make calls to core with it: core
+then continues the request's trace through them, and its spans and log
+lines share the `trace_id`. Give `logs.Transport` to every client that may call
+core; it adds nothing to calls anywhere but core, such as to an engine or a
+webhook, so one client may call both. `http.DefaultTransport` is left as it
+is, since code clones it as an `*http.Transport`. The SDK's own clients
+(`catalog`, `authz`, `events`, `identity`) use it already. Work that
+starts elsewhere, such as an event, takes the trace with
+`logs.WithTraceParent`.
 
 ## `events`
 
@@ -76,6 +87,7 @@ go pub.Run(ctx) // sends what is queued for a moment more once ctx ends
 
 // after saving:
 pub.Publish(events.Event{Type: "notifications.inbox.changed.v1", Subject: user, To: []string{user}})
+pub.PublishContext(r.Context(), evs...) // for a request: each event carries its trace
 ```
 
 Watch the types your manifest subscribes to (`events.subscribes`) with an `Informer`, as Kubernetes' informers do: it takes the hub's head, calls `List` to read the owner's state, then watches from the head, moving its version on with each event and bookmark. After a disconnect it watches again from the last version, backing off from 500 ms to 30 s; when that version is gone (`410`, a core restart) it lists again; and it calls `List` every `Resync` (10 minutes ±10%, negative for never) while the watch stays open, so a missed event heals by itself. `401` and `403` (the plugin not registered yet, a manifest without the subscription) are tried again, a `403` logged as an error once. `OnEvent` gets each `events.Received` (a CloudEvent with its `ResourceVersion`) and must return quickly: enqueue a key. `HasSynced` is true once `List` has succeeded, `Live` while a stream is open. Give `HTTP` a client without a `Timeout`: a stream lasts minutes.
@@ -101,7 +113,7 @@ inf := events.NewInformer(os.Getenv("KIGUMI_CORE"), os.Getenv("KIGUMI_TOKEN"), e
 		ctl.Enqueue(keys...)
 		return err
 	},
-	OnEvent: func(ev events.Received) { ctl.Enqueue(ev.Subject) },
+	OnEvent: func(ev events.Received) { ctl.EnqueueTraced(ev.TraceParent, ev.Subject) }, // the reconcile joins the trace of what caused the event
 })
 go inf.Run(ctx)
 go ctl.Run(ctx)

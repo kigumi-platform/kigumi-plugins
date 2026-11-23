@@ -15,6 +15,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/logs"
 )
 
 // A plugin that acts on catalog entities reports what it observes about
@@ -92,7 +94,7 @@ func WithStatusResend(d time.Duration) StatusOption { return func(r *StatusRepor
 // NewStatusReporter makes a StatusReporter for core (KIGUMI_CORE) and
 // token (KIGUMI_TOKEN).
 func NewStatusReporter(core, token string, opts ...StatusOption) *StatusReporter {
-	r := &StatusReporter{core: strings.TrimSuffix(core, "/"), token: token, http: &http.Client{Timeout: 10 * time.Second},
+	r := &StatusReporter{core: strings.TrimSuffix(core, "/"), token: token, http: &http.Client{Timeout: 10 * time.Second, Transport: logs.Transport(nil)},
 		log: slog.Default(), resend: DefaultStatusResend,
 		want: map[string][]Condition{}, sent: map[string][]Condition{}, dirty: map[string]bool{}, wake: make(chan struct{}, 1)}
 	for _, o := range opts {

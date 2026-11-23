@@ -15,6 +15,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/logs"
 )
 
 const (
@@ -62,7 +64,7 @@ type provider struct {
 func newProvider(issuer string, now func() time.Time) *provider {
 	return &provider{
 		issuer:     issuer,
-		client:     &http.Client{Timeout: 10 * time.Second},
+		client:     &http.Client{Timeout: 10 * time.Second, Transport: logs.Transport(nil)},
 		now:        now,
 		minRefetch: jwksMinRefetch,
 	}

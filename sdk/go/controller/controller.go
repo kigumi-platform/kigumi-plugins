@@ -6,6 +6,8 @@ import (
 	"log/slog"
 	"sync"
 	"time"
+
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/logs"
 )
 
 // Reconciler makes the state for key what it should be. It must be
@@ -54,6 +56,9 @@ type Controller struct {
 
 	mu    sync.Mutex
 	stats Stats
+	// traces are the traceparents keys were last queued with, kept until
+	// a reconcile of the key succeeds.
+	traces map[string]string
 }
 
 // New makes a Controller named name, for its logs.
@@ -72,6 +77,24 @@ func (c *Controller) Enqueue(keys ...string) {
 	for _, k := range keys {
 		c.q.Add(k)
 	}
+}
+
+// EnqueueTraced queues keys, as Enqueue, for work with the W3C
+// traceparent tp, such as an event's (Received.TraceParent): their
+// reconciles run with it in their context, so the calls they make to core
+// join that trace. A key queued again keeps the latest.
+func (c *Controller) EnqueueTraced(tp string, keys ...string) {
+	if logs.TraceParent(logs.WithTraceParent(context.Background(), tp)) != "" {
+		c.mu.Lock()
+		if c.traces == nil {
+			c.traces = map[string]string{}
+		}
+		for _, k := range keys {
+			c.traces[k] = tp
+		}
+		c.mu.Unlock()
+	}
+	c.Enqueue(keys...)
 }
 
 // Run reconciles until ctx ends, then shuts the queue down and waits for
@@ -97,8 +120,14 @@ func (c *Controller) Run(ctx context.Context) {
 // handle reconciles key once and queues it again as the outcome says.
 func (c *Controller) handle(ctx context.Context, key string) {
 	defer c.q.Done(key)
-	res, err, panicked := c.call(ctx, key)
 	c.mu.Lock()
+	tp := c.traces[key]
+	c.mu.Unlock()
+	res, err, panicked := c.call(logs.WithTraceParent(ctx, tp), key)
+	c.mu.Lock()
+	if err == nil && c.traces[key] == tp {
+		delete(c.traces, key)
+	}
 	c.stats.Reconciles++
 	if err != nil {
 		c.stats.Errors++

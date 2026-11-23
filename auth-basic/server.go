@@ -21,6 +21,7 @@ import (
 
 	"kigumi.sadman.xyz/kigumi/spec"
 
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/logs"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/route"
 )
 
@@ -93,7 +94,7 @@ func newServer(token, dataDir string) (*server, error) {
 		addresses: newLimiter("address", defaultAddressFailures, addressLock),
 		dummyHash: dummy,
 		coreToken: token,
-		client:    &http.Client{Timeout: coreTimeout},
+		client:    &http.Client{Timeout: coreTimeout, Transport: logs.Transport(nil)},
 	}
 	s.mux = http.NewServeMux()
 	s.mux.HandleFunc("GET /_kigumi/manifest", s.handleManifest)

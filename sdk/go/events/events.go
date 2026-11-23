@@ -16,9 +16,12 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
+
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/logs"
 )
 
 const (
@@ -50,6 +53,10 @@ type Event struct {
 	// ID and Time are core's to set when left empty.
 	ID   string     `json:"id,omitempty"`
 	Time *time.Time `json:"time,omitempty"`
+	// TraceParent is the W3C traceparent of the work that caused the
+	// event, so what its watchers do joins that trace; PublishContext
+	// sets it from the context.
+	TraceParent string `json:"traceparent,omitempty"`
 }
 
 // Publisher queues events and sends them to Core with the plugin's Token.
@@ -88,7 +95,7 @@ func WithMaxQueue(n int) Option { return func(p *Publisher) { p.maxQueue = max(n
 // NewPublisher makes a Publisher for core (KIGUMI_CORE) and token
 // (KIGUMI_TOKEN).
 func NewPublisher(core, token string, opts ...Option) *Publisher {
-	p := &Publisher{core: core, token: token, http: &http.Client{Timeout: 10 * time.Second}, log: slog.Default(),
+	p := &Publisher{core: core, token: token, http: &http.Client{Timeout: 10 * time.Second, Transport: logs.Transport(nil)}, log: slog.Default(),
 		maxQueue: DefaultMaxQueue, wake: make(chan struct{}, 1)}
 	for _, o := range opts {
 		o(p)
@@ -118,6 +125,20 @@ func (p *Publisher) Publish(evs ...Event) {
 	case p.wake <- struct{}{}:
 	default:
 	}
+}
+
+// PublishContext is Publish with the trace of ctx, such as the request
+// that changed what the events tell of, on each event that has none.
+func (p *Publisher) PublishContext(ctx context.Context, evs ...Event) {
+	if tp := logs.TraceParent(ctx); tp != "" {
+		evs = slices.Clone(evs)
+		for i := range evs {
+			if evs[i].TraceParent == "" {
+				evs[i].TraceParent = tp
+			}
+		}
+	}
+	p.Publish(evs...)
 }
 
 // Run sends queued events until ctx ends, then tries once more for a

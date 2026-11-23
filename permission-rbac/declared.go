@@ -10,6 +10,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/logs"
 )
 
 const declaredPath = "/_kigumi/permissions"
@@ -52,7 +54,7 @@ func (s *server) declared(ctx context.Context) ([]Declared, error) {
 	}
 	client := s.core.client
 	if client == nil {
-		client = http.DefaultClient
+		client = &http.Client{Transport: logs.Transport(nil)}
 	}
 	resp, err := client.Do(req)
 	if err != nil {

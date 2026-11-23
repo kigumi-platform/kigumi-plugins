@@ -17,6 +17,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/logs"
 )
 
 const (
@@ -42,6 +44,16 @@ type Received struct {
 	Time            time.Time       `json:"time"`
 	Data            json.RawMessage `json:"data,omitempty"`
 	ResourceVersion string          `json:"resourceversion"`
+	// TraceParent is the trace of the work that caused the event, when
+	// its publisher said; see Context.
+	TraceParent string `json:"traceparent,omitempty"`
+}
+
+// Context is ctx with the event's trace, so the calls to core made for it
+// join the trace of what caused it (see logs.Propagate), and its log
+// lines carry trace_id.
+func (r Received) Context(ctx context.Context) context.Context {
+	return logs.WithTraceParent(ctx, r.TraceParent)
 }
 
 // InformerOptions say what an Informer watches and what it calls.
@@ -100,7 +112,7 @@ func NewInformer(core, token string, opts InformerOptions) *Informer {
 	i := &Informer{core: strings.TrimSuffix(core, "/"), token: token, opts: opts, http: opts.HTTP, log: opts.Log,
 		retryMin: retryMin, retryMax: retryMax, stableFor: time.Minute, quiet: startQuiet}
 	if i.http == nil {
-		i.http = &http.Client{}
+		i.http = &http.Client{Transport: logs.Transport(nil)}
 	}
 	if i.log == nil {
 		i.log = slog.Default()

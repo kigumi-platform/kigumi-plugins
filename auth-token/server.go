@@ -20,6 +20,7 @@ import (
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/authz"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/identity"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/logs"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/route"
 	openapiroute "kigumi.sadman.xyz/kigumi-plugins/sdk/go/route/openapi"
 )
@@ -105,7 +106,7 @@ func newServer(name, token, dataDir, core string) (*server, error) {
 		return nil, err
 	}
 	core = strings.TrimRight(core, "/")
-	client := &http.Client{Timeout: 5 * time.Second}
+	client := &http.Client{Timeout: 5 * time.Second, Transport: logs.Transport(nil)}
 	s := &server{
 		name:     name,
 		dataDir:  dataDir,

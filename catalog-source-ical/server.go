@@ -23,6 +23,7 @@ import (
 
 	"kigumi.sadman.xyz/kigumi/spec/schedule"
 
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/logs"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/route"
 )
 
@@ -121,7 +122,7 @@ type server struct {
 
 func newServer(token, dataDir string, now func() time.Time) *server {
 	s := &server{name: defaultPluginName, token: sha256.Sum256([]byte(token)), dataDir: dataDir, now: now,
-		http: &http.Client{Timeout: time.Minute}, newTicker: realTicker}
+		http: &http.Client{Timeout: time.Minute, Transport: logs.Transport(nil)}, newTicker: realTicker}
 	s.api = http.NewServeMux()
 	s.api.HandleFunc("GET /_kigumi/manifest", s.handleManifest)
 	s.api.HandleFunc("GET /_kigumi/health", s.handleHealth)

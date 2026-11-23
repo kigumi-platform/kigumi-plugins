@@ -14,6 +14,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/logs"
 	catalogspec "kigumi.sadman.xyz/kigumi/spec/catalog"
 )
 
@@ -100,7 +101,7 @@ func (f *catalogFetcher) fetch(ctx context.Context) ([]catalogEntity, bool, []Pr
 // out; one of another kind is a problem and left out. A listing that
 // repeats an entity while paging is an error.
 func (c *coreClient) list(ctx context.Context, kind string, namespaces []string) ([]catalogEntity, bool, []Problem, error) {
-	hc := &http.Client{Timeout: catalogRequestTimeout}
+	hc := &http.Client{Timeout: catalogRequestTimeout, Transport: logs.Transport(nil)}
 	if c.client != nil {
 		hc = c.client
 	}
