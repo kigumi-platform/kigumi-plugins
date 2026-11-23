@@ -16,6 +16,7 @@ import (
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/identity"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/route"
 )
 
 const (
@@ -135,7 +136,7 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	switch {
 	case strings.HasPrefix(r.URL.Path, "/_kigumi/"):
-		s.api.ServeHTTP(w, r)
+		route.Named(s.api).ServeHTTP(w, r)
 	case strings.HasPrefix(r.URL.Path, "/api/"):
 		s.serveAPI(w, r)
 	default:

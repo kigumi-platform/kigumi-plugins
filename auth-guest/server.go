@@ -17,6 +17,8 @@ import (
 	"unicode/utf8"
 
 	"kigumi.sadman.xyz/kigumi/spec"
+
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/route"
 )
 
 // defaultPluginName is the plugin's name unless core configures another
@@ -76,7 +78,7 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusUnauthorized, map[string]any{"error": map[string]string{"code": "unauthorized", "message": "missing or invalid plugin token"}})
 		return
 	}
-	s.mux.ServeHTTP(w, r)
+	route.Named(s.mux).ServeHTTP(w, r)
 }
 
 func (s *server) tokenOK(r *http.Request) bool {

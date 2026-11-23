@@ -22,6 +22,7 @@ import (
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/entitymatch"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/health"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/route"
 )
 
 // defaultPluginName is the plugin's name unless core configures another
@@ -112,7 +113,7 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnauthorized, "unauthorized", "missing or invalid plugin token")
 		return
 	}
-	s.mux.ServeHTTP(w, r)
+	route.Named(s.mux).ServeHTTP(w, r)
 }
 
 func (s *server) tokenOK(r *http.Request) bool {

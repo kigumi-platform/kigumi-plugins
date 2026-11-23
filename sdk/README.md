@@ -5,7 +5,7 @@ optional: the plugin protocol is plain HTTP, and every SDK only wraps it.
 
 | Directory | Module | Packages |
 |---|---|---|
-| [`go/`](go) | `kigumi.sadman.xyz/kigumi-plugins/sdk/go` | `authz`: ask `permission.v1` whether the user may do something, batched and fail-closed; no provider means permissions are off. `logs`: log the way core reads it. `editurl`: edit link patterns for sources. `entitymatch`: the entity selector of `kigumi/spec/catalog` (selector.yml), as a type: match, check and read it from a query string. `entitytemplate`: field templates such as `{namespace}/{name}` or `{name|slug}`, filled in from an entity. `catalog`: list catalog.v1 entities and cache them, knowing whether the catalog had read every source, hear their changes at once (`Watcher`), and read one for a permission check about a person. `identity`: check the X-Kigumi-Identity token of a request made for a person. `celx`: the CEL functions kigumi's expressions share, `ref` and `tier`. `glob`: the patterns kigumi's selectors take, `*` for any run of characters. `picker`: write a `picker.v1` provider: the types of its answers, its limits, the reading of its requests and its error answers, tied to the contract. `workflowfields`: a Workflow's entity fields, read and resolved as workflow.v1 says, for workflow engines. `workflowruns`: what workflow engines share when they show and act on runs: workflow.v1's statuses and actions, the permission each action needs, the context of a permission check on a run, and log pages. `events`: publish events through core's event hub without blocking the change, queued, batched and retried in order, and watch them with an `Informer` that lists then watches, relisting when its version is gone and resyncing. `controller`: reconcile by key, idempotently, from a rate-limited work queue that never hands one key to two workers and backs off a failing key. `health`: answer `/_kigumi/health` with Kubernetes-style conditions, ready when the ones that gate traffic are True |
+| [`go/`](go) | `kigumi.sadman.xyz/kigumi-plugins/sdk/go` | `authz`: ask `permission.v1` whether the user may do something, batched and fail-closed; no provider means permissions are off. `logs`: log the way core reads it. `editurl`: edit link patterns for sources. `entitymatch`: the entity selector of `kigumi/spec/catalog` (selector.yml), as a type: match, check and read it from a query string. `entitytemplate`: field templates such as `{namespace}/{name}` or `{name|slug}`, filled in from an entity. `catalog`: list catalog.v1 entities and cache them, knowing whether the catalog had read every source, hear their changes at once (`Watcher`), and read one for a permission check about a person. `identity`: check the X-Kigumi-Identity token of a request made for a person. `celx`: the CEL functions kigumi's expressions share, `ref` and `tier`. `glob`: the patterns kigumi's selectors take, `*` for any run of characters. `picker`: write a `picker.v1` provider: the types of its answers, its limits, the reading of its requests and its error answers, tied to the contract. `workflowfields`: a Workflow's entity fields, read and resolved as workflow.v1 says, for workflow engines. `workflowruns`: what workflow engines share when they show and act on runs: workflow.v1's statuses and actions, the permission each action needs, the context of a permission check on a run, and log pages. `events`: publish events through core's event hub without blocking the change, queued, batched and retried in order, and watch them with an `Informer` that lists then watches, relisting when its version is gone and resyncing. `controller`: reconcile by key, idempotently, from a rate-limited work queue that never hands one key to two workers and backs off a failing key. `route`: name the route pattern answering each request, for core's request metrics. `health`: answer `/_kigumi/health` with Kubernetes-style conditions, ready when the ones that gate traffic are True |
 
 The plugins in this repository use the Go SDK through a `replace` directive in
 their `go.mod`:
@@ -131,6 +131,19 @@ s.health.Set("SourcesListed", false, "WaitingForSources", "Waiting for catalog s
 ```
 
 `Set` keeps a condition's `lastTransitionTime` until its status changes, and panics on a type or reason that is not CamelCase, or a 17th condition, since core would drop it. Without `ReadyWhen`, any False condition makes the answer 503. A 503's `status` is the message of the first False condition. The zero value is ready to use and safe for concurrent use. Answer quickly and without the locks your work holds: an answer that never comes is a hang.
+
+## `route`
+
+Core counts each plugin's requests by route in `kigumi_requests_total` when the plugin names, in `X-Kigumi-Route`, the pattern that answered, never a path holding ids. `route.Named` does that for a `ServeMux`:
+
+```go
+route.Named(s.mux).ServeHTTP(w, r) // in ServeHTTP, after the token check
+
+// where a catch-all routes by hand, name the route as its OpenAPI path:
+route.Set(w, "GET /workflows/{namespace}/{name}/gate")
+```
+
+Core counts 64 routes of a plugin apart and the rest as `other`, and removes the header before the client sees it.
 
 ## `editurl`
 

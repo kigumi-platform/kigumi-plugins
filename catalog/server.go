@@ -12,6 +12,7 @@ import (
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/events"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/health"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/identity"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/route"
 	catalogspec "kigumi.sadman.xyz/kigumi/spec/catalog"
 	"net/http"
 	"regexp"
@@ -168,7 +169,7 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	switch {
 	case strings.HasPrefix(r.URL.Path, "/_kigumi/"):
-		s.api.ServeHTTP(w, r)
+		route.Named(s.api).ServeHTTP(w, r)
 	case strings.HasPrefix(r.URL.Path, "/api/"):
 		s.serveAPI(w, r)
 	default:

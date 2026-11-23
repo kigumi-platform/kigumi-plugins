@@ -29,12 +29,14 @@ import (
 )
 
 var (
-	base     string
-	failures []string
+	base        string
+	metricsBase string
+	failures    []string
 )
 
 func main() {
 	flag.StringVar(&base, "url", "http://127.0.0.1:8080", "the demo's base URL")
+	flag.StringVar(&metricsBase, "metrics", "http://127.0.0.1:9100", "where the demo serves its metrics (server.metrics.listen)")
 	flag.Parse()
 
 	anon := newUser("anonymous")
@@ -58,13 +60,14 @@ func main() {
 	sessions(alice, bob, guest)
 	apiTokens(alice, bob, guest)
 	cliLogin(bob)
-	violations(anon)
+	violations()
 	entityEvents(alice)
 	entityStatus(alice)
 	selfHealing(alice, bob)
 	liveWorkflows(alice)
 	runGate(alice, bob)
 	breakGlass(alice, bob)
+	metrics(anon)
 	logout(alice)
 
 	if len(failures) > 0 {
@@ -1746,11 +1749,44 @@ func guestOnly(u *user) {
 // traffic this program did not send, such as core's own calls to plugins'
 // manifests, health and config, and the catalog's calls to entity UI
 // providers.
-func violations(u *user) {
-	b := u.get("/_kigumi/metrics")
-	for line := range strings.Lines(string(b)) {
+func violations() {
+	for line := range strings.Lines(scrape()) {
 		if strings.HasPrefix(line, "kigumi_contract_violations_total{") {
 			failures = append(failures, "core counted: "+strings.TrimSpace(line))
+		}
+	}
+}
+
+// scrape reads core's metrics where the demo serves them, apart from
+// core's own listener.
+func scrape() string {
+	r, err := http.Get(metricsBase + "/metrics")
+	if err != nil {
+		failures = append(failures, "metrics: "+err.Error())
+		return ""
+	}
+	defer r.Body.Close()
+	b, _ := io.ReadAll(r.Body)
+	if r.StatusCode != http.StatusOK {
+		failures = append(failures, fmt.Sprintf("metrics: %d", r.StatusCode))
+	}
+	return string(b)
+}
+
+// metrics checks that core's listener keeps no metrics, that plugins name
+// their routes, and that capability calls count as edges between plugins
+// and from browsers.
+func metrics(anon *user) {
+	anon.get("/_kigumi/metrics", http.StatusNotFound)
+	text := scrape()
+	for _, want := range []string{
+		`plugin="workflows",route="GET /workflows/{namespace}/{name}/gate"`,
+		`kigumi_cap_requests_total{caller="browser",capability="picker.v1",`,
+		`kigumi_cap_requests_total{caller="workflows",capability="catalog.v1",`,
+		`kigumi_http_requests_total{code="200",route="GET /_kigumi/me"}`,
+	} {
+		if !strings.Contains(text, want) {
+			failures = append(failures, "metrics: no "+want)
 		}
 	}
 }
