@@ -14,7 +14,6 @@ import (
 	"sync"
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
-	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/route"
 )
 
 const (
@@ -134,19 +133,14 @@ func (s *server) serveAPI(w http.ResponseWriter, r *http.Request, rest string) {
 	segs := strings.Split(strings.Trim(rest, "/"), "/")
 	switch {
 	case rest == "" && r.Method == http.MethodGet:
-		route.Set(w, "GET /workflows")
 		s.handleList(w, r, identity)
 	case len(segs) == 2 && r.Method == http.MethodGet && validRef(segs):
-		route.Set(w, "GET /workflows/{namespace}/{name}")
 		s.handleWorkflow(w, r, identity, segs[0], segs[1])
 	case len(segs) == 3 && segs[2] == "runs" && r.Method == http.MethodPost && validRef(segs):
-		route.Set(w, "POST /workflows/{namespace}/{name}/runs")
 		s.handleStart(w, r, identity, segs[0], segs[1])
 	case len(segs) == 3 && segs[2] == "gate" && r.Method == http.MethodGet && validRef(segs):
-		route.Set(w, "GET /workflows/{namespace}/{name}/gate")
 		s.handleGate(w, r, identity, segs[0], segs[1])
 	case len(segs) == 5 && segs[2] == "triggers" && segs[4] == "suspended" && r.Method == http.MethodPut && validRef(segs) && triggerRE.MatchString(segs[3]):
-		route.Set(w, "PUT /workflows/{namespace}/{name}/triggers/{id}/suspended")
 		s.handleSuspend(w, r, identity, segs[0], segs[1], segs[3])
 	default:
 		writeError(w, http.StatusNotFound, "not_found", "no such endpoint")

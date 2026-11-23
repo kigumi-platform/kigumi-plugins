@@ -17,6 +17,7 @@ import (
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/identity"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/route"
+	openapiroute "kigumi.sadman.xyz/kigumi-plugins/sdk/go/route/openapi"
 )
 
 const (
@@ -138,8 +139,10 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case strings.HasPrefix(r.URL.Path, "/_kigumi/"):
 		route.Named(s.api).ServeHTTP(w, r)
 	case strings.HasPrefix(r.URL.Path, "/api/"):
+		route.Page(w, r, mountPrefix(r), apiRoutes)
 		s.serveAPI(w, r)
 	default:
+		route.Page(w, r, mountPrefix(r), apiRoutes)
 		s.serveUI(w, r)
 	}
 }
@@ -393,3 +396,7 @@ func (s *server) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"results": results})
 }
+
+// apiRoutes names the API's requests for core's metrics, by the API
+// document's paths.
+var apiRoutes = openapiroute.MustPaths(openapiDoc)

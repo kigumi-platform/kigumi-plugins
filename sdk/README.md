@@ -134,16 +134,18 @@ s.health.Set("SourcesListed", false, "WaitingForSources", "Waiting for catalog s
 
 ## `route`
 
-Core counts each plugin's requests by route in `kigumi_requests_total` when the plugin names, in `X-Kigumi-Route`, the pattern that answered, never a path holding ids. `route.Named` does that for a `ServeMux`:
+Core counts each plugin's requests by route in `kigumi_requests_total`, and names their spans, when the plugin names, in `X-Kigumi-Route`, the pattern that answered, never a path holding ids. `route.Named` does that for a `ServeMux`; a plugin whose pages and API are routed by hand behind a catch-all uses `route.Hand`, which names API calls by the plugin's own OpenAPI document (`route/openapi`), so the document is the one list of routes:
 
 ```go
-route.Named(s.mux).ServeHTTP(w, r) // in ServeHTTP, after the token check
+// in server.go
+var apiRoutes = openapiroute.MustPaths(openapiDoc)
 
-// where a catch-all routes by hand, name the route as its OpenAPI path:
-route.Set(w, "GET /workflows/{namespace}/{name}/gate")
+route.Hand(s.mux, apiRoutes, mountPrefix).ServeHTTP(w, r) // in ServeHTTP, after the token check
+// or, where ServeHTTP dispatches by hand:
+route.Page(w, r, mountPrefix(r), apiRoutes)
 ```
 
-Core counts 64 routes of a plugin apart and the rest as `other`, and removes the header before the client sees it.
+A call to `/api<mount>/...` is named by its OpenAPI path (`GET /workflows/{namespace}/{name}/gate`), assets under `<mount>/assets/` or `<mount>/-/assets/` as `GET /assets/{file...}`, and every other page as `GET /{page...}`; `route.Set(w, name)` names one by hand. `openapi.Check` sends a handler one request per documented operation and lists those not named as the document says; call it in a test (see `workflows/routes_test.go`). Core counts 64 routes of a plugin apart and the rest as `other`, and removes the header before the client sees it.
 
 ## `metrics`
 

@@ -21,6 +21,7 @@ import (
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/authz"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/route"
+	openapiroute "kigumi.sadman.xyz/kigumi-plugins/sdk/go/route/openapi"
 
 	"kigumi.sadman.xyz/kigumi/spec"
 )
@@ -373,7 +374,7 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusUnauthorized, map[string]any{"error": map[string]string{"code": "unauthorized", "message": "missing or invalid plugin token"}})
 		return
 	}
-	route.Named(s.mux).ServeHTTP(w, r)
+	route.Hand(s.mux, apiRoutes, mountPrefix).ServeHTTP(w, r)
 }
 
 func (s *server) tokenOK(r *http.Request) bool {
@@ -639,3 +640,7 @@ func (s *server) handleLogoutCall(w http.ResponseWriter, r *http.Request) {
 	u.RawQuery = q.Encode()
 	writeJSON(w, http.StatusOK, map[string]any{"redirect": u.String()})
 }
+
+// apiRoutes names the API's requests for core's metrics, by the API
+// document's paths.
+var apiRoutes = openapiroute.MustPaths(openapiDoc)
