@@ -343,6 +343,15 @@ A deny with `subjects: ["*"]` matches service accounts too, so a change freeze o
 | Stop a schedule for a while, reviewed | `spec.suspend` in the Workflow, in git: the gate skips its scheduled runs |
 | Hold back runs organisation-wide, such as a change freeze | A policy on `workflow.run.start` with `activeDuring` a Schedule: the gate and the engine both ask it |
 
+### Metrics
+
+The plugin serves its metrics to core (`metrics: true`), which adds them to `/_kigumi/metrics` with `plugin="workflows"` ([operations](../../kigumi/docs/operations.md#metrics)):
+
+| Metric | Type | Labels | Meaning |
+|---|---|---|---|
+| `workflows_gate_answers_total` | counter | `reason` (`StartedInKigumi`, `Allowed`, `Suspended`, `Denied`) | Run gate answers. A rise in `Denied` or `Suspended` is runs being skipped |
+| `workflows_gate_errors_total` | counter | `cause` (`catalog`, `engine`, `permission`) | Gate questions it could not answer, because that could not be asked; the runs then go by their `--on-error` |
+
 ## Checks
 
 The plugin provides [`entity-validator.v1`](../../kigumi/spec/capabilities/entity-validator.v1/openapi.yml) for the `Workflow` kind, so a mistake that would leave a form field empty, or a workflow off an entity's tab, shows on the Workflow's catalog page, and in `kigumi catalog validate --server`, instead of on someone's form. Checks never block anything. Each problem names its field, `spec.fields.<NAME>...` for entity fields:

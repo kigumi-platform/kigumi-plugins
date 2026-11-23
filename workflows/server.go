@@ -18,9 +18,12 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus"
+
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/authz"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/entitymatch"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/metrics"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/route"
 )
 
@@ -99,13 +102,28 @@ type server struct {
 	// nil without core.
 	status *catalog.StatusReporter
 	now    func() time.Time
+
+	// metrics are served at /_kigumi/metrics and listed in the README.
+	metrics     *metrics.Registry
+	gateAnswers *prometheus.CounterVec
+	gateErrors  *prometheus.CounterVec
 }
 
 func newServer(token string) *server {
 	s := &server{name: defaultPluginName, token: sha256.Sum256([]byte(token)), coreToken: token, client: &http.Client{Timeout: callTimeout},
 		streamClient: &http.Client{}, engineTimeout: engineTimeout, presenceTimeout: presenceTimeout, now: time.Now}
 	s.authz.Token = token
+	s.metrics = metrics.New(defaultPluginName)
+	s.gateAnswers = s.metrics.Counter("gate_answers_total", "Run gate answers, by reason: StartedInKigumi, Allowed, Suspended or Denied.", "reason")
+	s.gateErrors = s.metrics.Counter("gate_errors_total", "Run gate questions it could not answer, by what could not be asked: catalog, engine or permission.", "cause")
+	for _, r := range []string{gateStartedInKigumi, gateAllowed, gateSuspended, gateDenied} {
+		s.gateAnswers.WithLabelValues(r) // served as 0 before the first answer
+	}
+	for _, c := range []string{"catalog", "engine", "permission"} {
+		s.gateErrors.WithLabelValues(c)
+	}
 	s.mux = http.NewServeMux()
+	s.mux.Handle("GET /_kigumi/metrics", s.metrics.Handler())
 	s.mux.HandleFunc("GET /_kigumi/manifest", s.handleManifest)
 	s.mux.HandleFunc("GET /_kigumi/health", s.handleHealth)
 	s.mux.HandleFunc("PUT /_kigumi/config", s.handleConfig)
@@ -310,10 +328,11 @@ func (s *server) manifest() map[string]any {
 			{"name": permFieldUse, "description": "Use a catalog entity for an entity field whose requires names this permission, with context workflow, field and target (see README)", "resource": "catalog-entity"},
 			{"name": permGateUse, "description": "Ask the run gate of a Workflow whether one of its runs may go on, as kigumi workflow gate does from the run's first step; the answer is workflow.run.start asked about the caller (see README)", "resource": "catalog-entity"},
 		},
-		"public": []string{"/assets/"}, // the tab, loaded by sandboxed frames
-		"mount":  defaultPrefix,
-		"api":    map[string]any{"openapi": "/openapi.yml"},
-		"ui":     map[string]any{"entry": "/", "nav": map[string]any{"label": "Workflows", "icon": "rocket", "order": 30}},
+		"public":  []string{"/assets/"}, // the tab, loaded by sandboxed frames
+		"metrics": true,
+		"mount":   defaultPrefix,
+		"api":     map[string]any{"openapi": "/openapi.yml"},
+		"ui":      map[string]any{"entry": "/", "nav": map[string]any{"label": "Workflows", "icon": "rocket", "order": 30}},
 		"configSchema": map[string]any{
 			"type":                 "object",
 			"additionalProperties": false,

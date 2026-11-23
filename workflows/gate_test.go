@@ -209,6 +209,8 @@ func TestGateDenied(t *testing.T) {
 	if code, _ := gw.ask(t, url.Values{"trigger": {"schedule"}}); code != 503 {
 		t.Errorf("permissions down: %d", code)
 	}
+	gw.metricsHave(t, `workflows_gate_answers_total{reason="Denied"} 1`, `workflows_gate_answers_total{reason="Allowed"} 0`,
+		`workflows_gate_errors_total{cause="permission"} 1`, `workflows_gate_errors_total{cause="engine"} 0`)
 }
 
 // TestGateRun: with run, a run started in kigumi goes on without asking the
@@ -254,6 +256,8 @@ func TestGateRun(t *testing.T) {
 	if code, _ := gw.ask(t, url.Values{"run": {"create-service~nope"}}); code != 404 {
 		t.Errorf("no such run: %d", code)
 	}
+	gw.metricsHave(t, `workflows_gate_answers_total{reason="StartedInKigumi"} 1`, `workflows_gate_answers_total{reason="Suspended"} 2`,
+		`workflows_gate_answers_total{reason="Allowed"} 2`, `workflows_gate_errors_total{cause="engine"} 0`)
 }
 
 // TestGateRequests: what the gate refuses to be asked.

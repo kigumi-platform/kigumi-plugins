@@ -1,0 +1,60 @@
+package metrics
+
+import (
+	"net/http/httptest"
+	"slices"
+	"strings"
+	"testing"
+)
+
+// TestRegistry: metrics are named after the plugin and served as text.
+func TestRegistry(t *testing.T) {
+	r := New("workflow-dagu")
+	c := r.Counter("gate_answers_total", "Answers.", "reason")
+	r.Histogram("call_seconds", "Calls.", nil)
+	r.Gauge("queue_depth", "Queued.")
+	c.WithLabelValues("Allowed").Inc()
+	if got := r.Names(); !slices.Equal(got, []string{"workflow_dagu_call_seconds", "workflow_dagu_gate_answers_total", "workflow_dagu_queue_depth"}) {
+		t.Errorf("names %v", got)
+	}
+	rec := httptest.NewRecorder()
+	r.Handler().ServeHTTP(rec, httptest.NewRequest("GET", "/_kigumi/metrics", nil))
+	if rec.Code != 200 || !strings.HasPrefix(rec.Header().Get("Content-Type"), "text/plain") ||
+		!strings.Contains(rec.Body.String(), `workflow_dagu_gate_answers_total{reason="Allowed"} 1`) {
+		t.Errorf("%d %s %s", rec.Code, rec.Header().Get("Content-Type"), rec.Body)
+	}
+}
+
+// TestRefused: what core would drop or rename panics at once.
+func TestRefused(t *testing.T) {
+	for name, f := range map[string]func(){
+		"kigumi plugin": func() { New("kigumi-x") },
+		"plugin name":   func() { New("Work_flows") },
+		"name":          func() { New("w").Counter("Bad-name", "x") },
+		"double _":      func() { New("w").Counter("a__b", "x") },
+		"plugin label":  func() { New("w").Counter("a_total", "x", "plugin") },
+		"bad label":     func() { New("w").Counter("a_total", "x", "Kind") },
+		"twice":         func() { r := New("w"); r.Gauge("a", "x"); r.Gauge("a", "x") },
+	} {
+		func() {
+			defer func() {
+				if recover() == nil {
+					t.Errorf("%s: no panic", name)
+				}
+			}()
+			f()
+		}()
+	}
+}
+
+// TestUndocumented: a metric without a row, and a row without a metric.
+func TestUndocumented(t *testing.T) {
+	r := New("workflows")
+	r.Counter("gate_answers_total", "x")
+	r.Counter("gate_errors_total", "x")
+	readme := "| Metric | Type |\n|---|---|\n| `workflows_gate_answers_total` | counter |\n| `workflows_gone_total` | counter |\n| `kigumi_requests_total` | counter |\n"
+	missing, extra := Undocumented(r, readme)
+	if !slices.Equal(missing, []string{"workflows_gate_errors_total"}) || !slices.Equal(extra, []string{"workflows_gone_total"}) {
+		t.Errorf("missing %v, extra %v", missing, extra)
+	}
+}

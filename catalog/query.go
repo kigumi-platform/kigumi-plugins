@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/entitymatch"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/identity"
@@ -286,6 +287,7 @@ func (x *index) refsAt(at map[int]bool) []string {
 
 // handleQuery serves catalog.v1 queryEntities.
 func (s *server) handleQuery(w http.ResponseWriter, r *http.Request) {
+	start := time.Now()
 	x := s.ready(w)
 	if x == nil {
 		return
@@ -387,6 +389,7 @@ func (s *server) handleQuery(w http.ResponseWriter, r *http.Request) {
 	if next != "" {
 		out["nextCursor"] = next
 	}
+	s.searched(searchQuery, start, len(items))
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, out)
 }

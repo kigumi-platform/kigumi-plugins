@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/entitymatch"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/picker"
@@ -177,6 +178,7 @@ func (s *server) handleSuggest(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "picker_not_found", "no picker "+strconv.Quote(r.PathValue("id")))
 		return
 	}
+	start := time.Now()
 	token, ok := picker.RequireIdentity(w, r)
 	if !ok {
 		return
@@ -239,6 +241,7 @@ func (s *server) handleSuggest(w http.ResponseWriter, r *http.Request) {
 	if next != "" {
 		out["nextCursor"] = next
 	}
+	s.searched(searchSuggest, start, len(items))
 	picker.WriteAnswer(w, out)
 }
 
@@ -255,6 +258,7 @@ func (s *server) handleLookup(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "picker_not_found", "no picker "+strconv.Quote(r.PathValue("id")))
 		return
 	}
+	start := time.Now()
 	token, ok := picker.RequireIdentity(w, r)
 	if !ok {
 		return
@@ -348,6 +352,7 @@ func (s *server) handleLookup(w http.ResponseWriter, r *http.Request) {
 			rows[i]["disabled"] = reason
 		}
 	}
+	s.searched(searchLookup, start, len(items))
 	picker.WriteAnswer(w, map[string]any{"items": items})
 }
 

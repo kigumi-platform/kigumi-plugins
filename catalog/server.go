@@ -8,10 +8,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/prometheus/client_golang/prometheus"
 	"io"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/events"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/health"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/identity"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/metrics"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/route"
 	catalogspec "kigumi.sadman.xyz/kigumi/spec/catalog"
 	"net/http"
@@ -108,6 +110,11 @@ type server struct {
 	extensions extensionCache // catalog-entity-ui.v1 answers (see extensions.go)
 	presence   presenceCache  // catalog-entity-ui.v1 presence answers (see presence.go)
 
+	// metrics, searchSeconds and searchResults: see metrics.go.
+	metrics       *metrics.Registry
+	searchSeconds *prometheus.HistogramVec
+	searchResults *prometheus.HistogramVec
+
 	mu     sync.Mutex
 	cur    *poller
 	cancel context.CancelFunc // stops the current poll loop
@@ -123,6 +130,7 @@ func newServer(token string) *server {
 	s.api.HandleFunc("GET /_kigumi/manifest", s.handleManifest)
 	s.api.HandleFunc("GET /_kigumi/health", s.handleHealth)
 	s.api.HandleFunc("PUT /_kigumi/config", s.handleConfig)
+	s.initMetrics()
 	s.api.HandleFunc("GET /_kigumi/cap/catalog.v1/entities", s.handleEntities)
 	s.api.HandleFunc("POST /_kigumi/cap/catalog.v1/entities/query", s.handleQuery)
 	s.api.HandleFunc("GET /_kigumi/cap/catalog.v1/entities/{kind}/{namespace}/{name}", s.handleEntity)
@@ -442,6 +450,7 @@ func (s *server) manifest() map[string]any {
 		"optional":    []string{"permission.v1", extensionCapability, validatorCapability, defaultsCapability},
 		"mount":       "/catalog",
 		"public":      []string{"/assets/"}, // the extension loader and frame script, loaded by sandboxed frames
+		"metrics":     true,
 		"events":      map[string]any{"publishes": []map[string]any{s.entityChangedType()}},
 		"permissions": []map[string]string{
 			{"name": permEntityRead, "description": "Read a catalog entity: in lists, searches, relations and its page", "resource": "catalog-entity"},

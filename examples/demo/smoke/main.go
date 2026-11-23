@@ -66,6 +66,7 @@ func main() {
 	selfHealing(alice, bob)
 	liveWorkflows(alice)
 	runGate(alice, bob)
+	pluginMetrics()
 	breakGlass(alice, bob)
 	metrics(anon)
 	logout(alice)
@@ -684,6 +685,24 @@ func runGate(alice, bob *user) {
 	}
 	if body := string(alice.get(page)); !strings.Contains(body, "Started in kigumi by user:default/alice") {
 		fail(alice, http.MethodGet, page, "the gate did not see the run started in kigumi")
+	}
+}
+
+// pluginMetrics checks that core serves the plugins' own metrics with their
+// plugin label: the run gate's answers runGate asked for, and the catalog's
+// searches, and that it could read them.
+func pluginMetrics() {
+	b := scrape()
+	for _, want := range []string{`workflows_gate_answers_total{plugin="workflows",reason="Allowed"} `, `workflows_gate_answers_total{plugin="workflows",reason="Suspended"} `,
+		`catalog_search_duration_seconds_count{op="query",plugin="catalog"} `} {
+		if !strings.Contains(b, "\n"+want) || strings.Contains(b, "\n"+want+"0\n") {
+			failures = append(failures, "metrics: no "+strings.TrimSpace(want)+" above 0")
+		}
+	}
+	for line := range strings.Lines(b) {
+		if strings.HasPrefix(line, "kigumi_plugin_scrape_errors_total{") || strings.HasPrefix(line, "kigumi_plugin_scrape_dropped_total{") {
+			failures = append(failures, "core counted: "+strings.TrimSpace(line))
+		}
 	}
 }
 

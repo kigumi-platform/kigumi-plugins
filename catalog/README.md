@@ -179,6 +179,15 @@ With [permission-rbac](../permission-rbac/README.md) or another permission plugi
 
 Without a permission plugin, everyone signed in sees everything.
 
+## Metrics
+
+The catalog serves its metrics to core (`metrics: true`), which adds them to `/_kigumi/metrics` with `plugin="catalog"` ([operations](../../kigumi/docs/operations.md#metrics)):
+
+| Metric | Type | Labels | Meaning |
+|---|---|---|---|
+| `catalog_search_duration_seconds` | histogram | `op` (`suggest`, `lookup`, `query`) | How long a search takes to answer, its permission checks included: the entity picker's `suggest` and `lookup` (picker.v1) and `queryEntities` (catalog.v1), which other plugins' pickers and the entity list use. Refused requests are not counted |
+| `catalog_search_results` | histogram | `op` | How many items a search answers |
+
 ## Configuration
 
 | Key | Default | Description |

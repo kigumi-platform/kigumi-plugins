@@ -5,7 +5,7 @@ optional: the plugin protocol is plain HTTP, and every SDK only wraps it.
 
 | Directory | Module | Packages |
 |---|---|---|
-| [`go/`](go) | `kigumi.sadman.xyz/kigumi-plugins/sdk/go` | `authz`: ask `permission.v1` whether the user may do something, batched and fail-closed; no provider means permissions are off. `logs`: log the way core reads it. `editurl`: edit link patterns for sources. `entitymatch`: the entity selector of `kigumi/spec/catalog` (selector.yml), as a type: match, check and read it from a query string. `entitytemplate`: field templates such as `{namespace}/{name}` or `{name|slug}`, filled in from an entity. `catalog`: list catalog.v1 entities and cache them, knowing whether the catalog had read every source, hear their changes at once (`Watcher`), and read one for a permission check about a person. `identity`: check the X-Kigumi-Identity token of a request made for a person. `celx`: the CEL functions kigumi's expressions share, `ref` and `tier`. `glob`: the patterns kigumi's selectors take, `*` for any run of characters. `picker`: write a `picker.v1` provider: the types of its answers, its limits, the reading of its requests and its error answers, tied to the contract. `workflowfields`: a Workflow's entity fields, read and resolved as workflow.v1 says, for workflow engines. `workflowruns`: what workflow engines share when they show and act on runs: workflow.v1's statuses and actions, the permission each action needs, the context of a permission check on a run, and log pages. `events`: publish events through core's event hub without blocking the change, queued, batched and retried in order, and watch them with an `Informer` that lists then watches, relisting when its version is gone and resyncing. `controller`: reconcile by key, idempotently, from a rate-limited work queue that never hands one key to two workers and backs off a failing key. `route`: name the route pattern answering each request, for core's request metrics. `health`: answer `/_kigumi/health` with Kubernetes-style conditions, ready when the ones that gate traffic are True |
+| [`go/`](go) | `kigumi.sadman.xyz/kigumi-plugins/sdk/go` | `authz`: ask `permission.v1` whether the user may do something, batched and fail-closed; no provider means permissions are off. `logs`: log the way core reads it. `editurl`: edit link patterns for sources. `entitymatch`: the entity selector of `kigumi/spec/catalog` (selector.yml), as a type: match, check and read it from a query string. `entitytemplate`: field templates such as `{namespace}/{name}` or `{name|slug}`, filled in from an entity. `catalog`: list catalog.v1 entities and cache them, knowing whether the catalog had read every source, hear their changes at once (`Watcher`), and read one for a permission check about a person. `identity`: check the X-Kigumi-Identity token of a request made for a person. `celx`: the CEL functions kigumi's expressions share, `ref` and `tier`. `glob`: the patterns kigumi's selectors take, `*` for any run of characters. `picker`: write a `picker.v1` provider: the types of its answers, its limits, the reading of its requests and its error answers, tied to the contract. `workflowfields`: a Workflow's entity fields, read and resolved as workflow.v1 says, for workflow engines. `workflowruns`: what workflow engines share when they show and act on runs: workflow.v1's statuses and actions, the permission each action needs, the context of a permission check on a run, and log pages. `events`: publish events through core's event hub without blocking the change, queued, batched and retried in order, and watch them with an `Informer` that lists then watches, relisting when its version is gone and resyncing. `controller`: reconcile by key, idempotently, from a rate-limited work queue that never hands one key to two workers and backs off a failing key. `route`: name the route pattern answering each request, for core's request metrics. `health`: answer `/_kigumi/health` with Kubernetes-style conditions, ready when the ones that gate traffic are True. `metrics`: serve Prometheus metrics named after the plugin at `/_kigumi/metrics`, which core adds to its own, and tie them to the README |
 
 The plugins in this repository use the Go SDK through a `replace` directive in
 their `go.mod`:
@@ -144,6 +144,38 @@ route.Set(w, "GET /workflows/{namespace}/{name}/gate")
 ```
 
 Core counts 64 routes of a plugin apart and the rest as `other`, and removes the header before the client sees it.
+
+## `metrics`
+
+A plugin whose manifest says `metrics: true` serves Prometheus metrics at `GET /_kigumi/metrics`; core reads them each time its own `/_kigumi/metrics` is read, at most 2 seconds, and serves them with a `plugin` label. `metrics.Registry` names them after the plugin's default name and serves them:
+
+```go
+// in newServer:
+s.metrics = metrics.New("workflows") // names start workflows_
+s.gateAnswers = s.metrics.Counter("gate_answers_total", "Run gate answers, by reason.", "reason")
+s.gateSeconds = s.metrics.Histogram("gate_seconds", "How long the gate takes to answer.", nil)
+s.mux.Handle("GET /_kigumi/metrics", s.metrics.Handler())
+
+// in the manifest:
+Metrics: true,
+
+// as it happens:
+s.gateAnswers.WithLabelValues(reason).Inc()
+```
+
+`New`, `Counter`, `Gauge` and `Histogram` panic on what core would drop or rename: a plugin name that makes names start `kigumi_` (core's), a name or label that is not lower-case words joined by `_`, a `plugin` label (core's) and a name registered twice. One binary run as several plugins keeps its names; core's `plugin` label tells them apart. Keep labels bounded, such as a reason or a kind, never a user, an entity or a run: core takes at most 2,000 series a plugin. Count as things happen; the handler answers with what is counted, never by working it out then.
+
+List every metric in a table of the plugin's README, a row starting with its name in backticks, and tie it in a test, so the README says what the plugin serves:
+
+```go
+func TestMetricsDocumented(t *testing.T) {
+	readme, _ := os.ReadFile("README.md")
+	missing, extra := metrics.Undocumented(newServer("t").metrics, string(readme))
+	if len(missing)+len(extra) > 0 {
+		t.Errorf("README.md: no row for %v; a row but no metric for %v", missing, extra)
+	}
+}
+```
 
 ## `editurl`
 

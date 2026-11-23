@@ -143,6 +143,7 @@ func (s *server) handleGate(w http.ResponseWriter, r *http.Request, identity, ns
 		return
 	case err != nil:
 		slog.WarnContext(ctx, "cannot read the catalog", "err", err)
+		s.gateErrors.WithLabelValues("catalog").Inc()
 		writeError(w, http.StatusBadGateway, "catalog_error", "the catalog cannot be read")
 		return
 	}
@@ -156,6 +157,7 @@ func (s *server) handleGate(w http.ResponseWriter, r *http.Request, identity, ns
 	switch {
 	case err != nil:
 		slog.WarnContext(ctx, "permission check failed", "err", err)
+		s.gateErrors.WithLabelValues("permission").Inc()
 		writeError(w, http.StatusServiceUnavailable, "permission_unavailable", "permissions cannot be checked")
 		return
 	case !may:
@@ -168,6 +170,7 @@ func (s *server) handleGate(w http.ResponseWriter, r *http.Request, identity, ns
 		switch {
 		case err != nil:
 			slog.WarnContext(ctx, "workflow engine cannot be reached", "engine", e.Spec.Engine, "err", err)
+			s.gateErrors.WithLabelValues("engine").Inc()
 			writeError(w, http.StatusBadGateway, "engine_error", "the workflow engine cannot be reached")
 			return
 		case code == http.StatusNotFound:
@@ -175,6 +178,7 @@ func (s *server) handleGate(w http.ResponseWriter, r *http.Request, identity, ns
 			return
 		case code != http.StatusOK:
 			slog.WarnContext(ctx, "the workflow engine cannot tell of a run", "engine", e.Spec.Engine, "status", code)
+			s.gateErrors.WithLabelValues("engine").Inc()
 			writeError(w, http.StatusBadGateway, "engine_error", "the workflow engine cannot tell of the run")
 			return
 		}
@@ -202,6 +206,7 @@ func (s *server) handleGate(w http.ResponseWriter, r *http.Request, identity, ns
 			return
 		case err != nil:
 			slog.WarnContext(ctx, "cannot read the catalog", "err", err)
+			s.gateErrors.WithLabelValues("catalog").Inc()
 			writeError(w, http.StatusBadGateway, "catalog_error", "the catalog cannot be read")
 			return
 		}
@@ -229,6 +234,7 @@ func (s *server) handleGate(w http.ResponseWriter, r *http.Request, identity, ns
 	d, err := s.authz.Decide(ctx, identity, authz.Check{Permission: permRunStart, Resource: res, Context: cx})
 	if err != nil {
 		slog.WarnContext(ctx, "permission check failed", "err", err)
+		s.gateErrors.WithLabelValues("permission").Inc()
 		writeError(w, http.StatusServiceUnavailable, "permission_unavailable", "permissions cannot be checked")
 		return
 	}
@@ -268,6 +274,7 @@ func (s *server) readGateRun(ctx context.Context, identity, engine, ref, runID s
 // and writes it.
 func (s *server) answerGate(ctx context.Context, w http.ResponseWriter, ref, identity, runID string, ans gateAnswer) {
 	ans.Message = clipText(ans.Message, maxConditionText)
+	s.gateAnswers.WithLabelValues(ans.Reason).Inc()
 	slog.InfoContext(ctx, "workflow run gate", "workflow", ref, "by", subject(identity), "run", runID, "trigger", ans.Trigger,
 		"allowed", ans.Allowed, "reason", ans.Reason, "rule", ans.Rule)
 	if s.status != nil {
