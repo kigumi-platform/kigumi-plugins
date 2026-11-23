@@ -64,6 +64,7 @@ func main() {
 	selfHealing(alice, bob)
 	liveWorkflows(alice)
 	runGate(alice, bob)
+	breakGlass(alice, bob)
 	logout(alice)
 
 	if len(failures) > 0 {
@@ -681,6 +682,71 @@ func runGate(alice, bob *user) {
 	if body := string(alice.get(page)); !strings.Contains(body, "Started in kigumi by user:default/alice") {
 		fail(alice, http.MethodGet, page, "the gate did not see the run started in kigumi")
 	}
+}
+
+// freezePolicy freezes two Workflows for all but admins, as a change
+// freeze does with its Schedule; smoke cannot wait for the year-end one.
+const freezePolicy = `apiVersion: rbac.kigumi/v1
+kind: Policy
+metadata: {name: smoke-freeze}
+spec:
+  rules:
+    - effect: deny
+      subjects: ["*"]
+      permissions: [workflow.run.start]
+      resources: {types: [catalog-entity], kinds: [workflow]}
+      when: >-
+        resource.metadata.name in ["receipts-backup", "restart-service"]
+        && !("group:default/admins" in user.groups)
+`
+
+// breakGlass checks a freeze as one policy on workflow.run.start: while
+// data/policies/smoke-freeze.yaml is there, the gate skips the backup's
+// scheduled runs, naming the rule, bob may not start a run, and alice, an
+// admin, the release managers' break glass, still may. The gate token
+// runGate saved asks.
+func breakGlass(alice, bob *user) {
+	token, err := os.ReadFile("../data/gate-token")
+	if err != nil {
+		fail(alice, "", "", "no gate token: "+err.Error())
+		return
+	}
+	gate := newUser("workflow gate")
+	gate.bearer = strings.TrimSpace(string(token))
+	const file = "../data/policies/smoke-freeze.yaml"
+	const ask = "/api/workflows/workflows/default/receipts-backup/gate?trigger=schedule"
+	answers := func(reason string) bool {
+		deadline := time.Now().Add(30 * time.Second)
+		for {
+			var ans struct{ Reason, Rule string }
+			if gate.getJSON(ask, &ans) && ans.Reason == reason {
+				return reason != "Denied" || ans.Rule == "policy/smoke-freeze#0"
+			}
+			if time.Now().After(deadline) {
+				fail(gate, http.MethodGet, ask, "the gate does not answer "+reason+": "+ans.Reason+" "+ans.Rule)
+				return false
+			}
+			time.Sleep(500 * time.Millisecond)
+		}
+	}
+	if err := os.WriteFile(file, []byte(freezePolicy), 0o644); err != nil {
+		fail(alice, "", "", "cannot write the freeze: "+err.Error())
+		return
+	}
+	defer func() {
+		os.Remove(file)
+		answers("Allowed") // the freeze over, as later checks expect
+	}()
+	if !answers("Denied") {
+		return
+	}
+	const path = "/api/workflows/workflows/default/restart-service/runs"
+	start := func() map[string]any {
+		return map[string]any{"id": runID(), "entity": "component:default/receipts-dev",
+			"values": map[string]string{"SERVICE": "receipts-dev", "REASON": "make smoke: break glass"}}
+	}
+	bob.postJSON(path, start(), http.StatusForbidden)
+	alice.postJSON(path, start(), http.StatusCreated)
 }
 
 // pluginStatus is a plugin's line in core's /_kigumi/status.

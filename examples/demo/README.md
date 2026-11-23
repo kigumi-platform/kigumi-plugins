@@ -81,7 +81,7 @@ You don't need it for the demo. kigumi shows runs and logs itself.
 **Access**
 
 - As alice, open **Permissions** to see roles, bindings and policies. Bob doesn't have this page.
-- Policies are in [`policies/`](policies) and in the catalog under `kigumi-system`. Edit one, and the change applies within about 10 seconds.
+- Policies are in [`policies/`](policies) and in the catalog under `kigumi-system`. Edit one, and the change applies within about 10 seconds. Put your own in `data/policies/`, which git ignores: the smoke test briefly freezes two workflows there for all but admins, to check the break glass.
 
 **Notifications** (the bell, and **Notifications** in the user menu)
 
