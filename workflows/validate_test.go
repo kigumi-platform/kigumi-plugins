@@ -2,10 +2,12 @@ package main
 
 import (
 	"encoding/json"
-	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/entitymatch"
+	"reflect"
 	"strings"
 	"testing"
+	"time"
 
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/entitymatch"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/entitytemplate"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/workflowfields"
 )
@@ -208,3 +210,24 @@ func TestValidateFieldsTieParse(t *testing.T) {
 type yes struct{}
 
 func (yes) takes(entitymatch.Match) bool { return true }
+
+// TestValidateSuspend: a suspend whose until is ignored or passed warns;
+// one in force, or kept as a note, does not.
+func TestValidateSuspend(t *testing.T) {
+	wd := newWorld(t)
+	wd.s.now = func() time.Time { return time.Date(2026, 11, 23, 1, 0, 0, 0, time.UTC) }
+	got := validate(t, wd, map[string]string{
+		"holds":   `"suspend": {"enabled": true, "reason": "migration", "until": "2026-11-24T09:00:00+09:00"}`,
+		"no end":  `"suspend": {"enabled": true}`,
+		"note":    `"suspend": {"enabled": false, "reason": "was paused for INC-1"}`,
+		"ignored": `"suspend": {"enabled": false, "until": "2026-11-24T09:00:00+09:00"}`,
+		"passed":  `"suspend": {"enabled": true, "until": "2026-11-23T09:30:00+09:00"}`,
+	})
+	want := map[string][]string{
+		"ignored": {"warning spec.suspend.until: is ignored while enabled is false"},
+		"passed":  {"warning spec.suspend.until: passed at 2026-11-23 00:30 UTC: the gate no longer skips its scheduled runs; remove spec.suspend"},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("got %v", got)
+	}
+}

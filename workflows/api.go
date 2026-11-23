@@ -44,7 +44,8 @@ type entity struct {
 		Steps   []step          `json:"steps"`
 		Targets json.RawMessage `json:"targets"` // see target.go
 		Prefill json.RawMessage `json:"prefill"`
-		Fields  any             `json:"fields"` // entity fields, see fields.go
+		Fields  any             `json:"fields"`  // entity fields, see fields.go
+		Suspend *suspend        `json:"suspend"` // see gate.go
 	} `json:"spec"`
 }
 
@@ -61,6 +62,13 @@ type trigger struct {
 	Pause       *pause   `json:"pause,omitempty"`
 	CanSuspend  bool     `json:"canSuspend"`
 	Upcoming    []string `json:"upcoming,omitempty"`
+}
+
+// suspendView is the Workflow's spec.suspend for the page, and whether it
+// holds now.
+type suspendView struct {
+	suspend
+	Active bool `json:"active"`
 }
 
 // pause is workflow.v1's Pause, a paused trigger's.
@@ -129,6 +137,8 @@ func (s *server) serveAPI(w http.ResponseWriter, r *http.Request, rest string) {
 		s.handleWorkflow(w, r, identity, segs[0], segs[1])
 	case len(segs) == 3 && segs[2] == "runs" && r.Method == http.MethodPost && validRef(segs):
 		s.handleStart(w, r, identity, segs[0], segs[1])
+	case len(segs) == 3 && segs[2] == "gate" && r.Method == http.MethodGet && validRef(segs):
+		s.handleGate(w, r, identity, segs[0], segs[1])
 	case len(segs) == 5 && segs[2] == "triggers" && segs[4] == "suspended" && r.Method == http.MethodPut && validRef(segs) && triggerRE.MatchString(segs[3]):
 		s.handleSuspend(w, r, identity, segs[0], segs[1], segs[3])
 	default:
@@ -346,6 +356,10 @@ func (s *server) handleWorkflow(w http.ResponseWriter, r *http.Request, identity
 	form["engine"] = en
 	if len(ans.Triggers) > 0 {
 		form["triggers"] = ans.Triggers[:min(len(ans.Triggers), maxTriggers)]
+	}
+	if sp := e.Spec.Suspend; sp != nil {
+		active, _ := e.suspendedAt(s.now())
+		form["suspend"] = suspendView{suspend: *sp, Active: active}
 	}
 	writeJSON(w, http.StatusOK, form)
 }

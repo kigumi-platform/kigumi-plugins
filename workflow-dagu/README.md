@@ -190,6 +190,10 @@ Dagu keeps whether a DAG's schedule is paused, apart from the DAG file, so pausi
 - **Status:** `Scheduled` is `False`, `Paused`, with who, when, until when and why, severity Info; it warns when the pause has no end and is older than 7 days, or its resume is more than 2 minutes late.
 - Schedules paused before this plugin kept pauses show as paused outside kigumi.
 
+## Skipped runs
+
+A DAG whose precondition is not met, such as [kigumi's run gate](../workflows/README.md#run-gate), does not run, and Dagu calls the run aborted, as it does one someone stopped. The plugin tells them apart from the run's details: a skipped run is `cancelled` with the label `skipped`, its error the precondition's, tells nobody it finished, and is the Workflows' `LastRun` as `Skipped` (Info). The watcher learns it before telling browsers the run changed, and the last 4096 aborted runs are remembered. A list looks up those it has not learnt, such as runs from before the plugin started: at most 20 a list, within 2 seconds; one Dagu cannot tell of in time is listed aborted, and looked up again next time.
+
 ## Links to runs
 
 After starting, users get a link to the run:
@@ -259,6 +263,8 @@ Starting a run needs `workflow.run.start` on the Workflow entity, and pausing or
 When a run starts, `workflow.run.start` is checked again with the run's labels (the Workflow's `spec.labels`, the configured labels, `started-by` and `kigumi-workflow`) as `context.labels`, `context.target`, the entity the run is for, `context.fields`, its [entity fields](../workflows/README.md#entity-fields), and `context.entities`, every entity it touches, the target and the fields' among them, so a [policy](../permission-rbac/docs/policies.md#conditions-cel) can tell production runs from others, for example to block them during a change freeze. A refused run is never sent to Dagu.
 
 An action on a run is checked again the same way, with the run's labels as Dagu reports them, `context.target`, the entity the run is for (the entity acted on; none for a Workflow's own runs), and `context.entities`, the target among them: a change freeze that blocks `workflow.run.start` on production runs also blocks retrying or re-running one.
+
+`context.trigger` says what starts the run: `manual` when it starts, `retry` or `rerun` for those actions. A run Dagu's schedule starts asks [kigumi's run gate](../workflows/README.md#run-gate) first, which checks the same permission with `schedule`, so one policy holds back both.
 
 Every entity a check gets, the one acted on as the resource and those in the context, is the catalog's entity in full, read by the plugin after the user's own read says they may use it. The user's view leaves out refs to entities they may not read, such as a production service's Environment, and a freeze judged on it would let them through. What they can read gets only their view: the prefill, the labels and the run's params.
 

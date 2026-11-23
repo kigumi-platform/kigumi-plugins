@@ -72,6 +72,7 @@ func TestLiveRuns(t *testing.T) {
 	wd := newWorld(t)
 	wd.workflows = watchedWorkflows
 	wd.full = map[string]string{"component/default/abc": `{"kind": "Component", "metadata": {"name": "abc", "namespace": "default"}, "spec": {"owner": "payments"}}`}
+	wd.s.now = func() time.Time { return watchNow } // the runs started in the window
 	got := publishing(t, wd)
 	ctx := context.Background()
 	look := func() bool {
@@ -122,10 +123,21 @@ func TestLiveRuns(t *testing.T) {
 		t.Error("a queued run had finished runs told of")
 	default:
 	}
+	// r2 skipped by Dagu: learnt before it is told of.
+	wd.details = map[string]string{"r2": skippedDetail("r2")}
+	wd.runs = runs(liveRunOf("r1", "succeeded"), liveRunOf("r2", "aborted"))
+	look()
+	if evs := got(6); len(evs) != 6 {
+		t.Errorf("skipped: %q", evs)
+	}
+	if skipped, _ := wd.s.skips.get(runID("create-service", "r2")); !skipped {
+		t.Error("a skipped run told of before it is known skipped")
+	}
+	<-wd.s.watchKick
 	// r2 deleted: told of with what is known of it, its DAG.
 	wd.runs = runs(liveRunOf("r1", "succeeded"))
 	look()
-	if evs := got(6); len(evs) != 6 {
+	if evs := got(8); len(evs) != 8 {
 		t.Errorf("deleted: %q", evs)
 	}
 	// Dagu away: an error, nothing told, and what was known kept.
@@ -135,8 +147,8 @@ func TestLiveRuns(t *testing.T) {
 	}
 	wd.runs = runs(liveRunOf("r1", "succeeded"))
 	look()
-	if evs := got(7); len(evs) != 6 {
-		t.Errorf("told after Dagu came back with nothing new: %q", evs[6:])
+	if evs := got(9); len(evs) != 8 {
+		t.Errorf("told after Dagu came back with nothing new: %q", evs[8:])
 	}
 }
 
@@ -160,8 +172,8 @@ func TestLiveRunNobody(t *testing.T) {
 // and the label is the plugin's own.
 func TestLiveStartedLabel(t *testing.T) {
 	for ref, want := range map[string]string{
-		"component:default/abc":         "component/default/abc",
-		"policy.rbac.kigumi:infra/Main": "policy.rbac.kigumi/infra/main",
+		"component:default/abc":                         "component/default/abc",
+		"policy.rbac.kigumi:infra/Main":                 "policy.rbac.kigumi/infra/main",
 		"component:default/" + strings.Repeat("a", 300): "",
 		"nonsense": "",
 	} {

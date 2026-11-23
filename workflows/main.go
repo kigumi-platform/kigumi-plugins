@@ -19,6 +19,7 @@ import (
 	"syscall"
 	"time"
 
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/logs"
 )
 
@@ -102,6 +103,11 @@ func runServer(addr, name, token, rawConfig, core string) error {
 	defer stop()
 	errc := make(chan error, 1)
 	go func() { errc <- hs.Serve(ln) }()
+	if s.core != "" {
+		// The run gate's last answer for each Workflow shows on its page.
+		s.status = catalog.NewStatusReporter(s.core, token)
+		go s.status.Run(ctx)
+	}
 	slog.Info("listening", "addr", addr)
 
 	select {

@@ -1,0 +1,318 @@
+package main
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"net/http"
+	"net/url"
+	"slices"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/authz"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
+)
+
+// The run gate: the first thing a run does, before any of its steps, such
+// as a Dagu DAG's precondition, is ask whether it may go on (kigumi
+// workflow gate). It may not while its Workflow's spec.suspend holds, for a
+// run its schedule started, or while workflow.run.start is denied it, as a
+// change freeze does: the same policy holds back people starting it and
+// its schedule. kigumi never changes the engine for either, so it fights
+// nobody who keeps the engine's settings; a run that asks no gate is not
+// held back. A run started in kigumi was checked as the person then, and
+// goes on.
+//
+// The gate is asked as an account the run holds a token of, a service
+// account, which needs workflow.gate.use on the Workflow; the policy is
+// asked about that account, with the run's trigger, labels and entities as
+// context. Every answer is logged, and the last one is the Workflow's
+// Admitted condition.
+
+const (
+	permGateUse  = "workflow.gate.use"
+	permRunStart = "workflow.run.start"
+
+	maxGateEntities = 20
+	maxGateLabels   = 50
+	maxGateLabel    = 1000
+
+	admittedCondition = "Admitted"
+	maxConditionText  = 500 // entity-status.v1's limit of a message
+)
+
+// gateTriggers are workflow.v1's triggers, what a gate may be asked about.
+var gateTriggers = []string{"manual", "schedule", "retry", "rerun", "api", "other"}
+
+// The reasons of a gate's answer, and of the Admitted condition.
+const (
+	gateStartedInKigumi = "StartedInKigumi"
+	gateAllowed         = "Allowed"
+	gateSuspended       = "Suspended"
+	gateDenied          = "Denied"
+)
+
+// gateAnswer is the gate's answer.
+type gateAnswer struct {
+	Allowed bool   `json:"allowed"`
+	Reason  string `json:"reason"`
+	Message string `json:"message"`
+	Trigger string `json:"trigger"`
+	Rule    string `json:"rule,omitempty"`
+	Until   string `json:"until,omitempty"`
+}
+
+// suspend is a Workflow's spec.suspend.
+type suspend struct {
+	Enabled bool   `json:"enabled"`
+	Reason  string `json:"reason,omitempty"`
+	Until   string `json:"until,omitempty"`
+}
+
+// suspendedAt is whether e's scheduled runs are skipped at now, and the end
+// of the suspend, zero for none. An until that cannot be read, which the
+// schema does not let through, has no end.
+func (e *entity) suspendedAt(now time.Time) (bool, time.Time) {
+	s := e.Spec.Suspend
+	if s == nil || !s.Enabled {
+		return false, time.Time{}
+	}
+	until, err := time.Parse(time.RFC3339, s.Until)
+	if s.Until == "" || err != nil {
+		return true, time.Time{}
+	}
+	return now.Before(until), until
+}
+
+// gateRun is what the gate reads of a run from its engine.
+type gateRun struct {
+	Trigger   string            `json:"trigger"`
+	StartedBy string            `json:"startedBy"`
+	Labels    map[string]string `json:"labels"`
+}
+
+// handleGate answers whether a run of the Workflow ns/name may go on. It
+// takes run, the run's workflow.v1 id, so its trigger and labels are read
+// from its engine, or trigger, for an engine that cannot say; entity, any
+// number of the entities it touches; and label, key=value pairs, when run
+// is not given.
+func (s *server) handleGate(w http.ResponseWriter, r *http.Request, identity, ns, name string) {
+	ctx := r.Context()
+	q := r.URL.Query()
+	runID, trigger := q.Get("run"), q.Get("trigger")
+	switch {
+	case (runID == "") == (trigger == ""):
+		writeError(w, http.StatusBadRequest, "bad_request", "give run, the run's id in its engine, or trigger, not both")
+		return
+	case runID != "" && !runIDRE.MatchString(runID):
+		writeError(w, http.StatusBadRequest, "bad_request", "run is not a run id")
+		return
+	case trigger != "" && !slices.Contains(gateTriggers, trigger):
+		writeError(w, http.StatusBadRequest, "bad_request", "trigger must be one of "+strings.Join(gateTriggers, ", "))
+		return
+	case len(q["entity"]) > maxGateEntities:
+		writeError(w, http.StatusBadRequest, "bad_request", "at most 20 entities")
+		return
+	case len(q["label"]) > maxGateLabels:
+		writeError(w, http.StatusBadRequest, "bad_request", "at most 50 labels")
+		return
+	case runID != "" && len(q["label"]) > 0:
+		writeError(w, http.StatusBadRequest, "bad_request", "a run's labels are its engine's: give label only with trigger")
+		return
+	}
+	labels := map[string]string{}
+	for _, l := range q["label"] {
+		k, v, ok := strings.Cut(l, "=")
+		if !ok || k == "" || len(l) > maxGateLabel {
+			writeError(w, http.StatusBadRequest, "bad_request", "a label is key=value")
+			return
+		}
+		labels[k] = v
+	}
+
+	ref := "workflow:" + ns + "/" + name
+	cat := &catalog.Client{Core: s.core, Token: s.coreToken, HTTP: s.client}
+	wf, err := cat.Read(ctx, ref, identity)
+	switch {
+	case errors.Is(err, catalog.ErrNotFound):
+		writeError(w, http.StatusNotFound, "not_found", "no such workflow")
+		return
+	case err != nil:
+		slog.WarnContext(ctx, "cannot read the catalog", "err", err)
+		writeError(w, http.StatusBadGateway, "catalog_error", "the catalog cannot be read")
+		return
+	}
+	var e entity
+	if err := json.Unmarshal(wf.AsUser, &e); err != nil || !nameRE.MatchString(e.Spec.Engine) {
+		writeError(w, http.StatusUnprocessableEntity, "bad_workflow", "the workflow has no spec.engine")
+		return
+	}
+	res := &authz.Resource{Type: "catalog-entity", Ref: ref, Attributes: wf.Full}
+	may, err := s.authz.Allowed(ctx, identity, authz.Check{Permission: permGateUse, Resource: res})
+	switch {
+	case err != nil:
+		slog.WarnContext(ctx, "permission check failed", "err", err)
+		writeError(w, http.StatusServiceUnavailable, "permission_unavailable", "permissions cannot be checked")
+		return
+	case !may:
+		writeError(w, http.StatusForbidden, "forbidden", "you may not ask the gate of this workflow: it needs "+permGateUse)
+		return
+	}
+
+	if runID != "" {
+		run, code, err := s.readGateRun(ctx, identity, e.Spec.Engine, ref, runID)
+		switch {
+		case err != nil:
+			slog.WarnContext(ctx, "workflow engine cannot be reached", "engine", e.Spec.Engine, "err", err)
+			writeError(w, http.StatusBadGateway, "engine_error", "the workflow engine cannot be reached")
+			return
+		case code == http.StatusNotFound:
+			writeError(w, http.StatusNotFound, "not_found", "the engine has no such run of this workflow")
+			return
+		case code != http.StatusOK:
+			slog.WarnContext(ctx, "the workflow engine cannot tell of a run", "engine", e.Spec.Engine, "status", code)
+			writeError(w, http.StatusBadGateway, "engine_error", "the workflow engine cannot tell of the run")
+			return
+		}
+		if run.StartedBy != "" {
+			s.answerGate(ctx, w, ref, identity, runID, gateAnswer{Allowed: true, Reason: gateStartedInKigumi, Trigger: run.Trigger,
+				Message: "Started in kigumi by " + run.StartedBy + ", who was checked then"})
+			return
+		}
+		trigger = run.Trigger
+		if !slices.Contains(gateTriggers, trigger) {
+			trigger = "other"
+		}
+		labels = run.Labels
+		if labels == nil {
+			labels = map[string]string{}
+		}
+	}
+
+	var full []json.RawMessage
+	for _, eref := range q["entity"] {
+		got, err := cat.Read(ctx, eref, identity)
+		switch {
+		case errors.Is(err, catalog.ErrNotFound):
+			writeError(w, http.StatusUnprocessableEntity, "bad_entity", "no such entity, or you may not read it: "+eref)
+			return
+		case err != nil:
+			slog.WarnContext(ctx, "cannot read the catalog", "err", err)
+			writeError(w, http.StatusBadGateway, "catalog_error", "the catalog cannot be read")
+			return
+		}
+		full = append(full, got.Full)
+	}
+
+	now := s.now()
+	suspended, until := e.suspendedAt(now)
+	if trigger == "schedule" && suspended {
+		ans := gateAnswer{Reason: gateSuspended, Trigger: trigger, Message: "Suspended in the Workflow"}
+		if !until.IsZero() {
+			ans.Until = until.Format(time.RFC3339)
+			ans.Message += " until " + until.UTC().Format(gateTimeFormat)
+		}
+		if reason := e.Spec.Suspend.Reason; reason != "" {
+			ans.Message += ": " + reason
+		}
+		s.answerGate(ctx, w, ref, identity, runID, ans)
+		return
+	}
+	cx := map[string]any{"trigger": trigger, "labels": labels}
+	if len(full) > 0 {
+		cx["entities"] = full
+	}
+	d, err := s.authz.Decide(ctx, identity, authz.Check{Permission: permRunStart, Resource: res, Context: cx})
+	if err != nil {
+		slog.WarnContext(ctx, "permission check failed", "err", err)
+		writeError(w, http.StatusServiceUnavailable, "permission_unavailable", "permissions cannot be checked")
+		return
+	}
+	ans := gateAnswer{Allowed: d.Allow, Trigger: trigger, Rule: d.Reason}
+	if d.Allow {
+		ans.Reason, ans.Message = gateAllowed, "Allowed"
+	} else {
+		ans.Reason, ans.Message = gateDenied, permRunStart+" is denied"
+	}
+	if d.Reason != "" {
+		ans.Message += " by " + d.Reason
+	}
+	if e.Spec.Suspend != nil && e.Spec.Suspend.Enabled && !until.IsZero() && !suspended {
+		ans.Message += "; its suspend ended at " + until.UTC().Format(gateTimeFormat) + ": remove spec.suspend"
+	}
+	s.answerGate(ctx, w, ref, identity, runID, ans)
+}
+
+const gateTimeFormat = "2006-01-02 15:04 UTC"
+
+// readGateRun reads the run runID of the Workflow ref from its engine, as
+// the caller, who needs workflow.run.read on it.
+func (s *server) readGateRun(ctx context.Context, identity, engine, ref, runID string) (*gateRun, int, error) {
+	path := "/_kigumi/cap/workflow.v1@" + engine + "/runs/" + url.PathEscape(runID) + "?" + url.Values{"entity": {ref}}.Encode()
+	code, body, err := s.coreCall(ctx, http.MethodGet, identity, path, nil)
+	if err != nil || code != http.StatusOK {
+		return nil, code, err
+	}
+	var run gateRun
+	if err := json.Unmarshal(body, &run); err != nil {
+		return nil, code, err
+	}
+	return &run, code, nil
+}
+
+// answerGate logs the answer, makes it the Workflow's Admitted condition,
+// and writes it.
+func (s *server) answerGate(ctx context.Context, w http.ResponseWriter, ref, identity, runID string, ans gateAnswer) {
+	ans.Message = clipText(ans.Message, maxConditionText)
+	slog.InfoContext(ctx, "workflow run gate", "workflow", ref, "by", subject(identity), "run", runID, "trigger", ans.Trigger,
+		"allowed", ans.Allowed, "reason", ans.Reason, "rule", ans.Rule)
+	if s.status != nil {
+		what := "A " + ans.Trigger + " run"
+		switch {
+		case runID != "" && ans.Trigger != "":
+			what = "Run " + runID + ", by " + ans.Trigger + ","
+		case runID != "":
+			what = "Run " + runID
+		}
+		c := catalog.Condition{Type: admittedCondition, Status: "True", Reason: ans.Reason, Severity: catalog.SeverityInfo}
+		verb := " went on"
+		if !ans.Allowed {
+			c.Status, verb = "False", " was skipped"
+		}
+		c.Message = clipText(what+verb+" at "+s.now().UTC().Format(gateTimeFormat)+": "+ans.Message, maxConditionText)
+		s.status.Report(ref, c)
+	}
+	writeJSON(w, http.StatusOK, ans)
+}
+
+// clipText cuts s to n characters, ending it with an ellipsis.
+func clipText(s string, n int) string {
+	if utf8.RuneCountInString(s) <= n {
+		return s
+	}
+	return string([]rune(s)[:n-1]) + "…"
+}
+
+// subject is who the identity token is about, such as
+// serviceaccount:default/deploy-bot, for logs; "" when it cannot be read.
+func subject(identity string) string {
+	parts := strings.Split(identity, ".")
+	if len(parts) != 3 {
+		return ""
+	}
+	raw, err := base64.RawURLEncoding.DecodeString(parts[1])
+	if err != nil {
+		return ""
+	}
+	var claims struct {
+		Sub string `json:"sub"`
+	}
+	if json.Unmarshal(raw, &claims) != nil {
+		return ""
+	}
+	return claims.Sub
+}

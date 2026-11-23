@@ -3,6 +3,11 @@
 description: Back up the receipts database
 labels: [service=receipts, env=prod]
 schedule: "*/5 * * * *"
+# kigumi's run gate first: a run its schedule starts is skipped while the
+# receipts-backup Workflow is suspended or a policy denies it; one started
+# in kigumi goes on. kigumi down: the backup runs anyway.
+preconditions:
+  - condition: kigumi workflow gate default/receipts-backup --run "$DAG_NAME~$DAG_RUN_ID" --on-error allow
 steps:
   - name: dump
     command: sh -c 'echo dumping receipts-db; sleep 1'

@@ -220,11 +220,17 @@ CONFIG
 # templates/ into a directory for each service under data/services, which
 # catalog-source-services reads, with gomplate from data/bin.
 mkdir -p data/services
+# Scheduled DAGs ask kigumi's run gate first (kigumi workflow gate), as the
+# workflow-gate service account (policies/workflow-gate.yaml), with the
+# token in data/gate-token: smoke makes one. Without it the gate cannot be
+# asked, and the DAGs go on, as their --on-error allow says.
 cat > data/dagu/base.yaml <<CONFIG
 env:
   - TEMPLATES_DIR: $(pwd)/templates
   - SERVICES_DIR: $(pwd)/data/services
   - PATH: $(pwd)/data/bin:\${PATH}
+  - KIGUMI_SERVER: http://127.0.0.1:8080
+  - KIGUMI_API_TOKEN_FILE: $(pwd)/data/gate-token
 CONFIG
 DAGU_HOME="$(pwd)/data/dagu" data/bin/dagu start-all -c data/dagu/config.yaml --port 8090 --dags "$(pwd)/dagu" >data/dagu.log 2>&1 &
 dagu_pid=$!

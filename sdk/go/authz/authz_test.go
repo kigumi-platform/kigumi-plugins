@@ -128,3 +128,28 @@ func TestAllowedBatch(t *testing.T) {
 		t.Errorf("unavailable: allow = %v, %v", allow, err)
 	}
 }
+
+// TestDecide: the deciding rule comes with the answer; permissions off
+// allow without one; a provider that cannot answer denies.
+func TestDecide(t *testing.T) {
+	srv, _ := fakeCore(t, func(w http.ResponseWriter, checks []Check) {
+		w.Write([]byte(`{"results":[{"allow":false,"reason":"policy/change-freeze#0"}]}`))
+	})
+	c := &Client{Core: srv.URL, Token: "tok"}
+	if d, err := c.Decide(context.Background(), "id", Check{Permission: "a.start"}); err != nil || d != (Decision{false, "policy/change-freeze#0"}) {
+		t.Errorf("Decide = %+v, %v", d, err)
+	}
+	off, _ := fakeCore(t, func(w http.ResponseWriter, _ []Check) {
+		w.WriteHeader(http.StatusNotFound)
+		w.Write([]byte(`{"error":{"code":"capability_not_found","message":"no provider"}}`))
+	})
+	c = &Client{Core: off.URL, Token: "tok"}
+	if d, err := c.Decide(context.Background(), "id", Check{Permission: "a.start"}); err != nil || d != (Decision{Allow: true}) {
+		t.Errorf("off: Decide = %+v, %v", d, err)
+	}
+	down, _ := fakeCore(t, func(w http.ResponseWriter, _ []Check) { w.WriteHeader(http.StatusServiceUnavailable) })
+	c = &Client{Core: down.URL, Token: "tok"}
+	if d, err := c.Decide(context.Background(), "id", Check{Permission: "a.start"}); d.Allow || !errors.Is(err, ErrUnavailable) {
+		t.Errorf("down: Decide = %+v, %v", d, err)
+	}
+}

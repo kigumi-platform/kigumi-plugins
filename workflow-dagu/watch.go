@@ -68,7 +68,9 @@ const (
 	outcomeRecovered = "recovered"
 	outcomeSucceeded = "succeeded"
 	outcomeCancelled = "cancelled"
-	outcomeFinished  = "finished" // notify-on only: every outcome
+	// outcomeSkipped is a run that did not start, which tells nobody.
+	outcomeSkipped  = "skipped"
+	outcomeFinished = "finished" // notify-on only: every outcome
 )
 
 var defaultNotifyOn = []string{outcomeFailed, outcomeRecovered}
@@ -174,6 +176,7 @@ type daguRun struct {
 	Labels      []string `json:"labels"`
 
 	started, finished time.Time
+	skipped           bool // an aborted run Dagu skipped (skips.go)
 }
 
 // finishedStatuses are Dagu's codes of runs that ended: failed, aborted,
@@ -182,6 +185,9 @@ var finishedStatuses = []string{"2", "3", "4", "6", "8"}
 
 // outcome is what a finished run's status means to people.
 func (r *daguRun) outcome() string {
+	if r.skipped {
+		return outcomeSkipped
+	}
 	switch r.Status {
 	case "succeeded":
 		return outcomeSucceeded
@@ -244,8 +250,16 @@ func (s *server) watchOnce(ctx context.Context) error {
 		if _, ok := w.state.Seen[key]; ok {
 			continue
 		}
+		if r.Status == "aborted" {
+			skipped, err := s.skippedRun(ctx, c, r.Name, r.ID)
+			if err != nil {
+				slog.Warn("cannot tell whether a workflow run was skipped", "dag", r.Name, "run", r.ID, "err", err)
+				break // in order: this one and those after it at the next check
+			}
+			r.skipped = skipped
+		}
 		outcome := r.outcome()
-		if tell && !r.finished.Before(w.state.Since) {
+		if tell && outcome != outcomeSkipped && !r.finished.Before(w.state.Since) {
 			told := outcome
 			if outcome == outcomeSucceeded && w.state.Last[r.Name] == outcomeFailed {
 				told = outcomeRecovered
@@ -268,7 +282,7 @@ func (s *server) watchOnce(ctx context.Context) error {
 		}
 		w.state.Seen[key] = r.finished
 		s.reportRun(ctx, r)
-		if outcome != outcomeCancelled {
+		if outcome != outcomeCancelled && outcome != outcomeSkipped {
 			w.state.Last[r.Name] = outcome
 		}
 	}

@@ -1113,6 +1113,10 @@ func TestActionContext(t *testing.T) {
 		if !reflect.DeepEqual(cx["labels"], wantLabels) || !reflect.DeepEqual(cx["target"], target) || !reflect.DeepEqual(cx["entities"], []any{target}) || cx["fields"] != nil {
 			t.Errorf("%s: context %v", c.action, cx)
 		}
+		// A retry or rerun starts the run again: the policy is told which.
+		if trigger, _ := cx["trigger"].(string); (c.action == "retry" || c.action == "rerun") != (trigger == c.action) || (trigger != "" && trigger != c.action) {
+			t.Errorf("%s: trigger %q", c.action, trigger)
+		}
 	}
 	// On a Workflow's runs, the Workflow is neither target nor among the
 	// entities; the labels apply.
@@ -1121,7 +1125,7 @@ func TestActionContext(t *testing.T) {
 		t.Fatalf("workflow rerun: %d %s", code, body)
 	}
 	cx, _ := rw.checks[len(rw.checks)-1]["context"].(map[string]any)
-	if !reflect.DeepEqual(cx, map[string]any{"labels": map[string]any{"workflow": "new-service", "started-by": "default/alice"}}) {
+	if !reflect.DeepEqual(cx, map[string]any{"labels": map[string]any{"workflow": "new-service", "started-by": "default/alice"}, "trigger": "rerun"}) {
 		t.Errorf("workflow: context %v", cx)
 	}
 	// A policy that forbids it stops every action before Dagu acts.
@@ -1439,5 +1443,98 @@ func TestWorkflowRunsAreItsDAGs(t *testing.T) {
 	}
 	if len(rw.d.seen) != n {
 		t.Errorf("Dagu was asked for a Workflow without a DAG")
+	}
+}
+
+// TestRunSkipped: a run Dagu aborted as a precondition was not met is
+// cancelled with the label skipped, saying which, on its page and, once
+// known, in lists; a run someone stopped stays aborted.
+func TestRunSkipped(t *testing.T) {
+	rw := newRunWorld(t)
+	rw.d.reads["deploy-receipts/a1"] = `{"dagRunDetails": {"name": "deploy-receipts", "dagRunId": "a1", "statusLabel": "aborted",
+	 "labels": ["service=receipts", "env=prod"],
+	 "preconditions": [{"condition": "kigumi workflow gate default/receipts --on-error deny", "error": "condition was not met: exit status 3"}],
+	 "nodes": [{"step": {"name": "deploy", "id": "deploy"}, "status": 0}]}}`
+	label := func() string {
+		t.Helper()
+		_, body := rw.get(runsPath + "?" + rcpt + "&limit=100")
+		l, _ := itemsOf(t, body)["deploy-receipts~a1"]["statusLabel"].(string)
+		return l
+	}
+	// Not learnt yet: the list looks it up.
+	if l := label(); l != "skipped" {
+		t.Errorf("listed: %q", l)
+	}
+	code, body := rw.get(runsPath + "/deploy-receipts~a1?" + rcpt)
+	ans := decode(t, body)
+	if code != 200 || ans["status"] != "cancelled" || ans["statusLabel"] != "skipped" || ans["error"] != "Skipped, as a precondition said: condition was not met: exit status 3" {
+		t.Errorf("%d %v", code, ans)
+	}
+	if l := label(); l != "skipped" {
+		t.Errorf("listed after: %q", l)
+	}
+	// Its step never started, so has no log to offer.
+	if logs, _ := ans["logs"].(map[string]any); logs == nil || logs["run"] != true || logs["steps"] != false {
+		t.Errorf("logs %v", ans["logs"])
+	}
+	// Stopped: no precondition unmet.
+	rw.d.reads["deploy-receipts/a1"] = `{"dagRunDetails": {"name": "deploy-receipts", "dagRunId": "a1", "statusLabel": "aborted", "labels": ["service=receipts", "env=prod"]}}`
+	if _, body := rw.get(runsPath + "/deploy-receipts~a1?" + rcpt); decode(t, body)["statusLabel"] != "aborted" || decode(t, body)["error"] != nil {
+		t.Errorf("stopped: %s", body)
+	}
+	if l := label(); l != "aborted" {
+		t.Errorf("listed after stopped: %q", l)
+	}
+}
+
+// TestListLearnsSkips: a list looks up the aborted runs not told apart
+// yet, at most maxSkipLookups at a time; one Dagu cannot tell of stays
+// aborted, and is asked of again.
+func TestListLearnsSkips(t *testing.T) {
+	rw := newRunWorld(t)
+	gate := `"preconditions": [{"condition": "kigumi workflow gate", "error": "condition was not met: exit status 3"}]`
+	for i := range maxSkipLookups + 4 {
+		id := fmt.Sprintf("k%02d", i)
+		rw.d.runs = append(rw.d.runs, fakeRun{"deploy-receipts", id, "aborted", "scheduler", receiptsLabels})
+		rw.d.reads["deploy-receipts/"+id] = `{"dagRunDetails": {"name": "deploy-receipts", "dagRunId": "` + id + `", "statusLabel": "aborted", ` + gate + `}}`
+	}
+	delete(rw.d.reads, "deploy-receipts/k00") // Dagu cannot tell of it
+	lookups := func() int {
+		n := 0
+		for _, r := range rw.d.seen {
+			if strings.Count(strings.TrimPrefix(r.URL.Path, "/api/v1/dag-runs/"), "/") == 1 {
+				n++
+			}
+		}
+		rw.d.seen = nil
+		return n
+	}
+	labels := func() map[string]string {
+		_, body := rw.get(runsPath + "?" + rcpt + "&limit=100")
+		out := map[string]string{}
+		for id, it := range itemsOf(t, body) {
+			out[id], _ = it["statusLabel"].(string)
+		}
+		return out
+	}
+	labels()
+	if n := lookups(); n != maxSkipLookups {
+		t.Errorf("first list looked up %d", n)
+	}
+	got := labels()
+	if n := lookups(); n != 6 { // the 5 left, k00 again
+		t.Errorf("second list looked up %d", n)
+	}
+	if got["deploy-receipts~k00"] != "aborted" || got["deploy-receipts~k01"] != "skipped" || got["deploy-receipts~a1"] != "aborted" {
+		t.Errorf("labels %v", got)
+	}
+	skipped := 0
+	for _, l := range got {
+		if l == "skipped" {
+			skipped++
+		}
+	}
+	if skipped != maxSkipLookups+3 {
+		t.Errorf("%d skipped", skipped)
 	}
 }

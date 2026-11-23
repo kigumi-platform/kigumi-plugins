@@ -54,12 +54,17 @@ type world struct {
 	permitted [][]map[string]any
 	// permsAns is core's list of the declared permissions, JSON; "" is an error.
 	permsAns string
+	// hook, when set, answers a call to core first, true when it did.
+	hook func(w http.ResponseWriter, r *http.Request) bool
 }
 
 func newWorld(t *testing.T) *world {
 	t.Helper()
 	wd := &world{startAt: 201}
 	core := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if wd.hook != nil && wd.hook(w, r) {
+			return
+		}
 		if r.URL.Path == "/_kigumi/permissions" { // plugins ask as themselves
 			if r.Header.Get("Authorization") != "Bearer "+testToken || wd.permsAns == "" {
 				w.WriteHeader(http.StatusServiceUnavailable)

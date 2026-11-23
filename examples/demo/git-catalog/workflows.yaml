@@ -102,9 +102,28 @@ spec:
         namespaces: ["{entities.SERVICE.spec.environment|namespace}"]
         names: ["{entities.SERVICE.spec.environment|name}"]
 ---
+# Suspended: kigumi's run gate, which its DAG asks first, skips the runs
+# Dagu's schedule starts until spec.suspend goes; people may still start it.
+apiVersion: kigumi/v1
+kind: Workflow
+metadata:
+  name: receipts-report
+  title: Report receipts
+  description: Mail the day's receipts to finance every morning
+spec:
+  type: operations
+  owner: dev
+  engine: workflow-dagu
+  workflow: receipts-report
+  suspend:                   # its scheduled runs are skipped by its gate; start it by hand meanwhile
+    enabled: true
+    reason: The report format changes with INC-2041; back on once finance signs it off
+---
 # Runs on Dagu's schedule too, and fails now and then: dev hears of its
 # failures and recoveries (kigumi/notify-on), and whoever starts it here of
 # how their run ended. Its DAG has no params, so starting it asks nothing.
+# Its DAG asks kigumi's run gate first, so a change freeze or a suspend
+# would hold back the runs its schedule starts.
 apiVersion: kigumi/v1
 kind: Workflow
 metadata:

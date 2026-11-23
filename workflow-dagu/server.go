@@ -267,6 +267,8 @@ type server struct {
 	// status reports what Dagu does with each Workflow; nil without core
 	// (see status.go).
 	status *catalog.StatusReporter
+	// skips remembers which aborted runs Dagu skipped (skips.go).
+	skips skips
 	// unknownStatus remembers the Dagu statuses already warned about.
 	unknownStatus sync.Map
 	// pauses are the schedules paused through kigumi; nil without a data

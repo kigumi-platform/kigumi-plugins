@@ -61,6 +61,7 @@ func (s *server) handleValidate(w http.ResponseWriter, r *http.Request) {
 			}
 			return declared
 		})
+		ps = append(ps, validateSuspend(&e.entity, s.now())...)
 		if len(ps) == 0 {
 			continue
 		}
@@ -200,4 +201,22 @@ func splitProblem(s string) (path, msg string) {
 		return p, m
 	}
 	return "", s
+}
+
+// validateSuspend warns of a spec.suspend that does not do what it seems
+// to: an until while it is not enabled, and one that has passed, after
+// which the gate no longer skips its scheduled runs.
+func validateSuspend(e *entity, now time.Time) []validationProblem {
+	sp := e.Spec.Suspend
+	if sp == nil || sp.Until == "" {
+		return nil
+	}
+	if !sp.Enabled {
+		return []validationProblem{{Severity: "warning", Field: "spec.suspend.until", Message: "is ignored while enabled is false"}}
+	}
+	if on, until := e.suspendedAt(now); !on && !until.IsZero() {
+		return []validationProblem{{Severity: "warning", Field: "spec.suspend.until",
+			Message: "passed at " + until.UTC().Format(gateTimeFormat) + ": the gate no longer skips its scheduled runs; remove spec.suspend"}}
+	}
+	return nil
 }

@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/authz"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/entitymatch"
 )
 
@@ -92,11 +93,16 @@ type server struct {
 	// the same for the catalog's presence call, which waits less.
 	engineTimeout   time.Duration
 	presenceTimeout time.Duration
+
+	// status reports the gate's answers as Workflows' Admitted condition;
+	// nil without core.
+	status *catalog.StatusReporter
+	now    func() time.Time
 }
 
 func newServer(token string) *server {
 	s := &server{name: defaultPluginName, token: sha256.Sum256([]byte(token)), coreToken: token, client: &http.Client{Timeout: callTimeout},
-		streamClient: &http.Client{}, engineTimeout: engineTimeout, presenceTimeout: presenceTimeout}
+		streamClient: &http.Client{}, engineTimeout: engineTimeout, presenceTimeout: presenceTimeout, now: time.Now}
 	s.authz.Token = token
 	s.mux = http.NewServeMux()
 	s.mux.HandleFunc("GET /_kigumi/manifest", s.handleManifest)
@@ -298,9 +304,10 @@ func (s *server) manifest() map[string]any {
 		"description": "Start catalog Workflows: a form page by page, a review, then a run in their engine; and see their runs, from every engine",
 		"provides":    []string{extensionCapability, pickerCapability, validatorCapability},
 		"requires":    []string{"catalog.v1", "workflow.v1"},
-		"optional":    []string{"permission.v1"},
+		"optional":    []string{"permission.v1", "entity-status.v1"},
 		"permissions": []map[string]string{
 			{"name": permFieldUse, "description": "Use a catalog entity for an entity field whose requires names this permission, with context workflow, field and target (see README)", "resource": "catalog-entity"},
+			{"name": permGateUse, "description": "Ask the run gate of a Workflow whether one of its runs may go on, as kigumi workflow gate does from the run's first step; the answer is workflow.run.start asked about the caller (see README)", "resource": "catalog-entity"},
 		},
 		"public": []string{"/assets/"}, // the tab, loaded by sandboxed frames
 		"mount":  defaultPrefix,

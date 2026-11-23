@@ -131,7 +131,11 @@ func (s *server) handleRunAction(w http.ResponseWriter, r *http.Request) {
 		}
 		fieldValues = fields.Context
 	}
-	may, err := s.authz.Allowed(r.Context(), identity, authzCheck(sc, perm, workflowruns.Context(run.Labels, target, &ents, fieldValues)))
+	cx := workflowruns.Context(run.Labels, target, &ents, fieldValues)
+	if perm == workflowruns.PermRunStart {
+		cx["trigger"] = req.Action // retry or rerun, as workflow.v1 says
+	}
+	may, err := s.authz.Allowed(r.Context(), identity, authzCheck(sc, perm, cx))
 	switch {
 	case err != nil:
 		slog.WarnContext(r.Context(), "permission check failed", "err", err)

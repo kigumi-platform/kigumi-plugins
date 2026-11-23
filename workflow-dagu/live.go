@@ -166,6 +166,11 @@ func (s *server) lookAtRuns(ctx context.Context) (active bool, err error) {
 	tell := false
 	var evs []events.Event
 	for i := range changed {
+		if changed[i].Status == "aborted" {
+			// Learnt before it is told of, so a page that asks again shows it
+			// skipped; Dagu not saying is learnt when the run is looked at.
+			s.skippedRun(ctx, c, changed[i].Name, changed[i].ID)
+		}
 		evs = append(evs, s.runEvents(ctx, c, &changed[i])...)
 		tell = tell || finished(changed[i].Status)
 	}

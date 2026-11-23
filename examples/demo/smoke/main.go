@@ -63,6 +63,7 @@ func main() {
 	entityStatus(alice)
 	selfHealing(alice, bob)
 	liveWorkflows(alice)
+	runGate(alice, bob)
 	logout(alice)
 
 	if len(failures) > 0 {
@@ -611,6 +612,70 @@ func liveWorkflows(alice *user) {
 	syscall.Kill(pid, syscall.SIGCONT)
 	if hung {
 		shows(">Ready</span> Dagu has DAG receipts-backup", 100*time.Second)
+	}
+}
+
+// runGate checks the workflows plugin's run gate as the demo's DAGs ask it:
+// with a token of the workflow-gate service account, which bob's team dev
+// owns, saved where Dagu's steps find it (data/gate-token). A run its
+// schedule starts goes on, unless its Workflow is suspended
+// (receipts-report); another trigger is denied the account; one alice
+// starts in kigumi goes on, and the Workflow's Admitted condition says so.
+func runGate(alice, bob *user) {
+	const tokens = "/api/tokens/tokens"
+	var made struct {
+		Token string `json:"token"`
+	}
+	b := bob.postJSON(tokens, map[string]any{"name": "dagu gate", "expiresInDays": 1, "account": "serviceaccount:default/workflow-gate",
+		"scopes": []string{"workflows:read"}, "permissions": []string{"catalog.entity.read", "workflow.gate.use", "workflow.run.read", "workflow.run.start"}}, http.StatusCreated)
+	if b == nil || json.Unmarshal(b, &made) != nil || !strings.HasPrefix(made.Token, "kgm_") {
+		fail(bob, http.MethodPost, tokens, "no workflow-gate token made")
+		return
+	}
+	if err := os.WriteFile("../data/gate-token", []byte(made.Token+"\n"), 0o600); err != nil {
+		fail(bob, "", "", "cannot save the gate token: "+err.Error())
+		return
+	}
+	gate := newUser("workflow gate")
+	gate.bearer = made.Token
+	const wf = "/api/workflows/workflows/default/"
+	ask := func(u *user, path string, want map[string]string) {
+		var ans map[string]any
+		if !u.getJSON(wf+path, &ans) {
+			return
+		}
+		for k, v := range want {
+			if got, _ := ans[k].(string); !strings.Contains(got, v) {
+				fail(u, http.MethodGet, wf+path, fmt.Sprintf("%s %q, want %q", k, got, v))
+			}
+		}
+	}
+	ask(gate, "receipts-backup/gate?trigger=schedule", map[string]string{"reason": "Allowed", "rule": "policy/workflow-gate#1"})
+	ask(gate, "receipts-report/gate?trigger=schedule", map[string]string{"reason": "Suspended", "message": "INC-2041"})
+	ask(gate, "receipts-backup/gate?trigger=api", map[string]string{"reason": "Denied", "rule": "default-deny"})
+	bob.get(wf+"receipts-backup/gate?trigger=schedule", http.StatusForbidden) // dev may not ask
+	gate.get(wf+"receipts-backup/gate", http.StatusBadRequest)
+	var form struct {
+		Suspend struct{ Enabled, Active bool }
+	}
+	if !alice.getJSON(wf+"receipts-report", &form) || !form.Suspend.Enabled || !form.Suspend.Active {
+		fail(alice, http.MethodGet, wf+"receipts-report", "the page does not say it is suspended")
+	}
+
+	// Started in kigumi while suspended: its DAG asks the gate, which lets
+	// it go on.
+	alice.postJSON(wf+"receipts-report/runs", map[string]any{"id": runID(), "values": map[string]string{}}, http.StatusCreated)
+	const page = "/catalog/workflow/default/receipts-report"
+	deadline := time.Now().Add(90 * time.Second)
+	for !strings.Contains(string(alice.get(page)), "went on at") {
+		if time.Now().After(deadline) {
+			fail(alice, http.MethodGet, page, "no Admitted condition from the run's gate")
+			return
+		}
+		time.Sleep(time.Second)
+	}
+	if body := string(alice.get(page)); !strings.Contains(body, "Started in kigumi by user:default/alice") {
+		fail(alice, http.MethodGet, page, "the gate did not see the run started in kigumi")
 	}
 }
 

@@ -192,7 +192,9 @@ func (s *server) mayStartRun(ctx context.Context, c *call, labels []string, t *t
 	if t != nil {
 		raw = t.raw
 	}
-	return s.authz.Allowed(ctx, c.identity, s.check(c, permRunStart, workflowruns.Context(labels, raw, ents, fields)))
+	cx := workflowruns.Context(labels, raw, ents, fields)
+	cx["trigger"] = "manual"
+	return s.authz.Allowed(ctx, c.identity, s.check(c, permRunStart, cx))
 }
 
 // may checks perm on the Workflow for the user.

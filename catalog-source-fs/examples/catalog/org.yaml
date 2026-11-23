@@ -62,3 +62,13 @@ spec:
   type: ci
   owner: dev
   memberOf: [dev]
+---
+apiVersion: kigumi/v1
+kind: ServiceAccount
+metadata:
+  name: workflow-gate
+  title: Workflow gate
+  description: Asks kigumi's run gate from the first step of scheduled workflows in Dagu, so a suspend or a change freeze holds them back.
+spec:
+  type: automation
+  owner: dev

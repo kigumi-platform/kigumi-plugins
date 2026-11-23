@@ -1,0 +1,31 @@
+# The run gate (the workflows plugin). Scheduled Dagu workflows ask it from
+# their first step (dagu/receipts-backup.yaml), with a token of the
+# workflow-gate service account in data/gate-token: smoke makes one, or make
+# one under API tokens, Service account tokens. It may use the plugins (member),
+# ask the gate, read the Workflows and their runs, nothing else of the
+# catalog, and start what its schedule starts: the gate asks
+# workflow.run.start about it with the run's trigger, so change-freeze
+# (subjects "*", which a deny matches service accounts by) holds back a
+# scheduled production run too, and a run started in Dagu itself, outside
+# kigumi, is skipped: start it in kigumi, as yourself.
+apiVersion: rbac.kigumi/v1
+kind: RoleBinding
+metadata: {name: workflow-gate-member}
+spec:
+  role: member
+  subjects: [serviceaccount:default/workflow-gate]
+---
+apiVersion: rbac.kigumi/v1
+kind: Policy
+metadata: {name: workflow-gate}
+spec:
+  rules:
+    - effect: allow
+      subjects: [serviceaccount:default/workflow-gate]
+      permissions: [catalog.entity.read, workflow.gate.use, workflow.run.read]
+      resources: {types: [catalog-entity], kinds: [workflow]}
+    - effect: allow
+      subjects: [serviceaccount:default/workflow-gate]
+      permissions: [workflow.run.start]
+      resources: {types: [catalog-entity], kinds: [workflow]}
+      when: context.?trigger.orValue("") == "schedule"

@@ -318,3 +318,82 @@ func TestWatchNoCatalog(t *testing.T) {
 		t.Fatalf("held or told: notified %v, state %+v", wd.notified, wd.s.watcher.state)
 	}
 }
+
+// skippedDetail is Dagu's detail of run id, aborted as its precondition,
+// such as its kigumi gate, was not met.
+func skippedDetail(id string) string {
+	return `{"dagRunDetails": {"name": "create-service", "dagRunId": "` + id + `", "statusLabel": "aborted",
+	 "preconditions": [{"condition": "kigumi workflow gate default/new-service --on-error deny", "error": "condition was not met: exit status 3"}]}}`
+}
+
+// TestWatchSkipped: a run Dagu skipped tells nobody and is the Workflows'
+// LastRun as Skipped; one stopped is still told of as cancelled; Dagu not
+// saying which is tried again; what is learnt is not asked again.
+func TestWatchSkipped(t *testing.T) {
+	wd := newWorld(t)
+	watching(t, wd)
+	wd.workflows = watchedWorkflows
+	st := statuses(t, wd)
+	wd.details = map[string]string{"s1": skippedDetail("s1"), "s2": "500"}
+	wd.runs = runs(
+		scheduled(run("create-service", "s1", "aborted", "", -3*time.Minute)),
+		scheduled(run("create-service", "c1", "aborted", "", -2*time.Minute)),
+		scheduled(run("create-service", "s2", "aborted", "", -time.Minute)),
+	)
+	if err := wd.s.watchOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	var told []string
+	for _, n := range wd.notified {
+		told = append(told, fmt.Sprint(n["dedupeKey"], " ", n["topic"]))
+	}
+	if !slices.Equal(told, []string{"create-service/c1 run-cancelled"}) {
+		t.Errorf("told %v", told)
+	}
+	if got := st(4)["workflow/default/loud LastRun"]; got != "Unknown Cancelled" {
+		t.Errorf("LastRun %q, want the stopped run, the last known", got)
+	}
+	// s2: Dagu can say now; skipped too.
+	wd.details["s2"] = skippedDetail("s2")
+	gets := wd.detailGets
+	if err := wd.s.watchOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(wd.notified) != 1 || wd.detailGets != gets+1 {
+		t.Errorf("told %d, asked Dagu %d times", len(wd.notified), wd.detailGets-gets)
+	}
+	// The report of the second look lands a moment later.
+	got := st(4)
+	for deadline := time.Now().Add(5 * time.Second); got["workflow/default/loud LastRun"] != "Unknown Skipped" && time.Now().Before(deadline); got = st(4) {
+		time.Sleep(time.Millisecond)
+	}
+	if got["workflow/default/loud LastRun"] != "Unknown Skipped" || !strings.HasPrefix(got["workflow/default/loud LastRun message"], "Run s2 skipped at 2026-11-15 11:59 UTC: a precondition") {
+		t.Errorf("LastRun %q %q", got["workflow/default/loud LastRun"], got["workflow/default/loud LastRun message"])
+	}
+	// A skipped run is not the last outcome: a success after a failure
+	// still recovers.
+	if wd.s.watcher.state.Last["create-service"] != "" {
+		t.Errorf("last outcome %q", wd.s.watcher.state.Last["create-service"])
+	}
+	if skipped, known := wd.s.skips.get(runID("create-service", "s1")); !skipped || !known {
+		t.Error("s1 not remembered as skipped")
+	}
+	if skipped, known := wd.s.skips.get(runID("create-service", "c1")); skipped || !known {
+		t.Error("c1 not remembered as stopped")
+	}
+}
+
+// TestSkipsBounded: the oldest is forgotten past maxSkips.
+func TestSkipsBounded(t *testing.T) {
+	var k skips
+	for i := range maxSkips + 1 {
+		k.put(fmt.Sprint(i), true)
+	}
+	k.put("1", false) // known: changed in place, nothing forgotten
+	if _, known := k.get("0"); known {
+		t.Error("the oldest is kept")
+	}
+	if skipped, known := k.get("1"); skipped || !known || len(k.order) != maxSkips {
+		t.Errorf("1: %v %v, %d kept", skipped, known, len(k.order))
+	}
+}

@@ -12,6 +12,7 @@ Self-service workflows for [kigumi](https://kigumi.sadman.xyz/kigumi). Teams pic
 - **Runs from every engine:** a Runs tab and a card on entity pages, with the runs of all engines merged, newest first, each marked with its engine; a run's steps as a graph or timeline, their outputs and logs, and stop, retry, run again and delete for who may.
 - **Any engine:** each workflow names its engine. [workflow-dagu](../workflow-dagu/README.md) runs them on Dagu, and other engines plug in the same way. The page says which, "Runs on Dagu", by the engine plugin's `title` in `kigumi.yml` (else its own), linked to the workflow in the engine.
 - **Told how it ended:** the engine notifies who started a run and the workflow's team, such as [workflow-dagu](../workflow-dagu/README.md#notifications); this plugin sends nothing itself.
+- **Run gate:** a run asks first, from its engine, whether it may go on: one its schedule starts is skipped while the Workflow's `spec.suspend` holds, and any is skipped while a policy denies `workflow.run.start`, such as a change freeze. See [Run gate](#run-gate).
 
 ## Quick start
 
@@ -295,6 +296,53 @@ The list and a run's dialog update as soon as an engine publishes that a run of 
 
 By default the card and tab are on components and workflows. As with the catalog's [`empty`](../catalog/docs/entity-pages.md#empty-tabs-and-cards), they show only on entities some engine has runs of. A run opens in a dialog over the tab, at `#run=<engine>/<run id>`; starting a workflow from its form links there when the engine says how, rather than to the engine. There, who started it, the Workflow and each parameter that holds entity refs link to their catalog pages as [`<kigumi-entity-ref>`](../ui-shell/docs/plugin-pages.md#kigumi-entity-ref)s, which preview the entity on hover or focus with what the user may read.
 
+## Run gate
+
+kigumi never changes the engine to hold runs back: the engine keeps its own settings, such as whether a schedule is paused, and something else may keep those, such as git or Argo CD. Instead each run asks the gate first, from its first step, and is skipped when the gate says so. It is cooperative: a run that does not ask is not held back. To enforce it, check that the engine's workflows ask it, for example with a Kubernetes admission policy (Kyverno, ValidatingAdmissionPolicy) on Argo's CronWorkflows.
+
+`GET /api/workflows/workflows/<namespace>/<name>/gate` answers `{allowed, reason, message, trigger, rule?, until?}`. [`kigumi workflow gate`](../../kigumi/cmd/kigumi/workflow.go) asks it and exits 0 to go on, 3 to skip, and 1 when kigumi cannot answer and `--on-error deny`; `--on-error allow` goes on then. `--on-error` has no default: each team says which way its runs fail. It tries three times, 5 seconds each. In a Dagu DAG, a precondition that fails skips the run (Dagu calls it aborted; [workflow-dagu](../workflow-dagu/README.md#skipped-runs) shows it skipped):
+
+```yaml
+preconditions:
+  - condition: kigumi workflow gate default/receipts-backup --run "$DAG_NAME~$DAG_RUN_ID" --on-error deny
+```
+
+The step needs `KIGUMI_SERVER` and the token of an account in `KIGUMI_API_TOKEN`, or in a file `KIGUMI_API_TOKEN_FILE` names, such as a mounted secret. In order, the gate:
+
+1. Reads the Workflow as the caller, usually a [service account](../auth-token/README.md), which needs `workflow.gate.use` on it (403 otherwise).
+2. With `run`, the run's workflow.v1 id, reads the run from the engine as the caller (`workflow.run.read`): one started in kigumi was checked as its person then, and goes on (`StartedInKigumi`). Otherwise its trigger and labels are the engine's. Without `run`, `trigger` (`schedule`, `api`, `manual`, `retry`, `rerun`, `other`) and `label=key=value` say them, for an engine that cannot tell of its runs.
+3. Skips a run its schedule started while the Workflow's [`spec.suspend`](../../kigumi/docs/catalog-entities.md) holds: `enabled`, and `until` not passed (`Suspended`). Like a Kubernetes CronJob's suspend, people may still start it.
+4. Asks `workflow.run.start` about the caller, with `context.trigger`, `context.labels` and `context.entities` (each `entity=<ref>`, in full, read as the caller first): `Allowed` or `Denied`, with the deciding rule, such as `policy/change-freeze#0`. The engine asks the same permission about a person starting a run with `context.trigger` `manual` (`retry`, `rerun` for those), so one policy holds back both. permission.v1 not answering is 503, which `--on-error` decides on.
+
+Every answer is logged (`workflow run gate`, with the Workflow, the caller, the run, the trigger, the answer and the rule), and the last one is the Workflow's `Admitted` condition on its catalog page (kept in memory: after the plugin restarts it shows again with the next answer; the engine's `LastRun` still says a run was skipped), such as "Run receipts-backup~0352…, by schedule, was skipped at 2026-12-28 02:00 UTC: workflow.run.start is denied by policy/change-freeze#0". The workflow's page shows a `spec.suspend` while it holds, and says to remove it once its `until` has passed.
+
+The gate account gets only what it needs:
+
+```yaml
+apiVersion: rbac.kigumi/v1
+kind: Policy
+metadata: {name: workflow-gate}
+spec:
+  rules:
+    - effect: allow
+      subjects: [serviceaccount:default/workflow-gate]
+      permissions: [catalog.entity.read, workflow.gate.use, workflow.run.read]
+      resources: {types: [catalog-entity], kinds: [workflow]}
+    - effect: allow            # it starts only what its schedule starts
+      subjects: [serviceaccount:default/workflow-gate]
+      permissions: [workflow.run.start]
+      resources: {types: [catalog-entity], kinds: [workflow]}
+      when: context.?trigger.orValue("") == "schedule"
+```
+
+A deny with `subjects: ["*"]` matches service accounts too, so a change freeze on `workflow.run.start` holds back the scheduled runs that ask the gate, with no rule of its own. A run started in the engine itself, outside kigumi, asks with its own trigger, such as `manual`, which the policy above denies: start it in kigumi, as yourself.
+
+| Use | Field ownership |
+|---|---|
+| Stop a schedule now, as in an incident | Pause it on the Workflow's page: the engine's own pause, with a reason and an end ([workflow-dagu](../workflow-dagu/README.md#pausing)) |
+| Stop a schedule for a while, reviewed | `spec.suspend` in the Workflow, in git: the gate skips its scheduled runs |
+| Hold back runs organisation-wide, such as a change freeze | A policy on `workflow.run.start` with `activeDuring` a Schedule: the gate and the engine both ask it |
+
 ## Checks
 
 The plugin provides [`entity-validator.v1`](../../kigumi/spec/capabilities/entity-validator.v1/openapi.yml) for the `Workflow` kind, so a mistake that would leave a form field empty, or a workflow off an entity's tab, shows on the Workflow's catalog page, and in `kigumi catalog validate --server`, instead of on someone's form. Checks never block anything. Each problem names its field, `spec.fields.<NAME>...` for entity fields:
@@ -309,6 +357,8 @@ The plugin provides [`entity-validator.v1`](../../kigumi/spec/capabilities/entit
 | A `spec.prefill` template that does not parse (`spec.prefill.<FIELD>`), which leaves the field empty | error |
 | A `spec.prefill` in a Workflow without `spec.targets`, which fills nothing | warning |
 | A `requires` that no plugin declares as a permission, from core's list of the declared permissions; skipped when core cannot say | warning |
+| A `spec.suspend.until` while `enabled` is false, which is ignored | warning |
+| A `spec.suspend.until` that has passed: the gate no longer skips its scheduled runs, so remove `spec.suspend` | warning |
 
 The same code reads a Workflow for the form and for these checks, so a problem shown is exactly what the form does otherwise. The catalog reports a kind a selector names that it does not load (a warning, on every kind's selectors). The engine checks the rest, such as the form fields of `spec.steps` and the values a `where` takes: workflow-dagu reports a `{values.X}` naming a field the DAG has no param for.
 

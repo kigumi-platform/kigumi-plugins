@@ -232,6 +232,9 @@ func (s *server) info(c *config, r *dagRun, perms map[string]bool) (runInfo, boo
 		return runInfo{}, false
 	}
 	status, label := s.runStatus(r.StatusLabel)
+	if skipped, _ := s.skips.get(runID(r.Name, r.DAGRunID)); skipped && word(r.StatusLabel) == "aborted" {
+		label = skippedLabel
+	}
 	labels := labelMap(r.Labels)
 	info := runInfo{
 		ID: runID(r.Name, r.DAGRunID), Status: status, StatusLabel: label,
@@ -484,6 +487,7 @@ func (s *server) handleRuns(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadGateway, "dagu_error", err.Error())
 		return
 	}
+	s.learnSkips(r.Context(), c, runs)
 	// Runs of another DAG are left out whatever Dagu answers.
 	for i := range runs {
 		if pinned != "" && runs[i].Name != pinned {
@@ -741,15 +745,16 @@ func (s *server) handleRun(w http.ResponseWriter, r *http.Request) {
 	var raw struct {
 		Details struct {
 			dagRun
-			Params    string     `json:"params"`
-			Error     string     `json:"error"`
-			Nodes     []daguNode `json:"nodes"`
-			OnInit    *daguNode  `json:"onInit"`
-			OnSuccess *daguNode  `json:"onSuccess"`
-			OnFailure *daguNode  `json:"onFailure"`
-			OnAbort   *daguNode  `json:"onAbort"`
-			OnExit    *daguNode  `json:"onExit"`
-			OnWait    *daguNode  `json:"onWait"`
+			Params        string             `json:"params"`
+			Error         string             `json:"error"`
+			Preconditions []daguPrecondition `json:"preconditions"`
+			Nodes         []daguNode         `json:"nodes"`
+			OnInit        *daguNode          `json:"onInit"`
+			OnSuccess     *daguNode          `json:"onSuccess"`
+			OnFailure     *daguNode          `json:"onFailure"`
+			OnAbort       *daguNode          `json:"onAbort"`
+			OnExit        *daguNode          `json:"onExit"`
+			OnWait        *daguNode          `json:"onWait"`
 		} `json:"dagRunDetails"`
 	}
 	base := runPath(dag, id)
@@ -758,6 +763,13 @@ func (s *server) handleRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	d := &raw.Details
+	skipped := word(d.StatusLabel) == "aborted" && unmet(d.Preconditions) != ""
+	if word(d.StatusLabel) == "aborted" {
+		s.skips.put(runID(dag, id), skipped)
+	}
+	if skipped && d.Error == "" {
+		d.Error = "Skipped, as a precondition said: " + unmet(d.Preconditions)
+	}
 	info, ok := s.info(c, &d.dagRun, perms)
 	if !ok {
 		// Dagu answered another run than the one asked for.
@@ -788,7 +800,10 @@ func (s *server) handleRun(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if perms[workflowruns.PermLogRead] {
-		ans.Logs = &runLogs{Run: true, Steps: len(ans.Steps) > 0}
+		// Only a step that started has a log: a run skipped, or stopped
+		// while queued, has none.
+		started := slices.ContainsFunc(ans.Steps, func(st step) bool { return st.StartedAt != "" })
+		ans.Logs = &runLogs{Run: true, Steps: started}
 	}
 	// Outputs are a bonus: a run without them, or a Dagu that cannot say,
 	// still shows.

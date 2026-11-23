@@ -141,6 +141,13 @@ func (s *server) reportRun(ctx context.Context, r *daguRun) {
 		c.Status, c.Reason = "True", "Succeeded"
 	case outcomeCancelled:
 		c.Status, c.Reason = "Unknown", "Cancelled"
+	case outcomeSkipped:
+		c.Status, c.Reason = "Unknown", "Skipped"
+		c.Message = "Run " + r.ID + " skipped"
+		if !r.finished.IsZero() {
+			c.Message += " at " + r.finished.UTC().Format("2006-01-02 15:04 UTC")
+		}
+		c.Message += ": a precondition, such as its gate, said not to run"
 	default:
 		c.Status, c.Reason = "False", "Failed"
 	}

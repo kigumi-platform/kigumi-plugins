@@ -104,9 +104,25 @@ function engineView(engine) {
 // is changed where the engine keeps it. A pause is an override, as in an
 // incident: it takes a reason and, unless the user says otherwise, when it
 // ends.
-function triggersView(triggers, suspend) {
-  if (!triggers?.length) return null;
-  return el("section", { className: "wf-triggers" }, el("h2", {}, "Runs automatically"), ...triggers.map((t) => triggerView(t, suspend)));
+function triggersView(triggers, setSuspended, suspended) {
+  const note = suspendedView(suspended);
+  if (!triggers?.length && !note) return null;
+  return el("section", { className: "wf-triggers" }, el("h2", {}, "Runs automatically"), note,
+    ...(triggers ?? []).map((t) => triggerView(t, setSuspended)));
+}
+
+// suspendedView says what the Workflow's spec.suspend does now: while it
+// holds, the gate skips the runs its schedule starts; once its until has
+// passed, it should go. Nothing when it is not enabled.
+function suspendedView(s) {
+  if (!s?.enabled) return null;
+  if (!s.active) {
+    return el("p", { className: "k-banner k-tone-warning" }, "Its suspend in the Workflow ended",
+      ...(s.until ? [" ", moment(s.until)] : []), ": runs its schedule starts go on again. Remove spec.suspend from the Workflow.");
+  }
+  return el("p", { className: "k-banner" }, "Suspended in the Workflow",
+    ...(s.until ? [" until ", moment(s.until)] : []), s.reason ? `: ${s.reason}` : "",
+    ". Its gate skips the runs its schedule starts; people may still start it.");
 }
 
 const maxNext = 3;
@@ -256,7 +272,7 @@ export async function startForm(o) {
   const res = await o.call(path + query, { headers: { Accept: "application/json" } });
   const answer = await res.json().catch(() => null);
   if (!res.ok) throw new Error(answer?.error?.message ?? `The server answered ${res.status}.`);
-  const { workflow, pages, canStart, prefill, entity, triggers, engine } = answer;
+  const { workflow, pages, canStart, prefill, entity, triggers, engine, suspend: suspended } = answer;
   async function suspend(t, body) {
     const res = await o.call(`${path}/triggers/${encodeURIComponent(t.id)}/suspended`, {
       method: "PUT", headers: { "Content-Type": "application/json", Accept: "application/json" }, body: JSON.stringify(body),
@@ -266,7 +282,7 @@ export async function startForm(o) {
     return ans;
   }
   const head = [...o.top(workflow), engineView(engine), workflow.description ? el("p", {}, workflow.description) : null,
-    entity ? el("p", { className: "k-muted" }, `For ${entity}`) : null, triggersView(triggers, suspend)];
+    entity ? el("p", { className: "k-muted" }, `For ${entity}`) : null, triggersView(triggers, suspend, suspended)];
   if (!canStart) {
     show(...head.filter(Boolean), banner("You may not start this workflow.", "warning"));
     return;

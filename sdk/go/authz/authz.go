@@ -65,6 +65,41 @@ type Client struct {
 // permission.v1: permissions are off and allow is nil. Every other failure
 // is an error wrapping ErrUnavailable, to be treated as a denial.
 func (c *Client) Authorize(ctx context.Context, identity string, checks []Check) (allow []bool, enforced bool, err error) {
+	ds, enforced, err := c.decide(ctx, identity, checks)
+	if err != nil || !enforced {
+		return nil, enforced, err
+	}
+	allow = make([]bool, len(ds))
+	for i, d := range ds {
+		allow[i] = d.Allow
+	}
+	return allow, true, nil
+}
+
+// Decision is the answer to one check: whether it is allowed, and the
+// provider's name for the rule that decided, such as
+// policy/change-freeze#0, in a format the provider defines.
+type Decision struct {
+	Allow  bool
+	Reason string
+}
+
+// Decide asks one check as Allowed does, and also answers the rule that
+// decided: Reason is "" when permissions are off, which allows it; err
+// (wrapping ErrUnavailable) means denied.
+func (c *Client) Decide(ctx context.Context, identity string, check Check) (Decision, error) {
+	ds, enforced, err := c.decide(ctx, identity, []Check{check})
+	switch {
+	case err != nil:
+		return Decision{}, err
+	case !enforced:
+		return Decision{Allow: true}, nil
+	}
+	return ds[0], nil
+}
+
+// decide is Authorize with each check's deciding rule.
+func (c *Client) decide(ctx context.Context, identity string, checks []Check) (out []Decision, enforced bool, err error) {
 	off, gen := c.noProvider()
 	if off {
 		return nil, false, nil
@@ -72,7 +107,7 @@ func (c *Client) Authorize(ctx context.Context, identity string, checks []Check)
 	if c.Core == "" {
 		return nil, true, fmt.Errorf("%w: core's address is not known", ErrUnavailable)
 	}
-	allow = make([]bool, 0, len(checks))
+	out = make([]Decision, 0, len(checks))
 	for start := 0; start < len(checks); start += chunkSize {
 		chunk := checks[start:min(start+chunkSize, len(checks))]
 		res, provided, err := c.chunk(ctx, identity, chunk)
@@ -86,9 +121,9 @@ func (c *Client) Authorize(ctx context.Context, identity string, checks []Check)
 			c.setNoProvider(gen)
 			return nil, false, nil
 		}
-		allow = append(allow, res...)
+		out = append(out, res...)
 	}
-	return allow, true, nil
+	return out, true, nil
 }
 
 // Allowed asks one check. It is true when permissions are off or the check
@@ -148,7 +183,7 @@ func (c *Client) setNoProvider(gen uint64) {
 	}
 }
 
-func (c *Client) chunk(ctx context.Context, identity string, chunk []Check) ([]bool, bool, error) {
+func (c *Client) chunk(ctx context.Context, identity string, chunk []Check) ([]Decision, bool, error) {
 	body, err := json.Marshal(map[string]any{"checks": chunk})
 	if err != nil {
 		return nil, true, fmt.Errorf("%w: %v", ErrUnavailable, err)
@@ -192,18 +227,19 @@ func (c *Client) chunk(ctx context.Context, identity string, chunk []Check) ([]b
 	}
 	var out struct {
 		Results []struct {
-			Allow *bool `json:"allow"`
+			Allow  *bool  `json:"allow"`
+			Reason string `json:"reason"`
 		} `json:"results"`
 	}
 	if err := json.Unmarshal(raw, &out); err != nil || len(out.Results) != len(chunk) {
 		return nil, true, fmt.Errorf("%w: malformed response", ErrUnavailable)
 	}
-	allow := make([]bool, len(chunk))
+	ds := make([]Decision, len(chunk))
 	for i, r := range out.Results {
 		if r.Allow == nil {
 			return nil, true, fmt.Errorf("%w: malformed response", ErrUnavailable)
 		}
-		allow[i] = *r.Allow
+		ds[i] = Decision{Allow: *r.Allow, Reason: r.Reason}
 	}
-	return allow, true, nil
+	return ds, true, nil
 }

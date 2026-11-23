@@ -35,12 +35,16 @@ const daguDAG = `{"dag": {"paramDefs": [
 
 // world is a fake core and a fake Dagu.
 type world struct {
-	s      *server
-	entity string
-	dag    string // what Dagu says of the DAG
-	allow  bool
-	noPerm bool
-	deny   string // a permission refused even when allow
+	s *server
+	// details are Dagu's details of create-service's runs by id; a run
+	// without is aborted with no precondition. detailGets counts the asks.
+	details    map[string]string
+	detailGets int
+	entity     string
+	dag        string // what Dagu says of the DAG
+	allow      bool
+	noPerm     bool
+	deny       string // a permission refused even when allow
 	// denyUse are the refs workflow.field.use is refused on; useBatches is
 	// how many checks of it each call carried.
 	denyUse    []string
@@ -160,6 +164,18 @@ func newWorld(t *testing.T) *world {
 			w.Write([]byte(wd.startMsg))
 		case r.Method == "GET" && r.URL.Path == "/api/v1/dag-runs":
 			w.Write([]byte(wd.runs))
+		case r.Method == "GET" && strings.HasPrefix(r.URL.Path, "/api/v1/dag-runs/create-service/"):
+			wd.detailGets++
+			id := strings.TrimPrefix(r.URL.Path, "/api/v1/dag-runs/create-service/")
+			if d, ok := wd.details[id]; ok {
+				if d == "500" {
+					w.WriteHeader(http.StatusInternalServerError)
+					return
+				}
+				w.Write([]byte(d))
+				return
+			}
+			fmt.Fprintf(w, `{"dagRunDetails": {"name": "create-service", "dagRunId": %q, "statusLabel": "aborted"}}`, id)
 		default:
 			http.NotFound(w, r)
 		}
@@ -491,7 +507,7 @@ func TestStartTarget(t *testing.T) {
 	ctx, _ := json.Marshal(wd.checks[len(wd.checks)-1]["context"])
 	var target map[string]any
 	json.Unmarshal([]byte(receiptsEntity), &target)
-	want, _ := json.Marshal(map[string]any{"labels": map[string]string{"service": "new-service", "started-by": "default/alice", "kigumi-workflow": "default/new-service"}, "target": target, "entities": []any{target}})
+	want, _ := json.Marshal(map[string]any{"labels": map[string]string{"service": "new-service", "started-by": "default/alice", "kigumi-workflow": "default/new-service"}, "target": target, "entities": []any{target}, "trigger": "manual"})
 	if string(ctx) != string(want) {
 		t.Errorf("context %s, want %s", ctx, want)
 	}
@@ -538,7 +554,7 @@ func TestStartRunContext(t *testing.T) {
 		t.Errorf("first check %v", wd.checks[0])
 	}
 	second, _ := json.Marshal(wd.checks[1])
-	want := `{"context":{"labels":{"kigumi-workflow":"default/new-service","service":"new-service","started-by":"default/alice"}},"permission":"workflow.run.start",`
+	want := `{"context":{"labels":{"kigumi-workflow":"default/new-service","service":"new-service","started-by":"default/alice"},"trigger":"manual"},"permission":"workflow.run.start",`
 	if !strings.HasPrefix(string(second), want) || !strings.Contains(string(second), `"ref":"workflow:default/new-service"`) {
 		t.Errorf("second check %s", second)
 	}
