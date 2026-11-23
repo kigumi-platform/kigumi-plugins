@@ -350,7 +350,12 @@ func TestWatchSkipped(t *testing.T) {
 	if !slices.Equal(told, []string{"create-service/c1 run-cancelled"}) {
 		t.Errorf("told %v", told)
 	}
-	if got := st(4)["workflow/default/loud LastRun"]; got != "Unknown Cancelled" {
+	// Each run's report lands in turn: wait for the last.
+	got := st(4)
+	for deadline := time.Now().Add(5 * time.Second); got["workflow/default/loud LastRun"] != "Unknown Cancelled" && time.Now().Before(deadline); got = st(4) {
+		time.Sleep(time.Millisecond)
+	}
+	if got := got["workflow/default/loud LastRun"]; got != "Unknown Cancelled" {
 		t.Errorf("LastRun %q, want the stopped run, the last known", got)
 	}
 	// s2: Dagu can say now; skipped too.
@@ -363,7 +368,7 @@ func TestWatchSkipped(t *testing.T) {
 		t.Errorf("told %d, asked Dagu %d times", len(wd.notified), wd.detailGets-gets)
 	}
 	// The report of the second look lands a moment later.
-	got := st(4)
+	got = st(4)
 	for deadline := time.Now().Add(5 * time.Second); got["workflow/default/loud LastRun"] != "Unknown Skipped" && time.Now().Before(deadline); got = st(4) {
 		time.Sleep(time.Millisecond)
 	}

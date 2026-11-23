@@ -676,6 +676,13 @@ components:
             reason: { type: string }
             until: { type: string, format: date-time }
         canSuspend: { type: boolean, description: The user may pause and resume it here. }
+        gated:
+          type: boolean
+          description: >
+            Its runs ask kigumi's run gate about this Workflow first, so
+            spec.suspend skips them: false when the engine can tell they do
+            not, and the page warns that spec.suspend has no effect; left
+            out when it cannot tell.
         upcoming: { type: array, items: { type: string, format: date-time } }
     Workflow:
       type: object

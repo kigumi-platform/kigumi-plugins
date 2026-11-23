@@ -232,7 +232,7 @@ func (s *server) handleDescribe(w http.ResponseWriter, r *http.Request) {
 	may, err := s.mayStart(r.Context(), c)
 	ans := map[string]any{"fields": formFields(d.fields), "canStart": may && err == nil,
 		"engineHref": c.cfg.ExternalURL + "/dags/" + url.PathEscape(c.dag)}
-	if t := s.triggerOf(d, c.dag); t != nil {
+	if t := s.triggerOf(d, c.dag, c.entity); t != nil {
 		manage, err := s.may(r.Context(), c, permTriggerManage)
 		t.CanSuspend = manage && err == nil
 		ans["triggers"] = []*trigger{t}
@@ -254,6 +254,9 @@ type dagAnswer struct {
 			Timezone string `json:"timezone"`
 		} `json:"upcomingRuns"`
 		UpcomingRunsHold string `json:"upcomingRunsHold"`
+		Preconditions    []struct {
+			Condition string `json:"condition"`
+		} `json:"preconditions"`
 	} `json:"dag"`
 	Suspended bool `json:"suspended"`
 }
@@ -275,14 +278,20 @@ type trigger struct {
 	Suspended   bool     `json:"suspended"`
 	Pause       *pause   `json:"pause,omitempty"`
 	CanSuspend  bool     `json:"canSuspend"`
+	Gated       *bool    `json:"gated,omitempty"`
 	Upcoming    []string `json:"upcoming,omitempty"`
 }
 
-// triggerOf is d's trigger with its pause, nil without a schedule.
-func (s *server) triggerOf(d *described, dag string) *trigger {
+// triggerOf is d's trigger with its pause and whether its runs ask the
+// gate of the Workflow e, nil without a schedule.
+func (s *server) triggerOf(d *described, dag string, e *entity) *trigger {
 	t := d.trigger()
 	if t != nil && t.Suspended {
 		t.Pause = s.pauseOf(dag)
+	}
+	if t != nil && e != nil {
+		gated := d.gatedFor(e)
+		t.Gated = &gated
 	}
 	return t
 }

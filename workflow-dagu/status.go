@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"net/http"
+	"strings"
 	"time"
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
@@ -84,6 +85,7 @@ func (s *server) reportWorkflows(ctx context.Context) bool {
 		switch {
 		case a.code == http.StatusNotFound:
 			s.status.Remove(ref, "Scheduled")
+			s.status.Remove(ref, "Suspend")
 			s.status.Report(ref, catalog.Condition{Type: catalog.ConditionReady, Status: "False", Reason: "NotFound",
 				Message: "Dagu has no DAG " + dag + ", so the Workflow cannot run"})
 		case a.err != nil:
@@ -91,6 +93,7 @@ func (s *server) reportWorkflows(ctx context.Context) bool {
 			s.status.Report(ref, catalog.Condition{Type: catalog.ConditionReady, Status: "Unknown", Reason: "EngineUnavailable", Message: a.err.Error()})
 		default:
 			s.status.Report(ref, catalog.Condition{Type: catalog.ConditionReady, Status: "True", Reason: "Found", Message: "Dagu has DAG " + dag})
+			s.reportSuspend(ref, e, dag, a.d)
 			switch {
 			case len(a.d.dag.DAG.Schedule) == 0:
 				s.status.Remove(ref, "Scheduled")
@@ -162,4 +165,22 @@ func (s *server) startStatus(ctx context.Context, w *catalog.Watcher) {
 	go s.status.Run(ctx)
 	go s.reconcileStatus(ctx, s.statusKick)
 	slog.Debug("reporting the status of Workflows")
+}
+
+// reportSuspend reports whether the Workflow e's spec.suspend can hold
+// back the runs of its DAG: only when they ask its gate. Nothing without a
+// spec.suspend enabled or a schedule.
+func (s *server) reportSuspend(ref string, e *entity, dag string, d *described) {
+	if !suspendEnabled(e) || len(d.dag.DAG.Schedule) == 0 {
+		s.status.Remove(ref, "Suspend")
+		return
+	}
+	if d.gatedFor(e) {
+		s.status.Report(ref, catalog.Condition{Type: "Suspend", Status: "True", Reason: "Enforced",
+			Message: "DAG " + dag + " asks kigumi's gate first, so its scheduled runs are skipped while spec.suspend holds"})
+		return
+	}
+	s.status.Report(ref, catalog.Condition{Type: "Suspend", Status: "False", Reason: "NotGated", Severity: "Warning",
+		Message: "spec.suspend has no effect: DAG " + dag + " does not ask kigumi's gate, so its schedule still runs. Add the precondition kigumi workflow gate " +
+			strings.TrimPrefix(ref, "workflow:") + " --run \"$DAG_NAME~$DAG_RUN_ID\" --on-error allow"})
 }

@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/workflowruns"
@@ -1499,6 +1500,13 @@ func TestListLearnsSkips(t *testing.T) {
 		rw.d.reads["deploy-receipts/"+id] = `{"dagRunDetails": {"name": "deploy-receipts", "dagRunId": "` + id + `", "statusLabel": "aborted", ` + gate + `}}`
 	}
 	delete(rw.d.reads, "deploy-receipts/k00") // Dagu cannot tell of it
+	// The lookups come at once; the fake answers one at a time.
+	var mu sync.Mutex
+	rw.hook = func(w http.ResponseWriter, r *http.Request) bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return rw.d.serve(w, r)
+	}
 	lookups := func() int {
 		n := 0
 		for _, r := range rw.d.seen {

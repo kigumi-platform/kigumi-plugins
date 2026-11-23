@@ -110,7 +110,7 @@ func (s *server) handleSuspend(w http.ResponseWriter, r *http.Request) {
 		writeError(w, code, errorCode(code), err.Error())
 		return
 	}
-	if t = s.triggerOf(d, c.dag); t == nil {
+	if t = s.triggerOf(d, c.dag, c.entity); t == nil {
 		writeError(w, http.StatusBadGateway, "upstream_error", "the DAG has no schedule any more")
 		return
 	}

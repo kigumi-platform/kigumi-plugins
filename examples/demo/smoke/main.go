@@ -656,10 +656,14 @@ func runGate(alice, bob *user) {
 	bob.get(wf+"receipts-backup/gate?trigger=schedule", http.StatusForbidden) // dev may not ask
 	gate.get(wf+"receipts-backup/gate", http.StatusBadRequest)
 	var form struct {
-		Suspend struct{ Enabled, Active bool }
+		Suspend  struct{ Enabled, Active bool }
+		Triggers []struct{ Gated *bool }
 	}
 	if !alice.getJSON(wf+"receipts-report", &form) || !form.Suspend.Enabled || !form.Suspend.Active {
 		fail(alice, http.MethodGet, wf+"receipts-report", "the page does not say it is suspended")
+	}
+	if len(form.Triggers) != 1 || form.Triggers[0].Gated == nil || !*form.Triggers[0].Gated {
+		fail(alice, http.MethodGet, wf+"receipts-report", "its DAG is not seen to ask the gate")
 	}
 
 	// Started in kigumi while suspended: its DAG asks the gate, which lets

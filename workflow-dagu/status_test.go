@@ -122,3 +122,70 @@ func TestWorkflowStatus(t *testing.T) {
 		t.Errorf("no schedule: %v", st)
 	}
 }
+
+// TestSuspendStatus: a Workflow's spec.suspend is enforced only when its
+// DAG asks its gate; a DAG gating another Workflow is not this one's.
+func TestSuspendStatus(t *testing.T) {
+	wd := newWorld(t)
+	watching(t, wd)
+	wd.workflows = `{"items": [
+	 {"kind": "Workflow", "metadata": {"name": "backup", "namespace": "default"}, "spec": {"engine": "workflow-dagu", "workflow": "create-service", "owner": "dev", "suspend": {"enabled": true}}},
+	 {"kind": "Workflow", "metadata": {"name": "other", "namespace": "default"}, "spec": {"engine": "workflow-dagu", "workflow": "create-service", "owner": "dev", "suspend": {"enabled": true}}},
+	 {"kind": "Workflow", "metadata": {"name": "off", "namespace": "default"}, "spec": {"engine": "workflow-dagu", "workflow": "create-service", "owner": "dev", "suspend": {"enabled": false}}}]}`
+	wd.dag = `{"dag": {"paramDefs": [], "schedule": [{"expression": "0 2 * * *"}],
+	 "preconditions": [{"condition": "/usr/local/bin/kigumi workflow gate 'default/backup' --run \"$DAG_NAME~$DAG_RUN_ID\" --on-error deny"}]}}`
+	got := statuses(t, wd)
+	wd.s.reportWorkflows(context.Background())
+	st := got(8)
+	for k, want := range map[string]string{
+		"workflow/default/backup Suspend": "True Enforced",
+		"workflow/default/other Suspend":  "False NotGated Warning",
+		"workflow/default/off Suspend":    "",
+	} {
+		if st[k] != want {
+			t.Errorf("%s = %q, want %q", k, st[k], want)
+		}
+	}
+	// The gate taken out: not enforced any more.
+	wd.dag = `{"dag": {"paramDefs": [], "schedule": [{"expression": "0 2 * * *"}]}}`
+	wd.s.reportWorkflows(context.Background())
+	deadline := time.Now().Add(5 * time.Second)
+	for got(8)["workflow/default/backup Suspend"] != "False NotGated Warning" && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+	if st := got(8); st["workflow/default/backup Suspend"] != "False NotGated Warning" {
+		t.Errorf("gate removed: %v", st)
+	}
+	// Its DAG gone: Ready says so, and Suspend goes.
+	wd.hook = func(w http.ResponseWriter, r *http.Request) bool {
+		if strings.HasPrefix(r.URL.Path, "/api/v1/dags/") {
+			http.NotFound(w, r)
+			return true
+		}
+		return false
+	}
+	wd.s.reportWorkflows(context.Background())
+	deadline = time.Now().Add(5 * time.Second)
+	for got(0)["workflow/default/backup Suspend"] != "" && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+	if st := got(0); st["workflow/default/backup Suspend"] != "" || st["workflow/default/backup Ready"] != "False NotFound" {
+		t.Errorf("DAG gone: %v", st)
+	}
+}
+
+func TestAsksGate(t *testing.T) {
+	for cmd, want := range map[string]bool{
+		`kigumi workflow gate default/backup --run "$DAG_NAME~$DAG_RUN_ID" --on-error allow`: true,
+		`kigumi workflow gate --on-error deny --trigger schedule "default/backup"`:           true,
+		`/opt/bin/kigumi workflow gate default/backup --trigger schedule --on-error deny`:    true,
+		`kigumi workflow gate default/backup-2 --trigger schedule --on-error deny`:           false,
+		`echo kigumi workflow default/backup`:                                                false,
+		`kigumi-old workflow gate default/backup`:                                            false,
+		`test -f /tmp/x && echo default/backup`:                                              false,
+	} {
+		if got := asksGate(cmd, "default/backup"); got != want {
+			t.Errorf("%s: %v", cmd, got)
+		}
+	}
+}

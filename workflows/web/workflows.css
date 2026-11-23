@@ -37,6 +37,7 @@ workflows-form .wf-triggers { max-width: none; }
 .wf-trigger-head { display: flex; align-items: center; gap: .5rem; }
 .wf-trigger-toggle { margin-left: auto; width: auto; }
 .wf-trigger .wf-error:empty { display: none; }
+.wf-skipped { color: var(--k-muted); }
 .wf-engine { display: flex; align-items: center; gap: .4rem; margin: -.4rem 0 .8rem; font-size: .85rem; }
 .wf-engine a.k-badge { text-decoration: none; }
 .wf-engine a.k-badge:hover { text-decoration: underline; }

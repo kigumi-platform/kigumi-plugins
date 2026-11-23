@@ -891,12 +891,18 @@ func TestDescribeTriggers(t *testing.T) {
 	wd.dag = dag("", "")
 	want := map[string]any{"id": "schedule", "type": "cron", "title": "Schedule", "canSuspend": true,
 		"description": "0 9 * * 1 fires on the business days of calendar jp. Once at 2026-12-01T09:00:00+09:00.",
-		"crons":       []any{"0 2 * * *", "0 9 * * 1"}, "timezone": "Asia/Tokyo", "suspended": false,
+		"crons":       []any{"0 2 * * *", "0 9 * * 1"}, "timezone": "Asia/Tokyo", "suspended": false, "gated": false,
 		"upcoming": []any{"2026-11-17T02:00:00+09:00", "2026-11-18T02:00:00+09:00", "2026-11-19T02:00:00+09:00",
 			"2026-11-20T02:00:00+09:00", "2026-11-21T02:00:00+09:00"}}
 	if got := describe()["triggers"]; !reflect.DeepEqual(got, []any{want}) {
 		t.Errorf("triggers %v,\nwant %v", got, want)
 	}
+	// Its runs ask the gate about this Workflow.
+	wd.dag = dag(`, "preconditions": [{"condition": "kigumi workflow gate default/new-service --run \"$DAG_NAME~$DAG_RUN_ID\" --on-error allow"}]`, "")
+	if tr := describe()["triggers"].([]any)[0].(map[string]any); tr["gated"] != true {
+		t.Errorf("gated: %v", tr["gated"])
+	}
+	wd.dag = dag("", "")
 	wd.deny = permTriggerManage
 	if tr := describe()["triggers"].([]any)[0].(map[string]any); tr["canSuspend"] != false || describe()["canStart"] != true {
 		t.Errorf("without %s: %v", permTriggerManage, tr)

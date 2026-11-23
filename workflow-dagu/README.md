@@ -194,6 +194,10 @@ Dagu keeps whether a DAG's schedule is paused, apart from the DAG file, so pausi
 
 A DAG whose precondition is not met, such as [kigumi's run gate](../workflows/README.md#run-gate), does not run, and Dagu calls the run aborted, as it does one someone stopped. The plugin tells them apart from the run's details: a skipped run is `cancelled` with the label `skipped`, its error the precondition's, tells nobody it finished, and is the Workflows' `LastRun` as `Skipped` (Info). The watcher learns it before telling browsers the run changed, and the last 4096 aborted runs are remembered. A list looks up those it has not learnt, such as runs from before the plugin started: at most 20 a list, within 2 seconds; one Dagu cannot tell of in time is listed aborted, and looked up again next time.
 
+## Suspended Workflows
+
+A Workflow's [`spec.suspend`](../workflows/README.md#run-gate) holds back scheduled runs only when they ask kigumi's gate, and Dagu runs a DAG's `preconditions` before any step. The plugin reads them: a schedule's trigger says `gated` when one runs `kigumi workflow gate <namespace>/<name>` naming the Workflow, a DAG run by several Workflows naming each. A Workflow with `spec.suspend` enabled and a schedule has the condition `Suspend`: `True`, `Enforced`, or `False`, `NotGated` (Warning) when its DAG does not ask its gate, so the suspend does nothing.
+
 ## Links to runs
 
 After starting, users get a link to the run:

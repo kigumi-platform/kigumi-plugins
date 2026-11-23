@@ -296,7 +296,7 @@ func TestForm(t *testing.T) {
 func TestFormTriggers(t *testing.T) {
 	wd := newWorld(t)
 	one := `{"id": "schedule", "type": "cron", "title": "Nightly", "description": "d", "crons": ["0 2 * * *"],
-	 "timezone": "Asia/Tokyo", "suspended": true, "canSuspend": true, "upcoming": ["2026-11-17T02:00:00+09:00"], "secret": "x",
+	 "timezone": "Asia/Tokyo", "suspended": true, "canSuspend": true, "gated": true, "upcoming": ["2026-11-17T02:00:00+09:00"], "secret": "x",
 	 "pause": {"outside": false, "by": "user:default/alice", "at": "2026-11-16T10:00:00Z", "reason": "migration", "until": "2026-11-17T09:00:00Z", "secret": "x"}}`
 	wd.triggers = "[" + one + strings.Repeat(`, {"id": "t", "type": "cron", "suspended": false}`, 60) + "]"
 	rec := wd.call("GET", apiPath+"/default/new-service", "", "")
@@ -305,7 +305,7 @@ func TestFormTriggers(t *testing.T) {
 		t.Fatalf("%d %s", rec.Code, rec.Body)
 	}
 	want := map[string]any{"id": "schedule", "type": "cron", "title": "Nightly", "description": "d", "crons": []any{"0 2 * * *"},
-		"timezone": "Asia/Tokyo", "suspended": true, "canSuspend": true, "upcoming": []any{"2026-11-17T02:00:00+09:00"},
+		"timezone": "Asia/Tokyo", "suspended": true, "canSuspend": true, "gated": true, "upcoming": []any{"2026-11-17T02:00:00+09:00"},
 		"pause": map[string]any{"outside": false, "by": "user:default/alice", "at": "2026-11-16T10:00:00Z", "reason": "migration", "until": "2026-11-17T09:00:00Z"}}
 	if len(ans.Triggers) != maxTriggers || !reflect.DeepEqual(ans.Triggers[0], want) {
 		t.Errorf("%d triggers, first %v", len(ans.Triggers), ans.Triggers[0])

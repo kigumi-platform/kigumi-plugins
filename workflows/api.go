@@ -61,6 +61,7 @@ type trigger struct {
 	Suspended   bool     `json:"suspended"`
 	Pause       *pause   `json:"pause,omitempty"`
 	CanSuspend  bool     `json:"canSuspend"`
+	Gated       *bool    `json:"gated,omitempty"`
 	Upcoming    []string `json:"upcoming,omitempty"`
 }
 

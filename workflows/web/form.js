@@ -105,20 +105,30 @@ function engineView(engine) {
 // incident: it takes a reason and, unless the user says otherwise, when it
 // ends.
 function triggersView(triggers, setSuspended, suspended) {
-  const note = suspendedView(suspended);
+  // The engine says whether its runs ask the gate; one that does not
+  // makes spec.suspend do nothing.
+  const ungated = (triggers ?? []).some((t) => t.gated === false);
+  const note = suspendedView(suspended, ungated);
   if (!triggers?.length && !note) return null;
+  const held = suspended?.enabled && suspended.active && !ungated ? suspended : null;
   return el("section", { className: "wf-triggers" }, el("h2", {}, "Runs automatically"), note,
-    ...(triggers ?? []).map((t) => triggerView(t, setSuspended)));
+    ...(triggers ?? []).map((t) => triggerView(t, setSuspended, held)));
 }
 
 // suspendedView says what the Workflow's spec.suspend does now: while it
 // holds, the gate skips the runs its schedule starts; once its until has
 // passed, it should go. Nothing when it is not enabled.
-function suspendedView(s) {
+function suspendedView(s, ungated) {
   if (!s?.enabled) return null;
   if (!s.active) {
     return el("p", { className: "k-banner k-tone-warning" }, "Its suspend in the Workflow ended",
       ...(s.until ? [" ", moment(s.until)] : []), ": runs its schedule starts go on again. Remove spec.suspend from the Workflow.");
+  }
+  if (ungated) {
+    return el("p", { className: "k-banner k-tone-warning" }, "Suspended in the Workflow",
+      ...(s.until ? [" until ", moment(s.until)] : []), s.reason ? `: ${s.reason}` : "",
+      ". This has no effect: its runs do not ask kigumi's gate first, so its schedule still runs. Add ",
+      el("code", {}, "kigumi workflow gate"), " as the first thing its runs do.");
   }
   return el("p", { className: "k-banner" }, "Suspended in the Workflow",
     ...(s.until ? [" until ", moment(s.until)] : []), s.reason ? `: ${s.reason}` : "",
@@ -198,7 +208,9 @@ function pauseForm(name, done) {
   return form;
 }
 
-function triggerView(t, suspend) {
+// held is the Workflow's spec.suspend while it holds back the runs t
+// starts: those before its until show as skipped.
+function triggerView(t, suspend, held) {
   const crons = t.crons ?? [];
   const next = (t.upcoming ?? []).slice(0, maxNext);
   const name = t.title || "Trigger";
@@ -207,7 +219,7 @@ function triggerView(t, suspend) {
   async function send(body, button) {
     if (button) button.disabled = true;
     try {
-      node.replaceWith(triggerView(await suspend(t, body), suspend));
+      node.replaceWith(triggerView(await suspend(t, body), suspend, held));
     } catch (err) {
       if (button) button.disabled = false;
       error.textContent = err.message;
@@ -237,13 +249,28 @@ function triggerView(t, suspend) {
     t.suspended ? pauseView(t.pause) : null,
     crons.length ? el("p", {}, ...crons.flatMap((c, i) => [i ? ", " : null, el("code", {}, c)]), t.timezone ? ` in ${t.timezone}` : null) : null,
     t.description ? el("p", { className: "k-muted" }, t.description) : null,
-    next.length ? el("p", {}, "Next: ", ...next.flatMap((iso, i) => [i ? " · " : null, moment(iso, t.timezone)])) : null,
+    nextView(next, t.timezone, held),
     ask,
     error);
   return node;
 }
 
 const local = new Intl.DateTimeFormat(undefined, { weekday: "short", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", timeZoneName: "short" });
+
+// nextView is the next runs the schedule starts, those held, the
+// Workflow's spec.suspend, holds back struck through as skipped: said once
+// when all are.
+function nextView(next, zone, held) {
+  if (!next.length) return null;
+  const skipped = (iso) => Boolean(held) && (!held.until || new Date(iso) < new Date(held.until));
+  const all = next.every(skipped);
+  const run = (iso) => {
+    if (!skipped(iso)) return moment(iso, zone);
+    return el("span", { className: "wf-skipped" }, el("s", {}, moment(iso, zone)), all ? null : " (skipped)");
+  };
+  return el("p", {}, "Next: ", ...next.flatMap((iso, i) => [i ? " · " : null, run(iso)]),
+    all ? el("span", { className: "wf-skipped" }, " — all skipped while suspended") : null);
+}
 
 // moment is a time in the viewer's zone, and in the trigger's on hover.
 function moment(iso, zone) {
