@@ -698,6 +698,15 @@ function ago(at) {
   return rtf.format(Math.round(s / size), unit);
 }
 
+// when is a notification's time as ago says it, the date and time on hover,
+// as the notifications page shows it.
+const whenFormat = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
+function when(at) {
+  const d = new Date(at);
+  if (Number.isNaN(d.getTime())) return "";
+  return h("time", { datetime: d.toISOString(), title: whenFormat.format(d) }, ago(at));
+}
+
 // sentTo says which group a notification reached the user through, as
 // "to dev"; "" when it named them, or for a reason this shell does not know.
 function sentTo(n) {
@@ -867,7 +876,8 @@ class Bell {
         : h("span", { class: "t" }, n.title);
       return h("li", { class: `${n.read ? "read" : "unread"} ${sev}` },
         dot(n.read, sev),
-        h("div", {}, title, h("span", { class: "m" }, [ago(n.at), typeof n.plugin === "string" ? n.plugin : "", sentTo(n)].filter(Boolean).join(" · "))),
+        h("div", {}, title, h("span", { class: "m" }, when(n.at),
+          ...[typeof n.plugin === "string" ? n.plugin : "", sentTo(n)].filter(Boolean).map((t) => ` · ${t}`))),
         h("div", { class: "ia" },
           n.read ? null : h("button", { type: "button", title: "Mark read", "aria-label": `Mark read: ${n.title}`,
             onclick: () => this.#act("read", { ids: [n.id] }) }, spriteIcon("check")),
