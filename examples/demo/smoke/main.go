@@ -69,6 +69,7 @@ func main() {
 	pluginMetrics()
 	breakGlass(alice, bob)
 	metrics(anon)
+	logFiles()
 	logout(alice)
 
 	if len(failures) > 0 {
@@ -1773,6 +1774,29 @@ func violations() {
 		if strings.HasPrefix(line, "kigumi_contract_violations_total{") {
 			failures = append(failures, "core counted: "+strings.TrimSpace(line))
 		}
+	}
+}
+
+// logFiles checks that core writes its log file, with plugins' lines, and
+// the access log apart, with who made each request and its route.
+func logFiles() {
+	for file, want := range map[string][]string{
+		"../data/logs/kigumi.log": {`"plugin":"workflows"`},
+		"../data/logs/access.log": {`"msg":"access"`, `"user.id":"user:default/alice"`, `"kigumi.plugin":"workflows"`, `"kigumi.route":"GET /workflows/{namespace}/{name}/gate"`, `"request_id":"`},
+	} {
+		b, err := os.ReadFile(file)
+		if err != nil {
+			failures = append(failures, "log file: "+err.Error())
+			continue
+		}
+		for _, w := range want {
+			if !strings.Contains(string(b), w) {
+				failures = append(failures, file+": no "+w)
+			}
+		}
+	}
+	if b, _ := os.ReadFile("../data/logs/kigumi.log"); strings.Contains(string(b), `"msg":"access"`) {
+		failures = append(failures, "access lines in the log file, not only the access log")
 	}
 }
 

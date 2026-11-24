@@ -82,6 +82,7 @@ You don't need it for the demo. kigumi shows runs and logs itself.
 
 - As alice, open **Permissions** to see roles, bindings and policies. Bob doesn't have this page.
 - Core's Prometheus metrics are at http://127.0.0.1:9100/metrics (`server.metrics.listen`), not on :8080, so only who reaches that address reads them.
+- Core's log is on the terminal as text and in `data/logs/kigumi.log` as JSON, plugins' lines included; each request's access line is in `data/logs/access.log`. Both rotate at 10 MB.
 - Policies are in [`policies/`](policies) and in the catalog under `kigumi-system`. Edit one, and the change applies within about 10 seconds. Put your own in `data/policies/`, which git ignores: the smoke test briefly freezes two workflows there for all but admins, to check the break glass.
 
 **Notifications** (the bell, and **Notifications** in the user menu)

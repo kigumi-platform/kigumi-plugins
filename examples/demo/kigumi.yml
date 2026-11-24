@@ -44,6 +44,12 @@ auth:
 log:
   level: info                    # debug to see everything; plugins[].log.level for one plugin
   format: text                   # easier to read in a terminal than json
+  file:                          # the same lines as JSON, for an agent such as Filebeat
+    path: data/logs/kigumi.log
+    maxSize: 10MB                # rotated by core, keeping kigumi.log.1 to .3
+    maxFiles: 3
+  access:
+    file: data/logs/access.log   # a line for each request, apart from the rest
 
 permissions:
   required: true                 # never run without permission-rbac; it also checks access to each plugin
