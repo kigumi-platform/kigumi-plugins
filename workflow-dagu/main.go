@@ -22,6 +22,7 @@ import (
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/events"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/logs"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/tracing"
 )
 
 const usage = `usage:
@@ -60,6 +61,17 @@ func realMain(args []string, getenv func(string) string, stdout, stderr io.Write
 	}
 	logs.Setup(stderr, getenv)
 	logs.Propagate(getenv("KIGUMI_CORE")) // calls to core carry the request's id and trace
+	// The plugin's own spans, sent where core says (sdk/go/tracing); without
+	// a collector it does nothing, and it never stops the plugin.
+	shutdownTracing, err := tracing.Setup(context.Background(), tracing.Options{Version: pluginVersion})
+	if err != nil {
+		slog.Warn("cannot send spans; going on without", "err", err)
+	}
+	defer func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		shutdownTracing(ctx)
+	}()
 
 	addr := *listen
 	if l := getenv("KIGUMI_LISTEN"); l != "" {

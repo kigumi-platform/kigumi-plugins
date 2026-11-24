@@ -19,6 +19,8 @@ import (
 	"strings"
 	"time"
 	"unicode"
+
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/logs"
 )
 
 // The request each delivery makes follows Standard Webhooks
@@ -71,7 +73,9 @@ func newClient(config func() *config) *http.Client {
 		}
 		return nil, last
 	}
-	return &http.Client{Transport: t, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	// logs.Transport gives each delivery a client span when the plugin
+	// traces; it sends no traceparent here, as the endpoint is not core.
+	return &http.Client{Transport: logs.Transport(t), CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 }
 
 type privateKey struct{}

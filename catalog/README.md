@@ -187,6 +187,8 @@ The catalog serves its metrics to core (`metrics: true`), which adds them to `/_
 |---|---|---|---|
 | `catalog_search_duration_seconds` | histogram | `op` (`suggest`, `lookup`, `query`) | How long a search takes to answer, its permission checks included: the entity picker's `suggest` and `lookup` (picker.v1) and `queryEntities` (catalog.v1), which other plugins' pickers and the entity list use. Refused requests are not counted |
 | `catalog_search_results` | histogram | `op` | How many items a search answers |
+| `catalog_tracing_spans_exported_total` | counter | | Spans the plugin sent to the collector, while it traces (core gives it the `OTEL_*` settings when `telemetry.tracing` is on) |
+| `catalog_tracing_spans_failed_total` | counter | | Spans the plugin could not send to the collector, and dropped; each failure is logged as a warning |
 
 ## Configuration
 

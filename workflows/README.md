@@ -351,6 +351,8 @@ The plugin serves its metrics to core (`metrics: true`), which adds them to `/_k
 |---|---|---|---|
 | `workflows_gate_answers_total` | counter | `reason` (`StartedInKigumi`, `Allowed`, `Suspended`, `Denied`) | Run gate answers. A rise in `Denied` or `Suspended` is runs being skipped |
 | `workflows_gate_errors_total` | counter | `cause` (`catalog`, `engine`, `permission`) | Gate questions it could not answer, because that could not be asked; the runs then go by their `--on-error` |
+| `workflows_tracing_spans_exported_total` | counter | | Spans the plugin sent to the collector, while it traces (core gives it the `OTEL_*` settings when `telemetry.tracing` is on) |
+| `workflows_tracing_spans_failed_total` | counter | | Spans the plugin could not send to the collector, and dropped; each failure is logged as a warning |
 
 ## Checks
 

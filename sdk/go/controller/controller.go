@@ -123,7 +123,11 @@ func (c *Controller) handle(ctx context.Context, key string) {
 	c.mu.Lock()
 	tp := c.traces[key]
 	c.mu.Unlock()
-	res, err, panicked := c.call(logs.WithTraceParent(ctx, tp), key)
+	// A span of its own when the plugin traces: in the event's trace when
+	// it came with one, else a trace of its own.
+	sctx, end := logs.Internal(logs.WithTraceParent(ctx, tp), "reconcile "+c.name, map[string]string{"kigumi.controller": c.name, "kigumi.key": key})
+	res, err, panicked := c.call(sctx, key)
+	end(err)
 	c.mu.Lock()
 	if err == nil && c.traces[key] == tp {
 		delete(c.traces, key)

@@ -5,7 +5,7 @@ optional: the plugin protocol is plain HTTP, and every SDK only wraps it.
 
 | Directory | Module | Packages |
 |---|---|---|
-| [`go/`](go) | `kigumi.sadman.xyz/kigumi-plugins/sdk/go` | `authz`: ask `permission.v1` whether the user may do something, batched and fail-closed; no provider means permissions are off. `logs`: log the way core reads it. `editurl`: edit link patterns for sources. `entitymatch`: the entity selector of `kigumi/spec/catalog` (selector.yml), as a type: match, check and read it from a query string. `entitytemplate`: field templates such as `{namespace}/{name}` or `{name|slug}`, filled in from an entity. `catalog`: list catalog.v1 entities and cache them, knowing whether the catalog had read every source, hear their changes at once (`Watcher`), and read one for a permission check about a person. `identity`: check the X-Kigumi-Identity token of a request made for a person. `celx`: the CEL functions kigumi's expressions share, `ref` and `tier`. `glob`: the patterns kigumi's selectors take, `*` for any run of characters. `picker`: write a `picker.v1` provider: the types of its answers, its limits, the reading of its requests and its error answers, tied to the contract. `workflowfields`: a Workflow's entity fields, read and resolved as workflow.v1 says, for workflow engines. `workflowruns`: what workflow engines share when they show and act on runs: workflow.v1's statuses and actions, the permission each action needs, the context of a permission check on a run, and log pages. `events`: publish events through core's event hub without blocking the change, queued, batched and retried in order, and watch them with an `Informer` that lists then watches, relisting when its version is gone and resyncing. `controller`: reconcile by key, idempotently, from a rate-limited work queue that never hands one key to two workers and backs off a failing key. `route`: name the route pattern answering each request, for core's request metrics. `health`: answer `/_kigumi/health` with Kubernetes-style conditions, ready when the ones that gate traffic are True. `metrics`: serve Prometheus metrics named after the plugin at `/_kigumi/metrics`, which core adds to its own, and tie them to the README |
+| [`go/`](go) | `kigumi.sadman.xyz/kigumi-plugins/sdk/go` | `authz`: ask `permission.v1` whether the user may do something, batched and fail-closed; no provider means permissions are off. `logs`: log the way core reads it. `tracing`: send the plugin's own spans, of the requests it serves, the calls it makes and its reconciles, to the collector core sends its spans to, in core's traces. `editurl`: edit link patterns for sources. `entitymatch`: the entity selector of `kigumi/spec/catalog` (selector.yml), as a type: match, check and read it from a query string. `entitytemplate`: field templates such as `{namespace}/{name}` or `{name|slug}`, filled in from an entity. `catalog`: list catalog.v1 entities and cache them, knowing whether the catalog had read every source, hear their changes at once (`Watcher`), and read one for a permission check about a person. `identity`: check the X-Kigumi-Identity token of a request made for a person. `celx`: the CEL functions kigumi's expressions share, `ref` and `tier`. `glob`: the patterns kigumi's selectors take, `*` for any run of characters. `picker`: write a `picker.v1` provider: the types of its answers, its limits, the reading of its requests and its error answers, tied to the contract. `workflowfields`: a Workflow's entity fields, read and resolved as workflow.v1 says, for workflow engines. `workflowruns`: what workflow engines share when they show and act on runs: workflow.v1's statuses and actions, the permission each action needs, the context of a permission check on a run, and log pages. `events`: publish events through core's event hub without blocking the change, queued, batched and retried in order, and watch them with an `Informer` that lists then watches, relisting when its version is gone and resyncing. `controller`: reconcile by key, idempotently, from a rate-limited work queue that never hands one key to two workers and backs off a failing key. `route`: name the route pattern answering each request, for core's request metrics. `health`: answer `/_kigumi/health` with Kubernetes-style conditions, ready when the ones that gate traffic are True. `metrics`: serve Prometheus metrics named after the plugin at `/_kigumi/metrics`, which core adds to its own, and tie them to the README |
 
 The plugins in this repository use the Go SDK through a `replace` directive in
 their `go.mod`:
@@ -76,6 +76,41 @@ is, since code clones it as an `*http.Transport`. The SDK's own clients
 (`catalog`, `authz`, `events`, `identity`) use it already. Work that
 starts elsewhere, such as an event, takes the trace with
 `logs.WithTraceParent`.
+
+## `tracing`
+
+```go
+logs.Setup(stderr, getenv)
+logs.Propagate(getenv("KIGUMI_CORE"))
+shutdown, err := tracing.Setup(context.Background(), tracing.Options{Version: pluginVersion, Metrics: s.metrics}) // Metrics: nil without a registry
+if err != nil {
+	slog.Warn("cannot send spans; going on without", "err", err) // tracing never stops a plugin
+}
+defer func() { // sends the spans still held
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	shutdown(ctx)
+}()
+```
+
+While core's `telemetry.tracing` is on, core gives each managed plugin the
+`OTEL_*` settings of its own collector (`plugins[].telemetry.tracing` changes them,
+`plugins[].env` overrides them; an external plugin is given them where it
+runs). `Setup` reads them and makes `logs` record spans in the trace core
+started or continued: a server span for each request `logs.Middleware`
+serves, named for its route (see `route`), a client span for each call
+through `logs.Transport`, whose span becomes the parent of core's, and an
+internal span for each `controller` reconcile. Give `logs.Transport` to the
+plugin's other clients too, such as to an engine or a webhook, for their
+spans: it sends the traceparent only to core. Without an endpoint, or with
+`OTEL_SDK_DISABLED=true` or `OTEL_TRACES_EXPORTER=none`, `Setup` does
+nothing and the traceparent core sent passes on as before.
+
+With `Metrics`, it counts `<plugin>_tracing_spans_exported_total` and
+`<plugin>_tracing_spans_failed_total`, registered also while tracing is off
+(at 0), so an alert on failures holds either way: list them in the README,
+and have the metrics tie test call `Setup` on the registry with tracing off
+(`Getenv: func(string) string { return "" }`).
 
 ## `events`
 

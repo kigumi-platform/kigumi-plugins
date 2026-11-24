@@ -20,6 +20,7 @@ import (
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/events"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/logs"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/tracing"
 )
 
 const usage = `usage:
@@ -78,6 +79,17 @@ func runServer(addr, name, token, dataDir, rawConfig, core string) error {
 		return errors.New("KIGUMI_TOKEN is required")
 	}
 	s := newServer(token)
+	// The plugin's own spans, sent where core says (sdk/go/tracing); without
+	// a collector it does nothing, and it never stops the plugin.
+	shutdownTracing, err := tracing.Setup(context.Background(), tracing.Options{Version: pluginVersion, Metrics: s.metrics})
+	if err != nil {
+		slog.Warn("cannot send spans; going on without", "err", err)
+	}
+	defer func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		shutdownTracing(ctx)
+	}()
 	if dataDir == "" {
 		slog.Warn("KIGUMI_DATA_DIR is not set; nobody can star entities")
 	} else {

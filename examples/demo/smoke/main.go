@@ -1791,14 +1791,16 @@ type traceSpan struct {
 	Parent  string            `json:"parentSpanId"`
 	Name    string            `json:"name"`
 	Kind    string            `json:"kind"`
+	Service string            `json:"service"`
 	Attrs   map[string]string `json:"attributes"`
 }
 
 // tracing checks that one request makes one trace: core's span for it,
-// named for the plugin's route, its call to the workflows plugin, and the
-// plugin's call back to core for a capability continuing that trace
-// through the plugin, on to the provider; and that the access log names
-// the trace.
+// named for the plugin's route, its call to the workflows plugin, the
+// plugin's own span of the request (service workflows), and the plugin's
+// call back to core for a capability, whose span is the parent of core's,
+// continuing that trace through the plugin, on to the provider; and that
+// the access log names the trace.
 func tracing(alice *user) {
 	rid := fmt.Sprintf("smoke-trace-%d", time.Now().UnixNano())
 	alice.rid = rid
@@ -1827,32 +1829,65 @@ func tracing(alice *user) {
 	}
 	id := root[0].TraceID
 	var all []traceSpan
-	for range 10 { // the plugins' calls may come in a later export
-		all = spans("trace=" + id)
-		if hasSpan(all, func(s traceSpan) bool { return s.Kind == "CLIENT" && s.Attrs["kigumi.plugin"] == "catalog" }) {
-			break
-		}
-		time.Sleep(time.Second)
-	}
 	byID := map[string]traceSpan{}
-	for _, s := range all {
-		byID[s.SpanID] = s
+	// ancestor reports whether one of s's parents, or theirs, is ok.
+	ancestor := func(s traceSpan, ok func(traceSpan) bool) bool {
+		for range 16 {
+			p, found := byID[s.Parent]
+			if !found {
+				return false
+			}
+			if ok(p) {
+				return true
+			}
+			s = p
+		}
+		return false
+	}
+	coreToWorkflows := func(s traceSpan) bool {
+		return s.Kind == "CLIENT" && s.Service != "workflows" && s.Attrs["kigumi.plugin"] == "workflows"
 	}
 	checks := map[string]func(traceSpan) bool{
 		"core's span named for the plugin's route": func(s traceSpan) bool {
 			return s.Kind == "SERVER" && s.Name == "workflows GET /workflows/{namespace}/{name}"
 		},
-		"core's call to workflows": func(s traceSpan) bool { return s.Kind == "CLIENT" && s.Attrs["kigumi.plugin"] == "workflows" },
-		"workflows' capability call, continuing the trace through the plugin": func(s traceSpan) bool {
+		"core's call to workflows": coreToWorkflows,
+		"workflows' own span of the request, a child of core's call to it": func(s traceSpan) bool {
 			p, ok := byID[s.Parent]
-			return s.Kind == "SERVER" && s.Attrs["kigumi.caller"] == "workflows" && ok && p.Kind == "CLIENT" && p.Attrs["kigumi.plugin"] == "workflows"
+			return s.Kind == "SERVER" && s.Service == "workflows" && s.Name == "GET /workflows/{namespace}/{name}" && ok && coreToWorkflows(p)
 		},
-		"the call on to the catalog": func(s traceSpan) bool { return s.Kind == "CLIENT" && s.Attrs["kigumi.plugin"] == "catalog" },
+		"workflows' capability call, its client span the parent of core's, continuing the trace through the plugin": func(s traceSpan) bool {
+			p, ok := byID[s.Parent]
+			return s.Kind == "SERVER" && s.Service != "workflows" && s.Attrs["kigumi.caller"] == "workflows" &&
+				ok && p.Kind == "CLIENT" && p.Service == "workflows" && ancestor(p, coreToWorkflows)
+		},
+		"the call on to the catalog": func(s traceSpan) bool {
+			return s.Kind == "CLIENT" && s.Service != "workflows" && s.Attrs["kigumi.plugin"] == "catalog"
+		},
 	}
-	for what, ok := range checks {
-		if !hasSpan(all, ok) {
-			failures = append(failures, "tracing: trace "+id+" has no "+what)
+	missing := func() []string {
+		var out []string
+		for what, ok := range checks {
+			if !hasSpan(all, ok) {
+				out = append(out, what)
+			}
 		}
+		slices.Sort(out)
+		return out
+	}
+	for range 20 { // core's and the plugins' spans come in exports of their own, every few seconds
+		all = spans("trace=" + id)
+		clear(byID)
+		for _, s := range all {
+			byID[s.SpanID] = s
+		}
+		if len(missing()) == 0 {
+			break
+		}
+		time.Sleep(time.Second)
+	}
+	for _, what := range missing() {
+		failures = append(failures, "tracing: trace "+id+" has no "+what)
 	}
 	b, _ := os.ReadFile("../data/logs/access.log")
 	found := false

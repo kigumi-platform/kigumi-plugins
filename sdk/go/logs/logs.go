@@ -1,7 +1,8 @@
 // Package logs sets a plugin up to log the way core reads it: JSON lines on
 // stderr, at the level core gives in KIGUMI_LOG_LEVEL, each record of a
 // request with the request's id and trace. With Propagate, the plugin's
-// calls back to core carry them on, so they join the request's trace.
+// calls back to core carry them on, so they join the request's trace; with
+// sdk/go/tracing, the plugin records spans of its own in it (see Spans).
 package logs
 
 import (
@@ -34,7 +35,9 @@ func Setup(w io.Writer, getenv func(string) string) *slog.Logger {
 // Middleware puts the X-Request-Id and traceparent core sends into each
 // request's context, so that what is logged with it
 // (slog.InfoContext(r.Context(), …)) carries request_id and trace_id, and
-// calls to core made with it carry them on (see Propagate).
+// calls to core made with it carry them on (see Propagate). When the plugin
+// traces (see Spans), each request gets a span, a child of core's, named
+// for the route the handler names (see sdk/go/route).
 func Middleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ctx := r.Context()
@@ -44,9 +47,20 @@ func Middleware(next http.Handler) http.Handler {
 		if tp := r.Header.Get("traceparent"); tp != "" {
 			ctx = WithTraceParent(ctx, tp)
 		}
-		next.ServeHTTP(w, r.WithContext(ctx))
+		s := currentSpans()
+		if s == nil {
+			next.ServeHTTP(w, r.WithContext(ctx))
+			return
+		}
+		ctx, end := s.Server(ctx, r)
+		sw := &statusWriter{ResponseWriter: w}
+		defer func() { end(sw.status, w.Header().Get(routeHeader)) }()
+		next.ServeHTTP(sw, r.WithContext(ctx))
 	})
 }
+
+// routeHeader is sdk/go/route's Header, which logs cannot import.
+const routeHeader = "X-Kigumi-Route"
 
 // traceParentRE is W3C Trace Context's traceparent, version 00.
 var traceParentRE = regexp.MustCompile(`^00-([0-9a-f]{32})-([0-9a-f]{16})-[0-9a-f]{2}$`)
@@ -86,7 +100,9 @@ func Propagate(core string) {
 // Transport is base, or http.DefaultTransport when nil, adding to each
 // call to core (see Propagate) the request id and traceparent of its
 // context, and nothing to calls anywhere else, such as to an engine or a
-// webhook. Give it to every client that may call core:
+// webhook. When the plugin traces (see Spans), each call gets a span, and
+// core's traceparent is that span's. Give it to every client that may call
+// core, and to the plugin's other clients for their spans:
 //
 //	client := &http.Client{Timeout: 5 * time.Second, Transport: logs.Transport(nil)}
 func Transport(base http.RoundTripper) http.RoundTripper {
@@ -96,6 +112,25 @@ func Transport(base http.RoundTripper) http.RoundTripper {
 type propagator struct{ base http.RoundTripper }
 
 func (p *propagator) RoundTrip(r *http.Request) (*http.Response, error) {
+	s := currentSpans()
+	if s == nil {
+		return p.send(r)
+	}
+	ctx, end := s.Client(r.Context(), r)
+	resp, err := p.send(r.Clone(ctx))
+	switch {
+	case err != nil:
+		end(0, err)
+	case resp.Body == nil || resp.Body == http.NoBody:
+		end(resp.StatusCode, nil)
+	default:
+		status := resp.StatusCode
+		resp.Body = &endingBody{ReadCloser: resp.Body, end: func() { end(status, nil) }}
+	}
+	return resp, err
+}
+
+func (p *propagator) send(r *http.Request) (*http.Response, error) {
 	base := p.base
 	if base == nil {
 		base = http.DefaultTransport
