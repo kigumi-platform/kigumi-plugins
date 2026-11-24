@@ -1,7 +1,8 @@
 // Pins Dex, the demo's OpenID Connect provider, as a Go tool, and holds
 // githttp, which serves the demo's docs repository over HTTP, and mailsink,
-// the mail server notify-email sends to, and jpholidays, which writes the demo's
-// public holidays. Not a plugin:
+// the mail server notify-email sends to, hooksink, the webhook receiver,
+// tracesink, the stand-in OpenTelemetry collector, and jpholidays, which writes
+// the demo's public holidays. Not a plugin:
 // there is no Makefile here, so the root Makefile skips it. run.sh builds Dex
 // with `CGO_ENABLED=0 go build github.com/dexidp/dex/cmd/dex` and githttp with
 // `go build ./githttp` (and mailsink) from this directory. github.com/dexidp/dex/api/v2 must
@@ -11,6 +12,11 @@ module kigumi.sadman.xyz/kigumi-plugins/examples/demo/tools
 go 1.27.2
 
 tool github.com/dexidp/dex/cmd/dex
+
+require (
+	go.opentelemetry.io/proto/otlp v1.11.0
+	google.golang.org/protobuf v1.36.12
+)
 
 require (
 	ariga.io/atlas v0.36.2-0.20250730182955-2c6300d0a3e1 // indirect
@@ -130,10 +136,9 @@ require (
 	golang.org/x/text v0.42.0 // indirect
 	golang.org/x/time v0.16.0 // indirect
 	google.golang.org/api v0.300.0 // indirect
-	google.golang.org/genproto/googleapis/api v0.0.0-20260715232425-e75dac1f907d // indirect
+	google.golang.org/genproto/googleapis/api v0.0.0-20260720211330-0afa2a65878a // indirect
 	google.golang.org/genproto/googleapis/rpc v0.0.0-20260921155816-b14227669459 // indirect
 	google.golang.org/grpc v1.84.0 // indirect
-	google.golang.org/protobuf v1.36.12 // indirect
 	gopkg.in/yaml.v2 v2.4.0 // indirect
 	gopkg.in/yaml.v3 v3.0.1 // indirect
 )

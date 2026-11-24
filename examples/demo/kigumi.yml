@@ -41,6 +41,10 @@ server:
 auth:
   users: catalog                 # groups and profile from the User entity; the auth plugins only say who signed in
 
+telemetry:
+  tracing:
+    endpoint: http://127.0.0.1:4318 # tracesink, the demo's stand-in collector; a real one (Tempo, Jaeger, the OTel Collector) takes the same
+
 log:
   level: info                    # debug to see everything; plugins[].log.level for one plugin
   format: text                   # easier to read in a terminal than json

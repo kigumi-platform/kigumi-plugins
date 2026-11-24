@@ -70,6 +70,7 @@ func main() {
 	breakGlass(alice, bob)
 	metrics(anon)
 	logFiles()
+	tracing(alice)
 	logout(alice)
 
 	if len(failures) > 0 {
@@ -88,6 +89,7 @@ type user struct {
 	n        int
 	location string // the Location of the last answer
 	bearer   string // sent as Authorization: Bearer, like a tool with an API token
+	rid      string // sent as X-Request-Id, to find the request's trace
 }
 
 func newUser(name string) *user {
@@ -147,6 +149,9 @@ func (u *user) do(method, path, contentType string, body io.Reader, want ...int)
 	}
 	if u.bearer != "" {
 		req.Header.Set("Authorization", "Bearer "+u.bearer)
+	}
+	if u.rid != "" {
+		req.Header.Set("X-Request-Id", u.rid)
 	}
 	resp, err := u.c.Do(req)
 	if err != nil {
@@ -1779,6 +1784,91 @@ func violations() {
 
 // logFiles checks that core writes its log file, with plugins' lines, and
 // the access log apart, with who made each request and its route.
+// traceSpan is a span as tracesink lists it.
+type traceSpan struct {
+	TraceID string            `json:"traceId"`
+	SpanID  string            `json:"spanId"`
+	Parent  string            `json:"parentSpanId"`
+	Name    string            `json:"name"`
+	Kind    string            `json:"kind"`
+	Attrs   map[string]string `json:"attributes"`
+}
+
+// tracing checks that one request makes one trace: core's span for it,
+// named for the plugin's route, its call to the workflows plugin, and the
+// plugin's call back to core for a capability continuing that trace
+// through the plugin, on to the provider; and that the access log names
+// the trace.
+func tracing(alice *user) {
+	rid := fmt.Sprintf("smoke-trace-%d", time.Now().UnixNano())
+	alice.rid = rid
+	alice.get("/api/workflows/workflows/default/receipts-backup")
+	alice.rid = ""
+	spans := func(q string) []traceSpan {
+		var out []traceSpan
+		r, err := http.Get("http://127.0.0.1:4318/spans?" + q)
+		if err != nil {
+			return nil
+		}
+		defer r.Body.Close()
+		json.NewDecoder(r.Body).Decode(&out)
+		return out
+	}
+	var root []traceSpan
+	for range 30 { // the exporter sends every few seconds
+		if root = spans("attr=" + url.QueryEscape("kigumi.request_id="+rid)); len(root) > 0 {
+			break
+		}
+		time.Sleep(time.Second)
+	}
+	if len(root) == 0 {
+		failures = append(failures, "tracing: no span of request "+rid+" reached tracesink")
+		return
+	}
+	id := root[0].TraceID
+	var all []traceSpan
+	for range 10 { // the plugins' calls may come in a later export
+		all = spans("trace=" + id)
+		if hasSpan(all, func(s traceSpan) bool { return s.Kind == "CLIENT" && s.Attrs["kigumi.plugin"] == "catalog" }) {
+			break
+		}
+		time.Sleep(time.Second)
+	}
+	byID := map[string]traceSpan{}
+	for _, s := range all {
+		byID[s.SpanID] = s
+	}
+	checks := map[string]func(traceSpan) bool{
+		"core's span named for the plugin's route": func(s traceSpan) bool {
+			return s.Kind == "SERVER" && s.Name == "workflows GET /workflows/{namespace}/{name}"
+		},
+		"core's call to workflows": func(s traceSpan) bool { return s.Kind == "CLIENT" && s.Attrs["kigumi.plugin"] == "workflows" },
+		"workflows' capability call, continuing the trace through the plugin": func(s traceSpan) bool {
+			p, ok := byID[s.Parent]
+			return s.Kind == "SERVER" && s.Attrs["kigumi.caller"] == "workflows" && ok && p.Kind == "CLIENT" && p.Attrs["kigumi.plugin"] == "workflows"
+		},
+		"the call on to the catalog": func(s traceSpan) bool { return s.Kind == "CLIENT" && s.Attrs["kigumi.plugin"] == "catalog" },
+	}
+	for what, ok := range checks {
+		if !hasSpan(all, ok) {
+			failures = append(failures, "tracing: trace "+id+" has no "+what)
+		}
+	}
+	b, _ := os.ReadFile("../data/logs/access.log")
+	found := false
+	for line := range strings.Lines(string(b)) {
+		if strings.Contains(line, `"request_id":"`+rid+`"`) {
+			found = strings.Contains(line, `"trace_id":"`+id+`"`)
+			break
+		}
+	}
+	if !found {
+		failures = append(failures, "tracing: the access line of "+rid+" does not name trace "+id)
+	}
+}
+
+func hasSpan(spans []traceSpan, ok func(traceSpan) bool) bool { return slices.ContainsFunc(spans, ok) }
+
 func logFiles() {
 	for file, want := range map[string][]string{
 		"../data/logs/kigumi.log": {`"plugin":"workflows"`},
@@ -1827,6 +1917,14 @@ func metrics(anon *user) {
 		`kigumi_cap_requests_total{caller="browser",capability="picker.v1",`,
 		`kigumi_cap_requests_total{caller="workflows",capability="catalog.v1",`,
 		`kigumi_http_requests_total{code="200",route="GET /_kigumi/me"}`,
+		`kigumi_build_info{goversion="go`,
+		"kigumi_start_time_seconds ",
+		"go_goroutines ",
+		"process_open_fds ",
+		`kigumi_plugin_cpu_seconds_total{plugin="catalog"}`,
+		`kigumi_plugin_resident_memory_bytes{plugin="catalog"}`,
+		`kigumi_auth_signins_total{provider="auth-basic",result="success"}`,
+		"kigumi_sessions_active ",
 	} {
 		if !strings.Contains(text, want) {
 			failures = append(failures, "metrics: no "+want)

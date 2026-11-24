@@ -109,6 +109,7 @@ You don't need it for the demo. kigumi shows runs and logs itself.
 | githttp (git repositories for docs) | http://127.0.0.1:8091 |
 | mailsink (stand-in mail server for notify-email) | SMTP on 127.0.0.1:1025 |
 | hooksink (stand-in webhook receiver for notify-webhook) | HTTP on 127.0.0.1:8092; logs to `data/hooksink.log` |
+| tracesink (stand-in OpenTelemetry collector for core's spans) | OTLP/HTTP on 127.0.0.1:4318; a trace's spans at http://127.0.0.1:4318/spans?trace=<trace id>, which every log line names as `trace_id` |
 
 Dex, Dagu, githttp and mailsink start and stop with the demo.
 
