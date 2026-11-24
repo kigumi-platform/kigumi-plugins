@@ -1782,8 +1782,6 @@ func violations() {
 	}
 }
 
-// logFiles checks that core writes its log file, with plugins' lines, and
-// the access log apart, with who made each request and its route.
 // traceSpan is a span as tracesink lists it.
 type traceSpan struct {
 	TraceID string            `json:"traceId"`
@@ -1900,10 +1898,76 @@ func tracing(alice *user) {
 	if !found {
 		failures = append(failures, "tracing: the access line of "+rid+" does not name trace "+id)
 	}
+	otlpExport(rid, id)
 }
 
 func hasSpan(spans []traceSpan, ok func(traceSpan) bool) bool { return slices.ContainsFunc(spans, ok) }
 
+// otlpLine is a log line as tracesink lists it.
+type otlpLine struct {
+	Service  string            `json:"service"`
+	Severity string            `json:"severity"`
+	Body     string            `json:"body"`
+	TraceID  string            `json:"traceId"`
+	Attrs    map[string]string `json:"attributes"`
+}
+
+// otlpExport checks that core sends its log lines and metrics over OTLP
+// (telemetry.log.otlp, telemetry.metrics.otlp): the access line of request
+// rid, in trace id, as kigumi's; a plugin's own lines as its service; and
+// metrics sends with core's and plugins' metrics.
+func otlpExport(rid, id string) {
+	get := func(path string, out any) {
+		r, err := http.Get("http://127.0.0.1:4318" + path)
+		if err != nil {
+			return
+		}
+		defer r.Body.Close()
+		json.NewDecoder(r.Body).Decode(out)
+	}
+	access := false
+	for range 20 { // lines go every second
+		var lines []otlpLine
+		get("/logs?trace="+id, &lines)
+		access = slices.ContainsFunc(lines, func(l otlpLine) bool {
+			return l.Service == "kigumi" && l.Body == "access" && l.Attrs["request_id"] == rid && l.Severity == "INFO"
+		})
+		if access {
+			break
+		}
+		time.Sleep(time.Second)
+	}
+	if !access {
+		failures = append(failures, "otlp: the access line of "+rid+" did not reach tracesink in trace "+id+" as kigumi's")
+	}
+	var own []otlpLine
+	get("/logs?service=workflows", &own)
+	if len(own) == 0 {
+		failures = append(failures, "otlp: no line of the workflows plugin reached tracesink as its service")
+	}
+	if slices.ContainsFunc(own, func(l otlpLine) bool { return l.Attrs["plugin"] != "" }) {
+		failures = append(failures, "otlp: a plugin's own line keeps the plugin field; its service names it")
+	}
+	var sent struct {
+		Sends int      `json:"sends"`
+		Names []string `json:"names"`
+	}
+	for range 30 { // metrics go every 10s in the demo
+		get("/metrics", &sent)
+		if sent.Sends > 0 {
+			break
+		}
+		time.Sleep(time.Second)
+	}
+	for _, want := range []string{"kigumi_http_requests_total", "kigumi_plugin_up", "workflows_tracing_spans_exported_total"} {
+		if !slices.ContainsFunc(sent.Names, func(n string) bool { return n == want || n == strings.TrimSuffix(want, "_total") }) {
+			failures = append(failures, fmt.Sprintf("otlp: %d metrics sends, the latest without %s", sent.Sends, want))
+		}
+	}
+}
+
+// logFiles checks that core writes its log file, with plugins' lines, and
+// the access log apart, with who made each request and its route.
 func logFiles() {
 	for file, want := range map[string][]string{
 		"../data/logs/kigumi.log": {`"plugin":"workflows"`},

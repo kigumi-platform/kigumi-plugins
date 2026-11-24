@@ -40,6 +40,7 @@ auth:
   users: catalog                 # groups and profile from the User entity; the auth plugins only say who signed in
 
 telemetry:
+  endpoint: http://127.0.0.1:4318 # tracesink, the demo's stand-in collector, for spans, logs and metrics; a real one (the OTel Collector, Tempo, Loki, Mimir) takes the same
   log:
     level: info                  # debug to see everything; plugins[].telemetry.log.level for one plugin
     format: text                 # easier to read in a terminal than json
@@ -49,10 +50,10 @@ telemetry:
       maxFiles: 3
     access:
       file: data/logs/access.log   # a line for each request, apart from the rest
+    otlp: {}                     # every line to the collector as well, each plugin's as its own service
   metrics:
     listen: 127.0.0.1:9100       # Prometheus scrapes http://127.0.0.1:9100/metrics; not on :8080
-  tracing:
-    endpoint: http://127.0.0.1:4318 # tracesink, the demo's stand-in collector; a real one (Tempo, Jaeger, the OTel Collector) takes the same
+    otlp: {interval: 10s}        # and the collector gets them pushed, every 10s
 
 permissions:
   required: true                 # never run without permission-rbac; it also checks access to each plugin
