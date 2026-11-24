@@ -35,25 +35,24 @@ server:
   baseUrl: http://127.0.0.1:8080 # the URL you open; auth-oidc's callback (registered in dex.yml) is built from it
   dataDir: data                  # relative to this file
   contractCheck: ${KIGUMI_CONTRACT_CHECK} # check plugins' answers against their contracts
-  metrics:
-    listen: 127.0.0.1:9100       # Prometheus scrapes http://127.0.0.1:9100/metrics; not on :8080
 
 auth:
   users: catalog                 # groups and profile from the User entity; the auth plugins only say who signed in
 
 telemetry:
+  log:
+    level: info                  # debug to see everything; plugins[].telemetry.log.level for one plugin
+    format: text                 # easier to read in a terminal than json
+    file:                        # the same lines as JSON, for an agent such as Filebeat
+      path: data/logs/kigumi.log
+      maxSize: 10MB              # rotated by core, keeping kigumi.log.1 to .3
+      maxFiles: 3
+    access:
+      file: data/logs/access.log   # a line for each request, apart from the rest
+  metrics:
+    listen: 127.0.0.1:9100       # Prometheus scrapes http://127.0.0.1:9100/metrics; not on :8080
   tracing:
     endpoint: http://127.0.0.1:4318 # tracesink, the demo's stand-in collector; a real one (Tempo, Jaeger, the OTel Collector) takes the same
-
-log:
-  level: info                    # debug to see everything; plugins[].log.level for one plugin
-  format: text                   # easier to read in a terminal than json
-  file:                          # the same lines as JSON, for an agent such as Filebeat
-    path: data/logs/kigumi.log
-    maxSize: 10MB                # rotated by core, keeping kigumi.log.1 to .3
-    maxFiles: 3
-  access:
-    file: data/logs/access.log   # a line for each request, apart from the rest
 
 permissions:
   required: true                 # never run without permission-rbac; it also checks access to each plugin

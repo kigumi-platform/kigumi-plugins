@@ -36,7 +36,7 @@ var (
 
 func main() {
 	flag.StringVar(&base, "url", "http://127.0.0.1:8080", "the demo's base URL")
-	flag.StringVar(&metricsBase, "metrics", "http://127.0.0.1:9100", "where the demo serves its metrics (server.metrics.listen)")
+	flag.StringVar(&metricsBase, "metrics", "http://127.0.0.1:9100", "where the demo serves its metrics (telemetry.metrics.listen)")
 	flag.Parse()
 
 	anon := newUser("anonymous")
