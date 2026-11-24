@@ -21,6 +21,7 @@ import (
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/entitymatch"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/identity"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/logs"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/metrics"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/route"
 	openapiroute "kigumi.sadman.xyz/kigumi-plugins/sdk/go/route/openapi"
 )
@@ -103,6 +104,7 @@ func newServer(name, token, dataDir, core string) (*server, error) {
 	s.mux = http.NewServeMux()
 	s.mux.HandleFunc("GET /_kigumi/manifest", s.handleManifest)
 	s.mux.HandleFunc("GET /_kigumi/health", s.handleHealth)
+	s.mux.Handle("GET /_kigumi/metrics", metrics.Handler())
 	s.mux.HandleFunc("PUT /_kigumi/config", s.handleConfig)
 	s.mux.HandleFunc("GET "+eventsPath, s.handleSourceEvents)
 	s.mux.HandleFunc("GET /_kigumi/cap/"+extensionCapability+"/extensions", s.handleExtensions)
@@ -236,6 +238,7 @@ func (s *server) handleManifest(w http.ResponseWriter, r *http.Request) {
 func (s *server) manifest() map[string]any {
 	return map[string]any{
 		"apiVersion":  "kigumi/v1",
+		"metrics":     true,
 		"name":        s.name,
 		"version":     pluginVersion,
 		"description": "Calendar: the catalog's schedules and the events of calendar sources, such as holidays and maintenance windows, in layers",

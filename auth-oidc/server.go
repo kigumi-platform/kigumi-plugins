@@ -21,6 +21,7 @@ import (
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/authz"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/logs"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/metrics"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/route"
 	openapiroute "kigumi.sadman.xyz/kigumi-plugins/sdk/go/route/openapi"
 
@@ -359,6 +360,7 @@ func newServer(token, dataDir, baseURL string) (*server, error) {
 	s.mux = http.NewServeMux()
 	s.mux.HandleFunc("GET /_kigumi/manifest", s.handleManifest)
 	s.mux.HandleFunc("GET /_kigumi/health", s.handleHealth)
+	s.mux.Handle("GET /_kigumi/metrics", metrics.Handler())
 	s.mux.HandleFunc("PUT /_kigumi/config", s.handleConfig)
 	s.mux.HandleFunc("POST /_kigumi/cap/auth.v1/authenticate", s.handleAuthenticate)
 	s.mux.HandleFunc("POST /_kigumi/cap/auth.v1/session", s.handleSession)
@@ -463,6 +465,7 @@ func (s *server) manifest() map[string]any {
 	str := func(desc string) map[string]any { return map[string]any{"type": "string", "description": desc} }
 	return map[string]any{
 		"apiVersion":  "kigumi/v1",
+		"metrics":     true,
 		"name":        s.name,
 		"version":     pluginVersion,
 		"description": "Single sign-on with an OpenID Connect provider (authorization code flow with PKCE)",

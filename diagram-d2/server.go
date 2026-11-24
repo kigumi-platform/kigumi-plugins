@@ -18,6 +18,7 @@ import (
 	"sync"
 	"time"
 
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/metrics"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/route"
 )
 
@@ -61,6 +62,7 @@ func newServer(token, exe string) *server {
 	s.api = http.NewServeMux()
 	s.api.HandleFunc("GET /_kigumi/manifest", s.handleManifest)
 	s.api.HandleFunc("GET /_kigumi/health", s.handleHealth)
+	s.api.Handle("GET /_kigumi/metrics", metrics.Handler())
 	s.api.HandleFunc("PUT /_kigumi/config", s.handleConfig)
 	s.api.HandleFunc("GET /_kigumi/cap/diagram.v1/languages", s.handleLanguages)
 	s.api.HandleFunc("POST /_kigumi/cap/diagram.v1/render", s.handleRender)
@@ -282,6 +284,7 @@ func (s *server) handleManifest(w http.ResponseWriter, r *http.Request) {
 func (s *server) manifest() map[string]any {
 	return map[string]any{
 		"apiVersion":  "kigumi/v1",
+		"metrics":     true,
 		"name":        s.name,
 		"version":     pluginVersion,
 		"description": "Draws D2 diagrams as SVG in kigumi's colours, for the docs plugin",

@@ -26,6 +26,9 @@ const (
 // QueueOptions set a Queue's backoff; zero values are the defaults.
 type QueueOptions struct {
 	BaseBackoff, MaxBackoff time.Duration
+	// Name, when set, names the queue in its metrics (workqueue_*); a
+	// Controller's queue has the Controller's.
+	Name string
 }
 
 // Queue is a work queue of keys with client-go's semantics. A key added
@@ -43,6 +46,8 @@ type Queue struct {
 	failures   map[string]int
 	later      map[string]*delayed
 	shutdown   bool
+	name       string
+	queuedAt   map[string]time.Time // when each waiting key was queued, for workqueue_queue_duration_seconds
 }
 
 // delayed is a key AddAfter adds when its timer fires.
@@ -55,7 +60,7 @@ type delayed struct {
 func NewQueue(opts QueueOptions) *Queue {
 	q := &Queue{base: opts.BaseBackoff, max: opts.MaxBackoff,
 		dirty: map[string]struct{}{}, processing: map[string]struct{}{},
-		failures: map[string]int{}, later: map[string]*delayed{}}
+		failures: map[string]int{}, later: map[string]*delayed{}, name: opts.Name, queuedAt: map[string]time.Time{}}
 	if q.base <= 0 {
 		q.base = DefaultBaseBackoff
 	}
@@ -85,8 +90,18 @@ func (q *Queue) add(key string) {
 	if _, ok := q.processing[key]; ok {
 		return
 	}
+	q.push(key)
+}
+
+// push puts key at the back, counting it.
+func (q *Queue) push(key string) {
 	q.queue = append(q.queue, key)
 	q.cond.Signal()
+	if q.name != "" {
+		q.queuedAt[key] = time.Now()
+		queueAdds.WithLabelValues(q.name).Inc()
+		queueDepth.WithLabelValues(q.name).Set(float64(len(q.queue)))
+	}
 }
 
 // AddAfter adds key once d has passed; a key already due sooner keeps
@@ -122,7 +137,12 @@ func (q *Queue) AddAfter(key string, d time.Duration) {
 
 // AddRateLimited adds key after its backoff, which doubles with each
 // failure since the last Forget, ±10%, up to the maximum.
-func (q *Queue) AddRateLimited(key string) { q.AddAfter(key, q.backoff(key)) }
+func (q *Queue) AddRateLimited(key string) {
+	if q.name != "" {
+		queueRetries.WithLabelValues(q.name).Inc()
+	}
+	q.AddAfter(key, q.backoff(key))
+}
 
 // backoff counts a failure of key and answers how long it waits.
 func (q *Queue) backoff(key string) time.Duration {
@@ -174,6 +194,13 @@ func (q *Queue) Get() (key string, shutdown bool) {
 	key, q.queue = q.queue[0], q.queue[1:]
 	q.processing[key] = struct{}{}
 	delete(q.dirty, key)
+	if q.name != "" {
+		if at, ok := q.queuedAt[key]; ok {
+			queueWait.WithLabelValues(q.name).Observe(time.Since(at).Seconds())
+			delete(q.queuedAt, key)
+		}
+		queueDepth.WithLabelValues(q.name).Set(float64(len(q.queue)))
+	}
 	return key, false
 }
 
@@ -184,8 +211,7 @@ func (q *Queue) Done(key string) {
 	defer q.mu.Unlock()
 	delete(q.processing, key)
 	if _, ok := q.dirty[key]; ok && !q.shutdown {
-		q.queue = append(q.queue, key)
-		q.cond.Signal()
+		q.push(key)
 	}
 }
 

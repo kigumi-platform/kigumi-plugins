@@ -21,6 +21,7 @@ import (
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/events"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/identity"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/logs"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/metrics"
 	namedroute "kigumi.sadman.xyz/kigumi-plugins/sdk/go/route"
 	openapiroute "kigumi.sadman.xyz/kigumi-plugins/sdk/go/route/openapi"
 )
@@ -153,6 +154,7 @@ func newServer(name, token, dataDir, core, baseURL string) (*server, error) {
 	s.mux = http.NewServeMux()
 	s.mux.HandleFunc("GET /_kigumi/manifest", s.handleManifest)
 	s.mux.HandleFunc("GET /_kigumi/health", s.handleHealth)
+	s.mux.Handle("GET /_kigumi/metrics", metrics.Handler())
 	s.mux.HandleFunc("PUT /_kigumi/config", s.handleConfig)
 	s.mux.HandleFunc("POST "+sendPath, s.handleSend)
 	s.mux.HandleFunc("GET "+inboxPath, s.handleInbox)
@@ -334,6 +336,7 @@ func (s *server) handleManifest(w http.ResponseWriter, r *http.Request) {
 func (s *server) manifest() map[string]any {
 	return map[string]any{
 		"apiVersion":  "kigumi/v1",
+		"metrics":     true,
 		"name":        s.name,
 		"version":     pluginVersion,
 		"description": "Notifications: other plugins send people notifications, and each person's inbox keeps them",

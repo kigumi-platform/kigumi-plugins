@@ -105,6 +105,7 @@ func NewWatcher(core, token string, opts WatcherOptions) *Watcher {
 		log = slog.Default()
 	}
 	w.inf = events.NewInformer(core, token, events.InformerOptions{
+		Name:   "catalog",
 		Types:  []string{typ},
 		Resync: opts.Resync,
 		HTTP:   opts.HTTP,

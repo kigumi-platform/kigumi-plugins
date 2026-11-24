@@ -4,6 +4,12 @@ import (
 	"os"
 	"strings"
 	"testing"
+
+	// Imported for the metrics they register.
+	_ "kigumi.sadman.xyz/kigumi-plugins/sdk/go/controller"
+	_ "kigumi.sadman.xyz/kigumi-plugins/sdk/go/events"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/metrics"
+	_ "kigumi.sadman.xyz/kigumi-plugins/sdk/go/tracing"
 )
 
 // TestReadmeListsEveryPackage checks that sdk/README.md names every Go
@@ -37,5 +43,32 @@ func TestReadmeListsEveryPackage(t *testing.T) {
 		if !strings.Contains(readme, "\n## "+name+"\n") {
 			t.Errorf("sdk/README.md has no section ## %s", name)
 		}
+	}
+}
+
+// TestReadmeListsSDKMetrics checks that the table of the SDK's metrics in
+// sdk/README.md lists every metric the SDK's packages serve, and no other.
+func TestReadmeListsSDKMetrics(t *testing.T) {
+	b, err := os.ReadFile("../README.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, table, _ := strings.Cut(string(b), "### The SDK's metrics")
+	table, _, _ = strings.Cut(table, "\n## ")
+	rows := map[string]bool{}
+	for line := range strings.Lines(table) {
+		if name, ok := strings.CutPrefix(line, "| `"); ok {
+			name, _, _ = strings.Cut(name, "`")
+			rows[name] = true
+		}
+	}
+	for _, n := range metrics.SDKNames() {
+		if !rows[n] {
+			t.Errorf("sdk/README.md: no row for %s", n)
+		}
+		delete(rows, n)
+	}
+	for n := range rows {
+		t.Errorf("sdk/README.md: a row but no metric for %s", n)
 	}
 }

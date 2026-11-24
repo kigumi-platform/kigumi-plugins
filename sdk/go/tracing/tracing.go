@@ -9,7 +9,7 @@
 // calls it made as one. Without an endpoint Setup does nothing, and
 // traceparent passes on as before.
 //
-//	shutdown, err := tracing.Setup(ctx, tracing.Options{Version: version, Metrics: reg})
+//	shutdown, err := tracing.Setup(ctx, tracing.Options{Version: version})
 //	defer shutdown(context.Background())
 package tracing
 
@@ -44,10 +44,6 @@ const tracerName = "kigumi.sadman.xyz/kigumi-plugins/sdk/go/tracing"
 type Options struct {
 	// Version is the plugin's, for service.version.
 	Version string
-	// Metrics, when set, counts the spans sent and dropped, as
-	// <plugin>_tracing_spans_exported_total and _failed_total, registered
-	// also when tracing is off.
-	Metrics *metrics.Registry
 	// Getenv reads the environment; nil is os.Getenv. The exporter reads
 	// the OTEL_EXPORTER_OTLP_* variables itself.
 	Getenv func(string) string
@@ -75,13 +71,7 @@ func Setup(ctx context.Context, opts Options) (shutdown func(context.Context) er
 		opts.Getenv = os.Getenv
 	}
 	none := func(context.Context) error { return nil }
-	// Counted from the start, 0 while nothing is sent, so an alert on
-	// failures and the metrics' docs hold whether tracing is on or not.
-	counted := &countingExporter{}
-	if r := opts.Metrics; r != nil {
-		counted.exported = r.Counter("tracing_spans_exported_total", "Spans the plugin sent to the collector.").WithLabelValues()
-		counted.failed = r.Counter("tracing_spans_failed_total", "Spans the plugin could not send to the collector, and dropped.").WithLabelValues()
-	}
+	counted := &countingExporter{exported: spansExported, failed: spansFailed}
 	exp := opts.Exporter
 	if exp == nil {
 		if !Enabled(opts.Getenv) {
@@ -110,6 +100,22 @@ func Setup(ctx context.Context, opts Options) (shutdown func(context.Context) er
 	}, nil
 }
 
+// The spans sent and dropped, among the SDK's metrics, served from the
+// start, 0 while nothing is sent, so an alert on failures holds whether
+// tracing is on or not.
+var (
+	spansExported = prometheus.NewCounter(prometheus.CounterOpts{
+		Name: "tracing_spans_exported_total",
+		Help: "Spans the plugin sent to the collector.",
+	})
+	spansFailed = prometheus.NewCounter(prometheus.CounterOpts{
+		Name: "tracing_spans_failed_total",
+		Help: "Spans the plugin could not send to the collector, and dropped.",
+	})
+)
+
+func init() { metrics.MustRegisterSDK(spansExported, spansFailed) }
+
 // countingExporter counts what it sends and drops, and logs a failure.
 type countingExporter struct {
 	sdktrace.SpanExporter
@@ -121,10 +127,8 @@ func (e *countingExporter) ExportSpans(ctx context.Context, ss []sdktrace.ReadOn
 	switch {
 	case err != nil:
 		slog.Warn("cannot send spans to the collector", "spans", len(ss), "error", err)
-		if e.failed != nil {
-			e.failed.Add(float64(len(ss)))
-		}
-	case e.exported != nil:
+		e.failed.Add(float64(len(ss)))
+	default:
 		e.exported.Add(float64(len(ss)))
 	}
 	return err

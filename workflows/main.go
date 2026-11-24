@@ -78,7 +78,7 @@ func runServer(addr, name, token, rawConfig, core string) error {
 	s := newServer(token)
 	// The plugin's own spans, sent where core says (sdk/go/tracing); without
 	// a collector it does nothing, and it never stops the plugin.
-	shutdownTracing, err := tracing.Setup(context.Background(), tracing.Options{Version: pluginVersion, Metrics: s.metrics})
+	shutdownTracing, err := tracing.Setup(context.Background(), tracing.Options{Version: pluginVersion})
 	if err != nil {
 		slog.Warn("cannot send spans; going on without", "err", err)
 	}

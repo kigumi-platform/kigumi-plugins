@@ -1959,7 +1959,7 @@ func otlpExport(rid, id string) {
 		}
 		time.Sleep(time.Second)
 	}
-	for _, want := range []string{"kigumi_http_requests_total", "kigumi_plugin_up", "workflows_tracing_spans_exported_total"} {
+	for _, want := range []string{"kigumi_http_requests_total", "kigumi_plugin_up", "tracing_spans_exported_total"} {
 		if !slices.ContainsFunc(sent.Names, func(n string) bool { return n == want || n == strings.TrimSuffix(want, "_total") }) {
 			failures = append(failures, fmt.Sprintf("otlp: %d metrics sends, the latest without %s", sent.Sends, want))
 		}
@@ -2024,9 +2024,22 @@ func metrics(anon *user) {
 		`kigumi_plugin_resident_memory_bytes{plugin="catalog"}`,
 		`kigumi_auth_signins_total{provider="auth-basic",result="success"}`,
 		"kigumi_sessions_active ",
+		// The SDK's own, the same in every plugin.
+		`informer_watching{informer="catalog",plugin="permission-rbac"} 1`,
+		`informer_lists_total{informer="catalog",plugin="docs",reason="start",result="success"} `,
+		`tracing_spans_exported_total{plugin="workflows"} `,
 	} {
 		if !strings.Contains(text, want) {
 			failures = append(failures, "metrics: no "+want)
+		}
+	}
+	// Calls a plugin made, to core and to Dagu.
+	for _, want := range []string{
+		`(?m)^http_client_request_duration_seconds_count\{[^}]*http_response_status_code="200",plugin="workflows",server_address="127\.0\.0\.1",server_port="8080"\} [1-9]`,
+		`(?m)^http_client_request_duration_seconds_count\{[^}]*plugin="workflow-dagu",[^}]*\} [1-9]`,
+	} {
+		if !regexp.MustCompile(want).MatchString(text) {
+			failures = append(failures, "metrics: nothing matches "+want)
 		}
 	}
 }

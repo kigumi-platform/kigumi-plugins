@@ -58,6 +58,9 @@ func (r Received) Context(ctx context.Context) context.Context {
 
 // InformerOptions say what an Informer watches and what it calls.
 type InformerOptions struct {
+	// Name names the informer in its metrics (informer_*), such as
+	// catalog; default events.
+	Name string
 	// Types are event types or prefixes ending in .*, within the
 	// manifest's events.subscribes; empty is every type it subscribes to.
 	Types []string
@@ -120,6 +123,10 @@ func NewInformer(core, token string, opts InformerOptions) *Informer {
 	if i.opts.Resync == 0 {
 		i.opts.Resync = DefaultResync
 	}
+	if i.opts.Name == "" {
+		i.opts.Name = "events"
+	}
+	informerWatching.WithLabelValues(i.opts.Name).Set(0)
 	return i
 }
 
@@ -170,12 +177,12 @@ func (i *Informer) Run(ctx context.Context) {
 		}
 		backoff = min(backoff*2, i.retryMax)
 	}
-	needList, gones := true, 0
+	needList, gones, reason := true, 0, "start"
 	for ctx.Err() == nil {
 		if needList {
 			rv, err := i.head(ctx)
 			if err == nil {
-				err = i.list(ctx)
+				err = i.list(ctx, reason)
 			}
 			if err != nil {
 				if ctx.Err() == nil {
@@ -199,7 +206,7 @@ func (i *Informer) Run(ctx context.Context) {
 			return
 		case errors.Is(err, errGone):
 			i.log.Info("the watch's resource version is gone; listing again")
-			needList = true
+			needList, reason = true, "gone"
 			if gones++; gones > 1 {
 				wait()
 			}
@@ -253,7 +260,7 @@ func (i *Informer) resync(ctx context.Context, reset <-chan struct{}) {
 		case <-reset:
 		case <-t.C:
 			if i.HasSynced() {
-				if err := i.list(ctx); err != nil && ctx.Err() == nil {
+				if err := i.list(ctx, "resync"); err != nil && ctx.Err() == nil {
 					i.log.Warn("cannot resync; the watch goes on", "err", err)
 				}
 			}
@@ -262,8 +269,20 @@ func (i *Informer) resync(ctx context.Context, reset <-chan struct{}) {
 	}
 }
 
-// list calls List, one at a time, answering a panic as an error.
-func (i *Informer) list(ctx context.Context) (err error) {
+// list calls List, one at a time, answering a panic as an error, and
+// counts it under reason.
+func (i *Informer) list(ctx context.Context, reason string) (err error) {
+	defer func() {
+		result := "success"
+		if err != nil {
+			result = "error"
+		} else {
+			informerSynced.WithLabelValues(i.opts.Name).SetToCurrentTime()
+		}
+		if ctx.Err() == nil {
+			informerLists.WithLabelValues(i.opts.Name, reason, result).Inc()
+		}
+	}()
 	if i.opts.List == nil {
 		return nil
 	}
@@ -338,7 +357,11 @@ func (i *Informer) watch(ctx context.Context, rv string) error {
 	}
 	i.forbidden = false
 	i.live.Store(true)
-	defer i.live.Store(false)
+	informerWatching.WithLabelValues(i.opts.Name).Set(1)
+	defer func() {
+		i.live.Store(false)
+		informerWatching.WithLabelValues(i.opts.Name).Set(0)
+	}()
 	sc := bufio.NewScanner(resp.Body)
 	sc.Buffer(make([]byte, 64<<10), maxLine)
 	var id, event string
@@ -420,5 +443,6 @@ func (i *Informer) deliver(ev Received) {
 			i.log.Error("OnEvent panicked", "type", ev.Type, "subject", ev.Subject, "panic", r)
 		}
 	}()
+	informerEvents.WithLabelValues(i.opts.Name).Inc()
 	i.opts.OnEvent(ev)
 }

@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus/testutil"
 	"go.opentelemetry.io/otel/attribute"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
@@ -33,8 +34,7 @@ const (
 // plugin's span; a reconcile is a span of its own.
 func TestSpans(t *testing.T) {
 	exp := tracetest.NewInMemoryExporter()
-	reg := metrics.New("demo")
-	shutdown, err := Setup(context.Background(), Options{Version: "1.2.3", Metrics: reg, Exporter: keeping{exp}})
+	shutdown, err := Setup(context.Background(), Options{Version: "1.2.3", Exporter: keeping{exp}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -174,15 +174,16 @@ func TestDisabled(t *testing.T) {
 
 // TestExportCounted: spans sent and dropped are counted.
 func TestExportCounted(t *testing.T) {
-	reg := metrics.New("demo")
-	e := &countingExporter{SpanExporter: failing{}}
-	e.exported = reg.Counter("tracing_spans_exported_total", "x").WithLabelValues()
-	e.failed = reg.Counter("tracing_spans_failed_total", "x").WithLabelValues()
+	before := testutil.ToFloat64(spansFailed)
+	e := &countingExporter{SpanExporter: failing{}, exported: spansExported, failed: spansFailed}
 	e.ExportSpans(context.Background(), make([]sdktrace.ReadOnlySpan, 3))
+	if n := testutil.ToFloat64(spansFailed) - before; n != 3 {
+		t.Errorf("failed %v", n)
+	}
 	rec := httptest.NewRecorder()
-	reg.Handler().ServeHTTP(rec, httptest.NewRequest("GET", "/", nil))
-	if !strings.Contains(rec.Body.String(), "demo_tracing_spans_failed_total 3") {
-		t.Errorf("%s", rec.Body)
+	metrics.Handler().ServeHTTP(rec, httptest.NewRequest("GET", "/", nil))
+	if !strings.Contains(rec.Body.String(), "tracing_spans_failed_total ") {
+		t.Errorf("the SDK's metrics do not serve the counters:\n%s", rec.Body)
 	}
 }
 
@@ -193,7 +194,9 @@ func (keeping) Shutdown(context.Context) error { return nil }
 
 type failing struct{ sdktrace.SpanExporter }
 
-func (failing) ExportSpans(context.Context, []sdktrace.ReadOnlySpan) error { return io.ErrUnexpectedEOF }
+func (failing) ExportSpans(context.Context, []sdktrace.ReadOnlySpan) error {
+	return io.ErrUnexpectedEOF
+}
 
 func attr(s tracetest.SpanStub, key string) string {
 	for _, a := range s.Attributes {

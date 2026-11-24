@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"regexp"
 	"sync/atomic"
+	"time"
 )
 
 // maxRequestID bounds the request id kept from X-Request-Id.
@@ -112,12 +113,16 @@ func Transport(base http.RoundTripper) http.RoundTripper {
 type propagator struct{ base http.RoundTripper }
 
 func (p *propagator) RoundTrip(r *http.Request) (*http.Response, error) {
+	start := time.Now()
 	s := currentSpans()
 	if s == nil {
-		return p.send(r)
+		resp, err := p.send(r)
+		observe(r, start, resp, err)
+		return resp, err
 	}
 	ctx, end := s.Client(r.Context(), r)
 	resp, err := p.send(r.Clone(ctx))
+	observe(r, start, resp, err)
 	switch {
 	case err != nil:
 		end(0, err)

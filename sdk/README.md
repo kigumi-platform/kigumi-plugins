@@ -106,11 +106,10 @@ spans: it sends the traceparent only to core. Without an endpoint, or with
 `OTEL_SDK_DISABLED=true` or `OTEL_TRACES_EXPORTER=none`, `Setup` does
 nothing and the traceparent core sent passes on as before.
 
-With `Metrics`, it counts `<plugin>_tracing_spans_exported_total` and
-`<plugin>_tracing_spans_failed_total`, registered also while tracing is off
-(at 0), so an alert on failures holds either way: list them in the README,
-and have the metrics tie test call `Setup` on the registry with tracing off
-(`Getenv: func(string) string { return "" }`).
+It counts the spans it sends and drops in `tracing_spans_exported_total` and
+`tracing_spans_failed_total`, among [the SDK's metrics](#the-sdks-metrics),
+served also while tracing is off (at 0), so an alert on failures holds
+either way.
 
 ## `events`
 
@@ -225,6 +224,29 @@ func TestMetricsDocumented(t *testing.T) {
 	}
 }
 ```
+
+### The SDK's metrics
+
+The SDK's own packages keep metrics of their own, which every `Handler` serves with the plugin's, and `metrics.Handler()` serves alone, for a plugin with none of its own (`GET /_kigumi/metrics` and `metrics: true` all the same). They are named the same in every plugin, with no prefix, as Kubernetes' and OpenTelemetry's are, so one query covers every plugin by core's `plugin` label, and the dashboards made for those names read them. A plugin's README does not list them: this table does, and a test fails when the SDK serves a metric it does not list.
+
+| Metric | Type | Labels | What |
+|---|---|---|---|
+| `http_client_request_duration_seconds` | histogram | `http_request_method`, `server_address`, `server_port`, `http_response_status_code`, `error_type` | Each call made through `logs.Transport`, to core or anything else (an engine, an IdP, a webhook), timed to its response's headers: OpenTelemetry's `http.client.request.duration`. `error_type` is the status code of an answer of 400 and up, or `timeout`, `canceled`, `dns`, `connection` or `_OTHER` for a call that got none |
+| `informer_lists_total` | counter | `informer`, `reason` (`start`, `gone`, `resync`), `result` (`success`, `error`) | Lists of the owner's state: the first, after the watch's version left core's window, and each resync |
+| `informer_events_total` | counter | `informer` | Events heard on the watch and handed on |
+| `informer_watching` | gauge | `informer` | 1 while the watch stream is open |
+| `informer_last_sync_timestamp_seconds` | gauge | `informer` | When the informer last listed, as Unix seconds: how stale its cache can be |
+| `controller_reconcile_total` | counter | `controller`, `result` (`success`, `requeue`, `error`) | Reconciles; `error` includes panics |
+| `controller_reconcile_panics_total` | counter | `controller` | Reconciles that panicked |
+| `controller_reconcile_duration_seconds` | histogram | `controller` | How long a reconcile takes |
+| `workqueue_depth` | gauge | `name` | Keys waiting now, not those due later |
+| `workqueue_adds_total` | counter | `name` | Keys queued |
+| `workqueue_retries_total` | counter | `name` | Keys queued again, with backoff, after a failure |
+| `workqueue_queue_duration_seconds` | histogram | `name` | How long a key waits before a worker takes it |
+| `tracing_spans_exported_total` | counter | | Spans sent to the collector |
+| `tracing_spans_failed_total` | counter | | Spans the collector did not take, and so lost |
+
+An informer is named by `InformerOptions.Name` (`catalog` for `catalog.Watcher`'s), a controller and its queue by the name given to `controller.New`. Labels stay bounded: a server's address, never a URL's path.
 
 ## `editurl`
 

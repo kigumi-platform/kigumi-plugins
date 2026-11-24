@@ -12,6 +12,14 @@
 // keeps its names, and core's plugin label tells them apart. Keep labels
 // bounded, such as a reason, never a user, an entity or a run. List every
 // metric in the plugin's README and tie it with Undocumented in a test.
+//
+// The SDK's own packages keep metrics of their own: the
+// controller's (controller_*, workqueue_*), the informer's (informer_*),
+// the HTTP client's (http_client_*) and tracing's (tracing_*). They are
+// named the same in every plugin, with no prefix, so one query covers every
+// plugin by core's plugin label, and they are listed once, in the SDK's
+// README. Every Handler serves them; a plugin with no metrics of its own
+// serves Handler.
 package metrics
 
 import (
@@ -108,12 +116,59 @@ func (r *Registry) Names() []string {
 	return slices.Sorted(slices.Values(r.names))
 }
 
-// Handler serves the metrics in the Prometheus text format, for GET
-// /_kigumi/metrics. Core reads it at most 2 seconds, so the metrics hold
-// what is counted already, never what has to be worked out then.
+// Handler serves the metrics in the Prometheus text format, the SDK's
+// with them, for GET /_kigumi/metrics. Core reads it at most 2 seconds, so
+// the metrics hold what is counted already, never what has to be worked
+// out then.
 func (r *Registry) Handler() http.Handler {
-	return promhttp.HandlerFor(r.reg, promhttp.HandlerOpts{})
+	return promhttp.HandlerFor(prometheus.Gatherers{r.reg, sdk}, promhttp.HandlerOpts{})
 }
+
+// sdk holds the SDK's own metrics.
+var sdk = prometheus.NewRegistry()
+
+// SDKNames are the names of the SDK's metrics, sorted, for the SDK's
+// README test.
+func SDKNames() []string {
+	ch := make(chan *prometheus.Desc)
+	go func() {
+		collectors.Lock()
+		for _, c := range collectors.list {
+			c.Describe(ch)
+		}
+		collectors.Unlock()
+		close(ch)
+	}()
+	var names []string
+	for d := range ch {
+		if m := descName.FindStringSubmatch(d.String()); m != nil {
+			names = append(names, m[1])
+		}
+	}
+	slices.Sort(names)
+	return slices.Compact(names)
+}
+
+var descName = regexp.MustCompile(`fqName: "([^"]+)"`)
+
+// collectors are what MustRegisterSDK registered, for SDKNames.
+var collectors struct {
+	sync.Mutex
+	list []prometheus.Collector
+}
+
+// MustRegisterSDK registers cs among the SDK's metrics, for the SDK's own
+// packages.
+func MustRegisterSDK(cs ...prometheus.Collector) {
+	sdk.MustRegister(cs...)
+	collectors.Lock()
+	collectors.list = append(collectors.list, cs...)
+	collectors.Unlock()
+}
+
+// Handler serves the SDK's metrics alone, for a plugin with none of its
+// own.
+func Handler() http.Handler { return promhttp.HandlerFor(sdk, promhttp.HandlerOpts{}) }
 
 // rowRE is a row of a README's metrics table.
 var rowRE = regexp.MustCompile("(?m)^\\| `([a-z][a-z0-9_]*)` \\|")

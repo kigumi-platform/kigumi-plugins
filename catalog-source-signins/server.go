@@ -18,6 +18,7 @@ import (
 	"sync"
 	"time"
 
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/metrics"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/route"
 )
 
@@ -91,6 +92,7 @@ func newServer(token, dataDir string, now func() time.Time) (*server, error) {
 	s.api = http.NewServeMux()
 	s.api.HandleFunc("GET /_kigumi/manifest", s.handleManifest)
 	s.api.HandleFunc("GET /_kigumi/health", s.handleHealth)
+	s.api.Handle("GET /_kigumi/metrics", metrics.Handler())
 	s.api.HandleFunc("PUT /_kigumi/config", s.handleConfig)
 	s.api.HandleFunc("GET "+documentsPath, s.handleDocuments)
 	s.api.HandleFunc("POST "+signinsPath, s.handleSignin)
@@ -417,6 +419,7 @@ func (s *server) handleManifest(w http.ResponseWriter, r *http.Request) {
 func (s *server) manifest() map[string]any {
 	return map[string]any{
 		"apiVersion":  "kigumi/v1",
+		"metrics":     true,
 		"name":        s.name,
 		"version":     pluginVersion,
 		"description": "Catalog source: a User entity for each user who signs in, and a Group for each of their groups",

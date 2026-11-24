@@ -64,7 +64,7 @@ type Controller struct {
 // New makes a Controller named name, for its logs.
 func New(name string, reconcile Reconciler, opts Options) *Controller {
 	c := &Controller{name: name, reconcile: reconcile, workers: max(opts.Workers, 1), log: opts.Log,
-		q: NewQueue(QueueOptions{BaseBackoff: opts.BaseBackoff, MaxBackoff: opts.MaxBackoff})}
+		q: NewQueue(QueueOptions{BaseBackoff: opts.BaseBackoff, MaxBackoff: opts.MaxBackoff, Name: name})}
 	if c.log == nil {
 		c.log = slog.Default()
 	}
@@ -126,8 +126,21 @@ func (c *Controller) handle(ctx context.Context, key string) {
 	// A span of its own when the plugin traces: in the event's trace when
 	// it came with one, else a trace of its own.
 	sctx, end := logs.Internal(logs.WithTraceParent(ctx, tp), "reconcile "+c.name, map[string]string{"kigumi.controller": c.name, "kigumi.key": key})
+	start := time.Now()
 	res, err, panicked := c.call(sctx, key)
 	end(err)
+	reconcileTime.WithLabelValues(c.name).Observe(time.Since(start).Seconds())
+	switch {
+	case err != nil:
+		reconciles.WithLabelValues(c.name, "error").Inc()
+		if panicked {
+			reconcilePanics.WithLabelValues(c.name).Inc()
+		}
+	case res.RequeueAfter > 0:
+		reconciles.WithLabelValues(c.name, "requeue").Inc()
+	default:
+		reconciles.WithLabelValues(c.name, "success").Inc()
+	}
 	c.mu.Lock()
 	if err == nil && c.traces[key] == tp {
 		delete(c.traces, key)
