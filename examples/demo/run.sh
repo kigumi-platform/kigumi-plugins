@@ -274,9 +274,11 @@ key() { # key <file> <name> <role>: 0 when it made a new key
 }
 if key data/dagu-actions-token kigumi-demo-actions developer; then
 	for dag in dagu/*.yaml; do
-		[ "$dag" != dagu/create-service.yaml ] || continue # needs its form filled in
+		# One with a required parameter and no default, such as create-service,
+		# needs its form filled in: Dagu refuses it, and it is left for people.
 		curl -fsS -o /dev/null -H "Authorization: Bearer $jwt" -H 'Content-Type: application/json' -d '{}' \
-			"$dagu/dags/$(basename "$dag" .yaml)/start"
+			"$dagu/dags/$(basename "$dag" .yaml)/start" 2>/dev/null ||
+			echo "not started: $(basename "$dag" .yaml), which needs its form filled in"
 	done
 fi
 
