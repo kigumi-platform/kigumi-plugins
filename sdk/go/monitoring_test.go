@@ -28,9 +28,10 @@ func TestMonitoringReadsPlugins(t *testing.T) {
 		t.Fatal(err)
 	}
 	var reads []struct {
-		Metric string   `json:"metric"`
-		Labels []string `json:"labels"`
-		Where  []string `json:"where"`
+		Metric   string   `json:"metric"`
+		Labels   []string `json:"labels"`
+		External string   `json:"external"`
+		Where    []string `json:"where"`
 	}
 	if err := json.Unmarshal(b, &reads); err != nil {
 		t.Fatal(err)
@@ -57,8 +58,8 @@ func TestMonitoringReadsPlugins(t *testing.T) {
 	}
 	for _, r := range reads {
 		n := r.Metric
-		if strings.HasPrefix(n, "kigumi_") || strings.HasPrefix(n, "process_") || n == "ALERTS" {
-			continue // core's, its process's and Prometheus's own
+		if strings.HasPrefix(n, "kigumi_") || strings.HasPrefix(n, "process_") || n == "ALERTS" || r.External != "" {
+			continue // core's, its process's, Prometheus's own, and the platform's, such as cAdvisor's
 		}
 		base, extra := n, []string{"plugin", "job", "instance"}
 		if m := regexp.MustCompile(`^(.+)_(bucket|count|sum)$`).FindStringSubmatch(n); m != nil {

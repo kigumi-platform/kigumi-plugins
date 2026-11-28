@@ -2109,9 +2109,10 @@ func monitoringReads(text string) []string {
 		return []string{"monitoring: " + err.Error()}
 	}
 	var reads []struct {
-		Metric string   `json:"metric"`
-		Labels []string `json:"labels"`
-		Where  []string `json:"where"`
+		Metric   string   `json:"metric"`
+		Labels   []string `json:"labels"`
+		External string   `json:"external"`
+		Where    []string `json:"where"`
 	}
 	if err := json.Unmarshal(b, &reads); err != nil {
 		return []string{"monitoring: reads.json: " + err.Error()}
@@ -2140,8 +2141,8 @@ func monitoringReads(text string) []string {
 	}
 	var failures []string
 	for _, r := range reads {
-		if _, ok := absent[r.Metric]; ok {
-			continue
+		if _, ok := absent[r.Metric]; ok || r.External != "" {
+			continue // or the platform's, such as cAdvisor's, which the demo has none of
 		}
 		ss, ok := series[r.Metric]
 		if !ok {

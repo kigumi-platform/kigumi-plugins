@@ -2,7 +2,7 @@
 # With no plugin directories, each target does nothing and succeeds.
 PLUGINS := $(patsubst %/Makefile,%,$(wildcard */Makefile))
 
-.PHONY: build test smoke demo
+.PHONY: build test smoke demo monitoring monitoring-stop
 
 build test:
 	@for p in $(PLUGINS); do \
@@ -22,3 +22,12 @@ demo:
 # free. See examples/demo/smoke.sh.
 smoke:
 	examples/demo/smoke.sh
+
+# Starts Prometheus, with kigumi's alert and SLO rules, and Grafana, with
+# kigumi's dashboard, for the demo: podman or docker, Linux only, on
+# 127.0.0.1:9090 and 127.0.0.1:3000. See examples/demo/monitoring.sh.
+monitoring:
+	examples/demo/monitoring.sh
+
+monitoring-stop:
+	examples/demo/monitoring.sh stop
