@@ -134,6 +134,25 @@ func (c *config) admits(f *folder, rel string) bool {
 	return false
 }
 
+// excludesAll reports whether an exclude pattern such as "data/**" or
+// "**/node_modules/**" excludes every path under the folder rel in f, so a
+// tree need not walk it: a large one excluded, such as a build's output,
+// otherwise costs each tree a walk of all of it.
+func (c *config) excludesAll(f *folder, rel string) bool {
+	full := rel
+	if f.sub != "" {
+		full = f.sub + "/" + rel
+	}
+	for _, pat := range slices.Concat(c.Exclude, f.root.Exclude) {
+		// pat is <prefix>/** and its prefix matches the folder or one it
+		// is in, so it matches whatever is under the folder too.
+		if (pat == "**" || strings.HasSuffix(pat, "/**")) && matchGlob(pat, full) {
+			return true
+		}
+	}
+	return false
+}
+
 // editURL is where f's files are edited, as the contract's pattern: {path}
 // relative to f. Empty when its root has no editUrl.
 func (f *folder) editURL() string {
@@ -176,11 +195,14 @@ func (c *config) tree(f *folder) (files []file, revision string, truncated bool,
 			}
 			return nil
 		}
-		if d.IsDir() {
-			return nil
-		}
 		rel, _ := filepath.Rel(f.dir, p)
 		rel = filepath.ToSlash(rel)
+		if d.IsDir() {
+			if c.excludesAll(f, rel) {
+				return fs.SkipDir
+			}
+			return nil
+		}
 		if !c.admits(f, rel) {
 			return nil
 		}

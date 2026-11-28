@@ -247,6 +247,32 @@ func TestExclude(t *testing.T) {
 	}
 }
 
+// TestExcludesAll: a tree skips a folder only when an exclude pattern
+// covers everything under it.
+func TestExcludesAll(t *testing.T) {
+	c := &config{Exclude: []string{"**/node_modules/**", "examples/*/data/**", "docs/*.md"}}
+	f := &folder{root: &root{}}
+	for rel, want := range map[string]bool{
+		"node_modules":         true,
+		"web/app/node_modules": true,
+		"examples/demo/data":   true,
+		"examples/demo/data/x": true,
+		"examples/demo":        false,
+		"examples/demo/data2":  false,
+		"node_modules_not":     false,
+		"docs":                 false, // docs/*.md leaves docs/img/a.png
+	} {
+		if got := c.excludesAll(f, rel); got != want {
+			t.Errorf("%s: %v, want %v", rel, got, want)
+		}
+	}
+	// A root's pattern counts too, from the root, for a folder within it.
+	sub := &folder{sub: "payments", root: &root{Exclude: []string{"payments/drafts/**"}}}
+	if !(&config{}).excludesAll(sub, "drafts") || (&config{}).excludesAll(sub, "notes") {
+		t.Error("a root's exclude, from a folder within it")
+	}
+}
+
 func TestSources(t *testing.T) {
 	s, _ := setup(t, "")
 	for _, tc := range []struct {
