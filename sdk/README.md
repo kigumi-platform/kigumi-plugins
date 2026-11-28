@@ -161,7 +161,7 @@ A controller reconciles by key, as Kubernetes' controllers do: the `Reconciler` 
 
 ## `health`
 
-Core polls `/_kigumi/health` every 2 seconds: `200` is ready for traffic, any other answer alive but not ready, and no answer at all for three polls a hung plugin it restarts. `health.Conditions` answers it with the plugin's conditions, which admins see on core's status page and in `kigumi status`:
+Core polls `/_kigumi/health` every 2 seconds: `200` is ready for traffic, any other answer alive but not ready, and no answer at all for three polls a hung plugin it restarts. `health.Conditions` answers it with the plugin's conditions, which admins see on core's status page and in `kigumi plugins status`:
 
 ```go
 // in newServer: only these gate traffic; others are for admins.
