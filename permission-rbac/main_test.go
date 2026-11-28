@@ -23,8 +23,9 @@ func TestRealMainArgs(t *testing.T) {
 		{"help", []string{"-h"}, nil, 0},
 		{"unknown flag", []string{"-nope"}, nil, 2},
 		{"extra arg", []string{"x"}, nil, 2},
-		{"no token", nil, map[string]string{"KIGUMI_CORE": "http://c"}, 1},
-		{"no core", nil, map[string]string{"KIGUMI_TOKEN": "t"}, 1},
+		{"no token", []string{"-listen", "127.0.0.1:0"}, map[string]string{"KIGUMI_CORE": "http://c"}, 1},
+		{"no address", nil, map[string]string{"KIGUMI_TOKEN": "t", "KIGUMI_CORE": "http://c"}, 2},
+		{"no core", []string{"-listen", "127.0.0.1:0"}, map[string]string{"KIGUMI_TOKEN": "t"}, 1},
 	}
 	for _, tc := range cases {
 		var out, errb strings.Builder

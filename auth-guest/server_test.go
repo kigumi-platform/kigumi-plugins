@@ -337,7 +337,7 @@ func TestHelpAndToken(t *testing.T) {
 	if code := realMain([]string{"-h"}, func(string) string { return "" }, &out, &errb); code != 0 || !strings.Contains(out.String(), "usage:") {
 		t.Fatalf("help: %d %q", code, out.String())
 	}
-	if code := realMain(nil, func(string) string { return "" }, &out, &errb); code != 1 || !strings.Contains(errb.String(), "KIGUMI_TOKEN") {
+	if code := realMain([]string{"-listen", "127.0.0.1:0"}, func(string) string { return "" }, &out, &errb); code != 1 || !strings.Contains(errb.String(), "KIGUMI_TOKEN") {
 		t.Fatalf("no token: %d %q", code, errb.String())
 	}
 	if code := realMain([]string{"extra"}, func(string) string { return "" }, &out, &errb); code != 2 {

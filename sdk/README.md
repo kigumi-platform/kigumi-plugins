@@ -5,7 +5,7 @@ optional: the plugin protocol is plain HTTP, and every SDK only wraps it.
 
 | Directory | Module | Packages |
 |---|---|---|
-| [`go/`](go) | `kigumi.sadman.xyz/kigumi-plugins/sdk/go` | `authz`: ask `permission.v1` whether the user may do something, batched and fail-closed; no provider means permissions are off. `logs`: log the way core reads it. `tracing`: send the plugin's own spans, of the requests it serves, the calls it makes and its reconciles, to the collector core sends its spans to, in core's traces. `editurl`: edit link patterns for sources. `entitymatch`: the entity selector of `kigumi/spec/catalog` (selector.yml), as a type: match, check and read it from a query string. `entitytemplate`: field templates such as `{namespace}/{name}` or `{name|slug}`, filled in from an entity. `catalog`: list catalog.v1 entities and cache them, knowing whether the catalog had read every source, hear their changes at once (`Watcher`), and read one for a permission check about a person. `identity`: check the X-Kigumi-Identity token of a request made for a person. `celx`: the CEL functions kigumi's expressions share, `ref` and `tier`. `glob`: the patterns kigumi's selectors take, `*` for any run of characters. `picker`: write a `picker.v1` provider: the types of its answers, its limits, the reading of its requests and its error answers, tied to the contract. `workflowfields`: a Workflow's entity fields, read and resolved as workflow.v1 says, for workflow engines. `workflowruns`: what workflow engines share when they show and act on runs: workflow.v1's statuses and actions, the permission each action needs, the context of a permission check on a run, and log pages, and the runs' metrics. `notifychannel`: the deliveries' metrics every notify-channel.v1 channel serves alike. `events`: publish events through core's event hub without blocking the change, queued, batched and retried in order, and watch them with an `Informer` that lists then watches, relisting when its version is gone and resyncing. `controller`: reconcile by key, idempotently, from a rate-limited work queue that never hands one key to two workers and backs off a failing key. `route`: name the route pattern answering each request, for core's request metrics. `health`: answer `/_kigumi/health` with Kubernetes-style conditions, ready when the ones that gate traffic are True. `metrics`: serve Prometheus metrics named after the plugin at `/_kigumi/metrics`, which core adds to its own, and tie them to the README |
+| [`go/`](go) | `kigumi.sadman.xyz/kigumi-plugins/sdk/go` | `authz`: ask `permission.v1` whether the user may do something, batched and fail-closed; no provider means permissions are off. `logs`: log the way core reads it. `tracing`: send the plugin's own spans, of the requests it serves, the calls it makes and its reconciles, to the collector core sends its spans to, in core's traces. `editurl`: edit link patterns for sources. `entitymatch`: the entity selector of `kigumi/spec/catalog` (selector.yml), as a type: match, check and read it from a query string. `entitytemplate`: field templates such as `{namespace}/{name}` or `{name|slug}`, filled in from an entity. `catalog`: list catalog.v1 entities and cache them, knowing whether the catalog had read every source, hear their changes at once (`Watcher`), and read one for a permission check about a person. `identity`: check the X-Kigumi-Identity token of a request made for a person. `celx`: the CEL functions kigumi's expressions share, `ref` and `tier`. `glob`: the patterns kigumi's selectors take, `*` for any run of characters. `picker`: write a `picker.v1` provider: the types of its answers, its limits, the reading of its requests and its error answers, tied to the contract. `workflowfields`: a Workflow's entity fields, read and resolved as workflow.v1 says, for workflow engines. `workflowruns`: what workflow engines share when they show and act on runs: workflow.v1's statuses and actions, the permission each action needs, the context of a permission check on a run, and log pages, and the runs' metrics. `notifychannel`: the deliveries' metrics every notify-channel.v1 channel serves alike. `events`: publish events through core's event hub without blocking the change, queued, batched and retried in order, and watch them with an `Informer` that lists then watches, relisting when its version is gone and resyncing. `controller`: reconcile by key, idempotently, from a rate-limited work queue that never hands one key to two workers and backs off a failing key. `route`: name the route pattern answering each request, for core's request metrics. `listener`: serve on the address core or the deployment gives, never one fixed in code. `health`: answer `/_kigumi/health` with Kubernetes-style conditions, ready when the ones that gate traffic are True. `metrics`: serve Prometheus metrics named after the plugin at `/_kigumi/metrics`, which core adds to its own, and tie them to the README |
 
 The plugins in this repository use the Go SDK through a `replace` directive in
 their `go.mod`:
@@ -177,6 +177,25 @@ s.health.Set("SourcesListed", false, "WaitingForSources", "Waiting for catalog s
 ```
 
 `Set` keeps a condition's `lastTransitionTime` until its status changes, and panics on a type or reason that is not CamelCase, or a 17th condition, since core would drop it. Without `ReadyWhen`, any False condition makes the answer 503. A 503's `status` is the message of the first False condition. The zero value is ready to use and safe for concurrent use. Answer quickly and without the locks your work holds: an answer that never comes is a hang.
+
+## `listener`
+
+A plugin never picks its own address: one fixed in its code is one another plugin may have fixed too. Core gives a managed plugin a unix socket of its own, in a folder only core and its plugins read, as `KIGUMI_LISTEN=unix:<path>`; whoever runs a plugin on its own gives it `-listen`, such as `127.0.0.1:8081`, or `127.0.0.1:0` for any free port, or sets `KIGUMI_LISTEN` themselves.
+
+```go
+listen := flags.String("listen", "", "address to serve on when run on its own; core gives a managed plugin a socket of its own")
+// ...
+addr, err := listener.Address(*listen, getenv) // KIGUMI_LISTEN wins; an error when neither is set
+if err != nil {
+	fmt.Fprintf(stderr, "myplugin: %v\n", err)
+	return 2
+}
+ln, cleanup, err := listener.Open(addr) // a socket readable by its owner only, or TCP
+defer cleanup()
+slog.Info("listening", "addr", ln.Addr().String()) // the port chosen for :0
+```
+
+The SDK's tests fail a plugin here whose `-listen` has a default or that opens its own listener.
 
 ## `route`
 

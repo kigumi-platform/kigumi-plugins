@@ -133,7 +133,7 @@ func TestRealMainErrors(t *testing.T) {
 		t.Errorf("extra arg: %d", code)
 	}
 	errb.Reset()
-	if code := realMain(nil, env(nil), &out, &errb); code != 1 || !strings.Contains(errb.String(), "KIGUMI_TOKEN") {
+	if code := realMain([]string{"-listen", "127.0.0.1:0"}, env(nil), &out, &errb); code != 1 || !strings.Contains(errb.String(), "KIGUMI_TOKEN") {
 		t.Errorf("no token: %d %q", code, errb.String())
 	}
 }

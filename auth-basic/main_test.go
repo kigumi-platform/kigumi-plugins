@@ -121,7 +121,7 @@ func TestBuiltBinaryEndToEnd(t *testing.T) {
 
 func TestServerRequiresToken(t *testing.T) {
 	var out, errb strings.Builder
-	code := realMain([]string{"--data-dir", t.TempDir()}, func(string) string { return "" }, strings.NewReader(""), &out, &errb)
+	code := realMain([]string{"--data-dir", t.TempDir(), "-listen", "127.0.0.1:0"}, func(string) string { return "" }, strings.NewReader(""), &out, &errb)
 	if code == 0 || !strings.Contains(errb.String(), "KIGUMI_TOKEN") {
 		t.Fatalf("%d %q", code, errb.String())
 	}
@@ -135,7 +135,7 @@ func TestServerRequiresDataDir(t *testing.T) {
 		}
 		return ""
 	}
-	code := realMain(nil, env, strings.NewReader(""), &out, &errb)
+	code := realMain([]string{"-listen", "127.0.0.1:0"}, env, strings.NewReader(""), &out, &errb)
 	if code == 0 || !strings.Contains(errb.String(), "data") {
 		t.Fatalf("%d %q", code, errb.String())
 	}

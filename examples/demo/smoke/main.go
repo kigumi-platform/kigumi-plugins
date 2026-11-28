@@ -65,6 +65,7 @@ func main() {
 	entityEvents(alice)
 	entityStatus(alice)
 	selfHealing(alice, bob)
+	restartPlugin(alice, bob)
 	liveWorkflows(alice)
 	runGate(alice, bob)
 	pluginMetrics()
@@ -784,10 +785,11 @@ func breakGlass(alice, bob *user) {
 
 // pluginStatus is a plugin's line in core's /_kigumi/status.
 type pluginStatus struct {
-	Name, Status     string
-	Restarts         int
-	LivenessRestarts int
-	Breaker          struct{ State string }
+	Name, Status      string
+	Restarts          int
+	LivenessRestarts  int
+	LastRestartReason string
+	Breaker           struct{ State string }
 }
 
 func statusOf(u *user, name string) (pluginStatus, bool) {
@@ -801,6 +803,36 @@ func statusOf(u *user, name string) (pluginStatus, bool) {
 		}
 	}
 	return pluginStatus{}, false
+}
+
+// restartPlugin checks that an admin restarts a plugin core runs, as after
+// rebuilding it: it is ready again with its restart counted as Requested,
+// at once rather than after a crash's backoff; bob, without
+// core.plugins.restart, may not.
+func restartPlugin(alice, bob *user) {
+	const name = "api-docs"
+	path := "/_kigumi/plugins/" + name + "/restart"
+	bob.do(http.MethodPost, path, "", nil, http.StatusForbidden)
+	before, ok := statusOf(alice, name)
+	if !ok {
+		fail(alice, http.MethodGet, "/_kigumi/status", "no "+name)
+		return
+	}
+	start := time.Now()
+	alice.do(http.MethodPost, path, "", nil, http.StatusAccepted)
+	for {
+		if p, ok := statusOf(alice, name); ok && p.Restarts > before.Restarts && p.Status == "ready" {
+			if p.LastRestartReason != "Requested" {
+				fail(alice, http.MethodGet, "/_kigumi/status", name+"'s restart counted as "+p.LastRestartReason)
+			}
+			break
+		}
+		if time.Since(start) > 20*time.Second {
+			fail(alice, http.MethodPost, path, name+" not ready again in 20s")
+			return
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
 }
 
 // pidOf finds the pid of the running plugin binary named name.

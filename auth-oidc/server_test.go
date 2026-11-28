@@ -178,10 +178,10 @@ func TestHelpAndRequirements(t *testing.T) {
 	if code := realMain([]string{"-h"}, env(nil), &out, &errb); code != 0 || !strings.Contains(out.String(), "KIGUMI_BASE_URL") {
 		t.Fatalf("help: %d %q", code, out.String())
 	}
-	if code := realMain(nil, env(nil), &out, &errb); code != 1 || !strings.Contains(errb.String(), "KIGUMI_TOKEN") {
+	if code := realMain([]string{"-listen", "127.0.0.1:0"}, env(nil), &out, &errb); code != 1 || !strings.Contains(errb.String(), "KIGUMI_TOKEN") {
 		t.Fatalf("no token: %d %q", code, errb.String())
 	}
-	if code := realMain(nil, env(map[string]string{"KIGUMI_TOKEN": "x"}), &out, &errb); code != 1 || !strings.Contains(errb.String(), "data directory") {
+	if code := realMain([]string{"-listen", "127.0.0.1:0"}, env(map[string]string{"KIGUMI_TOKEN": "x"}), &out, &errb); code != 1 || !strings.Contains(errb.String(), "data directory") {
 		t.Fatalf("no data dir: %d %q", code, errb.String())
 	}
 }

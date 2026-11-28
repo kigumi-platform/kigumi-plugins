@@ -8,9 +8,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"io/fs"
 	"log/slog"
-	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -18,6 +16,7 @@ import (
 	"syscall"
 	"time"
 
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/listener"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/logs"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/tracing"
 )
@@ -42,7 +41,7 @@ func main() {
 func realMain(args []string, getenv func(string) string, stdout, stderr io.Writer) int {
 	flags := flag.NewFlagSet("ui-shell", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
-	listenAddr := flags.String("listen", "127.0.0.1:9103", "listen address (external mode)")
+	listenAddr := flags.String("listen", "", "address to serve on when run on its own, such as 127.0.0.1:8081 or 127.0.0.1:0 for any free port; core gives a managed plugin a socket of its own")
 	printManifest := flags.Bool("manifest", false, "print the plugin manifest as JSON and exit")
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -73,9 +72,10 @@ func realMain(args []string, getenv func(string) string, stdout, stderr io.Write
 		shutdownTracing(ctx)
 	}()
 
-	addr := *listenAddr
-	if l := getenv("KIGUMI_LISTEN"); l != "" {
-		addr = l
+	addr, err := listener.Address(*listenAddr, getenv)
+	if err != nil {
+		fmt.Fprintf(stderr, "ui-shell: %v\n", err)
+		return 2
 	}
 	name := getenv("KIGUMI_PLUGIN_NAME")
 	if name == "" {
@@ -99,7 +99,7 @@ func runServer(addr, name, token, rawConfig, core string) error {
 	}
 	applyStartupConfig(s, rawConfig)
 
-	ln, cleanup, err := listen(addr)
+	ln, cleanup, err := listener.Open(addr)
 	if err != nil {
 		return err
 	}
@@ -110,7 +110,7 @@ func runServer(addr, name, token, rawConfig, core string) error {
 	defer stop()
 	errc := make(chan error, 1)
 	go func() { errc <- hs.Serve(ln) }()
-	slog.Info("listening", "addr", addr)
+	slog.Info("listening", "addr", ln.Addr().String())
 
 	select {
 	case err := <-errc:
@@ -120,28 +120,6 @@ func runServer(addr, name, token, rawConfig, core string) error {
 	shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	return hs.Shutdown(shutdown)
-}
-
-// listen opens addr: "unix:<path>" for a unix socket, otherwise a TCP address.
-func listen(addr string) (net.Listener, func(), error) {
-	path, ok := strings.CutPrefix(addr, "unix:")
-	if !ok {
-		ln, err := net.Listen("tcp", addr)
-		return ln, func() {}, err
-	}
-	// Remove a stale socket left by a crashed run, but never anything else.
-	if st, err := os.Lstat(path); err == nil && st.Mode().Type() == fs.ModeSocket {
-		os.Remove(path)
-	}
-	ln, err := net.Listen("unix", path)
-	if err != nil {
-		return nil, nil, err
-	}
-	if err := os.Chmod(path, 0o600); err != nil {
-		ln.Close()
-		return nil, nil, err
-	}
-	return ln, func() { os.Remove(path) }, nil
 }
 
 // applyStartupConfig applies KIGUMI_CONFIG. Core starts managed plugins with

@@ -3,6 +3,8 @@ package main
 import (
 	"strings"
 	"testing"
+
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/listener"
 )
 
 func TestRealMainArgs(t *testing.T) {
@@ -17,7 +19,7 @@ func TestRealMainArgs(t *testing.T) {
 		{"help", []string{"-h"}, nil, 0, "usage:", ""},
 		{"unknown flag", []string{"-nope"}, nil, 2, "", "usage:"},
 		{"extra arg", []string{"x"}, nil, 2, "", "unexpected argument"},
-		{"no token", nil, nil, 1, "", "KIGUMI_TOKEN is required"},
+		{"no token", []string{"-listen", "127.0.0.1:0"}, nil, 1, "", "KIGUMI_TOKEN is required"},
 	}
 	for _, tc := range cases {
 		var out, errb strings.Builder
@@ -32,13 +34,13 @@ func TestRealMainArgs(t *testing.T) {
 }
 
 func TestListenUnixAndTCP(t *testing.T) {
-	ln, cleanup, err := listen("127.0.0.1:0")
+	ln, cleanup, err := listener.Open("127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
 	ln.Close()
 	cleanup()
-	ln, cleanup, err = listen("unix:" + t.TempDir() + "/s.sock")
+	ln, cleanup, err = listener.Open("unix:" + t.TempDir() + "/s.sock")
 	if err != nil {
 		t.Fatal(err)
 	}
