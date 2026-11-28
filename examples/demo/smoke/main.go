@@ -2055,6 +2055,10 @@ func metrics(anon *user) {
 			failures = append(failures, "metrics: nothing matches "+want)
 		}
 	}
+	// Every plugin serves only its own names and the shared families.
+	if m := regexp.MustCompile(`(?m)^kigumi_plugin_scrape_dropped_total\{plugin="[^"]+",reason="(foreign|reserved)"\} [1-9].*$`).FindString(text); m != "" {
+		failures = append(failures, "metrics: a plugin serves names not its own: "+m)
+	}
 }
 
 // searchDocs searches the docs once search has read them all, and lists the

@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/metrics"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/route"
 )
 
@@ -130,7 +131,7 @@ func (s *server) handleManifest(w http.ResponseWriter, r *http.Request) {
 func (s *server) manifest() map[string]any {
 	return map[string]any{
 		"apiVersion":  "kigumi/v1",
-		"metrics":     true,
+		"telemetry":   map[string]any{"metrics": map[string]any{"prefix": metrics.Prefix(defaultPluginName)}},
 		"name":        s.name,
 		"version":     pluginVersion,
 		"description": "Fills in catalog entity fields their authors left out, by the DefaultRule entities the platform and teams write",

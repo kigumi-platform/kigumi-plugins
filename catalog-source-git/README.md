@@ -76,7 +76,7 @@ git never prompts. A repository that needs a missing password fails, shown as a 
 
 ## Metrics
 
-The plugin serves its metrics to core (`metrics: true`), which adds them to `/_kigumi/metrics` with `plugin="catalog-source-git"`, and [the SDK's metrics](../sdk/README.md#the-sdks-metrics) too. What the catalog makes of its answers is the catalog's `catalog_source_*`.
+The plugin serves its metrics to core (`telemetry.metrics` in its manifest), which adds them to `/_kigumi/metrics` with `plugin="catalog-source-git"`, and [the SDK's metrics](../sdk/README.md#the-sdks-metrics) too. What the catalog makes of its answers is the catalog's `catalog_source_*`.
 
 | Metric | Type | Labels | Meaning |
 |---|---|---|---|

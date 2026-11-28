@@ -352,7 +352,7 @@ func (s *server) cliPermission() string { return s.name + ".cli-tokens.create" }
 func (s *server) manifest() map[string]any {
 	return map[string]any{
 		"apiVersion":  "kigumi/v1",
-		"metrics":     true,
+		"telemetry":   map[string]any{"metrics": map[string]any{"prefix": metrics.Prefix(defaultPluginName)}},
 		"name":        s.name,
 		"version":     pluginVersion,
 		"description": "API tokens: tools call kigumi's API as the user who made the token, or pipelines as a service account, with what it may do",

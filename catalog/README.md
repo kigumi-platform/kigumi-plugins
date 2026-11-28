@@ -181,7 +181,7 @@ Without a permission plugin, everyone signed in sees everything.
 
 ## Metrics
 
-The catalog serves its metrics to core (`metrics: true`), which adds them to `/_kigumi/metrics` with `plugin="catalog"` ([operations](../../kigumi/docs/operations.md#metrics)):
+The catalog serves its metrics to core (`telemetry.metrics` in its manifest), which adds them to `/_kigumi/metrics` with `plugin="catalog"` ([operations](../../kigumi/docs/operations.md#metrics)):
 
 | Metric | Type | Labels | Meaning |
 |---|---|---|---|

@@ -1,11 +1,13 @@
 // Package metrics serves a plugin's Prometheus metrics at GET
 // /_kigumi/metrics, which core adds to its own, labelled with the plugin's
-// name, when the plugin's manifest says metrics: true. A plugin keeps one
+// name, when the plugin's manifest has telemetry.metrics. A plugin keeps one
 // Registry, named after it, makes its metrics with it and serves it:
 //
 //	s.metrics = metrics.New("workflows")
 //	s.gateAnswers = s.metrics.Counter("gate_answers_total", "Run gate answers, by reason.", "reason")
 //	s.mux.Handle("GET /_kigumi/metrics", s.metrics.Handler())
+//	// and in the manifest:
+//	"telemetry": map[string]any{"metrics": map[string]any{"prefix": metrics.Prefix("workflows")}}
 //
 // Names start with the plugin's default name, as workflows_gate_answers_total,
 // never kigumi_, which is core's; one binary running as several plugins
@@ -19,8 +21,14 @@
 // named the same in every plugin, with no prefix, so one query covers every
 // plugin by core's plugin label, and they are listed once, in the SDK's
 // README. Every Handler serves them; a plugin with no metrics of its own
-// serves Handler. They are listed in Reserved, and New refuses a plugin
-// name whose metrics could be named as one of them.
+// serves Handler. They are listed in Reserved, each in a shared family of
+// core's spec/metrics, and New refuses a plugin name whose metrics could
+// be named as one of those families' or a reserved family's, such as
+// kigumi_ or go_.
+//
+// The manifest says Prefix of the plugin's default name in
+// telemetry.metrics.prefix, which plugintest checks: core drops a metric
+// that does not start with it and is in no shared family.
 package metrics
 
 import (
@@ -33,6 +41,8 @@ import (
 
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
+
+	specmetrics "kigumi.sadman.xyz/kigumi/spec/metrics"
 )
 
 var (
@@ -55,17 +65,22 @@ type Registry struct {
 // workflows or workflow-dagu, whose metrics are named workflows_... and
 // workflow_dagu_....
 func New(plugin string) *Registry {
+	return &Registry{prefix: Prefix(plugin) + "_", reg: prometheus.NewRegistry()}
+}
+
+// Prefix is what starts the names of the registry New(plugin) makes,
+// before _, for the manifest's telemetry.metrics.prefix: so the plugin keeps its
+// names when it runs under another, as core checks the names it serves
+// against it. It panics as New does on a name that cannot have one.
+func Prefix(plugin string) string {
 	if !pluginRE.MatchString(plugin) {
 		panic(fmt.Sprintf("metrics: plugin name %q is not lower-case words joined by -", plugin))
 	}
-	prefix := strings.ReplaceAll(plugin, "-", "_") + "_"
-	if strings.HasPrefix(prefix, "kigumi_") {
-		panic(fmt.Sprintf("metrics: names starting kigumi_ are core's, so plugin %q cannot use its name", plugin))
+	prefix := specmetrics.Prefix(plugin, "")
+	if err := specmetrics.CheckPrefix(prefix); err != nil {
+		panic(fmt.Sprintf("metrics: plugin %q: %v", plugin, err))
 	}
-	if n, ok := reservedBy(prefix); ok {
-		panic(fmt.Sprintf("metrics: names starting %s could be the SDK's or the scrape's own (%s), so plugin %q cannot use its name", prefix, n, plugin))
-	}
-	return &Registry{prefix: prefix, reg: prometheus.NewRegistry()}
+	return prefix
 }
 
 // Name is the full name of the plugin's metric name: the plugin's name, _

@@ -195,7 +195,7 @@ A call to `/api<mount>/...` is named by its OpenAPI path (`GET /workflows/{names
 
 ## `metrics`
 
-A plugin whose manifest says `metrics: true` serves Prometheus metrics at `GET /_kigumi/metrics`; core reads them each time its own `/_kigumi/metrics` is read, at most 2 seconds, and serves them with a `plugin` label. `metrics.Registry` names them after the plugin's default name and serves them:
+A plugin whose manifest has `telemetry.metrics` serves Prometheus metrics at `GET /_kigumi/metrics`; core reads them each time its own `/_kigumi/metrics` is read, at most 2 seconds, and serves them with a `plugin` label. `metrics.Registry` names them after the plugin's default name and serves them:
 
 ```go
 // in newServer:
@@ -204,14 +204,16 @@ s.gateAnswers = s.metrics.Counter("gate_answers_total", "Run gate answers, by re
 s.gateSeconds = s.metrics.Histogram("gate_seconds", "How long the gate takes to answer.", nil)
 s.mux.Handle("GET /_kigumi/metrics", s.metrics.Handler())
 
-// in the manifest:
-Metrics: true,
+// in the manifest, so a plugin run under another name keeps its names:
+"telemetry": map[string]any{"metrics": map[string]any{"prefix": metrics.Prefix("workflows")}},
 
 // as it happens:
 s.gateAnswers.WithLabelValues(reason).Inc()
 ```
 
-`New`, `Counter`, `Gauge` and `Histogram` panic on what core would drop or rename: a plugin name that makes names start `kigumi_` (core's) or that could make one of the SDK's own names (`metrics.Reserved`, such as `workflow` or `http`) or the scrape's (`go_`, `process_`, `promhttp_`, `scrape_`), a name or label that is not lower-case words joined by `_`, a `plugin` label (core's) and a name registered twice. One binary run as several plugins keeps its names; core's `plugin` label tells them apart. Keep labels bounded, such as a reason or a kind, never a user, an entity or a run: core takes at most 2,000 series a plugin. Count as things happen; the handler answers with what is counted, never by working it out then.
+Core serves a plugin's own names, those starting with its prefix and `_`, and the shared families every plugin may serve, the SDK's packages' among them; it drops any other name, counted in `kigumi_plugin_scrape_dropped_total` with `reason="foreign"` or `"reserved"`. Both lists are core's `spec/metrics`, which the [plugin protocol](../../kigumi/spec/plugin/openapi.yml) names at `GET /_kigumi/metrics` for plugins not written in Go, and `plugintest` fails a plugin's tests on a name it may not serve, or on its own names without `telemetry.metrics.prefix`.
+
+`New`, `Prefix`, `Counter`, `Gauge` and `Histogram` panic on what core would drop or rename: a plugin name whose names could be a shared family's (`workflow` would make `workflow_runs_*`, `http` would make `http_client_*`) or a reserved one's (`kigumi_`, `go_`, `process_`, `promhttp_`, `scrape_`), a name or label that is not lower-case words joined by `_`, a `plugin` label (core's) and a name registered twice. One binary run as several plugins keeps its names; core's `plugin` label tells them apart. Keep labels bounded, such as a reason or a kind, never a user, an entity or a run: core takes at most 2,000 series a plugin. Count as things happen; the handler answers with what is counted, never by working it out then.
 
 List every metric in a table of the plugin's README, a row starting with its name in backticks, and tie it in a test, so the README says what the plugin serves:
 
@@ -227,7 +229,7 @@ func TestMetricsDocumented(t *testing.T) {
 
 ### The SDK's metrics
 
-The SDK's own packages keep metrics of their own, which every `Handler` serves with the plugin's, and `metrics.Handler()` serves alone, for a plugin with none of its own (`GET /_kigumi/metrics` and `metrics: true` all the same). They are named the same in every plugin, with no prefix, as Kubernetes' and OpenTelemetry's are, so one query covers every plugin by core's `plugin` label, and the dashboards made for those names read them. A plugin's README does not list them: this table does, and a test fails when the SDK serves a metric it does not list.
+The SDK's own packages keep metrics of their own, which every `Handler` serves with the plugin's, and `metrics.Handler()` serves alone, for a plugin with none of its own (`GET /_kigumi/metrics` and `telemetry.metrics` all the same). They are named the same in every plugin, with no prefix, as Kubernetes' and OpenTelemetry's are, so one query covers every plugin by core's `plugin` label, and the dashboards made for those names read them. A plugin's README does not list them: this table does, and a test fails when the SDK serves a metric it does not list.
 
 | Metric | Type | Labels | What |
 |---|---|---|---|

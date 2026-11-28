@@ -345,7 +345,7 @@ A deny with `subjects: ["*"]` matches service accounts too, so a change freeze o
 
 ### Metrics
 
-The plugin serves its metrics to core (`metrics: true`), which adds them to `/_kigumi/metrics` with `plugin="workflows"` ([operations](../../kigumi/docs/operations.md#metrics)):
+The plugin serves its metrics to core (`telemetry.metrics` in its manifest), which adds them to `/_kigumi/metrics` with `plugin="workflows"` ([operations](../../kigumi/docs/operations.md#metrics)):
 
 | Metric | Type | Labels | Meaning |
 |---|---|---|---|

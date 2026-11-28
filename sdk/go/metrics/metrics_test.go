@@ -5,6 +5,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	specmetrics "kigumi.sadman.xyz/kigumi/spec/metrics"
 )
 
 // TestRegistry: metrics are named after the plugin and served as text.
@@ -66,5 +68,19 @@ func TestUndocumented(t *testing.T) {
 func TestNotReserved(t *testing.T) {
 	for _, p := range []string{"workflow-dagu", "workflows", "notify-email", "catalog", "controllers", "gopher"} {
 		New(p)
+	}
+	if got := Prefix("workflow-dagu"); got != "workflow_dagu" {
+		t.Errorf("Prefix %q", got)
+	}
+}
+
+// TestReservedShared: each of the SDK's metrics is in a shared family of
+// spec/metrics, which plugins may serve and whose names no plugin's own
+// metric can take.
+func TestReservedShared(t *testing.T) {
+	for _, n := range Reserved {
+		if ok, why := specmetrics.Allowed("", n); !ok {
+			t.Errorf("%s is in no shared family of spec/metrics (%s)", n, why)
+		}
 	}
 }

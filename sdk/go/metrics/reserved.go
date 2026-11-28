@@ -3,15 +3,15 @@ package metrics
 import (
 	"fmt"
 	"slices"
-	"strings"
 )
 
 // Reserved are the names of the SDK's own metrics, which every plugin may
-// serve, sorted. A plugin's prefix that starts any of them could make one
-// of its metrics a name the SDK's packages serve, so New refuses it: the
-// plugin workflow would make workflow_runs_started_total, which
-// workflowruns serves. MustRegisterSDK refuses a name not listed here, and
-// the SDK's README test ties this list to what the packages register.
+// serve, sorted. Each is in one of the shared families of core's
+// spec/metrics, whose prefixes New refuses, so no plugin's own metric is
+// ever one of them: the plugin workflow would make
+// workflow_runs_started_total, which workflowruns serves. MustRegisterSDK
+// refuses a name not listed here, and the SDK's README test ties this list
+// to what the packages register.
 var Reserved = []string{
 	"controller_reconcile_duration_seconds",
 	"controller_reconcile_panics_total",
@@ -33,26 +33,6 @@ var Reserved = []string{
 	"workqueue_depth",
 	"workqueue_queue_duration_seconds",
 	"workqueue_retries_total",
-}
-
-// reservedPrefixes are whole families that are not the SDK's but that a
-// scrape carries anyway: core's own Go runtime and process metrics, the
-// Prometheus client's and the scraper's.
-var reservedPrefixes = []string{"go_", "process_", "promhttp_", "scrape_"}
-
-// reservedBy answers the reserved name or family prefix starts, if any.
-func reservedBy(prefix string) (string, bool) {
-	for _, p := range reservedPrefixes {
-		if strings.HasPrefix(prefix, p) {
-			return p + "*", true
-		}
-	}
-	for _, n := range Reserved {
-		if strings.HasPrefix(n, prefix) {
-			return n, true
-		}
-	}
-	return "", false
 }
 
 // mustBeReserved panics unless name is in Reserved: an SDK metric is

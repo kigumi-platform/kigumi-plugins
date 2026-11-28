@@ -293,7 +293,7 @@ func (s *server) manifest() map[string]any {
 	include["minItems"] = 1
 	return map[string]any{
 		"apiVersion":  "kigumi/v1",
-		"metrics":     true,
+		"telemetry":   map[string]any{"metrics": map[string]any{}}, // the SDK's shared metrics only
 		"name":        s.name,
 		"version":     pluginVersion,
 		"description": "Catalog source: Backstage-compatible YAML files in a directory",

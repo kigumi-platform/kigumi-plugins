@@ -163,7 +163,7 @@ batches of 1000 entities, and a rule applies to those in its own batch.
 
 ## Metrics
 
-The plugin serves its metrics to core (`metrics: true`), which adds them to `/_kigumi/metrics` with `plugin="catalog-validation"`, and [the SDK's metrics](../sdk/README.md#the-sdks-metrics) too. What the catalog shows of its problems is the catalog's `catalog_problems`.
+The plugin serves its metrics to core (`telemetry.metrics` in its manifest), which adds them to `/_kigumi/metrics` with `plugin="catalog-validation"`, and [the SDK's metrics](../sdk/README.md#the-sdks-metrics) too. What the catalog shows of its problems is the catalog's `catalog_problems`.
 
 | Metric | Type | Labels | Meaning |
 |---|---|---|---|

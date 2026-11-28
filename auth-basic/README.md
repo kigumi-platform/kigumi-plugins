@@ -68,7 +68,7 @@ With `auth.users: catalog` in `kigumi.yml`, groups and profile come from catalog
 
 ## Metrics
 
-The plugin serves its metrics to core (`metrics: true`), which adds them to `/_kigumi/metrics` with `plugin="auth-basic"`; sessions started are core's `kigumi_auth_signins_total`. It serves [the SDK's metrics](../sdk/README.md#the-sdks-metrics) too.
+The plugin serves its metrics to core (`telemetry.metrics` in its manifest), which adds them to `/_kigumi/metrics` with `plugin="auth-basic"`; sessions started are core's `kigumi_auth_signins_total`. It serves [the SDK's metrics](../sdk/README.md#the-sdks-metrics) too.
 
 | Metric | Type | Labels | Meaning |
 |---|---|---|---|

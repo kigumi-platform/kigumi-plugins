@@ -253,7 +253,7 @@ Wire the scanner's alert to the revoke endpoint above, so a leaked token is dead
 
 ## Metrics
 
-The plugin serves its metrics to core (`metrics: true`), which adds them to `/_kigumi/metrics` with `plugin="auth-token"`, and [the SDK's metrics](../sdk/README.md#the-sdks-metrics) too.
+The plugin serves its metrics to core (`telemetry.metrics` in its manifest), which adds them to `/_kigumi/metrics` with `plugin="auth-token"`, and [the SDK's metrics](../sdk/README.md#the-sdks-metrics) too.
 
 | Metric | Type | Labels | Meaning |
 |---|---|---|---|

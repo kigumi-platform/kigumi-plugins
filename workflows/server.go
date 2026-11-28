@@ -330,11 +330,11 @@ func (s *server) manifest() map[string]any {
 			{"name": permFieldUse, "description": "Use a catalog entity for an entity field whose requires names this permission, with context workflow, field and target (see README)", "resource": "catalog-entity"},
 			{"name": permGateUse, "description": "Ask the run gate of a Workflow whether one of its runs may go on, as kigumi workflow gate does from the run's first step; the answer is workflow.run.start asked about the caller (see README)", "resource": "catalog-entity"},
 		},
-		"public":  []string{"/assets/"}, // the tab, loaded by sandboxed frames
-		"metrics": true,
-		"mount":   defaultPrefix,
-		"api":     map[string]any{"openapi": "/openapi.yml"},
-		"ui":      map[string]any{"entry": "/", "nav": map[string]any{"label": "Workflows", "icon": "rocket", "order": 30}},
+		"public":    []string{"/assets/"}, // the tab, loaded by sandboxed frames
+		"telemetry": map[string]any{"metrics": map[string]any{"prefix": metrics.Prefix(defaultPluginName)}},
+		"mount":     defaultPrefix,
+		"api":       map[string]any{"openapi": "/openapi.yml"},
+		"ui":        map[string]any{"entry": "/", "nav": map[string]any{"label": "Workflows", "icon": "rocket", "order": 30}},
 		"configSchema": map[string]any{
 			"type":                 "object",
 			"additionalProperties": false,

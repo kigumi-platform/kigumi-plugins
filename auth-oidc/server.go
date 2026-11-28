@@ -471,7 +471,7 @@ func (s *server) manifest() map[string]any {
 	str := func(desc string) map[string]any { return map[string]any{"type": "string", "description": desc} }
 	return map[string]any{
 		"apiVersion":  "kigumi/v1",
-		"metrics":     true,
+		"telemetry":   map[string]any{"metrics": map[string]any{"prefix": metrics.Prefix(defaultPluginName)}},
 		"name":        s.name,
 		"version":     pluginVersion,
 		"description": "Single sign-on with an OpenID Connect provider (authorization code flow with PKCE)",

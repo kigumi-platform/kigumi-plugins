@@ -205,7 +205,7 @@ func (s *server) manifest() map[string]any {
 	}
 	return map[string]any{
 		"apiVersion":  "kigumi/v1",
-		"metrics":     true,
+		"telemetry":   map[string]any{"metrics": map[string]any{}}, // the SDK's shared metrics only
 		"name":        s.name,
 		"version":     pluginVersion,
 		"description": "Guest access: the guest identity for visitors who choose it, or for everyone not signed in",

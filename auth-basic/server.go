@@ -243,7 +243,7 @@ func (s *server) manifest() map[string]any {
 	}
 	return map[string]any{
 		"apiVersion":  "kigumi/v1",
-		"metrics":     true,
+		"telemetry":   map[string]any{"metrics": map[string]any{"prefix": metrics.Prefix(defaultPluginName)}},
 		"name":        s.name,
 		"version":     pluginVersion,
 		"description": "Username and password sign-in, with sessions kept by core, and HTTP Basic for API clients",

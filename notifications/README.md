@@ -68,7 +68,7 @@ notifications:
 
 ## Metrics
 
-The plugin serves its metrics to core (`metrics: true`), which adds them to `/_kigumi/metrics` with `plugin="notifications"`, and [the SDK's metrics](../sdk/README.md#the-sdks-metrics) too. The channels count what they send themselves, in `notify_channel_*`.
+The plugin serves its metrics to core (`telemetry.metrics` in its manifest), which adds them to `/_kigumi/metrics` with `plugin="notifications"`, and [the SDK's metrics](../sdk/README.md#the-sdks-metrics) too. The channels count what they send themselves, in `notify_channel_*`.
 
 | Metric | Type | Labels | Meaning |
 |---|---|---|---|

@@ -459,7 +459,7 @@ func (s *server) manifest() map[string]any {
 		"optional":    []string{"permission.v1", extensionCapability, validatorCapability, defaultsCapability},
 		"mount":       "/catalog",
 		"public":      []string{"/assets/"}, // the extension loader and frame script, loaded by sandboxed frames
-		"metrics":     true,
+		"telemetry":   map[string]any{"metrics": map[string]any{"prefix": metrics.Prefix(defaultPluginName)}},
 		"events":      map[string]any{"publishes": []map[string]any{s.entityChangedType()}},
 		"permissions": []map[string]string{
 			{"name": permEntityRead, "description": "Read a catalog entity: in lists, searches, relations and its page", "resource": "catalog-entity"},

@@ -557,7 +557,7 @@ func (s *server) manifest() map[string]any {
 	}
 	return map[string]any{
 		"apiVersion":  "kigumi/v1",
-		"metrics":     true,
+		"telemetry":   map[string]any{"metrics": map[string]any{}}, // the SDK's shared metrics only
 		"name":        s.name,
 		"version":     pluginVersion,
 		"description": "Catalog source: a Schedule entity for each iCalendar feed, from an HTTPS URL or a CalDAV calendar",
