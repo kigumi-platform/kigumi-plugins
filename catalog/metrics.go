@@ -36,6 +36,11 @@ func (s *server) initMetrics() {
 		[]float64{.001, .0025, .005, .01, .025, .05, .1, .25, .5, 1, 2.5}, "op")
 	s.searchResults = s.metrics.Histogram("search_results", "How many items a search answers, by op.",
 		[]float64{0, 1, 5, 10, 25, 50, 100}, "op")
+	// From 0 for each op, so a dashboard reads 0 before the first search.
+	for _, op := range []string{searchSuggest, searchLookup, searchQuery} {
+		s.searchSeconds.WithLabelValues(op)
+		s.searchResults.WithLabelValues(op)
+	}
 	s.lookupValues = s.metrics.Counter("picker_lookup_values_total",
 		"Values the entity picker looked up, by state: shown, limited (named as discovery shows it), not_offered, not_usable (its field's requires) or missing (gone, or not the user's to read).", "state")
 	for _, st := range lookupStates {

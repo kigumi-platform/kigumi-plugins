@@ -67,6 +67,7 @@ func TestCatalogMetrics(t *testing.T) {
 		`catalog_entities{kind="component"} 2`,
 		`catalog_entities{kind="group"} 1`,
 		`catalog_complete 1`,
+		`catalog_search_duration_seconds_count{op="suggest"} 0`, // from 0, before the first search
 		`catalog_problems{severity="error"} 0`,
 		`catalog_source_up{source="catalog-source-git"} 1`,
 		`catalog_source_fetches_total{result="changed",source="catalog-source-git"} 1`,
