@@ -50,7 +50,7 @@ var topics = []map[string]any{
 	{"id": topicLeaked, "title": "API token reported leaked", "required": true,
 		"description": "An API token of yours, or of your team's service accounts, was reported leaked and revoked"},
 	{"id": topicCLI, "title": "Command-line tool signed in",
-		"description": "A command-line tool, such as kigumi login, was signed in as you and got an API token"},
+		"description": "A command-line tool, such as kigumi auth login, was signed in as you and got an API token"},
 }
 
 // errNoNotify is notify.v1 not being installed: nothing to send to, and

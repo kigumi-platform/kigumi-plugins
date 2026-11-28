@@ -20,7 +20,7 @@ info:
     its maker may, and keeps working while the account's entity and owner
     group are in the catalog.
 
-    A person signs a command-line tool, such as `kigumi login`, in through
+    A person signs a command-line tool, such as `kigumi auth login`, in through
     the cli-login.v1 capability the plugin provides: the tool starts a
     login there, and the person approves it on the plugin's pages
     (`<mount>/cli?login=<id>`, or `<mount>/device` with the code the tool

@@ -1570,7 +1570,7 @@ spec:
 }
 
 // cliLogin signs a command-line tool in as bob with the device flow, as
-// kigumi login --device does: the tool starts the login and waits, bob
+// kigumi auth login --device does: the tool starts the login and waits, bob
 // enters its code and approves in the browser, and the tool takes a
 // read-only token, which acts as bob until the tool signs out.
 func cliLogin(bob *user) {

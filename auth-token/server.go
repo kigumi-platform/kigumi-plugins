@@ -344,7 +344,7 @@ func (s *server) managePermission() string { return s.name + ".tokens.manage" }
 // provider everyone may.
 func (s *server) createPermission() string { return s.name + ".tokens.create" }
 
-// cliPermission lets a user approve command-line sign-ins (kigumi login).
+// cliPermission lets a user approve command-line sign-ins (kigumi auth login).
 // Without a permission.v1 provider everyone may.
 func (s *server) cliPermission() string { return s.name + ".cli-tokens.create" }
 
@@ -381,7 +381,7 @@ func (s *server) manifest() map[string]any {
 		"auth": map[string]any{"label": "API tokens", "icon": "key", "login": false, "serviceAccounts": true},
 		"permissions": []map[string]string{
 			{"name": s.createPermission(), "description": "Make API tokens; without a permission plugin everyone may"},
-			{"name": s.cliPermission(), "description": "Approve command-line sign-ins (kigumi login); without a permission plugin everyone may"},
+			{"name": s.cliPermission(), "description": "Approve command-line sign-ins (kigumi auth login); without a permission plugin everyone may"},
 			{"name": s.managePermission(), "description": "See and revoke every user's API tokens, and make tokens for any service account"},
 			{"name": s.accountPermission(), "description": "Make tokens for the service accounts your groups own; without a permission plugin everyone in the owning group may"},
 		},
@@ -404,7 +404,7 @@ func (s *server) manifest() map[string]any {
 				"previousKeyFiles": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "default": []string{},
 					"description": "Files of keys used before keyFile, so tokens made under them keep working; each is moved to keyFile when next used"},
 				"cliLogin": map[string]any{"type": "object", "additionalProperties": false,
-					"description": "How command-line tools, such as kigumi login, may sign in as people (cli-login.v1)",
+					"description": "How command-line tools, such as kigumi auth login, may sign in as people (cli-login.v1)",
 					"properties": map[string]any{
 						"device": map[string]any{"type": "boolean", "default": true,
 							"description": "Allow the device flow, which signs in a machine without a browser with a code entered on another device; false leaves only the browser (loopback) flow"},
@@ -422,7 +422,7 @@ func (s *server) manifest() map[string]any {
 						"revoked": map[string]any{"type": "boolean", "default": true,
 							"description": "Tell owners when someone else revokes their token"},
 						"cliSignIn": map[string]any{"type": "boolean", "default": true,
-							"description": "Tell people when a command-line tool, such as kigumi login, is signed in as them"},
+							"description": "Tell people when a command-line tool, such as kigumi auth login, is signed in as them"},
 						"leakGroup": map[string]any{"type": "string",
 							"description": "A group also told when a token is reported leaked, such as group:default/security"},
 					}},

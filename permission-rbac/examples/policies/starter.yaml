@@ -99,7 +99,7 @@ spec:
   subjects: ["*"]
 ---
 # Everyone may make personal API tokens, sign command-line tools in as
-# themselves (kigumi login), and make tokens for the service accounts their
+# themselves (kigumi auth login), and make tokens for the service accounts their
 # groups own (the auth-token plugin; guests never can). Drop this binding,
 # or bind token-maker to some groups only, to limit who may; move
 # auth-token.cli-tokens.create to a role of its own to allow command-line

@@ -351,7 +351,7 @@ default, as an organisation of departments and teams needs:
 
 - Members of `group:default/admins` can do everything.
 - Everyone can open plugins (except this one), make API tokens, sign
-  command-line tools in (`kigumi login`) and read the directory: User and Group entities, so they can find people and teams.
+  command-line tools in (`kigumi auth login`) and read the directory: User and Group entities, so they can find people and teams.
 - Everyone reads what their groups own and what the groups below them own
   (`ownerDepth >= 0`): a team reads its own, a department its teams'. Group
   members read their group's NotificationPolicy; everyone reads kigumi's own

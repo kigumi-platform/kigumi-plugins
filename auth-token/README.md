@@ -14,7 +14,7 @@ API tokens for [kigumi](https://kigumi.sadman.xyz/kigumi). People make tokens on
 - **Key rotation without downtime.** Tokens made under a previous key keep working, and each moves to the new key the next time it is used.
 - **Easy to find in leaks.** Tokens look like `kgm_` followed by 38 letters and digits, and end in a checksum. Secret scanners can find them, and the plugin rejects mistyped ones without looking anything up.
 - **No tokens from tokens.** Only someone who signed in some other way can make or revoke tokens. A leaked token cannot make more tokens to outlast its own expiry.
-- **Command-line sign-in.** `kigumi login` gets a token by asking you to authorize it in your browser, where you are signed in already, so nobody copies tokens from a page. See [Signing in from the command line](#signing-in-from-the-command-line).
+- **Command-line sign-in.** `kigumi auth login` gets a token by asking you to authorize it in your browser, where you are signed in already, so nobody copies tokens from a page. See [Signing in from the command line](#signing-in-from-the-command-line).
 - **Service accounts.** A pipeline gets a token of a service account, a `ServiceAccount` catalog entity its team owns, not of a person: it keeps working when people leave, and has what the account's groups may do. See [Service accounts](#service-accounts).
 - **Administration.** People with the `auth-token.tokens.manage` permission see every user's tokens. They can revoke any token, or all of one person's tokens when that person leaves.
 - **Clear failures.** A request with an expired, revoked or mistyped token gets `401`, never guest access.
@@ -54,7 +54,7 @@ The plugin's pages are at `/tokens/` (your tokens) and `/tokens/all` (everyone's
 | `notify.expiryWarningDays` | `[7, 1]` | Tell owners this many days before a token expires or stops for going unused, up to 5 days from 1 to 366. `[]` turns it off |
 | `notify.created` | `true` | Tell a service account's team when someone makes it a token |
 | `notify.revoked` | `true` | Tell owners when someone else revokes their token |
-| `notify.cliSignIn` | `true` | Tell people when a command-line tool, such as `kigumi login`, is signed in as them (see [Signing in from the command line](#signing-in-from-the-command-line)) |
+| `notify.cliSignIn` | `true` | Tell people when a command-line tool, such as `kigumi auth login`, is signed in as them (see [Signing in from the command line](#signing-in-from-the-command-line)) |
 | `notify.leakGroup` | unset | A group also told when a token is reported leaked, such as `group:default/security` |
 
 The key is never put in `kigumi.yml`, which ends up in git, CI logs and support bundles. For production, point `keyFile` at a file only this plugin can read and that is not backed up with the data directory, such as a Kubernetes Secret, a Vault Agent file or a systemd credential:
@@ -85,13 +85,13 @@ Without the key a token was made under, the token stops working. The plugin logs
 | Permission | Lets a user |
 |---|---|
 | `auth-token.tokens.create` | Make tokens. Without it a user keeps, renames and revokes the tokens they have, and the page says to ask an administrator |
-| `auth-token.cli-tokens.create` | Authorize command-line sign-ins (`kigumi login`), which make a token of yours for the tool. Without it the sign-in pages say to ask an administrator |
+| `auth-token.cli-tokens.create` | Authorize command-line sign-ins (`kigumi auth login`), which make a token of yours for the tool. Without it the sign-in pages say to ask an administrator |
 | `auth-token.service-account-tokens.create` | Make tokens for the service accounts your groups own. Without it a member still sees, renames and revokes their tokens on **Service account tokens** in the user menu, which every signed-in user has, and the page says to ask an administrator |
 | `auth-token.tokens.manage` | See every user's tokens, and revoke any of them; make, see and revoke any service account's tokens. **API tokens** under Administration in the user menu opens this page |
 
 Without a `permission.v1` provider, everyone who signs in, except guests, has `auth-token.tokens.create`, `auth-token.cli-tokens.create` and `auth-token.service-account-tokens.create`, and nobody has `auth-token.tokens.manage`. With one, a user has what it grants: permission-rbac's starter set lets everyone make tokens and sign tools in (the `everyone-makes-tokens` binding of its `token-maker` role); bind the role to some groups instead to limit who may.
 
-Signing a tool in is a permission apart from making tokens on the page, so an organisation can forbid personal tokens yet allow `kigumi login`. A command-line sign-in's token is tied to a machine (its name and host), the person is told of it, signing in again on that machine replaces it rather than adding one, `cliLogin.maxLifetimeDays` can keep it short, and the person sees and may narrow what it asks for. Move `auth-token.cli-tokens.create` to a role of its own to split them. Taking `auth-token.tokens.create` away leaves existing tokens working; revoke them to end them.
+Signing a tool in is a permission apart from making tokens on the page, so an organisation can forbid personal tokens yet allow `kigumi auth login`. A command-line sign-in's token is tied to a machine (its name and host), the person is told of it, signing in again on that machine replaces it rather than adding one, `cliLogin.maxLifetimeDays` can keep it short, and the person sees and may narrow what it asks for. Move `auth-token.cli-tokens.create` to a role of its own to split them. Taking `auth-token.tokens.create` away leaves existing tokens working; revoke them to end them.
 
 ## How a token's access is checked
 
@@ -135,7 +135,7 @@ A person's catalog page has a **Tokens** card for them and administrators: how m
 
 ## Signing in from the command line
 
-The plugin provides `cli-login.v1`, so a command-line tool such as `kigumi login` signs in as a person without anyone copying a token. The tool asks for a login, you authorize it in your browser, where you are signed in already, and the tool gets an ordinary API token of yours: listed on **API tokens** with its other tokens, with the usual expiry and idle rules, and revocable there like any other. Your sign-in plugin's sign-in, MFA and policies apply as for any page, because authorizing happens on a page.
+The plugin provides `cli-login.v1`, so a command-line tool such as `kigumi auth login` signs in as a person without anyone copying a token. The tool asks for a login, you authorize it in your browser, where you are signed in already, and the tool gets an ordinary API token of yours: listed on **API tokens** with its other tokens, with the usual expiry and idle rules, and revocable there like any other. Your sign-in plugin's sign-in, MFA and policies apply as for any page, because authorizing happens on a page.
 
 There are two ways, as OAuth 2.0 has for native apps:
 
@@ -148,8 +148,8 @@ You may narrow what the tool asked for before you authorize, never widen it, as 
 
 - **PKCE.** The tool proves the login is its own (RFC 7636, S256): it sends a hash of a secret when it starts and the secret when it takes the token. Seeing the login's id, the code or the redirect is not enough to take the token. A wrong secret or code ends the login.
 - **Authorizing is making a token.** It needs `auth-token.cli-tokens.create` (see [Permissions](#permissions)), a recent sign-in (the page sends you to sign in again, and back), and the scopes and permissions asked for must be yours to give, checked as you authorize. A token cannot authorize a login, so a leaked one cannot make more. The token is yours: you own and made it.
-- **One token per tool and machine.** Signing the same tool in again on the same machine (the same host name, in any case) ends the token it had before, and the approval page says so first ("This replaces your sign-in on laptop-7 from …"), which the list shows as **Replaced by a new sign-in**, so re-running `kigumi login` does not pile up tokens. The new token does not count against `maxPerUser` for the one it replaces.
-- **Signing out.** `kigumi logout` ends the token it holds, as holding a token is proof enough to end it; the list shows it **Signed out**.
+- **One token per tool and machine.** Signing the same tool in again on the same machine (the same host name, in any case) ends the token it had before, and the approval page says so first ("This replaces your sign-in on laptop-7 from …"), which the list shows as **Replaced by a new sign-in**, so re-running `kigumi auth login` does not pile up tokens. The new token does not count against `maxPerUser` for the one it replaces.
+- **Signing out.** `kigumi auth logout` ends the token it holds, as holding a token is proof enough to end it; the list shows it **Signed out**.
 - **Told.** A sign-in tells you on the `cli-sign-in` topic (`notify.cliSignIn`), with the address and client it came from and a link to your tokens, so one you did not make stands out.
 - **Limits.** A login waits 10 minutes for its person, then expires; it is given out once, and forgotten when answered. At most 1000 logins wait at a time, and 10 from one address, counting an IPv6 address by its /64 (`429 rate_limited` beyond). A person may enter 10 wrong codes in 10 minutes. The lifetime a tool asks for is at most `cliLogin.maxLifetimeDays`, and the shorter of that and `defaultLifetimeDays` when it asks for none. Logins are kept in memory: a restart drops those waiting, and their tools start again.
 
