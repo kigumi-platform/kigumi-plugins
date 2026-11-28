@@ -18,6 +18,7 @@ import (
 	"net/http/cookiejar"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -706,7 +707,10 @@ func pluginMetrics() {
 		}
 	}
 	for line := range strings.Lines(b) {
-		if strings.HasPrefix(line, "kigumi_plugin_scrape_errors_total{") || strings.HasPrefix(line, "kigumi_plugin_scrape_dropped_total{") {
+		if strings.HasPrefix(line, `kigumi_plugin_scrape_errors_total{plugin="`+chaosVictim+`"}`) {
+			continue // a scrape while selfHealing hung it timed out, as it should
+		}
+		if (strings.HasPrefix(line, "kigumi_plugin_scrape_errors_total{") || strings.HasPrefix(line, "kigumi_plugin_scrape_dropped_total{")) && !strings.HasSuffix(line, "} 0\n") {
 			failures = append(failures, "core counted: "+strings.TrimSpace(line))
 		}
 	}
@@ -813,13 +817,16 @@ func pidOf(name string) int {
 	return 0
 }
 
+// chaosVictim is the plugin selfHealing breaks.
+const chaosVictim = "diagram-d2"
+
 // selfHealing breaks a plugin twice, as chaos: a crash (SIGKILL), which
 // its supervisor restarts, and a hang (SIGSTOP), which core's liveness
 // check sees after three polls and ends, so the supervisor restarts it
 // too. Each time the plugin comes back ready, with the restart counted.
 // alice holds core.status.read; bob does not.
 func selfHealing(alice, bob *user) {
-	const victim = "diagram-d2"
+	victim := chaosVictim
 	bob.get("/_kigumi/status", http.StatusForbidden)
 	before, ok := statusOf(alice, victim)
 	if !ok || before.Status != "ready" || before.Breaker.State != "closed" {
@@ -2055,6 +2062,9 @@ func metrics(anon *user) {
 			failures = append(failures, "metrics: nothing matches "+want)
 		}
 	}
+	// What kigumi's alerts and dashboard read is there, with the labels
+	// they match on.
+	failures = append(failures, monitoringReads(text)...)
 	// Every plugin serves only its own names and the shared families.
 	if m := regexp.MustCompile(`(?m)^kigumi_plugin_scrape_dropped_total\{plugin="[^"]+",reason="(foreign|reserved)"\} [1-9].*$`).FindString(text); m != "" {
 		failures = append(failures, "metrics: a plugin serves names not its own: "+m)
@@ -2082,4 +2092,70 @@ func searchDocs(u *user, q string) []string {
 		out = append(out, it.Namespace+"/"+it.Name)
 	}
 	return out
+}
+
+// monitoringReads checks each metric core's monitoring/reads.json says
+// kigumi's Prometheus rules and Grafana dashboard read against a scrape:
+// some series of it is there, and has each label the query matches on.
+func monitoringReads(text string) []string {
+	cmd := exec.Command("go", "list", "-m", "-f", "{{.Dir}}", "kigumi.sadman.xyz/kigumi/spec")
+	cmd.Dir = "../../../sdk/go" // a module that requires kigumi/spec, so this finds the core it builds with
+	out, err := cmd.Output()
+	if err != nil {
+		return []string{"monitoring: finding core: " + err.Error()}
+	}
+	b, err := os.ReadFile(filepath.Join(strings.TrimSpace(string(out)), "..", "monitoring", "reads.json"))
+	if err != nil {
+		return []string{"monitoring: " + err.Error()}
+	}
+	var reads []struct {
+		Metric string   `json:"metric"`
+		Labels []string `json:"labels"`
+		Where  []string `json:"where"`
+	}
+	if err := json.Unmarshal(b, &reads); err != nil {
+		return []string{"monitoring: reads.json: " + err.Error()}
+	}
+	series := map[string][]string{} // each metric's series, as their label sets
+	for _, line := range strings.Split(text, "\n") {
+		if line == "" || line[0] == '#' {
+			continue
+		}
+		name, _, _ := strings.Cut(line, " ")
+		labels := ""
+		if i := strings.IndexByte(name, '{'); i >= 0 {
+			name, labels = name[:i], line[i:]
+			if j := strings.LastIndexByte(labels, '}'); j >= 0 {
+				labels = labels[:j+1]
+			}
+		}
+		series[name] = append(series[name], labels)
+	}
+	// What the demo cannot show, and why. Everything else is there from
+	// the start, at 0 when nothing has happened yet.
+	absent := map[string]string{
+		"ALERTS":                           "Prometheus's own",
+		"controller_reconcile_total":       "no plugin in the demo runs an SDK controller",
+		"kigumi_contract_violations_total": "each series starts at its first violation, as its document is known only then; smoke fails on one",
+	}
+	var failures []string
+	for _, r := range reads {
+		if _, ok := absent[r.Metric]; ok {
+			continue
+		}
+		ss, ok := series[r.Metric]
+		if !ok {
+			failures = append(failures, fmt.Sprintf("monitoring: %s reads %s, which the demo does not serve", r.Where[0], r.Metric))
+			continue
+		}
+		for _, l := range r.Labels {
+			if l == "job" || l == "instance" {
+				continue // Prometheus adds them when it scrapes
+			}
+			if !slices.ContainsFunc(ss, func(set string) bool { return strings.Contains(set, "{"+l+"=") || strings.Contains(set, ","+l+"=") }) {
+				failures = append(failures, fmt.Sprintf("monitoring: %s matches %s on %s, which none of its series has", r.Where[0], r.Metric, l))
+			}
+		}
+	}
+	return failures
 }

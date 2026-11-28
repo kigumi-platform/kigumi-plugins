@@ -37,6 +37,9 @@ func TestSearchMetrics(t *testing.T) {
 		`catalog_search_duration_seconds_count{op="query"} 1`,
 		`catalog_search_results_sum{op="lookup"} 2`,
 		`catalog_search_results_sum{op="query"} 5`,
+		`catalog_picker_lookup_values_total{state="shown"} 1`,
+		`catalog_picker_lookup_values_total{state="missing"} 1`,
+		`catalog_picker_lookup_values_total{state="not_offered"} 0`,
 	} {
 		if !strings.Contains(rec.Body.String(), "\n"+want+"\n") {
 			t.Errorf("metrics lack %s:\n%s", want, rec.Body)

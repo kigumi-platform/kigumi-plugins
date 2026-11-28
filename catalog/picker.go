@@ -353,6 +353,7 @@ func (s *server) handleLookup(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	s.searched(searchLookup, start, len(items))
+	s.lookedUp(items)
 	picker.WriteAnswer(w, map[string]any{"items": items})
 }
 

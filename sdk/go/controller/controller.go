@@ -69,6 +69,10 @@ func New(name string, reconcile Reconciler, opts Options) *Controller {
 		c.log = slog.Default()
 	}
 	c.log = c.log.With("controller", name)
+	for _, result := range []string{"success", "requeue", "error"} { // from 0, so an increase() alert sees the first
+		reconciles.WithLabelValues(name, result)
+	}
+	reconcilePanics.WithLabelValues(name)
 	return c
 }
 

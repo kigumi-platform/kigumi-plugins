@@ -60,7 +60,9 @@ func TestHubMetrics(t *testing.T) {
 		`notifications_delivery_attempts_total{channel="email",result="sent"} 1`,
 		`notifications_delivery_latency_seconds_count{channel="email"} 1`,
 	)
-	if strings.Contains(text, `notifications_deliveries_pending{channel="email"}`) {
-		t.Errorf("none waits, yet the gauge is served:\n%s", text)
-	}
+	// None waits: 0, not gone, so dashboards and alerts read 0.
+	has(text,
+		`notifications_deliveries_pending{channel="email"} 0`,
+		`notifications_delivery_oldest_pending_seconds{channel="email"} 0`,
+	)
 }

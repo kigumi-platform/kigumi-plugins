@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/metrics"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/picker"
 )
 
 // The searches the metrics tell apart: picker.v1's suggest and lookup, and
@@ -14,6 +15,18 @@ const (
 	searchQuery   = "query"
 )
 
+// The states of a value the entity picker looks up, for
+// catalog_picker_lookup_values_total.
+const (
+	lookupShown      = "shown"
+	lookupLimited    = "limited"
+	lookupNotOffered = "not_offered"
+	lookupNotUsable  = "not_usable"
+	lookupMissing    = "missing"
+)
+
+var lookupStates = []string{lookupShown, lookupLimited, lookupNotOffered, lookupNotUsable, lookupMissing}
+
 // initMetrics makes the plugin's metrics, served at /_kigumi/metrics and
 // listed in the README.
 func (s *server) initMetrics() {
@@ -23,6 +36,11 @@ func (s *server) initMetrics() {
 		[]float64{.001, .0025, .005, .01, .025, .05, .1, .25, .5, 1, 2.5}, "op")
 	s.searchResults = s.metrics.Histogram("search_results", "How many items a search answers, by op.",
 		[]float64{0, 1, 5, 10, 25, 50, 100}, "op")
+	s.lookupValues = s.metrics.Counter("picker_lookup_values_total",
+		"Values the entity picker looked up, by state: shown, limited (named as discovery shows it), not_offered, not_usable (its field's requires) or missing (gone, or not the user's to read).", "state")
+	for _, st := range lookupStates {
+		s.lookupValues.WithLabelValues(st)
+	}
 	s.entities = s.metrics.Gauge("entities", "Entities in the catalog now, by kind ref, such as component or policy.rbac.kigumi.", "kind")
 	s.problemCount = s.metrics.Gauge("problems", "Problems the catalog shows now, its own and its validators', by severity: error or warning.", "severity")
 	s.complete = s.metrics.Gauge("complete", "1 once every source and defaults provider has answered, so consumers that act on an entity being absent act; else 0.")
@@ -84,5 +102,23 @@ func (s *server) countSources(sources []*sourceState) {
 		if !src.lastOK.IsZero() {
 			s.sourceSynced.WithLabelValues(src.name).Set(float64(src.lastOK.UnixNano()) / 1e9)
 		}
+	}
+}
+
+// lookedUp counts the values a lookup answered, by state.
+func (s *server) lookedUp(items []map[string]any) {
+	for _, it := range items {
+		st := lookupShown
+		switch d, _ := it["disabled"].(string); {
+		case it["missing"] == true:
+			st = lookupMissing
+		case d == picker.NotOffered:
+			st = lookupNotOffered
+		case d != "":
+			st = lookupNotUsable
+		case it["limited"] == true:
+			st = lookupLimited
+		}
+		s.lookupValues.WithLabelValues(st).Inc()
 	}
 }

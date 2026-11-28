@@ -69,6 +69,11 @@ func NewQueue(opts QueueOptions) *Queue {
 	}
 	q.max = max(q.max, q.base)
 	q.cond = sync.NewCond(&q.mu)
+	if q.name != "" { // from 0, so an increase() alert sees the first
+		queueAdds.WithLabelValues(q.name)
+		queueRetries.WithLabelValues(q.name)
+		queueDepth.WithLabelValues(q.name)
+	}
 	return q
 }
 

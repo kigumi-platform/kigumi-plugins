@@ -77,7 +77,7 @@ The plugin serves its metrics to core (`telemetry.metrics` in its manifest), whi
 | `notifications_deliveries_held_total` | counter | `channel`, `by` (`silence`, `mute`) | Deliveries a silence or a group's mute held back |
 | `notifications_delivery_attempts_total` | counter | `channel`, `result` (`sent`, `retry`, `failed`) | Tries to hand a delivery to its channel; `failed` is for good: the channel refused it, attempts ran out, or it could not be addressed and was never tried |
 | `notifications_delivery_latency_seconds` | histogram | `channel` | From a notification sent to its delivery sent, retries included |
-| `notifications_deliveries_pending` | gauge | `channel` | Deliveries waiting to be sent or tried again, every 2 seconds |
+| `notifications_deliveries_pending` | gauge | `channel` | Deliveries waiting to be sent or tried again, every 2 seconds; 0 for a channel with none waiting |
 | `notifications_delivery_oldest_pending_seconds` | gauge | `channel` | How long the oldest delivery waiting has waited: a channel that is down shows here first |
 
 ## API

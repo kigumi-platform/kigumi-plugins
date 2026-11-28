@@ -116,6 +116,7 @@ type server struct {
 	metrics                          *metrics.Registry
 	searchSeconds                    *prometheus.HistogramVec
 	searchResults                    *prometheus.HistogramVec
+	lookupValues                     *prometheus.CounterVec
 	entities, problemCount, complete *prometheus.GaugeVec
 	fetches, validatorRuns           *prometheus.CounterVec
 	fetchSeconds                     *prometheus.HistogramVec

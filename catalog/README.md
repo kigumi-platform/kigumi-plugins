@@ -187,6 +187,7 @@ The catalog serves its metrics to core (`telemetry.metrics` in its manifest), wh
 |---|---|---|---|
 | `catalog_search_duration_seconds` | histogram | `op` (`suggest`, `lookup`, `query`) | How long a search takes to answer, its permission checks included: the entity picker's `suggest` and `lookup` (picker.v1) and `queryEntities` (catalog.v1), which other plugins' pickers and the entity list use. Refused requests are not counted |
 | `catalog_search_results` | histogram | `op` | How many items a search answers |
+| `catalog_picker_lookup_values_total` | counter | `state` (`shown`, `limited`, `not_offered`, `not_usable`, `missing`) | Values the entity picker looked up, as forms show saved ones: `missing` is gone or not the user's to read, as a Workflow field still naming a deleted entity; `not_offered` the picker would not offer there; `not_usable` fails its field's `requires`; `limited` is named as discovery shows it |
 | `catalog_entities` | gauge | `kind` | Entities in the catalog now, by kind ref, such as `component` or `policy.rbac.kigumi` |
 | `catalog_problems` | gauge | `severity` (`error`, `warning`) | Problems the catalog shows now, its own (a document it cannot load) and its validators' |
 | `catalog_complete` | gauge | | 1 once every source and defaults provider has answered (catalog.v1's `complete`), so consumers that act on an entity being absent act |

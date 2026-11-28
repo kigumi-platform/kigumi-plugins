@@ -53,18 +53,24 @@ func (s *server) countQueue(now time.Time) {
 	m.oldest.Reset()
 	for ch, c := range n {
 		m.pending.WithLabelValues(ch).Set(float64(c))
-		m.oldest.WithLabelValues(ch).Set(max(0, now.Sub(oldest[ch]).Seconds()))
+		if o, ok := oldest[ch]; ok {
+			m.oldest.WithLabelValues(ch).Set(max(0, now.Sub(o).Seconds()))
+		} else {
+			m.oldest.WithLabelValues(ch).Set(0)
+		}
 	}
 }
 
-// pending answers how many deliveries wait, and since when the oldest of
-// each channel has.
+// pending answers how many deliveries wait on each channel the record has
+// deliveries of, 0 for one with none waiting, and since when the oldest of
+// each channel with some has.
 func (l *deliveryLog) pending() (map[string]int, map[string]time.Time) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	n, oldest := map[string]int{}, map[string]time.Time{}
 	for _, d := range l.list {
 		if d.Status != statusPending {
+			n[d.Channel] += 0
 			continue
 		}
 		n[d.Channel]++
