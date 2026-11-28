@@ -389,13 +389,13 @@ func (s *server) handleDeliver(w http.ResponseWriter, r *http.Request) {
 	res := s.post(r.Context(), c, h, d)
 	switch {
 	case res.retryAfter > 0 && res.status == http.StatusTooManyRequests:
-		notifychannel.Sending(start, notifychannel.RateLimited)
+		notifychannel.SendingContext(r.Context(), start, notifychannel.RateLimited)
 	case res.retryAfter > 0:
-		notifychannel.Sending(start, notifychannel.Retry)
+		notifychannel.SendingContext(r.Context(), start, notifychannel.Retry)
 	case !res.sent:
-		notifychannel.Sending(start, notifychannel.Rejected)
+		notifychannel.SendingContext(r.Context(), start, notifychannel.Rejected)
 	default:
-		notifychannel.Sending(start, notifychannel.Sent)
+		notifychannel.SendingContext(r.Context(), start, notifychannel.Sent)
 	}
 	s.reportDelivery(h, res)
 	log := []any{"delivery", d.ID, "webhook", h.Ref, "attempt", d.Attempt}

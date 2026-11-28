@@ -132,7 +132,7 @@ func (s *server) handleSuspend(w http.ResponseWriter, r *http.Request) {
 			slog.WarnContext(r.Context(), "cannot tell of a schedule changed", "err", err)
 		}
 		s.triggerChanged(r.Context(), c.dag, *req.Suspended, by)
-		s.kickStatus()
+		s.kickStatus(r.Context())
 	}
 	t.CanSuspend = true
 	writeJSON(w, http.StatusOK, t)

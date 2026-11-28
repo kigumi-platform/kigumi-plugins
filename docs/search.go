@@ -13,6 +13,8 @@ import (
 	"unicode"
 
 	"github.com/kljensen/snowball/english"
+
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/metrics"
 )
 
 // Search is an inverted index of the docs' pages, kept in memory and built
@@ -775,11 +777,11 @@ type searchResult struct {
 }
 
 // find searches docs, which the user may read, for q.
-func (s *server) find(prefix, q string, docs []*entity, limit int) (out []searchResult) {
+func (s *server) find(ctx context.Context, prefix, q string, docs []*entity, limit int) (out []searchResult) {
 	start := time.Now()
 	defer func() {
-		s.metrics.search.Observe(time.Since(start).Seconds())
-		s.metrics.results.Observe(float64(len(out)))
+		metrics.Observe(ctx, s.metrics.search, time.Since(start).Seconds())
+		metrics.Observe(ctx, s.metrics.results, float64(len(out)))
 	}()
 	byKey := map[string]*entity{}
 	scope := make([]string, 0, len(docs))

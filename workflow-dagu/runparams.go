@@ -13,6 +13,7 @@ import (
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/entitytemplate"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/logs"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/workflowfields"
 )
 
@@ -26,9 +27,13 @@ const (
 	paramWorkflow  = "KIGUMI_WORKFLOW"   // the Workflow entity, as a ref
 	paramEntity    = "KIGUMI_ENTITY"     // the entity it was started from, which the user may read
 	paramValues    = "KIGUMI_VALUES"     // the form's values, defaults included, as a JSON object
+	// paramTrace is the W3C traceparent of the request that started the
+	// run, under OpenTelemetry's name for a trace carried in the
+	// environment, so a step's OpenTelemetry-aware tool joins its trace.
+	paramTrace = "TRACEPARENT"
 )
 
-var runParams = []string{paramStartedBy, paramWorkflow, paramEntity, paramValues}
+var runParams = []string{paramStartedBy, paramWorkflow, paramEntity, paramValues, paramTrace}
 
 // formFields are the fields the user fills: all but the run params.
 func formFields(fields []field) []field {
@@ -36,8 +41,8 @@ func formFields(fields []field) []field {
 }
 
 // addRunParams sets the run params the DAG declares in params, which holds
-// the form's values.
-func (s *server) addRunParams(c *call, fields []field, t *target, params map[string]any) {
+// the form's values; ctx is the request's that starts the run.
+func (s *server) addRunParams(ctx context.Context, c *call, fields []field, t *target, params map[string]any) {
 	values := formValues(formFields(fields), params)
 	for _, f := range fields {
 		switch f.Name {
@@ -52,6 +57,8 @@ func (s *server) addRunParams(c *call, fields []field, t *target, params map[str
 			}
 		case paramValues:
 			params[f.Name] = values
+		case paramTrace:
+			params[f.Name] = logs.TraceParent(ctx)
 		}
 	}
 }

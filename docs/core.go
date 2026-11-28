@@ -307,7 +307,7 @@ type tree struct {
 // tree comes back as nil and the same etag.
 func (s *server) fetchTree(ctx context.Context, provider, source, etag string) (t *tree, newETag string, changed bool, err error) {
 	start := time.Now()
-	defer func() { s.metrics.asked(provider, "tree", start, err == nil && !changed, err) }()
+	defer func() { s.metrics.asked(ctx, provider, "tree", start, err == nil && !changed, err) }()
 	var hdr []string
 	if etag != "" {
 		hdr = []string{"If-None-Match", etag}
@@ -333,7 +333,7 @@ func (s *server) fetchTree(ctx context.Context, provider, source, etag string) (
 // fetchFile reads a file of source.
 func (s *server) fetchFile(ctx context.Context, provider, source, p string) (c *call, err error) {
 	start := time.Now()
-	defer func() { s.metrics.asked(provider, "file", start, false, err) }()
+	defer func() { s.metrics.asked(ctx, provider, "file", start, false, err) }()
 	c, err = s.coreCall(ctx, "", "/_kigumi/cap/docs-source.v1@"+url.PathEscape(provider)+"/file?source="+url.QueryEscape(source)+"&path="+url.QueryEscape(p))
 	if err != nil {
 		return nil, err

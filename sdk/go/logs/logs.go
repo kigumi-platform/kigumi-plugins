@@ -11,9 +11,10 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
-	"regexp"
 	"sync/atomic"
 	"time"
+
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/internal/traceparent"
 )
 
 // maxRequestID bounds the request id kept from X-Request-Id.
@@ -63,25 +64,14 @@ func Middleware(next http.Handler) http.Handler {
 // routeHeader is sdk/go/route's Header, which logs cannot import.
 const routeHeader = "X-Kigumi-Route"
 
-// traceParentRE is W3C Trace Context's traceparent, version 00.
-var traceParentRE = regexp.MustCompile(`^00-([0-9a-f]{32})-([0-9a-f]{16})-[0-9a-f]{2}$`)
-
-type traceParentKey struct{}
-
 // WithTraceParent is ctx with a W3C traceparent, such as the one core sent
 // with a request or an event carried; ctx itself when tp is not one.
 func WithTraceParent(ctx context.Context, tp string) context.Context {
-	if !traceParentRE.MatchString(tp) {
-		return ctx
-	}
-	return context.WithValue(ctx, traceParentKey{}, tp)
+	return traceparent.With(ctx, tp)
 }
 
 // TraceParent is the traceparent in ctx, or "".
-func TraceParent(ctx context.Context) string {
-	tp, _ := ctx.Value(traceParentKey{}).(string)
-	return tp
-}
+func TraceParent(ctx context.Context) string { return traceparent.Of(ctx) }
 
 // coreHost is the address of core, as Propagate was given it.
 var coreHost atomic.Pointer[string]
@@ -177,8 +167,8 @@ func (h *handler) Handle(ctx context.Context, r slog.Record) error {
 	if id := RequestID(ctx); id != "" {
 		r.AddAttrs(slog.String("request_id", id))
 	}
-	if m := traceParentRE.FindStringSubmatch(TraceParent(ctx)); m != nil {
-		r.AddAttrs(slog.String("trace_id", m[1]), slog.String("span_id", m[2]))
+	if trace, span, _ := traceparent.IDs(ctx); trace != "" {
+		r.AddAttrs(slog.String("trace_id", trace), slog.String("span_id", span))
 	}
 	return h.Handler.Handle(ctx, r)
 }

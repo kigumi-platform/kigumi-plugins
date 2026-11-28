@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/events"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/logs"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/workflowruns"
 )
 
@@ -84,8 +85,12 @@ func (s *server) kickRuns() {
 	}
 }
 
-// kickStatus has the Workflows' status reported again at once.
-func (s *server) kickStatus() {
+// kickStatus has the Workflows' status reported again at once, in the
+// trace of ctx: the request or change that asked for it.
+func (s *server) kickStatus(ctx context.Context) {
+	if tp := logs.TraceParent(ctx); tp != "" {
+		s.statusTrace.Store(&tp) // the latest asking: one pass serves them all
+	}
 	select {
 	case s.statusKick <- struct{}{}:
 	default:
@@ -269,7 +274,7 @@ func (s *server) triggerChanged(ctx context.Context, dag string, suspended bool,
 		}
 	}
 	if len(evs) > 0 {
-		s.events.Publish(evs...)
+		s.events.PublishContext(ctx, evs...)
 	}
 }
 

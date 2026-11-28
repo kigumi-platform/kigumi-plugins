@@ -447,7 +447,7 @@ func (s *server) handleStart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	resolved.send(params)
-	s.addRunParams(c, fields, t, params)
+	s.addRunParams(r.Context(), c, fields, t, params)
 	c.entity.values = labelValues(fields, params)
 	c.entity.entities = resolved.AsUser
 	labels, tied, err := runLabels(c.cfg.labels, c.entity)

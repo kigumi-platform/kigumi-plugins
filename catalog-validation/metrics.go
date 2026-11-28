@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -47,9 +48,9 @@ func (s *server) initMetrics() {
 
 // validated counts a validate request in mode of n entities, which started
 // at start and found problems ps.
-func (m *cvMetrics) validated(mode string, start time.Time, n int, ps []problem) {
+func (m *cvMetrics) validated(ctx context.Context, mode string, start time.Time, n int, ps []problem) {
 	m.validations.WithLabelValues(mode).Inc()
-	m.duration.WithLabelValues(mode).Observe(time.Since(start).Seconds())
+	metrics.Observe(ctx, m.duration.WithLabelValues(mode), time.Since(start).Seconds())
 	m.entities.WithLabelValues(mode).Add(float64(n))
 	for _, p := range ps {
 		m.problems.WithLabelValues(mode, p.Severity).Inc()

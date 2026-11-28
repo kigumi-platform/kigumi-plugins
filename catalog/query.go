@@ -389,7 +389,7 @@ func (s *server) handleQuery(w http.ResponseWriter, r *http.Request) {
 	if next != "" {
 		out["nextCursor"] = next
 	}
-	s.searched(searchQuery, start, len(items))
+	s.searched(r.Context(), searchQuery, start, len(items))
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, out)
 }

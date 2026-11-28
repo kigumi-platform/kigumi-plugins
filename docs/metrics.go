@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"time"
 
@@ -50,8 +51,8 @@ var sourceCodes = map[string]bool{"source_not_found": true, "source_unreachable"
 
 // asked counts an ask of provider's op that started at start and ended
 // unchanged or with err.
-func (m *docsMetrics) asked(provider, op string, start time.Time, unchanged bool, err error) {
-	m.sourceDur.WithLabelValues(provider, op).Observe(time.Since(start).Seconds())
+func (m *docsMetrics) asked(ctx context.Context, provider, op string, start time.Time, unchanged bool, err error) {
+	metrics.Observe(ctx, m.sourceDur.WithLabelValues(provider, op), time.Since(start).Seconds())
 	result := "ok"
 	var se *sourceError
 	switch {

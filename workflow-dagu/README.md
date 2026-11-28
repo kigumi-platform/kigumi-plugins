@@ -74,8 +74,11 @@ A DAG can be told about its run by declaring params with these names. The plugin
 | `KIGUMI_WORKFLOW` | The Workflow entity, such as `workflow:default/new-service` |
 | `KIGUMI_ENTITY` | The entity the run was started from, such as `component:default/payments`; `""` when none |
 | `KIGUMI_VALUES` | Every field's value as one JSON object, with the form's types and the defaults of fields left empty, such as `{"NAME":"payments","REPLICAS":2,"PUBLIC":false}` |
+| `TRACEPARENT` | The W3C traceparent of the request that started the run, such as `00-4bf9…4736-00f0…02b7-01`; `""` when it came in no trace |
 
 Declare them as strings with `default: ""` and not `required`; a DAG that declares none is sent none (Dagu refuses params a DAG does not declare). Dagu's own `DAG_RUN_ID` names the run.
+
+`TRACEPARENT` is OpenTelemetry's name for a trace carried in the environment, which OpenTelemetry-aware tools read by themselves, so a step's spans join the trace of the request that started the run, next to kigumi's and the plugin's. Dagu passes params to steps as environment variables. A DAG with Dagu's own tracing on (`otel:`) gives each step its own step span's `TRACEPARENT` instead (Dagu's trace context projection), so its steps are in Dagu's trace; whether Dagu continues the param's trace in its run span is Dagu's to say, so look at both in the collector. Runs started by Dagu itself, such as on a schedule, have no request and so no trace.
 
 A template that creates an entity can record where it came from, and the catalog shows it on the entity's Metadata card as **Created by** and **Created with**, linked when the catalog has them:
 

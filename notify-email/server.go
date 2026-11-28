@@ -386,18 +386,18 @@ func (s *server) handleDeliver(w http.ResponseWriter, r *http.Request) {
 	var rej *rejected
 	switch {
 	case errors.As(err, &rej):
-		notifychannel.Sending(start, notifychannel.Rejected)
+		notifychannel.SendingContext(r.Context(), start, notifychannel.Rejected)
 		slog.WarnContext(r.Context(), "email refused", "delivery", d.ID, "to", d.To.Ref, "reply", rej.reply)
 		writeError(w, http.StatusUnprocessableEntity, "rejected", "the mail server refused it: "+rej.reply)
 		return
 	case err != nil:
-		notifychannel.Sending(start, notifychannel.Retry)
+		notifychannel.SendingContext(r.Context(), start, notifychannel.Retry)
 		slog.WarnContext(r.Context(), "email not sent; it will be tried again", "delivery", d.ID, "to", d.To.Ref, "attempt", d.Attempt, "err", err)
 		w.Header().Set("Retry-After", "30")
 		writeError(w, http.StatusServiceUnavailable, "unavailable", "the mail server could not take it now: "+err.Error())
 		return
 	}
-	notifychannel.Sending(start, notifychannel.Sent)
+	notifychannel.SendingContext(r.Context(), start, notifychannel.Sent)
 	if err := s.sent.add(d.ID, s.now()); err != nil {
 		slog.ErrorContext(r.Context(), "cannot remember a sent email; a retry may send it twice", "delivery", d.ID, "err", err)
 	}

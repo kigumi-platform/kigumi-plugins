@@ -284,6 +284,9 @@ type server struct {
 	// statusKick and watchKick have the status reported, and finished
 	// runs told of, at once.
 	statusKick, watchKick chan struct{}
+	// statusTrace is the traceparent of the latest kickStatus, for the
+	// next pass's span.
+	statusTrace atomic.Pointer[string]
 	// suspended is whether each DAG's schedule was paused at the last
 	// report, to tell of a change made in Dagu.
 	mu        sync.Mutex

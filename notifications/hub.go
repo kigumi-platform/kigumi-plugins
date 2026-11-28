@@ -6,6 +6,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/logs"
 )
 
 // sent is a notification on its way through the hub.
@@ -66,7 +68,7 @@ func (s *server) route(ctx context.Context, to []recipient, n sent, cfg *config)
 	viaRoute := ""
 	record := func(ch channel, chID string, addr address, why reason, h held, failed string) {
 		d := &delivery{ID: newID(), Channel: chID, Provider: ch.Plugin, To: addr, Payload: pay(why),
-			Status: statusPending, Created: now, Updated: now, Route: viaRoute}
+			Status: statusPending, Created: now, Updated: now, Route: viaRoute, TraceParent: logs.TraceParent(ctx)}
 		switch {
 		case h.silence != "" || h.mute != "":
 			d.Status, d.Silence, d.Mute = statusSilenced, h.silence, h.mute

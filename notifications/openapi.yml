@@ -595,6 +595,7 @@ components:
         silence: { type: string, description: The silence that held it back. }
         mute: { type: string, description: 'The group''s mute that held it back, as `<policy ref> mute[<index>]`, or the route''s mutedDuring, as `<policy ref> routes[<index>]`.' }
         route: { type: string, description: 'For a group, the route that sent it: `<policy ref> to <route''s to>`, or `groupDefaults to email`.' }
+        traceparent: { type: string, description: 'The W3C traceparent of the send that made it: each attempt is a span in that trace. Absent for a delivery made before deliveries kept it.' }
         attempts: { type: integer }
         nextAttemptAt: { type: string, format: date-time }
         error: { type: string }

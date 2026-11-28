@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"embed"
 	"encoding/hex"
@@ -282,13 +283,13 @@ type searchView struct {
 	TooLong  bool
 }
 
-func (s *server) searchView(prefix, q string, docs []*entity, showDoc bool) *searchView {
+func (s *server) searchView(ctx context.Context, prefix, q string, docs []*entity, showDoc bool) *searchView {
 	sv := &searchView{Q: q, ShowDoc: showDoc, Indexing: !s.index.isReady()}
 	if utf8.RuneCountInString(q) > maxQueryRunes {
 		sv.TooLong = true
 		return sv
 	}
-	sv.Results = s.find(prefix, q, docs, maxResults)
+	sv.Results = s.find(ctx, prefix, q, docs, maxResults)
 	return sv
 }
 
@@ -607,7 +608,7 @@ func (s *server) hubPage(w http.ResponseWriter, r *http.Request, v *view, identi
 	hv.Owners = options(owners)
 	hv.Entities = options(entities)
 	if hv.Q != "" {
-		hv.Search = s.searchView(v.Prefix, hv.Q, scope, true)
+		hv.Search = s.searchView(r.Context(), v.Prefix, hv.Q, scope, true)
 	}
 	v.Hub = hv
 	s.render(w, http.StatusOK, "hub.html", v)
@@ -635,7 +636,7 @@ func (s *server) docSearchPage(w http.ResponseWriter, r *http.Request, v *view, 
 		Problems: len(st.problems), ProblemsHref: st.base + "-/problems", SearchHref: st.base + "-/search"}
 	pv.Search = &searchView{}
 	if q != "" {
-		pv.Search = s.searchView(v.Prefix, q, []*entity{d.entity}, false)
+		pv.Search = s.searchView(r.Context(), v.Prefix, q, []*entity{d.entity}, false)
 	}
 	v.Crumbs = append(v.Crumbs, link{"Search", ""})
 	v.Title, v.Page = "Search · "+d.entity.title(), pv

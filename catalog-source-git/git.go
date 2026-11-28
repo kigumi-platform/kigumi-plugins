@@ -78,7 +78,7 @@ func (r *repo) sync(ctx context.Context) {
 	if ctx.Err() != nil {
 		return // stopped: the next config or shutdown takes over
 	}
-	r.metrics.fetched(start, err)
+	r.metrics.fetched(ctx, start, err)
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.try = true

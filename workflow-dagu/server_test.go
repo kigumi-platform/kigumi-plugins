@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/entitymatch"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/logs"
 )
 
 const testToken = "tok"
@@ -330,10 +331,14 @@ func (wd *world) call(method, path, body string) *httptest.ResponseRecorder {
 	req := httptest.NewRequest(method, path, strings.NewReader(body))
 	req.Header.Set("Authorization", "Bearer "+testToken)
 	req.Header.Set("X-Kigumi-Identity", testIdentity)
+	req.Header.Set("traceparent", testTraceParent)
 	rec := httptest.NewRecorder()
-	contracts.Handler(wd.s).ServeHTTP(rec, req)
+	contracts.Handler(logs.Middleware(wd.s)).ServeHTTP(rec, req) // as main serves it
 	return rec
 }
+
+// testTraceParent is the trace every test request is in.
+const testTraceParent = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
 
 const (
 	describePath = "/_kigumi/cap/workflow.v1/workflows/default/new-service"
@@ -803,9 +808,9 @@ func TestProtocol(t *testing.T) {
 	}
 }
 
-// A DAG that declares KIGUMI_STARTED_BY, KIGUMI_WORKFLOW, KIGUMI_ENTITY or
-// KIGUMI_VALUES is told about its run in them: they are not fields of its form, and what the
-// form sends for them is refused.
+// A DAG that declares KIGUMI_STARTED_BY, KIGUMI_WORKFLOW, KIGUMI_ENTITY,
+// KIGUMI_VALUES or TRACEPARENT is told about its run in them: they are not
+// fields of its form, and what the form sends for them is refused.
 func TestRunParams(t *testing.T) {
 	wd := newWorld(t)
 	wd.dag = `{"dag": {"paramDefs": [
@@ -815,14 +820,17 @@ func TestRunParams(t *testing.T) {
 	 {"name": "KIGUMI_STARTED_BY", "type": "string", "default": ""},
 	 {"name": "KIGUMI_WORKFLOW", "type": "string", "default": ""},
 	 {"name": "KIGUMI_ENTITY", "type": "string", "default": ""},
-	 {"name": "KIGUMI_VALUES", "type": "string", "default": ""}]}}`
+	 {"name": "KIGUMI_VALUES", "type": "string", "default": ""},
+	 {"name": "TRACEPARENT", "type": "string", "default": ""}]}}`
 
 	rec := wd.call("GET", describePath, "")
-	if rec.Code != 200 || strings.Contains(rec.Body.String(), "KIGUMI_") {
+	if rec.Code != 200 || strings.Contains(rec.Body.String(), "KIGUMI_") || strings.Contains(rec.Body.String(), "TRACEPARENT") {
 		t.Fatalf("form shows run params: %d %s", rec.Code, rec.Body)
 	}
-	if rec := wd.call("POST", startPath, `{"id": "run-1", "values": {"NAME": "abc", "KIGUMI_STARTED_BY": "user:default/root"}}`); rec.Code != 422 {
-		t.Errorf("form set a run param: %d %s", rec.Code, rec.Body)
+	for _, p := range []string{"KIGUMI_STARTED_BY", "TRACEPARENT"} {
+		if rec := wd.call("POST", startPath, `{"id": "run-1", "values": {"NAME": "abc", "`+p+`": "x"}}`); rec.Code != 422 {
+			t.Errorf("form set run param %s: %d %s", p, rec.Code, rec.Body)
+		}
 	}
 	for entity, want := range map[string]string{"Component:default/abc": "component:default/abc", "": ""} {
 		wd.started = nil
@@ -836,6 +844,10 @@ func TestRunParams(t *testing.T) {
 		}
 		// The form's values with their types, defaults included; an
 		// optional field left out with no default is not there.
+		// The run is in the trace of the request that started it.
+		if got := params["TRACEPARENT"]; got != testTraceParent {
+			t.Errorf("TRACEPARENT %v, want %s", got, testTraceParent)
+		}
 		if got := params["KIGUMI_VALUES"]; got != `{"NAME":"abc","REPLICAS":2}` {
 			t.Errorf("KIGUMI_VALUES %v", got)
 		}

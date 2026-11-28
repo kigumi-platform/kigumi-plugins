@@ -254,7 +254,7 @@ func (s *server) resumeDue(ctx context.Context) {
 			}
 		}
 		s.triggerChanged(ctx, dag, false, "")
-		s.kickStatus()
+		s.kickStatus(ctx)
 	}
 }
 

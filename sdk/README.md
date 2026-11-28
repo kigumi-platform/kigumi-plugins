@@ -209,7 +209,10 @@ s.mux.Handle("GET /_kigumi/metrics", s.metrics.Handler())
 
 // as it happens:
 s.gateAnswers.WithLabelValues(reason).Inc()
+metrics.Observe(r.Context(), s.gateSeconds, time.Since(start).Seconds()) // with the trace as its exemplar
 ```
+
+Observe histograms with `metrics.Observe` and the context of the work, the request's or the event's: a value observed in a sampled trace carries its `trace_id` as an exemplar, which core asks for (in protobuf) and serves on, so a slow bucket on a dashboard opens the trace that put a value in it. A trace not sampled carries none, as the collector did not keep it. Plain `Observe` is for work in no trace, such as a queue's own wait. `Handler` answers the protobuf core asks for by itself.
 
 Core serves a plugin's own names, those starting with its prefix and `_`, and the shared families every plugin may serve, the SDK's packages' among them; it drops any other name, counted in `kigumi_plugin_scrape_dropped_total` with `reason="foreign"` or `"reserved"`. Both lists are core's `spec/metrics`, which the [plugin protocol](../../kigumi/spec/plugin/openapi.yml) names at `GET /_kigumi/metrics` for plugins not written in Go, and `plugintest` fails a plugin's tests on a name it may not serve, or on its own names without `telemetry.metrics.prefix`.
 
@@ -429,7 +432,7 @@ The engines' runs are counted the same way, for `workflow_*` among [the SDK's me
 ```go
 start := time.Now()
 err := send(ctx, msg)
-notifychannel.Sending(start, notifychannel.Sent) // or Retry, Rejected
+notifychannel.SendingContext(r.Context(), start, notifychannel.Sent) // or Retry, Rejected; its time carries the trace as an exemplar
 notifychannel.Delivered(notifychannel.Duplicate)  // ended without sending: Duplicate, RateLimited, Retry
 ```
 
@@ -472,6 +475,8 @@ hooks.Watch(w, "webhook.notify.kigumi") // the cache reads again at its next Loa
 w.On([]string{"Policy"}, func(c catalog.Change) { kick() }) // or wake a loop
 go w.Run(ctx)
 ```
+
+A change carries the trace of the work that made it, as the event did, so work it queues joins that trace: `c.Context(ctx)` is ctx in it, for `logs.Internal` or `controller.EnqueueTraced(c.TraceParent, key)`. A loop that one kick wakes for many changes keeps the latest kick's trace for its next pass, as workflow-dagu's status does.
 
 Kinds are named as a `Query` names them: a kind ref, or a bare kind name, which matches the kind in every group. Handlers also hear `Relist` when the watcher may have missed changes (when it starts, after core restarted, every resync), and a change `Many` when the catalog changed more than 500 entities at once: read the kind again. Events are hints, so keep the cache's TTL or the loop's interval as the safety net; `Invalidate` keeps what the cache holds until the next read, so a failed read loses nothing. Handlers run in order on the watcher's goroutine and must not block.
 

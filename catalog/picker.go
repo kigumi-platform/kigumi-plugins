@@ -241,7 +241,7 @@ func (s *server) handleSuggest(w http.ResponseWriter, r *http.Request) {
 	if next != "" {
 		out["nextCursor"] = next
 	}
-	s.searched(searchSuggest, start, len(items))
+	s.searched(r.Context(), searchSuggest, start, len(items))
 	picker.WriteAnswer(w, out)
 }
 
@@ -352,7 +352,7 @@ func (s *server) handleLookup(w http.ResponseWriter, r *http.Request) {
 			rows[i]["disabled"] = reason
 		}
 	}
-	s.searched(searchLookup, start, len(items))
+	s.searched(r.Context(), searchLookup, start, len(items))
 	s.lookedUp(items)
 	picker.WriteAnswer(w, map[string]any{"items": items})
 }

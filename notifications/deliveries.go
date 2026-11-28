@@ -17,6 +17,9 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/logs"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/metrics"
 )
 
 // Deliveries are the hub's record of what went out on each channel other
@@ -85,13 +88,17 @@ type delivery struct {
 	Mute string `json:"mute,omitempty"`
 	// Route is the policy route that sent a group's delivery, such as
 	// "notificationpolicy.notify.kigumi:default/dev to webhook/dev-pager".
-	Route    string    `json:"route,omitempty"`
-	Attempts int       `json:"attempts"`
-	Next     time.Time `json:"nextAttemptAt,omitzero"`
-	Error    string    `json:"error,omitempty"`
-	Message  string    `json:"message,omitempty"`
-	Created  time.Time `json:"createdAt"`
-	Updated  time.Time `json:"updatedAt"`
+	Route string `json:"route,omitempty"`
+	// TraceParent is the W3C traceparent of the send that made it, so
+	// each attempt is a span in that trace, retries too; empty for one
+	// made before deliveries kept it, whose attempts start their own.
+	TraceParent string    `json:"traceparent,omitempty"`
+	Attempts    int       `json:"attempts"`
+	Next        time.Time `json:"nextAttemptAt,omitzero"`
+	Error       string    `json:"error,omitempty"`
+	Message     string    `json:"message,omitempty"`
+	Created     time.Time `json:"createdAt"`
+	Updated     time.Time `json:"updatedAt"`
 }
 
 // deliveryLog keeps the deliveries in deliveries.json, newest first.
@@ -401,7 +408,12 @@ func (s *server) work(ctx context.Context) {
 func (s *server) attempt(ctx context.Context, d delivery) {
 	ctx, cancel := context.WithTimeout(ctx, deliverWithin)
 	defer cancel()
+	// A span of its own when the plugin traces, in the send's trace, so
+	// retries sit under the send that made the delivery.
+	ctx, end := logs.Internal(logs.WithTraceParent(ctx, d.TraceParent), "deliver "+d.Channel, map[string]string{
+		"kigumi.delivery.id": d.ID, "kigumi.delivery.channel": d.Channel, "kigumi.delivery.attempt": strconv.Itoa(d.Attempts + 1)})
 	msg, retryAfter, err := s.post(ctx, d)
+	end(err)
 	tries := s.config().DeliveryAttempts
 	now := s.now()
 	updated, uerr := s.deliveries.update(d.ID, func(x *delivery) {
@@ -427,7 +439,7 @@ func (s *server) attempt(ctx context.Context, d delivery) {
 	switch updated.Status {
 	case statusSent:
 		result = attemptSent
-		s.metrics.latency.WithLabelValues(d.Channel).Observe(now.Sub(d.Created).Seconds())
+		metrics.Observe(ctx, s.metrics.latency.WithLabelValues(d.Channel), now.Sub(d.Created).Seconds())
 	case statusFailed:
 		result = attemptFailed
 	}

@@ -47,7 +47,7 @@ func observe(r *http.Request, start time.Time, resp *http.Response, err error) {
 	default:
 		status = strconv.Itoa(resp.StatusCode)
 	}
-	clientDuration.WithLabelValues(method, r.URL.Hostname(), port, status, errType).Observe(time.Since(start).Seconds())
+	metrics.Observe(r.Context(), clientDuration.WithLabelValues(method, r.URL.Hostname(), port, status, errType), time.Since(start).Seconds())
 }
 
 // errorType is a bounded name for why a call failed.

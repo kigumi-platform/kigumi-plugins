@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/logs"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/metrics"
 )
 
 // Reconciler makes the state for key what it should be. It must be
@@ -133,7 +134,7 @@ func (c *Controller) handle(ctx context.Context, key string) {
 	start := time.Now()
 	res, err, panicked := c.call(sctx, key)
 	end(err)
-	reconcileTime.WithLabelValues(c.name).Observe(time.Since(start).Seconds())
+	metrics.Observe(ctx, reconcileTime.WithLabelValues(c.name), time.Since(start).Seconds())
 	switch {
 	case err != nil:
 		reconciles.WithLabelValues(c.name, "error").Inc()

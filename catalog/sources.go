@@ -20,6 +20,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/metrics"
 	catalogspec "kigumi.sadman.xyz/kigumi/spec/catalog"
 )
 
@@ -184,7 +185,7 @@ func (s *server) refreshSource(ctx context.Context, src *sourceState) bool {
 	start := time.Now()
 	docs, probs, etag, err := s.fetchDocuments(ctx, src.name, src.etag)
 	if ctx.Err() == nil {
-		s.fetchSeconds.WithLabelValues(src.name).Observe(time.Since(start).Seconds())
+		metrics.Observe(ctx, s.fetchSeconds.WithLabelValues(src.name), time.Since(start).Seconds())
 		result := "changed"
 		switch {
 		case err != nil:

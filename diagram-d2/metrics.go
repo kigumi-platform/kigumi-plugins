@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -45,9 +46,9 @@ func (s *server) initMetrics() {
 }
 
 // rendered counts a render that started at start and ended with result.
-func (m *d2Metrics) rendered(result string, start time.Time) {
+func (m *d2Metrics) rendered(ctx context.Context, result string, start time.Time) {
 	m.renders.WithLabelValues(result).Inc()
 	if result != renderBusy {
-		m.duration.WithLabelValues(result).Observe(time.Since(start).Seconds())
+		metrics.Observe(ctx, m.duration.WithLabelValues(result), time.Since(start).Seconds())
 	}
 }

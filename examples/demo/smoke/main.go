@@ -72,6 +72,7 @@ func main() {
 	metrics(anon)
 	logFiles()
 	tracing(alice)
+	traceAcross(alice)
 	logout(alice)
 
 	if len(failures) > 0 {
@@ -1909,6 +1910,206 @@ func tracing(alice *user) {
 }
 
 func hasSpan(spans []traceSpan, ok func(traceSpan) bool) bool { return slices.ContainsFunc(spans, ok) }
+
+// sinkGet reads tracesink's answer at path into out.
+func sinkGet(path string, out any) {
+	r, err := http.Get("http://127.0.0.1:4318" + path)
+	if err != nil {
+		return
+	}
+	defer r.Body.Close()
+	json.NewDecoder(r.Body).Decode(out)
+}
+
+// traceAcross checks that what a request sets going stays in its trace
+// after the request: alice pausing a schedule goes through core and
+// workflows to workflow-dagu, whose span of it, the event it publishes,
+// the status reconcile it kicks, its log lines and an exemplar of its
+// metrics all name the one trace. And that a notification's delivery
+// attempts, made later from a queue, are spans in the trace of the send
+// that made the delivery, with the channel's own span under them.
+func traceAcross(alice *user) {
+	const wf = "/api/workflows/workflows/default/receipts-backup"
+	suspend := wf + "/triggers/schedule/suspended"
+	rid := fmt.Sprintf("smoke-across-%d", time.Now().UnixNano())
+	alice.rid = rid
+	alice.do(http.MethodPut, suspend, "application/json", strings.NewReader(`{"suspended": true, "reason": "make smoke trace"}`), http.StatusOK)
+	alice.rid = ""
+	defer alice.do(http.MethodPut, suspend, "application/json", strings.NewReader(`{"suspended": false}`), http.StatusOK)
+	// At once, before later work takes the histograms' buckets over.
+	exemplars := scrapeOpenMetrics()
+
+	var root []traceSpan
+	for range 30 {
+		if sinkGet("/spans?attr="+url.QueryEscape("kigumi.request_id="+rid), &root); len(root) > 0 {
+			break
+		}
+		time.Sleep(time.Second)
+	}
+	if len(root) == 0 {
+		failures = append(failures, "trace across: no span of request "+rid+" reached tracesink")
+		return
+	}
+	id := root[0].TraceID
+	checks := map[string]func(traceSpan) bool{
+		"workflow-dagu's span of the pause": func(s traceSpan) bool {
+			return s.Service == "workflow-dagu" && s.Kind == "SERVER" && strings.Contains(s.Name, "/suspended")
+		},
+		"the status reconcile the pause kicked": func(s traceSpan) bool {
+			return s.Service == "workflow-dagu" && s.Name == "reconcile workflow status"
+		},
+	}
+	var all []traceSpan
+	missing := func() []string {
+		var out []string
+		for what, ok := range checks {
+			if !hasSpan(all, ok) {
+				out = append(out, what)
+			}
+		}
+		slices.Sort(out)
+		return out
+	}
+	for range 20 {
+		all = nil
+		if sinkGet("/spans?trace="+id, &all); len(missing()) == 0 {
+			break
+		}
+		time.Sleep(time.Second)
+	}
+	for _, what := range missing() {
+		failures = append(failures, "trace across: trace "+id+" has no "+what)
+	}
+
+	var evs struct {
+		Items []struct {
+			TraceParent string `json:"traceparent"`
+		}
+	}
+	path := "/_kigumi/events?all=true&types=workflow-dagu.trigger.changed.v1&subject=" + q("workflow:default/receipts-backup") + "&limit=50"
+	if alice.getJSON(path, &evs) && !slices.ContainsFunc(evs.Items, func(e struct {
+		TraceParent string `json:"traceparent"`
+	}) bool {
+		return strings.Contains(e.TraceParent, id)
+	}) {
+		fail(alice, http.MethodGet, path, "no trigger.changed event in trace "+id)
+	}
+
+	logged := false
+	for range 20 { // lines go every second
+		var lines []otlpLine
+		sinkGet("/logs?trace="+id, &lines)
+		if logged = slices.ContainsFunc(lines, func(l otlpLine) bool {
+			return l.Service == "workflow-dagu" && l.Body == "schedule changed"
+		}); logged {
+			break
+		}
+		time.Sleep(time.Second)
+	}
+	if !logged {
+		failures = append(failures, "trace across: workflow-dagu's line of the pause is not in trace "+id)
+	}
+
+	if !regexp.MustCompile(`(?m)^\w+_bucket\{[^}]*plugin="[a-z-]+"[^}]*\} \S+ # \{trace_id="` + id + `"\}`).MatchString(exemplars) {
+		failures = append(failures, "trace across: no plugin's histogram has an exemplar of trace "+id)
+	}
+
+	deliveryTrace(alice)
+}
+
+// scrapeOpenMetrics reads core's metrics in OpenMetrics, which has the
+// exemplars.
+func scrapeOpenMetrics() string {
+	req, _ := http.NewRequest(http.MethodGet, metricsBase+"/metrics", nil)
+	req.Header.Set("Accept", "application/openmetrics-text; version=1.0.0")
+	r, err := http.DefaultClient.Do(req)
+	if err != nil {
+		failures = append(failures, "metrics: "+err.Error())
+		return ""
+	}
+	defer r.Body.Close()
+	b, _ := io.ReadAll(r.Body)
+	return string(b)
+}
+
+// deliveryTrace checks the newest delivery sent to a channel other than
+// the inbox: its attempt is a span (kigumi.delivery.id), in the trace of
+// the send that made it when the delivery kept one, and the channel's own
+// span of it is under that span.
+func deliveryTrace(alice *user) {
+	var ds struct {
+		Items []struct {
+			ID          string `json:"id"`
+			Channel     string `json:"channel"`
+			TraceParent string `json:"traceparent"`
+		}
+	}
+	path := "/api/notifications/deliveries?scope=all&status=sent&limit=50"
+	if !alice.getJSON(path, &ds) {
+		return
+	}
+	i := slices.IndexFunc(ds.Items, func(d struct {
+		ID          string `json:"id"`
+		Channel     string `json:"channel"`
+		TraceParent string `json:"traceparent"`
+	}) bool {
+		return d.Channel != "inbox"
+	})
+	if i < 0 {
+		fail(alice, http.MethodGet, path, "no delivery sent to a channel to check the trace of")
+		return
+	}
+	d := ds.Items[i]
+	var attempt []traceSpan
+	for range 20 {
+		if sinkGet("/spans?attr="+url.QueryEscape("kigumi.delivery.id="+d.ID), &attempt); len(attempt) > 0 {
+			break
+		}
+		time.Sleep(time.Second)
+	}
+	if len(attempt) == 0 {
+		failures = append(failures, "trace across: no span of delivery "+d.ID+"'s attempt reached tracesink")
+		return
+	}
+	a := attempt[0]
+	if a.Service != "notifications" || a.Name != "deliver "+d.Channel {
+		failures = append(failures, fmt.Sprintf("trace across: delivery %s's attempt is span %q of %s", d.ID, a.Name, a.Service))
+	}
+	if d.TraceParent != "" && !strings.Contains(d.TraceParent, a.TraceID) {
+		failures = append(failures, "trace across: delivery "+d.ID+"'s attempt is not in the trace of its send, "+d.TraceParent)
+	}
+	under := false
+	for range 20 {
+		var all []traceSpan
+		sinkGet("/spans?trace="+a.TraceID, &all)
+		byID := map[string]traceSpan{}
+		for _, s := range all {
+			byID[s.SpanID] = s
+		}
+		if under = hasSpan(all, func(s traceSpan) bool {
+			if s.Kind != "SERVER" || !strings.HasPrefix(s.Service, "notify-") {
+				return false
+			}
+			for range 16 {
+				p, ok := byID[s.Parent]
+				if !ok {
+					return false
+				}
+				if p.SpanID == a.SpanID {
+					return true
+				}
+				s = p
+			}
+			return false
+		}); under {
+			break
+		}
+		time.Sleep(time.Second)
+	}
+	if !under {
+		failures = append(failures, "trace across: the channel's span of delivery "+d.ID+" is not under its attempt's")
+	}
+}
 
 // otlpLine is a log line as tracesink lists it.
 type otlpLine struct {

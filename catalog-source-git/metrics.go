@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -35,11 +36,11 @@ func (s *server) initMetrics() {
 
 // fetched counts a clone or fetch that started at start and failed with
 // err, or not.
-func (m *gitMetrics) fetched(start time.Time, err error) {
+func (m *gitMetrics) fetched(ctx context.Context, start time.Time, err error) {
 	if m == nil {
 		return
 	}
-	m.duration.Observe(time.Since(start).Seconds())
+	metrics.Observe(ctx, m.duration, time.Since(start).Seconds())
 	if err != nil {
 		m.fetches.WithLabelValues("error").Inc()
 		return

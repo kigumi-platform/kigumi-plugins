@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -41,9 +42,9 @@ func (s *server) initMetrics() {
 
 // answered counts a request in mode that started at start, for n
 // entities, answering items and problems with d's when errors.
-func (m *defaultsMetrics) answered(mode string, start time.Time, n int, items []item, problems []problem, d *defaulting) {
+func (m *defaultsMetrics) answered(ctx context.Context, mode string, start time.Time, n int, items []item, problems []problem, d *defaulting) {
 	m.requests.WithLabelValues(mode).Inc()
-	m.duration.WithLabelValues(mode).Observe(time.Since(start).Seconds())
+	metrics.Observe(ctx, m.duration.WithLabelValues(mode), time.Since(start).Seconds())
 	m.entities.WithLabelValues(mode).Add(float64(n))
 	fields := 0
 	for _, it := range items {

@@ -193,7 +193,7 @@ func (s *server) handleDefaults(w http.ResponseWriter, r *http.Request) {
 	d := newDefaulting(*in.GlobalNamespaces, inputs)
 	items := d.fill(ents)
 	problems := d.problems()
-	s.metrics.answered(in.Mode, start, len(ents), items, problems, d)
+	s.metrics.answered(r.Context(), in.Mode, start, len(ents), items, problems, d)
 	if in.Mode == "check" {
 		slog.Debug("answered the defaults of proposed entities", "entities", len(ents), "rules", len(d.rules), "filled", len(items), "problems", len(problems))
 	} else {

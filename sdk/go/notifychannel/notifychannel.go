@@ -5,6 +5,7 @@
 package notifychannel
 
 import (
+	"context"
 	"slices"
 	"time"
 
@@ -61,9 +62,16 @@ func Delivered(r Result) {
 	deliveries.WithLabelValues(r).Inc()
 }
 
-// Sending counts a delivery sent to the channel's end from start, which
-// ended with r: Sent, RateLimited (the end said so), Retry or Rejected.
-func Sending(start time.Time, r Result) {
+// SendingContext counts a delivery sent to the channel's end from start,
+// which ended with r: Sent, RateLimited (the end said so), Retry or
+// Rejected. ctx is the delivery request's, whose trace its time carries as
+// an exemplar.
+func SendingContext(ctx context.Context, start time.Time, r Result) {
 	Delivered(r)
-	sendTime.WithLabelValues(r).Observe(time.Since(start).Seconds())
+	metrics.Observe(ctx, sendTime.WithLabelValues(r), time.Since(start).Seconds())
 }
+
+// Sending is SendingContext without the request's trace.
+//
+// Deprecated: use SendingContext.
+func Sending(start time.Time, r Result) { SendingContext(context.Background(), start, r) }

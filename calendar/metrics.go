@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -45,8 +46,8 @@ func (s *server) initMetrics() {
 
 // asked counts an ask of source that started at start and failed with
 // err, or not, leaving dropped out.
-func (m *calendarMetrics) asked(source string, start time.Time, err error, dropped int) {
-	m.askDur.WithLabelValues(source).Observe(time.Since(start).Seconds())
+func (m *calendarMetrics) asked(ctx context.Context, source string, start time.Time, err error, dropped int) {
+	metrics.Observe(ctx, m.askDur.WithLabelValues(source), time.Since(start).Seconds())
 	result := "ok"
 	if err != nil {
 		result = "error"

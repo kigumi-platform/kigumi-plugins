@@ -220,13 +220,13 @@ func (s *server) handleRender(w http.ResponseWriter, r *http.Request) {
 			s.metrics.busy.Set(float64(len(s.slots)))
 		}()
 	case <-ctx.Done():
-		s.metrics.rendered(renderBusy, time.Now())
+		s.metrics.rendered(r.Context(), renderBusy, time.Now())
 		writeError(w, http.StatusServiceUnavailable, "busy", "too many diagrams are being drawn; try again")
 		return
 	}
 	start := time.Now()
 	svg, status, code, msg, result := s.renderChild(ctx, req, timeout)
-	s.metrics.rendered(result, start)
+	s.metrics.rendered(r.Context(), result, start)
 	if status != http.StatusOK {
 		writeError(w, status, code, msg)
 		return

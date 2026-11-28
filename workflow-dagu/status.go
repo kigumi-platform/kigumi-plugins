@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/logs"
 )
 
 // What the engine observes about each Workflow it runs shows on the
@@ -33,7 +34,16 @@ func (s *server) reconcileStatus(ctx context.Context, kick <-chan struct{}) {
 	retry := statusRetry
 	for {
 		wait := statusEvery
-		if !s.reportWorkflows(ctx) {
+		// A span of its own when the plugin traces: in the trace of what
+		// kicked it, else a trace of its own.
+		tp := ""
+		if p := s.statusTrace.Swap(nil); p != nil {
+			tp = *p
+		}
+		sctx, end := logs.Internal(logs.WithTraceParent(ctx, tp), "reconcile workflow status", nil)
+		ok := s.reportWorkflows(sctx)
+		end(nil)
+		if !ok {
 			wait, retry = retry, min(retry*2, statusEvery)
 		} else {
 			retry = statusRetry
@@ -161,7 +171,7 @@ func (s *server) reportRun(ctx context.Context, r *daguRun) {
 
 // startStatus has the Workflows' status follow the catalog through w.
 func (s *server) startStatus(ctx context.Context, w *catalog.Watcher) {
-	w.On([]string{"workflow"}, func(catalog.Change) { s.kickStatus() })
+	w.On([]string{"workflow"}, func(c catalog.Change) { s.kickStatus(c.Context(ctx)) })
 	go s.status.Run(ctx)
 	go s.reconcileStatus(ctx, s.statusKick)
 	slog.Debug("reporting the status of Workflows")

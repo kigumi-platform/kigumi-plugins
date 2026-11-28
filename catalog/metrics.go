@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"time"
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/metrics"
@@ -60,9 +61,9 @@ func (s *server) initMetrics() {
 }
 
 // searched counts a search answered with items, which took since start.
-func (s *server) searched(op string, start time.Time, items int) {
-	s.searchSeconds.WithLabelValues(op).Observe(time.Since(start).Seconds())
-	s.searchResults.WithLabelValues(op).Observe(float64(items))
+func (s *server) searched(ctx context.Context, op string, start time.Time, items int) {
+	metrics.Observe(ctx, s.searchSeconds.WithLabelValues(op), time.Since(start).Seconds())
+	metrics.Observe(ctx, s.searchResults.WithLabelValues(op), float64(items))
 }
 
 // countIndex sets the gauges of what x holds, with its validators'

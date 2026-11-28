@@ -229,5 +229,5 @@ func (s *server) handleSearch(w http.ResponseWriter, r *http.Request, identity s
 			return
 		}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"items": s.find(mountPrefix(r), text, docs, limit), "indexing": !s.index.isReady()})
+	writeJSON(w, http.StatusOK, map[string]any{"items": s.find(r.Context(), mountPrefix(r), text, docs, limit), "indexing": !s.index.isReady()})
 }

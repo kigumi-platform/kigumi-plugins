@@ -301,6 +301,6 @@ func (s *server) handleValidate(w http.ResponseWriter, r *http.Request) {
 			found = append(found, ps...)
 		}
 	}
-	s.metrics.validated(in.Mode, start, len(ents), found)
+	s.metrics.validated(r.Context(), in.Mode, start, len(ents), found)
 	writeJSON(w, http.StatusOK, map[string]any{"items": items})
 }

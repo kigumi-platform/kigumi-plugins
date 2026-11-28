@@ -9,6 +9,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/logs"
 )
 
 // hub is a fake event hub: its head, then one watch stream that sends
@@ -34,7 +36,7 @@ func hub(t *testing.T) (*httptest.Server, chan string) {
 				return
 			case data := <-send:
 				n++
-				fmt.Fprintf(w, "id: e.%d\ndata: {\"type\":%q,\"source\":\"catalog\",\"id\":\"x\",\"data\":%s}\n\n", n, EntityChanged, data)
+				fmt.Fprintf(w, "id: e.%d\ndata: {\"type\":%q,\"source\":\"catalog\",\"id\":\"x\",\"traceparent\":%q,\"data\":%s}\n\n", n, EntityChanged, hubTrace, data)
 				w.(http.Flusher).Flush()
 			}
 		}
@@ -42,6 +44,9 @@ func hub(t *testing.T) (*httptest.Server, chan string) {
 	t.Cleanup(srv.Close)
 	return srv, send
 }
+
+// hubTrace is the trace of every change hub tells of.
+const hubTrace = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
 
 type seen struct {
 	mu sync.Mutex
@@ -77,6 +82,12 @@ func TestWatcher(t *testing.T) {
 	w := NewWatcher(srv.URL, "tok", WatcherOptions{Resync: -1})
 	var webhooks, all seen
 	w.On([]string{"Webhook"}, webhooks.add)
+	traces := make(chan string, 10)
+	w.On([]string{"Component"}, func(c Change) {
+		if c.Change != Relist {
+			traces <- logs.TraceParent(c.Context(context.Background()))
+		}
+	})
 	w.On(nil, all.add)
 	fetches := 0
 	c := &Cache[int]{What: "things", TTL: time.Hour, Fetch: func(context.Context) (int, bool, error) { fetches++; return fetches, true, nil }}
@@ -102,6 +113,10 @@ func TestWatcher(t *testing.T) {
 	}
 	if got := all.get(); got != "relist ,updated webhook:default/ops,created component:default/a,many ,relist " {
 		t.Errorf("all heard %q", got)
+	}
+	// A change carries the trace of the work that made it.
+	if got := <-traces; got != hubTrace {
+		t.Errorf("change in trace %q, want %q", got, hubTrace)
 	}
 	if v, _ := c.Load(context.Background()); v != 3 {
 		t.Errorf("the policy cache did not read again: %d", v)

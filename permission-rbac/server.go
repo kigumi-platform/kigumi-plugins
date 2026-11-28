@@ -404,7 +404,7 @@ func (s *server) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 			allowed++
 		}
 	}
-	s.metrics.authorize.Observe(time.Since(start).Seconds())
+	metrics.Observe(r.Context(), s.metrics.authorize, time.Since(start).Seconds())
 	s.metrics.decisions.WithLabelValues("allow").Add(float64(allowed))
 	s.metrics.decisions.WithLabelValues("deny").Add(float64(len(checks) - allowed))
 	writeJSON(w, http.StatusOK, map[string]any{"results": results})

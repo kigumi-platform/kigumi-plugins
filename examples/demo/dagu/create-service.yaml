@@ -52,6 +52,11 @@ params:
   - name: KIGUMI_WORKFLOW
     type: string
     default: ""
+  # The starting request's trace: OpenTelemetry-aware tools in the steps
+  # join it.
+  - name: TRACEPARENT
+    type: string
+    default: ""
 steps:
   - name: render
     description: Render the template

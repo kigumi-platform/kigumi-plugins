@@ -6,12 +6,15 @@ import (
 	"fmt"
 	"maps"
 	"net/http"
+	"net/http/httptest"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
+
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/logs"
 )
 
 // work tries every delivery due now once.
@@ -943,5 +946,53 @@ func TestChannelStarting(t *testing.T) {
 	g.now = g.now.Add(channelsTTL)
 	if !has() {
 		t.Error("a channel briefly down lost what it said last")
+	}
+}
+
+// TestDeliveryTrace: a delivery keeps the traceparent of the send that
+// made it, and every attempt, retries too, goes to the channel in that
+// trace; one kept from before has none and still goes.
+func TestDeliveryTrace(t *testing.T) {
+	const trace = "4bf92f3577b34da6a3ce929d0e0e4736"
+	g := newRig(t)
+	logs.Propagate(g.s.core) // as main does: calls to core carry the trace
+	g.core.channels = []fakeChannel{{plugin: "notify-email", id: "email", address: "email"}}
+	g.core.emails = map[string]string{alice.sub: "alice@example.com"}
+	g.put("/api/notifications/preferences", `{"topics":{"auth-token/token-expiring":{"email":true}}}`, alice)
+	g.core.channelStatus = http.StatusServiceUnavailable
+	// As main serves it: logs.Middleware takes the request's traceparent.
+	req := httptest.NewRequest("POST", sendPath, strings.NewReader(expiringTo(`"user:default/alice"`)))
+	req.Header.Set("Authorization", "Bearer "+testToken)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Kigumi-Caller", "auth-token")
+	req.Header.Set("traceparent", "00-"+trace+"-00f067aa0ba902b7-01")
+	rec := httptest.NewRecorder()
+	logs.Middleware(g.s).ServeHTTP(rec, req)
+	if rec.Code/100 != 2 {
+		t.Fatalf("send: %d %s", rec.Code, rec.Body)
+	}
+	d := g.deliveries("?channel=email")
+	if len(d) != 1 || !strings.Contains(fmt.Sprint(d[0]["traceparent"]), trace) {
+		t.Fatalf("delivery: %v", d)
+	}
+	g.work()
+	g.core.channelStatus = 0
+	g.now = g.now.Add(time.Hour)
+	g.work()
+	got := g.delivered()
+	if len(got) != 2 {
+		t.Fatalf("delivered %d times, want 2", len(got))
+	}
+	for i, x := range got {
+		if !strings.Contains(x["traceparent"].(string), trace) {
+			t.Errorf("attempt %d: traceparent %q, not in the send's trace", i+1, x["traceparent"])
+		}
+	}
+
+	// A delivery kept before deliveries had traceparent still goes.
+	g.s.deliveries.update(d[0]["id"].(string), func(x *delivery) { x.TraceParent, x.Status, x.Next = "", statusPending, time.Time{} })
+	g.work()
+	if got := g.delivered(); len(got) != 1 {
+		t.Errorf("old delivery: delivered %d times", len(got))
 	}
 }

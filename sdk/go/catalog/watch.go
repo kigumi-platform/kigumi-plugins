@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/events"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/logs"
 )
 
 // EntityChanged is the type of the catalog's event that entities changed,
@@ -42,6 +43,16 @@ type Change struct {
 	Namespace string `json:"namespace"`
 	Name      string `json:"name"`
 	Change    string `json:"change"`
+	// TraceParent is the trace of the work that changed the entity, as
+	// the event carried it, or "": a handler that queues work for it
+	// carries it on (see Context and controller's EnqueueTraced), so that
+	// work joins the trace.
+	TraceParent string `json:"-"`
+}
+
+// Context is ctx with the change's trace, as events.Received's.
+func (c Change) Context(ctx context.Context) context.Context {
+	return logs.WithTraceParent(ctx, c.TraceParent)
 }
 
 // Ref is the entity's ref, kind:namespace/name, or "" for Many and
@@ -119,6 +130,7 @@ func NewWatcher(core, token string, opts WatcherOptions) *Watcher {
 			if json.Unmarshal(ev.Data, &c) != nil || c.Change == "" {
 				c = Change{Change: Relist} // a change it cannot read: read everything again
 			}
+			c.TraceParent = ev.TraceParent
 			w.tell(c)
 		},
 	})

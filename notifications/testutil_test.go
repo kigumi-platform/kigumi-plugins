@@ -222,6 +222,7 @@ func newFakeCore(t *testing.T, pub ed25519.PublicKey) *fakeCore {
 					return
 				}
 				d["plugin"] = plugin
+				d["traceparent"] = r.Header.Get("traceparent")
 				f.delivered = append(f.delivered, d)
 				switch f.channelStatus {
 				case 0, http.StatusAccepted:
