@@ -251,6 +251,17 @@ kgm_[0-9A-Za-z]{38}
 
 Wire the scanner's alert to the revoke endpoint above, so a leaked token is dead minutes after it is pushed.
 
+## Metrics
+
+The plugin serves its metrics to core (`metrics: true`), which adds them to `/_kigumi/metrics` with `plugin="auth-token"`, and [the SDK's metrics](../sdk/README.md#the-sdks-metrics) too.
+
+| Metric | Type | Labels | Meaning |
+|---|---|---|---|
+| `auth_token_authentications_total` | counter | `result` (`success`, `ended`, `unknown`, `none`) | Requests core asked about: `ended` is a token of this plugin's that has ended, still in use somewhere, such as a pipeline after a revoke; `unknown` one of its form (checksum and all) it never made or no longer keeps; `none` no Bearer token of its form, such as another auth plugin's |
+| `auth_token_tokens_created_total` | counter | `owner` (`user`, `service_account`) | Tokens made, by command-line sign-in too |
+| `auth_token_tokens_ended_total` | counter | `reason` (`revoked`, `leaked`, `unused`, `removed`, `replaced`, `signed-out`) | Tokens ended by something that happened; one that expires is not counted, and shows as one fewer in force |
+| `auth_token_tokens_active` | gauge | `owner` | Tokens in force now, kept up as they are made and ended and at each sweep of unused and expired ones |
+
 ## Security
 
 - Protect the data directory. `tokens.json` holds token hashes, owners and dates. The tokens themselves are not stored, so a copy of the file cannot be used to call the API. Keep the key in a different place from the file, so one leak does not expose both.

@@ -19,6 +19,8 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/prometheus/client_golang/prometheus"
+
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/authz"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/logs"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/metrics"
@@ -302,6 +304,10 @@ func validBaseURL(s string) bool {
 }
 
 type server struct {
+	// metrics and what it counts: see metrics.go.
+	metrics              *metrics.Registry
+	callbacks, refreshes *prometheus.CounterVec
+
 	name    string            // the configured plugin name
 	token   [sha256.Size]byte // sha256 of the bearer token, compared in constant time
 	baseURL string            // KIGUMI_BASE_URL, without a trailing slash
@@ -360,7 +366,7 @@ func newServer(token, dataDir, baseURL string) (*server, error) {
 	s.mux = http.NewServeMux()
 	s.mux.HandleFunc("GET /_kigumi/manifest", s.handleManifest)
 	s.mux.HandleFunc("GET /_kigumi/health", s.handleHealth)
-	s.mux.Handle("GET /_kigumi/metrics", metrics.Handler())
+	s.initMetrics()
 	s.mux.HandleFunc("PUT /_kigumi/config", s.handleConfig)
 	s.mux.HandleFunc("POST /_kigumi/cap/auth.v1/authenticate", s.handleAuthenticate)
 	s.mux.HandleFunc("POST /_kigumi/cap/auth.v1/session", s.handleSession)

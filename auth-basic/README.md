@@ -66,6 +66,15 @@ With `auth.users: catalog` in `kigumi.yml`, groups and profile come from catalog
 - Lockouts are kept in memory and reset when the plugin restarts.
 - When kigumi asks a user to confirm it's them, such as before making an API token, the plugin shows its form as **Confirm it's you** and asks for the password again.
 
+## Metrics
+
+The plugin serves its metrics to core (`metrics: true`), which adds them to `/_kigumi/metrics` with `plugin="auth-basic"`; sessions started are core's `kigumi_auth_signins_total`. It serves [the SDK's metrics](../sdk/README.md#the-sdks-metrics) too.
+
+| Metric | Type | Labels | Meaning |
+|---|---|---|---|
+| `auth_basic_password_checks_total` | counter | `result` (`success`, `wrong_password`, `unknown_user`, `locked`) | Passwords checked, on the sign-in page and over HTTP Basic. `locked` is refused unchecked, the user or address being locked out. A rise in `unknown_user` is someone guessing names; in `wrong_password` across many users, password spraying |
+| `auth_basic_lockouts_total` | counter | `by` (`user`, `address`) | Lockouts after too many failed sign-ins |
+
 ## Development
 
 ```sh

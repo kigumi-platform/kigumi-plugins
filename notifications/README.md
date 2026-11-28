@@ -66,6 +66,20 @@ notifications:
 | `silenceHistoryDays` | `7` | How many days an ended silence stays listed, marked Ended, to look back on, such as in an incident review (1 to 366). The audit log keeps every silence made and ended. |
 | `maxDeliveries` | `10000` | How many deliveries the record keeps; the oldest go first (100 to 100000). |
 
+## Metrics
+
+The plugin serves its metrics to core (`metrics: true`), which adds them to `/_kigumi/metrics` with `plugin="notifications"`, and [the SDK's metrics](../sdk/README.md#the-sdks-metrics) too. The channels count what they send themselves, in `notify_channel_*`.
+
+| Metric | Type | Labels | Meaning |
+|---|---|---|---|
+| `notifications_received_total` | counter | `source`, `severity` | Notifications plugins sent through notify.v1, by the plugin that sent them |
+| `notifications_inbox_items_total` | counter | `severity` | Inbox items made: one for each person a notification reached in kigumi |
+| `notifications_deliveries_held_total` | counter | `channel`, `by` (`silence`, `mute`) | Deliveries a silence or a group's mute held back |
+| `notifications_delivery_attempts_total` | counter | `channel`, `result` (`sent`, `retry`, `failed`) | Tries to hand a delivery to its channel; `failed` is for good: the channel refused it, attempts ran out, or it could not be addressed and was never tried |
+| `notifications_delivery_latency_seconds` | histogram | `channel` | From a notification sent to its delivery sent, retries included |
+| `notifications_deliveries_pending` | gauge | `channel` | Deliveries waiting to be sent or tried again, every 2 seconds |
+| `notifications_delivery_oldest_pending_seconds` | gauge | `channel` | How long the oldest delivery waiting has waited: a channel that is down shows here first |
+
 ## API
 
 Its pages call `/api/notifications/...` ([openapi.yml](openapi.yml)): the caller's notifications, marking them read and dismissing them; their preferences; their groups' routing; silences; the channels there are; and deliveries, with `scope=all` for everyone's. Other plugins send through `notify.v1` ([sending](docs/sending.md)), and the shell's bell reads `inbox.v1`.

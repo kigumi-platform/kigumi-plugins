@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/metrics"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/notifychannel"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/route"
 )
 
@@ -361,35 +362,42 @@ func (s *server) handleDeliver(w http.ResponseWriter, r *http.Request) {
 	// A delivery sent before, on an earlier try whose answer was lost, is
 	// not sent again.
 	if at, ok := s.sent.get(d.ID); ok {
+		notifychannel.Delivered(notifychannel.Duplicate)
 		writeJSON(w, http.StatusAccepted, map[string]string{"message": "sent before, at " + at.UTC().Format(time.RFC3339)})
 		return
 	}
 	if !s.sent.begin(d.ID) {
+		notifychannel.Delivered(notifychannel.Retry)
 		w.Header().Set("Retry-After", "5")
 		writeError(w, http.StatusServiceUnavailable, "unavailable", "this delivery is being sent now")
 		return
 	}
 	defer s.sent.done(d.ID)
 	if ok, wait := s.take(c); !ok {
+		notifychannel.Delivered(notifychannel.RateLimited)
 		w.Header().Set("Retry-After", strconv.Itoa(int(wait.Seconds())+1))
 		writeError(w, http.StatusTooManyRequests, "rate_limited", fmt.Sprintf("at most %d emails a minute", c.PerMinute))
 		return
 	}
 
 	msg := compose(c, to, d, s.now())
+	start := time.Now()
 	reply, err := send(r.Context(), c, to.Address, msg)
 	var rej *rejected
 	switch {
 	case errors.As(err, &rej):
+		notifychannel.Sending(start, notifychannel.Rejected)
 		slog.WarnContext(r.Context(), "email refused", "delivery", d.ID, "to", d.To.Ref, "reply", rej.reply)
 		writeError(w, http.StatusUnprocessableEntity, "rejected", "the mail server refused it: "+rej.reply)
 		return
 	case err != nil:
+		notifychannel.Sending(start, notifychannel.Retry)
 		slog.WarnContext(r.Context(), "email not sent; it will be tried again", "delivery", d.ID, "to", d.To.Ref, "attempt", d.Attempt, "err", err)
 		w.Header().Set("Retry-After", "30")
 		writeError(w, http.StatusServiceUnavailable, "unavailable", "the mail server could not take it now: "+err.Error())
 		return
 	}
+	notifychannel.Sending(start, notifychannel.Sent)
 	if err := s.sent.add(d.ID, s.now()); err != nil {
 		slog.ErrorContext(r.Context(), "cannot remember a sent email; a retry may send it twice", "delivery", d.ID, "err", err)
 	}

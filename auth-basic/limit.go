@@ -5,6 +5,8 @@ import (
 	"net/netip"
 	"sync"
 	"time"
+
+	"github.com/prometheus/client_golang/prometheus"
 )
 
 const (
@@ -30,6 +32,8 @@ type limiter struct {
 	what string           // what a key is, for logs
 	max  int              // failures within failWindow that lock; 0 never
 	lock time.Duration
+	// locks counts the lockouts, when set (see metrics.go).
+	locks prometheus.Counter
 
 	mu      sync.Mutex
 	entries map[string]*attempts
@@ -80,6 +84,9 @@ func (l *limiter) failure(key string) {
 	if len(e.fails) >= l.max {
 		e.lockedUntil = now.Add(l.lock)
 		slog.Warn("too many failed sign-ins; locked", l.what, key, "for", l.lock)
+		if l.locks != nil {
+			l.locks.Inc()
+		}
 		e.fails = nil
 	}
 }

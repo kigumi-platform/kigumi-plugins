@@ -6,12 +6,14 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/events"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/metrics"
 )
 
 // publishing has wd's server publish to a fake event hub, and answers the
@@ -57,6 +59,24 @@ func publishing(t *testing.T, wd *world) func(n int) []string {
 	}
 }
 
+// served is the value of series in what the plugin serves of the SDK's
+// metrics, 0 when it is not there.
+func served(t *testing.T, series string) float64 {
+	t.Helper()
+	rec := httptest.NewRecorder()
+	metrics.Handler().ServeHTTP(rec, httptest.NewRequest("GET", "/", nil))
+	for line := range strings.Lines(rec.Body.String()) {
+		if v, ok := strings.CutPrefix(line, series+" "); ok {
+			f, err := strconv.ParseFloat(strings.TrimSpace(v), 64)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return f
+		}
+	}
+	return 0
+}
+
 // liveRunOf is a run as Dagu lists it, of status, started for the entity
 // abc by alice.
 func liveRunOf(id, status string) string {
@@ -84,6 +104,7 @@ func TestLiveRuns(t *testing.T) {
 		return active
 	}
 
+	started, finishedOK, skipped := served(t, `workflow_runs_started_total{trigger="manual"}`), served(t, `workflow_runs_finished_total{result="succeeded"}`), served(t, `workflow_runs_finished_total{result="skipped"}`)
 	wd.runs = runs(liveRunOf("r1", "running"))
 	if !look() {
 		t.Error("a running run is not active")
@@ -106,6 +127,12 @@ func TestLiveRuns(t *testing.T) {
 	if evs := got(2); !slices.Equal(evs, want) {
 		t.Errorf("finished: %q", evs)
 	}
+	if n := served(t, `workflow_runs_finished_total{result="succeeded"}`) - finishedOK; n != 1 {
+		t.Errorf("succeeded counted %v times", n)
+	}
+	if n := served(t, `workflow_runs_started_total{trigger="manual"}`) - started; n != 0 {
+		t.Errorf("a run from before the first look counted started %v times", n)
+	}
 	select {
 	case <-wd.s.watchKick:
 	default:
@@ -117,6 +144,12 @@ func TestLiveRuns(t *testing.T) {
 	}
 	if evs := got(4); len(evs) != 4 {
 		t.Errorf("new run: %q", evs)
+	}
+	if n := served(t, `workflow_runs_started_total{trigger="manual"}`) - started; n != 1 {
+		t.Errorf("a new run counted started %v times", n)
+	}
+	if n := served(t, `workflow_runs_active{status="queued"}`); n != 1 {
+		t.Errorf("%v queued", n)
 	}
 	select {
 	case <-wd.s.watchKick:
@@ -132,6 +165,12 @@ func TestLiveRuns(t *testing.T) {
 	}
 	if skipped, _ := wd.s.skips.get(runID("create-service", "r2")); !skipped {
 		t.Error("a skipped run told of before it is known skipped")
+	}
+	if n := served(t, `workflow_runs_finished_total{result="skipped"}`) - skipped; n != 1 {
+		t.Errorf("skipped counted %v times", n)
+	}
+	if n := served(t, `workflow_runs_active{status="queued"}`); n != 0 {
+		t.Errorf("%v queued after it finished", n)
 	}
 	<-wd.s.watchKick
 	// r2 deleted: told of with what is known of it, its DAG.

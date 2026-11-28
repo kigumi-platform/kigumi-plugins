@@ -100,6 +100,7 @@ func (s *server) validateLoop(ctx context.Context, kick <-chan struct{}) {
 			probs, starting := s.validateIndex(ctx, x)
 			if ctx.Err() == nil {
 				s.validated.Store(&validated{probs})
+				s.countIndex(s.index())
 			}
 			if starting {
 				next = validateSoon
@@ -124,6 +125,13 @@ func (s *server) validateIndex(ctx context.Context, x *index) (out []Problem, st
 			continue
 		}
 		got, err := s.runValidator(ctx, name, "load", x.entities)
+		result := "success"
+		if err != nil {
+			result = "error"
+		}
+		if ctx.Err() == nil {
+			s.validatorRuns.WithLabelValues(name, result).Inc()
+		}
 		if err != nil {
 			slog.WarnContext(ctx, "entity validator unavailable", "validator", name, "err", err)
 			out = append(out, loadError("", 0, "entity validator "+name+" unavailable: "+err.Error(), ""))

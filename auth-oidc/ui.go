@@ -235,6 +235,10 @@ func (s *server) handleCallback(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "not configured", http.StatusServiceUnavailable)
 		return
 	}
+	// Each way out says its result; what says none could not save the
+	// sign-in.
+	result := "internal"
+	defer func() { s.callbacks.WithLabelValues(result).Inc() }()
 	q := r.URL.Query()
 	f, ok := s.flows.take(q.Get("state"))
 	if !ok {
@@ -243,6 +247,7 @@ func (s *server) handleCallback(w http.ResponseWriter, r *http.Request) {
 		} else {
 			slog.WarnContext(r.Context(), "oidc callback: unknown or expired state")
 		}
+		result = "state_invalid"
 		renderError(w, r, http.StatusBadRequest, "This sign-in has expired or was started elsewhere. Please start again.", "")
 		return
 	}
@@ -253,20 +258,23 @@ func (s *server) handleCallback(w http.ResponseWriter, r *http.Request) {
 		}
 		slog.WarnContext(r.Context(), "oidc callback: provider returned an error", "error", safeCode(e), "description", desc)
 		msg := "The sign-in provider could not sign you in."
+		result = "idp_error"
 		if e == "access_denied" {
-			msg = "Sign-in was cancelled or refused at the sign-in provider."
+			msg, result = "Sign-in was cancelled or refused at the sign-in provider.", "denied"
 		}
 		renderError(w, r, http.StatusUnauthorized, msg, e)
 		return
 	}
 	code := q.Get("code")
 	if code == "" {
+		result = "idp_error"
 		renderError(w, r, http.StatusBadRequest, "The sign-in provider sent no authorization code.", "")
 		return
 	}
 	m, err := idp.metadata(r.Context())
 	if err != nil {
 		slog.ErrorContext(r.Context(), "oidc callback: discovery failed", "err", err)
+		result = "idp_unreachable"
 		renderError(w, r, http.StatusBadGateway, "The sign-in provider cannot be reached. Try again in a moment.", "")
 		return
 	}
@@ -274,17 +282,20 @@ func (s *server) handleCallback(w http.ResponseWriter, r *http.Request) {
 	raw := tr.IDToken
 	if err != nil {
 		slog.WarnContext(r.Context(), "oidc callback: code exchange failed", "err", err)
+		result = "exchange_failed"
 		renderError(w, r, http.StatusBadGateway, "The sign-in provider did not accept the sign-in.", "")
 		return
 	}
 	claims, err := idp.verifyIDToken(r.Context(), m, cfg.ClientID, raw, f.nonce)
 	if err != nil {
 		slog.WarnContext(r.Context(), "oidc callback: ID token rejected", "err", err)
+		result = "token_invalid"
 		renderError(w, r, http.StatusUnauthorized, "The sign-in provider's answer could not be verified.", "")
 		return
 	}
 	if ok, rule := cfg.admit(claims); !ok {
 		slog.WarnContext(r.Context(), "oidc callback: account not allowed to sign in", "rule", rule)
+		result = "not_admitted"
 		renderError(w, r, http.StatusForbidden, "Your account may not sign in here. Ask an administrator if it should.", "")
 		return
 	}
@@ -292,6 +303,7 @@ func (s *server) handleCallback(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case f.reauth && hasAuthTime && authTime.Before(f.created.Add(-clockSkew)):
 		slog.WarnContext(r.Context(), "oidc callback: asked to sign in again, the provider answered with an earlier sign-in", "authTime", authTime)
+		result = "reauth_refused"
 		renderError(w, r, http.StatusForbidden, "The sign-in provider did not ask you to sign in again, so kigumi cannot confirm it's you. Sign out, then sign in again.", "")
 		return
 	case f.reauth && !hasAuthTime:
@@ -302,6 +314,7 @@ func (s *server) handleCallback(w http.ResponseWriter, r *http.Request) {
 	user := cfg.username(claims)
 	if user == "" {
 		slog.WarnContext(r.Context(), "oidc callback: unusable username claim", "claim", cfg.UsernameClaim, "present", claims.str(cfg.UsernameClaim) != "")
+		result = "no_username"
 		renderError(w, r, http.StatusForbidden, "Your account has no user name that kigumi can use ("+cfg.UsernameClaim+"). Ask an administrator.", "")
 		return
 	}
@@ -312,6 +325,7 @@ func (s *server) handleCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	case !ok:
 		slog.WarnContext(r.Context(), "oidc callback: another account at the provider has this user name; release it if it should have it", "user", user)
+		result = "subject_conflict"
 		renderError(w, r, http.StatusForbidden, "Your user name ("+user+") belongs to another account at the sign-in provider. Ask an administrator.", "")
 		return
 	}
@@ -341,16 +355,19 @@ func (s *server) handleCallback(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case errors.Is(err, errLoginGone):
 		// The sign-in expired at core while the user was at the provider.
+		result = "login_expired"
 		s.startLogin(w, "/")
 		return
 	case errors.Is(err, errCoreBusy):
 		// Core cannot take sign-ins yet, such as while it cannot tell
 		// which groups the user is in; it started no session.
 		slog.WarnContext(r.Context(), "core cannot take the sign-in yet", "user", user, "err", err)
+		result = "core_unavailable"
 		renderError(w, r, http.StatusServiceUnavailable, "Sign-in is briefly unavailable. Try again shortly.", "")
 		return
 	case err != nil:
 		slog.ErrorContext(r.Context(), "cannot hand the sign-in to core", "user", user, "err", err)
+		result = "core_unavailable"
 		renderError(w, r, http.StatusBadGateway, "Sign-in is unavailable right now. Try again in a moment.", "")
 		return
 	}
@@ -359,6 +376,7 @@ func (s *server) handleCallback(w http.ResponseWriter, r *http.Request) {
 	}
 	slog.InfoContext(r.Context(), "signed in", "user", user)
 	w.Header().Set("Cache-Control", "no-store")
+	result = "success"
 	redirect(w, to, http.StatusSeeOther)
 }
 

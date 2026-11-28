@@ -17,6 +17,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/prometheus/client_golang/prometheus"
 	"golang.org/x/crypto/bcrypt"
 
 	"kigumi.sadman.xyz/kigumi/spec"
@@ -59,6 +60,10 @@ type server struct {
 	dummyHash []byte
 	mux       *http.ServeMux
 
+	// metrics and checks: see metrics.go.
+	metrics *metrics.Registry
+	checks  *prometheus.CounterVec
+
 	// core is core's local URL, which sign-ins are handed to with
 	// coreToken, this plugin's token.
 	core      string
@@ -100,7 +105,7 @@ func newServer(token, dataDir string) (*server, error) {
 	s.mux = http.NewServeMux()
 	s.mux.HandleFunc("GET /_kigumi/manifest", s.handleManifest)
 	s.mux.HandleFunc("GET /_kigumi/health", s.handleHealth)
-	s.mux.Handle("GET /_kigumi/metrics", metrics.Handler())
+	s.initMetrics()
 	s.mux.HandleFunc("PUT /_kigumi/config", s.handleConfig)
 	s.mux.HandleFunc("POST /_kigumi/cap/auth.v1/authenticate", s.handleAuthenticate)
 	s.mux.HandleFunc("POST /_kigumi/cap/auth.v1/session", s.handleSession)
@@ -387,6 +392,7 @@ func logName(username string) string {
 func (s *server) checkPassword(username, password, ip string) (*User, bool) {
 	name, addr := logName(username), addressKey(ip)
 	if s.users.locked(name) || s.addresses.locked(addr) {
+		s.checks.WithLabelValues(checkLocked).Inc()
 		return nil, false
 	}
 	u, found := s.store.lookup(name)
@@ -401,8 +407,14 @@ func (s *server) checkPassword(username, password, ip string) (*User, bool) {
 		if err != nil && !errors.Is(err, bcrypt.ErrMismatchedHashAndPassword) {
 			slog.Warn("password check failed", "user", name, "err", err)
 		}
+		result := checkWrongPassword
+		if !found {
+			result = checkUnknownUser
+		}
+		s.checks.WithLabelValues(result).Inc()
 		return nil, false
 	}
+	s.checks.WithLabelValues(checkSuccess).Inc()
 	s.users.success(name)
 	return &u, true
 }

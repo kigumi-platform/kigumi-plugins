@@ -16,7 +16,6 @@ import (
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/identity"
-	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/metrics"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/route"
 	openapiroute "kigumi.sadman.xyz/kigumi-plugins/sdk/go/route/openapi"
 )
@@ -35,6 +34,7 @@ type running struct {
 }
 
 type server struct {
+	metrics  *rbacMetrics // see metrics.go
 	name     string
 	token    [sha256.Size]byte // sha256 of the bearer token, compared in constant time
 	verifier *verifier
@@ -71,7 +71,7 @@ func newServer(name, token, core string, client *http.Client) *server {
 	s.api = http.NewServeMux()
 	s.api.HandleFunc("GET /_kigumi/manifest", s.handleManifest)
 	s.api.HandleFunc("GET /_kigumi/health", s.handleHealth)
-	s.api.Handle("GET /_kigumi/metrics", metrics.Handler())
+	s.initMetrics()
 	s.api.HandleFunc("PUT /_kigumi/config", s.handleConfig)
 	s.api.HandleFunc("POST /_kigumi/cap/permission.v1/authorize", s.handleAuthorize)
 	s.api.HandleFunc("/_kigumi/", func(w http.ResponseWriter, r *http.Request) {
@@ -185,6 +185,7 @@ func (s *server) applyConfig(raw []byte) error {
 	// the truth.
 	l := newLoader(c.Dirs...)
 	l.core = s.core
+	l.metrics = s.metrics
 	l.onBuilt = s.reportBuilt
 	if c.CatalogNamespaces != nil {
 		if s.core == nil {
@@ -392,11 +393,19 @@ func (s *server) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusServiceUnavailable, "policies_unavailable", "policies are not loaded")
 		return
 	}
+	start := time.Now()
 	results := make([]authorizeResult, len(checks))
+	allowed := 0
 	for i, c := range checks {
 		d := ps.Decide(id, c, run.cfg.AllowedGrantPermissions)
 		results[i] = authorizeResult{d.Allow, d.Reason}
+		if d.Allow {
+			allowed++
+		}
 	}
+	s.metrics.authorize.Observe(time.Since(start).Seconds())
+	s.metrics.decisions.WithLabelValues("allow").Add(float64(allowed))
+	s.metrics.decisions.WithLabelValues("deny").Add(float64(len(checks) - allowed))
 	writeJSON(w, http.StatusOK, map[string]any{"results": results})
 }
 

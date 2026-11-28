@@ -205,6 +205,8 @@ type loader struct {
 	feeds map[*feed]*feedState
 
 	snap atomic.Pointer[snapshot]
+	// metrics counts each snapshot published, when set (see metrics.go).
+	metrics *rbacMetrics
 
 	// onBuilt, when set, hears each set built from the documents: the refs
 	// of the catalog's documents, the problems, and whether the set is in
@@ -245,7 +247,9 @@ func (l *loader) View() snapshot {
 func (l *loader) fail(probs []Problem) {
 	old := l.load()
 	l.logNew(old, probs)
-	l.snap.Store(&snapshot{set: old.set, problems: probs, loadedAt: old.loadedAt})
+	snap := &snapshot{set: old.set, problems: probs, loadedAt: old.loadedAt}
+	l.snap.Store(snap)
+	l.metrics.stored(snap, false)
 }
 
 // logNew logs probs unless they are the ones already published: a problem that
@@ -522,7 +526,9 @@ func (l *loader) Reload(ctx context.Context) bool {
 	set.expandInherited(tree)
 	old := l.load()
 	l.logNew(old, probs)
-	l.snap.Store(&snapshot{set: set, problems: probs, loadedAt: time.Now()})
+	snap := &snapshot{set: set, problems: probs, loadedAt: time.Now()}
+	l.snap.Store(snap)
+	l.metrics.stored(snap, true)
 	l.built(catEntities, probs, true)
 	slog.Info("policies loaded", "documents", len(docs))
 	return true

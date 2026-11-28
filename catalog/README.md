@@ -187,6 +187,16 @@ The catalog serves its metrics to core (`metrics: true`), which adds them to `/_
 |---|---|---|---|
 | `catalog_search_duration_seconds` | histogram | `op` (`suggest`, `lookup`, `query`) | How long a search takes to answer, its permission checks included: the entity picker's `suggest` and `lookup` (picker.v1) and `queryEntities` (catalog.v1), which other plugins' pickers and the entity list use. Refused requests are not counted |
 | `catalog_search_results` | histogram | `op` | How many items a search answers |
+| `catalog_entities` | gauge | `kind` | Entities in the catalog now, by kind ref, such as `component` or `policy.rbac.kigumi` |
+| `catalog_problems` | gauge | `severity` (`error`, `warning`) | Problems the catalog shows now, its own (a document it cannot load) and its validators' |
+| `catalog_complete` | gauge | | 1 once every source and defaults provider has answered (catalog.v1's `complete`), so consumers that act on an entity being absent act |
+| `catalog_source_fetches_total` | counter | `source`, `result` (`changed`, `unchanged`, `error`) | Asks of a source for its documents; `unchanged` is a 304 |
+| `catalog_source_fetch_duration_seconds` | histogram | `source` | How long a source takes to answer |
+| `catalog_source_up` | gauge | `source` | 1 when the source's last answer was good; while 0 the catalog keeps its last good documents |
+| `catalog_source_last_success_timestamp_seconds` | gauge | `source` | When the source last answered well, as Unix seconds: how stale its documents can be |
+| `catalog_validator_runs_total` | counter | `validator`, `result` (`success`, `error`) | Asks of an entity validator about every entity of its kinds; a validator in error keeps its problems from the catalog |
+
+It serves [the SDK's metrics](../sdk/README.md#the-sdks-metrics) too, such as its calls to core in `http_client_request_duration_seconds`.
 
 ## Configuration
 

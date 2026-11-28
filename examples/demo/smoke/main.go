@@ -2037,6 +2037,17 @@ func metrics(anon *user) {
 	for _, want := range []string{
 		`(?m)^http_client_request_duration_seconds_count\{[^}]*http_response_status_code="200",plugin="workflows",server_address="127\.0\.0\.1",server_port="8080"\} [1-9]`,
 		`(?m)^http_client_request_duration_seconds_count\{[^}]*plugin="workflow-dagu",[^}]*\} [1-9]`,
+		// Each plugin's own, as the demo used them.
+		`(?m)^workflow_runs_started_total\{plugin="workflow-dagu",trigger="manual"\} [1-9]`,
+		`(?m)^workflow_runs_finished_total\{plugin="workflow-dagu",result="succeeded"\} [1-9]`,
+		`(?m)^catalog_entities\{kind="component",plugin="catalog"\} [1-9]`,
+		`(?m)^catalog_source_up\{plugin="catalog",source="catalog-source-fs"\} 1$`,
+		`(?m)^catalog_complete\{plugin="catalog"\} 1$`,
+		`(?m)^auth_basic_password_checks_total\{plugin="auth-basic",result="success"\} [1-9]`,
+		`(?m)^permission_rbac_decisions_total\{plugin="permission-rbac",result="allow"\} [1-9]`,
+		`(?m)^permission_rbac_policy_problems\{plugin="permission-rbac"\} 0$`,
+		`(?m)^notifications_received_total\{plugin="notifications",[^}]*\} [1-9]`,
+		`(?m)^notify_channel_deliveries_total\{plugin="notify-email",result="sent"\} [1-9]`,
 	} {
 		if !regexp.MustCompile(want).MatchString(text) {
 			failures = append(failures, "metrics: nothing matches "+want)

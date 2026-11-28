@@ -18,6 +18,8 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/prometheus/client_golang/prometheus"
+
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/authz"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/identity"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/logs"
@@ -78,6 +80,10 @@ type notifyConfig struct {
 }
 
 type server struct {
+	// metrics and auths: see metrics.go.
+	metrics *metrics.Registry
+	auths   *prometheus.CounterVec
+
 	name     string // the configured plugin name
 	dataDir  string
 	token    [sha256.Size]byte // sha256 of the bearer token, compared in constant time
@@ -124,7 +130,7 @@ func newServer(name, token, dataDir, core string) (*server, error) {
 	s.mux = http.NewServeMux()
 	s.mux.HandleFunc("GET /_kigumi/manifest", s.handleManifest)
 	s.mux.HandleFunc("GET /_kigumi/health", s.handleHealth)
-	s.mux.Handle("GET /_kigumi/metrics", metrics.Handler())
+	s.initMetrics()
 	s.mux.HandleFunc("PUT /_kigumi/config", s.handleConfig)
 	s.mux.HandleFunc("POST /_kigumi/cap/auth.v1/authenticate", s.handleAuthenticate)
 	s.mux.HandleFunc("GET /_kigumi/cap/catalog-entity-ui.v1/extensions", handleExtensions)
@@ -463,18 +469,28 @@ func (s *server) handleAuthenticate(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "bad_request", "invalid JSON body")
 		return
 	}
+	result := authNone
+	defer func() { s.auths.WithLabelValues(result).Inc() }()
 	for _, v := range req.Headers.Authorization {
 		scheme, cred, ok := strings.Cut(v, " ")
 		tok := strings.TrimSpace(cred)
 		if !ok || !strings.EqualFold(scheme, "Bearer") || !wellFormed(tok) {
 			continue
 		}
-		if rec, ok := s.store.use(tok, cleanClient(req.Client.IP, req.Client.UserAgent)); ok {
-			// A person's token acts as them as core knows them now; a service
-			// account's as its entity says, which core reads itself.
-			writeJSON(w, http.StatusOK, map[string]any{"identity": authIdentity{Sub: rec.Owner.Sub, Delegated: !isAccount(rec.Owner.Sub), Scopes: rec.Scopes, Permissions: rec.Permissions, Credential: rec.ID}})
-			return
+		rec, ok := s.store.use(tok, cleanClient(req.Client.IP, req.Client.UserAgent))
+		if !ok {
+			if _, known := s.store.find(tok); known {
+				result = authEnded
+			} else if result == authNone {
+				result = authUnknown
+			}
+			continue
 		}
+		result = authSuccess
+		// A person's token acts as them as core knows them now; a service
+		// account's as its entity says, which core reads itself.
+		writeJSON(w, http.StatusOK, map[string]any{"identity": authIdentity{Sub: rec.Owner.Sub, Delegated: !isAccount(rec.Owner.Sub), Scopes: rec.Scopes, Permissions: rec.Permissions, Credential: rec.ID}})
+		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"identity": nil})
 }

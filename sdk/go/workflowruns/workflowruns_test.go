@@ -16,6 +16,9 @@ type doc struct {
 		Schemas map[string]struct {
 			Enum       []string `yaml:"enum"`
 			Properties struct {
+				Trigger struct {
+					Enum []string `yaml:"enum"`
+				} `yaml:"trigger"`
 				Lines struct {
 					MaxItems int `yaml:"maxItems"`
 					Items    struct {
@@ -51,6 +54,9 @@ func TestTiedToContract(t *testing.T) {
 		if len(s[name].Enum) == 0 || !slices.Equal(s[name].Enum, got) {
 			t.Errorf("%s: spec %v, sdk %v", name, s[name].Enum, got)
 		}
+	}
+	if got, want := workflowruns.Triggers, s["RunInfo"].Properties.Trigger.Enum; len(want) == 0 || !slices.Equal(got, want) {
+		t.Errorf("RunInfo.trigger: spec %v, sdk %v", want, got)
 	}
 	lp := s["LogPage"].Properties.Lines
 	if lp.MaxItems != workflowruns.MaxLogLines {

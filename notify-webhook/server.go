@@ -21,6 +21,7 @@ import (
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/logs"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/metrics"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/notifychannel"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/route"
 )
 
@@ -366,22 +367,36 @@ func (s *server) handleDeliver(w http.ResponseWriter, r *http.Request) {
 	// A delivery sent before, on an earlier try whose answer was lost, is
 	// not sent again.
 	if at, ok := s.sent.get(d.ID); ok {
+		notifychannel.Delivered(notifychannel.Duplicate)
 		writeJSON(w, http.StatusAccepted, map[string]string{"message": "sent before, at " + at.UTC().Format(time.RFC3339)})
 		return
 	}
 	if !s.sent.begin(d.ID) {
+		notifychannel.Delivered(notifychannel.Retry)
 		w.Header().Set("Retry-After", "5")
 		writeError(w, http.StatusServiceUnavailable, "unavailable", "this delivery is being sent now")
 		return
 	}
 	defer s.sent.done(d.ID)
 	if ok, wait := s.take(c, h.Name); !ok {
+		notifychannel.Delivered(notifychannel.RateLimited)
 		w.Header().Set("Retry-After", strconv.Itoa(int(wait.Seconds())+1))
 		writeError(w, http.StatusTooManyRequests, "rate_limited", fmt.Sprintf("at most %d requests a minute to %s", c.PerMinute, h.Name))
 		return
 	}
 
+	start := time.Now()
 	res := s.post(r.Context(), c, h, d)
+	switch {
+	case res.retryAfter > 0 && res.status == http.StatusTooManyRequests:
+		notifychannel.Sending(start, notifychannel.RateLimited)
+	case res.retryAfter > 0:
+		notifychannel.Sending(start, notifychannel.Retry)
+	case !res.sent:
+		notifychannel.Sending(start, notifychannel.Rejected)
+	default:
+		notifychannel.Sending(start, notifychannel.Sent)
+	}
 	s.reportDelivery(h, res)
 	log := []any{"delivery", d.ID, "webhook", h.Ref, "attempt", d.Attempt}
 	switch {

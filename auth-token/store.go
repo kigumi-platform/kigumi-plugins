@@ -158,6 +158,8 @@ type store struct {
 	byID   map[string]*record
 	byHash map[string]*record
 	dirty  bool // last use changed since the file was written
+
+	metrics *storeMetrics // see metrics.go
 }
 
 // openStore loads dir's tokens.json, if there is one.
@@ -342,6 +344,11 @@ func (s *store) create(r *record, tok string, max int, replace func(*record) boo
 		}
 		return nil, err
 	}
+	if s.metrics != nil {
+		s.metrics.created.WithLabelValues(ownerKind(r)).Inc()
+	}
+	s.countEnded(endReplaced, len(old))
+	s.countActive()
 	return was, nil
 }
 
@@ -417,6 +424,8 @@ func (s *store) endTokens(match func(*record) bool, reason, by string) ([]record
 		}
 		return nil, err
 	}
+	s.countEnded(reason, len(ended))
+	s.countActive()
 	return was, nil
 }
 
@@ -502,6 +511,8 @@ func (s *store) sweep() ([]record, error) {
 	defer s.mu.Unlock()
 	now := s.now()
 	var unused []record
+	// Each sweep, so tokens that expired or went unused are not counted.
+	defer s.countActive()
 	for id, r := range s.byID {
 		e, ended := s.ended(r)
 		switch {

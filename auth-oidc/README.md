@@ -139,6 +139,15 @@ Groups are taken at sign-in, and with `lookup` again from the provider while the
 
 The full flow, token checks and session handling are in [docs/security.md](docs/security.md).
 
+## Metrics
+
+The plugin serves its metrics to core (`metrics: true`), which adds them to `/_kigumi/metrics` with `plugin="auth-oidc"`; sessions started are core's `kigumi_auth_signins_total`. It serves [the SDK's metrics](../sdk/README.md#the-sdks-metrics) too: its calls to the provider (discovery, keys, the token endpoint) are `http_client_request_duration_seconds` with `server_address` the provider's, so how slow or failing the provider is shows there.
+
+| Metric | Type | Labels | Meaning |
+|---|---|---|---|
+| `auth_oidc_callbacks_total` | counter | `result` | Callbacks from the provider that end a sign-in, by how they ended: `success`; `state_invalid` (expired, or started elsewhere); `denied` (the user cancelled or the provider refused, `access_denied`); `idp_error` (another error from the provider, or no code); `idp_unreachable` (discovery failed); `exchange_failed` (the provider did not take the code); `token_invalid` (the ID token did not verify); `not_admitted` (an `allow` rule said no); `reauth_refused` (asked to sign in again, the provider answered with an earlier sign-in); `no_username`; `subject_conflict` (the user name belongs to another account at the provider); `login_expired` (core's sign-in expired meanwhile); `core_unavailable`; `internal` (the sign-in could not be saved) |
+| `auth_oidc_refreshes_total` | counter | `result` (`refreshed`, `gone`, `error`) | Refresh tokens redeemed with `lookup` on, to learn who a user is now: `gone` is a provider that no longer vouches for them; answers kept within `identityRefresh` do not ask |
+
 ## Development
 
 ```sh

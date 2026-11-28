@@ -43,3 +43,44 @@ func TestSearchMetrics(t *testing.T) {
 		}
 	}
 }
+
+// TestCatalogMetrics: what the catalog holds and how its sources answer
+// are served; a failing source is down with its last success kept, and
+// up again once it answers.
+func TestCatalogMetrics(t *testing.T) {
+	s, ft := newTestServer(t)
+	twoSources(t, s)
+	c := coreOf(s)
+	scrape := func() string { return call(s, "GET", "/_kigumi/metrics", "", testToken).Body.String() }
+	has := func(text string, want ...string) {
+		t.Helper()
+		for _, w := range want {
+			if !strings.Contains(text, "\n"+w) {
+				t.Errorf("metrics lack %s:\n%s", w, text)
+			}
+		}
+	}
+	has(scrape(),
+		`catalog_entities{kind="component"} 2`,
+		`catalog_entities{kind="group"} 1`,
+		`catalog_complete 1`,
+		`catalog_problems{severity="error"} 0`,
+		`catalog_source_up{source="catalog-source-git"} 1`,
+		`catalog_source_fetches_total{result="changed",source="catalog-source-git"} 1`,
+		`catalog_source_fetch_duration_seconds_count{source="catalog-source-fs"} `,
+		`catalog_source_last_success_timestamp_seconds{source="catalog-source-git"} `,
+	)
+	c.setFail("catalog-source-git", 503)
+	ft.tick()
+	text := scrape()
+	has(text,
+		`catalog_source_up{source="catalog-source-git"} 0`,
+		`catalog_source_fetches_total{result="error",source="catalog-source-git"} 1`,
+		`catalog_source_fetches_total{result="unchanged",source="catalog-source-fs"} 1`,
+		`catalog_source_last_success_timestamp_seconds{source="catalog-source-git"} `,
+		`catalog_problems{severity="error"} 1`,
+	)
+	c.setFail("catalog-source-git", 0)
+	ft.tick()
+	has(scrape(), `catalog_source_up{source="catalog-source-git"} 1`, `catalog_problems{severity="error"} 0`)
+}

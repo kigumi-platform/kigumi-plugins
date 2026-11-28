@@ -207,6 +207,19 @@ func (s *server) route(ctx context.Context, to []recipient, n sent, cfg *config)
 	if err := s.deliveries.add(ds, cfg.MaxDeliveries); err != nil {
 		return 0, err
 	}
+	m := s.metrics
+	m.received.WithLabelValues(n.Plugin, n.Severity).Inc()
+	m.inbox.WithLabelValues(n.Severity).Add(float64(len(inbox)))
+	for _, d := range ds {
+		switch {
+		case d.Silence != "":
+			m.held.WithLabelValues(d.Channel, "silence").Inc()
+		case d.Mute != "":
+			m.held.WithLabelValues(d.Channel, "mute").Inc()
+		case d.Status == statusFailed: // it could not be addressed: never tried
+			m.attempts.WithLabelValues(d.Channel, attemptFailed).Inc()
+		}
+	}
 	return len(inbox), nil
 }
 

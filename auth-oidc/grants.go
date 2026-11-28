@@ -229,17 +229,19 @@ const (
 // sign in here, or one that signs in as another user now, is gone. With
 // subject, only a grant of that provider subject counts. With maxAge, a
 // grant updated within it is answered as it is, without asking.
-func (s *server) refreshUser(ctx context.Context, cfg *config, idp *provider, user, subject string, maxAge time.Duration) (identity, refreshResult, error) {
+func (s *server) refreshUser(ctx context.Context, cfg *config, idp *provider, user, subject string, maxAge time.Duration) (who identity, res refreshResult, err error) {
 	unlock := s.refreshing.lock(user)
 	defer unlock()
 	g, rt, ok := s.grants.get(user)
 	if !ok || subject != "" && g.Subject != subject {
 		return identity{}, noGrant, nil
 	}
-	who := identity{Sub: user, Name: g.Name, Email: g.Email, Groups: g.Groups, IdPGroups: g.IdPGroups, IdPSubject: idpSubject(g.Subject)}
+	who = identity{Sub: user, Name: g.Name, Email: g.Email, Groups: g.Groups, IdPGroups: g.IdPGroups, IdPSubject: idpSubject(g.Subject)}
 	if maxAge > 0 && s.now().Sub(g.Updated) < maxAge {
 		return who, refreshed, nil
 	}
+	// Counted from here: the provider is asked.
+	defer func() { s.refreshes.WithLabelValues(refreshResults[res]).Inc() }()
 	m, err := idp.metadata(ctx)
 	if err != nil {
 		return identity{}, refreshFailed, err

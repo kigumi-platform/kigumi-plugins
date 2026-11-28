@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/events"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/workflowruns"
 )
 
 // Live runs: one watcher asks Dagu for the runs it has, often while one is
@@ -140,18 +141,32 @@ func (s *server) lookAtRuns(ctx context.Context) (active bool, err error) {
 		return false, err
 	}
 	seen := make(map[string]liveRun, len(runs))
-	var changed []daguRun
+	var changed, ended []daguRun
+	statuses := map[string]int{}
 	l.mu.Lock()
 	for _, r := range runs {
 		key := r.Name + "/" + r.ID
 		seen[key] = liveRun{status: r.Status, started: r.started}
 		if !finished(r.Status) {
 			active = true
+			status, _ := s.runStatus(r.Status)
+			statuses[status]++
 		}
-		if old, ok := l.known[key]; l.primed && (!ok || old.status != r.Status) {
+		old, ok := l.known[key]
+		if l.primed && (!ok || old.status != r.Status) {
 			changed = append(changed, r)
+			// A run new to the watcher, or one retried in place, started;
+			// one that ended since the last look finished. The first look
+			// counts nothing: it saw runs from before the plugin started.
+			if !ok || finished(old.status) && !finished(r.Status) {
+				workflowruns.RunStarted(triggerOf(r.TriggerType))
+			}
+			if finished(r.Status) && (!ok || !finished(old.status)) {
+				ended = append(ended, r)
+			}
 		}
 	}
+	workflowruns.SetActive(statuses)
 	var gone []daguRun
 	if l.primed {
 		for key, old := range l.known {
@@ -177,6 +192,9 @@ func (s *server) lookAtRuns(ctx context.Context) (active bool, err error) {
 	for i := range gone {
 		evs = append(evs, s.runEvents(ctx, c, &gone[i])...)
 	}
+	for i := range ended {
+		s.countFinished(ctx, c, &ended[i])
+	}
 	if len(evs) > 0 {
 		s.events.Publish(evs...)
 	}
@@ -184,6 +202,22 @@ func (s *server) lookAtRuns(ctx context.Context) (active bool, err error) {
 		s.kickWatch()
 	}
 	return active, nil
+}
+
+// countFinished counts r, which finished since the last look. An aborted
+// run is asked whether it was skipped, learnt above already; one Dagu
+// cannot tell of counts as cancelled.
+func (s *server) countFinished(ctx context.Context, c *config, r *daguRun) {
+	status, _ := s.runStatus(r.Status)
+	skipped := false
+	if word(r.Status) == "aborted" {
+		skipped, _ = s.skippedRun(ctx, c, r.Name, r.ID)
+	}
+	var took time.Duration
+	if !r.started.IsZero() && !r.finished.IsZero() {
+		took = r.finished.Sub(r.started)
+	}
+	workflowruns.RunFinished(status, skipped, took)
 }
 
 // runEvents are r's events: one for each Workflow it is a run of and one

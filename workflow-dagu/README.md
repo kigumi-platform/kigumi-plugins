@@ -179,6 +179,10 @@ config:
 
 One watcher asks Dagu for its runs, every 2 seconds while one is queued, waiting or running and every 15 seconds otherwise, for every browser at once. Each run that changed is published as `workflow-dagu.run.changed.v1` (`<name>.run.changed.v1` under another name), once with its Workflow as subject and once with the entity it was started for, which a run started in kigumi carries in the label `kigumi-entity` (the plugin's own, like `started-by`). Each goes to who is likely watching: who started the run, the Workflow's team (`kigumi/notify`, else its owner) and the entity's owner. Browsers hear it without data and ask for the runs again, so what they see stays behind its permission; anyone else sees the change at the next poll, every minute while events arrive and as `refresh` says otherwise. A run that finished has the finished runs told of at once, so notifications and `LastRun` follow in seconds, not at the next `notify.interval`. A schedule paused or resumed, in kigumi or in Dagu, is published as `workflow-dagu.trigger.changed.v1` for each Workflow that runs the DAG, to its team.
 
+## Metrics
+
+The plugin serves [the SDK's metrics](../sdk/README.md#the-sdks-metrics) at `GET /_kigumi/metrics`, and no metrics of its own. Among them are the runs any workflow.v1 engine counts, from what the live-runs watcher sees, so runs Dagu's schedule started outside kigumi count too: `workflow_runs_started_total` by trigger, `workflow_runs_finished_total` by result (a run its precondition skipped is `skipped`, not `cancelled`), `workflow_run_duration_seconds` and `workflow_runs_active`. They start from the first look after the plugin starts, so runs from before it are not counted again. Its calls to Dagu are `http_client_request_duration_seconds` with `server_address` Dagu's.
+
 ## Pausing
 
 Dagu keeps whether a DAG's schedule is paused, apart from the DAG file, so pausing it here fights nothing that keeps the file, such as git. The plugin asks Dagu once and never sets it again: a pause is an override, as in an incident, not configuration.

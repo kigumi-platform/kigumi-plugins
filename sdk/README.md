@@ -5,7 +5,7 @@ optional: the plugin protocol is plain HTTP, and every SDK only wraps it.
 
 | Directory | Module | Packages |
 |---|---|---|
-| [`go/`](go) | `kigumi.sadman.xyz/kigumi-plugins/sdk/go` | `authz`: ask `permission.v1` whether the user may do something, batched and fail-closed; no provider means permissions are off. `logs`: log the way core reads it. `tracing`: send the plugin's own spans, of the requests it serves, the calls it makes and its reconciles, to the collector core sends its spans to, in core's traces. `editurl`: edit link patterns for sources. `entitymatch`: the entity selector of `kigumi/spec/catalog` (selector.yml), as a type: match, check and read it from a query string. `entitytemplate`: field templates such as `{namespace}/{name}` or `{name|slug}`, filled in from an entity. `catalog`: list catalog.v1 entities and cache them, knowing whether the catalog had read every source, hear their changes at once (`Watcher`), and read one for a permission check about a person. `identity`: check the X-Kigumi-Identity token of a request made for a person. `celx`: the CEL functions kigumi's expressions share, `ref` and `tier`. `glob`: the patterns kigumi's selectors take, `*` for any run of characters. `picker`: write a `picker.v1` provider: the types of its answers, its limits, the reading of its requests and its error answers, tied to the contract. `workflowfields`: a Workflow's entity fields, read and resolved as workflow.v1 says, for workflow engines. `workflowruns`: what workflow engines share when they show and act on runs: workflow.v1's statuses and actions, the permission each action needs, the context of a permission check on a run, and log pages. `events`: publish events through core's event hub without blocking the change, queued, batched and retried in order, and watch them with an `Informer` that lists then watches, relisting when its version is gone and resyncing. `controller`: reconcile by key, idempotently, from a rate-limited work queue that never hands one key to two workers and backs off a failing key. `route`: name the route pattern answering each request, for core's request metrics. `health`: answer `/_kigumi/health` with Kubernetes-style conditions, ready when the ones that gate traffic are True. `metrics`: serve Prometheus metrics named after the plugin at `/_kigumi/metrics`, which core adds to its own, and tie them to the README |
+| [`go/`](go) | `kigumi.sadman.xyz/kigumi-plugins/sdk/go` | `authz`: ask `permission.v1` whether the user may do something, batched and fail-closed; no provider means permissions are off. `logs`: log the way core reads it. `tracing`: send the plugin's own spans, of the requests it serves, the calls it makes and its reconciles, to the collector core sends its spans to, in core's traces. `editurl`: edit link patterns for sources. `entitymatch`: the entity selector of `kigumi/spec/catalog` (selector.yml), as a type: match, check and read it from a query string. `entitytemplate`: field templates such as `{namespace}/{name}` or `{name|slug}`, filled in from an entity. `catalog`: list catalog.v1 entities and cache them, knowing whether the catalog had read every source, hear their changes at once (`Watcher`), and read one for a permission check about a person. `identity`: check the X-Kigumi-Identity token of a request made for a person. `celx`: the CEL functions kigumi's expressions share, `ref` and `tier`. `glob`: the patterns kigumi's selectors take, `*` for any run of characters. `picker`: write a `picker.v1` provider: the types of its answers, its limits, the reading of its requests and its error answers, tied to the contract. `workflowfields`: a Workflow's entity fields, read and resolved as workflow.v1 says, for workflow engines. `workflowruns`: what workflow engines share when they show and act on runs: workflow.v1's statuses and actions, the permission each action needs, the context of a permission check on a run, and log pages, and the runs' metrics. `notifychannel`: the deliveries' metrics every notify-channel.v1 channel serves alike. `events`: publish events through core's event hub without blocking the change, queued, batched and retried in order, and watch them with an `Informer` that lists then watches, relisting when its version is gone and resyncing. `controller`: reconcile by key, idempotently, from a rate-limited work queue that never hands one key to two workers and backs off a failing key. `route`: name the route pattern answering each request, for core's request metrics. `health`: answer `/_kigumi/health` with Kubernetes-style conditions, ready when the ones that gate traffic are True. `metrics`: serve Prometheus metrics named after the plugin at `/_kigumi/metrics`, which core adds to its own, and tie them to the README |
 
 The plugins in this repository use the Go SDK through a `replace` directive in
 their `go.mod`:
@@ -245,8 +245,14 @@ The SDK's own packages keep metrics of their own, which every `Handler` serves w
 | `workqueue_queue_duration_seconds` | histogram | `name` | How long a key waits before a worker takes it |
 | `tracing_spans_exported_total` | counter | | Spans sent to the collector |
 | `tracing_spans_failed_total` | counter | | Spans the collector did not take, and so lost |
+| `workflow_runs_started_total` | counter | `trigger` (`manual`, `schedule`, `retry`, `rerun`, `api`, `other`) | Runs a workflow.v1 engine started, kigumi's or not: [`workflowruns`](#workflowruns)'s `RunStarted` |
+| `workflow_runs_finished_total` | counter | `result` (`succeeded`, `failed`, `cancelled`, `skipped`) | Runs that finished; `skipped` is a run its gate or precondition kept from starting: `RunFinished` |
+| `workflow_run_duration_seconds` | histogram | `result` | How long a finished run took, start to finish, up to a day; skipped runs are not timed |
+| `notify_channel_deliveries_total` | counter | `result` (`sent`, `duplicate`, `rate_limited`, `retry`, `rejected`) | Deliveries a notify-channel.v1 channel was asked to make: [`notifychannel`](#notifychannel)'s `Delivered` and `Sending`. `retry` and `rate_limited` are tried again by notifications; `rejected` never is |
+| `notify_channel_send_duration_seconds` | histogram | `result` (`sent`, `rate_limited`, `retry`, `rejected`) | How long sending takes, to the mail server, webhook or other end |
+| `workflow_runs_active` | gauge | `status` (`queued`, `waiting`, `running`) | Runs not finished now: `SetActive` |
 
-An informer is named by `InformerOptions.Name` (`catalog` for `catalog.Watcher`'s), a controller and its queue by the name given to `controller.New`. Labels stay bounded: a server's address, never a URL's path.
+The `workflow_*` metrics are served only by engines, which import `workflowruns`; they have no label for the Workflow, which would make series for each, so a Workflow's own runs are the engine's to show. An informer is named by `InformerOptions.Name` (`catalog` for `catalog.Watcher`'s), a controller and its queue by the name given to `controller.New`. Labels stay bounded: a server's address, never a URL's path.
 
 ## `editurl`
 
@@ -413,6 +419,19 @@ lines, each cut at `MaxLineBytes` on a character boundary, with `from`
 0-based as workflow.v1 says. A test ties the statuses, actions and limits to
 workflow.v1's openapi.yml.
 
+
+The engines' runs are counted the same way, for `workflow_*` among [the SDK's metrics](#the-sdks-metrics): `RunStarted(trigger)` once for each run the engine starts, `RunFinished(status, skipped, took)` once when it finishes, and `SetActive` with the statuses of the runs not finished, each time the engine looks. `Triggers` is workflow.v1's `RunInfo.trigger`, tied by a test.
+
+## `notifychannel`
+
+```go
+start := time.Now()
+err := send(ctx, msg)
+notifychannel.Sending(start, notifychannel.Sent) // or Retry, Rejected
+notifychannel.Delivered(notifychannel.Duplicate)  // ended without sending: Duplicate, RateLimited, Retry
+```
+
+A notify-channel.v1 channel counts each delivery once, by how it ended, so `notify_channel_*` among [the SDK's metrics](#the-sdks-metrics) answer alike for email, webhooks and any channel to come, told apart by core's `plugin` label.
 ## `catalog`
 
 ```go

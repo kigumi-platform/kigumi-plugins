@@ -112,10 +112,14 @@ type server struct {
 	extensions extensionCache // catalog-entity-ui.v1 answers (see extensions.go)
 	presence   presenceCache  // catalog-entity-ui.v1 presence answers (see presence.go)
 
-	// metrics, searchSeconds and searchResults: see metrics.go.
-	metrics       *metrics.Registry
-	searchSeconds *prometheus.HistogramVec
-	searchResults *prometheus.HistogramVec
+	// metrics and what it counts: see metrics.go.
+	metrics                          *metrics.Registry
+	searchSeconds                    *prometheus.HistogramVec
+	searchResults                    *prometheus.HistogramVec
+	entities, problemCount, complete *prometheus.GaugeVec
+	fetches, validatorRuns           *prometheus.CounterVec
+	fetchSeconds                     *prometheus.HistogramVec
+	sourceUp, sourceSynced           *prometheus.GaugeVec
 
 	mu     sync.Mutex
 	cur    *poller
@@ -386,6 +390,7 @@ func (s *server) poll(ctx context.Context, p *poller) (soon bool) {
 	if idx != nil {
 		s.statuses.prune(idx)
 		s.publishChanges(old, idx)
+		s.countIndex(idx)
 	}
 	return soon
 }

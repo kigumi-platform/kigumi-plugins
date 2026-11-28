@@ -50,6 +50,7 @@ type sourceState struct {
 	problems []Problem   // reported by the source, Source already "<plugin>:<location>"
 	err      string      // why the last poll failed; "" when it succeeded
 	answered bool        // it has answered once, so docs are its own
+	lastOK   time.Time   // when it last answered well, for its metrics
 }
 
 // poller holds the state of one applied configuration. Its rounds are
@@ -119,6 +120,7 @@ func (s *server) round(ctx context.Context, p *poller) (idx *index, listed, soon
 		}()
 	}
 	wg.Wait()
+	s.countSources(p.sources)
 	for _, u := range updated {
 		changed = changed || u
 	}
@@ -179,7 +181,22 @@ func sameProviders(provs []validatorInfo, known []*defaultsProvider) bool {
 // refreshSource asks one source for its documents, sending the tag of its last
 // good answer. It reports whether anything the index is built from changed.
 func (s *server) refreshSource(ctx context.Context, src *sourceState) bool {
+	start := time.Now()
 	docs, probs, etag, err := s.fetchDocuments(ctx, src.name, src.etag)
+	if ctx.Err() == nil {
+		s.fetchSeconds.WithLabelValues(src.name).Observe(time.Since(start).Seconds())
+		result := "changed"
+		switch {
+		case err != nil:
+			result = "error"
+		case docs == nil && probs == nil:
+			result = "unchanged"
+		}
+		s.fetches.WithLabelValues(src.name, result).Inc()
+		if err == nil {
+			src.lastOK = time.Now()
+		}
+	}
 	switch {
 	case err != nil:
 		if ctx.Err() != nil {

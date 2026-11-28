@@ -130,6 +130,19 @@ kigumi catalog validate --strict --extra-kind-schemas permission-rbac/schemas po
 
 See the [reference](docs/reference.md) for details, timing and the API.
 
+## Metrics
+
+The plugin serves its metrics to core (`metrics: true`), which adds them to `/_kigumi/metrics` with `plugin="permission-rbac"`, and [the SDK's metrics](../sdk/README.md#the-sdks-metrics) too.
+
+| Metric | Type | Labels | Meaning |
+|---|---|---|---|
+| `permission_rbac_decisions_total` | counter | `result` (`allow`, `deny`) | Permission checks answered; one authorize request holds up to 1,000. A jump in `deny` after a change is a policy that took too much away |
+| `permission_rbac_authorize_duration_seconds` | histogram | | How long an authorize request takes to decide all its checks, conditions included |
+| `permission_rbac_reloads_total` | counter | `result` (`applied`, `rejected`) | Reloads that found a change in the files or the catalog; `rejected` keeps the set in force before |
+| `permission_rbac_policy_objects` | gauge | `kind` (`role`, `rolebinding`, `policy`) | Policy objects in force now |
+| `permission_rbac_policy_problems` | gauge | | Problems of the last reload; above 0 with a `rejected` reload, the change is not in force |
+| `permission_rbac_last_reload_success_timestamp_seconds` | gauge | | When the set in force was loaded, as Unix seconds |
+
 ## Development
 
 ```sh

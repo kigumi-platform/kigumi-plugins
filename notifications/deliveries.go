@@ -385,6 +385,7 @@ func (s *server) work(ctx context.Context) {
 			return
 		case <-t.C:
 		}
+		s.countQueue(s.now())
 		for _, d := range s.deliveries.due(s.now(), 50) {
 			sem <- struct{}{}
 			wg.Add(1)
@@ -422,6 +423,15 @@ func (s *server) attempt(ctx context.Context, d delivery) {
 		slog.Error("cannot save the deliveries", "err", uerr)
 		return
 	}
+	result := attemptRetry
+	switch updated.Status {
+	case statusSent:
+		result = attemptSent
+		s.metrics.latency.WithLabelValues(d.Channel).Observe(now.Sub(d.Created).Seconds())
+	case statusFailed:
+		result = attemptFailed
+	}
+	s.metrics.attempts.WithLabelValues(d.Channel, result).Inc()
 	if updated.Status == statusFailed {
 		slog.Warn("notification delivery failed", "audit", true, "delivery", d.ID, "channel", d.Channel, "to", d.To.Ref, "attempts", updated.Attempts, "err", updated.Error)
 	}

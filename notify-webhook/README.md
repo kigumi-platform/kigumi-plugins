@@ -153,6 +153,10 @@ A webhook the catalog does not have is `422 unknown_destination`; until the cata
 
 Until it is configured, deliveries are `503` and the hub keeps them for later.
 
+## Metrics
+
+The plugin serves [the SDK's metrics](../sdk/README.md#the-sdks-metrics) at `GET /_kigumi/metrics`, and no metrics of its own. Among them, as every notify-channel.v1 channel does, `notify_channel_deliveries_total` counts each delivery by result (`sent`, `duplicate`, `rate_limited`, `retry`, `rejected`) and `notify_channel_send_duration_seconds` how long sending to the webhook takes. Its posts are also `http_client_request_duration_seconds`, by the webhook's `server_address`.
+
 ## Development
 
 ```sh

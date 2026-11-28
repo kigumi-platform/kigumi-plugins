@@ -2,14 +2,18 @@ package sdk_test
 
 import (
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	// Imported for the metrics they register.
 	_ "kigumi.sadman.xyz/kigumi-plugins/sdk/go/controller"
 	_ "kigumi.sadman.xyz/kigumi-plugins/sdk/go/events"
+	_ "kigumi.sadman.xyz/kigumi-plugins/sdk/go/logs"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/metrics"
+	_ "kigumi.sadman.xyz/kigumi-plugins/sdk/go/notifychannel"
 	_ "kigumi.sadman.xyz/kigumi-plugins/sdk/go/tracing"
+	_ "kigumi.sadman.xyz/kigumi-plugins/sdk/go/workflowruns"
 )
 
 // TestReadmeListsEveryPackage checks that sdk/README.md names every Go
@@ -70,5 +74,22 @@ func TestReadmeListsSDKMetrics(t *testing.T) {
 	}
 	for n := range rows {
 		t.Errorf("sdk/README.md: a row but no metric for %s", n)
+	}
+	// SDKNames knows only what this test imports: every package that
+	// registers SDK metrics must be imported above.
+	self, err := os.ReadFile("readme_test.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	files, _ := filepath.Glob("*/*.go")
+	for _, f := range files {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pkg := filepath.Dir(f)
+		if strings.Contains(string(b), "metrics.MustRegisterSDK(") && !strings.Contains(string(self), `"kigumi.sadman.xyz/kigumi-plugins/sdk/go/`+pkg+`"`) {
+			t.Errorf("%s registers SDK metrics; import it in readme_test.go", pkg)
+		}
 	}
 }

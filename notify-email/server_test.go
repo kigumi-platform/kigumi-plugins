@@ -12,10 +12,13 @@ import (
 	"net/http/httptest"
 	"net/mail"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/metrics"
 )
 
 const testToken = "test-token"
@@ -186,6 +189,7 @@ func TestChannel(t *testing.T) {
 
 func TestDeliver(t *testing.T) {
 	g := newRig(t)
+	sent, dup := served(t, `notify_channel_deliveries_total{result="sent"}`), served(t, `notify_channel_deliveries_total{result="duplicate"}`)
 	rec := g.deliver("d1", "alice@example.com", "")
 	if rec.Code != http.StatusAccepted || !strings.Contains(rec.Body.String(), "queued as Q1") {
 		t.Fatalf("%d %s", rec.Code, rec.Body)
@@ -221,6 +225,9 @@ func TestDeliver(t *testing.T) {
 	}
 	if n := len(g.mail.messages()); n != 1 {
 		t.Errorf("sent twice: %d", n)
+	}
+	if served(t, `notify_channel_deliveries_total{result="sent"}`) != sent+1 || served(t, `notify_channel_deliveries_total{result="duplicate"}`) != dup+1 {
+		t.Error("not counted as sent once, then a duplicate")
 	}
 }
 
@@ -353,4 +360,22 @@ func TestPreview(t *testing.T) {
 	if len(g.mail.messages()) != 0 {
 		t.Error("a preview sent mail")
 	}
+}
+
+// served is the value of series in what the plugin serves of the SDK's
+// metrics, 0 when it is not there.
+func served(t *testing.T, series string) float64 {
+	t.Helper()
+	rec := httptest.NewRecorder()
+	metrics.Handler().ServeHTTP(rec, httptest.NewRequest("GET", "/", nil))
+	for line := range strings.Lines(rec.Body.String()) {
+		if v, ok := strings.CutPrefix(line, series+" "); ok {
+			f, err := strconv.ParseFloat(strings.TrimSpace(v), 64)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return f
+		}
+	}
+	return 0
 }
