@@ -3,6 +3,7 @@ package sdk_test
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -74,6 +75,9 @@ func TestReadmeListsSDKMetrics(t *testing.T) {
 	}
 	for n := range rows {
 		t.Errorf("sdk/README.md: a row but no metric for %s", n)
+	}
+	if got := metrics.SDKNames(); !slices.Equal(got, metrics.Reserved) {
+		t.Errorf("metrics.Reserved is %v, the SDK serves %v", metrics.Reserved, got)
 	}
 	// SDKNames knows only what this test imports: every package that
 	// registers SDK metrics must be imported above.

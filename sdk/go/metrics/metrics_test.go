@@ -29,6 +29,9 @@ func TestRegistry(t *testing.T) {
 func TestRefused(t *testing.T) {
 	for name, f := range map[string]func(){
 		"kigumi plugin": func() { New("kigumi-x") },
+		"SDK's names":   func() { New("workflow") },
+		"SDK's family":  func() { New("http") },
+		"scrape's own":  func() { New("go-proxy") },
 		"plugin name":   func() { New("Work_flows") },
 		"name":          func() { New("w").Counter("Bad-name", "x") },
 		"double _":      func() { New("w").Counter("a__b", "x") },
@@ -56,5 +59,12 @@ func TestUndocumented(t *testing.T) {
 	missing, extra := Undocumented(r, readme)
 	if !slices.Equal(missing, []string{"workflows_gate_errors_total"}) || !slices.Equal(extra, []string{"workflows_gone_total"}) {
 		t.Errorf("missing %v, extra %v", missing, extra)
+	}
+}
+
+// TestNotReserved: plugins whose names only look like the SDK's keep them.
+func TestNotReserved(t *testing.T) {
+	for _, p := range []string{"workflow-dagu", "workflows", "notify-email", "catalog", "controllers", "gopher"} {
+		New(p)
 	}
 }

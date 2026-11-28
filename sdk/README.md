@@ -211,7 +211,7 @@ Metrics: true,
 s.gateAnswers.WithLabelValues(reason).Inc()
 ```
 
-`New`, `Counter`, `Gauge` and `Histogram` panic on what core would drop or rename: a plugin name that makes names start `kigumi_` (core's), a name or label that is not lower-case words joined by `_`, a `plugin` label (core's) and a name registered twice. One binary run as several plugins keeps its names; core's `plugin` label tells them apart. Keep labels bounded, such as a reason or a kind, never a user, an entity or a run: core takes at most 2,000 series a plugin. Count as things happen; the handler answers with what is counted, never by working it out then.
+`New`, `Counter`, `Gauge` and `Histogram` panic on what core would drop or rename: a plugin name that makes names start `kigumi_` (core's) or that could make one of the SDK's own names (`metrics.Reserved`, such as `workflow` or `http`) or the scrape's (`go_`, `process_`, `promhttp_`, `scrape_`), a name or label that is not lower-case words joined by `_`, a `plugin` label (core's) and a name registered twice. One binary run as several plugins keeps its names; core's `plugin` label tells them apart. Keep labels bounded, such as a reason or a kind, never a user, an entity or a run: core takes at most 2,000 series a plugin. Count as things happen; the handler answers with what is counted, never by working it out then.
 
 List every metric in a table of the plugin's README, a row starting with its name in backticks, and tie it in a test, so the README says what the plugin serves:
 

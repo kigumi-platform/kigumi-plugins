@@ -19,7 +19,8 @@
 // named the same in every plugin, with no prefix, so one query covers every
 // plugin by core's plugin label, and they are listed once, in the SDK's
 // README. Every Handler serves them; a plugin with no metrics of its own
-// serves Handler.
+// serves Handler. They are listed in Reserved, and New refuses a plugin
+// name whose metrics could be named as one of them.
 package metrics
 
 import (
@@ -60,6 +61,9 @@ func New(plugin string) *Registry {
 	prefix := strings.ReplaceAll(plugin, "-", "_") + "_"
 	if strings.HasPrefix(prefix, "kigumi_") {
 		panic(fmt.Sprintf("metrics: names starting kigumi_ are core's, so plugin %q cannot use its name", plugin))
+	}
+	if n, ok := reservedBy(prefix); ok {
+		panic(fmt.Sprintf("metrics: names starting %s could be the SDK's or the scrape's own (%s), so plugin %q cannot use its name", prefix, n, plugin))
 	}
 	return &Registry{prefix: prefix, reg: prometheus.NewRegistry()}
 }
@@ -130,13 +134,18 @@ var sdk = prometheus.NewRegistry()
 // SDKNames are the names of the SDK's metrics, sorted, for the SDK's
 // README test.
 func SDKNames() []string {
+	collectors.Lock()
+	defer collectors.Unlock()
+	return namesOf(collectors.list)
+}
+
+// namesOf are the sorted names of the metrics cs describe.
+func namesOf(cs []prometheus.Collector) []string {
 	ch := make(chan *prometheus.Desc)
 	go func() {
-		collectors.Lock()
-		for _, c := range collectors.list {
+		for _, c := range cs {
 			c.Describe(ch)
 		}
-		collectors.Unlock()
 		close(ch)
 	}()
 	var names []string
@@ -160,6 +169,9 @@ var collectors struct {
 // MustRegisterSDK registers cs among the SDK's metrics, for the SDK's own
 // packages.
 func MustRegisterSDK(cs ...prometheus.Collector) {
+	for _, n := range namesOf(cs) {
+		mustBeReserved(n)
+	}
 	sdk.MustRegister(cs...)
 	collectors.Lock()
 	collectors.list = append(collectors.list, cs...)
