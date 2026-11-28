@@ -31,6 +31,7 @@ type validation struct {
 	batch        envSet
 	envs         envSet
 	envsComplete bool
+	metrics      *cvMetrics // nil counts nothing
 	// unseen is set while a rule is evaluated when it asked for an
 	// Environment that is not there, as far as can be seen.
 	unseen bool
@@ -74,6 +75,7 @@ func (v *validation) problems(e *entity) []problem {
 		}
 		v.unseen = false
 		ok, err := r.check(e, v.envTier)
+		v.metrics.evaluated(ok, err)
 		p := problem{Severity: r.severity, Field: r.field, Message: r.message, Rule: r.ref}
 		switch {
 		case err != nil:

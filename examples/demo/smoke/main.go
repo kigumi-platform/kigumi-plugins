@@ -2048,6 +2048,8 @@ func metrics(anon *user) {
 		`(?m)^permission_rbac_policy_problems\{plugin="permission-rbac"\} 0$`,
 		`(?m)^notifications_received_total\{plugin="notifications",[^}]*\} [1-9]`,
 		`(?m)^notify_channel_deliveries_total\{plugin="notify-email",result="sent"\} [1-9]`,
+		`(?m)^catalog_source_git_fetches_total\{plugin="catalog-source-git",result="success"\} [1-9]`,
+		`(?m)^docs_index\{plugin="docs",what="docs"\} [1-9]`,
 	} {
 		if !regexp.MustCompile(want).MatchString(text) {
 			failures = append(failures, "metrics: nothing matches "+want)

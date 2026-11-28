@@ -161,6 +161,19 @@ batches of 1000 entities, and a rule applies to those in its own batch.
 |---|---|---|
 | `globalNamespaces` | none | Namespaces whose rules apply to every namespace, such as `kigumi-system`; a rule anywhere else applies to its own namespace only. A rule here binds the whole catalog, so give write access to these namespaces (repository permissions, CODEOWNERS, RBAC) only to those who run kigumi. `default` is refused: anyone may add entities there. |
 
+## Metrics
+
+The plugin serves its metrics to core (`metrics: true`), which adds them to `/_kigumi/metrics` with `plugin="catalog-validation"`, and [the SDK's metrics](../sdk/README.md#the-sdks-metrics) too. What the catalog shows of its problems is the catalog's `catalog_problems`.
+
+| Metric | Type | Labels | Meaning |
+|---|---|---|---|
+| `catalog_validation_validations_total` | counter | `mode` (`load`, `check`) | entity-validator.v1 validate requests: `load` as the catalog loads, `check` for a change the catalog is asked to check before it is merged |
+| `catalog_validation_validation_duration_seconds` | histogram | `mode` | How long a validate request takes |
+| `catalog_validation_entities_validated_total` | counter | `mode` | Entities sent to be validated |
+| `catalog_validation_problems_total` | counter | `mode`, `severity` (`error`, `warning`) | Problems found; in `check`, what changes were told to fix |
+| `catalog_validation_rule_evaluations_total` | counter | `result` (`pass`, `fail`, `error`) | A rule checked against an entity it applies to; `error` is a rule that could not tell, such as a field of the wrong type, and fails closed |
+| `catalog_validation_rules` | gauge | `state` (`applied`, `invalid`) | ValidationRules in the catalog; an `invalid` one is not applied until it is fixed |
+
 ## Development
 
 ```sh

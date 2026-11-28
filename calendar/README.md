@@ -66,6 +66,17 @@ The page is at the plugin's mount, in the menu. The tab and the page share their
 
 The plugin's pages call its API under `/api/calendar` ([openapi.yml](openapi.yml)): `GET events?from=&to=&entity=`, with every layer and whether it shows for the caller, and `GET`/`PUT prefs`, the caller's choices. Choices are kept in `prefs.json` in the data directory, by identity; guests and service accounts keep none.
 
+## Metrics
+
+The plugin serves its metrics to core (`metrics: true`), which adds them to `/_kigumi/metrics` with `plugin="calendar"`, and [the SDK's metrics](../sdk/README.md#the-sdks-metrics) too.
+
+| Metric | Type | Labels | Meaning |
+|---|---|---|---|
+| `calendar_source_requests_total` | counter | `source`, `result` (`ok`, `error`) | Asks of a calendar source for its events when the cache had no answer; `source` is the provider, or `calendar` for this plugin's own Schedules |
+| `calendar_source_request_duration_seconds` | histogram | `source` | How long a calendar source takes to answer |
+| `calendar_source_items_dropped_total` | counter | `source` | Layers and events a source answered that calendar-source.v1 does not allow, left out |
+| `calendar_cache_lookups_total` | counter | `result` (`hit`, `shared`, `miss`, `bypass`) | Lookups of a source's answer for a person and range: `shared` waited for the same ask in flight, `bypass` asked without keeping, the cache being full. A failed answer is kept 5 seconds too |
+
 ## Development
 
 ```sh

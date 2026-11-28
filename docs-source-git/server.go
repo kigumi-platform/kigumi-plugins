@@ -22,7 +22,6 @@ import (
 	"time"
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/editurl"
-	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/metrics"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/route"
 )
 
@@ -51,6 +50,8 @@ type config struct {
 }
 
 type server struct {
+	metrics *gitMetrics // see metrics.go
+
 	name  string            // the configured plugin name
 	token [sha256.Size]byte // sha256 of the bearer token, compared in constant time
 	api   *http.ServeMux
@@ -70,7 +71,7 @@ func newServer(token, dataDir string) *server {
 	s.api = http.NewServeMux()
 	s.api.HandleFunc("GET /_kigumi/manifest", s.handleManifest)
 	s.api.HandleFunc("GET /_kigumi/health", s.handleHealth)
-	s.api.Handle("GET /_kigumi/metrics", metrics.Handler())
+	s.initMetrics()
 	s.api.HandleFunc("PUT /_kigumi/config", s.handleConfig)
 	s.api.HandleFunc("GET /_kigumi/cap/docs-source.v1/info", s.handleInfo)
 	s.api.HandleFunc("GET /_kigumi/cap/docs-source.v1/tree", s.handleTree)

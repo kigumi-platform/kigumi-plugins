@@ -40,6 +40,17 @@ No configuration is needed.
 
 `diagram-d2 --render` reads a render request (`{"language", "source", "theme"}`) on stdin and writes the SVG to stdout, exiting 3 with the reason on stderr when the source cannot be drawn. The server runs it once per diagram; the docs plugin keeps what it draws, so a page's diagrams are drawn once per theme until they change.
 
+## Metrics
+
+The plugin serves its metrics to core (`metrics: true`), which adds them to `/_kigumi/metrics` with `plugin="diagram-d2"`, and [the SDK's metrics](../sdk/README.md#the-sdks-metrics) too.
+
+| Metric | Type | Labels | Meaning |
+|---|---|---|---|
+| `diagram_d2_renders_total` | counter | `result` (`success`, `bad_source`, `timeout`, `too_large`, `failed`, `busy`) | Diagrams asked to be drawn: `timeout` was killed at `timeout`, `too_large` was over the SVG limit, `failed` crashed, `busy` waited for a slot until its deadline and was not drawn |
+| `diagram_d2_render_duration_seconds` | histogram | `result` | How long drawing a diagram takes, in its own process; `busy` is not timed |
+| `diagram_d2_render_slots` | gauge | | Diagrams that can be drawn at once: half the CPUs, at least one |
+| `diagram_d2_render_slots_busy` | gauge | | Diagrams being drawn now; at `render_slots` for long, more ask than can be drawn |
+
 ## Development
 
 ```sh

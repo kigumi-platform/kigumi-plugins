@@ -12,8 +12,8 @@ import (
 	"net/http"
 	"regexp"
 	"strings"
+	"time"
 
-	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/metrics"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/route"
 )
 
@@ -33,6 +33,8 @@ const (
 var namespaceRE = regexp.MustCompile(`^[a-z0-9]([a-z0-9._-]{0,62}[a-z0-9])?$`)
 
 type server struct {
+	metrics *defaultsMetrics // see metrics.go
+
 	name  string            // the configured plugin name
 	token [sha256.Size]byte // sha256 of the bearer token, compared in constant time
 	api   *http.ServeMux
@@ -43,7 +45,7 @@ func newServer(token string) *server {
 	s.api = http.NewServeMux()
 	s.api.HandleFunc("GET /_kigumi/manifest", s.handleManifest)
 	s.api.HandleFunc("GET /_kigumi/health", s.handleHealth)
-	s.api.Handle("GET /_kigumi/metrics", metrics.Handler())
+	s.initMetrics()
 	s.api.HandleFunc("PUT /_kigumi/config", s.handleConfig)
 	s.api.HandleFunc("GET /_kigumi/cap/entity-defaults.v1/inputs", s.handleInputs)
 	s.api.HandleFunc("POST /_kigumi/cap/entity-defaults.v1/defaults", s.handleDefaults)
@@ -186,9 +188,11 @@ func (s *server) handleDefaults(w http.ResponseWriter, r *http.Request) {
 		}
 		inputs = append(inputs, e)
 	}
+	start := time.Now()
 	d := newDefaulting(*in.GlobalNamespaces, inputs)
 	items := d.fill(ents)
 	problems := d.problems()
+	s.metrics.answered(in.Mode, start, len(ents), items, problems, d)
 	if in.Mode == "check" {
 		slog.Debug("answered the defaults of proposed entities", "entities", len(ents), "rules", len(d.rules), "filled", len(items), "problems", len(problems))
 	} else {

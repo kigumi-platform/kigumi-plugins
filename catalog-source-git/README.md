@@ -74,6 +74,16 @@ Keep credentials out of `kigumi.yml`. The plugin uses git's own setup in the hom
 
 git never prompts. A repository that needs a missing password fails, shown as a problem. Credentials written in the URL are hidden from logs and messages, but avoid them.
 
+## Metrics
+
+The plugin serves its metrics to core (`metrics: true`), which adds them to `/_kigumi/metrics` with `plugin="catalog-source-git"`, and [the SDK's metrics](../sdk/README.md#the-sdks-metrics) too. What the catalog makes of its answers is the catalog's `catalog_source_*`.
+
+| Metric | Type | Labels | Meaning |
+|---|---|---|---|
+| `catalog_source_git_fetches_total` | counter | `result` (`success`, `error`) | Clones and fetches of the repository, one each `interval` |
+| `catalog_source_git_fetch_duration_seconds` | histogram | | How long a clone or fetch takes, failed ones included, up to the 2-minute limit |
+| `catalog_source_git_last_fetch_success_timestamp_seconds` | gauge | | When the repository was last cloned or fetched well, as Unix seconds: while fetches fail, the catalog serves the commit from then |
+
 ## Development
 
 ```sh

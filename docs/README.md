@@ -91,6 +91,19 @@ A plugin that provides `diagram.v1` draws the languages it lists, such as [diagr
 - A provider that lists `mermaid`, such as one in front of your own Kroki, draws Mermaid too, so it shows in the Docs tab; without one, the browser draws it.
 - The SVG is served as an image with a sandboxing Content-Security-Policy: it cannot run scripts or reach other sites.
 
+## Metrics
+
+The plugin serves its metrics to core (`metrics: true`), which adds them to `/_kigumi/metrics` with `plugin="docs"`, and [the SDK's metrics](../sdk/README.md#the-sdks-metrics) too.
+
+| Metric | Type | Labels | Meaning |
+|---|---|---|---|
+| `docs_source_requests_total` | counter | `provider`, `op` (`tree`, `file`), `result` | Asks of a docs-source.v1 provider, for pages and for search: `ok`, `unchanged` (a tree the source said is as it was), `source_not_found`, `source_unreachable`, `source_unavailable`, `capability_not_found` (the provider is gone) or `error` |
+| `docs_source_request_duration_seconds` | histogram | `provider`, `op` | How long a docs source takes to answer |
+| `docs_index_runs_total` | counter | `result` (`indexed`, `unchanged`, `error`) | Docs looked at for search, each `index.refresh` (5 minutes by default) |
+| `docs_index` | gauge | `what` (`docs`, `bytes`, `full`) | The search index now: docs searchable, its size of at most 256 MiB, and docs left out because it is full |
+| `docs_search_duration_seconds` | histogram | | How long a search takes, permission checks not included |
+| `docs_search_results` | histogram | | How many pages a search finds |
+
 ## Development
 
 ```sh

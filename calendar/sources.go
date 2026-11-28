@@ -43,12 +43,16 @@ func (s *server) gather(ctx context.Context, v viewer, w window, entity string, 
 	key := viewerKey(v) + "\x00" + w.from.Format(time.RFC3339) + "\x00" + w.to.Format(time.RFC3339) + "\x00" + entity
 	ask := func(source string, fetch func() (*answer, time.Duration, error)) (*answer, error) {
 		return s.cache.get(source+"\x00"+key, ttl, func() (*answer, time.Duration, error) {
+			start := time.Now()
 			a, age, err := fetch()
 			if err != nil {
+				s.metrics.asked(source, start, err, 0)
 				slog.WarnContext(ctx, "calendar source unavailable", "source", source, "err", err)
 				return nil, age, err
 			}
-			if dropped := a.check(w); len(dropped) > 0 {
+			dropped := a.check(w)
+			s.metrics.asked(source, start, nil, len(dropped))
+			if len(dropped) > 0 {
 				slog.WarnContext(ctx, "calendar source answered what calendar-source.v1 does not allow; left out", "source", source, "dropped", dropped)
 			}
 			return a, age, nil

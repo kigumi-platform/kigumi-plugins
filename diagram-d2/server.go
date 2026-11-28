@@ -18,7 +18,6 @@ import (
 	"sync"
 	"time"
 
-	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/metrics"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/route"
 )
 
@@ -41,6 +40,8 @@ type config struct {
 }
 
 type server struct {
+	metrics *d2Metrics // see metrics.go
+
 	name  string            // the configured plugin name
 	token [sha256.Size]byte // sha256 of the bearer token, compared in constant time
 	exe   string            // this program, run with --render for each diagram
@@ -62,7 +63,7 @@ func newServer(token, exe string) *server {
 	s.api = http.NewServeMux()
 	s.api.HandleFunc("GET /_kigumi/manifest", s.handleManifest)
 	s.api.HandleFunc("GET /_kigumi/health", s.handleHealth)
-	s.api.Handle("GET /_kigumi/metrics", metrics.Handler())
+	s.initMetrics()
 	s.api.HandleFunc("PUT /_kigumi/config", s.handleConfig)
 	s.api.HandleFunc("GET /_kigumi/cap/diagram.v1/languages", s.handleLanguages)
 	s.api.HandleFunc("POST /_kigumi/cap/diagram.v1/render", s.handleRender)
@@ -212,12 +213,19 @@ func (s *server) handleRender(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	select {
 	case s.slots <- struct{}{}:
-		defer func() { <-s.slots }()
+		s.metrics.busy.Set(float64(len(s.slots)))
+		defer func() {
+			<-s.slots
+			s.metrics.busy.Set(float64(len(s.slots)))
+		}()
 	case <-ctx.Done():
+		s.metrics.rendered(renderBusy, time.Now())
 		writeError(w, http.StatusServiceUnavailable, "busy", "too many diagrams are being drawn; try again")
 		return
 	}
-	svg, status, code, msg := s.renderChild(ctx, req, timeout)
+	start := time.Now()
+	svg, status, code, msg, result := s.renderChild(ctx, req, timeout)
+	s.metrics.rendered(result, start)
 	if status != http.StatusOK {
 		writeError(w, status, code, msg)
 		return
@@ -230,7 +238,7 @@ func (s *server) handleRender(w http.ResponseWriter, r *http.Request) {
 // renderChild draws req in a child process, so a diagram that never
 // finishes laying out (D2's layouts cannot be interrupted) or that crashes
 // takes only itself down: it is killed at the deadline.
-func (s *server) renderChild(ctx context.Context, req renderRequest, timeout time.Duration) (svg []byte, status int, code, msg string) {
+func (s *server) renderChild(ctx context.Context, req renderRequest, timeout time.Duration) (svg []byte, status int, code, msg, result string) {
 	in, _ := json.Marshal(req)
 	cmd := exec.CommandContext(ctx, s.exe, "--render")
 	cmd.Stdin = bytes.NewReader(in)
@@ -245,16 +253,16 @@ func (s *server) renderChild(ctx context.Context, req renderRequest, timeout tim
 	var exit *exec.ExitError
 	switch {
 	case ctx.Err() != nil:
-		return nil, http.StatusUnprocessableEntity, "too_complex", fmt.Sprintf("the diagram took longer than %s to draw", timeout)
+		return nil, http.StatusUnprocessableEntity, "too_complex", fmt.Sprintf("the diagram took longer than %s to draw", timeout), renderTimeout
 	case out.over:
-		return nil, http.StatusUnprocessableEntity, "too_complex", fmt.Sprintf("the diagram is over %d MiB as SVG", maxSVGBytes>>20)
+		return nil, http.StatusUnprocessableEntity, "too_complex", fmt.Sprintf("the diagram is over %d MiB as SVG", maxSVGBytes>>20), renderTooLarge
 	case errors.As(err, &exit) && exit.ExitCode() == exitBadSource:
-		return nil, http.StatusBadRequest, "bad_source", why
+		return nil, http.StatusBadRequest, "bad_source", why, renderBadSource
 	case err != nil:
 		slog.Error("drawing a diagram failed", "err", err, "stderr", why)
-		return nil, http.StatusUnprocessableEntity, "too_complex", "the diagram could not be drawn"
+		return nil, http.StatusUnprocessableEntity, "too_complex", "the diagram could not be drawn", renderFailed
 	}
-	return out.Bytes(), http.StatusOK, "", ""
+	return out.Bytes(), http.StatusOK, "", "", renderSuccess
 }
 
 // limitedBuffer keeps up to max bytes and notes whether more came.

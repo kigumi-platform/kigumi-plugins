@@ -21,7 +21,6 @@ import (
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/entitymatch"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/identity"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/logs"
-	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/metrics"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/route"
 	openapiroute "kigumi.sadman.xyz/kigumi-plugins/sdk/go/route/openapi"
 )
@@ -67,6 +66,7 @@ type settings struct {
 }
 
 type server struct {
+	metrics  *calendarMetrics  // see metrics.go
 	name     string            // the configured plugin name
 	token    [sha256.Size]byte // sha256 of the bearer token, compared in constant time
 	mux      *http.ServeMux
@@ -104,7 +104,7 @@ func newServer(name, token, dataDir, core string) (*server, error) {
 	s.mux = http.NewServeMux()
 	s.mux.HandleFunc("GET /_kigumi/manifest", s.handleManifest)
 	s.mux.HandleFunc("GET /_kigumi/health", s.handleHealth)
-	s.mux.Handle("GET /_kigumi/metrics", metrics.Handler())
+	s.initMetrics()
 	s.mux.HandleFunc("PUT /_kigumi/config", s.handleConfig)
 	s.mux.HandleFunc("GET "+eventsPath, s.handleSourceEvents)
 	s.mux.HandleFunc("GET /_kigumi/cap/"+extensionCapability+"/extensions", s.handleExtensions)

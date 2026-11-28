@@ -368,6 +368,8 @@ type searchIndex struct {
 	size  int64
 	ready bool // every doc was looked at once
 	full  map[string]bool
+
+	metrics *docsMetrics // nil counts nothing
 }
 
 func (x *searchIndex) get(key string) *docIndex {
@@ -393,11 +395,13 @@ func (x *searchIndex) put(key string, d *docIndex) {
 			slog.Warn("docs search: the index is full; this doc is not searchable", "doc", key, "max", maxIndexBytes)
 		}
 		x.full[key] = true
+		x.count()
 		return
 	}
 	delete(x.full, key)
 	x.docs[key] = d
 	x.size += d.size
+	x.count()
 }
 
 // keep drops the docs not in keys, and marks the index ready.
@@ -416,6 +420,7 @@ func (x *searchIndex) keep(keys map[string]bool) {
 		}
 	}
 	x.ready = true
+	x.count()
 }
 
 func (x *searchIndex) isReady() bool {
@@ -625,7 +630,7 @@ func snippet(text string, m *marks) []snippetPart {
 			}
 		}
 	}
-	var out []snippetPart
+	out := []snippetPart{} // a section with no text, as when only the title matches, has an empty snippet
 	addPart := func(s string, mark bool) {
 		if s == "" {
 			return
@@ -734,6 +739,11 @@ func (s *server) indexDoc(ctx context.Context, e *entity) error {
 		etag = old.etag
 	}
 	t, etag, changed, err := s.fetchTree(ctx, provider, source, etag)
+	result := "error"
+	defer func() { s.metrics.indexed.WithLabelValues(result).Inc() }()
+	if err == nil && !changed {
+		result = "unchanged"
+	}
 	if err != nil || !changed {
 		return err
 	}
@@ -749,6 +759,7 @@ func (s *server) indexDoc(ctx context.Context, e *entity) error {
 		return err
 	}
 	s.index.put(key, indexSite(st, source, etag))
+	result = "indexed"
 	return nil
 }
 
@@ -764,7 +775,12 @@ type searchResult struct {
 }
 
 // find searches docs, which the user may read, for q.
-func (s *server) find(prefix, q string, docs []*entity, limit int) []searchResult {
+func (s *server) find(prefix, q string, docs []*entity, limit int) (out []searchResult) {
+	start := time.Now()
+	defer func() {
+		s.metrics.search.Observe(time.Since(start).Seconds())
+		s.metrics.results.Observe(float64(len(out)))
+	}()
 	byKey := map[string]*entity{}
 	scope := make([]string, 0, len(docs))
 	for _, e := range docs {
@@ -772,7 +788,7 @@ func (s *server) find(prefix, q string, docs []*entity, limit int) []searchResul
 		byKey[key] = e
 		scope = append(scope, key)
 	}
-	out := []searchResult{}
+	out = []searchResult{}
 	for _, h := range s.index.search(q, scope, limit) {
 		e := byKey[h.doc]
 		href := prefix + "/" + url.PathEscape(e.Metadata.Namespace) + "/" + url.PathEscape(e.Metadata.Name) + "/" + escapeURL(h.page.url)

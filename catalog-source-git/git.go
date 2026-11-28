@@ -34,6 +34,8 @@ type repo struct {
 
 	histOf string                 // the commit hist is of
 	hist   map[string]fileHistory // by path in the repository
+
+	metrics *gitMetrics // nil counts nothing
 }
 
 func newRepo(c *config, dataDir string) *repo {
@@ -71,10 +73,12 @@ func (r *repo) answer() (*answer, string) {
 // rebuilds the answer from its files. A failed fetch keeps the checkout and
 // its documents and adds a problem.
 func (r *repo) sync(ctx context.Context) {
+	start := time.Now()
 	commit, err := r.update(ctx)
 	if ctx.Err() != nil {
 		return // stopped: the next config or shutdown takes over
 	}
+	r.metrics.fetched(start, err)
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.try = true

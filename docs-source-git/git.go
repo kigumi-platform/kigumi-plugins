@@ -35,6 +35,8 @@ type clones struct {
 
 	mu  sync.Mutex
 	all map[string]*clone
+
+	metrics *gitMetrics // nil counts nothing
 }
 
 // clone is one repository at one ref.
@@ -48,6 +50,7 @@ type clone struct {
 	err       error     // of the last fetch, nil when it worked
 	running   chan struct{}
 	used      time.Time
+	metrics   *gitMetrics
 }
 
 func (cs *clones) get(r *repo) *clone {
@@ -60,8 +63,11 @@ func (cs *clones) get(r *repo) *clone {
 			cs.evict()
 		}
 		sum := sha256.Sum256([]byte(key))
-		c = &clone{dir: filepath.Join(cs.dir, hex.EncodeToString(sum[:12]))}
+		c = &clone{dir: filepath.Join(cs.dir, hex.EncodeToString(sum[:12])), metrics: cs.metrics}
 		cs.all[key] = c
+		if cs.metrics != nil {
+			cs.metrics.clones.Set(float64(len(cs.all)))
+		}
 	}
 	c.mu.Lock()
 	c.used = time.Now()
@@ -129,7 +135,9 @@ func (c *clone) current(ctx context.Context, r *repo, g *gitEnv, interval time.D
 func (c *clone) fetch(r *repo, g *gitEnv, done chan struct{}) {
 	ctx, cancel := context.WithTimeout(context.Background(), gitTimeout)
 	defer cancel()
+	start := time.Now()
 	commit, branch, err := c.update(ctx, r, g)
+	c.metrics.fetched(start, err)
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if err != nil {

@@ -217,6 +217,19 @@ everywhere are the catalog's `globalNamespaces`, which it sends with each
 request. Any key under the plugin's `config` in kigumi.yml, such as a
 `globalNamespaces` left from an older version, fails at start.
 
+## Metrics
+
+The plugin serves its metrics to core (`metrics: true`), which adds them to `/_kigumi/metrics` with `plugin="catalog-defaults"`, and [the SDK's metrics](../sdk/README.md#the-sdks-metrics) too.
+
+| Metric | Type | Labels | Meaning |
+|---|---|---|---|
+| `catalog_defaults_requests_total` | counter | `mode` (`load`, `check`) | entity-defaults.v1 requests: `load` as the catalog loads, `check` for a change the catalog is asked to check |
+| `catalog_defaults_request_duration_seconds` | histogram | `mode` | How long a request takes, its templates and whens included |
+| `catalog_defaults_entities_total` | counter | `mode` | Entities sent to be filled in |
+| `catalog_defaults_fields_filled_total` | counter | `mode` | Fields the rules filled in |
+| `catalog_defaults_when_errors_total` | counter | `mode` | Rules whose `when` could not be told, each once a request and way it failed; such a rule fills nothing in there |
+| `catalog_defaults_problems_total` | counter | `mode` | Problems answered, such as a rule not applied or a field another rule fills first |
+
 ## Development
 
 ```sh

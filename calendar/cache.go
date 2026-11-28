@@ -40,6 +40,8 @@ type answerCache struct {
 
 	mu sync.Mutex
 	m  map[string]*cacheEntry
+
+	metrics *calendarMetrics // nil counts nothing
 }
 
 func newAnswerCache(now func() time.Time) *answerCache {
@@ -58,11 +60,13 @@ func (c *answerCache) get(key string, ttl time.Duration, fetch func() (*answer, 
 		case <-e.done:
 			if c.now().Before(e.expires) {
 				c.mu.Unlock()
+				c.metrics.looked(lookupHit)
 				return e.ans, e.err
 			}
 			delete(c.m, key)
 		default:
 			c.mu.Unlock()
+			c.metrics.looked(lookupShared)
 			<-e.done
 			return e.ans, e.err
 		}
@@ -72,12 +76,14 @@ func (c *answerCache) get(key string, ttl time.Duration, fetch func() (*answer, 
 	}
 	if len(c.m) >= c.max { // full of fresh answers: ask, but keep nothing
 		c.mu.Unlock()
+		c.metrics.looked(lookupBypass)
 		ans, _, err := fetch()
 		return ans, err
 	}
 	e := &cacheEntry{done: make(chan struct{})}
 	c.m[key] = e
 	c.mu.Unlock()
+	c.metrics.looked(lookupMiss)
 
 	ans, maxAge, err := fetch()
 	keep := ttl

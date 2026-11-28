@@ -84,6 +84,16 @@ Anyone who can edit the catalog chooses `spec.source`, so this plugin decides wh
 - git runs without the host's own setup: no `~/.gitconfig`, credential helpers, `.netrc` or SSH keys. Without `credentials`, repositories are read anonymously.
 - A token is sent only to the repositories its rule matches. A rule with `credentials` and no `repos` serves every repository the token can read to everyone who may read the catalog, so name `repos`.
 
+## Metrics
+
+The plugin serves its metrics to core (`metrics: true`), which adds them to `/_kigumi/metrics` with `plugin="docs-source-git"`, and [the SDK's metrics](../sdk/README.md#the-sdks-metrics) too.
+
+| Metric | Type | Labels | Meaning |
+|---|---|---|---|
+| `docs_source_git_fetches_total` | counter | `result` (`success`, `source_not_found`, `source_unreachable`, `error`) | Clones and fetches of a repository, each at most once an `interval`, when a page asks for it; `source_not_found` is also a repository the credentials cannot read |
+| `docs_source_git_fetch_duration_seconds` | histogram | | How long a clone or fetch takes, failed ones included |
+| `docs_source_git_clones` | gauge | | Repositories and refs kept cloned now, at most 100 |
+
 ## Development
 
 ```sh

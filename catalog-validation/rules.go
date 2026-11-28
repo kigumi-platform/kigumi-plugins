@@ -279,21 +279,28 @@ func (rs *ruleSet) with(proposed map[string]*rule) *ruleSet {
 // validating it says why.
 func (s *server) fetchRules(ctx context.Context) (*ruleSet, bool, error) {
 	rs := &ruleSet{}
+	invalid := 0
 	complete, err := s.catalog.List(ctx, catalog.Query{Kind: ruleKind}, "", func(b json.RawMessage) {
 		e, err := readEntity(b)
 		if err != nil {
 			slog.Warn("ignoring a validation rule", "err", err)
+			invalid++
 			return
 		}
 		r, err := readRule(e)
 		if err != nil {
 			slog.Warn("ignoring a validation rule", "ref", e.ref(), "err", err)
+			invalid++
 			return
 		}
 		rs.add(r)
 	})
 	if errors.Is(err, catalog.ErrNoCatalog) {
 		return nil, false, err
+	}
+	if err == nil && s.metrics != nil {
+		s.metrics.rules.WithLabelValues("applied").Set(float64(len(rs.rules)))
+		s.metrics.rules.WithLabelValues("invalid").Set(float64(invalid))
 	}
 	sort.Slice(rs.rules, func(i, j int) bool { return rs.rules[i].ref < rs.rules[j].ref })
 	sort.Strings(rs.kinds)

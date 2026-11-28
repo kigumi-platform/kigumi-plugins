@@ -19,7 +19,6 @@ import (
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/logs"
-	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/metrics"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/route"
 )
 
@@ -45,6 +44,7 @@ type config struct {
 }
 
 type server struct {
+	metrics *cvMetrics        // see metrics.go
 	name    string            // the configured plugin name
 	token   [sha256.Size]byte // sha256 of the bearer token, compared in constant time
 	catalog *catalog.Client   // to read rules and Environments; Core is set from KIGUMI_CORE
@@ -66,7 +66,7 @@ func newServer(token string) *server {
 	s.api = http.NewServeMux()
 	s.api.HandleFunc("GET /_kigumi/manifest", s.handleManifest)
 	s.api.HandleFunc("GET /_kigumi/health", s.handleHealth)
-	s.api.Handle("GET /_kigumi/metrics", metrics.Handler())
+	s.initMetrics()
 	s.api.HandleFunc("PUT /_kigumi/config", s.handleConfig)
 	s.api.HandleFunc("GET /_kigumi/cap/entity-validator.v1/kinds", s.handleValidatedKinds)
 	s.api.HandleFunc("POST /_kigumi/cap/entity-validator.v1/validate", s.handleValidate)
@@ -259,7 +259,8 @@ func (s *server) handleValidate(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	v := &validation{rules: rs, cfg: s.config(), check: in.Mode == "check", batch: envSet{}}
+	start := time.Now()
+	v := &validation{rules: rs, cfg: s.config(), check: in.Mode == "check", batch: envSet{}, metrics: s.metrics}
 	inChange := map[string]bool{}
 	// A change's rules apply to it as they would once merged, and each
 	// one says what it would newly fail in the catalog.
@@ -286,6 +287,7 @@ func (s *server) handleValidate(w http.ResponseWriter, r *http.Request) {
 		v.envs, v.envsComplete = s.envs.Load(r.Context())
 	}
 	items := []map[string]any{}
+	var found []problem
 	for _, e := range ents {
 		ps := v.problems(e)
 		if pr := proposed[e.ref()]; pr != nil {
@@ -295,7 +297,9 @@ func (s *server) handleValidate(w http.ResponseWriter, r *http.Request) {
 		}
 		if len(ps) > 0 {
 			items = append(items, map[string]any{"ref": e.ref(), "problems": ps})
+			found = append(found, ps...)
 		}
 	}
+	s.metrics.validated(in.Mode, start, len(ents), found)
 	writeJSON(w, http.StatusOK, map[string]any{"items": items})
 }
