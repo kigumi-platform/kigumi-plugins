@@ -96,7 +96,9 @@
     const restarting = new Map();
 
     // actionState is what a plugin's action cell shows: nothing, its
-    // Restart button, or Restarting… while it restarts.
+    // Restart button, Restarting… while a restart asked here goes on, or
+    // Restart disabled while it starts for any other reason (a crash,
+    // another admin's restart), which core would refuse to restart.
     function actionState(p, offer) {
       if (!offer || !p.managed) return "none";
       if (restarting.has(p.name)) {
@@ -107,11 +109,12 @@
           return "restarting";
         }
       }
-      return "restart";
+      return p.status === "starting" ? "starting" : "restart";
     }
 
     function action(p, state) {
       if (state === "restarting") return el("button", { type: "button", class: "secondary k-small", disabled: "", "aria-label": "Restarting " + p.name, title: p.name + " is restarting" }, "Restarting…");
+      if (state === "starting") return el("button", { type: "button", class: "secondary k-small", disabled: "", "aria-label": "Restart " + p.name, title: p.name + " is starting" }, "Restart");
       if (state !== "restart") return null;
       const b = el("button", { type: "button", class: "secondary k-small", "data-restart": p.name, "aria-label": "Restart " + p.name, title: "Restart " + p.name }, "Restart");
       // The row's p changes with every refresh; the click restarts the

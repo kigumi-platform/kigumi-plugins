@@ -790,6 +790,7 @@ type pluginStatus struct {
 	LivenessRestarts  int
 	LastRestartReason string
 	Managed           bool
+	Since             time.Time
 	Breaker           struct{ State string }
 }
 
@@ -830,6 +831,11 @@ func restartPlugin(alice, bob *user) {
 		if p, ok := statusOf(alice, name); ok && p.Restarts > before.Restarts && p.Status == "ready" {
 			if p.LastRestartReason != "Requested" {
 				fail(alice, http.MethodGet, "/_kigumi/status", name+"'s restart counted as "+p.LastRestartReason)
+			}
+			// It was starting in between, however quick, so it is ready
+			// since the restart.
+			if !p.Since.After(before.Since) {
+				fail(alice, http.MethodGet, "/_kigumi/status", name+" ready since "+p.Since.String()+", before the restart")
 			}
 			break
 		}

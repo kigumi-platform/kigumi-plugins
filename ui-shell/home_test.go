@@ -298,7 +298,7 @@ func TestStatusPage(t *testing.T) {
 	// Restart is offered only as core says: to a caller who may
 	// (restart), for a plugin core runs (managed), after a confirmation.
 	for _, want := range []string{"<title>Status · kigumi</title>", "<kigumi-shell>", `fetch("/_kigumi/status"`, "core.status.read",
-		`body?.restart === true`, `!p.managed`, `"/restart"`, "shell.confirm(", `"Requested"`} {
+		`body?.restart === true`, `!p.managed`, `"/restart"`, "shell.confirm(", `"Requested"`, `p.status === "starting" ? "starting"`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("status page lacks %q", want)
 		}
