@@ -789,6 +789,7 @@ type pluginStatus struct {
 	Restarts          int
 	LivenessRestarts  int
 	LastRestartReason string
+	Managed           bool
 	Breaker           struct{ State string }
 }
 
@@ -817,6 +818,11 @@ func restartPlugin(alice, bob *user) {
 	if !ok {
 		fail(alice, http.MethodGet, "/_kigumi/status", "no "+name)
 		return
+	}
+	// The Status page offers the restart as core's answer says.
+	var offer struct{ Restart bool }
+	if !alice.getJSON("/_kigumi/status", &offer) || !offer.Restart || !before.Managed {
+		fail(alice, http.MethodGet, "/_kigumi/status", fmt.Sprintf("restart offered %v, %s managed %v", offer.Restart, name, before.Managed))
 	}
 	start := time.Now()
 	alice.do(http.MethodPost, path, "", nil, http.StatusAccepted)

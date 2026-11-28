@@ -27,13 +27,14 @@
   <div id="page" hidden>
     <p id="summary"></p>
     <table id="plugins" class="k-middle">
-      <thead><tr><th>Plugin</th><th>Status</th><th>Since</th><th>Conditions</th><th class="num">Restarts</th><th>Breaker</th></tr></thead>
+      <thead><tr><th>Plugin</th><th>Status</th><th>Since</th><th>Conditions</th><th class="num">Restarts</th><th>Breaker</th><th id="actions-head" aria-label="Actions" hidden></th></tr></thead>
       <tbody></tbody>
     </table>
     <p class="k-muted k-meta">A plugin answering its health check with anything but 200 is unhealthy: core stops sending it traffic until it is ready, without restarting it. One that stops answering at all for three checks in a row is restarted; those restarts count as unresponsive. A breaker opens after five failed calls in a row, and core then answers for the plugin at once, until a trial call succeeds.</p>
   </div>
   <script type="module">
     await customElements.whenDefined("kigumi-shell");
+    const shell = document.querySelector("kigumi-shell");
     const $ = (id) => document.getElementById(id);
 
     function el(tag, attrs = {}, ...kids) {
@@ -85,9 +86,102 @@
 
     function restarts(p) {
       if (!p.restarts) return "0";
-      const why = p.lastRestartReason === "LivenessFailed" ? "it stopped answering" : "it exited";
+      const why = p.lastRestartReason === "LivenessFailed" ? "it stopped answering" : p.lastRestartReason === "Requested" ? "someone restarted it" : "it exited";
       return el("span", { title: "Last " + (p.lastRestart ? dtf.format(new Date(p.lastRestart)) : "") + ", as " + why },
         String(p.restarts), p.livenessRestarts ? el("span", { class: "k-muted k-meta" }, p.livenessRestarts + " unresponsive") : null);
+    }
+
+    // restarting is the plugins asked to restart, with their restarts then:
+    // each shows Restarting… until it restarted and is ready again.
+    const restarting = new Map();
+
+    // actionState is what a plugin's action cell shows: nothing, its
+    // Restart button, or Restarting… while it restarts.
+    function actionState(p, offer) {
+      if (!offer || !p.managed) return "none";
+      if (restarting.has(p.name)) {
+        if (p.restarts > restarting.get(p.name) && p.status === "ready") {
+          restarting.delete(p.name);
+          shell.notify(p.name + " restarted and is ready.", "ok");
+        } else {
+          return "restarting";
+        }
+      }
+      return "restart";
+    }
+
+    function action(p, state) {
+      if (state === "restarting") return el("button", { type: "button", class: "secondary k-small", disabled: "", "aria-label": "Restarting " + p.name, title: p.name + " is restarting" }, "Restarting…");
+      if (state !== "restart") return null;
+      const b = el("button", { type: "button", class: "secondary k-small", "data-restart": p.name, "aria-label": "Restart " + p.name, title: "Restart " + p.name }, "Restart");
+      // The row's p changes with every refresh; the click restarts the
+      // plugin as it is then.
+      b.addEventListener("click", () => restart(current.get(p.name) || p, b));
+      return b;
+    }
+
+    // rows keeps each plugin's row, so a refresh changes cells in place:
+    // a button being clicked or focused is never swapped out under the
+    // pointer, and only its own state changes it.
+    const rows = new Map();
+    const current = new Map();
+    function render(items, offer) {
+      const tbody = $("plugins").tBodies[0];
+      const seen = new Set();
+      items.forEach((p, i) => {
+        seen.add(p.name);
+        current.set(p.name, p);
+        let row = rows.get(p.name);
+        if (!row) {
+          const cells = Array.from({ length: 7 }, () => el("td"));
+          cells[4].className = "num";
+          row = { tr: el("tr", {}, ...cells), cells, state: null };
+          rows.set(p.name, row);
+        }
+        const c = row.cells;
+        c[0].replaceChildren(el("strong", {}, String(p.name)), el("span", { class: "k-muted k-meta" }, String(p.version || "")));
+        c[1].replaceChildren(badge(labels[p.status] || String(p.status), tones[p.status]));
+        c[2].replaceChildren(ago(p.since));
+        c[3].replaceChildren(conditions(p));
+        c[4].replaceChildren(restarts(p));
+        c[5].replaceChildren(breaker(p.breaker));
+        c[6].hidden = !offer;
+        const state = actionState(p, offer);
+        if (state !== row.state) {
+          row.state = state;
+          c[6].replaceChildren(...[action(p, state)].filter(Boolean));
+        }
+        if (tbody.children[i] !== row.tr) tbody.insertBefore(row.tr, tbody.children[i] || null);
+      });
+      for (const [name, row] of rows) {
+        if (!seen.has(name)) { row.tr.remove(); rows.delete(name); current.delete(name); }
+      }
+    }
+
+    async function restart(p, button) {
+      const ok = await shell.confirm({ title: "Restart " + p.name + "?",
+        message: "Core ends its process and starts it again. Its pages and API answer 503 until it is ready, usually a few seconds.",
+        confirm: "Restart", tone: "danger" });
+      if (!ok) return;
+      button.disabled = true;
+      let res, body = null;
+      try {
+        res = await fetch("/_kigumi/plugins/" + encodeURIComponent(p.name) + "/restart", { method: "POST", headers: { Accept: "application/json" }, credentials: "same-origin" });
+        body = await res.json();
+      } catch {}
+      if (res?.status !== 202) {
+        button.disabled = false;
+        const msg = body?.error?.message;
+        shell.notify(msg ? String(msg) : "That did not work" + (res ? " (HTTP " + res.status + ")" : "") + ". Try again.", "error");
+        return;
+      }
+      restarting.set(p.name, p.restarts || 0);
+      // The next refresh shows Restarting…, or, when the plugin is back
+      // already, this button again: enabled either way.
+      button.disabled = false;
+      const row = rows.get(p.name);
+      if (row) row.state = null;
+      load();
     }
 
     async function load() {
@@ -105,13 +199,9 @@
         return false;
       }
       const items = Array.isArray(body?.items) ? body.items : [];
-      $("plugins").tBodies[0].replaceChildren(...items.map((p) => el("tr", {},
-        el("td", {}, el("strong", {}, String(p.name)), el("span", { class: "k-muted k-meta" }, String(p.version || ""))),
-        el("td", {}, badge(labels[p.status] || String(p.status), tones[p.status])),
-        el("td", {}, ago(p.since)),
-        el("td", {}, conditions(p)),
-        el("td", { class: "num" }, restarts(p)),
-        el("td", {}, breaker(p.breaker)))));
+      const offer = body?.restart === true && items.some((p) => p.managed);
+      $("actions-head").hidden = !offer;
+      render(items, offer);
       const down = items.filter((p) => p.status !== "ready");
       $("summary").replaceChildren(down.length
         ? badge(down.length + " of " + items.length + " plugins need attention", "warning")
@@ -123,7 +213,13 @@
     }
 
     $("refresh").addEventListener("click", load);
-    if (await load()) setInterval(() => { if (document.visibilityState === "visible") load(); }, 5000);
+    // Every 5 seconds, or every second while a plugin restarts.
+    let last = 0;
+    if (await load()) setInterval(() => {
+      if (document.visibilityState !== "visible" || Date.now() - last < (restarting.size ? 1000 : 5000)) return;
+      last = Date.now();
+      load();
+    }, 1000);
   </script>
 </kigumi-shell>
 </body>
