@@ -59,7 +59,8 @@ func (s *server) reconcileStatus(ctx context.Context, kick <-chan struct{}) {
 
 // reportWorkflows asks Dagu for the DAG of each Workflow the catalog has
 // now, each DAG once, and reports what it answers; false when the
-// catalog's Workflows were not all there to report.
+// catalog's Workflows were not all there to report, or Dagu could not be
+// asked, so that the next round comes sooner.
 func (s *server) reportWorkflows(ctx context.Context) bool {
 	c := s.cfg.Load()
 	if c == nil || s.status == nil {
@@ -72,6 +73,13 @@ func (s *server) reportWorkflows(ctx context.Context) bool {
 		err  error
 	}
 	dags := map[string]answer{}
+	unknown := false // Dagu could not be asked about one
+	// Once Dagu does not answer, the other DAGs are not asked, each waiting
+	// out its own timeout, and one that failed just now is not asked again.
+	var unreachable error
+	if f := s.daguFailed.Load(); f != nil && s.now().Sub(f.at) < statusRetry {
+		unreachable = f.err
+	}
 	defer func() {
 		for dag, a := range dags {
 			s.observeSuspended(ctx, dag, a.d, a.err)
@@ -85,9 +93,16 @@ func (s *server) reportWorkflows(ctx context.Context) bool {
 		}
 		a, ok := dags[dag]
 		if !ok {
-			a.d, a.code, a.err = s.describe(ctx, &call{cfg: c, dag: dag})
-			if ctx.Err() != nil {
-				return false
+			if unreachable != nil {
+				a.err = unreachable
+			} else {
+				a.d, a.code, a.err = s.describe(ctx, &call{cfg: c, dag: dag})
+				if ctx.Err() != nil {
+					return false
+				}
+				if a.err != nil && s.daguDown.Load() {
+					unreachable = a.err
+				}
 			}
 			dags[dag] = a
 		}
@@ -100,6 +115,7 @@ func (s *server) reportWorkflows(ctx context.Context) bool {
 				Message: "Dagu has no DAG " + dag + ", so the Workflow cannot run"})
 		case a.err != nil:
 			// What Dagu does is not known: the other conditions stay.
+			unknown = true
 			s.status.Report(ref, catalog.Condition{Type: catalog.ConditionReady, Status: "Unknown", Reason: "EngineUnavailable", Message: a.err.Error()})
 		default:
 			s.status.Report(ref, catalog.Condition{Type: catalog.ConditionReady, Status: "True", Reason: "Found", Message: "Dagu has DAG " + dag})
@@ -115,7 +131,7 @@ func (s *server) reportWorkflows(ctx context.Context) bool {
 			}
 		}
 	}
-	return complete
+	return complete && !unknown
 }
 
 // observeSuspended tells of dag's schedule found paused or resumed since

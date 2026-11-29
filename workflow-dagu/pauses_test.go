@@ -213,3 +213,34 @@ func TestSuspendReadBack(t *testing.T) {
 		t.Error("kept a pause Dagu did not make")
 	}
 }
+
+// TestPausesNext: the earliest until still ahead, which resumePauses waits
+// for; one already due waits for the next round instead. Keeping a pause
+// tells resumePauses to look again.
+func TestPausesNext(t *testing.T) {
+	p, err := openPauses(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := p.next(watchNow); ok {
+		t.Error("no pauses, yet a next")
+	}
+	at := func(d time.Duration) *time.Time { u := watchNow.Add(d); return &u }
+	for dag, until := range map[string]*time.Time{"a": at(time.Hour), "b": at(5 * time.Second), "c": at(-time.Minute), "d": nil} {
+		if err := p.set(dag, pauseRecord{By: "user:default/alice", At: watchNow, Reason: "x", Until: until}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got, ok := p.next(watchNow); !ok || !got.Equal(*at(5 * time.Second)) {
+		t.Errorf("next %v %v, want b's until", got, ok)
+	}
+	select {
+	case <-p.keptSignal():
+	default:
+		t.Error("a pause kept did not say so")
+	}
+	var none *pauses
+	if _, ok := none.next(watchNow); ok || none.keptSignal() != nil {
+		t.Error("a nil pauses has a next or a signal")
+	}
+}

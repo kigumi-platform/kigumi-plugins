@@ -96,12 +96,23 @@ func TestWorkflowStatus(t *testing.T) {
 		}
 	}
 
-	// Dagu away: Ready is not known, the rest stays.
+	// Dagu away: Ready is not known, the rest stays. It is asked about one
+	// DAG, not each in turn.
+	dagAsks := 0
 	wd.hook = func(w http.ResponseWriter, r *http.Request) bool {
+		if strings.HasPrefix(r.URL.Path, "/api/v1/dags/") {
+			dagAsks++
+		}
 		w.WriteHeader(http.StatusBadGateway)
 		return true
 	}
-	wd.s.reportWorkflows(ctx)
+	// Not settled: the next round comes sooner (statusRetry).
+	if wd.s.reportWorkflows(ctx) {
+		t.Error("Dagu away, yet reported as settled")
+	}
+	if dagAsks != 1 {
+		t.Errorf("Dagu away: asked about %d DAGs, want 1", dagAsks)
+	}
 	deadline := time.Now().Add(5 * time.Second)
 	for got(5)[ns+" Ready"] != "Unknown EngineUnavailable" && time.Now().Before(deadline) {
 		time.Sleep(time.Millisecond)
@@ -110,10 +121,20 @@ func TestWorkflowStatus(t *testing.T) {
 		t.Errorf("Dagu away: %v", st)
 	}
 
-	// Its schedule taken out of the DAG: no Scheduled.
+	// Asked again at once, Dagu that failed just now is not: Unknown, no call.
+	asked := 0
+	wd.hook = func(w http.ResponseWriter, r *http.Request) bool { asked++; return false }
+	if wd.s.reportWorkflows(ctx) || asked != 0 {
+		t.Errorf("Dagu that failed just now: asked %d times, or settled", asked)
+	}
+
+	// Its schedule taken out of the DAG, after statusRetry: no Scheduled.
+	wd.s.now = func() time.Time { return watchNow.Add(statusRetry) }
 	wd.hook, wd.suspended = nil, false
 	wd.dag = `{"dag": {"paramDefs": []}}`
-	wd.s.reportWorkflows(ctx)
+	if !wd.s.reportWorkflows(ctx) {
+		t.Error("Dagu back, yet not settled")
+	}
 	deadline = time.Now().Add(5 * time.Second)
 	for got(4)[ns+" Scheduled"] != "" && time.Now().Before(deadline) {
 		time.Sleep(time.Millisecond)

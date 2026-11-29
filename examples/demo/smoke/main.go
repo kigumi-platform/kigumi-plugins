@@ -25,6 +25,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 )
@@ -33,6 +34,7 @@ var (
 	base        string
 	metricsBase string
 	failures    []string
+	failuresMu  sync.Mutex
 )
 
 func main() {
@@ -61,14 +63,17 @@ func main() {
 	guestOnly(guest)
 	sessions(alice, bob, guest)
 	apiTokens(alice, bob, guest)
-	cliLogin(bob)
 	violations()
 	entityEvents(alice)
 	entityStatus(alice)
-	selfHealing(alice, bob)
+	// These mostly wait: for kigumi to notice a process broken, each its
+	// own (diagram-d2 crashed and hung, Dagu hung), and for the CLI's
+	// device login to come round. Run together, they wait together, each
+	// as its own copy of the user.
+	healer, watcher, cli := *alice, *alice, *bob
+	together(func() { selfHealing(&healer, bob) }, func() { liveWorkflows(&watcher) }, func() { cliLogin(&cli) })
 	restartPlugin(alice, bob)
 	coreVersion(alice, bob, guest, anon)
-	liveWorkflows(alice)
 	runGate(alice, bob)
 	pluginMetrics()
 	breakGlass(alice, bob)
@@ -629,6 +634,10 @@ func liveWorkflows(alice *user) {
 		return
 	}
 	syscall.Kill(pid, syscall.SIGSTOP)
+	// Opened as a user would: that call finds Dagu not answering, and the
+	// plugin reports so at once. Its own answer, an error, is not checked.
+	opener := *alice // her session, its own count: shows asks as alice meanwhile
+	go opener.do(http.MethodGet, wf, "", nil, http.StatusOK, http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout)
 	hung := shows("Ready: EngineUnavailable</span>", 100*time.Second)
 	syscall.Kill(pid, syscall.SIGCONT)
 	if hung {
@@ -712,7 +721,7 @@ func pluginMetrics() {
 	for _, want := range []string{`workflows_gate_answers_total{plugin="workflows",reason="Allowed"} `, `workflows_gate_answers_total{plugin="workflows",reason="Suspended"} `,
 		`catalog_search_duration_seconds_count{op="query",plugin="catalog"} `} {
 		if !strings.Contains(b, "\n"+want) || strings.Contains(b, "\n"+want+"0\n") {
-			failures = append(failures, "metrics: no "+strings.TrimSpace(want)+" above 0")
+			failed("metrics: no " + strings.TrimSpace(want) + " above 0")
 		}
 	}
 	for line := range strings.Lines(b) {
@@ -720,7 +729,7 @@ func pluginMetrics() {
 			continue // a scrape while selfHealing hung it timed out, as it should
 		}
 		if (strings.HasPrefix(line, "kigumi_plugin_scrape_errors_total{") || strings.HasPrefix(line, "kigumi_plugin_scrape_dropped_total{")) && !strings.HasSuffix(line, "} 0\n") {
-			failures = append(failures, "core counted: "+strings.TrimSpace(line))
+			failed("core counted: " + strings.TrimSpace(line))
 		}
 	}
 }
@@ -1004,7 +1013,23 @@ func logout(u *user) {
 }
 
 func fail(u *user, method, path, msg string) {
-	failures = append(failures, fmt.Sprintf("%s: %s %s: %s", u.name, method, path, msg))
+	failed(fmt.Sprintf("%s: %s %s: %s", u.name, method, path, msg))
+}
+
+// failed adds failures; steps run together may add theirs at once.
+func failed(fs ...string) {
+	failuresMu.Lock()
+	defer failuresMu.Unlock()
+	failures = append(failures, fs...)
+}
+
+// together runs steps at the same time and waits for them all.
+func together(steps ...func()) {
+	var wg sync.WaitGroup
+	for _, step := range steps {
+		wg.Go(step)
+	}
+	wg.Wait()
 }
 
 func q(s string) string { return url.QueryEscape(s) }
@@ -1903,7 +1928,7 @@ func guestOnly(u *user) {
 func violations() {
 	for line := range strings.Lines(scrape()) {
 		if strings.HasPrefix(line, "kigumi_contract_violations_total{") {
-			failures = append(failures, "core counted: "+strings.TrimSpace(line))
+			failed("core counted: " + strings.TrimSpace(line))
 		}
 	}
 }
@@ -1948,7 +1973,7 @@ func tracing(alice *user) {
 		time.Sleep(time.Second)
 	}
 	if len(root) == 0 {
-		failures = append(failures, "tracing: no span of request "+rid+" reached tracesink")
+		failed("tracing: no span of request " + rid + " reached tracesink")
 		return
 	}
 	id := root[0].TraceID
@@ -2011,7 +2036,7 @@ func tracing(alice *user) {
 		time.Sleep(time.Second)
 	}
 	for _, what := range missing() {
-		failures = append(failures, "tracing: trace "+id+" has no "+what)
+		failed("tracing: trace " + id + " has no " + what)
 	}
 	b, _ := os.ReadFile("../data/logs/access.log")
 	found := false
@@ -2022,7 +2047,7 @@ func tracing(alice *user) {
 		}
 	}
 	if !found {
-		failures = append(failures, "tracing: the access line of "+rid+" does not name trace "+id)
+		failed("tracing: the access line of " + rid + " does not name trace " + id)
 	}
 	otlpExport(rid, id)
 }
@@ -2065,7 +2090,7 @@ func traceAcross(alice *user) {
 		time.Sleep(time.Second)
 	}
 	if len(root) == 0 {
-		failures = append(failures, "trace across: no span of request "+rid+" reached tracesink")
+		failed("trace across: no span of request " + rid + " reached tracesink")
 		return
 	}
 	id := root[0].TraceID
@@ -2096,7 +2121,7 @@ func traceAcross(alice *user) {
 		time.Sleep(time.Second)
 	}
 	for _, what := range missing() {
-		failures = append(failures, "trace across: trace "+id+" has no "+what)
+		failed("trace across: trace " + id + " has no " + what)
 	}
 
 	var evs struct {
@@ -2125,11 +2150,11 @@ func traceAcross(alice *user) {
 		time.Sleep(time.Second)
 	}
 	if !logged {
-		failures = append(failures, "trace across: workflow-dagu's line of the pause is not in trace "+id)
+		failed("trace across: workflow-dagu's line of the pause is not in trace " + id)
 	}
 
 	if !regexp.MustCompile(`(?m)^\w+_bucket\{[^}]*plugin="[a-z-]+"[^}]*\} \S+ # \{trace_id="` + id + `"\}`).MatchString(exemplars) {
-		failures = append(failures, "trace across: no plugin's histogram has an exemplar of trace "+id)
+		failed("trace across: no plugin's histogram has an exemplar of trace " + id)
 	}
 
 	deliveryTrace(alice)
@@ -2142,7 +2167,7 @@ func scrapeOpenMetrics() string {
 	req.Header.Set("Accept", "application/openmetrics-text; version=1.0.0")
 	r, err := http.DefaultClient.Do(req)
 	if err != nil {
-		failures = append(failures, "metrics: "+err.Error())
+		failed("metrics: " + err.Error())
 		return ""
 	}
 	defer r.Body.Close()
@@ -2186,15 +2211,15 @@ func deliveryTrace(alice *user) {
 		time.Sleep(time.Second)
 	}
 	if len(attempt) == 0 {
-		failures = append(failures, "trace across: no span of delivery "+d.ID+"'s attempt reached tracesink")
+		failed("trace across: no span of delivery " + d.ID + "'s attempt reached tracesink")
 		return
 	}
 	a := attempt[0]
 	if a.Service != "notifications" || a.Name != "deliver "+d.Channel {
-		failures = append(failures, fmt.Sprintf("trace across: delivery %s's attempt is span %q of %s", d.ID, a.Name, a.Service))
+		failed(fmt.Sprintf("trace across: delivery %s's attempt is span %q of %s", d.ID, a.Name, a.Service))
 	}
 	if d.TraceParent != "" && !strings.Contains(d.TraceParent, a.TraceID) {
-		failures = append(failures, "trace across: delivery "+d.ID+"'s attempt is not in the trace of its send, "+d.TraceParent)
+		failed("trace across: delivery " + d.ID + "'s attempt is not in the trace of its send, " + d.TraceParent)
 	}
 	under := false
 	for range 20 {
@@ -2225,7 +2250,7 @@ func deliveryTrace(alice *user) {
 		time.Sleep(time.Second)
 	}
 	if !under {
-		failures = append(failures, "trace across: the channel's span of delivery "+d.ID+" is not under its attempt's")
+		failed("trace across: the channel's span of delivery " + d.ID + " is not under its attempt's")
 	}
 }
 
@@ -2264,15 +2289,15 @@ func otlpExport(rid, id string) {
 		time.Sleep(time.Second)
 	}
 	if !access {
-		failures = append(failures, "otlp: the access line of "+rid+" did not reach tracesink in trace "+id+" as kigumi's")
+		failed("otlp: the access line of " + rid + " did not reach tracesink in trace " + id + " as kigumi's")
 	}
 	var own []otlpLine
 	get("/logs?service=workflows", &own)
 	if len(own) == 0 {
-		failures = append(failures, "otlp: no line of the workflows plugin reached tracesink as its service")
+		failed("otlp: no line of the workflows plugin reached tracesink as its service")
 	}
 	if slices.ContainsFunc(own, func(l otlpLine) bool { return l.Attrs["plugin"] != "" }) {
-		failures = append(failures, "otlp: a plugin's own line keeps the plugin field; its service names it")
+		failed("otlp: a plugin's own line keeps the plugin field; its service names it")
 	}
 	var sent struct {
 		Sends int      `json:"sends"`
@@ -2287,7 +2312,7 @@ func otlpExport(rid, id string) {
 	}
 	for _, want := range []string{"kigumi_http_requests_total", "kigumi_plugin_up", "tracing_spans_exported_total"} {
 		if !slices.ContainsFunc(sent.Names, func(n string) bool { return n == want || n == strings.TrimSuffix(want, "_total") }) {
-			failures = append(failures, fmt.Sprintf("otlp: %d metrics sends, the latest without %s", sent.Sends, want))
+			failed(fmt.Sprintf("otlp: %d metrics sends, the latest without %s", sent.Sends, want))
 		}
 	}
 }
@@ -2301,17 +2326,17 @@ func logFiles() {
 	} {
 		b, err := os.ReadFile(file)
 		if err != nil {
-			failures = append(failures, "log file: "+err.Error())
+			failed("log file: " + err.Error())
 			continue
 		}
 		for _, w := range want {
 			if !strings.Contains(string(b), w) {
-				failures = append(failures, file+": no "+w)
+				failed(file + ": no " + w)
 			}
 		}
 	}
 	if b, _ := os.ReadFile("../data/logs/kigumi.log"); strings.Contains(string(b), `"msg":"access"`) {
-		failures = append(failures, "access lines in the log file, not only the access log")
+		failed("access lines in the log file, not only the access log")
 	}
 }
 
@@ -2320,13 +2345,13 @@ func logFiles() {
 func scrape() string {
 	r, err := http.Get(metricsBase + "/metrics")
 	if err != nil {
-		failures = append(failures, "metrics: "+err.Error())
+		failed("metrics: " + err.Error())
 		return ""
 	}
 	defer r.Body.Close()
 	b, _ := io.ReadAll(r.Body)
 	if r.StatusCode != http.StatusOK {
-		failures = append(failures, fmt.Sprintf("metrics: %d", r.StatusCode))
+		failed(fmt.Sprintf("metrics: %d", r.StatusCode))
 	}
 	return string(b)
 }
@@ -2356,7 +2381,7 @@ func metrics(anon *user) {
 		`tracing_spans_exported_total{plugin="workflows"} `,
 	} {
 		if !strings.Contains(text, want) {
-			failures = append(failures, "metrics: no "+want)
+			failed("metrics: no " + want)
 		}
 	}
 	// Calls a plugin made, to core and to Dagu.
@@ -2378,15 +2403,15 @@ func metrics(anon *user) {
 		`(?m)^docs_index\{plugin="docs",what="docs"\} [1-9]`,
 	} {
 		if !regexp.MustCompile(want).MatchString(text) {
-			failures = append(failures, "metrics: nothing matches "+want)
+			failed("metrics: nothing matches " + want)
 		}
 	}
 	// What kigumi's alerts and dashboard read is there, with the labels
 	// they match on.
-	failures = append(failures, monitoringReads(text)...)
+	failed(monitoringReads(text)...)
 	// Every plugin serves only its own names and the shared families.
 	if m := regexp.MustCompile(`(?m)^kigumi_plugin_scrape_dropped_total\{plugin="[^"]+",reason="(foreign|reserved)"\} [1-9].*$`).FindString(text); m != "" {
-		failures = append(failures, "metrics: a plugin serves names not its own: "+m)
+		failed("metrics: a plugin serves names not its own: " + m)
 	}
 }
 
@@ -2465,7 +2490,7 @@ func monitoringReads(text string) []string {
 		}
 		ss, ok := series[r.Metric]
 		if !ok {
-			failures = append(failures, fmt.Sprintf("monitoring: %s reads %s, which the demo does not serve", r.Where[0], r.Metric))
+			failed(fmt.Sprintf("monitoring: %s reads %s, which the demo does not serve", r.Where[0], r.Metric))
 			continue
 		}
 		for _, l := range r.Labels {
@@ -2473,7 +2498,7 @@ func monitoringReads(text string) []string {
 				continue // Prometheus adds them when it scrapes
 			}
 			if !slices.ContainsFunc(ss, func(set string) bool { return strings.Contains(set, "{"+l+"=") || strings.Contains(set, ","+l+"=") }) {
-				failures = append(failures, fmt.Sprintf("monitoring: %s matches %s on %s, which none of its series has", r.Where[0], r.Metric, l))
+				failed(fmt.Sprintf("monitoring: %s matches %s on %s, which none of its series has", r.Where[0], r.Metric, l))
 			}
 		}
 	}
@@ -2533,9 +2558,9 @@ func browserTelemetry(alice, bob, guest, anon *user) {
 	}
 	switch {
 	case len(got) == 0:
-		failures = append(failures, "browser telemetry: the page's span did not reach tracesink")
+		failed("browser telemetry: the page's span did not reach tracesink")
 	case got[0].Service != "kigumi-browser" || got[0].Attrs["url.full"] != base+"/catalog/":
-		failures = append(failures, fmt.Sprintf("browser telemetry: span as %q with url.full %q, want kigumi-browser and no query", got[0].Service, got[0].Attrs["url.full"]))
+		failed(fmt.Sprintf("browser telemetry: span as %q with url.full %q, want kigumi-browser and no query", got[0].Service, got[0].Attrs["url.full"]))
 	}
 	var lines []otlpLine
 	for range 20 {
@@ -2546,15 +2571,15 @@ func browserTelemetry(alice, bob, guest, anon *user) {
 	}
 	switch {
 	case len(lines) == 0:
-		failures = append(failures, "browser telemetry: the page's error did not reach tracesink in its trace")
+		failed("browser telemetry: the page's error did not reach tracesink in its trace")
 	case strings.Contains(lines[0].Body, "smoke-secret") || lines[0].Attrs["enduser.id"] != "":
-		failures = append(failures, "browser telemetry: what may not leave the browser reached tracesink: "+lines[0].Body)
+		failed("browser telemetry: what may not leave the browser reached tracesink: " + lines[0].Body)
 	}
 	b := scrape()
 	for _, want := range []string{`kigumi_browser_page_loads_total{plugin="catalog"} `, `kigumi_browser_errors_total{kind="error",plugin="catalog"} `,
 		`kigumi_browser_web_vital_seconds_count{plugin="catalog",vital="LCP"} `} {
 		if !strings.Contains(b, "\n"+want) || strings.Contains(b, "\n"+want+"0\n") {
-			failures = append(failures, "browser telemetry: no "+strings.TrimSpace(want)+" above 0")
+			failed("browser telemetry: no " + strings.TrimSpace(want) + " above 0")
 		}
 	}
 
@@ -2572,7 +2597,7 @@ func browserTelemetry(alice, bob, guest, anon *user) {
 		time.Sleep(time.Second)
 	}
 	if len(call) == 0 || call[0].TraceID != pageTrace {
-		failures = append(failures, "browser telemetry: core did not continue the page's trace "+pageTrace)
+		failed("browser telemetry: core did not continue the page's trace " + pageTrace)
 	}
 
 	anon.headers = page
@@ -2595,7 +2620,7 @@ func browserTelemetry(alice, bob, guest, anon *user) {
 		}
 	}
 	if !limited {
-		failures = append(failures, "browser telemetry: bob's page was never limited")
+		failed("browser telemetry: bob's page was never limited")
 	}
 }
 

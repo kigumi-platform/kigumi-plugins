@@ -257,6 +257,9 @@ type server struct {
 	core      string
 	coreToken string
 	client    *http.Client
+	daguDown  atomic.Bool // the last call to Dagu failed (observeDagu)
+	// daguFailed is when and how it failed, nil while it answers.
+	daguFailed atomic.Pointer[daguFailure]
 	// authz asks permission.v1 through core; Core is set with core.
 	authz authz.Client
 	// catalog lists entities through core; Core is set with core.
@@ -300,7 +303,7 @@ func newServer(token string) *server {
 	s := &server{name: defaultPluginName, token: sha256.Sum256([]byte(token)), coreToken: token, client: &http.Client{Timeout: daguTimeout, Transport: logs.Transport(nil)}, started: time.Now(), now: time.Now,
 		live: newLive(), statusKick: make(chan struct{}, 1), watchKick: make(chan struct{}, 1), suspended: map[string]bool{}}
 	s.health.ReadyWhen(health.Configured) // serves with Dagu away, saying so
-	s.health.SetConfigured(false) // first in the list, as in every plugin
+	s.health.SetConfigured(false)         // first in the list, as in every plugin
 	s.health.SetStatus("DaguReachable", health.Unknown, "NotAskedYet", "Dagu has not been called yet")
 	s.authz.Token = token
 	s.catalog = catalog.Client{Token: token, HTTP: s.client}
@@ -389,6 +392,23 @@ func (s *server) handleHealth(w http.ResponseWriter, r *http.Request) {
 // code, or the error when there was none. Dagu away is for admins: the
 // plugin still serves, and says so on each Workflow (its Ready).
 func (s *server) observeDagu(ctx context.Context, code int, err error) {
+	if ctx.Err() == nil {
+		// Reached or not, as the Workflows' Ready says: when that changes,
+		// they are reported at once, not at the next round.
+		down := err != nil || code == http.StatusUnauthorized || code == http.StatusForbidden || code >= 500
+		if down {
+			why := err
+			if why == nil {
+				why = fmt.Errorf("Dagu answered HTTP %d", code)
+			}
+			s.daguFailed.Store(&daguFailure{at: s.now(), err: why})
+		} else {
+			s.daguFailed.Store(nil)
+		}
+		if s.daguDown.Swap(down) != down {
+			s.kickStatus(ctx)
+		}
+	}
 	switch {
 	case ctx.Err() != nil:
 		// The caller gave up: nothing learned about Dagu.
@@ -401,6 +421,12 @@ func (s *server) observeDagu(ctx context.Context, code int, err error) {
 	default:
 		s.health.Set("DaguReachable", true, "Answered", "")
 	}
+}
+
+// daguFailure is the latest call to Dagu that failed.
+type daguFailure struct {
+	at  time.Time
+	err error
 }
 
 // labelsSchema is the schema of a set of Dagu run labels, described by desc.

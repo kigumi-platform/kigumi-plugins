@@ -35,7 +35,8 @@ const (
 	// pauseStale is how long a pause without until may last before its
 	// status warns that it has no end.
 	pauseStale = 7 * 24 * time.Hour
-	// resumeEvery is how often pauses past their until are resumed;
+	// resumeEvery is how often pauses past their until are looked for, on
+	// top of each one's own until, for one Dagu could not resume then;
 	// resumeOverdue how late one may be before its status warns.
 	resumeEvery   = 30 * time.Second
 	resumeOverdue = 2 * time.Minute
@@ -64,10 +65,12 @@ type pauses struct {
 
 	mu sync.Mutex
 	m  map[string]pauseRecord
+	// kept tells resumePauses of a pause kept, whose until may come first.
+	kept chan struct{}
 }
 
 func openPauses(dir string) (*pauses, error) {
-	p := &pauses{path: filepath.Join(dir, pausesFileName), m: map[string]pauseRecord{}}
+	p := &pauses{path: filepath.Join(dir, pausesFileName), m: map[string]pauseRecord{}, kept: make(chan struct{}, 1)}
 	b, err := os.ReadFile(p.path)
 	switch {
 	case errors.Is(err, os.ErrNotExist):
@@ -109,7 +112,35 @@ func (p *pauses) set(dag string, r pauseRecord) error {
 		}
 		return err
 	}
+	select {
+	case p.kept <- struct{}{}:
+	default:
+	}
 	return nil
+}
+
+// next is the earliest until of the pauses after now, if any.
+func (p *pauses) next(now time.Time) (time.Time, bool) {
+	if p == nil {
+		return time.Time{}, false
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	var at time.Time
+	for _, r := range p.m {
+		if r.Until != nil && r.Until.After(now) && (at.IsZero() || r.Until.Before(at)) {
+			at = *r.Until
+		}
+	}
+	return at, !at.IsZero()
+}
+
+// keptSignal is p.kept, nil (never ready) for a nil pauses.
+func (p *pauses) keptSignal() <-chan struct{} {
+	if p == nil {
+		return nil
+	}
+	return p.kept
 }
 
 // forget drops dag's pause; answers whether there was one. A nil pauses
@@ -202,15 +233,23 @@ func (q *pauseRequest) check(now time.Time) error {
 	return nil
 }
 
-// resumePauses resumes, every resumeEvery until ctx ends, each schedule
-// paused through kigumi whose until has passed.
+// resumePauses resumes, until ctx ends, each schedule paused through
+// kigumi when its until comes, and every resumeEvery those Dagu could not
+// resume then. A pause kept meanwhile has it look again at what comes
+// first.
 func (s *server) resumePauses(ctx context.Context) {
 	for {
 		s.resumeDue(ctx)
+		wait := resumeEvery
+		// One already due was not resumed: it waits for the next round.
+		if at, ok := s.pauses.next(s.now()); ok {
+			wait = min(wait, at.Sub(s.now()))
+		}
 		select {
 		case <-ctx.Done():
 			return
-		case <-time.After(resumeEvery):
+		case <-s.pauses.keptSignal():
+		case <-time.After(wait):
 		}
 	}
 }

@@ -1437,3 +1437,44 @@ func TestDaguReachable(t *testing.T) {
 		t.Errorf("cancelled call changed it: %+v", c)
 	}
 }
+
+// TestDaguReachableKicks: Dagu going away or coming back, as any call
+// sees it, has the Workflows' status reported at once; a call that finds
+// it as it was does not.
+func TestDaguReachableKicks(t *testing.T) {
+	wd := newWorld(t)
+	ctx := context.Background()
+	kicked := func() bool {
+		select {
+		case <-wd.s.statusKick:
+			return true
+		default:
+			return false
+		}
+	}
+	for _, step := range []struct {
+		name string
+		code int
+		err  error
+		kick bool
+	}{
+		{"answered, as assumed", 200, nil, false},
+		{"gone", 0, errors.New("dial tcp: connection refused"), true},
+		{"still gone", 0, errors.New("timeout"), false},
+		{"failing, still down", 502, nil, false},
+		{"back", 404, nil, true},
+		{"refused", 401, nil, true},
+		{"back again", 200, nil, true},
+	} {
+		wd.s.observeDagu(ctx, step.code, step.err)
+		if got := kicked(); got != step.kick {
+			t.Errorf("%s: kicked %v, want %v", step.name, got, step.kick)
+		}
+	}
+	gone, cancel := context.WithCancel(ctx)
+	cancel()
+	wd.s.observeDagu(gone, 0, context.Canceled)
+	if kicked() || wd.s.daguDown.Load() {
+		t.Error("a caller that gave up changed what is known of Dagu")
+	}
+}

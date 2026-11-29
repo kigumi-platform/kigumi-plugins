@@ -145,6 +145,10 @@ CATALOG_GIT_URL="file://$(pwd)/data/git-catalog"
 export CATALOG_GIT_URL
 # warn logs plugins' answers that break their contracts; make smoke sets enforce.
 export KIGUMI_CONTRACT_CHECK="${KIGUMI_CONTRACT_CHECK:-warn}"
+# Core, and the plugins it runs, send their spans every second, not the
+# SDK's five, so a trace is in the collector by the time you look (OTel's
+# batch span processor setting).
+export OTEL_BSP_SCHEDULE_DELAY="${OTEL_BSP_SCHEDULE_DELAY:-1000}"
 
 "$kigumi" validate --strict -c kigumi.yml # every plugin checked, as in CI
 
