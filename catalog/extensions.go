@@ -60,6 +60,10 @@ type extension struct {
 	// Presence says the plugin answers whether the extension has anything
 	// for an entity (see presence.go).
 	Presence bool `json:"presence"`
+	// Unavailable is an extension of a plugin that is down, from the last
+	// list it gave: its place says so rather than vanishing, so a tab a
+	// user knows, or a link to it, does not quietly go.
+	Unavailable bool `json:"-"`
 }
 
 // matches reports whether the extension applies to e.
@@ -126,7 +130,11 @@ func (s *server) extensionsFor(ctx context.Context, identity string, e *Entity) 
 	lists := make([][]extension, len(providers))
 	var wg sync.WaitGroup
 	for i, p := range providers {
-		if p.Mount == "" || p.Status != "ready" && p.Status != "degraded" {
+		if p.Mount == "" {
+			continue
+		}
+		if p.Status != "ready" && p.Status != "degraded" {
+			lists[i] = s.lastExtensions(p)
 			continue
 		}
 		wg.Add(1)
@@ -220,6 +228,20 @@ func (s *server) providerExtensions(ctx context.Context, p extensionProvider) []
 	out := slices.Clone(c.items)
 	for i := range out {
 		out[i].Mount, out[i].Isolation = p.Mount, isolationOf(p.Isolation, out[i].Kit)
+	}
+	return out
+}
+
+// lastExtensions returns the extensions p last listed, marked unavailable,
+// without asking it, as p is down; none when it never listed any since the
+// catalog started, as no tab is made up.
+func (s *server) lastExtensions(p extensionProvider) []extension {
+	c := s.extensions.entry(p.Name)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	out := slices.Clone(c.items)
+	for i := range out {
+		out[i].Mount, out[i].Isolation, out[i].Unavailable = p.Mount, isolationOf(p.Isolation, out[i].Kit), true
 	}
 	return out
 }

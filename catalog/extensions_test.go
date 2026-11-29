@@ -530,3 +530,51 @@ func TestExtensionPresence(t *testing.T) {
 		}
 	})
 }
+
+// A plugin that is down keeps the tabs and cards it last listed, each
+// saying it is not available, so a tab a user knows, or a link to it, does
+// not quietly go; it is not asked. One the catalog never heard list any
+// gets none.
+func TestExtensionProviderDown(t *testing.T) {
+	s, c := extServer(t)
+	down := func(status string) {
+		c.set(func(c *extCore) { c.providers[1]["status"] = status })
+	}
+	page := func(path string) string {
+		rec := get(s, path, "X-Kigumi-Identity", "u")
+		if rec.Code != 200 {
+			t.Fatalf("%s: %d", path, rec.Code)
+		}
+		return rec.Body.String()
+	}
+	calls := func() int {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		return c.calls["docs"]
+	}
+
+	down("unhealthy")
+	if b := page("/catalog/api/ext/bank-api"); strings.Contains(b, "Definition") {
+		t.Error("a tab made up before the plugin listed any")
+	}
+	down("ready")
+	page("/catalog/api/ext/bank-api")
+	down("unhealthy")
+	before := calls()
+	if b := page("/catalog/api/ext/bank-api"); !strings.Contains(b, `<a href="/catalog/api/ext/bank-api/-/docs/definition">Definition</a>`) {
+		t.Error("the tab went with the plugin")
+	}
+	b := page("/catalog/api/ext/bank-api/-/docs/definition")
+	if !strings.Contains(b, `<div class="k-banner k-tone-warning" role="status">Definition is not available right now.`) || strings.Contains(b, `data-plugin="docs"`) {
+		t.Errorf("tab page: %s", b)
+	}
+	if n := calls(); n != before {
+		t.Errorf("asked a plugin that is down: %d calls", n-before)
+	}
+
+	// Taken out of kigumi.yml, core lists it no more: its tabs go.
+	c.set(func(c *extCore) { c.providers = c.providers[:1] })
+	if b := page("/catalog/api/ext/bank-api"); strings.Contains(b, "Definition") {
+		t.Error("the tab of a plugin no longer installed stayed")
+	}
+}

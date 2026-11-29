@@ -37,4 +37,4 @@
 {{end}}
 {{end}}
 {{/* ext is the place of an extension; web/extensions.js mounts it. */}}
-{{define "ext"}}<div class="ext" data-k-ext data-plugin="{{.Plugin}}" data-title="{{.Title}}" data-module="{{.ModuleURL}}" data-element="{{.Tag}}" data-base="{{.BasePath}}" data-api="{{.APIBase}}" data-isolation="{{.Isolation}}" data-placement="{{.Placement}}"></div>{{end}}
+{{define "ext"}}{{if .Unavailable}}<div class="ext"><div class="k-banner k-tone-warning" role="status">{{.Title}} is not available right now. Try again in a moment. If it keeps happening, contact your admins.</div></div>{{else}}<div class="ext" data-k-ext data-plugin="{{.Plugin}}" data-title="{{.Title}}" data-module="{{.ModuleURL}}" data-element="{{.Tag}}" data-base="{{.BasePath}}" data-api="{{.APIBase}}" data-isolation="{{.Isolation}}" data-placement="{{.Placement}}"></div>{{end}}{{end}}
