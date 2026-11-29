@@ -401,13 +401,16 @@ span.avatar { box-sizing: border-box; padding-top: .1rem; }
 
 .frame { display: grid; min-width: 0; grid-template-columns: var(--side) minmax(0, 1fr); transition: grid-template-columns 0.18s ease; }
 nav { position: sticky; top: var(--bar); align-self: start; height: calc(100dvh - var(--bar)); overflow-y: auto;
-  display: grid; align-content: start; gap: 1px; padding: 0.85rem 0.6rem; border-right: 1px solid var(--k-line); }
+  display: flex; flex-direction: column; gap: 1px; padding: 0.85rem 0.6rem; border-right: 1px solid var(--k-line); }
 nav a { display: flex; align-items: center; gap: 0.65rem; padding: 0.4rem 0.6rem; border-radius: max(0px, var(--k-radius, 8px) - 2px);
   color: var(--k-muted); font-size: 0.875rem; font-weight: 500; }
 nav a:hover { color: var(--k-fg); background: var(--k-soft); }
 nav a[aria-current="page"] { color: var(--k-fg); background: var(--k-soft); }
 nav a[aria-current="page"] .icon, nav a[aria-current="page"] .letter { color: var(--k-primary); }
 nav a span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Core's version, at the foot of the sidebar, for who core tells it. */
+nav .ver { margin: auto 0 0; padding: 0.75rem 0.6rem 0; font-size: 0.75rem; color: var(--k-muted);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .letter { display: grid; place-items: center; width: 1.1rem; height: 1.1rem; flex: none; border-radius: 4px;
   font-size: 0.65rem; font-weight: 700; border: 1.5px solid currentColor; }
 .scrim { display: none; }
@@ -419,7 +422,7 @@ nav a span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: 
 @media (min-width: 768px) {
   nav { overflow-x: hidden; }
   nav a span:last-child { transition: opacity 0.15s ease; }
-  .rail nav a span:last-child { opacity: 0; }
+  .rail nav a span:last-child, .rail nav .ver { opacity: 0; }
 }
 main { width: 100%; max-width: var(--max); margin: 0 auto; padding: 2rem 2.5rem 4rem; outline: none; min-width: 0; }
 /* main takes focus from the skip link, or a click on the page, never from
@@ -1127,6 +1130,7 @@ class KigumiShell extends HTMLElement {
       r.user = h("div", { class: "user" });
       r.head = h("div", { class: "hitems" });
       r.nav = h("nav", { id: "nav", part: "nav", "aria-label": "Main" });
+      r.ver = h("p", { class: "ver", hidden: true });
       r.nav.addEventListener("click", (e) => { if (e.target.closest("a")) this.#drawer(false); });
       r.banner = h("div", { class: "banner", role: "alert", hidden: true });
       r.main.append(r.banner, h("slot"));
@@ -1145,6 +1149,7 @@ class KigumiShell extends HTMLElement {
       this.#shown.me = meJSON;
       this.#renderUser(me);
       this.#renderHeader(me);
+      this.#renderVersion(me);
     }
     const navJSON = JSON.stringify(items);
     if (navJSON !== this.#shown.nav) {
@@ -1216,8 +1221,19 @@ class KigumiShell extends HTMLElement {
     const current = currentItem(items, location.pathname);
     this.#root.nav.replaceChildren(...items.map((item) =>
       h("a", { href: item.path, "aria-current": item === current ? "page" : null },
-        navIcon(item), h("span", {}, String(item.label ?? item.path)))));
+        navIcon(item), h("span", {}, String(item.label ?? item.path)))), this.#root.ver);
     this.#syncRail();
+  }
+
+  // Shows core's version at the foot of the sidebar when /_kigumi/me tells
+  // it: to signed-in users who are not guests, unless server.hideVersion.
+  #renderVersion(me) {
+    const ver = this.#root.ver;
+    if (!ver) return;
+    const v = typeof me?.version === "string" ? me.version : "";
+    ver.textContent = v ? "kigumi " + v : "";
+    ver.title = ver.textContent;
+    ver.hidden = !v;
   }
 
   // Collapses the sidebar to a rail of icons, or expands it, and remembers it.

@@ -209,6 +209,10 @@
       $("summary").replaceChildren(down.length
         ? badge(down.length + " of " + items.length + " plugins need attention", "warning")
         : badge("All " + items.length + " plugins ready", "ok"));
+      // Core's version, which admins see even with server.hideVersion.
+      if (typeof body?.version === "string" && body.version) {
+        $("summary").append(" ", el("span", { class: "k-muted k-meta", id: "core-version" }, "kigumi " + body.version));
+      }
       status.hidden = true;
       $("page").hidden = false;
       $("refresh").hidden = false;

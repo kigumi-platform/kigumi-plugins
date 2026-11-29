@@ -66,6 +66,7 @@ func main() {
 	entityStatus(alice)
 	selfHealing(alice, bob)
 	restartPlugin(alice, bob)
+	coreVersion(alice, bob, guest, anon)
 	liveWorkflows(alice)
 	runGate(alice, bob)
 	pluginMetrics()
@@ -844,6 +845,31 @@ func restartPlugin(alice, bob *user) {
 			return
 		}
 		time.Sleep(200 * time.Millisecond)
+	}
+}
+
+// coreVersion checks who core tells its version: signed-in users, for the
+// shell's sidebar, and admins on the Status page; never guests or anyone
+// not signed in.
+func coreVersion(alice, bob, guest, anon *user) {
+	var me struct {
+		Version *string `json:"version"`
+	}
+	var status struct{ Version string }
+	if !alice.getJSON("/_kigumi/status", &status) || status.Version == "" {
+		fail(alice, http.MethodGet, "/_kigumi/status", "no version")
+	}
+	for _, u := range []*user{alice, bob} {
+		me.Version = nil
+		if u.getJSON("/_kigumi/me", &me) && (me.Version == nil || *me.Version != status.Version) {
+			fail(u, http.MethodGet, "/_kigumi/me", fmt.Sprintf("version %v, want %q", me.Version, status.Version))
+		}
+	}
+	for _, u := range []*user{guest, anon} {
+		me.Version = nil
+		if u.getJSON("/_kigumi/me", &me) && me.Version != nil {
+			fail(u, http.MethodGet, "/_kigumi/me", "told the version "+*me.Version)
+		}
 	}
 }
 

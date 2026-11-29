@@ -5,6 +5,7 @@ The look and feel of [kigumi](https://kigumi.sadman.xyz/kigumi): one top bar, si
 ## Features
 
 - **Consistent UI** for every plugin page: navigation, user menu, light and dark themes.
+- **Version at the foot of the sidebar:** signed-in users see which kigumi they are on, for when they ask for help; guests and anyone not signed in never do, and core's `server.hideVersion` keeps it from users altogether. Admins also see it on the Status page.
 - **Your branding:** name, colours, logo and favicon. Text colours and the dark theme are worked out for you, with accessible contrast.
 - **Home page** at `/` with every tool the user may open.
 - **Sign-in page** that lists every way to sign in.
