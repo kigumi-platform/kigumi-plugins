@@ -17,6 +17,7 @@
 #
 #   Sign in with Dex         carol@example.com / carolpass  (group dev)
 #   Username and password    alice / alicepass (admins), bob / bobpass1 (dev)
+#   Status page              everyone (policies/status.yaml); restarting, admins only
 #   Continue as guest        kigumi's own docs and APIs (policies/guests.yaml)
 #   API tokens               user menu > API tokens; curl -H "Authorization: Bearer kgm_..."
 #   Dagu (127.0.0.1:8090)    admin / adminpass

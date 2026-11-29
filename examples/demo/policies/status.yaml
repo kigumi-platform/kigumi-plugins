@@ -1,0 +1,16 @@
+# Everyone sees the Status page (user menu, help): whether each tool is up,
+# and why not. core.status.read only reads; restarting a plugin stays with
+# core.plugins.restart, which only the admins (alice) hold. Guests do not
+# get it: guests.yaml denies them everything but kigumi's docs.
+apiVersion: rbac.kigumi/v1
+kind: Role
+metadata: {name: status-viewer}
+spec:
+  permissions: [core.status.read]
+---
+apiVersion: rbac.kigumi/v1
+kind: RoleBinding
+metadata: {name: everyone-sees-status}
+spec:
+  role: status-viewer
+  subjects: ["*"]

@@ -277,10 +277,10 @@ func apiTokens(alice, bob, guest *user) {
 		}
 		return strings.Join(out, ",")
 	}
-	if want := "account:/notifications/,account:/tokens/,account:/tokens/accounts"; menu(bob) != want {
+	if want := "account:/notifications/,account:/tokens/,account:/tokens/accounts,help:/home/status"; menu(bob) != want {
 		fail(bob, http.MethodGet, "/_kigumi/me", "menu "+menu(bob)+", want "+want)
 	}
-	if want := "account:/notifications/,account:/tokens/,account:/tokens/accounts,admin:/notifications/admin/deliveries,admin:/tokens/all,admin:/home/status,admin:/home/events"; menu(alice) != want {
+	if want := "account:/notifications/,account:/tokens/,account:/tokens/accounts,admin:/notifications/admin/deliveries,admin:/tokens/all,admin:/home/events,help:/home/status"; menu(alice) != want {
 		fail(alice, http.MethodGet, "/_kigumi/me", "menu "+menu(alice)+", want "+want)
 	}
 	// The event hub: alice, an admin, sees every event type and who
@@ -895,10 +895,14 @@ const chaosVictim = "diagram-d2"
 // its supervisor restarts, and a hang (SIGSTOP), which core's liveness
 // check sees after three polls and ends, so the supervisor restarts it
 // too. Each time the plugin comes back ready, with the restart counted.
-// alice holds core.status.read; bob does not.
+// Everyone holds core.status.read (policies/status.yaml); only alice may
+// restart, so bob sees the status without the offer.
 func selfHealing(alice, bob *user) {
 	victim := chaosVictim
-	bob.get("/_kigumi/status", http.StatusForbidden)
+	var bobs struct{ Restart bool }
+	if !bob.getJSON("/_kigumi/status", &bobs) || bobs.Restart {
+		fail(bob, http.MethodGet, "/_kigumi/status", fmt.Sprintf("restart offered %v", bobs.Restart))
+	}
 	before, ok := statusOf(alice, victim)
 	if !ok || before.Status != "ready" || before.Breaker.State != "closed" {
 		fail(alice, http.MethodGet, "/_kigumi/status", fmt.Sprintf("%s: %+v before", victim, before))

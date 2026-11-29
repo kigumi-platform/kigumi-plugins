@@ -40,7 +40,8 @@ func (s *server) renderEvents(w http.ResponseWriter, r *http.Request) {
 }
 
 // renderStatus serves the status page at <mount>/status, for users with
-// core.status.read, whom the user menu links it for: every plugin's
+// core.status.read, an admin's or anyone's it is granted to, whom the user
+// menu links it for (under help): every plugin's
 // status, conditions, restarts and circuit breaker from core's
 // /_kigumi/status, which checks the permission again.
 func (s *server) renderStatus(w http.ResponseWriter, r *http.Request) {

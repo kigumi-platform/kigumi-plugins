@@ -307,7 +307,7 @@ func TestStatusPage(t *testing.T) {
 		t.Error("status page uses innerHTML")
 	}
 	menu := s.manifest()["ui"].(map[string]any)["menu"].([]map[string]any)
-	if menu[0]["path"] != "/status" || menu[0]["permission"] != "core.status.read" || menu[0]["section"] != "admin" {
+	if menu[0]["path"] != "/status" || menu[0]["permission"] != "core.status.read" || menu[0]["section"] != "help" {
 		t.Errorf("menu %v", menu)
 	}
 }
