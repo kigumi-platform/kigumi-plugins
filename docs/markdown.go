@@ -67,6 +67,12 @@ type linker interface {
 	resolve(target string) (href string, ok bool)
 }
 
+// outsider is a linker that knows where links that leave the source go:
+// the doc: link of a target, by its path relative to the site's root.
+type outsider interface {
+	outside(target string) (xref string, ok bool)
+}
+
 // imageSizer is a linker that knows the size of images that have none of
 // their own.
 type imageSizer interface {
@@ -271,6 +277,15 @@ func resolveRel(out *rendered, dest, file string, lk linker) (string, bool) {
 		target = path.Join(path.Dir(file), unescaped)
 	}
 	if target == ".." || strings.HasPrefix(target, "../") {
+		if o, ok := lk.(outsider); ok {
+			if x, ok := o.outside(target); ok {
+				if frag != "" {
+					x += "#" + frag
+				}
+				out.xrefs = append(out.xrefs, x)
+				return xrefScheme + strconv.Itoa(len(out.xrefs)-1), true
+			}
+		}
 		out.broken = append(out.broken, dest)
 		return "", false
 	}

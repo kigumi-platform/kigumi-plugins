@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -157,7 +158,7 @@ func TestImageSize(t *testing.T) {
 		tree = append(tree, treeFile{p, size})
 	}
 	reads := map[string]int{}
-	st, err := buildSite(t.Context(), "/docs/default/x/", "r1", tree, nil, func(_ context.Context, p string) ([]byte, error) {
+	st, err := buildSite(t.Context(), "/docs/default/x/", "r1", tree, nil, nil, func(_ context.Context, p string) ([]byte, error) {
 		reads[p]++
 		return []byte(files[p]), nil
 	})
@@ -174,5 +175,59 @@ func TestImageSize(t *testing.T) {
 	)
 	if reads["flow.svg"] != 1 || reads["big.svg"] != 0 || reads["logo.png"] != 0 {
 		t.Errorf("reads = %v", reads)
+	}
+}
+
+// A link that leaves the source goes to the sibling whose path it is under,
+// as a doc: link, the longest path first; one under no sibling, or that
+// only leaves the site for elsewhere in the source, leads nowhere.
+func TestSiblingLinks(t *testing.T) {
+	e := &entity{Spec: map[string]any{"siblings": []any{
+		map[string]any{"path": "../kigumi/", "doc": "kigumi-system/kigumi"},
+		map[string]any{"path": "../kigumi/spec", "doc": "documentation:kigumi-system/Spec"},
+		map[string]any{"path": "..", "doc": "parent"},
+		map[string]any{"path": "inside", "doc": "x"},         // not outside the source
+		map[string]any{"path": "../y", "doc": "component:y"}, // not a Documentation
+		map[string]any{"path": "../z", "doc": "Bad Name"},    // not a ref
+	}}}
+	sibs := siblingsOf(e)
+	if got := fmt.Sprint(sibs); got != "[{../kigumi/spec kigumi-system/spec} {../kigumi kigumi-system/kigumi} {.. default/parent}]" {
+		t.Fatalf("siblings %s", got)
+	}
+	files := map[string]string{
+		"plugin/docs/guide.md": "[a](../../../kigumi/docs/x.md#sel) [b](../../../kigumi/spec/s.yml) [c](../../../kigumite/x.md) [d](../../../README.md) [e](../../LICENSE)\n",
+		"README.md":            "[up](../notes.md) [same](plugin/docs/guide.md)\n",
+	}
+	var tree []treeFile
+	for p, c := range files {
+		tree = append(tree, treeFile{p, int64(len(c))})
+	}
+	st, err := buildSite(t.Context(), "/docs/default/x/", "r1", tree, sibs, nil, func(_ context.Context, p string) ([]byte, error) {
+		return []byte(files[p]), nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := st.pages["plugin/docs/guide.md"]
+	if got := fmt.Sprint(g.xrefs); got != "[doc:kigumi-system/kigumi/docs/x.md#sel doc:kigumi-system/spec/s.yml doc:default/parent/kigumite/x.md doc:default/parent/README.md]" {
+		t.Errorf("xrefs %s", got)
+	}
+	if got := fmt.Sprint(g.broken); got != "[../../LICENSE]" {
+		t.Errorf("broken %s", got)
+	}
+	r := st.pages["README.md"]
+	if got := fmt.Sprint(r.xrefs, r.broken); got != "[doc:default/parent/notes.md] []" {
+		t.Errorf("README: %s", got)
+	}
+
+	// Without siblings, they lead nowhere, as before.
+	st, err = buildSite(t.Context(), "/docs/default/x/", "r1", tree, nil, nil, func(_ context.Context, p string) ([]byte, error) {
+		return []byte(files[p]), nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := len(st.problems); n != 6 {
+		t.Errorf("without siblings, %d problems", n)
 	}
 }

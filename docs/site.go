@@ -41,6 +41,75 @@ type site struct {
 	problems []brokenLink     // links to nothing, by page
 	notes    []string         // what was left out, for the problems page
 	edit     *editurl.Pattern // where the source's files are edited; nil, nowhere
+	siblings []sibling        // where links that leave the source go, longest path first
+}
+
+// sibling is an entry of a Documentation's spec.siblings: links that leave
+// the source for path, or below it, go to the Documentation doc.
+type sibling struct {
+	path string // from the source's folder, cleaned: "..", "../payments-api"
+	doc  string // namespace/name
+}
+
+// siblingsOf reads e's spec.siblings, longest path first, leaving out an
+// entry that is not one (the catalog's schema refuses it first). A doc
+// without a namespace is in default, as refs are.
+func siblingsOf(e *entity) []sibling {
+	items, _ := e.Spec["siblings"].([]any)
+	var out []sibling
+	for _, it := range items {
+		m, _ := it.(map[string]any)
+		p, _ := m["path"].(string)
+		ref, _ := m["doc"].(string)
+		p = path.Clean(p)
+		if p != ".." && !strings.HasPrefix(p, "../") {
+			continue
+		}
+		if kind, rest, ok := strings.Cut(ref, ":"); ok {
+			if !strings.EqualFold(kind, "documentation") {
+				continue
+			}
+			ref = rest
+		}
+		ns, name, ok := strings.Cut(ref, "/")
+		if !ok {
+			ns, name = "default", ref
+		}
+		ns, name = strings.ToLower(ns), strings.ToLower(name)
+		if !nameRE.MatchString(ns) || !nameRE.MatchString(name) {
+			continue
+		}
+		out = append(out, sibling{p, ns + "/" + name})
+	}
+	slices.SortStableFunc(out, func(a, b sibling) int { return len(b.path) - len(a.path) })
+	return out
+}
+
+// siblingsKey tells sites built with different siblings apart.
+func siblingsKey(sibs []sibling) string {
+	var b strings.Builder
+	for _, s := range sibs {
+		b.WriteString(s.path + "\x00" + s.doc + "\x00")
+	}
+	return b.String()
+}
+
+// outside implements outsider: the doc: link of a target that leaves the
+// source, by its path relative to the site's root, through the sibling
+// whose path it is in.
+func (st *site) outside(target string) (string, bool) {
+	full := path.Join(strings.TrimSuffix(st.root, "/"), target)
+	if full != ".." && !strings.HasPrefix(full, "../") {
+		return "", false // in the source, but not the site's: not a sibling's
+	}
+	for _, sb := range st.siblings {
+		rest, ok := strings.CutPrefix(full, sb.path)
+		if !ok || rest != "" && !strings.HasPrefix(rest, "/") {
+			continue
+		}
+		return "doc:" + sb.doc + "/" + strings.TrimPrefix(rest, "/"), true
+	}
+	return "", false
 }
 
 // editPattern is the edit link pattern a source sent, or nil when it sent
@@ -201,8 +270,8 @@ type fetchFunc func(ctx context.Context, p string) ([]byte, error)
 
 // buildSite reads and renders the pages of a source's tree.
 // dg draws diagrams on the server; nil, none are (a site for search).
-func buildSite(ctx context.Context, base, revision string, tree []treeFile, dg *diagramSet, fetch fetchFunc) (*site, error) {
-	s := &site{revision: revision, base: base, pages: map[string]*page{}, byURL: map[string]*page{}, files: map[string]bool{}, folders: map[string]bool{"": true}}
+func buildSite(ctx context.Context, base, revision string, tree []treeFile, siblings []sibling, dg *diagramSet, fetch fetchFunc) (*site, error) {
+	s := &site{revision: revision, base: base, siblings: siblings, pages: map[string]*page{}, byURL: map[string]*page{}, files: map[string]bool{}, folders: map[string]bool{"": true}}
 	var conf *mkdocs
 	for _, f := range tree {
 		if f.Path == "mkdocs.yml" || f.Path == "mkdocs.yaml" {

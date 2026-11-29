@@ -38,6 +38,8 @@ var canonical = map[string]string{
 	"hasMember":     "memberOf",
 	"parentOf":      "childOf",
 	"documentedBy":  "documents",
+	"environmentOf": "inEnvironment",
+	"linkedFrom":    "linksTo",
 }
 
 type graphNode struct {

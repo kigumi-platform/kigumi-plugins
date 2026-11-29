@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	catalogspec "kigumi.sadman.xyz/kigumi/spec/catalog"
 	"math"
 	"strings"
 	"testing"
@@ -238,6 +239,17 @@ func TestGraphSkipsUnreadable(t *testing.T) {
 	for _, e := range g.Edges {
 		if e.from.Ref == "group:default/team-a" || e.to.Ref == "group:default/team-a" {
 			t.Errorf("edge to hidden node: %+v", e)
+		}
+	}
+}
+
+// Every relation pair the built-in kinds declare is drawn as one arrow:
+// canonical names one of the two as the forward way.
+func TestCanonicalCoversRelations(t *testing.T) {
+	for _, f := range catalogspec.RefFields {
+		fwd, inv := canonical[f.Inverse], canonical[f.Relation]
+		if fwd != f.Relation && inv != f.Inverse {
+			t.Errorf("%s.%s: neither %s nor %s is in canonical", f.Kind, f.Name, f.Relation, f.Inverse)
 		}
 	}
 }

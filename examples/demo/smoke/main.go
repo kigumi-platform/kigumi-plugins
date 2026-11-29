@@ -52,6 +52,7 @@ func main() {
 		browse(u, u == alice)
 		pickers(u, u == alice)
 	}
+	docLinks(alice)
 	startRun(bob)
 	discoverField(bob)
 	validationRules(alice)
@@ -782,6 +783,44 @@ func breakGlass(alice, bob *user) {
 	}
 	bob.postJSON(path, start(), http.StatusForbidden)
 	alice.postJSON(path, start(), http.StatusCreated)
+}
+
+// docLinks checks that every link of the demo's docs leads somewhere: the
+// docs plugin's LinksResolved, once it looked at every doc, which takes the
+// demo's docs-source-fs roots and patterns and its Documentation siblings
+// as they are, so a broken link in kigumi's or the plugins' docs fails here.
+func docLinks(alice *user) {
+	deadline := time.Now().Add(60 * time.Second)
+	for {
+		var out struct {
+			Items []struct {
+				Name       string
+				Conditions []struct{ Type, Status, Reason, Message string }
+			}
+		}
+		if !alice.getJSON("/_kigumi/status", &out) {
+			return
+		}
+		for _, p := range out.Items {
+			if p.Name != "docs" {
+				continue
+			}
+			for _, c := range p.Conditions {
+				if c.Type != "LinksResolved" {
+					continue
+				}
+				if c.Status != "True" {
+					fail(alice, http.MethodGet, "/_kigumi/status", "docs links: "+c.Message)
+				}
+				return
+			}
+		}
+		if time.Now().After(deadline) {
+			fail(alice, http.MethodGet, "/_kigumi/status", "docs never said whether its links lead somewhere")
+			return
+		}
+		time.Sleep(time.Second)
+	}
 }
 
 // pluginStatus is a plugin's line in core's /_kigumi/status.

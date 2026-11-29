@@ -25,6 +25,9 @@ spec:
   type: guide
   owner: admins
   source: fs:kigumi-plugins
+  siblings:                     # the plugins' docs link to kigumi's, checked out beside them
+    - path: ../kigumi
+      doc: kigumi-system/kigumi
 ---
 # On the Docs tab of the services it documents.
 apiVersion: kigumi/v1

@@ -315,7 +315,7 @@ type navView struct {
 
 func (s *server) showPage(w http.ResponseWriter, r *http.Request, v *view, identity string, d *doc, p *page, at string) {
 	st := d.site
-	pv := &pageView{Doc: s.head(r, identity, d), Problems: len(st.problems), ProblemsHref: st.base + "-/problems", SearchHref: st.base + "-/search"}
+	pv := &pageView{Doc: s.head(r, identity, d), Problems: s.problemCount(d), ProblemsHref: st.base + "-/problems", SearchHref: st.base + "-/search"}
 	pv.Nav = navViews(st, st.nav, at)
 	if p != nil {
 		pv.Title, pv.TOC = p.title, p.toc
@@ -382,7 +382,7 @@ func (s *server) showFile(w http.ResponseWriter, r *http.Request, v *view, ident
 	}
 	st := d.site
 	pv := &pageView{Doc: s.head(r, identity, d), Title: path.Base(rel), Code: template.HTML(highlight(lexerForFile(rel), string(c.body))), RawHref: st.href(rel) + "?raw",
-		Problems: len(st.problems), ProblemsHref: st.base + "-/problems", SearchHref: st.base + "-/search"}
+		Problems: s.problemCount(d), ProblemsHref: st.base + "-/problems", SearchHref: st.base + "-/search"}
 	pv.Nav = navViews(st, st.nav, rel)
 	if st.edit != nil {
 		pv.EditHref = st.edit.Expand(st.root+rel, nil)
@@ -496,6 +496,12 @@ func serveFile(w http.ResponseWriter, rel string, c *call) {
 	w.Write(c.body)
 }
 
+// problemCount is how many links of d lead nowhere: in its site, and to
+// other docs (crossBroken).
+func (s *server) problemCount(d *doc) int {
+	return len(d.site.problems) + len(s.index.crossBroken(d.entity.Metadata.Namespace+"/"+d.entity.Metadata.Name))
+}
+
 func (s *server) problemsPage(w http.ResponseWriter, v *view, d *doc) {
 	st := d.site
 	pv := &pageView{Title: "Problems", Nav: navViews(st, st.nav, "-/problems"), SearchHref: st.base + "-/search"}
@@ -509,6 +515,10 @@ func (s *server) problemsPage(w http.ResponseWriter, v *view, d *doc) {
 	var rows []row
 	for _, b := range st.problems {
 		rows = append(rows, row{link{b.Page.title, st.href(b.Page.url)}, b.Target})
+	}
+	// Links to other docs are judged against the index, once both are in it.
+	for _, l := range s.index.crossBroken(d.entity.Metadata.Namespace + "/" + d.entity.Metadata.Name) {
+		rows = append(rows, row{link{l.pageTitle, st.href(l.pageURL)}, l.xref})
 	}
 	slices.SortStableFunc(rows, func(a, b row) int { return strings.Compare(a.Page.Title, b.Page.Title) })
 	var buf bytes.Buffer
@@ -633,7 +643,7 @@ func (s *server) docSearchPage(w http.ResponseWriter, r *http.Request, v *view, 
 	st := d.site
 	q := strings.TrimSpace(r.URL.Query().Get("q"))
 	pv := &pageView{Doc: s.head(r, identity, d), Title: "Search", Nav: navViews(st, st.nav, "-/search"),
-		Problems: len(st.problems), ProblemsHref: st.base + "-/problems", SearchHref: st.base + "-/search"}
+		Problems: s.problemCount(d), ProblemsHref: st.base + "-/problems", SearchHref: st.base + "-/search"}
 	pv.Search = &searchView{}
 	if q != "" {
 		pv.Search = s.searchView(r.Context(), v.Prefix, q, []*entity{d.entity}, false)

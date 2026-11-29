@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/health"
 	"slices"
 	"strings"
 	"testing"
@@ -133,7 +135,7 @@ func searchSite(t *testing.T, files map[string]string) *searchIndex {
 	for p, c := range files {
 		tree = append(tree, treeFile{p, int64(len(c))})
 	}
-	st, err := buildSite(t.Context(), "/docs/default/x/", "r1", tree, nil, func(_ context.Context, p string) ([]byte, error) {
+	st, err := buildSite(t.Context(), "/docs/default/x/", "r1", tree, nil, nil, func(_ context.Context, p string) ([]byte, error) {
 		return []byte(files[p]), nil
 	})
 	if err != nil {
@@ -375,5 +377,63 @@ func TestSweepIncomplete(t *testing.T) {
 	wd.s.sweep(t.Context())
 	if wd.s.index.get("ops/receipts-design") != nil {
 		t.Errorf("a doc gone from the catalog is still indexed")
+	}
+}
+
+// LinksResolved says how many links of the indexed docs lead nowhere, the
+// docs with the most first; it is not part of readiness.
+func TestLinksResolved(t *testing.T) {
+	s := newServer(testToken)
+	s.health.SetConfigured(true)
+	cond := func() health.Condition {
+		c, _ := s.health.Get(linksResolved)
+		return c
+	}
+	s.setLinksResolved()
+	if c := cond(); c.Status != health.True || c.Reason != "AllResolved" {
+		t.Errorf("none: %+v", c)
+	}
+	for i, n := range []int{4, 41, 0, 1, 1, 1, 1} {
+		s.index.put(fmt.Sprintf("ns/d%d", i), &docIndex{broken: n})
+	}
+	s.setLinksResolved()
+	want := "49 links lead nowhere, in ns/d1 (41), ns/d0 (4), ns/d3 (1), ns/d4 (1), ns/d5 (1) and 1 more doc; each doc's Problems page lists them"
+	if c := cond(); c.Status != health.False || c.Reason != "BrokenLinks" || c.Message != want {
+		t.Errorf("broken: %+v", c)
+	}
+	if !s.health.Ready() {
+		t.Error("broken links made the plugin not ready")
+	}
+}
+
+// A doc: link to a path another indexed doc does not have leads nowhere,
+// once both are indexed; one to a doc not indexed is not judged.
+func TestCrossDocLinks(t *testing.T) {
+	s := newServer(testToken)
+	files := map[string]string{"guide.md": "[ok](doc:ns/core/docs/a.md#x) [gone](doc:ns/core/docs/old.md) [dir](doc:ns/core/docs) [whole](doc:ns/core) [elsewhere](doc:ns/other/x.md)\n"}
+	tree := []treeFile{{"guide.md", int64(len(files["guide.md"]))}}
+	st, err := buildSite(t.Context(), "/docs/ns/plugins/", "r1", tree, nil, nil, func(_ context.Context, p string) ([]byte, error) {
+		return []byte(files[p]), nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.index.put("ns/plugins", indexSite(st, "fs:p", `"r1"`))
+	if n := len(s.index.crossBroken("ns/plugins")); n != 0 {
+		t.Errorf("judged before the target is indexed: %d", n)
+	}
+	core, err := buildSite(t.Context(), "/docs/ns/core/", "r1", []treeFile{{"docs/a.md", 3}}, nil, nil, func(context.Context, string) ([]byte, error) {
+		return []byte("# A"), nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.index.put("ns/core", indexSite(core, "fs:c", `"r1"`))
+	got := s.index.crossBroken("ns/plugins")
+	if len(got) != 1 || got[0].xref != "doc:ns/core/docs/old.md" || got[0].pageTitle != "Guide" {
+		t.Errorf("crossBroken %+v", got)
+	}
+	if total, _ := s.index.brokenLinks(); total != 1 {
+		t.Errorf("brokenLinks %d", total)
 	}
 }

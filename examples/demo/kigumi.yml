@@ -272,6 +272,9 @@ plugins:
         - "**/*.yaml"
         - "**/*.go"
         - "**/*.sh"
+        - "**/*.json"
+        - "**/LICENSE"
+        - "**/NOTICE"
       # exclude: ["**/.env*", "**/*.pem", "**/*.key"]
 
   - name: docs-source-git        # the pages of git: sources, from repositories on allowed hosts

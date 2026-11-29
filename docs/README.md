@@ -67,6 +67,16 @@ Users who may read the entity may read its pages.
 - A folder's page is its `index.md` or `README.md`. A page's title is its first `#` heading, else its file name.
 - Relative links work as on GitHub; `/` starts at the doc's folder. A link to another file the source serves, such as a config example, shows it as code, with a link to the file itself; a folder without a page lists what is in it.
 - `doc:name`, `doc:namespace/name` and `doc:namespace/name/path.md#anchor` link to other docs.
+- A relative link that leaves the doc's source, such as `../../other-repo/docs/x.md` to a repository checked out beside it, goes to the Documentation the entity's `spec.siblings` names for that path, as a `doc:` link does, so the same link works on GitHub and here; without a sibling for it, it leads nowhere. A reader who may not read that Documentation sees the link's text:
+
+  ```yaml
+  spec:
+    source: fs:kigumi-plugins
+    siblings:
+      - path: ../kigumi          # from the source's folder
+        doc: kigumi-system/kigumi
+  ```
+- Links that lead nowhere are listed on the doc's Problems page and on each page, including a `doc:` or sibling link to a page the other doc does not have, once search has read both. Once search has looked at every doc, the plugin's `LinksResolved` condition, on kigumi's Status page, says how many there are and in which docs; it is not part of being ready.
 - `entity:kind:name` and `entity:kind:namespace/name` link to catalog entities. As in the catalog, the namespace is `default` unless given.
 - With `mkdocs.yml`, pages are in its `docs_dir` (`docs` by default) and its `nav` is the navigation.
 

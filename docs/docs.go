@@ -32,6 +32,7 @@ type siteEntry struct {
 	etag  string    // of the tree the site was built from
 	asked time.Time // when the source last said the tree was etag
 	langs string    // the languages drawn on the server when it was built
+	sibs  string    // the entity's siblings when it was built (siblingsKey)
 	used  time.Time
 }
 
@@ -92,13 +93,14 @@ func (s *server) loadDoc(ctx context.Context, identity, prefix, ns, name string)
 	if p, err := s.providers(ctx, false); err == nil {
 		dg.langs = p.diagrams
 	}
-	if changed || ent.site == nil || ent.langs != langsKey(dg.langs) {
+	sibs := siblingsOf(e)
+	if changed || ent.site == nil || ent.langs != langsKey(dg.langs) || ent.sibs != siblingsKey(sibs) {
 		if t == nil { // not modified, but nothing is cached: ask again in full
 			if t, etag, _, err = s.fetchTree(ctx, provider, source, ""); err != nil {
 				return &doc{entity: e, provider: provider}, err
 			}
 		}
-		st, err := buildSite(ctx, base, t.Revision, t.Files, dg, func(ctx context.Context, p string) ([]byte, error) {
+		st, err := buildSite(ctx, base, t.Revision, t.Files, sibs, dg, func(ctx context.Context, p string) ([]byte, error) {
 			c, err := s.fetchFile(ctx, provider, source, p)
 			if err != nil {
 				return nil, err
@@ -109,7 +111,7 @@ func (s *server) loadDoc(ctx context.Context, identity, prefix, ns, name string)
 			return &doc{entity: e, provider: provider}, err
 		}
 		st.edit = editPattern(ctx, source, t.EditURL)
-		ent.site, ent.etag, ent.langs = st, etag, langsKey(dg.langs)
+		ent.site, ent.etag, ent.langs, ent.sibs = st, etag, langsKey(dg.langs), siblingsKey(sibs)
 		s.index.put(ns+"/"+name, indexSite(st, source, etag))
 	}
 	return &doc{entity: e, provider: provider, site: ent.site}, nil

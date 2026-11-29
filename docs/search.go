@@ -1,8 +1,11 @@
 package main
 
 import (
+	"cmp"
 	"context"
+	"fmt"
 	"log/slog"
+	"maps"
 	"math"
 	"net/url"
 	"slices"
@@ -163,13 +166,21 @@ func parseQuery(q string) query {
 type docIndex struct {
 	source string
 	etag   string // of the tree it was built from
-	pages  []indexPage
-	secs   []indexSection
-	terms  map[string][]posting // by stem
-	words  []string             // the words as written, sorted, for prefixes and typos
-	stems  map[string]string    // a word's stem, where it differs
-	avgLen float64
-	size   int64
+	// siblings are the entity's when it was built (siblingsKey); broken
+	// counts its links to nothing, for LinksResolved.
+	siblings string
+	broken   int
+	// files are its files and folders ("a/"), and docLinks its pages' doc:
+	// links, so links between docs are checked once every doc is indexed.
+	files    map[string]bool
+	docLinks []docLink
+	pages    []indexPage
+	secs     []indexSection
+	terms    map[string][]posting // by stem
+	words    []string             // the words as written, sorted, for prefixes and typos
+	stems    map[string]string    // a word's stem, where it differs
+	avgLen   float64
+	size     int64
 }
 
 type indexPage struct {
@@ -194,7 +205,14 @@ type posting struct {
 // indexSite indexes a doc's pages, by section: the page's title counts in
 // its first section.
 func indexSite(st *site, source, etag string) *docIndex {
-	x := &docIndex{source: source, etag: etag, terms: map[string][]posting{}, stems: map[string]string{}}
+	x := &docIndex{source: source, etag: etag, siblings: siblingsKey(st.siblings), broken: len(st.problems), docLinks: docLinksOf(st),
+		files: map[string]bool{}, terms: map[string][]posting{}, stems: map[string]string{}}
+	for f := range st.files {
+		x.files[f] = true
+	}
+	for f := range st.folders {
+		x.files[f] = true
+	}
 	urls := make([]string, 0, len(st.byURL))
 	for u := range st.byURL {
 		urls = append(urls, u)
@@ -423,6 +441,84 @@ func (x *searchIndex) keep(keys map[string]bool) {
 	}
 	x.ready = true
 	x.count()
+}
+
+// docLink is a doc: link of a page, to the doc key (namespace/name) at path.
+type docLink struct {
+	pageTitle, pageURL string
+	xref               string // as written, without the anchor
+	key, path          string
+}
+
+// docLinksOf answers the doc: links of st's pages that name a path.
+func docLinksOf(st *site) []docLink {
+	var out []docLink
+	for _, u := range slices.Sorted(maps.Keys(st.byURL)) {
+		p := st.byURL[u]
+		for _, x := range p.xrefs {
+			x, _, _ = strings.Cut(x, "#")
+			rest, ok := strings.CutPrefix(x, "doc:")
+			if !ok {
+				continue
+			}
+			segs := strings.SplitN(rest, "/", 3)
+			if len(segs) < 3 || segs[2] == "" {
+				continue // the doc itself, which the reader's check covers
+			}
+			out = append(out, docLink{p.title, p.url, x, segs[0] + "/" + segs[1], segs[2]})
+		}
+	}
+	return out
+}
+
+// has reports whether the doc has the file or folder p.
+func (d *docIndex) has(p string) bool {
+	return d.files[p] || d.files[strings.TrimSuffix(p, "/")+"/"]
+}
+
+// crossBroken answers the doc: links of the doc key to a path an indexed doc
+// does not have; a link to a doc not indexed is not judged.
+func (x *searchIndex) crossBroken(key string) []docLink {
+	x.mu.RLock()
+	defer x.mu.RUnlock()
+	return x.crossBrokenLocked(key)
+}
+
+func (x *searchIndex) crossBrokenLocked(key string) []docLink {
+	d := x.docs[key]
+	if d == nil {
+		return nil
+	}
+	var out []docLink
+	for _, l := range d.docLinks {
+		if t := x.docs[l.key]; t != nil && !t.has(l.path) {
+			out = append(out, l)
+		}
+	}
+	return out
+}
+
+// brokenLinks answers how many links of the indexed docs lead nowhere, and
+// the docs that have them with their counts, most first.
+func (x *searchIndex) brokenLinks() (total int, docs []string) {
+	x.mu.RLock()
+	defer x.mu.RUnlock()
+	type count struct {
+		key string
+		n   int
+	}
+	var cs []count
+	for k, d := range x.docs {
+		if n := d.broken + len(x.crossBrokenLocked(k)); n > 0 {
+			total += n
+			cs = append(cs, count{k, n})
+		}
+	}
+	slices.SortFunc(cs, func(a, b count) int { return cmp.Or(b.n-a.n, strings.Compare(a.key, b.key)) })
+	for _, c := range cs {
+		docs = append(docs, fmt.Sprintf("%s (%d)", c.key, c.n))
+	}
+	return total, docs
 }
 
 func (x *searchIndex) isReady() bool {
@@ -683,6 +779,9 @@ func (s *server) runIndex(ctx context.Context) {
 			case err == nil:
 				s.health.Set("SearchIndexed", true, "Indexed", "")
 			}
+			if complete && err == nil {
+				s.setLinksResolved()
+			}
 			if !complete {
 				wait = min(wait, 10*time.Second)
 			}
@@ -695,6 +794,30 @@ func (s *server) runIndex(ctx context.Context) {
 		}
 	}
 }
+
+// setLinksResolved says, once every doc was looked at, whether their links
+// all lead somewhere. It is for the docs' owners and admins, not readiness:
+// each doc's Problems page lists its own.
+func (s *server) setLinksResolved() {
+	total, docs := s.index.brokenLinks()
+	if total == 0 {
+		s.health.Set(linksResolved, true, "AllResolved", "")
+		return
+	}
+	const most = 5
+	more := ""
+	if len(docs) > most {
+		n := len(docs) - most
+		docs, more = docs[:most], fmt.Sprintf(" and %d more doc", n)
+		if n > 1 {
+			more += "s"
+		}
+	}
+	s.health.Set(linksResolved, false, "BrokenLinks", fmt.Sprintf("%d links lead nowhere, in %s%s; each doc's Problems page lists them", total, strings.Join(docs, ", "), more))
+}
+
+// linksResolved is the condition setLinksResolved sets.
+const linksResolved = "LinksResolved"
 
 // reindexSoon has runIndex look at the docs at once, as when the catalog
 // says a Documentation entity changed; a burst makes one sweep.
@@ -737,7 +860,8 @@ func (s *server) indexDoc(ctx context.Context, e *entity) error {
 		return err
 	}
 	etag := ""
-	if old := s.index.get(key); old != nil && old.source == source {
+	sibs := siblingsOf(e)
+	if old := s.index.get(key); old != nil && old.source == source && old.siblings == siblingsKey(sibs) {
 		etag = old.etag
 	}
 	t, etag, changed, err := s.fetchTree(ctx, provider, source, etag)
@@ -750,7 +874,7 @@ func (s *server) indexDoc(ctx context.Context, e *entity) error {
 		return err
 	}
 	base := defaultPrefix + "/" + url.PathEscape(e.Metadata.Namespace) + "/" + url.PathEscape(e.Metadata.Name) + "/"
-	st, err := buildSite(ctx, base, t.Revision, t.Files, nil, func(ctx context.Context, p string) ([]byte, error) {
+	st, err := buildSite(ctx, base, t.Revision, t.Files, sibs, nil, func(ctx context.Context, p string) ([]byte, error) {
 		c, err := s.fetchFile(ctx, provider, source, p)
 		if err != nil {
 			return nil, err
