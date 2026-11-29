@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -565,7 +566,7 @@ func TestExtensionProviderDown(t *testing.T) {
 		t.Error("the tab went with the plugin")
 	}
 	b := page("/catalog/api/ext/bank-api/-/docs/definition")
-	if !strings.Contains(b, `<div class="k-banner k-tone-warning" role="status">Definition is not available right now.`) || strings.Contains(b, `data-plugin="docs"`) {
+	if !strings.Contains(b, `<div class="k-banner k-tone-warning" role="status">Not available right now.`) || strings.Contains(b, `data-plugin="docs"`) {
 		t.Errorf("tab page: %s", b)
 	}
 	if n := calls(); n != before {
@@ -576,5 +577,63 @@ func TestExtensionProviderDown(t *testing.T) {
 	c.set(func(c *extCore) { c.providers = c.providers[:1] })
 	if b := page("/catalog/api/ext/bank-api"); strings.Contains(b, "Definition") {
 		t.Error("the tab of a plugin no longer installed stayed")
+	}
+}
+
+// A plugin that is down, or fails to answer presence, stands by its last
+// answer for the entity and user, so its "not available" tabs and cards do
+// not appear on entities it had nothing for; it is not asked when down.
+// Without an answer within presenceStale they show.
+func TestExtensionPresenceWhileDown(t *testing.T) {
+	s, c := extServer(t)
+	now := time.Unix(1_000_000, 0)
+	s.now = func() time.Time { return now }
+	c.set(func(c *extCore) {
+		c.providers = append(c.providers, map[string]string{"name": "runs", "status": "ready", "mount": "/runs"})
+		c.answers["runs"] = runsExtensions
+		c.presence["runs"] = `{"items": {"runs": {"present": false}, "recent": {"present": false}}}`
+	})
+	jwt := func(sub string) string {
+		return "h." + base64.RawURLEncoding.EncodeToString([]byte(`{"sub":"`+sub+`"}`)) + ".s"
+	}
+	alice, bob := jwt("user:default/alice"), jwt("user:default/bob")
+	const page = "/catalog/component/default/payments"
+	shown := func(t *testing.T, identity string) (tab, card bool) {
+		t.Helper()
+		rec := get(s, page, "X-Kigumi-Identity", identity)
+		if rec.Code != 200 {
+			t.Fatalf("%d", rec.Code)
+		}
+		b := rec.Body.String()
+		return strings.Contains(b, `/-/runs/runs"`), strings.Contains(b, `<h2>Recent runs</h2>`)
+	}
+	asked := func() int {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		return c.presenceN["runs"]
+	}
+
+	if tab, card := shown(t, alice); tab || card {
+		t.Fatalf("absent but shown: tab %v, card %v", tab, card)
+	}
+	now = now.Add(presenceTTL)
+	c.set(func(c *extCore) { delete(c.presence, "runs") })
+	if tab, card := shown(t, alice); tab || card {
+		t.Errorf("failing, the last answer not kept: tab %v, card %v", tab, card)
+	}
+	c.set(func(c *extCore) { c.providers[2]["status"] = "unhealthy" })
+	n := asked()
+	if tab, card := shown(t, alice); tab || card {
+		t.Errorf("down, the last answer not kept: tab %v, card %v", tab, card)
+	}
+	if asked() != n {
+		t.Error("asked a plugin that is down")
+	}
+	if tab, card := shown(t, bob); !tab || !card {
+		t.Errorf("down, never answered for bob: tab %v, card %v", tab, card)
+	}
+	now = now.Add(presenceStale)
+	if tab, card := shown(t, alice); !tab || !card {
+		t.Errorf("an answer older than presenceStale kept: tab %v, card %v", tab, card)
 	}
 }

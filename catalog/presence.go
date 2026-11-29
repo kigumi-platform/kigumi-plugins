@@ -17,18 +17,23 @@ import (
 // Presence: an extension that declares presence says, per entity and user,
 // whether it has anything to show, and the catalog leaves out those that do
 // not where the operator's empty is hide (see pageItems). The page waits for
-// the answers at most presenceTimeout; an extension whose plugin does not
-// answer in time, or fails, shows.
+// the answers at most presenceTimeout. A plugin that is down is not asked,
+// and one that does not answer in time, or fails, stands by its last answer
+// for the entity and user if it gave one within presenceStale, so an outage
+// does not put its tabs and cards, saying it is not available, on entities
+// it had nothing for; without one, its extensions show.
 
 const (
 	presenceTimeout   = time.Second
 	presenceTTL       = 15 * time.Second
+	presenceStale     = time.Hour
 	maxPresenceCached = 10000
 	maxPresenceAnswer = 64 << 10
 )
 
-// presenceCache keeps answers by user, entity and plugin for presenceTTL, so
-// moving between an entity's tabs does not ask again.
+// presenceCache keeps answers by user, entity and plugin: for presenceTTL,
+// so moving between an entity's tabs does not ask again, and for
+// presenceStale in case the plugin cannot answer.
 type presenceCache struct {
 	mu  sync.Mutex
 	all map[string]presenceEntry
@@ -39,11 +44,12 @@ type presenceEntry struct {
 	at     time.Time
 }
 
-func (c *presenceCache) get(key string, now time.Time) (map[string]bool, bool) {
+// get answers the entry for key no older than maxAge.
+func (c *presenceCache) get(key string, now time.Time, maxAge time.Duration) (map[string]bool, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	e, ok := c.all[key]
-	if !ok || now.Sub(e.at) >= presenceTTL {
+	if !ok || now.Sub(e.at) >= maxAge {
 		return nil, false
 	}
 	return e.absent, true
@@ -62,10 +68,11 @@ func (c *presenceCache) put(key string, absent map[string]bool, now time.Time) {
 // they have anything for the entity ref, as the user, and answers the
 // extensions ("plugin/id") that have not.
 func (s *server) absentExtensions(ctx context.Context, identity, ref string, exts []*extension) map[string]bool {
-	plugins, declared := map[string]bool{}, map[string]bool{}
+	plugins, declared, down := map[string]bool{}, map[string]bool{}, map[string]bool{}
 	for _, x := range exts {
 		if x.Presence {
 			plugins[x.Plugin], declared[x.Plugin+"/"+x.ID] = true, true
+			down[x.Plugin] = down[x.Plugin] || x.Unavailable
 		}
 	}
 	out := map[string]bool{}
@@ -78,32 +85,45 @@ func (s *server) absentExtensions(ctx context.Context, identity, ref string, ext
 	defer cancel()
 	var mu sync.Mutex
 	var wg sync.WaitGroup
+	add := func(p string, absent map[string]bool) {
+		mu.Lock()
+		defer mu.Unlock()
+		for id := range absent {
+			out[p+"/"+id] = true
+		}
+	}
 	for p := range plugins {
 		key := user + "\x00" + ref + "\x00" + p
-		absent, ok := s.presence.get(key, now)
+		if down[p] {
+			if absent, ok := s.presence.get(key, now, presenceStale); ok && user != "" {
+				add(p, absent)
+			}
+			continue
+		}
+		absent, ok := s.presence.get(key, now, presenceTTL)
 		if !ok || user == "" {
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
 				a, err := s.fetchPresence(ctx, identity, p, ref)
 				if err != nil {
-					slog.WarnContext(ctx, "entity extension presence unavailable; showing them", "plugin", p, "entity", ref, "err", err)
+					last, ok := s.presence.get(key, now, presenceStale)
+					if !ok || user == "" {
+						slog.WarnContext(ctx, "entity extension presence unavailable; showing them", "plugin", p, "entity", ref, "err", err)
+						return
+					}
+					slog.WarnContext(ctx, "entity extension presence unavailable; using the last answer", "plugin", p, "entity", ref, "err", err)
+					add(p, last)
 					return
 				}
 				if user != "" {
 					s.presence.put(key, a, now)
 				}
-				mu.Lock()
-				for id := range a {
-					out[p+"/"+id] = true
-				}
-				mu.Unlock()
+				add(p, a)
 			}()
 			continue
 		}
-		for id := range absent {
-			out[p+"/"+id] = true
-		}
+		add(p, absent)
 	}
 	wg.Wait()
 	// Only what declares presence can be left out.
