@@ -579,8 +579,8 @@ func TestRequests(t *testing.T) {
 	if rec := h.call("GET", "/_kigumi/manifest", ""); rec.Code != http.StatusOK {
 		t.Errorf("manifest: %d", rec.Code)
 	}
-	if rec := h.call("GET", "/_kigumi/health", ""); rec.Code != http.StatusOK {
-		t.Errorf("health: %d", rec.Code)
+	if rec := h.call("GET", "/_kigumi/health", ""); rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), "WaitingForConfig") {
+		t.Errorf("health before config: %d %s", rec.Code, rec.Body)
 	}
 	for body, code := range map[string]int{
 		`{}`: http.StatusNoContent,
@@ -591,6 +591,10 @@ func TestRequests(t *testing.T) {
 		if rec := h.call("PUT", "/_kigumi/config", body); rec.Code != code {
 			t.Errorf("config %s: %d %s", body, rec.Code, rec.Body)
 		}
+	}
+	// A config it refused after one it took leaves it configured.
+	if rec := h.call("GET", "/_kigumi/health", ""); rec.Code != http.StatusOK {
+		t.Errorf("health: %d %s", rec.Code, rec.Body)
 	}
 	c := `{"apiVersion":"kigumi/v1","kind":"Component","metadata":{"name":"c","namespace":"default"},"spec":{}}`
 	g := `, "globalNamespaces": []`

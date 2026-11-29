@@ -12,8 +12,10 @@ import (
 	"net/http"
 	"regexp"
 	"strings"
+	"sync/atomic"
 	"time"
 
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/health"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/metrics"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/route"
 )
@@ -34,7 +36,9 @@ const (
 var namespaceRE = regexp.MustCompile(`^[a-z0-9]([a-z0-9._-]{0,62}[a-z0-9])?$`)
 
 type server struct {
-	metrics *defaultsMetrics // see metrics.go
+	configured atomic.Bool       // it took a config from core
+	health     health.Conditions // its answer to GET /_kigumi/health
+	metrics    *defaultsMetrics  // see metrics.go
 
 	name  string            // the configured plugin name
 	token [sha256.Size]byte // sha256 of the bearer token, compared in constant time
@@ -100,6 +104,7 @@ func (s *server) handleConfig(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid_config", err.Error())
 		return
 	}
+	s.configured.Store(true)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -118,7 +123,8 @@ func parseConfig(raw []byte) error {
 }
 
 func (s *server) handleHealth(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+	s.health.SetConfigured(s.configured.Load())
+	s.health.Write(w)
 }
 
 func (s *server) handleManifest(w http.ResponseWriter, r *http.Request) {

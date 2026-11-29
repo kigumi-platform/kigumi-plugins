@@ -17,6 +17,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/health"
 )
 
 const testToken = "test-token"
@@ -297,11 +299,42 @@ func TestUpdates(t *testing.T) {
 	if rec := file(s, src, "new.md"); rec.Body.String() != "# New\n" {
 		t.Fatalf("new.md: %d %q", rec.Code, rec.Body)
 	}
+	if c := synced(t, s); c.Status != health.True {
+		t.Errorf("fetched: %+v", c)
+	}
 	// A failed fetch keeps serving what was fetched.
 	os.RemoveAll(filepath.Join(f.root, "org/docs.git"))
 	if code, again, _ := tree(t, s, src); code != 200 || len(again) != len(after) {
 		t.Fatalf("after the repository went away: %d %v", code, again)
 	}
+	// Gone is its document's to fix, not the admins'.
+	if c := synced(t, s); c.Status != health.True {
+		t.Errorf("gone repository counted: %+v", c)
+	}
+	// The forge away is theirs, and the plugin stays ready.
+	f.srv.Close()
+	tree(t, s, f.source("org/other", ""))
+	if c := synced(t, s); c.Status != health.False || c.Reason != "FetchFailed" {
+		t.Errorf("forge away: %+v", c)
+	}
+}
+
+// synced is s's RepositoriesSynced condition; s stays ready whatever it is.
+func synced(t *testing.T, s *server) health.Condition {
+	t.Helper()
+	rec := call(s, "/_kigumi/health")
+	var a health.Answer
+	json.Unmarshal(rec.Body.Bytes(), &a)
+	if rec.Code != http.StatusOK {
+		t.Errorf("health %d %s", rec.Code, rec.Body)
+	}
+	for _, c := range a.Conditions {
+		if c.Type == "RepositoriesSynced" {
+			return c
+		}
+	}
+	t.Fatalf("no RepositoriesSynced: %+v", a)
+	return health.Condition{}
 }
 
 func TestCredentials(t *testing.T) {

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
 
 	"bytes"
@@ -13,6 +14,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/health"
 )
 
 func configured(t *testing.T) *rig {
@@ -108,6 +111,47 @@ func TestHealthAndConfig(t *testing.T) {
 	rec = call(r.s, "PUT", "/_kigumi/config", fmt.Sprintf(`{"sources":[{"files":{"dir":%q}}]}`, dir), testToken)
 	if rec.Code != 204 || health() != 200 {
 		t.Fatalf("good dir: %d health %d", rec.Code, health())
+	}
+}
+
+// Its conditions say whether policies are loaded and whether the latest
+// ones were taken; a reload with problems keeps it ready on the ones before.
+func TestHealthConditions(t *testing.T) {
+	r := newRig(t)
+	cond := func(typ string) health.Condition {
+		t.Helper()
+		var a health.Answer
+		json.Unmarshal(call(r.s, "GET", "/_kigumi/health", "", testToken).Body.Bytes(), &a)
+		for _, c := range a.Conditions {
+			if c.Type == typ {
+				return c
+			}
+		}
+		return health.Condition{}
+	}
+	if c := cond(health.Configured); c.Status != health.False {
+		t.Errorf("before config: %+v", c)
+	}
+	call(r.s, "PUT", "/_kigumi/config", `{"sources":[{"files":{"dir":"/nonexistent-dir-xyz"}}]}`, testToken)
+	if c := cond("PoliciesLoaded"); c.Status != health.False || c.Reason != "NotLoaded" {
+		t.Errorf("missing dir: %+v", c)
+	}
+	dir := t.TempDir()
+	write(t, dir+"/p.yaml", testPolicies)
+	call(r.s, "PUT", "/_kigumi/config", fmt.Sprintf(`{"sources":[{"files":{"dir":%q}}]}`, dir), testToken)
+	if c := cond("PoliciesLoaded"); c.Status != health.True {
+		t.Errorf("loaded: %+v", c)
+	}
+	if c := cond("PoliciesValid"); c.Status != health.True {
+		t.Errorf("valid: %+v", c)
+	}
+	write(t, dir+"/p.yaml", "kind: Nope\n")
+	r.s.current().loader.Reload(context.Background())
+	if c := cond("PoliciesValid"); c.Status != health.False || c.Reason != "ReloadRefused" {
+		t.Errorf("refused reload: %+v", c)
+	}
+	if code := call(r.s, "GET", "/_kigumi/health", "", testToken).Code; code != 200 {
+		t.Errorf("refused reload made it not ready: %d", code)
 	}
 }
 

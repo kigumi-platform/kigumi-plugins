@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"encoding/json"
 	"fmt"
 	"io"
 	"log/slog"
@@ -18,6 +19,7 @@ import (
 	"testing"
 	"time"
 
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/health"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/metrics"
 )
 
@@ -250,6 +252,26 @@ func TestHeaderInjection(t *testing.T) {
 
 func TestFailures(t *testing.T) {
 	g := newRig(t)
+	// MailServerReachable says how the latest send went; the plugin stays
+	// ready, as core tries again.
+	reach := func() health.Condition {
+		t.Helper()
+		rec := g.call("GET", "/_kigumi/health", "")
+		var a health.Answer
+		json.Unmarshal(rec.Body.Bytes(), &a)
+		if rec.Code != http.StatusOK {
+			t.Errorf("health %d %s", rec.Code, rec.Body)
+		}
+		for _, c := range a.Conditions {
+			if c.Type == "MailServerReachable" {
+				return c
+			}
+		}
+		return health.Condition{}
+	}
+	if c := reach(); c.Status != health.Unknown || c.Reason != "NothingSentYet" {
+		t.Errorf("before a send: %+v", c)
+	}
 	for _, c := range []struct {
 		id, email string
 		code      int
@@ -268,11 +290,22 @@ func TestFailures(t *testing.T) {
 	if rec := g.deliver("b2", "alice@example.com", ""); rec.Code != http.StatusAccepted {
 		t.Errorf("after busy: %d", rec.Code)
 	}
+	if c := reach(); c.Status != health.True || c.Reason != "Sent" {
+		t.Errorf("sent: %+v", c)
+	}
+	// A refused recipient is a server that answered.
+	g.deliver("b5", "bounce@example.com", "")
+	if c := reach(); c.Status != health.True || c.Reason != "Answered" {
+		t.Errorf("bounced: %+v", c)
+	}
 
 	// A server that is not there: tried again later.
 	g.mail.ln.Close()
 	if rec := g.deliver("c1", "alice@example.com", ""); rec.Code != http.StatusServiceUnavailable || rec.Header().Get("Retry-After") == "" {
 		t.Errorf("down: %d", rec.Code)
+	}
+	if c := reach(); c.Status != health.False || c.Reason != "SendFailed" {
+		t.Errorf("down: %+v", c)
 	}
 }
 

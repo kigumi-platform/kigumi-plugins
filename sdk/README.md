@@ -165,10 +165,10 @@ Core polls `/_kigumi/health` every 2 seconds: `200` is ready for traffic, any ot
 
 ```go
 // in newServer: only these gate traffic; others are for admins.
-s.health.ReadyWhen("Configured", "SourcesListed")
+s.health.ReadyWhen(health.Configured, "SourcesListed")
 
 func (s *server) handleHealth(w http.ResponseWriter, r *http.Request) {
-	s.health.Set("Configured", s.cfg.Load() != nil, "", "")
+	s.health.SetConfigured(s.cfg.Load() != nil)
 	s.health.Write(w) // 200 or 503, {"status", "conditions"}
 }
 
@@ -176,7 +176,14 @@ func (s *server) handleHealth(w http.ResponseWriter, r *http.Request) {
 s.health.Set("SourcesListed", false, "WaitingForSources", "Waiting for catalog sources to answer")
 ```
 
-`Set` keeps a condition's `lastTransitionTime` until its status changes, and panics on a type or reason that is not CamelCase, or a 17th condition, since core would drop it. Without `ReadyWhen`, any False condition makes the answer 503. A 503's `status` is the message of the first False condition. The zero value is ready to use and safe for concurrent use. Answer quickly and without the locks your work holds: an answer that never comes is a hang.
+Which conditions to report:
+
+- **`Configured`**, always, with `SetConfigured`: True once the plugin took a config from core, else False, `WaitingForConfig`. A plugin that only serves pages, such as `api-docs` or `diagram-d2`, reports it alone. A test fails any first-party plugin whose `handleHealth` does not answer through `health` with `Configured` (`sdk/go/health_test.go`).
+- **One condition for each thing outside the plugin it fetches, loads or calls**, named for what is well: `RepositorySynced` for a clone, `FeedsFetched`, `PoliciesLoaded`, `ProviderDiscovered`, `DaguReachable`, `MailServerReachable`. `SetResult(type, err, okReason, failReason)` sets one from how its latest try went; before a first try, set it `Unknown` with a reason such as `NothingSentYet`, so the status page does not claim what nobody has seen.
+- **Not another plugin's health**: a catalog source or a calendar source that is down says so on its own conditions, and core shows them; a consumer reports what it does with their answers, such as the catalog's `Complete`.
+- **Gate traffic only on what the plugin cannot serve without**: `ReadyWhen(health.Configured, "PoliciesLoaded")` for a permission provider that decides nothing without policies. A source that serves what it has, problems included, once its first fetch ended takes `ReadyWhenTried("RepositorySynced")`, so consumers do not read it as empty while it loads. A service that is away while the plugin still serves, such as a mail server whose emails core tries again, is for admins only: a False condition there still fires `KigumiPluginConditionFalse` after 15 minutes.
+
+`Set` keeps a condition's `lastTransitionTime` until its status changes, and panics on a type or reason that is not CamelCase, or a 17th condition, since core would drop it. Without `ReadyWhen`, any False condition makes the answer 503. A 503's `status` is the message of the first False condition, else of the first Unknown one with a message, such as a first clone going on. The zero value is ready to use and safe for concurrent use. Answer quickly and without the locks your work holds: an answer that never comes is a hang.
 
 ## `listener`
 

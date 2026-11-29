@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/editurl"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/health"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/metrics"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/route"
 )
@@ -51,7 +52,8 @@ type config struct {
 }
 
 type server struct {
-	metrics *gitMetrics // see metrics.go
+	health  health.Conditions // its answer to GET /_kigumi/health
+	metrics *gitMetrics       // see metrics.go
 
 	name  string            // the configured plugin name
 	token [sha256.Size]byte // sha256 of the bearer token, compared in constant time
@@ -69,6 +71,7 @@ func newServer(token, dataDir string) *server {
 		slog.Error("cannot make git's home", "err", err)
 	}
 	s := &server{name: defaultPluginName, token: sha256.Sum256([]byte(token)), git: g, repos: &clones{dir: filepath.Join(dataDir, "repos"), all: map[string]*clone{}}}
+	s.health.ReadyWhen(health.Configured) // a repository that fails serves what it had
 	s.api = http.NewServeMux()
 	s.api.HandleFunc("GET /_kigumi/manifest", s.handleManifest)
 	s.api.HandleFunc("GET /_kigumi/health", s.handleHealth)
@@ -418,11 +421,16 @@ func etagMatches(header, etag string) bool {
 }
 
 func (s *server) handleHealth(w http.ResponseWriter, r *http.Request) {
-	if s.config() == nil {
-		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"status": "not configured"})
-		return
+	s.health.SetConfigured(s.config() != nil)
+	// Repositories are fetched as documents ask for them: one that fails
+	// serves what it had, so this is for admins only.
+	switch failed, total, first := s.repos.failing(); {
+	case failed > 0:
+		s.health.Set("RepositoriesSynced", false, "FetchFailed", fmt.Sprintf("%d of %d repositories failed to fetch: %v", failed, total, first))
+	default:
+		s.health.Set("RepositoriesSynced", true, "Fetched", fmt.Sprintf("%d repositories in use", total))
 	}
-	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+	s.health.Write(w)
 }
 
 func (s *server) handleManifest(w http.ResponseWriter, r *http.Request) {

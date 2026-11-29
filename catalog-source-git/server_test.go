@@ -14,6 +14,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/health"
 )
 
 const testToken = "test-token"
@@ -251,6 +253,22 @@ func TestConfigValidation(t *testing.T) {
 	}
 }
 
+// condition is condition typ of s's health answer, failing t without it.
+func condition(t *testing.T, s *server, typ string) health.Condition {
+	t.Helper()
+	var a health.Answer
+	if err := json.Unmarshal(call(s, "GET", "/_kigumi/health", "", testToken).Body.Bytes(), &a); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range a.Conditions {
+		if c.Type == typ {
+			return c
+		}
+	}
+	t.Fatalf("no condition %s in %+v", typ, a)
+	return health.Condition{}
+}
+
 func TestHealthAndDocumentsBeforeConfig(t *testing.T) {
 	s, _ := newTestServer(t)
 	if rec := call(s, "GET", "/_kigumi/health", "", testToken); rec.Code != 503 {
@@ -277,6 +295,9 @@ func TestCloneAndDocuments(t *testing.T) {
 	}
 	if rec := call(s, "GET", "/_kigumi/health", "", testToken); rec.Code != 200 {
 		t.Fatalf("health %d", rec.Code)
+	}
+	if c := condition(t, s, "RepositorySynced"); c.Status != health.True || c.Reason != "Fetched" {
+		t.Errorf("synced: %+v", c)
 	}
 	rec, d := documents(t, s)
 	if rec.Code != 200 || locations(d) != "services/payments.yml teams/org.yaml" {
@@ -393,6 +414,9 @@ func TestFailedFetchKeepsLastCheckout(t *testing.T) {
 	if len(d.Problems) != 1 || d.Problems[0].Location != "" || !strings.Contains(d.Problems[0].Message, "git fetch failed, serving commit") {
 		t.Fatalf("%+v", d.Problems)
 	}
+	if c := condition(t, s, "RepositorySynced"); c.Status != health.False || c.Reason != "FetchFailed" || c.Message == "" {
+		t.Errorf("after a failed fetch: %+v", c)
+	}
 
 	// The repository comes back: the problem goes.
 	_, url2 := newRemote(t, map[string]string{"a.yaml": group("one")})
@@ -400,6 +424,9 @@ func TestFailedFetchKeepsLastCheckout(t *testing.T) {
 	ft.tick()
 	if _, d := documents(t, s); len(d.Problems) != 0 {
 		t.Fatalf("%+v", d.Problems)
+	}
+	if c := condition(t, s, "RepositorySynced"); c.Status != health.True {
+		t.Errorf("back: %+v", c)
 	}
 }
 
@@ -410,6 +437,9 @@ func TestBadURLIs503AndHealthy(t *testing.T) {
 	configure(t, s, missing, "")
 	if rec := call(s, "GET", "/_kigumi/health", "", testToken); rec.Code != 200 {
 		t.Fatalf("health %d after a failed clone", rec.Code)
+	}
+	if c := condition(t, s, "RepositorySynced"); c.Status != health.False || !strings.Contains(c.Message, "git clone") {
+		t.Errorf("failed clone: %+v", c)
 	}
 	rec := call(s, "GET", documentsPath, "", testToken)
 	if rec.Code != 503 || !strings.Contains(rec.Body.String(), "source_unavailable") || !strings.Contains(rec.Body.String(), "git clone") {
@@ -435,7 +465,11 @@ func TestCredentialsNeverShown(t *testing.T) {
 	if rec.Code != 503 {
 		t.Fatalf("%d %s", rec.Code, rec.Body)
 	}
-	for what, text := range map[string]string{"answer": rec.Body.String(), "logs": logs.String()} {
+	healthBody := call(s, "GET", "/_kigumi/health", "", testToken).Body.String()
+	if !strings.Contains(healthBody, "FetchFailed") {
+		t.Errorf("health: %s", healthBody)
+	}
+	for what, text := range map[string]string{"answer": rec.Body.String(), "logs": logs.String(), "health": healthBody} {
 		if strings.Contains(text, "s3cret") || strings.Contains(text, "alice") {
 			t.Errorf("%s shows credentials: %s", what, text)
 		}

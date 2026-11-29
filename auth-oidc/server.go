@@ -22,6 +22,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/authz"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/health"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/logs"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/metrics"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/route"
@@ -304,6 +305,7 @@ func validBaseURL(s string) bool {
 }
 
 type server struct {
+	health health.Conditions // its answer to GET /_kigumi/health
 	// metrics and what it counts: see metrics.go.
 	metrics              *metrics.Registry
 	callbacks, refreshes *prometheus.CounterVec
@@ -350,6 +352,7 @@ func newServer(token, dataDir, baseURL string) (*server, error) {
 		coreToken:  token,
 		coreClient: &http.Client{Timeout: coreTimeout, Transport: logs.Transport(nil)},
 	}
+	s.health.ReadyWhen(health.Configured) // its sign-in page says when the provider is away
 	now := func() time.Time { return s.now() }
 	var err error
 	if s.signins, err = openSignins(dataDir, now); err != nil {
@@ -449,11 +452,28 @@ func (s *server) handleConfig(w http.ResponseWriter, r *http.Request) {
 // handleHealth is ready once configured; it does not call the provider, so
 // sessions keep working while the provider is down.
 func (s *server) handleHealth(w http.ResponseWriter, r *http.Request) {
-	if cfg, _ := s.current(); cfg == nil {
-		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"status": "not configured"})
-		return
+	cfg, idp := s.current()
+	s.health.SetConfigured(cfg != nil)
+	// Discovery happens at the first sign-in and is kept an hour. It is for
+	// admins: the sign-in page says when the provider is away.
+	var d *discovery
+	if idp != nil {
+		idp.probe()
+		d = idp.discovered.Load()
 	}
-	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+	switch {
+	case cfg == nil:
+		s.health.Remove("ProviderDiscovered")
+	case d == nil:
+		s.health.SetStatus("ProviderDiscovered", health.Unknown, "NotYetNeeded", "The identity provider is asked at the first sign-in")
+	case d.err == "":
+		s.health.Set("ProviderDiscovered", true, "Discovered", "")
+	case d.kept:
+		s.health.Set("ProviderDiscovered", false, "RefreshFailed", "Refreshing the identity provider's discovery failed, so the previous one stays in use: "+d.err)
+	default:
+		s.health.Set("ProviderDiscovered", false, "DiscoveryFailed", "Sign-ins fail: "+d.err)
+	}
+	s.health.Write(w)
 }
 
 // handleManifest serves the manifest. auth.label follows the applied config,

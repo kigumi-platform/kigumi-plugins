@@ -2,6 +2,8 @@ package health
 
 import (
 	"encoding/json"
+	"errors"
+	"net/http"
 	"net/http/httptest"
 	"testing"
 	"time"
@@ -101,5 +103,45 @@ func TestConditionsRefuse(t *testing.T) {
 			}()
 			f(&Conditions{})
 		}()
+	}
+}
+
+// SetConfigured and SetResult set conditions the same way in every plugin.
+func TestStandardConditions(t *testing.T) {
+	var c Conditions
+	c.SetConfigured(false)
+	if code, a := c.Answer(); code != http.StatusServiceUnavailable || a.Status != "Waiting for its config from core" || a.Conditions[0].Reason != "WaitingForConfig" {
+		t.Errorf("unconfigured: %d %+v", code, a)
+	}
+	c.SetConfigured(true)
+	c.ReadyWhen(Configured)
+	c.SetResult("SourceSynced", errors.New("dial tcp: refused"), "Fetched", "FetchFailed")
+	code, a := c.Answer()
+	if code != http.StatusOK || len(a.Conditions) != 2 || a.Conditions[1].Status != False || a.Conditions[1].Reason != "FetchFailed" || a.Conditions[1].Message != "dial tcp: refused" {
+		t.Errorf("failed fetch, not gating: %d %+v", code, a)
+	}
+	c.SetResult("SourceSynced", nil, "Fetched", "FetchFailed")
+	if x, _ := c.Get("SourceSynced"); x.Status != True || x.Reason != "Fetched" || x.Message != "" {
+		t.Errorf("fetched: %+v", x)
+	}
+}
+
+// A source is ready once configured and its first fetch ended, however it
+// went; while it goes on, the answer says so.
+func TestReadyWhenTried(t *testing.T) {
+	var c Conditions
+	c.ReadyWhenTried("SourceSynced")
+	c.SetConfigured(true)
+	c.SetStatus("SourceSynced", Unknown, "Cloning", "Cloning the repository for the first time")
+	if code, a := c.Answer(); code != http.StatusServiceUnavailable || a.Status != "Cloning the repository for the first time" {
+		t.Errorf("first fetch: %d %+v", code, a)
+	}
+	c.SetResult("SourceSynced", errors.New("not found"), "Fetched", "FetchFailed")
+	if code, _ := c.Answer(); code != http.StatusOK {
+		t.Errorf("tried and failed: %d, want ready with its problems", code)
+	}
+	c.SetConfigured(false)
+	if code, _ := c.Answer(); code != http.StatusServiceUnavailable {
+		t.Errorf("unconfigured: %d", code)
 	}
 }

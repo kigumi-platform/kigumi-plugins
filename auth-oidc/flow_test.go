@@ -14,6 +14,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/health"
 )
 
 const (
@@ -581,6 +583,61 @@ func TestDiscoveryFailures(t *testing.T) {
 	env = newTestEnv(t, nil)
 	env.idp.srv.Close()
 	failed(t, env.do("GET", "/oidc/login?login=L1", nil), 502, "cannot be reached")
+}
+
+// discovered is env's ProviderDiscovered condition; the plugin stays ready
+// whatever it is.
+func (e *testEnv) discovered() health.Condition {
+	e.t.Helper()
+	rec := e.do("GET", "/_kigumi/health", nil)
+	var a health.Answer
+	json.Unmarshal(rec.Body.Bytes(), &a)
+	if rec.Code != 200 {
+		e.t.Errorf("health %d %s", rec.Code, rec.Body)
+	}
+	for _, c := range a.Conditions {
+		if c.Type == "ProviderDiscovered" {
+			return c
+		}
+	}
+	e.t.Fatalf("no ProviderDiscovered: %+v", a)
+	return health.Condition{}
+}
+
+func TestProviderDiscoveredCondition(t *testing.T) {
+	env := newTestEnv(t, nil)
+	if c := env.discovered(); c.Status != health.Unknown || c.Reason != "NotYetNeeded" {
+		t.Errorf("before a sign-in: %+v", c)
+	}
+	env.do("GET", "/oidc/login?login=L1", nil)
+	if c := env.discovered(); c.Status != health.True {
+		t.Errorf("discovered: %+v", c)
+	}
+	// A refresh that fails keeps the document it had.
+	env.idp.srv.Close()
+	env.advance(2 * time.Hour)
+	env.do("GET", "/oidc/login?login=L2", nil)
+	if c := env.discovered(); c.Status != health.False || c.Reason != "RefreshFailed" {
+		t.Errorf("refresh failed: %+v", c)
+	}
+	// None ever fetched: sign-ins fail.
+	env = newTestEnv(t, nil)
+	env.idp.issuer = "https://other.example"
+	env.do("GET", "/oidc/login?login=L1", nil)
+	if c := env.discovered(); c.Status != health.False || c.Reason != "DiscoveryFailed" || !strings.Contains(c.Message, "does not match") {
+		t.Errorf("discovery failed: %+v", c)
+	}
+	// The provider is fixed: health asks it again, at most each probeEvery,
+	// without a sign-in.
+	env.idp.issuer = ""
+	env.advance(probeEvery)
+	deadline := time.Now().Add(5 * time.Second)
+	for env.discovered().Status != health.True {
+		if time.Now().After(deadline) {
+			t.Fatalf("never probed again: %+v", env.discovered())
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 }
 
 func TestSessionCheck(t *testing.T) {

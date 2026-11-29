@@ -379,8 +379,8 @@ func TestRequests(t *testing.T) {
 	if rec := h.call("GET", "/_kigumi/manifest", ""); rec.Code != http.StatusOK {
 		t.Errorf("manifest: %d", rec.Code)
 	}
-	if rec := h.call("GET", "/_kigumi/health", ""); rec.Code != http.StatusOK {
-		t.Errorf("health: %d", rec.Code)
+	if rec := h.call("GET", "/_kigumi/health", ""); rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), "WaitingForConfig") {
+		t.Errorf("health before config: %d %s", rec.Code, rec.Body)
 	}
 	for body, code := range map[string]int{
 		`{"globalNamespaces": ["kigumi-system"]}`:            http.StatusNoContent,
@@ -391,6 +391,10 @@ func TestRequests(t *testing.T) {
 		if rec := h.call("PUT", "/_kigumi/config", body); rec.Code != code {
 			t.Errorf("config %s: %d %s", body, rec.Code, rec.Body)
 		}
+	}
+	// A config it refused after one it took leaves it configured.
+	if rec := h.call("GET", "/_kigumi/health", ""); rec.Code != http.StatusOK {
+		t.Errorf("health: %d %s", rec.Code, rec.Body)
 	}
 	for _, body := range []string{`{"mode": "x", "entities": []}`, `nope`, `{"mode": "load", "entities": [1]}`} {
 		if rec := h.call("POST", "/_kigumi/cap/entity-validator.v1/validate", body); rec.Code != http.StatusBadRequest {

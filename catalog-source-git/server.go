@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/editurl"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/health"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/metrics"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/route"
 )
@@ -60,6 +61,7 @@ type answer struct {
 }
 
 type server struct {
+	health  health.Conditions // its answer to GET /_kigumi/health
 	metrics *gitMetrics       // see metrics.go
 	name    string            // the configured plugin name
 	token   [sha256.Size]byte // sha256 of the bearer token, compared in constant time
@@ -76,6 +78,7 @@ type server struct {
 
 func newServer(token, dataDir string) *server {
 	s := &server{name: defaultPluginName, token: sha256.Sum256([]byte(token)), dataDir: dataDir, newTicker: realTicker}
+	s.health.ReadyWhenTried("RepositorySynced") // serves what it has once the first clone ended
 	s.api = http.NewServeMux()
 	s.api.HandleFunc("GET /_kigumi/manifest", s.handleManifest)
 	s.api.HandleFunc("GET /_kigumi/health", s.handleHealth)
@@ -366,14 +369,21 @@ func etagMatches(header, etag string) bool {
 // worked: a failure shows through documents, as a problem in the catalog.
 func (s *server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	repo := s.current()
-	switch {
-	case repo == nil:
-		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"status": "not configured"})
-	case !repo.tried():
-		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"status": "cloning"})
-	default:
-		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+	s.health.SetConfigured(repo != nil)
+	if repo == nil {
+		s.health.Remove("RepositorySynced")
+	} else {
+		switch tried, lastErr := repo.synced(); {
+		case !tried:
+			s.health.SetStatus("RepositorySynced", health.Unknown, "Cloning", "Cloning the repository for the first time")
+		case lastErr != "":
+			// It serves the files of the last fetch that worked, if any.
+			s.health.Set("RepositorySynced", false, "FetchFailed", lastErr)
+		default:
+			s.health.Set("RepositorySynced", true, "Fetched", "")
+		}
 	}
+	s.health.Write(w)
 }
 
 func (s *server) handleManifest(w http.ResponseWriter, r *http.Request) {

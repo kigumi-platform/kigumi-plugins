@@ -15,9 +15,11 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/health"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/logs"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/metrics"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/route"
@@ -45,14 +47,16 @@ type config struct {
 }
 
 type server struct {
-	metrics *cvMetrics        // see metrics.go
-	name    string            // the configured plugin name
-	token   [sha256.Size]byte // sha256 of the bearer token, compared in constant time
-	catalog *catalog.Client   // to read rules and Environments; Core is set from KIGUMI_CORE
-	api     *http.ServeMux
-	now     func() time.Time
-	rules   *catalog.Cache[*ruleSet]
-	envs    *catalog.Cache[envSet]
+	configured atomic.Bool       // it took a config from core
+	health     health.Conditions // its answer to GET /_kigumi/health
+	metrics    *cvMetrics        // see metrics.go
+	name       string            // the configured plugin name
+	token      [sha256.Size]byte // sha256 of the bearer token, compared in constant time
+	catalog    *catalog.Client   // to read rules and Environments; Core is set from KIGUMI_CORE
+	api        *http.ServeMux
+	now        func() time.Time
+	rules      *catalog.Cache[*ruleSet]
+	envs       *catalog.Cache[envSet]
 
 	mu  sync.Mutex
 	cfg *config
@@ -166,11 +170,13 @@ func (s *server) handleConfig(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid_config", err.Error())
 		return
 	}
+	s.configured.Store(true)
 	w.WriteHeader(http.StatusNoContent)
 }
 
 func (s *server) handleHealth(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+	s.health.SetConfigured(s.configured.Load())
+	s.health.Write(w)
 }
 
 func (s *server) handleManifest(w http.ResponseWriter, r *http.Request) {

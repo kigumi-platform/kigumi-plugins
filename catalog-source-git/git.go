@@ -55,6 +55,14 @@ func (r *repo) tried() bool {
 	return r.try
 }
 
+// synced is how the last clone or fetch went: whether one was tried, and
+// why it failed, "" when it worked.
+func (r *repo) synced() (tried bool, lastErr string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.try, r.lastErr
+}
+
 // answer returns the current answer, or nil and why there is none yet.
 func (r *repo) answer() (*answer, string) {
 	r.mu.Lock()

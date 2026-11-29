@@ -763,9 +763,11 @@ func (s *server) dagu(ctx context.Context, c *config, method, path string, body,
 	}
 	resp, err := s.client.Do(req)
 	if err != nil {
+		s.observeDagu(ctx, 0, err)
 		return 0, "", err
 	}
 	defer resp.Body.Close()
+	s.observeDagu(ctx, resp.StatusCode, nil)
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxAnswer))
 	if err != nil {
 		return 0, "", err

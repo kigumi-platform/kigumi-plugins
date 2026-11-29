@@ -98,7 +98,7 @@ func newServer(token string) *server {
 	s.sites.entries = map[string]*siteEntry{}
 	s.sites.fresh = treeFresh
 	s.diagrams = newDiagramStore()
-	s.health.ReadyWhen("Configured")
+	s.health.ReadyWhen(health.Configured)
 	s.reindex = make(chan struct{}, 1)
 	s.mux = http.NewServeMux()
 	s.mux.HandleFunc("GET /_kigumi/manifest", s.handleManifest)
@@ -290,11 +290,7 @@ func (s *server) handleConfig(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *server) handleHealth(w http.ResponseWriter, r *http.Request) {
-	if s.settings.Load() == nil {
-		s.health.Set("Configured", false, "WaitingForConfig", "Waiting for its config from core")
-	} else {
-		s.health.Set("Configured", true, "Configured", "")
-	}
+	s.health.SetConfigured(s.settings.Load() != nil)
 	s.health.Write(w)
 }
 

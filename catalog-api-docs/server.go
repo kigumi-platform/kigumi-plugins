@@ -17,6 +17,7 @@ import (
 	"sync/atomic"
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/entitymatch"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/health"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/logs"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/metrics"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/route"
@@ -117,6 +118,7 @@ func mustJSON(v any) []byte {
 }
 
 type server struct {
+	health   health.Conditions // its answer to GET /_kigumi/health
 	name     string            // the configured plugin name
 	token    [sha256.Size]byte // sha256 of the bearer token, compared in constant time
 	mux      *http.ServeMux
@@ -222,11 +224,8 @@ func (s *server) handleConfig(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *server) handleHealth(w http.ResponseWriter, r *http.Request) {
-	if s.settings.Load() == nil {
-		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"status": "not configured"})
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+	s.health.SetConfigured(s.settings.Load() != nil)
+	s.health.Write(w)
 }
 
 // handleExtensions answers with no extensions until the plugin is configured.

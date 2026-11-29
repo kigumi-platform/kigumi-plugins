@@ -131,7 +131,7 @@ type server struct {
 func newServer(token string) *server {
 	s := &server{name: defaultPluginName, token: sha256.Sum256([]byte(token)), newTicker: realTicker, coreToken: token, now: time.Now,
 		client: &http.Client{Timeout: authorizeTimeout, Transport: logs.Transport(nil)}, sourceClient: &http.Client{Timeout: sourceTimeout, Transport: logs.Transport(nil)}}
-	s.health.ReadyWhen("Configured", "SourcesListed")
+	s.health.ReadyWhen(health.Configured, "SourcesListed")
 	s.statuses = newStatusStore()
 	s.api = http.NewServeMux()
 	s.api.HandleFunc("GET /_kigumi/manifest", s.handleManifest)
@@ -413,11 +413,7 @@ func (s *server) handleConfig(w http.ResponseWriter, r *http.Request) {
 // holding traffic back.
 func (s *server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	idx := s.index()
-	if idx == nil {
-		s.health.Set("Configured", false, "WaitingForConfig", "Waiting for its config from core")
-	} else {
-		s.health.Set("Configured", true, "Configured", "")
-	}
+	s.health.SetConfigured(idx != nil)
 	if s.sourcesReady.Load() {
 		s.health.Set("SourcesListed", true, "Listed", "")
 	} else {

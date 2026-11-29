@@ -23,6 +23,7 @@ import (
 
 	"kigumi.sadman.xyz/kigumi/spec/schedule"
 
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/health"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/logs"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/metrics"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/route"
@@ -102,6 +103,7 @@ type answer struct {
 }
 
 type server struct {
+	health  health.Conditions // its answer to GET /_kigumi/health
 	name    string            // the configured plugin name
 	token   [sha256.Size]byte // sha256 of the bearer token, compared in constant time
 	api     *http.ServeMux
@@ -124,6 +126,7 @@ type server struct {
 func newServer(token, dataDir string, now func() time.Time) *server {
 	s := &server{name: defaultPluginName, token: sha256.Sum256([]byte(token)), dataDir: dataDir, now: now,
 		http: &http.Client{Timeout: time.Minute, Transport: logs.Transport(nil)}, newTicker: realTicker}
+	s.health.ReadyWhenTried("FeedsFetched") // serves what it has once each feed was fetched once
 	s.api = http.NewServeMux()
 	s.api.HandleFunc("GET /_kigumi/manifest", s.handleManifest)
 	s.api.HandleFunc("GET /_kigumi/health", s.handleHealth)
@@ -535,14 +538,41 @@ func etagMatches(header, etag string) bool {
 // handleHealth is 200 once every feed has been read or tried, whether or
 // not it worked: a failure shows through documents, as a problem.
 func (s *server) handleHealth(w http.ResponseWriter, r *http.Request) {
-	switch _, err := s.documents(); {
-	case err == nil:
-		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
-	case errors.Is(err, errNotRead):
-		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"status": "fetching"})
+	configured, unread, failed, total, firstErr := s.feedsFetched()
+	s.health.SetConfigured(configured)
+	switch {
+	case !configured:
+		s.health.Remove("FeedsFetched")
+	case unread > 0:
+		s.health.SetStatus("FeedsFetched", health.Unknown, "Fetching", fmt.Sprintf("Fetching %d of %d calendar feeds for the first time", unread, total))
+	case failed > 0:
+		// It serves what it has, each failed feed a problem.
+		s.health.Set("FeedsFetched", false, "FetchFailed", fmt.Sprintf("%d of %d calendar feeds failed to fetch: %s", failed, total, firstErr))
 	default:
-		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"status": "not configured"})
+		s.health.Set("FeedsFetched", true, "Fetched", "")
 	}
+	s.health.Write(w)
+}
+
+// feedsFetched is how the feeds' latest fetches went.
+func (s *server) feedsFetched() (configured bool, unread, failed, total int, firstErr string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.cfg == nil {
+		return false, 0, 0, 0, ""
+	}
+	for i := range s.cfg.Feeds {
+		snap := s.feeds[s.cfg.Feeds[i].key()].snapshot()
+		switch {
+		case !snap.tried:
+			unread++
+		case snap.err != "":
+			if failed++; firstErr == "" {
+				firstErr = snap.err
+			}
+		}
+	}
+	return true, unread, failed, len(s.cfg.Feeds), firstErr
 }
 
 func (s *server) handleManifest(w http.ResponseWriter, r *http.Request) {

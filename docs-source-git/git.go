@@ -53,6 +53,30 @@ type clone struct {
 	metrics   *gitMetrics
 }
 
+// failing is how many of the clones in use could not reach their
+// repository at the last fetch, of how many, with the first one's error. A
+// repository or ref that is not there is its document's to fix, and its
+// readers see that, so it is not counted.
+func (cs *clones) failing() (failed, total int, first error) {
+	cs.mu.Lock()
+	all := make([]*clone, 0, len(cs.all))
+	for _, c := range cs.all {
+		all = append(all, c)
+	}
+	cs.mu.Unlock()
+	for _, c := range all {
+		c.mu.Lock()
+		var se *srcError
+		if err := c.err; err != nil && !(errors.As(err, &se) && se.code == "source_not_found") {
+			if failed++; first == nil {
+				first = err
+			}
+		}
+		c.mu.Unlock()
+	}
+	return failed, len(all), first
+}
+
 func (cs *clones) get(r *repo) *clone {
 	cs.mu.Lock()
 	defer cs.mu.Unlock()

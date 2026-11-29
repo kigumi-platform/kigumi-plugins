@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"cmp"
+	"context"
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/json"
@@ -23,6 +24,7 @@ import (
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/entitymatch"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/entitytemplate"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/events"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/health"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/logs"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/metrics"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/route"
@@ -245,10 +247,11 @@ func baseURL(field, s string) (string, error) {
 }
 
 type server struct {
-	name  string            // the configured plugin name
-	token [sha256.Size]byte // sha256 of the bearer token, compared in constant time
-	mux   *http.ServeMux
-	cfg   atomic.Pointer[config]
+	health health.Conditions // its answer to GET /_kigumi/health; DaguReachable set by each call to Dagu
+	name   string            // the configured plugin name
+	token  [sha256.Size]byte // sha256 of the bearer token, compared in constant time
+	mux    *http.ServeMux
+	cfg    atomic.Pointer[config]
 
 	// core is core's local URL for capability calls; coreToken our token.
 	core      string
@@ -296,6 +299,9 @@ type server struct {
 func newServer(token string) *server {
 	s := &server{name: defaultPluginName, token: sha256.Sum256([]byte(token)), coreToken: token, client: &http.Client{Timeout: daguTimeout, Transport: logs.Transport(nil)}, started: time.Now(), now: time.Now,
 		live: newLive(), statusKick: make(chan struct{}, 1), watchKick: make(chan struct{}, 1), suspended: map[string]bool{}}
+	s.health.ReadyWhen(health.Configured) // serves with Dagu away, saying so
+	s.health.SetConfigured(false) // first in the list, as in every plugin
+	s.health.SetStatus("DaguReachable", health.Unknown, "NotAskedYet", "Dagu has not been called yet")
 	s.authz.Token = token
 	s.catalog = catalog.Client{Token: token, HTTP: s.client}
 	s.workflows = catalog.Cache[[]entity]{What: "workflows", TTL: workflowsTTL, Fetch: s.fetchWorkflows, Now: func() time.Time { return s.now() }}
@@ -375,11 +381,26 @@ func (s *server) handleConfig(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *server) handleHealth(w http.ResponseWriter, r *http.Request) {
-	if s.cfg.Load() == nil {
-		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"status": "not configured"})
-		return
+	s.health.SetConfigured(s.cfg.Load() != nil)
+	s.health.Write(w)
+}
+
+// observeDagu sets DaguReachable from a call to Dagu: its answer's status
+// code, or the error when there was none. Dagu away is for admins: the
+// plugin still serves, and says so on each Workflow (its Ready).
+func (s *server) observeDagu(ctx context.Context, code int, err error) {
+	switch {
+	case ctx.Err() != nil:
+		// The caller gave up: nothing learned about Dagu.
+	case err != nil:
+		s.health.Set("DaguReachable", false, "Unreachable", "Dagu cannot be reached: "+err.Error())
+	case code == http.StatusUnauthorized || code == http.StatusForbidden:
+		s.health.Set("DaguReachable", false, "Refused", fmt.Sprintf("Dagu refused the plugin's token (HTTP %d): check tokenFile", code))
+	case code >= 500:
+		s.health.Set("DaguReachable", false, "Failing", fmt.Sprintf("Dagu answered HTTP %d", code))
+	default:
+		s.health.Set("DaguReachable", true, "Answered", "")
 	}
-	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
 
 // labelsSchema is the schema of a set of Dagu run labels, described by desc.

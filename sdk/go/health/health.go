@@ -11,9 +11,17 @@
 // as it answers, and writes the answer with Write:
 //
 //	func (s *server) handleHealth(w http.ResponseWriter, r *http.Request) {
-//		s.health.Set("Configured", s.cfg.Load() != nil, "", "")
+//		s.health.SetConfigured(s.cfg.Load() != nil)
 //		s.health.Write(w)
 //	}
+//
+// Every plugin reports Configured, and a condition for each thing outside
+// it that it depends on or loads, so an admin sees why it is not well:
+// SourceSynced for a fetch, PoliciesLoaded for what it read, DaguReachable
+// for a service it calls. A plugin with nothing more, which only serves
+// pages, reports Configured alone. Which conditions gate traffic is
+// ReadyWhen's: one about a service that is away while the plugin still
+// serves, such as a mail server, is for admins only.
 //
 // Answer quickly, without the locks your work holds: an answer that does
 // not come is a hang.
@@ -79,6 +87,52 @@ func (c *Conditions) ReadyWhen(types ...string) {
 	c.SetReady(func(l []Condition) bool {
 		for _, t := range types {
 			if !slices.ContainsFunc(l, func(x Condition) bool { return x.Type == t && x.Status == True }) {
+				return false
+			}
+		}
+		return true
+	})
+}
+
+// Configured is the condition every plugin reports: whether it has its
+// config from core, which core pushes before it waits for the plugin to be
+// ready. SetConfigured sets it.
+const Configured = "Configured"
+
+// SetConfigured sets Configured: True once the plugin has a config it
+// took, else False, waiting for one.
+func (c *Conditions) SetConfigured(ok bool) {
+	if ok {
+		c.Set(Configured, true, "Configured", "")
+		return
+	}
+	c.Set(Configured, false, "WaitingForConfig", "Waiting for its config from core")
+}
+
+// SetResult sets condition typ from how the latest try of something went,
+// such as a fetch: True with okReason when err is nil, else False with
+// failReason and err's text, for admins. Before a first try, set it
+// Unknown with SetStatus.
+func (c *Conditions) SetResult(typ string, err error, okReason, failReason string) {
+	if err == nil {
+		c.Set(typ, true, okReason, "")
+		return
+	}
+	c.Set(typ, false, failReason, err.Error())
+}
+
+// ReadyWhenTried makes Write answer 200 when Configured is True and each
+// of types has been tried, True or False but not Unknown: a source that
+// serves what it has, its problems included, once its first fetch ended,
+// and not before, so its consumers do not take a source still loading as
+// empty. Any other condition is for admins only.
+func (c *Conditions) ReadyWhenTried(types ...string) {
+	c.SetReady(func(l []Condition) bool {
+		if !slices.ContainsFunc(l, func(x Condition) bool { return x.Type == Configured && x.Status == True }) {
+			return false
+		}
+		for _, t := range types {
+			if !slices.ContainsFunc(l, func(x Condition) bool { return x.Type == t && x.Status != Unknown }) {
 				return false
 			}
 		}
@@ -164,8 +218,9 @@ func (c *Conditions) Ready() bool {
 }
 
 // Answer is the health answer: 200 and status "ok" when ready, else 503
-// with the message of the first False condition, or its type, as status;
-// "not ready" when a gating condition is not set yet.
+// with the message of the first False condition, or its type, as status,
+// else of the first Unknown one with a message, such as a first fetch
+// going on; "not ready" when a gating condition is not set yet.
 type Answer struct {
 	Status     string      `json:"status"`
 	Conditions []Condition `json:"conditions"`
@@ -177,7 +232,7 @@ func (c *Conditions) Answer() (int, Answer) {
 	if c.Ready() {
 		return http.StatusOK, Answer{Status: "ok", Conditions: list}
 	}
-	text := "not ready"
+	text := ""
 	for _, x := range list {
 		if x.Status == False {
 			text = x.Message
@@ -186,6 +241,14 @@ func (c *Conditions) Answer() (int, Answer) {
 			}
 			break
 		}
+	}
+	for _, x := range list {
+		if text == "" && x.Status == Unknown && x.Message != "" {
+			text = x.Message
+		}
+	}
+	if text == "" {
+		text = "not ready"
 	}
 	return http.StatusServiceUnavailable, Answer{Status: text, Conditions: list}
 }

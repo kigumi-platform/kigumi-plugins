@@ -42,7 +42,7 @@ func errCode(t *testing.T, rec *httptest.ResponseRecorder) string {
 func TestBeforeConfig(t *testing.T) {
 	s := newTestServer(t)
 	rec := do(s, "GET", "/_kigumi/health", "")
-	if rec.Code != 503 || !strings.Contains(rec.Body.String(), "not configured") {
+	if rec.Code != 503 || !strings.Contains(rec.Body.String(), "WaitingForConfig") {
 		t.Errorf("health: %d %s", rec.Code, rec.Body)
 	}
 	rec = do(s, "GET", "/_kigumi/cap/ui.v1/kit.css", "")

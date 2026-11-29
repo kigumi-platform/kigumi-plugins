@@ -17,8 +17,10 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/health"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/metrics"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/notifychannel"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/route"
@@ -61,11 +63,13 @@ type config struct {
 }
 
 type server struct {
-	name  string            // the configured plugin name
-	token [sha256.Size]byte // sha256 of the bearer token, compared in constant time
-	api   *http.ServeMux
-	sent  *sentLog
-	now   func() time.Time
+	configured atomic.Bool       // it took a config from core
+	health     health.Conditions // its answer to GET /_kigumi/health
+	name       string            // the configured plugin name
+	token      [sha256.Size]byte // sha256 of the bearer token, compared in constant time
+	api        *http.ServeMux
+	sent       *sentLog
+	now        func() time.Time
 
 	mu     sync.Mutex
 	cfg    *config // nil until configured
@@ -79,6 +83,10 @@ func newServer(token, dataDir string) (*server, error) {
 		return nil, err
 	}
 	s := &server{name: defaultPluginName, token: sha256.Sum256([]byte(token)), sent: sent, now: time.Now}
+	// A mail server away is for admins: core keeps the email and tries again.
+	s.health.ReadyWhen(health.Configured)
+	s.health.SetConfigured(false) // first in the list, as in every plugin
+	s.health.SetStatus("MailServerReachable", health.Unknown, "NothingSentYet", "No email has been sent yet")
 	s.api = http.NewServeMux()
 	s.api.HandleFunc("GET /_kigumi/manifest", s.handleManifest)
 	s.api.HandleFunc("GET /_kigumi/health", s.handleHealth)
@@ -275,6 +283,7 @@ func (s *server) handleConfig(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid_config", err.Error())
 		return
 	}
+	s.configured.Store(true)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -386,17 +395,22 @@ func (s *server) handleDeliver(w http.ResponseWriter, r *http.Request) {
 	var rej *rejected
 	switch {
 	case errors.As(err, &rej):
+		s.health.Set("MailServerReachable", true, "Answered", "") // it answered, refusing this one
 		notifychannel.SendingContext(r.Context(), start, notifychannel.Rejected)
 		slog.WarnContext(r.Context(), "email refused", "delivery", d.ID, "to", d.To.Ref, "reply", rej.reply)
 		writeError(w, http.StatusUnprocessableEntity, "rejected", "the mail server refused it: "+rej.reply)
 		return
 	case err != nil:
+		if r.Context().Err() == nil {
+			s.health.Set("MailServerReachable", false, "SendFailed", "The latest email could not be sent; it will be tried again: "+err.Error())
+		}
 		notifychannel.SendingContext(r.Context(), start, notifychannel.Retry)
 		slog.WarnContext(r.Context(), "email not sent; it will be tried again", "delivery", d.ID, "to", d.To.Ref, "attempt", d.Attempt, "err", err)
 		w.Header().Set("Retry-After", "30")
 		writeError(w, http.StatusServiceUnavailable, "unavailable", "the mail server could not take it now: "+err.Error())
 		return
 	}
+	s.health.Set("MailServerReachable", true, "Sent", "")
 	notifychannel.SendingContext(r.Context(), start, notifychannel.Sent)
 	if err := s.sent.add(d.ID, s.now()); err != nil {
 		slog.ErrorContext(r.Context(), "cannot remember a sent email; a retry may send it twice", "delivery", d.ID, "err", err)
@@ -406,7 +420,8 @@ func (s *server) handleDeliver(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *server) handleHealth(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+	s.health.SetConfigured(s.configured.Load())
+	s.health.Write(w)
 }
 
 func (s *server) handleManifest(w http.ResponseWriter, r *http.Request) {

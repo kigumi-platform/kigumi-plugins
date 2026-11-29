@@ -6,6 +6,7 @@ import (
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"slices"
@@ -15,6 +16,7 @@ import (
 	"time"
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/health"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/identity"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/metrics"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/route"
@@ -35,7 +37,8 @@ type running struct {
 }
 
 type server struct {
-	metrics  *rbacMetrics // see metrics.go
+	health   health.Conditions // its answer to GET /_kigumi/health
+	metrics  *rbacMetrics      // see metrics.go
 	name     string
 	token    [sha256.Size]byte // sha256 of the bearer token, compared in constant time
 	verifier *verifier
@@ -69,6 +72,7 @@ func newServer(name, token, core string, client *http.Client) *server {
 		newTicker: realTicker,
 		kick:      make(chan struct{}, 1),
 	}
+	s.health.ReadyWhen(health.Configured, "PoliciesLoaded") // decides nothing without policies
 	s.api = http.NewServeMux()
 	s.api.HandleFunc("GET /_kigumi/manifest", s.handleManifest)
 	s.api.HandleFunc("GET /_kigumi/health", s.handleHealth)
@@ -227,14 +231,25 @@ func (s *server) handleConfig(w http.ResponseWriter, r *http.Request) {
 
 func (s *server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	ps, run := s.policies()
+	s.health.SetConfigured(run != nil)
 	switch {
 	case run == nil:
-		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"status": "not configured"})
+		s.health.Remove("PoliciesLoaded")
+		s.health.Remove("PoliciesValid")
 	case ps.set == nil:
-		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"status": "policies not loaded"})
+		s.health.Set("PoliciesLoaded", false, "NotLoaded", fmt.Sprintf("No policies loaded yet: %d problems", len(ps.problems)))
+		s.health.Remove("PoliciesValid")
 	default:
-		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+		s.health.Set("PoliciesLoaded", true, "Loaded", "")
+		if len(ps.problems) > 0 {
+			// A reload with problems is refused: the policies before it
+			// stay in force.
+			s.health.Set("PoliciesValid", false, "ReloadRefused", fmt.Sprintf("The latest policies have %d problems, so the ones before stay in force", len(ps.problems)))
+		} else {
+			s.health.Set("PoliciesValid", true, "Valid", "")
+		}
 	}
+	s.health.Write(w)
 }
 
 func (s *server) handleManifest(w http.ResponseWriter, r *http.Request) {

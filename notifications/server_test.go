@@ -25,8 +25,8 @@ func TestManifest(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &m); err != nil || strings.Join(m.Provides, ",") != "notify.v1,inbox.v1,entity-validator.v1,calendar-source.v1" || m.Mount != defaultMount {
 		t.Fatalf("%v %s", err, rec.Body)
 	}
-	if rec := g.do("GET", "/_kigumi/health", "", nil, nil); rec.Code != 200 {
-		t.Errorf("health %d", rec.Code)
+	if rec := g.do("GET", "/_kigumi/health", "", nil, nil); rec.Code != 503 || !strings.Contains(rec.Body.String(), "WaitingForConfig") {
+		t.Errorf("health before config: %d %s", rec.Code, rec.Body)
 	}
 }
 

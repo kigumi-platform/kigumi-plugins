@@ -22,6 +22,7 @@ import (
 
 	"kigumi.sadman.xyz/kigumi/spec"
 
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/health"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/logs"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/metrics"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/route"
@@ -51,6 +52,7 @@ type config struct {
 }
 
 type server struct {
+	health    health.Conditions // its answer to GET /_kigumi/health
 	name      string            // the configured plugin name
 	token     [sha256.Size]byte // sha256 of the bearer token, compared in constant time
 	store     *store
@@ -221,11 +223,8 @@ func (s *server) handleConfig(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *server) handleHealth(w http.ResponseWriter, r *http.Request) {
-	if s.config() == nil {
-		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"status": "not configured"})
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+	s.health.SetConfigured(s.config() != nil)
+	s.health.Write(w)
 }
 
 // handleManifest serves the manifest. auth.label follows the applied config,

@@ -18,6 +18,7 @@ import (
 	"sync"
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/editurl"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/health"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/metrics"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/route"
 )
@@ -38,9 +39,10 @@ type config struct {
 }
 
 type server struct {
-	name  string            // the configured plugin name
-	token [sha256.Size]byte // sha256 of the bearer token, compared in constant time
-	api   *http.ServeMux
+	health health.Conditions // its answer to GET /_kigumi/health
+	name   string            // the configured plugin name
+	token  [sha256.Size]byte // sha256 of the bearer token, compared in constant time
+	api    *http.ServeMux
 
 	mu  sync.Mutex
 	cfg *config // nil until configured
@@ -328,11 +330,8 @@ func etagMatches(header, etag string) bool {
 }
 
 func (s *server) handleHealth(w http.ResponseWriter, r *http.Request) {
-	if s.config() == nil {
-		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"status": "not configured"})
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+	s.health.SetConfigured(s.config() != nil)
+	s.health.Write(w)
 }
 
 func (s *server) handleManifest(w http.ResponseWriter, r *http.Request) {

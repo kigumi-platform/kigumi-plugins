@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/logs"
@@ -59,6 +60,47 @@ type provider struct {
 	keys      []publicKey
 	keysAt    time.Time
 	keysTried time.Time // last JWKS fetch attempt
+
+	// discovered is how the latest discovery went, read by the health
+	// answer without mu, which a fetch holds; nil before the first.
+	discovered atomic.Pointer[discovery]
+	probedAt   atomic.Int64 // unix seconds of the last probe, see probe
+}
+
+// probeEvery is how often probe asks a provider whose discovery failed.
+const probeEvery = 30 * time.Second
+
+// probe asks the provider for its discovery document again, in the
+// background, when the latest discovery failed and no probe ran in the
+// last probeEvery: so ProviderDiscovered turns True once the provider is
+// back, without waiting for a sign-in or the cache's hour.
+func (p *provider) probe() {
+	d := p.discovered.Load()
+	now := p.now().Unix()
+	last := p.probedAt.Load()
+	if d == nil || d.err == "" || now-last < int64(probeEvery/time.Second) || !p.probedAt.CompareAndSwap(last, now) {
+		return
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		m, err := p.fetchMetadata(ctx)
+		if err != nil {
+			p.discovered.Store(&discovery{err: err.Error(), kept: p.cachedMetadata() != nil})
+			return
+		}
+		p.mu.Lock()
+		p.meta, p.metaAt = m, p.now()
+		p.mu.Unlock()
+		p.discovered.Store(&discovery{})
+	}()
+}
+
+// discovery is how a discovery fetch went: err is "" when it worked; kept
+// is whether an earlier document is still in use after one that failed.
+type discovery struct {
+	err  string
+	kept bool
 }
 
 func newProvider(issuer string, now func() time.Time) *provider {
@@ -107,6 +149,8 @@ func (p *provider) metadata(ctx context.Context) (*metadata, error) {
 	}
 	m, err := p.fetchMetadata(ctx)
 	if err != nil {
+		p.probedAt.Store(p.now().Unix()) // a try: the next probe waits probeEvery
+		p.discovered.Store(&discovery{err: err.Error(), kept: p.meta != nil})
 		if p.meta != nil {
 			slog.WarnContext(ctx, "oidc discovery refresh failed; keeping the previous document", "err", err)
 			p.metaAt = p.now()
@@ -115,6 +159,7 @@ func (p *provider) metadata(ctx context.Context) (*metadata, error) {
 		return nil, err
 	}
 	p.meta, p.metaAt = m, p.now()
+	p.discovered.Store(&discovery{})
 	return m, nil
 }
 

@@ -16,9 +16,11 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/health"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/logs"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/metrics"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/notifychannel"
@@ -51,15 +53,17 @@ type config struct {
 }
 
 type server struct {
-	name    string            // the configured plugin name
-	token   [sha256.Size]byte // sha256 of the bearer token, compared in constant time
-	catalog *catalog.Client   // to read Webhook entities; Core is set from KIGUMI_CORE
-	api     *http.ServeMux
-	sent    *sentLog
-	now     func() time.Time
-	client  *http.Client // to the endpoints
-	hooks   *catalog.Cache[[]*webhook]
-	status  *catalog.StatusReporter // each Webhook's Delivering condition; nil without core
+	configured atomic.Bool       // it took a config from core
+	health     health.Conditions // its answer to GET /_kigumi/health
+	name       string            // the configured plugin name
+	token      [sha256.Size]byte // sha256 of the bearer token, compared in constant time
+	catalog    *catalog.Client   // to read Webhook entities; Core is set from KIGUMI_CORE
+	api        *http.ServeMux
+	sent       *sentLog
+	now        func() time.Time
+	client     *http.Client // to the endpoints
+	hooks      *catalog.Cache[[]*webhook]
+	status     *catalog.StatusReporter // each Webhook's Delivering condition; nil without core
 
 	mu      sync.Mutex
 	cfg     *config            // nil until configured
@@ -231,6 +235,7 @@ func (s *server) handleConfig(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid_config", err.Error())
 		return
 	}
+	s.configured.Store(true)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -438,7 +443,8 @@ func (s *server) reportDelivery(h *webhook, res result) {
 }
 
 func (s *server) handleHealth(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+	s.health.SetConfigured(s.configured.Load())
+	s.health.Write(w)
 }
 
 func (s *server) handleManifest(w http.ResponseWriter, r *http.Request) {

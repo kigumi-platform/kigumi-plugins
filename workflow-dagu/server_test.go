@@ -1,8 +1,10 @@
 package main
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"net/http"
@@ -16,6 +18,7 @@ import (
 	"time"
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/entitymatch"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/health"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/logs"
 )
 
@@ -1380,5 +1383,57 @@ func TestStartLabelsReadEntities(t *testing.T) {
 		if got, _ := json.Marshal(wd.started[0]["labels"]); string(got) != want {
 			t.Errorf("%s: %s", values, got)
 		}
+	}
+}
+
+// DaguReachable says how the latest call to Dagu went; Dagu away leaves
+// the plugin ready, saying so.
+func TestDaguReachable(t *testing.T) {
+	wd := newWorld(t)
+	cond := func() health.Condition {
+		t.Helper()
+		var a health.Answer
+		rec := wd.call("GET", "/_kigumi/health", "")
+		json.Unmarshal(rec.Body.Bytes(), &a)
+		if rec.Code != 200 {
+			t.Errorf("health %d %s", rec.Code, rec.Body)
+		}
+		for _, c := range a.Conditions {
+			if c.Type == "DaguReachable" {
+				return c
+			}
+		}
+		t.Fatalf("no DaguReachable: %+v", a)
+		return health.Condition{}
+	}
+	ctx := context.Background()
+	ask := func() { wd.s.describe(ctx, &call{cfg: wd.s.cfg.Load(), dag: "create-service"}) }
+	ask()
+	if c := cond(); c.Status != health.True || c.Reason != "Answered" {
+		t.Errorf("answered: %+v", c)
+	}
+	for code, reason := range map[int]string{401: "Refused", 403: "Refused", 502: "Failing"} {
+		wd.hook = func(w http.ResponseWriter, r *http.Request) bool { w.WriteHeader(code); return true }
+		ask()
+		if c := cond(); c.Status != health.False || c.Reason != reason {
+			t.Errorf("HTTP %d: %+v", code, c)
+		}
+	}
+	// Not found is Dagu answering.
+	wd.hook = func(w http.ResponseWriter, r *http.Request) bool { w.WriteHeader(404); return true }
+	ask()
+	if c := cond(); c.Status != health.True {
+		t.Errorf("404: %+v", c)
+	}
+	wd.s.observeDagu(ctx, 0, errors.New("dial tcp: connection refused"))
+	if c := cond(); c.Status != health.False || c.Reason != "Unreachable" || !strings.Contains(c.Message, "connection refused") {
+		t.Errorf("unreachable: %+v", c)
+	}
+	// A caller that gave up tells nothing about Dagu.
+	gone, cancel := context.WithCancel(ctx)
+	cancel()
+	wd.s.observeDagu(gone, 0, context.Canceled)
+	if c := cond(); c.Reason != "Unreachable" {
+		t.Errorf("cancelled call changed it: %+v", c)
 	}
 }

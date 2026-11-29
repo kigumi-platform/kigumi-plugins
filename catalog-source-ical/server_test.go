@@ -354,7 +354,7 @@ func TestNotReadYet(t *testing.T) {
 	if rec := call(s, "GET", documentsPath, ""); rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), "source_unavailable") {
 		t.Errorf("documents: %d %s", rec.Code, rec.Body)
 	}
-	if rec := call(s, "GET", "/_kigumi/health", ""); rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), "fetching") {
+	if rec := call(s, "GET", "/_kigumi/health", ""); rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), `"status":"Fetching 1 of 2 calendar feeds for the first time"`) {
 		t.Errorf("health: %d %s", rec.Code, rec.Body)
 	}
 	// With a copy from an earlier run, the slow feed counts as read.
@@ -387,6 +387,9 @@ func TestSecretURL(t *testing.T) {
 	if l := docs(t, s); len(l.Items) != 1 || len(l.Problems) != 0 {
 		t.Fatalf("%+v", l)
 	}
+	if h := call(s, "GET", "/_kigumi/health", ""); h.Code != http.StatusOK || !strings.Contains(h.Body.String(), `"type":"FeedsFetched","status":"True"`) {
+		t.Errorf("fetched: %d %s", h.Code, h.Body)
+	}
 	// Errors never show the address, from the file or the server.
 	f.set("", http.StatusNotFound)
 	c.set(t0.Add(time.Hour))
@@ -394,6 +397,11 @@ func TestSecretURL(t *testing.T) {
 	body := call(s, "GET", documentsPath, "").Body.String()
 	if strings.Contains(body, "a1b2c3") || !strings.Contains(body, "404") {
 		t.Errorf("problem shows the secret, or not the failure: %s", body)
+	}
+	// Health says so too, still ready on the copy it has.
+	h := call(s, "GET", "/_kigumi/health", "")
+	if hb := h.Body.String(); h.Code != http.StatusOK || strings.Contains(hb, "a1b2c3") || !strings.Contains(hb, `"reason":"FetchFailed","message":"1 of 1 calendar feeds failed to fetch: `) || !strings.Contains(hb, "404") {
+		t.Errorf("health shows the secret, or not the failure: %d %s", h.Code, hb)
 	}
 	f.Close()
 	c.set(t0.Add(3 * time.Hour))
@@ -535,7 +543,7 @@ func TestConfig(t *testing.T) {
 	if rec := call(s, "PUT", "/_kigumi/config", `{"interval":"1s"}`); rec.Code != http.StatusBadRequest {
 		t.Errorf("invalid: %d", rec.Code)
 	}
-	if rec := call(s, "GET", "/_kigumi/health", ""); rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), "not configured") {
+	if rec := call(s, "GET", "/_kigumi/health", ""); rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), "WaitingForConfig") {
 		t.Errorf("health: %d %s", rec.Code, rec.Body)
 	}
 }
