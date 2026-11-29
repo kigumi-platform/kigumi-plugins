@@ -1,5 +1,5 @@
 // Built by ui-shell/telemetry/build.mjs from src/telemetry.js; do not edit.
-// Source sha256: 93d3404514b9e40b143471c4835a3acbe3e9c43ab0c933c944eb9d0f5da7ef6d (src/telemetry.js, then package-lock.json)
+// Source sha256: ec61680cdccbfd4885f6220c78c246a847fbb40a4e7c4e8ac8a728eca597daa3 (src/telemetry.js, then package-lock.json)
 // Bundled packages, all Apache-2.0, as LICENSE-telemetry beside this file says:
 //   @opentelemetry/api@1.10.0
 //   @opentelemetry/core@3.1.1
