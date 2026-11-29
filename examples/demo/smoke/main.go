@@ -72,6 +72,7 @@ func main() {
 	runGate(alice, bob)
 	pluginMetrics()
 	breakGlass(alice, bob)
+	browserTelemetry(alice, bob, guest, anon) // before metrics: the dashboard reads what it counts
 	metrics(anon)
 	logFiles()
 	tracing(alice)
@@ -92,9 +93,10 @@ type user struct {
 	name     string
 	c        *http.Client
 	n        int
-	location string // the Location of the last answer
-	bearer   string // sent as Authorization: Bearer, like a tool with an API token
-	rid      string // sent as X-Request-Id, to find the request's trace
+	location string            // the Location of the last answer
+	bearer   string            // sent as Authorization: Bearer, like a tool with an API token
+	rid      string            // sent as X-Request-Id, to find the request's trace
+	headers  map[string]string // sent with every request, as a browser's own
 }
 
 func newUser(name string) *user {
@@ -157,6 +159,9 @@ func (u *user) do(method, path, contentType string, body io.Reader, want ...int)
 	}
 	if u.rid != "" {
 		req.Header.Set("X-Request-Id", u.rid)
+	}
+	for k, v := range u.headers {
+		req.Header.Set(k, v)
 	}
 	resp, err := u.c.Do(req)
 	if err != nil {
@@ -2473,4 +2478,137 @@ func monitoringReads(text string) []string {
 		}
 	}
 	return failures
+}
+
+// browserTelemetry checks telemetry.browser as the UI's pages use it: core
+// tells signed-in users' pages to send, takes what alice's page sends,
+// counts it by the plugin whose page it was, passes on only what may leave
+// the browser, continues the trace of her page's calls, and refuses guests,
+// strangers, other sites, oversized sends and a page sending too often.
+func browserTelemetry(alice, bob, guest, anon *user) {
+	const endpoint = "/_kigumi/telemetry/browser/v1"
+	var me struct {
+		Telemetry *struct {
+			Browser *struct {
+				Endpoint    string  `json:"endpoint"`
+				SampleRatio float64 `json:"sampleRatio"`
+			} `json:"browser"`
+		} `json:"telemetry"`
+	}
+	if alice.getJSON("/_kigumi/me", &me) && (me.Telemetry == nil || me.Telemetry.Browser == nil || me.Telemetry.Browser.Endpoint != endpoint) {
+		fail(alice, http.MethodGet, "/_kigumi/me", "no telemetry.browser for her pages")
+	}
+	for _, u := range []*user{guest, anon} {
+		me.Telemetry = nil
+		if u.getJSON("/_kigumi/me", &me) && me.Telemetry != nil {
+			fail(u, http.MethodGet, "/_kigumi/me", "told to send browser telemetry")
+		}
+	}
+
+	page := map[string]string{"Sec-Fetch-Site": "same-origin", "Referer": base + "/catalog/default/component/receipts?tab=overview"}
+	send := func(u *user, signal, body string, want ...int) []byte {
+		u.headers = page
+		defer func() { u.headers = nil }()
+		return u.do(http.MethodPost, endpoint+"/"+signal, "application/json", strings.NewReader(body), want...)
+	}
+	traceID := fmt.Sprintf("%032x", time.Now().UnixNano())
+	logs := `{"resourceLogs":[{"resource":{"attributes":[{"key":"session.id","value":{"stringValue":"0123456789abcdef0123456789abcdef"}},{"key":"enduser.id","value":{"stringValue":"alice"}}]},
+"scopeLogs":[{"scope":{"name":"smoke"},"logRecords":[
+{"eventName":"browser.page_load"},
+{"eventName":"browser.web_vital","attributes":[{"key":"browser.web_vital.name","value":{"stringValue":"LCP"}},{"key":"browser.web_vital.value","value":{"doubleValue":1800}}]},
+{"eventName":"browser.web_vital","attributes":[{"key":"browser.web_vital.name","value":{"stringValue":"CLS"}},{"key":"browser.web_vital.value","value":{"doubleValue":0.05}}]},
+{"eventName":"browser.error","traceId":"` + traceID + `","spanId":"00f067aa0ba902b7","attributes":[{"key":"browser.error.kind","value":{"stringValue":"error"}}],"body":{"stringValue":"failed to load ` + base + `/catalog/?token=smoke-secret"}}]}]}]}`
+	send(alice, "logs", logs)
+	spans := `{"resourceSpans":[{"scopeSpans":[{"scope":{"name":"smoke"},"spans":[{"traceId":"` + traceID + `","spanId":"00f067aa0ba902b7","name":"documentLoad","kind":1,
+"startTimeUnixNano":"1700000000000000000","endTimeUnixNano":"1700000000500000000",
+"attributes":[{"key":"url.full","value":{"stringValue":"` + base + `/catalog/?q=smoke-secret#top"}}]}]}]}]}`
+	send(alice, "traces", spans)
+
+	var got []traceSpan
+	for range 20 {
+		if sinkGet("/spans?trace="+traceID, &got); len(got) > 0 {
+			break
+		}
+		time.Sleep(time.Second)
+	}
+	switch {
+	case len(got) == 0:
+		failures = append(failures, "browser telemetry: the page's span did not reach tracesink")
+	case got[0].Service != "kigumi-browser" || got[0].Attrs["url.full"] != base+"/catalog/":
+		failures = append(failures, fmt.Sprintf("browser telemetry: span as %q with url.full %q, want kigumi-browser and no query", got[0].Service, got[0].Attrs["url.full"]))
+	}
+	var lines []otlpLine
+	for range 20 {
+		if sinkGet("/logs?service=kigumi-browser&trace="+traceID, &lines); len(lines) > 0 {
+			break
+		}
+		time.Sleep(time.Second)
+	}
+	switch {
+	case len(lines) == 0:
+		failures = append(failures, "browser telemetry: the page's error did not reach tracesink in its trace")
+	case strings.Contains(lines[0].Body, "smoke-secret") || lines[0].Attrs["enduser.id"] != "":
+		failures = append(failures, "browser telemetry: what may not leave the browser reached tracesink: "+lines[0].Body)
+	}
+	b := scrape()
+	for _, want := range []string{`kigumi_browser_page_loads_total{plugin="catalog"} `, `kigumi_browser_errors_total{kind="error",plugin="catalog"} `,
+		`kigumi_browser_web_vital_seconds_count{plugin="catalog",vital="LCP"} `} {
+		if !strings.Contains(b, "\n"+want) || strings.Contains(b, "\n"+want+"0\n") {
+			failures = append(failures, "browser telemetry: no "+strings.TrimSpace(want)+" above 0")
+		}
+	}
+
+	// A page's call carries its trace, which core continues.
+	rid := fmt.Sprintf("smoke-page-%d", time.Now().UnixNano())
+	pageTrace := fmt.Sprintf("%032x", time.Now().UnixNano()+1)
+	alice.rid, alice.headers = rid, map[string]string{"Sec-Fetch-Site": "same-origin", "traceparent": "00-" + pageTrace + "-00f067aa0ba902b7-01"}
+	alice.get("/api/workflows/workflows/default/receipts-backup")
+	alice.rid, alice.headers = "", nil
+	var call []traceSpan
+	for range 20 {
+		if sinkGet("/spans?attr="+url.QueryEscape("kigumi.request_id="+rid), &call); len(call) > 0 {
+			break
+		}
+		time.Sleep(time.Second)
+	}
+	if len(call) == 0 || call[0].TraceID != pageTrace {
+		failures = append(failures, "browser telemetry: core did not continue the page's trace "+pageTrace)
+	}
+
+	anon.headers = page
+	anon.do(http.MethodPost, endpoint+"/logs", "application/json", strings.NewReader(logs), http.StatusUnauthorized)
+	anon.headers = nil
+	send(guest, "logs", logs, http.StatusUnauthorized)
+	alice.headers = map[string]string{"Sec-Fetch-Site": "cross-site", "Origin": "https://elsewhere.example"}
+	alice.do(http.MethodPost, endpoint+"/logs", "application/json", strings.NewReader(logs), http.StatusForbidden)
+	alice.headers = nil
+	send(alice, "logs", strings.Repeat(" ", 64<<10+1), http.StatusRequestEntityTooLarge)
+	limited := false
+	for range 40 { // the demo's rate: 30 at once
+		r, err := bob.c.Do(mustRequest(http.MethodPost, base+endpoint+"/logs", logs, page))
+		if err == nil {
+			r.Body.Close()
+			if r.StatusCode == http.StatusTooManyRequests {
+				limited = true
+				break
+			}
+		}
+	}
+	if !limited {
+		failures = append(failures, "browser telemetry: bob's page was never limited")
+	}
+}
+
+// mustRequest is a JSON POST with headers, for sends whose answers are
+// counted rather than checked one by one.
+func mustRequest(method, target, body string, headers map[string]string) *http.Request {
+	req, err := http.NewRequest(method, target, strings.NewReader(body))
+	if err != nil {
+		panic(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
+	return req
 }

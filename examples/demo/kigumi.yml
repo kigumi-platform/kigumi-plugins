@@ -55,6 +55,8 @@ telemetry:
   metrics:
     listen: 127.0.0.1:9100       # Prometheus scrapes http://127.0.0.1:9100/metrics; not on :8080
     otlp: {interval: 10s}        # and the collector gets them pushed, every 10s
+  browser:                       # every page's web vitals, errors and spans, through core
+    sampleRatio: 1               # spans of every page load, for the demo; 0.1 by default
 
 permissions:
   required: true                 # never run without permission-rbac; it also checks access to each plugin
@@ -260,7 +262,7 @@ plugins:
           exclude: ["docs/plans/**"]
         kigumi-plugins:
           path: ../..
-          exclude: ["docs/plans/**", "examples/*/data/**", "examples/demo/dex.yml"]
+          exclude: ["docs/plans/**", "examples/*/data/**", "examples/demo/dex.yml", "**/node_modules/**"] # node_modules: npm packages ui-shell/telemetry builds with
         handbook:                 # team docs, such as the receipts runbook
           path: handbook
           editUrl: https://git.example.com/acme/handbook/edit/main/{path} # each page's Edit link; demo only, the host is made up
@@ -272,8 +274,11 @@ plugins:
         - "**/*.yaml"
         - "**/*.go"
         - "**/*.sh"
+        - "**/*.js"
+        - "**/*.mjs"
         - "**/*.json"
         - "**/LICENSE"
+        - "**/LICENSE-*"
         - "**/NOTICE"
       # exclude: ["**/.env*", "**/*.pem", "**/*.key"]
 

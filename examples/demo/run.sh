@@ -205,10 +205,11 @@ mailsink_pid=$!
 data/bin/hooksink --listen 127.0.0.1:8092 --secret-file data/webhook-secrets/dev-hooks >data/hooksink.log 2>&1 &
 hooksink_pid=$!
 
-# tracesink: OTLP/HTTP on 127.0.0.1:4318, which core sends its spans to
-# (telemetry.tracing). It keeps the latest in memory and lists them at
-# http://127.0.0.1:4318/spans?trace=<id>; smoke checks a trace there.
-data/bin/tracesink --listen 127.0.0.1:4318 >data/tracesink.log 2>&1 &
+# tracesink: OTLP/HTTP on 127.0.0.1:4318, which core sends its spans, log
+# lines and metrics to (telemetry.endpoint). It keeps the latest in memory and
+# lists them at http://127.0.0.1:4318/spans?trace=<id>; smoke checks a trace
+# there. It forwards each export to make monitoring's collector, when it runs.
+data/bin/tracesink --listen 127.0.0.1:4318 --forward http://127.0.0.1:4320 >data/tracesink.log 2>&1 &
 tracesink_pid=$!
 
 # Dagu, on 127.0.0.1:8090 with its own sign-in, admin / adminpass. Demo

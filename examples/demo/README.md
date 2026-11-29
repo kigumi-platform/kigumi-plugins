@@ -82,7 +82,20 @@ You don't need it for the demo. kigumi shows runs and logs itself.
 
 - As alice, open **Permissions** to see roles, bindings and policies. Bob doesn't have this page.
 - Core's Prometheus metrics are at http://127.0.0.1:9100/metrics (`telemetry.metrics.listen`), not on :8080, so only who reaches that address reads them.
-- `make monitoring`, with podman or docker on Linux, starts Prometheus at http://127.0.0.1:9090, scraping the demo with kigumi's alert and SLO rules, and Grafana at http://127.0.0.1:3000 on kigumi's dashboard, read-only and without signing in. Both come from core's `monitoring` folder, copied afresh at each start; `make monitoring-stop` ends them. `PROMETHEUS_PORT` and `GRAFANA_PORT` move them.
+- `make monitoring`, with podman or docker on Linux, starts an OpenTelemetry Collector on 127.0.0.1:4320, Prometheus at http://127.0.0.1:9090 with kigumi's alert and SLO rules, and Grafana at http://127.0.0.1:3000 on kigumi's dashboard, read-only and without signing in. It runs push mode, as [production can](../../../kigumi/docs/observability.md): core pushes its metrics over OTLP every 10 seconds, tracesink forwards them to the collector, and the collector writes them to Prometheus's OTLP receiver, under the names the scrape at :9100 serves. Nothing scrapes. The rules and dashboard come from core's `monitoring` folder, copied afresh at each start; `make monitoring-stop` ends all three. `PROMETHEUS_PORT` and `GRAFANA_PORT` move them.
+
+  ```mermaid
+  flowchart LR
+    browser["Browser pages"] -- "OTLP: vitals, errors, spans" --> core["kigumi core<br/>counts kigumi_browser_*"]
+    plugins["Plugins"] -- "OTLP: their own spans" --> sink
+    core -- "OTLP: spans, logs, metrics" --> sink["tracesink :4318<br/>keeps spans and logs for smoke"]
+    sink -- "OTLP, with make monitoring" --> otel["OpenTelemetry Collector :4320<br/>stores nothing"]
+    otel -- "OTLP: metrics" --> prom["Prometheus :9090<br/>stores, runs the rules"]
+    otel -. "spans, logs" .-> stores["Tempo, Loki<br/>in production, not in the demo"]
+    prom --> grafana["Grafana :3000"]
+  ```
+
+- Every page sends browser telemetry (`telemetry.browser`, spans of every page load in the demo) to core, which counts it as `kigumi_browser_*` (the dashboard's Browser row) and passes it to tracesink: `curl -s 127.0.0.1:4318/spans | grep kigumi-browser` shows a page's spans, its calls in the same trace as core's.
 - Core's log is on the terminal as text and in `data/logs/kigumi.log` as JSON, plugins' lines included; each request's access line is in `data/logs/access.log`. Both rotate at 10 MB.
 - Policies are in [`policies/`](policies) and in the catalog under `kigumi-system`. Edit one, and the change applies within about 10 seconds. Put your own in `data/policies/`, which git ignores: the smoke test briefly freezes two workflows there for all but admins, to check the break glass.
 
@@ -110,7 +123,7 @@ You don't need it for the demo. kigumi shows runs and logs itself.
 | githttp (git repositories for docs) | http://127.0.0.1:8091 |
 | mailsink (stand-in mail server for notify-email) | SMTP on 127.0.0.1:1025 |
 | hooksink (stand-in webhook receiver for notify-webhook) | HTTP on 127.0.0.1:8092; logs to `data/hooksink.log` |
-| tracesink (stand-in OpenTelemetry collector for core's spans) | OTLP/HTTP on 127.0.0.1:4318; a trace's spans at http://127.0.0.1:4318/spans?trace=<trace id>, which every log line names as `trace_id` |
+| tracesink (stand-in OpenTelemetry collector for core's spans, logs and metrics) | OTLP/HTTP on 127.0.0.1:4318; a trace's spans at http://127.0.0.1:4318/spans?trace=<trace id>, which every log line names as `trace_id`. Forwards to `make monitoring`'s collector on 127.0.0.1:4320 while that runs |
 
 Dex, Dagu, githttp and mailsink start and stop with the demo.
 

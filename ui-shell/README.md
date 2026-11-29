@@ -11,6 +11,7 @@ The look and feel of [kigumi](https://kigumi.sadman.xyz/kigumi): one top bar, si
 - **Sign-in page** that lists every way to sign in.
 - **Signed-in devices:** users see where they are signed in and sign out any device; admins with `core.sessions.manage` do the same for anyone.
 - **Live events:** one stream of core's event hub per browser, held by one tab and shared with the others, so the bell (and any page, through `shell.events`) hears at once when something changed; polling stays as the safety net. Admins with `core.events.watch` get an **Events** page (user menu, admin): live events with their data, who watches and how far behind, and the event types plugins publish. Users with `core.status.read`, admins by default and anyone it is granted to, get a **Status** page (user menu, help): every plugin's status and since when, the conditions it reports, its restarts (and those after it stopped answering) and its circuit breaker, refreshed every 5 seconds; those with `core.plugins.restart` too may restart a plugin core runs.
+- **Browser telemetry:** with core's [`telemetry.browser`](../../kigumi/docs/operations.md#browser-telemetry) on, every page, each plugin's too, sends its web vitals, page load and script errors, and for a sampled share of page loads its spans, to core, which counts them and passes on what may leave the browser. A sampled page's calls carry `traceparent`, so one trace runs from the click through core to the plugin. The shell loads `telemetry.js` only when `/_kigumi/me` says to, never for a browser that sends Global Privacy Control, and a failure there never breaks the page. Nothing is loaded from elsewhere.
 - **Fast navigation:** cached chrome, smooth page transitions and prefetch on hover.
 - **Design kit** (`kit.css`) for plugin authors: plain HTML looks right with no classes.
 - Self-contained: fonts and icons are bundled.
@@ -59,6 +60,9 @@ With plugin access checks on, users need `plugin.access` on `ui-shell` to see th
 ```sh
 make build
 make test
+make telemetry   # rebuild web/telemetry.js after changing telemetry/src or a version
 ```
 
-Icons from [Lucide](https://lucide.dev) (ISC). Inter and JetBrains Mono under the SIL Open Font License.
+`web/telemetry.js` is built from [`telemetry/src/telemetry.js`](telemetry/src/telemetry.js) with OpenTelemetry for JavaScript and web-vitals, at the exact versions [`telemetry/package-lock.json`](telemetry/package-lock.json) pins, by [`telemetry/build.mjs`](telemetry/build.mjs). The bundle is committed, so building the plugin needs no Node.js; its header lists each package's version and the hash of what it was built from, and a test fails when it is stale or a package is not Apache-2.0 ([`web/LICENSE-telemetry`](web/LICENSE-telemetry)).
+
+Icons from [Lucide](https://lucide.dev) (ISC). Inter and JetBrains Mono under the SIL Open Font License. OpenTelemetry for JavaScript and web-vitals under the Apache License 2.0.

@@ -1,12 +1,17 @@
 #!/bin/sh
-# Starts Prometheus and Grafana for the demo, in containers (podman, else
-# docker): Prometheus scrapes core's metrics at 127.0.0.1:9100 and evaluates
-# kigumi's alert and SLO rules, and Grafana opens on kigumi's dashboard. The
+# Starts an OpenTelemetry Collector, Prometheus and Grafana for the demo, in
+# containers (podman, else docker), as push mode runs in production: core
+# pushes its metrics over OTLP (telemetry.metrics.otlp) to tracesink, which
+# forwards them to the collector on 127.0.0.1:4320, which writes them to
+# Prometheus's OTLP receiver. Nothing scrapes. Prometheus stores them and
+# evaluates kigumi's alert and SLO rules, and Grafana opens on kigumi's
+# dashboard. The collector stores nothing: spans and log lines stay in
+# tracesink, which has them already. The
 # rules and the dashboard are core's (its monitoring folder), copied afresh
 # at each start, so they are never out of date. `make monitoring` runs it,
-# again to restart; `make monitoring-stop` (this script with stop) ends both.
+# again to restart; `make monitoring-stop` (this script with stop) ends them.
 #
-# Both listen on 127.0.0.1 only. Grafana shows dashboards to anyone who
+# All listen on 127.0.0.1 only. Grafana shows dashboards to anyone who
 # reaches it, without signing in, and lets no one change them: there is no
 # sign-in form or basic auth, its admin password is random and kept in
 # data/monitoring, and it never calls out (updates, news, plugin installs).
@@ -15,11 +20,13 @@
 set -eu
 cd "$(dirname "$0")"
 
+collector_image=docker.io/otel/opentelemetry-collector:0.165.0
 prometheus_image=docker.io/prom/prometheus:v3.4.1
 grafana_image=docker.io/grafana/grafana:12.0.2
 prometheus_port=${PROMETHEUS_PORT:-9090}
 grafana_port=${GRAFANA_PORT:-3000}
-names="kigumi-demo-prometheus kigumi-demo-grafana"
+collector_port=4320 # tracesink --forward in run.sh
+names="kigumi-demo-collector kigumi-demo-prometheus kigumi-demo-grafana"
 
 if command -v podman >/dev/null 2>&1; then
 	run=podman
@@ -38,7 +45,7 @@ if [ "${1:-}" = stop ]; then
 	exit 0
 fi
 
-for port in "$prometheus_port" "$grafana_port"; do
+for port in "$collector_port" "$prometheus_port" "$grafana_port"; do
 	if curl -s -o /dev/null --max-time 2 "http://127.0.0.1:$port/"; then
 		echo "something is listening on 127.0.0.1:$port: stop it, or set PROMETHEUS_PORT or GRAFANA_PORT" >&2
 		exit 1
@@ -62,12 +69,43 @@ mkdir -p "$dir/rules" "$dir/grafana/datasources" "$dir/grafana/dashboards" "$dir
 cp "$core/prometheus/kigumi-rules.yml" "$dir/rules/"
 cp "$core/grafana/kigumi.json" "$dir/grafana/dashboard-files/"
 
+cat >"$dir/collector.yml" <<EOF
+receivers:
+  otlp:
+    protocols:
+      http: {endpoint: "127.0.0.1:$collector_port"}
+processors:
+  memory_limiter: {check_interval: 1s, limit_percentage: 80, spike_limit_percentage: 20}
+  batch: {}
+exporters:
+  otlp_http/prometheus:
+    metrics_endpoint: "http://127.0.0.1:$prometheus_port/api/v1/otlp/v1/metrics"
+  nop: {} # where Tempo's and Loki's exporters go; the demo has no store for them
+service:
+  pipelines:
+    metrics:
+      receivers: [otlp]
+      processors: [memory_limiter, batch]
+      exporters: [otlp_http/prometheus]
+    traces:
+      receivers: [otlp]
+      processors: [memory_limiter, batch]
+      exporters: [nop]
+    logs:
+      receivers: [otlp]
+      processors: [memory_limiter, batch]
+      exporters: [nop]
+  telemetry:
+    metrics: {level: none} # its own metrics, on :8888 otherwise
+EOF
+# Nothing to scrape: the collector writes to the OTLP receiver, which names
+# a series's job for its service.name (kigumi). The receiver keeps counters'
+# _total and units' suffixes, the names core serves on :9100.
 cat >"$dir/prometheus.yml" <<EOF
-global: {scrape_interval: 15s, evaluation_interval: 15s}
+global: {evaluation_interval: 15s}
 rule_files: [/etc/prometheus/rules/*.yml]
-scrape_configs:
-  - job_name: kigumi
-    static_configs: [{targets: ["127.0.0.1:9100"]}] # telemetry.metrics.listen in kigumi.yml
+otlp:
+  translation_strategy: UnderscoreEscapingWithSuffixes
 EOF
 cat >"$dir/grafana/datasources/prometheus.yml" <<EOF
 apiVersion: 1
@@ -91,7 +129,13 @@ $run run -d --rm --name kigumi-demo-prometheus --network host \
 	-v "$PWD/$dir/rules:/etc/prometheus/rules:ro,Z" \
 	"$prometheus_image" \
 	--config.file=/etc/prometheus/prometheus.yml \
-	--web.listen-address="127.0.0.1:$prometheus_port" >/dev/null
+	--web.listen-address="127.0.0.1:$prometheus_port" \
+	--web.enable-otlp-receiver \
+	--enable-feature=exemplar-storage >/dev/null
+
+$run run -d --rm --name kigumi-demo-collector --network host \
+	-v "$PWD/$dir/collector.yml:/etc/otelcol/config.yaml:ro,Z" \
+	"$collector_image" --config=/etc/otelcol/config.yaml >/dev/null
 
 $run run -d --rm --name kigumi-demo-grafana --network host \
 	-v "$PWD/$dir/grafana/datasources:/etc/grafana/provisioning/datasources:ro,Z" \
@@ -126,9 +170,20 @@ ready() {
 }
 ready "http://127.0.0.1:$prometheus_port/-/ready" Prometheus kigumi-demo-prometheus
 ready "http://127.0.0.1:$grafana_port/api/health" Grafana kigumi-demo-grafana
+# The OTLP receiver answers 405 to a GET, once it is up.
+i=0
+until [ "$(curl -s -o /dev/null -w '%{http_code}' --max-time 2 "http://127.0.0.1:$collector_port/v1/metrics")" = 405 ]; do
+	i=$((i + 1))
+	if [ "$i" -ge 60 ]; then
+		echo "the collector did not start; see: $run logs kigumi-demo-collector" >&2
+		exit 1
+	fi
+	sleep 1
+done
 
+echo "Collector:  http://127.0.0.1:$collector_port (OTLP/HTTP, metrics from tracesink)"
 echo "Prometheus: http://127.0.0.1:$prometheus_port (alerts: /alerts)"
 echo "Grafana:    http://127.0.0.1:$grafana_port"
 if ! curl -s -o /dev/null --max-time 2 http://127.0.0.1:9100/metrics; then
-	echo "the demo is not running: start it with make demo; Prometheus reads it once it is"
+	echo "the demo is not running: start it with make demo; its metrics arrive once it is"
 fi

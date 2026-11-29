@@ -1,0 +1,12 @@
+web/telemetry.js bundles OpenTelemetry for JavaScript
+(https://github.com/open-telemetry/opentelemetry-js and
+https://github.com/open-telemetry/opentelemetry-js-contrib),
+Copyright The OpenTelemetry Authors, and web-vitals
+(https://github.com/GoogleChrome/web-vitals), Copyright Google LLC.
+The packages and their versions are listed at the top of web/telemetry.js.
+
+Each is licensed under the Apache License, Version 2.0, the license of this
+repository, whose text is in LICENSE at its root and at
+https://www.apache.org/licenses/LICENSE-2.0. They are distributed on an
+"AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express
+or implied.

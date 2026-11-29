@@ -49,7 +49,7 @@ func render(cfg config) (*assetSet, error) {
 }
 
 // renderFrom is render over any file system holding kit.css, shell.js,
-// picker.js, popups.js, icons.svg and the fonts, either at its root or
+// picker.js, popups.js, telemetry.js, icons.svg and the fonts, either at its root or
 // under web/.
 func renderFrom(files fs.FS, cfg config) (*assetSet, error) {
 	if st, err := fs.Stat(files, "web"); err == nil && st.IsDir() {
@@ -126,12 +126,18 @@ func renderFrom(files fs.FS, cfg config) (*assetSet, error) {
 	if err != nil {
 		return nil, err
 	}
+	telemetry, err := read("telemetry.js")
+	if err != nil {
+		return nil, err
+	}
 	set := assetSet{
 		"kit.css":   newAsset(css, "text/css; charset=utf-8"),
 		"shell.js":  newAsset(js, "text/javascript; charset=utf-8"),
 		"picker.js": newAsset(picker, "text/javascript; charset=utf-8"),
 		"popups.js": newAsset(popups, "text/javascript; charset=utf-8"),
-		"icons.svg": newAsset(icons, "image/svg+xml"),
+		// Loaded by shell.js only when core's telemetry.browser is on.
+		"telemetry.js": newAsset(telemetry, "text/javascript; charset=utf-8"),
+		"icons.svg":    newAsset(icons, "image/svg+xml"),
 	}
 	for name, img := range images {
 		if img == nil {

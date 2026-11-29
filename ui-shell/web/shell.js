@@ -146,6 +146,16 @@ function clearCache() {
   }
 }
 
+// startTelemetry loads the browser telemetry when /_kigumi/me says this
+// user's pages send it (core's telemetry.browser), unless the browser asks
+// for no tracking with Global Privacy Control. It never holds the page up
+// or breaks it: any failure leaves the page without telemetry.
+const startTelemetry = (me) => {
+  const settings = me?.telemetry?.browser;
+  if (!settings || navigator.globalPrivacyControl === true) return;
+  import("/_kigumi/ui/telemetry.js").then((m) => m.start(settings)).catch(() => {});
+};
+
 const subOf = (me) => (me?.user && typeof me.user === "object" ? String(me.user.sub ?? "") : null);
 
 // The shell owns the full viewport, so kit.css's centred, padded body is
@@ -992,6 +1002,7 @@ class KigumiShell extends HTMLElement {
     this.#me.resolve(meP);
     this.#nav.resolve(navP);
     this.#load(meP, navP, cached);
+    meP.then(startTelemetry, () => {});
   }
 
   // On a login page, [data-k-title] takes the title, and a[data-k-logins],

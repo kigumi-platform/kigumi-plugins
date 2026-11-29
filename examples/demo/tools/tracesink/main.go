@@ -5,21 +5,26 @@
 // through core and the plugins, and that its lines and metrics arrive.
 // GET /spans?trace=<id> lists a trace's spans, and ?attr=<key>=<value> the
 // spans with that attribute; GET /logs?service=<name>&trace=<id> the lines;
-// GET /metrics the names of the metrics in the latest send, as JSON.
+// GET /metrics the names of the metrics in the latest send, as JSON. With
+// --forward it also passes each export on to a collector, such as the one
+// make monitoring runs, and drops it when that collector is not there.
 // Demo only: plain HTTP, loopback only, nothing kept on disk.
 package main
 
 import (
+	"bytes"
 	"compress/gzip"
 	"encoding/hex"
 	"encoding/json"
 	"flag"
+	"fmt"
 	"io"
 	"log"
 	"net/http"
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	collogs "go.opentelemetry.io/proto/otlp/collector/logs/v1"
 	colmetrics "go.opentelemetry.io/proto/otlp/collector/metrics/v1"
@@ -65,7 +70,11 @@ type span struct {
 
 func main() {
 	addr := flag.String("listen", "127.0.0.1:4318", "address to take OTLP/HTTP on")
+	flag.StringVar(&forwardTo, "forward", "", "a collector's OTLP/HTTP base URL to pass each export on to, such as http://127.0.0.1:4320")
 	flag.Parse()
+	if forwardTo != "" {
+		go forward()
+	}
 	var mu sync.Mutex
 	var spans []span
 	var lines []line
@@ -205,7 +214,51 @@ func read(w http.ResponseWriter, r *http.Request, m proto.Message) bool {
 		http.Error(w, "not an OTLP export", http.StatusBadRequest)
 		return false
 	}
+	if forwardTo != "" {
+		select {
+		case exports <- export{path: r.URL.Path, body: b}:
+		default: // the collector is slow or gone: drop, as a collector's queue does
+		}
+	}
 	return true
+}
+
+// forwardTo is --forward; exports wait for forward to send them on.
+var (
+	forwardTo string
+	exports   = make(chan export, 256)
+)
+
+type export struct {
+	path string
+	body []byte
+}
+
+// forward sends each export on to forwardTo, as protobuf; when the collector
+// is not there, it drops them and says so once.
+func forward() {
+	c := &http.Client{Timeout: 5 * time.Second}
+	down := false
+	for e := range exports {
+		resp, err := c.Post(strings.TrimRight(forwardTo, "/")+e.path, "application/x-protobuf", bytes.NewReader(e.body))
+		if err == nil {
+			b, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+			resp.Body.Close()
+			if resp.StatusCode/100 != 2 {
+				err = fmt.Errorf("%s answered %s: %s", e.path, resp.Status, bytes.TrimSpace(b))
+			}
+		}
+		switch {
+		case err != nil:
+			if !down {
+				log.Printf("not forwarding to %s until it answers: %v", forwardTo, err)
+			}
+			down = true
+		case down:
+			log.Printf("forwarding to %s again", forwardTo)
+			down = false
+		}
+	}
 }
 
 // answer answers an export with resp.

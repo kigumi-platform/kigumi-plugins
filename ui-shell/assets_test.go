@@ -63,6 +63,7 @@ func TestRenderFailsWithoutMarker(t *testing.T) {
 			"web/shell.js":             {Data: []byte("const CONFIG = {};\nexport {};\n")},
 			"web/picker.js":            {Data: []byte("export {};\n")},
 			"web/popups.js":            {Data: []byte("export {};\n")},
+			"web/telemetry.js":         {Data: []byte("export function start() {}\n")},
 			"web/icons.svg":            {Data: []byte("<svg/>")},
 			"web/inter.woff2":          {Data: []byte("wOF2")},
 			"web/jetbrains-mono.woff2": {Data: []byte("wOF2")},
@@ -76,6 +77,7 @@ func TestRenderFailsWithoutMarker(t *testing.T) {
 		"js missing marker":  "web/shell.js",
 		"css marker twice":   "dup",
 		"missing icons":      "web/icons.svg",
+		"missing telemetry":  "web/telemetry.js",
 		"missing font":       "web/inter.woff2",
 	}
 	for name, file := range cases {
@@ -83,7 +85,7 @@ func TestRenderFailsWithoutMarker(t *testing.T) {
 		switch file {
 		case "dup":
 			fsys["web/kit.css"] = &fstest.MapFile{Data: []byte("  --k-primary: #2457c5;\n  --k-primary: #2457c5;\n")}
-		case "web/icons.svg", "web/inter.woff2":
+		case "web/icons.svg", "web/telemetry.js", "web/inter.woff2":
 			delete(fsys, file)
 		default:
 			fsys[file] = &fstest.MapFile{Data: []byte("nothing here")}

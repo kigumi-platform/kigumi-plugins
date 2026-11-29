@@ -1,0 +1,23 @@
+{
+  "name": "kigumi-ui-shell-telemetry",
+  "private": true,
+  "description": "Builds ../web/telemetry.js, the UI shell's browser telemetry: make telemetry in ui-shell",
+  "license": "Apache-2.0",
+  "scripts": {
+    "build": "node build.mjs"
+  },
+  "dependencies": {
+    "@opentelemetry/api": "1.10.0",
+    "@opentelemetry/sdk-trace": "3.1.1",
+    "@opentelemetry/core": "3.1.1",
+    "@opentelemetry/resources": "3.1.1",
+    "@opentelemetry/instrumentation": "0.301.2",
+    "@opentelemetry/instrumentation-document-load": "0.70.1",
+    "@opentelemetry/instrumentation-fetch": "0.301.2",
+    "@opentelemetry/exporter-trace-otlp-http": "0.301.2",
+    "web-vitals": "6.2.3"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2"
+  }
+}

@@ -29,3 +29,4 @@ bin/
 /*/workflows
 # runtime data from the examples
 /examples/*/data/
+/ui-shell/telemetry/node_modules/
