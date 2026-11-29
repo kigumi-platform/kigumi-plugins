@@ -632,3 +632,52 @@ func TestLayoutMatchViewer(t *testing.T) {
 		}
 	}
 }
+
+// TestGrow: a growing card keeps its width while cards follow it in its
+// row, and takes the columns left when it ends the row: the cards after it
+// left out (Links on an entity without links), the next one not fitting,
+// or none. Tablets and wide screens are worked out apart.
+func TestGrow(t *testing.T) {
+	for name, tt := range map[string]struct {
+		cards string
+		links bool
+		want  [2]int // Metadata's span, tablet and wide
+	}{
+		"row, links":                 {`[[{"ref": "catalog/metadata", "width": "small", "grow": true}, {"ref": "catalog/links", "width": "small"}]]`, true, [2]int{1, 2}},
+		"row, no links":              {`[[{"ref": "catalog/metadata", "width": "small", "grow": true}, {"ref": "catalog/links", "width": "small"}]]`, false, [2]int{2, 6}},
+		"row, no links, no grow":     {`[[{"ref": "catalog/metadata", "width": "small"}, {"ref": "catalog/links", "width": "small"}]]`, false, [2]int{2, 2}}, // alone in a row: the tablet row, as before
+		"unsized row, no links":      {`[["catalog/metadata", "catalog/links"]]`, false, [2]int{2, 6}},
+		"flow, next fits":            {`[{"ref": "catalog/metadata", "width": "small", "grow": true}, {"ref": "catalog/links", "width": "small"}, {"ref": "catalog/related", "width": "full"}]`, true, [2]int{1, 2}},
+		"flow, no links":             {`[{"ref": "catalog/metadata", "width": "small", "grow": true}, {"ref": "catalog/links", "width": "small"}, {"ref": "catalog/related", "width": "full"}]`, false, [2]int{2, 6}},
+		"flow, last":                 {`[{"ref": "catalog/related", "width": "full"}, {"ref": "catalog/metadata", "width": "medium", "grow": true}]`, false, [2]int{2, 6}},
+		"flow, wraps on tablet only": {`[{"ref": "catalog/metadata", "width": "small", "grow": true}, {"ref": "catalog/links", "width": "small"}, {"ref": "catalog/related", "width": "small"}]`, true, [2]int{1, 2}},
+	} {
+		var l pageLayout
+		if err := json.Unmarshal([]byte(`{"name": "x", "others": "hide", "cards": `+tt.cards+`}`), &l); err != nil {
+			t.Fatal(err)
+		}
+		if err := checkLayouts([]pageLayout{l}, nil); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		e := &Entity{Kind: "Component", Metadata: Metadata{Name: "a", Namespace: "default"}}
+		if tt.links {
+			e.Metadata.Links = []Link{{URL: "https://example.com"}}
+		}
+		_, cards, _ := pageItems([]pageLayout{l}, e, selection{}, nil, emptyRule{})
+		i := slices.IndexFunc(cards, func(c item) bool { return c.Ref == "catalog/metadata" })
+		got := cards[i].Span
+		if got[1] == 0 {
+			got = spans[cards[i].Width]
+		}
+		if got != tt.want {
+			t.Errorf("%s: Metadata spans %v, want %v", name, got, tt.want)
+		}
+	}
+	var l pageLayout
+	if err := json.Unmarshal([]byte(`{"name": "x", "tabs": [{"ref": "catalog/relations", "grow": true}]}`), &l); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkLayouts([]pageLayout{l}, nil); err == nil || !strings.Contains(err.Error(), "tabs do not grow") {
+		t.Errorf("a growing tab: %v", err)
+	}
+}

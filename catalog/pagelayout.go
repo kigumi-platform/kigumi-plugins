@@ -130,6 +130,7 @@ type layoutItem struct {
 	Ref     string       `json:"ref"`
 	Width   string       `json:"width"`
 	Height  string       `json:"height"`
+	Grow    bool         `json:"grow"` // a card: take the columns left at the end of its row
 	Tone    string       `json:"tone"`
 	Title   string       `json:"title"`
 	Empty   string       `json:"empty"` // "hide" or "show" an extension with nothing for the entity
@@ -371,7 +372,7 @@ func checkEntries(where string, items []layoutItem, builtins []item, cards bool,
 			if inRow {
 				return fmt.Errorf("%s: a row has no headings", where)
 			}
-			if it.Ref != "" || it.Width != "" || it.Height != "" || it.Tone != "" || it.Title != "" || it.Empty != "" {
+			if it.Ref != "" || it.Width != "" || it.Height != "" || it.Tone != "" || it.Title != "" || it.Empty != "" || it.Grow {
 				return fmt.Errorf("%s: a heading entry has only a heading", where)
 			}
 			if n := utf8.RuneCountInString(it.Heading); n > maxHeading {
@@ -397,6 +398,9 @@ func checkEntries(where string, items []layoutItem, builtins []item, cards bool,
 				return fmt.Errorf("%s: %s: tabs have no height", where, it.Ref)
 			}
 			return fmt.Errorf("%s: %s: height must be row or content, got %q", where, it.Ref, it.Height)
+		}
+		if it.Grow && !cards {
+			return fmt.Errorf("%s: %s: tabs do not grow", where, it.Ref)
 		}
 		if it.Tone != "" && (!cards || !slices.Contains(tones, it.Tone)) {
 			if !cards {
@@ -478,6 +482,7 @@ type item struct {
 	Empty                                    string // the entry's empty, if it sets one
 	Span                                     [2]int
 	Start                                    bool
+	Grow                                     bool // the entry's grow
 	Ext                                      *extension
 	row                                      int
 	kinds                                    []string // the only kinds of entity it is on, as kind refs, if any
@@ -516,7 +521,7 @@ func arrange(available []item, entries []layoutItem, others, cardWidth string, h
 		case cardWidth != "":
 			it.Width = cardWidth
 		}
-		it.Height, it.Tone, it.Empty = en.Height, en.Tone, en.Empty
+		it.Height, it.Tone, it.Empty, it.Grow = en.Height, en.Tone, en.Empty, en.Grow
 		if empty != nil && empty(it) {
 			return
 		}
@@ -680,7 +685,9 @@ func emptyOf(l *pageLayout, global, ref string) string {
 // starting the next, a heading taking a row of its own. A fill card takes
 // what the cards before it in its row leave, or the whole row when it
 // starts one. A layout's row starts a row, and so does the card after it.
+// Last, growing cards widen (growRows).
 func layoutRows(cards []item) {
+	defer growRows(cards)
 	var used [2]int // of the current row, on a tablet and on a wide screen
 	for i := 0; i < len(cards); {
 		c := &cards[i]
@@ -712,6 +719,51 @@ func layoutRows(cards []item) {
 				used[k] = (used[k] + span) % n
 			}
 			i++
+		}
+	}
+}
+
+// growRows widens each growing card that ends its row, on a tablet and on
+// a wide screen apart, as rows end in different places on each, to the
+// columns left after it: the next card does not fit beside it, starts a
+// row, or is a heading, or there is none. A card that does not end its row
+// keeps its width.
+func growRows(cards []item) {
+	var span [][2]int // each card's columns as laid out so far
+	grows := false
+	for _, c := range cards {
+		s := c.Span
+		if s[1] == 0 {
+			s = spans[c.Width]
+		}
+		span = append(span, [2]int{max(s[0], 1), max(s[1], 1)})
+		grows = grows || (c.Grow && c.Heading == "")
+	}
+	if !grows {
+		return
+	}
+	grown := slices.Clone(span)
+	for k, n := range cols {
+		used := 0
+		for i, c := range cards {
+			if c.Heading != "" {
+				used = 0
+				continue
+			}
+			if c.Start || used+span[i][k] > n {
+				used = 0
+			}
+			at := used
+			used += span[i][k]
+			ends := i+1 == len(cards) || cards[i+1].Heading != "" || cards[i+1].Start || used+span[i+1][k] > n
+			if c.Grow && ends && used < n {
+				grown[i][k] = n - at
+			}
+		}
+	}
+	for i := range cards {
+		if grown[i] != span[i] {
+			cards[i].Span = grown[i]
 		}
 	}
 }
@@ -780,6 +832,7 @@ var entityPageSchema = func() map[string]any {
 			props["width"] = map[string]any{"enum": cardWidths, "description": "The card's width, overriding the layout's cardWidth and the card's own; in a row, its share of the row"}
 			props["height"] = map[string]any{"enum": cardHeights, "description": "Overrides the layout's cardHeight for this card"}
 			props["tone"] = map[string]any{"enum": tones, "description": "Gives the card a coloured edge, to point to it"}
+			props["grow"] = map[string]any{"type": "boolean", "description": "When the card ends its row with columns left after it, as when the cards after it are left out, it takes them; otherwise it keeps its width"}
 			props["heading"] = text(maxHeading, "Starts a new row under this heading, in place of a card; left out with no card under it")
 		}
 		return map[string]any{"type": []string{"string", "object"}, "pattern": itemRefRE.String(),
