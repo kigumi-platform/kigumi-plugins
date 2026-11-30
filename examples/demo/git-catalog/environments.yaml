@@ -4,8 +4,8 @@
 # (metadata.access, which permission-rbac's resourceGrants allows for reads),
 # so the form of restart-service can offer them to developers, who may use
 # all but production for it (policies/workflows.yaml). The receipts service and its
-# database are each deployed to production and development, so the demo's
-# entity tones colour them by tier (see the catalog's entityPage in
+# database each have an instance in production and in development, which the
+# demo's entity tones colour by tier (see the catalog's entityPage in
 # kigumi.yml), and invoices, deprecated, runs nowhere in particular.
 apiVersion: kigumi/v1
 kind: Environment
@@ -43,31 +43,41 @@ spec:
   owner: group:default/admins
   tier: development
 ---
+# receipts and its database run in production and development: the
+# component and the resource say what is true everywhere, an Instance in
+# each environment says where it runs and what it depends on there, and
+# takes its owner from them.
 apiVersion: kigumi/v1
 kind: Component
 metadata:
   name: receipts
-  description: Stores payment receipts, in production
+  description: Stores payment receipts
 spec:
   type: service
   lifecycle: production
   owner: dev
   system: billing
-  environment: kigumi-system/prod
   dependsOn: [resource:receipts-db]
 ---
 apiVersion: kigumi/v1
-kind: Component
+kind: Instance
+metadata:
+  name: receipts-prod
+  description: Receipts in production
+spec:
+  instanceOf: receipts
+  environment: kigumi-system/prod
+  dependsOn: [receipts-db-prod]
+---
+apiVersion: kigumi/v1
+kind: Instance
 metadata:
   name: receipts-dev
-  description: Stores payment receipts, the development deployment
+  description: Receipts in development
 spec:
-  type: service
-  lifecycle: experimental
-  owner: dev
-  system: billing
+  instanceOf: receipts
   environment: kigumi-system/dev
-  dependsOn: [resource:receipts-db-dev]
+  dependsOn: [receipts-db-dev]
 ---
 apiVersion: kigumi/v1
 kind: Resource
@@ -78,17 +88,23 @@ spec:
   type: database
   owner: dev
   system: billing
+---
+apiVersion: kigumi/v1
+kind: Instance
+metadata:
+  name: receipts-db-prod
+  description: The receipts database in production
+spec:
+  instanceOf: resource:receipts-db
   environment: kigumi-system/prod
 ---
 apiVersion: kigumi/v1
-kind: Resource
+kind: Instance
 metadata:
   name: receipts-db-dev
-  description: Receipts PostgreSQL database for development
+  description: The receipts database for development
 spec:
-  type: database
-  owner: dev
-  system: billing
+  instanceOf: resource:receipts-db
   environment: kigumi-system/dev
 ---
 apiVersion: kigumi/v1

@@ -159,6 +159,7 @@ plugins:
           - name: services
             match: { kinds: [component], types: [service] }
             tabs:
+              - catalog/instances
               - catalog/relations
               - catalog/dependencies
               - catalog-api-docs/apis
@@ -168,6 +169,17 @@ plugins:
             cards:                       # what it is and where to go first, then how it connects, then its runs
               - [{ ref: catalog/metadata, width: medium, grow: true }, { ref: catalog/links, width: medium }]   # grow: Metadata takes the row on an entity without links
               - { ref: catalog/related, width: full }
+              - { ref: workflows/runs-card, width: full }
+          - name: instances              # where something runs: what to do there, and what was done
+            match: { kinds: [instance] }
+            tabs:
+              - { ref: workflows/workflows, empty: show }
+              - workflows/runs
+              - catalog/dependencies
+              - catalog/relations
+            cards:
+              - { ref: catalog/metadata, width: medium }
+              - { ref: catalog/related, width: medium }
               - { ref: workflows/runs-card, width: full }
           - name: resources
             match: { kinds: [resource] }
@@ -230,9 +242,9 @@ plugins:
       tokenFile: data/dagu-actions-token    # a developer API key, created by run.sh
       labels:                     # on every run, over a Workflow's own
         workflow: "{name}"
-      entityLabels:               # how a component's runs are found; a run with them links to that entity
+      entityLabels:               # how an entity's runs are found; a run with them links to that entity
         service: "{name}"
-      match: {kinds: [component, workflow]}   # whose runs are shown; the components and Workflows of this engine
+      match: {kinds: [component, instance, workflow]}   # whose runs are shown; what runs, and the Workflows of this engine
       refresh: 15s                # how often a caller may poll for runs, 5s while one is going (runningRefresh)
 
   - name: workflows              # the Workflows page: form, review, start
@@ -241,8 +253,8 @@ plugins:
       categories:                 # the list's sections, in this order
         - {type: scaffold, title: Scaffold}
         - {type: operations, title: Operations}
-      entityTab:                  # which entities get the tab; workflows choose among them
-        match: {kinds: [component], types: [service]}
+      entityTab:                  # which entities get the tab; workflows choose among them (targets)
+        match: {kinds: [component, instance]}
 
   - name: docs                   # the Docs page, each doc's pages, and the Docs tab
     run: ../../docs/bin/docs

@@ -1,5 +1,5 @@
 # Runs the integration tests against the dev environment: the runs of the
-# receipts-dev entity.
+# receipts-dev instance.
 description: Integration tests on dev
 labels: [service=receipts-dev, env=dev]
 schedule: "*/15 * * * *"

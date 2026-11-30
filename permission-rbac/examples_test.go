@@ -320,17 +320,17 @@ func TestDemoChangeFreeze(t *testing.T) {
 		check Check
 		allow bool
 	}{
-		{"dev restarts receipts in November", nov, bob, restart("receipts"), true},
-		{"dev restarts receipts on December 25", xmas, bob, restart("receipts"), false},
-		{"dev restarts receipts as the freeze starts", time.Date(2026, 12, 20, 0, 0, 0, 0, tokyo), bob, restart("receipts"), false},
-		{"dev restarts receipts on January 5", time.Date(2027, 1, 5, 23, 59, 0, 0, tokyo), bob, restart("receipts"), false},
-		{"dev restarts receipts on January 6", time.Date(2027, 1, 6, 0, 0, 0, 0, tokyo), bob, restart("receipts"), true},
+		{"dev restarts receipts in November", nov, bob, restart("receipts-prod"), true},
+		{"dev restarts receipts on December 25", xmas, bob, restart("receipts-prod"), false},
+		{"dev restarts receipts as the freeze starts", time.Date(2026, 12, 20, 0, 0, 0, 0, tokyo), bob, restart("receipts-prod"), false},
+		{"dev restarts receipts on January 5", time.Date(2027, 1, 5, 23, 59, 0, 0, tokyo), bob, restart("receipts-prod"), false},
+		{"dev restarts receipts on January 6", time.Date(2027, 1, 6, 0, 0, 0, 0, tokyo), bob, restart("receipts-prod"), true},
 		{"dev restarts receipts-dev on December 25", xmas, bob, restart("receipts-dev"), true},
 		{"dev creates a prod service on December 25", xmas, bob, create("prod"), false},
 		{"dev creates a dev service on December 25", xmas, bob, create("dev"), true},
 		{"dev creates a staging service on December 25", xmas, bob, create("staging"), true},
 		{"dev may start restarts at all on December 25", xmas, bob, Check{Permission: "workflow.run.start", Resource: workflow("restart-service")}, true},
-		{"admin restarts receipts on December 25", xmas, alice, restart("receipts"), true},
+		{"admin restarts receipts on December 25", xmas, alice, restart("receipts-prod"), true},
 	} {
 		ps.clock = clockAt(c.at)
 		if r := ps.Decide(c.id, c.check, nil); r.Allow != c.allow {

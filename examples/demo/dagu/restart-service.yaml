@@ -5,13 +5,13 @@ params:
   - name: SERVICE
     type: string
     title: Service
-    description: The service's catalog entity, a full ref once resolved.
-    default: component:default/receipts
+    description: The service's instance in the catalog, a full ref once resolved.
+    default: instance:default/receipts-prod
     required: true
   - name: ENVIRONMENT
     type: string
     title: Environment
-    description: The Environment it runs in, filled from the service's catalog entity.
+    description: The Environment it runs in, filled from the instance's catalog entity.
     max_length: 200
   - name: NOTIFY
     type: string

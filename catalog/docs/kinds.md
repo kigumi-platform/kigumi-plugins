@@ -308,7 +308,7 @@ spec:
   type: runbook
   owner: dev
   source: fs:handbook/receipts
-  documents: [receipts, receipts-dev]
+  documents: [receipts]
 ```
 
 ## Group

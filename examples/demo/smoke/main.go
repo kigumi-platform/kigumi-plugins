@@ -578,7 +578,7 @@ func liveWorkflows(alice *user) {
 	}
 	const runChanged = "workflow-dagu.run.changed.v1"
 	heard(runChanged, "workflow:default/restart-service", 20*time.Second)
-	heard(runChanged, "component:default/receipts-dev", 20*time.Second)
+	heard(runChanged, "instance:default/receipts-dev", 20*time.Second)
 
 	const wf = "/api/workflows/workflows/default/receipts-backup"
 	const page = "/catalog/workflow/default/receipts-backup"
@@ -793,7 +793,7 @@ func breakGlass(alice, bob *user) {
 	}
 	const path = "/api/workflows/workflows/default/restart-service/runs"
 	start := func() map[string]any {
-		return map[string]any{"id": runID(), "entity": "component:default/receipts-dev",
+		return map[string]any{"id": runID(), "entity": "instance:default/receipts-dev",
 			"values": map[string]string{"SERVICE": "receipts-dev", "REASON": "make smoke: break glass"}}
 	}
 	bob.postJSON(path, start(), http.StatusForbidden)
@@ -1191,7 +1191,7 @@ func browse(u *user, admin bool) {
 			u.get("/workflows/" + w.Namespace + "/" + w.Name)
 		}
 	}
-	u.get("/api/workflows/workflows/default/restart-service?entity=" + q("component:default/receipts-dev"))
+	u.get("/api/workflows/workflows/default/restart-service?entity=" + q("instance:default/receipts-dev"))
 	// An entity field's picker (picker.v1, as the browser reaches it): the
 	// catalog's Environments, which everyone may read (metadata.access). The
 	// field requires workflow.field.use, which admins hold on every one and
@@ -1222,7 +1222,7 @@ func browse(u *user, admin bool) {
 		}
 		return out
 	}
-	target := "&target=" + q("component:default/receipts-dev")
+	target := "&target=" + q("instance:default/receipts-dev")
 	var picked, named offered
 	if u.getJSON(field+fieldQuery("ENVIRONMENT")+target+"&limit=50&q=", &picked) {
 		got := disabledOf(picked)
@@ -1249,15 +1249,16 @@ func browse(u *user, admin bool) {
 			}
 		}
 	}
-	// SERVICE is an entity field too: the catalog's services, and nothing else.
+	// SERVICE is an entity field too: the instances of components, so where
+	// a service runs, and no database's.
 	var services offered
 	if u.getJSON(field+fieldQuery("SERVICE")+"&limit=50&q=", &services) {
 		if len(services.Items) == 0 {
 			fail(u, http.MethodGet, field, "SERVICE offers no services")
 		}
 		for _, it := range services.Items {
-			if !strings.HasPrefix(it.Value, "component:") {
-				fail(u, http.MethodGet, field, "SERVICE offers "+it.Value+", which is not a component")
+			if !strings.HasPrefix(it.Value, "instance:") || strings.Contains(it.Value, "-db-") {
+				fail(u, http.MethodGet, field, "SERVICE offers "+it.Value+", which is not an instance of a component")
 			}
 		}
 	}
@@ -1334,7 +1335,7 @@ func dependentFields(u *user, admin bool) {
 			}
 			// The row is the catalog's: the owner named as the user sees it,
 			// the dev group's title, and the entity's page.
-			if owner != "Dev" || !strings.HasPrefix(it.Href, "/catalog/component/") {
+			if owner != "Dev" || !strings.HasPrefix(it.Href, "/catalog/instance/") || strings.Contains(it.Value, "-db-") {
 				fail(u, http.MethodGet, field, fmt.Sprintf("with the team %s, SERVICE offers %s, owned by %q, page %q", dev, it.Value, owner, it.Href))
 			}
 		}
@@ -1350,7 +1351,7 @@ func dependentFields(u *user, admin bool) {
 	// runs in, and nothing, with a notice, until a service is chosen.
 	envs := "?workflow=" + q("workflow:default/restart-team-service") + "&field=ENVIRONMENT&limit=50"
 	var env offered
-	if u.getJSON(field+envs+"&values="+q("SERVICE=component:default/receipts-dev"), &env) &&
+	if u.getJSON(field+envs+"&values="+q("SERVICE=instance:default/receipts-dev"), &env) &&
 		(len(env.Items) != 1 || env.Items[0].Value != "environment:kigumi-system/dev" || env.Notice != "") {
 		fail(u, http.MethodGet, field, fmt.Sprintf("for receipts-dev, ENVIRONMENT offers %+v and the notice %q, want only its development Environment", env.Items, env.Notice))
 	}
@@ -1586,9 +1587,9 @@ func runDetail(u *user, ref string, x run) {
 	u.get(runPath(x, "", "component:default/nope"), http.StatusNotFound)
 	// A run is seen only through its own entity: through another one the
 	// user may read, it is not found, as a missing one is.
-	other := "component:default/receipts-dev"
+	other := "instance:default/receipts-prod"
 	if ref == other {
-		other = "component:default/receipts"
+		other = "instance:default/receipts-dev"
 	}
 	u.get(runPath(x, "", other), http.StatusNotFound)
 }
@@ -1627,8 +1628,8 @@ func within(alice, bob *user) {
 		fail(alice, http.MethodPost, path, fmt.Sprintf("within accounting: %v, want the ledger and its instance", got))
 	}
 	instances := map[string]any{"kinds": []string{"instance"}, "within": []string{"domain:commerce"}}
-	if got := names(bob, instances); !slices.Equal(got, []string{"payments-dev", "payments-prod"}) {
-		fail(bob, http.MethodPost, path, fmt.Sprintf("instances within commerce: %v, want payments', not the ledger's", got))
+	if got := names(bob, instances); !slices.Equal(got, []string{"payments-dev", "payments-prod", "receipts-db-dev", "receipts-db-prod", "receipts-dev", "receipts-prod"}) {
+		fail(bob, http.MethodPost, path, fmt.Sprintf("instances within commerce: %v, want payments' and receipts', not the ledger's", got))
 	}
 	if got := names(bob, map[string]any{"within": []string{"system:accounting"}}); len(got) != 0 {
 		fail(bob, http.MethodPost, path, fmt.Sprintf("within a system bob may not read: %v", got))
@@ -1846,7 +1847,7 @@ func discoverField(u *user) {
 // through workflows to workflow-dagu (workflow.v1), waits for the run to
 // finish in the workflows API, then asks to stop it, which Dagu refuses.
 func startRun(u *user) {
-	const ref = "component:default/receipts-dev"
+	const ref = "instance:default/receipts-dev"
 	path := "/api/workflows/workflows/default/restart-service/runs"
 	u.postJSON(path, map[string]any{"id": runID(), "values": map[string]string{"SERVICE": "receipts-dev", "REASON": strings.Repeat("x", 101)}}, http.StatusUnprocessableEntity)
 	// An entity field takes only entities its selector selects.
@@ -1856,7 +1857,7 @@ func startRun(u *user) {
 	// reason, though he may read it. Development, below, is taken (it is what
 	// receipts-dev's prefill fills in).
 	const prod = "environment:kigumi-system/prod"
-	if b := u.postJSON(path, map[string]any{"id": runID(), "values": map[string]string{"SERVICE": "receipts", "ENVIRONMENT": prod}}, http.StatusUnprocessableEntity); b != nil &&
+	if b := u.postJSON(path, map[string]any{"id": runID(), "values": map[string]string{"SERVICE": "receipts-prod", "ENVIRONMENT": prod}}, http.StatusUnprocessableEntity); b != nil &&
 		(!strings.Contains(string(b), `"ENVIRONMENT"`) || !strings.Contains(string(b), "you may not use "+prod+" for this field")) {
 		fail(u, http.MethodPost, path, "production is not refused for the ENVIRONMENT field: "+string(b))
 	}
@@ -1887,9 +1888,10 @@ func startRun(u *user) {
 		i := slices.IndexFunc(page.Items, func(x run) bool { return strings.HasSuffix(x.ID, "~"+started.ID) })
 		if i >= 0 && !slices.Contains([]string{"queued", "waiting", "running"}, page.Items[i].Status) {
 			x := page.Items[i]
-			// The system label reads SERVICE's entity (entities.SERVICE.spec.system).
-			if x.Labels["system"] != "billing" {
-				fail(u, http.MethodGet, "/api/workflows/runs", fmt.Sprintf("run %s has the labels %v, want system=billing from its service", x.ID, x.Labels))
+			// The component label reads SERVICE's entity, an instance
+			// (entities.SERVICE.spec.instanceOf).
+			if x.Labels["component"] != "receipts" {
+				fail(u, http.MethodGet, "/api/workflows/runs", fmt.Sprintf("run %s has the labels %v, want component=receipts from its instance", x.ID, x.Labels))
 			}
 			runDetail(u, ref, x)
 			act := func(action string, want ...int) []byte {

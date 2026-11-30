@@ -18,13 +18,15 @@ spec:
     - {title: Service, fields: [NAME, LANGUAGE]}
     - {title: Deploy, fields: [ENV, REPLICAS, PUBLIC]}
 ---
-# No steps: its fields share one page. SERVICE, ENVIRONMENT and NOTIFY are
-# entity fields: the form offers the catalog's services, its Environments,
-# and its users and groups, and workflow-dagu sends their full refs; the
-# service label takes only SERVICE's name ({values.SERVICE|name}), as
-# entityLabels finds a service's runs by its name. Started from a service,
-# the service itself and its Environment are filled in and locked; from the
-# Workflows page, both are chosen, and the change freeze sees it either way. ENVIRONMENT also
+# No steps: its fields share one page. It restarts a service where it runs,
+# an Instance: SERVICE, ENVIRONMENT and NOTIFY are entity fields, so the
+# form offers the catalog's instances, its Environments, and its users and
+# groups, and workflow-dagu sends their full refs; the service label takes
+# only SERVICE's name ({values.SERVICE|name}), as entityLabels finds an
+# instance's runs by its name, and the component label the name of what it
+# is an instance of. Started from an instance, the instance itself and its
+# Environment are filled in and locked; from the Workflows page, both are
+# chosen, and the change freeze sees it either way. ENVIRONMENT also
 # requires workflow.field.use on the Environment chosen: developers may use
 # any but production (policies/workflows.yaml), so the form lists production
 # as one they cannot pick, and the engine refuses it all the same.
@@ -40,17 +42,17 @@ spec:
   engine: workflow-dagu
   workflow: restart-service
   targets:
-    - {kinds: [component], types: [service]}
+    - {kinds: [instance], fields: {spec.instanceOf: "component:*"}}
   prefill:
     SERVICE: "{kind}:{namespace}/{name}"
     ENVIRONMENT: "{spec.environment}"
   fields:
-    SERVICE: {entity: {kinds: [component], types: [service]}}
+    SERVICE: {entity: {kinds: [instance], fields: {spec.instanceOf: "component:*"}}}   # not a database's
     ENVIRONMENT: {entity: {kinds: [environment]}, requires: workflow.field.use}
     NOTIFY: {entity: {kinds: [user, group]}, multiple: true, maxItems: 5}
   labels:
-    service: "{values.SERVICE|name}"   # the name, which finds the service's runs (entityLabels)
-    system: "{entities.SERVICE.spec.system|name}"   # read from the service, as the user sees it
+    service: "{values.SERVICE|name}"   # the name, which finds the instance's runs (entityLabels)
+    component: "{entities.SERVICE.spec.instanceOf|name}"   # read from the instance, as the user sees it
 ---
 # COMPONENT says discover, so the form also offers the components the user
 # may only find (catalog.entity.discover), as limited rows: one asks access
@@ -71,13 +73,14 @@ spec:
     COMPONENT: {entity: {kinds: [component]}, discover: true}
 ---
 # SERVICE depends on TEAM: its `where` takes the owners from what the form
-# has in TEAM, so choosing a team offers only that team's services, and
-# changing the team removes a service it does not own from the form. Until a
+# has in TEAM, so choosing a team offers only the instances it owns (an
+# instance's owner is its component's, unless it names its own), and
+# changing the team removes one it does not own from the form. Until a
 # team is chosen the field offers nothing. workflow-dagu fills the same
 # `where` in when the run starts, so a service the team does not own is
 # refused all the same, and when the run is retried. ENVIRONMENT reads the
-# chosen service itself ({entities.SERVICE...}, one hop, as the user sees
-# it): it offers only the Environment that service runs in, its
+# chosen instance itself ({entities.SERVICE...}, one hop, as the user sees
+# it): it offers only the Environment that instance runs in, its
 # spec.environment. Owned by admins, it is for them only: in the closed
 # catalog no one else can see it.
 apiVersion: kigumi/v1
@@ -94,7 +97,7 @@ spec:
   fields:
     TEAM: {entity: {kinds: [group]}}
     SERVICE:
-      entity: {kinds: [component], types: [service]}
+      entity: {kinds: [instance], fields: {spec.instanceOf: "component:*"}}
       where: {owners: ["{values.TEAM}"]}
     ENVIRONMENT:
       entity: {kinds: [environment]}
