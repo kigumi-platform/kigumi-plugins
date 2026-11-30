@@ -35,7 +35,7 @@ fi
 command -v "$kigumi" >/dev/null || { echo "kigumi not found: check it out next to this repository, put it on PATH or set KIGUMI=/path/to/kigumi" >&2; exit 1; }
 command -v curl >/dev/null || { echo "curl not found: run.sh downloads Dagu and gomplate and sets Dagu up through its API" >&2; exit 1; }
 
-make -C ../.. build >/dev/null
+make -C ../.. -j"$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)" build >/dev/null # each plugin at once
 
 # Dex, pinned in tools/go.mod. Rebuilt only when missing or when tools/go.sum
 # changed since the last build (a copy is kept next to the binary).

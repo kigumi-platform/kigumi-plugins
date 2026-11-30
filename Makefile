@@ -4,7 +4,14 @@ PLUGINS := $(patsubst %/Makefile,%,$(wildcard */Makefile))
 
 .PHONY: build test smoke demo monitoring monitoring-stop
 
-build test:
+# The plugins build apart, so make -j builds them at once.
+build: $(PLUGINS:%=build/%)
+
+build/%:
+	@echo "==> $*: build"
+	@$(MAKE) -C $* build
+
+test:
 	@for p in $(PLUGINS); do \
 		echo "==> $$p: $@"; \
 		$(MAKE) -C $$p $@ || exit 1; \

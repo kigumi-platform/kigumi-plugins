@@ -34,12 +34,12 @@ trap 'exit 143' TERM
 tries=0
 until curl -fsS -o /dev/null "http://127.0.0.1:8080/_kigumi/health" 2>/dev/null; do
 	tries=$((tries + 1))
-	if ! kill -0 "$demo" 2>/dev/null || [ "$tries" -ge 600 ]; then
+	if ! kill -0 "$demo" 2>/dev/null || [ "$tries" -ge 3000 ]; then # 10 minutes
 		echo "the demo did not start; $log:" >&2
 		cat "$log" >&2
 		exit 1
 	fi
-	sleep 1
+	sleep 0.2
 done
 
 ok=true
