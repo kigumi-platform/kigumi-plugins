@@ -173,6 +173,7 @@ func (x *index) addRelations(probs *[]Problem) {
 			t.Relations = append(t.Relations, Relation{l.rev, e.Ref()})
 		}
 	}
+	x.findLoops(probs)
 	for _, e := range x.entities {
 		sort.Slice(e.Relations, func(i, j int) bool {
 			a, b := e.Relations[i], e.Relations[j]
@@ -182,6 +183,63 @@ func (x *index) addRelations(probs *[]Problem) {
 			return a.TargetRef < b.TargetRef
 		})
 		e.Relations = slices.Compact(e.Relations)
+	}
+}
+
+// containment are the relations that put an entity inside another: a
+// group in its parent (childOf), a subdomain in its domain or a component
+// in its system (partOf). Nothing can be inside itself.
+var containment = []string{"childOf", "partOf"}
+
+// findLoops adds a problem for each entity on a loop of containment, such
+// as domains that are each other's subdomain: a mistake, though what reads
+// the hierarchy stops going round. Each link on the loop is one problem,
+// on the entity that wrote it, saying the whole loop.
+func (x *index) findLoops(probs *[]Problem) {
+	const (
+		unseen = iota
+		onPath
+		done
+	)
+	state := map[string]int{}
+	type step struct {
+		e *Entity
+		l link
+	}
+	var path []step
+	var visit func(e *Entity)
+	visit = func(e *Entity) {
+		state[e.Ref()] = onPath
+		for _, l := range e.links {
+			t := x.byRef[l.target]
+			if t == nil || !slices.Contains(containment, l.fwd) {
+				continue
+			}
+			path = append(path, step{e, l})
+			switch state[t.Ref()] {
+			case unseen:
+				visit(t)
+			case onPath:
+				at := slices.IndexFunc(path, func(s step) bool { return s.e == t })
+				loop := path[at:]
+				refs := make([]string, 0, len(loop)+1)
+				for _, s := range loop {
+					refs = append(refs, s.e.Ref())
+				}
+				refs = append(refs, t.Ref())
+				for _, s := range loop {
+					*probs = append(*probs, Problem{Source: s.e.Source, Line: s.e.Line, Severity: "error",
+						Message: "is inside itself: " + strings.Join(refs, " → "), Entity: s.e.Ref(), Field: "spec." + s.l.field})
+				}
+			}
+			path = path[:len(path)-1]
+		}
+		state[e.Ref()] = done
+	}
+	for _, e := range x.entities {
+		if state[e.Ref()] == unseen {
+			visit(e)
+		}
 	}
 }
 

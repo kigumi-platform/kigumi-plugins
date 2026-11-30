@@ -298,6 +298,11 @@ kind: Domain
 metadata: {name: empty}
 ---
 apiVersion: kigumi/v1
+kind: Domain
+metadata: {name: checkout}
+spec: {subdomainOf: commerce}
+---
+apiVersion: kigumi/v1
 kind: System
 metadata: {name: billing}
 spec: {domain: commerce}
@@ -337,6 +342,10 @@ func TestUIContains(t *testing.T) {
 	body = get(s, "/catalog/domain/default/commerce/contains").Body.String()
 	if !strings.Contains(body, "<h2>Systems</h2>") || !strings.Contains(body, `<a href="/catalog/system/default/billing">`) {
 		t.Error("domain's system missing")
+	}
+	// A subdomain is listed apart, before the systems.
+	if i, j := strings.Index(body, "<h2>Subdomains</h2>"), strings.Index(body, "<h2>Systems</h2>"); i < 0 || i > j || !strings.Contains(body, `<a href="/catalog/domain/default/checkout">`) {
+		t.Error("domain's subdomain missing")
 	}
 	if body := get(s, "/catalog/domain/default/empty/contains").Body.String(); !strings.Contains(body, "Contains nothing.") {
 		t.Error("empty state")

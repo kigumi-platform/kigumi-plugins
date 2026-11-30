@@ -84,6 +84,66 @@ func rels(x *index, ref string) []Relation {
 	return e.Relations
 }
 
+// TestContainmentLoops: an entity inside itself through parents,
+// subdomains or systems is a problem on each link of the loop, naming the
+// whole loop; a hierarchy without one, and a dangling parent, are not.
+func TestContainmentLoops(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, root, "all.yaml", `apiVersion: kigumi/v1
+kind: Domain
+metadata: {name: a}
+spec: {subdomainOf: b}
+---
+apiVersion: kigumi/v1
+kind: Domain
+metadata: {name: b}
+spec: {subdomainOf: a}
+---
+apiVersion: kigumi/v1
+kind: Domain
+metadata: {name: c}
+spec: {subdomainOf: a}
+---
+apiVersion: kigumi/v1
+kind: Domain
+metadata: {name: top}
+---
+apiVersion: kigumi/v1
+kind: Domain
+metadata: {name: mid}
+spec: {subdomainOf: top}
+---
+apiVersion: kigumi/v1
+kind: Group
+metadata: {name: g}
+spec: {parent: g}
+---
+apiVersion: kigumi/v1
+kind: Group
+metadata: {name: h}
+spec: {parent: gone}
+`)
+	x := loadAll(root, []string{"**/*.yaml"}, nil)
+	var got []string
+	for _, p := range x.problems {
+		if strings.Contains(p.Message, "inside itself") {
+			got = append(got, p.Entity+" "+p.Field+": "+p.Message)
+		}
+	}
+	slices.Sort(got)
+	want := []string{
+		"domain:default/a spec.subdomainOf: is inside itself: domain:default/a → domain:default/b → domain:default/a",
+		"domain:default/b spec.subdomainOf: is inside itself: domain:default/a → domain:default/b → domain:default/a",
+		"group:default/g spec.parent: is inside itself: group:default/g → group:default/g",
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("got\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+	if !slices.Contains(rels(x, "domain:default/top"), Relation{"hasPart", "domain:default/mid"}) {
+		t.Errorf("top: %v", rels(x, "domain:default/top"))
+	}
+}
+
 func TestRelationsBothDirections(t *testing.T) {
 	x := fixtureIndex(t)
 	// bank-api is in namespace ext, so the short consumesApis ref dangles.

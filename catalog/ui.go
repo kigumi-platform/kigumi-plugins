@@ -596,6 +596,7 @@ var containsGroups = []struct{ kind, title string }{
 	{"Component", "Components"},
 	{"API", "APIs"},
 	{"Resource", "Resources"},
+	{"Domain", "Subdomains"},
 	{"System", "Systems"},
 }
 

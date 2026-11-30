@@ -11,7 +11,7 @@ The software catalog for [kigumi](https://kigumi.sadman.xyz/kigumi): every servi
 - **Extensible entity pages:** other plugins add tabs and cards, such as API docs or workflow runs.
 - **Layouts and tones:** arrange pages per kind or team, and colour production apart from dev.
 - **Permission aware:** people see only the entities they may read, and are never shown names they can't.
-- **Problems page:** invalid YAML, broken references and unreachable sources, with file and line, and the rules of the plugins that own each kind (`entity-validator.v1`), such as a notification policy routing to another team's webhook.
+- **Problems page:** invalid YAML, broken references, loops such as a domain inside itself, and unreachable sources, with file and line, and the rules of the plugins that own each kind (`entity-validator.v1`), such as a notification policy routing to another team's webhook.
 - **Entity defaults:** plugins fill in what entity files leave out (`entity-defaults.v1`), such as an `env` label from the namespace, only where a file has no value, never into rules and policies, and each field is marked with who filled it. See [Entity defaults](docs/reference.md#entity-defaults).
 - **Sign-in from the catalog:** groups and profiles can come from catalog `User` and `Group` entities.
 - **Entity picker:** forms anywhere suggest entities as you type, best first, through `picker.v1`; any [entity selector](../../kigumi/docs/catalog-entities.md#entity-selectors) narrows it.

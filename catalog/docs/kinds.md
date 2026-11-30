@@ -157,12 +157,13 @@ spec:
 
 ## Domain
 
-A business area that groups related systems. Systems point at it with `domain`.
+A business area that groups related systems. Systems point at it with `domain`. Domains nest with `subdomainOf`, as in Backstage: the subdomain names the domain it is part of, so a division, its domains and their systems form one tree. A domain's **Contains** tab lists its subdomains, then its systems.
 
 <!-- fields: Domain -->
 | Field | Type | Description |
 |---|---|---|
 | `owner` | ref (`group` or `user`) | Who is responsible for it, a group or a user (`user:<name>`). |
+| `subdomainOf` | ref (`domain`) | The domain it is part of. |
 <!-- /fields -->
 
 ```yaml
@@ -171,7 +172,16 @@ kind: Domain
 metadata: {name: commerce, description: Selling things online}
 spec:
   owner: dev
+---
+apiVersion: kigumi/v1
+kind: Domain
+metadata: {name: checkout, description: Carts, payment and orders}
+spec:
+  owner: checkout
+  subdomainOf: commerce
 ```
+
+Nothing can be inside itself: a loop of `subdomainOf`, a group's `parent` or any other containment (`partOf` or `childOf`), such as two domains that are each other's subdomain, is an error on each entity of the loop, naming the whole loop. The entities still load, and what reads the hierarchy stops going round.
 
 ## Workflow
 

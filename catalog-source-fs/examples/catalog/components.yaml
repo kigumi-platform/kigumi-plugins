@@ -5,12 +5,20 @@ metadata: {name: commerce, description: Selling things online}
 spec:
   owner: dev
 ---
+# A subdomain names the domain it is part of.
+apiVersion: kigumi/v1
+kind: Domain
+metadata: {name: sales, description: Orders and the money they bring}
+spec:
+  owner: dev
+  subdomainOf: commerce
+---
 apiVersion: kigumi/v1
 kind: System
 metadata: {name: billing, description: Everything that takes money}
 spec:
   owner: dev
-  domain: commerce
+  domain: sales
 ---
 apiVersion: kigumi/v1
 kind: Component
