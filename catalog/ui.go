@@ -636,7 +636,12 @@ func (s *server) dependenciesPage(w http.ResponseWriter, r *http.Request, x *ind
 	render(w, http.StatusOK, "dependencies", v)
 }
 
-// containsPage lists the parts of a system or domain.
+// hasParts is whether e, as the user sees it, has parts.
+func hasParts(e *Entity) bool {
+	return slices.ContainsFunc(e.Relations, func(r Relation) bool { return r.Type == "hasPart" })
+}
+
+// containsPage lists the parts of a system, domain or component.
 func (s *server) containsPage(w http.ResponseWriter, r *http.Request, x *index, v *view, identity string, segs []string) {
 	e := s.uiEntity(w, r, x, v, identity, segs, 0, false)
 	if e == nil {
@@ -649,6 +654,9 @@ func (s *server) containsPage(w http.ResponseWriter, r *http.Request, x *index, 
 	}
 	for _, g := range containsGroups {
 		sec := depSection{Title: g.title}
+		if g.kind == "Component" && e.is("Component") {
+			sec.Title = "Subcomponents"
+		}
 		for _, rel := range e.Relations { // redacted: unreadable targets are gone
 			if t := x.get(rel.TargetRef); rel.Type == "hasPart" && t != nil && t.is(g.kind) {
 				sec.Rows = append(sec.Rows, depRow{rel.TargetRef, t})
@@ -898,6 +906,11 @@ func (s *server) addItems(r *http.Request, v *view, identity string) bool {
 	})
 	empty.absent = s.absentExtensions(r.Context(), identity, v.Entity.Ref(), ask)
 	v.Tabs, v.Cards, v.Layout = pageItems(ls, match, sel, exts, empty)
+	if v.Entity.is("Component") && v.Tab != "catalog/contains" && !hasParts(v.Entity) {
+		// Most components have no parts: no Contains tab saying so. As the
+		// user sees it, so a part they may not read is not given away.
+		v.Tabs = slices.DeleteFunc(v.Tabs, func(t item) bool { return t.Ref == "catalog/contains" })
+	}
 	if p := s.tones.Load(); p != nil {
 		if t := toneFor(*p, sel); t != nil {
 			v.Tone = *t

@@ -78,7 +78,7 @@ Without a layout for the entity, the page is the default one, the same as this l
   tabs:                                      # after Overview, which is always first
     - catalog/relations
     - catalog/dependencies                   # components, APIs and resources
-    - catalog/contains                       # systems and domains
+    - catalog/contains                       # systems, domains and components with subcomponents
     # then the extensions' tabs, in kigumi.yml plugin order, each plugin's in its own order
   cards:
     - { ref: catalog/metadata, width: medium }

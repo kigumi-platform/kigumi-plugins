@@ -54,7 +54,7 @@ Any other kind, loaded through `extraKindSchemas`, is a group's, such as permiss
 
 ## Component
 
-Software that is built, deployed and owned: a service, a website, a library.
+Software that is built, deployed and owned: a service, a website, a library. A part of one, such as a worker of a service, names it with `subcomponentOf`, as in Backstage; the component's **Contains** tab then lists its subcomponents. A component with none has no Contains tab, and one whose subcomponents the user may not read shows none either.
 
 <!-- fields: Component -->
 | Field | Type | Description |
@@ -64,6 +64,7 @@ Software that is built, deployed and owned: a service, a website, a library.
 | `owner` | ref (`group` or `user`) | Who is responsible for it, a group or a user (`user:<name>`). |
 | `environment` | ref (`environment`) | The environment it runs in, when it is one deployment of something: leave it out for what runs everywhere, such as a service that is deployed to every environment. |
 | `system` | ref (`system`) | The system it belongs to. |
+| `subcomponentOf` | ref (`component`) | The component it is part of, as in Backstage, such as a worker of a service. It names its own system: it is not taken from the parent. |
 | `dependsOn` | list of refs (`component` or `resource`) | Components or resources it needs; write `resource:<name>` for a resource. |
 | `providesApis` | list of refs (`api`) | APIs it serves. |
 | `consumesApis` | list of refs (`api`) | APIs it calls. |
@@ -84,6 +85,16 @@ spec:
   dependsOn: [ledger, resource:payments-db]
   providesApis: [payments-api]
   consumesApis: [ledger-api]
+---
+apiVersion: kigumi/v1
+kind: Component
+metadata: {name: payments-worker, description: Retries failed card payments}
+spec:
+  type: worker
+  lifecycle: production
+  owner: dev
+  system: billing
+  subcomponentOf: payments
 ```
 
 ## API

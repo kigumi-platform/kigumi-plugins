@@ -193,7 +193,7 @@ func TestDefaultItems(t *testing.T) {
 		{Plugin: "docs", ID: "definition", Placement: "tab"},
 		{Plugin: "docs", ID: "summary", Placement: "card", Width: "full"},
 	})
-	if got := pageRefs(tabs); got != "catalog/relations catalog/dependencies docs/definition" {
+	if got := pageRefs(tabs); got != "catalog/relations catalog/dependencies catalog/contains docs/definition" {
 		t.Errorf("tabs %s", got)
 	}
 	if got := pageRefs(cards); got != "catalog/metadata:medium catalog/links:medium argo/status:medium docs/summary:full catalog/related:full catalog/spec:full" {

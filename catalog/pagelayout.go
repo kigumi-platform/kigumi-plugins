@@ -72,7 +72,8 @@ var (
 	builtinTabs = []item{
 		{Ref: "catalog/relations", Title: "Relations"},
 		{Ref: "catalog/dependencies", Title: "Dependencies", kinds: []string{"component", "api", "resource"}},
-		{Ref: "catalog/contains", Title: "Contains", kinds: []string{"system", "domain"}},
+		// On a component only when it has subcomponents (addItems).
+		{Ref: "catalog/contains", Title: "Contains", kinds: []string{"system", "domain", "component"}},
 	}
 )
 

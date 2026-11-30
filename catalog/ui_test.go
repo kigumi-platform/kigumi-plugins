@@ -313,6 +313,11 @@ metadata: {name: pay}
 spec: {type: service, system: billing}
 ---
 apiVersion: kigumi/v1
+kind: Component
+metadata: {name: pay-worker}
+spec: {type: worker, system: billing, subcomponentOf: pay}
+---
+apiVersion: kigumi/v1
 kind: API
 metadata: {name: pay-api}
 spec: {type: openapi, system: billing}
@@ -350,13 +355,26 @@ func TestUIContains(t *testing.T) {
 	if body := get(s, "/catalog/domain/default/empty/contains").Body.String(); !strings.Contains(body, "Contains nothing.") {
 		t.Error("empty state")
 	}
-	if body := get(s, "/catalog/component/default/pay/dependencies").Body.String(); strings.Contains(body, "/pay/contains") {
-		t.Error("contains tab on a component")
+	// A component with subcomponents has the tab, and lists them as such;
+	// one without has none, though its address still answers.
+	body = get(s, "/catalog/component/default/pay/dependencies").Body.String()
+	if !strings.Contains(body, `href="/catalog/component/default/pay/contains"`) {
+		t.Error("no contains tab on a component with a subcomponent")
+	}
+	body = get(s, "/catalog/component/default/pay/contains").Body.String()
+	if !strings.Contains(body, "<h2>Subcomponents</h2>") || !strings.Contains(body, `<a href="/catalog/component/default/pay-worker">`) {
+		t.Error("subcomponent missing")
+	}
+	if body := get(s, "/catalog/component/default/pay-worker").Body.String(); strings.Contains(body, "/pay-worker/contains") {
+		t.Error("contains tab on a component without parts")
+	}
+	if body := get(s, "/catalog/component/default/pay-worker/contains").Body.String(); !strings.Contains(body, "Contains nothing.") {
+		t.Error("a component's contains address without parts")
 	}
 	if body := get(s, "/catalog/api/default/pay-api/dependencies").Body.String(); !strings.Contains(body, "No dependencies.") {
 		t.Error("empty dependencies")
 	}
-	for _, p := range []string{"/catalog/component/default/pay/contains", "/catalog/system/default/billing/dependencies", "/catalog/user/default/nobody/contains"} {
+	for _, p := range []string{"/catalog/system/default/billing/dependencies", "/catalog/user/default/nobody/contains"} {
 		if rec := get(s, p); rec.Code != 404 {
 			t.Errorf("%s: %d", p, rec.Code)
 		}
@@ -365,7 +383,13 @@ func TestUIContains(t *testing.T) {
 
 func TestAuthzContainsHidesUnreadable(t *testing.T) {
 	s, f := authzServer(t, containsFixture, "")
-	f.deny = denyRefs("component:default/pay")
+	f.deny = denyRefs("component:default/pay-worker")
+	// A component whose only part the user may not read has no tab: the
+	// part is not given away.
+	if body := get(s, "/catalog/component/default/pay", userHdr, "a.b.c").Body.String(); strings.Contains(body, "/pay/contains") {
+		t.Error("contains tab for an unreadable subcomponent")
+	}
+	f.deny = denyRefs("component:default/pay", "component:default/pay-worker")
 	body := get(s, "/catalog/system/default/billing/contains", userHdr, "a.b.c").Body.String()
 	if strings.Contains(body, "default/pay\"") || strings.Contains(body, "<h2>Components</h2>") || !strings.Contains(body, "<h2>APIs</h2>") {
 		t.Errorf("unreadable part shown: %s", body)

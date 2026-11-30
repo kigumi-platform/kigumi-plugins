@@ -45,6 +45,17 @@ spec:
   providesApis: [payments-api]
   consumesApis: [ledger-api]
 ---
+# A subcomponent names the component it is part of; its system is its own.
+apiVersion: kigumi/v1
+kind: Component
+metadata: {name: payments-worker, description: Retries failed card payments}
+spec:
+  type: worker
+  lifecycle: production
+  owner: dev
+  system: billing
+  subcomponentOf: payments
+---
 apiVersion: kigumi/v1
 kind: Component
 metadata:
