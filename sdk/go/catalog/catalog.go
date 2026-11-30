@@ -10,6 +10,7 @@ package catalog
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -18,6 +19,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -25,6 +27,7 @@ import (
 	"time"
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/entitymatch"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/glob"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/logs"
 )
 
@@ -154,11 +157,73 @@ type Page struct {
 // read. A selector the catalog refuses is an *Error with status 400; no
 // catalog installed is ErrNoCatalog.
 func (c *Client) QueryEntities(ctx context.Context, identity string, in Select) (*Page, error) {
-	if c.Core == "" {
-		return nil, errors.New("catalog.v1: core's address is not known")
-	}
 	if identity == "" {
 		return nil, errors.New("catalog.v1: QueryEntities is for a person; give their identity")
+	}
+	return c.query(ctx, identity, in)
+}
+
+// QueryAsPlugin is QueryEntities as the plugin, for no person: the catalog
+// applies the selector to every entity in full, whoever may read it. It is
+// for selectors those who run kigumi wrote, such as a plugin's config,
+// which say what the plugin does with an entity and must not depend on who
+// looks; never answer what it finds to a person, and never apply a
+// person's selector with it. me and my-groups select nothing.
+func (c *Client) QueryAsPlugin(ctx context.Context, in Select) (*Page, error) {
+	return c.query(ctx, "", in)
+}
+
+// Selects says m takes the entity e is, as the catalog applies m to the
+// whole entity, for a selector those who run kigumi wrote, such as a
+// plugin's entityTab.match, by which the catalog shows a tab. What e says
+// answers most; for what only the catalog knows, an entity's tier, its
+// problems and what it is inside (within), the catalog is asked as the
+// plugin (QueryAsPlugin), so the answer never depends on who looks and is
+// the catalog's own. me and my-groups select nothing, with no person to ask
+// for. Never use it for a person's selector: QueryEntities applies those as
+// the person sees entities.
+func (c *Client) Selects(ctx context.Context, m entitymatch.Match, e entitymatch.Entity) (bool, error) {
+	if a := m.Asks(); a == "" || a == "user" {
+		return m.Matches(e), nil
+	}
+	ns := cmp.Or(e.Namespace, "default")
+	var ok bool
+	if m.Namespaces, ok = pin(m.Namespaces, ns); !ok {
+		return false, nil
+	}
+	if m.Names, ok = pin(m.Names, e.Name); !ok {
+		return false, nil
+	}
+	page, err := c.QueryAsPlugin(ctx, Select{Selector: m, Limit: maxSelects})
+	if err != nil {
+		return false, err
+	}
+	kind := strings.ToLower(entitymatch.KindRef(e.APIVersion, e.Kind))
+	for _, item := range page.Items {
+		f, err := entitymatch.FromJSON(item)
+		if err == nil && strings.ToLower(entitymatch.KindRef(f.APIVersion, f.Kind)) == kind && cmp.Or(f.Namespace, "default") == ns && f.Name == e.Name {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// maxSelects is how many entities of one namespace and name Selects asks
+// for, the most catalog.v1 answers at once: at most one in each kind.
+const maxSelects = 100
+
+// pin narrows patterns, a selector's list, to v alone, when one of them
+// takes it.
+func pin(patterns []string, v string) ([]string, bool) {
+	if len(patterns) == 0 || slices.ContainsFunc(patterns, func(p string) bool { return glob.Match(p, v) }) {
+		return []string{v}, true
+	}
+	return nil, false
+}
+
+func (c *Client) query(ctx context.Context, identity string, in Select) (*Page, error) {
+	if c.Core == "" {
+		return nil, errors.New("catalog.v1: core's address is not known")
 	}
 	body := map[string]any{"selector": in.Selector}
 	if in.Q != "" {

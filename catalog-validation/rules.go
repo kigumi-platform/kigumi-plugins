@@ -66,7 +66,8 @@ type entity struct {
 	Spec map[string]any `json:"spec"`
 	raw  map[string]any
 	// sel is the entity as a selector looks at it. Its tier and problems
-	// are not known: readRule refuses a match that asks for them.
+	// are not known: readRule refuses a match that asks for them. Its
+	// ancestors are, from the request, when the catalog sends them.
 	sel entitymatch.Entity
 }
 
@@ -184,7 +185,8 @@ func compile(src string) (cel.Program, bool, error) {
 // selector allows: a rule is checked for no user and the validator knows
 // neither an entity's tier nor its problems (the expression has tier), so a
 // match on them could not be told, and the plugin matches a kind by its kind
-// ref, as written.
+// ref, as written. within it may have: the catalog sends what each entity
+// is inside.
 func checkMatch(m *entitymatch.Match) error {
 	if err := cmp.Or(m.Check(), m.CheckKindRefs()); err != nil {
 		return fmt.Errorf("spec.match.%v", err)
@@ -204,6 +206,15 @@ func checkMatch(m *entitymatch.Match) error {
 // in the rule's own namespace or, for a global rule, any.
 func (r *rule) applies(e *entity, global bool) bool {
 	return (global || e.Metadata.Namespace == r.namespace) && r.match.Matches(e.sel)
+}
+
+// mayApply reports whether r could check e, whatever e is inside: whether
+// r's match without within takes it, where it is not known.
+func (r *rule) mayApply(e *entity, global bool) bool {
+	m := r.match
+	m.Within = nil
+	m.Not = slices.DeleteFunc(slices.Clone(m.Not), func(n entitymatch.Match) bool { return len(n.Within) > 0 })
+	return (global || e.Metadata.Namespace == r.namespace) && m.Matches(e.sel)
 }
 
 // check evaluates r on e: whether it passes, or why it could not be told.

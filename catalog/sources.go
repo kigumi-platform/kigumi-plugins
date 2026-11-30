@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -154,6 +155,7 @@ func (s *server) round(ctx context.Context, p *poller) (idx *index, listed, soon
 	}
 	idx = buildDecoded(docs, probs, d, p.cfg.Kinds, schema, p.cfg.GlobalNamespaces)
 	idx.schema, idx.global = p.cfg.Schema, p.cfg.GlobalNamespaces
+	idx.warnDeep(cmp.Or(p.cfg.WarnDepth, defaultWarnDepth))
 	// Consumers that act on an entity being absent wait for every source,
 	// and for every defaults provider to have answered: a field it fills,
 	// such as an owner, may decide what they do.

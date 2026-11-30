@@ -248,6 +248,9 @@ func (s *server) handleValidate(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Mode     string            `json:"mode"`
 		Entities []json.RawMessage `json:"entities"`
+		// Ancestors are what each entity is inside, by ref; nil from a
+		// catalog older than within.
+		Ancestors *map[string][]string `json:"ancestors"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxValidateBody)).Decode(&in); err != nil || (in.Mode != "load" && in.Mode != "check") {
 		writeError(w, http.StatusBadRequest, "bad_request", `want {"mode": "load" or "check", "entities": [...]}`)
@@ -259,6 +262,9 @@ func (s *server) handleValidate(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			writeError(w, http.StatusBadRequest, "bad_request", fmt.Sprintf("entities[%d]: %v", i, err))
 			return
+		}
+		if in.Ancestors != nil {
+			e.sel.Ancestors, e.sel.AncestorsKnown = (*in.Ancestors)[e.ref()], true
 		}
 		ents = append(ents, e)
 	}

@@ -224,6 +224,8 @@ func checkMatch(m *entitymatch.Match) error {
 		return errors.New("spec.match: tiers cannot be told here, as defaults are filled in before the catalog knows an entity's Environment; match spec.environment with fields")
 	case "problems":
 		return errors.New("spec.match: problems cannot be told here, as defaults are filled in before entities are validated")
+	case "within":
+		return errors.New("spec.match: within cannot be told here, as defaults are filled in before the catalog knows how entities nest; match the ref fields with fields, such as spec.system")
 	}
 	related := func(n *entitymatch.Match) bool {
 		return len(n.Owners) > 0 || len(n.Systems) > 0 || len(n.Environments) > 0 || len(n.Relations) > 0

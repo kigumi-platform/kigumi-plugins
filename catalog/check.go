@@ -246,6 +246,17 @@ func (s *server) handleCheck(w http.ResponseWriter, r *http.Request) {
 			proposed = append(proposed, d.e)
 		}
 	}
+	// What a proposed entity is inside is through the proposal first,
+	// which may move it or what holds it, then the catalog.
+	ancestors := func(e *Entity) []string {
+		a, _ := ancestorsOf(e, func(ref string) *Entity {
+			if d, ok := at[ref]; ok {
+				return d.e
+			}
+			return x.get(ref)
+		})
+		return a
+	}
 	if len(proposed) > 0 {
 		vs, err := s.listValidators(r.Context())
 		if err != nil {
@@ -253,7 +264,7 @@ func (s *server) handleCheck(w http.ResponseWriter, r *http.Request) {
 		}
 		for _, v := range vs {
 			name := v.Name
-			got, err := s.runValidator(r.Context(), name, "check", proposed)
+			got, err := s.runValidator(r.Context(), name, "check", proposed, ancestors)
 			if err != nil {
 				add("", 0, "error", "entity validator "+name+" unavailable: "+err.Error())
 				continue

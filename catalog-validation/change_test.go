@@ -223,3 +223,41 @@ func TestRuleMatchNeedsNoViewer(t *testing.T) {
 		}
 	}
 }
+
+// A rule may select by what an entity is inside, at any depth, as the
+// catalog sends it; from a catalog that does not, the rule fails closed.
+// What a changed rule would newly fail is what the catalog says it
+// selects, as the entities listed do not say what they are inside.
+func TestRuleWithin(t *testing.T) {
+	h := newHarness(t)
+	r := validationRule("kigumi-system", "pci", []any{"component"}, `false`, "pci.", map[string]any{
+		"match": map[string]any{"kinds": []any{"component"}, "within": []any{"domain:commerce"}}})
+	h.cat.set(r)
+	in, out := comp("default", "in", "service", ""), comp("default", "out", "service", "")
+	anc := map[string][]string{"component:default/in": {"system:default/billing", "domain:default/commerce"}}
+	got := h.validateIn("load", anc, in, out)
+	if p := got["component:default/in"]; len(p) != 1 || p[0].Message != "pci." {
+		t.Errorf("inside: %v", p)
+	}
+	if p := got["component:default/out"]; len(p) != 0 {
+		t.Errorf("outside: %v", p)
+	}
+	got = h.validate("load", in)
+	if p := got["component:default/in"]; len(p) != 1 || !strings.Contains(p[0].Message, "the catalog did not say what the entity is inside") {
+		t.Errorf("an older catalog: %v", p)
+	}
+
+	h.cat.set(r, in, out, comp("team-a", "a", "service", ""))
+	h.cat.ancestors = map[string][]string{"component:default/in": anc["component:default/in"], "component:team-a/a": {"domain:default/commerce"}}
+	asError := validationRule("kigumi-system", "pci", []any{"component"}, `false`, "pci.", map[string]any{
+		"match": map[string]any{"kinds": []any{"component"}, "within": []any{"domain:commerce", "domain:sales"}}})
+	h.cat.ancestors["component:default/out"] = []string{"domain:default/sales"}
+	ps := h.validateIn("check", map[string][]string{}, asError)[ruleKind+":kigumi-system/pci"]
+	want := "merged, this rule would newly fail 1 entity now in the catalog, 1 as an error: 1 in default."
+	if len(ps) != 1 || !strings.HasPrefix(ps[0].Message, want) {
+		t.Errorf("impact: %v, want %q", ps, want)
+	}
+	if h.cat.queries != 2 {
+		t.Errorf("%d queries, want one for each rule", h.cat.queries)
+	}
+}

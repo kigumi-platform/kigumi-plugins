@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -83,8 +84,13 @@ type world struct {
 	// the same path: what the closed catalog keeps from the user.
 	catalog    map[string]string
 	catalogAns int
-	full       map[string]string
-	listed     int
+	// ancestors are what the catalog says each entity of catalog is
+	// inside, by its ref, for within.
+	ancestors map[string][]string
+	full      map[string]string
+	listed    int
+	// pluginQueries counts the queries the plugin made for no user.
+	pluginQueries int
 	// hook answers a Dagu request first when it is set and says it did; the
 	// run tests' Dagu is there. daguURL and key are where the plugin finds
 	// Dagu, for configuring it again.
@@ -97,11 +103,14 @@ type world struct {
 }
 
 // query is catalog.v1's queryEntities over the entities of wd.catalog the
-// user may read, with their tier as an Environment says it, for the user
-// testIdentity names.
+// user may read, with their tier as an Environment says it and their
+// ancestors, for the user testIdentity names; asked as the plugin, for no
+// user, over all of them.
 func (wd *world) query(t *testing.T, w http.ResponseWriter, r *http.Request) {
 	t.Helper()
-	if r.Header.Get("X-Kigumi-Identity") != testIdentity {
+	plugin := r.Header.Get("X-Kigumi-Identity") == ""
+	wd.pluginQueries += map[bool]int{true: 1}[plugin]
+	if !plugin && r.Header.Get("X-Kigumi-Identity") != testIdentity {
 		t.Errorf("entities queried as %q", r.Header.Get("X-Kigumi-Identity"))
 		w.WriteHeader(http.StatusUnauthorized)
 		return
@@ -117,6 +126,9 @@ func (wd *world) query(t *testing.T, w http.ResponseWriter, r *http.Request) {
 		t.Fatal(err)
 	}
 	who := &entitymatch.Identity{Ref: "user:default/alice", Groups: []string{"group:default/admins"}}
+	if plugin {
+		who = nil
+	}
 	items := []json.RawMessage{}
 	for _, k := range slices.Sorted(maps.Keys(wd.catalog)) {
 		if wd.catalog[k] == "403" {
@@ -128,6 +140,7 @@ func (wd *world) query(t *testing.T, w http.ResponseWriter, r *http.Request) {
 		}
 		e.Tier, e.TierKnown = fmt.Sprint(e.Spec["tier"]), e.Spec["tier"] != nil
 		e.ProblemsKnown = true
+		e.Ancestors, e.AncestorsKnown = wd.ancestors[strings.ToLower(e.Kind)+":"+cmp.Or(e.Namespace, "default")+"/"+e.Name], true
 		if in.Selector.MatchesFor(e, who) {
 			items = append(items, json.RawMessage(wd.catalog[k]))
 		}
@@ -632,24 +645,62 @@ func TestRunLink(t *testing.T) {
 }
 
 func TestExtensionMatches(t *testing.T) {
+	wd := newWorld(t)
 	x := extension{}
-	x.Match.Kinds = []string{"component"}
 	var e entity
 	json.Unmarshal([]byte(workflowEntity), &e)
-	if x.matches(&e) {
+	matches := func() bool { return x.Match.Check() == nil && wd.s.selects(t.Context(), &x.Match, &e) }
+	x.Match.Kinds = []string{"component"}
+	if matches() {
 		t.Error("a component tab on a workflow")
 	}
 	x.Match.Kinds = []string{"WORKFLOW"}
-	if !x.matches(&e) {
+	if !matches() {
 		t.Error("kinds match without case")
 	}
 	x.Match.Not = []entitymatch.Match{{Kinds: []string{"workflow"}}}
-	if x.matches(&e) {
+	if matches() {
 		t.Error("not leaves it out")
 	}
 	x.Match.Not = []entitymatch.Match{{}}
-	if x.matches(&e) {
+	if matches() {
 		t.Error("a bad not selects nothing")
+	}
+	if wd.pluginQueries != 0 {
+		t.Errorf("the catalog asked %d times for what the entity says", wd.pluginQueries)
+	}
+}
+
+// What only the catalog knows, within, tiers and problems, it is asked, as
+// the plugin, so that match never depends on who looks; me selects nothing,
+// with no one to ask for, and a catalog that cannot answer takes nothing.
+func TestSelectsAsksTheCatalog(t *testing.T) {
+	wd := newWorld(t)
+	wd.catalog = map[string]string{"workflow/default/new-service": workflowEntity}
+	wd.ancestors = map[string][]string{"workflow:default/new-service": {"system:default/billing", "domain:default/commerce"}}
+	var e entity
+	json.Unmarshal([]byte(workflowEntity), &e)
+	for match, want := range map[string]bool{
+		`{"within": ["domain:commerce"]}`:                     true,
+		`{"kinds": ["workflow"], "within": ["domain:other"]}`: false,
+		`{"not": [{"within": ["system:billing"]}]}`:           false,
+		`{"within": ["domain:commerce"], "owners": ["me"]}`:   false,
+		`{"problems": "none"}`:                                true,
+	} {
+		var m entitymatch.Match
+		if err := json.Unmarshal([]byte(match), &m); err != nil {
+			t.Fatal(err)
+		}
+		if got := wd.s.selects(t.Context(), &m, &e); got != want {
+			t.Errorf("%s: %v, want %v", match, got, want)
+		}
+	}
+	if wd.pluginQueries != 4 {
+		t.Errorf("%d queries as the plugin, want 4", wd.pluginQueries)
+	}
+	wd.catalogAns = http.StatusServiceUnavailable
+	if m := (entitymatch.Match{Within: []string{"domain:commerce"}}); wd.s.selects(t.Context(), &m, &e) {
+		t.Error("a catalog that cannot answer took it")
 	}
 }
 

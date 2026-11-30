@@ -182,3 +182,64 @@ func TestValidatorStarting(t *testing.T) {
 	c.mu.Unlock()
 	eventually(t, "validation once started", func() bool { return strings.Contains(problemsJSON(t, s), `"message":"not a lifecycle"`) })
 }
+
+// Validators get what each entity is inside, at any depth, which its JSON
+// does not say: on load from the index; on check through the proposal
+// first, which may move an entity, then the catalog.
+func TestValidatorsGetAncestors(t *testing.T) {
+	s, _ := newTestServer(t)
+	c := coreOf(s)
+	v := &testValidator{kinds: []string{"component"}, check: func(string, map[string]any) []map[string]string { return nil }}
+	c.setValidator("rules", v)
+	root := t.TempDir()
+	writeFile(t, root, "all.yaml", `apiVersion: kigumi/v1
+kind: Domain
+metadata: {name: commerce}
+---
+apiVersion: kigumi/v1
+kind: System
+metadata: {name: billing}
+spec: {domain: commerce}
+---
+apiVersion: kigumi/v1
+kind: System
+metadata: {name: other}
+---
+apiVersion: kigumi/v1
+kind: Component
+metadata: {name: pay}
+spec: {system: billing}
+---
+apiVersion: kigumi/v1
+kind: Component
+metadata: {name: lone}
+`)
+	configure(t, s, root, "")
+	last := func() map[string][]string {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		if len(v.ancestors) == 0 {
+			return nil
+		}
+		return v.ancestors[len(v.ancestors)-1]
+	}
+	eventually(t, "validation", func() bool { return last() != nil })
+	if got := fmt.Sprint(last()); got != "map[component:default/pay:[system:default/billing domain:default/commerce]]" {
+		t.Errorf("load: %s", got)
+	}
+	// The proposal moves billing out of commerce and lone into billing.
+	b, _ := json.Marshal(map[string]any{"files": []map[string]string{{"name": "new.yaml", "content": `apiVersion: kigumi/v1
+kind: System
+metadata: {name: billing}
+spec: {domain: other-domain}
+---
+apiVersion: kigumi/v1
+kind: Component
+metadata: {name: lone}
+spec: {system: billing}
+`}}})
+	call(s, "POST", "/_kigumi/cap/catalog.v1/check", string(b), testToken)
+	if got := fmt.Sprint(last()); got != "map[component:default/lone:[system:default/billing]]" {
+		t.Errorf("check: %s", got)
+	}
+}

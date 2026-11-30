@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"io"
 	"log/slog"
@@ -16,6 +17,8 @@ import (
 	"time"
 
 	"kigumi.sadman.xyz/kigumi/spec/plugintest"
+
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/entitymatch"
 
 	catalogspec "kigumi.sadman.xyz/kigumi/spec/catalog"
 )
@@ -38,6 +41,10 @@ type fakeCatalog struct {
 	incomplete bool
 	status     int // when not 0, every list fails with it
 	lists      []string
+	// ancestors are what each entity is inside, by ref, for the queries
+	// the plugin makes, as the plugin; queries counts them.
+	ancestors map[string][]string
+	queries   int
 }
 
 func (f *fakeCatalog) set(es ...map[string]any) { f.mu.Lock(); f.entities = es; f.mu.Unlock() }
@@ -45,6 +52,10 @@ func (f *fakeCatalog) set(es ...map[string]any) { f.mu.Lock(); f.entities = es; 
 func (f *fakeCatalog) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if r.URL.Path == "/_kigumi/cap/catalog.v1/entities/query" {
+		f.query(w, r)
+		return
+	}
 	kind := r.URL.Query().Get("kind")
 	f.lists = append(f.lists, kind)
 	if f.status != 0 {
@@ -59,6 +70,30 @@ func (f *fakeCatalog) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": items, "total": len(items), "complete": !f.incomplete})
+}
+
+// query is catalog.v1's queryEntities as the plugin, over all the
+// entities, with their ancestors.
+func (f *fakeCatalog) query(w http.ResponseWriter, r *http.Request) {
+	f.queries++
+	var in struct{ Selector entitymatch.Match }
+	if r.Header.Get("X-Kigumi-Identity") != "" || json.NewDecoder(r.Body).Decode(&in) != nil || f.status != 0 {
+		writeError(w, cmp.Or(f.status, http.StatusBadRequest), "x", "x")
+		return
+	}
+	items := []map[string]any{}
+	for _, e := range f.entities {
+		b, _ := json.Marshal(e)
+		m, err := entitymatch.FromJSON(b)
+		if err != nil {
+			continue
+		}
+		m.Ancestors, m.AncestorsKnown = f.ancestors[catalogspec.KindRefOf(m.APIVersion, m.Kind)+":"+m.Namespace+"/"+m.Name], true
+		if in.Selector.Matches(m) {
+			items = append(items, e)
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": items})
 }
 
 func (f *fakeCatalog) listed(kind string) int {
@@ -129,7 +164,18 @@ func (h *harness) call(method, path, body string) *httptest.ResponseRecorder {
 // validate sends the entities and answers the problems by ref.
 func (h *harness) validate(mode string, es ...map[string]any) map[string][]problem {
 	h.t.Helper()
-	b, _ := json.Marshal(map[string]any{"mode": mode, "entities": es})
+	return h.validateIn(mode, nil, es...)
+}
+
+// validateIn is validate with what the entities are inside, by ref, as
+// the catalog sends it; nil, as an older catalog, sends none.
+func (h *harness) validateIn(mode string, ancestors map[string][]string, es ...map[string]any) map[string][]problem {
+	h.t.Helper()
+	body := map[string]any{"mode": mode, "entities": es}
+	if ancestors != nil {
+		body["ancestors"] = ancestors
+	}
+	b, _ := json.Marshal(body)
 	rec := h.call("POST", "/_kigumi/cap/entity-validator.v1/validate", string(b))
 	if rec.Code != http.StatusOK {
 		h.t.Fatalf("validate: %d %s", rec.Code, rec.Body)

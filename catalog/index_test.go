@@ -144,6 +144,103 @@ spec: {parent: gone}
 	}
 }
 
+// TestAncestors: each entity knows every entity it is inside, nearest
+// first, through domains, systems, components and groups, however deep;
+// not itself, even on a loop; a missing parent ends the chain. Nesting
+// deeper than warnDepth is a warning, and within still follows it.
+func TestAncestors(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, root, "all.yaml", `apiVersion: kigumi/v1
+kind: Domain
+metadata: {name: top}
+---
+apiVersion: kigumi/v1
+kind: Domain
+metadata: {name: mid}
+spec: {subdomainOf: top}
+---
+apiVersion: kigumi/v1
+kind: System
+metadata: {name: big}
+spec: {domain: mid}
+---
+apiVersion: kigumi/v1
+kind: System
+metadata: {name: part}
+spec: {subsystemOf: big}
+---
+apiVersion: kigumi/v1
+kind: Component
+metadata: {name: svc}
+spec: {system: part}
+---
+apiVersion: kigumi/v1
+kind: Component
+metadata: {name: worker}
+spec: {subcomponentOf: svc, system: part, dependsOn: [other]}
+---
+apiVersion: kigumi/v1
+kind: Component
+metadata: {name: other}
+---
+apiVersion: kigumi/v1
+kind: Group
+metadata: {name: team}
+spec: {parent: org}
+---
+apiVersion: kigumi/v1
+kind: Group
+metadata: {name: org}
+---
+apiVersion: kigumi/v1
+kind: Domain
+metadata: {name: a}
+spec: {subdomainOf: b}
+---
+apiVersion: kigumi/v1
+kind: Domain
+metadata: {name: b}
+spec: {subdomainOf: a}
+---
+apiVersion: kigumi/v1
+kind: Domain
+metadata: {name: lost}
+spec: {subdomainOf: gone}
+`)
+	x := loadAll(root, []string{"**/*.yaml"}, nil)
+	for ref, want := range map[string]string{
+		"component:default/worker": "system:default/part component:default/svc system:default/big domain:default/mid domain:default/top", // two parents, nearest first
+		"component:default/svc":    "system:default/part system:default/big domain:default/mid domain:default/top",
+		"domain:default/top":       "",
+		"group:default/team":       "group:default/org",
+		"domain:default/a":         "domain:default/b",
+		"domain:default/lost":      "",
+		"component:default/other":  "",
+	} {
+		if got := strings.Join(x.get(ref).ancestors, " "); got != want {
+			t.Errorf("%s: %q, want %q", ref, got, want)
+		}
+	}
+	// Depth is the steps to the farthest, by the shortest way.
+	if d := x.get("component:default/worker").depth; d != 4 {
+		t.Errorf("worker depth %d", d)
+	}
+	x.warnDeep(3)
+	var deep []string
+	for _, p := range x.problems {
+		if strings.Contains(p.Message, "hierarchy.warnDepth") {
+			deep = append(deep, p.Severity+" "+p.Entity+": "+p.Message)
+		}
+	}
+	slices.Sort(deep)
+	if want := []string{
+		"warning component:default/svc: is nested 4 deep, more than hierarchy.warnDepth (3): is that meant?",
+		"warning component:default/worker: is nested 4 deep, more than hierarchy.warnDepth (3): is that meant?",
+	}; !slices.Equal(deep, want) {
+		t.Errorf("deep: %q", deep)
+	}
+}
+
 func TestRelationsBothDirections(t *testing.T) {
 	x := fixtureIndex(t)
 	// bank-api is in namespace ext, so the short consumesApis ref dangles.

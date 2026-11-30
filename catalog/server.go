@@ -57,7 +57,16 @@ type config struct {
 	// see an entity, spec.owner and metadata.access (config
 	// globalNamespaces; see defaults.go).
 	GlobalNamespaces []string
+	// WarnDepth is how deep an entity may be nested before it has a
+	// warning (config hierarchy.warnDepth).
+	WarnDepth int
 }
+
+// Nesting deeper than this is likely a mistake; within follows any depth.
+const (
+	defaultWarnDepth = 32
+	maxWarnDepth     = 10000
+)
 
 type server struct {
 	name  string            // the configured plugin name
@@ -232,7 +241,10 @@ func parseConfig(raw []byte) (*config, error) {
 		ExtraKindSchemas []string `json:"extraKindSchemas"`
 		PickerCreateHref *string  `json:"pickerCreateHref"`
 		GlobalNamespaces []string `json:"globalNamespaces"`
-		EntityPage       *struct {
+		Hierarchy        *struct {
+			WarnDepth *int `json:"warnDepth"`
+		} `json:"hierarchy"`
+		EntityPage *struct {
 			Layouts []pageLayout `json:"layouts"`
 			Tones   []toneRule   `json:"tones"`
 			Empty   string       `json:"empty"`
@@ -249,7 +261,13 @@ func parseConfig(raw []byte) (*config, error) {
 	if dec.More() {
 		return nil, errors.New("invalid config: trailing data")
 	}
-	c := &config{Refresh: defaultRefresh, ListDefaults: map[string]string{}}
+	c := &config{Refresh: defaultRefresh, ListDefaults: map[string]string{}, WarnDepth: defaultWarnDepth}
+	if in.Hierarchy != nil && in.Hierarchy.WarnDepth != nil {
+		if d := *in.Hierarchy.WarnDepth; d < 1 || d > maxWarnDepth {
+			return nil, fmt.Errorf("invalid config: hierarchy.warnDepth: %d is not from 1 to %d", d, maxWarnDepth)
+		}
+		c.WarnDepth = *in.Hierarchy.WarnDepth
+	}
 	if in.Refresh != nil {
 		d, err := time.ParseDuration(*in.Refresh)
 		if err != nil || d < minRefresh {
@@ -474,6 +492,10 @@ func (s *server) manifest() map[string]any {
 				"pickerCreateHref": map[string]any{"type": "string", "pattern": createHrefRE.String(), "maxLength": 2048, "description": "Where the entity picker's Create new link goes, a path such as /catalog/new or an http(s) URL, shown when nothing it suggests is what was typed; unset, no link"},
 				"globalNamespaces": map[string]any{"type": "array", "maxItems": maxGlobal, "items": map[string]any{"type": "string", "pattern": namespaceRE.String()}, "default": []string{},
 					"description": "Namespaces whose rules apply to the whole catalog and alone may fill in who may see or own what, metadata.access and owner and membership ref fields such as spec.owner, through an entity-defaults.v1 provider, such as kigumi-system; give write access to them only to those who run kigumi. Not default, which everyone writes to. A fill of owner or access from a rule anywhere else is refused"},
+				"hierarchy": map[string]any{"type": "object", "additionalProperties": false, "description": "How entities nest: domains in domains, systems in domains and systems, components in systems and components, groups in groups", "properties": map[string]any{
+					"warnDepth": map[string]any{"type": "integer", "minimum": 1, "maximum": maxWarnDepth, "default": defaultWarnDepth,
+						"description": "How many levels deep an entity may be nested, through subdomainOf, domain, subsystemOf, system, subcomponentOf and a group's parent, before it has a warning on the Problems page. Only a warning: a selector's within follows any depth"},
+				}},
 				"entityPage": entityPageSchema,
 				"entityList": entityListSchema,
 			},

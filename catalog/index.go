@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"html/template"
 	"regexp"
 	"slices"
@@ -99,6 +100,7 @@ func buildIndex(ents []*Entity, probs []Problem) *index {
 		x.byRef[ref] = e
 	}
 	x.addRelations(&probs)
+	x.addAncestors()
 	for _, e := range x.entities {
 		e.tier = x.tierOf(e)
 	}
@@ -128,8 +130,18 @@ func buildIndex(ents []*Entity, probs []Problem) *index {
 		}
 		return a.Metadata.Name < b.Metadata.Name
 	})
-	sort.SliceStable(probs, func(i, j int) bool {
-		a, b := probs[i], probs[j]
+	sortProblems(probs)
+	x.problems = probs
+	if x.problems == nil {
+		x.problems = []Problem{}
+	}
+	return x
+}
+
+// sortProblems sorts ps by source, line and message.
+func sortProblems(ps []Problem) {
+	sort.SliceStable(ps, func(i, j int) bool {
+		a, b := ps[i], ps[j]
 		if a.Source != b.Source {
 			return a.Source < b.Source
 		}
@@ -138,11 +150,6 @@ func buildIndex(ents []*Entity, probs []Problem) *index {
 		}
 		return a.Message < b.Message
 	})
-	x.problems = probs
-	if x.problems == nil {
-		x.problems = []Problem{}
-	}
-	return x
 }
 
 // tierOf is e's tier: an Environment's own, else that of the Environment
@@ -240,6 +247,57 @@ func (x *index) findLoops(probs *[]Problem) {
 		if state[e.Ref()] == unseen {
 			visit(e)
 		}
+	}
+}
+
+// addAncestors gives each entity the entities it is inside, however deep,
+// for selectors' within: those its containment links reach, followed up,
+// each once, so a loop ends where it closes. Not the entity itself, though
+// it is on a loop. A link to a missing entity ends the chain there.
+func (x *index) addAncestors() {
+	for _, e := range x.entities {
+		e.ancestors, e.depth = ancestorsOf(e, x.get)
+	}
+}
+
+// ancestorsOf are the refs, in lower case, of the entities e is inside, as
+// get finds them by ref, nearest first, and how many steps away the
+// farthest is (see addAncestors).
+func ancestorsOf(e *Entity, get func(ref string) *Entity) (out []string, depth int) {
+	seen := map[*Entity]bool{e: true}
+	level := []*Entity{e}
+	for d := 1; len(level) > 0; d++ {
+		var next []*Entity
+		for _, c := range level {
+			for _, l := range c.links {
+				t := get(l.target)
+				if t == nil || seen[t] || !slices.Contains(containment, l.fwd) {
+					continue
+				}
+				seen[t] = true
+				out = append(out, strings.ToLower(t.Ref()))
+				depth = d
+				next = append(next, t)
+			}
+		}
+		level = next
+	}
+	return out, depth
+}
+
+// warnDeep adds a warning for each entity nested more than limit deep: a
+// hierarchy that deep is likely a mistake, though within still follows it
+// all.
+func (x *index) warnDeep(limit int) {
+	n := len(x.problems)
+	for _, e := range x.entities {
+		if e.depth > limit {
+			x.problems = append(x.problems, Problem{Source: e.Source, Line: e.Line, Severity: "warning", Entity: e.Ref(),
+				Message: fmt.Sprintf("is nested %d deep, more than hierarchy.warnDepth (%d): is that meant?", e.depth, limit)})
+		}
+	}
+	if len(x.problems) > n {
+		sortProblems(x.problems)
 	}
 }
 

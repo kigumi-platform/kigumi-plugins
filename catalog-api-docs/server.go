@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"cmp"
+	"context"
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/hex"
@@ -16,6 +17,7 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/entitymatch"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/health"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/logs"
@@ -107,6 +109,20 @@ func extensionsFor(tab *entitymatch.Match, withNot bool) extensionsAnswer {
 // matches is the catalog's rule for what an extension applies to.
 func matches(m *entitymatch.Match, e *catalogEntity) bool {
 	return m.Matches(e.forMatch())
+}
+
+// hasTab says the entityTab match m takes e as the catalog applies it, so
+// that the tab the catalog shows and what this plugin answers on it agree:
+// what only the catalog knows, such as within, is asked of it as the
+// plugin (catalog.Client.Selects). One the catalog cannot answer takes
+// nothing.
+func (s *server) hasTab(ctx context.Context, m *entitymatch.Match, e *catalogEntity) bool {
+	cat := &catalog.Client{Core: s.core, Token: s.coreToken, HTTP: s.client}
+	ok, err := cat.Selects(ctx, *m, e.forMatch())
+	if err != nil {
+		slog.WarnContext(ctx, "cannot ask the catalog whether an entity has the tab", "entity", e.Kind+":"+e.Metadata.Name, "err", err)
+	}
+	return ok
 }
 
 func mustJSON(v any) []byte {

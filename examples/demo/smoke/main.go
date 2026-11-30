@@ -57,6 +57,7 @@ func main() {
 	docLinks(alice)
 	startRun(bob)
 	discoverField(bob)
+	within(alice, bob)
 	validationRules(alice)
 	entityDefaults(alice)
 	defaultsCheck(alice)
@@ -1588,6 +1589,41 @@ func runDetail(u *user, ref string, x run) {
 		other = "component:default/receipts"
 	}
 	u.get(runPath(x, "", other), http.StatusNotFound)
+}
+
+// within checks a selector's within end to end: what is inside commerce at
+// any depth, through a subdomain, a system, a subsystem and a component's
+// subcomponentOf, as each user sees it. bob may not read the restricted
+// accounting subsystem, so what is inside it is never his to select by it,
+// though the ledger it holds is the same either way.
+func within(alice, bob *user) {
+	const path = "/api/_cap/catalog.v1/entities/query"
+	names := func(u *user, sel map[string]any) []string {
+		var p struct {
+			Items []struct{ Metadata struct{ Name string } }
+		}
+		json.Unmarshal(u.postJSON(path, map[string]any{"selector": sel, "limit": 100}), &p)
+		var out []string
+		for _, it := range p.Items {
+			out = append(out, it.Metadata.Name)
+		}
+		slices.Sort(out)
+		return out
+	}
+	commerce := map[string]any{"kinds": []string{"component"}, "within": []string{"domain:commerce"}}
+	bobs, alices := names(bob, commerce), names(alice, commerce)
+	if !slices.Contains(bobs, "payments-worker") || slices.Contains(bobs, "ledger") {
+		fail(bob, http.MethodPost, path, fmt.Sprintf("within commerce: %v, want payments-worker, four deep, and not the ledger", bobs))
+	}
+	if want := slices.Sorted(slices.Values(append(slices.Clone(bobs), "ledger"))); !slices.Equal(alices, want) {
+		fail(alice, http.MethodPost, path, fmt.Sprintf("within commerce: %v, want %v", alices, want))
+	}
+	if got := names(alice, map[string]any{"within": []string{"system:accounting"}}); !slices.Equal(got, []string{"ledger"}) {
+		fail(alice, http.MethodPost, path, fmt.Sprintf("within accounting: %v, want the ledger", got))
+	}
+	if got := names(bob, map[string]any{"within": []string{"system:accounting"}}); len(got) != 0 {
+		fail(bob, http.MethodPost, path, fmt.Sprintf("within a system bob may not read: %v", got))
+	}
 }
 
 // validationRules waits for catalog-validation's warning on a service with

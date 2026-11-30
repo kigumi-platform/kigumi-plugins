@@ -17,6 +17,33 @@ const maxImpact = 20000
 // maxImpactNamespaces bounds the namespaces an impact names.
 const maxImpactNamespaces = 5
 
+// selected are the refs of the catalog's entities r's match takes in the
+// namespaces it checks, as the catalog applies it (as the plugin, so all of
+// them), at most maxImpact.
+func (s *server) selected(ctx context.Context, r *rule, global bool) (map[string]bool, error) {
+	m := r.match
+	if !global {
+		m.Namespaces = []string{r.namespace}
+	}
+	out := map[string]bool{}
+	cursor := ""
+	for len(out) < maxImpact {
+		page, err := s.catalog.QueryAsPlugin(ctx, catalog.Select{Selector: m, Limit: 100, Cursor: cursor})
+		if err != nil {
+			return nil, err
+		}
+		for _, b := range page.Items {
+			if e, err := readEntity(b); err == nil {
+				out[e.ref()] = true
+			}
+		}
+		if cursor = page.NextCursor; cursor == "" {
+			break
+		}
+	}
+	return out, nil
+}
+
 // severityRank orders outcomes: passing (or not checked), a warning, an
 // error.
 var severityRank = map[string]int{"": 0, "warning": 1, "error": 2}
@@ -31,8 +58,24 @@ var severityRank = map[string]int{"": 0, "warning": 1, "error": 2}
 // whoever reads the pipeline's log. nil when it fails nothing new.
 func (s *server) impact(ctx context.Context, v *validation, old, r *rule, inChange map[string]bool) *problem {
 	merged := &validation{cfg: v.cfg, batch: v.batch, envs: v.envs, envsComplete: v.envsComplete}
+	// The entities listed do not say what they are inside: a rule with
+	// within takes those the catalog says its match selects.
+	inside := map[*rule]map[string]bool{}
+	for _, x := range []*rule{r, old} {
+		if x == nil || !x.match.UsesWithin() {
+			continue
+		}
+		refs, err := s.selected(ctx, x, merged.global(x))
+		if err != nil {
+			return &problem{Severity: "warning", Message: clip("cannot tell what this rule would fail among the catalog's entities: "+err.Error(), maxMessageOut)}
+		}
+		inside[x] = refs
+	}
 	outcome := func(r *rule, e *entity) string {
-		if r == nil || !r.applies(e, merged.global(r)) {
+		if r == nil {
+			return ""
+		}
+		if refs, ok := inside[r]; ok && !refs[e.ref()] || !ok && !r.applies(e, merged.global(r)) {
 			return ""
 		}
 		if ok, err := r.check(e, merged.envTier); err == nil && ok {

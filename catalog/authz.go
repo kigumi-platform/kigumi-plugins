@@ -205,6 +205,13 @@ func (s *server) readable(ctx context.Context, identity string, x *index, entiti
 				add(t)
 			}
 		}
+		// Its ancestors, which a selector's within reads as the user sees
+		// them (readableAncestors).
+		for _, ref := range e.ancestors {
+			if t := x.get(ref); t != nil {
+				add(t)
+			}
+		}
 		// The rules that filled its fields, which it shows and links.
 		for _, f := range e.Defaults {
 			if t := x.get(f.Rule); t != nil {

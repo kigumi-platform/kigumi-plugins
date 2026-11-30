@@ -635,3 +635,60 @@ func TestSelectionViewerIsVerified(t *testing.T) {
 		}
 	}
 }
+
+// TestQueryWithin: within takes what is inside a ref at any depth, as the
+// user sees it: through a subsystem they may not read to a domain they may,
+// but never what is inside one they may not read, though the entity's own
+// relations are all to entities they may read.
+func TestQueryWithin(t *testing.T) {
+	s, f := authzServer(t, `apiVersion: kigumi/v1
+kind: Domain
+metadata: {name: commerce}
+---
+apiVersion: kigumi/v1
+kind: System
+metadata: {name: hidden}
+spec: {domain: commerce}
+---
+apiVersion: kigumi/v1
+kind: System
+metadata: {name: part}
+spec: {subsystemOf: hidden}
+---
+apiVersion: kigumi/v1
+kind: Component
+metadata: {name: svc}
+spec: {system: part}
+---
+apiVersion: kigumi/v1
+kind: Component
+metadata: {name: outside}
+`, "")
+	const user = "a.b.c"
+	for body, want := range map[string]string{
+		`{"selector": {"within": ["domain:commerce"]}}`:                                    "component:default/svc system:default/hidden system:default/part",
+		`{"selector": {"within": ["system:hidden"]}}`:                                      "component:default/svc system:default/part",
+		`{"selector": {"kinds": ["component"], "not": [{"within": ["domain:commerce"]}]}}`: "component:default/outside",
+	} {
+		if got := queryOK(t, s, user, body).refs(); got != want {
+			t.Errorf("%s: %q, want %q", body, got, want)
+		}
+	}
+	f.deny = denyRefs("system:default/hidden")
+	for body, want := range map[string]string{
+		`{"selector": {"within": ["domain:commerce"]}}`:                                  "component:default/svc system:default/part",
+		`{"selector": {"within": ["system:hidden"]}}`:                                    "",
+		`{"selector": {"kinds": ["component"], "not": [{"within": ["system:hidden"]}]}}`: "component:default/outside component:default/svc",
+	} {
+		if got := queryOK(t, s, user, body).refs(); got != want {
+			t.Errorf("hidden: %s: %q, want %q", body, got, want)
+		}
+	}
+	// Nor does not on a relation to an entity they may not read.
+	if got := queryOK(t, s, user, `{"selector": {"kinds": ["system"], "not": [{"systems": ["hidden"]}]}}`).refs(); got != "system:default/part" {
+		t.Errorf("not on a hidden system: %q", got)
+	}
+	if rec := query(s, user, `{"selector": {"within": ["commerce"]}}`); rec.Code != 400 {
+		t.Errorf("within a ref without its kind: %d", rec.Code)
+	}
+}

@@ -254,6 +254,13 @@ func TestQueryEntities(t *testing.T) {
 	if b, _ := json.Marshal(got); string(b) != `{"selector":{}}` {
 		t.Errorf("empty body %s", b)
 	}
+	// As the plugin, no person is sent.
+	if _, err := c.QueryAsPlugin(t.Context(), Select{Selector: entitymatch.Match{Within: []string{"domain:commerce"}}}); err != nil || who != "" {
+		t.Errorf("as the plugin: as %q, %v", who, err)
+	}
+	if b, _ := json.Marshal(got); string(b) != `{"selector":{"within":["domain:commerce"]}}` {
+		t.Errorf("as the plugin: body %s", b)
+	}
 	if _, err := c.QueryEntities(t.Context(), "id-token", Select{Q: "bad"}); err == nil || !errors.As(err, new(*Error)) {
 		t.Errorf("a refused selector: %v", err)
 	}

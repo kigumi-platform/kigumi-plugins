@@ -124,7 +124,7 @@ func (s *server) validateIndex(ctx context.Context, x *index) (out []Problem, st
 			starting = true
 			continue
 		}
-		got, err := s.runValidator(ctx, name, "load", x.entities)
+		got, err := s.runValidator(ctx, name, "load", x.entities, func(e *Entity) []string { return e.ancestors })
 		result := "success"
 		if err != nil {
 			result = "error"
@@ -148,7 +148,12 @@ func (s *server) validateIndex(ctx context.Context, x *index) (out []Problem, st
 
 // runValidator sends name the entities of the kinds it validates, in
 // batches, and answers its problems by ref.
-func (s *server) runValidator(ctx context.Context, name, mode string, ents []*Entity) (map[string][]validatorProblem, error) {
+//
+// With them goes what each entity is inside, at any depth (ancestors), by
+// ref, which an entity's JSON does not say, for rules that ask (within):
+// those its ancestors field has, or, for proposed entities, ancestors
+// answers.
+func (s *server) runValidator(ctx context.Context, name, mode string, ents []*Entity, ancestors func(*Entity) []string) (map[string][]validatorProblem, error) {
 	ctx, cancel := context.WithTimeout(ctx, validateTimeout)
 	defer cancel()
 	base := "/_kigumi/cap/" + validatorCapability + "@" + url.PathEscape(name)
@@ -174,7 +179,13 @@ func (s *server) runValidator(ctx context.Context, name, mode string, ents []*En
 				Problems []validatorProblem `json:"problems"`
 			} `json:"items"`
 		}
-		if err := s.coreJSON(ctx, http.MethodPost, base+"/validate", map[string]any{"mode": mode, "entities": batch}, &ans); err != nil {
+		anc := map[string][]string{}
+		for _, e := range batch {
+			if a := ancestors(e); len(a) > 0 {
+				anc[e.Ref()] = a
+			}
+		}
+		if err := s.coreJSON(ctx, http.MethodPost, base+"/validate", map[string]any{"mode": mode, "entities": batch, "ancestors": anc}, &ans); err != nil {
 			return nil, err
 		}
 		for _, it := range ans.Items {

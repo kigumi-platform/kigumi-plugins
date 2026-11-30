@@ -194,7 +194,7 @@ func (s *server) handleRunAction(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	found := false
-	if q, has, err := sc.query(s.name); err == nil && has {
+	if q, has, err := s.runQuery(r.Context(), sc); err == nil && has {
 		var fresh *dagRun
 		if fresh, found, err = s.daguHasRun(r.Context(), c, q, dag, newID); err == nil && found {
 			now = fresh

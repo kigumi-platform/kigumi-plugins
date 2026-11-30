@@ -70,6 +70,13 @@ func (v *validation) problems(e *entity) []problem {
 		out = append(out, v.ruleProblems(e)...)
 	}
 	for _, r := range v.rules.rules {
+		if !e.sel.AncestorsKnown && r.match.UsesWithin() && r.mayApply(e, v.global(r)) {
+			// A catalog older than within: what the rule would say is
+			// unknown, so it fails closed, as one that cannot tell does.
+			out = append(out, problem{Severity: r.severity, Field: r.field, Rule: r.ref,
+				Message: clip(r.message+"; the rule could not check it: the catalog did not say what the entity is inside, which the rule's within asks", maxMessageOut)})
+			continue
+		}
 		if !r.applies(e, v.global(r)) {
 			continue
 		}

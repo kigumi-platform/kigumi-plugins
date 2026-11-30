@@ -389,9 +389,9 @@ func (s *server) require(w http.ResponseWriter, r *http.Request, sc *runScope, n
 // match selects has runs here: a template such as "{name}" finds the runs of
 // whatever entity has that name, so without match a group named like a
 // component would show that component's runs.
-func (sc *runScope) query(engine string) (q url.Values, ok bool, err error) {
-	c, e := sc.cfg, sc.e
-	if !c.match.Matches(e.ForMatch()) {
+func (s *server) runQuery(ctx context.Context, sc *runScope) (q url.Values, ok bool, err error) {
+	engine, c, e := s.name, sc.cfg, sc.e
+	if !s.selects(ctx, &c.match, e) {
 		return nil, false, nil
 	}
 	labels := c.entityLabels
@@ -454,7 +454,7 @@ func (s *server) handleRuns(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	q0, has, err := sc.query(s.name)
+	q0, has, err := s.runQuery(r.Context(), sc)
 	if err != nil {
 		writeError(w, http.StatusUnprocessableEntity, "bad_label", err.Error())
 		return
@@ -548,7 +548,7 @@ func (s *server) daguHasRun(ctx context.Context, c *config, q url.Values, dag, i
 // entity's, which it must be found among by the entity's labels or, for a Workflow, its DAG: otherwise
 // the run is not found, whoever asks. On failure it has answered.
 func (s *server) ownRun(w http.ResponseWriter, r *http.Request, sc *runScope, dag, id string) (*dagRun, bool) {
-	q, has, err := sc.query(s.name)
+	q, has, err := s.runQuery(r.Context(), sc)
 	if err != nil {
 		writeError(w, http.StatusUnprocessableEntity, "bad_label", err.Error())
 		return nil, false

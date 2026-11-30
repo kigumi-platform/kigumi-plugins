@@ -41,6 +41,7 @@ var whereLists = map[string]func(*entitymatch.Match) *[]string{
 	"owners":       func(m *entitymatch.Match) *[]string { return &m.Owners },
 	"systems":      func(m *entitymatch.Match) *[]string { return &m.Systems },
 	"environments": func(m *entitymatch.Match) *[]string { return &m.Environments },
+	"within":       func(m *entitymatch.Match) *[]string { return &m.Within },
 }
 
 var whereMaps = map[string]func(*entitymatch.Match) *map[string]string{

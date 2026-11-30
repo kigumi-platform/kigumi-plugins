@@ -6,11 +6,12 @@
 // it, and Matches applies it to an Entity.
 //
 // A caller fills Entity from what it has: FromJSON reads a catalog.v1
-// entity. Two things are not in that JSON, and the caller sets them when
+// entity. Three things are not in that JSON, and the caller sets them when
 // its selectors may ask: Tier, which the catalog computes (an Environment's
-// own tier, else that of the Environment the entity is in), and the
-// problems of the entity, each with the flag that says it is known. A
-// selector that asks for one the caller left unknown selects nothing.
+// own tier, else that of the Environment the entity is in), the problems
+// of the entity, and its Ancestors, for within, each with the flag that
+// says it is known. A selector that asks for one the caller left unknown
+// selects nothing.
 package entitymatch
 
 import (
@@ -54,6 +55,7 @@ type Match struct {
 	Owners       []string          `json:"owners,omitempty"`
 	Systems      []string          `json:"systems,omitempty"`
 	Environments []string          `json:"environments,omitempty"`
+	Within       []string          `json:"within,omitempty"`
 	Relations    []RelationMatch   `json:"relations,omitempty"`
 	Fields       map[string]string `json:"fields,omitempty"`
 	Problems     string            `json:"problems,omitempty"`
@@ -106,6 +108,12 @@ type Entity struct {
 	// sets them, and ProblemsKnown, which says it did.
 	Problems, ErrorProblems int
 	ProblemsKnown           bool
+	// Ancestors are the full refs of every entity the entity is inside, at
+	// any depth, through its partOf and childOf relations, as the catalog
+	// computes them, for within. The caller sets them, and AncestorsKnown,
+	// which says it did.
+	Ancestors      []string
+	AncestorsKnown bool
 	// EnvTier answers the tier of the Environment a full ref names, for
 	// the tier function of a filter, or why it cannot. Nil means none can
 	// be told, so a filter that calls tier selects nothing.
@@ -311,8 +319,8 @@ func (m *Match) asksWho() bool {
 
 // Asks is what m, or an entry of its not, asks for beyond the entity's own
 // fields, which a caller tells Matches apart from the entity: "user" for me
-// or my-groups, or a filter that reads user, then "tiers", then "problems";
-// "" for none. A caller that never has one to tell, such as one that applies
+// or my-groups, or a filter that reads user, then "tiers", then "problems",
+// then "within"; "" for none. A caller that never has one to tell, such as one that applies
 // matches for no user, refuses a match that asks for it, which would select
 // nothing there.
 func (m *Match) Asks() string {
@@ -323,9 +331,16 @@ func (m *Match) Asks() string {
 		return "tiers"
 	case m.uses(func(n *Match) bool { return n.Problems != "" }):
 		return "problems"
+	case m.uses(func(n *Match) bool { return len(n.Within) > 0 }):
+		return "within"
 	}
 	return ""
 }
+
+// UsesWithin reports whether m, or one of its not entries, has within: a
+// caller that applies matches as a user sees entities checks it against
+// what they may see of the entity's ancestors.
+func (m *Match) UsesWithin() bool { return m.uses(func(n *Match) bool { return len(n.Within) > 0 }) }
 
 // uses reports whether m, or one of its not entries, asks for what has.
 func (m *Match) uses(has func(*Match) bool) bool {
@@ -346,7 +361,8 @@ func (m *Match) MatchesFor(e Entity, who *Identity) bool {
 	// A match on what the caller did not tell selects nothing, rather
 	// than letting a not entry on it exclude nothing.
 	if !e.TierKnown && m.uses(func(n *Match) bool { return len(n.Tiers) > 0 }) ||
-		!e.ProblemsKnown && m.uses(func(n *Match) bool { return n.Problems != "" }) {
+		!e.ProblemsKnown && m.uses(func(n *Match) bool { return n.Problems != "" }) ||
+		!e.AncestorsKnown && m.uses(func(n *Match) bool { return len(n.Within) > 0 }) {
 		return false
 	}
 	if !m.fields(e, who) {
@@ -377,6 +393,9 @@ func (m *Match) fields(e Entity, who *Identity) bool {
 	}
 	if !m.related("ownedBy", m.Owners, "group", e, who) || !m.related("partOf", m.Systems, "system", e, who) ||
 		!m.related("inEnvironment", m.Environments, "environment", e, who) {
+		return false
+	}
+	if len(m.Within) > 0 && !slices.ContainsFunc(m.refs(m.Within, "", nil), func(ref string) bool { return slices.Contains(e.Ancestors, ref) }) {
 		return false
 	}
 	for _, r := range m.Relations {

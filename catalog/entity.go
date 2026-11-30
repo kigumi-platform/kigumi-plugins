@@ -38,6 +38,11 @@ type Entity struct {
 	// tier is an Environment's own tier, or that of the Environment it is
 	// in; "" when it has none that is one of the contract's.
 	tier string
+	// ancestors are the refs, in lower case, of every entity e is inside,
+	// through containment (see addAncestors), nearest first; depth is how
+	// many steps away the farthest is.
+	ancestors []string
+	depth     int
 	// ref, search and sel are made when the index is built (prepare): the
 	// ref, the text a search looks in, and the entity as a selector looks
 	// at it.

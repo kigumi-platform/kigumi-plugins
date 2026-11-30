@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"cmp"
+	"context"
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/hex"
@@ -49,9 +50,18 @@ var nameRE = regexp.MustCompile(`^[a-z0-9]([a-z0-9._-]{0,62}[a-z0-9])?$`)
 // docKind is the kind of the entities whose pages this plugin shows.
 const docKind = "Documentation"
 
-// matches is the catalog's rule for what an extension applies to.
-func matches(m *entitymatch.Match, e *entity) bool {
-	return m.Matches(e.forMatch())
+// hasTab says the entityTab match m takes e as the catalog applies it, so
+// that the tab the catalog shows and what this plugin answers on it agree:
+// what only the catalog knows, such as within, is asked of it as the
+// plugin (catalog.Client.Selects). One the catalog cannot answer takes
+// nothing.
+func (s *server) hasTab(ctx context.Context, m *entitymatch.Match, e *entity) bool {
+	cat := &catalog.Client{Core: s.core, Token: s.coreToken, HTTP: s.client}
+	ok, err := cat.Selects(ctx, *m, e.forMatch())
+	if err != nil {
+		slog.WarnContext(ctx, "cannot ask the catalog whether an entity has the tab", "entity", e.Kind+":"+e.Metadata.Name, "err", err)
+	}
+	return ok
 }
 
 // settings is what the current config makes.

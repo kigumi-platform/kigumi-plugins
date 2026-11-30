@@ -347,6 +347,7 @@ func (e *Entity) forMatch(ps []Problem) entitymatch.Entity {
 	}
 	m, _ := entitymatch.FromJSON(b)
 	m.Tier, m.TierKnown = e.tier, true
+	m.Ancestors, m.AncestorsKnown = e.ancestors, true
 	ref := e.Ref()
 	for _, p := range ps {
 		if p.Entity == ref {

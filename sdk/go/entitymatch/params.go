@@ -34,6 +34,7 @@ var listParams = []struct {
 	{"owner", func(m *Match) *[]string { return &m.Owners }},
 	{"system", func(m *Match) *[]string { return &m.Systems }},
 	{"environment", func(m *Match) *[]string { return &m.Environments }},
+	{"within", func(m *Match) *[]string { return &m.Within }},
 }
 
 var pairParams = []struct {

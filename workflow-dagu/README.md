@@ -322,7 +322,8 @@ The plugin provides [`entity-validator.v1`](../../kigumi/spec/capabilities/entit
 | `labels` | none | Labels added to every run (1 to 10) |
 | `entityLabels` | none | The labels another entity's runs are found by, templates of its fields. A run started for an entity with all of them is linked there |
 | `kindLabels` | none | Other labels for one kind, in place of `entityLabels`. Not `workflow`: a Workflow's runs are its DAG's |
-| `match` | `{kinds: [component]}` | The entities whose runs are shown, as an entity selector (kigumi's docs/catalog-entities.md, "Entity selectors"): `kinds`, `types`, `lifecycles`, `tiers`, `namespaces`, `names`, `tags`, `labels`, `annotations`, `owners`, `systems`, `environments`, `relations`, `fields`, `problems` and `not` |
+| `match` | `{kinds: [component]}` | The entities whose runs are shown, as an entity selector (kigumi's docs/catalog-entities.md, "Entity selectors"): `kinds`, `types`, `lifecycles`, `tiers`, `namespaces`, `names`, `tags`, `labels`, `annotations`, `owners`, `systems`, `environments`, `within`, `relations`, `fields`, `problems` and `not` |
+| `match.within`, `match.tiers`, `match.problems` | | What only the catalog knows of an entity: what it is inside, at any depth, its tier and its problems. The catalog is asked, as the plugin and for no user, so `match` selects the same entities whoever looks, as the catalog's Runs tab does; while the catalog cannot answer, such a match selects nothing |
 | `match.owners` with `me` or `my-groups`, `match.groupDepth` | | Select nothing here: runs are listed without a user to ask for |
 | `match.filter` | | CEL, not supported by this plugin: a match that sets it is refused |
 | `externalUrl` | `url` | Dagu's address for users, when it differs from `url` |

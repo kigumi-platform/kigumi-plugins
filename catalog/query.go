@@ -138,9 +138,9 @@ func (s *server) search(ctx context.Context, token string, x *index, m entitymat
 	// user may see it, never to what is redacted from them: else selecting
 	// by an owner or relation they cannot see would tell them it is there.
 	// What they may read is known only after the index narrows down, with
-	// the match without its filters on the whole entity, so each readable
-	// entity is then tested with all of it on its view (offers).
-	narrowed := rm.WithoutFilters()
+	// the match widened on the whole entity, so each readable entity is then
+	// tested with all of it on its view (onView).
+	narrowed := widened(rm)
 	hits := x.search(&narrowed, who, words, counts, discover)
 	var first map[int]bool
 	if stars != nil {

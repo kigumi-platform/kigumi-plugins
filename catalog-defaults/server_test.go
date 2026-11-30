@@ -453,6 +453,7 @@ func TestRuleProblems(t *testing.T) {
 		"unknown key":   {map[string]any{"owner": "admins", "match": map[string]any{"kinds": []any{"component"}}, "set": specSet("a", "b"), "sett": 1}, `: spec: unknown field "sett"`},
 		"me":            {map[string]any{"owner": "admins", "match": map[string]any{"kinds": []any{"component"}, "owners": []any{"me"}}, "set": specSet("a", "b")}, "spec.match: me and my-groups"},
 		"tiers":         {map[string]any{"owner": "admins", "match": map[string]any{"kinds": []any{"component"}, "tiers": []any{"production"}}, "set": specSet("a", "b")}, "spec.match: tiers cannot be told here"},
+		"within":        {map[string]any{"owner": "admins", "match": map[string]any{"kinds": []any{"component"}, "within": []any{"domain:commerce"}}, "set": specSet("a", "b")}, "spec.match: within cannot be told here"},
 		"problems":      {map[string]any{"owner": "admins", "match": map[string]any{"kinds": []any{"component"}, "problems": "none"}, "set": specSet("a", "b")}, "spec.match: problems cannot be told here"},
 		"owners":        {map[string]any{"owner": "admins", "match": map[string]any{"kinds": []any{"component"}, "owners": []any{"dev"}}, "set": specSet("a", "b")}, "spec.match: owners, systems, environments and relations cannot be told here"},
 		"not systems":   {map[string]any{"owner": "admins", "match": map[string]any{"kinds": []any{"component"}, "not": []any{map[string]any{"systems": []any{"x"}}}}, "set": specSet("a", "b")}, "spec.match: owners, systems"},

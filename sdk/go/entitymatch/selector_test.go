@@ -340,13 +340,13 @@ var bodyOnly = []string{"not", "filter"}
 // paramNames are the query parameters of the fields, as the docs name them.
 var paramNames = map[string]string{"kinds": "kind", "types": "type", "lifecycles": "lifecycle", "tiers": "tier", "namespaces": "namespace",
 	"names": "name", "tags": "tag", "labels": "label", "annotations": "annotation", "owners": "owner", "systems": "system",
-	"environments": "environment", "relations": "relation", "fields": "field", "problems": "problems", "groupDepth": "group-depth"}
+	"environments": "environment", "within": "within", "relations": "relation", "fields": "field", "problems": "problems", "groupDepth": "group-depth"}
 
 // full is a match with every field set.
 func full(t *testing.T) Match {
 	return parse(t, `{"kinds": ["component", "api"], "types": ["service"], "lifecycles": ["production", "exp*"], "tiers": ["production"],
 		"namespaces": ["team-*"], "names": ["pay*"], "tags": ["go"], "labels": {"env": "prod*", "tier": "*"},
-		"annotations": {"kigumi/created-by": "user:*"}, "owners": ["me", "my-groups", "group:a/b"], "systems": ["billing"], "environments": ["prod"],
+		"annotations": {"kigumi/created-by": "user:*"}, "owners": ["me", "my-groups", "group:a/b"], "systems": ["billing"], "environments": ["prod"], "within": ["domain:commerce"],
 		"relations": [{"type": "hasMember", "targets": ["me", "user:default/a"]}, {"type": "dependsOn", "targets": ["resource:default/db"]}],
 		"fields": {"spec.region": "eu-*"}, "problems": "no-errors", "groupDepth": 2,
 		"not": [{"tags": ["x"]}], "filter": "true"}`)

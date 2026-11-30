@@ -104,7 +104,7 @@ func (s *server) handlePresence(w http.ResponseWriter, r *http.Request) {
 		has := e.definition() != ""
 		items["summary"], items["definition"] = present(has), present(has)
 	}
-	if st := s.settings.Load(); st != nil && st.tab != nil && matches(st.tab, e) {
+	if st := s.settings.Load(); st != nil && st.tab != nil && s.hasTab(r.Context(), st.tab, e) {
 		items["apis"] = present(len(e.apis()) > 0)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": items})
@@ -123,7 +123,7 @@ func (s *server) handleAPIs(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if st := s.settings.Load(); st == nil || st.tab == nil || !matches(st.tab, e) {
+	if st := s.settings.Load(); st == nil || st.tab == nil || !s.hasTab(r.Context(), st.tab, e) {
 		writeError(w, http.StatusNotFound, "not_found", "this entity has no APIs tab")
 		return
 	}

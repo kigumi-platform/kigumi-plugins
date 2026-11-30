@@ -121,6 +121,7 @@ func matchEntity(e *Entity) entitymatch.Entity {
 		Type: specString(e, "type"), Lifecycle: specString(e, "lifecycle"),
 		Tags: e.Metadata.Tags, Labels: e.Metadata.Labels, Annotations: e.Metadata.Annotations,
 		Spec: e.Spec, Tier: e.tier, TierKnown: true,
+		Ancestors: e.ancestors, AncestorsKnown: true,
 	}
 	for _, r := range e.Relations {
 		me.Relations = append(me.Relations, entitymatch.Relation{Type: r.Type, Target: r.TargetRef})
@@ -130,8 +131,9 @@ func matchEntity(e *Entity) entitymatch.Entity {
 
 // viewOf is e as the user whose readable entities are rs may see it, as a
 // selector's filter reads it: its relations and refs to entities they may
-// not read are left out, as the answer to them leaves them out. Its tier
-// call knows only the Environments they may read.
+// not read are left out, as the answer to them leaves them out, and so are
+// the ancestors they may not read, which within then does not take. Its
+// tier call knows only the Environments they may read.
 func viewOf(x *index, rs *readSet, e *Entity, counts problemCounts) entitymatch.Entity {
 	return viewIn(x, rs, rs.redact(x, e), e, counts)
 }
@@ -139,10 +141,35 @@ func viewOf(x *index, rs *readSet, e *Entity, counts problemCounts) entitymatch.
 // viewIn is viewOf of e, whose redaction for rs is r.
 func viewIn(x *index, rs *readSet, r, e *Entity, counts problemCounts) entitymatch.Entity {
 	v := r.forMatch(nil)
+	v.Ancestors = readableAncestors(x, rs, e)
 	c := counts[e.key()]
 	v.Problems, v.ErrorProblems = c[0], c[1]
 	v.EnvTier = envTierFor(x, rs)
 	return v
+}
+
+// readableAncestors are e's ancestors that the user whose readable
+// entities are rs may read.
+func readableAncestors(x *index, rs *readSet, e *Entity) []string {
+	if !rs.enforced {
+		return e.ancestors
+	}
+	var out []string
+	for _, ref := range e.ancestors {
+		if t := x.get(ref); t != nil && rs.can(t) {
+			out = append(out, ref)
+		}
+	}
+	return out
+}
+
+// hidesAncestor says the user whose readable entities are rs may not read
+// one of e's ancestors.
+func hidesAncestor(x *index, rs *readSet, e *Entity) bool {
+	return rs.enforced && slices.ContainsFunc(e.ancestors, func(ref string) bool {
+		t := x.get(ref)
+		return t != nil && !rs.can(t)
+	})
 }
 
 // envTierFor answers the tier of an Environment of x that the user may read,
@@ -266,18 +293,33 @@ func (x *index) selects(m *entitymatch.Match, meta bool, who *entitymatch.Identi
 // what a search lists, and what a picker's lookup tells apart from what it
 // no longer offers.
 func (x *index) offers(m entitymatch.Match, who *entitymatch.Identity, e *Entity, rs *readSet, counts problemCounts) bool {
-	narrowed := m.WithoutFilters()
+	narrowed := widened(m)
 	return x.selects(&narrowed, readsMetadata(&narrowed), who, e, counts) && x.onView(m, who, e, rs, counts)
 }
 
+// widened is m as the index narrows down with it before the user's view is
+// known: without its filters, which read the view alone, and without its
+// not, which on the whole entity could leave out what the user sees
+// without the hidden relation or ancestor it is on, and so tell them it is
+// there. It selects all that m selects as any user sees it, and onView then
+// applies all of m.
+func widened(m entitymatch.Match) entitymatch.Match {
+	w := m.WithoutFilters()
+	w.Not = nil
+	return w
+}
+
 // onView says m takes e as the user whose readable entities are rs sees it,
-// for an e the index has selected with m without its filters. Their view
-// differs only where something is redacted, or for a filter, which reads
-// the view alone; otherwise the index's answer stands.
+// for an e the index has selected with m widened. Their view differs only
+// where something is redacted, or for a filter, which reads the view
+// alone; otherwise m is applied to the index's entity.
 func (x *index) onView(m entitymatch.Match, who *entitymatch.Identity, e *Entity, rs *readSet, counts problemCounts) bool {
 	v := rs.redact(x, e)
-	if v == e && !m.HasFilter() {
-		return true
+	// The index's entity stands for the view unless they differ: redacted,
+	// read by a filter, or, for within, missing an ancestor the user may
+	// not read, so that within cannot tell what a hidden entity holds.
+	if v == e && !m.HasFilter() && !(m.UsesWithin() && hidesAncestor(x, rs, e)) {
+		return x.selects(&m, readsMetadata(&m), who, e, counts)
 	}
 	return m.MatchesFor(viewIn(x, rs, v, e, counts), who)
 }

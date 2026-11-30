@@ -189,6 +189,8 @@ type testValidator struct {
 	check func(mode string, e map[string]any) []map[string]string
 	calls []string
 	sent  [][]string // the refs of each validate call
+	// ancestors are what each validate call said its entities are inside.
+	ancestors []map[string][]string
 }
 
 // setValidator adds or replaces an entity-validator.v1 provider.
@@ -234,11 +236,13 @@ func (c *testCore) handleValidator(w http.ResponseWriter, r *http.Request) bool 
 		json.NewEncoder(w).Encode(map[string]any{"items": v.kinds})
 	case op == "validate" && r.Method == "POST":
 		var in struct {
-			Mode     string           `json:"mode"`
-			Entities []map[string]any `json:"entities"`
+			Mode      string              `json:"mode"`
+			Entities  []map[string]any    `json:"entities"`
+			Ancestors map[string][]string `json:"ancestors"`
 		}
 		json.NewDecoder(r.Body).Decode(&in)
 		v.calls = append(v.calls, in.Mode)
+		v.ancestors = append(v.ancestors, in.Ancestors)
 		if v.status != 0 {
 			w.WriteHeader(v.status)
 			w.Write([]byte(`{"error":{"code":"provider_unavailable","message":"x"}}`))

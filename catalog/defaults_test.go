@@ -888,6 +888,19 @@ func TestCheckFill(t *testing.T) {
 	}
 }
 
+func TestHierarchyConfig(t *testing.T) {
+	for cfg, want := range map[string]int{`{}`: 32, `{"hierarchy": {}}`: 32, `{"hierarchy": {"warnDepth": 8}}`: 8} {
+		if c, err := parseConfig([]byte(cfg)); err != nil || c.WarnDepth != want {
+			t.Errorf("%s: %v %v", cfg, c, err)
+		}
+	}
+	for _, cfg := range []string{`{"hierarchy": {"warnDepth": 0}}`, `{"hierarchy": {"warnDepth": 10001}}`, `{"hierarchy": {"maxDepth": 3}}`} {
+		if _, err := parseConfig([]byte(cfg)); err == nil {
+			t.Errorf("%s: no error", cfg)
+		}
+	}
+}
+
 func TestGlobalNamespacesConfig(t *testing.T) {
 	for cfg, want := range map[string]string{
 		`{"globalNamespaces":["kigumi-system","platform"]}`:            "",

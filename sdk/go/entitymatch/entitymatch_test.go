@@ -78,6 +78,8 @@ func TestAsksTiesMatches(t *testing.T) {
 		`{"not": [{"tiers": ["staging"]}]}`:                            "tiers",
 		`{"problems": "none"}`:                                         "problems",
 		`{"not": [{"problems": "no-errors"}], "kinds": ["component"]}`: "problems",
+		`{"within": ["domain:commerce"]}`:                              "within",
+		`{"not": [{"within": ["system:x"]}]}`:                          "within",
 	} {
 		m := parse(t, match)
 		if got := m.Asks(); got != want {
@@ -86,6 +88,40 @@ func TestAsksTiesMatches(t *testing.T) {
 		if m.Matches(e) != (want == "") {
 			t.Errorf("%s: Matches %v, but Asks %q", match, m.Matches(e), want)
 		}
+	}
+}
+
+// TestWithin: within takes an entity inside any of the refs, at any depth,
+// by the ancestors the caller says it knows; never the entity itself, and
+// nothing when they are not known, even through not.
+func TestWithin(t *testing.T) {
+	worker := Entity{APIVersion: "kigumi/v1", Kind: "Component", Name: "payments-worker", AncestorsKnown: true,
+		Ancestors: []string{"component:default/payments", "system:default/billing", "domain:default/sales", "domain:default/commerce"}}
+	commerce := Entity{APIVersion: "kigumi/v1", Kind: "Domain", Name: "commerce", AncestorsKnown: true}
+	for _, c := range []struct {
+		match string
+		e     Entity
+		want  bool
+	}{
+		{`{"within": ["domain:commerce"]}`, worker, true},
+		{`{"within": ["Domain:default/Commerce "]}`, worker, true}, // as refs are written
+		{`{"within": ["component:payments"]}`, worker, true},
+		{`{"within": ["domain:other", "system:billing"]}`, worker, true},
+		{`{"within": ["domain:other"]}`, worker, false},
+		{`{"within": ["domain:commerce"]}`, commerce, false}, // not itself
+		{`{"not": [{"within": ["domain:sales"]}]}`, worker, false},
+		{`{"not": [{"within": ["domain:sales"]}]}`, commerce, true},
+		{`{"within": ["domain:commerce"]}`, Entity{APIVersion: "kigumi/v1", Kind: "Component", Name: "x", Ancestors: worker.Ancestors}, false},
+		{`{"not": [{"within": ["domain:other"]}]}`, Entity{APIVersion: "kigumi/v1", Kind: "Component", Name: "x"}, false},
+	} {
+		m := parse(t, c.match)
+		if got := m.Matches(c.e); got != c.want {
+			t.Errorf("%s on %s: %v, want %v", c.match, c.e.Name, got, c.want)
+		}
+	}
+	// A ref without its kind is not one within takes.
+	if m := parse(t, `{"within": ["commerce"]}`); m.Check() == nil {
+		t.Error("within took a ref without a kind")
 	}
 }
 

@@ -714,7 +714,7 @@ func (s *server) runsTab(ctx context.Context, c *call, e *entity) string {
 		return ""
 	}
 	for _, x := range ans.Items {
-		if x.Placement == "tab" && x.ID == runsTabID && x.matches(e) {
+		if x.Placement == "tab" && x.ID == runsTabID && x.Match.Check() == nil && s.selects(ctx, &x.Match, e) {
 			return strings.TrimRight(catalog[0].Mount, "/") + "/" + strings.ToLower(e.Kind) + "/" + namespace(e) + "/" + e.Metadata.Name + "/-/" + runsPlugin + "/" + x.ID
 		}
 	}
@@ -726,12 +726,6 @@ type extension struct {
 	ID        string            `json:"id"`
 	Placement string            `json:"placement"`
 	Match     entitymatch.Match `json:"match"`
-}
-
-// matches is the catalog's rule for what an extension applies to; a match
-// with a bad not selects nothing, as the catalog ignores the extension.
-func (x *extension) matches(e *entity) bool {
-	return x.Match.Check() == nil && x.Match.Matches(e.ForMatch())
 }
 
 // dagu calls Dagu with the configured key, read on each call so it can be

@@ -41,7 +41,7 @@ spec:
 
 | Key | Default | Description |
 |---|---|---|
-| `entityTab.match` | no tab | Entities that get the APIs tab, such as `{kinds: [component, system]}`: an entity selector (kigumi's docs/catalog-entities.md, "Entity selectors"), including `not`, a list of matches of entities to leave out, such as `[{types: [library]}]` (needs a catalog that applies `not`; an older one gets no APIs tab). A `filter` (CEL) is refused: this plugin also decides for itself which entities have the tab, without the user's view of an entity that a filter reads. It lists the APIs the entity provides and consumes and, for a system, the APIs in it, of those the user may read |
+| `entityTab.match` | no tab | Entities that get the APIs tab, such as `{kinds: [component, system]}`: an entity selector (kigumi's docs/catalog-entities.md, "Entity selectors"), including `not`, a list of matches of entities to leave out, such as `[{types: [library]}]` (needs a catalog that applies `not`; an older one gets no APIs tab). A `filter` (CEL) is refused: this plugin also decides for itself which entities have the tab, without the user's view of an entity that a filter reads. What only the catalog knows of an entity, `within`, `tiers` and `problems`, it is asked, as the plugin, so the tab and what this plugin answers on it agree whoever looks; while it cannot answer, such a match gives no tab. It lists the APIs the entity provides and consumes and, for a system, the APIs in it, of those the user may read |
 
 The Definition tab and summary card need no configuration.
 
