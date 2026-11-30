@@ -445,3 +445,95 @@ func (c *Cache[T]) Forget() {
 // defaultClient is the client when none is given: it sends the request's id
 // and trace on to core (see logs.Transport).
 var defaultClient = &http.Client{Transport: logs.Transport(nil)}
+
+// Hierarchy is the catalog's hierarchy, as listAncestors answers it.
+type Hierarchy struct {
+	// Ancestors are, by the lower-case ref of every entity inside another
+	// or with another inside it, the refs of what it is inside at any
+	// depth, nearest first; empty for one inside nothing.
+	Ancestors map[string][]string
+	// Complete says the catalog had read every source, so an entity not
+	// in Ancestors is inside nothing.
+	Complete bool
+	ETag     string
+}
+
+// ancestorsPath is listAncestors.
+const ancestorsPath = "/_kigumi/cap/catalog.v1/ancestors"
+
+// Hierarchy reads listAncestors as the plugin, for no person: the whole
+// hierarchy. Given the last answer, it asks with its ETag and answers last
+// again while the catalog says it is unchanged. No catalog installed, or
+// one older than listAncestors, is ErrNoCatalog.
+func (c *Client) Hierarchy(ctx context.Context, last *Hierarchy) (*Hierarchy, error) {
+	if c.Core == "" {
+		return nil, errors.New("catalog.v1: core's address is not known")
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.Core+ancestorsPath, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Authorization", "Bearer "+c.Token)
+	if last != nil && last.ETag != "" {
+		req.Header.Set("If-None-Match", last.ETag)
+	}
+	hc := c.HTTP
+	if hc == nil {
+		hc = defaultClient
+	}
+	resp, err := hc.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	switch resp.StatusCode {
+	case http.StatusNotModified:
+		if last != nil {
+			return last, nil
+		}
+		return nil, errors.New("catalog.v1: listAncestors said unchanged, but nothing was asked")
+	case http.StatusNotFound:
+		return nil, ErrNoCatalog
+	case http.StatusOK:
+	default:
+		var e struct {
+			Error struct{ Code string } `json:"error"`
+		}
+		json.NewDecoder(io.LimitReader(resp.Body, maxResponse)).Decode(&e)
+		return nil, &Error{resp.StatusCode, e.Error.Code}
+	}
+	var ans struct {
+		Items []struct {
+			Ref       string   `json:"ref"`
+			Ancestors []string `json:"ancestors"`
+		} `json:"items"`
+		Complete bool `json:"complete"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, maxHierarchy)).Decode(&ans); err != nil {
+		return nil, fmt.Errorf("catalog.v1: listAncestors: %w", err)
+	}
+	h := &Hierarchy{Ancestors: make(map[string][]string, len(ans.Items)), Complete: ans.Complete, ETag: resp.Header.Get("ETag")}
+	for _, it := range ans.Items {
+		h.Ancestors[strings.ToLower(it.Ref)] = it.Ancestors
+	}
+	return h, nil
+}
+
+// maxHierarchy bounds a listAncestors answer: a catalog of a few hundred
+// thousand entities, each some levels deep.
+const maxHierarchy = 256 << 20
+
+// Of is what the entity the full ref names is inside, for celx's within:
+// nil for one inside nothing; an error while it cannot be told, as h is
+// nil (the hierarchy is unavailable) or, for an entity not in it, the
+// catalog had not read every source.
+func (h *Hierarchy) Of(ref string) ([]string, error) {
+	if h == nil {
+		return nil, errors.New("the catalog's hierarchy is unavailable")
+	}
+	as, ok := h.Ancestors[strings.ToLower(ref)]
+	if !ok && !h.Complete {
+		return nil, errors.New("the catalog has not read every source yet")
+	}
+	return as, nil
+}

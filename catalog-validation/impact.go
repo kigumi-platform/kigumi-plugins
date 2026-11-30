@@ -57,7 +57,7 @@ var severityRank = map[string]int{"": 0, "warning": 1, "error": 2}
 // counts and namespaces, never entities, since a check's output goes to
 // whoever reads the pipeline's log. nil when it fails nothing new.
 func (s *server) impact(ctx context.Context, v *validation, old, r *rule, inChange map[string]bool) *problem {
-	merged := &validation{cfg: v.cfg, batch: v.batch, envs: v.envs, envsComplete: v.envsComplete}
+	merged := &validation{cfg: v.cfg, batch: v.batch, envs: v.envs, envsComplete: v.envsComplete, hierarchy: v.hierarchy}
 	// The entities listed do not say what they are inside: a rule with
 	// within takes those the catalog says its match selects.
 	inside := map[*rule]map[string]bool{}
@@ -78,7 +78,7 @@ func (s *server) impact(ctx context.Context, v *validation, old, r *rule, inChan
 		if refs, ok := inside[r]; ok && !refs[e.ref()] || !ok && !r.applies(e, merged.global(r)) {
 			return ""
 		}
-		if ok, err := r.check(e, merged.envTier); err == nil && ok {
+		if ok, err := r.check(e, merged.envTier, merged.ancestors); err == nil && ok {
 			return ""
 		}
 		return r.severity

@@ -17,6 +17,7 @@ package entitymatch
 import (
 	"encoding/json"
 	"fmt"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/celx"
 	"maps"
 	"net/http"
 	"slices"
@@ -118,6 +119,10 @@ type Entity struct {
 	// the tier function of a filter, or why it cannot. Nil means none can
 	// be told, so a filter that calls tier selects nothing.
 	EnvTier func(ref string) (string, error)
+	// AncestorsOf answers what the entity a full ref names is inside, for
+	// the within function of a filter, or why it cannot. Nil means it
+	// cannot be told, so a filter that calls within selects nothing.
+	AncestorsOf celx.Ancestors
 }
 
 // Identity is the user a selector is applied for, for me and my-groups.

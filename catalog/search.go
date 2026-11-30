@@ -145,6 +145,7 @@ func viewIn(x *index, rs *readSet, r, e *Entity, counts problemCounts) entitymat
 	c := counts[e.key()]
 	v.Problems, v.ErrorProblems = c[0], c[1]
 	v.EnvTier = envTierFor(x, rs)
+	v.AncestorsOf = ancestorsFor(x, rs)
 	return v
 }
 
@@ -182,6 +183,20 @@ func envTierFor(x *index, rs *readSet) func(string) (string, error) {
 			return "", fmt.Errorf("no environment %s", ref)
 		}
 		return env.tier, nil
+	}
+}
+
+// ancestorsFor answers a filter's within as the user whose readable
+// entities are rs sees the hierarchy: an entity they may not read is not
+// there to them, so inside nothing, and of one they may, only the
+// ancestors they may read count.
+func ancestorsFor(x *index, rs *readSet) func(string) ([]string, error) {
+	return func(ref string) ([]string, error) {
+		e := x.get(strings.ToLower(ref))
+		if e == nil || !rs.can(e) {
+			return nil, nil
+		}
+		return readableAncestors(x, rs, e), nil
 	}
 }
 

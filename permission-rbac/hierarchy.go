@@ -2,22 +2,24 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
-	"fmt"
-	"io"
 	"net/http"
-	"slices"
 	"strings"
 	"sync"
 
-	catalogspec "kigumi.sadman.xyz/kigumi/spec/catalog"
+	"cel.dev/cel-go/cel"
+	"cel.dev/cel-go/common/types"
+	"cel.dev/cel-go/common/types/ref"
+
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/celx"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/logs"
 )
 
-// withinFn is the condition function saying whether the resource, a
-// catalog entity, is inside the entity a ref names, at any depth; see
-// PolicySet.within.
-const withinFn = "within"
+// withinFn is the condition function saying whether an entity is inside
+// the entity a ref names, at any depth: celx's, with within(s) of the
+// resource; see PolicySet.withinBinding.
+const withinFn = celx.WithinFn
 
 // entityResource is the resource type of a catalog entity.
 const entityResource = "catalog-entity"
@@ -37,13 +39,11 @@ var hierarchyFeed = &feed{
 	},
 }
 
-// hierarchyCache is the last listAncestors answer and its ETag, asked
-// again with If-None-Match.
+// hierarchyCache is the last listAncestors answer, asked again with its
+// ETag.
 type hierarchyCache struct {
-	mu       sync.Mutex
-	tag      string
-	set      feedSet
-	complete bool
+	mu   sync.Mutex
+	last *catalog.Hierarchy
 }
 
 // hierarchy fetches listAncestors as the plugin: every entity on the
@@ -51,106 +51,62 @@ type hierarchyCache struct {
 func (c *coreClient) hierarchy(ctx context.Context) (feedSet, string, bool, error) {
 	c.hc.mu.Lock()
 	defer c.hc.mu.Unlock()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"/_kigumi/cap/catalog.v1/ancestors", nil)
-	if err != nil {
-		return nil, "", false, err
-	}
-	req.Header.Set("Authorization", "Bearer "+c.token)
-	if c.hc.tag != "" {
-		req.Header.Set("If-None-Match", c.hc.tag)
-	}
 	hc := c.client
 	if hc == nil {
-		hc = &http.Client{Timeout: catalogRequestTimeout}
+		hc = &http.Client{Timeout: catalogRequestTimeout, Transport: logs.Transport(nil)}
 	}
-	resp, err := hc.Do(req)
+	h, err := (&catalog.Client{Core: c.base, Token: c.token, HTTP: hc}).Hierarchy(ctx, c.hc.last)
+	if errors.Is(err, catalog.ErrNoCatalog) {
+		return nil, "", false, errors.New("no catalog.v1 provider, or one older than listAncestors")
+	}
 	if err != nil {
 		return nil, "", false, err
 	}
-	defer resp.Body.Close()
-	switch resp.StatusCode {
-	case http.StatusNotModified:
-		return c.hc.set, c.hc.tag, c.hc.complete, nil
-	case http.StatusOK:
-	case http.StatusNotFound:
-		return nil, "", false, errors.New("no catalog.v1 provider, or one older than listAncestors")
-	default:
-		b, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
-		return nil, "", false, fmt.Errorf("catalog answered %s: %s", resp.Status, strings.TrimSpace(string(b)))
+	c.hc.last = h
+	set := make(feedSet, len(h.Ancestors))
+	for ref, as := range h.Ancestors {
+		set[ref] = feedEntry{v: as}
 	}
-	var ans struct {
-		Items []struct {
-			Ref       string   `json:"ref"`
-			Ancestors []string `json:"ancestors"`
-		} `json:"items"`
-		Complete bool `json:"complete"`
-	}
-	if err := json.NewDecoder(resp.Body).Decode(&ans); err != nil {
-		return nil, "", false, fmt.Errorf("catalog fetch failed: bad response: %w", err)
-	}
-	set := feedSet{}
-	for _, it := range ans.Items {
-		set[strings.ToLower(it.Ref)] = feedEntry{v: it.Ancestors}
-	}
-	c.hc.tag, c.hc.set, c.hc.complete = resp.Header.Get("ETag"), set, ans.Complete
-	return set, c.hc.tag, ans.Complete, nil
+	return set, h.ETag, h.Complete, nil
 }
 
-// within says whether the resource of c, a catalog entity, is inside the
-// entity s names (a ref with its kind, such as domain:commerce), at any
-// depth, through its partOf and childOf relations, as the catalog follows
-// them. Not the entity itself. What holds the resource is read from its
-// own relations, which are current, and what holds those from the
-// catalog's hierarchy, as of the last poll. Any other resource is inside
-// nothing. A bad ref, and any while the hierarchy is unavailable, are
-// errors.
-func (ps *PolicySet) within(s string, c Check) (bool, error) {
-	target, err := hierarchyRef(s)
-	switch {
-	case err != nil:
-		return false, fmt.Errorf("within(%q): %w", s, err)
-	case ps == nil || ps.feedData[hierarchyFeed] == nil:
-		return false, fmt.Errorf("within(%q): the catalog's hierarchy is unavailable", s)
-	case c.Resource == nil || c.Resource.Type != entityResource:
-		return false, nil
+// ancestors answers what the entity a full ref names is inside, from the
+// catalog's hierarchy, for celx's within: nil for one inside nothing or
+// not there, an error while the hierarchy is unavailable.
+func (ps *PolicySet) ancestors(ref string) ([]string, error) {
+	if ps == nil || ps.feedData[hierarchyFeed] == nil {
+		return nil, errors.New("the catalog's hierarchy is unavailable")
 	}
-	set := ps.feedData[hierarchyFeed]
-	inside := func(ref string) bool {
-		ref = strings.ToLower(ref)
-		e, ok := set[ref]
-		as, _ := e.v.([]string)
-		return ref == target || ok && slices.Contains(as, target)
-	}
-	rels, ok := c.Resource.Attributes["relations"].([]any)
-	if !ok {
-		e := set[strings.ToLower(c.Resource.Ref)]
-		as, _ := e.v.([]string)
-		return slices.Contains(as, target), nil
-	}
-	for _, r := range rels {
-		rel, _ := r.(map[string]any)
-		typ, _ := rel["type"].(string)
-		to, _ := rel["targetRef"].(string)
-		if slices.Contains(catalogspec.Containment, typ) && inside(to) {
-			return true, nil
+	as, _ := ps.feedData[hierarchyFeed][strings.ToLower(ref)].v.([]string)
+	return as, nil
+}
+
+// withinBinding binds within for the check c: celx's within(e, s) and
+// within(r, s), and within(s), which is within(resource, s) for a catalog
+// entity resource and false for any other. What holds the resource is read
+// from its own relations in the check, which are current, and what holds
+// those from the catalog's hierarchy, as of the last poll. A bad ref, and
+// any while the hierarchy is unavailable, are errors.
+func (ps *PolicySet) withinBinding(c Check) cel.LateBoundFunction {
+	shared := celx.WithinBinding(ps.ancestors)
+	return func(name string, args ...ref.Val) ref.Val {
+		if len(args) == 2 {
+			return shared(name, args...)
 		}
+		s := string(args[0].(types.String))
+		if _, err := celx.WithinRef(s); err != nil {
+			return types.NewErr("%s", err.Error())
+		}
+		if _, err := ps.ancestors(""); err != nil {
+			return types.NewErr("within(%q): %s", s, err.Error())
+		}
+		if c.Resource == nil || c.Resource.Type != entityResource {
+			return types.False
+		}
+		var e ref.Val = types.String(c.Resource.Ref)
+		if _, ok := c.Resource.Attributes["relations"]; ok {
+			e = types.DefaultTypeAdapter.NativeToValue(c.Resource.Attributes)
+		}
+		return shared(name, e, args[0])
 	}
-	return false, nil
-}
-
-// hierarchyRef is the full ref, in lower case, s names for within: it must
-// name its kind; without a namespace it is in default.
-func hierarchyRef(s string) (string, error) {
-	k, rest, ok := strings.Cut(strings.TrimSpace(s), ":")
-	if !ok || k == "" || rest == "" {
-		return "", errors.New("not a ref with its kind, such as domain:commerce")
-	}
-	if !strings.Contains(rest, "/") {
-		rest = "default/" + rest
-	}
-	r := strings.ToLower(k + ":" + rest)
-	if _, _, _, ok := parseRef(r); !ok {
-		return "", errors.New("not a ref with its kind, such as domain:commerce")
-	}
-	return r, nil
 }

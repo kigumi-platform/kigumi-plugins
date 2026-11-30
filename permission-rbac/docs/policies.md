@@ -231,7 +231,7 @@ Variables:
 | `now` | the time of the check, a timestamp: `now < timestamp("2027-01-31T00:00:00Z")` grants until then |
 | `ownerDepth` | how far below the caller the resource's owner (`spec.owner`, a group unless it names another kind) is: `0` when the owner is the caller or one of their groups, `n` when it is a group `n` levels below one of their groups, `-1` when neither or without an owner |
 
-Functions: CEL's standard ones, its strings extension, `ref` and `tier`,
+Functions: CEL's standard ones, its strings extension, `ref`, `tier` and `within`,
 as every kigumi expression has them, with an example each, are in
 [Functions](../../guides/expressions.md#functions): `startsWith`,
 `endsWith`, `contains`, `matches` (RE2), `split`, `lowerAscii` and more.
@@ -253,8 +253,10 @@ not have is also a problem when the policies load. The Schedules are read only
 while a condition calls `activeDuring`, on each poll, so a change to one
 applies within a poll.
 
-`within(s)` is true when the resource is a catalog entity inside the entity
-`s` names, at any depth: what its chain of containment reaches, its `partOf`
+`within(s)` is `within(resource, s)`, as every kigumi expression has
+`within(e, s)` and `within(r, s)` of an entity or a ref, such as
+`within(context.target, "domain:payments")` of a run's target: true when the
+resource is a catalog entity inside the entity `s` names, at any depth: what its chain of containment reaches, its `partOf`
 relations (`domain`, `system`, `subdomainOf`, `subsystemOf`,
 `subcomponentOf`) and `childOf` ones (a group's `parent`), followed to the
 top, as a [selector's `within`](../../../kigumi/docs/catalog-entities.md#entity-selectors)

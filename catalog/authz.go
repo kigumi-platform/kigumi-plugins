@@ -198,6 +198,13 @@ func (s *server) readable(ctx context.Context, identity string, x *index, entiti
 		for _, rel := range e.Relations {
 			if t := x.get(rel.TargetRef); t != nil {
 				add(t)
+				// What it is inside, which a filter's within asks of
+				// what the entity relates to (ancestorsFor).
+				for _, ref := range t.ancestors {
+					if a := x.get(ref); a != nil {
+						add(a)
+					}
+				}
 			}
 		}
 		for _, ref := range originRefs(e) {

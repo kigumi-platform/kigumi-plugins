@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/glob"
 )
 
@@ -32,6 +33,13 @@ type validation struct {
 	envs         envSet
 	envsComplete bool
 	metrics      *cvMetrics // nil counts nothing
+	// sent is what the entities sent are inside, as the request says (nil
+	// from a catalog older than within), and hierarchy the catalog's, for
+	// within: the entities sent count over the catalog's, as they may be
+	// proposed where it has them elsewhere. nil hierarchy is unavailable.
+	sent      map[string][]string
+	inBatch   map[string]bool
+	hierarchy *catalog.Hierarchy
 	// unseen is set while a rule is evaluated when it asked for an
 	// Environment that is not there, as far as can be seen.
 	unseen bool
@@ -61,6 +69,20 @@ func (v *validation) envTier(r string) (string, error) {
 	return e.tier, nil
 }
 
+// ancestors is what the entity a full ref names is inside, for within: an
+// entity sent, as the request says, else as the catalog's hierarchy does.
+func (v *validation) ancestors(ref string) ([]string, error) {
+	ref = strings.ToLower(ref)
+	if v.sent != nil && v.inBatch[ref] {
+		return v.sent[ref], nil
+	}
+	as, err := v.hierarchy.Of(ref)
+	if err != nil {
+		v.unseen = true
+	}
+	return as, err
+}
+
 // problems are what the rules say of e, and, for a rule, what keeps it
 // from being applied.
 func (v *validation) problems(e *entity) []problem {
@@ -81,7 +103,7 @@ func (v *validation) problems(e *entity) []problem {
 			continue
 		}
 		v.unseen = false
-		ok, err := r.check(e, v.envTier)
+		ok, err := r.check(e, v.envTier, v.ancestors)
 		v.metrics.evaluated(ok, err)
 		p := problem{Severity: r.severity, Field: r.field, Message: r.message, Rule: r.ref}
 		switch {

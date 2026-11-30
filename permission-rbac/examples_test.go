@@ -152,11 +152,23 @@ func TestCatalogExampleLoads(t *testing.T) {
 	if probs = append(probs, p...); len(probs) != 0 {
 		t.Fatalf("problems: %v", probs)
 	}
+	// The catalog's hierarchy, as the loader gives it: the ledger is in
+	// the restricted accounting subsystem.
+	ps.feedData = map[*feed]feedSet{hierarchyFeed: {
+		"component:default/ledger":  {v: []string{"system:default/accounting", "system:default/billing"}},
+		"system:default/accounting": {v: []string{"system:default/billing"}},
+		"system:default/billing":    {v: []string{}},
+	}}
 
 	alice := Identity{Sub: "user:default/alice", Groups: []string{"group:default/admins"}}
 	bob := Identity{Sub: "user:default/bob", Groups: []string{"group:default/dev"}}
+	accounting := &Resource{Type: "catalog-entity", Ref: "system:default/accounting", Attributes: map[string]any{
+		"metadata": map[string]any{"name": "accounting", "labels": map[string]any{"tier": "restricted"}},
+	}}
+	// No label of its own: within the accounting subsystem.
 	ledger := &Resource{Type: "catalog-entity", Ref: "component:default/ledger", Attributes: map[string]any{
-		"metadata": map[string]any{"name": "ledger", "labels": map[string]any{"tier": "restricted"}},
+		"metadata":  map[string]any{"name": "ledger"},
+		"relations": []any{map[string]any{"type": "partOf", "targetRef": "system:default/accounting"}},
 	}}
 	payments := &Resource{Type: "catalog-entity", Ref: "component:default/payments", Attributes: map[string]any{
 		"spec": map[string]any{"owner": "group:default/dev"},
@@ -172,8 +184,10 @@ func TestCatalogExampleLoads(t *testing.T) {
 		grants []string
 		allow  bool
 	}{
-		{"admin reads restricted", alice, Check{Permission: "catalog.entity.read", Resource: ledger}, nil, true},
-		{"dev reads restricted", bob, Check{Permission: "catalog.entity.read", Resource: ledger}, nil, false},
+		{"admin reads restricted", alice, Check{Permission: "catalog.entity.read", Resource: accounting}, nil, true},
+		{"dev reads restricted", bob, Check{Permission: "catalog.entity.read", Resource: accounting}, nil, false},
+		{"admin reads what is inside it", alice, Check{Permission: "catalog.entity.read", Resource: ledger}, nil, true},
+		{"dev reads what is inside it", bob, Check{Permission: "catalog.entity.read", Resource: ledger}, nil, false},
 		{"dev reads what dev owns", bob, Check{Permission: "catalog.entity.read", Resource: payments}, nil, true},
 		{"dev updates through metadata.access", bob, Check{Permission: "catalog.entity.update", Resource: payments}, update, true},
 		{"grant outside allowedPermissions", bob, Check{Permission: "catalog.entity.update", Resource: payments}, nil, false},

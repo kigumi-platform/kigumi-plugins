@@ -402,7 +402,7 @@ func (s *server) selection(ctx context.Context, identity string, e *Entity) sele
 				return
 			}
 			view, viewOK = rs.redact(x, e).forMatch(ps), true
-			view.EnvTier = envTierFor(x, rs)
+			view.EnvTier, view.AncestorsOf = envTierFor(x, rs), ancestorsFor(x, rs)
 		})
 		return view, viewOK
 	}, who: func(m *entitymatch.Match) *entitymatch.Identity {

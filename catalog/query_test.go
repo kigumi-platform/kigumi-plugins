@@ -736,3 +736,64 @@ metadata: {name: outside}
 		t.Errorf("as the user: %s %q", got, utag)
 	}
 }
+
+// TestFilterWithin: a filter's within reads the hierarchy as the user sees
+// it, of the entity and of what it relates to, so a boundary rule can be
+// asked: the components whose dependencies are all in their domain.
+func TestFilterWithin(t *testing.T) {
+	s, f := authzServer(t, `apiVersion: kigumi/v1
+kind: Domain
+metadata: {name: commerce}
+---
+apiVersion: kigumi/v1
+kind: System
+metadata: {name: billing}
+spec: {domain: commerce}
+---
+apiVersion: kigumi/v1
+kind: System
+metadata: {name: hidden}
+spec: {domain: commerce}
+---
+apiVersion: kigumi/v1
+kind: Component
+metadata: {name: pay}
+spec: {system: billing, dependsOn: [ledger]}
+---
+apiVersion: kigumi/v1
+kind: Component
+metadata: {name: ledger}
+spec: {system: hidden}
+---
+apiVersion: kigumi/v1
+kind: Component
+metadata: {name: crosses}
+spec: {system: billing, dependsOn: [elsewhere]}
+---
+apiVersion: kigumi/v1
+kind: Component
+metadata: {name: elsewhere}
+`, "")
+	const user = "a.b.c"
+	boundary := `{"selector": {"kinds": ["component"], "within": ["domain:commerce"], "filter": "entity.relations.filter(r, r.type == 'dependsOn').all(r, within(r.targetRef, 'domain:commerce'))"}}`
+	self := `{"selector": {"kinds": ["component"], "filter": "within(entity, 'domain:commerce')"}}`
+	for body, want := range map[string]string{
+		boundary: "component:default/ledger component:default/pay",
+		self:     "component:default/crosses component:default/ledger component:default/pay",
+	} {
+		if got := queryOK(t, s, user, body).refs(); got != want {
+			t.Errorf("%s: %q, want %q", body, got, want)
+		}
+	}
+	// hidden is not there to the user: the ledger is not, and what is
+	// inside it is not inside commerce for them.
+	f.deny = denyRefs("system:default/hidden", "component:default/ledger")
+	for body, want := range map[string]string{
+		self:     "component:default/crosses component:default/pay",
+		boundary: "component:default/pay",
+	} {
+		if got := queryOK(t, s, user, body).refs(); got != want {
+			t.Errorf("hidden: %s: %q, want %q", body, got, want)
+		}
+	}
+}

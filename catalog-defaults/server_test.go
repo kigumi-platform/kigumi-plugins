@@ -407,13 +407,14 @@ func TestWhen(t *testing.T) {
 	broken := defaultRule("kigumi-system", "broken", []any{"component"}, specSet("a", "b"), map[string]any{"when": `entity.metadata.name.size(`})
 	notBool := defaultRule("kigumi-system", "not-bool", []any{"component"}, specSet("a", "b"), map[string]any{"when": `"x"`})
 	tier := defaultRule("kigumi-system", "tier", []any{"component"}, specSet("a", "b"), map[string]any{"when": `tier(entity) == "production"`})
+	within := defaultRule("kigumi-system", "within", []any{"component"}, specSet("a", "b"), map[string]any{"when": `within(entity, "domain:commerce")`})
 	missing := defaultRule("kigumi-system", "missing", []any{"component"}, specSet("c", "d"), map[string]any{"when": `entity.spec.system == "system:default/x"`})
 	costly := defaultRule("kigumi-system", "costly", []any{"component"}, specSet("e", "f"),
 		map[string]any{"when": `[1,2,3,4,5,6,7,8,9,10].all(a, [1,2,3,4,5,6,7,8,9,10].all(b, [1,2,3,4,5,6,7,8,9,10].all(c, [1,2,3,4,5,6,7,8,9,10].all(d, a+b+c+d > 0))))`})
 	typed := defaultRule("kigumi-system", "typed", []any{"component"}, specSet("g", "h"), map[string]any{"when": `entity.spec.type > 1`})
 	withSystem := comp("default", "s", "service")
 	withSystem["spec"].(map[string]any)["system"] = "system:default/x"
-	a := h.defaults("load", []map[string]any{prod, broken, notBool, tier, missing, costly, typed},
+	a := h.defaults("load", []map[string]any{prod, broken, notBool, tier, within, missing, costly, typed},
 		comp("pay-prod", "p", "service"), comp("pay-dev", "d", "service"), comp("default", "n", "service"), withSystem)
 	want := map[string][]string{
 		"component:pay-prod/p": {`spec.lifecycle="production" (kigumi-system/prod)`},
@@ -426,6 +427,7 @@ func TestWhen(t *testing.T) {
 		rref("kigumi-system", "broken"):   {"error", "ERROR"},
 		rref("kigumi-system", "not-bool"): {"error", "must give a bool, not string; the rule is not applied until it is fixed"},
 		rref("kigumi-system", "tier"):     {"error", "tier cannot be told here"},
+		rref("kigumi-system", "within"):   {"error", "within cannot be told here"},
 		rref("kigumi-system", "missing"):  {"warning", "when fails on some entities, which this rule leaves alone: a field it reads is missing; read one that may be with has() or .?field.orValue()"},
 		rref("kigumi-system", "typed"):    {"warning", "when fails on some entities, which this rule leaves alone: a value it reads has a type it does not take"},
 		rref("kigumi-system", "costly"):   {"warning", "when fails on some entities, which this rule leaves alone: it does more work than the cost limit of 10000 allows"},

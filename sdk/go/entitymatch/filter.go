@@ -129,8 +129,12 @@ func (m *Match) filterHolds(e Entity, who *Identity) bool {
 	if envTier == nil {
 		envTier = func(string) (string, error) { return "", fmt.Errorf("the tier of an environment is not known here") }
 	}
+	ancestors := e.AncestorsOf
+	if ancestors == nil {
+		ancestors = func(string) ([]string, error) { return nil, fmt.Errorf("what an entity is inside is not known here") }
+	}
 	vars, err := cel.FunctionVars(map[string]any{"entity": e.doc(), "user": user},
-		map[string]cel.LateBoundFunction{celx.TierFn: celx.TierBinding(envTier)})
+		map[string]cel.LateBoundFunction{celx.TierFn: celx.TierBinding(envTier), celx.WithinFn: celx.WithinBinding(ancestors)})
 	if err != nil {
 		return false
 	}

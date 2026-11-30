@@ -124,7 +124,7 @@ func (ps *PolicySet) use(f *feed, set feedSet) []Problem {
 		var err error
 		if f.known != nil {
 			var ref string
-			if ref, err = hierarchyRef(r.ref); err == nil {
+			if ref, err = celx.WithinRef(r.ref); err == nil {
 				err = f.known(set, ref)
 			}
 		} else {

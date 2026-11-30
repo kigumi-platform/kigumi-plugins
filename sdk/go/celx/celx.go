@@ -1,10 +1,11 @@
 // Package celx is the CEL that kigumi's expressions share, so every plugin
 // that takes CEL offers the same functions, meaning the same: CEL's
 // standard ones, its strings extension, ref, which normalizes an entity
-// ref as catalog.v1 does, and tier, which reads an entity's tier from its
-// Environment. A plugin builds its environment from Options with its own
-// variables, and binds tier for each evaluation to the Environments it
-// has. guides/expressions.md lists the functions, from a test that runs
+// ref as catalog.v1 does, tier, which reads an entity's tier from its
+// Environment, and within, which says whether an entity is inside another
+// at any depth. A plugin builds its environment from Options with its own
+// variables, and binds tier and within for each evaluation to the
+// Environments and the hierarchy it has. guides/expressions.md lists the functions, from a test that runs
 // each of its examples.
 package celx
 
@@ -31,9 +32,9 @@ const TierFn = "tier"
 
 // Options are the CEL every kigumi expression has: optional types, the
 // strings extension at a fixed version, so an upgrade of cel-go changes
-// nothing by itself, ref and tier.
+// nothing by itself, ref, tier and within.
 func Options() []cel.EnvOption {
-	return []cel.EnvOption{cel.OptionalTypes(), ext.Strings(ext.StringsVersion(stringsVersion)), Ref(), Tier()}
+	return []cel.EnvOption{cel.OptionalTypes(), ext.Strings(ext.StringsVersion(stringsVersion)), Ref(), Tier(), Within()}
 }
 
 // stringsVersion is the version of CEL's strings extension: 5 has cost

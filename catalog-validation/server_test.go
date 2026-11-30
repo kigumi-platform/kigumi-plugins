@@ -56,6 +56,18 @@ func (f *fakeCatalog) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		f.query(w, r)
 		return
 	}
+	if r.URL.Path == "/_kigumi/cap/catalog.v1/ancestors" {
+		if f.status != 0 {
+			writeError(w, f.status, "x", "x")
+			return
+		}
+		items := []map[string]any{}
+		for ref, as := range f.ancestors {
+			items = append(items, map[string]any{"ref": ref, "ancestors": as})
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"items": items, "complete": !f.incomplete})
+		return
+	}
 	kind := r.URL.Query().Get("kind")
 	f.lists = append(f.lists, kind)
 	if f.status != 0 {

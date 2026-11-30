@@ -41,6 +41,12 @@ func TestFunctionsDocumented(t *testing.T) {
 		}
 		return "", errors.New("no " + r)
 	}
+	hierarchy := func(r string) ([]string, error) {
+		return map[string][]string{
+			"component:default/payments-prod": {"system:default/billing", "domain:default/commerce"},
+			"system:default/billing":          {"domain:default/commerce"},
+		}[r], nil
+	}
 	cell := regexp.MustCompile("`([^`]+)`")
 	var named string
 	rows := 0
@@ -65,7 +71,7 @@ func TestFunctionsDocumented(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		vars, _ := cel.FunctionVars(map[string]any{"entity": entity}, map[string]cel.LateBoundFunction{TierFn: TierBinding(envTier)})
+		vars, _ := cel.FunctionVars(map[string]any{"entity": entity}, map[string]cel.LateBoundFunction{TierFn: TierBinding(envTier), WithinFn: WithinBinding(hierarchy)})
 		if out, _, err := prog.Eval(vars); err != nil || out.Value() != true {
 			t.Errorf("%s: %v %v, want true", m[1], out, err)
 		}

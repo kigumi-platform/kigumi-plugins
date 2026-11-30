@@ -57,6 +57,10 @@ type server struct {
 	now        func() time.Time
 	rules      *catalog.Cache[*ruleSet]
 	envs       *catalog.Cache[envSet]
+	// hierarchy is the catalog's, read while a rule calls within; last is
+	// its last answer, asked again with its ETag.
+	hierarchy *catalog.Cache[*catalog.Hierarchy]
+	last      *catalog.Hierarchy
 
 	mu  sync.Mutex
 	cfg *config
@@ -68,6 +72,7 @@ func newServer(token string) *server {
 	now := func() time.Time { return s.now() }
 	s.rules = &catalog.Cache[*ruleSet]{What: "validation rules", TTL: rulesTTL, Now: now, Fetch: s.fetchRules}
 	s.envs = &catalog.Cache[envSet]{What: "Environments", TTL: rulesTTL, Now: now, Fetch: s.fetchEnvironments}
+	s.hierarchy = &catalog.Cache[*catalog.Hierarchy]{What: "the hierarchy", TTL: rulesTTL, Now: now, Fetch: s.fetchHierarchy}
 	s.api = http.NewServeMux()
 	s.api.HandleFunc("GET /_kigumi/manifest", s.handleManifest)
 	s.api.HandleFunc("GET /_kigumi/health", s.handleHealth)
@@ -273,13 +278,20 @@ func (s *server) handleValidate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	start := time.Now()
-	v := &validation{rules: rs, cfg: s.config(), check: in.Mode == "check", batch: envSet{}, metrics: s.metrics}
+	v := &validation{rules: rs, cfg: s.config(), check: in.Mode == "check", batch: envSet{}, metrics: s.metrics, inBatch: map[string]bool{}}
+	if in.Ancestors != nil {
+		v.sent = map[string][]string{}
+		for ref, as := range *in.Ancestors {
+			v.sent[strings.ToLower(ref)] = as
+		}
+	}
 	inChange := map[string]bool{}
 	// A change's rules apply to it as they would once merged, and each
 	// one says what it would newly fail in the catalog.
 	var proposed map[string]*rule
 	for _, e := range ents {
 		inChange[e.ref()] = true
+		v.inBatch[strings.ToLower(e.ref())] = true
 		switch e.kindRef() {
 		case "environment":
 			v.batch[e.ref()] = envOf(e)
@@ -298,6 +310,9 @@ func (s *server) handleValidate(w http.ResponseWriter, r *http.Request) {
 	}
 	if rs.usesTier || v.rules.usesTier {
 		v.envs, v.envsComplete = s.envs.Load(r.Context())
+	}
+	if rs.usesWithin || v.rules.usesWithin {
+		v.hierarchy, _ = s.hierarchy.Load(r.Context())
 	}
 	items := []map[string]any{}
 	var found []problem

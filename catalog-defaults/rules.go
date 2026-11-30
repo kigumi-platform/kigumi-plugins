@@ -236,9 +236,9 @@ func checkMatch(m *entitymatch.Match) error {
 	return nil
 }
 
-// compile compiles a when, which must give a bool. It may not call tier:
-// the catalog sends no Environments, and an entity's tier may come from a
-// default itself.
+// compile compiles a when, which must give a bool. It may not call tier
+// or within: the catalog sends no Environments and no hierarchy, and an
+// entity's tier, or what it is inside, may come from a default itself.
 func compile(src string) (cel.Program, error) {
 	checked, iss := celEnv.Compile(src)
 	if iss != nil && iss.Err() != nil {
@@ -247,12 +247,18 @@ func compile(src string) (cel.Program, error) {
 	if t := checked.OutputType(); !t.IsAssignableType(cel.BoolType) && !t.IsAssignableType(cel.DynType) {
 		return nil, fmt.Errorf("must give a bool, not %s", t)
 	}
-	usesTier := false
+	usesTier, usesWithin := false, false
 	ast.PreOrderVisit(checked.NativeRep().Expr(), ast.NewExprVisitor(func(e ast.Expr) {
-		usesTier = usesTier || e.Kind() == ast.CallKind && e.AsCall().FunctionName() == celx.TierFn
+		if e.Kind() == ast.CallKind {
+			usesTier = usesTier || e.AsCall().FunctionName() == celx.TierFn
+			usesWithin = usesWithin || e.AsCall().FunctionName() == celx.WithinFn
+		}
 	}))
-	if usesTier {
+	switch {
+	case usesTier:
 		return nil, errors.New("tier cannot be told here, as defaults are filled in before the catalog knows an entity's Environment; read entity.spec.environment instead")
+	case usesWithin:
+		return nil, errors.New("within cannot be told here, as defaults are filled in before the catalog knows how entities nest, and may set what they are part of; read the ref fields instead, such as entity.spec.system")
 	}
 	return celEnv.Program(checked, cel.CostLimit(celx.CostLimit))
 }

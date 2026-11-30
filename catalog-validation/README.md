@@ -87,6 +87,11 @@ CEL's standard ones, such as `startsWith`, `endsWith`, `contains` and
   `development` or `other`: an Environment's own, else that of the
   Environment its `spec.environment` names, else `""`. `tier(s)` is that of
   the Environment a ref names.
+- `within(e, s)` says whether an entity is inside the entity `s` names at
+  any depth, through `domain`, `system`, `subdomainOf`, `subsystemOf`,
+  `subcomponentOf` and a group's `parent`; `within(r, s)` that of the
+  entity a ref names, such as one it depends on, for boundary rules. Refs
+  name their kind.
 
 Optional types are on. Reading a field that is not there is an error, not
 `null`: write `has(entity.spec.environment)` or
@@ -104,6 +109,29 @@ tier(entity) in ["", "staging", "development"]
 // Every service says who pays for it.
 has(entity.metadata.labels) && "cost-center" in entity.metadata.labels
 ```
+
+A boundary rule keeps what is inside one part of the hierarchy from
+depending on what is outside it:
+
+```yaml
+apiVersion: validation.kigumi/v1
+kind: ValidationRule
+metadata: {name: payments-boundary, namespace: kigumi-system}
+spec:
+  owner: group:default/platform
+  match: {kinds: [component], within: [domain:payments]}
+  # Another component only through an API: no dependsOn outside the domain.
+  expression: >-
+    entity.relations.filter(r, r.type == "dependsOn" && r.targetRef.startsWith("component:"))
+    .all(r, within(r.targetRef, "domain:payments"))
+  message: depends on a component outside the payments domain; use its API
+```
+
+What an entity sent is inside is as the catalog sends it with the entity
+(in a change, as the change places it); what any other is inside, as the
+catalog's hierarchy says (catalog.v1 listAncestors), read only while a
+rule calls `within`. While it is unavailable such a rule fails closed, and
+an entity the catalog has not read yet is a warning in a change.
 
 The catalog's Environments are read only while a rule calls `tier`. While
 checking a change (`kigumi catalog validate --server`), the Environments in

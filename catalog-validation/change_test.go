@@ -1,6 +1,7 @@
 package main
 
 import (
+	"slices"
 	"strings"
 	"testing"
 )
@@ -259,5 +260,67 @@ func TestRuleWithin(t *testing.T) {
 	}
 	if h.cat.queries != 2 {
 		t.Errorf("%d queries, want one for each rule", h.cat.queries)
+	}
+}
+
+// A boundary rule asks within of what an entity depends on: of the
+// entities sent, as the request says, of the rest, as the catalog's
+// hierarchy does. It fails closed while the hierarchy is unavailable.
+func TestBoundaryRule(t *testing.T) {
+	h := newHarness(t)
+	r := validationRule("kigumi-system", "payments-boundary", []any{"component"},
+		`entity.relations.filter(r, r.type == "dependsOn").all(r, within(r.targetRef, "domain:payments"))`,
+		"depends on a component outside the payments domain.", map[string]any{
+			"match": map[string]any{"kinds": []any{"component"}, "within": []any{"domain:payments"}}})
+	self := validationRule("kigumi-system", "pay-tag", []any{"component"},
+		`!within(entity, "domain:payments") || "pci" in entity.metadata.?tags.orValue([])`, "a payments component is tagged pci.", nil)
+	h.cat.set(r, self)
+	h.cat.ancestors = map[string][]string{
+		"component:default/ledger": {"system:default/books", "domain:default/payments"},
+		"component:default/web":    {"system:default/site", "domain:default/storefront"},
+		"system:default/pay":       {"domain:default/payments"},
+	}
+	deps := func(name string, on ...string) map[string]any {
+		e := comp("default", name, "service", "")
+		// As the catalog sends it: with its partOf relation to its system.
+		rels := []any{map[string]any{"type": "partOf", "targetRef": "system:default/pay"}}
+		for _, o := range on {
+			rels = append(rels, map[string]any{"type": "dependsOn", "targetRef": o})
+		}
+		e["relations"] = rels
+		return e
+	}
+	good, bad := deps("good", "component:default/ledger"), deps("bad", "component:default/ledger", "component:default/web")
+	// A dependency sent with them counts as the request places it.
+	moved := deps("moved", "component:default/new")
+	newOne := comp("default", "new", "service", "")
+	anc := map[string][]string{
+		"component:default/good": {"domain:default/payments"}, "component:default/bad": {"domain:default/payments"},
+		"component:default/moved": {"domain:default/payments"}, "component:default/new": {"system:default/x", "domain:default/payments"},
+	}
+	got := h.validateIn("load", anc, good, bad, moved, newOne)
+	msgs := func(ref string) (out []string) {
+		for _, p := range got[ref] {
+			out = append(out, p.Message)
+		}
+		return out
+	}
+	for ref, want := range map[string][]string{
+		"component:default/good":  {"a payments component is tagged pci."},
+		"component:default/bad":   {"depends on a component outside the payments domain.", "a payments component is tagged pci."},
+		"component:default/moved": {"a payments component is tagged pci."},
+	} {
+		g := msgs(ref)
+		slices.Sort(g)
+		slices.Sort(want)
+		if !slices.Equal(g, want) {
+			t.Errorf("%s: %q, want %q", ref, g, want)
+		}
+	}
+	h.cat.status = 503
+	h.s.hierarchy.Forget()
+	got = h.validateIn("load", anc, good)
+	if p := got["component:default/good"]; len(p) != 2 || !strings.Contains(p[0].Message+p[1].Message, "the rule could not check it: within(\"component:default/ledger\", \"domain:default/payments\"): the catalog's hierarchy is unavailable") {
+		t.Errorf("unavailable: %v", p)
 	}
 }

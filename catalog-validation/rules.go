@@ -104,6 +104,9 @@ type rule struct {
 	field     string
 	prog      cel.Program
 	usesTier  bool
+	// usesWithin says the expression calls within, which reads the
+	// catalog's hierarchy.
+	usesWithin bool
 }
 
 // ruleSpec is the spec of a ValidationRule.
@@ -155,30 +158,37 @@ func readRule(e *entity) (*rule, error) {
 	if err := checkMatch(&sp.Match); err != nil {
 		return nil, err
 	}
-	prog, usesTier, err := compile(sp.Expression)
+	prog, uses, err := compile(sp.Expression)
 	if err != nil {
 		return nil, fmt.Errorf("spec.expression: %v", err)
 	}
-	r.prog, r.usesTier = prog, usesTier
+	r.prog, r.usesTier, r.usesWithin = prog, uses.tier, uses.within
 	return r, nil
 }
 
-// compile compiles an expression, which must give a bool, and says whether
-// it calls tier.
-func compile(src string) (cel.Program, bool, error) {
+// fnUses says which of the functions that read the catalog an expression
+// calls: tier, the Environments; within, the hierarchy.
+type fnUses struct{ tier, within bool }
+
+// compile compiles an expression, which must give a bool, and says which
+// of them it calls.
+func compile(src string) (cel.Program, fnUses, error) {
+	var uses fnUses
 	checked, iss := celEnv.Compile(src)
 	if iss != nil && iss.Err() != nil {
-		return nil, false, iss.Err()
+		return nil, uses, iss.Err()
 	}
 	if t := checked.OutputType(); !t.IsAssignableType(cel.BoolType) && !t.IsAssignableType(cel.DynType) {
-		return nil, false, fmt.Errorf("must give a bool, not %s", t)
+		return nil, uses, fmt.Errorf("must give a bool, not %s", t)
 	}
-	usesTier := false
 	ast.PreOrderVisit(checked.NativeRep().Expr(), ast.NewExprVisitor(func(e ast.Expr) {
-		usesTier = usesTier || e.Kind() == ast.CallKind && e.AsCall().FunctionName() == celx.TierFn
+		if e.Kind() == ast.CallKind {
+			uses.tier = uses.tier || e.AsCall().FunctionName() == celx.TierFn
+			uses.within = uses.within || e.AsCall().FunctionName() == celx.WithinFn
+		}
 	}))
 	prog, err := celEnv.Program(checked, cel.CostLimit(celx.CostLimit))
-	return prog, usesTier, err
+	return prog, uses, err
 }
 
 // checkMatch says what a rule's match may not have, beyond what the
@@ -218,9 +228,9 @@ func (r *rule) mayApply(e *entity, global bool) bool {
 }
 
 // check evaluates r on e: whether it passes, or why it could not be told.
-func (r *rule) check(e *entity, envTier func(string) (string, error)) (bool, error) {
+func (r *rule) check(e *entity, envTier func(string) (string, error), ancestors celx.Ancestors) (bool, error) {
 	vars, err := cel.FunctionVars(map[string]any{"entity": e.raw},
-		map[string]cel.LateBoundFunction{celx.TierFn: celx.TierBinding(envTier)})
+		map[string]cel.LateBoundFunction{celx.TierFn: celx.TierBinding(envTier), celx.WithinFn: celx.WithinBinding(ancestors)})
 	if err != nil {
 		return false, err
 	}
@@ -238,15 +248,17 @@ func (r *rule) check(e *entity, envTier func(string) (string, error)) (bool, err
 // ruleSet is the catalog's rules that can be applied, and the kinds they
 // check.
 type ruleSet struct {
-	rules    []*rule
-	kinds    []string
-	usesTier bool
+	rules      []*rule
+	kinds      []string
+	usesTier   bool
+	usesWithin bool
 }
 
 // add adds r to rs.
 func (rs *ruleSet) add(r *rule) {
 	rs.rules = append(rs.rules, r)
 	rs.usesTier = rs.usesTier || r.usesTier
+	rs.usesWithin = rs.usesWithin || r.usesWithin
 	for _, k := range r.kinds {
 		if !slices.Contains(rs.kinds, k) {
 			rs.kinds = append(rs.kinds, k)
@@ -335,6 +347,17 @@ func (s *server) fetchEnvironments(ctx context.Context) (envSet, bool, error) {
 		}
 	})
 	return set, complete, err
+}
+
+// fetchHierarchy reads the catalog's hierarchy, which within reads. The
+// cache calls it one at a time.
+func (s *server) fetchHierarchy(ctx context.Context) (*catalog.Hierarchy, bool, error) {
+	h, err := s.catalog.Hierarchy(ctx, s.last)
+	if err != nil {
+		return nil, false, err
+	}
+	s.last = h
+	return h, h.Complete, nil
 }
 
 func envOf(e *entity) envEntry {

@@ -1634,14 +1634,22 @@ func within(alice, bob *user) {
 // no environment: the rule is catalog code, which the catalog applies
 // through entity-validator.v1, and shows with its problems.
 func validationRules(u *user) {
-	const path, want = "/api/_cap/catalog.v1/problems", `"plugin":"catalog-validation","rule":"validationrule.validation.kigumi:kigumi-system/services-name-environment"`
-	deadline := time.Now().Add(90 * time.Second)
-	for !bytes.Contains(u.get(path), []byte(want)) {
-		if time.Now().After(deadline) {
-			fail(u, http.MethodGet, path, "no problem from "+want+" in 90 seconds")
-			return
+	const path = "/api/_cap/catalog.v1/problems"
+	// accounting-boundary is a boundary rule: payments depends on the
+	// ledger, inside the accounting subsystem, which within tells from the
+	// catalog's hierarchy.
+	for _, want := range []string{
+		`"plugin":"catalog-validation","rule":"validationrule.validation.kigumi:kigumi-system/services-name-environment"`,
+		`"entity":"component:default/payments","field":"spec.dependsOn","plugin":"catalog-validation","rule":"validationrule.validation.kigumi:kigumi-system/accounting-boundary"`,
+	} {
+		deadline := time.Now().Add(90 * time.Second)
+		for !bytes.Contains(u.get(path), []byte(want)) {
+			if time.Now().After(deadline) {
+				fail(u, http.MethodGet, path, "no problem with "+want+" in 90 seconds")
+				break
+			}
+			time.Sleep(200 * time.Millisecond)
 		}
-		time.Sleep(2 * time.Second)
 	}
 }
 

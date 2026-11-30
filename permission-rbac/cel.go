@@ -32,7 +32,8 @@ func mustEnv() *cel.Env {
 		// the check's now.
 		cel.Function(activeDuringFn,
 			cel.Overload("activeDuring_string", []*cel.Type{cel.StringType}, cel.BoolType, cel.LateFunctionBinding())),
-		// Bound for each check, to the set's hierarchy and the resource.
+		// within(s) of the resource, beside celx's within(e, s) and
+		// within(r, s); bound for each check, to the set's hierarchy.
 		cel.Function(withinFn,
 			cel.Overload("within_string", []*cel.Type{cel.StringType}, cel.BoolType, cel.LateFunctionBinding())),
 	)...)
@@ -82,7 +83,12 @@ func compileWhen(src string) (cel.Program, condUses, error) {
 			return
 		}
 		uses.feeds = append(uses.feeds, f)
-		if args := e.AsCall().Args(); len(args) == 1 && args[0].Kind() == ast.LiteralKind {
+		// The ref a literal names: the argument, or within's last.
+		args := e.AsCall().Args()
+		if f == hierarchyFeed && len(args) > 0 {
+			args = args[len(args)-1:]
+		}
+		if len(args) == 1 && args[0].Kind() == ast.LiteralKind {
 			if s, ok := args[0].AsLiteral().(types.String); ok {
 				uses.refs = append(uses.refs, feedRef{f: f, ref: string(s)})
 			}
@@ -149,13 +155,7 @@ func (ps *PolicySet) evalWhen(prog cel.Program, id Identity, c Check) (bool, err
 			return types.Bool(active)
 		},
 		celx.TierFn: celx.TierBinding(ps.envTier),
-		withinFn: func(_ string, args ...ref.Val) ref.Val {
-			in, err := ps.within(string(args[0].(types.String)), c)
-			if err != nil {
-				return types.NewErr("%s", err.Error())
-			}
-			return types.Bool(in)
-		},
+		withinFn:    ps.withinBinding(c),
 	})
 	if err != nil {
 		return false, err

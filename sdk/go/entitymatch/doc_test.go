@@ -52,6 +52,9 @@ func TestFilterDocumented(t *testing.T) {
 			}
 			return "", os.ErrNotExist
 		},
+		AncestorsOf: func(r string) ([]string, error) {
+			return map[string][]string{"resource:default/db": {"system:default/billing", "domain:default/commerce"}}[r], nil
+		},
 	}
 	who := &Identity{Ref: "user:default/alice", Groups: []string{"group:default/dev"}}
 	cell := regexp.MustCompile("`([^`]+)`")

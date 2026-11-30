@@ -61,13 +61,50 @@ func TestWithin(t *testing.T) {
 		{"without its relations", loaded, &Resource{Type: entityResource, Ref: "component:default/worker"}, "system:billing", true, ""},
 		{"not an entity", loaded, &Resource{Type: "workflow-run", Ref: "x"}, "domain:commerce", false, ""},
 		{"no resource", loaded, nil, "domain:commerce", false, ""},
-		{"a ref without its kind", loaded, entityIn("component:default/worker"), "commerce", false, `within("commerce"): not a ref with its kind`},
+		{"a ref without its kind", loaded, entityIn("component:default/worker"), "commerce", false, `within: "commerce" is not a ref with its kind`},
 		{"without the hierarchy", &PolicySet{}, entityIn("component:default/worker"), "domain:commerce", false, "the catalog's hierarchy is unavailable"},
 	} {
 		ok, err := c.ps.evalWhen(prog, Identity{}, Check{Resource: c.r, Context: map[string]any{"of": c.in}})
 		if (err == nil) != (c.err == "") || err != nil && !strings.Contains(err.Error(), c.err) || ok != c.want {
 			t.Errorf("%s: %v %v, want %v %q", c.name, ok, err, c.want, c.err)
 		}
+	}
+}
+
+// celx's within(e, s) and within(r, s) read the same hierarchy: of the
+// entities a check's context names, such as a run's target, and of refs,
+// such as what the resource depends on.
+func TestWithinOfOthers(t *testing.T) {
+	f := newFakeCatalog(t)
+	f.hierarchy = commerceHierarchy
+	set, _, _, err := f.client().feed(context.Background(), hierarchyFeed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	loaded := &PolicySet{feedData: map[*feed]feedSet{hierarchyFeed: set}}
+	target := entityIn("component:default/new", "system:default/billing").Attributes
+	for expr, want := range map[string]bool{
+		`within(context.target, "domain:commerce")`:                               true,
+		`within("component:payments", "domain:sales")`:                            true,
+		`within("component:payments", "domain:other")`:                            false,
+		`within(context.target, "domain:other") || within("x:y", "domain:sales")`: false,
+	} {
+		prog, _, err := compileWhen(expr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ok, err := loaded.evalWhen(prog, Identity{}, Check{Context: map[string]any{"target": target}})
+		if err != nil || ok != want {
+			t.Errorf("%s: %v %v, want %v", expr, ok, err, want)
+		}
+	}
+	prog, _, _ := compileWhen(`within(context.target, "domain:commerce")`)
+	if _, err := (&PolicySet{}).evalWhen(prog, Identity{}, Check{Context: map[string]any{"target": target}}); err == nil || !strings.Contains(err.Error(), "unavailable") {
+		t.Errorf("without the hierarchy: %v", err)
+	}
+	// The literal ref of within(e, s) is checked when the policies load.
+	if _, uses, _ := compileWhen(`within(context.target, "domain:sale")`); len(uses.refs) != 1 || uses.refs[0].ref != "domain:sale" {
+		t.Errorf("literal: %+v", uses.refs)
 	}
 }
 

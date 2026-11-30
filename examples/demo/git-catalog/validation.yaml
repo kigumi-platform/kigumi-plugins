@@ -45,3 +45,25 @@ spec:
   match: {kinds: [environment]}
   expression: entity.metadata.namespace == "kigumi-system"
   message: "An Environment outside kigumi-system: move it there, where only admins write, since policies trust its tier."
+---
+# A boundary rule: what is inside the restricted accounting subsystem is
+# reached through its API, ledger-api, never depended on directly from
+# outside it. A warning, as payments still depends on the ledger. Like a
+# policy's within, it holds for whatever is put in accounting later.
+apiVersion: validation.kigumi/v1
+kind: ValidationRule
+metadata:
+  name: accounting-boundary
+  namespace: kigumi-system
+  title: Accounting is reached through its API
+spec:
+  owner: admins
+  match:
+    kinds: [component]
+    not: [{within: ["system:accounting"]}]
+  severity: warning
+  expression: >-
+    entity.relations.filter(r, r.type == "dependsOn")
+    .all(r, !within(r.targetRef, "system:accounting"))
+  message: "Depends on what is inside the accounting subsystem: use its API, ledger-api, instead."
+  field: spec.dependsOn

@@ -49,6 +49,7 @@ Every CEL expression kigumi takes, a policy's `when` or a ValidationRule's `expr
 | `timestamp(s)`, `duration(s)` | a time, from RFC 3339; a length of time, such as `"90m"`; compare and add them | `timestamp("2027-01-01T00:00:00Z") + duration("24h") == timestamp("2027-01-02T00:00:00Z")` |
 | `ref(s, defaultKind)` | an entity ref as catalog.v1 writes it in full: a ref without a kind takes `defaultKind`, without a namespace `default` | `ref(entity.spec.owner, "group") == "group:default/dev"` |
 | `tier(e)`, `tier(s)` | an entity's tier, `production`, `staging`, `testing`, `development` or `other`: an Environment's own, else that of the Environment its `spec.environment` names, else `""`; or that of the Environment a ref names | `tier(entity) == "production" && tier("prod") == "production"` |
+| `within(e, s)`, `within(r, s)` | whether an entity, or the entity a ref names, is inside the entity `s` names at any depth: what its `partOf` and `childOf` relations reach (`domain`, `system`, `subdomainOf`, `subsystemOf`, `subcomponentOf`, a group's `parent`), followed to the top; not itself. Refs name their kind; for a boundary rule, ask it of what an entity depends on | `within(entity, "domain:commerce") && !within("system:billing", "domain:other")` |
 <!-- /functions -->
 
 Each plugin adds its own: permission-rbac `activeDuring` and the variables of [its conditions](../permission-rbac/docs/policies.md#conditions-cel), catalog-validation the variable `entity` ([rules](../catalog-validation/README.md#expressions)).
@@ -65,6 +66,7 @@ A filter fails closed. When it errors for an entity, as reading a field the enti
 | a service in the EU | `entity.spec.type == "service" && entity.spec.region.startsWith("eu-")` |
 | one with a dependency | `entity.relations.exists(r, r.type == "dependsOn")` |
 | one in a production environment | `tier(entity) == "production"` |
+| one whose dependencies all stay in commerce, a boundary | `entity.relations.filter(r, r.type == "dependsOn").all(r, within(r.targetRef, "domain:commerce"))` |
 | one my groups own, whoever the catalog calls them | `user != null && ref(entity.spec.owner, "group") in user.groups` |
 <!-- /filters -->
 
