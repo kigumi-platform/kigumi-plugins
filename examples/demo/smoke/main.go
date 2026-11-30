@@ -1622,8 +1622,13 @@ func within(alice, bob *user) {
 	if want := slices.Sorted(slices.Values(append(slices.Clone(bobs), "ledger"))); !slices.Equal(alices, want) {
 		fail(alice, http.MethodPost, path, fmt.Sprintf("within commerce: %v, want %v", alices, want))
 	}
-	if got := names(alice, map[string]any{"within": []string{"system:accounting"}}); !slices.Equal(got, []string{"ledger"}) {
-		fail(alice, http.MethodPost, path, fmt.Sprintf("within accounting: %v, want the ledger", got))
+	// An instance is inside its component: hidden with it.
+	if got := names(alice, map[string]any{"within": []string{"system:accounting"}}); !slices.Equal(got, []string{"ledger", "ledger-prod"}) {
+		fail(alice, http.MethodPost, path, fmt.Sprintf("within accounting: %v, want the ledger and its instance", got))
+	}
+	instances := map[string]any{"kinds": []string{"instance"}, "within": []string{"domain:commerce"}}
+	if got := names(bob, instances); !slices.Equal(got, []string{"payments-dev", "payments-prod"}) {
+		fail(bob, http.MethodPost, path, fmt.Sprintf("instances within commerce: %v, want payments', not the ledger's", got))
 	}
 	if got := names(bob, map[string]any{"within": []string{"system:accounting"}}); len(got) != 0 {
 		fail(bob, http.MethodPost, path, fmt.Sprintf("within a system bob may not read: %v", got))
@@ -1641,6 +1646,7 @@ func validationRules(u *user) {
 	for _, want := range []string{
 		`"plugin":"catalog-validation","rule":"validationrule.validation.kigumi:kigumi-system/services-name-environment"`,
 		`"entity":"component:default/payments","field":"spec.dependsOn","plugin":"catalog-validation","rule":"validationrule.validation.kigumi:kigumi-system/accounting-boundary"`,
+		`"entity":"instance:default/payments-prod","field":"spec.dependsOn","plugin":"catalog-validation","rule":"validationrule.validation.kigumi:kigumi-system/accounting-boundary"`,
 	} {
 		deadline := time.Now().Add(90 * time.Second)
 		for !bytes.Contains(u.get(path), []byte(want)) {
@@ -1648,7 +1654,7 @@ func validationRules(u *user) {
 				fail(u, http.MethodGet, path, "no problem with "+want+" in 90 seconds")
 				break
 			}
-			time.Sleep(200 * time.Millisecond)
+			time.Sleep(time.Second)
 		}
 	}
 }

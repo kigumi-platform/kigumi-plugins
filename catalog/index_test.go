@@ -419,3 +419,119 @@ spec:
 		t.Errorf("problems: %v", x.problems)
 	}
 }
+
+// TestInstances: an Instance is inside what it is an instance of, so in
+// its system and domain; takes its owner when it names none, saying so;
+// gets its tier from its environment. Two in one environment, and a
+// component naming an environment while it has instances, are errors.
+func TestInstances(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, root, "all.yaml", `apiVersion: kigumi/v1
+kind: Domain
+metadata: {name: commerce}
+---
+apiVersion: kigumi/v1
+kind: System
+metadata: {name: billing}
+spec: {domain: commerce}
+---
+apiVersion: kigumi/v1
+kind: Environment
+metadata: {name: prod}
+spec: {owner: platform, tier: production}
+---
+apiVersion: kigumi/v1
+kind: Environment
+metadata: {name: dev}
+spec: {owner: platform, tier: development}
+---
+apiVersion: kigumi/v1
+kind: Component
+metadata: {name: pay}
+spec: {owner: payments, system: billing}
+---
+apiVersion: kigumi/v1
+kind: Resource
+metadata: {name: db}
+spec: {owner: dba, environment: prod}
+---
+apiVersion: kigumi/v1
+kind: Instance
+metadata: {name: pay-prod}
+spec: {instanceOf: pay, environment: prod, dependsOn: [db-prod]}
+---
+apiVersion: kigumi/v1
+kind: Instance
+metadata: {name: pay-dev}
+spec: {instanceOf: pay, environment: dev, owner: payments-dev}
+---
+apiVersion: kigumi/v1
+kind: Instance
+metadata: {name: pay-dev-2}
+spec: {instanceOf: pay, environment: dev}
+---
+apiVersion: kigumi/v1
+kind: Instance
+metadata: {name: db-prod}
+spec: {instanceOf: resource:db, environment: prod}
+---
+apiVersion: kigumi/v1
+kind: Group
+metadata: {name: payments}
+---
+apiVersion: kigumi/v1
+kind: Group
+metadata: {name: payments-dev}
+---
+apiVersion: kigumi/v1
+kind: Group
+metadata: {name: dba}
+---
+apiVersion: kigumi/v1
+kind: Group
+metadata: {name: platform}
+`)
+	x := loadAll(root, []string{"**/*.yaml"}, nil)
+	var got []string
+	for _, p := range x.problems {
+		got = append(got, p.Entity+" "+p.Field+": "+p.Message)
+	}
+	slices.Sort(got)
+	want := []string{
+		"instance:default/pay-dev spec.environment: another instance of component:default/pay is in environment:default/dev: instance:default/pay-dev-2; keep one instance in each environment",
+		"instance:default/pay-dev-2 spec.environment: another instance of component:default/pay is in environment:default/dev: instance:default/pay-dev; keep one instance in each environment",
+		"resource:default/db spec.environment: names an environment, but has instances, which name theirs: leave spec.environment out, as each instance says where it runs",
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("got\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+	prod := x.get("instance:default/pay-prod")
+	if prod.ancestors == nil || !slices.Equal(prod.ancestors, []string{"component:default/pay", "system:default/billing", "domain:default/commerce"}) {
+		t.Errorf("ancestors %v", prod.ancestors)
+	}
+	if prod.tier != "production" {
+		t.Errorf("tier %q", prod.tier)
+	}
+	// The owner is its component's, filled in, with where from; as written
+	// it has none.
+	if specString(prod, "owner") != "group:default/payments" || !slices.Contains(prod.Relations, Relation{"ownedBy", "group:default/payments"}) {
+		t.Errorf("owner %q %v", specString(prod, "owner"), prod.Relations)
+	}
+	if want := []Fill{{Path: []string{"spec", "owner"}, Plugin: "catalog", From: "component:default/pay"}}; !reflect.DeepEqual(prod.Defaults, want) {
+		t.Errorf("defaults %+v", prod.Defaults)
+	}
+	if prod.authored == nil || specString(prod.authored, "owner") != "" {
+		t.Errorf("authored %+v", prod.authored)
+	}
+	if !slices.Contains(rels(x, "group:default/payments"), Relation{"ownerOf", "instance:default/pay-prod"}) {
+		t.Errorf("payments: %v", rels(x, "group:default/payments"))
+	}
+	// Its own owner stays.
+	if dev := x.get("instance:default/pay-dev"); specString(dev, "owner") != "group:default/payments-dev" || dev.Defaults != nil {
+		t.Errorf("pay-dev: %q %+v", specString(dev, "owner"), dev.Defaults)
+	}
+	if !slices.Contains(rels(x, "component:default/pay"), Relation{"hasInstance", "instance:default/pay-prod"}) ||
+		!slices.Contains(prod.Relations, Relation{"dependsOn", "instance:default/db-prod"}) {
+		t.Errorf("relations: %v %v", rels(x, "component:default/pay"), prod.Relations)
+	}
+}

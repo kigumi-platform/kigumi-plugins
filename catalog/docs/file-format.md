@@ -20,7 +20,7 @@ Refs are `kind:namespace/name` with a lowercase kind, for example `user:default/
 | `documents` | component |
 
 <!-- ref-fields -->
-`owner` applies to Component, API, Resource, System, Domain, ServiceAccount, Workflow, Documentation, Schedule and Environment; `environment` to Component and Resource; `system` to Component, API and Resource; `subcomponentOf` to Component; `dependsOn` to Component and Resource; `providesApis` to Component; `consumesApis` to Component; `domain` to System; `subsystemOf` to System; `subdomainOf` to Domain; `parent` to Group; `members` to Group; `memberOf` to User and ServiceAccount; `documents` to Documentation; `siblings[].doc` to Documentation.
+`owner` applies to Component, Instance, API, Resource, Environment, System, Domain, ServiceAccount, Workflow, Documentation and Schedule; `environment` to Component, Instance and Resource; `system` to Component, API and Resource; `subcomponentOf` to Component; `dependsOn` to Component, Instance and Resource; `providesApis` to Component; `consumesApis` to Component; `instanceOf` to Instance; `domain` to System; `subsystemOf` to System; `subdomainOf` to Domain; `parent` to Group; `members` to Group; `memberOf` to User and ServiceAccount; `documents` to Documentation; `siblings[].doc` to Documentation.
 <!-- /ref-fields -->
 
 ## Relations

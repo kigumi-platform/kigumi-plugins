@@ -51,7 +51,10 @@ type Fill struct {
 	Path   []string `json:"path"`
 	Plugin string   `json:"plugin"`
 	Rule   string   `json:"rule,omitempty"`
-	Stale  bool     `json:"stale,omitempty"`
+	// From is the entity the value was taken from, when the catalog took
+	// it from another, such as an Instance's owner from its component's.
+	From  string `json:"from,omitempty"`
+	Stale bool   `json:"stale,omitempty"`
 }
 
 // Who is who filled it in, as the entity page says: "Filled in by
@@ -60,6 +63,9 @@ func (f Fill) Who() string {
 	s := "Filled in by " + f.Plugin
 	if f.Rule != "" {
 		s += ", rule " + f.Rule
+	}
+	if f.From != "" {
+		s += ", from " + f.From
 	}
 	return s
 }
@@ -741,12 +747,13 @@ func fillIn(node *yaml.Node, e *Entity, msgs []string, fills []pendingFill, kind
 }
 
 // grantRelations are the relation types permission checks follow across
-// authors: an entity's owner, a group's members, and the system and
-// environment an entity is in, which policies select by and its tier (the
-// change freeze, tier()) comes from. A ref field making one, either way,
+// authors: an entity's owner, a group's members, and the system,
+// environment and component an entity is in, which policies select by
+// (within reads the hierarchy) and its tier (the change freeze, tier())
+// and an Instance's owner come from. A ref field making one, either way,
 // is filled in only by the platform's rules.
 var grantRelations = []string{"ownedBy", "ownerOf", "memberOf", "hasMember", "childOf", "parentOf",
-	"partOf", "hasPart", "inEnvironment", "environmentOf"}
+	"partOf", "hasPart", "inEnvironment", "environmentOf", "instanceOf", "hasInstance"}
 
 // guardedFields are the paths under spec of e's kind's ref fields that make
 // a grantRelations relation, from the kind's schema (the built-in kinds'

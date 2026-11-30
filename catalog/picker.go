@@ -413,6 +413,7 @@ func suggestion(x *index, f found, prefix string, counts problemCounts) map[stri
 		return ""
 	}
 	add("Owner", related("ownedBy", ""))
+	add("Instance of", related("instanceOf", ""))
 	add("System", related("partOf", "system:"))
 	add("Environment", related("inEnvironment", "environment:"))
 	add("Description", e.Metadata.Description)

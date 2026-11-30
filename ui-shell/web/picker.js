@@ -110,6 +110,7 @@ const KIND_ICONS = {
   group: "users",
   serviceaccount: "key",
   component: "box",
+  instance: "box",
   system: "layers",
   api: "braces",
   resource: "database",

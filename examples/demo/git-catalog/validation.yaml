@@ -4,22 +4,25 @@
 # validate in review.
 #
 # services-name-environment is a warning while teams catch up, as a new
-# rule usually starts: payments, ledger and notifications have no
-# environment yet. Make it an error once none are left.
+# rule usually starts: notifications has no environment yet, and the ledger
+# and payments-db say where they run in no way. One that runs in several
+# environments has instances (instances.yaml), which name theirs. Make it
+# an error once none are left.
 apiVersion: validation.kigumi/v1
 kind: ValidationRule
 metadata:
   name: services-name-environment
   namespace: kigumi-system
   title: Services name their environment
-  description: Policies such as the change freeze ask a service's tier, which comes from its Environment.
+  description: Policies such as the change freeze ask a service's tier, which comes from its Environment, or its instances'.
 spec:
   owner: admins
   match: {kinds: [component, resource], types: [service, database]}
   severity: warning
   expression: >-
     entity.spec.?lifecycle.orValue("") == "deprecated" || has(entity.spec.environment)
-  message: "No environment: set it to the Environment this runs in, such as kigumi-system/prod, so policies such as the change freeze know its tier."
+    || entity.relations.exists(r, r.type == "hasInstance")
+  message: "No environment: set it to the Environment this runs in, such as kigumi-system/prod, or add an Instance in each it runs in, so policies such as the change freeze know its tier."
   field: spec.environment
 ---
 apiVersion: validation.kigumi/v1
@@ -48,8 +51,9 @@ spec:
 ---
 # A boundary rule: what is inside the restricted accounting subsystem is
 # reached through its API, ledger-api, never depended on directly from
-# outside it. A warning, as payments still depends on the ledger. Like a
-# policy's within, it holds for whatever is put in accounting later.
+# outside it, nor any instance of them. A warning, as payments, and its
+# production instance, still depend on the ledger. Like a policy's within,
+# it holds for whatever is put in accounting later.
 apiVersion: validation.kigumi/v1
 kind: ValidationRule
 metadata:
@@ -59,7 +63,7 @@ metadata:
 spec:
   owner: admins
   match:
-    kinds: [component]
+    kinds: [component, instance]
     not: [{within: ["system:accounting"]}]
   severity: warning
   expression: >-

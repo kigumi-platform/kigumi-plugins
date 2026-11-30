@@ -221,8 +221,10 @@ func (s *server) readable(ctx context.Context, identity string, x *index, entiti
 		}
 		// The rules that filled its fields, which it shows and links.
 		for _, f := range e.Defaults {
-			if t := x.get(f.Rule); t != nil {
-				add(t)
+			for _, ref := range []string{f.Rule, f.From} {
+				if t := x.get(ref); t != nil {
+					add(t)
+				}
 			}
 		}
 	}
@@ -363,10 +365,13 @@ func (rs *readSet) redact(x *index, e *Entity) *Entity {
 		if hidden(f.Rule) {
 			g.Rule = ""
 		}
+		if hidden(f.From) {
+			g.From = ""
+		}
 		if spec != nil && f.Path[0] == "spec" && !hasPath(spec, f.Path[1:]) {
 			g.Path = nil
 		}
-		if g.Rule != f.Rule || g.Path == nil {
+		if g.Rule != f.Rule || g.From != f.From || g.Path == nil {
 			if fills == nil {
 				fills = append(make([]Fill, 0, len(e.Defaults)), e.Defaults[:i]...)
 			}

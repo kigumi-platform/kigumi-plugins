@@ -63,9 +63,9 @@ const fallbackPrefix = "/catalog"
 // pages are parsed once; each is the layout plus one page template.
 var pages = func() map[string]*template.Template {
 	m := map[string]*template.Template{}
-	for _, name := range []string{"list", "entity", "source", "relations", "dependencies", "extension", "problems", "limited", "notfound", "forbidden", "unavailable", "loading"} {
+	for _, name := range []string{"list", "entity", "source", "relations", "dependencies", "instances", "extension", "problems", "limited", "notfound", "forbidden", "unavailable", "loading"} {
 		files := []string{"templates/layout.html", "templates/" + name + ".html"}
-		if name == "entity" || name == "relations" || name == "dependencies" || name == "extension" {
+		if name == "entity" || name == "relations" || name == "dependencies" || name == "instances" || name == "extension" {
 			files = append(files, "templates/entityhead.html")
 		}
 		m[name] = template.Must(template.ParseFS(templateFS, files...))
@@ -277,6 +277,8 @@ func (s *server) serveUI(w http.ResponseWriter, r *http.Request) {
 		s.dependenciesPage(w, r, x, v, identity, segs[:3])
 	case len(segs) == 4 && segs[3] == "contains":
 		s.containsPage(w, r, x, v, identity, segs[:3])
+	case len(segs) == 4 && segs[3] == "instances":
+		s.instancesPage(w, r, x, v, identity, segs[:3])
 	case len(segs) == 6 && segs[3] == "-":
 		s.extensionPage(w, r, x, v, identity, segs)
 	default:
@@ -671,6 +673,40 @@ func (s *server) containsPage(w http.ResponseWriter, r *http.Request, x *index, 
 	render(w, http.StatusOK, "dependencies", v)
 }
 
+func hasInstances(e *Entity) bool {
+	return slices.ContainsFunc(e.Relations, func(r Relation) bool { return r.Type == "hasInstance" })
+}
+
+// instancesPage lists the instances of a component or resource, by the tier
+// of their environment, production first; those in an environment with no
+// tier last.
+func (s *server) instancesPage(w http.ResponseWriter, r *http.Request, x *index, v *view, identity string, segs []string) {
+	e := s.uiEntity(w, r, x, v, identity, segs, 0, false)
+	if e == nil {
+		return
+	}
+	v.Tab, v.DepsName, v.DepsNone = "catalog/instances", "instances", "No instances."
+	if !s.addItems(r, v, identity) {
+		render(w, http.StatusNotFound, "notfound", v)
+		return
+	}
+	for _, tier := range append(slices.Clone(catalogspec.Tiers), "") {
+		sec := depSection{Title: "No tier"}
+		if tier != "" {
+			sec.Title = strings.ToUpper(tier[:1]) + tier[1:]
+		}
+		for _, rel := range e.Relations { // redacted: unreadable instances are gone
+			if t := x.get(rel.TargetRef); rel.Type == "hasInstance" && t != nil && t.tier == tier {
+				sec.Rows = append(sec.Rows, depRow{rel.TargetRef, t})
+			}
+		}
+		if len(sec.Rows) > 0 {
+			v.Deps = append(v.Deps, sec)
+		}
+	}
+	render(w, http.StatusOK, "instances", v)
+}
+
 func entityHref(prefix string, e *Entity) string {
 	return prefix + "/" + e.KindRef() + "/" + e.Metadata.Namespace + "/" + e.Metadata.Name
 }
@@ -912,6 +948,10 @@ func (s *server) addItems(r *http.Request, v *view, identity string) bool {
 		// Most components have no parts: no Contains tab saying so. As the
 		// user sees it, so a part they may not read is not given away.
 		v.Tabs = slices.DeleteFunc(v.Tabs, func(t item) bool { return t.Ref == "catalog/contains" })
+	}
+	if v.Tab != "catalog/instances" && !hasInstances(v.Entity) {
+		// What runs in one environment, or none, has no instances.
+		v.Tabs = slices.DeleteFunc(v.Tabs, func(t item) bool { return t.Ref == "catalog/instances" })
 	}
 	if p := s.tones.Load(); p != nil {
 		if t := toneFor(*p, sel); t != nil {

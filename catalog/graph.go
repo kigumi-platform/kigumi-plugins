@@ -39,6 +39,7 @@ var canonical = map[string]string{
 	"parentOf":      "childOf",
 	"documentedBy":  "documents",
 	"environmentOf": "inEnvironment",
+	"hasInstance":   "instanceOf",
 	"linkedFrom":    "linksTo",
 }
 

@@ -188,6 +188,7 @@ func (x *index) addRelations(probs *[]Problem) {
 		}
 	}
 	x.findLoops(probs)
+	x.checkInstances(probs)
 	for _, e := range x.entities {
 		sort.Slice(e.Relations, func(i, j int) bool {
 			a, b := e.Relations[i], e.Relations[j]
@@ -253,6 +254,47 @@ func (x *index) findLoops(probs *[]Problem) {
 	for _, e := range x.entities {
 		if state[e.Ref()] == unseen {
 			visit(e)
+		}
+	}
+}
+
+// checkInstances adds what is wrong with instances, each an error: two
+// instances of one component in one environment (one deploys it there,
+// so deploys, runs and status would not know which), a problem on each; and
+// a component or resource that names an environment while it has
+// instances, which name theirs, so its tier could contradict theirs.
+func (x *index) checkInstances(probs *[]Problem) {
+	type place struct{ of, env string }
+	in := map[place][]*Entity{}
+	for _, e := range x.entities {
+		p := place{specString(e, "instanceOf"), specString(e, "environment")}
+		// A missing one is already a problem.
+		if e.is("Instance") && x.byRef[p.of] != nil && x.byRef[p.env] != nil {
+			in[p] = append(in[p], e)
+		}
+	}
+	for p, es := range in {
+		for _, e := range es {
+			if len(es) < 2 {
+				break
+			}
+			var others []string
+			for _, o := range es {
+				if o != e {
+					others = append(others, o.Ref())
+				}
+			}
+			*probs = append(*probs, Problem{Source: e.Source, Line: e.Line, Severity: "error", Entity: e.Ref(), Field: "spec.environment",
+				Message: "another instance of " + p.of + " is in " + p.env + ": " + strings.Join(others, ", ") + "; keep one instance in each environment"})
+		}
+	}
+	for _, e := range x.entities {
+		if !e.is("Component") && !e.is("Resource") || specString(e, "environment") == "" {
+			continue
+		}
+		if slices.ContainsFunc(e.Relations, func(r Relation) bool { return r.Type == "hasInstance" }) {
+			*probs = append(*probs, Problem{Source: e.Source, Line: e.Line, Severity: "error", Entity: e.Ref(), Field: "spec.environment",
+				Message: "names an environment, but has instances, which name theirs: leave spec.environment out, as each instance says where it runs"})
 		}
 	}
 }

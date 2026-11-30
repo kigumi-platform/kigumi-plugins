@@ -1,0 +1,21 @@
+{{define "title"}}{{.Entity.Metadata.Name}} {{.DepsName}}{{end}}
+{{define "content"}}
+{{template "entityhead" .}}
+{{range .Deps}}
+<h2>{{.Title}}</h2>
+<table>
+<thead><tr><th>Name</th><th>Environment</th><th>Owner</th><th>Description</th></tr></thead>
+<tbody>
+{{range .Rows}}{{with .Entity}}<tr>
+<td><a href="{{$.Href .}}">{{template "label" .}}</a>{{template "aka" .}}</td>
+<td>{{$.SpecStr . "environment"}}</td>
+<td>{{$.SpecStr . "owner"}}</td>
+<td>{{.Metadata.Description}}</td>
+</tr>{{end}}
+{{end}}
+</tbody>
+</table>
+{{else}}
+<p class="k-muted">{{.DepsNone}}</p>
+{{end}}
+{{end}}

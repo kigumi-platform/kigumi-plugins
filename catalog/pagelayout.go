@@ -70,8 +70,10 @@ var (
 		{Ref: "catalog/spec", Title: "Spec", Width: widthFull},
 	}
 	builtinTabs = []item{
+		// Only when it has instances (addItems).
+		{Ref: "catalog/instances", Title: "Instances", kinds: []string{"component", "resource"}},
 		{Ref: "catalog/relations", Title: "Relations"},
-		{Ref: "catalog/dependencies", Title: "Dependencies", kinds: []string{"component", "api", "resource"}},
+		{Ref: "catalog/dependencies", Title: "Dependencies", kinds: []string{"component", "instance", "api", "resource"}},
 		// On a component only when it has subcomponents (addItems).
 		{Ref: "catalog/contains", Title: "Contains", kinds: []string{"system", "domain", "component"}},
 	}

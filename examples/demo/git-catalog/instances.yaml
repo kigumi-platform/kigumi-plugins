@@ -1,0 +1,34 @@
+# Instances: payments and the ledger as they run in each environment. The
+# components hold what is true everywhere (owner, system, APIs); each
+# instance says where it runs and what it depends on there, and takes its
+# owner from its component. An instance is inside its component, so the
+# ledger's is hidden from non-admins with the ledger (within
+# "system:accounting", restricted-admins-only), and the accounting-boundary
+# rule covers payments-prod's dependency on it.
+apiVersion: kigumi/v1
+kind: Instance
+metadata:
+  name: payments-prod
+  description: Payments in production
+spec:
+  instanceOf: payments
+  environment: kigumi-system/prod
+  dependsOn: [ledger-prod, resource:payments-db]
+---
+apiVersion: kigumi/v1
+kind: Instance
+metadata:
+  name: payments-dev
+  description: Payments in development
+spec:
+  instanceOf: payments
+  environment: kigumi-system/dev
+---
+apiVersion: kigumi/v1
+kind: Instance
+metadata:
+  name: ledger-prod
+  description: The ledger in production
+spec:
+  instanceOf: ledger
+  environment: kigumi-system/prod

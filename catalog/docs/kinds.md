@@ -1,6 +1,6 @@
 # Entity kinds
 
-The catalog loads twelve kinds: the seven Backstage uses, `ServiceAccount`, `Workflow`, `Documentation`, `Schedule` and `Environment`. This page says what each is for, which `spec` fields mean something, and gives an example. For the file format, refs and relations in general, see the [README](file-format.md).
+The catalog loads thirteen kinds: the seven Backstage uses, `Instance`, `Environment`, `ServiceAccount`, `Workflow`, `Documentation` and `Schedule`. This page says what each is for, which `spec` fields mean something, and gives an example. For the file format, refs and relations in general, see the [README](file-format.md).
 
 The contract for every kind is kigumi's entity schema, [`spec/catalog`](../../../kigumi/spec/catalog) in the kigumi repository: `entity.yml` for what every kind shares and `kinds/<kind>.yml` for each kind's `spec`. The catalog checks the fields that refer to other entities: each must be a ref (a string) or a list of refs to the kinds the tables below name, the first being the kind of a ref that names none. A ref to another kind is left out, with a problem. Every other `spec` field is kept as written, so the `type` and `lifecycle` values listed here are conventions, not a fixed set. Using the common ones keeps catalogs comparable and makes the kind filter and graph easier to read.
 
@@ -38,8 +38,10 @@ The Overview's Links card lists them in order, each with its icon, title and the
 | Kind | What it is |
 |---|---|
 | [Component](#component) | A piece of software you build and run |
+| [Instance](#instance) | A component or resource as it runs in one environment |
 | [API](#api) | An interface a component offers to others |
 | [Resource](#resource) | Infrastructure a component needs at run time |
+| [Environment](#environment) | A place software runs, such as production in Europe |
 | [System](#system) | A group of components, APIs and resources that work together |
 | [Domain](#domain) | A business area that groups systems |
 | [Group](#group) | A team or other unit of people |
@@ -48,7 +50,6 @@ The Overview's Links card lists them in order, each with its icon, title and the
 | [Workflow](#workflow) | Something people can start: a form, then a run |
 | [Documentation](#documentation) | A set of documentation pages |
 | [Schedule](#schedule) | When something applies, such as business hours or a change freeze |
-| [Environment](#environment) | A place software runs, such as production in Europe |
 
 Any other kind, loaded through `extraKindSchemas`, is a group's, such as permission-rbac's `Role`, `RoleBinding` and `Policy` in `rbac.kigumi` (`apiVersion: rbac.kigumi/v1`), and is drawn in grey, its kind named with its group where the list offers kinds. Its refs and pages name it with the group, `policy.rbac.kigumi:kigumi-system/guard`; a file, a URL or the kind filter may leave the group out while one loaded group has the kind. Its `spec` is kept as written, unless the kind's schema declares ref fields: those hold full refs once loaded and make relations, as a built-in kind's do, and any ref may name the kind. Entity page layouts, pickers and extensions select kinds by kind ref exactly: `component` is the built-in kind only, `policy.rbac.kigumi` permission-rbac's, so installing another group's kind never changes what they select. A kind's schema serves `extraKindSchemas`, `kigumi catalog validate --extra-kind-schemas` and editors alike (see [other kinds](../../../kigumi/docs/catalog-entities.md#other-kinds)).
 
@@ -62,7 +63,7 @@ Software that is built, deployed and owned: a service, a website, a library. A p
 | `type` | text | What it is, by convention, not from a fixed set. Such as `service`, `website`, `library`, `worker`, `cli`, `job`. |
 | `lifecycle` | text | Where it is in its life, by convention, not from a fixed set. Such as `experimental`, `production`, `deprecated`. |
 | `owner` | ref (`group` or `user`) | Who is responsible for it, a group or a user (`user:<name>`). |
-| `environment` | ref (`environment`) | The environment it runs in, when it is one deployment of something: leave it out for what runs everywhere, such as a service that is deployed to every environment. |
+| `environment` | ref (`environment`) | The environment it runs in, when it runs in one only. One that runs in several has an Instance in each, which names its environment, and leaves this out. |
 | `system` | ref (`system`) | The system it belongs to. |
 | `subcomponentOf` | ref (`component`) | The component it is part of, as in Backstage, such as a worker of a service. It names its own system: it is not taken from the parent. |
 | `dependsOn` | list of refs (`component` or `resource`) | Components or resources it needs; write `resource:<name>` for a resource. |
@@ -95,6 +96,50 @@ spec:
   owner: dev
   system: billing
   subcomponentOf: payments
+```
+
+## Instance
+
+A component or resource as it runs in one environment, such as payments in production. The component holds what is true everywhere: its owner, system, APIs and docs. The instance holds what differs by environment: where it runs, what it depends on there, and the annotations that find it in deploy tools. Deploys, runs and status are about instances, so each is "this component in that environment" for them all.
+
+<!-- fields: Instance -->
+| Field | Type | Description |
+|---|---|---|
+| `instanceOf` | ref (`component` or `resource`) | The component or resource it is one deployment of; write `resource:<name>` for a resource. Required. |
+| `environment` | ref (`environment`) | The environment it runs in. One instance of a component in each. Required. |
+| `owner` | ref (`group` or `user`) | Who is responsible for it, a group or a user (`user:<name>`), when not the owner of what it is an instance of, which it is otherwise. |
+| `dependsOn` | list of refs (`instance`, `component` or `resource`) | What it needs in its environment: other instances, or components and resources that have none; write `resource:<name>` for a resource. |
+<!-- /fields -->
+
+- **Inside what it is an instance of.** `instanceOf` is containment, like `system`: an instance of payments is within payments, its system and its domain, so a selector's `within`, a policy's `within()` and a boundary rule cover every instance as they cover the component, with no rule of their own.
+- **Owner from the component.** An instance that names no owner has its component's, which the catalog fills in, so policies and the closed catalog see who answers for it; its page says where the owner came from. Name an owner only where someone else answers for it, such as an on-call team for production.
+- **One per environment.** Two instances of one component in one environment are an error on each: a deploy, a run or a status would not know which is meant. Regions are separate environments.
+- **Environment in one place.** A component or resource with instances leaves `environment` out: one that names it anyway is an error, since its tier could contradict theirs. One that runs in one environment only may name it and have no instances.
+- **Depends on instances.** An instance's `dependsOn` names other instances, payments in production on the ledger in production, or components and resources that have none, such as a shared service.
+
+Name instances `<component>-<environment>` by convention; a ValidationRule can hold a team to it.
+
+```yaml
+apiVersion: kigumi/v1
+kind: Component
+metadata: {name: receipts}
+spec: {type: service, owner: dev, system: billing}
+---
+apiVersion: kigumi/v1
+kind: Instance
+metadata: {name: receipts-prod}
+spec:
+  instanceOf: receipts
+  environment: kigumi-system/prod
+  dependsOn: [receipts-db-prod]
+---
+apiVersion: kigumi/v1
+kind: Instance
+metadata: {name: receipts-dev}
+spec:
+  instanceOf: receipts
+  environment: kigumi-system/dev
+  dependsOn: [receipts-db-dev]
 ```
 
 ## API
@@ -131,7 +176,7 @@ Something a component needs to run but you do not build: a database, a bucket, a
 |---|---|---|
 | `type` | text | What it is, by convention, not from a fixed set. Such as `database`, `s3-bucket`, `queue`, `cluster`. |
 | `owner` | ref (`group` or `user`) | Who is responsible for it, a group or a user (`user:<name>`). |
-| `environment` | ref (`environment`) | The environment it runs in, when it is one deployment of something: leave it out for what runs everywhere, such as a service that is deployed to every environment. |
+| `environment` | ref (`environment`) | The environment it runs in, when it runs in one only. One that runs in several has an Instance in each, which names its environment, and leaves this out. |
 | `system` | ref (`system`) | The system it belongs to. |
 | `dependsOn` | list of refs (`component` or `resource`) | Components or resources it needs, such as the cluster a database runs on. |
 <!-- /fields -->
@@ -409,7 +454,7 @@ kigumi ships no holiday data: it goes stale and differs by country and company. 
 
 ## Environment
 
-A place software runs, such as production in Europe, a team's staging or a shared sandbox. A component or resource that is one deployment of something names the environment it runs in with `environment`; one that runs everywhere, such as a service deployed to every environment, leaves it out. The environment does not list them: its page shows what is in it (`environmentOf`).
+A place software runs, such as production in Europe, a team's staging or a shared sandbox. What runs in several environments has an [Instance](#instance) in each, which names its environment; a component or resource that runs in one only may name it itself, with `environment`. The environment does not list them: its page shows what is in it (`environmentOf`).
 
 <!-- fields: Environment -->
 | Field | Type | Description |
