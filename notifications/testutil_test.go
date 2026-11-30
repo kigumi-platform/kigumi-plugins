@@ -49,6 +49,7 @@ type fakeCore struct {
 	pub ed25519.PublicKey
 
 	mu          sync.Mutex
+	noProviders bool // the providers of notify-channel.v1 are not found, as with no plugin delivering
 	topics      []map[string]any
 	topicCalls  int
 	groups      map[string][]string // group ref -> member refs
@@ -178,6 +179,9 @@ func newFakeCore(t *testing.T, pub ed25519.PublicKey) *fakeCore {
 				return
 			}
 			json.NewEncoder(w).Encode(map[string]any{"kind": "User", "spec": map[string]any{"profile": map[string]string{"email": email, "displayName": "Someone"}}})
+		case r.URL.Path == providersPath && f.noProviders:
+			w.WriteHeader(http.StatusNotFound)
+			w.Write([]byte(`{"error":{"code":"not_found","message":"no such capability"}}`))
 		case r.URL.Path == providersPath:
 			items := []map[string]string{}
 			for _, c := range f.channels {

@@ -289,6 +289,13 @@ type channelCache struct {
 }
 
 // all answers the channels, in kigumi.yml order; the first of an id wins.
+// settled is whether every channel answered last time, completely.
+func (c *channelCache) settled() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.complete
+}
+
 func (c *channelCache) all(ctx context.Context) []channel {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -300,9 +307,12 @@ func (c *channelCache) all(ctx context.Context) []channel {
 	}
 	if _, err := c.s.coreGet(ctx, providersPath, &providers); err != nil {
 		var ce *coreError
-		if !errors.As(err, &ce) || ce.status != http.StatusNotFound {
-			slog.Warn("cannot list the notification channels", "err", err)
+		if errors.As(err, &ce) && ce.status == http.StatusNotFound {
+			// No plugin delivers: no channels, and that is settled.
+			c.list, c.fetched, c.complete = []channel{}, c.s.now(), true
+			return c.list
 		}
+		slog.Warn("cannot list the notification channels", "err", err)
 		if c.list == nil {
 			return nil
 		}

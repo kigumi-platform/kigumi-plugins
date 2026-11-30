@@ -16,8 +16,9 @@ import (
 // pages (entity-status.v1): each NotificationPolicy's Ready (whether it
 // routes as written) and Muting (whether it holds anything back now), and
 // each Schedule's Active (whether it is on now). Schedules turn on and off
-// by the clock, so they are read again every statusEvery, as well as at
-// each change the catalog tells of.
+// by the clock, so they are read again when the next one does, at the
+// latest every statusEvery, as well as at each change the catalog tells
+// of.
 
 const (
 	statusEvery      = time.Minute
@@ -31,11 +32,14 @@ func (s *server) reconcileStatus(ctx context.Context, kick <-chan struct{}) {
 	retry := statusRetry
 	for {
 		wait := statusEvery
+		if at, ok := s.nextScheduleChange(ctx); ok {
+			wait = min(wait, at.Sub(s.clock()))
+		}
 		if err := s.reportStatus(ctx); err != nil && ctx.Err() == nil {
 			if !errors.Is(err, errIncomplete) {
 				slog.Warn("cannot report the status of notification policies; trying again", "err", err, "in", retry)
 			}
-			wait, retry = retry, min(retry*2, statusEvery)
+			wait, retry = min(wait, retry), min(retry*2, statusEvery)
 		} else {
 			retry = statusRetry
 		}
@@ -93,10 +97,34 @@ func (s *server) reportStatus(ctx context.Context) error {
 	switch {
 	case errors.Is(err, catalog.ErrNoCatalog):
 		return nil
-	case err == nil && (!complete || !listed):
+	case err == nil && (!complete || !listed || !s.channels.settled()):
+		// A channel still starting may make a policy's route look broken.
 		return errIncomplete
 	}
 	return err
+}
+
+// nextScheduleChange is when the next of the catalog's schedules turns on
+// or off, within statusEvery, if any does.
+func (s *server) nextScheduleChange(ctx context.Context) (time.Time, bool) {
+	scheds, _ := s.schedules.Load(ctx)
+	now := s.clock()
+	var next time.Time
+	for _, e := range scheds {
+		if e.s == nil {
+			continue
+		}
+		for _, sp := range e.s.Spans(now, now.Add(statusEvery)) {
+			// The range cuts spans: a start at now or an end at its end is
+			// not a change.
+			for _, t := range []time.Time{sp.Start, sp.End} {
+				if t.After(now) && t.Before(now.Add(statusEvery)) && (next.IsZero() || t.Before(next)) {
+					next = t
+				}
+			}
+		}
+	}
+	return next, !next.IsZero()
 }
 
 // policyReady is a policy's Ready condition from its problems.
