@@ -1070,3 +1070,148 @@ func TestGuardedOnLoad(t *testing.T) {
 		t.Errorf("problems %s", b)
 	}
 }
+
+// TestDefaultsInstances: an instance takes the owner and type of what it
+// is an instance of, as defaults fill that one in, before the defaults
+// providers are asked about it, so a rule sees them; an instance's own
+// stay. The providers are asked about the instances after the rest, and
+// a load that changes nothing asks about nothing again.
+func TestDefaultsInstances(t *testing.T) {
+	s, ft := newTestServer(t)
+	team := &testDefaulter{fill: func(mode string, e map[string]any, in []map[string]any) []map[string]any {
+		spec, _ := e["spec"].(map[string]any)
+		meta, _ := e["metadata"].(map[string]any)
+		var out []map[string]any
+		if meta["name"] == "c0" {
+			out = append(out, map[string]any{"path": []string{"spec", "owner"}, "value": "dev", "rule": envRule})
+			out = append(out, map[string]any{"path": []string{"spec", "type"}, "value": "service"})
+		}
+		if owner, _ := spec["owner"].(string); owner != "" {
+			_, name, _ := strings.Cut(owner, "/")
+			out = append(out, map[string]any{"path": []string{"metadata", "labels", "team"}, "value": name})
+		}
+		return out
+	}}
+	coreOf(s).setDefaulter("team", team)
+	root := t.TempDir()
+	writeFile(t, root, "all.yaml", `apiVersion: kigumi/v1
+kind: Group
+metadata: {name: dev}
+---
+apiVersion: kigumi/v1
+kind: Group
+metadata: {name: ops}
+---
+apiVersion: kigumi/v1
+kind: Environment
+metadata: {name: prod}
+spec: {owner: ops, tier: production}
+---
+apiVersion: kigumi/v1
+kind: Component
+metadata: {name: c0}
+---
+apiVersion: kigumi/v1
+kind: Component
+metadata: {name: c3}
+spec: {type: service, owner: dev}
+---
+apiVersion: kigumi/v1
+kind: Instance
+metadata: {name: c0-prod}
+spec: {instanceOf: c0, environment: prod}
+---
+apiVersion: kigumi/v1
+kind: Instance
+metadata: {name: c3-prod}
+spec: {instanceOf: c3, environment: prod, type: worker, owner: ops}
+`)
+	configure(t, s, root, defaultsConfig(t))
+	from := func(m map[string]any) []string {
+		var out []string
+		ds, _ := m["defaults"].([]any)
+		for _, d := range ds {
+			f := d.(map[string]any)
+			line := fmt.Sprint(f["path"]) + " " + f["plugin"].(string)
+			if fr, ok := f["from"].(string); ok {
+				line += " from " + fr
+			}
+			out = append(out, line)
+		}
+		return out
+	}
+	i0 := entityJSON(t, s, "instance/default/c0-prod")
+	for path, want := range map[string]any{"spec.owner": "group:default/dev", "spec.type": "service", "metadata.labels.team": "dev"} {
+		if got := dig(i0, strings.Split(path, ".")...); got != want {
+			t.Errorf("c0-prod %s = %v, want %v", path, got, want)
+		}
+	}
+	want := []string{"[spec type] catalog from component:default/c0", "[spec owner] catalog from component:default/c0", "[metadata labels team] team"}
+	if got := from(i0); !slices.Equal(got, want) {
+		t.Errorf("c0-prod defaults\n got %q\nwant %q", got, want)
+	}
+	// Its own stay; a rule sees them.
+	i3 := entityJSON(t, s, "instance/default/c3-prod")
+	if dig(i3, "spec", "type") != "worker" || dig(i3, "spec", "owner") != "group:default/ops" || dig(i3, "metadata", "labels", "team") != "ops" {
+		t.Errorf("c3-prod: %v", i3)
+	}
+	if got := from(i3); !slices.Equal(got, []string{"[metadata labels team] team"}) {
+		t.Errorf("c3-prod defaults %q", got)
+	}
+	// The instances were sent after the rest, filled in.
+	if n := len(team.sent); n != 2 || !slices.Contains(team.sent[n-1], "instance:default/c0-prod") || slices.Contains(team.sent[n-2], "instance:default/c0-prod") {
+		t.Errorf("sent %q", team.sent)
+	}
+	// A new entity alone is sent: the instances' answers are kept too.
+	c := coreOf(s)
+	sent := func() [][]string {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		return slices.Clone(team.sent)
+	}
+	before := len(sent())
+	replaceFile(t, root, "more.yaml", "apiVersion: kigumi/v1\nkind: Component\nmetadata: {name: c9}\n")
+	ft.tick()
+	if got := sent()[before:]; len(got) != 1 || !slices.Equal(got[0], []string{"component:default/c9"}) {
+		t.Errorf("after a new entity, sent %q", got)
+	}
+}
+
+// TestDefaultsInstancesOnCheck: an instance a change adds takes the owner
+// and type of what it is an instance of, here in the catalog, before the
+// providers and validators see it, as on load.
+func TestDefaultsInstancesOnCheck(t *testing.T) {
+	s, _ := newTestServer(t)
+	c := coreOf(s)
+	c.setDefaulter("team", &testDefaulter{fill: func(mode string, e map[string]any, in []map[string]any) []map[string]any {
+		if owner, _ := dig(e, "spec", "owner").(string); owner != "" {
+			_, name, _ := strings.Cut(owner, "/")
+			return []map[string]any{{"path": []string{"metadata", "labels", "team"}, "value": name}}
+		}
+		return nil
+	}})
+	c.setValidator("seen", &testValidator{kinds: []string{"instance"}, check: func(mode string, e map[string]any) []map[string]string {
+		return []map[string]string{{"severity": "warning", "message": fmt.Sprint(dig(e, "spec", "owner"), " ", dig(e, "spec", "type"), " ", dig(e, "metadata", "labels", "team"))}}
+	}})
+	root := t.TempDir()
+	writeFile(t, root, "all.yaml", `apiVersion: kigumi/v1
+kind: Group
+metadata: {name: dev}
+---
+apiVersion: kigumi/v1
+kind: Environment
+metadata: {name: prod}
+spec: {owner: dev, tier: production}
+---
+apiVersion: kigumi/v1
+kind: Component
+metadata: {name: c3}
+spec: {type: service, owner: dev}
+`)
+	configure(t, s, root, defaultsConfig(t))
+	body, _ := json.Marshal(map[string]any{"files": []map[string]string{{"name": "new.yaml", "content": "apiVersion: kigumi/v1\nkind: Instance\nmetadata: {name: c3-prod}\nspec: {instanceOf: c3, environment: prod}\n"}}})
+	rec := call(s, "POST", "/_kigumi/cap/catalog.v1/check", string(body), testToken)
+	if want := "instance:default/c3-prod: group:default/dev service dev (seen)"; !strings.Contains(rec.Body.String(), want) {
+		t.Errorf("no %q in %s", want, rec.Body)
+	}
+}

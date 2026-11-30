@@ -149,6 +149,7 @@ type defaultsProvider struct {
 	// entities not sent, such as a rule that does not parse, for the
 	// inputs of inputsHash.
 	cache      map[string]cachedAnswer
+	prev       map[string]cachedAnswer // cache as the load before left it, while one loads
 	inputsHash string
 	problems   []defaultsProblem
 }
@@ -168,7 +169,10 @@ type pendingFill struct {
 	Value  json.RawMessage `json:"value"`
 	Rule   string          `json:"rule,omitempty"`
 	Plugin string          `json:"plugin"`
-	Stale  bool            `json:"stale,omitempty"`
+	// From is the entity the catalog took the value from (inheritFills);
+	// "" for a provider's.
+	From  string `json:"from,omitempty"`
+	Stale bool   `json:"stale,omitempty"`
 }
 
 // saidProblem is a provider's problem, with the provider.
@@ -227,40 +231,82 @@ func (s *server) loadDefaults(ctx context.Context, st *defaultsState, provs []va
 		st.providers = next
 	}
 	d.complete = st.listed
-	for _, p := range st.providers {
-		// A provider core lists as starting, or every one while the list
-		// fails, gives its last answers without being asked.
-		ask := listErr == nil
-		if ask {
-			for _, v := range provs {
-				if v.Name == p.name && v.Status == "starting" {
-					ask, d.soon = false, true
+	// A provider core lists as starting, or every one while the list
+	// fails, gives its last answers without being asked.
+	type round struct {
+		ask   bool
+		n     int // entities asked about
+		got   int // of them answered, now or before
+		stale int
+		err   error
+	}
+	rounds := make([]round, len(st.providers))
+	for i, p := range st.providers {
+		rounds[i].ask = listErr == nil
+		for _, v := range provs {
+			if rounds[i].ask && v.Name == p.name && v.Status == "starting" {
+				rounds[i].ask, d.soon = false, true
+			}
+		}
+		p.prev, p.cache = p.cache, map[string]cachedAnswer{}
+	}
+	// Each provider in turn, about ents, its fills in its order.
+	asked := func(ents []*Entity) {
+		for i, p := range st.providers {
+			r := &rounds[i]
+			answers, stale, err := s.askProvider(ctx, p, ents, pool, global, r.ask && r.err == nil)
+			r.n, r.got, r.stale = r.n+len(ents), r.got+len(answers), r.stale+len(stale)
+			if r.err == nil {
+				r.err = err
+			}
+			for _, e := range ents {
+				a, ok := answers[e.Ref()]
+				if !ok {
+					continue
+				}
+				for _, f := range a.set {
+					d.Fills[e.Ref()] = append(d.Fills[e.Ref()], pendingFill{Path: f.Path, Value: f.Value, Rule: f.Rule, Plugin: p.name, Stale: stale[e.Ref()]})
+				}
+				for _, pr := range a.problems {
+					d.Said = append(d.Said, saidProblem{p.name, pr})
 				}
 			}
 		}
-		answers, stale, err := s.askProvider(ctx, p, ents, pool, global, ask)
-		if !ask || err != nil {
+	}
+	// Instances are asked about after the rest, with the fields they take
+	// from what they are instances of filled in as that one is
+	// (inheritFills), so a rule sees them as they will be; those fills come
+	// before the providers'.
+	var rest, instances []*Entity
+	for _, e := range ents {
+		if e.is("Instance") {
+			instances = append(instances, e)
+		} else {
+			rest = append(rest, e)
+		}
+	}
+	asked(rest)
+	inherit, as := inheritFills(instances, pool, d.Fills, global, s.name)
+	for i, e := range instances {
+		if a := as[e.Ref()]; a != nil {
+			instances[i] = a
+		}
+	}
+	asked(instances)
+	for ref, fs := range inherit {
+		d.Fills[ref] = append(fs, d.Fills[ref]...)
+	}
+	for i, p := range st.providers {
+		r := rounds[i]
+		if !r.ask || r.err != nil {
 			st.pending = true
 		}
-		if err != nil {
-			slog.WarnContext(ctx, "entity-defaults provider unavailable", "provider", p.name, "err", err)
-			none := len(ents) - len(answers)
-			d.Problems = append(d.Problems, loadError("", 0, "entity-defaults provider "+p.name+" unavailable: "+err.Error()+
-				"; "+entities(len(stale))+" use its last answer, "+strconv.Itoa(none)+" have none of its defaults", ""))
+		if r.err != nil {
+			slog.WarnContext(ctx, "entity-defaults provider unavailable", "provider", p.name, "err", r.err)
+			d.Problems = append(d.Problems, loadError("", 0, "entity-defaults provider "+p.name+" unavailable: "+r.err.Error()+
+				"; "+entities(r.stale)+" use its last answer, "+strconv.Itoa(r.n-r.got)+" have none of its defaults", ""))
 		}
 		d.complete = d.complete && p.answered
-		for _, e := range ents {
-			a, ok := answers[e.Ref()]
-			if !ok {
-				continue
-			}
-			for _, f := range a.set {
-				d.Fills[e.Ref()] = append(d.Fills[e.Ref()], pendingFill{f.Path, f.Value, f.Rule, p.name, stale[e.Ref()]})
-			}
-			for _, pr := range a.problems {
-				d.Said = append(d.Said, saidProblem{p.name, pr})
-			}
-		}
 		for _, pr := range p.problems {
 			d.Said = append(d.Said, saidProblem{p.name, pr})
 		}
@@ -301,13 +347,13 @@ func (s *server) askProvider(ctx context.Context, p *defaultsProvider, ents, poo
 		p.inputsHash, p.problems = ih, nil
 	}
 	answers, stale = map[string]cachedAnswer{}, map[string]bool{}
-	next := map[string]cachedAnswer{}
+	next := p.cache             // this load's: loadDefaults starts it, each call adds
 	keys := map[string]string{} // ref → cache key
 	var todo []sentEntity
 	for _, e := range ents {
 		key := ih + "/" + hashOf(sendable(e))
 		keys[e.Ref()] = key
-		if a, ok := p.cache[key]; ok {
+		if a, ok := p.prev[key]; ok {
 			next[key], answers[e.Ref()], stale[e.Ref()] = a, a, true
 			continue
 		}
@@ -337,7 +383,6 @@ func (s *server) askProvider(ctx context.Context, p *defaultsProvider, ents, poo
 	if ask && err == nil {
 		clear(stale)
 	}
-	p.cache = next
 	if ask && err == nil {
 		p.answered = true
 	}
@@ -506,29 +551,70 @@ func (s *server) checkDefaults(ctx context.Context, x *index, written []*Entity)
 			d.others[sentRef(e)] = nil
 		}
 	}
-	for i, v := range provs {
-		if kinds[i] == nil {
-			continue
-		}
-		got, said, err := s.checkProvider(ctx, v.Name, kinds[i], send, pool, x.global)
-		if err != nil {
-			d.Problems = append(d.Problems, loadError("", 0, "entity-defaults provider "+v.Name+" unavailable: "+err.Error(), ""))
-			d.failed = true
-			continue
-		}
-		for _, e := range send {
-			ref := sentRef(e)
-			to := d.Fills
-			if !inFiles[ref] {
-				to = d.others
+	asked := func(send []sentEntity) {
+		for i, v := range provs {
+			if kinds[i] == nil || len(send) == 0 {
+				continue
 			}
-			for _, f := range got[ref].set {
-				to[ref] = append(to[ref], pendingFill{f.Path, f.Value, f.Rule, v.Name, false})
+			got, said, err := s.checkProvider(ctx, v.Name, kinds[i], send, pool, x.global)
+			if err != nil {
+				d.Problems = append(d.Problems, loadError("", 0, "entity-defaults provider "+v.Name+" unavailable: "+err.Error(), ""))
+				d.failed, kinds[i] = true, nil
+				continue
+			}
+			for _, e := range send {
+				ref := sentRef(e)
+				to := d.Fills
+				if !inFiles[ref] {
+					to = d.others
+				}
+				for _, f := range got[ref].set {
+					to[ref] = append(to[ref], pendingFill{Path: f.Path, Value: f.Value, Rule: f.Rule, Plugin: v.Name})
+				}
+			}
+			for _, pr := range said {
+				d.Said = append(d.Said, saidProblem{v.Name, pr})
 			}
 		}
-		for _, pr := range said {
-			d.Said = append(d.Said, saidProblem{v.Name, pr})
+	}
+	// Instances after the rest, with what they take from what they are
+	// instances of, as on load (loadDefaults): that one as the files or
+	// the providers fill it in, else as the catalog has it.
+	var rest, instances []sentEntity
+	var sentInstances []*Entity
+	for _, e := range send {
+		if catalogspec.KindRefOf(e.APIVersion, e.Kind) == "instance" {
+			instances = append(instances, e)
+			sentInstances = append(sentInstances, byRef[sentRef(e)])
+		} else {
+			rest = append(rest, e)
 		}
+	}
+	asked(rest)
+	of := make([]*Entity, 0, len(byRef))
+	fills := maps.Clone(d.Fills)
+	for ref, e := range byRef {
+		if c := x.get(ref); c != nil && !inFiles[ref] && d.others == nil {
+			e = c // not sent: as the catalog filled it in
+		}
+		of = append(of, e)
+		if fs, ok := d.others[ref]; ok {
+			fills[ref] = fs
+		}
+	}
+	inherit, as := inheritFills(sentInstances, of, fills, x.global, s.name)
+	for i, e := range sentInstances {
+		if a := as[e.Ref()]; a != nil {
+			instances[i] = sendable(a)
+		}
+	}
+	asked(instances)
+	for ref, fs := range inherit {
+		to := d.Fills
+		if !inFiles[ref] {
+			to = d.others
+		}
+		to[ref] = append(fs, to[ref]...)
 	}
 	d.Said = dedupe(d.Said)
 	return d
@@ -727,7 +813,7 @@ func fillIn(node *yaml.Node, e *Entity, msgs []string, fills []pendingFill, kind
 			continue
 		}
 		for _, p := range setIfAbsent(filled, f.Path, value) {
-			done = append(done, Fill{Path: p, Plugin: f.Plugin, Rule: f.Rule, Stale: f.Stale})
+			done = append(done, Fill{Path: p, Plugin: f.Plugin, Rule: f.Rule, From: f.From, Stale: f.Stale})
 		}
 		applied = append(applied, f)
 	}

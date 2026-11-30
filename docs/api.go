@@ -93,16 +93,18 @@ func (s *server) handlePresence(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadGateway, "catalog_error", "the catalog cannot be read")
 			return
 		}
-		ref := e.ref()
-		items["docs"] = map[string]bool{"present": slices.ContainsFunc(docs, func(d *entity) bool { return slices.Contains(d.related("documents"), ref) })}
+		refs := e.tabRefs()
+		items["docs"] = map[string]bool{"present": slices.ContainsFunc(docs, func(d *entity) bool { return d.documentsAny(refs) })}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": items})
 }
 
 // handleList lists the docs the user may read; with ?entity=, those that
-// document that entity, which must have the tab.
+// document that entity, or for an Instance what it is an instance of
+// (tabRefs), which must have the tab.
 func (s *server) handleList(w http.ResponseWriter, r *http.Request, identity string) {
 	ref := r.URL.Query().Get("entity")
+	var refs []string
 	if ref != "" {
 		e, ok := s.entityOf(w, r, identity, ref)
 		if !ok {
@@ -117,7 +119,7 @@ func (s *server) handleList(w http.ResponseWriter, r *http.Request, identity str
 			writeError(w, http.StatusNotFound, "not_found", "this entity has no docs tab")
 			return
 		}
-		ref = e.ref()
+		refs = e.tabRefs()
 	}
 	docs, err := s.listDocs(r.Context(), identity)
 	if err != nil {
@@ -128,7 +130,7 @@ func (s *server) handleList(w http.ResponseWriter, r *http.Request, identity str
 	prefix := mountPrefix(r)
 	items := []docItem{}
 	for _, e := range docs {
-		if ref != "" && !slices.Contains(e.related("documents"), ref) {
+		if refs != nil && !e.documentsAny(refs) {
 			continue
 		}
 		items = append(items, s.docItem(prefix, e))

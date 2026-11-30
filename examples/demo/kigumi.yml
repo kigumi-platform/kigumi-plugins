@@ -244,7 +244,10 @@ plugins:
         workflow: "{name}"
       entityLabels:               # how an entity's runs are found; a run with them links to that entity
         service: "{name}"
-      match: {kinds: [component, instance, workflow]}   # whose runs are shown; what runs, and the Workflows of this engine
+      kindLabels:                 # in place of entityLabels for a kind: a component's or resource's runs are its instances' too
+        component: {component: "{name}"}
+        resource: {resource: "{name}"}
+      match: {kinds: [component, instance, resource, workflow]}   # whose runs are shown; what runs, and the Workflows of this engine
       refresh: 15s                # how often a caller may poll for runs, 5s while one is going (runningRefresh)
 
   - name: workflows              # the Workflows page: form, review, start
@@ -261,8 +264,8 @@ plugins:
     config:
       featured:                   # first on the Docs page: kigumi's own docs
         namespaces: [kigumi-system]
-      entityTab:                  # which entities get the tab; it lists the docs that document them
-        match: {kinds: [component, system, api]}
+      entityTab:                  # which entities get the tab; it lists the docs that document them, an instance's component's too
+        match: {kinds: [component, instance, system, api]}
       index:
         refresh: 10s              # search picks up changed docs this often (default 5m)
 

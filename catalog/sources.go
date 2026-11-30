@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"maps"
 	"math"
 	"net/http"
 	"net/url"
@@ -154,7 +153,7 @@ func (s *server) round(ctx context.Context, p *poller) (idx *index, listed, soon
 	if schema == nil {
 		schema, _ = entitySchema()
 	}
-	idx = buildDecoded(docs, probs, d, p.cfg.Kinds, schema, p.cfg.GlobalNamespaces, s.name)
+	idx = buildDecoded(docs, probs, d, p.cfg.Kinds, schema, p.cfg.GlobalNamespaces)
 	idx.schema, idx.global = p.cfg.Schema, p.cfg.GlobalNamespaces
 	idx.warnDeep(cmp.Or(p.cfg.WarnDepth, defaultWarnDepth))
 	// Consumers that act on an entity being absent wait for every source,
@@ -439,10 +438,13 @@ func numbers(v any) any {
 
 // buildFromSources decodes every source's documents, in source order then
 // location order, and builds the merged index, with nothing filled in by
-// entity-defaults providers.
+// entity-defaults providers: only what instances take from what they are
+// instances of.
 func buildFromSources(listErr string, sources []*sourceState, kinds *catalogspec.KindSet, schema *catalogspec.Schema) *index {
 	docs, probs := decodeSources(listErr, sources, kinds)
-	return buildDecoded(docs, probs, nil, kinds, schema, nil, defaultPluginName)
+	kept := keptEntities(docs)
+	fills, _ := inheritFills(kept, kept, nil, nil, defaultPluginName)
+	return buildDecoded(docs, probs, &defaulted{Fills: fills}, kinds, schema, nil)
 }
 
 // decodedDoc is one source document decoded as its source has it, before
@@ -502,32 +504,6 @@ func keptEntities(docs []*decodedDoc) []*Entity {
 	return out
 }
 
-// inheritOwners gives each Instance kept (in kept, by ref) that names no
-// owner, after defaults, the owner of what it is an instance of, so what
-// reads spec.owner, such as a policy or the closed catalog, sees who
-// answers for it. The fill says where it came from; the entity as written
-// stays its authored one. ents are replaced in place.
-func inheritOwners(ents []*Entity, kept map[string]*Entity, name string) {
-	for i, e := range ents {
-		if !e.is("Instance") || kept[e.Ref()] != e || specString(e, "owner") != "" {
-			continue
-		}
-		of := kept[specString(e, "instanceOf")]
-		if of == nil || specString(of, "owner") == "" {
-			continue
-		}
-		c := *e
-		c.Spec = maps.Clone(e.Spec)
-		c.Spec["owner"] = specString(of, "owner")
-		c.links = append(slices.Clone(e.links), link{"owner", "ownedBy", "ownerOf", specString(of, "owner")})
-		c.Defaults = append(slices.Clone(e.Defaults), Fill{Path: []string{"spec", "owner"}, Plugin: name, From: of.Ref()})
-		if c.authored == nil {
-			c.authored = e
-		}
-		ents[i], kept[e.Ref()] = &c, &c
-	}
-}
-
 // buildDecoded fills in the decoded documents with what the defaults
 // providers answered (d; nil for nothing), and builds the merged index. Each
 // entity's Source is "<plugin>:<location>". What schema (the entity contract
@@ -535,10 +511,8 @@ func inheritOwners(ents []*Entity, kept map[string]*Entity, name string) {
 // could read, as filled in, is a warning about it, as catalog.v1 check and
 // kigumi catalog validate say: the entity loads, and its page shows why it
 // may not be as meant. A fill the catalog refuses, and what the providers
-// say, are problems of the entities they are about. An Instance's owner
-// comes from what it is an instance of when it names none (name, the
-// catalog's, is who filled it in).
-func buildDecoded(docs []*decodedDoc, probs []Problem, d *defaulted, kinds *catalogspec.KindSet, schema *catalogspec.Schema, global []string, name string) *index {
+// say, are problems of the entities they are about.
+func buildDecoded(docs []*decodedDoc, probs []Problem, d *defaulted, kinds *catalogspec.KindSet, schema *catalogspec.Schema, global []string) *index {
 	var ents []*Entity
 	at := map[string]*Entity{} // ref → the entity kept, for the providers' problems
 	for _, dd := range docs {
@@ -586,7 +560,6 @@ func buildDecoded(docs []*decodedDoc, probs []Problem, d *defaulted, kinds *cata
 			probs = append(probs, p)
 		}
 	}
-	inheritOwners(ents, at, name)
 	x := buildIndex(ents, probs)
 	x.kinds = kinds
 	return x

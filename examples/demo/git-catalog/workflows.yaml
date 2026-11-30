@@ -13,6 +13,7 @@ spec:
   workflow: create-service
   labels:
     service: "{values.NAME}"
+    component: "{values.NAME}"   # finds the new component's runs (kindLabels in kigumi.yml)
     environment: "kigumi-system/{values.ENV}"   # an Environment ref, for policies to ask its tier
   steps:
     - {title: Service, fields: [NAME, LANGUAGE]}
@@ -42,12 +43,12 @@ spec:
   engine: workflow-dagu
   workflow: restart-service
   targets:
-    - {kinds: [instance], fields: {spec.instanceOf: "component:*"}}
+    - {kinds: [instance], types: [service]}
   prefill:
     SERVICE: "{kind}:{namespace}/{name}"
     ENVIRONMENT: "{spec.environment}"
   fields:
-    SERVICE: {entity: {kinds: [instance], fields: {spec.instanceOf: "component:*"}}}   # not a database's
+    SERVICE: {entity: {kinds: [instance], types: [service]}}   # an instance's type is its component's unless it says
     ENVIRONMENT: {entity: {kinds: [environment]}, requires: workflow.field.use}
     NOTIFY: {entity: {kinds: [user, group]}, multiple: true, maxItems: 5}
   labels:
@@ -97,13 +98,16 @@ spec:
   fields:
     TEAM: {entity: {kinds: [group]}}
     SERVICE:
-      entity: {kinds: [instance], fields: {spec.instanceOf: "component:*"}}
+      entity: {kinds: [instance], types: [service]}
       where: {owners: ["{values.TEAM}"]}
     ENVIRONMENT:
       entity: {kinds: [environment]}
       where:
         namespaces: ["{entities.SERVICE.spec.environment|namespace}"]
         names: ["{entities.SERVICE.spec.environment|name}"]
+  labels:   # as restart-service's: the instance's runs, and its component's
+    service: "{values.SERVICE|name}"
+    component: "{entities.SERVICE.spec.instanceOf|name}"
 ---
 # Suspended: kigumi's run gate, which its DAG asks first, skips the runs
 # Dagu's schedule starts until spec.suspend goes; people may still start it.

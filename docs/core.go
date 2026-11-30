@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -142,6 +143,17 @@ func (e *entity) related(t string) []string {
 		}
 	}
 	return out
+}
+
+// tabRefs are the entities whose docs e's Docs tab shows: e, and for an
+// Instance what it is an instance of, whose docs are where it runs too.
+func (e *entity) tabRefs() []string {
+	return append([]string{e.ref()}, e.related("instanceOf")...)
+}
+
+// documentsAny is whether doc d documents one of refs.
+func (d *entity) documentsAny(refs []string) bool {
+	return slices.ContainsFunc(d.related("documents"), func(t string) bool { return slices.Contains(refs, t) })
 }
 
 var errNotFound = errors.New("not found")

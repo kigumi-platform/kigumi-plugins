@@ -3,9 +3,11 @@
 # what an entity's file leaves out; the entity's page marks each field it
 # filled, and its Source tab still shows the file as written.
 #
-# team-label gives every service, resource and API a `team` label naming
-# its owner, so a search or policy can ask labels.team without each team
-# writing it.
+# team-label gives every service, instance, resource and API a `team`
+# label naming its owner, so a search or policy can ask labels.team without
+# each team writing it. An instance's owner, when it names none, is its
+# component's, which the catalog fills in before asking for defaults, so
+# the rule sees it.
 apiVersion: defaults.kigumi/v1
 kind: DefaultRule
 metadata:
@@ -14,7 +16,7 @@ metadata:
   title: Team label from the owner
 spec:
   owner: admins
-  match: {kinds: [component, resource, api]}
+  match: {kinds: [component, instance, resource, api]}   # an instance's owner is its component's unless it names one
   set:
     metadata:
       labels:

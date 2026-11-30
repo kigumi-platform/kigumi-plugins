@@ -644,7 +644,7 @@ func (s *server) runsEntity(c *call, t *target, labels []string) *entity {
 	if t == nil {
 		return nil
 	}
-	sel, ok, err := selector(c.cfg.entityLabels, t.e)
+	sel, ok, err := selector(c.cfg.findLabels(t.e.Kind), t.e)
 	if err != nil || !ok {
 		return nil
 	}

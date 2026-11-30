@@ -166,6 +166,8 @@ config:
   match: {kinds: [component, workflow]}
 ```
 
+**Instances.** A component's Runs tab can show the runs of its instances, where it runs, as well as its own: give the component kind a label of its own, `kindLabels: {component: {component: "{name}"}}`, and have each run carry it besides the instance's. A Workflow started for an instance labels it from the instance, `component: "{entities.SERVICE.spec.instanceOf|name}"`; a DAG Dagu starts itself names it among its labels, `labels: [service=receipts-prod, component=receipts]`. One label finds them, as Dagu's label filter needs every label it is given, so the tab pages and finds a run as any other.
+
 **Run ids** are `<DAG name>~<Dagu run id>`, each half letters, digits, `_`, `.` and `-`, so one id fits a path segment. Anything else is not found, as a run of another entity is. A run whose DAG name or id does not fit is left out of lists.
 
 **Status.** Dagu's statuses are told as workflow.v1's: not started and queued as `queued`; waiting (an approval) as `waiting`; running and retrying as `running`; succeeded; failed, rejected and partially succeeded as `failed`; aborted and cancelled as `cancelled`. The run's `statusLabel` keeps Dagu's word where it differs, such as "partially succeeded". A status this plugin does not know is `failed` with Dagu's word as its label, and is logged once. A run's title is its DAG's name, and its `trigger` is how Dagu says it started: manual, schedule (also catchup), retry, rerun, api (webhook) or other.
@@ -209,7 +211,7 @@ A Workflow's [`spec.suspend`](../workflows/README.md#run-gate) holds back schedu
 
 After starting, users get a link to the run:
 
-- Started from an entity's Workflows tab: the entity's **Runs** tab, when the run has all of `entityLabels`.
+- Started from an entity's Workflows tab: the entity's **Runs** tab, when the run has all of its kind's labels (`kindLabels` for it, else `entityLabels`), the ones its runs are found by.
 - Otherwise: the run on the Workflow's catalog page, when the [workflows](../workflows/README.md#runs) plugin shows runs there.
 - Otherwise: the run in Dagu.
 

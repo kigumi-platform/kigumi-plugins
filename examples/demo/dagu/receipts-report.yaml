@@ -2,7 +2,7 @@
 # receipts-report, is suspended (spec.suspend): kigumi's run gate skips the
 # runs its schedule starts, while people may still start it in kigumi.
 description: Mail the day's receipts to finance
-labels: [service=receipts]
+labels: [component=receipts]
 schedule: "0 6 * * *"
 preconditions:
   - condition: kigumi workflow gate default/receipts-report --run "$DAG_NAME~$DAG_RUN_ID" --on-error allow

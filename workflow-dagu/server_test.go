@@ -817,6 +817,19 @@ func TestStartLinksToEntity(t *testing.T) {
 	if ans := start(wd, "component:default/other"); ans["href"] != onWorkflow {
 		t.Errorf("other: %v", ans)
 	}
+	// The entity's kind's labels find its runs when there are some, so
+	// they say where the run shows, as its Runs tab lists them.
+	wd = newWorld(t)
+	wd.entity = strings.Replace(workflowEntity, `"engine":`, `"labels": {"comp": "{values.NAME}"}, "engine":`, 1)
+	c := wd.s.cfg.Load()
+	cfg, _ := json.Marshal(map[string]any{"url": c.URL, "externalUrl": c.ExternalURL, "tokenFile": c.TokenFile,
+		"entityLabels": map[string]string{"service": "{name}"}, "kindLabels": map[string]any{"component": map[string]string{"comp": "{name}"}}})
+	if err := wd.s.applyConfig(cfg); err != nil {
+		t.Fatal(err)
+	}
+	if rec := wd.call("POST", startPath, `{"id": "run-1", "values": {"NAME": "abc"}, "entity": "component:default/abc"}`); !strings.Contains(rec.Body.String(), `"href":"`+onEntity+`"`) {
+		t.Errorf("kind labels: %d %s", rec.Code, rec.Body)
+	}
 	// An entity the user cannot read, or a malformed ref, is refused, not
 	// dropped, and Dagu is not asked.
 	for _, entity := range []string{"component:default/gone", "nonsense", "component:default/"} {

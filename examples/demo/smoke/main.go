@@ -1249,8 +1249,9 @@ func browse(u *user, admin bool) {
 			}
 		}
 	}
-	// SERVICE is an entity field too: the instances of components, so where
-	// a service runs, and no database's.
+	// SERVICE is an entity field too: the instances of services, so where a
+	// service runs, by the type each takes from its component, and no
+	// database's.
 	var services offered
 	if u.getJSON(field+fieldQuery("SERVICE")+"&limit=50&q=", &services) {
 		if len(services.Items) == 0 {
@@ -1511,6 +1512,10 @@ func docs(u *user) {
 	if !strings.Contains(string(b), "receipts-runbook") {
 		fail(u, http.MethodGet, "/api/docs/docs?entity=component:default/receipts", "no receipts runbook")
 	}
+	// Where receipts runs, its docs are there too.
+	if b := u.get("/api/docs/docs?entity=" + q("instance:default/receipts-prod")); !strings.Contains(string(b), "receipts-runbook") {
+		fail(u, http.MethodGet, "/api/docs/docs?entity=instance:default/receipts-prod", "no receipts runbook on its instance")
+	}
 	u.get("/api/docs/docs/default/receipts-runbook/page?path=nope", http.StatusNotFound)
 	if hits := searchDocs(u, "restart"); !slices.Contains(hits, "default/receipts-runbook") {
 		fail(u, http.MethodGet, "/api/docs/search?q=restart", "no receipts runbook")
@@ -1586,10 +1591,11 @@ func runDetail(u *user, ref string, x run) {
 	u.get(runPath(run{Engine: x.Engine, ID: dag + "~nope"}, "", ref), http.StatusNotFound)
 	u.get(runPath(x, "", "component:default/nope"), http.StatusNotFound)
 	// A run is seen only through its own entity: through another one the
-	// user may read, it is not found, as a missing one is.
-	other := "instance:default/receipts-prod"
+	// user may read, it is not found, as a missing one is. Not one of
+	// receipts': its component's runs are its instances' too.
+	other := "instance:default/payments-prod"
 	if ref == other {
-		other = "instance:default/receipts-dev"
+		other = "instance:default/payments-dev"
 	}
 	u.get(runPath(x, "", other), http.StatusNotFound)
 }
@@ -1707,7 +1713,7 @@ kind: DefaultRule
 metadata: {name: team-label, namespace: kigumi-system}
 spec:
   owner: admins
-  match: {kinds: [component, resource, api]}
+  match: {kinds: [component, instance, resource, api]}
   set:
     metadata:
       labels:
@@ -1892,6 +1898,14 @@ func startRun(u *user) {
 			// (entities.SERVICE.spec.instanceOf).
 			if x.Labels["component"] != "receipts" {
 				fail(u, http.MethodGet, "/api/workflows/runs", fmt.Sprintf("run %s has the labels %v, want component=receipts from its instance", x.ID, x.Labels))
+			}
+			// So the component's Runs tab has it too: its instances' runs.
+			var comp struct {
+				Items []run `json:"items"`
+			}
+			if u.getJSON("/api/workflows/runs?limit=50&entity="+q("component:default/receipts"), &comp) &&
+				!slices.ContainsFunc(comp.Items, func(r run) bool { return r.ID == x.ID }) {
+				fail(u, http.MethodGet, "/api/workflows/runs", "run "+x.ID+" of receipts-dev is not among component receipts' runs")
 			}
 			runDetail(u, ref, x)
 			act := func(action string, want ...int) []byte {

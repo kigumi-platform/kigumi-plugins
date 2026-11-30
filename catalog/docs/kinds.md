@@ -105,6 +105,7 @@ A component or resource as it runs in one environment, such as payments in produ
 <!-- fields: Instance -->
 | Field | Type | Description |
 |---|---|---|
+| `type` | text | What it is, as a component's or resource's type: `service`, `database`. Left out, the type of what it is an instance of, which it is unless it differs. Not how or where it runs, such as a cluster or a function: that is not a type. Such as `service`, `website`, `worker`, `database`. |
 | `instanceOf` | ref (`component` or `resource`) | The component or resource it is one deployment of; write `resource:<name>` for a resource. Required. |
 | `environment` | ref (`environment`) | The environment it runs in. One instance of a component in each. Required. |
 | `owner` | ref (`group` or `user`) | Who is responsible for it, a group or a user (`user:<name>`), when not the owner of what it is an instance of, which it is otherwise. |
@@ -112,7 +113,8 @@ A component or resource as it runs in one environment, such as payments in produ
 <!-- /fields -->
 
 - **Inside what it is an instance of.** `instanceOf` is containment, like `system`: an instance of payments is within payments, its system and its domain, so a selector's `within`, a policy's `within()` and a boundary rule cover every instance as they cover the component, with no rule of their own.
-- **Owner from the component.** An instance that names no owner has its component's, which the catalog fills in, so policies and the closed catalog see who answers for it; its page says where the owner came from. Name an owner only where someone else answers for it, such as an on-call team for production.
+- **Type and owner from the component.** An instance that names no `type` or `owner` has its component's (or resource's), which the catalog fills in, so a selector's `types: [service]`, policies and the closed catalog see them; its page says where each came from. `type` means what it is, as a component's does, never how it runs. Name either only where it differs, such as an on-call team that answers for production.
+- **Before defaults.** The catalog fills in what instances take from their components, as defaults fill those in, before it asks the defaults providers about the instances, so a DefaultRule sees an instance as it will be: a rule that labels each entity with its owner's team labels instances too. What an instance takes comes first: a default never covers it.
 - **One per environment.** Two instances of one component in one environment are an error on each: a deploy, a run or a status would not know which is meant. Regions are separate environments.
 - **Environment in one place.** A component or resource with instances leaves `environment` out: one that names it anyway is an error, since its tier could contradict theirs. One that runs in one environment only may name it and have no instances.
 - **Depends on instances.** An instance's `dependsOn` names other instances, payments in production on the ledger in production, or components and resources that have none, such as a shared service.

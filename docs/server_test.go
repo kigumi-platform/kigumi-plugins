@@ -69,6 +69,8 @@ var docEntities = map[string]string{
 	"system/default/billing":     `{"kind": "System", "metadata": {"name": "billing", "namespace": "default"}, "spec": {}}`,
 	"component/default/billing":  `{"kind": "Component", "metadata": {"name": "billing", "namespace": "default"}, "spec": {"type": "service"}}`,
 	"component/default/private":  `{"kind": "Component", "metadata": {"name": "private", "namespace": "default"}, "spec": {"type": "service"}}`,
+	"instance/default/receipts-prod": `{"kind": "Instance", "metadata": {"name": "receipts-prod", "namespace": "default"}, "spec": {"instanceOf": "component:default/receipts"},
+		"relations": [{"type": "instanceOf", "targetRef": "component:default/receipts"}]}`,
 }
 
 func newWorld(t *testing.T) *world {
@@ -488,6 +490,15 @@ func TestTabAPI(t *testing.T) {
 	if rec.Code != 200 || len(list.Items) != 2 || list.Items[1].Name != "receipts-runbook" || list.Items[1].Href != "/docs/default/receipts-runbook/" {
 		t.Fatalf("tab list: %d %s", rec.Code, rec.Body)
 	}
+	// An instance's tab has the docs of what it is an instance of.
+	if err := wd.s.applyConfig([]byte(`{"featured": {"namespaces": ["kigumi-system"]}, "entityTab": {"match": {"kinds": ["Component", "Instance"]}}}`)); err != nil {
+		t.Fatal(err)
+	}
+	rec = wd.get("/api/docs/docs?entity=instance:default/receipts-prod")
+	json.Unmarshal(rec.Body.Bytes(), &list)
+	if rec.Code != 200 || len(list.Items) != 2 || list.Items[1].Name != "receipts-runbook" {
+		t.Fatalf("instance tab list: %d %s", rec.Code, rec.Body)
+	}
 	rec = wd.get("/api/docs/docs?entity=component:default/billing")
 	json.Unmarshal(rec.Body.Bytes(), &list)
 	if rec.Code != 200 || len(list.Items) != 0 {
@@ -712,7 +723,8 @@ func TestPresence(t *testing.T) {
 	for ref, want := range map[string]string{
 		"component:default/receipts":             `{"items":{"docs":{"present":true}}}`,
 		"component:default/billing":              `{"items":{"docs":{"present":false}}}`,
-		"documentation:default/receipts-runbook": `{"items":{}}`, // Pages always has the doc's pages
+		"instance:default/receipts-prod":         `{"items":{"docs":{"present":true}}}`, // its component's
+		"documentation:default/receipts-runbook": `{"items":{}}`,                        // Pages always has the doc's pages
 	} {
 		rec := wd.get("/_kigumi/cap/catalog-entity-ui.v1/presence?entity=" + ref)
 		if rec.Code != 200 || strings.TrimSpace(rec.Body.String()) != want {

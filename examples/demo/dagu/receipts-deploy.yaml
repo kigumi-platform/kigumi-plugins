@@ -1,10 +1,12 @@
 # Builds, tests and deploys receipts to production: a run of the
 # receipts-prod instance, as its service label is the one workflow-dagu
-# builds for it (entityLabels in kigumi.yml, from the name). A graph, so the run page has branches to
+# builds for it (entityLabels in kigumi.yml, from the name), and of the
+# receipts component, by its component label (kindLabels), whose Runs tab
+# shows its instances' runs. A graph, so the run page has branches to
 # draw, and steps that print enough to read in the logs: checks beside the
 # build, test suites beside each other, a canary before the rollout.
 description: Build, test and deploy receipts to production
-labels: [service=receipts-prod, env=prod]
+labels: [service=receipts-prod, component=receipts, env=prod]
 schedule: "*/10 * * * *"
 type: graph
 shell: bash

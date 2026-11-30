@@ -1,7 +1,7 @@
 # Backs up the receipts database every five minutes; about one run in three
 # fails at random, so the demo shows failed runs too.
 description: Back up the receipts database
-labels: [service=receipts-db-prod, env=prod]
+labels: [service=receipts-db-prod, resource=receipts-db, env=prod]
 schedule: "*/5 * * * *"
 # kigumi's run gate first: a run its schedule starts is skipped while the
 # receipts-backup Workflow is suspended or a policy denies it; one started

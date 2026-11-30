@@ -11,7 +11,7 @@ Documentation for the kigumi [catalog](../catalog/README.md): the pages of Docum
 - Each doc lists what it documents and the related docs: those that document any of the same entities.
 - Each page's menu opens the doc in the catalog and, when its source has an `editUrl` (see [docs-source-git](../docs-source-git/README.md#edit-links) and [docs-source-fs](../docs-source-fs/README.md#configuration)), the page's file in your git host's editor; so does the Docs tab.
 - Navigation from `mkdocs.yml` when there is one, so TechDocs sites work as they are; from the folders otherwise.
-- A Docs tab on the entities a doc documents: with one doc, its pages and navigation, moving between pages in the tab; with several, a card for each that opens it in the tab, and a switcher to move between them.
+- A Docs tab on the entities a doc documents, and on their instances, where they run (a Docs tab on an Instance has the docs of what it is an instance of too): with one doc, its pages and navigation, moving between pages in the tab; with several, a card for each that opens it in the tab, and a switcher to move between them.
 - A Pages tab on each Documentation entity, with the doc's own pages.
 - The Docs tab only on entities with docs the user may read, unless the catalog's [`empty`](../catalog/docs/entity-pages.md#empty-tabs-and-cards) says to show it anyway.
 - Links between docs and to catalog entities, shown only to users who may read what they point to.

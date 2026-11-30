@@ -394,23 +394,28 @@ func (s *server) runQuery(ctx context.Context, sc *runScope) (q url.Values, ok b
 	if !s.selects(ctx, &c.match, e) {
 		return nil, false, nil
 	}
-	labels := c.entityLabels
-	switch kind := strings.ToLower(e.Kind); {
-	case kind == "workflow":
+	if strings.EqualFold(e.Kind, "workflow") {
 		eng, _ := e.Spec["engine"].(string)
 		dag, _ := e.Spec["workflow"].(string)
 		if eng != engine || !partRE.MatchString(dag) {
 			return nil, false, nil
 		}
 		return url.Values{"name": {dag}}, true, nil
-	case c.kindLabels[kind] != nil:
-		labels = c.kindLabels[kind]
 	}
-	sel, ok, err := selector(labels, e)
+	sel, ok, err := selector(c.findLabels(e.Kind), e)
 	if !ok || err != nil {
 		return nil, false, err
 	}
 	return url.Values{"labels": {sel}}, true, nil
+}
+
+// findLabels are the labels the runs of an entity of kind, not a Workflow,
+// are found by: kindLabels for it, else entityLabels.
+func (c *config) findLabels(kind string) []label {
+	if l := c.kindLabels[strings.ToLower(kind)]; l != nil {
+		return l
+	}
+	return c.entityLabels
 }
 
 // isWorkflow is whether the entity is a Workflow, which is not what its
