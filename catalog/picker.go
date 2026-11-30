@@ -52,7 +52,7 @@ var entityPickerParams = []struct {
 	{"name", "Name patterns", true},
 	{"tag", "Tag patterns", true},
 	{"owner", "Owner refs, such as group:default/team-a, or me or my-groups", true},
-	{"system", "Refs of the systems the entity is part of", true},
+	{"system", "Refs of the systems the entity is directly part of", true},
 	{"environment", "Refs of the environments the entity is in", true},
 	{"label", "A label as key=pattern; repeat for more, all must match", false},
 	{"annotation", "An annotation as key=pattern; repeat for more, all must match", false},

@@ -591,13 +591,15 @@ var depGroups = []struct{ typ, title string }{
 	{"apiConsumedBy", "Consumed by"},
 }
 
-// containsGroups are the sections of the contains tab, by the kind of part.
+// containsGroups are the sections of the contains tab, by the kind of part,
+// in order: parts of the page's own kind, its subdomains, subsystems or
+// subcomponents, come before the rest.
 var containsGroups = []struct{ kind, title string }{
+	{"Domain", "Domains"},
+	{"System", "Systems"},
 	{"Component", "Components"},
 	{"API", "APIs"},
 	{"Resource", "Resources"},
-	{"Domain", "Subdomains"},
-	{"System", "Systems"},
 }
 
 type depRow struct {
@@ -641,7 +643,7 @@ func hasParts(e *Entity) bool {
 	return slices.ContainsFunc(e.Relations, func(r Relation) bool { return r.Type == "hasPart" })
 }
 
-// containsPage lists the parts of a system, domain or component.
+// containsPage lists the parts of a domain, system or component.
 func (s *server) containsPage(w http.ResponseWriter, r *http.Request, x *index, v *view, identity string, segs []string) {
 	e := s.uiEntity(w, r, x, v, identity, segs, 0, false)
 	if e == nil {
@@ -654,8 +656,8 @@ func (s *server) containsPage(w http.ResponseWriter, r *http.Request, x *index, 
 	}
 	for _, g := range containsGroups {
 		sec := depSection{Title: g.title}
-		if g.kind == "Component" && e.is("Component") {
-			sec.Title = "Subcomponents"
+		if e.is(g.kind) {
+			sec.Title = "Sub" + strings.ToLower(g.title)
 		}
 		for _, rel := range e.Relations { // redacted: unreadable targets are gone
 			if t := x.get(rel.TargetRef); rel.Type == "hasPart" && t != nil && t.is(g.kind) {

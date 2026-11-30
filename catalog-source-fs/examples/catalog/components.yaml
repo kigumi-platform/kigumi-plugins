@@ -20,6 +20,18 @@ spec:
   owner: dev
   domain: sales
 ---
+# A subsystem names the system it is part of, with its own owner and domain.
+apiVersion: kigumi/v1
+kind: System
+metadata:
+  name: accounting
+  description: The books, admins only
+  labels: {tier: restricted}  # hidden from non-admins, as ledger is
+spec:
+  owner: admins
+  domain: sales
+  subsystemOf: billing
+---
 apiVersion: kigumi/v1
 kind: Component
 metadata:
@@ -66,7 +78,7 @@ spec:
   type: service
   lifecycle: production
   owner: admins
-  system: billing
+  system: accounting
   providesApis: [ledger-api]
 ---
 apiVersion: kigumi/v1

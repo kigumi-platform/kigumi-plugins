@@ -150,11 +150,14 @@ spec:
 
 A set of components, APIs and resources that together provide one capability. Members point at it with `system`; it does not list them.
 
+A large system is made of subsystems: systems that name it with `subsystemOf`, each with its own owner, such as the payments engine, ledger and statements of a core banking system, run by different teams. A system's **Contains** tab lists its subsystems, then its components, APIs and resources. Domains and systems nest apart, for different things: a subdomain is a smaller business area, a subsystem a technical part of one system. A subsystem names its own `owner` and `domain`, which need not be its parent's: nothing is taken from it.
+
 <!-- fields: System -->
 | Field | Type | Description |
 |---|---|---|
 | `owner` | ref (`group` or `user`) | Who is responsible for it, a group or a user (`user:<name>`). |
 | `domain` | ref (`domain`) | The domain it belongs to. |
+| `subsystemOf` | ref (`system`) | The system it is part of, such as a payments engine of a core banking system. It names its own owner and domain: neither is taken from the parent. |
 <!-- /fields -->
 
 ```yaml
@@ -164,6 +167,14 @@ metadata: {name: billing, description: Everything that takes money}
 spec:
   owner: dev
   domain: commerce
+---
+apiVersion: kigumi/v1
+kind: System
+metadata: {name: payment-processing, description: Taking and refunding card payments}
+spec:
+  owner: dev
+  domain: commerce
+  subsystemOf: billing
 ```
 
 ## Domain

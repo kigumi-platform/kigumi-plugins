@@ -308,6 +308,11 @@ metadata: {name: billing}
 spec: {domain: commerce}
 ---
 apiVersion: kigumi/v1
+kind: System
+metadata: {name: card-processing}
+spec: {domain: commerce, subsystemOf: billing}
+---
+apiVersion: kigumi/v1
 kind: Component
 metadata: {name: pay}
 spec: {type: service, system: billing}
@@ -343,6 +348,10 @@ func TestUIContains(t *testing.T) {
 	}
 	if strings.Contains(body, "/billing/dependencies") {
 		t.Error("dependencies tab on a system")
+	}
+	// A subsystem is listed apart, before the components.
+	if i, j := strings.Index(body, "<h2>Subsystems</h2>"), strings.Index(body, "<h2>Components</h2>"); i < 0 || i > j || !strings.Contains(body, `<a href="/catalog/system/default/card-processing">`) {
+		t.Error("system's subsystem missing")
 	}
 	body = get(s, "/catalog/domain/default/commerce/contains").Body.String()
 	if !strings.Contains(body, "<h2>Systems</h2>") || !strings.Contains(body, `<a href="/catalog/system/default/billing">`) {
