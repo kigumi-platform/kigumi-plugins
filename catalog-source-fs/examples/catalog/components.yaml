@@ -73,7 +73,8 @@ kind: Component
 metadata:
   name: ledger
   description: Internal ledger, admins only
-  labels: {tier: restricted}  # hidden from non-admins by the restricted-admins-only policy
+  # No label of its own: hidden from non-admins as it is inside the
+  # restricted accounting subsystem (within, restricted-admins-only).
 spec:
   type: service
   lifecycle: production

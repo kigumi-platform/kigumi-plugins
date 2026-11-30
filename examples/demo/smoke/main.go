@@ -883,7 +883,9 @@ func restartPlugin(alice, bob *user) {
 	start := time.Now()
 	alice.do(http.MethodPost, path, "", nil, http.StatusAccepted)
 	for {
-		if p, ok := statusOf(alice, name); ok && p.Restarts > before.Restarts && p.Status == "ready" {
+		// Since is told once core has recorded the move to ready, on its
+		// next tick, which may come just after the status says ready.
+		if p, ok := statusOf(alice, name); ok && p.Restarts > before.Restarts && p.Status == "ready" && !p.Since.IsZero() {
 			if p.LastRestartReason != "Requested" {
 				fail(alice, http.MethodGet, "/_kigumi/status", name+"'s restart counted as "+p.LastRestartReason)
 			}
@@ -1594,8 +1596,10 @@ func runDetail(u *user, ref string, x run) {
 // within checks a selector's within end to end: what is inside commerce at
 // any depth, through a subdomain, a system, a subsystem and a component's
 // subcomponentOf, as each user sees it. bob may not read the restricted
-// accounting subsystem, so what is inside it is never his to select by it,
-// though the ledger it holds is the same either way.
+// accounting subsystem, so what is inside it is never his to select by it;
+// nor the ledger in it, which has no label of its own: the demo's policy
+// hides what is within("system:accounting"), as RBAC reads the catalog's
+// hierarchy.
 func within(alice, bob *user) {
 	const path = "/api/_cap/catalog.v1/entities/query"
 	names := func(u *user, sel map[string]any) []string {

@@ -25,10 +25,15 @@ type feed struct {
 	unavailable string
 	// parse reads an entity's spec into what fn uses.
 	parse func(spec map[string]any) (any, error)
+	// fetch, when set, fetches the set instead of listing the kind, and
+	// known says whether a ref a condition names is in it, instead of
+	// lookup.
+	fetch func(c *coreClient, ctx context.Context) (feedSet, string, bool, error)
+	known func(set feedSet, ref string) error
 }
 
 // feeds are every feed, in the order their problems are listed.
-var feeds = []*feed{scheduleFeed, environmentFeed}
+var feeds = []*feed{scheduleFeed, environmentFeed, hierarchyFeed}
 
 func (f *feed) plural() string { return f.title + "s" }
 
@@ -64,6 +69,9 @@ type feedRef struct {
 // feed lists every entity of f's kind, in all namespaces. key changes when
 // any of them does, and complete says the catalog had read every source.
 func (c *coreClient) feed(ctx context.Context, f *feed) (set feedSet, key string, complete bool, err error) {
+	if f.fetch != nil {
+		return f.fetch(c, ctx)
+	}
 	es, complete, probs, err := c.list(ctx, f.kind, nil)
 	if errors.Is(err, errNoCatalogProvider) {
 		return nil, "", false, errors.New("no catalog.v1 provider")
@@ -113,7 +121,16 @@ func (ps *PolicySet) use(f *feed, set feedSet) []Problem {
 		if r.f != f {
 			continue
 		}
-		if _, err := ps.lookup(f, r.ref); err != nil {
+		var err error
+		if f.known != nil {
+			var ref string
+			if ref, err = hierarchyRef(r.ref); err == nil {
+				err = f.known(set, ref)
+			}
+		} else {
+			_, err = ps.lookup(f, r.ref)
+		}
+		if err != nil {
 			p := r.where
 			p.Message += ": " + fmt.Sprintf("%s(%q): %v", f.fn, r.ref, err)
 			probs = append(probs, p)

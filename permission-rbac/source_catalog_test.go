@@ -2,7 +2,10 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -29,6 +32,10 @@ type fakeCatalog struct {
 	incomplete bool
 	pageSize   int // when set, serve at most this many items per page
 	srv        *httptest.Server
+	// hierarchy is what listAncestors answers, by ref; unchanged is how
+	// many times it answered 304.
+	hierarchy map[string][]string
+	unchanged int
 }
 
 func newFakeCatalog(t *testing.T) *fakeCatalog {
@@ -60,6 +67,22 @@ func (f *fakeCatalog) serve(w http.ResponseWriter, r *http.Request) {
 	defer f.mu.Unlock()
 	f.requests = append(f.requests, r.URL.RequestURI())
 	f.headers = append(f.headers, r.Header.Clone())
+	if r.URL.Path == "/_kigumi/cap/catalog.v1/ancestors" && f.hierarchy != nil && f.status == 0 {
+		b, _ := json.Marshal(f.hierarchy)
+		tag := fmt.Sprintf(`"%x"`, sha256.Sum256(b))
+		w.Header().Set("ETag", tag)
+		if r.Header.Get("If-None-Match") == tag {
+			f.unchanged++
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
+		items := []map[string]any{}
+		for _, ref := range slices.Sorted(maps.Keys(f.hierarchy)) {
+			items = append(items, map[string]any{"ref": ref, "ancestors": f.hierarchy[ref]})
+		}
+		json.NewEncoder(w).Encode(map[string]any{"items": items, "complete": !f.incomplete})
+		return
+	}
 	if r.URL.Path != "/_kigumi/cap/catalog.v1/entities" {
 		http.NotFound(w, r)
 		return

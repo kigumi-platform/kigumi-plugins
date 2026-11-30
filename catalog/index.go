@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"unicode"
 	"unicode/utf8"
 
@@ -58,6 +59,12 @@ type index struct {
 	complete bool                 // discovery and every source it listed, and every defaults provider, have answered once
 	global   []string             // config globalNamespaces, for the fills catalog.v1 check makes
 	fp       fingerprints         // the entities' hashes, for change events (see events.go)
+
+	// hierarchy is the listAncestors answer for no user, and its ETag,
+	// made once when first asked.
+	hierarchyOnce sync.Once
+	hierarchy     []byte
+	hierarchyTag  string
 }
 
 func (x *index) get(ref string) *Entity { return x.byRef[ref] }
@@ -196,7 +203,7 @@ func (x *index) addRelations(probs *[]Problem) {
 // containment are the relations that put an entity inside another: a
 // group in its parent (childOf), a subdomain in its domain or a component
 // in its system (partOf). Nothing can be inside itself.
-var containment = []string{"childOf", "partOf"}
+var containment = catalogspec.Containment
 
 // findLoops adds a problem for each entity on a loop of containment, such
 // as domains that are each other's subdomain: a mistake, though what reads

@@ -692,3 +692,47 @@ metadata: {name: outside}
 		t.Errorf("within a ref without its kind: %d", rec.Code)
 	}
 }
+
+// TestAncestorsAPI: listAncestors answers every entity on the hierarchy
+// with what it is inside, for no user all of it, for a user only what they
+// may read, through what they may not; and says when it is unchanged.
+func TestAncestorsAPI(t *testing.T) {
+	s, f := authzServer(t, `apiVersion: kigumi/v1
+kind: Domain
+metadata: {name: commerce}
+---
+apiVersion: kigumi/v1
+kind: System
+metadata: {name: hidden}
+spec: {domain: commerce}
+---
+apiVersion: kigumi/v1
+kind: Component
+metadata: {name: svc}
+spec: {system: hidden}
+---
+apiVersion: kigumi/v1
+kind: Component
+metadata: {name: outside}
+`, "")
+	const path = "/_kigumi/cap/catalog.v1/ancestors"
+	get := func(hdr ...string) (string, string, int) {
+		t.Helper()
+		rec := call(s, "GET", path, "", testToken, hdr...)
+		return strings.TrimSpace(rec.Body.String()), rec.Header().Get("ETag"), rec.Code
+	}
+	all, tag, code := get()
+	want := `{"complete":true,"items":[{"ref":"component:default/svc","ancestors":["system:default/hidden","domain:default/commerce"]},{"ref":"domain:default/commerce","ancestors":[]},{"ref":"system:default/hidden","ancestors":["domain:default/commerce"]}]}`
+	if code != 200 || all != want || tag == "" {
+		t.Errorf("as the plugin: %d %s %q", code, all, tag)
+	}
+	if _, _, code := get("If-None-Match", tag); code != 304 {
+		t.Errorf("unchanged: %d", code)
+	}
+	f.deny = denyRefs("system:default/hidden")
+	got, utag, _ := get(userHdr, "a.b.c")
+	want = `{"complete":true,"items":[{"ref":"component:default/svc","ancestors":["domain:default/commerce"]},{"ref":"domain:default/commerce","ancestors":[]}]}`
+	if got != want || utag == tag {
+		t.Errorf("as the user: %s %q", got, utag)
+	}
+}

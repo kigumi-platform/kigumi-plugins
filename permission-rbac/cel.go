@@ -32,6 +32,9 @@ func mustEnv() *cel.Env {
 		// the check's now.
 		cel.Function(activeDuringFn,
 			cel.Overload("activeDuring_string", []*cel.Type{cel.StringType}, cel.BoolType, cel.LateFunctionBinding())),
+		// Bound for each check, to the set's hierarchy and the resource.
+		cel.Function(withinFn,
+			cel.Overload("within_string", []*cel.Type{cel.StringType}, cel.BoolType, cel.LateFunctionBinding())),
 	)...)
 	if err != nil {
 		panic("permission-rbac: building CEL environment: " + err.Error())
@@ -146,6 +149,13 @@ func (ps *PolicySet) evalWhen(prog cel.Program, id Identity, c Check) (bool, err
 			return types.Bool(active)
 		},
 		celx.TierFn: celx.TierBinding(ps.envTier),
+		withinFn: func(_ string, args ...ref.Val) ref.Val {
+			in, err := ps.within(string(args[0].(types.String)), c)
+			if err != nil {
+				return types.NewErr("%s", err.Error())
+			}
+			return types.Bool(in)
+		},
 	})
 	if err != nil {
 		return false, err

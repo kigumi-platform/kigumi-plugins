@@ -150,6 +150,7 @@ func newServer(token string) *server {
 	s.api.HandleFunc("GET /_kigumi/cap/catalog.v1/entities", s.handleEntities)
 	s.api.HandleFunc("POST /_kigumi/cap/catalog.v1/entities/query", s.handleQuery)
 	s.api.HandleFunc("GET /_kigumi/cap/catalog.v1/entities/{kind}/{namespace}/{name}", s.handleEntity)
+	s.api.HandleFunc("GET /_kigumi/cap/catalog.v1/ancestors", s.handleAncestors)
 	s.api.HandleFunc("GET /_kigumi/cap/catalog.v1/problems", s.handleProblems)
 	s.api.HandleFunc("POST /_kigumi/cap/catalog.v1/check", s.handleCheck)
 	s.api.HandleFunc("GET /_kigumi/cap/catalog.v1/kinds", s.handleKinds)

@@ -235,7 +235,7 @@ Functions: CEL's standard ones, its strings extension, `ref` and `tier`,
 as every kigumi expression has them, with an example each, are in
 [Functions](../../guides/expressions.md#functions): `startsWith`,
 `endsWith`, `contains`, `matches` (RE2), `split`, `lowerAscii` and more.
-Conditions add `activeDuring`.
+Conditions add `activeDuring` and `within`.
 
 `ref(s, defaultKind)` normalizes an entity ref the way catalog.v1 does:
 `ref("team-a", "group")` and `ref("group:team-a", "group")` give
@@ -252,6 +252,26 @@ allow rule grants nothing. A Schedule named as a literal that the catalog does
 not have is also a problem when the policies load. The Schedules are read only
 while a condition calls `activeDuring`, on each poll, so a change to one
 applies within a poll.
+
+`within(s)` is true when the resource is a catalog entity inside the entity
+`s` names, at any depth: what its chain of containment reaches, its `partOf`
+relations (`domain`, `system`, `subdomainOf`, `subsystemOf`,
+`subcomponentOf`) and `childOf` ones (a group's `parent`), followed to the
+top, as a [selector's `within`](../../../kigumi/docs/catalog-entities.md#entity-selectors)
+follows them. Not the entity itself. `s` must name its kind, and without a
+namespace is in `default`: `within("domain:commerce")` is true for its
+subdomains, their systems and subsystems, their components and
+subcomponents. Ask by what holds an entity, never by listing systems: a
+rule on `within("domain:payments")` holds for the next system the moment it
+is put in the domain. It reads the hierarchy as it is, whoever asks, as a
+policy judges by what is true: the entity's own relations from the check,
+what holds those from the catalog's hierarchy (catalog.v1 listAncestors),
+read only while a condition calls `within`, on each poll (unchanged answers
+are not sent again), so a move higher up applies within a poll. Any other
+resource is inside nothing. A ref without its kind, and any while the
+hierarchy is unavailable, are errors; one named as a literal that nothing in
+the catalog is inside is also a problem when the policies load, so a typo
+is seen.
 
 `tier(e)` is the tier of the entity `e`, such as `resource`, `context.target`
 or each of `context.entities`: an

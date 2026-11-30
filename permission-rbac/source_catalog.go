@@ -33,6 +33,7 @@ type coreClient struct {
 	client *http.Client // nil = default
 	base   string       // KIGUMI_CORE without a trailing slash
 	token  string       // KIGUMI_TOKEN
+	hc     hierarchyCache
 }
 
 // catalogFetcher reads Role, RoleBinding and Policy entities from catalog.v1,

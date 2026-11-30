@@ -1,6 +1,9 @@
 package main
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"net/http"
 	"strconv"
 	"strings"
@@ -177,4 +180,75 @@ func (s *server) handleProblems(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": ps})
+}
+
+// ancestorItem is an entity of the listAncestors answer.
+type ancestorItem struct {
+	Ref       string   `json:"ref"`
+	Ancestors []string `json:"ancestors"`
+}
+
+// onHierarchy are the entities inside another or with another inside them.
+func (x *index) onHierarchy() []*Entity {
+	holds := map[string]bool{}
+	for _, e := range x.entities {
+		for _, a := range e.ancestors {
+			holds[a] = true
+		}
+	}
+	var out []*Entity
+	for _, e := range x.entities {
+		if len(e.ancestors) > 0 || holds[strings.ToLower(e.Ref())] {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
+// ancestorsAnswer is the listAncestors answer of entities as rs may read
+// them, and its ETag.
+func ancestorsAnswer(x *index, rs *readSet, es []*Entity) ([]byte, string) {
+	items := []ancestorItem{}
+	for _, e := range es {
+		if rs.can(e) {
+			a := readableAncestors(x, rs, e)
+			if a == nil {
+				a = []string{}
+			}
+			items = append(items, ancestorItem{strings.ToLower(e.Ref()), a})
+		}
+	}
+	b, _ := json.Marshal(map[string]any{"items": items, "complete": x.complete})
+	sum := sha256.Sum256(b)
+	return b, `"` + hex.EncodeToString(sum[:16]) + `"`
+}
+
+// handleAncestors answers listAncestors: the hierarchy, as the caller may
+// read it.
+func (s *server) handleAncestors(w http.ResponseWriter, r *http.Request) {
+	x := s.ready(w)
+	if x == nil {
+		return
+	}
+	var body []byte
+	var tag string
+	if token := callerIdentity(r); token == "" {
+		x.hierarchyOnce.Do(func() { x.hierarchy, x.hierarchyTag = ancestorsAnswer(x, &readSet{}, x.onHierarchy()) })
+		body, tag = x.hierarchy, x.hierarchyTag
+	} else {
+		es := x.onHierarchy()
+		rs, err := s.readable(r.Context(), token, x, es, "")
+		if err != nil {
+			permissionUnavailable(w)
+			return
+		}
+		body, tag = ancestorsAnswer(x, rs, es)
+	}
+	w.Header().Set("ETag", tag)
+	if r.Header.Get("If-None-Match") == tag {
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Write(body)
 }

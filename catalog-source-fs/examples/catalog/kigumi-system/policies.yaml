@@ -29,3 +29,11 @@ spec:
       when: >-
         resource.?metadata.?labels[?"tier"].orValue("") == "restricted" &&
         !("group:default/admins" in user.groups)
+    # What is inside the restricted accounting subsystem, at any depth, is
+    # restricted too, without a label of its own: a component put in it
+    # later is hidden the moment it is.
+    - effect: deny
+      subjects: ["*"]
+      permissions: [catalog.entity.read]
+      resources: {types: [catalog-entity]}
+      when: within("system:accounting") && !("group:default/admins" in user.groups)
