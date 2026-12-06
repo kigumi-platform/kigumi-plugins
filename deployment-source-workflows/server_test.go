@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"cmp"
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -18,7 +19,10 @@ import (
 	"testing"
 	"time"
 
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/events"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/serviceaccount"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/workflowruns"
 )
 
 const (
@@ -44,17 +48,20 @@ type world struct {
 	engineDown int
 	notBound   bool
 	engineAsks []url.Values
+	published  []string // events published, "type subject to"
 	badCaller  []string // engine calls not made as the service account
 }
 
 var entities = map[string]string{
 	"component:default/receipts": `{"apiVersion": "kigumi/v1", "kind": "Component", "metadata": {"name": "receipts", "namespace": "default"}, "spec": {"type": "service"},
-		"relations": [{"type": "hasInstance", "targetRef": "instance:default/receipts-prod"}, {"type": "hasInstance", "targetRef": "instance:default/receipts-dev"}]}`,
+		"relations": [{"type": "hasInstance", "targetRef": "instance:default/receipts-prod"}, {"type": "hasInstance", "targetRef": "instance:default/receipts-dev"}, {"type": "ownedBy", "targetRef": "group:default/dev"}]}`,
 	"component:default/other": `{"apiVersion": "kigumi/v1", "kind": "Component", "metadata": {"name": "other", "namespace": "default"}, "spec": {"type": "service"}}`,
 	"instance:default/receipts-prod": `{"apiVersion": "kigumi/v1", "kind": "Instance", "metadata": {"name": "receipts-prod", "namespace": "default"}, "spec": {"instanceOf": "component:default/receipts", "environment": "environment:kigumi-system/prod"},
-		"relations": [{"type": "instanceOf", "targetRef": "component:default/receipts"}, {"type": "inEnvironment", "targetRef": "environment:kigumi-system/prod"}]}`,
+		"relations": [{"type": "instanceOf", "targetRef": "component:default/receipts"}, {"type": "inEnvironment", "targetRef": "environment:kigumi-system/prod"}, {"type": "ownedBy", "targetRef": "group:default/dev"}]}`,
 	"instance:default/receipts-dev": `{"apiVersion": "kigumi/v1", "kind": "Instance", "metadata": {"name": "receipts-dev", "namespace": "default"}, "spec": {"instanceOf": "component:default/receipts", "environment": "environment:kigumi-system/dev"},
 		"relations": [{"type": "instanceOf", "targetRef": "component:default/receipts"}, {"type": "inEnvironment", "targetRef": "environment:kigumi-system/dev"}]}`,
+	"workflow:default/deploy": `{"apiVersion": "kigumi/v1", "kind": "Workflow", "metadata": {"name": "deploy", "namespace": "default"}, "spec": {"engine": "dagu"},
+		"relations": [{"type": "ownedBy", "targetRef": "group:default/ops"}]}`,
 }
 
 var workflows = []string{
@@ -132,6 +139,19 @@ func (wd *world) core(w http.ResponseWriter, r *http.Request) {
 			res = append(res, fmt.Sprintf(`{"allow": %t}`, c.Permission == permHistory && wd.allowed[who]))
 		}
 		fmt.Fprintf(w, `{"results": [%s]}`, strings.Join(res, ","))
+	case r.Method == http.MethodPost && p == "/_kigumi/events":
+		var in struct {
+			Events []struct {
+				Type, Subject string
+				To            []string
+			}
+		}
+		json.NewDecoder(r.Body).Decode(&in)
+		for _, e := range in.Events {
+			wd.published = append(wd.published, e.Type+" "+e.Subject+" "+strings.Join(e.To, ","))
+		}
+		w.WriteHeader(http.StatusAccepted)
+		fmt.Fprint(w, `{"items": []}`)
 	case p == "/_kigumi/providers/workflow.v1":
 		fmt.Fprint(w, `{"items": [{"name": "dagu", "title": "Dagu", "status": "ready"}]}`)
 	case p == "/_kigumi/cap/catalog.v1/entities":
@@ -403,10 +423,61 @@ func TestDeploymentsCache(t *testing.T) {
 	if code, _ := wd.get(t, "bob", "entity=component:default/receipts"); code != 403 {
 		t.Errorf("bob got the cached answer: %d", code)
 	}
-	now = now.Add(defaultTTL)
+	// Not hearing changes, an answer is kept for 15s, not cacheTTL.
+	now = now.Add(fallbackTTL)
 	wd.get(t, "alice", "entity=component:default/receipts")
 	if len(wd.engineAsks) == asks {
-		t.Errorf("not asked again after the TTL")
+		t.Errorf("not asked again after 15s while changes cannot be heard")
+	}
+}
+
+// A kept answer is dropped when a run of its Workflows, or an entity it was
+// made of, changes; another entity's change keeps it, a Workflow's drops
+// every answer, and an answer made while one was dropped is not kept.
+func TestDeploymentsDropped(t *testing.T) {
+	wd := newWorld(t)
+	ref := "entity=instance:default/receipts-prod"
+	asked := func() int {
+		t.Helper()
+		n := len(wd.engineAsks)
+		wd.get(t, "alice", ref)
+		return len(wd.engineAsks) - n
+	}
+	asked()
+	for _, c := range []struct {
+		what  string
+		drop  func()
+		again bool
+	}{
+		{"nothing", func() {}, false},
+		{"a run of its Workflow", func() {
+			wd.s.runChanged(events.Received{Type: workflowruns.RunChanged, Subject: "workflow:default/deploy", Data: json.RawMessage(`{"run":"r9","workflows":["workflow:default/deploy"]}`)})
+		}, true},
+		{"a run of another Workflow", func() {
+			wd.s.runChanged(events.Received{Type: workflowruns.RunChanged, Subject: "workflow:default/build", Data: json.RawMessage(`{"run":"r9","workflows":["workflow:default/build"]}`)})
+		}, false},
+		{"its component", func() {
+			wd.s.entityChanged(catalog.Change{Kind: "component", KindName: "Component", Namespace: "default", Name: "receipts", Change: catalog.Updated})
+		}, true},
+		{"another component", func() {
+			wd.s.entityChanged(catalog.Change{Kind: "component", KindName: "Component", Namespace: "default", Name: "unrelated", Change: catalog.Updated})
+		}, false},
+		{"a Workflow", func() {
+			wd.s.entityChanged(catalog.Change{Kind: "workflow", KindName: "Workflow", Namespace: "default", Name: "new", Change: catalog.Created})
+		}, true},
+		{"an event it cannot read", func() { wd.s.runChanged(events.Received{Data: json.RawMessage(`[]`)}) }, true},
+	} {
+		c.drop()
+		if got := asked() > 0; got != c.again {
+			t.Errorf("%s: asked again %v, want %v", c.what, got, c.again)
+		}
+	}
+	// A drop while an answer is made: it is answered, not kept.
+	gen := wd.s.answers.generation()
+	wd.s.answers.drop("instance:default/receipts-prod")
+	wd.s.answers.put("x", &answer{}, time.Now(), []string{"y"}, nil, gen)
+	if _, ok := wd.s.answers.get("x", time.Now(), time.Minute); ok {
+		t.Error("kept an answer made across a drop")
 	}
 }
 
@@ -434,7 +505,7 @@ func TestDeploymentsFailures(t *testing.T) {
 
 func TestConfig(t *testing.T) {
 	s := newServer(testToken)
-	for raw, ok := range map[string]bool{`{}`: true, `{"cacheTTL": "30s"}`: true, `{"cacheTTL": "0s"}`: true, `{"cacheTTL": "1h"}`: false, `{"cacheTTL": "soon"}`: false, `{"other": 1}`: false, `[]`: false} {
+	for raw, ok := range map[string]bool{`{}`: true, `{"cacheTTL": "30s"}`: true, `{"cacheTTL": "0s"}`: true, `{"cacheTTL": "1h"}`: true, `{"cacheTTL": "2h"}`: false, `{"cacheTTL": "soon"}`: false, `{"other": 1}`: false, `[]`: false} {
 		if err := s.applyConfig([]byte(raw)); (err == nil) != ok {
 			t.Errorf("%s: %v", raw, err)
 		}
@@ -455,4 +526,30 @@ func TestConfig(t *testing.T) {
 	if rec.Code != 400 {
 		t.Errorf("bad config: %d", rec.Code)
 	}
+}
+
+// A dropped answer is told of to the tabs that showed it: the instance's
+// and its component's, each to its owners, so an open tab asks again.
+func TestDeploymentsTold(t *testing.T) {
+	wd := newWorld(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	wd.s.events = events.NewPublisher(wd.s.core, testToken)
+	go wd.s.events.Run(ctx)
+	wd.get(t, "alice", "entity=instance:default/receipts-prod")
+	wd.s.runChanged(events.Received{Type: workflowruns.RunChanged, Subject: "workflow:default/deploy", Data: json.RawMessage(`{"run":"r9","workflows":["workflow:default/deploy"],"startedBy":"user:default/alice"}`)})
+	want := []string{
+		"deployment-source.deployment.changed.v1 component:default/receipts group:default/dev,group:default/ops,user:default/alice",
+		"deployment-source.deployment.changed.v1 instance:default/receipts-prod group:default/dev,group:default/ops,user:default/alice",
+	}
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		wd.mu.Lock()
+		got := slices.Clone(wd.published)
+		wd.mu.Unlock()
+		slices.Sort(got)
+		if slices.Equal(got, want) {
+			return
+		}
+	}
+	t.Errorf("published %q, want %q", wd.published, want)
 }

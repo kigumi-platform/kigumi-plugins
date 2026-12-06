@@ -63,6 +63,19 @@ const (
 	PermRunDelete = "workflow.run.delete"
 )
 
+// RunChanged is workflow.v1's own event type, which every engine publishes
+// (manifest events.provides) each time a run changes, and a plugin
+// subscribes to once to hear every engine. Its data is RunChangedData.
+const RunChanged = "workflow.run.changed.v1"
+
+// RunChangedData is RunChanged's data: the run, never its params or logs.
+type RunChangedData struct {
+	Run       string   `json:"run"`                 // the engine's id
+	Workflows []string `json:"workflows,omitempty"` // full refs, at most 20
+	Entity    string   `json:"entity,omitempty"`
+	StartedBy string   `json:"startedBy,omitempty"` // a full ref
+}
+
 // Permission is the permission an action needs, and false for a name that is
 // no action, so an engine refuses one it does not know before it asks
 // anyone.

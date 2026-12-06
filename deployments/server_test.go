@@ -55,7 +55,7 @@ func newWorld(t *testing.T) *world {
 				"component:default/solo":         `{"source": {"title": "Dagu"}, "items": [` + dep("s~1", "0.1.0", "in_progress") + `]}`,
 			},
 			"argo": {
-				"component:default/receipts": `{"source": {"title": "Argo CD"}, "current": ` + dep("p~4", "rev 4", "succeeded") + `, "health": {"status": "healthy"}, "items": [` + dep("p~4", "rev 4", "succeeded") + `]}`,
+				"component:default/receipts":    `{"source": {"title": "Argo CD"}, "current": ` + dep("p~4", "rev 4", "succeeded") + `, "health": {"status": "healthy"}, "items": [` + dep("p~4", "rev 4", "succeeded") + `]}`,
 				"instance:default/receipts-dev": `{"source": {"title": "Argo CD", "url": "https://argo.example.com/applications/receipts-dev"}, "current": ` + dep("a~9", "1.5.0-rc.1", "succeeded") + `, "health": {"status": "degraded", "message": "1 of 2 pods ready"}, "items": [` + dep("a~9", "1.5.0-rc.1", "succeeded") + `]}`,
 			},
 		}}
@@ -306,7 +306,9 @@ func TestForbiddenAndWarnings(t *testing.T) {
 	if len(got.Sources) != 1 || got.Sources[0].Plugin != "argo" || !got.Sources[0].Forbidden || len(got.Sources[0].Items) != 0 {
 		t.Errorf("forbidden: %+v", got.Sources)
 	}
-	var grid struct{ Rows []struct{ Sources []sourceView } }
+	var grid struct {
+		Rows []struct{ Sources []sourceView }
+	}
 	decodeBody(t, wd.get("/api/deployments/environments?ref=component:default/receipts", "alice"), &grid)
 	for _, r := range grid.Rows {
 		for _, src := range r.Sources {

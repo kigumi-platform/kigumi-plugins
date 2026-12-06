@@ -163,11 +163,21 @@ func (s *server) handleDeployments(w http.ResponseWriter, r *http.Request) {
 	}
 	// The answer is the same for everyone who may see it from here on.
 	key := ref + "\x00" + strconv.Itoa(limit) + "\x00" + cursor
-	if ans, ok := s.answers.get(key, s.now()); ok {
+	ttl := s.ttl(st)
+	if ans, ok := s.answers.get(key, s.now(), ttl); ok {
 		writeJSON(w, http.StatusOK, ans)
 		return
 	}
-	ans, code, err := s.deployments(r.Context(), ref, e.Full, limit, cursor == "", pos)
+	// The tabs that show it: the entity's, and for an instance its
+	// component's grid, told when it is dropped.
+	about := []string{ref}
+	for _, rel := range relations(e.Full) {
+		if rel.Type == "instanceOf" && refRE.MatchString(strings.ToLower(rel.TargetRef)) {
+			about = append(about, strings.ToLower(rel.TargetRef))
+		}
+	}
+	gen := s.answers.generation()
+	ans, refs, code, err := s.deployments(r.Context(), ref, e.Full, limit, cursor == "", pos)
 	if err != nil {
 		errCode := map[int]string{http.StatusBadRequest: "bad_cursor", http.StatusBadGateway: "source_unavailable"}[code]
 		if errCode == "" {
@@ -176,28 +186,49 @@ func (s *server) handleDeployments(w http.ResponseWriter, r *http.Request) {
 		writeError(w, code, errCode, err.Error())
 		return
 	}
-	if st.ttl > 0 && len(ans.Warnings) == 0 {
-		s.answers.put(key, ans, s.now().Add(st.ttl))
+	if ttl > 0 && len(ans.Warnings) == 0 {
+		s.answers.put(key, ans, s.now(), refs, about, gen)
 	}
 	writeJSON(w, http.StatusOK, ans)
 }
 
 // deployments is the entity ref's answer, full being it as the catalog has
-// it; on failure code is the status to answer with.
-func (s *server) deployments(ctx context.Context, ref string, full json.RawMessage, limit int, first bool, pos position) (*answer, int, error) {
+// it, with the refs it was made of: the entities read for it and the
+// Workflows whose runs were, so a change to any of them drops it. On
+// failure code is the status to answer with.
+func (s *server) deployments(ctx context.Context, ref string, full json.RawMessage, limit int, first bool, pos position) (*answer, []string, int, error) {
+	ans, a, streams, code, err := s.answer(ctx, ref, full, limit, first, pos)
+	if err != nil {
+		return nil, nil, code, err
+	}
+	refs := []string{ref}
+	for _, st := range streams {
+		refs = append(refs, st.ref)
+		refs = append(refs, st.workflows...)
+	}
+	if a != nil {
+		for r := range a.read {
+			refs = append(refs, r)
+		}
+	}
+	slices.Sort(refs)
+	return ans, slices.Compact(refs), 0, nil
+}
+
+func (s *server) answer(ctx context.Context, ref string, full json.RawMessage, limit int, first bool, pos position) (*answer, *attribution, []*stream, int, error) {
 	wfs, complete := s.workflows.Load(ctx)
 	if !complete && len(wfs) == 0 {
-		return nil, http.StatusServiceUnavailable, errors.New("the catalog has not read its Workflows yet")
+		return nil, nil, nil, http.StatusServiceUnavailable, errors.New("the catalog has not read its Workflows yet")
 	}
 	ans := &answer{Source: sourceInfo{Title: "Workflows"}, Items: []deployment{}}
 	streams := s.streams(ref, full, wfs)
 	if len(streams) == 0 {
-		return ans, 0, nil
+		return ans, nil, nil, 0, nil
 	}
 	tok, _, err := s.account.Identity(ctx)
 	s.accountProblem(ctx, err)
 	if err != nil {
-		return nil, http.StatusServiceUnavailable, errors.New("the service account that reads the engines cannot be had: see the plugin's status")
+		return nil, nil, nil, http.StatusServiceUnavailable, errors.New("the service account that reads the engines cannot be had: see the plugin's status")
 	}
 	ans.Source.Title = s.title(ctx, streams)
 	a := &attribution{s: s, ctx: ctx, ref: ref, byRef: map[string]*deployWorkflow{}, read: map[string]*readEntity{}, selects: map[string]bool{}}
@@ -208,7 +239,7 @@ func (s *server) deployments(ctx context.Context, ref string, full json.RawMessa
 	m.restore(pos)
 	ans.Items = m.take(limit, nil)
 	if m.badCursor {
-		return nil, http.StatusBadRequest, errors.New("malformed cursor")
+		return nil, nil, nil, http.StatusBadRequest, errors.New("malformed cursor")
 	}
 	if m.more() {
 		ans.NextCursor = m.cursor()
@@ -235,9 +266,9 @@ func (s *server) deployments(ctx context.Context, ref string, full json.RawMessa
 	}
 	ans.Warnings = unique(m.failed)
 	if len(ans.Items) == 0 && ans.Current == nil && len(m.down) == len(engines(streams)) {
-		return nil, http.StatusBadGateway, errors.New("no workflow engine could be reached: " + strings.Join(ans.Warnings, "; "))
+		return nil, nil, nil, http.StatusBadGateway, errors.New("no workflow engine could be reached: " + strings.Join(ans.Warnings, "; "))
 	}
-	return ans, 0, nil
+	return ans, a, streams, 0, nil
 }
 
 func unique(s []string) []string {
@@ -551,7 +582,7 @@ type merger struct {
 	down    map[string]bool
 	// badCursor is an engine refusing the page a cursor named.
 	badCursor bool
-	cut     bool     // stopped at maxPages with runs left
+	cut       bool // stopped at maxPages with runs left
 }
 
 func (m *merger) restore(p position) {
@@ -705,39 +736,75 @@ func (m *merger) fail(st *stream, why string) {
 	m.down[st.engine] = true
 }
 
-// answerCache keeps answers for everyone who may see them, until they
-// expire.
+// answerCache keeps answers for everyone who may see them, until a change
+// to what one was made of drops it (drop), or it is older than the TTL
+// the caller gives, which is shorter while no change can be heard.
 type answerCache struct {
 	mu sync.Mutex
 	m  map[string]cached
+	// gen counts drops, so an answer made while one happened, which may
+	// predate it, is not kept.
+	gen uint64
 }
 
 type cached struct {
 	ans   *answer
-	until time.Time
+	at    time.Time
+	refs  []string // what it was made of
+	about []string // the entities whose tabs show it
 }
 
-func (c *answerCache) get(key string, now time.Time) (*answer, bool) {
+func (c *answerCache) get(key string, now time.Time, ttl time.Duration) (*answer, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	v, ok := c.m[key]
-	if !ok || !now.Before(v.until) {
+	if !ok || !now.Before(v.at.Add(ttl)) {
 		return nil, false
 	}
 	return v.ans, true
 }
 
-func (c *answerCache) put(key string, ans *answer, until time.Time) {
+// generation is the count of drops, taken before an answer is made.
+func (c *answerCache) generation() uint64 {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	return c.gen
+}
+
+// put keeps ans, made of refs and shown on the tabs of about, unless a
+// drop happened since gen.
+func (c *answerCache) put(key string, ans *answer, at time.Time, refs, about []string, gen uint64) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if gen != c.gen {
+		return
+	}
 	if c.m == nil || len(c.m) >= maxAnswers {
 		c.m = map[string]cached{} // a burst of entities starts it over
 	}
-	c.m[key] = cached{ans, until}
+	c.m[key] = cached{ans, at, refs, about}
+}
+
+// drop forgets the answers made of any of refs, and answers the entities
+// whose tabs showed them.
+func (c *answerCache) drop(refs ...string) []string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.gen++
+	var about []string
+	for k, v := range c.m {
+		if slices.ContainsFunc(v.refs, func(r string) bool { return slices.Contains(refs, r) }) {
+			delete(c.m, k)
+			about = append(about, v.about...)
+		}
+	}
+	slices.Sort(about)
+	return slices.Compact(about)
 }
 
 func (c *answerCache) clear() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.gen++
 	c.m = nil
 }

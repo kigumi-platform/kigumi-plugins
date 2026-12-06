@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"log/slog"
@@ -233,8 +234,10 @@ func (s *server) runEvents(ctx context.Context, c *config, r *daguRun) []events.
 		workflows = from
 	}
 	var to []string
+	var by string
 	if starter := runLabel(r.Labels, startedByLabel); starter != "" {
-		to = append(to, "user:"+starter)
+		by = "user:" + starter
+		to = append(to, by)
 	}
 	for i := range workflows {
 		to = append(to, teams(&workflows[i])...)
@@ -247,21 +250,31 @@ func (s *server) runEvents(ctx context.Context, c *config, r *daguRun) []events.
 		subjects = append(subjects, ref)
 		to = append(to, s.ownersOf(ctx, ref)...)
 	}
+	// For plugins, workflow.v1's own event, whoever watches: the
+	// entity's, else its Workflow's.
+	data := workflowruns.RunChangedData{Run: runID(r.Name, r.ID), Entity: labelRef(runLabel(r.Labels, entityLabel)), StartedBy: by}
+	for i := range workflows[:min(len(workflows), maxEventWorkflows)] {
+		data.Workflows = append(data.Workflows, workflowRef(&workflows[i]))
+	}
+	out := []events.Event{{Type: workflowruns.RunChanged, Subject: cmp.Or(append([]string{data.Entity}, data.Workflows...)...), Data: data}}
+	// For browsers, the engine's own, to who is likely watching.
 	slices.Sort(to)
 	to = slices.Compact(to)
 	if len(to) == 0 {
-		return nil
+		return out
 	}
 	to = to[:min(len(to), maxEventTo)]
-	out := make([]events.Event, len(subjects))
-	for i, sub := range subjects {
-		out[i] = events.Event{Type: s.runChangedType(), Subject: sub, To: to}
+	for _, sub := range subjects {
+		out = append(out, events.Event{Type: s.runChangedType(), Subject: sub, To: to})
 	}
 	return out
 }
 
 // maxEventTo is core's limit of who one event is to.
 const maxEventTo = 500
+
+// maxEventWorkflows is how many Workflows workflow.run.changed.v1 names.
+const maxEventWorkflows = 20
 
 // triggerChanged publishes that dag's schedule was paused or resumed, by
 // a user ref or "" (by itself, or outside kigumi), for each Workflow that

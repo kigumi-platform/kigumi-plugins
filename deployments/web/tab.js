@@ -27,6 +27,15 @@ const HEALTH_TONES = {
 
 const WORDS = { in_progress: "in progress" };
 
+// deployment-source.v1's own event: a deploy tool says what it knows of
+// an entity changed. The tab asks again SOON after one about what it
+// shows, and every LIVE_POLL while events arrive, POLL while not, in case
+// one was lost or was not to this user.
+const CHANGED = "deployment-source.deployment.changed.v1";
+const SOON = 1000;
+const LIVE_POLL = 5 * 60 * 1000;
+const POLL = 60 * 1000;
+
 function el(tag, text, attrs = {}) {
   const e = document.createElement(tag);
   if (text != null) e.textContent = text;
@@ -95,15 +104,60 @@ function driftBanner(text) {
 
 class DeploymentsTab extends HTMLElement {
   #started = false;
+  #shown = new Set(); // the entities whose deployments are shown
+  #paged = false; // older deployments were asked for: keep what is read
+  #off = null;
+  #soon = 0;
+  #timer = 0;
 
   connectedCallback() {
     if (this.#started || !this.kigumi) return;
     this.#started = true;
     this.replaceChildren(el("p", "Loading…", { class: "k-muted" }));
-    this.#render().catch((err) => {
-      console.error(`${TAG}:`, err);
-      this.replaceChildren(el("p", `Deployments cannot be shown (${err.message}).`, { class: "k-error" }));
+    this.#render()
+      .catch((err) => {
+        console.error(`${TAG}:`, err);
+        this.replaceChildren(el("p", `Deployments cannot be shown (${err.message}).`, { class: "k-error" }));
+      })
+      .finally(() => {
+        this.#listen();
+        this.#schedule();
+      });
+  }
+
+  disconnectedCallback() {
+    this.#off?.();
+    this.#off = null;
+    clearTimeout(this.#soon);
+    clearTimeout(this.#timer);
+    this.#started = false;
+  }
+
+  // listen asks again soon after a tool says what it knows of a shown
+  // entity changed, or that such news may have been missed.
+  #listen() {
+    const events = this.kigumi.events;
+    if (this.#off || !events?.on) return;
+    this.#off = events.on("*", (e) => {
+      if (!e.relist && !(e.type === CHANGED && this.#shown.has(String(e.subject).toLowerCase()))) return;
+      clearTimeout(this.#soon);
+      this.#soon = setTimeout(() => this.#refresh(), SOON);
     });
+  }
+
+  // schedule asks again after a while, in case an event was lost.
+  #schedule() {
+    clearTimeout(this.#timer);
+    this.#timer = setTimeout(() => this.#refresh(), this.kigumi.events?.live ? LIVE_POLL : POLL);
+  }
+
+  // refresh draws what the tools say now, in place; it keeps what is shown
+  // when they cannot be asked, and older deployments someone paged in.
+  async #refresh() {
+    if (!this.#paged && this.isConnected) {
+      await this.#render().catch((err) => console.warn(`${TAG}: cannot refresh:`, err));
+    }
+    if (this.isConnected) this.#schedule();
   }
 
   async #get(path) {
@@ -116,6 +170,7 @@ class DeploymentsTab extends HTMLElement {
   async #render() {
     const ref = encodeURIComponent(this.kigumi.entityRef);
     const grid = await this.#get(`/environments?ref=${ref}`);
+    this.#shown = new Set([this.kigumi.entityRef, ...grid.rows.map((r) => r.ref)].map((r) => r.toLowerCase()));
     // What the tools say of the entity itself: on one with instances, what
     // deploys them as a whole, such as an app of apps.
     const { sources } = await this.#get(`/deployments?ref=${ref}`);
@@ -289,6 +344,7 @@ class DeploymentsTab extends HTMLElement {
     if (cursor) {
       const more = el("button", "Show older", { type: "button" });
       more.addEventListener("click", async () => {
+        this.#paged = true;
         more.disabled = true;
         try {
           const q = new URLSearchParams({ ref: this.kigumi.entityRef, source: s.plugin, cursor });

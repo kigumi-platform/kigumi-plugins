@@ -1086,6 +1086,42 @@ func deployments(alice, bob *user) {
 			fail(bob, http.MethodGet, p, fmt.Sprintf("sources %+v, want deployment-source-workflows with workflow-dagu's receipts-deploy-dev runs", tab.Sources))
 		}
 	}
+	// A deploy started now shows at once: the answer kept for everyone is
+	// dropped when workflow-dagu publishes workflow.run.changed.v1, well
+	// before the 15s an answer is kept while changes cannot be heard.
+	// The version development already has, so what is live stays as the
+	// steps after, and the runs before, expect.
+	newest := func() string {
+		if len(tab.Sources) != 1 || len(tab.Sources[0].Items) == 0 || tab.Sources[0].Items[0].Run == nil {
+			return ""
+		}
+		return tab.Sources[0].Items[0].Run.ID
+	}
+	if alice.getJSON(p, &tab) {
+		before := newest()
+		alice.postJSON("/api/workflows/workflows/default/receipts-deploy-dev/runs", map[string]any{"id": runID(), "entity": "instance:default/receipts-dev",
+			"values": map[string]string{"VERSION": "1.5.0-rc.1"}}, http.StatusCreated)
+		shown := false
+		for deadline := time.Now().Add(10 * time.Second); !shown && time.Now().Before(deadline); time.Sleep(250 * time.Millisecond) {
+			shown = alice.getJSON(p, &tab) && newest() != "" && newest() != before
+		}
+		if !shown {
+			fail(alice, http.MethodGet, p, "a deploy started in kigumi is not among receipts-dev's deployments within 10s: the kept answer was not dropped on workflow.run.changed.v1")
+		}
+		// The tabs showing it were told, the instance's and its
+		// component's grid, so an open one asks again.
+		for _, subject := range []string{"instance:default/receipts-dev", "component:default/receipts"} {
+			path := "/_kigumi/events?all=true&types=deployment-source.deployment.changed.v1&subject=" + url.QueryEscape(subject) + "&limit=50"
+			var out struct{ Items []struct{ Source string } }
+			told := false
+			for deadline := time.Now().Add(5 * time.Second); !told && time.Now().Before(deadline); time.Sleep(250 * time.Millisecond) {
+				told = alice.getJSON(path, &out) && slices.ContainsFunc(out.Items, func(e struct{ Source string }) bool { return e.Source == "deployment-source-workflows" })
+			}
+			if !told {
+				fail(alice, http.MethodGet, path, "no deployment-source.deployment.changed.v1 from deployment-source-workflows for "+subject+" after a deploy")
+			}
+		}
+	}
 	p = "/api/deployments/deployments?ref=instance%3Adefault%2Fpayments-prod"
 	if alice.getJSON(p, &tab) && len(tab.Sources) != 0 {
 		fail(alice, http.MethodGet, p, fmt.Sprintf("sources %+v, want none: no tool deploys payments", tab.Sources))

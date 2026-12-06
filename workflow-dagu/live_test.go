@@ -14,6 +14,7 @@ import (
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/events"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/metrics"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/workflowruns"
 )
 
 // publishing has wd's server publish to a fake event hub, and answers the
@@ -30,10 +31,16 @@ func publishing(t *testing.T, wd *world) func(n int) []string {
 		json.NewDecoder(r.Body).Decode(&in)
 		mu.Lock()
 		for _, e := range in.Events {
-			if e.Data != nil {
+			line := e.Type + " " + e.Subject + " " + strings.Join(e.To, ",")
+			switch {
+			case e.Type == workflowruns.RunChanged:
+				// workflow.v1's own: data for plugins, to no one.
+				b, _ := json.Marshal(e.Data)
+				line += string(b)
+			case e.Data != nil:
 				t.Errorf("an event with data: %v", e)
 			}
-			got = append(got, e.Type+" "+e.Subject+" "+strings.Join(e.To, ","))
+			got = append(got, line)
 		}
 		mu.Unlock()
 		w.WriteHeader(http.StatusAccepted)
@@ -119,12 +126,13 @@ func TestLiveRuns(t *testing.T) {
 	want := []string{
 		"workflow-dagu.run.changed.v1 component:default/abc " + to,
 		"workflow-dagu.run.changed.v1 workflow:default/new-service " + to,
+		`workflow.run.changed.v1 component:default/abc {"entity":"component:default/abc","run":"create-service~r1","startedBy":"user:default/alice","workflows":["workflow:default/new-service"]}`,
 	}
 	wd.runs = runs(liveRunOf("r1", "succeeded"))
 	if look() {
 		t.Error("a finished run is active")
 	}
-	if evs := got(2); !slices.Equal(evs, want) {
+	if evs := got(3); !slices.Equal(evs, want) {
 		t.Errorf("finished: %q", evs)
 	}
 	if n := served(t, `workflow_runs_finished_total{result="succeeded"}`) - finishedOK; n != 1 {
@@ -142,7 +150,7 @@ func TestLiveRuns(t *testing.T) {
 	if !look() {
 		t.Error("a queued run is not active")
 	}
-	if evs := got(4); len(evs) != 4 {
+	if evs := got(6); len(evs) != 6 {
 		t.Errorf("new run: %q", evs)
 	}
 	if n := served(t, `workflow_runs_started_total{trigger="manual"}`) - started; n != 1 {
@@ -160,7 +168,7 @@ func TestLiveRuns(t *testing.T) {
 	wd.details = map[string]string{"r2": skippedDetail("r2")}
 	wd.runs = runs(liveRunOf("r1", "succeeded"), liveRunOf("r2", "aborted"))
 	look()
-	if evs := got(6); len(evs) != 6 {
+	if evs := got(9); len(evs) != 9 {
 		t.Errorf("skipped: %q", evs)
 	}
 	if skipped, _ := wd.s.skips.get(runID("create-service", "r2")); !skipped {
@@ -176,7 +184,7 @@ func TestLiveRuns(t *testing.T) {
 	// r2 deleted: told of with what is known of it, its DAG.
 	wd.runs = runs(liveRunOf("r1", "succeeded"))
 	look()
-	if evs := got(8); len(evs) != 8 {
+	if evs := got(12); len(evs) != 12 {
 		t.Errorf("deleted: %q", evs)
 	}
 	// Dagu away: an error, nothing told, and what was known kept.
@@ -186,13 +194,14 @@ func TestLiveRuns(t *testing.T) {
 	}
 	wd.runs = runs(liveRunOf("r1", "succeeded"))
 	look()
-	if evs := got(9); len(evs) != 8 {
-		t.Errorf("told after Dagu came back with nothing new: %q", evs[8:])
+	if evs := got(13); len(evs) != 12 {
+		t.Errorf("told after Dagu came back with nothing new: %q", evs[12:])
 	}
 }
 
 // TestLiveRunNobody: a run nobody is likely to watch, such as one Dagu's
-// schedule started of a Workflow without an owner, is published to nobody.
+// schedule started of a Workflow without an owner, is published to no
+// browser; plugins still hear workflow.v1's own event, for its Workflow.
 func TestLiveRunNobody(t *testing.T) {
 	wd := newWorld(t)
 	wd.workflows = `{"items": [{"kind": "Workflow", "metadata": {"name": "new-service", "namespace": "default"},
@@ -202,7 +211,8 @@ func TestLiveRunNobody(t *testing.T) {
 	wd.s.lookAtRuns(context.Background())
 	wd.runs = runs(scheduled(run("create-service", "r1", "failed", "", 0)))
 	wd.s.lookAtRuns(context.Background())
-	if evs := got(1); len(evs) != 0 {
+	want := []string{`workflow.run.changed.v1 workflow:default/new-service {"run":"create-service~r1","workflows":["workflow:default/new-service"]}`}
+	if evs := got(1); !slices.Equal(evs, want) {
 		t.Errorf("published %q", evs)
 	}
 }

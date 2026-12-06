@@ -8,6 +8,7 @@ Tells the [deployments](../deployments/README.md) plugin what was deployed where
 - A Workflow opts in with `spec.deployment`, naming the form fields that hold the version, the revision and the environment.
 - A run that deploys a component to an environment is the deployment of the component's instance there.
 - A run counts only for an entity its Workflow may be started for, so a run cannot pass itself off as another service's deployment.
+- A new deployment shows in about a second: answers are dropped when a run or entity they were made of changes.
 - Who may see deployments is its own permission, `deployment.history.read`: seeing them needs neither the runs' logs nor their other parameters.
 
 ## Quick start
@@ -46,13 +47,15 @@ A person sees an entity's deployments when they may read the entity and hold `de
 
 The engines are read as the service account `serviceAccount` binds to the plugin, not as the person, so a person who may see deployments need not read every run. Give the account (a ServiceAccount catalog entity) `workflow.run.read` and `catalog.entity.read` on the entities whose deployments are shown. Without a bound account the plugin answers 503, and its status says why.
 
-An answer is kept for `cacheTTL` and given to everyone who may see it; a new deployment shows within that time. An answer with warnings, when an engine could not be read, is not kept.
+## Keeping answers
+
+An answer is kept and given to everyone who may see it, until something it was made of changes: the plugin hears every engine's `workflow.run.changed.v1` (workflow.v1's own event) and the catalog's entity changes through core's event hub, and drops the answers made of that run's Workflows or entity, or of that entity; a Workflow changing drops them all. A new deployment shows in about a second. `cacheTTL` bounds how long one is kept all the same, a resync for a change it missed; while the plugin cannot hear changes, such as while core restarts, it keeps none longer than 15s, and its status says so (`Watching`). An answer with warnings, when an engine could not be read, is not kept. Each drop is told to the tabs that showed the answer, the entity's and, for an instance, its component's grid, as deployment-source.v1's `deployment-source.deployment.changed.v1` to the entity's owners and, for a run, to whoever started it and its Workflows' owners (as the engine's own event), so an open Deployments tab shows the change without a reload.
 
 ## Configuration
 
 | Key | Default | Description |
 |---|---|---|
-| `cacheTTL` | `15s` | How long an answer about an entity is kept, for everyone who may see it, as a Go duration such as `30s`, at most `10m`. `0s` keeps none |
+| `cacheTTL` | `5m` | How long an answer about an entity is kept at most, for everyone who may see it, as a Go duration such as `10m`, at most `1h`; a change to a run or entity it was made of drops it sooner (see [Keeping answers](#keeping-answers)). While changes cannot be heard, at most `15s`. `0s` keeps none |
 
 ## Development
 

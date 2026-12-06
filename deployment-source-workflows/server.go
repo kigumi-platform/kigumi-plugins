@@ -16,11 +16,13 @@ import (
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/authz"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/events"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/health"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/logs"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/metrics"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/route"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/serviceaccount"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/workflowruns"
 )
 
 // defaultPluginName is the plugin's name unless core configures another
@@ -33,8 +35,8 @@ const (
 	capability     = "deployment-source.v1"
 	engineCap      = "workflow.v1"
 	permHistory    = "deployment.history.read"
-	defaultTTL     = 15 * time.Second
-	maxTTL         = 10 * time.Minute
+	defaultTTL     = 5 * time.Minute
+	maxTTL         = time.Hour
 	catalogTimeout = 5 * time.Second
 	engineTimeout  = 10 * time.Second
 	workflowsTTL   = time.Minute
@@ -63,12 +65,20 @@ type server struct {
 	// workflows are the catalog's Workflows whose runs are deployments.
 	workflows catalog.Cache[[]deployWorkflow]
 	answers   answerCache
-	now       func() time.Time
+	// runWatch and catalogWatch hear what drops answers (watch.go); nil
+	// until watch starts them.
+	runWatch     *events.Informer
+	catalogWatch *catalog.Watcher
+	// events publishes deployment-source.v1's own event; nil until watch.
+	events *events.Publisher
+	now    func() time.Time
 }
 
 func newServer(token string) *server {
 	s := &server{name: defaultPluginName, token: sha256.Sum256([]byte(token)), coreToken: token,
 		client: &http.Client{Timeout: engineTimeout, Transport: logs.Transport(nil)}, now: time.Now}
+	// Only its config gates traffic; the other conditions are for admins.
+	s.health.ReadyWhen(health.Configured)
 	s.workflows = catalog.Cache[[]deployWorkflow]{What: "deploy workflows", TTL: workflowsTTL, Fetch: s.fetchWorkflows, Now: func() time.Time { return s.now() }}
 	s.mux = http.NewServeMux()
 	s.mux.HandleFunc("GET /_kigumi/manifest", s.handleManifest)
@@ -143,7 +153,7 @@ func (s *server) applyConfig(raw []byte) error {
 	if in.CacheTTL != nil {
 		d, err := time.ParseDuration(*in.CacheTTL)
 		if err != nil || d < 0 || d > maxTTL {
-			return fmt.Errorf("invalid config: cacheTTL: a duration of 0s to %s, such as 15s", maxTTL)
+			return fmt.Errorf("invalid config: cacheTTL: a duration of 0s to %s, such as 5m", maxTTL)
 		}
 		st.ttl = d
 	}
@@ -202,6 +212,12 @@ func (s *server) manifest() map[string]any {
 		"provides":    []string{capability},
 		"requires":    []string{"catalog.v1"},
 		"optional":    []string{engineCap, "permission.v1"},
+		// What drops a kept answer: a run changed on any engine, an entity
+		// in the catalog.
+		"events": map[string]any{
+			"subscribes": []string{workflowruns.RunChanged, catalog.EntityChanged},
+			"provides":   []string{deploymentChanged}, // deployment-source.v1's own, for the tabs
+		},
 		"permissions": []map[string]string{
 			{"name": permHistory, "description": "See an entity's deployments: what is live and went before, with versions, who and when, from every deploy tool (deployment-source.v1); not the runs' logs or other parameters", "resource": "catalog-entity"},
 		},
@@ -209,7 +225,7 @@ func (s *server) manifest() map[string]any {
 			"type":                 "object",
 			"additionalProperties": false,
 			"properties": map[string]any{
-				"cacheTTL": map[string]any{"type": "string", "minLength": 1, "description": "How long an answer about an entity is kept, for everyone who may see it, as a Go duration; default 15s, 0s keeps none"},
+				"cacheTTL": map[string]any{"type": "string", "minLength": 1, "description": "How long an answer about an entity is kept at most, for everyone who may see it, as a Go duration; a run or entity it was made of changing drops it sooner. Default 5m; at most 15s while changes cannot be heard; 0s keeps none"},
 			},
 		},
 	}

@@ -458,6 +458,7 @@ func (s *server) manifest() map[string]any {
 		"requires":    []string{"catalog.v1"},
 		"events": map[string]any{
 			"subscribes": []string{catalog.EntityChanged},
+			"provides":   []string{workflowruns.RunChanged}, // workflow.v1's own, for plugins
 			"publishes": []map[string]any{
 				{"type": s.runChangedType(), "visibility": "browser",
 					"description": "A run of a Workflow was queued, started, waited, finished or was deleted; subject is the Workflow, or the entity the run was started for. Browsers ask for the runs again"},
