@@ -477,11 +477,6 @@ func (s *server) manifest() map[string]any {
 		"public":      []string{"/assets/"}, // the extension loader and frame script, loaded by sandboxed frames
 		"telemetry":   map[string]any{"metrics": map[string]any{"prefix": metrics.Prefix(defaultPluginName)}},
 		"events":      map[string]any{"publishes": []map[string]any{s.entityChangedType()}},
-		"permissions": []map[string]string{
-			{"name": permEntityRead, "description": "Read a catalog entity: in lists, searches, relations and its page", "resource": "catalog-entity"},
-			{"name": permEntityDiscover, "description": "Find a catalog entity without reading it: see in lists, on its page and in pickers that ask for it only that it exists, its title and its owner", "resource": "catalog-entity"},
-			{"name": permProblemsRead, "description": "Read the catalog's problems: entities that failed to load"},
-		},
 		"ui":  map[string]any{"entry": "/", "nav": map[string]any{"label": "Catalog", "icon": "list", "order": 10}},
 		"api": map[string]any{"openapi": "/openapi.yml"},
 		"configSchema": map[string]any{

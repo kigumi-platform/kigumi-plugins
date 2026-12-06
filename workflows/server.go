@@ -328,8 +328,8 @@ func (s *server) manifest() map[string]any {
 		"requires":    []string{"catalog.v1", "workflow.v1"},
 		"optional":    []string{"permission.v1", "entity-status.v1"},
 		"permissions": []map[string]string{
-			{"name": permFieldUse, "description": "Use a catalog entity for an entity field whose requires names this permission, with context workflow, field and target (see README)", "resource": "catalog-entity"},
-			{"name": permGateUse, "description": "Ask the run gate of a Workflow whether one of its runs may go on, as kigumi workflow gate does from the run's first step; the answer is workflow.run.start asked about the caller (see README)", "resource": "catalog-entity"},
+			{"name": s.permFieldUse(), "description": "Use a catalog entity for an entity field whose requires names this permission, with context workflow, field and target (see README)", "resource": "catalog-entity"},
+			{"name": s.permGateUse(), "description": "Ask the run gate of a Workflow whether one of its runs may go on, as kigumi workflow gate does from the run's first step; the answer is workflow.run.start asked about the caller (see README)", "resource": "catalog-entity"},
 		},
 		"public":    []string{"/assets/"}, // the tab, loaded by sandboxed frames
 		"telemetry": map[string]any{"metrics": map[string]any{"prefix": metrics.Prefix(defaultPluginName)}},

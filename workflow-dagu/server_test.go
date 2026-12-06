@@ -50,10 +50,10 @@ type world struct {
 	allow      bool
 	noPerm     bool
 	deny       string // a permission refused even when allow
-	// denyUse are the refs workflow.field.use is refused on; useBatches is
+	// denyUse are the refs workflows.field.use is refused on; useBatches is
 	// how many checks of it each call carried.
 	denyUse    []string
-	downUse    bool // permission.v1 cannot answer a check of workflow.field.use
+	downUse    bool // permission.v1 cannot answer a check of workflows.field.use
 	useBatches []int
 	denied     map[string]bool // more permissions refused even when allow
 	// denyRun refuses checks that carry a context; checks is every check
@@ -290,7 +290,7 @@ func newWorld(t *testing.T) *world {
 				_, hasContext := c["context"]
 				perm, _ := c["permission"].(string)
 				allow := wd.allow && perm != wd.deny && !wd.denied[perm] && !(wd.denyRun && hasContext)
-				if perm == "workflow.field.use" {
+				if perm == "workflows.field.use" {
 					use++
 					ref, _ := c["resource"].(map[string]any)["ref"].(string)
 					allow = allow && !slices.Contains(wd.denyUse, ref)
@@ -1207,11 +1207,11 @@ func TestStartEntityFields(t *testing.T) {
 	}
 }
 
-// useChecks are the workflow.field.use checks among checks.
+// useChecks are the workflows.field.use checks among checks.
 func useChecks(checks []map[string]any) []map[string]any {
 	var out []map[string]any
 	for _, c := range checks {
-		if c["permission"] == "workflow.field.use" {
+		if c["permission"] == "workflows.field.use" {
 			out = append(out, c)
 		}
 	}
@@ -1228,8 +1228,8 @@ func TestStartFieldRequires(t *testing.T) {
  {"name": "NAME", "type": "string", "required": true},
  {"name": "ENV", "type": "string"},
  {"name": "TO", "type": "string"}]}}`
-	const fields = `"fields": {"ENV": {"entity": {"kinds": ["environment"]}, "requires": "workflow.field.use"},
- "TO": {"entity": {"kinds": ["user"]}, "multiple": true, "requires": "workflow.field.use"}}, "engine":`
+	const fields = `"fields": {"ENV": {"entity": {"kinds": ["environment"]}, "requires": "workflows.field.use"},
+ "TO": {"entity": {"kinds": ["user"]}, "multiple": true, "requires": "workflows.field.use"}}, "engine":`
 	fresh := func() *world {
 		wd := newWorld(t)
 		wd.dag = fieldsDAG

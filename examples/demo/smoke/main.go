@@ -663,7 +663,7 @@ func runGate(alice, bob *user) {
 		Token string `json:"token"`
 	}
 	b := bob.postJSON(tokens, map[string]any{"name": "dagu gate", "expiresInDays": 1, "account": "serviceaccount:default/workflow-gate",
-		"scopes": []string{"workflows:read"}, "permissions": []string{"catalog.entity.read", "workflow.gate.use", "workflow.run.read", "workflow.run.start"}}, http.StatusCreated)
+		"scopes": []string{"workflows:read"}, "permissions": []string{"catalog.entity.read", "workflows.gate.use", "workflow.run.read", "workflow.run.start"}}, http.StatusCreated)
 	if b == nil || json.Unmarshal(b, &made) != nil || !strings.HasPrefix(made.Token, "kgm_") {
 		fail(bob, http.MethodPost, tokens, "no workflow-gate token made")
 		return
@@ -1312,7 +1312,7 @@ func browse(u *user, admin bool) {
 	u.get("/api/workflows/workflows/default/restart-service?entity=" + q("instance:default/receipts-dev"))
 	// An entity field's picker (picker.v1, as the browser reaches it): the
 	// catalog's Environments, which everyone may read (metadata.access). The
-	// field requires workflow.field.use, which admins hold on every one and
+	// field requires workflows.field.use, which admins hold on every one and
 	// developers on all but production, so bob is offered production
 	// disabled, and alice nothing disabled. The field picker's lookup says
 	// the same of a value the form kept. The target is the service the form
@@ -1976,7 +1976,7 @@ func startRun(u *user) {
 	u.postJSON(path, map[string]any{"id": runID(), "values": map[string]string{"SERVICE": "receipts-dev", "REASON": strings.Repeat("x", 101)}}, http.StatusUnprocessableEntity)
 	// An entity field takes only entities its selector selects.
 	u.postJSON(path, map[string]any{"id": runID(), "values": map[string]string{"SERVICE": "receipts-dev", "NOTIFY": "environment:kigumi-system/dev"}}, http.StatusUnprocessableEntity)
-	// ENVIRONMENT requires workflow.field.use, which developers hold on every
+	// ENVIRONMENT requires workflows.field.use, which developers hold on every
 	// Environment but production: bob is refused, for that field and with no
 	// reason, though he may read it. Development, below, is taken (it is what
 	// receipts-dev's prefill fills in).
@@ -2550,6 +2550,13 @@ func scrape() string {
 func metrics(anon *user) {
 	anon.get("/_kigumi/metrics", http.StatusNotFound)
 	text := scrape()
+	// Every permission a plugin checked, through the whole run, is declared:
+	// core denies and counts any other.
+	for _, line := range strings.Split(text, "\n") {
+		if strings.HasPrefix(line, "kigumi_permission_undeclared_total{") {
+			failed("metrics: a plugin checked an undeclared permission: " + line)
+		}
+	}
 	for _, want := range []string{
 		`plugin="workflows",route="GET /workflows/{namespace}/{name}/gate"`,
 		`kigumi_cap_requests_total{caller="browser",capability="picker.v1",`,
@@ -2844,7 +2851,9 @@ func badges(u, guest *user) {
 			fail(u, http.MethodGet, "/_kigumi/nav", "Home's badge is "+home+", want notifications/unread")
 		}
 	}
-	var me struct{ Header []struct{ Plugin, ID, Badge string } }
+	var me struct {
+		Header []struct{ Plugin, ID, Badge string }
+	}
 	if u.getJSON("/_kigumi/me", &me) && !slices.ContainsFunc(me.Header, func(h struct{ Plugin, ID, Badge string }) bool {
 		return h.Plugin == "notifications" && h.Badge == "notifications/unread"
 	}) {

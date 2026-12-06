@@ -25,7 +25,7 @@ type gateWorld struct {
 	*world
 	suspend string            // new-service's spec.suspend, JSON; "" none
 	runs    map[string]string // the engine's runs by id, JSON
-	// rules answer workflow.gate.use and workflow.run.start: allowed, and
+	// rules answer workflows.gate.use and workflow.run.start: allowed, and
 	// the rule; a permission not there is default-deny.
 	rules map[string][2]string
 	// checks are the checks permission.v1 was asked, as "permission
@@ -37,7 +37,7 @@ type gateWorld struct {
 
 func newGateWorld(t *testing.T) *gateWorld {
 	gw := &gateWorld{world: newWorld(t), runs: map[string]string{},
-		rules: map[string][2]string{permGateUse: {"true", "rolebinding/bots"}, permRunStart: {"true", "rolebinding/bots"}}}
+		rules: map[string][2]string{"workflows.gate.use": {"true", "rolebinding/bots"}, permRunStart: {"true", "rolebinding/bots"}}}
 	gw.s.now = func() time.Time { return gateNow }
 	gw.hook = func(w http.ResponseWriter, r *http.Request) bool {
 		switch {
@@ -149,7 +149,7 @@ func TestGateSchedule(t *testing.T) {
 	json.Unmarshal([]byte(serviceEntity), &service)
 	full, _ := json.Marshal([]any{service})
 	if !slices.Equal(gw.checks, []string{
-		`workflow.gate.use null`,
+		`workflows.gate.use null`,
 		`workflow.run.start {"entities":` + string(full) + `,"labels":{"env":"prod"},"trigger":"schedule"}`,
 	}) {
 		t.Errorf("checks %q", gw.checks)
@@ -163,7 +163,7 @@ func TestGateSchedule(t *testing.T) {
 	code, ans = gw.ask(t, url.Values{"trigger": {"schedule"}})
 	want = map[string]any{"allowed": false, "reason": "Suspended", "trigger": "schedule", "until": "2026-11-23T18:00:00+09:00",
 		"message": "Suspended in the Workflow until 2026-11-23 09:00 UTC: payments migration, INC-1234"}
-	if code != 200 || !maps.Equal(ans, want) || !slices.Equal(gw.checks, []string{"workflow.gate.use null"}) {
+	if code != 200 || !maps.Equal(ans, want) || !slices.Equal(gw.checks, []string{"workflows.gate.use null"}) {
 		t.Errorf("suspended: %d %v %q", code, ans, gw.checks)
 	}
 	if c := admitted("A schedule run was skipped"); c.Status != "False" || c.Reason != "Suspended" {
@@ -201,7 +201,7 @@ func TestGateDenied(t *testing.T) {
 		ans["message"] != "workflow.run.start is denied by policy/change-freeze#0" {
 		t.Errorf("%d %v", code, ans)
 	}
-	delete(gw.rules, permGateUse)
+	delete(gw.rules, "workflows.gate.use")
 	if code, ans := gw.ask(t, url.Values{"trigger": {"schedule"}}); code != 403 || len(gw.checks) != 1 {
 		t.Errorf("may not ask: %d %v %q", code, ans, gw.checks)
 	}
@@ -226,7 +226,7 @@ func TestGateRun(t *testing.T) {
 
 	code, ans := gw.ask(t, url.Values{"run": {"create-service~r1"}})
 	if code != 200 || ans["allowed"] != true || ans["reason"] != "StartedInKigumi" || ans["message"] != "Started in kigumi by user:default/alice, who was checked then" ||
-		!slices.Equal(gw.checks, []string{"workflow.gate.use null"}) {
+		!slices.Equal(gw.checks, []string{"workflows.gate.use null"}) {
 		t.Errorf("kigumi's: %d %v %q", code, ans, gw.checks)
 	}
 	if c := admitted("Run create-service~r1, by manual, went on"); c.Reason != "StartedInKigumi" || c.Status != "True" {
@@ -240,7 +240,7 @@ func TestGateRun(t *testing.T) {
 	}
 	// Started in the engine, outside kigumi: asked about, as manual.
 	if _, ans := gw.ask(t, url.Values{"run": {"create-service~u1"}}); ans["reason"] != "Allowed" ||
-		!slices.Equal(gw.checks, []string{"workflow.gate.use null", `workflow.run.start {"labels":{},"trigger":"manual"}`}) {
+		!slices.Equal(gw.checks, []string{"workflows.gate.use null", `workflow.run.start {"labels":{},"trigger":"manual"}`}) {
 		t.Errorf("outside: %v %q", ans, gw.checks)
 	}
 	// A trigger the engine does not say is other.

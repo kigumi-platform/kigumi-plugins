@@ -46,7 +46,7 @@ type world struct {
 	// targetedDef, when set, is the targeted Workflow instead of targetedEntity.
 	targetedDef string
 	queryCode   int
-	// permission.v1: denyUse are the refs workflow.field.use is refused on,
+	// permission.v1: denyUse are the refs workflows.field.use is refused on,
 	// permDown has it fail, and permitted is every batch of checks it was
 	// asked, as it was sent.
 	denyUse   []string
@@ -124,7 +124,7 @@ func newWorld(t *testing.T) *world {
 			results := make([]map[string]bool, len(in.Checks))
 			for i, c := range in.Checks {
 				ref, _ := c["resource"].(map[string]any)["ref"].(string)
-				results[i] = map[string]bool{"allow": c["permission"] == "workflow.field.use" && !slices.Contains(wd.denyUse, ref)}
+				results[i] = map[string]bool{"allow": c["permission"] == "workflows.field.use" && !slices.Contains(wd.denyUse, ref)}
 			}
 			json.NewEncoder(w).Encode(map[string]any{"results": results})
 		case r.URL.Path == "/_kigumi/cap/workflow.v1@workflow-dagu/workflows/ops/restart":

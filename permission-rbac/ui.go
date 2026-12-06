@@ -194,7 +194,7 @@ func (s *server) authorizePolicyRead(r *http.Request) (Identity, snapshot, *runn
 	if snap.set == nil {
 		return id, snapshot{}, nil, errNotReady
 	}
-	if !snap.set.Decide(id, Check{Permission: policyReadPerm}, run.cfg.AllowedGrantPermissions).Allow {
+	if !snap.set.Decide(id, Check{Permission: s.policyReadPerm(), GrantedBy: s.grantedBy(s.policyReadPerm())}, run.cfg.AllowedGrantPermissions).Allow {
 		return id, snapshot{}, nil, errForbidden
 	}
 	return id, snap, run, nil

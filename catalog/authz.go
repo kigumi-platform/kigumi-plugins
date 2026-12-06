@@ -12,14 +12,16 @@ import (
 	"time"
 
 	catalogspec "kigumi.sadman.xyz/kigumi/spec/catalog"
+
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/permissions"
 )
 
 const (
-	permEntityRead = "catalog.entity.read"
+	permEntityRead = permissions.CatalogEntityRead
 	// permEntityDiscover lets someone who may not read an entity find it:
 	// see that it exists and who owns it, and nothing else.
-	permEntityDiscover = "catalog.entity.discover"
-	permProblemsRead   = "catalog.problems.read"
+	permEntityDiscover = permissions.CatalogEntityDiscover
+	permProblemsRead   = permissions.CatalogProblemsRead
 	typeEntity         = "catalog-entity"
 
 	authorizeChunk   = 1000 // most checks core accepts in one call

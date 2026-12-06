@@ -28,7 +28,7 @@ spec:
 # is an instance of. Started from an instance, the instance itself and its
 # Environment are filled in and locked; from the Workflows page, both are
 # chosen, and the change freeze sees it either way. ENVIRONMENT also
-# requires workflow.field.use on the Environment chosen: developers may use
+# requires workflows.field.use on the Environment chosen: developers may use
 # any but production (policies/workflows.yaml), so the form lists production
 # as one they cannot pick, and the engine refuses it all the same.
 apiVersion: kigumi/v1
@@ -49,7 +49,7 @@ spec:
     ENVIRONMENT: "{spec.environment}"
   fields:
     SERVICE: {entity: {kinds: [instance], types: [service]}}   # an instance's type is its component's unless it says
-    ENVIRONMENT: {entity: {kinds: [environment]}, requires: workflow.field.use}
+    ENVIRONMENT: {entity: {kinds: [environment]}, requires: workflows.field.use}
     NOTIFY: {entity: {kinds: [user, group]}, multiple: true, maxItems: 5}
   labels:
     service: "{values.SERVICE|name}"   # the name, which finds the instance's runs (entityLabels)

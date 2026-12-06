@@ -194,7 +194,7 @@ paths:
         The run gate, which a run asks before any of its steps, such as from
         a Dagu DAG's precondition, with `kigumi workflow gate`. The caller,
         usually a service account whose token the run holds, needs
-        workflow.gate.use on the Workflow. With `run`, the run is read from
+        workflows.gate.use on the Workflow. With `run`, the run is read from
         the Workflow's engine as the caller (workflow.run.read): one started
         in kigumi was checked as its person then and goes on
         (StartedInKigumi); otherwise its trigger and labels are the engine's.

@@ -15,6 +15,7 @@ import (
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/authz"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/permissions"
 )
 
 // The run gate: the first thing a run does, before any of its steps, such
@@ -28,14 +29,17 @@ import (
 // goes on.
 //
 // The gate is asked as an account the run holds a token of, a service
-// account, which needs workflow.gate.use on the Workflow; the policy is
+// account, which needs workflows.gate.use on the Workflow; the policy is
 // asked about that account, with the run's trigger, labels and entities as
 // context. Every answer is logged, and the last one is the Workflow's
 // Admitted condition.
 
+// permGateUse is the permission to ask a Workflow's run gate, named for
+// the plugin.
+func (s *server) permGateUse() string { return s.name + ".gate.use" }
+
 const (
-	permGateUse  = "workflow.gate.use"
-	permRunStart = "workflow.run.start"
+	permRunStart = permissions.WorkflowRunStart
 
 	maxGateEntities = 20
 	maxGateLabels   = 50
@@ -153,7 +157,7 @@ func (s *server) handleGate(w http.ResponseWriter, r *http.Request, identity, ns
 		return
 	}
 	res := &authz.Resource{Type: "catalog-entity", Ref: ref, Attributes: wf.Full}
-	may, err := s.authz.Allowed(ctx, identity, authz.Check{Permission: permGateUse, Resource: res})
+	may, err := s.authz.Allowed(ctx, identity, authz.Check{Permission: s.permGateUse(), Resource: res})
 	switch {
 	case err != nil:
 		slog.WarnContext(ctx, "permission check failed", "err", err)
@@ -161,7 +165,7 @@ func (s *server) handleGate(w http.ResponseWriter, r *http.Request, identity, ns
 		writeError(w, http.StatusServiceUnavailable, "permission_unavailable", "permissions cannot be checked")
 		return
 	case !may:
-		writeError(w, http.StatusForbidden, "forbidden", "you may not ask the gate of this workflow: it needs "+permGateUse)
+		writeError(w, http.StatusForbidden, "forbidden", "you may not ask the gate of this workflow: it needs "+s.permGateUse())
 		return
 	}
 

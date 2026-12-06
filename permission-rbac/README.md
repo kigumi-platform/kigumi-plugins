@@ -12,7 +12,7 @@ Access control for [kigumi](https://kigumi.sadman.xyz/kigumi): roles, role bindi
 - **Owner-granted access:** entities can share access themselves, within limits you set.
 - **Fails closed:** a broken policy file never opens anything. The last good set stays in force.
 - **In force or not, on each entity's page:** each Role, RoleBinding and Policy entity shows its `Ready` condition (`entity-status.v1`): `InForce`, `Invalid` with its own problem, or `Held` when another document's problem keeps the whole change out, as the plugin loads all documents or none.
-- **Policy page** at `/permissions`: roles, bindings, rules, problems, and every permission plugins declare.
+- **Policy page** at `/permissions`: roles, bindings, rules, problems, and every permission core, the contracts and plugins declare.
 - Changes apply within seconds, no restart.
 
 ## Quick start
@@ -119,6 +119,10 @@ kigumi catalog validate --strict --extra-kind-schemas permission-rbac/schemas po
 ```
 
 `kigumi catalog schema --extra-kind-schemas permission-rbac/schemas > catalog.schema.json` gives editors the same rules, with descriptions on hover. The schemas cannot check all the plugin does: a CEL `when` that does not compile, or a binding to a role that does not exist, shows only when the plugin loads the files.
+
+A permission no one declares (core, a contract or a plugin's manifest; the policy page lists them) grants nothing, since core denies every check of it. So the plugin validates its `Role` and `Policy` entities (`entity-validator.v1`): `kigumi catalog validate --server` fails on a proposed one that names an undeclared permission, a typo such as `catalog.entity.raed`, and the catalog shows a warning on a loaded one, which may name a permission of a plugin that has not started yet. Patterns with `*` are not checked. Policy files show the same as warnings on the policy page.
+
+A role that grants a permission grants what it implies too (`implies` in its declaration, such as `notifications.admin.silences.manage` implying `.read`), as core lists them. A deny names the permission itself: denying `manage` leaves `read` to the role.
 
 ## Configuration
 

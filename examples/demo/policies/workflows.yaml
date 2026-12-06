@@ -3,7 +3,7 @@
 # .read), and stop, retry and run them again. Only admins, who have
 # everything from the starter set, may delete runs. Developers may also use
 # any Environment but a production one for a Workflow's entity field that
-# requires workflow.field.use (restart-service's ENVIRONMENT): its form lists
+# requires workflows.field.use (restart-service's ENVIRONMENT): its form lists
 # production, disabled, and the engine refuses it when the run starts and when
 # it is retried. Admins may use them all.
 apiVersion: rbac.kigumi/v1
@@ -26,6 +26,6 @@ spec:
   rules:
     - effect: allow
       subjects: [group:default/dev]
-      permissions: [workflow.field.use]
+      permissions: [workflows.field.use]
       resources: {types: [catalog-entity], kinds: [environment]}
       when: tier(resource) != "production"

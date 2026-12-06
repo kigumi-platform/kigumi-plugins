@@ -29,9 +29,9 @@ const (
 )
 
 // contracts checks every response the tests get against the plugin protocol,
-// the permission.v1 contract and the plugin's own API document.
+// the permission.v1 and entity-validator.v1 contracts and the plugin's own API document.
 var contracts = plugintest.New(testToken).
-	Provides("permission.v1").
+	Provides("permission.v1", "entity-validator.v1").
 	API("/permissions", openapiDoc, "/openapi.yml").
 	Config("README.md")
 
@@ -243,7 +243,7 @@ spec: {permissions: ["*"]}
 apiVersion: rbac.kigumi/v1
 kind: Role
 metadata: {name: policy-reader, description: "reads policies"}
-spec: {permissions: [permission.policy.read]}
+spec: {permissions: [permission-rbac.policy.read]}
 ---
 apiVersion: rbac.kigumi/v1
 kind: RoleBinding

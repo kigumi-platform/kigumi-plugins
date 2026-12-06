@@ -90,7 +90,7 @@ spec:
 | `entity` | The entities it takes: an entity selector with `kinds`. Required. |
 | `multiple` | Several entities, comma-separated. |
 | `maxItems` | How many a multiple field takes, 1 to 50, 10 when left out. |
-| `requires` | A permission the user must hold on each entity they pick, such as `workflow.field.use`; see [Only what the user may use](#only-what-the-user-may-use). |
+| `requires` | A permission the user must hold on each entity they pick, such as `workflows.field.use`; see [Only what the user may use](#only-what-the-user-may-use). |
 | `discover` | Also entities the user may only find, not read; see [Entities the user may only find](#entities-the-user-may-only-find). Not with `requires`. |
 
 ### The picker
@@ -146,7 +146,7 @@ must pass it, checked as them with the entity as the resource (type
 `catalog-entity`, its ref, the entity in full) and the context `workflow`,
 the Workflow in full, `field`, the field's name, and `target`, the entity the
 run is for in full, left out when there is none. The plugin declares
-`workflow.field.use` for it, and a [policy](../permission-rbac/docs/policies.md)
+`workflows.field.use` for it, and a [policy](../permission-rbac/docs/policies.md)
 decides; this demo lets developers use every Environment but a production one:
 
 ```yaml
@@ -154,7 +154,7 @@ spec:
   fields:
     ENVIRONMENT:
       entity: {kinds: [environment]}
-      requires: workflow.field.use
+      requires: workflows.field.use
 ```
 
 The `field` picker asks `permission.v1` once for each page of rows, as the
@@ -311,7 +311,7 @@ preconditions:
 
 The step needs `KIGUMI_SERVER` and the token of an account in `KIGUMI_API_TOKEN`, or in a file `KIGUMI_API_TOKEN_FILE` names, such as a mounted secret. In order, the gate:
 
-1. Reads the Workflow as the caller, usually a [service account](../auth-token/README.md), which needs `workflow.gate.use` on it (403 otherwise).
+1. Reads the Workflow as the caller, usually a [service account](../auth-token/README.md), which needs `workflows.gate.use` on it (403 otherwise).
 2. With `run`, the run's workflow.v1 id, reads the run from the engine as the caller (`workflow.run.read`): one started in kigumi was checked as its person then, and goes on (`StartedInKigumi`). Otherwise its trigger and labels are the engine's. Without `run`, `trigger` (`schedule`, `api`, `manual`, `retry`, `rerun`, `other`) and `label=key=value` say them, for an engine that cannot tell of its runs.
 3. Skips a run its schedule started while the Workflow's [`spec.suspend`](../../kigumi/docs/catalog-entities.md) holds: `enabled`, and `until` not passed (`Suspended`). Like a Kubernetes CronJob's suspend, people may still start it.
 4. Asks `workflow.run.start` about the caller, with `context.trigger`, `context.labels` and `context.entities` (each `entity=<ref>`, in full, read as the caller first): `Allowed` or `Denied`, with the deciding rule, such as `policy/change-freeze#0`. The engine asks the same permission about a person starting a run with `context.trigger` `manual` (`retry`, `rerun` for those), so one policy holds back both. permission.v1 not answering is 503, which `--on-error` decides on.
@@ -328,7 +328,7 @@ spec:
   rules:
     - effect: allow
       subjects: [serviceaccount:default/workflow-gate]
-      permissions: [catalog.entity.read, workflow.gate.use, workflow.run.read]
+      permissions: [catalog.entity.read, workflows.gate.use, workflow.run.read]
       resources: {types: [catalog-entity], kinds: [workflow]}
     - effect: allow            # it starts only what its schedule starts
       subjects: [serviceaccount:default/workflow-gate]

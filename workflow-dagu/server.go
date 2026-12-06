@@ -481,14 +481,6 @@ func (s *server) manifest() map[string]any {
 		},
 		"optional":      []string{"permission.v1", extensionCapability, "notify.v1", "entity-status.v1"},
 		"notifications": topics,
-		"permissions": []map[string]string{
-			{"name": permRunStart, "description": "Start a run of a catalog Workflow. A run starting is checked again with context labels, target, fields and entities (see README)", "resource": "catalog-entity"},
-			{"name": permTriggerManage, "description": "Pause and resume the schedule of a catalog Workflow's DAG", "resource": "catalog-entity"},
-			{"name": workflowruns.PermRunRead, "description": "See the Dagu runs of a catalog entity", "resource": "catalog-entity"},
-			{"name": workflowruns.PermLogRead, "description": "Read the logs of a Dagu run of a catalog entity", "resource": "catalog-entity"},
-			{"name": workflowruns.PermRunStop, "description": "Stop a running Dagu run of a catalog entity, or cancel a queued one; checked with the run's context (see README)", "resource": "catalog-entity"},
-			{"name": workflowruns.PermRunDelete, "description": "Delete a finished Dagu run of a catalog entity; checked with the run's context (see README)", "resource": "catalog-entity"},
-		},
 		"configSchema": map[string]any{
 			"type":                 "object",
 			"additionalProperties": false,

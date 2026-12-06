@@ -22,7 +22,7 @@ spec:
   rules:
     - effect: allow
       subjects: [serviceaccount:default/workflow-gate]
-      permissions: [catalog.entity.read, workflow.gate.use, workflow.run.read]
+      permissions: [catalog.entity.read, workflows.gate.use, workflow.run.read]
       resources: {types: [catalog-entity], kinds: [workflow]}
     - effect: allow
       subjects: [serviceaccount:default/workflow-gate]

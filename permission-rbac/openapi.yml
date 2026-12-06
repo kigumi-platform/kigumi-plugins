@@ -13,7 +13,7 @@ paths:
       summary: Loaded policies
       description: >
         The roles, role bindings and policies in effect, with the problems found
-        while loading them. Requires permission.policy.read.
+        while loading them. Requires permission-rbac.policy.read.
       responses:
         "200":
           description: The policies.
@@ -113,20 +113,22 @@ components:
                   message: { type: string }
         loadedAt: { type: string, format: date-time }
         declared:
-          description: The permissions the plugins declare, with the roles and policy rules naming them.
+          description: The permissions core, the contracts and the plugins declare, with the roles and policy rules naming them.
           type: array
           items:
             type: object
-            required: [name, description, plugin, roles, rules]
+            required: [name, description, roles, rules]
             properties:
               name: { type: string }
               description: { type: string }
               resource: { type: string }
-              plugin: { type: string, description: The declaring plugin; kigumi for core. }
+              implies: { type: array, items: { type: string }, description: What holding it grants too. }
+              plugin: { type: string, description: The declaring plugin; kigumi for core; absent for a contract's. }
+              capability: { type: string, description: "The capability whose contract declares it, such as workflow.v1; absent for a plugin's." }
               roles: { type: array, items: { type: string } }
               rules: { type: array, items: { type: string }, description: 'As "policy #index (effect)".' }
         warnings:
-          description: Permission names in roles and rules that no plugin declares.
+          description: Permission names in roles and rules that no one declares.
           type: array
           items:
             allOf:

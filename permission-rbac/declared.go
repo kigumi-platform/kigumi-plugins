@@ -16,13 +16,15 @@ import (
 
 const declaredPath = "/_kigumi/permissions"
 
-// Declared is a permission a plugin declares in its manifest, as core lists
-// them at /_kigumi/permissions.
+// Declared is a permission core lists at /_kigumi/permissions: core's, a
+// contract's (Capability) or a plugin's own (Plugin).
 type Declared struct {
-	Name        string `json:"name"`
-	Description string `json:"description"`
-	Resource    string `json:"resource,omitempty"`
-	Plugin      string `json:"plugin"`
+	Name        string   `json:"name"`
+	Description string   `json:"description"`
+	Resource    string   `json:"resource,omitempty"`
+	Implies     []string `json:"implies,omitempty"`
+	Plugin      string   `json:"plugin,omitempty"`
+	Capability  string   `json:"capability,omitempty"`
 }
 
 // declaredCache keeps core's list and its ETag, so a page view costs core a
@@ -33,8 +35,8 @@ type declaredCache struct {
 	items []Declared
 }
 
-// declared fetches the permissions the plugins declare. The list is for
-// display and warnings only: decisions never depend on it.
+// declared fetches the permissions core lists. Decisions use only what
+// they imply (granting); the rest is for display and warnings.
 func (s *server) declared(ctx context.Context) ([]Declared, error) {
 	if s.core == nil {
 		return nil, fmt.Errorf("core's address is not known")
@@ -115,8 +117,7 @@ func addDeclared(v *PoliciesView, ps *PolicySet, decl []Declared) {
 		if strings.Contains(name, "*") || known[name] {
 			return
 		}
-		v.Warnings = append(v.Warnings, Problem{Source: src, Line: line, Message: fmt.Sprintf(
-			"%q is not declared by any plugin: a typo, or its plugin has not started yet", name)})
+		v.Warnings = append(v.Warnings, Problem{Source: src, Line: line, Message: undeclaredMessage([]string{name})})
 	}
 	for _, r := range ps.Roles {
 		for _, p := range r.Permissions {

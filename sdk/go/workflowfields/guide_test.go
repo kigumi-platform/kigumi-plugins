@@ -99,7 +99,7 @@ func TestGuideRequires(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(fields) != 2 || fields["ENVIRONMENT"].Requires != "workflow.field.use" || fields["NOTIFY"].Requires != "" {
+	if len(fields) != 2 || fields["ENVIRONMENT"].Requires != "workflows.field.use" || fields["NOTIFY"].Requires != "" {
 		t.Errorf("the fields are %+v", fields)
 	}
 }

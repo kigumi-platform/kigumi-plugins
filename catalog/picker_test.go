@@ -428,13 +428,13 @@ func TestPickerRequires(t *testing.T) {
 	s, f := authzServer(t, pickerFixture, "")
 	var asked []map[string]any
 	f.deny = func(c map[string]any) bool {
-		if c["permission"] != "workflow.field.use" {
+		if c["permission"] != "workflows.field.use" {
 			return false
 		}
 		asked = append(asked, c)
 		return refOf(c) == "group:default/team-b"
 	}
-	code, items := suggest(t, s, "?kind=Group&requires=workflow.field.use&limit=50")
+	code, items := suggest(t, s, "?kind=Group&requires=workflows.field.use&limit=50")
 	if code != 200 || len(items) != 3 {
 		t.Fatalf("%d %v", code, items)
 	}
@@ -462,7 +462,7 @@ func TestPickerRequires(t *testing.T) {
 	}
 
 	// Lookup says the same of a value that is kept.
-	rec := userCall(s, "/_kigumi/cap/picker.v1/pickers/entity/values?requires=workflow.field.use&value=group:default/team-a&value=group:default/team-b&value=group:default/nobody")
+	rec := userCall(s, "/_kigumi/cap/picker.v1/pickers/entity/values?requires=workflows.field.use&value=group:default/team-a&value=group:default/team-b&value=group:default/nobody")
 	var found []map[string]any
 	var answer struct{ Items []map[string]any }
 	json.Unmarshal(rec.Body.Bytes(), &answer)
@@ -478,25 +478,25 @@ func TestPickerRequires(t *testing.T) {
 	f.mu.Lock()
 	f.perms = nil
 	f.mu.Unlock()
-	if _, items := suggest(t, s, "?kind=Group&limit=50"); items[1]["disabled"] != nil || slices.Contains(f.perms, "workflow.field.use") {
+	if _, items := suggest(t, s, "?kind=Group&limit=50"); items[1]["disabled"] != nil || slices.Contains(f.perms, "workflows.field.use") {
 		t.Errorf("no requires: %v %v", items, f.perms)
 	}
 
 	// A check of the permission that cannot be answered disables every row,
 	// and the picker still answers, in suggest and in lookup.
-	f.failIf = func(c map[string]any) bool { return c["permission"] == "workflow.field.use" }
-	code, items = suggest(t, s, "?kind=Group&limit=50&requires=workflow.field.use")
+	f.failIf = func(c map[string]any) bool { return c["permission"] == "workflows.field.use" }
+	code, items = suggest(t, s, "?kind=Group&limit=50&requires=workflows.field.use")
 	if code != 200 || len(items) != 3 || items[0]["disabled"] != picker.PermissionsUnavailable || items[2]["disabled"] != picker.PermissionsUnavailable {
 		t.Errorf("permissions down: %d %v", code, items)
 	}
-	rec = userCall(s, "/_kigumi/cap/picker.v1/pickers/entity/values?requires=workflow.field.use&value=group:default/team-a&value=group:default/nobody")
+	rec = userCall(s, "/_kigumi/cap/picker.v1/pickers/entity/values?requires=workflows.field.use&value=group:default/team-a&value=group:default/nobody")
 	if rec.Code != 200 || !strings.Contains(rec.Body.String(), picker.PermissionsUnavailable) || !strings.Contains(rec.Body.String(), `"missing":true`) {
 		t.Errorf("lookup, permissions down: %d %s", rec.Code, rec.Body)
 	}
 	f.failIf = nil
 
 	// requires is one permission name, in suggest and in lookup.
-	for _, bad := range []string{"requires=Use", "requires=use", "requires=workflow.field.use&requires=a.b.c", "requires="} {
+	for _, bad := range []string{"requires=Use", "requires=use", "requires=workflows.field.use&requires=a.b.c", "requires="} {
 		if rec := userCall(s, "/_kigumi/cap/picker.v1/pickers/entity?"+bad); rec.Code != 400 || !strings.Contains(rec.Body.String(), "bad_param") {
 			t.Errorf("%s: %d %s", bad, rec.Code, rec.Body)
 		}

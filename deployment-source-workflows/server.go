@@ -20,6 +20,7 @@ import (
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/health"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/logs"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/metrics"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/permissions"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/route"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/serviceaccount"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/workflowruns"
@@ -34,7 +35,7 @@ const (
 	maxBodyBytes   = 1 << 20
 	capability     = "deployment-source.v1"
 	engineCap      = "workflow.v1"
-	permHistory    = "deployment.history.read"
+	permHistory    = permissions.DeploymentSourceHistoryRead
 	defaultTTL     = 5 * time.Minute
 	maxTTL         = time.Hour
 	catalogTimeout = 5 * time.Second
@@ -217,9 +218,6 @@ func (s *server) manifest() map[string]any {
 		"events": map[string]any{
 			"subscribes": []string{workflowruns.RunChanged, catalog.EntityChanged},
 			"provides":   []string{deploymentChanged}, // deployment-source.v1's own, for the tabs
-		},
-		"permissions": []map[string]string{
-			{"name": permHistory, "description": "See an entity's deployments: what is live and went before, with versions, who and when, from every deploy tool (deployment-source.v1); not the runs' logs or other parameters", "resource": "catalog-entity"},
 		},
 		"configSchema": map[string]any{
 			"type":                 "object",

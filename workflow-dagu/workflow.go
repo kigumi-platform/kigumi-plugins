@@ -21,12 +21,13 @@ import (
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/authz"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/entitymatch"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/permissions"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/workflowruns"
 )
 
 const (
 	permRunStart      = workflowruns.PermRunStart
-	permTriggerManage = "workflow.trigger.manage"
+	permTriggerManage = permissions.WorkflowTriggerManage
 
 	extensionCapability = "catalog-entity-ui.v1"
 	// runsPlugin shows a run on the catalog page, when it is installed, in

@@ -190,7 +190,7 @@ A Workflow whose `spec.fields`, `spec.targets` or `spec.prefill` the form cannot
 
 ## Only what the user may use
 
-A selector says which entities a field takes; it cannot say which of them this user may use. Reading is not using: everyone may read the Environments, and developers may still not restart a service in production. A field's `requires` names a permission the user must hold on each entity they pick, checked as them with the entity as the resource (its ref, in full) and the context `workflow`, the Workflow in full, `field`, the field's name, and `target`, the entity the run is for in full, left out when there is none. A policy decides, such as permission-rbac's; the permission is `workflow.field.use`, declared by the workflows plugin.
+A selector says which entities a field takes; it cannot say which of them this user may use. Reading is not using: everyone may read the Environments, and developers may still not restart a service in production. A field's `requires` names a permission the user must hold on each entity they pick, checked as them with the entity as the resource (its ref, in full) and the context `workflow`, the Workflow in full, `field`, the field's name, and `target`, the entity the run is for in full, left out when there is none. A policy decides, such as permission-rbac's; the permission is `workflows.field.use`, declared by the workflows plugin.
 
 <!-- test: sdk/go/workflowfields requires -->
 ```yaml
@@ -205,7 +205,7 @@ spec:
   fields:
     ENVIRONMENT:                     # any environment the user may read, but only those they may use
       entity: {kinds: [environment]}
-      requires: workflow.field.use
+      requires: workflows.field.use
     NOTIFY:                          # no requires: whatever they may read
       entity: {kinds: [user, group]}
       multiple: true
@@ -217,7 +217,7 @@ The catalog's `entity` picker takes the same idea for any field, as the paramete
 
 <!-- test: ui-shell -->
 ```html
-<kigumi-picker source="catalog/entity" kind="environment" tier="development,staging" requires="workflow.field.use">
+<kigumi-picker source="catalog/entity" kind="environment" tier="development,staging" requires="workflows.field.use">
   <input name="environment">
 </kigumi-picker>
 ```

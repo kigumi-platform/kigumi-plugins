@@ -487,7 +487,7 @@ func TestAreas(t *testing.T) {
 	s := &server{name: "notifications"}
 	var names []string
 	for _, p := range s.permissionList() {
-		names = append(names, p["name"])
+		names = append(names, p["name"].(string))
 	}
 	for _, want := range append(s.adminPermissions(), "notifications.groups.manage", "notifications.admin.silences.manage") {
 		if !slices.Contains(names, want) {

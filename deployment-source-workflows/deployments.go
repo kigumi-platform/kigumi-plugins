@@ -106,7 +106,7 @@ var statuses = map[string]string{
 }
 
 // handleDeployments answers listDeployments: who asks may read the entity
-// and hold deployment.history.read on it; the engines are read as the
+// and hold deployment-source.history.read on it; the engines are read as the
 // bound service account, and only what a deployment is goes back.
 func (s *server) handleDeployments(w http.ResponseWriter, r *http.Request) {
 	st := s.settings.Load()

@@ -164,7 +164,7 @@ type source struct {
 	Items      []deployment    `json:"items"`
 	NextCursor string          `json:"nextCursor,omitempty"`
 	Error      string          `json:"error,omitempty"`
-	// Forbidden is the user without deployment.history.read there.
+	// Forbidden is the user without deployment-source.history.read there.
 	Forbidden bool     `json:"forbidden,omitempty"`
 	Warnings  []string `json:"warnings,omitempty"`
 }

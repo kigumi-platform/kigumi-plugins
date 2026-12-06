@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
@@ -24,11 +25,14 @@ import (
 )
 
 const (
-	pluginVersion  = "0.1.0"
-	maxBodyBytes   = 1 << 20
-	maxChecks      = 1000
-	policyReadPerm = "permission.policy.read"
+	pluginVersion = "0.1.0"
+	maxBodyBytes  = 1 << 20
+	maxChecks     = 1000
 )
+
+// policyReadPerm is the permission to read the loaded policies, named for
+// the plugin.
+func (s *server) policyReadPerm() string { return s.name + ".policy.read" }
 
 // running is one applied configuration: its loader and the goroutine polling it.
 type running struct {
@@ -44,6 +48,9 @@ type server struct {
 	verifier *verifier
 	core     *coreClient // for the catalog source and declared permissions; nil = not available
 	decl     declaredCache
+	// granting is what the declared permissions imply, inverted (see
+	// granting.go); nil until core's list is first read.
+	granting atomic.Pointer[granting]
 	api      *http.ServeMux
 	// newTicker is replaceable so tests can drive polling without sleeping.
 	newTicker func(time.Duration) (<-chan time.Time, func())
@@ -79,6 +86,8 @@ func newServer(name, token, core string, client *http.Client) *server {
 	s.initMetrics()
 	s.api.HandleFunc("PUT /_kigumi/config", s.handleConfig)
 	s.api.HandleFunc("POST /_kigumi/cap/permission.v1/authorize", s.handleAuthorize)
+	s.api.HandleFunc("GET /_kigumi/cap/entity-validator.v1/kinds", s.handleValidatedKinds)
+	s.api.HandleFunc("POST /_kigumi/cap/entity-validator.v1/validate", s.handleValidate)
 	s.api.HandleFunc("/_kigumi/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "not_found", "no such endpoint")
 	})
@@ -264,12 +273,12 @@ func (s *server) manifest() map[string]any {
 		"name":        s.name,
 		"version":     pluginVersion,
 		"description": "Role-based permissions: roles, role bindings and allow/deny policies with CEL conditions",
-		"provides":    []string{"permission.v1"},
+		"provides":    []string{"permission.v1", "entity-validator.v1"},
 		"optional":    []string{"catalog.v1", "entity-status.v1"},
 		"events":      map[string]any{"subscribes": []string{catalog.EntityChanged}},
 		"mount":       fallbackPrefix,
 		"permissions": []map[string]string{
-			{"name": policyReadPerm, "description": "Read the loaded roles, role bindings and policies, in the UI and API"},
+			{"name": s.policyReadPerm(), "description": "Read the loaded roles, role bindings and policies, in the UI and API"},
 		},
 		"runtime": map[string]any{"localFs": true},
 		"ui":      map[string]any{"entry": "/", "nav": map[string]any{"label": "Permissions", "icon": "shield", "order": 90}},
@@ -394,7 +403,7 @@ func (s *server) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadRequest, "bad_request", "checks["+strconv.Itoa(i)+"]: invalid permission name")
 			return
 		}
-		checks[i].Permission, checks[i].Context = c.Permission, c.Context
+		checks[i].Permission, checks[i].Context, checks[i].GrantedBy = c.Permission, c.Context, s.grantedBy(c.Permission)
 		if c.Resource != nil {
 			if c.Resource.Type == "" || c.Resource.Ref == "" {
 				writeError(w, http.StatusBadRequest, "bad_request", "checks["+strconv.Itoa(i)+"]: resource needs type and ref")

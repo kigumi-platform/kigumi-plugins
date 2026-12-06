@@ -436,13 +436,14 @@ func (s *server) adminPermissions() []string {
 	return out
 }
 
-func (s *server) permissionList() []map[string]string {
-	out := []map[string]string{{"name": s.myGroupsPermission(),
+func (s *server) permissionList() []map[string]any {
+	out := []map[string]any{{"name": s.myGroupsPermission(),
 		"description": "Make silences for groups you are in and see what went to them; without a permission plugin every member may"}}
 	for _, a := range areas {
 		out = append(out,
-			map[string]string{"name": s.adminPermission(a.id, "read"), "description": a.read},
-			map[string]string{"name": s.adminPermission(a.id, "manage"), "description": a.manage + "; includes read"})
+			map[string]any{"name": s.adminPermission(a.id, "read"), "description": a.read},
+			map[string]any{"name": s.adminPermission(a.id, "manage"), "description": a.manage + "; includes read",
+				"implies": []string{s.adminPermission(a.id, "read")}})
 	}
 	return out
 }

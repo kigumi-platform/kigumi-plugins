@@ -347,7 +347,7 @@ func TestFieldPickerLookup(t *testing.T) {
 // row they may not use is listed with disabled, one they may is not.
 func TestFieldPickerRequires(t *testing.T) {
 	wd := pickerWorld(t)
-	wd.fields = `{"ENV": {"entity": {"kinds": ["environment"]}, "requires": "workflow.field.use"}, "TEAM": {"entity": {"kinds": ["group"]}}}`
+	wd.fields = `{"ENV": {"entity": {"kinds": ["environment"]}, "requires": "workflows.field.use"}, "TEAM": {"entity": {"kinds": ["group"]}}}`
 	wd.entities["environment/default/dev"] = `{"apiVersion": "kigumi/v1", "kind": "Environment", "metadata": {"name": "dev"}, "spec": {"tier": "development"}}`
 	wd.denyUse = []string{"environment:default/prod"}
 	wd.queryAns = `{"items": [` + wd.entities["environment/default/prod"] + `, ` + wd.entities["environment/default/dev"] + `], "complete": true}`
@@ -442,8 +442,8 @@ func TestManifestDeclaresFieldUse(t *testing.T) {
 		Permissions []struct{ Name, Description, Resource string }
 	}
 	json.Unmarshal(newWorld(t).call("GET", "/_kigumi/manifest", "", "").Body.Bytes(), &m)
-	if len(m.Permissions) != 2 || m.Permissions[0].Name != "workflow.field.use" || m.Permissions[0].Resource != "catalog-entity" || !slices.Contains(m.Optional, "permission.v1") ||
-		m.Permissions[1].Name != permGateUse || m.Permissions[1].Resource != "catalog-entity" || !slices.Contains(m.Optional, "entity-status.v1") {
+	if len(m.Permissions) != 2 || m.Permissions[0].Name != "workflows.field.use" || m.Permissions[0].Resource != "catalog-entity" || !slices.Contains(m.Optional, "permission.v1") ||
+		m.Permissions[1].Name != "workflows.gate.use" || m.Permissions[1].Resource != "catalog-entity" || !slices.Contains(m.Optional, "entity-status.v1") {
 		t.Fatalf("manifest %+v", m)
 	}
 	for _, key := range []string{"workflow", "field", "target"} {

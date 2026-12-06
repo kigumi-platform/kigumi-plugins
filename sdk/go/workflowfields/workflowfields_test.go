@@ -34,7 +34,7 @@ func TestParse(t *testing.T) {
 	if fs["ENV"].MaxItems != 1 || fs["NOTIFY"].MaxItems != DefaultMaxItems || fs["FEW"].MaxItems != 3 {
 		t.Errorf("max items: %+v", fs)
 	}
-	if r := mustParse(t, `{"A":{"entity":{"kinds":["user"]},"requires":"workflow.field.use"},"B":{"entity":{"kinds":["user"]}}}`); r["A"].Requires != "workflow.field.use" || r["B"].Requires != "" {
+	if r := mustParse(t, `{"A":{"entity":{"kinds":["user"]},"requires":"workflows.field.use"},"B":{"entity":{"kinds":["user"]}}}`); r["A"].Requires != "workflows.field.use" || r["B"].Requires != "" {
 		t.Errorf("requires: %+v", r)
 	}
 	// The whole selector is taken, with what only the catalog can tell.
@@ -66,8 +66,8 @@ func TestParse(t *testing.T) {
 		`{"A":{"entity":{"kinds":["user"],"problems":"some"}}}`,
 		`{"A":{"entity":{"kinds":["user"]},"requires":"Use"}}`,
 		`{"A":{"entity":{"kinds":["user"]},"requires":"use"}}`,
-		`{"A":{"entity":{"kinds":["user"]},"requires":"workflow.field.use now"}}`,
-		`{"A":{"entity":{"kinds":["user"]},"requires":"workflow.field.use","discover":true}}`,
+		`{"A":{"entity":{"kinds":["user"]},"requires":"workflows.field.use now"}}`,
+		`{"A":{"entity":{"kinds":["user"]},"requires":"workflows.field.use","discover":true}}`,
 	} {
 		var spec map[string]any
 		json.Unmarshal([]byte(`{"fields":`+bad+`}`), &spec)
@@ -415,7 +415,7 @@ func (a *authFake) AllowedBatch(_ context.Context, identity string, checks []aut
 // person, with the question Check builds; a denied value is a problem that
 // gives no reason, and is not resolved.
 func TestResolveRequires(t *testing.T) {
-	fs := mustParse(t, `{"ENV":{"entity":{"kinds":["environment"]},"requires":"workflow.field.use"},"TO":{"entity":{"kinds":["user","group"]},"multiple":true,"requires":"workflow.field.use"},"SVC":{"entity":{"kinds":["component"]}}}`)
+	fs := mustParse(t, `{"ENV":{"entity":{"kinds":["environment"]},"requires":"workflows.field.use"},"TO":{"entity":{"kinds":["user","group"]},"multiple":true,"requires":"workflows.field.use"},"SVC":{"entity":{"kinds":["component"]}}}`)
 	cat := newCatalog(t)
 	cx := Context{Workflow: json.RawMessage(`{"kind":"Workflow"}`), Target: json.RawMessage(`{"kind":"Component"}`)}
 	values := map[string]any{"ENV": "staging", "TO": "alice,group:default/admins", "SVC": "api"}
@@ -468,14 +468,14 @@ func TestResolveRequires(t *testing.T) {
 // Check asks about the entity in full, with the Workflow, the field and,
 // only when there is one, the target.
 func TestCheck(t *testing.T) {
-	f := mustParse(t, `{"ENV":{"entity":{"kinds":["environment"]},"requires":"workflow.field.use"}}`)["ENV"]
+	f := mustParse(t, `{"ENV":{"entity":{"kinds":["environment"]},"requires":"workflows.field.use"}}`)["ENV"]
 	raw := json.RawMessage(`{"kind":"Environment"}`)
 	c := f.Check("environment:default/prod", raw, Context{Workflow: json.RawMessage(`{"kind":"Workflow"}`)})
 	b, err := json.Marshal(c)
 	if err != nil {
 		t.Fatal(err)
 	}
-	const want = `{"permission":"workflow.field.use","resource":{"type":"catalog-entity","ref":"environment:default/prod","attributes":{"kind":"Environment"}},"context":{"field":"ENV","workflow":{"kind":"Workflow"}}}`
+	const want = `{"permission":"workflows.field.use","resource":{"type":"catalog-entity","ref":"environment:default/prod","attributes":{"kind":"Environment"}},"context":{"field":"ENV","workflow":{"kind":"Workflow"}}}`
 	if string(b) != want {
 		t.Errorf("without a target: %s", b)
 	}

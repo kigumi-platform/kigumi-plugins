@@ -120,6 +120,7 @@ func runServer(addr, name, token, core, rawConfig string) error {
 	w.On(catalogKinds, s.catalogChanged)
 	go w.Run(ctx)
 	go s.status.Run(ctx)
+	go s.watchDeclared(ctx)
 	slog.Info("listening", "addr", ln.Addr().String())
 
 	select {

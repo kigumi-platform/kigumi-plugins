@@ -122,7 +122,7 @@ func Parse(spec map[string]any) (map[string]Field, error) {
 		case f.MaxItems < 0 || f.MaxItems > maxMaxItems:
 			return nil, fmt.Errorf("%s.maxItems: 1 to %d", where, maxMaxItems)
 		case f.Requires != "" && !permissionRE.MatchString(f.Requires):
-			return nil, fmt.Errorf("%s.requires: %q is not a permission name, such as workflow.field.use", where, f.Requires)
+			return nil, fmt.Errorf("%s.requires: %q is not a permission name, such as workflows.field.use", where, f.Requires)
 		case f.Discover && f.Requires != "":
 			return nil, fmt.Errorf("%s: discover and requires together: requires is asked of the entity in full, which a user who may only find it does not see", where)
 		}

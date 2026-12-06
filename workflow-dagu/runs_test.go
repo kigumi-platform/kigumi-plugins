@@ -1275,7 +1275,7 @@ func TestRunActionFieldRequires(t *testing.T) {
 	rw := newRunWorld(t)
 	for k, v := range map[string]string{
 		"workflow/default/promote": `{"kind": "Workflow", "metadata": {"name": "promote", "namespace": "default"},
-			"spec": {"fields": {"ENV": {"entity": {"kinds": ["environment"]}, "requires": "workflow.field.use"}}}}`,
+			"spec": {"fields": {"ENV": {"entity": {"kinds": ["environment"]}, "requires": "workflows.field.use"}}}}`,
 		"environment/default/prod": `{"apiVersion": "kigumi/v1", "kind": "Environment", "metadata": {"name": "prod", "namespace": "default"}}`,
 	} {
 		rw.catalog[k] = v
@@ -1380,9 +1380,11 @@ func TestRunsManifest(t *testing.T) {
 	for _, p := range m.Permissions {
 		names = append(names, p.Name)
 	}
-	for _, want := range []string{"workflow.run.start", "workflow.run.read", "workflow.log.read", "workflow.run.stop", "workflow.run.delete"} {
-		if !slices.Contains(names, want) {
-			t.Errorf("manifest lacks %s: %v", want, names)
+	// workflow.v1's permissions are its contract's: an engine checks them
+	// without declaring them, and core refuses a manifest that does.
+	for _, n := range names {
+		if strings.HasPrefix(n, "workflow.") {
+			t.Errorf("manifest declares workflow.v1's %s", n)
 		}
 	}
 }

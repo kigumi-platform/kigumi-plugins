@@ -11,6 +11,8 @@ import (
 	"slices"
 	"strings"
 	"unicode/utf8"
+
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/permissions"
 )
 
 // Status is where a run is, as workflow.v1's RunStatus says.
@@ -54,13 +56,13 @@ const (
 // Actions are all the actions, in the contract's order.
 var Actions = []Action{ActionStop, ActionCancel, ActionRetry, ActionRerun, ActionDelete}
 
-// The permissions on the entity a run is seen through.
+// The permissions on the entity a run is seen through, workflow.v1's.
 const (
-	PermRunRead   = "workflow.run.read"
-	PermLogRead   = "workflow.log.read"
-	PermRunStart  = "workflow.run.start"
-	PermRunStop   = "workflow.run.stop"
-	PermRunDelete = "workflow.run.delete"
+	PermRunRead   = permissions.WorkflowRunRead
+	PermLogRead   = permissions.WorkflowLogRead
+	PermRunStart  = permissions.WorkflowRunStart
+	PermRunStop   = permissions.WorkflowRunStop
+	PermRunDelete = permissions.WorkflowRunDelete
 )
 
 // RunChanged is workflow.v1's own event type, which every engine publishes

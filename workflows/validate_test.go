@@ -51,15 +51,15 @@ func TestValidatedKinds(t *testing.T) {
 // on it, one problem for each field, at its path; a good Workflow has none.
 func TestValidate(t *testing.T) {
 	wd := newWorld(t)
-	wd.permsAns = `{"items": [{"name": "workflow.field.use", "description": "d", "plugin": "workflows"}]}`
+	wd.permsAns = `{"items": [{"name": "workflows.field.use", "description": "d", "plugin": "workflows"}]}`
 	got := validate(t, wd, map[string]string{
-		"fine": `"fields": {"SERVICE": {"entity": {"kinds": ["component"]}, "requires": "workflow.field.use"}, "TEAM": {"entity": {"kinds": ["group"]}, "where": {"namespaces": ["{values.SERVICE.namespace}"]}}},
+		"fine": `"fields": {"SERVICE": {"entity": {"kinds": ["component"]}, "requires": "workflows.field.use"}, "TEAM": {"entity": {"kinds": ["group"]}, "where": {"namespaces": ["{values.SERVICE.namespace}"]}}},
 			"targets": [{"kinds": ["component"]}], "prefill": {"SERVICE": "{kind}:{namespace}/{name}"}`,
 		"fields":   `"fields": {"A": {"entity": {"kinds": ["component"]}, "maxItems": 99}, "B": {"entity": {"kinds": ["Not A Kind"]}}, "C": {"entity": {"kinds": ["component"]}, "requires": "no.such"}, "D": {}}`,
 		"circle":   `"fields": {"A": {"entity": {"kinds": ["component"]}, "where": {"names": ["{values.B}"]}}, "B": {"entity": {"kinds": ["component"]}, "where": {"names": ["{values.A}"]}}}`,
 		"others":   `"targets": [{"kinds": ["component"]}, {"not": [{}]}, {"kinds": ["component"], "colour": "red"}], "prefill": {"X": "{nope}", "Y": "{name"}`,
 		"shape":    `"fields": ["a"], "targets": {"kinds": "x"}, "prefill": []`,
-		"unlisted": `"fields": {"A": {"entity": {"kinds": ["component"]}, "requires": "workflow.field.use"}}`,
+		"unlisted": `"fields": {"A": {"entity": {"kinds": ["component"]}, "requires": "workflows.field.use"}}`,
 		"no entity": `"fields": {"A": {"entity": {"kinds": ["component"]}, "where": {"systems": ["{spec.system}"], "names": ["{name}-*", "{values.B}"]}}, "B": {"entity": {"kinds": ["component"]}}},
 			"prefill": {"A": "{name}"}`,
 		"catalog tells": `"targets": [{"kinds": ["component"], "owners": ["me"]}, {"kinds": ["component"], "not": [{"tiers": ["production"]}]}, {"kinds": ["component"], "problems": "none"}, {"kinds": ["component"], "filter": "tier(entity) == 'production'"}, {"kinds": ["policy"]}]`,

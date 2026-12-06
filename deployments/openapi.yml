@@ -116,7 +116,7 @@ components:
         items: { type: array, items: { type: object } }
         nextCursor: { type: string }
         error: { type: string, description: Why it has nothing to say, such as that it cannot be reached. }
-        forbidden: { type: boolean, description: "The user may not see this tool's deployments of the entity (deployment.history.read); it has nothing else." }
+        forbidden: { type: boolean, description: "The user may not see this tool's deployments of the entity (deployment-source.history.read); it has nothing else." }
         warnings:
           type: array
           maxItems: 10

@@ -157,7 +157,7 @@ func TestPickerDiscoverNeedsThePermission(t *testing.T) {
 // does not have, or two. All as picker.v1's error.
 func TestPickerDiscoverRefused(t *testing.T) {
 	s, f := discoverServer(t)
-	for _, q := range []string{"discover=true&requires=workflow.field.use", "discover=all", "discover=", "discover=false&discover=true", "discover=True"} {
+	for _, q := range []string{"discover=true&requires=workflows.field.use", "discover=all", "discover=", "discover=false&discover=true", "discover=True"} {
 		for _, path := range []string{"/_kigumi/cap/picker.v1/pickers/entity?", "/_kigumi/cap/picker.v1/pickers/entity/values?value=component:default/c-secret&"} {
 			f.mu.Lock()
 			f.perms = nil
@@ -175,7 +175,7 @@ func TestPickerDiscoverRefused(t *testing.T) {
 		}
 	}
 	// requires alone still works.
-	if code, _ := suggest(t, s, "?requires=workflow.field.use"); code != 200 {
+	if code, _ := suggest(t, s, "?requires=workflows.field.use"); code != 200 {
 		t.Errorf("requires: %d", code)
 	}
 }

@@ -29,6 +29,9 @@ type Check struct {
 	// Context is facts about the action, named by the permission's plugin,
 	// such as a workflow run's labels and target.
 	Context map[string]any
+	// GrantedBy are the declared permissions that imply Permission: an
+	// allow of any of them allows it too. A deny names Permission itself.
+	GrantedBy []string
 }
 
 // Result is a decision and the rule that made it.
@@ -58,7 +61,7 @@ func (ps *PolicySet) Decide(id Identity, c Check, grants []string) Result {
 	// Allow pass: role bindings, policy rules, resource-side grants.
 	for _, b := range ps.Bindings {
 		role := ps.Roles[b.Role]
-		if role == nil || !subjectMatches(b.Subjects, b.Expanded, id, false) || !matchesAny(role.Permissions, c.Permission) ||
+		if role == nil || !subjectMatches(b.Subjects, b.Expanded, id, false) || !allowsPermission(role.Permissions, c) ||
 			!selectorMatches(b.Resources, c.Resource) {
 			continue
 		}
@@ -85,7 +88,7 @@ func (ps *PolicySet) Decide(id Identity, c Check, grants []string) Result {
 // resourceGrant returns the index of the first metadata.access entry that
 // allows the check, or -1.
 func (ps *PolicySet) resourceGrant(id Identity, c Check, grants []string) int {
-	if c.Resource == nil || !matchesAny(grants, c.Permission) {
+	if c.Resource == nil || !allowsPermission(grants, c) {
 		return -1
 	}
 	md, _ := c.Resource.Attributes["metadata"].(map[string]any)
@@ -110,7 +113,7 @@ func (ps *PolicySet) resourceGrant(id Identity, c Check, grants []string) int {
 		if len(perms) == 0 {
 			continue // absent, empty or malformed
 		}
-		if !matchesAny(perms, c.Permission) || !ps.holdsUnscoped(name, id, c) {
+		if !allowsPermission(perms, c) || !ps.holdsUnscoped(name, id, c) {
 			continue
 		}
 		return i
@@ -133,7 +136,17 @@ func (ps *PolicySet) holdsUnscoped(role string, id Identity, c Check) bool {
 }
 
 func ruleMatches(r *Rule, id Identity, c Check) bool {
-	return subjectMatches(r.Subjects, r.Expanded, id, r.Effect == "deny") && matchesAny(r.Permissions, c.Permission) && selectorMatches(r.Resources, c.Resource)
+	perms := matchesAny(r.Permissions, c.Permission)
+	if r.Effect != "deny" {
+		perms = allowsPermission(r.Permissions, c)
+	}
+	return subjectMatches(r.Subjects, r.Expanded, id, r.Effect == "deny") && perms && selectorMatches(r.Resources, c.Resource)
+}
+
+// allowsPermission reports whether patterns allow c's permission: they
+// match it, or a permission that implies it.
+func allowsPermission(patterns []string, c Check) bool {
+	return matchesAny(patterns, c.Permission) || slices.ContainsFunc(c.GrantedBy, func(p string) bool { return matchesAny(patterns, p) })
 }
 
 // subjectMatches: "*" matches anyone, else the identity or one of its groups

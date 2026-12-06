@@ -73,7 +73,7 @@ func TestManifest(t *testing.T) {
 	if m.API.OpenAPI != "/openapi.yml" {
 		t.Errorf("api.openapi = %q", m.API.OpenAPI)
 	}
-	if m.Name != testPlugin || len(m.Provides) != 1 || m.Provides[0] != "permission.v1" || strings.Join(m.Optional, ",") != "catalog.v1,entity-status.v1" || m.Mount != "/permissions" ||
+	if m.Name != testPlugin || strings.Join(m.Provides, ",") != "permission.v1,entity-validator.v1" || strings.Join(m.Optional, ",") != "catalog.v1,entity-status.v1" || m.Mount != "/permissions" ||
 		!m.Runtime.LocalFs || m.UI.Entry != "/" || m.UI.Nav.Label != "Permissions" || m.ConfigSchema["type"] != "object" {
 		t.Errorf("manifest = %+v", m)
 	}

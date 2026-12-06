@@ -9,7 +9,7 @@ spec:
   rules:
     - effect: allow
       subjects: ["*"]
-      permissions: [deployment.history.read]
+      permissions: [deployment-source.history.read]
       resources: {types: [catalog-entity]}
       when: ownerDepth >= 0
 ---

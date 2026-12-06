@@ -71,7 +71,7 @@ func (s *server) handlePickers(w http.ResponseWriter, r *http.Request) {
 		}
 		params = append(params, item)
 	}
-	params = append(params, map[string]any{"name": requiresParam, "description": "A permission the user must hold on each entity, such as workflow.field.use; one they do not hold it on is listed, disabled"})
+	params = append(params, map[string]any{"name": requiresParam, "description": "A permission the user must hold on each entity, such as workflows.field.use; one they do not hold it on is listed, disabled"})
 	params = append(params, map[string]any{"name": discoverParam, "description": "true also offers the entities you may only find, by kind, namespace, name, owner and name or title, marked limited; not with requires"})
 	item := map[string]any{
 		"id": entityPicker, "label": "Catalog entity",
@@ -122,7 +122,7 @@ func pickerRequires(q url.Values) (string, string) {
 	case len(vs) == 0:
 		return "", ""
 	case len(vs) > 1 || !permissionRE.MatchString(vs[0]):
-		return "", requiresParam + " must be one permission name, such as workflow.field.use"
+		return "", requiresParam + " must be one permission name, such as workflows.field.use"
 	}
 	return vs[0], ""
 }

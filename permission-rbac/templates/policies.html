@@ -28,11 +28,11 @@
 <h2>Available permissions</h2>
 {{if .DeclaredError}}<p class="k-muted">{{.DeclaredError}}</p>
 {{else if .Declared}}
-<p class="k-muted">The permissions the plugins check. Everything is denied unless a role or policy allows it.</p>
+<p class="k-muted">The permissions core, the capabilities' contracts and the plugins declare; a check of any other is denied. Everything is denied unless a role or policy allows it.</p>
 <table>
-<thead><tr><th>Permission</th><th>Plugin</th><th>Resource</th><th>Roles</th><th>Policy rules</th></tr></thead>
+<thead><tr><th>Permission</th><th>Declared by</th><th>Resource</th><th>Roles</th><th>Policy rules</th></tr></thead>
 <tbody>
-{{range .Declared}}<tr><td><code>{{.Name}}</code><br><span class="k-muted">{{.Description}}</span></td><td>{{.Plugin}}</td><td>{{if .Resource}}<code>{{.Resource}}</code>{{end}}</td><td>{{range .Roles}}{{.}} {{else}}<span class="k-muted">none</span>{{end}}</td><td>{{range .Rules}}{{.}}<br>{{end}}</td></tr>
+{{range .Declared}}<tr><td><code>{{.Name}}</code><br><span class="k-muted">{{.Description}}</span></td><td>{{if .Capability}}<code>{{.Capability}}</code> contract{{else}}{{.Plugin}}{{end}}{{if .Implies}}<br><span class="k-muted">implies {{range $i, $p := .Implies}}{{if $i}}, {{end}}<code>{{$p}}</code>{{end}}</span>{{end}}</td><td>{{if .Resource}}<code>{{.Resource}}</code>{{end}}</td><td>{{range .Roles}}{{.}} {{else}}<span class="k-muted">none</span>{{end}}</td><td>{{range .Rules}}{{.}}<br>{{end}}</td></tr>
 {{end}}
 </tbody>
 </table>

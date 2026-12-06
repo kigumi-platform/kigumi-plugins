@@ -152,7 +152,7 @@ spec:
 ---
 # Core lists a plugin in the nav, and lets users open it, only when
 # plugin.access is allowed. Non-admins cannot use this plugin (it needs
-# permission.policy.read), so hide it. `refs` must match the plugin's `name` in
+# permission-rbac.policy.read), so hide it. `refs` must match the plugin's `name` in
 # kigumi.yml; add more refs to hide other plugins from non-admins.
 apiVersion: rbac.kigumi/v1
 kind: Policy

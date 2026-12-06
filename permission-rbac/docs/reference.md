@@ -76,7 +76,7 @@ A new config push replaces the old one: the old poll loop stops and a new loader
 starts. Health is `503` until the new loader has a policy snapshot.
 
 Before the first successful policy load the UI and `/api/.../policies` answer
-`503`, because `permission.policy.read` cannot be evaluated without policies.
+`503`, because `permission-rbac.policy.read` cannot be evaluated without policies.
 Check the plugin log: every load problem is logged at `WARN` with its `source`,
 `line` and `message` each time a reload fails.
 
@@ -135,7 +135,7 @@ before matching, because policy subjects are stored with lowercased kinds.
 `{"roles", "bindings", "policies", "problems", "loadedAt", "declared", "warnings"}`
 (`declaredError` when core's list of declared permissions cannot be read); bindings and
 rules carry `inheritDepth` when it is above 0. Both it and the UI
-need the caller to be allowed `permission.policy.read` (no resource) by the
+need the caller to be allowed `permission-rbac.policy.read` (no resource) by the
 current policies, otherwise `403 forbidden`. Errors look like
 `{"error": {"code": "...", "message": "..."}}`.
 

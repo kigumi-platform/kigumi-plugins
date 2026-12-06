@@ -38,7 +38,7 @@ func TestMain(m *testing.M) { os.Exit(contracts.Main(m)) }
 type world struct {
 	s  *server
 	mu sync.Mutex
-	// allowed are the users with deployment.history.read; hidden the
+	// allowed are the users with deployment-source.history.read; hidden the
 	// entities carol may not read.
 	allowed map[string]bool
 	hidden  map[string]bool

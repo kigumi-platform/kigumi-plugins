@@ -38,9 +38,11 @@ import (
 const (
 	pickerCapability = picker.Capability
 	fieldPicker      = "field"
-	// permFieldUse is the permission a field's requires usually names.
-	permFieldUse = "workflow.field.use"
 )
+
+// permFieldUse is the permission a field's requires usually names, named
+// for the plugin.
+func (s *server) permFieldUse() string { return s.name + ".field.use" }
 
 func (s *server) handlePickers(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"items": []map[string]any{{

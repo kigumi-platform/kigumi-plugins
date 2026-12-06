@@ -227,7 +227,7 @@ Variables:
 | `permission` | the permission being checked |
 | `resource` | the resource attributes map (`{}` with no resource or no attributes) |
 | `resourceType`, `resourceRef` | strings, `""` without a resource |
-| `context` | facts about the action rather than the resource, `{}` without them: the keys are named by the plugin that owns the permission, in its manifest; for `workflow.run.start`, `target`, the entity a run is started for, `entities`, every entity it touches, the target among them, and `labels`, the run's labels: rules about what a run may touch, such as a freeze, read `entities`; rules about whose run it is, such as owners only, read `target`; with entity fields, `fields`, field name to its entity or list of them, such as where a promotion goes; for `workflow.field.use`, checked on an entity picked for a Workflow's entity field that has `requires`, `workflow`, the Workflow, `field`, the field's name, and `target`, the entity the run is for, left out when there is none. Entities here and in `resource` are the catalog's in full, not the user's view, which leaves out refs to entities they may not read |
+| `context` | facts about the action rather than the resource, `{}` without them: the keys are named by the plugin that owns the permission, in its manifest; for `workflow.run.start`, `target`, the entity a run is started for, `entities`, every entity it touches, the target among them, and `labels`, the run's labels: rules about what a run may touch, such as a freeze, read `entities`; rules about whose run it is, such as owners only, read `target`; with entity fields, `fields`, field name to its entity or list of them, such as where a promotion goes; for `workflows.field.use`, checked on an entity picked for a Workflow's entity field that has `requires`, `workflow`, the Workflow, `field`, the field's name, and `target`, the entity the run is for, left out when there is none. Entities here and in `resource` are the catalog's in full, not the user's view, which leaves out refs to entities they may not read |
 | `now` | the time of the check, a timestamp: `now < timestamp("2027-01-31T00:00:00Z")` grants until then |
 | `ownerDepth` | how far below the caller the resource's owner (`spec.owner`, a group unless it names another kind) is: `0` when the owner is the caller or one of their groups, `n` when it is a group `n` levels below one of their groups, `-1` when neither or without an owner |
 
@@ -357,7 +357,7 @@ optional-chaining forms above, which yield a value instead of an error.
 | `plugin.access` | type `plugin`, ref = plugin name | core, before serving a plugin |
 | `catalog.entity.read` | type `catalog-entity`, ref = entity ref, attributes = the full entity | catalog plugins |
 | `catalog.problems.read` | none | catalog plugins: every problem; without it, the problems of the entities the user may read |
-| `permission.policy.read` | none | this plugin's UI and API |
+| `permission-rbac.policy.read` | none | this plugin's UI and API |
 
 Plugins also declare the permissions they check in their manifests; the UI
 lists every one with the roles and policy rules that grant or deny it, and

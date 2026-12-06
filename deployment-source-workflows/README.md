@@ -9,7 +9,7 @@ Tells the [deployments](../deployments/README.md) plugin what was deployed where
 - A run that deploys a component to an environment is the deployment of the component's instance there.
 - A run counts only for an entity its Workflow may be started for, so a run cannot pass itself off as another service's deployment.
 - A new deployment shows in about a second: answers are dropped when a run or entity they were made of changes.
-- Who may see deployments is its own permission, `deployment.history.read`: seeing them needs neither the runs' logs nor their other parameters.
+- Who may see deployments is its own permission, `deployment-source.history.read`: seeing them needs neither the runs' logs nor their other parameters.
 
 ## Quick start
 
@@ -43,7 +43,7 @@ A run of a deploy Workflow is a deployment of the entity it was started for, as 
 
 ## Permissions
 
-A person sees an entity's deployments when they may read the entity and hold `deployment.history.read` on it. Grant it where entity reads are granted, or more narrowly.
+A person sees an entity's deployments when they may read the entity and hold `deployment-source.history.read` on it. Grant it where entity reads are granted, or more narrowly.
 
 The engines are read as the service account `serviceAccount` binds to the plugin, not as the person, so a person who may see deployments need not read every run. Give the account (a ServiceAccount catalog entity) `workflow.run.read` and `catalog.entity.read` on the entities whose deployments are shown. Without a bound account the plugin answers 503, and its status says why.
 

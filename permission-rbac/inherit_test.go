@@ -287,7 +287,7 @@ func TestInheritDepthUI(t *testing.T) {
 	r.configure(t, map[string]string{"p.yaml": `apiVersion: rbac.kigumi/v1
 kind: Role
 metadata: {name: reader}
-spec: {permissions: [permission.policy.read]}
+spec: {permissions: [permission-rbac.policy.read]}
 ---
 apiVersion: rbac.kigumi/v1
 kind: RoleBinding

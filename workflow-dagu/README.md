@@ -271,7 +271,7 @@ With [permission-rbac](../permission-rbac/README.md) or another permission plugi
 | `workflow.run.delete` | Delete |
 | `workflow.trigger.manage` | Pausing and resuming a Workflow's schedule |
 
-The [workflows](../workflows/README.md#only-what-the-user-may-use) plugin declares `workflow.field.use`, which this plugin checks too, for each value of an entity field whose `requires` names it.
+The [workflows](../workflows/README.md#only-what-the-user-may-use) plugin declares `workflows.field.use`, which this plugin checks too, for each value of an entity field whose `requires` names it.
 
 A run is seen only through an entity the user can read and holds `workflow.run.read` on, and only if it is one of that entity's runs, found by its labels, or for a Workflow by its DAG (see [Runs](#runs)). Any other run is not found, the same answer as one that does not exist, so a permission on one entity never reaches another's runs. Users see only the actions they may take.
 

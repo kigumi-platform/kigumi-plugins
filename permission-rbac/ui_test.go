@@ -10,7 +10,7 @@ import (
 const evilPolicies = `apiVersion: rbac.kigumi/v1
 kind: Role
 metadata: {name: reader, description: "<script>alert(1)</script>"}
-spec: {permissions: [permission.policy.read, "catalog.entity.*"]}
+spec: {permissions: [permission-rbac.policy.read, "catalog.entity.*"]}
 ---
 apiVersion: rbac.kigumi/v1
 kind: RoleBinding
@@ -61,7 +61,7 @@ func TestUI(t *testing.T) {
 		}
 		for _, want := range []string{
 			"Last loaded at", "Roles", "Role bindings", "Problems", "No problems.",
-			"<code>permission.policy.read</code>", "<code>group:default/ops</code>",
+			"<code>permission-rbac.policy.read</code>", "<code>group:default/ops</code>",
 			"types: catalog-entity; kinds: component", "deny", "catalog.entity.delete", "guard", "readers",
 		} {
 			if !strings.Contains(body, want) {
@@ -83,7 +83,7 @@ func TestUI(t *testing.T) {
 			}
 		}
 	})
-	t.Run("forbidden without permission.policy.read", func(t *testing.T) {
+	t.Run("forbidden without permission-rbac.policy.read", func(t *testing.T) {
 		if code, body := page("/permissions/", nobody); code != 403 || strings.Contains(body, "readers") {
 			t.Errorf("%d %s", code, body)
 		}
