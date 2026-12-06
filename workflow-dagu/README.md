@@ -13,7 +13,7 @@ Runs kigumi workflows on [Dagu](https://github.com/dagucloud/dagu). People start
 - **Schedule shown, paused and resumed:** a DAG's `schedule` is the workflow's trigger, with its crons, zone, whether it is suspended and its next runs as Dagu works them out. One-off and calendar entries are told in words. Who may pauses and resumes it from the workflow's page, which suspends the DAG in Dagu, as Dagu's own suspend does; the DAG file keeps the schedule. Change the schedule itself in the DAG file. A pause is an override, as in an incident, with a reason and an end (see [Pausing](#pausing)).
 - **Live runs:** runs that are queued, start, wait, finish or are deleted are published through core's event hub, so the Runs tab and a run's dialog update at once (see [Live runs](#live-runs)).
 - **Notifications of finished runs** to who started them and the Workflow's team, through [notifications](../notifications/README.md).
-- **Status on the workflow's page** (`entity-status.v1`): `Ready` (Dagu has its DAG, `NotFound`, or `EngineUnavailable`), `Scheduled` (`Active` or `Paused`, with who paused it and why, for a DAG with a schedule), read again at each change, every minute, and at once when a call finds Dagu gone or back (sooner, too, while Dagu cannot be asked); and `LastRun` (`Succeeded`, `Failed` or `Cancelled`, with the run and when), as finished runs are seen (with a data directory).
+- **Status on the workflow's page** (`entity-status.v1`): `Ready` (Dagu has its DAG, `NotFound`, or `EngineUnavailable`), `Scheduled` (`Active` or `Paused`, with who paused it and why, for a DAG with a schedule), `Labeled` (`Matched` or `MissingLabels`, a warning, for a scheduled DAG of a Workflow whose `spec.targets` name entities: whether the runs its schedule starts carry the labels those entities' runs are found by; see [Scheduled runs](#scheduled-runs)), read again at each change, every minute, and at once when a call finds Dagu gone or back (sooner, too, while Dagu cannot be asked); and `LastRun` (`Succeeded`, `Failed` or `Cancelled`, with the run and when), as finished runs are seen (with a data directory).
 - **Checks** of the Workflows it runs, on their catalog pages and in `kigumi catalog validate --server`: see [Checks](#checks).
 
 ## Quick start
@@ -52,7 +52,7 @@ params:
 
 ## Run labels
 
-A run gets the workflow's `spec.labels`, then the labels from config. Config wins on the same key, so admins have the final say. `started-by` is always set to who started it, and `kigumi-workflow` to the Workflow, as `namespace/name`; neither can be configured.
+A run started for an entity first gets the labels that entity's runs are found by (`kindLabels` for its kind, else `entityLabels`), and for an instance also those of what it is an instance of (`spec.instanceOf`, read as the user starting it), so the run shows on both pages and counts as their deployment without the Workflow saying so; the instance's own win on the same key. Then it gets the workflow's `spec.labels`, then the labels from config. Each wins over those before on the same key, so admins have the final say. `spec.labels` is for labels beyond those. `started-by` is always set to who started it, and `kigumi-workflow` to the Workflow, as `namespace/name`; neither can be configured.
 
 ```yaml
 kind: Workflow
@@ -303,6 +303,24 @@ spec:
   permissions: ["workflow.*.read", workflow.run.start, workflow.run.stop]
 ```
 
+### An entity the rule does not fit
+
+One rule per kind finds every entity's runs. For an entity it does not fit, such as one whose service is named differently in Dagu, the entity says its own value with the annotation `kigumi/labels.<plugin name>` (`labelsAnnotation`), comma-separated `key=value` pairs:
+
+```yaml
+kind: Instance
+metadata:
+  name: receipts-prod
+  annotations:
+    kigumi/labels.workflow-dagu: service=legacy-receipts
+```
+
+It replaces only the keys it names, which must be labels its kind's runs are found by; it is what finds its runs, what a run started for it gets, and so what deployment-source-workflows sees. One key per plugin, whatever the feature. A pair that is not one, a key its kind's rule has not, or a value Dagu does not take is an error: its runs cannot be listed and none starts for it until it is fixed, and [Checks](#checks) says so where it is checked in.
+
+### Scheduled runs
+
+A run Dagu's schedule starts gets only the DAG's own `labels`. For a Workflow that names the entities it is for (`spec.targets` with `names`), the plugin compares them with the labels those entities' runs are found by, and says on the Workflow's page (`Labeled`) when the DAG lacks one: its scheduled runs would show on no page of theirs and count as no deployment of theirs. Targets by kind, type or pattern are not compared: a schedule carries one entity's labels, and the message, which anyone who reads the Workflow sees, names only what its spec does.
+
 ## Checks
 
 The plugin provides [`entity-validator.v1`](../../kigumi/spec/capabilities/entity-validator.v1/openapi.yml) for the Workflows whose `spec.engine` is it, with what only the engine can tell: what it refuses when it shows or starts one, and the form fields a Workflow names that the DAG has no param for. It reads each DAG from Dagu, once a check, and checks with the code it starts runs with, so a problem is exactly what a run would do otherwise. The [workflows](../workflows/README.md#checks) plugin checks the rest.
@@ -318,6 +336,7 @@ The plugin provides [`entity-validator.v1`](../../kigumi/spec/capabilities/entit
 | A label that takes a field holding an entity ref with no pipe that takes a part of it, such as `{spec.owner}` for `{spec.owner\|name}` (`spec.labels.<KEY>`), which Dagu refuses, so no run starts | error |
 | A `spec.prefill` field, or one in `spec.steps`, that the DAG has no param for, which is left out | warning |
 | Dagu that cannot be asked: the params are not checked | warning |
+| On an entity of a kind whose runs are shown (`match`), a labels annotation (`metadata.annotations.kigumi/labels.<plugin>`) that is not `key=value` pairs, names a key its kind's runs are not found by, or a value Dagu does not take | error in a check; a warning when the catalog loads, so the entity stays |
 
 ## Configuration
 
@@ -328,6 +347,7 @@ The plugin provides [`entity-validator.v1`](../../kigumi/spec/capabilities/entit
 | `labels` | none | Labels added to every run (1 to 10) |
 | `entityLabels` | none | The labels another entity's runs are found by, templates of its fields. A run started for an entity with all of them is linked there |
 | `kindLabels` | none | Other labels for one kind, in place of `entityLabels`. Not `workflow`: a Workflow's runs are its DAG's |
+| `labelsAnnotation` | `kigumi/labels.<plugin name>` | The annotation by which an entity the rule for its kind does not fit gives its own label values; see [An entity the rule does not fit](#an-entity-the-rule-does-not-fit) |
 | `match` | `{kinds: [component]}` | The entities whose runs are shown, as an entity selector (kigumi's docs/catalog-entities.md, "Entity selectors"): `kinds`, `types`, `lifecycles`, `tiers`, `namespaces`, `names`, `tags`, `labels`, `annotations`, `owners`, `systems`, `environments`, `within`, `relations`, `fields`, `problems` and `not` |
 | `match.within`, `match.tiers`, `match.problems` | | What only the catalog knows of an entity: what it is inside, at any depth, its tier and its problems. The catalog is asked, as the plugin and for no user, so `match` selects the same entities whoever looks, as the catalog's Runs tab does; while the catalog cannot answer, such a match selects nothing |
 | `match.owners` with `me` or `my-groups`, `match.groupDepth` | | Select nothing here: runs are listed without a user to ask for |

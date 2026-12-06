@@ -243,7 +243,8 @@ func (s *server) handleDescribe(w http.ResponseWriter, r *http.Request) {
 // dagAnswer is what Dagu says of a DAG, the part used here.
 type dagAnswer struct {
 	DAG struct {
-		ParamDefs []field `json:"paramDefs"`
+		ParamDefs []field  `json:"paramDefs"`
+		Labels    []string `json:"labels"` // key=value, or a key alone
 		Schedule  []struct {
 			Expression string `json:"expression"`
 			At         string `json:"at"`
@@ -450,7 +451,12 @@ func (s *server) handleStart(w http.ResponseWriter, r *http.Request) {
 	s.addRunParams(r.Context(), c, fields, t, params)
 	c.entity.values = labelValues(fields, params)
 	c.entity.entities = resolved.AsUser
-	labels, tied, err := runLabels(c.cfg.labels, c.entity)
+	stamped, err := s.stampLabels(r.Context(), c, t)
+	if err != nil {
+		writeError(w, http.StatusUnprocessableEntity, "bad_label", err.Error())
+		return
+	}
+	labels, tied, err := runLabels(stamped, c.cfg.labels, c.entity)
 	if err != nil {
 		writeError(w, http.StatusUnprocessableEntity, "bad_label", err.Error())
 		return
@@ -644,11 +650,11 @@ func (s *server) runsEntity(c *call, t *target, labels []string) *entity {
 	if t == nil {
 		return nil
 	}
-	sel, ok, err := selector(c.cfg.findLabels(t.e.Kind), t.e)
+	pairs, ok, err := c.cfg.findPairs(t.e)
 	if err != nil || !ok {
 		return nil
 	}
-	for _, pair := range strings.Split(sel, ",") {
+	for _, pair := range pairs {
 		if !slices.Contains(labels, pair) {
 			return nil
 		}

@@ -210,3 +210,64 @@ func TestAsksGate(t *testing.T) {
 		}
 	}
 }
+
+// TestLabeledStatus: a scheduled DAG of a Workflow that names the entities
+// it is for says whether its runs carry the labels those entities' runs are
+// found by, their labels annotation included; a Workflow with no named
+// target, or a DAG with no schedule, says nothing.
+func TestLabeledStatus(t *testing.T) {
+	wd := newWorld(t)
+	watching(t, wd)
+	wd.configure(t, map[string]any{"labels": nil, "entityLabels": map[string]string{"service": "{name}", "env": "{labels.env}"},
+		"match": map[string]any{"kinds": []string{"instance", "workflow"}}})
+	wd.catalog = map[string]string{
+		"instance/default/abc-prod": `{"kind": "Instance", "metadata": {"name": "abc-prod", "namespace": "default", "labels": {"env": "prod"}}}`,
+		"instance/default/legacy":   `{"kind": "Instance", "metadata": {"name": "legacy", "namespace": "default", "annotations": {"kigumi/labels.workflow-dagu": "service=old"}}}`,
+	}
+	workflow := func(name, targets string) string {
+		return `{"kind": "Workflow", "metadata": {"name": "` + name + `", "namespace": "default"}, "spec": {"engine": "workflow-dagu", "workflow": "create-service", "owner": "dev", "targets": ` + targets + `}}`
+	}
+	wd.workflows = `{"items": [` + strings.Join([]string{
+		workflow("prod", `[{"kinds": ["instance"], "names": ["abc-prod"]}]`),
+		workflow("legacy", `[{"kinds": ["instance"], "names": ["legacy"]}]`),
+		workflow("any", `[{"kinds": ["instance"]}]`),
+		workflow("pattern", `[{"kinds": ["instance"], "names": ["abc-*"]}]`),
+	}, ",") + `]}`
+	got := statuses(t, wd)
+	ctx := context.Background()
+	for labels, want := range map[string][2]string{
+		`["service=abc-prod", "env=prod", "team=x"]`: {"True Matched", "False MissingLabels Warning"},
+		`["service=old"]`: {"False MissingLabels Warning", "True Matched"},
+		`["Service = ABC-Prod", "env=prod", "service=old"]`: {"True Matched", "True Matched"},
+	} {
+		wd.dag = `{"dag": {"paramDefs": [], "labels": ` + labels + `, "schedule": [{"expression": "0 2 * * *"}]}}`
+		if !wd.s.reportWorkflows(ctx) {
+			t.Fatalf("%s: not settled", labels)
+		}
+		// Reports are sent aside: wait for this round's.
+		wants := map[string]string{"workflow/default/prod Labeled": want[0], "workflow/default/legacy Labeled": want[1],
+			"workflow/default/any Labeled": "", "workflow/default/pattern Labeled": ""}
+		st := got(10)
+		for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); st = got(10) {
+			if st["workflow/default/prod Labeled"] == want[0] && st["workflow/default/legacy Labeled"] == want[1] {
+				break
+			}
+			time.Sleep(time.Millisecond)
+		}
+		for k, w := range wants {
+			if st[k] != w {
+				t.Errorf("%s: %s = %q, want %q", labels, k, st[k], w)
+			}
+		}
+	}
+	// No schedule: nothing.
+	wd.dag = `{"dag": {"paramDefs": [], "labels": []}}`
+	wd.s.reportWorkflows(ctx)
+	deadline := time.Now().Add(5 * time.Second)
+	for got(1)["workflow/default/prod Labeled"] != "" && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+	if st := got(1); st["workflow/default/prod Labeled"] != "" {
+		t.Errorf("no schedule: %v", st)
+	}
+}

@@ -2,20 +2,26 @@ package main
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/entitymatch"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/logs"
 )
 
 // What the engine observes about each Workflow it runs shows on the
 // Workflow's page (entity-status.v1): Ready, whether Dagu has its DAG;
 // Scheduled, for a DAG with a schedule, whether it is paused, by whom and
-// why (see pauses.go); and LastRun, how its last finished run went, as the
-// watcher sees runs finish. A schedule found paused or resumed since the
+// why (see pauses.go); Labeled, for a scheduled DAG of a Workflow that names
+// the entities it is for, whether the runs its schedule starts carry the
+// labels those entities' runs are found by; and LastRun, how its last
+// finished run went, as the watcher sees runs finish. A schedule found paused or resumed since the
 // last report, as in Dagu, is published as changed; one found resumed has
 // its pause forgotten.
 
@@ -111,6 +117,7 @@ func (s *server) reportWorkflows(ctx context.Context) bool {
 		case a.code == http.StatusNotFound:
 			s.status.Remove(ref, "Scheduled")
 			s.status.Remove(ref, "Suspend")
+			s.status.Remove(ref, labeled)
 			s.status.Report(ref, catalog.Condition{Type: catalog.ConditionReady, Status: "False", Reason: "NotFound",
 				Message: "Dagu has no DAG " + dag + ", so the Workflow cannot run"})
 		case a.err != nil:
@@ -128,6 +135,9 @@ func (s *server) reportWorkflows(ctx context.Context) bool {
 				s.status.Report(ref, catalog.Condition{Type: "Scheduled", Status: "False", Reason: "Paused", Message: msg, Severity: severity})
 			default:
 				s.status.Report(ref, catalog.Condition{Type: "Scheduled", Status: "True", Reason: "Active", Message: "It runs on its schedule"})
+			}
+			if !s.reportLabeled(ctx, c, ref, e, dag, a.d) {
+				unknown = true
 			}
 		}
 	}
@@ -209,4 +219,103 @@ func (s *server) reportSuspend(ref string, e *entity, dag string, d *described) 
 	s.status.Report(ref, catalog.Condition{Type: "Suspend", Status: "False", Reason: "NotGated", Severity: "Warning",
 		Message: "spec.suspend has no effect: DAG " + dag + " does not ask kigumi's gate, so its schedule still runs. Add the precondition kigumi workflow gate " +
 			strings.TrimPrefix(ref, "workflow:") + " --run \"$DAG_NAME~$DAG_RUN_ID\" --on-error allow"})
+}
+
+const (
+	// labeled is the condition that says whether scheduled runs carry the
+	// labels of the entities their Workflow names.
+	labeled = "Labeled"
+	// maxLabeledTargets bounds the entities a Workflow's targets name that
+	// are compared: a schedule carries one entity's labels, so more say
+	// little more.
+	maxLabeledTargets = 20
+	// maxMissingShown bounds the labels a message names.
+	maxMissingShown = 10
+)
+
+// reportLabeled reports, for a Workflow whose DAG has a schedule, whether
+// the runs Dagu's schedule starts, which get only the DAG's own labels,
+// carry those the entities its spec.targets name (names with no pattern)
+// find their runs by (findPairs), as kigumi gives the runs it starts for
+// them: without, they show on no page of theirs and are no deployment of
+// theirs. Only named targets are compared, so the message, which any
+// reader of the Workflow sees, names nothing its spec does not. Nothing
+// without a schedule or such a target. False when the catalog could not
+// be asked, so the next round comes sooner, keeping what was reported.
+func (s *server) reportLabeled(ctx context.Context, c *config, ref string, e *entity, dag string, d *described) bool {
+	targets := namedTargets(e)
+	if len(d.dag.DAG.Schedule) == 0 || len(targets) == 0 {
+		s.status.Remove(ref, labeled)
+		return true
+	}
+	has := map[string]bool{}
+	for _, l := range d.dag.DAG.Labels {
+		k, v, _ := strings.Cut(l, "=")
+		has[strings.ToLower(strings.TrimSpace(k))+"="+strings.ToLower(strings.TrimSpace(v))] = true
+	}
+	var missing []string
+	compared := 0
+	for _, m := range targets {
+		page, err := s.catalog.QueryAsPlugin(ctx, catalog.Select{Selector: m, Limit: maxLabeledTargets})
+		if err != nil {
+			slog.DebugContext(ctx, "cannot read the entities a Workflow targets", "workflow", ref, "err", err)
+			return false
+		}
+		for _, raw := range page.Items {
+			var t entity
+			if json.Unmarshal(raw, &t) != nil || strings.EqualFold(t.Kind, "workflow") || !s.selects(ctx, &c.match, &t) {
+				continue
+			}
+			pairs, ok, err := c.findPairs(&t)
+			if err != nil || !ok {
+				continue // the validator reports a bad annotation where it is
+			}
+			compared++
+			for _, p := range pairs {
+				if !has[p] && !slices.Contains(missing, p) {
+					missing = append(missing, p)
+				}
+			}
+		}
+	}
+	switch {
+	case compared == 0:
+		s.status.Remove(ref, labeled)
+	case len(missing) == 0:
+		s.status.Report(ref, catalog.Condition{Type: labeled, Status: "True", Reason: "Matched",
+			Message: "The runs its schedule starts carry the labels of the entities it targets, so they show on their pages"})
+	default:
+		slices.Sort(missing)
+		shown := strings.Join(missing[:min(len(missing), maxMissingShown)], ", ")
+		if len(missing) > maxMissingShown {
+			shown += fmt.Sprintf(" and %d more", len(missing)-maxMissingShown)
+		}
+		s.status.Report(ref, catalog.Condition{Type: labeled, Status: "False", Reason: "MissingLabels", Severity: "Warning",
+			Message: "The runs Dagu's schedule starts lack " + shown + ", which the entities it targets find their runs by, so they show on no page of theirs and are no deployment of theirs: add them to the labels of DAG " + dag})
+	}
+	return true
+}
+
+// namedTargets are e's spec.targets that name their entities: names with
+// no pattern.
+func namedTargets(e *entity) []entitymatch.Match {
+	raw, ok := e.Spec["targets"]
+	if !ok {
+		return nil
+	}
+	b, err := json.Marshal(raw)
+	if err != nil {
+		return nil
+	}
+	var all []entitymatch.Match
+	if json.Unmarshal(b, &all) != nil {
+		return nil
+	}
+	var out []entitymatch.Match
+	for _, m := range all {
+		if len(m.Names) > 0 && !slices.ContainsFunc(m.Names, func(n string) bool { return strings.ContainsAny(n, "*?{") }) {
+			out = append(out, m)
+		}
+	}
+	return out
 }

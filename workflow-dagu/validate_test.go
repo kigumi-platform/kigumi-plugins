@@ -43,7 +43,7 @@ const ours = `"engine": "workflow-dagu", "workflow": "create-service", `
 // none.
 func TestValidateWorkflows(t *testing.T) {
 	wd := newWorld(t)
-	if rec := wd.call("GET", "/_kigumi/cap/entity-validator.v1/kinds", ""); rec.Code != 200 || !strings.Contains(rec.Body.String(), `"items":["workflow"]`) {
+	if rec := wd.call("GET", "/_kigumi/cap/entity-validator.v1/kinds", ""); rec.Code != 200 || !strings.Contains(rec.Body.String(), `"items":["component","workflow"]`) {
 		t.Fatalf("%d %s", rec.Code, rec.Body)
 	}
 	specs := map[string]string{
@@ -132,6 +132,57 @@ func TestValidateTiesStart(t *testing.T) {
 		rec := wd.call("POST", startPath, `{"id": "run-1", "values": `+tt.values+`}`)
 		if refused := rec.Code >= 300; refused != tt.refused || (errs > 0) != refused {
 			t.Errorf("%s: %d errors, start %d %s", tt.spec, errs, rec.Code, rec.Body)
+		}
+	}
+}
+
+// TestValidateLabelsAnnotation: of the kinds whose runs are shown, a labels
+// annotation that cannot be used shows on the entity at its path, an error
+// in a check and a warning when the catalog loads, which keeps the entity;
+// a good one, another kind's and another plugin's have none.
+func TestValidateLabelsAnnotation(t *testing.T) {
+	wd := newWorld(t)
+	wd.configure(t, map[string]any{"match": map[string]any{"kinds": []string{"Component", "workflow"}}, "kindLabels": map[string]any{"group": map[string]string{"team": "{name}"}}})
+	if rec := wd.call("GET", "/_kigumi/cap/entity-validator.v1/kinds", ""); !strings.Contains(rec.Body.String(), `"items":["component","group","workflow"]`) {
+		t.Fatalf("kinds: %s", rec.Body)
+	}
+	ent := func(kind, name, key, v string) string {
+		return `{"kind": "` + kind + `", "metadata": {"name": "` + name + `", "namespace": "default", "annotations": {"` + key + `": "` + v + `"}}}`
+	}
+	const key = "kigumi/labels.workflow-dagu"
+	body := `{"mode": "%s", "entities": [` + strings.Join([]string{
+		ent("Component", "good", key, "service=legacy"),
+		ent("Component", "bad", key, "nope=x"),
+		ent("Group", "team", key, "team=a:b"),
+		ent("System", "other-kind", key, "nope=x"),
+		ent("Component", "other-plugin", "kigumi/labels.argo", "nope=x"),
+	}, ",") + `]}`
+	for mode, sev := range map[string]string{"load": "warning", "check": "error"} {
+		rec := wd.call("POST", "/_kigumi/cap/entity-validator.v1/validate", strings.Replace(body, "%s", mode, 1))
+		var ans struct {
+			Items []struct {
+				Ref      string
+				Problems []validationProblem
+			}
+		}
+		json.Unmarshal(rec.Body.Bytes(), &ans)
+		got := map[string]string{}
+		for _, it := range ans.Items {
+			for _, p := range it.Problems {
+				got[it.Ref] += p.Severity + " " + p.Field + ": " + p.Message
+			}
+		}
+		want := map[string]string{
+			"component:default/bad": sev + " metadata.annotations." + key + `: "nope" is not a label the runs of a component are found by (env, service); the entity's runs cannot be listed`,
+			"group:default/team":    sev + " metadata.annotations." + key + `: team: "a:b" is not a Dagu label value`,
+		}
+		if len(got) != len(want) {
+			t.Errorf("%s: %q", mode, got)
+		}
+		for ref, w := range want {
+			if !strings.HasPrefix(got[ref], w) {
+				t.Errorf("%s %s: %q, want %q", mode, ref, got[ref], w)
+			}
 		}
 	}
 }

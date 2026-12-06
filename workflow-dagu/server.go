@@ -78,6 +78,10 @@ type config struct {
 	// KindLabels are the labels of the entities of a kind, lowercase, in
 	// place of EntityLabels.
 	KindLabels map[string]map[string]string `json:"kindLabels"`
+	// LabelsAnnotation is the annotation by which an entity the rule for
+	// its kind does not fit gives its own label values (labels.go);
+	// kigumi/labels.<plugin name> when not set.
+	LabelsAnnotation string `json:"labelsAnnotation"`
 	// Match selects the entities whose runs are shown here, as an extension
 	// match of catalog-entity-ui.v1. Components when not set.
 	Match *entitymatch.Match `json:"match"`
@@ -92,8 +96,10 @@ type config struct {
 	labels       []label            // Labels, read and sorted by key
 	entityLabels []label            // EntityLabels, the same
 	kindLabels   map[string][]label // KindLabels, the same
-	match        entitymatch.Match  // Match, or its default
-	refresh      refresh
+	// labelsAnnotation is LabelsAnnotation, or its default once applied.
+	labelsAnnotation string
+	match            entitymatch.Match // Match, or its default
+	refresh          refresh
 }
 
 // refresh holds Refresh and RunningRefresh in seconds, as workflow.v1 has
@@ -170,6 +176,10 @@ func readConfig(raw []byte) (*config, error) {
 		if len(c.kindLabels[kind]) == 0 {
 			return nil, fmt.Errorf("invalid config: kindLabels.%s: at least one label is required", kind)
 		}
+	}
+	if c.labelsAnnotation = c.LabelsAnnotation; c.labelsAnnotation != "" && (!labelsAnnotationRE.MatchString(c.labelsAnnotation) ||
+		strings.HasPrefix(c.labelsAnnotation, "kigumi/") && !strings.HasPrefix(c.labelsAnnotation, "kigumi/labels.")) {
+		return nil, errors.New("invalid config: labelsAnnotation: an annotation key such as kigumi/labels.workflow-dagu or acme.com/dagu-labels; of kigumi's own keys only kigumi/labels.<name>")
 	}
 	if c.refresh.Idle, err = seconds("refresh", c.Refresh, defaultRefresh); err != nil {
 		return nil, err
@@ -366,6 +376,9 @@ func (s *server) applyConfig(raw []byte) error {
 	if err != nil {
 		return err
 	}
+	if c.labelsAnnotation == "" {
+		c.labelsAnnotation = "kigumi/labels." + s.name
+	}
 	s.cfg.Store(c)
 	s.authz.Reset()
 	return nil
@@ -491,6 +504,8 @@ func (s *server) manifest() map[string]any {
 					"type":                 "object",
 					"additionalProperties": labelsSchema("Labels the runs of entities of this kind are found by"),
 				},
+				"labelsAnnotation": map[string]any{"type": "string", "minLength": 1, "maxLength": 253,
+					"description": "The annotation by which an entity the labels of its kind do not fit gives its own values, as key=value pairs, such as service=legacy-receipts; default kigumi/labels.<plugin name>"},
 				"match":          entitymatch.Schema("The entities whose runs are shown; components when not set. A Workflow's runs are shown when it matches too"),
 				"refresh":        map[string]any{"type": "string", "minLength": 1, "description": "How often a caller may poll again for runs, as a Go duration, default 15s; 0s leaves the hint out"},
 				"runningRefresh": map[string]any{"type": "string", "minLength": 1, "description": "The same while a run is queued, waiting or running, default 5s; 0s leaves the hint out"},

@@ -471,7 +471,7 @@ func apiTokens(alice, bob, guest *user) {
 // their pages, through entity-status.v1, reported by each plugin as it
 // reconciles: a Webhook's Ready (notify-webhook), a Role's Ready
 // (permission-rbac), a NotificationPolicy's Ready (notifications), a
-// Schedule's Active and a Workflow's Ready (workflow-dagu).
+// Schedule's Active and a Workflow's Ready and Labeled (workflow-dagu).
 func entityStatus(alice *user) {
 	for path, want := range map[string][]string{
 		"/catalog/webhook.notify.kigumi/default/dev-chat":             {"<strong>notify-webhook</strong>", ">Ready</span> Notifications routed here are sent"},
@@ -479,6 +479,9 @@ func entityStatus(alice *user) {
 		"/catalog/notificationpolicy.notify.kigumi/default/dev":       {"<strong>notifications</strong>", ">Ready</span> Routes what group:default/dev is sent", ">Muting"},
 		"/catalog/schedule/default/business-hours":                    {"<strong>notifications</strong>", ">Active"},
 		"/catalog/workflow/default/new-service":                       {"<strong>workflow-dagu</strong>", ">Ready</span> Dagu has DAG create-service"},
+		// Its scheduled runs carry receipts-dev's labels, so they are its
+		// deployments.
+		"/catalog/workflow/default/receipts-deploy-dev": {"<strong>workflow-dagu</strong>", ">Labeled</span> The runs its schedule starts carry the labels"},
 	} {
 		// A plugin that started before the ones it depends on reports what
 		// it saw then, and again at its next minute.

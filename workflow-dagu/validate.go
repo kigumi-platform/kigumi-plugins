@@ -16,7 +16,8 @@ import (
 // this engine runs, as far as only the engine can tell: what it refuses
 // when it describes or starts one, and the form fields its templates,
 // steps and prefill name that the DAG has no param for. The workflows
-// plugin checks the rest, which is every engine's.
+// plugin checks the rest, which is every engine's. Of the kinds whose runs
+// are shown, it checks the labels annotation (labels.go).
 
 const (
 	validatorCapability = "entity-validator.v1"
@@ -32,7 +33,43 @@ type validationProblem struct {
 }
 
 func (s *server) handleValidatedKinds(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]any{"items": []string{"workflow"}})
+	kinds := []string{"workflow"}
+	if c := s.cfg.Load(); c != nil {
+		kinds = append(kinds, c.annotatedKinds()...)
+	}
+	slices.Sort(kinds)
+	writeJSON(w, http.StatusOK, map[string]any{"items": slices.Compact(kinds)})
+}
+
+// annotatedKinds are the kinds whose runs are shown, by match or by a rule
+// of their own, lowercase, so whose labels annotation is read.
+func (c *config) annotatedKinds() []string {
+	var out []string
+	for _, k := range c.match.Kinds {
+		if k = strings.ToLower(k); k != "workflow" && !strings.ContainsAny(k, "*?.") {
+			out = append(out, k)
+		}
+	}
+	for k := range c.kindLabels {
+		out = append(out, k)
+	}
+	return out
+}
+
+// validateAnnotation is what is wrong with e's labels annotation: an error
+// in a check, a warning when the catalog loads, so the entity stays and
+// only its runs cannot be had.
+func (c *config) validateAnnotation(e *entity, check bool) []validationProblem {
+	_, err := c.overrides(e)
+	if err == nil {
+		return nil
+	}
+	path, msg, _ := strings.Cut(err.Error(), ": ")
+	sev := "warning"
+	if check {
+		sev = "error"
+	}
+	return []validationProblem{{Severity: sev, Field: path, Message: msg + "; the entity's runs cannot be listed, and none starts for it, until it is fixed"}}
 }
 
 func (s *server) handleValidate(w http.ResponseWriter, r *http.Request) {
@@ -69,8 +106,16 @@ func (s *server) handleValidate(w http.ResponseWriter, r *http.Request) {
 		return p
 	}
 	items := []map[string]any{}
+	annotated := c.annotatedKinds()
 	for i := range in.Entities {
 		e := &in.Entities[i]
+		ref := strings.ToLower(e.Kind) + ":" + namespace(e) + "/" + e.Metadata.Name
+		if slices.Contains(annotated, strings.ToLower(e.Kind)) {
+			if ps := c.validateAnnotation(e, in.Mode == "check"); len(ps) > 0 {
+				items = append(items, map[string]any{"ref": ref, "problems": ps})
+			}
+			continue
+		}
 		if engine, _ := e.Spec["engine"].(string); engine != s.name || !strings.EqualFold(e.Kind, "workflow") {
 			continue
 		}

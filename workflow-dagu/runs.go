@@ -410,11 +410,11 @@ func (s *server) runQuery(ctx context.Context, sc *runScope) (q url.Values, ok b
 		}
 		return url.Values{"name": {dag}}, true, nil
 	}
-	sel, ok, err := selector(c.findLabels(e.Kind), e)
+	pairs, ok, err := c.findPairs(e)
 	if !ok || err != nil {
 		return nil, false, err
 	}
-	return url.Values{"labels": {sel}}, true, nil
+	return url.Values{"labels": {strings.Join(pairs, ",")}}, true, nil
 }
 
 // findLabels are the labels the runs of an entity of kind, not a Workflow,
