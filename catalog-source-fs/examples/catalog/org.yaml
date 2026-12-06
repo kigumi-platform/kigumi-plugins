@@ -72,3 +72,13 @@ metadata:
 spec:
   type: automation
   owner: dev
+---
+apiVersion: kigumi/v1
+kind: ServiceAccount
+metadata:
+  name: deployment-source-workflows
+  title: Deployment reader
+  description: The deployment-source-workflows plugin acts as it to read deploy runs from the workflow engines, for everyone who may see an entity's deployments.
+spec:
+  type: integration
+  owner: admins

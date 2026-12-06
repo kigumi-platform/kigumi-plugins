@@ -1,0 +1,34 @@
+# Deployments (deployments, deployment-source-workflows). Whoever may read
+# an entity may see its deployments: what is live and went before, with
+# versions, who and when, but not the runs' logs or other parameters, which
+# need the workflow permissions (workflows.yaml).
+apiVersion: rbac.kigumi/v1
+kind: Policy
+metadata: {name: deployment-history}
+spec:
+  rules:
+    - effect: allow
+      subjects: ["*"]
+      permissions: [deployment.history.read]
+      resources: {types: [catalog-entity]}
+      when: ownerDepth >= 0
+---
+# The service account kigumi.yml binds to deployment-source-workflows: it
+# reads the deploy runs of the entities on whose behalf the plugin asks, after
+# the plugin checks that the person may see them; nothing else.
+apiVersion: rbac.kigumi/v1
+kind: RoleBinding
+metadata: {name: deployment-reader-member}
+spec:
+  role: member
+  subjects: [serviceaccount:default/deployment-source-workflows]
+---
+apiVersion: rbac.kigumi/v1
+kind: Policy
+metadata: {name: deployment-reader}
+spec:
+  rules:
+    - effect: allow
+      subjects: [serviceaccount:default/deployment-source-workflows]
+      permissions: [catalog.entity.read, workflow.run.read]
+      resources: {types: [catalog-entity], kinds: [component, instance, resource, workflow]}

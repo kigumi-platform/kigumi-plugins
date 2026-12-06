@@ -109,6 +109,42 @@ spec:
     service: "{values.SERVICE|name}"
     component: "{entities.SERVICE.spec.instanceOf|name}"
 ---
+# Deploys: their runs are receipts' deployments (spec.deployment), which
+# deployment-source-workflows shows on the Deployments tab. Dagu runs them on
+# its schedule too; each run is its instance's, by the service label, and a
+# run counts only for the instance the Workflow targets.
+apiVersion: kigumi/v1
+kind: Workflow
+metadata:
+  name: receipts-deploy
+  title: Deploy receipts to production
+  description: Build, test and deploy receipts to production
+spec:
+  type: operations
+  owner: dev
+  engine: workflow-dagu
+  workflow: receipts-deploy
+  targets:
+    - {kinds: [instance], names: [receipts-prod]}
+  deployment:
+    version: VERSION         # the param holding the version deployed
+---
+apiVersion: kigumi/v1
+kind: Workflow
+metadata:
+  name: receipts-deploy-dev
+  title: Deploy receipts to development
+  description: Deploy receipts' release candidate to development
+spec:
+  type: operations
+  owner: dev
+  engine: workflow-dagu
+  workflow: receipts-deploy-dev
+  targets:
+    - {kinds: [instance], names: [receipts-dev]}
+  deployment:
+    version: VERSION
+---
 # Suspended: kigumi's run gate, which its DAG asks first, skips the runs
 # Dagu's schedule starts until spec.suspend goes; people may still start it.
 apiVersion: kigumi/v1

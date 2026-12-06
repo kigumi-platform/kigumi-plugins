@@ -1,0 +1,124 @@
+openapi: 3.1.0
+info:
+  title: deployments
+  version: 0.1.0
+  description: >
+    The plugin's own API, under `/api<mount>` (`/api/deployments` by
+    default), which its Deployments tab calls as the signed-in user. The
+    entity, which must have the tab, and each instance are read from the
+    catalog as the user; each deploy tool (deployment-source.v1) is asked
+    as the user too.
+paths:
+  /deployments:
+    get:
+      operationId: listEntityDeployments
+      summary: What is deployed for an entity
+      description: >
+        For each deploy tool that says something of the entity, what is
+        live, its health when the tool watches it, and a page of its
+        deployments, newest first. A tool that cannot answer is there with
+        an error, the others all the same. With source and cursor, the next
+        page of that tool's.
+      parameters:
+        - { name: ref, in: query, required: true, description: "The entity, `kind:namespace/name`.", schema: { type: string, examples: ["instance:default/receipts-prod"] } }
+        - { name: source, in: query, description: The plugin name of one deploy tool, for the next page of its deployments. , schema: { type: string } }
+        - { name: cursor, in: query, description: That source's nextCursor. , schema: { type: string, maxLength: 1024 } }
+      responses:
+        "200":
+          description: The sources.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [sources]
+                properties:
+                  sources: { type: array, items: { $ref: "#/components/schemas/Source" } }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "502": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+  /environments:
+    get:
+      operationId: listEntityEnvironments
+      summary: The grid of an entity's instances
+      description: >
+        The entity's instances the user may read, at most 50, by their
+        Environment's tier, production first, then the Environment's title
+        and their own, each with what every deploy tool says is live there
+        and its latest deployment. An entity with no instances has no rows.
+      parameters:
+        - { name: ref, in: query, required: true, description: "The entity, `kind:namespace/name`.", schema: { type: string, examples: ["component:default/receipts"] } }
+      responses:
+        "200":
+          description: The rows.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [rows]
+                properties:
+                  rows:
+                    type: array
+                    items:
+                      type: object
+                      required: [ref, title, sources]
+                      properties:
+                        ref: { type: string }
+                        title: { type: string }
+                        environment:
+                          type: object
+                          description: Left out when the user may not read it.
+                          required: [ref, title]
+                          properties:
+                            ref: { type: string }
+                            title: { type: string }
+                            tier: { type: string }
+                        sources:
+                          type: array
+                          description: Each with its latest deployment as its only item.
+                          items: { $ref: "#/components/schemas/Source" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "502": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+components:
+  responses:
+    Error:
+      description: An error.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+  schemas:
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code: { type: string, examples: [bad_ref, bad_request, not_found, sources_unavailable, catalog_unavailable] }
+            message: { type: string }
+    Source:
+      type: object
+      required: [plugin, title, items]
+      description: >
+        One deploy tool's answer, as deployment-source.v1 gives it: current,
+        health and items are its Deployment and health objects.
+      properties:
+        plugin: { type: string }
+        title: { type: string }
+        url: { type: string }
+        current: { type: object }
+        health: { type: object }
+        items: { type: array, items: { type: object } }
+        nextCursor: { type: string }
+        error: { type: string, description: Why it has nothing to say, such as that it cannot be reached. }
+        forbidden: { type: boolean, description: "The user may not see this tool's deployments of the entity (deployment.history.read); it has nothing else." }
+        warnings:
+          type: array
+          maxItems: 10
+          description: What the tool could not read, such as one of several engines; its answer is partial.
+          items: { type: string, maxLength: 300 }

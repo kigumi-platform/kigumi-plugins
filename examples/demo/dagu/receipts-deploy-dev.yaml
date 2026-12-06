@@ -1,0 +1,28 @@
+# Deploys receipts' release candidate to development: a run of the
+# receipts-dev instance (its service label) and of the receipts component
+# (its component label). Its Workflow (git-catalog/workflows.yaml) makes its
+# runs deployments of receipts-dev, so the receipts component's Deployments
+# tab shows development ahead of production.
+description: Deploy receipts' release candidate to development
+labels: [service=receipts-dev, component=receipts, env=dev]
+schedule: "*/10 * * * *"
+shell: bash
+params:
+  - VERSION: "1.5.0-rc.1"
+steps:
+  - name: build
+    description: Build the image
+    script: |
+      echo "building registry.local/receipts:${VERSION}"
+      sleep 0.5
+      echo registry.local/receipts:${VERSION}
+    output: IMAGE
+
+  - name: deploy
+    description: Roll it out to development
+    depends: [build]
+    script: |
+      for i in 1 2; do
+        echo "replica receipts-dev-${i}: ${IMAGE} ready (${i}/2)"
+        sleep 0.3
+      done

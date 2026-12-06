@@ -1,0 +1,313 @@
+// The Deployments tab (catalog-entity-ui.v1). On a component or resource
+// with instances, a grid of where it runs: one row per instance by tier,
+// with the version each deploy tool says is live there and its latest
+// deployment, then what a tool deploys of it as a whole, such as an app of
+// apps. Elsewhere, such as on an instance, each tool's own section:
+// what is live, its health and its deployments, newest first, with more
+// on request. It is plain markup in its own light DOM, drawn with the
+// kit, so the page can draw it (kit mode).
+
+const TAG = "deployments-tab";
+
+// The Runs tab of the workflows plugin, where a deployment's run is shown.
+const RUNS_TAB = "workflows/runs";
+
+const TONES = {
+  in_progress: "k-tone-info",
+  succeeded: "k-tone-ok",
+  failed: "k-tone-danger",
+  cancelled: "k-tone-warning",
+};
+
+const HEALTH_TONES = {
+  healthy: "k-tone-ok",
+  progressing: "k-tone-info",
+  degraded: "k-tone-danger",
+};
+
+const WORDS = { in_progress: "in progress" };
+
+function el(tag, text, attrs = {}) {
+  const e = document.createElement(tag);
+  if (text != null) e.textContent = text;
+  for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
+  return e;
+}
+
+function date(s) {
+  const d = s ? new Date(s) : null;
+  return d && !Number.isNaN(d.getTime()) ? d : null;
+}
+
+const relative = new Intl.RelativeTimeFormat(undefined, { numeric: "auto" });
+
+function ago(d) {
+  const secs = Math.round((d.getTime() - Date.now()) / 1000);
+  for (const [unit, size] of [["day", 86400], ["hour", 3600], ["minute", 60]]) {
+    if (Math.abs(secs) >= size) return relative.format(Math.round(secs / size), unit);
+  }
+  return relative.format(secs, "second");
+}
+
+// web is whether u is an http(s) address, the only links taken from a tool.
+function web(u) {
+  try {
+    return ["http:", "https:"].includes(new URL(u).protocol);
+  } catch {
+    return false;
+  }
+}
+
+function when(s) {
+  const d = date(s);
+  return d ? el("time", ago(d), { datetime: d.toISOString(), title: d.toLocaleString() }) : "";
+}
+
+function status(d) {
+  return el("span", WORDS[d.status] ?? d.status, { class: `k-badge ${TONES[d.status] ?? ""}`.trim() });
+}
+
+function health(h) {
+  if (!h) return "";
+  const b = el("span", h.status, { class: `k-badge ${HEALTH_TONES[h.status] ?? ""}`.trim() });
+  if (h.message) b.title = h.message;
+  return b;
+}
+
+// by is who deployed: a person's ref shows their name.
+function by(s) {
+  if (!s) return "";
+  const m = /^user:[^/]+\/(.+)$/.exec(s);
+  return m ? m[1] : s;
+}
+
+// drift says which tools disagree on what is live, as "A says 1.4.2, B
+// says 1.5.0", or "" when they agree or fewer than two know.
+function drift(sources) {
+  const live = sources.filter((s) => s.current);
+  if (new Set(live.map((s) => s.current.version)).size < 2) return "";
+  return live.map((s) => `${s.title} says ${s.current.version}`).join(", ");
+}
+
+function driftBanner(text) {
+  return el("div", `The deploy tools disagree on what is live: ${text}.`, { class: "k-banner k-tone-warning", role: "status" });
+}
+
+class DeploymentsTab extends HTMLElement {
+  #started = false;
+
+  connectedCallback() {
+    if (this.#started || !this.kigumi) return;
+    this.#started = true;
+    this.replaceChildren(el("p", "Loading…", { class: "k-muted" }));
+    this.#render().catch((err) => {
+      console.error(`${TAG}:`, err);
+      this.replaceChildren(el("p", `Deployments cannot be shown (${err.message}).`, { class: "k-error" }));
+    });
+  }
+
+  async #get(path) {
+    const r = await this.kigumi.fetch(path, { headers: { Accept: "application/json" } });
+    const body = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(body?.error?.message ?? `HTTP ${r.status}`);
+    return body;
+  }
+
+  async #render() {
+    const ref = encodeURIComponent(this.kigumi.entityRef);
+    const grid = await this.#get(`/environments?ref=${ref}`);
+    // What the tools say of the entity itself: on one with instances, what
+    // deploys them as a whole, such as an app of apps.
+    const { sources } = await this.#get(`/deployments?ref=${ref}`);
+    if (grid.rows.length) {
+      const parts = [this.#grid(grid.rows)];
+      if (sources.length) parts.push(el("h2", "As a whole", { class: "k-subhead" }), ...this.#sources(sources));
+      this.replaceChildren(...parts);
+      return;
+    }
+    if (!sources.length) {
+      this.replaceChildren(el("p", "No deploy tool says anything of this entity.", { class: "k-muted" }));
+      return;
+    }
+    this.replaceChildren(...this.#sources(sources));
+  }
+
+  // sources draws each tool's answer: one alone without a card, its tool
+  // named under it; several as a card each, after a warning when they
+  // disagree on what is live.
+  #sources(sources) {
+    if (sources.length === 1) return [this.#source(sources[0], false)];
+    const d = drift(sources);
+    return [...(d ? [driftBanner(d)] : []), ...sources.map((s) => this.#source(s, true))];
+  }
+
+  // runLink links d to its run on the entity's Runs tab, else to the tool;
+  // content is text or a node, such as the version as code.
+  #runLink(content, d, ref) {
+    const k = this.kigumi;
+    if (d.run?.engine && d.run?.id) {
+      const href = `${k.entityPath(ref, RUNS_TAB)}#run=${encodeURIComponent(d.run.engine)}/${encodeURIComponent(d.run.id)}`;
+      const a = el("a", null, { href });
+      a.append(content);
+      a.addEventListener("click", (e) => {
+        if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey) return;
+        e.preventDefault();
+        k.navigate(href);
+      });
+      return a;
+    }
+    const e = web(d.url) ? el("a", null, { href: d.url, target: "_blank", rel: "noopener" }) : el("span");
+    e.append(content);
+    return e;
+  }
+
+  #grid(rows) {
+    const k = this.kigumi;
+    const table = el("table", null, { class: "k-middle" });
+    const head = el("tr");
+    for (const h of ["Environment", "Instance", "Live", "Health", "Latest", "Source"]) head.append(el("th", h, { scope: "col" }));
+    table.append(el("thead"), el("tbody"));
+    table.tHead.append(head);
+    for (const r of rows) {
+      const env = r.environment ? `${r.environment.title}${r.environment.tier ? ` (${r.environment.tier})` : ""}` : "—";
+      const path = k.entityPath(r.ref, `${k.plugin}/deployments`);
+      const name = el("a", r.title, { href: path });
+      name.addEventListener("click", (e) => {
+        if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey) return;
+        e.preventDefault();
+        k.navigate(path);
+      });
+      const sources = r.sources.length ? r.sources : [null];
+      const d = drift(r.sources);
+      sources.forEach((s, i) => {
+        const tr = el("tr");
+        if (i === 0) {
+          tr.append(el("td", env, { rowspan: String(sources.length) }));
+          const td = el("td", null, { rowspan: String(sources.length) });
+          td.append(name);
+          // Tools that disagree on what is live there.
+          if (d) td.append(" ", el("span", "tools disagree", { class: "k-badge k-tone-warning", title: d }));
+          tr.append(td);
+        }
+        if (!s) {
+          tr.append(el("td", "Not deployed, as far as any tool knows", { class: "k-muted", colspan: "4" }));
+        } else if (s.error) {
+          tr.append(el("td", `Cannot be asked: ${s.error}`, { class: "k-muted", colspan: "3" }), el("td", s.title));
+        } else {
+          const live = el("td");
+          live.append(s.current ? this.#runLink(el("code", s.current.version), s.current, r.ref) : el("span", "nothing", { class: "k-muted" }));
+          const hl = el("td");
+          hl.append(health(s.health));
+          const latest = el("td");
+          const d = s.items[0];
+          if (d) {
+            // What and how it went on one line, when under it.
+            latest.append(this.#runLink(d.version, d, r.ref), " ", status(d));
+            const at = when(d.startedAt);
+            if (at) {
+              const line = el("div", null, { class: "k-small k-muted" });
+              line.append(at);
+              latest.append(line);
+            }
+          }
+          const src = el("td");
+          src.append(web(s.url) ? el("a", s.title, { href: s.url, target: "_blank", rel: "noopener" }) : s.title);
+          tr.append(live, hl, latest, src);
+        }
+        table.tBodies[0].append(tr);
+      });
+    }
+    return table;
+  }
+
+  // source draws one tool's answer: as a card titled with the tool when
+  // framed, else plainly, with "From <tool>" under what is live.
+  #source(s, framed) {
+    const section = el("section", null, framed ? { class: "k-card" } : {});
+    const tool = web(s.url) ? el("a", s.title, { href: s.url, target: "_blank", rel: "noopener" }) : el("span", s.title);
+    if (framed) {
+      const title = el("h3", null, { class: "k-subhead" });
+      title.append(tool);
+      section.append(title);
+    }
+    if (s.error) {
+      section.append(el("p", `${s.title} cannot be asked: ${s.error}`, { class: "k-error" }));
+      return section;
+    }
+    if (s.forbidden) {
+      section.append(el("p", `You may not see ${s.title}'s deployments here.`, { class: "k-muted" }));
+      return section;
+    }
+    // A partial answer: what the tool could not read.
+    for (const w of s.warnings ?? []) section.append(el("div", `Some deployments may be missing: ${w}`, { class: "k-banner k-tone-warning", role: "status" }));
+    const now = el("dl");
+    const row = (term, ...value) => {
+      const dd = el("dd");
+      dd.append(...value);
+      now.append(el("dt", term), dd);
+    };
+    if (s.current) {
+      // The version links to its run, as in the history; when is when it
+      // went live, so it says so.
+      const at = when(s.current.finishedAt || s.current.startedAt);
+      const said = at ? el("span", "deployed ", { class: "k-muted" }) : "";
+      if (said) said.append(at);
+      row("Live", this.#runLink(el("code", s.current.version), s.current, this.kigumi.entityRef), " ", said);
+      if (s.current.revision) row("Revision", el("code", s.current.revision));
+    } else {
+      row("Live", el("span", "nothing, as far as it knows", { class: "k-muted" }));
+    }
+    if (s.health) row("Health", health(s.health), s.health.message ? ` ${s.health.message}` : "");
+    if (!framed) row("From", tool);
+    section.append(now);
+
+    const table = el("table");
+    const head = el("tr");
+    for (const h of ["Version", "Status", "Started", "By"]) head.append(el("th", h, { scope: "col" }));
+    table.append(el("thead"), el("tbody"));
+    table.tHead.append(head);
+    const add = (items) => {
+      for (const d of items) {
+        const tr = el("tr");
+        const v = el("td");
+        v.append(this.#runLink(d.version, d, this.kigumi.entityRef));
+        // The one that is live, which a newer failed or running one may
+        // be above.
+        if (s.current?.id && d.id === s.current.id) v.append(" ", el("span", "live", { class: "k-badge", title: "What is live" }));
+        if (d.message) v.append(el("div", d.message, { class: "k-small k-muted" }));
+        const st = el("td");
+        st.append(status(d));
+        const at = el("td");
+        at.append(when(d.startedAt));
+        tr.append(v, st, at, el("td", by(d.by)));
+        table.tBodies[0].append(tr);
+      }
+    };
+    add(s.items);
+    section.append(s.items.length ? table : el("p", "No deployments.", { class: "k-muted" }));
+    let cursor = s.nextCursor;
+    if (cursor) {
+      const more = el("button", "Show older", { type: "button" });
+      more.addEventListener("click", async () => {
+        more.disabled = true;
+        try {
+          const q = new URLSearchParams({ ref: this.kigumi.entityRef, source: s.plugin, cursor });
+          const { sources } = await this.#get(`/deployments?${q}`);
+          const next = sources[0];
+          if (next?.error) throw new Error(next.error);
+          if (next?.forbidden) throw new Error("you may not see them");
+          add(next?.items ?? []);
+          cursor = next?.nextCursor;
+          if (cursor) more.disabled = false;
+          else more.remove();
+        } catch (err) {
+          more.replaceWith(el("p", `Older ones cannot be shown (${err.message}).`, { class: "k-error" }));
+        }
+      });
+      section.append(more);
+    }
+    return section;
+  }
+}
+
+if (!customElements.get(TAG)) customElements.define(TAG, DeploymentsTab);

@@ -205,7 +205,7 @@ func (s *server) handleRunAction(w http.ResponseWriter, r *http.Request) {
 	if !found && newID != id {
 		now = &dagRun{Name: dag, DAGRunID: newID, StatusLabel: "queued", TriggerType: "rerun", Labels: run.Labels}
 	}
-	info, ok := s.info(c, now, perms)
+	info, ok := s.info(r.Context(), c, now, perms)
 	if !ok {
 		writeError(w, http.StatusBadGateway, "dagu_error", "malformed answer from Dagu")
 		return

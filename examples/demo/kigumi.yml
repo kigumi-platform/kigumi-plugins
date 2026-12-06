@@ -160,6 +160,7 @@ plugins:
             match: { kinds: [component], types: [service] }
             tabs:
               - catalog/instances
+              - deployments/deployments    # where it runs: the version live in each environment
               - catalog/relations
               - catalog/dependencies
               - catalog-api-docs/apis
@@ -173,10 +174,12 @@ plugins:
           - name: instances              # where something runs: what to do there, and what was done
             match: { kinds: [instance] }
             tabs:
+              - deployments/deployments    # what is live here, and what went before
               - { ref: workflows/workflows, empty: show }
               - workflows/runs
               - catalog/dependencies
               - catalog/relations
+              - docs/docs                  # its component's docs
             cards:
               - { ref: catalog/metadata, width: medium }
               - { ref: catalog/related, width: medium }
@@ -250,6 +253,13 @@ plugins:
       match: {kinds: [component, instance, resource, workflow]}   # whose runs are shown; what runs, and the Workflows of this engine
       refresh: 15s                # how often a caller may poll for runs, 5s while one is going (runningRefresh)
 
+  - name: deployments            # the Deployments tab: what is live where, from every deploy tool (deployment-source.v1)
+    run: ../../deployments/bin/deployments
+
+  - name: deployment-source-workflows   # deployments from the runs of Workflows with spec.deployment (git-catalog/workflows.yaml), on any engine
+    run: ../../deployment-source-workflows/bin/deployment-source-workflows
+    serviceAccount: deployment-source-workflows   # reads the engines' runs as it (policies/deployments.yaml)
+
   - name: workflows              # the Workflows page: form, review, start
     run: ../../workflows/bin/workflows
     config:
@@ -258,6 +268,8 @@ plugins:
         - {type: operations, title: Operations}
       entityTab:                  # which entities get the tab; workflows choose among them (targets)
         match: {kinds: [component, instance]}
+      runs:                       # the Runs tab and card: where things run, and what runs there
+        match: {kinds: [component, instance, resource, workflow]}
 
   - name: docs                   # the Docs page, each doc's pages, and the Docs tab
     run: ../../docs/bin/docs

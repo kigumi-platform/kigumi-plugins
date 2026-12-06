@@ -67,6 +67,7 @@ func main() {
 	violations()
 	entityEvents(alice)
 	entityStatus(alice)
+	deployments(alice, bob)
 	// These mostly wait: for kigumi to notice a process broken, each its
 	// own (diagram-d2 crashed and hung, Dagu hung), and for the CLI's
 	// device login to come round. Run together, they wait together, each
@@ -1027,6 +1028,83 @@ func failed(fs ...string) {
 }
 
 // together runs steps at the same time and waits for them all.
+// deployments: the receipts component's Deployments tab is a grid of its
+// instances, production first, each with the version its deploy
+// Workflow's runs put there, as deployment-source-workflows reads them from
+// workflow-dagu as its bound service account (deployment-source.v1);
+// development is ahead of production. An instance's own tab has what is
+// live and its deployments, linked to their runs; payments, deployed by
+// no tool, has none, and no tab.
+func deployments(alice, bob *user) {
+	type src struct {
+		Plugin, Title string
+		Current       *struct{ Version string }
+		Items         []struct {
+			Version, Status string
+			Run             *struct{ Engine, ID string }
+		}
+	}
+	var grid struct {
+		Rows []struct {
+			Ref         string
+			Environment *struct{ Tier string }
+			Sources     []src
+		}
+	}
+	const path = "/api/deployments/environments?ref=component%3Adefault%2Freceipts"
+	// The deploy runs run.sh starts may still be going.
+	live := func(i int) string {
+		if i >= len(grid.Rows) || len(grid.Rows[i].Sources) == 0 || grid.Rows[i].Sources[0].Current == nil {
+			return ""
+		}
+		return grid.Rows[i].Sources[0].Current.Version
+	}
+	for deadline := time.Now().Add(2 * time.Minute); ; time.Sleep(time.Second) {
+		if !alice.getJSON(path, &grid) {
+			return
+		}
+		if live(0) == "1.4.2" && live(1) == "1.5.0-rc.1" || time.Now().After(deadline) {
+			break
+		}
+	}
+	var refs []string
+	for _, r := range grid.Rows {
+		refs = append(refs, r.Ref)
+	}
+	if !slices.Equal(refs, []string{"instance:default/receipts-prod", "instance:default/receipts-dev"}) || grid.Rows[0].Environment == nil || grid.Rows[0].Environment.Tier != "production" {
+		fail(alice, http.MethodGet, path, fmt.Sprintf("rows %v, want receipts-prod (production), then receipts-dev", refs))
+		return
+	}
+	if live(0) != "1.4.2" || live(1) != "1.5.0-rc.1" || grid.Rows[0].Sources[0].Title != "Dagu" {
+		fail(alice, http.MethodGet, path, fmt.Sprintf("live %q and %q, want 1.4.2 in production and 1.5.0-rc.1 in development", live(0), live(1)))
+	}
+	var tab struct{ Sources []src }
+	p := "/api/deployments/deployments?ref=instance%3Adefault%2Freceipts-dev"
+	if bob.getJSON(p, &tab) {
+		if len(tab.Sources) != 1 || tab.Sources[0].Plugin != "deployment-source-workflows" || len(tab.Sources[0].Items) == 0 ||
+			tab.Sources[0].Items[0].Run == nil || tab.Sources[0].Items[0].Run.Engine != "workflow-dagu" || !strings.HasPrefix(tab.Sources[0].Items[0].Run.ID, "receipts-deploy-dev~") {
+			fail(bob, http.MethodGet, p, fmt.Sprintf("sources %+v, want deployment-source-workflows with workflow-dagu's receipts-deploy-dev runs", tab.Sources))
+		}
+	}
+	p = "/api/deployments/deployments?ref=instance%3Adefault%2Fpayments-prod"
+	if alice.getJSON(p, &tab) && len(tab.Sources) != 0 {
+		fail(alice, http.MethodGet, p, fmt.Sprintf("sources %+v, want none: no tool deploys payments", tab.Sources))
+	}
+	// The catalog loads the tab's module without a session.
+	newUser("anonymous").get("/deployments/assets/tab.js")
+	// The catalog shows the tab where the plugin says there is something.
+	for page, want := range map[string]bool{"/catalog/instance/default/receipts-prod": true, "/catalog/component/default/receipts": true, "/catalog/instance/default/payments-prod": false} {
+		b := alice.get(page)
+		if b != nil && strings.Contains(string(b), "/-/deployments/deployments") != want {
+			fail(alice, http.MethodGet, page, fmt.Sprintf("Deployments tab shown %v, want %v", !want, want))
+		}
+		// A deployment links to its run on the Runs tab, which is there.
+		if b != nil && want && !strings.Contains(string(b), "/-/workflows/runs") {
+			fail(alice, http.MethodGet, page, "no Runs tab, where a deployment's run is shown")
+		}
+	}
+}
+
 func together(steps ...func()) {
 	var wg sync.WaitGroup
 	for _, step := range steps {

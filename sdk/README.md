@@ -5,7 +5,7 @@ optional: the plugin protocol is plain HTTP, and every SDK only wraps it.
 
 | Directory | Module | Packages |
 |---|---|---|
-| [`go/`](go) | `kigumi.sadman.xyz/kigumi-plugins/sdk/go` | `authz`: ask `permission.v1` whether the user may do something, batched and fail-closed; no provider means permissions are off. `logs`: log the way core reads it. `tracing`: send the plugin's own spans, of the requests it serves, the calls it makes and its reconciles, to the collector core sends its spans to, in core's traces. `editurl`: edit link patterns for sources. `entitymatch`: the entity selector of `kigumi/spec/catalog` (selector.yml), as a type: match, check and read it from a query string. `entitytemplate`: field templates such as `{namespace}/{name}` or `{name|slug}`, filled in from an entity. `catalog`: list catalog.v1 entities and cache them, knowing whether the catalog had read every source, hear their changes at once (`Watcher`), and read one for a permission check about a person. `identity`: check the X-Kigumi-Identity token of a request made for a person. `celx`: the CEL functions kigumi's expressions share, `ref` and `tier`. `glob`: the patterns kigumi's selectors take, `*` for any run of characters. `picker`: write a `picker.v1` provider: the types of its answers, its limits, the reading of its requests and its error answers, tied to the contract. `workflowfields`: a Workflow's entity fields, read and resolved as workflow.v1 says, for workflow engines. `workflowruns`: what workflow engines share when they show and act on runs: workflow.v1's statuses and actions, the permission each action needs, the context of a permission check on a run, and log pages, and the runs' metrics. `notifychannel`: the deliveries' metrics every notify-channel.v1 channel serves alike. `events`: publish events through core's event hub without blocking the change, queued, batched and retried in order, and watch them with an `Informer` that lists then watches, relisting when its version is gone and resyncing. `controller`: reconcile by key, idempotently, from a rate-limited work queue that never hands one key to two workers and backs off a failing key. `route`: name the route pattern answering each request, for core's request metrics. `listener`: serve on the address core or the deployment gives, never one fixed in code. `health`: answer `/_kigumi/health` with Kubernetes-style conditions, ready when the ones that gate traffic are True. `metrics`: serve Prometheus metrics named after the plugin at `/_kigumi/metrics`, which core adds to its own, and tie them to the README |
+| [`go/`](go) | `kigumi.sadman.xyz/kigumi-plugins/sdk/go` | `authz`: ask `permission.v1` whether the user may do something, batched and fail-closed; no provider means permissions are off. `logs`: log the way core reads it. `tracing`: send the plugin's own spans, of the requests it serves, the calls it makes and its reconciles, to the collector core sends its spans to, in core's traces. `editurl`: edit link patterns for sources. `entitymatch`: the entity selector of `kigumi/spec/catalog` (selector.yml), as a type: match, check and read it from a query string. `entitytemplate`: field templates such as `{namespace}/{name}` or `{name|slug}`, filled in from an entity. `catalog`: list catalog.v1 entities and cache them, knowing whether the catalog had read every source, hear their changes at once (`Watcher`), and read one for a permission check about a person. `identity`: check the X-Kigumi-Identity token of a request made for a person. `serviceaccount`: the identity of the service account kigumi.yml binds to the plugin, to call capabilities as it when no user is asking. `celx`: the CEL functions kigumi's expressions share, `ref` and `tier`. `glob`: the patterns kigumi's selectors take, `*` for any run of characters. `picker`: write a `picker.v1` provider: the types of its answers, its limits, the reading of its requests and its error answers, tied to the contract. `workflowfields`: a Workflow's entity fields, read and resolved as workflow.v1 says, for workflow engines. `workflowruns`: what workflow engines share when they show and act on runs: workflow.v1's statuses and actions, the permission each action needs, the context of a permission check on a run, and log pages, and the runs' metrics. `notifychannel`: the deliveries' metrics every notify-channel.v1 channel serves alike. `events`: publish events through core's event hub without blocking the change, queued, batched and retried in order, and watch them with an `Informer` that lists then watches, relisting when its version is gone and resyncing. `controller`: reconcile by key, idempotently, from a rate-limited work queue that never hands one key to two workers and backs off a failing key. `route`: name the route pattern answering each request, for core's request metrics. `listener`: serve on the address core or the deployment gives, never one fixed in code. `health`: answer `/_kigumi/health` with Kubernetes-style conditions, ready when the ones that gate traffic are True. `metrics`: serve Prometheus metrics named after the plugin at `/_kigumi/metrics`, which core adds to its own, and tie them to the README |
 
 The plugins in this repository use the Go SDK through a `replace` directive in
 their `go.mod`:
@@ -52,6 +52,26 @@ name, at most five minutes), with keys it publishes at `/_kigumi/jwks`. The
 verifier fetches them once, again when a token names a key it does not know
 (at most every 30 seconds), and shares one fetch among concurrent requests.
 Forward the token unchanged when you call a capability for the person.
+
+## `serviceaccount`
+
+```go
+sa := serviceaccount.New(os.Getenv("KIGUMI_CORE"), os.Getenv("KIGUMI_TOKEN"), nil)
+tok, sub, err := sa.Identity(ctx) // sub: serviceaccount:default/<the bound account>
+switch {
+case errors.Is(err, serviceaccount.ErrNotBound):  // kigumi.yml binds no account to this plugin
+case errors.Is(err, serviceaccount.ErrNoAccount): // its ServiceAccount entity, or owner, is gone
+case err != nil:                                   // core cannot answer now: try again
+}
+req.Header.Set(identity.Header, tok) // a capability call as the account
+```
+
+For a plugin kigumi.yml binds a service account to (`plugins[].serviceAccount`):
+the account's identity, which core signs for this plugin for five minutes,
+asked for again a minute before it ends, once for all callers. The plugin
+need not know the account's name. Check the user's own permission first,
+and ask only about what the user asked about: the account may read more
+than the user, and what it reads must not reach one who may not.
 
 ## `logs`
 

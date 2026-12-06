@@ -203,6 +203,8 @@ type runInfo struct {
 	StatusLabel string            `json:"statusLabel,omitempty"`
 	Title       string            `json:"title"`
 	Workflow    string            `json:"workflow,omitempty"`
+	Entity      string            `json:"entity,omitempty"`
+	Params      map[string]string `json:"params,omitempty"`
 	QueuedAt    string            `json:"queuedAt,omitempty"`
 	StartedAt   string            `json:"startedAt,omitempty"`
 	FinishedAt  string            `json:"finishedAt,omitempty"`
@@ -223,11 +225,12 @@ type dagRun struct {
 	FinishedAt  string   `json:"finishedAt"`
 	TriggerType string   `json:"triggerType"`
 	Labels      []string `json:"labels"`
+	Params      string   `json:"params"` // when the list has them; else the run's details do
 }
 
 // info tells of r as workflow.v1 does, or false for a run whose name or id
 // is not one this plugin can address.
-func (s *server) info(c *config, r *dagRun, perms map[string]bool) (runInfo, bool) {
+func (s *server) info(ctx context.Context, c *config, r *dagRun, perms map[string]bool) (runInfo, bool) {
 	if !partRE.MatchString(r.Name) || !partRE.MatchString(r.DAGRunID) {
 		return runInfo{}, false
 	}
@@ -251,7 +254,12 @@ func (s *server) info(c *config, r *dagRun, perms map[string]bool) (runInfo, boo
 	}
 	if ns, name, ok := strings.Cut(labels[workflowLabel], "/"); ok && nameRE.MatchString(ns) && nameRE.MatchString(name) {
 		info.Workflow = "workflow:" + ns + "/" + name
+	} else if ws := s.workflowsOf(ctx, r.Name); len(ws) == 1 {
+		// One the engine started itself, such as on a schedule: the
+		// Workflow's when it is the only one that runs the DAG.
+		info.Workflow = "workflow:" + namespace(&ws[0]) + "/" + ws[0].Metadata.Name
 	}
+	info.Entity = labelRef(labels[entityLabel])
 	if ns, name, ok := strings.Cut(labels[startedByLabel], "/"); ok && nameRE.MatchString(ns) && nameRE.MatchString(name) {
 		info.StartedBy = "user:" + ns + "/" + name
 	}
@@ -450,6 +458,10 @@ func (s *server) handleRuns(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "bad_cursor", "malformed cursor")
 		return
 	}
+	only, names, ok := runFilters(w, q)
+	if !ok {
+		return
+	}
 	sc, ok := s.openScope(w, r, c, identity, q.Get("entity"))
 	if !ok {
 		return
@@ -471,6 +483,19 @@ func (s *server) handleRuns(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	dq := maps.Clone(q0)
+	if len(only) > 0 && dq.Get("name") == "" {
+		// Only some Workflows' runs: those of their DAGs, which Dagu's name
+		// filter narrows to when there is one; the runs are filtered again
+		// below, as the filter matches part of a name.
+		dags := s.dagsOf(r.Context(), only)
+		if len(dags) == 0 {
+			writeJSON(w, http.StatusOK, ans) // none this engine runs
+			return
+		}
+		if len(dags) == 1 {
+			dq.Set("name", dags[0])
+		}
+	}
 	dq.Set("limit", strconv.Itoa(limit))
 	if cursor != "" {
 		dq.Set("cursor", cursor)
@@ -478,7 +503,10 @@ func (s *server) handleRuns(w http.ResponseWriter, r *http.Request) {
 	// A Workflow's runs are listed from its DAG's own endpoint: the name
 	// filter of the general list matches part of a name, so its pages would
 	// hold runs of other DAGs.
-	pinned := dq.Get("name")
+	pinned := ""
+	if sc.isWorkflow() {
+		pinned = dq.Get("name")
+	}
 	var runs []dagRun
 	var next string
 	if pinned != "" {
@@ -498,12 +526,90 @@ func (s *server) handleRuns(w http.ResponseWriter, r *http.Request) {
 		if pinned != "" && runs[i].Name != pinned {
 			continue
 		}
-		if info, ok := s.info(c, &runs[i], perms); ok {
-			ans.Items = append(ans.Items, info)
+		info, ok := s.info(r.Context(), c, &runs[i], perms)
+		if !ok || len(only) > 0 && !slices.Contains(only, info.Workflow) {
+			continue
 		}
+		if len(names) > 0 {
+			info.Params = s.namedParams(r.Context(), c, &runs[i], names)
+		}
+		ans.Items = append(ans.Items, info)
 	}
 	ans.NextCursor = next
 	writeJSON(w, http.StatusOK, ans)
+}
+
+// The most Workflows and params a listRuns may name.
+const (
+	maxFilterWorkflows = 20
+	maxFilterParams    = 10
+)
+
+// workflowRefRE is a Workflow's ref, workflow:namespace/name.
+var workflowRefRE = regexp.MustCompile(`^workflow:[a-z0-9]([a-z0-9._-]{0,62}[a-z0-9])?/[a-z0-9]([a-z0-9._-]{0,62}[a-z0-9])?$`)
+
+// runFilters reads listRuns' workflow and params. On failure it has
+// answered.
+func runFilters(w http.ResponseWriter, q url.Values) (only, names []string, ok bool) {
+	only, names = q["workflow"], q["params"]
+	if len(only) > maxFilterWorkflows || len(names) > maxFilterParams {
+		writeError(w, http.StatusBadRequest, "bad_filter", fmt.Sprintf("at most %d workflows and %d params", maxFilterWorkflows, maxFilterParams))
+		return nil, nil, false
+	}
+	for _, ref := range only {
+		if !workflowRefRE.MatchString(ref) {
+			writeError(w, http.StatusBadRequest, "bad_filter", "workflow must be a Workflow's ref, such as workflow:default/deploy")
+			return nil, nil, false
+		}
+	}
+	for _, n := range names {
+		if len(n) > 64 || !paramNameRE.MatchString(n) {
+			writeError(w, http.StatusBadRequest, "bad_filter", "params must be field names, such as VERSION")
+			return nil, nil, false
+		}
+	}
+	return only, names, true
+}
+
+// dagsOf are the DAGs of those of the Workflows refs this plugin runs.
+func (s *server) dagsOf(ctx context.Context, refs []string) []string {
+	all, _ := s.workflows.Load(ctx)
+	var out []string
+	for _, e := range all {
+		dag, _ := e.Spec["workflow"].(string)
+		if slices.Contains(refs, "workflow:"+namespace(&e)+"/"+e.Metadata.Name) && partRE.MatchString(dag) && !slices.Contains(out, dag) {
+			out = append(out, dag)
+		}
+	}
+	return out
+}
+
+// namedParams are the params names of run, read from its details when
+// Dagu's list does not have them; nil when it has none of them.
+func (s *server) namedParams(ctx context.Context, c *config, run *dagRun, names []string) map[string]string {
+	raw := run.Params
+	if raw == "" {
+		var d struct {
+			Details struct {
+				Params string `json:"params"`
+			} `json:"dagRunDetails"`
+		}
+		if err := s.daguGet(ctx, c, runPath(run.Name, run.DAGRunID), &d); err != nil {
+			return nil
+		}
+		raw = d.Details.Params
+	}
+	all := parseParams(raw)
+	var out map[string]string
+	for _, n := range names {
+		if v, ok := all[n]; ok {
+			if out == nil {
+				out = map[string]string{}
+			}
+			out[n] = clip(strings.Trim(v, `"`), 1000)
+		}
+	}
+	return out
 }
 
 // daguList asks Dagu for runs with the query q.
@@ -775,7 +881,7 @@ func (s *server) handleRun(w http.ResponseWriter, r *http.Request) {
 	if skipped && d.Error == "" {
 		d.Error = "Skipped, as a precondition said: " + unmet(d.Preconditions)
 	}
-	info, ok := s.info(c, &d.dagRun, perms)
+	info, ok := s.info(r.Context(), c, &d.dagRun, perms)
 	if !ok {
 		// Dagu answered another run than the one asked for.
 		writeError(w, http.StatusBadGateway, "dagu_error", "malformed answer from Dagu")

@@ -166,6 +166,8 @@ config:
   match: {kinds: [component, workflow]}
 ```
 
+**Whose run it is.** A run's `workflow` is the Workflow it was started from, by the `kigumi-workflow` label; a run Dagu started itself, such as on its schedule, is the Workflow's that runs its DAG, when only one does (two Workflows that run one DAG leave it out, as which one's it is cannot be told). A run's `entity` is the entity it was started for in kigumi, by the plugin's own `kigumi-entity` label: whose run it is, as kigumi started it, which a deployment source takes over the entity's labels. listRuns takes `workflow` (at most 20 refs) for only those Workflows' runs, narrowed by Dagu's name filter when they run one DAG, and `params` (at most 10 names) for those params of each run, read from the run's details when Dagu's list leaves them out; a value in quotes loses them. Anything else is `400 bad_filter`.
+
 **Instances.** A component's Runs tab can show the runs of its instances, where it runs, as well as its own: give the component kind a label of its own, `kindLabels: {component: {component: "{name}"}}`, and have each run carry it besides the instance's. A Workflow started for an instance labels it from the instance, `component: "{entities.SERVICE.spec.instanceOf|name}"`; a DAG Dagu starts itself names it among its labels, `labels: [service=receipts-prod, component=receipts]`. One label finds them, as Dagu's label filter needs every label it is given, so the tab pages and finds a run as any other.
 
 **Run ids** are `<DAG name>~<Dagu run id>`, each half letters, digits, `_`, `.` and `-`, so one id fits a path segment. Anything else is not found, as a run of another entity is. A run whose DAG name or id does not fit is left out of lists.

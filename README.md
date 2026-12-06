@@ -38,6 +38,8 @@ Backstage `catalog-info.yaml` files work as they are.
 |---|---|
 | [workflows](workflows/README.md) | Self-service workflows: guided forms that start runs, from a Workflows page or an entity's page, and their runs, graphs and logs on entity pages |
 | [workflow-dagu](workflow-dagu/README.md) | Runs workflows on [Dagu](https://github.com/dagucloud/dagu) |
+| [deployments](deployments/README.md) | A Deployments tab: what is live in each environment and what went before, from your deploy tools, with a grid of where a component runs |
+| [deployment-source-workflows](deployment-source-workflows/README.md) | Deployments from the runs of deploy Workflows, on any workflow engine |
 
 ### Docs
 
@@ -97,6 +99,8 @@ flowchart TB
     subgraph wf["Workflows"]
         workflows("workflows")
         wfdagu("workflow-dagu")
+        deploys("deployments")
+        depwf("deployment-source-workflows")
     end
 
     subgraph docsArea["Docs"]
@@ -118,9 +122,11 @@ flowchart TB
     core --> catalog
     catalog -- "catalog-source.v1" --> srcgit & srcfs & srcsign & srcical
     core -- "signin-observer.v1" --> srcsign
-    catalog -- "catalog-entity-ui.v1" --> apidocs & workflows & docs
+    catalog -- "catalog-entity-ui.v1" --> apidocs & workflows & docs & deploys
     docs -- "docs-source.v1" --> docsgit & docsfs
     workflows -- "workflow.v1" --> wfdagu
+    deploys -- "deployment-source.v1" --> depwf
+    depwf -- "workflow.v1" --> wfdagu
     oidc --> idp
     srcgit & docsgit --> git
     srcical --> cal
@@ -139,7 +145,7 @@ flowchart TB
     class core core
     class oidc,basic,guest signin
     class catalog,srcgit,srcfs,srcsign,srcical,apidocs catalog
-    class workflows,wfdagu workflow
+    class workflows,wfdagu,deploys,depwf workflow
     class docs,docsgit,docsfs docs
     class rbac,shell,apiref,calendar platform
     class idp,git,dagu,cal ext
