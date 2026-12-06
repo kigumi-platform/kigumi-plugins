@@ -181,6 +181,19 @@ The events kigumi's pages fire for plugin code, all as `CustomEvent`s with their
 
 The catalog's sandbox frame and the page that holds it also pass `kigumi:ready` and `kigumi:init` between them as `postMessage`s: they are its own, and no plugin sends or receives them.
 
+## Badges
+
+A sidebar entry with a `badge` in `/_kigumi/nav` (`plugin/id`: the plugin's own, `ui.nav.badge`, or the one kigumi.yml's `plugins[].nav.badge` gives) shows that [badge.v1](../../../kigumi/docs/plugin-development.md#badges) badge beside its label: a count (more than 99 as 99+) or a short word, in its tone, its label as the tooltip and read out after the entry's name; in the rail, a dot on the icon. A top bar item with a `badge` in `/_kigumi/me`'s `header` (the plugin's own, `ui.header[].badge`) shows it on its icon, filled in its tone: so the notifications bell shows the unread count its plugin serves as a badge, while its dropdown stays `inbox.v1`'s (a bell whose plugin serves no badge shows the inbox's unread count, as before). The shell asks each provider once, after drawing the sidebar and top bar, as the user, and shows nothing from one that fails or takes over a second. It asks again a second after a live event about the user (the subject of `badge.changed.v1` too) and after a relist, and every 5 minutes while events arrive, every minute while not.
+
+Other pages draw badges with the same code: `/_kigumi/ui/badges.js` exports `Badges`, which keeps the badges of the links under an element, each named by `data-badge="plugin/id"`, about an entity or the user:
+
+```js
+const { Badges } = await import("/_kigumi/ui/badges.js");
+new Badges(document.querySelector("kigumi-shell")?.events).show(tabs, "component:default/api", true); // entity badges
+```
+
+Each is appended to its link as `<span class="k-badge k-tone-<tone>" data-k-badge title="<label>">`, so `kit.css` styles it. `element(badge)` draws one and `view(badge)` says what it shows, null for a malformed one.
+
 ## Navigation
 
 Every link is a normal full page load; the shell only makes it look smooth:
@@ -232,4 +245,4 @@ The icons are [Lucide](https://lucide.dev)'s, under the ISC licence, in `web/LIC
 
 ## Served files
 
-`GET|HEAD /_kigumi/cap/ui.v1/{kit.css,shell.js,picker.js,popups.js,icons.svg,inter.woff2,jetbrains-mono.woff2}`, plus `logo`, `logo-dark` and `favicon` when configured (with the type found in the file), each with a strong `ETag`; a matching `If-None-Match` gives `304`. The fonts are sent with `Cache-Control: public, max-age=604800`, the rest with `no-cache`. A page whose CSP sets `default-src` needs `font-src 'self'`.
+`GET|HEAD /_kigumi/cap/ui.v1/{kit.css,shell.js,picker.js,popups.js,badges.js,icons.svg,inter.woff2,jetbrains-mono.woff2}`, plus `logo`, `logo-dark` and `favicon` when configured (with the type found in the file), each with a strong `ETag`; a matching `If-None-Match` gives `304`. The fonts are sent with `Cache-Control: public, max-age=604800`, the rest with `no-cache`. A page whose CSP sets `default-src` needs `font-src 'self'`.

@@ -211,7 +211,7 @@ func TestUIEntityTabs(t *testing.T) {
 			t.Fatalf("%s: %d", path, rec.Code)
 		}
 		body := rec.Body.String()
-		for _, want := range []string{`<nav class="k-tabs" aria-label="Entity">`, `aria-current="page">` + current + `</a>`,
+		for _, want := range []string{`<nav class="k-tabs" aria-label="Entity" data-entity="component:default/payments">`, `aria-current="page">` + current + `</a>`,
 			`<details class="k-menu">`, `<span class="k-badge kind kind-component">Component</span>`} {
 			if !strings.Contains(body, want) {
 				t.Errorf("%s missing %q", path, want)

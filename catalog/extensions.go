@@ -60,6 +60,9 @@ type extension struct {
 	// Presence says the plugin answers whether the extension has anything
 	// for an entity (see presence.go).
 	Presence bool `json:"presence"`
+	// Badge is, for a tab, the id of one of the plugin's entity badges
+	// (badge.v1) to show beside its title unless a layout says otherwise.
+	Badge string `json:"badge"`
 	// Unavailable is an extension of a plugin that is down, from the last
 	// list it gave: its place says so rather than vanishing, so a tab a
 	// user knows, or a link to it, does not quietly go.

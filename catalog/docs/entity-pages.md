@@ -67,6 +67,18 @@ entityPage:
 
 The most specific setting given applies: the entry's, the layout's (which `extends` passes on), then `entityPage.empty`. The catalog only asks about tabs and cards it would hide: not those set to `show`, the tab being shown, or cards on pages other than Overview, so with `empty: show` a plugin is never asked. A plugin that does not answer within a second, or fails, has its tabs and cards shown, so an outage never looks like an entity without data. A link to a tab left out still opens it. Tabs and cards without `presence`, and the catalog's own, always show.
 
+## Tab badges
+
+A tab can show a [badge.v1](../../../kigumi/docs/plugin-development.md#badges) badge beside its title, about the entity: a count, such as runs in progress, or a short word, such as `failed`, in its tone. An extension tab shows its plugin's own entity badge when it declares `badge: <id>` (catalog-entity-ui.v1). A layout entry's `badge` puts another there, from any plugin that serves badges and on the catalog's own tabs too, or none:
+
+```yaml
+tabs:
+  - {ref: catalog/relations, badge: alerts/firing}   # another plugin's badge on the catalog's tab
+  - {ref: deployments/deployments, badge: none}     # the plugin's own, left out
+```
+
+`badge` is `plugin/id` of an entity badge, or `none`; it names one tab, not `plugin/*`, and cards have none. The page asks each provider once, after it is drawn, as the user, and again a second after a live event about the entity and after a relist; a provider that fails, takes over a second, or has nothing to show for the entity shows no badge, so a badge never holds up the page. A `plugin/id` no plugin serves shows nothing, so check it on a page after changing a layout.
+
 ## Entity page layout
 
 `entityPage.layouts` sets, per kind of entity, which tabs and Overview cards an entity page shows, in which order, at which width and under which title.

@@ -787,3 +787,47 @@ func TestStartLinksToRunPage(t *testing.T) {
 		t.Errorf("bad runId: %v", ans)
 	}
 }
+
+// The runs tab's badge: how many of the entity's latest runs are going, in
+// every engine, else that the latest failed, else none.
+func TestRunsBadge(t *testing.T) {
+	rw := newRunsWorld(t, "a", "b")
+	const path = "/_kigumi/cap/badge.v1/badges"
+	ask := func(q string) string {
+		rec := rw.call("GET", path+q, "", "")
+		if rec.Code != 200 {
+			t.Fatalf("%s: %d %s", q, rec.Code, rec.Body)
+		}
+		return strings.TrimSpace(rec.Body.String())
+	}
+	with := func(r map[string]any, status string) map[string]any { r["status"] = status; return r }
+	if got := ask(""); got != `{"items":{}}` {
+		t.Errorf("no global badges: %s", got)
+	}
+	if got := ask("?entity=" + runsEntity); got != `{"items":{}}` {
+		t.Errorf("no runs: %s", got)
+	}
+	rw.engines["a"].runs = []map[string]any{with(run("a1", 5), "running"), run("a2", 1)}
+	rw.engines["b"].runs = []map[string]any{with(run("b1", 4), "queued"), with(run("b2", 3), "failed")}
+	if got := ask("?entity=" + runsEntity); got != `{"items":{"runs":{"count":2,"label":"2 runs in progress","tone":"info"}}}` {
+		t.Errorf("going: %s", got)
+	}
+	if asked := rw.engines["b"].asked; !strings.Contains(asked[len(asked)-1], "limit=20") {
+		t.Errorf("not asked for the latest 20: %v", asked)
+	}
+	rw.engines["a"].runs = []map[string]any{run("a1", 1)}
+	rw.engines["b"].runs = []map[string]any{with(run("b2", 3), "failed")}
+	if got := ask("?entity=" + runsEntity); got != `{"items":{"runs":{"label":"The latest run failed","text":"failed","tone":"danger"}}}` {
+		t.Errorf("failed: %s", got)
+	}
+	rw.engines["a"].runs = []map[string]any{run("a1", 9)}
+	if got := ask("?entity=" + runsEntity); got != `{"items":{}}` {
+		t.Errorf("a later success: %s", got)
+	}
+	if got := ask("?entity=library:default/lib"); got != `{"items":{}}` {
+		t.Errorf("not matched: %s", got)
+	}
+	if rec := rw.call("GET", path+"?entity=bad", "", ""); rec.Code != 400 {
+		t.Errorf("bad entity: %d", rec.Code)
+	}
+}

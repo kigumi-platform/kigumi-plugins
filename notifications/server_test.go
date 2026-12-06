@@ -22,7 +22,7 @@ func TestManifest(t *testing.T) {
 		Optional []string `json:"optional"`
 		Mount    string   `json:"mount"`
 	}
-	if err := json.Unmarshal(rec.Body.Bytes(), &m); err != nil || strings.Join(m.Provides, ",") != "notify.v1,inbox.v1,entity-validator.v1,calendar-source.v1" || m.Mount != defaultMount {
+	if err := json.Unmarshal(rec.Body.Bytes(), &m); err != nil || strings.Join(m.Provides, ",") != "notify.v1,inbox.v1,entity-validator.v1,calendar-source.v1,badge.v1" || m.Mount != defaultMount {
 		t.Fatalf("%v %s", err, rec.Body)
 	}
 	if rec := g.do("GET", "/_kigumi/health", "", nil, nil); rec.Code != 503 || !strings.Contains(rec.Body.String(), "WaitingForConfig") {
@@ -406,5 +406,32 @@ func TestPage(t *testing.T) {
 	}
 	if rec := g.do("GET", "/_kigumi/manifest", "", nil, map[string]string{"Authorization": "Bearer wrong"}); rec.Code != 401 {
 		t.Errorf("wrong token %d", rec.Code)
+	}
+}
+
+// The unread badge: the inbox's unread count, in the tone of the most
+// severe unread one; none when all are read; no entity badges.
+func TestUnreadBadge(t *testing.T) {
+	g := newRig(t)
+	const path = "/_kigumi/cap/badge.v1/badges"
+	if rec := g.do("GET", path, "", &alice, nil); rec.Code != 200 || strings.TrimSpace(rec.Body.String()) != `{"items":{}}` {
+		t.Errorf("none: %d %s", rec.Code, rec.Body)
+	}
+	g.send("auth-token", strings.Replace(expiring, `,"dedupeKey":"tok-1"`, "", 1))
+	g.now = g.now.Add(time.Minute)
+	g.send("auth-token", strings.Replace(strings.Replace(expiring, `,"dedupeKey":"tok-1"`, "", 1), `"severity":"warning"`, `"severity":"danger"`, 1))
+	rec := g.do("GET", path, "", &alice, nil)
+	if got := strings.TrimSpace(rec.Body.String()); got != `{"items":{"unread":{"count":2,"label":"2 unread notifications","tone":"danger"}}}` {
+		t.Errorf("two: %s", got)
+	}
+	g.do("POST", inboxReadPath, `{"all":true}`, &alice, nil)
+	if got := strings.TrimSpace(g.do("GET", path, "", &alice, nil).Body.String()); got != `{"items":{}}` {
+		t.Errorf("all read: %s", got)
+	}
+	if got := strings.TrimSpace(g.do("GET", path+"?entity=component:default/a", "", &alice, nil).Body.String()); got != `{"items":{}}` {
+		t.Errorf("entity: %s", got)
+	}
+	if rec := g.do("GET", path, "", nil, nil); rec.Code != 401 {
+		t.Errorf("no identity: %d", rec.Code)
 	}
 }

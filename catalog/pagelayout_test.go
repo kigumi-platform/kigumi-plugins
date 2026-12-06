@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"maps"
 	"strings"
 	"testing"
 
@@ -466,7 +467,7 @@ func TestTones(t *testing.T) {
 		`<kigumi-shell tone="danger">`,
 		`<span class="k-badge" title="Lifecycle">production</span> <span class="k-badge k-tone-danger">env: prod</span>`,
 		`<p class="k-banner k-tone-danger" role="note">Production: &lt;changes&gt; page someone.</p>`,
-		`<nav class="k-tabs k-tone-danger" aria-label="Entity">`,
+		`<nav class="k-tabs k-tone-danger" aria-label="Entity" data-entity="component:default/`,
 		`<section class="card card-medium k-tone-warning" aria-label="Metadata">`, // the layout's, independent of the tone
 	} {
 		if !strings.Contains(b, want) {
@@ -679,5 +680,55 @@ func TestGrow(t *testing.T) {
 	}
 	if err := checkLayouts([]pageLayout{l}, nil); err == nil || !strings.Contains(err.Error(), "tabs do not grow") {
 		t.Errorf("a growing tab: %v", err)
+	}
+}
+
+// A tab shows its extension's own badge.v1 badge unless its layout entry
+// gives another plugin's or none; cards have none.
+func TestTabBadges(t *testing.T) {
+	exts := []*extension{
+		{Plugin: "workflows", ID: "runs", Title: "Runs", Placement: "tab", Badge: "running"},
+		{Plugin: "deploy", ID: "deployments", Title: "Deployments", Placement: "tab", Badge: "status"},
+		{Plugin: "docs", ID: "docs", Title: "Docs", Placement: "tab"},
+		{Plugin: "argo", ID: "status", Title: "Status", Placement: "card", Badge: "x"},
+	}
+	tabs, cards := defaultItems("Component", exts)
+	badges := func(items []item) map[string]string {
+		out := map[string]string{}
+		for _, it := range items {
+			if it.Badge != "" {
+				out[it.Ref] = it.Badge
+			}
+		}
+		return out
+	}
+	if got := badges(tabs); !maps.Equal(got, map[string]string{"workflows/runs": "workflows/running", "deploy/deployments": "deploy/status"}) {
+		t.Errorf("default tab badges = %v", got)
+	}
+	if got := badges(cards); len(got) != 0 {
+		t.Errorf("cards have badges: %v", got)
+	}
+	var entries []layoutItem
+	if err := json.Unmarshal([]byte(`[{"ref": "deploy/deployments", "badge": "none"}, {"ref": "docs/docs", "badge": "quality/failing"}, {"ref": "catalog/relations", "badge": "alerts/firing"}]`), &entries); err != nil {
+		t.Fatal(err)
+	}
+	got := badges(arrange(tabs, entries, "", "", nil, nil))
+	if want := map[string]string{"workflows/runs": "workflows/running", "docs/docs": "quality/failing", "catalog/relations": "alerts/firing"}; !maps.Equal(got, want) {
+		t.Errorf("arranged tab badges = %v, want %v", got, want)
+	}
+
+	for name, tt := range map[string]struct{ cfg, want string }{
+		"card badge":     {`"layouts": [{"name": "a", "cards": [{"ref": "argo/x", "badge": "argo/y"}]}]`, "cards have no badge"},
+		"wildcard badge": {`"layouts": [{"name": "a", "tabs": [{"ref": "argo/*", "badge": "argo/y"}]}]`, "a badge is for one tab"},
+		"bad badge":      {`"layouts": [{"name": "a", "tabs": [{"ref": "argo/x", "badge": "y"}]}]`, `badge must be none or plugin/id, got "y"`},
+		"heading badge":  {`"layouts": [{"name": "a", "cards": [{"heading": "H", "badge": "argo/y"}]}]`, "a heading entry has only a heading"},
+	} {
+		_, err := parseConfig([]byte(`{"entityPage": {` + tt.cfg + `}}`))
+		if err == nil || !strings.Contains(err.Error(), tt.want) {
+			t.Errorf("%s: %v, want %q", name, err, tt.want)
+		}
+	}
+	if _, err := parseConfig([]byte(`{"entityPage": {"layouts": [{"name": "a", "tabs": [{"ref": "argo/x", "badge": "none"}, {"ref": "argo/z", "badge": "argo/y"}]}]}}`)); err != nil {
+		t.Errorf("valid badges: %v", err)
 	}
 }

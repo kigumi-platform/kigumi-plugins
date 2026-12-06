@@ -142,7 +142,7 @@ func TestProtocol(t *testing.T) {
 		Optional []string
 	}
 	decodeBody(t, wd.call("GET", "/_kigumi/manifest", ""), &m)
-	if m.Name != "deployments" || len(m.Provides) != 1 || m.Optional[0] != sourceCapability {
+	if m.Name != "deployments" || strings.Join(m.Provides, ",") != "catalog-entity-ui.v1,badge.v1" || m.Optional[0] != sourceCapability {
 		t.Errorf("manifest %+v", m)
 	}
 	if rec := wd.call("GET", "/_kigumi/health", ""); rec.Code != 503 {
@@ -354,5 +354,27 @@ func TestAssetsPublic(t *testing.T) {
 	wd.s.ServeHTTP(rec, req)
 	if rec.Code != 200 || !strings.Contains(rec.Header().Get("Content-Type"), "javascript") {
 		t.Errorf("tab.js: %d %s", rec.Code, rec.Header())
+	}
+}
+
+// The tab's badge: going before failed before degraded, over the entity
+// and its instances; nothing when all is well or there is no tab.
+func TestStatusBadge(t *testing.T) {
+	wd := newWorld(t)
+	for ref, want := range map[string]string{
+		"component:default/receipts": `{"items":{"status":{"label":"The latest deployment failed","text":"failed","tone":"danger"}}}`,
+		"component:default/solo":     `{"items":{"status":{"label":"A deployment is going","text":"deploying","tone":"info"}}}`,
+		"component:default/quiet":    `{"items":{}}`,
+		"group:default/dev":          `{"items":{}}`,
+		"":                           `{"items":{}}`,
+	} {
+		rec := wd.get("/_kigumi/cap/badge.v1/badges?entity="+ref, "alice")
+		if rec.Code != 200 || strings.TrimSpace(rec.Body.String()) != want {
+			t.Errorf("%q: %d %s, want %s", ref, rec.Code, rec.Body, want)
+		}
+	}
+	wd.sources["dagu"]["instance:default/receipts-prod"] = `{"source": {"title": "Dagu"}, "items": [` + dep("d~2", "1.4.2", "succeeded") + `]}`
+	if got := strings.TrimSpace(wd.get("/_kigumi/cap/badge.v1/badges?entity=component:default/receipts", "alice").Body.String()); got != `{"items":{"status":{"label":"What is live is degraded","text":"degraded","tone":"warning"}}}` {
+		t.Errorf("degraded: %s", got)
 	}
 }

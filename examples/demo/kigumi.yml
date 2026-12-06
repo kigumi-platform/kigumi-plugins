@@ -331,6 +331,9 @@ plugins:
   - name: ui-shell
     run: ../../ui-shell/bin/ui-shell
     config: {title: kigumi demo}
+    # Home's sidebar entry shows another plugin's badge: the unread count
+    # notifications serves (badge.v1), as its bell does.
+    nav: {badge: notifications/unread}
     # Branding (see ui-shell/README.md), off so the demo keeps the default look:
     # config:
     #   title: kigumi demo

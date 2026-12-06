@@ -294,6 +294,8 @@ config:
 
 The list and a run's dialog update as soon as an engine publishes that a run of the entity changed (workflow.v1's live updates, heard through the page's `events`); while events arrive they ask again only every minute, in case one was lost, and as the engine's `refresh` says otherwise.
 
+The Runs tab carries a [badge](../../kigumi/docs/plugin-development.md#badges) (badge.v1, `workflows/runs`): how many of the entity's latest runs (20 per engine) are queued, waiting or running, in blue, else `failed` in red when the newest run failed, else nothing. It counts only the runs the engines show the user, and is asked again a second after an event about the entity, such as a run changing. The catalog's layout may put it on another tab, or leave it out (`badge: none`).
+
 By default the card and tab are on components and workflows. As with the catalog's [`empty`](../catalog/docs/entity-pages.md#empty-tabs-and-cards), they show only on entities some engine has runs of. A run opens in a dialog over the tab, at `#run=<engine>/<run id>`; starting a workflow from its form links there when the engine says how, rather than to the engine. There, who started it, the Workflow and each parameter that holds entity refs link to their catalog pages as [`<kigumi-entity-ref>`](../ui-shell/docs/plugin-pages.md#kigumi-entity-ref)s, which preview the entity on hover or focus with what the user may read.
 
 ## Run gate

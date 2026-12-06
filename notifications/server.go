@@ -164,6 +164,7 @@ func newServer(name, token, dataDir, core, baseURL string) (*server, error) {
 	s.mux.HandleFunc("PUT /_kigumi/config", s.handleConfig)
 	s.mux.HandleFunc("POST "+sendPath, s.handleSend)
 	s.mux.HandleFunc("GET "+inboxPath, s.handleInbox)
+	s.mux.HandleFunc("GET /_kigumi/cap/"+badgeCapability+"/badges", s.handleBadges)
 	s.mux.HandleFunc("POST "+inboxReadPath, s.handleInboxRead)
 	s.mux.HandleFunc("POST "+inboxDismissPath, s.handleInboxDismiss)
 	s.mux.HandleFunc("GET "+validatePath+"/kinds", s.handleValidatedKinds)
@@ -349,7 +350,8 @@ func (s *server) manifest() map[string]any {
 		"version":     pluginVersion,
 		"description": "Notifications: other plugins send people notifications, and each person's inbox keeps them",
 		"title":       "Notifications",
-		"provides":    []string{"notify.v1", "inbox.v1", validatorCapability, calendarCapability},
+		"provides":    []string{"notify.v1", "inbox.v1", validatorCapability, calendarCapability, badgeCapability},
+		"badges":      []map[string]string{{"id": unreadBadgeID, "scope": "global", "title": "Unread notifications"}},
 		// The catalog says who is in a group and their addresses; channel
 		// plugins deliver other than to the inbox.
 		"optional":    []string{"catalog.v1", "entity-status.v1", "notify-channel.v1", "permission.v1"},
@@ -370,7 +372,7 @@ func (s *server) manifest() map[string]any {
 			},
 			// The bell: shells that know inbox.v1 draw the latest
 			// notifications under it, others link to the page.
-			"header": []map[string]any{{"id": "inbox", "label": "Notifications", "path": "/", "icon": "bell", "panel": "inbox.v1"}},
+			"header": []map[string]any{{"id": "inbox", "label": "Notifications", "path": "/", "icon": "bell", "panel": "inbox.v1", "badge": unreadBadgeID}},
 		},
 		"api": map[string]any{"openapi": "/openapi.yml"},
 		"configSchema": map[string]any{

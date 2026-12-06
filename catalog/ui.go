@@ -998,6 +998,12 @@ func (s *server) extensionPage(w http.ResponseWriter, r *http.Request, x *index,
 	render(w, http.StatusOK, "extension", v)
 }
 
+// TabBadges reports whether a tab shows a badge.v1 badge, so the page loads
+// what asks for them.
+func (v *view) TabBadges() bool {
+	return slices.ContainsFunc(v.Tabs, func(t item) bool { return t.Badge != "" })
+}
+
 // TabHref is the link to tab t of e.
 func (v *view) TabHref(e *Entity, t item) string {
 	if t.Ext == nil {

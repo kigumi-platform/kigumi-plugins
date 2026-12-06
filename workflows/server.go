@@ -133,6 +133,7 @@ func newServer(token string) *server {
 	s.mux.HandleFunc("PUT /_kigumi/config", s.handleConfig)
 	s.mux.HandleFunc("GET /_kigumi/cap/"+extensionCapability+"/extensions", s.handleExtensions)
 	s.mux.HandleFunc("GET /_kigumi/cap/"+extensionCapability+"/presence", s.handlePresence)
+	s.mux.HandleFunc("GET /_kigumi/cap/"+badgeCapability+"/badges", s.handleBadges)
 	s.mux.HandleFunc("GET /_kigumi/cap/"+pickerCapability+"/pickers", s.handlePickers)
 	s.mux.HandleFunc("GET /_kigumi/cap/"+pickerCapability+"/pickers/{id}", s.handleSuggest)
 	s.mux.HandleFunc("GET /_kigumi/cap/"+pickerCapability+"/pickers/{id}/values", s.handleLookup)
@@ -257,7 +258,7 @@ func extensionsFor(tab, runs *entitymatch.Match, withNot bool) extensionsAnswer 
 	}
 	add(tab, map[string]any{"id": "workflows", "title": "Workflows", "placement": "tab", "module": "/assets/tab.js", "element": "workflows-tab"})
 	add(runs, map[string]any{"id": runsCardID, "title": "Workflow runs", "placement": "card", "module": "/assets/runs.js", "element": "workflows-runs-card"})
-	add(runs, map[string]any{"id": runsTabID, "title": "Runs", "placement": "tab", "module": "/assets/runs.js", "element": "workflows-runs-tab"})
+	add(runs, map[string]any{"id": runsTabID, "title": "Runs", "placement": "tab", "module": "/assets/runs.js", "element": "workflows-runs-tab", "badge": runsBadgeID})
 	b, err := json.Marshal(map[string]any{"items": items})
 	if err != nil {
 		panic(err)
@@ -322,7 +323,8 @@ func (s *server) manifest() map[string]any {
 		"name":        s.name,
 		"version":     pluginVersion,
 		"description": "Start catalog Workflows: a form page by page, a review, then a run in their engine; and see their runs, from every engine",
-		"provides":    []string{extensionCapability, pickerCapability, validatorCapability},
+		"provides":    []string{extensionCapability, pickerCapability, validatorCapability, badgeCapability},
+		"badges":      []map[string]string{{"id": runsBadgeID, "scope": "entity", "title": "Runs in progress, or the latest failed"}},
 		"requires":    []string{"catalog.v1", "workflow.v1"},
 		"optional":    []string{"permission.v1", "entity-status.v1"},
 		"permissions": []map[string]string{

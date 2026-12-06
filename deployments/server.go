@@ -81,6 +81,7 @@ func extensionsFor(tab *entitymatch.Match, withNot bool) extensionsAnswer {
 			"match":     tab,
 			"kit":       true,
 			"presence":  true,
+			"badge":     statusBadgeID,
 		})
 	}
 	ans.body = mustJSON(map[string]any{"items": items})
@@ -151,6 +152,7 @@ func newServer(token string) *server {
 	s.mux.HandleFunc("PUT /_kigumi/config", s.handleConfig)
 	s.mux.HandleFunc("GET /_kigumi/cap/"+capability+"/extensions", s.handleExtensions)
 	s.mux.HandleFunc("GET /_kigumi/cap/"+capability+"/presence", s.handlePresence)
+	s.mux.HandleFunc("GET /_kigumi/cap/"+badgeCapability+"/badges", s.handleBadges)
 	s.mux.HandleFunc("/_kigumi/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "not_found", "no such endpoint")
 	})
@@ -280,7 +282,8 @@ func (s *server) manifest() map[string]any {
 		"version":     pluginVersion,
 		"description": "A Deployments tab on catalog instances, with what each deploy tool says is live there and went before, and a grid of the instances on the components and resources they are instances of",
 		"title":       "Deployments",
-		"provides":    []string{capability},
+		"provides":    []string{capability, badgeCapability},
+		"badges":      []map[string]string{{"id": statusBadgeID, "scope": "entity", "title": "Deploying, failed or degraded"}},
 		"requires":    []string{"catalog.v1"},
 		"optional":    []string{sourceCapability},
 		"mount":       defaultPrefix,

@@ -68,6 +68,7 @@ func main() {
 	entityEvents(alice)
 	entityStatus(alice)
 	deployments(alice, bob)
+	badges(alice, guest)
 	// These mostly wait: for kigumi to notice a process broken, each its
 	// own (diagram-d2 crashed and hung, Dagu hung), and for the CLI's
 	// device login to come round. Run together, they wait together, each
@@ -2823,4 +2824,42 @@ func mustRequest(method, target, body string, headers map[string]string) *http.R
 		req.Header.Set(k, v)
 	}
 	return req
+}
+
+// badges checks badge.v1 as the shell and the catalog use it: Home's
+// sidebar entry and the bell show notifications' unread badge (kigumi.yml
+// and its manifest), each provider answers for the user, and the catalog
+// marks the tabs that show one. Every answer is checked against badge.v1
+// by core's contract check.
+func badges(u, guest *user) {
+	var nav []struct{ Plugin, Badge string }
+	if u.getJSON("/_kigumi/nav", &nav) {
+		home := ""
+		for _, it := range nav {
+			if it.Plugin == "ui-shell" {
+				home = it.Badge
+			}
+		}
+		if home != "notifications/unread" {
+			fail(u, http.MethodGet, "/_kigumi/nav", "Home's badge is "+home+", want notifications/unread")
+		}
+	}
+	var me struct{ Header []struct{ Plugin, ID, Badge string } }
+	if u.getJSON("/_kigumi/me", &me) && !slices.ContainsFunc(me.Header, func(h struct{ Plugin, ID, Badge string }) bool {
+		return h.Plugin == "notifications" && h.Badge == "notifications/unread"
+	}) {
+		fail(u, http.MethodGet, "/_kigumi/me", "the bell has no unread badge")
+	}
+	u.get("/api/_cap/badge.v1@notifications/badges")
+	receipts := q("component:default/receipts")
+	u.get("/api/_cap/badge.v1@workflows/badges?entity=" + receipts)
+	u.get("/api/_cap/badge.v1@deployments/badges?entity=" + receipts)
+	u.get("/api/_cap/badge.v1@deployments/badges?entity="+q("component:default/nope"), http.StatusNotFound)
+	if page := string(u.get("/catalog/component/default/receipts")); !strings.Contains(page, `data-badge="workflows/runs"`) || !strings.Contains(page, "/assets/badges.js") {
+		fail(u, http.MethodGet, "/catalog/component/default/receipts", "the Runs tab shows no badge")
+	}
+	u.get("/_kigumi/ui/badges.js")
+	// A provider called by name needs access to it: a guest may not use
+	// notifications, so Home shows a guest no badge.
+	guest.get("/api/_cap/badge.v1@notifications/badges", http.StatusForbidden)
 }

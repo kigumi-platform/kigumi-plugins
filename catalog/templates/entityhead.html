@@ -30,10 +30,11 @@
 <ul>{{range .Conditions}}<li><span class="k-badge k-tone-{{.Tone}}" title="{{.Type}} is {{.Status}} since {{.LastTransitionTime.Format "2006-01-02 15:04:05 MST"}}">{{.Type}}{{if ne .Status "True"}}: {{or .Reason .Status}}{{end}}</span>{{with .Message}} {{.}}{{end}}</li>
 {{end}}</ul></li>
 {{end}}</ul></details>
-{{end}}<nav class="k-tabs{{with $.Tone.Tone}} k-tone-{{.}}{{end}}" aria-label="Entity">
+{{end}}<nav class="k-tabs{{with $.Tone.Tone}} k-tone-{{.}}{{end}}" aria-label="Entity" data-entity="{{$.Entity.Ref}}">
 <a href="{{$.Href .}}"{{if eq $.Tab ""}} aria-current="page"{{end}}>Overview</a>
-{{range $.Tabs}}<a href="{{$.TabHref $.Entity .}}"{{if eq $.Tab .Ref}} aria-current="page"{{end}}>{{.Title}}</a>
-{{end}}</nav>
+{{range $.Tabs}}<a href="{{$.TabHref $.Entity .}}"{{if eq $.Tab .Ref}} aria-current="page"{{end}}{{with .Badge}} data-badge="{{.}}"{{end}}>{{.Title}}</a>
+{{end}}</nav>{{if $.TabBadges}}
+<script type="module" src="{{$.Prefix}}/assets/badges.js"></script>{{end}}
 {{end}}
 {{end}}
 {{/* ext is the place of an extension; web/extensions.js mounts it. */}}

@@ -1,5 +1,6 @@
 // The picker element is its own module.
 import "./picker.js";
+import { Badges, ref as badgeRef } from "./badges.js";
 import { elsewhere, fresh, summary, where } from "./popups.js";
 
 const CONFIG = {};
@@ -377,6 +378,15 @@ span.avatar { box-sizing: border-box; padding-top: .1rem; }
 .badge { position: absolute; top: 0.05rem; left: calc(50% + 0.1rem); min-width: 1.05rem; height: 1.05rem; padding: 0 0.28rem; border-radius: 999px;
   font-size: 0.66rem; font-weight: 600; line-height: 1.05rem; text-align: center; color: #fff; background: var(--k-danger);
   box-shadow: 0 0 0 2px var(--k-header-bg, var(--k-bg)); }
+/* A top bar item's badge.v1 badge sits where the bell's count does, filled
+   in its tone. */
+.hitems .ibtn { position: relative; }
+.hitems .ibtn > .k-badge { position: absolute; top: 0.05rem; left: calc(50% + 0.1rem); min-width: 1.05rem; height: 1.05rem; padding: 0 0.28rem;
+  border-radius: 999px; font-size: 0.66rem; font-weight: 600; line-height: 1.05rem; text-align: center; font-variant-numeric: tabular-nums;
+  color: #fff; background: var(--tone, var(--k-muted)); box-shadow: 0 0 0 2px var(--k-header-bg, var(--k-bg)); }
+.hitems .k-tone-info { --tone: var(--k-info); } .hitems .k-tone-ok { --tone: var(--k-ok); }
+.hitems .k-tone-warning { --tone: var(--k-warning); } .hitems .k-tone-danger { --tone: var(--k-danger); }
+.hitems .k-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .inbox { width: 23rem; padding: 0; }
 .inbox .ihead { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; padding: 0.6rem 0.75rem;
   border-bottom: 1px solid var(--k-line); font-size: 0.9rem; font-weight: 600; }
@@ -417,7 +427,16 @@ nav a { display: flex; align-items: center; gap: 0.65rem; padding: 0.4rem 0.6rem
 nav a:hover { color: var(--k-fg); background: var(--k-soft); }
 nav a[aria-current="page"] { color: var(--k-fg); background: var(--k-soft); }
 nav a[aria-current="page"] .icon, nav a[aria-current="page"] .letter { color: var(--k-primary); }
-nav a span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+nav a .label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* A badge.v1 badge beside an entry: a count or a short word, in its tone. */
+nav a .k-badge { flex: none; position: relative; min-width: 1.25rem; padding: 0 0.4rem; border-radius: 999px; text-align: center;
+  font-size: 0.7rem; font-weight: 600; line-height: 1.25rem; font-variant-numeric: tabular-nums;
+  color: var(--k-secondary-fg, var(--k-muted)); background: var(--k-secondary, var(--k-soft)); }
+nav a .k-badge:is(.k-tone-info, .k-tone-ok, .k-tone-warning, .k-tone-danger) { color: color-mix(in oklab, var(--tone) 78%, var(--k-fg));
+  background: color-mix(in oklab, var(--tone) 12%, var(--k-surface)); }
+nav a .k-tone-info { --tone: var(--k-info); } nav a .k-tone-ok { --tone: var(--k-ok); }
+nav a .k-tone-warning { --tone: var(--k-warning); } nav a .k-tone-danger { --tone: var(--k-danger); }
+nav .k-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 /* Core's version, at the foot of the sidebar, for who core tells it. */
 nav .ver { margin: auto 0 0; padding: 0.75rem 0.6rem 0; font-size: 0.75rem; color: var(--k-muted);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -431,8 +450,12 @@ nav .ver { margin: auto 0 0; padding: 0.75rem 0.6rem 0; font-size: 0.75rem; colo
    and show as tooltips. */
 @media (min-width: 768px) {
   nav { overflow-x: hidden; }
-  nav a span:last-child { transition: opacity 0.15s ease; }
-  .rail nav a span:last-child, .rail nav .ver { opacity: 0; }
+  nav a .label { transition: opacity 0.15s ease; }
+  .rail nav a .label, .rail nav .ver { opacity: 0; }
+  /* In the rail a badge is a dot on its icon. */
+  .rail nav a { position: relative; }
+  .rail nav a .k-badge { position: absolute; top: 0.2rem; left: 1.45rem; min-width: 0; width: 0.5rem; height: 0.5rem; padding: 0;
+    font-size: 0; background: var(--tone, var(--k-muted)); }
 }
 main { width: 100%; max-width: var(--max); margin: 0 auto; padding: 2rem 2.5rem 4rem; outline: none; min-width: 0; }
 /* main takes focus from the skip link, or a click on the page, never from
@@ -618,6 +641,24 @@ const liveEvents = new LiveEvents();
 // inbox; detail.source ("shell" or a page's own name) says who, so neither
 // reloads for its own change.
 const INBOX_EVENT = "kigumi:inbox-changed";
+// The sidebar's and top bar's badge.v1 badges (/_kigumi/nav's and
+// /_kigumi/me header's badge), about the user.
+const navBadges = new Badges(liveEvents);
+const headerBadges = new Badges(liveEvents);
+
+// labelled names a top bar item el: its label, read out before a badge.v1
+// badge's (item.badge), which then rides on el as data-badge; without one,
+// its aria-label.
+function labelled(el, item) {
+  const ref = badgeRef(item.badge);
+  if (!ref) {
+    el.setAttribute("aria-label", item.label);
+    return;
+  }
+  el.dataset.badge = ref;
+  el.append(h("span", { class: "k-sr" }, item.label));
+}
+
 const INBOX_API = "/api/_cap/inbox.v1/inbox";
 const INBOX_LIMIT = 8;
 const INBOX_POLL = 60000;
@@ -764,16 +805,22 @@ class Bell {
     this.#soon = setTimeout(this.#onVisible, 200);
   };
   #onFocus = () => inView(focused());
-  #onChanged = (e) => { if (e.detail?.source !== "shell") this.refresh(); };
+  #onChanged = (e) => {
+    if (this.btn.dataset.badge) headerBadges.refresh();
+    if (e.detail?.source !== "shell") this.refresh();
+  };
 
   constructor(item, link, hooks) {
     this.#hooks = hooks;
     this.#item = item;
     this.#link = link;
     this.btn = h("button", { class: "ibtn", type: "button", "aria-expanded": "false", "aria-controls": "inbox-menu",
-      "aria-label": item.label, title: item.label, onclick: () => this.open(this.pop.hidden) }, navIcon(item));
+      title: item.label, onclick: () => this.open(this.pop.hidden) }, navIcon(item));
+    labelled(this.btn, item);
+    // A bell with a badge.v1 badge shows that (headerBadges); one without,
+    // from an older provider, the inbox's unread count.
     this.badge = h("span", { class: "badge", "aria-hidden": "true", hidden: true });
-    this.btn.append(this.badge);
+    if (!this.btn.dataset.badge) this.btn.append(this.badge);
     this.pop = h("div", { class: "pop inbox", id: "inbox-menu", hidden: true });
     this.el = h("div", { class: "bell" }, this.btn, this.pop);
     this.#timer = setInterval(this.#onTick, INBOX_POLL);
@@ -828,9 +875,11 @@ class Bell {
     const items = Array.isArray(data.items) ? data.items.filter((n) => n && typeof n.id === "string" && typeof n.title === "string") : [];
     this.#data = { unread: Number.isInteger(data.unread) ? data.unread : 0, items, page: isPath(data.page) ? data.page : this.#link.getAttribute("href") };
     const n = this.#data.unread;
-    this.badge.textContent = n > 99 ? "99+" : String(n);
-    this.badge.hidden = n <= 0;
-    this.btn.setAttribute("aria-label", n > 0 ? `${this.#item.label}, ${n} unread` : this.#item.label);
+    if (!this.btn.dataset.badge) {
+      this.badge.textContent = n > 99 ? "99+" : String(n);
+      this.badge.hidden = n <= 0;
+      this.btn.setAttribute("aria-label", n > 0 ? `${this.#item.label}, ${n} unread` : this.#item.label);
+    }
     if (this.isOpen) this.#draw();
     this.#popup(items, data.popups);
   }
@@ -940,6 +989,7 @@ class KigumiShell extends HTMLElement {
   #bell = null;
   #started = false;
   #shown = { me: null, nav: null }; // JSON of the me/nav data the chrome currently shows
+  #sub = null; // the user's ref, which their global badges' events are about
   #onKey = (e) => this.#key(e);
   #onClick = (e) => { this.#outside(e); this.#pageClick(e); };
   #onChange = (e) => this.#pageChange(e);
@@ -1156,6 +1206,7 @@ class KigumiShell extends HTMLElement {
   // part only when its data differs from what is on screen.
   #paint(me, items) {
     const meJSON = JSON.stringify(me ?? null);
+    this.#sub = subOf(me);
     if (meJSON !== this.#shown.me) {
       this.#shown.me = meJSON;
       this.#renderUser(me);
@@ -1166,7 +1217,10 @@ class KigumiShell extends HTMLElement {
     if (navJSON !== this.#shown.nav) {
       this.#shown.nav = navJSON;
       this.#renderNav(items);
+    } else if (meJSON !== this.#shown.badgesFor) {
+      navBadges.show(this.#root.nav, this.#sub); // another user's badges
     }
+    this.#shown.badgesFor = meJSON;
   }
 
   // Applies the fresh answers. The banner shows only when there is no usable
@@ -1231,8 +1285,9 @@ class KigumiShell extends HTMLElement {
   #renderNav(items) {
     const current = currentItem(items, location.pathname);
     this.#root.nav.replaceChildren(...items.map((item) =>
-      h("a", { href: item.path, "aria-current": item === current ? "page" : null },
-        navIcon(item), h("span", {}, String(item.label ?? item.path)))), this.#root.ver);
+      h("a", { href: item.path, "aria-current": item === current ? "page" : null, "data-badge": badgeRef(item.badge) },
+        navIcon(item), h("span", { class: "label" }, String(item.label ?? item.path)))), this.#root.ver);
+    navBadges.show(this.#root.nav, this.#sub);
     this.#syncRail();
   }
 
@@ -1266,7 +1321,7 @@ class KigumiShell extends HTMLElement {
     btn.setAttribute("aria-expanded", String(!currentRail));
     btn.title = label;
     for (const a of nav.querySelectorAll("a")) {
-      if (currentRail) a.title = a.textContent;
+      if (currentRail) a.title = [a.querySelector(".label")?.textContent, a.querySelector(".k-badge")?.title].filter(Boolean).join(": ");
       else a.removeAttribute("title");
     }
   }
@@ -1335,7 +1390,8 @@ class KigumiShell extends HTMLElement {
     let items = Array.isArray(me.header) ? me.header.filter((i) => i && isPath(i.href) && typeof i.label === "string") : [];
     if (HEADER) items = HEADER.map((ref) => items.find((i) => `${i.plugin}/${i.id}` === ref)).filter(Boolean);
     for (const item of items) {
-      const link = h("a", { class: "ibtn", href: item.href, "aria-label": item.label, title: item.label }, navIcon(item));
+      const link = h("a", { class: "ibtn", href: item.href, title: item.label }, navIcon(item));
+      labelled(link, item);
       if (item.panel === "inbox.v1" && !this.#bell) {
         this.#bell = new Bell(item, link, { opening: (b) => this.#closeMenus(b), notify: (m, l) => this.notify(m, l), popup: (p) => this.#popup(p) });
         box.append(this.#bell.el);
@@ -1343,6 +1399,7 @@ class KigumiShell extends HTMLElement {
         box.append(link);
       }
     }
+    headerBadges.show(box, subOf(me));
   }
 
   // Closes the chrome's popups but keep, so one is open at a time.

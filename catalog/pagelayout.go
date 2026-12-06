@@ -137,6 +137,7 @@ type layoutItem struct {
 	Tone    string       `json:"tone"`
 	Title   string       `json:"title"`
 	Empty   string       `json:"empty"` // "hide" or "show" an extension with nothing for the entity
+	Badge   string       `json:"badge"` // a tab's badge.v1 badge, plugin/id, or "none"
 	Heading string       `json:"heading"`
 	Row     []layoutItem `json:"-"`
 }
@@ -155,6 +156,12 @@ func (it *layoutItem) UnmarshalJSON(b []byte) error {
 	dec.DisallowUnknownFields()
 	return dec.Decode((*plain)(it))
 }
+
+// noBadge is a layout entry's badge that shows none.
+const noBadge = "none"
+
+// badgeRef is a badge.v1 badge's plugin/id.
+var badgeRef = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*/[a-z][a-z0-9-]{0,31}$`)
 
 // wildcard reports whether ref names every tab or card of a plugin.
 func wildcard(ref string) bool { return strings.HasSuffix(ref, "/*") }
@@ -375,7 +382,7 @@ func checkEntries(where string, items []layoutItem, builtins []item, cards bool,
 			if inRow {
 				return fmt.Errorf("%s: a row has no headings", where)
 			}
-			if it.Ref != "" || it.Width != "" || it.Height != "" || it.Tone != "" || it.Title != "" || it.Empty != "" || it.Grow {
+			if it.Ref != "" || it.Width != "" || it.Height != "" || it.Tone != "" || it.Title != "" || it.Empty != "" || it.Badge != "" || it.Grow {
 				return fmt.Errorf("%s: a heading entry has only a heading", where)
 			}
 			if n := utf8.RuneCountInString(it.Heading); n > maxHeading {
@@ -413,6 +420,15 @@ func checkEntries(where string, items []layoutItem, builtins []item, cards bool,
 		}
 		if it.Empty != "" && !slices.Contains(empties, it.Empty) {
 			return fmt.Errorf("%s: %s: empty must be hide or show, got %q", where, it.Ref, it.Empty)
+		}
+		switch {
+		case it.Badge == "":
+		case cards:
+			return fmt.Errorf("%s: %s: cards have no badge", where, it.Ref)
+		case wildcard(it.Ref):
+			return fmt.Errorf("%s: %s: a badge is for one tab, not all of a plugin's", where, it.Ref)
+		case it.Badge != noBadge && !badgeRef.MatchString(it.Badge):
+			return fmt.Errorf("%s: %s: badge must be none or plugin/id, got %q", where, it.Ref, it.Badge)
 		}
 		if it.Title != "" {
 			if wildcard(it.Ref) {
@@ -485,7 +501,8 @@ type item struct {
 	Empty                                    string // the entry's empty, if it sets one
 	Span                                     [2]int
 	Start                                    bool
-	Grow                                     bool // the entry's grow
+	Grow                                     bool   // the entry's grow
+	Badge                                    string // a tab's badge.v1 badge, plugin/id
 	Ext                                      *extension
 	row                                      int
 	kinds                                    []string // the only kinds of entity it is on, as kind refs, if any
@@ -525,6 +542,13 @@ func arrange(available []item, entries []layoutItem, others, cardWidth string, h
 			it.Width = cardWidth
 		}
 		it.Height, it.Tone, it.Empty, it.Grow = en.Height, en.Tone, en.Empty, en.Grow
+		switch en.Badge {
+		case "":
+		case noBadge:
+			it.Badge = ""
+		default:
+			it.Badge = en.Badge
+		}
 		if empty != nil && empty(it) {
 			return
 		}
@@ -595,6 +619,9 @@ func defaultItems(kind string, exts []*extension) (tabs, cards []item) {
 	for _, x := range exts {
 		it := item{Ref: x.Plugin + "/" + x.ID, Title: x.Title, Ext: x}
 		if x.Placement == "tab" {
+			if x.Badge != "" {
+				it.Badge = x.Plugin + "/" + x.Badge
+			}
 			tabs = append(tabs, it)
 			continue
 		}
