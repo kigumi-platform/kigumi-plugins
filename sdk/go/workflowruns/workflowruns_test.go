@@ -92,18 +92,18 @@ func TestPermissions(t *testing.T) {
 
 func TestEntitiesDedupeOrder(t *testing.T) {
 	var e workflowruns.Entities
-	e.Add("a", json.RawMessage(`1`))
-	e.Add("b", json.RawMessage(`2`))
-	e.Add("a", json.RawMessage(`3`))
-	cx := workflowruns.Context(nil, nil, &e, nil)
+	e.Add("component:default/a")
+	e.Add("component:default/b")
+	e.Add("component:default/a")
+	cx := workflowruns.Context(nil, "", &e, nil)
 	got, _ := json.Marshal(cx["entities"])
-	if string(got) != `[1,2]` {
+	if string(got) != `[{"ref":"component:default/a"},{"ref":"component:default/b"}]` {
 		t.Errorf("entities = %s", got)
 	}
 }
 
 func TestContext(t *testing.T) {
-	cx := workflowruns.Context([]string{"a=b", "c=d=e", "bare"}, nil, nil, nil)
+	cx := workflowruns.Context([]string{"a=b", "c=d=e", "bare"}, "", nil, nil)
 	if len(cx) != 1 {
 		t.Errorf("keys %v, want labels only", cx)
 	}
@@ -111,12 +111,15 @@ func TestContext(t *testing.T) {
 	if lm["a"] != "b" || lm["c"] != "d=e" || lm["bare"] != "" || len(lm) != 3 {
 		t.Errorf("labels %v", lm)
 	}
-	if cx := workflowruns.Context(nil, nil, &workflowruns.Entities{}, map[string]any{}); len(cx) != 1 {
+	if cx := workflowruns.Context(nil, "", &workflowruns.Entities{}, map[string]any{}); len(cx) != 1 {
 		t.Errorf("empty parts present: %v", cx)
 	}
 	var e workflowruns.Entities
-	e.Add("x", json.RawMessage(`{}`))
-	cx = workflowruns.Context(nil, json.RawMessage(`{"t":1}`), &e, map[string]any{"f": 1})
+	e.Add("component:default/x")
+	cx = workflowruns.Context(nil, "component:default/t", &e, map[string]any{"f": 1})
+	if got, _ := json.Marshal(cx["target"]); string(got) != `{"ref":"component:default/t"}` {
+		t.Errorf("target %s", got)
+	}
 	for _, k := range []string{"labels", "target", "entities", "fields"} {
 		if _, ok := cx[k]; !ok {
 			t.Errorf("missing %s", k)

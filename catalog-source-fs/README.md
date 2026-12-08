@@ -17,6 +17,7 @@ For a git repository, [catalog-source-git](../catalog-source-git/README.md) keep
 plugins:
   - name: catalog
     run: ./kigumi-plugins/catalog/bin/catalog
+    trustRoot: true
   - name: catalog-source-fs
     run: ./kigumi-plugins/catalog-source-fs/bin/catalog-source-fs
     config:

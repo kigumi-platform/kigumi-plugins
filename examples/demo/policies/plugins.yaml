@@ -1,0 +1,81 @@
+# What each plugin may read when it calls for no user: core makes those calls
+# as the plugin, plugin:default/<name> (or the service account kigumi.yml
+# binds to it), and the catalog shows it only what is granted here, so a
+# stolen plugin token reaches no more. The catalog, permission-rbac and the
+# auth plugins are the trust root and call unscoped. A plugin acting for a
+# person sees what the person may, whatever is granted here.
+# permission_rbac_plugin_decisions_total{caller,permission,result} shows what
+# each plugin was refused.
+apiVersion: rbac.kigumi/v1
+kind: Role
+metadata: {name: plugin-reader}
+spec:
+  permissions: [catalog.entity.read]
+---
+# Validation rules span the catalog, and a run may be for any entity, whose
+# owners workflow-dagu tells of it, so these read every kind.
+apiVersion: rbac.kigumi/v1
+kind: RoleBinding
+metadata: {name: plugins-read-everything}
+spec:
+  role: plugin-reader
+  plugins: [catalog-validation, workflow-dagu]
+  resources: {types: [catalog-entity]}
+---
+# The Workflows page lists Workflows; what a run touches, its fields and
+# target, it reads as the person, and permission-rbac reads in full.
+apiVersion: rbac.kigumi/v1
+kind: RoleBinding
+metadata: {name: workflows-reads-workflows}
+spec:
+  role: plugin-reader
+  plugins: [workflows]
+  resources: {types: [catalog-entity], kinds: [workflow]}
+---
+apiVersion: rbac.kigumi/v1
+kind: RoleBinding
+metadata: {name: docs-reads-docs}
+spec:
+  role: plugin-reader
+  plugins: [docs]
+  resources: {types: [catalog-entity], kinds: [documentation, component, system, instance]}
+---
+apiVersion: rbac.kigumi/v1
+kind: RoleBinding
+metadata: {name: notifications-reads-routing}
+spec:
+  role: plugin-reader
+  plugins: [notifications]
+  resources: {types: [catalog-entity], kinds: [notificationpolicy.notify.kigumi, schedule, group, user]}
+---
+apiVersion: rbac.kigumi/v1
+kind: RoleBinding
+metadata: {name: notify-webhook-reads-webhooks}
+spec:
+  role: plugin-reader
+  plugins: [notify-webhook]
+  resources: {types: [catalog-entity], kinds: [webhook.notify.kigumi, notificationpolicy.notify.kigumi, group]}
+---
+apiVersion: rbac.kigumi/v1
+kind: RoleBinding
+metadata: {name: calendar-reads-schedules}
+spec:
+  role: plugin-reader
+  plugins: [calendar]
+  resources: {types: [catalog-entity], kinds: [schedule, group]}
+---
+apiVersion: rbac.kigumi/v1
+kind: RoleBinding
+metadata: {name: deployments-reads-instances}
+spec:
+  role: plugin-reader
+  plugins: [deployments]
+  resources: {types: [catalog-entity], kinds: [instance, component, resource, environment, group]}
+---
+apiVersion: rbac.kigumi/v1
+kind: RoleBinding
+metadata: {name: api-docs-reads-apis}
+spec:
+  role: plugin-reader
+  plugins: [catalog-api-docs]
+  resources: {types: [catalog-entity], kinds: [api, component]}

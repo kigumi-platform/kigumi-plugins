@@ -165,6 +165,13 @@ func TestRead(t *testing.T) {
 			}
 		case listPath + "/component/default/down":
 			w.WriteHeader(http.StatusServiceUnavailable)
+		case listPath + "/component/default/partial":
+			if id == "" && r.URL.Query().Get("full") == "true" {
+				w.WriteHeader(http.StatusForbidden)
+				w.Write([]byte(`{"error":{"code":"incomplete"}}`))
+			} else {
+				w.Write([]byte(`{}`))
+			}
 		default:
 			w.WriteHeader(http.StatusNotFound)
 		}
@@ -214,6 +221,33 @@ func TestRead(t *testing.T) {
 	}
 	if _, err := c.ReadFull(ctx, "component:default/down"); err == nil || errors.Is(err, ErrNotFound) {
 		t.Errorf("full, down: %v", err)
+	}
+	// ReadAsPlugin is the plugin's plain read: no person, not in full.
+	asked = nil
+	if raw, err := c.ReadAsPlugin(ctx, "component:default/partial"); err != nil || string(raw) != `{}` || len(asked) != 1 || asked[0] != " "+listPath+"/component/default/partial" {
+		t.Errorf("as plugin: %v %s %q", err, raw, asked)
+	}
+	if _, err := c.ReadAsPlugin(ctx, "component:default/missing"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("as plugin, missing: %v", err)
+	}
+	// ReadAs is the person's read alone.
+	asked = nil
+	if raw, err := c.ReadAs(ctx, "component:default/web", "alice"); err != nil || string(raw) != `{"spec": {}}` || len(asked) != 1 {
+		t.Errorf("as: %v %s %q", err, raw, asked)
+	}
+	if _, err := c.ReadAs(ctx, "component:default/secret", "alice"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("as, secret: %v", err)
+	}
+	if _, err := c.ReadAs(ctx, "component:default/web", ""); err == nil {
+		t.Error("as, no person")
+	}
+	// Never less than the entity: the catalog refuses what refers to
+	// entities the plugin may not read, and so does Read.
+	if _, err := c.ReadFull(ctx, "component:default/partial"); !errors.Is(err, ErrIncomplete) {
+		t.Errorf("full, partial: %v", err)
+	}
+	if _, err := c.Read(ctx, "component:default/partial", "alice"); !errors.Is(err, ErrIncomplete) {
+		t.Errorf("read, partial: %v", err)
 	}
 }
 

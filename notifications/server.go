@@ -24,6 +24,7 @@ import (
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/identity"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/logs"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/metrics"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/permissions"
 	namedroute "kigumi.sadman.xyz/kigumi-plugins/sdk/go/route"
 	openapiroute "kigumi.sadman.xyz/kigumi-plugins/sdk/go/route/openapi"
 )
@@ -354,7 +355,10 @@ func (s *server) manifest() map[string]any {
 		"badges":      []map[string]string{{"id": unreadBadgeID, "scope": "global", "title": "Unread notifications"}},
 		// The catalog says who is in a group and their addresses; channel
 		// plugins deliver other than to the inbox.
-		"optional":    []string{"catalog.v1", "entity-status.v1", "notify-channel.v1", "permission.v1"},
+		"optional": []string{"catalog.v1", "entity-status.v1", "notify-channel.v1", "permission.v1"},
+		// What it may make the provider do when it calls for a person; core
+		// withholds the contracts' other permissions.
+		"delegation":  map[string][]string{"catalog.v1": {permissions.CatalogEntityRead}},
 		"permissions": s.permissionList(),
 		"mount":       defaultMount,
 		// The hub's own topic, sent as any other.

@@ -21,6 +21,7 @@ Access control for [kigumi](https://kigumi.sadman.xyz/kigumi): roles, role bindi
 plugins:
   - name: permission-rbac
     run: ./kigumi-plugins/permission-rbac/bin/permission-rbac
+    trustRoot: true
     config:
       sources:
         - files: {dir: /etc/kigumi/policies}
@@ -141,6 +142,8 @@ The plugin serves its metrics to core (`telemetry.metrics` in its manifest), whi
 | Metric | Type | Labels | Meaning |
 |---|---|---|---|
 | `permission_rbac_decisions_total` | counter | `result` (`allow`, `deny`) | Permission checks answered; one authorize request holds up to 1,000. A jump in `deny` after a change is a policy that took too much away |
+| `permission_rbac_plugin_decisions_total` | counter | `caller` (the plugin), `permission`, `result` (`allow`, `deny`) | Checks answered for a plugin acting for no user (`plugin:default/<name>`), so moving to scoped plugins shows what each needs: a `deny` that broke a plugin is a grant it lacks. Core checks only declared permissions, so the labels stay few |
+| `permission_rbac_entity_reads_total` | counter | `result` (`found`, `missing`, `error`) | Catalog entities read for checks from callers outside the trust root: the provider reads the entity a check is about itself, in full, rather than take the caller's word. `missing` is judged by its ref alone; an `error` answers the request 503 |
 | `permission_rbac_authorize_duration_seconds` | histogram | | How long an authorize request takes to decide all its checks, conditions included |
 | `permission_rbac_reloads_total` | counter | `result` (`applied`, `rejected`) | Reloads that found a change in the files or the catalog; `rejected` keeps the set in force before |
 | `permission_rbac_policy_objects` | gauge | `kind` (`role`, `rolebinding`, `policy`) | Policy objects in force now |

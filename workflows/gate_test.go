@@ -145,12 +145,10 @@ func TestGateSchedule(t *testing.T) {
 	if code != 200 || !maps.Equal(ans, want) {
 		t.Errorf("%d %v", code, ans)
 	}
-	var service any
-	json.Unmarshal([]byte(serviceEntity), &service)
-	full, _ := json.Marshal([]any{service})
+	// Entities by ref: the permission provider reads them in full.
 	if !slices.Equal(gw.checks, []string{
 		`workflows.gate.use null`,
-		`workflow.run.start {"entities":` + string(full) + `,"labels":{"env":"prod"},"trigger":"schedule"}`,
+		`workflow.run.start {"entities":[{"ref":"component:default/receipts"}],"labels":{"env":"prod"},"trigger":"schedule"}`,
 	}) {
 		t.Errorf("checks %q", gw.checks)
 	}

@@ -8,8 +8,11 @@
 # everyone reading everything, load ../policies-open as well.
 #
 # Replace "default/admins" with your own admin group. "*" in a grant is every
-# person, never a service account: bind roles to service accounts, or their
-# groups, yourself. The deny rules' "*" covers service accounts too.
+# person, never a service account or a plugin: bind roles to service
+# accounts, or their groups, and to plugins (plugins: [<name>]) yourself, or
+# load ../plugins-open while you find out what each plugin needs. The deny
+# rules' "*" covers service accounts too, but not plugins: a rule names the
+# plugins it is for.
 apiVersion: rbac.kigumi/v1
 kind: Role
 metadata: {name: admin}
@@ -165,8 +168,10 @@ spec:
       resources: {types: [plugin], refs: [permission-rbac]}
       when: '!("group:default/admins" in user.groups)'
 ---
-# The admins group is for admins only: others neither read nor find it, and
-# what it owns names it without a link.
+# The admins group is for admins only: other people neither read nor find
+# it, and what it owns names it without a link. A deny for "*" is for people
+# and service accounts: plugins granted the group still read it, such as to
+# notify the admins.
 apiVersion: rbac.kigumi/v1
 kind: Policy
 metadata: {name: hide-admins-group}

@@ -21,13 +21,13 @@
     <h1>Status</h1>
     <button type="button" class="secondary k-small" id="refresh" hidden>Refresh</button>
   </div>
-  <p class="k-muted lede">Every plugin as core's health monitor sees it, every 2 seconds: whether it takes traffic, what it reports about itself, its restarts and its circuit breaker.</p>
+  <p class="k-muted lede">Every plugin as core's health monitor sees it, every 2 seconds: whether it takes traffic, what it reports about itself, its restarts, its circuit breaker, and whom its calls are made as.</p>
   <p class="k-muted" id="status" role="status">Loading…</p>
 
   <div id="page" hidden>
     <p id="summary"></p>
     <table id="plugins" class="k-middle">
-      <thead><tr><th>Plugin</th><th>Status</th><th>Since</th><th>Conditions</th><th class="num">Restarts</th><th>Breaker</th><th id="actions-head" aria-label="Actions" hidden></th></tr></thead>
+      <thead><tr><th>Plugin</th><th>Status</th><th>Since</th><th>Conditions</th><th class="num">Restarts</th><th>Breaker</th><th>Access</th><th id="actions-head" aria-label="Actions" hidden></th></tr></thead>
       <tbody></tbody>
     </table>
     <p class="k-muted k-meta">A plugin answering its health check with anything but 200 is unhealthy: core stops sending it traffic until it is ready, without restarting it. One that stops answering at all for three checks in a row is restarted; those restarts count as unresponsive. A breaker opens after five failed calls in a row, and core then answers for the plugin at once, until a trial call succeeds.</p>
@@ -84,6 +84,18 @@
       return el("div", {}, badge("Closed", b.failures ? "warning" : null, b.failures ? b.failures + " failures in a row" : "Calls go through"), trips, load);
     }
 
+    // access is who the plugin's calls are made as, and what it does not
+    // take of a contract when it calls for a person (manifest delegation).
+    function access(p) {
+      const who = p.trustRoot
+        ? badge("Trust root", "warning", "It provides auth.v1, permission.v1 or catalog.v1: its calls are not scoped by any policy")
+        : el("code", { title: "Its calls made for no user are made as this" }, String(p.actsAs || ""));
+      const withheld = Object.entries(p.withheld || {}).map(([cap, perms]) => cap + ": " + perms.join(", "));
+      if (!withheld.length) return who;
+      return el("div", {}, who, el("span", { class: "k-muted k-meta", title: "Checks of these on its calls for a person are denied, whatever the person may do" },
+        "Withholds for people: " + withheld.join("; ")));
+    }
+
     function restarts(p) {
       if (!p.restarts) return "0";
       const why = p.lastRestartReason === "LivenessFailed" ? "it stopped answering" : p.lastRestartReason === "Requested" ? "someone restarted it" : "it exited";
@@ -136,7 +148,7 @@
         current.set(p.name, p);
         let row = rows.get(p.name);
         if (!row) {
-          const cells = Array.from({ length: 7 }, () => el("td"));
+          const cells = Array.from({ length: 8 }, () => el("td"));
           cells[4].className = "num";
           row = { tr: el("tr", {}, ...cells), cells, state: null };
           rows.set(p.name, row);
@@ -148,11 +160,12 @@
         c[3].replaceChildren(conditions(p));
         c[4].replaceChildren(restarts(p));
         c[5].replaceChildren(breaker(p.breaker));
-        c[6].hidden = !offer;
+        c[6].replaceChildren(access(p));
+        c[7].hidden = !offer;
         const state = actionState(p, offer);
         if (state !== row.state) {
           row.state = state;
-          c[6].replaceChildren(...[action(p, state)].filter(Boolean));
+          c[7].replaceChildren(...[action(p, state)].filter(Boolean));
         }
         if (tbody.children[i] !== row.tr) tbody.insertBefore(row.tr, tbody.children[i] || null);
       });

@@ -262,43 +262,35 @@ func (c *Client) query(ctx context.Context, identity string, in Select) (*Page, 
 // which is the same to them.
 var ErrNotFound = errors.New("catalog.v1: no such entity")
 
+// ErrIncomplete is a full read of an entity that refers to entities the
+// plugin may not read: the catalog refuses rather than answer less, which a
+// permission check could wrongly pass on. Grant the plugin (or its service
+// account) catalog.entity.read on what the entity refers to.
+var ErrIncomplete = errors.New("catalog.v1: the plugin may not read everything the entity refers to, so it cannot be read in full")
+
 // Entity is one entity, read for a permission check about a person.
 type Entity struct {
 	// AsUser is the entity as the person reads it: the closed catalog
 	// leaves out refs to entities they may not read, such as an
 	// spec.environment. Show them this, and fill their values from it.
 	AsUser json.RawMessage
-	// Full is the entity as the catalog has it, for permission checks
-	// (resource attributes, context) only: a policy judges the action by
-	// what is true, not by what the person may see. Never show it to them
-	// or put it in what they can read, such as a run's params.
+	// Full is the entity as the catalog has it, for the plugin's own use,
+	// such as telling whose a deployment is. Never show it to them or put
+	// it in what they can read, such as a run's params. A permission check
+	// needs none: name the entity by ref (authz.Resource, authz.Entity) and
+	// the permission provider reads it in full.
 	Full json.RawMessage
 }
 
-// Read reads the entity ref names (kind:namespace/name, a full ref) for a
-// permission check about the person identity is: first as them, so one
-// they may not read is ErrNotFound, then as the plugin, in full. A
-// policy given AsUser would miss what the person may not see, such as a
-// production service's Environment, and let them past a change freeze.
+// Read reads the entity ref names (kind:namespace/name, a full ref) for
+// the person identity is: first as them, so one they may not read is
+// ErrNotFound, then as the plugin, in full (ReadFull), which needs the
+// plugin to read what the entity refers to. For a permission check alone,
+// ReadAs is enough.
 func (c *Client) Read(ctx context.Context, ref, identity string) (*Entity, error) {
-	if c.Core == "" {
-		return nil, errors.New("catalog.v1: core's address is not known")
-	}
-	if identity == "" {
-		return nil, errors.New("catalog.v1: Read is for a person; give their identity")
-	}
-	kind, rest, ok := strings.Cut(ref, ":")
-	ns, name, ok2 := strings.Cut(rest, "/")
-	if !ok || !ok2 || kind == "" || ns == "" || name == "" {
-		return nil, ErrNotFound
-	}
-	path := listPath + "/" + url.PathEscape(kind) + "/" + url.PathEscape(ns) + "/" + url.PathEscape(name)
 	var out Entity
-	err := c.get(ctx, path, identity, &out.AsUser)
-	if e := (*Error)(nil); errors.As(err, &e) && (e.Status == http.StatusNotFound || e.Status == http.StatusForbidden) {
-		return nil, ErrNotFound
-	}
-	if err != nil {
+	var err error
+	if out.AsUser, err = c.ReadAs(ctx, ref, identity); err != nil {
 		return nil, err
 	}
 	// Gone between the two reads is gone.
@@ -308,10 +300,60 @@ func (c *Client) Read(ctx context.Context, ref, identity string) (*Entity, error
 	return &out, nil
 }
 
+// ReadAs reads the entity ref names (kind:namespace/name, a full ref) as the
+// person identity is: ErrNotFound for one they may not read. Enough
+// for a permission check about it, which names it by ref: the permission
+// provider reads it in full itself.
+func (c *Client) ReadAs(ctx context.Context, ref, identity string) (json.RawMessage, error) {
+	if c.Core == "" {
+		return nil, errors.New("catalog.v1: core's address is not known")
+	}
+	if identity == "" {
+		return nil, errors.New("catalog.v1: ReadAs is for a person; give their identity")
+	}
+	kind, rest, ok := strings.Cut(ref, ":")
+	ns, name, ok2 := strings.Cut(rest, "/")
+	if !ok || !ok2 || kind == "" || ns == "" || name == "" {
+		return nil, ErrNotFound
+	}
+	var out json.RawMessage
+	err := c.get(ctx, listPath+"/"+url.PathEscape(kind)+"/"+url.PathEscape(ns)+"/"+url.PathEscape(name), identity, &out)
+	if e := (*Error)(nil); errors.As(err, &e) && (e.Status == http.StatusNotFound || e.Status == http.StatusForbidden) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// ReadAsPlugin reads the entity ref names (kind:namespace/name, a full ref)
+// as the plugin sees it: what it is granted, with refs to entities it may
+// not read left out, as a person's read leaves them out. For the plugin's
+// own use; ErrNotFound for one it may not read or that is not there.
+func (c *Client) ReadAsPlugin(ctx context.Context, ref string) (json.RawMessage, error) {
+	if c.Core == "" {
+		return nil, errors.New("catalog.v1: core's address is not known")
+	}
+	kind, rest, ok := strings.Cut(ref, ":")
+	ns, name, ok2 := strings.Cut(rest, "/")
+	if !ok || !ok2 || kind == "" || ns == "" || name == "" {
+		return nil, ErrNotFound
+	}
+	var out json.RawMessage
+	err := c.get(ctx, listPath+"/"+url.PathEscape(kind)+"/"+url.PathEscape(ns)+"/"+url.PathEscape(name), "", &out)
+	if e := (*Error)(nil); errors.As(err, &e) && (e.Status == http.StatusNotFound || e.Status == http.StatusForbidden) {
+		return nil, ErrNotFound
+	}
+	return out, err
+}
+
 // ReadFull reads the entity ref names (kind:namespace/name, a full ref) as
 // the plugin, in full, without asking whether any person may read it: for a
 // permission check about an entity the person has already been shown, such as
-// a row of a picker. ErrNotFound for one that is not there.
+// a row of a picker. ErrNotFound for one that is not there, or that the
+// plugin may not read; ErrIncomplete for one that refers to entities the
+// plugin may not read, as the catalog never answers it less those.
 func (c *Client) ReadFull(ctx context.Context, ref string) (json.RawMessage, error) {
 	if c.Core == "" {
 		return nil, errors.New("catalog.v1: core's address is not known")
@@ -322,9 +364,12 @@ func (c *Client) ReadFull(ctx context.Context, ref string) (json.RawMessage, err
 		return nil, ErrNotFound
 	}
 	var full json.RawMessage
-	err := c.get(ctx, listPath+"/"+url.PathEscape(kind)+"/"+url.PathEscape(ns)+"/"+url.PathEscape(name), "", &full)
-	if e := (*Error)(nil); errors.As(err, &e) && e.Status == http.StatusNotFound {
+	err := c.get(ctx, listPath+"/"+url.PathEscape(kind)+"/"+url.PathEscape(ns)+"/"+url.PathEscape(name)+"?full=true", "", &full)
+	switch e := (*Error)(nil); {
+	case errors.As(err, &e) && e.Status == http.StatusNotFound:
 		return nil, ErrNotFound
+	case errors.As(err, &e) && e.Status == http.StatusForbidden && e.Code == "incomplete":
+		return nil, ErrIncomplete
 	}
 	return full, err
 }

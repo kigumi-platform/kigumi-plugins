@@ -22,6 +22,7 @@ import (
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/health"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/logs"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/metrics"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/permissions"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/route"
 	openapiroute "kigumi.sadman.xyz/kigumi-plugins/sdk/go/route/openapi"
 )
@@ -286,9 +287,12 @@ func (s *server) manifest() map[string]any {
 		"badges":      []map[string]string{{"id": statusBadgeID, "scope": "entity", "title": "Deploying, failed or degraded"}},
 		"requires":    []string{"catalog.v1"},
 		"optional":    []string{sourceCapability},
-		"mount":       defaultPrefix,
-		"public":      []string{"/assets/"}, // the tab's module, which the catalog loads without a session
-		"api":         map[string]any{"openapi": "/openapi.yml"},
+		// What it may make the provider do when it calls for a person; core
+		// withholds the contracts' other permissions.
+		"delegation": map[string][]string{"catalog.v1": {permissions.CatalogEntityRead}, sourceCapability: {permissions.DeploymentSourceHistoryRead}},
+		"mount":      defaultPrefix,
+		"public":     []string{"/assets/"}, // the tab's module, which the catalog loads without a session
+		"api":        map[string]any{"openapi": "/openapi.yml"},
 		"configSchema": map[string]any{
 			"type":                 "object",
 			"additionalProperties": false,

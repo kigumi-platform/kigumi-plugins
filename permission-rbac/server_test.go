@@ -199,9 +199,11 @@ func TestConfigRestart(t *testing.T) {
 type checkJSON = map[string]any
 
 func authorize(r *rig, tok, body string) (int, map[string]any) {
-	var hdr []string
+	// As the catalog asks, from the trust root: its attributes are taken
+	// as they are.
+	hdr := []string{trustRootHeader, "true"}
 	if tok != "" {
-		hdr = []string{"X-Kigumi-Identity", tok}
+		hdr = append(hdr, "X-Kigumi-Identity", tok)
 	}
 	rec := call(r.s, "POST", "/_kigumi/cap/permission.v1/authorize", body, testToken, hdr...)
 	var out map[string]any
@@ -244,7 +246,7 @@ func TestAuthorize(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			rec := call(r.s, "POST", "/_kigumi/cap/permission.v1/authorize", tc.body, testToken, "X-Kigumi-Identity", tc.tok, "X-Kigumi-Caller", "kigumi")
+			rec := call(r.s, "POST", "/_kigumi/cap/permission.v1/authorize", tc.body, testToken, "X-Kigumi-Identity", tc.tok, "X-Kigumi-Caller", "kigumi", trustRootHeader, "true")
 			if rec.Code != tc.status {
 				t.Fatalf("%d %s", rec.Code, rec.Body)
 			}
@@ -503,5 +505,95 @@ func TestCatalogChangedKicks(t *testing.T) {
 	s.catalogChanged(catalog.Change{Kind: "policy.rbac.kigumi", Namespace: "any", Name: "p", Change: catalog.Updated})
 	if !kicked() {
 		t.Error("every namespace did not kick")
+	}
+}
+
+// From a caller outside the trust root, the catalog entities a check is
+// about are read from the catalog, in full, whatever the caller sent: as
+// the resource, and in the context as an entity or {"ref": ...}. One the
+// catalog has not is judged by its ref alone; a catalog that cannot answer
+// fails the request closed.
+func TestEntitiesReadFromCatalog(t *testing.T) {
+	r := newRig(t)
+	r.configure(t, map[string]string{"p.yaml": `apiVersion: rbac.kigumi/v1
+kind: Policy
+metadata: {name: p}
+spec:
+  rules:
+    - effect: allow
+      subjects: ["*"]
+      permissions: [catalog.entity.read]
+      resources: {types: [catalog-entity]}
+      when: ownerDepth >= 0
+    - effect: allow
+      subjects: ["*"]
+      permissions: [workflow.run.start]
+      when: >-
+        context.target.spec.lifecycle == "dev" && context.entities.all(e, e.?spec.?lifecycle.orValue("") == "dev") &&
+        context.?fields.?TO.orValue([]).all(e, e.?spec.?lifecycle.orValue("") == "dev")
+`}, "")
+	r.s.core = &coreClient{base: r.core.srv.URL, token: testToken}
+	r.core.mu.Lock()
+	r.core.entities = map[string]string{
+		"component/default/pay": `{"apiVersion":"kigumi/v1","kind":"Component","metadata":{"name":"pay","namespace":"default"},"spec":{"owner":"group:default/dev","lifecycle":"dev"}}`,
+		"component/default/db":  `{"apiVersion":"kigumi/v1","kind":"Component","metadata":{"name":"db","namespace":"default"},"spec":{"lifecycle":"production"}}`,
+	}
+	r.core.mu.Unlock()
+	bob := r.token(t, "user:default/bob", "group:default/dev")
+	ask := func(body string) (int, string) {
+		t.Helper()
+		rec := call(r.s, "POST", "/_kigumi/cap/permission.v1/authorize", body, testToken, "X-Kigumi-Identity", bob, "X-Kigumi-Caller", "app")
+		var out struct{ Results []authorizeResult }
+		json.Unmarshal(rec.Body.Bytes(), &out)
+		return rec.Code, fmt.Sprint(out.Results)
+	}
+	// A caller's attributes count for nothing: the catalog's do.
+	forged := `{"type":"catalog-entity","ref":"component:default/db","attributes":{"spec":{"owner":"group:default/dev"}}}`
+	if code, got := ask(`{"checks":[{"permission":"catalog.entity.read","resource":{"type":"catalog-entity","ref":"component:default/pay"}},{"permission":"catalog.entity.read","resource":` + forged + `}]}`); code != 200 || got != "[{true policy/p#0} {false default-deny}]" {
+		t.Errorf("resource: %d %s", code, got)
+	}
+	// Context entities, as refs or as (forged) entities.
+	start := func(target, entities string) string {
+		return `{"checks":[{"permission":"workflow.run.start","context":{"target":` + target + `,"entities":` + entities + `,"labels":{"ref":"x"}}}]}`
+	}
+	for body, want := range map[string]string{
+		start(`{"ref":"component:default/pay"}`, `[{"ref":"component:default/pay"}]`):                                                                   "[{true policy/p#1}]",
+		start(`{"ref":"component:default/pay"}`, `[{"apiVersion":"kigumi/v1","kind":"Component","metadata":{"name":"db"},"spec":{"lifecycle":"dev"}}]`): "[{false default-deny}]",
+		start(`{"ref":"component:default/gone"}`, `[]`):                                                                                                 "[{false default-deny}]",
+		// A run's fields, by name, deeper in.
+		strings.Replace(start(`{"ref":"component:default/pay"}`, `[]`), `"labels"`, `"fields":{"TO":[{"ref":"component:default/pay"}]},"labels"`, 1): "[{true policy/p#1}]",
+		strings.Replace(start(`{"ref":"component:default/pay"}`, `[]`), `"labels"`, `"fields":{"TO":[{"ref":"component:default/db"}]},"labels"`, 1):  "[{false default-deny}]",
+	} {
+		if code, got := ask(body); code != 200 || got != want {
+			t.Errorf("%s: %d %s, want %s", body, code, got, want)
+		}
+	}
+	// What could pass for an entity without being swapped for the
+	// catalog's is refused, not judged.
+	for _, cx := range []string{
+		`{"target":{"ref":"component:default/pay","spec":{"lifecycle":"dev"}}}`,
+		`{"target":{"kind":"Component","metadata":{"labels":{"tier":"dev"}},"spec":{"lifecycle":"dev"}}}`,
+		`{"a":{"b":{"c":{"d":{"e":{"ref":"component:default/db"}}}}}}`,
+		`{"a":[[[[[1]]]]]}`,
+	} {
+		if code, _ := ask(`{"checks":[{"permission":"workflow.run.start","context":` + cx + `}]}`); code != http.StatusBadRequest {
+			t.Errorf("%s: %d, want 400", cx, code)
+		}
+	}
+	r.core.mu.Lock()
+	reads := strings.Join(r.core.entityReads, "\n")
+	r.core.mu.Unlock()
+	if !strings.Contains(reads, "component/default/pay full=true identity=\n") || strings.Contains(reads, "identity=ey") {
+		t.Errorf("read not in full as the trust root:\n%s", reads)
+	}
+	// From the trust root, what it sends is taken as it is.
+	rec := call(r.s, "POST", "/_kigumi/cap/permission.v1/authorize", `{"checks":[{"permission":"catalog.entity.read","resource":`+forged+`}]}`, testToken, "X-Kigumi-Identity", bob, trustRootHeader, "true")
+	if !strings.Contains(rec.Body.String(), `"allow":true`) {
+		t.Errorf("trust root: %s", rec.Body)
+	}
+	// A catalog that cannot answer: 503, never a guess.
+	r.core.setDown(true)
+	if code, _ := ask(`{"checks":[{"permission":"catalog.entity.read","resource":{"type":"catalog-entity","ref":"component:default/pay"}}]}`); code != http.StatusServiceUnavailable {
+		t.Errorf("catalog down: %d", code)
 	}
 }

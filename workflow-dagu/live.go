@@ -325,7 +325,7 @@ func (s *server) ownersOf(ctx context.Context, ref string) []string {
 	if ok && s.now().Sub(o.at) < ownersTTL {
 		return o.to
 	}
-	raw, err := s.catalog.ReadFull(ctx, ref)
+	raw, err := s.catalog.ReadAsPlugin(ctx, ref)
 	var to []string
 	if err == nil {
 		var e entity

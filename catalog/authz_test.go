@@ -1,6 +1,8 @@
 package main
 
 import (
+	"kigumi.sadman.xyz/kigumi/spec/plugintest"
+
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/base64"
@@ -82,7 +84,7 @@ func newFakeCore(t *testing.T) *fakeCore {
 	}
 	f.key = key
 	f.jwks = map[string]any{"keys": []map[string]string{{"kty": "OKP", "crv": "Ed25519", "kid": "k1", "x": base64.RawURLEncoding.EncodeToString(pub)}}}
-	f.srv = httptest.NewServer(http.HandlerFunc(f.handle))
+	f.srv = httptest.NewServer(contracts.Core(http.HandlerFunc(f.handle)))
 	t.Cleanup(f.srv.Close)
 	return f
 }
@@ -185,11 +187,16 @@ func userCall(s *server, path string) *httptest.ResponseRecorder {
 	return call(s, "GET", path, "", testToken, userHdr, "tok.en.sig")
 }
 
+// unprovidedCall is userCall when s knows there is no permission provider.
+func unprovidedCall(s *server, path string) *httptest.ResponseRecorder {
+	return call(s, "GET", path, "", testToken, userHdr, "tok.en.sig", plugintest.NoPermissionProvider, "true")
+}
+
 func TestAuthzNoProviderUnfilteredAndCached(t *testing.T) {
 	s, f := authzServer(t, authzFixture, "")
 	f.status = 404
 	for i := 0; i < 3; i++ {
-		rec := userCall(s, "/_kigumi/cap/catalog.v1/entities")
+		rec := unprovidedCall(s, "/_kigumi/cap/catalog.v1/entities")
 		var l listResp
 		json.Unmarshal(rec.Body.Bytes(), &l)
 		if rec.Code != 200 || l.Total != 4 {
@@ -210,7 +217,7 @@ func TestAuthzNoProviderUnfilteredAndCached(t *testing.T) {
 func TestAuthzNoCoreURLIsUnfiltered(t *testing.T) {
 	s, f := authzServer(t, authzFixture, "")
 	s.core = ""
-	rec := userCall(s, "/_kigumi/cap/catalog.v1/entities")
+	rec := unprovidedCall(s, "/_kigumi/cap/catalog.v1/entities")
 	if rec.Code != 200 {
 		t.Fatal(rec.Code)
 	}
@@ -286,6 +293,29 @@ func TestAuthzGetDeniedIs404(t *testing.T) {
 	rec := userCall(s, "/_kigumi/cap/catalog.v1/entities/group/default/g2")
 	if rec.Code != 404 || !strings.Contains(rec.Body.String(), "entity_not_found") {
 		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+}
+
+// A full read is the entity as the catalog has it or a refusal, never the
+// entity less what the caller may not read: a permission check on that could
+// pass where it should not.
+func TestAuthzFullRead(t *testing.T) {
+	s, f := authzServer(t, searchFixture, "")
+	const p = "/_kigumi/cap/catalog.v1/entities/component/default/payments"
+	if rec := userCall(s, p+"?full=true"); rec.Code != 200 || !strings.Contains(rec.Body.String(), "team-a") {
+		t.Fatalf("all readable: %d %s", rec.Code, rec.Body)
+	}
+	f.deny = denyRefs("group:default/team-a")
+	if rec := userCall(s, p); rec.Code != 200 || strings.Contains(rec.Body.String(), "team-a") {
+		t.Fatalf("plain read: %d %s", rec.Code, rec.Body)
+	}
+	if rec := userCall(s, p+"?full=true"); rec.Code != 403 || errorCode(rec) != "incomplete" {
+		t.Fatalf("owner unreadable: %d %s", rec.Code, rec.Body)
+	}
+	// What may not be read at all is missing, full or not.
+	f.deny = denyRefs("component:default/payments")
+	if rec := userCall(s, p+"?full=true"); rec.Code != 404 {
+		t.Fatalf("unreadable: %d %s", rec.Code, rec.Body)
 	}
 }
 
@@ -528,7 +558,7 @@ func TestAuthzNoProviderExpiresAfterTTL(t *testing.T) {
 	f.status = 404
 	for i := 0; i < 3; i++ {
 		clk.advance(3 * time.Second)
-		if rec := userCall(s, "/_kigumi/cap/catalog.v1/entities"); rec.Code != 200 {
+		if rec := unprovidedCall(s, "/_kigumi/cap/catalog.v1/entities"); rec.Code != 200 {
 			t.Fatal(rec.Code)
 		}
 	}

@@ -1,6 +1,8 @@
 package main
 
 import (
+	"kigumi.sadman.xyz/kigumi/spec/plugintest"
+
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
@@ -586,8 +588,11 @@ func TestQueryNoPermissionProvider(t *testing.T) {
 		t.Errorf("%v", a)
 	}
 	f.deny = func(map[string]any) bool { return true }
-	if a := queryOK(t, s, "tok", `{"q":"payments"}`); len(a.Items) != 2 {
-		t.Errorf("filtered without a provider: %v", a)
+	// The catalog remembers there is none.
+	rec := call(s, "POST", queryPath, `{"q":"payments"}`, testToken, userHdr, "tok", plugintest.NoPermissionProvider, "true")
+	var b queryAnswer
+	if json.Unmarshal(rec.Body.Bytes(), &b) != nil || len(b.Items) != 2 {
+		t.Errorf("filtered without a provider: %d %s", rec.Code, rec.Body)
 	}
 }
 

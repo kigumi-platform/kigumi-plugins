@@ -15,6 +15,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -88,6 +89,7 @@ type world struct {
 	// inside, by its ref, for within.
 	ancestors map[string][]string
 	full      map[string]string
+	fullReads atomic.Int32 // entities the plugin read in full (full=true)
 	listed    int
 	// pluginQueries counts the queries the plugin made for no user.
 	pluginQueries int
@@ -198,8 +200,11 @@ func newWorld(t *testing.T) *world {
 		}
 	}))
 	t.Cleanup(dagu.Close)
-	core := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	core := httptest.NewServer(contracts.Core(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		id := r.Header.Get("X-Kigumi-Identity")
+		if id == "" && r.URL.Query().Get("full") == "true" {
+			wd.fullReads.Add(1)
+		}
 		if full, ok := wd.full[strings.TrimPrefix(r.URL.Path, "/_kigumi/cap/catalog.v1/entities/")]; ok && id == "" {
 			w.Write([]byte(full))
 			return
@@ -321,7 +326,7 @@ func newWorld(t *testing.T) *world {
 		default:
 			http.NotFound(w, r)
 		}
-	}))
+	})))
 	t.Cleanup(core.Close)
 	key := filepath.Join(t.TempDir(), "key")
 	os.WriteFile(key, []byte("dagu-key\n"), 0o600)
@@ -526,8 +531,7 @@ func TestStartTarget(t *testing.T) {
 		t.Errorf("params %v", params)
 	}
 	ctx, _ := json.Marshal(wd.checks[len(wd.checks)-1]["context"])
-	var target map[string]any
-	json.Unmarshal([]byte(receiptsEntity), &target)
+	target := map[string]any{"ref": "component:default/receipts"}
 	want, _ := json.Marshal(map[string]any{"labels": map[string]string{"service": "new-service", "started-by": "default/alice", "kigumi-workflow": "default/new-service"}, "target": target, "entities": []any{target}, "trigger": "manual"})
 	if string(ctx) != string(want) {
 		t.Errorf("context %s, want %s", ctx, want)
@@ -1170,7 +1174,7 @@ func TestStartEntityFields(t *testing.T) {
 	json.Unmarshal(cx.Fields["TO"], &to)
 	var env map[string]any
 	json.Unmarshal(cx.Fields["ENV"], &env)
-	if len(cx.Fields) != 2 || len(to) != 2 || env["kind"] != "Environment" || len(cx.Entities) != 3 {
+	if len(cx.Fields) != 2 || len(to) != 2 || env["ref"] != "environment:default/dev" || len(cx.Entities) != 3 {
 		t.Errorf("context %s", ctx)
 	}
 
@@ -1258,8 +1262,9 @@ func TestStartFieldRequires(t *testing.T) {
 	use := useChecks(wd.checks)
 	res := use[0]["resource"].(map[string]any)
 	cx := use[0]["context"].(map[string]any)
-	if res["type"] != "catalog-entity" || res["ref"] != "environment:default/dev" || res["attributes"].(map[string]any)["kind"] != "Environment" ||
-		cx["field"] != "ENV" || cx["workflow"].(map[string]any)["kind"] != "Workflow" {
+	// Entities by ref: the permission provider reads them in full.
+	if res["type"] != "catalog-entity" || res["ref"] != "environment:default/dev" || res["attributes"] != nil ||
+		cx["field"] != "ENV" || !strings.HasPrefix(fmt.Sprint(cx["workflow"].(map[string]any)["ref"]), "workflow:default/") {
 		t.Errorf("check %v", use[0])
 	}
 	if _, ok := cx["target"]; ok {
@@ -1270,12 +1275,12 @@ func TestStartFieldRequires(t *testing.T) {
 		t.Errorf("denied: %d %s", rec.Code, rec.Body)
 	}
 
-	// For an entity, it is the target of the check, in full.
+	// For an entity, it is the target of the check, by ref.
 	wd.denyUse, wd.checks = nil, nil
 	if rec := wd.call("POST", startPath, `{"id": "run-2", "values": {"NAME": "abc", "ENV": "dev"}, "entity": "component:default/receipts"}`); rec.Code != 201 {
 		t.Fatalf("with a target: %d %s", rec.Code, rec.Body)
 	}
-	if cx := useChecks(wd.checks)[0]["context"].(map[string]any); cx["target"].(map[string]any)["kind"] != "Component" {
+	if cx := useChecks(wd.checks)[0]["context"].(map[string]any); cx["target"].(map[string]any)["ref"] != "component:default/receipts" {
 		t.Errorf("target: %v", cx)
 	}
 
@@ -1384,12 +1389,13 @@ func TestStartDependentFields(t *testing.T) {
 	}
 }
 
-// TestRunContextIsFull: the permission check judges the run by the catalog's
-// entities in full, not by what the user may see: the closed catalog keeps
-// from them the refs to entities they may not read, such as a production
-// service's Environment, and a freeze must still stop them. What they can
-// read, such as the run's params, gets only their view.
-func TestRunContextIsFull(t *testing.T) {
+// TestRunContextByRef: the permission check names the run's entities by
+// ref, never by what the user may see: the closed catalog keeps from them
+// the refs to entities they may not read, such as a production service's
+// Environment, and the permission provider reads them in full, so a freeze
+// still stops them. What they can read, such as the run's params, gets only
+// their view.
+func TestRunContextByRef(t *testing.T) {
 	wd := newWorld(t)
 	wd.entity = strings.Replace(workflowEntity, `"engine":`, `"prefill": {"NAME": "{spec.nick}"}, "engine":`, 1)
 	fullReceipts := strings.Replace(receiptsEntity, `"spec": {`, `"spec": {"environment": "environment:ops/prod", "nick": "zed", `, 1)
@@ -1404,17 +1410,19 @@ func TestRunContextIsFull(t *testing.T) {
 	if params["NAME"] != "abc" {
 		t.Errorf("the prefill read what the user may not: %v", params)
 	}
-	var full, wf any
-	json.Unmarshal([]byte(fullReceipts), &full)
-	json.Unmarshal([]byte(fullWorkflow), &wf)
+	full := map[string]any{"ref": "component:default/receipts"}
 	for i, c := range wd.checks {
-		if !reflect.DeepEqual(c["resource"].(map[string]any)["attributes"], wf) {
+		if c["resource"].(map[string]any)["attributes"] != nil {
 			t.Errorf("check %d: attributes %v", i, c["resource"])
 		}
 	}
 	cx := wd.checks[len(wd.checks)-1]["context"].(map[string]any)
 	if !reflect.DeepEqual(cx["target"], full) || !reflect.DeepEqual(cx["entities"], []any{full}) {
 		t.Errorf("context %v", cx)
+	}
+	// The plugin needs no read in full of them, nor of what they refer to.
+	if n := wd.fullReads.Load(); n != 0 {
+		t.Errorf("%d entities read in full", n)
 	}
 }
 

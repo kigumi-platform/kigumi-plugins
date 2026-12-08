@@ -52,6 +52,12 @@ type fakeCore struct {
 	// counts its 200 answers.
 	perms     string
 	permsHits int
+	// plugins is the body of /_kigumi/plugins, "" = 404.
+	plugins string
+	// entities are catalog.v1's entities by path below .../entities/,
+	// such as component/default/pay; entityReads are the paths read.
+	entities    map[string]string
+	entityReads []string
 }
 
 func newFakeCore(t *testing.T) *fakeCore {
@@ -70,6 +76,20 @@ func newFakeCore(t *testing.T) *fakeCore {
 			}
 			f.permsHits++
 			w.Write([]byte(f.perms))
+			return
+		}
+		if r.URL.Path == "/_kigumi/plugins" && f.plugins != "" && !f.down {
+			w.Write([]byte(f.plugins))
+			return
+		}
+		if p, ok := strings.CutPrefix(r.URL.Path, "/_kigumi/cap/catalog.v1/entities/"); ok && f.entities != nil && !f.down {
+			f.entityReads = append(f.entityReads, p+" full="+r.URL.Query().Get("full")+" identity="+r.Header.Get("X-Kigumi-Identity"))
+			if e, ok := f.entities[p]; ok {
+				w.Write([]byte(e))
+				return
+			}
+			w.WriteHeader(http.StatusNotFound)
+			w.Write([]byte(`{"error":{"code":"entity_not_found"}}`))
 			return
 		}
 		if f.down || r.URL.Path != "/_kigumi/jwks" {

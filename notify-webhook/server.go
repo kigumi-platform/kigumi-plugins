@@ -24,6 +24,7 @@ import (
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/logs"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/metrics"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/notifychannel"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/permissions"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/route"
 )
 
@@ -462,8 +463,11 @@ func (s *server) manifest() map[string]any {
 		"title":       "Webhook notifications",
 		"provides":    []string{"notify-channel.v1", validatorCapability},
 		"requires":    []string{"catalog.v1"},
-		"optional":    []string{"entity-status.v1"},
-		"events":      map[string]any{"subscribes": []string{catalog.EntityChanged}},
+		// What it may make the provider do when it calls for a person; core
+		// withholds the contracts' other permissions.
+		"delegation": map[string][]string{"catalog.v1": {permissions.CatalogEntityRead}},
+		"optional":   []string{"entity-status.v1"},
+		"events":     map[string]any{"subscribes": []string{catalog.EntityChanged}},
 		"configSchema": map[string]any{
 			"type":                 "object",
 			"additionalProperties": false,

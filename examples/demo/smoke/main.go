@@ -76,6 +76,7 @@ func main() {
 	healer, watcher, cli := *alice, *alice, *bob
 	together(func() { selfHealing(&healer, bob) }, func() { liveWorkflows(&watcher) }, func() { cliLogin(&cli) })
 	restartPlugin(alice, bob)
+	pluginIdentity(alice)
 	coreVersion(alice, bob, guest, anon)
 	runGate(alice, bob)
 	pluginMetrics()
@@ -154,27 +155,50 @@ func (u *user) do(method, path, contentType string, body io.Reader, want ...int)
 	if len(want) == 0 {
 		want = []int{http.StatusOK}
 	}
-	req, err := http.NewRequest(method, base+path, body)
-	if err != nil {
-		fail(u, method, path, err.Error())
-		return nil
+	var sent []byte
+	if body != nil {
+		var err error
+		if sent, err = io.ReadAll(body); err != nil {
+			fail(u, method, path, err.Error())
+			return nil
+		}
 	}
-	if contentType != "" {
-		req.Header.Set("Content-Type", contentType)
-	}
-	if u.bearer != "" {
-		req.Header.Set("Authorization", "Bearer "+u.bearer)
-	}
-	if u.rid != "" {
-		req.Header.Set("X-Request-Id", u.rid)
-	}
-	for k, v := range u.headers {
-		req.Header.Set(k, v)
-	}
-	resp, err := u.c.Do(req)
-	if err != nil {
-		fail(u, method, path, err.Error())
-		return nil
+	var resp *http.Response
+	// The smoke's steps run together and may outrun a user's rate limit;
+	// like any client, wait as long as Retry-After says and ask again,
+	// unless the step is about the limit itself.
+	for try := 0; ; try++ {
+		var rd io.Reader
+		if sent != nil {
+			rd = bytes.NewReader(sent)
+		}
+		req, err := http.NewRequest(method, base+path, rd)
+		if err != nil {
+			fail(u, method, path, err.Error())
+			return nil
+		}
+		if contentType != "" {
+			req.Header.Set("Content-Type", contentType)
+		}
+		if u.bearer != "" {
+			req.Header.Set("Authorization", "Bearer "+u.bearer)
+		}
+		if u.rid != "" {
+			req.Header.Set("X-Request-Id", u.rid)
+		}
+		for k, v := range u.headers {
+			req.Header.Set(k, v)
+		}
+		if resp, err = u.c.Do(req); err != nil {
+			fail(u, method, path, err.Error())
+			return nil
+		}
+		if resp.StatusCode != http.StatusTooManyRequests || slices.Contains(want, http.StatusTooManyRequests) || try == 5 {
+			break
+		}
+		wait, _ := strconv.Atoi(resp.Header.Get("Retry-After"))
+		resp.Body.Close()
+		time.Sleep(time.Duration(max(wait, 1)) * time.Second)
 	}
 	defer resp.Body.Close()
 	u.location = resp.Header.Get("Location")
@@ -852,6 +876,9 @@ type pluginStatus struct {
 	Managed           bool
 	Since             time.Time
 	Breaker           struct{ State string }
+	ActsAs            string
+	TrustRoot         bool
+	Withheld          map[string][]string
 }
 
 func statusOf(u *user, name string) (pluginStatus, bool) {
@@ -865,6 +892,26 @@ func statusOf(u *user, name string) (pluginStatus, bool) {
 		}
 	}
 	return pluginStatus{}, false
+}
+
+// pluginIdentity checks that core says who each plugin's own calls are made
+// as: a plugin as itself, the trust root (the catalog) as nobody, unscoped.
+func pluginIdentity(alice *user) {
+	if p, ok := statusOf(alice, "workflows"); !ok || p.ActsAs != "plugin:default/workflows" || p.TrustRoot {
+		fail(alice, http.MethodGet, "/_kigumi/status", fmt.Sprintf("workflows acts as %q, trust root %v", p.ActsAs, p.TrustRoot))
+	}
+	if p, ok := statusOf(alice, "catalog"); !ok || p.ActsAs != "" || !p.TrustRoot {
+		fail(alice, http.MethodGet, "/_kigumi/status", fmt.Sprintf("catalog acts as %q, trust root %v", p.ActsAs, p.TrustRoot))
+	}
+	// What a plugin calling for a person does not take of a contract is
+	// withheld (manifest delegation): docs only reads the catalog, and
+	// workflows takes every run permission.
+	if p, ok := statusOf(alice, "docs"); !ok || strings.Join(p.Withheld["catalog.v1"], ",") != "catalog.entity.discover,catalog.problems.read" {
+		fail(alice, http.MethodGet, "/_kigumi/status", fmt.Sprintf("docs withholds %v", p.Withheld))
+	}
+	if p, ok := statusOf(alice, "workflows"); !ok || strings.Join(p.Withheld["catalog.v1"], ",") != "catalog.problems.read" || p.Withheld["workflow.v1"] != nil {
+		fail(alice, http.MethodGet, "/_kigumi/status", fmt.Sprintf("workflows withholds %v", p.Withheld))
+	}
 }
 
 // restartPlugin checks that an admin restarts a plugin core runs, as after
@@ -2592,6 +2639,14 @@ func metrics(anon *user) {
 		`(?m)^auth_basic_password_checks_total\{plugin="auth-basic",result="success"\} [1-9]`,
 		`(?m)^permission_rbac_decisions_total\{plugin="permission-rbac",result="allow"\} [1-9]`,
 		`(?m)^permission_rbac_policy_problems\{plugin="permission-rbac"\} 0$`,
+		// Plugins' own reads are scoped: workflow-dagu reads what it is
+		// granted (policies/plugins.yaml), docs is refused the kinds it is
+		// not, and the entities checks are about are read by
+		// permission-rbac, not by the plugins asking.
+		`(?m)^permission_rbac_plugin_decisions_total\{caller="workflow-dagu",permission="catalog.entity.read",plugin="permission-rbac",result="allow"\} [1-9]`,
+		`(?m)^permission_rbac_entity_reads_total\{plugin="permission-rbac",result="found"\} [1-9]`,
+		`(?m)^permission_rbac_entity_reads_total\{plugin="permission-rbac",result="error"\} 0$`,
+		`(?m)^permission_rbac_plugin_decisions_total\{caller="docs",permission="catalog.entity.read",plugin="permission-rbac",result="deny"\} [1-9]`,
 		`(?m)^notifications_received_total\{plugin="notifications",[^}]*\} [1-9]`,
 		`(?m)^notify_channel_deliveries_total\{plugin="notify-email",result="sent"\} [1-9]`,
 		`(?m)^catalog_source_git_fetches_total\{plugin="catalog-source-git",result="success"\} [1-9]`,

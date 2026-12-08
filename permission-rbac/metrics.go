@@ -11,11 +11,14 @@ import (
 type rbacMetrics struct {
 	reg       *metrics.Registry
 	decisions *prometheus.CounterVec
-	authorize prometheus.Observer
-	reloads   *prometheus.CounterVec
-	objects   *prometheus.GaugeVec
-	problems  prometheus.Gauge
-	loaded    prometheus.Gauge
+	plugins   *prometheus.CounterVec
+	// entityReads are the catalog entities read for checks, by result.
+	entityReads *prometheus.CounterVec
+	authorize   prometheus.Observer
+	reloads     *prometheus.CounterVec
+	objects     *prometheus.GaugeVec
+	problems    prometheus.Gauge
+	loaded      prometheus.Gauge
 }
 
 // initMetrics makes the plugin's metrics, served at /_kigumi/metrics and
@@ -24,6 +27,9 @@ func (s *server) initMetrics() {
 	r := metrics.New(defaultPluginName)
 	m := &rbacMetrics{reg: r,
 		decisions: r.Counter("decisions_total", "Permission checks answered, by result: allow or deny.", "result"),
+		plugins: r.Counter("plugin_decisions_total", "Permission checks answered for plugins acting for no user (plugin:default/<name>), by plugin, permission and result, to see what each plugin needs.",
+			"caller", "permission", "result"),
+		entityReads: r.Counter("entity_reads_total", "Catalog entities read for checks from callers outside the trust root, by result: found, missing (judged by ref alone) or error (the request answered 503).", "result"),
 		authorize: r.Histogram("authorize_duration_seconds", "How long a permission.v1 authorize request takes to decide all its checks.",
 			[]float64{.0001, .00025, .0005, .001, .0025, .005, .01, .025, .05, .1, .25}).WithLabelValues(),
 		reloads:  r.Counter("reloads_total", "Policy reloads that found a change, by result: applied (in force now) or rejected (a problem kept the set in force before).", "result"),
@@ -33,6 +39,9 @@ func (s *server) initMetrics() {
 	}
 	for _, v := range []string{"allow", "deny"} {
 		m.decisions.WithLabelValues(v)
+	}
+	for _, v := range []string{"found", "missing", "error"} {
+		m.entityReads.WithLabelValues(v)
 	}
 	for _, v := range []string{"applied", "rejected"} {
 		m.reloads.WithLabelValues(v)

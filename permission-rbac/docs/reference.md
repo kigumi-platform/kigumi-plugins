@@ -88,11 +88,13 @@ apiVersion: kigumi/v1
 plugins:
   - name: catalog
     run: ./kigumi-plugins/catalog/bin/catalog
+    trustRoot: true
     config:
       extraKindSchemas: [./kigumi-plugins/permission-rbac/schemas]   # Role, RoleBinding, Policy
   # ... and the catalog sources (catalog-source-fs, catalog-source-git)
   - name: permission-rbac
     run: ./kigumi-plugins/permission-rbac/bin/permission-rbac
+    trustRoot: true
     requires: [catalog.v1]
     config:
       sources:

@@ -25,6 +25,7 @@ import (
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/health"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/logs"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/metrics"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/permissions"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/route"
 	openapiroute "kigumi.sadman.xyz/kigumi-plugins/sdk/go/route/openapi"
 )
@@ -318,12 +319,15 @@ func (s *server) manifest() map[string]any {
 		"description": "Documentation: the pages of catalog Documentation entities, on a Docs page and on the entities they document",
 		"provides":    []string{extensionCapability},
 		"requires":    []string{"catalog.v1", "docs-source.v1"},
-		"events":      map[string]any{"subscribes": []string{catalog.EntityChanged}},
-		"optional":    []string{diagramCapability},
-		"public":      []string{"/-/assets/"}, // the tab, loaded by sandboxed frames
-		"mount":       defaultPrefix,
-		"api":         map[string]any{"openapi": "/openapi.yml"},
-		"ui":          map[string]any{"entry": "/", "nav": map[string]any{"label": "Docs", "icon": "book", "order": 20}},
+		// What it may make the provider do when it calls for a person; core
+		// withholds the contracts' other permissions.
+		"delegation": map[string][]string{"catalog.v1": {permissions.CatalogEntityRead}},
+		"events":     map[string]any{"subscribes": []string{catalog.EntityChanged}},
+		"optional":   []string{diagramCapability},
+		"public":     []string{"/-/assets/"}, // the tab, loaded by sandboxed frames
+		"mount":      defaultPrefix,
+		"api":        map[string]any{"openapi": "/openapi.yml"},
+		"ui":         map[string]any{"entry": "/", "nav": map[string]any{"label": "Docs", "icon": "book", "order": 20}},
 		"configSchema": map[string]any{
 			"type":                 "object",
 			"additionalProperties": false,

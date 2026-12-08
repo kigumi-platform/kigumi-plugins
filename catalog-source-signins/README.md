@@ -24,6 +24,7 @@ What it keeps is in `signins.json` in its data directory (mode 0600). It is a ca
 plugins:
   - name: catalog
     run: ./kigumi-plugins/catalog/bin/catalog
+    trustRoot: true
   - name: catalog-source-fs        # your own entities, which win
     run: ./kigumi-plugins/catalog-source-fs/bin/catalog-source-fs
     config:

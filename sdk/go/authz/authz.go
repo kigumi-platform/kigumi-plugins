@@ -27,12 +27,18 @@ const (
 	noProviderTTL = 10 * time.Second
 )
 
+// Entity is the catalog entity ref names (kind:namespace/name, a full ref)
+// in a Check's Context, which the provider reads in full itself: the plugin
+// needs no read of it, nor of what it refers to.
+func Entity(ref string) map[string]any { return map[string]any{"ref": ref} }
+
 // ErrUnavailable means the provider could not answer. Callers must treat it
 // as a denial.
 var ErrUnavailable = errors.New("permission check unavailable")
 
-// Resource is what a check is about. Attributes are the resource itself (for
-// a catalog entity, the entity), so the provider can decide on its fields.
+// Resource is what a check is about. Attributes are the resource itself, so
+// the provider can decide on its fields; leave them out for a catalog entity
+// (type catalog-entity), which the provider reads by Ref itself, in full.
 type Resource struct {
 	Type       string `json:"type"`
 	Ref        string `json:"ref"`
@@ -42,7 +48,8 @@ type Resource struct {
 // Check is one question: may the user have Permission on Resource (nil for
 // a global permission)? Context holds facts about the action rather than
 // the resource, such as the labels of a run being started; the plugin that
-// owns Permission names its keys.
+// owns Permission names its keys. An entity in it is Entity(ref), anywhere
+// in it to four levels: the provider reads it as it reads a resource.
 type Check struct {
 	Permission string         `json:"permission"`
 	Resource   *Resource      `json:"resource,omitempty"`

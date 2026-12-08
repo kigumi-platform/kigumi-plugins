@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
 	"reflect"
 	"slices"
@@ -126,7 +127,7 @@ func (c *catalogFake) readable(token, ref string) bool {
 	return ok && c.people[token] != nil && !slices.Contains(c.hidden[token], ref)
 }
 
-func (c *catalogFake) Read(_ context.Context, ref, token string) (*sdkcatalog.Entity, error) {
+func (c *catalogFake) ReadAs(_ context.Context, ref, token string) (json.RawMessage, error) {
 	c.reads = append(c.reads, token+" "+ref)
 	if c.down != nil {
 		return nil, c.down
@@ -134,9 +135,8 @@ func (c *catalogFake) Read(_ context.Context, ref, token string) (*sdkcatalog.En
 	if !c.readable(token, ref) {
 		return nil, sdkcatalog.ErrNotFound
 	}
-	// The person's view hides what the policy must still see.
-	view := cmp.Or(c.views[ref], `{}`)
-	return &sdkcatalog.Entity{AsUser: json.RawMessage(view), Full: json.RawMessage(c.entities[ref])}, nil
+	// The person's view may hide what the policy must still see.
+	return json.RawMessage(cmp.Or(c.views[ref], c.entities[ref])), nil
 }
 
 func (c *catalogFake) QueryEntities(_ context.Context, token string, in sdkcatalog.Select) (*sdkcatalog.Page, error) {
@@ -225,17 +225,19 @@ func TestResolve(t *testing.T) {
 	if want := map[string]string{"ENV": "environment:default/prod", "TO": "user:default/alice,group:default/admins", "SVC": "component:default/api", "ME": "user:default/alice"}; !reflect.DeepEqual(got.Values, want) {
 		t.Errorf("values %v", got.Values)
 	}
-	if want := []string{"environment:default/prod", "user:default/alice", "component:default/api", "group:default/admins"}; !reflect.DeepEqual(got.Refs, want) || len(got.Entities) != 4 {
+	if want := []string{"environment:default/prod", "user:default/alice", "component:default/api", "group:default/admins"}; !reflect.DeepEqual(got.Refs, want) {
 		t.Errorf("refs %v", got.Refs)
 	}
-	if string(got.Entities[2]) != cat.entities["component:default/api"] {
-		t.Errorf("entities out of step with refs: %s", got.Entities[2])
+	// By ref: the permission provider reads them in full; nothing is read
+	// in full here.
+	if !reflect.DeepEqual(got.Context["ENV"], authz.Entity("environment:default/prod")) {
+		t.Errorf("single field context %v", got.Context["ENV"])
 	}
-	if _, ok := got.Context["ENV"].(json.RawMessage); !ok {
-		t.Errorf("single field context %T", got.Context["ENV"])
+	if l, ok := got.Context["TO"].([]any); !ok || !reflect.DeepEqual(l, []any{authz.Entity("user:default/alice"), authz.Entity("group:default/admins")}) {
+		t.Errorf("multiple field context %v", got.Context["TO"])
 	}
-	if l, ok := got.Context["TO"].([]json.RawMessage); !ok || len(l) != 2 {
-		t.Errorf("multiple field context %T", got.Context["TO"])
+	if len(cat.full) != 0 {
+		t.Errorf("read in full: %v", cat.full)
 	}
 	// Every call was for the person, whom the catalog knows by the token.
 	for _, who := range cat.asked {
@@ -430,7 +432,7 @@ func TestResolveRequires(t *testing.T) {
 	}
 	// The same question the picker asks, from Check.
 	for i, c := range []struct{ field, ref string }{{"ENV", "environment:default/staging"}, {"TO", "user:default/alice"}, {"TO", "group:default/admins"}} {
-		if want := fs[c.field].Check(c.ref, json.RawMessage(cat.entities[c.ref]), cx); !reflect.DeepEqual(a.batches[0][i], want) {
+		if want := fs[c.field].Check(c.ref, cx); !reflect.DeepEqual(a.batches[0][i], want) {
 			t.Errorf("check %d is %+v, want %+v", i, a.batches[0][i], want)
 		}
 	}
@@ -465,22 +467,23 @@ func TestResolveRequires(t *testing.T) {
 	}
 }
 
-// Check asks about the entity in full, with the Workflow, the field and,
-// only when there is one, the target.
+// Check asks about the entity with the Workflow, the field and, only when
+// there is one, the target, each by ref: the permission provider reads
+// them in full.
 func TestCheck(t *testing.T) {
 	f := mustParse(t, `{"ENV":{"entity":{"kinds":["environment"]},"requires":"workflows.field.use"}}`)["ENV"]
-	raw := json.RawMessage(`{"kind":"Environment"}`)
-	c := f.Check("environment:default/prod", raw, Context{Workflow: json.RawMessage(`{"kind":"Workflow"}`)})
+	wf := json.RawMessage(`{"apiVersion":"kigumi/v1","kind":"Workflow","metadata":{"name":"promote","namespace":"default"}}`)
+	c := f.Check("environment:default/prod", Context{Workflow: wf})
 	b, err := json.Marshal(c)
 	if err != nil {
 		t.Fatal(err)
 	}
-	const want = `{"permission":"workflows.field.use","resource":{"type":"catalog-entity","ref":"environment:default/prod","attributes":{"kind":"Environment"}},"context":{"field":"ENV","workflow":{"kind":"Workflow"}}}`
+	const want = `{"permission":"workflows.field.use","resource":{"type":"catalog-entity","ref":"environment:default/prod"},"context":{"field":"ENV","workflow":{"ref":"workflow:default/promote"}}}`
 	if string(b) != want {
 		t.Errorf("without a target: %s", b)
 	}
-	c = f.Check("environment:default/prod", raw, Context{Workflow: json.RawMessage(`{}`), Target: json.RawMessage(`{"kind":"Component"}`)})
-	if string(c.Context["target"].(json.RawMessage)) != `{"kind":"Component"}` {
+	c = f.Check("environment:default/prod", Context{Workflow: wf, Target: json.RawMessage(`{"apiVersion":"kigumi/v1","kind":"Component","metadata":{"name":"api"}}`)})
+	if fmt.Sprint(c.Context["target"]) != "map[ref:component:default/api]" {
 		t.Errorf("target: %v", c.Context)
 	}
 }
@@ -546,8 +549,8 @@ func TestFilterField(t *testing.T) {
 }
 
 // A field with discover takes an entity the user may only find, as the
-// catalog answers it to them: the run gets its ref, the permission check
-// the entity in full, read as the plugin, and Limited names it. A field
+// catalog answers it to them: the run and the permission check get its ref
+// (the permission provider reads it in full), and Limited names it. A field
 // without discover, an entity not theirs to find, or one the selector does
 // not take, is refused as one they may not read.
 func TestResolveDiscover(t *testing.T) {
@@ -562,8 +565,8 @@ func TestResolveDiscover(t *testing.T) {
 	if got.Values["REPO"] != "component:default/api" || !slices.Equal(got.Limited, []string{"component:default/api"}) {
 		t.Errorf("values %v limited %v", got.Values, got.Limited)
 	}
-	if string(got.Entities[0]) != cat.entities["component:default/api"] || !slices.Equal(cat.full, []string{"component:default/api"}) {
-		t.Errorf("in full: %s, read %v", got.Entities, cat.full)
+	if !slices.Equal(got.Refs, []string{"component:default/api"}) || !reflect.DeepEqual(got.Context["REPO"], authz.Entity("component:default/api")) || len(cat.full) != 0 {
+		t.Errorf("refs %v context %v, read in full %v", got.Refs, got.Context, cat.full)
 	}
 	if last := cat.queries[len(cat.queries)-1]; !last.Discover {
 		t.Errorf("the catalog was not asked with discover: %+v", last)

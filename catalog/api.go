@@ -149,10 +149,15 @@ func (s *server) handleEntity(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if e != nil {
-			if rs.can(e) {
-				e = rs.redact(x, e)
-			} else {
+			if !rs.can(e) {
 				e = nil // same answer as a missing entity
+			} else if v := rs.redact(x, e); v == e || r.URL.Query().Get("full") != "true" {
+				e = v
+			} else {
+				// Less than the entity would let a permission check pass
+				// that should not: refuse rather than answer less.
+				writeError(w, http.StatusForbidden, "incomplete", ref+" refers to entities you may not read, so it cannot be read in full: grant catalog.entity.read on them")
+				return
 			}
 		}
 	}

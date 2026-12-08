@@ -1,0 +1,13 @@
+# Open plugins: load this directory as well as ../policies, and every
+# plugin may do anything when it calls for no user, as before plugins were
+# scoped (the calls a plugin makes for itself are plugin:default/<name>, or
+# its bound service account). For moving to scoped plugins: start with this,
+# watch which permissions each plugin is checked for (the decision logs and
+# metrics name it), grant each what it needs with plugins: [<name>] in your
+# own bindings, then drop this. The starter set's deny rules still apply.
+apiVersion: rbac.kigumi/v1
+kind: RoleBinding
+metadata: {name: plugins-do-anything}
+spec:
+  role: admin
+  plugins: ["*"]

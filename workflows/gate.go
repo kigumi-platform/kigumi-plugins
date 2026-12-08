@@ -16,6 +16,7 @@ import (
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/authz"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/permissions"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/workflowfields"
 )
 
 // The run gate: the first thing a run does, before any of its steps, such
@@ -140,7 +141,7 @@ func (s *server) handleGate(w http.ResponseWriter, r *http.Request, identity, ns
 
 	ref := "workflow:" + ns + "/" + name
 	cat := &catalog.Client{Core: s.core, Token: s.coreToken, HTTP: s.client}
-	wf, err := cat.Read(ctx, ref, identity)
+	wf, err := cat.ReadAs(ctx, ref, identity)
 	switch {
 	case errors.Is(err, catalog.ErrNotFound):
 		writeError(w, http.StatusNotFound, "not_found", "no such workflow")
@@ -152,11 +153,12 @@ func (s *server) handleGate(w http.ResponseWriter, r *http.Request, identity, ns
 		return
 	}
 	var e entity
-	if err := json.Unmarshal(wf.AsUser, &e); err != nil || !nameRE.MatchString(e.Spec.Engine) {
+	if err := json.Unmarshal(wf, &e); err != nil || !nameRE.MatchString(e.Spec.Engine) {
 		writeError(w, http.StatusUnprocessableEntity, "bad_workflow", "the workflow has no spec.engine")
 		return
 	}
-	res := &authz.Resource{Type: "catalog-entity", Ref: ref, Attributes: wf.Full}
+	// The permission provider reads the entities by ref, in full.
+	res := &authz.Resource{Type: "catalog-entity", Ref: ref}
 	may, err := s.authz.Allowed(ctx, identity, authz.Check{Permission: s.permGateUse(), Resource: res})
 	switch {
 	case err != nil:
@@ -201,9 +203,9 @@ func (s *server) handleGate(w http.ResponseWriter, r *http.Request, identity, ns
 		}
 	}
 
-	var full []json.RawMessage
+	var entities []any
 	for _, eref := range q["entity"] {
-		got, err := cat.Read(ctx, eref, identity)
+		got, err := cat.ReadAs(ctx, eref, identity)
 		switch {
 		case errors.Is(err, catalog.ErrNotFound):
 			writeError(w, http.StatusUnprocessableEntity, "bad_entity", "no such entity, or you may not read it: "+eref)
@@ -214,7 +216,13 @@ func (s *server) handleGate(w http.ResponseWriter, r *http.Request, identity, ns
 			writeError(w, http.StatusBadGateway, "catalog_error", "the catalog cannot be read")
 			return
 		}
-		full = append(full, got.Full)
+		// As the catalog names it, not as the caller spelled it.
+		canonical, ok := workflowfields.EntityRef(got)
+		if !ok {
+			writeError(w, http.StatusBadGateway, "catalog_error", "the catalog answered something that is not an entity for "+eref)
+			return
+		}
+		entities = append(entities, authz.Entity(canonical))
 	}
 
 	now := s.now()
@@ -232,8 +240,8 @@ func (s *server) handleGate(w http.ResponseWriter, r *http.Request, identity, ns
 		return
 	}
 	cx := map[string]any{"trigger": trigger, "labels": labels}
-	if len(full) > 0 {
-		cx["entities"] = full
+	if len(entities) > 0 {
+		cx["entities"] = entities
 	}
 	d, err := s.authz.Decide(ctx, identity, authz.Check{Permission: permRunStart, Resource: res, Context: cx})
 	if err != nil {

@@ -23,6 +23,7 @@ Shows when things happen, in one calendar: public holidays and business hours fr
 plugins:
   - name: catalog
     run: ./kigumi-plugins/catalog/bin/catalog
+    trustRoot: true
   - name: calendar
     run: ./kigumi-plugins/calendar/bin/calendar
     config:

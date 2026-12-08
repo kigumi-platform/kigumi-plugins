@@ -17,8 +17,10 @@ Install it next to a real sign-in, and list it **last**:
 plugins:
   - name: auth-basic
     run: ./kigumi-plugins/auth-basic/bin/auth-basic
+    trustRoot: true
   - name: auth-guest
     run: ./kigumi-plugins/auth-guest/bin/auth-guest
+    trustRoot: true
     config:
       mode: optional
 ```

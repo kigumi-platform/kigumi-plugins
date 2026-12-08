@@ -22,13 +22,17 @@ metadata: {name: restricted-admins-only, namespace: kigumi-system}
 spec:
   rules:
     # A condition that errors denies, so read optional fields with `?`.
+    # "*" covers service accounts too: the one that reads deployments for
+    # whoever may see them is let through by name, so admins see a
+    # restricted entity's.
     - effect: deny
       subjects: ["*"]
       permissions: [catalog.entity.read]
       resources: {types: [catalog-entity]}
       when: >-
         resource.?metadata.?labels[?"tier"].orValue("") == "restricted" &&
-        !("group:default/admins" in user.groups)
+        !("group:default/admins" in user.groups) &&
+        user.sub != "serviceaccount:default/deployment-source-workflows"
     # What is inside the restricted accounting subsystem, at any depth, is
     # restricted too, without a label of its own: a component put in it
     # later is hidden the moment it is.
@@ -36,4 +40,6 @@ spec:
       subjects: ["*"]
       permissions: [catalog.entity.read]
       resources: {types: [catalog-entity]}
-      when: within("system:accounting") && !("group:default/admins" in user.groups)
+      when: >-
+        within("system:accounting") && !("group:default/admins" in user.groups) &&
+        user.sub != "serviceaccount:default/deployment-source-workflows"

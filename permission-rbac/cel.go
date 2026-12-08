@@ -137,6 +137,7 @@ func (ps *PolicySet) evalWhen(prog cel.Program, id Identity, c Check) (bool, err
 	act, err := cel.FunctionVars(map[string]any{
 		"user": map[string]any{
 			"sub": id.Sub, "groups": groups, "guest": id.Guest, "name": id.Name, "email": id.Email,
+			"plugin": strings.HasPrefix(id.Sub, "plugin:"),
 		},
 		"resource":     attrs,
 		"permission":   c.Permission,

@@ -84,11 +84,11 @@ func formValues(fields []field, params map[string]any) string {
 type target struct {
 	ref string
 	e   *entity         // as the user reads it
-	raw json.RawMessage // in full, for the permission check only
+	raw json.RawMessage // as the user reads it
 }
 
-// readTarget reads the entity ref names for the user: as they read it, for
-// the prefill, and in full, for the permission check only. A malformed ref,
+// readTarget reads the entity ref names for the user, as they read it, for
+// the prefill; a permission check names it by ref. A malformed ref,
 // or one the user cannot read, answers 422; a catalog that cannot answer
 // 502.
 func (s *server) readTarget(ctx context.Context, c *call, ref string) (*target, int, error) {
@@ -98,7 +98,7 @@ func (s *server) readTarget(ctx context.Context, c *call, ref string) (*target, 
 	if !ok || !ok2 || !nameRE.MatchString(kind) || !nameRE.MatchString(ns) || !nameRE.MatchString(name) {
 		return nil, http.StatusUnprocessableEntity, errors.New("no such entity")
 	}
-	read, err := s.catalog.Read(ctx, ref, c.identity)
+	raw, err := s.catalog.ReadAs(ctx, ref, c.identity)
 	switch {
 	case errors.Is(err, catalog.ErrNotFound):
 		return nil, http.StatusUnprocessableEntity, errors.New("no such entity")
@@ -107,10 +107,10 @@ func (s *server) readTarget(ctx context.Context, c *call, ref string) (*target, 
 		return nil, http.StatusBadGateway, errors.New("the catalog cannot be reached")
 	}
 	var e entity
-	if err := json.Unmarshal(read.AsUser, &e); err != nil {
+	if err := json.Unmarshal(raw, &e); err != nil {
 		return nil, http.StatusBadGateway, errors.New("malformed answer from the catalog")
 	}
-	return &target{ref, &e, read.Full}, 0, nil
+	return &target{ref, &e, raw}, 0, nil
 }
 
 // enforcePrefill holds values to the Workflow's spec.prefill for t: a field

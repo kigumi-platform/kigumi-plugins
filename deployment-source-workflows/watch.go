@@ -109,7 +109,7 @@ func (s *server) tell(refs, workflows, people []string) {
 		ctx, cancel := context.WithTimeout(context.Background(), catalogTimeout*2)
 		defer cancel()
 		owners := func(ref string) ([]string, bool) {
-			full, err := s.catalog().ReadFull(ctx, ref)
+			full, err := s.catalog().ReadAsPlugin(ctx, ref)
 			if err != nil {
 				return nil, false // gone, or the catalog away: the tab's poll catches up
 			}

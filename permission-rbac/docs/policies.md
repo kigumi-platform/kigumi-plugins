@@ -43,7 +43,8 @@ kind: RoleBinding
 metadata: { name: dev-editors }
 spec:
   role: catalog-editor                  # must name an existing Role
-  subjects: [group:default/dev, user:default/alice]   # at least one
+  subjects: [group:default/dev, user:default/alice]   # subjects, plugins or both
+  plugins: [deployments]                # optional: plugins, by name in kigumi.yml
   inheritDepth: 0                       # optional, 0 to 10; see below
   resources:                            # optional scope
     types: [catalog-entity]
@@ -64,8 +65,10 @@ groups (`spec.memberOf`) are granted; owning one grants nothing. `*` is
 everyone: in a grant (a RoleBinding, an `allow` rule), every person signed
 in, guests included, but no service account, so a pipeline gets only what
 is granted to it or its groups, never what everyone may; in a `deny` rule,
-every identity, service accounts too, so a deny never misses one. Subjects
-are required: a grant to everyone says `*`. Loaded through the catalog,
+every person and service account, so a deny never misses one. `*` never
+matches a plugin, in a grant or a deny: a rule is for the plugins it names
+in `plugins` (see [Plugins](#plugins)), so a deny meant for people does not
+stop a plugin, and one meant for plugins says so. Subjects or plugins are required: a grant to everyone says `*`. Loaded through the catalog,
 a RoleBinding's subjects are relations: the binding `grantsTo` each group,
 user and service account, which are `grantedBy` it.
 
@@ -152,12 +155,88 @@ spec:
       when: resource.?metadata.?labels[?"tier"].orValue("") == "prod"
 ```
 
-A rule may also have `inheritDepth`, which works as for a RoleBinding.
+A rule may also have `inheritDepth`, which works as for a RoleBinding, and
+`plugins`.
+
+### Plugins
+
+A plugin's own calls, made for no user (a cache it fills, a rule it
+checks), are made as the plugin: `plugin:default/<name>`, with `<name>` its
+name in kigumi.yml, or as the service account `plugins[].serviceAccount`
+binds to it, which is checked as any service account. Name plugins in a
+RoleBinding's or rule's `plugins`, `*` for every plugin: only those rules
+apply to a plugin, allow or deny; it has no groups, and `*` in subjects
+never matches it. Its policies do not apply to what a plugin does for a
+person, which the person's do. The catalog, permission-rbac and the auth
+plugins are the trust root: their calls are not checked.
+
+```yaml
+apiVersion: rbac.kigumi/v1
+kind: RoleBinding
+metadata: { name: deployments-reads-instances }
+spec:
+  role: plugin-reader                   # catalog.entity.read
+  plugins: [deployments]
+  resources: { types: [catalog-entity], kinds: [instance, component, environment, group] }
+```
+
+A permission check names a catalog entity by ref; permission-rbac reads it
+in full itself (see [Catalog entities](#catalog-entities)), so a plugin
+needs no read of it to ask about it. A plugin that reads an entity in full
+for its own use needs read on what the entity refers to too (its owner,
+environment, system): the catalog refuses such a read rather than leave
+those out. A plugin name kigumi.yml does not configure is a problem when the policy is
+checked and a warning when it loads.
+`permission_rbac_plugin_decisions_total` shows what each plugin was
+refused. To leave plugins unscoped, as before plugin identity, load
+[`examples/plugins-open/`](../examples/plugins-open).
+
+### Catalog entities
+
+The catalog entity a check is about, its resource (type `catalog-entity`)
+or an entity in its context (anywhere in it to four levels, such as
+`context.fields.TO`, as `{"ref": "kind:namespace/name"}` or the entity), is read from the
+catalog by ref, in full, as the trust root: what a caller sends counts for
+nothing, so no plugin shapes the facts a policy judges. Only a caller in the
+trust root, such as the catalog filtering what it lists, has its entities
+taken as sent. An entity the catalog has not is judged by its ref alone
+(`resource` is `{}`, a context entry `{"ref": ...}`), so a rule that reads
+its fields does not match. If the catalog cannot answer, the request is
+answered 503 and callers deny. `permission_rbac_entity_reads_total` counts
+the reads. From a caller outside the trust root, a context with something
+that could pass for an entity without being swapped for the catalog's is
+refused with `400 bad_context`, never judged: a value nested deeper than
+four levels, `{"ref": ...}` with anything beside the ref, or an object with
+`kind` and `metadata` that is not an entity with a name.
+
+#### What a policy can trust
+
+Entities and the resource are the catalog's. The rest of a check is what the
+plugin asking says of its own action: `context.labels`, `context.trigger`,
+and which entities it names. The plugin that owns a permission is where it is
+enforced (the policy enforcement point; permission-rbac only decides), so a
+policy cannot catch a plugin that leaves out what it is about. Write rules
+that fail closed when a fact is missing, rather than allow when it is:
+
+```yaml
+# A freeze no run slips past by naming no target: one that names none is
+# stopped too.
+- effect: deny
+  subjects: ["*"]
+  permissions: [workflow.run.start]
+  when: >-
+    activeDuring("schedule:default/change-freeze") &&
+    (!has(context.target) || context.target.?spec.?environment.orValue("") == "environment:default/prod")
+```
+
+What a plugin may make others do for a person is limited by its manifest's
+`delegation` (see kigumi's plugin docs); what it may do as itself, by the
+rules naming it (Plugins above).
 
 ### Resource-side grants: `metadata.access`
 
-A resource can hand out permissions itself. If the attributes the caller sends
-(for a catalog entity, the whole entity) contain `metadata.access`, each entry
+A resource can hand out permissions itself. If its attributes (for a catalog
+entity, the whole entity, as the catalog has it) contain `metadata.access`, each entry
 of that list may grant:
 
 ```yaml
@@ -223,7 +302,7 @@ Variables:
 
 | Name | Value |
 |---|---|
-| `user` | map with `sub`, `groups` (list), `guest` (bool), `name`, `email` |
+| `user` | map with `sub`, `groups` (list), `guest` (bool), `plugin` (bool: a plugin acting for no user, `plugin:default/<name>`), `name`, `email` |
 | `permission` | the permission being checked |
 | `resource` | the resource attributes map (`{}` with no resource or no attributes) |
 | `resourceType`, `resourceRef` | strings, `""` without a resource |

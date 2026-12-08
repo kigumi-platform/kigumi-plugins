@@ -7,11 +7,11 @@
 package workflowruns
 
 import (
-	"encoding/json"
 	"slices"
 	"strings"
 	"unicode/utf8"
 
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/authz"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/permissions"
 )
 
@@ -95,40 +95,43 @@ func Permission(action Action) (string, bool) {
 
 // Entities is every entity a run touches, once each by ref, in the order
 // added: the one it is started for, then its entity fields'. They go in
-// the permission check's context.entities in full, as the catalog answered
-// them.
+// the permission check's context.entities by ref; the permission provider
+// reads them in full.
 type Entities struct {
 	refs []string
-	raw  []json.RawMessage
 }
 
 // Add adds an entity unless one with the same ref is there. Refs are
 // compared as given, so a caller gives them in one case.
-func (e *Entities) Add(ref string, raw json.RawMessage) {
+func (e *Entities) Add(ref string) {
 	if !slices.Contains(e.refs, ref) {
 		e.refs = append(e.refs, ref)
-		e.raw = append(e.raw, raw)
 	}
 }
 
 // Context is the context of a permission check on a run, so a policy can tell
 // a production run from others: labels (key=value pairs) is always there as
-// context.labels, a map; target, the entity the run is for, as
+// context.labels, a map; target, the ref of the entity the run is for, as
 // context.target; ents as context.entities and fields, the run's entity
-// fields, as context.fields, each only when there is something. ents may be
-// nil.
-func Context(labels []string, target json.RawMessage, ents *Entities, fields map[string]any) map[string]any {
+// fields (by name, authz.Entity or a list of them), as context.fields, each
+// only when there is something. Entities go by ref (authz.Entity): the
+// permission provider reads them in full. ents may be nil.
+func Context(labels []string, target string, ents *Entities, fields map[string]any) map[string]any {
 	byKey := make(map[string]string, len(labels))
 	for _, l := range labels {
 		k, v, _ := strings.Cut(l, "=")
 		byKey[k] = v
 	}
 	cx := map[string]any{"labels": byKey}
-	if len(target) > 0 {
-		cx["target"] = target
+	if target != "" {
+		cx["target"] = authz.Entity(target)
 	}
-	if ents != nil && len(ents.raw) > 0 {
-		cx["entities"] = ents.raw
+	if ents != nil && len(ents.refs) > 0 {
+		refs := make([]any, len(ents.refs))
+		for i, ref := range ents.refs {
+			refs[i] = authz.Entity(ref)
+		}
+		cx["entities"] = refs
 	}
 	if len(fields) > 0 {
 		cx["fields"] = fields

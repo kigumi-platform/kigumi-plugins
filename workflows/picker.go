@@ -259,11 +259,12 @@ func (c *pickerCall) waitingFields() []string {
 // waits says whether the field takes nothing for now.
 func (c *pickerCall) waits() bool { return len(c.waiting) > 0 || c.selErr != nil }
 
-// readContext reads, as the user and in full, the Workflow and the target (a
-// ref, "" for none) a requires check is asked with, as the engine does, or
-// writes the error.
+// readContext reads, as the user, the Workflow and the target (a ref, ""
+// for none) a requires check is asked with, as the engine does, or writes
+// the error. The check names them by ref: the permission provider reads
+// them in full.
 func (c *pickerCall) readContext(w http.ResponseWriter, r *http.Request, workflow, target string) bool {
-	wf, err := c.cat.Read(r.Context(), workflow, c.identity)
+	wf, err := c.cat.ReadAs(r.Context(), workflow, c.identity)
 	switch {
 	case errors.Is(err, catalog.ErrNotFound):
 		writeError(w, http.StatusNotFound, "picker_not_found", "no such workflow or field")
@@ -272,11 +273,11 @@ func (c *pickerCall) readContext(w http.ResponseWriter, r *http.Request, workflo
 		unavailable(w, r, err)
 		return false
 	}
-	c.cx.Workflow = wf.Full
+	c.cx.Workflow = wf
 	if target == "" {
 		return true
 	}
-	t, err := c.cat.Read(r.Context(), target, c.identity)
+	t, err := c.cat.ReadAs(r.Context(), target, c.identity)
 	switch {
 	case errors.Is(err, catalog.ErrNotFound):
 		writeError(w, http.StatusBadRequest, "bad_param", "target is not an entity you may read")
@@ -285,42 +286,26 @@ func (c *pickerCall) readContext(w http.ResponseWriter, r *http.Request, workflo
 		unavailable(w, r, err)
 		return false
 	}
-	c.cx.Target = t.Full
+	c.cx.Target = t
 	return true
 }
 
 // disable sets disabled on the rows the user may not use for a field with
-// requires, from one check of all of them, as the user. A row is the entity
-// the catalog gave, so the check is asked of it in full, as the engine asks
-// it. A permission check that cannot be answered disables every row, with
+// requires, from one check of all of them, as the user, each by ref, as the
+// engine asks it. A permission check that cannot be answered disables every row, with
 // text that says so: nothing is offered that was not checked, and the picker
 // still answers.
 func (c *pickerCall) disable(ctx context.Context, rows []map[string]any) {
 	if c.field.Requires == "" || len(rows) == 0 {
 		return
 	}
-	var (
-		checked []map[string]any
-		checks  []authz.Check
-		err     error
-	)
-	for _, row := range rows {
+	// By ref: the permission provider reads the entities in full.
+	checks := make([]authz.Check, len(rows))
+	for i, row := range rows {
 		ref, _ := row["value"].(string)
-		raw, e := c.cat.ReadFull(ctx, ref)
-		if errors.Is(e, catalog.ErrNotFound) { // gone since it was listed
-			row["disabled"] = picker.NotPermitted
-			continue
-		}
-		if e != nil {
-			err = e
-			break
-		}
-		checked, checks = append(checked, row), append(checks, c.field.Check(ref, raw, c.cx))
+		checks[i] = c.field.Check(ref, c.cx)
 	}
-	var allow []bool
-	if err == nil {
-		allow, err = c.az.AllowedBatch(ctx, c.identity, checks)
-	}
+	allow, err := c.az.AllowedBatch(ctx, c.identity, checks)
 	if err != nil {
 		slog.WarnContext(ctx, "cannot check who may use an entity for a field", "err", err)
 		for _, row := range rows {
@@ -330,7 +315,7 @@ func (c *pickerCall) disable(ctx context.Context, rows []map[string]any) {
 	}
 	for i, reason := range picker.Reasons(len(checks), allow, nil) {
 		if reason != "" {
-			checked[i]["disabled"] = reason
+			rows[i]["disabled"] = reason
 		}
 	}
 }

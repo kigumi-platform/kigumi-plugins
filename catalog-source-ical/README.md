@@ -20,6 +20,7 @@ kigumi ships no holiday data. Use a public feed for your country, your company's
 plugins:
   - name: catalog
     run: ./kigumi-plugins/catalog/bin/catalog
+    trustRoot: true
   - name: catalog-source-ical
     run: ./kigumi-plugins/catalog-source-ical/bin/catalog-source-ical
     config:

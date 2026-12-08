@@ -23,6 +23,7 @@ import (
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/identity"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/logs"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/metrics"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/permissions"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/route"
 	openapiroute "kigumi.sadman.xyz/kigumi-plugins/sdk/go/route/openapi"
 )
@@ -244,11 +245,14 @@ func (s *server) manifest() map[string]any {
 		"description": "Calendar: the catalog's schedules and the events of calendar sources, such as holidays and maintenance windows, in layers",
 		"provides":    []string{sourceCapability, extensionCapability},
 		"requires":    []string{"catalog.v1"},
-		"optional":    []string{sourceCapability},
-		"mount":       defaultMount,
-		"public":      []string{"/assets/"}, // the tab, loaded by sandboxed frames
-		"ui":          map[string]any{"entry": "/", "nav": map[string]any{"label": "Calendar", "icon": "calendar", "order": 35}},
-		"api":         map[string]any{"openapi": "/openapi.yml"},
+		// What it may make the provider do when it calls for a person; core
+		// withholds the contracts' other permissions.
+		"delegation": map[string][]string{"catalog.v1": {permissions.CatalogEntityRead}},
+		"optional":   []string{sourceCapability},
+		"mount":      defaultMount,
+		"public":     []string{"/assets/"}, // the tab, loaded by sandboxed frames
+		"ui":         map[string]any{"entry": "/", "nav": map[string]any{"label": "Calendar", "icon": "calendar", "order": 35}},
+		"api":        map[string]any{"openapi": "/openapi.yml"},
 		"configSchema": map[string]any{
 			"type":                 "object",
 			"additionalProperties": false,

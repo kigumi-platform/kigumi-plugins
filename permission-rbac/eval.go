@@ -153,8 +153,14 @@ func allowsPermission(patterns []string, c Check) bool {
 // must be listed, or one of its groups must be a descendant, within
 // inheritDepth, of a listed group. No subjects match nobody. A service
 // account gets only what is granted to it or its groups, so "*" grants it
-// nothing; in a deny, "*" still matches it, so a deny never misses one.
+// nothing; in a deny, "*" still matches it, so a deny never misses one. A
+// plugin is not anyone: only rules that name it in plugins ("plugin:default/*"
+// for every plugin) match it, allow or deny, so a deny meant for people does
+// not stop a plugin, and one meant for plugins says so.
 func subjectMatches(subjects []string, x *expansion, id Identity, deny bool) bool {
+	if strings.HasPrefix(id.Sub, "plugin:") {
+		return slices.Contains(subjects, id.Sub) || slices.Contains(subjects, "plugin:default/*")
+	}
 	everyone := deny || !strings.HasPrefix(id.Sub, "serviceaccount:")
 	for _, s := range subjects {
 		if s == "*" && everyone || s == id.Sub || slices.Contains(id.Groups, s) {

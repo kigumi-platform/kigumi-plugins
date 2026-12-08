@@ -19,7 +19,10 @@ $defs:
   rule:
     type: object
     additionalProperties: false
-    required: [effect, subjects, permissions]
+    required: [effect, permissions]
+    anyOf:
+      - required: [subjects]
+      - required: [plugins]
     properties:
       effect:
         description: "`allow` grants the permissions; `deny` refuses them, whatever else allows them."
@@ -38,6 +41,18 @@ $defs:
           anyOf:
             - { type: string, pattern: "^\\s*(([Gg][Rr][Oo][Uu][Pp]|[Uu][Ss][Ee][Rr]|[Ss][Ee][Rr][Vv][Ii][Cc][Ee][Aa][Cc][Cc][Oo][Uu][Nn][Tt]):)?([A-Za-z0-9]([A-Za-z0-9._-]{0,62}[A-Za-z0-9])?/)?[A-Za-z0-9]([A-Za-z0-9._-]{0,62}[A-Za-z0-9])?\\s*$" }
             - const: "*"
+      plugins:
+        description: >
+          Plugins it is about, by their name in kigumi.yml, such as `docs`,
+          or `*` for every plugin:
+          the calls a plugin makes for no user. `*` in subjects never allows
+          a plugin anything, but a deny with `*` covers plugins too.
+        type: array
+        minItems: 1
+        items:
+          description: A plugin's name in kigumi.yml, or `*` for every plugin.
+          type: string
+          pattern: "^([a-z0-9][a-z0-9-]{0,62}|\\*)$"
       inheritDepth:
         description: How many levels of a group subject's descendant groups it covers as well; 0, the default, the group alone.
         type: integer

@@ -304,7 +304,7 @@ type runScope struct {
 	identity string
 	ref      string
 	e        *entity
-	raw      json.RawMessage // the entity in full, for permission checks
+	raw      json.RawMessage // the entity as the user reads it
 	res      *authz.Resource
 }
 
@@ -342,12 +342,11 @@ func (s *server) openScope(w http.ResponseWriter, r *http.Request, c *config, id
 		writeError(w, code, errorCode(code), err.Error())
 		return nil, false
 	}
-	return &runScope{c, identity, m[0], e, raw, &authz.Resource{Type: "catalog-entity", Ref: m[0], Attributes: raw}}, true
+	return &runScope{c, identity, m[0], e, raw, &authz.Resource{Type: "catalog-entity", Ref: m[0]}}, true
 }
 
 // readEntity reads an entity for the user: one they may not read is not
-// found. It answers it as they read it, and in full for permission checks
-// only (see catalog.Client's Read).
+// found. It answers it as they read it.
 func (s *server) readEntity(ctx context.Context, identity, kind, ns, name string) (*entity, json.RawMessage, int, error) {
 	return s.entityOf(ctx, identity, kind+":"+ns+"/"+name)
 }
@@ -1005,7 +1004,13 @@ func (s *server) handleStepOutputs(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if _, ok := s.require(w, r, sc, workflowruns.PermRunRead); !ok {
+	// Outputs are read as logs are, and reading the run is needed too.
+	held, ok := s.require(w, r, sc, workflowruns.PermRunRead, workflowruns.PermLogRead)
+	if !ok {
+		return
+	}
+	if !held[workflowruns.PermLogRead] {
+		writeError(w, http.StatusForbidden, "forbidden", "you do not hold "+workflowruns.PermLogRead+" on this entity")
 		return
 	}
 	if _, ok := s.ownRun(w, r, sc, dag, id); !ok {

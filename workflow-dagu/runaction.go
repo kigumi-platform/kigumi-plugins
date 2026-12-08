@@ -100,18 +100,19 @@ func (s *server) handleRunAction(w http.ResponseWriter, r *http.Request) {
 	// policy can tell a production run from others (a re-run of one
 	// included). A Workflow is not what its runs are for, so it is neither.
 	var (
-		ents   workflowruns.Entities
-		target json.RawMessage
+		ents      workflowruns.Entities
+		target    string
+		targetRaw json.RawMessage // as the user reads it
 	)
 	if !sc.isWorkflow() {
-		target = sc.raw
-		ents.Add(strings.ToLower(sc.ref), sc.raw)
+		target, targetRaw = strings.ToLower(sc.ref), sc.raw
+		ents.Add(target)
 	}
 	var fieldValues map[string]any
 	// A retry or rerun starts the run again: its entity fields count as
 	// they did when it started, read again as the user.
 	if perm == workflowruns.PermRunStart {
-		fields, err := s.recheckFields(r.Context(), c, identity, target, labelMap(run.Labels), dag, id)
+		fields, err := s.recheckFields(r.Context(), c, identity, targetRaw, labelMap(run.Labels), dag, id)
 		var ef *errFields
 		switch {
 		case errors.As(err, &ef):
@@ -126,8 +127,8 @@ func (s *server) handleRunAction(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadGateway, "upstream_error", "the run's fields cannot be checked")
 			return
 		}
-		for i, ref := range fields.Refs {
-			ents.Add(ref, fields.Entities[i])
+		for _, ref := range fields.Refs {
+			ents.Add(ref)
 		}
 		fieldValues = fields.Context
 	}

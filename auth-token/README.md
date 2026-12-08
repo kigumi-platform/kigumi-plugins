@@ -25,6 +25,7 @@ API tokens for [kigumi](https://kigumi.sadman.xyz/kigumi). People make tokens on
 plugins:
   - name: auth-token
     run: ./kigumi-plugins/auth-token/bin/auth-token
+    trustRoot: true
 ```
 
 Install it alongside your sign-in plugins (`auth-oidc`, `auth-basic`). It is not a way to sign in: it only recognises requests that carry its tokens. Then open **API tokens** in the user menu, choose **New token**, and copy the token:
@@ -62,6 +63,7 @@ The key is never put in `kigumi.yml`, which ends up in git, CI logs and support 
 ```yaml
   - name: auth-token
     run: ./kigumi-plugins/auth-token/bin/auth-token
+    trustRoot: true
     config:
       keyFile: /run/secrets/kigumi-token-key
 ```

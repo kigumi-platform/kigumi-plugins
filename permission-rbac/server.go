@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"slices"
 	"strconv"
@@ -20,6 +21,7 @@ import (
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/health"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/identity"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/metrics"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/permissions"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/route"
 	openapiroute "kigumi.sadman.xyz/kigumi-plugins/sdk/go/route/openapi"
 )
@@ -275,8 +277,11 @@ func (s *server) manifest() map[string]any {
 		"description": "Role-based permissions: roles, role bindings and allow/deny policies with CEL conditions",
 		"provides":    []string{"permission.v1", "entity-validator.v1"},
 		"optional":    []string{"catalog.v1", "entity-status.v1"},
-		"events":      map[string]any{"subscribes": []string{catalog.EntityChanged}},
-		"mount":       fallbackPrefix,
+		// What it may make the provider do when it calls for a person; core
+		// withholds the contracts' other permissions.
+		"delegation": map[string][]string{"catalog.v1": {permissions.CatalogEntityRead}},
+		"events":     map[string]any{"subscribes": []string{catalog.EntityChanged}},
+		"mount":      fallbackPrefix,
 		"permissions": []map[string]string{
 			{"name": s.policyReadPerm(), "description": "Read the loaded roles, role bindings and policies, in the UI and API"},
 		},
@@ -419,13 +424,30 @@ func (s *server) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	start := time.Now()
+	if !trustRoot(r) {
+		for i, c := range checks {
+			if p := checkContext(c.Context); p != "" {
+				writeError(w, http.StatusBadRequest, "bad_context", fmt.Sprintf("checks[%d].%s", i, p))
+				return
+			}
+		}
+		if err := s.resolveEntities(r.Context(), checks); err != nil {
+			slog.WarnContext(r.Context(), "cannot read the entities checks are about", "err", err)
+			writeError(w, http.StatusServiceUnavailable, "catalog_unavailable", "the catalog entities the checks are about cannot be read")
+			return
+		}
+	}
 	results := make([]authorizeResult, len(checks))
 	allowed := 0
+	plugin, isPlugin := strings.CutPrefix(id.Sub, "plugin:default/")
 	for i, c := range checks {
 		d := ps.Decide(id, c, run.cfg.AllowedGrantPermissions)
 		results[i] = authorizeResult{d.Allow, d.Reason}
 		if d.Allow {
 			allowed++
+		}
+		if isPlugin {
+			s.metrics.plugins.WithLabelValues(plugin, c.Permission, map[bool]string{true: "allow", false: "deny"}[d.Allow]).Inc()
 		}
 	}
 	metrics.Observe(r.Context(), s.metrics.authorize, time.Since(start).Seconds())

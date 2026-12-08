@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -362,6 +363,92 @@ func TestDecideConcurrent(t *testing.T) {
 	for range 16 {
 		if r := <-done; !r.Allow {
 			t.Fatalf("got %+v", r)
+		}
+	}
+}
+
+// A plugin's calls made for no user are plugin:default/<name>: granted
+// only what a binding or rule names it for, never by "*".
+func TestPluginSubjects(t *testing.T) {
+	ps := mustSet(t, `apiVersion: rbac.kigumi/v1
+kind: Role
+metadata: {name: reader}
+spec: {permissions: [catalog.entity.read]}
+---
+apiVersion: rbac.kigumi/v1
+kind: RoleBinding
+metadata: {name: docs-reads}
+spec: {role: reader, plugins: [docs]}
+---
+apiVersion: rbac.kigumi/v1
+kind: RoleBinding
+metadata: {name: everyone}
+spec: {role: reader, subjects: ["*"]}
+---
+apiVersion: rbac.kigumi/v1
+kind: Policy
+metadata: {name: p}
+spec:
+  rules:
+    - {effect: allow, plugins: [calendar], permissions: [catalog.entity.discover]}
+    - {effect: deny, subjects: ["*"], permissions: [catalog.entity.delete]}
+    - {effect: allow, plugins: [docs, calendar], permissions: [catalog.entity.delete]}
+    - {effect: deny, plugins: [calendar], permissions: [catalog.entity.delete]}
+`)
+	read := Check{Permission: "catalog.entity.read"}
+	for sub, want := range map[string]string{
+		"plugin:default/docs":     "true rolebinding/docs-reads",
+		"plugin:default/calendar": "false default-deny",
+		"user:default/alice":      "true rolebinding/everyone",
+	} {
+		d := ps.Decide(Identity{Sub: sub}, read, nil)
+		if got := fmt.Sprintf("%v %s", d.Allow, d.Reason); got != want {
+			t.Errorf("%s: %s, want %s", sub, got, want)
+		}
+	}
+	if d := ps.Decide(Identity{Sub: "plugin:default/calendar"}, Check{Permission: "catalog.entity.discover"}, nil); !d.Allow {
+		t.Errorf("rule: %+v", d)
+	}
+	// A deny for everyone ("*") is a deny for people: it neither stops a
+	// plugin nor a service account it does not name, but one that names the
+	// plugin does.
+	del := Check{Permission: "catalog.entity.delete"}
+	if d := ps.Decide(Identity{Sub: "plugin:default/docs"}, del, nil); !d.Allow {
+		t.Errorf("a deny with * stopped a plugin: %+v", d)
+	}
+	if d := ps.Decide(Identity{Sub: "plugin:default/calendar"}, del, nil); d.Allow || d.Reason != "policy/p#3" {
+		t.Errorf("a deny naming the plugin: %+v", d)
+	}
+	if d := ps.Decide(Identity{Sub: "serviceaccount:default/bot"}, del, nil); d.Allow || d.Reason != "policy/p#1" {
+		t.Errorf("a deny with * misses a service account: %+v", d)
+	}
+	for doc, want := range map[string]string{
+		"kind: RoleBinding\nmetadata: {name: b}\nspec: {role: reader}":                   "missing subjects",
+		"kind: RoleBinding\nmetadata: {name: b}\nspec: {role: reader, plugins: [Docs!]}": `invalid plugin "Docs!"`,
+		"kind: RoleBinding\nmetadata: {name: b}\nspec: {role: reader, plugins: []}":      "plugins must not be empty",
+	} {
+		_, probs := ParseDocuments("t.yaml", []byte("apiVersion: rbac.kigumi/v1\n"+doc))
+		if !strings.Contains(fmt.Sprint(probs), want) {
+			t.Errorf("%s: %v, want %s", doc, probs, want)
+		}
+	}
+}
+
+// plugins: ["*"] is every plugin, never a person.
+func TestEveryPlugin(t *testing.T) {
+	ps := mustSet(t, `apiVersion: rbac.kigumi/v1
+kind: Role
+metadata: {name: admin}
+spec: {permissions: ["*"]}
+---
+apiVersion: rbac.kigumi/v1
+kind: RoleBinding
+metadata: {name: plugins}
+spec: {role: admin, plugins: ["*"]}
+`)
+	for sub, want := range map[string]bool{"plugin:default/docs": true, "user:default/alice": false, "serviceaccount:default/bot": false} {
+		if d := ps.Decide(Identity{Sub: sub}, Check{Permission: "catalog.entity.read"}, nil); d.Allow != want {
+			t.Errorf("%s: %+v", sub, d)
 		}
 	}
 }

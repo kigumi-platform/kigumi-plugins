@@ -368,7 +368,7 @@ func TestFieldPickerRequires(t *testing.T) {
 	asked := func(cx workflowfields.Context) []map[string]any {
 		var out []map[string]any
 		for _, ref := range []string{"environment:default/prod", "environment:default/dev"} {
-			b, _ := json.Marshal(fields["ENV"].Check(ref, json.RawMessage(wd.entities[strings.Replace(ref, ":", "/", 1)]), cx))
+			b, _ := json.Marshal(fields["ENV"].Check(ref, cx))
 			var m map[string]any
 			json.Unmarshal(b, &m)
 			out = append(out, m)

@@ -60,15 +60,18 @@ telemetry:
 
 permissions:
   required: true                 # never run without permission-rbac; it also checks access to each plugin
+  delegation: declared           # a plugin acting for a person takes only the contract permissions it declares
 
 plugins:
   # Auth providers, asked in this order. With more than one login page, core
   # sends people who are not signed in to ui-shell's chooser at /home/login.
   - name: auth-basic             # signs people in; core keeps the session (auth.sessions)
     run: ../../auth-basic/bin/auth-basic
+    trustRoot: true              # auth.v1, permission.v1 and catalog.v1 providers: their calls are not scoped by policy
 
   - name: auth-oidc              # single sign-on with Dex; core keeps the session too
     run: ../../auth-oidc/bin/auth-oidc
+    trustRoot: true
     config:
       issuer: http://127.0.0.1:5556/dex             # Dex, started by run.sh (dex.yml)
       clientId: kigumi
@@ -78,6 +81,7 @@ plugins:
 
   - name: auth-token             # personal API tokens, made under API tokens in the user menu; no sign-in page
     run: ../../auth-token/bin/auth-token
+    trustRoot: true
 
   - name: notifications          # the notifications hub: plugins send, each person's inbox in the user menu
     run: ../../notifications/bin/notifications
@@ -107,6 +111,7 @@ plugins:
 
   - name: auth-guest             # last, so a real session always wins over a guest cookie
     run: ../../auth-guest/bin/auth-guest
+    trustRoot: true
     config:
       mode: optional             # guests only after choosing "Continue as guest"
       secureCookie: false
@@ -144,6 +149,7 @@ plugins:
 
   - name: catalog
     run: ../../catalog/bin/catalog
+    trustRoot: true
     config:
       extraKindSchemas: [../../permission-rbac/schemas, ../../notify-webhook/schemas, ../../notifications/schemas, ../../catalog-validation/schemas, ../../catalog-defaults/schemas]   # Role, RoleBinding, Policy; Webhook; NotificationPolicy; ValidationRule; DefaultRule
       globalNamespaces: [kigumi-system]   # DefaultRules here fill in every namespace and may set owner, access and membership
@@ -218,6 +224,7 @@ plugins:
 
   - name: permission-rbac
     run: ../../permission-rbac/bin/permission-rbac
+    trustRoot: true
     requires: [catalog.v1]       # the catalog source needs catalog.v1 before it starts
     config:
       pollInterval: 2s
@@ -258,7 +265,7 @@ plugins:
 
   - name: deployment-source-workflows   # deployments from the runs of Workflows with spec.deployment (git-catalog/workflows.yaml), on any engine
     run: ../../deployment-source-workflows/bin/deployment-source-workflows
-    serviceAccount: deployment-source-workflows   # reads the engines' runs as it (policies/deployments.yaml)
+    serviceAccount: deployment-source-workflows   # its own calls are made as it (policies/deployments.yaml)
 
   - name: workflows              # the Workflows page: form, review, start
     run: ../../workflows/bin/workflows

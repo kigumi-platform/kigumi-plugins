@@ -962,9 +962,9 @@ func TestRunLogs(t *testing.T) {
 		t.Errorf("headers %v", rec.Header())
 	}
 
-	// Logs need their own permission, and the run's.
+	// Logs and step outputs need their own permission, and the run's.
 	rw.denied = map[string]bool{"workflow.log.read": true}
-	for _, path := range []string{base + "&stream=stdout", runsPath + "/deploy-receipts~r1/log/file?" + rcpt, runsPath + "/deploy-receipts~r1/log?" + rcpt} {
+	for _, path := range []string{base + "&stream=stdout", runsPath + "/deploy-receipts~r1/log/file?" + rcpt, runsPath + "/deploy-receipts~r1/log?" + rcpt, runsPath + "/deploy-receipts~r1/steps/build/outputs?" + rcpt} {
 		if code, body := rw.get(path); code != 403 {
 			t.Errorf("no log permission %s: %d %s", path, code, body)
 		}
@@ -1092,8 +1092,8 @@ func TestRerunAnswersTheOriginal(t *testing.T) {
 // bypassed by acting on a production run.
 func TestActionContext(t *testing.T) {
 	rw := newRunWorld(t)
-	var target any
-	json.Unmarshal([]byte(receiptsEntity), &target)
+	// By ref: the permission provider reads the entity in full.
+	target := map[string]any{"ref": "component:default/receipts"}
 	for _, c := range []struct{ id, action string }{{"deploy-receipts~r1", "rerun"}, {"deploy-receipts~f1", "retry"}, {"deploy-receipts~r2", "stop"}, {"deploy-receipts~r1", "delete"}, {"deploy-receipts~q1", "cancel"}} {
 		rw.checks = nil
 		if code, body := rw.act(c.id, actionBody(c.action)); code != 200 && code != 204 {
@@ -1149,16 +1149,16 @@ func TestActionContext(t *testing.T) {
 	}
 }
 
-// TestRunChecksAreFull: every permission check about an entity's runs gets
-// the entity as the catalog has it, not the user's view, which leaves out
-// refs to entities they may not read, such as its Environment: a change
-// freeze must stop a rerun of a production service whoever asks.
-func TestRunChecksAreFull(t *testing.T) {
+// TestRunChecksByRef: every permission check about an entity's runs names
+// the entity by ref, never the user's view, which leaves out refs to
+// entities they may not read, such as its Environment: the permission
+// provider reads it in full, so a change freeze stops a rerun of a
+// production service whoever asks.
+func TestRunChecksByRef(t *testing.T) {
 	rw := newRunWorld(t)
 	full := strings.Replace(receiptsEntity, `"spec": {`, `"spec": {"environment": "environment:ops/prod", `, 1)
 	rw.full = map[string]string{"component/default/receipts": full}
-	var want any
-	json.Unmarshal([]byte(full), &want)
+	want := map[string]any{"ref": "component:default/receipts"}
 	const run = runsPath + "/deploy-receipts~r1"
 	for _, c := range []struct{ method, path, body string }{
 		{"GET", runsPath + "?" + rcpt, ""},
@@ -1176,7 +1176,7 @@ func TestRunChecksAreFull(t *testing.T) {
 			continue
 		}
 		for _, ch := range rw.checks {
-			if got := ch["resource"].(map[string]any)["attributes"]; !reflect.DeepEqual(got, want) {
+			if got := ch["resource"].(map[string]any)["attributes"]; got != nil {
 				t.Errorf("%s %v: attributes %v", c.path, ch["permission"], got)
 			}
 			if cx, _ := ch["context"].(map[string]any); cx != nil && (!reflect.DeepEqual(cx["target"], want) || !reflect.DeepEqual(cx["entities"], []any{want})) {
@@ -1293,7 +1293,7 @@ func TestRunActionFieldRequires(t *testing.T) {
 		}
 		cx := use[0]["context"].(map[string]any)
 		target := cx["target"].(map[string]any)
-		if cx["field"] != "ENV" || cx["workflow"].(map[string]any)["kind"] != "Workflow" || target["kind"] != "Component" {
+		if cx["field"] != "ENV" || cx["workflow"].(map[string]any)["ref"] != "workflow:default/promote" || target["ref"] != "component:default/receipts" {
 			t.Errorf("%s: context %v", action, cx)
 		}
 	}

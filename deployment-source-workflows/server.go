@@ -2,7 +2,6 @@ package main
 
 import (
 	"bytes"
-	"context"
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/json"
@@ -22,7 +21,6 @@ import (
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/metrics"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/permissions"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/route"
-	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/serviceaccount"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/workflowruns"
 )
 
@@ -59,10 +57,7 @@ type server struct {
 	core      string
 	coreToken string
 	client    *http.Client
-	// account is the service account kigumi.yml binds to the plugin, which
-	// reads the engines' runs (README, "Permissions").
-	account *serviceaccount.Source
-	authz   *authz.Client
+	authz     *authz.Client
 	// workflows are the catalog's Workflows whose runs are deployments.
 	workflows catalog.Cache[[]deployWorkflow]
 	answers   answerCache
@@ -182,21 +177,6 @@ func (s *server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	s.health.Write(w)
 }
 
-// accountProblem notes on the health conditions whether the account could
-// be had, so an operator sees why deployments are missing.
-func (s *server) accountProblem(ctx context.Context, err error) {
-	switch {
-	case err == nil:
-		s.health.Set("Account", true, "Bound", "")
-	case errors.Is(err, serviceaccount.ErrNotBound):
-		s.health.Set("Account", false, "NotBound", "bind a service account to this plugin in kigumi.yml (plugins[].serviceAccount) that may read the engines' runs")
-	case errors.Is(err, serviceaccount.ErrNoAccount):
-		s.health.Set("Account", false, "NotFound", "the bound service account is not in the catalog, or its owner is gone")
-	default:
-		s.health.Set("Account", false, "Unavailable", "core cannot give the bound service account's identity now")
-	}
-}
-
 func (s *server) handleManifest(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, s.manifest())
 }
@@ -213,6 +193,9 @@ func (s *server) manifest() map[string]any {
 		"provides":    []string{capability},
 		"requires":    []string{"catalog.v1"},
 		"optional":    []string{engineCap, "permission.v1"},
+		// What it may make the provider do when it calls for a person; core
+		// withholds the contracts' other permissions.
+		"delegation": map[string][]string{"catalog.v1": {permissions.CatalogEntityRead}, engineCap: {permissions.WorkflowRunRead}},
 		// What drops a kept answer: a run changed on any engine, an entity
 		// in the catalog.
 		"events": map[string]any{

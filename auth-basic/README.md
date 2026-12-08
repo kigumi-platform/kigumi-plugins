@@ -17,6 +17,7 @@ Username and password sign-in for [kigumi](https://kigumi.sadman.xyz/kigumi). Go
 plugins:
   - name: auth-basic
     run: ./kigumi-plugins/auth-basic/bin/auth-basic
+    trustRoot: true
 ```
 
 Create a user, using the plugin's data directory under kigumi's `dataDir`:

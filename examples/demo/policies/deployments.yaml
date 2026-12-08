@@ -13,9 +13,13 @@ spec:
       resources: {types: [catalog-entity]}
       when: ownerDepth >= 0
 ---
-# The service account kigumi.yml binds to deployment-source-workflows: it
-# reads the deploy runs of the entities on whose behalf the plugin asks, after
-# the plugin checks that the person may see them; nothing else.
+# The service account kigumi.yml binds to deployment-source-workflows, which
+# core makes the plugin's own calls as: it reads the deploy runs of the
+# entities on whose behalf the plugin asks, after the plugin checks that the
+# person may see them, and reads the entities, as it may see them, to tell
+# whose deployment a run is: any kind a deploy Workflow may target. A
+# restricted entity's deployments are shown to admins only because
+# restricted-admins-only lets this account through by name.
 apiVersion: rbac.kigumi/v1
 kind: RoleBinding
 metadata: {name: deployment-reader-member}
@@ -31,4 +35,4 @@ spec:
     - effect: allow
       subjects: [serviceaccount:default/deployment-source-workflows]
       permissions: [catalog.entity.read, workflow.run.read]
-      resources: {types: [catalog-entity], kinds: [component, instance, resource, workflow]}
+      resources: {types: [catalog-entity]}

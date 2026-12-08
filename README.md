@@ -194,6 +194,7 @@ apiVersion: kigumi/v1
 plugins:
   - name: catalog
     run: ./kigumi-plugins/catalog/bin/catalog
+    trustRoot: true
   - name: catalog-source-git
     run: ./kigumi-plugins/catalog-source-git/bin/catalog-source-git
     config:

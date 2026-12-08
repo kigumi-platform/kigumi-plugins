@@ -125,8 +125,9 @@ func TestValidateUndeclared(t *testing.T) {
 	r.s.core = &coreClient{base: r.core.srv.URL, token: testToken}
 	r.core.mu.Lock()
 	r.core.perms = declaredList
+	r.core.plugins = `[{"name":"docs"},{"name":"catalog"}]`
 	r.core.mu.Unlock()
-	if rec := call(r.s, "GET", "/_kigumi/cap/entity-validator.v1/kinds", "", testToken); rec.Code != 200 || !strings.Contains(rec.Body.String(), `["role.rbac.kigumi","policy.rbac.kigumi"]`) {
+	if rec := call(r.s, "GET", "/_kigumi/cap/entity-validator.v1/kinds", "", testToken); rec.Code != 200 || !strings.Contains(rec.Body.String(), `["role.rbac.kigumi","rolebinding.rbac.kigumi","policy.rbac.kigumi"]`) {
 		t.Fatalf("kinds: %d %s", rec.Code, rec.Body)
 	}
 	entities := `[
@@ -134,7 +135,9 @@ func TestValidateUndeclared(t *testing.T) {
 {"apiVersion":"rbac.kigumi/v1","kind":"Role","metadata":{"name":"fine","namespace":"default"},"spec":{"permissions":["catalog.entity.read"]}},
 {"apiVersion":"rbac.kigumi/v1","kind":"Policy","metadata":{"name":"guard","namespace":"default"},"spec":{"rules":[
   {"effect":"deny","subjects":["*"],"permissions":["catalog.entity.delete"]},
-  {"effect":"deny","subjects":["*"],"permissions":["workflow.run.stop","nope.thing.use"]}]}}]`
+  {"effect":"deny","subjects":["*"],"permissions":["workflow.run.stop","nope.thing.use"]},
+  {"effect":"allow","plugins":["docs","dosc"],"permissions":["catalog.entity.read"]}]}},
+{"apiVersion":"rbac.kigumi/v1","kind":"RoleBinding","metadata":{"name":"b","namespace":"default"},"spec":{"role":"fine","plugins":["catalog","ghost","gost"]}}]`
 	for mode, severity := range map[string]string{"check": "error", "load": "warning"} {
 		rec := call(r.s, "POST", "/_kigumi/cap/entity-validator.v1/validate", `{"mode":"`+mode+`","entities":`+entities+`}`, testToken)
 		if rec.Code != 200 {
@@ -161,6 +164,8 @@ func TestValidateUndeclared(t *testing.T) {
 		want := []string{
 			`role.rbac.kigumi:default/reader spec.permissions "catalog.entity.raed" is not declared by core, a contract or a plugin, so it grants nothing: a typo, or a plugin that is not running`,
 			`policy.rbac.kigumi:default/guard spec.rules[1].permissions "nope.thing.use", "workflow.run.stop" are not declared by core, a contract or a plugin, so they grant nothing: a typo, or a plugin that is not running`,
+			`policy.rbac.kigumi:default/guard spec.rules[2].plugins "dosc" is not a plugin kigumi.yml configures, so it grants nothing: use a plugin's name there`,
+			`rolebinding.rbac.kigumi:default/b spec.plugins "ghost", "gost" are not plugins kigumi.yml configures, so they grant nothing: use plugins' names there`,
 		}
 		if strings.Join(got, "\n") != strings.Join(want, "\n") {
 			t.Errorf("%s:\n%s\n%s", mode, strings.Join(got, "\n"), rec.Body)

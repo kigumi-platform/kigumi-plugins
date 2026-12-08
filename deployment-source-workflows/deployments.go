@@ -140,8 +140,8 @@ func (s *server) handleDeployments(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "bad_cursor", "malformed cursor")
 		return
 	}
-	// The user: the entity as they read it, and the permission.
-	e, err := s.catalog().Read(r.Context(), ref, who)
+	// The user: whether they may read the entity, and the permission.
+	_, err := s.catalog().ReadAs(r.Context(), ref, who)
 	switch {
 	case errors.Is(err, catalog.ErrNotFound):
 		writeError(w, http.StatusNotFound, "not_found", "no such entity")
@@ -151,7 +151,7 @@ func (s *server) handleDeployments(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusServiceUnavailable, "catalog_unavailable", "the catalog cannot be asked now")
 		return
 	}
-	allowed, err := s.permissions().Allowed(r.Context(), who, authz.Check{Permission: permHistory, Resource: &authz.Resource{Type: "catalog-entity", Ref: ref, Attributes: e.Full}})
+	allowed, err := s.permissions().Allowed(r.Context(), who, authz.Check{Permission: permHistory, Resource: &authz.Resource{Type: "catalog-entity", Ref: ref}})
 	switch {
 	case err != nil:
 		slog.WarnContext(r.Context(), "cannot check a permission", "permission", permHistory, "err", err)
@@ -170,14 +170,26 @@ func (s *server) handleDeployments(w http.ResponseWriter, r *http.Request) {
 	}
 	// The tabs that show it: the entity's, and for an instance its
 	// component's grid, told when it is dropped.
+	// The entity as the plugin sees it, whoever asks.
+	full, err := s.catalog().ReadAsPlugin(r.Context(), ref)
+	switch {
+	case errors.Is(err, catalog.ErrNotFound):
+		slog.WarnContext(r.Context(), "this plugin may not read the entity", "entity", ref)
+		writeError(w, http.StatusServiceUnavailable, "plugin_not_granted", "this plugin may not read "+ref+": grant its service account, or the plugin, catalog.entity.read")
+		return
+	case err != nil:
+		slog.WarnContext(r.Context(), "cannot read the entity", "entity", ref, "err", err)
+		writeError(w, http.StatusServiceUnavailable, "catalog_unavailable", "the catalog cannot be asked now")
+		return
+	}
 	about := []string{ref}
-	for _, rel := range relations(e.Full) {
+	for _, rel := range relations(full) {
 		if rel.Type == "instanceOf" && refRE.MatchString(strings.ToLower(rel.TargetRef)) {
 			about = append(about, strings.ToLower(rel.TargetRef))
 		}
 	}
 	gen := s.answers.generation()
-	ans, refs, code, err := s.deployments(r.Context(), ref, e.Full, limit, cursor == "", pos)
+	ans, refs, code, err := s.deployments(r.Context(), ref, full, limit, cursor == "", pos)
 	if err != nil {
 		errCode := map[int]string{http.StatusBadRequest: "bad_cursor", http.StatusBadGateway: "source_unavailable"}[code]
 		if errCode == "" {
@@ -225,17 +237,12 @@ func (s *server) answer(ctx context.Context, ref string, full json.RawMessage, l
 	if len(streams) == 0 {
 		return ans, nil, nil, 0, nil
 	}
-	tok, _, err := s.account.Identity(ctx)
-	s.accountProblem(ctx, err)
-	if err != nil {
-		return nil, nil, nil, http.StatusServiceUnavailable, errors.New("the service account that reads the engines cannot be had: see the plugin's status")
-	}
 	ans.Source.Title = s.title(ctx, streams)
 	a := &attribution{s: s, ctx: ctx, ref: ref, byRef: map[string]*deployWorkflow{}, read: map[string]*readEntity{}, selects: map[string]bool{}}
 	for i := range wfs {
 		a.byRef[wfs[i].Ref] = &wfs[i]
 	}
-	m := &merger{s: s, ctx: ctx, token: tok, streams: streams, a: a, down: map[string]bool{}}
+	m := &merger{s: s, ctx: ctx, streams: streams, a: a, down: map[string]bool{}}
 	m.restore(pos)
 	ans.Items = m.take(limit, nil)
 	if m.badCursor {
@@ -255,7 +262,7 @@ func (s *server) answer(ctx context.Context, ref string, full json.RawMessage, l
 		}
 	}
 	if ans.Current == nil && (!first || m.more()) {
-		live := &merger{s: s, ctx: ctx, token: tok, streams: s.streams(ref, full, wfs), a: a, down: map[string]bool{}}
+		live := &merger{s: s, ctx: ctx, streams: s.streams(ref, full, wfs), a: a, down: map[string]bool{}}
 		if found := live.take(1, func(d *deployment) bool { return d.Status == "succeeded" }); len(found) == 1 {
 			ans.Current = &found[0]
 		}
@@ -397,7 +404,7 @@ func (a *attribution) entity(ref string) json.RawMessage {
 	if e, ok := a.read[ref]; ok {
 		return e.full
 	}
-	full, err := a.s.catalog().ReadFull(a.ctx, ref)
+	full, err := a.s.catalog().ReadAsPlugin(a.ctx, ref)
 	if err != nil && !errors.Is(err, catalog.ErrNotFound) {
 		slog.WarnContext(a.ctx, "cannot read an entity a deployment may be for", "entity", ref, "err", err)
 	}
@@ -575,7 +582,6 @@ func readCursor(c string) (position, bool) {
 type merger struct {
 	s       *server
 	ctx     context.Context
-	token   string // the service account's identity
 	streams []*stream
 	a       *attribution
 	failed  []string // why engines could not be read
@@ -674,7 +680,9 @@ func (m *merger) take(limit int, want func(*deployment) bool) []deployment {
 	return out
 }
 
-// load reads st's page from its engine, as the service account.
+// load reads st's page from its engine, as the plugin: a call made for no
+// user, which core makes as the service account kigumi.yml binds to the
+// plugin, else as the plugin itself.
 func (m *merger) load(st *stream) {
 	q := url.Values{"entity": {st.ref}, "limit": {strconv.Itoa(pageSize)}, "workflow": st.workflows, "params": st.params}
 	if st.page != "" {
@@ -689,7 +697,6 @@ func (m *merger) load(st *stream) {
 		return
 	}
 	req.Header.Set("Authorization", "Bearer "+m.s.coreToken)
-	req.Header.Set(identityHeader, m.token)
 	resp, err := m.s.client.Do(req)
 	if err != nil {
 		m.fail(st, st.engine+" cannot be reached")
@@ -709,7 +716,7 @@ func (m *merger) load(st *stream) {
 		m.fail(st, st.engine+" answered "+resp.Status)
 		return
 	case http.StatusForbidden:
-		m.fail(st, "the service account may not read "+st.engine+"'s runs of "+st.ref+" (workflow.run.read)")
+		m.fail(st, "this plugin may not read "+st.engine+"'s runs of "+st.ref+": grant its service account, or the plugin, workflow.run.read")
 		return
 	default:
 		m.fail(st, st.engine+" answered "+resp.Status)

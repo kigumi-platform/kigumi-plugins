@@ -27,6 +27,7 @@ import (
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/health"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/logs"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/metrics"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/permissions"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/route"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/workflowruns"
 )
@@ -469,6 +470,9 @@ func (s *server) manifest() map[string]any {
 		"title":       "Dagu",
 		"provides":    []string{capability, validatorCapability},
 		"requires":    []string{"catalog.v1"},
+		// What it may make the provider do when it calls for a person; core
+		// withholds the contracts' other permissions.
+		"delegation": map[string][]string{"catalog.v1": {permissions.CatalogEntityRead, permissions.CatalogEntityDiscover}},
 		"events": map[string]any{
 			"subscribes": []string{catalog.EntityChanged},
 			"provides":   []string{workflowruns.RunChanged}, // workflow.v1's own, for plugins

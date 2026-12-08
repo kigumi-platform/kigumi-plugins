@@ -23,6 +23,7 @@ Documentation for the kigumi [catalog](../catalog/README.md): the pages of Docum
 plugins:
   - name: catalog
     run: ./kigumi-plugins/catalog/bin/catalog
+    trustRoot: true
   - name: docs
     run: ./kigumi-plugins/docs/bin/docs
     config:

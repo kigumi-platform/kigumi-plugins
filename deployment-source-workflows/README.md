@@ -45,7 +45,7 @@ A run of a deploy Workflow is a deployment of the entity it was started for, as 
 
 A person sees an entity's deployments when they may read the entity and hold `deployment-source.history.read` on it. Grant it where entity reads are granted, or more narrowly.
 
-The engines are read as the service account `serviceAccount` binds to the plugin, not as the person, so a person who may see deployments need not read every run. Give the account (a ServiceAccount catalog entity) `workflow.run.read` and `catalog.entity.read` on the entities whose deployments are shown. Without a bound account the plugin answers 503, and its status says why.
+The engines are read as the plugin, not as the person, so a person who may see deployments need not read every run: core makes the plugin's calls as the service account `serviceAccount` binds to it, or, without one, as the plugin itself, `plugin:default/<name>`. Grant that account (a ServiceAccount catalog entity, owned by the team that runs the plugin) or the plugin (`plugins: [deployment-source-workflows]` in a RoleBinding) `workflow.run.read` and `catalog.entity.read` on the entities whose deployments are shown: the plugin reads an entity as it may see it to tell whose deployment a run is, and answers `503 plugin_not_granted` for one it may not read. The person's permission check names the entity by ref, and the permission provider reads it in full. An engine that refuses it shows as a warning in the answer.
 
 ## Keeping answers
 

@@ -20,7 +20,6 @@ import (
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/listener"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/logs"
-	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/serviceaccount"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/tracing"
 )
 
@@ -92,7 +91,6 @@ func runServer(addr, name, token, rawConfig, core string) error {
 		s.name = name
 	}
 	s.core = strings.TrimRight(core, "/")
-	s.account = serviceaccount.New(s.core, token, nil)
 	if s.core == "" {
 		slog.Warn("KIGUMI_CORE is not set; no deployments can be read")
 	}

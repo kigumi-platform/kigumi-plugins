@@ -21,14 +21,10 @@ import (
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/events"
-	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/serviceaccount"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/workflowruns"
 )
 
-const (
-	testToken  = "test-token"
-	saIdentity = "sa-jwt"
-)
+const testToken = "test-token"
 
 func TestMain(m *testing.M) { os.Exit(contracts.Main(m)) }
 
@@ -42,11 +38,11 @@ type world struct {
 	// entities carol may not read.
 	allowed map[string]bool
 	hidden  map[string]bool
-	runs    map[string][]map[string]any // by the entity they are found through
-	// engineDown is a status dagu answers with; notBound has core refuse
-	// the account.
+	// pluginHidden are the entities the plugin itself may not read.
+	pluginHidden map[string]bool
+	runs         map[string][]map[string]any // by the entity they are found through
+	// engineDown is a status dagu answers with.
 	engineDown int
-	notBound   bool
 	engineAsks []url.Values
 	published  []string // events published, "type subject to"
 	badCaller  []string // engine calls not made as the service account
@@ -106,10 +102,9 @@ func newWorld(t *testing.T) *world {
 				sched, other, skipped,
 			},
 		}}
-	core := httptest.NewServer(http.HandlerFunc(wd.core))
+	core := httptest.NewServer(contracts.Core(http.HandlerFunc(wd.core)))
 	t.Cleanup(core.Close)
 	wd.s.core = core.URL
-	wd.s.account = serviceaccount.New(core.URL, testToken, nil)
 	wd.s.now = time.Now
 	if err := wd.s.applyConfig([]byte(`{}`)); err != nil {
 		t.Fatal(err)
@@ -123,12 +118,6 @@ func (wd *world) core(w http.ResponseWriter, r *http.Request) {
 	who := r.Header.Get(identityHeader)
 	p := r.URL.Path
 	switch {
-	case r.Method == http.MethodPost && p == "/_kigumi/service-identities":
-		if wd.notBound {
-			w.WriteHeader(http.StatusForbidden)
-			return
-		}
-		fmt.Fprintf(w, `{"identity": %q, "expiresAt": %q, "account": {"sub": "serviceaccount:default/deployment-source-workflows"}}`, saIdentity, time.Now().Add(5*time.Minute).UTC().Format(time.RFC3339))
 	case r.Method == http.MethodPost && p == "/_kigumi/cap/permission.v1/authorize":
 		var in struct {
 			Checks []struct{ Permission string } `json:"checks"`
@@ -160,7 +149,7 @@ func (wd *world) core(w http.ResponseWriter, r *http.Request) {
 		parts := strings.Split(strings.TrimPrefix(p, "/_kigumi/cap/catalog.v1/entities/"), "/")
 		ref := parts[0] + ":" + parts[1] + "/" + parts[2]
 		e, ok := entities[ref]
-		if !ok || who == "carol" && wd.hidden[ref] {
+		if !ok || who == "carol" && wd.hidden[ref] || who == "" && wd.pluginHidden[ref] {
 			w.WriteHeader(http.StatusNotFound)
 			fmt.Fprint(w, `{"error": {"code": "not_found"}}`)
 			return
@@ -169,7 +158,7 @@ func (wd *world) core(w http.ResponseWriter, r *http.Request) {
 	case p == "/_kigumi/cap/workflow.v1@dagu/runs":
 		q := r.URL.Query()
 		wd.engineAsks = append(wd.engineAsks, q)
-		if who != saIdentity {
+		if who != "" { // the plugin's own call: core makes it as its account
 			wd.badCaller = append(wd.badCaller, who)
 		}
 		if wd.engineDown != 0 {
@@ -317,6 +306,14 @@ func TestDeploymentsPermission(t *testing.T) {
 	// its deployments though they were found through the component.
 	if code, ans := wd.get(t, "carol", "entity=instance:default/receipts-prod"); code != 200 || len(ans.Items) != 2 {
 		t.Errorf("%d %q", code, ids(ans.Items))
+	}
+	// One the person may see but the plugin is not granted: said so, not
+	// shown as no deployments.
+	wd.mu.Lock()
+	wd.pluginHidden = map[string]bool{"instance:default/receipts-prod": true}
+	wd.mu.Unlock()
+	if code, _ := wd.get(t, "alice", "entity=instance:default/receipts-prod&limit=7"); code != http.StatusServiceUnavailable {
+		t.Errorf("not granted: %d", code)
 	}
 }
 
@@ -492,14 +489,6 @@ func TestDeploymentsFailures(t *testing.T) {
 	wd.engineDown = http.StatusForbidden
 	if code, _ := wd.get(t, "alice", "entity=instance:default/receipts-prod"); code != http.StatusBadGateway {
 		t.Errorf("account may not read runs: %d", code)
-	}
-	wd = newWorld(t)
-	wd.notBound = true
-	if code, _ := wd.get(t, "alice", "entity=instance:default/receipts-prod"); code != http.StatusServiceUnavailable {
-		t.Errorf("not bound: %d", code)
-	}
-	if c, ok := wd.s.health.Get("Account"); !ok || c.Reason != "NotBound" {
-		t.Errorf("%+v", c)
 	}
 }
 

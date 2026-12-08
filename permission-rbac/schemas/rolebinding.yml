@@ -8,7 +8,10 @@ description: >
   extraKindSchemas.
 type: object
 additionalProperties: false
-required: [role, subjects]
+required: [role]
+anyOf:
+  - required: [subjects]
+  - required: [plugins]
 properties:
   role:
     description: The name of the Role it grants.
@@ -28,6 +31,15 @@ properties:
     x-ref-literals: ["*"]
     x-relation: grantsTo
     x-inverse-relation: grantedBy
+  plugins:
+    description: >
+      Plugins it grants the role to, by their name in kigumi.yml, such as
+      `docs`, or `*` for every plugin: the calls a plugin makes for no user, which core makes as
+      `plugin:default/<name>` unless kigumi.yml binds it a service account.
+      `*` in subjects never grants a plugin anything.
+    type: array
+    minItems: 1
+    items: { $ref: "#/$defs/plugin" }
   inheritDepth:
     description: How many levels of a group subject's descendant groups it covers as well; 0, the default, the group alone.
     type: integer
@@ -38,6 +50,10 @@ properties:
     description: A CEL condition the check must meet as well, such as `resource.attributes.owner == subject.ref`.
     type: string
 $defs:
+  plugin:
+    description: A plugin's name in kigumi.yml, or `*` for every plugin.
+    type: string
+    pattern: "^([a-z0-9][a-z0-9-]{0,62}|\\*)$"
   subject:
     description: A group, user or service account ref, or `*` for every person signed in (never a service account).
     anyOf:

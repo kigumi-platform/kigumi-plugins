@@ -260,11 +260,11 @@ func Order(fields map[string]Field) ([]string, error) {
 	return out, nil
 }
 
-// Reader reads an entity for a permission check about a person, as
-// catalog.Client's Read does: catalog.ErrNotFound for one they may not
-// read, else the entity as they see it and in full.
+// Reader reads an entity as a person sees it, as catalog.Client's ReadAs
+// does: catalog.ErrNotFound for one they may not read. A permission check
+// about it names it by ref, and the permission provider reads it in full.
 type Reader interface {
-	Read(ctx context.Context, ref, identity string) (*catalog.Entity, error)
+	ReadAs(ctx context.Context, ref, identity string) (json.RawMessage, error)
 }
 
 // Querier asks the catalog which entities a selector picks for a person, as
@@ -273,18 +273,10 @@ type Querier interface {
 	QueryEntities(ctx context.Context, identity string, in catalog.Select) (*catalog.Page, error)
 }
 
-// FullReader reads an entity in full as the plugin, as catalog.Client's
-// ReadFull does: for the permission check about a value the person may
-// only find.
-type FullReader interface {
-	ReadFull(ctx context.Context, ref string) (json.RawMessage, error)
-}
-
 // Catalog is what Resolve needs of the catalog: *catalog.Client.
 type Catalog interface {
 	Reader
 	Querier
-	FullReader
 }
 
 // Resolved is what a run's entity fields hold.
@@ -292,13 +284,13 @@ type Resolved struct {
 	// Values are the run's values for the fields: the full refs,
 	// comma-separated.
 	Values map[string]string
-	// Refs and Entities are every entity, once each, in the order of
-	// the fields' names and then their values, for context.entities: in
-	// full, for the permission check only.
-	Refs     []string
-	Entities []json.RawMessage
-	// Context is context.fields: field name to the entity in full, or to
-	// the list of them for a multiple field.
+	// Refs are every entity, once each, as the catalog names them, in the
+	// order of the fields' names and then their values, for
+	// context.entities.
+	Refs []string
+	// Context is context.fields: field name to the entity (authz.Entity),
+	// or to the list of them for a multiple field. The permission provider
+	// reads them in full.
 	Context map[string]any
 	// Limited are the refs among Refs the person may only find, taken by a
 	// field with Discover: for the engine's record of the run.
@@ -324,19 +316,22 @@ type Context struct {
 	Target json.RawMessage
 }
 
-// Check is the question whether the user may use the entity, whose full ref
-// is ref and which is raw in full, for the field: f.Requires on it, with the
-// context workflow, field and, when there is one, target. It is the one
-// question the engine and the picker both ask. Call it only for a field with
-// Requires.
-func (f Field) Check(ref string, raw json.RawMessage, cx Context) authz.Check {
-	facts := map[string]any{"workflow": cx.Workflow, "field": f.Name}
-	if len(cx.Target) > 0 {
-		facts["target"] = cx.Target
+// Check is the question whether the user may use the entity whose full ref
+// is ref for the field: f.Requires on it, with the context workflow, field
+// and, when there is one, target. The entities go by ref: the permission
+// provider reads them in full. It is the one question the engine and the
+// picker both ask. Call it only for a field with Requires.
+func (f Field) Check(ref string, cx Context) authz.Check {
+	facts := map[string]any{"field": f.Name}
+	if r, ok := EntityRef(cx.Workflow); ok {
+		facts["workflow"] = authz.Entity(r)
+	}
+	if r, ok := EntityRef(cx.Target); ok {
+		facts["target"] = authz.Entity(r)
 	}
 	return authz.Check{
 		Permission: f.Requires,
-		Resource:   &authz.Resource{Type: "catalog-entity", Ref: ref, Attributes: raw},
+		Resource:   &authz.Resource{Type: "catalog-entity", Ref: ref},
 		Context:    facts,
 	}
 }
@@ -388,7 +383,7 @@ func Resolve(ctx context.Context, fields map[string]Field, values map[string]any
 	}
 	type taken struct {
 		refs    []string
-		got     []json.RawMessage
+		got     []string // as the catalog names them
 		limited []string
 	}
 	all := map[string]taken{}
@@ -422,16 +417,15 @@ func Resolve(ctx context.Context, fields map[string]Field, values map[string]any
 		case len(waiting) > 0:
 			problem = Waiting(waiting)
 		}
-		var got []json.RawMessage
+		var got []string
 		var limited []string
 		var asUser *entitytemplate.Entity
 		for _, ref := range refs {
 			if problem != "" {
 				break
 			}
-			e, err := c.Read(ctx, ref, identity)
-			var raw json.RawMessage
-			canonical := ref
+			raw, err := c.ReadAs(ctx, ref, identity)
+			canonical, readable := ref, false
 			switch {
 			case errors.Is(err, catalog.ErrNotFound) && f.Discover:
 				// Perhaps one they may only find: Find says, as the
@@ -441,10 +435,10 @@ func Resolve(ctx context.Context, fields map[string]Field, values map[string]any
 			case err != nil:
 				return nil, nil, err
 			default:
-				raw = e.Full
+				readable = true
 				if !f.Multiple {
 					asUser = new(entitytemplate.Entity)
-					if err := json.Unmarshal(e.AsUser, asUser); err != nil {
+					if err := json.Unmarshal(raw, asUser); err != nil {
 						return nil, nil, fmt.Errorf("workflowfields: the catalog answered something that is not an entity for %s: %w", ref, err)
 					}
 				}
@@ -463,27 +457,25 @@ func Resolve(ctx context.Context, fields map[string]Field, values map[string]any
 			}
 			if !taken {
 				problem = fmt.Sprintf("%s is not one this field takes", ref)
-				if raw == nil {
+				if !readable {
 					// Not there, not theirs to find, or not taken look alike.
 					problem = fmt.Sprintf("no entity %s, or you may not read it", ref)
 				}
 				break
 			}
-			if raw == nil {
+			if !readable {
 				if !catalog.Limited(item) {
 					// Readable after all, between the two questions: ask again.
 					return nil, nil, fmt.Errorf("workflowfields: %s changed while it was read", ref)
 				}
-				// In full, for the permission check only, never for the run.
-				if raw, err = c.ReadFull(ctx, canonical); errors.Is(err, catalog.ErrNotFound) {
-					problem = fmt.Sprintf("no entity %s, or you may not read it", ref)
-					break
-				} else if err != nil {
-					return nil, nil, err
+				// As the catalog names it, from the row they may find.
+				var ok bool
+				if canonical, ok = EntityRef(item); !ok {
+					return nil, nil, fmt.Errorf("workflowfields: the catalog answered something that is not an entity for %s", ref)
 				}
-				limited = append(limited, ref)
+				limited = append(limited, canonical)
 			}
-			got = append(got, raw)
+			got = append(got, canonical)
 		}
 		if problem != "" {
 			problems[name] = problem
@@ -499,8 +491,8 @@ func Resolve(ctx context.Context, fields map[string]Field, values map[string]any
 		}
 		all[name] = taken{refs, got, limited}
 		if f.Requires != "" {
-			for i, ref := range refs {
-				checks = append(checks, f.Check(ref, got[i], cx))
+			for _, ref := range refs {
+				checks = append(checks, f.Check(ref, cx))
 				about = append(about, asked{name, ref})
 			}
 		}
@@ -527,14 +519,17 @@ func Resolve(ctx context.Context, fields map[string]Field, values map[string]any
 		f := fields[name]
 		out.Values[name] = strings.Join(t.refs, ",")
 		if f.Multiple {
-			out.Context[name] = t.got
+			l := make([]any, len(t.got))
+			for i, ref := range t.got {
+				l[i] = authz.Entity(ref)
+			}
+			out.Context[name] = l
 		} else {
-			out.Context[name] = t.got[0]
+			out.Context[name] = authz.Entity(t.got[0])
 		}
-		for i, ref := range t.refs {
+		for _, ref := range t.got {
 			if !slices.Contains(out.Refs, ref) {
 				out.Refs = append(out.Refs, ref)
-				out.Entities = append(out.Entities, t.got[i])
 			}
 		}
 		for _, ref := range t.limited {
@@ -565,7 +560,7 @@ func (f Field) ReadEntities(ctx context.Context, r Reader, identity string, fiel
 		if problem != "" || len(refs) != 1 {
 			continue
 		}
-		e, err := r.Read(ctx, refs[0], identity)
+		raw, err := r.ReadAs(ctx, refs[0], identity)
 		if errors.Is(err, catalog.ErrNotFound) {
 			continue
 		}
@@ -573,7 +568,7 @@ func (f Field) ReadEntities(ctx context.Context, r Reader, identity string, fiel
 			return nil, err
 		}
 		seen := new(entitytemplate.Entity)
-		if err := json.Unmarshal(e.AsUser, seen); err != nil {
+		if err := json.Unmarshal(raw, seen); err != nil {
 			return nil, fmt.Errorf("workflowfields: the catalog answered something that is not an entity for %s: %w", refs[0], err)
 		}
 		out[name] = seen

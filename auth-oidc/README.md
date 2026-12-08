@@ -26,6 +26,7 @@ auth:
 plugins:
   - name: auth-oidc
     run: ./kigumi-plugins/auth-oidc/bin/auth-oidc
+    trustRoot: true
     config:
       issuer: https://sso.example.com/realms/acme
       clientId: kigumi

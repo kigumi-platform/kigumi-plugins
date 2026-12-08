@@ -58,7 +58,8 @@ type Role struct {
 type RoleBinding struct {
 	Meta
 	Role         string
-	Subjects     []string   // full refs (kind lowercased) or "*"
+	Subjects     []string   // full refs (kind lowercased) or "*", the plugins' among them
+	Plugins      []string   // the plugins it names, as written
 	InheritDepth int        // levels of descendant groups a group subject also covers
 	Expanded     *expansion // set by expandInherited before the set is published
 	Resources    *Selector
@@ -70,8 +71,9 @@ type RoleBinding struct {
 // Rule is one allow or deny statement of a Policy.
 type Rule struct {
 	Line         int
-	Effect       string // "allow" or "deny"
-	Subjects     []string
+	Effect       string   // "allow" or "deny"
+	Subjects     []string // the plugins' among them
+	Plugins      []string
 	InheritDepth int
 	Expanded     *expansion
 	Permissions  []string
@@ -117,9 +119,9 @@ var (
 	topKeys      = []string{"apiVersion", "kind", "metadata", "spec"}
 	metaKeys     = []string{"name", "description"}
 	roleKeys     = []string{"permissions"}
-	bindingKeys  = []string{"role", "subjects", "inheritDepth", "resources", "when"}
+	bindingKeys  = []string{"role", "subjects", "plugins", "inheritDepth", "resources", "when"}
 	policyKeys   = []string{"rules"}
-	ruleKeys     = []string{"effect", "subjects", "inheritDepth", "permissions", "resources", "when"}
+	ruleKeys     = []string{"effect", "subjects", "plugins", "inheritDepth", "permissions", "resources", "when"}
 	selectorKeys = []string{"types", "refs", "kinds", "namespaces"}
 )
 
@@ -408,15 +410,46 @@ func (v *validator) patterns(f map[string]*yaml.Node, key string, parent *yaml.N
 }
 
 // subjects validates subject refs and expands them to full refs, as the
-// catalog expands a ref field's (a ref without a kind is a group's). "*" is
-// everyone signed in. Subjects are required, so a forgotten list never
-// means everyone.
-func (v *validator) subjects(f map[string]*yaml.Node, parent *yaml.Node, what string) []string {
+// catalog expands a ref field's (a ref without a kind is a group's), and
+// adds the plugins named in plugins as plugin:default/<name>, the subject
+// core makes a plugin's calls for no user as. "*" is everyone signed in.
+// Subjects or plugins are required, so a forgotten list never means
+// everyone.
+func (v *validator) subjects(f map[string]*yaml.Node, parent *yaml.Node, what string) (subjects, plugins []string) {
+	if pn, ok := f["plugins"]; ok {
+		if list, ok := v.strList(pn, what+" plugins"); ok {
+			if len(list) == 0 {
+				v.add(pn.Line, "%s: plugins must not be empty", what)
+			}
+			for i, p := range list {
+				if p != "*" && !nameRE.MatchString(p) {
+					v.add(pn.Content[i].Line, "invalid plugin %q (want a plugin's name in kigumi.yml, such as docs, or * for every plugin)", p)
+					continue
+				}
+				plugins = append(plugins, p)
+			}
+		}
+	}
 	n, ok := f["subjects"]
 	if !ok {
-		v.add(parent.Line, "%s: missing subjects (\"*\" for everyone signed in)", what)
-		return nil
+		if plugins == nil {
+			v.add(parent.Line, "%s: missing subjects (\"*\" for everyone signed in) or plugins", what)
+		}
+		return pluginSubjects(nil, plugins), plugins
 	}
+	return pluginSubjects(v.subjectRefs(n, what), plugins), plugins
+}
+
+// pluginSubjects is subjects with plugins' subjects added; "*", every
+// plugin, is plugin:*.
+func pluginSubjects(subjects, plugins []string) []string {
+	for _, p := range plugins {
+		subjects = append(subjects, "plugin:default/"+p)
+	}
+	return subjects
+}
+
+func (v *validator) subjectRefs(n *yaml.Node, what string) []string {
 	list, ok := v.strList(n, what+" subjects")
 	if !ok {
 		return nil
@@ -523,7 +556,7 @@ func (v *validator) binding(meta Meta, spec *yaml.Node) any {
 		}
 		b.Role = s
 	}
-	b.Subjects = v.subjects(f, spec, "RoleBinding")
+	b.Subjects, b.Plugins = v.subjects(f, spec, "RoleBinding")
 	b.InheritDepth = v.inheritDepth(f, "RoleBinding")
 	if rn, ok := f["resources"]; ok {
 		b.Resources = v.selector(rn, "resources")
@@ -563,7 +596,7 @@ func (v *validator) policy(meta Meta, spec *yaml.Node) any {
 			}
 			r.Effect = s
 		}
-		r.Subjects = v.subjects(rf, m, what)
+		r.Subjects, r.Plugins = v.subjects(rf, m, what)
 		r.InheritDepth = v.inheritDepth(rf, what)
 		r.Permissions = v.patterns(rf, "permissions", m, what, false)
 		if sn, ok := rf["resources"]; ok {

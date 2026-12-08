@@ -121,7 +121,7 @@ func errorCode(code int) string {
 }
 
 // entity reads a Workflow for the user: one they may not read is not
-// found. It answers it as they read it, and in full for permission checks.
+// found. It answers it as they read it, parsed and raw.
 func (s *server) entity(ctx context.Context, identity, ns, name string) (*entity, json.RawMessage, int, error) {
 	e, raw, code, err := s.entityOf(ctx, identity, "workflow:"+ns+"/"+name)
 	if code == http.StatusNotFound {
@@ -131,14 +131,14 @@ func (s *server) entity(ctx context.Context, identity, ns, name string) (*entity
 }
 
 // entityOf reads the entity ref names (kind:namespace/name) for the user: one
-// they may not read is not found. It answers it as they read it, and in full
-// for permission checks only (see catalog.Client's Read). On failure code is
-// the status to answer with.
+// they may not read is not found. It answers it as they read it, parsed and
+// raw; a permission check names it by ref, and the permission provider reads
+// it in full. On failure code is the status to answer with.
 func (s *server) entityOf(ctx context.Context, identity, ref string) (*entity, json.RawMessage, int, error) {
 	if s.core == "" {
 		return nil, nil, http.StatusServiceUnavailable, errors.New("core's address is not known")
 	}
-	read, err := s.catalog.Read(ctx, ref, identity)
+	raw, err := s.catalog.ReadAs(ctx, ref, identity)
 	switch {
 	case errors.Is(err, catalog.ErrNotFound):
 		return nil, nil, http.StatusNotFound, errors.New("no such entity")
@@ -147,10 +147,10 @@ func (s *server) entityOf(ctx context.Context, identity, ref string) (*entity, j
 		return nil, nil, http.StatusBadGateway, errors.New("the catalog cannot be read")
 	}
 	var e entity
-	if err := json.Unmarshal(read.AsUser, &e); err != nil {
+	if err := json.Unmarshal(raw, &e); err != nil {
 		return nil, nil, http.StatusBadGateway, errors.New("malformed answer from the catalog")
 	}
-	return &e, read.Full, 0, nil
+	return &e, raw, 0, nil
 }
 
 // coreGet calls core with our token, for the user when identity is set, and
@@ -186,14 +186,14 @@ func (s *server) mayStart(ctx context.Context, c *call) (bool, error) {
 // with its labels (key=value pairs) as context.labels, the entity it is
 // started for as context.target, its entity fields as context.fields and
 // every entity it touches, the target and the fields' among them, as
-// context.entities, each as the catalog answered it, so a policy can tell
-// a production run from others.
+// context.entities, each by ref (the permission provider reads them in
+// full), so a policy can tell a production run from others.
 func (s *server) mayStartRun(ctx context.Context, c *call, labels []string, t *target, ents *workflowruns.Entities, fields map[string]any) (bool, error) {
-	var raw json.RawMessage
+	var ref string
 	if t != nil {
-		raw = t.raw
+		ref = t.ref
 	}
-	cx := workflowruns.Context(labels, raw, ents, fields)
+	cx := workflowruns.Context(labels, ref, ents, fields)
 	cx["trigger"] = "manual"
 	return s.authz.Allowed(ctx, c.identity, s.check(c, permRunStart, cx))
 }
@@ -207,7 +207,7 @@ func (s *server) may(ctx context.Context, c *call, perm string) (bool, error) {
 func (s *server) check(c *call, perm string, cx map[string]any) authz.Check {
 	return authz.Check{
 		Permission: perm,
-		Resource:   &authz.Resource{Type: "catalog-entity", Ref: "workflow:" + namespace(c.entity) + "/" + c.entity.Metadata.Name, Attributes: c.raw},
+		Resource:   &authz.Resource{Type: "catalog-entity", Ref: "workflow:" + namespace(c.entity) + "/" + c.entity.Metadata.Name},
 		Context:    cx,
 	}
 }
@@ -468,10 +468,10 @@ func (s *server) handleStart(w http.ResponseWriter, r *http.Request) {
 	labels = append(labels, workflowLabel+"="+namespace(c.entity)+"/"+c.entity.Metadata.Name)
 	var ents workflowruns.Entities
 	if t != nil {
-		ents.Add(t.ref, t.raw)
+		ents.Add(t.ref)
 	}
-	for i, ref := range resolved.Refs {
-		ents.Add(ref, resolved.Entities[i])
+	for _, ref := range resolved.Refs {
+		ents.Add(ref)
 	}
 	may, err = s.mayStartRun(r.Context(), c, labels, t, &ents, resolved.Context)
 	switch {
