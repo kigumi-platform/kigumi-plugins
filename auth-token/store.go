@@ -169,6 +169,7 @@ type store struct {
 	// fedHistory is history for exchanged tokens, which come by the
 	// hundred and matter for less long.
 	fedHistory time.Duration
+	issuers    []string // federation.issuers' names, for exchanged_tokens_active
 
 	mu     sync.Mutex
 	keys   []hmacKey // the current key, then previous ones
@@ -269,11 +270,12 @@ func (s *store) setLimits(maxIdle, history time.Duration) {
 }
 
 // setFederatedHistory sets how long an exchanged token is kept after it
-// ended.
-func (s *store) setFederatedHistory(d time.Duration) {
+// ended, and the issuers it may come from.
+func (s *store) setFederatedHistory(d time.Duration, issuers []string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.fedHistory = d
+	s.fedHistory, s.issuers = d, issuers
+	s.countActive()
 }
 
 // ended answers how r ended, when it has; the caller holds mu.
@@ -371,7 +373,7 @@ func (s *store) create(r *record, tok string, max int, replace func(*record) boo
 		}
 		return nil, err
 	}
-	if s.metrics != nil {
+	if s.metrics != nil && r.Federated == nil { // exchanges_total counts the others
 		s.metrics.created.WithLabelValues(ownerKind(r)).Inc()
 	}
 	s.countEnded(endReplaced, len(old))

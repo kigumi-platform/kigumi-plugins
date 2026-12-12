@@ -878,6 +878,9 @@ func ciExchange(bob *user) {
 	if line := `auth_token_exchanges_total{issuer="unknown",plugin="auth-token",result="untrusted_issuer"} `; !strings.Contains(m, "\n"+line) {
 		failed("metrics: no " + strings.TrimSpace(line))
 	}
+	if line := `auth_token_exchanged_tokens_active{issuer="demo-ci",plugin="auth-token"} `; !strings.Contains(m, "\n"+line) || strings.Contains(m, "\n"+line+"0\n") {
+		failed("metrics: no " + strings.TrimSpace(line) + " above 0")
+	}
 }
 
 // pluginMetrics checks that core serves the plugins' own metrics with their

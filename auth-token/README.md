@@ -376,10 +376,11 @@ The plugin serves its metrics to core (`telemetry.metrics` in its manifest), whi
 | Metric | Type | Labels | Meaning |
 |---|---|---|---|
 | `auth_token_authentications_total` | counter | `result` (`success`, `ended`, `unknown`, `none`) | Requests core asked about: `ended` is a token of this plugin's that has ended, still in use somewhere, such as a pipeline after a revoke; `unknown` one of its form (checksum and all) it never made or no longer keeps; `none` no Bearer token of its form, such as another auth plugin's |
-| `auth_token_tokens_created_total` | counter | `owner` (`user`, `service_account`) | Tokens made, by command-line sign-in too |
+| `auth_token_tokens_created_total` | counter | `owner` (`user`, `service_account`) | Tokens people made, by command-line sign-in too; exchanged tokens are counted by `auth_token_exchanges_total{result="ok"}` |
 | `auth_token_tokens_ended_total` | counter | `reason` (`revoked`, `leaked`, `unused`, `removed`, `replaced`, `signed-out`) | Tokens ended by something that happened; one that expires is not counted, and shows as one fewer in force |
-| `auth_token_tokens_active` | gauge | `owner` | Tokens in force now, kept up as they are made and ended and at each sweep of unused and expired ones |
-| `auth_token_exchanges_total` | counter | `issuer` (`federation.issuers` name, `unknown` for a token of none), `result` (`ok`, `invalid_token`, `untrusted_issuer`, `issuer_claims`, `replay`, `no_rule`, `no_account`, `too_many`, `unavailable`, `bad_request`) | Token exchanges by CI jobs (see [Exchanging CI tokens](#exchanging-ci-tokens)); alert on a rise of `replay` or `issuer_claims`, which a job never causes by mistake |
+| `auth_token_tokens_active` | gauge | `owner` | Tokens people made in force now, kept up as they are made and ended and at each sweep of unused and expired ones; exchanged tokens are counted apart |
+| `auth_token_exchanged_tokens_active` | gauge | `issuer` (`federation.issuers` name) | Exchanged tokens in force now, kept apart since a busy pipeline makes one each run; an account's own count against `federation.maxInForce` is on its page, and `too_many` exchanges say one reached it |
+| `auth_token_exchanges_total` | counter | `issuer` (`federation.issuers` name, `unknown` for a token of none), `result` (`ok`, `invalid_token`, `untrusted_issuer`, `issuer_claims`, `replay`, `no_rule`, `no_account`, `too_many`, `unavailable`, `bad_request`) | Token exchanges by CI jobs (see [Exchanging CI tokens](#exchanging-ci-tokens)); `replay` or `issuer_claims` page (`KigumiTokenExchangeAbuse`), which a job never causes by mistake, and `unavailable` lasting opens a ticket (`KigumiTokenIssuerUnavailable`) |
 
 ## Security
 

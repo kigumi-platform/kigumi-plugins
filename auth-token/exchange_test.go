@@ -115,10 +115,15 @@ func (g *issuerRig) exchangeOK(body map[string]any) exchangeAnswer {
 }
 
 func (g *issuerRig) exchanged(result string) float64 {
+	return g.metric(`auth_token_exchanges_total{issuer="ci",result="` + result + `"}`)
+}
+
+// metric is series' value, -1 when it has none.
+func (g *issuerRig) metric(series string) float64 {
 	g.t.Helper()
 	text := g.do("GET", "/_kigumi/metrics", "", nil, nil).Body.String()
 	for _, line := range strings.Split(text, "\n") {
-		if strings.HasPrefix(line, `auth_token_exchanges_total{issuer="ci",result="`+result+`"}`) {
+		if strings.HasPrefix(line, series+" ") {
 			var v float64
 			fmt.Sscan(line[strings.LastIndex(line, " ")+1:], &v)
 			return v
@@ -407,6 +412,17 @@ func TestExchangedTokensApart(t *testing.T) {
 	for _, set := range []map[string]any{nil, {"ref": "refs/heads/release"}, {"repository": "acme/ops", "ref": nil}} {
 		g.now = g.now.Add(time.Minute)
 		g.exchangeOK(map[string]any{"subjectToken": g.subject(set)})
+	}
+	// The metrics of tokens people make leave exchanged ones out.
+	for series, want := range map[string]float64{
+		`auth_token_tokens_active{owner="service_account"}`:        1,
+		`auth_token_tokens_created_total{owner="service_account"}`: 1,
+		`auth_token_exchanged_tokens_active{issuer="ci"}`:          3,
+		`auth_token_exchanges_total{issuer="ci",result="ok"}`:      3,
+	} {
+		if got := g.metric(series); got != want {
+			t.Errorf("%s = %v, want %v", series, got, want)
+		}
 	}
 
 	list := func(query string) (names []string, fed *federationSummary) {

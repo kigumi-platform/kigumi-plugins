@@ -28,6 +28,10 @@ type storeMetrics struct {
 	created *prometheus.CounterVec
 	ended   *prometheus.CounterVec
 	active  *prometheus.GaugeVec
+	// exchanged is the exchanged tokens in force, by issuer: apart from
+	// created and active, which count the tokens people make, since a busy
+	// pipeline makes one each run.
+	exchanged *prometheus.GaugeVec
 }
 
 // ownerKind is the owner label of a token: user or service_account.
@@ -52,7 +56,9 @@ func (s *server) initMetrics() {
 	m := &storeMetrics{
 		created: s.metrics.Counter("tokens_created_total", "Tokens made, by owner: user or service_account.", "owner"),
 		ended:   s.metrics.Counter("tokens_ended_total", "Tokens ended by something that happened, by reason: revoked, leaked, unused, removed, replaced or signed-out; expiring is not counted.", "reason"),
-		active:  s.metrics.Gauge("tokens_active", "Tokens in force now, by owner: user or service_account.", "owner"),
+		active:  s.metrics.Gauge("tokens_active", "Tokens people made in force now, by owner: user or service_account; exchanged tokens are counted apart.", "owner"),
+		exchanged: s.metrics.Gauge("exchanged_tokens_active",
+			"Exchanged tokens (token-exchange.v1) in force now, by issuer, as federation.issuers names it.", "issuer"),
 	}
 	for _, o := range []string{"user", "service_account"} {
 		m.created.WithLabelValues(o)
@@ -73,20 +79,34 @@ func (s *store) setMetrics(m *storeMetrics) {
 	s.countActive()
 }
 
-// countActive sets the active gauge from the tokens; s.mu is held.
+// countActive sets the active gauges from the tokens; s.mu is held.
 func (s *store) countActive() {
 	if s.metrics == nil {
 		return
 	}
 	now := s.now()
 	n := map[string]int{"user": 0, "service_account": 0}
+	fed := map[string]int{}
+	for _, iss := range s.issuers {
+		fed[iss] = 0
+	}
 	for _, r := range s.byID {
-		if _, ended := r.end(now, s.maxIdle); !ended {
+		if _, ended := r.end(now, s.maxIdle); ended {
+			continue
+		}
+		if r.Federated != nil {
+			fed[r.Federated.Issuer]++
+		} else {
 			n[ownerKind(r)]++
 		}
 	}
 	for o, c := range n {
 		s.metrics.active.WithLabelValues(o).Set(float64(c))
+	}
+	// Reset drops an issuer no longer listed once its tokens have ended.
+	s.metrics.exchanged.Reset()
+	for iss, c := range fed {
+		s.metrics.exchanged.WithLabelValues(iss).Set(float64(c))
 	}
 }
 

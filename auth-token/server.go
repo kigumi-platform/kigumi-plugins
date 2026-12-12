@@ -317,7 +317,11 @@ func (s *server) applyConfig(raw []byte) error {
 	}
 	s.store.setKeys(keys)
 	s.store.setLimits(time.Duration(c.MaxIdleDays)*day, time.Duration(c.HistoryDays)*day)
-	s.store.setFederatedHistory(time.Duration(c.Federation.HistoryDays) * day)
+	names := make([]string, len(c.Federation.Issuers))
+	for i, is := range c.Federation.Issuers {
+		names[i] = is.Name
+	}
+	s.store.setFederatedHistory(time.Duration(c.Federation.HistoryDays)*day, names)
 	for _, is := range c.Federation.Issuers {
 		for _, r := range exchangeResults {
 			s.exchanges.WithLabelValues(is.Name, r)
