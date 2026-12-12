@@ -38,21 +38,25 @@ in brackets when the title is more than a change of case of it. */}}
   /* Always open beside the table, whatever the <details> state. */
   .filters::details-content { display: block; content-visibility: visible; }
 }
-/* One fixed colour per kind; the graph, badges and legend all use it. */
-.kind-component { --c: #2563eb; }
-.kind-instance { --c: #0369a1; }
-.kind-api { --c: #7c3aed; }
-.kind-resource { --c: #ea580c; }
-.kind-system { --c: #059669; }
-.kind-domain { --c: #0891b2; }
-.kind-group { --c: #db2777; }
-.kind-user { --c: #ca8a04; }
-.kind-serviceaccount { --c: #0f766e; }
-.kind-workflow { --c: #4f46e5; }
-.kind-documentation { --c: #65a30d; }
-.kind-schedule { --c: #c026d3; }
-.kind-environment { --c: #e11d48; }
-.kind-other { --c: #6b7280; }
+/* One colour per kind, for light and dark; the graph, badges and legend
+   all use it. Hues step evenly round the wheel from component's blue,
+   neighbours alternating lighter and darker, so no two kinds are mistaken;
+   instance sits beside component, whose deployments they are. Each passes
+   WCAG AA as badge text and as an icon on either theme's surface. */
+.kind-component { --c: light-dark(#3c65b9, #9cbeff); }
+.kind-api { --c: light-dark(#816fcd, #a595f0); }
+.kind-schedule { --c: light-dark(#8a4a9c, #e1a2f3); }
+.kind-group { --c: light-dark(#ba5a92, #de81b6); }
+.kind-environment { --c: light-dark(#aa3f50, #ff9ea7); }
+.kind-resource { --c: light-dark(#c45f37, #e88762); }
+.kind-user { --c: light-dark(#925b04, #f4ae59); }
+.kind-workflow { --c: light-dark(#957f07, #bca434); }
+.kind-documentation { --c: light-dark(#597500, #abcc6b); }
+.kind-system { --c: light-dark(#299755, #5ebc7c); }
+.kind-serviceaccount { --c: light-dark(#027a6b, #40d9c1); }
+.kind-domain { --c: light-dark(#0791a0, #0fb9cc); }
+.kind-instance { --c: light-dark(#03729f, #6acaff); }
+.kind-other { --c: light-dark(#6b7280, #9ca3af); }
 .k-badge.kind { color: color-mix(in oklab, var(--c) 72%, var(--k-fg)); background: color-mix(in oklab, var(--c) 12%, var(--k-surface));
   border-color: color-mix(in oklab, var(--c) 40%, var(--k-line)); }
 .graph-depth a { padding: .15rem .6rem; border-radius: 999px; font-size: .875rem; }
