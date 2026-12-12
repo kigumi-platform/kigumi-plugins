@@ -3025,24 +3025,11 @@ func mustRequest(method, target, body string, headers map[string]string) *http.R
 	return req
 }
 
-// badges checks badge.v1 as the shell and the catalog use it: Home's
-// sidebar entry and the bell show notifications' unread badge (kigumi.yml
-// and its manifest), each provider answers for the user, and the catalog
-// marks the tabs that show one. Every answer is checked against badge.v1
+// badges checks badge.v1 as the shell and the catalog use it: the bell
+// shows notifications' unread badge (its manifest), each provider answers
+// for the user, and the catalog marks the tabs that show one. Every answer is checked against badge.v1
 // by core's contract check.
 func badges(u, guest *user) {
-	var nav []struct{ Plugin, Badge string }
-	if u.getJSON("/_kigumi/nav", &nav) {
-		home := ""
-		for _, it := range nav {
-			if it.Plugin == "ui-shell" {
-				home = it.Badge
-			}
-		}
-		if home != "notifications/unread" {
-			fail(u, http.MethodGet, "/_kigumi/nav", "Home's badge is "+home+", want notifications/unread")
-		}
-	}
 	var me struct {
 		Header []struct{ Plugin, ID, Badge string }
 	}
