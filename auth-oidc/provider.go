@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"net"
 	"net/http"
 	"net/url"
 	"slices"
@@ -18,15 +17,13 @@ import (
 	"time"
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/logs"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/oidc"
 )
 
 const (
-	// metadataTTL and jwksTTL bound how long discovery and keys are cached.
+	// metadataTTL bounds how long discovery is cached; keys are cached as
+	// oidc.KeySet says.
 	metadataTTL = time.Hour
-	jwksTTL     = time.Hour
-	// jwksMinRefetch limits refetches for unknown key ids, so tokens with
-	// made-up kids cannot make the plugin hammer the provider.
-	jwksMinRefetch = 10 * time.Second
 	// clockSkew is the leeway on exp, iat and nbf.
 	clockSkew       = time.Minute
 	maxResponseBody = 1 << 20
@@ -51,15 +48,11 @@ type provider struct {
 	issuer string
 	client *http.Client
 	now    func() time.Time
-	// minRefetch is jwksMinRefetch, shorter in tests.
-	minRefetch time.Duration
+	keys   *oidc.KeySet
 
-	mu        sync.Mutex
-	meta      *metadata
-	metaAt    time.Time
-	keys      []publicKey
-	keysAt    time.Time
-	keysTried time.Time // last JWKS fetch attempt
+	mu     sync.Mutex
+	meta   *metadata
+	metaAt time.Time
 
 	// discovered is how the latest discovery went, read by the health
 	// answer without mu, which a fetch holds; nil before the first.
@@ -104,11 +97,12 @@ type discovery struct {
 }
 
 func newProvider(issuer string, now func() time.Time) *provider {
+	client := &http.Client{Timeout: 10 * time.Second, Transport: logs.Transport(nil)}
 	return &provider{
-		issuer:     issuer,
-		client:     &http.Client{Timeout: 10 * time.Second, Transport: logs.Transport(nil)},
-		now:        now,
-		minRefetch: jwksMinRefetch,
+		issuer: issuer,
+		client: client,
+		now:    now,
+		keys:   &oidc.KeySet{Client: client, Now: now},
 	}
 }
 
@@ -184,86 +178,17 @@ func (p *provider) fetchMetadata(ctx context.Context) (*metadata, error) {
 		return nil, fmt.Errorf("oidc discovery: issuer %q does not match the configured %q", m.Issuer, p.issuer)
 	}
 	for name, v := range map[string]string{"authorization_endpoint": m.AuthorizationEndpoint, "token_endpoint": m.TokenEndpoint, "jwks_uri": m.JWKSURI} {
-		if err := checkEndpoint(v); err != nil {
+		if err := oidc.CheckEndpoint(v); err != nil {
 			return nil, fmt.Errorf("oidc discovery: %s: %w", name, err)
 		}
 	}
-	if m.EndSessionEndpoint != "" && checkEndpoint(m.EndSessionEndpoint) != nil {
+	if m.EndSessionEndpoint != "" && oidc.CheckEndpoint(m.EndSessionEndpoint) != nil {
 		m.EndSessionEndpoint = "" // unusable: log out locally only
 	}
 	if len(m.CodeChallengeMethods) > 0 && !slices.Contains(m.CodeChallengeMethods, "S256") {
 		return nil, errors.New("oidc discovery: the provider does not support PKCE with S256")
 	}
 	return &m, nil
-}
-
-// checkEndpoint accepts https URLs, and http only on a loopback host, so
-// codes and tokens never cross a network in the clear.
-func checkEndpoint(raw string) error {
-	u, err := url.Parse(raw)
-	if err != nil || u.Host == "" || u.Fragment != "" || u.User != nil {
-		return fmt.Errorf("%q is not an absolute URL", raw)
-	}
-	switch {
-	case u.Scheme == "https":
-		return nil
-	case u.Scheme == "http" && isLoopback(u.Hostname()):
-		return nil
-	}
-	return fmt.Errorf("%q must use https (http is allowed for loopback hosts only)", raw)
-}
-
-func isLoopback(host string) bool {
-	if host == "localhost" {
-		return true
-	}
-	ip := net.ParseIP(host)
-	return ip != nil && ip.IsLoopback()
-}
-
-// verifyKeys returns the cached keys that could have signed j, fetching the
-// JWKS when the cache is empty or old, or when no cached key has j's kid (the
-// provider rotated its keys). Refetches for unknown kids are rate limited.
-func (p *provider) verifyKeys(ctx context.Context, m *metadata, j *parsedJWS) ([]publicKey, error) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	now := p.now()
-	match := func() []publicKey {
-		var out []publicKey
-		for _, k := range p.keys {
-			if j.keyMatches(k) {
-				out = append(out, k)
-			}
-		}
-		return out
-	}
-	stale := p.keys == nil || now.Sub(p.keysAt) >= jwksTTL
-	if !stale {
-		if ks := match(); len(ks) > 0 {
-			return ks, nil
-		}
-		if now.Sub(p.keysTried) < p.minRefetch {
-			return nil, errors.New("no key matches the token's kid")
-		}
-	}
-	p.keysTried = now
-	var keys []publicKey
-	body, err := p.getJSON(ctx, m.JWKSURI, nil)
-	if err == nil {
-		keys, err = parseJWKS(body)
-	}
-	if err != nil {
-		if p.keys == nil {
-			return nil, err
-		}
-		slog.WarnContext(ctx, "oidc jwks refresh failed; keeping the previous keys", "err", err)
-	} else {
-		p.keys, p.keysAt = keys, now
-	}
-	if ks := match(); len(ks) > 0 {
-		return ks, nil
-	}
-	return nil, errors.New("no key matches the token's kid")
 }
 
 // tokenResponse is the token endpoint's answer.
@@ -378,23 +303,17 @@ func (a *audience) UnmarshalJSON(b []byte) error {
 // verifySigned checks that raw is a JWS signed by one of the provider's
 // keys, with an algorithm the provider announces, and returns its payload.
 func (p *provider) verifySigned(ctx context.Context, m *metadata, raw string) ([]byte, error) {
-	j, err := parseJWS(raw)
+	j, err := oidc.ParseJWS(raw)
 	if err != nil {
 		return nil, err
 	}
-	if len(m.IDTokenSigningAlgsSupported) > 0 && !slices.Contains(m.IDTokenSigningAlgsSupported, j.header.Alg) {
-		return nil, fmt.Errorf("token algorithm %q is not one the provider announced", j.header.Alg)
+	if len(m.IDTokenSigningAlgsSupported) > 0 && !slices.Contains(m.IDTokenSigningAlgsSupported, j.Header.Alg) {
+		return nil, fmt.Errorf("token algorithm %q is not one the provider announced", j.Header.Alg)
 	}
-	keys, err := p.verifyKeys(ctx, m, j)
-	if err != nil {
+	if err := p.keys.Verify(ctx, m.JWKSURI, j); err != nil {
 		return nil, err
 	}
-	for _, k := range keys {
-		if j.verify(k) == nil {
-			return j.payload, nil
-		}
-	}
-	return nil, errors.New("bad token signature")
+	return j.Payload, nil
 }
 
 // stdClaims are the registered claims both ID tokens and logout tokens carry.

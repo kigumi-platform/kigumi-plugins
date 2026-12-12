@@ -79,6 +79,7 @@ func main() {
 	pluginIdentity(alice)
 	coreVersion(alice, bob, guest, anon)
 	runGate(alice, bob)
+	ciExchange(bob)
 	pluginMetrics()
 	breakGlass(alice, bob)
 	browserTelemetry(alice, bob, guest, anon) // before metrics: the dashboard reads what it counts
@@ -740,6 +741,142 @@ func runGate(alice, bob *user) {
 	}
 	if body := string(alice.get(page)); !strings.Contains(body, "Started in kigumi by user:default/alice") {
 		fail(alice, http.MethodGet, page, "the gate did not see the run started in kigumi")
+	}
+}
+
+// ciExchange plays a CI job acting as deploy-bot with no stored secret:
+// ciissuer (run.sh) signs the job's ID token, as GitHub Actions would, and
+// token-exchange.v1 swaps it for a token of the account when a rule of its
+// spec.federation accepts it. A token is exchanged once, and one the rule,
+// the issuer's own claims or its times refuse, or from an issuer kigumi
+// does not accept, gets nothing but invalid_grant.
+func ciExchange(bob *user) {
+	const exchange = "/api/_cap/token-exchange.v1/exchange"
+	const account = "serviceaccount:default/deploy-bot"
+	b, err := os.ReadFile("../data/ci-request-token")
+	if err != nil {
+		failed("ci exchange: no request token: " + err.Error())
+		return
+	}
+	requestToken := strings.TrimSpace(string(b))
+	// idToken asks ciissuer for a job's ID token, extra replacing claims.
+	idToken := func(extra string) string {
+		req, _ := http.NewRequest(http.MethodGet, "http://127.0.0.1:8093/token?audience="+url.QueryEscape(base)+extra, nil)
+		req.Header.Set("Authorization", "Bearer "+requestToken)
+		r, err := http.DefaultClient.Do(req)
+		if err != nil {
+			failed("ci exchange: ciissuer: " + err.Error())
+			return ""
+		}
+		defer r.Body.Close()
+		var out struct{ Value string }
+		if json.NewDecoder(r.Body).Decode(&out); r.StatusCode != http.StatusOK || out.Value == "" {
+			failed(fmt.Sprintf("ci exchange: ciissuer answered %d", r.StatusCode))
+		}
+		return out.Value
+	}
+	job := newUser("ci job")
+	jwt := idToken("")
+	var got struct {
+		Token          string               `json:"token"`
+		ExpiresIn      int                  `json:"expiresIn"`
+		Scopes         []string             `json:"scopes"`
+		ServiceAccount struct{ Sub string } `json:"serviceAccount"`
+	}
+	b = job.postJSON(exchange, map[string]any{"subjectToken": jwt, "serviceAccount": account})
+	if b == nil || json.Unmarshal(b, &got) != nil || !strings.HasPrefix(got.Token, "kgm_") {
+		fail(job, http.MethodPost, exchange, "no token for the job's ID token")
+		return
+	}
+	if got.ServiceAccount.Sub != account || got.ExpiresIn > 30*60 || got.ExpiresIn < 29*60 || strings.Join(got.Scopes, ",") != "catalog:read,workflows:write" {
+		fail(job, http.MethodPost, exchange, fmt.Sprintf("not the rule's token: %s %ds %v", got.ServiceAccount.Sub, got.ExpiresIn, got.Scopes))
+	}
+	ci := newUser("ci job's token")
+	ci.bearer = got.Token
+	var me struct {
+		User *struct{ Sub string } `json:"user"`
+	}
+	if ci.getJSON("/_kigumi/me", &me) && (me.User == nil || me.User.Sub != account) {
+		fail(ci, http.MethodGet, "/_kigumi/me", "the exchanged token does not act as deploy-bot")
+	}
+	ci.get("/api/_cap/catalog.v1/entities")
+	ci.get("/api/tokens/tokens", http.StatusForbidden) // its scopes leave out tokens
+
+	refused := func(why, jwt string, extra map[string]any) {
+		in := map[string]any{"subjectToken": jwt, "serviceAccount": account}
+		for k, v := range extra {
+			in[k] = v
+		}
+		if b := job.postJSON(exchange, in, http.StatusBadRequest); !strings.Contains(string(b), "invalid_grant") {
+			fail(job, http.MethodPost, exchange, why+": not invalid_grant: "+string(b))
+		}
+	}
+	refused("exchanged twice", jwt, nil)
+	refused("another repository", idToken("&repository_id=111"), nil)
+	refused("a repository named as the rule's, another one", idToken("&repository_id=111&repository=acme/payments"), nil)
+	refused("a branch the rule leaves out", idToken("&ref=refs/heads/feature"), nil)
+	refused("another organisation", idToken("&repository_owner_id=999"), nil)
+	refused("expired", idToken("&exp=-120&iat=-600&nbf=-600"), nil)
+	refused("an issuer not accepted", idToken("&iss=http://127.0.0.1:8094"), nil)
+	refused("an account that is not there", idToken(""), map[string]any{"serviceAccount": "serviceaccount:default/nobody"})
+	refused("an account with no rule for it", idToken(""), map[string]any{"serviceAccount": "serviceaccount:default/workflow-gate"})
+	// More than the rule allows is a plain bad request; the platform's token
+	// was good.
+	job.postJSON(exchange, map[string]any{"subjectToken": idToken(""), "serviceAccount": account, "scopes": []string{"*:write"}}, http.StatusBadRequest)
+
+	// The account's team sees which pipeline it was.
+	var list struct {
+		Items []struct {
+			Federated *struct {
+				Issuer string            `json:"issuer"`
+				Rule   string            `json:"rule"`
+				Claims map[string]string `json:"claims"`
+			} `json:"federated"`
+		} `json:"items"`
+	}
+	path := "/api/tokens/tokens?account=" + url.QueryEscape(account)
+	// The account's page: the tokens people made apart, CI jobs' summed up
+	// by trust rule.
+	var page struct {
+		Items      []struct{ Federated any } `json:"items"`
+		Federation *struct {
+			Rules []struct {
+				Rule    string `json:"rule"`
+				InForce int    `json:"inForce"`
+				Problem string `json:"problem"`
+			} `json:"rules"`
+		} `json:"federation"`
+	}
+	if bob.getJSON(path+"&origin=made", &page) {
+		for _, it := range page.Items {
+			if it.Federated != nil {
+				fail(bob, http.MethodGet, path+"&origin=made", "an exchanged token among the made ones")
+			}
+		}
+		if f := page.Federation; f == nil || len(f.Rules) != 1 || f.Rules[0].Rule != "payments-main" || f.Rules[0].InForce < 1 || f.Rules[0].Problem != "" {
+			fail(bob, http.MethodGet, path+"&origin=made", fmt.Sprintf("not payments-main's tokens in force: %+v", f))
+		}
+	}
+	if bob.getJSON(path, &list) {
+		found := false
+		for _, it := range list.Items {
+			if f := it.Federated; f != nil && f.Issuer == "demo-ci" && f.Rule == "payments-main" && f.Claims["repository"] == "acme/payments" {
+				found = true
+			}
+		}
+		if !found {
+			fail(bob, http.MethodGet, path, "no exchanged token of demo-ci's payments-main listed")
+		}
+	}
+	m := scrape()
+	for _, want := range []string{`result="ok"`, `result="replay"`, `result="no_rule"`, `result="issuer_claims"`, `result="invalid_token"`, `result="no_account"`} {
+		line := `auth_token_exchanges_total{issuer="demo-ci",plugin="auth-token",` + want + `} `
+		if !strings.Contains(m, "\n"+line) || strings.Contains(m, "\n"+line+"0\n") {
+			failed("metrics: no " + strings.TrimSpace(line) + " above 0")
+		}
+	}
+	if line := `auth_token_exchanges_total{issuer="unknown",plugin="auth-token",result="untrusted_issuer"} `; !strings.Contains(m, "\n"+line) {
+		failed("metrics: no " + strings.TrimSpace(line))
 	}
 }
 

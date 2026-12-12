@@ -84,6 +84,9 @@ type record struct {
 	// Client is the command-line tool the token was made for by signing it
 	// in, when it was.
 	Client *tool `json:"client,omitempty"`
+	// Federated is the platform token it was exchanged for
+	// (token-exchange.v1), when it was.
+	Federated *federated `json:"federated,omitempty"`
 	// Warned is the warning day (notify.expiryWarningDays) its owner was
 	// last told it stops within; 0 for none.
 	Warned int `json:"warned,omitempty"`
@@ -97,6 +100,17 @@ type tool struct {
 	Name string `json:"name,omitempty"`
 	Host string `json:"host"`
 	Flow string `json:"flow"`
+}
+
+// federated is the platform token a token was exchanged for: the issuer
+// (its name here and its iss), the token's subject, the account's trust
+// rule that accepted it and the claims that rule matched on.
+type federated struct {
+	Issuer string            `json:"issuer"`
+	Iss    string            `json:"iss"`
+	Sub    string            `json:"sub,omitempty"`
+	Rule   string            `json:"rule"`
+	Claims map[string]string `json:"claims,omitempty"`
 }
 
 // client is where a request came from, as core reports it.
@@ -152,6 +166,9 @@ type store struct {
 	// long an ended token is kept, from when it ended.
 	maxIdle time.Duration
 	history time.Duration
+	// fedHistory is history for exchanged tokens, which come by the
+	// hundred and matter for less long.
+	fedHistory time.Duration
 
 	mu     sync.Mutex
 	keys   []hmacKey // the current key, then previous ones
@@ -168,7 +185,7 @@ func openStore(dir string) (*store, error) {
 		return nil, err
 	}
 	s := &store{path: filepath.Join(dir, tokensFileName), now: time.Now, byID: map[string]*record{}, byHash: map[string]*record{},
-		history: defaultHistoryDays * day}
+		history: defaultHistoryDays * day, fedHistory: defaultFederationHistory * day}
 	b, err := os.ReadFile(s.path)
 	if errors.Is(err, os.ErrNotExist) {
 		return s, nil
@@ -251,6 +268,14 @@ func (s *store) setLimits(maxIdle, history time.Duration) {
 	s.maxIdle, s.history = maxIdle, history
 }
 
+// setFederatedHistory sets how long an exchanged token is kept after it
+// ended.
+func (s *store) setFederatedHistory(d time.Duration) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.fedHistory = d
+}
+
 // ended answers how r ended, when it has; the caller holds mu.
 func (s *store) ended(r *record) (ending, bool) { return r.end(s.now(), s.maxIdle) }
 
@@ -303,7 +328,9 @@ func (s *store) find(tok string) (record, bool) {
 }
 
 // create adds r for the token tok, hashed under the current key, unless
-// its owner has max tokens in force already. The owner's tokens in force
+// its owner has max tokens in force already: exchanged tokens
+// (token-exchange.v1) and others are counted apart, so a busy pipeline
+// does not stop its team making tokens. The owner's tokens in force
 // that replace selects (nil for none) end as replaced, by the owner, in the
 // same write, and do not count; create answers them as they were.
 func (s *store) create(r *record, tok string, max int, replace func(*record) bool) ([]record, error) {
@@ -317,7 +344,7 @@ func (s *store) create(r *record, tok string, max int, replace func(*record) boo
 	n := 0
 	var old []*record
 	for _, o := range s.byID {
-		if _, ended := o.end(now, s.maxIdle); o.Owner.Sub != r.Owner.Sub || ended {
+		if _, ended := o.end(now, s.maxIdle); o.Owner.Sub != r.Owner.Sub || ended || (o.Federated == nil) != (r.Federated == nil) {
 			continue
 		}
 		if replace != nil && replace(o) {
@@ -518,7 +545,7 @@ func (s *store) sweep() ([]record, error) {
 		switch {
 		case !ended:
 			continue
-		case now.Sub(e.At) > s.history:
+		case now.Sub(e.At) > s.history || r.Federated != nil && now.Sub(e.At) > s.fedHistory:
 			delete(s.byID, id)
 			delete(s.byHash, r.Hash)
 		case r.Ended.IsZero() && e.Reason == endUnused:

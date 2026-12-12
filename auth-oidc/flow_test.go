@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/health"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/oidc"
 )
 
 const (
@@ -468,7 +469,7 @@ func TestIDTokenRejected(t *testing.T) {
 
 func TestKeyRotation(t *testing.T) {
 	env := newTestEnv(t, nil)
-	env.s.idp.minRefetch = time.Minute
+	env.s.idp.keys.MinRefetch = time.Minute
 	if rec := env.signIn(nil, nil); rec.Code != 303 {
 		t.Fatalf("first: %d %s", rec.Code, rec.Body)
 	}
@@ -498,7 +499,7 @@ func TestKeyRotation(t *testing.T) {
 		t.Fatalf("no refetch after the limit: %d fetches", env.idp.hits())
 	}
 	// Keys go stale after jwksTTL and are fetched again.
-	env.advance(jwksTTL)
+	env.advance(oidc.KeysTTL)
 	if rec := env.signIn(nil, nil); rec.Code != 303 || env.idp.hits() != 4 {
 		t.Fatalf("stale keys: %d, %d fetches", rec.Code, env.idp.hits())
 	}

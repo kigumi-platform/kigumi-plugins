@@ -223,9 +223,10 @@ func (s *server) mount(ctx context.Context) (string, error) {
 }
 
 // notifyCreated tells a service account's team that someone made it a
-// token. One's own tokens need no telling.
+// token. One's own tokens need no telling, nor exchanged ones: a pipeline
+// makes them by the hundred, and its team set the trust rule.
 func (s *server) notifyCreated(cfg *config, rec record) {
-	if !cfg.Notify.Created || !isAccount(rec.Owner.Sub) {
+	if !cfg.Notify.Created || !isAccount(rec.Owner.Sub) || rec.Federated != nil {
 		return
 	}
 	by := rec.CreatedBy.Name
@@ -316,7 +317,9 @@ func (s *server) warnExpiring(ctx context.Context) {
 		return
 	}
 	now := s.now()
-	for _, rec := range s.store.list(func(r *record) bool { _, ended := s.store.ended(r); return !ended }) {
+	// Exchanged tokens last minutes or hours, and their pipeline asks for
+	// another: nobody needs telling they end.
+	for _, rec := range s.store.list(func(r *record) bool { _, ended := s.store.ended(r); return !ended && r.Federated == nil }) {
 		at, idle := s.store.stops(&rec)
 		left := at.Sub(now)
 		due := 0

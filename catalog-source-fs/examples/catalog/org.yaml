@@ -57,11 +57,24 @@ kind: ServiceAccount
 metadata:
   name: deploy-bot
   title: Deploy bot
-  description: Runs deploys from CI; the dev team makes and rotates its tokens.
+  description: Runs deploys from CI, with tokens its pipelines exchange their own for; the dev team says which may.
 spec:
   type: ci
   owner: dev
   memberOf: [dev]
+  # Which CI jobs may act as it, with no stored secret: kigumi auth exchange
+  # swaps a job's ID token for a token of this account when a rule accepts
+  # it. The issuer is the demo's ciissuer (examples/demo/run.sh), which
+  # kigumi.yml accepts.
+  federation:
+    - name: payments-main
+      issuer: http://127.0.0.1:8093
+      claims:
+        repository_id: "987654"     # acme/payments, by id: a rename or a deleted repository's name cannot take it
+        repository: acme/payments   # for reading
+        ref: [refs/heads/main, refs/tags/v*]
+      maxLifetimeMinutes: 30
+      scopes: ["catalog:read", "workflows:write"]
 ---
 apiVersion: kigumi/v1
 kind: ServiceAccount

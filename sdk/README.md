@@ -5,7 +5,7 @@ optional: the plugin protocol is plain HTTP, and every SDK only wraps it.
 
 | Directory | Module | Packages |
 |---|---|---|
-| [`go/`](go) | `kigumi.sadman.xyz/kigumi-plugins/sdk/go` | `authz`: ask `permission.v1` whether the user may do something, batched and fail-closed; no provider means permissions are off. `permissions`: the permissions the contracts declare, such as `workflow.run.start`, as constants tied to the contracts. `logs`: log the way core reads it. `tracing`: send the plugin's own spans, of the requests it serves, the calls it makes and its reconciles, to the collector core sends its spans to, in core's traces. `editurl`: edit link patterns for sources. `entitymatch`: the entity selector of `kigumi/spec/catalog` (selector.yml), as a type: match, check and read it from a query string. `entitytemplate`: field templates such as `{namespace}/{name}` or `{name|slug}`, filled in from an entity. `catalog`: list catalog.v1 entities and cache them, knowing whether the catalog had read every source, hear their changes at once (`Watcher`), and read one for a permission check about a person. `identity`: check the X-Kigumi-Identity token of a request made for a person. `serviceaccount`: the identity of the service account kigumi.yml binds to the plugin, to call capabilities as it when no user is asking. `celx`: the CEL functions kigumi's expressions share, `ref` and `tier`. `glob`: the patterns kigumi's selectors take, `*` for any run of characters. `picker`: write a `picker.v1` provider: the types of its answers, its limits, the reading of its requests and its error answers, tied to the contract. `workflowfields`: a Workflow's entity fields, read and resolved as workflow.v1 says, for workflow engines. `workflowruns`: what workflow engines share when they show and act on runs: workflow.v1's statuses and actions, the permission each action needs, the context of a permission check on a run, log pages, the runs' metrics, and workflow.v1's own event type, `RunChanged`, with its data. `notifychannel`: the deliveries' metrics every notify-channel.v1 channel serves alike. `events`: publish events through core's event hub without blocking the change, queued, batched and retried in order, and watch them with an `Informer` that lists then watches, relisting when its version is gone and resyncing. `controller`: reconcile by key, idempotently, from a rate-limited work queue that never hands one key to two workers and backs off a failing key. `route`: name the route pattern answering each request, for core's request metrics. `listener`: serve on the address core or the deployment gives, never one fixed in code. `health`: answer `/_kigumi/health` with Kubernetes-style conditions, ready when the ones that gate traffic are True. `metrics`: serve Prometheus metrics named after the plugin at `/_kigumi/metrics`, which core adds to its own, and tie them to the README |
+| [`go/`](go) | `kigumi.sadman.xyz/kigumi-plugins/sdk/go` | `authz`: ask `permission.v1` whether the user may do something, batched and fail-closed; no provider means permissions are off. `permissions`: the permissions the contracts declare, such as `workflow.run.start`, as constants tied to the contracts. `logs`: log the way core reads it. `tracing`: send the plugin's own spans, of the requests it serves, the calls it makes and its reconciles, to the collector core sends its spans to, in core's traces. `editurl`: edit link patterns for sources. `entitymatch`: the entity selector of `kigumi/spec/catalog` (selector.yml), as a type: match, check and read it from a query string. `entitytemplate`: field templates such as `{namespace}/{name}` or `{name|slug}`, filled in from an entity. `catalog`: list catalog.v1 entities and cache them, knowing whether the catalog had read every source, hear their changes at once (`Watcher`), and read one for a permission check about a person. `identity`: check the X-Kigumi-Identity token of a request made for a person. `serviceaccount`: the identity of the service account kigumi.yml binds to the plugin, to call capabilities as it when no user is asking. `celx`: the CEL functions kigumi's expressions share, `ref` and `tier`. `glob`: the patterns kigumi's selectors take, `*` for any run of characters. `oidc`: check OpenID Connect and JWT signatures: JWKS keys cached and refetched when an unknown key signs, RS/PS/ES only, and the endpoint rules (https, plain http only to this host); `oidctest` signs tokens for tests. `picker`: write a `picker.v1` provider: the types of its answers, its limits, the reading of its requests and its error answers, tied to the contract. `workflowfields`: a Workflow's entity fields, read and resolved as workflow.v1 says, for workflow engines. `workflowruns`: what workflow engines share when they show and act on runs: workflow.v1's statuses and actions, the permission each action needs, the context of a permission check on a run, log pages, the runs' metrics, and workflow.v1's own event type, `RunChanged`, with its data. `notifychannel`: the deliveries' metrics every notify-channel.v1 channel serves alike. `events`: publish events through core's event hub without blocking the change, queued, batched and retried in order, and watch them with an `Informer` that lists then watches, relisting when its version is gone and resyncing. `controller`: reconcile by key, idempotently, from a rate-limited work queue that never hands one key to two workers and backs off a failing key. `route`: name the route pattern answering each request, for core's request metrics. `listener`: serve on the address core or the deployment gives, never one fixed in code. `health`: answer `/_kigumi/health` with Kubernetes-style conditions, ready when the ones that gate traffic are True. `metrics`: serve Prometheus metrics named after the plugin at `/_kigumi/metrics`, which core adds to its own, and tie them to the README |
 
 The plugins in this repository use the Go SDK through a `replace` directive in
 their `go.mod`:
@@ -408,6 +408,26 @@ cannot bring CEL into a request's parameters.
 
 An extension's answer depends on the catalog's `Kigumi-Match` header, so make
 its ETag depend on it too.
+
+## `oidc`
+
+```go
+keys := &oidc.KeySet{Client: httpClient}
+j, err := oidc.ParseJWS(raw) // header, payload and signature
+if err == nil {
+	err = keys.Verify(ctx, jwksURI, j) // by the key j names, RS/PS/ES only, never HS* or none
+}
+```
+
+What auth-oidc checks sign-ins with and auth-token checks the CI tokens it
+exchanges with. `KeySet` keeps a JWKS for `KeysTTL` (an hour), fetches it
+again at once when a token names a key it lacks, at most every `MinRefetch`
+(so a flood of made-up key ids cannot make it hammer the issuer), and keeps
+the keys it had when a fetch fails. `CheckEndpoint` refuses an issuer's
+endpoint unless it is https, or http to this host. Checking the claims (issuer,
+audience, times) is the caller's: what they must be differs between a
+sign-in and an exchange. `oidctest` makes RSA and EC keys, their JWKS, and
+signed tokens, for tests of either.
 
 ## `glob`
 

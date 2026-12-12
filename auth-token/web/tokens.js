@@ -136,6 +136,8 @@ function expiry(it) {
   if (idle && !isNaN(idle) && idle.getTime() - Date.now() < 7 * DAY) {
     return el("span", { class: "k-badge k-tone-warning", title: "Unless it is used by " + dtf.format(idle) }, "Stops " + relative(idle) + " unless used");
   }
+  // An exchanged token lasts minutes by design: its end is no warning.
+  if (it.federated) return el("span", { class: "k-meta", title: dtf.format(d) }, "Expires " + relative(d).toLowerCase());
   const soon = d.getTime() - Date.now() < 7 * DAY;
   const t = soon ? el("span", { class: "k-badge k-tone-warning", title: dtf.format(d) }, "Expires " + relative(d)) : when(it.expires, { rel: true });
   if (!idle || isNaN(idle)) return t;
@@ -216,7 +218,10 @@ function nameCell(it, reload) {
   // The command-line tool it was made for, by signing it in.
   const tool = it.client?.host
     ? el("span", { class: "k-meta" }, "Signed in from the command line on " + String(it.client.host)) : null;
-  if (ALL || it.ended) return el("td", {}, el("div", { class: "name" }, name, badge), maker, tool);
+  // The platform token it was exchanged for, by a CI job: the claims its
+  // trust rule matched say which pipeline.
+  const fed = it.federated ? exchangedBy(it.federated) : null;
+  if (ALL || it.ended) return el("td", {}, el("div", { class: "name" }, name, badge), maker, tool, fed);
   const cell = el("td", {});
   const edit = el("button", { type: "button", class: "edit",
     "aria-label": it.name ? "Rename " + it.name : "Name this token",
@@ -225,7 +230,33 @@ function nameCell(it, reload) {
   cell.append(el("div", { class: "name" }, name, edit, badge));
   if (maker) cell.append(maker);
   if (tool) cell.append(tool);
+  if (fed) cell.append(fed);
   return cell;
+}
+
+// exchangedBy describes a token a CI job exchanged its platform's token
+// for: the issuer and what the rule matched, the platform's subject on
+// hover.
+function exchangedBy(f) {
+  const claims = Object.entries(f.claims || {}).map(([k, v]) => [String(k), String(v)]);
+  const title = ["Exchanged by " + String(f.issuer) + (f.rule ? ", rule " + String(f.rule) : ""),
+    ...claims.map(([k, v]) => k + ": " + v), f.sub ? "subject: " + String(f.sub) : ""].filter(Boolean).join("\n");
+  // The issuer stays whole; the pipeline may break after / and @, so a
+  // narrow column breaks there rather than inside a name.
+  const breakable = (text) => text.split(/(?<=[\/@])/).flatMap((t, i) => i ? [el("wbr"), t] : [t]);
+  return el("span", { class: "k-meta exchanged", title },
+    el("span", { class: "part" }, "via " + String(f.issuer)), el("span", { class: "part" }, ...breakable(pipeline(claims))));
+}
+
+// pipeline says which pipeline a token's claims name, briefly: repository
+// at branch or tag, as GitHub's and GitLab's tokens say them; else the
+// claims' values.
+function pipeline(claims) {
+  const c = Object.fromEntries(claims);
+  const repo = c.repository || c.project_path;
+  const ref = (c.ref || "").replace(/^refs\/(heads|tags)\//, "");
+  if (repo) return repo + (ref ? "@" + ref : "");
+  return claims.map(([, v]) => v).join(" · ");
 }
 
 // rename turns a row's name into a field: Enter or Save keeps it, Escape or
@@ -281,7 +312,7 @@ function render(items, reload, more = false) {
   const any = items.length > 0 || (more && body.rows.length > 0);
   table.hidden = !any;
   status.hidden = any;
-  status.textContent = any ? "" : ALL ? (FILTERED ? "No tokens match." : "No tokens.") : ACCOUNTS ? "This service account has no tokens." : "You have no API tokens.";
+  status.textContent = any ? "" : ALL ? (FILTERED ? "No tokens match." : "No tokens.") : ACCOUNTS ? "No one has made a token for this service account." : "You have no API tokens.";
   body[more ? "append" : "replaceChildren"](...items.map((it) => el("tr", { "data-id": it.id },
     ALL ? el("td", {}, el("div", { class: "who" },
       el("span", {}, String(it.owner?.name || it.owner?.sub || "")),
@@ -298,7 +329,7 @@ function render(items, reload, more = false) {
 
 // The admin list's filters, from the page's URL.
 const PARAMS = new URLSearchParams(location.search);
-const FILTERED = ["user", "q", "status", "kind"].some((k) => PARAMS.get(k));
+const FILTERED = ["user", "q", "status", "kind", "origin"].some((k) => PARAMS.get(k));
 
 // ACCOUNT is the service account whose tokens the page shows, once chosen.
 let ACCOUNT = "";
@@ -315,13 +346,19 @@ async function load(cursor) {
     else q.set("all", "true");
     if (PARAMS.get("q")) q.set("q", PARAMS.get("q"));
     if (!user && PARAMS.get("kind")) q.set("kind", PARAMS.get("kind"));
+    // People's tokens unless the filter asks for CI jobs' too, or only:
+    // a busy pipeline makes one each run.
+    const origin = PARAMS.get("origin") || "made";
+    if (origin !== "any") q.set("origin", origin);
     // Tokens in force unless the filter says ended, or any.
     const status = PARAMS.get("status") || "active";
     if (status !== "all") q.set("status", status);
     if (cursor) q.set("cursor", cursor);
     query = "?" + q;
   }
-  if (ACCOUNTS) query = forAccount();
+  // The account's own list is the tokens people made; CI jobs' come
+  // summed up by trust rule below it.
+  if (ACCOUNTS) query = forAccount() + "&origin=made";
   const r = await api("GET", query);
   const status = $("status");
   if (r.status === 401 && await signIn()) return null;
@@ -332,6 +369,7 @@ async function load(cursor) {
     return null;
   }
   render(r.body.items, () => load(), Boolean(cursor));
+  if (ACCOUNTS) renderCI(r.body.federation, () => load());
   if (ALL) {
     const more = $("more");
     more.hidden = typeof r.body.next !== "string";
@@ -600,6 +638,8 @@ function setupAll() {
   filter.elements.q.value = PARAMS.get("q") || "";
   filter.elements.status.value = PARAMS.get("status") || "";
   filter.elements.status.addEventListener("change", () => filter.requestSubmit());
+  filter.elements.origin.value = PARAMS.get("origin") || "";
+  filter.elements.origin.addEventListener("change", () => filter.requestSubmit());
   // Leave empty filters out of the URL.
   filter.addEventListener("formdata", (ev) => {
     for (const [k, v] of [...ev.formData]) if (!v) ev.formData.delete(k);
@@ -626,6 +666,93 @@ function setupAll() {
 }
 
 // ---- service accounts' tokens ----
+
+// renderCI shows the account's trust rules, with the tokens CI jobs hold
+// under each: how many, the latest job, and each one on request; a rule's
+// tokens, or all of them, are revoked at once, as when a pipeline is
+// compromised. Hidden when the site takes no CI tokens.
+function renderCI(fed, reload) {
+  const section = $("ci");
+  section.hidden = !fed;
+  if (!fed) return;
+  const rules = Array.isArray(fed.rules) ? fed.rules : [];
+  const status = $("ci-status"), table = $("ci-rules");
+  table.hidden = rules.length === 0;
+  status.textContent = rules.length === 0
+    ? (fed.rulesKnown ? "No CI job may act as this account: its spec.federation has no trust rules." : "The account's trust rules cannot be read now.")
+    : fed.inForce + " token" + (fed.inForce === 1 ? "" : "s") + " in force, of at most " + fed.maxInForce + " at once." + (fed.rulesKnown ? "" : " The rules cannot be read now: only those with tokens are listed.");
+  const all = $("ci-revoke");
+  all.hidden = !fed.inForce;
+  all.textContent = "Revoke all " + fed.inForce + " in force";
+  all.onclick = () => revokeCI(null, fed.inForce, reload);
+  table.querySelector("tbody").replaceChildren(...rules.flatMap((rule) => {
+    const row = el("tr", {},
+      el("td", {}, el("div", { class: "who" },
+        el("span", {}, String(rule.rule)),
+        el("span", { class: "k-meta" }, "by " + String(rule.issuer) + (rule.maxLifetimeMinutes ? ", " + rule.maxLifetimeMinutes + " min" : "")),
+        rule.problem ? el("span", { class: "k-meta problem" }, String(rule.problem)) : null,
+        rule.inCatalog === false && fed.rulesKnown ? el("span", { class: "k-meta problem" }, "No longer in the catalog: accepts no new jobs") : null)),
+      el("td", {}, el("div", { class: "claims" }, ...Object.entries(rule.claims || {}).map(([k, vs]) =>
+        el("code", {}, String(k) + " = " + (Array.isArray(vs) ? vs.map(String).join(" | ") : String(vs)))))),
+      el("td", {}, el("div", { class: "who" },
+        el("span", {}, rule.inForce + " in force"),
+        el("span", { class: "k-meta" }, rule.exchanged + " in the last " + fed.historyDays + (fed.historyDays === 1 ? " day" : " days")))),
+      el("td", {}, rule.last ? el("div", { class: "who" },
+        when(rule.last.at, { rel: true }),
+        el("span", { class: "k-meta", title: rule.last.sub ? "subject: " + String(rule.last.sub) : "" }, pipeline(Object.entries(rule.last.claims || {})))) : el("span", { class: "k-muted" }, "Never")),
+      el("td", { class: "k-actions" }));
+    const jobs = el("tr", { class: "jobs", hidden: "" }, el("td", { colspan: "5" }));
+    const actions = row.lastChild;
+    if (rule.exchanged) {
+      const toggle = el("button", { type: "button", class: "secondary", "aria-expanded": "false" }, "Tokens");
+      toggle.addEventListener("click", async () => {
+        const open = toggle.getAttribute("aria-expanded") !== "true";
+        toggle.setAttribute("aria-expanded", String(open));
+        jobs.hidden = !open;
+        if (open) await showJobs(rule.rule, jobs.firstChild, reload);
+      });
+      actions.append(toggle);
+    }
+    if (rule.inForce) {
+      actions.append(" ", el("button", { type: "button", class: "secondary", onclick: () => revokeCI(rule.rule, rule.inForce, reload) }, "Revoke"));
+    }
+    return [row, jobs];
+  }));
+}
+
+// showJobs lists the tokens CI jobs hold under rule, newest first.
+async function showJobs(rule, cell, reload) {
+  cell.replaceChildren(el("p", { class: "k-muted" }, "Loading…"));
+  const r = await api("GET", forAccount() + "&origin=exchanged&rule=" + encodeURIComponent(rule));
+  if (r.status !== 200 || !Array.isArray(r.body?.items)) {
+    cell.replaceChildren(el("p", { class: "k-muted" }, r.body?.error?.message ? String(r.body.error.message) : "The tokens are unavailable now."));
+    return;
+  }
+  cell.replaceChildren(el("table", { class: "k-middle" },
+    el("thead", {}, el("tr", {}, el("th", {}, "Job"), el("th", {}, "Token"), el("th", {}, "Created"), el("th", {}, "Expires"), el("th", {}, "Last used"), el("th", { class: "k-actions", "aria-label": "Actions" }))),
+    el("tbody", {}, ...r.body.items.map((it) => el("tr", { "data-id": it.id },
+      el("td", {}, it.federated ? exchangedBy(it.federated) : null),
+      el("td", {}, el("code", {}, String(it.hint) + "…")),
+      el("td", {}, when(it.created)),
+      el("td", {}, expiry(it)),
+      el("td", {}, lastUsed(it)),
+      el("td", { class: "k-actions" }, it.ended ? null : el("button", { type: "button", class: "secondary", onclick: () => revoke(it, reload) }, "Revoke")))))));
+}
+
+// revokeCI ends the tokens CI jobs hold for the account: rule's, or all.
+async function revokeCI(rule, count, reload) {
+  const what = count + " token" + (count === 1 ? "" : "s");
+  const ok = await shell.confirm({
+    title: rule ? "Revoke " + rule + "'s " + what + "?" : "Revoke all " + what + " CI jobs hold?",
+    message: (rule ? "Jobs running under this rule" : "Every job running as this account") + " lose access at once; new jobs still get tokens while the rule accepts them. To stop that, change the account's spec.federation in the catalog.",
+    confirm: "Revoke", tone: "danger",
+  });
+  if (!ok) return;
+  const r = await api("DELETE", "?user=" + encodeURIComponent(ACCOUNT) + "&origin=exchanged" + (rule ? "&rule=" + encodeURIComponent(rule) : ""));
+  if (r.status !== 200) { failed(r); return; }
+  shell.notify("Revoked " + r.body.revoked + " token" + (r.body.revoked === 1 ? "" : "s") + ".", "ok");
+  reload();
+}
 
 // chooseAccount lists the service accounts the user may act for and picks
 // the one in the URL, or the first; it answers false when there is none.

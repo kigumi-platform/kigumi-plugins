@@ -2,6 +2,7 @@ package main
 
 import (
 	"crypto/rand"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -27,6 +28,9 @@ const (
 	// maxSeenLogouts caps the logout token ids remembered against replay.
 	maxSeenLogouts = 10000
 )
+
+// b64 is the base64url encoding without padding, as JOSE and PKCE use.
+var b64 = base64.RawURLEncoding
 
 // randomToken returns n random bytes, base64url encoded.
 func randomToken(n int) string {

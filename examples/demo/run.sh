@@ -5,7 +5,8 @@
 # runs the workflows plugin shows), githttp (which serves the docs repository) and
 # mailsink (a stand-in mail server notify-email sends to), hooksink (a
 # stand-in webhook receiver notify-webhook sends to), tracesink (a stand-in
-# OpenTelemetry collector core sends its spans to),
+# OpenTelemetry collector core sends its spans to), ciissuer (a stand-in CI
+# platform whose job tokens auth-token exchanges),
 # and runs kigumi with examples/demo/kigumi.yml. Needs Go, git and curl, and
 # kigumi: KIGUMI, else built from ../kigumi next to this repository, else
 # on PATH. `make demo` in either repository runs it.
@@ -140,7 +141,7 @@ gitrepo git-catalog
 gitrepo git-docs
 git -C data/git-docs config uploadpack.allowFilter true # docs-source-git leaves big files out
 touch data/git-docs/.git/git-daemon-export-ok          # the one repository githttp serves
-(cd tools && go build -o ../data/bin/githttp ./githttp && go build -o ../data/bin/mailsink ./mailsink && go build -o ../data/bin/hooksink ./hooksink && go build -o ../data/bin/tracesink ./tracesink)
+(cd tools && go build -o ../data/bin/githttp ./githttp && go build -o ../data/bin/mailsink ./mailsink && go build -o ../data/bin/hooksink ./hooksink && go build -o ../data/bin/tracesink ./tracesink && go build -o ../data/bin/ciissuer ./ciissuer)
 CATALOG_GIT_URL="file://$(pwd)/data/git-catalog"
 export CATALOG_GIT_URL
 # warn logs plugins' answers that break their contracts; make smoke sets enforce.
@@ -154,7 +155,7 @@ export OTEL_BSP_SCHEDULE_DELAY="${OTEL_BSP_SCHEDULE_DELAY:-1000}"
 
 # Dex and kigumi run in the background so this shell can stop both: on exit,
 # Ctrl-C or SIGTERM it stops kigumi, waits for it, then stops Dex.
-dex_pid= dagu_pid= githttp_pid= mailsink_pid= hooksink_pid= tracesink_pid= kigumi_pid=
+dex_pid= dagu_pid= githttp_pid= mailsink_pid= hooksink_pid= tracesink_pid= ciissuer_pid= kigumi_pid=
 stop() {
 	trap - EXIT INT TERM
 	set +e # the processes may have exited already
@@ -165,6 +166,7 @@ stop() {
 	[ -n "$mailsink_pid" ] && kill "$mailsink_pid" 2>/dev/null && wait "$mailsink_pid" 2>/dev/null
 	[ -n "$hooksink_pid" ] && kill "$hooksink_pid" 2>/dev/null && wait "$hooksink_pid" 2>/dev/null
 	[ -n "$tracesink_pid" ] && kill "$tracesink_pid" 2>/dev/null && wait "$tracesink_pid" 2>/dev/null
+	[ -n "$ciissuer_pid" ] && kill "$ciissuer_pid" 2>/dev/null && wait "$ciissuer_pid" 2>/dev/null
 }
 trap stop EXIT
 trap 'exit 130' INT
@@ -215,6 +217,15 @@ hooksink_pid=$!
 # there. It forwards each export to make monitoring's collector, when it runs.
 data/bin/tracesink --listen 127.0.0.1:4318 --forward http://127.0.0.1:4320 >data/tracesink.log 2>&1 &
 tracesink_pid=$!
+
+# ciissuer: a stand-in CI platform's OpenID Connect issuer on
+# 127.0.0.1:8093, which auth-token accepts (federation.issuers): it signs a
+# job's ID token for whoever has the request token in data/ci-request-token,
+# as GitHub Actions does for a job, and kigumi auth exchange swaps it for a
+# token of deploy-bot, whose spec.federation trusts acme/payments' main.
+[ -s data/ci-request-token ] || (umask 077 && head -c 24 /dev/urandom | base64 | tr -d '/+=' > data/ci-request-token)
+data/bin/ciissuer --listen 127.0.0.1:8093 --request-token-file data/ci-request-token >data/ciissuer.log 2>&1 &
+ciissuer_pid=$!
 
 # Dagu, on 127.0.0.1:8090 with its own sign-in, admin / adminpass. Demo
 # only: Dagu reads the password from a file, as a real deployment would, and

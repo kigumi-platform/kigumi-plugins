@@ -22,6 +22,9 @@
   #created pre { margin: 0.5rem 0 0; }
   .who { display: grid; }
   .name { display: flex; gap: 0.25rem; align-items: center; }
+  .exchanged { display: block; }
+  .exchanged .part { white-space: nowrap; }
+  .exchanged .part + .part::before { content: " · "; }
   td > .k-meta { display: block; }
   .name .edit { display: inline-grid; place-items: center; padding: 0.3rem; min-height: 0;
     background: none; border: 0; color: var(--k-muted); cursor: pointer; border-radius: var(--k-radius); }
@@ -66,6 +69,14 @@
   .rename { display: flex; gap: 0.5rem; align-items: center; }
   .rename input { min-width: 10rem; flex: 1; }
   #account-bar select { flex: 0 1 22rem; }
+  #ci { margin-top: 2rem; }
+  #ci h2 { margin: 0; font-size: 1.15rem; }
+  #ci-rules .claims { display: grid; gap: 0.1rem; }
+  #ci-rules .claims code { font-size: 0.8rem; width: fit-content; }
+  #ci-rules .k-actions { white-space: nowrap; }
+  #ci-rules tr.jobs > td { padding: 0 0 0.75rem 1.5rem; }
+  #ci-rules tr.jobs table { width: 100%; }
+  #ci-rules .problem { color: var(--k-warning); }
 </style>
 </head>
 <body>
@@ -83,6 +94,11 @@
       <kigumi-picker name="user" data-kind="user"><input type="search" name="user" id="pick-user" placeholder="Filter by user: name, email or ref" aria-label="User" autocomplete="off"></kigumi-picker>
       <kigumi-picker name="serviceaccount" data-kind="serviceaccount" hidden><input type="search" name="user" id="pick-account" placeholder="Filter by service account: name or ref" aria-label="Service account" autocomplete="off" disabled></kigumi-picker>
       <input type="search" name="q" placeholder="Token name or kgm_…" aria-label="Token name or start" autocomplete="off" maxlength="64">
+      <select name="origin" aria-label="Made or exchanged">
+        <option value="">Made by people</option>
+        <option value="exchanged">Exchanged by CI jobs</option>
+        <option value="any">Made or exchanged</option>
+      </select>
       <select name="status" aria-label="Status">
         <option value="">In force</option>
         <option value="ended">Ended</option>
@@ -168,6 +184,20 @@
         <tbody></tbody>
       </table>
     </details>{{end}}
+  {{if .Accounts}}
+    <section id="ci" hidden aria-labelledby="ci-title">
+      <div class="k-title">
+        <h2 id="ci-title">CI jobs</h2>
+        <button type="button" class="danger" id="ci-revoke" hidden></button>
+      </div>
+      <p class="k-muted lede">Pipelines that act as this account with no stored secret: each job exchanges the token its platform signs for a token of the account that lasts minutes, when a trust rule in the account's <code>spec.federation</code> accepts it. The account's team changes the rules in the catalog.</p>
+      <p class="k-muted" id="ci-status"></p>
+      <table id="ci-rules" class="k-middle" hidden>
+        <thead><tr><th>Trust rule</th><th>Accepts</th><th>Tokens</th><th>Last exchange</th><th class="k-actions" aria-label="Actions"></th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </section>
+  {{end}}
   </main>
 </kigumi-shell>
 </body>

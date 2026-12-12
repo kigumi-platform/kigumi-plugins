@@ -124,8 +124,19 @@ You don't need it for the demo. kigumi shows runs and logs itself.
 | mailsink (stand-in mail server for notify-email) | SMTP on 127.0.0.1:1025 |
 | hooksink (stand-in webhook receiver for notify-webhook) | HTTP on 127.0.0.1:8092; logs to `data/hooksink.log` |
 | tracesink (stand-in OpenTelemetry collector for core's spans, logs and metrics) | OTLP/HTTP on 127.0.0.1:4318; a trace's spans at http://127.0.0.1:4318/spans?trace=<trace id>, which every log line names as `trace_id`. Forwards to `make monitoring`'s collector on 127.0.0.1:4320 while that runs |
+| ciissuer (stand-in CI platform's OpenID Connect issuer, as GitHub Actions') | http://127.0.0.1:8093; signs a job's ID token at `/token`, as below |
 
 Dex, Dagu, githttp and mailsink start and stop with the demo.
+
+A CI job acting as the `deploy-bot` service account, with no stored secret: ciissuer signs it an ID token as GitHub Actions would, kigumi checks it against `deploy-bot`'s trust rule (`spec.federation` in `catalog-source-fs/examples/catalog/org.yaml`: acme/payments' main branch and `v*` tags) and gives a token that lasts 30 minutes. It shows under API tokens, Service account tokens, as exchanged by demo-ci.
+
+```sh
+export ACTIONS_ID_TOKEN_REQUEST_URL=http://127.0.0.1:8093/token ACTIONS_ID_TOKEN_REQUEST_TOKEN=$(cat data/ci-request-token)
+export KIGUMI_API_TOKEN=$(kigumi auth exchange --server http://127.0.0.1:8080 --github-actions --audience http://127.0.0.1:8080 --service-account serviceaccount:default/deploy-bot)
+kigumi status --server http://127.0.0.1:8080   # who it acts as: serviceaccount:default/deploy-bot
+```
+
+Add `&repository_id=111` to the request URL, a repository other than acme/payments, and the exchange is refused, even with `&repository=acme/payments` too: the rule pins the repository by id, as the auth-token README advises, so a renamed or recreated repository cannot take it.
 
 ## Stop and reset
 

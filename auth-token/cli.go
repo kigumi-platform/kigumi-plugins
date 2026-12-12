@@ -578,7 +578,7 @@ func (s *server) handleLoginToken(w http.ResponseWriter, r *http.Request) {
 	}
 	rec := &record{Name: toolName(l.client), Scopes: l.scopes, Permissions: l.perms, Owner: l.approver, CreatedBy: l.approver,
 		Client: &tool{Kind: toolCLI, Name: l.client.Name, Host: l.client.Host, Flow: l.flow}}
-	tok, err := s.mint(r.Context(), cfg, rec, l.days, sameTool(l.approver.Sub, l.client.Host), "via", "cli-login", "flow", l.flow, "from", l.from.IP)
+	tok, err := s.mint(r.Context(), cfg, rec, time.Duration(l.days)*day, sameTool(l.approver.Sub, l.client.Host), "via", "cli-login", "flow", l.flow, "from", l.from.IP)
 	switch {
 	case errors.Is(err, errTooMany):
 		writeError(w, http.StatusBadRequest, "too_many_tokens", "you have "+strconv.Itoa(cfg.MaxPerUser)+" API tokens already; revoke one on your API tokens page, then sign in again")

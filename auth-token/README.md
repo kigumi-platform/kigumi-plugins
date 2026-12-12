@@ -16,6 +16,7 @@ API tokens for [kigumi](https://kigumi.sadman.xyz/kigumi). People make tokens on
 - **No tokens from tokens.** Only someone who signed in some other way can make or revoke tokens. A leaked token cannot make more tokens to outlast its own expiry.
 - **Command-line sign-in.** `kigumi auth login` gets a token by asking you to authorize it in your browser, where you are signed in already, so nobody copies tokens from a page. See [Signing in from the command line](#signing-in-from-the-command-line).
 - **Service accounts.** A pipeline gets a token of a service account, a `ServiceAccount` catalog entity its team owns, not of a person: it keeps working when people leave, and has what the account's groups may do. See [Service accounts](#service-accounts).
+- **No stored secrets in CI.** A CI job, such as a GitHub Actions workflow, exchanges the ID token its platform signs for a service account token that lasts an hour (`token-exchange.v1`), when you accept the platform and the account's team trusts that repository and branch. See [Exchanging CI tokens](#exchanging-ci-tokens).
 - **Administration.** People with the `auth-token.tokens.manage` permission see every user's tokens. They can revoke any token, or all of one person's tokens when that person leaves.
 - **Clear failures.** A request with an expired, revoked or mistyped token gets `401`, never guest access.
 
@@ -51,6 +52,11 @@ The plugin's pages are at `/tokens/` (your tokens) and `/tokens/all` (everyone's
 | `cliLogin` | see below | How command-line tools sign in (see [Signing in from the command line](#signing-in-from-the-command-line)) |
 | `cliLogin.maxLifetimeDays` | `maxLifetimeDays` | The longest a command-line tool's token may last, in days, at most `maxLifetimeDays`. A tool that asks for more gets `400` naming the limit; one that asks for nothing gets the shorter of `defaultLifetimeDays` and this |
 | `cliLogin.device` | `true` | Allow the device flow, for machines without a browser. `false` leaves only the browser flow: a device start gets `400`, and `/tokens/device` says it is turned off (see [Security](#security)) |
+| `federation` | see below | Which platforms' tokens CI jobs may exchange for service account tokens (see [Exchanging CI tokens](#exchanging-ci-tokens)) |
+| `federation.issuers` | `[]` | The issuers accepted, up to 16: each with `issuer`, as its tokens' `iss` says it; `audience`, what their `aud` must hold, such as this site's URL; optional `name` for metrics and lists; `jwksUrl` when it publishes no discovery document; `caFile`, a PEM file of the CAs its endpoints' certificates chain to, besides the system's, for an issuer behind a private CA (read when the config is applied); `claims` every token of it must have, such as `repository_owner: acme`; and `requireClaims` every trust rule must pin, such as `[repository]`. None, and nothing can be exchanged |
+| `federation.maxLifetimeMinutes` | `60` | The longest an exchanged token lasts, in minutes, up to 720. A rule or the job may ask for less |
+| `federation.maxInForce` | `100` | How many exchanged tokens one service account may have in force, up to 1000. Counted apart from `maxPerUser`, so busy pipelines never stop their team making tokens |
+| `federation.historyDays` | `7` | How many days an ended exchanged token stays listed, 1 to 366 |
 | `notify` | see below | What owners are told through a notifications plugin (see [Notifications](#notifications)) |
 | `notify.expiryWarningDays` | `[7, 1]` | Tell owners this many days before a token expires or stops for going unused, up to 5 days from 1 to 366. `[]` turns it off |
 | `notify.created` | `true` | Tell a service account's team when someone makes it a token |
@@ -187,6 +193,116 @@ A service account's catalog page has a **Tokens** card for its owning group's me
 
 Only one auth plugin may hand over service accounts (manifest `auth.serviceAccounts`); this one does.
 
+## Exchanging CI tokens
+
+A token pasted into a CI system's secrets lasts for weeks and works from anywhere it leaks to. A CI job can do without: its platform signs an ID token saying which repository, branch and environment it runs for, and the job exchanges it here for a service account token that lasts an hour (workload identity federation, as AWS, Google Cloud and Kubernetes offer it; the `token-exchange.v1` contract, after RFC 8693).
+
+Two parties decide, each in a reviewed change:
+
+1. **The operator accepts the platform**, in this plugin's config, locked to the organisation:
+
+   ```yaml
+   config:
+     federation:
+       issuers:
+         - issuer: https://token.actions.githubusercontent.com
+           name: github
+           audience: https://kigumi.example.com
+           claims: { repository_owner_id: "1234567" }   # every token must be acme's
+           requireClaims: [repository_id]                # every rule must name a repository
+   ```
+
+2. **The account's team trusts its pipeline**, in the account's catalog entity:
+
+   ```yaml
+   kind: ServiceAccount
+   metadata: { name: deploy-bot }
+   spec:
+     owner: dev
+     memberOf: [deployers]
+     federation:
+       - name: deploy-main
+         issuer: https://token.actions.githubusercontent.com
+         claims: { repository_id: "987654", ref: refs/heads/main, environment: production }
+         maxLifetimeMinutes: 15
+         permissions: [workflow.run.start, workflow.run.read]
+   ```
+
+   Claims are matched whole, `*` standing for any run of characters (`refs/heads/release-*`), and a list matches any of its values. Every claim must match, and the issuer's own claims too; a rule that does not pin the issuer's `requireClaims` with more than `*` accepts nothing, and is logged. The catalog shows a rule this plugin would not apply as written, such as one for an issuer it does not accept, as a problem on the account (`entity-validator.v1`), and `kigumi catalog validate --server` fails on it, so the team learns in review, not when a pipeline is refused.
+
+3. **The job exchanges its token.** With the kigumi CLI in GitHub Actions (the job needs `permissions: id-token: write`):
+
+   ```sh
+   export KIGUMI_API_TOKEN=$(kigumi auth exchange --github-actions --audience https://kigumi.example.com --service-account serviceaccount:default/deploy-bot)
+   ```
+
+   Or by hand: `POST /api/_cap/token-exchange.v1/exchange` with `{"subjectToken": "<the ID token>", "serviceAccount": "serviceaccount:default/deploy-bot"}`, no credential needed.
+
+### In production
+
+The issuer is the CI platform itself; nothing runs beside kigumi (the demo's `ciissuer` stands in for one, and never belongs in a deployment). kigumi needs to reach the issuer's discovery document and keys over HTTPS; behind a private CA, give its `caFile`.
+
+| Platform | `issuer` | The job's token |
+|---|---|---|
+| GitHub Actions | `https://token.actions.githubusercontent.com` | `permissions: id-token: write`; `kigumi auth exchange --github-actions --audience <url>` |
+| GitHub Enterprise Server | `https://<host>/_services/token` | the same |
+| GitLab, SaaS or self-managed | `https://gitlab.com`, or the instance's URL | `id_tokens: { KIGUMI_ID_TOKEN: { aud: <url> } }`; `--token-env KIGUMI_ID_TOKEN` |
+| CircleCI | `https://oidc.circleci.com/org/<organization id>` | `--token-env CIRCLE_OIDC_TOKEN_V2` (its audience is the organization id: set `audience` to it) |
+| Buildkite | `https://agent.buildkite.com` | `buildkite-agent oidc request-token --audience <url>` into a file; `--token-file` |
+| Bitbucket Pipelines | `https://api.bitbucket.org/2.0/workspaces/<workspace>/pipelines-config/identity/oidc` | `oidc: true` on the step; `--token-env BITBUCKET_STEP_OIDC_TOKEN` |
+| Kubernetes (Argo Workflows, Tekton, any pod) | the cluster's service account issuer (`kubectl get --raw /.well-known/openid-configuration`) | a projected service account token with `audience: <url>`; `--token-file` |
+
+Pin what cannot be taken over:
+
+- **Ids, not names.** A name is freed when an organisation, group or repository is renamed or deleted, and whoever registers it next gets its tokens. Lock the issuer to the organisation's id and make rules pin repositories by id: GitHub's `repository_owner_id` and `repository_id`, GitLab's `namespace_id` and `project_id`. The names (`repository`, `project_path`) are fine to add for reading, never alone.
+- **A protected path to production.** Branch and tag claims say what was pushed, not that anyone approved it. Pin a claim the platform only grants after a review: GitHub's `environment` (an environment with required reviewers and its own branch rules), GitLab's `ref_protected: "true"` with `environment`. A pull request's job then cannot get the production account's token.
+- **One audience, kigumi's.** Jobs ask their platform for a token for kigumi's URL, so a token meant for a cloud provider or Vault is refused here, and one meant for kigumi is refused there.
+- **Short and narrow.** `maxLifetimeMinutes` as long as the job, `scopes` and `permissions` to what it calls; one service account for each environment, so a rule never spans development and production.
+
+GitLab, self-managed behind the company CA:
+
+```yaml
+issuers:
+  - issuer: https://gitlab.acme.internal
+    name: gitlab
+    audience: https://kigumi.acme.internal
+    caFile: /etc/kigumi/ca/acme-root.pem
+    claims: { namespace_id: "42" }
+    requireClaims: [project_id]
+```
+
+```yaml
+federation:
+  - name: release
+    issuer: https://gitlab.acme.internal
+    claims: { project_id: "1337", ref_protected: "true", environment: production }
+```
+
+Kubernetes: the API server is the issuer. Let kigumi read its discovery document and keys without a credential, which the cluster grants with one binding (`kubectl create clusterrolebinding oidc-discovery --clusterrole=system:service-account-issuer-discovery --group=system:unauthenticated`), and give the cluster's CA (`caFile: /var/run/secrets/kubernetes.io/serviceaccount/ca.crt` when kigumi runs in it). Managed clusters (EKS, GKE, AKS) publish them on a public URL instead. A rule pins the pod's service account, its `sub`:
+
+```yaml
+federation:
+  - name: argo-deploy
+    issuer: https://kubernetes.default.svc.cluster.local
+    claims: { sub: "system:serviceaccount:ci:deployer" }
+```
+
+and the pod mounts a token for kigumi:
+
+```yaml
+volumes:
+  - name: kigumi-token
+    projected:
+      sources:
+        - serviceAccountToken: { audience: https://kigumi.acme.internal, path: token, expirationSeconds: 600 }
+```
+
+What the plugin checks: the token is signed with a key the issuer publishes (`RS*`, `PS*` or `ES*`; never a shared secret), names the configured audience, has not expired, ends within a day and was not issued in the future (a minute's leeway), carries the issuer's claims, and was not exchanged before (by its `jti`). Then the account must exist and one of its rules accept it. The token it gives lasts the shortest of `federation.maxLifetimeMinutes`, the rule's `maxLifetimeMinutes` and what the job asks for, with the rule's `scopes` and `permissions` (the job may ask for fewer) checked as any token's against what the account holds.
+
+A refused job is told only `400 invalid_grant`, so nobody probes the rules; why is in the log line `token exchange refused` (`result`, `detail`, `issuer`, `account`, `subject`) and the `auth_token_exchanges_total` metric. A fault here or at the issuer is `503`: the issuer's keys are cached for an hour and kept while it is down, so only an issuer never reached refuses.
+
+An exchanged token is an ordinary token of the account, revocable and refused once the account is gone, but kept apart from the tokens people make, since a busy pipeline makes one each run. The account's page lists the tokens people made, and under **CI jobs** its trust rules as the catalog has them: what each accepts, the problem when it accepts nothing as written, its tokens in force and kept, and the latest job (repository and branch or tag); each rule's tokens on request, with the claims they came from. When a pipeline is compromised, **Revoke** ends one rule's tokens in force, or **Revoke all** every CI token of the account (`DELETE /tokens?user=<account>&origin=exchanged[&rule=<rule>]`); to stop new ones, change the rule in the catalog. The page of every user's tokens shows people's tokens unless its filter asks for CI jobs' (`origin=exchanged`) or both, and the leaked-token finder finds either. A rule removed from the catalog still shows while its tokens are kept (`federation.historyDays`). An exchanged token is not told to the team (`notify.created`) and gets no expiry warnings, being one of hundreds. Remembering exchanged tokens is in memory: after a restart, a platform token already exchanged could be exchanged again until it expires, minutes for the platforms this is for.
+
 ## Notifications
 
 With a notifications plugin installed (one that provides `notify.v1`), the plugin tells people about their tokens. A person's tokens are told to them; a service account's to the team that owns it, through the hub's routing (inbox, email, webhook). What you do to your own tokens tells you nothing.
@@ -263,6 +379,7 @@ The plugin serves its metrics to core (`telemetry.metrics` in its manifest), whi
 | `auth_token_tokens_created_total` | counter | `owner` (`user`, `service_account`) | Tokens made, by command-line sign-in too |
 | `auth_token_tokens_ended_total` | counter | `reason` (`revoked`, `leaked`, `unused`, `removed`, `replaced`, `signed-out`) | Tokens ended by something that happened; one that expires is not counted, and shows as one fewer in force |
 | `auth_token_tokens_active` | gauge | `owner` | Tokens in force now, kept up as they are made and ended and at each sweep of unused and expired ones |
+| `auth_token_exchanges_total` | counter | `issuer` (`federation.issuers` name, `unknown` for a token of none), `result` (`ok`, `invalid_token`, `untrusted_issuer`, `issuer_claims`, `replay`, `no_rule`, `no_account`, `too_many`, `unavailable`, `bad_request`) | Token exchanges by CI jobs (see [Exchanging CI tokens](#exchanging-ci-tokens)); alert on a rise of `replay` or `issuer_claims`, which a job never causes by mistake |
 
 ## Security
 

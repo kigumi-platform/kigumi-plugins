@@ -25,6 +25,7 @@ import (
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/health"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/logs"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/metrics"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/oidc"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/route"
 	openapiroute "kigumi.sadman.xyz/kigumi-plugins/sdk/go/route/openapi"
 
@@ -140,7 +141,7 @@ func parseConfig(raw []byte, baseURL string) (*config, error) {
 	if in.Issuer == nil || *in.Issuer == "" {
 		return nil, errors.New("invalid config: issuer is required")
 	}
-	if err := checkEndpoint(*in.Issuer); err != nil {
+	if err := oidc.CheckEndpoint(*in.Issuer); err != nil {
 		return nil, fmt.Errorf("invalid issuer: %w", err)
 	}
 	if u, _ := url.Parse(*in.Issuer); u.RawQuery != "" {

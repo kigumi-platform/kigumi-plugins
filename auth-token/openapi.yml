@@ -66,6 +66,19 @@ paths:
           required: false
           description: With all, only people's tokens (user) or service accounts' (serviceaccount).
           schema: { type: string, enum: [user, serviceaccount] }
+        - name: origin
+          in: query
+          required: false
+          description: >
+            Only tokens made by someone (made: in the web UI, by the CLI's
+            login or the plugin's command) or exchanged by CI jobs for their
+            platform's token (exchanged, token-exchange.v1). Without it, both.
+          schema: { type: string, enum: [made, exchanged] }
+        - name: rule
+          in: query
+          required: false
+          description: With origin=exchanged, only tokens exchanged under this trust rule of the account (its name, or rule N when it has none).
+          schema: { type: string, maxLength: 64 }
         - name: q
           in: query
           required: false
@@ -104,6 +117,46 @@ paths:
                       defaultLifetimeDays: { type: integer }
                       maxPerUser: { type: integer }
                   account: { $ref: "#/components/schemas/Account" }
+                  federation:
+                    type: object
+                    description: >
+                      With account, when this site accepts CI issuers or the
+                      account has exchanged tokens: its trust rules, as its
+                      spec.federation has them, with the tokens exchanged under
+                      each. A rule no longer in the catalog shows while its
+                      tokens are kept.
+                    required: [rules, rulesKnown, inForce, maxInForce, historyDays]
+                    properties:
+                      rules:
+                        type: array
+                        items:
+                          type: object
+                          required: [rule, issuer, inCatalog, inForce, exchanged]
+                          properties:
+                            rule: { type: string, description: "The rule's name, or rule N when it has none." }
+                            issuer: { type: string, description: "The issuer's name in this site's federation.issuers, or its URL when it is not accepted." }
+                            inCatalog: { type: boolean, description: "The rule is in the account's spec.federation; false for one removed whose tokens are kept." }
+                            problem: { type: string, description: "Why the rule accepts nothing as written, such as an issuer not accepted here." }
+                            claims:
+                              type: object
+                              description: The claim patterns the rule matches, each claim's values any of which matches.
+                              additionalProperties: { type: array, items: { type: string } }
+                            maxLifetimeMinutes: { type: integer }
+                            scopes: { type: array, items: { type: string } }
+                            inForce: { type: integer, description: Its tokens in force. }
+                            exchanged: { type: integer, description: "Its tokens kept, in force or ended (federation.historyDays)." }
+                            last:
+                              type: object
+                              description: The latest exchange under it.
+                              required: [at]
+                              properties:
+                                at: { type: string, format: date-time }
+                                claims: { type: object, additionalProperties: { type: string } }
+                                sub: { type: string }
+                      rulesKnown: { type: boolean, description: "The catalog could be read: rules with no tokens are listed, and inCatalog is true. Otherwise only rules with tokens are." }
+                      inForce: { type: integer }
+                      maxInForce: { type: integer, description: "federation.maxInForce: exchanges are refused while the account holds this many." }
+                      historyDays: { type: integer, description: "federation.historyDays: how long an ended exchanged token stays listed." }
                   activeUntil:
                     type: string
                     format: date-time
@@ -201,12 +254,27 @@ paths:
       description: >
         Revokes every token in force of `user`: the caller's own, a service
         account's their group owns, or anyone's with the plugin's `.tokens.manage`
-        permission, as when someone leaves. They stay listed as ended, revoked by the caller.
+        permission, as when someone leaves. With origin and rule, only those: such as
+        every token CI jobs hold for an account, or one pipeline's, when a
+        pipeline is compromised. They stay listed as ended, revoked by the caller.
       parameters:
         - name: user
           in: query
           required: true
           schema: { type: string, examples: ["user:default/alice"] }
+        - name: origin
+          in: query
+          required: false
+          description: >
+            Only revoke tokens made by someone (made: in the web UI, by the CLI's
+            login or the plugin's command) or exchanged by CI jobs for their
+            platform's token (exchanged, token-exchange.v1). Without it, both.
+          schema: { type: string, enum: [made, exchanged] }
+        - name: rule
+          in: query
+          required: false
+          description: With origin=exchanged, only revoke tokens exchanged under this trust rule of the account (its name, or rule N when it has none).
+          schema: { type: string, maxLength: 64 }
       responses:
         "200":
           description: How many were revoked.
@@ -804,6 +872,24 @@ components:
             name: { type: string, examples: [kigumi] }
             host: { type: string, examples: [laptop-7] }
             flow: { type: string, enum: [loopback, device] }
+        federated:
+          type: object
+          description: >
+            The platform token it was exchanged for, when a CI job or other
+            machine exchanged one (token-exchange.v1): which issuer, the
+            token's subject, the account's trust rule that accepted it and
+            the claims that rule matched on, such as the repository and
+            branch.
+          required: [issuer, iss, rule]
+          properties:
+            issuer: { type: string, description: "The issuer's name, as federation.issuers names it.", examples: [github] }
+            iss: { type: string, examples: ["https://token.actions.githubusercontent.com"] }
+            sub: { type: string, examples: ["repo:acme/payments:ref:refs/heads/main"] }
+            rule: { type: string, description: "The trust rule's name, or its place (rule 2) when it has none.", examples: [deploy-main] }
+            claims:
+              type: object
+              additionalProperties: { type: string }
+              examples: [{ repository: acme/payments, ref: refs/heads/main }]
         owner:
           type: object
           description: In lists of other users' tokens, and of a service account's.

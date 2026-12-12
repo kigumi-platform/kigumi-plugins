@@ -183,10 +183,16 @@ func (s *server) listAccountTokens(w http.ResponseWriter, r *http.Request, c cal
 	if err := s.store.refresh(owner{Sub: a.Sub, Name: a.Name}); err != nil {
 		slog.ErrorContext(r.Context(), "cannot save tokens", "err", err)
 	}
-	recs := s.store.list(func(r *record) bool { return r.Owner.Sub == a.Sub })
-	items := make([]item, len(recs))
-	for i, rec := range recs {
-		items[i] = s.item(rec, true)
+	origin, ok := readOrigin(w, r.URL.Query())
+	if !ok {
+		return
+	}
+	all := s.store.list(func(r *record) bool { return r.Owner.Sub == a.Sub })
+	items := []item{}
+	for _, rec := range all {
+		if origin.match(&rec) {
+			items = append(items, s.item(rec, true))
+		}
 	}
 	create, err := s.canCreateFor(r, c)
 	if err != nil {
@@ -197,13 +203,17 @@ func (s *server) listAccountTokens(w http.ResponseWriter, r *http.Request, c cal
 	if err != nil {
 		slog.WarnContext(r.Context(), "permission check failed", "err", err)
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
+	out := map[string]any{
 		"items":   items,
 		"account": accountItem{Sub: a.Sub, Name: a.Name, Owner: a.Owner},
 		"manage":  manage,
 		"create":  create,
 		"limits":  map[string]int{"maxLifetimeDays": cfg.MaxLifetimeDays, "defaultLifetimeDays": cfg.DefaultLifetimeDays, "maxPerUser": cfg.MaxPerUser},
-	})
+	}
+	if fed := s.federationSummary(r.Context(), cfg, a.Sub, all); fed != nil {
+		out["federation"] = fed
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 // accountItem is an account a user may act for.

@@ -82,6 +82,15 @@ plugins:
   - name: auth-token             # personal API tokens, made under API tokens in the user menu; no sign-in page
     run: ../../auth-token/bin/auth-token
     trustRoot: true
+    config:
+      federation:                # CI jobs exchange their platform's token for a service account's (kigumi auth exchange)
+        issuers:
+          - name: demo-ci        # ciissuer (run.sh), a stand-in for GitHub Actions; http only because it is this host
+            issuer: http://127.0.0.1:8093
+            audience: http://127.0.0.1:8080
+            claims: {repository_owner_id: "1234567"}   # acme's jobs only, whatever a rule says: by id, which a rename cannot take
+            requireClaims: [repository_id]             # every rule names its repositories, by id
+        maxLifetimeMinutes: 60
 
   - name: notifications          # the notifications hub: plugins send, each person's inbox in the user menu
     run: ../../notifications/bin/notifications

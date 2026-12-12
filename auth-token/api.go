@@ -39,6 +39,7 @@ type item struct {
 	Owner       *itemOwner `json:"owner,omitempty"`     // in lists of other users' tokens
 	CreatedBy   *itemOwner `json:"createdBy,omitempty"` // who made it, when known
 	Client      *tool      `json:"client,omitempty"`    // the command-line tool it was made for, by signing it in
+	Federated   *federated `json:"federated,omitempty"` // the platform token it was exchanged for
 }
 
 // itemEnd is how a token ended: when, why (one of endReasons) and, when a
@@ -61,7 +62,7 @@ type itemOwner struct {
 
 func (s *server) item(r record, withOwner bool) item {
 	it := item{ID: r.ID, Name: r.Name, Hint: r.Hint, Created: r.Created, Expires: r.Expires,
-		Scopes: orEmpty(r.Scopes), Permissions: orEmpty(r.Permissions), Client: r.Client}
+		Scopes: orEmpty(r.Scopes), Permissions: orEmpty(r.Permissions), Client: r.Client, Federated: r.Federated}
 	idle := s.maxIdle()
 	if e, ended := r.end(s.now(), idle); ended {
 		it.Ended = &itemEnd{At: e.At, Reason: e.Reason, By: e.By}
@@ -413,7 +414,7 @@ func (s *server) createToken(w http.ResponseWriter, r *http.Request, c caller, c
 		return
 	}
 	rec := &record{Name: name, Scopes: scopes, Permissions: perms, Owner: tokOwner, CreatedBy: ownerOf(c.id)}
-	tok, err := s.mint(r.Context(), cfg, rec, days, nil)
+	tok, err := s.mint(r.Context(), cfg, rec, time.Duration(days)*day, nil)
 	switch {
 	case errors.Is(err, errTooMany):
 		writeError(w, http.StatusConflict, "too_many_tokens", what+" "+strconv.Itoa(cfg.MaxPerUser)+" tokens already; revoke one first")
@@ -426,13 +427,14 @@ func (s *server) createToken(w http.ResponseWriter, r *http.Request, c caller, c
 	writeJSON(w, http.StatusCreated, map[string]any{"token": tok, "item": s.item(*rec, false)})
 }
 
-// mint makes the token rec describes, lasting days, and answers it: the
+// mint makes the token rec describes, lasting lasts, and answers it: the
 // token is kept only as its hash, and rec gets its id, hint and dates. The
 // owner's tokens in force that replace selects (nil for none) end as
-// replaced in the same write, and do not count against maxPerUser. Tokens
-// made on the pages and by signing a command-line tool in both come here,
-// so both are logged and told alike; audit adds to the log line.
-func (s *server) mint(ctx context.Context, cfg *config, rec *record, days int, replace func(*record) bool, audit ...any) (string, error) {
+// replaced in the same write, and do not count against maxPerUser (an
+// exchanged token, against federation.maxInForce). Tokens made on the
+// pages, by signing a command-line tool in and by exchange all come here,
+// so all are logged and told alike; audit adds to the log line.
+func (s *server) mint(ctx context.Context, cfg *config, rec *record, lasts time.Duration, replace func(*record) bool, audit ...any) (string, error) {
 	tok, err := newToken()
 	if err != nil {
 		return "", err
@@ -441,8 +443,12 @@ func (s *server) mint(ctx context.Context, cfg *config, rec *record, days int, r
 		return "", err
 	}
 	now := s.now().UTC().Truncate(time.Second)
-	rec.Hint, rec.Created, rec.Expires = tok[:hintLen], now, now.Add(time.Duration(days)*day)
-	replaced, err := s.store.create(rec, tok, cfg.MaxPerUser, replace)
+	rec.Hint, rec.Created, rec.Expires = tok[:hintLen], now, now.Add(lasts)
+	max := cfg.MaxPerUser
+	if rec.Federated != nil {
+		max = cfg.Federation.MaxInForce
+	}
+	replaced, err := s.store.create(rec, tok, max, replace)
 	if err != nil {
 		return "", err
 	}
@@ -555,6 +561,10 @@ func (s *server) revokeUser(w http.ResponseWriter, r *http.Request, c caller) {
 		writeError(w, http.StatusBadRequest, "bad_request", "name the user: ?user=<ref>")
 		return
 	}
+	origin, ok := readOrigin(w, r.URL.Query())
+	if !ok {
+		return
+	}
 	switch may, err := s.mayHandle(r, c, user); {
 	case err != nil:
 		writeError(w, http.StatusServiceUnavailable, "permission_unavailable", "cannot check your permissions now; try again shortly")
@@ -563,14 +573,14 @@ func (s *server) revokeUser(w http.ResponseWriter, r *http.Request, c caller) {
 		writeError(w, http.StatusForbidden, "forbidden", "you may revoke only your own tokens and your groups' service accounts'")
 		return
 	}
-	gone, err := s.store.endTokens(func(r *record) bool { return r.Owner.Sub == user }, endRevoked, c.id.Sub)
+	gone, err := s.store.endTokens(func(r *record) bool { return r.Owner.Sub == user && origin.match(r) }, endRevoked, c.id.Sub)
 	if err != nil {
 		slog.ErrorContext(r.Context(), "cannot save tokens", "err", err)
 		writeError(w, http.StatusInternalServerError, "internal", "cannot revoke the tokens")
 		return
 	}
 	for _, rec := range gone {
-		slog.InfoContext(r.Context(), "API token revoked", "audit", true, "token", rec.ID, "name", rec.Name, "owner", rec.Owner.Sub, "by", c.id.Sub)
+		slog.InfoContext(r.Context(), "API token revoked", "audit", true, "token", rec.ID, "name", rec.Name, "owner", rec.Owner.Sub, "by", c.id.Sub, "exchanged", rec.Federated != nil)
 	}
 	s.notifyEnded(s.config(), gone, endRevoked, c.id.Sub, c.id.Name)
 	writeJSON(w, http.StatusOK, map[string]int{"revoked": len(gone)})

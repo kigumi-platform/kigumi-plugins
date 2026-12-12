@@ -1,7 +1,8 @@
 // Pins Dex, the demo's OpenID Connect provider, as a Go tool, and holds
 // githttp, which serves the demo's docs repository over HTTP, and mailsink,
 // the mail server notify-email sends to, hooksink, the webhook receiver,
-// tracesink, the stand-in OpenTelemetry collector, and jpholidays, which writes
+// tracesink, the stand-in OpenTelemetry collector, ciissuer, the stand-in CI
+// platform's OpenID Connect issuer, and jpholidays, which writes
 // the demo's public holidays. Not a plugin:
 // there is no Makefile here, so the root Makefile skips it. run.sh builds Dex
 // with `CGO_ENABLED=0 go build github.com/dexidp/dex/cmd/dex` and githttp with

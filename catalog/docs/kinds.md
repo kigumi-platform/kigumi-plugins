@@ -371,6 +371,7 @@ A non-human identity, such as a CI pipeline or a bot, that a team owns. It is ne
 | `type` | text | What it is, by convention, not from a fixed set. Such as `ci`, `bot`, `integration`. |
 | `owner` | ref (`group`) | The team responsible for it, whose members manage its tokens. Required. |
 | `memberOf` | list of refs (`group`) | The groups it is in, whose access it gets. Its owner is not one unless listed. |
+| `federation` | list of mappings | Which machines may act as it without a stored secret: tokens their own platform signed, such as a GitHub Actions job's ID token, that the provider of token-exchange.v1 exchanges for a short-lived token of this account. Each rule names an issuer the provider accepts and the claims a token must have, all of them; a token any rule accepts may be exchanged. Claims are matched whole, a `*` standing for any run of characters, and a list matches any of its values. Keep them narrow, to one repository and branch or environment: whoever can get the platform to sign a matching token acts as the account. The provider may require some claims in every rule and pins others for every token of an issuer. |
 <!-- /fields -->
 
 `owner` is required and is a team, never a person, so the account outlives whoever set it up. Its owner is not one of its groups unless `memberOf` lists it: give it the access the job needs, not the whole team's.

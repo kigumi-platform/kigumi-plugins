@@ -63,6 +63,7 @@ type config struct {
 	PreviousKeyFiles    []string
 	Notify              notifyConfig
 	CLILogin            cliLoginConfig
+	Federation          federationConfig
 }
 
 // cliLoginConfig is how command-line tools may sign in (cli-login.v1).
@@ -84,8 +85,9 @@ type notifyConfig struct {
 type server struct {
 	health health.Conditions // its answer to GET /_kigumi/health
 	// metrics and auths: see metrics.go.
-	metrics *metrics.Registry
-	auths   *prometheus.CounterVec
+	metrics   *metrics.Registry
+	auths     *prometheus.CounterVec
+	exchanges *prometheus.CounterVec
 
 	name     string // the configured plugin name
 	dataDir  string
@@ -97,7 +99,9 @@ type server struct {
 	client   *http.Client
 	now      func() time.Time
 	mux      *http.ServeMux
-	logins   *logins // command-line sign-ins waiting for their person
+	logins   *logins  // command-line sign-ins waiting for their person
+	issuers  *issuers // the keys of the issuers token exchange accepts
+	replays  replays  // subject tokens exchanged, against replay
 
 	// sending counts notifications on their way, so tests can wait.
 	sending sync.WaitGroup
@@ -130,6 +134,8 @@ func newServer(name, token, dataDir, core string) (*server, error) {
 		sleep:    time.Sleep,
 	}
 	s.logins = newLogins(func() time.Time { return s.now() })
+	// Issuers are other services: allow them longer than core.
+	s.issuers = &issuers{client: &http.Client{Timeout: 10 * time.Second, Transport: logs.Transport(nil)}, now: func() time.Time { return s.now() }}
 	s.mux = http.NewServeMux()
 	s.mux.HandleFunc("GET /_kigumi/manifest", s.handleManifest)
 	s.mux.HandleFunc("GET /_kigumi/health", s.handleHealth)
@@ -141,6 +147,9 @@ func newServer(name, token, dataDir, core string) (*server, error) {
 	s.mux.HandleFunc("POST /_kigumi/cap/cli-login.v1/start", s.handleLoginStart)
 	s.mux.HandleFunc("POST /_kigumi/cap/cli-login.v1/token", s.handleLoginToken)
 	s.mux.HandleFunc("POST /_kigumi/cap/cli-login.v1/logout", s.handleLogout)
+	s.mux.HandleFunc("POST "+exchangePath, s.handleExchange)
+	s.mux.HandleFunc("GET /_kigumi/cap/entity-validator.v1/kinds", handleValidatedKinds)
+	s.mux.HandleFunc("POST /_kigumi/cap/entity-validator.v1/validate", s.handleValidate)
 	s.mux.HandleFunc("/", s.serveUI)
 	return s, nil
 }
@@ -198,6 +207,7 @@ func parseConfig(raw []byte) (*config, error) {
 			Device          *bool `json:"device"`
 			MaxLifetimeDays *int  `json:"maxLifetimeDays"`
 		} `json:"cliLogin"`
+		Federation json.RawMessage `json:"federation"`
 	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
@@ -229,6 +239,11 @@ func parseConfig(raw []byte) (*config, error) {
 	if err := c.Notify.check(); err != nil {
 		return nil, err
 	}
+	fed, err := parseFederation(in.Federation)
+	if err != nil {
+		return nil, err
+	}
+	c.Federation = fed
 	if in.MaxIdleDays != nil {
 		c.MaxIdleDays = *in.MaxIdleDays
 	}
@@ -302,6 +317,12 @@ func (s *server) applyConfig(raw []byte) error {
 	}
 	s.store.setKeys(keys)
 	s.store.setLimits(time.Duration(c.MaxIdleDays)*day, time.Duration(c.HistoryDays)*day)
+	s.store.setFederatedHistory(time.Duration(c.Federation.HistoryDays) * day)
+	for _, is := range c.Federation.Issuers {
+		for _, r := range exchangeResults {
+			s.exchanges.WithLabelValues(is.Name, r)
+		}
+	}
 	s.mu.Lock()
 	s.cfg = c
 	s.mu.Unlock()
@@ -355,9 +376,9 @@ func (s *server) manifest() map[string]any {
 		"telemetry":   map[string]any{"metrics": map[string]any{"prefix": metrics.Prefix(defaultPluginName)}},
 		"name":        s.name,
 		"version":     pluginVersion,
-		"description": "API tokens: tools call kigumi's API as the user who made the token, or pipelines as a service account, with what it may do",
+		"description": "API tokens: tools call kigumi's API as the user who made the token, or pipelines as a service account, with what it may do; CI jobs exchange their platform's token for one",
 		"title":       "API tokens",
-		"provides":    []string{"auth.v1", "catalog-entity-ui.v1", "cli-login.v1"},
+		"provides":    []string{"auth.v1", "catalog-entity-ui.v1", "cli-login.v1", "token-exchange.v1", "entity-validator.v1"},
 		"public":      []string{accountCardModule}, // the catalog card, loaded by sandboxed frames
 		"optional":    []string{"permission.v1", "catalog.v1", "notify.v1"},
 		// What it may make the provider do when it calls for a person; core
@@ -413,6 +434,36 @@ func (s *server) manifest() map[string]any {
 							"description": "Allow the device flow, which signs in a machine without a browser with a code entered on another device; false leaves only the browser (loopback) flow"},
 						"maxLifetimeDays": map[string]any{"type": "integer", "minimum": 1, "maximum": maxLifetimeLimit,
 							"description": "The longest a command-line tool's token may last, in days; at most maxLifetimeDays, and maxLifetimeDays when unset"},
+					}},
+				"federation": map[string]any{"type": "object", "additionalProperties": false,
+					"description": "Workload identity federation (token-exchange.v1): the issuers whose tokens CI jobs and other machines may exchange for a short-lived token of a service account, which a ServiceAccount's spec.federation rules must also accept",
+					"properties": map[string]any{
+						"issuers": map[string]any{"type": "array", "maxItems": maxFederationIssuers, "default": []any{},
+							"description": "The issuers accepted; none, and nothing can be exchanged",
+							"items": map[string]any{"type": "object", "additionalProperties": false, "required": []string{"issuer", "audience"},
+								"properties": map[string]any{
+									"issuer": map[string]any{"type": "string",
+										"description": "The issuer as its tokens' iss says it, exactly, such as https://token.actions.githubusercontent.com; https, or http on a loopback host"},
+									"audience": map[string]any{"type": "string",
+										"description": "What its tokens' aud must hold, such as this site's URL; CI jobs ask their platform for a token for it"},
+									"name": map[string]any{"type": "string", "pattern": issuerLabelRE.String(),
+										"description": "Its name in metrics, logs and token lists; from the issuer's host when unset, such as token-actions-githubusercontent-com"},
+									"jwksUrl": map[string]any{"type": "string",
+										"description": "Where its keys are published; from its OpenID discovery document when unset"},
+									"caFile": map[string]any{"type": "string",
+										"description": "A PEM file of the CAs its discovery and keys endpoints' certificates may chain to, besides the system's: for an issuer behind a private CA, such as self-managed GitLab or a Kubernetes cluster. Read when the config is applied"},
+									"claims": map[string]any{"type": "object",
+										"additionalProperties": map[string]any{"oneOf": []any{map[string]any{"type": "string"}, map[string]any{"type": "array", "items": map[string]any{"type": "string"}}}},
+										"description":          "Claims every token of the issuer must have, whatever the account's rule says, as patterns (* for any run) or lists of them: lock it to your organisation, such as repository_owner: acme"},
+									"requireClaims": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "default": []string{},
+										"description": "Claims every trust rule for the issuer must pin with a pattern other than * alone, such as [repository]; a rule that does not accepts nothing"},
+								}}},
+						"maxLifetimeMinutes": map[string]any{"type": "integer", "minimum": 1, "maximum": maxFederationLifetime, "default": defaultFederationLifetime,
+							"description": "The longest an exchanged token lasts, in minutes; a rule or the request may ask for less"},
+						"maxInForce": map[string]any{"type": "integer", "minimum": 1, "maximum": maxFederationInForce, "default": defaultFederationInForce,
+							"description": "How many exchanged tokens one service account may have in force; counted apart from maxPerUser"},
+						"historyDays": map[string]any{"type": "integer", "minimum": 1, "maximum": maxLifetimeLimit, "default": defaultFederationHistory,
+							"description": "How many days an ended exchanged token stays listed before it is deleted"},
 					}},
 				"notify": map[string]any{"type": "object", "additionalProperties": false,
 					"description": "What owners are told through a notifications plugin (notify.v1); a token reported leaked is always told",

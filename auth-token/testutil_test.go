@@ -31,7 +31,7 @@ const (
 // contracts checks every response the tests get against the plugin
 // protocol, the auth.v1 contract and the plugin's own API document.
 var contracts = plugintest.New(testToken).
-	Provides("auth.v1", "catalog-entity-ui.v1", "cli-login.v1").
+	Provides("auth.v1", "catalog-entity-ui.v1", "cli-login.v1", "token-exchange.v1", "entity-validator.v1").
 	API(defaultMount, openapiDoc, "/openapi.yml").
 	Config("README.md")
 
@@ -52,7 +52,9 @@ type fakeCore struct {
 	down   bool
 	active map[string]time.Time // users core knows active, and when
 	// accounts are the service accounts in the catalog; nil is no catalog.
+	// rules are their spec.federation, by sub.
 	accounts map[string]account
+	rules    map[string][]map[string]any
 	sign     func(w who) string // signs an identity for the plugin
 	// notes are the notifications sent through notify.v1; noNotify is
 	// nobody providing it.
@@ -178,6 +180,23 @@ func newFakeCore(t *testing.T, pub ed25519.PublicKey) *fakeCore {
 			}
 			json.NewEncoder(w).Encode(map[string]any{"results": res})
 		default:
+			if rest, ok := strings.CutPrefix(r.URL.Path, catalogEntities+"/serviceaccount/"); ok && r.Method == http.MethodGet {
+				sub := accountPrefix + rest
+				a, found := f.accounts[sub]
+				switch {
+				case f.down:
+					w.WriteHeader(http.StatusServiceUnavailable)
+				case r.Header.Get(identity.Header) != "":
+					w.WriteHeader(http.StatusBadRequest) // the plugin reads accounts as itself
+				case !found:
+					w.WriteHeader(http.StatusNotFound)
+				default:
+					_, name, _ := strings.Cut(rest, "/")
+					json.NewEncoder(w).Encode(map[string]any{"apiVersion": "kigumi/v1", "kind": "ServiceAccount",
+						"metadata": map[string]string{"namespace": "default", "name": name}, "spec": map[string]any{"owner": a.Owner, "federation": f.rules[sub]}})
+				}
+				return
+			}
 			http.NotFound(w, r)
 		}
 	}))

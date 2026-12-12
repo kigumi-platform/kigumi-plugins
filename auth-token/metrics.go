@@ -47,6 +47,8 @@ func (s *server) initMetrics() {
 	for _, r := range []string{authSuccess, authEnded, authUnknown, authNone} {
 		s.auths.WithLabelValues(r)
 	}
+	s.exchanges = s.metrics.Counter("exchanges_total",
+		"Token exchanges (token-exchange.v1), by issuer, as federation.issuers names it (unknown for a token of none), and result: ok, invalid_token, untrusted_issuer, issuer_claims, replay, no_rule, no_account, too_many, unavailable or bad_request.", "issuer", "result")
 	m := &storeMetrics{
 		created: s.metrics.Counter("tokens_created_total", "Tokens made, by owner: user or service_account.", "owner"),
 		ended:   s.metrics.Counter("tokens_ended_total", "Tokens ended by something that happened, by reason: revoked, leaked, unused, removed, replaced or signed-out; expiring is not counted.", "reason"),

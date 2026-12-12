@@ -23,6 +23,7 @@ type listPage struct {
 	limit  int
 	status string // "", active or ended
 	kind   string // "", user or serviceaccount: whose tokens
+	origin originFilter
 	q      string // lower-case text the name contains, or the token starts with
 	after  *cursor
 	now    time.Time
@@ -57,6 +58,10 @@ func readPage(w http.ResponseWriter, q url.Values, now time.Time, idle time.Dura
 	if p.kind != "" && p.kind != "user" && p.kind != "serviceaccount" {
 		return bad("kind is user or serviceaccount")
 	}
+	var ok bool
+	if p.origin, ok = readOrigin(w, q); !ok {
+		return listPage{}, false
+	}
 	if len(p.q) > maxQueryLen {
 		return bad("q has at most " + strconv.Itoa(maxQueryLen) + " characters")
 	}
@@ -79,6 +84,9 @@ func (p listPage) match(r *record) bool {
 		return false
 	}
 	if p.kind != "" && !strings.HasPrefix(r.Owner.Sub, p.kind+":") {
+		return false
+	}
+	if !p.origin.match(r) {
 		return false
 	}
 	if p.q == "" {
@@ -114,4 +122,47 @@ func after(r record, c cursor) bool {
 		return r.Created.Before(c.Created)
 	}
 	return r.ID > c.ID
+}
+
+// Origins of a token, as the origin filter takes them: made by someone
+// (in the web UI, by the CLI's login or the plugin's own command) or
+// exchanged by a CI job for its platform's token (token-exchange.v1).
+const (
+	originMade      = "made"
+	originExchanged = "exchanged"
+)
+
+// originFilter keeps tokens of one origin, and with exchanged, of one
+// trust rule; the zero filter keeps every token, as before there were
+// exchanged ones.
+type originFilter struct {
+	origin string // "", made or exchanged
+	rule   string // with exchanged: the trust rule's label
+}
+
+// readOrigin reads origin and rule from q, or writes why it cannot.
+func readOrigin(w http.ResponseWriter, q url.Values) (originFilter, bool) {
+	f := originFilter{origin: q.Get("origin"), rule: q.Get("rule")}
+	switch {
+	case f.origin != "" && f.origin != originMade && f.origin != originExchanged:
+		writeError(w, http.StatusBadRequest, "bad_request", "origin is made or exchanged")
+		return f, false
+	case f.rule != "" && f.origin != originExchanged:
+		writeError(w, http.StatusBadRequest, "bad_request", "rule is only with origin=exchanged")
+		return f, false
+	case len(f.rule) > maxNameLen:
+		writeError(w, http.StatusBadRequest, "bad_request", "rule has at most "+strconv.Itoa(maxNameLen)+" characters")
+		return f, false
+	}
+	return f, true
+}
+
+func (f originFilter) match(r *record) bool {
+	switch f.origin {
+	case originMade:
+		return r.Federated == nil
+	case originExchanged:
+		return r.Federated != nil && (f.rule == "" || r.Federated.Rule == f.rule)
+	}
+	return true
 }
