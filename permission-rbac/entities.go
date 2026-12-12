@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -63,7 +65,10 @@ func (s *server) resolveEntities(ctx context.Context, checks []Check) error {
 		wg     sync.WaitGroup
 		slots  = make(chan struct{}, entityReads)
 	)
-	for ref := range want {
+	// The reads write want, so the refs are taken from it first: ranging
+	// over a map while goroutines assign to it is a race.
+	refs := slices.Collect(maps.Keys(want))
+	for _, ref := range refs {
 		wg.Add(1)
 		slots <- struct{}{}
 		go func() {
