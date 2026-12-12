@@ -74,6 +74,7 @@ type StatusReporter struct {
 	want    map[string][]Condition // ref -> the conditions set; none: clear
 	sent    map[string][]Condition // ref -> what the catalog has
 	dirty   map[string]bool        // refs to send
+	flying  string                 // the ref being sent, whose sent is not known yet
 	pending []string               // the dirty refs, oldest first
 	wake    chan struct{}
 }
@@ -156,7 +157,9 @@ func (r *StatusReporter) change(ref string, fn func([]Condition) []Condition) {
 	}
 	sent, known := r.sent[ref]
 	same := known && slices.Equal(sent, cur) || !known && len(cur) == 0
-	if same || r.dirty[ref] {
+	// While ref is sent, sent is what the catalog had before: send again
+	// after, or a change back to it would be lost.
+	if same && r.flying != ref || r.dirty[ref] {
 		r.mu.Unlock()
 		return // nothing to send, or sent with what it is then
 	}
@@ -218,6 +221,9 @@ func (r *StatusReporter) Run(ctx context.Context) {
 			continue
 		}
 		retry, err := r.send(ctx, ref, conds)
+		r.mu.Lock()
+		r.flying = ""
+		r.mu.Unlock()
 		switch {
 		case ctx.Err() != nil:
 			return
@@ -248,6 +254,7 @@ func (r *StatusReporter) take() (string, []Condition, bool) {
 	ref := r.pending[0]
 	r.pending = r.pending[1:]
 	delete(r.dirty, ref)
+	r.flying = ref
 	return ref, slices.Clone(r.want[ref]), true
 }
 

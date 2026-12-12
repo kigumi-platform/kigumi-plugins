@@ -154,3 +154,46 @@ func TestStatusReporterMerges(t *testing.T) {
 		t.Fatalf("%+v", got)
 	}
 }
+
+// A change back to what the catalog had, made while another is sent, is
+// sent after it: the catalog ends with the latest.
+func TestStatusReporterChangeBackInFlight(t *testing.T) {
+	var mu sync.Mutex
+	var last []Condition
+	arrived, release := make(chan struct{}, 4), make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var in struct{ Conditions []Condition }
+		json.NewDecoder(r.Body).Decode(&in)
+		mu.Lock()
+		last = in.Conditions
+		mu.Unlock()
+		arrived <- struct{}{}
+		if in.Conditions[0].Reason == "B" {
+			<-release // hold B in flight
+		}
+		w.WriteHeader(204)
+	}))
+	t.Cleanup(srv.Close)
+	r := NewStatusReporter(srv.URL, "tok", WithStatusResend(0))
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go r.Run(ctx)
+	a := Condition{Type: "Ready", Status: "True", Reason: "A"}
+	b := Condition{Type: "Ready", Status: "False", Reason: "B"}
+	r.Report("component:default/x", a)
+	<-arrived
+	r.Report("component:default/x", b)
+	<-arrived
+	r.Report("component:default/x", a) // back to what the catalog had, while B is sent
+	close(release)
+	select {
+	case <-arrived:
+	case <-time.After(5 * time.Second):
+		t.Fatal("A was not sent again")
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(last) != 1 || last[0] != a {
+		t.Errorf("catalog has %+v, want A", last)
+	}
+}

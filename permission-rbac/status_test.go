@@ -96,14 +96,17 @@ func TestReadyStatus(t *testing.T) {
 		t.Errorf("good: %+v", c)
 	}
 
-	// Fixed, and one no longer read: in force, and forgotten.
+	// Fixed, and two no longer read: in force, and forgotten. Four
+	// reports: good and bad, and gone and worse cleared, in any order.
 	f.set(roleEnt("ns", "good"), roleEnt("ns", "bad"))
 	l.Reload(context.Background())
-	got = sc.after(t, 9)
+	got = sc.after(t, 10)
 	if got[good].Reason != "InForce" || got[bad].Reason != "InForce" {
 		t.Errorf("%+v", got)
 	}
-	if _, ok := got[gone]; ok {
-		t.Errorf("gone still reported: %+v", got[gone])
+	for _, ref := range []string{gone, worse} {
+		if _, ok := got[ref]; ok {
+			t.Errorf("%s still reported: %+v", ref, got[ref])
+		}
 	}
 }
