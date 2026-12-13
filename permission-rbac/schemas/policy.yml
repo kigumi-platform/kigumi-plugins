@@ -1,6 +1,6 @@
 $schema: https://json-schema.org/draft/2020-12/schema
-x-kind: Policy
-x-api-version: rbac.kigumi/v1
+x-kigumi-kind: Policy
+x-kigumi-api-version: rbac.kigumi/v1
 x-kigumi-icon: shield
 title: Policy spec
 description: >

@@ -58,11 +58,11 @@ func styleKinds(t *testing.T, srcs ...string) *catalogspec.KindSet {
 // clashes are told.
 func TestKindStylesGroups(t *testing.T) {
 	kinds := styleKinds(t,
-		"x-kind: Role\nx-api-version: rbac.kigumi/v1\nx-kigumi-icon: key",
-		"x-kind: Policy\nx-api-version: rbac.kigumi/v1\nx-kigumi-icon: shield",
-		"x-kind: Rule\nx-api-version: validation.kigumi/v1\nx-kigumi-icon: check",
-		"x-kind: Hook\nx-api-version: notify.kigumi/v1",
-		"x-kind: Pipe\nx-api-version: notify.kigumi/v1")
+		"x-kigumi-kind: Role\nx-kigumi-api-version: rbac.kigumi/v1\nx-kigumi-icon: key",
+		"x-kigumi-kind: Policy\nx-kigumi-api-version: rbac.kigumi/v1\nx-kigumi-icon: shield",
+		"x-kigumi-kind: Rule\nx-kigumi-api-version: validation.kigumi/v1\nx-kigumi-icon: check",
+		"x-kigumi-kind: Hook\nx-kigumi-api-version: notify.kigumi/v1",
+		"x-kigumi-kind: Pipe\nx-kigumi-api-version: notify.kigumi/v1")
 	ks, err := newKindStyles(kinds, nil)
 	if err != nil {
 		t.Fatal(err)

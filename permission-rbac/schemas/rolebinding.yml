@@ -1,6 +1,6 @@
 $schema: https://json-schema.org/draft/2020-12/schema
-x-kind: RoleBinding
-x-api-version: rbac.kigumi/v1
+x-kigumi-kind: RoleBinding
+x-kigumi-api-version: rbac.kigumi/v1
 x-kigumi-icon: link
 title: RoleBinding spec
 description: >
@@ -27,11 +27,11 @@ properties:
     type: array
     minItems: 1
     items: { $ref: "#/$defs/subject" }
-    x-default-kind: group
-    x-allowed-kinds: [group, user, serviceaccount]
-    x-ref-literals: ["*"]
-    x-relation: grantsTo
-    x-inverse-relation: grantedBy
+    x-kigumi-default-kind: group
+    x-kigumi-allowed-kinds: [group, user, serviceaccount]
+    x-kigumi-ref-literals: ["*"]
+    x-kigumi-relation: grantsTo
+    x-kigumi-inverse-relation: grantedBy
   plugins:
     description: >
       Plugins it grants the role to, by their name in kigumi.yml, such as

@@ -17,8 +17,8 @@ import (
 )
 
 // ruleSchema is a configuration kind's, as catalog-defaults' DefaultRule.
-const ruleSchema = `x-kind: DefaultRule
-x-api-version: defaults.kigumi/v1
+const ruleSchema = `x-kigumi-kind: DefaultRule
+x-kigumi-api-version: defaults.kigumi/v1
 type: object
 `
 
@@ -979,15 +979,15 @@ func TestGuardedFields(t *testing.T) {
 
 	// An extra kind's: the fields its schema gives an ownership or
 	// membership relation, a list item's field as its whole list.
-	k, err := catalogspec.ParseKind([]byte(`x-kind: Pipeline
-x-api-version: pipes.acme.com/v1
+	k, err := catalogspec.ParseKind([]byte(`x-kigumi-kind: Pipeline
+x-kigumi-api-version: pipes.acme.com/v1
 type: object
 properties:
   stewards:
     $ref: "https://kigumi.sadman.xyz/schemas/catalog/entity.yml#/$defs/refs"
-    x-default-kind: group
-    x-relation: ownedBy
-    x-inverse-relation: ownerOf
+    x-kigumi-default-kind: group
+    x-kigumi-relation: ownedBy
+    x-kigumi-inverse-relation: ownerOf
   stages:
     type: array
     items:
@@ -995,32 +995,32 @@ properties:
       properties:
         crew:
           $ref: "https://kigumi.sadman.xyz/schemas/catalog/entity.yml#/$defs/ref"
-          x-default-kind: group
-          x-relation: hasMember
-          x-inverse-relation: memberOf
+          x-kigumi-default-kind: group
+          x-kigumi-relation: hasMember
+          x-kigumi-inverse-relation: memberOf
   feeds:
     $ref: "https://kigumi.sadman.xyz/schemas/catalog/entity.yml#/$defs/refs"
-    x-default-kind: component
-    x-relation: dependsOn
-    x-inverse-relation: dependencyOf
+    x-kigumi-default-kind: component
+    x-kigumi-relation: dependsOn
+    x-kigumi-inverse-relation: dependencyOf
   keeps:
     $ref: "https://kigumi.sadman.xyz/schemas/catalog/entity.yml#/$defs/refs"
-    x-default-kind: component
-    x-relation: keeperOf
-    x-inverse-relation: ownedBy
+    x-kigumi-default-kind: component
+    x-kigumi-relation: keeperOf
+    x-kigumi-inverse-relation: ownedBy
   enrols:
     $ref: "https://kigumi.sadman.xyz/schemas/catalog/entity.yml#/$defs/refs"
-    x-default-kind: user
-    x-relation: hasMember
-    x-inverse-relation: enrolledBy
+    x-kigumi-default-kind: user
+    x-kigumi-relation: hasMember
+    x-kigumi-inverse-relation: enrolledBy
   admin:
     type: object
     properties:
       by:
         $ref: "https://kigumi.sadman.xyz/schemas/catalog/entity.yml#/$defs/ref"
-        x-default-kind: group
-        x-relation: ownedBy
-        x-inverse-relation: ownerOf
+        x-kigumi-default-kind: group
+        x-kigumi-relation: ownedBy
+        x-kigumi-inverse-relation: ownerOf
 `))
 	if err != nil {
 		t.Fatal(err)

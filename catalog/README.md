@@ -131,8 +131,8 @@ See [Entity pages](docs/entity-pages.md) for layouts, tones and building extensi
 Each built-in kind has its own colour and icon, in the list, on entity pages and in the relations graph, picked so no two are mistaken in the light theme or the dark. A kind of another group, such as permission-rbac's `Policy`, shows the icon its schema names, one of kigumi's:
 
 ```yaml
-x-kind: Policy
-x-api-version: rbac.kigumi/v1
+x-kigumi-kind: Policy
+x-kigumi-api-version: rbac.kigumi/v1
 x-kigumi-icon: shield
 ```
 

@@ -1,6 +1,6 @@
 $schema: https://json-schema.org/draft/2020-12/schema
-x-kind: Role
-x-api-version: rbac.kigumi/v1
+x-kigumi-kind: Role
+x-kigumi-api-version: rbac.kigumi/v1
 x-kigumi-icon: key
 title: Role spec
 description: >

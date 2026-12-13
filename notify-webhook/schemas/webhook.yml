@@ -1,6 +1,6 @@
 $schema: https://json-schema.org/draft/2020-12/schema
-x-kind: Webhook
-x-api-version: notify.kigumi/v1
+x-kigumi-kind: Webhook
+x-kigumi-api-version: notify.kigumi/v1
 x-kigumi-icon: webhook
 title: Webhook spec
 description: >
@@ -21,19 +21,19 @@ properties:
     description: The group whose endpoint it is, such as `dev` or `group:default/dev`.
     type: string
     minLength: 1
-    x-default-kind: group
-    x-allowed-kinds: [group]
-    x-relation: ownedBy
-    x-inverse-relation: ownerOf
+    x-kigumi-default-kind: group
+    x-kigumi-allowed-kinds: [group]
+    x-kigumi-relation: ownedBy
+    x-kigumi-inverse-relation: ownerOf
   sharedWith:
     description: Other groups whose policies may route here as well.
     type: array
     minItems: 1
     items: { type: string, minLength: 1 }
-    x-default-kind: group
-    x-allowed-kinds: [group]
-    x-relation: sharedWith
-    x-inverse-relation: usesWebhook
+    x-kigumi-default-kind: group
+    x-kigumi-allowed-kinds: [group]
+    x-kigumi-relation: sharedWith
+    x-kigumi-inverse-relation: usesWebhook
   url:
     description: >
       Where it posts: https, or http only to an endpoint on kigumi's host.

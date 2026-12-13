@@ -17,7 +17,7 @@ func TestPolicySchema(t *testing.T) {
 		t.Fatal(err)
 	}
 	var s struct {
-		Kind       string `yaml:"x-kind"`
+		Kind       string `yaml:"x-kigumi-kind"`
 		Properties struct {
 			Routes struct {
 				MaxItems int `yaml:"maxItems"`
@@ -118,8 +118,8 @@ func TestPolicySchema(t *testing.T) {
 		"routes[].activeDuring": props("properties", "routes", "items", "properties", "activeDuring"),
 		"routes[].mutedDuring":  props("properties", "routes", "items", "properties", "mutedDuring"),
 	} {
-		if f["minItems"] != 1 || f["maxItems"] != maxSchedules || f["x-default-kind"] != scheduleKind ||
-			f["x-relation"] != "usesSchedule" || f["x-inverse-relation"] != "scheduleOf" || !strings.HasSuffix(f["$ref"].(string), "entity.yml#/$defs/refs") {
+		if f["minItems"] != 1 || f["maxItems"] != maxSchedules || f["x-kigumi-default-kind"] != scheduleKind ||
+			f["x-kigumi-relation"] != "usesSchedule" || f["x-kigumi-inverse-relation"] != "scheduleOf" || !strings.HasSuffix(f["$ref"].(string), "entity.yml#/$defs/refs") {
 			t.Errorf("%s: %v", name, f)
 		}
 	}

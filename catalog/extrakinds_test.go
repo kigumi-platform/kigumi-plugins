@@ -11,21 +11,21 @@ import (
 	catalogspec "kigumi.sadman.xyz/kigumi/spec/catalog"
 )
 
-const queueSchema = `x-kind: Queue
-x-api-version: queues.acme.com/v1
+const queueSchema = `x-kigumi-kind: Queue
+x-kigumi-api-version: queues.acme.com/v1
 type: object
 properties:
   owner:
     $ref: "https://kigumi.sadman.xyz/schemas/catalog/entity.yml#/$defs/ref"
-    x-default-kind: group
-    x-allowed-kinds: [group, user]
-    x-relation: ownedBy
-    x-inverse-relation: ownerOf
+    x-kigumi-default-kind: group
+    x-kigumi-allowed-kinds: [group, user]
+    x-kigumi-relation: ownedBy
+    x-kigumi-inverse-relation: ownerOf
   feeds:
     $ref: "https://kigumi.sadman.xyz/schemas/catalog/entity.yml#/$defs/refs"
-    x-default-kind: queue
-    x-relation: feeds
-    x-inverse-relation: fedBy
+    x-kigumi-default-kind: queue
+    x-kigumi-relation: feeds
+    x-kigumi-inverse-relation: fedBy
   size: { type: integer }
   consumers:
     type: array
@@ -34,9 +34,9 @@ properties:
       properties:
         by:
           $ref: "https://kigumi.sadman.xyz/schemas/catalog/entity.yml#/$defs/ref"
-          x-default-kind: group
-          x-relation: consumedBy
-          x-inverse-relation: consumes
+          x-kigumi-default-kind: group
+          x-kigumi-relation: consumedBy
+          x-kigumi-inverse-relation: consumes
 `
 
 const queueCatalog = `apiVersion: kigumi/v1
@@ -176,13 +176,13 @@ func TestExtraKindSchemasConfig(t *testing.T) {
 	dir := t.TempDir()
 	writeFile(t, dir, "queue.yml", queueSchema)
 	writeFile(t, dir, "bad/x.yml", "type: object\n")
-	writeFile(t, dir, "nogroup/x.yml", "x-kind: Feed\ntype: object\n")
-	writeFile(t, dir, "other/feeds-tickets.yml", "x-kind: Feed\nx-api-version: feeds.acme.com/v1\nproperties:\n  to: {x-default-kind: ticket, x-relation: feeds, x-inverse-relation: fedBy}\n")
-	writeFile(t, dir, "tickets/ticket.yml", "x-kind: Ticket\nx-api-version: tickets.acme.com/v1\ntype: object\n")
+	writeFile(t, dir, "nogroup/x.yml", "x-kigumi-kind: Feed\ntype: object\n")
+	writeFile(t, dir, "other/feeds-tickets.yml", "x-kigumi-kind: Feed\nx-kigumi-api-version: feeds.acme.com/v1\nproperties:\n  to: {x-kigumi-default-kind: ticket, x-kigumi-relation: feeds, x-kigumi-inverse-relation: fedBy}\n")
+	writeFile(t, dir, "tickets/ticket.yml", "x-kigumi-kind: Ticket\nx-kigumi-api-version: tickets.acme.com/v1\ntype: object\n")
 	for name, tt := range map[string]struct{ cfg, want string }{
 		"missing":         {`{"extraKindSchemas":[` + jsonString(filepath.Join(dir, "nope")) + `]}`, "no such file"},
-		"no x-kind":       {`{"extraKindSchemas":[` + jsonString(filepath.Join(dir, "bad")) + `]}`, "no x-kind"},
-		"no group":        {`{"extraKindSchemas":[` + jsonString(filepath.Join(dir, "nogroup")) + `]}`, "x-api-version"},
+		"no x-kigumi-kind":       {`{"extraKindSchemas":[` + jsonString(filepath.Join(dir, "bad")) + `]}`, "no x-kigumi-kind"},
+		"no group":        {`{"extraKindSchemas":[` + jsonString(filepath.Join(dir, "nogroup")) + `]}`, "x-kigumi-api-version"},
 		"kind not loaded": {`{"extraKindSchemas":[` + jsonString(filepath.Join(dir, "other")) + `]}`, `unknown kind "ticket"`},
 		"two schemas":     {`{"extraKindSchemas":[` + jsonString(filepath.Join(dir, "queue.yml")) + `,` + jsonString(filepath.Join(dir, "queue.yml")) + `]}`, "two schemas for Queue queues.acme.com/v1"},
 		"not a list":      {`{"extraKindSchemas":"x"}`, "invalid config"},
@@ -305,7 +305,7 @@ spec: {role: viewer, subjects: [dev, "*"]}
 func TestKindGroups(t *testing.T) {
 	dir := t.TempDir()
 	writeFile(t, dir, "acme/queue.yml", queueSchema)
-	writeFile(t, dir, "other/queue.yml", "x-kind: Queue\nx-api-version: queues.other.org/v1\ntype: object\n")
+	writeFile(t, dir, "other/queue.yml", "x-kigumi-kind: Queue\nx-kigumi-api-version: queues.other.org/v1\ntype: object\n")
 	doc := queueCatalog + `---
 apiVersion: queues.other.org/v1
 kind: Queue

@@ -1,6 +1,6 @@
 $schema: https://json-schema.org/draft/2020-12/schema
-x-kind: NotificationPolicy
-x-api-version: notify.kigumi/v1
+x-kigumi-kind: NotificationPolicy
+x-kigumi-api-version: notify.kigumi/v1
 x-kigumi-icon: bell
 title: NotificationPolicy spec
 description: >
@@ -18,10 +18,10 @@ properties:
     description: The group it routes, such as `dev` or `group:default/dev`.
     type: string
     minLength: 1
-    x-default-kind: group
-    x-allowed-kinds: [group]
-    x-relation: routesFor
-    x-inverse-relation: routedBy
+    x-kigumi-default-kind: group
+    x-kigumi-allowed-kinds: [group]
+    x-kigumi-relation: routesFor
+    x-kigumi-inverse-relation: routedBy
   inbox:
     description: Members get it in their inboxes. Default true.
     type: boolean
@@ -62,10 +62,10 @@ properties:
           $ref: "https://kigumi.sadman.xyz/schemas/catalog/entity.yml#/$defs/refs"
           minItems: 1
           maxItems: 10
-          x-default-kind: schedule
-          x-allowed-kinds: [schedule]
-          x-relation: usesSchedule
-          x-inverse-relation: scheduleOf
+          x-kigumi-default-kind: schedule
+          x-kigumi-allowed-kinds: [schedule]
+          x-kigumi-relation: usesSchedule
+          x-kigumi-inverse-relation: scheduleOf
         mutedDuring:
           description: >
             While any of these schedules is active, what the route would
@@ -75,10 +75,10 @@ properties:
           $ref: "https://kigumi.sadman.xyz/schemas/catalog/entity.yml#/$defs/refs"
           minItems: 1
           maxItems: 10
-          x-default-kind: schedule
-          x-allowed-kinds: [schedule]
-          x-relation: usesSchedule
-          x-inverse-relation: scheduleOf
+          x-kigumi-default-kind: schedule
+          x-kigumi-allowed-kinds: [schedule]
+          x-kigumi-relation: usesSchedule
+          x-kigumi-inverse-relation: scheduleOf
   mute:
     description: >
       Recurring silences, scoped to the group: while any schedule of
@@ -98,10 +98,10 @@ properties:
           $ref: "https://kigumi.sadman.xyz/schemas/catalog/entity.yml#/$defs/refs"
           minItems: 1
           maxItems: 10
-          x-default-kind: schedule
-          x-allowed-kinds: [schedule]
-          x-relation: usesSchedule
-          x-inverse-relation: scheduleOf
+          x-kigumi-default-kind: schedule
+          x-kigumi-allowed-kinds: [schedule]
+          x-kigumi-relation: usesSchedule
+          x-kigumi-inverse-relation: scheduleOf
         match:
           description: Every matcher must match for it to be held back; without any, everything is. Matchers may also compare `channel`, such as `inbox`, `email` or `webhook`.
           $ref: "#/$defs/muteMatch"

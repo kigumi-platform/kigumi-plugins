@@ -1,6 +1,6 @@
 $schema: https://json-schema.org/draft/2020-12/schema
-x-kind: ValidationRule
-x-api-version: validation.kigumi/v1
+x-kigumi-kind: ValidationRule
+x-kigumi-api-version: validation.kigumi/v1
 x-kigumi-icon: check
 title: ValidationRule spec
 description: >
@@ -19,10 +19,10 @@ properties:
     description: Who answers for the rule, a group or a user (`user:<name>`).
     type: string
     minLength: 1
-    x-default-kind: group
-    x-allowed-kinds: [group, user]
-    x-relation: ownedBy
-    x-inverse-relation: ownerOf
+    x-kigumi-default-kind: group
+    x-kigumi-allowed-kinds: [group, user]
+    x-kigumi-relation: ownedBy
+    x-kigumi-inverse-relation: ownerOf
   match:
     description: >
       The entities it checks, an entity selector (kigumi's
