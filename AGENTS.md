@@ -15,6 +15,8 @@ The first-party plugins of kigumi, a plugin-first internal developer platform. T
 | `ui-shell/` | The web shell, `kit.css`, icons and the browser APIs plugin pages use |
 | `guides/` | Cross-plugin guides (pickers, expressions) |
 | `examples/demo/` | The demo: `run.sh`, sample catalog, users and the smoke test |
+| `examples/compose/` | kigumi on one host with Compose: the bundle image plus a plugin in its own container |
+| `Dockerfile` | Every image: one plugin (`--build-arg PLUGIN`), or the bundle (`--target bundle`). `make images-check` keeps plugins buildable from it |
 
 A plugin that connects a capability to one tool is named `<capability>-<tool>`, such as `catalog-source-git` or `notify-webhook`; plugins that are a feature of their own keep a plain name, such as `catalog` or `workflows`.
 
@@ -25,6 +27,8 @@ make build     # every plugin, in parallel
 make test      # gofmt check, then go vet and tests in every plugin and the SDK
 make demo      # every plugin with sample data, http://127.0.0.1:8080
 make smoke     # the demo driven end to end; must print "smoke: ok" (needs ports 8080, 8090 and 5556 free)
+make image PLUGIN=catalog   # one plugin's container image (docker buildx, else podman)
+make bundle    # core and every plugin in one image; examples/compose runs it
 ```
 
 - Demo sign-ins: `alice` / `alicepass` (admin), `bob` / `bobpass1` (dev), `carol@example.com` / `carolpass` (dev, single sign-on). Details in `examples/demo/README.md`.

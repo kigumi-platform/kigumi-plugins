@@ -1,0 +1,43 @@
+# kigumi on one host with Docker Compose or Podman Compose: the bundle image
+# runs core with the trust root (sign-in, permissions, catalog) and the UI
+# as plugins core manages, and api-docs runs in a container of its own as an
+# external plugin, as any plugin you do not trust as much as core should.
+# See README.md.
+name: kigumi
+
+x-hardened: &hardened
+  read_only: true
+  tmpfs: [/tmp]
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  restart: unless-stopped
+
+services:
+  kigumi:
+    <<: *hardened
+    image: ${KIGUMI_BUNDLE_IMAGE:-localhost/kigumi-bundle:local}
+    ports: ["127.0.0.1:${KIGUMI_PORT:-8080}:8080"]
+    environment:
+      KIGUMI_BASE_URL: http://127.0.0.1:${KIGUMI_PORT:-8080} # server.baseUrl in kigumi.yml
+    volumes:
+      - ./kigumi.yml:/etc/kigumi/kigumi.yml:ro
+      - kigumi-data:/data
+    secrets: [api-docs-token]
+
+  api-docs:
+    <<: *hardened
+    image: ${KIGUMI_API_DOCS_IMAGE:-localhost/kigumi-api-docs:local}
+    environment:
+      KIGUMI_PLUGIN_NAME: api-docs
+      KIGUMI_CORE: http://kigumi:8080
+      KIGUMI_TOKEN_FILE: /run/secrets/api-docs-token
+    secrets: [api-docs-token]
+
+# The token core sends api-docs and api-docs shows it is core's. Make it
+# with make-secrets.sh; never commit it.
+secrets:
+  api-docs-token:
+    file: ./secrets/api-docs-token
+
+volumes:
+  kigumi-data:

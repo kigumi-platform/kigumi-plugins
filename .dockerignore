@@ -1,0 +1,8 @@
+# Only what the build needs goes to the builder.
+.git
+.worktrees
+.superpowers
+**/bin
+examples/*/data
+ui-shell/telemetry/node_modules
+*.sock

@@ -18,6 +18,7 @@ import (
 	"syscall"
 	"time"
 
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/envfile"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/listener"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/logs"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/tracing"
@@ -26,15 +27,16 @@ import (
 const usage = `usage:
   catalog-source-git [--listen ADDR] [--data-dir DIR]   run the plugin server
   catalog-source-git --manifest                         print the manifest as JSON (for kigumi validate)
+  catalog-source-git --probe                            exit 0 if the plugin serving on its address is ready (container health checks)
   catalog-source-git -h                                 show this help
 
-Environment: KIGUMI_TOKEN (required), KIGUMI_LISTEN (unix:<path>, overrides
+Environment: KIGUMI_TOKEN (required; or KIGUMI_TOKEN_FILE, a file holding it), KIGUMI_LISTEN (unix:<path>, overrides
 --listen), KIGUMI_DATA_DIR (where checkouts are kept; --data-dir overrides it),
 KIGUMI_CONFIG (JSON config; core also pushes it over HTTP). Needs git on PATH.
 `
 
 func main() {
-	os.Exit(realMain(os.Args[1:], os.Getenv, os.Stdout, os.Stderr))
+	os.Exit(realMain(os.Args[1:], envfile.Getenv(os.Getenv), os.Stdout, os.Stderr))
 }
 
 func realMain(args []string, getenv func(string) string, stdout, stderr io.Writer) int {
@@ -42,6 +44,7 @@ func realMain(args []string, getenv func(string) string, stdout, stderr io.Write
 	flags.SetOutput(io.Discard)
 	listenAddr := flags.String("listen", "", "address to serve on when run on its own, such as 127.0.0.1:8081 or 127.0.0.1:0 for any free port; core gives a managed plugin a socket of its own")
 	printManifest := flags.Bool("manifest", false, "print the plugin manifest as JSON and exit")
+	probe := flags.Bool("probe", false, "ask this plugin, serving on its address, whether it is ready, and exit 0 if so; for container health checks")
 	dataDir := flags.String("data-dir", getenv("KIGUMI_DATA_DIR"), "data directory")
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -76,6 +79,9 @@ func realMain(args []string, getenv func(string) string, stdout, stderr io.Write
 	if err != nil {
 		fmt.Fprintf(stderr, "catalog-source-git: %v\n", err)
 		return 2
+	}
+	if *probe {
+		return listener.Probe(addr, getenv("KIGUMI_TOKEN"), stderr)
 	}
 	if err := runServer(addr, getenv("KIGUMI_PLUGIN_NAME"), getenv("KIGUMI_TOKEN"), *dataDir, getenv("KIGUMI_CONFIG")); err != nil {
 		fmt.Fprintf(stderr, "catalog-source-git: %v\n", err)

@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/envfile"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/listener"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/logs"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/tracing"
@@ -27,9 +28,10 @@ const defaultPluginName = "permission-rbac"
 const usage = `usage:
   permission-rbac [--listen ADDR]   run the plugin server
   permission-rbac --manifest        print the manifest as JSON (for kigumi validate)
+  permission-rbac --probe           exit 0 if the plugin serving on its address is ready (container health checks)
   permission-rbac -h                show this help
 
-Environment: KIGUMI_TOKEN (required), KIGUMI_CORE (core's local URL, required;
+Environment: KIGUMI_TOKEN (required; or KIGUMI_TOKEN_FILE, a file holding it), KIGUMI_CORE (core's local URL, required;
 identity keys are fetched from <KIGUMI_CORE>/_kigumi/jwks), KIGUMI_PLUGIN_NAME
 (default permission-rbac; the audience of identity tokens), KIGUMI_LISTEN
 (unix:<path>, overrides --listen), KIGUMI_CONFIG (JSON config; core also pushes
@@ -37,7 +39,7 @@ it over HTTP).
 `
 
 func main() {
-	os.Exit(realMain(os.Args[1:], os.Getenv, os.Stdout, os.Stderr))
+	os.Exit(realMain(os.Args[1:], envfile.Getenv(os.Getenv), os.Stdout, os.Stderr))
 }
 
 func realMain(args []string, getenv func(string) string, stdout, stderr io.Writer) int {
@@ -45,6 +47,7 @@ func realMain(args []string, getenv func(string) string, stdout, stderr io.Write
 	flags.SetOutput(io.Discard)
 	listenAddr := flags.String("listen", "", "address to serve on when run on its own, such as 127.0.0.1:8081 or 127.0.0.1:0 for any free port; core gives a managed plugin a socket of its own")
 	printManifest := flags.Bool("manifest", false, "print the plugin manifest as JSON and exit")
+	probe := flags.Bool("probe", false, "ask this plugin, serving on its address, whether it is ready, and exit 0 if so; for container health checks")
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			fmt.Fprint(stdout, usage)
@@ -78,6 +81,9 @@ func realMain(args []string, getenv func(string) string, stdout, stderr io.Write
 	if err != nil {
 		fmt.Fprintf(stderr, "permission-rbac: %v\n", err)
 		return 2
+	}
+	if *probe {
+		return listener.Probe(addr, getenv("KIGUMI_TOKEN"), stderr)
 	}
 	name := getenv("KIGUMI_PLUGIN_NAME")
 	if name == "" {

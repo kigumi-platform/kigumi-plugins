@@ -1,0 +1,53 @@
+# kigumi.yml for compose.yaml. Paths under /usr/lib/kigumi/plugins are in the
+# bundle image: each plugin's binary, schemas and examples, as in the
+# kigumi-plugins repository. Every option: kigumi's docs/configuration.md and
+# each plugin's README.
+apiVersion: kigumi/v1
+
+server:
+  listen: :8080                  # inside the container; compose.yaml publishes it on 127.0.0.1, port KIGUMI_PORT (8080)
+  baseUrl: ${KIGUMI_BASE_URL}    # the URL you open, from compose.yaml
+  dataDir: /data                 # the kigumi-data volume: each managed plugin gets /data/<name>
+
+telemetry:
+  metrics:
+    listen: 127.0.0.1:9100       # metrics apart from the site, unpublished; publish the port, or set tokenFile, to scrape them
+
+permissions:
+  required: true                 # never run without permission-rbac
+
+plugins:
+  # The trust root runs managed, inside core's container.
+  - name: auth-basic             # passwords; add users with the command in README.md
+    run: /usr/lib/kigumi/plugins/auth-basic/auth-basic
+    trustRoot: true
+
+  - name: permission-rbac
+    run: /usr/lib/kigumi/plugins/permission-rbac/permission-rbac
+    trustRoot: true
+    requires: [catalog.v1]
+    config:
+      sources:
+        - files: {dir: /usr/lib/kigumi/plugins/permission-rbac/examples/policies}     # group admins may do anything; the rest read what their groups own
+        - files: {dir: /usr/lib/kigumi/plugins/permission-rbac/examples/plugins-open} # plugins read the catalog; narrow it once you know what each needs
+
+  - name: catalog
+    run: /usr/lib/kigumi/plugins/catalog/catalog
+    trustRoot: true
+    config:
+      extraKindSchemas: [/usr/lib/kigumi/plugins/permission-rbac/schemas]
+
+  - name: catalog-source-fs      # a sample catalog; point path at your own, mounted read-only
+    run: /usr/lib/kigumi/plugins/catalog-source-fs/catalog-source-fs
+    config:
+      path: /usr/lib/kigumi/plugins/catalog-source-fs/examples/catalog
+
+  - name: ui-shell
+    run: /usr/lib/kigumi/plugins/ui-shell/ui-shell
+    config:
+      title: kigumi
+
+  # An external plugin, in its own container.
+  - name: api-docs
+    url: http://api-docs:8080
+    tokenFile: /run/secrets/api-docs-token

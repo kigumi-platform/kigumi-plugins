@@ -2,7 +2,7 @@
 # With no plugin directories, each target does nothing and succeeds.
 PLUGINS := $(patsubst %/Makefile,%,$(wildcard */Makefile))
 
-.PHONY: build test fmt agents smoke demo monitoring monitoring-stop
+.PHONY: build test fmt agents images-check smoke demo monitoring monitoring-stop image images bundle image-push compose-smoke
 
 # The plugins build apart, so make -j builds them at once.
 build: $(PLUGINS:%=build/%)
@@ -28,7 +28,7 @@ fmt:
 	@out=$$(gofmt -l $$(git ls-files '*.go')); \
 	if [ -n "$$out" ]; then echo "gofmt needed:"; echo "$$out"; exit 1; fi
 
-test: fmt agents
+test: fmt agents images-check
 	@for p in $(PLUGINS); do \
 		echo "==> $$p: $@"; \
 		$(MAKE) -C $$p $@ || exit 1; \
@@ -55,3 +55,86 @@ monitoring:
 
 monitoring-stop:
 	examples/demo/monitoring.sh stop
+
+# Container images, from the one Dockerfile (see ../kigumi/docs/containers.md):
+#   make image PLUGIN=catalog   one plugin, for this machine's platform, loaded
+#   make images                 every plugin
+#   make bundle                 kigumi core and every plugin in one image
+#   make image-push PLUGIN=...  one plugin, or BUNDLE=1, for PLATFORMS, pushed
+#                               to REGISTRY
+# They use docker buildx when it is installed, else podman, and need kigumi
+# core's repository at KIGUMI_DIR. A plugin's image is tagged with its
+# manifest's version and the commit, such as 0.1.0-1a2b3c4d5e6f, and a local
+# build also as :local, which examples/compose uses.
+IMAGE_PLUGINS := $(patsubst %/main.go,%,$(wildcard */main.go))
+# The plugins that run git get an image with git and ssh in it.
+GIT_PLUGINS := catalog-source-git docs-source-git
+GIT_IMAGE := $(shell sed -n 's/^ARG GIT_IMAGE=//p' Dockerfile)
+KIGUMI_DIR ?= ../kigumi
+REGISTRY ?= localhost
+PLATFORMS ?= linux/amd64,linux/arm64
+REVISION := $(shell git rev-parse HEAD 2>/dev/null || echo unknown)
+COMMIT := $(shell git rev-parse --short=12 HEAD 2>/dev/null)$(shell git diff --quiet HEAD -- 2>/dev/null || echo -dirty)
+SOURCE_DATE_EPOCH ?= $(shell git log -1 --format=%ct 2>/dev/null || echo 0)
+BUILDER ?= $(shell docker buildx version >/dev/null 2>&1 && echo buildx || { command -v podman >/dev/null && echo podman; })
+plugin_version = $(shell sed -n 's/^[[:space:]]*pluginVersion[[:space:]]*= "\(.*\)"/\1/p' $(1)/*.go | head -1)
+repo_of = $(shell echo "$(1)" | sed 's/:[^:/]*$$//')
+image_ref = $(REGISTRY)/kigumi-$(1):$(call plugin_version,$(1))-$(COMMIT)
+BUNDLE_REF ?= $(REGISTRY)/kigumi-bundle:dev-$(COMMIT)
+image_args = --build-context kigumi=$(KIGUMI_DIR) --build-arg REVISION=$(REVISION) \
+	--build-arg CREATED=$(shell date -u -d @$(SOURCE_DATE_EPOCH) +%Y-%m-%dT%H:%M:%SZ) \
+	--build-arg SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH)
+plugin_args = --build-arg PLUGIN=$(1) --build-arg VERSION=$(call plugin_version,$(1)) \
+	$(if $(filter $(1),$(GIT_PLUGINS)),--build-arg RUNTIME_IMAGE=$(GIT_IMAGE))
+ifeq ($(BUILDER),buildx)
+build_local = docker buildx build --load $(image_args) $(2) -t $(1) -t $(call repo_of,$(1)):local .
+build_push = docker buildx build --push --platform $(PLATFORMS) --sbom=true --provenance=mode=max $(image_args) $(2) -t $(1) .
+else
+build_local = podman build --format docker --source-date-epoch $(SOURCE_DATE_EPOCH) --rewrite-timestamp $(image_args) $(2) -t $(1) -t $(call repo_of,$(1)):local .
+build_push = podman build --format docker --source-date-epoch $(SOURCE_DATE_EPOCH) --rewrite-timestamp --platform $(PLATFORMS) $(image_args) $(2) --manifest $(1) . && podman manifest push --all $(1) docker://$(1)
+endif
+
+image-tools:
+	@test -n "$(BUILDER)" || { echo "needs docker buildx or podman" >&2; exit 1; }
+	@test -f $(KIGUMI_DIR)/spec/go.mod || { echo "kigumi core not found at $(KIGUMI_DIR); set KIGUMI_DIR" >&2; exit 1; }
+
+image: image-tools
+	@test -n "$(PLUGIN)" && test -f "$(PLUGIN)/main.go" || { echo "image: PLUGIN must name a plugin, such as PLUGIN=catalog" >&2; exit 1; }
+	$(call build_local,$(call image_ref,$(PLUGIN)),--target plugin $(call plugin_args,$(PLUGIN)))
+	@echo "image: $(call image_ref,$(PLUGIN))"
+
+images: image-tools
+	@for p in $(IMAGE_PLUGINS); do $(MAKE) --no-print-directory image PLUGIN=$$p || exit 1; done
+
+bundle: image-tools
+	$(call build_local,$(BUNDLE_REF),--target bundle --build-arg VERSION=dev-$(COMMIT))
+	@echo "image: $(BUNDLE_REF)"
+
+image-push: image-tools
+	@test "$(REGISTRY)" != localhost || { echo "image-push: set REGISTRY, such as REGISTRY=ghcr.io/acme" >&2; exit 1; }
+ifdef BUNDLE
+	$(call build_push,$(BUNDLE_REF),--target bundle --build-arg VERSION=dev-$(COMMIT))
+else
+	@test -n "$(PLUGIN)" && test -f "$(PLUGIN)/main.go" || { echo "image-push: PLUGIN must name a plugin, or set BUNDLE=1" >&2; exit 1; }
+	$(call build_push,$(call image_ref,$(PLUGIN)),--target plugin $(call plugin_args,$(PLUGIN)))
+endif
+
+# images-check fails when a plugin would not build right from the shared
+# Dockerfile: a build recipe other than go build and --manifest, a plugin
+# that runs git missing from GIT_PLUGINS (its image would have no git), or
+# no version to tag with. That each runs in a container (-probe,
+# KIGUMI_TOKEN_FILE) sdk/go's TestPluginsRunInContainers checks.
+images-check:
+	@fail=0; for p in $(IMAGE_PLUGINS); do \
+		recipe=$$(sed -n '/^build:/,/^$$/p' $$p/Makefile | grep -v '^build:\|^$$\|^[[:space:]]*#' | sed "s|$$p|<P>|g" | tr -d '\t'); \
+		[ "$$recipe" = "$$(printf 'go build -o bin/<P> .\nbin/<P> --manifest > bin/plugin.yml')" ] || { echo "$$p: build recipe differs from the Dockerfile's"; fail=1; }; \
+		if grep -qE 'exec\.Command(Context)?\((ctx, )?"git"' $$(ls $$p/*.go | grep -v _test.go); then \
+			echo " $(GIT_PLUGINS) " | grep -q " $$p " || { echo "$$p: runs git but is not in GIT_PLUGINS"; fail=1; }; fi; \
+		[ -n "$$(sed -n 's/^[[:space:]]*pluginVersion[[:space:]]*= "\(.*\)"/\1/p' $$p/*.go | head -1)" ] || { echo "$$p: no pluginVersion to tag its image with"; fail=1; }; \
+	done; exit $$fail
+
+# compose-smoke runs examples/compose from the images built here and checks
+# it as its README says; build them first with make bundle and make image
+# PLUGIN=api-docs.
+compose-smoke:
+	examples/compose/smoke.sh
