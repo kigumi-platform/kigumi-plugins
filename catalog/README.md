@@ -126,6 +126,18 @@ config:
 
 See [Entity pages](docs/entity-pages.md) for layouts, tones and building extensions.
 
+## Kind colours and icons
+
+Each built-in kind has its own colour and icon, in the list, on entity pages and in the relations graph, picked so no two are mistaken in the light theme or the dark. A kind of another group, such as permission-rbac's `Policy`, shows the icon its schema names, one of kigumi's:
+
+```yaml
+x-kind: Policy
+x-api-version: rbac.kigumi/v1
+x-kigumi-icon: shield
+```
+
+and its group's colour, one of six muted tones the catalog gives out, so a group's kinds share a colour, their icons tell them apart, and none looks like a built-in kind. A plugin does not choose colours: two plugins choosing would clash sooner or later, and the catalog keeps every tone readable on both themes. The operator may set a kind's or a group's tone or icon (`kindStyles`); what still clashes shows on the Status page.
+
 ## Sign-in from the catalog
 
 With `auth.users: catalog` in `kigumi.yml`, the sign-in plugins only check credentials. Each person's groups and profile come from the catalog `User` with their user name:
@@ -206,6 +218,7 @@ It serves [the SDK's metrics](../sdk/README.md#the-sdks-metrics) too, such as it
 |---|---|---|
 | `refresh` | `10s` | How often to check sources for changes |
 | `extraKindSchemas` | `[]` | Schemas of kinds that are not built in, each a group's, such as `[./kigumi-plugins/permission-rbac/schemas]` for `Role`, `RoleBinding` and `Policy` in `rbac.kigumi`: files, or directories of `*.yaml`, `*.yml` and `*.json` files, relative to kigumi's working directory. Their kinds load, their ref fields make relations as a built-in kind's do, and the check operation checks their entities against them. Every kind that is not built in needs one. See [other kinds](../../kigumi/docs/catalog-entities.md#other-kinds) |
+| `kindStyles` | `{}` | How kinds of other groups are drawn, by kind ref (`policy.rbac.kigumi`) or group (`rbac.kigumi`), a kind's setting before its group's: `tone`, one of `slate`, `sage`, `clay`, `plum`, `sand` and `pine`, and `icon`, one of [kigumi's icons](../ui-shell/docs/plugin-pages.md#icons). Unset, a group's kinds share the tone the catalog gives the group, and show the icon their schema names (`x-kigumi-icon`): up to six groups each have their own tone, the same on every catalog with the same groups. Two kinds of a group with one icon, or two groups with one tone, set the `KindStyles` condition False on the Status page, naming them; set one apart here. A built-in kind keeps its own colour and icon. See [kind colours and icons](#kind-colours-and-icons) |
 | `pickerCreateHref` | unset | Where the [entity picker](#entity-picker)'s "Create new" link goes: a path such as `/catalog/new`, or an http(s) URL, offered after the suggestions when nothing it suggests is what was typed. The catalog has no page that creates entities, so it names yours, such as a [Workflow](../workflows/README.md)'s page; unset, no link |
 | `globalNamespaces` | `[]` | Namespaces whose rules apply to the whole catalog, such as `[kigumi-system]`: sent to every [entity-defaults](docs/reference.md#entity-defaults) provider as the one list of global namespaces, and only their rules may fill in who may see or own what: `metadata.access`, and owner, membership, system and environment ref fields such as `spec.owner`, a Group's `spec.parent` and `spec.members`, a User's `spec.memberOf` and a Component's `spec.system` and `spec.environment` (a fill of them from a rule anywhere else is refused with a problem; labels policies read are not guarded, since a team's rule fills only its own namespace). Whoever may write there decides defaults, owners and access for every entity, so give write access to them (repository permissions, CODEOWNERS, RBAC) only to those who run kigumi. `default` is refused: everyone writes entities there |
 | `hierarchy.warnDepth` | `32` | How many levels deep an entity may be nested, through `subdomainOf`, `domain`, `subsystemOf`, `system`, `subcomponentOf` and a group's `parent`, before it has a warning on the Problems page, from 1 to 10000. Only a warning: a selector's `within` follows any depth, so a rule never stops applying below some level |

@@ -27,7 +27,8 @@ const THEMES = ["system", "light", "dark"];
 const LEVELS = ["info", "ok", "warning", "error"];
 const POPUP_FOR = 8000; // how long a pop-up stays when not pointed at
 const ICON_NAMES = new Set(["home", "list", "shield", "users", "user", "settings", "box", "book", "code",
-  "database", "git-branch", "rocket", "chart", "key", "lock", "search", "server", "cloud", "file", "layers", "bell", "calendar"]);
+  "database", "git-branch", "rocket", "chart", "key", "lock", "search", "server", "cloud", "file", "layers", "bell", "calendar",
+  "link", "check", "webhook", "wand"]);
 const UNAVAILABLE = "Navigation unavailable. The page still works; try reloading in a moment.";
 const SVG_NS = "http://www.w3.org/2000/svg";
 

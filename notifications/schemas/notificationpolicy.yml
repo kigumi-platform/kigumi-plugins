@@ -1,6 +1,7 @@
 $schema: https://json-schema.org/draft/2020-12/schema
 x-kind: NotificationPolicy
 x-api-version: notify.kigumi/v1
+x-kigumi-icon: bell
 title: NotificationPolicy spec
 description: >
   How a group's notifications are routed: whether members get inbox

@@ -225,8 +225,8 @@ var knownIcons = spec.Icons
 // icons. They are kept in groups, in the sprite and the docs too: what a
 // button does, then how a thing stands, then what a thing is.
 var pageIcons = []string{
-	"more", "edit", "copy", "download", "link", "external", // actions
-	"check", "x", "alert", "star", // states
+	"more", "edit", "copy", "download", "external", // actions
+	"x", "alert", "star", // states
 	"braces", "terminal", "monitor", "globe", "clock", // things
 }
 

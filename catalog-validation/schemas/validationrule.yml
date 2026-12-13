@@ -1,6 +1,7 @@
 $schema: https://json-schema.org/draft/2020-12/schema
 x-kind: ValidationRule
 x-api-version: validation.kigumi/v1
+x-kigumi-icon: check
 title: ValidationRule spec
 description: >
   A check every entity it matches must pass, written as a CEL expression:

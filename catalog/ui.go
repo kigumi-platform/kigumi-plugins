@@ -155,6 +155,7 @@ type view struct {
 	Tone   toneRule
 	Ext    *extension
 	Graph  *graphView
+	styles *kindStyles // how kinds are drawn
 	Depth  int
 	// Deps are the sections of the dependencies or contains tab, DepsName
 	// that tab's name and DepsNone what it says with no sections.
@@ -198,7 +199,7 @@ func (s *server) serveUI(w http.ResponseWriter, r *http.Request) {
 	}
 	prefix := mountPrefix(r)
 	identity := r.Header.Get("X-Kigumi-Identity") // UI requests always come through core with a user
-	v := &view{Prefix: prefix, Picker: s.name + "/" + entityPicker, Complete: x.complete}
+	v := &view{Prefix: prefix, Picker: s.name + "/" + entityPicker, Complete: x.complete, styles: s.styles.Load()}
 
 	rest, ok := strings.CutPrefix(r.URL.Path, prefix)
 	if ok && rest == "" {
@@ -580,6 +581,9 @@ func (s *server) relationsPage(w http.ResponseWriter, r *http.Request, x *index,
 		}
 	}
 	v.Graph = buildGraph(x, v.reads, x.get(e.Ref()), depth, v.Prefix, hide)
+	for _, n := range v.Graph.Nodes {
+		n.Icon = v.KindIcon(n.KindRef)
+	}
 	render(w, http.StatusOK, "relations", v)
 }
 
@@ -1026,14 +1030,10 @@ var knownKinds = func() map[string]bool {
 }()
 
 // KindClass is the CSS class that colours an entity of kind.
-func (v *view) KindClass(kind string) string { return kindClass(kind) }
+func (v *view) KindClass(kind string) string { return v.styles.style(kind).Class }
 
-func kindClass(kind string) string {
-	if k := strings.ToLower(kind); knownKinds[k] {
-		return "kind-" + k
-	}
-	return "kind-other"
-}
+// KindIcon is the href of the symbol of an entity of kind.
+func (v *view) KindIcon(kind string) string { return v.styles.style(kind).Icon }
 
 // SpecStr returns a string field of the entity's spec, or "".
 func (v *view) SpecStr(e *Entity, key string) string {

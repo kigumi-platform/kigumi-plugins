@@ -1,6 +1,7 @@
 $schema: https://json-schema.org/draft/2020-12/schema
 x-kind: DefaultRule
 x-api-version: defaults.kigumi/v1
+x-kigumi-icon: wand
 title: DefaultRule spec
 description: >
   Fields every entity it matches gets when its author left them out, such

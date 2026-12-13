@@ -207,7 +207,7 @@ Every link is a normal full page load; the shell only makes it look smooth:
 ## Icons
 
 <!-- icons: made by go test -update from web/icons.svg -->
-Icons a plugin may name (`spec.Icons` in kigumi's spec module), for `ui.nav.icon` and an auth plugin's `icon`. On a nav item an unknown name shows the label's first letter; an auth plugin rejects it.
+Icons a plugin may name (`spec.Icons` in kigumi's spec module), for `ui.nav.icon`, an auth plugin's `icon`, an entity link's `icon` and a kind's `x-kigumi-icon`. On a nav item an unknown name shows the label's first letter; an auth plugin, the entity contract and a kind's schema reject it.
 
 | Icon | Name | Icon | Name | Icon | Name |
 |---|---|---|---|---|---|
@@ -218,7 +218,8 @@ Icons a plugin may name (`spec.Icons` in kigumi's spec module), for `ui.nav.icon
 | ![chart](icons/chart.svg) | `chart` | ![key](icons/key.svg) | `key` | ![lock](icons/lock.svg) | `lock` |
 | ![search](icons/search.svg) | `search` | ![server](icons/server.svg) | `server` | ![cloud](icons/cloud.svg) | `cloud` |
 | ![file](icons/file.svg) | `file` | ![layers](icons/layers.svg) | `layers` | ![bell](icons/bell.svg) | `bell` |
-| ![calendar](icons/calendar.svg) | `calendar` | | | | |
+| ![calendar](icons/calendar.svg) | `calendar` | ![link](icons/link.svg) | `link` | ![check](icons/check.svg) | `check` |
+| ![webhook](icons/webhook.svg) | `webhook` | ![wand](icons/wand.svg) | `wand` | | |
 
 Pages may also use these, which are not nav icons, as `<svg><use href="/_kigumi/ui/icons.svg#i-more"/></svg>`:
 
@@ -228,9 +229,7 @@ Pages may also use these, which are not nav icons, as `<svg><use href="/_kigumi/
 | ![edit](icons/edit.svg) | `edit` | Edit |
 | ![copy](icons/copy.svg) | `copy` | Copy to the clipboard |
 | ![download](icons/download.svg) | `download` | Download |
-| ![link](icons/link.svg) | `link` | A link |
 | ![external](icons/external.svg) | `external` | Opens outside, in a new tab |
-| ![check](icons/check.svg) | `check` | Done, or copied |
 | ![x](icons/x.svg) | `x` | Close, deny or remove |
 | ![alert](icons/alert.svg) | `alert` | A warning |
 | ![star](icons/star.svg) | `star` | Star, or starred |

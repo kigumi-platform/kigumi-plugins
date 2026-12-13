@@ -23,10 +23,8 @@ var pageIconUses = map[string]string{
 	"edit":     "Edit",
 	"copy":     "Copy to the clipboard",
 	"download": "Download",
-	"link":     "A link",
 	"external": "Opens outside, in a new tab",
 
-	"check": "Done, or copied",
 	"x":     "Close, deny or remove",
 	"alert": "A warning",
 	"star":  "Star, or starred",
@@ -66,7 +64,7 @@ func TestIconDocs(t *testing.T) {
 	}
 	var b strings.Builder
 	b.WriteString("<!-- icons: made by go test -update from web/icons.svg -->\n")
-	b.WriteString("Icons a plugin may name (`spec.Icons` in kigumi's spec module), for `ui.nav.icon` and an auth plugin's `icon`. On a nav item an unknown name shows the label's first letter; an auth plugin rejects it.\n\n")
+	b.WriteString("Icons a plugin may name (`spec.Icons` in kigumi's spec module), for `ui.nav.icon`, an auth plugin's `icon`, an entity link's `icon` and a kind's `x-kigumi-icon`. On a nav item an unknown name shows the label's first letter; an auth plugin, the entity contract and a kind's schema reject it.\n\n")
 	b.WriteString("| Icon | Name | Icon | Name | Icon | Name |\n|---|---|---|---|---|---|\n")
 	for i := 0; i < len(knownIcons); i += 3 {
 		row := knownIcons[i:min(i+3, len(knownIcons))]

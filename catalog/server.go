@@ -17,6 +17,7 @@ import (
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/metrics"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/route"
 	openapiroute "kigumi.sadman.xyz/kigumi-plugins/sdk/go/route/openapi"
+	"kigumi.sadman.xyz/kigumi/spec"
 	catalogspec "kigumi.sadman.xyz/kigumi/spec/catalog"
 	"net/http"
 	"regexp"
@@ -44,6 +45,7 @@ type config struct {
 	// extraKindSchemas; Schema is the entity contract with their schemas.
 	Kinds     *catalogspec.KindSet
 	Schema    *catalogspec.Schema
+	Styles    *kindStyles // how the kinds are drawn (config kindStyles)
 	Layouts   []pageLayout
 	Tones     []toneRule
 	PageEmpty string // entityPage.empty
@@ -81,6 +83,7 @@ type server struct {
 	pageEmpty    atomic.Pointer[string]            // entityPage.empty: hide or show extensions with nothing for an entity
 	listDefaults atomic.Pointer[map[string]string] // entity list default filters (config entityList)
 	createHref   atomic.Pointer[string]            // the entity picker's createHref (config pickerCreateHref)
+	styles       atomic.Pointer[kindStyles]        // how the kinds are drawn (config kindStyles)
 	health       health.Conditions
 	events       *events.Publisher         // nil without core: no change events
 	statuses     *statusStore              // what plugins observe about entities (see status.go)
@@ -238,10 +241,11 @@ var createHrefRE = regexp.MustCompile(`^(/[^/\\]|/$|https?://)`)
 
 func parseConfig(raw []byte) (*config, error) {
 	var in struct {
-		Refresh          *string  `json:"refresh"`
-		ExtraKindSchemas []string `json:"extraKindSchemas"`
-		PickerCreateHref *string  `json:"pickerCreateHref"`
-		GlobalNamespaces []string `json:"globalNamespaces"`
+		Refresh          *string                  `json:"refresh"`
+		ExtraKindSchemas []string                 `json:"extraKindSchemas"`
+		KindStyles       map[string]styleOverride `json:"kindStyles"`
+		PickerCreateHref *string                  `json:"pickerCreateHref"`
+		GlobalNamespaces []string                 `json:"globalNamespaces"`
 		Hierarchy        *struct {
 			WarnDepth *int `json:"warnDepth"`
 		} `json:"hierarchy"`
@@ -307,6 +311,9 @@ func parseConfig(raw []byte) (*config, error) {
 	if c.Schema, err = c.Kinds.Compile(); err != nil {
 		return nil, fmt.Errorf("invalid extraKindSchemas: %w", err)
 	}
+	if c.Styles, err = newKindStyles(c.Kinds, in.KindStyles); err != nil {
+		return nil, fmt.Errorf("invalid %w", err)
+	}
 	if in.EntityPage != nil {
 		if err := checkLayouts(in.EntityPage.Layouts, c.Kinds); err != nil {
 			return nil, fmt.Errorf("invalid %w", err)
@@ -343,6 +350,12 @@ func (s *server) applyConfig(raw []byte) error {
 	s.createHref.Store(&c.PickerCreateHref)
 	s.tones.Store(&c.Tones)
 	s.pageEmpty.Store(&c.PageEmpty)
+	s.styles.Store(c.Styles)
+	if len(c.Styles.clashes) > 0 {
+		s.health.Set("KindStyles", false, "Clashes", strings.Join(c.Styles.clashes, "; "))
+	} else {
+		s.health.Set("KindStyles", true, "Distinct", "Every kind of another group has its own icon, and every group its own tone")
+	}
 	s.resetNoProvider() // ask core again whether permission.v1 is provided
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -477,14 +490,20 @@ func (s *server) manifest() map[string]any {
 		"public":      []string{"/assets/"}, // the extension loader and frame script, loaded by sandboxed frames
 		"telemetry":   map[string]any{"metrics": map[string]any{"prefix": metrics.Prefix(defaultPluginName)}},
 		"events":      map[string]any{"publishes": []map[string]any{s.entityChangedType()}},
-		"ui":  map[string]any{"entry": "/", "nav": map[string]any{"label": "Catalog", "icon": "list", "order": 10}},
-		"api": map[string]any{"openapi": "/openapi.yml"},
+		"ui":          map[string]any{"entry": "/", "nav": map[string]any{"label": "Catalog", "icon": "list", "order": 10}},
+		"api":         map[string]any{"openapi": "/openapi.yml"},
 		"configSchema": map[string]any{
 			"type":                 "object",
 			"additionalProperties": false,
 			"properties": map[string]any{
 				"refresh":          map[string]any{"type": "string", "default": "10s", "description": "How often to poll the sources, as a Go duration of at least 1s"},
 				"extraKindSchemas": map[string]any{"type": "array", "items": map[string]any{"type": "string", "minLength": 1}, "default": []string{}, "description": "Schemas of kinds that are not built in, each a group's (x-kind and x-api-version), such as permission-rbac's Policy in rbac.kigumi: files or directories of *.yaml, *.yml and *.json files, relative to kigumi's working directory. Their kinds load with their ref fields' relations, and the check operation checks their entities against them"},
+				"kindStyles": map[string]any{"type": "object", "default": map[string]any{},
+					"description": "How kinds of other groups are drawn, by kind ref (policy.rbac.kigumi) or group (rbac.kigumi), a kind's setting before its group's: tone, one of " + strings.Join(groupTones, ", ") + ", for the colour, and icon, one of kigumi's icons, such as shield. A group's kinds share its tone, given out by the catalog when unset, and show the icon their schema names (x-kigumi-icon); a built-in kind keeps its own",
+					"additionalProperties": map[string]any{"type": "object", "additionalProperties": false, "minProperties": 1, "properties": map[string]any{
+						"tone": map[string]any{"type": "string", "enum": groupTones, "description": "The colour of the kind's or group's entities"},
+						"icon": map[string]any{"type": "string", "enum": spec.Icons, "description": "The icon of the kind's entities, or of the group's that name none"},
+					}}},
 				"pickerCreateHref": map[string]any{"type": "string", "pattern": createHrefRE.String(), "maxLength": 2048, "description": "Where the entity picker's Create new link goes, a path such as /catalog/new or an http(s) URL, shown when nothing it suggests is what was typed; unset, no link"},
 				"globalNamespaces": map[string]any{"type": "array", "maxItems": maxGlobal, "items": map[string]any{"type": "string", "pattern": namespaceRE.String()}, "default": []string{},
 					"description": "Namespaces whose rules apply to the whole catalog and alone may fill in who may see or own what, metadata.access and owner and membership ref fields such as spec.owner, through an entity-defaults.v1 provider, such as kigumi-system; give write access to them only to those who run kigumi. Not default, which everyone writes to. A fill of owner or access from a rule anywhere else is refused"},

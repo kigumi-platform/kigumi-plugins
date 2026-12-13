@@ -1,6 +1,7 @@
 $schema: https://json-schema.org/draft/2020-12/schema
 x-kind: RoleBinding
 x-api-version: rbac.kigumi/v1
+x-kigumi-icon: link
 title: RoleBinding spec
 description: >
   Grants a Role to users, groups and service accounts, optionally only on some resources and

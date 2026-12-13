@@ -1,6 +1,7 @@
 $schema: https://json-schema.org/draft/2020-12/schema
 x-kind: Policy
 x-api-version: rbac.kigumi/v1
+x-kigumi-icon: shield
 title: Policy spec
 description: >
   An ordered list of allow and deny rules, for what roles cannot say, such

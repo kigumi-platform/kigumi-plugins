@@ -45,6 +45,7 @@ var canonical = map[string]string{
 
 type graphNode struct {
 	Ref, Kind, KindRef, Name, Label, Type, Href string
+	Icon                                        string // the href of its kind's symbol (kindStyles)
 	// Title, Description, Lifecycle and Owner are for the node's details.
 	Title, Description, Lifecycle string
 	Owner, OwnerHref              string
@@ -57,9 +58,6 @@ type graphNode struct {
 	side     float64 // -1 left of the centre, 1 right of it
 	relation string  // the label of the edge from parent
 }
-
-// Icon is the id of the node's symbol, named as its kind's class; for templates.
-func (n *graphNode) Icon() string { return kindClass(n.KindRef) }
 
 // graphEdge is an arrow. Extra edges join entities that are each reached
 // another way, and stay in the background. Labelled edges show their label;

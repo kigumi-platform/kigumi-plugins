@@ -57,6 +57,14 @@ in brackets when the title is more than a change of case of it. */}}
 .kind-domain { --c: light-dark(#0791a0, #0fb9cc); }
 .kind-instance { --c: light-dark(#03729f, #6acaff); }
 .kind-other { --c: light-dark(#6b7280, #9ca3af); }
+/* Kinds of other groups: one muted tone per group (kindstyles.go), apart
+   from the built-in kinds' colours; their icons tell a group's kinds apart. */
+.kind-tone-slate { --c: light-dark(#4e6c8b, #9dbbda); }
+.kind-tone-sage { --c: light-dark(#507357, #9fc2a5); }
+.kind-tone-clay { --c: light-dark(#865e4c, #d6ad9b); }
+.kind-tone-plum { --c: light-dark(#7d5c7a, #ccabc8); }
+.kind-tone-sand { --c: light-dark(#766840, #c5b690); }
+.kind-tone-pine { --c: light-dark(#3b7474, #8ec3c2); }
 .k-badge.kind { color: color-mix(in oklab, var(--c) 72%, var(--k-fg)); background: color-mix(in oklab, var(--c) 12%, var(--k-surface));
   border-color: color-mix(in oklab, var(--c) 40%, var(--k-line)); }
 .graph-depth a { padding: .15rem .6rem; border-radius: 999px; font-size: .875rem; }
@@ -82,7 +90,7 @@ in brackets when the title is more than a change of case of it. */}}
 .graph .node:focus { outline: none; }
 .graph .card-box { fill: light-dark(var(--k-surface), color-mix(in oklab, var(--k-surface), white 5%)); stroke: light-dark(color-mix(in oklab, var(--k-fg) 13%, transparent), color-mix(in oklab, var(--k-fg) 16%, transparent)); filter: drop-shadow(0 1px 2px light-dark(rgb(0 0 0 / .06), rgb(0 0 0 / .4))); }
 .graph .tile { fill: color-mix(in oklab, var(--c) 16%, transparent); }
-.graph .icon { fill: none; stroke: color-mix(in oklab, var(--c) 78%, var(--k-fg)); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.graph .icon { color: color-mix(in oklab, var(--c) 78%, var(--k-fg)); fill: none; stroke: color-mix(in oklab, var(--c) 78%, var(--k-fg)); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .graph .node .n { font-size: 13px; font-weight: 600; fill: var(--k-fg); }
 .graph .node .k { font-size: 11px; fill: var(--k-muted); }
 .graph .node:hover .card-box, .graph a:focus-visible .card-box, .graph .node:focus-visible .card-box { stroke: color-mix(in oklab, var(--k-primary) 60%, transparent); }

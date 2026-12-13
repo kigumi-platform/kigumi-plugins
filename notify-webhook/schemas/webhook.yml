@@ -1,6 +1,7 @@
 $schema: https://json-schema.org/draft/2020-12/schema
 x-kind: Webhook
 x-api-version: notify.kigumi/v1
+x-kigumi-icon: webhook
 title: Webhook spec
 description: >
   An HTTP endpoint a team's notifications go to, signed as Standard
