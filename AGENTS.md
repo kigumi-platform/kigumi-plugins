@@ -1,0 +1,53 @@
+# Working on kigumi-plugins
+
+Instructions for anyone starting work in this repository. Read this first; the docs it links are the detail.
+
+## What this is
+
+The first-party plugins of kigumi, a plugin-first internal developer platform. The core lives in the `kigumi` repository, checked out next to this one as `../kigumi`; it runs these plugins, routes traffic to them and proxies calls between them by capability. Each plugin is a separate process that speaks the contracts in `../kigumi/spec`.
+
+## Layout
+
+| Path | What is there |
+|---|---|
+| `<plugin>/` | One plugin per directory, each its own Go module with a `Makefile`, `README.md` and often `docs/` and `schemas/` |
+| `sdk/go` | The Go SDK every plugin uses (listener, health, catalog client, events, metrics, logs) |
+| `ui-shell/` | The web shell, `kit.css`, icons and the browser APIs plugin pages use |
+| `guides/` | Cross-plugin guides (pickers, expressions) |
+| `examples/demo/` | The demo: `run.sh`, sample catalog, users and the smoke test |
+
+A plugin that connects a capability to one tool is named `<capability>-<tool>`, such as `catalog-source-git` or `notify-webhook`; plugins that are a feature of their own keep a plain name, such as `catalog` or `workflows`.
+
+## Commands
+
+```sh
+make build     # every plugin, in parallel
+make test      # gofmt check, then go vet and tests in every plugin and the SDK
+make demo      # every plugin with sample data, http://127.0.0.1:8080
+make smoke     # the demo driven end to end; must print "smoke: ok" (needs ports 8080, 8090 and 5556 free)
+```
+
+- Demo sign-ins: `alice` / `alicepass` (admin), `bob` / `bobpass1` (dev), `carol@example.com` / `carolpass` (dev, single sign-on). Details in `examples/demo/README.md`.
+- When a change also touches `../kigumi/spec`, test plugins against it with a `go.work` that uses every plugin module and replaces `kigumi.sadman.xyz/kigumi/spec` with your core checkout's `spec`.
+- Judge test results by exit code, not by grepping output.
+- Generated docs (such as `ui-shell/docs/plugin-pages.md` icons) are rebuilt with the test's `-update` flag; never hand-edit them. Each plugin's README must document every config option, and every metric it serves: its tests fail otherwise.
+
+## Rules
+
+- **Keep this file current.** Change it in the same commit as the commands, layout or rules it describes; `make test` fails when it names a make target, path or file that no longer exists.
+
+- **Contracts only grow.** Manifests, schemas, capability answers and SDK APIs change additively. No renames, no `v2`.
+- **No drift.** When code and docs (or two lists) must agree, there is a test that fails when they don't. Add one when you add such a pair.
+- **Keywords are prefixed.** Schema keywords are `x-kigumi-*`; annotations are `kigumi/...`.
+- **Secure by default.** Default deny, fail closed, no secrets in logs, events, status or the UI. Secrets are referenced by name, never written in the catalog.
+- **UI:** works in light and dark, uses the shell's icons and `kit.css`. Check pages in a real browser.
+- **Format:** `gofmt` is enforced by `make test`.
+- **Docs are for humans:** short sentences, lists for three or more items, examples before rules.
+
+## Git
+
+- Work in a worktree under `.worktrees/<name>`, never in the main checkout.
+- Commit messages: an imperative sentence saying what changes, then a blank line and a body explaining why. Not Conventional Commits. Commits are signed.
+- Commits name only the people who made them: no co-author or attribution lines for tools.
+- Design plans are discussed, not committed.
+- Changes that need a core change land after the core commit.
