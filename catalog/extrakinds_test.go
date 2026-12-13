@@ -180,13 +180,13 @@ func TestExtraKindSchemasConfig(t *testing.T) {
 	writeFile(t, dir, "other/feeds-tickets.yml", "x-kigumi-kind: Feed\nx-kigumi-api-version: feeds.acme.com/v1\nproperties:\n  to: {x-kigumi-default-kind: ticket, x-kigumi-relation: feeds, x-kigumi-inverse-relation: fedBy}\n")
 	writeFile(t, dir, "tickets/ticket.yml", "x-kigumi-kind: Ticket\nx-kigumi-api-version: tickets.acme.com/v1\ntype: object\n")
 	for name, tt := range map[string]struct{ cfg, want string }{
-		"missing":         {`{"extraKindSchemas":[` + jsonString(filepath.Join(dir, "nope")) + `]}`, "no such file"},
-		"no x-kigumi-kind":       {`{"extraKindSchemas":[` + jsonString(filepath.Join(dir, "bad")) + `]}`, "no x-kigumi-kind"},
-		"no group":        {`{"extraKindSchemas":[` + jsonString(filepath.Join(dir, "nogroup")) + `]}`, "x-kigumi-api-version"},
-		"kind not loaded": {`{"extraKindSchemas":[` + jsonString(filepath.Join(dir, "other")) + `]}`, `unknown kind "ticket"`},
-		"two schemas":     {`{"extraKindSchemas":[` + jsonString(filepath.Join(dir, "queue.yml")) + `,` + jsonString(filepath.Join(dir, "queue.yml")) + `]}`, "two schemas for Queue queues.acme.com/v1"},
-		"not a list":      {`{"extraKindSchemas":"x"}`, "invalid config"},
-		"extraKinds gone": {`{"extraKinds":["Queue"]}`, "invalid config"},
+		"missing":          {`{"extraKindSchemas":[` + jsonString(filepath.Join(dir, "nope")) + `]}`, "no such file"},
+		"no x-kigumi-kind": {`{"extraKindSchemas":[` + jsonString(filepath.Join(dir, "bad")) + `]}`, "no x-kigumi-kind"},
+		"no group":         {`{"extraKindSchemas":[` + jsonString(filepath.Join(dir, "nogroup")) + `]}`, "x-kigumi-api-version"},
+		"kind not loaded":  {`{"extraKindSchemas":[` + jsonString(filepath.Join(dir, "other")) + `]}`, `unknown kind "ticket"`},
+		"two schemas":      {`{"extraKindSchemas":[` + jsonString(filepath.Join(dir, "queue.yml")) + `,` + jsonString(filepath.Join(dir, "queue.yml")) + `]}`, "two schemas for Queue queues.acme.com/v1"},
+		"not a list":       {`{"extraKindSchemas":"x"}`, "invalid config"},
+		"extraKinds gone":  {`{"extraKinds":["Queue"]}`, "invalid config"},
 	} {
 		if _, err := parseConfig([]byte(tt.cfg)); err == nil || !strings.Contains(err.Error(), tt.want) {
 			t.Errorf("%s: %v, want %q", name, err, tt.want)

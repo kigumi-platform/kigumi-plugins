@@ -2,7 +2,7 @@
 # With no plugin directories, each target does nothing and succeeds.
 PLUGINS := $(patsubst %/Makefile,%,$(wildcard */Makefile))
 
-.PHONY: build test smoke demo monitoring monitoring-stop
+.PHONY: build test fmt smoke demo monitoring monitoring-stop
 
 # The plugins build apart, so make -j builds them at once.
 build: $(PLUGINS:%=build/%)
@@ -11,7 +11,13 @@ build/%:
 	@echo "==> $*: build"
 	@$(MAKE) -C $* build
 
-test:
+# fmt fails on any tracked Go file gofmt would change, the sdk and examples
+# included, which have no Makefile of their own.
+fmt:
+	@out=$$(gofmt -l $$(git ls-files '*.go')); \
+	if [ -n "$$out" ]; then echo "gofmt needed:"; echo "$$out"; exit 1; fi
+
+test: fmt
 	@for p in $(PLUGINS); do \
 		echo "==> $$p: $@"; \
 		$(MAKE) -C $$p $@ || exit 1; \
