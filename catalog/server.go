@@ -76,6 +76,9 @@ type server struct {
 	api   *http.ServeMux
 	// newTicker is replaceable so tests can drive polling without sleeping.
 	newTicker func(time.Duration) (<-chan time.Time, func())
+	// ticked, when set, is called after each poll a tick started, so a
+	// test that ticks knows when that poll is done.
+	ticked func()
 
 	idx          atomic.Pointer[index]             // nil until configured and the first poll done
 	layouts      atomic.Pointer[[]pageLayout]      // entity page layouts (config entityPage)
@@ -385,15 +388,20 @@ func (s *server) applyConfig(raw []byte) error {
 			soon = time.After(defaultsSoon)
 		}
 		for {
+			ticked := false
 			select {
 			case <-ctx.Done():
 				return
 			case <-ticks:
+				ticked = true
 			case <-soon:
 			}
 			soon = nil
 			if s.poll(ctx, p) {
 				soon = time.After(defaultsSoon)
+			}
+			if ticked && s.ticked != nil {
+				s.ticked()
 			}
 		}
 	}()

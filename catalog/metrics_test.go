@@ -63,6 +63,9 @@ func TestCatalogMetrics(t *testing.T) {
 			}
 		}
 	}
+	// The gauges are set just after the index is published, catalog_complete
+	// last.
+	eventually(t, "index counted", func() bool { return strings.Contains(scrape(), "\ncatalog_complete 1\n") })
 	has(scrape(),
 		`catalog_entities{kind="component"} 2`,
 		`catalog_entities{kind="group"} 1`,

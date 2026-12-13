@@ -26,6 +26,7 @@ func TestMain(m *testing.M) {
 // fakeTicks lets tests drive the poll loop without sleeping.
 type fakeTicks struct {
 	ch       chan time.Time
+	done     chan struct{}
 	interval time.Duration
 }
 
@@ -34,12 +35,15 @@ func (f *fakeTicks) newTicker(d time.Duration) (<-chan time.Time, func()) {
 	return f.ch, func() {}
 }
 
-// tick delivers a tick and waits until the poll it triggered has finished: the
-// loop only accepts the second tick after completing the first.
+// tick delivers a tick and waits until the poll it triggered has finished,
+// and no other poll has started.
 func (f *fakeTicks) tick() {
 	f.ch <- time.Now()
-	f.ch <- time.Now()
+	<-f.done
 }
+
+// polled is the server's ticked: the poll a tick started is done.
+func (f *fakeTicks) polled() { f.done <- struct{}{} }
 
 // newTestServer returns an unconfigured server whose sources are served by a
 // test core (see testutil_test.go), with no sources listed yet.
@@ -50,8 +54,8 @@ func newTestServer(t *testing.T) (*server, *fakeTicks) {
 	if s.stars, err = openStars(t.TempDir()); err != nil {
 		t.Fatal(err)
 	}
-	ft := &fakeTicks{ch: make(chan time.Time)}
-	s.newTicker = ft.newTicker
+	ft := &fakeTicks{ch: make(chan time.Time), done: make(chan struct{})}
+	s.newTicker, s.ticked = ft.newTicker, ft.polled
 	c := newTestCore(t)
 	s.sourceCore = c.srv.URL
 	testCoresMu.Lock()
