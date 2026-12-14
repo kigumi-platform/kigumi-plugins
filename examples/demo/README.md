@@ -109,6 +109,14 @@ You don't need it for the demo. kigumi shows runs and logs itself.
 - Team routing is code: dev's webhooks and its NotificationPolicy are catalog entities in [`git-catalog/notify-routing.yaml`](git-catalog/notify-routing.yaml). Warnings go to dev's mailbox (`dev@example.com`) and its pager, workflow failures and recoveries to its chat in business hours; on Japanese public holidays (`jp-holidays`) everything but danger is muted; both webhooks are hooksink, which checks each signature and logs to `data/hooksink.log`. **Deliveries → Details** shows the request and the route that sent it. Edit the file and run `./run.sh` again to change it.
 - **Silences** hold back what matches, for a while; **Silence** on a notification fills one in. As alice, **Deliveries** shows each email, what it said and how it went.
 
+**Audit trail**
+
+- Core records who did what in `data/audit`, hash-chained and signed. `kigumi audit verify data/audit` checks it.
+- Three sinks keep a copy elsewhere, as `audit.sinks` in `kigumi.yml` says. auditstore stands in for the places they write, under `data/auditstore`:
+  - audit-sink-http posts JSON lines, as to a log service: `http.jsonl`.
+  - audit-sink-syslog sends RFC 5424 messages, as to a syslog server: `syslog.log`.
+  - audit-sink-s3 puts objects locked in compliance mode, as in a bucket with Object Lock: `s3/kigumi-audit/<instance>/`, each object's lock in a `.lock` file beside it, and the checkpoint keys in `keys/`.
+
 **APIs** (`/api-docs`)
 
 - Browse kigumi's own APIs and send requests as the signed-in user.
@@ -125,6 +133,7 @@ You don't need it for the demo. kigumi shows runs and logs itself.
 | hooksink (stand-in webhook receiver for notify-webhook) | HTTP on 127.0.0.1:8092; logs to `data/hooksink.log` |
 | tracesink (stand-in OpenTelemetry collector for core's spans, logs and metrics) | OTLP/HTTP on 127.0.0.1:4318; a trace's spans at http://127.0.0.1:4318/spans?trace=<trace id>, which every log line names as `trace_id`. Forwards to `make monitoring`'s collector on 127.0.0.1:4320 while that runs |
 | ciissuer (stand-in CI platform's OpenID Connect issuer, as GitHub Actions') | http://127.0.0.1:8093; signs a job's ID token at `/token`, as below |
+| auditstore (stand-in log service, syslog server and S3 bucket for the audit sinks) | JSON lines on http://127.0.0.1:8094/audit, syslog on TCP 127.0.0.1:8095, S3 on http://127.0.0.1:8096; writes to `data/auditstore` |
 
 Dex, Dagu, githttp and mailsink start and stop with the demo.
 

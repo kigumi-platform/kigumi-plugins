@@ -58,6 +58,15 @@ telemetry:
   browser:                       # every page's web vitals, errors and spans, through core
     sampleRatio: 1               # spans of every page load, for the demo; 0.1 by default
 
+# Core's audit trail is on by default (data/audit). The sinks keep a copy
+# elsewhere too; here in data/auditstore, see run.sh.
+audit:
+  sinks:
+    - plugin: audit-sink-http
+    - plugin: audit-sink-syslog
+    - plugin: audit-sink-s3
+      batchWait: 10s               # fewer, bigger objects; 1m or more in production
+
 permissions:
   required: true                 # never run without permission-rbac; it also checks access to each plugin
   delegation: declared           # a plugin acting for a person takes only the contract permissions it declares
@@ -155,6 +164,27 @@ plugins:
     run: ../../catalog-source-signins/bin/catalog-source-signins
     config:
       expireAfter: 720h
+
+  # Audit sinks, each keeping a copy of core's audit log (audit.sinks).
+  - name: audit-sink-http
+    run: ../../audit-sink-http/bin/audit-sink-http
+    config:
+      url: http://127.0.0.1:8094/audit   # a log service taking JSON lines
+  - name: audit-sink-syslog
+    run: ../../audit-sink-syslog/bin/audit-sink-syslog
+    config:
+      address: 127.0.0.1:8095            # tcp to a loopback relay only; tls (the default) anywhere else
+      transport: tcp
+  - name: audit-sink-s3
+    run: ../../audit-sink-s3/bin/audit-sink-s3
+    config:
+      endpoint: http://127.0.0.1:8096    # http to a loopback address only; https anywhere else
+      region: us-east-1
+      bucket: kigumi-audit
+      pathStyle: true
+      accessKeyFile: data/s3-access-key
+      secretKeyFile: data/s3-secret-key
+      objectLock: { mode: compliance, retainDays: 1 }
 
   - name: catalog
     run: ../../catalog/bin/catalog

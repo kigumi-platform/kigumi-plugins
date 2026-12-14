@@ -76,6 +76,7 @@ func main() {
 	healer, watcher, cli := *alice, *alice, *bob
 	together(func() { selfHealing(&healer, bob) }, func() { liveWorkflows(&watcher) }, func() { cliLogin(&cli) })
 	restartPlugin(alice, bob)
+	auditSinks()
 	pluginIdentity(alice)
 	coreVersion(alice, bob, guest, anon)
 	runGate(alice, bob)
@@ -1094,6 +1095,117 @@ func restartPlugin(alice, bob *user) {
 		}
 		time.Sleep(200 * time.Millisecond)
 	}
+}
+
+// auditSinks checks that the audit sinks keep core's audit log where
+// auditstore stands in for a log service, a syslog server and an S3
+// bucket: the restart just recorded reaches each, every event from the
+// first with no gap, the S3 objects locked and the checkpoint keys beside
+// them.
+func auditSinks() {
+	const store = "../data/auditstore"
+	restart := ""
+	instance := ""
+	files, _ := filepath.Glob("../data/audit/*/*.jsonl")
+	for _, f := range files {
+		b, _ := os.ReadFile(f)
+		for _, line := range strings.Split(string(b), "\n") {
+			var ev auditEvent
+			if json.Unmarshal([]byte(line), &ev) == nil && ev.Type == "core.plugin.restart" {
+				restart, instance = ev.ID, ev.Emitter.Instance
+			}
+		}
+	}
+	if restart == "" {
+		failed("audit sinks: no core.plugin.restart in data/audit")
+		return
+	}
+	s3 := func() string {
+		var all strings.Builder
+		objs, _ := filepath.Glob(filepath.Join(store, "s3", "kigumi-audit", instance, "*", "*", "*", "*.jsonl"))
+		for _, o := range objs {
+			b, _ := os.ReadFile(o)
+			all.Write(b)
+		}
+		return all.String()
+	}
+	read := func(name string) string { b, _ := os.ReadFile(filepath.Join(store, name)); return string(b) }
+	// The S3 sink waits 10s (batchWait) to make bigger objects.
+	deadline := time.Now().Add(40 * time.Second)
+	for !(strings.Contains(read("http.jsonl"), restart) && strings.Contains(read("syslog.log"), restart) && strings.Contains(s3(), restart)) {
+		if time.Now().After(deadline) {
+			failed(fmt.Sprintf("audit sinks: %s not everywhere in 40s: http %v, syslog %v, s3 %v", restart,
+				strings.Contains(read("http.jsonl"), restart), strings.Contains(read("syslog.log"), restart), strings.Contains(s3(), restart)))
+			return
+		}
+		time.Sleep(250 * time.Millisecond)
+	}
+	// Every event from the first, with no gap; one sent again after a
+	// failure may come twice.
+	gapless := func(name, lines string, event func(string) string) {
+		seen := map[int]bool{}
+		top := 0
+		for _, line := range strings.Split(strings.TrimSpace(lines), "\n") {
+			var ev auditEvent
+			if err := json.Unmarshal([]byte(event(line)), &ev); err != nil || ev.Hash == "" {
+				failed(fmt.Sprintf("audit sinks: %s: not an event: %.120q", name, line))
+				return
+			}
+			if ev.Emitter.Instance == instance {
+				seen[ev.Emitter.Seq] = true
+				top = max(top, ev.Emitter.Seq)
+			}
+		}
+		for seq := 1; seq <= top; seq++ {
+			if !seen[seq] {
+				failed(fmt.Sprintf("audit sinks: %s: no event %d of %d", name, seq, top))
+				return
+			}
+		}
+	}
+	gapless("http.jsonl", read("http.jsonl"), func(l string) string { return l })
+	gapless("s3", s3(), func(l string) string { return l })
+	gapless("syslog.log", read("syslog.log"), func(l string) string {
+		// <PRI>1 TIME HOST APP - MSGID - <event>
+		if f := strings.SplitN(l, " ", 8); len(f) == 8 && strings.HasPrefix(f[0], "<") && strings.HasSuffix(f[0], ">1") && f[2] == instance && f[3] == "kigumi" {
+			return f[7]
+		}
+		return ""
+	})
+	locks, _ := filepath.Glob(filepath.Join(store, "s3", "kigumi-audit", instance, "*", "*", "*", "*.jsonl.lock"))
+	objs, _ := filepath.Glob(filepath.Join(store, "s3", "kigumi-audit", instance, "*", "*", "*", "*.jsonl"))
+	if len(locks) == 0 || len(locks) != len(objs) {
+		failed(fmt.Sprintf("audit sinks: %d S3 objects, %d locked", len(objs), len(locks)))
+	}
+	for _, l := range locks {
+		if b, _ := os.ReadFile(l); !strings.HasPrefix(string(b), "COMPLIANCE until ") {
+			failed(fmt.Sprintf("audit sinks: %s: %q", l, b))
+		}
+	}
+	keys, _ := filepath.Glob("../data/audit/keys/*.pem")
+	for _, k := range keys {
+		want, _ := os.ReadFile(k)
+		got, err := os.ReadFile(filepath.Join(store, "s3", "kigumi-audit", instance, "keys", filepath.Base(k)))
+		if err != nil || !bytes.Equal(got, want) {
+			failed("audit sinks: checkpoint key " + filepath.Base(k) + " not kept in S3 as core has it")
+		}
+	}
+	m := scrape()
+	for _, sink := range []string{"audit-sink-http", "audit-sink-syslog", "audit-sink-s3"} {
+		if !regexp.MustCompile(`kigumi_audit_sink_events_total\{[^}]*sink="` + sink + `"[^}]*\} [1-9]`).MatchString(m) {
+			failed("audit sinks: no events counted for " + sink)
+		}
+	}
+}
+
+type auditEvent struct {
+	ID      string `json:"id"`
+	Type    string `json:"type"`
+	Hash    string `json:"hash"`
+	Emitter struct {
+		Instance string `json:"instance"`
+		Seq      int    `json:"seq"`
+	} `json:"emitter"`
 }
 
 // coreVersion checks who core tells its version: signed-in users, for the
