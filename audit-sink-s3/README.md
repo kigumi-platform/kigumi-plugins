@@ -78,7 +78,7 @@ make test
 Without a cloud account, run it against [Versity S3 Gateway](https://github.com/versity/versitygw) (Apache-2.0), which serves S3 with Object Lock from a directory:
 
 ```sh
-podman run -d --name s3test -p 127.0.0.1:7070:7070 \
+docker run -d --name s3test -p 127.0.0.1:7070:7070 \
   -e ROOT_ACCESS_KEY=testroot -e ROOT_SECRET_KEY=testroot-secret \
   --entrypoint sh docker.io/versity/versitygw:v1.12.0 \
   -c 'mkdir -p /tmp/data /tmp/vers && exec versitygw posix --versioning-dir /tmp/vers /tmp/data'
@@ -87,7 +87,7 @@ AUDIT_SINK_S3_ENDPOINT=http://127.0.0.1:7070 AUDIT_SINK_S3_REGION=us-east-1 \
 AUDIT_SINK_S3_BUCKET=kigumi-audit-test AUDIT_SINK_S3_ACCESS_KEY=testroot \
 AUDIT_SINK_S3_SECRET_KEY=testroot-secret go test -run TestRealStore -v .
 
-podman rm -f s3test
+docker rm -f s3test
 ```
 
-Docker works the same. Before relying on a store in production, run it once against that store, such as a throwaway AWS S3 or R2 bucket.
+Podman works the same, `podman` in place of `docker`. Before relying on a store in production, run it once against that store, such as a throwaway AWS S3 or R2 bucket.
