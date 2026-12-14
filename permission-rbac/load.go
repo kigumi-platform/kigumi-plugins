@@ -2,6 +2,9 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -207,6 +210,11 @@ type loader struct {
 	snap atomic.Pointer[snapshot]
 	// metrics counts each snapshot published, when set (see metrics.go).
 	metrics *rbacMetrics
+
+	// onDocs, when set, hears the policy documents of each set built: their
+	// digest and count, the problems, and whether the set is in force now
+	// or rejected for them. It must not block.
+	onDocs func(digest string, docs int, probs []Problem, inForce bool)
 
 	// onBuilt, when set, hears each set built from the documents: the refs
 	// of the catalog's documents, the problems, and whether the set is in
@@ -511,6 +519,7 @@ func (l *loader) Reload(ctx context.Context) bool {
 		probs = append(probs, soft...)
 		sortProblems(probs)
 		l.built(catEntities, probs, false)
+		l.documents(docs, probs, false)
 		l.fail(probs)
 		return true
 	}
@@ -530,8 +539,36 @@ func (l *loader) Reload(ctx context.Context) bool {
 	l.snap.Store(snap)
 	l.metrics.stored(snap, true)
 	l.built(catEntities, probs, true)
+	l.documents(docs, probs, true)
 	slog.Info("policies loaded", "documents", len(docs))
 	return true
+}
+
+// documents tells onDocs of a set built from docs.
+func (l *loader) documents(docs []any, probs []Problem, inForce bool) {
+	if l.onDocs == nil {
+		return
+	}
+	digested := docs
+	if !inForce {
+		// Documents that do not parse are not among docs: the problems
+		// tell this rejected set from the one in force.
+		digested = append(slices.Clone(docs), probs)
+	}
+	l.onDocs(digestOf(digested), len(docs), probs, inForce)
+}
+
+// digestOf is the documents' sha256: the same documents, in the same order,
+// have the same digest.
+func digestOf(docs []any) string {
+	h := sha256.New()
+	enc := json.NewEncoder(h)
+	for _, d := range docs {
+		if err := enc.Encode(d); err != nil {
+			fmt.Fprintf(h, "%v\n", d)
+		}
+	}
+	return "sha256:" + hex.EncodeToString(h.Sum(nil))
 }
 
 // built tells onBuilt of a set built from es.

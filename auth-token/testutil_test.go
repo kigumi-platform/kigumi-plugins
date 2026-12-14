@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/base64"
@@ -69,7 +70,7 @@ type fakeCore struct {
 func newFakeCore(t *testing.T, pub ed25519.PublicKey) *fakeCore {
 	t.Helper()
 	f := &fakeCore{pub: pub}
-	f.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	f.srv = httptest.NewServer(contracts.Core(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
 		defer f.mu.Unlock()
 		switch r.URL.Path {
@@ -199,7 +200,7 @@ func newFakeCore(t *testing.T, pub ed25519.PublicKey) *fakeCore {
 			}
 			http.NotFound(w, r)
 		}
-	}))
+	})))
 	t.Cleanup(f.srv.Close)
 	return f
 }
@@ -231,7 +232,16 @@ func newRig(t *testing.T) *rig {
 	if err := s.applyConfig([]byte(`{}`)); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(g.flushAudit)
 	return g
+}
+
+// flushAudit sends the audit events the plugin queued to the fake core.
+func (g *rig) flushAudit() {
+	g.t.Helper()
+	if err := g.s.audit.Flush(context.Background()); err != nil {
+		g.t.Errorf("audit events not sent: %v", err)
+	}
 }
 
 // who describes the identity core signs for a request.

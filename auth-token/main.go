@@ -135,6 +135,8 @@ func runServer(addr, name, token, dataDir, rawConfig, core string) error {
 		s.run(sweepCtx, sweepEvery, func(err error) { slog.Error("cannot save tokens", "err", err) })
 		close(sweepDone)
 	}()
+	// Audit events queued by Report go until shutdown, then a moment more.
+	go s.audit.Run(sweepCtx)
 	errc := make(chan error, 1)
 	go func() { errc <- hs.Serve(ln) }()
 	slog.Info("listening", "addr", ln.Addr().String())

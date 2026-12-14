@@ -369,6 +369,30 @@ kgm_[0-9A-Za-z]{38}
 
 Wire the scanner's alert to the revoke endpoint above, so a leaked token is dead minutes after it is pushed.
 
+## Audit events
+
+The plugin records what it does in core's audit trail (see core's `docs/audit-events.md`). A token is recorded before it is handed over. When the trail cannot take the event, the token ends at once and the request is answered 503 `audit_unavailable`: no credential leaves unrecorded. A token ending is recorded without waiting, and never refused.
+
+From the contracts it provides:
+
+| Type | When |
+|---|---|
+| `cli-login.token.issue` | A command-line tool collects its token after its person approved the sign-in; denied when the code or verifier is wrong |
+| `cli-login.token.revoke` | A tool signs out |
+| `token-exchange.token.exchange` | A CI job exchanges its platform's token for a service account's, or is refused; the actor is the account, with the platform's issuer and subject |
+
+Its own, named after the plugin (`auth-token` here):
+
+| Type | When |
+|---|---|
+| `auth-token.token.create` | Someone makes a token on the API tokens pages, or is refused |
+| `auth-token.token.end` | A token ends early: revoked, reported leaked, unused, its account removed, replaced by signing the same tool in again, or signed out |
+| `auth-token.token.rename` | A token is renamed |
+| `auth-token.token.lookup` | Someone looks up which token a value is |
+| `auth-token.login.answer` | A person approves or denies a command-line sign-in, or may not |
+
+Events carry token ids and owners, never token values.
+
 ## Metrics
 
 The plugin serves its metrics to core (`telemetry.metrics` in its manifest), which adds them to `/_kigumi/metrics` with `plugin="auth-token"`, and [the SDK's metrics](../sdk/README.md#the-sdks-metrics) too.

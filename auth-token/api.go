@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -15,6 +14,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/audit"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/authz"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/identity"
 )
@@ -392,6 +392,7 @@ func (s *server) createToken(w http.ResponseWriter, r *http.Request, c caller, c
 		writeError(w, http.StatusServiceUnavailable, "permission_unavailable", "cannot check your permissions now; try again shortly")
 		return
 	case !ok:
+		s.reportDenied(r, s.typeCreate(), "forbidden", nil)
 		writeError(w, http.StatusForbidden, "forbidden", deny)
 		return
 	case !recent(w, c, "make an API token"):
@@ -414,7 +415,7 @@ func (s *server) createToken(w http.ResponseWriter, r *http.Request, c caller, c
 		return
 	}
 	rec := &record{Name: name, Scopes: scopes, Permissions: perms, Owner: tokOwner, CreatedBy: ownerOf(c.id)}
-	tok, err := s.mint(r.Context(), cfg, rec, time.Duration(days)*day, nil)
+	tok, err := s.mint(r, cfg, rec, time.Duration(days)*day, nil)
 	switch {
 	case errors.Is(err, errTooMany):
 		writeError(w, http.StatusConflict, "too_many_tokens", what+" "+strconv.Itoa(cfg.MaxPerUser)+" tokens already; revoke one first")
@@ -422,6 +423,11 @@ func (s *server) createToken(w http.ResponseWriter, r *http.Request, c caller, c
 	case err != nil:
 		slog.ErrorContext(r.Context(), "cannot make a token", "err", err)
 		writeError(w, http.StatusInternalServerError, "internal", "cannot save the token")
+		return
+	}
+	made := audit.Event{Type: s.typeCreate(), Outcome: audit.Success, Resource: tokenResource(rec.ID), Data: map[string]any{
+		"owner": rec.Owner.Sub, "scopes": orEmpty(rec.Scopes), "permissions": orEmpty(rec.Permissions), "expiresInDays": days}}
+	if !s.recordIssued(w, r, rec, made) {
 		return
 	}
 	writeJSON(w, http.StatusCreated, map[string]any{"token": tok, "item": s.item(*rec, false)})
@@ -434,7 +440,8 @@ func (s *server) createToken(w http.ResponseWriter, r *http.Request, c caller, c
 // exchanged token, against federation.maxInForce). Tokens made on the
 // pages, by signing a command-line tool in and by exchange all come here,
 // so all are logged and told alike; audit adds to the log line.
-func (s *server) mint(ctx context.Context, cfg *config, rec *record, lasts time.Duration, replace func(*record) bool, audit ...any) (string, error) {
+func (s *server) mint(r *http.Request, cfg *config, rec *record, lasts time.Duration, replace func(*record) bool, logAttrs ...any) (string, error) {
+	ctx := r.Context()
 	tok, err := newToken()
 	if err != nil {
 		return "", err
@@ -455,7 +462,8 @@ func (s *server) mint(ctx context.Context, cfg *config, rec *record, lasts time.
 	for _, old := range replaced {
 		slog.InfoContext(ctx, "API token ended", "audit", true, "token", old.ID, "name", old.Name, "owner", old.Owner.Sub, "by", rec.Owner.Sub, "reason", endReplaced, "replacedBy", rec.ID)
 	}
-	attrs := append([]any{"audit", true, "token", rec.ID, "name", rec.Name, "scopes", rec.Scopes, "permissions", rec.Permissions, "owner", rec.Owner.Sub, "by", rec.CreatedBy.Sub, "expires", rec.Expires}, audit...)
+	s.reportEnded(r, replaced, endReplaced, rec.ID)
+	attrs := append([]any{"audit", true, "token", rec.ID, "name", rec.Name, "scopes", rec.Scopes, "permissions", rec.Permissions, "owner", rec.Owner.Sub, "by", rec.CreatedBy.Sub, "expires", rec.Expires}, logAttrs...)
 	slog.InfoContext(ctx, "API token created", attrs...)
 	s.notifyCreated(cfg, *rec)
 	return tok, nil
@@ -500,6 +508,7 @@ func (s *server) revokeToken(w http.ResponseWriter, r *http.Request, c caller, i
 		return
 	}
 	slog.InfoContext(r.Context(), "API token revoked", "audit", true, "token", id, "name", rec.Name, "owner", rec.Owner.Sub, "by", c.id.Sub, "reason", reason)
+	s.reportEnded(r, gone, reason, "")
 	s.notifyEnded(s.config(), gone, reason, c.id.Sub, c.id.Name)
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -548,6 +557,7 @@ func (s *server) renameToken(w http.ResponseWriter, r *http.Request, c caller, i
 	}
 	if old != name {
 		slog.InfoContext(r.Context(), "API token renamed", "audit", true, "token", id, "from", old, "to", name, "owner", rec.Owner.Sub, "by", c.id.Sub)
+		s.report(r, audit.Event{Type: s.typeRename(), Outcome: audit.Success, Resource: tokenResource(id), Data: map[string]any{"owner": rec.Owner.Sub}})
 	}
 	writeJSON(w, http.StatusOK, s.item(rec, false))
 }
@@ -570,6 +580,7 @@ func (s *server) revokeUser(w http.ResponseWriter, r *http.Request, c caller) {
 		writeError(w, http.StatusServiceUnavailable, "permission_unavailable", "cannot check your permissions now; try again shortly")
 		return
 	case !may:
+		s.reportDenied(r, s.typeEnd(), "forbidden", &audit.Resource{Type: "user", ID: user})
 		writeError(w, http.StatusForbidden, "forbidden", "you may revoke only your own tokens and your groups' service accounts'")
 		return
 	}
@@ -582,6 +593,7 @@ func (s *server) revokeUser(w http.ResponseWriter, r *http.Request, c caller) {
 	for _, rec := range gone {
 		slog.InfoContext(r.Context(), "API token revoked", "audit", true, "token", rec.ID, "name", rec.Name, "owner", rec.Owner.Sub, "by", c.id.Sub, "exchanged", rec.Federated != nil)
 	}
+	s.reportEnded(r, gone, endRevoked, "")
 	s.notifyEnded(s.config(), gone, endRevoked, c.id.Sub, c.id.Name)
 	writeJSON(w, http.StatusOK, map[string]int{"revoked": len(gone)})
 }
@@ -631,6 +643,7 @@ func (s *server) lookupToken(w http.ResponseWriter, r *http.Request, c caller) {
 		}
 	}
 	slog.InfoContext(r.Context(), "API token looked up", "audit", true, "token", rec.ID, "owner", rec.Owner.Sub, "by", c.id.Sub)
+	s.report(r, audit.Event{Type: s.typeLookup(), Outcome: audit.Success, Resource: tokenResource(rec.ID), Data: map[string]any{"owner": rec.Owner.Sub}})
 	writeJSON(w, http.StatusOK, s.item(rec, true))
 }
 
@@ -680,6 +693,7 @@ func (s *server) revokeLeaked(w http.ResponseWriter, r *http.Request) {
 	for _, rec := range gone {
 		slog.InfoContext(r.Context(), "API token revoked", "audit", true, "token", rec.ID, "name", rec.Name, "owner", rec.Owner.Sub, "by", "token holder", "reason", "reported leaked")
 	}
+	s.reportEnded(r, gone, endLeaked, "")
 	s.notifyEnded(s.config(), gone, endLeaked, "", "")
 	writeJSON(w, http.StatusOK, map[string]int{"revoked": len(gone), "alreadyEnded": len(ids) - len(gone)})
 }

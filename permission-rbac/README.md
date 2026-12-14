@@ -135,6 +135,16 @@ A role that grants a permission grants what it implies too (`implies` in its dec
 
 See the [reference](docs/reference.md) for details, timing and the API.
 
+## Audit events
+
+The plugin records which policies decide in core's audit trail (see core's `docs/audit-events.md`):
+
+| Type | When |
+|---|---|
+| `permission-rbac.policy.load` | At start, and when the policy files or Policy entities change. A rejected change is a failure, and the last good set stays in force |
+
+Each event carries the documents' digest, so an auditor can tell which set decided at any time. The type is named after the plugin.
+
 ## Metrics
 
 The plugin serves its metrics to core (`telemetry.metrics` in its manifest), which adds them to `/_kigumi/metrics` with `plugin="permission-rbac"`, and [the SDK's metrics](../sdk/README.md#the-sdks-metrics) too.

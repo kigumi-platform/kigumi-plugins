@@ -17,6 +17,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/audit"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/health"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/identity"
@@ -64,6 +65,14 @@ type server struct {
 	status   *catalog.StatusReporter
 	statusMu sync.Mutex
 	reported map[string]bool // the refs reported on
+
+	// audit records in core's audit trail which policies decide; nil
+	// without core. lastPolicy is the digest last reported, lastInForce
+	// whether it was in force (see audit.go).
+	audit       *audit.Recorder
+	policyMu    sync.Mutex
+	lastPolicy  string
+	lastInForce bool
 
 	mu     sync.Mutex
 	cur    *running
@@ -203,6 +212,7 @@ func (s *server) applyConfig(raw []byte) error {
 	l.core = s.core
 	l.metrics = s.metrics
 	l.onBuilt = s.reportBuilt
+	l.onDocs = s.reportPolicy
 	if c.CatalogNamespaces != nil {
 		if s.core == nil {
 			return errors.New("invalid config: a catalog source needs KIGUMI_CORE")
@@ -286,6 +296,7 @@ func (s *server) manifest() map[string]any {
 			{"name": s.policyReadPerm(), "description": "Read the loaded roles, role bindings and policies, in the UI and API"},
 		},
 		"runtime": map[string]any{"localFs": true},
+		"audit":   map[string]any{"types": s.auditTypes()},
 		"ui":      map[string]any{"entry": "/", "nav": map[string]any{"label": "Permissions", "icon": "shield", "order": 90}},
 		"api":     map[string]any{"openapi": "/openapi.yml"},
 		"configSchema": map[string]any{

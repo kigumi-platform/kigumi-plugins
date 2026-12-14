@@ -21,6 +21,8 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/audit"
 )
 
 // Signing a command-line tool in (cli-login.v1): the tool starts a login,
@@ -572,13 +574,19 @@ func (s *server) handleLoginToken(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	l, code := s.logins.take(in.LoginID, in.CodeVerifier, in.Code)
+	if code == "invalid_grant" {
+		// A wrong verifier or code, maybe someone else's attempt: who asked
+		// is not known. Waiting and polling too fast are a tool's normal
+		// asking, and a denial is recorded when the person answers.
+		s.report(r, audit.Event{Type: typeCLIIssue, Outcome: audit.Denied, Reason: code, Actor: &audit.Actor{Type: "anonymous", Credential: &audit.Credential{Type: "cli"}}})
+	}
 	if code != "" {
 		writeError(w, http.StatusBadRequest, code, loginErrors[code])
 		return
 	}
 	rec := &record{Name: toolName(l.client), Scopes: l.scopes, Permissions: l.perms, Owner: l.approver, CreatedBy: l.approver,
 		Client: &tool{Kind: toolCLI, Name: l.client.Name, Host: l.client.Host, Flow: l.flow}}
-	tok, err := s.mint(r.Context(), cfg, rec, time.Duration(l.days)*day, sameTool(l.approver.Sub, l.client.Host), "via", "cli-login", "flow", l.flow, "from", l.from.IP)
+	tok, err := s.mint(r, cfg, rec, time.Duration(l.days)*day, sameTool(l.approver.Sub, l.client.Host), "via", "cli-login", "flow", l.flow, "from", l.from.IP)
 	switch {
 	case errors.Is(err, errTooMany):
 		writeError(w, http.StatusBadRequest, "too_many_tokens", "you have "+strconv.Itoa(cfg.MaxPerUser)+" API tokens already; revoke one on your API tokens page, then sign in again")
@@ -586,6 +594,12 @@ func (s *server) handleLoginToken(w http.ResponseWriter, r *http.Request) {
 	case err != nil:
 		slog.ErrorContext(r.Context(), "cannot make a token", "err", err)
 		writeError(w, http.StatusServiceUnavailable, "unavailable", "cannot save the token now; sign in again")
+		return
+	}
+	issued := audit.Event{Type: typeCLIIssue, Outcome: audit.Success, Resource: tokenResource(rec.ID),
+		Actor: &audit.Actor{Type: "user", Sub: l.approver.Sub, Credential: &audit.Credential{Type: "cli"}},
+		Data:  map[string]any{"client": clientName(l.client), "scopes": orEmpty(rec.Scopes)}}
+	if !s.recordIssued(w, r, rec, issued) {
 		return
 	}
 	s.notifyCLISignIn(cfg, *rec, l.from)
@@ -617,6 +631,7 @@ func (s *server) handleLogout(w http.ResponseWriter, r *http.Request) {
 	tok := strings.TrimSpace(in.Token)
 	rec, ok := s.store.find(tok)
 	if !wellFormed(tok) || !ok {
+		s.report(r, audit.Event{Type: typeCLIRevoke, Outcome: audit.Failure, Reason: "not_found", Actor: &audit.Actor{Type: "anonymous", Credential: &audit.Credential{Type: "token"}}})
 		writeJSON(w, http.StatusOK, map[string]bool{"revoked": false})
 		return
 	}
@@ -626,9 +641,17 @@ func (s *server) handleLogout(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusServiceUnavailable, "unavailable", "cannot sign out now; try again")
 		return
 	}
+	holder := &audit.Actor{Type: "user", Sub: rec.Owner.Sub, Credential: &audit.Credential{Type: "token", ID: rec.ID}}
+	if isAccount(rec.Owner.Sub) {
+		holder.Type = "serviceaccount"
+	}
+	ended := audit.Event{Type: typeCLIRevoke, Outcome: audit.Success, Resource: tokenResource(rec.ID), Actor: holder}
 	if len(gone) > 0 {
 		slog.InfoContext(r.Context(), "API token revoked", "audit", true, "token", rec.ID, "name", rec.Name, "owner", rec.Owner.Sub, "by", rec.Owner.Sub, "reason", endSignedOut)
+	} else {
+		ended.Outcome, ended.Reason = audit.Failure, "token_ended"
 	}
+	s.report(r, ended)
 	writeJSON(w, http.StatusOK, map[string]bool{"revoked": len(gone) > 0})
 }
 
@@ -870,6 +893,7 @@ func (s *server) answerLogin(w http.ResponseWriter, r *http.Request, c caller, c
 			writeError(w, http.StatusServiceUnavailable, "permission_unavailable", "cannot check your permissions now; try again shortly")
 			return
 		case !ok:
+			s.reportDenied(r, s.typeAnswer(), "forbidden", &audit.Resource{Type: "login", ID: id})
 			writeError(w, http.StatusForbidden, "forbidden", "you may not sign in tools from the command line; ask an administrator")
 			return
 		case !recent(w, c, "sign a command-line tool in"):
@@ -902,6 +926,8 @@ func (s *server) answerLogin(w http.ResponseWriter, r *http.Request, c caller, c
 		verb = "approved"
 	}
 	slog.InfoContext(r.Context(), "command-line sign-in "+verb, "audit", true, "flow", l.flow, "client", l.client.Name, "host", l.client.Host, "from", l.from.IP, "by", c.id.Sub)
+	s.report(r, audit.Event{Type: s.typeAnswer(), Outcome: audit.Success, Resource: &audit.Resource{Type: "login", ID: id},
+		Data: map[string]any{"answer": verb, "flow": l.flow, "client": clientName(l.client)}})
 	out := map[string]string{}
 	switch {
 	case l.flow != flowLoopback:

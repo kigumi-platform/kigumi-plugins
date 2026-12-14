@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/audit"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/identity"
 )
@@ -54,8 +55,19 @@ func (s *server) handleExchange(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	from := cleanClient(r.Header.Get("X-Forwarded-For"), r.Header.Get("User-Agent"))
+	// verified is the platform's token, once its signature is checked: an
+	// event names only a verified token's subject.
+	var verified subject
 	logRefusal := func(f *refusal, issuer string, claims map[string]any) {
 		s.exchanges.WithLabelValues(issuer, f.result).Inc()
+		ev := audit.Event{Type: typeExchange, Outcome: audit.Denied, Reason: reasonOf(f.result), Actor: exchangeActor(in.ServiceAccount, verified)}
+		if f.fault {
+			ev.Outcome = audit.Failure
+		}
+		if isAccount(in.ServiceAccount) {
+			ev.Resource = &audit.Resource{Type: "serviceaccount", ID: in.ServiceAccount}
+		}
+		s.report(r, ev)
 		attrs := []any{"audit", true, "result", f.result, "detail", f.detail, "issuer", issuer, "account", in.ServiceAccount, "from", from.IP}
 		if sub, ok := claims["sub"].(string); ok {
 			attrs = append(attrs, "subject", sub)
@@ -93,6 +105,7 @@ func (s *server) handleExchange(w http.ResponseWriter, r *http.Request) {
 		s.writeRefusal(w, f)
 		return
 	}
+	verified = sub
 	issuer := sub.issuer.Name
 	switch ok, err := s.replays.take(sub.replay, sub.exp, s.now()); {
 	case err != nil:
@@ -157,7 +170,7 @@ func (s *server) handleExchange(w http.ResponseWriter, r *http.Request) {
 	if v, ok := sub.claims["sub"].(string); ok && len(v) <= 512 {
 		rec.Federated.Sub = v
 	}
-	tok, err := s.mint(r.Context(), cfg, rec, lasts, nil, "via", "token-exchange", "issuer", issuer, "subject", rec.Federated.Sub, "rule", ruleName, "from", from.IP)
+	tok, err := s.mint(r, cfg, rec, lasts, nil, "via", "token-exchange", "issuer", issuer, "subject", rec.Federated.Sub, "rule", ruleName, "from", from.IP)
 	switch {
 	case errors.Is(err, errTooMany):
 		f := refuse(exchangeTooMany, "%d exchanged tokens in force", cfg.Federation.MaxInForce)
@@ -168,6 +181,11 @@ func (s *server) handleExchange(w http.ResponseWriter, r *http.Request) {
 		f := &refusal{result: exchangeUnavailable, detail: err.Error(), fault: true}
 		logRefusal(f, issuer, sub.claims)
 		writeError(w, http.StatusServiceUnavailable, "unavailable", "cannot save the token now; try again")
+		return
+	}
+	exchanged := audit.Event{Type: typeExchange, Outcome: audit.Success, Actor: exchangeActor(a.Sub, sub),
+		Resource: &audit.Resource{Type: "serviceaccount", ID: a.Sub}, Data: map[string]any{"rule": ruleName}}
+	if !s.recordIssued(w, r, rec, exchanged) {
 		return
 	}
 	keep = true

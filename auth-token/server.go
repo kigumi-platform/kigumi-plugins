@@ -20,6 +20,7 @@ import (
 
 	"github.com/prometheus/client_golang/prometheus"
 
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/audit"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/authz"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/health"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/identity"
@@ -99,9 +100,10 @@ type server struct {
 	client   *http.Client
 	now      func() time.Time
 	mux      *http.ServeMux
-	logins   *logins  // command-line sign-ins waiting for their person
-	issuers  *issuers // the keys of the issuers token exchange accepts
-	replays  replays  // subject tokens exchanged, against replay
+	audit    *audit.Recorder // records what it does in core's audit trail
+	logins   *logins         // command-line sign-ins waiting for their person
+	issuers  *issuers        // the keys of the issuers token exchange accepts
+	replays  replays         // subject tokens exchanged, against replay
 
 	// sending counts notifications on their way, so tests can wait.
 	sending sync.WaitGroup
@@ -128,6 +130,7 @@ func newServer(name, token, dataDir, core string) (*server, error) {
 		store:    st,
 		verifier: identity.NewVerifier(core, name, client),
 		authz:    &authz.Client{Core: core, Token: token, HTTP: client},
+		audit:    audit.New(core, token, audit.WithHTTP(client)),
 		core:     core,
 		client:   client,
 		now:      time.Now,
@@ -390,6 +393,7 @@ func (s *server) manifest() map[string]any {
 		"delegation": map[string][]string{"catalog.v1": {permissions.CatalogEntityRead}},
 		// What it tells people about their tokens.
 		"notifications": topics,
+		"audit":         map[string]any{"types": s.auditTypes()},
 		"mount":         defaultMount,
 		"runtime":       map[string]any{"localFs": true},
 		"ui": map[string]any{
@@ -589,6 +593,7 @@ func (s *server) run(ctx context.Context, interval time.Duration, logf func(erro
 		for _, rec := range unused {
 			slog.Info("API token ended", "audit", true, "token", rec.ID, "name", rec.Name, "owner", rec.Owner.Sub, "reason", endUnused, "lastUsed", rec.LastUsed)
 		}
+		s.reportEnded(nil, unused, endUnused, "")
 		if err != nil {
 			logf(err)
 		}

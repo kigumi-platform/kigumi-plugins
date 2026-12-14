@@ -341,6 +341,7 @@ func (s *server) checkAccounts(ctx context.Context, missing map[string]time.Time
 		for _, rec := range gone {
 			slog.Info("API token ended", "audit", true, "token", rec.ID, "name", rec.Name, "owner", rec.Owner.Sub, "reason", endRemoved)
 		}
+		s.reportEnded(nil, gone, endRemoved, "")
 	}
 }
 

@@ -16,6 +16,7 @@ import (
 	"syscall"
 	"time"
 
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/audit"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/envfile"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/listener"
@@ -109,6 +110,7 @@ func runServer(addr, name, token, core, rawConfig string) error {
 	// Whether each policy entity is in force shows on its page, from the
 	// first load on.
 	s.status = catalog.NewStatusReporter(strings.TrimRight(core, "/"), token)
+	s.audit = audit.New(strings.TrimRight(core, "/"), token)
 	applyStartupConfig(s, rawConfig)
 
 	ln, cleanup, err := listener.Open(addr)
@@ -126,6 +128,7 @@ func runServer(addr, name, token, core, rawConfig string) error {
 	w.On(catalogKinds, s.catalogChanged)
 	go w.Run(ctx)
 	go s.status.Run(ctx)
+	go s.audit.Run(ctx)
 	go s.watchDeclared(ctx)
 	slog.Info("listening", "addr", ln.Addr().String())
 
