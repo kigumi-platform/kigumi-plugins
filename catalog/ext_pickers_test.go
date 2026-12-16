@@ -277,3 +277,36 @@ func TestFramePicker(t *testing.T) {
 		t.Error("bridge.js does not answer picker requests with handlePicker")
 	}
 }
+
+// The URLs the kit mode's copy keeps, run in node: safe links and images,
+// and for <use> a fragment or one of the shell's icons, never another file.
+func TestKitURLs(t *testing.T) {
+	n := node(t)
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "urls.mjs"), []byte(readWeb(t, "ext/urls.js")), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	script := `
+import assert from "node:assert/strict";
+import { safeURL } from "./urls.mjs";
+
+assert.equal(safeURL("href", "#i-x", "use"), "#i-x");
+assert.equal(safeURL("href", "/_kigumi/ui/icons.svg#i-copy", "use"), "/_kigumi/ui/icons.svg#i-copy");
+for (const bad of ["/_kigumi/ui/icons.svg", "/_kigumi/ui/icons.svg#x", "/plugin/evil.svg#i-copy", "https://x.test/icons.svg#i-a",
+  "/_kigumi/ui/icons.svg#i-a/../x", "//x.test/_kigumi/ui/icons.svg#i-a", "data:image/svg+xml,<svg/>#i-a"]) {
+  assert.equal(safeURL("href", bad, "use"), null, bad);
+}
+assert.equal(safeURL("href", "/catalog/x", "a"), "/catalog/x");
+assert.equal(safeURL("href", "https://x.test", "a"), "https://x.test");
+assert.equal(safeURL("href", "javascript:alert(1)", "a"), null);
+assert.equal(safeURL("href", "//x.test", "a"), null);
+assert.equal(safeURL("src", "data:image/png;base64,AA", "img"), "data:image/png;base64,AA");
+assert.equal(safeURL("href", "data:image/png;base64,AA", "a"), null);
+`
+	if err := os.WriteFile(filepath.Join(dir, "test.mjs"), []byte(script), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command(n, filepath.Join(dir, "test.mjs")).CombinedOutput(); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+}

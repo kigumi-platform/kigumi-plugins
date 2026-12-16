@@ -1,0 +1,417 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/prometheus/client_golang/prometheus"
+
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/audit"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/auditsink"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/authz"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/entitymatch"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/health"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/identity"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/logs"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/metrics"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/picker"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/route"
+	openapiroute "kigumi.sadman.xyz/kigumi-plugins/sdk/go/route/openapi"
+)
+
+// defaultPluginName is the plugin's name unless core configures another
+// (KIGUMI_PLUGIN_NAME).
+const defaultPluginName = "audit"
+
+const (
+	pluginVersion  = "0.1.0"
+	defaultPrefix  = "/audit"
+	maxBodyBytes   = 1 << 20
+	uiCapability   = "catalog-entity-ui.v1"
+	sinkCapability = "audit-sink.v1"
+	tabID          = "audit"
+	// storeFile is the database in the plugin's data directory.
+	storeFile = "audit.db"
+	// defaultRetentionDays is how long events are kept unless config says.
+	defaultRetentionDays = 90
+)
+
+// The health conditions besides Configured.
+const (
+	condStore = "StoreWritable" // the last batch was written, gating nothing: core sends it again
+	condChain = "ChainIntact"   // every event received links to the one before, and checkpoints verify
+)
+
+// defaultTab is the entities with the Audit tab unless config says: those
+// events are about or done by.
+func defaultTab() *entitymatch.Match {
+	return &entitymatch.Match{Kinds: []string{"component", "api", "resource", "system", "domain", "workflow", "instance", "user", "group", "serviceaccount"}}
+}
+
+// settings is what the current config makes.
+type settings struct {
+	retention time.Duration
+	tab       *entitymatch.Match
+}
+
+type server struct {
+	health     health.Conditions
+	name       string
+	token      [sha256.Size]byte
+	coreToken  string
+	core       string
+	mux        *http.ServeMux
+	settings   atomic.Pointer[settings]
+	store      *store
+	verifier   *identity.Verifier
+	authz      *authz.Client
+	audit      *audit.Recorder
+	metrics    *metrics.Registry
+	m          serverMetrics
+	readsMu    sync.Mutex
+	reads      map[string]time.Time // when a reader's query was last recorded, by reader and query
+	now        func() time.Time
+	httpClient *http.Client
+}
+
+type serverMetrics struct {
+	ingested *prometheus.CounterVec
+	problems *prometheus.CounterVec
+	pruned   *prometheus.CounterVec
+	events   *prometheus.GaugeVec
+	bytes    *prometheus.GaugeVec
+	queries  *prometheus.HistogramVec
+}
+
+func newServer(token string) *server {
+	s := &server{name: defaultPluginName, token: sha256.Sum256([]byte(token)), coreToken: token,
+		reads: map[string]time.Time{}, now: time.Now,
+		httpClient: &http.Client{Timeout: 10 * time.Second, Transport: logs.Transport(nil)}}
+	s.metrics = metrics.New(defaultPluginName)
+	s.m = serverMetrics{
+		ingested: s.metrics.Counter("events_received_total", "Events taken from core and kept", "instance"),
+		problems: s.metrics.Counter("chain_problems_total", "Events received that do not link to the one before, or checkpoints that do not verify", "instance"),
+		pruned:   s.metrics.Counter("events_pruned_total", "Events deleted for being older than retentionDays"),
+		events:   s.metrics.Gauge("store_events", "Events in the store"),
+		bytes:    s.metrics.Gauge("store_bytes", "Size of the store's database"),
+		queries:  s.metrics.Histogram("query_duration_seconds", "How long reading events took", prometheus.DefBuckets, "op"),
+	}
+	s.health.ReadyWhen(health.Configured)
+	s.health.SetStatus(condStore, health.Unknown, "NothingReceived", "")
+	s.health.SetStatus(condChain, health.Unknown, "NothingReceived", "")
+	s.mux = http.NewServeMux()
+	s.mux.HandleFunc("GET /_kigumi/manifest", s.handleManifest)
+	s.mux.HandleFunc("GET /_kigumi/health", s.handleHealth)
+	s.mux.Handle("GET /_kigumi/metrics", s.metrics.Handler())
+	s.mux.HandleFunc("PUT /_kigumi/config", s.handleConfig)
+	s.mux.HandleFunc("POST "+auditsink.EventsPath, s.handleBatch)
+	s.mux.HandleFunc("GET /_kigumi/cap/"+uiCapability+"/extensions", s.handleExtensions)
+	s.mux.HandleFunc("GET /_kigumi/cap/"+uiCapability+"/presence", s.handlePresence)
+	s.mux.HandleFunc("GET /_kigumi/cap/"+picker.Capability+"/pickers", s.handlePickers)
+	s.mux.HandleFunc("GET /_kigumi/cap/"+picker.Capability+"/pickers/{id}", s.handleSuggest)
+	s.mux.HandleFunc("GET /_kigumi/cap/"+picker.Capability+"/pickers/{id}/values", s.handleLookup)
+	s.mux.HandleFunc("/_kigumi/", func(w http.ResponseWriter, r *http.Request) {
+		writeError(w, http.StatusNotFound, "not_found", "no such endpoint")
+	})
+	s.mux.HandleFunc("/", s.serveUI)
+	return s
+}
+
+// connect sets where core is, for permission checks, identities and the
+// audit trail.
+func (s *server) connect(core string) {
+	s.core = strings.TrimRight(core, "/")
+	s.verifier = identity.NewVerifier(s.core, s.name, s.httpClient)
+	s.authz = &authz.Client{Core: s.core, Token: s.coreToken, HTTP: s.httpClient}
+	s.audit = audit.New(s.core, s.coreToken, audit.WithHTTP(s.httpClient))
+}
+
+// ServeHTTP checks the bearer token on every request before routing.
+func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if !s.tokenOK(r) {
+		w.Header().Set("WWW-Authenticate", "Bearer")
+		writeError(w, http.StatusUnauthorized, "unauthorized", "missing or invalid plugin token")
+		return
+	}
+	route.Hand(s.mux, apiRoutes, mountPrefix).ServeHTTP(w, r)
+}
+
+func (s *server) tokenOK(r *http.Request) bool {
+	h := r.Header.Get("Authorization")
+	const prefix = "Bearer "
+	if len(h) <= len(prefix) || !strings.EqualFold(h[:len(prefix)], prefix) {
+		return false
+	}
+	got := sha256.Sum256([]byte(h[len(prefix):]))
+	return subtle.ConstantTimeCompare(got[:], s.token[:]) == 1
+}
+
+func writeJSON(w http.ResponseWriter, code int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(code)
+	json.NewEncoder(w).Encode(v)
+}
+
+func writeError(w http.ResponseWriter, code int, errCode, msg string) {
+	writeJSON(w, code, map[string]any{"error": map[string]string{"code": errCode, "message": msg}})
+}
+
+// applyConfig checks raw and makes the server ready.
+func (s *server) applyConfig(raw []byte) error {
+	var in struct {
+		RetentionDays *int `json:"retentionDays"`
+		EntityTab     *struct {
+			Match *entitymatch.Match `json:"match"`
+		} `json:"entityTab"`
+	}
+	if t := bytes.TrimSpace(raw); len(t) == 0 || t[0] != '{' {
+		return errors.New("invalid config: a JSON object is required")
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&in); err != nil {
+		return fmt.Errorf("invalid config: %w", err)
+	}
+	if dec.More() {
+		return errors.New("invalid config: trailing data")
+	}
+	st := &settings{retention: defaultRetentionDays * 24 * time.Hour, tab: defaultTab()}
+	if in.RetentionDays != nil {
+		if *in.RetentionDays < 1 || *in.RetentionDays > 3650 {
+			return errors.New("invalid config: retentionDays is 1 to 3650")
+		}
+		st.retention = time.Duration(*in.RetentionDays) * 24 * time.Hour
+	}
+	if in.EntityTab != nil {
+		if in.EntityTab.Match == nil {
+			return errors.New("invalid config: entityTab: a match is required")
+		}
+		if err := in.EntityTab.Match.Check(); err != nil {
+			return fmt.Errorf("invalid config: entityTab.match: %w", err)
+		}
+		st.tab = in.EntityTab.Match
+	}
+	s.settings.Store(st)
+	return nil
+}
+
+func (s *server) handleConfig(w http.ResponseWriter, r *http.Request) {
+	raw, err := io.ReadAll(io.LimitReader(r.Body, maxBodyBytes))
+	if err == nil {
+		err = s.applyConfig(raw)
+	}
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_config", err.Error())
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *server) handleHealth(w http.ResponseWriter, r *http.Request) {
+	s.health.SetConfigured(s.settings.Load() != nil)
+	s.health.Write(w)
+}
+
+func (s *server) handleManifest(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, s.manifest())
+}
+
+// The plugin's own permissions, after its name.
+func (s *server) permRead() string       { return s.name + ".event.read" }
+func (s *server) permExport() string     { return s.name + ".export.create" }
+func (s *server) permEntityRead() string { return s.name + ".entity.read" }
+
+// The plugin's own audit types: reading and exporting the trail are
+// recorded in it.
+func (s *server) typeRead() string   { return s.name + ".events.read" }
+func (s *server) typeExport() string { return s.name + ".events.export" }
+
+// manifest is the plugin manifest core fetches from /_kigumi/manifest.
+func (s *server) manifest() map[string]any {
+	str := func(d string) map[string]any { return map[string]any{"type": "string", "description": d} }
+	return map[string]any{
+		"apiVersion":  "kigumi/v1",
+		"name":        s.name,
+		"version":     pluginVersion,
+		"title":       "Audit",
+		"description": "Search core's audit trail of recent weeks, export it for auditors, and see what was done to each catalog entity and by each user",
+		"provides":    []string{sinkCapability, uiCapability, picker.Capability},
+		"requires":    []string{"permission.v1"},
+		"permissions": []map[string]any{
+			{"name": s.permRead(), "description": "Read every event of the audit trail on the Audit page; without it, people see only what they did themselves"},
+			{"name": s.permExport(), "description": "Export events of the audit trail, and the signed bundles auditors verify with kigumi audit verify"},
+			{"name": s.permEntityRead(), "resource": "catalog-entity", "description": "Read the Audit tab of a catalog entity: what was done to it, and by it or its members for a user, service account or group"},
+		},
+		"audit": map[string]any{"types": []map[string]any{
+			{"type": s.typeRead(), "class": "api_activity", "severity": "low", "resource": "audit",
+				"description": "Someone read events of the audit trail other than their own.",
+				"when":        "The first time in 10 minutes someone reads with the same filters, on the Audit page, an Audit tab or kigumi audit.",
+				"schema": map[string]any{"type": "object", "additionalProperties": false, "properties": map[string]any{
+					"query":  str("The filters, as a query string."),
+					"scope":  map[string]any{"type": "string", "enum": []string{"all", "entity"}, "description": "all: every event the filters pick; entity: those of the entity, through its Audit tab."},
+					"entity": str("The entity whose events were read; the event's resource id too."),
+				}}},
+			{"type": s.typeExport(), "class": "api_activity", "severity": "medium", "resource": "audit",
+				"description": "Someone exported events of the audit trail.",
+				"schema": map[string]any{"type": "object", "additionalProperties": false, "properties": map[string]any{
+					"query":  str("The filters, as a query string."),
+					"format": map[string]any{"type": "string", "enum": []string{"jsonl", "csv", "bundle"}, "description": "What was exported."},
+				}}},
+		}},
+		"telemetry": map[string]any{"metrics": map[string]any{"prefix": metrics.Prefix(defaultPluginName)}},
+		"mount":     defaultPrefix,
+		"public":    []string{"/assets/"}, // the tab's module, which the catalog loads
+		"api":       map[string]any{"openapi": "/openapi.yml"},
+		"ui":        map[string]any{"entry": "/", "nav": map[string]any{"label": "Audit", "icon": "clipboard-check", "order": 85}},
+		"configSchema": map[string]any{
+			"type":                 "object",
+			"additionalProperties": false,
+			"properties": map[string]any{
+				"retentionDays": map[string]any{"type": "integer", "minimum": 1, "maximum": 3650, "default": defaultRetentionDays,
+					"description": "How many days of events the store keeps for searching; the audit sinks keep them for as long as you must"},
+				"entityTab": map[string]any{
+					"description":          "The Audit tab on catalog entity pages; unset, components, APIs, resources, systems, domains, workflows, instances, users, groups and service accounts",
+					"type":                 "object",
+					"additionalProperties": false,
+					"required":             []string{"match"},
+					"properties": map[string]any{
+						"match": entitymatch.Schema("The entities that get the Audit tab"),
+					},
+				},
+			},
+		},
+	}
+}
+
+// apiRoutes names the API's requests for core's metrics, by the API
+// document's paths.
+var apiRoutes = openapiroute.MustPaths(openapiDoc)
+
+// handleBatch keeps a batch core sends: in the store, checked against the
+// chain. An error has core send it again.
+func (s *server) handleBatch(w http.ResponseWriter, r *http.Request) {
+	if !auditsink.FromCore(r) {
+		writeError(w, http.StatusForbidden, "forbidden", "only core sends audit events")
+		return
+	}
+	b, err := auditsink.ReadBatch(r)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "bad_request", "not a batch of audit events: "+err.Error())
+		return
+	}
+	if s.store == nil {
+		writeError(w, http.StatusServiceUnavailable, "not_ready", "the store is not open")
+		return
+	}
+	res, err := s.store.ingest(r.Context(), b)
+	s.health.SetResult(condStore, err, "Written", "WriteFailed")
+	if err != nil {
+		slog.ErrorContext(r.Context(), "audit events not kept; core sends them again", "instance", b.Instance, "first", b.First, "last", b.Last, "err", err)
+		writeError(w, http.StatusServiceUnavailable, "unavailable", "the events were not kept: "+err.Error())
+		return
+	}
+	s.m.ingested.WithLabelValues(b.Instance).Add(float64(res.added))
+	if len(res.problems) > 0 {
+		s.m.problems.WithLabelValues(b.Instance).Add(float64(len(res.problems)))
+		for _, p := range res.problems {
+			slog.ErrorContext(r.Context(), "audit chain broken", "problem", p)
+		}
+		s.health.SetStatus(condChain, health.False, "Broken", fmt.Sprintf("%s; see the Audit page's status", res.problems[len(res.problems)-1]))
+	} else if c, _ := s.health.Get(condChain); res.added > 0 && c.Status != health.False {
+		s.health.SetStatus(condChain, health.True, "Intact", "")
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// handleExtensions answers catalog-entity-ui.v1: the Audit tab.
+func (s *server) handleExtensions(w http.ResponseWriter, r *http.Request) {
+	st := s.settings.Load()
+	items := []any{}
+	if st != nil && (len(st.tab.Not) == 0 || entitymatch.Supports(r, "not")) {
+		items = append(items, map[string]any{
+			"id":        tabID,
+			"title":     "Audit",
+			"placement": "tab",
+			"module":    "/assets/tab.js",
+			"element":   "audit-tab",
+			"match":     st.tab,
+			"kit":       true,
+			"presence":  true,
+		})
+	}
+	body, _ := json.Marshal(map[string]any{"items": items})
+	sum := sha256.Sum256(body)
+	etag := `"` + hex.EncodeToString(sum[:8]) + `"`
+	w.Header().Set("ETag", etag)
+	if r.Header.Get("If-None-Match") == etag {
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Write(body)
+}
+
+// handlePresence answers whether the user may read the entity's Audit tab:
+// for those who may not, there is none.
+func (s *server) handlePresence(w http.ResponseWriter, r *http.Request) {
+	identity := r.Header.Get("X-Kigumi-Identity")
+	ref := r.URL.Query().Get("entity")
+	if identity == "" || !refRE.MatchString(ref) {
+		writeError(w, http.StatusBadRequest, "bad_request", "asked without a user, or entity is not kind:namespace/name")
+		return
+	}
+	items := map[string]any{}
+	if s.settings.Load() != nil {
+		ok, err := s.mayReadEntity(r.Context(), identity, ref)
+		if err != nil {
+			writeError(w, http.StatusServiceUnavailable, "permission_unavailable", "permissions cannot be checked")
+			return
+		}
+		items[tabID] = map[string]bool{"present": ok}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": items})
+}
+
+// run prunes old events and measures the store until ctx ends.
+func (s *server) run(ctx context.Context) {
+	go s.audit.Run(ctx)
+	tick := time.NewTicker(time.Minute)
+	defer tick.Stop()
+	lastPrune := time.Time{}
+	for {
+		if st := s.settings.Load(); st != nil && s.now().Sub(lastPrune) >= time.Hour {
+			n, err := s.store.prune(ctx, s.now().Add(-st.retention))
+			if err != nil {
+				slog.Error("old audit events not deleted", "err", err)
+			} else {
+				lastPrune = s.now()
+				s.m.pruned.WithLabelValues().Add(float64(n))
+				if n > 0 {
+					slog.Info("old audit events deleted", "events", n)
+				}
+			}
+		}
+		if events, size, err := s.store.size(ctx); err == nil {
+			s.m.events.WithLabelValues().Set(float64(events))
+			s.m.bytes.WithLabelValues().Set(float64(size))
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		}
+	}
+}

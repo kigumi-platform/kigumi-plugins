@@ -5,6 +5,7 @@
 // a click with a modifier key, or one without this script, opens.
 
 import { openDialog } from "./ext/dialog.js";
+import { highlight } from "/_kigumi/ui/highlight.js";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 const FORMATS = [
@@ -91,7 +92,7 @@ function show(link) {
         const r = await fetch(href(format, true));
         if (!r.ok) throw new Error(`HTTP ${r.status}`);
         const text = await r.text();
-        if (n === seq) code.textContent = text;
+        if (n === seq) code.replaceChildren(highlight(text, format));
       } catch (err) {
         if (n === seq) code.textContent = `The source cannot be read (${err.message}).`;
       }

@@ -7,7 +7,9 @@
 package main
 
 import (
+	"archive/tar"
 	"bytes"
+	"compress/gzip"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
@@ -77,6 +79,7 @@ func main() {
 	together(func() { selfHealing(&healer, bob) }, func() { liveWorkflows(&watcher) }, func() { cliLogin(&cli) })
 	restartPlugin(alice, bob)
 	auditSinks()
+	auditStore(alice, bob)
 	pluginIdentity(alice)
 	coreVersion(alice, bob, guest, anon)
 	runGate(alice, bob)
@@ -1198,10 +1201,162 @@ func auditSinks() {
 	}
 }
 
+// auditStore checks the audit plugin: it fills from core as a sink with
+// every event linked and signed in turn; alice (admins) reads all of it,
+// bob only what he did and the Audit tab of what his team owns; an export
+// is recorded before it is made; a bundle checks with kigumi audit verify
+// and the public key core keeps; and kigumi audit query reads it.
+func auditStore(alice, bob *user) {
+	const api = "/api/audit"
+	type page struct {
+		Scope string `json:"scope"`
+		Items []struct {
+			Instance string     `json:"instance"`
+			Event    auditEvent `json:"event"`
+			Chain    struct {
+				OK      bool   `json:"ok"`
+				Problem string `json:"problem"`
+			} `json:"chain"`
+		} `json:"items"`
+	}
+	var access struct{ ReadAll, Export bool }
+	if alice.getJSON(api+"/access", &access); !access.ReadAll || !access.Export {
+		fail(alice, http.MethodGet, api+"/access", fmt.Sprintf("alice may not read and export: %+v", access))
+	}
+	// The restart restartPlugin made reaches the store, as the sinks.
+	var p page
+	deadline := time.Now().Add(40 * time.Second)
+	for alice.getJSON(api+"/events?type=core.plugin.restart&since=1h", &p); len(p.Items) == 0 && time.Now().Before(deadline); {
+		time.Sleep(250 * time.Millisecond)
+		alice.getJSON(api+"/events?type=core.plugin.restart&since=1h", &p)
+	}
+	if len(p.Items) == 0 || p.Scope != "all" {
+		fail(alice, http.MethodGet, api+"/events", fmt.Sprintf("no core.plugin.restart in the store in 40s (scope %q)", p.Scope))
+	}
+	alice.getJSON(api+"/events?limit=500", &p)
+	for _, it := range p.Items {
+		if !it.Chain.OK {
+			fail(alice, http.MethodGet, api+"/events", fmt.Sprintf("seq %d broken: %s", it.Event.Emitter.Seq, it.Chain.Problem))
+		}
+	}
+	instance := ""
+	if len(p.Items) > 0 {
+		instance = p.Items[0].Instance
+	}
+
+	// bob: his own, whatever he asks for; the tab of what dev owns only.
+	var own page
+	bob.getJSON(api+"/events?since=1h&limit=500&actor=user:default/alice", &own)
+	if own.Scope != "own" || len(own.Items) != 0 {
+		fail(bob, http.MethodGet, api+"/events", fmt.Sprintf("bob read alice's events: scope %q, %d", own.Scope, len(own.Items)))
+	}
+	bob.getJSON(api+"/events?since=1h&limit=500", &own)
+	if len(own.Items) == 0 {
+		fail(bob, http.MethodGet, api+"/events", "bob sees none of his own events")
+	}
+	for _, it := range own.Items {
+		if it.Event.Actor.Sub != "user:default/bob" {
+			fail(bob, http.MethodGet, api+"/events", "bob sees an event of "+it.Event.Actor.Sub)
+			break
+		}
+	}
+	var tab page
+	if bob.getJSON(api+"/events?entity=component:default/receipts", &tab); tab.Scope != "entity" {
+		fail(bob, http.MethodGet, api+"/events?entity=component:default/receipts", "bob cannot read the Audit tab of what dev owns")
+	}
+	bob.get(api+"/events?entity=workflow:default/restart-team-service", http.StatusForbidden)
+	bob.get(api+"/status", http.StatusForbidden)
+	bob.get(api+"/export", http.StatusForbidden)
+
+	// A bundle for auditors: checked with the public key core keeps.
+	bundle := alice.get(api + "/bundle?since=1h")
+	dir, err := os.MkdirTemp("", "smoke-audit-")
+	if err != nil {
+		failed("audit store: " + err.Error())
+		return
+	}
+	defer os.RemoveAll(dir)
+	if err := untar(bundle, dir); err != nil {
+		fail(alice, http.MethodGet, api+"/bundle", "not a tar.gz: "+err.Error())
+	} else if keys, _ := filepath.Glob("../data/audit/keys/*.pem"); len(keys) == 0 {
+		failed("audit store: core keeps no public key")
+	} else {
+		args := []string{"audit", "verify"}
+		for _, k := range keys {
+			args = append(args, "--key", k)
+		}
+		out, err := exec.Command("../data/bin/kigumi", append(args, filepath.Join(dir, "audit", instance))...).CombinedOutput()
+		if err != nil {
+			fail(alice, http.MethodGet, api+"/bundle", fmt.Sprintf("kigumi audit verify: %v: %s", err, out))
+		}
+	}
+	// The bundle was recorded before it was made.
+	var exports page
+	deadline = time.Now().Add(20 * time.Second)
+	for alice.getJSON(api+"/events?type=audit.events.export&actor=user:default/alice&since=1h", &exports); len(exports.Items) == 0 && time.Now().Before(deadline); {
+		time.Sleep(250 * time.Millisecond)
+		alice.getJSON(api+"/events?type=audit.events.export&actor=user:default/alice&since=1h", &exports)
+	}
+	if len(exports.Items) == 0 {
+		fail(alice, http.MethodGet, api+"/events", "the export is not in the audit trail")
+	}
+
+	// kigumi audit query, with a read-only token of alice's.
+	var made struct {
+		Token string `json:"token"`
+	}
+	b := alice.postJSON("/api/tokens/tokens", map[string]any{"name": "smoke audit", "expiresInDays": 1, "scopes": []string{"*:read"}}, http.StatusCreated)
+	if b == nil || json.Unmarshal(b, &made) != nil || made.Token == "" {
+		fail(alice, http.MethodPost, "/api/tokens/tokens", "no token made")
+		return
+	}
+	cmd := exec.Command("../data/bin/kigumi", "audit", "query", "--server", base, "--type", "core.session.*", "--limit", "3", "--json")
+	cmd.Env = append(os.Environ(), "KIGUMI_API_TOKEN="+made.Token, "KIGUMI_CONFIG_DIR="+dir)
+	out, err := cmd.Output()
+	if lines := strings.Split(strings.TrimSpace(string(out)), "\n"); err != nil || len(lines) != 3 || !strings.Contains(lines[0], `"type":"core.session.`) {
+		failed(fmt.Sprintf("kigumi audit query: %v: %.300q", err, out))
+	}
+}
+
+// untar unpacks a tar.gz into dir.
+func untar(b []byte, dir string) error {
+	gz, err := gzip.NewReader(bytes.NewReader(b))
+	if err != nil {
+		return err
+	}
+	tr := tar.NewReader(gz)
+	for {
+		h, err := tr.Next()
+		if err == io.EOF {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		name := filepath.Join(dir, filepath.FromSlash(h.Name))
+		if !strings.HasPrefix(name, dir+string(filepath.Separator)) {
+			return fmt.Errorf("%s is outside the bundle", h.Name)
+		}
+		if err := os.MkdirAll(filepath.Dir(name), 0o700); err != nil {
+			return err
+		}
+		data, err := io.ReadAll(tr)
+		if err != nil {
+			return err
+		}
+		if err := os.WriteFile(name, data, 0o600); err != nil {
+			return err
+		}
+	}
+}
+
 type auditEvent struct {
-	ID      string `json:"id"`
-	Type    string `json:"type"`
-	Hash    string `json:"hash"`
+	ID    string `json:"id"`
+	Type  string `json:"type"`
+	Hash  string `json:"hash"`
+	Actor struct {
+		Sub string `json:"sub"`
+	} `json:"actor"`
 	Emitter struct {
 		Instance string `json:"instance"`
 		Seq      int    `json:"seq"`

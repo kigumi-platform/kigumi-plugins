@@ -25,6 +25,7 @@
 
 import { openSandbox } from "./bridge.js";
 import { scrollToOffset } from "./shared.js";
+import { safeURL } from "./urls.js";
 
 const HTML = new Set(
   (
@@ -99,19 +100,6 @@ const EVENT_FIELDS = [
   "data",
 ];
 
-// safeURL is value when it may stand in an URL attribute of tag, else null:
-// a relative URL, http(s), mailto or tel; a raster image as data for src;
-// only a fragment for <use>.
-function safeURL(name, value, tag) {
-  const v = String(value).trim();
-  if (tag === "use") return v.startsWith("#") ? v : null;
-  if (/^[a-z][a-z0-9+.-]*:/i.test(v)) {
-    if (/^(https?|mailto|tel):/i.test(v)) return v;
-    if (name === "src" && /^data:image\/(png|gif|jpeg|webp|avif)[;,]/i.test(v)) return v;
-    return null;
-  }
-  return v.startsWith("//") || v.startsWith("\\") ? null : v;
-}
 
 class Mirror {
   #ids = new WeakMap(); // page node -> id

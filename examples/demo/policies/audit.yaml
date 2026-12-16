@@ -1,0 +1,14 @@
+# Audit (the audit plugin). Admins (alice) read and export the whole trail
+# through the starter's admin role. Everyone else signed in sees on the
+# Audit page only what they did themselves, which needs no permission; and
+# the owners of an entity read its Audit tab: what was done to it.
+apiVersion: rbac.kigumi/v1
+kind: Policy
+metadata: {name: audit-owners}
+spec:
+  rules:
+    - effect: allow
+      subjects: ["*"]
+      permissions: [audit.entity.read]
+      resources: {types: [catalog-entity]}
+      when: ownerDepth >= 0

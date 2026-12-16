@@ -52,6 +52,15 @@ Backstage `catalog-info.yaml` files work as they are.
 
 TechDocs sites with `mkdocs.yml` work as they are.
 
+### Audit
+
+| Plugin | What it does |
+|---|---|
+| [audit](audit/README.md) | An Audit page and an Audit tab on catalog entities: core's audit trail of recent weeks to search, follow live and export, each event's place in the signed chain checked, and bundles auditors verify |
+| [audit-sink-s3](audit-sink-s3/README.md) | Keeps core's audit trail in S3 or a compatible store, under Object Lock when asked |
+| [audit-sink-syslog](audit-sink-syslog/README.md) | Sends core's audit trail to syslog (RFC 5424), over TLS by default |
+| [audit-sink-http](audit-sink-http/README.md) | Posts core's audit trail as JSON lines to a log service, such as a SIEM |
+
 ### Platform
 
 | Plugin | What it does |

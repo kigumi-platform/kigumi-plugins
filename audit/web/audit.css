@@ -1,0 +1,9 @@
+#audit-filters { margin-block: 1rem; flex-wrap: wrap; }
+#audit-filters label { display: inline-flex; gap: 0.35rem; align-items: center; }
+#audit-status .k-meta { margin: 0 0 0.5rem; }
+#audit-list table td .k-meta { display: block; }
+#audit-dialog dl { display: grid; grid-template-columns: max-content 1fr; gap: 0.25rem 1rem; }
+#audit-dialog dd { margin: 0; overflow-wrap: anywhere; }
+#audit-bundle form { padding: 1rem; }
+#audit-bundle h2 { margin: 0; font-size: 1rem; }
+#audit-bundle footer { justify-content: flex-end; }

@@ -18,6 +18,7 @@
 #   Sign in with Dex         carol@example.com / carolpass  (group dev)
 #   Username and password    alice / alicepass (admins), bob / bobpass1 (dev)
 #   Status page              everyone (policies/status.yaml); restarting, admins only
+#   Audit page               admins all, others their own; owners an entity's tab (policies/audit.yaml)
 #   Continue as guest        kigumi's own docs and APIs (policies/guests.yaml)
 #   API tokens               user menu > API tokens; curl -H "Authorization: Bearer kgm_..."
 #   Dagu (127.0.0.1:8090)    admin / adminpass
@@ -62,6 +63,7 @@ telemetry:
 # elsewhere too; here in data/auditstore, see run.sh.
 audit:
   sinks:
+    - plugin: audit                      # the Audit page's store
     - plugin: audit-sink-http
     - plugin: audit-sink-syslog
     - plugin: audit-sink-s3
@@ -166,6 +168,10 @@ plugins:
       expireAfter: 720h
 
   # Audit sinks, each keeping a copy of core's audit log (audit.sinks).
+  - name: audit                          # the Audit page and tab, searching recent weeks
+    run: ../../audit/bin/audit
+    config:
+      retentionDays: 30
   - name: audit-sink-http
     run: ../../audit-sink-http/bin/audit-sink-http
     config:

@@ -15,6 +15,7 @@ bin/
 /*/catalog-source-git
 /*/catalog-source-ical
 /*/catalog-validation
+/*/audit
 /*/deployments
 /*/deployment-source-workflows
 /*/calendar

@@ -1,5 +1,6 @@
 // The picker element is its own module.
 import "./picker.js";
+import { highlightAll } from "./highlight.js";
 import { Badges, ref as badgeRef } from "./badges.js";
 import { elsewhere, fresh, summary, where } from "./popups.js";
 
@@ -28,7 +29,7 @@ const LEVELS = ["info", "ok", "warning", "error"];
 const POPUP_FOR = 8000; // how long a pop-up stays when not pointed at
 const ICON_NAMES = new Set(["home", "list", "shield", "users", "user", "settings", "box", "book", "code",
   "database", "git-branch", "rocket", "chart", "key", "lock", "search", "server", "cloud", "file", "layers", "bell", "calendar",
-  "link", "check", "webhook", "wand"]);
+  "link", "check", "webhook", "wand", "clipboard-check"]);
 const UNAVAILABLE = "Navigation unavailable. The page still works; try reloading in a moment.";
 const SVG_NS = "http://www.w3.org/2000/svg";
 
@@ -1035,6 +1036,7 @@ class KigumiShell extends HTMLElement {
     if (this.#started) return; // moved in the DOM: keep the chrome and data
     this.#started = true;
     if (!this.#root) this.#render();
+    highlightAll(this); // a server-rendered page's <code data-k-highlight>
     if (this.hasAttribute("bare")) {
       // A bare page (the login page) is unauthenticated: whoever signs in next
       // must not see the previous user's chrome from this tab's cache.
@@ -1454,14 +1456,21 @@ class KigumiShell extends HTMLElement {
   }
 
   // Page helpers from kit.css: an open .k-menu closes on a click outside it or
-  // on one of its items; a [data-k-copy="id"] button copies that element's text.
+  // on one of its items; a [data-k-copy="id"] button copies that element's text,
+  // a [data-k-copy-text] button its own attribute's (an entity page's
+  // sandboxed extension, whose copy has no ids and whose frame may not be
+  // let at the clipboard).
   #pageClick(e) {
     const t = e.target instanceof Element ? e.target : null;
     for (const m of document.querySelectorAll("details.k-menu[open]")) {
       if (!t || !m.contains(t) || t.closest(".k-menu > div > :is(a, button)")) m.open = false;
     }
-    const btn = t?.closest("[data-k-copy]");
-    if (btn) this.#copy(document.getElementById(btn.getAttribute("data-k-copy"))?.textContent ?? "", btn);
+    const btn = t?.closest("[data-k-copy], [data-k-copy-text]");
+    if (!btn) return;
+    const text = btn.hasAttribute("data-k-copy-text")
+      ? btn.getAttribute("data-k-copy-text")
+      : document.getElementById(btn.getAttribute("data-k-copy"))?.textContent;
+    this.#copy(text ?? "", btn);
   }
 
   // Page helper: a <form data-k-autosubmit> submits itself when one of its

@@ -604,6 +604,58 @@ td.k-actions :is(button, select, .k-menu) + :is(button, select, .k-menu) {
   margin-inline-start: 0.25rem;
 }
 
+/* A pager for a list too long for one page, drawn by pager.js: which rows
+   are shown, how many a page holds, and the pages; ‹ and › that lead nowhere
+   are disabled, not hidden, so the pages do not move. */
+.k-pager {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.75rem;
+  margin: 0.75rem 0;
+  font-size: 0.9rem;
+}
+
+.k-pager-range {
+  margin-right: auto;
+  color: var(--k-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.k-pager-pages {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem;
+}
+
+.k-pager-pages > button {
+  min-width: 2.1rem;
+  font-variant-numeric: tabular-nums;
+}
+
+/* The current page reads as chosen, without colour alone: filled, bold and
+   not a button one can press again. */
+.k-pager-pages > button[aria-current="page"] {
+  color: var(--k-primary-fg);
+  background: var(--k-primary);
+  border-color: var(--k-primary);
+  font-weight: 600;
+  pointer-events: none;
+}
+
+.k-pager-gap {
+  padding: 0 0.25rem;
+  color: var(--k-muted);
+}
+
+.k-pager label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  color: var(--k-muted);
+}
+
 .k-toolbar {
   display: flex;
   flex-wrap: wrap;
@@ -844,17 +896,26 @@ kigumi-picker[multiple] {
   filter: none;
 }
 
+/* The list may be wider than a narrow box, so values fit on one line; it
+   stays within the window, and opens from the box's right edge when the box
+   is near the window's (.k-picker-pop-end). */
 .k-picker-pop {
   position: absolute;
   z-index: 20;
   top: calc(100% + 0.25rem);
   left: 0;
-  right: 0;
+  width: max(100%, 20rem);
+  max-width: min(32rem, calc(100vw - 1rem));
   overflow: hidden;
   background: var(--k-surface);
   border: 1px solid var(--k-line);
   border-radius: var(--k-radius);
   box-shadow: 0 10px 28px -10px rgb(0 0 0 / 0.3);
+}
+
+.k-picker-pop.k-picker-pop-end {
+  left: auto;
+  right: 0;
 }
 
 .k-picker-list,
@@ -867,6 +928,7 @@ kigumi-picker[multiple] {
 .k-picker-list {
   max-height: 18rem;
   padding: 0.25rem;
+  overflow-x: hidden;
   overflow-y: auto;
 }
 
@@ -938,8 +1000,12 @@ kigumi-picker[multiple] {
   min-width: 0;
 }
 
+/* A long value with no spaces, such as a ref, wraps rather than widening
+   the row past the list. */
 .k-picker-label {
+  min-width: 0;
   font-weight: 500;
+  overflow-wrap: anywhere;
 }
 
 .k-picker-ref {
@@ -1072,6 +1138,22 @@ kigumi-picker[multiple] {
   width: 1rem;
   height: 1rem;
   margin: 0;
+}
+
+/* A dialog for something to read, such as a record's details: wider, with
+   its content in a padded .k-dialog-body, where long code scrolls. */
+.k-dialog.k-dialog-wide {
+  width: min(60rem, calc(100vw - 2rem));
+}
+
+.k-dialog-body {
+  padding: 0.6rem 1rem 1rem;
+  overflow-wrap: anywhere;
+}
+
+.k-dialog-body pre {
+  max-height: 50vh;
+  overflow: auto;
 }
 
 .k-dialog > footer {

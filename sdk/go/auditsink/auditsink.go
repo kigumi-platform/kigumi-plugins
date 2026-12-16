@@ -263,14 +263,14 @@ func (s *Server) current() Keeper {
 	return s.keeper
 }
 
-// handleEvents keeps a batch core sends. Only core may send: another
-// plugin could otherwise write events of its making into the trail's
-// copy.
-func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
-	if r.Header.Get("X-Kigumi-Caller") != coreCaller {
-		writeError(w, http.StatusForbidden, "forbidden", "only core sends audit events")
-		return
-	}
+// FromCore says whether core sent r, as only it sends audit events: a
+// plugin calling the capability through core is refused.
+func FromCore(r *http.Request) bool { return r.Header.Get("X-Kigumi-Caller") == coreCaller }
+
+// ReadBatch reads and checks the batch r holds, for a plugin serving
+// audit-sink.v1 on a server of its own; Main does this for its Keeper. An
+// error means r is not a batch: answer 400.
+func ReadBatch(r *http.Request) (Batch, error) {
 	var b Batch
 	body, err := io.ReadAll(io.LimitReader(r.Body, maxBody+1))
 	if err == nil && len(body) > maxBody {
@@ -284,6 +284,18 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 	if err == nil {
 		err = b.Check()
 	}
+	return b, err
+}
+
+// handleEvents keeps a batch core sends. Only core may send: another
+// plugin could otherwise write events of its making into the trail's
+// copy.
+func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
+	if !FromCore(r) {
+		writeError(w, http.StatusForbidden, "forbidden", "only core sends audit events")
+		return
+	}
+	b, err := ReadBatch(r)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "bad_request", "not a batch of audit events: "+err.Error())
 		return

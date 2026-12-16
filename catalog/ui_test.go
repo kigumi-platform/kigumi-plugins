@@ -150,7 +150,7 @@ func TestUISource(t *testing.T) {
 		"apiVersion: kigumi/v1\nkind: Component\nmetadata:\n  name: payments\n",
 		"relations:", "targetRef: group:default/team-a",
 		`<a href="/catalog/component/default/payments/source" aria-current="page">YAML</a>`,
-		`data-k-copy="entity-source"`, `<code id="entity-source">`,
+		`data-k-copy="entity-source"`, `<code id="entity-source" data-k-highlight="yaml">`,
 		`href="/catalog/component/default/payments/source?format=yaml&amp;raw=1" download="payments.yaml"`,
 		`<kigumi-shell>`,
 	} {
@@ -158,7 +158,7 @@ func TestUISource(t *testing.T) {
 			t.Errorf("yaml page missing %q", want)
 		}
 	}
-	code := body[strings.Index(body, `<code id="entity-source">`):]
+	code := body[strings.Index(body, `<code id="entity-source"`):]
 	code = code[:strings.Index(code, "</code>")]
 	if regexp.MustCompile(`(?mi)^\s*(source|line):`).MatchString(code) {
 		t.Errorf("internal fields in the source: %s", code)
@@ -166,7 +166,7 @@ func TestUISource(t *testing.T) {
 
 	body = get(s, "/catalog/component/default/payments/source?format=json").Body.String()
 	for _, want := range []string{`&#34;apiVersion&#34;: &#34;kigumi/v1&#34;`, `&#34;targetRef&#34;: &#34;group:default/team-a&#34;`,
-		`<a href="/catalog/component/default/payments/source?format=json" aria-current="page">JSON</a>`} {
+		`<a href="/catalog/component/default/payments/source?format=json" aria-current="page">JSON</a>`, `data-k-highlight="json"`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("json page missing %q", want)
 		}

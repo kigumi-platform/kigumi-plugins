@@ -14,7 +14,7 @@ Add the three tags to any page. Keep `blocking="render"` on the script: the brow
 </kigumi-shell>
 ```
 
-Plain HTML (headings, tables, form controls, buttons, `code`, `pre`, `dl`, images no wider than their box) is styled by `kit.css` with no classes. Forms do not stack by default: add `.k-form` to stack full-width fields, or `.k-toolbar` to lay controls out inline. Extra classes: `.k-card`, `.k-grid`, `.k-badge`, `button.secondary`, `button.danger` (for what destroys or cannot be undone), `.k-banner` (a notice about the page), `.k-muted`, `.k-meta` (secondary details, such as when or by whom: small and muted), `.k-subhead` (an `h2` or `h3` heading a group, such as a grid of cards, sized for it), `.k-small` (compact controls: on a `button`, `input` or `select`, or on an element whose controls should all be compact, such as filters; a row's actions in `td.k-actions` are compact already), `.k-middle` (on a `table` of one-line rows: cells centred vertically, not at the top), `.k-card-foot` (a card's last line, such as its owner, kept at the bottom so cards in a row line it up), `.k-sr` (text for assistive technology only, such as a live region), `.k-dialog` (a modal `<dialog>` with `<header>`, content and `<footer>`, opened with `showModal()`; a `<label class="k-check">` inside asks one option), `.k-form` (buttons and selects in a `.k-toolbar` inside it keep their own width), `.k-toolbar`, `.k-error`, `.k-title` (heading with actions on the right), `.k-tabs` (links as tabs; mark the current one `aria-current="page"`), `.k-split` (a side column, such as a list of pages, beside the main one, kept in view as the page scrolls: `<div class="k-split"><nav>…</nav><div>…</div></div>`; a third child is a column on the right, such as what is on the page, left out below 1100 px), `.k-nav` (links down the side in nested lists; mark the current one `aria-current="page"`; a section without a page is a `<details>` with its title as the `<summary>`) and `.k-menu` (a `<details>` dropdown: `<details class="k-menu"><summary aria-label="More">…</summary><div>links or buttons</div></details>`; the shell closes it on an outside click or Escape), `.k-actions` (on a table's last `th` and `td`: a row's actions, such as its `.k-menu`, at the row's end and only as wide as they are). A button with `data-k-copy="<id>"` copies that element's text, shows a toast and, for two seconds, a tick and "Copied" in place of its own content. A `<form data-k-autosubmit>` submits itself (`requestSubmit()`) when one of its `<select>`s changes; keep a submit button in it for pages seen without JavaScript. Code is highlighted with a span per token in one of the editor-like groups `.k-hl-keyword`, `-string`, `-number`, `-comment`, `-function`, `-type`, `-constant`, `-tag`, `-attribute`, `-variable`, `-inserted`, `-deleted` and `-heading`, coloured by the matching `--k-hl-*` variables in both themes. Text is set in Inter and code in JetBrains Mono, both bundled. Tones colour a thing by what it means: `.k-tone-info`, `.k-tone-ok`, `.k-tone-warning` or `.k-tone-danger` sets `--k-tone`, which `.k-badge` and `.k-banner` take (`<span class="k-badge k-tone-danger">deprecated</span>`). Colours are CSS variables (`--k-bg`, `--k-fg`, `--k-muted`, `--k-line`, `--k-soft`, `--k-primary`, `--k-primary-fg`, `--k-danger`, `--k-ok`, `--k-warning`, `--k-info`; `--k-secondary`, `--k-secondary-fg`, `--k-header-bg` and `--k-header-fg` only when configured, so use them with a fallback). Light and dark follow the system, or `<html data-theme="light|dark">`.
+Plain HTML (headings, tables, form controls, buttons, `code`, `pre`, `dl`, images no wider than their box) is styled by `kit.css` with no classes. Forms do not stack by default: add `.k-form` to stack full-width fields, or `.k-toolbar` to lay controls out inline. Extra classes: `.k-card`, `.k-grid`, `.k-badge`, `button.secondary`, `button.danger` (for what destroys or cannot be undone), `.k-banner` (a notice about the page), `.k-muted`, `.k-meta` (secondary details, such as when or by whom: small and muted), `.k-subhead` (an `h2` or `h3` heading a group, such as a grid of cards, sized for it), `.k-small` (compact controls: on a `button`, `input` or `select`, or on an element whose controls should all be compact, such as filters; a row's actions in `td.k-actions` are compact already), `.k-middle` (on a `table` of one-line rows: cells centred vertically, not at the top), `.k-card-foot` (a card's last line, such as its owner, kept at the bottom so cards in a row line it up), `.k-sr` (text for assistive technology only, such as a live region), `.k-dialog` (a modal `<dialog>` with `<header>`, content and `<footer>`, opened with `showModal()`; a `<label class="k-check">` inside asks one option; `.k-dialog-wide` makes it wide, for something to read such as a record's details, with its content in a padded `<div class="k-dialog-body">` where long code scrolls; such a dialog should also close on a click beside it, `e.target === dialog`, as one with a form should not), `.k-form` (buttons and selects in a `.k-toolbar` inside it keep their own width), `.k-toolbar`, `.k-error`, `.k-title` (heading with actions on the right), `.k-tabs` (links as tabs; mark the current one `aria-current="page"`), `.k-split` (a side column, such as a list of pages, beside the main one, kept in view as the page scrolls: `<div class="k-split"><nav>…</nav><div>…</div></div>`; a third child is a column on the right, such as what is on the page, left out below 1100 px), `.k-nav` (links down the side in nested lists; mark the current one `aria-current="page"`; a section without a page is a `<details>` with its title as the `<summary>`) and `.k-menu` (a `<details>` dropdown: `<details class="k-menu"><summary aria-label="More">…</summary><div>links or buttons</div></details>`; the shell closes it on an outside click or Escape), `.k-actions` (on a table's last `th` and `td`: a row's actions, such as its `.k-menu`, at the row's end and only as wide as they are), `.k-pager` (a pager under a list too long for one page: draw it with [`pager.js`](#pagerjs), with its `.k-pager-range`). A button with `data-k-copy="<id>"` copies that element's text, shows a toast and, for two seconds, a tick and "Copied" in place of its own content; one with `data-k-copy-text="<text>"` copies that text, for an entity page's sandboxed extension, whose copy on the page keeps no ids and whose frame may not use the clipboard. A `<form data-k-autosubmit>` submits itself (`requestSubmit()`) when one of its `<select>`s changes; keep a submit button in it for pages seen without JavaScript. Code is highlighted with a span per token in one of the editor-like groups `.k-hl-keyword`, `-string`, `-number`, `-comment`, `-function`, `-type`, `-constant`, `-tag`, `-attribute`, `-variable`, `-inserted`, `-deleted` and `-heading`, coloured by the matching `--k-hl-*` variables in both themes. Text is set in Inter and code in JetBrains Mono, both bundled. Tones colour a thing by what it means: `.k-tone-info`, `.k-tone-ok`, `.k-tone-warning` or `.k-tone-danger` sets `--k-tone`, which `.k-badge` and `.k-banner` take (`<span class="k-badge k-tone-danger">deprecated</span>`). Colours are CSS variables (`--k-bg`, `--k-fg`, `--k-muted`, `--k-line`, `--k-soft`, `--k-primary`, `--k-primary-fg`, `--k-danger`, `--k-ok`, `--k-warning`, `--k-info`; `--k-secondary`, `--k-secondary-fg`, `--k-header-bg` and `--k-header-fg` only when configured, so use them with a fallback). Light and dark follow the system, or `<html data-theme="light|dark">`.
 
 ## JavaScript API
 
@@ -150,6 +150,63 @@ An extension of the [catalog's entity pages](../../catalog/docs/entity-pages.md)
 
 Any plugin can add pickers by providing [`picker.v1`](../../../kigumi/spec/capabilities/picker.v1/openapi.yml), such as `github/repos` for a plugin named `github`: list them, answer `suggest` (empty `q` for the first suggestions, `nextCursor` to page) and, if you can, `lookup` so stored values show with their labels. Answer only what the calling user may see, and give each suggestion the `group`, `badges`, `detail`, `href` and `disabled` that help the user choose. The element then works with it as `source="github/repos"`, or under a `name` the operator maps to it. Nothing else is needed on the page.
 
+## `pager.js`
+
+A list too long for one page gets the kit's pager, under the list (and above it too, when the page is long):
+
+```
+Showing 51–75 of 307    Rows [25]    ‹  1  2  [3]  4  5  …  13  ›
+```
+
+Use it rather than a "Load more" button: one sees where one is, can go to any page, and the page stays as long as it was. For an API that can skip to a page, such as with an offset:
+
+```js
+import { pager } from "/_kigumi/ui/pager.js";
+
+async function show(page) {
+  const answer = await get(`/things?limit=${size}&offset=${(page - 1) * size}`);
+  list.replaceChildren(table(answer.items), pager({
+    page, pages: Math.ceil(answer.total / size), start: (page - 1) * size, count: answer.items.length,
+    total: answer.total, size, label: "Pages of things",
+    on: { page: show, size: (n) => { size = n; show(1); } },
+  }));
+}
+```
+
+- `pager(options)` answers a `<nav class="k-pager">`, plain markup with kit classes, so it works on a plugin page and in an entity page's sandboxed extension alike.
+- The range reads "Showing 101–200 of 1,234". With `capped: true` the total is a floor ("of 10,000+"); without `total` it reads "Showing 101–200".
+- The pages: every one up to 7, else the first, the last and those around the current one, with "…" for the rest (`.k-pager-pages`, `.k-pager-gap`). The current page is marked `aria-current="page"`. ‹ and › that lead nowhere are disabled, not hidden.
+- With `more: true` pages past `pages` are not known yet, so "…" follows the last and › stays enabled: for a capped total, or an API that only answers a cursor to the next page.
+- With `on.size`, a select offers the rows per page (`SIZES`: 25, 50, 100, 200).
+- `Cursors` keeps the pages seen of a cursor API: `cursor(p)` to ask for page `p`, `shown(p, count, next)` with the answer, then `start()`, `page`, `pages` and `more` for the pager.
+
+```js
+const seen = new Cursors();
+async function show(page) {
+  const answer = await get(`/runs?limit=${size}&cursor=${seen.cursor(page)}`);
+  seen.shown(page, answer.items.length, answer.nextCursor);
+  list.replaceChildren(table(answer.items), pager({
+    page, pages: seen.pages, more: seen.more, start: seen.start(), count: answer.items.length,
+    on: { page: show },
+  }));
+}
+```
+
+## `highlight.js`
+
+Data a page shows as code, JSON or YAML, is highlighted in the kit's colours, as the docs plugin highlights code in Markdown:
+
+```js
+import { highlight } from "/_kigumi/ui/highlight.js";
+
+code.replaceChildren(highlight(JSON.stringify(value, null, 2), "json"));
+```
+
+- `highlight(code, lang)` answers a fragment of text and `<span class="k-hl-…">` (keys `attribute`, strings `string`, numbers `number`, `true`, `false` and `null` `constant`, YAML comments `comment` and `---` `keyword`). Text is set as text, never as markup, so any content is safe, and the spans are plain markup an entity page's sandboxed extension may draw.
+- `lang` is `json` or `yaml`; anything else, or more than 128 KiB (`MAX`), stays plain.
+- A server-rendered page marks its code instead: `shell.js` highlights each `<code data-k-highlight="json">` (or `yaml`) when the page loads. `highlightAll(root)` does it for code a script adds later.
+- Copying the code (`data-k-copy`) copies its text, without the spans.
+
 ## `<kigumi-entity-ref>`
 
 `picker.js` also defines `<kigumi-entity-ref>`, which shows a card about the entity it names, the picker's preview card, wherever a page shows an entity ref: the catalog's Related card and dependencies, the workflows plugin's runs. Wrap the ref as the page shows it, a link or text:
@@ -219,7 +276,7 @@ Icons a plugin may name (`spec.Icons` in kigumi's spec module), for `ui.nav.icon
 | ![search](icons/search.svg) | `search` | ![server](icons/server.svg) | `server` | ![cloud](icons/cloud.svg) | `cloud` |
 | ![file](icons/file.svg) | `file` | ![layers](icons/layers.svg) | `layers` | ![bell](icons/bell.svg) | `bell` |
 | ![calendar](icons/calendar.svg) | `calendar` | ![link](icons/link.svg) | `link` | ![check](icons/check.svg) | `check` |
-| ![webhook](icons/webhook.svg) | `webhook` | ![wand](icons/wand.svg) | `wand` | | |
+| ![webhook](icons/webhook.svg) | `webhook` | ![wand](icons/wand.svg) | `wand` | ![clipboard-check](icons/clipboard-check.svg) | `clipboard-check` |
 
 Pages may also use these, which are not nav icons, as `<svg><use href="/_kigumi/ui/icons.svg#i-more"/></svg>`:
 
@@ -244,4 +301,4 @@ The icons are [Lucide](https://lucide.dev)'s, under the ISC licence, in `web/LIC
 
 ## Served files
 
-`GET|HEAD /_kigumi/cap/ui.v1/{kit.css,shell.js,picker.js,popups.js,badges.js,icons.svg,inter.woff2,jetbrains-mono.woff2}`, plus `logo`, `logo-dark` and `favicon` when configured (with the type found in the file), each with a strong `ETag`; a matching `If-None-Match` gives `304`. The fonts are sent with `Cache-Control: public, max-age=604800`, the rest with `no-cache`. A page whose CSP sets `default-src` needs `font-src 'self'`.
+`GET|HEAD /_kigumi/cap/ui.v1/{kit.css,shell.js,picker.js,pager.js,highlight.js,popups.js,badges.js,icons.svg,inter.woff2,jetbrains-mono.woff2}`, plus `logo`, `logo-dark` and `favicon` when configured (with the type found in the file), each with a strong `ETag`; a matching `If-None-Match` gives `304`. The fonts are sent with `Cache-Control: public, max-age=604800`, the rest with `no-cache`. A page whose CSP sets `default-src` needs `font-src 'self'`.

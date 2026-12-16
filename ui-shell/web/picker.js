@@ -1268,6 +1268,7 @@ class KigumiPicker extends (globalThis.HTMLElement ?? class {}) {
     if (this.#rows.at(-1)?.more) nodes.push(this.#moreRow(i));
     this.#list.replaceChildren(...nodes.flat());
     this.#pop.hidden = false;
+    this.#align();
     this.#box.setAttribute("aria-expanded", "true");
     const keep = was ? this.#rows.findIndex((r) => r.value === was.value && !r.more === !was.more) : -1;
     this.#mark(keep, false);
@@ -1286,6 +1287,7 @@ class KigumiPicker extends (globalThis.HTMLElement ?? class {}) {
   #showNotice(lines) {
     this.#list.replaceChildren(...lines.map((l) => this.#line(l)));
     this.#pop.hidden = false;
+    this.#align();
     this.#announce(lines.join(". "));
   }
 
@@ -1296,13 +1298,23 @@ class KigumiPicker extends (globalThis.HTMLElement ?? class {}) {
     return h("li", { id: `${this.#id}-${i}`, role: "option", "aria-selected": "false", "aria-disabled": why ? "true" : null, class: why ? "k-picker-disabled" : null, "data-i": i },
       ic ? icon(ic) : null,
       h("span", { class: "k-picker-main" },
-        h("span", { class: "k-picker-label" }, ...marked(it.label, q)),
+        h("span", { class: "k-picker-label", title: it.label }, ...marked(it.label, q)),
         it.limited === true ? h("span", { class: "k-badge", title: STRINGS.limitedWhy }, STRINGS.limited) : null,
-        typeof it.description === "string" && it.description ? h("span", { class: "k-picker-ref" }, ...marked(it.description, q)) : null,
+        typeof it.description === "string" && it.description ? h("span", { class: "k-picker-ref", title: it.description }, ...marked(it.description, q)) : null,
         why ? h("span", { class: "k-picker-why" }, fill(STRINGS.cannotPick, { why })) : null),
       ...(Array.isArray(it.badges) ? it.badges : []).filter((b) => typeof b?.label === "string" && b.label).slice(0, 5)
         .map((b) => h("span", { class: `k-badge ${TONES[b.tone] ?? ""}`.trim() }, b.label)),
       problems ? h("span", { class: "k-badge k-tone-danger" }, plural(STRINGS.problems, problems)) : null);
+  }
+
+  // #align keeps the list, which may be wider than the box, on the screen:
+  // under the box from its left edge, or from its right edge when that would
+  // run past the window.
+  #align() {
+    this.#pop.classList.remove("k-picker-pop-end");
+    if (this.#pop.getBoundingClientRect().right > document.documentElement.clientWidth - 4) {
+      this.#pop.classList.add("k-picker-pop-end");
+    }
   }
 
   #moreRow(i) {

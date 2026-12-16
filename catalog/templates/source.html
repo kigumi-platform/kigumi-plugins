@@ -11,7 +11,7 @@
 <a href="{{$.Href .}}/source"{{if eq $.Format "yaml"}} aria-current="page"{{end}}>YAML</a>
 <a href="{{$.Href .}}/source?format=json"{{if eq $.Format "json"}} aria-current="page"{{end}}>JSON</a>
 </nav>
-<pre><code id="entity-source">{{$.Source}}</code></pre>
+<pre><code id="entity-source" data-k-highlight="{{$.Format}}">{{$.Source}}</code></pre>
 <p class="k-muted">{{if $.Filled}}As its source has it, refs full{{if .Relations}}, relations included{{end}}: without the {{if eq $.Filled 1}}field{{else}}{{$.Filled}} fields{{end}} entity-defaults providers filled in, which the catalog API and the entity's page include{{else}}As served by the catalog API{{if .Relations}}, relations included{{end}}{{end}}. Defined in {{.Source}}:{{.Line}}.</p>
 {{end}}
 {{end}}
