@@ -14,7 +14,7 @@ const dialog = document.getElementById("audit-dialog");
 const LIVE_EVERY = 5000;
 const MAX_OFFSET = 10000;
 const LIVE_HINT = "Adds events to the top as they are stored, every 5 seconds, while ticked";
-const FILTERS = ["since", "type", "outcome", "severity", "actor", "resource", "trace", "group", "plugin", "request", "entity", "instance", "from", "to"];
+const FILTERS = ["since", "type", "activity", "outcome", "severity", "actor", "resource", "trace", "group", "plugin", "request", "entity", "instance", "owner", "correlation", "from", "to"];
 
 const params = new URLSearchParams(location.search);
 if (!params.has("since") && !params.has("from") && !params.has("to")) params.set("since", "24h");
@@ -57,7 +57,11 @@ async function get(path) {
 
 function open(item) {
   const body = document.getElementById("audit-dialog-body");
-  body.replaceChildren(details(item));
+  body.replaceChildren(details(item, undefined, {
+    get,
+    open,
+    href: (id) => `?${new URLSearchParams({ correlation: id, since: "" })}`,
+  }));
   dialog.showModal();
 }
 document.getElementById("audit-dialog-close").addEventListener("click", () => dialog.close());

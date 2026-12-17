@@ -41,7 +41,7 @@ func (s *server) auditTypes() []map[string]any {
 	}
 	owner := str("Whom the token acts as: a user or a service account.")
 	return []map[string]any{
-		{"type": s.typeCreate(), "class": "account_change", "severity": "medium", "resource": "token",
+		{"type": s.typeCreate(), "class": "account_change", "severity": "medium", "activity": "create", "resource": "token",
 			"description": "An API token was made on the API tokens pages, for its maker or a service account.",
 			"schema": schema(map[string]any{
 				"owner":         owner,
@@ -49,7 +49,7 @@ func (s *server) auditTypes() []map[string]any {
 				"permissions":   list("The permissions it is narrowed to; none for all its owner's."),
 				"expiresInDays": map[string]any{"type": "integer", "description": "How many days it lasts."},
 			})},
-		{"type": s.typeEnd(), "class": "account_change", "severity": "medium", "resource": "token",
+		{"type": s.typeEnd(), "class": "account_change", "severity": "medium", "activity": "delete", "resource": "token",
 			"description": "An API token ended before it expired: revoked, reported leaked, unused, its account gone, replaced or signed out.",
 			"when":        "When someone revokes a token or reports it leaked, and when the plugin ends one unused, of a removed account, or replaced by signing the same tool in again.",
 			"schema": schema(map[string]any{
@@ -57,13 +57,14 @@ func (s *server) auditTypes() []map[string]any {
 				"reason":     map[string]any{"type": "string", "enum": []string{endRevoked, endLeaked, endUnused, endRemoved, endReplaced, endSignedOut}, "description": "Why it ended."},
 				"replacedBy": str("The id of the token that replaced it."),
 			})},
-		{"type": s.typeRename(), "class": "account_change", "severity": "low", "resource": "token",
+		{"type": s.typeRename(), "class": "account_change", "severity": "low", "activity": "update", "resource": "token",
 			"description": "An API token was renamed.",
-			"schema":      schema(map[string]any{"owner": owner})},
-		{"type": s.typeLookup(), "class": "api_activity", "severity": "medium", "resource": "token",
+			"schema":      schema(map[string]any{"owner": owner}),
+			"changes":     map[string]any{"name": map[string]any{"description": "The token's name, \"\" for none."}}},
+		{"type": s.typeLookup(), "class": "api_activity", "severity": "medium", "activity": "read", "resource": "token",
 			"description": "Someone looked up which token a token value is, such as one found leaked.",
 			"schema":      schema(map[string]any{"owner": owner})},
-		{"type": s.typeAnswer(), "class": "authentication", "severity": "medium", "resource": "login",
+		{"type": s.typeAnswer(), "class": "authentication", "severity": "medium", "activity": "logon", "resource": "login",
 			"description": "A person approved or denied a command-line tool's sign-in as them.",
 			"schema": schema(map[string]any{
 				"answer": map[string]any{"type": "string", "enum": []string{"approved", "denied"}, "description": "What they answered."},

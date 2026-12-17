@@ -1208,16 +1208,17 @@ func auditSinks() {
 // and the public key core keeps; and kigumi audit query reads it.
 func auditStore(alice, bob *user) {
 	const api = "/api/audit"
+	type item struct {
+		Instance string     `json:"instance"`
+		Event    auditEvent `json:"event"`
+		Chain    struct {
+			OK      bool   `json:"ok"`
+			Problem string `json:"problem"`
+		} `json:"chain"`
+	}
 	type page struct {
 		Scope string `json:"scope"`
-		Items []struct {
-			Instance string     `json:"instance"`
-			Event    auditEvent `json:"event"`
-			Chain    struct {
-				OK      bool   `json:"ok"`
-				Problem string `json:"problem"`
-			} `json:"chain"`
-		} `json:"items"`
+		Items []item `json:"items"`
 	}
 	var access struct{ ReadAll, Export bool }
 	if alice.getJSON(api+"/access", &access); !access.ReadAll || !access.Export {
@@ -1242,6 +1243,20 @@ func auditStore(alice, bob *user) {
 	instance := ""
 	if len(p.Items) > 0 {
 		instance = p.Items[0].Instance
+	}
+
+	// The run startRun began: an execute, tied by its run id to what was
+	// done to the run since, which the store finds by it.
+	var runs, same page
+	alice.getJSON(api+"/events?type=workflow.run.start&since=1h&limit=1", &runs)
+	if len(runs.Items) == 0 || runs.Items[0].Event.Activity != "execute" || runs.Items[0].Event.CorrelationID == "" {
+		fail(alice, http.MethodGet, api+"/events", fmt.Sprintf("no workflow.run.start with activity execute and a correlationId: %+v", runs.Items))
+	} else {
+		id := runs.Items[0].Event.CorrelationID
+		alice.getJSON(api+"/events?since=1h&correlation="+url.QueryEscape(id), &same)
+		if !slices.ContainsFunc(same.Items, func(it item) bool { return it.Event.ID == runs.Items[0].Event.ID }) {
+			fail(alice, http.MethodGet, api+"/events?correlation=", "the run's start is not found by its correlationId "+id)
+		}
 	}
 
 	// bob: his own, whatever he asks for; the tab of what dev owns only.
@@ -1351,10 +1366,12 @@ func untar(b []byte, dir string) error {
 }
 
 type auditEvent struct {
-	ID    string `json:"id"`
-	Type  string `json:"type"`
-	Hash  string `json:"hash"`
-	Actor struct {
+	ID            string `json:"id"`
+	Type          string `json:"type"`
+	Activity      string `json:"activity"`
+	CorrelationID string `json:"correlationId"`
+	Hash          string `json:"hash"`
+	Actor         struct {
 		Sub string `json:"sub"`
 	} `json:"actor"`
 	Emitter struct {

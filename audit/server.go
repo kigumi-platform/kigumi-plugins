@@ -256,7 +256,7 @@ func (s *server) manifest() map[string]any {
 			{"name": s.permEntityRead(), "resource": "catalog-entity", "description": "Read the Audit tab of a catalog entity: what was done to it, and by it or its members for a user, service account or group"},
 		},
 		"audit": map[string]any{"types": []map[string]any{
-			{"type": s.typeRead(), "class": "api_activity", "severity": "low", "resource": "audit",
+			{"type": s.typeRead(), "class": "api_activity", "severity": "low", "activity": "read", "resource": "audit",
 				"description": "Someone read events of the audit trail other than their own.",
 				"when":        "The first time in 10 minutes someone reads with the same filters, on the Audit page, an Audit tab or kigumi audit.",
 				"schema": map[string]any{"type": "object", "additionalProperties": false, "properties": map[string]any{
@@ -264,7 +264,7 @@ func (s *server) manifest() map[string]any {
 					"scope":  map[string]any{"type": "string", "enum": []string{"all", "entity"}, "description": "all: every event the filters pick; entity: those of the entity, through its Audit tab."},
 					"entity": str("The entity whose events were read; the event's resource id too."),
 				}}},
-			{"type": s.typeExport(), "class": "api_activity", "severity": "medium", "resource": "audit",
+			{"type": s.typeExport(), "class": "api_activity", "severity": "medium", "activity": "read", "resource": "audit",
 				"description": "Someone exported events of the audit trail.",
 				"schema": map[string]any{"type": "object", "additionalProperties": false, "properties": map[string]any{
 					"query":  str("The filters, as a query string."),

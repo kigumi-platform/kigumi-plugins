@@ -440,6 +440,14 @@ button.secondary:hover {
   filter: none;
 }
 
+/* A toggle: a secondary button that stays on while aria-pressed is true,
+   such as a view's option. */
+button.secondary[aria-pressed="true"] {
+  color: var(--k-primary);
+  background: color-mix(in oklab, var(--k-primary) 12%, var(--k-surface));
+  border-color: var(--k-primary);
+}
+
 /* A button that destroys or cannot be undone. */
 button.danger {
   color: var(--k-danger-fg);

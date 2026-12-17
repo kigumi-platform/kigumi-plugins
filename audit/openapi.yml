@@ -31,6 +31,9 @@ paths:
         - $ref: "#/components/parameters/Resource"
         - $ref: "#/components/parameters/Plugin"
         - $ref: "#/components/parameters/Trace"
+        - $ref: "#/components/parameters/Activity"
+        - $ref: "#/components/parameters/Owner"
+        - $ref: "#/components/parameters/Correlation"
         - $ref: "#/components/parameters/Request"
         - $ref: "#/components/parameters/Entity"
         - $ref: "#/components/parameters/Instance"
@@ -123,6 +126,20 @@ paths:
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }
+  /schema:
+    get:
+      operationId: getAuditEventSchema
+      summary: The event's JSON Schema
+      description: >
+        The JSON Schema of an audit event, as the kigumi spec this plugin was
+        built with has it: every field an event may hold. The page uses it to
+        show the fields an event leaves out.
+      responses:
+        "200":
+          description: The schema.
+          content:
+            application/schema+json:
+              schema: { type: object }
   /status:
     get:
       operationId: getAuditStatus
@@ -180,6 +197,9 @@ paths:
         - $ref: "#/components/parameters/Resource"
         - $ref: "#/components/parameters/Plugin"
         - $ref: "#/components/parameters/Trace"
+        - $ref: "#/components/parameters/Activity"
+        - $ref: "#/components/parameters/Owner"
+        - $ref: "#/components/parameters/Correlation"
         - $ref: "#/components/parameters/Request"
         - $ref: "#/components/parameters/Entity"
         - $ref: "#/components/parameters/Instance"
@@ -231,7 +251,10 @@ components:
     Plugin: { name: plugin, in: query, description: The plugin the actor acted through. , schema: { type: string } }
     Trace: { name: trace, in: query, description: The trace id of the request. , schema: { type: string } }
     Request: { name: request, in: query, description: The request id. , schema: { type: string } }
-    Entity: { name: entity, in: query, description: "A catalog entity, `kind:namespace/name`: events about it, by it, or by its members (a group).", schema: { type: string } }
+    Activity: { name: activity, in: query, description: "What the action did to its resource.", schema: { type: string, enum: [create, read, update, delete, execute, logon, logoff, other] } }
+    Owner: { name: owner, in: query, description: "The resource's owner when the event was written, an entity ref.", schema: { type: string } }
+    Correlation: { name: correlation, in: query, description: "The action the event is part of, such as a run's id.", schema: { type: string } }
+    Entity: { name: entity, in: query, description: "A catalog entity, `kind:namespace/name`: events about it, by it, by its members (a group), or on what it owned.", schema: { type: string } }
     Instance: { name: instance, in: query, description: The core instance that wrote it. , schema: { type: string } }
     Since: { name: since, in: query, description: "How far back, a duration such as `1h` or `30m`.", schema: { type: string } }
     From: { name: from, in: query, description: "From this time, RFC 3339.", schema: { type: string, format: date-time } }

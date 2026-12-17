@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/csv"
 	"encoding/hex"
 	"encoding/json"
@@ -13,6 +14,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -38,12 +40,14 @@ func fill(t *testing.T, wd *world) *chain {
 		c.batch(
 			c.write(ev{typ: "core.session.signin", actor: alice, group: "group:default/admins"}),
 			c.write(ev{typ: "core.session.signin", actor: bob, group: "group:default/dev"}),
-			c.write(ev{typ: "workflow.run.start", actor: bob, group: "group:default/dev", resource: entity("Workflow", "deploy")}),
+			c.write(ev{typ: "workflow.run.start", actor: bob, group: "group:default/dev", resource: entity("Workflow", "deploy"),
+				activity: "execute", correlation: "deploy-7"}),
 			c.checkpoint(),
 		),
 		c.batch(
 			c.write(ev{typ: "core.permission.check", actor: bob, group: "group:default/dev", outcome: "denied", resource: entity("Component", "payments")}),
-			c.write(ev{typ: "catalog.entity.edit", actor: alice, resource: entity("Component", "payments")}),
+			c.write(ev{typ: "catalog.entity.edit", actor: alice, resource: owned(entity("Component", "payments"), "group:default/payments"),
+				activity: "update", changes: []audit.Change{{Field: "spec.lifecycle", From: "experimental", To: "production"}}}),
 			c.write(ev{typ: "core.session.signout", actor: bob}),
 			c.write(ev{typ: "auth-token.token.create", actor: alice, resource: &audit.Resource{Type: "serviceaccount", ID: "serviceaccount:default/deploy-bot"}}),
 			c.checkpoint(),
@@ -125,6 +129,10 @@ func TestQuery(t *testing.T) {
 		"entity=group:default/dev":                    {5, 3, 2},
 		"entity=serviceaccount:default/deploy-bot":    {8},
 		"trace=trace3":                                {3},
+		"activity=execute":                            {3},
+		"correlation=deploy-7":                        {3},
+		"owner=group:default/payments":                {6},
+		"entity=group:default/payments":               {6}, // on what it owned
 		"type=core.session_signin":                    nil, // _ is no wildcard
 	} {
 		var got eventsPage
@@ -132,7 +140,7 @@ func TestQuery(t *testing.T) {
 			t.Errorf("%s: %d %v, want %v", q, code, got.seqs(), want)
 		}
 	}
-	for _, q := range []string{"outcome=maybe", "since=yesterday", "from=today", "limit=501", "entity=payments", "before=x", "after=1&before=1.1"} {
+	for _, q := range []string{"outcome=maybe", "activity=frob", "since=yesterday", "from=today", "limit=501", "entity=payments", "before=x", "after=1&before=1.1"} {
 		if code := wd.get("/events?"+q, alice, nil); code != http.StatusBadRequest {
 			t.Errorf("%s: %d", q, code)
 		}
@@ -319,7 +327,7 @@ func TestExport(t *testing.T) {
 	}
 	rec = wd.call("GET", "/api/audit/export?format=csv&type=x.y.z", alice, "")
 	rows, err := csv.NewReader(rec.Body).ReadAll()
-	if err != nil || len(rows) != 2 || rows[0][0] != "time" || rows[1][8] != "'=cmd|' /C calc'!A0" {
+	if err != nil || len(rows) != 2 || rows[0][0] != "time" || rows[1][slices.Index(rows[0], "actor")] != "'=cmd|' /C calc'!A0" {
 		t.Fatalf("csv %v %v", rows, err)
 	}
 	exports := 0
@@ -664,5 +672,57 @@ func TestMaxOffsetTied(t *testing.T) {
 	}
 	if !strings.Contains(string(spec), fmt.Sprintf("name: offset, in: query, description: \"Newest first, skip this many: a page of a pager, such as 50 for page 3 of 25. Not with before or after.\", schema: { type: integer, minimum: 0, maximum: %d }", countCap)) {
 		t.Errorf("openapi.yml: offset's maximum is not %d", countCap)
+	}
+}
+
+func owned(r *audit.Resource, owner string) *audit.Resource {
+	r.Owner = owner
+	return r
+}
+
+// A store made before events had an activity, an owner or a correlation id
+// gets their columns, empty for the events it holds, and is searched by
+// them from then on.
+func TestStoreMigrates(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "audit.db")
+	db, err := sql.Open("sqlite", "file:"+path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := strings.NewReplacer("\tactivity   TEXT NOT NULL DEFAULT '',\n", "", "\towner      TEXT NOT NULL DEFAULT '',\n", "",
+		"\tcorrelation TEXT NOT NULL DEFAULT '',\n", "").Replace(schema)
+	if old == schema {
+		t.Fatal("the old schema is the new one")
+	}
+	if _, err := db.Exec(old); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+	st, err := openStore(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := newChain("kigumi-0")
+	if _, err := st.ingest(t.Context(), c.batch(c.write(ev{typ: "a.b.c", actor: alice, correlation: "run-1"}))); err != nil {
+		t.Fatal(err)
+	}
+	rows, _, _, err := st.query(t.Context(), filter{Correlation: "run-1", Limit: 5})
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("%d rows, %v", len(rows), err)
+	}
+	// Opening it again changes nothing.
+	st.Close()
+	if st, err = openStore(path); err != nil {
+		t.Fatal(err)
+	}
+	st.Close()
+}
+
+// The schema the page fills absent fields from is the spec's.
+func TestSchemaServed(t *testing.T) {
+	wd := newWorld(t)
+	rec := wd.call("GET", "/api/audit/schema", alice, "")
+	if rec.Code != http.StatusOK || rec.Body.String() != string(audit.Schema) || rec.Header().Get("Content-Type") != "application/schema+json" {
+		t.Fatalf("%d %s", rec.Code, rec.Header().Get("Content-Type"))
 	}
 }

@@ -72,6 +72,27 @@ type Event struct {
 	// catalog.v1), which it already trusts to say who people are; with
 	// it, the request's identity is not sent.
 	Actor *Actor `json:"actor,omitempty"`
+	// Changes are the fields the action changed, each one the type
+	// declares among its changes (manifest audit.types[].changes). Core
+	// leaves out the values of a sensitive one. Fill it only when the
+	// value before is known.
+	Changes []Change `json:"changes,omitempty"`
+	// CorrelationID ties the event to others of the same action, such as
+	// a run's id: letters, digits and . _ : ~ / -, at most 256.
+	CorrelationID string `json:"correlationId,omitempty"`
+	// Status and DurationMS say how the request acted on was answered:
+	// its HTTP status, and how long answering took in milliseconds.
+	Status     int   `json:"status,omitempty"`
+	DurationMS int64 `json:"durationMs,omitempty"`
+}
+
+// Change is one field an action changed. From is nil when the field was
+// added, To when it was removed; values are strings, integers, booleans or
+// lists of them.
+type Change struct {
+	Field string `json:"field"`
+	From  any    `json:"from,omitempty"`
+	To    any    `json:"to,omitempty"`
 }
 
 // Actor is who acted, as a trust-root plugin says.
@@ -107,6 +128,9 @@ type Resource struct {
 	Namespace string `json:"namespace,omitempty"`
 	Name      string `json:"name,omitempty"`
 	ID        string `json:"id,omitempty"`
+	// Owner is the resource's owner when the action was taken, an entity
+	// ref such as group:default/platform.
+	Owner string `json:"owner,omitempty"`
 }
 
 // ErrUnavailable is Record's error when the trail cannot take events now,

@@ -557,7 +557,10 @@ func (s *server) renameToken(w http.ResponseWriter, r *http.Request, c caller, i
 	}
 	if old != name {
 		slog.InfoContext(r.Context(), "API token renamed", "audit", true, "token", id, "from", old, "to", name, "owner", rec.Owner.Sub, "by", c.id.Sub)
-		s.report(r, audit.Event{Type: s.typeRename(), Outcome: audit.Success, Resource: tokenResource(id), Data: map[string]any{"owner": rec.Owner.Sub}})
+		res := tokenResource(id)
+		res.Owner = rec.Owner.Sub
+		s.report(r, audit.Event{Type: s.typeRename(), Outcome: audit.Success, Resource: res, Data: map[string]any{"owner": rec.Owner.Sub},
+			Changes: []audit.Change{{Field: "name", From: old, To: name}}})
 	}
 	writeJSON(w, http.StatusOK, s.item(rec, false))
 }

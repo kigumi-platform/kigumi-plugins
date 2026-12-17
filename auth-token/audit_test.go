@@ -33,6 +33,12 @@ func TestAuditTokenLifecycle(t *testing.T) {
 			t.Errorf("%s: no identity, so core would record the plugin as the actor", e.Type)
 		}
 		got = append(got, e.Type+" "+e.Outcome+" "+asString(e.Data["owner"])+" "+asString(e.Data["reason"]))
+		if e.Type == "auth-token.token.rename" {
+			if len(e.Changes) != 1 || e.Changes[0].Field != "name" || e.Changes[0].From != "ci" || e.Changes[0].To != "ci-2" ||
+				e.Resource["owner"] != "user:default/alice" {
+				t.Errorf("rename: changes %+v, resource %v", e.Changes, e.Resource)
+			}
+		}
 	}
 	want := []string{
 		"auth-token.token.create success user:default/alice ",

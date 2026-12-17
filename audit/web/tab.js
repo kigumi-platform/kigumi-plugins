@@ -45,7 +45,7 @@ class AuditTab extends HTMLElement {
     }
     const head = el("header");
     head.append(el("h2", "Event"));
-    const body = details(item, this.kigumi);
+    const body = details(item, this.kigumi, { get: (path) => this.#get(path), open: this.#open });
     body.classList.add("k-dialog-body");
     const foot = el("footer");
     const close = el("button", "Close", { type: "button", class: "secondary" });
@@ -67,8 +67,8 @@ class AuditTab extends HTMLElement {
     const answer = await this.#get(`/events?${q}`);
     const kind = this.kigumi.entityRef.split(":")[0];
     const about = ["user", "serviceaccount"].includes(kind)
-      ? "What was done to it, and what it did."
-      : kind === "group" ? "What was done to it, and what its members did as members." : "What was done to it.";
+      ? "What was done to it and to what it owned, and what it did."
+      : kind === "group" ? "What was done to it and to what it owned, and what its members did as members." : "What was done to it.";
     const intro = el("p", `${about} Recent weeks are kept here; older events are in core's audit log, and in any other audit sinks set up.`, { class: "k-meta" });
     if (!answer.items.length && p === 1) {
       this.replaceChildren(intro, el("p", "Nothing recorded.", { class: "k-muted" }));

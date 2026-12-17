@@ -48,6 +48,7 @@ var (
 	instanceRE = regexp.MustCompile(`^[A-Za-z0-9._-]{1,128}$`)
 	outcomes   = []string{"success", "failure", "denied", "unknown"}
 	severities = []string{"info", "low", "medium", "high", "critical"}
+	activities = specaudit.Activities
 )
 
 // caller is the signed-in person asking, and what they may read.
@@ -125,7 +126,10 @@ func parseFilter(q url.Values, now time.Time) (filter, error) {
 	f.Actor, f.Group, f.Resource = q.Get("actor"), q.Get("group"), q.Get("resource")
 	f.Plugin, f.Trace, f.Request = q.Get("plugin"), q.Get("trace"), q.Get("request")
 	f.Outcome, f.Severity, f.Entity, f.Instance = q.Get("outcome"), q.Get("severity"), q.Get("entity"), q.Get("instance")
+	f.Activity, f.Owner, f.Correlation = q.Get("activity"), q.Get("owner"), q.Get("correlation")
 	switch {
+	case f.Activity != "" && !slices.Contains(activities, f.Activity):
+		return f, fmt.Errorf("activity is one of %s", strings.Join(activities, ", "))
 	case f.Outcome != "" && !slices.Contains(outcomes, f.Outcome):
 		return f, fmt.Errorf("outcome is one of %s", strings.Join(outcomes, ", "))
 	case f.Severity != "" && !slices.Contains(severities, f.Severity):
@@ -468,17 +472,26 @@ func (s *server) handleExport(w http.ResponseWriter, r *http.Request) {
 	}
 	h.Set("Content-Type", "text/csv; charset=utf-8")
 	cw := csv.NewWriter(w)
-	cw.Write([]string{"time", "instance", "seq", "id", "type", "outcome", "severity", "reason", "actor", "via", "resource", "ip", "request", "trace", "chain"})
+	cw.Write([]string{"time", "instance", "seq", "id", "type", "activity", "outcome", "severity", "reason", "actor", "via", "resource", "owner",
+		"changes", "ip", "request", "trace", "status", "correlation", "chain"})
 	s.store.each(r.Context(), f, func(row row) error {
 		var e specaudit.Event
 		json.Unmarshal([]byte(row.Raw), &e)
 		cols := columnsOf(&e)
-		ip := ""
+		ip, status := "", ""
 		if e.Source != nil {
 			ip = e.Source.IP
 		}
+		if e.Request != nil && e.Request.Status != 0 {
+			status = strconv.Itoa(e.Request.Status)
+		}
+		var changed []string
+		for _, c := range e.Changes {
+			changed = append(changed, c.Field)
+		}
 		return cw.Write(csvSafe([]string{e.Time.UTC().Format(time.RFC3339Nano), row.Instance, strconv.FormatUint(row.Seq, 10), e.ID, e.Type,
-			e.Outcome, e.Severity, e.Reason, cols.actor, cols.plugin, cols.resource, ip, cols.requestID, cols.traceID, row.Chain}))
+			e.Activity, e.Outcome, e.Severity, e.Reason, cols.actor, cols.plugin, cols.resource, cols.owner, strings.Join(changed, " "),
+			ip, cols.requestID, cols.traceID, status, e.CorrelationID, row.Chain}))
 	})
 	cw.Flush()
 }

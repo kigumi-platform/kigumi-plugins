@@ -39,6 +39,9 @@ CREATE TABLE IF NOT EXISTS events (
 	resource   TEXT NOT NULL,
 	request_id TEXT NOT NULL,
 	trace_id   TEXT NOT NULL,
+	activity   TEXT NOT NULL DEFAULT '',
+	owner      TEXT NOT NULL DEFAULT '',
+	correlation TEXT NOT NULL DEFAULT '',
 	chain      TEXT NOT NULL,
 	raw        TEXT NOT NULL,
 	UNIQUE (instance, seq)
@@ -62,6 +65,46 @@ CREATE TABLE IF NOT EXISTS keys (
 );
 `
 
+// added are the columns of events added since the store was first made,
+// which a store made before gets, empty for the events it holds (they were
+// written before events had them); indexes are made once they are there.
+var added = []string{"activity", "owner", "correlation"}
+
+const addedIndexes = `
+CREATE INDEX IF NOT EXISTS events_owner ON events (owner, time) WHERE owner != '';
+CREATE INDEX IF NOT EXISTS events_correlation ON events (correlation) WHERE correlation != '';
+`
+
+// migrate adds the columns a store made before lacks.
+func migrate(db *sql.DB) error {
+	rows, err := db.Query(`SELECT name FROM pragma_table_info('events')`)
+	if err != nil {
+		return err
+	}
+	have := map[string]bool{}
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			rows.Close()
+			return err
+		}
+		have[name] = true
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, c := range added {
+		if !have[c] {
+			if _, err := db.Exec(`ALTER TABLE events ADD COLUMN ` + c + ` TEXT NOT NULL DEFAULT ''`); err != nil {
+				return err
+			}
+		}
+	}
+	_, err = db.Exec(addedIndexes)
+	return err
+}
+
 type store struct {
 	db *sql.DB
 	mu sync.Mutex // one batch written at a time
@@ -76,6 +119,10 @@ func openStore(path string) (*store, error) {
 		return nil, err
 	}
 	if _, err := db.Exec(schema); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	if err := migrate(db); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
@@ -140,8 +187,9 @@ func (s *store) ingest(ctx context.Context, b auditsink.Batch) (ingestResult, er
 		}
 	}
 	insert, err := tx.PrepareContext(ctx, `INSERT OR IGNORE INTO events
-		(instance, seq, id, time, type, outcome, severity, actor, groups, plugin, resource, request_id, trace_id, chain, raw)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+		(instance, seq, id, time, type, outcome, severity, actor, groups, plugin, resource, request_id, trace_id,
+		activity, owner, correlation, chain, raw)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
 	if err != nil {
 		return res, err
 	}
@@ -163,7 +211,7 @@ func (s *store) ingest(ctx context.Context, b auditsink.Batch) (ingestResult, er
 		}
 		c := columnsOf(&e)
 		if _, err := insert.ExecContext(ctx, b.Instance, seq, e.ID, e.Time.UnixNano(), e.Type, e.Outcome, e.Severity,
-			c.actor, c.groups, c.plugin, c.resource, c.requestID, c.traceID, problem, string(raw)); err != nil {
+			c.actor, c.groups, c.plugin, c.resource, c.requestID, c.traceID, e.Activity, c.owner, e.CorrelationID, problem, string(raw)); err != nil {
 			return res, err
 		}
 		st.lastSeq, st.lastHash, st.known = seq, e.Hash, true
@@ -230,7 +278,7 @@ func (s *store) checkpoint(ctx context.Context, tx *sql.Tx, st *chainState, e *a
 
 // columns are what the store filters an event by.
 type columns struct {
-	actor, groups, plugin, resource, requestID, traceID string
+	actor, groups, plugin, resource, requestID, traceID, owner string
 }
 
 func columnsOf(e *audit.Event) columns {
@@ -242,6 +290,9 @@ func columnsOf(e *audit.Event) columns {
 		c.plugin = e.Actor.Via[0].Plugin
 	}
 	c.resource = resourceRef(e.Resource)
+	if e.Resource != nil {
+		c.owner = e.Resource.Owner
+	}
 	if e.Request != nil {
 		c.requestID, c.traceID = e.Request.ID, e.Request.TraceID
 	}
@@ -269,26 +320,29 @@ func resourceRef(r *audit.Resource) string {
 
 // filter picks events. Empty fields take every event.
 type filter struct {
-	Types     []string // exact, or a prefix ending in *
-	Actor     string
-	Group     string
-	Outcome   string
-	Severity  string
-	Resource  string
-	Plugin    string
-	Trace     string
-	Request   string
-	From, To  time.Time
-	Entity    string // events about the entity, by it, or by its members (a group)
-	Instance  string
-	SeqFrom   uint64 // with Instance, seqs from SeqFrom to SeqTo
-	SeqTo     uint64
-	Before    *cursor // newest first, older than this
-	After     int64   // with Tail: stored after n
-	Tail      bool    // oldest first, stored after After
-	Limit     int
-	Offset    int    // newest first, skip this many (a page of the pager)
-	onlyActor string // forced: events of this actor only
+	Types       []string // exact, or a prefix ending in *
+	Activity    string
+	Owner       string // the resource's owner when the event was written
+	Correlation string
+	Actor       string
+	Group       string
+	Outcome     string
+	Severity    string
+	Resource    string
+	Plugin      string
+	Trace       string
+	Request     string
+	From, To    time.Time
+	Entity      string // events about the entity, by it, by its members (a group), or on what it owned
+	Instance    string
+	SeqFrom     uint64 // with Instance, seqs from SeqFrom to SeqTo
+	SeqTo       uint64
+	Before      *cursor // newest first, older than this
+	After       int64   // with Tail: stored after n
+	Tail        bool    // oldest first, stored after After
+	Limit       int
+	Offset      int    // newest first, skip this many (a page of the pager)
+	onlyActor   string // forced: events of this actor only
 }
 
 // cursor is where a page of events newest first ends.
@@ -342,6 +396,9 @@ func (f filter) where() (string, []any) {
 	eq("trace_id", f.Trace)
 	eq("request_id", f.Request)
 	eq("instance", f.Instance)
+	eq("activity", f.Activity)
+	eq("owner", f.Owner)
+	eq("correlation", f.Correlation)
 	if f.SeqTo > 0 {
 		conds = append(conds, "seq >= ? AND seq <= ?")
 		args = append(args, f.SeqFrom, f.SeqTo)
@@ -351,8 +408,8 @@ func (f filter) where() (string, []any) {
 		args = append(args, "%|"+escapeLike(f.Group)+"|%")
 	}
 	if f.Entity != "" {
-		conds = append(conds, "(resource = ? OR actor = ? OR groups LIKE ? ESCAPE '\\')")
-		args = append(args, f.Entity, f.Entity, "%|"+escapeLike(f.Entity)+"|%")
+		conds = append(conds, "(resource = ? OR actor = ? OR owner = ? OR groups LIKE ? ESCAPE '\\')")
+		args = append(args, f.Entity, f.Entity, f.Entity, "%|"+escapeLike(f.Entity)+"|%")
 	}
 	if !f.From.IsZero() {
 		conds = append(conds, "time >= ?")

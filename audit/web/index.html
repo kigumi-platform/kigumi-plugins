@@ -28,6 +28,12 @@
     </select>
   </label>
   <label>Type <kigumi-picker source="{{.Name}}/type"><input name="type" placeholder="core.session.*" size="22"></kigumi-picker></label>
+  <label>Activity
+    <select name="activity">
+      <option value="">Any</option>
+      <option>create</option><option>read</option><option>update</option><option>delete</option><option>execute</option><option>logon</option><option>logoff</option><option>other</option>
+    </select>
+  </label>
   <label>Outcome
     <select name="outcome">
       <option value="">Any</option>
@@ -43,6 +49,7 @@
   <label>Actor <kigumi-picker source="{{.Name}}/actor"><input name="actor" placeholder="user:default/alice" size="20"></kigumi-picker></label>
   <label>Resource <kigumi-picker source="{{.Name}}/resource"><input name="resource" placeholder="component:default/payments" size="22"></kigumi-picker></label>
   <label>Trace <kigumi-picker source="{{.Name}}/trace"><input name="trace" placeholder="Paste or pick a trace id" size="22"></kigumi-picker></label>
+  <label title="Every event of one action that spans requests, such as a workflow run">Correlation <input name="correlation" placeholder="Such as a run id" size="16"></label>
   <button type="submit">Search</button>
   <label class="k-check" title="Adds events to the top as they are stored, every 5 seconds, while ticked"><input type="checkbox" id="audit-live"> Live</label>
 </form>

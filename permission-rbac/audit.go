@@ -13,7 +13,7 @@ func (s *server) typePolicyLoad() string { return s.name + ".policy.load" }
 // auditTypes are the manifest's audit.types.
 func (s *server) auditTypes() []map[string]any {
 	return []map[string]any{{
-		"type": s.typePolicyLoad(), "class": "config_change", "severity": "high", "resource": "policy",
+		"type": s.typePolicyLoad(), "class": "config_change", "severity": "high", "activity": "update", "resource": "policy",
 		"description": "The roles, role bindings and policies that decide changed, or a change was rejected for problems and the last good ones stay in force.",
 		"when":        "When the plugin starts, and when the policy files or Policy entities it reads change, including a change it rejects. A change of the catalog's groups or of a feed alone is not one.",
 		"schema": map[string]any{"type": "object", "additionalProperties": false, "properties": map[string]any{

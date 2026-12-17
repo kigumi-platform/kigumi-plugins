@@ -206,6 +206,8 @@ func newChain(instance string) *chain {
 // ev is an event to write: its type, actor and resource.
 type ev struct {
 	typ, actor, group, outcome string
+	activity, correlation      string
+	changes                    []audit.Change
 	resource                   *audit.Resource
 	at                         time.Time
 }
@@ -230,6 +232,7 @@ func (c *chain) write(e ev) json.RawMessage {
 	}
 	event := &audit.Event{SchemaVersion: audit.SchemaVersion, ID: fmt.Sprintf("ev%d", c.seq), Time: at, Type: e.typ, Class: "api_activity",
 		Outcome: e.outcome, Severity: "medium", Actor: actor, Resource: e.resource,
+		Activity: e.activity, CorrelationID: e.correlation, Changes: e.changes,
 		Request: &audit.Request{ID: fmt.Sprintf("req%d", c.seq), TraceID: fmt.Sprintf("trace%d", c.seq)},
 		Emitter: audit.Emitter{Name: "core", Instance: c.instance, Seq: c.seq}}
 	raw, err := audit.Seal(event, c.prev)

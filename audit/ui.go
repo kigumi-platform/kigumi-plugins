@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"html/template"
 	"io/fs"
+	specaudit "kigumi.sadman.xyz/kigumi/spec/audit"
 	"log/slog"
 	"mime"
 	"net/http"
@@ -138,6 +139,12 @@ func (s *server) serveAPI(w http.ResponseWriter, r *http.Request, api string) {
 		s.handleAccess(w, r)
 	case "types":
 		s.handleTypes(w, r)
+	case "schema":
+		// The event's shape as the spec this plugin was built with says,
+		// for the page to show the fields an event leaves out.
+		w.Header().Set("Content-Type", "application/schema+json")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Write(specaudit.Schema)
 	case "status":
 		s.handleStatus(w, r)
 	case "export":

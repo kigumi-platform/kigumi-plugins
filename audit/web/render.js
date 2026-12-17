@@ -66,15 +66,28 @@ export function entityLink(ref, ctx) {
   return a;
 }
 
-// copyButton copies text, as the shell does for a page's buttons: by the
-// code's id on the Audit page, by the text itself in an entity tab, whose
-// copy on the page keeps no ids.
-function copyButton(text, id, ctx) {
-  const b = el("button", null, { type: "button", class: "secondary" });
-  if (ctx) b.setAttribute("data-k-copy-text", text);
-  else b.setAttribute("data-k-copy", id);
+// copyButton copies text, the event as core wrote it, whatever the code
+// below shows: the shell copies it, on the page and in an entity tab.
+function copyButton(text) {
+  const b = el("button", null, { type: "button", class: "secondary", "data-k-copy-text": text });
   b.append(icon("copy"), "Copy");
   return b;
+}
+
+// withEmpty is value with every field schema has that it lacks, as null,
+// in the schema's order, then any field the schema does not know. An
+// object the event lacks is shown with its fields, each null.
+export function withEmpty(value, schema, defs = schema.$defs ?? {}) {
+  if (schema?.$ref) schema = defs[schema.$ref.replace("#/$defs/", "")] ?? {};
+  const props = schema?.properties;
+  if (props && (value == null || (typeof value === "object" && !Array.isArray(value)))) {
+    const out = {};
+    for (const [k, sub] of Object.entries(props)) out[k] = withEmpty(value?.[k] ?? null, sub, defs);
+    for (const [k, v] of Object.entries(value ?? {})) if (!(k in out)) out[k] = v;
+    return out;
+  }
+  if (Array.isArray(value) && schema?.items) return value.map((v) => withEmpty(v, schema.items, defs));
+  return value;
 }
 
 // icon is one of the shell's icons, drawn from its sprite.
@@ -174,7 +187,102 @@ export function table(items, open, ctx) {
 }
 
 // details are an event's fields, its place in the chain and its JSON.
-export function details(item, ctx) {
+// changeValue shows a value a change holds: absent as a dash, a string as
+// it is, anything else as JSON.
+function changeValue(v) {
+  if (v === undefined) return el("span", "—", { class: "k-muted" });
+  return el("code", typeof v === "string" ? v : JSON.stringify(v));
+}
+
+// changesTable shows what an event says changed, before and after.
+function changesTable(changes) {
+  const table = el("table");
+  const head = el("tr");
+  head.append(el("th", "Field"), el("th", "Before"), el("th", "After"));
+  table.append(el("thead"));
+  table.firstChild.append(head);
+  const body = el("tbody");
+  for (const c of changes) {
+    const tr = el("tr");
+    tr.append(el("td"));
+    tr.firstChild.append(el("code", c.field));
+    if (c.redacted || c.truncated) {
+      const td = el("td", c.redacted ? "Changed; its values are left out, as the field is sensitive." : "Changed; its values were too long to keep.", { class: "k-muted" });
+      td.colSpan = 2;
+      tr.append(td);
+    } else {
+      const before = el("td");
+      before.append(changeValue(c.from));
+      const after = el("td");
+      after.append(changeValue(c.to));
+      tr.append(before, after);
+    }
+    body.append(tr);
+  }
+  table.append(body);
+  return table;
+}
+
+// flow shows the path an action took: who acted, each plugin it came
+// through, and what it was done to.
+function flow(e, ctx) {
+  const wrap = el("span");
+  const step = (node) => {
+    if (wrap.childNodes.length) wrap.append(" → ");
+    wrap.append(node);
+  };
+  step(entityLink(actorOf(e).ref, ctx));
+  for (const h of e.actor?.via ?? []) step(el("span", h.plugin, { class: "k-badge", title: h.subject ? `as ${h.subject}` : "" }));
+  const label = resourceLabel(e.resource);
+  if (label) step(entityLink(label, ctx));
+  return wrap;
+}
+
+// related lists the events of the same action as item, oldest first, as
+// the main list does: each with its Details, the one shown marked.
+async function related(item, more, into) {
+  const e = item.event;
+  const q = new URLSearchParams({ correlation: e.correlationId, limit: "50" });
+  try {
+    const answer = await more.get(`/events?${q}`);
+    if (!answer.items.length) {
+      into.replaceChildren(el("p", "None you may see.", { class: "k-muted" }));
+      return;
+    }
+    const table = el("table");
+    const head = el("tr");
+    head.append(el("th", "When"), el("th", "Type"), el("th", "Outcome"), el("th"));
+    table.append(el("thead"));
+    table.firstChild.append(head);
+    const body = el("tbody");
+    for (const it of [...answer.items].reverse()) {
+      const tr = el("tr");
+      const type = el("td");
+      type.append(el("code", it.event.type));
+      const outcome = el("td");
+      outcome.append(badge(it.event.outcome, OUTCOME_TONES[it.event.outcome]));
+      const act = el("td");
+      if (it.instance === item.instance && it.seq === item.seq) {
+        act.append(el("span", "This event", { class: "k-muted" }));
+      } else {
+        const b = el("button", "Details", { type: "button", class: "secondary k-small" });
+        b.addEventListener("click", () => more.open(it));
+        act.append(b);
+      }
+      tr.append(el("td", when(it.event.time)), type, outcome, act);
+      body.append(tr);
+    }
+    table.append(body);
+    into.replaceChildren(table);
+    if (answer.next) into.append(el("p", "The 50 newest are shown.", { class: "k-meta" }));
+  } catch (err) {
+    into.replaceChildren(el("p", `They cannot be shown (${err.message}).`, { class: "k-error" }));
+  }
+}
+
+// details shows an event. more, when given, lets it show the events of the
+// same action: get fetches from the audit API, open shows another event.
+export function details(item, ctx, more) {
   const e = item.event;
   const wrap = el("div");
   const dl = el("dl");
@@ -187,19 +295,24 @@ export function details(item, ctx) {
   };
   add("When", when(e.time));
   add("Type", el("code", e.type));
+  add("Activity", e.activity);
   add("Outcome", e.reason ? `${e.outcome}: ${e.reason}` : e.outcome);
   add("Severity", e.severity);
   const a = actorOf(e);
   add("Actor", entityLink(a.ref, ctx));
-  if (e.actor?.via?.length) add("Through", e.actor.via.map((h) => h.subject ? `${h.plugin} (${h.subject})` : h.plugin).join(" → "));
   if (e.actor?.groups?.length) add("Groups then", e.actor.groups.join(", "));
   if (e.actor?.credential) add("Credential", [e.actor.credential.type, e.actor.credential.id].filter(Boolean).join(" "));
   if (e.actor?.federation) add("Federated", `${e.actor.federation.subject} from ${e.actor.federation.issuer}`);
   if (e.actor?.withheld?.length) add("Withheld", e.actor.withheld.join(", "));
   const label = resourceLabel(e.resource);
   if (label) add("Resource", entityLink(label, ctx));
+  if (e.resource?.owner) add("Owner then", entityLink(e.resource.owner, ctx));
+  if (e.actor?.via?.length) add("Flow", flow(e, ctx));
   if (e.source?.ip) add("From", [e.source.ip, e.source.userAgent].filter(Boolean).join(" · "));
-  if (e.request?.route) add("Request", `${e.request.method ?? ""} ${e.request.route}`.trim());
+  if (e.request?.route || e.request?.status) {
+    const answered = e.request.status ? ` → ${e.request.status}${e.request.durationMs != null ? ` in ${e.request.durationMs} ms` : ""}` : "";
+    add("Request", `${e.request.method ?? ""} ${e.request.route ?? ""}`.trim() + answered);
+  }
   if (e.request?.id) add("Request id", el("code", e.request.id));
   if (e.request?.traceId) add("Trace id", el("code", e.request.traceId));
   add("Written by", `${e.emitter?.name ?? "core"} on ${item.instance}, seq ${item.seq}${e.emitter?.reporter ? `, reported by ${e.emitter.reporter}` : ""}`);
@@ -209,18 +322,53 @@ export function details(item, ctx) {
     ? (item.chain.signed ? "Its hash matches, it links to the event before, and a verified checkpoint signs it." : "Its hash matches and it links to the event before; the next checkpoint will sign it.")
     : item.chain.problem);
   add("Chain", chain);
+  if (e.correlationId) add("Correlation", el("code", e.correlationId));
   wrap.append(dl);
+  if (e.changes?.length) wrap.append(el("h3", "Changes"), changesTable(e.changes));
+  if (e.correlationId && more) {
+    const head = el("div", null, { class: "k-title" });
+    head.append(el("h3", "Related events"));
+    if (more.href) head.append(el("a", "Show on the page", { href: more.href(e.correlationId) }));
+    const list = el("div");
+    list.append(el("p", "Loading…", { class: "k-muted" }));
+    wrap.append(head, el("p", "Events with the same correlation id: the same action, such as one workflow run, oldest first.", { class: "k-meta" }), list);
+    related(item, more, list);
+  }
   const id = `audit-json-${item.instance}-${item.seq}`.replace(/[^A-Za-z0-9_-]/g, "-");
   // As the catalog shows an entity's source: what it is, Copy on the
   // right, and the code below, highlighted.
   const json = JSON.stringify(e, null, 2);
   const head = el("div", null, { class: "k-title" });
-  head.append(el("h3", "JSON"), copyButton(json, id, ctx));
+  const tools = el("div", null, { class: "k-toolbar" });
   const pre = el("pre");
   const code = el("code", null, { id });
   code.append(highlight(json, "json"));
   pre.append(code);
-  wrap.append(head, pre);
+  const note = el("p", "As core wrote and signed it: a field without a value is left out.", { class: "k-meta" });
+  if (more) {
+    // Every field an event may hold, those this one lacks as null, from
+    // the schema the plugin serves; Copy still copies the event itself.
+    const toggle = el("button", null, { type: "button", class: "secondary", "aria-pressed": "false" });
+    toggle.append(icon("braces"), "Show empty fields");
+    toggle.addEventListener("click", async () => {
+      const on = toggle.getAttribute("aria-pressed") !== "true";
+      toggle.setAttribute("aria-pressed", String(on));
+      try {
+        more.schema ??= more.get("/schema");
+        const shown = on ? JSON.stringify(withEmpty(e, await more.schema), null, 2) : json;
+        code.replaceChildren(highlight(shown, "json"));
+        note.textContent = on
+          ? "Every field an event may hold; those this event has no value for are shown as null. Copy copies the event as written."
+          : "As core wrote and signed it: a field without a value is left out.";
+      } catch (err) {
+        note.textContent = `The fields cannot be shown (${err.message}).`;
+      }
+    });
+    tools.append(toggle);
+  }
+  tools.append(copyButton(json));
+  head.append(el("h3", "JSON"), tools);
+  wrap.append(head, note, pre);
   return wrap;
 }
 
