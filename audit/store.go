@@ -79,6 +79,22 @@ CREATE TABLE IF NOT EXISTS holds (
 	released_by    TEXT NOT NULL DEFAULT '',
 	release_reason TEXT NOT NULL DEFAULT ''
 );
+CREATE TABLE IF NOT EXISTS restrictions (
+	id          TEXT PRIMARY KEY,
+	subject     TEXT NOT NULL,
+	pseudonym   TEXT NOT NULL,
+	cutoff      INTEGER NOT NULL,
+	reason      TEXT NOT NULL,
+	created     INTEGER NOT NULL,
+	created_by  TEXT NOT NULL,
+	lifted      INTEGER NOT NULL DEFAULT 0,
+	lifted_by   TEXT NOT NULL DEFAULT '',
+	lift_reason TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS meta (
+	key   TEXT PRIMARY KEY,
+	value BLOB NOT NULL
+);
 `
 
 // added are the columns of events added since the store was first made,
@@ -375,6 +391,9 @@ type filter struct {
 	Limit       int
 	Offset      int    // newest first, skip this many (a page of the pager)
 	onlyActor   string // forced: events of this actor only
+	// after and upTo keep events later than, or up to, each time: what
+	// restrictions leave a search for a person, or their pseudonym.
+	after, upTo []int64
 }
 
 // cursor is where a page of events newest first ends.
@@ -450,6 +469,14 @@ func (f filter) where() (string, []any) {
 	if !f.To.IsZero() {
 		conds = append(conds, "time < ?")
 		args = append(args, f.To.UnixNano())
+	}
+	for _, t := range f.after {
+		conds = append(conds, "time > ?")
+		args = append(args, t)
+	}
+	for _, t := range f.upTo {
+		conds = append(conds, "time <= ?")
+		args = append(args, t)
 	}
 	if f.Before != nil {
 		conds = append(conds, "(time < ? OR (time = ? AND n < ?))")

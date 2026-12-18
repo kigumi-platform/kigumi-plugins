@@ -211,6 +211,10 @@ type ev struct {
 	changes                    []audit.Change
 	resource                   *audit.Resource
 	at                         time.Time
+	// session, cred, ip and ua are the actor's session, credential id,
+	// address and browser; data the event's data.
+	session, cred, ip, ua string
+	data                  map[string]any
 }
 
 // write seals the next event.
@@ -237,9 +241,17 @@ func (c *chain) write(e ev) json.RawMessage {
 	if e.actor == "" {
 		actor = audit.Actor{Type: "system", Sub: "core"}
 	}
+	actor.Session = e.session
+	if e.cred != "" {
+		actor.Credential = &audit.Credential{Type: "token", ID: e.cred}
+	}
+	var source *audit.Source
+	if e.ip != "" || e.ua != "" {
+		source = &audit.Source{IP: e.ip, UserAgent: e.ua}
+	}
 	event := &audit.Event{SchemaVersion: audit.SchemaVersion, ID: fmt.Sprintf("ev%d", c.seq), Time: at, Type: e.typ, Class: e.class,
 		Outcome: e.outcome, Severity: e.severity, Actor: actor, Resource: e.resource,
-		Activity: e.activity, CorrelationID: e.correlation, Changes: e.changes,
+		Activity: e.activity, CorrelationID: e.correlation, Changes: e.changes, Source: source, Data: e.data,
 		Request: &audit.Request{ID: fmt.Sprintf("req%d", c.seq), TraceID: fmt.Sprintf("trace%d", c.seq)},
 		Emitter: audit.Emitter{Name: "core", Instance: c.instance, Seq: c.seq}}
 	raw, err := audit.Seal(event, c.prev)
@@ -294,6 +306,7 @@ type eventsPage struct {
 			Problem string `json:"problem"`
 			Signed  bool   `json:"signed"`
 		} `json:"chain"`
+		Restricted bool `json:"restricted"`
 	} `json:"items"`
 	Next        string `json:"next"`
 	Last        int64  `json:"last"`

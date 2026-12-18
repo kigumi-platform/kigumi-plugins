@@ -128,6 +128,15 @@ func (s *server) serveAPI(w http.ResponseWriter, r *http.Request, api string) {
 		writeError(w, http.StatusServiceUnavailable, "not_ready", "the store is not open")
 		return
 	}
+	// Nothing is answered before the restrictions are known: a read must
+	// not show what one hides.
+	if api != "openapi.yml" && s.masks.Load() == nil {
+		if err := s.reloadMasks(r.Context()); err != nil {
+			slog.ErrorContext(r.Context(), "restrictions not read", "err", err)
+			writeError(w, http.StatusServiceUnavailable, "store_error", "the restrictions cannot be read now; try again")
+			return
+		}
+	}
 	switch api {
 	case "openapi.yml":
 		w.Header().Set("Content-Type", "application/yaml")
@@ -151,7 +160,15 @@ func (s *server) serveAPI(w http.ResponseWriter, r *http.Request, api string) {
 		s.handleExport(w, r)
 	case "bundle":
 		s.handleBundle(w, r)
+	case "restrictions":
+		s.handleRestrictions(w, r)
+	case "restrictions/preview":
+		s.handleRestrictionPreview(w, r)
 	default:
+		if id, ok := strings.CutSuffix(strings.TrimPrefix(api, "restrictions/"), "/lift"); ok && strings.HasPrefix(api, "restrictions/") && !strings.Contains(id, "/") {
+			s.handleLift(w, r, id)
+			return
+		}
 		if rest, ok := strings.CutPrefix(api, "events/"); ok {
 			if instance, seq, ok := strings.Cut(rest, "/"); ok && !strings.Contains(seq, "/") {
 				s.handleEvent(w, r, instance, seq)

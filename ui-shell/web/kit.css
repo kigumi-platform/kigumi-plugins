@@ -1171,6 +1171,31 @@ kigumi-picker[multiple] {
   padding: 0 1rem 1rem;
 }
 
+/* A dialog that asks for input: its form holds the parts, padded as a
+   whole. <dialog class="k-dialog"><form class="k-form"><header><h2>…</h2>
+   </header><p>…</p><label>…</label><footer>…</footer></form></dialog> */
+.k-dialog > form {
+  padding: 1rem;
+}
+
+.k-dialog > form > header > h2 {
+  margin: 0;
+  font-size: 1rem;
+}
+
+.k-dialog > form > p {
+  margin: 0;
+  color: var(--k-muted);
+  overflow-wrap: anywhere;
+}
+
+.k-dialog > form > footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.5rem;
+  margin: 0;
+}
+
 /* A notice about the page: <p class="k-banner k-tone-warning">. */
 .k-banner {
   margin: 0 0 var(--k-gap);

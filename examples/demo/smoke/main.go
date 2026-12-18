@@ -1281,7 +1281,27 @@ func auditStore(alice, bob *user) {
 	}
 	bob.get(api+"/events?entity=workflow:default/restart-team-service", http.StatusForbidden)
 	bob.get(api+"/status", http.StatusForbidden)
-	bob.get(api+"/export", http.StatusForbidden)
+	bob.get(api+"/bundle?since=1h", http.StatusForbidden)
+	// What he did himself he may export (GDPR's right of access), and only that.
+	for _, line := range strings.Split(strings.TrimSpace(string(bob.get(api+"/export?since=1h"))), "\n") {
+		var e struct{ Actor struct{ Sub string } }
+		if json.Unmarshal([]byte(line), &e); e.Actor.Sub != "user:default/bob" {
+			fail(bob, http.MethodGet, api+"/export", "bob's own export holds an event of "+e.Actor.Sub)
+			break
+		}
+	}
+
+	// A restriction (GDPR Art. 18): bob shows as a pseudonym in what
+	// others read, nothing is deleted, and lifting shows him again.
+	var restricted struct{ ID, Pseudonym string }
+	json.Unmarshal(alice.postJSON(api+"/restrictions", map[string]string{"subject": "user:default/bob", "confirm": "user:default/bob", "reason": "smoke"}, http.StatusCreated), &restricted)
+	if b := string(alice.get(api + "/events?since=1h&limit=500")); strings.Contains(b, "user:default/bob") || !strings.Contains(b, restricted.Pseudonym) {
+		fail(alice, http.MethodGet, api+"/events", "bob is not hidden while restricted")
+	}
+	alice.postJSON(api+"/restrictions/"+restricted.ID+"/lift", map[string]string{"reason": "smoke done"})
+	if b := string(alice.get(api + "/events?since=1h&limit=500")); !strings.Contains(b, "user:default/bob") {
+		fail(alice, http.MethodGet, api+"/events", "bob is still hidden once the restriction is lifted")
+	}
 
 	// A bundle for auditors: checked with the public key core keeps.
 	bundle := alice.get(api + "/bundle?since=1h")

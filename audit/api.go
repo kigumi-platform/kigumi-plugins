@@ -57,6 +57,7 @@ type caller struct {
 	sub      string
 	all      bool // audit.event.read
 	export   bool // audit.export.create
+	restrict bool // audit.restriction.manage
 }
 
 // caller checks who asks, with GET. On failure it has answered.
@@ -93,12 +94,12 @@ func (s *server) callerFor(w http.ResponseWriter, r *http.Request, methods ...st
 		writeError(w, http.StatusForbidden, "forbidden", "guests have no audit trail to read; sign in")
 		return nil, false
 	}
-	allow, err := s.authz.AllowedBatch(r.Context(), tok, []authz.Check{{Permission: s.permRead()}, {Permission: s.permExport()}})
+	allow, err := s.authz.AllowedBatch(r.Context(), tok, []authz.Check{{Permission: s.permRead()}, {Permission: s.permExport()}, {Permission: s.permRestrict()}})
 	if err != nil {
 		writeError(w, http.StatusServiceUnavailable, "permission_unavailable", "permissions cannot be checked now; try again")
 		return nil, false
 	}
-	return &caller{identity: tok, sub: id.Sub, all: allow[0], export: allow[1]}, true
+	return &caller{identity: tok, sub: id.Sub, all: allow[0], export: allow[1], restrict: allow[2]}, true
 }
 
 // mayReadEntity says whether the user may read the Audit tab of ref.
@@ -278,12 +279,23 @@ type item struct {
 	// and the legal holds that keep it longer.
 	KeptUntil string    `json:"keptUntil,omitempty"`
 	Holds     []holdRef `json:"holds,omitempty"`
+	// Restricted says a restricted person's values are hidden in Event.
+	Restricted bool `json:"restricted,omitempty"`
 }
 
 type chainItem struct {
 	OK      bool   `json:"ok"`
 	Problem string `json:"problem,omitempty"`
 	Signed  bool   `json:"signed"`
+}
+
+// itemFor is r as c is answered it: with what restrictions hide from them
+// hidden.
+func (s *server) itemFor(c *caller, r row) item {
+	hid := s.mask(c.sub, &r)
+	it := itemOf(r)
+	it.Restricted = hid
+	return it
 }
 
 func itemOf(r row) item {
@@ -307,6 +319,7 @@ func (s *server) handleEvents(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	s.restrictFilter(c.sub, &f)
 	start := time.Now()
 	rows, next, last, err := s.store.query(r.Context(), f)
 	var total int64
@@ -323,7 +336,7 @@ func (s *server) handleEvents(w http.ResponseWriter, r *http.Request) {
 	s.recordRead(r, c, scope, q)
 	items := make([]item, 0, len(rows))
 	for _, row := range rows {
-		items = append(items, itemOf(row))
+		items = append(items, s.itemFor(c, row))
 	}
 	ans := map[string]any{"scope": scope, "items": items}
 	if next != nil {
@@ -360,6 +373,7 @@ func (s *server) handleEvent(w http.ResponseWriter, r *http.Request, instance, s
 	if !ok {
 		return
 	}
+	s.restrictFilter(c.sub, &f)
 	rows, _, _, err := s.store.query(r.Context(), f)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "store_error", "the event cannot be read")
@@ -370,7 +384,7 @@ func (s *server) handleEvent(w http.ResponseWriter, r *http.Request, instance, s
 		return
 	}
 	s.recordRead(r, c, scope, url.Values{"instance": {instance}, "seq": {seqText}, "entity": q["entity"]})
-	it := itemOf(rows[0])
+	it := s.itemFor(c, rows[0])
 	var e struct {
 		Time     time.Time `json:"time"`
 		Type     string    `json:"type"`
@@ -397,7 +411,7 @@ func (s *server) handleAccess(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"user": c.sub, "readAll": c.all, "export": c.export})
+	writeJSON(w, http.StatusOK, map[string]any{"user": c.sub, "readAll": c.all, "export": c.export, "restrict": c.restrict})
 }
 
 // handleTypes serves GET /api<mount>/types: the event types the store
@@ -451,15 +465,17 @@ func (s *server) handleStatus(w http.ResponseWriter, r *http.Request) {
 }
 
 // exporting checks the caller may export and records that they do, before
-// anything is sent: an export the trail does not hold is not made. On
-// failure it has answered.
-func (s *server) exporting(w http.ResponseWriter, r *http.Request, c *caller, format string) bool {
-	if !c.export {
+// anything is sent: an export the trail does not hold is not made. scope is
+// all, or own: everyone signed in may export what they did themselves
+// (GDPR Art. 15), the rest needs audit.export.create. On failure it has
+// answered.
+func (s *server) exporting(w http.ResponseWriter, r *http.Request, c *caller, format, scope string) bool {
+	if scope != "own" && !c.export {
 		writeError(w, http.StatusForbidden, "forbidden", "you may not export the audit trail ("+s.permExport()+")")
 		return false
 	}
 	err := s.audit.Record(r.Context(), r, audit.Event{Type: s.typeExport(), Outcome: audit.Success,
-		Resource: &audit.Resource{Type: "audit", ID: format}, Data: map[string]any{"query": queryKey(r.URL.Query()), "format": format}})
+		Resource: &audit.Resource{Type: "audit", ID: format}, Data: map[string]any{"query": queryKey(r.URL.Query()), "format": format, "scope": scope}})
 	if err != nil {
 		slog.ErrorContext(r.Context(), "audit export refused: the trail did not record it", "err", err)
 		writeError(w, http.StatusServiceUnavailable, "audit_unavailable", "the export cannot be recorded in the audit trail now, so it is not made; try again")
@@ -490,9 +506,15 @@ func (s *server) handleExport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	f.Before, f.After, f.Tail, f.Limit, f.Offset = nil, 0, false, 0, 0
-	if !s.exporting(w, r, c, format) {
+	// mine, or no audit.export.create: what the caller did themselves.
+	scope := "all"
+	if q.Get("mine") == "true" || !c.export {
+		scope, f.onlyActor = "own", c.sub
+	}
+	if !s.exporting(w, r, c, format, scope) {
 		return
 	}
+	s.restrictFilter(c.sub, &f)
 	name := "kigumi-audit-" + s.now().UTC().Format("20060102T150405Z") + "." + format
 	h := w.Header()
 	h.Set("Content-Disposition", `attachment; filename="`+name+`"`)
@@ -502,6 +524,7 @@ func (s *server) handleExport(w http.ResponseWriter, r *http.Request) {
 	if format == "jsonl" {
 		h.Set("Content-Type", "application/x-ndjson")
 		s.store.each(r.Context(), f, func(row row) error {
+			s.mask(c.sub, &row)
 			_, err := io.WriteString(w, row.Raw+"\n")
 			return err
 		})
@@ -512,6 +535,7 @@ func (s *server) handleExport(w http.ResponseWriter, r *http.Request) {
 	cw.Write([]string{"time", "instance", "seq", "id", "type", "activity", "outcome", "severity", "reason", "actor", "via", "resource", "owner",
 		"changes", "ip", "request", "trace", "status", "correlation", "chain"})
 	s.store.each(r.Context(), f, func(row row) error {
+		s.mask(c.sub, &row)
 		var e specaudit.Event
 		json.Unmarshal([]byte(row.Raw), &e)
 		cols := columnsOf(&e)
@@ -614,7 +638,9 @@ func (s *server) handleBundle(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if !s.exporting(w, r, c, "bundle") {
+	// The bundle is the evidence the law keeps the trail for: as core
+	// signed it, restricted people included, for those who may export.
+	if !s.exporting(w, r, c, "bundle", "all") {
 		return
 	}
 	now := s.now().UTC()

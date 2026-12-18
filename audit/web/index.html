@@ -108,6 +108,39 @@
     </footer>
   </form>
 </dialog>
+<dialog id="audit-restrictions" class="k-dialog k-dialog-wide">
+  <header><h2>Restrictions</h2></header>
+  <div id="audit-restrictions-body" class="k-dialog-body"></div>
+  <footer><button type="button" class="secondary" id="audit-restrictions-close">Close</button></footer>
+</dialog>
+<dialog id="audit-restrict" class="k-dialog">
+  <form class="k-form">
+    <header><h2>Restrict a person's events</h2></header>
+    <p>They show as a pseudonym, in their events and in others' events about them, up to the cutoff, here, in searches and in exports. Nothing is deleted. You cannot restrict your own events.</p>
+    <label>Person <kigumi-picker source="{{.Name}}/actor"><input name="subject" required placeholder="user:default/bob" autocomplete="off"></kigumi-picker></label>
+    <label>Reason <input name="reason" required maxlength="500" placeholder="DSR-2026-042: erasure request"></label>
+    <label>Up to (empty: now) <input type="date" name="cutoff"></label>
+    <p id="audit-restrict-preview" class="k-meta" aria-live="polite"></p>
+    <label>Type the person again to confirm <input name="confirm" required autocomplete="off"></label>
+    <p class="k-error" role="alert" hidden></p>
+    <footer class="k-toolbar">
+      <button type="button" class="secondary" data-cancel>Cancel</button>
+      <button type="submit" class="danger">Restrict</button>
+    </footer>
+  </form>
+</dialog>
+<dialog id="audit-restrict-lift" class="k-dialog">
+  <form class="k-form">
+    <header><h2>Lift a restriction</h2></header>
+    <p><strong id="audit-restrict-lift-who"></strong> shows again in their events. The restriction stays in the list, as lifted.</p>
+    <label>Why <input name="reason" required maxlength="500" placeholder="Request withdrawn"></label>
+    <p class="k-error" role="alert" hidden></p>
+    <footer class="k-toolbar">
+      <button type="button" class="secondary" data-cancel>Cancel</button>
+      <button type="submit">Lift</button>
+    </footer>
+  </form>
+</dialog>
 </kigumi-shell>
 </body>
 </html>

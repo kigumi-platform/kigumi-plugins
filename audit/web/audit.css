@@ -4,21 +4,12 @@
 #audit-list table td .k-meta { display: block; }
 #audit-dialog dl { display: grid; grid-template-columns: max-content 1fr; gap: 0.25rem 1rem; }
 #audit-dialog dd { margin: 0; overflow-wrap: anywhere; }
-#audit-bundle form { padding: 1rem; }
-#audit-bundle h2 { margin: 0; font-size: 1rem; }
-#audit-bundle footer { justify-content: flex-end; }
 
 /* The legal holds: the action and the dates stay on one line. */
 #audit-holds-body td:last-child,
 #audit-holds-body td:last-child button {
   white-space: nowrap;
 }
-#audit-hold-place form,
-#audit-hold-release form { padding: 1rem; }
-#audit-hold-place h2,
-#audit-hold-release h2 { margin: 0; font-size: 1rem; }
-#audit-hold-place footer,
-#audit-hold-release footer { justify-content: flex-end; }
 
 /* The Export menu: each item a format and, under it, what it is for. */
 .k-menu > .audit-export { min-width: 19rem; }
@@ -32,4 +23,11 @@
   font-size: 0.82rem;
   font-weight: 400;
   color: var(--k-muted);
+}
+
+/* The restrictions: the pseudonym and the action stay on one line. */
+#audit-restrictions-body td:first-child .k-meta,
+#audit-restrictions-body td:last-child,
+#audit-restrictions-body td:last-child button {
+  white-space: nowrap;
 }

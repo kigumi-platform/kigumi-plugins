@@ -53,7 +53,8 @@ const HASH = /^sha256:[0-9a-f]{20,}$/;
 // when there is one; anything else is text.
 export function entityLink(ref, ctx) {
   const m = REF.exec(ref ?? "");
-  if (!m || ["plugin", "anonymous"].includes(m[1])) return breakable(el("span"), ref || "—");
+  // A restricted person's pseudonym names no page.
+  if (!m || ["plugin", "anonymous"].includes(m[1]) || ref.includes("pseudo:")) return breakable(el("span"), ref || "—");
   const href = ctx?.entityPath ? ctx.entityPath(ref) : `/catalog/${m[1]}/${encodeURIComponent(m[2])}/${encodeURIComponent(m[3])}`;
   const a = breakable(el("a", null, { href }), ref);
   if (ctx?.navigate) {
@@ -298,6 +299,9 @@ export function details(item, ctx, more) {
     dd.append(typeof value === "string" ? document.createTextNode(value) : value);
     dl.append(dd);
   };
+  if (item.restricted) {
+    wrap.append(el("p", "A person in this event is restricted (GDPR Art. 18): they show as a pseudonym, and their sessions, addresses and tokens as restricted.", { class: "k-banner k-tone-info" }));
+  }
   add("When", when(e.time));
   add("Type", el("code", e.type));
   add("Activity", e.activity);
@@ -366,7 +370,10 @@ export function details(item, ctx, more) {
   const code = el("code", null, { id });
   code.append(highlight(json, "json"));
   pre.append(code);
-  const note = el("p", "As core wrote and signed it: a field without a value is left out.", { class: "k-meta" });
+  const written = item.restricted
+    ? "A restricted person's values are hidden, so this is not as core signed it; the signed original is in core's audit log and the sinks."
+    : "As core wrote and signed it: a field without a value is left out.";
+  const note = el("p", written, { class: "k-meta" });
   if (more) {
     // Every field an event may hold, those this one lacks as null, from
     // the schema the plugin serves; Copy still copies the event itself.
@@ -381,7 +388,7 @@ export function details(item, ctx, more) {
         code.replaceChildren(highlight(shown, "json"));
         note.textContent = on
           ? "Every field an event may hold; those this event has no value for are shown as null. Copy copies the event as written."
-          : "As core wrote and signed it: a field without a value is left out.";
+          : written;
       } catch (err) {
         note.textContent = `The fields cannot be shown (${err.message}).`;
       }

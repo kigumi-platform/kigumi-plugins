@@ -104,6 +104,7 @@ paths:
                   user: { type: string, description: The user's ref. }
                   readAll: { type: boolean, description: "May read every event (audit.event.read)." }
                   export: { type: boolean, description: "May export (audit.export.create)." }
+                  restrict: { type: boolean, description: "May restrict and lift people's events (audit.restriction.manage)." }
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }
@@ -187,10 +188,13 @@ paths:
       summary: Export events
       description: >
         Every event the filters pick, oldest first per instance: JSON lines
-        exactly as core wrote them, or CSV. Needs audit.export.create; it is
+        as core wrote them, or CSV, with what restrictions hide hidden.
+        Everyone signed in may export what they did themselves (GDPR's
+        right of access); anything more needs audit.export.create. It is
         recorded in the audit trail first, and not made when that fails.
       parameters:
         - { name: format, in: query, schema: { type: string, enum: [jsonl, csv], default: jsonl } }
+        - { name: mine, in: query, description: "true: only what the caller did themselves, which is all there is without audit.export.create.", schema: { type: string, enum: ["true", "false"] } }
         - $ref: "#/components/parameters/Type"
         - $ref: "#/components/parameters/Actor"
         - $ref: "#/components/parameters/Group"
@@ -228,6 +232,8 @@ paths:
         directory with the checkpoints' public keys, a MANIFEST.json and a
         README: `kigumi audit verify --key <key> audit/<instance>` checks
         it. At most 366 days. Needs audit.export.create; recorded first.
+        It is evidence, so it holds the events as core signed them,
+        restricted people included.
       parameters:
         - $ref: "#/components/parameters/Since"
         - $ref: "#/components/parameters/From"
@@ -240,6 +246,122 @@ paths:
         "400": { $ref: "#/components/responses/Error" }
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
+        "500": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+  /restrictions:
+    get:
+      operationId: listAuditRestrictions
+      summary: List restrictions
+      description: >
+        Every restriction, active first, each newest first. A restriction
+        limits how a person's events are used (GDPR Art. 18): the page,
+        searches and exports hide them in their events up to its cutoff,
+        and nothing is deleted. Needs audit.restriction.manage.
+      responses:
+        "200":
+          description: The restrictions.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [items]
+                properties:
+                  items: { type: array, items: { $ref: "#/components/schemas/Restriction" } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "500": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+    post:
+      operationId: createAuditRestriction
+      summary: Restrict a person's events
+      description: >
+        Restricts a person's events up to the cutoff, which is now unless
+        set and never later. confirm repeats the subject, so that the wrong
+        person is not restricted by a slip. Refused for your own events,
+        and for a person already restricted. Recorded in the audit trail
+        first, naming the person only by the pseudonym; not made when that
+        fails.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [subject, reason, confirm]
+              properties:
+                subject: { type: string, description: "The person, such as user:default/bob." }
+                reason: { type: string, maxLength: 500, description: "Why, such as the request's ticket." }
+                cutoff: { type: string, description: "RFC 3339, or a date, the end of which it is." }
+                confirm: { type: string, description: The subject again. }
+      responses:
+        "201":
+          description: The restriction.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Restriction" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "500": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+  /restrictions/preview:
+    get:
+      operationId: previewAuditRestriction
+      summary: What restricting a person would hide
+      description: How many events of the store, up to the cutoff, the person did, and others did on them or on what they owned. Needs audit.restriction.manage.
+      parameters:
+        - { name: subject, in: query, required: true, schema: { type: string } }
+        - { name: cutoff, in: query, schema: { type: string } }
+      responses:
+        "200":
+          description: The counts.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [subject, pseudonym, cutoff, did, about]
+                properties:
+                  subject: { type: string }
+                  pseudonym: { type: string }
+                  cutoff: { type: string, format: date-time }
+                  did: { type: integer }
+                  about: { type: integer }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "500": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+  /restrictions/{id}/lift:
+    post:
+      operationId: liftAuditRestriction
+      summary: Lift a restriction
+      description: The person's events show again. Restrictions are lifted, never deleted. Recorded in the audit trail first. Needs audit.restriction.manage.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [reason]
+              properties:
+                reason: { type: string, maxLength: 500 }
+      responses:
+        "200":
+          description: The lifted restriction.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Restriction" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
         "500": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }
 components:
@@ -300,6 +422,22 @@ components:
             properties:
               id: { type: string }
               reason: { type: string }
+        restricted: { type: boolean, description: "A restricted person's values are hidden in event: it is not as core signed it." }
+    Restriction:
+      type: object
+      additionalProperties: false
+      required: [id, subject, pseudonym, cutoff, reason, created, createdBy]
+      properties:
+        id: { type: string }
+        subject: { type: string, description: The person. Only those who manage restrictions see it. }
+        pseudonym: { type: string, description: "What the person shows as in their events: the same for the same person, unguessable without the store's key." }
+        cutoff: { type: string, format: date-time }
+        reason: { type: string }
+        created: { type: string, format: date-time }
+        createdBy: { type: string }
+        lifted: { type: string, format: date-time }
+        liftedBy: { type: string }
+        liftReason: { type: string }
     RetentionRule:
       type: object
       additionalProperties: false

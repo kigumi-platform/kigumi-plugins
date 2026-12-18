@@ -40,38 +40,39 @@ func (s *server) handlePickers(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, picker.Listing{Items: items})
 }
 
-// pickCaller is the user a picker call is for, and whose events alone it
-// may offer: "" for every event. A guest has none to offer (none), which
-// picker.v1 answers as an empty list. On failure it has answered.
-func (s *server) pickCaller(w http.ResponseWriter, r *http.Request) (onlyActor string, none, ok bool) {
+// pickCaller is the user a picker call is for (self), and whose events
+// alone it may offer: "" for every event. A guest has none to offer
+// (none), which picker.v1 answers as an empty list. On failure it has
+// answered.
+func (s *server) pickCaller(w http.ResponseWriter, r *http.Request) (self, onlyActor string, none, ok bool) {
 	tok, ok := picker.RequireIdentity(w, r)
 	if !ok {
-		return "", false, false
+		return "", "", false, false
 	}
 	if s.verifier == nil {
 		picker.WriteError(w, http.StatusServiceUnavailable, "unavailable", "who you are cannot be checked now")
-		return "", false, false
+		return "", "", false, false
 	}
 	id, err := s.verifier.Verify(r.Context(), tok)
 	switch {
 	case errors.Is(err, identity.ErrUnavailable):
 		picker.WriteError(w, http.StatusServiceUnavailable, "unavailable", "who you are cannot be checked now")
-		return "", false, false
+		return "", "", false, false
 	case err != nil:
 		picker.WriteError(w, http.StatusUnauthorized, "unauthenticated", "sign in first")
-		return "", false, false
+		return "", "", false, false
 	case id.Guest:
-		return "", true, true
+		return "", "", true, true
 	}
 	allow, err := s.authz.AllowedBatch(r.Context(), tok, []authz.Check{{Permission: s.permRead()}})
 	if err != nil {
 		picker.WriteError(w, http.StatusServiceUnavailable, "unavailable", "permissions cannot be checked now")
-		return "", false, false
+		return "", "", false, false
 	}
 	if allow[0] {
-		return "", false, true
+		return id.Sub, "", false, true
 	}
-	return id.Sub, false, true
+	return id.Sub, id.Sub, false, true
 }
 
 func (s *server) handleSuggest(w http.ResponseWriter, r *http.Request) {
@@ -89,7 +90,7 @@ func (s *server) handleSuggest(w http.ResponseWriter, r *http.Request) {
 		picker.WriteError(w, http.StatusBadRequest, "bad_param", "the picker takes no parameter "+name)
 		return
 	}
-	only, none, ok := s.pickCaller(w, r)
+	self, only, none, ok := s.pickCaller(w, r)
 	if !ok {
 		return
 	}
@@ -97,7 +98,7 @@ func (s *server) handleSuggest(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, picker.SuggestPage{})
 		return
 	}
-	vals, err := s.store.distinct(r.Context(), col.column, req.Q, nil, only, s.now().Add(-pickWindow), req.Limit)
+	vals, err := s.store.distinct(r.Context(), col.column, req.Q, nil, self, only, s.now().Add(-pickWindow), req.Limit)
 	if err != nil {
 		picker.WriteError(w, http.StatusServiceUnavailable, "store_unavailable", "the audit store cannot be read now")
 		return
@@ -120,7 +121,7 @@ func (s *server) handleLookup(w http.ResponseWriter, r *http.Request) {
 		picker.Reject(w, err)
 		return
 	}
-	only, none, ok := s.pickCaller(w, r)
+	self, only, none, ok := s.pickCaller(w, r)
 	if !ok {
 		return
 	}
@@ -134,7 +135,7 @@ func (s *server) handleLookup(w http.ResponseWriter, r *http.Request) {
 	}
 	// Any time kept: a value set by a shared link may be older than the
 	// window suggestions come from.
-	vals, err := s.store.distinct(r.Context(), col.column, "", req.Values, only, time.Time{}, len(req.Values))
+	vals, err := s.store.distinct(r.Context(), col.column, "", req.Values, self, only, time.Time{}, len(req.Values))
 	if err != nil {
 		picker.WriteError(w, http.StatusServiceUnavailable, "store_unavailable", "the audit store cannot be read now")
 		return
@@ -193,8 +194,9 @@ type distinctValue struct {
 
 // distinct lists the values of column in events since from (any time when
 // zero), of onlyActor's events when set, containing q or, with values, only
-// those; newest first.
-func (st *store) distinct(ctx context.Context, column, q string, values []string, onlyActor string, from time.Time, limit int) ([]distinctValue, error) {
+// those; newest first. A person restricted from self is not offered from
+// the events their restriction hides.
+func (st *store) distinct(ctx context.Context, column, q string, values []string, self, onlyActor string, from time.Time, limit int) ([]distinctValue, error) {
 	switch column {
 	case "type", "actor", "resource", "trace_id":
 	default:
@@ -202,6 +204,10 @@ func (st *store) distinct(ctx context.Context, column, q string, values []string
 	}
 	conds := []string{column + " != ''"}
 	var args []any
+	if column == "actor" || column == "resource" {
+		conds = append(conds, "NOT "+hiddenSQL(column))
+		args = append(args, self)
+	}
 	if !from.IsZero() {
 		conds = append(conds, "time >= ?")
 		args = append(args, from.UnixNano())

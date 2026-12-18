@@ -234,9 +234,20 @@ func TestWhoSeesWhat(t *testing.T) {
 	if code := wd.get("/events/kigumi-0/6?entity=component:default/payments", bob, nil); code != http.StatusOK {
 		t.Errorf("an event of the entity, by id: %d", code)
 	}
-	for _, path := range []string{"/status", "/export", "/bundle?since=1h"} {
+	for _, path := range []string{"/status", "/bundle?since=1h"} {
 		if code := wd.get(path, bob, nil); code != http.StatusForbidden {
 			t.Errorf("%s as bob: %d", path, code)
+		}
+	}
+	// What he did himself he may export, as GDPR's right of access has it.
+	exp := wd.call("GET", "/api/audit/export?since=10000h", bob, "")
+	if exp.Code != http.StatusOK {
+		t.Fatalf("bob exports his own: %d %s", exp.Code, exp.Body)
+	}
+	for _, line := range strings.Split(strings.TrimSpace(exp.Body.String()), "\n") {
+		var e struct{ Actor struct{ Sub string } }
+		if json.Unmarshal([]byte(line), &e); e.Actor.Sub != bob {
+			t.Errorf("bob's export holds %s's event", e.Actor.Sub)
 		}
 	}
 	var access map[string]any
@@ -562,7 +573,7 @@ func TestManifestAndHealth(t *testing.T) {
 		} `json:"permissions"`
 	}
 	rec := wd.call("GET", "/_kigumi/manifest", "", "")
-	if err := json.Unmarshal(rec.Body.Bytes(), &m); err != nil || !slices.Contains(m.Provides, "audit-sink.v1") || len(m.Permissions) != 3 {
+	if err := json.Unmarshal(rec.Body.Bytes(), &m); err != nil || !slices.Contains(m.Provides, "audit-sink.v1") || len(m.Permissions) != 4 {
 		t.Fatalf("%v %s", err, rec.Body)
 	}
 	if rec := wd.call("GET", "/_kigumi/health", "", ""); rec.Code != http.StatusOK {

@@ -76,6 +76,7 @@ type server struct {
 	core       string
 	mux        *http.ServeMux
 	settings   atomic.Pointer[settings]
+	masks      atomic.Pointer[[]masked] // the active restrictions, as reads apply them
 	store      *store
 	verifier   *identity.Verifier
 	authz      *authz.Client
@@ -281,6 +282,7 @@ func (s *server) manifest() map[string]any {
 			{"name": s.permRead(), "description": "Read every event of the audit trail on the Audit page; without it, people see only what they did themselves"},
 			{"name": s.permExport(), "description": "Export events of the audit trail, and the signed bundles auditors verify with kigumi audit verify"},
 			{"name": s.permEntityRead(), "resource": "catalog-entity", "description": "Read the Audit tab of a catalog entity: what was done to it, and by it or its members for a user, service account or group"},
+			{"name": s.permRestrict(), "description": "Restrict and lift a person's events (GDPR Art. 18): the page, searches and exports hide them, nothing is deleted. Give it to whoever answers data protection requests"},
 		},
 		"audit": map[string]any{"types": []map[string]any{
 			{"type": s.typeRead(), "class": "api_activity", "severity": "low", "activity": "read", "resource": "audit",
@@ -296,6 +298,23 @@ func (s *server) manifest() map[string]any {
 				"schema": map[string]any{"type": "object", "additionalProperties": false, "properties": map[string]any{
 					"query":  str("The filters, as a query string."),
 					"format": map[string]any{"type": "string", "enum": []string{"jsonl", "csv", "bundle"}, "description": "What was exported."},
+					"scope":  map[string]any{"type": "string", "enum": []string{"all", "own"}, "description": "all: every event the filters pick; own: only what the exporter did themselves."},
+				}}},
+			{"type": s.typeRestrict(), "class": "config_change", "severity": "high", "activity": "create", "resource": "audit-restriction",
+				"description": "Someone restricted a person's events (GDPR Art. 18): the page, searches and exports hide the person in their events up to the cutoff, naming them by a pseudonym. Nothing is deleted.",
+				"schema": map[string]any{"type": "object", "additionalProperties": false, "required": []string{"id", "pseudonym", "cutoff", "reason"}, "properties": map[string]any{
+					"id":        str("The restriction's id."),
+					"pseudonym": str("The person's pseudonym: the restriction never names them."),
+					"cutoff":    str("It covers the person's events up to this time."),
+					"reason":    str("Why, as its placer wrote it, such as the request's ticket."),
+					"events":    map[string]any{"type": "integer", "description": "How many events of the store it covered when placed."},
+				}}},
+			{"type": s.typeLift(), "class": "config_change", "severity": "high", "activity": "update", "resource": "audit-restriction",
+				"description": "Someone lifted a restriction: the person's events show again.",
+				"schema": map[string]any{"type": "object", "additionalProperties": false, "required": []string{"id", "pseudonym", "reason"}, "properties": map[string]any{
+					"id":        str("The restriction's id."),
+					"pseudonym": str("The person's pseudonym."),
+					"reason":    str("Why it is lifted."),
 				}}},
 		}},
 		"telemetry": map[string]any{"metrics": map[string]any{"prefix": metrics.Prefix(defaultPluginName)}},
@@ -366,6 +385,14 @@ func (s *server) handleBatch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.m.ingested.WithLabelValues(b.Instance).Add(float64(res.added))
+	// Events of a restricted person, such as when the store is filled
+	// again, may bring values of theirs to hide.
+	if p := s.masks.Load(); res.added > 0 && p != nil && len(*p) > 0 {
+		if err := s.reloadMasks(r.Context()); err != nil {
+			s.masks.Store(nil) // read again before the next answer
+			slog.ErrorContext(r.Context(), "restrictions not reloaded", "err", err)
+		}
+	}
 	if len(res.problems) > 0 {
 		s.m.problems.WithLabelValues(b.Instance).Add(float64(len(res.problems)))
 		for _, p := range res.problems {

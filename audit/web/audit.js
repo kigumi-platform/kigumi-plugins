@@ -5,6 +5,7 @@
 import { el, table, row, details, when } from "./render.js";
 import { pager, SIZES } from "/_kigumi/ui/pager.js";
 import { holdsButton } from "./holds.js";
+import { restrictionsButton } from "./restrictions.js";
 
 const api = document.querySelector("script[data-api]").dataset.api;
 const form = document.getElementById("audit-filters");
@@ -179,16 +180,18 @@ async function access() {
   if (!a.readAll) {
     scope.replaceChildren(el("p", "You see what you did yourself. Those with audit.event.read see everyone's.", { class: "k-banner k-tone-info" }));
   }
-  if (a.export) exportMenu();
+  // Everyone may export what they did; those who may, everything.
+  exportMenu(a.export);
   holdsButton(document.getElementById("audit-actions"));
+  if (a.restrict) restrictionsButton(document.getElementById("audit-actions"));
   if (a.readAll) status().catch((err) => console.warn("audit: no status:", err));
 }
 
-function exportMenu() {
+function exportMenu(all) {
   const menu = el("details", null, { class: "k-menu secondary" });
   menu.append(el("summary", "Export"));
   const items = el("div", null, { class: "audit-export" });
-  items.append(el("p", "The events the filters pick", { class: "k-meta" }));
+  items.append(el("p", all ? "The events the filters pick" : "What you did yourself, as the filters pick", { class: "k-meta" }));
   // Each a format, with what it is for: the same words in each.
   const item = (tag, label, hint, attrs) => {
     const e = el(tag, null, attrs);
@@ -196,19 +199,22 @@ function exportMenu() {
     return e;
   };
   const q = new URLSearchParams(filters);
+  if (!all) q.set("mine", "true");
   for (const [label, hint, format] of [
-    ["JSON Lines", "Every field, as core signed it", "jsonl"],
+    ["JSON Lines", "Every field of each event", "jsonl"],
     ["CSV", "One row an event, for spreadsheets", "csv"],
   ]) {
     q.set("format", format);
     items.append(item("a", label, hint, { href: `${api}/export?${q}`, download: "" }));
   }
-  const bundle = item("button", "Signed bundle", "For auditors, to verify nothing was changed", { type: "button" });
-  bundle.addEventListener("click", () => {
-    menu.open = false;
-    document.getElementById("audit-bundle").showModal();
-  });
-  items.append(bundle);
+  if (all) {
+    const bundle = item("button", "Signed bundle", "For auditors, to verify nothing was changed", { type: "button" });
+    bundle.addEventListener("click", () => {
+      menu.open = false;
+      document.getElementById("audit-bundle").showModal();
+    });
+    items.append(bundle);
+  }
   menu.append(items);
   document.getElementById("audit-actions").append(menu);
 }
