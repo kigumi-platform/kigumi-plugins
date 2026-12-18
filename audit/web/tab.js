@@ -30,7 +30,6 @@ class AuditTab extends HTMLElement {
     return body;
   }
 
-  // open shows an event's details in a dialog, as the Audit page does.
   // open shows an event's details in a dialog, as the Audit page does,
   // with kit classes only: the page's copy of the tab keeps no styles.
   #open = (item) => {
@@ -45,7 +44,7 @@ class AuditTab extends HTMLElement {
     }
     const head = el("header");
     head.append(el("h2", "Event"));
-    const body = details(item, this.kigumi, { get: (path) => this.#get(path), open: this.#open });
+    const body = details(item, this.kigumi, { get: (path) => this.#get(path), open: this.#open, entity: this.kigumi.entityRef });
     body.classList.add("k-dialog-body");
     const foot = el("footer");
     const close = el("button", "Close", { type: "button", class: "secondary" });

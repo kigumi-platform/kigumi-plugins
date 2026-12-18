@@ -175,7 +175,9 @@ paths:
                         newest: { type: string, format: date-time }
                   events: { type: integer }
                   bytes: { type: integer }
-                  retentionDays: { type: integer }
+                  retentionDays: { type: integer, description: "Days the store keeps the events no retention rule matches." }
+                  retentionRules: { type: array, items: { $ref: "#/components/schemas/RetentionRule" }, description: "The retention rules, first match wins." }
+                  holds: { type: integer, description: "Core's active legal holds, as its last batch said." }
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }
@@ -287,6 +289,26 @@ components:
             ok: { type: boolean, description: "Its hash matches and it links to the event before it." }
             problem: { type: string, description: What is wrong with it in the chain. }
             signed: { type: boolean, description: "A verified checkpoint after it signs it." }
+        keptUntil: { type: string, format: date-time, description: "In one event's details: until when the store keeps it, by the retention; holds keep it longer." }
+        holds:
+          type: array
+          description: "In one event's details, for those with audit.event.read: the active legal holds, core's, that keep it."
+          items:
+            type: object
+            additionalProperties: false
+            required: [id, reason]
+            properties:
+              id: { type: string }
+              reason: { type: string }
+    RetentionRule:
+      type: object
+      additionalProperties: false
+      required: [days]
+      properties:
+        types: { type: array, items: { type: string } }
+        classes: { type: array, items: { type: string } }
+        severities: { type: array, items: { type: string } }
+        days: { type: integer }
   responses:
     Error:
       description: An error.

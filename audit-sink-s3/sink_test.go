@@ -107,6 +107,19 @@ func TestKeep(t *testing.T) {
 	if o.header.Get("X-Amz-Server-Side-Encryption") != "AES256" || o.header.Get("X-Amz-Meta-Kigumi-First") != "1" {
 		t.Errorf("headers %v", o.header)
 	}
+	if h := o.header.Get("X-Amz-Object-Lock-Legal-Hold"); h != "" {
+		t.Errorf("legal hold %q unasked", h)
+	}
+
+	// With legalHold, each new object is held too.
+	cfg["legalHold"] = true
+	s = configured(t, cfg)
+	if rec := do(s, "POST", auditsink.EventsPath, batch(5, 1, true)); rec.Code != http.StatusNoContent {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+	if o, ok := f.object("kigumi-audit/kigumi-0/2026/03/04/00000000000000000005-00000000000000000005.jsonl"); !ok || o.header.Get("X-Amz-Object-Lock-Legal-Hold") != "ON" {
+		t.Errorf("held object %v %v (%v)", ok, o.header, f.puts)
+	}
 	if k, ok := f.object("kigumi-audit/kigumi-0/keys/0123456789abcdef.pem"); !ok || k.body != pubKey {
 		t.Errorf("key %v %q", ok, k.body)
 	}

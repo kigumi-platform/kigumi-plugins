@@ -4,6 +4,7 @@
 // updates on request, and exports for those who may.
 import { el, table, row, details, when } from "./render.js";
 import { pager, SIZES } from "/_kigumi/ui/pager.js";
+import { holdsButton } from "./holds.js";
 
 const api = document.querySelector("script[data-api]").dataset.api;
 const form = document.getElementById("audit-filters");
@@ -179,19 +180,30 @@ async function access() {
     scope.replaceChildren(el("p", "You see what you did yourself. Those with audit.event.read see everyone's.", { class: "k-banner k-tone-info" }));
   }
   if (a.export) exportMenu();
+  holdsButton(document.getElementById("audit-actions"));
   if (a.readAll) status().catch((err) => console.warn("audit: no status:", err));
 }
 
 function exportMenu() {
-  const menu = el("details", null, { class: "k-menu" });
+  const menu = el("details", null, { class: "k-menu secondary" });
   menu.append(el("summary", "Export"));
-  const items = el("div");
+  const items = el("div", null, { class: "audit-export" });
+  items.append(el("p", "The events the filters pick", { class: "k-meta" }));
+  // Each a format, with what it is for: the same words in each.
+  const item = (tag, label, hint, attrs) => {
+    const e = el(tag, null, attrs);
+    e.append(el("strong", label), el("span", hint));
+    return e;
+  };
   const q = new URLSearchParams(filters);
-  for (const [label, format] of [["JSON lines, as written", "jsonl"], ["CSV", "csv"]]) {
+  for (const [label, hint, format] of [
+    ["JSON Lines", "Every field, as core signed it", "jsonl"],
+    ["CSV", "One row an event, for spreadsheets", "csv"],
+  ]) {
     q.set("format", format);
-    items.append(el("a", label, { href: `${api}/export?${q}`, download: "" }));
+    items.append(item("a", label, hint, { href: `${api}/export?${q}`, download: "" }));
   }
-  const bundle = el("button", "Bundle for auditors…", { type: "button" });
+  const bundle = item("button", "Signed bundle", "For auditors, to verify nothing was changed", { type: "button" });
   bundle.addEventListener("click", () => {
     menu.open = false;
     document.getElementById("audit-bundle").showModal();
@@ -234,7 +246,11 @@ async function status() {
     }
     box.append(p);
   }
-  box.append(el("p", `Kept here for ${st.retentionDays} days. Older events are in core's audit log, and in any other audit sinks set up.`, { class: "k-meta" }));
+  const kept = st.retentionRules.length
+    ? `Kept here for ${st.retentionDays} days, or as long as the ${st.retentionRules.length === 1 ? "retention rule says" : `${st.retentionRules.length} retention rules say`} for the events it matches`
+    : `Kept here for ${st.retentionDays} days`;
+  const holds = st.holds ? `; ${st.holds} legal ${st.holds === 1 ? "hold keeps" : "holds keep"} what ${st.holds === 1 ? "it covers" : "they cover"} longer` : "";
+  box.append(el("p", `${kept}${holds}. Older events are in core's audit log, and in any other audit sinks set up.`, { class: "k-meta" }));
 }
 
 access()

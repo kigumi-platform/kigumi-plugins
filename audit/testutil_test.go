@@ -207,6 +207,7 @@ func newChain(instance string) *chain {
 type ev struct {
 	typ, actor, group, outcome string
 	activity, correlation      string
+	class, severity            string
 	changes                    []audit.Change
 	resource                   *audit.Resource
 	at                         time.Time
@@ -223,6 +224,12 @@ func (c *chain) write(e ev) json.RawMessage {
 	if e.outcome == "" {
 		e.outcome = "success"
 	}
+	if e.class == "" {
+		e.class = "api_activity"
+	}
+	if e.severity == "" {
+		e.severity = "medium"
+	}
 	actor := audit.Actor{Type: "user", Sub: e.actor}
 	if e.group != "" {
 		actor.Groups = []string{e.group}
@@ -230,8 +237,8 @@ func (c *chain) write(e ev) json.RawMessage {
 	if e.actor == "" {
 		actor = audit.Actor{Type: "system", Sub: "core"}
 	}
-	event := &audit.Event{SchemaVersion: audit.SchemaVersion, ID: fmt.Sprintf("ev%d", c.seq), Time: at, Type: e.typ, Class: "api_activity",
-		Outcome: e.outcome, Severity: "medium", Actor: actor, Resource: e.resource,
+	event := &audit.Event{SchemaVersion: audit.SchemaVersion, ID: fmt.Sprintf("ev%d", c.seq), Time: at, Type: e.typ, Class: e.class,
+		Outcome: e.outcome, Severity: e.severity, Actor: actor, Resource: e.resource,
 		Activity: e.activity, CorrelationID: e.correlation, Changes: e.changes,
 		Request: &audit.Request{ID: fmt.Sprintf("req%d", c.seq), TraceID: fmt.Sprintf("trace%d", c.seq)},
 		Emitter: audit.Emitter{Name: "core", Instance: c.instance, Seq: c.seq}}

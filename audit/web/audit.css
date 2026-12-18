@@ -7,3 +7,29 @@
 #audit-bundle form { padding: 1rem; }
 #audit-bundle h2 { margin: 0; font-size: 1rem; }
 #audit-bundle footer { justify-content: flex-end; }
+
+/* The legal holds: the action and the dates stay on one line. */
+#audit-holds-body td:last-child,
+#audit-holds-body td:last-child button {
+  white-space: nowrap;
+}
+#audit-hold-place form,
+#audit-hold-release form { padding: 1rem; }
+#audit-hold-place h2,
+#audit-hold-release h2 { margin: 0; font-size: 1rem; }
+#audit-hold-place footer,
+#audit-hold-release footer { justify-content: flex-end; }
+
+/* The Export menu: each item a format and, under it, what it is for. */
+.k-menu > .audit-export { min-width: 19rem; }
+.audit-export > p { margin: 0.3rem 0.6rem 0.2rem; }
+.k-menu > .audit-export > :is(a, button) {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.05rem;
+}
+.audit-export :is(a, button) > span {
+  font-size: 0.82rem;
+  font-weight: 400;
+  color: var(--k-muted);
+}

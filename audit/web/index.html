@@ -62,13 +62,49 @@
 </dialog>
 <dialog id="audit-bundle" class="k-dialog">
   <form method="dialog" class="k-form">
-    <header><h2>Bundle for auditors</h2></header>
+    <header><h2>Signed bundle for auditors</h2></header>
     <p>Every event of the time range, on to the next checkpoint so all are signed, with the public keys: <code>kigumi audit verify --key &lt;key&gt; audit/&lt;instance&gt;</code> checks it. The export is recorded in the audit trail.</p>
     <label>From <input type="date" name="from" required></label>
     <label>To (not included) <input type="date" name="to" required></label>
     <footer class="k-toolbar">
       <button type="button" class="secondary" value="cancel" id="audit-bundle-cancel">Cancel</button>
       <button type="submit" value="ok">Download</button>
+    </footer>
+  </form>
+</dialog>
+<dialog id="audit-holds" class="k-dialog k-dialog-wide">
+  <header><h2>Legal holds</h2></header>
+  <div id="audit-holds-body" class="k-dialog-body"></div>
+  <footer><button type="button" class="secondary" id="audit-holds-close">Close</button></footer>
+</dialog>
+<dialog id="audit-hold-place" class="k-dialog">
+  <form class="k-form">
+    <header><h2>Place a legal hold</h2></header>
+    <p>The events it covers are kept, in core's audit log and in the audit sinks, whatever their retention says, until it is released. Leave the fields below the reason empty to keep every event.</p>
+    <label>Reason <input name="reason" required maxlength="500" placeholder="Case 2026-114: contract dispute"></label>
+    <label>Actor <kigumi-picker source="{{.Name}}/actor"><input name="actor" placeholder="user:default/bob"></kigumi-picker></label>
+    <label>Resource, or what it owned <kigumi-picker source="{{.Name}}/resource"><input name="resource" placeholder="component:default/payments"></kigumi-picker></label>
+    <label>Type <kigumi-picker source="{{.Name}}/type"><input name="type" placeholder="core.session.*"></kigumi-picker></label>
+    <label>Action (correlation id) <input name="correlationId" placeholder="Such as a run id"></label>
+    <label>From <input type="date" name="from"></label>
+    <label>To (not included) <input type="date" name="to"></label>
+    <label>Review by <input type="date" name="reviewBy"></label>
+    <p class="k-error" role="alert" hidden></p>
+    <footer class="k-toolbar">
+      <button type="button" class="secondary" data-cancel>Cancel</button>
+      <button type="submit">Place hold</button>
+    </footer>
+  </form>
+</dialog>
+<dialog id="audit-hold-release" class="k-dialog">
+  <form class="k-form">
+    <header><h2>Release a legal hold</h2></header>
+    <p>Releasing <strong id="audit-hold-release-what"></strong> lets retention delete the events it kept, unless another hold covers them. The hold stays in the list, as released.</p>
+    <label>Why <input name="reason" required maxlength="500" placeholder="Case settled"></label>
+    <p class="k-error" role="alert" hidden></p>
+    <footer class="k-toolbar">
+      <button type="button" class="secondary" data-cancel>Cancel</button>
+      <button type="submit" class="danger">Release</button>
     </footer>
   </form>
 </dialog>

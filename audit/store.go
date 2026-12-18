@@ -63,12 +63,34 @@ CREATE TABLE IF NOT EXISTS keys (
 	kid TEXT PRIMARY KEY,
 	pem TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS holds (
+	id             TEXT PRIMARY KEY,
+	created        INTEGER NOT NULL,
+	created_by     TEXT NOT NULL,
+	reason         TEXT NOT NULL,
+	actor          TEXT NOT NULL DEFAULT '',
+	resource       TEXT NOT NULL DEFAULT '',
+	type           TEXT NOT NULL DEFAULT '',
+	correlation    TEXT NOT NULL DEFAULT '',
+	from_time      INTEGER NOT NULL DEFAULT 0,
+	to_time        INTEGER NOT NULL DEFAULT 0,
+	review_by      INTEGER NOT NULL DEFAULT 0,
+	released       INTEGER NOT NULL DEFAULT 0,
+	released_by    TEXT NOT NULL DEFAULT '',
+	release_reason TEXT NOT NULL DEFAULT ''
+);
 `
 
 // added are the columns of events added since the store was first made,
 // which a store made before gets, empty for the events it holds (they were
 // written before events had them); indexes are made once they are there.
-var added = []string{"activity", "owner", "correlation"}
+var added = []string{"activity", "owner", "correlation", "class"}
+
+// backfill fills an added column from the events' lines, for the events
+// stored before it was there, when what it holds is in every line.
+var backfill = map[string]string{
+	"class": `UPDATE events SET class = COALESCE(json_extract(raw, '$.class'), '')`,
+}
 
 const addedIndexes = `
 CREATE INDEX IF NOT EXISTS events_owner ON events (owner, time) WHERE owner != '';
@@ -98,6 +120,11 @@ func migrate(db *sql.DB) error {
 		if !have[c] {
 			if _, err := db.Exec(`ALTER TABLE events ADD COLUMN ` + c + ` TEXT NOT NULL DEFAULT ''`); err != nil {
 				return err
+			}
+			if q, ok := backfill[c]; ok {
+				if _, err := db.Exec(q); err != nil {
+					return err
+				}
 			}
 		}
 	}
@@ -177,6 +204,11 @@ func (s *store) ingest(ctx context.Context, b auditsink.Batch) (ingestResult, er
 	case !errors.Is(err, sql.ErrNoRows):
 		return res, err
 	}
+	if b.Log != nil {
+		if err := setHolds(ctx, tx, b.Log.Holds); err != nil {
+			return res, err
+		}
+	}
 	for kid, pem := range b.Keys {
 		pub, err := audit.ParsePublicKey([]byte(pem))
 		if err != nil || audit.KeyID(pub) != kid {
@@ -188,8 +220,8 @@ func (s *store) ingest(ctx context.Context, b auditsink.Batch) (ingestResult, er
 	}
 	insert, err := tx.PrepareContext(ctx, `INSERT OR IGNORE INTO events
 		(instance, seq, id, time, type, outcome, severity, actor, groups, plugin, resource, request_id, trace_id,
-		activity, owner, correlation, chain, raw)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+		activity, owner, correlation, class, chain, raw)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
 	if err != nil {
 		return res, err
 	}
@@ -211,7 +243,7 @@ func (s *store) ingest(ctx context.Context, b auditsink.Batch) (ingestResult, er
 		}
 		c := columnsOf(&e)
 		if _, err := insert.ExecContext(ctx, b.Instance, seq, e.ID, e.Time.UnixNano(), e.Type, e.Outcome, e.Severity,
-			c.actor, c.groups, c.plugin, c.resource, c.requestID, c.traceID, e.Activity, c.owner, e.CorrelationID, problem, string(raw)); err != nil {
+			c.actor, c.groups, c.plugin, c.resource, c.requestID, c.traceID, e.Activity, c.owner, e.CorrelationID, e.Class, problem, string(raw)); err != nil {
 			return res, err
 		}
 		st.lastSeq, st.lastHash, st.known = seq, e.Hash, true
@@ -648,13 +680,15 @@ func (s *store) types(ctx context.Context) ([]string, error) {
 	return out, rs.Err()
 }
 
-// prune deletes events older than before, a batch at a time so writes are
-// never held up long. The chain state stays: what comes next still links.
-func (s *store) prune(ctx context.Context, before time.Time) (int64, error) {
+// prune deletes the events past their retention, a batch at a time so
+// writes are never held up long, but none a legal hold covers. The chain
+// state stays: what comes next still links.
+func (s *store) prune(ctx context.Context, now time.Time, r retention) (int64, error) {
+	past, args := r.past(now)
 	var total int64
 	for {
 		s.mu.Lock()
-		res, err := s.db.ExecContext(ctx, `DELETE FROM events WHERE n IN (SELECT n FROM events WHERE time < ? ORDER BY n LIMIT 5000)`, before.UnixNano())
+		res, err := s.db.ExecContext(ctx, `DELETE FROM events WHERE n IN (SELECT n FROM events e WHERE `+past+` AND NOT `+heldSQL+` ORDER BY n LIMIT 5000)`, args...)
 		s.mu.Unlock()
 		if err != nil {
 			return total, err
@@ -665,6 +699,17 @@ func (s *store) prune(ctx context.Context, before time.Time) (int64, error) {
 			return total, nil
 		}
 	}
+}
+
+// heldSQL is true for an event (e) an active legal hold covers.
+const heldSQL = `EXISTS (SELECT 1 FROM holds h WHERE ` + holdMatch + `)`
+
+// held counts the events past their retention that holds keep.
+func (s *store) held(ctx context.Context, now time.Time, r retention) (int64, error) {
+	past, args := r.past(now)
+	var n int64
+	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM events e WHERE `+past+` AND `+heldSQL, args...).Scan(&n)
+	return n, err
 }
 
 // size is the number of events and the database's size in bytes.

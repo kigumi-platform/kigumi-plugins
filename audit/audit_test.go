@@ -486,7 +486,7 @@ func TestPrune(t *testing.T) {
 	c := newChain("kigumi-0")
 	old := time.Now().Add(-100 * 24 * time.Hour)
 	wd.send(c.batch(c.write(ev{typ: "a.b.c", at: old}), c.write(ev{typ: "a.b.c", at: old}), c.write(ev{typ: "a.b.c"})))
-	n, err := wd.s.store.prune(t.Context(), time.Now().Add(-90*24*time.Hour))
+	n, err := wd.s.store.prune(t.Context(), time.Now(), retention{days: 90})
 	if err != nil || n != 2 {
 		t.Fatalf("pruned %d: %v", n, err)
 	}
@@ -513,7 +513,7 @@ func TestConfig(t *testing.T) {
 	if err := s.applyConfig([]byte(`{"retentionDays":30,"entityTab":{"match":{"kinds":["component"]}}}`)); err != nil {
 		t.Fatal(err)
 	}
-	if st := s.settings.Load(); st.retention != 30*24*time.Hour || !slices.Equal(st.tab.Kinds, []string{"component"}) {
+	if st := s.settings.Load(); st.retention.days != 30 || !slices.Equal(st.tab.Kinds, []string{"component"}) {
 		t.Errorf("%+v", st)
 	}
 }

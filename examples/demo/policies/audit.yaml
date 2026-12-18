@@ -1,7 +1,9 @@
 # Audit (the audit plugin). Admins (alice) read and export the whole trail
 # through the starter's admin role. Everyone else signed in sees on the
 # Audit page only what they did themselves, which needs no permission; and
-# the owners of an entity read its Audit tab: what was done to it.
+# the owners of an entity read its Audit tab: what was done to it. Legal
+# holds (Legal holds on the page) are core's: placing and releasing them
+# takes core.audit.hold.manage, which only the admins hold here.
 apiVersion: rbac.kigumi/v1
 kind: Policy
 metadata: {name: audit-owners}

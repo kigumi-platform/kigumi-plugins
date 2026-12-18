@@ -30,6 +30,7 @@ import (
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/picker"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/route"
 	openapiroute "kigumi.sadman.xyz/kigumi-plugins/sdk/go/route/openapi"
+	specaudit "kigumi.sadman.xyz/kigumi/spec/audit"
 )
 
 // defaultPluginName is the plugin's name unless core configures another
@@ -63,7 +64,7 @@ func defaultTab() *entitymatch.Match {
 
 // settings is what the current config makes.
 type settings struct {
-	retention time.Duration
+	retention retention
 	tab       *entitymatch.Match
 }
 
@@ -91,6 +92,8 @@ type serverMetrics struct {
 	ingested *prometheus.CounterVec
 	problems *prometheus.CounterVec
 	pruned   *prometheus.CounterVec
+	held     *prometheus.GaugeVec
+	holds    *prometheus.GaugeVec
 	events   *prometheus.GaugeVec
 	bytes    *prometheus.GaugeVec
 	queries  *prometheus.HistogramVec
@@ -104,7 +107,9 @@ func newServer(token string) *server {
 	s.m = serverMetrics{
 		ingested: s.metrics.Counter("events_received_total", "Events taken from core and kept", "instance"),
 		problems: s.metrics.Counter("chain_problems_total", "Events received that do not link to the one before, or checkpoints that do not verify", "instance"),
-		pruned:   s.metrics.Counter("events_pruned_total", "Events deleted for being older than retentionDays"),
+		pruned:   s.metrics.Counter("events_pruned_total", "Events deleted for being past their retention"),
+		held:     s.metrics.Gauge("events_held", "Events past their retention that legal holds keep"),
+		holds:    s.metrics.Gauge("holds_active", "Legal holds placed and not released"),
 		events:   s.metrics.Gauge("store_events", "Events in the store"),
 		bytes:    s.metrics.Gauge("store_bytes", "Size of the store's database"),
 		queries:  s.metrics.Histogram("query_duration_seconds", "How long reading events took", prometheus.DefBuckets, "op"),
@@ -173,7 +178,11 @@ func writeError(w http.ResponseWriter, code int, errCode, msg string) {
 func (s *server) applyConfig(raw []byte) error {
 	var in struct {
 		RetentionDays *int `json:"retentionDays"`
-		EntityTab     *struct {
+		Retention     *struct {
+			Days  *int            `json:"days"`
+			Rules []retentionRule `json:"rules"`
+		} `json:"retention"`
+		EntityTab *struct {
 			Match *entitymatch.Match `json:"match"`
 		} `json:"entityTab"`
 	}
@@ -188,12 +197,30 @@ func (s *server) applyConfig(raw []byte) error {
 	if dec.More() {
 		return errors.New("invalid config: trailing data")
 	}
-	st := &settings{retention: defaultRetentionDays * 24 * time.Hour, tab: defaultTab()}
-	if in.RetentionDays != nil {
-		if *in.RetentionDays < 1 || *in.RetentionDays > 3650 {
-			return errors.New("invalid config: retentionDays is 1 to 3650")
+	st := &settings{retention: retention{days: defaultRetentionDays}, tab: defaultTab()}
+	days := in.RetentionDays
+	if in.Retention != nil {
+		if days != nil && in.Retention.Days != nil {
+			return errors.New("invalid config: retentionDays and retention.days say the same; set one")
 		}
-		st.retention = time.Duration(*in.RetentionDays) * 24 * time.Hour
+		if in.Retention.Days != nil {
+			days = in.Retention.Days
+		}
+		if len(in.Retention.Rules) > maxRetentionRules {
+			return fmt.Errorf("invalid config: retention.rules: at most %d", maxRetentionRules)
+		}
+		for i, r := range in.Retention.Rules {
+			if err := r.check(); err != nil {
+				return fmt.Errorf("invalid config: retention.rules[%d]: %w", i, err)
+			}
+		}
+		st.retention.rules = in.Retention.Rules
+	}
+	if days != nil {
+		if *days < 1 || *days > maxRetentionDays {
+			return fmt.Errorf("invalid config: retention days are 1 to %d", maxRetentionDays)
+		}
+		st.retention.days = *days
 	}
 	if in.EntityTab != nil {
 		if in.EntityTab.Match == nil {
@@ -280,8 +307,23 @@ func (s *server) manifest() map[string]any {
 			"type":                 "object",
 			"additionalProperties": false,
 			"properties": map[string]any{
-				"retentionDays": map[string]any{"type": "integer", "minimum": 1, "maximum": 3650, "default": defaultRetentionDays,
-					"description": "How many days of events the store keeps for searching; the audit sinks keep them for as long as you must"},
+				"retentionDays": map[string]any{"type": "integer", "minimum": 1, "maximum": maxRetentionDays, "default": defaultRetentionDays,
+					"description": "How many days of events the store keeps for searching; the audit sinks keep them for as long as you must. The same as retention.days; set one"},
+				"retention": map[string]any{
+					"description":          "How long the store keeps events: the first rule an event matches says how many days, else days. Legal holds keep the events they cover whatever it says",
+					"type":                 "object",
+					"additionalProperties": false,
+					"properties": map[string]any{
+						"days": map[string]any{"type": "integer", "minimum": 1, "maximum": maxRetentionDays, "default": defaultRetentionDays, "description": "Days to keep the events no rule matches"},
+						"rules": map[string]any{"type": "array", "maxItems": maxRetentionRules, "description": "Rules, first match wins; each list set must match",
+							"items": map[string]any{"type": "object", "additionalProperties": false, "required": []string{"days"}, "properties": map[string]any{
+								"types":      map[string]any{"type": "array", "items": map[string]any{"type": "string", "pattern": typePattern.String()}, "description": "Event types, or prefixes ending in *, such as core.session.*"},
+								"classes":    map[string]any{"type": "array", "items": map[string]any{"type": "string", "enum": specaudit.Classes}, "description": "Event classes, such as authentication"},
+								"severities": map[string]any{"type": "array", "items": map[string]any{"type": "string", "enum": severities}, "description": "Severities, such as high"},
+								"days":       map[string]any{"type": "integer", "minimum": 1, "maximum": maxRetentionDays, "description": "Days to keep the events it matches"},
+							}}},
+					},
+				},
 				"entityTab": map[string]any{
 					"description":          "The Audit tab on catalog entity pages; unset, components, APIs, resources, systems, domains, workflows, instances, users, groups and service accounts",
 					"type":                 "object",
@@ -393,16 +435,21 @@ func (s *server) run(ctx context.Context) {
 	lastPrune := time.Time{}
 	for {
 		if st := s.settings.Load(); st != nil && s.now().Sub(lastPrune) >= time.Hour {
-			n, err := s.store.prune(ctx, s.now().Add(-st.retention))
+			now := s.now()
+			n, err := s.store.prune(ctx, now, st.retention)
 			if err != nil {
 				slog.Error("old audit events not deleted", "err", err)
 			} else {
-				lastPrune = s.now()
+				lastPrune = now
 				s.m.pruned.WithLabelValues().Add(float64(n))
 				if n > 0 {
 					slog.Info("old audit events deleted", "events", n)
 				}
 			}
+			if held, err := s.store.held(ctx, now, st.retention); err == nil {
+				s.m.held.WithLabelValues().Set(float64(held))
+			}
+			s.countHolds(ctx)
 		}
 		if events, size, err := s.store.size(ctx); err == nil {
 			s.m.events.WithLabelValues().Set(float64(events))

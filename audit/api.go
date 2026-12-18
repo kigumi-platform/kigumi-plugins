@@ -59,11 +59,21 @@ type caller struct {
 	export   bool // audit.export.create
 }
 
-// caller checks who asks. On failure it has answered.
+// caller checks who asks, with GET. On failure it has answered.
 func (s *server) caller(w http.ResponseWriter, r *http.Request) (*caller, bool) {
-	if r.Method != http.MethodGet && r.Method != http.MethodHead {
-		w.Header().Set("Allow", "GET")
-		writeError(w, http.StatusMethodNotAllowed, "method_not_allowed", "use GET")
+	return s.callerFor(w, r, http.MethodGet)
+}
+
+// callerFor checks who asks, with one of methods (GET takes HEAD too). On
+// failure it has answered.
+func (s *server) callerFor(w http.ResponseWriter, r *http.Request, methods ...string) (*caller, bool) {
+	m := r.Method
+	if m == http.MethodHead {
+		m = http.MethodGet
+	}
+	if !slices.Contains(methods, m) {
+		w.Header().Set("Allow", strings.Join(methods, ", "))
+		writeError(w, http.StatusMethodNotAllowed, "method_not_allowed", "use "+strings.Join(methods, " or "))
 		return nil, false
 	}
 	tok := r.Header.Get(identity.Header)
@@ -264,6 +274,10 @@ type item struct {
 	Seq      uint64          `json:"seq"`
 	Event    json.RawMessage `json:"event"`
 	Chain    chainItem       `json:"chain"`
+	// Retention, in one event's details: until when the store keeps it,
+	// and the legal holds that keep it longer.
+	KeptUntil string    `json:"keptUntil,omitempty"`
+	Holds     []holdRef `json:"holds,omitempty"`
 }
 
 type chainItem struct {
@@ -356,7 +370,25 @@ func (s *server) handleEvent(w http.ResponseWriter, r *http.Request, instance, s
 		return
 	}
 	s.recordRead(r, c, scope, url.Values{"instance": {instance}, "seq": {seqText}, "entity": q["entity"]})
-	writeJSON(w, http.StatusOK, itemOf(rows[0]))
+	it := itemOf(rows[0])
+	var e struct {
+		Time     time.Time `json:"time"`
+		Type     string    `json:"type"`
+		Class    string    `json:"class"`
+		Severity string    `json:"severity"`
+	}
+	if st := s.settings.Load(); st != nil && json.Unmarshal(it.Event, &e) == nil {
+		it.KeptUntil = e.Time.AddDate(0, 0, st.retention.daysFor(e.Type, e.Class, e.Severity)).UTC().Format(time.RFC3339)
+	}
+	// A hold's reason may name a case: only those who see the holds see
+	// which keep an event.
+	if c.all {
+		if it.Holds, err = s.store.holdsOn(r.Context(), rows[0].Instance, rows[0].Seq); err != nil {
+			writeError(w, http.StatusInternalServerError, "store_error", "the event's holds cannot be read")
+			return
+		}
+	}
+	writeJSON(w, http.StatusOK, it)
 }
 
 // handleAccess serves GET /api<mount>/access: what the user may do here.
@@ -406,11 +438,16 @@ func (s *server) handleStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	events, size, _ := s.store.size(r.Context())
 	st := s.settings.Load()
-	days := defaultRetentionDays
-	if st != nil {
-		days = int(st.retention / (24 * time.Hour))
+	days, rules := defaultRetentionDays, []retentionRule{}
+	if st != nil && len(st.retention.rules) > 0 {
+		rules = st.retention.rules
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"instances": instances, "events": events, "bytes": size, "retentionDays": days})
+	if st != nil {
+		days = st.retention.days
+	}
+	holds, _ := s.store.activeHolds(r.Context())
+	writeJSON(w, http.StatusOK, map[string]any{"instances": instances, "events": events, "bytes": size,
+		"retentionDays": days, "retentionRules": rules, "holds": holds})
 }
 
 // exporting checks the caller may export and records that they do, before

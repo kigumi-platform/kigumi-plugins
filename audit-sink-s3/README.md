@@ -62,6 +62,7 @@ Give the plugin a role or keys that may only put and read objects (`s3:PutObject
 | `objectLock` | | Lock each object: `mode` and `retainDays`. The bucket must have Object Lock on; the plugin checks it |
 | `objectLock.mode` | | `compliance`: no one can lift the lock; `governance`: those with `s3:BypassGovernanceRetention` can |
 | `objectLock.retainDays` | | How many days each object is locked, 1 to 36500, such as `2555` for seven years |
+| `legalHold` | `false` | Put each new object under an S3 legal hold, which keeps it whatever its retention until someone with `s3:PutObjectLegalHold` lifts it. A storage control for every object, apart from core's legal holds (`kigumi audit hold`), which hold the events of one matter and which this sink does not apply to objects: Object Lock's retention (`objectLock`) keeps them as long as it says. Objects written before keep what they had. The bucket must have Object Lock on; the plugin checks it |
 | `encryption` | `none` | Server-side encryption: `none` (the bucket's default), `s3` (SSE-S3) or `kms` (SSE-KMS) |
 | `kmsKeyId` | | The KMS key for `encryption: kms`; default the account's S3 key |
 | `caFile` | | A PEM file of the certificate authorities to trust for the endpoint; default the system's |

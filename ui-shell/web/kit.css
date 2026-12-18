@@ -1241,6 +1241,26 @@ kigumi-shell[tone="danger"] {
 .k-menu[open] > summary { color: var(--k-fg); background: var(--k-soft); border-color: var(--k-line); }
 .k-menu > summary svg { width: 1.1rem; height: 1.1rem; }
 
+/* A menu named in words, beside secondary buttons: <details class="k-menu
+   secondary"><summary>Export</summary>…; it looks and hovers as they do. */
+.k-menu.secondary > summary {
+  width: auto;
+  height: auto;
+  padding: 0.5rem 0.95rem;
+  font-weight: 500;
+  line-height: 1.4;
+  white-space: nowrap;
+  color: var(--k-secondary-fg, var(--k-fg));
+  background: var(--k-secondary, var(--k-surface));
+  border-color: var(--k-secondary, var(--k-line));
+  box-shadow: var(--k-shadow);
+  transition: background 0.12s, border-color 0.12s;
+}
+.k-menu.secondary > summary:hover,
+.k-menu.secondary[open] > summary {
+  background: color-mix(in oklab, var(--k-secondary, var(--k-soft)) 88%, var(--k-secondary-fg, var(--k-soft)));
+}
+
 .k-menu > div {
   position: absolute;
   z-index: 20;

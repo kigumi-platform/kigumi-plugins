@@ -46,6 +46,8 @@ var configSchema = map[string]any{
 				"mode":       map[string]any{"type": "string", "enum": []string{"compliance", "governance"}, "description": "compliance: no one can lift the lock; governance: those with s3:BypassGovernanceRetention can"},
 				"retainDays": map[string]any{"type": "integer", "minimum": 1, "maximum": 36500, "description": "How many days each object is locked, such as 2555 for seven years"},
 			}},
+		"legalHold": map[string]any{"type": "boolean", "default": false,
+			"description": "Put each new object under an S3 legal hold, which keeps it, whatever its retention, until someone with s3:PutObjectLegalHold lifts it, such as while a lawsuit needs the trail. Objects written before keep what they had. The bucket must have Object Lock on; the plugin checks it"},
 		"encryption": map[string]any{"type": "string", "enum": []string{"none", "s3", "kms"}, "default": "none",
 			"description": "Server-side encryption of the objects: none (the bucket's default), s3 (SSE-S3) or kms (SSE-KMS, with kmsKeyId)"},
 		"kmsKeyId": map[string]any{"type": "string", "description": "The KMS key for encryption kms; default the account's S3 key"},
@@ -65,6 +67,7 @@ type config struct {
 		Mode       string `json:"mode"`
 		RetainDays int    `json:"retainDays"`
 	} `json:"objectLock"`
+	LegalHold  bool   `json:"legalHold"`
 	Encryption string `json:"encryption"`
 	KMSKeyID   string `json:"kmsKeyId"`
 	CAFile     string `json:"caFile"`
@@ -195,8 +198,8 @@ type sink struct {
 
 func (s *sink) Close() error { return nil }
 
-// Check makes sure the bucket is there and, with objectLock, has Object
-// Lock on: without it, a lock asked for is not kept.
+// Check makes sure the bucket is there and, with objectLock or legalHold,
+// has Object Lock on: without it, a lock or hold asked for is not kept.
 func (s *sink) Check(ctx context.Context) error {
 	ok, err := s.client.BucketExists(ctx, s.cfg.Bucket)
 	if err != nil {
@@ -205,13 +208,13 @@ func (s *sink) Check(ctx context.Context) error {
 	if !ok {
 		return fmt.Errorf("bucket %s does not exist", s.cfg.Bucket)
 	}
-	if s.cfg.ObjectLock != nil {
+	if s.cfg.ObjectLock != nil || s.cfg.LegalHold {
 		enabled, _, _, _, err := s.client.GetObjectLockConfig(ctx, s.cfg.Bucket)
 		if err != nil {
 			return fmt.Errorf("bucket %s: Object Lock: %w", s.cfg.Bucket, err)
 		}
 		if enabled != "Enabled" {
-			return fmt.Errorf("bucket %s does not have Object Lock on, which objectLock needs", s.cfg.Bucket)
+			return fmt.Errorf("bucket %s does not have Object Lock on, which objectLock and legalHold need", s.cfg.Bucket)
 		}
 	}
 	return nil
@@ -280,6 +283,9 @@ func (s *sink) options(contentType string) minio.PutObjectOptions {
 			o.Mode = minio.Governance
 		}
 		o.RetainUntilDate = s.now().UTC().Add(time.Duration(l.RetainDays) * 24 * time.Hour)
+	}
+	if s.cfg.LegalHold {
+		o.LegalHold = minio.LegalHoldEnabled
 	}
 	return o
 }

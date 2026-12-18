@@ -135,14 +135,19 @@ export function row(item, open, ctx) {
     nowrap(el("td", Number.isNaN(d.getTime()) ? e.time : shortFormat.format(d), { class: "k-meta", title: when(e.time) })),
     el("td").appendChild(el("code", e.type)).parentNode,
   );
+  // The badges keep a gap however the column wraps them; the chain's
+  // stands on a line of its own, under the outcome. Styled inline, as the
+  // entity tab has none of the page's styles.
   const outcome = el("td");
-  outcome.append(badge(e.outcome, OUTCOME_TONES[e.outcome]));
-  if (SEVERITY_TONES[e.severity]) outcome.append(" ", badge(e.severity, SEVERITY_TONES[e.severity]));
-  // How it stands in the chain, under its outcome.
+  const badges = el("div");
+  Object.assign(badges.style, { display: "flex", flexWrap: "wrap", gap: "0.35rem", alignItems: "flex-start" });
+  badges.append(badge(e.outcome, OUTCOME_TONES[e.outcome]));
+  if (SEVERITY_TONES[e.severity]) badges.append(badge(e.severity, SEVERITY_TONES[e.severity]));
   const chain = el("div");
-  chain.style.marginTop = "0.35rem";
+  chain.style.flexBasis = "100%";
   chain.append(chainBadge(item.chain));
-  outcome.append(chain);
+  badges.append(chain);
+  outcome.append(badges);
   const actor = el("td");
   const a = actorOf(e);
   actor.append(entityLink(a.ref, ctx));
@@ -323,6 +328,23 @@ export function details(item, ctx, more) {
     : item.chain.problem);
   add("Chain", chain);
   if (e.correlationId) add("Correlation", el("code", e.correlationId));
+  if (more) {
+    // How long the store keeps it, and the legal holds that keep it
+    // longer, are in the event's own answer, not the list's.
+    const kept = el("span", "…", { class: "k-muted" });
+    add("Kept until", kept);
+    const q = more.entity ? `?${new URLSearchParams({ entity: more.entity })}` : "";
+    more.get(`/events/${encodeURIComponent(item.instance)}/${item.seq}${q}`).then((full) => {
+      kept.className = "";
+      kept.textContent = full.keptUntil ? when(full.keptUntil) : "As the retention says";
+      if (full.holds?.length) {
+        kept.append(" ", el("span", "On legal hold", { class: "k-badge k-tone-warning" }),
+          ` kept longer by ${full.holds.map((h) => h.reason).join("; ")}`);
+      }
+    }).catch(() => {
+      kept.textContent = "Cannot be told now";
+    });
+  }
   wrap.append(dl);
   if (e.changes?.length) wrap.append(el("h3", "Changes"), changesTable(e.changes));
   if (e.correlationId && more) {

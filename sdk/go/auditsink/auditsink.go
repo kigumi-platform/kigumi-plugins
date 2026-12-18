@@ -44,6 +44,8 @@ import (
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/metrics"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/route"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/tracing"
+
+	specaudit "kigumi.sadman.xyz/kigumi/spec/audit"
 )
 
 // EventsPath is where core sends events (audit-sink.v1).
@@ -103,6 +105,19 @@ type Batch struct {
 	// Keys are the public keys, PEM, of the checkpoints among Events, by
 	// key id.
 	Keys map[string]string `json:"keys,omitempty"`
+	// Log says how core keeps its own log, when core says: a core from
+	// before leaves it out.
+	Log *Log `json:"log,omitempty"`
+}
+
+// Log is how core keeps the log a batch is from.
+type Log struct {
+	// RetentionDays is audit.retentionDays; 0 keeps the whole log.
+	RetentionDays int `json:"retentionDays"`
+	// Holds are the active legal holds: keep what they cover whatever
+	// your retention says. Each placing and release is an event, so the
+	// batch that holds it brings the holds as they are after it.
+	Holds []specaudit.Hold `json:"holds"`
 }
 
 // Event is what a sink may need of an event to file it.
