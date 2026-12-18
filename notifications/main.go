@@ -143,6 +143,9 @@ func runServer(addr, name, token, dataDir, rawConfig, core, baseURL string) erro
 		go s.reconcileStatus(ctx, kick)
 	}
 	go s.run(ctx, expireEvery)
+	if core != "" {
+		go s.healthW.run(ctx)
+	}
 	go s.work(ctx)
 	errc := make(chan error, 1)
 	go func() { errc <- hs.Serve(ln) }()

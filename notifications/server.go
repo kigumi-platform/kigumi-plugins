@@ -70,6 +70,8 @@ type config struct {
 	// PersonalEmail is whether a person's own email gets what names them,
 	// on topics they have not chosen for.
 	PersonalEmail bool
+	// PlatformHealth routes plugins' and core's problems (platformhealth.go).
+	PlatformHealth platformHealth
 }
 
 type server struct {
@@ -97,6 +99,7 @@ type server struct {
 	limiter  *limiter
 
 	silences   *silences
+	healthW    *healthWatch
 	prefs      *jsonMap[prefs]
 	catalog    *catalog.Client
 	policies   *policyCache
@@ -157,6 +160,11 @@ func newServer(name, token, dataDir, core, baseURL string) (*server, error) {
 	s.schedules = newScheduleCache(s)
 	s.people = &peopleCache{s: s}
 	s.topics = &topicCache{s: s}
+	// Telling of others' health is for admins: it gates no traffic.
+	s.health.ReadyWhen(health.Configured)
+	if s.healthW, err = openHealthWatch(s, dataDir); err != nil {
+		return nil, err
+	}
 	s.limiter = &limiter{buckets: map[string]*bucket{}}
 	s.mux = http.NewServeMux()
 	s.mux.HandleFunc("GET /_kigumi/manifest", s.handleManifest)
@@ -241,7 +249,8 @@ func parseConfig(raw []byte) (*config, error) {
 			MinSeverity *string `json:"minSeverity"`
 			Email       *bool   `json:"email"`
 		} `json:"groupDefaults"`
-		PersonalEmail *bool `json:"personalEmail"`
+		PersonalEmail  *bool           `json:"personalEmail"`
+		PlatformHealth json.RawMessage `json:"platformHealth"`
 	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
@@ -292,13 +301,19 @@ func parseConfig(raw []byte) (*config, error) {
 	if in.PersonalEmail != nil {
 		c.PersonalEmail = *in.PersonalEmail
 	}
+	ph, err := parsePlatformHealth(in.PlatformHealth)
+	if err != nil {
+		return nil, err
+	}
+	c.PlatformHealth = ph
 	return c, nil
 }
 
 func defaultConfig() *config {
 	return &config{RetentionDays: defaultRetentionDays, MaxPerUser: defaultMaxPerUser, MaxRecipients: defaultMaxRecipients,
 		SendsPerMinute: defaultSendsPerMinute, DeliveryAttempts: defaultAttempts, MaxDeliveries: defaultMaxDeliveries, SilenceHistoryDays: defaultSilenceHistory,
-		GroupDefaults: groupDefaults{Inbox: true, MinSeverity: "info"}}
+		GroupDefaults:  groupDefaults{Inbox: true, MinSeverity: "info"},
+		PlatformHealth: platformHealth{Delay: defaultHealthDelay, RemindEvery: defaultHealthRemind}}
 }
 
 // applyConfig validates raw and makes it current; an invalid one changes
@@ -362,7 +377,8 @@ func (s *server) manifest() map[string]any {
 		"permissions": s.permissionList(),
 		"mount":       defaultMount,
 		// The hub's own topic, sent as any other.
-		"notifications": []map[string]any{{"id": topicSilenceMade.ID, "title": topicSilenceMade.Title, "description": topicSilenceMade.Description}},
+		"notifications": []map[string]any{{"id": topicSilenceMade.ID, "title": topicSilenceMade.Title, "description": topicSilenceMade.Description},
+			{"id": topicPlatformHealth.ID, "title": topicPlatformHealth.Title, "description": topicPlatformHealth.Description}},
 		"events": map[string]any{"publishes": []map[string]any{{
 			"type": s.inboxChanged(), "visibility": "browser",
 			"description": "A user's inbox changed: a notification arrived, was read, dismissed or expired. Browsers ask for the inbox again",
@@ -408,6 +424,23 @@ func (s *server) manifest() map[string]any {
 					"description": "A person's own email gets what is sent to them by name, on topics they have not chosen for; they can turn it off per topic"},
 				"maxDeliveries": map[string]any{"type": "integer", "minimum": 100, "maximum": 100000, "default": defaultMaxDeliveries,
 					"description": "How many deliveries the delivery record keeps, the oldest finished ones going first; each is kept retentionDays at most"},
+				"platformHealth": map[string]any{
+					"type": "object", "additionalProperties": false,
+					"description": "Tells groups when a plugin or core has a problem, and when it is well again; off without routes",
+					"properties": map[string]any{
+						"routes": map[string]any{"type": "array", "maxItems": maxHealthRoutes,
+							"description": "Who is told of what: each route sends the problems it matches to its users and groups",
+							"items": map[string]any{"type": "object", "additionalProperties": false, "required": []string{"to"},
+								"properties": map[string]any{
+									"plugins":     map[string]any{"type": "array", "maxItems": maxHealthGlobs, "items": map[string]any{"type": "string"}, "description": "Globs of plugin names, core for core's own; none is every one"},
+									"conditions":  map[string]any{"type": "array", "maxItems": maxHealthGlobs, "items": map[string]any{"type": "string"}, "description": "Globs of condition types, Healthy for a plugin core does not see ready; none is every one"},
+									"minSeverity": map[string]any{"type": "string", "enum": []string{"warning", "danger"}, "default": "warning", "description": "Leave out what is less severe"},
+									"to":          map[string]any{"type": "array", "minItems": 1, "maxItems": maxTo, "items": map[string]any{"type": "string"}, "description": "User and group refs, such as group:default/admins"},
+								}}},
+						"delay":       map[string]any{"type": "string", "default": "2m", "description": "How long a problem lasts before it is told, and how long it is gone before that is told; 0s to 1h"},
+						"remindEvery": map[string]any{"type": "string", "default": "4h", "description": "How often a problem that lasts is told again; 0s never; up to 168h"},
+					},
+				},
 			},
 		},
 	}

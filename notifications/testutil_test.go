@@ -80,6 +80,8 @@ type fakeCore struct {
 	// statuses are the conditions the plugin reported, by entity path
 	// (kind/namespace/name) and type, as the catalog keeps them.
 	statuses map[string]map[string]catalog.Condition
+	// status is core's /_kigumi/status answer, for platform health.
+	status string
 }
 
 type fakeChannel struct {
@@ -113,6 +115,10 @@ func newFakeCore(t *testing.T, pub ed25519.PublicKey) *fakeCore {
 			}})
 		case f.down:
 			w.WriteHeader(http.StatusBadGateway)
+		case r.URL.Path == "/_kigumi/status":
+			w.Write([]byte(f.status))
+		case r.URL.Path == "/_kigumi/plugins":
+			w.Write([]byte(`[{"name":"ui-shell","mount":"/home","provides":["ui.v1"]},{"name":"notifications","mount":"/notifications","provides":["notify.v1"]}]`))
 		case r.URL.Path == "/_kigumi/cap/catalog.v1/entities" && f.noCatalog:
 			w.WriteHeader(http.StatusNotFound)
 			w.Write([]byte(`{"error":{"code":"capability_not_found","message":"no provider for capability catalog.v1"}}`))

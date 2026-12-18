@@ -23,6 +23,11 @@
 // ReadyWhen's: one about a service that is away while the plugin still
 // serves, such as a mail server, is for admins only.
 //
+// A False condition is an Error by default: alerts and health
+// notifications tell admins of it. SetSeverity makes one a Warning, or Info
+// for one that is no problem, such as an optional provider away, which
+// neither tells of nor counts against readiness.
+//
 // Answer quickly, without the locks your work holds: an answer that does
 // not come is a hang.
 package health
@@ -55,7 +60,17 @@ type Condition struct {
 	Message string `json:"message,omitempty"`
 	// LastTransitionTime is when Status last changed.
 	LastTransitionTime time.Time `json:"lastTransitionTime"`
+	// Severity is how bad being False is: Error ("", the default),
+	// Warning or Info. SetSeverity sets it.
+	Severity string `json:"severity,omitempty"`
 }
+
+// The severities of a False condition, as entity-status.v1's.
+const (
+	SeverityError   = "Error"
+	SeverityWarning = "Warning"
+	SeverityInfo    = "Info"
+)
 
 // MaxConditions is the most core keeps; Set past it panics.
 const MaxConditions = 16
@@ -67,12 +82,13 @@ var camel = regexp.MustCompile(`^[A-Z][A-Za-z0-9]{0,63}$`)
 type Conditions struct {
 	mu    sync.Mutex
 	list  []Condition // in the order first set
+	sev   map[string]string
 	now   func() time.Time
 	ready func([]Condition) bool
 }
 
 // SetReady replaces the rule Write answers 200 by: by default, when no
-// condition is False. A condition that does not gate traffic, such as one
+// condition is False, but for those of SeverityInfo. A condition that does not gate traffic, such as one
 // that some optional provider is away, is better left out of the rule
 // than set True.
 func (c *Conditions) SetReady(ready func([]Condition) bool) {
@@ -177,7 +193,32 @@ func (c *Conditions) SetStatus(typ, status, reason, message string) {
 	if x.Status != "" && x.Status != status {
 		x.LastTransitionTime = now().UTC()
 	}
-	x.Status, x.Reason, x.Message = status, reason, message
+	x.Status, x.Reason, x.Message, x.Severity = status, reason, message, c.sev[typ]
+}
+
+// SetSeverity says how bad condition typ being False is, from now on:
+// SeverityError (the default), SeverityWarning or SeverityInfo. It is the
+// type's, kept as its status changes; set it once, as the plugin starts.
+func (c *Conditions) SetSeverity(typ, severity string) {
+	if !camel.MatchString(typ) {
+		panic("health: condition type must be CamelCase: " + typ)
+	}
+	switch severity {
+	case SeverityError:
+		severity = ""
+	case SeverityWarning, SeverityInfo:
+	default:
+		panic("health: severity must be Error, Warning or Info: " + severity)
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.sev == nil {
+		c.sev = map[string]string{}
+	}
+	c.sev[typ] = severity
+	if i := slices.IndexFunc(c.list, func(x Condition) bool { return x.Type == typ }); i >= 0 {
+		c.list[i].Severity = severity
+	}
 }
 
 // Remove drops condition typ.
@@ -214,7 +255,7 @@ func (c *Conditions) Ready() bool {
 	if ready != nil {
 		return ready(list)
 	}
-	return !slices.ContainsFunc(list, func(x Condition) bool { return x.Status == False })
+	return !slices.ContainsFunc(list, func(x Condition) bool { return x.Status == False && x.Severity != SeverityInfo })
 }
 
 // Answer is the health answer: 200 and status "ok" when ready, else 503

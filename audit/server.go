@@ -116,6 +116,7 @@ func newServer(token string) *server {
 		queries:  s.metrics.Histogram("query_duration_seconds", "How long reading events took", prometheus.DefBuckets, "op"),
 	}
 	s.health.ReadyWhen(health.Configured)
+	s.health.SetSeverity(condStore, health.SeverityWarning) // core sends the batch again
 	s.health.SetStatus(condStore, health.Unknown, "NothingReceived", "")
 	s.health.SetStatus(condChain, health.Unknown, "NothingReceived", "")
 	s.mux = http.NewServeMux()

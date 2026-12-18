@@ -145,3 +145,37 @@ func TestReadyWhenTried(t *testing.T) {
 		t.Errorf("unconfigured: %d", code)
 	}
 }
+
+// A severity is the type's: kept as its status changes, in the answer,
+// and an Info condition False keeps the plugin ready.
+func TestSeverity(t *testing.T) {
+	var c Conditions
+	c.SetStatus("MailReachable", False, "Refused", "the mail server refused")
+	c.SetSeverity("MailReachable", SeverityInfo)
+	if got, _ := c.Get("MailReachable"); got.Severity != SeverityInfo {
+		t.Errorf("set on one already there: %+v", got)
+	}
+	if !c.Ready() {
+		t.Error("not ready for an Info condition False")
+	}
+	c.SetStatus("MailReachable", True, "Reached", "")
+	c.SetStatus("MailReachable", False, "Refused", "")
+	if got, _ := c.Get("MailReachable"); got.Severity != SeverityInfo {
+		t.Errorf("lost as the status changed: %+v", got)
+	}
+	c.SetSeverity("Synced", SeverityWarning)
+	c.Set("Synced", false, "Failed", "")
+	if code, a := c.Answer(); code != 503 || a.Conditions[1].Severity != SeverityWarning {
+		t.Errorf("%d %+v", code, a)
+	}
+	c.SetSeverity("Synced", SeverityError)
+	if got, _ := c.Get("Synced"); got.Severity != "" {
+		t.Errorf("Error is the default, left out: %+v", got)
+	}
+	defer func() {
+		if recover() == nil {
+			t.Error("no panic on an unknown severity")
+		}
+	}()
+	c.SetSeverity("Synced", "Critical")
+}

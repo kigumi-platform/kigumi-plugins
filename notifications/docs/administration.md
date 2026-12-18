@@ -73,14 +73,41 @@ Each delivery has an id the channel keeps, so a retry after a lost answer is not
 
 **Details** asks the channel for the message as it sends it (`notify-channel.v1` `preview`): an email's From, To, Subject and text. A channel without it shows the notification's fields.
 
+## Platform health
+
+The hub can tell people when a plugin or core has a problem, for kigumis without Prometheus and Alertmanager, or as well as them. It reads core's status every 30 seconds:
+
+- **A problem** is a plugin core does not see ready (told as the condition `Healthy`), or a condition `False`, a plugin's own or core's (such as `AuditSinksCurrent`). `Error` conditions and plugins unhealthy or stopped are `danger`; `Warning` conditions and plugins degraded or still starting are `warning`; `Info` conditions are never told.
+- **Told** once a problem lasted `delay` (2 minutes), again every `remindEvery` (4 hours) while it lasts, and once it has been gone for `delay`. A problem that gets worse, such as degraded to unhealthy, is told again at once. A problem shorter than `delay` is never told.
+- **One notification a plugin:** its problems together, with a link to the Status page. Each replaces the plugin's last one in an inbox, so an inbox shows where each plugin stands. Labels `plugin`, `state` (`problem`, `reminder`, `resolved`) and `conditions` let a [silence](#silences) hold back one plugin's, such as during maintenance.
+- **Who:** the routes say. Each sends the problems it matches to its users and groups; groups route on by their NotificationPolicy, such as to the on-call team's webhook.
+
+```yaml
+platformHealth:
+  routes:
+    - to: [group:default/platform]            # everything, as severe as warning
+    - plugins: [core, audit*]                 # the audit trail
+      to: [group:default/security]
+    - conditions: [Healthy]                   # plugins down
+      minSeverity: danger
+      to: [group:default/on-call]
+  delay: 2m
+  remindEvery: 4h
+```
+
+Without routes nothing is told, and the hub's `PlatformHealth` condition says `Off`. When it cannot read core's status it says `StatusUnreadable` (an Error, which Prometheus alerts on); when it cannot route a notification, `SendFailed`, and it tries again 30 seconds later. What it has told is kept in `platform-health.json`, so a restart tells nothing twice.
+
+Messages come from the plugins' conditions, which admins see on the Status page. Route them to people who may see the status (`core.status.read`): a message can name hosts or paths.
+
 ## Audit
 
 Logged with `audit=true`, for a log pipeline or SIEM:
 
 - each send: the sender, topic, `to`, how many people it reached and the `dedupeKey`;
 - each silence made and ended: who, its scope, owner, matchers, times and comment; a silence for everyone with a warning;
-- each delivery tried again: who and which.
+- each delivery tried again: who and which;
+- each platform health notification: the plugin, its state and its routes' users and groups.
 
 ## Storage
 
-In its data directory, each file mode 0600: inboxes (`inboxes.json`), people's choices (`preferences.json`), silences (`silences.json`) and the delivery record (`deliveries.json`). An inbox file that cannot be read is moved to `inboxes.json.corrupt` and the plugin starts empty. One kigumi replica keeps them; several need a shared store, which is not there yet.
+In its data directory, each file mode 0600: inboxes (`inboxes.json`), people's choices (`preferences.json`), silences (`silences.json`) the delivery record (`deliveries.json`) and what platform health has told (`platform-health.json`). An inbox file that cannot be read is moved to `inboxes.json.corrupt` and the plugin starts empty. One kigumi replica keeps them; several need a shared store, which is not there yet.

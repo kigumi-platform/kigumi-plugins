@@ -108,6 +108,9 @@ plugins:
     config:
       groupDefaults: {email: true}   # teams' mailboxes (profile.email) get what is sent to them, as well as members' inboxes
       personalEmail: true            # and people's own email what names them; each can turn it off on the settings page
+      platformHealth:                # admins are told when a plugin or core has a problem for 2 minutes, and when it is well again
+        routes:
+          - to: [group:default/admins]
 
   - name: calendar               # the catalog's schedules and calendar sources' events, in layers; a Calendar tab on groups and schedules
     run: ../../calendar/bin/calendar

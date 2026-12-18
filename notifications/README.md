@@ -12,6 +12,7 @@ kigumi's notifications hub. Other plugins send people notifications through it, 
 - **On the calendar:** with the [calendar](../calendar/README.md), when groups' mutes hold notifications back and when time-bound routes send, as two layers, Notification mutes and Notification routes, off until a person turns them on (`calendar-source.v1`). Each person sees the policies and schedules the catalog lets them read; notifications themselves never show.
 - **Status on the catalog pages** (`entity-status.v1`): each NotificationPolicy shows `Ready` (`InEffect`, or `Ignored`, `RouteBroken`, `ScheduleProblem`, `Invalid`) and `Muting` (`WindowOpen` with which mute or muted route holds notifications back now, else `Idle`); each Schedule `Active` (on now or not). They follow the catalog at each change, and the clock: at the moment a schedule turns on or off, and every minute. While the catalog or a delivery plugin is still starting, they are read again within seconds.
 - **Silences** like Alertmanager's: matchers with regular expressions, for yourself, your groups, a person or everyone, from any notification in one click; the group or person is told. [Using it](docs/using.md#silences)
+- **Platform health:** tells the groups you name when a plugin or core has had a problem for two minutes, such as an audit sink down, again while it lasts, and when it is well again, with no Prometheus needed. [Platform health](docs/administration.md#platform-health)
 - **Delivery record:** every email and other delivery with its status, the message as sent, retries with backoff, and Try again. Everyone sees their own; administrators everyone's. [Deliveries](docs/using.md#deliveries)
 - **Administration apart:** everyone's deliveries, group routing and silences under the admin menu, with read and manage permissions per page. [Administration](docs/administration.md)
 - **Safe by default:** plain text only, links stay on kigumi, senders only on their own declared topics, rate limits, audit logs.
@@ -65,6 +66,9 @@ notifications:
 | `groupDefaults.email` | `false` | For such a group: whether it goes once to the group's own address (`profile.email`). |
 | `personalEmail` | `false` | Whether a person's own email gets what is sent to them by name, on topics they have not chosen for. They can turn it off per topic; required topics go by email anyway. |
 | `silenceHistoryDays` | `7` | How many days an ended silence stays listed, marked Ended, to look back on, such as in an incident review (1 to 366). The audit log keeps every silence made and ended. |
+| `platformHealth.routes` | none | Who is told when a plugin or core has a problem: each route's `to` (users and groups) gets the problems of the `plugins` and `conditions` it matches (globs; none is every one; `core` is core, `Healthy` a plugin not ready), as severe as `minSeverity` (`warning`, the default, or `danger`). Without routes nothing is told. [Platform health](docs/administration.md#platform-health) |
+| `platformHealth.delay` | `2m` | How long a problem lasts before it is told, and how long it is gone before that is told (0s to 1h). |
+| `platformHealth.remindEvery` | `4h` | How often a problem that lasts is told again; `0s` never (up to 168h). |
 | `maxDeliveries` | `10000` | How many deliveries the record keeps; the oldest go first (100 to 100000). |
 
 ## Metrics
@@ -80,6 +84,7 @@ The plugin serves its metrics to core (`telemetry.metrics` in its manifest), whi
 | `notifications_delivery_latency_seconds` | histogram | `channel` | From a notification sent to its delivery sent, retries included |
 | `notifications_deliveries_pending` | gauge | `channel` | Deliveries waiting to be sent or tried again, every 2 seconds; 0 for a channel with none waiting |
 | `notifications_delivery_oldest_pending_seconds` | gauge | `channel` | How long the oldest delivery waiting has waited: a channel that is down shows here first |
+| `notifications_platform_health_notices_total` | counter | `state` (`problem`, `reminder`, `resolved`) | [Platform health](docs/administration.md#platform-health) notifications sent, each to the people of one or more routes |
 
 ## API
 

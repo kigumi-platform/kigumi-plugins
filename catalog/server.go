@@ -147,6 +147,7 @@ func newServer(token string) *server {
 	s := &server{name: defaultPluginName, token: sha256.Sum256([]byte(token)), newTicker: realTicker, coreToken: token, now: time.Now,
 		client: &http.Client{Timeout: authorizeTimeout, Transport: logs.Transport(nil)}, sourceClient: &http.Client{Timeout: sourceTimeout, Transport: logs.Transport(nil)}}
 	s.health.ReadyWhen(health.Configured, "SourcesListed")
+	s.health.SetSeverity("KindStyles", health.SeverityWarning) // icons alike, nothing broken
 	s.statuses = newStatusStore()
 	s.api = http.NewServeMux()
 	s.api.HandleFunc("GET /_kigumi/manifest", s.handleManifest)

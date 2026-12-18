@@ -25,6 +25,8 @@ type hubMetrics struct {
 	latency  *prometheus.HistogramVec
 	pending  *prometheus.GaugeVec
 	oldest   *prometheus.GaugeVec
+	// healthNotices counts platform health notices, by state.
+	healthNotices *prometheus.CounterVec
 }
 
 // initMetrics makes the plugin's metrics, served at /_kigumi/metrics and
@@ -38,8 +40,9 @@ func (s *server) initMetrics() {
 		attempts: r.Counter("delivery_attempts_total", "Tries to hand a delivery to its channel, by channel and result: sent, retry or failed (for good, a delivery that could not be addressed included).", "channel", "result"),
 		latency: r.Histogram("delivery_latency_seconds", "From a notification sent to its delivery sent, retries included, by channel.",
 			[]float64{.1, .5, 1, 2.5, 5, 10, 30, 60, 300, 900, 3600, 4 * 3600}, "channel"),
-		pending: r.Gauge("deliveries_pending", "Deliveries waiting to be sent or tried again now, by channel.", "channel"),
-		oldest:  r.Gauge("delivery_oldest_pending_seconds", "How long the oldest delivery waiting has waited, by channel; 0 with none waiting.", "channel"),
+		pending:       r.Gauge("deliveries_pending", "Deliveries waiting to be sent or tried again now, by channel.", "channel"),
+		oldest:        r.Gauge("delivery_oldest_pending_seconds", "How long the oldest delivery waiting has waited, by channel; 0 with none waiting.", "channel"),
+		healthNotices: r.Counter("platform_health_notices_total", "Platform health notices sent, each to the people of one or more routes, by state: problem, reminder or resolved.", "state"),
 	}
 	s.mux.Handle("GET /_kigumi/metrics", r.Handler())
 }

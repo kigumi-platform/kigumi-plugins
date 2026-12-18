@@ -81,6 +81,7 @@ func main() {
 	auditSinks()
 	auditStore(alice, bob)
 	pluginIdentity(alice)
+	platformHealth(alice)
 	coreVersion(alice, bob, guest, anon)
 	runGate(alice, bob)
 	ciExchange(bob)
@@ -1055,6 +1056,50 @@ func pluginIdentity(alice *user) {
 	}
 	if p, ok := statusOf(alice, "workflows"); !ok || strings.Join(p.Withheld["catalog.v1"], ",") != "catalog.problems.read" || p.Withheld["workflow.v1"] != nil {
 		fail(alice, http.MethodGet, "/_kigumi/status", fmt.Sprintf("workflows withholds %v", p.Withheld))
+	}
+}
+
+// platformHealth checks that core reports its audit log's conditions as a
+// plugin reports its own, and that the notifications hub watches the
+// status for the admins the demo routes platform health to.
+func platformHealth(alice *user) {
+	type cond struct{ Type, Status, Reason, Severity string }
+	deadline := time.Now().Add(45 * time.Second)
+	for {
+		var out struct {
+			Items []struct {
+				Name       string
+				Conditions []cond
+			}
+			Core struct{ Conditions []cond }
+		}
+		if !alice.getJSON("/_kigumi/status", &out) {
+			return
+		}
+		core := map[string]cond{}
+		for _, c := range out.Core.Conditions {
+			core[c.Type] = c
+		}
+		if core["AuditRecording"].Status != "True" || core["AuditSigned"].Status == "" || core["AuditSinksCurrent"].Status == "" {
+			fail(alice, http.MethodGet, "/_kigumi/status", fmt.Sprintf("core's audit conditions: %v", out.Core.Conditions))
+			return
+		}
+		var watching cond
+		for _, p := range out.Items {
+			for _, c := range p.Conditions {
+				if p.Name == "notifications" && c.Type == "PlatformHealth" {
+					watching = c
+				}
+			}
+		}
+		if watching.Status == "True" && watching.Reason == "Watching" {
+			return
+		}
+		if time.Now().After(deadline) {
+			fail(alice, http.MethodGet, "/_kigumi/status", fmt.Sprintf("notifications does not watch platform health: %+v", watching))
+			return
+		}
+		time.Sleep(time.Second)
 	}
 }
 

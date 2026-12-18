@@ -11,7 +11,8 @@
   [hidden] { display: none !important; }
   td time, td.num { white-space: nowrap; }
   td.num { text-align: right; font-variant-numeric: tabular-nums; }
-  .conds { display: flex; flex-wrap: wrap; gap: 0.25rem; }
+  .conds { display: flex; flex-wrap: wrap; gap: 0.375rem; }
+  .why { margin: 0.375rem 0 0; padding: 0; list-style: none; }
   td .k-meta { display: block; margin-top: 0.25rem; }
 </style>
 </head>
@@ -21,7 +22,7 @@
     <h1>Status</h1>
     <button type="button" class="secondary k-small" id="refresh" hidden>Refresh</button>
   </div>
-  <p class="k-muted lede">Every plugin as core's health monitor sees it, every 2 seconds: whether it takes traffic, what it reports about itself, its restarts, its circuit breaker, and whom its calls are made as.</p>
+  <p class="k-muted lede">Core's own conditions, such as its audit log's, then every plugin as core's health monitor sees it, every 2 seconds: whether it takes traffic, what it reports about itself, its restarts, its circuit breaker, and whom its calls are made as.</p>
   <p class="k-muted" id="status" role="status">Loading…</p>
 
   <div id="page" hidden>
@@ -64,15 +65,23 @@
       return el("span", { class: "k-badge" + (tone ? " k-tone-" + tone : ""), title }, text);
     }
 
+    // A False condition's tone is its severity: Error (the default)
+    // danger, Warning warning, Info none, as it is no problem.
+    const falseTones = { Warning: "warning", Info: null };
+    const problem = (c) => c.status === "False" && c.severity !== "Info";
     function conditions(p) {
       const list = Array.isArray(p.conditions) ? p.conditions : [];
       if (!list.length) return p.message && p.status !== "ready" ? el("span", {}, String(p.message)) : muted("None reported");
       const box = el("div", { class: "conds" }, ...list.map((c) => badge(
         String(c.type) + (c.reason ? ": " + c.reason : ""),
-        c.status === "True" ? "ok" : c.status === "False" ? "warning" : null,
-        [String(c.type) + " is " + c.status, c.message].filter(Boolean).join(". "))));
-      if (p.message && p.status !== "ready") return el("div", {}, box, el("span", { class: "k-muted k-meta" }, String(p.message)));
-      return box;
+        c.status === "True" ? "ok" : c.status === "False" ? (c.severity in falseTones ? falseTones[c.severity] : "danger") : null,
+        [String(c.type) + " is " + c.status + (c.status === "False" && c.severity ? " (" + c.severity + ")" : ""), c.message].filter(Boolean).join(". "))));
+      // Why each problem is, in the page, not only on hover.
+      const why = list.filter((c) => problem(c) && c.message);
+      const whyList = why.length ? el("ul", { class: "why" }, ...why.map((c) =>
+        el("li", { class: "k-muted k-meta" }, String(c.type) + ": " + String(c.message)))) : null;
+      if (p.message && p.status !== "ready") return el("div", {}, box, whyList, el("span", { class: "k-muted k-meta" }, String(p.message)));
+      return whyList ? el("div", {}, box, whyList) : box;
     }
 
     function breaker(b) {
@@ -140,6 +149,24 @@
     // pointer, and only its own state changes it.
     const rows = new Map();
     const current = new Map();
+    // coreRow is core's own: its conditions, such as its audit log's.
+    const coreCells = Array.from({ length: 8 }, () => el("td"));
+    coreCells[4].className = "num";
+    const coreRow = el("tr", { id: "core-row" }, ...coreCells);
+    function renderCore(conds, offer) {
+      const tbody = $("plugins").tBodies[0];
+      if (!conds.length) { coreRow.remove(); return; }
+      const bad = conds.filter(problem);
+      const worst = bad.some((c) => !(c.severity in falseTones)) ? "danger" : bad.length ? "warning" : "ok";
+      const c = coreCells;
+      c[0].replaceChildren(el("strong", {}, "core"), el("span", { class: "k-muted k-meta" }, "kigumi itself"));
+      c[1].replaceChildren(badge(bad.length ? "Needs attention" : "Ready", worst));
+      c[2].replaceChildren(muted("—"));
+      c[3].replaceChildren(conditions({ conditions: conds, status: "ready" }));
+      for (const i of [4, 5, 6]) c[i].replaceChildren(muted("—"));
+      c[7].hidden = !offer;
+      if (tbody.firstChild !== coreRow) tbody.insertBefore(coreRow, tbody.firstChild);
+    }
     function render(items, offer) {
       const tbody = $("plugins").tBodies[0];
       const seen = new Set();
@@ -167,7 +194,8 @@
           row.state = state;
           c[7].replaceChildren(...[action(p, state)].filter(Boolean));
         }
-        if (tbody.children[i] !== row.tr) tbody.insertBefore(row.tr, tbody.children[i] || null);
+        const at = i + (coreRow.isConnected ? 1 : 0);
+        if (tbody.children[at] !== row.tr) tbody.insertBefore(row.tr, tbody.children[at] || null);
       });
       for (const [name, row] of rows) {
         if (!seen.has(name)) { row.tr.remove(); rows.delete(name); current.delete(name); }
@@ -217,11 +245,20 @@
       const items = Array.isArray(body?.items) ? body.items : [];
       const offer = body?.restart === true && items.some((p) => p.managed);
       $("actions-head").hidden = !offer;
+      const coreConds = Array.isArray(body?.core?.conditions) ? body.core.conditions : [];
+      renderCore(coreConds, offer);
       render(items, offer);
+      // The summary counts what needs attention: core's problems, plugins
+      // not ready, and ready plugins reporting a problem of their own.
       const down = items.filter((p) => p.status !== "ready");
-      $("summary").replaceChildren(down.length
-        ? badge(down.length + " of " + items.length + " plugins need attention", "warning")
-        : badge("All " + items.length + " plugins ready", "ok"));
+      const reporting = items.filter((p) => p.status === "ready" && (p.conditions || []).some(problem));
+      const parts = [
+        coreConds.some(problem) ? badge("Core has problems", "warning") : null,
+        down.length ? badge(down.length + " of " + items.length + (items.length === 1 ? " plugin" : " plugins") + " not ready", "danger") : null,
+        reporting.length ? badge(reporting.length + (reporting.length === 1 ? " plugin reports" : " plugins report") + " problems", "warning",
+          reporting.map((p) => p.name).join(", ")) : null,
+      ].filter(Boolean);
+      $("summary").replaceChildren(...(parts.length ? parts : [badge("All " + items.length + " plugins ready", "ok")]));
       // Core's version, which admins see even with server.hideVersion.
       if (typeof body?.version === "string" && body.version) {
         $("summary").append(" ", el("span", { class: "k-muted k-meta", id: "core-version" }, "kigumi " + body.version));
