@@ -68,6 +68,8 @@ audit:
     - plugin: audit-sink-syslog
     - plugin: audit-sink-s3
       batchWait: 10s               # fewer, bigger objects; 1m or more in production
+    - plugin: audit-sink-lake
+      batchWait: 10s               # 5m or more for Security Lake
 
 permissions:
   required: true                 # never run without permission-rbac; it also checks access to each plugin
@@ -195,6 +197,17 @@ plugins:
       accessKeyFile: data/s3-access-key
       secretKeyFile: data/s3-secret-key
       objectLock: { mode: compliance, retainDays: 1 }
+  - name: audit-sink-lake                # the same plugin again: Parquet OCSF events, as a data lake takes them
+    run: ../../audit-sink-s3/bin/audit-sink-s3
+    config:
+      endpoint: http://127.0.0.1:8096
+      region: us-east-1
+      bucket: kigumi-audit
+      prefix: kigumi-lake/
+      pathStyle: true
+      accessKeyFile: data/s3-access-key
+      secretKeyFile: data/s3-secret-key
+      format: parquet                    # one object per OCSF class and day
 
   - name: catalog
     run: ../../catalog/bin/catalog

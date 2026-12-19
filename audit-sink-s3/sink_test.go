@@ -66,7 +66,7 @@ func keyFiles(t *testing.T) (string, string) {
 func configured(t *testing.T, cfg map[string]any) *auditsink.Server {
 	t.Helper()
 	s := auditsink.NewServer(plugin, "", testToken)
-	b, _ := json.Marshal(cfg)
+	b := mustJSON(cfg)
 	if rec := do(s, "PUT", "/_kigumi/config", string(b)); rec.Code != http.StatusNoContent {
 		t.Fatalf("config: %d %s", rec.Code, rec.Body)
 	}
@@ -205,7 +205,32 @@ func TestKeyRotation(t *testing.T) {
 	}
 }
 
-func mustJSON(v any) []byte { b, _ := json.Marshal(v); return b }
+// mustJSON is a config as core sends it: with the defaults of the config
+// schema filled in, recursing into objects (internal/manifest in core).
+func mustJSON(v any) []byte {
+	b, _ := json.Marshal(v)
+	var m map[string]any
+	if json.Unmarshal(b, &m) == nil {
+		withDefaults(configSchema, m)
+		b, _ = json.Marshal(m)
+	}
+	return b
+}
+
+func withDefaults(schema, obj map[string]any) {
+	props, _ := schema["properties"].(map[string]any)
+	for name, p := range props {
+		ps, _ := p.(map[string]any)
+		if d, ok := ps["default"]; ok {
+			if _, set := obj[name]; !set {
+				obj[name] = d
+			}
+		}
+		if sub, ok := obj[name].(map[string]any); ok {
+			withDefaults(ps, sub)
+		}
+	}
+}
 
 func TestConfig(t *testing.T) {
 	for cfg, want := range map[string]string{

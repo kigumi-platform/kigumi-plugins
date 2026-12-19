@@ -1149,18 +1149,21 @@ func restartPlugin(alice, bob *user) {
 // auditstore stands in for a log service, a syslog server and an S3
 // bucket: the restart just recorded reaches each, every event from the
 // first with no gap, the S3 objects locked and the checkpoint keys beside
-// them. The syslog sink sends OCSF events, each with the event whole.
+// them. The syslog sink sends OCSF events, each with the event whole; the
+// lake sink writes Parquet objects by class and day whose seqs, together,
+// leave no gap.
 func auditSinks() {
 	const store = "../data/auditstore"
 	restart := ""
 	instance := ""
+	restartSeq := 0
 	files, _ := filepath.Glob("../data/audit/*/*.jsonl")
 	for _, f := range files {
 		b, _ := os.ReadFile(f)
 		for _, line := range strings.Split(string(b), "\n") {
 			var ev auditEvent
 			if json.Unmarshal([]byte(line), &ev) == nil && ev.Type == "core.plugin.restart" {
-				restart, instance = ev.ID, ev.Emitter.Instance
+				restart, instance, restartSeq = ev.ID, ev.Emitter.Instance, ev.Emitter.Seq
 			}
 		}
 	}
@@ -1249,8 +1252,44 @@ func auditSinks() {
 			failed("audit sinks: checkpoint key " + filepath.Base(k) + " not kept in S3 as core has it")
 		}
 	}
+	// Parquet by class and day: each object Parquet, the seqs of their
+	// batches covering the log from the first event to the restart.
+	lake := filepath.Join(store, "s3", "kigumi-lake")
+	parquetName := regexp.MustCompile(`^(authentication|account_change|api_activity)/eventDay=\d{8}/` + regexp.QuoteMeta(instance) + `-(\d{20})-(\d{20})\.parquet$`)
+	covered := func() (int, string) {
+		seqs := map[int]bool{}
+		objs, _ := filepath.Glob(filepath.Join(lake, "*", "*", "*.parquet"))
+		for _, o := range objs {
+			rel, _ := filepath.Rel(lake, o)
+			m := parquetName.FindStringSubmatch(filepath.ToSlash(rel))
+			if m == nil {
+				return 0, "an object named " + rel
+			}
+			if b, _ := os.ReadFile(o); len(b) < 8 || string(b[:4]) != "PAR1" || string(b[len(b)-4:]) != "PAR1" {
+				return 0, rel + " is not Parquet"
+			}
+			first, _ := strconv.Atoi(m[2])
+			last, _ := strconv.Atoi(m[3])
+			for s := first; s <= last; s++ {
+				seqs[s] = true
+			}
+		}
+		n := 0
+		for seqs[n+1] {
+			n++
+		}
+		return n, ""
+	}
+	deadline = time.Now().Add(20 * time.Second)
+	for n, problem := covered(); n < restartSeq || problem != ""; n, problem = covered() {
+		if problem != "" || time.Now().After(deadline) {
+			failed(fmt.Sprintf("audit sinks: lake: events 1 to %d in Parquet, not to %d: %s", n, restartSeq, problem))
+			break
+		}
+		time.Sleep(250 * time.Millisecond)
+	}
 	m := scrape()
-	for _, sink := range []string{"audit-sink-http", "audit-sink-syslog", "audit-sink-s3"} {
+	for _, sink := range []string{"audit-sink-http", "audit-sink-syslog", "audit-sink-s3", "audit-sink-lake"} {
 		if !regexp.MustCompile(`kigumi_audit_sink_events_total\{[^}]*sink="` + sink + `"[^}]*\} [1-9]`).MatchString(m) {
 			failed("audit sinks: no events counted for " + sink)
 		}

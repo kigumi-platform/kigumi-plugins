@@ -48,6 +48,62 @@ Give the plugin a role or keys that may only put and read objects (`s3:PutObject
 - Keys are read from `accessKeyFile` and `secretKeyFile` at each request, so new ones take effect without a restart. Without them, the plugin uses the AWS environment (`AWS_ACCESS_KEY_ID`, or `AWS_WEB_IDENTITY_TOKEN_FILE` as on EKS) or the instance's role.
 - The health condition `SinkReachable` says whether the last batch was put, and whether the bucket is there with Object Lock on when `objectLock` asks for it; see it with `kigumi status`.
 
+## Parquet
+
+With `format: parquet`, events go as [OCSF](../../kigumi/docs/audit-events.md#ocsf-output) events in Apache Parquet, for data lakes and Athena:
+
+- **One object per OCSF class and day** (UTC) of a batch: `<prefix><class>/eventDay=<yyyymmdd>/<instance>-<first>-<last>.parquet`, such as `kigumi-audit/authentication/eventDay=20261219/kigumi-0-00000000000000000001-00000000000000000042.parquet`. Each class is one table with `eventDay` as its partition.
+- **Columns:** the attributes kigumi writes for the class, the same in every object. Numbers are OCSF's: `integer` as INT32, `long` and `time` (epoch milliseconds) as INT64. `unmapped` is a map of strings; `unmapped['kigumi']` is the event as core wrote it.
+- **Inside:** rows sorted by time, zstd, pages of at most 1 MB, one row group.
+- **Checking:** the checkpoint keys are kept beside, as with JSON lines. Write `unmapped['kigumi']` of each row to a file, one per line, and `kigumi audit verify` checks it.
+
+## Amazon Security Lake
+
+Security Lake takes events from outside AWS as custom sources: Parquet OCSF events, one class per source. With `securityLake`, the plugin writes each class to its source, as the source's provider role.
+
+1. **Add three custom sources** in Security Lake, one per class kigumi writes. Give each the account kigumi runs in and an external ID, the same for all three, as its provider identity:
+
+   ```sh
+   for s in authentication:AUTHENTICATION account-change:ACCOUNT_CHANGE api-activity:API_ACTIVITY; do
+     aws securitylake create-custom-log-source --source-name "kigumi-${s%%:*}" --event-classes "${s##*:}" \
+       --configuration '{"crawlerConfiguration":{"roleArn":"arn:aws:iam::111122223333:role/kigumi-lake-crawler"},
+                         "providerIdentity":{"principal":"444455556666","externalId":"kigumi-audit"}}'
+   done
+   ```
+
+   Security Lake makes a provider role for each, `AmazonSecurityLake-Provider-<source>-<region>`, and shows each source's location.
+2. **Let kigumi assume them:** allow `sts:AssumeRole` on the three roles to the identity the plugin runs as, such as its EKS service account's role.
+3. **Configure the plugin:**
+
+   ```yaml
+   plugins:
+     - name: audit-sink-security-lake
+       run: ./kigumi-plugins/audit-sink-s3/bin/audit-sink-s3
+       config:
+         endpoint: https://s3.eu-central-1.amazonaws.com
+         region: eu-central-1
+         bucket: aws-security-data-lake-eu-central-1-o7rwf0q3
+         securityLake:
+           externalId: kigumi-audit
+           sources:
+             authentication: { name: kigumi-authentication, roleArn: arn:aws:iam::111122223333:role/AmazonSecurityLake-Provider-kigumi-authentication-eu-central-1 }
+             account_change: { name: kigumi-account-change, roleArn: arn:aws:iam::111122223333:role/AmazonSecurityLake-Provider-kigumi-account-change-eu-central-1 }
+             api_activity:   { name: kigumi-api-activity,   roleArn: arn:aws:iam::111122223333:role/AmazonSecurityLake-Provider-kigumi-api-activity-eu-central-1 }
+   audit:
+     sinks:
+       - plugin: audit-sink-security-lake
+         batchWait: 5m      # Security Lake wants files 5 minutes to a day apart
+   ```
+
+What it writes:
+
+- **Where:** `ext/<source>/region=<region>/accountId=<accountId>/eventDay=<yyyymmdd>/kigumi-<instance>-<first>-<last>.parquet`, as Security Lake asks. When a source's location differs, give it as `location`.
+- **As whom:** each source's provider role, assumed with the external ID and renewed before it expires. Nothing is written outside the sources, so the checkpoint keys stay with core: keep your own copy.
+- **Health:** the check assumes each role. A role that cannot be assumed fails `SinkReachable`, and core sends the events again later.
+- **Querying:** Security Lake's crawler makes a table per source. In Athena, `unmapped['kigumi']` is the event as core wrote it; `kigumi audit verify` checks a file of them.
+
+Keep the archive as core wrote it apart: run the plugin a second time, under another name, to a bucket with Object Lock.
+
 ## Configuration
 
 | Key | Default | Description |
@@ -66,6 +122,12 @@ Give the plugin a role or keys that may only put and read objects (`s3:PutObject
 | `encryption` | `none` | Server-side encryption: `none` (the bucket's default), `s3` (SSE-S3) or `kms` (SSE-KMS) |
 | `kmsKeyId` | | The KMS key for `encryption: kms`; default the account's S3 key |
 | `caFile` | | A PEM file of the certificate authorities to trust for the endpoint; default the system's |
+| `format` | `jsonl` | `jsonl`: one object of JSON lines per batch; `parquet`: [Parquet](#parquet) OCSF events, one object per class and day. `parquet` sets `schema: ocsf` |
+| `securityLake` | | Write to [Amazon Security Lake](#amazon-security-lake) custom sources. Sets `format: parquet` and `schema: ocsf`; needs `region`; `prefix`, `objectLock` and `legalHold` do not go with it |
+| `securityLake.accountId` | `external` | The `accountId` partition: the AWS account the events are about, or `external` for events from outside AWS |
+| `securityLake.externalId` | | The external ID the custom sources were given, which their provider roles ask for |
+| `securityLake.stsEndpoint` | `https://sts.<region>.amazonaws.com` | Where roles are assumed |
+| `securityLake.sources` | | The custom source of each class kigumi writes, `authentication`, `account_change` and `api_activity`: its `name`, its provider role `roleArn`, and its `location` (`s3://<bucket>/<path>/`) when it is not `ext/<name>/` in `bucket` |
 | `schema` | `kigumi` | `kigumi`: events as core wrote them, whose hashes and checkpoints `kigumi audit verify` checks; `ocsf`: [OCSF](../../kigumi/docs/audit-events.md#ocsf-output) 1.1.0 events, for SIEMs and data lakes that take OCSF, each with the event as core wrote it under `unmapped.kigumi` |
 
 ## Development

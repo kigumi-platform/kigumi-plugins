@@ -17,6 +17,7 @@ import (
 type object struct {
 	body   string
 	header http.Header
+	keyID  string // who put it
 }
 
 // fakeS3 is enough of S3 for the plugin: a bucket, its Object Lock
@@ -46,10 +47,12 @@ func s3Error(w http.ResponseWriter, code int, s3code string) {
 }
 
 func (f *fakeS3) serve(w http.ResponseWriter, r *http.Request) {
-	if !strings.HasPrefix(r.Header.Get("Authorization"), "AWS4-HMAC-SHA256 Credential=AKIDTEST/") {
+	auth := r.Header.Get("Authorization")
+	if !strings.HasPrefix(auth, "AWS4-HMAC-SHA256 Credential=AKIDTEST/") && !strings.HasPrefix(auth, "AWS4-HMAC-SHA256 Credential=ASIAROLE") {
 		s3Error(w, http.StatusForbidden, "AccessDenied")
 		return
 	}
+	keyID, _, _ := strings.Cut(strings.TrimPrefix(auth, "AWS4-HMAC-SHA256 Credential="), "/")
 	bucket, key, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, "/"), "/")
 	if bucket != f.bucket {
 		s3Error(w, http.StatusNotFound, "NoSuchBucket")
@@ -85,7 +88,7 @@ func (f *fakeS3) serve(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
-		f.objs[key] = object{string(body), r.Header.Clone()}
+		f.objs[key] = object{string(body), r.Header.Clone(), keyID}
 		f.puts = append(f.puts, key)
 		w.Header().Set("ETag", `"e"`)
 	case r.Method == http.MethodHead:
