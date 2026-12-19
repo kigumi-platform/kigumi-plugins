@@ -2,7 +2,7 @@
 # With no plugin directories, each target does nothing and succeeds.
 PLUGINS := $(patsubst %/Makefile,%,$(wildcard */Makefile))
 
-.PHONY: build test fmt agents images-check smoke demo monitoring monitoring-stop image images bundle image-push compose-smoke
+.PHONY: build test fmt agents docs-check images-check smoke demo monitoring monitoring-stop image images bundle image-push compose-smoke
 
 # The plugins build apart, so make -j builds them at once.
 build: $(PLUGINS:%=build/%)
@@ -22,13 +22,25 @@ agents:
 		[ -e "$$p" ] || { echo "AGENTS.md: no such path $$p"; fail=1; }; done; \
 	exit $$fail
 
+# docs-check fails when a plugin with a data directory is missing from
+# guides/backup.md, or a doc says kigumi is compliant or certified, the
+# words only quoted (as in AGENTS.md's rule): organisations are
+# certified, not software (see kigumi's docs/compliance.md).
+docs-check:
+	@fail=0; \
+	for p in $$(grep -l KIGUMI_DATA_DIR $$(git ls-files '*.go' | grep -v '_test.go$$' | grep -v '^examples/') | cut -d/ -f1 | sort -u); do \
+		grep -q "^| \`$$p\` |" guides/backup.md || { echo "guides/backup.md: no row for $$p, which keeps a data directory"; fail=1; }; done; \
+	if git ls-files '*.md' | xargs grep -n -i -E '(^|[^"a-z-])(compliant|certified|certification[a-z]*|compliance-ready)([^"a-z]|$$)'; then \
+		echo "say what kigumi supports, never that it is compliant or certified"; fail=1; fi; \
+	exit $$fail
+
 # fmt fails on any tracked Go file gofmt would change, the sdk and examples
 # included, which have no Makefile of their own.
 fmt:
 	@out=$$(gofmt -l $$(git ls-files '*.go')); \
 	if [ -n "$$out" ]; then echo "gofmt needed:"; echo "$$out"; exit 1; fi
 
-test: fmt agents images-check
+test: fmt agents docs-check images-check
 	@for p in $(PLUGINS); do \
 		echo "==> $$p: $@"; \
 		$(MAKE) -C $$p $@ || exit 1; \

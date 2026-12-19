@@ -242,9 +242,21 @@ func (s *store) ingest(ctx context.Context, b auditsink.Batch) (ingestResult, er
 		return res, err
 	}
 	defer insert.Close()
+	conflicts := false
 	for i, raw := range b.Events {
 		seq := b.First + uint64(i)
 		if st.known && seq <= st.lastSeq {
+			// The same event again, as after a crash, is skipped; a
+			// different one with its seq is a second chain under the
+			// instance's name, such as core's log restored from an older
+			// backup, and would be lost here unnoticed.
+			if problem, err := conflict(ctx, tx, b.Instance, seq, raw); err != nil {
+				return res, err
+			} else if problem != "" {
+				st.problems++
+				conflicts = true
+				res.problems = append(res.problems, fmt.Sprintf("%s seq %d: %s", b.Instance, seq, problem))
+			}
 			res.skipped++
 			continue
 		}
@@ -265,7 +277,7 @@ func (s *store) ingest(ctx context.Context, b auditsink.Batch) (ingestResult, er
 		st.lastSeq, st.lastHash, st.known = seq, e.Hash, true
 		res.added++
 	}
-	if res.added > 0 {
+	if res.added > 0 || conflicts {
 		if _, err := tx.ExecContext(ctx, `INSERT INTO chains (instance, last_seq, last_hash, signed, problems) VALUES (?, ?, ?, ?, ?)
 			ON CONFLICT (instance) DO UPDATE SET last_seq = excluded.last_seq, last_hash = excluded.last_hash, signed = excluded.signed, problems = excluded.problems`,
 			b.Instance, st.lastSeq, st.lastHash, st.signed, st.problems); err != nil {
@@ -273,6 +285,28 @@ func (s *store) ingest(ctx context.Context, b auditsink.Batch) (ingestResult, er
 		}
 	}
 	return res, tx.Commit()
+}
+
+// conflict says what is wrong when raw, an event at seq of instance the
+// store has had, is not the one it has: "" when it is, or when the one it
+// had is gone (pruned).
+func conflict(ctx context.Context, tx *sql.Tx, instance string, seq uint64, raw []byte) (string, error) {
+	var had string
+	err := tx.QueryRowContext(ctx, `SELECT json_extract(raw, '$.hash') FROM events WHERE instance = ? AND seq = ?`, instance, seq).Scan(&had)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	var e struct {
+		Hash string `json:"hash"`
+	}
+	if json.Unmarshal(raw, &e) != nil || e.Hash != had {
+		return "a different event with this seq was received before: core's audit log was replaced, such as restored from an older backup; " +
+			"start core under a new audit.instance (operations.md, Backup and restore)", nil
+	}
+	return "", nil
 }
 
 // link checks e, the next event of st's chain, and moves st.signed past a

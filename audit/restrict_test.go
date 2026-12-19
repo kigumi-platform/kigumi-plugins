@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -10,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/health"
 )
 
 // recorded are the events of types the plugin has recorded so far, as
@@ -287,5 +290,31 @@ func TestRestrictionRules(t *testing.T) {
 	}
 	if n := len(got) - recordedBefore; n != 2 {
 		t.Errorf("recorded %d, want 2", n)
+	}
+}
+
+// A restriction the trail records but the store does not keep, as after
+// audit.db was lost and filled again, is a problem the plugin reports: it
+// can no longer mask its person. One just placed is not, as it is recorded
+// before it is kept.
+func TestRestrictionsLost(t *testing.T) {
+	wd, c := restrictWorld(t)
+	x := restrict(t, wd, `{"subject":"`+bob+`","reason":"DSR-42","confirm":"`+bob+`"}`)
+	old := time.Now().Add(-time.Hour)
+	wd.send(c.batch(c.write(ev{typ: wd.s.typeRestrict(), actor: alice, data: map[string]any{"id": x.ID}, at: old})))
+	wd.s.checkRestrictions(context.Background())
+	if cond, _ := wd.s.health.Get(condRestrictions); cond.Status != health.True || cond.Reason != "AllKept" {
+		t.Fatalf("kept: %+v", cond)
+	}
+	wd.send(c.batch(c.write(ev{typ: wd.s.typeRestrict(), actor: alice, data: map[string]any{"id": "restriction-new"}, at: time.Now()})))
+	wd.s.checkRestrictions(context.Background())
+	if cond, _ := wd.s.health.Get(condRestrictions); cond.Status != health.True {
+		t.Errorf("one just recorded: %+v", cond)
+	}
+	wd.send(c.batch(c.write(ev{typ: wd.s.typeRestrict(), actor: alice, data: map[string]any{"id": "restriction-gone"}, at: old})))
+	wd.s.checkRestrictions(context.Background())
+	if cond, _ := wd.s.health.Get(condRestrictions); cond.Status != health.False || cond.Reason != "Lost" ||
+		!strings.Contains(cond.Message, "restriction-gone") {
+		t.Errorf("lost: %+v", cond)
 	}
 }

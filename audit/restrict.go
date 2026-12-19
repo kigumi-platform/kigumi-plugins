@@ -20,6 +20,7 @@ import (
 	"unicode/utf8"
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/audit"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/health"
 	specaudit "kigumi.sadman.xyz/kigumi/spec/audit"
 )
 
@@ -574,6 +575,53 @@ func newRestrictionID() string {
 	b := make([]byte, 8)
 	rand.Read(b)
 	return "restriction-" + hex.EncodeToString(b)
+}
+
+// restrictionGrace is how long a restriction's event may be in the store
+// before the restriction: it is recorded before it is kept.
+const restrictionGrace = time.Minute
+
+// lostRestrictions are the ids of restrictions the trail records, in an
+// event of type typ older than before, that the store does not keep.
+func (s *store) lostRestrictions(ctx context.Context, typ string, before time.Time) ([]string, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT json_extract(raw, '$.data.id') FROM events
+		WHERE type = ? AND outcome = 'success' AND time < ? AND json_extract(raw, '$.data.id') NOT IN (SELECT id FROM restrictions)
+		ORDER BY 1`, typ, before.UnixNano())
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var ids []string
+	for rows.Next() {
+		var id sql.NullString
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		if id.Valid {
+			ids = append(ids, id.String)
+		}
+	}
+	return ids, rows.Err()
+}
+
+// checkRestrictions sets RestrictionsKept: a restriction the trail records
+// but the store lost, as when audit.db was lost and filled again, can no
+// longer mask its person, who is named only by a pseudonym in the trail.
+func (s *server) checkRestrictions(ctx context.Context) {
+	if s.store == nil {
+		return
+	}
+	lost, err := s.store.lostRestrictions(ctx, s.typeRestrict(), s.now().Add(-restrictionGrace))
+	switch {
+	case err != nil:
+		slog.ErrorContext(ctx, "restrictions not checked against the trail", "err", err)
+	case len(lost) > 0:
+		s.health.SetStatus(condRestrictions, health.False, "Lost", fmt.Sprintf(
+			"%d restrictions the audit trail records are not in the store, such as %s: their people's events show unmasked. "+
+				"Restore audit.db from a backup, or place them again", len(lost), lost[0]))
+	default:
+		s.health.SetStatus(condRestrictions, health.True, "AllKept", "")
+	}
 }
 
 // addRestriction keeps x if record, which records it in the trail,

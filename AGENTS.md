@@ -13,7 +13,7 @@ The first-party plugins of kigumi, a plugin-first internal developer platform. T
 | `<plugin>/` | One plugin per directory, each its own Go module with a `Makefile`, `README.md` and often `docs/` and `schemas/` |
 | `sdk/go` | The Go SDK every plugin uses (listener, health, catalog client, events, metrics, logs) |
 | `ui-shell/` | The web shell, `kit.css`, icons and the browser APIs plugin pages use |
-| `guides/` | Cross-plugin guides (pickers, expressions) |
+| `guides/` | Cross-plugin guides (pickers, expressions, backup) |
 | `examples/demo/` | The demo: `run.sh`, sample catalog, users and the smoke test |
 | `examples/compose/` | kigumi on one host with Compose: the bundle image plus a plugin in its own container |
 | `Dockerfile` | Every image: one plugin (`--build-arg PLUGIN`), or the bundle (`--target bundle`). `make images-check` keeps plugins buildable from it |
@@ -47,6 +47,7 @@ make bundle    # core and every plugin in one image; examples/compose runs it
 - **UI:** works in light and dark, uses the shell's icons and `kit.css`. Check pages in a real browser.
 - **Format:** `gofmt` is enforced by `make test`.
 - **Docs are for humans:** short sentences, lists for three or more items, examples before rules.
+- **Say what kigumi supports,** never that it is "compliant" or "certified": auditors certify organisations, not software. A plugin that keeps a data directory has its row in `guides/backup.md`. `make docs-check` holds both.
 
 ## Git
 

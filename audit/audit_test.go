@@ -737,3 +737,26 @@ func TestSchemaServed(t *testing.T) {
 		t.Fatalf("%d %s", rec.Code, rec.Header().Get("Content-Type"))
 	}
 }
+
+// A different event under a seq the store has, as when core's log was
+// restored from an older backup and goes on from there, is a broken chain,
+// not a duplicate to skip.
+func TestChainReplaced(t *testing.T) {
+	wd := newWorld(t)
+	c := newChain("kigumi-0")
+	wd.send(c.batch(c.write(ev{typ: "a.b.c"}), c.write(ev{typ: "a.b.c"})))
+	restored := newChain("kigumi-0")
+	restored.now = c.now.Add(time.Hour)
+	first := restored.write(ev{typ: "a.b.c"})
+	if rec := wd.send(restored.batch(first, restored.write(ev{typ: "x.y.z"}))); rec.Code != http.StatusNoContent {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+	cond, _ := wd.s.health.Get(condChain)
+	if cond.Status != "False" || !strings.Contains(cond.Message, "a different event with this seq") {
+		t.Errorf("chain %+v", cond)
+	}
+	var st struct{ Instances []struct{ Problems int } }
+	if wd.get("/status", alice, &st); len(st.Instances) != 1 || st.Instances[0].Problems == 0 {
+		t.Errorf("no problem counted: %+v", st)
+	}
+}

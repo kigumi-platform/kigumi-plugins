@@ -54,6 +54,10 @@ const (
 const (
 	condStore = "StoreWritable" // the last batch was written, gating nothing: core sends it again
 	condChain = "ChainIntact"   // every event received links to the one before, and checkpoints verify
+	// condRestrictions: every restriction the trail records is in the
+	// store; one that is not, such as after the store was lost, leaves its
+	// person's events unmasked.
+	condRestrictions = "RestrictionsKept"
 )
 
 // defaultTab is the entities with the Audit tab unless config says: those
@@ -119,6 +123,7 @@ func newServer(token string) *server {
 	s.health.SetSeverity(condStore, health.SeverityWarning) // core sends the batch again
 	s.health.SetStatus(condStore, health.Unknown, "NothingReceived", "")
 	s.health.SetStatus(condChain, health.Unknown, "NothingReceived", "")
+	s.health.SetStatus(condRestrictions, health.Unknown, "NotChecked", "")
 	s.mux = http.NewServeMux()
 	s.mux.HandleFunc("GET /_kigumi/manifest", s.handleManifest)
 	s.mux.HandleFunc("GET /_kigumi/health", s.handleHealth)
@@ -479,6 +484,7 @@ func (s *server) run(ctx context.Context) {
 			}
 			s.countHolds(ctx)
 		}
+		s.checkRestrictions(ctx)
 		if events, size, err := s.store.size(ctx); err == nil {
 			s.m.events.WithLabelValues().Set(float64(events))
 			s.m.bytes.WithLabelValues().Set(float64(size))

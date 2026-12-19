@@ -64,8 +64,8 @@ Core sends the plugin the whole trail from the first event its files still hold:
 
 ## Operations
 
-- **Store:** `audit.db` in the plugin's data directory (`KIGUMI_DATA_DIR`), SQLite in WAL mode, every batch synced to disk before core hears it was taken. Back it up as any SQLite file (`sqlite3 audit.db ".backup x.db"`), or not at all: it can be filled again from core's files and is never the only copy.
-- **Health:** `StoreWritable` says whether the last batch was written; `ChainIntact` whether every event received linked and verified. Neither stops the page: core sends a failed batch again.
+- **Store:** `audit.db` in the plugin's data directory (`KIGUMI_DATA_DIR`), SQLite in WAL mode, every batch synced to disk before core hears it was taken. Back it up as any SQLite file (`sqlite3 audit.db ".backup x.db"`). Its events are never the only copy: a store filled again gets them from core's files. Its restrictions and the key their pseudonyms are made with are only here: a store lost without a backup shows restricted people's events unmasked, which `RestrictionsKept` then says, until they are placed again. [Backup](../guides/backup.md)
+- **Health:** `StoreWritable` says whether the last batch was written; `ChainIntact` whether every event received linked and verified, and is `False` too when an event comes with a seq the store already has but other content, as when core's log was restored from an older backup; `RestrictionsKept` whether every restriction the trail records is in the store. None stops the page: core sends a failed batch again.
 - **Size:** about 1 KiB an event. The retention bounds it; holds keep more.
 - **Holds are core's:** the store keeps a copy of those core last sent, so it needs no backup for them; a store filled again gets them with the next batch.
 
