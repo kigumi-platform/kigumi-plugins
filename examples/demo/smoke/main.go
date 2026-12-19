@@ -1149,7 +1149,7 @@ func restartPlugin(alice, bob *user) {
 // auditstore stands in for a log service, a syslog server and an S3
 // bucket: the restart just recorded reaches each, every event from the
 // first with no gap, the S3 objects locked and the checkpoint keys beside
-// them.
+// them. The syslog sink sends OCSF events, each with the event whole.
 func auditSinks() {
 	const store = "../data/auditstore"
 	restart := ""
@@ -1214,11 +1214,22 @@ func auditSinks() {
 	gapless("http.jsonl", read("http.jsonl"), func(l string) string { return l })
 	gapless("s3", s3(), func(l string) string { return l })
 	gapless("syslog.log", read("syslog.log"), func(l string) string {
-		// <PRI>1 TIME HOST APP - MSGID - <event>
-		if f := strings.SplitN(l, " ", 8); len(f) == 8 && strings.HasPrefix(f[0], "<") && strings.HasSuffix(f[0], ">1") && f[2] == instance && f[3] == "kigumi" {
-			return f[7]
+		// <PRI>1 TIME HOST APP - MSGID - <OCSF event>
+		f := strings.SplitN(l, " ", 8)
+		if len(f) != 8 || !strings.HasPrefix(f[0], "<") || !strings.HasSuffix(f[0], ">1") || f[2] != instance || f[3] != "kigumi" {
+			return ""
 		}
-		return ""
+		var o struct {
+			ClassUID int `json:"class_uid"`
+			TypeUID  int `json:"type_uid"`
+			Unmapped struct {
+				Kigumi json.RawMessage `json:"kigumi"`
+			} `json:"unmapped"`
+		}
+		if json.Unmarshal([]byte(f[7]), &o) != nil || o.ClassUID == 0 || o.TypeUID/100 != o.ClassUID {
+			return ""
+		}
+		return string(o.Unmapped.Kigumi)
 	})
 	locks, _ := filepath.Glob(filepath.Join(store, "s3", "kigumi-audit", instance, "*", "*", "*", "*.jsonl.lock"))
 	objs, _ := filepath.Glob(filepath.Join(store, "s3", "kigumi-audit", instance, "*", "*", "*", "*.jsonl"))
@@ -1342,6 +1353,11 @@ func auditStore(alice, bob *user) {
 	json.Unmarshal(alice.postJSON(api+"/restrictions", map[string]string{"subject": "user:default/bob", "confirm": "user:default/bob", "reason": "smoke"}, http.StatusCreated), &restricted)
 	if b := string(alice.get(api + "/events?since=1h&limit=500")); strings.Contains(b, "user:default/bob") || !strings.Contains(b, restricted.Pseudonym) {
 		fail(alice, http.MethodGet, api+"/events", "bob is not hidden while restricted")
+	}
+	// OCSF exports are made from what the restriction leaves: bob is in
+	// neither the OCSF attributes nor the event kept whole.
+	if b := string(alice.get(api + "/export?format=ocsf&since=1h")); strings.Contains(b, "user:default/bob") || !strings.Contains(b, restricted.Pseudonym) || !strings.Contains(b, `"class_uid":`) {
+		fail(alice, http.MethodGet, api+"/export?format=ocsf", "bob is not hidden in an OCSF export while restricted")
 	}
 	alice.postJSON(api+"/restrictions/"+restricted.ID+"/lift", map[string]string{"reason": "smoke done"})
 	if b := string(alice.get(api + "/events?since=1h&limit=500")); !strings.Contains(b, "user:default/bob") {

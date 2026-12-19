@@ -202,6 +202,7 @@ function exportMenu(all) {
   if (!all) q.set("mine", "true");
   for (const [label, hint, format] of [
     ["JSON Lines", "Every field of each event", "jsonl"],
+    ["OCSF", "For SIEMs and data lakes that take OCSF", "ocsf"],
     ["CSV", "One row an event, for spreadsheets", "csv"],
   ]) {
     q.set("format", format);

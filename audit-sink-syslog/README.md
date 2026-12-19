@@ -32,7 +32,7 @@ One [RFC 5424](https://www.rfc-editor.org/rfc/rfc5424) message per event, framed
 - **TIMESTAMP:** the event's time, UTC.
 - **HOSTNAME:** the core instance (`audit.instance`).
 - **MSGID:** the event's type.
-- **MSG:** the event as core wrote it, unchanged, so its hash still matches.
+- **MSG:** the event as core wrote it, unchanged, so its hash still matches. With `schema: ocsf`, an [OCSF](../../kigumi/docs/audit-events.md#ocsf-output) event holding it whole under `unmapped.kigumi`; it is about twice as long, so allow for it in the server's message size, such as rsyslog's `$MaxMessageSize`. For Sentinel, see [Sending to a SIEM](../../kigumi/docs/operations.md#sending-to-a-siem).
 
 ## Delivery
 
@@ -53,6 +53,7 @@ One [RFC 5424](https://www.rfc-editor.org/rfc/rfc5424) message per event, framed
 | `serverName` | | The name the server's certificate must hold; default the host of `address` |
 | `facility` | `audit` | The syslog facility, by name: `audit` (13), `authpriv`, `local0` to `local7`, or another of RFC 5424's |
 | `appName` | `kigumi` | APP-NAME of the messages, at most 48 printable characters |
+| `schema` | `kigumi` | `kigumi`: events as core wrote them, whose hashes and checkpoints `kigumi audit verify` checks; `ocsf`: [OCSF](../../kigumi/docs/audit-events.md#ocsf-output) 1.1.0 events, for SIEMs and data lakes that take OCSF, each with the event as core wrote it under `unmapped.kigumi` |
 | `timeoutSeconds` | `30` | How long connecting and sending a batch may take, 1 to 120 |
 
 ## Development

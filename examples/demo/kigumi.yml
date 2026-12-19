@@ -184,6 +184,7 @@ plugins:
     config:
       address: 127.0.0.1:8095            # tcp to a loopback relay only; tls (the default) anywhere else
       transport: tcp
+      schema: ocsf                       # OCSF events, as a SIEM takes them
   - name: audit-sink-s3
     run: ../../audit-sink-s3/bin/audit-sink-s3
     config:

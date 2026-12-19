@@ -303,7 +303,7 @@ func (s *server) manifest() map[string]any {
 				"description": "Someone exported events of the audit trail.",
 				"schema": map[string]any{"type": "object", "additionalProperties": false, "properties": map[string]any{
 					"query":  str("The filters, as a query string."),
-					"format": map[string]any{"type": "string", "enum": []string{"jsonl", "csv", "bundle"}, "description": "What was exported."},
+					"format": map[string]any{"type": "string", "enum": []string{"jsonl", "csv", "bundle", "ocsf"}, "description": "What was exported."},
 					"scope":  map[string]any{"type": "string", "enum": []string{"all", "own"}, "description": "all: every event the filters pick; own: only what the exporter did themselves."},
 				}}},
 			{"type": s.typeRestrict(), "class": "config_change", "severity": "high", "activity": "create", "resource": "audit-restriction",

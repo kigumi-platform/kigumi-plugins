@@ -253,6 +253,22 @@ func TestTCPLocal(t *testing.T) {
 	}
 }
 
+// With schema ocsf, MSG is an OCSF event holding the event whole; the
+// header is the same, from the event.
+func TestSchemaOCSF(t *testing.T) {
+	ln, _ := net.Listen("tcp", "127.0.0.1:0")
+	srv := newServer(t, ln)
+	s := configured(t, map[string]any{"address": ln.Addr().String(), "transport": "tcp", "schema": "ocsf"})
+	if rec := do(s, "POST", auditsink.EventsPath, batch(1, 1)); rec.Code != http.StatusNoContent {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+	msgs := srv.got(1)
+	if len(msgs) != 1 || !strings.HasPrefix(msgs[0], "<107>1 ") || !strings.Contains(msgs[0], " core.permission.check - {") ||
+		!strings.Contains(msgs[0], `"status_id":2`) || !strings.Contains(msgs[0], `"kigumi":`+event(1, "core.permission.check")) {
+		t.Errorf("%q", msgs)
+	}
+}
+
 func TestConfig(t *testing.T) {
 	for cfg, want := range map[string]string{
 		`{"address":"logs.example.com:514","transport":"tcp"}`:  "only to a loopback",
@@ -262,6 +278,7 @@ func TestConfig(t *testing.T) {
 		`{"address":"logs.example.com:6514","appName":"a b"}`:   "appName",
 		`{"address":"logs.example.com:6514","certFile":"c"}`:    "go together",
 		`{"address":"logs.example.com:6514","caFile":"/nope"}`:  "caFile",
+		`{"address":"logs.example.com:6514","schema":"cef"}`:    `schema "cef"`,
 	} {
 		if _, err := configure([]byte(cfg)); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%s: %v", cfg, err)

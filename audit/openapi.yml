@@ -188,12 +188,13 @@ paths:
       summary: Export events
       description: >
         Every event the filters pick, oldest first per instance: JSON lines
-        as core wrote them, or CSV, with what restrictions hide hidden.
+        as core wrote them, OCSF events in JSON lines (ocsf), or CSV, with
+        what restrictions hide hidden.
         Everyone signed in may export what they did themselves (GDPR's
         right of access); anything more needs audit.export.create. It is
         recorded in the audit trail first, and not made when that fails.
       parameters:
-        - { name: format, in: query, schema: { type: string, enum: [jsonl, csv], default: jsonl } }
+        - { name: format, in: query, schema: { type: string, enum: [jsonl, csv, ocsf], default: jsonl } }
         - { name: mine, in: query, description: "true: only what the caller did themselves, which is all there is without audit.export.create.", schema: { type: string, enum: ["true", "false"] } }
         - $ref: "#/components/parameters/Type"
         - $ref: "#/components/parameters/Actor"

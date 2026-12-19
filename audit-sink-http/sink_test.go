@@ -148,6 +148,41 @@ func TestFormats(t *testing.T) {
 	}
 }
 
+// With schema ocsf, each format carries OCSF events, the event whole in
+// each; Splunk files them under a sourcetype of their own.
+func TestSchemaOCSF(t *testing.T) {
+	for _, format := range formats {
+		t.Run(format, func(t *testing.T) {
+			svc := newService(t)
+			if format == formatElastic {
+				svc.answer = func(w http.ResponseWriter, _ []byte) { io.WriteString(w, `{"errors":false,"items":[]}`) }
+			}
+			s := newPlugin(t, map[string]any{"url": svc.URL, "format": format, "schema": "ocsf"})
+			if rec := do(s, "POST", auditsink.EventsPath, batch(1, 2)); rec.Code != http.StatusNoContent {
+				t.Fatalf("%d %s", rec.Code, rec.Body)
+			}
+			body := string(svc.bodies[0])
+			if format == formatDatadog { // each event a string in message
+				var entries []struct{ Message string }
+				json.Unmarshal(svc.bodies[0], &entries)
+				body = ""
+				for _, e := range entries {
+					body += e.Message + "\n"
+				}
+			}
+			if strings.Count(body, `"class_uid":6003`) != 2 || !strings.Contains(body, `"kigumi":`+event(2)) {
+				t.Errorf("not OCSF with the event whole: %s", body)
+			}
+			if format == formatSplunk && !strings.Contains(body, `"sourcetype":"kigumi:audit:ocsf"`) {
+				t.Errorf("sourcetype: %s", body)
+			}
+			if format == formatElastic && !strings.HasPrefix(body, `{"create":{"_id":"01J1"`) {
+				t.Errorf("_id is not the event's: %s", body)
+			}
+		})
+	}
+}
+
 // What the service does not take, core sends again: an error answer, a
 // _bulk with failed items (one created before is taken), a collector code.
 func TestNotTaken(t *testing.T) {
@@ -212,6 +247,7 @@ func TestConfig(t *testing.T) {
 		`{"url":"https://logs.example.com","tokenFile":"/nope"}`: "tokenFile",
 		`{"url":"https://logs.example.com","timeoutSeconds":0}`:  "timeoutSeconds",
 		`{"url":"https://logs.example.com","extra":1}`:           "unknown field",
+		`{"url":"https://logs.example.com","schema":"cef"}`:      `schema "cef"`,
 		`{}`: "is not an http(s) URL",
 	} {
 		if _, err := configure([]byte(cfg)); err == nil || !strings.Contains(err.Error(), want) {

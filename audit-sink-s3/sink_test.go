@@ -135,6 +135,29 @@ func TestKeep(t *testing.T) {
 }
 
 // What the store does not take, core sends again; Check finds a bucket
+// With schema ocsf, objects end in .ocsf.jsonl and hold OCSF events, each
+// with the event whole; the keys are kept beside them all the same.
+func TestKeepOCSF(t *testing.T) {
+	f := newFakeS3(t, "audit", true)
+	cfg := baseConfig(t, f)
+	cfg["schema"] = "ocsf"
+	s := configured(t, cfg)
+	if rec := do(s, "POST", auditsink.EventsPath, batch(1, 2, true)); rec.Code != http.StatusNoContent {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+	o, ok := f.object("kigumi-audit/kigumi-0/2026/03/04/00000000000000000001-00000000000000000002.ocsf.jsonl")
+	if !ok {
+		t.Fatalf("no OCSF object in %v", f.puts)
+	}
+	lines := strings.Split(strings.TrimSuffix(o.body, "\n"), "\n")
+	if len(lines) != 2 || !strings.Contains(lines[1], `"class_uid":`) || !strings.Contains(lines[1], `"kigumi":`+event(2)) {
+		t.Errorf("body %q", o.body)
+	}
+	if _, ok := f.object("kigumi-audit/kigumi-0/keys/0123456789abcdef.pem"); !ok {
+		t.Error("the checkpoint key is not kept beside OCSF objects")
+	}
+}
+
 // without Object Lock when objectLock asks for it.
 func TestNotKept(t *testing.T) {
 	f := newFakeS3(t, "audit", false)
@@ -195,6 +218,7 @@ func TestConfig(t *testing.T) {
 		`{"bucket":"audit","objectLock":{"mode":"compliance","retainDays":0}}`: "objectLock",
 		`{"bucket":"audit","encryption":"sse"}`:                                "encryption",
 		`{"bucket":"audit","kmsKeyId":"k"}`:                                    "kmsKeyId goes with",
+		`{"bucket":"audit","schema":"parquet"}`:                                `schema "parquet"`,
 		`{"bucket":"audit","accessKeyFile":"/nope","secretKeyFile":"/nope"}`:   "nope",
 	} {
 		if _, err := configure([]byte(cfg)); err == nil || !strings.Contains(err.Error(), want) {

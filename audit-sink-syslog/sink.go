@@ -48,6 +48,7 @@ var configSchema = map[string]any{
 		"facility": map[string]any{"type": "string", "default": "audit",
 			"description": "The syslog facility, by name: audit (13, default), authpriv, local0 to local7, or another of RFC 5424's"},
 		"appName": map[string]any{"type": "string", "default": "kigumi", "description": "APP-NAME of the messages, at most 48 printable characters"},
+		"schema":  auditsink.SchemaOption,
 		"timeoutSeconds": map[string]any{"type": "integer", "minimum": 1, "maximum": 120, "default": 30,
 			"description": "How long connecting and sending a batch may take"},
 	},
@@ -62,11 +63,12 @@ type config struct {
 	ServerName     string `json:"serverName"`
 	Facility       string `json:"facility"`
 	AppName        string `json:"appName"`
+	Schema         string `json:"schema"`
 	TimeoutSeconds int    `json:"timeoutSeconds"`
 }
 
 func configure(raw []byte) (auditsink.Keeper, error) {
-	c := config{Transport: transportTLS, Facility: "audit", AppName: "kigumi", TimeoutSeconds: 30}
+	c := config{Transport: transportTLS, Facility: "audit", AppName: "kigumi", Schema: auditsink.SchemaKigumi, TimeoutSeconds: 30}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&c); err != nil {
@@ -88,6 +90,8 @@ func configure(raw []byte) (auditsink.Keeper, error) {
 		return nil, errors.New("invalid config: appName is 1 to 48 printable characters")
 	case (c.CertFile == "") != (c.KeyFile == ""):
 		return nil, errors.New("invalid config: certFile and keyFile go together")
+	case auditsink.CheckSchema(c.Schema) != nil:
+		return nil, fmt.Errorf("invalid config: %w", auditsink.CheckSchema(c.Schema))
 	case c.TimeoutSeconds < 1 || c.TimeoutSeconds > 120:
 		return nil, errors.New("invalid config: timeoutSeconds is 1 to 120")
 	}
@@ -219,9 +223,13 @@ func (s *sink) Close() error {
 // taken once the server's TCP stack took it. On any failure the connection
 // is dropped, and core sends the batch again on a new one.
 func (s *sink) Keep(ctx context.Context, b auditsink.Batch) error {
+	events, err := b.As(s.cfg.Schema)
+	if err != nil {
+		return err
+	}
 	var buf bytes.Buffer
 	heads := b.Heads()
-	for i, raw := range b.Events {
+	for i, raw := range events {
 		msg := s.message(b.Instance, heads[i], raw)
 		buf.WriteString(strconv.Itoa(len(msg)))
 		buf.WriteByte(' ')
@@ -256,8 +264,8 @@ func (s *sink) Keep(ctx context.Context, b auditsink.Batch) error {
 }
 
 // message is one event as an RFC 5424 message: its time, the core
-// instance as HOSTNAME, its type as MSGID, and the event, as core wrote it,
-// as MSG.
+// instance as HOSTNAME, its type as MSGID, and the event, as core wrote it
+// or as OCSF, as MSG.
 func (s *sink) message(instance string, e auditsink.Event, raw []byte) []byte {
 	sev, ok := severities[e.Severity]
 	if !ok {

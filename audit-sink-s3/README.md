@@ -34,7 +34,7 @@ Give the plugin a role or keys that may only put and read objects (`s3:PutObject
 
 ## What it keeps
 
-- **One object per batch:** `<prefix><instance>/<yyyy>/<mm>/<dd>/<first>-<last>.jsonl`, such as `kigumi-audit/kigumi-0/2026/12/14/00000000000000000001-00000000000000000042.jsonl`. It holds the events as core wrote them, one per line, unchanged, so their hashes still match. The day is that of the batch's first event, UTC. The seqs are zero-padded, so names sort in order.
+- **One object per batch:** `<prefix><instance>/<yyyy>/<mm>/<dd>/<first>-<last>.jsonl`, such as `kigumi-audit/kigumi-0/2026/12/14/00000000000000000001-00000000000000000042.jsonl`. It holds the events as core wrote them, one per line, unchanged, so their hashes still match. With `schema: ocsf`, objects end in `.ocsf.jsonl` and hold [OCSF](../../kigumi/docs/audit-events.md#ocsf-output) events, each with the event as core wrote it under `unmapped.kigumi`; `kigumi audit verify` checks them from that. For Amazon Security Lake, see [Sending to a SIEM](../../kigumi/docs/operations.md#sending-to-a-siem). The day is that of the batch's first event, UTC. The seqs are zero-padded, so names sort in order.
 - **Metadata:** `kigumi-instance`, `kigumi-first` and `kigumi-last`.
 - **The checkpoint keys:** the public key of each checkpoint, at `<prefix><instance>/keys/<keyId>.pem`, put once. With the keys beside the events, the copy can be checked without core.
 - **Retention:** with `objectLock`, each object, keys included, is locked for `retainDays` from when it is put.
@@ -66,6 +66,7 @@ Give the plugin a role or keys that may only put and read objects (`s3:PutObject
 | `encryption` | `none` | Server-side encryption: `none` (the bucket's default), `s3` (SSE-S3) or `kms` (SSE-KMS) |
 | `kmsKeyId` | | The KMS key for `encryption: kms`; default the account's S3 key |
 | `caFile` | | A PEM file of the certificate authorities to trust for the endpoint; default the system's |
+| `schema` | `kigumi` | `kigumi`: events as core wrote them, whose hashes and checkpoints `kigumi audit verify` checks; `ocsf`: [OCSF](../../kigumi/docs/audit-events.md#ocsf-output) 1.1.0 events, for SIEMs and data lakes that take OCSF, each with the event as core wrote it under `unmapped.kigumi` |
 
 ## Development
 

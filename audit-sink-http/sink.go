@@ -44,6 +44,7 @@ var configSchema = map[string]any{
 			"description": "The index: for elastic-bulk the one events go in (default kigumi-audit), for splunk-hec one the token may write to (default the token's)"},
 		"service": map[string]any{"type": "string", "default": "kigumi",
 			"description": "For splunk-hec the source, for datadog the service, events are filed under"},
+		"schema": auditsink.SchemaOption,
 		"caFile": map[string]any{"type": "string",
 			"description": "A PEM file of the certificate authorities to trust for the endpoint, such as a private CA; default the system's"},
 		"timeoutSeconds": map[string]any{"type": "integer", "minimum": 1, "maximum": 120, "default": 30,
@@ -57,12 +58,13 @@ type config struct {
 	TokenFile      string `json:"tokenFile"`
 	Index          string `json:"index"`
 	Service        string `json:"service"`
+	Schema         string `json:"schema"`
 	CAFile         string `json:"caFile"`
 	TimeoutSeconds int    `json:"timeoutSeconds"`
 }
 
 func configure(raw []byte) (auditsink.Keeper, error) {
-	c := config{Format: formatJSONLines, Service: "kigumi", TimeoutSeconds: 30}
+	c := config{Format: formatJSONLines, Service: "kigumi", Schema: auditsink.SchemaKigumi, TimeoutSeconds: 30}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&c); err != nil {
@@ -80,6 +82,8 @@ func configure(raw []byte) (auditsink.Keeper, error) {
 		return nil, fmt.Errorf("invalid config: format %q is not one of %s", c.Format, strings.Join(formats, ", "))
 	case c.TimeoutSeconds < 1 || c.TimeoutSeconds > 120:
 		return nil, errors.New("invalid config: timeoutSeconds is 1 to 120")
+	case auditsink.CheckSchema(c.Schema) != nil:
+		return nil, fmt.Errorf("invalid config: %w", auditsink.CheckSchema(c.Schema))
 	}
 	if c.Index == "" && c.Format == formatElastic {
 		c.Index = "kigumi-audit"
@@ -161,7 +165,10 @@ func (s *sink) Check(ctx context.Context) error {
 // Keep posts b in the configured format; any answer but 2xx, or a 2xx
 // whose body says some events were not taken, is an error.
 func (s *sink) Keep(ctx context.Context, b auditsink.Batch) error {
-	body, ctype := s.encode(b)
+	body, ctype, err := s.encode(b)
+	if err != nil {
+		return err
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.url.String(), bytes.NewReader(body))
 	if err != nil {
 		return err
@@ -253,40 +260,48 @@ func bulkErrors(answer []byte) error {
 }
 
 // encode makes b the body of a request in the configured format.
-func (s *sink) encode(b auditsink.Batch) ([]byte, string) {
+func (s *sink) encode(b auditsink.Batch) ([]byte, string, error) {
 	var buf bytes.Buffer
 	heads := b.Heads()
+	events, err := b.As(s.cfg.Schema)
+	if err != nil {
+		return nil, "", err
+	}
 	switch s.cfg.Format {
 	case formatSplunk:
-		for i, raw := range b.Events {
+		sourcetype := "kigumi:audit"
+		if s.cfg.Schema == auditsink.SchemaOCSF {
+			sourcetype = "kigumi:audit:ocsf"
+		}
+		for i, raw := range events {
 			e := map[string]any{"time": float64(heads[i].Time.UnixMilli()) / 1000, "host": b.Instance,
-				"source": s.cfg.Service, "sourcetype": "kigumi:audit", "event": raw}
+				"source": s.cfg.Service, "sourcetype": sourcetype, "event": raw}
 			if s.cfg.Index != "" {
 				e["index"] = s.cfg.Index
 			}
 			json.NewEncoder(&buf).Encode(e)
 		}
-		return buf.Bytes(), "application/json"
+		return buf.Bytes(), "application/json", nil
 	case formatElastic:
-		for i, raw := range b.Events {
+		for i, raw := range events {
 			json.NewEncoder(&buf).Encode(map[string]any{"create": map[string]string{"_index": s.cfg.Index, "_id": heads[i].ID}})
 			buf.Write(raw)
 			buf.WriteByte('\n')
 		}
-		return buf.Bytes(), "application/x-ndjson"
+		return buf.Bytes(), "application/x-ndjson", nil
 	case formatDatadog:
-		entries := make([]map[string]any, len(b.Events))
-		for i, raw := range b.Events {
+		entries := make([]map[string]any, len(events))
+		for i, raw := range events {
 			entries[i] = map[string]any{"ddsource": "kigumi", "service": s.cfg.Service, "hostname": b.Instance,
 				"ddtags": "audit_type:" + heads[i].Type + ",outcome:" + heads[i].Outcome, "message": string(raw)}
 		}
 		json.NewEncoder(&buf).Encode(entries)
-		return buf.Bytes(), "application/json"
+		return buf.Bytes(), "application/json", nil
 	default:
-		for _, raw := range b.Events {
+		for _, raw := range events {
 			buf.Write(raw)
 			buf.WriteByte('\n')
 		}
-		return buf.Bytes(), "application/x-ndjson"
+		return buf.Bytes(), "application/x-ndjson", nil
 	}
 }

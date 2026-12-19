@@ -336,6 +336,22 @@ func TestExport(t *testing.T) {
 	if !strings.Contains(rec.Header().Get("Content-Disposition"), "attachment") {
 		t.Error("not an attachment")
 	}
+	// OCSF: each event as an OCSF event, the event whole under
+	// unmapped.kigumi.
+	rec = wd.call("GET", "/api/audit/export?format=ocsf", alice, "")
+	out := strings.Split(strings.TrimSuffix(rec.Body.String(), "\n"), "\n")
+	if rec.Code != http.StatusOK || len(out) != 2 || !strings.HasSuffix(rec.Header().Get("Content-Disposition"), `.ocsf.jsonl"`) {
+		t.Fatalf("ocsf: %d %q %s", rec.Code, rec.Body, rec.Header().Get("Content-Disposition"))
+	}
+	for i, l := range out {
+		var o struct {
+			ClassUID int `json:"class_uid"`
+			Unmapped struct{ Kigumi json.RawMessage }
+		}
+		if err := json.Unmarshal([]byte(l), &o); err != nil || o.ClassUID == 0 || string(o.Unmapped.Kigumi) != string(lines[i]) {
+			t.Errorf("ocsf line %d: %s (%v)", i, l, err)
+		}
+	}
 	rec = wd.call("GET", "/api/audit/export?format=csv&type=x.y.z", alice, "")
 	rows, err := csv.NewReader(rec.Body).ReadAll()
 	if err != nil || len(rows) != 2 || rows[0][0] != "time" || rows[1][slices.Index(rows[0], "actor")] != "'=cmd|' /C calc'!A0" {
@@ -347,7 +363,7 @@ func TestExport(t *testing.T) {
 			exports++
 		}
 	}
-	if exports < 2 {
+	if exports < 3 {
 		t.Errorf("%d exports recorded", exports)
 	}
 	contracts.AuditStatus(http.StatusServiceUnavailable)

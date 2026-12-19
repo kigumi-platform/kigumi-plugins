@@ -34,7 +34,8 @@ var configSchema = map[string]any{
 		"region": map[string]any{"type": "string", "description": "The bucket's region, such as eu-central-1; default asked of the storage"},
 		"bucket": map[string]any{"type": "string", "description": "The bucket events go in. With objectLock it must have Object Lock on"},
 		"prefix": map[string]any{"type": "string", "default": "kigumi-audit/",
-			"description": "Put before every object's name; objects are <prefix><instance>/<yyyy>/<mm>/<dd>/<first>-<last>.jsonl"},
+			"description": "Put before every object's name; objects are <prefix><instance>/<yyyy>/<mm>/<dd>/<first>-<last>.jsonl (.ocsf.jsonl with schema ocsf)"},
+		"schema": auditsink.SchemaOption,
 		"pathStyle": map[string]any{"type": "boolean", "default": false,
 			"description": "Address the bucket in the path (https://host/bucket/...), as many S3-compatible stores need, rather than in the host name"},
 		"accessKeyFile": map[string]any{"type": "string",
@@ -71,13 +72,14 @@ type config struct {
 	Encryption string `json:"encryption"`
 	KMSKeyID   string `json:"kmsKeyId"`
 	CAFile     string `json:"caFile"`
+	Schema     string `json:"schema"`
 }
 
 // bucketRE is a bucket name as S3 takes it.
 var bucketRE = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$`)
 
 func configure(raw []byte) (auditsink.Keeper, error) {
-	c := config{Endpoint: "https://s3.amazonaws.com", Prefix: "kigumi-audit/", Encryption: "none"}
+	c := config{Endpoint: "https://s3.amazonaws.com", Prefix: "kigumi-audit/", Encryption: "none", Schema: auditsink.SchemaKigumi}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&c); err != nil {
@@ -101,6 +103,8 @@ func configure(raw []byte) (auditsink.Keeper, error) {
 		return nil, fmt.Errorf("invalid config: encryption %q is none, s3 or kms", c.Encryption)
 	case c.KMSKeyID != "" && c.Encryption != "kms":
 		return nil, errors.New("invalid config: kmsKeyId goes with encryption kms")
+	case auditsink.CheckSchema(c.Schema) != nil:
+		return nil, fmt.Errorf("invalid config: %w", auditsink.CheckSchema(c.Schema))
 	}
 	if l := c.ObjectLock; l != nil && (l.Mode != "compliance" && l.Mode != "governance" || l.RetainDays < 1 || l.RetainDays > 36500) {
 		return nil, errors.New("invalid config: objectLock is a mode, compliance or governance, and retainDays, 1 to 36500")
@@ -223,19 +227,28 @@ func (s *sink) Check(ctx context.Context) error {
 // objectName is where batch b is kept: by instance and the day of its
 // first event, named by its first and last seq, so names sort by seq.
 func (s *sink) objectName(b auditsink.Batch, first time.Time) string {
-	return fmt.Sprintf("%s%s/%s/%020d-%020d.jsonl", s.cfg.Prefix, b.Instance, first.UTC().Format("2006/01/02"), b.First, b.Last)
+	ext := ".jsonl"
+	if s.cfg.Schema == auditsink.SchemaOCSF {
+		ext = ".ocsf.jsonl"
+	}
+	return fmt.Sprintf("%s%s/%s/%020d-%020d%s", s.cfg.Prefix, b.Instance, first.UTC().Format("2006/01/02"), b.First, b.Last, ext)
 }
 
 // Keep puts b as one object of JSON lines, with the public keys of its
-// checkpoints beside, each locked as objectLock says.
+// checkpoints beside, each locked as objectLock says. OCSF objects keep
+// the keys too: the events they hold whole verify with them.
 func (s *sink) Keep(ctx context.Context, b auditsink.Batch) error {
 	for kid, pem := range b.Keys {
 		if err := s.putKey(ctx, b.Instance, kid, pem); err != nil {
 			return err
 		}
 	}
+	events, err := b.As(s.cfg.Schema)
+	if err != nil {
+		return err
+	}
 	var buf bytes.Buffer
-	for _, raw := range b.Events {
+	for _, raw := range events {
 		buf.Write(raw)
 		buf.WriteByte('\n')
 	}

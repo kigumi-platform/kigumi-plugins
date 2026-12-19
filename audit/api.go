@@ -485,7 +485,7 @@ func (s *server) exporting(w http.ResponseWriter, r *http.Request, c *caller, fo
 }
 
 // handleExport serves GET /api<mount>/export: the events f picks, as JSON
-// lines exactly as core wrote them, or CSV.
+// lines exactly as core wrote them, as OCSF events in JSON lines, or CSV.
 func (s *server) handleExport(w http.ResponseWriter, r *http.Request) {
 	c, ok := s.caller(w, r)
 	if !ok {
@@ -496,8 +496,8 @@ func (s *server) handleExport(w http.ResponseWriter, r *http.Request) {
 	if format == "" {
 		format = "jsonl"
 	}
-	if format != "jsonl" && format != "csv" {
-		writeError(w, http.StatusBadRequest, "bad_request", "format is jsonl or csv")
+	if format != "jsonl" && format != "csv" && format != "ocsf" {
+		writeError(w, http.StatusBadRequest, "bad_request", "format is jsonl, ocsf or csv")
 		return
 	}
 	f, err := parseFilter(q, s.now())
@@ -515,17 +515,26 @@ func (s *server) handleExport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.restrictFilter(c.sub, &f)
-	name := "kigumi-audit-" + s.now().UTC().Format("20060102T150405Z") + "." + format
+	name := "kigumi-audit-" + s.now().UTC().Format("20060102T150405Z") + map[string]string{"jsonl": ".jsonl", "ocsf": ".ocsf.jsonl", "csv": ".csv"}[format]
 	h := w.Header()
 	h.Set("Content-Disposition", `attachment; filename="`+name+`"`)
 	h.Set("Cache-Control", "no-store")
 	start := time.Now()
 	defer func() { s.m.queries.WithLabelValues("export").Observe(time.Since(start).Seconds()) }()
-	if format == "jsonl" {
+	if format == "jsonl" || format == "ocsf" {
 		h.Set("Content-Type", "application/x-ndjson")
 		s.store.each(r.Context(), f, func(row row) error {
 			s.mask(c.sub, &row)
-			_, err := io.WriteString(w, row.Raw+"\n")
+			line := []byte(row.Raw)
+			if format == "ocsf" {
+				// Every stored event has a class OCSF output knows: core
+				// validated it.
+				var err error
+				if line, err = specaudit.ToOCSF(line); err != nil {
+					return err
+				}
+			}
+			_, err := w.Write(append(line, '\n'))
 			return err
 		})
 		return

@@ -143,6 +143,47 @@ func (b Batch) Heads() []Event {
 	return out
 }
 
+// The schemas a sink can keep events in.
+const (
+	// SchemaKigumi is events as core wrote them: their hashes and
+	// checkpoints verify.
+	SchemaKigumi = "kigumi"
+	// SchemaOCSF is events as OCSF events (specaudit.OCSFVersion), for
+	// SIEMs and data lakes that take OCSF, each with the event whole, as
+	// core wrote it, under unmapped.kigumi.
+	SchemaOCSF = "ocsf"
+)
+
+// SchemaOption is a sink's schema config option, for its config schema:
+// every sink offers it, in the same words.
+var SchemaOption = map[string]any{"type": "string", "enum": []string{SchemaKigumi, SchemaOCSF}, "default": SchemaKigumi,
+	"description": "kigumi: events as core wrote them, whose hashes and checkpoints kigumi audit verify checks; ocsf: OCSF " + specaudit.OCSFVersion +
+		" events, for SIEMs and data lakes that take OCSF, each with the event as core wrote it under unmapped.kigumi"}
+
+// CheckSchema is the error of a schema option that is not a schema.
+func CheckSchema(schema string) error {
+	if schema != SchemaKigumi && schema != SchemaOCSF {
+		return fmt.Errorf("schema %q is not %s or %s", schema, SchemaKigumi, SchemaOCSF)
+	}
+	return nil
+}
+
+// As returns b's events in schema: as core wrote them, or as OCSF events.
+func (b Batch) As(schema string) ([]json.RawMessage, error) {
+	if schema != SchemaOCSF {
+		return b.Events, nil
+	}
+	out := make([]json.RawMessage, len(b.Events))
+	for i, raw := range b.Events {
+		o, err := specaudit.ToOCSF(raw)
+		if err != nil {
+			return nil, fmt.Errorf("events[%d]: %w", i, err)
+		}
+		out[i] = o
+	}
+	return out, nil
+}
+
 var instanceRE = regexp.MustCompile(`^[A-Za-z0-9._-]{1,128}$`)
 
 // Check reports what is wrong with b: each event an object of instance,
