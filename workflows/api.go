@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/workflowfields"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -344,7 +345,13 @@ func (s *server) handleWorkflow(w http.ResponseWriter, r *http.Request, identity
 		writeError(w, http.StatusUnprocessableEntity, "bad_workflow", err.Error())
 		return
 	}
+	pickerFields, err := workflowfields.ParsePickers(map[string]any{"fields": e.Spec.Fields})
+	if err != nil {
+		writeError(w, http.StatusUnprocessableEntity, "bad_workflow", err.Error())
+		return
+	}
 	s.markEntityFields(ans.Fields, entityFields)
+	markPickerFields(ans.Fields, pickerFields, t)
 	form := map[string]any{"workflow": e.item(), "pages": pages(e.Spec.Steps, ans.Fields), "canStart": ans.CanStart, "prefill": e.prefill(t)}
 	if t != nil {
 		form["entity"] = t.title()

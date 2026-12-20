@@ -79,6 +79,11 @@ permissions:
   required: true                 # never run without permission-rbac; it also checks access to each plugin
   delegation: declared           # a plugin acting for a person takes only the contract permissions it declares
 
+pickers:                         # named pickers: a page or Workflow asks for region, the operator says where it comes from
+  region:
+    source: picker-static/regions
+    params: {cloud: [aws, gcp]}
+
 plugins:
   # Auth providers, asked in this order. With more than one login page, core
   # sends people who are not signed in to ui-shell's chooser at /home/login.
@@ -332,6 +337,31 @@ plugins:
   - name: deployment-source-workflows   # deployments from the runs of Workflows with spec.deployment (git-catalog/workflows.yaml), on any engine
     run: ../../deployment-source-workflows/bin/deployment-source-workflows
     serviceAccount: deployment-source-workflows   # its own calls are made as it (policies/deployments.yaml)
+
+  - name: picker-static          # fixed lists to pick from: the Add a cache Workflow's region and size (git-catalog/workflows.yaml)
+    run: ../../picker-static/bin/picker-static
+    config:
+      pickers:
+        regions:
+          label: Cloud region
+          params:
+            - {name: cloud, description: aws or gcp}
+          items:
+            - {value: eu-west-1, label: Europe (Ireland), group: AWS, tags: {cloud: aws}}
+            - {value: us-east-1, label: US East (N. Virginia), group: AWS, tags: {cloud: aws}}
+            - {value: ap-northeast-1, label: Asia Pacific (Tokyo), group: AWS, tags: {cloud: aws}}
+            - {value: ap-south-2, label: Asia Pacific (Hyderabad), group: AWS, tags: {cloud: aws}, disabled: Full until March}
+            - {value: europe-west1, label: Belgium, group: GCP, tags: {cloud: gcp}}
+            - {value: asia-northeast1, label: Tokyo, group: GCP, tags: {cloud: gcp}}
+        sizes:
+          label: Cache size
+          description: Sizes for a component's lifecycle; large only for admins
+          params:
+            - {name: lifecycle, description: The component's lifecycle}
+          items:
+            - {value: small, label: Small (1 GB), tags: {lifecycle: [experimental, production]}}
+            - {value: medium, label: Medium (8 GB), tags: {lifecycle: production}}
+            - {value: large, label: Large (64 GB), tags: {lifecycle: production}, groups: [admins]}
 
   - name: workflows              # the Workflows page: form, review, start
     run: ../../workflows/bin/workflows

@@ -65,6 +65,21 @@ func newWorld(t *testing.T) *world {
 		if wd.hook != nil && wd.hook(w, r) {
 			return
 		}
+		switch r.URL.Path { // a Workflow's picker fields, asked as the plugin
+		case "/_kigumi/pickers":
+			w.Write([]byte(`{"items": [{"name": "region", "source": "regions/regions", "params": {}}]}`))
+			return
+		case "/_kigumi/cap/picker.v1@regions/pickers":
+			w.Write([]byte(`{"items": [{"id": "regions", "label": "Regions", "params": [{"name": "cloud"}]}]}`))
+			return
+		case "/_kigumi/cap/picker.v1@ghost/pickers":
+			w.WriteHeader(http.StatusNotFound)
+			w.Write([]byte(`{"error": {"code": "capability_not_found", "message": "ghost"}}`))
+			return
+		case "/_kigumi/cap/picker.v1@down/pickers":
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
 		if r.URL.Path == "/_kigumi/permissions" { // plugins ask as themselves
 			if r.Header.Get("Authorization") != "Bearer "+testToken || wd.permsAns == "" {
 				w.WriteHeader(http.StatusServiceUnavailable)
@@ -676,6 +691,51 @@ func TestEntityFields(t *testing.T) {
 	wd.fields = `{"ENV": {"entity": {}}}`
 	if rec := wd.call("GET", apiPath+"/default/new-service", "", ""); rec.Code != 422 || !strings.Contains(rec.Body.String(), "bad_workflow") {
 		t.Errorf("bad fields: %d %s", rec.Code, rec.Body)
+	}
+}
+
+// TestPickerFields: the form marks the Workflow's picker fields with their
+// picker, its parameters filled in from the entity the run is for, or which
+// template cannot be filled in.
+func TestPickerFields(t *testing.T) {
+	wd := newWorld(t)
+	wd.fields = `{"ENV": {"picker": {"name": "region", "depends": ["NAME"]}}, "NAME": {"picker": {"source": "regions/regions", "params": {"cloud": ["aws", "gcp"]}}, "multiple": true}}`
+	rec := wd.call("GET", apiPath+"/default/new-service", "", "")
+	var form struct{ Pages []page }
+	if err := json.Unmarshal(rec.Body.Bytes(), &form); err != nil || rec.Code != 200 {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+	marks := map[string]string{}
+	for _, p := range form.Pages {
+		for _, f := range p.Fields {
+			b, _ := json.Marshal(f["picker"])
+			marks[f["name"].(string)] = string(b)
+		}
+	}
+	want := map[string]string{
+		"ENV":   `{"depends":["NAME"],"maxItems":1,"multiple":false,"name":"region"}`,
+		"NAME":  `{"maxItems":10,"multiple":true,"params":{"cloud":"aws,gcp"},"source":"regions/regions"}`,
+		"EXTRA": "null",
+	}
+	if !reflect.DeepEqual(marks, want) {
+		t.Errorf("marks %v", marks)
+	}
+
+	fields := []field{{"name": "R"}}
+	pf, err := workflowfields.ParsePickers(map[string]any{"fields": map[string]any{"R": map[string]any{"picker": map[string]any{"source": "a/b", "params": map[string]any{"svc": "{name}", "team": "{labels.team}"}}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	x := &target{}
+	x.Metadata.Name, x.Metadata.Labels = "receipts", map[string]string{"team": "pay"}
+	markPickerFields(fields, pf, x)
+	if b, _ := json.Marshal(fields[0]["picker"]); string(b) != `{"maxItems":1,"multiple":false,"params":{"svc":"receipts","team":"pay"},"source":"a/b"}` {
+		t.Errorf("filled %s", b)
+	}
+	x.Metadata.Labels = nil
+	markPickerFields(fields, pf, x)
+	if b, _ := json.Marshal(fields[0]["picker"]); string(b) != `{"maxItems":1,"multiple":false,"source":"a/b","unfilled":"{labels.team}"}` {
+		t.Errorf("unfilled %s", b)
 	}
 }
 

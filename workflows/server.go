@@ -330,7 +330,7 @@ func (s *server) manifest() map[string]any {
 		// What it may make the provider do when it calls for a person; core
 		// withholds the contracts' other permissions.
 		"delegation": map[string][]string{"catalog.v1": {permissions.CatalogEntityRead, permissions.CatalogEntityDiscover}, "workflow.v1": {permissions.WorkflowRunRead, permissions.WorkflowLogRead, permissions.WorkflowRunStart, permissions.WorkflowRunStop, permissions.WorkflowRunDelete, permissions.WorkflowTriggerManage}},
-		"optional":   []string{"permission.v1", "entity-status.v1"},
+		"optional":   []string{"permission.v1", "entity-status.v1", pickerCapability},
 		"permissions": []map[string]string{
 			{"name": s.permFieldUse(), "description": "Use a catalog entity for an entity field whose requires names this permission, with context workflow, field and target (see README)", "resource": "catalog-entity"},
 			{"name": s.permGateUse(), "description": "Ask the run gate of a Workflow whether one of its runs may go on, as kigumi workflow gate does from the run's first step; the answer is workflow.run.start asked about the caller (see README)", "resource": "catalog-entity"},

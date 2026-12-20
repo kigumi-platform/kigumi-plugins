@@ -85,6 +85,12 @@ type world struct {
 	// the same path: what the closed catalog keeps from the user.
 	catalog    map[string]string
 	catalogAns int
+	// regions are the values the regions/regions picker offers, by value:
+	// "" for one that may be picked, else why it may not; lookups are what
+	// it was asked, pickerAns its status when not 200.
+	regions   map[string]string
+	lookups   []*http.Request
+	pickerAns int
 	// ancestors are what the catalog says each entity of catalog is
 	// inside, by its ref, for within.
 	ancestors map[string][]string
@@ -236,6 +242,34 @@ func newWorld(t *testing.T) *world {
 			ans["total"], ans["complete"] = len(items), !wd.incomplete
 			wd.listed++
 			json.NewEncoder(w).Encode(ans)
+		case r.URL.Path == "/_kigumi/pickers":
+			if r.Header.Get("Authorization") != "Bearer "+testToken || id != testIdentity {
+				t.Errorf("named pickers asked with %q as %q", r.Header.Get("Authorization"), id)
+			}
+			w.Write([]byte(`{"items": [{"name": "region", "source": "regions/regions", "params": {"cloud": ["gcp"]}}]}`))
+		case strings.HasPrefix(r.URL.Path, "/_kigumi/cap/picker.v1@regions/pickers/regions/values"):
+			if r.Header.Get("Authorization") != "Bearer "+testToken || id != testIdentity {
+				t.Errorf("picker asked with %q as %q", r.Header.Get("Authorization"), id)
+			}
+			wd.lookups = append(wd.lookups, r)
+			if wd.pickerAns != 0 {
+				w.WriteHeader(wd.pickerAns)
+				return
+			}
+			var items []map[string]any
+			for _, v := range r.URL.Query()["value"] {
+				d, ok := wd.regions[v]
+				if !ok {
+					items = append(items, map[string]any{"value": v, "missing": true})
+					continue
+				}
+				it := map[string]any{"value": v, "label": v}
+				if d != "" {
+					it["disabled"] = d
+				}
+				items = append(items, it)
+			}
+			json.NewEncoder(w).Encode(map[string]any{"items": items})
 		case r.URL.Path == "/_kigumi/providers/notify.v1":
 			if wd.notifyOff {
 				w.Write([]byte(`{"items": []}`))
@@ -340,6 +374,7 @@ func newWorld(t *testing.T) *world {
 	wd.s.core = core.URL
 	wd.s.authz.Core = core.URL
 	wd.s.catalog.Core = core.URL
+	wd.s.pickers.Core = core.URL
 	cfg, _ := json.Marshal(map[string]any{"url": dagu.URL, "externalUrl": "https://dagu.example.com/", "tokenFile": key,
 		"labels": map[string]string{"service": "{name}", "env": "{labels.env}"}})
 	if rec := wd.call("PUT", "/_kigumi/config", string(cfg)); rec.Code != 204 {
@@ -1549,5 +1584,93 @@ func TestDaguReachableKicks(t *testing.T) {
 	wd.s.observeDagu(gone, 0, context.Canceled)
 	if kicked() || wd.s.daguDown.Load() {
 		t.Error("a caller that gave up changed what is known of Dagu")
+	}
+}
+
+// TestStartPickerFields: a picker field's values are checked with its picker
+// as the user starting the run, the parameters filled from the entity the
+// run is for, and the run is refused for a value the picker would not give
+// and when it cannot answer.
+func TestStartPickerFields(t *testing.T) {
+	const pickerDAG = `{"dag": {"paramDefs": [
+ {"name": "NAME", "type": "string", "required": true},
+ {"name": "REGION", "type": "string"},
+ {"name": "ZONE", "type": "string", "default": "eu-west-1"},
+ {"name": "REPLICAS", "type": "integer"}]}}`
+	const fields = `"fields": {"REGION": {"picker": {"source": "regions/regions", "params": {"cloud": "aws"}, "depends": ["NAME"]}, "multiple": true},
+ "ZONE": {"picker": {"name": "region"}}}, "engine":`
+	fresh := func() *world {
+		wd := newWorld(t)
+		wd.dag = pickerDAG
+		wd.entity = strings.Replace(workflowEntity, `"engine":`, fields, 1)
+		wd.regions = map[string]string{"eu-west-1": "", "us-east-1": "", "cn-north-1": "Not offered here"}
+		return wd
+	}
+	start := func(wd *world, values string) *httptest.ResponseRecorder {
+		return wd.call("POST", startPath, `{"id": "run-1", "values": `+values+`}`)
+	}
+
+	wd := fresh()
+	if rec := start(wd, `{"NAME": "abc", "REGION": " us-east-1 , eu-west-1,us-east-1"}`); rec.Code != 201 {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+	var params map[string]any
+	json.Unmarshal([]byte(wd.started[0]["params"].(string)), &params)
+	if params["REGION"] != "us-east-1,eu-west-1" || params["ZONE"] != "eu-west-1" {
+		t.Errorf("params %v", params)
+	}
+	if len(wd.lookups) != 2 {
+		t.Fatalf("lookups %d", len(wd.lookups))
+	}
+	if q := wd.lookups[0].URL.Query(); q.Get("cloud") != "aws" || q.Get("values") != "NAME=abc" || len(q["value"]) != 2 {
+		t.Errorf("REGION asked %v", q)
+	}
+	if q := wd.lookups[1].URL.Query(); q.Get("cloud") != "gcp" || q.Get("value") != "eu-west-1" {
+		t.Errorf("ZONE, the named picker, asked %v", q)
+	}
+
+	// A value the picker does not give, or would not offer here, is refused,
+	// and Dagu is not asked.
+	for values, field := range map[string]string{
+		`{"NAME": "abc", "REGION": "mars-1"}`:           "REGION",
+		`{"NAME": "abc", "REGION": "eu-west-1,mars-1"}`: "REGION",
+		`{"NAME": "abc", "REGION": "cn-north-1"}`:       "REGION",
+		`{"NAME": "abc", "ZONE": "mars-1"}`:             "ZONE",
+		`{"NAME": "abc", "REGION": 3}`:                  "REGION",
+	} {
+		wd.started = nil
+		rec := start(wd, values)
+		if rec.Code != 422 || !strings.Contains(rec.Body.String(), `"`+field+`":`) || len(wd.started) != 0 {
+			t.Errorf("%s: %d %s", values, rec.Code, rec.Body)
+		}
+	}
+	// A value with a space cannot be read back from Dagu to check a retry.
+	wd.regions["eu west"] = ""
+	wd.started = nil
+	if rec := start(wd, `{"NAME": "abc", "REGION": "eu west"}`); rec.Code != 422 || !strings.Contains(rec.Body.String(), "spaces") || len(wd.started) != 0 {
+		t.Errorf("space: %d %s", rec.Code, rec.Body)
+	}
+
+	// A picker that cannot answer, or cannot name values, refuses the run.
+	for _, ans := range []int{503, 404} {
+		wd.started, wd.pickerAns = nil, ans
+		if rec := start(wd, `{"NAME": "abc", "REGION": "eu-west-1"}`); rec.Code != 502 || len(wd.started) != 0 {
+			t.Errorf("picker %d: %d %s", ans, rec.Code, rec.Body)
+		}
+	}
+
+	// A field the DAG does not take as text, or a depends it has no param
+	// for, is the Workflow's mistake.
+	for _, bad := range []string{
+		`"NOPE": {"picker": {"name": "region"}}`,
+		`"REPLICAS": {"picker": {"name": "region"}}`,
+		`"REGION": {"picker": {"name": "region", "depends": ["GONE"]}}`,
+		`"REGION": {"picker": {"name": "region", "params": {"a": "b"}}}`,
+	} {
+		wd := fresh()
+		wd.entity = strings.Replace(workflowEntity, `"engine":`, `"fields": {`+bad+`}, "engine":`, 1)
+		if rec := start(wd, `{"NAME": "abc"}`); rec.Code != 422 || !strings.Contains(rec.Body.String(), "bad_fields") || len(wd.started) != 0 {
+			t.Errorf("%s: %d %s", bad, rec.Code, rec.Body)
+		}
 	}
 }

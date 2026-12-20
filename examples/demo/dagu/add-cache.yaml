@@ -1,0 +1,31 @@
+# Adds a cache to a service, as far as a demo can. Started from a component's
+# Workflows tab; REGION and SIZE are picked from picker-static's lists.
+description: Add a cache to a service
+shell: bash
+params:
+  - name: COMPONENT
+    type: string
+    title: Component
+    description: The component's catalog entity, a full ref once resolved.
+    required: true
+  - name: REGION
+    type: string
+    title: Regions
+    description: Where the cache runs, one or more regions comma-separated.
+    required: true
+    max_length: 200
+  - name: SIZE
+    type: string
+    title: Size
+    description: How big each cache is.
+    required: true
+    max_length: 20
+steps:
+  - name: provision
+    description: Provision the cache in each region
+    script: |
+      for r in ${REGION//,/ }; do
+        echo "cache ${SIZE} for ${COMPONENT##*/} in ${r}: ready"
+        sleep 0.3
+      done
+      exit 0

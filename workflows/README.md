@@ -206,6 +206,28 @@ A form in the entity page's dialog draws the picker as the workflow's own page
 does: the dialog's frame runs `<kigumi-picker>`, and the page makes its calls
 as the user.
 
+## Picker fields
+
+A `picker` field takes what any picker offers, such as a cloud region from [picker-static](../picker-static/README.md), instead of entities:
+
+```yaml
+spec:
+  targets:
+    - {kinds: [component]}
+  fields:
+    REGION: {picker: {name: region}, multiple: true, maxItems: 3}
+    SIZE:
+      picker:
+        source: picker-static/sizes
+        params: {lifecycle: "{spec.lifecycle}"}   # from the entity the run is for
+```
+
+- The form draws the field with the field's own picker, its parameters filled in from the entity. When the entity has nothing for one, the field takes nothing and says why.
+- The engine asks the picker about each value when the run starts, as the user, and refuses what it wouldn't offer. See the [pickers guide](../guides/pickers.md#workflow-picker-fields).
+- [Checks](#checks) report a picker that isn't there, a parameter its listing doesn't declare, a parameter the picker keeps for itself, and a template that reads the entity of a Workflow without `spec.targets`. A provider that can't be asked isn't judged.
+
+The plugin lists pickers to check them, so it declares `picker.v1` as optional. This demo's Add a cache has both kinds.
+
 ## How a run starts
 
 ```mermaid
@@ -364,6 +386,10 @@ The plugin provides [`entity-validator.v1`](../../kigumi/spec/capabilities/entit
 | Entity fields whose `where` take each other's values in a circle, or more than 20 fields | error |
 | An entity field's `where` that reads the entity of a field that is not an entity field of the Workflow, is `multiple`, or discovers (`{entities.X...}`) | error |
 | An entity field's `where` that reads the entity the run is for (`{spec.system}`, `{name}`) in a Workflow without `spec.targets`, which is never started for one, so the field takes nothing (`spec.fields.<NAME>.where`) | error |
+| A picker field the form cannot use: no `name` or `source`, a parameter that is not one or that is the caller's or the picker element's own, a template that does not parse, `entity` or its options with `picker` (one problem for each field) | error |
+| A picker field whose `source` plugin does not provide pickers, has no such picker, or does not declare a parameter given (`spec.fields.<NAME>.picker...`), or is this plugin's own entity-field picker; skipped while the provider cannot be asked | error |
+| A picker field's parameter that reads the entity the run is for in a Workflow without `spec.targets` (`spec.fields.<NAME>.picker.params`) | error |
+| A picker field's `name` that is not a named picker the plugin can use | warning |
 | A `spec.targets` entry that is not an entity selector, or that the tab can never match: a misspelt key, a `filter` that does not compile, or a kind that is not built in written without its group (`spec.targets[<i>]`), which then selects no entity | error |
 | A `spec.prefill` template that does not parse (`spec.prefill.<FIELD>`), which leaves the field empty | error |
 | A `spec.prefill` in a Workflow without `spec.targets`, which fills nothing | warning |

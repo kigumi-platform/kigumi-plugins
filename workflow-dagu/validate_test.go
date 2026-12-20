@@ -52,6 +52,8 @@ func TestValidateWorkflows(t *testing.T) {
 		"names": ours + `"labels": {"service": "{values.NOPE}"}, "fields": {"NAME": {"entity": {"kinds": ["component"]}, "where": {"names": ["{values.GONE|name}"]}}},
 			"prefill": {"LATER": "{name}"}, "steps": [{"fields": ["NAME", "MISSING"]}]`,
 		"not text":  ours + `"fields": {"REPLICAS": {"entity": {"kinds": ["component"]}}}`,
+		"picker":    ours + `"fields": {"ENV": {"picker": {"name": "region", "depends": ["GONE"]}}}`,
+		"picker ok": ours + `"fields": {"ENV": {"picker": {"source": "regions/regions", "depends": ["NAME"]}}}`,
 		"refs":      ours + `"labels": {"a": "{values.NAME}", "b": "{entities.NAME.spec.system|uppercase}", "c": "{spec.owner}", "d": "{values.NAME|name}-{values.NAME}", "e": "{values.ENV}", "f": "{entities.NAME.spec.type}", "g": "{spec.owner|before:/}"}, "fields": {"NAME": {"entity": {"kinds": ["component"]}}}`,
 		"reads":     ours + `"labels": {"a": "{entities.NAME.spec.x}", "b": "{entities.ENV.name}", "c": "{entities.GONE.name}"}, "fields": {"NAME": {"entity": {"kinds": ["component"]}}, "ENV": {"entity": {"kinds": ["environment"]}, "multiple": true}}`,
 		"labels":    ours + `"labels": {"Bad Key": "{name}"}`,
@@ -68,6 +70,7 @@ func TestValidateWorkflows(t *testing.T) {
 			"warning spec.steps[0].fields[1]: the DAG has no param MISSING, so the page does not show it",
 		},
 		"not text": {"error spec.fields.REPLICAS: the DAG's param REPLICAS is integer, not text"},
+		"picker":   {"error spec.fields.ENV.picker.depends: the DAG has no param GONE"},
 		"refs": {
 			"error spec.labels.a: {values.NAME} holds an entity ref, such as component:default/x, and Dagu labels take no ':'; take a part of it with a pipe, such as {values.NAME|name}; no run of it starts until it is fixed",
 			"error spec.labels.b: {entities.NAME.spec.system} holds an entity ref, such as system:default/x, and Dagu labels take no ':'; take a part of it with a pipe, such as {entities.NAME.spec.system|name}; no run of it starts until it is fixed",
@@ -85,7 +88,7 @@ func TestValidateWorkflows(t *testing.T) {
 		"bad dag": {"error spec.workflow: not a DAG name"},
 	}
 	got := validateCall(t, wd, "load", specs)
-	for _, name := range []string{"fine", "names", "not text", "reads", "refs", "labels", "no dag", "bad dag", "elsewhere", "unparsed"} {
+	for _, name := range []string{"fine", "names", "not text", "picker", "picker ok", "reads", "refs", "labels", "no dag", "bad dag", "elsewhere", "unparsed"} {
 		gs, ws := got[name], want[name]
 		if len(gs) != len(ws) {
 			t.Errorf("%s: %q, want %q", name, gs, ws)

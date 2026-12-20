@@ -37,11 +37,14 @@ func TestWebNamesNoEngine(t *testing.T) {
 	}
 }
 
-// An entity field is a <kigumi-picker> of the field picker; the control and
-// the options endpoint it replaced are gone.
+// An entity field is a <kigumi-picker> of the field picker, a picker field
+// one of its picker; the control and the options endpoint it replaced are
+// gone.
 func TestFormUsesPicker(t *testing.T) {
 	form := string(assets["form.js"].body)
-	for _, want := range []string{`"kigumi-picker"`, `"kigumi:pick"`, "source: f.entity.source", "workflow:", `depends: f.entity.depends?.length ? f.entity.depends.join(" ")`, `type: "hidden", name: n`} {
+	for _, want := range []string{`"kigumi-picker"`, `"kigumi:pick"`, "source: f.entity.source", "workflow:", `depends: f.entity.depends?.length ? f.entity.depends.join(" ")`, `type: "hidden", name: n`,
+		// A picker field's picker is a source child, its parameters on it.
+		`createElement("kigumi-picker-source")`, "Object.entries(p.params ?? {})", "f.picker?.unfilled", "f.picker?.depends"} {
 		if !strings.Contains(form, want) {
 			t.Errorf("form.js has no %s", want)
 		}

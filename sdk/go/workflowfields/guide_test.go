@@ -219,3 +219,56 @@ func TestGuideFilter(t *testing.T) {
 		t.Errorf("the catalog was asked %q, not the field's filter", q.Filter)
 	}
 }
+
+// The Workflow the guide shows for picker fields is a valid Workflow of the
+// catalog's contract, and its picker fields are what the guide says: a
+// named picker taking up to three, and a picker whose parameter comes from
+// the entity and that depends on the first.
+func TestGuidePickers(t *testing.T) {
+	blocks, err := guide.Read(guidePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var mine []guide.Block
+	for _, b := range guide.For(blocks, "sdk/go/workflowfields") {
+		if b.Arg == "pickers" {
+			mine = append(mine, b)
+		}
+	}
+	if len(mine) != 1 || mine[0].Lang != "yaml" {
+		t.Fatalf("%d blocks marked for picker fields, want one yaml", len(mine))
+	}
+	var doc map[string]any
+	if err := yaml.Unmarshal([]byte(mine[0].Text), &doc); err != nil {
+		t.Fatal(err)
+	}
+	set, err := catalogspec.NewKindSet()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sch, err := set.Compile()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if probs := sch.Validate(doc); len(probs) > 0 {
+		t.Errorf("not a valid Workflow: %v", probs)
+	}
+	spec := doc["spec"].(map[string]any)
+	if entities, err := Parse(spec); err != nil || len(entities) != 0 {
+		t.Fatalf("entity fields %v, err %v", entities, err)
+	}
+	fields, err := ParsePickers(spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	region, size := fields["REGION"], fields["SIZE"]
+	target := &entitytemplate.Entity{}
+	target.Spec = map[string]any{"lifecycle": "production"}
+	params, missing := size.Fill(target)
+	switch {
+	case len(fields) != 2,
+		region.Named != "region" || !region.Multiple || region.MaxItems != 3,
+		size.Source != "picker-static/sizes" || missing != "" || params.Get("lifecycle") != "production" || !reflect.DeepEqual(size.Depends, []string{"REGION"}):
+		t.Errorf("the fields are %+v", fields)
+	}
+}

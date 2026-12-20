@@ -183,8 +183,12 @@ func validateWorkflow(e *entity, check bool, params func(dag string) *dagParams)
 		return slices.DeleteFunc(slices.Clone(names), p.has)
 	}
 	fields, fieldsErr := workflowfields.Parse(e.Spec)
+	var pickerFields map[string]workflowfields.PickerField
+	if fieldsErr == nil {
+		pickerFields, fieldsErr = workflowfields.ParsePickers(e.Spec)
+	}
 	if fieldsErr == nil { // else the workflows plugin says why
-		if err := checkEntityFields(fields, p.fields); err != nil {
+		if err := checkEntityFields(fields, pickerFields, p.fields); err != nil {
 			path, msg := splitProblem(err.Error())
 			add("error", path, msg)
 		}

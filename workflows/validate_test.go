@@ -62,6 +62,10 @@ func TestValidate(t *testing.T) {
 		"unlisted": `"fields": {"A": {"entity": {"kinds": ["component"]}, "requires": "workflows.field.use"}}`,
 		"no entity": `"fields": {"A": {"entity": {"kinds": ["component"]}, "where": {"systems": ["{spec.system}"], "names": ["{name}-*", "{values.B}"]}}, "B": {"entity": {"kinds": ["component"]}}},
 			"prefill": {"A": "{name}"}`,
+		"pickers": `"fields": {"A": {"picker": {"source": "regions/regions", "params": {"cloud": "aws"}}}, "B": {"picker": {"name": "region"}},
+			"C": {"picker": {"name": "nope"}}, "D": {"picker": {"source": "regions/zones"}}, "E": {"picker": {"source": "regions/regions", "params": {"tier": "x"}}},
+			"F": {"picker": {"source": "ghost/x"}}, "G": {"picker": {"source": "workflows/field"}}, "H": {"picker": {"source": "down/x"}},
+			"I": {"picker": {"source": "regions/regions", "params": {"cloud": "{spec.cloud}"}}}, "J": {"picker": {"source": "regions/regions", "params": {"q": "x"}}}}`,
 		"catalog tells": `"targets": [{"kinds": ["component"], "owners": ["me"]}, {"kinds": ["component"], "not": [{"tiers": ["production"]}]}, {"kinds": ["component"], "problems": "none"}, {"kinds": ["component"], "filter": "tier(entity) == 'production'"}, {"kinds": ["policy"]}]`,
 	})
 	want := map[string][]string{
@@ -69,7 +73,7 @@ func TestValidate(t *testing.T) {
 			"error spec.fields.A.maxItems: 1 to 50",
 			`error spec.fields.B.entity.kinds: "Not A Kind" is not a kind`,
 			`warning spec.fields.C.requires: no plugin declares the permission no.such`,
-			"error spec.fields.D.entity: required",
+			"error spec.fields.D: entity or picker: required",
 		},
 		"circle": {"error spec.fields: where goes in a circle, A -> B -> A"},
 		"others": {"error spec.targets[1]: ", "error spec.targets[2]: ", "error spec.prefill.X: ", "error spec.prefill.Y: "},
@@ -77,6 +81,17 @@ func TestValidate(t *testing.T) {
 		"no entity": {
 			"error spec.fields.A.where: reads {name}, {spec.system} of the entity the run is for, but the Workflow has no spec.targets",
 			"warning spec.prefill: fills the form from the entity the run is for, but the Workflow has no spec.targets",
+		},
+		// The picker must be there and take the parameters; one that cannot
+		// be asked now is not judged.
+		"pickers": {
+			"warning spec.fields.C.picker.name: nope isn't a named picker of kigumi.yml",
+			"error spec.fields.D.picker.source: regions has no picker zones",
+			"error spec.fields.E.picker.params.tier: picker regions/regions takes no parameter tier",
+			"error spec.fields.F.picker.source: no plugin ghost provides pickers",
+			"error spec.fields.G.picker.source: workflows/field is the picker of entity fields",
+			"error spec.fields.I.picker.params: reads {spec.cloud} of the entity the run is for, but the Workflow has no spec.targets",
+			"error spec.fields.J.picker.params.q: q is the caller's",
 		},
 		// The catalog tells me, tiers, problems and filters: only the kind
 		// the tab never takes as written is wrong.
@@ -165,7 +180,7 @@ func TestValidateTargetsTieTab(t *testing.T) {
 		if err := json.Unmarshal([]byte(`{"spec": {"targets": [`+tt.entry+`]}}`), &e); err != nil {
 			t.Fatal(err)
 		}
-		ps := validateWorkflow(&e, func() map[string]bool { return nil })
+		ps := validateWorkflow(&e, func() map[string]bool { return nil }, nil)
 		if reported := len(ps) > 0; reported == e.appliesTo(tt.t, yes{}) {
 			t.Errorf("%s: problems %v, but the tab takes it: %v", tt.entry, ps, e.appliesTo(tt.t, yes{}))
 		}
@@ -199,7 +214,7 @@ func TestValidateFieldsTieParse(t *testing.T) {
 		if err := json.Unmarshal([]byte(`{"spec": {"targets": [{"kinds": ["component"]}], "fields": `+fields+`}}`), &e); err != nil {
 			t.Fatal(err)
 		}
-		ps := validateWorkflow(&e, func() map[string]bool { return nil })
+		ps := validateWorkflow(&e, func() map[string]bool { return nil }, nil)
 		if (len(ps) > 0) != (err != nil) {
 			t.Errorf("%s: problems %v, Parse %v", fields, ps, err)
 		}

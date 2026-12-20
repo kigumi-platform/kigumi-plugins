@@ -88,6 +88,7 @@ func Parse(spec map[string]any) (map[string]Field, error) {
 		return nil, err
 	}
 	var in map[string]struct {
+		Picker   json.RawMessage            `json:"picker"` // a picker field: ParsePickers reads it
 		Entity   *entitymatch.Match         `json:"entity"`
 		Multiple bool                       `json:"multiple"`
 		MaxItems int                        `json:"maxItems"`
@@ -115,8 +116,14 @@ func Parse(spec map[string]any) (map[string]Field, error) {
 		switch {
 		case !fieldNameRE.MatchString(name):
 			return nil, fmt.Errorf("spec.fields: %q is not a field name", name)
+		case f.Picker != nil && f.Entity != nil:
+			return nil, fmt.Errorf("%s: entity and picker together: a field takes entities or a picker's values", where)
+		case f.Picker != nil && (f.Requires != "" || f.Discover || f.Where != nil):
+			return nil, fmt.Errorf("%s: requires, discover and where are for entity fields, not picker fields", where)
+		case f.Picker != nil:
+			continue // ParsePickers reads it
 		case f.Entity == nil:
-			return nil, fmt.Errorf("%s.entity: required", where)
+			return nil, fmt.Errorf("%s: entity or picker: required", where)
 		case len(f.Entity.Kinds) == 0 || len(f.Entity.Kinds) > maxKinds:
 			return nil, fmt.Errorf("%s.entity.kinds: 1 to %d kinds", where, maxKinds)
 		case f.MaxItems < 0 || f.MaxItems > maxMaxItems:

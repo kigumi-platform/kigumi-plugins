@@ -181,3 +181,32 @@ spec:
   owner: dev
   engine: workflow-dagu
   workflow: receipts-backup
+---
+# REGION and SIZE are picker fields: the form offers picker-static's lists
+# (kigumi.yml), and workflow-dagu asks the picker about each value again
+# when the run starts, as the user, so a value that isn't on the list is
+# refused. REGION is the named picker region, which kigumi.yml points at
+# picker-static's regions; SIZE takes the sizes for the component's
+# lifecycle, filled in from the component the run is for: a production
+# service may pick medium too, and admins large.
+apiVersion: kigumi/v1
+kind: Workflow
+metadata:
+  name: add-cache
+  title: Add a cache
+  description: Provision a cache for a service, in the regions you pick
+spec:
+  type: operations
+  owner: dev
+  engine: workflow-dagu
+  workflow: add-cache
+  targets:
+    - {kinds: [component], types: [service]}
+  prefill:
+    COMPONENT: "{kind}:{namespace}/{name}"
+  fields:
+    COMPONENT: {entity: {kinds: [component], types: [service]}}
+    REGION: {picker: {name: region}, multiple: true, maxItems: 3}
+    SIZE: {picker: {source: picker-static/sizes, params: {lifecycle: "{spec.lifecycle}"}}}
+  labels:
+    component: "{values.COMPONENT|name}"

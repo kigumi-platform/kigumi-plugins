@@ -27,11 +27,11 @@ export function runLink(run, props = {}) {
 const label = (f) => f.title || f.name;
 const sentence = (s) => `${s[0].toUpperCase()}${s.slice(1)}.`;
 
-// text is how a value reads on the review page: an entity field's refs by
-// the labels of what was picked, when known.
+// text is how a value reads on the review page: an entity or picker field's
+// values by the labels of what was picked, when known.
 function text(f, v, titles) {
   if (f.type === "boolean") return v ? "Yes" : "No";
-  if (f.entity && v) {
+  if ((f.entity || f.picker) && v) {
     return String(v).split(",").map((ref) => (titles.get(ref) ? `${titles.get(ref)} (${ref})` : ref)).join(", ");
   }
   return v === undefined || v === "" ? "Not set" : String(v);
@@ -329,7 +329,8 @@ export async function startForm(o) {
   // What the entity fills in is not the user's to change.
   const locked = (f) => Object.hasOwn(prefill, f.name);
   for (const p of pages) for (const f of p.fields) if (locked(f)) values[f.name] = typed(f, prefill[f.name]);
-  // An entity field's labels, by ref, as the picker named what was picked.
+  // An entity or picker field's labels, by value, as the picker named what
+  // was picked.
   const titles = new Map();
   let errors = {};
   let notice = "";
@@ -380,11 +381,49 @@ export async function startForm(o) {
     return { box, picker };
   }
 
+  // valuePicker draws a picker field as a <kigumi-picker> with one
+  // <kigumi-picker-source>, the field's picker, whose attributes other than
+  // name and source are its parameters: on the source, not the picker, so
+  // a parameter named like one of the picker's own attributes still goes.
+  // The engine asks the picker about every value again.
+  function valuePicker(f) {
+    const p = f.picker;
+    const box = el("input", { id: `f-${f.name}`, name: f.name, type: "text", autocomplete: "off", value: values[f.name] ?? "" });
+    const source = document.createElement("kigumi-picker-source");
+    if (p.name) source.setAttribute("name", p.name);
+    else source.setAttribute("source", p.source);
+    for (const [k, v] of Object.entries(p.params ?? {})) source.setAttribute(k, v);
+    const picker = el("kigumi-picker", {}, source, box);
+    const attrs = {
+      multiple: p.multiple, max: p.multiple ? p.maxItems : null,
+      required: !!f.required, readonly: locked(f),
+      depends: p.depends?.length ? p.depends.join(" ") : null,
+    };
+    for (const [k, v] of Object.entries(attrs)) {
+      if (v !== null && v !== false) picker.setAttribute(k, v === true ? "" : String(v));
+    }
+    picker.addEventListener("kigumi:pick", (e) => titles.set(e.detail.value, e.detail.label));
+    return { box, picker };
+  }
+
   function fieldRow(f) {
     const help = f.description ? el("p", { className: "wf-help" }, f.description) : null;
     const error = errors[f.name] ? el("p", { className: "wf-error" }, sentence(errors[f.name])) : null;
     if (f.entity) {
       const { box, picker } = entityPicker(f);
+      return el("div", { className: "wf-field" }, el("label", { htmlFor: box.id }, label(f)), picker, help, error);
+    }
+    if (f.picker?.unfilled) {
+      // The entity the run is for has nothing to fill the picker's
+      // parameters with, so the field takes nothing.
+      const box = el("input", { id: `f-${f.name}`, name: f.name, type: "text", value: "", disabled: true });
+      const why = el("p", { className: "wf-help" }, o.entity
+        ? `Not available for this entity: it has no ${f.picker.unfilled}.`
+        : "Start this workflow from an entity's Workflows tab to choose this.");
+      return el("div", { className: "wf-field" }, el("label", { htmlFor: box.id }, label(f)), box, why, help, error);
+    }
+    if (f.picker) {
+      const { box, picker } = valuePicker(f);
       return el("div", { className: "wf-field" }, el("label", { htmlFor: box.id }, label(f)), picker, help, error);
     }
     const control = input(f, values[f.name]);
@@ -401,7 +440,7 @@ export async function startForm(o) {
   // first. A form shows one page at a time.
   function carried(p) {
     const here = new Set(p.fields.map((f) => f.name));
-    const names = new Set(p.fields.flatMap((f) => f.entity?.depends ?? []).filter((n) => !here.has(n)));
+    const names = new Set(p.fields.flatMap((f) => f.entity?.depends ?? f.picker?.depends ?? []).filter((n) => !here.has(n)));
     const byName = new Map(pages.flatMap((q) => q.fields).map((f) => [f.name, f]));
     return [...names].map((n) => el("input", { type: "hidden", name: n, value: values[n] ?? "", "data-label": byName.has(n) ? label(byName.get(n)) : n }));
   }

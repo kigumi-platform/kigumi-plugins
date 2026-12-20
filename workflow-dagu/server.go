@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/picker"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -275,6 +276,9 @@ type server struct {
 	authz authz.Client
 	// catalog lists entities through core; Core is set with core.
 	catalog catalog.Client
+	// pickers checks picker fields' values through core; Core is set
+	// with core.
+	pickers picker.Client
 	// watcher tells of finished runs; nil without a data directory.
 	watcher *watcher
 	// workflows are the catalog's Workflows this plugin runs, for the
@@ -318,6 +322,7 @@ func newServer(token string) *server {
 	s.health.SetStatus("DaguReachable", health.Unknown, "NotAskedYet", "Dagu has not been called yet")
 	s.authz.Token = token
 	s.catalog = catalog.Client{Token: token, HTTP: s.client}
+	s.pickers = picker.Client{Token: token, HTTP: s.client}
 	s.workflows = catalog.Cache[[]entity]{What: "workflows", TTL: workflowsTTL, Fetch: s.fetchWorkflows, Now: func() time.Time { return s.now() }}
 	s.mux = http.NewServeMux()
 	s.mux.HandleFunc("GET /_kigumi/manifest", s.handleManifest)
@@ -483,7 +488,7 @@ func (s *server) manifest() map[string]any {
 					"description": "A Workflow's schedule was paused or resumed, in kigumi or in Dagu; subject is the Workflow. Browsers ask for it again"},
 			},
 		},
-		"optional":      []string{"permission.v1", extensionCapability, "notify.v1", "entity-status.v1"},
+		"optional":      []string{"permission.v1", extensionCapability, "notify.v1", "entity-status.v1", picker.Capability},
 		"notifications": topics,
 		"configSchema": map[string]any{
 			"type":                 "object",

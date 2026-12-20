@@ -59,6 +59,7 @@ func main() {
 	docLinks(alice)
 	startRun(bob)
 	discoverField(bob)
+	pickerFields(bob, alice)
 	within(alice, bob)
 	validationRules(alice)
 	entityDefaults(alice)
@@ -2566,6 +2567,56 @@ func discoverField(u *user) {
 		!strings.Contains(string(b), "no entity "+ledger+", or you don't have permission to read it") {
 		fail(u, http.MethodPost, "restart-service", "ledger is not refused as unreadable: "+string(b))
 	}
+}
+
+// pickerFields starts Add a cache on receipts, whose REGION and SIZE are
+// picker fields of picker-static's lists: the form marks them with their
+// picker, SIZE's parameter filled in from receipts, and workflow-dagu asks
+// the picker about each value as the user, so a value off the list, one
+// that can't be picked, or one only admins see is refused for bob and the
+// last taken for alice.
+func pickerFields(bob, alice *user) {
+	const receipts = "component:default/receipts"
+	var form struct {
+		Pages []struct {
+			Fields []struct {
+				Name   string         `json:"name"`
+				Picker map[string]any `json:"picker"`
+			} `json:"fields"`
+		} `json:"pages"`
+	}
+	formPath := "/api/workflows/workflows/default/add-cache?entity=" + q(receipts)
+	if !bob.getJSON(formPath, &form) {
+		return
+	}
+	marks := map[string]string{}
+	for _, p := range form.Pages {
+		for _, f := range p.Fields {
+			if f.Picker != nil {
+				b, _ := json.Marshal(f.Picker)
+				marks[f.Name] = string(b)
+			}
+		}
+	}
+	if marks["REGION"] != `{"maxItems":3,"multiple":true,"name":"region"}` ||
+		marks["SIZE"] != `{"maxItems":1,"multiple":false,"params":{"lifecycle":"production"},"source":"picker-static/sizes"}` {
+		fail(bob, http.MethodGet, formPath, fmt.Sprintf("picker fields marked %v", marks))
+	}
+	path := "/api/workflows/workflows/default/add-cache/runs"
+	start := func(u *user, region, size string, want int) []byte {
+		return u.postJSON(path, map[string]any{"id": runID(), "entity": receipts, "values": map[string]string{"REGION": region, "SIZE": size}}, want)
+	}
+	for _, c := range []struct{ region, size, why string }{
+		{"eu-west-1,mars-1", "small", `\"mars-1\" isn't a value you can pick`},
+		{"ap-south-2", "small", "can't be picked: Full until March"},
+		{"eu-west-1", "large", `\"large\" isn't a value you can pick`},
+	} {
+		if b := start(bob, c.region, c.size, http.StatusUnprocessableEntity); b != nil && !strings.Contains(string(b), c.why) {
+			fail(bob, http.MethodPost, path, fmt.Sprintf("%s %s: refused for another reason: %s", c.region, c.size, b))
+		}
+	}
+	start(bob, "eu-west-1, europe-west1", "medium", http.StatusCreated)
+	start(alice, "ap-northeast-1", "large", http.StatusCreated)
 }
 
 // startRun starts Restart a service on receipts-dev as bob, which goes

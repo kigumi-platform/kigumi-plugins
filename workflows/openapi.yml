@@ -112,6 +112,33 @@ paths:
                                     type: array
                                     items: { type: string }
                                     description: "Only when the field's `where` takes the values of other fields: their names, as the form names its controls, for the picker's `depends` attribute. Their values go to the picker as `values`."
+                              picker:
+                                type: object
+                                description: >
+                                  A picker field (the Workflow's
+                                  `spec.fields`): its value is what the
+                                  picker gives, comma-separated when
+                                  `multiple`. The form draws it as a
+                                  `<kigumi-picker>` with a
+                                  `<kigumi-picker-source>` of `name` or of
+                                  `source` with `params` as attributes. The
+                                  engine asks the picker to name each value
+                                  again when the run starts.
+                                required: [multiple, maxItems]
+                                properties:
+                                  name: { type: string, description: "A named picker of kigumi.yml, such as `region`; else `source`." }
+                                  source: { type: string, description: "The picker as `<plugin>/<id>`, such as `picker-static/regions`." }
+                                  params:
+                                    type: object
+                                    additionalProperties: { type: string }
+                                    description: "With `source`: the picker's parameters, filled in from the entity the run is for, a list comma-separated. Left out with `unfilled`."
+                                  unfilled: { type: string, description: "The parameter template the entity the run is for has no value for, such as `{labels.team}`: the field takes nothing for this run." }
+                                  multiple: { type: boolean }
+                                  maxItems: { type: integer, description: "How many it takes: 1 unless multiple." }
+                                  depends:
+                                    type: array
+                                    items: { type: string }
+                                    description: "The other fields whose values go to the picker as `values`, for the picker's `depends` attribute."
                   canStart: { type: boolean }
                   prefill:
                     type: object

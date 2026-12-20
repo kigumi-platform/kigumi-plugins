@@ -64,6 +64,17 @@ spec:
 
 Label values are [templates](../guides/expressions.md#templates) of the Workflow entity's fields, and here may also name `{values.<field>}`, what the form gave a field, and `{entities.<field>.<path>}`, a field of the entity an entity field holds, read when the run starts as the user starting it sees it (`system: "{entities.SERVICE.spec.system|name}"`). Dagu lowercases label values, so the plugin does too. A label whose value is missing is left out. Dagu label values take no `:`, so a field that holds an entity ref (`spec.owner`, an entity field's `{values.X}`, `{entities.X.spec.system}`, as the kinds' schemas say) needs a pipe that takes a part of it, such as `|name`; a Workflow label without one is an error (see Validation), and a configured label (`labels`, `entityLabels`, `kindLabels`) without one is refused at start.
 
+## Picker fields
+
+A Workflow's [picker fields](../workflows/README.md#picker-fields) take what a picker offers. Before a run starts, and before a retry or rerun, the plugin asks the field's picker to name each value (`picker.v1` lookup), as the user:
+
+- A value the picker answers missing, or can't be picked, refuses the run with the field's problem.
+- A picker that can't answer, or that can't name values (no lookup), refuses it too (`502`): a value is never sent to Dagu unchecked.
+- A value with a space is refused: Dagu gives params back unquoted, so a retry couldn't read it again.
+- The DAG's param must be text, and each field in `depends` must be a DAG param.
+
+The plugin declares `picker.v1` as optional for these calls.
+
 ## Run params
 
 A DAG can be told about its run by declaring params with these names. The plugin fills them when it starts the run, whatever the form sent, and leaves them out of the form:

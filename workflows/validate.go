@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"maps"
 	"net/http"
 	"slices"
 	"strconv"
@@ -11,6 +13,7 @@ import (
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/entitymatch"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/entitytemplate"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/picker"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/workflowfields"
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/timezone"
@@ -54,6 +57,7 @@ func (s *server) handleValidate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var declared map[string]bool // read when a field says requires; nil when unknown
+	pk := s.pickerCheck(r.Context())
 	items := []map[string]any{}
 	for i := range in.Entities {
 		e := &in.Entities[i]
@@ -62,7 +66,7 @@ func (s *server) handleValidate(w http.ResponseWriter, r *http.Request) {
 				declared = s.declaredPermissions(r)
 			}
 			return declared
-		})
+		}, pk)
 		ps = append(ps, validateSuspend(&e.entity, s.now())...)
 		if len(ps) == 0 {
 			continue
@@ -110,7 +114,7 @@ func (s *server) declaredPermissions(r *http.Request) map[string]bool {
 // cannot be read, a prefill template that does not parse and, as warnings,
 // a prefill of a Workflow for no entity and a requires no plugin declares
 // (declared is asked only when there is one).
-func validateWorkflow(e *entity, declared func() map[string]bool) []validationProblem {
+func validateWorkflow(e *entity, declared func() map[string]bool, pk *pickerCheck) []validationProblem {
 	var out []validationProblem
 	add := func(sev, field, msg string) {
 		if len(msg) > maxMessage {
@@ -131,11 +135,22 @@ func validateWorkflow(e *entity, declared func() map[string]bool) []validationPr
 		slices.Sort(names)
 		failed := false
 		for _, name := range names {
-			parsed, err := workflowfields.Parse(map[string]any{"fields": map[string]any{name: fields[name]}})
+			one := map[string]any{"fields": map[string]any{name: fields[name]}}
+			parsed, err := workflowfields.Parse(one)
+			var pickers map[string]workflowfields.PickerField
+			if err == nil {
+				pickers, err = workflowfields.ParsePickers(one)
+			}
 			if err != nil {
 				failed = true
 				path, msg := splitProblem(err.Error())
 				add("error", path, msg)
+				continue
+			}
+			if pf, ok := pickers[name]; ok {
+				for _, p := range pk.problems(pf, hasTargets(e)) {
+					add(p.Severity, p.Field, p.Message)
+				}
 				continue
 			}
 			if reads := parsed[name].TargetFields(); len(reads) > 0 && !hasTargets(e) {
@@ -184,6 +199,104 @@ func validateWorkflow(e *entity, declared func() map[string]bool) []validationPr
 		}
 		if len(templates) > 0 && !hasTargets(e) {
 			add("warning", "spec.prefill", "fills the form from the entity the run is for, but the Workflow has no spec.targets, so it is started for no entity and fills nothing")
+		}
+	}
+	return out
+}
+
+// pickerCheck checks a picker field's picker against what core and the
+// providers answer, asked as this plugin, once per validation: a picker
+// that is not there, or a parameter its listing does not declare. What
+// cannot be asked now is not judged.
+type pickerCheck struct {
+	self    string // this plugin, whose own picker is for entity fields
+	named   func() map[string]picker.Named
+	listing func(plugin string) (*picker.Listing, bool) // nil, true: no such provider
+}
+
+func (s *server) pickerCheck(ctx context.Context) *pickerCheck {
+	c := &picker.Client{Core: s.core, Token: s.coreToken}
+	var named map[string]picker.Named
+	askedNamed := false
+	listings := map[string]*picker.Listing{}
+	gone := map[string]bool{}
+	return &pickerCheck{
+		self: s.name,
+		named: func() map[string]picker.Named {
+			if !askedNamed && s.core != "" {
+				askedNamed = true
+				ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+				defer cancel()
+				named, _ = c.Named(ctx, "")
+			}
+			return named
+		},
+		listing: func(plugin string) (*picker.Listing, bool) {
+			if l, ok := listings[plugin]; ok || gone[plugin] || s.core == "" {
+				return l, gone[plugin]
+			}
+			ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+			defer cancel()
+			l, err := c.Listing(ctx, "", plugin)
+			switch {
+			case errors.Is(err, picker.ErrNotFound):
+				gone[plugin] = true
+			case err == nil:
+				listings[plugin] = &l
+			}
+			return listings[plugin], gone[plugin]
+		},
+	}
+}
+
+// problems are what is wrong with f's picker. forEntity says the Workflow
+// has targets, so its runs are for an entity to fill parameters from.
+func (pk *pickerCheck) problems(f workflowfields.PickerField, forEntity bool) []validationProblem {
+	var out []validationProblem
+	add := func(sev, field, msg string) {
+		out = append(out, validationProblem{Severity: sev, Field: field, Message: msg})
+	}
+	at := "spec.fields." + f.Name + ".picker"
+	if f.Named != "" {
+		if pk == nil {
+			return nil
+		}
+		if named := pk.named(); named != nil {
+			if _, ok := named[f.Named]; !ok {
+				add("warning", at+".name", f.Named+" isn't a named picker of kigumi.yml that the workflows plugin can use, so the field offers nothing")
+			}
+		}
+		return out
+	}
+	if !forEntity {
+		if _, missing := f.Fill(nil); missing != "" {
+			add("error", at+".params", "reads "+missing+" of the entity the run is for, but the Workflow has no spec.targets, so a run is for no entity and the field takes nothing")
+		}
+	}
+	plugin, id, _ := strings.Cut(f.Source, "/")
+	if pk == nil {
+		return out
+	}
+	if plugin == pk.self {
+		add("error", at+".source", f.Source+" is the picker of entity fields: write the field as an entity field instead")
+		return out
+	}
+	l, gone := pk.listing(plugin)
+	switch {
+	case gone:
+		add("error", at+".source", "no plugin "+plugin+" provides pickers (picker.v1) that the workflows plugin can use, so the field offers nothing")
+		return out
+	case l == nil:
+		return out
+	}
+	i := slices.IndexFunc(l.Items, func(p picker.Picker) bool { return p.ID == id })
+	if i < 0 {
+		add("error", at+".source", plugin+" has no picker "+id+", so the field offers nothing")
+		return out
+	}
+	for _, k := range slices.Sorted(maps.Keys(f.Params)) {
+		if !slices.ContainsFunc(l.Items[i].Params, func(p picker.Param) bool { return p.Name == k }) {
+			add("error", at+".params."+k, "picker "+f.Source+" takes no parameter "+k)
 		}
 	}
 	return out

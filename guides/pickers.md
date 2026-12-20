@@ -9,6 +9,7 @@ A picker is only for the user's convenience. Whoever receives the chosen value c
 | Where | Picker | Who answers |
 |---|---|---|
 | a Workflow's entity fields, on its form (workflows) | `source="workflows/field"`, with the Workflow and the field | workflows, which asks the catalog with the field's [selector](#the-entity-selector) |
+| a Workflow's picker fields, on its form (workflows) | the field's own: `name` or `source`, with its `params` | whoever provides it, such as [picker-static](../picker-static/README.md) |
 | the sessions page, to find a user (ui-shell) | `name="user"` | the catalog's `entity` picker |
 | the tokens page, to filter by user or service account (auth-token) | `name="user"`, `name="serviceaccount"` | the catalog's `entity` picker |
 | silences, to choose a group, one of your groups or a person (notifications) | `name="group"`, `source="catalog/entity"` with `relation="hasMember:me"`, `name="user"` | the catalog's `entity` picker |
@@ -187,6 +188,41 @@ spec:
 ### Mistakes show on the Workflow
 
 A Workflow whose `spec.fields`, `spec.targets` or `spec.prefill` the form cannot use is still loaded; the workflows plugin answers [`entity-validator.v1`](../workflows/README.md#checks) for it, so each mistake shows with the Workflow in the catalog, at its field, such as `spec.fields.TEAM.where.owners`, and fails `kigumi catalog validate --server` before the change merges. A `requires` that names no declared permission is a warning, since the field then offers every entity as disabled. A `where` that reads the entity the run is for in a Workflow without `spec.targets` is an error, as the field then takes nothing. The catalog itself warns of a kind a selector names that it does not load, and the engine of a `{values.X}` naming a field its form does not have (workflow-dagu: a DAG param), so every name a selector or template holds is checked before it merges.
+
+## Workflow picker fields
+
+A `picker` field takes the values of any picker, instead of entities: cloud regions, machine sizes, repositories. Name a [named picker](#named-pickers), or a picker by `source` with its parameters. A parameter is a template of the entity the run is for, so the field can offer what fits it.
+
+<!-- test: sdk/go/workflowfields pickers -->
+```yaml
+apiVersion: kigumi/v1
+kind: Workflow
+metadata:
+  name: add-cache
+spec:
+  owner: platform
+  engine: workflow-dagu
+  workflow: add-cache
+  targets:
+    - {kinds: [component]}
+  fields:
+    REGION:                          # kigumi.yml's region, up to 3
+      picker: {name: region}
+      multiple: true
+      maxItems: 3
+    SIZE:                            # the sizes for the component's lifecycle
+      picker:
+        source: picker-static/sizes
+        params: {lifecycle: "{spec.lifecycle}"}
+        depends: [REGION]            # REGION's value goes to the picker too
+```
+
+- The form draws the field as `<kigumi-picker>` with a `<kigumi-picker-source>` of its picker, the parameters filled in from the entity. `depends` sends the named fields' values as `values`, as for [fields that depend on others](#fields-that-depend-on-others).
+- When the run starts, and when it's retried or run again, the engine asks the picker to name each value (`lookup`), as the user. A value it answers missing or disabled refuses the run. So does a picker that can't answer, or has no `lookup`: a value is never taken unchecked.
+- When the entity has nothing for a parameter's template, or the run is for no entity, the field takes nothing, and the form says why.
+- A named picker takes its parameters from kigumi.yml, never from the Workflow. A parameter can't be `q`, `limit`, `cursor`, `value` or `values` (the caller's), or an attribute of `<kigumi-picker-source>` such as `label`, `data-*` or `aria-*`.
+- `entity`, `requires`, `discover` and `where` are for entity fields only. The engine's param must be text.
+- The workflows plugin checks the Workflow: a picker that isn't there, or a parameter its listing doesn't declare, shows as a problem at the field.
 
 ## Only what the user may use
 
@@ -657,6 +693,7 @@ An extension of the catalog's entity pages runs in a sandboxed frame, with no or
 
 - The catalog applies a selector as the user it asks for: it reads only what they may read, and `me` and `my-groups` are theirs. A provider enforces its own access the same way, whatever the picker was asked.
 - `lookup` answers `missing` alike for a value that does not exist and one the user may not see, so it never tells a user that something they cannot see exists.
+- A Workflow's picker field is checked the same way: the engine asks the field's picker to name each value as the user (`workflowfields.ResolvePickers`), when the run starts and when it's retried or run again. Missing, disabled or no answer refuses the run.
 - A picker only suggests. Whoever takes the value checks it again as the user: an engine resolves a Workflow's entity fields when the run starts (`workflowfields.Resolve`, and `Find` for one value), asking the catalog about each with the field's selector narrowed to that entity, so a value is taken exactly when the picker offered it, and one the user may not read or the selector does not select refuses the run.
 - `requires` is checked twice, with one question: the picker marks a row it lists `disabled` for the user (`Field.Check` of `sdk/go/workflowfields` builds the question for the workflows picker and the engine alike), and the engine asks again for each value as the user, before the run starts and when it is retried or run again, which is the check that holds. Neither says why a value was denied.
 - `discover="true"` offers an entity the user may only find exactly as the catalog's list finds and shows it, never more. The server that takes such a ref checks it as it checks any other; a field with `requires`, which needs the entity in full, never offers it, and a Workflow's field only when its author says `discover`.

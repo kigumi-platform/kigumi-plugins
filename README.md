@@ -67,6 +67,7 @@ TechDocs sites with `mkdocs.yml` work as they are.
 |---|---|
 | [permission-rbac](permission-rbac/README.md) | Roles, bindings and allow/deny policies with conditions. Default deny |
 | [ui-shell](ui-shell/README.md) | Shared look and navigation, your branding, home page and sign-in page |
+| [picker-static](picker-static/README.md) | Pickers of fixed lists from its configuration, such as cloud regions or machine sizes, for pages and Workflow fields, optionally limited to groups |
 | [catalog-validation](catalog-validation/README.md) | Rules as code: ValidationRule entities, CEL checks every entity they match must pass, shown as problems and failing `kigumi catalog validate` in review |
 | [catalog-defaults](catalog-defaults/README.md) | Defaults as code: DefaultRule entities fill in the fields an entity left out, such as an `env` label from its namespace, the same for every source |
 | [notifications](notifications/README.md) | Notifications hub: plugins notify people and teams, teams route theirs as code, and each person's inbox keeps what they were sent |

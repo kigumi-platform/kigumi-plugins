@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -250,10 +251,14 @@ func (s *server) recheckFields(ctx context.Context, c *config, identity string, 
 		return nil, err
 	}
 	fields, err := workflowfields.Parse(e.Spec)
+	var pickerFields map[string]workflowfields.PickerField
+	if err == nil {
+		pickerFields, err = workflowfields.ParsePickers(e.Spec)
+	}
 	if err != nil {
 		return nil, &errFields{http.StatusConflict, "workflow:" + wf + ": " + err.Error()}
 	}
-	if len(fields) == 0 {
+	if len(fields) == 0 && len(pickerFields) == 0 {
 		return &workflowfields.Resolved{}, nil
 	}
 	var raw struct {
@@ -275,8 +280,15 @@ func (s *server) recheckFields(ctx context.Context, c *config, identity string, 
 		values[name] = v
 		return nil
 	}
+	need := map[string][]string{}
 	for name, f := range fields {
-		for _, n := range append([]string{name}, f.DependsOn()...) {
+		need[name] = f.DependsOn()
+	}
+	for name, f := range pickerFields {
+		need[name] = f.Depends
+	}
+	for name, deps := range need {
+		for _, n := range append([]string{name}, deps...) {
 			if _, done := values[n]; done {
 				continue
 			}
@@ -289,6 +301,12 @@ func (s *server) recheckFields(ctx context.Context, c *config, identity string, 
 	if err != nil {
 		return nil, err
 	}
+	// A picker field's values, checked again with its picker as the user.
+	_, pickerProblems, err := s.checkPickers(ctx, pickerFields, values, identity, target)
+	if err != nil {
+		return nil, err
+	}
+	maps.Copy(problems, pickerProblems)
 	if len(problems) > 0 {
 		names := make([]string, 0, len(problems))
 		for n := range problems {

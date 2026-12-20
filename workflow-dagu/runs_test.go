@@ -1268,6 +1268,61 @@ func TestRunActionFields(t *testing.T) {
 	}
 }
 
+// TestRunActionPickerFields: a retry or rerun checks a picker field's values
+// again with its picker as the user, the parameters filled from the entity
+// acted on, before Dagu acts.
+func TestRunActionPickerFields(t *testing.T) {
+	rw := newRunWorld(t)
+	rw.catalog["workflow/default/place"] = `{"kind": "Workflow", "metadata": {"name": "place", "namespace": "default"},
+		"spec": {"fields": {"REGION": {"picker": {"source": "regions/regions", "params": {"service": "{name}"}, "depends": ["TIER"]}, "multiple": true}}}}`
+	rw.regions = map[string]string{"eu-west-1": "", "us-east-1": ""}
+	f1 := func() *fakeRun {
+		return &rw.d.runs[slices.IndexFunc(rw.d.runs, func(r fakeRun) bool { return r.id == "f1" })]
+	}
+	params := func(p string) {
+		f1().labels = append(slices.Clone(receiptsLabels[:3]), "kigumi-workflow=default/place")
+		rw.d.reads["deploy-receipts/f1"] = `{"dagRunDetails": {"name": "deploy-receipts", "dagRunId": "f1", "params": "` + p + `"}}`
+	}
+	act := func(action string) (int, string) {
+		rw.checks, rw.d.acted, rw.lookups = nil, nil, nil
+		return rw.act("deploy-receipts~f1", actionBody(action))
+	}
+
+	params("TIER=gold REGION=eu-west-1,us-east-1")
+	for _, action := range []string{"rerun", "retry"} {
+		if code, body := act(action); code != 200 {
+			t.Fatalf("%s: %d %s", action, code, body)
+		}
+		if len(rw.lookups) != 1 {
+			t.Fatalf("%s: lookups %d", action, len(rw.lookups))
+		}
+		if q := rw.lookups[0].URL.Query(); q.Get("service") != "receipts" || q.Get("values") != "TIER=gold" || len(q["value"]) != 2 {
+			t.Errorf("%s: asked %v", action, q)
+		}
+	}
+	// A value the picker no longer gives, or a picker that cannot answer,
+	// refuses the retry and rerun before Dagu acts.
+	params("TIER=gold REGION=eu-west-1,mars-1")
+	for _, action := range []string{"rerun", "retry"} {
+		if code, body := act(action); code != 409 || !strings.Contains(body, "mars-1") || len(rw.d.acted) != 0 {
+			t.Errorf("%s: %d %s", action, code, body)
+		}
+	}
+	params("TIER=gold REGION=eu-west-1")
+	rw.pickerAns = 503
+	for _, action := range []string{"rerun", "retry"} {
+		if code, body := act(action); code != 502 || len(rw.d.acted) != 0 {
+			t.Errorf("%s, picker down: %d %s", action, code, body)
+		}
+	}
+	// What the run gave a field must be readable back.
+	rw.pickerAns = 0
+	params("TIER=gold")
+	if code, body := act("retry"); code != 409 || !strings.Contains(body, "fields_unresolved") {
+		t.Errorf("no REGION: %d %s", code, body)
+	}
+}
+
 // TestRunActionFieldRequires: a retry or rerun checks a field's requires again
 // as the user, so a value they may no longer use refuses it, and so does a
 // permission check that cannot be answered; before Dagu acts.
