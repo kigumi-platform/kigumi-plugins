@@ -6,6 +6,7 @@
 <h1{{if $.Face}} class="person"{{end}}>{{with $.Face}}{{template "avatar" .}}{{end}}<span>{{template "label" .}}{{template "aka" .}}</span></h1>
 {{with $.Star}}<button type="button" class="secondary entity-star" data-k-star="{{.API}}" aria-pressed="{{.Starred}}" title="{{if .Starred}}Starred: click to unstar{{else}}Star: list it first in pickers and under Starred{{end}}"><svg aria-hidden="true"><use href="/_kigumi/ui/icons.svg#i-star"/></svg><span>{{if .Starred}}Starred{{else}}Star{{end}}</span></button>
 <script type="module" src="{{$.Prefix}}/assets/star.js"></script>
+{{end}}{{if $.Mine}}<a class="entity-settings" data-k-settings hidden><svg aria-hidden="true"><use href="/_kigumi/ui/icons.svg#i-settings"/></svg><span>Settings</span></a>
 {{end}}<details class="k-menu">
 <summary aria-label="More actions" title="More actions"><svg aria-hidden="true"><use href="/_kigumi/ui/icons.svg#i-more"/></svg></summary>
 <div>

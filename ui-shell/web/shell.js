@@ -3,7 +3,7 @@ import "./picker.js";
 import { highlightAll } from "./highlight.js";
 import { Badges, ref as badgeRef } from "./badges.js";
 import { elsewhere, fresh, summary, where } from "./popups.js";
-import { browser as browserZone, chosen as chosenZone, formatter, isZone, remember as rememberZone, timeZone, zoneName } from "./time.js";
+import { formatter, remember as rememberZone, timeZone } from "./time.js";
 
 const CONFIG = {};
 const ICONS = "/_kigumi/ui/icons.svg";
@@ -23,6 +23,8 @@ const FAVICON = CONFIG.favicon;
 // Plugins' top bar items to show, as "plugin/id", in order; unset means all.
 const HEADER = Array.isArray(CONFIG.header) ? CONFIG.header : null;
 const THEME_KEY = "kigumi.theme";
+// The user whose theme this browser last saved with core, or took from it.
+const THEME_SAVED_KEY = "kigumi.theme-saved";
 const NAV_KEY = "kigumi.nav";
 const CACHE_KEY = "kigumi.shell.v1";
 const THEMES = ["system", "light", "dark"];
@@ -75,6 +77,31 @@ function saveTheme(theme) {
 // Kept in memory too, so the choice holds for this page when storage is blocked.
 let currentTheme = readTheme();
 applyTheme(currentTheme);
+
+// setTheme applies a theme here and keeps it in this browser.
+function setTheme(theme) {
+  currentTheme = THEMES.includes(theme) ? theme : "system";
+  saveTheme(currentTheme);
+  applyTheme(currentTheme);
+}
+
+// Whether this browser's theme is sub's from core: once it is, core's
+// choice wins over the one kept here.
+function themeSaved(sub) {
+  try {
+    return localStorage.getItem(THEME_SAVED_KEY) === sub;
+  } catch {
+    return false;
+  }
+}
+
+function markThemeSaved(sub) {
+  try {
+    localStorage.setItem(THEME_SAVED_KEY, sub);
+  } catch {
+    // Storage blocked: core's choice applies at each page load instead.
+  }
+}
 
 // The OS preference, used while the theme is "system".
 const darkQuery = (() => {
@@ -274,6 +301,38 @@ async function fetchJSON(url) {
   return res.json();
 }
 
+// rowIcon draws a menu row's icon, or a blank of its size, so the labels
+// line up.
+const rowIcon = (name) => ICON_NAMES.has(name) ? spriteIcon(name) : GLYPHS[name] ? glyph(name) : h("span", { class: "noicon" });
+
+// settingsItems are the sections of a signed-in person's Settings: the
+// shell's General page, the plugins' account links (/_kigumi/me menu) and
+// their signed-in devices. None without a Settings page.
+function settingsItems(me) {
+  const u = me?.user && typeof me.user === "object" ? me.user : null;
+  if (!u || u.guest || !isPath(me.settings)) return [];
+  const menu = Array.isArray(me.menu) ? me.menu.filter((m) => m && m.section === "account" && isPath(m.href) && typeof m.label === "string") : [];
+  return [{ label: "General", href: me.settings, icon: "settings" },
+    ...menu.map((m) => ({ label: m.label, href: m.href, icon: ICON_NAMES.has(m.icon) ? m.icon : "" })),
+    ...(isPath(me.sessions) ? [{ label: "Signed-in devices", href: me.sessions, icon: "shield" }] : [])];
+}
+
+// settingsSection is the section of Settings pathname is in, or null: the
+// one whose path it is at or below, unless an administration or help link
+// of the user menu is closer, as /tokens/all is under API tokens.
+function settingsSection(me, pathname) {
+  const items = settingsItems(me);
+  const others = Array.isArray(me?.menu) ? me.menu.filter((m) => m && m.section !== "account" && isPath(m.href)) : [];
+  const here = pathname.replace(/\/+$/, "");
+  let best = null;
+  let bestLen = -1;
+  for (const [href, item] of [...items.map((i) => [i.href, i]), ...others.map((m) => [m.href, null])]) {
+    const p = href.replace(/\/+$/, "");
+    if ((here === p || here.startsWith(p + "/")) && p.length > bestLen) [best, bestLen] = [item, p.length];
+  }
+  return best;
+}
+
 // The nav item whose path (trailing "/" trimmed) is the longest prefix of
 // pathname at a segment boundary.
 function currentItem(items, pathname) {
@@ -370,7 +429,6 @@ span.avatar { box-sizing: border-box; padding-top: .1rem; }
 .pop .acts:not(:has(> :not([hidden]))) { display: none; }
 .pop .acts .ic { display: flex; align-items: center; gap: 0.55rem; }
 .pop .acts .ic > svg, .pop .acts .ic > .noicon { width: 1rem; height: 1rem; flex: none; color: var(--k-muted); }
-.pop .acts .ic > .tz { margin-left: auto; font-size: 0.8rem; }
 .pop .sect { padding: 0.35rem 0.65rem 0.15rem; font-size: 0.72rem; font-weight: 600; letter-spacing: 0.04em;
   text-transform: uppercase; color: var(--k-muted); }
 .hitems { display: flex; align-items: center; gap: 0.35rem; }
@@ -487,6 +545,19 @@ main:focus-visible { outline: none; }
 .toast.popup .x svg { width: 0.9rem; height: 0.9rem; }
 @keyframes rise { from { opacity: 0; transform: translateY(6px); } }
 
+/* A Settings section: its sections down the side, the page beside them. */
+main.settings { display: grid; grid-template-columns: 14rem minmax(0, 1fr); column-gap: 2.5rem; align-items: start; }
+main.settings > .banner { grid-column: 1 / -1; }
+main.settings > slot { display: block; min-width: 0; }
+.snav { position: sticky; top: calc(var(--bar) + 2rem); display: grid; gap: 0.1rem; font-size: 0.875rem; }
+.snav[hidden] { display: none; }
+.snav .stitle { margin: 0 0 0.5rem; padding: 0 0.6rem; font-size: 0.75rem; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--k-muted); }
+.snav a { display: flex; align-items: center; gap: 0.55rem; padding: 0.4rem 0.6rem; border-radius: max(0px, var(--k-radius, 8px) - 2px);
+  color: var(--k-muted); text-decoration: none; }
+.snav a:hover { color: var(--k-fg); background: var(--k-soft); }
+.snav a[aria-current="page"] { color: var(--k-fg); background: var(--k-soft); font-weight: 500; }
+.snav a[aria-current="page"] .icon { color: var(--k-primary); }
+.snav a > svg, .snav a > .noicon { width: 1rem; height: 1rem; flex: none; }
 :host([bare]) main { display: grid; place-items: center; min-height: calc(100dvh - var(--bar)); max-width: none; padding: 2rem 1rem; }
 .card { width: min(100%, 26rem); padding: 2rem; background: var(--k-surface, var(--k-bg)); border: 1px solid var(--k-line);
   border-radius: calc(var(--k-radius) + 4px); box-shadow: 0 1px 2px rgb(0 0 0 / 0.04), 0 16px 40px -20px rgb(0 0 0 / 0.18); }
@@ -501,6 +572,11 @@ main:focus-visible { outline: none; }
   .open nav { transform: none; visibility: visible; transition: transform 0.2s ease; box-shadow: 0 0 40px rgb(0 0 0 / 0.25); }
   .open .scrim { display: block; position: fixed; inset: var(--bar) 0 0; z-index: 34; background: rgb(0 0 0 / 0.35); }
   main { padding: 1.25rem 1rem 3rem; }
+  main.settings { display: block; }
+  .snav { position: static; display: flex; gap: 0.25rem; margin: 0 -1rem 1.25rem; padding: 0 1rem 0.5rem; overflow-x: auto;
+    scrollbar-width: none; border-bottom: 1px solid var(--k-line); }
+  .snav .stitle { display: none; }
+  .snav a { white-space: nowrap; }
   .ubtn .name, .ubtn > .icon { display: none; }
   .inbox { position: fixed; left: 0.75rem; right: 0.75rem; top: calc(var(--bar) + 0.4rem); width: auto; }
   .logo { max-width: 7rem; }
@@ -994,6 +1070,7 @@ class KigumiShell extends HTMLElement {
   #started = false;
   #shown = { me: null, nav: null }; // JSON of the me/nav data the chrome currently shows
   #sub = null; // the user's ref, which their global badges' events are about
+  #prefsKept = false; // core keeps this user's preferences (the fresh me had them)
   #onKey = (e) => this.#key(e);
   #onClick = (e) => { this.#outside(e); this.#pageClick(e); };
   #onChange = (e) => this.#pageChange(e);
@@ -1023,10 +1100,42 @@ class KigumiShell extends HTMLElement {
    * that stops it; live says whether they arrive now. */
   get events() { return liveEvents; }
   set theme(value) {
-    currentTheme = THEMES.includes(value) ? value : "system";
-    saveTheme(currentTheme);
-    applyTheme(currentTheme);
+    setTheme(value);
     this.#syncTheme();
+    if (this.#prefsKept) this.#saveTheme();
+  }
+
+  /** Saves the signed-in person's preferences with core, the fields given
+   * changed and the rest as they are now ("" clears one): {timezone,
+   * theme}. Resolves to the preferences saved, applies the theme, and
+   * reloads the page when the time zone changed. Rejects with the reason
+   * when they can't be saved, such as when core keeps no sessions. */
+  async savePreferences(change) {
+    const me = await fetchJSON("/_kigumi/me"); // now, not as this page found it
+    const sub = subOf(me);
+    if (!sub || !me.preferences || typeof me.preferences !== "object") throw new Error("preferences aren't kept for you here");
+    const body = {};
+    for (const [k, v] of Object.entries({ ...me.preferences, ...change })) if (typeof v === "string" && v) body[k] = v;
+    const res = await fetch("/_kigumi/me/preferences", { method: "PUT", credentials: "same-origin",
+      headers: { "Content-Type": "application/json", Accept: "application/json" }, body: JSON.stringify(body) });
+    const answer = await res.json().catch(() => null);
+    if (!res.ok) throw new Error(answer?.error?.message || `status ${res.status}`);
+    const saved = answer?.preferences ?? body;
+    clearCache();
+    markThemeSaved(sub);
+    if ((saved.theme || "system") !== currentTheme) {
+      setTheme(saved.theme || "system");
+      this.#syncTheme();
+    }
+    if (rememberZone(saved.timezone ?? "")) location.reload();
+    return saved;
+  }
+
+  // Saves the theme chosen here with core, so the person's other browsers
+  // follow; it applies here whatever happens.
+  #saveTheme() {
+    this.savePreferences({ theme: currentTheme === "system" ? "" : currentTheme }).catch((e) =>
+      this.notify(`Couldn't save your theme: ${e.message}. It applies in this browser only.`, "warning"));
   }
 
   connectedCallback() {
@@ -1199,7 +1308,8 @@ class KigumiShell extends HTMLElement {
       r.ver = h("p", { class: "ver", hidden: true });
       r.nav.addEventListener("click", (e) => { if (e.target.closest("a")) this.#drawer(false); });
       r.banner = h("div", { class: "banner", role: "alert", hidden: true });
-      r.main.append(r.banner, h("slot"));
+      r.snav = h("div", { class: "snav", role: "navigation", "aria-label": "Settings", hidden: true });
+      r.main.append(r.banner, r.snav, h("slot"));
       r.frame = h("div", { class: "frame" }, r.nav, h("div", { class: "scrim", onclick: () => this.#drawer(false) }), r.main);
       shadow.append(skip, h("header", { part: "header" }, r.menu, r.rail, brand, r.theme, r.head, r.user), r.frame, r.toasts);
       this.#syncRail();
@@ -1215,6 +1325,7 @@ class KigumiShell extends HTMLElement {
     if (meJSON !== this.#shown.me) {
       this.#shown.me = meJSON;
       this.#renderUser(me);
+      this.#renderSettings(me);
       this.#renderHeader(me);
       this.#renderVersion(me);
     }
@@ -1226,6 +1337,24 @@ class KigumiShell extends HTMLElement {
       navBadges.show(this.#root.nav, this.#sub); // another user's badges
     }
     this.#shown.badgesFor = meJSON;
+  }
+
+  // Follows what the person chose elsewhere: their theme, and their zone,
+  // which pages made their formatters with, so they start again.
+  #takePreferences(info) {
+    const prefs = info?.preferences;
+    const sub = subOf(info);
+    this.#prefsKept = Boolean(sub && prefs && typeof prefs === "object");
+    if (!this.#prefsKept) return;
+    const theme = prefs.theme === "light" || prefs.theme === "dark" ? prefs.theme : "system";
+    if (theme === currentTheme) markThemeSaved(sub);
+    else if (theme === "system" && !themeSaved(sub)) this.#saveTheme(); // carries this browser's older choice over
+    else {
+      setTheme(theme);
+      markThemeSaved(sub);
+      this.#syncTheme();
+    }
+    if (rememberZone(prefs.timezone ?? "")) location.reload();
   }
 
   // Applies the fresh answers. The banner shows only when there is no usable
@@ -1256,7 +1385,7 @@ class KigumiShell extends HTMLElement {
     this.#speculate(meData);
     // The zone the person chose may have changed elsewhere: pages made
     // their formatters with the old one, so they start again.
-    if (info && rememberZone(info.preferences?.timezone ?? "")) location.reload();
+    this.#takePreferences(info);
   }
 
   // Hover prefetch for same-site page links (Speculation Rules, "moderate":
@@ -1291,7 +1420,9 @@ class KigumiShell extends HTMLElement {
   }
 
   #renderNav(items) {
-    const current = currentItem(items, location.pathname);
+    // A Settings section belongs to no sidebar item, even one whose path it
+    // is below, such as the shell's own Home.
+    const current = this.#root.main.classList.contains("settings") ? null : currentItem(items, location.pathname);
     this.#root.nav.replaceChildren(...items.map((item) =>
       h("a", { href: item.path, "aria-current": item === current ? "page" : null, "data-badge": badgeRef(item.badge) },
         navIcon(item), h("span", { class: "label" }, String(item.label ?? item.path)))), this.#root.ver);
@@ -1334,6 +1465,28 @@ class KigumiShell extends HTMLElement {
     }
   }
 
+  // On a page that is a section of the person's Settings, draws the
+  // sections beside it, the current one marked.
+  #renderSettings(me) {
+    const { main, snav } = this.#root;
+    if (!snav) return;
+    const items = settingsItems(me);
+    // An administrator's page (admin attribute) is never one, wherever it is.
+    const current = this.hasAttribute("admin") ? null : settingsSection(me, location.pathname);
+    // A page's own link to Settings, such as on the person's profile.
+    for (const a of document.querySelectorAll("a[data-k-settings]")) {
+      if (items.length) a.href = items[0].href;
+      else a.removeAttribute("href");
+      a.hidden = !items.length;
+    }
+    const on = current !== null;
+    main.classList.toggle("settings", on);
+    snav.hidden = !on;
+    if (on) for (const a of this.#root.nav.querySelectorAll("a[aria-current]")) a.removeAttribute("aria-current");
+    snav.replaceChildren(...(on ? [h("p", { class: "stitle" }, "Settings"), ...items.map((i) =>
+      h("a", { href: i.href, "aria-current": i.href === current?.href ? "page" : null }, rowIcon(i.icon), h("span", {}, i.label)))] : []));
+  }
+
   #renderUser(me) {
     const box = this.#root.user;
     this.#root.userBtn = this.#root.userPop = this.#root.reset = null;
@@ -1348,12 +1501,11 @@ class KigumiShell extends HTMLElement {
     }
     const name = String(u.name || u.sub || "");
     const groups = Array.isArray(u.groups) ? u.groups : [];
-    // Every row has an icon, or a blank of its size, so the labels line up.
-    const icon = (name) => ICON_NAMES.has(name) ? spriteIcon(name) : GLYPHS[name] ? glyph(name) : h("span", { class: "noicon" });
+    const icon = rowIcon;
     const reset = h("button", { type: "button", class: "ic", onclick: () => { this.theme = "system"; } }, icon("monitor"), "Match system theme");
     // Plugins' links (/_kigumi/me menu), already filtered for this user.
     const menu = Array.isArray(me.menu) ? me.menu.filter((m) => m && isPath(m.href) && typeof m.label === "string") : [];
-    const links = (section) => menu.filter((m) => m.section === section).map((m) =>
+    const links = (section) => menu.filter((m) => m.section === section && !(section === "account" && isPath(me.settings))).map((m) =>
       h("a", { href: m.href, class: "ic" }, icon(ICON_NAMES.has(m.icon) ? m.icon : ""), m.label));
     const group = (title, section) => {
       const items = links(section);
@@ -1365,11 +1517,13 @@ class KigumiShell extends HTMLElement {
         u.email ? h("span", { class: "muted" }, String(u.email)) : null,
         u.name && u.sub ? h("span", { class: "muted" }, String(u.sub)) : null,
         groups.length ? h("div", { class: "chips", "aria-label": "Groups" }, ...groups.map((g) => h("span", { class: "chip" }, String(g)))) : null),
+      // With a Settings page, the person's own pages are its sections;
+      // an older core lists them here.
       h("div", { class: "acts" },
         isPath(me.profile) ? h("a", { href: me.profile, class: "ic" }, icon("user"), "Your profile") : null,
-        isPath(me.sessions) ? h("a", { href: me.sessions, class: "ic" }, icon("shield"), "Signed-in devices") : null,
-        me.preferences ? h("button", { type: "button", class: "ic", title: `Times show in ${timeZone}`, onclick: () => this.#chooseZone() },
-          spriteIcon("clock"), "Time zone", h("span", { class: "muted tz" }, zoneName())) : null,
+        isPath(me.settings)
+          ? h("a", { href: me.settings, class: "ic" }, icon("settings"), "Settings")
+          : isPath(me.sessions) ? h("a", { href: me.sessions, class: "ic" }, icon("shield"), "Signed-in devices") : null,
         ...links("account")),
       group("Administration", "admin"),
       group("Help", "help"),
@@ -1384,62 +1538,6 @@ class KigumiShell extends HTMLElement {
     Object.assign(this.#root, { userBtn: btn, userPop: pop, reset });
     box.append(btn, pop);
     this.#syncTheme();
-  }
-
-  // #chooseZone asks for the zone pages and what is sent show times in, and
-  // saves it with core: "" is automatic (the browser's here; the profile's
-  // or kigumi.yml's for what is sent).
-  #chooseZone() {
-    this.#userMenu(false);
-    const zones = (() => {
-      try {
-        return Intl.supportedValuesOf("timeZone");
-      } catch {
-        return [];
-      }
-    })();
-    if (!zones.includes("UTC")) zones.unshift("UTC");
-    const select = h("select", { name: "timezone", "aria-describedby": "k-tz-help" },
-      h("option", { value: "" }, `Automatic: this browser's zone, ${browserZone.replaceAll("_", " ")}`),
-      ...zones.map((z) => h("option", { value: z }, z.replaceAll("_", " "))));
-    select.value = chosenZone;
-    const err = h("p", { class: "k-error", hidden: true, role: "alert" });
-    const cancel = h("button", { type: "button", class: "secondary" }, "Cancel");
-    const save = h("button", { type: "submit" }, "Save");
-    const form = h("form", { class: "k-form", method: "dialog" },
-      h("header", {}, h("h2", { id: "k-tz-title" }, "Time zone")),
-      h("label", {}, "Show times in", select),
-      h("p", { id: "k-tz-help", class: "k-meta" }, "Pages, your inbox and emails to you use it. Automatic uses this browser's zone on pages, and your profile's zone for what's sent to you."),
-      err, h("footer", {}, cancel, save));
-    const dlg = h("dialog", { class: "k-dialog", "aria-labelledby": "k-tz-title" }, form);
-    const close = () => { dlg.close(); dlg.remove(); };
-    cancel.addEventListener("click", close);
-    dlg.addEventListener("cancel", close);
-    form.addEventListener("submit", async (e) => {
-      e.preventDefault();
-      const zone = select.value;
-      if (zone && !isZone(zone)) return;
-      save.disabled = true;
-      err.hidden = true;
-      try {
-        const res = await fetch("/_kigumi/me/preferences", { method: "PUT", credentials: "same-origin",
-          headers: { "Content-Type": "application/json" }, body: JSON.stringify({ timezone: zone }) });
-        if (!res.ok) {
-          const body = await res.json().catch(() => null);
-          throw new Error(body?.error?.message || `status ${res.status}`);
-        }
-        clearCache();
-        if (rememberZone(zone)) location.reload();
-        else close();
-      } catch (x) {
-        err.textContent = `Couldn't save your time zone: ${x.message}. Try again.`;
-        err.hidden = false;
-        save.disabled = false;
-      }
-    });
-    document.body.append(dlg);
-    dlg.showModal();
-    select.focus();
   }
 
   // Plugins' top bar items (/_kigumi/me header), for signed-in people, in

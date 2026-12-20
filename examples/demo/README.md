@@ -31,7 +31,7 @@ Groups come from the catalog (`admins` and `dev` sit under `engineering`), so th
 
 ### API tokens
 
-Signed in, open **API tokens** in the user menu to make a token, then call the API as yourself:
+Signed in, open **API tokens** in **Settings** (user menu) to make a token, then call the API as yourself:
 
 ```sh
 curl -H "Authorization: Bearer kgm_..." http://127.0.0.1:8080/_kigumi/me
@@ -99,7 +99,7 @@ You don't need it for the demo. kigumi shows runs and logs itself.
 - Core's log is on the terminal as text and in `data/logs/kigumi.log` as JSON, plugins' lines included; each request's access line is in `data/logs/access.log`. Both rotate at 10 MB.
 - Policies are in [`policies/`](policies) and in the catalog under `kigumi-system`. Edit one, and the change applies within about 10 seconds. Put your own in `data/policies/`, which git ignores: the smoke test briefly freezes two workflows there for all but admins, to check the break glass.
 
-**Notifications** (the bell, and **Notifications** in the user menu)
+**Notifications** (the bell, and **Notifications** in **Settings**)
 
 - Plugins notify people and teams, such as auth-token when an API token expires soon or is reported leaked.
 - Run a workflow and you hear how it ended. **Back up receipts** also runs on Dagu's schedule every five minutes and fails about one run in three: dev hears of each failure, and of the next success as "works again".

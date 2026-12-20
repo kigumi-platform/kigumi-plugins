@@ -5,7 +5,7 @@ API tokens for [kigumi](https://kigumi.sadman.xyz/kigumi). People make tokens on
 ## Features
 
 - **A token acts as its owner.** It can do what its owner may do, and no more. Every permission check applies as it does in the browser.
-- **Self-service.** Users make, rename and revoke tokens from **API tokens** in the user menu. Each token has an optional name and shows when it was made, when it expires and when and from where it was last used.
+- **Self-service.** Users make, rename and revoke tokens from **API tokens** in Settings (user menu). Each token has an optional name and shows when it was made, when it expires and when and from where it was last used.
 - **Every token ends.** You set the longest a token may last, and a token unused for 45 days stops too (`maxIdleDays`), so forgotten tokens die on their own.
 - **History.** A token that ended, revoked, reported leaked, expired, unused, signed out or replaced, stays listed for 90 days (`historyDays`) under **Ended**, with when, why and who revoked it, then is deleted. Every token also records who made it.
 - **Leak response.** Administrators paste a leaked token to see whose it is and revoke it; anyone holding tokens, such as a secret scanner, can revoke them without signing in. A fixed prefix and checksum make tokens easy to scan for. See [When a token leaks](#when-a-token-leaks).
@@ -29,7 +29,7 @@ plugins:
     trustRoot: true
 ```
 
-Install it alongside your sign-in plugins (`auth-oidc`, `auth-basic`). It is not a way to sign in: it only recognises requests that carry its tokens. Then open **API tokens** in the user menu, choose **New token**, and copy the token:
+Install it alongside your sign-in plugins (`auth-oidc`, `auth-basic`). It is not a way to sign in: it only recognises requests that carry its tokens. Then open **API tokens** in Settings (user menu), choose **New token**, and copy the token:
 
 ```sh
 curl -H "Authorization: Bearer kgm_..." https://kigumi.example.com/_kigumi/me
@@ -94,7 +94,7 @@ Without the key a token was made under, the token stops working. The plugin logs
 |---|---|
 | `auth-token.tokens.create` | Make tokens. Without it a user keeps, renames and revokes the tokens they have, and the page says to ask an administrator |
 | `auth-token.cli-tokens.create` | Authorize command-line sign-ins (`kigumi auth login`), which make a token of yours for the tool. Without it the sign-in pages say to ask an administrator |
-| `auth-token.service-account-tokens.create` | Make tokens for the service accounts your groups own. Without it a member still sees, renames and revokes their tokens on **Service account tokens** in the user menu, which every signed-in user has, and the page says to ask an administrator |
+| `auth-token.service-account-tokens.create` | Make tokens for the service accounts your groups own. Without it a member still sees, renames and revokes their tokens on **Service account tokens** in Settings, which every signed-in user has, and the page says to ask an administrator |
 | `auth-token.tokens.manage` | See every user's tokens, and revoke any of them; make, see and revoke any service account's tokens. **API tokens** under Administration in the user menu opens this page |
 
 Without a `permission.v1` provider, everyone who signs in, except guests, has `auth-token.tokens.create`, `auth-token.cli-tokens.create` and `auth-token.service-account-tokens.create`, and nobody has `auth-token.tokens.manage`. With one, a user has what it grants: permission-rbac's starter set lets everyone make tokens and sign tools in (the `everyone-makes-tokens` binding of its `token-maker` role); bind the role to some groups instead to limit who may.
@@ -179,7 +179,7 @@ A CI pipeline should not call kigumi as the person who set it up: their access i
    ```
 
 2. **Grant it access** as you would a person: its groups' bindings apply, and a RoleBinding may name it (`serviceaccount:default/deploy-bot`).
-3. **Make a token.** A member of the owning group opens **Service account tokens** in the user menu, picks the account and makes a token, as with their own: with a recent sign-in, `auth-token.service-account-tokens.create`, and limited, if they like, to what the account holds. Make one token per pipeline: each records who made it, and revoking one stops only that pipeline.
+3. **Make a token.** A member of the owning group opens **Service account tokens** in Settings (user menu), picks the account and makes a token, as with their own: with a recent sign-in, `auth-token.service-account-tokens.create`, and limited, if they like, to what the account holds. Make one token per pipeline: each records who made it, and revoking one stops only that pipeline.
 
 A service account's token:
 

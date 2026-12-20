@@ -166,7 +166,10 @@ type view struct {
 	// Star is the entity page's star toggle, for a user who may star; nil
 	// otherwise. starred is the entity list's: the user's stars they may
 	// read, by ref, for its Starred filter.
-	Star    *starView
+	Star *starView
+	// Mine is whether the entity is the signed-in person's own User: its
+	// page links their Settings.
+	Mine    bool
 	starred map[string]bool
 
 	reads *readSet
@@ -487,10 +490,12 @@ func (s *server) uiEntity(w http.ResponseWriter, r *http.Request, x *index, v *v
 	v.Entity = rs.redact(x, e)
 	v.EntityProblems = rowsOf(v.Prefix, x, rs, probs)
 	v.EntityStatus = s.statusOf(x, e)
-	if user, _ := s.starrer(r.Context(), identity); user != "" && s.stars != nil {
+	user, _ := s.starrer(r.Context(), identity)
+	if user != "" && s.stars != nil {
 		v.Star = &starView{slices.Contains(s.stars.list(user), e.key()),
 			"/api" + v.Prefix + "/stars/" + e.KindRef() + "/" + e.Metadata.Namespace + "/" + e.Metadata.Name}
 	}
+	v.Mine = user != "" && strings.EqualFold(user, e.Ref())
 	return v.Entity
 }
 

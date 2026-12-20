@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Settings · {{.Title}}</title>
+<link rel="stylesheet" href="/_kigumi/ui/kit.css">
+<script type="module" blocking="render" src="/_kigumi/ui/shell.js"></script>
+<style>
+  /* kit.css lays out blocks with display, which beats hidden. */
+  [hidden] { display: none !important; }
+  section { margin-top: 2rem; }
+  section h2 { margin-bottom: 0.25rem; }
+  .who { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 0.4rem 1.5rem; margin: 0.75rem 0 0; }
+  .who dt { color: var(--k-muted); }
+  .who dd { margin: 0; overflow-wrap: anywhere; }
+  .chips { display: flex; flex-wrap: wrap; gap: 0.35rem; }
+  .themes { display: flex; flex-wrap: wrap; gap: 0.5rem 1.5rem; margin: 0.75rem 0 0; padding: 0; border: 0; }
+  .themes label { display: flex; align-items: center; gap: 0.45rem; font-weight: 400; }
+  #zone { max-width: 26rem; }
+</style>
+</head>
+<body>
+<kigumi-shell>
+  <h1>General</h1>
+  <p class="k-muted" id="status" role="status">Loading…</p>
+
+  <div id="page" hidden>
+    <section aria-labelledby="account-title">
+      <h2 id="account-title">Account</h2>
+      <p class="k-muted">Your sign-in provider and the catalog keep these. <a id="profile" hidden>Your profile</a></p>
+      <dl class="who" id="who"></dl>
+    </section>
+
+    <section aria-labelledby="theme-title">
+      <h2 id="theme-title">Theme</h2>
+      <p class="k-muted" id="theme-help">Follows you to every browser you sign in on.</p>
+      <fieldset class="themes" aria-labelledby="theme-title" aria-describedby="theme-help">
+        <label><input type="radio" name="theme" value="system"> Match this device</label>
+        <label><input type="radio" name="theme" value="light"> Light</label>
+        <label><input type="radio" name="theme" value="dark"> Dark</label>
+      </fieldset>
+    </section>
+
+    <section aria-labelledby="zone-title">
+      <h2 id="zone-title">Time zone</h2>
+      <p class="k-muted" id="zone-help">Pages, your inbox and emails to you show times in it.</p>
+      <form class="k-form" id="zone-form">
+        <label>Show times in <select id="zone" name="timezone" aria-describedby="zone-help zone-now"></select></label>
+        <p class="k-meta" id="zone-now"></p>
+      </form>
+    </section>
+    <p class="k-sr" id="saved" role="status"></p>
+  </div>
+  <script type="module">
+    import { browser, chosen, formatterIn, isZone } from "/_kigumi/ui/time.js";
+    await customElements.whenDefined("kigumi-shell");
+    const shell = document.querySelector("kigumi-shell");
+    const $ = (id) => document.getElementById(id);
+
+    function el(tag, attrs = {}, ...kids) {
+      const n = document.createElement(tag);
+      for (const [k, v] of Object.entries(attrs)) if (v != null) n.setAttribute(k, v);
+      n.append(...kids.filter((k) => k != null));
+      return n;
+    }
+
+    let me;
+    try {
+      const res = await fetch("/_kigumi/me", { credentials: "same-origin", headers: { Accept: "application/json" } });
+      if (!res.ok) throw new Error(`status ${res.status}`);
+      me = await res.json();
+    } catch (e) {
+      $("status").textContent = `Couldn't load your settings: ${e.message}. Try again.`;
+      throw e;
+    }
+    const u = me?.user;
+    if (!u || u.guest) {
+      $("status").textContent = "Sign in to change your settings.";
+    } else {
+      $("status").hidden = true;
+      $("page").hidden = false;
+      // Saved with core, when it keeps them for this person; else in this
+      // browser only.
+      const kept = Boolean(me.preferences && typeof me.preferences === "object");
+      const said = (text) => { $("saved").textContent = ""; $("saved").textContent = text; };
+      const failed = (what, e) => shell.notify(`Couldn't save your ${what}: ${e.message}. Try again.`, "error");
+
+      // Account
+      if (typeof me.profile === "string" && me.profile.startsWith("/")) {
+        $("profile").href = me.profile;
+        $("profile").hidden = false;
+      }
+      const groups = Array.isArray(u.groups) ? u.groups : [];
+      const row = (term, value) => value ? [el("dt", {}, term), el("dd", {}, value)] : [];
+      $("who").append(...row("Name", u.name), ...row("Email", u.email), ...row("Signed in as", u.sub),
+        ...row("Groups", groups.length ? el("div", { class: "chips" }, ...groups.map((g) => el("span", { class: "k-badge" }, String(g)))) : null));
+
+      // Theme
+      const radios = [...document.querySelectorAll('input[name="theme"]')];
+      for (const r of radios) r.checked = r.value === shell.theme;
+      if (!kept) $("theme-help").textContent = "Kept in this browser.";
+      for (const r of radios) r.addEventListener("change", async () => {
+        if (!r.checked) return;
+        if (!kept) {
+          shell.theme = r.value;
+          said("Theme saved in this browser.");
+          return;
+        }
+        try {
+          await shell.savePreferences({ theme: r.value === "system" ? "" : r.value });
+          said("Theme saved.");
+        } catch (e) {
+          for (const x of radios) x.checked = x.value === shell.theme;
+          failed("theme", e);
+        }
+      });
+
+      // Time zone
+      const select = $("zone");
+      const zones = (() => {
+        try {
+          return Intl.supportedValuesOf("timeZone");
+        } catch {
+          return [];
+        }
+      })();
+      if (!zones.includes("UTC")) zones.unshift("UTC");
+      select.append(el("option", { value: "" }, `Automatic: this browser's zone, ${browser.replaceAll("_", " ")}`),
+        ...zones.map((z) => el("option", { value: z }, z.replaceAll("_", " "))));
+      const current = kept ? (me.preferences.timezone ?? "") : "";
+      if (current && !zones.includes(current)) select.append(el("option", { value: current }, current.replaceAll("_", " ")));
+      select.value = current || chosen;
+      const showNow = () => {
+        const zone = select.value || browser;
+        const f = formatterIn(zone, { weekday: "short", hour: "numeric", minute: "2-digit", timeZoneName: "short" });
+        $("zone-now").textContent = f ? `It's ${f.format(new Date())} there now.` : "";
+      };
+      showNow();
+      if (!kept) {
+        select.disabled = true;
+        $("zone-help").textContent = "Pages show times in this browser's zone. Saving a zone isn't turned on here; ask your administrator.";
+      }
+      $("zone-form").addEventListener("submit", (e) => e.preventDefault());
+      select.addEventListener("change", async () => {
+        showNow();
+        const zone = select.value;
+        if (zone && !isZone(zone)) return;
+        select.disabled = true;
+        try {
+          await shell.savePreferences({ timezone: zone }); // reloads the page when the zone changed
+          said("Time zone saved.");
+        } catch (e) {
+          select.value = current || chosen;
+          showNow();
+          failed("time zone", e);
+        } finally {
+          select.disabled = false;
+        }
+      });
+    }
+  </script>
+</kigumi-shell>
+</body>
+</html>

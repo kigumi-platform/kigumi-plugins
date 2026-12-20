@@ -19,6 +19,7 @@ The software catalog for [kigumi](https://kigumi.sadman.xyz/kigumi): every servi
 - **Entity status:** plugins that act on entities report what they observe about each as conditions (`entity-status.v1`, such as a Webhook's `Ready` and `Delivering`), shown under **Status** on the entity's page, each plugin's `Ready` (its summary, which every plugin acting on the entity reports) first, open and coloured by the worst when one is a problem (`False`, unless its `severity` is `Info`); nobody edits them. They live in memory, kept by plugin, the transition times its own; one the entity changed after shows as possibly out of date, and an entity's go with it.
 - **Health conditions:** its health check reports `Configured` and `SourcesListed` (which gate traffic), `Complete` (every source has answered) and `Loaded` (entities, warnings and errors), shown on core's Status page.
 - **Starred entities:** star what you use, and find it first in every picker and under the list's Starred filter.
+- **Your own page:** a person's User page has a **Settings** button beside its title, for them only, opening their Settings (theme, time zone, notifications, tokens).
 
 ## Quick start
 

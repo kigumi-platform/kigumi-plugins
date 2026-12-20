@@ -3,10 +3,10 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Notification settings</title>
+<title>Notification preferences</title>
 <link rel="stylesheet" href="/_kigumi/ui/kit.css">
 <script type="module" blocking="render" src="/_kigumi/ui/shell.js"></script>
-<script type="module" src="../assets/settings.js"></script>
+<script type="module" src="../assets/preferences.js"></script>
 <style>
   [hidden] { display: none !important; }
   .lede { margin-top: -0.25rem; max-width: 46rem; }
@@ -67,7 +67,7 @@
       <p class="k-muted">Inbox copies of notifications sent to your groups, following each group's settings unless you change them. Turning a topic off above turns it off here too.</p>
       <div class="groups" id="my-groups"></div>
     </section>
-    <section id="group-settings" hidden>
+    <section id="group-routing" hidden>
       <h2>Your groups' routing</h2>
       <p class="k-muted">How your groups' notifications are routed, from each group's NotificationPolicy in the catalog. Change it there, as code. Required topics reach every route regardless.</p>
       <div class="groups" id="groups"></div>

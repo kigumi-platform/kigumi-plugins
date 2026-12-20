@@ -304,7 +304,7 @@ func sessions(alice, bob, guest *user) {
 }
 
 // logout signs u out at core, which keeps its session.
-// apiTokens checks auth-token: the user menu links its pages; bob makes a
+// apiTokens checks auth-token: Settings links its pages; bob makes a
 // token and a tool uses it as bob, with bob's permissions; a token cannot
 // make tokens; only alice (an admin, holding auth-token.tokens.manage) sees every
 // user's; a revoked token, or one sent with a guest cookie, gets 401.
@@ -326,6 +326,16 @@ func apiTokens(alice, bob, guest *user) {
 	}
 	if want := "account:/notifications/,account:/tokens/,account:/tokens/accounts,admin:/notifications/admin/deliveries,admin:/tokens/all,admin:/home/events,help:/home/status"; menu(alice) != want {
 		fail(alice, http.MethodGet, "/_kigumi/me", "menu "+menu(alice)+", want "+want)
+	}
+	// The account links are the sections of Settings, the shell's page.
+	var mine struct {
+		Settings string `json:"settings"`
+	}
+	if bob.getJSON("/_kigumi/me", &mine) && mine.Settings != "/home/settings" {
+		fail(bob, http.MethodGet, "/_kigumi/me", "settings "+mine.Settings+", want /home/settings")
+	}
+	if page := string(bob.get("/home/settings", http.StatusOK)); !strings.Contains(page, "<h1>General</h1>") {
+		fail(bob, http.MethodGet, "/home/settings", "not the settings page")
 	}
 	// The event hub: alice, an admin, sees every event type and who
 	// watches; bob neither.

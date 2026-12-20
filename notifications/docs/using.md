@@ -1,6 +1,6 @@
 # Using notifications
 
-What everyone signed in to kigumi sees under **Notifications**: the inbox, their settings, their silences and what was delivered to them. Administrators have the same pages for everyone, under [administration](administration.md).
+What everyone signed in to kigumi sees under **Notifications**: the inbox, their preferences, their silences and what was delivered to them. Administrators have the same pages for everyone, under [administration](administration.md).
 
 ## The inbox
 
@@ -19,9 +19,9 @@ A notification stays in your inbox for `retentionDays` (90 by default), read or 
 
 Nobody else reads your inbox, administrators included.
 
-## Settings
+## Preferences
 
-**Notifications → Settings** has three parts.
+**Notifications → Preferences** has three parts.
 
 **Topics.** Each topic plugins send on, with where it reaches you: your inbox, and your email when an email channel is installed. Email goes only for what is sent to you by name, to the address in your catalog profile; what reaches you through a group goes to the group's own address, if it has one. A topic marked **Required**, such as a leaked API token, reaches you whatever you choose.
 

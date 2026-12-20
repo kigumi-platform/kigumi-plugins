@@ -1,4 +1,4 @@
-// The settings page: the viewer's choices per topic and per group, and
+// The preferences page: the viewer's choices per topic and per group, and
 // how the groups they are in are routed; under /admin/, only every group's
 // NotificationPolicy. Routing is catalog code, so it is only shown here.
 import { $, ADMIN, api, catalogHref, el, refName, shell, tabs } from "./common.js";
@@ -153,7 +153,7 @@ function drawMine(groups) {
   // drawGroups draws how each group is routed. Routing is code, a
   // NotificationPolicy in the catalog, so it is shown here, not changed.
   function drawGroups(items) {
-    $("group-settings").hidden = !ADMIN && items.length === 0;
+    $("group-routing").hidden = !ADMIN && items.length === 0;
     const d = defaults;
     const dflt = `${d.inbox ? "members' inboxes" : "no inboxes"}${d.email ? " and the group's email" : ""}, ${severityText(d.minSeverity) ?? "every severity"}`;
     const shown = ADMIN ? items.filter((g) => g.policy.ref) : items;
@@ -199,7 +199,7 @@ async function load() {
     }
     drawGroups(groups);
   } catch (err) {
-    shell.notify(`Settings are unavailable (${err.message}).`, "error");
+    shell.notify(`Couldn't load your preferences: ${err.message}. Try again.`, "error");
   }
 }
 
@@ -241,8 +241,8 @@ if (desktop && !ADMIN) {
 if (ADMIN) {
   $("my-popups").hidden = true;
   $("my-topics").hidden = true;
-  $("group-settings").querySelector("h2").textContent = "Group routing";
-  $("group-settings").querySelector("p").textContent = "Every group's NotificationPolicy you may read in the catalog, and what is wrong with each. Policies are changed where the catalog's source is.";
+  $("group-routing").querySelector("h2").textContent = "Group routing";
+  $("group-routing").querySelector("p").textContent = "Every group's NotificationPolicy you may read in the catalog, and what is wrong with each. Policies are changed where the catalog's source is.";
 }
-tabs(ADMIN ? "admin/groups/" : "settings/");
+tabs(ADMIN ? "admin/groups/" : "preferences/");
 load();

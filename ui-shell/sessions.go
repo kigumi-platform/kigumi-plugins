@@ -13,6 +13,11 @@ var sessionsHTML string
 
 var sessionsTmpl = template.Must(template.New("sessions").Parse(sessionsHTML))
 
+//go:embed web/settings.html
+var settingsHTML string
+
+var settingsTmpl = template.Must(template.New("settings").Parse(settingsHTML))
+
 //go:embed web/events.html
 var eventsHTML string
 
@@ -29,6 +34,14 @@ var statusTmpl = template.Must(template.New("status").Parse(statusHTML))
 // from the user menu when core keeps sessions.
 func (s *server) renderSessions(w http.ResponseWriter, r *http.Request) {
 	s.renderAdmin(w, r, sessionsTmpl, "sessions")
+}
+
+// renderSettings serves the General section of a person's Settings at
+// <mount>/settings: who they are, their theme and time zone, saved with
+// core's /_kigumi/me/preferences. /_kigumi/me links it as settings; the
+// shell draws the other sections, plugins' account links, beside it.
+func (s *server) renderSettings(w http.ResponseWriter, r *http.Request) {
+	s.renderAdmin(w, r, settingsTmpl, "settings")
 }
 
 // renderEvents serves the events page at <mount>/events, for users with

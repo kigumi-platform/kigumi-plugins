@@ -165,6 +165,13 @@ a.k-badge.warn:hover { text-decoration: none; border-color: var(--k-danger); }
 .entity-star { display: inline-flex; align-items: center; gap: .35rem; padding: .3rem .7rem; font-size: .875rem; }
 .entity-star svg { flex: none; width: 16px; height: 16px; }
 .entity-star[aria-pressed="true"] svg { color: var(--k-warning); }
+/* Settings on the person's own page: a link drawn as a secondary button. */
+.entity-settings { display: inline-flex; align-items: center; gap: .35rem; padding: .3rem .7rem; font-size: .875rem; font-weight: 500;
+  color: var(--k-secondary-fg, var(--k-fg)); background: var(--k-secondary, var(--k-surface)); border: 1px solid var(--k-secondary, var(--k-line));
+  border-radius: var(--k-radius); box-shadow: var(--k-shadow); text-decoration: none; }
+.entity-settings:hover { background: color-mix(in oklab, var(--k-secondary, var(--k-soft)) 88%, var(--k-secondary-fg, var(--k-soft))); }
+.entity-settings[hidden] { display: none; }
+.entity-settings svg { flex: none; width: 16px; height: 16px; }
 /* The menu's Edit link leaves kigumi: the external mark says so. */
 .k-menu > div svg.entity-edit-out { width: .75rem; height: .75rem; margin-left: -.2rem; opacity: .7; }
 /* The Links card: icon, title and the host it goes to. */

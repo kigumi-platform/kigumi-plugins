@@ -189,7 +189,7 @@ func (s *server) putPrefs(w http.ResponseWriter, r *http.Request, v viewer) {
 
 // ---- groups ----
 
-// groupItem is a group's routing, as the settings page shows it.
+// groupItem is a group's routing, as the preferences page shows it.
 type groupItem struct {
 	Ref    string  `json:"ref"`
 	Policy *policy `json:"policy"`

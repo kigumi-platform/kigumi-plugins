@@ -11,7 +11,7 @@ kigumi's email channel. With it installed, the [notifications](../notifications/
 - Sends once: a delivery the hub tries again after a lost answer is not sent again. Sent deliveries are remembered for a week in `sent.json` in its data directory (mode 0600).
 - What the mail server refuses for good (a `5xx` to the recipient or the message) is `422`, and the hub does not try it again. Anything else (the server down or busy, a `4xx`, signing in failing) is `503`, and the hub tries again later, with backoff. Past `sendsPerMinute`, `429` with `Retry-After`.
 - TLS by default: `starttls` refuses a server that cannot upgrade, and certificates are checked. Unencrypted mail (`tls: none`) goes only to a server on the same host, and never with a password. The password is read from a file and never logged.
-- Not a mailing list: no HTML, attachments, digests or unsubscribe links. People choose what reaches them under **Notifications → Settings** in kigumi.
+- Not a mailing list: no HTML, attachments, digests or unsubscribe links. People choose what reaches them under **Notifications → Preferences** in kigumi.
 
 ## Quick start
 

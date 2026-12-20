@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -567,7 +568,7 @@ func TestGroupChannels(t *testing.T) {
 	if d := g.deliveries("?status=silenced"); !slices.ContainsFunc(d, func(x map[string]any) bool { return x["to"].(map[string]any)["destination"] == "pager" }) {
 		t.Errorf("danger route: %v", d)
 	}
-	// Channels are listed for the settings page.
+	// Channels are listed for the preferences page.
 	rec := g.do("GET", "/api/notifications/channels", "", &alice, nil)
 	if !strings.Contains(rec.Body.String(), `{"name":"ops","groups":["*"]}`) {
 		t.Errorf("channels: %s", rec.Body)
@@ -608,6 +609,10 @@ func TestPagesAndScripts(t *testing.T) {
 		rec := g.do("GET", "/notifications"+path, "", nil, map[string]string{"X-Forwarded-Prefix": "/notifications"})
 		if rec.Code != 200 || rec.Header().Get("Content-Security-Policy") == "" {
 			t.Errorf("%s: %d", path, rec.Code)
+		}
+		// Administrators' pages are not part of the person's Settings.
+		if admin := strings.HasPrefix(path, "/admin/"); admin != bytes.Contains(page.body, []byte("<kigumi-shell admin>")) {
+			t.Errorf("%s: admin page %v, but marked otherwise", path, admin)
 		}
 		m := src.FindSubmatch(page.body)
 		if m == nil || scripts[string(m[1])].body == nil {
@@ -795,7 +800,7 @@ func TestDestinationGroups(t *testing.T) {
 	if !maps.Equal(got, want) {
 		t.Errorf("deliveries %v", got)
 	}
-	// The settings page says what is wrong.
+	// The preferences page says what is wrong.
 	rec := g.do("GET", "/api/notifications/groups", "", &who{sub: "user:default/carol", groups: []string{"group:default/qa"}}, nil)
 	if !strings.Contains(rec.Body.String(), "route to webhook/ops: group:default/qa may not use webhook/default/ops") {
 		t.Errorf("problems: %s", rec.Body)

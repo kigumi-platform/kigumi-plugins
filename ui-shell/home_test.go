@@ -258,8 +258,12 @@ func TestSessionsPage(t *testing.T) {
 		t.Errorf("below it: %d", rec.Code)
 	}
 	set, _ := render(defaultConfig())
-	if js := string((*set)["shell.js"].body); !strings.Contains(js, `isPath(me.sessions) ? h("a", { href: me.sessions, class: "ic" }, icon("shield"), "Signed-in devices")`) {
-		t.Error("the user menu does not link the sessions page")
+	js := string((*set)["shell.js"].body)
+	if !strings.Contains(js, `isPath(me.sessions) ? h("a", { href: me.sessions, class: "ic" }, icon("shield"), "Signed-in devices")`) {
+		t.Error("the user menu does not link the sessions page for an older core")
+	}
+	if !strings.Contains(js, `...(isPath(me.sessions) ? [{ label: "Signed-in devices", href: me.sessions, icon: "shield" }] : [])`) {
+		t.Error("Settings does not link the sessions page")
 	}
 }
 

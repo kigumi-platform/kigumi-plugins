@@ -10,7 +10,7 @@ A plugin sends only on topics its manifest declares, and lists `notify.v1` as op
 optional: [notify.v1]
 notifications:
   - id: report-ready            # lower-case letters, digits and -
-    title: Report ready         # up to 60 characters, shown in people's settings
+    title: Report ready         # up to 60 characters, shown in people's preferences
     description: A report you asked for is ready
   - id: credentials-leaked
     title: Credentials leaked

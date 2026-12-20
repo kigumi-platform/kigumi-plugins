@@ -501,3 +501,22 @@ spec: {type: service, owner: team-a, dependsOn: [component:default/ghost]}
 		}
 	}
 }
+
+// A signed-in person's own User page links their Settings, which the shell
+// fills in; other pages, and guests, have no link.
+func TestSettingsOnOwnPage(t *testing.T) {
+	s, f := authzServer(t, searchFixture, "")
+	const link = `<a class="entity-settings" data-k-settings hidden>`
+	if body := get(s, "/catalog/user/default/asmith", userHdr, f.token("user:default/asmith", false)).Body.String(); !strings.Contains(body, link) {
+		t.Errorf("own page has no Settings link:\n%s", body)
+	}
+	for name, page := range map[string][2]string{
+		"another's":   {"/catalog/user/default/asmith", f.token("user:default/bob", false)},
+		"a component": {"/catalog/component/default/pay", f.token("user:default/asmith", false)},
+		"a guest":     {"/catalog/user/default/asmith", f.token("user:default/asmith", true)},
+	} {
+		if body := get(s, page[0], userHdr, page[1]).Body.String(); strings.Contains(body, "data-k-settings") {
+			t.Errorf("%s page has a Settings link", name)
+		}
+	}
+}

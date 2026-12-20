@@ -46,7 +46,8 @@ type homeData struct {
 // page serves browser GET and HEAD requests. Core forwards the full request
 // path, so the home page is at the mount itself (prefix or prefix + "/");
 // <prefix>/login is the login chooser, <prefix>/sessions the signed-in
-// devices page, <prefix>/events the event hub's admin page and
+// devices page, <prefix>/settings the General section of a person's
+// Settings, <prefix>/events the event hub's admin page and
 // <prefix>/status the plugins' status page; any other path is an HTML
 // "Not found" page in the shell.
 func (s *server) page(w http.ResponseWriter, r *http.Request) {
@@ -57,6 +58,10 @@ func (s *server) page(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.URL.Path == prefix+"/sessions" {
 		s.renderSessions(w, r)
+		return
+	}
+	if r.URL.Path == prefix+"/settings" {
+		s.renderSettings(w, r)
 		return
 	}
 	if r.URL.Path == prefix+"/events" {

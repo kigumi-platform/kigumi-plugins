@@ -99,7 +99,7 @@ export function access() {
 // tabs draws the links between the pages into #tabs, current marked: the
 // viewer's own pages, or on an administrator's page those they may see.
 export async function tabs(current) {
-  let pages = [["", "Inbox"], ["settings/", "Settings"], ["silences/", "Silences"], ["deliveries/", "Deliveries"]];
+  let pages = [["", "Inbox"], ["preferences/", "Preferences"], ["silences/", "Silences"], ["deliveries/", "Deliveries"]];
   if (ADMIN) {
     const a = await access();
     pages = [a.deliveries.read && ["admin/deliveries/", "Deliveries"], (a.deliveries.read || a.silences.read) && ["admin/groups/", "Group routing"], a.silences.read && ["admin/silences/", "Silences"]].filter(Boolean);
