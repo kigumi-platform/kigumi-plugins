@@ -269,7 +269,7 @@ func (s *server) listTokens(w http.ResponseWriter, r *http.Request, c caller, cf
 			writeError(w, http.StatusServiceUnavailable, "permission_unavailable", "cannot check your permissions now; try again shortly")
 			return
 		}
-		writeError(w, http.StatusForbidden, "forbidden", "you may see only your own tokens")
+		writeError(w, http.StatusForbidden, "forbidden", "you can only see your own tokens")
 		return
 	case all:
 		recs = s.store.list(pg.match)
@@ -386,9 +386,9 @@ func (s *server) createToken(w http.ResponseWriter, r *http.Request, c caller, c
 		}
 		as, tokOwner, what = caller{identity.Identity{Sub: a.Sub, Groups: a.Groups}, a.raw}, owner{Sub: a.Sub, Name: a.Name}, "the account has"
 	}
-	can, deny := s.canCreate, "you may not make API tokens; ask an administrator"
+	can, deny := s.canCreate, "you don't have permission to make API tokens; ask an administrator"
 	if in.Account != "" {
-		can, deny = s.canCreateFor, "you may not make tokens for service accounts; ask an administrator"
+		can, deny = s.canCreateFor, "you don't have permission to make tokens for service accounts; ask an administrator"
 	}
 	switch ok, err := can(r, c); {
 	case err != nil:

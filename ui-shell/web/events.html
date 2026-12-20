@@ -21,7 +21,7 @@
   <div class="k-title">
     <h1>Events</h1>
   </div>
-  <p class="k-muted lede">Core's event hub: what plugins publish as their data changes, who watches, and how far behind they are.</p>
+  <p class="k-muted lede">Core's event hub: events plugins publish when their data changes, who is watching, and how far behind they are.</p>
   <p class="k-muted" id="status" role="status">Loading…</p>
 
   <div id="page" hidden>
@@ -35,7 +35,7 @@
           <button type="button" class="secondary" id="clear">Clear</button>
         </form>
       </div>
-      <p class="k-muted k-meta">The latest events first, with their data, as plugins hear them. Recent ones are kept for {{.Title}}'s watchers to resume from; the newest 200 show here.</p>
+      <p class="k-muted k-meta">Latest events first, with their data, as plugins receive them. Recent events are kept so watchers can resume; the latest 200 show here.</p>
       <table id="tail" class="k-middle">
         <thead><tr><th>Time</th><th>Type</th><th>Source</th><th>Subject</th><th>Data</th><th>Version</th></tr></thead>
         <tbody></tbody>
@@ -48,7 +48,7 @@
         <h2>Watchers</h2>
         <button type="button" class="secondary k-small" id="refresh">Refresh</button>
       </div>
-      <p class="k-muted k-meta">Open streams. Lag is how many events the hub has published since the watcher's last one: a watcher that stays behind is slow or stuck, and one that falls too far behind is cut off and resumes or relists.</p>
+      <p class="k-muted k-meta">Open streams. Lag is the number of events published since the watcher's last one. A watcher that stays behind is slow or stuck; one that falls too far behind is disconnected and resumes or reloads.</p>
       <table id="watchers" class="k-middle">
         <thead><tr><th>Watcher</th><th>Kind</th><th>Types</th><th>Since</th><th class="num">Lag</th></tr></thead>
         <tbody></tbody>
@@ -98,8 +98,8 @@
     function refused(r) {
       const status = $("status");
       if (r.status === 401) status.textContent = "Sign in to see events.";
-      else if (r.status === 403) status.textContent = "Seeing events needs the core.events.watch permission.";
-      else status.textContent = "The event hub did not answer (HTTP " + r.status + "). Try again shortly.";
+      else if (r.status === 403) status.textContent = "You need the core.events.watch permission to see events.";
+      else status.textContent = "The event hub isn't responding (HTTP " + r.status + "). Try again shortly.";
     }
 
     const muted = (text) => el("span", { class: "k-muted" }, text);
@@ -113,7 +113,7 @@
         el("td", {}, String(t.plugin)),
         el("td", {}, el("span", { class: "k-badge" + (t.visibility === "browser" ? " k-tone-info" : "") }, t.visibility === "browser" ? "Browsers" : "Plugins")),
         el("td", {}, Array.isArray(t.subscribers) && t.subscribers.length ? t.subscribers.join(", ") : muted("None")),
-        el("td", {}, String(t.description || "")))) : [el("tr", {}, el("td", { colspan: "5", class: "k-muted" }, "No plugin publishes events."))]));
+        el("td", {}, String(t.description || "")))) : [el("tr", {}, el("td", { colspan: "5", class: "k-muted" }, "No plugins publish events."))]));
       return r;
     }
 
@@ -171,7 +171,7 @@
       $("tail").tBodies[0].replaceChildren();
       if (r.status !== 200) {
         state("Off", "danger");
-        shell.notify(r.body?.error?.message ? String(r.body.error.message) : "The event hub did not answer (HTTP " + r.status + ").", "error");
+        shell.notify(r.body?.error?.message ? String(r.body.error.message) : "The event hub isn't responding (HTTP " + r.status + ").", "error");
         return;
       }
       show((Array.isArray(r.body.items) ? r.body.items : []).slice().reverse());

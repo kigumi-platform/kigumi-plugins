@@ -63,7 +63,7 @@ func (s *server) resolveFields(w http.ResponseWriter, ctx context.Context, c *ca
 	}
 	if err != nil {
 		slog.WarnContext(ctx, "cannot read entity fields", "err", err)
-		writeError(w, http.StatusBadGateway, "upstream_error", "the catalog cannot be reached")
+		writeError(w, http.StatusBadGateway, "upstream_error", "the catalog is unreachable")
 		return nil, false
 	}
 	if len(problems) > 0 {

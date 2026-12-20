@@ -148,17 +148,17 @@ func (s *server) handleDeployments(w http.ResponseWriter, r *http.Request) {
 		return
 	case err != nil:
 		slog.WarnContext(r.Context(), "cannot read the entity", "entity", ref, "err", err)
-		writeError(w, http.StatusServiceUnavailable, "catalog_unavailable", "the catalog cannot be asked now")
+		writeError(w, http.StatusServiceUnavailable, "catalog_unavailable", "the catalog is unavailable right now")
 		return
 	}
 	allowed, err := s.permissions().Allowed(r.Context(), who, authz.Check{Permission: permHistory, Resource: &authz.Resource{Type: "catalog-entity", Ref: ref}})
 	switch {
 	case err != nil:
 		slog.WarnContext(r.Context(), "cannot check a permission", "permission", permHistory, "err", err)
-		writeError(w, http.StatusServiceUnavailable, "permission_unavailable", "permissions cannot be checked now")
+		writeError(w, http.StatusServiceUnavailable, "permission_unavailable", "permissions can't be checked right now")
 		return
 	case !allowed:
-		writeError(w, http.StatusForbidden, "forbidden", "you may not see this entity's deployments ("+permHistory+")")
+		writeError(w, http.StatusForbidden, "forbidden", "you don't have permission to see this entity's deployments ("+permHistory+")")
 		return
 	}
 	// The answer is the same for everyone who may see it from here on.
@@ -174,12 +174,12 @@ func (s *server) handleDeployments(w http.ResponseWriter, r *http.Request) {
 	full, err := s.catalog().ReadAsPlugin(r.Context(), ref)
 	switch {
 	case errors.Is(err, catalog.ErrNotFound):
-		slog.WarnContext(r.Context(), "this plugin may not read the entity", "entity", ref)
-		writeError(w, http.StatusServiceUnavailable, "plugin_not_granted", "this plugin may not read "+ref+": grant its service account, or the plugin, catalog.entity.read")
+		slog.WarnContext(r.Context(), "this plugin doesn't have permission to read the entity", "entity", ref)
+		writeError(w, http.StatusServiceUnavailable, "plugin_not_granted", "this plugin doesn't have permission to read "+ref+": grant its service account, or the plugin, catalog.entity.read")
 		return
 	case err != nil:
 		slog.WarnContext(r.Context(), "cannot read the entity", "entity", ref, "err", err)
-		writeError(w, http.StatusServiceUnavailable, "catalog_unavailable", "the catalog cannot be asked now")
+		writeError(w, http.StatusServiceUnavailable, "catalog_unavailable", "the catalog is unavailable right now")
 		return
 	}
 	about := []string{ref}
@@ -699,7 +699,7 @@ func (m *merger) load(st *stream) {
 	req.Header.Set("Authorization", "Bearer "+m.s.coreToken)
 	resp, err := m.s.client.Do(req)
 	if err != nil {
-		m.fail(st, st.engine+" cannot be reached")
+		m.fail(st, st.engine+" is unreachable")
 		return
 	}
 	defer resp.Body.Close()
@@ -716,7 +716,7 @@ func (m *merger) load(st *stream) {
 		m.fail(st, st.engine+" answered "+resp.Status)
 		return
 	case http.StatusForbidden:
-		m.fail(st, "this plugin may not read "+st.engine+"'s runs of "+st.ref+": grant its service account, or the plugin, workflow.run.read")
+		m.fail(st, "this plugin doesn't have permission to read "+st.engine+"'s runs of "+st.ref+": grant its service account, or the plugin, workflow.run.read")
 		return
 	default:
 		m.fail(st, st.engine+" answered "+resp.Status)

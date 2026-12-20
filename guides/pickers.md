@@ -211,7 +211,7 @@ spec:
       multiple: true
 ```
 
-The picker shows it. For a field with `requires`, the `workflows/field` picker asks `permission.v1` once for each page of rows, as the user, with the question the engine asks of a value (`Field.Check` of `sdk/go/workflowfields`), and sets `disabled` on each row they may not use. The row is still listed, so they see it exists, and cannot be picked; `lookup` says the same of a value the form kept. The text is the same everywhere and never says why: "You may not use this here". If `permission.v1` cannot answer, every row is disabled, "Permissions cannot be checked now", and the picker still answers: nothing is offered that was not checked. A provider that does the same uses `picker.Reasons`, which gives each row its text.
+The picker shows it. For a field with `requires`, the `workflows/field` picker asks `permission.v1` once for each page of rows, as the user, with the question the engine asks of a value (`Field.Check` of `sdk/go/workflowfields`), and sets `disabled` on each row they may not use. The row is still listed, so they see it exists, and cannot be picked; `lookup` says the same of a value the form kept. The text is the same everywhere and never says why: "You don't have permission to use this here". If `permission.v1` cannot answer, every row is disabled, "Permissions can't be checked right now", and the picker still answers: nothing is offered that was not checked. A provider that does the same uses `picker.Reasons`, which gives each row its text.
 
 The catalog's `entity` picker takes the same idea for any field, as the parameter `requires`, a permission name. Each suggestion is checked as the user with the entity as the resource, in full, and no context:
 

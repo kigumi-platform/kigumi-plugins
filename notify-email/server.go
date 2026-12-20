@@ -402,7 +402,7 @@ func (s *server) handleDeliver(w http.ResponseWriter, r *http.Request) {
 		return
 	case err != nil:
 		if r.Context().Err() == nil {
-			s.health.Set("MailServerReachable", false, "SendFailed", "The latest email could not be sent; it will be tried again: "+err.Error())
+			s.health.Set("MailServerReachable", false, "SendFailed", "Couldn't send the latest email; it will be retried: "+err.Error())
 		}
 		notifychannel.SendingContext(r.Context(), start, notifychannel.Retry)
 		slog.WarnContext(r.Context(), "email not sent; it will be tried again", "delivery", d.ID, "to", d.To.Ref, "attempt", d.Attempt, "err", err)

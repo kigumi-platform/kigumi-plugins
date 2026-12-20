@@ -224,7 +224,7 @@ func (s *server) serveAPI(w http.ResponseWriter, r *http.Request) {
 	case err == nil:
 		writeJSON(w, http.StatusOK, s.view(r, snap))
 	case errors.Is(err, errForbidden):
-		writeError(w, http.StatusForbidden, "forbidden", "you may not read policies")
+		writeError(w, http.StatusForbidden, "forbidden", "you don't have permission to read policies")
 	case errors.Is(err, identity.ErrUnavailable):
 		writeError(w, http.StatusServiceUnavailable, errIdentityDown, "cannot fetch core's identity keys")
 	case errors.Is(err, errNotReady):

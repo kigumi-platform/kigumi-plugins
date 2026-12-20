@@ -245,7 +245,7 @@ func TestHeaderInjection(t *testing.T) {
 	if strings.Contains(head, "\r\nBcc:") || len(g.mail.rcpt) != 1 {
 		t.Errorf("header injected:\n%s", head)
 	}
-	if !strings.Contains(got[0], "it cannot be turned off") {
+	if !strings.Contains(got[0], "it can't be turned off") {
 		t.Errorf("required: %s", got[0])
 	}
 }
@@ -385,7 +385,7 @@ func TestPreview(t *testing.T) {
 	rec := g.call("POST", "/_kigumi/cap/notify-channel.v1/preview", `{"id":"p1","attempt":1,"to":{"ref":"user:default/alice","name":"Alice","email":"alice@example.com"},
 		"notification":{"id":"n","plugin":"auth-token","topic":"token-leaked","title":"Token leaked","severity":"danger","at":"2026-01-01T12:00:00Z","reason":{"type":"direct"},"required":true}}`)
 	body := rec.Body.String()
-	for _, want := range []string{`"kind":"email"`, `"name":"To","value":"Alice `, `"value":"[kigumi] Urgent: Token leaked"`, "sent to you", "cannot be turned off"} {
+	for _, want := range []string{`"kind":"email"`, `"name":"To","value":"Alice `, `"value":"[kigumi] Urgent: Token leaked"`, "sent to you", "can't be turned off"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("preview lacks %s: %s", want, body)
 		}

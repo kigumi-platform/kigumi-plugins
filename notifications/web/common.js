@@ -105,7 +105,7 @@ export async function tabs(current) {
     if (!pages.some(([path]) => path === current) && pages.length) location.replace(`${PREFIX}/${pages[0][0]}`);
     document.querySelector(".k-title h1").textContent = "Notification administration";
     document.title = `${document.title} · administration`;
-    $("tabs").after(el("p", { class: "k-muted" }, "Everyone's, not only yours. ", el("a", { href: `${PREFIX}/` }, "Your own notifications")));
+    $("tabs").after(el("p", { class: "k-muted" }, "Showing everyone's, not only yours. ", el("a", { href: `${PREFIX}/` }, "Your own notifications")));
   }
   $("tabs").replaceChildren(...pages.map(([path, label]) =>
     el("a", { href: `${PREFIX}/${path}`, "aria-current": path === current ? "page" : null }, label)));

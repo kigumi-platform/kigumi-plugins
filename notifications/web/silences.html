@@ -57,7 +57,7 @@
           </select></label>
         </div>
         <fieldset>
-          <legend>What it holds back: all of these must match. Regular expressions match the whole value.</legend>
+          <legend>What it mutes: all of these must match. Regular expressions match the whole value.</legend>
           <div id="matchers"></div>
           <div><button type="button" class="secondary k-small" id="add">Add a matcher</button></div>
         </fieldset>
@@ -67,7 +67,7 @@
       </form>
     </section>
     <section>
-      <p class="k-muted">A silence holds back, for a while, the notifications it matches: a person's, a group's, or everyone's. People silence their own and their groups'; administrators any, and only theirs for everyone holds back required topics. What it held back is recorded.</p>
+      <p class="k-muted">A silence mutes matching notifications for a while, for one person, a group or everyone. People can silence their own and their groups' notifications; administrators can silence any. Only an administrator's silence for everyone mutes required topics. Muted notifications are recorded.</p>
       <table>
         <thead><tr><th>State</th><th>For</th><th>Matches</th><th>Until</th><th>Why</th><th class="k-actions"></th></tr></thead>
         <tbody id="list"></tbody>

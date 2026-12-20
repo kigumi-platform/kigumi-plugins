@@ -66,7 +66,7 @@ func write(c *config, to *mail.Address, d *delivery) message {
 		fmt.Fprintf(&text, "%s, from %s, sent to you.\n", about, clean(n.Plugin))
 	}
 	if n.Required {
-		text.WriteString("Everyone it is about gets this; it cannot be turned off.\n")
+		text.WriteString("Everyone it concerns gets this; it can't be turned off.\n")
 	} else {
 		text.WriteString("Choose what reaches you, and how, under Notifications in kigumi.\n")
 	}

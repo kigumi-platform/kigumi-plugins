@@ -22,7 +22,7 @@
     <h1>Status</h1>
     <button type="button" class="secondary k-small" id="refresh" hidden>Refresh</button>
   </div>
-  <p class="k-muted lede">Core's own conditions, such as its audit log's, then every plugin as core's health monitor sees it, every 2 seconds: whether it takes traffic, what it reports about itself, its restarts, its circuit breaker, and whom its calls are made as.</p>
+  <p class="k-muted lede">Health of core and every plugin, updated every 2 seconds: whether each takes traffic, what it reports, restarts, its circuit breaker, and the identity its calls use.</p>
   <p class="k-muted" id="status" role="status">Loading…</p>
 
   <div id="page" hidden>
@@ -31,7 +31,7 @@
       <thead><tr><th>Plugin</th><th>Status</th><th>Since</th><th>Conditions</th><th class="num">Restarts</th><th>Breaker</th><th>Access</th><th id="actions-head" aria-label="Actions" hidden></th></tr></thead>
       <tbody></tbody>
     </table>
-    <p class="k-muted k-meta">A plugin answering its health check with anything but 200 is unhealthy: core stops sending it traffic until it is ready, without restarting it. One that stops answering at all for three checks in a row is restarted; those restarts count as unresponsive. A breaker opens after five failed calls in a row, and core then answers for the plugin at once, until a trial call succeeds.</p>
+    <p class="k-muted k-meta">A plugin whose health check returns anything but 200 is unhealthy: core stops sending it traffic until it's ready, without restarting it. A plugin that doesn't respond to three checks in a row is restarted, counted as unresponsive. The circuit breaker opens after five failed calls in a row; core then fails calls to the plugin right away until a trial call succeeds.</p>
   </div>
   <script type="module">
     await customElements.whenDefined("kigumi-shell");
@@ -90,24 +90,24 @@
       if (b.state === "open") return el("div", {}, badge("Open", "danger", b.failures + " failures in a row"), el("span", { class: "k-muted k-meta" }, "Retrying ", ago(b.until)), load);
       if (b.state === "half-open") return el("div", {}, badge("Trying again", "warning"), load);
       const trips = b.trips ? el("span", { class: "k-muted k-meta" }, "Opened " + b.trips + (b.trips === 1 ? " time" : " times")) : null;
-      return el("div", {}, badge("Closed", b.failures ? "warning" : null, b.failures ? b.failures + " failures in a row" : "Calls go through"), trips, load);
+      return el("div", {}, badge("Closed", b.failures ? "warning" : null, b.failures ? b.failures + " failures in a row" : "Calls are passing"), trips, load);
     }
 
     // access is who the plugin's calls are made as, and what it does not
     // take of a contract when it calls for a person (manifest delegation).
     function access(p) {
       const who = p.trustRoot
-        ? badge("Trust root", "warning", "It provides auth.v1, permission.v1 or catalog.v1: its calls are not scoped by any policy")
-        : el("code", { title: "Its calls made for no user are made as this" }, String(p.actsAs || ""));
+        ? badge("Trust root", "warning", "Provides auth.v1, permission.v1 or catalog.v1, so no policy limits its calls")
+        : el("code", { title: "Identity for calls not made on behalf of a user" }, String(p.actsAs || ""));
       const withheld = Object.entries(p.withheld || {}).map(([cap, perms]) => cap + ": " + perms.join(", "));
       if (!withheld.length) return who;
-      return el("div", {}, who, el("span", { class: "k-muted k-meta", title: "Checks of these on its calls for a person are denied, whatever the person may do" },
-        "Withholds for people: " + withheld.join("; ")));
+      return el("div", {}, who, el("span", { class: "k-muted k-meta", title: "Denied on its calls for a person, whatever that person can do" },
+        "Withheld for people: " + withheld.join("; ")));
     }
 
     function restarts(p) {
       if (!p.restarts) return "0";
-      const why = p.lastRestartReason === "LivenessFailed" ? "it stopped answering" : p.lastRestartReason === "Requested" ? "someone restarted it" : "it exited";
+      const why = p.lastRestartReason === "LivenessFailed" ? "it stopped responding" : p.lastRestartReason === "Requested" ? "someone restarted it" : "it exited";
       return el("span", { title: "Last " + (p.lastRestart ? dtf.format(new Date(p.lastRestart)) : "") + ", as " + why },
         String(p.restarts), p.livenessRestarts ? el("span", { class: "k-muted k-meta" }, p.livenessRestarts + " unresponsive") : null);
     }
@@ -204,7 +204,7 @@
 
     async function restart(p, button) {
       const ok = await shell.confirm({ title: "Restart " + p.name + "?",
-        message: "Core ends its process and starts it again. Its pages and API answer 503 until it is ready, usually a few seconds.",
+        message: "Core stops the plugin and starts it again. Its pages and API are unavailable until it's ready, usually a few seconds.",
         confirm: "Restart", tone: "danger" });
       if (!ok) return;
       button.disabled = true;
@@ -216,7 +216,7 @@
       if (res?.status !== 202) {
         button.disabled = false;
         const msg = body?.error?.message;
-        shell.notify(msg ? String(msg) : "That did not work" + (res ? " (HTTP " + res.status + ")" : "") + ". Try again.", "error");
+        shell.notify(msg ? String(msg) : "Couldn't restart it" + (res ? " (HTTP " + res.status + ")" : "") + ". Try again.", "error");
         return;
       }
       restarting.set(p.name, p.restarts || 0);
@@ -237,8 +237,8 @@
       const status = $("status");
       if (!res || res.status !== 200) {
         if (res?.status === 401) status.textContent = "Sign in to see the status.";
-        else if (res?.status === 403) status.textContent = "Seeing the status needs the core.status.read permission.";
-        else status.textContent = "Core did not answer" + (res ? " (HTTP " + res.status + ")" : "") + ". Try again shortly.";
+        else if (res?.status === 403) status.textContent = "You need the core.status.read permission to see the status.";
+        else status.textContent = "Core isn't responding" + (res ? " (HTTP " + res.status + ")" : "") + ". Try again shortly.";
         status.hidden = false;
         return false;
       }

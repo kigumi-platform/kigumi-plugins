@@ -26,7 +26,7 @@
 <ul>{{range .}}<li>{{template "problem" .}}</li>
 {{end}}</ul></details>
 {{end}}{{with $.EntityStatus}}<details class="k-banner k-tone-{{.Tone}} entity-problems entity-status"{{if .Failing}} open{{end}}><summary>{{if .Failing}}⚠{{else}}✓{{end}} Status: {{.Summary}}</summary>
-<ul>{{range .Items}}<li><strong>{{.Plugin}}</strong>{{if .Stale}} <span class="k-badge" title="The entity changed since {{.Plugin}} last reported">may be out of date</span>{{end}}
+<ul>{{range .Items}}<li><strong>{{.Plugin}}</strong>{{if .Stale}} <span class="k-badge" title="The entity has changed since {{.Plugin}} last reported">may be out of date</span>{{end}}
 <ul>{{range .Conditions}}<li><span class="k-badge k-tone-{{.Tone}}" title="{{.Type}} is {{.Status}} since {{.LastTransitionTime.Format "2006-01-02 15:04:05 MST"}}">{{.Type}}{{if ne .Status "True"}}: {{or .Reason .Status}}{{end}}</span>{{with .Message}} {{.}}{{end}}</li>
 {{end}}</ul></li>
 {{end}}</ul></details>

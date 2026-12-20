@@ -41,7 +41,7 @@ func (s *server) handleBadges(w http.ResponseWriter, r *http.Request) {
 	}
 	providers, err := s.providers(r.Context())
 	if err != nil {
-		writeError(w, http.StatusBadGateway, "sources_unavailable", "the deployment sources cannot be listed")
+		writeError(w, http.StatusBadGateway, "sources_unavailable", "the deployment sources couldn't be listed")
 		return
 	}
 	targets := append([]string{ref}, e.related("hasInstance")...)
@@ -72,7 +72,7 @@ func (s *server) handleBadges(w http.ResponseWriter, r *http.Request) {
 	case failed > 0:
 		items[statusBadgeID] = map[string]any{"text": "failed", "tone": "danger", "label": "The latest deployment failed" + where(failed)}
 	case degraded > 0:
-		items[statusBadgeID] = map[string]any{"text": "degraded", "tone": "warning", "label": "What is live is degraded" + where(degraded)}
+		items[statusBadgeID] = map[string]any{"text": "degraded", "tone": "warning", "label": "Live version is degraded" + where(degraded)}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": items})
 }

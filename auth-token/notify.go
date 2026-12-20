@@ -285,7 +285,7 @@ func (s *server) notifyEnded(cfg *config, gone []record, reason, by, byName stri
 		case reason == endLeaked:
 			n := notice{owner: sub, topic: topicLeaked, severity: "danger", title: what + " reported leaked and revoked"}
 			if by == "" {
-				n.body = "Whoever found it, such as a secret scanner, reported it. "
+				n.body = "It was reported by whoever found it, such as a secret scanner. "
 			} else {
 				n.body = byName + " reported it. "
 			}
@@ -343,10 +343,10 @@ func (s *server) warnExpiring(ctx context.Context) {
 		}
 		n := notice{owner: rec.Owner.Sub, topic: topicExpiring, severity: "warning", dedupeKey: "expiring-" + rec.ID,
 			title: "API token " + label(rec) + whose(rec) + " expires " + in,
-			body:  "Tokens cannot be extended: make a new one and switch to it before then."}
+			body:  "Tokens can't be extended. Make a new one and switch to it before then."}
 		if idle {
 			n.title = "API token " + label(rec) + whose(rec) + " stops " + in + " unless used"
-			n.body = "It stops for good after " + strconv.Itoa(cfg.MaxIdleDays) + " days unused; using it keeps it going. Revoke it if nothing needs it."
+			n.body = "It stops working after " + strconv.Itoa(cfg.MaxIdleDays) + " days without use. Use it to keep it active, or revoke it if nothing needs it."
 		}
 		switch err := s.deliver(ctx, n); {
 		case err == nil, errors.Is(err, errNoNotify):

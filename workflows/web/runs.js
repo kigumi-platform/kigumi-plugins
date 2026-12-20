@@ -80,12 +80,12 @@ const ACTIVE = new Set(["running", "queued", "waiting"]);
 const ACTIONS = {
   stop: {
     title: "Stop",
-    ask: { title: "Stop this run?", message: "Its running steps are stopped.", confirm: "Stop", tone: "danger" },
+    ask: { title: "Stop this run?", message: "Its running steps will be stopped.", confirm: "Stop", tone: "danger" },
     done: "Stop requested",
   },
   cancel: {
     title: "Cancel",
-    ask: { title: "Cancel this queued run?", message: "It leaves the queue and does not start.", confirm: "Cancel run", tone: "danger" },
+    ask: { title: "Cancel this queued run?", message: "It's removed from the queue and won't start.", confirm: "Cancel run", tone: "danger" },
     done: "Run cancelled",
   },
   retry: {
@@ -97,7 +97,7 @@ const ACTIONS = {
     title: "Run again",
     ask: {
       title: "Run this workflow again?",
-      message: "Starts a new run with the same parameters, of the workflow as it was for this run.",
+      message: "Starts a new run with the same parameters and the workflow version this run used.",
       confirm: "Run again",
       checkbox: { label: "Use the workflow as it is now", checked: false },
     },
@@ -105,7 +105,7 @@ const ACTIONS = {
   },
   delete: {
     title: "Delete",
-    ask: { title: "Delete this run?", message: "Its record and logs are removed. This cannot be undone.", confirm: "Delete", tone: "danger" },
+    ask: { title: "Delete this run?", message: "Its record and logs will be removed. This can't be undone.", confirm: "Delete", tone: "danger" },
     done: "Run deleted",
   },
 };
@@ -207,7 +207,7 @@ function down(unavailable) {
   if (!unavailable?.length) return null;
   const names = unavailable.map((u) => u.title || u.engine);
   const list = names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : names[0];
-  const text = `${list} did not answer, so ${names.length > 1 ? "their" : "its"} runs may be missing.`;
+  const text = `${list} ${names.length > 1 ? "aren't" : "isn't"} responding, so some runs may be missing.`;
   return el("p", text, { class: "k-muted", role: "status" });
 }
 
@@ -223,7 +223,7 @@ class Runs extends HTMLElement {
   #runs = []; // shown, newest first
   #tbody = null;
   #none = null;
-  #note = null; // the engines that did not answer
+  #note = null; // the engines that are not responding
   #refresh = null;
   #timer = 0;
   #off = null; // stops hearing live events
@@ -295,7 +295,7 @@ class Runs extends HTMLElement {
   #open(r) {
     this.kigumi.dialog
       .open({ element: RUN, title: r.title, size: "full", data: { engine: r.engine, id: r.id } })
-      .catch((err) => this.kigumi.notify?.(`Cannot show the run: ${err.message}`, { tone: "danger" }));
+      .catch((err) => this.kigumi.notify?.(`Couldn't open the run: ${err.message}`, { tone: "danger" }));
   }
 
   async #act(name, r) {
@@ -423,7 +423,7 @@ class Runs extends HTMLElement {
       this.#schedule();
       this.scrollIntoView({ block: "start" });
     } catch (err) {
-      this.kigumi.notify?.(`Cannot show that page of runs: ${err.message}`, { tone: "danger" });
+      this.kigumi.notify?.(`Couldn't load that page of runs: ${err.message}`, { tone: "danger" });
     }
   }
 

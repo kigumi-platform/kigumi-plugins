@@ -49,7 +49,7 @@ async function main() {
     if (!r.ok) throw new Error(`HTTP ${r.status}`);
     items = (await r.json()).items ?? [];
   } catch (e) {
-    status.textContent = `The API documents could not be loaded (${e.message}). Try again shortly.`;
+    status.textContent = `Couldn't load the API documents: ${e.message}. Try again shortly.`;
     return;
   }
   const configs = items.map((d, i) => ({

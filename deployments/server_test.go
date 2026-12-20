@@ -288,7 +288,7 @@ func TestPresence(t *testing.T) {
 // A partial answer's warnings go on to the tab.
 func TestForbiddenAndWarnings(t *testing.T) {
 	wd := newWorld(t)
-	wd.sources["dagu"]["instance:default/receipts-prod"] = `{"source": {"title": "Dagu"}, "items": [` + dep("d~2", "1.4.2", "succeeded") + `], "warnings": ["jenkins cannot be reached"]}`
+	wd.sources["dagu"]["instance:default/receipts-prod"] = `{"source": {"title": "Dagu"}, "items": [` + dep("d~2", "1.4.2", "succeeded") + `], "warnings": ["jenkins is unreachable"]}`
 	var got struct {
 		Sources []struct {
 			Plugin    string
@@ -298,7 +298,7 @@ func TestForbiddenAndWarnings(t *testing.T) {
 		}
 	}
 	decodeBody(t, wd.get("/api/deployments/deployments?ref=instance:default/receipts-prod", "alice"), &got)
-	if len(got.Sources) != 1 || strings.Join(got.Sources[0].Warnings, "") != "jenkins cannot be reached" {
+	if len(got.Sources) != 1 || strings.Join(got.Sources[0].Warnings, "") != "jenkins is unreachable" {
 		t.Errorf("warnings: %+v", got.Sources)
 	}
 	wd.down["argo"] = http.StatusForbidden
@@ -374,7 +374,7 @@ func TestStatusBadge(t *testing.T) {
 		}
 	}
 	wd.sources["dagu"]["instance:default/receipts-prod"] = `{"source": {"title": "Dagu"}, "items": [` + dep("d~2", "1.4.2", "succeeded") + `]}`
-	if got := strings.TrimSpace(wd.get("/_kigumi/cap/badge.v1/badges?entity=component:default/receipts", "alice").Body.String()); got != `{"items":{"status":{"label":"What is live is degraded","text":"degraded","tone":"warning"}}}` {
+	if got := strings.TrimSpace(wd.get("/_kigumi/cap/badge.v1/badges?entity=component:default/receipts", "alice").Body.String()); got != `{"items":{"status":{"label":"Live version is degraded","text":"degraded","tone":"warning"}}}` {
 		t.Errorf("degraded: %s", got)
 	}
 }

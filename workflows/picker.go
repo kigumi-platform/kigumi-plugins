@@ -332,7 +332,7 @@ func contains(list []string, s string) bool {
 // unavailable writes a catalog that cannot answer.
 func unavailable(w http.ResponseWriter, r *http.Request, err error) {
 	slog.WarnContext(r.Context(), "cannot ask the catalog", "err", err)
-	writeError(w, http.StatusServiceUnavailable, "unavailable", "the catalog cannot be asked")
+	writeError(w, http.StatusServiceUnavailable, "unavailable", "the catalog is unavailable")
 }
 
 // handleSuggest serves picker.v1 suggestions: the entities the field's

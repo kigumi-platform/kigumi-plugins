@@ -142,7 +142,7 @@ func (s *server) handleRelease(w http.ResponseWriter, r *http.Request, user stri
 	released, err := s.subjects.release(user)
 	if err != nil {
 		slog.ErrorContext(r.Context(), "cannot save user names", "err", err)
-		writeAPIError(w, http.StatusInternalServerError, "internal", "the change could not be saved")
+		writeAPIError(w, http.StatusInternalServerError, "internal", "couldn't save the change")
 		return
 	}
 	if !released {

@@ -365,7 +365,7 @@ func (s *server) describe(ctx context.Context, c *call) (*described, int, error)
 	status, _, err := s.dagu(ctx, c.cfg, http.MethodGet, "/api/v1/dags/"+url.PathEscape(c.dag), nil, &ans)
 	switch {
 	case err != nil:
-		return nil, http.StatusBadGateway, errors.New("Dagu cannot be reached")
+		return nil, http.StatusBadGateway, errors.New("Dagu is unreachable")
 	case status == http.StatusNotFound:
 		return nil, http.StatusNotFound, fmt.Errorf("Dagu has no workflow %s", c.dag)
 	case status != http.StatusOK:
@@ -422,7 +422,7 @@ func (s *server) handleStart(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusServiceUnavailable, "permission_unavailable", "permissions cannot be checked")
 		return
 	case !may:
-		writeError(w, http.StatusForbidden, "forbidden", "you may not start this workflow")
+		writeError(w, http.StatusForbidden, "forbidden", "you don't have permission to start this workflow")
 		return
 	}
 	fields, code, err := s.fields(r.Context(), c)
@@ -499,8 +499,8 @@ func (s *server) handleStart(w http.ResponseWriter, r *http.Request) {
 	status, msg, err := s.dagu(r.Context(), c.cfg, http.MethodPost, "/api/v1/dags/"+url.PathEscape(c.dag)+"/start", body, nil)
 	switch {
 	case err != nil:
-		slog.WarnContext(r.Context(), "Dagu cannot be reached", "dag", c.dag, "err", err)
-		writeError(w, http.StatusBadGateway, "dagu_error", "Dagu cannot be reached")
+		slog.WarnContext(r.Context(), "Dagu is unreachable", "dag", c.dag, "err", err)
+		writeError(w, http.StatusBadGateway, "dagu_error", "Dagu is unreachable")
 	case status >= 200 && status < 300, status == http.StatusConflict && strings.Contains(msg, "already exists"):
 		attrs := []any{"dag", c.dag, "run", req.ID, "by", startedBy(c.identity)}
 		if len(resolved.Limited) > 0 {

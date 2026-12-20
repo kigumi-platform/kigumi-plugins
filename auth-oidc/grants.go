@@ -162,7 +162,7 @@ func (st *grantStore) saveLocked() error {
 // the user's earlier grant, if any, stays.
 func (s *server) keepGrant(ctx context.Context, user string, si signin, refreshToken string) {
 	if refreshToken == "" {
-		slog.WarnContext(ctx, "the provider gave no refresh token, so it cannot be asked who this user is later; allow the offline_access scope for this client", "user", user)
+		slog.WarnContext(ctx, "the provider gave no refresh token, so the user can't be looked up later; allow the offline_access scope for this client", "user", user)
 		return
 	}
 	if err := s.grants.put(user, si.Subject, refreshToken, identity{Name: si.Name, Email: si.Email, Groups: si.Groups, IdPGroups: si.IdPGroups}); err != nil {
@@ -206,7 +206,7 @@ func (s *server) handleUser(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"identity": nil})
 	case refreshFailed:
 		slog.WarnContext(r.Context(), "cannot ask the provider who a user is", "user", user, "err", err)
-		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": map[string]string{"code": "provider_unavailable", "message": "the sign-in provider cannot be asked now"}})
+		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": map[string]string{"code": "provider_unavailable", "message": "the sign-in provider is unavailable right now"}})
 	default:
 		writeJSON(w, http.StatusOK, map[string]any{"identity": who})
 	}

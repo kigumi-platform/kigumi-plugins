@@ -22,7 +22,7 @@
     <h1>Signed-in devices</h1>
     <button type="button" class="secondary" id="others" hidden>Sign out all other devices</button>
   </div>
-  <p class="k-muted lede">Where you are signed in to {{.Title}}. Sign out any device you do not recognise.</p>
+  <p class="k-muted lede">Where you are signed in to {{.Title}}. Sign out any device you don't recognize.</p>
   <p class="k-muted" id="status" role="status">Loading…</p>
   <table id="mine" class="k-middle" hidden>
     <thead><tr><th>Device</th><th>Signed in with</th><th>Last active</th><th>Signed in</th><th>From</th><th class="k-actions" aria-label="Actions"></th></tr></thead>
@@ -101,7 +101,7 @@
 
     function failed(r) {
       const msg = r.body?.error?.message;
-      shell.notify(msg ? String(msg) : "That did not work (HTTP " + r.status + "). Try again.", "error");
+      shell.notify(msg ? String(msg) : "Something went wrong (HTTP " + r.status + "). Try again.", "error");
     }
 
     async function end(id, label) {
@@ -136,10 +136,10 @@
       const r = await api("GET", "");
       const status = $("status");
       if (r.status === 401) { status.textContent = "Guests have no signed-in devices."; return; }
-      if (r.status === 404) { status.textContent = "This site does not keep sign-in sessions."; return; }
+      if (r.status === 404) { status.textContent = "This site doesn't keep sign-in sessions."; return; }
       if (r.status !== 200 || !Array.isArray(r.body?.items)) { status.textContent = "Sessions are unavailable. Try reloading in a moment."; return; }
       const items = r.body.items;
-      status.textContent = items.length ? "" : "You are not signed in on any device with a session kept here.";
+      status.textContent = items.length ? "" : "You're not signed in on any other device.";
       status.hidden = items.length > 0;
       $("mine").hidden = !items.length;
       rows($("mine").querySelector("tbody"), items, loadMine);

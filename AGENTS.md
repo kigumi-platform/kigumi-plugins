@@ -45,6 +45,7 @@ make bundle    # core and every plugin in one image; examples/compose runs it
 - **Keywords are prefixed.** Schema keywords are `x-kigumi-*`; annotations are `kigumi/...`.
 - **Secure by default.** Default deny, fail closed, no secrets in logs, events, status or the UI. Secrets are referenced by name, never written in the catalog.
 - **UI:** works in light and dark, uses the shell's icons and `kit.css`. Check pages in a real browser.
+- **UI text reads like a product.** Short and plain, about what the person can do next: "No deployments yet.", "Couldn't load runs: timeout. Try again.", "You don't have permission to make API tokens. Ask an administrator." Tools don't "say" or "know" things, no hedging ("as far as it knows"), "can" not "may", contractions are fine. This covers page text, badges, status messages, notifications and API errors a page shows. API errors for developers stay exact (`limit is 1 to 200`). `TestUIText` fails on the phrases this rules out.
 - **Format:** `gofmt` is enforced by `make test`.
 - **Docs are for humans:** short sentences, lists for three or more items, examples before rules.
 - **Say what kigumi supports,** never that it is "compliant" or "certified": auditors certify organisations, not software. A plugin that keeps a data directory has its row in `guides/backup.md`. `make docs-check` holds both.

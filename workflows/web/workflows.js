@@ -13,7 +13,7 @@ const crumb = () => el("p", {}, el("a", { href: `${prefix}/` }, "Workflows"));
 async function getJSON(path) {
   const res = await fetch(path, { headers: { Accept: "application/json" } });
   const body = await res.json().catch(() => null);
-  if (!res.ok) throw new Error(body?.error?.message ?? `The server answered ${res.status}.`);
+  if (!res.ok) throw new Error(body?.error?.message ?? `Something went wrong (HTTP ${res.status}).`);
   return body;
 }
 

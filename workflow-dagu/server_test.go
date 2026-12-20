@@ -1271,7 +1271,7 @@ func TestStartFieldRequires(t *testing.T) {
 		t.Errorf("a target without one: %v", cx)
 	}
 	wd.started = nil
-	if rec := start(wd, `{"NAME": "abc", "ENV": "prod", "TO": "alice"}`); rec.Code != 422 || !strings.Contains(rec.Body.String(), `you may not use environment:default/prod for this field`) || len(wd.started) != 0 {
+	if rec := start(wd, `{"NAME": "abc", "ENV": "prod", "TO": "alice"}`); rec.Code != 422 || !strings.Contains(rec.Body.String(), `you don't have permission to use environment:default/prod for this field`) || len(wd.started) != 0 {
 		t.Errorf("denied: %d %s", rec.Code, rec.Body)
 	}
 

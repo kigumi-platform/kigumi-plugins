@@ -133,7 +133,7 @@ func (s *server) serveAPI(w http.ResponseWriter, r *http.Request, api string) {
 	if api != "openapi.yml" && s.masks.Load() == nil {
 		if err := s.reloadMasks(r.Context()); err != nil {
 			slog.ErrorContext(r.Context(), "restrictions not read", "err", err)
-			writeError(w, http.StatusServiceUnavailable, "store_error", "the restrictions cannot be read now; try again")
+			writeError(w, http.StatusServiceUnavailable, "store_error", "the restrictions can't be read right now; try again")
 			return
 		}
 	}

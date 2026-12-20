@@ -445,7 +445,7 @@ func TestResolveRequires(t *testing.T) {
 	if err != nil || len(a.batches) != 1 {
 		t.Fatal(err, a.batches)
 	}
-	if problems["ENV"] != "you may not use environment:default/prod for this field" || problems["TO"] != "you may not use group:default/admins for this field" || len(problems) != 2 {
+	if problems["ENV"] != "you don't have permission to use environment:default/prod for this field" || problems["TO"] != "you don't have permission to use group:default/admins for this field" || len(problems) != 2 {
 		t.Errorf("problems %v", problems)
 	}
 	if _, ok := got.Values["ENV"]; ok || got.Values["SVC"] != "component:default/api" || len(got.Refs) != 1 {
@@ -572,10 +572,10 @@ func TestResolveDiscover(t *testing.T) {
 		t.Errorf("the catalog was not asked with discover: %+v", last)
 	}
 	for values, want := range map[string]string{
-		"PLAIN=api":       "no entity component:default/api, or you may not read it",
-		"REPO=team-b/api": "no entity component:team-b/api, or you may not read it",  // not theirs to find
-		"SVC=web":         "no entity component:default/web, or you may not read it", // not a service
-		"REPO=nope":       "no entity component:default/nope, or you may not read it",
+		"PLAIN=api":       "no entity component:default/api, or you don't have permission to read it",
+		"REPO=team-b/api": "no entity component:team-b/api, or you don't have permission to read it",  // not theirs to find
+		"SVC=web":         "no entity component:default/web, or you don't have permission to read it", // not a service
+		"REPO=nope":       "no entity component:default/nope, or you don't have permission to read it",
 	} {
 		name, v, _ := strings.Cut(values, "=")
 		cat.full, cat.queries = nil, nil

@@ -894,7 +894,7 @@ func (s *server) answerLogin(w http.ResponseWriter, r *http.Request, c caller, c
 			return
 		case !ok:
 			s.reportDenied(r, s.typeAnswer(), "forbidden", &audit.Resource{Type: "login", ID: id})
-			writeError(w, http.StatusForbidden, "forbidden", "you may not sign in tools from the command line; ask an administrator")
+			writeError(w, http.StatusForbidden, "forbidden", "you don't have permission to sign in tools from the command line; ask an administrator")
 			return
 		case !recent(w, c, "sign a command-line tool in"):
 			return

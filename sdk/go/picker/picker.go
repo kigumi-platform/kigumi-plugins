@@ -40,8 +40,8 @@ const (
 // every picker and never say why: the rules behind a denial are not the
 // user's to read.
 const (
-	NotPermitted           = "You may not use this here"
-	PermissionsUnavailable = "Permissions cannot be checked now"
+	NotPermitted           = "You don't have permission to use this here"
+	PermissionsUnavailable = "Permissions can't be checked right now"
 )
 
 // NotOffered is a lookup item's Disabled for a value the user may see that

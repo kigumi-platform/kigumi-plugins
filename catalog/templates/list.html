@@ -4,7 +4,7 @@
 <h1>Entities</h1>
 {{if .NProbs}}<a class="k-badge warn" href="{{.Prefix}}/problems">⚠ {{.NProbs}} {{if eq .NProbs 1}}problem{{else}}problems{{end}}</a>{{end}}
 </div>
-{{if not .Complete}}<p class="k-tone-warning">The catalog has not read every source yet, such as just after kigumi starts: some entities may be missing for now.</p>{{end}}
+{{if not .Complete}}<p class="k-tone-warning">The catalog is still loading its sources, so some entities may be missing for now.</p>{{end}}
 <div class="entity-list">
 <details class="filters">
 <summary>Filters{{with .Active}} ({{len .}}){{end}}</summary>
@@ -37,7 +37,7 @@
 <td><a href="{{$.Href .}}">{{template "label" .}}</a>{{template "aka" .}}</td>
 <td><span class="k-badge kind {{$.KindClass .KindRef}}">{{.Kind}}</span></td>
 <td>{{.Metadata.Namespace}}</td>
-<td>{{if $.Limited .}}<span class="k-badge" title="You may find this entity, not read it">Limited</span>{{with $.OwnerName .}} <span class="k-muted">Owned by {{.}}</span>{{end}}{{else}}{{.Metadata.Description}}{{end}}</td>
+<td>{{if $.Limited .}}<span class="k-badge" title="You can find this entity but not open it">Limited</span>{{with $.OwnerName .}} <span class="k-muted">Owned by {{.}}</span>{{end}}{{else}}{{.Metadata.Description}}{{end}}</td>
 </tr>
 {{end}}
 </tbody>

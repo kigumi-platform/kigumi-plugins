@@ -427,7 +427,7 @@ func (s *server) observeDagu(ctx context.Context, code int, err error) {
 	case ctx.Err() != nil:
 		// The caller gave up: nothing learned about Dagu.
 	case err != nil:
-		s.health.Set("DaguReachable", false, "Unreachable", "Dagu cannot be reached: "+err.Error())
+		s.health.Set("DaguReachable", false, "Unreachable", "Dagu is unreachable: "+err.Error())
 	case code == http.StatusUnauthorized || code == http.StatusForbidden:
 		s.health.Set("DaguReachable", false, "Refused", fmt.Sprintf("Dagu refused the plugin's token (HTTP %d): check tokenFile", code))
 	case code >= 500:

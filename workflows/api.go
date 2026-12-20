@@ -320,8 +320,8 @@ func (s *server) handleWorkflow(w http.ResponseWriter, r *http.Request, identity
 	}
 	code, body, err := s.coreCall(r.Context(), http.MethodGet, identity, enginePath(e, ns, name), nil)
 	if err != nil {
-		slog.WarnContext(r.Context(), "workflow engine cannot be reached", "err", err)
-		writeError(w, http.StatusBadGateway, "engine_error", "the workflow engine cannot be reached")
+		slog.WarnContext(r.Context(), "workflow engine is unreachable", "err", err)
+		writeError(w, http.StatusBadGateway, "engine_error", "the workflow engine is unreachable")
 		return
 	}
 	if code != http.StatusOK {
@@ -441,8 +441,8 @@ func (s *server) handleStart(w http.ResponseWriter, r *http.Request, identity, n
 	}
 	code, ans, err := s.coreCall(r.Context(), http.MethodPost, identity, enginePath(e, ns, name)+"/runs", body)
 	if err != nil {
-		slog.WarnContext(r.Context(), "workflow engine cannot be reached", "err", err)
-		writeError(w, http.StatusBadGateway, "engine_error", "the workflow engine cannot be reached")
+		slog.WarnContext(r.Context(), "workflow engine is unreachable", "err", err)
+		writeError(w, http.StatusBadGateway, "engine_error", "the workflow engine is unreachable")
 		return
 	}
 	if code == http.StatusCreated {
@@ -509,8 +509,8 @@ func (s *server) forward(w http.ResponseWriter, r *http.Request, identity, ns, n
 	}
 	code, ans, err := s.coreCall(r.Context(), method, identity, enginePath(e, ns, name)+sub, body)
 	if err != nil {
-		slog.WarnContext(r.Context(), "workflow engine cannot be reached", "err", err)
-		writeError(w, http.StatusBadGateway, "engine_error", "the workflow engine cannot be reached")
+		slog.WarnContext(r.Context(), "workflow engine is unreachable", "err", err)
+		writeError(w, http.StatusBadGateway, "engine_error", "the workflow engine is unreachable")
 		return
 	}
 	relay(w, code, ans)

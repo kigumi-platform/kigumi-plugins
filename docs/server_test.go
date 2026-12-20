@@ -295,12 +295,12 @@ func TestPageURLs(t *testing.T) {
 		{"/docs/kigumi-system/handbook/runbooks/README", 200, "Restart"},
 		{"/docs/kigumi-system/handbook/runbooks/restart", 200, "Restart it."},
 		{"/docs/kigumi-system/handbook/notes/", 200, `<a href="/docs/kigumi-system/handbook/notes/one">One</a>`}, // a folder without a page
-		{"/docs/kigumi-system/handbook/nope", 404, "no such page"},
+		{"/docs/kigumi-system/handbook/nope", 404, "Page not found in this documentation"},
 		{"/docs/kigumi-system/handbook", 301, "/docs/kigumi-system/handbook/"},
-		{"/docs/default/secret/", 404, "may not read"},
-		{"/docs/default/nothing/", 404, "may not read"},
+		{"/docs/default/secret/", 404, "don&#39;t have access"},
+		{"/docs/default/nothing/", 404, "don&#39;t have access"},
 		{"/docs/default/broken/", 502, "no docs source handles svn"},
-		{"/docs/Bad/x/", 404, "no such page"},
+		{"/docs/Bad/x/", 404, "Page not found."},
 	} {
 		rec := wd.get(tc.path)
 		got := rec.Body.String()
@@ -787,7 +787,7 @@ func TestServerDrawnDiagrams(t *testing.T) {
 
 	// One that cannot be drawn is an image of why, not kept by the browser.
 	rec = wd.get("/docs/-/diagrams/" + bad + ".svg")
-	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "cannot be drawn: unexpected &lt;bad&gt; on line 1") || rec.Header().Get("Cache-Control") != "no-store" {
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "draw this diagram: unexpected &lt;bad&gt; on line 1") || rec.Header().Get("Cache-Control") != "no-store" {
 		t.Errorf("bad source: %d %v %s", rec.Code, rec.Header(), rec.Body)
 	}
 	// A key no page showed, or not a key.

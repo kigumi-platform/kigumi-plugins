@@ -283,7 +283,7 @@ func (w *healthWatch) tick(ctx context.Context) {
 		w.mu.Unlock()
 		slog.WarnContext(ctx, "cannot read core's status for platform health", "err", err)
 		if fails >= healthUnreadable {
-			h.SetStatus(condPlatformHealth, health.False, "StatusUnreadable", "Cannot read core's status, so problems are not told: "+err.Error())
+			h.SetStatus(condPlatformHealth, health.False, "StatusUnreadable", "Couldn't read core's status, so problems can't be reported: "+err.Error())
 		}
 		return
 	}

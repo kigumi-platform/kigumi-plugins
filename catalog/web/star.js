@@ -5,7 +5,7 @@
 
 const TITLES = {
   true: "Starred: click to unstar",
-  false: "Star: list it first in pickers and under Starred",
+  false: "Star to show it first in pickers and under Starred",
 };
 
 // set draws button as starred, or not.
@@ -26,7 +26,7 @@ async function toggle(button) {
     }
     set(button, starred);
   } catch (err) {
-    document.querySelector("kigumi-shell")?.notify?.(`Cannot ${starred ? "star" : "unstar"}: ${err.message}`, "error");
+    document.querySelector("kigumi-shell")?.notify?.(`Couldn't ${starred ? "star" : "unstar"}: ${err.message}`, "error");
   } finally {
     button.disabled = false;
     button.focus();

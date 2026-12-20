@@ -85,7 +85,7 @@ func (s *server) callerFor(w http.ResponseWriter, r *http.Request, methods ...st
 	id, err := s.verifier.Verify(r.Context(), tok)
 	switch {
 	case errors.Is(err, identity.ErrUnavailable):
-		writeError(w, http.StatusServiceUnavailable, "identity_unavailable", "who you are cannot be checked now; try again")
+		writeError(w, http.StatusServiceUnavailable, "identity_unavailable", "who you are can't be checked right now; try again")
 		return nil, false
 	case err != nil:
 		writeError(w, http.StatusUnauthorized, "unauthenticated", "sign in first")
@@ -96,7 +96,7 @@ func (s *server) callerFor(w http.ResponseWriter, r *http.Request, methods ...st
 	}
 	allow, err := s.authz.AllowedBatch(r.Context(), tok, []authz.Check{{Permission: s.permRead()}, {Permission: s.permExport()}, {Permission: s.permRestrict()}})
 	if err != nil {
-		writeError(w, http.StatusServiceUnavailable, "permission_unavailable", "permissions cannot be checked now; try again")
+		writeError(w, http.StatusServiceUnavailable, "permission_unavailable", "permissions can't be checked right now; try again")
 		return nil, false
 	}
 	return &caller{identity: tok, sub: id.Sub, all: allow[0], export: allow[1], restrict: allow[2]}, true
@@ -219,11 +219,11 @@ func (s *server) scope(w http.ResponseWriter, r *http.Request, c *caller, f *fil
 	case f.Entity != "":
 		ok, err := s.mayReadEntity(r.Context(), c.identity, f.Entity)
 		if err != nil {
-			writeError(w, http.StatusServiceUnavailable, "permission_unavailable", "permissions cannot be checked now; try again")
+			writeError(w, http.StatusServiceUnavailable, "permission_unavailable", "permissions can't be checked right now; try again")
 			return "", false
 		}
 		if !ok {
-			writeError(w, http.StatusForbidden, "forbidden", "you may not read the audit of "+f.Entity)
+			writeError(w, http.StatusForbidden, "forbidden", "you don't have permission to read the audit of "+f.Entity)
 			return "", false
 		}
 		return "entity", true
@@ -439,7 +439,7 @@ func (s *server) handleStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !c.all {
-		writeError(w, http.StatusForbidden, "forbidden", "you may not read the whole audit trail ("+s.permRead()+")")
+		writeError(w, http.StatusForbidden, "forbidden", "you don't have permission to read the whole audit trail ("+s.permRead()+")")
 		return
 	}
 	instances, err := s.store.status(r.Context())
@@ -471,7 +471,7 @@ func (s *server) handleStatus(w http.ResponseWriter, r *http.Request) {
 // answered.
 func (s *server) exporting(w http.ResponseWriter, r *http.Request, c *caller, format, scope string) bool {
 	if scope != "own" && !c.export {
-		writeError(w, http.StatusForbidden, "forbidden", "you may not export the audit trail ("+s.permExport()+")")
+		writeError(w, http.StatusForbidden, "forbidden", "you don't have permission to export the audit trail ("+s.permExport()+")")
 		return false
 	}
 	err := s.audit.Record(r.Context(), r, audit.Event{Type: s.typeExport(), Outcome: audit.Success,

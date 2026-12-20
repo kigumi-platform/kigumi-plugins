@@ -15,7 +15,7 @@ const live = document.getElementById("audit-live");
 const dialog = document.getElementById("audit-dialog");
 const LIVE_EVERY = 5000;
 const MAX_OFFSET = 10000;
-const LIVE_HINT = "Adds events to the top as they are stored, every 5 seconds, while ticked";
+const LIVE_HINT = "Adds new events to the top every 5 seconds";
 const FILTERS = ["since", "type", "activity", "outcome", "severity", "actor", "resource", "trace", "group", "plugin", "request", "entity", "instance", "owner", "correlation", "from", "to"];
 
 const params = new URLSearchParams(location.search);
@@ -86,7 +86,7 @@ async function load(p = page) {
   list.replaceChildren();
   tbody = null;
   if (!answer.items.length) {
-    message.textContent = p > 1 && total > 0 ? "No events on this page." : "No events match.";
+    message.textContent = p > 1 && total > 0 ? "No events on this page." : "No events match these filters.";
     message.hidden = false;
     if (p > 1 && total > 0) list.append(pagerNow());
   } else {
@@ -97,7 +97,7 @@ async function load(p = page) {
   }
   // Live adds to the first page only.
   live.disabled = p > 1;
-  live.parentElement.title = p > 1 ? "Live shows new events on page 1" : LIVE_HINT;
+  live.parentElement.title = p > 1 ? "Live updates work on page 1 only" : LIVE_HINT;
   if (p > 1) clearTimeout(timer);
   else poll();
 }
@@ -171,14 +171,14 @@ live.addEventListener("change", poll);
 function fail(err) {
   message.hidden = false;
   message.className = "k-error";
-  message.textContent = `The audit trail cannot be shown (${err.message}).`;
+  message.textContent = `Couldn't load the audit trail: ${err.message}`;
 }
 
 async function access() {
   const a = await get("/access");
   const scope = document.getElementById("audit-scope");
   if (!a.readAll) {
-    scope.replaceChildren(el("p", "You see what you did yourself. Those with audit.event.read see everyone's.", { class: "k-banner k-tone-info" }));
+    scope.replaceChildren(el("p", "You're seeing only your own actions. People with audit.event.read see everyone's.", { class: "k-banner k-tone-info" }));
   }
   // Everyone may export what they did; those who may, everything.
   exportMenu(a.export);
@@ -191,7 +191,7 @@ function exportMenu(all) {
   const menu = el("details", null, { class: "k-menu secondary" });
   menu.append(el("summary", "Export"));
   const items = el("div", null, { class: "audit-export" });
-  items.append(el("p", all ? "The events the filters pick" : "What you did yourself, as the filters pick", { class: "k-meta" }));
+  items.append(el("p", all ? "Events matching the filters" : "Your own events matching the filters", { class: "k-meta" }));
   // Each a format, with what it is for: the same words in each.
   const item = (tag, label, hint, attrs) => {
     const e = el(tag, null, attrs);
@@ -203,13 +203,13 @@ function exportMenu(all) {
   for (const [label, hint, format] of [
     ["JSON Lines", "Every field of each event", "jsonl"],
     ["OCSF", "For SIEMs and data lakes that take OCSF", "ocsf"],
-    ["CSV", "One row an event, for spreadsheets", "csv"],
+    ["CSV", "One row per event, for spreadsheets", "csv"],
   ]) {
     q.set("format", format);
     items.append(item("a", label, hint, { href: `${api}/export?${q}`, download: "" }));
   }
   if (all) {
-    const bundle = item("button", "Signed bundle", "For auditors, to verify nothing was changed", { type: "button" });
+    const bundle = item("button", "Signed bundle", "For auditors, to verify nothing was altered", { type: "button" });
     bundle.addEventListener("click", () => {
       menu.open = false;
       document.getElementById("audit-bundle").showModal();
@@ -246,18 +246,18 @@ async function status() {
     if (i.oldest) p.append(`, since ${when(i.oldest)}`);
     p.append(i.signedThrough >= i.last
       ? ". All are signed."
-      : `. Signed up to event ${i.signedThrough}; newer ones are signed at core's next checkpoint. `);
+      : `. Signed up to event ${i.signedThrough}; newer events are signed at core's next checkpoint. `);
     if (i.problems > 0) {
       p.append(el("span", `${i.problems} broken in the chain`, { class: "k-badge k-tone-danger" }));
-      p.append(" The events marked broken say why.");
+      p.append(" Open a broken event to see why.");
     }
     box.append(p);
   }
   const kept = st.retentionRules.length
-    ? `Kept here for ${st.retentionDays} days, or as long as the ${st.retentionRules.length === 1 ? "retention rule says" : `${st.retentionRules.length} retention rules say`} for the events it matches`
+    ? `Kept here for ${st.retentionDays} days, or as set by ${st.retentionRules.length === 1 ? "a retention rule" : `${st.retentionRules.length} retention rules`} for the events ${st.retentionRules.length === 1 ? "it matches" : "they match"}`
     : `Kept here for ${st.retentionDays} days`;
-  const holds = st.holds ? `; ${st.holds} legal ${st.holds === 1 ? "hold keeps" : "holds keep"} what ${st.holds === 1 ? "it covers" : "they cover"} longer` : "";
-  box.append(el("p", `${kept}${holds}. Older events are in core's audit log, and in any other audit sinks set up.`, { class: "k-meta" }));
+  const holds = st.holds ? `; ${st.holds} legal ${st.holds === 1 ? "hold keeps its" : "holds keep their"} events longer` : "";
+  box.append(el("p", `${kept}${holds}. Older events stay in core's audit log and in any other audit sinks.`, { class: "k-meta" }));
 }
 
 access()

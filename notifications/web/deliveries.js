@@ -126,7 +126,7 @@ function row(d) {
 async function again(d) {
   try {
     await api(`/deliveries/${encodeURIComponent(d.id)}/retry`, { method: "POST" });
-    shell.notify("It will be tried again shortly.");
+    shell.notify("It will be retried shortly.");
     load();
   } catch (err) {
     shell.notify(err.message, "error");
@@ -172,7 +172,7 @@ async function load(p = page) {
       },
     }));
   } catch (err) {
-    shell.notify(err.status === 403 ? "Only administrators see everyone's deliveries." : `Deliveries are unavailable (${err.message}).`, "error");
+    shell.notify(err.status === 403 ? "Only administrators see everyone's deliveries." : `Couldn't load deliveries: ${err.message}`, "error");
   }
 }
 

@@ -359,7 +359,7 @@ func (s *server) restrictCaller(w http.ResponseWriter, r *http.Request, methods 
 		return nil, false
 	}
 	if !c.restrict {
-		writeError(w, http.StatusForbidden, "forbidden", "you may not restrict people's events ("+s.permRestrict()+")")
+		writeError(w, http.StatusForbidden, "forbidden", "you don't have permission to restrict people's events ("+s.permRestrict()+")")
 		return nil, false
 	}
 	return c, true
@@ -469,7 +469,7 @@ func (s *server) placeRestriction(w http.ResponseWriter, r *http.Request, c *cal
 		return
 	case req.Subject == c.sub:
 		// Nobody hides their own actions from those who review them.
-		writeError(w, http.StatusForbidden, "own_events", "you may not restrict your own events; ask someone else who may")
+		writeError(w, http.StatusForbidden, "own_events", "you don't have permission to restrict your own events; ask someone else who can")
 		return
 	}
 	if err := checkReason(req.Reason); err != nil {

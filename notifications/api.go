@@ -229,7 +229,7 @@ func (s *server) listGroups(w http.ResponseWriter, r *http.Request, v viewer) {
 	ps, complete, err := s.fetchPolicies(r.Context(), v.raw)
 	if err != nil {
 		slog.WarnContext(r.Context(), "cannot read notification policies", "err", err)
-		writeError(w, http.StatusServiceUnavailable, "unavailable", "the catalog cannot be asked for notification policies now")
+		writeError(w, http.StatusServiceUnavailable, "unavailable", "the catalog is unavailable right now, so notification policies can't be read")
 		return
 	}
 	cfg := s.config()

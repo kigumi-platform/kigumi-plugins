@@ -453,7 +453,7 @@ func TestCLIWhoMayApprove(t *testing.T) {
 	g.core.perms = map[string]bool{alice.sub + " auth-token.tokens.create": true, bob.sub + " auth-token.cli-tokens.create": true}
 	g.s.authz.Reset()
 	if rec := g.do("POST", approve, "", &alice, nil); rec.Code != http.StatusForbidden || errCode(t, rec) != "forbidden" ||
-		!strings.Contains(rec.Body.String(), "you may not sign in tools from the command line") {
+		!strings.Contains(rec.Body.String(), "you don't have permission to sign in tools from the command line") {
 		t.Errorf("without cli-tokens.create: %d %s", rec.Code, rec.Body)
 	}
 	if rec := g.do("POST", "/api/tokens/tokens", `{}`, &bob, nil); rec.Code != http.StatusForbidden {
@@ -822,11 +822,11 @@ func TestCLIPagesWithoutPermission(t *testing.T) {
 	g.core.perms = map[string]bool{bob.sub + " auth-token.cli-tokens.create": true}
 	g.s.authz.Reset()
 	for _, path := range []string{"/tokens/cli?login=x", "/tokens/device?code=WDJB-MJHT"} {
-		if p := g.do("GET", path, "", &alice, nil).Body.String(); !strings.Contains(p, "Command-line sign-in is not allowed") ||
+		if p := g.do("GET", path, "", &alice, nil).Body.String(); !strings.Contains(p, "Command-line sign-in isn't allowed") ||
 			strings.Contains(p, `id="code-form"`) || !strings.Contains(p, `data-no-signin="true"`) {
 			t.Errorf("%s without the permission: %s", path, p)
 		}
-		if p := g.do("GET", path, "", &bob, nil).Body.String(); strings.Contains(p, "is not allowed") {
+		if p := g.do("GET", path, "", &bob, nil).Body.String(); strings.Contains(p, "isn't allowed") {
 			t.Errorf("%s with it: %s", path, p)
 		}
 	}

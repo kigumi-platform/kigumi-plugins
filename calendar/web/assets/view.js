@@ -382,7 +382,7 @@ export function calendarView(root, opts) {
       await api("/prefs", { method: "PUT", body: JSON.stringify({ layers: state.choices }) });
     } catch (err) {
       if (err.status === 403) state.canSave = false; // guests keep choices for the visit
-      else notes.append(el("p", { class: "cal-note warn" }, `Your choice could not be saved (${err.message}).`));
+      else notes.append(el("p", { class: "cal-note warn" }, `Couldn't save your choice: ${err.message}`));
     }
   }
 
@@ -535,18 +535,18 @@ export function calendarView(root, opts) {
   function drawNotes() {
     const out = [];
     if (state.error) {
-      out.push(el("p", { class: "cal-note danger" }, `The calendar could not be loaded (${state.error.message}). `,
+      out.push(el("p", { class: "cal-note danger" }, `Couldn't load the calendar: ${state.error.message}. `,
         el("button", { type: "button", onclick: load }, "Try again")));
     }
     const d = state.data;
-    for (const u of d?.unavailable ?? []) out.push(el("p", { class: "cal-note warn" }, `${u.sourceTitle} could not answer, so its events are missing: ${u.message}`));
+    for (const u of d?.unavailable ?? []) out.push(el("p", { class: "cal-note warn" }, `${u.sourceTitle} isn't responding, so its events are missing: ${u.message}`));
     if (d && !d.complete && !d.unavailable?.length) out.push(el("p", { class: "cal-note warn" }, "Some sources are still loading, so events may be missing. Reload in a moment."));
     notes.replaceChildren(...out);
   }
 
   function drawLayers(layers) {
     if (!layers.length) {
-      layerList.replaceChildren(el("li", { class: "cal-muted" }, opts.entity ? "Nothing is scheduled about this." : "No layers yet. Schedules in the catalog and calendar sources add them."));
+      layerList.replaceChildren(el("li", { class: "cal-muted" }, opts.entity ? "Nothing is scheduled about this." : "No layers yet. Add schedules to the catalog or install a calendar source."));
       return;
     }
     // The same layers again: only their state changes, so the list is

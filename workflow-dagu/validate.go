@@ -69,7 +69,7 @@ func (c *config) validateAnnotation(e *entity, check bool) []validationProblem {
 	if check {
 		sev = "error"
 	}
-	return []validationProblem{{Severity: sev, Field: path, Message: msg + "; the entity's runs cannot be listed, and none starts for it, until it is fixed"}}
+	return []validationProblem{{Severity: sev, Field: path, Message: msg + "; the entity's runs couldn't be listed, and none starts for it, until it is fixed"}}
 }
 
 func (s *server) handleValidate(w http.ResponseWriter, r *http.Request) {

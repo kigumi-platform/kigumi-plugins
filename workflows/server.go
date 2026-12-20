@@ -120,7 +120,7 @@ func newServer(token string) *server {
 	s.authz.Token = token
 	s.metrics = metrics.New(defaultPluginName)
 	s.gateAnswers = s.metrics.Counter("gate_answers_total", "Run gate answers, by reason: StartedInKigumi, Allowed, Suspended or Denied.", "reason")
-	s.gateErrors = s.metrics.Counter("gate_errors_total", "Run gate questions it could not answer, by what could not be asked: catalog, engine or permission.", "cause")
+	s.gateErrors = s.metrics.Counter("gate_errors_total", "Run gate checks that failed, by the dependency that failed: catalog, engine or permission.", "cause")
 	for _, r := range []string{gateStartedInKigumi, gateAllowed, gateSuspended, gateDenied} {
 		s.gateAnswers.WithLabelValues(r) // served as 0 before the first answer
 	}

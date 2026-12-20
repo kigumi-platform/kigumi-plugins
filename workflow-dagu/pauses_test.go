@@ -81,7 +81,7 @@ func TestResumeDue(t *testing.T) {
 		t.Errorf("not resumed: Dagu asked %v", wd.suspends)
 	}
 	// Told to both Workflows running the DAG, each its own team.
-	if len(wd.notified) != 2 || wd.notified[0]["body"] != "Resumed by itself, as its pause said: its schedule starts runs again." {
+	if len(wd.notified) != 2 || wd.notified[0]["body"] != "Resumed automatically, as planned; its schedule starts runs again." {
 		t.Errorf("notified %v", wd.notified)
 	}
 	if evs := got(2); len(evs) != 2 || !strings.HasPrefix(evs[0], "workflow-dagu.trigger.changed.v1 workflow:default/loud ") {
@@ -130,11 +130,11 @@ func TestPauseMessage(t *testing.T) {
 		r        *pauseRecord
 		msg, sev string
 	}{
-		"outside":  {nil, "Its schedule is paused in Dagu, outside kigumi: it runs only when started", "Info"},
+		"outside":  {nil, "Its schedule is paused in Dagu, outside kigumi, so it runs only when started manually", "Info"},
 		"until":    {&pauseRecord{By: "user:default/alice", At: watchNow, Reason: "migration", Until: &until}, "Paused by alice at 2026-11-15 12:00 UTC until 2026-11-15 13:00 UTC: migration", "Info"},
 		"no end":   {&pauseRecord{By: "user:default/alice", At: watchNow.Add(-pauseStale), Reason: "x"}, "Paused by alice at 2026-11-08 12:00 UTC, with no end set: x", "Info"},
 		"stale":    {&pauseRecord{By: "user:default/alice", At: watchNow.Add(-pauseStale - time.Minute), Reason: "x"}, "Paused by alice at 2026-11-08 11:59 UTC, with no end set: x", "Warning"},
-		"overdue":  {&pauseRecord{By: "user:default/alice", At: watchNow.Add(-time.Hour), Reason: "x", Until: &overdue}, "Paused by alice at 2026-11-15 11:00 UTC, to resume at 2026-11-15 11:57 UTC, which is late: Dagu cannot be asked to: x", "Warning"},
+		"overdue":  {&pauseRecord{By: "user:default/alice", At: watchNow.Add(-time.Hour), Reason: "x", Until: &overdue}, "Paused by alice at 2026-11-15 11:00 UTC, to resume at 2026-11-15 11:57 UTC, but it hasn't resumed yet: x", "Warning"},
 		"in grace": {&pauseRecord{By: "user:default/alice", At: watchNow.Add(-time.Hour), Reason: "x", Until: &[]time.Time{watchNow.Add(-time.Minute)}[0]}, "Paused by alice at 2026-11-15 11:00 UTC until 2026-11-15 11:59 UTC: x", "Info"},
 	} {
 		wd.s.pauses.forget("create-service")
@@ -203,7 +203,7 @@ func TestSuspendReadBack(t *testing.T) {
 		return false
 	}
 	rec := wd.call("PUT", suspendPath, `{"suspended": true, "reason": "x"}`)
-	if rec.Code != 502 || !strings.Contains(rec.Body.String(), "did not change") {
+	if rec.Code != 502 || !strings.Contains(rec.Body.String(), "didn't apply the schedule change") {
 		t.Errorf("%d %s", rec.Code, rec.Body)
 	}
 	if len(wd.notified) != 0 {

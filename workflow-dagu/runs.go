@@ -1116,7 +1116,7 @@ func (s *server) daguCall(ctx context.Context, c *config, method, path, accept s
 	resp, err := s.client.Do(req)
 	if err != nil {
 		s.observeDagu(ctx, 0, err)
-		return nil, errors.New("Dagu cannot be reached")
+		return nil, errors.New("Dagu is unreachable")
 	}
 	s.observeDagu(ctx, resp.StatusCode, nil)
 	return resp, nil

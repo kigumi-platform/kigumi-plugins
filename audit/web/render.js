@@ -213,7 +213,7 @@ function changesTable(changes) {
     tr.append(el("td"));
     tr.firstChild.append(el("code", c.field));
     if (c.redacted || c.truncated) {
-      const td = el("td", c.redacted ? "Changed; its values are left out, as the field is sensitive." : "Changed; its values were too long to keep.", { class: "k-muted" });
+      const td = el("td", c.redacted ? "Changed; its values are left out, as the field is sensitive." : "Changed (values too long to record).", { class: "k-muted" });
       td.colSpan = 2;
       tr.append(td);
     } else {
@@ -252,7 +252,7 @@ async function related(item, more, into) {
   try {
     const answer = await more.get(`/events?${q}`);
     if (!answer.items.length) {
-      into.replaceChildren(el("p", "None you may see.", { class: "k-muted" }));
+      into.replaceChildren(el("p", "None you have access to.", { class: "k-muted" }));
       return;
     }
     const table = el("table");
@@ -280,9 +280,9 @@ async function related(item, more, into) {
     }
     table.append(body);
     into.replaceChildren(table);
-    if (answer.next) into.append(el("p", "The 50 newest are shown.", { class: "k-meta" }));
+    if (answer.next) into.append(el("p", "Showing the 50 most recent.", { class: "k-meta" }));
   } catch (err) {
-    into.replaceChildren(el("p", `They cannot be shown (${err.message}).`, { class: "k-error" }));
+    into.replaceChildren(el("p", `Couldn't load them: ${err.message}`, { class: "k-error" }));
   }
 }
 
@@ -300,7 +300,7 @@ export function details(item, ctx, more) {
     dl.append(dd);
   };
   if (item.restricted) {
-    wrap.append(el("p", "A person in this event is restricted (GDPR Art. 18): they show as a pseudonym, and their sessions, addresses and tokens as restricted.", { class: "k-banner k-tone-info" }));
+    wrap.append(el("p", "A person in this event is restricted (GDPR Art. 18): they appear as a pseudonym, and their sessions, addresses and tokens are hidden.", { class: "k-banner k-tone-info" }));
   }
   add("When", when(e.time));
   add("Type", el("code", e.type));
@@ -328,7 +328,7 @@ export function details(item, ctx, more) {
   const chain = el("span");
   chain.append(chainBadge(item.chain));
   chain.append(" ", item.chain.ok
-    ? (item.chain.signed ? "Its hash matches, it links to the event before, and a verified checkpoint signs it." : "Its hash matches and it links to the event before; the next checkpoint will sign it.")
+    ? (item.chain.signed ? "Hash matches, links to the previous event, and is signed by a verified checkpoint." : "Hash matches and links to the previous event; the next checkpoint will sign it.")
     : item.chain.problem);
   add("Chain", chain);
   if (e.correlationId) add("Correlation", el("code", e.correlationId));
@@ -340,13 +340,13 @@ export function details(item, ctx, more) {
     const q = more.entity ? `?${new URLSearchParams({ entity: more.entity })}` : "";
     more.get(`/events/${encodeURIComponent(item.instance)}/${item.seq}${q}`).then((full) => {
       kept.className = "";
-      kept.textContent = full.keptUntil ? when(full.keptUntil) : "As the retention says";
+      kept.textContent = full.keptUntil ? when(full.keptUntil) : "Per retention policy";
       if (full.holds?.length) {
         kept.append(" ", el("span", "On legal hold", { class: "k-badge k-tone-warning" }),
           ` kept longer by ${full.holds.map((h) => h.reason).join("; ")}`);
       }
     }).catch(() => {
-      kept.textContent = "Cannot be told now";
+      kept.textContent = "Unknown right now";
     });
   }
   wrap.append(dl);
@@ -357,7 +357,7 @@ export function details(item, ctx, more) {
     if (more.href) head.append(el("a", "Show on the page", { href: more.href(e.correlationId) }));
     const list = el("div");
     list.append(el("p", "Loading…", { class: "k-muted" }));
-    wrap.append(head, el("p", "Events with the same correlation id: the same action, such as one workflow run, oldest first.", { class: "k-meta" }), list);
+    wrap.append(head, el("p", "Events with the same correlation id, from one action such as a workflow run, oldest first.", { class: "k-meta" }), list);
     related(item, more, list);
   }
   const id = `audit-json-${item.instance}-${item.seq}`.replace(/[^A-Za-z0-9_-]/g, "-");
@@ -371,8 +371,8 @@ export function details(item, ctx, more) {
   code.append(highlight(json, "json"));
   pre.append(code);
   const written = item.restricted
-    ? "A restricted person's values are hidden, so this is not as core signed it; the signed original is in core's audit log and the sinks."
-    : "As core wrote and signed it: a field without a value is left out.";
+    ? "A restricted person's values are hidden, so this differs from what core signed. The signed original is in core's audit log and the sinks."
+    : "As core wrote and signed it. Fields without a value are left out.";
   const note = el("p", written, { class: "k-meta" });
   if (more) {
     // Every field an event may hold, those this one lacks as null, from
@@ -387,10 +387,10 @@ export function details(item, ctx, more) {
         const shown = on ? JSON.stringify(withEmpty(e, await more.schema), null, 2) : json;
         code.replaceChildren(highlight(shown, "json"));
         note.textContent = on
-          ? "Every field an event may hold; those this event has no value for are shown as null. Copy copies the event as written."
+          ? "Every field an event can have; fields this event doesn't have show as null. Copy copies the event as written."
           : written;
       } catch (err) {
-        note.textContent = `The fields cannot be shown (${err.message}).`;
+        note.textContent = `Couldn't load the fields: ${err.message}`;
       }
     });
     tools.append(toggle);

@@ -92,16 +92,16 @@ function by(s) {
   return m ? m[1] : s;
 }
 
-// drift says which tools disagree on what is live, as "A says 1.4.2, B
-// says 1.5.0", or "" when they agree or fewer than two know.
+// drift says which tools disagree on what is live, as "A reports 1.4.2,
+// B reports 1.5.0", or "" when they agree or fewer than two report one.
 function drift(sources) {
   const live = sources.filter((s) => s.current);
   if (new Set(live.map((s) => s.current.version)).size < 2) return "";
-  return live.map((s) => `${s.title} says ${s.current.version}`).join(", ");
+  return live.map((s) => `${s.title} reports ${s.current.version}`).join(", ");
 }
 
 function driftBanner(text) {
-  return el("div", `The deploy tools disagree on what is live: ${text}.`, { class: "k-banner k-tone-warning", role: "status" });
+  return el("div", `Deploy tools don't agree on the live version: ${text}.`, { class: "k-banner k-tone-warning", role: "status" });
 }
 
 class DeploymentsTab extends HTMLElement {
@@ -119,7 +119,7 @@ class DeploymentsTab extends HTMLElement {
     this.#render()
       .catch((err) => {
         console.error(`${TAG}:`, err);
-        this.replaceChildren(el("p", `Deployments cannot be shown (${err.message}).`, { class: "k-error" }));
+        this.replaceChildren(el("p", `Couldn't load deployments: ${err.message}. Try again.`, { class: "k-error" }));
       })
       .finally(() => {
         this.#listen();
@@ -186,11 +186,11 @@ class DeploymentsTab extends HTMLElement {
           const q = new URLSearchParams({ ref, source: s.plugin, cursor: c.cursor() });
           const next = (await this.#get(`/deployments?${q}`)).sources?.[0];
           if (next?.error) throw new Error(next.error);
-          if (next?.forbidden) throw new Error("you may not see them");
+          if (next?.forbidden) throw new Error("you don't have permission to see them");
           s.items = next?.items ?? [];
           s.nextCursor = next?.nextCursor;
         } catch (err) {
-          s.pageError = `Page ${c.page} cannot be shown (${err.message}): the newest are.`;
+          s.pageError = `Page ${c.page} is no longer available (${err.message}), so the latest are shown.`;
           c.reset();
         }
       }
@@ -206,7 +206,7 @@ class DeploymentsTab extends HTMLElement {
       await this.#render();
       this.querySelector(`[data-source="${CSS.escape(plugin)}"]`)?.scrollIntoView({ block: "start" });
     } catch (err) {
-      this.kigumi.notify?.(`Cannot show that page: ${err.message}`, { tone: "danger" });
+      this.kigumi.notify?.(`Couldn't load that page: ${err.message}`, { tone: "danger" });
     }
   }
 
@@ -232,7 +232,7 @@ class DeploymentsTab extends HTMLElement {
       return;
     }
     if (!sources.length) {
-      this.replaceChildren(el("p", "No deploy tool says anything of this entity.", { class: "k-muted" }));
+      this.replaceChildren(el("p", "No deployments yet.", { class: "k-muted" }));
       return;
     }
     this.replaceChildren(...this.#sources(sources));
@@ -292,13 +292,13 @@ class DeploymentsTab extends HTMLElement {
           const td = el("td", null, { rowspan: String(sources.length) });
           td.append(name);
           // Tools that disagree on what is live there.
-          if (d) td.append(" ", el("span", "tools disagree", { class: "k-badge k-tone-warning", title: d }));
+          if (d) td.append(" ", el("span", "versions differ", { class: "k-badge k-tone-warning", title: d }));
           tr.append(td);
         }
         if (!s) {
-          tr.append(el("td", "Not deployed, as far as any tool knows", { class: "k-muted", colspan: "4" }));
+          tr.append(el("td", "Not deployed", { class: "k-muted", colspan: "4" }));
         } else if (s.error) {
-          tr.append(el("td", `Cannot be asked: ${s.error}`, { class: "k-muted", colspan: "3" }), el("td", s.title));
+          tr.append(el("td", `Not responding: ${s.error}`, { class: "k-muted", colspan: "3" }), el("td", s.title));
         } else {
           const live = el("td");
           live.append(s.current ? this.#runLink(el("code", s.current.version), s.current, r.ref) : el("span", "nothing", { class: "k-muted" }));
@@ -337,11 +337,11 @@ class DeploymentsTab extends HTMLElement {
       section.append(title);
     }
     if (s.error) {
-      section.append(el("p", `${s.title} cannot be asked: ${s.error}`, { class: "k-error" }));
+      section.append(el("p", `${s.title} isn't responding: ${s.error}`, { class: "k-error" }));
       return section;
     }
     if (s.forbidden) {
-      section.append(el("p", `You may not see ${s.title}'s deployments here.`, { class: "k-muted" }));
+      section.append(el("p", `You don't have permission to see ${s.title} deployments.`, { class: "k-muted" }));
       return section;
     }
     // A partial answer: what the tool could not read.
@@ -361,7 +361,7 @@ class DeploymentsTab extends HTMLElement {
       row("Live", this.#runLink(el("code", s.current.version), s.current, this.kigumi.entityRef), " ", said);
       if (s.current.revision) row("Revision", el("code", s.current.revision));
     } else {
-      row("Live", el("span", "nothing, as far as it knows", { class: "k-muted" }));
+      row("Live", el("span", "Unknown", { class: "k-muted" }));
     }
     if (s.health) row("Health", health(s.health), s.health.message ? ` ${s.health.message}` : "");
     if (!framed) row("From", tool);
@@ -379,7 +379,7 @@ class DeploymentsTab extends HTMLElement {
         v.append(this.#runLink(d.version, d, this.kigumi.entityRef));
         // The one that is live, which a newer failed or running one may
         // be above.
-        if (s.current?.id && d.id === s.current.id) v.append(" ", el("span", "live", { class: "k-badge", title: "What is live" }));
+        if (s.current?.id && d.id === s.current.id) v.append(" ", el("span", "live", { class: "k-badge", title: "Live now" }));
         if (d.message) v.append(el("div", d.message, { class: "k-small k-muted" }));
         const st = el("td");
         st.append(status(d));

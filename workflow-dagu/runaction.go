@@ -83,7 +83,7 @@ func (s *server) handleRunAction(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !perms[perm] {
-		writeError(w, http.StatusForbidden, "forbidden", "you may not "+req.Action+" this entity's workflow runs")
+		writeError(w, http.StatusForbidden, "forbidden", "you don't have permission to "+req.Action+" this entity's workflow runs")
 		return
 	}
 	run, ok := s.ownRun(w, r, sc, dag, id)

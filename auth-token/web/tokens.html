@@ -83,7 +83,7 @@
   <main id="app" data-prefix="{{.Prefix}}" data-all="{{.All}}" data-accounts="{{.Accounts}}">
   {{if .All}}
     <div class="k-title"><h1>All API tokens</h1></div>
-    <p class="k-muted lede">Every user's and service account's API tokens. Revoke a token you do not trust, all of someone's when they leave, or all of a retired pipeline's.</p>
+    <p class="k-muted lede">API tokens of every user and service account. Revoke a token you don't trust, all of someone's tokens when they leave, or all of a retired pipeline's.</p>
     <form class="k-toolbar" id="filter" method="get">
       <select name="kind" aria-label="Whose tokens">
         <option value="">Everyone</option>
@@ -117,20 +117,20 @@
       <h1>Service account tokens</h1>
       <button type="button" id="new" hidden>New token</button>
     </div>
-    <p class="k-muted lede">Tokens for pipelines and other machines: they call this site's API as a service account, with what its groups may do, not as you. Make one token for each pipeline. Service accounts are <code>ServiceAccount</code> entities in the catalog; the members of the group that owns one make and revoke its tokens.</p>
+    <p class="k-muted lede">Tokens for pipelines and other machines. They call the API as a service account, with its groups' access, not yours. Make one token per pipeline. Service accounts are <code>ServiceAccount</code> entities in the catalog; members of the owning group make and revoke their tokens.</p>
     <form class="k-toolbar" id="account-bar" hidden>
       <select name="account" aria-label="Service account"></select>
       <span class="k-muted" id="account-info"></span>
     </form>
-    <p class="k-muted lede" id="no-create" hidden>You may not make tokens for service accounts. Ask an administrator if you need one; you can still revoke your groups' accounts' tokens.</p>
+    <p class="k-muted lede" id="no-create" hidden>You don't have permission to make service account tokens. Ask an administrator if you need one. You can still revoke tokens of your groups' accounts.</p>
   {{else}}
     <div class="k-title">
       <h1>API tokens</h1>
       <button type="button" id="new"{{if .NoCreate}} hidden{{end}}>New token</button>
     </div>
-    <p class="k-muted lede">Tokens let scripts and tools call this site's API as you, with what you may do. Send one as <code>Authorization: Bearer &lt;token&gt;</code>. Every token expires; revoke any you no longer use.</p>
+    <p class="k-muted lede">Tokens let scripts and tools call the API as you, with your access. Send one as <code>Authorization: Bearer &lt;token&gt;</code>. Every token expires; revoke any you no longer use.</p>
     <p class="k-muted lede" id="active-until" hidden></p>
-    <p class="k-muted lede" id="no-create"{{if not .NoCreate}} hidden{{end}}>You may not make API tokens. Ask an administrator if you need one.</p>
+    <p class="k-muted lede" id="no-create"{{if not .NoCreate}} hidden{{end}}>You don't have permission to make API tokens. Ask an administrator if you need one.</p>
   {{end}}
   {{if not .All}}
     <form class="k-card k-form" id="create" hidden>
@@ -146,7 +146,7 @@
         <label class="check"><input type="radio" name="access" value="read"> Read only <span class="k-muted">— can look things up but not change anything</span></label>
         <label class="check"><input type="radio" name="access" value="custom"> Custom <span class="k-muted">— choose the plugins, and optionally the permissions</span></label>
         <div id="custom" hidden>
-          <p class="k-muted">Read lets the token look things up; write lets it change them too. The token never does more than {{if .Accounts}}the account{{else}}you{{end}} may.</p>
+          <p class="k-muted">Read lets the token look things up; write lets it change them too. The token can never do more than {{if .Accounts}}the account{{else}}you{{end}} can.</p>
           <table class="scopes k-middle">
             <thead><tr><th>Plugin</th><th>Access</th></tr></thead>
             <tbody></tbody>
@@ -164,7 +164,7 @@
       </div>
     </form>
     <section class="k-banner k-tone-ok" id="created" hidden role="status">
-      <strong>Copy the new token now. You will not see it again.</strong>
+      <strong>Copy the new token now. You won't see it again.</strong>
       <div class="secret"><code id="secret"></code><button type="button" class="secondary" data-k-copy="secret">Copy</button></div>
       <span class="k-muted">Try it:</span>
       <pre><code id="example"></code></pre>
@@ -178,7 +178,7 @@
     {{if .All}}<div id="pager"></div>{{else}}
     <details id="ended-box" hidden>
       <summary>Ended (<span id="ended-count">0</span>)</summary>
-      <p class="k-muted">Tokens that no longer work: revoked, reported leaked, expired, unused for too long, signed out, or replaced by signing the same tool in again. They are listed for a while, then deleted.</p>
+      <p class="k-muted">Tokens that no longer work: revoked, reported leaked, expired, unused too long, signed out, or replaced by a new sign-in from the same tool. They're removed after a while.</p>
       <table id="ended" class="k-middle">
         <thead><tr><th>Name</th><th>Token</th><th>Created</th><th>Ended</th><th>Last used</th></tr></thead>
         <tbody></tbody>
@@ -190,7 +190,7 @@
         <h2 id="ci-title">CI jobs</h2>
         <button type="button" class="danger" id="ci-revoke" hidden></button>
       </div>
-      <p class="k-muted lede">Pipelines that act as this account with no stored secret: each job exchanges the token its platform signs for a token of the account that lasts minutes, when a trust rule in the account's <code>spec.federation</code> accepts it. The account's team changes the rules in the catalog.</p>
+      <p class="k-muted lede">CI jobs can act as this account without a stored secret: each job exchanges its platform's signed token for a short-lived token of this account, when a trust rule in the account's <code>spec.federation</code> accepts it. The owning team edits the rules in the catalog.</p>
       <p class="k-muted" id="ci-status"></p>
       <table id="ci-rules" class="k-middle" hidden>
         <thead><tr><th>Trust rule</th><th>Accepts</th><th>Tokens</th><th>Last exchange</th><th class="k-actions" aria-label="Actions"></th></tr></thead>

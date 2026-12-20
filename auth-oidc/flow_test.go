@@ -579,11 +579,11 @@ func TestProviderErrorPage(t *testing.T) {
 func TestDiscoveryFailures(t *testing.T) {
 	env := newTestEnv(t, nil)
 	env.idp.issuer = "https://other.example"
-	failed(t, env.do("GET", "/oidc/login?login=L1", nil), 502, "cannot be reached")
+	failed(t, env.do("GET", "/oidc/login?login=L1", nil), 502, "is unreachable")
 	// Unreachable provider.
 	env = newTestEnv(t, nil)
 	env.idp.srv.Close()
-	failed(t, env.do("GET", "/oidc/login?login=L1", nil), 502, "cannot be reached")
+	failed(t, env.do("GET", "/oidc/login?login=L1", nil), 502, "is unreachable")
 }
 
 // discovered is env's ProviderDiscovered condition; the plugin stays ready

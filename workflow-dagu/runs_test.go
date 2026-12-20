@@ -1302,7 +1302,7 @@ func TestRunActionFieldRequires(t *testing.T) {
 		code  int
 		want  string
 	}{
-		"denied":     {func() { rw.denyUse = []string{"environment:default/prod"} }, 409, "you may not use environment:default/prod for this field"},
+		"denied":     {func() { rw.denyUse = []string{"environment:default/prod"} }, 409, "you don't have permission to use environment:default/prod for this field"},
 		"cannot ask": {func() { rw.downUse = true }, 503, "permission_unavailable"},
 	} {
 		rw.denyUse, rw.downUse = nil, false

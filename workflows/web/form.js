@@ -58,7 +58,7 @@ function input(f, value) {
   // drop a pattern as common as [a-z-] without a word.
   if (f.pattern) {
     const matches = compile(f.pattern);
-    const check = () => box.setCustomValidity(box.value === "" || matches(box.value) ? "" : "This does not have the right form.");
+    const check = () => box.setCustomValidity(box.value === "" || matches(box.value) ? "" : "This isn't in the right format.");
     box.addEventListener("input", check);
     check();
   }
@@ -121,18 +121,18 @@ function triggersView(triggers, setSuspended, suspended) {
 function suspendedView(s, ungated) {
   if (!s?.enabled) return null;
   if (!s.active) {
-    return el("p", { className: "k-banner k-tone-warning" }, "Its suspend in the Workflow ended",
-      ...(s.until ? [" ", moment(s.until)] : []), ": runs its schedule starts go on again. Remove spec.suspend from the Workflow.");
+    return el("p", { className: "k-banner k-tone-warning" }, "The suspension in the Workflow has ended",
+      ...(s.until ? [" ", moment(s.until)] : []), ": scheduled runs start again. Remove spec.suspend from the Workflow.");
   }
   if (ungated) {
     return el("p", { className: "k-banner k-tone-warning" }, "Suspended in the Workflow",
       ...(s.until ? [" until ", moment(s.until)] : []), s.reason ? `: ${s.reason}` : "",
-      ". This has no effect: its runs do not ask kigumi's gate first, so its schedule still runs. Add ",
-      el("code", {}, "kigumi workflow gate"), " as the first thing its runs do.");
+      ". This has no effect: its runs don't check kigumi's gate first, so scheduled runs still start. Add ",
+      el("code", {}, "kigumi workflow gate"), " as the first step of its runs.");
   }
   return el("p", { className: "k-banner" }, "Suspended in the Workflow",
     ...(s.until ? [" until ", moment(s.until)] : []), s.reason ? `: ${s.reason}` : "",
-    ". Its gate skips the runs its schedule starts; people may still start it.");
+    ". Scheduled runs are skipped; people can still start it.");
 }
 
 const maxNext = 3;
@@ -159,7 +159,7 @@ function untilChoices(now = new Date()) {
 // pauseView says who paused t, when, why and until when.
 function pauseView(p) {
   if (!p) return null;
-  if (p.outside) return el("p", { className: "k-muted" }, "Paused in the engine, outside kigumi: who and why are not known.");
+  if (p.outside) return el("p", { className: "k-muted" }, "Paused in the engine, outside kigumi, so who paused it and why is unknown.");
   const who = String(p.by ?? "").replace(/^user:/, "").replace(/^default\//, "");
   const parts = [`Paused by ${who || "someone"}`];
   if (p.at) parts.push(" ", moment(p.at));
@@ -179,11 +179,11 @@ function pauseForm(name, done) {
   const error = el("p", { className: "wf-error", role: "alert" });
   const form = el("form", { className: "wf-pause-form", "aria-label": `Pause ${name}` },
     el("p", { className: "wf-pause-title" }, el("strong", {}, `Pause ${name}`)),
-    el("p", { className: "k-muted" }, "It starts no runs while paused."),
+    el("p", { className: "k-muted" }, "No runs start while it's paused."),
     el("label", {}, "Reason", reason),
     el("label", {}, "How long", until, custom),
-    el("p", { className: "k-muted" }, "It resumes by itself then, unless someone resumes or pauses it again first."),
-    el("p", { className: "k-muted" }, "Anyone who may see this workflow reads the reason: keep secrets out of it."),
+    el("p", { className: "k-muted" }, "It resumes automatically then, unless someone resumes or pauses it before."),
+    el("p", { className: "k-muted" }, "Anyone who can see this workflow can read the reason, so keep secrets out of it."),
     error,
     el("div", { className: "k-toolbar" },
       el("button", { type: "submit" }, `Pause ${name}`),
@@ -192,7 +192,7 @@ function pauseForm(name, done) {
     e.preventDefault();
     const why = reason.value.trim();
     if (!why) {
-      error.textContent = "Say why it is paused.";
+      error.textContent = "Give a reason for pausing.";
       return;
     }
     const c = choices[Number(until.value)];
@@ -298,20 +298,20 @@ export async function startForm(o) {
   const query = o.entity ? `?entity=${encodeURIComponent(o.entity)}` : "";
   const res = await o.call(path + query, { headers: { Accept: "application/json" } });
   const answer = await res.json().catch(() => null);
-  if (!res.ok) throw new Error(answer?.error?.message ?? `The server answered ${res.status}.`);
+  if (!res.ok) throw new Error(answer?.error?.message ?? `Something went wrong (HTTP ${res.status}).`);
   const { workflow, pages, canStart, prefill, entity, triggers, engine, suspend: suspended } = answer;
   async function suspend(t, body) {
     const res = await o.call(`${path}/triggers/${encodeURIComponent(t.id)}/suspended`, {
       method: "PUT", headers: { "Content-Type": "application/json", Accept: "application/json" }, body: JSON.stringify(body),
     });
     const ans = await res.json().catch(() => null);
-    if (!res.ok) throw new Error(ans?.error?.message ?? `The server answered ${res.status}.`);
+    if (!res.ok) throw new Error(ans?.error?.message ?? `Something went wrong (HTTP ${res.status}).`);
     return ans;
   }
   const head = [...o.top(workflow), engineView(engine), workflow.description ? el("p", {}, workflow.description) : null,
     entity ? el("p", { className: "k-muted" }, `For ${entity}`) : null, triggersView(triggers, suspend, suspended)];
   if (!canStart) {
-    show(...head.filter(Boolean), banner("You may not start this workflow.", "warning"));
+    show(...head.filter(Boolean), banner("You don't have permission to start this workflow.", "warning"));
     return;
   }
 
@@ -452,12 +452,12 @@ export async function startForm(o) {
       }
       const fields = body?.error?.fields ?? {};
       errors = fields;
-      notice = body?.error?.message ?? `The server answered ${res.status}.`;
+      notice = body?.error?.message ?? `Something went wrong (HTTP ${res.status}).`;
       const bad = pages.findIndex((p) => p.fields.some((f) => fields[f.name]));
       if (bad >= 0) go(bad);
       else draw(true);
     } catch {
-      notice = "The server cannot be reached. Nothing is lost: try again.";
+      notice = "Couldn't reach the server. Nothing was lost; try again.";
       draw(true);
     }
   }

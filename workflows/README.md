@@ -160,16 +160,16 @@ spec:
 The `field` picker asks `permission.v1` once for each page of rows, as the
 user, with the very question the engine asks (`Field.Check` of
 `sdk/go/workflowfields`), and lists a row they may not use with `disabled`,
-"You may not use this here": they see it exists and cannot pick it. `lookup`
+"You don't have permission to use this here": they see it exists and cannot pick it. `lookup`
 says the same of a value the form kept, so one they may not use shows why it
 will be refused. The reason never names a rule. If `permission.v1` cannot
-answer, every row is disabled, "Permissions cannot be checked now", and the
+answer, every row is disabled, "Permissions can't be checked right now", and the
 picker still answers: nothing is offered that was not checked. Where nobody
 provides `permission.v1`, permissions are off and nothing is disabled.
 
 The picker only shows it. The engine checks every value again when the run
 starts and when it is retried or run again, and refuses a value the user may
-not use, saying `you may not use <ref> for this field`; a check it cannot get
+not use, saying `you don't have permission to use <ref> for this field`; a check it cannot get
 answered refuses the run too.
 
 ### Entities the user may only find

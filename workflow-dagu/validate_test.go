@@ -173,7 +173,7 @@ func TestValidateLabelsAnnotation(t *testing.T) {
 			}
 		}
 		want := map[string]string{
-			"component:default/bad": sev + " metadata.annotations." + key + `: "nope" is not a label the runs of a component are found by (env, service); the entity's runs cannot be listed`,
+			"component:default/bad": sev + " metadata.annotations." + key + `: "nope" is not a label the runs of a component are found by (env, service); the entity's runs couldn't be listed`,
 			"group:default/team":    sev + " metadata.annotations." + key + `: team: "a:b" is not a Dagu label value`,
 		}
 		if len(got) != len(want) {

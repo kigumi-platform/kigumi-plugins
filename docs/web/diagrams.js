@@ -236,7 +236,7 @@ async function draw(fig) {
     // the lines between point at the source, shown below anyway.
     const lines = String(err?.message ?? err).split("\n").filter((l) => l.trim() && !/^[-\s^]*$/.test(l));
     const msg = lines.length > 1 && lines[0].endsWith(":") ? `${lines[0]} ${lines.at(-1)}` : lines[0];
-    why.textContent = `This diagram cannot be drawn: ${msg}`;
+    why.textContent = `Couldn't draw this diagram: ${msg}`;
     fig.querySelector("pre").hidden = false;
     fig.querySelector(".doc-diagram-source")?.setAttribute("aria-pressed", "true");
     delete fig.dataset.drawn;

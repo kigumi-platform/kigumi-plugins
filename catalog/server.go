@@ -458,13 +458,13 @@ func (s *server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	if s.sourcesReady.Load() {
 		s.health.Set("SourcesListed", true, "Listed", "")
 	} else {
-		s.health.Set("SourcesListed", false, "WaitingForSources", "Waiting for catalog sources to answer")
+		s.health.Set("SourcesListed", false, "WaitingForSources", "Waiting for catalog sources")
 	}
 	if idx != nil {
 		if idx.complete {
-			s.health.Set("Complete", true, "AllAnswered", "Every source and defaults provider has answered")
+			s.health.Set("Complete", true, "AllAnswered", "All sources and defaults providers have reported")
 		} else {
-			s.health.Set("Complete", false, "SourcesMissing", "Some sources or defaults providers have not answered yet, so entities may be missing")
+			s.health.Set("Complete", false, "SourcesMissing", "Some sources or defaults providers haven't reported yet, so entities may be missing")
 		}
 		errs := 0
 		for _, p := range idx.problems {

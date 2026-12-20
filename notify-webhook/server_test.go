@@ -327,7 +327,7 @@ func TestAnswers(t *testing.T) {
 		{"default/limit", "60", 429, "HTTP 429"},
 		{"default/gone", "", 422, "HTTP 410: no such hook"},
 		{"default/moved", "", 422, "not followed"},
-		{"default/down", "30", 503, "http://127.0.0.1:1/… cannot be reached"},
+		{"default/down", "30", 503, "http://127.0.0.1:1/… is unreachable"},
 		{"default/nowhere", "", 422, "unknown_destination"},
 		{"default/sre", "", 422, "group:default/dev may not use webhook default/sre"},
 	} {

@@ -104,7 +104,7 @@
     {{else if .Device}}
       <p class="k-muted" id="code-lede">Enter the code your terminal shows to sign that tool in as you.</p>
     {{else}}
-      <p class="k-muted" id="lede">A tool on this computer asks to sign in as you.</p>
+      <p class="k-muted" id="lede">A tool on this computer wants to sign in as you.</p>
     {{end}}
     </div>
     <p class="cli-as" id="as" hidden><svg class="cli-svg" aria-hidden="true"><use href="/_kigumi/ui/icons.svg#i-user"/></svg><span>Signing in as <strong id="as-name"></strong></span></p>
@@ -124,8 +124,8 @@
   {{if .NoSignIn}}
     <section class="k-card cli-result k-tone-warning" id="no-signin">
       <span class="cli-result-icon"><svg class="cli-svg" aria-hidden="true"><use href="/_kigumi/ui/icons.svg#i-lock"/></svg></span>
-      <h2>Command-line sign-in is not allowed</h2>
-      <p class="k-muted">Your access does not include signing in command-line tools. Ask an administrator if you need it.</p>
+      <h2>Command-line sign-in isn't allowed</h2>
+      <p class="k-muted">You don't have permission to sign in command-line tools. Ask an administrator if you need it.</p>
     </section>
   {{else if .NoDevice}}
     <section class="k-card cli-result k-tone-warning" id="no-device">
@@ -145,7 +145,7 @@
         <span class="k-badge cli-countdown" id="countdown" title="Time left to answer"><svg class="cli-svg" aria-hidden="true"><use href="/_kigumi/ui/icons.svg#i-clock"/></svg><span id="countdown-text"></span></span>
       </header>
       <div class="cli-code-row" id="code-row" hidden>
-        <span class="k-meta">Check the code matches your terminal</span>
+        <span class="k-meta">Check that the code matches your terminal</span>
         <div id="code-dd"></div>
       </div>
       <ul class="cli-facts">

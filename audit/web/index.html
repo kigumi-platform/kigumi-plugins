@@ -51,7 +51,7 @@
   <label>Trace <kigumi-picker source="{{.Name}}/trace"><input name="trace" placeholder="Paste or pick a trace id" size="22"></kigumi-picker></label>
   <label title="Every event of one action that spans requests, such as a workflow run">Correlation <input name="correlation" placeholder="Such as a run id" size="16"></label>
   <button type="submit">Search</button>
-  <label class="k-check" title="Adds events to the top as they are stored, every 5 seconds, while ticked"><input type="checkbox" id="audit-live"> Live</label>
+  <label class="k-check" title="Adds new events to the top every 5 seconds"><input type="checkbox" id="audit-live"> Live</label>
 </form>
 <p id="audit-message" class="k-muted">Loading…</p>
 <div id="audit-list"></div>
@@ -63,7 +63,7 @@
 <dialog id="audit-bundle" class="k-dialog">
   <form method="dialog" class="k-form">
     <header><h2>Signed bundle for auditors</h2></header>
-    <p>Every event of the time range, on to the next checkpoint so all are signed, with the public keys: <code>kigumi audit verify --key &lt;key&gt; audit/&lt;instance&gt;</code> checks it. The export is recorded in the audit trail.</p>
+    <p>All events in the time range, through the next checkpoint so every event is signed, plus the public keys. Check it with <code>kigumi audit verify --key &lt;key&gt; audit/&lt;instance&gt;</code>. The export is recorded in the audit trail.</p>
     <label>From <input type="date" name="from" required></label>
     <label>To (not included) <input type="date" name="to" required></label>
     <footer class="k-toolbar">
@@ -80,7 +80,7 @@
 <dialog id="audit-hold-place" class="k-dialog">
   <form class="k-form">
     <header><h2>Place a legal hold</h2></header>
-    <p>The events it covers are kept, in core's audit log and in the audit sinks, whatever their retention says, until it is released. Leave the fields below the reason empty to keep every event.</p>
+    <p>Its events are kept in core's audit log and in the audit sinks, regardless of retention, until it's released. Leave the fields below the reason empty to hold every event.</p>
     <label>Reason <input name="reason" required maxlength="500" placeholder="Case 2026-114: contract dispute"></label>
     <label>Actor <kigumi-picker source="{{.Name}}/actor"><input name="actor" placeholder="user:default/bob"></kigumi-picker></label>
     <label>Resource, or what it owned <kigumi-picker source="{{.Name}}/resource"><input name="resource" placeholder="component:default/payments"></kigumi-picker></label>
@@ -116,7 +116,7 @@
 <dialog id="audit-restrict" class="k-dialog">
   <form class="k-form">
     <header><h2>Restrict a person's events</h2></header>
-    <p>They show as a pseudonym, in their events and in others' events about them, up to the cutoff, here, in searches and in exports. Nothing is deleted. You cannot restrict your own events.</p>
+    <p>They appear as a pseudonym in their own events and in events about them, up to the cutoff, here, in searches and in exports. Nothing is deleted. You can't restrict your own events.</p>
     <label>Person <kigumi-picker source="{{.Name}}/actor"><input name="subject" required placeholder="user:default/bob" autocomplete="off"></kigumi-picker></label>
     <label>Reason <input name="reason" required maxlength="500" placeholder="DSR-2026-042: erasure request"></label>
     <label>Up to (empty: now) <input type="date" name="cutoff"></label>
@@ -132,7 +132,7 @@
 <dialog id="audit-restrict-lift" class="k-dialog">
   <form class="k-form">
     <header><h2>Lift a restriction</h2></header>
-    <p><strong id="audit-restrict-lift-who"></strong> shows again in their events. The restriction stays in the list, as lifted.</p>
+    <p><strong id="audit-restrict-lift-who"></strong> appears by name in their events again. The restriction stays in the list as lifted.</p>
     <label>Why <input name="reason" required maxlength="500" placeholder="Request withdrawn"></label>
     <p class="k-error" role="alert" hidden></p>
     <footer class="k-toolbar">

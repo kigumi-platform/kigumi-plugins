@@ -265,7 +265,7 @@ func (s *server) handleHealth(w http.ResponseWriter, r *http.Request) {
 		if len(ps.problems) > 0 {
 			// A reload with problems is refused: the policies before it
 			// stay in force.
-			s.health.Set("PoliciesValid", false, "ReloadRefused", fmt.Sprintf("The latest policies have %d problems, so the ones before stay in force", len(ps.problems)))
+			s.health.Set("PoliciesValid", false, "ReloadRefused", fmt.Sprintf("The latest policies have %d problems, so the previous ones stay in effect", len(ps.problems)))
 		} else {
 			s.health.Set("PoliciesValid", true, "Valid", "")
 		}

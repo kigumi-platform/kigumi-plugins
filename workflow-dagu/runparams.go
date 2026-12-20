@@ -104,7 +104,7 @@ func (s *server) readTarget(ctx context.Context, c *call, ref string) (*target, 
 		return nil, http.StatusUnprocessableEntity, errors.New("no such entity")
 	case err != nil:
 		slog.WarnContext(ctx, "cannot read an entity", "err", err)
-		return nil, http.StatusBadGateway, errors.New("the catalog cannot be reached")
+		return nil, http.StatusBadGateway, errors.New("the catalog is unreachable")
 	}
 	var e entity
 	if err := json.Unmarshal(raw, &e); err != nil {

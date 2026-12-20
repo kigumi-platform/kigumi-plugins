@@ -2192,7 +2192,7 @@ func docs(u *user) {
 		fail(u, http.MethodGet, "/docs/default/receipts-runbook/database", "no D2 diagram image")
 	} else {
 		for _, img := range []string{m[1], m[1] + "?theme=dark"} {
-			if b := string(u.get(img)); !strings.Contains(b, "receipts-db") || strings.Contains(b, "cannot be drawn") {
+			if b := string(u.get(img)); !strings.Contains(b, "receipts-db") || strings.Contains(b, "Couldn't draw") {
 				fail(u, http.MethodGet, img, "the diagram is not drawn: "+b[:min(len(b), 200)])
 			}
 		}
@@ -2553,7 +2553,7 @@ func discoverField(u *user) {
 	}
 	u.postJSON("/api/workflows/workflows/default/request-access/runs", map[string]any{"id": runID(), "values": map[string]string{"COMPONENT": ledger, "REASON": "make smoke"}}, http.StatusCreated)
 	if b := u.postJSON("/api/workflows/workflows/default/restart-service/runs", map[string]any{"id": runID(), "values": map[string]string{"SERVICE": ledger}}, http.StatusUnprocessableEntity); b != nil &&
-		!strings.Contains(string(b), "no entity "+ledger+", or you may not read it") {
+		!strings.Contains(string(b), "no entity "+ledger+", or you don't have permission to read it") {
 		fail(u, http.MethodPost, "restart-service", "ledger is not refused as unreadable: "+string(b))
 	}
 }
@@ -2573,7 +2573,7 @@ func startRun(u *user) {
 	// receipts-dev's prefill fills in).
 	const prod = "environment:kigumi-system/prod"
 	if b := u.postJSON(path, map[string]any{"id": runID(), "values": map[string]string{"SERVICE": "receipts-prod", "ENVIRONMENT": prod}}, http.StatusUnprocessableEntity); b != nil &&
-		(!strings.Contains(string(b), `"ENVIRONMENT"`) || !strings.Contains(string(b), "you may not use "+prod+" for this field")) {
+		(!strings.Contains(string(b), `"ENVIRONMENT"`) || !strings.Contains(string(b), "you don't have permission to use "+prod+" for this field")) {
 		fail(u, http.MethodPost, path, "production is not refused for the ENVIRONMENT field: "+string(b))
 	}
 	u.do(http.MethodPost, path, "text/plain", strings.NewReader("{}"), http.StatusUnsupportedMediaType)

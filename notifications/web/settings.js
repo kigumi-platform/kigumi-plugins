@@ -70,7 +70,7 @@ function drawMine(groups) {
         el("label", { class: "inline" },
           el("input", { type: "checkbox", checked: g.inbox !== false,
             onchange: (e) => set((p) => { p.inbox = e.target.checked ? null : false; }) }),
-          "Inbox copies of what is sent to this group"),
+          "Inbox copies of this group's notifications"),
         optional.length ? el("details", { class: "per-topic k-small" },
           el("summary", {}, `Per topic${Object.keys(g.topics ?? {}).length ? ` (${Object.keys(g.topics).length} set)` : ""}`),
           el("div", { class: "rows" }, optional.flatMap((t) => {
@@ -158,7 +158,7 @@ function drawMine(groups) {
     const dflt = `${d.inbox ? "members' inboxes" : "no inboxes"}${d.email ? " and the group's email" : ""}, ${severityText(d.minSeverity) ?? "every severity"}`;
     const shown = ADMIN ? items.filter((g) => g.policy.ref) : items;
     const note = [
-      complete ? null : el("p", { class: "k-tone-warning" }, "The catalog has not read every source yet, such as just after kigumi starts: a group may show the defaults until its policy is read, and schedules may not be known."),
+      complete ? null : el("p", { class: "k-tone-warning" }, "The catalog is still loading its sources, so a group may show defaults until its policy loads, and schedules may be missing."),
       el("p", { class: "k-muted" }, `A group without a NotificationPolicy has the defaults: ${dflt}.`),
     ].filter(Boolean);
     if (shown.length === 0) {
@@ -212,9 +212,9 @@ $("popups").addEventListener("change", (e) => {
 // Desktop notifications are this browser's, so the shell keeps them, not
 // the preferences; a shell without them shows nothing.
 const DESKTOP_TEXT = {
-  on: "On in this browser: what would pop up shows on the desktop instead while kigumi is open but not in front, such as behind another app.",
-  off: "What would pop up can show on the desktop instead while kigumi is open but not in front, such as behind another app. Turned on per browser.",
-  denied: "This browser blocks kigumi's notifications; allow them in its site settings to turn them on here.",
+  on: "On in this browser: pop-ups show as desktop notifications when kigumi is open but in the background.",
+  off: "Pop-ups can show as desktop notifications when kigumi is open but in the background. Turn on per browser.",
+  denied: "This browser blocks kigumi's notifications. Allow them in the browser's site settings to turn them on.",
 };
 const desktop = shell.desktopNotifications;
 function drawDesktop(state) {

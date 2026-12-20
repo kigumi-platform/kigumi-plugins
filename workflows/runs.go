@@ -400,7 +400,7 @@ func (s *server) handleRuns(w http.ResponseWriter, r *http.Request, identity str
 	engs, err := s.engines(r.Context(), identity)
 	if err != nil {
 		slog.WarnContext(r.Context(), "cannot list the workflow engines", "err", err)
-		writeError(w, http.StatusBadGateway, "engine_error", "the workflow engines cannot be listed")
+		writeError(w, http.StatusBadGateway, "engine_error", "the workflow engines couldn't be listed")
 		return
 	}
 	pages := s.fanout(r.Context(), identity, engs, entity, limit, cur, s.engineTimeout)
@@ -481,7 +481,7 @@ func (s *server) engineOf(w http.ResponseWriter, r *http.Request, identity, name
 	engs, err := s.engines(r.Context(), identity)
 	if err != nil {
 		slog.WarnContext(r.Context(), "cannot list the workflow engines", "err", err)
-		writeError(w, http.StatusBadGateway, "engine_error", "the workflow engines cannot be listed")
+		writeError(w, http.StatusBadGateway, "engine_error", "the workflow engines couldn't be listed")
 		return provider{}, false
 	}
 	i := slices.IndexFunc(engs, func(p provider) bool { return p.Name == name })
@@ -546,8 +546,8 @@ func (s *server) runCall(w http.ResponseWriter, r *http.Request, identity, engin
 	}
 	code, body, err := s.coreCall(r.Context(), http.MethodGet, identity, path, nil)
 	if err != nil {
-		slog.WarnContext(r.Context(), "workflow engine cannot be reached", "engine", eng.Name, "err", err)
-		writeError(w, http.StatusBadGateway, "engine_error", "the workflow engine cannot be reached")
+		slog.WarnContext(r.Context(), "workflow engine is unreachable", "engine", eng.Name, "err", err)
+		writeError(w, http.StatusBadGateway, "engine_error", "the workflow engine is unreachable")
 		return
 	}
 	if sub == "" {
@@ -600,15 +600,15 @@ func pass(w http.ResponseWriter, code int, body []byte) {
 func (s *server) streamLog(w http.ResponseWriter, r *http.Request, identity, path string) {
 	req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, s.core+path, nil)
 	if err != nil {
-		writeError(w, http.StatusBadGateway, "engine_error", "the workflow engine cannot be reached")
+		writeError(w, http.StatusBadGateway, "engine_error", "the workflow engine is unreachable")
 		return
 	}
 	req.Header.Set("Authorization", "Bearer "+s.coreToken)
 	req.Header.Set("X-Kigumi-Identity", identity)
 	resp, err := s.streamClient.Do(req)
 	if err != nil {
-		slog.WarnContext(r.Context(), "workflow engine cannot be reached", "err", err)
-		writeError(w, http.StatusBadGateway, "engine_error", "the workflow engine cannot be reached")
+		slog.WarnContext(r.Context(), "workflow engine is unreachable", "err", err)
+		writeError(w, http.StatusBadGateway, "engine_error", "the workflow engine is unreachable")
 		return
 	}
 	defer resp.Body.Close()
@@ -658,8 +658,8 @@ func (s *server) handleAction(w http.ResponseWriter, r *http.Request, identity, 
 	}
 	code, ans, err := s.coreCall(r.Context(), http.MethodPost, identity, "/_kigumi/cap/workflow.v1@"+eng.Name+"/runs/"+url.PathEscape(id)+"/actions", body)
 	if err != nil {
-		slog.WarnContext(r.Context(), "workflow engine cannot be reached", "engine", eng.Name, "err", err)
-		writeError(w, http.StatusBadGateway, "engine_error", "the workflow engine cannot be reached")
+		slog.WarnContext(r.Context(), "workflow engine is unreachable", "engine", eng.Name, "err", err)
+		writeError(w, http.StatusBadGateway, "engine_error", "the workflow engine is unreachable")
 		return
 	}
 	pass(w, code, decorated(code, ans, eng))

@@ -78,7 +78,7 @@ async function reauth(what, hash = "") {
 function failed(r) {
   if (r.body?.error?.code === "recent_sign_in_required") { reauth("go on"); return; }
   const msg = r.body?.error?.message;
-  shell.notify(msg ? String(msg) : "That did not work (HTTP " + r.status + "). Try again.", "error");
+  shell.notify(msg ? String(msg) : "Something went wrong (HTTP " + r.status + "). Try again.", "error");
 }
 
 const isPath = (p) => typeof p === "string" && p.startsWith("/") && !p.startsWith("//");
@@ -153,7 +153,7 @@ async function revoke(it, reload, leaked = false) {
   const label = it.name ? "“" + it.name + "”" : it.hint + "…";
   const answer = await shell.confirm({
     title: "Revoke " + label + "?",
-    message: "Anything using this token loses access at once. This cannot be undone.",
+    message: "Anything using this token loses access at once. This can't be undone.",
     confirm: "Revoke", tone: "danger",
     checkbox: { label: "It leaked, or may have been seen by others", checked: leaked },
   });
@@ -429,9 +429,9 @@ function setupMine(first) {
   const until = first.activeUntil ? new Date(first.activeUntil) : null;
   if (until && !isNaN(until)) {
     const line = $("active-until");
-    line.replaceChildren("Your tokens keep working while kigumi knows you are still a user here: when you sign in, or when your sign-in provider confirms you. If it cannot tell by ",
+    line.replaceChildren("Your tokens keep working as long as you stay active: when you sign in, or when your sign-in provider confirms your account. If neither happens by ",
       el("time", { datetime: until.toISOString(), title: dtf.format(until) }, df.format(until)),
-      ", your tokens stop until you sign in again.");
+      ", your tokens pause until you sign in again.");
     line.hidden = false;
   }
 
@@ -501,7 +501,7 @@ async function loadChoices() {
     api("GET", "/access" + forAccount()),
   ]);
   if (!Array.isArray(apis?.items) || access.status !== 200) {
-    body.replaceChildren(el("tr", {}, el("td", { colspan: "2", class: "k-muted" }, "Cannot load the plugins now. Pick Custom again to retry.")));
+    body.replaceChildren(el("tr", {}, el("td", { colspan: "2", class: "k-muted" }, "Couldn't load the plugins. Pick Custom again to retry.")));
     return null;
   }
   const plugins = new Map();
@@ -597,16 +597,16 @@ function chosenAccess(form) {
     case "custom": break;
     default: return {};
   }
-  if (!choices) { shell.notify("The plugins have not loaded yet.", "error"); return null; }
+  if (!choices) { shell.notify("The plugins haven't loaded yet.", "error"); return null; }
   const scopes = [...$("custom").querySelectorAll("select[data-plugin]")]
     .filter((s) => s.value).map((s) => s.dataset.plugin + ":" + s.value);
   const permissions = [...$("perms").querySelectorAll(".perm-list input:checked")].map((c) => c.value);
   if (!scopes.length && !permissions.length) {
-    shell.notify("Choose what the token may reach, or pick Full access.", "error");
+    shell.notify("Choose what the token can access, or pick Full access.", "error");
     return null;
   }
   if (scopes.length > choices.max || permissions.length > choices.max) {
-    shell.notify("A token takes at most " + choices.max + " plugins and " + choices.max + " permissions.", "error");
+    shell.notify("A token can have at most " + choices.max + " plugins and " + choices.max + " permissions.", "error");
     return null;
   }
   return { scopes, permissions };
@@ -683,8 +683,8 @@ function setupAll() {
   all.addEventListener("click", async () => {
     const ok = await shell.confirm({
       title: "Revoke all of " + user + "'s tokens?",
-      message: account ? "Every pipeline using this account's tokens loses access at once. This cannot be undone."
-        : "Everything using their tokens loses access at once. This cannot be undone.",
+      message: account ? "Every pipeline using this account's tokens loses access at once. This can't be undone."
+        : "Everything using their tokens loses access at once. This can't be undone.",
       confirm: "Revoke all", tone: "danger",
     });
     if (!ok) return;
@@ -711,8 +711,8 @@ function renderCI(fed, reload) {
   const status = $("ci-status"), table = $("ci-rules");
   table.hidden = rules.length === 0;
   status.textContent = rules.length === 0
-    ? (fed.rulesKnown ? "No CI job may act as this account: its spec.federation has no trust rules." : "The account's trust rules cannot be read now.")
-    : fed.inForce + " token" + (fed.inForce === 1 ? "" : "s") + " in force, of at most " + fed.maxInForce + " at once." + (fed.rulesKnown ? "" : " The rules cannot be read now: only those with tokens are listed.");
+    ? (fed.rulesKnown ? "No CI jobs can act as this account: its spec.federation has no trust rules." : "Couldn't load the account's trust rules.")
+    : fed.inForce + " token" + (fed.inForce === 1 ? "" : "s") + " in force, of at most " + fed.maxInForce + " at once." + (fed.rulesKnown ? "" : " Couldn't load the trust rules, so only rules with tokens are listed.");
   const all = $("ci-revoke");
   all.hidden = !fed.inForce;
   all.textContent = "Revoke all " + fed.inForce + " in force";
@@ -723,7 +723,7 @@ function renderCI(fed, reload) {
         el("span", {}, String(rule.rule)),
         el("span", { class: "k-meta" }, "by " + String(rule.issuer) + (rule.maxLifetimeMinutes ? ", " + rule.maxLifetimeMinutes + " min" : "")),
         rule.problem ? el("span", { class: "k-meta problem" }, String(rule.problem)) : null,
-        rule.inCatalog === false && fed.rulesKnown ? el("span", { class: "k-meta problem" }, "No longer in the catalog: accepts no new jobs") : null)),
+        rule.inCatalog === false && fed.rulesKnown ? el("span", { class: "k-meta problem" }, "Removed from the catalog: no new jobs accepted") : null)),
       el("td", {}, el("div", { class: "claims" }, ...Object.entries(rule.claims || {}).map(([k, vs]) =>
         el("code", {}, String(k) + " = " + (Array.isArray(vs) ? vs.map(String).join(" | ") : String(vs)))))),
       el("td", {}, el("div", { class: "who" },
@@ -798,7 +798,7 @@ async function chooseAccount() {
   }
   const items = r.body.items;
   if (!items.length) {
-    status.textContent = "None of your groups own a service account. One is added to the catalog as a ServiceAccount entity, owned by a group.";
+    status.textContent = "None of your groups own a service account. To add one, create a ServiceAccount entity owned by your group in the catalog.";
     return false;
   }
   const bar = $("account-bar"), select = bar.elements.account;

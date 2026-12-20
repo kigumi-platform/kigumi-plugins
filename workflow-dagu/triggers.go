@@ -50,7 +50,7 @@ func (s *server) handleSuspend(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusServiceUnavailable, "permission_unavailable", "permissions cannot be checked")
 		return
 	case !may:
-		writeError(w, http.StatusForbidden, "forbidden", "you may not pause or resume this workflow's schedule")
+		writeError(w, http.StatusForbidden, "forbidden", "you don't have permission to pause or resume this workflow's schedule")
 		return
 	}
 	if *req.Suspended && s.pauses == nil {
@@ -88,7 +88,7 @@ func (s *server) handleSuspend(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case err != nil:
 			s.undoPause(c.dag, *req.Suspended, t.Suspended)
-			writeError(w, http.StatusBadGateway, "upstream_error", "Dagu cannot be reached")
+			writeError(w, http.StatusBadGateway, "upstream_error", "Dagu is unreachable")
 			return
 		case status == http.StatusNotFound:
 			s.undoPause(c.dag, *req.Suspended, t.Suspended)
@@ -116,7 +116,7 @@ func (s *server) handleSuspend(w http.ResponseWriter, r *http.Request) {
 	}
 	if t.Suspended != *req.Suspended {
 		s.undoPause(c.dag, *req.Suspended, was)
-		writeError(w, http.StatusBadGateway, "upstream_error", "Dagu did not change the schedule as asked")
+		writeError(w, http.StatusBadGateway, "upstream_error", "Dagu didn't apply the schedule change")
 		return
 	}
 	attrs := []any{"suspended", *req.Suspended, "by", by, "workflow", workflowRef(c.entity), "dag", c.dag}
@@ -177,7 +177,7 @@ func (s *server) tellTrigger(ctx context.Context, e *entity, dag string, suspend
 		}
 		body += ": " + rec.Reason
 	case who == "":
-		title, body = what+" resumed", "Resumed by itself, as its pause said: its schedule starts runs again."
+		title, body = what+" resumed", "Resumed automatically, as planned; its schedule starts runs again."
 	default:
 		title, body = what+" resumed", "Resumed by "+who+": its schedule starts runs again."
 	}

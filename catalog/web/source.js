@@ -94,7 +94,7 @@ function show(link) {
         const text = await r.text();
         if (n === seq) code.replaceChildren(highlight(text, format));
       } catch (err) {
-        if (n === seq) code.textContent = `The source cannot be read (${err.message}).`;
+        if (n === seq) code.textContent = `Couldn't load the source: ${err.message}`;
       }
     };
     load(page.searchParams.get("format") === "json" ? "json" : "yaml");

@@ -167,7 +167,7 @@ func (s *server) handleGate(w http.ResponseWriter, r *http.Request, identity, ns
 		writeError(w, http.StatusServiceUnavailable, "permission_unavailable", "permissions cannot be checked")
 		return
 	case !may:
-		writeError(w, http.StatusForbidden, "forbidden", "you may not ask the gate of this workflow: it needs "+s.permGateUse())
+		writeError(w, http.StatusForbidden, "forbidden", "you don't have permission to ask the gate of this workflow: it needs "+s.permGateUse())
 		return
 	}
 
@@ -175,9 +175,9 @@ func (s *server) handleGate(w http.ResponseWriter, r *http.Request, identity, ns
 		run, code, err := s.readGateRun(ctx, identity, e.Spec.Engine, ref, runID)
 		switch {
 		case err != nil:
-			slog.WarnContext(ctx, "workflow engine cannot be reached", "engine", e.Spec.Engine, "err", err)
+			slog.WarnContext(ctx, "workflow engine is unreachable", "engine", e.Spec.Engine, "err", err)
 			s.gateErrors.WithLabelValues("engine").Inc()
-			writeError(w, http.StatusBadGateway, "engine_error", "the workflow engine cannot be reached")
+			writeError(w, http.StatusBadGateway, "engine_error", "the workflow engine is unreachable")
 			return
 		case code == http.StatusNotFound:
 			writeError(w, http.StatusNotFound, "not_found", "the engine has no such run of this workflow")
@@ -208,7 +208,7 @@ func (s *server) handleGate(w http.ResponseWriter, r *http.Request, identity, ns
 		got, err := cat.ReadAs(ctx, eref, identity)
 		switch {
 		case errors.Is(err, catalog.ErrNotFound):
-			writeError(w, http.StatusUnprocessableEntity, "bad_entity", "no such entity, or you may not read it: "+eref)
+			writeError(w, http.StatusUnprocessableEntity, "bad_entity", "no such entity, or you don't have permission to read it: "+eref)
 			return
 		case err != nil:
 			slog.WarnContext(ctx, "cannot read the catalog", "err", err)

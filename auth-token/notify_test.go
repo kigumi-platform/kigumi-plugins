@@ -110,7 +110,7 @@ func TestNotifyLeaked(t *testing.T) {
 	}
 	n := g.sent()
 	if len(n) != 1 || n[0]["topic"] != topicLeaked || n[0]["severity"] != "danger" || to(n[0]) != "group:default/security,"+alice.sub ||
-		!strings.Contains(n[0]["body"].(string), "Whoever found it") {
+		!strings.Contains(n[0]["body"].(string), "reported by whoever found it") {
 		t.Errorf("leaked: %v", n)
 	}
 	// Revoked as leaked by its owner: only the security team hears.

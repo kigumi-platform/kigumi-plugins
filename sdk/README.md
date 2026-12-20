@@ -226,7 +226,7 @@ func (s *server) handleHealth(w http.ResponseWriter, r *http.Request) {
 }
 
 // wherever the state changes, such as after a sync:
-s.health.Set("SourcesListed", false, "WaitingForSources", "Waiting for catalog sources to answer")
+s.health.Set("SourcesListed", false, "WaitingForSources", "Waiting for catalog sources")
 ```
 
 Which conditions to report:

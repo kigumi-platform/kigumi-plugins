@@ -50,13 +50,13 @@ func (s *server) pickCaller(w http.ResponseWriter, r *http.Request) (self, onlyA
 		return "", "", false, false
 	}
 	if s.verifier == nil {
-		picker.WriteError(w, http.StatusServiceUnavailable, "unavailable", "who you are cannot be checked now")
+		picker.WriteError(w, http.StatusServiceUnavailable, "unavailable", "who you are can't be checked right now")
 		return "", "", false, false
 	}
 	id, err := s.verifier.Verify(r.Context(), tok)
 	switch {
 	case errors.Is(err, identity.ErrUnavailable):
-		picker.WriteError(w, http.StatusServiceUnavailable, "unavailable", "who you are cannot be checked now")
+		picker.WriteError(w, http.StatusServiceUnavailable, "unavailable", "who you are can't be checked right now")
 		return "", "", false, false
 	case err != nil:
 		picker.WriteError(w, http.StatusUnauthorized, "unauthenticated", "sign in first")
@@ -66,7 +66,7 @@ func (s *server) pickCaller(w http.ResponseWriter, r *http.Request) (self, onlyA
 	}
 	allow, err := s.authz.AllowedBatch(r.Context(), tok, []authz.Check{{Permission: s.permRead()}})
 	if err != nil {
-		picker.WriteError(w, http.StatusServiceUnavailable, "unavailable", "permissions cannot be checked now")
+		picker.WriteError(w, http.StatusServiceUnavailable, "unavailable", "permissions can't be checked right now")
 		return "", "", false, false
 	}
 	if allow[0] {
@@ -100,7 +100,7 @@ func (s *server) handleSuggest(w http.ResponseWriter, r *http.Request) {
 	}
 	vals, err := s.store.distinct(r.Context(), col.column, req.Q, nil, self, only, s.now().Add(-pickWindow), req.Limit)
 	if err != nil {
-		picker.WriteError(w, http.StatusServiceUnavailable, "store_unavailable", "the audit store cannot be read now")
+		picker.WriteError(w, http.StatusServiceUnavailable, "store_unavailable", "the audit store can't be read right now")
 		return
 	}
 	page := picker.SuggestPage{}
@@ -137,7 +137,7 @@ func (s *server) handleLookup(w http.ResponseWriter, r *http.Request) {
 	// window suggestions come from.
 	vals, err := s.store.distinct(r.Context(), col.column, "", req.Values, self, only, time.Time{}, len(req.Values))
 	if err != nil {
-		picker.WriteError(w, http.StatusServiceUnavailable, "store_unavailable", "the audit store cannot be read now")
+		picker.WriteError(w, http.StatusServiceUnavailable, "store_unavailable", "the audit store can't be read right now")
 		return
 	}
 	found := map[string]distinctValue{}

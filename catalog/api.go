@@ -156,7 +156,7 @@ func (s *server) handleEntity(w http.ResponseWriter, r *http.Request) {
 			} else {
 				// Less than the entity would let a permission check pass
 				// that should not: refuse rather than answer less.
-				writeError(w, http.StatusForbidden, "incomplete", ref+" refers to entities you may not read, so it cannot be read in full: grant catalog.entity.read on them")
+				writeError(w, http.StatusForbidden, "incomplete", ref+" refers to entities you don't have permission to read, so it cannot be read in full: grant catalog.entity.read on them")
 				return
 			}
 		}

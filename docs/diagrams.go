@@ -250,15 +250,15 @@ func (s *server) drawDiagram(ctx context.Context, src diagramSource, theme strin
 	switch {
 	case err != nil:
 		slog.WarnContext(ctx, "drawing a diagram failed", "provider", provider, "err", err)
-		return &drawn{problem: "This diagram cannot be drawn now. Try again later.", at: now, retry: true}
+		return &drawn{problem: "Couldn't draw this diagram right now. Try again later.", at: now, retry: true}
 	case c.code == http.StatusOK:
 		return &drawn{svg: c.body, at: now}
 	case c.code == http.StatusBadRequest && c.errorCode() == "bad_source",
 		c.code == http.StatusRequestEntityTooLarge, c.code == http.StatusUnprocessableEntity:
-		return &drawn{problem: "This diagram cannot be drawn: " + c.errorMessage(), at: now}
+		return &drawn{problem: "Couldn't draw this diagram: " + c.errorMessage(), at: now}
 	}
 	slog.WarnContext(ctx, "drawing a diagram failed", "provider", provider, "status", c.code, "error", c.errorMessage())
-	return &drawn{problem: "This diagram cannot be drawn now. Try again later.", at: now, retry: true}
+	return &drawn{problem: "Couldn't draw this diagram right now. Try again later.", at: now, retry: true}
 }
 
 // problemSVG is an image of msg, in the kit's danger colour, which reads on

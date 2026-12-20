@@ -27,7 +27,7 @@ func TestHomePage(t *testing.T) {
 	for _, want := range []string{
 		"<!doctype html>", `lang="en"`, `name="viewport"`,
 		"/_kigumi/ui/kit.css", `<script type="module" blocking="render" src="/_kigumi/ui/shell.js"></script>`, "<kigumi-shell>",
-		`id="greeting"`, `id="apps"`, "No plugins available to you.",
+		`id="greeting"`, `id="apps"`, "No plugins are available to you.",
 		`"/home"`, "<title>Acme &lt;Platform&gt;</title>", pathCheck,
 	} {
 		if !strings.Contains(body, want) {
@@ -126,7 +126,7 @@ func TestShellJSSanity(t *testing.T) {
 	for _, want := range []string{
 		`customElements.define("kigumi-shell"`, "/_kigumi/me", "/_kigumi/nav",
 		`const CONFIG = {"title":"kigumi"};`, `"kigumi.theme"`, "/_kigumi/ui/icons.svg",
-		"Navigation unavailable. The page still works; try reloading in a moment.",
+		"Couldn't load the navigation. The page still works; try reloading in a moment.",
 	} {
 		if !strings.Contains(js, want) {
 			t.Errorf("shell.js lacks %q", want)

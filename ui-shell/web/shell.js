@@ -30,7 +30,7 @@ const POPUP_FOR = 8000; // how long a pop-up stays when not pointed at
 const ICON_NAMES = new Set(["home", "list", "shield", "users", "user", "settings", "box", "book", "code",
   "database", "git-branch", "rocket", "chart", "key", "lock", "search", "server", "cloud", "file", "layers", "bell", "calendar",
   "link", "check", "webhook", "wand", "clipboard-check"]);
-const UNAVAILABLE = "Navigation unavailable. The page still works; try reloading in a moment.";
+const UNAVAILABLE = "Couldn't load the navigation. The page still works; try reloading in a moment.";
 const SVG_NS = "http://www.w3.org/2000/svg";
 
 // Glyphs for the chrome itself (Lucide shapes, ISC), kept inline so the
@@ -1488,7 +1488,7 @@ class KigumiShell extends HTMLElement {
       this.notify("Copied to clipboard", "ok");
       if (btn) copied(btn);
     } catch {
-      this.notify("Copy is not available here; select the text instead.", "error");
+      this.notify("Copy isn't available here. Select the text instead.", "error");
     }
   }
 

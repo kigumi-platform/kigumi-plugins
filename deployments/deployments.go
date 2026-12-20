@@ -84,14 +84,14 @@ func (s *server) entity(ctx context.Context, identity, ref string) (e *catalogEn
 		return nil, http.StatusBadRequest, errors.New("ref must be kind:namespace/name")
 	}
 	if s.core == "" {
-		return nil, http.StatusServiceUnavailable, errors.New("the catalog cannot be reached")
+		return nil, http.StatusServiceUnavailable, errors.New("the catalog is unreachable")
 	}
 	ctx, cancel := context.WithTimeout(ctx, catalogTimeout)
 	defer cancel()
 	u := s.core + "/_kigumi/cap/catalog.v1/entities/" + url.PathEscape(m[1]) + "/" + url.PathEscape(m[2]) + "/" + url.PathEscape(m[3])
 	resp, err := s.coreGet(ctx, identity, u)
 	if err != nil {
-		return nil, http.StatusBadGateway, errors.New("the catalog cannot be reached")
+		return nil, http.StatusBadGateway, errors.New("the catalog is unreachable")
 	}
 	defer resp.Body.Close()
 	switch {
@@ -192,7 +192,7 @@ func (s *server) ask(ctx context.Context, identity, plugin, ref string, limit in
 	out := source{Plugin: plugin, Title: plugin, Items: []deployment{}}
 	resp, err := s.coreGet(ctx, identity, s.core+"/_kigumi/cap/"+sourceCapability+"@"+plugin+"/deployments?"+q.Encode())
 	if err != nil {
-		out.Error = "it cannot be reached"
+		out.Error = "it is unreachable"
 		return out
 	}
 	defer resp.Body.Close()
@@ -314,7 +314,7 @@ func (s *server) handleDeployments(w http.ResponseWriter, r *http.Request) {
 	providers, err := s.providers(r.Context())
 	if err != nil {
 		slog.WarnContext(r.Context(), "cannot list deployment sources", "err", err)
-		writeError(w, http.StatusBadGateway, "sources_unavailable", "the deployment sources cannot be listed")
+		writeError(w, http.StatusBadGateway, "sources_unavailable", "the deployment sources couldn't be listed")
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
@@ -363,7 +363,7 @@ func (s *server) handleEnvironments(w http.ResponseWriter, r *http.Request) {
 	rows, err := s.rows(r.Context(), identity, e)
 	if err != nil {
 		slog.WarnContext(r.Context(), "cannot list deployment sources", "err", err)
-		writeError(w, http.StatusBadGateway, "sources_unavailable", "the deployment sources cannot be listed")
+		writeError(w, http.StatusBadGateway, "sources_unavailable", "the deployment sources couldn't be listed")
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
@@ -452,7 +452,7 @@ func (s *server) handlePresence(w http.ResponseWriter, r *http.Request) {
 		present := false
 		providers, err := s.providers(r.Context())
 		if err != nil {
-			writeError(w, http.StatusBadGateway, "sources_unavailable", "the deployment sources cannot be listed")
+			writeError(w, http.StatusBadGateway, "sources_unavailable", "the deployment sources couldn't be listed")
 			return
 		}
 		if len(providers) > 0 {

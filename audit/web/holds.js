@@ -83,13 +83,13 @@ async function draw() {
   try {
     page = await call("/holds");
   } catch (err) {
-    listBody.replaceChildren(el("p", `The holds cannot be shown (${err.message}).`, { class: "k-error" }));
+    listBody.replaceChildren(el("p", `Couldn't load legal holds: ${err.message}`, { class: "k-error" }));
     return;
   }
   manage = page.manage;
   const active = page.items.filter((h) => !h.released);
   const released = page.items.filter((h) => h.released);
-  const out = [el("p", "A legal hold keeps the events it covers, in core's audit log and in the audit sinks, whatever their retention says, until it is released, such as while a lawsuit or an investigation needs them. Placing and releasing are recorded in the audit trail.", { class: "k-meta" })];
+  const out = [el("p", "A legal hold keeps its events in core's audit log and in the audit sinks, regardless of retention, until it's released, for example during a lawsuit or an investigation. Placing and releasing holds are recorded in the audit trail.", { class: "k-meta" })];
   const head = el("div", null, { class: "k-title" });
   head.append(el("h3", `Active (${active.length})`));
   if (manage) {
@@ -101,7 +101,7 @@ async function draw() {
     });
     head.append(b);
   }
-  out.push(head, active.length ? holdsTable(active, true) : el("p", "No active holds: retention deletes events as it says.", { class: "k-muted" }));
+  out.push(head, active.length ? holdsTable(active, true) : el("p", "No active holds. Events are deleted when their retention period ends.", { class: "k-muted" }));
   if (released.length) {
     const more = el("details");
     more.append(el("summary", `Released (${released.length})`), holdsTable(released, false));

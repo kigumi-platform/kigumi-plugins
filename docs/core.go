@@ -249,7 +249,7 @@ func (s *server) providers(ctx context.Context, fresh bool) (*providers, error) 
 		err = json.Unmarshal(c.body, &sources)
 	}
 	if err != nil {
-		return nil, fmt.Errorf("the docs sources cannot be listed: %w", err)
+		return nil, fmt.Errorf("the docs sources couldn't be listed: %w", err)
 	}
 	for _, it := range sources.Items {
 		if it.Status != "ready" {

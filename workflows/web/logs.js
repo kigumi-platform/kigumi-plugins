@@ -546,7 +546,7 @@ export class LogView {
         blk.append(head);
       }
       if (b.step && !b.step.startedAt) {
-        if (!filtering) out.append(blk, el("div", b.step.status === "skipped" ? "Skipped." : this.#host.active(this.#host.run().status) ? "Not started yet." : "Did not run.", { class: "note" }));
+        if (!filtering) out.append(blk, el("div", b.step.status === "skipped" ? "Skipped." : this.#host.active(this.#host.run().status) ? "Not started yet." : "Didn't run.", { class: "note" }));
         continue;
       }
       let any = false;

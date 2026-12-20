@@ -176,7 +176,7 @@ func (s *server) serveUI(w http.ResponseWriter, r *http.Request) {
 		}
 		segs := strings.SplitN(rest[1:], "/", 3)
 		if len(segs) < 2 || !nameRE.MatchString(segs[0]) || !nameRE.MatchString(segs[1]) {
-			s.message(w, http.StatusNotFound, v, "Not found", "There is no such page.")
+			s.message(w, http.StatusNotFound, v, "Not found", "Page not found.")
 			return
 		}
 		if len(segs) == 2 {
@@ -190,7 +190,7 @@ func (s *server) serveUI(w http.ResponseWriter, r *http.Request) {
 // docFailed shows why a doc cannot be shown.
 func (s *server) docFailed(w http.ResponseWriter, v *view, d *doc, err error) {
 	if errors.Is(err, errNotFound) {
-		s.message(w, http.StatusNotFound, v, "Not found", "There is no such documentation, or you may not read it.")
+		s.message(w, http.StatusNotFound, v, "Not found", "This documentation doesn't exist, or you don't have access to it.")
 		return
 	}
 	if d != nil && d.entity != nil {
@@ -199,11 +199,11 @@ func (s *server) docFailed(w http.ResponseWriter, v *view, d *doc, err error) {
 	var se *sourceError
 	if errors.As(err, &se) {
 		slog.Warn("docs source", "code", se.errCode, "err", se.msg)
-		s.message(w, http.StatusBadGateway, v, "Cannot show this documentation", "Its source answered: "+se.msg)
+		s.message(w, http.StatusBadGateway, v, "Couldn't load this documentation", "Its source returned an error: "+se.msg)
 		return
 	}
 	slog.Error("docs", "err", err)
-	s.message(w, http.StatusBadGateway, v, "Cannot show this documentation", "Its pages cannot be read right now. Try again in a moment.")
+	s.message(w, http.StatusBadGateway, v, "Couldn't load this documentation", "Its pages are unavailable right now. Try again in a moment.")
 }
 
 // docPage serves the page, folder or file at rest, relative to the doc.
@@ -241,7 +241,7 @@ func (s *server) docPage(w http.ResponseWriter, r *http.Request, v *view, identi
 		s.showPage(w, r, v, identity, d, nil, rest)
 		return
 	default:
-		s.message(w, http.StatusNotFound, v, "Not found", "This documentation has no such page.")
+		s.message(w, http.StatusNotFound, v, "Not found", "Page not found in this documentation.")
 		return
 	}
 	s.showPage(w, r, v, identity, d, p, p.url)
@@ -562,7 +562,7 @@ func (s *server) hubPage(w http.ResponseWriter, r *http.Request, v *view, identi
 	items, err := s.listDocs(r.Context(), identity)
 	if err != nil {
 		slog.ErrorContext(r.Context(), "docs list", "err", err)
-		s.message(w, http.StatusBadGateway, v, "Docs", "The catalog cannot be read right now. Try again in a moment.")
+		s.message(w, http.StatusBadGateway, v, "Docs", "The catalog is unavailable right now. Try again in a moment.")
 		return
 	}
 	q := r.URL.Query()

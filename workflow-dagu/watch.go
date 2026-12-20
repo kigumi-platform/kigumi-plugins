@@ -327,7 +327,7 @@ func (s *server) listRuns(ctx context.Context, c *config, from time.Time, status
 		code, msg, err := s.dagu(ctx, c, http.MethodGet, "/api/v1/dag-runs?"+q.Encode(), nil, &page)
 		switch {
 		case err != nil:
-			return nil, fmt.Errorf("Dagu cannot be reached: %w", err)
+			return nil, fmt.Errorf("Dagu is unreachable: %w", err)
 		case code != http.StatusOK:
 			return nil, fmt.Errorf("Dagu answered %d: %s", code, msg)
 		}

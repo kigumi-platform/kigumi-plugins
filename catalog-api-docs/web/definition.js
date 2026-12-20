@@ -18,7 +18,7 @@ class Definition extends HTMLElement {
     keymap(this.kigumi);
     this.#render().catch((err) => {
       console.error(`${TAG}:`, err);
-      this.#note(`The definition could not be shown (${err.message}).`);
+      this.#note(`Couldn't load the definition: ${err.message}`);
     });
   }
 

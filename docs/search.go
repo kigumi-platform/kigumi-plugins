@@ -773,9 +773,9 @@ func (s *server) runIndex(ctx context.Context) {
 			}
 			switch {
 			case err != nil && ctx.Err() == nil:
-				s.health.Set("SearchIndexed", false, "CatalogUnavailable", "Cannot list the docs from the catalog: "+err.Error())
+				s.health.Set("SearchIndexed", false, "CatalogUnavailable", "Couldn't list docs from the catalog: "+err.Error())
 			case !complete:
-				s.health.Set("SearchIndexed", false, "WaitingForCatalog", "Search waits for the catalog to list every doc")
+				s.health.Set("SearchIndexed", false, "WaitingForCatalog", "Search is waiting for the catalog to list all docs")
 			case err == nil:
 				s.health.Set("SearchIndexed", true, "Indexed", "")
 			}

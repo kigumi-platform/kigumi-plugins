@@ -118,7 +118,7 @@ $("form").addEventListener("submit", async (e) => {
 });
 
 async function end(x) {
-  const ok = await shell.confirm({ title: "End this silence?", message: "What it matches reaches people again from now on.", confirm: "End silence", tone: "danger" });
+  const ok = await shell.confirm({ title: "End this silence?", message: "Matching notifications will reach people again.", confirm: "End silence", tone: "danger" });
   if (!ok) return;
   try {
     await api(`/silences/${encodeURIComponent(x.id)}`, { method: "DELETE" });
@@ -149,7 +149,7 @@ async function load() {
     $("empty").hidden = items.length > 0;
     if (!$("form").scope.options.length) drawScopes(g.items);
   } catch (err) {
-    shell.notify(`Silences are unavailable (${err.message}).`, "error");
+    shell.notify(`Couldn't load silences: ${err.message}`, "error");
   }
 }
 

@@ -221,17 +221,17 @@ func checkMatch(m *entitymatch.Match) error {
 	case "user":
 		return errors.New("spec.match: me and my-groups are the user looking, and a rule is applied for no one")
 	case "tiers":
-		return errors.New("spec.match: tiers cannot be told here, as defaults are filled in before the catalog knows an entity's Environment; match spec.environment with fields")
+		return errors.New("spec.match: tiers can't be matched here, as defaults are filled in before the catalog knows an entity's Environment; match spec.environment with fields")
 	case "problems":
-		return errors.New("spec.match: problems cannot be told here, as defaults are filled in before entities are validated")
+		return errors.New("spec.match: problems can't be matched here, as defaults are filled in before entities are validated")
 	case "within":
-		return errors.New("spec.match: within cannot be told here, as defaults are filled in before the catalog knows how entities nest; match the ref fields with fields, such as spec.system")
+		return errors.New("spec.match: within can't be matched here, as defaults are filled in before the catalog knows how entities nest; match the ref fields with fields, such as spec.system")
 	}
 	related := func(n *entitymatch.Match) bool {
 		return len(n.Owners) > 0 || len(n.Systems) > 0 || len(n.Environments) > 0 || len(n.Relations) > 0
 	}
 	if related(m) || slices.ContainsFunc(m.Not, func(n entitymatch.Match) bool { return related(&n) }) {
-		return errors.New("spec.match: owners, systems, environments and relations cannot be told here, as the catalog sends entities without relations, which a default may add; match the ref fields with fields, such as spec.owner")
+		return errors.New("spec.match: owners, systems, environments and relations can't be matched here, as the catalog sends entities without relations, which a default may add; match the ref fields with fields, such as spec.owner")
 	}
 	return nil
 }
@@ -256,9 +256,9 @@ func compile(src string) (cel.Program, error) {
 	}))
 	switch {
 	case usesTier:
-		return nil, errors.New("tier cannot be told here, as defaults are filled in before the catalog knows an entity's Environment; read entity.spec.environment instead")
+		return nil, errors.New("tier isn't available here, as defaults are filled in before the catalog knows an entity's Environment; read entity.spec.environment instead")
 	case usesWithin:
-		return nil, errors.New("within cannot be told here, as defaults are filled in before the catalog knows how entities nest, and may set what they are part of; read the ref fields instead, such as entity.spec.system")
+		return nil, errors.New("within isn't available here, as defaults are filled in before the catalog knows how entities nest, and may set what they are part of; read the ref fields instead, such as entity.spec.system")
 	}
 	return celEnv.Program(checked, cel.CostLimit(celx.CostLimit))
 }

@@ -48,7 +48,7 @@ class AccountTokens extends HTMLElement {
     const body = await r.json().catch(() => ({}));
     if (r.status === 404 || r.status === 403) {
       this.replaceChildren(el("p", person ? "Only they and administrators see their tokens."
-        : "The members of the group that owns this account make and revoke its tokens.", { class: "k-muted" }));
+        : "Members of the owning group make and revoke this account's tokens.", { class: "k-muted" }));
       return;
     }
     if (!r.ok) throw new Error(body?.error?.message ?? `HTTP ${r.status}`);
@@ -102,14 +102,14 @@ class AccountTokens extends HTMLElement {
     this.#revokeAll = k.actions.register({ id: "revoke-all", title: "Revoke all API tokens", tone: "danger" }, async () => {
       const ok = await k.confirm({
         title: "Revoke all API tokens?",
-        message: `Everything using ${k.entity?.metadata?.name ?? "their"}'s tokens loses access at once. This cannot be undone.`,
+        message: `Everything using ${k.entity?.metadata?.name ?? "their"}'s tokens loses access at once. This can't be undone.`,
         confirm: "Revoke all", tone: "danger",
       });
       if (ok !== true && ok?.confirmed !== true) return;
       const r = await k.fetch(`/tokens?user=${encodeURIComponent(k.entityRef)}`, { method: "DELETE", headers: { Accept: "application/json" } });
       const body = await r.json().catch(() => ({}));
       if (!r.ok) {
-        k.notify(body?.error?.message ?? `Revoking failed (HTTP ${r.status}).`, { tone: "danger" });
+        k.notify(body?.error?.message ?? `Couldn't revoke the tokens (HTTP ${r.status}).`, { tone: "danger" });
         return;
       }
       k.notify(`Revoked ${body.revoked} token${body.revoked === 1 ? "" : "s"}.`, { tone: "ok" });

@@ -107,12 +107,12 @@ func (s *server) handleCalendarEvents(w http.ResponseWriter, r *http.Request) {
 	}
 	ps, pComplete, err := s.fetchPolicies(r.Context(), raw)
 	if err != nil {
-		writeError(w, http.StatusServiceUnavailable, "source_unavailable", "the catalog cannot be asked for notification policies now")
+		writeError(w, http.StatusServiceUnavailable, "source_unavailable", "the catalog is unavailable right now, so notification policies can't be read")
 		return
 	}
 	scheds, sComplete, err := s.fetchSchedulesAs(r.Context(), raw)
 	if err != nil {
-		writeError(w, http.StatusServiceUnavailable, "source_unavailable", "the catalog cannot be asked for schedules now")
+		writeError(w, http.StatusServiceUnavailable, "source_unavailable", "the catalog is unavailable right now, so schedules can't be read")
 		return
 	}
 	events := policyEvents(ps, scheds, from, to, entity)

@@ -58,7 +58,7 @@ async function signIn(next) {
 async function reauth(next) {
   const ok = await shell.confirm({
     title: "Confirm it's you",
-    message: "To sign a command-line tool in, sign in again. You come back here after.",
+    message: "To sign in a command-line tool, sign in again first. You'll come back here afterwards.",
     confirm: "Sign in again",
   });
   if (ok) location.assign("/_kigumi/reauth?next=" + encodeURIComponent(next));
@@ -78,9 +78,9 @@ function show(text, tone) {
 // MESSAGES say why a login cannot be answered, by error code: a title
 // and what to do now.
 const MESSAGES = {
-  not_found: ["Sign-in request not found", "It is unknown, or it expired a while ago. Run the command again."],
-  expired: ["Sign-in request expired", "Nobody answered it in time. Run the command again."],
-  answered: ["Already answered", "Someone authorized or denied this request already. Run the command again if you need to."],
+  not_found: ["Sign-in request not found", "It doesn't exist or expired a while ago. Run the command again."],
+  expired: ["Sign-in request expired", "It wasn't approved in time. Run the command again."],
+  answered: ["Already answered", "This request was already authorized or denied. Run the command again if you need to."],
 };
 
 // failed shows why the login cannot go on, in place of the form and card.
@@ -96,7 +96,7 @@ function failed(r) {
 const RESULTS = {
   "signed-in": ["ok", "You're signed in", "You can close this tab and return to your terminal."],
   denied: ["denied", "Request denied", "Nothing was signed in. You can close this tab."],
-  failed: ["error", "Sign-in not finished", "Your terminal shows why."],
+  failed: ["error", "Sign-in not finished", "Check your terminal for details."],
 };
 const TONES = { ok: ["k-tone-ok", "check"], denied: ["k-tone-danger", "x"], error: ["k-tone-warning", "alert"], pending: ["k-tone-info", "terminal"] };
 
@@ -167,7 +167,7 @@ function accessForm(scopes, perms) {
       if (custom.hidden || loaded) return;
       loaded = true;
       const rows = await plugins();
-      if (!rows) { loaded = false; custom.tBodies[0].replaceChildren(el("tr", {}, el("td", { class: "k-muted" }, "Cannot load the plugins now. Pick it again to retry."))); return; }
+      if (!rows) { loaded = false; custom.tBodies[0].replaceChildren(el("tr", {}, el("td", { class: "k-muted" }, "Couldn't load the plugins. Pick it again to retry."))); return; }
       custom.tBodies[0].replaceChildren(...rows.map(([name, title, note]) => el("tr", {},
         el("td", {}, title, el("span", { class: "k-meta" }, note || name)),
         el("td", {}, el("select", { "data-plugin": name, "aria-label": "Access to " + title },
@@ -395,7 +395,7 @@ function icon(name) {
 
 // card shows a login for the person to authorize or deny.
 function card(it) {
-  if ($("code-lede")) $("code-lede").textContent = "Check who asks and for what, then authorize or deny.";
+  if ($("code-lede")) $("code-lede").textContent = "Check who is asking and for what, then authorize or deny.";
   const flow = it.flow === "device" ? "Device code" : "Browser";
   // As the token will be named: the tool and the machine it runs on.
   $("client").textContent = String(it.client?.name || "A tool") + " on " + String(it.client?.host || "an unknown machine");
@@ -474,7 +474,7 @@ async function answer(it, action, body) {
   // back here with the outcome (?result=), once it holds its token or
   // knows why not.
   if (it.flow !== "device" && loopback(r.body?.redirect)) {
-    result("pending", approved ? "Finishing sign-in" : "Telling the tool", "Handing the answer to the tool on this computer…");
+    result("pending", approved ? "Finishing sign-in" : "Telling the tool", "Sending the result to the tool on this computer…");
     location.assign(r.body.redirect);
     return;
   }
@@ -485,7 +485,7 @@ async function answer(it, action, body) {
 // loadLogin shows the loopback login the tool opened this page for.
 async function loadLogin() {
   const id = app.dataset.login;
-  if (!id) { result("error", "No sign-in request", "Open this page from the link kigumi login shows. Run the command again."); return; }
+  if (!id) { result("error", "No sign-in request", "Open this page from the link that kigumi login shows. Run the command again."); return; }
   const r = await api("GET", "/" + encodeURIComponent(id));
   if (r.status === 401 && await signIn(next())) return;
   if (r.status !== 200) { failed(r); return; }
@@ -499,7 +499,7 @@ async function lookup(e) {
   if (!code) return;
   const r = await api("POST", "/lookup", { userCode: code });
   if (r.status === 401 && await signIn(next())) return;
-  if (r.status === 404) { show("No sign-in waiting with that code. Check it and try again.", "error"); return; }
+  if (r.status === 404) { show("No sign-in is waiting for that code. Check it and try again.", "error"); return; }
   if (r.status !== 200) { failed(r); return; }
   $("code-form").hidden = true;
   card(r.body);

@@ -120,7 +120,7 @@ func (e *catalogEntity) definition() string {
 // the status to answer with.
 func (s *server) entity(ctx context.Context, identity, kind, ns, name string) (e *catalogEntity, code int, err error) {
 	if s.core == "" {
-		return nil, http.StatusServiceUnavailable, errors.New("the catalog cannot be reached")
+		return nil, http.StatusServiceUnavailable, errors.New("the catalog is unreachable")
 	}
 	u := s.core + "/_kigumi/cap/catalog.v1/entities/" + url.PathEscape(kind) + "/" + url.PathEscape(ns) + "/" + url.PathEscape(name)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
@@ -131,7 +131,7 @@ func (s *server) entity(ctx context.Context, identity, kind, ns, name string) (e
 	req.Header.Set("X-Kigumi-Identity", identity)
 	resp, err := s.client.Do(req)
 	if err != nil {
-		return nil, http.StatusBadGateway, errors.New("the catalog cannot be reached")
+		return nil, http.StatusBadGateway, errors.New("the catalog is unreachable")
 	}
 	defer resp.Body.Close()
 	switch {

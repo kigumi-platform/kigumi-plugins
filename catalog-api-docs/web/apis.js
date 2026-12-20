@@ -44,7 +44,7 @@ class APIs extends HTMLElement {
     keymap(this.kigumi);
     this.#start().catch((err) => {
       console.error(`${TAG}:`, err);
-      this.#note(this, `The APIs could not be listed (${err.message}).`);
+      this.#note(this, `Couldn't load the APIs: ${err.message}`);
     });
   }
 
@@ -61,7 +61,7 @@ class APIs extends HTMLElement {
     this.#note(this, "Loading…");
     const { items } = await getJSON(k, `/apis?ref=${encodeURIComponent(k.entityRef)}`);
     if (!items.length) {
-      this.#note(this, "This entity provides and consumes no APIs you can read.");
+      this.#note(this, "No APIs you have access to.");
       return;
     }
     this.replaceChildren(this.#head, this.#body);
@@ -114,7 +114,7 @@ class APIs extends HTMLElement {
       },
       (err) => {
         if (n !== this.#seq) return;
-        this.#note(this.#body, err.code === "no_definition" ? "This API has no definition (spec.definition)." : `The definition could not be shown (${err.message}).`);
+        this.#note(this.#body, err.code === "no_definition" ? "This API has no definition (spec.definition)." : `Couldn't load the definition: ${err.message}`);
       },
     );
   }

@@ -340,7 +340,7 @@ func (f Field) Check(ref string, cx Context) authz.Check {
 // with Requires. It never says why: the rules behind it are not the user's
 // to read.
 func Denied(ref string) string {
-	return fmt.Sprintf("you may not use %s for this field", ref)
+	return fmt.Sprintf("you don't have permission to use %s for this field", ref)
 }
 
 // Resolve reads what values give the entity fields for the person
@@ -431,7 +431,7 @@ func Resolve(ctx context.Context, fields map[string]Field, values map[string]any
 				// Perhaps one they may only find: Find says, as the
 				// picker's row did.
 			case errors.Is(err, catalog.ErrNotFound):
-				problem = fmt.Sprintf("no entity %s, or you may not read it", ref)
+				problem = fmt.Sprintf("no entity %s, or you don't have permission to read it", ref)
 			case err != nil:
 				return nil, nil, err
 			default:
@@ -459,7 +459,7 @@ func Resolve(ctx context.Context, fields map[string]Field, values map[string]any
 				problem = fmt.Sprintf("%s is not one this field takes", ref)
 				if !readable {
 					// Not there, not theirs to find, or not taken look alike.
-					problem = fmt.Sprintf("no entity %s, or you may not read it", ref)
+					problem = fmt.Sprintf("no entity %s, or you don't have permission to read it", ref)
 				}
 				break
 			}

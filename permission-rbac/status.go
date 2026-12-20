@@ -43,11 +43,11 @@ func (s *server) reportBuilt(refs []string, probs []Problem, inForce bool) {
 				msg += fmt.Sprintf(" (and %d more problems)", len(msgs)-1)
 			}
 			c = catalog.Condition{Type: catalog.ConditionReady, Status: "False", Reason: "Invalid",
-				Message: clip("Not in force, nor are other changes until it is fixed: " + msg)}
+				Message: clip("Not applied. No other changes apply until this is fixed: " + msg)}
 		case !inForce:
 			n := len(others)
 			c = catalog.Condition{Type: catalog.ConditionReady, Status: "False", Reason: "Held", Severity: catalog.SeverityWarning,
-				Message: fmt.Sprintf("Not in force yet: %d other policy %s problems, which keep every change out until they are fixed", n, plural(n, "document has", "documents have"))}
+				Message: fmt.Sprintf("Not applied yet: %d other policy %s problems, and no changes apply until they're fixed", n, plural(n, "document has", "documents have"))}
 		}
 		s.status.Report(ref, c)
 	}

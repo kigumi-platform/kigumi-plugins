@@ -180,7 +180,7 @@ func (s *server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	m, err := idp.metadata(r.Context())
 	if err != nil {
 		slog.ErrorContext(r.Context(), "oidc login: discovery failed", "err", err)
-		renderError(w, r, http.StatusBadGateway, "The sign-in provider cannot be reached. Try again in a moment.", "")
+		renderError(w, r, http.StatusBadGateway, "The sign-in provider is unreachable. Try again in a moment.", "")
 		return
 	}
 	f := flow{login: login, verifier: randomToken(32), nonce: randomToken(32), redirectURI: s.redirectURI(r, cfg), reauth: r.URL.Query().Get("reauth") == "1"}
@@ -275,7 +275,7 @@ func (s *server) handleCallback(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		slog.ErrorContext(r.Context(), "oidc callback: discovery failed", "err", err)
 		result = "idp_unreachable"
-		renderError(w, r, http.StatusBadGateway, "The sign-in provider cannot be reached. Try again in a moment.", "")
+		renderError(w, r, http.StatusBadGateway, "The sign-in provider is unreachable. Try again in a moment.", "")
 		return
 	}
 	tr, err := idp.exchange(r.Context(), m, cfg, code, f.redirectURI, f.verifier)
@@ -296,7 +296,7 @@ func (s *server) handleCallback(w http.ResponseWriter, r *http.Request) {
 	if ok, rule := cfg.admit(claims); !ok {
 		slog.WarnContext(r.Context(), "oidc callback: account not allowed to sign in", "rule", rule)
 		result = "not_admitted"
-		renderError(w, r, http.StatusForbidden, "Your account may not sign in here. Ask an administrator if it should.", "")
+		renderError(w, r, http.StatusForbidden, "Your account isn't allowed to sign in here. Ask an administrator for access.", "")
 		return
 	}
 	authTime, hasAuthTime := claims.time("auth_time")
@@ -321,7 +321,7 @@ func (s *server) handleCallback(w http.ResponseWriter, r *http.Request) {
 	switch ok, err := s.subjects.bind(user, claims.str("sub")); {
 	case err != nil:
 		slog.ErrorContext(r.Context(), "cannot save user names", "err", err)
-		renderError(w, r, http.StatusInternalServerError, "The sign-in could not be saved.", "")
+		renderError(w, r, http.StatusInternalServerError, "Couldn't save the sign-in. Try again.", "")
 		return
 	case !ok:
 		slog.WarnContext(r.Context(), "oidc callback: another account at the provider has this user name; release it if it should have it", "user", user)
@@ -342,7 +342,7 @@ func (s *server) handleCallback(w http.ResponseWriter, r *http.Request) {
 	handle, err := s.signins.create(si)
 	if err != nil {
 		slog.ErrorContext(r.Context(), "cannot save sign-in", "err", err)
-		renderError(w, r, http.StatusInternalServerError, "The sign-in could not be saved.", "")
+		renderError(w, r, http.StatusInternalServerError, "Couldn't save the sign-in. Try again.", "")
 		return
 	}
 	if !hasAuthTime {

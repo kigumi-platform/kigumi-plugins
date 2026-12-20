@@ -26,7 +26,7 @@ function card(w, k) {
     }
     k.dialog
       .open({ element: FORM, title: w.title, size: "large", data: { namespace: w.namespace, name: w.name, entity: k.entityRef } })
-      .catch((err) => k.notify?.(`Cannot open the workflow: ${err.message}`, { tone: "danger" }));
+      .catch((err) => k.notify?.(`Couldn't open the workflow: ${err.message}`, { tone: "danger" }));
   });
   a.append(el("h3", w.title));
   if (w.description) a.append(el("p", w.description, { class: "k-muted" }));

@@ -188,7 +188,7 @@ func fetch(ctx context.Context, hc *http.Client, f *feedConfig, prev savedFeed, 
 	case resp.StatusCode == http.StatusNotModified && prev.ICS != "":
 		return savedFeed{}, nil, nil
 	case resp.StatusCode != http.StatusOK:
-		return savedFeed{}, nil, fmt.Errorf("the server answered %s", resp.Status)
+		return savedFeed{}, nil, fmt.Errorf("the server returned %s", resp.Status)
 	}
 	b, err := io.ReadAll(io.LimitReader(resp.Body, maxFeedBytes+1))
 	if err != nil {
@@ -328,7 +328,7 @@ func hideURL(err error) error {
 	var ue *url.Error
 	if errors.As(err, &ue) {
 		if errors.Is(ue.Err, context.DeadlineExceeded) || ue.Timeout() {
-			return errors.New("the server did not answer in time")
+			return errors.New("the server timed out")
 		}
 		return ue.Err
 	}

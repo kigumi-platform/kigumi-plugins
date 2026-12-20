@@ -203,8 +203,8 @@ func TestRuleMatchNeedsNoViewer(t *testing.T) {
 		"me":               {map[string]any{"owners": []any{"me"}}, "spec.match: me and my-groups"},
 		"my-groups in not": {map[string]any{"not": []any{map[string]any{"owners": []any{"my-groups"}}}}, "spec.match: me and my-groups"},
 		"relation me":      {map[string]any{"relations": []any{map[string]any{"type": "hasMember", "targets": []any{"me"}}}}, "spec.match: me and my-groups"},
-		"tiers":            {map[string]any{"tiers": []any{"production"}}, "spec.match: tiers cannot be told"},
-		"problems":         {map[string]any{"problems": "none"}, "spec.match: problems cannot be told"},
+		"tiers":            {map[string]any{"tiers": []any{"production"}}, "spec.match: tiers can't be matched"},
+		"problems":         {map[string]any{"problems": "none"}, "spec.match: problems can't be matched"},
 		"filter":           {map[string]any{"filter": "true"}, "spec.match.filter is not supported"},
 		"bad ref":          {map[string]any{"owners": []any{"a/b/c"}}, "spec.match.owners[0]"},
 	} {

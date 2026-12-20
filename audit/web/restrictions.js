@@ -54,12 +54,12 @@ async function draw() {
   try {
     page = await call("/restrictions");
   } catch (err) {
-    listBody.replaceChildren(el("p", `The restrictions cannot be shown (${err.message}).`, { class: "k-error" }));
+    listBody.replaceChildren(el("p", `Couldn't load restrictions: ${err.message}`, { class: "k-error" }));
     return;
   }
   const active = page.items.filter((x) => !x.lifted);
   const lifted = page.items.filter((x) => x.lifted);
-  const out = [el("p", "A restriction hides a person in their events and in others' events about them, up to its cutoff, on this page, in searches and in exports, such as when they ask for their data to be erased but the law has the audit trail kept. Nothing is deleted: the signed bundle for auditors, core's audit log and the sinks keep the originals until their retention ends. Restricting and lifting are recorded in the audit trail, naming the person only by the pseudonym.", { class: "k-meta" })];
+  const out = [el("p", "A restriction hides a person in their own events and in events about them, up to a cutoff, on this page, in searches and in exports. Use it when someone asks for their data to be erased but the law requires keeping the audit trail. Nothing is deleted: the signed bundle for auditors, core's audit log and the sinks keep the originals until their retention ends. Restricting and lifting are recorded in the audit trail under the pseudonym only.", { class: "k-meta" })];
   const head = el("div", null, { class: "k-title" });
   head.append(el("h3", `Active (${active.length})`));
   const b = el("button", "Restrict a person", { type: "button" });
@@ -70,7 +70,7 @@ async function draw() {
     placeDialog.showModal();
   });
   head.append(b);
-  out.push(head, active.length ? restrictionsTable(active, true) : el("p", "Nobody's events are restricted.", { class: "k-muted" }));
+  out.push(head, active.length ? restrictionsTable(active, true) : el("p", "No restrictions.", { class: "k-muted" }));
   if (lifted.length) {
     const more = el("details");
     more.append(el("summary", `Lifted (${lifted.length})`), restrictionsTable(lifted, false));

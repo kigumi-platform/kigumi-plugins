@@ -836,7 +836,7 @@ func TestUserCards(t *testing.T) {
 		t.Errorf("not by kind, then name: %d %d %d", api, alpha, zeta)
 	}
 	body = get(s, "/catalog/user/default/bob").Body.String()
-	if !strings.Contains(body, "Owns nothing.") || !strings.Contains(body, "In no groups.") {
+	if !strings.Contains(body, "Owns nothing.") || !strings.Contains(body, "Not in any groups.") {
 		t.Error("empty cards missing")
 	}
 	body = get(s, "/catalog/group/default/dev").Body.String()
@@ -1058,7 +1058,7 @@ metadata: {name: new-service, title: Create a service}
 // for one it does not have says it is not loaded yet, with 503.
 func TestUINotCompleteYet(t *testing.T) {
 	s := uiServer(t)
-	const note = "has not read every source yet"
+	const note = "still loading its sources"
 	if body := get(s, "/catalog/").Body.String(); strings.Contains(body, note) {
 		t.Error("complete catalog says it is not")
 	}
@@ -1067,7 +1067,7 @@ func TestUINotCompleteYet(t *testing.T) {
 		t.Error("list does not say the catalog is incomplete")
 	}
 	rec := get(s, "/catalog/component/default/nope")
-	if rec.Code != http.StatusServiceUnavailable || rec.Header().Get("Retry-After") != retryAfterIncomplete || !strings.Contains(rec.Body.String(), "Not loaded yet") {
+	if rec.Code != http.StatusServiceUnavailable || rec.Header().Get("Retry-After") != retryAfterIncomplete || !strings.Contains(rec.Body.String(), "Still loading") {
 		t.Errorf("%d %s", rec.Code, rec.Body)
 	}
 }

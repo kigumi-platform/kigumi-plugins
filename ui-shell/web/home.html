@@ -25,13 +25,13 @@
 <kigumi-shell>
 {{- if .NotFound}}
   <h1>Not found</h1>
-  <p class="k-muted">There is no page at this address.</p>
+  <p class="k-muted">Page not found.</p>
   <p><a href="{{.Prefix}}/">Back to home</a></p>
 {{- else}}
   <h1 id="greeting">Welcome</h1>
   <p class="k-muted lede">Everything available to you on {{.Title}}.</p>
   <div class="k-grid" id="apps"></div>
-  <p class="k-muted" id="empty" hidden>No plugins available to you.</p>
+  <p class="k-muted" id="empty" hidden>No plugins are available to you.</p>
   <script type="module">
     const prefix = {{.Prefix}};
     const SVG = "http://www.w3.org/2000/svg";

@@ -302,7 +302,7 @@ func (s *server) resumeDue(ctx context.Context) {
 func (s *server) pauseMessage(dag string) (string, string) {
 	r, ok := s.pauses.get(dag)
 	if !ok {
-		return "Its schedule is paused in Dagu, outside kigumi: it runs only when started", catalog.SeverityInfo
+		return "Its schedule is paused in Dagu, outside kigumi, so it runs only when started manually", catalog.SeverityInfo
 	}
 	const at = "2006-01-02 15:04 UTC"
 	who := strings.TrimPrefix(strings.TrimPrefix(r.By, "user:"), "default/")
@@ -316,7 +316,7 @@ func (s *server) pauseMessage(dag string) (string, string) {
 			severity = catalog.SeverityWarning
 		}
 	case now.After(r.Until.Add(resumeOverdue)):
-		msg += ", to resume at " + r.Until.UTC().Format(at) + ", which is late: Dagu cannot be asked to"
+		msg += ", to resume at " + r.Until.UTC().Format(at) + ", but it hasn't resumed yet"
 		severity = catalog.SeverityWarning
 	default:
 		msg += " until " + r.Until.UTC().Format(at)

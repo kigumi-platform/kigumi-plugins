@@ -28,7 +28,7 @@
 <h2>Available permissions</h2>
 {{if .DeclaredError}}<p class="k-muted">{{.DeclaredError}}</p>
 {{else if .Declared}}
-<p class="k-muted">The permissions core, the capabilities' contracts and the plugins declare; a check of any other is denied. Everything is denied unless a role or policy allows it.</p>
+<p class="k-muted">Permissions declared by core, the capability contracts and the plugins. Any other permission is denied. Everything is denied unless a role or policy allows it.</p>
 <table>
 <thead><tr><th>Permission</th><th>Declared by</th><th>Resource</th><th>Roles</th><th>Policy rules</th></tr></thead>
 <tbody>
@@ -36,7 +36,7 @@
 {{end}}
 </tbody>
 </table>
-{{else}}<p class="k-muted">No plugin declares permissions.</p>{{end}}
+{{else}}<p class="k-muted">No plugins declare permissions.</p>{{end}}
 
 <h2>Roles</h2>
 {{if .Roles}}

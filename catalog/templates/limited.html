@@ -1,7 +1,7 @@
 {{define "title"}}{{template "label" .Entity}}{{end}}
 {{define "content"}}
 {{with .Entity}}
-<p><a href="{{$.Prefix}}/">Entities</a> / <span class="k-badge kind {{$.KindClass .KindRef}}">{{.Kind}}</span> <span class="k-badge" title="You may find this entity, not read it">Limited</span></p>
+<p><a href="{{$.Prefix}}/">Entities</a> / <span class="k-badge kind {{$.KindClass .KindRef}}">{{.Kind}}</span> <span class="k-badge" title="You can find this entity but not open it">Limited</span></p>
 <div class="k-title">
 <h1><span>{{template "label" .}}{{template "aka" .}}</span></h1>
 </div>

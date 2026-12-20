@@ -21,7 +21,7 @@
       {{else}}<p class="k-muted">This folder has no pages.</p>{{end}}
     {{end}}
     {{if .Backlinks}}<section class="doc-backlinks"><h2>Linked from</h2><ul>{{range .Backlinks}}<li><a href="{{.Href}}">{{.Title}}</a></li>{{end}}</ul></section>{{end}}
-    {{if .Broken}}<div class="k-banner k-tone-warning doc-broken"><p>Links on this page that lead nowhere: {{range $i, $b := .Broken}}{{if $i}}, {{end}}<code>{{$b}}</code>{{end}}.</p></div>{{end}}
+    {{if .Broken}}<div class="k-banner k-tone-warning doc-broken"><p>Broken links on this page: {{range $i, $b := .Broken}}{{if $i}}, {{end}}<code>{{$b}}</code>{{end}}.</p></div>{{end}}
     {{if .Problems}}<p class="doc-problems"><a href="{{.ProblemsHref}}">{{.Problems}} broken link{{if ne .Problems 1}}s{{end}} in this documentation</a></p>{{end}}
   </article>
   {{if .TOC}}<nav class="doc-toc" aria-label="On this page"><h2>On this page</h2><ul>{{range .TOC}}<li class="doc-toc-{{.Level}}"><a href="#{{.ID}}">{{.Text}}</a></li>{{end}}</ul></nav>{{end}}
@@ -44,4 +44,4 @@
   {{if .Snippet}}<p>{{range .Snippet}}{{if .Mark}}<mark>{{.Text}}</mark>{{else}}{{.Text}}{{end}}{{end}}</p>{{end}}
 </li>{{end}}</ol>
 {{else if .Q}}<p class="k-muted">No pages match.</p>{{end}}
-{{if and .Q .Indexing}}<p class="k-muted">Search is still reading the docs; some pages may be missing.</p>{{end}}{{end}}
+{{if and .Q .Indexing}}<p class="k-muted">Search is still indexing the docs, so some pages may be missing.</p>{{end}}{{end}}

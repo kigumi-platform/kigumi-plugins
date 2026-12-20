@@ -314,7 +314,7 @@ func (s *server) post(ctx context.Context, c *config, h *webhook, d *delivery) r
 	now := s.now()
 	body, err := payload(d, now)
 	if err != nil {
-		return result{message: err.Error()}.because("Rejected", "The notification cannot be encoded; not sent")
+		return result{message: err.Error()}.because("Rejected", "Couldn't encode the notification, so it wasn't sent")
 	}
 	ctx, cancel := context.WithTimeout(ctx, c.Timeout)
 	defer cancel()
@@ -352,11 +352,11 @@ func (s *server) post(ctx context.Context, c *config, h *webhook, d *delivery) r
 		if errors.As(err, &ue) {
 			err = ue.Err
 		}
-		return later(0, retryLater, redactURL(target)+" cannot be reached: "+err.Error()).because("Unreachable", "The endpoint cannot be reached; it is tried again")
+		return later(0, retryLater, redactURL(target)+" is unreachable: "+err.Error()).because("Unreachable", "The endpoint is unreachable; it will be retried")
 	}
 	defer resp.Body.Close()
 	b, _ := io.ReadAll(io.LimitReader(resp.Body, maxFileBytes))
-	answered := "The endpoint answered HTTP " + strconv.Itoa(resp.StatusCode)
+	answered := "The endpoint returned HTTP " + strconv.Itoa(resp.StatusCode)
 	msg := "HTTP " + strconv.Itoa(resp.StatusCode)
 	if a := excerpt(b); a != "" {
 		msg += ": " + a

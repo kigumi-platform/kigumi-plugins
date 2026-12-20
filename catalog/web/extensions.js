@@ -20,7 +20,7 @@ function failed(slot, err) {
   console.error(`entity extension ${slot.dataset.plugin}/${slot.dataset.element}:`, err);
   const note = document.createElement("p");
   note.className = "ext-failed";
-  note.textContent = `${slot.dataset.title || "This"} could not be loaded. Try again in a moment. If it keeps happening, contact your admins.`;
+  note.textContent = `Couldn't load ${slot.dataset.title || "this section"}. Try again in a moment. If it keeps happening, contact an administrator.`;
   slot.replaceChildren(note);
 }
 

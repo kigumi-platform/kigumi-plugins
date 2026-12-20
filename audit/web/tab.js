@@ -56,7 +56,7 @@ class AuditTab extends HTMLElement {
 
   #show(p) {
     this.#load(p).catch((err) => {
-      this.replaceChildren(el("p", `The audit cannot be shown (${err.message}).`, { class: "k-error" }));
+      this.replaceChildren(el("p", `Couldn't load the audit trail: ${err.message}`, { class: "k-error" }));
     });
   }
 
@@ -66,8 +66,8 @@ class AuditTab extends HTMLElement {
     const answer = await this.#get(`/events?${q}`);
     const kind = this.kigumi.entityRef.split(":")[0];
     const about = ["user", "serviceaccount"].includes(kind)
-      ? "What was done to it and to what it owned, and what it did."
-      : kind === "group" ? "What was done to it and to what it owned, and what its members did as members." : "What was done to it.";
+      ? "Changes to it and to what it owns, and actions it took."
+      : kind === "group" ? "Changes to it and to what it owns, and actions its members took as members." : "Changes to it.";
     const intro = el("p", `${about} Recent weeks are kept here; older events are in core's audit log, and in any other audit sinks set up.`, { class: "k-meta" });
     if (!answer.items.length && p === 1) {
       this.replaceChildren(intro, el("p", "Nothing recorded.", { class: "k-muted" }));

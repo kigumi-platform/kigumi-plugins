@@ -205,9 +205,9 @@ func checkMatch(m *entitymatch.Match) error {
 	case "user":
 		return errors.New("spec.match: me and my-groups are the user looking, and a rule is checked for no one")
 	case "tiers":
-		return errors.New("spec.match: tiers cannot be told here; call tier in the expression")
+		return errors.New("spec.match: tiers can't be matched here; call tier in the expression")
 	case "problems":
-		return errors.New("spec.match: problems cannot be told here, as the rules are among the validators that find them")
+		return errors.New("spec.match: problems can't be matched here, as the rules are among the validators that find them")
 	}
 	return nil
 }
