@@ -1468,6 +1468,14 @@ kigumi-shell[tone="danger"] {
   * { transition: none !important; }
 }
 
+/* While the theme changes (the shell sets data-k-theme-change for two
+   frames), nothing fades: the page changes all at once. */
+:root[data-k-theme-change] *,
+:root[data-k-theme-change] *::before,
+:root[data-k-theme-change] *::after {
+  transition: none !important;
+}
+
 /* ---- <kigumi-shell> before it upgrades ----
    Until shell.js defines the element, its children render as plain light DOM.
    These rules reserve the space the chrome will take (top bar, desktop

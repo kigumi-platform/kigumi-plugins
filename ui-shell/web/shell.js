@@ -61,8 +61,21 @@ function readTheme() {
 }
 
 function applyTheme(theme) {
-  if (theme === "light" || theme === "dark") document.documentElement.dataset.theme = theme;
-  else delete document.documentElement.dataset.theme;
+  stillColors(() => {
+    if (theme === "light" || theme === "dark") document.documentElement.dataset.theme = theme;
+    else delete document.documentElement.dataset.theme;
+  });
+}
+
+// stillColors runs change with colour transitions off (kit.css, while
+// <html data-k-theme-change>), so the whole page changes theme at once
+// rather than buttons and fields fading after it. They come back two
+// frames later, once the new colours are drawn.
+function stillColors(change) {
+  const root = document.documentElement;
+  root.dataset.kThemeChange = "";
+  change();
+  requestAnimationFrame(() => requestAnimationFrame(() => delete root.dataset.kThemeChange));
 }
 
 function saveTheme(theme) {
@@ -1074,7 +1087,12 @@ class KigumiShell extends HTMLElement {
   #onKey = (e) => this.#key(e);
   #onClick = (e) => { this.#outside(e); this.#pageClick(e); };
   #onChange = (e) => this.#pageChange(e);
-  #onScheme = () => this.#syncTheme();
+  // The device's setting changed: the page follows it while no theme is
+  // chosen, at once, as for a chosen one.
+  #onScheme = () => {
+    if (currentTheme === "system") stillColors(() => {});
+    this.#syncTheme();
+  };
 
   constructor() {
     super();

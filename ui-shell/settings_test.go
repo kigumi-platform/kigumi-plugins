@@ -115,3 +115,26 @@ func TestPageScriptsParse(t *testing.T) {
 		}
 	}
 }
+
+// Changing theme, chosen or the device's, turns colour transitions off for
+// the moment, so buttons do not fade after the rest of the page.
+func TestThemeChangeDoesNotFade(t *testing.T) {
+	css, err := os.ReadFile("web/kit.css")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(css), ":root[data-k-theme-change] *,") {
+		t.Error("kit.css does not turn transitions off while the theme changes")
+	}
+	b, err := os.ReadFile("web/shell.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	js := string(b)
+	if !strings.Contains(block(js, "function applyTheme(theme)"), "stillColors(") {
+		t.Error("applyTheme changes colours with transitions on")
+	}
+	if !strings.Contains(block(js, "#onScheme = () =>"), "stillColors(") {
+		t.Error("following the device's theme fades")
+	}
+}
