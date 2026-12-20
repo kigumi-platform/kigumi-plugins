@@ -1,5 +1,7 @@
 // What the plugin's pages share: building elements, calling the API, times
 // and the tabs between the pages.
+import { formatter } from "/_kigumi/ui/time.js";
+
 await customElements.whenDefined("kigumi-shell");
 export const shell = document.querySelector("kigumi-shell");
 export const $ = (id) => document.getElementById(id);
@@ -32,7 +34,7 @@ export async function api(path, init = {}) {
 }
 
 const rtf = new Intl.RelativeTimeFormat(undefined, { numeric: "auto" });
-export const dtf = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
+export const dtf = formatter({ dateStyle: "medium", timeStyle: "short" });
 
 export function relative(d) {
   const s = (d.getTime() - Date.now()) / 1000;

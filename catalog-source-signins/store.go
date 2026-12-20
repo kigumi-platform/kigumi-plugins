@@ -32,6 +32,7 @@ type seen struct {
 	Groups     []string  `json:"groups,omitempty"`
 	Name       string    `json:"name,omitempty"`
 	Email      string    `json:"email,omitempty"`
+	Timezone   string    `json:"timezone,omitempty"`
 	At         time.Time `json:"at"`
 }
 
@@ -94,7 +95,7 @@ func (st *store) note(user, plugin string, s seen) (bool, error) {
 }
 
 func sameSeen(a, b seen) bool {
-	return a.IdPSubject == b.IdPSubject && a.Name == b.Name && a.Email == b.Email && slices.Equal(a.Groups, b.Groups)
+	return a.IdPSubject == b.IdPSubject && a.Name == b.Name && a.Email == b.Email && a.Timezone == b.Timezone && slices.Equal(a.Groups, b.Groups)
 }
 
 // expire forgets what each plugin said longer than after before now, and

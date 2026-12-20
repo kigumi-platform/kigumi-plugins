@@ -12,6 +12,8 @@ import (
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/entitymatch"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/entitytemplate"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/workflowfields"
+
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/timezone"
 )
 
 // entity-validator.v1: the catalog asks what is wrong with Workflow entities
@@ -216,7 +218,7 @@ func validateSuspend(e *entity, now time.Time) []validationProblem {
 	}
 	if on, until := e.suspendedAt(now); !on && !until.IsZero() {
 		return []validationProblem{{Severity: "warning", Field: "spec.suspend.until",
-			Message: "passed at " + until.UTC().Format(gateTimeFormat) + ": the gate no longer skips its scheduled runs; remove spec.suspend"}}
+			Message: "passed at " + timezone.Format(until, timezone.Org()) + ": the gate no longer skips its scheduled runs; remove spec.suspend"}}
 	}
 	return nil
 }

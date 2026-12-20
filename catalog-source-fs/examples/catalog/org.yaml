@@ -20,7 +20,7 @@ kind: Group
 metadata: {name: dev, description: Product developers}
 spec:
   type: team
-  profile: {displayName: Dev, email: dev@example.com}
+  profile: {displayName: Dev, email: dev@example.com, timezone: America/New_York} # what's sent to the group as a whole
   parent: engineering
 ---
 apiVersion: kigumi/v1

@@ -33,8 +33,11 @@ type note struct {
 	// Reason is why it reached the person: named, or through a group.
 	Reason reason            `json:"reason"`
 	Labels map[string]string `json:"labels,omitempty"`
-	Read   bool              `json:"read"`
-	At     time.Time         `json:"at"`
+	// Timestamps are the sender's times its title and body write by
+	// name, filled in when the person reads it, in their zone then.
+	Timestamps map[string]time.Time `json:"timestamps,omitempty"`
+	Read       bool                 `json:"read"`
+	At         time.Time            `json:"at"`
 }
 
 // sameThing reports whether n and m are about the same thing: the same

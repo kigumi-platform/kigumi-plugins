@@ -131,11 +131,11 @@ func TestPauseMessage(t *testing.T) {
 		msg, sev string
 	}{
 		"outside":  {nil, "Its schedule is paused in Dagu, outside kigumi, so it runs only when started manually", "Info"},
-		"until":    {&pauseRecord{By: "user:default/alice", At: watchNow, Reason: "migration", Until: &until}, "Paused by alice at 2026-11-15 12:00 UTC until 2026-11-15 13:00 UTC: migration", "Info"},
-		"no end":   {&pauseRecord{By: "user:default/alice", At: watchNow.Add(-pauseStale), Reason: "x"}, "Paused by alice at 2026-11-08 12:00 UTC, with no end set: x", "Info"},
-		"stale":    {&pauseRecord{By: "user:default/alice", At: watchNow.Add(-pauseStale - time.Minute), Reason: "x"}, "Paused by alice at 2026-11-08 11:59 UTC, with no end set: x", "Warning"},
-		"overdue":  {&pauseRecord{By: "user:default/alice", At: watchNow.Add(-time.Hour), Reason: "x", Until: &overdue}, "Paused by alice at 2026-11-15 11:00 UTC, to resume at 2026-11-15 11:57 UTC, but it hasn't resumed yet: x", "Warning"},
-		"in grace": {&pauseRecord{By: "user:default/alice", At: watchNow.Add(-time.Hour), Reason: "x", Until: &[]time.Time{watchNow.Add(-time.Minute)}[0]}, "Paused by alice at 2026-11-15 11:00 UTC until 2026-11-15 11:59 UTC: x", "Info"},
+		"until":    {&pauseRecord{By: "user:default/alice", At: watchNow, Reason: "migration", Until: &until}, "Paused by alice at Nov 15, 2026, 12:00 UTC until Nov 15, 2026, 13:00 UTC: migration", "Info"},
+		"no end":   {&pauseRecord{By: "user:default/alice", At: watchNow.Add(-pauseStale), Reason: "x"}, "Paused by alice at Nov 8, 2026, 12:00 UTC, with no end set: x", "Info"},
+		"stale":    {&pauseRecord{By: "user:default/alice", At: watchNow.Add(-pauseStale - time.Minute), Reason: "x"}, "Paused by alice at Nov 8, 2026, 11:59 UTC, with no end set: x", "Warning"},
+		"overdue":  {&pauseRecord{By: "user:default/alice", At: watchNow.Add(-time.Hour), Reason: "x", Until: &overdue}, "Paused by alice at Nov 15, 2026, 11:00 UTC, to resume at Nov 15, 2026, 11:57 UTC, but it hasn't resumed yet: x", "Warning"},
+		"in grace": {&pauseRecord{By: "user:default/alice", At: watchNow.Add(-time.Hour), Reason: "x", Until: &[]time.Time{watchNow.Add(-time.Minute)}[0]}, "Paused by alice at Nov 15, 2026, 11:00 UTC until Nov 15, 2026, 11:59 UTC: x", "Info"},
 	} {
 		wd.s.pauses.forget("create-service")
 		if c.r != nil {
@@ -242,5 +242,17 @@ func TestPausesNext(t *testing.T) {
 	var none *pauses
 	if _, ok := none.next(watchNow); ok || none.keptSignal() != nil {
 		t.Error("a nil pauses has a next or a signal")
+	}
+}
+
+// Status text, written once for everyone, is in kigumi.yml's zone, with
+// the zone written.
+func TestPauseMessageOrgZone(t *testing.T) {
+	t.Setenv("KIGUMI_TIMEZONE", "Europe/Berlin")
+	wd := newWorld(t)
+	wd.s.now = func() time.Time { return watchNow }
+	wd.s.pauses.set("create-service", pauseRecord{By: "user:default/alice", At: watchNow, Reason: "x"})
+	if msg, _ := wd.s.pauseMessage("create-service"); msg != "Paused by alice at Nov 15, 2026, 13:00 CET, with no end set: x" {
+		t.Errorf("%q", msg)
 	}
 }

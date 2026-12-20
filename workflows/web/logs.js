@@ -1,3 +1,4 @@
+
 // The logs of a run, in the run's dialog: the run's own log, or the stdout
 // and stderr of one step or of all of them, as its engine keeps them (two
 // logs a step, so their lines cannot be put back in the order they were
@@ -6,6 +7,8 @@
 // the last one read. The run's element gives what it knows through a host:
 // see LogView.
 
+// Counts, grouped as the viewer reads numbers.
+const num = new Intl.NumberFormat();
 const POLL = 1500; // ms between asks while a step shown runs
 const PAGE = 1000; // the most lines one answer holds (workflow.v1's)
 const RUN_LOG = "\u0000run";
@@ -537,7 +540,7 @@ export class LogView {
         });
         const n = b.ids.reduce((a, id) => a + (this.#parts.get(id)?.total ?? 0), 0);
         const start = s.startedAt ? new Date(s.startedAt) : null;
-        const meta = [s.startedAt ? `${n.toLocaleString()} line${n === 1 ? "" : "s"}` : "", start ? h.duration(start, s.finishedAt ? new Date(s.finishedAt) : null) : ""].filter(Boolean).join(" · ");
+        const meta = [s.startedAt ? `${num.format(n)} line${n === 1 ? "" : "s"}` : "", start ? h.duration(start, s.finishedAt ? new Date(s.finishedAt) : null) : ""].filter(Boolean).join(" · ");
         head.append(h.icon(s.status), b.title, el("span", meta, { class: "meta" }));
         head.addEventListener("click", () => {
           this.setSource(b.key);
@@ -569,7 +572,7 @@ export class LogView {
         let label = err && shown > before ? el("div", "stderr", { class: "sub" }) : null;
         any = true;
         if (p.from > 0) {
-          const more = el("button", `Load earlier lines (${p.from.toLocaleString()} more)`, { type: "button", class: "more" });
+          const more = el("button", `Load earlier lines (${num.format(p.from)} more)`, { type: "button", class: "more" });
           more.addEventListener("click", () => this.#earlier(id));
           blk.append(more);
         }
@@ -602,7 +605,7 @@ export class LogView {
     // Matches: the count, and the one gone to marked again.
     this.#hits = hits;
     if (this.#now >= hits) this.#now = hits - 1;
-    count.textContent = this.#query ? (hits ? `${this.#now >= 0 ? this.#now + 1 : 0} of ${hits.toLocaleString()}${hits > 1000 ? "+" : ""}` : "No matches") : "";
+    count.textContent = this.#query ? (hits ? `${this.#now >= 0 ? this.#now + 1 : 0} of ${num.format(hits)}${hits > 1000 ? "+" : ""}` : "No matches") : "";
     prev.disabled = next.disabled = !hits;
     this.#mark(false);
 
@@ -616,8 +619,8 @@ export class LogView {
     const total = [...blocks.flatMap((b) => b.ids)].reduce((a, id) => a + (this.#parts.get(id)?.total ?? 0), 0);
     const read = [...blocks.flatMap((b) => b.ids)].reduce((a, id) => a + (this.#parts.get(id)?.lines.length ?? 0), 0);
     foot.replaceChildren(
-      el("span", read < total ? `${read.toLocaleString()} of ${total.toLocaleString()} lines loaded` : `${total.toLocaleString()} line${total === 1 ? "" : "s"}`),
-      el("span", this.#query && this.#only ? `${shown.toLocaleString()} matching` : ""),
+      el("span", read < total ? `${num.format(read)} of ${num.format(total)} lines loaded` : `${num.format(total)} line${total === 1 ? "" : "s"}`),
+      el("span", this.#query && this.#only ? `${num.format(shown)} matching` : ""),
       el("span", null, { class: "grow" }),
       el("span", this.#query && read < total ? "Search covers the lines loaded" : this.#stream !== "all" || this.#source === "run" ? "" : this.#source === "all" ? "stdout, then stderr, of each step" : "stdout, then stderr"),
     );
@@ -644,7 +647,7 @@ export class LogView {
     this.#follow = false;
     this.#mark(true);
     const { count } = this.#ui;
-    count.textContent = `${this.#now + 1} of ${this.#hits.toLocaleString()}`;
+    count.textContent = `${this.#now + 1} of ${num.format(this.#hits)}`;
   }
 
   #mark(scroll) {

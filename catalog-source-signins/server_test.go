@@ -106,7 +106,7 @@ func asJSON(v any) string {
 func TestUsersFromSignIns(t *testing.T) {
 	s, _ := newTestServer(t, t.TempDir())
 	tell(t, s, signinBody("auth-oidc", "carol", t0.Add(-time.Hour), `,"idpSubject":"0a1b","groups":["group:default/dev"],"name":"Carol C","email":"carol@corp.example"`))
-	tell(t, s, signinBody("auth-github", "carol", t0, `,"groups":["group:default/oss","group:default/dev"],"name":"carol"`))
+	tell(t, s, signinBody("auth-github", "carol", t0, `,"groups":["group:default/oss","group:default/dev"],"name":"carol","timezone":"Asia/Tokyo"`))
 
 	d := docs(t, s)
 	user := d["users/carol"]
@@ -117,7 +117,7 @@ func TestUsersFromSignIns(t *testing.T) {
 	if got := asJSON(get(user, "metadata", "annotations")); got != want {
 		t.Errorf("annotations %s", got)
 	}
-	if got := asJSON(get(user, "spec")); got != `{"memberOf":["dev","oss"],"profile":{"displayName":"carol"}}` {
+	if got := asJSON(get(user, "spec")); got != `{"memberOf":["dev","oss"],"profile":{"displayName":"carol","timezone":"Asia/Tokyo"}}` {
 		t.Errorf("spec %s", got)
 	}
 	if rec := call(s, "GET", documentsPath, ""); !strings.Contains(rec.Body.String(), `"location":"users/carol","line":0,"precedence":"observed","updatedAt":"2026-11-01T09:00:00Z"`) {

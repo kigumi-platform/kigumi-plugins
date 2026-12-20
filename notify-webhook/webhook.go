@@ -250,9 +250,19 @@ func payload(d *delivery, now time.Time) ([]byte, error) {
 	if len(n.Labels) > 0 {
 		note["labels"] = n.Labels
 	}
+	if len(n.Timestamps) > 0 {
+		ts := map[string]string{}
+		for k, t := range n.Timestamps {
+			ts[k] = t.UTC().Format(time.RFC3339)
+		}
+		note["timestamps"] = ts
+	}
 	to := map[string]string{"ref": d.To.Ref}
 	if d.To.Name != "" {
 		to["name"] = d.To.Name
+	}
+	if d.To.Timezone != "" {
+		to["timezone"] = d.To.Timezone
 	}
 	return json.Marshal(map[string]any{
 		"type":      payloadType,

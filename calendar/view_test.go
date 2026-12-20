@@ -25,9 +25,10 @@ func TestViewHelpers(t *testing.T) {
 	}
 	script := `
 import assert from "node:assert/strict";
-import { timelineWindow, zoomed, marks, SCALES, readHash, writeHash, rowsOf, position, isoDate, firstWeekday } from "./view.mjs";
+import { timelineWindow, zoomed, marks, SCALES, readHash, writeHash, rowsOf, position, isoDate, firstWeekday, prepare, rfc3339, useClock, now } from "./view.mjs";
 
-const d = (s) => new Date(s + "T00:00:00");
+// Days are wall clocks: their UTC fields are the clock in the viewer's zone.
+const d = (s) => new Date(s + "T00:00:00Z");
 const iso = ([a, b]) => [isoDate(a), isoDate(b)];
 
 // A window: whole weeks from a week's start, about three box widths of
@@ -35,7 +36,7 @@ const iso = ([a, b]) => [isoDate(a), isoDate(b)];
 // takes 366).
 const span = ([a, b]) => Math.round((b - a) / 86400000);
 const w = timelineWindow(d("2027-03-10"), 48, 960);
-assert.equal(w[0].getDay(), firstWeekday);
+assert.equal(w[0].getUTCDay(), firstWeekday);
 assert.equal(span(w) % 7, 0);
 // 30 days each side of the anchor at least, so it is in the middle.
 assert.ok(w[0] <= d("2027-02-08") && w[1] > d("2027-04-09") && span(w) <= 70, iso(w).join());
@@ -83,12 +84,30 @@ assert.deepEqual(rowsOf(evs, layers, "entity").map((r) => r.key), ["schedule:ops
 const from = d("2027-01-01");
 assert.equal(position(d("2027-01-01"), from, 31), 0);
 assert.equal(position(d("2027-02-01"), from, 31), 1);
-assert.equal(position(new Date("2027-01-11T12:00:00"), from, 31), 10.5 / 31);
-// Across summer time (TZ is Europe/Stockholm): a day after the change is
-// still a whole day on.
+assert.equal(position(new Date("2027-01-11T12:00:00Z"), from, 31), 10.5 / 31);
+// Across summer time (TZ is Europe/Stockholm): days are whole days of the
+// wall clock, so the change moves no line.
 const mar = d("2027-03-01");
 assert.equal(position(d("2027-03-29"), mar, 31), 28 / 31);
-assert.equal(position(new Date("2027-03-28T13:00:00"), mar, 31), (27 + 12 / 23) / 31);
+assert.equal(position(new Date("2027-03-28T13:00:00Z"), mar, 31), (27 + 13 / 24) / 31);
+
+// The browser's zone until given another: an event at 12:00 UTC is at
+// 14:00 on Stockholm's summer clock, and a day's start is asked for as the
+// moment it is there.
+let ev = prepare({ start: "2027-06-01T12:00:00Z", end: "2027-06-01T13:00:00Z" });
+assert.equal(ev.s.toISOString(), "2027-06-01T14:00:00.000Z");
+assert.equal(rfc3339(d("2027-06-01")), "2027-05-31T22:00:00Z");
+assert.equal(rfc3339(d("2027-03-28")), "2027-03-27T23:00:00Z"); // before the change
+// A clock of another zone (as the page gives from time.js): Tokyo, UTC+9.
+const H = 3600000;
+useClock({ wall: (t) => new Date(t.getTime() + 9 * H), unwall: (w) => new Date(w.getTime() - 9 * H), zone: "Asia/Tokyo" });
+ev = prepare({ start: "2027-06-01T23:30:00Z", end: "2027-06-02T00:30:00Z" });
+assert.equal(isoDate(ev.s), "2027-06-02"); // the next day in Tokyo
+assert.equal(rfc3339(d("2027-06-02")), "2027-06-01T15:00:00Z");
+assert.ok(Math.abs(now() - (Date.now() + 9 * H)) < 1000);
+// All-day events are dates, whatever the zone.
+assert.equal(isoDate(prepare({ allDay: true, start: "2027-06-02", end: "2027-06-03" }).s), "2027-06-02");
+useClock(null);
 console.log("ok");
 `
 	if err := os.WriteFile(filepath.Join(dir, "test.mjs"), []byte(script), 0o600); err != nil {

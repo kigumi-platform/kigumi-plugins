@@ -109,7 +109,7 @@ func node(t *testing.T) string {
 func TestScriptsParse(t *testing.T) {
 	n := node(t)
 	dir := t.TempDir()
-	for _, f := range []string{"picker.js", "pager.js", "highlight.js", "popups.js", "badges.js", "shell.js"} {
+	for _, f := range []string{"picker.js", "pager.js", "time.js", "highlight.js", "popups.js", "badges.js", "shell.js"} {
 		b, err := os.ReadFile(filepath.Join("web", f))
 		if err != nil {
 			t.Fatal(err)

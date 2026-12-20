@@ -107,6 +107,7 @@ type server struct {
 	deliveries *deliveryLog
 	channels   *channelCache
 	people     *peopleCache
+	zones      *zoneCache
 	authz      *authz.Client
 	baseURL    string // core's public URL, for links in other channels
 
@@ -159,6 +160,7 @@ func newServer(name, token, dataDir, core, baseURL string) (*server, error) {
 	s.policies = newPolicyCache(s)
 	s.schedules = newScheduleCache(s)
 	s.people = &peopleCache{s: s}
+	s.zones = &zoneCache{s: s}
 	s.topics = &topicCache{s: s}
 	// Telling of others' health is for admins: it gates no traffic.
 	s.health.ReadyWhen(health.Configured)

@@ -1,6 +1,7 @@
 // The inbox page: the user's notifications, newest first, to open, mark
 // read and dismiss.
 import { $, PREFIX, api as call, dtf, el, matchersOf, refName, relative, shell, tabs } from "./common.js";
+import { timeZone } from "/_kigumi/ui/time.js";
 import { pager, SIZES } from "/_kigumi/ui/pager.js";
 
 const api = (path, init) => call("/notifications" + path, init);
@@ -152,7 +153,7 @@ function row(n) {
 
 async function load() {
   try {
-    items = (await api("")).items;
+    items = (await api(`?timezone=${encodeURIComponent(timeZone)}`)).items;
     render();
   } catch (err) {
     shell.notify(`Notifications are unavailable (${err.message}).`, "error");

@@ -11,6 +11,8 @@ import (
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/authz"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/identity"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/picker"
+
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/timezone"
 )
 
 // The pickers of the Audit page's filters (picker.v1): what the store holds,
@@ -159,7 +161,7 @@ func (s *server) handleLookup(w http.ResponseWriter, r *http.Request) {
 // thing it is, with how many events and the latest.
 func (s *server) suggestion(id string, v distinctValue) picker.Suggestion {
 	sg := picker.Suggestion{Value: v.value, Label: v.value,
-		Description: fmt.Sprintf("%d %s · %s", v.count, plural(v.count, "event"), v.latest.UTC().Format("Jan 2 15:04 UTC"))}
+		Description: fmt.Sprintf("%d %s · %s", v.count, plural(v.count, "event"), timezone.Format(v.latest, timezone.Org()))}
 	switch id {
 	case "type":
 		sg.Group, _, _ = strings.Cut(v.value, ".")

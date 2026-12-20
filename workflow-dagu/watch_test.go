@@ -372,7 +372,7 @@ func TestWatchSkipped(t *testing.T) {
 	for deadline := time.Now().Add(5 * time.Second); got["workflow/default/loud LastRun"] != "Unknown Skipped" && time.Now().Before(deadline); got = st(4) {
 		time.Sleep(time.Millisecond)
 	}
-	if got["workflow/default/loud LastRun"] != "Unknown Skipped" || !strings.HasPrefix(got["workflow/default/loud LastRun message"], "Run s2 skipped at 2026-11-15 11:59 UTC: a precondition") {
+	if got["workflow/default/loud LastRun"] != "Unknown Skipped" || !strings.HasPrefix(got["workflow/default/loud LastRun message"], "Run s2 skipped at Nov 15, 2026, 11:59 UTC: a precondition") {
 		t.Errorf("LastRun %q %q", got["workflow/default/loud LastRun"], got["workflow/default/loud LastRun message"])
 	}
 	// A skipped run is not the last outcome: a success after a failure

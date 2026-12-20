@@ -322,7 +322,7 @@ A team, department or any other set of people. Groups nest with `parent`; member
 | Field | Type | Description |
 |---|---|---|
 | `type` | text | What it is, by convention, not from a fixed set. Such as `team`, `department`, `organization`. |
-| `profile` | profile | How the User or Group is shown, with `displayName`, `email` and `picture`, an image URL. |
+| `profile` | profile | How the User or Group is shown, with `displayName`, `email`, `picture`, an image URL, and `timezone`. |
 | `parent` | ref (`group`) | The group it is part of. |
 | `members` | list of refs (`user`) | Its members. |
 <!-- /fields -->
@@ -346,7 +346,7 @@ A person. With `auth.users: catalog` in `kigumi.yml`, core looks up the User for
 <!-- fields: User -->
 | Field | Type | Description |
 |---|---|---|
-| `profile` | profile | How the User or Group is shown, with `displayName`, `email` and `picture`, an image URL. |
+| `profile` | profile | How the User or Group is shown, with `displayName`, `email`, `picture`, an image URL, and `timezone`. |
 | `memberOf` | list of refs (`group`) | The groups the user is in. |
 <!-- /fields -->
 

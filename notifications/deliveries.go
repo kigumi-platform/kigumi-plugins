@@ -64,6 +64,9 @@ type payload struct {
 	Reason     reason            `json:"reason"`
 	Labels     map[string]string `json:"labels,omitempty"`
 	Required   bool              `json:"required,omitempty"`
+	// Timestamps are the sender's, in UTC, for channels that send
+	// machines more than text; the title and body have them written in.
+	Timestamps map[string]time.Time `json:"timestamps,omitempty"`
 }
 
 // address is who a delivery is for, with what the channel needs.
@@ -72,6 +75,8 @@ type address struct {
 	Name        string `json:"name,omitempty"`
 	Email       string `json:"email,omitempty"`
 	Destination string `json:"destination,omitempty"`
+	// Timezone is the zone the title and body are written in.
+	Timezone string `json:"timezone,omitempty"`
 }
 
 type delivery struct {

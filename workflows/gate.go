@@ -17,6 +17,8 @@ import (
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/permissions"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/workflowfields"
+
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/timezone"
 )
 
 // The run gate: the first thing a run does, before any of its steps, such
@@ -231,7 +233,7 @@ func (s *server) handleGate(w http.ResponseWriter, r *http.Request, identity, ns
 		ans := gateAnswer{Reason: gateSuspended, Trigger: trigger, Message: "Suspended in the Workflow"}
 		if !until.IsZero() {
 			ans.Until = until.Format(time.RFC3339)
-			ans.Message += " until " + until.UTC().Format(gateTimeFormat)
+			ans.Message += " until " + timezone.Format(until, timezone.Org())
 		}
 		if reason := e.Spec.Suspend.Reason; reason != "" {
 			ans.Message += ": " + reason
@@ -260,12 +262,10 @@ func (s *server) handleGate(w http.ResponseWriter, r *http.Request, identity, ns
 		ans.Message += " by " + d.Reason
 	}
 	if e.Spec.Suspend != nil && e.Spec.Suspend.Enabled && !until.IsZero() && !suspended {
-		ans.Message += "; its suspend ended at " + until.UTC().Format(gateTimeFormat) + ": remove spec.suspend"
+		ans.Message += "; its suspend ended at " + timezone.Format(until, timezone.Org()) + ": remove spec.suspend"
 	}
 	s.answerGate(ctx, w, ref, identity, runID, ans)
 }
-
-const gateTimeFormat = "2006-01-02 15:04 UTC"
 
 // readGateRun reads the run runID of the Workflow ref from its engine, as
 // the caller, who needs workflow.run.read on it.
@@ -302,7 +302,7 @@ func (s *server) answerGate(ctx context.Context, w http.ResponseWriter, ref, ide
 		if !ans.Allowed {
 			c.Status, verb = "False", " was skipped"
 		}
-		c.Message = clipText(what+verb+" at "+s.now().UTC().Format(gateTimeFormat)+": "+ans.Message, maxConditionText)
+		c.Message = clipText(what+verb+" at "+timezone.Format(s.now(), timezone.Org())+": "+ans.Message, maxConditionText)
 		s.status.Report(ref, c)
 	}
 	writeJSON(w, http.StatusOK, ans)

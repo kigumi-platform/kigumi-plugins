@@ -3,6 +3,7 @@ import "./picker.js";
 import { highlightAll } from "./highlight.js";
 import { Badges, ref as badgeRef } from "./badges.js";
 import { elsewhere, fresh, summary, where } from "./popups.js";
+import { browser as browserZone, chosen as chosenZone, formatter, isZone, remember as rememberZone, timeZone, zoneName } from "./time.js";
 
 const CONFIG = {};
 const ICONS = "/_kigumi/ui/icons.svg";
@@ -369,6 +370,7 @@ span.avatar { box-sizing: border-box; padding-top: .1rem; }
 .pop .acts:not(:has(> :not([hidden]))) { display: none; }
 .pop .acts .ic { display: flex; align-items: center; gap: 0.55rem; }
 .pop .acts .ic > svg, .pop .acts .ic > .noicon { width: 1rem; height: 1rem; flex: none; color: var(--k-muted); }
+.pop .acts .ic > .tz { margin-left: auto; font-size: 0.8rem; }
 .pop .sect { padding: 0.35rem 0.65rem 0.15rem; font-size: 0.72rem; font-weight: 600; letter-spacing: 0.04em;
   text-transform: uppercase; color: var(--k-muted); }
 .hitems { display: flex; align-items: center; gap: 0.35rem; }
@@ -756,7 +758,7 @@ function ago(at) {
 
 // when is a notification's time as ago says it, the date and time on hover,
 // as the notifications page shows it.
-const whenFormat = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
+const whenFormat = formatter({ dateStyle: "medium", timeStyle: "short" });
 function when(at) {
   const d = new Date(at);
   if (Number.isNaN(d.getTime())) return "";
@@ -861,7 +863,7 @@ class Bell {
   async refresh() {
     this.#asked = Date.now();
     try {
-      this.#show(await fetchJSON(`${INBOX_API}?limit=${INBOX_LIMIT}`));
+      this.#show(await fetchJSON(`${INBOX_API}?limit=${INBOX_LIMIT}&timezone=${encodeURIComponent(timeZone)}`));
     } catch (err) {
       if (err.status === 403 || err.status === 404) {
         this.stop();
@@ -1252,6 +1254,9 @@ class KigumiShell extends HTMLElement {
     this.#root.banner.textContent = usable ? "" : UNAVAILABLE;
     this.#root.banner.hidden = Boolean(usable);
     this.#speculate(meData);
+    // The zone the person chose may have changed elsewhere: pages made
+    // their formatters with the old one, so they start again.
+    if (info && rememberZone(info.preferences?.timezone ?? "")) location.reload();
   }
 
   // Hover prefetch for same-site page links (Speculation Rules, "moderate":
@@ -1363,6 +1368,8 @@ class KigumiShell extends HTMLElement {
       h("div", { class: "acts" },
         isPath(me.profile) ? h("a", { href: me.profile, class: "ic" }, icon("user"), "Your profile") : null,
         isPath(me.sessions) ? h("a", { href: me.sessions, class: "ic" }, icon("shield"), "Signed-in devices") : null,
+        me.preferences ? h("button", { type: "button", class: "ic", title: `Times show in ${timeZone}`, onclick: () => this.#chooseZone() },
+          spriteIcon("clock"), "Time zone", h("span", { class: "muted tz" }, zoneName())) : null,
         ...links("account")),
       group("Administration", "admin"),
       group("Help", "help"),
@@ -1377,6 +1384,62 @@ class KigumiShell extends HTMLElement {
     Object.assign(this.#root, { userBtn: btn, userPop: pop, reset });
     box.append(btn, pop);
     this.#syncTheme();
+  }
+
+  // #chooseZone asks for the zone pages and what is sent show times in, and
+  // saves it with core: "" is automatic (the browser's here; the profile's
+  // or kigumi.yml's for what is sent).
+  #chooseZone() {
+    this.#userMenu(false);
+    const zones = (() => {
+      try {
+        return Intl.supportedValuesOf("timeZone");
+      } catch {
+        return [];
+      }
+    })();
+    if (!zones.includes("UTC")) zones.unshift("UTC");
+    const select = h("select", { name: "timezone", "aria-describedby": "k-tz-help" },
+      h("option", { value: "" }, `Automatic: this browser's zone, ${browserZone.replaceAll("_", " ")}`),
+      ...zones.map((z) => h("option", { value: z }, z.replaceAll("_", " "))));
+    select.value = chosenZone;
+    const err = h("p", { class: "k-error", hidden: true, role: "alert" });
+    const cancel = h("button", { type: "button", class: "secondary" }, "Cancel");
+    const save = h("button", { type: "submit" }, "Save");
+    const form = h("form", { class: "k-form", method: "dialog" },
+      h("header", {}, h("h2", { id: "k-tz-title" }, "Time zone")),
+      h("label", {}, "Show times in", select),
+      h("p", { id: "k-tz-help", class: "k-meta" }, "Pages, your inbox and emails to you use it. Automatic uses this browser's zone on pages, and your profile's zone for what's sent to you."),
+      err, h("footer", {}, cancel, save));
+    const dlg = h("dialog", { class: "k-dialog", "aria-labelledby": "k-tz-title" }, form);
+    const close = () => { dlg.close(); dlg.remove(); };
+    cancel.addEventListener("click", close);
+    dlg.addEventListener("cancel", close);
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const zone = select.value;
+      if (zone && !isZone(zone)) return;
+      save.disabled = true;
+      err.hidden = true;
+      try {
+        const res = await fetch("/_kigumi/me/preferences", { method: "PUT", credentials: "same-origin",
+          headers: { "Content-Type": "application/json" }, body: JSON.stringify({ timezone: zone }) });
+        if (!res.ok) {
+          const body = await res.json().catch(() => null);
+          throw new Error(body?.error?.message || `status ${res.status}`);
+        }
+        clearCache();
+        if (rememberZone(zone)) location.reload();
+        else close();
+      } catch (x) {
+        err.textContent = `Couldn't save your time zone: ${x.message}. Try again.`;
+        err.hidden = false;
+        save.disabled = false;
+      }
+    });
+    document.body.append(dlg);
+    dlg.showModal();
+    select.focus();
   }
 
   // Plugins' top bar items (/_kigumi/me header), for signed-in people, in

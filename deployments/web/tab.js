@@ -8,6 +8,7 @@
 // the page can draw it (kit mode).
 
 import { Cursors, pager } from "/_kigumi/ui/pager.js";
+import { format } from "/_kigumi/ui/time.js";
 
 const TAG = "deployments-tab";
 
@@ -71,7 +72,7 @@ function web(u) {
 
 function when(s) {
   const d = date(s);
-  return d ? el("time", ago(d), { datetime: d.toISOString(), title: d.toLocaleString() }) : "";
+  return d ? el("time", ago(d), { datetime: d.toISOString(), title: format(d) }) : "";
 }
 
 function status(d) {

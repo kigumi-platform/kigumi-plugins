@@ -49,7 +49,7 @@ func render(cfg config) (*assetSet, error) {
 }
 
 // renderFrom is render over any file system holding kit.css, shell.js,
-// picker.js, pager.js, highlight.js, popups.js, badges.js, telemetry.js, icons.svg and the fonts, either at its root or
+// picker.js, pager.js, time.js, highlight.js, popups.js, badges.js, telemetry.js, icons.svg and the fonts, either at its root or
 // under web/.
 func renderFrom(files fs.FS, cfg config) (*assetSet, error) {
 	if st, err := fs.Stat(files, "web"); err == nil && st.IsDir() {
@@ -126,6 +126,10 @@ func renderFrom(files fs.FS, cfg config) (*assetSet, error) {
 	if err != nil {
 		return nil, err
 	}
+	timejs, err := read("time.js")
+	if err != nil {
+		return nil, err
+	}
 	popups, err := read("popups.js")
 	if err != nil {
 		return nil, err
@@ -149,6 +153,8 @@ func renderFrom(files fs.FS, cfg config) (*assetSet, error) {
 		"popups.js": newAsset(popups, "text/javascript; charset=utf-8"),
 		// The kit's pager, imported by plugin pages and extensions.
 		"pager.js": newAsset(pager, "text/javascript; charset=utf-8"),
+		// The zone pages show times in, and formatters in it.
+		"time.js": newAsset(timejs, "text/javascript; charset=utf-8"),
 		// JSON and YAML highlighting, for shell.js and plugin pages.
 		"highlight.js": newAsset(highlight, "text/javascript; charset=utf-8"),
 		// badge.v1 badges, for the sidebar and other plugins' pages.

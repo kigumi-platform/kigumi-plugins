@@ -160,6 +160,7 @@ func (s *server) tellTrigger(ctx context.Context, e *entity, dag string, suspend
 	}
 	who := strings.TrimPrefix(strings.TrimPrefix(by, "user:"), "default/")
 	var title, body string
+	var timestamps map[string]time.Time
 	switch {
 	case suspended:
 		if who == "" {
@@ -171,7 +172,8 @@ func (s *server) tellTrigger(ctx context.Context, e *entity, dag string, suspend
 		}
 		rec, _ := s.pauses.get(dag)
 		if rec.Until != nil {
-			body += " until " + rec.Until.UTC().Format("2006-01-02 15:04 UTC")
+			body += " until {until}"
+			timestamps = map[string]time.Time{"until": *rec.Until}
 		} else {
 			body += " until it is resumed"
 		}
@@ -181,7 +183,11 @@ func (s *server) tellTrigger(ctx context.Context, e *entity, dag string, suspend
 	default:
 		title, body = what+" resumed", "Resumed by "+who+": its schedule starts runs again."
 	}
-	return s.notify(ctx, map[string]any{"to": to, "topic": topicTrigger, "title": title, "body": body, "severity": "info",
+	n := map[string]any{"to": to, "topic": topicTrigger, "title": title, "body": body, "severity": "info",
 		"dedupeKey": fmt.Sprintf("%s/%s/%t/%d", dag, scheduleTrigger, suspended, time.Now().UnixNano()),
-		"labels":    map[string]string{"dag": dag, "workflow": workflowRef(e)}})
+		"labels":    map[string]string{"dag": dag, "workflow": workflowRef(e)}}
+	if timestamps != nil {
+		n["timestamps"] = timestamps
+	}
+	return s.notify(ctx, n)
 }

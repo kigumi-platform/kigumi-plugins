@@ -2,6 +2,7 @@
 // of the list and its details. Everything is set as text, never as markup:
 // events hold what people typed.
 import { highlight } from "/_kigumi/ui/highlight.js";
+import { formatter } from "/_kigumi/ui/time.js";
 
 export function el(tag, text, attrs = {}) {
   const e = document.createElement(tag);
@@ -13,8 +14,8 @@ export function el(tag, text, attrs = {}) {
 const OUTCOME_TONES = { success: "k-tone-ok", denied: "k-tone-warning", failure: "k-tone-danger" };
 const SEVERITY_TONES = { high: "k-tone-warning", critical: "k-tone-danger" };
 
-const timeFormat = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "medium" });
-const shortFormat = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit" });
+const timeFormat = formatter({ dateStyle: "medium", timeStyle: "medium" });
+const shortFormat = formatter({ month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit" });
 
 export function when(s) {
   const d = new Date(s);

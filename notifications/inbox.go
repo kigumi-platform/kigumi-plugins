@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/identity"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/timezone"
 )
 
 const (
@@ -38,8 +39,25 @@ type item struct {
 	At       time.Time `json:"at"`
 }
 
-func itemOf(n note) item {
-	return item{ID: n.ID, Plugin: n.Plugin, Topic: n.Topic, Title: n.Title, Body: n.Body, Link: n.Link, Severity: n.Severity, Reason: n.Reason, Read: n.Read, At: n.At}
+// itemOf is n as its reader sees it, with its times written in loc.
+func itemOf(n note, loc *time.Location) item {
+	return item{ID: n.ID, Plugin: n.Plugin, Topic: n.Topic, Title: timezone.Fill(n.Title, n.Timestamps, loc), Body: timezone.Fill(n.Body, n.Timestamps, loc),
+		Link: n.Link, Severity: n.Severity, Reason: n.Reason, Read: n.Read, At: n.At}
+}
+
+// readerZone is the zone user reads their inbox in: the page's (the
+// timezone parameter, the zone the page shows every time in), else the
+// one they chose, their profile's or kigumi.yml's.
+func (s *server) readerZone(r *http.Request, user string) *time.Location {
+	if z := r.URL.Query().Get("timezone"); z != "" {
+		if loc := timezone.Load(z, nil); loc != nil {
+			return loc
+		}
+	}
+	if user == "" {
+		return timezone.Org()
+	}
+	return s.userZone(r.Context(), user)
 }
 
 // owner answers whose inbox a request is for: the person in
@@ -83,8 +101,9 @@ func (s *server) handleInbox(w http.ResponseWriter, r *http.Request) {
 	}
 	box, unread := s.store.list(user)
 	items := []item{}
+	loc := s.readerZone(r, user)
 	for _, n := range box[:min(limit, len(box))] {
-		items = append(items, itemOf(n))
+		items = append(items, itemOf(n, loc))
 	}
 	answer := map[string]any{"unread": unread, "items": items, "page": mountPrefix(r) + "/"}
 	if user != "" {
@@ -197,10 +216,11 @@ func (s *server) serveAPI(w http.ResponseWriter, r *http.Request, rest string) {
 			Labels     map[string]string `json:"labels,omitempty"`
 		}
 		items := make([]listed, len(box))
+		loc := s.readerZone(r, user)
 		for i, n := range box {
 			// The topic's name for people, while its plugin declares it.
 			title, _ := s.topics.title(r.Context(), n.Plugin, n.Topic)
-			items[i] = listed{itemOf(n), title, n.Labels}
+			items[i] = listed{itemOf(n, loc), title, n.Labels}
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"items": items, "unread": unread})
 	case rest == "/read" && r.Method == http.MethodPost:

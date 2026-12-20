@@ -49,8 +49,32 @@ Make a topic `required` only when ignoring it is a risk, such as a leaked creden
 | `severity` | No | `info` (the default), `warning` or `danger` |
 | `dedupeKey` | No | Up to 200 characters. A notification with the same sender, topic and key replaces the earlier one in each inbox, unread again |
 | `labels` | No | Up to 10, keys lower-case (`entity`, `env`, `team.name`), values up to 200 characters. People silence on them, and the delivery record shows them |
+| `timestamps` | No | Up to 10 named times (RFC 3339), written into `title` and `body` in each reader's zone. Names start with a lower-case letter, then letters and digits |
 
 Everything is plain text: no markup reaches an inbox or a mailbox.
+
+## Times in the text
+
+Don't format a time into the text yourself: you don't know each reader's zone. Send it in `timestamps` and write its name in braces:
+
+```json
+{
+  "title": "Your token expires {expires|date}",
+  "body": "It stops working at {expires}.",
+  "timestamps": {"expires": "2027-01-18T23:30:00Z"}
+}
+```
+
+| Reader | Reads |
+|---|---|
+| Alice, zone Asia/Tokyo | Your token expires Jan 19, 2027 — It stops working at Jan 19, 2027, 08:30 JST. |
+| Bob, zone Europe/Berlin | Your token expires Jan 19, 2027 — It stops working at Jan 19, 2027, 00:30 CET. |
+| A group's email, zone America/New_York | Your token expires Jan 18, 2027 — It stops working at Jan 18, 2027, 18:30 EST. |
+
+- `{name}` writes the date, time and zone; `{name|date}` the date alone.
+- A person's zone is the one they chose, else their User's `spec.profile.timezone`, else kigumi.yml's `timezone`. A group as a whole reads its Group's zone. See [time zones](../../../kigumi/docs/time-zones.md).
+- Inboxes write the times when they are read, so a person who changes zone sees the new one. Email and webhooks write them when sent; webhooks also get `timestamps` in UTC.
+- A name not in `timestamps` stays as written.
 
 ## Answers
 

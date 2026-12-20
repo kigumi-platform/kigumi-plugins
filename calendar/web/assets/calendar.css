@@ -47,6 +47,7 @@
 .cal-toolbar { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; justify-content: space-between; }
 .cal-nav { display: flex; flex-wrap: wrap; gap: .4rem; align-items: center; }
 .cal-title { margin: 0 0 0 .4rem; font-size: 1.15rem; font-weight: 600; }
+.cal-zone { margin-left: auto; font-size: .8rem; }
 .cal-views { display: inline-flex; }
 .cal-views button { border-radius: 0; margin-left: -1px; }
 .cal-views button:first-child { border-radius: var(--cal-radius) 0 0 var(--cal-radius); margin-left: 0; }

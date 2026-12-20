@@ -64,6 +64,7 @@
     </section>
   </div>
   <script type="module">
+    import { formatter } from "/_kigumi/ui/time.js";
     const MAX_ROWS = 200;
     await customElements.whenDefined("kigumi-shell");
     const shell = document.querySelector("kigumi-shell");
@@ -80,8 +81,8 @@
       return n;
     }
 
-    const tf = new Intl.DateTimeFormat(undefined, { timeStyle: "medium" });
-    const dtf = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "medium" });
+    const tf = formatter({ timeStyle: "medium" });
+    const dtf = formatter({ dateStyle: "medium", timeStyle: "medium" });
     function when(iso, full) {
       const d = new Date(iso);
       if (isNaN(d)) return "";

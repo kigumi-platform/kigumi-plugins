@@ -66,6 +66,9 @@ type notice struct {
 	body      string
 	severity  string
 	dedupeKey string
+	// timestamps are what title and body write by name, such as
+	// {expires}: each reader reads them in their own zone.
+	timestamps map[string]time.Time
 }
 
 // label names a token for people: its name, else its first characters.
@@ -159,8 +162,12 @@ func (s *server) deliver(ctx context.Context, n notice) error {
 	if err != nil {
 		return err
 	}
-	body, _ := json.Marshal(map[string]any{"to": to, "topic": n.topic, "title": n.title, "body": n.body,
-		"link": mount + link, "severity": n.severity, "dedupeKey": n.dedupeKey})
+	msg := map[string]any{"to": to, "topic": n.topic, "title": n.title, "body": n.body,
+		"link": mount + link, "severity": n.severity, "dedupeKey": n.dedupeKey}
+	if len(n.timestamps) > 0 {
+		msg["timestamps"] = n.timestamps
+	}
+	body, _ := json.Marshal(msg)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.core+notifyPath, bytes.NewReader(body))
 	if err != nil {
 		return err
@@ -234,8 +241,9 @@ func (s *server) notifyCreated(cfg *config, rec record) {
 		by = rec.CreatedBy.Sub
 	}
 	s.send(notice{owner: rec.Owner.Sub, topic: topicCreated, severity: "info", dedupeKey: "created-" + rec.ID,
-		title: "API token " + label(rec) + " made for" + strings.TrimPrefix(whose(rec), " of"),
-		body:  by + " made it. It expires on " + rec.Expires.Format("2 January 2006") + ". If nobody on your team expected it, revoke it."})
+		title:      "API token " + label(rec) + " made for" + strings.TrimPrefix(whose(rec), " of"),
+		body:       by + " made it. It expires on {expires|date}. If nobody on your team expected it, revoke it.",
+		timestamps: map[string]time.Time{"expires": rec.Expires}})
 }
 
 // notifyCLISignIn tells a person that a command-line tool was signed in as
@@ -255,8 +263,9 @@ func (s *server) notifyCLISignIn(cfg *config, rec record, from client) {
 	}
 	s.send(notice{owner: rec.Owner.Sub, topic: topicCLI, severity: "info", dedupeKey: "cli-sign-in-" + rec.ID,
 		title: rec.Client.Name + " signed in on " + rec.Client.Host,
-		body: "The request came from " + where + ". Its token " + label(rec) + " expires on " + rec.Expires.Format("2 January 2006") +
-			". If you did not run it yourself, revoke the token on your API tokens page."})
+		body: "The request came from " + where + ". Its token " + label(rec) + " expires on {expires|date}." +
+			" If you did not run it yourself, revoke the token on your API tokens page.",
+		timestamps: map[string]time.Time{"expires": rec.Expires}})
 }
 
 // notifyEnded tells the owners of tokens that ended, one notification per
@@ -342,11 +351,12 @@ func (s *server) warnExpiring(ctx context.Context) {
 			in = "in " + strconv.Itoa(days) + " days"
 		}
 		n := notice{owner: rec.Owner.Sub, topic: topicExpiring, severity: "warning", dedupeKey: "expiring-" + rec.ID,
-			title: "API token " + label(rec) + whose(rec) + " expires " + in,
-			body:  "Tokens can't be extended. Make a new one and switch to it before then."}
+			title:      "API token " + label(rec) + whose(rec) + " expires " + in,
+			body:       "It expires at {stops}. Tokens can't be extended. Make a new one and switch to it before then.",
+			timestamps: map[string]time.Time{"stops": at}}
 		if idle {
 			n.title = "API token " + label(rec) + whose(rec) + " stops " + in + " unless used"
-			n.body = "It stops working after " + strconv.Itoa(cfg.MaxIdleDays) + " days without use. Use it to keep it active, or revoke it if nothing needs it."
+			n.body = "It stops working at {stops}, after " + strconv.Itoa(cfg.MaxIdleDays) + " days without use. Use it to keep it active, or revoke it if nothing needs it."
 		}
 		switch err := s.deliver(ctx, n); {
 		case err == nil, errors.Is(err, errNoNotify):

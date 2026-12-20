@@ -7,6 +7,7 @@
 
 import { RUN } from "./run.js";
 import { Cursors, pager } from "/_kigumi/ui/pager.js";
+import { format } from "/_kigumi/ui/time.js";
 
 const CARD = "workflows-runs-card";
 const TAB = "workflows-runs-tab";
@@ -158,8 +159,8 @@ function row(r, clocks, actions, open) {
   }
   const engine = el("span", engineName(r), { class: "k-badge" });
   const status = el("span", r.statusLabel || r.status, { class: `k-badge ${TONES[r.status] ?? ""}`.trim() });
-  const started = start ? el("time", ago(start), { datetime: start.toISOString(), title: start.toLocaleString() }) : "";
-  const took = el("td", duration(start, end), end ? { title: `Ended ${end.toLocaleString()}` } : {});
+  const started = start ? el("time", ago(start), { datetime: start.toISOString(), title: format(start) }) : "";
+  const took = el("td", duration(start, end), end ? { title: `Ended ${format(end)}` } : {});
   const tr = el("tr");
   for (const cell of [link, engine, status, started]) {
     const td = el("td");

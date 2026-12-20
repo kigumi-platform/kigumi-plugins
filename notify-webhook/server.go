@@ -266,20 +266,22 @@ type delivery struct {
 		Ref         string `json:"ref"`
 		Name        string `json:"name"`
 		Destination string `json:"destination"`
+		Timezone    string `json:"timezone"`
 	} `json:"to"`
 	Notification struct {
-		ID         string            `json:"id"`
-		Plugin     string            `json:"plugin"`
-		Topic      string            `json:"topic"`
-		TopicTitle string            `json:"topicTitle"`
-		Title      string            `json:"title"`
-		Body       string            `json:"body"`
-		URL        string            `json:"url"`
-		Severity   string            `json:"severity"`
-		At         time.Time         `json:"at"`
-		Reason     reason            `json:"reason"`
-		Labels     map[string]string `json:"labels"`
-		Required   bool              `json:"required"`
+		ID         string               `json:"id"`
+		Plugin     string               `json:"plugin"`
+		Topic      string               `json:"topic"`
+		TopicTitle string               `json:"topicTitle"`
+		Title      string               `json:"title"`
+		Body       string               `json:"body"`
+		URL        string               `json:"url"`
+		Severity   string               `json:"severity"`
+		At         time.Time            `json:"at"`
+		Reason     reason               `json:"reason"`
+		Labels     map[string]string    `json:"labels"`
+		Required   bool                 `json:"required"`
+		Timestamps map[string]time.Time `json:"timestamps"`
 	} `json:"notification"`
 }
 

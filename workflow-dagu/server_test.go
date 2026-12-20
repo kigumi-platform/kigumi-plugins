@@ -1061,7 +1061,8 @@ func TestSuspendTrigger(t *testing.T) {
 	until := time.Now().Add(48 * time.Hour).UTC().Truncate(time.Second)
 	rec = wd.call("PUT", suspendPath, `{"suspended": true, "reason": "migration", "until": "`+until.Format(time.RFC3339)+`"}`)
 	if rec.Code != 200 || len(wd.suspends) != 1 || len(wd.notified) != 2 || wd.notified[1]["title"] != "New service pause changed" ||
-		wd.notified[1]["body"] != "Pause changed by alice until "+until.Format("2006-01-02 15:04 UTC")+": migration" {
+		wd.notified[1]["body"] != "Pause changed by alice until {until}: migration" ||
+		wd.notified[1]["timestamps"].(map[string]any)["until"] != until.Format(time.RFC3339) {
 		t.Errorf("again: %d %s, Dagu asked %v, notified %v", rec.Code, rec.Body, wd.suspends, wd.notified[1:])
 	}
 	if r, ok := wd.s.pauses.get("create-service"); !ok || r.Reason != "migration" || r.Until == nil || !r.Until.Equal(until) {

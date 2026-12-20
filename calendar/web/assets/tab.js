@@ -5,6 +5,7 @@
 // so it runs the same in a frame and natively.
 
 import { calendarView } from "./view.js";
+import { timeZone, unwall, wall } from "/_kigumi/ui/time.js";
 
 const TAG = "calendar-tab";
 
@@ -15,6 +16,7 @@ class CalendarTab extends HTMLElement {
     const k = this.kigumi;
     if (this.#started || !k) return;
     this.#started = true;
+    const zone = k.timeZone || timeZone;
     const root = this.attachShadow({ mode: "open" });
     root.append(Object.assign(document.createElement("link"), { rel: "stylesheet", href: new URL("calendar.css", import.meta.url).href }));
     calendarView(root, {
@@ -23,6 +25,8 @@ class CalendarTab extends HTMLElement {
       entityPath: (ref) => k.entityPath(ref),
       go: (path) => k.navigate(path),
       keymap: k.keymap,
+      // The page's zone: a sandboxed frame keeps no choice of its own.
+      clock: { wall: (d) => wall(d, zone), unwall: (w) => unwall(w, zone), zone },
     });
   }
 }

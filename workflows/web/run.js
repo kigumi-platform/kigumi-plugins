@@ -6,6 +6,7 @@
 // so it brings its own styles, built on the kit's colours.
 
 import { LOG_STYLE, LogView } from "./logs.js";
+import { format } from "/_kigumi/ui/time.js";
 
 export const RUN = "workflows-run";
 
@@ -568,7 +569,7 @@ class Run extends HTMLElement {
       s.append(b);
       facts.append(s);
     };
-    if (start) fact("Started", start.toLocaleString(), { title: start.toISOString() });
+    if (start) fact("Started", format(start), { title: start.toISOString() });
     if (start) fact("Duration", duration(start, end), { "data-clock": end ? null : "run" });
     if (r.trigger) fact("Trigger", r.startedBy ? [`${r.trigger} by `, entityRef(this.kigumi, r.startedBy)] : r.trigger);
     const id = el("span", null, { class: "k-muted" });
@@ -929,9 +930,9 @@ class Run extends HTMLElement {
         ["Status", badge(r.status, r.statusLabel)],
         ["Workflow", r.workflow && entityRef(this.kigumi, r.workflow)],
         ["Steps", Object.entries(counts).map(([st, n]) => `${n} ${label(st)}`).join(", ")],
-        ["Queued", date(r.queuedAt)?.toLocaleString()],
-        ["Started", start?.toLocaleString()],
-        ["Finished", end?.toLocaleString()],
+        ["Queued", format(date(r.queuedAt))],
+        ["Started", format(start)],
+        ["Finished", format(end)],
         ["Duration", duration(start, end), { "data-clock": start && !end ? "run" : null }],
         ["Trigger", r.startedBy ? [...(r.trigger ? [`${r.trigger} by `] : []), entityRef(this.kigumi, r.startedBy)] : r.trigger],
       ]),
@@ -995,8 +996,8 @@ class Run extends HTMLElement {
     const text = (s.detail ?? []).filter((d) => d.format !== "code");
     out.push(
       this.#facts([
-        ["Started", start?.toLocaleString()],
-        ["Finished", end?.toLocaleString()],
+        ["Started", format(start)],
+        ["Finished", format(end)],
         ["Duration", start ? duration(start, end) : "", { "data-clock": start && !end ? key : null }],
         ["Retries", s.retryCount ? String(s.retryCount) : ""],
         ...text.map((d) => [d.label, d.value]),

@@ -87,6 +87,8 @@ The next account that signs in as `carol` takes the name. The bindings are kept 
 
 The plugin also hands the `sub` to kigumi (auth.v1 `idpSubject`), which passes it to the plugins that hear of sign-ins: [catalog-source-signins](../catalog-source-signins/README.md) shows it on the user as `kigumi/idp-subject.<this plugin's name>`. That is a copy; `subjects.json` decides.
 
+When the provider sends the standard `zoneinfo` claim (part of the `profile` scope) with an IANA zone such as `Europe/Berlin`, the plugin hands it to kigumi as the person's zone (auth.v1 `timezone`). With catalog-source-signins it becomes their User's `spec.profile.timezone`, used for what is sent to them until they choose a zone themselves. An offset such as `+01:00` is left out.
+
 People from another population, such as partners, belong in their own plugin with an identity prefix, not in this one's domains.
 
 For people outside your main directory, such as partners signing in with Google, give this plugin an identity prefix in kigumi.yml. Their user and group names then start with it (`partner.carol`), and can never be taken for your own people's.

@@ -153,14 +153,14 @@ func TestGateSchedule(t *testing.T) {
 		t.Errorf("checks %q", gw.checks)
 	}
 	if c := admitted("A schedule run went on"); c.Status != "True" || c.Reason != "Allowed" || c.Type != "Admitted" || c.Severity != "Info" ||
-		c.Message != "A schedule run went on at 2026-11-23 01:00 UTC: Allowed by rolebinding/bots" {
+		c.Message != "A schedule run went on at Nov 23, 2026, 01:00 UTC: Allowed by rolebinding/bots" {
 		t.Errorf("admitted %+v", c)
 	}
 
 	gw.suspend = `{"enabled": true, "reason": "payments migration, INC-1234", "until": "2026-11-23T18:00:00+09:00"}`
 	code, ans = gw.ask(t, url.Values{"trigger": {"schedule"}})
 	want = map[string]any{"allowed": false, "reason": "Suspended", "trigger": "schedule", "until": "2026-11-23T18:00:00+09:00",
-		"message": "Suspended in the Workflow until 2026-11-23 09:00 UTC: payments migration, INC-1234"}
+		"message": "Suspended in the Workflow until Nov 23, 2026, 09:00 UTC: payments migration, INC-1234"}
 	if code != 200 || !maps.Equal(ans, want) || !slices.Equal(gw.checks, []string{"workflows.gate.use null"}) {
 		t.Errorf("suspended: %d %v %q", code, ans, gw.checks)
 	}
@@ -179,7 +179,7 @@ func TestGateSchedule(t *testing.T) {
 	// Its until passed: the policy decides, and the answer says to remove it.
 	gw.suspend = `{"enabled": true, "until": "2026-11-23T09:59:59+09:00"}`
 	if _, ans := gw.ask(t, url.Values{"trigger": {"schedule"}}); ans["allowed"] != true ||
-		ans["message"] != "Allowed by rolebinding/bots; its suspend ended at 2026-11-23 00:59 UTC: remove spec.suspend" {
+		ans["message"] != "Allowed by rolebinding/bots; its suspend ended at Nov 23, 2026, 00:59 UTC: remove spec.suspend" {
 		t.Errorf("ended: %v", ans)
 	}
 	gw.suspend = `{"enabled": false, "reason": "kept as a note"}`
@@ -233,7 +233,7 @@ func TestGateRun(t *testing.T) {
 	if code, ans := gw.ask(t, url.Values{"run": {"create-service~s1"}}); code != 200 || ans["reason"] != "Suspended" {
 		t.Errorf("scheduled: %d %v", code, ans)
 	}
-	if c := admitted("Run create-service~s1, by schedule, was skipped at 2026-11-23 01:00 UTC: Suspended in the Workflow: migration"); c.Reason != "Suspended" {
+	if c := admitted("Run create-service~s1, by schedule, was skipped at Nov 23, 2026, 01:00 UTC: Suspended in the Workflow: migration"); c.Reason != "Suspended" {
 		t.Errorf("admitted %+v", c)
 	}
 	// Started in the engine, outside kigumi: asked about, as manual.

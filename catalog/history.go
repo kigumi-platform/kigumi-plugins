@@ -5,6 +5,8 @@ import (
 	"strings"
 	"time"
 	"unicode"
+
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/timezone"
 )
 
 // History is when, and by whom, a source says an entity's definition was
@@ -68,7 +70,7 @@ func exact(t time.Time) string {
 	if t.IsZero() {
 		return ""
 	}
-	return t.Format("2006-01-02 15:04 MST")
+	return timezone.Format(t, timezone.Org())
 }
 
 // describe says when t was, relative to now within a month when relative
@@ -80,7 +82,7 @@ func describe(t time.Time, who string, relative bool) string {
 	case relative:
 		when = ago(now().Sub(t), t)
 	default:
-		when = t.Format("2 Jan 2006")
+		when = timezone.FormatDate(t, timezone.Org())
 	}
 	switch {
 	case when == "" && who == "":
@@ -111,5 +113,5 @@ func ago(d time.Duration, t time.Time) string {
 	case d < 31*24*time.Hour:
 		return plural(int(d/(24*time.Hour)), "day")
 	}
-	return t.Format("2 Jan 2006")
+	return timezone.FormatDate(t, timezone.Org())
 }

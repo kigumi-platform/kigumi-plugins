@@ -2,6 +2,8 @@
 // on the Workflows page or in a dialog over an entity's page. The server
 // checks everything again.
 
+import { formatter, formatterIn, fromInput, timeZone, toInput, unwall, wall, zoneName } from "/_kigumi/ui/time.js";
+
 export function el(tag, props = {}, ...children) {
   const n = document.createElement(tag);
   for (const [k, v] of Object.entries(props)) {
@@ -141,11 +143,13 @@ const HOUR = 3600 * 1000;
 
 // untilChoices are the ends a pause may be given, the first chosen at
 // first: an hour, four, a day, the next Monday at 09:00 in the viewer's
-// zone, a time of their own, or none.
+// zone (the one they chose, else the browser's), a time of their own in
+// it, or none.
 function untilChoices(now = new Date()) {
-  const monday = new Date(now);
-  monday.setHours(9, 0, 0, 0);
-  monday.setDate(monday.getDate() + ((8 - monday.getDay()) % 7 || 7));
+  const w = wall(now);
+  w.setUTCHours(9, 0, 0, 0);
+  w.setUTCDate(w.getUTCDate() + ((8 - w.getUTCDay()) % 7 || 7));
+  const monday = unwall(w);
   return [
     { label: "1 hour", at: () => new Date(Date.now() + HOUR) },
     { label: "4 hours", at: () => new Date(Date.now() + 4 * HOUR) },
@@ -174,14 +178,18 @@ function pauseForm(name, done) {
   const choices = untilChoices();
   const reason = el("textarea", { rows: 2, maxLength: maxReason, required: true, placeholder: "Why, for the workflow's team: an incident, a migration, a ticket", "aria-label": "Reason" });
   const until = el("select", { "aria-label": "How long" }, ...choices.map((c, i) => el("option", { value: String(i) }, c.label)));
-  const custom = el("input", { type: "datetime-local", hidden: true, "aria-label": "Resumes at" });
-  until.addEventListener("change", () => { custom.hidden = !choices[Number(until.value)].custom; });
+  // The time is read in the viewer's zone and sent as the moment it is, so
+  // it resumes then whatever zone the engine's schedule is in.
+  const custom = el("input", { type: "datetime-local", min: toInput(new Date()), "aria-label": `Resumes at, ${timeZone} time` });
+  const zone = el("span", { className: "k-muted wf-zone" }, `${timeZone.replaceAll("_", " ")} time (${zoneName()})`);
+  const pick = el("span", { className: "wf-pick", hidden: true }, custom, zone);
+  until.addEventListener("change", () => { pick.hidden = !choices[Number(until.value)].custom; });
   const error = el("p", { className: "wf-error", role: "alert" });
   const form = el("form", { className: "wf-pause-form", "aria-label": `Pause ${name}` },
     el("p", { className: "wf-pause-title" }, el("strong", {}, `Pause ${name}`)),
     el("p", { className: "k-muted" }, "No runs start while it's paused."),
     el("label", {}, "Reason", reason),
-    el("label", {}, "How long", until, custom),
+    el("label", {}, "How long", until, pick),
     el("p", { className: "k-muted" }, "It resumes automatically then, unless someone resumes or pauses it before."),
     el("p", { className: "k-muted" }, "Anyone who can see this workflow can read the reason, so keep secrets out of it."),
     error,
@@ -196,9 +204,13 @@ function pauseForm(name, done) {
       return;
     }
     const c = choices[Number(until.value)];
-    let at = c.custom ? (custom.value ? new Date(custom.value) : null) : c.at();
+    const at = c.custom ? fromInput(custom.value) : c.at();
     if (c.custom && (!at || Number.isNaN(at.getTime()))) {
       error.textContent = "Choose when to resume it.";
+      return;
+    }
+    if (c.custom && at <= new Date()) {
+      error.textContent = "Choose a time in the future.";
       return;
     }
     const body = { suspended: true, reason: why };
@@ -255,7 +267,7 @@ function triggerView(t, suspend, held) {
   return node;
 }
 
-const local = new Intl.DateTimeFormat(undefined, { weekday: "short", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", timeZoneName: "short" });
+const local = formatter({ weekday: "short", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", timeZoneName: "short" });
 
 // nextView is the next runs the schedule starts, those held, the
 // Workflow's spec.suspend, holds back struck through as skipped: said once
@@ -276,12 +288,9 @@ function nextView(next, zone, held) {
 function moment(iso, zone) {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return iso;
-  let there;
-  try {
-    there = zone ? new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short", timeZone: zone }).format(d) + ` (${zone})` : undefined;
-  } catch {
-    there = undefined; // a zone this browser does not know
-  }
+  // Unset for a zone this browser doesn't know.
+  const f = zone ? formatterIn(zone, { dateStyle: "medium", timeStyle: "short" }) : null;
+  const there = f ? `${f.format(d)} (${zone})` : undefined;
   return el("time", { dateTime: iso, title: there }, local.format(d));
 }
 

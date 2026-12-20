@@ -169,11 +169,11 @@ func (g *rig) call(method, path, body string) *httptest.ResponseRecorder {
 }
 
 func delivery_(id, dest string) string {
-	return `{"id":"` + id + `","attempt":1,"to":{"ref":"group:default/dev","name":"Dev","destination":"` + dest + `"},
+	return `{"id":"` + id + `","attempt":1,"to":{"ref":"group:default/dev","name":"Dev","destination":"` + dest + `","timezone":"Asia/Tokyo"},
 		"notification":{"id":"n1","plugin":"workflow-dagu","topic":"run-failed","topicTitle":"Workflow run failed",
 			"title":"Back up receipts failed","body":"Started by alice, took 2s.","url":"https://kigumi.example.com/catalog/x",
 			"severity":"warning","at":"2026-01-01T12:00:00Z","reason":{"type":"group","ref":"group:default/dev"},
-			"labels":{"dag":"receipts-backup"}}}`
+			"labels":{"dag":"receipts-backup"},"timestamps":{"started":"2026-01-01T20:59:00+09:00"}}}`
 }
 
 func (g *rig) deliver(id, dest string) *httptest.ResponseRecorder {
@@ -279,7 +279,8 @@ func TestDeliver(t *testing.T) {
 	if p.Type != "kigumi.notification" || p.Timestamp != "2026-01-01T12:00:00Z" || p.Data.Destination != "default/ops" ||
 		p.Data.To["ref"] != "group:default/dev" || p.Data.Reason["type"] != "group" ||
 		n["title"] != "Back up receipts failed" || n["severity"] != "warning" || n["url"] != "https://kigumi.example.com/catalog/x" ||
-		n["labels"].(map[string]any)["dag"] != "receipts-backup" {
+		n["labels"].(map[string]any)["dag"] != "receipts-backup" ||
+		n["timestamps"].(map[string]any)["started"] != "2026-01-01T11:59:00Z" || p.Data.To["timezone"] != "Asia/Tokyo" {
 		t.Errorf("payload %s", body)
 	}
 

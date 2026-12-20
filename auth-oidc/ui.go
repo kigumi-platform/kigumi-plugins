@@ -17,6 +17,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/timezone"
 )
 
 var errorTmpl = template.Must(template.New("error").Parse(`<!doctype html>
@@ -330,13 +332,14 @@ func (s *server) handleCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	si := signin{
-		User:    user,
-		Name:    clean(claims.str("name")),
-		Email:   clean(claims.str("email")),
-		Subject: claims.str("sub"),
-		SID:     claims.str("sid"),
-		IDToken: raw,
-		Expires: s.now().Add(cfg.SessionTTL),
+		User:     user,
+		Name:     clean(claims.str("name")),
+		Email:    clean(claims.str("email")),
+		Timezone: zoneinfo(claims),
+		Subject:  claims.str("sub"),
+		SID:      claims.str("sid"),
+		IDToken:  raw,
+		Expires:  s.now().Add(cfg.SessionTTL),
 	}
 	si.Groups, si.IdPGroups = cfg.groupsOf(r.Context(), claims)
 	handle, err := s.signins.create(si)
@@ -399,7 +402,7 @@ func (s *server) handOver(ctx context.Context, login, handle string, si signin, 
 	}
 	ticket := map[string]any{
 		"login":      login,
-		"identity":   identity{Sub: si.User, Name: si.Name, Email: si.Email, Groups: si.Groups, IdPGroups: si.IdPGroups, IdPSubject: idpSubject(si.Subject)},
+		"identity":   identity{Sub: si.User, Name: si.Name, Email: si.Email, Timezone: si.Timezone, Groups: si.Groups, IdPGroups: si.IdPGroups, IdPSubject: idpSubject(si.Subject)},
 		"externalId": handle,
 		"notAfter":   si.Expires.UTC().Format(time.RFC3339),
 	}
@@ -448,6 +451,16 @@ func (s *server) callCore(ctx context.Context, path string, body, out any) (int,
 }
 
 // clean drops control characters and caps a profile claim at 256 characters.
+// zoneinfo is the provider's zoneinfo claim when it is an IANA zone, such
+// as Europe/Berlin; "" otherwise, so kigumi.yml's zone applies.
+func zoneinfo(c *idClaims) string {
+	z := c.str("zoneinfo")
+	if timezone.Load(z, nil) == nil {
+		return ""
+	}
+	return z
+}
+
 func clean(s string) string {
 	s = strings.Map(func(r rune) rune {
 		if r < 0x20 || r == 0x7f {

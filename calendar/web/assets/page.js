@@ -1,6 +1,7 @@
 // The plugin's page: the calendar, at the plugin's mount.
 
 import { calendarView } from "./view.js";
+import { timeZone, unwall, wall } from "/_kigumi/ui/time.js";
 
 await customElements.whenDefined("kigumi-shell");
 
@@ -28,4 +29,5 @@ calendarView(document.getElementById("calendar"), {
     return `/catalog/${kind}/${rest}`;
   },
   keymap,
+  clock: { wall: (d) => wall(d), unwall: (w) => unwall(w), zone: timeZone },
 });

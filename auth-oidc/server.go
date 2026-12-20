@@ -548,6 +548,7 @@ type identity struct {
 	Sub       string   `json:"sub"`
 	Name      string   `json:"name,omitempty"`
 	Email     string   `json:"email,omitempty"`
+	Timezone  string   `json:"timezone,omitempty"`
 	Groups    []string `json:"groups,omitempty"`
 	IdPGroups []string `json:"idpGroups,omitempty"`
 	// IdPSubject is the provider's sub, for core's sign-in observers.
@@ -619,7 +620,7 @@ func (s *server) handleSession(w http.ResponseWriter, r *http.Request) {
 	if si, ok := s.signins.get(in.ExternalID); ok && in.Sub == "user:default/"+si.User {
 		si, ok = s.followProvider(r.Context(), in.ExternalID, si)
 		if ok {
-			id = &identity{Sub: si.User, Name: si.Name, Email: si.Email, Groups: si.Groups, IdPGroups: si.IdPGroups, IdPSubject: idpSubject(si.Subject)}
+			id = &identity{Sub: si.User, Name: si.Name, Email: si.Email, Timezone: si.Timezone, Groups: si.Groups, IdPGroups: si.IdPGroups, IdPSubject: idpSubject(si.Subject)}
 		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"identity": id})

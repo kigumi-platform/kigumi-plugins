@@ -6,6 +6,7 @@
 // also get Revoke all API tokens in the entity's menu, for offboarding. It
 // is plain markup in its own light DOM, drawn with the kit, so the page can
 // draw it (kit mode).
+import { formatter } from "/_kigumi/ui/time.js";
 
 const TAG = "auth-token-account";
 const DAY = 86400000;
@@ -17,7 +18,7 @@ function el(tag, text, attrs = {}) {
   return e;
 }
 
-const df = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
+const df = formatter({ dateStyle: "medium" });
 const rtf = new Intl.RelativeTimeFormat(undefined, { numeric: "auto" });
 
 function relative(d) {

@@ -90,7 +90,7 @@ func TestWorkflowStatus(t *testing.T) {
 	}
 	st = got(5)
 	for k, want := range map[string]string{ns + " Ready": "True Found", ns + " Scheduled": "False Paused Info", ns + " LastRun": "False Failed",
-		ns + " LastRun message": "Run r1 failed at " + watchNow.Add(-time.Minute).UTC().Format("2006-01-02 15:04 UTC")} {
+		ns + " LastRun message": "Run r1 failed at " + watchNow.Add(-time.Minute).UTC().Format("Jan 2, 2006, 15:04 UTC")} {
 		if st[k] != want {
 			t.Errorf("%s = %q, want %q", k, st[k], want)
 		}

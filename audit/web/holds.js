@@ -4,6 +4,7 @@
 // core's log and in the audit sinks, whatever the retention says, until
 // released.
 import { el, when } from "./render.js";
+import { formatDate } from "/_kigumi/ui/time.js";
 
 const api = "/_kigumi/audit";
 const listDialog = document.getElementById("audit-holds");
@@ -57,7 +58,7 @@ function holdsTable(items, active) {
     if (active) {
       const placed = el("td", when(h.created));
       placed.append(el("div", h.createdBy, { class: "k-meta" }));
-      const review = el("td", h.reviewBy ? new Date(h.reviewBy).toLocaleDateString(undefined, { dateStyle: "medium" }) : "—");
+      const review = el("td", h.reviewBy ? formatDate(h.reviewBy) : "—");
       if (h.reviewBy && new Date(h.reviewBy) < new Date()) review.append(" ", el("span", "Review overdue", { class: "k-badge k-tone-warning" }));
       const act = el("td");
       if (manage) {

@@ -16,6 +16,12 @@ paths:
       operationId: listNotifications
       summary: Your notifications
       description: Every notification in the caller's inbox, and how many are unread; the unread first, the most severe of them first, each newest first, then the read, newest first.
+      parameters:
+        - name: timezone
+          in: query
+          required: false
+          schema: { type: string, examples: [Asia/Tokyo] }
+          description: The IANA zone the page shows times in, so titles and bodies write the senders' timestamps in it too; without it, the caller's own zone.
       responses:
         "200":
           description: The inbox.
@@ -578,6 +584,7 @@ components:
             name: { type: string }
             email: { type: string }
             destination: { type: string }
+            timezone: { type: string, description: The zone the title and body write the sender's timestamps in, such as Asia/Tokyo. }
         notification:
           type: object
           required: [id, plugin, topic, title, severity, at, reason]
@@ -594,6 +601,7 @@ components:
             reason: { $ref: "#/components/schemas/Reason" }
             labels: { type: object, additionalProperties: { type: string } }
             required: { type: boolean }
+            timestamps: { type: object, additionalProperties: { type: string, format: date-time }, description: The sender's timestamps, in UTC. }
         status: { type: string, enum: [pending, sent, failed, silenced] }
         silence: { type: string, description: The silence that held it back. }
         mute: { type: string, description: 'The group''s mute that held it back, as `<policy ref> mute[<index>]`, or the route''s mutedDuring, as `<policy ref> routes[<index>]`.' }

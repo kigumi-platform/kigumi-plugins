@@ -225,7 +225,7 @@ func TestValidateSuspend(t *testing.T) {
 	})
 	want := map[string][]string{
 		"ignored": {"warning spec.suspend.until: is ignored while enabled is false"},
-		"passed":  {"warning spec.suspend.until: passed at 2026-11-23 00:30 UTC: the gate no longer skips its scheduled runs; remove spec.suspend"},
+		"passed":  {"warning spec.suspend.until: passed at Nov 23, 2026, 00:30 UTC: the gate no longer skips its scheduled runs; remove spec.suspend"},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("got %v", got)

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/logs"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/timezone"
 )
 
 // sent is a notification on its way through the hub.
@@ -67,7 +68,14 @@ func (s *server) route(ctx context.Context, to []recipient, n sent, cfg *config)
 	var ds []*delivery
 	viaRoute := ""
 	record := func(ch channel, chID string, addr address, why reason, h held, failed string) {
-		d := &delivery{ID: newID(), Channel: chID, Provider: ch.Plugin, To: addr, Payload: pay(why),
+		p := pay(why)
+		if len(n.Timestamps) > 0 {
+			loc := s.zoneFor(ctx, addr.Ref, n.Groups)
+			addr.Timezone = loc.String()
+			p.Title, p.Body = timezone.Fill(p.Title, n.Timestamps, loc), timezone.Fill(p.Body, n.Timestamps, loc)
+			p.Timestamps = n.Timestamps
+		}
+		d := &delivery{ID: newID(), Channel: chID, Provider: ch.Plugin, To: addr, Payload: p,
 			Status: statusPending, Created: now, Updated: now, Route: viaRoute, TraceParent: logs.TraceParent(ctx)}
 		switch {
 		case h.silence != "" || h.mute != "":
@@ -264,8 +272,9 @@ func (ch channel) allows(name, group string) bool {
 
 // person is a user as the catalog has them, for their email.
 type person struct {
-	Name  string
-	Email string
+	Name     string
+	Email    string
+	Timezone string // profile.timezone, "" for none
 }
 
 // peopleCache holds people the hub looked up, for peopleTTL.
@@ -299,6 +308,7 @@ func (c *peopleCache) get(ctx context.Context, user string) (person, error) {
 			Profile struct {
 				DisplayName string `json:"displayName"`
 				Email       string `json:"email"`
+				Timezone    string `json:"timezone"`
 			} `json:"profile"`
 		} `json:"spec"`
 	}
@@ -307,7 +317,7 @@ func (c *peopleCache) get(ctx context.Context, user string) (person, error) {
 	if err != nil {
 		return person{}, err
 	}
-	p := person{Name: e.Spec.Profile.DisplayName, Email: e.Spec.Profile.Email}
+	p := person{Name: e.Spec.Profile.DisplayName, Email: e.Spec.Profile.Email, Timezone: e.Spec.Profile.Timezone}
 	if p.Name == "" {
 		p.Name = e.Metadata.Title
 	}

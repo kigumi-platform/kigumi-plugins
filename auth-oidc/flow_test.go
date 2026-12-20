@@ -1022,3 +1022,21 @@ func TestReauth(t *testing.T) {
 		t.Error("a stale reauth reached core")
 	}
 }
+
+// The provider's zoneinfo claim goes to kigumi as the person's zone when it
+// is an IANA zone; an offset or junk is left out.
+func TestZoneinfo(t *testing.T) {
+	for claim, want := range map[string]any{"Asia/Tokyo": "Asia/Tokyo", "+09:00": nil, "Local": nil} {
+		env := newTestEnv(t, nil)
+		env.s.applyConfig(fmt.Appendf(nil, `{"issuer":%q,"clientId":"kigumi","clientSecretFile":%q}`, env.idp.url(), env.secretFile()))
+		loc := env.startLogin("L1")
+		code, state := env.idp.authorize(loc, map[string]any{"zoneinfo": claim}, nil)
+		if rec := env.do("GET", "/oidc/callback?code="+url.QueryEscape(code)+"&state="+url.QueryEscape(state), nil); rec.Code != 303 {
+			t.Fatalf("%s: callback %d %s", claim, rec.Code, rec.Body)
+		}
+		id, _ := env.core.lastTicket()["identity"].(map[string]any)
+		if id["timezone"] != want {
+			t.Errorf("%s: identity %v", claim, id)
+		}
+	}
+}

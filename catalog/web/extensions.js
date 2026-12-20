@@ -1,7 +1,7 @@
 // Mounts the entity extensions on the page: tabs and cards that other plugins
 // add (catalog-entity-ui.v1). Each runs in the isolation mode the catalog
 // put on its place, with a kigumi context (entity, fetch to its plugin's API,
-// navigate, theme, viewport):
+// navigate, theme, time zone, viewport):
 //
 // - native (ext/native.js): in the page, for plugins the operator trusts;
 // - kit (ext/kit.js): sandboxed, drawn by the page with its UI kit;
@@ -9,6 +9,8 @@
 //
 // Each is mounted on its own, so one that fails leaves a note in its place
 // only.
+
+import { timeZone } from "/_kigumi/ui/time.js";
 
 const modes = {
   native: () => import("./ext/native.js"),
@@ -29,6 +31,9 @@ const data = {
   entity: dataEl ? JSON.parse(dataEl.textContent) : null,
   entityRef: dataEl?.dataset.ref ?? "",
   catalogPath: dataEl?.dataset.catalog ?? "",
+  // The zone the page shows times in, for an extension in a frame, which
+  // keeps no choice of its own.
+  timeZone,
 };
 
 for (const slot of document.querySelectorAll("[data-k-ext]")) {

@@ -1,7 +1,7 @@
 // The calendar the plugin's page and the catalog's Calendar tab show: a
 // month, a week with its hours, a timeline of rows side by side, or the
 // coming days as a list, of the events of every layer the viewer has on, in
-// the browser's time zone. The viewer turns layers on and off beside it;
+// the viewer's time zone (the page's clock, opts.clock). The viewer turns layers on and off beside it;
 // their choices are kept on the server (PUT /prefs), or for the visit only
 // when they keep none (guests). Where it is, the view and a date, and for a
 // timeline its scale and rows, is the fragment (#week/2027-01-11,
@@ -26,14 +26,17 @@ const START_HOUR = 7; // where a week's hours open
 const DAY_MS = 86_400_000;
 const COLORS = new Set(["blue", "green", "red", "orange", "yellow", "purple", "teal", "gray"]);
 
-const timeFmt = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
-const dayFmt = new Intl.DateTimeFormat(undefined, { weekday: "short", day: "numeric", month: "short" });
-const longDayFmt = new Intl.DateTimeFormat(undefined, { weekday: "long", day: "numeric", month: "long", year: "numeric" });
-const monthFmt = new Intl.DateTimeFormat(undefined, { month: "long", year: "numeric" });
-const rangeFmt = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short", year: "numeric" });
-const hourFmt = new Intl.DateTimeFormat(undefined, { hour: "numeric" });
-const weekdayFmt = new Intl.DateTimeFormat(undefined, { weekday: "short" });
-const whenFmt = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
+// Times here are wall clocks: Dates whose UTC fields are the clock in the
+// viewer's zone (clock.wall), so day math is in calendar days that no
+// summer time moves, and they are written as UTC.
+const timeFmt = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit", timeZone: "UTC" });
+const dayFmt = new Intl.DateTimeFormat(undefined, { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" });
+const longDayFmt = new Intl.DateTimeFormat(undefined, { weekday: "long", day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
+const monthFmt = new Intl.DateTimeFormat(undefined, { month: "long", year: "numeric", timeZone: "UTC" });
+const rangeFmt = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+const hourFmt = new Intl.DateTimeFormat(undefined, { hour: "numeric", timeZone: "UTC" });
+const weekdayFmt = new Intl.DateTimeFormat(undefined, { weekday: "short", timeZone: "UTC" });
+const whenFmt = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short", timeZone: "UTC" });
 
 // firstWeekday is the day weeks start on in the viewer's locale, as
 // Date.getDay counts (0 is Sunday); Monday where the browser cannot say.
@@ -46,27 +49,41 @@ export const firstWeekday = (() => {
   return 1;
 })();
 
-// Dates are local midnights.
-export const startOfDay = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate());
-export const addDays = (d, n) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
-export const startOfWeek = (d) => addDays(startOfDay(d), -((d.getDay() - firstWeekday + 7) % 7));
-const pad = (n) => String(n).padStart(2, "0");
-export const isoDate = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+// clock turns moments into wall clocks in the viewer's zone and back: the
+// browser's zone until calendarView is given the page's (time.js).
+const browserClock = {
+  wall: (d) => new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate(), d.getHours(), d.getMinutes(), d.getSeconds())),
+  unwall: (w) => new Date(w.getUTCFullYear(), w.getUTCMonth(), w.getUTCDate(), w.getUTCHours(), w.getUTCMinutes(), w.getUTCSeconds()),
+  zone: "",
+};
+let clock = browserClock;
+// useClock sets the zone the calendar is in: {wall, unwall, zone}.
+export function useClock(c) {
+  clock = c?.wall && c?.unwall ? c : browserClock;
+}
+// now is the wall clock now.
+export const now = () => clock.wall(new Date());
 
-// parseDate reads YYYY-MM-DD as a local midnight, or null.
+// Dates are wall midnights.
+const ymd = (y, m, d, h = 0) => new Date(Date.UTC(y, m, d, h));
+export const startOfDay = (d) => ymd(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate());
+export const addDays = (d, n) => ymd(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + n);
+export const startOfWeek = (d) => addDays(startOfDay(d), -((d.getUTCDay() - firstWeekday + 7) % 7));
+const pad = (n) => String(n).padStart(2, "0");
+export const isoDate = (d) => `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}`;
+
+// parseDate reads YYYY-MM-DD as a wall midnight, or null.
 export function parseDate(s) {
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s ?? "");
   if (!m) return null;
-  const d = new Date(+m[1], +m[2] - 1, +m[3]);
+  const d = ymd(+m[1], +m[2] - 1, +m[3]);
   return isoDate(d) === s ? d : null;
 }
 
-// rfc3339 is d with the browser's offset at that time, as the API wants.
+// rfc3339 is the moment the wall clock d is in the viewer's zone, as the
+// API wants.
 export function rfc3339(d) {
-  const off = -d.getTimezoneOffset();
-  const sign = off < 0 ? "-" : "+";
-  const a = Math.abs(off);
-  return `${isoDate(d)}T${pad(d.getHours())}:${pad(d.getMinutes())}:00${sign}${pad(Math.floor(a / 60))}:${pad(a % 60)}`;
+  return clock.unwall(d).toISOString().replace(/\.\d{3}Z$/, "Z");
 }
 
 // timelineWindow answers the days a timeline loads around anchor, [from,
@@ -99,7 +116,7 @@ export function marks(scale) {
 export function range(view, anchor) {
   switch (view) {
     case "month": {
-      const from = startOfWeek(new Date(anchor.getFullYear(), anchor.getMonth(), 1));
+      const from = startOfWeek(ymd(anchor.getUTCFullYear(), anchor.getUTCMonth(), 1));
       return [from, addDays(from, 42)];
     }
     case "week": {
@@ -116,7 +133,7 @@ export function range(view, anchor) {
 export function step(view, anchor, by) {
   switch (view) {
     case "month":
-      return new Date(anchor.getFullYear(), anchor.getMonth() + by, 1);
+      return ymd(anchor.getUTCFullYear(), anchor.getUTCMonth() + by, 1);
     case "week":
       return addDays(anchor, 7 * by);
     default:
@@ -130,7 +147,7 @@ export function readHash(hash) {
   const [v, d, scale, rows] = (hash ?? "").replace(/^#/, "").split("/");
   return {
     view: Object.hasOwn(VIEWS, v) ? v : "month",
-    anchor: parseDate(d) ?? startOfDay(new Date()),
+    anchor: parseDate(d) ?? startOfDay(now()),
     scale: Object.hasOwn(SCALES, scale) ? scale : SCALE,
     rows: Object.hasOwn(ROWS, rows) ? rows : "layer",
   };
@@ -166,12 +183,17 @@ export function position(t, from, days) {
   return (i + (t - d) / (addDays(d, 1) - d)) / days;
 }
 
-// prepare reads an event's times: whole days are local dates, the end not
-// included; others instants. A timed event a day or longer is drawn with
+// prepare reads an event's times: whole days are dates, the end not
+// included; others moments, as wall clocks in the viewer's zone. A timed event a day or longer is drawn with
 // the whole days, as calendars do.
+const wallOf = (iso) => {
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? d : clock.wall(d);
+};
+
 export function prepare(e) {
-  const s = e.allDay ? parseDate(e.start) : new Date(e.start);
-  const t = e.allDay ? parseDate(e.end) : new Date(e.end);
+  const s = e.allDay ? parseDate(e.start) : wallOf(e.start);
+  const t = e.allDay ? parseDate(e.end) : wallOf(e.end);
   if (!s || !t || Number.isNaN(s.getTime()) || Number.isNaN(t.getTime()) || t <= s) return null;
   return { ...e, s, t, long: e.allDay || t - s >= DAY_MS };
 }
@@ -245,6 +267,7 @@ function when(ev) {
 //   - entityPath(ref): the page of an entity
 //   - keymap.set(keys, f): where the view's shortcuts are listened for
 export function calendarView(root, opts) {
+  useClock(opts.clock);
   const state = { ...readHash(location.hash), data: null, error: null, loading: false, choices: null, canSave: true };
   let seq = 0;
   let scrolled = false;
@@ -273,10 +296,11 @@ export function calendarView(root, opts) {
   root.append(el("div", { class: "cal" },
     el("div", { class: "cal-toolbar" },
       el("div", { class: "cal-nav" },
-        el("button", { type: "button", onclick: () => go(state.view, startOfDay(new Date())), title: "Today (t)" }, "Today"),
+        el("button", { type: "button", onclick: () => go(state.view, startOfDay(now())), title: "Today (t)" }, "Today"),
         el("button", { type: "button", class: "cal-icon", "aria-label": "Previous", title: "Previous (k)", onclick: () => move(-1) }, "‹"),
         el("button", { type: "button", class: "cal-icon", "aria-label": "Next", title: "Next (j)", onclick: () => move(1) }, "›"),
         title),
+      clock.zone ? el("span", { class: "cal-muted cal-zone" }, `Times in ${clock.zone.replaceAll("_", " ")}`) : null,
       el("div", { class: "cal-views", role: "group", "aria-label": "View" }, viewButtons)),
     timelineControls,
     notes,
@@ -290,7 +314,7 @@ export function calendarView(root, opts) {
     location.replace(writeHash({ view, anchor, scale: state.scale, rows: state.rows }));
     if (view !== state.view) scrolled = false;
     // In the middle: now for today, else the day.
-    if (view === "timeline" && !focus) focus = { at: isoDate(anchor) === isoDate(new Date()) ? new Date() : anchor, x: null };
+    if (view === "timeline" && !focus) focus = { at: isoDate(anchor) === isoDate(now()) ? now() : anchor, x: null };
     state.view = view;
     state.anchor = anchor;
     load();
@@ -320,7 +344,7 @@ export function calendarView(root, opts) {
     }
   });
   const keys = {
-    t: () => { focus = null; go(state.view, startOfDay(new Date())); }, j: () => move(1), k: () => move(-1),
+    t: () => { focus = null; go(state.view, startOfDay(now())); }, j: () => move(1), k: () => move(-1),
     m: () => go("month", state.anchor), w: () => go("week", state.anchor), l: () => go("timeline", state.anchor), a: () => go("agenda", state.anchor),
     "+": () => zoom(1), "=": () => zoom(1), "-": () => zoom(-1),
   };
@@ -593,15 +617,15 @@ export function calendarView(root, opts) {
   }
 
   function month(evs, on, from) {
-    const today = isoDate(new Date());
+    const today = isoDate(now());
     const per = byDay(evs, from, addDays(from, 42));
     const cells = [];
     for (let i = 0; i < 42; i++) {
       const d = addDays(from, i);
       const list = per.get(isoDate(d));
       const shown = list.length > MAX_PER_DAY + 1 ? list.slice(0, MAX_PER_DAY) : list;
-      cells.push(el("div", { class: `cal-day${d.getMonth() !== state.anchor.getMonth() ? " out" : ""}${isoDate(d) === today ? " today" : ""}` },
-        el("button", { type: "button", class: "cal-date", "aria-label": `${longDayFmt.format(d)}, open its week`, onclick: () => go("week", d) }, String(d.getDate())),
+      cells.push(el("div", { class: `cal-day${d.getUTCMonth() !== state.anchor.getUTCMonth() ? " out" : ""}${isoDate(d) === today ? " today" : ""}` },
+        el("button", { type: "button", class: "cal-date", "aria-label": `${longDayFmt.format(d)}, open its week`, onclick: () => go("week", d) }, String(d.getUTCDate())),
         shown.map((ev) => chip(ev, on.get(ev.layer), { day: d })),
         list.length > shown.length ? el("button", { type: "button", class: "cal-more", onclick: () => go("week", d) }, `${list.length - shown.length} more`) : null));
     }
@@ -609,13 +633,13 @@ export function calendarView(root, opts) {
   }
 
   function week(evs, on, from) {
-    const today = isoDate(new Date());
+    const today = isoDate(now());
     const to = addDays(from, 7);
     const allDay = byDay(evs.filter((e) => e.long), from, to);
     const head = [el("div", { class: "cal-gutter" })];
     const top = [el("div", { class: "cal-gutter cal-muted" }, "All day")];
     const cols = [el("div", { class: "cal-hours" }, Array.from({ length: 24 }, (_, h) =>
-      el("div", { class: "cal-hour" }, h ? timeFmt.format(new Date(2000, 0, 1, h)) : "")))];
+      el("div", { class: "cal-hour" }, h ? timeFmt.format(ymd(2000, 0, 1, h)) : "")))];
     for (let i = 0; i < 7; i++) {
       const d = addDays(from, i);
       const end = addDays(d, 1);
@@ -633,9 +657,9 @@ export function calendarView(root, opts) {
         return c;
       }));
       if (isToday) {
-        const now = new Date();
+        const at = now();
         const line = el("div", { class: "cal-now", "aria-hidden": "true" });
-        line.style.setProperty("top", `${((now - d) / (end - d)) * 100}%`);
+        line.style.setProperty("top", `${((at - d) / (end - d)) * 100}%`);
         col.append(line);
       }
       cols.push(col);
@@ -677,7 +701,7 @@ export function calendarView(root, opts) {
     let n = 0;
     for (let d = from; d < to; d = addDays(d, 1)) n++;
     const pct = (t) => `${(Math.min(Math.max(position(t, from, n), 0), 1) * 100).toFixed(3)}%`;
-    const today = isoDate(new Date());
+    const today = isoDate(now());
     const rows = rowsOf(evs, on, state.rows);
     if (!rows.length) return el("p", { class: "cal-muted cal-empty" }, "Nothing in these days.");
     const sc = marks(state.scale);
@@ -699,29 +723,29 @@ export function calendarView(root, opts) {
         const d = addDays(from, i);
         top.push(place(el("span", { class: `cal-tl-month${isoDate(d) === today ? " today" : ""}` }, el("span", {}, dayFmt.format(d))), d, addDays(d, 1)));
         for (let h = 0; h < 24; h += every) {
-          const at = new Date(d.getFullYear(), d.getMonth(), d.getDate(), h);
-          ticks.push(place(el("span", { class: "cal-tl-tick" }, hourFmt.format(at)), at, new Date(d.getFullYear(), d.getMonth(), d.getDate(), h + every)));
+          const at = ymd(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), h);
+          ticks.push(place(el("span", { class: "cal-tl-tick" }, hourFmt.format(at)), at, ymd(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), h + every)));
         }
       }
     } else {
-      for (let m = new Date(from.getFullYear(), from.getMonth(), 1); m < to; m = new Date(m.getFullYear(), m.getMonth() + 1, 1)) {
-        top.push(place(el("span", { class: "cal-tl-month" }, el("span", {}, monthFmt.format(m))), m < from ? from : m, new Date(m.getFullYear(), m.getMonth() + 1, 1)));
+      for (let m = ymd(from.getUTCFullYear(), from.getUTCMonth(), 1); m < to; m = ymd(m.getUTCFullYear(), m.getUTCMonth() + 1, 1)) {
+        top.push(place(el("span", { class: "cal-tl-month" }, el("span", {}, monthFmt.format(m))), m < from ? from : m, ymd(m.getUTCFullYear(), m.getUTCMonth() + 1, 1)));
       }
       for (let i = 0; i < n; i++) {
         const d = addDays(from, i);
         if (sc === "weeks" && isoDate(d) !== isoDate(startOfWeek(d))) continue;
-        const text = sc === "days" ? `${weekdayFmt.format(d)} ${d.getDate()}` : String(d.getDate());
+        const text = sc === "days" ? `${weekdayFmt.format(d)} ${d.getUTCDate()}` : String(d.getUTCDate());
         ticks.push(place(el("span", { class: `cal-tl-tick${isoDate(d) === today ? " today" : ""}`, title: longDayFmt.format(d) }, text), d, addDays(d, sc === "weeks" ? 7 : 1)));
       }
     }
     for (let i = 0; i < n; i++) {
       const d = addDays(from, i);
-      const weekend = d.getDay() === 0 || d.getDay() === 6;
-      cols.push(el("div", { class: `cal-tl-day${weekend ? " weekend" : ""}${isoDate(d) === today ? " today" : ""}${d.getDate() === 1 ? " first" : ""}` }));
+      const weekend = d.getUTCDay() === 0 || d.getUTCDay() === 6;
+      cols.push(el("div", { class: `cal-tl-day${weekend ? " weekend" : ""}${isoDate(d) === today ? " today" : ""}${d.getUTCDate() === 1 ? " first" : ""}` }));
     }
-    const now = new Date();
-    const nowLine = now >= from && now < to ? el("div", { class: "cal-now", "aria-hidden": "true" }) : null;
-    nowLine?.style.setProperty("left", pct(now));
+    const at = now();
+    const nowLine = at >= from && at < to ? el("div", { class: "cal-now", "aria-hidden": "true" }) : null;
+    nowLine?.style.setProperty("left", pct(at));
 
     const label = (row) => {
       if (row.layer) return el("span", { class: "cal-tl-name" }, el("span", { class: `cal-swatch ${colorClass(row.layer.color)}` }), row.layer.title);

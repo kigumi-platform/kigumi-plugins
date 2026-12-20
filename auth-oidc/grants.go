@@ -35,6 +35,8 @@ type grant struct {
 	Sealed  []byte `json:"rt"`  // the refresh token, AES-256-GCM: nonce || ciphertext
 	Name    string `json:"name,omitempty"`
 	Email   string `json:"email,omitempty"`
+	// Timezone is the zoneinfo claim of the latest answer.
+	Timezone string `json:"timezone,omitempty"`
 	// Groups and IdPGroups are the user's groups as of the latest answer,
 	// for a refresh that comes without an ID token.
 	Groups    []string  `json:"groups,omitempty"`
@@ -112,7 +114,7 @@ func aad(user string) []byte { return []byte("kigumi auth-oidc grant\x00" + user
 func (st *grantStore) put(user, subject, refreshToken string, who identity) error {
 	nonce := make([]byte, st.aead.NonceSize())
 	rand.Read(nonce)
-	g := grant{Subject: subject, Sealed: st.aead.Seal(nonce, nonce, []byte(refreshToken), aad(user)), Name: who.Name, Email: who.Email,
+	g := grant{Subject: subject, Sealed: st.aead.Seal(nonce, nonce, []byte(refreshToken), aad(user)), Name: who.Name, Email: who.Email, Timezone: who.Timezone,
 		Groups: who.Groups, IdPGroups: who.IdPGroups, Updated: st.now().UTC()}
 	st.mu.Lock()
 	defer st.mu.Unlock()
@@ -165,7 +167,7 @@ func (s *server) keepGrant(ctx context.Context, user string, si signin, refreshT
 		slog.WarnContext(ctx, "the provider gave no refresh token, so the user can't be looked up later; allow the offline_access scope for this client", "user", user)
 		return
 	}
-	if err := s.grants.put(user, si.Subject, refreshToken, identity{Name: si.Name, Email: si.Email, Groups: si.Groups, IdPGroups: si.IdPGroups}); err != nil {
+	if err := s.grants.put(user, si.Subject, refreshToken, identity{Name: si.Name, Email: si.Email, Timezone: si.Timezone, Groups: si.Groups, IdPGroups: si.IdPGroups}); err != nil {
 		slog.ErrorContext(ctx, "cannot save grants", "err", err)
 	}
 }
@@ -236,7 +238,7 @@ func (s *server) refreshUser(ctx context.Context, cfg *config, idp *provider, us
 	if !ok || subject != "" && g.Subject != subject {
 		return identity{}, noGrant, nil
 	}
-	who = identity{Sub: user, Name: g.Name, Email: g.Email, Groups: g.Groups, IdPGroups: g.IdPGroups, IdPSubject: idpSubject(g.Subject)}
+	who = identity{Sub: user, Name: g.Name, Email: g.Email, Timezone: g.Timezone, Groups: g.Groups, IdPGroups: g.IdPGroups, IdPSubject: idpSubject(g.Subject)}
 	if maxAge > 0 && s.now().Sub(g.Updated) < maxAge {
 		return who, refreshed, nil
 	}
@@ -273,7 +275,7 @@ func (s *server) refreshUser(ctx context.Context, cfg *config, idp *provider, us
 			slog.InfoContext(ctx, "a user's account at the provider has another user name now", "user", user)
 			return identity{}, gone, nil
 		}
-		who.Name, who.Email = clean(claims.str("name")), clean(claims.str("email"))
+		who.Name, who.Email, who.Timezone = clean(claims.str("name")), clean(claims.str("email")), zoneinfo(claims)
 		if cfg.GroupsClaim != "" && claims.all[cfg.GroupsClaim] != nil {
 			who.Groups, who.IdPGroups = cfg.groupsOf(ctx, claims)
 		}

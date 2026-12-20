@@ -16,6 +16,8 @@ import (
 	"unicode/utf8"
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
+
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/timezone"
 )
 
 // A schedule paused through kigumi is an override, as in an incident, not
@@ -304,9 +306,8 @@ func (s *server) pauseMessage(dag string) (string, string) {
 	if !ok {
 		return "Its schedule is paused in Dagu, outside kigumi, so it runs only when started manually", catalog.SeverityInfo
 	}
-	const at = "2006-01-02 15:04 UTC"
 	who := strings.TrimPrefix(strings.TrimPrefix(r.By, "user:"), "default/")
-	msg := "Paused by " + who + " at " + r.At.UTC().Format(at)
+	msg := "Paused by " + who + " at " + timezone.Format(r.At, timezone.Org())
 	severity := catalog.SeverityInfo
 	now := s.now()
 	switch {
@@ -316,10 +317,10 @@ func (s *server) pauseMessage(dag string) (string, string) {
 			severity = catalog.SeverityWarning
 		}
 	case now.After(r.Until.Add(resumeOverdue)):
-		msg += ", to resume at " + r.Until.UTC().Format(at) + ", but it hasn't resumed yet"
+		msg += ", to resume at " + timezone.Format(*r.Until, timezone.Org()) + ", but it hasn't resumed yet"
 		severity = catalog.SeverityWarning
 	default:
-		msg += " until " + r.Until.UTC().Format(at)
+		msg += " until " + timezone.Format(*r.Until, timezone.Org())
 	}
 	msg += ": " + r.Reason
 	if utf8.RuneCountInString(msg) > maxStatusMessage {

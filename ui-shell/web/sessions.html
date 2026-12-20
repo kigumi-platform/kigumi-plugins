@@ -48,6 +48,7 @@
     </div>
   </section>
   <script type="module">
+    import { formatter } from "/_kigumi/ui/time.js";
     const API = "/_kigumi/sessions";
     await customElements.whenDefined("kigumi-shell");
     const shell = document.querySelector("kigumi-shell");
@@ -78,7 +79,7 @@
     }
 
     const rtf = new Intl.RelativeTimeFormat(undefined, { numeric: "auto" });
-    const dtf = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
+    const dtf = formatter({ dateStyle: "medium", timeStyle: "short" });
     function when(iso, relative) {
       const d = new Date(iso);
       if (isNaN(d)) return "";

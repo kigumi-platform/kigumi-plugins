@@ -2,6 +2,8 @@
 // data-login a loopback login, opened by the tool in this browser; with
 // data-device a device login, found by the code the person enters. Either
 // way the person sees who asks and for what, and approves or denies.
+import { formatter } from "/_kigumi/ui/time.js";
+
 await customElements.whenDefined("kigumi-shell");
 const shell = document.querySelector("kigumi-shell");
 const app = document.getElementById("app");
@@ -11,8 +13,8 @@ const DEVICE = app.dataset.device === "true";
 const API = "/api" + PREFIX + "/cli";
 
 const rtf = new Intl.RelativeTimeFormat(undefined, { numeric: "auto" });
-const dtf = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
-const df = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
+const dtf = formatter({ dateStyle: "medium", timeStyle: "short" });
+const df = formatter({ dateStyle: "medium" });
 
 function el(tag, attrs = {}, ...kids) {
   const n = document.createElement(tag);

@@ -19,6 +19,7 @@ import (
 	"unicode/utf8"
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/timezone"
 )
 
 const (
@@ -32,6 +33,7 @@ const (
 	maxLink       = 512
 	maxKey        = 200
 	maxLabels     = 10
+	maxTimestamps = 10
 	maxLabelValue = 200
 	topicsTTL     = time.Minute
 	// topicsRetry is how soon an unknown topic may have the topics fetched
@@ -58,6 +60,9 @@ type sendRequest struct {
 	Severity  string            `json:"severity"`
 	DedupeKey string            `json:"dedupeKey"`
 	Labels    map[string]string `json:"labels"`
+	// Timestamps are what the title and body write by name, {name} or
+	// {name|date}, filled in for each recipient in their zone.
+	Timestamps map[string]time.Time `json:"timestamps"`
 }
 
 // check answers what is wrong with the notification, "" for nothing.
@@ -84,6 +89,14 @@ func (in *sendRequest) check() string {
 	for k, v := range in.Labels {
 		if !labelKeyRE.MatchString(k) || !text(v, 0, maxLabelValue, false) {
 			return "labels: " + strconv.Quote(k) + ": keys are lower case, such as entity, and values at most " + strconv.Itoa(maxLabelValue) + " characters on one line"
+		}
+	}
+	if len(in.Timestamps) > maxTimestamps {
+		return "timestamps: at most " + strconv.Itoa(maxTimestamps)
+	}
+	for k := range in.Timestamps {
+		if !timezone.Name(k) {
+			return "timestamps: " + strconv.Quote(k) + ": names start with a lower case letter, then letters and digits, such as expires"
 		}
 	}
 	for _, ref := range in.To {
@@ -181,7 +194,7 @@ func (s *server) handleSend(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	n := sent{note: note{Plugin: sender, Topic: in.Topic, Title: in.Title, Body: in.Body, Link: in.Link, Severity: in.Severity, Key: in.DedupeKey,
-		Labels: in.Labels, At: s.now().UTC()}, ID: newID(), Topic: t, Groups: groups, Required: t.Required}
+		Labels: in.Labels, Timestamps: in.Timestamps, At: s.now().UTC()}, ID: newID(), Topic: t, Groups: groups, Required: t.Required}
 	if _, err := s.route(r.Context(), to, n, cfg); err != nil {
 		slog.ErrorContext(r.Context(), "cannot save the notification", "err", err)
 		writeError(w, http.StatusServiceUnavailable, "unavailable", "cannot save the notification")
@@ -224,6 +237,9 @@ type group struct {
 	Ref   string
 	Name  string
 	Email string // its own address, profile.email
+	// Zone is what the group as a whole reads times in: profile.timezone,
+	// else kigumi.yml's. Never its members' zone.
+	Zone *time.Location
 }
 
 // recipients answers the people to names, groups by their members as the
@@ -269,6 +285,7 @@ func (s *server) recipients(ctx context.Context, to []string, max int) ([]recipi
 				Profile struct {
 					DisplayName string `json:"displayName"`
 					Email       string `json:"email"`
+					Timezone    string `json:"timezone"`
 				} `json:"profile"`
 			} `json:"spec"`
 			Relations []struct {
@@ -287,7 +304,8 @@ func (s *server) recipients(ctx context.Context, to []string, max int) ([]recipi
 		if err != nil {
 			return nil, nil, err
 		}
-		g := group{Ref: ref, Name: cmp.Or(e.Spec.Profile.DisplayName, e.Metadata.Title, name), Email: e.Spec.Profile.Email}
+		g := group{Ref: ref, Name: cmp.Or(e.Spec.Profile.DisplayName, e.Metadata.Title, name), Email: e.Spec.Profile.Email,
+			Zone: timezone.Load(e.Spec.Profile.Timezone, timezone.Org())}
 		groups = append(groups, g)
 		// Service accounts are members too, but get no notifications.
 		for _, rel := range e.Relations {

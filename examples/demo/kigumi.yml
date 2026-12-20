@@ -32,6 +32,10 @@
 # sets enforce).
 apiVersion: kigumi/v1
 
+# Times in text written for everyone, such as status messages; each person
+# reads pages and what is sent to them in their own zone (user menu).
+timezone: Asia/Tokyo
+
 server:
   listen: 127.0.0.1:8080
   baseUrl: http://127.0.0.1:8080 # the URL you open; auth-oidc's callback (registered in dex.yml) is built from it

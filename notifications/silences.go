@@ -359,7 +359,7 @@ func (s *server) tellSilenced(ctx context.Context, prefix string, x *silence) {
 	t := topicSilenceMade
 	t.Plugin = s.name
 	n := sent{note: note{Plugin: s.name, Topic: t.ID, Title: by + " silenced notifications for " + whom,
-		Body: "Until " + x.Ends.Format("2 Jan 2006 15:04 MST") + ": " + strings.Join(what, ", ") + ".\nWhy: " + x.Comment,
+		Body: "Until {ends}: " + strings.Join(what, ", ") + ".\nWhy: " + x.Comment, Timestamps: map[string]time.Time{"ends": x.Ends},
 		Link: prefix + "/silences/", Severity: "info", Key: "silence-" + x.ID, Labels: map[string]string{"silence": x.ID}, At: s.now().UTC()},
 		ID: newID(), Topic: t, Groups: groups}
 	if _, err := s.route(ctx, to, n, cfg); err != nil {

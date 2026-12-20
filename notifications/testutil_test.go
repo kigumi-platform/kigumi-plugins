@@ -57,6 +57,8 @@ type fakeCore struct {
 	groupLookup int
 	groupEmails map[string]string // group ref -> profile.email
 	emails      map[string]string // user ref -> profile.email
+	zones       map[string]string // user or group ref -> profile.timezone
+	chosen      map[string]string // user ref -> the zone they chose (core's preferences)
 	// channels are the notify-channel.v1 providers; channelStatus is what
 	// their deliveries answer (202 when 0), delivered what they got.
 	channels      []fakeChannel
@@ -175,7 +177,7 @@ func newFakeCore(t *testing.T, pub ed25519.PublicKey) *fakeCore {
 				rels = append(rels, map[string]string{"type": "hasMember", "targetRef": m})
 			}
 			json.NewEncoder(w).Encode(map[string]any{"kind": "Group", "metadata": map[string]string{"name": name},
-				"spec": map[string]any{"profile": map[string]string{"email": f.groupEmails["group:"+ns+"/"+name]}}, "relations": rels})
+				"spec": map[string]any{"profile": map[string]string{"email": f.groupEmails["group:"+ns+"/"+name], "timezone": f.zones["group:"+ns+"/"+name]}}, "relations": rels})
 		case strings.HasPrefix(r.URL.Path, "/_kigumi/cap/catalog.v1/entities/user/default/"):
 			ref := "user:default/" + strings.TrimPrefix(r.URL.Path, "/_kigumi/cap/catalog.v1/entities/user/default/")
 			email, ok := f.emails[ref]
@@ -184,7 +186,15 @@ func newFakeCore(t *testing.T, pub ed25519.PublicKey) *fakeCore {
 				w.Write([]byte(`{"error":{"code":"not_found","message":"no such entity"}}`))
 				return
 			}
-			json.NewEncoder(w).Encode(map[string]any{"kind": "User", "spec": map[string]any{"profile": map[string]string{"email": email, "displayName": "Someone"}}})
+			json.NewEncoder(w).Encode(map[string]any{"kind": "User", "spec": map[string]any{"profile": map[string]string{"email": email, "displayName": "Someone", "timezone": f.zones[ref]}}})
+		case r.URL.Path == "/_kigumi/users/preferences":
+			items := []map[string]any{}
+			for _, u := range r.URL.Query()["user"] {
+				if z := f.chosen[u]; z != "" {
+					items = append(items, map[string]any{"user": u, "preferences": map[string]string{"timezone": z}})
+				}
+			}
+			json.NewEncoder(w).Encode(map[string]any{"items": items})
 		case r.URL.Path == providersPath && f.noProviders:
 			w.WriteHeader(http.StatusNotFound)
 			w.Write([]byte(`{"error":{"code":"not_found","message":"no such capability"}}`))

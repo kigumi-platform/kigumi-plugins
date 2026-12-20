@@ -198,6 +198,29 @@ A page made on the server draws the same pager with the Go SDK's [`pager`](../..
 
 A list that comes whole, such as an inbox, is paged in the page the same way, `total` its length. Lists that stay whole are those a pager would not help: the bell's panel (the latest few, then a link to all), a picker's suggestions, a run's logs (they stream) and the event hub's live tail. A test fails on a plugin page that pages its list with words of its own, such as "Load more".
 
+## `time.js`
+
+Pages show times in the person's zone: the one they chose in the user menu (**Time zone**), else the browser's. Format every time with `time.js`, never with a bare `Intl.DateTimeFormat` or `toLocaleString()`, so a page never mixes zones:
+
+```js
+import { format, formatDate, formatter, timeZone } from "/_kigumi/ui/time.js";
+
+format(run.startedAt);                    // "Jan 19, 2027, 9:00 AM GMT+1": date, time and zone
+formatDate(token.expiresAt);              // "Jan 19, 2027"
+const dtf = formatter({ dateStyle: "medium", timeStyle: "short" });
+dtf.format(new Date(run.finishedAt));     // the same options, in the person's zone
+```
+
+- `timeZone` is the zone pages use; `chosen` is the person's choice (`""` for automatic) and `browser` the browser's.
+- `formatter(opts)` is an `Intl.DateTimeFormat` with `timeZone` set, one per set of options. `formatterIn(zone, opts)` formats in another zone, such as a schedule's own; it answers `null` for a zone the browser doesn't know.
+- `zoneName()` is the zone's short name now, such as `JST`, for labels like "Times in Asia/Tokyo (JST)".
+- For a time people type: `toInput(date)` fills an `<input type="datetime-local">` in `timeZone`, and `fromInput(value)` reads one back as the moment it is. Send it as UTC (`toISOString()`), and label the field with the zone.
+- For calendar-day math: `wall(date)` is the clock in the zone as a `Date` whose UTC fields hold it, so adding days never trips on summer time; `unwall(w)` turns it back into a moment.
+- An entity page's extension gets `timeZone` in its `kigumi` context. Use it in a sandboxed frame, which keeps no choice of its own: `formatterIn(kigumi.timeZone, opts)`.
+- The shell reloads the page when the person changes their zone, so formatters made when a module loads stay right.
+
+`TestTimeText` fails on a page that formats a time another way.
+
 ## `highlight.js`
 
 Data a page shows as code, JSON or YAML, is highlighted in the kit's colours, as the docs plugin highlights code in Markdown:
@@ -307,4 +330,4 @@ The icons are [Lucide](https://lucide.dev)'s, under the ISC licence, in `web/LIC
 
 ## Served files
 
-`GET|HEAD /_kigumi/cap/ui.v1/{kit.css,shell.js,picker.js,pager.js,highlight.js,popups.js,badges.js,icons.svg,inter.woff2,jetbrains-mono.woff2}`, plus `logo`, `logo-dark` and `favicon` when configured (with the type found in the file), each with a strong `ETag`; a matching `If-None-Match` gives `304`. The fonts are sent with `Cache-Control: public, max-age=604800`, the rest with `no-cache`. A page whose CSP sets `default-src` needs `font-src 'self'`.
+`GET|HEAD /_kigumi/cap/ui.v1/{kit.css,shell.js,picker.js,pager.js,time.js,highlight.js,popups.js,badges.js,icons.svg,inter.woff2,jetbrains-mono.woff2}`, plus `logo`, `logo-dark` and `favicon` when configured (with the type found in the file), each with a strong `ETag`; a matching `If-None-Match` gives `304`. The fonts are sent with `Cache-Control: public, max-age=604800`, the rest with `no-cache`. A page whose CSP sets `default-src` needs `font-src 'self'`.

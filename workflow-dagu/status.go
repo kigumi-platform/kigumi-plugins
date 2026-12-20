@@ -13,6 +13,8 @@ import (
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/entitymatch"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/logs"
+
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/timezone"
 )
 
 // What the engine observes about each Workflow it runs shows on the
@@ -173,7 +175,7 @@ func (s *server) reportRun(ctx context.Context, r *daguRun) {
 	}
 	c := catalog.Condition{Type: "LastRun", Message: "Run " + r.ID + " " + r.Status}
 	if !r.finished.IsZero() {
-		c.Message += " at " + r.finished.UTC().Format("2006-01-02 15:04 UTC")
+		c.Message += " at " + timezone.Format(r.finished, timezone.Org())
 	}
 	switch r.outcome() {
 	case outcomeSucceeded:
@@ -184,7 +186,7 @@ func (s *server) reportRun(ctx context.Context, r *daguRun) {
 		c.Status, c.Reason = "Unknown", "Skipped"
 		c.Message = "Run " + r.ID + " skipped"
 		if !r.finished.IsZero() {
-			c.Message += " at " + r.finished.UTC().Format("2006-01-02 15:04 UTC")
+			c.Message += " at " + timezone.Format(r.finished, timezone.Org())
 		}
 		c.Message += ": a precondition, such as its gate, said not to run"
 	default:

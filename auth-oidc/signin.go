@@ -47,6 +47,7 @@ type signin struct {
 	User      string    `json:"user"`
 	Name      string    `json:"name,omitempty"`
 	Email     string    `json:"email,omitempty"`
+	Timezone  string    `json:"timezone,omitempty"`  // the zoneinfo claim, when an IANA zone
 	Groups    []string  `json:"groups,omitempty"`    // as handed over: see config.GroupsAs
 	IdPGroups []string  `json:"idpGroups,omitempty"` // as handed over
 	Subject   string    `json:"sub"`                 // the provider's sub, which logout tokens name

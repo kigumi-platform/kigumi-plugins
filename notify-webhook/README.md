@@ -113,7 +113,9 @@ webhook-signature: v1,<base64 HMAC-SHA256>
 | `webhook-timestamp` | When this try was sent, in Unix seconds: refuse old ones (Standard Webhooks suggests five minutes) |
 | `webhook-signature` | With `signingSecret`: `v1,` and the base64 HMAC-SHA256 of `<webhook-id>.<webhook-timestamp>.<body>`, one per secret, space-separated |
 | `Authorization` | With `tokenSecret`: `Bearer <token>` |
-| `data.notification` | As the sender wrote it: plain text, never markup. `body`, `url`, `topicTitle` and `labels` only when there are some |
+| `data.notification` | As the sender wrote it: plain text, never markup. `body`, `url`, `topicTitle`, `labels` and `timestamps` only when there are some |
+| `data.notification.timestamps` | The times the title and body mention, by name, in UTC: for machines. The title and body already have them written in `data.to.timezone` |
+| `data.to.timezone` | The zone the title and body write times in: the group's `spec.profile.timezone`, else kigumi.yml's `timezone`. Only when the notification has `timestamps` |
 
 ### Verifying it
 

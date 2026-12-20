@@ -425,8 +425,8 @@ func TestHistory(t *testing.T) {
 
 	rec := get(s, "/catalog/component/default/svc")
 	for _, want := range []string{
-		`<dt>Created</dt><dd title="2026-03-02 01:00 UTC">2 Mar 2026 by Alice A</dd>`,
-		`<dt>Updated</dt><dd title="2026-11-10 08:00 UTC">3 days ago by Bob</dd>`,
+		`<dt>Created</dt><dd title="Mar 2, 2026, 01:00 UTC">Mar 2, 2026 by Alice A</dd>`,
+		`<dt>Updated</dt><dd title="Nov 10, 2026, 08:00 UTC">3 days ago by Bob</dd>`,
 	} {
 		if !strings.Contains(rec.Body.String(), want) {
 			t.Errorf("page lacks %s", want)
@@ -454,7 +454,7 @@ func TestAgo(t *testing.T) {
 		time.Minute:          "1 minute ago",
 		5 * time.Hour:        "5 hours ago",
 		30 * 24 * time.Hour:  "30 days ago",
-		400 * 24 * time.Hour: "2 Jan 2026",
+		400 * 24 * time.Hour: "Jan 2, 2026",
 	} {
 		if got := ago(d, at); got != want {
 			t.Errorf("%v: %q, want %q", d, got, want)

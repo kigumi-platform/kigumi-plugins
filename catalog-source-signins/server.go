@@ -22,6 +22,7 @@ import (
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/health"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/metrics"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/route"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/timezone"
 )
 
 // defaultPluginName is the plugin's name unless core configures another
@@ -213,7 +214,17 @@ type signin struct {
 	Groups     []string  `json:"groups"`
 	Name       string    `json:"name"`
 	Email      string    `json:"email"`
+	Timezone   string    `json:"timezone"`
 	At         time.Time `json:"at"`
+}
+
+// zone is z when it is an IANA zone, else "": core checks it, but what
+// lands in the catalog must hold even for a plugin run by hand.
+func zone(z string) string {
+	if timezone.Load(z, nil) == nil {
+		return ""
+	}
+	return z
 }
 
 // handleSignin serves signin-observer.v1: it notes who signed in. Only core
@@ -265,7 +276,7 @@ func (s *server) handleSignin(w http.ResponseWriter, r *http.Request) {
 	slices.Sort(groups)
 	sn := seen{
 		IdPSubject: clip(in.IdPSubject), Groups: slices.Compact(groups),
-		Name: clip(in.Name), Email: clip(in.Email), At: in.At.UTC().Truncate(time.Second),
+		Name: clip(in.Name), Email: clip(in.Email), Timezone: zone(in.Timezone), At: in.At.UTC().Truncate(time.Second),
 	}
 	changed, err := s.store.note(user, in.Provider, sn)
 	if err != nil {
@@ -360,6 +371,9 @@ func buildDocuments(users map[string]map[string]seen, cfg *config) []document {
 		}
 		if latest.Email != "" {
 			profile["email"] = latest.Email
+		}
+		if latest.Timezone != "" {
+			profile["timezone"] = latest.Timezone
 		}
 		if len(profile) > 0 {
 			spec["profile"] = profile

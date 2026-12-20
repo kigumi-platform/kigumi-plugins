@@ -34,6 +34,7 @@
     <p class="k-muted k-meta">A plugin whose health check returns anything but 200 is unhealthy: core stops sending it traffic until it's ready, without restarting it. A plugin that doesn't respond to three checks in a row is restarted, counted as unresponsive. The circuit breaker opens after five failed calls in a row; core then fails calls to the plugin right away until a trial call succeeds.</p>
   </div>
   <script type="module">
+    import { formatter } from "/_kigumi/ui/time.js";
     await customElements.whenDefined("kigumi-shell");
     const shell = document.querySelector("kigumi-shell");
     const $ = (id) => document.getElementById(id);
@@ -49,7 +50,7 @@
     }
     const muted = (text) => el("span", { class: "k-muted" }, text);
 
-    const dtf = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "medium" });
+    const dtf = formatter({ dateStyle: "medium", timeStyle: "medium" });
     const rtf = new Intl.RelativeTimeFormat(undefined, { numeric: "auto" });
     function ago(iso) {
       const d = new Date(iso);

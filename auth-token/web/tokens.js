@@ -2,6 +2,7 @@
 // data-accounts the tokens of a service account the user's group owns, or
 // with data-all every user's, for those who may manage tokens.
 import { pager } from "/_kigumi/ui/pager.js";
+import { formatter } from "/_kigumi/ui/time.js";
 
 await customElements.whenDefined("kigumi-shell");
 const shell = document.querySelector("kigumi-shell");
@@ -25,8 +26,8 @@ function el(tag, attrs = {}, ...kids) {
 }
 
 const rtf = new Intl.RelativeTimeFormat(undefined, { numeric: "auto" });
-const dtf = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
-const df = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
+const dtf = formatter({ dateStyle: "medium", timeStyle: "short" });
+const df = formatter({ dateStyle: "medium" });
 
 function relative(d) {
   const s = (d.getTime() - Date.now()) / 1000;
