@@ -216,26 +216,39 @@ func (l *deliveryLog) expire(cut time.Time) error {
 }
 
 // page answers the deliveries match selects, newest first, from after
-// (an id; "" for the start), at most limit, and the id to go on from.
-func (l *deliveryLog) page(match func(*delivery) bool, after string, limit int) ([]delivery, string) {
+// (an id; "" for the start) and past the first skip of them, at most limit;
+// the id to go on from; and how many match in all.
+func (l *deliveryLog) page(match func(*delivery) bool, after string, skip, limit int) ([]delivery, string, int) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	var out []delivery
+	next, total := "", 0
 	started := after == ""
 	for _, d := range l.list {
+		m := match(d)
+		if m {
+			total++
+		}
 		if !started {
-			started = d.ID == after
+			started = d.ID == after // which need not match: filters may have changed
 			continue
 		}
-		if !match(d) {
+		if !m {
+			continue
+		}
+		if skip > 0 {
+			skip--
 			continue
 		}
 		if len(out) == limit {
-			return out, out[len(out)-1].ID
+			if next == "" {
+				next = out[len(out)-1].ID
+			}
+			continue
 		}
 		out = append(out, *d)
 	}
-	return out, ""
+	return out, next, total
 }
 
 // backoff is how long to wait before try attempts+1: doubling from

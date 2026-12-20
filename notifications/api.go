@@ -483,15 +483,28 @@ func (s *server) listDeliveries(w http.ResponseWriter, r *http.Request, v viewer
 		}
 		limit = n
 	}
+	skip := 0
+	if o := q.Get("offset"); o != "" {
+		n, err := strconv.Atoi(o)
+		if err != nil || n < 0 {
+			writeError(w, http.StatusBadRequest, "bad_request", "offset is a number from 0")
+			return
+		}
+		if q.Get("after") != "" {
+			writeError(w, http.StatusBadRequest, "bad_request", "give after or offset, not both")
+			return
+		}
+		skip = n
+	}
 	status, ch, to, note := q.Get("status"), q.Get("channel"), q.Get("to"), q.Get("notification")
-	items, next := s.deliveries.page(func(d *delivery) bool {
+	items, next, total := s.deliveries.page(func(d *delivery) bool {
 		return (all || v.own(d)) && (status == "" || d.Status == status) && (ch == "" || d.Channel == ch) && (to == "" || d.To.Ref == to) && (note == "" || d.Payload.ID == note)
-	}, q.Get("after"), limit)
+	}, q.Get("after"), skip, limit)
 	out := make([]deliveryItem, len(items))
 	for i, d := range items {
 		out[i] = v.item(d)
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"items": out, "next": next})
+	writeJSON(w, http.StatusOK, map[string]any{"items": out, "next": next, "total": total})
 }
 
 // previewDelivery answers the message a delivery's channel sends for it.

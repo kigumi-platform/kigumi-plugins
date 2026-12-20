@@ -179,9 +179,11 @@ async function show(page) {
 - With `more: true` pages past `pages` are not known yet, so "…" follows the last and › stays enabled: for a capped total, or an API that only answers a cursor to the next page.
 - With `on.size`, a select offers the rows per page (`SIZES`: 25, 50, 100, 200).
 - `Cursors` keeps the pages seen of a cursor API: `cursor(p)` to ask for page `p`, `shown(p, count, next)` with the answer, then `start()`, `page`, `pages` and `more` for the pager.
+- `new Cursors(key)` also keeps them in the browser's history entry, so a reload or Back shows the same page: a cursor cannot be skipped to, and the address would not hold them. Make the key of the list and its filters, such as `"runs?" + query`, so changed filters start at page 1. Show `seen.page` first.
+- Keep the page and its size in the address for an offset API (`?page=3&limit=100`), so a link or a reload shows the same page.
 
 ```js
-const seen = new Cursors();
+const seen = new Cursors(`runs?${filters}`);
 async function show(page) {
   const answer = await get(`/runs?limit=${size}&cursor=${seen.cursor(page)}`);
   seen.shown(page, answer.items.length, answer.nextCursor);
@@ -191,6 +193,10 @@ async function show(page) {
   }));
 }
 ```
+
+A page made on the server draws the same pager with the Go SDK's [`pager`](../../sdk/README.md#pager) package: pages are links (`.k-pager-link`, a `span` with `aria-disabled="true"` for a ‹ or › that leads nowhere), so a page can be bookmarked and read without JavaScript.
+
+A list that comes whole, such as an inbox, is paged in the page the same way, `total` its length. Lists that stay whole are those a pager would not help: the bell's panel (the latest few, then a link to all), a picker's suggestions, a run's logs (they stream) and the event hub's live tail. A test fails on a plugin page that pages its list with words of its own, such as "Load more".
 
 ## `highlight.js`
 

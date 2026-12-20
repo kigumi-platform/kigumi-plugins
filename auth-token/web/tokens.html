@@ -57,7 +57,6 @@
   #perm-count:empty { display: none; }
   #lookup input { flex: 1 1 24rem; }
   #filter input[name=q] { flex: 0 1 14rem; }
-  .more { justify-content: center; margin-top: 1rem; }
   .who .k-badge { width: fit-content; }
   #ended-box { margin-top: 1.5rem; }
   #ended-box summary { cursor: pointer; font-weight: 600; }
@@ -104,6 +103,7 @@
         <option value="ended">Ended</option>
         <option value="all">Any status</option>
       </select>
+      <input type="hidden" name="limit" disabled>
       <button type="submit" class="secondary">Filter</button>
       <button type="button" class="danger" id="revoke-user" hidden></button>
     </form>
@@ -175,7 +175,7 @@
       <thead><tr>{{if .All}}<th>Owner</th>{{end}}<th>Name</th><th>Token</th><th>Created</th><th>Expires</th><th>Last used</th><th class="k-actions" aria-label="Actions"></th></tr></thead>
       <tbody></tbody>
     </table>
-    {{if .All}}<div class="k-toolbar more"><button type="button" class="secondary" id="more" hidden>Load more</button></div>{{else}}
+    {{if .All}}<div id="pager"></div>{{else}}
     <details id="ended-box" hidden>
       <summary>Ended (<span id="ended-count">0</span>)</summary>
       <p class="k-muted">Tokens that no longer work: revoked, reported leaked, expired, unused for too long, signed out, or replaced by signing the same tool in again. They are listed for a while, then deleted.</p>

@@ -19,6 +19,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/pager"
 	catalogspec "kigumi.sadman.xyz/kigumi/spec/catalog"
 )
 
@@ -122,7 +123,7 @@ type view struct {
 	Carry     []param        // what links and forms carry to keep the list's filters (see carriedFilters)
 	ClearHref string         // the list without filters, keeping the search
 	Entities  []*Entity
-	Pager     pager
+	Pager     pager.Pager
 	Entity    *Entity
 	SpecYAML  string
 	// SpecFills mark the fields of the Spec card defaults filled in.
@@ -757,9 +758,16 @@ func (s *server) listPage(w http.ResponseWriter, r *http.Request, x *index, v *v
 	v.Filters = listFilters(x, rs, rs.filter(x.entities), found, v.starred, f, defaulted)
 	v.Active = activeFilters(f)
 	v.Carry = carriedFilters(f, defaults)
+	// The rows a page holds, when chosen, stay as the filters change or
+	// are cleared.
+	var rowsChosen []param
+	if _, size := pager.Parse(r.URL.Query(), pageSize); size != pageSize {
+		rowsChosen = []param{{Name: pager.SizeParam, Value: strconv.Itoa(size)}}
+		v.Carry = append(v.Carry, rowsChosen...)
+	}
 	// Clear filters shows All, so the defaults are cleared too.
 	clear := url.Values{}
-	for _, p := range carriedFilters(nil, defaults) {
+	for _, p := range append(carriedFilters(nil, defaults), rowsChosen...) {
 		clear.Set(p.Name, p.Value)
 	}
 	if v.Q != "" {
@@ -782,7 +790,7 @@ func (s *server) listPage(w http.ResponseWriter, r *http.Request, x *index, v *v
 		matches = slices.DeleteFunc(matches, func(e *Entity) bool { return !v.starred[e.key()] })
 	}
 	v.reads, v.x = rs, x
-	v.paginate(matches, r.URL.Query().Get("page"))
+	v.paginate(matches, r.URL.Query())
 	render(w, http.StatusOK, "list", v)
 }
 
@@ -860,50 +868,29 @@ func ownerName(x *index, rs *readSet, e *Entity) string {
 // Limited reports whether e is shown only as found, not read; for templates.
 func (v *view) Limited(e *Entity) bool { return v.reads.limited(e) }
 
-// pageSize is the number of entities on one page of the list.
+// pageSize is the number of entities on one page of the list, unless the
+// Rows choice says otherwise.
 const pageSize = 50
 
-// pager is the position of the list page shown, with links to its neighbours
-// that keep the filters and search.
-type pager struct {
-	Total, From, To    int
-	PrevHref, NextHref string
-}
-
-// paginate keeps the matches on the page asked for (1-based). A page that is
-// not a number or is out of range shows the nearest page instead.
-func (v *view) paginate(matches []*Entity, page string) {
-	pages := max(1, (len(matches)+pageSize-1)/pageSize)
-	n, err := strconv.Atoi(page)
-	if err != nil || n < 1 {
-		n = 1
-	}
-	n = min(n, pages)
-	from, to := (n-1)*pageSize, min(n*pageSize, len(matches))
-	v.Entities = append([]*Entity{}, matches[from:to]...)
-	v.Pager = pager{Total: len(matches), From: from + 1, To: to}
-	href := func(p int) string {
-		q := url.Values{}
-		for _, p := range v.Carry {
+// paginate keeps the matches on the page and of the size query asks for. A
+// page that is not a number or is out of range shows the nearest page
+// instead. Its links keep the filters and search.
+func (v *view) paginate(matches []*Entity, query url.Values) {
+	page, size := pager.Parse(query, pageSize)
+	q := url.Values{}
+	for _, p := range v.Carry {
+		if p.Name != pager.SizeParam {
 			q.Set(p.Name, p.Value)
 		}
-		if v.Q != "" {
-			q.Set("q", v.Q)
-		}
-		if p > 1 {
-			q.Set("page", strconv.Itoa(p))
-		}
-		if len(q) == 0 {
-			return v.Prefix + "/"
-		}
-		return v.Prefix + "/?" + q.Encode()
 	}
-	if n > 1 {
-		v.Pager.PrevHref = href(n - 1)
+	if v.Q != "" {
+		q.Set("q", v.Q)
 	}
-	if n < pages {
-		v.Pager.NextHref = href(n + 1)
-	}
+	v.Pager = pager.Pager{Size: size, DefaultSize: pageSize, Total: len(matches), Query: q, Path: v.Prefix + "/", Label: "Pages of entities"}
+	page = min(page, v.Pager.Pages())
+	from, to := (page-1)*size, min(page*size, len(matches))
+	v.Entities = append([]*Entity{}, matches[from:to]...)
+	v.Pager.Page, v.Pager.Count = page, len(v.Entities)
 }
 
 // render executes into a buffer first so a template error never sends half a page.

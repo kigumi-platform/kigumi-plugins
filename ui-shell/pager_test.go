@@ -1,9 +1,11 @@
 package main
 
 import (
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -66,11 +68,92 @@ assert.ok(c.more);
 c.reset();
 assert.equal(c.page, 1);
 assert.equal(c.pages, 1);
+
+// With a key, the pages seen live in the history entry: a new Cursors of
+// the same key (after a reload) is on the same page with the same
+// cursors; another key, or a state that is not whole, starts afresh.
+globalThis.history = { state: { other: 1 }, replaceState(s) { this.state = s; } };
+const k = new Cursors("runs?status=failed");
+k.shown(1, 25, "x");
+k.shown(2, 25, "y");
+assert.equal(history.state.other, 1);
+const again = new Cursors("runs?status=failed");
+assert.equal(again.page, 2);
+assert.equal(again.cursor(), "x");
+assert.equal(again.cursor(3), "y");
+assert.equal(again.start(3), 50);
+assert.equal(again.pages, 3);
+assert.ok(again.more);
+assert.equal(new Cursors("runs?").page, 1);
+assert.equal(new Cursors().page, 1);
+for (const bad of [
+  { pages: [], page: 1 },
+  { pages: [{ cursor: "z", start: 0 }], page: 1 },
+  { pages: [{ cursor: "", start: 0 }], page: 2 },
+  { pages: [{ cursor: "", start: -1 }], page: 1 },
+  { pages: [{ cursor: "" , start: 0 }, { cursor: 3, start: 1 }], page: 1 },
+]) {
+  history.state["kigumi.pager:bad"] = bad;
+  const b = new Cursors("bad");
+  assert.equal(b.page, 1);
+  assert.equal(b.pages, 1);
+}
+// A browser that will not keep the state still pages.
+globalThis.history = { state: null, replaceState() { throw new Error("too big"); } };
+const f = new Cursors("x");
+f.shown(1, 10, "n");
+assert.equal(f.pages, 2);
 `
 	if err := os.WriteFile(filepath.Join(dir, "test.mjs"), []byte(script), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if out, err := exec.Command(n, filepath.Join(dir, "test.mjs")).CombinedOutput(); err != nil {
 		t.Fatalf("%v\n%s", err, out)
+	}
+}
+
+// Every list too long for one page uses the kit's pager: pager.js, or the
+// Go SDK's pager on a page made on the server. No plugin page draws a pager
+// of its own, nor a "Load more" in its place.
+func TestOnePager(t *testing.T) {
+	// What a list's own paging says; picker.js's Load more is a picker's
+	// suggestions, a combobox's list, not a page's.
+	words := []string{"Load more", "Show more", "Show older", "Older ones", "← Previous", "Next →", `class="pager`, ".pager-links"}
+	allowed := map[string]string{"ui-shell/web/picker.js": "Load more"}
+	seen := 0
+	err := filepath.WalkDir("..", func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel := filepath.ToSlash(strings.TrimPrefix(p, "../"))
+		if d.IsDir() {
+			switch d.Name() {
+			case ".git", ".worktrees", "node_modules", "vendor", "scalar", "data", "bin":
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		dir := filepath.Base(filepath.Dir(p))
+		ext := filepath.Ext(p)
+		if (dir != "web" && dir != "templates" && dir != "assets") || (ext != ".js" && ext != ".html" && ext != ".css") {
+			return nil
+		}
+		seen++
+		b, err := os.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		for _, w := range words {
+			if strings.Contains(string(b), w) && allowed[rel] != w {
+				t.Errorf("%s has %q: page its list with the kit's pager (pager.js, or sdk/go/pager)", rel, w)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if seen < 40 {
+		t.Errorf("only %d page files read", seen)
 	}
 }

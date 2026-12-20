@@ -26,6 +26,7 @@ type listPage struct {
 	origin originFilter
 	q      string // lower-case text the name contains, or the token starts with
 	after  *cursor
+	offset int // the tokens to skip, to show a page by its number
 	now    time.Time
 	idle   time.Duration // maxIdleDays, for whether a token ended unused
 }
@@ -37,8 +38,8 @@ type cursor struct {
 	ID      string    `json:"i"`
 }
 
-// readPage reads limit, cursor, status, kind and q, or writes why it
-// cannot.
+// readPage reads limit, cursor or offset, status, kind and q, or writes
+// why it cannot.
 func readPage(w http.ResponseWriter, q url.Values, now time.Time, idle time.Duration) (listPage, bool) {
 	bad := func(msg string) (listPage, bool) {
 		writeError(w, http.StatusBadRequest, "bad_request", msg)
@@ -73,6 +74,16 @@ func readPage(w http.ResponseWriter, q url.Values, now time.Time, idle time.Dura
 		}
 		p.after = &c
 	}
+	if v := q.Get("offset"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 0 {
+			return bad("offset is a number from 0")
+		}
+		if p.after != nil {
+			return bad("give cursor or offset, not both")
+		}
+		p.offset = n
+	}
 	return p, true
 }
 
@@ -106,6 +117,7 @@ func (p listPage) cut(recs []record) ([]record, string) {
 		}
 		recs = recs[start:]
 	}
+	recs = recs[min(p.offset, len(recs)):]
 	if len(recs) <= p.limit {
 		return recs, ""
 	}

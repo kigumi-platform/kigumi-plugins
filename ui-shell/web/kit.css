@@ -642,9 +642,43 @@ td.k-actions :is(button, select, .k-menu) + :is(button, select, .k-menu) {
   font-variant-numeric: tabular-nums;
 }
 
+/* Pages as links, from a page made on the server (sdk/go/pager): drawn as
+   the buttons are; a span for a ‹ or › that leads nowhere. */
+.k-pager-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  min-width: 2.1rem;
+  padding: 0.3rem 0.6rem;
+  font-size: 0.8rem;
+  font-weight: 500;
+  line-height: 1.3;
+  font-variant-numeric: tabular-nums;
+  color: var(--k-secondary-fg, var(--k-fg));
+  text-decoration: none;
+  background: var(--k-secondary, var(--k-surface));
+  border: 1px solid var(--k-secondary, var(--k-line));
+  border-radius: var(--k-radius);
+  box-shadow: var(--k-shadow);
+}
+
+a.k-pager-link:hover {
+  background: color-mix(in oklab, var(--k-secondary, var(--k-soft)) 88%, var(--k-secondary-fg, var(--k-soft)));
+}
+
+span.k-pager-link[aria-disabled="true"] {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.k-pager form {
+  display: contents;
+}
+
 /* The current page reads as chosen, without colour alone: filled, bold and
    not a button one can press again. */
-.k-pager-pages > button[aria-current="page"] {
+.k-pager-pages > :is(button, a)[aria-current="page"] {
   color: var(--k-primary-fg);
   background: var(--k-primary);
   border-color: var(--k-primary);

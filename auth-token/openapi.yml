@@ -34,7 +34,8 @@ paths:
       description: >
         The caller's tokens, newest first, and the limits on new ones. Lists
         of other users' tokens (`all`, `user`) need the plugin's `.tokens.manage`
-        permission, come in pages (`limit`, `cursor`, `next`) and take
+        permission, come in pages (`limit`, then `offset` and `total` to go
+        to a page by its number, or `cursor` and `next`) and take
         filters (`status`, `kind`, `q`). Listing one's own tokens also brings the name, email and
         groups they act as up to date.
       parameters:
@@ -94,6 +95,11 @@ paths:
           required: false
           description: With all or user, the next page, from an earlier answer's next.
           schema: { type: string }
+        - name: offset
+          in: query
+          required: false
+          description: With all or user, how many of the tokens that match to skip, to show a page by its number, such as 100 for page 3 of 50. Not with cursor.
+          schema: { type: integer, minimum: 0, default: 0 }
       responses:
         "200":
           description: The tokens.
@@ -107,6 +113,7 @@ paths:
                     type: array
                     items: { $ref: "#/components/schemas/Token" }
                   next: { type: string, description: "With all or user: the cursor of the next page; absent on the last. The caller's own list is not paged." }
+                  total: { type: integer, description: "With all or user: how many tokens match the filters, on every page." }
                   manage: { type: boolean, description: The caller may see and revoke every user's tokens. }
                   create: { type: boolean, description: "The caller may make tokens (the plugin's `.tokens.create` permission; everyone may without a permission plugin)." }
                   limits:

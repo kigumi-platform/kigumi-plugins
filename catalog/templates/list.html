@@ -10,6 +10,7 @@
 <summary>Filters{{with .Active}} ({{len .}}){{end}}</summary>
 <form method="get" action="{{.Prefix}}/" data-k-autosubmit>
 {{if .Q}}<input type="hidden" name="q" value="{{.Q}}">{{end}}
+{{range .Carry}}{{if eq .Name "limit"}}<input type="hidden" name="limit" value="{{.Value}}">{{end}}{{end}}
 {{range .Filters}}<label>{{.Label}}
 <select name="{{.Name}}">
 <option value="">All</option>
@@ -41,13 +42,7 @@
 {{end}}
 </tbody>
 </table>
-{{with .Pager}}<nav class="k-toolbar pager" aria-label="Pages">
-<span class="k-muted">{{.From}}–{{.To}} of {{.Total}}</span>
-{{if or .PrevHref .NextHref}}<span class="pager-links">
-{{if .PrevHref}}<a href="{{.PrevHref}}" rel="prev">← Previous</a>{{else}}<span class="k-muted">← Previous</span>{{end}}
-{{if .NextHref}}<a href="{{.NextHref}}" rel="next">Next →</a>{{else}}<span class="k-muted">Next →</span>{{end}}
-</span>{{end}}
-</nav>{{end}}
+{{.Pager.HTML}}
 {{else}}
 <p class="k-muted">No entities found.</p>
 {{end}}

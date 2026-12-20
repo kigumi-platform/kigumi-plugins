@@ -6,6 +6,7 @@
 // says which it is of, and what may be done to it.
 
 import { RUN } from "./run.js";
+import { Cursors, pager } from "/_kigumi/ui/pager.js";
 
 const CARD = "workflows-runs-card";
 const TAB = "workflows-runs-tab";
@@ -200,13 +201,6 @@ function table() {
 // key tells a run from another: ids are the engine's, so only with it.
 const key = (r) => `${r.engine}/${r.id}`;
 
-// time is when a run is placed by, as the plugin does: when it started, else
-// when it was queued; -Infinity with neither.
-function time(r) {
-  const t = Date.parse(r.startedAt ?? r.queuedAt ?? "");
-  return Number.isNaN(t) ? -Infinity : t;
-}
-
 // down is the note of the engines that did not answer, so the runs shown may
 // lack theirs; null when all did.
 function down(unavailable) {
@@ -236,6 +230,8 @@ class Runs extends HTMLElement {
   #soon = 0;
   #clocks = [];
   #clock = 0;
+  #seen = null; // the pages seen, when paging
+  #pager = null; // where the pager goes
 
   // limit is how many runs a page holds; more says whether to page.
   get limit() {
@@ -335,7 +331,22 @@ class Runs extends HTMLElement {
   }
 
   async #render() {
-    const first = await this.#page();
+    let first;
+    if (this.more) {
+      // The page shown before a reload or Back, else the first; a cursor
+      // the engines no longer take starts again at the first.
+      this.#seen = new Cursors(`workflows.runs:${this.kigumi.entityRef}`);
+      try {
+        first = await this.#page(this.#seen.cursor());
+      } catch (err) {
+        if (this.#seen.page === 1) throw err;
+        this.#seen.reset();
+        first = await this.#page();
+      }
+      this.#seen.shown(this.#seen.page, first.items.length, first.nextCursor);
+    } else {
+      first = await this.#page();
+    }
     this.#refresh = first.refresh ?? null;
     this.#runs = first.items;
     this.#note = el("div");
@@ -345,7 +356,8 @@ class Runs extends HTMLElement {
     this.#none = el("p", "No runs yet.", { class: "k-muted" });
     const parts = [this.#note, this.#none, t];
     if (this.more) {
-      if (first.nextCursor) parts.push(this.#loadMore(first.nextCursor));
+      this.#pager = el("div");
+      parts.push(this.#pager);
     } else {
       const all = el("p");
       const link = el("a", "All runs", { href: "#" });
@@ -385,6 +397,34 @@ class Runs extends HTMLElement {
     const open = this.kigumi.dialog?.open ? (r) => this.#open(r) : null;
     this.#tbody.replaceChildren(...this.#runs.map((r) => row(r, this.#clocks, actions, open)));
     this.#startClock();
+    this.#drawPager();
+  }
+
+  // drawPager shows where the page is among those seen: an engine answers
+  // a cursor to the next page, not a count, so the pages run on with "…".
+  #drawPager() {
+    const s = this.#seen;
+    if (!this.#pager || !s) return;
+    this.#pager.replaceChildren(s.pages === 1 && !s.more && s.page === 1 ? "" : pager({
+      page: s.page, pages: s.pages, more: s.more, hasNext: s.page < s.pages,
+      start: s.start(), count: this.#runs.length, label: "Pages of runs",
+      on: { page: (p) => this.#go(p) },
+    }));
+  }
+
+  // go shows page p, one seen or the one after them.
+  async #go(p) {
+    try {
+      const page = await this.#page(this.#seen.cursor(p));
+      this.#seen.shown(p, page.items.length, page.nextCursor);
+      this.#runs = page.items;
+      this.#note.replaceChildren(...[down(page.unavailable)].filter(Boolean));
+      this.#draw();
+      this.#schedule();
+      this.scrollIntoView({ block: "start" });
+    } catch (err) {
+      this.kigumi.notify?.(`Cannot show that page of runs: ${err.message}`, { tone: "danger" });
+    }
   }
 
   // startClock keeps the times shown current, in the page alone: it never
@@ -415,43 +455,17 @@ class Runs extends HTMLElement {
       return;
     }
     try {
-      const page = await this.#page();
+      // The page shown, asked again.
+      const page = await this.#page(this.#seen?.cursor());
       this.#refresh = page.refresh ?? this.#refresh;
       this.#note.replaceChildren(...[down(page.unavailable)].filter(Boolean));
-      // The newest page replaces the runs it covers; older ones loaded
-      // with Load more stay below it.
-      const keys = new Set(page.items.map(key));
-      const oldest = page.items.length ? time(page.items.at(-1)) : Infinity;
-      const older = this.more ? this.#runs.filter((r) => !keys.has(key(r)) && time(r) < oldest) : [];
-      this.#runs = [...page.items, ...older];
+      this.#seen?.shown(this.#seen.page, page.items.length, page.nextCursor);
+      this.#runs = page.items;
       this.#draw();
     } catch (err) {
       console.warn(`${this.localName}: refresh failed:`, err);
     }
     this.#schedule();
-  }
-
-  #loadMore(next) {
-    const p = el("p");
-    const button = el("button", "Load more", { type: "button", class: "secondary" });
-    button.addEventListener("click", async () => {
-      button.disabled = true;
-      try {
-        const page = await this.#page(next);
-        const seen = new Set(this.#runs.map(key));
-        this.#runs.push(...page.items.filter((r) => !seen.has(key(r))));
-        this.#note.replaceChildren(...[down(page.unavailable)].filter(Boolean));
-        this.#draw();
-        next = page.nextCursor;
-        if (!next) p.remove();
-      } catch (err) {
-        this.kigumi.notify?.(`Cannot load more runs: ${err.message}`, { tone: "danger" });
-      } finally {
-        button.disabled = false;
-      }
-    });
-    p.append(button);
-    return p;
   }
 }
 

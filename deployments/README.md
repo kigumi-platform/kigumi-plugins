@@ -4,7 +4,7 @@ A **Deployments** tab on catalog pages in [kigumi](https://kigumi.sadman.xyz/kig
 
 ## Features
 
-- **On an instance** (a component or resource in one environment): for each deploy tool, what is live now, its health when the tool watches it, such as Argo CD's, and its deployments, newest first, each with its version, status, who and when, linked to its run on the Runs tab and to the tool. Older ones page in per tool.
+- **On an instance** (a component or resource in one environment): for each deploy tool, what is live now, its health when the tool watches it, such as Argo CD's, and its deployments, newest first, each with its version, status, who and when, linked to its run on the Runs tab and to the tool. They come page by page, each tool its own pager.
 - **On a component or resource with instances:** a grid of where it runs, one row per instance by its Environment's tier, production first, with the version live there, its health and the latest deployment, so prod behind staging, or a failing environment, shows at a glance. Each row opens the instance's own tab.
 - **As a whole:** a tool may deploy a component itself too, such as an Argo CD app of apps over its instances' apps; what it says of the component shows below the grid. Each tool ties the component and each instance to its own apps in its configuration, such as an annotation on each; kigumi infers nothing from the tool, as the catalog's `instanceOf` already says what belongs to what.
 - **On one in a single environment** (its own `environment`, no instances): its own deployments, as on an instance.

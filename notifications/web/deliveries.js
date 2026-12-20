@@ -1,11 +1,18 @@
 // The delivery record: each delivery, how it went, and trying a failed one
 // again. The viewer's own and their groups', or under /admin/ everyone's.
 import { $, ADMIN, PREFIX, api, catalogHref, el, refName, shell, tabs, time } from "./common.js";
+import { pager, SIZES } from "/_kigumi/ui/pager.js";
 
 const RELATION = { self: "you", group: "your team" };
 const STATUS = { pending: ["Pending", "k-tone-info"], sent: ["Sent", "k-tone-ok"], failed: ["Failed", "k-tone-danger"], silenced: ["Silenced", ""] };
 
-let next = "";
+// The page, its size and the filters live in the address, so a link or a
+// reload shows the same deliveries.
+const SIZE = 50;
+const FILTERS = ["scope", "status", "channel"];
+const PARAMS = new URLSearchParams(location.search);
+let page = Math.max(1, Number.parseInt(PARAMS.get("page"), 10) || 1);
+let size = SIZES.includes(Number(PARAMS.get("limit"))) ? Number(PARAMS.get("limit")) : SIZE;
 
 // to is who a delivery went to; on everyone's page, marked when it is the
 // viewer's or their team's.
@@ -126,17 +133,44 @@ async function again(d) {
   }
 }
 
-async function load(more = false) {
+function filters() {
   const f = $("filter");
-  const q = new URLSearchParams(Object.entries({ scope: ADMIN ? f.scope.value : "", status: f.status.value, channel: f.channel.value, after: more ? next : "" }).filter(([, v]) => v));
+  return Object.entries({ scope: ADMIN ? f.scope.value : "", status: f.status.value, channel: f.channel.value }).filter(([, v]) => v);
+}
+
+function remember() {
+  const url = new URL(location.href);
+  for (const k of [...FILTERS, "page", "limit"]) url.searchParams.delete(k);
+  for (const [k, v] of filters()) url.searchParams.set(k, v);
+  if (page > 1) url.searchParams.set("page", String(page));
+  if (size !== SIZE) url.searchParams.set("limit", String(size));
+  history.replaceState(history.state, "", url);
+}
+
+// load shows page p of the deliveries the filters keep.
+async function load(p = page) {
+  const q = new URLSearchParams([...filters(), ["limit", String(size)]]);
+  if (p > 1) q.set("offset", String((p - 1) * size));
   try {
-    const page = await api(`/deliveries?${q}`);
-    next = page.next;
-    const rows = page.items.flatMap(row);
-    if (more) $("list").append(...rows);
-    else $("list").replaceChildren(...rows);
-    $("empty").hidden = page.items.length > 0 || $("list").children.length > 0;
-    $("more-row").hidden = !next;
+    const answer = await api(`/deliveries?${q}`);
+    const total = typeof answer.total === "number" ? answer.total : answer.items.length;
+    // A page past the end, such as from an old link: the last there is.
+    if (p > 1 && answer.items.length === 0 && total > 0) return load(Math.ceil(total / size));
+    page = p;
+    remember();
+    $("list").replaceChildren(...answer.items.flatMap(row));
+    $("empty").hidden = answer.items.length > 0;
+    $("pager").replaceChildren(answer.items.length === 0 ? "" : pager({
+      page, pages: Math.max(1, Math.ceil(total / size)), start: (page - 1) * size, count: answer.items.length, total, size,
+      label: "Pages of deliveries",
+      on: {
+        page: (n) => load(n).then(() => $("filter").scrollIntoView({ block: "start" })),
+        size: (n) => {
+          size = n;
+          load(1);
+        },
+      },
+    }));
   } catch (err) {
     shell.notify(err.status === 403 ? "Only administrators see everyone's deliveries." : `Deliveries are unavailable (${err.message}).`, "error");
   }
@@ -151,13 +185,18 @@ async function channels() {
   }
 }
 
-$("filter").addEventListener("change", () => load());
+$("filter").addEventListener("change", () => load(1));
 $("filter").addEventListener("submit", (e) => e.preventDefault());
-$("more").addEventListener("click", () => load(true));
 if (ADMIN) {
   $("lede").textContent = "Every delivery to a channel other than the inbox, and each inbox copy a silence held back, newest first. Yours and your teams' are marked.";
   $("filter").scope.hidden = false;
 }
 tabs(ADMIN ? "admin/deliveries/" : "deliveries/");
-channels();
+// The filters from the address, once the channels are there to choose.
+await channels();
+for (const k of FILTERS) {
+  const select = $("filter")[k];
+  const v = PARAMS.get(k);
+  if (v && [...select.options].some((o) => o.value === v)) select.value = v;
+}
 load();

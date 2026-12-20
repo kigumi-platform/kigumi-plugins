@@ -603,7 +603,31 @@ func TestListPages(t *testing.T) {
 	if items, _, _ := get("&status=active&q=deploy"); len(items) != 4 {
 		t.Errorf("active: %d", len(items))
 	}
-	for _, q := range []string{"&limit=0", "&limit=201", "&status=old", "&cursor=bad!", "&cursor=e30", "&q=" + strings.Repeat("x", 65)} {
+	_, first, _ := get("&limit=1")
+	// By number: offset skips that many of those that match, and total
+	// counts them all.
+	total := func(query string) (names []string, n int) {
+		rec := g.do("GET", "/api/tokens/tokens?all=true"+query, "", &alice, nil)
+		var out struct {
+			Items []item `json:"items"`
+			Total *int   `json:"total"`
+		}
+		json.Unmarshal(rec.Body.Bytes(), &out)
+		for _, it := range out.Items {
+			names = append(names, it.Name)
+		}
+		if out.Total == nil {
+			t.Fatalf("%s: no total", query)
+		}
+		return names, *out.Total
+	}
+	if names, n := total("&q=deploy&limit=2&offset=2"); n != 5 || !slices.Equal(names, []string{"deploy 2", "deploy 1"}) {
+		t.Errorf("offset 2: %v of %d", names, n)
+	}
+	if names, n := total("&q=deploy&limit=2&offset=99"); n != 5 || len(names) != 0 {
+		t.Errorf("offset past the end: %v of %d", names, n)
+	}
+	for _, q := range []string{"&limit=0", "&limit=201", "&status=old", "&cursor=bad!", "&cursor=e30", "&q=" + strings.Repeat("x", 65), "&offset=-1", "&offset=x", "&offset=1&cursor=" + first} {
 		if _, _, code := get(q); code != http.StatusBadRequest {
 			t.Errorf("%s: %d", q, code)
 		}

@@ -996,3 +996,53 @@ func TestDeliveryTrace(t *testing.T) {
 		t.Errorf("old delivery: delivered %d times", len(got))
 	}
 }
+
+// Deliveries come in pages by number (offset, with how many match in all)
+// or after one given, which need not match the filters still.
+func TestDeliveryPages(t *testing.T) {
+	l, err := openDeliveries(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ds []*delivery
+	for i := range 7 {
+		st := statusSent
+		if i%2 == 1 {
+			st = statusFailed
+		}
+		ds = append(ds, &delivery{ID: fmt.Sprintf("d%d", i), Channel: "email", Status: st})
+	}
+	if err := l.add(ds, 100); err != nil {
+		t.Fatal(err)
+	}
+	ids := func(ds []delivery) (out []string) {
+		for _, d := range ds {
+			out = append(out, d.ID)
+		}
+		return out
+	}
+	any := func(*delivery) bool { return true }
+	sent := func(d *delivery) bool { return d.Status == statusSent }
+	for _, c := range []struct {
+		match       func(*delivery) bool
+		after       string
+		skip, limit int
+		want        []string
+		next        string
+		total       int
+	}{
+		{any, "", 0, 3, []string{"d0", "d1", "d2"}, "d2", 7},
+		{any, "", 3, 3, []string{"d3", "d4", "d5"}, "d5", 7},
+		{any, "", 6, 3, []string{"d6"}, "", 7},
+		{any, "", 9, 3, nil, "", 7},
+		{any, "d2", 0, 3, []string{"d3", "d4", "d5"}, "d5", 7},
+		{sent, "", 0, 2, []string{"d0", "d2"}, "d2", 4},
+		{sent, "", 2, 2, []string{"d4", "d6"}, "", 4},
+		{sent, "d1", 0, 2, []string{"d2", "d4"}, "d4", 4}, // d1 failed: after it all the same
+	} {
+		got, next, total := l.page(c.match, c.after, c.skip, c.limit)
+		if !slices.Equal(ids(got), c.want) || next != c.next || total != c.total {
+			t.Errorf("after %q skip %d limit %d: %v next %q of %d; want %v next %q of %d", c.after, c.skip, c.limit, ids(got), next, total, c.want, c.next, c.total)
+		}
+	}
+}

@@ -282,6 +282,7 @@ func (s *server) listTokens(w http.ResponseWriter, r *http.Request, c caller, cf
 		recs = s.store.list(func(r *record) bool { return r.Owner.Sub == c.id.Sub })
 	}
 	var next string
+	total := len(recs)
 	if paged {
 		recs, next = pg.cut(recs)
 	}
@@ -324,6 +325,9 @@ func (s *server) listTokens(w http.ResponseWriter, r *http.Request, c caller, cf
 	}
 	if next != "" {
 		out["next"] = next
+	}
+	if paged {
+		out["total"] = total
 	}
 	writeJSON(w, http.StatusOK, out)
 }

@@ -1,6 +1,8 @@
 // The API tokens page: the user's own tokens (create, rename, revoke), with
 // data-accounts the tokens of a service account the user's group owns, or
 // with data-all every user's, for those who may manage tokens.
+import { pager } from "/_kigumi/ui/pager.js";
+
 await customElements.whenDefined("kigumi-shell");
 const shell = document.querySelector("kigumi-shell");
 const app = document.getElementById("app");
@@ -295,7 +297,7 @@ function rename(it, cell, reload) {
 
 // render shows items, after the rows already shown when more is set. On
 // the user's own page, ended tokens go to the closed Ended section.
-function render(items, reload, more = false) {
+function render(items, reload) {
   if (!ALL) {
     const gone = items.filter((it) => it.ended);
     items = items.filter((it) => !it.ended);
@@ -309,11 +311,11 @@ function render(items, reload, more = false) {
       el("td", {}, lastUsed(it)))));
   }
   const table = $("list"), status = $("status"), body = table.querySelector("tbody");
-  const any = items.length > 0 || (more && body.rows.length > 0);
+  const any = items.length > 0;
   table.hidden = !any;
   status.hidden = any;
   status.textContent = any ? "" : ALL ? (FILTERED ? "No tokens match." : "No tokens.") : ACCOUNTS ? "No one has made a token for this service account." : "You have no API tokens.";
-  body[more ? "append" : "replaceChildren"](...items.map((it) => el("tr", { "data-id": it.id },
+  body.replaceChildren(...items.map((it) => el("tr", { "data-id": it.id },
     ALL ? el("td", {}, el("div", { class: "who" },
       el("span", {}, String(it.owner?.name || it.owner?.sub || "")),
       it.owner?.name ? el("span", { class: "k-meta" }, String(it.owner.sub)) : null,
@@ -335,9 +337,29 @@ const FILTERED = ["user", "q", "status", "kind", "origin"].some((k) => PARAMS.ge
 let ACCOUNT = "";
 const forAccount = (sep = "?") => ACCOUNT ? sep + "account=" + encodeURIComponent(ACCOUNT) : "";
 
-// load shows the first page of tokens; with cursor, the page after the
-// rows shown.
-async function load(cursor) {
+// Every user's tokens come in pages, the page and its size kept in the
+// address so a link or a reload shows the same page.
+const SIZE = 50;
+let page = Math.max(1, Number.parseInt(PARAMS.get("page"), 10) || 1);
+let size = [25, 50, 100, 200].includes(Number(PARAMS.get("limit"))) ? Number(PARAMS.get("limit")) : SIZE;
+
+function remember() {
+  const url = new URL(location.href);
+  if (page > 1) url.searchParams.set("page", String(page));
+  else url.searchParams.delete("page");
+  if (size !== SIZE) url.searchParams.set("limit", String(size));
+  else url.searchParams.delete("limit");
+  history.replaceState(history.state, "", url);
+  // New filters start at page 1, of the size chosen.
+  const keep = $("filter")?.elements.limit;
+  if (keep) {
+    keep.value = String(size);
+    keep.disabled = size === SIZE;
+  }
+}
+
+// load shows the page of tokens; every user's on page p, when given.
+async function load(p = page) {
   let query = "";
   if (ALL) {
     const q = new URLSearchParams();
@@ -353,7 +375,8 @@ async function load(cursor) {
     // Tokens in force unless the filter says ended, or any.
     const status = PARAMS.get("status") || "active";
     if (status !== "all") q.set("status", status);
-    if (cursor) q.set("cursor", cursor);
+    q.set("limit", String(size));
+    if (p > 1) q.set("offset", String((p - 1) * size));
     query = "?" + q;
   }
   // The account's own list is the tokens people made; CI jobs' come
@@ -368,16 +391,25 @@ async function load(cursor) {
     $("list").hidden = true;
     return null;
   }
-  render(r.body.items, () => load(), Boolean(cursor));
+  const total = typeof r.body.total === "number" ? r.body.total : r.body.items.length;
+  // A page emptied, such as by revoking its last token: the last there is.
+  if (ALL && p > 1 && r.body.items.length === 0 && total > 0) return load(Math.ceil(total / size));
+  page = p;
+  render(r.body.items, () => load());
   if (ACCOUNTS) renderCI(r.body.federation, () => load());
   if (ALL) {
-    const more = $("more");
-    more.hidden = typeof r.body.next !== "string";
-    more.onclick = async () => {
-      more.disabled = true;
-      await load(r.body.next);
-      more.disabled = false;
-    };
+    remember();
+    $("pager").replaceChildren(r.body.items.length === 0 ? "" : pager({
+      page, pages: Math.max(1, Math.ceil(total / size)), start: (page - 1) * size, count: r.body.items.length, total, size,
+      label: "Pages of tokens",
+      on: {
+        page: (n) => load(n).then(() => $("list").scrollIntoView({ block: "start" })),
+        size: (n) => {
+          size = n;
+          load(1);
+        },
+      },
+    }));
   }
   return r.body;
 }

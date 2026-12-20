@@ -483,6 +483,17 @@ func TestUIEscapesEntityContent(t *testing.T) {
 	}
 }
 
+// withoutPager is body without its pager, whose Rows choice has a
+// selected option of its own.
+func withoutPager(body string) string {
+	before, rest, ok := strings.Cut(body, `<nav class="k-pager"`)
+	if !ok {
+		return body
+	}
+	_, after, _ := strings.Cut(rest, "</nav>")
+	return before + after
+}
+
 func TestUIListPages(t *testing.T) {
 	s, _ := newTestServer(t)
 	root := t.TempDir()
@@ -496,36 +507,49 @@ func TestUIListPages(t *testing.T) {
 	rows := func(body string) int { return strings.Count(body, "<tr>\n<td>") }
 
 	body := get(s, "/catalog/").Body.String()
-	if rows(body) != 50 || !strings.Contains(body, "1–50 of 121") || !strings.Contains(body, `<a href="/catalog/?page=2" rel="next">`) ||
-		strings.Contains(body, `rel="prev"`) {
+	if rows(body) != 50 || !strings.Contains(body, "Showing 1–50 of 121") || !strings.Contains(body, `<a class="k-pager-link" href="/catalog/?page=2" rel="next"`) ||
+		strings.Contains(body, `rel="prev"`) || !strings.Contains(body, `aria-label="Page 3" title="Page 3">3</a>`) {
 		t.Fatalf("page 1: %d rows\n%s", rows(body), body)
 	}
 	body = get(s, "/catalog/?page=3").Body.String()
-	if rows(body) != 21 || !strings.Contains(body, "101–121 of 121") || !strings.Contains(body, `<a href="/catalog/?page=2" rel="prev">`) ||
-		strings.Contains(body, `rel="next"`) {
+	if rows(body) != 21 || !strings.Contains(body, "Showing 101–121 of 121") || !strings.Contains(body, `href="/catalog/?page=2" rel="prev"`) ||
+		strings.Contains(body, `rel="next"`) || !strings.Contains(body, `href="/catalog/?page=3" aria-current="page"`) {
 		t.Fatalf("page 3: %d rows", rows(body))
 	}
 	// Out of range or not a number: the nearest page.
-	if body := get(s, "/catalog/?page=99").Body.String(); !strings.Contains(body, "101–121 of 121") {
+	if body := get(s, "/catalog/?page=99").Body.String(); !strings.Contains(body, "Showing 101–121 of 121") {
 		t.Error("page 99 should show the last page")
 	}
-	if body := get(s, "/catalog/?page=x").Body.String(); !strings.Contains(body, "1–50 of 121") {
+	if body := get(s, "/catalog/?page=x").Body.String(); !strings.Contains(body, "Showing 1–50 of 121") {
 		t.Error("page x should show the first page")
 	}
 	// Filters carry over to the page links; page 1 drops the page parameter.
 	body = get(s, "/catalog/?kind=Component&q=c&page=2").Body.String()
-	if !strings.Contains(body, "51–100 of 120") || !strings.Contains(body, `href="/catalog/?kind=Component&amp;q=c" rel="prev"`) ||
+	if !strings.Contains(body, "Showing 51–100 of 120") || !strings.Contains(body, `href="/catalog/?kind=Component&amp;q=c" rel="prev"`) ||
 		!strings.Contains(body, `href="/catalog/?kind=Component&amp;page=3&amp;q=c" rel="next"`) {
 		t.Errorf("filtered page 2:\n%s", body)
 	}
 	// Every filter carries over, escaped in the href.
 	body = get(s, "/catalog/?kind=Component&type=Service&owner=g&lifecycle=production&tag=t&namespace=default&q=c&page=2").Body.String()
-	if !strings.Contains(body, "51–100 of 120") ||
+	if !strings.Contains(body, "Showing 51–100 of 120") ||
 		!strings.Contains(body, `href="/catalog/?kind=Component&amp;lifecycle=production&amp;namespace=default&amp;owner=g&amp;page=3&amp;q=c&amp;tag=t&amp;type=Service" rel="next"`) {
 		t.Errorf("all filters page 2:\n%s", body)
 	}
-	// A single page has no page links.
-	if body := get(s, "/catalog/?kind=Group").Body.String(); !strings.Contains(body, "1–1 of 1") || strings.Contains(body, "Previous") {
+	// Rows: 100 a page, kept by the page links, the search, the filters
+	// and Clear filters; a size not offered is the default.
+	body = get(s, "/catalog/?kind=Component&limit=100&page=2").Body.String()
+	if rows(body) != 20 || !strings.Contains(body, "Showing 101–120 of 120") ||
+		!strings.Contains(body, `href="/catalog/?kind=Component&amp;limit=100" rel="prev"`) ||
+		!strings.Contains(body, `<option value="100" selected>100</option>`) ||
+		strings.Count(body, `<input type="hidden" name="limit" value="100">`) != 2 ||
+		!strings.Contains(body, `<a href="/catalog/?limit=100">Clear filters</a>`) {
+		t.Errorf("100 rows page 2:\n%s", body)
+	}
+	if body := get(s, "/catalog/?limit=7").Body.String(); rows(body) != 50 || strings.Contains(body, `name="limit" value`) {
+		t.Error("limit 7 should show 50 rows and carry nothing")
+	}
+	// A single page: one page, ‹ and › off.
+	if body := get(s, "/catalog/?kind=Group").Body.String(); !strings.Contains(body, "Showing 1–1 of 1") || strings.Contains(body, `rel="next"`) || strings.Contains(body, `rel="prev"`) {
 		t.Error("single page")
 	}
 }
@@ -628,7 +652,7 @@ func TestUIListFilters(t *testing.T) {
 			}
 		}
 		for _, a := range c.absent {
-			if strings.Contains(body, a) {
+			if strings.Contains(withoutPager(body), a) {
 				t.Errorf("%s: unexpected %q", c.path, a)
 			}
 		}
@@ -914,7 +938,7 @@ func TestUIListDefaults(t *testing.T) {
 			}
 		}
 		for _, a := range c.absent {
-			if strings.Contains(body, a) {
+			if strings.Contains(withoutPager(body), a) {
 				t.Errorf("%s %s: unexpected %q", c.defaults, c.path, a)
 			}
 		}

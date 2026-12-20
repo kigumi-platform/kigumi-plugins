@@ -1,6 +1,7 @@
 // The inbox page: the user's notifications, newest first, to open, mark
 // read and dismiss.
 import { $, PREFIX, api as call, dtf, el, matchersOf, refName, relative, shell, tabs } from "./common.js";
+import { pager, SIZES } from "/_kigumi/ui/pager.js";
 
 const api = (path, init) => call("/notifications" + path, init);
 
@@ -39,6 +40,13 @@ function distinct(f) {
 
 const params = new URLSearchParams(location.search);
 
+// The inbox comes whole (at most the plugin's maxPerUser), and is shown a
+// page at a time; the page and its size live in the address with the
+// filters.
+const SIZE = 50;
+let page = Math.max(1, Number.parseInt(params.get("page"), 10) || 1);
+let size = SIZES.includes(Number(params.get("limit"))) ? Number(params.get("limit")) : SIZE;
+
 function chosen() {
   const form = $("filter");
   return Object.fromEntries(FILTERS.map((f) => [f.name, form[f.name].value]).filter(([, v]) => v));
@@ -73,20 +81,42 @@ function drawFilters() {
   for (const f of FILTERS) params.delete(f.name);
 }
 
-function render() {
+// render shows page p of the notifications the filters keep; the last
+// there is when p is past them, such as after dismissing a page's last.
+function render(p = page) {
   drawFilters();
   const sel = chosen();
   const shown = items.filter((n) => matches(n, sel));
+  const pages = Math.max(1, Math.ceil(shown.length / size));
+  page = Math.min(Math.max(1, p), pages);
+  const start = (page - 1) * size;
   const filtered = Object.keys(sel).length > 0 || $("search").q.value.trim() !== "";
   $("read-all").hidden = !items.some((n) => !n.read);
   $("clear").hidden = Object.keys(sel).length === 0;
   document.querySelector(".filters > summary").textContent = `Filters${Object.keys(sel).length ? ` (${Object.keys(sel).length})` : ""}`;
   $("empty").hidden = shown.length > 0;
   $("empty").textContent = filtered ? "No notifications match." : "No notifications.";
-  $("list").replaceChildren(...shown.map(row));
-  // The address keeps the filters, so a filtered inbox can be bookmarked.
+  $("list").replaceChildren(...shown.slice(start, start + size).map(row));
+  $("pager").replaceChildren(shown.length === 0 ? "" : pager({
+    page, pages, start, count: Math.min(size, shown.length - start), total: shown.length, size,
+    label: "Pages of notifications",
+    on: {
+      page: (n) => {
+        render(n);
+        $("list").scrollIntoView({ block: "start" });
+      },
+      size: (n) => {
+        size = n;
+        render(1);
+      },
+    },
+  }));
+  // The address keeps the filters and the page, so a filtered inbox can be
+  // bookmarked.
   const q = new URLSearchParams(sel);
   if ($("search").q.value.trim()) q.set("q", $("search").q.value.trim());
+  if (page > 1) q.set("page", String(page));
+  if (size !== SIZE) q.set("limit", String(size));
   history.replaceState(null, "", q.size ? `?${q}` : location.pathname);
 }
 
@@ -160,14 +190,14 @@ async function go(n) {
 
 tabs("");
 $("read-all").addEventListener("click", () => markRead(null));
-$("filter").addEventListener("change", render);
+$("filter").addEventListener("change", () => render(1));
 $("filter").addEventListener("submit", (e) => e.preventDefault());
 $("search").addEventListener("submit", (e) => e.preventDefault());
 $("search").q.value = params.get("q") ?? "";
-$("search").q.addEventListener("input", render);
+$("search").q.addEventListener("input", () => render(1));
 $("clear").addEventListener("click", (e) => {
   e.preventDefault();
   for (const f of FILTERS) $("filter")[f.name].value = "";
-  render();
+  render(1);
 });
 load();

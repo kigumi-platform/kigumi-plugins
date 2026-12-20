@@ -3,9 +3,11 @@
 // with the version each deploy tool says is live there and its latest
 // deployment, then what a tool deploys of it as a whole, such as an app of
 // apps. Elsewhere, such as on an instance, each tool's own section:
-// what is live, its health and its deployments, newest first, with more
-// on request. It is plain markup in its own light DOM, drawn with the
-// kit, so the page can draw it (kit mode).
+// what is live, its health and its deployments, newest first, page by
+// page. It is plain markup in its own light DOM, drawn with the kit, so
+// the page can draw it (kit mode).
+
+import { Cursors, pager } from "/_kigumi/ui/pager.js";
 
 const TAG = "deployments-tab";
 
@@ -105,7 +107,7 @@ function driftBanner(text) {
 class DeploymentsTab extends HTMLElement {
   #started = false;
   #shown = new Set(); // the entities whose deployments are shown
-  #paged = false; // older deployments were asked for: keep what is read
+  #pages = new Map(); // each tool's pages seen of its deployments, by plugin
   #off = null;
   #soon = 0;
   #timer = 0;
@@ -151,13 +153,61 @@ class DeploymentsTab extends HTMLElement {
     this.#timer = setTimeout(() => this.#refresh(), this.kigumi.events?.live ? LIVE_POLL : POLL);
   }
 
-  // refresh draws what the tools say now, in place; it keeps what is shown
-  // when they cannot be asked, and older deployments someone paged in.
+  // refresh draws what the tools say now, in place, each tool's page as
+  // shown; it keeps what is shown when they cannot be asked.
   async #refresh() {
-    if (!this.#paged && this.isConnected) {
+    if (this.isConnected) {
       await this.#render().catch((err) => console.warn(`${TAG}: cannot refresh:`, err));
     }
     if (this.isConnected) this.#schedule();
+  }
+
+  // cursors are the pages seen of a tool's deployments, kept across a
+  // reload or Back.
+  #cursors(plugin) {
+    let c = this.#pages.get(plugin);
+    if (!c) {
+      c = new Cursors(`deployments:${this.kigumi.entityRef}:${plugin}`);
+      this.#pages.set(plugin, c);
+    }
+    return c;
+  }
+
+  // paged puts in each tool's answer the page of its deployments shown,
+  // when not the first; a tool that no longer takes the page's cursor is
+  // shown from its first, with why.
+  async #paged(sources) {
+    const ref = this.kigumi.entityRef;
+    await Promise.all(sources.map(async (s) => {
+      if (s.error || s.forbidden) return;
+      const c = this.#cursors(s.plugin);
+      if (c.page > 1) {
+        try {
+          const q = new URLSearchParams({ ref, source: s.plugin, cursor: c.cursor() });
+          const next = (await this.#get(`/deployments?${q}`)).sources?.[0];
+          if (next?.error) throw new Error(next.error);
+          if (next?.forbidden) throw new Error("you may not see them");
+          s.items = next?.items ?? [];
+          s.nextCursor = next?.nextCursor;
+        } catch (err) {
+          s.pageError = `Page ${c.page} cannot be shown (${err.message}): the newest are.`;
+          c.reset();
+        }
+      }
+      c.shown(c.page, s.items?.length ?? 0, s.nextCursor);
+    }));
+  }
+
+  // go shows page p of a tool's deployments, the others as they are.
+  async #go(plugin, p) {
+    const c = this.#cursors(plugin);
+    c.page = p;
+    try {
+      await this.#render();
+      this.querySelector(`[data-source="${CSS.escape(plugin)}"]`)?.scrollIntoView({ block: "start" });
+    } catch (err) {
+      this.kigumi.notify?.(`Cannot show that page: ${err.message}`, { tone: "danger" });
+    }
   }
 
   async #get(path) {
@@ -174,6 +224,7 @@ class DeploymentsTab extends HTMLElement {
     // What the tools say of the entity itself: on one with instances, what
     // deploys them as a whole, such as an app of apps.
     const { sources } = await this.#get(`/deployments?ref=${ref}`);
+    await this.#paged(sources);
     if (grid.rows.length) {
       const parts = [this.#grid(grid.rows)];
       if (sources.length) parts.push(el("h2", "As a whole", { class: "k-subhead" }), ...this.#sources(sources));
@@ -278,7 +329,7 @@ class DeploymentsTab extends HTMLElement {
   // source draws one tool's answer: as a card titled with the tool when
   // framed, else plainly, with "From <tool>" under what is live.
   #source(s, framed) {
-    const section = el("section", null, framed ? { class: "k-card" } : {});
+    const section = el("section", null, { "data-source": s.plugin, ...(framed ? { class: "k-card" } : {}) });
     const tool = web(s.url) ? el("a", s.title, { href: s.url, target: "_blank", rel: "noopener" }) : el("span", s.title);
     if (framed) {
       const title = el("h3", null, { class: "k-subhead" });
@@ -339,28 +390,17 @@ class DeploymentsTab extends HTMLElement {
       }
     };
     add(s.items);
+    if (s.pageError) section.append(el("div", s.pageError, { class: "k-banner k-tone-warning", role: "status" }));
     section.append(s.items.length ? table : el("p", "No deployments.", { class: "k-muted" }));
-    let cursor = s.nextCursor;
-    if (cursor) {
-      const more = el("button", "Show older", { type: "button" });
-      more.addEventListener("click", async () => {
-        this.#paged = true;
-        more.disabled = true;
-        try {
-          const q = new URLSearchParams({ ref: this.kigumi.entityRef, source: s.plugin, cursor });
-          const { sources } = await this.#get(`/deployments?${q}`);
-          const next = sources[0];
-          if (next?.error) throw new Error(next.error);
-          if (next?.forbidden) throw new Error("you may not see them");
-          add(next?.items ?? []);
-          cursor = next?.nextCursor;
-          if (cursor) more.disabled = false;
-          else more.remove();
-        } catch (err) {
-          more.replaceWith(el("p", `Older ones cannot be shown (${err.message}).`, { class: "k-error" }));
-        }
-      });
-      section.append(more);
+    // A tool answers a cursor to its next page, not a count, so the pages
+    // run on with "…".
+    const c = this.#cursors(s.plugin);
+    if (c.pages > 1 || c.page > 1) {
+      section.append(pager({
+        page: c.page, pages: c.pages, more: c.more, hasNext: c.page < c.pages,
+        start: c.start(), count: s.items.length, label: `Pages of ${s.title}'s deployments`,
+        on: { page: (p) => this.#go(s.plugin, p) },
+      }));
     }
     return section;
   }

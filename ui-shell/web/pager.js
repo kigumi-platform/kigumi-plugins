@@ -55,15 +55,48 @@ export function pageItems(page, pages, more = false) {
 // the next ("" or absent at the end). For the pager: pages is how many may
 // be asked for (those seen, and the next), more that the last of them may
 // have more after it.
+//
+// With a key, it keeps them in the browser's history entry too
+// (history.state), so a reload, or Back to the page, shows the same page:
+// a cursor cannot be skipped to, and the page's address would not hold
+// them. Make the key of the list and its filters, such as "runs?" +
+// query, so other filters start at page 1.
 export class Cursors {
   #pages = [{ cursor: "", start: 0 }];
   #end = false; // the last page is known to be the last
+  #key = "";
   page = 1;
+
+  constructor(key = "") {
+    this.#key = key ? `kigumi.pager:${key}` : "";
+    const kept = this.#key ? globalThis.history?.state?.[this.#key] : null;
+    const ok = (p) => p && typeof p.cursor === "string" && Number.isInteger(p.start) && p.start >= 0;
+    if (Array.isArray(kept?.pages) && kept.pages.length && kept.pages.every(ok) && kept.pages[0].cursor === "" &&
+      Number.isInteger(kept.page) && kept.page >= 1 && kept.page <= kept.pages.length) {
+      this.#pages = kept.pages.map((p) => ({ cursor: p.cursor, start: p.start }));
+      this.#end = kept.end === true;
+      this.page = kept.page;
+    }
+  }
+
+  // keep puts the pages seen in the history entry, under the key.
+  #keep() {
+    const h = globalThis.history;
+    if (!this.#key || !h?.replaceState) return;
+    const state = { ...(h.state ?? {}), [this.#key]: { pages: this.#pages, end: this.#end, page: this.page } };
+    try {
+      h.replaceState(state, "");
+    } catch {
+      // A state the browser will not keep, such as one too big: pages
+      // are still kept here, only not across a reload.
+    }
+  }
 
   reset() {
     this.#pages = [{ cursor: "", start: 0 }];
     this.#end = false;
     this.page = 1;
+    this.#keep();
   }
 
   // cursor is page p's cursor, "" for the first.
@@ -80,10 +113,12 @@ export class Cursors {
   // after. Pages past p are kept while the answer agrees with them.
   shown(p, count, next) {
     this.page = p;
-    if (next && this.#pages[p]?.cursor === next) return;
-    this.#pages.length = p;
-    this.#end = !next;
-    if (next) this.#pages.push({ cursor: next, start: this.start(p) + count });
+    if (!(next && this.#pages[p]?.cursor === next)) {
+      this.#pages.length = p;
+      this.#end = !next;
+      if (next) this.#pages.push({ cursor: next, start: this.start(p) + count });
+    }
+    this.#keep();
   }
 
   get pages() {
