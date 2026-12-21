@@ -163,7 +163,9 @@ func TestDecodeEntityProblems(t *testing.T) {
 		{"link url not a string", "apiVersion: kigumi/v1\nkind: Component\nmetadata: {name: x, links: [{url: [a]}]}\n", "metadata.links[0].url must be a string", true},
 		{"script link", "apiVersion: kigumi/v1\nkind: Component\nmetadata: {name: x, links: [{url: 'javascript:alert(1)'}]}\n", "must be an http or https URL", true},
 		{"relative link", "apiVersion: kigumi/v1\nkind: Component\nmetadata: {name: x, links: [{url: /docs}]}\n", "must be an http or https URL", true},
-		{"link with password", "apiVersion: kigumi/v1\nkind: Component\nmetadata: {name: x, links: [{url: 'https://u:p@a.example'}]}\n", "must not hold a user name or password", true},
+		{"link with user name", "apiVersion: kigumi/v1\nkind: Component\nmetadata: {name: x, links: [{url: 'https://u@a.example'}]}\n", "must not hold a user name or password", true},
+		// A password anywhere is a secret: the entity is not loaded.
+		{"link with password", "apiVersion: kigumi/v1\nkind: Component\nmetadata: {name: x, links: [{url: 'https://u:p@a.example'}]}\n", "metadata.links[0].url holds what looks like a password in a URL", false},
 		{"unknown link icon", "apiVersion: kigumi/v1\nkind: Component\nmetadata: {name: x, links: [{url: 'https://a.example', icon: github}]}\n", `icon "github" is not a kigumi icon`, true},
 		{"long link title", "apiVersion: kigumi/v1\nkind: Component\nmetadata: {name: x, links: [{url: 'https://a.example', title: " + strings.Repeat("t", 201) + "}]}\n", "title is longer than 200", true},
 	}

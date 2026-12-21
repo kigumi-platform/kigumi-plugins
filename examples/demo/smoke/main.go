@@ -13,6 +13,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -64,6 +65,7 @@ func main() {
 	validationRules(alice)
 	entityDefaults(alice)
 	defaultsCheck(alice)
+	repositories(alice, bob)
 	guestOnly(guest)
 	sessions(alice, bob, guest)
 	apiTokens(alice, bob, guest)
@@ -2459,6 +2461,65 @@ spec:
 		}
 	}
 	fail(u, http.MethodPost, path, fmt.Sprintf("no team-label change in the check's defaults: %s", b))
+}
+
+// repositories checks the Repository kind: its page and who is kept in
+// it, the deprecated one's warning, kigumi catalog affected with a token
+// of bob's over every form of the URL, and that a secret written in an
+// entity file stops it loading.
+func repositories(alice, bob *user) {
+	page := string(bob.get("/catalog/repository/default/acme-platform"))
+	for _, want := range []string{`data-k-copy-text="https://github.com/acme/platform"`, "<code>vault: repos/acme-platform (token)</code>", "<code>services/receipts</code>"} {
+		if !strings.Contains(page, want) {
+			fail(bob, http.MethodGet, "/catalog/repository/default/acme-platform", "no "+want)
+		}
+	}
+	var probs struct {
+		Items []struct{ Entity, Message string }
+	}
+	alice.getJSON("/api/_cap/catalog.v1/problems", &probs)
+	if !slices.ContainsFunc(probs.Items, func(p struct{ Entity, Message string }) bool {
+		return p.Entity == "component:default/invoices" && strings.Contains(p.Message, "repository:default/invoices-legacy is deprecated")
+	}) {
+		fail(alice, http.MethodGet, "/api/_cap/catalog.v1/problems", "no warning of the deprecated repository")
+	}
+
+	var made struct {
+		Token string `json:"token"`
+	}
+	b := bob.postJSON("/api/tokens/tokens", map[string]any{"name": "smoke affected", "expiresInDays": 1, "scopes": []string{"*:read"}}, http.StatusCreated)
+	if b == nil || json.Unmarshal(b, &made) != nil || made.Token == "" {
+		fail(bob, http.MethodPost, "/api/tokens/tokens", "no token made")
+		return
+	}
+	affected := func(args ...string) (string, int) {
+		cmd := exec.Command("../data/bin/kigumi", append([]string{"catalog", "affected", "--server", base}, args...)...)
+		cmd.Env = append(os.Environ(), "KIGUMI_API_TOKEN="+made.Token)
+		out, err := cmd.Output()
+		var exit *exec.ExitError
+		if errors.As(err, &exit) {
+			return string(out) + string(exit.Stderr), exit.ExitCode()
+		}
+		if err != nil {
+			return err.Error(), -1
+		}
+		return string(out), 0
+	}
+	if out, code := affected("--repository", "git@github.com:Acme/platform.git", "--path", "services/receipts/main.go", "--path", "services/invoices/pdf.go", "--names"); code != 0 || out != "invoices\nreceipts\n" {
+		failed(fmt.Sprintf("kigumi catalog affected: exit %d: %q", code, out))
+	}
+	if out, code := affected("--repository", "https://github.com/acme/platform", "--path", "tools/lint.sh", "--fail-on-unowned"); code != 3 || !strings.Contains(out, "tools/lint.sh") {
+		failed(fmt.Sprintf("kigumi catalog affected --fail-on-unowned: exit %d: %q", code, out))
+	}
+
+	// A token in a file is never loaded; the check says where, not what.
+	const path = "/api/_cap/catalog.v1/check"
+	token := "ghp_" + strings.Repeat("a1", 18)
+	file := "apiVersion: kigumi/v1\nkind: Component\nmetadata: {name: leaky, annotations: {acme.com/token: " + token + "}}\nspec: {owner: dev}\n"
+	b = alice.postJSON(path, map[string]any{"files": []map[string]string{{"name": "leaky.yaml", "content": file}}})
+	if !strings.Contains(string(b), "metadata.annotations.acme.com/token holds what looks like a GitHub token") || strings.Contains(string(b), token) {
+		fail(alice, http.MethodPost, path, fmt.Sprintf("the secret is not refused, or is repeated: %s", b))
+	}
 }
 
 // cliLogin signs a command-line tool in as bob with the device flow, as

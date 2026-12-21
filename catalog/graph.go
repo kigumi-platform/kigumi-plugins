@@ -41,6 +41,7 @@ var canonical = map[string]string{
 	"environmentOf": "inEnvironment",
 	"hasInstance":   "instanceOf",
 	"linkedFrom":    "linksTo",
+	"repositoryOf":  "usesRepository",
 }
 
 type graphNode struct {

@@ -1,0 +1,72 @@
+# Repositories: where the services, their deployments, images and charts
+# are kept. kigumi only declares them; tools act on them with their own
+# access, and the credentials are named by where they are kept, never
+# written. Components name the folder of the monorepo they are in, which
+# kigumi catalog affected and the Repository's Used by card read.
+apiVersion: kigumi/v1
+kind: Repository
+metadata:
+  name: acme-platform
+  description: The monorepo of the billing services
+spec:
+  type: git
+  url: https://github.com/acme/platform
+  sshUrl: git@github.com:acme/platform.git
+  owner: dev
+  purpose: source
+  lifecycle: production
+  defaultBranch: main
+  credentials:
+    read: {store: vault, key: repos/acme-platform, property: token}
+    webhook: {store: vault, key: repos/acme-platform, property: webhookSecret}
+---
+apiVersion: kigumi/v1
+kind: Repository
+metadata:
+  name: platform-gitops
+  description: What runs in each environment, for Argo CD
+spec:
+  type: git
+  url: https://github.com/acme/platform-gitops
+  owner: admins
+  purpose: gitops
+  defaultBranch: main
+  credentials:
+    read: {store: vault, key: repos/platform-gitops, property: token}
+    write: {store: vault, key: repos/platform-gitops-deploy, property: token}
+---
+apiVersion: kigumi/v1
+kind: Repository
+metadata:
+  name: billing-images
+  description: Container images of the billing services
+spec:
+  type: oci
+  url: oci://ghcr.io/acme/billing
+  owner: dev
+  purpose: images
+  credentials:
+    read: {store: vault, key: registries/ghcr, property: pull-token}
+---
+apiVersion: kigumi/v1
+kind: Repository
+metadata:
+  name: acme-charts
+  description: The Helm charts services deploy with
+spec:
+  type: helm
+  url: https://charts.acme.com
+  owner: admins
+  purpose: charts
+---
+apiVersion: kigumi/v1
+kind: Repository
+metadata:
+  name: invoices-legacy
+  description: The old invoices code, moved into the monorepo
+spec:
+  type: git
+  url: https://github.com/acme/invoices
+  owner: dev
+  purpose: source
+  lifecycle: deprecated

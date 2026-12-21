@@ -1,6 +1,6 @@
 # Entity kinds
 
-The catalog loads thirteen kinds: the seven Backstage uses, `Instance`, `Environment`, `ServiceAccount`, `Workflow`, `Documentation` and `Schedule`. This page says what each is for, which `spec` fields mean something, and gives an example. For the file format, refs and relations in general, see the [README](file-format.md).
+The catalog loads fourteen kinds: the seven Backstage uses, `Instance`, `Environment`, `ServiceAccount`, `Workflow`, `Documentation`, `Schedule` and `Repository`. This page says what each is for, which `spec` fields mean something, and gives an example. For the file format, refs and relations in general, see the [README](file-format.md).
 
 The contract for every kind is kigumi's entity schema, [`spec/catalog`](../../../kigumi/spec/catalog) in the kigumi repository: `entity.yml` for what every kind shares and `kinds/<kind>.yml` for each kind's `spec`. The catalog checks the fields that refer to other entities: each must be a ref (a string) or a list of refs to the kinds the tables below name, the first being the kind of a ref that names none. A ref to another kind is left out, with a problem. Every other `spec` field is kept as written, so the `type` and `lifecycle` values listed here are conventions, not a fixed set. Using the common ones keeps catalogs comparable and makes the kind filter and graph easier to read.
 
@@ -50,6 +50,7 @@ The Overview's Links card lists them in order, each with its icon, title and the
 | [Workflow](#workflow) | Something people can start: a form, then a run |
 | [Documentation](#documentation) | A set of documentation pages |
 | [Schedule](#schedule) | When something applies, such as business hours or a change freeze |
+| [Repository](#repository) | Where code, configuration, images or charts are kept |
 
 Any other kind, loaded through `extraKindSchemas`, is a group's, such as permission-rbac's `Role`, `RoleBinding` and `Policy` in `rbac.kigumi` (`apiVersion: rbac.kigumi/v1`), and is drawn in grey, its kind named with its group where the list offers kinds. Its refs and pages name it with the group, `policy.rbac.kigumi:kigumi-system/guard`; a file, a URL or the kind filter may leave the group out while one loaded group has the kind. Its `spec` is kept as written, unless the kind's schema declares ref fields: those hold full refs once loaded and make relations, as a built-in kind's do, and any ref may name the kind. Entity page layouts, pickers and extensions select kinds by kind ref exactly: `component` is the built-in kind only, `policy.rbac.kigumi` permission-rbac's, so installing another group's kind never changes what they select. A kind's schema serves `extraKindSchemas`, `kigumi catalog validate --extra-kind-schemas` and editors alike (see [other kinds](../../../kigumi/docs/catalog-entities.md#other-kinds)).
 
@@ -69,6 +70,7 @@ Software that is built, deployed and owned: a service, a website, a library. A p
 | `dependsOn` | list of refs (`component` or `resource`) | Components or resources it needs; write `resource:<name>` for a resource. |
 | `providesApis` | list of refs (`api`) | APIs it serves. |
 | `consumesApis` | list of refs (`api`) | APIs it calls. |
+| `repositories` | list of mappings | The repositories it is kept in, each with the folder that holds it in a repository that holds more, such as a monorepo. |
 <!-- /fields -->
 
 ```yaml
@@ -110,6 +112,7 @@ A component or resource as it runs in one environment, such as payments in produ
 | `environment` | ref (`environment`) | The environment it runs in. One instance of a component in each. Required. |
 | `owner` | ref (`group` or `user`) | Who is responsible for it, a group or a user (`user:<name>`), when not the owner of what it is an instance of, which it is otherwise. |
 | `dependsOn` | list of refs (`instance`, `component` or `resource`) | What it needs in its environment: other instances, or components and resources that have none; write `resource:<name>` for a resource. |
+| `repositories` | list of mappings | The repositories its configuration for its environment is kept in, such as a folder of a GitOps repository. |
 <!-- /fields -->
 
 - **Inside what it is an instance of.** `instanceOf` is containment, like `system`: an instance of payments is within payments, its system and its domain, so a selector's `within`, a policy's `within()` and a boundary rule cover every instance as they cover the component, with no rule of their own.
@@ -156,6 +159,7 @@ A boundary between components: what one offers and others call. Link it from bot
 | `owner` | ref (`group` or `user`) | Who is responsible for it, a group or a user (`user:<name>`). |
 | `system` | ref (`system`) | The system it belongs to. |
 | `definition` | text or mapping | The API's definition, such as an OpenAPI document, inline as text or as a mapping. |
+| `repositories` | list of mappings | The repositories its definition is kept in, each with the folder that holds it in a repository that holds more. |
 <!-- /fields -->
 
 ```yaml
@@ -181,6 +185,7 @@ Something a component needs to run but you do not build: a database, a bucket, a
 | `environment` | ref (`environment`) | The environment it runs in, when it runs in one only. One that runs in several has an Instance in each, which names its environment, and leaves this out. |
 | `system` | ref (`system`) | The system it belongs to. |
 | `dependsOn` | list of refs (`component` or `resource`) | Components or resources it needs, such as the cluster a database runs on. |
+| `repositories` | list of mappings | The repositories its definition is kept in, such as its infrastructure code, each with the folder that holds it in a repository that holds more. |
 <!-- /fields -->
 
 ```yaml
@@ -205,6 +210,7 @@ A large system is made of subsystems: systems that name it with `subsystemOf`, e
 | `owner` | ref (`group` or `user`) | Who is responsible for it, a group or a user (`user:<name>`). |
 | `domain` | ref (`domain`) | The domain it belongs to. |
 | `subsystemOf` | ref (`system`) | The system it is part of, such as a payments engine of a core banking system. It names its own owner and domain: neither is taken from the parent. |
+| `repositories` | list of mappings | The repositories the whole system is kept in, each with the folder that holds it in a repository that holds more. |
 <!-- /fields -->
 
 ```yaml
@@ -270,6 +276,7 @@ Something people can start from the [`workflows`](../../workflows/README.md) plu
 | `suspend` | mapping | Stops its scheduled runs, as a Kubernetes CronJob's suspend does: runs a schedule starts are skipped, while people may still start it. It is configuration, reviewed as the rest of the Workflow is; to stop a schedule now, as in an incident, pause it on the Workflow's page instead. kigumi does not change the engine for it: the run's gate step (kigumi workflow gate, see the workflows plugin) skips the run, so a Workflow whose engine runs no gate step is not suspended. After `until` its runs are no longer skipped, and the Workflow's status says to remove it. |
 | `deployment` | mapping | Its runs are deployments: what the entity a run is for has live, and its history, on the entity's Deployments tab and for whatever else reads deployment-source.v1, through deployment-source-workflows. A run that succeeded deployed its version, live until a later one succeeds. Each is a parameter of the run, by its field name; an engine reports the ones asked for (workflow.v1 listRuns params). Only runs this Workflow's targets could be started for count, so a run labelled for another team's entity is not taken for its deployment. |
 | `steps` | list of mappings | The pages of the form, each with a `title` and its `fields`. Without it, one page; fields in no step go on a last page. |
+| `repositories` | list of mappings | The repositories its definition is kept in, each with the folder that holds it in a repository that holds more. |
 <!-- /fields -->
 
 How `targets` and `prefill` open the form from an entity is in the [workflows README](../../workflows/README.md#workflows-on-entity-pages), and how runs get `labels` in [workflow-dagu](../../workflow-dagu/README.md#run-labels).
@@ -301,6 +308,7 @@ A set of documentation pages: a guide, a runbook, a team handbook, decision reco
 | `source` | text | Where the pages are, as `<scheme>:<location>` for the docs source of that scheme, such as `fs:handbook/payments` or `git:https://github.com/acme/payments#docs`. Required. |
 | `documents` | list of refs (`component` or any kind) | What it documents; write `system:<name>` and so on for other kinds. Without it, it is about no entity in particular. |
 | `siblings` | list of mappings | Other documentation next to this one, such as a repository checked out beside it, that relative links leave the source for: a link whose path, from the source's folder, is `path` or under it goes to the page of that Documentation at the rest of the path, as a `doc:` link does, and shows as text to a reader who may not read it. The longest `path` that matches wins. Other links that leave the source lead nowhere. |
+| `repositories` | list of mappings | The repositories its pages are kept in, each with the folder that holds them in a repository that holds more. |
 <!-- /fields -->
 
 ```yaml
@@ -485,3 +493,63 @@ spec:
   owner: payments
   environment: prod-eu
 ```
+
+## Repository
+
+Where code, configuration, images or charts are kept: a git repository, a registry's OCI repository, or a Helm chart repository. kigumi only declares it. Tools act on it with their own access, and its credentials are named by where they are kept, never written.
+
+<!-- fields: Repository -->
+| Field | Type | Description |
+|---|---|---|
+| `type` | one of `git`, `oci`, `helm` | What kind of repository it is: `git`, `oci` (an OCI registry's repository, such as container images) or `helm` (a Helm chart repository served over HTTPS). Required. |
+| `url` | text | Where it is, and what it is known by: no two repositories have the same. For git, its https URL, the page or the clone URL, such as `https://github.com/acme/payments`; for helm, its https or `oci://` URL; for oci, `oci://` and the registry's host and repository, such as `oci://ghcr.io/acme/payments`. Never with a user name or password. Such as `https://github.com/acme/payments`, `oci://ghcr.io/acme/payments`. Required. |
+| `sshUrl` | text | For git, its SSH clone URL, for tools that clone with an SSH key, such as `git@github.com:acme/payments.git`: of the same repository as `url`. Such as `git@github.com:acme/payments.git`. |
+| `owner` | ref (`group` or `user`) | Who is responsible for it, a group or a user (`user:<name>`). Required. |
+| `purpose` | text | What it holds, by convention, not from a fixed set. Such as `source`, `gitops`, `images`, `charts`, `config`, `docs`. |
+| `lifecycle` | text | Where it is in its life, by convention, as a component's. `archived` is one that changes no more: what starts from its changes leaves it out. Who uses a `deprecated` one is warned. Such as `production`, `deprecated`, `archived`. |
+| `defaultBranch` | text | For git, the branch changes are made to, such as `main`. Such as `main`. |
+| `credentials` | mapping | Where the credentials tools use with it are kept, by store and key, never the credentials: `read` to read it, `write` to change it and, for git, `webhook`, the secret its host signs the events it sends with. |
+<!-- /fields -->
+
+```yaml
+apiVersion: kigumi/v1
+kind: Repository
+metadata: {name: payments}
+spec:
+  type: git
+  url: https://github.com/acme/payments
+  sshUrl: git@github.com:acme/payments.git
+  owner: payments
+  purpose: source
+  defaultBranch: main
+  credentials:
+    read: {store: vault, key: repos/payments, property: token}
+---
+apiVersion: kigumi/v1
+kind: Component
+metadata: {name: payments-api}
+spec:
+  owner: payments
+  repositories:
+    - {repository: payments, path: services/payments-api}   # a folder of a monorepo
+    - {repository: payments-gitops}                          # the whole repository
+```
+
+Components, Instances, APIs, Resources, Systems, Documentation and Workflows name the repositories they are kept in with `spec.repositories`, each a Repository and, in a repository that holds more than them, their folder. That folder is what tells whose a file is, as in a CODEOWNERS file: the deepest folder that holds it wins.
+
+- **The URL is its identity.** The page, the https clone URL and the SSH one of a repository are the same: `https://github.com/Acme/payments.git`, `git@github.com:acme/payments` and `ssh://git@github.com/acme/payments` are all `github.com/acme/payments`. GitLab subgroups, Bitbucket Data Center's `scm/` and `projects/…/repos/…`, Azure DevOps' `_git/` and `v3/` forms and registries' `oci://` are read the same way. Several Repositories may have one URL, such as one per team; all of them count.
+- **What only git has** (`sshUrl`, `defaultBranch`, `credentials.webhook`) on an `oci` or `helm` repository is a problem, as is a `url` and `sshUrl` of two repositories, or a `url` with a user name, a query or a fragment.
+- **`lifecycle: deprecated`** warns every entity that names it; **`archived`** is one that changes no more.
+- **Secrets are never written.** `credentials` name where each is kept, `{store, key, property}`; an entity with what looks like a secret anywhere in it, such as a token or a password in a URL, is not loaded at all.
+
+The Repository's page shows where it is, its credentials by where they are kept and **Used by**: every entity kept in it, with its folder. The page of an entity that names repositories has a **Repositories** card.
+
+`kigumi catalog affected` asks the catalog which entities a change touches and who owns them, for CI:
+
+```sh
+kigumi catalog affected --base origin/main                    # a table: entity, folder, owner, files
+kigumi catalog affected --base origin/main --kind component --folders   # one folder a line, for a build matrix
+kigumi catalog affected --base origin/main --fail-on-unowned  # exit 3 when a changed file is in no entity's folder
+```
+
+It answers from `catalog.v1` `lookupRepository`, which a tool calls with the repository's URL and the paths.

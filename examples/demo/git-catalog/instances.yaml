@@ -14,6 +14,8 @@ spec:
   instanceOf: payments
   environment: kigumi-system/prod
   dependsOn: [ledger-prod, resource:payments-db]
+  repositories:                      # what Argo CD deploys to prod
+    - {repository: platform-gitops, path: apps/payments/prod}
 ---
 apiVersion: kigumi/v1
 kind: Instance
@@ -23,6 +25,8 @@ metadata:
 spec:
   instanceOf: payments
   environment: kigumi-system/dev
+  repositories:
+    - {repository: platform-gitops, path: apps/payments/dev}
 ---
 apiVersion: kigumi/v1
 kind: Instance

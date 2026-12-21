@@ -12,3 +12,6 @@ spec:
   type: service
   lifecycle: experimental
   owner: dev
+  repositories:                      # a folder of the billing monorepo
+    - repository: acme-platform
+      path: {{ printf "services/%s" .values.NAME | data.ToJSON }}

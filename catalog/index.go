@@ -59,6 +59,7 @@ type index struct {
 	complete bool                 // discovery and every source it listed, and every defaults provider, have answered once
 	global   []string             // config globalNamespaces, for the fills catalog.v1 check makes
 	fp       fingerprints         // the entities' hashes, for change events (see events.go)
+	repos    repoIndex            // Repositories by identity and who is kept in them
 
 	// hierarchy is the listAncestors answer for no user, and its ETag,
 	// made once when first asked.
@@ -137,6 +138,7 @@ func buildIndex(ents []*Entity, probs []Problem) *index {
 		}
 		return a.Metadata.Name < b.Metadata.Name
 	})
+	x.indexRepositories(&probs)
 	sortProblems(probs)
 	x.problems = probs
 	if x.problems == nil {

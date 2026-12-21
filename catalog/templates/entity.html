@@ -16,6 +16,9 @@
 {{else if .Is "catalog/members"}}{{template "members" $}}
 {{else if .Is "catalog/groups"}}{{template "groups" $}}
 {{else if .Is "catalog/owned"}}{{template "owned" $}}
+{{else if .Is "catalog/repository"}}{{template "repository" $}}
+{{else if .Is "catalog/repositories"}}{{template "repositories" $}}
+{{else if .Is "catalog/used-by"}}{{template "usedby" $}}
 {{end}}</section>
 {{end}}{{end}}</div>
 {{end}}{{end}}
@@ -94,3 +97,35 @@ assistive technology, linking to the rule when the user may read it. */}}
 </tbody>
 </table>
 {{else}}<p class="k-muted">No relations.</p>{{end}}{{end}}
+{{/* repository is a Repository's card: where it is, with a copy button
+for each URL, and its credentials by where they are kept. */}}
+{{define "repository"}}{{with .Repo}}<dl>
+<dt>Type</dt><dd>{{.Type}}</dd>
+<dt>URL</dt><dd class="repo-url">{{if .Open}}<a href="{{.Open}}" target="_blank" rel="noopener noreferrer">{{.URL}}</a>{{else}}<code>{{.URL}}</code>{{end}} <button type="button" class="secondary k-small" data-k-copy-text="{{.URL}}" aria-label="Copy URL">Copy</button></dd>
+{{with .SSHURL}}<dt>SSH</dt><dd class="repo-url"><code>{{.}}</code> <button type="button" class="secondary k-small" data-k-copy-text="{{.}}" aria-label="Copy SSH URL">Copy</button></dd>{{end}}
+{{with .Purpose}}<dt>Purpose</dt><dd>{{.}}</dd>{{end}}
+{{with .DefaultBranch}}<dt>Default branch</dt><dd><code>{{.}}</code></dd>{{end}}
+{{with .Lifecycle}}<dt>Lifecycle</dt><dd>{{template "repolifecycle" .}}</dd>{{end}}
+{{with .Identity}}<dt>Known as</dt><dd><code>{{.}}</code></dd>{{end}}
+</dl>
+{{if .Credentials}}<h3>Credentials</h3>
+<p class="k-muted">Where they are kept. The values never come through kigumi.</p>
+<dl>{{range .Credentials}}<dt>{{.Use}}</dt><dd><code>{{.Store}}: {{.Key}}{{with .Property}} ({{.}}){{end}}</code></dd>{{end}}</dl>{{end}}
+{{end}}{{end}}
+{{define "repolifecycle"}}{{if eq . "archived"}}<span class="k-badge">Archived</span>{{else if eq . "deprecated"}}<span class="k-badge k-tone-warning">Deprecated</span>{{else}}{{.}}{{end}}{{end}}
+{{define "usedby"}}{{if .UsedBy}}
+<table>
+<thead><tr><th>Name</th><th>Kind</th><th>Folder</th><th>Owner</th></tr></thead>
+<tbody>
+{{range .UsedBy}}<tr><td><a href="{{.Href}}">{{.Name}}</a></td><td>{{.Kind}}</td><td>{{if .Folder}}<code>{{.Folder}}</code>{{else}}<span class="k-muted">Whole repository</span>{{end}}</td><td>{{if .OwnerHref}}<a href="{{.OwnerHref}}">{{.Owner}}</a>{{else}}<span class="k-muted">None</span>{{end}}</td></tr>
+{{end}}
+</tbody>
+</table>
+{{else}}<p class="k-muted">Nothing names this repository yet. Add it to an entity's <code>spec.repositories</code>.</p>{{end}}{{end}}
+{{define "repositories"}}<table>
+<thead><tr><th>Repository</th><th>Type</th><th>Folder</th></tr></thead>
+<tbody>
+{{range .Repos}}<tr><td><a href="{{.Href}}">{{.Name}}</a>{{if .Lifecycle}} {{if or (eq .Lifecycle "archived") (eq .Lifecycle "deprecated")}}{{template "repolifecycle" .Lifecycle}}{{end}}{{end}}</td><td>{{.Type}}</td><td>{{if .Folder}}<code>{{.Folder}}</code>{{else}}<span class="k-muted">Whole repository</span>{{end}}</td></tr>
+{{end}}
+</tbody>
+</table>{{end}}

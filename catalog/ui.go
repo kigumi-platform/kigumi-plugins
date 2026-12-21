@@ -176,6 +176,10 @@ type view struct {
 	x     *index // set with reads, for names of what it lets the user read
 	// Owner is the owner of an entity the user may only find, on its page.
 	Owner *relView
+	// Repo is a Repository's card and UsedBy its Used by card; Repos the
+	// Repositories card of an entity that names repositories.
+	Repo          *repoView
+	UsedBy, Repos []repoRow
 }
 
 var prefixRE = regexp.MustCompile(`^(/[A-Za-z0-9._~-]+)+$`)
@@ -273,6 +277,10 @@ func (s *server) serveUI(w http.ResponseWriter, r *http.Request) {
 			v.Groups = groupRows(x, prefix, e, "memberOf")
 		}
 		v.Origin = originRows(x, v.reads, prefix, e)
+		if e.is("Repository") {
+			v.Repo, v.UsedBy = repoViewOf(e), usedByRows(x, v.reads, prefix, e)
+		}
+		v.Repos = repositoryRows(x, v.reads, prefix, e)
 		render(w, http.StatusOK, "entity", v)
 	case len(segs) == 4 && segs[3] == "source":
 		s.sourcePage(w, r, x, v, identity, segs[:3])
@@ -944,6 +952,10 @@ func (s *server) addItems(r *http.Request, v *view, identity string) bool {
 		// Most components have no parts: no Contains tab saying so. As the
 		// user sees it, so a part they may not read is not given away.
 		v.Tabs = slices.DeleteFunc(v.Tabs, func(t item) bool { return t.Ref == "catalog/contains" })
+	}
+	if len(repositoryRows(v.x, v.reads, v.Prefix, v.Entity)) == 0 {
+		// Most entities name no repositories: no card saying so.
+		v.Cards = slices.DeleteFunc(v.Cards, func(c item) bool { return c.Ref == "catalog/repositories" })
 	}
 	if v.Tab != "catalog/instances" && !hasInstances(v.Entity) {
 		// What runs in one environment, or none, has no instances.

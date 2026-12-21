@@ -2,6 +2,10 @@ package main
 
 import (
 	"maps"
+	"math"
+	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -111,4 +115,127 @@ func TestKindStylesGroups(t *testing.T) {
 			t.Errorf("%s %+v: %v", over, want, err)
 		}
 	}
+}
+
+// TestKindColours holds what layout.html says of the kinds' colours: each,
+// light and dark, passes WCAG AA as badge text (its colour mixed into the
+// text on its tint, as .k-badge.kind draws it) and as an icon (3:1) on
+// its theme's surface and page, and no two built-in kinds' are too alike
+// to tell apart.
+func TestKindColours(t *testing.T) {
+	layout, _ := templateFS.ReadFile("templates/layout.html")
+	re := regexp.MustCompile(`\.kind-([a-z-]+) \{ --c: light-dark\((#[0-9a-f]{6}), (#[0-9a-f]{6})\); \}`)
+	themes := []struct {
+		name         string
+		fg, surf, bg string
+		pick         int
+	}{{"light", "#18181b", "#ffffff", "#fafafa", 2}, {"dark", "#ececf0", "#131316", "#0c0c0e", 3}}
+	matches := re.FindAllStringSubmatch(string(layout), -1)
+	if len(matches) < len(catalogspec.Kinds)+1+len(groupTones) {
+		t.Fatalf("%d colours in layout.html", len(matches))
+	}
+	for _, m := range matches {
+		for _, th := range themes {
+			c := m[th.pick]
+			for _, ground := range []string{th.surf, th.bg} {
+				if r := contrast(c, ground); r < 3 {
+					t.Errorf("%s %s: icon %s on %s is %.2f:1, want 3", m[1], th.name, c, ground, r)
+				}
+				text, tint := mixOklab(c, th.fg, 0.72), mixOklab(c, ground, 0.12)
+				if r := contrast(text, tint); r < 4.5 {
+					t.Errorf("%s %s: badge text is %.2f:1, want 4.5", m[1], th.name, r)
+				}
+			}
+		}
+	}
+	// Built-in kinds: far enough apart in OKLab to tell apart.
+	for _, th := range themes {
+		for i, a := range matches {
+			for _, b := range matches[i+1:] {
+				if !slices.Contains(catalogspec.Kinds, titleKind(a[1])) || !slices.Contains(catalogspec.Kinds, titleKind(b[1])) {
+					continue
+				}
+				if d := deltaOklab(a[th.pick], b[th.pick]); d < 0.05 {
+					t.Errorf("%s: %s and %s are %.3f apart, want 0.05", th.name, a[1], b[1], d)
+				}
+			}
+		}
+	}
+}
+
+func titleKind(k string) string {
+	for _, kind := range catalogspec.Kinds {
+		if strings.ToLower(kind) == k {
+			return kind
+		}
+	}
+	return ""
+}
+
+func srgb(h string) [3]float64 {
+	var out [3]float64
+	for i := range 3 {
+		v, _ := strconv.ParseUint(h[1+2*i:3+2*i], 16, 8)
+		out[i] = float64(v) / 255
+	}
+	return out
+}
+
+func toLinear(c float64) float64 {
+	if c <= 0.04045 {
+		return c / 12.92
+	}
+	return math.Pow((c+0.055)/1.055, 2.4)
+}
+
+func fromLinear(c float64) float64 {
+	c = max(0, min(1, c))
+	if c <= 0.0031308 {
+		return 12.92 * c
+	}
+	return 1.055*math.Pow(c, 1/2.4) - 0.055
+}
+
+func luminance(c [3]float64) float64 {
+	return 0.2126*toLinear(c[0]) + 0.7152*toLinear(c[1]) + 0.0722*toLinear(c[2])
+}
+
+func contrastOf(a, b [3]float64) float64 {
+	la, lb := luminance(a), luminance(b)
+	return (max(la, lb) + 0.05) / (min(la, lb) + 0.05)
+}
+
+func contrast(a, b any) float64 { return contrastOf(rgbOf(a), rgbOf(b)) }
+
+func rgbOf(v any) [3]float64 {
+	if s, ok := v.(string); ok {
+		return srgb(s)
+	}
+	return v.([3]float64)
+}
+
+func oklab(c [3]float64) [3]float64 {
+	r, g, b := toLinear(c[0]), toLinear(c[1]), toLinear(c[2])
+	l := math.Cbrt(0.4122214708*r + 0.5363325363*g + 0.0514459929*b)
+	m := math.Cbrt(0.2119034982*r + 0.6806995451*g + 0.1073969566*b)
+	s := math.Cbrt(0.0883024619*r + 0.2817188376*g + 0.6299787005*b)
+	return [3]float64{0.2104542553*l + 0.7936177850*m - 0.0040720468*s, 1.9779984951*l - 2.4285922050*m + 0.4505937099*s, 0.0259040371*l + 0.7827717662*m - 0.8086757660*s}
+}
+
+func fromOklab(c [3]float64) [3]float64 {
+	l := math.Pow(c[0]+0.3963377774*c[1]+0.2158037573*c[2], 3)
+	m := math.Pow(c[0]-0.1055613458*c[1]-0.0638541728*c[2], 3)
+	s := math.Pow(c[0]-0.0894841775*c[1]-1.2914855480*c[2], 3)
+	return [3]float64{fromLinear(4.0767416621*l - 3.3077115913*m + 0.2309699292*s), fromLinear(-1.2684380046*l + 2.6097574011*m - 0.3413193965*s), fromLinear(-0.0041960863*l - 0.7034186147*m + 1.7076147010*s)}
+}
+
+// mixOklab is CSS color-mix(in oklab, a p, b).
+func mixOklab(a, b string, p float64) [3]float64 {
+	x, y := oklab(srgb(a)), oklab(srgb(b))
+	return fromOklab([3]float64{x[0]*p + y[0]*(1-p), x[1]*p + y[1]*(1-p), x[2]*p + y[2]*(1-p)})
+}
+
+func deltaOklab(a, b string) float64 {
+	x, y := oklab(srgb(a)), oklab(srgb(b))
+	return math.Sqrt((x[0]-y[0])*(x[0]-y[0]) + (x[1]-y[1])*(x[1]-y[1]) + (x[2]-y[2])*(x[2]-y[2]))
 }

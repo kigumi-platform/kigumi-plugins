@@ -246,6 +246,7 @@ plugins:
               - docs/docs
             cards:                       # what it is and where to go first, then how it connects, then its runs
               - [{ ref: catalog/metadata, width: medium, grow: true }, { ref: catalog/links, width: medium }]   # grow: Metadata takes the row on an entity without links
+              - { ref: catalog/repositories, width: full }    # where its code is: left out when it names none
               - { ref: catalog/related, width: full }
               - { ref: workflows/runs-card, width: full }
           - name: instances              # where something runs: what to do there, and what was done
@@ -260,6 +261,7 @@ plugins:
             cards:
               - { ref: catalog/metadata, width: medium }
               - { ref: catalog/related, width: medium }
+              - { ref: catalog/repositories, width: full }    # what Argo CD deploys it from
               - { ref: workflows/runs-card, width: full }
           - name: resources
             match: { kinds: [resource] }

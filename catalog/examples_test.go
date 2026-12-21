@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"gopkg.in/yaml.v3"
@@ -79,6 +80,11 @@ func TestDemoCatalogsMerge(t *testing.T) {
 		sources = append(sources, &sourceState{name: src[0], docs: docs, problems: probs})
 	}
 	x := buildFromSources("", sources, demoKinds(t), nil)
+	// invoices still names the repository it moved from, to show the
+	// warning.
+	x.problems = slices.DeleteFunc(x.problems, func(p Problem) bool {
+		return p.Entity == "component:default/invoices" && strings.HasPrefix(p.Message, "repository:default/invoices-legacy is deprecated")
+	})
 	if len(x.problems) != 0 {
 		t.Fatalf("problems: %v", x.problems)
 	}

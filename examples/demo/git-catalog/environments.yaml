@@ -58,6 +58,8 @@ spec:
   owner: dev
   system: billing
   dependsOn: [resource:receipts-db]
+  repositories:
+    - {repository: acme-platform, path: services/receipts}
 ---
 apiVersion: kigumi/v1
 kind: Instance
@@ -118,3 +120,6 @@ spec:
   owner: dev
   system: billing
   dependsOn: [receipts]
+  repositories:                      # the old repository warns: it is deprecated
+    - {repository: invoices-legacy}
+    - {repository: acme-platform, path: services/invoices}
