@@ -1,0 +1,146 @@
+# scm
+
+Connects kigumi to git hosts: GitHub, GitLab, Gitea, Bitbucket Cloud, Bitbucket Data Center and Azure DevOps. It provides scm.v1.
+
+## What it does and does not do
+
+- Takes each host's webhooks, from the host itself or from a tool that already takes them, such as Argo Events.
+- Matches each change to the catalog's Repositories by URL. A change to a repository no Repository names, or only archived ones, is dropped.
+- Works out which files the change touched. When the webhook doesn't list them all, it asks the host.
+- Publishes one event for each change: `scm.push.v1`, `scm.pullrequest.v1` or `scm.tag.v1`. Workflows' repository triggers start runs from them.
+- Answers a Repository's pull requests and branches, and reports commit statuses to the host.
+
+It never creates webhooks on a host. Whoever administers the host, or the forwarding tool, does that.
+
+Events hold paths and names only: no file contents, diffs or commit messages. The plugin reads a commit message once, for the skip markers Workflows name (such as `[skip ci]`), and never keeps it.
+
+## Quick start
+
+1. Make a secret for the host's webhooks, and save it in a file in `secretsDir`:
+
+   ```sh
+   openssl rand -hex 32 > /etc/kigumi/scm/github-webhook
+   ```
+
+2. Configure the host in `kigumi.yml`:
+
+   ```yaml
+   plugins:
+     - name: scm
+       config:
+         secretsDir: /etc/kigumi/scm
+         hosts:
+           - id: github
+             type: github
+             webhookSecret: github-webhook
+             apiToken: github-api
+   ```
+
+3. On the host, add a webhook to the repository or organisation:
+
+   | Setting | Value |
+   |---|---|
+   | URL | `https://kigumi.example.com/api/_cap/scm.v1/hosts/github/hooks` |
+   | Content type | `application/json` |
+   | Secret | The secret from step 1 |
+   | Events | Pushes and pull requests; for tags, tag pushes too |
+
+4. Name the repository in a `Repository` entity whose `spec.url` is its URL. Changes to it now publish events.
+
+## Hosts
+
+Each host signs its webhooks its own way. The plugin checks it before it reads the body.
+
+| Type | How its webhooks are checked | Its event header |
+|---|---|---|
+| `github` | HMAC-SHA256 of the body, `X-Hub-Signature-256` | `X-GitHub-Event` |
+| `gitea` | HMAC-SHA256 of the body, `X-Gitea-Signature` | `X-Gitea-Event` |
+| `bitbucket-cloud` | HMAC-SHA256 of the body, `X-Hub-Signature` | `X-Event-Key` |
+| `bitbucket-datacenter` | HMAC-SHA256 of the body, `X-Hub-Signature` | `X-Event-Key` |
+| `gitlab` | The secret token, `X-Gitlab-Token` | `X-Gitlab-Event` |
+| `azure-devops` | A token in `X-Scm-Token`, an allowed address, and sent in the last 10 minutes | in the body |
+
+SHA-1 signatures are refused. Only `sha256=` is taken.
+
+Azure DevOps can't sign its webhooks. Add a header `X-Scm-Token: <the secret>` to its service hook, and list its addresses in `allowedAddresses`. Where that isn't enough, take its webhooks with a forwarder that checks them better, such as one behind your own gateway.
+
+### Rotating a secret
+
+Put the new secret on the first line of its file and the old one on the second. The plugin reads the file on every webhook, so both work at once. Change the secret on the host, then remove the old line.
+
+## Forwarders
+
+A tool that already takes the host's webhooks, such as Argo Events or Tekton Triggers, can pass them on instead. It posts the body as the host sent it, with the host's event header and delivery id header, to:
+
+```
+POST https://kigumi.example.com/api/_cap/scm.v1/hosts/<id>/events
+Authorization: Bearer <a token of the forwarder's service account>
+```
+
+The service account needs `scm.event.create`. Holding it starts every repository trigger's runs, so grant it to the forwarder alone.
+
+With `apiToken` set, the plugin checks each change with the host before it answers. The commit must be there, and be the branch's newest for a push, or the pull request's head. A change the host doesn't confirm is `422 not_confirmed` and audited. A host that can't be reached is `503`, for the forwarder to try again.
+
+The same change heard both ways, straight and forwarded, is one change.
+
+## Answers
+
+| The plugin answers | When | The host or forwarder |
+|---|---|---|
+| `202`, `received` | It kept the webhook | Is done |
+| `202`, `duplicate` | It took this delivery or change already | Is done |
+| `202`, `ignored` | No trigger uses the event, such as `ping` or `issues` | Is done |
+| `401` / `403` | The signature, token or address is wrong | Fix the secret |
+| `413` | The body is over `maxBodyBytes` | Raise it, or send smaller webhooks |
+| `503`, `Retry-After` | The spool is full, or a forwarded change can't be checked yet | Tries again |
+
+Refused webhooks are recorded in the audit log as `scm.webhook.refuse`, one event a minute for each address and reason.
+
+## Configuration
+
+| Key | Default | Description |
+|---|---|---|
+| `secretsDir` | none | The directory of the secrets hosts name, one file each, such as a mounted Kubernetes Secret. Read on every use, so secrets rotate in place. Required when a host names a secret. |
+| `maxBodyBytes` | `10485760` | The largest webhook taken, in bytes, from 64 KiB to 25 MiB. A larger one is answered `413`. |
+| `spool` | | Webhooks taken and not yet made into events, kept on disk. |
+| `spool.maxItems` | `10000` | How many it keeps, from 100 to 1000000. Past it, hosts are answered `503` with `Retry-After`. |
+| `hosts` | none | The git hosts, up to 50. |
+| `hosts[].id` | | Its id, in its webhook URL: `/api/_cap/scm.v1/hosts/<id>/hooks`. Lowercase letters, digits and `-`. |
+| `hosts[].type` | | `github`, `gitlab`, `gitea`, `bitbucket-cloud`, `bitbucket-datacenter` or `azure-devops`. |
+| `hosts[].baseUrl` | the hosted service | Where it is. Leave it out for github.com, gitlab.com, bitbucket.org and dev.azure.com. Required for Gitea and Bitbucket Data Center. |
+| `hosts[].webhookSecret` | none | The file in `secretsDir` with the secret its webhooks are signed with; GitLab's and Azure DevOps' token. A second line holds the old one while rotating. Without it, the host's changes are taken only from a forwarder. |
+| `hosts[].apiToken` | none | The file in `secretsDir` with a read-only API token. Used for the files a change touched, to check forwarded changes, and for pull requests and branches. Scopes: GitHub contents and pull requests read, GitLab `read_api`, Bitbucket repository read, Azure DevOps Code read. Without it, public repositories are read anonymously. |
+| `hosts[].statusToken` | none | The file in `secretsDir` with a token that can write commit statuses, for Workflows' `reportStatus`. Kept apart from `apiToken`, so that one stays read-only. |
+| `hosts[].allowedAddresses` | any | Addresses or CIDR ranges its webhooks can come from. Required for Azure DevOps. |
+| `hosts[].verifyForwarded` | `true` | Check changes a forwarder passes on with the host before taking them. Needs `apiToken`. |
+
+## Data
+
+The plugin keeps, in its data directory:
+
+- `spool/`: webhooks taken and not yet made into events. Each is written to disk before the host is answered, so a restart loses none.
+- `seen.json`: deliveries and changes of the last day, to tell one sent again.
+- `events.jsonl`: the events of the last day, for `listEvents`.
+
+See [the backup guide](../guides/backup.md).
+
+## Metrics
+
+The plugin serves its metrics to core (`telemetry.metrics` in its manifest), which adds them to `/_kigumi/metrics` with `plugin="scm"`, and [the SDK's metrics](../sdk/README.md#the-sdks-metrics) too. Its calls to hosts are also `http_client_request_duration_seconds`.
+
+| Metric | Type | Labels | Meaning |
+|---|---|---|---|
+| `scm_webhooks_total` | counter | `host`, `source` (`direct`, `forwarded`), `result` | Webhooks taken or refused: `accepted`, `duplicate`, `ignored`, `unavailable`, `not_confirmed`, or why one was refused: `bad_signature`, `bad_address`, `no_secret` or `stale` |
+| `scm_events_total` | counter | `host`, `type` | Events published |
+| `scm_changes_dropped_total` | counter | `host`, `reason` | Changes that made no event: `no_repository`, `archived`, `duplicate`, `unreadable` or `too_old` |
+| `scm_spool_depth` | gauge | | Webhooks taken and not yet made into events: a plugin that falls behind shows here first |
+| `scm_enrich_duration_seconds` | histogram | `host`, `result` (`ok`, `failed`) | How long asking a host for the files a change touched took |
+
+## Development
+
+```sh
+make build
+make test
+```
+
+The sample webhooks in `testdata/payloads` were recorded from real hosts by go-scm, under its license there.

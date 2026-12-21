@@ -1,0 +1,807 @@
+package main
+
+import (
+	"context"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/prometheus/client_golang/prometheus"
+
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/audit"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/authz"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/events"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/health"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/logs"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/metrics"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/permissions"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/route"
+	speccatalog "kigumi.sadman.xyz/kigumi/spec/catalog"
+)
+
+// defaultPluginName is the plugin's name unless core configures another.
+const defaultPluginName = "scm"
+
+const (
+	pluginVersion       = "0.1.0"
+	defaultMaxBodyBytes = 10 << 20
+	maxMaxBodyBytes     = 25 << 20
+	defaultSpoolMax     = 10000
+	maxConfigBytes      = 1 << 20
+	// confirmTimeout bounds asking the host about a forwarded change,
+	// before the forwarder is answered.
+	confirmTimeout = 10 * time.Second
+	// enrichFor bounds asking the host for a change's files: past it the
+	// event goes out without them, filesComplete false.
+	enrichFor = 2 * time.Minute
+	// retryFor is how long a delivery the catalog cannot place yet, such
+	// as while it has not read every source, is tried again.
+	retryFor = time.Hour
+	// markersEvery is how often the skip markers Workflows name are read.
+	markersEvery = time.Minute
+)
+
+// Event types, scm.v1's.
+const (
+	typePush        = "scm.push.v1"
+	typePullRequest = "scm.pullrequest.v1"
+	typeTag         = "scm.tag.v1"
+)
+
+var eventTypes = map[string]string{kindPush: typePush, kindPullRequest: typePullRequest, kindTag: typeTag}
+
+// Audit types, scm.v1's.
+const (
+	auditForward = "scm.event.create"
+	auditRefuse  = "scm.webhook.refuse"
+)
+
+// config is the operator's: the git hosts and where their secrets are.
+type config struct {
+	SecretsDir   string
+	Hosts        map[string]*host
+	MaxBodyBytes int64
+	SpoolMax     int
+}
+
+func parseConfig(raw []byte) (*config, error) {
+	var in struct {
+		SecretsDir   string       `json:"secretsDir"`
+		Hosts        []hostConfig `json:"hosts"`
+		MaxBodyBytes int64        `json:"maxBodyBytes"`
+		Spool        struct {
+			MaxItems int `json:"maxItems"`
+		} `json:"spool"`
+	}
+	dec := json.NewDecoder(strings.NewReader(string(raw)))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&in); err != nil {
+		return nil, err
+	}
+	c := &config{SecretsDir: in.SecretsDir, Hosts: map[string]*host{}, MaxBodyBytes: in.MaxBodyBytes, SpoolMax: in.Spool.MaxItems}
+	if c.MaxBodyBytes == 0 {
+		c.MaxBodyBytes = defaultMaxBodyBytes
+	}
+	if c.MaxBodyBytes < 1<<16 || c.MaxBodyBytes > maxMaxBodyBytes {
+		return nil, fmt.Errorf("maxBodyBytes is %d to %d", 1<<16, maxMaxBodyBytes)
+	}
+	if c.SpoolMax == 0 {
+		c.SpoolMax = defaultSpoolMax
+	}
+	if c.SpoolMax < 100 || c.SpoolMax > 1_000_000 {
+		return nil, errors.New("spool.maxItems is 100 to 1000000")
+	}
+	for _, hc := range in.Hosts {
+		h, err := newHost(hc)
+		if err != nil {
+			return nil, err
+		}
+		if _, dup := c.Hosts[h.ID]; dup {
+			return nil, fmt.Errorf("hosts: %s twice", h.ID)
+		}
+		if (h.WebhookSecret != "" || h.APIToken != "" || h.StatusToken != "") && c.SecretsDir == "" {
+			return nil, fmt.Errorf("hosts.%s names secrets, so secretsDir is required", h.ID)
+		}
+		c.Hosts[h.ID] = h
+	}
+	return c, nil
+}
+
+type server struct {
+	name       string
+	configured atomic.Bool
+	health     health.Conditions
+	token      [sha256.Size]byte
+	api        *http.ServeMux
+	now        func() time.Time
+
+	catalog *catalog.Client
+	authz   *authz.Client
+	events  *events.Publisher
+	audit   *audit.Recorder
+
+	dataDir string
+	spool   *spool
+	seen    *seen
+	log     *eventLog
+	wake    chan struct{}
+	markers atomic.Pointer[[]string]
+	refused *refusals
+	answers answers
+
+	m struct {
+		reg      *metrics.Registry
+		webhooks *prometheus.CounterVec
+		events   *prometheus.CounterVec
+		dropped  *prometheus.CounterVec
+		spool    prometheus.Gauge
+		enrich   *prometheus.HistogramVec
+	}
+
+	mu  sync.Mutex
+	cfg *config // nil until configured
+}
+
+func newServer(token, core, dataDir string) (*server, error) {
+	s := &server{name: defaultPluginName, token: sha256.Sum256([]byte(token)), now: time.Now, dataDir: dataDir, wake: make(chan struct{}, 1)}
+	hc := &http.Client{Timeout: 10 * time.Second, Transport: logs.Transport(nil)}
+	s.catalog = &catalog.Client{Core: core, Token: token, HTTP: hc}
+	s.authz = &authz.Client{Core: core, Token: token}
+	s.events = events.NewPublisher(core, token)
+	s.audit = audit.New(core, token)
+	s.refused = &refusals{counts: map[refusalKey]int{}}
+	var err error
+	if s.spool, err = openSpool(filepath.Join(dataDir, "spool"), defaultSpoolMax); err != nil {
+		return nil, err
+	}
+	if s.seen, err = openSeen(filepath.Join(dataDir, "seen.json"), s.now); err != nil {
+		return nil, err
+	}
+	if s.log, err = openEventLog(filepath.Join(dataDir, "events.jsonl"), s.now); err != nil {
+		return nil, err
+	}
+	defaults := speccatalog.DefaultSkipMarkers
+	s.markers.Store(&defaults)
+	s.api = http.NewServeMux()
+	s.initMetrics()
+	s.api.HandleFunc("GET /_kigumi/manifest", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, http.StatusOK, s.manifest()) })
+	s.api.HandleFunc("GET /_kigumi/health", s.handleHealth)
+	s.api.HandleFunc("PUT /_kigumi/config", s.handleConfig)
+	s.api.HandleFunc("POST /_kigumi/cap/scm.v1/hosts/{host}/hooks", s.handleHook)
+	s.api.HandleFunc("POST /_kigumi/cap/scm.v1/hosts/{host}/events", s.handleForward)
+	s.api.HandleFunc("GET /_kigumi/cap/scm.v1/events", s.handleEvents)
+	s.api.HandleFunc("GET /_kigumi/cap/scm.v1/repositories/{namespace}/{name}/pullrequests", s.handlePullRequests)
+	s.api.HandleFunc("GET /_kigumi/cap/scm.v1/repositories/{namespace}/{name}/branches", s.handleBranches)
+	s.api.HandleFunc("POST /_kigumi/cap/scm.v1/repositories/{namespace}/{name}/statuses", s.handleStatus)
+	s.api.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		writeError(w, http.StatusNotFound, "not_found", "no such endpoint")
+	})
+	s.health.ReadyWhen(health.Configured, "Spool")
+	s.health.Set("Spool", true, "Taking", "")
+	return s, nil
+}
+
+func (s *server) initMetrics() {
+	r := metrics.New(defaultPluginName)
+	s.m.reg = r
+	s.m.webhooks = r.Counter("webhooks_total", "Webhooks taken or refused, by host, source (direct or forwarded) and result: accepted, duplicate, ignored or a reason refused, such as bad_signature.", "host", "source", "result")
+	s.m.events = r.Counter("events_total", "Events published, by host and type.", "host", "type")
+	s.m.dropped = r.Counter("changes_dropped_total", "Changes heard of that made no event, by host and reason: no_repository, archived, unreadable or too_old.", "host", "reason")
+	s.m.spool = r.Gauge("spool_depth", "Webhooks taken and not yet made into events.").WithLabelValues()
+	s.m.enrich = r.Histogram("enrich_duration_seconds", "How long asking a host for the files a change touched took, by host and result: ok or failed.",
+		[]float64{.1, .25, .5, 1, 2.5, 5, 10, 30, 60, 120}, "host", "result")
+	s.api.Handle("GET /_kigumi/metrics", r.Handler())
+}
+
+// ServeHTTP checks the bearer token on every request before routing: core
+// sends its own, also for webhooks, which reach the plugin only through
+// core.
+func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if !s.tokenOK(r) {
+		w.Header().Set("WWW-Authenticate", "Bearer")
+		writeError(w, http.StatusUnauthorized, "unauthorized", "missing or invalid plugin token")
+		return
+	}
+	route.Named(s.api).ServeHTTP(w, r)
+}
+
+func (s *server) tokenOK(r *http.Request) bool {
+	h := r.Header.Get("Authorization")
+	const prefix = "Bearer "
+	if len(h) <= len(prefix) || !strings.EqualFold(h[:len(prefix)], prefix) {
+		return false
+	}
+	got := sha256.Sum256([]byte(h[len(prefix):]))
+	return subtle.ConstantTimeCompare(got[:], s.token[:]) == 1
+}
+
+func (s *server) config() *config {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.cfg
+}
+
+func (s *server) applyConfig(raw []byte) error {
+	c, err := parseConfig(raw)
+	if err != nil {
+		return err
+	}
+	s.mu.Lock()
+	s.cfg = c
+	s.mu.Unlock()
+	s.spool.mu.Lock()
+	s.spool.max = c.SpoolMax
+	s.spool.mu.Unlock()
+	s.configured.Store(true)
+	return nil
+}
+
+func (s *server) handleConfig(w http.ResponseWriter, r *http.Request) {
+	raw, err := io.ReadAll(io.LimitReader(r.Body, maxConfigBytes))
+	if err == nil {
+		err = s.applyConfig(raw)
+	}
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_config", err.Error())
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *server) handleHealth(w http.ResponseWriter, r *http.Request) {
+	s.health.SetConfigured(s.configured.Load())
+	s.health.Write(w)
+}
+
+// ---- intake ----
+
+// hostFor answers the configured host the path names, or answers the
+// request and nil.
+func (s *server) hostFor(w http.ResponseWriter, r *http.Request) (*config, *host) {
+	c := s.config()
+	if c == nil {
+		writeError(w, http.StatusServiceUnavailable, "not_configured", "scm is starting; try again")
+		return nil, nil
+	}
+	h := c.Hosts[r.PathValue("host")]
+	if h == nil {
+		writeError(w, http.StatusNotFound, "no_host", "no git host "+r.PathValue("host"))
+		return nil, nil
+	}
+	return c, h
+}
+
+// readBody reads at most max bytes of the body, or answers 413.
+func readBody(w http.ResponseWriter, r *http.Request, max int64) ([]byte, bool) {
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, max))
+	var tooBig *http.MaxBytesError
+	switch {
+	case errors.As(err, &tooBig):
+		writeError(w, http.StatusRequestEntityTooLarge, "too_large", "the webhook is over maxBodyBytes")
+		return nil, false
+	case err != nil:
+		writeError(w, http.StatusBadRequest, "bad_request", "the body cannot be read")
+		return nil, false
+	}
+	return body, true
+}
+
+// handleHook takes a webhook straight from the host: signed, or for
+// Azure DevOps with its token from an allowed address.
+func (s *server) handleHook(w http.ResponseWriter, r *http.Request) {
+	c, h := s.hostFor(w, r)
+	if h == nil {
+		return
+	}
+	body, ok := readBody(w, r, c.MaxBodyBytes)
+	if !ok {
+		return
+	}
+	addr := strings.TrimSpace(strings.Split(r.Header.Get("X-Forwarded-For"), ",")[0])
+	if err := h.verify(r.Header, body, addr, c.SecretsDir, s.now()); err != nil {
+		s.m.webhooks.WithLabelValues(h.ID, "direct", err.Error()).Inc()
+		s.refused.add(h.ID, addr, err.Error())
+		code, status := "bad_signature", http.StatusUnauthorized
+		if errors.Is(err, errBadAddress) {
+			code, status = "bad_address", http.StatusForbidden
+		}
+		writeError(w, status, code, "the webhook's signature or token is not the host's secret, or it came from an address the host does not allow")
+		return
+	}
+	s.take(w, r, h, "direct", body, false)
+}
+
+// handleForward takes a webhook a forwarder passes on, for a caller
+// holding scm.event.create, checked with the host first where it can be.
+func (s *server) handleForward(w http.ResponseWriter, r *http.Request) {
+	identity := r.Header.Get("X-Kigumi-Identity")
+	if identity == "" {
+		writeError(w, http.StatusUnauthorized, "unauthenticated", "X-Kigumi-Identity is required")
+		return
+	}
+	c, h := s.hostFor(w, r)
+	if h == nil {
+		return
+	}
+	allowed, err := s.authz.Allowed(r.Context(), identity, authz.Check{Permission: permissions.ScmEventCreate})
+	switch {
+	case err != nil:
+		writeError(w, http.StatusServiceUnavailable, "permission_unavailable", "permissions cannot be checked; try again")
+		return
+	case !allowed:
+		s.recordForward(r, h, audit.Denied, "forbidden", nil)
+		writeError(w, http.StatusForbidden, "forbidden", "you need scm.event.create to pass on webhooks")
+		return
+	}
+	body, ok := readBody(w, r, c.MaxBodyBytes)
+	if !ok {
+		return
+	}
+	confirmed := false
+	if h.verifyForwarded() && kindOf(h.hostEvent(r.Header, body)) != "" {
+		p, err := parse(h, r.Header, body)
+		if err == nil {
+			ctx, cancel := context.WithTimeout(r.Context(), confirmTimeout)
+			err = h.confirm(ctx, c.SecretsDir, p)
+			cancel()
+		}
+		switch {
+		case errors.Is(err, errIgnored):
+		case errors.Is(err, errNotConfirmed):
+			s.m.webhooks.WithLabelValues(h.ID, "forwarded", "not_confirmed").Inc()
+			s.recordForward(r, h, audit.Failure, "not_confirmed", nil)
+			writeError(w, http.StatusUnprocessableEntity, "not_confirmed", "the git host does not confirm this change")
+			return
+		case err != nil && strings.HasPrefix(err.Error(), "payload"):
+			s.recordForward(r, h, audit.Failure, "bad_request", nil)
+			writeError(w, http.StatusBadRequest, "bad_request", "the body is not the host's webhook: "+err.Error())
+			return
+		case err != nil:
+			slog.WarnContext(r.Context(), "cannot check a forwarded change with the host", "host", h.ID, "err", err)
+			w.Header().Set("Retry-After", "30")
+			writeError(w, http.StatusServiceUnavailable, "host_unavailable", "the git host cannot be reached to check the change; try again")
+			return
+		default:
+			confirmed = true
+		}
+	}
+	s.take(w, r, h, "forwarded", body, confirmed)
+}
+
+func (s *server) recordForward(r *http.Request, h *host, outcome, reason string, data map[string]any) {
+	if data == nil {
+		data = map[string]any{}
+	}
+	data["host"] = h.ID
+	if reason != "" {
+		data["reason"] = reason
+	}
+	s.audit.Report(r.Context(), r, audit.Event{Type: auditForward, Outcome: outcome, Reason: reason, Data: data})
+}
+
+// take keeps a delivery and answers 202, or answers what is wrong.
+func (s *server) take(w http.ResponseWriter, r *http.Request, h *host, source string, body []byte, confirmed bool) {
+	event := h.hostEvent(r.Header, body)
+	if kindOf(event) == "" {
+		s.m.webhooks.WithLabelValues(h.ID, source, "ignored").Inc()
+		if source == "forwarded" {
+			s.recordForward(r, h, audit.Success, "", map[string]any{})
+		}
+		writeJSON(w, http.StatusAccepted, map[string]any{"received": h.deliveryID(r.Header, body), "ignored": "no trigger uses " + strconv.Quote(event) + " events"})
+		return
+	}
+	id := h.deliveryID(r.Header, body)
+	key := ""
+	if id != "" {
+		key = "delivery:" + h.ID + ":" + id
+		if s.seen.has(key) {
+			s.m.webhooks.WithLabelValues(h.ID, source, "duplicate").Inc()
+			if source == "forwarded" {
+				s.recordForward(r, h, audit.Success, "", map[string]any{"duplicate": true})
+			}
+			writeJSON(w, http.StatusAccepted, map[string]any{"received": id, "duplicate": true})
+			return
+		}
+	} else {
+		id = newID()
+	}
+	d := &delivery{ID: safeID(id), Host: h.ID, Source: source, Received: s.now().UTC(), Header: map[string][]string{}, Body: body, Confirmed: confirmed}
+	for _, k := range keptHeaders {
+		if v := r.Header.Values(k); len(v) > 0 {
+			d.Header[k] = v
+		}
+	}
+	if err := s.spool.put(d); err != nil {
+		if !errors.Is(err, errSpoolFull) {
+			slog.ErrorContext(r.Context(), "cannot keep a webhook", "host", h.ID, "err", err)
+		}
+		s.health.Set("Spool", false, "Full", "webhooks wait to be made into events; the plugin is behind or the catalog cannot be reached")
+		s.m.webhooks.WithLabelValues(h.ID, source, "unavailable").Inc()
+		w.Header().Set("Retry-After", "60")
+		writeError(w, http.StatusServiceUnavailable, "unavailable", "scm cannot take more webhooks now; try again")
+		return
+	}
+	if key != "" {
+		s.seen.add(key)
+	}
+	s.m.webhooks.WithLabelValues(h.ID, source, "accepted").Inc()
+	s.m.spool.Set(float64(s.spool.depth()))
+	if source == "forwarded" {
+		s.recordForward(r, h, audit.Success, "", map[string]any{"event": d.ID})
+	}
+	select {
+	case s.wake <- struct{}{}:
+	default:
+	}
+	writeJSON(w, http.StatusAccepted, map[string]any{"received": id})
+}
+
+// safeID makes a delivery id fit a file name.
+func safeID(id string) string {
+	return strings.Map(func(r rune) rune {
+		if r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '-' || r == '_' {
+			return r
+		}
+		return '_'
+	}, id)
+}
+
+// ---- events ----
+
+func (s *server) handleEvents(w http.ResponseWriter, r *http.Request) {
+	identity := r.Header.Get("X-Kigumi-Identity")
+	if identity == "" {
+		writeError(w, http.StatusUnauthorized, "unauthenticated", "X-Kigumi-Identity is required")
+		return
+	}
+	limit := 100
+	if v := r.URL.Query().Get("limit"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 1 || n > 500 {
+			writeError(w, http.StatusBadRequest, "bad_request", "limit is 1 to 500")
+			return
+		}
+		limit = n
+	}
+	allowed, err := s.authz.Allowed(r.Context(), identity, authz.Check{Permission: permissions.ScmEventRead})
+	switch {
+	case err != nil:
+		writeError(w, http.StatusServiceUnavailable, "permission_unavailable", "permissions cannot be checked; try again")
+		return
+	case !allowed:
+		writeError(w, http.StatusForbidden, "forbidden", "you need scm.event.read to read repository changes")
+		return
+	}
+	evs, next, err := s.log.list(r.URL.Query().Get("cursor"), limit)
+	switch {
+	case errors.Is(err, errGone):
+		writeError(w, http.StatusGone, "gone", "the cursor is older than the day of events kept")
+		return
+	case err != nil:
+		writeError(w, http.StatusBadRequest, "bad_cursor", "cursor is not one listEvents gave")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": evs, "nextCursor": next})
+}
+
+// MarshalJSON writes an event as scm.v1's Event.
+func (e event) MarshalJSON() ([]byte, error) {
+	type plain struct {
+		ID      string    `json:"id"`
+		Type    string    `json:"type"`
+		Time    time.Time `json:"time"`
+		Subject string    `json:"subject,omitempty"`
+		Data    change    `json:"data"`
+	}
+	return json.Marshal(plain{e.ID, e.Type, e.Time, e.Subject, e.Data})
+}
+
+// ---- processing ----
+
+// run starts the plugin's work: sending events and audit, making
+// deliveries into events, reading Workflows' skip markers and recording
+// refused webhooks each minute.
+func (s *server) run(ctx context.Context) {
+	go s.events.Run(ctx)
+	go s.audit.Run(ctx)
+	go s.work(ctx)
+	go s.readMarkers(ctx)
+	go s.refused.run(ctx, s)
+}
+
+// work makes deliveries into events, oldest first, one at a time.
+func (s *server) work(ctx context.Context) {
+	backoff := time.Second
+	for {
+		s.m.spool.Set(float64(s.spool.depth()))
+		d, err := s.spool.next()
+		if err != nil {
+			slog.Error("spool", "err", err)
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(time.Second):
+			}
+			continue
+		}
+		if d == nil {
+			s.health.Set("Spool", true, "Taking", "")
+			select {
+			case <-ctx.Done():
+				return
+			case <-s.wake:
+			case <-time.After(time.Minute):
+			}
+			continue
+		}
+		if err := s.process(ctx, d); err != nil {
+			// The catalog or core cannot be reached: try again, the
+			// delivery kept.
+			slog.Warn("cannot make a webhook into an event yet; trying again", "host", d.Host, "delivery", d.ID, "err", err)
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(backoff):
+			}
+			backoff = min(backoff*2, time.Minute)
+			continue
+		}
+		backoff = time.Second
+		s.spool.done(d)
+	}
+}
+
+// process makes one delivery into an event, or drops it with a reason.
+// It answers an error only for what may pass, to try again.
+func (s *server) process(ctx context.Context, d *delivery) error {
+	c := s.config()
+	if c == nil {
+		return errors.New("not configured yet")
+	}
+	h := c.Hosts[d.Host]
+	drop := func(reason string, args ...any) error {
+		s.m.dropped.WithLabelValues(d.Host, reason).Inc()
+		slog.Info("change makes no event", append([]any{"host", d.Host, "delivery", d.ID, "reason", reason}, args...)...)
+		return nil
+	}
+	if h == nil {
+		return drop("unreadable", "err", "the host is no longer configured")
+	}
+	if s.now().Sub(d.Received) > keepFor {
+		return drop("too_old")
+	}
+	p, err := parse(h, d.Header, d.Body)
+	if errors.Is(err, errIgnored) {
+		return nil
+	}
+	if err != nil {
+		return drop("unreadable", "err", err)
+	}
+	ch := &p.change
+	ch.DeliveryID = d.ID
+	// The same change heard twice under different delivery ids, such as
+	// straight and forwarded, is one change.
+	changeKey := strings.Join([]string{"change", h.ID, p.kind, p.repoPath, ch.Ref, ch.After, prActionOf(ch)}, ":")
+	if s.seen.has(changeKey) {
+		return drop("duplicate")
+	}
+	lookup, err := s.catalog.LookupRepository(ctx, ch.URL, nil, "")
+	if err != nil {
+		var ce *catalog.Error
+		if errors.As(err, &ce) && ce.Status == http.StatusBadRequest {
+			return drop("unreadable", "err", "not a repository URL")
+		}
+		return err
+	}
+	for _, raw := range lookup.Repositories {
+		var e struct {
+			Kind     string `json:"kind"`
+			Metadata struct {
+				Namespace string `json:"namespace"`
+				Name      string `json:"name"`
+			} `json:"metadata"`
+			Spec struct {
+				Lifecycle string `json:"lifecycle"`
+			} `json:"spec"`
+		}
+		if json.Unmarshal(raw, &e) == nil && e.Spec.Lifecycle != "archived" {
+			ch.Repositories = append(ch.Repositories, "repository:"+e.Metadata.Namespace+"/"+e.Metadata.Name)
+		}
+	}
+	switch {
+	case len(ch.Repositories) == 0 && !lookup.Complete && s.now().Sub(d.Received) < retryFor:
+		return errors.New("the catalog has not read every source yet")
+	case len(ch.Repositories) == 0 && len(lookup.Repositories) > 0:
+		return drop("archived")
+	case len(ch.Repositories) == 0:
+		return drop("no_repository", "url", ch.URL)
+	}
+	if !ch.FilesComplete {
+		ectx, cancel := context.WithTimeout(ctx, enrichFor)
+		start := s.now()
+		err := h.enrich(ectx, c.SecretsDir, p)
+		cancel()
+		result := "ok"
+		if err != nil {
+			result = "failed"
+			ch.Files, ch.FilesComplete = nil, false
+			if !errors.Is(err, errNoCredential) {
+				slog.Warn("cannot list the files a change touched; its triggers do as onUnknownPaths says", "host", h.ID, "delivery", d.ID, "err", err)
+			}
+		}
+		s.m.enrich.WithLabelValues(h.ID, result).Observe(s.now().Sub(start).Seconds())
+	}
+	if m := skipMarkers(p.message, *s.markers.Load()); len(m) > 0 {
+		ch.Skip = &skip{Markers: m}
+	}
+	p.message = ""
+	if _, err := s.seen.add(changeKey); err != nil {
+		return err
+	}
+	e, err := s.log.append(event{ID: d.ID, Type: eventTypes[p.kind], Time: s.now().UTC(), Subject: lookup.Identity, Data: *ch})
+	if err != nil {
+		slog.Error("cannot keep an event for listEvents", "err", err)
+	}
+	t := e.Time
+	s.events.Publish(events.Event{Type: e.Type, Subject: e.Subject, Data: e.Data, ID: e.ID, Time: &t})
+	s.m.events.WithLabelValues(h.ID, e.Type).Inc()
+	// Pages read the Repository's pull requests and branches again.
+	s.answers.drop(ch.Repositories)
+	return nil
+}
+
+func prActionOf(c *change) string {
+	if c.PullRequest == nil {
+		return ""
+	}
+	return strconv.Itoa(c.PullRequest.Number) + ":" + c.PullRequest.Action
+}
+
+// readMarkers reads, every markersEvery, the skip markers the catalog's
+// Workflows' triggers name, with the default ones: the markers a change's
+// commit message is searched for.
+func (s *server) readMarkers(ctx context.Context) {
+	for {
+		set := append([]string(nil), speccatalog.DefaultSkipMarkers...)
+		_, err := s.catalog.List(ctx, catalog.Query{Kind: "workflow"}, "", func(raw json.RawMessage) {
+			var e struct {
+				Spec map[string]any `json:"spec"`
+			}
+			if json.Unmarshal(raw, &e) != nil {
+				return
+			}
+			ts, _ := speccatalog.ParseTriggers(e.Spec)
+			for _, t := range ts {
+				for _, m := range t.Repository.Markers() {
+					if !contains(set, m) {
+						set = append(set, m)
+					}
+				}
+			}
+		})
+		if err == nil {
+			s.markers.Store(&set)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(markersEvery):
+		}
+	}
+}
+
+// refusals counts webhooks refused straight, by host, address and
+// reason, and records them each minute as one audit event each, so a
+// flood of them is one event a minute.
+type refusals struct {
+	mu     sync.Mutex
+	counts map[refusalKey]int
+}
+
+type refusalKey struct{ host, address, reason string }
+
+func (f *refusals) add(host, address, reason string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.counts) < 10000 {
+		f.counts[refusalKey{host, address, reason}]++
+	}
+}
+
+func (f *refusals) run(ctx context.Context, s *server) {
+	t := time.NewTicker(time.Minute)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+		f.flush(ctx, s)
+	}
+}
+
+// flush records the refusals counted since the last.
+func (f *refusals) flush(ctx context.Context, s *server) {
+	f.mu.Lock()
+	counts := f.counts
+	f.counts = map[refusalKey]int{}
+	f.mu.Unlock()
+	for k, n := range counts {
+		s.audit.Report(ctx, nil, audit.Event{Type: auditRefuse, Outcome: audit.Denied, Reason: k.reason,
+			Data: map[string]any{"host": k.host, "address": k.address, "count": n, "reason": k.reason}})
+	}
+}
+
+// ---- manifest ----
+
+func (s *server) manifest() map[string]any {
+	str := func(d string) map[string]any {
+		return map[string]any{"type": "string", "minLength": 1, "description": d}
+	}
+	return map[string]any{
+		"apiVersion":  "kigumi/v1",
+		"name":        s.name,
+		"version":     pluginVersion,
+		"title":       "Git hosts",
+		"description": "Takes git hosts' webhooks, straight or from a forwarder such as Argo Events, and publishes what changed in each repository for Workflows' repository triggers",
+		"telemetry":   map[string]any{"metrics": map[string]any{"prefix": metrics.Prefix(defaultPluginName)}},
+		"provides":    []string{"scm.v1"},
+		"requires":    []string{"catalog.v1", "permission.v1"},
+		"events":      map[string]any{"provides": []string{typePush, typePullRequest, typeTag}},
+		"configSchema": map[string]any{
+			"type":                 "object",
+			"additionalProperties": false,
+			"properties": map[string]any{
+				"secretsDir": str("The directory of the secrets hosts name (webhookSecret, apiToken, statusToken), one file each, such as a mounted Kubernetes Secret; read on every use, so a secret rotated in place takes at once"),
+				"maxBodyBytes": map[string]any{"type": "integer", "minimum": 1 << 16, "maximum": maxMaxBodyBytes, "default": defaultMaxBodyBytes,
+					"description": "The largest webhook taken, in bytes; a larger one is answered 413"},
+				"spool": map[string]any{"type": "object", "additionalProperties": false, "description": "Webhooks taken and not yet made into events, kept on disk",
+					"properties": map[string]any{"maxItems": map[string]any{"type": "integer", "minimum": 100, "maximum": 1000000, "default": defaultSpoolMax,
+						"description": "How many it keeps; past it, hosts are answered 503 with Retry-After"}}},
+				"hosts": map[string]any{"type": "array", "maxItems": 50, "description": "The git hosts, each by an id of its own, which its webhook URL names",
+					"items": map[string]any{"type": "object", "additionalProperties": false, "required": []string{"id", "type"},
+						"properties": map[string]any{
+							"id":            map[string]any{"type": "string", "pattern": hostIDRE.String(), "description": "Its id, in its webhook URL: /api/_cap/scm.v1/hosts/<id>/hooks"},
+							"type":          map[string]any{"type": "string", "enum": hostTypes, "description": "What kind of host it is"},
+							"baseUrl":       map[string]any{"type": "string", "pattern": "^https?://", "description": "Where it is; left out for github.com, gitlab.com, bitbucket.org and dev.azure.com, required for Gitea and Bitbucket Data Center"},
+							"webhookSecret": str("The file in secretsDir with the secret its webhooks are signed with (its token for GitLab and Azure DevOps); a second line holds the one before while it is rotated. Without it, the host's webhooks are taken only from a forwarder"),
+							"apiToken":      str("The file in secretsDir with a read-only token of the host's API, for the files a change touched and to check forwarded changes: GitHub contents and pull requests read, GitLab read_api, Bitbucket repository read, Azure DevOps Code read"),
+							"statusToken":   str("The file in secretsDir with a token that may write commit statuses, for Workflows' reportStatus; apart from apiToken so the read-only one stays read-only"),
+							"allowedAddresses": map[string]any{"type": "array", "maxItems": 100, "items": map[string]any{"type": "string"},
+								"description": "Addresses or CIDR ranges its webhooks may come from; required for Azure DevOps, which cannot sign them"},
+							"verifyForwarded": map[string]any{"type": "boolean", "default": true,
+								"description": "Check changes a forwarder passes on with the host before taking them: the commit must be the branch's newest. Needs apiToken"},
+						}}},
+			},
+		},
+	}
+}
+
+func writeJSON(w http.ResponseWriter, code int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(code)
+	json.NewEncoder(w).Encode(v)
+}
+
+func writeJSONTo(w io.Writer, v any) error {
+	enc := json.NewEncoder(w)
+	enc.SetIndent("", "  ")
+	return enc.Encode(v)
+}
+
+func writeError(w http.ResponseWriter, code int, errCode, msg string) {
+	writeJSON(w, code, map[string]any{"error": map[string]string{"code": errCode, "message": msg}})
+}

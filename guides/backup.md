@@ -31,6 +31,8 @@ Each plugin core runs keeps its files in its own data directory, `<dataDir>/<plu
 | `notifications` | `inboxes.json`, `preferences.json`, `silences.json`, `deliveries.json`, `platform-health.json` | Inboxes, people's choices, silences, the delivery record, what platform health has told | Yes | Inboxes are empty, choices and silences gone; platform health tells open problems again |
 | `notify-email` | `sent.json` | Deliveries sent in the last week | No | A delivery retried after a lost answer may be sent twice |
 | `notify-webhook` | `sent.json` | Deliveries sent in the last week | No | A delivery retried after a lost answer may be sent twice |
+| `scm` | `spool/` | Webhooks taken and not yet made into events | Yes, while it runs | Changes taken and not yet published start no runs |
+| `scm` | `seen.json`, `events.jsonl` | Deliveries and events of the last day | No | A webhook sent again may start runs twice; `listEvents` starts empty |
 | `workflow-dagu` | `pauses.json` | Who paused each schedule, why and until when | Yes | Paused schedules stay paused in Dagu, without who or why |
 | `workflow-dagu` | `watched-runs.json` | The runs already told of | No | Runs finished while it was lost may be told twice |
 
