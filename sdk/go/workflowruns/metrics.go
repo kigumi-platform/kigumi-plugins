@@ -18,11 +18,14 @@ const (
 	TriggerRetry    Trigger = "retry"
 	TriggerRerun    Trigger = "rerun"
 	TriggerAPI      Trigger = "api"
-	TriggerOther    Trigger = "other"
+	// TriggerRepository is a run a repository change started, through
+	// the Workflow's spec.triggers.
+	TriggerRepository Trigger = "repository"
+	TriggerOther      Trigger = "other"
 )
 
 // Triggers are all of a run's triggers, in the contract's order.
-var Triggers = []Trigger{TriggerManual, TriggerSchedule, TriggerRetry, TriggerRerun, TriggerAPI, TriggerOther}
+var Triggers = []Trigger{TriggerManual, TriggerSchedule, TriggerRetry, TriggerRerun, TriggerAPI, TriggerRepository, TriggerOther}
 
 // ResultSkipped is the result of a run skipped before it started: the
 // contract's cancelled with the statusLabel skipped, counted apart so a

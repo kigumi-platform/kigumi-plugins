@@ -277,6 +277,7 @@ Something people can start from the [`workflows`](../../workflows/README.md) plu
 | `deployment` | mapping | Its runs are deployments: what the entity a run is for has live, and its history, on the entity's Deployments tab and for whatever else reads deployment-source.v1, through deployment-source-workflows. A run that succeeded deployed its version, live until a later one succeeds. Each is a parameter of the run, by its field name; an engine reports the ones asked for (workflow.v1 listRuns params). Only runs this Workflow's targets could be started for count, so a run labelled for another team's entity is not taken for its deployment. |
 | `steps` | list of mappings | The pages of the form, each with a `title` and its `fields`. Without it, one page; fields in no step go on a last page. |
 | `repositories` | list of mappings | The repositories its definition is kept in, each with the folder that holds it in a repository that holds more. |
+| `triggers` | list of triggers | What starts its runs when a repository changes: a push, a pull request or a tag, filtered by branch and by the files changed. kigumi starts these runs itself, through the engine, when the scm plugin hears of the change from the git host, directly or through a forwarder such as Argo Events. Each run starts as the trigger's `serviceAccount` and goes through the run gate as any run does, so `suspend` and policies on workflow.run.start hold for it. A schedule is not one of these: it stays the engine's. |
 <!-- /fields -->
 
 How `targets` and `prefill` open the form from an entity is in the [workflows README](../../workflows/README.md#workflows-on-entity-pages), and how runs get `labels` in [workflow-dagu](../../workflow-dagu/README.md#run-labels).
@@ -294,6 +295,54 @@ spec:
     - {title: Service, fields: [NAME, LANGUAGE]}
     - {title: Deploy, fields: [ENV, REPLICAS]}
 ```
+
+### Workflow triggers
+
+`spec.triggers` start runs when a repository changes. The globs they filter by, and every field below them, are in [Catalog entities](../../../kigumi/docs/catalog-entities.md#workflow-triggers).
+
+```yaml
+spec:
+  targets:
+    - {kinds: [component], types: [service]}
+  triggers:
+    - name: build-on-main
+      serviceAccount: ci-builder         # runs start as this account
+      repository:
+        fromTargets: true                # each service's Repository, at its folder
+        push:
+          branches: {include: [main]}
+          paths: {exclude: ["**/*.md"]}
+      target: matchedEntities            # one run per service the push changed
+```
+
+Each trigger:
+
+<!-- fields: Workflow.triggers -->
+| Field | Type | Description |
+|---|---|---|
+| `name` | text | Its id, unique in the Workflow, for pausing it and in its runs' trigger. Required. |
+| `serviceAccount` | ref (`serviceaccount`) | Who its runs start as, a ServiceAccount the Workflow's owner also owns. It needs workflow.run.start on the Workflow, and to read the Repository and every entity a run is for; a trigger whose account lacks them starts nothing, and the Workflow's status says why. Required. |
+| `repository` | mapping | Which repository and which changes to it. At least one of `push`, `pullRequest` and `tag`; a kind of change it leaves out starts nothing. Required. |
+| `target` | one of `workflow`, `matchedEntities` | workflow (the default): one run for the change. matchedEntities: one run for each entity its `targets` select whose repository folder holds a changed file, the deepest folder taking a file, as `kigumi catalog affected` answers; the run is for that entity. |
+| `fanOut` | mapping | For matchedEntities, the most runs one change starts; over it, none start and the Workflow's status says why. |
+| `concurrency` | mapping | What happens when a change comes while a run it started for the same key is still going. queue (the default): the newer waits, and of several waiting only the newest runs. cancelPrevious: the older is stopped, where the engine can stop runs, else queued. allow: both run. The key is ref, the branch or tag; entity, the entity the run is for; or ref+entity. |
+| `with` | mapping of text | Values for the form's fields, field name to template. A template has the fields of `prefill`, of the entity the run is for, and `{trigger.<field>}`: ref, the branch or tag's short name; sha, the commit; before, the commit before a push; repository, the Repository's ref; event, push, pullRequest or tag; number, a pull request's; actor, the git host's login of who pushed. The run also gets all of them as KIGUMI_TRIGGER, one JSON object, where the workflow asks for it. |
+| `reportStatus` | mapping | Report each run to the git host as a commit status (a check), pending when it starts, then success or failure. The scm plugin needs a credential that may write statuses on that host. |
+<!-- /fields -->
+
+Its `repository`:
+
+<!-- fields: Workflow.triggers.repository -->
+| Field | Type | Description |
+|---|---|---|
+| `ref` | ref (`repository`) | The Repository. |
+| `fromTargets` | boolean | The repositories of the entities its `targets` select, each at the folders they name: a change starts a run only when it touches one of their folders, for the monorepo shared by many services. Needs `targets` and `target: matchedEntities`. |
+| `push` | mapping | Pushes to branches. |
+| `pullRequest` | mapping | Pull requests (merge requests), opened or updated. |
+| `tag` | mapping | Tags pushed. |
+| `onUnknownPaths` | one of `run`, `skip` | What to do when the files changed are not known in full, such as a push too big for the git host to list: run (the default), as if the paths matched, or skip. |
+| `skipMarkers` | `default`, `none` or a mapping with `markers` | Commit messages that skip the run: default, the usual `[skip ci]`, `[ci skip]` and `***NO_CI***`; none; or your own list. The newest commit's message is read when the change is heard of and never kept. |
+<!-- /fields -->
 
 ## Documentation
 

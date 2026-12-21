@@ -42,6 +42,8 @@ var canonical = map[string]string{
 	"hasInstance":   "instanceOf",
 	"linkedFrom":    "linksTo",
 	"repositoryOf":  "usesRepository",
+	"runsFor":       "runsAs",
+	"triggers":      "triggeredBy",
 }
 
 type graphNode struct {

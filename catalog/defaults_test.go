@@ -923,7 +923,8 @@ func TestGlobalNamespacesConfig(t *testing.T) {
 // A built-in kind with a relation type in neither list fails
 // TestGuardedFields, so someone decides which it is.
 var notGrants = []string{"dependsOn", "dependencyOf",
-	"providesApi", "apiProvidedBy", "consumesApi", "apiConsumedBy", "documents", "documentedBy", "linksTo", "linkedFrom", "usesRepository", "repositoryOf"}
+	"providesApi", "apiProvidedBy", "consumesApi", "apiConsumedBy", "documents", "documentedBy", "linksTo", "linkedFrom", "usesRepository", "repositoryOf",
+	"runsAs", "runsFor", "triggeredBy", "triggers"}
 
 // TestGuardedFields checks that every built-in ref field making an owner or
 // membership relation, either way, is filled in only by a global rule or a

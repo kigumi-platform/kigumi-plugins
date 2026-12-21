@@ -16,6 +16,15 @@ const (
 // deployment-source.v1's.
 const DeploymentSourceHistoryRead = "deployment-source.history.read"
 
+// scm.v1's: forwarding and reading git hosts' events (global), and a
+// Repository's pull requests and commit statuses.
+const (
+	ScmEventCreate     = "scm.event.create"
+	ScmEventRead       = "scm.event.read"
+	ScmPullRequestRead = "scm.pullrequest.read"
+	ScmStatusCreate    = "scm.status.create"
+)
+
 // workflow.v1's, on the entity a run is of.
 const (
 	WorkflowRunRead       = "workflow.run.read"
@@ -30,5 +39,6 @@ const (
 var Contract = []string{
 	CatalogEntityRead, CatalogEntityDiscover, CatalogProblemsRead,
 	DeploymentSourceHistoryRead,
+	ScmEventCreate, ScmEventRead, ScmPullRequestRead, ScmStatusCreate,
 	WorkflowRunRead, WorkflowLogRead, WorkflowRunStart, WorkflowRunStop, WorkflowRunDelete, WorkflowTriggerManage,
 }
