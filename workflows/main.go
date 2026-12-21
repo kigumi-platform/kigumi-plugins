@@ -31,7 +31,8 @@ const usage = `usage:
   workflows -h                show this help
 
 Server environment: KIGUMI_TOKEN (required; or KIGUMI_TOKEN_FILE, a file holding it), KIGUMI_LISTEN (unix:<path>, overrides
---listen), KIGUMI_CONFIG.
+--listen), KIGUMI_CONFIG, KIGUMI_DATA_DIR (where it keeps how far it read the scm plugin's events and what
+Workflows' repository triggers decided; without it, repository triggers start nothing).
 `
 
 func main() {
@@ -43,6 +44,7 @@ func realMain(args []string, getenv func(string) string, stdout, stderr io.Write
 	flags.SetOutput(io.Discard)
 	listen := flags.String("listen", "", "address to serve on when run on its own, such as 127.0.0.1:8081 or 127.0.0.1:0 for any free port; core gives a managed plugin a socket of its own")
 	printManifest := flags.Bool("manifest", false, "print the plugin manifest as JSON and exit")
+	dataDir := flags.String("data-dir", getenv("KIGUMI_DATA_DIR"), "data directory, for repository triggers")
 	probe := flags.Bool("probe", false, "ask this plugin, serving on its address, whether it is ready, and exit 0 if so; for container health checks")
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -70,14 +72,14 @@ func realMain(args []string, getenv func(string) string, stdout, stderr io.Write
 	if *probe {
 		return listener.Probe(addr, getenv("KIGUMI_TOKEN"), stderr)
 	}
-	if err := runServer(addr, getenv("KIGUMI_PLUGIN_NAME"), getenv("KIGUMI_TOKEN"), getenv("KIGUMI_CONFIG"), getenv("KIGUMI_CORE")); err != nil {
+	if err := runServer(addr, getenv("KIGUMI_PLUGIN_NAME"), getenv("KIGUMI_TOKEN"), *dataDir, getenv("KIGUMI_CONFIG"), getenv("KIGUMI_CORE")); err != nil {
 		fmt.Fprintf(stderr, "workflows: %v\n", err)
 		return 1
 	}
 	return 0
 }
 
-func runServer(addr, name, token, rawConfig, core string) error {
+func runServer(addr, name, token, dataDir, rawConfig, core string) error {
 	if token == "" {
 		return errors.New("KIGUMI_TOKEN is required")
 	}
@@ -126,6 +128,9 @@ func runServer(addr, name, token, rawConfig, core string) error {
 		// The run gate's last answer for each Workflow shows on its page.
 		s.status = catalog.NewStatusReporter(s.core, token)
 		go s.status.Run(ctx)
+		if err := s.startTriggers(ctx, dataDir); err != nil {
+			return err
+		}
 	}
 	slog.Info("listening", "addr", ln.Addr().String())
 

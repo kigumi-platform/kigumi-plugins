@@ -40,13 +40,14 @@ type entity struct {
 		Description string `json:"description"`
 	} `json:"metadata"`
 	Spec struct {
-		Type    string          `json:"type"`
-		Engine  string          `json:"engine"`
-		Steps   []step          `json:"steps"`
-		Targets json.RawMessage `json:"targets"` // see target.go
-		Prefill json.RawMessage `json:"prefill"`
-		Fields  any             `json:"fields"`  // entity fields, see fields.go
-		Suspend *suspend        `json:"suspend"` // see gate.go
+		Type     string          `json:"type"`
+		Engine   string          `json:"engine"`
+		Steps    []step          `json:"steps"`
+		Targets  json.RawMessage `json:"targets"` // see target.go
+		Prefill  json.RawMessage `json:"prefill"`
+		Fields   any             `json:"fields"`   // entity fields, see fields.go
+		Suspend  *suspend        `json:"suspend"`  // see gate.go
+		Triggers json.RawMessage `json:"triggers"` // repository triggers, see triggers.go
 	} `json:"spec"`
 }
 
@@ -139,6 +140,8 @@ func (s *server) serveAPI(w http.ResponseWriter, r *http.Request, rest string) {
 		s.handleWorkflow(w, r, identity, segs[0], segs[1])
 	case len(segs) == 3 && segs[2] == "runs" && r.Method == http.MethodPost && validRef(segs):
 		s.handleStart(w, r, identity, segs[0], segs[1])
+	case len(segs) == 4 && segs[2] == "triggers" && segs[3] == "activity" && r.Method == http.MethodGet && validRef(segs):
+		s.handleTriggerActivity(w, r, identity, segs[0], segs[1])
 	case len(segs) == 3 && segs[2] == "gate" && r.Method == http.MethodGet && validRef(segs):
 		s.handleGate(w, r, identity, segs[0], segs[1])
 	case len(segs) == 5 && segs[2] == "triggers" && segs[4] == "suspended" && r.Method == http.MethodPut && validRef(segs) && triggerRE.MatchString(segs[3]):

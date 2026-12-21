@@ -321,7 +321,7 @@ Each trigger:
 | Field | Type | Description |
 |---|---|---|
 | `name` | text | Its id, unique in the Workflow, for pausing it and in its runs' trigger. Required. |
-| `serviceAccount` | ref (`serviceaccount`) | Who its runs start as, a ServiceAccount the Workflow's owner also owns. It needs workflow.run.start on the Workflow, and to read the Repository and every entity a run is for; a trigger whose account lacks them starts nothing, and the Workflow's status says why. Required. |
+| `serviceAccount` | ref (`serviceaccount`) | Who its runs start as, a ServiceAccount the Workflow's owner also owns, whose `assumableBy` names the workflows plugin, which kigumi.yml lets assume accounts. It needs workflow.run.start on the Workflow, and to read the Repository and every entity a run is for; a trigger whose account lacks any of these starts nothing, and the Workflow's status says why. Required. |
 | `repository` | mapping | Which repository and which changes to it. At least one of `push`, `pullRequest` and `tag`; a kind of change it leaves out starts nothing. Required. |
 | `target` | one of `workflow`, `matchedEntities` | workflow (the default): one run for the change. matchedEntities: one run for each entity its `targets` select whose repository folder holds a changed file, the deepest folder taking a file, as `kigumi catalog affected` answers; the run is for that entity. |
 | `fanOut` | mapping | For matchedEntities, the most runs one change starts; over it, none start and the Workflow's status says why. |
@@ -428,6 +428,7 @@ A non-human identity, such as a CI pipeline or a bot, that a team owns. It is ne
 | `type` | text | What it is, by convention, not from a fixed set. Such as `ci`, `bot`, `integration`. |
 | `owner` | ref (`group`) | The team responsible for it, whose members manage its tokens. Required. |
 | `memberOf` | list of refs (`group`) | The groups it is in, whose access it gets. Its owner is not one unless listed. |
+| `assumableBy` | list of text | The plugins, by name, that may act as it for work its team runs, such as `workflows`, which starts a Workflow trigger's runs as the account the trigger names. It takes both keys: a plugin listed here, its owner's, and one kigumi.yml lets assume accounts (`plugins[].assumeServiceAccounts`), the operator's. Each time a plugin takes its identity, the audit log keeps what for. Leave it out for none. |
 | `federation` | list of mappings | Which machines may act as it without a stored secret: tokens their own platform signed, such as a GitHub Actions job's ID token, that the provider of token-exchange.v1 exchanges for a short-lived token of this account. Each rule names an issuer the provider accepts and the claims a token must have, all of them; a token any rule accepts may be exchanged. Claims are matched whole, a `*` standing for any run of characters, and a list matches any of its values. Keep them narrow, to one repository and branch or environment: whoever can get the platform to sign a matching token acts as the account. The provider may require some claims in every rule and pins others for every token of an issuer. |
 <!-- /fields -->
 

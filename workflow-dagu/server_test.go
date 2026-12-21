@@ -219,7 +219,7 @@ func newWorld(t *testing.T) *world {
 		case r.Method == "POST" && r.URL.Path == "/_kigumi/cap/catalog.v1/entities/query":
 			wd.query(t, w, r)
 		case r.URL.Path == "/_kigumi/cap/catalog.v1/entities/workflow/default/new-service":
-			if id != testIdentity && id != "" {
+			if id != testIdentity && id != "" && !strings.HasPrefix(subject(id), "serviceaccount:") {
 				t.Errorf("catalog called as %q", id)
 			}
 			if wd.entity == "" {

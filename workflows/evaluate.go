@@ -1,0 +1,777 @@
+package main
+
+import (
+	"bytes"
+	"cmp"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/entitytemplate"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/events"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/health"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/serviceaccount"
+	catalogspec "kigumi.sadman.xyz/kigumi/spec/catalog"
+)
+
+// The evaluator reads what the scm plugin heard of, in order, from its
+// event log (scm.v1 listEvents) at a cursor kept in the data directory:
+// core's events only wake it, so an event missed while the plugin was down,
+// or between core's events, is read all the same. For each change it asks
+// each Workflow trigger (match), then, for one that matches, starts the run
+// as the trigger's service account, which it assumes for the Workflow,
+// with an id made from the event, the trigger and the entity: an event
+// read twice starts nothing twice. Every decision goes to the decision log.
+
+const (
+	scmEventsPath = "/_kigumi/cap/scm.v1/events"
+	cursorFile    = "scm-cursor"
+	// eventsPage is how many events one read of the scm log takes.
+	eventsPage = 100
+	// pollEvery is how often the log is read without a wake-up, for an
+	// event core's stream did not bring.
+	pollEvery = 30 * time.Second
+	// workflowsTTL is how long the Workflows with triggers are kept
+	// without a catalog change heard.
+	workflowsTTL = 5 * time.Minute
+	// maxLookupPaths is catalog.v1 lookupRepository's limit of paths.
+	maxLookupPaths = 1000
+	// maxTriggerFiles bounds the files a run is told matched.
+	maxTriggerFiles = 100
+	// defaultFanOut is fanOut.max when a trigger does not set it.
+	defaultFanOut = 20
+)
+
+// startRetries are the waits between tries to start a run when the
+// engine, core or the catalog cannot be reached: about two minutes, after
+// which the decision is StartFailed and the next event goes on.
+var startRetries = []time.Duration{time.Second, 5 * time.Second, 15 * time.Second, 30 * time.Second, time.Minute}
+
+// errRetry is a failure worth trying again: something could not be reached.
+var errRetry = errors.New("unavailable")
+
+// triggerWorkflow is a Workflow with repository triggers.
+type triggerWorkflow struct {
+	ref      string // workflow:<namespace>/<name>
+	e        entity
+	owners   []string // its ownedBy relations, lowercase
+	triggers []catalogspec.Trigger
+}
+
+// condTriggers is the plugin's condition that says whether it reads the
+// scm plugin's events.
+const condTriggers = "RepositoryEvents"
+
+// evaluator starts the runs of Workflows' repository triggers.
+type evaluator struct {
+	s       *server
+	dir     string
+	assume  *serviceaccount.Assumer
+	log     *decisionLog
+	retries []time.Duration
+	poke    chan struct{}
+
+	workflows catalog.Cache[[]triggerWorkflow]
+
+	mu       sync.Mutex
+	cursor   string
+	problems map[string]map[string]string // workflow ref → trigger → the last problem
+}
+
+func newEvaluator(s *server, dir string) (*evaluator, error) {
+	log, err := openDecisionLog(dir, s.now)
+	if err != nil {
+		return nil, err
+	}
+	e := &evaluator{s: s, dir: dir, assume: serviceaccount.NewAssumer(s.core, s.coreToken, s.client), log: log,
+		retries: startRetries, poke: make(chan struct{}, 1), problems: map[string]map[string]string{}}
+	e.workflows = catalog.Cache[[]triggerWorkflow]{What: "Workflows with triggers", TTL: workflowsTTL, Fetch: e.fetchWorkflows, Now: func() time.Time { return s.now() }}
+	if b, err := os.ReadFile(filepath.Join(dir, cursorFile)); err == nil {
+		e.cursor = strings.TrimSpace(string(b))
+	}
+	return e, nil
+}
+
+// run reads the scm log whenever woken and every pollEvery, until ctx ends.
+func (e *evaluator) run(ctx context.Context) {
+	w := catalog.NewWatcher(e.s.core, e.s.coreToken, catalog.WatcherOptions{})
+	e.workflows.Watch(w, "workflow")
+	go w.Run(ctx)
+	inf := events.NewInformer(e.s.core, e.s.coreToken, events.InformerOptions{
+		Name:    "scm",
+		Types:   scmEvents,
+		List:    func(context.Context) error { e.wake(); return nil },
+		OnEvent: func(events.Received) { e.wake() },
+	})
+	go inf.Run(ctx)
+	go e.log.run(ctx)
+	t := time.NewTicker(pollEvery)
+	defer t.Stop()
+	for {
+		e.catchUp(ctx)
+		select {
+		case <-ctx.Done():
+			return
+		case <-e.poke:
+		case <-t.C:
+		}
+	}
+}
+
+func (e *evaluator) wake() {
+	select {
+	case e.poke <- struct{}{}:
+	default:
+	}
+}
+
+// scmEvent is an event of the scm log.
+type scmEvent struct {
+	ID      string          `json:"id"`
+	Type    string          `json:"type"`
+	Time    time.Time       `json:"time"`
+	Subject string          `json:"subject"`
+	Data    json.RawMessage `json:"data"`
+}
+
+// catchUp evaluates the events after the cursor, page by page, keeping the
+// cursor after each page. Without a cursor, the first time, it starts after
+// the newest: changes from before triggers were on start nothing.
+func (e *evaluator) catchUp(ctx context.Context) {
+	e.mu.Lock()
+	fresh := e.cursor == ""
+	e.mu.Unlock()
+	for ctx.Err() == nil {
+		e.mu.Lock()
+		cur := e.cursor
+		e.mu.Unlock()
+		wfs, complete := e.workflows.Load(ctx)
+		if !complete {
+			e.s.health.Set(condTriggers, false, "CatalogIncomplete", "Waiting for the catalog to read every source")
+			return // the events wait in the log
+		}
+		items, next, code, err := e.readEvents(ctx, cur)
+		switch {
+		case code == http.StatusGone:
+			// Older than the log keeps: those changes cannot be read again.
+			slog.WarnContext(ctx, "repository changes were missed: the scm plugin no longer keeps them; push again or start the runs by hand")
+			e.s.triggerMissed.Inc()
+			e.s.health.Set(condTriggers, false, "EventsMissed", "Repository changes were missed while the plugin was away")
+			e.setCursor("")
+			return // the next read begins after the newest
+		case err != nil:
+			slog.WarnContext(ctx, "cannot read the scm plugin's events", "err", err)
+			e.s.health.Set(condTriggers, false, "EventsUnavailable", "Couldn't read repository changes: "+err.Error())
+			return
+		}
+		e.s.health.Set(condTriggers, true, "Reading", "")
+		if !fresh {
+			for _, ev := range items {
+				e.evaluate(ctx, ev, wfs)
+			}
+		}
+		e.setCursor(next)
+		if len(items) == 0 || next == "" || next == cur {
+			return
+		}
+	}
+}
+
+func (e *evaluator) setCursor(c string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.cursor = c
+	if err := writeFileAtomic(filepath.Join(e.dir, cursorFile), []byte(c)); err != nil {
+		slog.Warn("cannot keep where the scm events were read to", "err", err)
+	}
+}
+
+// readEvents reads a page of the scm log after cursor, as the plugin.
+func (e *evaluator) readEvents(ctx context.Context, cursor string) ([]scmEvent, string, int, error) {
+	q := url.Values{"limit": {strconv.Itoa(eventsPage)}}
+	if cursor != "" {
+		q.Set("cursor", cursor)
+	}
+	code, body, err := e.s.coreCall(ctx, http.MethodGet, "", scmEventsPath+"?"+q.Encode(), nil)
+	if err != nil {
+		return nil, "", 0, err
+	}
+	if code != http.StatusOK {
+		return nil, "", code, fmt.Errorf("scm.v1 answered %d", code)
+	}
+	var out struct {
+		Items      []scmEvent `json:"items"`
+		NextCursor string     `json:"nextCursor"`
+	}
+	if err := json.Unmarshal(body, &out); err != nil {
+		return nil, "", code, fmt.Errorf("scm.v1 answered something that is not events: %v", err)
+	}
+	return out.Items, out.NextCursor, code, nil
+}
+
+// fetchWorkflows reads the Workflows with repository triggers, as the
+// plugin; a trigger that does not parse is left out (the catalog shows the
+// Workflow's problem).
+func (e *evaluator) fetchWorkflows(ctx context.Context) ([]triggerWorkflow, bool, error) {
+	var out []triggerWorkflow
+	cat := &catalog.Client{Core: e.s.core, Token: e.s.coreToken, HTTP: e.s.client}
+	complete, err := cat.List(ctx, catalog.Query{Kind: "workflow"}, "", func(b json.RawMessage) {
+		var raw struct {
+			Spec      map[string]any `json:"spec"`
+			Relations []struct {
+				Type      string `json:"type"`
+				TargetRef string `json:"targetRef"`
+			} `json:"relations"`
+		}
+		var w triggerWorkflow
+		if json.Unmarshal(b, &raw) != nil || json.Unmarshal(b, &w.e) != nil {
+			return
+		}
+		w.triggers, _ = catalogspec.ParseTriggers(raw.Spec)
+		if len(w.triggers) == 0 {
+			return
+		}
+		w.ref = "workflow:" + namespace(&w.e) + "/" + w.e.Metadata.Name
+		for _, r := range raw.Relations {
+			if r.Type == "ownedBy" {
+				w.owners = append(w.owners, strings.ToLower(r.TargetRef))
+			}
+		}
+		out = append(out, w)
+	})
+	return out, complete, err
+}
+
+func namespace(e *entity) string { return cmp.Or(e.Metadata.Namespace, "default") }
+
+// accountRef is the full ref of a trigger's serviceAccount.
+func accountRef(s string) string {
+	s = strings.ToLower(strings.TrimPrefix(s, "serviceaccount:"))
+	if !strings.Contains(s, "/") {
+		s = "default/" + s
+	}
+	return "serviceaccount:" + s
+}
+
+// repositoryRef is the full ref of a trigger's repository.ref.
+func repositoryRef(s string) string {
+	s = strings.ToLower(strings.TrimPrefix(s, "repository:"))
+	if !strings.Contains(s, "/") {
+		s = "default/" + s
+	}
+	return "repository:" + s
+}
+
+// evaluate asks every trigger about the event and starts what matches.
+func (e *evaluator) evaluate(ctx context.Context, ev scmEvent, wfs []triggerWorkflow) {
+	var c change
+	if err := json.Unmarshal(ev.Data, &c); err != nil || eventKind(ev.Type) == "" {
+		slog.WarnContext(ctx, "ignoring an scm event that cannot be read", "event", ev.ID, "type", ev.Type)
+		return
+	}
+	repos := make([]string, len(c.Repositories))
+	for i, r := range c.Repositories {
+		repos[i] = strings.ToLower(r)
+	}
+	for _, w := range wfs {
+		for _, t := range w.triggers {
+			if t.Repository.Ref != "" && !slices.Contains(repos, repositoryRef(t.Repository.Ref)) {
+				continue // another repository's
+			}
+			d := decision{Time: e.s.now().UTC(), Workflow: strings.ToLower(w.ref), Trigger: t.Name, Event: ev.ID, Type: eventKind(ev.Type),
+				Ref: shortRef(c.Ref), SHA: c.After, Actor: c.Actor.Login}
+			if c.PullRequest != nil {
+				d.PullRequest = c.PullRequest.Number
+			}
+			reason, files, known := match(&t, ev.Type, &c)
+			if reason != reasonStarted {
+				e.s.triggerDecisions.WithLabelValues(reason).Inc()
+				// A change of a kind the trigger takes none of, or one to a
+				// repository fromTargets may not hold, is not kept: only
+				// counted.
+				if reason != reasonNotListening && t.Repository.Ref != "" {
+					d.Reason = reason
+					e.record(w, t, d)
+				}
+				continue
+			}
+			e.start(ctx, ev, &c, repos, w, t, files, known, d)
+		}
+	}
+	if !ev.Time.IsZero() {
+		e.s.triggerLag.Observe(e.s.now().Sub(ev.Time).Seconds())
+	}
+}
+
+// record keeps a decision, counts it unless it was, and keeps the
+// Workflow's TriggersReady condition.
+func (e *evaluator) record(w triggerWorkflow, t catalogspec.Trigger, d decision) {
+	d.Result = resultOf(d.Reason)
+	e.log.add(d)
+	e.mu.Lock()
+	probs := e.problems[w.ref]
+	if probs == nil {
+		probs = map[string]string{}
+		e.problems[w.ref] = probs
+	}
+	before := maps2str(probs)
+	switch {
+	case slices.Contains(problemReasons, d.Reason):
+		probs[t.Name] = t.Name + ": " + d.Message
+	case d.Reason == reasonStarted:
+		delete(probs, t.Name)
+	}
+	after := maps2str(probs)
+	e.mu.Unlock()
+	if before != after || d.Reason == reasonStarted {
+		e.s.status.Report(w.ref, triggersCondition(after))
+	}
+}
+
+func maps2str(m map[string]string) string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+	var b strings.Builder
+	for _, k := range keys {
+		if b.Len() > 0 {
+			b.WriteString("; ")
+		}
+		b.WriteString(m[k])
+	}
+	return b.String()
+}
+
+// conditionTriggersReady is the Workflow condition that says whether its
+// repository triggers start runs.
+const conditionTriggersReady = "TriggersReady"
+
+func triggersCondition(problems string) catalog.Condition {
+	if problems == "" {
+		return catalog.Condition{Type: conditionTriggersReady, Status: "True", Reason: reasonStarted}
+	}
+	return catalog.Condition{Type: conditionTriggersReady, Status: "False", Reason: "TriggerFailed", Message: truncate(problems, 500), Severity: catalog.SeverityWarning}
+}
+
+func truncate(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	return s[:n-1] + "…"
+}
+
+// start starts the trigger's runs for a change it matched, files being
+// those that matched its paths, known false when the files changed are not
+// known in full.
+func (e *evaluator) start(ctx context.Context, ev scmEvent, c *change, repos []string, w triggerWorkflow, t catalogspec.Trigger, files []string, known bool, d decision) {
+	fail := func(reason, msg string) {
+		e.s.triggerDecisions.WithLabelValues(reason).Inc()
+		d.Reason, d.Message = reason, msg
+		e.record(w, t, d)
+	}
+	if suspended, _ := w.e.suspendedAt(e.s.now()); suspended {
+		fail(reasonSuspended, "The Workflow is suspended")
+		return
+	}
+	account := accountRef(t.ServiceAccount)
+	var (
+		token string
+		acct  serviceaccount.Account
+	)
+	err := e.retry(ctx, func() error {
+		var err error
+		token, acct, err = e.assume.Assume(ctx, account, w.ref)
+		if errors.Is(err, serviceaccount.ErrUnavailable) {
+			return fmt.Errorf("%w: %v", errRetry, err)
+		}
+		return err
+	})
+	switch {
+	case errors.Is(err, errRetry):
+		fail(reasonStartFailed, "Couldn't take on "+account+": "+err.Error())
+		return
+	case errors.Is(err, serviceaccount.ErrNoAccount):
+		fail(reasonAccount, "There's no service account "+account)
+		return
+	case err != nil:
+		fail(reasonAccount, "The workflows plugin can't start runs as "+account+": its spec.assumableBy has to name the plugin, and kigumi.yml has to let the plugin assume accounts")
+		return
+	case !slices.Contains(w.owners, strings.ToLower(acct.Owner)):
+		fail(reasonAccount, account+" belongs to "+cmp.Or(acct.Owner, "nobody")+", not to the Workflow's owner")
+		return
+	}
+	cat := &catalog.Client{Core: e.s.core, Token: e.s.coreToken, HTTP: e.s.client}
+
+	// The runs: one for the Workflow, or one per entity that holds a file.
+	type run struct {
+		entity *target
+		repo   string
+	}
+	var runs []run
+	if t.Target == "matchedEntities" {
+		var lookupPaths []string
+		if known {
+			lookupPaths = files
+		}
+		var items []catalog.LookupFolder
+		err := e.retry(ctx, func() error {
+			var err error
+			items, err = lookup(ctx, cat, c.URL, lookupPaths, token)
+			return err
+		})
+		if err != nil {
+			fail(reasonStartFailed, "Couldn't ask the catalog what the change touches: "+err.Error())
+			return
+		}
+		seen := map[string]bool{}
+		for _, it := range items {
+			repo := strings.ToLower(it.Repository)
+			if t.Repository.Ref != "" && repo != repositoryRef(t.Repository.Ref) || !slices.Contains(repos, repo) {
+				continue
+			}
+			var tg target
+			if json.Unmarshal(it.Entity, &tg) != nil || tg.Metadata.Name == "" || seen[strings.ToLower(tg.ref())] {
+				continue
+			}
+			seen[strings.ToLower(tg.ref())] = true
+			if tg.Metadata.Namespace == "" {
+				tg.Metadata.Namespace = "default"
+			}
+			if !w.e.appliesTo(&tg, &catalogAsker{ctx: ctx, cat: cat, identity: token, t: &tg}) {
+				continue
+			}
+			runs = append(runs, run{entity: &tg, repo: repo})
+		}
+		max := cmp.Or(t.FanOut.Max, defaultFanOut)
+		switch {
+		case len(runs) == 0:
+			fail(reasonNoEntities, "No entity the Workflow targets holds a file the change touches")
+			return
+		case len(runs) > max:
+			fail(reasonFanOut, fmt.Sprintf("The change touches %d entities, more than fanOut.max %d: no runs started", len(runs), max))
+			return
+		}
+	} else {
+		repo := repositoryRef(t.Repository.Ref)
+		err := e.retry(ctx, func() error {
+			_, err := cat.ReadAs(ctx, repo, token)
+			if err != nil && !errors.Is(err, catalog.ErrNotFound) {
+				return fmt.Errorf("%w: %v", errRetry, err)
+			}
+			return err
+		})
+		switch {
+		case errors.Is(err, catalog.ErrNotFound):
+			fail(reasonRepository, account+" can't read "+repo)
+			return
+		case err != nil:
+			fail(reasonStartFailed, "Couldn't read "+repo+": "+err.Error())
+			return
+		}
+		runs = []run{{repo: repo}}
+	}
+
+	types, err := e.fieldTypes(ctx, w, token)
+	if err != nil {
+		if errors.Is(err, errRetry) {
+			fail(reasonStartFailed, "Couldn't read the workflow's form: "+err.Error())
+		} else {
+			fail(reasonWorkflowNotReady, err.Error())
+		}
+		return
+	}
+	for _, r := range runs {
+		rd := d
+		data := triggerData(ev, c, t, r.repo, files, known)
+		values := withValues(t.With, r.entity, data, types)
+		body := map[string]any{"id": runID(ev.ID, w.ref, t.Name, r.entity), "values": values,
+			"trigger": t.Name, "cause": ev.ID, "triggerData": data}
+		if r.entity != nil {
+			body["entity"] = r.entity.ref()
+			rd.Entity = strings.ToLower(r.entity.ref())
+		}
+		rd.Run, rd.Engine = body["id"].(string), w.e.Spec.Engine
+		reason, msg := e.startRun(ctx, w, token, body)
+		e.s.triggerDecisions.WithLabelValues(reason).Inc()
+		rd.Reason, rd.Message = reason, msg
+		e.record(w, t, rd)
+	}
+}
+
+// retry calls f until it succeeds or fails for good, waiting e.retries
+// between tries that failed with errRetry.
+func (e *evaluator) retry(ctx context.Context, f func() error) error {
+	err := f()
+	for _, wait := range e.retries {
+		if err == nil || !errors.Is(err, errRetry) {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return err
+		case <-time.After(wait):
+		}
+		err = f()
+	}
+	return err
+}
+
+// lookup asks the catalog, as the account, which entities hold paths, at
+// most maxLookupPaths at a time; without paths, every entity in the
+// repository.
+func lookup(ctx context.Context, cat *catalog.Client, repoURL string, paths []string, identity string) ([]catalog.LookupFolder, error) {
+	var out []catalog.LookupFolder
+	for {
+		chunk := paths[:min(len(paths), maxLookupPaths)]
+		ans, err := cat.LookupRepository(ctx, repoURL, chunk, identity)
+		if err != nil {
+			var ce *catalog.Error
+			if errors.As(err, &ce) && ce.Status < 500 {
+				return nil, err
+			}
+			return nil, fmt.Errorf("%w: %v", errRetry, err)
+		}
+		out = append(out, ans.Entities...)
+		paths = paths[len(chunk):]
+		if len(paths) == 0 {
+			return out, nil
+		}
+	}
+}
+
+// fieldTypes reads the workflow's form as the account: each field's type,
+// so a with value is sent as the field takes it.
+func (e *evaluator) fieldTypes(ctx context.Context, w triggerWorkflow, token string) (map[string]string, error) {
+	path := "/_kigumi/cap/workflow.v1@" + w.e.Spec.Engine + "/workflows/" + url.PathEscape(namespace(&w.e)) + "/" + url.PathEscape(w.e.Metadata.Name)
+	var (
+		code int
+		body []byte
+	)
+	err := e.retry(ctx, func() error {
+		var err error
+		code, body, err = e.s.coreCall(ctx, http.MethodGet, token, path, nil)
+		if err == nil && code >= 500 {
+			err = fmt.Errorf("the engine answered %d", code)
+		}
+		if err != nil {
+			return fmt.Errorf("%w: %v", errRetry, err)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	if code != http.StatusOK {
+		return nil, fmt.Errorf("The engine can't show the workflow to the service account (%d): %s", code, errorMessage(body))
+	}
+	var ans struct {
+		Fields []struct {
+			Name string `json:"name"`
+			Type string `json:"type"`
+		} `json:"fields"`
+	}
+	json.Unmarshal(body, &ans)
+	types := map[string]string{}
+	for _, f := range ans.Fields {
+		types[f.Name] = f.Type
+	}
+	return types, nil
+}
+
+// startRun starts one run as the account, trying again while the engine
+// cannot be reached; it answers the decision's reason and message.
+func (e *evaluator) startRun(ctx context.Context, w triggerWorkflow, token string, body map[string]any) (string, string) {
+	b, _ := json.Marshal(body)
+	path := "/_kigumi/cap/workflow.v1@" + w.e.Spec.Engine + "/workflows/" + url.PathEscape(namespace(&w.e)) + "/" + url.PathEscape(w.e.Metadata.Name) + "/runs"
+	var (
+		code int
+		ans  []byte
+	)
+	err := e.retry(ctx, func() error {
+		var err error
+		code, ans, err = e.s.coreCall(ctx, http.MethodPost, token, path, b)
+		if err == nil && (code >= 500 || code == http.StatusTooManyRequests) {
+			err = fmt.Errorf("the engine answered %d", code)
+		}
+		if err != nil {
+			return fmt.Errorf("%w: %v", errRetry, err)
+		}
+		return nil
+	})
+	switch {
+	case err != nil:
+		return reasonStartFailed, "Couldn't start the run: " + err.Error()
+	case code >= 200 && code < 300:
+		return reasonStarted, ""
+	case code == http.StatusNotFound:
+		return reasonWorkflowNotReady, "The engine has no such workflow: " + errorMessage(ans)
+	default:
+		return reasonDenied, errorMessage(ans)
+	}
+}
+
+// errorMessage is the message of an error answer.
+func errorMessage(body []byte) string {
+	var e struct {
+		Error struct {
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	json.Unmarshal(body, &e)
+	return truncate(cmp.Or(e.Error.Message, strings.TrimSpace(string(body))), 300)
+}
+
+// runID is the run's id: the same for the same event, Workflow, trigger and
+// entity, so an event read twice starts the run once.
+func runID(event, workflow, trigger string, t *target) string {
+	h := sha256.New()
+	io.WriteString(h, event+"\n"+workflow+"\n"+trigger+"\n")
+	if t != nil {
+		io.WriteString(h, strings.ToLower(t.ref()))
+	}
+	return "trg-" + hex.EncodeToString(h.Sum(nil))[:40]
+}
+
+// triggerData is what a run is told of the change, as KIGUMI_TRIGGER, and
+// the trigger fields of its with templates.
+func triggerData(ev scmEvent, c *change, t catalogspec.Trigger, repo string, files []string, known bool) map[string]any {
+	d := map[string]any{
+		"trigger":       t.Name,
+		"event":         eventKind(ev.Type),
+		"eventId":       ev.ID,
+		"repository":    repo,
+		"url":           c.URL,
+		"ref":           shortRef(c.Ref),
+		"fullRef":       c.Ref,
+		"sha":           c.After,
+		"filesComplete": known,
+	}
+	if c.Before != "" {
+		d["before"] = c.Before
+	}
+	if c.Forced {
+		d["forced"] = true
+	}
+	if c.Created {
+		d["created"] = true
+	}
+	if c.Actor.Login != "" {
+		d["actor"] = c.Actor.Login
+	}
+	if known {
+		d["filesMatched"] = files[:min(len(files), maxTriggerFiles)]
+		d["filesMatchedTotal"] = len(files)
+	}
+	if pr := c.PullRequest; pr != nil {
+		d["number"] = pr.Number
+		d["pullRequest"] = map[string]any{"number": pr.Number, "action": pr.Action, "source": pr.Source, "draft": pr.Draft, "title": pr.Title, "href": pr.Href}
+	}
+	return d
+}
+
+// withValues fills in a trigger's with for a run: a template that does
+// not fill in is left out, as prefill's is; a value goes as its field's type.
+func withValues(with map[string]string, t *target, data map[string]any, types map[string]string) map[string]any {
+	values := map[string]any{}
+	for field, src := range with {
+		tpl, err := entitytemplate.Parse(src, entitytemplate.Trigger)
+		if err != nil {
+			continue // the Workflow's problems say so
+		}
+		v, ok := tpl.ExpandWith(func(f string) string {
+			if k, ok := strings.CutPrefix(f, entitytemplate.Trigger+"."); ok {
+				switch x := data[k].(type) {
+				case string:
+					return x
+				case int:
+					return strconv.Itoa(x)
+				}
+				return ""
+			}
+			if t == nil {
+				return ""
+			}
+			return entitytemplate.Get(&t.Entity, nil, nil, f)
+		})
+		if !ok {
+			continue
+		}
+		values[field] = typed(v, types[field])
+	}
+	return values
+}
+
+// typed is v as a field of type typ takes it.
+func typed(v, typ string) any {
+	switch typ {
+	case "integer", "number":
+		if n, err := strconv.ParseFloat(v, 64); err == nil {
+			return n
+		}
+	case "boolean":
+		if b, err := strconv.ParseBool(v); err == nil {
+			return b
+		}
+	}
+	return v
+}
+
+// writeFileAtomic writes b to path through a temporary file, so a crash
+// leaves the old or the new.
+func writeFileAtomic(path string, b []byte) error {
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".tmp-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	if _, err := io.Copy(tmp, bytes.NewReader(b)); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), path)
+}
+
+// startTriggers starts the evaluator, which needs a data directory: without
+// one, repository triggers start nothing, and the plugin's condition says so.
+func (s *server) startTriggers(ctx context.Context, dataDir string) error {
+	s.health.SetSeverity(condTriggers, health.SeverityWarning)
+	if dataDir == "" {
+		slog.Warn("no data directory (KIGUMI_DATA_DIR): Workflows' repository triggers start nothing")
+		s.health.Set(condTriggers, false, "NoDataDirectory", "Repository triggers are off: the plugin has no data directory")
+		return nil
+	}
+	if err := os.MkdirAll(dataDir, 0o700); err != nil {
+		return err
+	}
+	e, err := newEvaluator(s, dataDir)
+	if err != nil {
+		return err
+	}
+	s.evaluator = e
+	go e.run(ctx)
+	return nil
+}

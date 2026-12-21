@@ -53,7 +53,7 @@ const (
 )
 
 // gateTriggers are workflow.v1's triggers, what a gate may be asked about.
-var gateTriggers = []string{"manual", "schedule", "retry", "rerun", "api", "other"}
+var gateTriggers = []string{"manual", "schedule", "retry", "rerun", "api", "repository", "other"}
 
 // The reasons of a gate's answer, and of the Admitted condition.
 const (

@@ -86,6 +86,7 @@ A template is text with fields in braces, filled in from a catalog entity: `{nam
 | `{labels.<key>}` | a label's value |
 | `{annotations.<key>}` | an annotation's value, such as `annotations.kigumi/created-by` |
 | `{values.<field>}` | what the form gave a field, where a template is filled in for a run: workflow-dagu's labels and a Workflow field's `where` |
+| `{trigger.<field>}` | what a Workflow trigger's run is told of the change that started it, in the trigger's `with`: `trigger.ref`, the branch or tag's short name; `trigger.sha`, the commit; `trigger.before`; `trigger.repository`, the Repository's ref; `trigger.event`, push, pullRequest or tag; `trigger.number`, a pull request's; `trigger.actor`, the git host's login |
 | `{entities.<field>.<field above>}` | a field above of the entity an entity field holds, read from the catalog as the person starting the run sees it: `entities.SERVICE.spec.system`, `entities.SERVICE.labels.team`; where `values` are, for a field that takes one entity and does not discover |
 <!-- /fields -->
 

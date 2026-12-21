@@ -252,6 +252,9 @@ func (s *server) info(ctx context.Context, c *config, r *dagRun, perms map[strin
 	if len(labels) > 0 {
 		info.Labels = labels
 	}
+	if labels[triggerLabel] != "" {
+		info.Trigger = string(workflowruns.TriggerRepository) // a Workflow trigger's, which Dagu calls manual
+	}
 	if ns, name, ok := strings.Cut(labels[workflowLabel], "/"); ok && nameRE.MatchString(ns) && nameRE.MatchString(name) {
 		info.Workflow = "workflow:" + ns + "/" + name
 	} else if ws := s.workflowsOf(ctx, r.Name); len(ws) == 1 {

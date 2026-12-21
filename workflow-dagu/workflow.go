@@ -188,13 +188,16 @@ func (s *server) mayStart(ctx context.Context, c *call) (bool, error) {
 // every entity it touches, the target and the fields' among them, as
 // context.entities, each by ref (the permission provider reads them in
 // full), so a policy can tell a production run from others.
-func (s *server) mayStartRun(ctx context.Context, c *call, labels []string, t *target, ents *workflowruns.Entities, fields map[string]any) (bool, error) {
+func (s *server) mayStartRun(ctx context.Context, c *call, labels []string, t *target, ents *workflowruns.Entities, fields map[string]any, repository bool) (bool, error) {
 	var ref string
 	if t != nil {
 		ref = t.ref
 	}
 	cx := workflowruns.Context(labels, ref, ents, fields)
 	cx["trigger"] = "manual"
+	if repository {
+		cx["trigger"] = string(workflowruns.TriggerRepository)
+	}
 	return s.authz.Allowed(ctx, c.identity, s.check(c, permRunStart, cx))
 }
 
@@ -389,16 +392,27 @@ func (s *server) handleStart(w http.ResponseWriter, r *http.Request) {
 		ID     string         `json:"id"`
 		Values map[string]any `json:"values"`
 		Entity string         `json:"entity"`
+		startTrigger
 	}
 	dec := json.NewDecoder(io.LimitReader(r.Body, maxStart))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "bad_request", "the body must be {id, values, entity}")
+		writeError(w, http.StatusBadRequest, "bad_request", "the body must be {id, values, entity}, with trigger, cause and triggerData for a trigger's run")
 		return
 	}
 	if !runIDRE.MatchString(req.ID) {
 		writeError(w, http.StatusBadRequest, "bad_run", "malformed run id")
 		return
+	}
+	if req.Trigger == "" && (req.Cause != "" || req.TriggerData != nil) {
+		writeError(w, http.StatusBadRequest, "bad_request", "cause and triggerData go with trigger")
+		return
+	}
+	if req.Trigger != "" {
+		if why := triggerProblem(c.entity, req.Trigger, subject(c.identity)); why != "" {
+			writeError(w, http.StatusUnprocessableEntity, "bad_trigger", why)
+			return
+		}
 	}
 	// The entity the run is for, read as the user: one they cannot read is
 	// refused, not dropped.
@@ -450,6 +464,9 @@ func (s *server) handleStart(w http.ResponseWriter, r *http.Request) {
 	}
 	resolved.send(params)
 	s.addRunParams(r.Context(), c, fields, t, params)
+	if slices.ContainsFunc(fields, func(f field) bool { return f.Name == paramTrigger }) {
+		params[paramTrigger] = triggerParam(req.TriggerData)
+	}
 	c.entity.values = labelValues(fields, params)
 	c.entity.entities = resolved.AsUser
 	stamped, err := s.stampLabels(r.Context(), c, t)
@@ -466,6 +483,9 @@ func (s *server) handleStart(w http.ResponseWriter, r *http.Request) {
 		labels = append(labels, startedByLabel+"="+by)
 	}
 	labels = append(labels, workflowLabel+"="+namespace(c.entity)+"/"+c.entity.Metadata.Name)
+	if req.Trigger != "" {
+		labels = append(labels, triggerLabel+"="+req.Trigger)
+	}
 	var ents workflowruns.Entities
 	if t != nil {
 		ents.Add(t.ref)
@@ -473,7 +493,7 @@ func (s *server) handleStart(w http.ResponseWriter, r *http.Request) {
 	for _, ref := range resolved.Refs {
 		ents.Add(ref)
 	}
-	may, err = s.mayStartRun(r.Context(), c, labels, t, &ents, resolved.Context)
+	may, err = s.mayStartRun(r.Context(), c, labels, t, &ents, resolved.Context, req.Trigger != "")
 	switch {
 	case err != nil:
 		slog.WarnContext(r.Context(), "permission check failed", "err", err)

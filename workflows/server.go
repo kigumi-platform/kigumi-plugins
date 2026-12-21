@@ -112,6 +112,13 @@ type server struct {
 	metrics     *metrics.Registry
 	gateAnswers *prometheus.CounterVec
 	gateErrors  *prometheus.CounterVec
+
+	// evaluator starts the runs of Workflows' repository triggers; nil
+	// without a data directory or core.
+	evaluator        *evaluator
+	triggerDecisions *prometheus.CounterVec
+	triggerMissed    prometheus.Counter
+	triggerLag       prometheus.Observer
 }
 
 func newServer(token string) *server {
@@ -121,12 +128,21 @@ func newServer(token string) *server {
 	s.metrics = metrics.New(defaultPluginName)
 	s.gateAnswers = s.metrics.Counter("gate_answers_total", "Run gate answers, by reason: StartedInKigumi, Allowed, Suspended or Denied.", "reason")
 	s.gateErrors = s.metrics.Counter("gate_errors_total", "Run gate checks that failed, by the dependency that failed: catalog, engine or permission.", "cause")
+	s.triggerDecisions = s.metrics.Counter("trigger_decisions_total", "What Workflows' repository triggers decided about the changes the scm plugin heard of, by reason: Started, or why not (see the README).", "reason")
+	for _, r := range reasons {
+		s.triggerDecisions.WithLabelValues(r)
+	}
+	s.triggerMissed = s.metrics.Counter("trigger_events_missed_total", "Times repository changes were missed: the scm plugin no longer kept the changes after the last one read.").WithLabelValues()
+	s.triggerLag = s.metrics.Histogram("trigger_lag_seconds", "Seconds from the scm plugin publishing a change to the triggers deciding about it.", []float64{.1, .5, 1, 5, 15, 60, 300, 1800}).WithLabelValues()
 	for _, r := range []string{gateStartedInKigumi, gateAllowed, gateSuspended, gateDenied} {
 		s.gateAnswers.WithLabelValues(r) // served as 0 before the first answer
 	}
 	for _, c := range []string{"catalog", "engine", "permission"} {
 		s.gateErrors.WithLabelValues(c)
 	}
+	// Repository triggers being away is the Workflows' teams' news, on
+	// their Workflows; the plugin serves without them.
+	s.health.ReadyWhen(health.Configured)
 	s.mux = http.NewServeMux()
 	s.mux.Handle("GET /_kigumi/metrics", s.metrics.Handler())
 	s.mux.HandleFunc("GET /_kigumi/manifest", s.handleManifest)
@@ -327,10 +343,13 @@ func (s *server) manifest() map[string]any {
 		"provides":    []string{extensionCapability, pickerCapability, validatorCapability, badgeCapability},
 		"badges":      []map[string]string{{"id": runsBadgeID, "scope": "entity", "title": "Runs in progress, or the latest failed"}},
 		"requires":    []string{"catalog.v1", "workflow.v1"},
+		// Workflows' repository triggers start runs on the changes the
+		// scm plugin hears of; without it, they start nothing.
+		"events": map[string]any{"subscribes": scmEvents},
 		// What it may make the provider do when it calls for a person; core
 		// withholds the contracts' other permissions.
 		"delegation": map[string][]string{"catalog.v1": {permissions.CatalogEntityRead, permissions.CatalogEntityDiscover}, "workflow.v1": {permissions.WorkflowRunRead, permissions.WorkflowLogRead, permissions.WorkflowRunStart, permissions.WorkflowRunStop, permissions.WorkflowRunDelete, permissions.WorkflowTriggerManage}},
-		"optional":   []string{"permission.v1", "entity-status.v1", pickerCapability},
+		"optional":   []string{"permission.v1", "entity-status.v1", pickerCapability, "scm.v1"},
 		"permissions": []map[string]string{
 			{"name": s.permFieldUse(), "description": "Use a catalog entity for an entity field whose requires names this permission, with context workflow, field and target (see README)", "resource": "catalog-entity"},
 			{"name": s.permGateUse(), "description": "Ask the run gate of a Workflow whether one of its runs may go on, as kigumi workflow gate does from the run's first step; the answer is workflow.run.start asked about the caller (see README)", "resource": "catalog-entity"},

@@ -1,0 +1,191 @@
+package main
+
+import (
+	"slices"
+	"strings"
+
+	catalogspec "kigumi.sadman.xyz/kigumi/spec/catalog"
+)
+
+// A Workflow's repository triggers (spec.triggers) start runs when the scm
+// plugin hears of a change to a repository: this file says whether a change
+// matches a trigger, evaluate.go what then starts.
+
+// The scm.v1 events a trigger listens to, by the kind of change.
+const (
+	eventPush        = "scm.push.v1"
+	eventPullRequest = "scm.pullrequest.v1"
+	eventTag         = "scm.tag.v1"
+)
+
+// scmEvents are the events the plugin subscribes to.
+var scmEvents = []string{eventPush, eventPullRequest, eventTag}
+
+// The reasons of a trigger's decision about a change: Started, or why not.
+// They are the decision log's and the trigger_decisions_total metric's.
+const (
+	reasonStarted          = "Started"           // a run started, or one with its id had
+	reasonNotListening     = "NotListening"      // the trigger takes no change of this kind
+	reasonDeleted          = "Deleted"           // the branch or tag was deleted
+	reasonBranch           = "Branch"            // a branch its branches leave out
+	reasonTag              = "Tag"               // a tag its tags leave out
+	reasonAction           = "Action"            // a pull request action its actions leave out
+	reasonDraft            = "Draft"             // a draft pull request, which drafts: skip leaves out
+	reasonFork             = "Fork"              // a pull request from a fork, which forks: ignore leaves out
+	reasonForkApproval     = "ForkNeedsApproval" // a pull request from a fork, which waits for approval
+	reasonSkipMarker       = "SkipMarker"        // the newest commit's message holds a skip marker
+	reasonPaths            = "Paths"             // none of the files changed match its paths
+	reasonUnknownPaths     = "UnknownPaths"      // the files changed are not known, and onUnknownPaths is skip
+	reasonNoEntities       = "NoEntities"        // matchedEntities, but no entity it targets holds a changed file
+	reasonFanOut           = "FanOut"            // more entities than fanOut.max
+	reasonSuspended        = "Suspended"         // the Workflow's spec.suspend holds
+	reasonAccount          = "AccountNotAllowed" // the service account cannot be assumed, or is not the Workflow owner's
+	reasonRepository       = "RepositoryNotReadable"
+	reasonDenied           = "Denied"      // the engine refused the run, such as for workflow.run.start
+	reasonStartFailed      = "StartFailed" // the engine, core or the catalog could not be reached in time
+	reasonWorkflowNotReady = "WorkflowNotReady"
+)
+
+// reasons is every reason, in the order the README lists them.
+var reasons = []string{reasonStarted, reasonNotListening, reasonDeleted, reasonBranch, reasonTag, reasonAction, reasonDraft,
+	reasonFork, reasonForkApproval, reasonSkipMarker, reasonPaths, reasonUnknownPaths, reasonNoEntities, reasonFanOut,
+	reasonSuspended, reasonAccount, reasonRepository, reasonDenied, reasonStartFailed, reasonWorkflowNotReady}
+
+// problemReasons are the decisions that are the Workflow's team's to fix,
+// or to act on: its TriggersReady condition says the last.
+var problemReasons = []string{reasonForkApproval, reasonFanOut, reasonAccount, reasonRepository, reasonDenied, reasonStartFailed, reasonWorkflowNotReady}
+
+// change is an scm.v1 event's data.
+type change struct {
+	Host          string                 `json:"host"`
+	URL           string                 `json:"url"`
+	Repositories  []string               `json:"repositories"`
+	Ref           string                 `json:"ref"`
+	Before        string                 `json:"before"`
+	After         string                 `json:"after"`
+	Created       bool                   `json:"created"`
+	Deleted       bool                   `json:"deleted"`
+	Forced        bool                   `json:"forced"`
+	Actor         struct{ Login string } `json:"actor"`
+	DeliveryID    string                 `json:"deliveryId"`
+	Files         []changedFile          `json:"files"`
+	FilesComplete bool                   `json:"filesComplete"`
+	FilesTotal    int                    `json:"filesTotal"`
+	Skip          struct {
+		Markers []string `json:"markers"`
+	} `json:"skip"`
+	PullRequest *struct {
+		Number int    `json:"number"`
+		Action string `json:"action"`
+		Source string `json:"source"`
+		Fork   bool   `json:"fork"`
+		Draft  bool   `json:"draft"`
+		Title  string `json:"title"`
+		Href   string `json:"href"`
+	} `json:"pullRequest"`
+}
+
+type changedFile struct {
+	Path    string `json:"path"`
+	OldPath string `json:"oldPath"`
+	Change  string `json:"change"`
+}
+
+// shortRef is a branch or tag's short name: main of refs/heads/main.
+func shortRef(ref string) string {
+	for _, p := range []string{"refs/heads/", "refs/tags/"} {
+		if s, ok := strings.CutPrefix(ref, p); ok {
+			return s
+		}
+	}
+	return ref
+}
+
+// eventKind is what the trigger's repository calls an event's kind.
+func eventKind(typ string) string {
+	switch typ {
+	case eventPush:
+		return "push"
+	case eventPullRequest:
+		return "pullRequest"
+	case eventTag:
+		return "tag"
+	}
+	return ""
+}
+
+// match says whether the change, of event type typ, is t's: reasonStarted
+// when it is, with the files that matched its paths (renamed files by
+// either name) and whether the files changed are known in full.
+func match(t *catalogspec.Trigger, typ string, c *change) (reason string, files []string, known bool) {
+	r := t.Repository
+	if c.Deleted {
+		return reasonDeleted, nil, false
+	}
+	var paths catalogspec.Globs
+	switch eventKind(typ) {
+	case "push":
+		if r.Push == nil {
+			return reasonNotListening, nil, false
+		}
+		if !r.Push.Branches.Match(shortRef(c.Ref)) {
+			return reasonBranch, nil, false
+		}
+		paths = r.Push.Paths
+	case "pullRequest":
+		pr := r.PullRequest
+		if pr == nil || c.PullRequest == nil {
+			return reasonNotListening, nil, false
+		}
+		if !pr.Branches.Match(shortRef(c.Ref)) {
+			return reasonBranch, nil, false
+		}
+		if !slices.Contains(r.PullRequestActions(), c.PullRequest.Action) {
+			return reasonAction, nil, false
+		}
+		if c.PullRequest.Draft && pr.Drafts != "run" {
+			return reasonDraft, nil, false
+		}
+		if c.PullRequest.Fork {
+			if pr.Forks == "approve" {
+				return reasonForkApproval, nil, false
+			}
+			return reasonFork, nil, false
+		}
+		paths = pr.Paths
+	case "tag":
+		if r.Tag == nil {
+			return reasonNotListening, nil, false
+		}
+		if !r.Tag.Tags.Match(shortRef(c.Ref)) {
+			return reasonTag, nil, false
+		}
+		return reasonStarted, nil, false
+	default:
+		return reasonNotListening, nil, false
+	}
+	markers := r.Markers()
+	if slices.ContainsFunc(c.Skip.Markers, func(m string) bool { return slices.Contains(markers, m) }) {
+		return reasonSkipMarker, nil, false
+	}
+	if !c.FilesComplete {
+		if r.OnUnknownPaths == "skip" {
+			return reasonUnknownPaths, nil, false
+		}
+		return reasonStarted, nil, false
+	}
+	for _, f := range c.Files {
+		switch {
+		case paths.Match(f.Path):
+			files = append(files, f.Path)
+		case f.OldPath != "" && paths.Match(f.OldPath):
+			files = append(files, f.OldPath)
+		}
+	}
+	// Without paths, any change is the trigger's, even one of no files,
+	// such as a branch made where another is.
+	if len(files) == 0 && (len(paths.Include) > 0 || len(paths.Exclude) > 0) {
+		return reasonPaths, nil, true
+	}
+	return reasonStarted, files, true
+}

@@ -210,6 +210,41 @@ paths:
         "422": { $ref: "#/components/responses/Error" }
         "502": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }
+  /workflows/{namespace}/{name}/triggers/activity:
+    parameters:
+      - $ref: "#/components/parameters/Namespace"
+      - $ref: "#/components/parameters/Name"
+    get:
+      operationId: listTriggerActivity
+      summary: What the Workflow's repository triggers decided
+      description: >
+        The decisions of the Workflow's repository triggers (spec.triggers)
+        about the changes the scm plugin heard of, newest first, kept 7
+        days: a run started, or why not. For anyone who can read the
+        Workflow. A change of a kind a trigger takes none of is not kept.
+      parameters:
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 200, default: 50 } }
+        - { name: cursor, in: query, description: The nextCursor of the page before., schema: { type: string, maxLength: 20 } }
+      responses:
+        "200":
+          description: The decisions.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/TriggerDecision" }
+                  nextCursor: { type: string }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "502": { $ref: "#/components/responses/Error" }
+        "503":
+          description: Repository triggers are off, as the plugin has no data directory (triggers_off), or core's address is not known.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
   /workflows/{namespace}/{name}/gate:
     parameters:
       - $ref: "#/components/parameters/Namespace"
@@ -241,7 +276,7 @@ paths:
         - name: trigger
           in: query
           description: What started the run, for an engine that cannot tell of its runs. Either this or run.
-          schema: { type: string, enum: [manual, schedule, retry, rerun, api, other] }
+          schema: { type: string, enum: [manual, schedule, retry, rerun, api, repository, other] }
         - name: entity
           in: query
           description: The entities the run touches, as refs, for the policy; ones the caller may not read are 422.
@@ -587,6 +622,26 @@ components:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
   schemas:
+    TriggerDecision:
+      type: object
+      required: [seq, time, workflow, trigger, event, type, ref, result, reason]
+      properties:
+        seq: { type: integer, description: Its place in the log. }
+        time: { type: string, format: date-time }
+        workflow: { type: string, description: "The Workflow's ref, lowercase." }
+        trigger: { type: string, description: "The trigger's name." }
+        event: { type: string, description: "The scm.v1 event's id." }
+        type: { type: string, enum: [push, pullRequest, tag] }
+        ref: { type: string, description: "The branch or tag's short name; for a pull request, the branch it merges into." }
+        sha: { type: string, description: The commit. }
+        pullRequest: { type: integer, description: "The pull request's number." }
+        actor: { type: string, description: "The git host's login of who made the change, not a kigumi identity." }
+        entity: { type: string, description: The entity the run is for, with target matchedEntities. }
+        result: { type: string, enum: [started, skipped, failed] }
+        reason: { type: string, description: "Started, or why not, as the README's Decisions table lists." }
+        message: { type: string }
+        run: { type: string, description: "The run's id in its engine." }
+        engine: { type: string }
     Error:
       type: object
       required: [error]

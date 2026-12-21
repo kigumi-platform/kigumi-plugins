@@ -38,6 +38,11 @@ const Values = "values"
 // read those entities offer it: Parse(s, Values, Entities).
 const Entities = "entities"
 
+// Trigger is the group of what a Workflow trigger's run is told of the
+// change that started it: its fields only where extra names it, a
+// trigger's with (the workflows plugin).
+const Trigger = "trigger"
+
 var entityFieldRE = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9]{0,63}$`)
 
 // Fields is every field, in the order the docs list them.
@@ -49,6 +54,7 @@ var Fields = []Field{
 	{Name: "labels.<key>", Means: "a label's value", group: "labels"},
 	{Name: "annotations.<key>", Means: "an annotation's value, such as `annotations.kigumi/created-by`", group: "annotations"},
 	{Name: "values.<field>", Means: "what the form gave a field, where a template is filled in for a run: workflow-dagu's labels and a Workflow field's `where`", group: Values},
+	{Name: "trigger.<field>", Means: "what a Workflow trigger's run is told of the change that started it, in the trigger's `with`: `trigger.ref`, the branch or tag's short name; `trigger.sha`, the commit; `trigger.before`; `trigger.repository`, the Repository's ref; `trigger.event`, push, pullRequest or tag; `trigger.number`, a pull request's; `trigger.actor`, the git host's login", group: Trigger},
 	{Name: "entities.<field>.<field above>", Means: "a field above of the entity an entity field holds, read from the catalog as the person starting the run sees it: `entities.SERVICE.spec.system`, `entities.SERVICE.labels.team`; where `values` are, for a field that takes one entity and does not discover", group: Entities},
 }
 
@@ -298,9 +304,9 @@ func known(f string, extra []string) bool {
 }
 
 // offered says whether a template parsed with extra may name fd: the
-// groups Values and Entities only when extra names them.
+// groups Values, Entities and Trigger only when extra names them.
 func offered(fd Field, extra []string) bool {
-	return fd.group != Values && fd.group != Entities || slices.Contains(extra, fd.group)
+	return fd.group != Values && fd.group != Entities && fd.group != Trigger || slices.Contains(extra, fd.group)
 }
 
 // EntityField splits a field of the group Entities, as Fields names it,

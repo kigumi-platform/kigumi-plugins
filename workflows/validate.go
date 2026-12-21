@@ -113,7 +113,8 @@ func (s *server) declaredPermissions(r *http.Request) map[string]bool {
 // entity the run is for of a Workflow that is for no entity, a target that
 // cannot be read, a prefill template that does not parse and, as warnings,
 // a prefill of a Workflow for no entity and a requires no plugin declares
-// (declared is asked only when there is one).
+// (declared is asked only when there is one), and a trigger's with template
+// that does not parse.
 func validateWorkflow(e *entity, declared func() map[string]bool, pk *pickerCheck) []validationProblem {
 	var out []validationProblem
 	add := func(sev, field, msg string) {
@@ -199,6 +200,24 @@ func validateWorkflow(e *entity, declared func() map[string]bool, pk *pickerChec
 		}
 		if len(templates) > 0 && !hasTargets(e) {
 			add("warning", "spec.prefill", "fills the form from the entity the run is for, but the Workflow has no spec.targets, so it is started for no entity and fills nothing")
+		}
+	}
+
+	// A repository trigger's with: the rest of a trigger the catalog checks.
+	var triggers []struct {
+		With map[string]string `json:"with"`
+	}
+	json.Unmarshal(e.Spec.Triggers, &triggers)
+	for i, t := range triggers {
+		names := make([]string, 0, len(t.With))
+		for name := range t.With {
+			names = append(names, name)
+		}
+		slices.Sort(names)
+		for _, name := range names {
+			if _, err := entitytemplate.Parse(t.With[name], entitytemplate.Trigger); err != nil {
+				add("error", "spec.triggers["+strconv.Itoa(i)+"].with."+name, "the template is not read, so the trigger's runs leave the field empty: "+err.Error())
+			}
 		}
 	}
 	return out

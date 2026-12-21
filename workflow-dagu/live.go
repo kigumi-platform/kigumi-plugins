@@ -165,7 +165,11 @@ func (s *server) lookAtRuns(ctx context.Context) (active bool, err error) {
 			// one that ended since the last look finished. The first look
 			// counts nothing: it saw runs from before the plugin started.
 			if !ok || finished(old.status) && !finished(r.Status) {
-				workflowruns.RunStarted(triggerOf(r.TriggerType))
+				trigger := triggerOf(r.TriggerType)
+				if labelMap(r.Labels)[triggerLabel] != "" {
+					trigger = string(workflowruns.TriggerRepository)
+				}
+				workflowruns.RunStarted(workflowruns.Trigger(trigger))
 			}
 			if finished(r.Status) && (!ok || !finished(old.status)) {
 				ended = append(ended, r)

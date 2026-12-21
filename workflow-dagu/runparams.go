@@ -33,7 +33,7 @@ const (
 	paramTrace = "TRACEPARENT"
 )
 
-var runParams = []string{paramStartedBy, paramWorkflow, paramEntity, paramValues, paramTrace}
+var runParams = []string{paramStartedBy, paramWorkflow, paramEntity, paramValues, paramTrigger, paramTrace}
 
 // formFields are the fields the user fills: all but the run params.
 func formFields(fields []field) []field {

@@ -258,6 +258,85 @@ sequenceDiagram
     E->>D: runs with the entity's labels
 ```
 
+## Repository triggers
+
+A Workflow's `spec.triggers` start its runs when a repository changes: a push to a branch, a pull request or a tag ([Workflow kind](../../kigumi/docs/catalog-entities.md)). The [scm plugin](../scm/README.md) hears of the change from the git host and publishes it; this plugin decides which triggers it matches and starts their runs through the Workflow's engine:
+
+```yaml
+spec:
+  triggers:
+    - name: build-on-main
+      serviceAccount: ci-builder          # who the runs start as
+      repository:
+        ref: acme-platform
+        push:
+          branches: {include: [main]}
+          paths: {include: [services/**], exclude: ["**/*.md"]}
+      target: matchedEntities             # one run per service whose folder changed
+      with:
+        BRANCH: "{trigger.ref}"
+        SERVICE: "{name}"
+```
+
+A run starts as the trigger's service account, never as the plugin. Both the operator and the account's team agree to that:
+
+1. kigumi.yml lets the plugin take on accounts: `assumeServiceAccounts: true` in its `plugins[]` entry.
+2. The account names the plugin in `spec.assumableBy: [workflows]`.
+3. The account has the Workflow's owner. The plugin checks this, so one team cannot start runs as another team's account.
+4. The account holds `workflow.run.start` on the Workflow and can read the Repository and every entity a run is for. The engine checks the start as for a person, with `context.trigger` `repository`, so a change freeze on `workflow.run.start` holds these runs back too.
+
+Each change is read from the scm plugin's event log, in order, at a cursor kept in the data directory. Core's events only wake the plugin, and it reads the log every 30 seconds anyway. A change heard while the plugin was down is still started, as long as the scm plugin still keeps it (a day). A run's id is made from the change, the Workflow, the trigger and the entity, so a change read twice starts its run once. The first time the plugin starts, it begins after the newest change, so older changes start nothing.
+
+The engine, the catalog or core that cannot be reached is tried again for about two minutes; then the decision is `StartFailed` and the next change goes on.
+
+### Decisions
+
+Every decision about a change of the trigger's repository is kept for 7 days in the data directory: the trigger, the change (branch or tag, commit, pull request, the git host's login of who made it), the entity, the result and the reason. A change of a kind the trigger takes none of is only counted. Read a Workflow's decisions, newest first, as anyone who can read it:
+
+```sh
+curl -H "Authorization: Bearer $KIGUMI_API_TOKEN" \
+  "$KIGUMI_SERVER/api/workflows/workflows/default/build-service/triggers/activity?limit=20"
+```
+
+The answer is `{items, nextCursor?}`; pass `cursor` for the next page.
+
+<!-- reasons: tied to reasons in triggers.go -->
+| Reason | Result | Meaning |
+|---|---|---|
+| `Started` | started | The run started, or one with its id already had |
+| `NotListening` | skipped | The trigger takes no change of this kind (counted, not kept) |
+| `Deleted` | skipped | The branch or tag was deleted |
+| `Branch` | skipped | A branch its `branches` leave out |
+| `Tag` | skipped | A tag its `tags` leave out |
+| `Action` | skipped | A pull request action its `actions` leave out |
+| `Draft` | skipped | A draft pull request, with `drafts: skip` |
+| `Fork` | skipped | A pull request from a fork, with `forks: ignore` |
+| `ForkNeedsApproval` | failed | A pull request from a fork, with `forks: approve`; approvals are not built yet, so it starts nothing |
+| `SkipMarker` | skipped | The newest commit's message holds one of its `skipMarkers` |
+| `Paths` | skipped | None of the files changed match its `paths` |
+| `UnknownPaths` | skipped | The files changed aren't known in full, with `onUnknownPaths: skip` |
+| `NoEntities` | skipped | `matchedEntities`, but no entity the Workflow targets holds a changed file |
+| `FanOut` | failed | More entities than `fanOut.max`: no runs started |
+| `Suspended` | skipped | The Workflow's `spec.suspend` holds |
+| `AccountNotAllowed` | failed | The account doesn't exist, can't be taken on (`assumableBy`, `assumeServiceAccounts`), or isn't the Workflow owner's |
+| `RepositoryNotReadable` | failed | The account can't read the Repository |
+| `Denied` | failed | The engine refused the run, such as for `workflow.run.start` or a value of `with` its form refused |
+| `StartFailed` | failed | The engine, the catalog or core couldn't be reached for two minutes |
+| `WorkflowNotReady` | failed | The engine has no such workflow, or can't show it to the account |
+<!-- /reasons -->
+
+The last failed decision of each trigger is the Workflow's `TriggersReady` condition on its catalog page, a warning, until the trigger next starts a run. The plugin's own `RepositoryEvents` condition says whether it reads the scm plugin's events.
+
+`concurrency` and `reportStatus` are read but not acted on yet: every matching change starts its runs.
+
+The plugin reads the scm plugin's event log as itself, so it needs `scm.event.read`:
+
+```yaml
+- effect: allow
+  subjects: [plugin:default/workflows]
+  permissions: [scm.event.read]
+```
+
 ## Categories
 
 `spec.type` is a short ID such as `cicd`. `categories` decides how the Workflows page groups them:
@@ -334,7 +413,7 @@ preconditions:
 The step needs `KIGUMI_SERVER` and the token of an account in `KIGUMI_API_TOKEN`, or in a file `KIGUMI_API_TOKEN_FILE` names, such as a mounted secret. In order, the gate:
 
 1. Reads the Workflow as the caller, usually a [service account](../auth-token/README.md), which needs `workflows.gate.use` on it (403 otherwise).
-2. With `run`, the run's workflow.v1 id, reads the run from the engine as the caller (`workflow.run.read`): one started in kigumi was checked as its person then, and goes on (`StartedInKigumi`). Otherwise its trigger and labels are the engine's. Without `run`, `trigger` (`schedule`, `api`, `manual`, `retry`, `rerun`, `other`) and `label=key=value` say them, for an engine that cannot tell of its runs.
+2. With `run`, the run's workflow.v1 id, reads the run from the engine as the caller (`workflow.run.read`): one started in kigumi was checked as its person then, and goes on (`StartedInKigumi`). Otherwise its trigger and labels are the engine's. Without `run`, `trigger` (`schedule`, `api`, `manual`, `retry`, `rerun`, `repository`, `other`) and `label=key=value` say them, for an engine that cannot tell of its runs.
 3. Skips a run its schedule started while the Workflow's [`spec.suspend`](../../kigumi/docs/catalog-entities.md) holds: `enabled`, and `until` not passed (`Suspended`). Like a Kubernetes CronJob's suspend, people may still start it.
 4. Asks `workflow.run.start` about the caller, with `context.trigger`, `context.labels` and `context.entities` (each `entity=<ref>`, in full, read as the caller first): `Allowed` or `Denied`, with the deciding rule, such as `policy/change-freeze#0`. The engine asks the same permission about a person starting a run with `context.trigger` `manual` (`retry`, `rerun` for those), so one policy holds back both. permission.v1 not answering is 503, which `--on-error` decides on.
 
@@ -374,6 +453,9 @@ The plugin serves its metrics to core (`telemetry.metrics` in its manifest), whi
 | Metric | Type | Labels | Meaning |
 |---|---|---|---|
 | `workflows_gate_answers_total` | counter | `reason` (`StartedInKigumi`, `Allowed`, `Suspended`, `Denied`) | Run gate answers. A rise in `Denied` or `Suspended` is runs being skipped |
+| `workflows_trigger_decisions_total` | counter | `reason` (see [Decisions](#decisions)) | What repository triggers decided about changes. A rise in a failed reason, such as `AccountNotAllowed` or `StartFailed`, is runs that should have started |
+| `workflows_trigger_events_missed_total` | counter | | Times changes were missed: the scm plugin no longer kept those after the last one read. Push again, or start the runs by hand |
+| `workflows_trigger_lag_seconds` | histogram | | Seconds from the scm plugin publishing a change to the triggers deciding about it |
 | `workflows_gate_errors_total` | counter | `cause` (`catalog`, `engine`, `permission`) | Gate questions it could not answer, because that could not be asked; the runs then go by their `--on-error` |
 
 ## Checks
@@ -393,6 +475,7 @@ The plugin provides [`entity-validator.v1`](../../kigumi/spec/capabilities/entit
 | A `spec.targets` entry that is not an entity selector, or that the tab can never match: a misspelt key, a `filter` that does not compile, or a kind that is not built in written without its group (`spec.targets[<i>]`), which then selects no entity | error |
 | A `spec.prefill` template that does not parse (`spec.prefill.<FIELD>`), which leaves the field empty | error |
 | A `spec.prefill` in a Workflow without `spec.targets`, which fills nothing | warning |
+| A repository trigger's `with` template that does not parse (`spec.triggers[<i>].with.<FIELD>`), which leaves the field empty in its runs | error |
 | A `requires` that no plugin declares as a permission, from core's list of the declared permissions; skipped when core cannot say | warning |
 | A `spec.suspend.until` while `enabled` is false, which is ignored | warning |
 | A `spec.suspend.until` that has passed: the gate no longer skips its scheduled runs, so remove `spec.suspend` | warning |
