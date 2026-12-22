@@ -26,6 +26,7 @@ import (
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/events"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/health"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/serviceaccount"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/workflowruns"
 	catalogspec "kigumi.sadman.xyz/kigumi/spec/catalog"
 )
 
@@ -65,6 +66,9 @@ var startRetries = []time.Duration{time.Second, 5 * time.Second, 15 * time.Secon
 // errRetry is a failure worth trying again: something could not be reached.
 var errRetry = errors.New("unavailable")
 
+// triggerSpec is a Workflow's repository trigger.
+type triggerSpec = catalogspec.Trigger
+
 // triggerWorkflow is a Workflow with repository triggers.
 type triggerWorkflow struct {
 	ref      string // workflow:<namespace>/<name>
@@ -85,12 +89,14 @@ type evaluator struct {
 	log     *decisionLog
 	retries []time.Duration
 	poke    chan struct{}
+	runPoke chan struct{}
 
 	workflows catalog.Cache[[]triggerWorkflow]
 
 	mu       sync.Mutex
 	cursor   string
 	problems map[string]map[string]string // workflow ref → trigger → the last problem
+	state    triggerState                 // see runstate.go
 }
 
 func newEvaluator(s *server, dir string) (*evaluator, error) {
@@ -99,7 +105,10 @@ func newEvaluator(s *server, dir string) (*evaluator, error) {
 		return nil, err
 	}
 	e := &evaluator{s: s, dir: dir, assume: serviceaccount.NewAssumer(s.core, s.coreToken, s.client), log: log,
-		retries: startRetries, poke: make(chan struct{}, 1), problems: map[string]map[string]string{}}
+		retries: startRetries, poke: make(chan struct{}, 1), runPoke: make(chan struct{}, 1), problems: map[string]map[string]string{}}
+	if err := e.loadState(); err != nil {
+		return nil, err
+	}
 	e.workflows = catalog.Cache[[]triggerWorkflow]{What: "Workflows with triggers", TTL: workflowsTTL, Fetch: e.fetchWorkflows, Now: func() time.Time { return s.now() }}
 	if b, err := os.ReadFile(filepath.Join(dir, cursorFile)); err == nil {
 		e.cursor = strings.TrimSpace(string(b))
@@ -119,7 +128,30 @@ func (e *evaluator) run(ctx context.Context) {
 		OnEvent: func(events.Received) { e.wake() },
 	})
 	go inf.Run(ctx)
+	// A run that changed may be one a trigger started: its key's next may
+	// start. Events wake the sweep; the ticker heals what they missed.
+	runs := events.NewInformer(e.s.core, e.s.coreToken, events.InformerOptions{
+		Name:    "runs",
+		Types:   []string{workflowruns.RunChanged},
+		List:    func(context.Context) error { poke(e.runPoke); return nil },
+		OnEvent: func(events.Received) { poke(e.runPoke) },
+	})
+	go runs.Run(ctx)
 	go e.log.run(ctx)
+	go func() {
+		t := time.NewTicker(sweepEvery)
+		defer t.Stop()
+		for {
+			e.sweep(ctx)
+			e.expireApprovals()
+			select {
+			case <-ctx.Done():
+				return
+			case <-e.runPoke:
+			case <-t.C:
+			}
+		}
+	}()
 	t := time.NewTicker(pollEvery)
 	defer t.Stop()
 	for {
@@ -133,12 +165,14 @@ func (e *evaluator) run(ctx context.Context) {
 	}
 }
 
-func (e *evaluator) wake() {
+func poke(c chan struct{}) {
 	select {
-	case e.poke <- struct{}{}:
+	case c <- struct{}{}:
 	default:
 	}
 }
+
+func (e *evaluator) wake() { poke(e.poke) }
 
 // scmEvent is an event of the scm log.
 type scmEvent struct {
@@ -299,6 +333,10 @@ func (e *evaluator) evaluate(ctx context.Context, ev scmEvent, wfs []triggerWork
 				d.PullRequest = c.PullRequest.Number
 			}
 			reason, files, known := match(&t, ev.Type, &c)
+			if reason == reasonForkApproval {
+				e.awaitApproval(w, t.Name, ev, &c, d)
+				continue
+			}
 			if reason != reasonStarted {
 				e.s.triggerDecisions.WithLabelValues(reason).Inc()
 				// A change of a kind the trigger takes none of, or one to a
@@ -318,28 +356,34 @@ func (e *evaluator) evaluate(ctx context.Context, ev scmEvent, wfs []triggerWork
 	}
 }
 
-// record keeps a decision, counts it unless it was, and keeps the
-// Workflow's TriggersReady condition.
+// record keeps a decision and keeps the Workflow's TriggersReady
+// condition.
 func (e *evaluator) record(w triggerWorkflow, t catalogspec.Trigger, d decision) {
+	e.recordRef(w.ref, t.Name, d)
+}
+
+func (e *evaluator) recordRef(workflow, trigger string, d decision) {
 	d.Result = resultOf(d.Reason)
+	d.Workflow = strings.ToLower(workflow)
 	e.log.add(d)
+	ref := d.Workflow
 	e.mu.Lock()
-	probs := e.problems[w.ref]
+	probs := e.problems[ref]
 	if probs == nil {
 		probs = map[string]string{}
-		e.problems[w.ref] = probs
+		e.problems[ref] = probs
 	}
 	before := maps2str(probs)
 	switch {
 	case slices.Contains(problemReasons, d.Reason):
-		probs[t.Name] = t.Name + ": " + d.Message
+		probs[trigger] = trigger + ": " + d.Message
 	case d.Reason == reasonStarted:
-		delete(probs, t.Name)
+		delete(probs, trigger)
 	}
 	after := maps2str(probs)
 	e.mu.Unlock()
 	if before != after || d.Reason == reasonStarted {
-		e.s.status.Report(w.ref, triggersCondition(after))
+		e.s.status.Report(ref, triggersCondition(after))
 	}
 }
 
@@ -508,10 +552,11 @@ func (e *evaluator) start(ctx context.Context, ev scmEvent, c *change, repos []s
 			rd.Entity = strings.ToLower(r.entity.ref())
 		}
 		rd.Run, rd.Engine = body["id"].(string), w.e.Spec.Engine
-		reason, msg := e.startRun(ctx, w, token, body)
-		e.s.triggerDecisions.WithLabelValues(reason).Inc()
-		rd.Reason, rd.Message = reason, msg
-		e.record(w, t, rd)
+		entity := ""
+		if r.entity != nil {
+			entity = strings.ToLower(r.entity.ref())
+		}
+		e.launch(ctx, w, t, account, token, concurrencyKey(w, t, c, entity), body, statusFor(t, c, r.repo), rd)
 	}
 }
 
@@ -596,10 +641,11 @@ func (e *evaluator) fieldTypes(ctx context.Context, w triggerWorkflow, token str
 }
 
 // startRun starts one run as the account, trying again while the engine
-// cannot be reached; it answers the decision's reason and message.
-func (e *evaluator) startRun(ctx context.Context, w triggerWorkflow, token string, body map[string]any) (string, string) {
+// cannot be reached; it answers the decision's reason and message, and the
+// run's id in its engine.
+func (e *evaluator) startRun(ctx context.Context, engine, ns, name, token string, body map[string]any) (string, string, string) {
 	b, _ := json.Marshal(body)
-	path := "/_kigumi/cap/workflow.v1@" + w.e.Spec.Engine + "/workflows/" + url.PathEscape(namespace(&w.e)) + "/" + url.PathEscape(w.e.Metadata.Name) + "/runs"
+	path := "/_kigumi/cap/workflow.v1@" + engine + "/workflows/" + url.PathEscape(ns) + "/" + url.PathEscape(name) + "/runs"
 	var (
 		code int
 		ans  []byte
@@ -617,13 +663,17 @@ func (e *evaluator) startRun(ctx context.Context, w triggerWorkflow, token strin
 	})
 	switch {
 	case err != nil:
-		return reasonStartFailed, "Couldn't start the run: " + err.Error()
+		return reasonStartFailed, "Couldn't start the run: " + err.Error(), ""
 	case code >= 200 && code < 300:
-		return reasonStarted, ""
+		var run struct {
+			ID string `json:"id"`
+		}
+		json.Unmarshal(ans, &run)
+		return reasonStarted, "", run.ID
 	case code == http.StatusNotFound:
-		return reasonWorkflowNotReady, "The engine has no such workflow: " + errorMessage(ans)
+		return reasonWorkflowNotReady, "The engine has no such workflow: " + errorMessage(ans), ""
 	default:
-		return reasonDenied, errorMessage(ans)
+		return reasonDenied, errorMessage(ans), ""
 	}
 }
 

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -15,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/audit"
 	catalogspec "kigumi.sadman.xyz/kigumi/spec/catalog"
 )
 
@@ -118,6 +120,13 @@ type trigWorld struct {
 	startCodes   []int // the engine's answers to starts, in turn; then 201
 	starts       []map[string]any
 	startedAs    []string
+	runStatus    map[string]string // by run id; running when not set
+	cancelCode   int               // the engine's answer to cancel; 0 is done
+	cancelled    []string
+	statuses     []string // commit statuses reported
+	mayApprove   bool
+	auditDown    bool
+	audited      []string
 }
 
 const triggeredWorkflow = `{"kind": "Workflow", "metadata": {"name": "build", "namespace": "default"},
@@ -126,11 +135,14 @@ const triggeredWorkflow = `{"kind": "Workflow", "metadata": {"name": "build", "n
 
 func newTrigWorld(t *testing.T, triggers string) *trigWorld {
 	tw := &trigWorld{t: t, workflow: fmt.Sprintf(triggeredWorkflow, triggers), accounts: map[string]string{"serviceaccount:default/ci": "group:default/dev"},
-		readableRepo: true}
+		readableRepo: true, runStatus: map[string]string{}}
 	core := httptest.NewServer(http.HandlerFunc(tw.serve))
 	t.Cleanup(core.Close)
 	tw.s = newServer(testToken)
 	tw.s.core = core.URL
+	tw.s.authz.Core = core.URL
+	tw.s.audit = audit.New(core.URL, testToken)
+	tw.s.baseURL = "https://kigumi.example"
 	ev, err := newEvaluator(tw.s, t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -200,7 +212,46 @@ func (tw *trigWorld) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		tw.starts = append(tw.starts, b)
 		tw.startedAs = append(tw.startedAs, id)
-		w.Write([]byte(`{"id": "r"}`))
+		fmt.Fprintf(w, `{"id": "dag~%s"}`, b["id"])
+	case strings.HasPrefix(r.URL.Path, "/_kigumi/cap/workflow.v1@workflow-dagu/runs/") && strings.HasSuffix(r.URL.Path, "/actions"):
+		run := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/_kigumi/cap/workflow.v1@workflow-dagu/runs/"), "/actions")
+		if tw.cancelCode != 0 {
+			w.WriteHeader(tw.cancelCode)
+			w.Write([]byte(`{"error": {"code": "conflict", "message": "can't"}}`))
+			return
+		}
+		tw.cancelled = append(tw.cancelled, run)
+		w.Write([]byte(`{}`))
+	case strings.HasPrefix(r.URL.Path, "/_kigumi/cap/workflow.v1@workflow-dagu/runs/"):
+		run := strings.TrimPrefix(r.URL.Path, "/_kigumi/cap/workflow.v1@workflow-dagu/runs/")
+		fmt.Fprintf(w, `{"id": %q, "status": %q}`, run, cmp.Or(tw.runStatus[run], "running"))
+	case r.URL.Path == "/_kigumi/cap/scm.v1/repositories/default/acme/statuses":
+		var b map[string]any
+		json.NewDecoder(r.Body).Decode(&b)
+		tw.statuses = append(tw.statuses, fmt.Sprint(b["state"], " ", b["context"], " ", b["sha"], " as ", id))
+		w.WriteHeader(http.StatusCreated)
+	case r.URL.Path == "/_kigumi/cap/catalog.v1/entities/workflow/default/build":
+		w.Write([]byte(tw.workflow))
+	case r.URL.Path == "/_kigumi/cap/permission.v1/authorize":
+		var in struct{ Checks []map[string]any }
+		json.NewDecoder(r.Body).Decode(&in)
+		results := make([]map[string]bool, len(in.Checks))
+		for i, c := range in.Checks {
+			results[i] = map[string]bool{"allow": c["permission"] == "workflows.fork-pull-request.start" && tw.mayApprove}
+		}
+		json.NewEncoder(w).Encode(map[string]any{"results": results})
+	case r.URL.Path == "/_kigumi/audit":
+		var b struct{ Events []map[string]any }
+		json.NewDecoder(r.Body).Decode(&b)
+		if tw.auditDown {
+			w.WriteHeader(http.StatusBadRequest)
+			w.Write([]byte(`{"error": {"code": "bad", "message": "no"}}`))
+			return
+		}
+		for _, e := range b.Events {
+			tw.audited = append(tw.audited, fmt.Sprint(e["type"]))
+		}
+		w.Write([]byte(`{}`))
 	default:
 		tw.t.Errorf("unexpected %s %s", r.Method, r.URL.Path)
 		http.NotFound(w, r)
@@ -258,7 +309,7 @@ func TestTriggerStartsRun(t *testing.T) {
 		t.Errorf("assumed %v", tw.assumed)
 	}
 	ds := tw.decisions()
-	if len(ds) != 2 || ds[0].Reason != reasonStarted || ds[0].Run != b["id"] || ds[0].Result != resultStarted || ds[1].Trigger != "dev" || ds[1].Reason != reasonBranch {
+	if len(ds) != 2 || ds[0].Reason != reasonStarted || ds[0].Run != "dag~"+b["id"].(string) || ds[0].Result != resultStarted || ds[1].Trigger != "dev" || ds[1].Reason != reasonBranch {
 		t.Errorf("decisions %+v", ds)
 	}
 	// The cursor is kept: a new evaluator goes on from it; read again from
@@ -437,4 +488,174 @@ func TestDecisionsKeptAWeek(t *testing.T) {
 	if fi, err := os.Stat(filepath.Join(dir, decisionsFile)); err != nil || fi.Mode().Perm() != 0o600 {
 		t.Errorf("file %v %v", fi, err)
 	}
+}
+
+// queue: a change while an older one's run goes waits; of several waiting,
+// the newest runs once the older ends, and reports its commit status.
+func TestTriggerQueue(t *testing.T) {
+	tw := newTrigWorld(t, strings.Replace(buildOnMain, `"with":`, `"reportStatus": {"enabled": true}, "with":`, 1))
+	ctx := context.Background()
+	tw.ev.setCursor("0")
+	// Commit statuses take shas of 7 or more.
+	tw.push(eventPush, strings.Replace(mainPush, "abc123", "abc1230", 1))
+	tw.push(eventPush, strings.Replace(mainPush, "abc123", "def4560", 1))
+	tw.push(eventPush, strings.Replace(mainPush, "abc123", "fed7890", 1))
+	tw.ev.catchUp(ctx)
+	if len(tw.starts) != 1 {
+		t.Fatalf("%d runs started", len(tw.starts))
+	}
+	first := "dag~" + tw.starts[0]["id"].(string)
+	var got []string
+	for _, d := range tw.decisions() {
+		got = append(got, d.Event+" "+d.Reason+" "+d.Result)
+	}
+	want := []string{"ev-1 Started started", "ev-2 Queued waiting", "ev-2 Superseded skipped", "ev-3 Queued waiting"}
+	if !slices.Equal(got, want) {
+		t.Errorf("decisions %v, want %v", got, want)
+	}
+	tw.ev.sweep(ctx) // still running
+	if len(tw.starts) != 1 {
+		t.Fatal("started while the older runs")
+	}
+	tw.runStatus[first] = "succeeded"
+	tw.ev.sweep(ctx)
+	if len(tw.starts) != 2 || tw.starts[1]["cause"] != "ev-3" {
+		t.Fatalf("after the older ended: %v", tw.starts)
+	}
+	wantStatuses := []string{"pending kigumi/build-on-main abc1230 as as-ci", "success kigumi/build-on-main abc1230 as as-ci", "pending kigumi/build-on-main fed7890 as as-ci"}
+	if !slices.Equal(tw.statuses, wantStatuses) {
+		t.Errorf("statuses %v", tw.statuses)
+	}
+	// Kept: a new evaluator follows the newest run.
+	again, err := newEvaluator(tw.s, tw.ev.dir)
+	if err != nil || len(again.state.Active) != 1 || again.state.Active[0].Event != "ev-3" || len(again.state.Queued) != 0 {
+		t.Errorf("reopened %+v %v", again.state, err)
+	}
+}
+
+// cancelPrevious stops the older run; an engine that can't makes the
+// newer wait. allow starts both.
+func TestTriggerCancelPrevious(t *testing.T) {
+	ctx := context.Background()
+	for _, c := range []struct {
+		policy     string
+		cancelCode int
+		starts     int
+		cancelled  int
+	}{
+		{"cancelPrevious", 0, 2, 1},
+		{"cancelPrevious", http.StatusConflict, 1, 0},
+		{"allow", 0, 2, 0},
+	} {
+		tw := newTrigWorld(t, strings.Replace(buildOnMain, `"with":`, `"concurrency": {"policy": "`+c.policy+`"}, "with":`, 1))
+		tw.cancelCode = c.cancelCode
+		tw.ev.setCursor("0")
+		tw.push(eventPush, mainPush)
+		tw.push(eventPush, strings.Replace(mainPush, "abc123", "def456", 1))
+		tw.ev.catchUp(ctx)
+		if len(tw.starts) != c.starts || len(tw.cancelled) != c.cancelled {
+			t.Errorf("%s %d: %d started, cancelled %v", c.policy, c.cancelCode, len(tw.starts), tw.cancelled)
+		}
+	}
+}
+
+// A fork's pull request waits for someone who may approve it; the decision
+// is audited first, and approved, the runs start as the trigger's account.
+func TestTriggerForkApproval(t *testing.T) {
+	tw := newTrigWorld(t, `{"name": "pr", "serviceAccount": "ci", "repository": {"ref": "acme", "pullRequest": {"forks": "approve"}}}`)
+	ctx := context.Background()
+	tw.ev.setCursor("0")
+	fork := strings.Replace(mainPush, `"filesComplete": true`, `"filesComplete": true, "pullRequest": {"number": 9, "action": "opened", "fork": true, "title": "Fix"}`, 1)
+	tw.push(eventPullRequest, fork)
+	tw.push(eventPullRequest, strings.Replace(fork, "abc123", "def456", 1)) // a newer commit
+	tw.ev.catchUp(ctx)
+	if len(tw.starts) != 0 || len(tw.ev.state.Approvals) != 1 || tw.ev.state.Approvals[0].SHA != "def456" {
+		t.Fatalf("%d started, approvals %+v", len(tw.starts), tw.ev.state.Approvals)
+	}
+	tw.ev.workflows.Load(ctx)
+	base := apiPath + "/default/build/triggers/approvals"
+	rec := tw.call("GET", base, "")
+	var list struct {
+		Items      []map[string]any
+		CanApprove bool
+	}
+	json.Unmarshal(rec.Body.Bytes(), &list)
+	if rec.Code != 200 || len(list.Items) != 1 || list.CanApprove || list.Items[0]["event"] != nil {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+	id := list.Items[0]["id"].(string)
+	if rec := tw.call("POST", base+"/"+id, `{"approve": true}`); rec.Code != 403 {
+		t.Errorf("not allowed: %d %s", rec.Code, rec.Body)
+	}
+	tw.mayApprove, tw.auditDown = true, true
+	if rec := tw.call("POST", base+"/"+id, `{"approve": true}`); rec.Code != 503 || len(tw.ev.state.Approvals) != 1 {
+		t.Errorf("audit down: %d %s", rec.Code, rec.Body)
+	}
+	tw.auditDown = false
+	for _, body := range []string{`{}`, `{"approve": "yes"}`} {
+		if rec := tw.call("POST", base+"/"+id, body); rec.Code != 400 {
+			t.Errorf("%s: %d", body, rec.Code)
+		}
+	}
+	if rec := tw.call("POST", base+"/0123456789abcdef", `{"approve": true}`); rec.Code != 404 {
+		t.Errorf("no such approval: %d", rec.Code)
+	}
+	if rec := tw.call("POST", base+"/"+id, `{"approve": true, "reason": "read it"}`); rec.Code != 200 {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		tw.mu.Lock()
+		n := len(tw.starts)
+		tw.mu.Unlock()
+		if n == 1 || time.Now().After(deadline) {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	tw.mu.Lock()
+	defer tw.mu.Unlock()
+	if len(tw.starts) != 1 || tw.startedAs[0] != "as-ci" || tw.starts[0]["cause"] != "ev-2" || !slices.Equal(tw.audited, []string{"workflows.fork_pull_request.approve"}) {
+		t.Errorf("started %v as %v, audited %v", tw.starts, tw.startedAs, tw.audited)
+	}
+}
+
+// A refused approval starts nothing; one left a week expires.
+func TestTriggerForkRefusedAndExpired(t *testing.T) {
+	tw := newTrigWorld(t, `{"name": "pr", "serviceAccount": "ci", "repository": {"ref": "acme", "pullRequest": {"forks": "approve"}}}`)
+	tw.mayApprove = true
+	ctx := context.Background()
+	tw.ev.setCursor("0")
+	fork := strings.Replace(mainPush, `"filesComplete": true`, `"filesComplete": true, "pullRequest": {"number": 9, "action": "opened", "fork": true}`, 1)
+	tw.push(eventPullRequest, fork)
+	tw.push(eventPullRequest, strings.Replace(strings.Replace(fork, `"number": 9`, `"number": 10`, 1), "abc123", "def456", 1))
+	tw.ev.catchUp(ctx)
+	id := tw.ev.state.Approvals[0].ID
+	if rec := tw.call("POST", apiPath+"/default/build/triggers/approvals/"+id, `{"approve": false, "reason": "unknown author"}`); rec.Code != 200 {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+	now := time.Now()
+	tw.s.now = func() time.Time { return now.Add(8 * 24 * time.Hour) }
+	tw.ev.expireApprovals()
+	var got []string
+	for _, d := range tw.decisions() {
+		got = append(got, fmt.Sprint(d.PullRequest, " ", d.Reason))
+	}
+	if !slices.Equal(got, []string{"9 ForkNeedsApproval", "10 ForkNeedsApproval", "9 ApprovalRefused", "10 ApprovalExpired"}) || len(tw.starts) != 0 ||
+		!slices.Equal(tw.audited, []string{"workflows.fork_pull_request.deny"}) {
+		t.Errorf("decisions %v, %d runs, audited %v", got, len(tw.starts), tw.audited)
+	}
+}
+
+func (tw *trigWorld) call(method, path, body string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(method, path, strings.NewReader(body))
+	req.Header.Set("Authorization", "Bearer "+testToken)
+	req.Header.Set("X-Kigumi-Identity", "user-token")
+	req.Header.Set("X-Forwarded-Prefix", "/workflows")
+	if body != "" {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	rec := httptest.NewRecorder()
+	contracts.Handler(tw.s).ServeHTTP(rec, req)
+	return rec
 }

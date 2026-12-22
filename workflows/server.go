@@ -13,6 +13,7 @@ import (
 	"log/slog"
 	"net/http"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -20,6 +21,7 @@ import (
 
 	"github.com/prometheus/client_golang/prometheus"
 
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/audit"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/authz"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/entitymatch"
@@ -29,6 +31,7 @@ import (
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/permissions"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/route"
 	openapiroute "kigumi.sadman.xyz/kigumi-plugins/sdk/go/route/openapi"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/workflowruns"
 )
 
 // defaultPluginName is the plugin's name unless core configures another
@@ -119,6 +122,12 @@ type server struct {
 	triggerDecisions *prometheus.CounterVec
 	triggerMissed    prometheus.Counter
 	triggerLag       prometheus.Observer
+	triggerStatuses  *prometheus.CounterVec
+	// baseURL is kigumi's address for people (KIGUMI_BASE_URL), for links
+	// in commit statuses; "" leaves them out.
+	baseURL string
+	// audit records approvals of forks' pull requests.
+	audit *audit.Recorder
 }
 
 func newServer(token string) *server {
@@ -131,6 +140,10 @@ func newServer(token string) *server {
 	s.triggerDecisions = s.metrics.Counter("trigger_decisions_total", "What Workflows' repository triggers decided about the changes the scm plugin heard of, by reason: Started, or why not (see the README).", "reason")
 	for _, r := range reasons {
 		s.triggerDecisions.WithLabelValues(r)
+	}
+	s.triggerStatuses = s.metrics.Counter("trigger_statuses_total", "Commit statuses of repository triggers' runs reported to the git host, by result: reported or failed.", "result")
+	for _, r := range []string{"reported", "failed"} {
+		s.triggerStatuses.WithLabelValues(r)
 	}
 	s.triggerMissed = s.metrics.Counter("trigger_events_missed_total", "Times repository changes were missed: the scm plugin no longer kept the changes after the last one read.").WithLabelValues()
 	s.triggerLag = s.metrics.Histogram("trigger_lag_seconds", "Seconds from the scm plugin publishing a change to the triggers deciding about it.", []float64{.1, .5, 1, 5, 15, 60, 300, 1800}).WithLabelValues()
@@ -345,13 +358,15 @@ func (s *server) manifest() map[string]any {
 		"requires":    []string{"catalog.v1", "workflow.v1"},
 		// Workflows' repository triggers start runs on the changes the
 		// scm plugin hears of; without it, they start nothing.
-		"events": map[string]any{"subscribes": scmEvents},
+		"events": map[string]any{"subscribes": append(slices.Clone(scmEvents), workflowruns.RunChanged)},
+		"audit":  map[string]any{"types": s.auditTypes()},
 		// What it may make the provider do when it calls for a person; core
 		// withholds the contracts' other permissions.
 		"delegation": map[string][]string{"catalog.v1": {permissions.CatalogEntityRead, permissions.CatalogEntityDiscover}, "workflow.v1": {permissions.WorkflowRunRead, permissions.WorkflowLogRead, permissions.WorkflowRunStart, permissions.WorkflowRunStop, permissions.WorkflowRunDelete, permissions.WorkflowTriggerManage}},
 		"optional":   []string{"permission.v1", "entity-status.v1", pickerCapability, "scm.v1"},
 		"permissions": []map[string]string{
 			{"name": s.permFieldUse(), "description": "Use a catalog entity for an entity field whose requires names this permission, with context workflow, field and target (see README)", "resource": "catalog-entity"},
+			{"name": s.permForkStart(), "description": "Approve the runs a Workflow's repository trigger starts for a pull request from a fork, after reading its change (forks: approve; see README)", "resource": "catalog-entity"},
 			{"name": s.permGateUse(), "description": "Ask the run gate of a Workflow whether one of its runs may go on, as kigumi workflow gate does from the run's first step; the answer is workflow.run.start asked about the caller (see README)", "resource": "catalog-entity"},
 		},
 		"public":    []string{"/assets/"}, // the tab, loaded by sandboxed frames

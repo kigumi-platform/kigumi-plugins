@@ -245,6 +245,78 @@ paths:
         "503":
           description: Repository triggers are off, as the plugin has no data directory (triggers_off), or core's address is not known.
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+  /workflows/{namespace}/{name}/triggers/approvals:
+    parameters:
+      - $ref: "#/components/parameters/Namespace"
+      - $ref: "#/components/parameters/Name"
+    get:
+      operationId: listTriggerApprovals
+      summary: Pull requests from forks waiting for approval
+      description: >
+        The pull requests from forks whose runs the Workflow's repository
+        triggers (forks: approve) wait to start, oldest first, for anyone
+        who can read the Workflow; canApprove says whether the user holds
+        workflows.fork-pull-request.start on it.
+      responses:
+        "200":
+          description: The waiting approvals.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, canApprove]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/TriggerApproval" }
+                  canApprove: { type: boolean }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "502": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+  /workflows/{namespace}/{name}/triggers/approvals/{id}:
+    parameters:
+      - $ref: "#/components/parameters/Namespace"
+      - $ref: "#/components/parameters/Name"
+      - { name: id, in: path, required: true, schema: { type: string, pattern: "^[0-9a-f]{16}$" } }
+    post:
+      operationId: decideTriggerApproval
+      summary: Approve or refuse a pull request from a fork
+      description: >
+        Needs workflows.fork-pull-request.start on the Workflow. The decision is
+        recorded in the audit trail first (workflows.fork_pull_request.approve or
+        workflows.fork_pull_request.deny); when the trail can't take it, nothing
+        happens (503 audit_unavailable) and the approval waits. Approved,
+        the trigger's runs start as its service account, as for a pull
+        request from the repository itself.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [approve]
+              additionalProperties: false
+              properties:
+                approve: { type: boolean }
+                reason: { type: string, maxLength: 500 }
+      responses:
+        "200":
+          description: Decided.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id, decision]
+                properties:
+                  id: { type: string }
+                  decision: { type: string, enum: [approved, refused] }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "502": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
   /workflows/{namespace}/{name}/gate:
     parameters:
       - $ref: "#/components/parameters/Namespace"
@@ -622,6 +694,22 @@ components:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
   schemas:
+    TriggerApproval:
+      type: object
+      required: [id, workflow, trigger, created, expires, pullRequest, ref, sha]
+      properties:
+        id: { type: string }
+        workflow: { type: string }
+        trigger: { type: string }
+        created: { type: string, format: date-time }
+        expires: { type: string, format: date-time }
+        pullRequest: { type: integer }
+        title: { type: string }
+        href: { type: string, description: The pull request on the git host. }
+        source: { type: string, description: The fork's branch. }
+        ref: { type: string, description: The branch it merges into. }
+        sha: { type: string, description: The commit to approve. }
+        actor: { type: string, description: "The git host's login of who pushed it." }
     TriggerDecision:
       type: object
       required: [seq, time, workflow, trigger, event, type, ref, result, reason]
@@ -637,7 +725,7 @@ components:
         pullRequest: { type: integer, description: "The pull request's number." }
         actor: { type: string, description: "The git host's login of who made the change, not a kigumi identity." }
         entity: { type: string, description: The entity the run is for, with target matchedEntities. }
-        result: { type: string, enum: [started, skipped, failed] }
+        result: { type: string, enum: [started, skipped, failed, waiting] }
         reason: { type: string, description: "Started, or why not, as the README's Decisions table lists." }
         message: { type: string }
         run: { type: string, description: "The run's id in its engine." }

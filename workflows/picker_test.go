@@ -442,8 +442,8 @@ func TestManifestDeclaresFieldUse(t *testing.T) {
 		Permissions []struct{ Name, Description, Resource string }
 	}
 	json.Unmarshal(newWorld(t).call("GET", "/_kigumi/manifest", "", "").Body.Bytes(), &m)
-	if len(m.Permissions) != 2 || m.Permissions[0].Name != "workflows.field.use" || m.Permissions[0].Resource != "catalog-entity" || !slices.Contains(m.Optional, "permission.v1") ||
-		m.Permissions[1].Name != "workflows.gate.use" || m.Permissions[1].Resource != "catalog-entity" || !slices.Contains(m.Optional, "entity-status.v1") {
+	if len(m.Permissions) != 3 || m.Permissions[0].Name != "workflows.field.use" || m.Permissions[0].Resource != "catalog-entity" || !slices.Contains(m.Optional, "permission.v1") ||
+		m.Permissions[1].Name != "workflows.fork-pull-request.start" || m.Permissions[2].Name != "workflows.gate.use" || m.Permissions[2].Resource != "catalog-entity" || !slices.Contains(m.Optional, "entity-status.v1") {
 		t.Fatalf("manifest %+v", m)
 	}
 	for _, key := range []string{"workflow", "field", "target"} {

@@ -33,6 +33,10 @@ const (
 	reasonDraft            = "Draft"             // a draft pull request, which drafts: skip leaves out
 	reasonFork             = "Fork"              // a pull request from a fork, which forks: ignore leaves out
 	reasonForkApproval     = "ForkNeedsApproval" // a pull request from a fork, which waits for approval
+	reasonApprovalRefused  = "ApprovalRefused"   // someone refused a fork's pull request
+	reasonApprovalExpired  = "ApprovalExpired"   // nobody approved it within a week
+	reasonQueued           = "Queued"            // waits for a run of the same key to end
+	reasonSuperseded       = "Superseded"        // a newer change came while it waited
 	reasonSkipMarker       = "SkipMarker"        // the newest commit's message holds a skip marker
 	reasonPaths            = "Paths"             // none of the files changed match its paths
 	reasonUnknownPaths     = "UnknownPaths"      // the files changed are not known, and onUnknownPaths is skip
@@ -48,12 +52,12 @@ const (
 
 // reasons is every reason, in the order the README lists them.
 var reasons = []string{reasonStarted, reasonNotListening, reasonDeleted, reasonBranch, reasonTag, reasonAction, reasonDraft,
-	reasonFork, reasonForkApproval, reasonSkipMarker, reasonPaths, reasonUnknownPaths, reasonNoEntities, reasonFanOut,
-	reasonSuspended, reasonAccount, reasonRepository, reasonDenied, reasonStartFailed, reasonWorkflowNotReady}
+	reasonFork, reasonForkApproval, reasonApprovalRefused, reasonApprovalExpired, reasonSkipMarker, reasonPaths, reasonUnknownPaths, reasonNoEntities, reasonFanOut,
+	reasonSuspended, reasonQueued, reasonSuperseded, reasonAccount, reasonRepository, reasonDenied, reasonStartFailed, reasonWorkflowNotReady}
 
 // problemReasons are the decisions that are the Workflow's team's to fix,
 // or to act on: its TriggersReady condition says the last.
-var problemReasons = []string{reasonForkApproval, reasonFanOut, reasonAccount, reasonRepository, reasonDenied, reasonStartFailed, reasonWorkflowNotReady}
+var problemReasons = []string{reasonFanOut, reasonAccount, reasonRepository, reasonDenied, reasonStartFailed, reasonWorkflowNotReady}
 
 // change is an scm.v1 event's data.
 type change struct {

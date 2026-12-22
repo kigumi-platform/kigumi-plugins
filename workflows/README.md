@@ -283,7 +283,7 @@ A run starts as the trigger's service account, never as the plugin. Both the ope
 1. kigumi.yml lets the plugin take on accounts: `assumeServiceAccounts: true` in its `plugins[]` entry.
 2. The account names the plugin in `spec.assumableBy: [workflows]`.
 3. The account has the Workflow's owner. The plugin checks this, so one team cannot start runs as another team's account.
-4. The account holds `workflow.run.start` on the Workflow and can read the Repository and every entity a run is for. The engine checks the start as for a person, with `context.trigger` `repository`, so a change freeze on `workflow.run.start` holds these runs back too.
+4. The account holds `workflow.run.start` and `workflow.run.read` on the Workflow and can read the Repository and every entity a run is for; `workflow.run.stop` for `cancelPrevious`, and `scm.status.create` on the Repository for `reportStatus`. The engine checks the start as for a person, with `context.trigger` `repository`, so a change freeze on `workflow.run.start` holds these runs back too.
 
 Each change is read from the scm plugin's event log, in order, at a cursor kept in the data directory. Core's events only wake the plugin, and it reads the log every 30 seconds anyway. A change heard while the plugin was down is still started, as long as the scm plugin still keeps it (a day). A run's id is made from the change, the Workflow, the trigger and the entity, so a change read twice starts its run once. The first time the plugin starts, it begins after the newest change, so older changes start nothing.
 
@@ -311,13 +311,17 @@ The answer is `{items, nextCursor?}`; pass `cursor` for the next page.
 | `Action` | skipped | A pull request action its `actions` leave out |
 | `Draft` | skipped | A draft pull request, with `drafts: skip` |
 | `Fork` | skipped | A pull request from a fork, with `forks: ignore` |
-| `ForkNeedsApproval` | failed | A pull request from a fork, with `forks: approve`; approvals are not built yet, so it starts nothing |
+| `ForkNeedsApproval` | waiting | A pull request from a fork, with `forks: approve`: it waits for someone to approve it (see [Pull requests from forks](#pull-requests-from-forks)) |
+| `ApprovalRefused` | skipped | Someone refused the fork's pull request |
+| `ApprovalExpired` | skipped | Nobody approved it within a week |
 | `SkipMarker` | skipped | The newest commit's message holds one of its `skipMarkers` |
 | `Paths` | skipped | None of the files changed match its `paths` |
 | `UnknownPaths` | skipped | The files changed aren't known in full, with `onUnknownPaths: skip` |
 | `NoEntities` | skipped | `matchedEntities`, but no entity the Workflow targets holds a changed file |
 | `FanOut` | failed | More entities than `fanOut.max`: no runs started |
 | `Suspended` | skipped | The Workflow's `spec.suspend` holds |
+| `Queued` | waiting | `concurrency: queue`: a run of the same key, for an older change, is still going |
+| `Superseded` | skipped | A newer change came while it waited, or a newer commit to the fork's pull request |
 | `AccountNotAllowed` | failed | The account doesn't exist, can't be taken on (`assumableBy`, `assumeServiceAccounts`), or isn't the Workflow owner's |
 | `RepositoryNotReadable` | failed | The account can't read the Repository |
 | `Denied` | failed | The engine refused the run, such as for `workflow.run.start` or a value of `with` its form refused |
@@ -327,7 +331,47 @@ The answer is `{items, nextCursor?}`; pass `cursor` for the next page.
 
 The last failed decision of each trigger is the Workflow's `TriggersReady` condition on its catalog page, a warning, until the trigger next starts a run. The plugin's own `RepositoryEvents` condition says whether it reads the scm plugin's events.
 
-`concurrency` and `reportStatus` are read but not acted on yet: every matching change starts its runs.
+### Concurrency
+
+A trigger's `concurrency` says what happens when a change comes while a run it started for an older change, with the same key, is still going. The key is the branch or tag (`ref`, the default; a pull request's number for pull requests), the entity (`entity`), or both (`ref+entity`). Runs one change starts for several entities never wait for each other.
+
+| `policy` | What happens |
+|---|---|
+| `queue` (default) | The newer run waits (`Queued`) and starts when the older ends. Of several waiting, only the newest change runs; the others are `Superseded`, like Azure DevOps' `batch` |
+| `cancelPrevious` | The older run is stopped (`cancel`, as its account, which needs `workflow.run.stop`) and the newer starts. An engine that can't stop it makes the newer wait, as `queue` |
+| `allow` | Both run |
+
+The plugin follows the runs it started: when the engine tells of a run's change (`workflow.run.changed.v1`), and every 30 seconds, it reads them as their account, which needs `workflow.run.read`. Runs and waiting runs are kept in `trigger-state.json` in the data directory, so a restart forgets none. This is about which runs start, not about load: the scm plugin takes bursts of webhooks into its spool.
+
+### Commit statuses
+
+With `reportStatus: {enabled: true}`, a run's commit shows its status on the git host, as a check on the pull request: `pending` when it starts, then `success`, `failure` or `error` when it ends. The status is called `context`, `kigumi/<trigger>` when left out, and links to the Workflow in kigumi. The plugin reports it through the scm plugin (scm.v1 `createStatus`) as the run's account, which needs `scm.status.create` on the Repository. A status that can't be reported is logged and counted, and never fails the run.
+
+### Pull requests from forks
+
+A pull request from a fork runs code nobody in the team reviewed. With `forks: ignore` (the default) it starts nothing. With `forks: approve` it waits (`ForkNeedsApproval`) until someone who holds `workflows.fork-pull-request.start` on the Workflow reads the change and approves it, on the Workflow's page or through the API:
+
+```sh
+curl -H "Authorization: Bearer $KIGUMI_API_TOKEN" \
+  "$KIGUMI_SERVER/api/workflows/workflows/default/build-service/triggers/approvals"
+curl -X POST -H "Authorization: Bearer $KIGUMI_API_TOKEN" -H "Content-Type: application/json" \
+  -d '{"approve": true, "reason": "Read the change"}' \
+  "$KIGUMI_SERVER/api/workflows/workflows/default/build-service/triggers/approvals/<id>"
+```
+
+Or with the CLI:
+
+```sh
+kigumi workflow triggers default/build-service          # waiting approvals with their ids, then the latest decisions
+kigumi workflow approve default/build-service <id> --reason "Read the change"
+kigumi workflow refuse default/build-service <id> --reason "Unknown author"
+```
+
+Each decision is recorded in the audit trail first (`workflows.fork_pull_request.approve`, `workflows.fork_pull_request.deny`, with the pull request, the commit and the git host login of who pushed it); when the trail can't take it, nothing happens and the approval waits. An approved pull request starts its runs as the trigger would have, as its service account. A newer commit to the pull request replaces its waiting approval (`Superseded`), so an approval is always for the commit that was read, and one left a week expires (`ApprovalExpired`). kigumi can't tell which kigumi user pushed a commit, so keep `workflows.fork-pull-request.start` to reviewers.
+
+### Argo Events and other forwarders
+
+kigumi takes git changes in, and decides which Workflows run. It doesn't replace an event bus: the scm plugin receives a git host's webhooks directly, or from Argo Events, Tekton Triggers or any forwarder. Define each trigger in one place. With a forwarder, let it only pass the git host's webhooks on to the scm plugin, with no filters of its own and nothing it starts: the branches, paths and runs belong in the Workflow's `spec.triggers`.
 
 The plugin reads the scm plugin's event log as itself, so it needs `scm.event.read`:
 
@@ -455,6 +499,7 @@ The plugin serves its metrics to core (`telemetry.metrics` in its manifest), whi
 | `workflows_gate_answers_total` | counter | `reason` (`StartedInKigumi`, `Allowed`, `Suspended`, `Denied`) | Run gate answers. A rise in `Denied` or `Suspended` is runs being skipped |
 | `workflows_trigger_decisions_total` | counter | `reason` (see [Decisions](#decisions)) | What repository triggers decided about changes. A rise in a failed reason, such as `AccountNotAllowed` or `StartFailed`, is runs that should have started |
 | `workflows_trigger_events_missed_total` | counter | | Times changes were missed: the scm plugin no longer kept those after the last one read. Push again, or start the runs by hand |
+| `workflows_trigger_statuses_total` | counter | `result` (`reported`, `failed`) | Commit statuses reported to the git host (`reportStatus`). A rise in `failed` is checks missing on pull requests |
 | `workflows_trigger_lag_seconds` | histogram | | Seconds from the scm plugin publishing a change to the triggers deciding about it |
 | `workflows_gate_errors_total` | counter | `cause` (`catalog`, `engine`, `permission`) | Gate questions it could not answer, because that could not be asked; the runs then go by their `--on-error` |
 

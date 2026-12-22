@@ -41,6 +41,7 @@ const (
 	resultStarted = "started"
 	resultSkipped = "skipped"
 	resultFailed  = "failed"
+	resultWaiting = "waiting"
 )
 
 // decision is what one trigger decided about one change, for one entity
@@ -69,6 +70,8 @@ func resultOf(reason string) string {
 	switch {
 	case reason == reasonStarted:
 		return resultStarted
+	case reason == reasonForkApproval, reason == reasonQueued:
+		return resultWaiting
 	case slices.Contains(problemReasons, reason):
 		return resultFailed
 	}

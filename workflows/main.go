@@ -17,6 +17,7 @@ import (
 	"syscall"
 	"time"
 
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/audit"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/envfile"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/listener"
@@ -99,6 +100,7 @@ func runServer(addr, name, token, dataDir, rawConfig, core string) error {
 		s.name = name
 	}
 	s.core = strings.TrimRight(core, "/")
+	s.baseURL = strings.TrimRight(os.Getenv("KIGUMI_BASE_URL"), "/")
 	s.authz.Core = s.core
 	if s.core == "" {
 		slog.Warn("KIGUMI_CORE is not set; workflows are unavailable")
@@ -128,6 +130,8 @@ func runServer(addr, name, token, dataDir, rawConfig, core string) error {
 		// The run gate's last answer for each Workflow shows on its page.
 		s.status = catalog.NewStatusReporter(s.core, token)
 		go s.status.Run(ctx)
+		s.audit = audit.New(s.core, token, audit.WithHTTP(s.client))
+		go s.audit.Run(ctx)
 		if err := s.startTriggers(ctx, dataDir); err != nil {
 			return err
 		}

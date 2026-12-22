@@ -29,6 +29,8 @@ const (
 var (
 	nameRE    = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
 	triggerRE = regexp.MustCompile(`^[A-Za-z0-9_.:-]{1,128}$`) // workflow.v1's
+	// approvalIDRE is a waiting approval's id.
+	approvalIDRE = regexp.MustCompile(`^[0-9a-f]{16}$`)
 )
 
 // entity is the part of a Workflow entity used here.
@@ -142,6 +144,10 @@ func (s *server) serveAPI(w http.ResponseWriter, r *http.Request, rest string) {
 		s.handleStart(w, r, identity, segs[0], segs[1])
 	case len(segs) == 4 && segs[2] == "triggers" && segs[3] == "activity" && r.Method == http.MethodGet && validRef(segs):
 		s.handleTriggerActivity(w, r, identity, segs[0], segs[1])
+	case len(segs) == 4 && segs[2] == "triggers" && segs[3] == "approvals" && r.Method == http.MethodGet && validRef(segs):
+		s.handleApprovals(w, r, identity, segs[0], segs[1])
+	case len(segs) == 5 && segs[2] == "triggers" && segs[3] == "approvals" && r.Method == http.MethodPost && validRef(segs) && approvalIDRE.MatchString(segs[4]):
+		s.handleDecideApproval(w, r, identity, segs[0], segs[1], segs[4])
 	case len(segs) == 3 && segs[2] == "gate" && r.Method == http.MethodGet && validRef(segs):
 		s.handleGate(w, r, identity, segs[0], segs[1])
 	case len(segs) == 5 && segs[2] == "triggers" && segs[4] == "suspended" && r.Method == http.MethodPut && validRef(segs) && triggerRE.MatchString(segs[3]):
