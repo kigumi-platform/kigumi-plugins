@@ -3,13 +3,13 @@ module kigumi.sadman.xyz/kigumi-plugins/workflows
 go 1.27
 
 require (
+	cel.dev/cel-go v0.33.2
 	github.com/prometheus/client_golang v1.25.0
 	kigumi.sadman.xyz/kigumi-plugins/sdk/go v0.0.0
 	kigumi.sadman.xyz/kigumi/spec v0.0.0
 )
 
 require (
-	cel.dev/cel-go v0.33.2 // indirect
 	cel.dev/expr v0.25.2 // indirect
 	github.com/antlr4-go/antlr/v4 v4.13.1 // indirect
 	github.com/beorn7/perks v1.0.1 // indirect

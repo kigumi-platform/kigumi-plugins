@@ -371,8 +371,9 @@ func (s *server) handleWorkflow(w http.ResponseWriter, r *http.Request, identity
 		en.Href = ans.EngineHref
 	}
 	form["engine"] = en
-	if len(ans.Triggers) > 0 {
-		form["triggers"] = ans.Triggers[:min(len(ans.Triggers), maxTriggers)]
+	triggers := append(ans.Triggers[:min(len(ans.Triggers), maxTriggers)], s.ownTriggers(r.Context(), e, identity)...)
+	if len(triggers) > 0 {
+		form["triggers"] = triggers
 	}
 	if sp := e.Spec.Suspend; sp != nil {
 		active, _ := e.suspendedAt(s.now())
@@ -509,6 +510,10 @@ func (s *server) linkRun(ctx context.Context, identity, engine, ns, name string,
 // handleSuspend hands a trigger's pause or resume to the engine, which
 // checks the user itself.
 func (s *server) handleSuspend(w http.ResponseWriter, r *http.Request, identity, ns, name, id string) {
+	if strings.HasPrefix(id, repoTriggerPrefix) {
+		s.handleOwnSuspend(w, r, identity, ns, name, id)
+		return
+	}
 	s.forward(w, r, identity, ns, name, http.MethodPut, "/triggers/"+url.PathEscape(id)+"/suspended")
 }
 

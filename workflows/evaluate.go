@@ -90,6 +90,10 @@ type evaluator struct {
 	retries []time.Duration
 	poke    chan struct{}
 	runPoke chan struct{}
+	// chains are runs' changes, for workflowRun triggers; chainRelist
+	// asks to catch up on them.
+	chains      chan runChange
+	chainRelist chan struct{}
 
 	workflows catalog.Cache[[]triggerWorkflow]
 
@@ -97,6 +101,7 @@ type evaluator struct {
 	cursor   string
 	problems map[string]map[string]string // workflow ref → trigger → the last problem
 	state    triggerState                 // see runstate.go
+	rates    map[string][]time.Time       // workflow#trigger → its runs' starts in the last minute
 }
 
 func newEvaluator(s *server, dir string) (*evaluator, error) {
@@ -105,7 +110,7 @@ func newEvaluator(s *server, dir string) (*evaluator, error) {
 		return nil, err
 	}
 	e := &evaluator{s: s, dir: dir, assume: serviceaccount.NewAssumer(s.core, s.coreToken, s.client), log: log,
-		retries: startRetries, poke: make(chan struct{}, 1), runPoke: make(chan struct{}, 1), problems: map[string]map[string]string{}}
+		retries: startRetries, poke: make(chan struct{}, 1), runPoke: make(chan struct{}, 1), chains: make(chan runChange, chainQueue), chainRelist: make(chan struct{}, 1), problems: map[string]map[string]string{}}
 	if err := e.loadState(); err != nil {
 		return nil, err
 	}
@@ -133,9 +138,10 @@ func (e *evaluator) run(ctx context.Context) {
 	runs := events.NewInformer(e.s.core, e.s.coreToken, events.InformerOptions{
 		Name:    "runs",
 		Types:   []string{workflowruns.RunChanged},
-		List:    func(context.Context) error { poke(e.runPoke); return nil },
-		OnEvent: func(events.Received) { poke(e.runPoke) },
+		List:    func(context.Context) error { poke(e.runPoke); poke(e.chainRelist); return nil },
+		OnEvent: e.runChanged,
 	})
+	go e.runChains(ctx)
 	go runs.Run(ctx)
 	go e.log.run(ctx)
 	go func() {
@@ -143,7 +149,9 @@ func (e *evaluator) run(ctx context.Context) {
 		defer t.Stop()
 		for {
 			e.sweep(ctx)
+			e.releaseDue(ctx)
 			e.expireApprovals()
+			e.pruneChained()
 			select {
 			case <-ctx.Done():
 				return
@@ -333,8 +341,12 @@ func (e *evaluator) evaluate(ctx context.Context, ev scmEvent, wfs []triggerWork
 				d.PullRequest = c.PullRequest.Number
 			}
 			reason, files, known := match(&t, ev.Type, &c)
+			if (reason == reasonStarted || reason == reasonForkApproval) && e.paused(w.ref, t.Name) {
+				reason = reasonPaused
+				d.Message = "Someone paused the trigger"
+			}
 			if reason == reasonForkApproval {
-				e.awaitApproval(w, t.Name, ev, &c, d)
+				e.awaitApproval(w, t, changeApproval(kindFork, ev, &c, nil), d)
 				continue
 			}
 			if reason != reasonStarted {
@@ -348,7 +360,7 @@ func (e *evaluator) evaluate(ctx context.Context, ev scmEvent, wfs []triggerWork
 				}
 				continue
 			}
-			e.start(ctx, ev, &c, repos, w, t, files, known, d)
+			e.start(ctx, ev, &c, repos, w, t, files, known, d, false)
 		}
 	}
 	if !ev.Time.IsZero() {
@@ -424,7 +436,8 @@ func truncate(s string, n int) string {
 // start starts the trigger's runs for a change it matched, files being
 // those that matched its paths, known false when the files changed are not
 // known in full.
-func (e *evaluator) start(ctx context.Context, ev scmEvent, c *change, repos []string, w triggerWorkflow, t catalogspec.Trigger, files []string, known bool, d decision) {
+// approved says someone approved them: approval: required doesn't wait.
+func (e *evaluator) start(ctx context.Context, ev scmEvent, c *change, repos []string, w triggerWorkflow, t catalogspec.Trigger, files []string, known bool, d decision, approved bool) {
 	fail := func(reason, msg string) {
 		e.s.triggerDecisions.WithLabelValues(reason).Inc()
 		d.Reason, d.Message = reason, msg
@@ -435,30 +448,9 @@ func (e *evaluator) start(ctx context.Context, ev scmEvent, c *change, repos []s
 		return
 	}
 	account := accountRef(t.ServiceAccount)
-	var (
-		token string
-		acct  serviceaccount.Account
-	)
-	err := e.retry(ctx, func() error {
-		var err error
-		token, acct, err = e.assume.Assume(ctx, account, w.ref)
-		if errors.Is(err, serviceaccount.ErrUnavailable) {
-			return fmt.Errorf("%w: %v", errRetry, err)
-		}
-		return err
-	})
-	switch {
-	case errors.Is(err, errRetry):
-		fail(reasonStartFailed, "Couldn't take on "+account+": "+err.Error())
-		return
-	case errors.Is(err, serviceaccount.ErrNoAccount):
-		fail(reasonAccount, "There's no service account "+account)
-		return
-	case err != nil:
-		fail(reasonAccount, "The workflows plugin can't start runs as "+account+": its spec.assumableBy has to name the plugin, and kigumi.yml has to let the plugin assume accounts")
-		return
-	case !slices.Contains(w.owners, strings.ToLower(acct.Owner)):
-		fail(reasonAccount, account+" belongs to "+cmp.Or(acct.Owner, "nobody")+", not to the Workflow's owner")
+	token, reason, msg := e.takeOn(ctx, w, account)
+	if reason != "" {
+		fail(reason, msg)
 		return
 	}
 	cat := &catalog.Client{Core: e.s.core, Token: e.s.coreToken, HTTP: e.s.client}
@@ -532,6 +524,41 @@ func (e *evaluator) start(ctx context.Context, ev scmEvent, c *change, repos []s
 		runs = []run{{repo: repo}}
 	}
 
+	// when, for each run; then approval, for the runs left.
+	if t.When != "" {
+		var kept []run
+		for _, r := range runs {
+			rd := d
+			if r.entity != nil {
+				rd.Entity = strings.ToLower(r.entity.ref())
+			}
+			ok, err := evalWhen(t.When, whenData(triggerData(ev, c, t, r.repo, files, known), c), r.entity)
+			switch {
+			case err != nil:
+				rd.Reason, rd.Message = reasonConditionFailed, "Its when couldn't be worked out: "+err.Error()
+			case !ok:
+				rd.Reason, rd.Message = reasonCondition, "Its when is false"
+			default:
+				kept = append(kept, r)
+				continue
+			}
+			e.s.triggerDecisions.WithLabelValues(rd.Reason).Inc()
+			e.record(w, t, rd)
+		}
+		if runs = kept; len(runs) == 0 {
+			return
+		}
+	}
+	if t.Approval.Required && !approved {
+		var ents []string
+		for _, r := range runs {
+			if r.entity != nil {
+				ents = append(ents, strings.ToLower(r.entity.ref()))
+			}
+		}
+		e.awaitApproval(w, t, changeApproval(kindRequired, ev, c, ents), d)
+		return
+	}
 	types, err := e.fieldTypes(ctx, w, token)
 	if err != nil {
 		if errors.Is(err, errRetry) {
@@ -558,6 +585,34 @@ func (e *evaluator) start(ctx context.Context, ev scmEvent, c *change, repos []s
 		}
 		e.launch(ctx, w, t, account, token, concurrencyKey(w, t, c, entity), body, statusFor(t, c, r.repo), rd)
 	}
+}
+
+// takeOn assumes a trigger's account for the Workflow, answering its token,
+// or the reason and message of a decision when it can't.
+func (e *evaluator) takeOn(ctx context.Context, w triggerWorkflow, account string) (string, string, string) {
+	var (
+		token string
+		acct  serviceaccount.Account
+	)
+	err := e.retry(ctx, func() error {
+		var err error
+		token, acct, err = e.assume.Assume(ctx, account, w.ref)
+		if errors.Is(err, serviceaccount.ErrUnavailable) {
+			return fmt.Errorf("%w: %v", errRetry, err)
+		}
+		return err
+	})
+	switch {
+	case errors.Is(err, errRetry):
+		return "", reasonStartFailed, "Couldn't take on " + account + ": " + err.Error()
+	case errors.Is(err, serviceaccount.ErrNoAccount):
+		return "", reasonAccount, "There's no service account " + account
+	case err != nil:
+		return "", reasonAccount, "The workflows plugin can't start runs as " + account + ": its spec.assumableBy has to name the plugin, and kigumi.yml has to let the plugin assume accounts"
+	case !slices.Contains(w.owners, strings.ToLower(acct.Owner)):
+		return "", reasonAccount, account + " belongs to " + cmp.Or(acct.Owner, "nobody") + ", not to the Workflow's owner"
+	}
+	return token, "", ""
 }
 
 // retry calls f until it succeeds or fails for good, waiting e.retries

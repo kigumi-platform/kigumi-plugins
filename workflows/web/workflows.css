@@ -59,3 +59,4 @@ workflows-form .wf-triggers { max-width: none; }
 .wf-activity { margin: 0; padding: 0; list-style: none; font-size: .9rem; }
 .wf-activity li { padding: .25rem 0; overflow-wrap: anywhere; }
 .wf-activity li + li { border-top: 1px solid var(--k-line); }
+.wf-repo .wf-error:empty { display: none; }

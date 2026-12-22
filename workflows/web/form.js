@@ -3,6 +3,7 @@
 // checks everything again.
 
 import { formatter, formatterIn, fromInput, timeZone, toInput, unwall, wall, zoneName } from "/_kigumi/ui/time.js";
+import { Cursors, pager } from "/_kigumi/ui/pager.js";
 
 export function el(tag, props = {}, ...children) {
   const n = document.createElement(tag);
@@ -282,24 +283,28 @@ function repoTriggersView(call, path) {
     if (!res.ok) throw new Error(body?.error?.message ?? `HTTP ${res.status}`);
     return body;
   };
-  let cursor = "";
-  const more = el("button", { type: "button", className: "k-small", hidden: true }, "Show older");
+  const size = 25;
+  const cursors = new Cursors(`trigger-activity${path}`);
   const list = el("ul", { className: "wf-activity" });
-  async function page() {
-    more.disabled = true;
+  const pages = el("div");
+  const failed = el("p", { className: "wf-error", role: "alert" });
+  async function page(p = cursors.page) {
+    failed.textContent = "";
     try {
-      const ans = await get(`${path}/triggers/activity?limit=20${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`);
-      list.append(...ans.items.map(decisionView));
-      cursor = ans.nextCursor ?? "";
-      more.hidden = !cursor;
+      const cursor = cursors.cursor(p);
+      const ans = await get(`${path}/triggers/activity?limit=${size}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`);
+      cursors.shown(p, ans.items.length, ans.nextCursor ?? "");
+      list.replaceChildren(...ans.items.map(decisionView));
+      pages.replaceChildren(ans.items.length === 0 && p === 1 ? "" : pager({
+        page: p, pages: cursors.pages, more: cursors.more, hasNext: Boolean(ans.nextCursor),
+        start: cursors.start(p), count: ans.items.length, label: "Pages of trigger activity",
+        on: { page: (n) => page(n) },
+      }));
       if (list.childElementCount) section.hidden = false;
     } catch (err) {
-      activity.append(el("p", { className: "wf-error" }, `Couldn't load trigger activity: ${err.message}. Try again.`));
-    } finally {
-      more.disabled = false;
+      failed.textContent = `Couldn't load trigger activity: ${err.message}. Try again.`;
     }
   }
-  more.onclick = page;
   async function approvals() {
     let ans;
     try {
@@ -307,7 +312,7 @@ function repoTriggersView(call, path) {
     } catch {
       return; // triggers off: the activity says why, or nothing shows
     }
-    waiting.replaceChildren(...ans.items.map((a) => approvalView(a, ans.canApprove, decide)));
+    waiting.replaceChildren(...ans.items.map((a) => approvalView(a, a.canApprove ?? ans.canApprove, decide)));
     if (ans.items.length) section.hidden = false;
   }
   async function decide(a, approve, reason, error) {
@@ -320,35 +325,52 @@ function repoTriggersView(call, path) {
       error.textContent = `Couldn't ${approve ? "approve" : "refuse"} it: ${ans?.error?.message ?? `HTTP ${res.status}`}.`;
       return;
     }
-    cursor = "";
-    list.replaceChildren();
-    await Promise.all([approvals(), page()]);
+    cursors.reset();
+    await Promise.all([approvals(), page(1)]);
   }
-  activity.append(el("h3", {}, "Activity"), list, more);
+  activity.append(el("h3", {}, "Activity"), list, pages, failed);
   approvals();
   page();
   return section;
 }
 
-// approvalView is a pull request from a fork waiting for someone to read
-// its change and approve its runs.
+// approvalWhat says what an approval's runs are for.
+function approvalWhat(a) {
+  const pr = a.href ? el("a", { href: a.href, target: "_blank", rel: "noopener" }, `#${a.pullRequest} ↗`) : `#${a.pullRequest}`;
+  const sha = a.sha ? [" (", el("code", {}, a.sha.slice(0, 12)), ")"] : [];
+  switch (a.type) {
+    case "pullRequest":
+      return ["pull request ", pr, a.title ? ` ${a.title}` : null, a.kind === "fork" ? " from a fork" : ` into ${a.ref}`, a.actor ? `, pushed by ${a.actor}` : null, ...sha];
+    case "tag":
+      return [`tag ${a.ref}`, ...sha];
+    case "workflowRun":
+      return [`run ${a.run?.id} of ${a.run?.workflow}, which ${a.run?.status}`];
+    default:
+      return [`push to ${a.ref}`, a.actor ? ` by ${a.actor}` : null, ...sha];
+  }
+}
+
+// approvalView is a change waiting for someone to approve its runs: a
+// pull request from a fork, whose code they read first, or a trigger's
+// with approval: required.
 function approvalView(a, canApprove, decide) {
   const error = el("p", { className: "wf-error", role: "alert" });
   const reason = el("input", { type: "text", maxLength: 500, placeholder: "Reason (optional)", "aria-label": "Reason" });
-  const pr = a.href ? el("a", { href: a.href, target: "_blank", rel: "noopener" }, `#${a.pullRequest} ↗`) : `#${a.pullRequest}`;
   const act = (approve) => (e) => {
     e.currentTarget.disabled = true;
     decide(a, approve, reason.value.trim(), error).finally(() => { e.currentTarget.disabled = false; });
   };
   return el("div", { className: "wf-approval k-banner k-tone-warning" },
-    el("p", {}, el("strong", {}, "Waiting for approval: "), "pull request ", pr, a.title ? ` ${a.title}` : null,
-      " from a fork", a.actor ? `, pushed by ${a.actor}` : null, " (", el("code", {}, a.sha.slice(0, 12)), ", trigger ", a.trigger, ")"),
-    el("p", { className: "k-muted" }, "Read the change on the git host before approving: approved, its runs start with the trigger's service account. Expires ", moment(a.expires), "."),
+    el("p", {}, el("strong", {}, "Waiting for approval: "), ...approvalWhat(a), ` · trigger ${a.trigger}`),
+    a.entities?.length ? el("p", { className: "k-muted" }, `For ${a.entities.join(", ")}`) : null,
+    el("p", { className: "k-muted" },
+      a.kind === "fork" ? "Read the change on the git host before approving: approved, its runs start with the trigger's service account. Expires " : "Approved, its runs start with the trigger's service account. Expires ",
+      moment(a.expires), "."),
     canApprove
       ? el("div", { className: "k-toolbar" }, reason,
         el("button", { type: "button", className: "k-small", onclick: act(true) }, "Approve"),
         el("button", { type: "button", className: "k-small secondary", onclick: act(false) }, "Refuse"))
-      : el("p", { className: "k-muted" }, "You don't have permission to approve runs of this workflow."),
+      : el("p", { className: "k-muted" }, "You don't have permission to approve these runs."),
     error);
 }
 
@@ -357,7 +379,10 @@ const decisionLabels = { started: "Started", failed: "Failed", waiting: "Waiting
 
 // decisionView is one trigger's decision about one change.
 function decisionView(d) {
-  const what = d.type === "pullRequest" ? `pull request #${d.pullRequest} into ${d.ref}` : d.type === "tag" ? `tag ${d.ref}` : `push to ${d.ref}`;
+  const what = d.type === "pullRequest" ? `pull request #${d.pullRequest} into ${d.ref}`
+    : d.type === "tag" ? `tag ${d.ref}`
+    : d.type === "workflowRun" ? `run ${d.event} ended`
+    : `push to ${d.ref}`;
   return el("li", {},
     el("span", { className: `k-badge ${decisionTones[d.result] ?? ""}`, title: d.reason }, decisionLabels[d.result] ?? d.result),
     " ", el("strong", {}, d.trigger), ": ", what,

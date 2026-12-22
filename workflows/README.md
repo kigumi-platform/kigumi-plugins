@@ -309,19 +309,27 @@ The answer is `{items, nextCursor?}`; pass `cursor` for the next page.
 | `Branch` | skipped | A branch its `branches` leave out |
 | `Tag` | skipped | A tag its `tags` leave out |
 | `Action` | skipped | A pull request action its `actions` leave out |
+| `Labels` | skipped | A pull request whose labels its `labels` leave out |
 | `Draft` | skipped | A draft pull request, with `drafts: skip` |
 | `Fork` | skipped | A pull request from a fork, with `forks: ignore` |
 | `ForkNeedsApproval` | waiting | A pull request from a fork, with `forks: approve`: it waits for someone to approve it (see [Pull requests from forks](#pull-requests-from-forks)) |
-| `ApprovalRefused` | skipped | Someone refused the fork's pull request |
+| `NeedsApproval` | waiting | `approval: required`: it waits for someone to approve it (see [Approvals](#approvals)) |
+| `ApprovalRefused` | skipped | Someone refused the runs |
 | `ApprovalExpired` | skipped | Nobody approved it within a week |
 | `SkipMarker` | skipped | The newest commit's message holds one of its `skipMarkers` |
 | `Paths` | skipped | None of the files changed match its `paths` |
 | `UnknownPaths` | skipped | The files changed aren't known in full, with `onUnknownPaths: skip` |
+| `Condition` | skipped | Its `when` is false |
+| `ConditionFailed` | failed | Its `when` couldn't be worked out, such as a field of `entity` the entity doesn't have |
+| `RunStatus` | skipped | `workflowRun`: the run it follows ended as its `statuses` leave out |
 | `NoEntities` | skipped | `matchedEntities`, but no entity the Workflow targets holds a changed file |
 | `FanOut` | failed | More entities than `fanOut.max`: no runs started |
+| `Paused` | skipped | Someone paused the trigger on the Workflow's page |
 | `Suspended` | skipped | The Workflow's `spec.suspend` holds |
+| `Debounced` | waiting | It waits its `debounce` for newer changes |
 | `Queued` | waiting | `concurrency: queue`: a run of the same key, for an older change, is still going |
-| `Superseded` | skipped | A newer change came while it waited, or a newer commit to the fork's pull request |
+| `Superseded` | skipped | A newer change came while it waited, within its `debounce` or for approval |
+| `RateLimited` | failed | The trigger started its `rateLimit` of runs in the last minute |
 | `AccountNotAllowed` | failed | The account doesn't exist, can't be taken on (`assumableBy`, `assumeServiceAccounts`), or isn't the Workflow owner's |
 | `RepositoryNotReadable` | failed | The account can't read the Repository |
 | `Denied` | failed | The engine refused the run, such as for `workflow.run.start` or a value of `with` its form refused |
@@ -330,6 +338,50 @@ The answer is `{items, nextCursor?}`; pass `cursor` for the next page.
 <!-- /reasons -->
 
 The last failed decision of each trigger is the Workflow's `TriggersReady` condition on its catalog page, a warning, until the trigger next starts a run. The plugin's own `RepositoryEvents` condition says whether it reads the scm plugin's events.
+
+### Conditions, labels and limits
+
+A trigger can say more about which changes start runs:
+
+```yaml
+    - name: check-pull-requests
+      serviceAccount: ci-builder
+      repository:
+        ref: acme-platform
+        pullRequest:
+          branches: {include: [main]}
+          actions: [opened, synchronize, reopened, ready_for_review, labeled]
+          labels: {include: ["ci:*"], exclude: [do-not-build]}
+      when: '!trigger.actor.endsWith("[bot]") && !trigger.title.startsWith("WIP")'
+      debounce: 30s
+      rateLimit: {perMinute: 30}
+```
+
+- `labels` matches a pull request's labels: with `include`, one label must match; with `exclude`, none may. `labeled` and `unlabeled` are actions of their own, so adding a label can start a run.
+- `when` is a [CEL](../guides/expressions.md) expression that must be true. It has `trigger`, the change: `event`, `ref`, `sha`, `actor`, `files` (every file changed), and for pull requests `number`, `title`, `labels`, `source` and `draft`; for `workflowRun`, `run`, `workflow` and `status`. With `matchedEntities` it also has `entity`, the entity the run is for, and is asked for each. Every key is there even when empty.
+- `debounce` waits after a change, 5s to 1h: a newer change of the same concurrency key meanwhile replaces it, so a burst of pushes starts one run.
+- `rateLimit` is the most runs the trigger starts in a minute, 30 when left out: a guard against a loop of triggers starting each other, or a flood of changes. Past it, changes start nothing and the Workflow's status says so.
+
+### Chaining Workflows
+
+A `workflowRun` trigger starts a run when a run of another Workflow ends, to build, then deploy:
+
+```yaml
+    - name: deploy-after-build
+      serviceAccount: ci-deployer
+      workflowRun:
+        workflow: build-service
+        statuses: [succeeded]           # the default
+      approval: {required: true}
+      with:
+        BUILD_RUN: "{trigger.run}"
+```
+
+Engines tell of runs' changes; the plugin reads the followed run as the trigger's account, which needs `workflow.run.read` on the followed Workflow, and decides once it ended. Runs that ended while the plugin was away are caught up on from the followed Workflow's newest runs. `{trigger.run}`, `{trigger.workflow}` and `{trigger.status}` fill `with`.
+
+### Pausing a trigger
+
+A trigger is listed on its Workflow's page with the engine's, and someone holding `workflow.trigger.manage` on the Workflow can pause it there, as in an incident, with a reason and, if they like, when it resumes by itself. A paused trigger starts nothing: its decisions say `Paused`. Each pause and resume is recorded in the audit trail (`workflows.trigger.suspend`). To stop a trigger for good, change the Workflow.
 
 ### Concurrency
 
@@ -346,6 +398,10 @@ The plugin follows the runs it started: when the engine tells of a run's change 
 ### Commit statuses
 
 With `reportStatus: {enabled: true}`, a run's commit shows its status on the git host, as a check on the pull request: `pending` when it starts, then `success`, `failure` or `error` when it ends. The status is called `context`, `kigumi/<trigger>` when left out, and links to the Workflow in kigumi. The plugin reports it through the scm plugin (scm.v1 `createStatus`) as the run's account, which needs `scm.status.create` on the Repository. A status that can't be reported is logged and counted, and never fails the run.
+
+### Approvals
+
+`approval: {required: true}` holds a trigger's runs until someone approves them, as for a release. The change waits on the Workflow's page (`NeedsApproval`); someone holding `workflows.approval.use` on the Workflow approves or refuses it, there, through the same API as forks' pull requests, or with `kigumi workflow approve`. Each decision is audited first (`workflows.approval.approve`, `workflows.approval.deny`). A newer change of the same branch, pull request or followed Workflow replaces the waiting approval, and one left a week expires. With `matchedEntities`, one approval covers the runs of every entity the change touches, after `when`.
 
 ### Pull requests from forks
 
@@ -367,7 +423,7 @@ kigumi workflow approve default/build-service <id> --reason "Read the change"
 kigumi workflow refuse default/build-service <id> --reason "Unknown author"
 ```
 
-Each decision is recorded in the audit trail first (`workflows.fork_pull_request.approve`, `workflows.fork_pull_request.deny`, with the pull request, the commit and the git host login of who pushed it); when the trail can't take it, nothing happens and the approval waits. An approved pull request starts its runs as the trigger would have, as its service account. A newer commit to the pull request replaces its waiting approval (`Superseded`), so an approval is always for the commit that was read, and one left a week expires (`ApprovalExpired`). kigumi can't tell which kigumi user pushed a commit, so keep `workflows.fork-pull-request.start` to reviewers.
+Each decision is recorded in the audit trail first (`workflows.fork_pull_request.approve`, `workflows.fork_pull_request.deny`, with the pull request, the commit and the git host login of who pushed it); when the trail can't take it, nothing happens and the approval waits. A trigger that also has `approval: required` needs both permissions to approve a fork's pull request. An approved pull request starts its runs as the trigger would have, as its service account. A newer commit to the pull request replaces its waiting approval (`Superseded`), so an approval is always for the commit that was read, and one left a week expires (`ApprovalExpired`). kigumi can't tell which kigumi user pushed a commit, so keep `workflows.fork-pull-request.start` to reviewers.
 
 ### Argo Events and other forwarders
 
@@ -521,6 +577,7 @@ The plugin provides [`entity-validator.v1`](../../kigumi/spec/capabilities/entit
 | A `spec.prefill` template that does not parse (`spec.prefill.<FIELD>`), which leaves the field empty | error |
 | A `spec.prefill` in a Workflow without `spec.targets`, which fills nothing | warning |
 | A repository trigger's `with` template that does not parse (`spec.triggers[<i>].with.<FIELD>`), which leaves the field empty in its runs | error |
+| A trigger's `when` that does not compile, or isn't true or false (`spec.triggers[<i>].when`), which starts nothing | error |
 | A `requires` that no plugin declares as a permission, from core's list of the declared permissions; skipped when core cannot say | warning |
 | A `spec.suspend.until` while `enabled` is false, which is ignored | warning |
 | A `spec.suspend.until` that has passed: the gate no longer skips its scheduled runs, so remove `spec.suspend` | warning |

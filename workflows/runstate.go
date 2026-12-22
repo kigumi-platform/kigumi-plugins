@@ -69,16 +69,21 @@ type statusReport struct {
 	Context    string `json:"context"`
 }
 
-// queuedRun is a run waiting for the runs of its key to end.
+// queuedRun is a run waiting for the runs of its key to end, or for its
+// debounce (NotBefore).
 type queuedRun struct {
-	Workflow string         `json:"workflow"`
-	Trigger  string         `json:"trigger"`
-	Account  string         `json:"account"`
-	Engine   string         `json:"engine"`
-	Body     map[string]any `json:"body"`
-	Decision decision       `json:"decision"`
-	Status   *statusReport  `json:"status,omitempty"`
-	Queued   time.Time      `json:"queued"`
+	Workflow  string         `json:"workflow"`
+	Trigger   string         `json:"trigger"`
+	Account   string         `json:"account"`
+	Engine    string         `json:"engine"`
+	Body      map[string]any `json:"body"`
+	Decision  decision       `json:"decision"`
+	Status    *statusReport  `json:"status,omitempty"`
+	Queued    time.Time      `json:"queued"`
+	Policy    string         `json:"policy,omitempty"`
+	KeyName   string         `json:"keyName,omitempty"`
+	PerMinute int            `json:"perMinute,omitempty"`
+	NotBefore time.Time      `json:"notBefore,omitzero"`
 }
 
 // triggerState is what the data directory keeps of runs.
@@ -86,6 +91,17 @@ type triggerState struct {
 	Active    []activeRun            `json:"active"`
 	Queued    map[string][]queuedRun `json:"queued"` // by key: one change's runs
 	Approvals []approval             `json:"approvals"`
+	// Chained are the followed runs that started, or decided not to
+	// start, a workflowRun trigger's run, by workflow#trigger#run; kept a
+	// week so an event heard twice starts nothing twice.
+	Chained map[string]time.Time `json:"chained,omitempty"`
+	// ChainSince is, by workflow#trigger, the end of the newest followed
+	// run looked at, for catching up on runs that ended while the plugin
+	// was away.
+	ChainSince map[string]time.Time `json:"chainSince,omitempty"`
+	// Paused are the repository triggers someone paused, by
+	// workflow#trigger.
+	Paused map[string]pause `json:"paused,omitempty"`
 }
 
 func (e *evaluator) loadState() error {
@@ -101,6 +117,15 @@ func (e *evaluator) loadState() error {
 	}
 	if e.state.Queued == nil {
 		e.state.Queued = map[string][]queuedRun{}
+	}
+	if e.state.Chained == nil {
+		e.state.Chained = map[string]time.Time{}
+	}
+	if e.state.ChainSince == nil {
+		e.state.ChainSince = map[string]time.Time{}
+	}
+	if e.state.Paused == nil {
+		e.state.Paused = map[string]pause{}
 	}
 	return nil
 }
@@ -142,18 +167,70 @@ func (e *evaluator) busy(key, event string) *activeRun {
 	return nil
 }
 
-// launch starts one run of a trigger, as its concurrency says: at once,
-// after the runs of its key end (queue), or after stopping them
-// (cancelPrevious, queued when the engine cannot stop them).
+// launch starts one run of a trigger, after its debounce, and as its
+// concurrency says: at once, after the runs of its key end (queue), or
+// after stopping them (cancelPrevious, queued when the engine cannot stop
+// them).
 func (e *evaluator) launch(ctx context.Context, w triggerWorkflow, t catalogspec.Trigger, account, token, key string, body map[string]any, st *statusReport, d decision) {
-	policy := cmp.Or(t.Concurrency.Policy, policyQueue)
+	q := queuedRun{Workflow: w.ref, Trigger: t.Name, Account: account, Engine: w.e.Spec.Engine, Body: body, Decision: d, Status: st,
+		Policy: cmp.Or(t.Concurrency.Policy, policyQueue), KeyName: cmp.Or(t.Concurrency.Key, keyRef), PerMinute: t.PerMinute()}
+	if win := t.DebounceWindow(); win > 0 {
+		e.debounce(key, q, win)
+		return
+	}
+	e.place(ctx, key, q, token)
+}
+
+// supersede drops the runs waiting for key for another change than event,
+// recording why; e.mu is held, and released while recording.
+func (e *evaluator) supersede(key, event, msg string) {
+	var gone []queuedRun
+	e.state.Queued[key] = slices.DeleteFunc(e.state.Queued[key], func(q queuedRun) bool {
+		if q.Decision.Event != event {
+			gone = append(gone, q)
+			return true
+		}
+		return false
+	})
+	if len(e.state.Queued[key]) == 0 {
+		delete(e.state.Queued, key)
+	}
+	e.mu.Unlock()
+	for _, old := range gone {
+		od := old.Decision
+		od.Time, od.Reason, od.Message = e.s.now().UTC(), reasonSuperseded, msg
+		e.s.triggerDecisions.WithLabelValues(reasonSuperseded).Inc()
+		e.recordRef(old.Workflow, old.Trigger, od)
+	}
+	e.mu.Lock()
+}
+
+// debounce holds q for win: a newer change of its key meanwhile replaces it.
+func (e *evaluator) debounce(key string, q queuedRun, win time.Duration) {
+	now := e.s.now().UTC()
+	q.Queued, q.NotBefore = now, now.Add(win)
+	e.mu.Lock()
+	e.supersede(key, q.Decision.Event, "A newer change came within the debounce")
+	e.state.Queued[key] = append(e.state.Queued[key], q)
+	e.saveState()
+	e.mu.Unlock()
+	d := q.Decision
+	d.Reason, d.Message = reasonDebounced, "Waits "+win.String()+" for newer changes"
+	e.s.triggerDecisions.WithLabelValues(d.Reason).Inc()
+	e.recordRef(q.Workflow, q.Trigger, d)
+	time.AfterFunc(win, func() { poke(e.runPoke) })
+}
+
+// place starts q, or queues it behind the runs of its key.
+func (e *evaluator) place(ctx context.Context, key string, q queuedRun, token string) {
+	d := q.Decision
 	e.mu.Lock()
 	prev := e.busy(key, d.Event)
-	if prev != nil && policy == policyCancel {
+	if prev != nil && q.Policy == policyCancel {
 		p := *prev
 		e.mu.Unlock()
 		if e.cancelRun(ctx, p, token) {
-			d.Message = "Stopped run " + p.ID + ", which an older change started"
+			q.Decision.Message = "Stopped run " + p.ID + ", which an older change started"
 			e.mu.Lock()
 			prev = nil
 		} else {
@@ -161,48 +238,48 @@ func (e *evaluator) launch(ctx context.Context, w triggerWorkflow, t catalogspec
 			prev = e.busy(key, d.Event)
 		}
 	}
-	if prev != nil && policy != policyAllow {
+	if prev != nil && q.Policy != policyAllow {
 		// Of several waiting, only the newest change runs.
-		for _, old := range e.state.Queued[key] {
-			if old.Decision.Event != d.Event {
-				od := old.Decision
-				od.Time, od.Reason, od.Message = e.s.now().UTC(), reasonSuperseded, "A newer change came while it waited"
-				e.mu.Unlock()
-				e.s.triggerDecisions.WithLabelValues(reasonSuperseded).Inc()
-				e.recordRef(old.Workflow, old.Trigger, od)
-				e.mu.Lock()
-			}
-		}
-		q := slices.DeleteFunc(e.state.Queued[key], func(q queuedRun) bool { return q.Decision.Event != d.Event })
-		e.state.Queued[key] = append(q, queuedRun{Workflow: w.ref, Trigger: t.Name, Account: account, Engine: w.e.Spec.Engine,
-			Body: body, Decision: d, Status: st, Queued: e.s.now().UTC()})
+		e.supersede(key, d.Event, "A newer change came while it waited")
+		q.Queued, q.NotBefore = e.s.now().UTC(), time.Time{}
+		e.state.Queued[key] = append(e.state.Queued[key], q)
 		e.saveState()
+		id := prev.ID
 		e.mu.Unlock()
-		d.Reason, d.Message = reasonQueued, "Waits for run "+prev.ID+" of the same "+cmp.Or(t.Concurrency.Key, keyRef)+" to end"
+		d.Reason, d.Message = reasonQueued, "Waits for run "+id+" of the same "+cmp.Or(q.KeyName, keyRef)+" to end"
 		e.s.triggerDecisions.WithLabelValues(reasonQueued).Inc()
-		e.recordRef(w.ref, t.Name, d)
+		e.recordRef(q.Workflow, q.Trigger, d)
 		return
 	}
 	e.mu.Unlock()
-	e.startNow(ctx, w.ref, t.Name, w.e.Spec.Engine, account, token, key, body, st, d)
+	e.startNow(ctx, key, q, token)
 }
 
-// startNow starts the run and follows it.
-func (e *evaluator) startNow(ctx context.Context, workflow, trigger, engine, account, token, key string, body map[string]any, st *statusReport, d decision) {
-	ns, name := refParts(workflow)
-	reason, msg, id := e.startRun(ctx, engine, ns, name, token, body)
+// startNow starts the run and follows it, unless its trigger started too
+// many in the last minute.
+func (e *evaluator) startNow(ctx context.Context, key string, q queuedRun, token string) {
+	d := q.Decision
+	d.Time = e.s.now().UTC()
+	if !e.allowRate(q.Workflow, q.Trigger, cmp.Or(q.PerMinute, catalogspec.DefaultRateLimit)) {
+		d.Reason, d.Message = reasonRateLimited, fmt.Sprintf("The trigger started %d runs in the last minute, its rateLimit", cmp.Or(q.PerMinute, catalogspec.DefaultRateLimit))
+		e.s.triggerDecisions.WithLabelValues(d.Reason).Inc()
+		e.recordRef(q.Workflow, q.Trigger, d)
+		return
+	}
+	ns, name := refParts(q.Workflow)
+	reason, msg, id := e.startRun(ctx, q.Engine, ns, name, token, q.Body)
 	e.s.triggerDecisions.WithLabelValues(reason).Inc()
 	d.Reason, d.Message = reason, cmp.Or(msg, d.Message)
 	if id != "" {
 		d.Run = id
 	}
-	e.recordRef(workflow, trigger, d)
+	e.recordRef(q.Workflow, q.Trigger, d)
 	if reason != reasonStarted {
 		return
 	}
-	entity, _ := body["entity"].(string)
-	a := activeRun{ID: d.Run, Engine: engine, Workflow: workflow, Trigger: trigger, Account: account, Entity: entity, Key: key,
-		Event: d.Event, Started: e.s.now().UTC(), Status: st}
+	entity, _ := q.Body["entity"].(string)
+	a := activeRun{ID: d.Run, Engine: q.Engine, Workflow: q.Workflow, Trigger: q.Trigger, Account: q.Account, Entity: entity, Key: key,
+		Event: d.Event, Started: e.s.now().UTC(), Status: q.Status}
 	e.mu.Lock()
 	if !slices.ContainsFunc(e.state.Active, func(x activeRun) bool { return x.ID == a.ID && x.Engine == a.Engine }) {
 		e.state.Active = append(e.state.Active, a)
@@ -212,8 +289,67 @@ func (e *evaluator) startNow(ctx context.Context, workflow, trigger, engine, acc
 	}
 	e.saveState()
 	e.mu.Unlock()
-	if st != nil {
+	if q.Status != nil {
 		e.reportStatus(ctx, a, "pending", "Running")
+	}
+}
+
+// allowRate counts a run of the trigger, answering false when it started
+// perMinute in the last minute already.
+func (e *evaluator) allowRate(workflow, trigger string, perMinute int) bool {
+	k := strings.ToLower(workflow) + "#" + trigger
+	now := e.s.now()
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.rates == nil {
+		e.rates = map[string][]time.Time{}
+	}
+	ts := slices.DeleteFunc(e.rates[k], func(t time.Time) bool { return now.Sub(t) >= time.Minute })
+	if len(ts) >= perMinute {
+		e.rates[k] = ts
+		return false
+	}
+	e.rates[k] = append(ts, now)
+	return true
+}
+
+// releaseDue starts, or queues, the runs whose debounce has passed.
+func (e *evaluator) releaseDue(ctx context.Context) {
+	now := e.s.now()
+	type due struct {
+		key string
+		q   queuedRun
+	}
+	var ready []due
+	e.mu.Lock()
+	for key, qs := range e.state.Queued {
+		e.state.Queued[key] = slices.DeleteFunc(qs, func(q queuedRun) bool {
+			if !q.NotBefore.IsZero() && !now.Before(q.NotBefore) {
+				ready = append(ready, due{key, q})
+				return true
+			}
+			return false
+		})
+		if len(e.state.Queued[key]) == 0 {
+			delete(e.state.Queued, key)
+		}
+	}
+	if len(ready) > 0 {
+		e.saveState()
+	}
+	e.mu.Unlock()
+	for _, r := range ready {
+		q := r.q
+		q.NotBefore = time.Time{}
+		token, _, err := e.assume.Assume(ctx, q.Account, q.Workflow)
+		if err != nil {
+			d := q.Decision
+			d.Time, d.Reason, d.Message = e.s.now().UTC(), reasonAccount, "Couldn't take on "+q.Account+" to start the run: "+err.Error()
+			e.s.triggerDecisions.WithLabelValues(d.Reason).Inc()
+			e.recordRef(q.Workflow, q.Trigger, d)
+			continue
+		}
+		e.place(ctx, r.key, q, token)
 	}
 }
 
@@ -289,8 +425,17 @@ func (e *evaluator) ended(ctx context.Context, a activeRun, status string) {
 	e.state.Active = slices.DeleteFunc(e.state.Active, func(x activeRun) bool { return x.ID == a.ID && x.Engine == a.Engine })
 	var next []queuedRun
 	if !slices.ContainsFunc(e.state.Active, func(x activeRun) bool { return x.Key == a.Key }) {
-		next = e.state.Queued[a.Key]
-		delete(e.state.Queued, a.Key)
+		// Those still in their debounce wait on.
+		e.state.Queued[a.Key] = slices.DeleteFunc(e.state.Queued[a.Key], func(q queuedRun) bool {
+			if q.NotBefore.IsZero() {
+				next = append(next, q)
+				return true
+			}
+			return false
+		})
+		if len(e.state.Queued[a.Key]) == 0 {
+			delete(e.state.Queued, a.Key)
+		}
 	}
 	e.saveState()
 	e.mu.Unlock()
@@ -316,7 +461,8 @@ func (e *evaluator) ended(ctx context.Context, a activeRun, status string) {
 			e.recordRef(q.Workflow, q.Trigger, d)
 			continue
 		}
-		e.startNow(ctx, q.Workflow, q.Trigger, q.Engine, q.Account, token, a.Key, q.Body, q.Status, d)
+		q.Decision = d
+		e.startNow(ctx, a.Key, q, token)
 	}
 }
 

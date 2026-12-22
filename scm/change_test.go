@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"net/http"
 	"os"
@@ -89,11 +90,11 @@ func TestParseIgnores(t *testing.T) {
 			t.Errorf("%q: %v", event, err)
 		}
 	}
-	// A pull request labelled starts nothing.
+	// A pull request assigned starts nothing.
 	header, body := payload(t, "github-pr_opened.json", "X-GitHub-Event", "pull_request")
-	body = []byte(strings.Replace(string(body), `"action": "opened"`, `"action": "labeled"`, 1))
+	body = []byte(strings.Replace(string(body), `"action": "opened"`, `"action": "assigned"`, 1))
 	if _, err := parse(h, header, body); !errors.Is(err, errIgnored) {
-		t.Errorf("labeled: %v", err)
+		t.Errorf("assigned: %v", err)
 	}
 	// A payload the parser cannot read is refused, not a panic.
 	if _, err := parse(h, http.Header{"X-Github-Event": {"push"}}, []byte(`{"ref": 5}`)); err == nil || errors.Is(err, errIgnored) {
@@ -134,5 +135,34 @@ func TestSkipMarkers(t *testing.T) {
 	}
 	if got := skipMarkers("Fix [Skip CI]", markers); got != nil {
 		t.Errorf("markers are exact: %v", got)
+	}
+}
+
+// GitHub's labeled, unlabeled and ready_for_review are actions of their
+// own, with the pull request's labels; an edit of its title is none.
+func TestParsePullRequestActions(t *testing.T) {
+	h, err := newHost(hostConfig{ID: "h", Type: typeGitHub, BaseURL: "https://github.com"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	header, body := payload(t, "github-pr_opened.json", "X-GitHub-Event", "pull_request")
+	for _, c := range []struct{ action, want string }{
+		{"labeled", "labeled"}, {"unlabeled", "unlabeled"}, {"ready_for_review", "ready_for_review"}, {"edited", ""},
+	} {
+		var m map[string]any
+		json.Unmarshal(body, &m)
+		m["action"] = c.action
+		m["pull_request"].(map[string]any)["labels"] = []any{map[string]any{"name": "ci:full"}, map[string]any{"name": "bug"}}
+		b, _ := json.Marshal(m)
+		p, err := parse(h, header, b)
+		if c.want == "" {
+			if !errors.Is(err, errIgnored) {
+				t.Errorf("%s: %v", c.action, err)
+			}
+			continue
+		}
+		if err != nil || p.change.PullRequest.Action != c.want || !slices.Equal(p.change.PullRequest.Labels, []string{"ci:full", "bug"}) {
+			t.Errorf("%s: %+v %v", c.action, p, err)
+		}
 	}
 }

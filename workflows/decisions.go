@@ -70,7 +70,7 @@ func resultOf(reason string) string {
 	switch {
 	case reason == reasonStarted:
 		return resultStarted
-	case reason == reasonForkApproval, reason == reasonQueued:
+	case reason == reasonForkApproval, reason == reasonNeedsApproval, reason == reasonQueued, reason == reasonDebounced:
 		return resultWaiting
 	case slices.Contains(problemReasons, reason):
 		return resultFailed

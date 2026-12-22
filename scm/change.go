@@ -55,6 +55,21 @@ type pullRequest struct {
 	Draft  bool   `json:"draft,omitempty"`
 	Title  string `json:"title,omitempty"`
 	Href   string `json:"href,omitempty"`
+	// Labels are its labels after the change, by name.
+	Labels []string `json:"labels,omitempty"`
+}
+
+// maxLabels is the most labels an event lists.
+const maxLabels = 100
+
+func labelNames(ls []scm.Label) []string {
+	var out []string
+	for _, l := range ls {
+		if l.Name != "" && len(out) < maxLabels {
+			out = append(out, truncate(l.Name, 256))
+		}
+	}
+	return out
 }
 
 // maxFiles is the most files an event lists; past it, filesComplete is
@@ -155,7 +170,7 @@ func parse(h *host, header http.Header, body []byte) (p *parsed, err error) {
 	case *scm.PullRequestHook:
 		repo(hk.Repo)
 		pr := hk.PullRequest
-		action := prAction(hk.Action, pr)
+		action := prAction(h.Type, hk.Action, pr)
 		if action == "" {
 			return nil, fmt.Errorf("%w: pull request %s", errIgnored, hk.Action)
 		}
@@ -166,7 +181,8 @@ func parse(h *host, header http.Header, body []byte) (p *parsed, err error) {
 			c.Actor = &actor{Login: login}
 		}
 		c.PullRequest = &pullRequest{Number: pr.Number, Action: action, Source: strings.TrimPrefix(firstOf(pr.Source, pr.Head.Name), "refs/heads/"),
-			Fork: pr.Fork != "" && !strings.EqualFold(pr.Fork, p.repoPath), Draft: pr.Draft, Title: truncate(pr.Title, 256), Href: pr.Link}
+			Fork: pr.Fork != "" && !strings.EqualFold(pr.Fork, p.repoPath), Draft: pr.Draft, Title: truncate(pr.Title, 256), Href: pr.Link,
+			Labels: labelNames(pr.Labels)}
 		p.kind = kindPullRequest
 	default:
 		return nil, fmt.Errorf("%w: %s", errIgnored, event)
@@ -182,12 +198,25 @@ func parse(h *host, header http.Header, body []byte) (p *parsed, err error) {
 
 // prAction is scm.v1's name of a pull request action, "" for one no
 // trigger uses.
-func prAction(a scm.Action, pr scm.PullRequest) string {
+func prAction(hostType string, a scm.Action, pr scm.PullRequest) string {
 	switch a {
 	case scm.ActionOpen, scm.ActionCreate:
 		return "opened"
-	case scm.ActionSync, scm.ActionUpdate:
+	case scm.ActionUpdate:
+		// GitHub's update is an edit of the title or description; its
+		// new commits are sync.
+		if hostType == typeGitHub {
+			return ""
+		}
 		return "synchronize"
+	case scm.ActionSync:
+		return "synchronize"
+	case scm.ActionReviewReady:
+		return "ready_for_review"
+	case scm.ActionLabel:
+		return "labeled"
+	case scm.ActionUnlabel:
+		return "unlabeled"
 	case scm.ActionReopen:
 		return "reopened"
 	case scm.ActionMerge:

@@ -30,6 +30,7 @@ const (
 	reasonBranch           = "Branch"            // a branch its branches leave out
 	reasonTag              = "Tag"               // a tag its tags leave out
 	reasonAction           = "Action"            // a pull request action its actions leave out
+	reasonLabels           = "Labels"            // a pull request whose labels its labels leave out
 	reasonDraft            = "Draft"             // a draft pull request, which drafts: skip leaves out
 	reasonFork             = "Fork"              // a pull request from a fork, which forks: ignore leaves out
 	reasonForkApproval     = "ForkNeedsApproval" // a pull request from a fork, which waits for approval
@@ -38,6 +39,13 @@ const (
 	reasonQueued           = "Queued"            // waits for a run of the same key to end
 	reasonSuperseded       = "Superseded"        // a newer change came while it waited
 	reasonSkipMarker       = "SkipMarker"        // the newest commit's message holds a skip marker
+	reasonCondition        = "Condition"         // its when is false
+	reasonConditionFailed  = "ConditionFailed"   // its when couldn't be worked out
+	reasonNeedsApproval    = "NeedsApproval"     // approval: required, which waits for someone to approve it
+	reasonDebounced        = "Debounced"         // waits its debounce for newer changes
+	reasonRateLimited      = "RateLimited"       // more runs in a minute than its rateLimit
+	reasonRunStatus        = "RunStatus"         // the run it follows ended as its statuses leave out
+	reasonPaused           = "Paused"            // someone paused the trigger
 	reasonPaths            = "Paths"             // none of the files changed match its paths
 	reasonUnknownPaths     = "UnknownPaths"      // the files changed are not known, and onUnknownPaths is skip
 	reasonNoEntities       = "NoEntities"        // matchedEntities, but no entity it targets holds a changed file
@@ -51,13 +59,14 @@ const (
 )
 
 // reasons is every reason, in the order the README lists them.
-var reasons = []string{reasonStarted, reasonNotListening, reasonDeleted, reasonBranch, reasonTag, reasonAction, reasonDraft,
-	reasonFork, reasonForkApproval, reasonApprovalRefused, reasonApprovalExpired, reasonSkipMarker, reasonPaths, reasonUnknownPaths, reasonNoEntities, reasonFanOut,
-	reasonSuspended, reasonQueued, reasonSuperseded, reasonAccount, reasonRepository, reasonDenied, reasonStartFailed, reasonWorkflowNotReady}
+var reasons = []string{reasonStarted, reasonNotListening, reasonDeleted, reasonBranch, reasonTag, reasonAction, reasonLabels, reasonDraft,
+	reasonFork, reasonForkApproval, reasonNeedsApproval, reasonApprovalRefused, reasonApprovalExpired, reasonSkipMarker, reasonPaths, reasonUnknownPaths,
+	reasonCondition, reasonConditionFailed, reasonRunStatus, reasonNoEntities, reasonFanOut, reasonPaused,
+	reasonSuspended, reasonDebounced, reasonQueued, reasonSuperseded, reasonRateLimited, reasonAccount, reasonRepository, reasonDenied, reasonStartFailed, reasonWorkflowNotReady}
 
 // problemReasons are the decisions that are the Workflow's team's to fix,
 // or to act on: its TriggersReady condition says the last.
-var problemReasons = []string{reasonFanOut, reasonAccount, reasonRepository, reasonDenied, reasonStartFailed, reasonWorkflowNotReady}
+var problemReasons = []string{reasonFanOut, reasonConditionFailed, reasonRateLimited, reasonAccount, reasonRepository, reasonDenied, reasonStartFailed, reasonWorkflowNotReady}
 
 // change is an scm.v1 event's data.
 type change struct {
@@ -79,13 +88,14 @@ type change struct {
 		Markers []string `json:"markers"`
 	} `json:"skip"`
 	PullRequest *struct {
-		Number int    `json:"number"`
-		Action string `json:"action"`
-		Source string `json:"source"`
-		Fork   bool   `json:"fork"`
-		Draft  bool   `json:"draft"`
-		Title  string `json:"title"`
-		Href   string `json:"href"`
+		Number int      `json:"number"`
+		Action string   `json:"action"`
+		Source string   `json:"source"`
+		Fork   bool     `json:"fork"`
+		Draft  bool     `json:"draft"`
+		Title  string   `json:"title"`
+		Href   string   `json:"href"`
+		Labels []string `json:"labels"`
 	} `json:"pullRequest"`
 }
 
@@ -147,6 +157,9 @@ func match(t *catalogspec.Trigger, typ string, c *change) (reason string, files 
 		if !slices.Contains(r.PullRequestActions(), c.PullRequest.Action) {
 			return reasonAction, nil, false
 		}
+		if !labelsMatch(pr.Labels, c.PullRequest.Labels) {
+			return reasonLabels, nil, false
+		}
 		if c.PullRequest.Draft && pr.Drafts != "run" {
 			return reasonDraft, nil, false
 		}
@@ -192,4 +205,22 @@ func match(t *catalogspec.Trigger, typ string, c *change) (reason string, files 
 		return reasonPaths, nil, true
 	}
 	return reasonStarted, files, true
+}
+
+// labelsMatch says whether a pull request's labels pass the trigger's:
+// one matches an include, when there are any, and none an exclude.
+func labelsMatch(g catalogspec.Globs, labels []string) bool {
+	if len(g.Include) > 0 {
+		inc := catalogspec.Globs{Include: g.Include}
+		if !slices.ContainsFunc(labels, inc.Match) {
+			return false
+		}
+	}
+	if len(g.Exclude) > 0 {
+		exc := catalogspec.Globs{Include: g.Exclude}
+		if slices.ContainsFunc(labels, exc.Match) {
+			return false
+		}
+	}
+	return true
 }

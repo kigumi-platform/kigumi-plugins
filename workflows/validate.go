@@ -206,9 +206,15 @@ func validateWorkflow(e *entity, declared func() map[string]bool, pk *pickerChec
 	// A repository trigger's with: the rest of a trigger the catalog checks.
 	var triggers []struct {
 		With map[string]string `json:"with"`
+		When string            `json:"when"`
 	}
 	json.Unmarshal(e.Spec.Triggers, &triggers)
 	for i, t := range triggers {
+		if t.When != "" {
+			if _, err := compileWhen(t.When); err != nil {
+				add("error", "spec.triggers["+strconv.Itoa(i)+"].when", "the expression doesn't compile, so the trigger starts nothing: "+err.Error())
+			}
+		}
 		names := make([]string, 0, len(t.With))
 		for name := range t.With {
 			names = append(names, name)
