@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -22,6 +23,7 @@ import (
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/audit"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/authz"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/entitymatch"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/events"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/health"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/logs"
@@ -74,6 +76,15 @@ type config struct {
 	Hosts        map[string]*host
 	MaxBodyBytes int64
 	SpoolMax     int
+	// tab is the entities with the Pull requests and Branches tabs; tabs
+	// the extensions answer for a catalog without and with not.
+	tab, entity *entitymatch.Match
+	tabs        [2]extensionsAnswer
+}
+
+// tabConfig is a tab's config: the entities that get it.
+type tabConfig struct {
+	Match *entitymatch.Match `json:"match"`
 }
 
 func parseConfig(raw []byte) (*config, error) {
@@ -84,13 +95,34 @@ func parseConfig(raw []byte) (*config, error) {
 		Spool        struct {
 			MaxItems int `json:"maxItems"`
 		} `json:"spool"`
+		RepositoryTabs *tabConfig `json:"repositoryTabs"`
+		EntityTab      *tabConfig `json:"entityTab"`
 	}
 	dec := json.NewDecoder(strings.NewReader(string(raw)))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&in); err != nil {
 		return nil, err
 	}
-	c := &config{SecretsDir: in.SecretsDir, Hosts: map[string]*host{}, MaxBodyBytes: in.MaxBodyBytes, SpoolMax: in.Spool.MaxItems}
+	c := &config{SecretsDir: in.SecretsDir, Hosts: map[string]*host{}, MaxBodyBytes: in.MaxBodyBytes, SpoolMax: in.Spool.MaxItems, tab: defaultTab(), entity: defaultEntityTab()}
+	for _, t := range []struct {
+		key  string
+		in   *tabConfig
+		into **entitymatch.Match
+	}{{"repositoryTabs", in.RepositoryTabs, &c.tab}, {"entityTab", in.EntityTab, &c.entity}} {
+		if t.in == nil {
+			continue
+		}
+		if t.in.Match == nil {
+			return nil, errors.New(t.key + ": a match is required")
+		}
+		if err := cmp.Or(t.in.Match.Check(), t.in.Match.CheckKindRefs()); err != nil {
+			return nil, fmt.Errorf("%s.match.%w", t.key, err)
+		}
+		*t.into = t.in.Match
+	}
+	for i, withNot := range []bool{false, true} {
+		c.tabs[i] = extensionsFor(c.tab, c.entity, withNot)
+	}
 	if c.MaxBodyBytes == 0 {
 		c.MaxBodyBytes = defaultMaxBodyBytes
 	}
@@ -185,9 +217,12 @@ func newServer(token, core, dataDir string) (*server, error) {
 	s.api.HandleFunc("GET /_kigumi/cap/scm.v1/repositories/{namespace}/{name}/pullrequests", s.handlePullRequests)
 	s.api.HandleFunc("GET /_kigumi/cap/scm.v1/repositories/{namespace}/{name}/branches", s.handleBranches)
 	s.api.HandleFunc("POST /_kigumi/cap/scm.v1/repositories/{namespace}/{name}/statuses", s.handleStatus)
-	s.api.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+	s.api.HandleFunc("GET /_kigumi/cap/"+entityUICapability+"/extensions", s.handleExtensions)
+	s.api.HandleFunc("GET /_kigumi/cap/"+entityUICapability+"/presence", s.handlePresence)
+	s.api.HandleFunc("/_kigumi/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "not_found", "no such endpoint")
 	})
+	s.api.HandleFunc("/", s.serveUI)
 	s.health.ReadyWhen(health.Configured, "Spool")
 	s.health.Set("Spool", true, "Taking", "")
 	return s, nil
@@ -214,7 +249,7 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnauthorized, "unauthorized", "missing or invalid plugin token")
 		return
 	}
-	route.Named(s.api).ServeHTTP(w, r)
+	route.Hand(s.api, apiRoutes, mountPrefix).ServeHTTP(w, r)
 }
 
 func (s *server) tokenOK(r *http.Request) bool {
@@ -758,13 +793,36 @@ func (s *server) manifest() map[string]any {
 		"title":       "Git hosts",
 		"description": "Takes git hosts' webhooks, straight or from a forwarder such as Argo Events, and publishes what changed in each repository for Workflows' repository triggers",
 		"telemetry":   map[string]any{"metrics": map[string]any{"prefix": metrics.Prefix(defaultPluginName)}},
-		"provides":    []string{"scm.v1"},
-		"requires":    []string{"catalog.v1", "permission.v1"},
-		"events":      map[string]any{"provides": []string{typePush, typePullRequest, typeTag}},
+		"provides":    []string{"scm.v1", entityUICapability},
+		"mount":       defaultPrefix,
+		"public":      []string{"/assets/"}, // the tabs' module, which the catalog loads without a session
+		"api":         map[string]any{"openapi": "/openapi.yml"},
+		// What it may make the catalog do when it reads for a person.
+		"delegation": map[string][]string{"catalog.v1": {permissions.CatalogEntityRead}},
+		"requires":   []string{"catalog.v1", "permission.v1"},
+		"events":     map[string]any{"provides": []string{typePush, typePullRequest, typeTag}},
 		"configSchema": map[string]any{
 			"type":                 "object",
 			"additionalProperties": false,
 			"properties": map[string]any{
+				"repositoryTabs": map[string]any{
+					"description":          "The Pull requests and Branches tabs on a Repository's page; unset, git Repositories",
+					"type":                 "object",
+					"additionalProperties": false,
+					"required":             []string{"match"},
+					"properties": map[string]any{
+						"match": entitymatch.Schema("The entities that get the tabs: Repositories, of a git host scm is configured for"),
+					},
+				},
+				"entityTab": map[string]any{
+					"description":          "The Pull requests tab on the pages of entities kept in repositories (spec.repositories), with those that change their folder; unset, components, APIs, resources and systems",
+					"type":                 "object",
+					"additionalProperties": false,
+					"required":             []string{"match"},
+					"properties": map[string]any{
+						"match": entitymatch.Schema("The entities that get the tab, such as components in a monorepo"),
+					},
+				},
 				"secretsDir": str("The directory of the secrets hosts name (webhookSecret, apiToken, statusToken), one file each, such as a mounted Kubernetes Secret; read on every use, so a secret rotated in place takes at once"),
 				"maxBodyBytes": map[string]any{"type": "integer", "minimum": 1 << 16, "maximum": maxMaxBodyBytes, "default": defaultMaxBodyBytes,
 					"description": "The largest webhook taken, in bytes; a larger one is answered 413"},

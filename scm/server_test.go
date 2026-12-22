@@ -137,6 +137,12 @@ func (g *rig) fakeCore(w http.ResponseWriter, r *http.Request) {
 			"spec": map[string]any{"triggers": []any{map[string]any{"name": "push", "repository": map[string]any{
 				"repositories": []any{repoRef}, "push": map[string]any{}, "skipMarkers": map[string]any{"markers": []any{"[no build]"}}}}}}}
 		writeJSON(w, http.StatusOK, map[string]any{"items": []any{wf}, "total": 1, "complete": true})
+	case r.URL.Path == "/_kigumi/cap/catalog.v1/entities/component/default/pay":
+		writeJSON(w, http.StatusOK, map[string]any{"kind": "Component", "metadata": map[string]any{"namespace": "default", "name": "pay"},
+			"spec":      map[string]any{"type": "service", "repositories": []any{map[string]any{"repository": "drone-test-go", "path": "services/pay"}}},
+			"relations": []any{map[string]any{"type": "usesRepository", "targetRef": repoRef}}})
+	case r.URL.Path == "/_kigumi/cap/catalog.v1/entities/component/default/alone":
+		writeJSON(w, http.StatusOK, map[string]any{"kind": "Component", "metadata": map[string]any{"namespace": "default", "name": "alone"}, "spec": map[string]any{"type": "service"}})
 	case r.URL.Path == "/_kigumi/cap/catalog.v1/entities/repository/default/drone-test-go":
 		if r.Header.Get("X-Kigumi-Identity") == "nobody" {
 			writeError(w, http.StatusNotFound, "not_found", "no such entity")

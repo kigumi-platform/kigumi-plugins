@@ -47,6 +47,17 @@ Events hold paths and names only: no file contents, diffs or commit messages. Th
 
 4. Name the repository in a `Repository` entity whose `spec.url` is its URL. Changes to it now publish events.
 
+## Tabs
+
+A git Repository's page gets two tabs:
+
+- **Pull requests**: open ones by default, or closed and merged, or all, newest first, each with its branches, author and when it was last updated, linking to the host.
+- **Branches**: the default branch first.
+
+An entity kept in repositories, such as a component in a monorepo, gets a **Pull requests** tab too: for each Repository in its `spec.repositories` (up to 5), the pull requests that change a file in its `path`, of the newest 100.
+
+They're read from the host with `apiToken`, as the person looking, who needs `scm.pullrequest.read` on the Repository. A person without it doesn't see the tabs. Answers are kept for a minute, or until a webhook of a change to the Repository comes, so a busy page doesn't spend the host's rate limit. Without `apiToken`, only public repositories can be read.
+
 ## Hosts
 
 Each host signs its webhooks its own way. The plugin checks it before it reads the body.
@@ -100,6 +111,10 @@ Refused webhooks are recorded in the audit log as `scm.webhook.refuse`, one even
 
 | Key | Default | Description |
 |---|---|---|
+| `repositoryTabs` | | The Pull requests and Branches tabs on a Repository's page. |
+| `repositoryTabs.match` | git Repositories | The entities that get the tabs, an entity selector. They show only on Repositories of a host scm is configured for, to people who hold `scm.pullrequest.read` on them. |
+| `entityTab` | | The Pull requests tab on the pages of entities kept in repositories, such as components: the pull requests that change their folder. |
+| `entityTab.match` | components, APIs, resources and systems | The entities that get the tab, an entity selector. It shows on those whose `spec.repositories` names a Repository of a configured host that the person holds `scm.pullrequest.read` on. |
 | `secretsDir` | none | The directory of the secrets hosts name, one file each, such as a mounted Kubernetes Secret. Read on every use, so secrets rotate in place. Required when a host names a secret. |
 | `maxBodyBytes` | `10485760` | The largest webhook taken, in bytes, from 64 KiB to 25 MiB. A larger one is answered `413`. |
 | `spool` | | Webhooks taken and not yet made into events, kept on disk. |

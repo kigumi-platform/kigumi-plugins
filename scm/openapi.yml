@@ -1,0 +1,113 @@
+openapi: 3.1.0
+info:
+  title: scm
+  version: 0.1.0
+  description: >
+    The plugin's own API, under `/api<mount>` (`/api/scm` by default),
+    which its Pull requests and Branches tabs call as the signed-in user.
+    They answer as scm.v1's listPullRequests and listBranches do, for the
+    Repository `ref` names: the user must read it and hold
+    scm.pullrequest.read on it.
+paths:
+  /pullrequests:
+    get:
+      operationId: listRepositoryPullRequests
+      summary: A Repository's pull requests
+      description: >
+        A page of the Repository's pull requests, newest first, read from
+        its git host with the plugin's read-only credential and kept for a
+        minute, or until a webhook of a change to it comes.
+      parameters:
+        - { name: ref, in: query, required: true, description: "The Repository, `repository:namespace/name`.", schema: { type: string, examples: ["repository:default/acme-platform"] } }
+        - { name: state, in: query, schema: { type: string, enum: [open, closed, all], default: open } }
+        - { name: path, in: query, description: Only those that change a file under this folder, of the newest 100., schema: { type: string, maxLength: 1024 } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
+        - { name: cursor, in: query, description: The nextCursor of the page before., schema: { type: string } }
+      responses:
+        "200":
+          description: The pull requests.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, updatedAt]
+                properties:
+                  items: { type: array, items: { $ref: "#/components/schemas/PullRequest" } }
+                  nextCursor: { type: string }
+                  scanned: { type: integer, description: "With path: how many of the newest were looked through." }
+                  updatedAt: { type: string, format: date-time, description: When it was read from the host. }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "502": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+  /branches:
+    get:
+      operationId: listRepositoryBranches
+      summary: A Repository's branches
+      description: A page of the Repository's branches, its default branch first.
+      parameters:
+        - { name: ref, in: query, required: true, description: "The Repository, `repository:namespace/name`.", schema: { type: string } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
+        - { name: cursor, in: query, description: The nextCursor of the page before., schema: { type: string } }
+      responses:
+        "200":
+          description: The branches.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required: [name]
+                      properties:
+                        name: { type: string }
+                        default: { type: boolean }
+                  nextCursor: { type: string }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "502": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+components:
+  responses:
+    Error:
+      description: >
+        400 bad_request or bad_cursor; 401 without a user; 403 forbidden
+        without scm.pullrequest.read; 404 not_found for a Repository the
+        user can't read or the host doesn't have, no_host for one on no
+        configured host; 502 host_error; 503 host_unavailable,
+        catalog_unavailable or not_configured.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+  schemas:
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code: { type: string, examples: [bad_request, forbidden, not_found, no_host, host_unavailable] }
+            message: { type: string }
+    PullRequest:
+      type: object
+      required: [number, title, state, href]
+      properties:
+        number: { type: integer }
+        title: { type: string }
+        state: { type: string, enum: [open, closed, merged] }
+        draft: { type: boolean }
+        author: { type: string, description: "The git host's login." }
+        source: { type: string, description: The branch it merges from. }
+        target: { type: string, description: The branch it merges into. }
+        updatedAt: { type: string, format: date-time }
+        href: { type: string, description: The pull request on the git host. }
