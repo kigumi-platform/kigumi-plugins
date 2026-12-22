@@ -1,0 +1,159 @@
+# registry
+
+Connects kigumi to artifact registries: Harbor, GitHub's container registry, Docker Hub, Quay, Azure Container Registry, Amazon ECR, Artifactory and any registry that sends the distribution spec's notifications. It provides registry.v1.
+
+## What it does and does not do
+
+- Takes each registry's webhooks, from the registry itself or from a tool that already takes them, such as Argo Events.
+- Matches each image pushed to the catalog's Repositories of type `oci` by URL, such as `oci://harbor.example.com/payments/api`. A push to an image no Repository names, or only archived ones, is dropped.
+- Publishes one `registry.push.v1` event for each tag pushed, with its digest where the registry sends one. Workflows' image triggers start runs from them.
+
+It never creates webhooks on a registry. Whoever administers the registry, or the forwarding tool, does that.
+
+Tags and digests are events, not entities. A push by digest alone, such as each platform's manifest of a multi-platform image, makes no event. Deletes, scans and other events are taken and ignored.
+
+## Quick start
+
+1. Make a secret for the registry's webhooks, and save it in a file in `secretsDir`:
+
+   ```sh
+   openssl rand -hex 32 > /etc/kigumi/registry/harbor-webhook
+   ```
+
+2. Configure the registry in `kigumi.yml`:
+
+   ```yaml
+   plugins:
+     - name: registry
+       config:
+         secretsDir: /etc/kigumi/registry
+         registries:
+           - id: harbor
+             type: harbor
+             host: harbor.example.com
+             webhookSecret: harbor-webhook
+   ```
+
+3. In Harbor, add a webhook to the project:
+
+   | Setting | Value |
+   |---|---|
+   | Endpoint URL | `https://kigumi.example.com/api/_cap/registry.v1/registries/harbor/hooks` |
+   | Auth Header | The secret from step 1 |
+   | Event type | Artifact pushed |
+   | Payload format | Default |
+
+4. Name the image in a `Repository` entity of `type: oci` whose `spec.url` is `oci://harbor.example.com/<project>/<name>`. Pushes to it now publish events.
+
+5. Start runs from them with a Workflow trigger:
+
+   ```yaml
+   triggers:
+     - name: deploy-on-release
+       serviceAccount: ci-deployer
+       repository:
+         ref: payments-api-image
+         image:
+           tags: {include: ["v*"]}
+       with:
+         IMAGE: "{trigger.digest}"
+   ```
+
+## Registries
+
+Each registry sends its secret its own way. The plugin checks it before it reads the body.
+
+| Type | Host | How its webhooks carry the secret |
+|---|---|---|
+| `harbor` | Required | The webhook's Auth Header. Core passes it on as `X-Kigumi-Webhook-Authorization`. |
+| `distribution` | Required | An `Authorization` header in the registry's `notifications.endpoints[].headers`. |
+| `ghcr` | `ghcr.io` | HMAC-SHA256 of the body, `X-Hub-Signature-256`: a GitHub webhook of `package` events, on the organisation or repository. |
+| `acr` | Required | A custom header `X-Registry-Token: <the secret>` on the ACR webhook. |
+| `ecr` | Required, `<account>.dkr.ecr.<region>.amazonaws.com` | An EventBridge rule for `ECR Image Action` to an API destination, whose connection sends the API key header `X-Registry-Token`. Events of another account or region are ignored. |
+| `artifactory` | Required | A custom header `X-Registry-Token` on a Docker `pushed` webhook. The image is `<host>/<repo key>/<image>`. |
+| `dockerhub` | `docker.io` | The query parameter `?token=<the secret>` in the webhook URL. Docker Hub can't send headers. |
+| `quay` | `quay.io` | The query parameter `?token=<the secret>` in the notification's URL. |
+
+Core and the plugin never log a query string. Docker Hub and Quay still keep the URL with the secret, so set `allowedAddresses` where they publish theirs, and rotate the secret like any other.
+
+Docker Hub and Quay send no digest. A run that deploys should resolve the tag to a digest first, and then deploy by the digest.
+
+The plugin matches pushes on the configured `host`, never on a host the payload names.
+
+### Rotating a secret
+
+Put the new secret on the first line of its file and the old one on the second. The plugin reads the file on every webhook, so both work at once. Change the secret on the registry, then remove the old line.
+
+## Forwarders
+
+A tool that already takes the registry's events, such as Argo Events, can pass them on instead. It posts the body as the registry sent it to:
+
+```
+POST https://kigumi.example.com/api/_cap/registry.v1/registries/<id>/events
+Authorization: Bearer <a token of the forwarder's service account>
+```
+
+For `ghcr`, it also sends GitHub's `X-GitHub-Event` and `X-GitHub-Delivery` headers.
+
+The service account needs `registry.event.create`. Holding it starts every image trigger's runs, so grant it to the forwarder alone. The forwarder checks the registry's secret itself.
+
+The same push heard both ways, straight and forwarded, is one push.
+
+## Answers
+
+| The plugin answers | When | The registry or forwarder |
+|---|---|---|
+| `202`, `received` | It kept the webhook | Is done |
+| `202`, `duplicate` | It took this delivery already | Is done |
+| `202`, `ignored` | No tagged image was pushed, such as a delete, a scan or a ping | Is done |
+| `400` | The body isn't the registry's webhook | Fix the registry's payload format |
+| `401` / `403` | The secret or address is wrong | Fix the secret |
+| `413` | The body is over `maxBodyBytes` | Raise it |
+| `503`, `Retry-After` | The spool is full | Tries again |
+
+Refused webhooks are recorded in the audit log as `registry.webhook.refuse`, one event a minute for each address and reason.
+
+## Configuration
+
+| Key | Default | Description |
+|---|---|---|
+| `secretsDir` | none | The directory of the secrets registries name, one file each, such as a mounted Kubernetes Secret. Read on every use, so secrets rotate in place. Required when a registry names a secret. |
+| `maxBodyBytes` | `1048576` | The largest webhook taken, in bytes, from 64 KiB to 10 MiB. A larger one is answered `413`. |
+| `spool` | | Webhooks taken and not yet made into events, kept on disk. |
+| `spool.maxItems` | `10000` | How many it keeps, from 100 to 1000000. Past it, registries are answered `503` with `Retry-After`. |
+| `registries` | none | The registries, up to 50. |
+| `registries[].id` | | Its id, in its webhook URL: `/api/_cap/registry.v1/registries/<id>/hooks`. Lowercase letters, digits and `-`. |
+| `registries[].type` | | `harbor`, `ghcr`, `dockerhub`, `quay`, `acr`, `ecr`, `artifactory` or `distribution`. |
+| `registries[].host` | the hosted registry | Its host, as images name it, such as `harbor.example.com`. Repositories' `oci://` URLs are matched on it. Left out for `ghcr.io`, `docker.io` and `quay.io`. |
+| `registries[].webhookSecret` | none | The file in `secretsDir` with the secret its webhooks carry. A second line holds the old one while rotating. Without it, the registry's pushes are taken only from a forwarder. |
+| `registries[].allowedAddresses` | any | Addresses or CIDR ranges its webhooks can come from. Worth setting for Docker Hub and Quay. |
+
+## Data
+
+The plugin keeps, in its data directory:
+
+- `spool/`: webhooks taken and not yet made into events. Each is written to disk before the registry is answered, so a restart loses none.
+- `seen.json`: deliveries and pushes of the last day, to tell one sent again.
+- `events.jsonl`: the events of the last day, for `listEvents`.
+
+See [the backup guide](../guides/backup.md).
+
+## Metrics
+
+The plugin serves its metrics to core (`telemetry.metrics` in its manifest), which adds them to `/_kigumi/metrics` with `plugin="registry"`, and [the SDK's metrics](../sdk/README.md#the-sdks-metrics) too.
+
+| Metric | Type | Labels | Meaning |
+|---|---|---|---|
+| `registry_webhooks_total` | counter | `registry`, `source` (`direct`, `forwarded`), `result` | Webhooks taken or refused: `accepted`, `duplicate`, `ignored`, `bad_request`, `unavailable`, or why one was refused: `bad_secret`, `bad_address` or `no_secret` |
+| `registry_events_total` | counter | `registry` | Push events published |
+| `registry_pushes_dropped_total` | counter | `registry`, `reason` | Pushes that made no event: `no_repository`, `archived`, `duplicate`, `unreadable` or `too_old` |
+| `registry_spool_depth` | gauge | | Webhooks taken and not yet made into events: a plugin that falls behind shows here first |
+
+## Development
+
+```sh
+make build
+make test
+```
+
+The sample webhooks in `testdata` follow each registry's documented payload, with made-up names and digests.

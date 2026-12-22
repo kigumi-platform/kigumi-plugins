@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"slices"
 	"strings"
 
@@ -18,8 +19,15 @@ const (
 	eventTag         = "scm.tag.v1"
 )
 
-// scmEvents are the events the plugin subscribes to.
-var scmEvents = []string{eventPush, eventPullRequest, eventTag}
+// eventImage is registry.v1's push of an image.
+const eventImage = "registry.push.v1"
+
+// scmEvents are the scm plugin's events the plugin subscribes to;
+// registryEvents the registry plugin's.
+var (
+	scmEvents      = []string{eventPush, eventPullRequest, eventTag}
+	registryEvents = []string{eventImage}
+)
 
 // The reasons of a trigger's decision about a change: Started, or why not.
 // They are the decision log's and the trigger_decisions_total metric's.
@@ -87,6 +95,8 @@ type change struct {
 	Skip          struct {
 		Markers []string `json:"markers"`
 	} `json:"skip"`
+	// Image is a registry push's, made from its event (readChange).
+	Image       *imageChange `json:"-"`
 	PullRequest *struct {
 		Number int      `json:"number"`
 		Action string   `json:"action"`
@@ -97,6 +107,40 @@ type change struct {
 		Href   string   `json:"href"`
 		Labels []string `json:"labels"`
 	} `json:"pullRequest"`
+}
+
+// imageChange is what a registry.v1 push tells of an image.
+type imageChange struct {
+	Registry  string
+	Tag       string
+	Digest    string
+	MediaType string
+}
+
+// readChange reads an event's data as a change: a registry push as a
+// change whose ref is the tag.
+func readChange(ev scmEvent) (change, error) {
+	var c change
+	if ev.Type != eventImage {
+		err := json.Unmarshal(ev.Data, &c)
+		return c, err
+	}
+	var p struct {
+		Registry     string                 `json:"registry"`
+		URL          string                 `json:"url"`
+		Repositories []string               `json:"repositories"`
+		Tag          string                 `json:"tag"`
+		Digest       string                 `json:"digest"`
+		MediaType    string                 `json:"mediaType"`
+		Actor        struct{ Login string } `json:"actor"`
+		DeliveryID   string                 `json:"deliveryId"`
+	}
+	if err := json.Unmarshal(ev.Data, &p); err != nil {
+		return c, err
+	}
+	c.Host, c.URL, c.Repositories, c.Ref, c.Actor, c.DeliveryID = p.Registry, p.URL, p.Repositories, p.Tag, p.Actor, p.DeliveryID
+	c.Image = &imageChange{Registry: p.Registry, Tag: p.Tag, Digest: p.Digest, MediaType: p.MediaType}
+	return c, nil
 }
 
 type changedFile struct {
@@ -124,6 +168,8 @@ func eventKind(typ string) string {
 		return "pullRequest"
 	case eventTag:
 		return "tag"
+	case eventImage:
+		return "image"
 	}
 	return ""
 }
@@ -175,6 +221,14 @@ func match(t *catalogspec.Trigger, typ string, c *change) (reason string, files 
 			return reasonNotListening, nil, false
 		}
 		if !r.Tag.Tags.Match(shortRef(c.Ref)) {
+			return reasonTag, nil, false
+		}
+		return reasonStarted, nil, false
+	case "image":
+		if r.Image == nil || c.Image == nil {
+			return reasonNotListening, nil, false
+		}
+		if !r.Image.Tags.Match(c.Image.Tag) {
 			return reasonTag, nil, false
 		}
 		return reasonStarted, nil, false

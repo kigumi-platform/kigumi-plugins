@@ -108,6 +108,7 @@ type trigWorld struct {
 
 	mu       sync.Mutex
 	events   []string // the scm log, JSON
+	images   []string // the registry log, JSON; nil while no registry plugin is installed
 	gone     bool     // the cursor is older than the log keeps
 	workflow string   // the Workflow, JSON
 	// accounts: sub → owner; notAssumable are refused (403).
@@ -169,6 +170,15 @@ func (tw *trigWorld) serve(w http.ResponseWriter, r *http.Request) {
 		from, _ := strconv.Atoi(r.URL.Query().Get("cursor"))
 		to := min(len(tw.events), from+2) // two a page
 		fmt.Fprintf(w, `{"items": [%s], "nextCursor": "%d"}`, strings.Join(tw.events[from:to], ","), to)
+	case r.URL.Path == registryEventsPath:
+		if tw.images == nil {
+			w.WriteHeader(http.StatusNotFound)
+			w.Write([]byte(`{"error": {"code": "capability_not_found", "message": "no provider of registry.v1"}}`))
+			return
+		}
+		from, _ := strconv.Atoi(r.URL.Query().Get("cursor"))
+		to := min(len(tw.images), from+2)
+		fmt.Fprintf(w, `{"items": [%s], "nextCursor": "%d"}`, strings.Join(tw.images[from:to], ","), to)
 	case r.URL.Path == "/_kigumi/cap/catalog.v1/entities" && r.URL.Query().Get("kind") == "workflow":
 		fmt.Fprintf(w, `{"items": [%s], "total": 1, "complete": true}`, tw.workflow)
 	case r.URL.Path == "/_kigumi/service-identities":
@@ -268,6 +278,16 @@ func (tw *trigWorld) push(typ, data string) {
 		n, typ, time.Now().UTC().Format(time.RFC3339), data))
 }
 
+// pushImage adds a registry push to the registry log.
+func (tw *trigWorld) pushImage(tag, digest string) {
+	tw.mu.Lock()
+	defer tw.mu.Unlock()
+	n := len(tw.images) + 1
+	data := fmt.Sprintf(`{"registry": "harbor", "url": "oci://harbor.example.com/acme/api", "repositories": ["repository:default/acme"], "tag": %q, "digest": %q, "actor": {"login": "robot"}, "deliveryId": "d-%d"}`, tag, digest, n)
+	tw.images = append(tw.images, fmt.Sprintf(`{"id": "img-%d", "type": %q, "time": %q, "subject": "harbor.example.com/acme/api", "data": %s}`,
+		n, eventImage, time.Now().UTC().Format(time.RFC3339), data))
+}
+
 func (tw *trigWorld) decisions() []decision {
 	items, _ := tw.ev.log.list("workflow:default/build", 0, 200)
 	slices.Reverse(items)
@@ -290,8 +310,8 @@ func TestTriggerStartsRun(t *testing.T) {
 	tw.push(eventPush, mainPush)
 	tw.push(eventPush, mainPush)
 	tw.ev.catchUp(ctx)
-	if len(tw.starts) != 0 || tw.ev.cursor != "3" {
-		t.Fatalf("old changes started %d runs; cursor %q", len(tw.starts), tw.ev.cursor)
+	if len(tw.starts) != 0 || tw.ev.scm.cursor != "3" {
+		t.Fatalf("old changes started %d runs; cursor %q", len(tw.starts), tw.ev.scm.cursor)
 	}
 	tw.push(eventPush, mainPush)
 	tw.push(eventPush, strings.Replace(mainPush, `"repository:default/acme"`, `"repository:default/other"`, 1))
@@ -319,14 +339,14 @@ func TestTriggerStartsRun(t *testing.T) {
 	if got, _ := os.ReadFile(filepath.Join(tw.ev.dir, cursorFile)); string(got) != "5" {
 		t.Errorf("cursor file %q", got)
 	}
-	tw.ev.setCursor("3")
+	tw.ev.setCursor(tw.ev.scm, "3")
 	tw.ev.catchUp(ctx)
 	if len(tw.starts) != 2 || tw.starts[1]["id"] != b["id"] {
 		t.Errorf("read again: %v", tw.starts)
 	}
 	again, err := newEvaluator(tw.s, tw.ev.dir)
-	if err != nil || again.cursor != "5" || len(again.log.all) != len(tw.ev.log.all) {
-		t.Errorf("reopened: %q, %d decisions, %v", again.cursor, len(again.log.all), err)
+	if err != nil || again.scm.cursor != "5" || len(again.log.all) != len(tw.ev.log.all) {
+		t.Errorf("reopened: %q, %d decisions, %v", again.scm.cursor, len(again.log.all), err)
 	}
 }
 
@@ -340,7 +360,7 @@ func TestTriggerMatchedEntities(t *testing.T) {
 	 {"entity": {"kind": "API", "metadata": {"name": "pay-api", "namespace": "default"}}, "repository": "repository:default/acme", "path": "services/pay/api"},
 	 {"entity": {"kind": "Component", "metadata": {"name": "elsewhere", "namespace": "default"}}, "repository": "repository:default/other", "path": "services"}`
 	ctx := context.Background()
-	tw.ev.setCursor("0")
+	tw.ev.setCursor(tw.ev.scm, "0")
 	tw.push(eventPush, mainPush)
 	tw.ev.catchUp(ctx)
 	if len(tw.lookups) != 1 || tw.lookups[0] != "as-ci: services/pay/x.go,services/bill/y.go" {
@@ -395,7 +415,7 @@ func TestTriggerAccount(t *testing.T) {
 	} {
 		tw := newTrigWorld(t, buildOnMain)
 		c.setup(tw)
-		tw.ev.setCursor("0")
+		tw.ev.setCursor(tw.ev.scm, "0")
 		tw.push(eventPush, mainPush)
 		tw.ev.catchUp(ctx)
 		ds := tw.decisions()
@@ -409,17 +429,17 @@ func TestTriggerAccount(t *testing.T) {
 // read goes on from the newest.
 func TestTriggerEventsMissed(t *testing.T) {
 	tw := newTrigWorld(t, buildOnMain)
-	tw.ev.setCursor("5")
+	tw.ev.setCursor(tw.ev.scm, "5")
 	tw.gone = true
 	tw.ev.catchUp(context.Background())
-	if c, _ := tw.s.health.Get(condTriggers); c.Status != "False" || c.Reason != "EventsMissed" || tw.ev.cursor != "" {
-		t.Errorf("condition %+v, cursor %q", c, tw.ev.cursor)
+	if c, _ := tw.s.health.Get(condTriggers); c.Status != "False" || c.Reason != "EventsMissed" || tw.ev.scm.cursor != "" {
+		t.Errorf("condition %+v, cursor %q", c, tw.ev.scm.cursor)
 	}
 	tw.push(eventPush, mainPush) // kept from before: starts nothing
 	tw.gone = false
 	tw.ev.catchUp(context.Background())
-	if c, _ := tw.s.health.Get(condTriggers); c.Status != "True" || tw.ev.cursor != "1" || len(tw.starts) != 0 {
-		t.Errorf("condition %+v, cursor %q", c, tw.ev.cursor)
+	if c, _ := tw.s.health.Get(condTriggers); c.Status != "True" || tw.ev.scm.cursor != "1" || len(tw.starts) != 0 {
+		t.Errorf("condition %+v, cursor %q", c, tw.ev.scm.cursor)
 	}
 	if !strings.Contains(scrape(t, tw.s), "workflows_trigger_events_missed_total 1") {
 		t.Error("missed not counted")
@@ -497,7 +517,7 @@ func TestDecisionsKeptAWeek(t *testing.T) {
 func TestTriggerQueue(t *testing.T) {
 	tw := newTrigWorld(t, strings.Replace(buildOnMain, `"with":`, `"reportStatus": {"enabled": true}, "with":`, 1))
 	ctx := context.Background()
-	tw.ev.setCursor("0")
+	tw.ev.setCursor(tw.ev.scm, "0")
 	// Commit statuses take shas of 7 or more.
 	tw.push(eventPush, strings.Replace(mainPush, "abc123", "abc1230", 1))
 	tw.push(eventPush, strings.Replace(mainPush, "abc123", "def4560", 1))
@@ -551,7 +571,7 @@ func TestTriggerCancelPrevious(t *testing.T) {
 	} {
 		tw := newTrigWorld(t, strings.Replace(buildOnMain, `"with":`, `"concurrency": {"policy": "`+c.policy+`"}, "with":`, 1))
 		tw.cancelCode = c.cancelCode
-		tw.ev.setCursor("0")
+		tw.ev.setCursor(tw.ev.scm, "0")
 		tw.push(eventPush, mainPush)
 		tw.push(eventPush, strings.Replace(mainPush, "abc123", "def456", 1))
 		tw.ev.catchUp(ctx)
@@ -566,7 +586,7 @@ func TestTriggerCancelPrevious(t *testing.T) {
 func TestTriggerForkApproval(t *testing.T) {
 	tw := newTrigWorld(t, `{"name": "pr", "serviceAccount": "ci", "repository": {"ref": "acme", "pullRequest": {"forks": "approve"}}}`)
 	ctx := context.Background()
-	tw.ev.setCursor("0")
+	tw.ev.setCursor(tw.ev.scm, "0")
 	fork := strings.Replace(mainPush, `"filesComplete": true`, `"filesComplete": true, "pullRequest": {"number": 9, "action": "opened", "fork": true, "title": "Fix"}`, 1)
 	tw.push(eventPullRequest, fork)
 	tw.push(eventPullRequest, strings.Replace(fork, "abc123", "def456", 1)) // a newer commit
@@ -627,7 +647,7 @@ func TestTriggerForkRefusedAndExpired(t *testing.T) {
 	tw := newTrigWorld(t, `{"name": "pr", "serviceAccount": "ci", "repository": {"ref": "acme", "pullRequest": {"forks": "approve"}}}`)
 	tw.mayApprove = true
 	ctx := context.Background()
-	tw.ev.setCursor("0")
+	tw.ev.setCursor(tw.ev.scm, "0")
 	fork := strings.Replace(mainPush, `"filesComplete": true`, `"filesComplete": true, "pullRequest": {"number": 9, "action": "opened", "fork": true}`, 1)
 	tw.push(eventPullRequest, fork)
 	tw.push(eventPullRequest, strings.Replace(strings.Replace(fork, `"number": 9`, `"number": 10`, 1), "abc123", "def456", 1))
@@ -697,7 +717,7 @@ func TestTriggerWhen(t *testing.T) {
 		{`entity.spec.nope == "x"`, "ConditionFailed"},
 	} {
 		tw := newTrigWorld(t, strings.Replace(buildOnMain, `"with":`, `"when": `+strconv.Quote(c.when)+`, "with":`, 1))
-		tw.ev.setCursor("0")
+		tw.ev.setCursor(tw.ev.scm, "0")
 		tw.push(eventPush, mainPush)
 		tw.ev.catchUp(ctx)
 		if got := tw.reasons(); !slices.Equal(got, []string{"ev-1 " + c.want}) {
@@ -719,7 +739,7 @@ func TestTriggerDebounce(t *testing.T) {
 	ctx := context.Background()
 	now := time.Now()
 	tw.s.now = func() time.Time { return now }
-	tw.ev.setCursor("0")
+	tw.ev.setCursor(tw.ev.scm, "0")
 	tw.push(eventPush, mainPush)
 	tw.push(eventPush, strings.Replace(mainPush, "abc123", "def456", 1))
 	tw.ev.catchUp(ctx)
@@ -742,7 +762,7 @@ func TestTriggerDebounce(t *testing.T) {
 func TestTriggerRateLimit(t *testing.T) {
 	tw := newTrigWorld(t, strings.Replace(buildOnMain, `"with":`, `"rateLimit": {"perMinute": 1}, "concurrency": {"policy": "allow"}, "with":`, 1))
 	ctx := context.Background()
-	tw.ev.setCursor("0")
+	tw.ev.setCursor(tw.ev.scm, "0")
 	tw.push(eventPush, mainPush)
 	tw.push(eventPush, strings.Replace(mainPush, "abc123", "def456", 1))
 	tw.ev.catchUp(ctx)
@@ -759,7 +779,7 @@ func TestTriggerRateLimit(t *testing.T) {
 func TestTriggerRequiredApproval(t *testing.T) {
 	tw := newTrigWorld(t, strings.Replace(buildOnMain, `"with":`, `"approval": {"required": true}, "with":`, 1))
 	ctx := context.Background()
-	tw.ev.setCursor("0")
+	tw.ev.setCursor(tw.ev.scm, "0")
 	tw.push(eventPush, mainPush)
 	tw.ev.catchUp(ctx)
 	if len(tw.starts) != 0 || len(tw.ev.state.Approvals) != 1 {
@@ -811,7 +831,7 @@ func waitFor(t *testing.T, mu *sync.Mutex, ok func() bool) {
 func TestTriggerPause(t *testing.T) {
 	tw := newTrigWorld(t, buildOnMain)
 	ctx := context.Background()
-	tw.ev.setCursor("0")
+	tw.ev.setCursor(tw.ev.scm, "0")
 	tw.ev.workflows.Load(ctx)
 	path := apiPath + "/default/build/triggers/kigumi:build-on-main/suspended"
 	if rec := tw.call("PUT", path, `{"suspended": true, "reason": "incident"}`); rec.Code != 403 {
@@ -873,5 +893,44 @@ func TestTriggerWorkflowRun(t *testing.T) {
 	}
 	if got := tw.reasons(); !slices.Equal(got, []string{"up-1 Started", "up-2 RunStatus"}) {
 		t.Errorf("decisions %v", got)
+	}
+}
+
+// An image trigger starts a run for a tag pushed that its tags take, with
+// the tag and digest; another tag starts nothing. Without a registry
+// plugin, the image feed reads nothing and says so.
+func TestTriggerImage(t *testing.T) {
+	tw := newTrigWorld(t, `{"name": "deploy", "serviceAccount": "ci", "repository": {"ref": "acme", "image": {"tags": {"include": ["v*"]}}},
+		"with": {"IMAGE": "{trigger.image}@{trigger.digest}", "TAG": "{trigger.tag}"}}`)
+	ctx := context.Background()
+	tw.ev.catchUp(ctx)
+	if c, _ := tw.s.health.Get(condImages); c.Status != "True" || c.Reason != "NotInstalled" {
+		t.Errorf("no registry plugin: %+v", c)
+	}
+	tw.mu.Lock()
+	tw.images = []string{}
+	tw.mu.Unlock()
+	tw.ev.catchUp(ctx) // the first read begins after the newest
+	const digest = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	tw.pushImage("v1.2.0", digest)
+	tw.pushImage("latest", digest)
+	tw.ev.catchUp(ctx)
+	if len(tw.starts) != 1 {
+		t.Fatalf("%d runs: %v", len(tw.starts), tw.starts)
+	}
+	values, _ := tw.starts[0]["values"].(map[string]any)
+	if values["IMAGE"] != "oci://harbor.example.com/acme/api@"+digest || values["TAG"] != "v1.2.0" {
+		t.Errorf("values %v", values)
+	}
+	data, _ := tw.starts[0]["triggerData"].(map[string]any)
+	if data["event"] != "image" || data["tag"] != "v1.2.0" || data["digest"] != digest || data["sha"] != nil {
+		t.Errorf("triggerData %v", data)
+	}
+	ds := tw.decisions()
+	if len(ds) != 2 || ds[0].Reason != reasonStarted || ds[0].Ref != "v1.2.0" || ds[1].Reason != reasonTag {
+		t.Errorf("decisions %+v", ds)
+	}
+	if c, _ := tw.s.health.Get(condImages); c.Status != "True" || c.Reason != "Reading" {
+		t.Errorf("reading: %+v", c)
 	}
 }

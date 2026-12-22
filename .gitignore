@@ -8,6 +8,8 @@ bin/
 /*/auth-oidc
 /*/auth-token
 /*/catalog
+/*/registry
+/*/scm
 /*/catalog-api-docs
 /*/catalog-defaults
 /*/catalog-fs

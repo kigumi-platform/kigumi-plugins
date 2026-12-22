@@ -25,6 +25,13 @@ const (
 	ScmStatusCreate    = "scm.status.create"
 )
 
+// registry.v1's: forwarding and reading artifact registries' events
+// (global).
+const (
+	RegistryEventCreate = "registry.event.create"
+	RegistryEventRead   = "registry.event.read"
+)
+
 // workflow.v1's, on the entity a run is of.
 const (
 	WorkflowRunRead       = "workflow.run.read"
@@ -40,5 +47,6 @@ var Contract = []string{
 	CatalogEntityRead, CatalogEntityDiscover, CatalogProblemsRead,
 	DeploymentSourceHistoryRead,
 	ScmEventCreate, ScmEventRead, ScmPullRequestRead, ScmStatusCreate,
+	RegistryEventCreate, RegistryEventRead,
 	WorkflowRunRead, WorkflowLogRead, WorkflowRunStart, WorkflowRunStop, WorkflowRunDelete, WorkflowTriggerManage,
 }

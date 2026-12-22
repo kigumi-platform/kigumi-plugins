@@ -93,7 +93,7 @@ func evalWhen(expr string, data map[string]any, entity *target) (bool, error) {
 // the rest of the change, each key there even when empty, so an
 // expression never meets a missing one.
 func whenData(data map[string]any, c *change) map[string]any {
-	out := map[string]any{"actor": "", "files": []string{}, "labels": []string{}, "title": "", "number": 0, "draft": false, "source": ""}
+	out := map[string]any{"actor": "", "files": []string{}, "labels": []string{}, "title": "", "number": 0, "draft": false, "source": "", "tag": "", "digest": "", "image": ""}
 	for k, v := range data {
 		out[k] = v
 	}

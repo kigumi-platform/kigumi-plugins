@@ -40,8 +40,10 @@ import (
 // read twice starts nothing twice. Every decision goes to the decision log.
 
 const (
-	scmEventsPath = "/_kigumi/cap/scm.v1/events"
-	cursorFile    = "scm-cursor"
+	scmEventsPath      = "/_kigumi/cap/scm.v1/events"
+	cursorFile         = "scm-cursor"
+	registryEventsPath = "/_kigumi/cap/registry.v1/events"
+	registryCursorFile = "registry-cursor"
 	// eventsPage is how many events one read of the scm log takes.
 	eventsPage = 100
 	// pollEvery is how often the log is read without a wake-up, for an
@@ -78,8 +80,30 @@ type triggerWorkflow struct {
 }
 
 // condTriggers is the plugin's condition that says whether it reads the
-// scm plugin's events.
-const condTriggers = "RepositoryEvents"
+// scm plugin's events; condImages the registry plugin's.
+const (
+	condTriggers = "RepositoryEvents"
+	condImages   = "ImageEvents"
+)
+
+// feed is an event log the evaluator reads, at a cursor of its own: the
+// scm plugin's changes, and the registry plugin's image pushes, whose
+// plugin need not be installed.
+type feed struct {
+	name     string // its plugin's, for the informer
+	path     string // its listEvents
+	file     string // where its cursor is kept
+	cond     string // the plugin's condition about it
+	what     string // what its events are, for people
+	types    []string
+	optional bool
+	cursor   string // under evaluator.mu
+}
+
+func newFeeds() (scm, registry *feed) {
+	return &feed{name: "scm", path: scmEventsPath, file: cursorFile, cond: condTriggers, what: "repository changes", types: scmEvents},
+		&feed{name: "registry", path: registryEventsPath, file: registryCursorFile, cond: condImages, what: "image pushes", types: registryEvents, optional: true}
+}
 
 // evaluator starts the runs of Workflows' repository triggers.
 type evaluator struct {
@@ -97,8 +121,10 @@ type evaluator struct {
 
 	workflows catalog.Cache[[]triggerWorkflow]
 
+	// scm and registry are the event logs it reads.
+	scm, registry *feed
+
 	mu       sync.Mutex
-	cursor   string
 	problems map[string]map[string]string // workflow ref → trigger → the last problem
 	state    triggerState                 // see runstate.go
 	rates    map[string][]time.Time       // workflow#trigger → its runs' starts in the last minute
@@ -115,8 +141,11 @@ func newEvaluator(s *server, dir string) (*evaluator, error) {
 		return nil, err
 	}
 	e.workflows = catalog.Cache[[]triggerWorkflow]{What: "Workflows with triggers", TTL: workflowsTTL, Fetch: e.fetchWorkflows, Now: func() time.Time { return s.now() }}
-	if b, err := os.ReadFile(filepath.Join(dir, cursorFile)); err == nil {
-		e.cursor = strings.TrimSpace(string(b))
+	e.scm, e.registry = newFeeds()
+	for _, f := range e.feeds() {
+		if b, err := os.ReadFile(filepath.Join(dir, f.file)); err == nil {
+			f.cursor = strings.TrimSpace(string(b))
+		}
 	}
 	return e, nil
 }
@@ -126,13 +155,15 @@ func (e *evaluator) run(ctx context.Context) {
 	w := catalog.NewWatcher(e.s.core, e.s.coreToken, catalog.WatcherOptions{})
 	e.workflows.Watch(w, "workflow")
 	go w.Run(ctx)
-	inf := events.NewInformer(e.s.core, e.s.coreToken, events.InformerOptions{
-		Name:    "scm",
-		Types:   scmEvents,
-		List:    func(context.Context) error { e.wake(); return nil },
-		OnEvent: func(events.Received) { e.wake() },
-	})
-	go inf.Run(ctx)
+	for _, f := range e.feeds() {
+		inf := events.NewInformer(e.s.core, e.s.coreToken, events.InformerOptions{
+			Name:    f.name,
+			Types:   f.types,
+			List:    func(context.Context) error { e.wake(); return nil },
+			OnEvent: func(events.Received) { e.wake() },
+		})
+		go inf.Run(ctx)
+	}
 	// A run that changed may be one a trigger started: its key's next may
 	// start. Events wake the sweep; the ticker heals what they missed.
 	runs := events.NewInformer(e.s.core, e.s.coreToken, events.InformerOptions{
@@ -191,77 +222,98 @@ type scmEvent struct {
 	Data    json.RawMessage `json:"data"`
 }
 
-// catchUp evaluates the events after the cursor, page by page, keeping the
-// cursor after each page. Without a cursor, the first time, it starts after
-// the newest: changes from before triggers were on start nothing.
+func (e *evaluator) feeds() []*feed { return []*feed{e.scm, e.registry} }
+
+// catchUp reads every feed.
 func (e *evaluator) catchUp(ctx context.Context) {
+	for _, f := range e.feeds() {
+		e.catchUpFeed(ctx, f)
+	}
+}
+
+// catchUpFeed evaluates a feed's events after its cursor, page by page,
+// keeping the cursor after each page. Without a cursor, the first time, it
+// starts after the newest: changes from before triggers were on start
+// nothing.
+func (e *evaluator) catchUpFeed(ctx context.Context, f *feed) {
 	e.mu.Lock()
-	fresh := e.cursor == ""
+	fresh := f.cursor == ""
 	e.mu.Unlock()
 	for ctx.Err() == nil {
 		e.mu.Lock()
-		cur := e.cursor
+		cur := f.cursor
 		e.mu.Unlock()
 		wfs, complete := e.workflows.Load(ctx)
 		if !complete {
-			e.s.health.Set(condTriggers, false, "CatalogIncomplete", "Waiting for the catalog to read every source")
+			e.s.health.Set(f.cond, false, "CatalogIncomplete", "Waiting for the catalog to read every source")
 			return // the events wait in the log
 		}
-		items, next, code, err := e.readEvents(ctx, cur)
+		items, next, code, err := e.readEvents(ctx, f, cur)
 		switch {
+		case code == http.StatusNotFound && f.optional:
+			// Its plugin isn't installed: nothing to read.
+			e.s.health.Set(f.cond, true, "NotInstalled", "")
+			return
 		case code == http.StatusGone:
 			// Older than the log keeps: those changes cannot be read again.
-			slog.WarnContext(ctx, "repository changes were missed: the scm plugin no longer keeps them; push again or start the runs by hand")
+			slog.WarnContext(ctx, f.what+" were missed: the "+f.name+" plugin no longer keeps them; push again or start the runs by hand")
 			e.s.triggerMissed.Inc()
-			e.s.health.Set(condTriggers, false, "EventsMissed", "Repository changes were missed while the plugin was away")
-			e.setCursor("")
+			e.s.health.Set(f.cond, false, "EventsMissed", upperFirst(f.what)+" were missed while the plugin was away")
+			e.setCursor(f, "")
 			return // the next read begins after the newest
 		case err != nil:
-			slog.WarnContext(ctx, "cannot read the scm plugin's events", "err", err)
-			e.s.health.Set(condTriggers, false, "EventsUnavailable", "Couldn't read repository changes: "+err.Error())
+			slog.WarnContext(ctx, "cannot read the "+f.name+" plugin's events", "err", err)
+			e.s.health.Set(f.cond, false, "EventsUnavailable", "Couldn't read "+f.what+": "+err.Error())
 			return
 		}
-		e.s.health.Set(condTriggers, true, "Reading", "")
+		e.s.health.Set(f.cond, true, "Reading", "")
 		if !fresh {
 			for _, ev := range items {
 				e.evaluate(ctx, ev, wfs)
 			}
 		}
-		e.setCursor(next)
+		e.setCursor(f, next)
 		if len(items) == 0 || next == "" || next == cur {
 			return
 		}
 	}
 }
 
-func (e *evaluator) setCursor(c string) {
+func upperFirst(s string) string {
+	if s == "" {
+		return s
+	}
+	return strings.ToUpper(s[:1]) + s[1:]
+}
+
+func (e *evaluator) setCursor(f *feed, c string) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	e.cursor = c
-	if err := writeFileAtomic(filepath.Join(e.dir, cursorFile), []byte(c)); err != nil {
-		slog.Warn("cannot keep where the scm events were read to", "err", err)
+	f.cursor = c
+	if err := writeFileAtomic(filepath.Join(e.dir, f.file), []byte(c)); err != nil {
+		slog.Warn("cannot keep where the "+f.name+" events were read to", "err", err)
 	}
 }
 
-// readEvents reads a page of the scm log after cursor, as the plugin.
-func (e *evaluator) readEvents(ctx context.Context, cursor string) ([]scmEvent, string, int, error) {
+// readEvents reads a page of a feed's log after cursor, as the plugin.
+func (e *evaluator) readEvents(ctx context.Context, f *feed, cursor string) ([]scmEvent, string, int, error) {
 	q := url.Values{"limit": {strconv.Itoa(eventsPage)}}
 	if cursor != "" {
 		q.Set("cursor", cursor)
 	}
-	code, body, err := e.s.coreCall(ctx, http.MethodGet, "", scmEventsPath+"?"+q.Encode(), nil)
+	code, body, err := e.s.coreCall(ctx, http.MethodGet, "", f.path+"?"+q.Encode(), nil)
 	if err != nil {
 		return nil, "", 0, err
 	}
 	if code != http.StatusOK {
-		return nil, "", code, fmt.Errorf("scm.v1 answered %d", code)
+		return nil, "", code, fmt.Errorf("%s.v1 answered %d", f.name, code)
 	}
 	var out struct {
 		Items      []scmEvent `json:"items"`
 		NextCursor string     `json:"nextCursor"`
 	}
 	if err := json.Unmarshal(body, &out); err != nil {
-		return nil, "", code, fmt.Errorf("scm.v1 answered something that is not events: %v", err)
+		return nil, "", code, fmt.Errorf("%s.v1 answered something that is not events: %v", f.name, err)
 	}
 	return out.Items, out.NextCursor, code, nil
 }
@@ -321,8 +373,8 @@ func repositoryRef(s string) string {
 
 // evaluate asks every trigger about the event and starts what matches.
 func (e *evaluator) evaluate(ctx context.Context, ev scmEvent, wfs []triggerWorkflow) {
-	var c change
-	if err := json.Unmarshal(ev.Data, &c); err != nil || eventKind(ev.Type) == "" {
+	c, err := readChange(ev)
+	if err != nil || eventKind(ev.Type) == "" {
 		slog.WarnContext(ctx, "ignoring an scm event that cannot be read", "event", ev.ID, "type", ev.Type)
 		return
 	}
@@ -788,6 +840,18 @@ func triggerData(ev scmEvent, c *change, t catalogspec.Trigger, repo string, fil
 		d["number"] = pr.Number
 		d["pullRequest"] = map[string]any{"number": pr.Number, "action": pr.Action, "source": pr.Source, "draft": pr.Draft, "title": pr.Title, "href": pr.Href}
 	}
+	if im := c.Image; im != nil {
+		d["image"], d["tag"], d["registry"] = c.URL, im.Tag, im.Registry
+		delete(d, "sha")
+		delete(d, "fullRef")
+		delete(d, "filesComplete")
+		if im.Digest != "" {
+			d["digest"] = im.Digest
+		}
+		if im.MediaType != "" {
+			d["mediaType"] = im.MediaType
+		}
+	}
 	return d
 }
 
@@ -864,9 +928,11 @@ func writeFileAtomic(path string, b []byte) error {
 // one, repository triggers start nothing, and the plugin's condition says so.
 func (s *server) startTriggers(ctx context.Context, dataDir string) error {
 	s.health.SetSeverity(condTriggers, health.SeverityWarning)
+	s.health.SetSeverity(condImages, health.SeverityWarning)
 	if dataDir == "" {
 		slog.Warn("no data directory (KIGUMI_DATA_DIR): Workflows' repository triggers start nothing")
 		s.health.Set(condTriggers, false, "NoDataDirectory", "Repository triggers are off: the plugin has no data directory")
+		s.health.Set(condImages, false, "NoDataDirectory", "Image triggers are off: the plugin has no data directory")
 		return nil
 	}
 	if err := os.MkdirAll(dataDir, 0o700); err != nil {

@@ -337,7 +337,7 @@ The answer is `{items, nextCursor?}`; pass `cursor` for the next page.
 | `WorkflowNotReady` | failed | The engine has no such workflow, or can't show it to the account |
 <!-- /reasons -->
 
-The last failed decision of each trigger is the Workflow's `TriggersReady` condition on its catalog page, a warning, until the trigger next starts a run. The plugin's own `RepositoryEvents` condition says whether it reads the scm plugin's events.
+The last failed decision of each trigger is the Workflow's `TriggersReady` condition on its catalog page, a warning, until the trigger next starts a run. The plugin's own `RepositoryEvents` condition says whether it reads the scm plugin's events, and `ImageEvents` the registry plugin's (`NotInstalled` without one).
 
 ### Conditions, labels and limits
 
@@ -378,6 +378,30 @@ A `workflowRun` trigger starts a run when a run of another Workflow ends, to bui
 ```
 
 Engines tell of runs' changes; the plugin reads the followed run as the trigger's account, which needs `workflow.run.read` on the followed Workflow, and decides once it ended. Runs that ended while the plugin was away are caught up on from the followed Workflow's newest runs. `{trigger.run}`, `{trigger.workflow}` and `{trigger.status}` fill `with`.
+
+### Image triggers
+
+A trigger can start runs when an image is pushed to a registry. The [registry plugin](../registry/README.md) hears of it and publishes it; the image is a `Repository` of `type: oci`:
+
+```yaml
+triggers:
+  - name: deploy-on-release
+    serviceAccount: ci-deployer
+    repository:
+      ref: payments-api-image          # spec.url: oci://harbor.example.com/payments/api
+      image:
+        tags: {include: ["v*"], exclude: ["*-rc*"]}
+    concurrency: {policy: queue}       # one deploy of each tag at a time
+    with:
+      IMAGE: "{trigger.image}@{trigger.digest}"
+      VERSION: "{trigger.tag}"
+```
+
+A run gets `{trigger.image}` (the `oci://` URL), `{trigger.tag}`, `{trigger.digest}` and `{trigger.registry}`. Deploy by the digest: a tag pushed again can point somewhere else. Docker Hub and Quay send no digest, so resolve the tag in the run first.
+
+An image trigger needs `repository.ref`, starts one run, and isn't with `push`, `pullRequest`, `tag` or `target: matchedEntities`. `when`, `approval`, `debounce`, `rateLimit`, `concurrency` and pausing work as for any trigger; its concurrency key is the tag. A tag its `tags` leave out is `Tag`.
+
+The plugin reads the registry plugin's event log as itself, so it also needs `registry.event.read` (see [Argo Events and other forwarders](#argo-events-and-other-forwarders)).
 
 ### Pausing a trigger
 
@@ -429,12 +453,14 @@ Each decision is recorded in the audit trail first (`workflows.fork_pull_request
 
 kigumi takes git changes in, and decides which Workflows run. It doesn't replace an event bus: the scm plugin receives a git host's webhooks directly, or from Argo Events, Tekton Triggers or any forwarder. Define each trigger in one place. With a forwarder, let it only pass the git host's webhooks on to the scm plugin, with no filters of its own and nothing it starts: the branches, paths and runs belong in the Workflow's `spec.triggers`.
 
-The plugin reads the scm plugin's event log as itself, so it needs `scm.event.read`:
+The same holds for registries: let Argo Events only pass a registry's events on to the registry plugin.
+
+The plugin reads the scm and registry plugins' event logs as itself, so it needs `scm.event.read` and, for image triggers, `registry.event.read`:
 
 ```yaml
 - effect: allow
   subjects: [plugin:default/workflows]
-  permissions: [scm.event.read]
+  permissions: [scm.event.read, registry.event.read]
 ```
 
 ## Categories
