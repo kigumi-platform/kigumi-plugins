@@ -52,9 +52,11 @@ type decision struct {
 	Workflow    string    `json:"workflow"`
 	Trigger     string    `json:"trigger"`
 	Event       string    `json:"event"`
-	Type        string    `json:"type"` // push, pullRequest or tag
+	Type        string    `json:"type"` // push, pullRequest, tag, image or workflowRun
 	Ref         string    `json:"ref"`
 	SHA         string    `json:"sha,omitempty"`
+	Image       string    `json:"image,omitempty"`  // an image push's oci:// URL
+	Digest      string    `json:"digest,omitempty"` // and its digest, where the registry sent one
 	PullRequest int       `json:"pullRequest,omitempty"`
 	Actor       string    `json:"actor,omitempty"`
 	Entity      string    `json:"entity,omitempty"`

@@ -1,0 +1,55 @@
+# Repository and image triggers (scm, registry, workflows). scm and registry
+# read the Repositories a webhook names as themselves, to know which it is
+# (policies/plugins.yaml has the rest of what plugins read). The workflows
+# plugin reads scm's and registry's event logs as itself; the runs it starts
+# are its triggers' service accounts', release-bot here
+# (git-catalog/workflows.yaml), which dev owns and which may act only
+# through its group's grants and these. Developers see the pull requests
+# and branches of the repositories they can read (the Pull requests and
+# Branches tabs); admins have everything from the starter set.
+apiVersion: rbac.kigumi/v1
+kind: Policy
+metadata: {name: workflows-read-changes}
+spec:
+  rules:
+    - effect: allow
+      plugins: [workflows]
+      permissions: [scm.event.read, registry.event.read]
+---
+apiVersion: rbac.kigumi/v1
+kind: RoleBinding
+metadata: {name: scm-registry-read-repositories}
+spec:
+  role: plugin-reader
+  plugins: [scm, registry]
+  resources: {types: [catalog-entity], kinds: [repository]}
+---
+apiVersion: rbac.kigumi/v1
+kind: Policy
+metadata: {name: dev-read-pull-requests}
+spec:
+  rules:
+    - effect: allow
+      subjects: [group:default/dev]
+      permissions: [scm.pullrequest.read]
+      resources: {types: [catalog-entity], kinds: [repository]}
+---
+# release-bot opens plugins and reads the catalog, to read the Repositories
+# its triggers watch and the entities its runs are for, and reports a
+# check on the monorepo's commits (reportStatus).
+apiVersion: rbac.kigumi/v1
+kind: RoleBinding
+metadata: {name: release-bot-views}
+spec:
+  role: viewer
+  subjects: [serviceaccount:default/release-bot]
+---
+apiVersion: rbac.kigumi/v1
+kind: Policy
+metadata: {name: release-bot-statuses}
+spec:
+  rules:
+    - effect: allow
+      subjects: [serviceaccount:default/release-bot]
+      permissions: [scm.status.create]
+      resources: {types: [catalog-entity], refs: ["repository:default/acme-platform"]}

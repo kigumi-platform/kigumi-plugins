@@ -82,7 +82,7 @@ func (h *host) readClient(dir, repoPath string) (*scm.Client, string, error) {
 	if err != nil {
 		return nil, "", err
 	}
-	c.Client = &http.Client{Timeout: apiTimeout, Transport: logs.Transport(nil)}
+	c.Client = &http.Client{Timeout: apiTimeout, Transport: logs.Transport(h.transport)}
 	return c, repo, nil
 }
 

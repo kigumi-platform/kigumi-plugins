@@ -69,6 +69,8 @@ type approval struct {
 	Source      string      `json:"source,omitempty"`
 	Ref         string      `json:"ref"`
 	SHA         string      `json:"sha"`
+	Image       string      `json:"image,omitempty"`
+	Digest      string      `json:"digest,omitempty"`
 	Actor       string      `json:"actor,omitempty"`
 }
 
@@ -85,9 +87,11 @@ func (s *server) auditTypes() []map[string]any {
 	}}
 	general := map[string]any{"type": "object", "additionalProperties": false, "properties": map[string]any{
 		"trigger":  str("The Workflow's trigger."),
-		"change":   str("What the runs are for: push, pullRequest, tag or workflowRun."),
+		"change":   str("What the runs are for: push, pullRequest, tag, image or workflowRun."),
 		"ref":      str("The branch or tag."),
 		"sha":      str("The commit approved or refused."),
+		"image":    str("For an image push, the image's oci:// URL."),
+		"digest":   str("And the digest approved or refused, where the registry sent one."),
 		"run":      str("For workflowRun, the run it follows."),
 		"entities": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "The entities the runs are for."},
 		"event":    str("The event's id."),
@@ -181,6 +185,9 @@ func changeApproval(kind string, ev scmEvent, c *change, entities []string) appr
 	if pr := c.PullRequest; pr != nil {
 		a.PullRequest, a.Title, a.Href, a.Source = pr.Number, pr.Title, pr.Href, pr.Source
 	}
+	if c.Image != nil {
+		a.Image, a.Digest = c.URL, c.Image.Digest
+	}
 	return a
 }
 
@@ -195,7 +202,7 @@ func (e *evaluator) recordApproval(a approval, reason, msg string) {
 // decision is a decision about the approval's change.
 func (a approval) decision() decision {
 	d := decision{Time: time.Now().UTC(), Workflow: a.Workflow, Trigger: a.Trigger, Event: a.Event.ID, Type: cmp.Or(a.Type, eventKind(a.Event.Type)),
-		Ref: a.Ref, SHA: a.SHA, PullRequest: a.PullRequest, Actor: a.Actor}
+		Ref: a.Ref, SHA: a.SHA, Image: a.Image, Digest: a.Digest, PullRequest: a.PullRequest, Actor: a.Actor}
 	if a.Chain != nil {
 		d.Event = a.Chain.Run
 	}
@@ -283,8 +290,13 @@ func (e *evaluator) approve(ctx context.Context, a approval, by string) {
 		e.chain(ctx, w, t, *a.Chain, d, true)
 		return
 	}
-	var c change
-	json.Unmarshal(a.Event.Data, &c)
+	c, err := readChange(a.Event)
+	if err != nil {
+		d.Reason, d.Message = reasonStartFailed, "The approved change can't be read: "+err.Error()
+		e.s.triggerDecisions.WithLabelValues(d.Reason).Inc()
+		e.recordRef(a.Workflow, a.Trigger, d)
+		return
+	}
 	repos := make([]string, len(c.Repositories))
 	for k, r := range c.Repositories {
 		repos[k] = strings.ToLower(r)
@@ -323,7 +335,7 @@ func (s *server) handleApprovals(w http.ResponseWriter, r *http.Request, identit
 		// The change itself stays in: its files are the git host's to show.
 		it := map[string]any{"id": a.ID, "kind": a.kind(), "type": a.decision().Type, "workflow": a.Workflow, "trigger": a.Trigger,
 			"created": a.Created, "expires": a.Expires, "canApprove": may}
-		for k, v := range map[string]string{"title": a.Title, "href": a.Href, "source": a.Source, "actor": a.Actor, "ref": a.Ref, "sha": a.SHA} {
+		for k, v := range map[string]string{"title": a.Title, "href": a.Href, "source": a.Source, "actor": a.Actor, "ref": a.Ref, "sha": a.SHA, "image": a.Image, "digest": a.Digest} {
 			if v != "" {
 				it[k] = v
 			}
@@ -409,7 +421,15 @@ func (s *server) handleDecideApproval(w http.ResponseWriter, r *http.Request, id
 		typ, verb = s.typeApprove(), "Approved"
 	}
 	d := a.decision()
-	data := map[string]any{"trigger": a.Trigger, "change": d.Type, "ref": a.Ref, "sha": a.SHA, "event": d.Event, "entities": a.Entities}
+	data := map[string]any{"trigger": a.Trigger, "change": d.Type, "ref": a.Ref, "event": d.Event}
+	for k, v := range map[string]string{"sha": a.SHA, "image": a.Image, "digest": a.Digest} {
+		if v != "" {
+			data[k] = v
+		}
+	}
+	if len(a.Entities) > 0 {
+		data["entities"] = a.Entities
+	}
 	if a.Chain != nil {
 		data["run"] = a.Chain.Run
 	}

@@ -70,6 +70,24 @@ You don't need it for the demo. kigumi shows runs and logs itself.
 - **Back up receipts** asks kigumi's run gate before each scheduled run ([`dagu/receipts-backup.yaml`](dagu/receipts-backup.yaml)), as the `workflow-gate` service account ([`policies/workflow-gate.yaml`](policies/workflow-gate.yaml)). The token is in `data/gate-token`: the smoke test makes one, or, as bob, make one under **API tokens**, **Service account tokens**, for `workflow-gate`, and save it there; without it the backups go on (`--on-error allow`). Its catalog page's **Admitted** condition says what the gate last answered. A policy denying `workflow.run.start` would skip them; the year-end `change-freeze` does not, as a backup names no production entity or `environment` label.
 - **Report receipts** is suspended in [`git-catalog/workflows.yaml`](git-catalog/workflows.yaml) (`spec.suspend`): its page says why, the gate skips the runs Dagu's schedule starts, and you may still start it. Start one in Dagu's own UI instead, and the gate skips it too (the gate account may start only what its schedule starts); the run shows as skipped.
 
+**Repositories and triggers**
+
+forge (`tools/forge`) stands in for a git host and an image registry: the acme/platform monorepo, as GitHub Enterprise answers at `https://127.0.0.1:8097/api/v3`, and receipts' image at `oci://127.0.0.1:8097/acme/receipts`. It sends scm and registry their signed webhooks. Change things with its own endpoints:
+
+```sh
+F="curl -sS --cacert data/forge/cert.pem https://127.0.0.1:8097/-"
+$F/push -d '{"branch": "main", "files": ["services/receipts/main.go"], "message": "Faster lookups"}'
+$F/pull -d '{"source": "receipts-export", "title": "Export receipts as CSV", "files": ["services/receipts/export.go"], "author": "carol"}'
+$F/image -d '{"repository": "acme/receipts", "tag": "v1.6.0"}'
+$F/statuses   # the checks kigumi reported on commits
+```
+
+- A push to main that changes `services/receipts/` runs **Build a service** for receipts only; a change to a Markdown file builds nothing (`build-on-main` in [`git-catalog/workflows.yaml`](git-catalog/workflows.yaml)).
+- A pull request runs its check (`check-pull-requests`): the commit gets `kigumi/build` pending, then success or failure.
+- An image tagged `v1.6.0` deploys receipts to development (`deploy-release`); `v1.7.0-rc.1` waits for an admin (`deploy-candidate`, approval required): as alice, approve it on **Deploy receipts to development**, **Triggers**. Bob sees it, but can't approve. `latest` deploys nothing.
+- The runs are `release-bot`'s, a service account dev owns that the workflows plugin may act as ([`policies/triggers.yaml`](policies/triggers.yaml)). Each Workflow's **Triggers** tab shows what each change started, and why the others started nothing.
+- Open `acme-platform` in the catalog: its **Pull requests** and **Branches** tabs list forge's. On `receipts`, **Pull requests** shows only those that change its folder. As bob, `platform-gitops` (owned by admins) isn't there.
+
 **Docs** (`/docs`)
 
 - kigumi's own docs are featured first: these repositories' READMEs and `docs/` folders, read as they are.
@@ -135,6 +153,7 @@ You don't need it for the demo. kigumi shows runs and logs itself.
 | tracesink (stand-in OpenTelemetry collector for core's spans, logs and metrics) | OTLP/HTTP on 127.0.0.1:4318; a trace's spans at http://127.0.0.1:4318/spans?trace=<trace id>, which every log line names as `trace_id`. Forwards to `make monitoring`'s collector on 127.0.0.1:4320 while that runs |
 | ciissuer (stand-in CI platform's OpenID Connect issuer, as GitHub Actions') | http://127.0.0.1:8093; signs a job's ID token at `/token`, as below |
 | auditstore (stand-in log service, syslog server and S3 bucket for the audit sinks) | JSON lines on http://127.0.0.1:8094/audit, syslog on TCP 127.0.0.1:8095, S3 on http://127.0.0.1:8096; writes to `data/auditstore` |
+| forge (stand-in git host and image registry for scm and registry) | https://127.0.0.1:8097, its certificate in `data/forge/cert.pem`; GitHub's API at `/api/v3` |
 
 Dex, Dagu, githttp and mailsink start and stop with the demo.
 

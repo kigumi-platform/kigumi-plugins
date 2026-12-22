@@ -113,6 +113,27 @@ The same push heard both ways, straight and forwarded, is one push.
 
 Refused webhooks are recorded in the audit log as `registry.webhook.refuse`, one event a minute for each address and reason.
 
+## Permissions
+
+| Permission | Who needs it |
+|---|---|
+| `registry.event.create` | A forwarder's service account, to pass a registry's events on |
+| `registry.event.read` | Whoever reads the event log, such as the workflows plugin |
+
+The plugin reads the Repository an image push names from the catalog as itself. On a closed catalog, grant it `catalog.entity.read` on Repositories; with [permission-rbac](../permission-rbac/README.md):
+
+```yaml
+apiVersion: rbac.kigumi/v1
+kind: RoleBinding
+metadata: {name: registry-reads-repositories}
+spec:
+  role: plugin-reader          # a Role with catalog.entity.read
+  plugins: [registry]
+  resources: {types: [catalog-entity], kinds: [repository]}
+```
+
+Without it, every push is dropped as `no_repository`.
+
 ## Configuration
 
 | Key | Default | Description |

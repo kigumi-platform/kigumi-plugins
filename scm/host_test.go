@@ -1,16 +1,21 @@
 package main
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/sha1"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/pem"
 	"errors"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/drone/go-scm/scm"
 )
 
 func sign(key string, body []byte) string {
@@ -138,5 +143,41 @@ func TestHostConfig(t *testing.T) {
 	h, _ = newHost(hostConfig{ID: "x", Type: typeGitHub})
 	if h.verifyForwarded() {
 		t.Error("nothing to check with")
+	}
+}
+
+// A self-hosted host on a private CA is reached only with its caFile.
+func TestHostCAFile(t *testing.T) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Write([]byte(`[{"name": "main", "commit": {"sha": "86378926c25f4b8310d3cc37f215eb6f25712850"}}]`))
+	}))
+	defer srv.Close()
+	dir := t.TempDir()
+	ca := filepath.Join(dir, "ca.pem")
+	os.WriteFile(ca, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw}), 0o600)
+	os.WriteFile(filepath.Join(dir, "api"), []byte("token\n"), 0o600)
+	branches := func(c hostConfig) error {
+		h, err := newHost(c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		client, repo, err := h.apiClient(dir, "api", "acme/platform")
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _, err = client.Git.ListBranches(context.Background(), repo, scm.ListOptions{Page: 1, Size: 10})
+		return err
+	}
+	c := hostConfig{ID: "ghe", Type: typeGitHub, BaseURL: srv.URL}
+	if err := branches(c); err == nil {
+		t.Error("an untrusted certificate was taken")
+	}
+	c.CAFile = ca
+	if err := branches(c); err != nil {
+		t.Errorf("with caFile: %v", err)
+	}
+	if _, err := newHost(hostConfig{ID: "ghe", Type: typeGitHub, BaseURL: srv.URL, CAFile: filepath.Join(dir, "api")}); err == nil {
+		t.Error("a caFile with no certificate was taken")
 	}
 }

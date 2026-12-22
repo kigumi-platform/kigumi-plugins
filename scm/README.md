@@ -107,6 +107,29 @@ The same change heard both ways, straight and forwarded, is one change.
 
 Refused webhooks are recorded in the audit log as `scm.webhook.refuse`, one event a minute for each address and reason.
 
+## Permissions
+
+| Permission | On | Who needs it |
+|---|---|---|
+| `scm.event.create` | | A forwarder's service account, to pass a host's webhooks on |
+| `scm.event.read` | | Whoever reads the event log, such as the workflows plugin |
+| `scm.pullrequest.read` | a Repository | People, to see its Pull requests and Branches tabs and a component's Pull requests tab |
+| `scm.status.create` | a Repository | A trigger's service account, for `reportStatus` |
+
+The plugin reads the Repository a webhook names from the catalog as itself. On a closed catalog, grant it `catalog.entity.read` on Repositories; with [permission-rbac](../permission-rbac/README.md):
+
+```yaml
+apiVersion: rbac.kigumi/v1
+kind: RoleBinding
+metadata: {name: scm-reads-repositories}
+spec:
+  role: plugin-reader          # a Role with catalog.entity.read
+  plugins: [scm]
+  resources: {types: [catalog-entity], kinds: [repository]}
+```
+
+Without it, every webhook is dropped as `no_repository`.
+
 ## Configuration
 
 | Key | Default | Description |
@@ -126,6 +149,7 @@ Refused webhooks are recorded in the audit log as `scm.webhook.refuse`, one even
 | `hosts[].webhookSecret` | none | The file in `secretsDir` with the secret its webhooks are signed with; GitLab's and Azure DevOps' token. A second line holds the old one while rotating. Without it, the host's changes are taken only from a forwarder. |
 | `hosts[].apiToken` | none | The file in `secretsDir` with a read-only API token. Used for the files a change touched, to check forwarded changes, and for pull requests and branches. Scopes: GitHub contents and pull requests read, GitLab `read_api`, Bitbucket repository read, Azure DevOps Code read. Without it, public repositories are read anonymously. |
 | `hosts[].statusToken` | none | The file in `secretsDir` with a token that can write commit statuses, for Workflows' `reportStatus`. Kept apart from `apiToken`, so that one stays read-only. |
+| `hosts[].caFile` | the system's | A PEM file of the certificate authorities to trust for its API as well as the system's, such as the private CA of a self-hosted GitHub Enterprise, GitLab or Gitea. Not a secret: a path, not a file in `secretsDir`. |
 | `hosts[].allowedAddresses` | any | Addresses or CIDR ranges its webhooks can come from. Required for Azure DevOps. |
 | `hosts[].verifyForwarded` | `true` | Check changes a forwarder passes on with the host before taking them. Needs `apiToken`. |
 

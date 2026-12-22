@@ -23,14 +23,15 @@ spec:
   resources: {types: [catalog-entity]}
 ---
 # The Workflows page lists Workflows; what a run touches, its fields and
-# target, it reads as the person, and permission-rbac reads in full.
+# target, it reads as the person, and permission-rbac reads in full. Its
+# triggers' owners, service accounts and Repositories it reads itself.
 apiVersion: rbac.kigumi/v1
 kind: RoleBinding
 metadata: {name: workflows-reads-workflows}
 spec:
   role: plugin-reader
   plugins: [workflows]
-  resources: {types: [catalog-entity], kinds: [workflow]}
+  resources: {types: [catalog-entity], kinds: [workflow, group, user, serviceaccount, repository]}
 ---
 apiVersion: rbac.kigumi/v1
 kind: RoleBinding

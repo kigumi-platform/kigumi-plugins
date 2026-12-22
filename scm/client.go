@@ -78,7 +78,7 @@ func (h *host) apiClient(dir, name, path string) (*scm.Client, string, error) {
 	if err != nil {
 		return nil, "", err
 	}
-	c.Client = &http.Client{Timeout: apiTimeout, Transport: &credential{host: h, dir: dir, name: name, base: logs.Transport(nil)}}
+	c.Client = &http.Client{Timeout: apiTimeout, Transport: &credential{host: h, dir: dir, name: name, base: logs.Transport(h.transport)}}
 	return c, repo, nil
 }
 

@@ -838,6 +838,7 @@ func (s *server) manifest() map[string]any {
 							"webhookSecret": str("The file in secretsDir with the secret its webhooks are signed with (its token for GitLab and Azure DevOps); a second line holds the one before while it is rotated. Without it, the host's webhooks are taken only from a forwarder"),
 							"apiToken":      str("The file in secretsDir with a read-only token of the host's API, for the files a change touched and to check forwarded changes: GitHub contents and pull requests read, GitLab read_api, Bitbucket repository read, Azure DevOps Code read"),
 							"statusToken":   str("The file in secretsDir with a token that may write commit statuses, for Workflows' reportStatus; apart from apiToken so the read-only one stays read-only"),
+							"caFile":        map[string]any{"type": "string", "description": "A PEM file of the certificate authorities to trust for its API as well as the system's, such as a private CA of a self-hosted GitHub Enterprise or GitLab"},
 							"allowedAddresses": map[string]any{"type": "array", "maxItems": 100, "items": map[string]any{"type": "string"},
 								"description": "Addresses or CIDR ranges its webhooks may come from; required for Azure DevOps, which cannot sign them"},
 							"verifyForwarded": map[string]any{"type": "boolean", "default": true,

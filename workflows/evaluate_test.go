@@ -17,6 +17,8 @@ import (
 	"time"
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/audit"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/workflowruns"
 	catalogspec "kigumi.sadman.xyz/kigumi/spec/catalog"
 )
 
@@ -110,6 +112,7 @@ type trigWorld struct {
 	events   []string // the scm log, JSON
 	images   []string // the registry log, JSON; nil while no registry plugin is installed
 	gone     bool     // the cursor is older than the log keeps
+	listened []string // the types of each event list asked for
 	workflow string   // the Workflow, JSON
 	// accounts: sub → owner; notAssumable are refused (403).
 	accounts     map[string]string
@@ -122,6 +125,7 @@ type trigWorld struct {
 	starts       []map[string]any
 	startedAs    []string
 	runStatus    map[string]string // by run id; running when not set
+	runList      []map[string]any  // the engine's newest runs, newest first
 	cancelCode   int               // the engine's answer to cancel; 0 is done
 	cancelled    []string
 	statuses     []string // commit statuses reported
@@ -159,6 +163,20 @@ func (tw *trigWorld) serve(w http.ResponseWriter, r *http.Request) {
 	defer tw.mu.Unlock()
 	id := r.Header.Get("X-Kigumi-Identity")
 	switch {
+	case r.URL.Path == "/_kigumi/events" && r.Method == http.MethodGet:
+		// As core does: a plugin hears only the types its manifest
+		// subscribes to.
+		subscribed, _ := tw.s.manifest()["events"].(map[string]any)["subscribes"].([]string)
+		for _, typ := range strings.Split(r.URL.Query().Get("types"), ",") {
+			if typ != "" && !slices.Contains(subscribed, typ) {
+				tw.t.Errorf("listens to %s, which the manifest does not subscribe to", typ)
+				w.WriteHeader(http.StatusForbidden)
+				return
+			}
+		}
+		tw.listened = append(tw.listened, r.URL.Query().Get("types"))
+		w.Header().Set("X-Kigumi-Events-Version", "1")
+		w.Write([]byte(`{"items": []}`))
 	case r.URL.Path == scmEventsPath:
 		if id != "" {
 			tw.t.Errorf("scm events read as %q", id)
@@ -223,7 +241,10 @@ func (tw *trigWorld) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		tw.starts = append(tw.starts, b)
 		tw.startedAs = append(tw.startedAs, id)
-		fmt.Fprintf(w, `{"id": "dag~%s"}`, b["id"])
+		// As workflow-dagu answers: the id asked for, and the run's own.
+		fmt.Fprintf(w, `{"id": %q, "runId": "dag~%s"}`, b["id"], b["id"])
+	case r.URL.Path == "/_kigumi/cap/workflow.v1@workflow-dagu/runs" && r.Method == http.MethodGet:
+		json.NewEncoder(w).Encode(map[string]any{"items": tw.runList})
 	case strings.HasPrefix(r.URL.Path, "/_kigumi/cap/workflow.v1@workflow-dagu/runs/") && strings.HasSuffix(r.URL.Path, "/actions"):
 		run := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/_kigumi/cap/workflow.v1@workflow-dagu/runs/"), "/actions")
 		if tw.cancelCode != 0 {
@@ -235,6 +256,10 @@ func (tw *trigWorld) serve(w http.ResponseWriter, r *http.Request) {
 		w.Write([]byte(`{}`))
 	case strings.HasPrefix(r.URL.Path, "/_kigumi/cap/workflow.v1@workflow-dagu/runs/"):
 		run := strings.TrimPrefix(r.URL.Path, "/_kigumi/cap/workflow.v1@workflow-dagu/runs/")
+		if strings.HasPrefix(run, "trg-") {
+			w.WriteHeader(http.StatusNotFound) // the id asked for, not the run's
+			return
+		}
 		fmt.Fprintf(w, `{"id": %q, "status": %q}`, run, cmp.Or(tw.runStatus[run], "running"))
 	case r.URL.Path == "/_kigumi/cap/scm.v1/repositories/default/acme/statuses":
 		var b map[string]any
@@ -261,6 +286,13 @@ func (tw *trigWorld) serve(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		for _, e := range b.Events {
+			if why := tw.auditInvalid(e); why != "" {
+				// As core does: an event that isn't its declared type's is
+				// refused, and the plugin's action with it.
+				tw.t.Errorf("audit event %v: %s", e["type"], why)
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
 			tw.audited = append(tw.audited, fmt.Sprint(e["type"]))
 		}
 		w.Write([]byte(`{}`))
@@ -409,6 +441,13 @@ func TestTriggerAccount(t *testing.T) {
 		"denied":                {func(tw *trigWorld) { tw.startCodes = []int{http.StatusForbidden} }, reasonDenied, 0},
 		"engine back":           {func(tw *trigWorld) { tw.startCodes = []int{http.StatusServiceUnavailable, http.StatusBadGateway} }, reasonStarted, 1},
 		"engine away":           {func(tw *trigWorld) { tw.startCodes = []int{503, 503, 503} }, reasonStartFailed, 0},
+		"owner hidden": {func(tw *trigWorld) {
+			tw.workflow = strings.Replace(tw.workflow, `"type": "ownedBy"`, `"type": "hidden"`, 1)
+		}, reasonAccount, 0},
+		// A closed catalog hides a ref to an entity the plugin can't read.
+		"account hidden": {func(tw *trigWorld) {
+			tw.workflow = strings.Replace(tw.workflow, `"serviceAccount": "ci", `, "", 1)
+		}, reasonAccount, 0},
 		"suspended": {func(tw *trigWorld) {
 			tw.workflow = strings.Replace(tw.workflow, `"engine":`, `"suspend": {"enabled": true}, "engine":`, 1)
 		}, reasonSuspended, 0},
@@ -932,5 +971,190 @@ func TestTriggerImage(t *testing.T) {
 	}
 	if c, _ := tw.s.health.Get(condImages); c.Status != "True" || c.Reason != "Reading" {
 		t.Errorf("reading: %+v", c)
+	}
+}
+
+// Everything the evaluator listens to, the catalog's changes, scm's and
+// registry's events and runs', is in the manifest's subscribes: core
+// refuses the rest, and the plugin would hear of changes only at its
+// polls.
+func TestListensSubscribed(t *testing.T) {
+	tw := newTrigWorld(t, `[]`)
+	tw.images = []string{}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { tw.ev.run(ctx); close(done) }()
+	defer func() { cancel(); <-done }() // before the data directory goes
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		tw.mu.Lock()
+		got := strings.Join(tw.listened, ",")
+		tw.mu.Unlock()
+		if strings.Contains(got, catalog.EntityChanged) && strings.Contains(got, "registry.push.v1") && strings.Contains(got, workflowruns.RunChanged) {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("listened to %s", got)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// A trigger whose service account or Repository the catalog hides from the
+// plugin says so on its Workflow's status, before any change comes.
+func TestTriggerRefsHidden(t *testing.T) {
+	tw := newTrigWorld(t, `{"name": "no-account", "repository": {"ref": "acme", "push": {}}},
+		{"name": "no-repo", "serviceAccount": "ci", "repository": {"push": {}}}`)
+	tw.ev.workflows.Load(context.Background())
+	tw.ev.mu.Lock()
+	probs := tw.ev.problems["workflow:default/build"]
+	tw.ev.mu.Unlock()
+	if !strings.Contains(probs["no-account"], "can't read its service account") || !strings.Contains(probs["no-repo"], "can't read its Repository") {
+		t.Errorf("problems %v", probs)
+	}
+}
+
+// The activity and approval APIs document every kind of change a decision
+// is about: each scm and registry event's, and a followed run's.
+func TestDecisionTypesDocumented(t *testing.T) {
+	kinds := []string{eventWorkflowRun}
+	for _, typ := range append(slices.Clone(scmEvents), registryEvents...) {
+		if k := eventKind(typ); k == "" {
+			t.Errorf("%s has no kind", typ)
+		} else {
+			kinds = append(kinds, k)
+		}
+	}
+	doc, _ := os.ReadFile("openapi.yml")
+	enums := 0
+	for _, line := range strings.Split(string(doc), "\n") {
+		if !strings.Contains(line, "type: { type: string, enum: [push") {
+			continue
+		}
+		enums++
+		list := line[strings.Index(line, "enum: [")+7:]
+		list = list[:strings.Index(list, "]")]
+		got := strings.Split(strings.ReplaceAll(list, " ", ""), ",")
+		slices.Sort(got)
+		want := slices.Clone(kinds)
+		slices.Sort(want)
+		if !slices.Equal(got, want) {
+			t.Errorf("openapi.yml lists %v, the plugin makes %v", got, want)
+		}
+	}
+	if enums != 2 {
+		t.Errorf("%d type enums in openapi.yml, want TriggerApproval's and TriggerDecision's", enums)
+	}
+}
+
+// What the plugin asks scm.v1 for a trigger's service account, a commit
+// status, its manifest delegates: else core withholds it.
+func TestDelegatesStatus(t *testing.T) {
+	d, _ := newWorld(t).s.manifest()["delegation"].(map[string][]string)
+	if !slices.Contains(d["scm.v1"], "scm.status.create") {
+		t.Errorf("delegation %v", d)
+	}
+}
+
+// auditInvalid is why the event's data isn't what the manifest declares
+// for its type, "" when it is: each field declared, of its type, never
+// null.
+func (tw *trigWorld) auditInvalid(e map[string]any) string {
+	types, _ := tw.s.manifest()["audit"].(map[string]any)["types"].([]map[string]any)
+	for _, t := range types {
+		if t["type"] != e["type"] {
+			continue
+		}
+		props, _ := t["schema"].(map[string]any)["properties"].(map[string]any)
+		data, _ := e["data"].(map[string]any)
+		for k, v := range data {
+			p, ok := props[k].(map[string]any)
+			if !ok {
+				return k + " is not declared"
+			}
+			want := map[string]string{"string": "string", "integer": "float64", "boolean": "bool", "array": "[]interface {}"}[fmt.Sprint(p["type"])]
+			if got := fmt.Sprintf("%T", v); got != want {
+				return fmt.Sprintf("%s is %s, want %s", k, got, p["type"])
+			}
+		}
+		return ""
+	}
+	return "an undeclared type"
+}
+
+// An image push a trigger waits on is approved as it came: its run starts
+// with the image, tag and digest, which the list and the audit event give
+// the approver.
+func TestTriggerImageApproval(t *testing.T) {
+	tw := newTrigWorld(t, `{"name": "deploy", "serviceAccount": "ci", "repository": {"ref": "acme", "image": {"tags": {"include": ["v*"]}}},
+		"approval": {"required": true}, "with": {"TAG": "{trigger.tag}"}}`)
+	ctx := context.Background()
+	tw.images = []string{}
+	tw.ev.catchUp(ctx)
+	const digest = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	tw.pushImage("v1.3.0-rc.1", digest)
+	tw.ev.catchUp(ctx)
+	tw.ev.workflows.Load(ctx)
+	base := apiPath + "/default/build/triggers/approvals"
+	var list struct{ Items []map[string]any }
+	json.Unmarshal(tw.call("GET", base, "").Body.Bytes(), &list)
+	if len(list.Items) != 1 || list.Items[0]["type"] != "image" || list.Items[0]["digest"] != digest || list.Items[0]["ref"] != "v1.3.0-rc.1" {
+		t.Fatalf("list %v", list.Items)
+	}
+	tw.mayApprove = true
+	if rec := tw.call("POST", base+"/"+list.Items[0]["id"].(string), `{"approve": true}`); rec.Code != 200 {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+	waitFor(t, &tw.mu, func() bool { return len(tw.starts) == 1 })
+	tw.mu.Lock()
+	values, _ := tw.starts[0]["values"].(map[string]any)
+	tw.mu.Unlock()
+	if values["TAG"] != "v1.3.0-rc.1" {
+		t.Errorf("values %v", values)
+	}
+	if ds := tw.decisions(); len(ds) != 2 || ds[1].Reason != reasonStarted || ds[1].Digest != digest {
+		t.Errorf("decisions %+v", ds)
+	}
+}
+
+// A run's trigger is one of workflowruns.Triggers, which the API lists.
+func TestRunTriggersDocumented(t *testing.T) {
+	doc, _ := os.ReadFile("openapi.yml")
+	want := make([]string, len(workflowruns.Triggers))
+	for i, tr := range workflowruns.Triggers {
+		want[i] = string(tr)
+	}
+	line := "trigger: { type: string, enum: [" + strings.Join(want, ", ") + "] }"
+	if !strings.Contains(string(doc), line) {
+		t.Errorf("openapi.yml has no %q", line)
+	}
+}
+
+// Runs whose ends weren't heard of are found by looking: a workflowRun
+// trigger starts once for each that ended since it last looked, and not for
+// those that ended before it was first heard of.
+func TestTriggerChainCatchUp(t *testing.T) {
+	tw := newTrigWorld(t, `{"name": "after-build", "serviceAccount": "ci", "workflowRun": {"workflow": "build", "statuses": ["succeeded"]}, "with": {"BRANCH": "{trigger.run}"}}`)
+	ctx := context.Background()
+	tw.ev.workflows.Load(ctx)
+	ended := func(id string, at time.Time) map[string]any {
+		tw.runStatus[id] = "succeeded"
+		return map[string]any{"id": id, "status": "succeeded", "finishedAt": at.UTC().Format(time.RFC3339Nano)}
+	}
+	tw.mu.Lock()
+	tw.runList = []map[string]any{ended("dag~before", time.Now().Add(-time.Hour))}
+	tw.mu.Unlock()
+	tw.ev.catchUpChains(ctx) // first heard of: it begins now
+	tw.ev.catchUpChains(ctx)
+	if len(tw.starts) != 0 {
+		t.Fatalf("a run that ended before: %v", tw.starts)
+	}
+	tw.mu.Lock()
+	tw.runList = append([]map[string]any{ended("dag~after", time.Now().Add(time.Second))}, tw.runList...)
+	tw.mu.Unlock()
+	tw.ev.catchUpChains(ctx)
+	tw.ev.catchUpChains(ctx) // looked at already
+	if len(tw.starts) != 1 || tw.starts[0]["cause"] != "dag~after" {
+		t.Fatalf("starts %v", tw.starts)
 	}
 }

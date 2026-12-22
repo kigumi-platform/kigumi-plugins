@@ -360,12 +360,14 @@ func (s *server) manifest() map[string]any {
 		// scm plugin hears of; without it, they start nothing.
 		// Workflows' image triggers, on the pushes the registry plugin
 		// hears of.
-		"events": map[string]any{"subscribes": append(append(slices.Clone(scmEvents), registryEvents...), workflowruns.RunChanged)},
+		"events": map[string]any{"subscribes": append(append(slices.Clone(scmEvents), registryEvents...), workflowruns.RunChanged, catalog.EntityChanged)},
 		"audit":  map[string]any{"types": s.auditTypes()},
 		// What it may make the provider do when it calls for a person; core
 		// withholds the contracts' other permissions.
-		"delegation": map[string][]string{"catalog.v1": {permissions.CatalogEntityRead, permissions.CatalogEntityDiscover}, "workflow.v1": {permissions.WorkflowRunRead, permissions.WorkflowLogRead, permissions.WorkflowRunStart, permissions.WorkflowRunStop, permissions.WorkflowRunDelete, permissions.WorkflowTriggerManage}},
-		"optional":   []string{"permission.v1", "entity-status.v1", pickerCapability, "scm.v1", "registry.v1"},
+		"delegation": map[string][]string{"catalog.v1": {permissions.CatalogEntityRead, permissions.CatalogEntityDiscover}, "workflow.v1": {permissions.WorkflowRunRead, permissions.WorkflowLogRead, permissions.WorkflowRunStart, permissions.WorkflowRunStop, permissions.WorkflowRunDelete, permissions.WorkflowTriggerManage},
+			// A pull request's check, as the trigger's service account (reportStatus).
+			"scm.v1": {permissions.ScmStatusCreate}},
+		"optional": []string{"permission.v1", "entity-status.v1", pickerCapability, "scm.v1", "registry.v1"},
 		"permissions": []map[string]string{
 			{"name": s.permFieldUse(), "description": "Use a catalog entity for an entity field whose requires names this permission, with context workflow, field and target (see README)", "resource": "catalog-entity"},
 			{"name": s.permApproval(), "description": "Approve the runs a Workflow's trigger with approval: required waits to start, as for a release (see README, Approvals)", "resource": "catalog-entity"},

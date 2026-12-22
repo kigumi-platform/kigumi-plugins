@@ -8,7 +8,7 @@
 set -eu
 cd "$(dirname "$0")"
 
-for port in 8080 8090 8091 8093 8094 8096 5556; do
+for port in 8080 8090 8091 8093 8094 8096 8097 5556; do
 	if curl -s -o /dev/null --max-time 2 "http://127.0.0.1:$port/"; then
 		echo "something is listening on 127.0.0.1:$port: stop the running demo first" >&2
 		exit 1

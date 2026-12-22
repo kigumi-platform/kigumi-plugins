@@ -1,0 +1,25 @@
+# Builds and tests a service of the monorepo at a commit: started by its
+# Workflow's triggers (git-catalog/workflows.yaml) when a push to main or a
+# pull request changes the service's folder, as release-bot, one run for
+# each service changed. No schedule: only changes start it.
+description: Build and test a service at a commit
+labels: [workflow=build-service]
+shell: bash
+params:
+  - SERVICE: ""
+  - BRANCH: main
+  - COMMIT: ""
+steps:
+  - name: build
+    description: Build the image
+    script: |
+      echo "building ${SERVICE} at ${BRANCH}@${COMMIT:0:12}"
+      sleep 0.5
+      echo "127.0.0.1:8097/acme/${SERVICE}:${COMMIT:0:12}"
+
+  - name: test
+    description: Run its tests
+    depends: [build]
+    script: |
+      echo "testing ${SERVICE}: 42 passed"
+      sleep 0.3

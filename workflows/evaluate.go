@@ -150,11 +150,14 @@ func newEvaluator(s *server, dir string) (*evaluator, error) {
 	return e, nil
 }
 
-// run reads the scm log whenever woken and every pollEvery, until ctx ends.
+// run reads the scm log whenever woken and every pollEvery, until ctx ends,
+// and then waits for what it started, so the state on disk is written last.
 func (e *evaluator) run(ctx context.Context) {
+	var wg sync.WaitGroup
+	defer wg.Wait()
 	w := catalog.NewWatcher(e.s.core, e.s.coreToken, catalog.WatcherOptions{})
 	e.workflows.Watch(w, "workflow")
-	go w.Run(ctx)
+	wg.Go(func() { w.Run(ctx) })
 	for _, f := range e.feeds() {
 		inf := events.NewInformer(e.s.core, e.s.coreToken, events.InformerOptions{
 			Name:    f.name,
@@ -162,7 +165,7 @@ func (e *evaluator) run(ctx context.Context) {
 			List:    func(context.Context) error { e.wake(); return nil },
 			OnEvent: func(events.Received) { e.wake() },
 		})
-		go inf.Run(ctx)
+		wg.Go(func() { inf.Run(ctx) })
 	}
 	// A run that changed may be one a trigger started: its key's next may
 	// start. Events wake the sweep; the ticker heals what they missed.
@@ -172,10 +175,10 @@ func (e *evaluator) run(ctx context.Context) {
 		List:    func(context.Context) error { poke(e.runPoke); poke(e.chainRelist); return nil },
 		OnEvent: e.runChanged,
 	})
-	go e.runChains(ctx)
-	go runs.Run(ctx)
-	go e.log.run(ctx)
-	go func() {
+	wg.Go(func() { e.runChains(ctx) })
+	wg.Go(func() { runs.Run(ctx) })
+	wg.Go(func() { e.log.run(ctx) })
+	wg.Go(func() {
 		t := time.NewTicker(sweepEvery)
 		defer t.Stop()
 		for {
@@ -190,7 +193,7 @@ func (e *evaluator) run(ctx context.Context) {
 			case <-t.C:
 			}
 		}
-	}()
+	})
 	t := time.NewTicker(pollEvery)
 	defer t.Stop()
 	for {
@@ -346,9 +349,47 @@ func (e *evaluator) fetchWorkflows(ctx context.Context) ([]triggerWorkflow, bool
 				w.owners = append(w.owners, strings.ToLower(r.TargetRef))
 			}
 		}
+		for _, t := range w.triggers {
+			if msg := unreadable(t); msg != "" {
+				e.problem(strings.ToLower(w.ref), t.Name, msg)
+			}
+		}
 		out = append(out, w)
 	})
 	return out, complete, err
+}
+
+// unreadable is what of a trigger the catalog hid from the plugin, which
+// can't read it: the service account its runs start as, or the Repository
+// it follows, which a closed catalog leaves out of what the plugin reads,
+// as for a ref to an entity that isn't there. "" when nothing is.
+func unreadable(t catalogspec.Trigger) string {
+	const grant = ": grant the workflows plugin catalog.entity.read on them (see README, Repository triggers)"
+	switch {
+	case t.ServiceAccount == "":
+		return "The workflows plugin can't read its service account" + grant
+	case t.WorkflowRun == nil && t.Repository.Ref == "" && !t.Repository.FromTargets:
+		return "The workflows plugin can't read its Repository" + grant
+	}
+	return ""
+}
+
+// problem puts a trigger's problem on its Workflow's status, as a decision
+// would, without a decision: no change was read.
+func (e *evaluator) problem(workflow, trigger, msg string) {
+	e.mu.Lock()
+	probs := e.problems[workflow]
+	if probs == nil {
+		probs = map[string]string{}
+		e.problems[workflow] = probs
+	}
+	before := maps2str(probs)
+	probs[trigger] = trigger + ": " + msg
+	after := maps2str(probs)
+	e.mu.Unlock()
+	if before != after {
+		e.s.status.Report(workflow, triggersCondition(after))
+	}
 }
 
 func namespace(e *entity) string { return cmp.Or(e.Metadata.Namespace, "default") }
@@ -391,6 +432,9 @@ func (e *evaluator) evaluate(ctx context.Context, ev scmEvent, wfs []triggerWork
 				Ref: shortRef(c.Ref), SHA: c.After, Actor: c.Actor.Login}
 			if c.PullRequest != nil {
 				d.PullRequest = c.PullRequest.Number
+			}
+			if c.Image != nil {
+				d.Image, d.Digest = c.URL, c.Image.Digest
 			}
 			reason, files, known := match(&t, ev.Type, &c)
 			if (reason == reasonStarted || reason == reasonForkApproval) && e.paused(w.ref, t.Name) {
@@ -497,6 +541,10 @@ func (e *evaluator) start(ctx context.Context, ev scmEvent, c *change, repos []s
 	}
 	if suspended, _ := w.e.suspendedAt(e.s.now()); suspended {
 		fail(reasonSuspended, "The Workflow is suspended")
+		return
+	}
+	if msg := unreadable(t); msg != "" {
+		fail(reasonAccount, msg)
 		return
 	}
 	account := accountRef(t.ServiceAccount)
@@ -661,6 +709,8 @@ func (e *evaluator) takeOn(ctx context.Context, w triggerWorkflow, account strin
 		return "", reasonAccount, "There's no service account " + account
 	case err != nil:
 		return "", reasonAccount, "The workflows plugin can't start runs as " + account + ": its spec.assumableBy has to name the plugin, and kigumi.yml has to let the plugin assume accounts"
+	case len(w.owners) == 0:
+		return "", reasonAccount, "The workflows plugin can't read the Workflow's owner, so it can't tell whether " + account + " is the owner's: grant the plugin catalog.entity.read on groups and users (see README, Repository triggers)"
 	case !slices.Contains(w.owners, strings.ToLower(acct.Owner)):
 		return "", reasonAccount, account + " belongs to " + cmp.Or(acct.Owner, "nobody") + ", not to the Workflow's owner"
 	}
@@ -772,11 +822,14 @@ func (e *evaluator) startRun(ctx context.Context, engine, ns, name, token string
 	case err != nil:
 		return reasonStartFailed, "Couldn't start the run: " + err.Error(), ""
 	case code >= 200 && code < 300:
+		// runId is the run's id for getRun and the rest, which may not be
+		// the id asked for.
 		var run struct {
-			ID string `json:"id"`
+			ID    string `json:"id"`
+			RunID string `json:"runId"`
 		}
 		json.Unmarshal(ans, &run)
-		return reasonStarted, "", run.ID
+		return reasonStarted, "", cmp.Or(run.RunID, run.ID)
 	case code == http.StatusNotFound:
 		return reasonWorkflowNotReady, "The engine has no such workflow: " + errorMessage(ans), ""
 	default:

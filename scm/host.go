@@ -4,6 +4,8 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"crypto/subtle"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -55,6 +57,7 @@ type hostConfig struct {
 	StatusToken      string   `json:"statusToken"`
 	AllowedAddresses []string `json:"allowedAddresses"`
 	VerifyForwarded  *bool    `json:"verifyForwarded"`
+	CAFile           string   `json:"caFile"`
 }
 
 // host is a configured git host.
@@ -63,6 +66,9 @@ type host struct {
 	nets []*net.IPNet
 	// api is the API's address in place of the one baseUrl gives, for tests.
 	api string
+	// transport is how its API is reached: trusting caFile's authorities
+	// as well as the system's, when it names one.
+	transport http.RoundTripper
 }
 
 func newHost(c hostConfig) (*host, error) {
@@ -84,7 +90,23 @@ func newHost(c hostConfig) (*host, error) {
 			return nil, fmt.Errorf("hosts.%s: %q: a file name in secretsDir, not a path", c.ID, f)
 		}
 	}
-	h := &host{hostConfig: c}
+	h := &host{hostConfig: c, transport: http.DefaultTransport}
+	if c.CAFile != "" {
+		pem, err := os.ReadFile(c.CAFile)
+		if err != nil {
+			return nil, fmt.Errorf("hosts.%s: caFile: %v", c.ID, err)
+		}
+		pool, err := x509.SystemCertPool()
+		if err != nil {
+			pool = x509.NewCertPool()
+		}
+		if !pool.AppendCertsFromPEM(pem) {
+			return nil, fmt.Errorf("hosts.%s: caFile holds no PEM certificate", c.ID)
+		}
+		tr := http.DefaultTransport.(*http.Transport).Clone()
+		tr.TLSClientConfig = &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}
+		h.transport = tr
+	}
 	for _, a := range c.AllowedAddresses {
 		if !strings.Contains(a, "/") {
 			if strings.Contains(a, ":") {

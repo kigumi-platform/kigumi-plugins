@@ -708,7 +708,7 @@ components:
           type: string
           enum: [fork, required]
           description: "fork: a pull request from a fork (forks: approve); required: approval: required."
-        type: { type: string, enum: [push, pullRequest, tag, workflowRun], description: What the runs are for. }
+        type: { type: string, enum: [push, pullRequest, tag, image, workflowRun], description: What the runs are for. }
         canApprove: { type: boolean, description: "Whether the user holds the permissions approving it takes." }
         workflow: { type: string }
         trigger: { type: string }
@@ -728,6 +728,8 @@ components:
         source: { type: string, description: The branch it merges from. }
         ref: { type: string, description: "The branch or tag; for a pull request, the branch it merges into." }
         sha: { type: string, description: The commit to approve. }
+        image: { type: string, description: "For an image push, the image's oci:// URL." }
+        digest: { type: string, description: "And the digest pushed, where the registry sent one: what approving deploys." }
         actor: { type: string, description: "The git host's login of who pushed it." }
     TriggerDecision:
       type: object
@@ -738,9 +740,11 @@ components:
         workflow: { type: string, description: "The Workflow's ref, lowercase." }
         trigger: { type: string, description: "The trigger's name." }
         event: { type: string, description: "The scm.v1 event's id." }
-        type: { type: string, enum: [push, pullRequest, tag, workflowRun] }
+        type: { type: string, enum: [push, pullRequest, tag, image, workflowRun] }
         ref: { type: string, description: "The branch or tag's short name; for a pull request, the branch it merges into." }
         sha: { type: string, description: The commit. }
+        image: { type: string, description: "For an image push, the image's oci:// URL." }
+        digest: { type: string, description: "And its digest, where the registry sent one." }
         pullRequest: { type: integer, description: "The pull request's number." }
         actor: { type: string, description: "The git host's login of who made the change, not a kigumi identity." }
         entity: { type: string, description: The entity the run is for, with target matchedEntities. }
@@ -786,7 +790,7 @@ components:
         startedAt: { type: string, format: date-time }
         finishedAt: { type: string, format: date-time }
         startedBy: { type: string, description: The ref of the person who started it, if known. }
-        trigger: { type: string, enum: [manual, schedule, retry, rerun, api, other] }
+        trigger: { type: string, enum: [manual, schedule, retry, rerun, api, repository, other] }
         labels: { type: object, additionalProperties: { type: string } }
         href: { type: string, pattern: "^https?://", description: Where to see the run in the engine; left out when it has no web address. }
         actions:

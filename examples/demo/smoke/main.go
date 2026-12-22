@@ -11,6 +11,8 @@ import (
 	"bytes"
 	"compress/gzip"
 	"crypto/sha256"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -73,6 +75,7 @@ func main() {
 	entityEvents(alice)
 	entityStatus(alice)
 	deployments(alice, bob)
+	triggers(alice, bob) // after deployments: its deploys change what runs where
 	badges(alice, guest)
 	// These mostly wait: for kigumi to notice a process broken, each its
 	// own (diagram-d2 crashed and hung, Dagu hung), and for the CLI's
@@ -2469,7 +2472,7 @@ spec:
 // entity file stops it loading.
 func repositories(alice, bob *user) {
 	page := string(bob.get("/catalog/repository/default/acme-platform"))
-	for _, want := range []string{`data-k-copy-text="https://github.com/acme/platform"`, "<code>vault: repos/acme-platform (token)</code>", "<code>services/receipts</code>"} {
+	for _, want := range []string{`data-k-copy-text="https://127.0.0.1:8097/acme/platform"`, "<code>vault: repos/acme-platform (token)</code>", "<code>services/receipts</code>"} {
 		if !strings.Contains(page, want) {
 			fail(bob, http.MethodGet, "/catalog/repository/default/acme-platform", "no "+want)
 		}
@@ -2505,10 +2508,10 @@ func repositories(alice, bob *user) {
 		}
 		return string(out), 0
 	}
-	if out, code := affected("--repository", "git@github.com:Acme/platform.git", "--path", "services/receipts/main.go", "--path", "services/invoices/pdf.go", "--names"); code != 0 || out != "invoices\nreceipts\n" {
+	if out, code := affected("--repository", "git@127.0.0.1:Acme/platform.git", "--path", "services/receipts/main.go", "--path", "services/invoices/pdf.go", "--names"); code != 0 || out != "invoices\nreceipts\n" {
 		failed(fmt.Sprintf("kigumi catalog affected: exit %d: %q", code, out))
 	}
-	if out, code := affected("--repository", "https://github.com/acme/platform", "--path", "tools/lint.sh", "--fail-on-unowned"); code != 3 || !strings.Contains(out, "tools/lint.sh") {
+	if out, code := affected("--repository", "https://127.0.0.1:8097/acme/platform", "--path", "tools/lint.sh", "--fail-on-unowned"); code != 3 || !strings.Contains(out, "tools/lint.sh") {
 		failed(fmt.Sprintf("kigumi catalog affected --fail-on-unowned: exit %d: %q", code, out))
 	}
 
@@ -2520,6 +2523,164 @@ func repositories(alice, bob *user) {
 	if !strings.Contains(string(b), "metadata.annotations.acme.com/token holds what looks like a GitHub token") || strings.Contains(string(b), token) {
 		fail(alice, http.MethodPost, path, fmt.Sprintf("the secret is not refused, or is repeated: %s", b))
 	}
+}
+
+// triggers drives forge, the demo's git host and registry: a push to the
+// monorepo's main branch builds the service whose folder it changed, a pull
+// request gets a check on its commit, a release of receipts' image deploys
+// it and a release candidate waits for an admin to approve it. The
+// Repository's and the component's Pull requests tabs list forge's pull
+// requests, for bob, who may read them.
+func triggers(alice, bob *user) {
+	forge := forgeClient()
+	if forge == nil {
+		return
+	}
+	send := func(path string, body map[string]any) map[string]any {
+		b, _ := json.Marshal(body)
+		resp, err := forge.Post("https://127.0.0.1:8097/-/"+path, "application/json", bytes.NewReader(b))
+		if err != nil {
+			failed("forge " + path + ": " + err.Error())
+			return nil
+		}
+		defer resp.Body.Close()
+		var out map[string]any
+		json.NewDecoder(resp.Body).Decode(&out)
+		if st, _ := out["status"].(float64); resp.StatusCode != http.StatusOK || st < 200 || st > 299 {
+			failed(fmt.Sprintf("forge %s: %d, the webhook answered %v", path, resp.StatusCode, out))
+			return nil
+		}
+		return out
+	}
+	type decision struct {
+		Trigger, Event, Type, Ref, Sha, Entity, Result, Reason, Run, Digest, Message string
+	}
+	// decided waits for the Workflow's decision that ok picks.
+	decided := func(workflow string, ok func(decision) bool) *decision {
+		path := "/api/workflows/workflows/default/" + workflow + "/triggers/activity?limit=50"
+		for deadline := time.Now().Add(20 * time.Second); time.Now().Before(deadline); time.Sleep(250 * time.Millisecond) {
+			var out struct{ Items []decision }
+			alice.getJSON(path, &out)
+			for _, d := range out.Items {
+				if ok(d) {
+					return &d
+				}
+			}
+		}
+		return nil
+	}
+
+	// The demo's data outlives a smoke run: what this one sends is its own.
+	run := strconv.FormatInt(time.Now().Unix(), 10)
+	release, candidate, title := "v9.0."+run, "v9.1."+run+"-rc.1", "Retry uploads from smoke "+run
+
+	// A push to main that changes receipts and only a Markdown file of
+	// invoices builds receipts, once, as release-bot.
+	push := send("push", map[string]any{"branch": "main", "files": []string{"services/receipts/main.go", "services/invoices/README.md"}, "message": "Speed up lookups"})
+	if push == nil {
+		return
+	}
+	sha, _ := push["after"].(string)
+	if d := decided("build-service", func(d decision) bool { return d.Sha == sha && d.Result == "started" }); d == nil || d.Entity != "component:default/receipts" || !strings.Contains(d.Run, "~") {
+		failed(fmt.Sprintf("a push to main: build-service decided %+v, want a run of receipts", d))
+	}
+	// The push's decisions are written together: invoices' is there now if
+	// it is at all.
+	var all struct{ Items []decision }
+	alice.getJSON("/api/workflows/workflows/default/build-service/triggers/activity?limit=50", &all)
+	if slices.ContainsFunc(all.Items, func(d decision) bool { return d.Sha == sha && d.Entity == "component:default/invoices" }) {
+		failed("a push changing only invoices' README built it")
+	}
+
+	// A pull request runs the check, which forge gets on its commit.
+	pr := send("pull", map[string]any{"source": "smoke-retry-" + run, "title": title, "files": []string{"services/receipts/retry.go"}, "author": "carol"})
+	if pr != nil {
+		prSHA, _ := pr["sha"].(string)
+		if d := decided("build-service", func(d decision) bool { return d.Sha == prSHA && d.Trigger == "check-pull-requests" }); d == nil || d.Result != "started" {
+			failed(fmt.Sprintf("a pull request: %+v, want its check started", d))
+		}
+		reported := false
+		for deadline := time.Now().Add(30 * time.Second); !reported && time.Now().Before(deadline); time.Sleep(500 * time.Millisecond) {
+			if resp, err := forge.Get("https://127.0.0.1:8097/-/statuses"); err == nil {
+				var sts []string
+				json.NewDecoder(resp.Body).Decode(&sts)
+				resp.Body.Close()
+				reported = slices.Contains(sts, "acme/platform@"+prSHA+" kigumi/build: success The run succeeded")
+			}
+		}
+		if !reported {
+			failed("the pull request's commit got no kigumi/build success from its run")
+		}
+	}
+
+	// The Pull requests tabs: the Repository's, and receipts' of its folder,
+	// for bob; the new pull request is there at once, its webhook having
+	// cleared what scm kept.
+	var prs struct {
+		Items []struct {
+			Number int
+			Title  string
+		}
+	}
+	p := "/api/scm/pullrequests?ref=" + q("repository:default/acme-platform") + "&path=services/receipts"
+	if bob.getJSON(p, &prs) && !slices.ContainsFunc(prs.Items, func(i struct {
+		Number int
+		Title  string
+	}) bool {
+		return i.Title == title
+	}) {
+		fail(bob, http.MethodGet, p, fmt.Sprintf("no new pull request: %+v", prs.Items))
+	}
+	bob.get("/api/scm/pullrequests?ref="+q("repository:default/platform-gitops"), http.StatusNotFound)
+	newUser("anonymous").get("/scm/assets/tab.js")
+	for page, tab := range map[string]string{"/catalog/repository/default/acme-platform": "/-/scm/pull-requests", "/catalog/component/default/receipts": "/-/scm/entity-pull-requests"} {
+		if b := bob.get(page); b != nil && !strings.Contains(string(b), tab) {
+			fail(bob, http.MethodGet, page, "no "+tab+" tab")
+		}
+	}
+
+	// A release of receipts' image deploys it to development; a release
+	// candidate waits for an admin, and bob may not approve it.
+	if img := send("image", map[string]any{"repository": "acme/receipts", "tag": release}); img != nil {
+		if d := decided("receipts-deploy-dev", func(d decision) bool { return d.Ref == release && d.Trigger == "deploy-release" }); d == nil || d.Result != "started" || d.Digest != img["digest"] {
+			failed(fmt.Sprintf("a release of the image: %+v, want a deploy of its digest", d))
+		}
+	}
+	if send("image", map[string]any{"repository": "acme/receipts", "tag": candidate}) == nil {
+		return
+	}
+	if d := decided("receipts-deploy-dev", func(d decision) bool { return d.Ref == candidate && d.Trigger == "deploy-candidate" }); d == nil || d.Reason != "NeedsApproval" {
+		failed(fmt.Sprintf("a release candidate: %+v, want it waiting", d))
+		return
+	}
+	base := "/api/workflows/workflows/default/receipts-deploy-dev/triggers/approvals"
+	var waiting struct {
+		Items []struct{ ID, Ref, Digest string }
+	}
+	alice.getJSON(base, &waiting)
+	i := slices.IndexFunc(waiting.Items, func(a struct{ ID, Ref, Digest string }) bool { return a.Ref == candidate })
+	if i < 0 || waiting.Items[i].Digest == "" {
+		fail(alice, http.MethodGet, base, fmt.Sprintf("the release candidate isn't waiting with its digest: %+v", waiting.Items))
+		return
+	}
+	id := waiting.Items[i].ID
+	bob.postJSON(base+"/"+id, map[string]any{"approve": true, "reason": "smoke"}, http.StatusForbidden)
+	alice.postJSON(base+"/"+id, map[string]any{"approve": true, "reason": "QA asked for it"})
+	if d := decided("receipts-deploy-dev", func(d decision) bool { return d.Ref == candidate && d.Result == "started" }); d == nil || d.Message != "Approved by user:default/alice" {
+		failed(fmt.Sprintf("the approved release candidate: %+v, want it started", d))
+	}
+}
+
+// forgeClient is a client that trusts forge's own certificate.
+func forgeClient() *http.Client {
+	pem, err := os.ReadFile("../data/forge/cert.pem")
+	if err != nil {
+		failed("forge's certificate: " + err.Error())
+		return nil
+	}
+	pool := x509.NewCertPool()
+	pool.AppendCertsFromPEM(pem)
+	return &http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}}}
 }
 
 // cliLogin signs a command-line tool in as bob with the device flow, as

@@ -250,19 +250,41 @@ func openEventLog(path string, now func() time.Time) (*eventLog, error) {
 	sc := bufio.NewScanner(f)
 	sc.Buffer(make([]byte, 0, 64<<10), 16<<20)
 	for sc.Scan() {
-		var line struct {
-			Seq uint64 `json:"seq"`
-			event
-		}
+		var line record
 		if json.Unmarshal(sc.Bytes(), &line) != nil {
 			continue // a line cut short when the plugin stopped
 		}
-		line.event.seq = line.Seq
-		l.events = append(l.events, line.event)
-		l.seq = max(l.seq, line.Seq)
+		e := line.event()
+		if e.seq <= l.seq {
+			// A line of a log written without its sequence number keeps
+			// its place after the line before it.
+			e.seq = l.seq + 1
+		}
+		l.events = append(l.events, e)
+		l.seq = e.seq
 	}
 	l.prune()
 	return l, sc.Err()
+}
+
+// record is an event as the log keeps it, a line each: the event's own
+// fields and its sequence number. event's MarshalJSON writes the contract's
+// Event, without seq, so a record has fields of its own.
+type record struct {
+	Seq     uint64    `json:"seq"`
+	ID      string    `json:"id"`
+	Type    string    `json:"type"`
+	Time    time.Time `json:"time"`
+	Subject string    `json:"subject,omitempty"`
+	Data    change    `json:"data"`
+}
+
+func recordOf(e event) record {
+	return record{e.seq, e.ID, e.Type, e.Time, e.Subject, e.Data}
+}
+
+func (r record) event() event {
+	return event{ID: r.ID, Type: r.Type, Time: r.Time, Subject: r.Subject, Data: r.Data, seq: r.Seq}
 }
 
 // append adds e and writes it.
@@ -271,10 +293,7 @@ func (l *eventLog) append(e event) (event, error) {
 	defer l.mu.Unlock()
 	l.seq++
 	e.seq = l.seq
-	b, err := json.Marshal(struct {
-		Seq uint64 `json:"seq"`
-		event
-	}{e.seq, e})
+	b, err := json.Marshal(recordOf(e))
 	if err != nil {
 		return e, err
 	}
@@ -314,10 +333,7 @@ func (l *eventLog) rewrite() error {
 	}
 	w := bufio.NewWriter(f)
 	for _, e := range l.events {
-		b, _ := json.Marshal(struct {
-			Seq uint64 `json:"seq"`
-			event
-		}{e.seq, e})
+		b, _ := json.Marshal(recordOf(e))
 		w.Write(append(b, '\n'))
 	}
 	err = errors.Join(w.Flush(), f.Sync(), f.Close())
@@ -342,7 +358,10 @@ func (l *eventLog) list(cursor string, limit int) ([]event, string, error) {
 		if err != nil {
 			return nil, "", fmt.Errorf("bad cursor")
 		}
-		if n < l.gone {
+		// A cursor past the newest event is of a log that started over,
+		// such as one restored from an older backup: what came after it
+		// can't be told, so it is gone too.
+		if n < l.gone || n > l.seq {
 			return nil, "", errGone
 		}
 		after = n

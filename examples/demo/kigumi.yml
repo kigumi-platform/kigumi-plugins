@@ -365,8 +365,34 @@ plugins:
             - {value: medium, label: Medium (8 GB), tags: {lifecycle: production}}
             - {value: large, label: Large (64 GB), tags: {lifecycle: production}, groups: [admins]}
 
+  - name: scm                    # git hosts' webhooks into changes, which start Workflows' triggers; Pull requests and Branches tabs
+    run: ../../scm/bin/scm
+    config:
+      secretsDir: data/scm-secrets   # written by run.sh; hosts name the files
+      hosts:
+        - id: forge                  # its webhooks come to /api/_cap/scm.v1/hosts/forge/hooks
+          type: github               # forge (run.sh) answers as GitHub Enterprise would
+          baseUrl: https://127.0.0.1:8097
+          caFile: data/forge/cert.pem  # forge's own certificate, as a host on a private CA has
+          webhookSecret: forge-hook
+          apiToken: forge-api        # read-only: files a change touched, pull requests and branches
+          statusToken: forge-status  # commit statuses, for reportStatus
+          allowedAddresses: [127.0.0.1]
+
+  - name: registry               # container registries' webhooks into image pushes, which start Workflows' image triggers
+    run: ../../registry/bin/registry
+    config:
+      secretsDir: data/registry-secrets
+      registries:
+        - id: forge                  # its notifications come to /api/_cap/registry.v1/registries/forge/hooks
+          type: distribution         # forge sends what a distribution registry does
+          host: 127.0.0.1:8097
+          webhookSecret: forge-hook
+          allowedAddresses: [127.0.0.1]
+
   - name: workflows              # the Workflows page: form, review, start
     run: ../../workflows/bin/workflows
+    assumeServiceAccounts: true  # a trigger's runs start as its service account, one that names workflows in spec.assumableBy
     config:
       categories:                 # the list's sections, in this order
         - {type: scaffold, title: Scaffold}

@@ -285,13 +285,25 @@ A run starts as the trigger's service account, never as the plugin. Both the ope
 3. The account has the Workflow's owner. The plugin checks this, so one team cannot start runs as another team's account.
 4. The account holds `workflow.run.start` and `workflow.run.read` on the Workflow and can read the Repository and every entity a run is for; `workflow.run.stop` for `cancelPrevious`, and `scm.status.create` on the Repository for `reportStatus`. The engine checks the start as for a person, with `context.trigger` `repository`, so a change freeze on `workflow.run.start` holds these runs back too.
 
+The plugin itself reads the Workflows with triggers, their owners, the service accounts they name and the Repositories they follow. On a closed catalog, grant it `catalog.entity.read` on those kinds; a ref it can't read is hidden from it, and the trigger's Workflow shows `TriggersReady` false with the reason:
+
+```yaml
+apiVersion: rbac.kigumi/v1
+kind: RoleBinding
+metadata: {name: workflows-reads-triggers}
+spec:
+  role: plugin-reader          # a Role with catalog.entity.read
+  plugins: [workflows]
+  resources: {types: [catalog-entity], kinds: [workflow, group, user, serviceaccount, repository]}
+```
+
 Each change is read from the scm plugin's event log, in order, at a cursor kept in the data directory. Core's events only wake the plugin, and it reads the log every 30 seconds anyway. A change heard while the plugin was down is still started, as long as the scm plugin still keeps it (a day). A run's id is made from the change, the Workflow, the trigger and the entity, so a change read twice starts its run once. The first time the plugin starts, it begins after the newest change, so older changes start nothing.
 
 The engine, the catalog or core that cannot be reached is tried again for about two minutes; then the decision is `StartFailed` and the next change goes on.
 
 ### Decisions
 
-Every decision about a change of the trigger's repository is kept for 7 days in the data directory: the trigger, the change (branch or tag, commit, pull request, the git host's login of who made it), the entity, the result and the reason. A change of a kind the trigger takes none of is only counted. Read a Workflow's decisions, newest first, as anyone who can read it:
+Every decision about a change of the trigger's repository is kept for 7 days in the data directory: the trigger, the change (branch or tag, commit, pull request, the git host's login of who made it; for an image, its URL, tag and digest), the entity, the result and the reason. A change of a kind the trigger takes none of is only counted. Read a Workflow's decisions, newest first, as anyone who can read it:
 
 ```sh
 curl -H "Authorization: Bearer $KIGUMI_API_TOKEN" \
@@ -455,12 +467,17 @@ kigumi takes git changes in, and decides which Workflows run. It doesn't replace
 
 The same holds for registries: let Argo Events only pass a registry's events on to the registry plugin.
 
-The plugin reads the scm and registry plugins' event logs as itself, so it needs `scm.event.read` and, for image triggers, `registry.event.read`:
+The plugin reads the scm and registry plugins' event logs as itself, so it needs `scm.event.read` and, for image triggers, `registry.event.read`. With [permission-rbac](../permission-rbac/README.md), grant them to the plugin with `plugins`:
 
 ```yaml
-- effect: allow
-  subjects: [plugin:default/workflows]
-  permissions: [scm.event.read, registry.event.read]
+apiVersion: rbac.kigumi/v1
+kind: Policy
+metadata: {name: workflows-read-changes}
+spec:
+  rules:
+    - effect: allow
+      plugins: [workflows]
+      permissions: [scm.event.read, registry.event.read]
 ```
 
 ## Categories

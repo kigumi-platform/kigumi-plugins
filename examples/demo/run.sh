@@ -8,7 +8,8 @@
 # OpenTelemetry collector core sends its spans to), ciissuer (a stand-in CI
 # platform whose job tokens auth-token exchanges), auditstore (stand-ins for
 # the places the audit sinks keep core's audit log: HTTP, syslog and S3),
-# and runs kigumi with examples/demo/kigumi.yml. Needs Go, git and curl, and
+# forge (a stand-in git host and container registry scm and registry take
+# webhooks from), and runs kigumi with examples/demo/kigumi.yml. Needs Go, git and curl, and
 # kigumi: KIGUMI, else built from ../kigumi next to this repository, else
 # on PATH. `make demo` in either repository runs it.
 #
@@ -107,6 +108,14 @@ fi
 (umask 077 && mkdir -p data/webhook-secrets)
 [ -s data/webhook-secrets/dev-hooks ] || (umask 077 && printf 'whsec_%s\n' "$(head -c 32 /dev/urandom | base64)" > data/webhook-secrets/dev-hooks)
 
+# scm's and registry's secrets (kigumi.yml secretsDir), which forge (below)
+# signs its webhooks with: random, made once. forge-api is the read token
+# scm sends forge's API, which takes any.
+(umask 077 && mkdir -p data/scm-secrets data/registry-secrets)
+for f in data/scm-secrets/forge-hook data/scm-secrets/forge-api data/scm-secrets/forge-status data/registry-secrets/forge-hook; do
+	[ -s "$f" ] || (umask 077 && head -c 32 /dev/urandom | base64 | tr -d '/+=' > "$f")
+done
+
 bin=../../auth-basic/bin/auth-basic
 dir=data/auth-basic
 add() {
@@ -142,7 +151,7 @@ gitrepo git-catalog
 gitrepo git-docs
 git -C data/git-docs config uploadpack.allowFilter true # docs-source-git leaves big files out
 touch data/git-docs/.git/git-daemon-export-ok          # the one repository githttp serves
-(cd tools && go build -o ../data/bin/githttp ./githttp && go build -o ../data/bin/mailsink ./mailsink && go build -o ../data/bin/hooksink ./hooksink && go build -o ../data/bin/tracesink ./tracesink && go build -o ../data/bin/ciissuer ./ciissuer && go build -o ../data/bin/auditstore ./auditstore)
+(cd tools && go build -o ../data/bin/githttp ./githttp && go build -o ../data/bin/mailsink ./mailsink && go build -o ../data/bin/hooksink ./hooksink && go build -o ../data/bin/tracesink ./tracesink && go build -o ../data/bin/ciissuer ./ciissuer && go build -o ../data/bin/auditstore ./auditstore && go build -o ../data/bin/forge ./forge)
 CATALOG_GIT_URL="file://$(pwd)/data/git-catalog"
 export CATALOG_GIT_URL
 # warn logs plugins' answers that break their contracts; make smoke sets enforce.
@@ -156,7 +165,7 @@ export OTEL_BSP_SCHEDULE_DELAY="${OTEL_BSP_SCHEDULE_DELAY:-1000}"
 
 # Dex and kigumi run in the background so this shell can stop both: on exit,
 # Ctrl-C or SIGTERM it stops kigumi, waits for it, then stops Dex.
-dex_pid= dagu_pid= githttp_pid= mailsink_pid= hooksink_pid= tracesink_pid= ciissuer_pid= auditstore_pid= kigumi_pid=
+dex_pid= dagu_pid= githttp_pid= mailsink_pid= hooksink_pid= tracesink_pid= ciissuer_pid= auditstore_pid= forge_pid= kigumi_pid=
 stop() {
 	trap - EXIT INT TERM
 	set +e # the processes may have exited already
@@ -169,6 +178,7 @@ stop() {
 	[ -n "$tracesink_pid" ] && kill "$tracesink_pid" 2>/dev/null && wait "$tracesink_pid" 2>/dev/null
 	[ -n "$ciissuer_pid" ] && kill "$ciissuer_pid" 2>/dev/null && wait "$ciissuer_pid" 2>/dev/null
 	[ -n "$auditstore_pid" ] && kill "$auditstore_pid" 2>/dev/null && wait "$auditstore_pid" 2>/dev/null
+	[ -n "$forge_pid" ] && kill "$forge_pid" 2>/dev/null && wait "$forge_pid" 2>/dev/null
 }
 trap stop EXIT
 trap 'exit 130' INT
@@ -237,6 +247,19 @@ ciissuer_pid=$!
 [ -s data/s3-access-key ] || (umask 077 && printf '%s\n' DEMOAUDITKEY > data/s3-access-key && head -c 24 /dev/urandom | base64 | tr -d '/+=' > data/s3-secret-key)
 data/bin/auditstore --dir data/auditstore >data/auditstore.log 2>&1 &
 auditstore_pid=$!
+
+# forge: acme's git host and container registry on https://127.0.0.1:8097,
+# a stand-in for GitHub Enterprise and a distribution registry, with a
+# certificate of its own in data/forge, which scm trusts (caFile). scm reads
+# acme/platform's branches and pull requests from it; asked on /-/push,
+# /-/pull or /-/image, it sends the webhook a real one would, to scm or
+# registry through core, which start Workflows' triggers
+# (git-catalog/workflows.yaml). State in memory: a restart starts over.
+data/bin/forge --listen 127.0.0.1:8097 --tls-dir data/forge \
+	--scm-hook http://127.0.0.1:8080/api/_cap/scm.v1/hosts/forge/hooks --scm-secret-file data/scm-secrets/forge-hook \
+	--registry-hook http://127.0.0.1:8080/api/_cap/registry.v1/registries/forge/hooks --registry-secret-file data/registry-secrets/forge-hook \
+	>data/forge.log 2>&1 &
+forge_pid=$!
 
 # Dagu, on 127.0.0.1:8090 with its own sign-in, admin / adminpass. Demo
 # only: Dagu reads the password from a file, as a real deployment would, and
