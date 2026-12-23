@@ -1463,6 +1463,7 @@ kigumi-shell[tone="danger"] {
    at the row's end, which shows a dot when one of them has a badge. */
 .k-tabs.k-tabs-fit { overflow: visible; }
 .k-tabs-more { flex: none; display: flex; }
+.k-tabs-more[hidden] { display: none; }
 .k-tabs-more > summary {
   display: inline-flex;
   align-items: center;

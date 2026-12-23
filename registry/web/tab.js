@@ -10,7 +10,7 @@
 // every read against the Repository; the page only says which. Plain
 // markup in their own light DOM, drawn with the kit (kit mode).
 
-import { Cursors, pager } from "/_kigumi/ui/pager.js";
+import { pager } from "/_kigumi/ui/pager.js";
 import { format } from "/_kigumi/ui/time.js";
 
 const PAGE = 25;
@@ -138,32 +138,24 @@ function tagTable(items, image) {
   return table;
 }
 
-// List is one Repository's tags, page by page, drawn into box.
+// List is one Repository's tags, page by page, drawn into box. The API
+// answers the total and takes an offset as its cursor, so any page can be
+// asked for.
 class List {
+  page = 1;
+
   constructor(kigumi, box, ref, query) {
     Object.assign(this, { kigumi, box, ref, query });
-    this.cursors = null;
-  }
-
-  #cursorsFor(q) {
-    const key = `registry:tags:${this.ref}:${new URLSearchParams(q)}`;
-    if (this.cursors?.key !== key) {
-      this.cursors = new Cursors(key);
-      this.cursors.key = key;
-    }
-    return this.cursors;
   }
 
   // load draws page p (the one shown, by default) and answers when it was
   // read from the registry.
   async load(p) {
+    if (p) this.page = p;
     const q = { ref: this.ref, ...this.query() };
-    const c = this.#cursorsFor(q);
-    if (p) c.page = p;
     if (!this.box.childElementCount) this.box.replaceChildren(el("p", "Loading…", { class: "k-muted", role: "status" }));
     const params = new URLSearchParams({ ...q, limit: String(PAGE) });
-    const cursor = c.cursor();
-    if (cursor) params.set("cursor", cursor);
+    if (this.page > 1) params.set("cursor", String((this.page - 1) * PAGE));
     let r, body;
     try {
       r = await this.kigumi.fetch(`/tags?${params}`, { headers: { Accept: "application/json" } });
@@ -173,29 +165,33 @@ class List {
       return "";
     }
     if (!r.ok) {
-      if (r.status === 400 && body?.error?.code === "bad_cursor" && c.page > 1) {
-        c.reset();
-        return this.load(1);
-      }
+      if (r.status === 400 && body?.error?.code === "bad_cursor" && this.page > 1) return this.load(1);
       this.box.replaceChildren(el("p", problem(r.status, body), { class: r.status === 403 ? "k-muted" : "k-error", role: "alert" }));
       return "";
     }
     const items = body.items ?? [];
-    c.shown(c.page, items.length, body.nextCursor);
-    const filtered = Boolean(this.query().q);
+    const total = body.total ?? items.length;
+    const pages = Math.max(1, Math.ceil(total / PAGE));
+    if (!items.length && this.page > pages) return this.load(pages); // fewer tags than when paged
     const parts = [];
     if (body.image) {
       const pull = el("p", null, { class: "k-muted k-small" });
       pull.append(`${body.registryTitle ? `${body.registryTitle} · ` : ""}`, el("code", body.image), " ", copy(body.image, `Copy ${body.image}`));
       parts.push(pull);
     }
-    parts.push(items.length ? tagTable(items, body.image) : el("p", c.page > 1 ? "No more tags." : filtered ? "No tags match." : "No tags yet.", { class: "k-muted" }));
+    parts.push(items.length ? tagTable(items, body.image) : el("p", this.query().q ? "No tags match." : "No tags yet.", { class: "k-muted" }));
     if (body.truncated) parts.push(el("p", "Showing the first 1000 tags the registry lists.", { class: "k-muted k-small" }));
-    if (items.length && (c.page > 1 || c.pages > 1)) {
+    if (pages > 1) {
       parts.push(pager({
-        page: c.page, pages: c.pages, more: c.more, hasNext: c.page < c.pages,
-        start: c.start(), count: items.length, total: body.total, label: "Pages of tags",
-        on: { page: (n) => this.load(n) },
+        page: this.page, pages, start: (this.page - 1) * PAGE, count: items.length, total, label: "Pages of tags",
+        on: {
+          page: async (n) => {
+            await this.load(n);
+            // Back to the new page's top: the pager is below the list. (The
+            // tab draws in a frame; the page does the scrolling.)
+            this.box.scrollIntoView({ block: "start" });
+          },
+        },
       }));
     }
     this.box.replaceChildren(...parts);

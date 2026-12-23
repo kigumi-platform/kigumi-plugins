@@ -34,8 +34,13 @@ function fit(nav) {
   more.append(summary, panel);
   nav.classList.add("k-tabs-fit");
   nav.append(more);
-  // The links in their order, which the row and the menu share.
-  const links = () => [...nav.querySelectorAll(":scope > a, :scope > .k-tabs-more > div > a")];
+  // The links in the page's order, which the row and the menu share; one
+  // added later goes at the end.
+  const order = [...nav.querySelectorAll(":scope > a")];
+  const links = () => {
+    for (const a of nav.querySelectorAll(":scope > a")) if (!order.includes(a)) order.push(a);
+    return order.filter((a) => a.parentElement === nav || a.parentElement === panel);
+  };
   let width = -1;
   const layout = (force) => {
     if (!force && nav.clientWidth === width) return;
