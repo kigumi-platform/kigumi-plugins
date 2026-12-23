@@ -552,7 +552,13 @@ curl -X POST -H "Authorization: Bearer $KIGUMI_API_TOKEN" -H "Content-Type: appl
   "$KIGUMI_SERVER/api/workflows/runs/<engine>/<run id>/waits/plan"
 ```
 
-`GET /api/workflows/runs?entity=<ref>&status=waiting` lists only the waiting runs.
+`GET /api/workflows/runs?entity=<ref>&status=waiting` lists only the waiting runs. From a terminal:
+
+```sh
+kigumi workflow waiting default/receipts-deploy-dev
+kigumi workflow run approve default/receipts-deploy-dev <engine>/<run id> --input ticket=CHG-42
+kigumi workflow run reject default/receipts-deploy-dev <engine>/<run id> --reason "wrong build"
+```
 
 Once decided, the run's details list its approvals: each step, approved or rejected, when, the values given and a rejection's reason, as the engine records them. Who decided is in the audit trail (`workflow.run.decide`, correlated by the run's id), since an engine knows only the plugin that called it.
 
