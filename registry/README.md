@@ -8,6 +8,8 @@ Connects kigumi to artifact registries: Harbor, GitHub's container registry, Doc
 - Matches each image pushed to the catalog's Repositories of type `oci` by URL, such as `oci://harbor.example.com/payments/api`. A push to an image no Repository names, or only archived ones, is dropped.
 - Publishes one `registry.push.v1` event for each tag pushed, with its digest where the registry sends one. Workflows' image triggers start runs from them.
 
+- Shows each oci Repository's tags on its page (the Tags tab), and the tags of an entity's images on its page (the Images tab), read from the registry when someone looks.
+
 It never creates webhooks on a registry. Whoever administers the registry, or the forwarding tool, does that.
 
 Tags and digests are events, not entities. A push by digest alone, such as each platform's manifest of a multi-platform image, makes no event. Deletes, scans and other events are taken and ignored.
@@ -113,12 +115,47 @@ The same push heard both ways, straight and forwarded, is one push.
 
 Refused webhooks are recorded in the audit log as `registry.webhook.refuse`, one event a minute for each address and reason.
 
+## Tags
+
+The Tags tab lists an oci Repository's tags, read from its registry through the OCI Distribution API. An entity that names oci Repositories in `spec.repositories`, such as a component with its image and its Helm chart, gets an Images tab with each one's tags.
+
+Each tag shows what it is, from its manifest:
+
+| Kind | What it is | Also shown |
+|---|---|---|
+| Image | One platform's image | Its platform, size and when it was built |
+| Multi-platform | An index of images | Its platforms; size and time of one of them |
+| Helm chart | A chart pushed with `helm push` | Its name, version and app version |
+| Artifact | Anything else, such as a WebAssembly module or a policy bundle | Its artifact type |
+
+Signatures, attestations and SBOMs that cosign tags beside an image (`sha256-<hex>.sig`, `.att`, `.sbom`) aren't listed on their own. The tag they're for is marked signed, attested or SBOM.
+
+Tags are sorted versions first, newest first, then the rest by name. The plugin reads up to 1000 tags of a repository. Each tag's manifest is read for the page shown only. What it read is kept for a minute, or until a push to the repository is heard.
+
+Copy buttons give the pull reference, `host/path:tag` or `host/path@sha256:...`.
+
+Reads use the registry's `readToken`, a read-only credential, or none for a public repository:
+
+| Type | readToken | readUsername |
+|---|---|---|
+| `harbor` | A robot account's secret, with pull on the projects | The robot account, `robot$name` |
+| `ghcr` | A personal access token or app token with `read:packages` | The token's user |
+| `dockerhub` | A personal access token, read-only | The Docker Hub user |
+| `quay` | A robot account's token | The robot account, `org+name` |
+| `acr` | A token or service principal password with pull | Its name |
+| `artifactory` | An access token or identity token | The user |
+| `distribution` | The password its token service takes | The user |
+| `ecr` | Not yet: ECR needs AWS credentials, so its tabs are hidden | |
+
+The plugin asks the registry's token service for a pull token for each repository, as `docker pull` does, and keeps it until it expires.
+
 ## Permissions
 
 | Permission | Who needs it |
 |---|---|
 | `registry.event.create` | A forwarder's service account, to pass a registry's events on |
 | `registry.event.read` | Whoever reads the event log, such as the workflows plugin |
+| `registry.tag.read` | People who see an oci Repository's tags, on that Repository. Without it, the Tags and Images tabs are hidden |
 
 The plugin reads the Repository an image push names from the catalog as itself. On a closed catalog, grant it `catalog.entity.read` on Repositories; with [permission-rbac](../permission-rbac/README.md):
 
@@ -138,6 +175,10 @@ Without it, every push is dropped as `no_repository`.
 
 | Key | Default | Description |
 |---|---|---|
+| `repositoryTabs` | oci Repositories | The Tags tab on a Repository's page. |
+| `repositoryTabs.match` | | The entities that get it, an entity selector. It shows only on Repositories of a registry the plugin is configured for, to people who hold `registry.tag.read` on them. |
+| `entityTab` | components, APIs, resources and systems | The Images tab on the pages of entities with oci Repositories in `spec.repositories`. |
+| `entityTab.match` | | The entities that get it. |
 | `secretsDir` | none | The directory of the secrets registries name, one file each, such as a mounted Kubernetes Secret. Read on every use, so secrets rotate in place. Required when a registry names a secret. |
 | `maxBodyBytes` | `1048576` | The largest webhook taken, in bytes, from 64 KiB to 10 MiB. A larger one is answered `413`. |
 | `spool` | | Webhooks taken and not yet made into events, kept on disk. |
@@ -147,6 +188,10 @@ Without it, every push is dropped as `no_repository`.
 | `registries[].type` | | `harbor`, `ghcr`, `dockerhub`, `quay`, `acr`, `ecr`, `artifactory` or `distribution`. |
 | `registries[].host` | the hosted registry | Its host, as images name it, such as `harbor.example.com`. Repositories' `oci://` URLs are matched on it. Left out for `ghcr.io`, `docker.io` and `quay.io`. |
 | `registries[].webhookSecret` | none | The file in `secretsDir` with the secret its webhooks carry. A second line holds the old one while rotating. Without it, the registry's pushes are taken only from a forwarder. |
+| `registries[].title` | its type's name | What people call it, shown on the Tags tab, such as `Harbor`. Up to 100 characters. |
+| `registries[].readToken` | none | The file in `secretsDir` with the read-only credential tags are read with. Without it, tags are read anonymously. Not for `ecr`. |
+| `registries[].readUsername` | `token` | The user `readToken` belongs to, for a registry that wants one. |
+| `registries[].caFile` | the system's | A PEM file of certificate authorities its API is trusted by, besides the system's, for a registry on a private CA. |
 | `registries[].allowedAddresses` | any | Addresses or CIDR ranges its webhooks can come from. Worth setting for Docker Hub and Quay. |
 
 ## Data
@@ -168,6 +213,7 @@ The plugin serves its metrics to core (`telemetry.metrics` in its manifest), whi
 | `registry_webhooks_total` | counter | `registry`, `source` (`direct`, `forwarded`), `result` | Webhooks taken or refused: `accepted`, `duplicate`, `ignored`, `bad_request`, `unavailable`, or why one was refused: `bad_secret`, `bad_address` or `no_secret` |
 | `registry_events_total` | counter | `registry` | Push events published |
 | `registry_pushes_dropped_total` | counter | `registry`, `reason` | Pushes that made no event: `no_repository`, `archived`, `duplicate`, `unreadable` or `too_old` |
+| `registry_tag_reads_total` | counter | `registry`, `result` | Reads of a repository's tags: `ok`, `cached`, `not_found`, `refused` (check `readToken`), `failed` or `unreachable` |
 | `registry_spool_depth` | gauge | | Webhooks taken and not yet made into events: a plugin that falls behind shows here first |
 
 ## Development

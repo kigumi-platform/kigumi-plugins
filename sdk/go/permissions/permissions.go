@@ -32,6 +32,9 @@ const (
 	RegistryEventRead   = "registry.event.read"
 )
 
+// registry.v1's, on the oci Repository whose tags are read.
+const RegistryTagRead = "registry.tag.read"
+
 // workflow.v1's, on the entity a run is of.
 const (
 	WorkflowRunRead   = "workflow.run.read"
@@ -47,6 +50,6 @@ var Contract = []string{
 	CatalogEntityRead, CatalogEntityDiscover, CatalogProblemsRead,
 	DeploymentSourceHistoryRead,
 	ScmEventCreate, ScmEventRead, ScmPullRequestRead, ScmStatusCreate,
-	RegistryEventCreate, RegistryEventRead,
+	RegistryEventCreate, RegistryEventRead, RegistryTagRead,
 	WorkflowRunRead, WorkflowLogRead, WorkflowRunStart, WorkflowRunStop, WorkflowRunDelete, WorkflowWaitUse,
 }

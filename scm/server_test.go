@@ -566,3 +566,13 @@ func TestRepositoryReads(t *testing.T) {
 		t.Errorf("no host: %d %s", rec.Code, rec.Body)
 	}
 }
+
+// TestNoEventsYet: a log with nothing in it yet answers an empty list,
+// which the contract checks take as an array, not null.
+func TestNoEventsYet(t *testing.T) {
+	g := newRig(t)
+	rec := g.do("GET", "/_kigumi/cap/scm.v1/events", "alice", nil, "")
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"items":[]`) {
+		t.Fatalf("events: %d %s", rec.Code, rec.Body)
+	}
+}

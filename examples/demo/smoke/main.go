@@ -2652,6 +2652,7 @@ func triggers(alice, bob *user) {
 			failed(fmt.Sprintf("a release of the image: %+v, want a deploy of its digest", d))
 		}
 	}
+	tags(bob, release)
 	if send("image", map[string]any{"repository": "acme/receipts", "tag": candidate}) == nil {
 		return
 	}
@@ -2663,6 +2664,52 @@ func triggers(alice, bob *user) {
 		return
 	}
 	approvals(alice, bob, d.Run, candidate)
+}
+
+// tags checks the Tags and Images tabs for bob: receipts' image with the
+// release just pushed (its push dropped what registry kept), its
+// multi-platform 1.5.0 signed, and receipts' Helm chart.
+func tags(bob *user, release string) {
+	type tag struct {
+		Name, Kind, Digest string
+		Platforms          []string
+		Signed             bool
+		Chart              *struct{ Version string }
+	}
+	var ans struct {
+		Items []tag
+		Image string
+	}
+	p := "/api/registry/tags?ref=" + q("repository:default/receipts-image") + "&limit=100"
+	if !bob.getJSON(p, &ans) {
+		return
+	}
+	has := func(f func(tag) bool) bool { return slices.ContainsFunc(ans.Items, f) }
+	switch {
+	case ans.Image != "127.0.0.1:8097/acme/receipts":
+		fail(bob, http.MethodGet, p, "image "+ans.Image)
+	case !has(func(t tag) bool { return t.Name == release && t.Kind == "image" && t.Digest != "" }):
+		fail(bob, http.MethodGet, p, fmt.Sprintf("no %s image: %+v", release, ans.Items))
+	case !has(func(t tag) bool { return t.Name == "1.5.0" && t.Kind == "index" && len(t.Platforms) == 2 && t.Signed }):
+		fail(bob, http.MethodGet, p, fmt.Sprintf("no signed multi-platform 1.5.0: %+v", ans.Items))
+	case has(func(t tag) bool { return strings.HasSuffix(t.Name, ".sig") }):
+		fail(bob, http.MethodGet, p, "a signature listed as a tag")
+	}
+	p = "/api/registry/tags?ref=" + q("repository:default/receipts-chart")
+	if bob.getJSON(p, &ans) && !slices.ContainsFunc(ans.Items, func(t tag) bool { return t.Kind == "helm" && t.Chart != nil && t.Chart.Version == "1.0.0" }) {
+		fail(bob, http.MethodGet, p, fmt.Sprintf("no Helm chart 1.0.0: %+v", ans.Items))
+	}
+	var images struct{ Items []struct{ Ref string } }
+	p = "/api/registry/images?entity=" + q("component:default/receipts")
+	if bob.getJSON(p, &images) && len(images.Items) != 2 {
+		fail(bob, http.MethodGet, p, fmt.Sprintf("images %+v, want receipts' image and chart", images.Items))
+	}
+	newUser("anonymous").get("/registry/assets/tab.js")
+	for page, tab := range map[string]string{"/catalog/repository/default/receipts-image": "/-/registry/tags", "/catalog/component/default/receipts": "/-/registry/entity-images"} {
+		if b := bob.get(page); b != nil && !strings.Contains(string(b), tab) {
+			fail(bob, http.MethodGet, page, "no "+tab+" tab")
+		}
+	}
 }
 
 // approvals checks a run waiting at Dagu's approval gate: listed with

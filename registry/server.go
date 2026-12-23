@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -22,6 +23,7 @@ import (
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/audit"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/authz"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/catalog"
+	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/entitymatch"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/events"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/health"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/logs"
@@ -59,6 +61,10 @@ type config struct {
 	Registries   map[string]*registry
 	MaxBodyBytes int64
 	SpoolMax     int
+	// tab is the entities with the Tags tab, entity those with the Images
+	// tab; tabs the extensions answer for a catalog without and with not.
+	tab, entity *entitymatch.Match
+	tabs        [2]extensionsAnswer
 }
 
 func parseConfig(raw []byte) (*config, error) {
@@ -69,13 +75,34 @@ func parseConfig(raw []byte) (*config, error) {
 		Spool        struct {
 			MaxItems int `json:"maxItems"`
 		} `json:"spool"`
+		RepositoryTabs *tabConfig `json:"repositoryTabs"`
+		EntityTab      *tabConfig `json:"entityTab"`
 	}
 	dec := json.NewDecoder(strings.NewReader(string(raw)))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&in); err != nil {
 		return nil, err
 	}
-	c := &config{SecretsDir: in.SecretsDir, Registries: map[string]*registry{}, MaxBodyBytes: in.MaxBodyBytes, SpoolMax: in.Spool.MaxItems}
+	c := &config{SecretsDir: in.SecretsDir, Registries: map[string]*registry{}, MaxBodyBytes: in.MaxBodyBytes, SpoolMax: in.Spool.MaxItems, tab: defaultTab(), entity: defaultEntityTab()}
+	for _, t := range []struct {
+		key  string
+		in   *tabConfig
+		into **entitymatch.Match
+	}{{"repositoryTabs", in.RepositoryTabs, &c.tab}, {"entityTab", in.EntityTab, &c.entity}} {
+		if t.in == nil {
+			continue
+		}
+		if t.in.Match == nil {
+			return nil, errors.New(t.key + ": a match is required")
+		}
+		if err := cmp.Or(t.in.Match.Check(), t.in.Match.CheckKindRefs()); err != nil {
+			return nil, fmt.Errorf("%s.match.%w", t.key, err)
+		}
+		*t.into = t.in.Match
+	}
+	for i, withNot := range []bool{false, true} {
+		c.tabs[i] = extensionsFor(c.tab, c.entity, withNot)
+	}
 	if c.MaxBodyBytes == 0 {
 		c.MaxBodyBytes = defaultMaxBodyBytes
 	}
@@ -99,7 +126,7 @@ func parseConfig(raw []byte) (*config, error) {
 		if _, dup := c.Registries[r.ID]; dup {
 			return nil, fmt.Errorf("registries: %s twice", r.ID)
 		}
-		if r.WebhookSecret != "" && c.SecretsDir == "" {
+		if (r.WebhookSecret != "" || r.ReadToken != "") && c.SecretsDir == "" {
 			return nil, fmt.Errorf("registries.%s names a secret, so secretsDir is required", r.ID)
 		}
 		c.Registries[r.ID] = r
@@ -125,6 +152,7 @@ type server struct {
 	log     *eventLog
 	wake    chan struct{}
 	refused *refusals
+	answers answers
 
 	m struct {
 		reg      *metrics.Registry
@@ -132,6 +160,7 @@ type server struct {
 		events   *prometheus.CounterVec
 		dropped  *prometheus.CounterVec
 		spool    prometheus.Gauge
+		tagReads *prometheus.CounterVec
 	}
 
 	mu  sync.Mutex
@@ -164,9 +193,13 @@ func newServer(token, core, dataDir string) (*server, error) {
 	s.api.HandleFunc("POST /_kigumi/cap/registry.v1/registries/{registry}/hooks", s.handleHook)
 	s.api.HandleFunc("POST /_kigumi/cap/registry.v1/registries/{registry}/events", s.handleForward)
 	s.api.HandleFunc("GET /_kigumi/cap/registry.v1/events", s.handleEvents)
-	s.api.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+	s.api.HandleFunc("GET /_kigumi/cap/registry.v1/repositories/{namespace}/{name}/tags", s.handleTags)
+	s.api.HandleFunc("GET /_kigumi/cap/"+entityUICapability+"/extensions", s.handleExtensions)
+	s.api.HandleFunc("GET /_kigumi/cap/"+entityUICapability+"/presence", s.handlePresence)
+	s.api.HandleFunc("/_kigumi/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "not_found", "no such endpoint")
 	})
+	s.api.HandleFunc("/", s.serveUI)
 	s.health.ReadyWhen(health.Configured, "Spool")
 	s.health.Set("Spool", true, "Taking", "")
 	return s, nil
@@ -178,6 +211,7 @@ func (s *server) initMetrics() {
 	s.m.webhooks = r.Counter("webhooks_total", "Webhooks taken or refused, by registry, source (direct or forwarded) and result: accepted, duplicate, ignored, unavailable or a reason refused, such as bad_secret.", "registry", "source", "result")
 	s.m.events = r.Counter("events_total", "Push events published, by registry.", "registry")
 	s.m.dropped = r.Counter("pushes_dropped_total", "Pushes heard of that made no event, by registry and reason: no_repository, archived, duplicate, unreadable or too_old.", "registry", "reason")
+	s.m.tagReads = r.Counter("tag_reads_total", "Reads of a repository's tags from its registry, by registry and result: ok, cached, not_found, refused, failed or unreachable.", "registry", "result")
 	s.m.spool = r.Gauge("spool_depth", "Webhooks taken and not yet made into events.").WithLabelValues()
 	s.api.Handle("GET /_kigumi/metrics", r.Handler())
 }
@@ -191,7 +225,7 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnauthorized, "unauthorized", "missing or invalid plugin token")
 		return
 	}
-	route.Named(s.api).ServeHTTP(w, r)
+	route.Hand(s.api, apiRoutes, mountPrefix).ServeHTTP(w, r)
 }
 
 func (s *server) tokenOK(r *http.Request) bool {
@@ -444,6 +478,9 @@ func (s *server) handleEvents(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "bad_cursor", "cursor is not one listEvents gave")
 		return
 	}
+	if evs == nil {
+		evs = []event{} // none yet is an empty list, not null
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": evs, "nextCursor": next})
 }
 
@@ -599,6 +636,7 @@ func (s *server) publish(ctx context.Context, d *delivery, p *pushed, drop func(
 	if _, err := s.seen.add(key); err != nil {
 		return err
 	}
+	s.answers.drop(p.Repositories) // the tags tab reads them again
 	e, err := s.log.append(event{ID: p.DeliveryID, Type: typePush, Time: s.now().UTC(), Subject: lookup.Identity, Data: p.push})
 	if err != nil {
 		slog.Error("cannot keep an event for listEvents", "err", err)
@@ -672,14 +710,37 @@ func (s *server) manifest() map[string]any {
 		"title":       "Artifact registries",
 		"description": "Takes artifact registries' webhooks, straight or from a forwarder such as Argo Events, and publishes the images pushed for Workflows' image triggers",
 		"telemetry":   map[string]any{"metrics": map[string]any{"prefix": metrics.Prefix(defaultPluginName)}},
-		"provides":    []string{"registry.v1"},
-		"requires":    []string{"catalog.v1", "permission.v1"},
-		"events":      map[string]any{"provides": []string{typePush}},
+		"provides":    []string{"registry.v1", entityUICapability},
+		"mount":       defaultPrefix,
+		"public":      []string{"/assets/"}, // the tabs' module, which the catalog loads without a session
+		"api":         map[string]any{"openapi": "/openapi.yml"},
+		// What it may make the catalog do when it reads for a person.
+		"delegation": map[string][]string{"catalog.v1": {permissions.CatalogEntityRead}},
+		"requires":   []string{"catalog.v1", "permission.v1"},
+		"events":     map[string]any{"provides": []string{typePush}},
 		"configSchema": map[string]any{
 			"type":                 "object",
 			"additionalProperties": false,
 			"properties": map[string]any{
-				"secretsDir": str("The directory of the secrets registries name (webhookSecret), one file each, such as a mounted Kubernetes Secret; read on every use, so a secret rotated in place takes at once"),
+				"repositoryTabs": map[string]any{
+					"description":          "The Tags tab on a Repository's page; unset, oci Repositories",
+					"type":                 "object",
+					"additionalProperties": false,
+					"required":             []string{"match"},
+					"properties": map[string]any{
+						"match": entitymatch.Schema("The entities that get the tab: Repositories, of a registry registry is configured for"),
+					},
+				},
+				"entityTab": map[string]any{
+					"description":          "The Images tab on the pages of entities with oci Repositories (spec.repositories), with each one's tags; unset, components, APIs, resources and systems",
+					"type":                 "object",
+					"additionalProperties": false,
+					"required":             []string{"match"},
+					"properties": map[string]any{
+						"match": entitymatch.Schema("The entities that get the tab, such as components and the images they ship as"),
+					},
+				},
+				"secretsDir": str("The directory of the secrets registries name (webhookSecret, readToken), one file each, such as a mounted Kubernetes Secret; read on every use, so a secret rotated in place takes at once"),
 				"maxBodyBytes": map[string]any{"type": "integer", "minimum": 1 << 16, "maximum": maxMaxBodyBytes, "default": defaultMaxBodyBytes,
 					"description": "The largest webhook taken, in bytes; a larger one is answered 413"},
 				"spool": map[string]any{"type": "object", "additionalProperties": false, "description": "Webhooks taken and not yet made into events, kept on disk",
@@ -692,6 +753,10 @@ func (s *server) manifest() map[string]any {
 							"type":          map[string]any{"type": "string", "enum": registryTypes, "description": "What kind of registry it is"},
 							"host":          str("Its host, as images name it, such as harbor.example.com: Repositories' oci:// URLs are matched on it. Left out for ghcr.io, docker.io and quay.io; an ECR registry's is <account>.dkr.ecr.<region>.amazonaws.com"),
 							"webhookSecret": str("The file in secretsDir with the secret its webhooks carry; a second line holds the one before while it is rotated. Without it, the registry's pushes are taken only from a forwarder"),
+							"title":         map[string]any{"type": "string", "maxLength": 100, "description": "What people call it, on the Tags tab; unset, its type's name, such as Harbor"},
+							"readToken":     str("The file in secretsDir with the credential its tags are read with: a token or password, read on every use. Unset, they are read anonymously, as a public repository's can be. Not for ECR"),
+							"readUsername":  str("The user readToken belongs to, for a registry that wants one, such as Docker Hub, Quay's robot accounts or Harbor's; unset, token"),
+							"caFile":        str("A PEM file of the certificate authorities its API is trusted by, besides the system's, for a registry on a private CA"),
 							"allowedAddresses": map[string]any{"type": "array", "maxItems": 100, "items": map[string]any{"type": "string"},
 								"description": "Addresses or CIDR ranges its webhooks may come from; worth setting for Docker Hub and Quay, whose secret is in the URL"},
 						}}},

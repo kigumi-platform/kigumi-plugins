@@ -60,6 +60,8 @@ spec:
   dependsOn: [resource:receipts-db]
   repositories:
     - {repository: acme-platform, path: services/receipts}
+    - {repository: receipts-image}
+    - {repository: receipts-chart}
 ---
 apiVersion: kigumi/v1
 kind: Instance

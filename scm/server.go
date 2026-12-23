@@ -528,6 +528,9 @@ func (s *server) handleEvents(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "bad_cursor", "cursor is not one listEvents gave")
 		return
 	}
+	if evs == nil {
+		evs = []event{} // none yet is an empty list, not null
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": evs, "nextCursor": next})
 }
 

@@ -390,6 +390,9 @@ plugins:
           host: 127.0.0.1:8097
           webhookSecret: forge-hook
           allowedAddresses: [127.0.0.1]
+          title: Forge                 # on the Tags tab
+          readToken: forge-read        # its tags are read with this (Tags and Images tabs)
+          caFile: data/forge/cert.pem  # forge's own certificate, as a registry on a private CA has
 
   - name: workflows              # the Workflows page: form, review, start
     run: ../../workflows/bin/workflows

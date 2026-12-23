@@ -30,6 +30,19 @@ const (
 
 var registryTypes = []string{typeHarbor, typeGHCR, typeDockerHub, typeQuay, typeACR, typeECR, typeArtifactory, typeDistribution}
 
+// registryTitles name each type for people, as a registry without a title
+// of its own is shown.
+var registryTitles = map[string]string{
+	typeHarbor:       "Harbor",
+	typeGHCR:         "GitHub Container Registry",
+	typeDockerHub:    "Docker Hub",
+	typeQuay:         "Quay",
+	typeACR:          "Azure Container Registry",
+	typeECR:          "Amazon ECR",
+	typeArtifactory:  "Artifactory",
+	typeDistribution: "Registry",
+}
+
 // defaultHost is a hosted registry's address; the others need host.
 var defaultHost = map[string]string{
 	typeGHCR:      "ghcr.io",
@@ -78,6 +91,10 @@ type registryConfig struct {
 	Host             string   `json:"host"`
 	WebhookSecret    string   `json:"webhookSecret"`
 	AllowedAddresses []string `json:"allowedAddresses"`
+	Title            string   `json:"title"`
+	ReadUsername     string   `json:"readUsername"`
+	ReadToken        string   `json:"readToken"`
+	CAFile           string   `json:"caFile"`
 }
 
 // registry is a configured registry.
@@ -105,8 +122,23 @@ func newRegistry(c registryConfig) (*registry, error) {
 			return nil, fmt.Errorf("registries.%s: host %q is not an ECR registry's, <account>.dkr.ecr.<region>.amazonaws.com", c.ID, c.Host)
 		}
 	}
-	if f := c.WebhookSecret; f != "" && (filepath.Base(f) != f || strings.HasPrefix(f, ".")) {
-		return nil, fmt.Errorf("registries.%s: %q: a file name in secretsDir, not a path", c.ID, f)
+	for _, f := range []string{c.WebhookSecret, c.ReadToken} {
+		if f != "" && (filepath.Base(f) != f || strings.HasPrefix(f, ".")) {
+			return nil, fmt.Errorf("registries.%s: %q: a file name in secretsDir, not a path", c.ID, f)
+		}
+	}
+	switch {
+	case c.ReadUsername != "" && c.ReadToken == "":
+		return nil, fmt.Errorf("registries.%s: readUsername goes with readToken", c.ID)
+	case c.Type == typeECR && c.ReadToken != "":
+		return nil, fmt.Errorf("registries.%s: ECR's tags are read with AWS credentials, which the plugin doesn't take yet: leave readToken out", c.ID)
+	case len(c.ReadUsername) > 256:
+		return nil, fmt.Errorf("registries.%s: readUsername is at most 256 characters", c.ID)
+	}
+	if c.Title = strings.TrimSpace(c.Title); c.Title == "" {
+		c.Title = registryTitles[c.Type]
+	} else if len(c.Title) > 100 {
+		return nil, fmt.Errorf("registries.%s: title is at most 100 characters", c.ID)
 	}
 	r := &registry{registryConfig: c}
 	for _, a := range c.AllowedAddresses {

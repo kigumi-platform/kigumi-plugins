@@ -4,7 +4,8 @@
 // for the repositories in its state, and, asked on /-/, pushes a commit,
 // opens a pull request or pushes an image, sending the webhook a real host
 // would: GitHub's push and pull_request events, signed, to scm, and a
-// distribution registry's notification to registry. It serves https with a
+// distribution registry's notification to registry; and the OCI
+// Distribution API's reads of its images (oci.go). It serves https with a
 // certificate of its own, made once in --tls-dir (cert.pem, which scm trusts
 // by its caFile, and key.pem), as a host on a private CA would. Demo only:
 // loopback only, state in memory.
@@ -71,27 +72,34 @@ type forge struct {
 	scmKey   string
 	regHook  string
 	regKey   string
+	regRead  string
 	statuses []string
 	// byCommit are the statuses of each commit, owner/name@sha, newest
 	// first, as GitHub lists them.
 	byCommit map[string][]map[string]any
+	// oci are the registry's repositories, blobs its manifests and
+	// configs, by digest.
+	oci   map[string]*ociRepo
+	blobs map[string]ociBlob
 }
 
 func main() {
-	f := &forge{repos: map[string]*repo{}, byCommit: map[string][]map[string]any{}}
+	f := &forge{repos: map[string]*repo{}, byCommit: map[string][]map[string]any{}, oci: map[string]*ociRepo{}, blobs: map[string]ociBlob{}}
 	flag.StringVar(&f.listen, "listen", "127.0.0.1:8097", "address to serve on")
 	flag.StringVar(&f.scmHook, "scm-hook", "", "where to send git webhooks, scm's hooks URL")
 	scmSecret := flag.String("scm-secret-file", "", "file with the git webhooks' signing secret")
 	flag.StringVar(&f.regHook, "registry-hook", "", "where to send registry notifications, registry's hooks URL")
 	regSecret := flag.String("registry-secret-file", "", "file with the registry notifications' token")
+	regRead := flag.String("registry-read-file", "", "file with the password /token takes for reading the registry; unset, anyone reads")
 	tlsDir := flag.String("tls-dir", "data/forge", "directory of its certificate and key, made when missing")
 	flag.Parse()
 	cert, key, err := certificate(*tlsDir)
 	if err != nil {
 		log.Fatal(err)
 	}
-	f.scmKey, f.regKey = readSecret(*scmSecret), readSecret(*regSecret)
+	f.scmKey, f.regKey, f.regRead = readSecret(*scmSecret), readSecret(*regSecret), readSecret(*regRead)
 	f.seed()
+	f.seedImages()
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/v3/repos/{owner}/{name}", f.repo(f.getRepo))
@@ -107,6 +115,8 @@ func main() {
 	mux.HandleFunc("POST /-/push", f.push)
 	mux.HandleFunc("POST /-/pull", f.openPull)
 	mux.HandleFunc("POST /-/image", f.pushImage)
+	mux.HandleFunc("GET /token", f.token)
+	mux.HandleFunc("GET /v2/", f.v2)
 	mux.HandleFunc("GET /-/statuses", func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
 		defer f.mu.Unlock()
@@ -438,7 +448,8 @@ func (f *forge) sendGit(w http.ResponseWriter, event string, body, answer map[st
 	f.send(w, f.scmHook, h, b, answer)
 }
 
-// pushImage pushes a tag of an image, with a new digest, and tells
+// pushImage pushes a tag of an image, with a new digest, which /v2/
+// serves, and tells
 // registry as a distribution registry does.
 func (f *forge) pushImage(w http.ResponseWriter, req *http.Request) {
 	var in struct{ Repository, Tag, Actor string }
@@ -446,7 +457,7 @@ func (f *forge) pushImage(w http.ResponseWriter, req *http.Request) {
 		http.Error(w, `want {"repository": "acme/receipts", "tag": "v1.6.0"}`, http.StatusBadRequest)
 		return
 	}
-	digest := "sha256:" + sha() + sha()[:24]
+	digest := f.pushTag(in.Repository, in.Tag)
 	ev := map[string]any{"id": sha()[:32], "timestamp": time.Now().UTC().Format(time.RFC3339Nano), "action": "push",
 		"target": map[string]any{"mediaType": "application/vnd.oci.image.manifest.v1+json", "size": 1234, "digest": digest,
 			"repository": in.Repository, "tag": in.Tag, "url": f.base() + "/v2/" + in.Repository + "/manifests/" + digest},

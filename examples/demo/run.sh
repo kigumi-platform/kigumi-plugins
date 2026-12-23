@@ -110,9 +110,10 @@ fi
 
 # scm's and registry's secrets (kigumi.yml secretsDir), which forge (below)
 # signs its webhooks with: random, made once. forge-api is the read token
-# scm sends forge's API, which takes any.
+# scm sends forge's API, which takes any; forge-read is what registry reads
+# forge's images with, which forge's token service checks.
 (umask 077 && mkdir -p data/scm-secrets data/registry-secrets)
-for f in data/scm-secrets/forge-hook data/scm-secrets/forge-api data/scm-secrets/forge-status data/registry-secrets/forge-hook; do
+for f in data/scm-secrets/forge-hook data/scm-secrets/forge-api data/scm-secrets/forge-status data/registry-secrets/forge-hook data/registry-secrets/forge-read; do
 	[ -s "$f" ] || (umask 077 && head -c 32 /dev/urandom | base64 | tr -d '/+=' > "$f")
 done
 
@@ -258,6 +259,7 @@ auditstore_pid=$!
 data/bin/forge --listen 127.0.0.1:8097 --tls-dir data/forge \
 	--scm-hook http://127.0.0.1:8080/api/_cap/scm.v1/hosts/forge/hooks --scm-secret-file data/scm-secrets/forge-hook \
 	--registry-hook http://127.0.0.1:8080/api/_cap/registry.v1/registries/forge/hooks --registry-secret-file data/registry-secrets/forge-hook \
+	--registry-read-file data/registry-secrets/forge-read \
 	>data/forge.log 2>&1 &
 forge_pid=$!
 

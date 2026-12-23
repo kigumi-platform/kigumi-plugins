@@ -31,7 +31,7 @@ spec:
   rules:
     - effect: allow
       subjects: [group:default/dev]
-      permissions: [scm.pullrequest.read]
+      permissions: [scm.pullrequest.read, registry.tag.read]
       resources: {types: [catalog-entity], kinds: [repository]}
 ---
 # release-bot opens plugins and reads the catalog, to read the Repositories

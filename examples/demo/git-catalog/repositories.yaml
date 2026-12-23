@@ -65,6 +65,17 @@ spec:
 apiVersion: kigumi/v1
 kind: Repository
 metadata:
+  name: receipts-chart
+  description: The receipts service's Helm chart, as an OCI artifact
+spec:
+  type: oci
+  url: oci://127.0.0.1:8097/acme/charts/receipts
+  owner: dev
+  purpose: charts
+---
+apiVersion: kigumi/v1
+kind: Repository
+metadata:
   name: acme-charts
   description: The Helm charts services deploy with
 spec:

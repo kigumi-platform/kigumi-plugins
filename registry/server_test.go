@@ -44,6 +44,9 @@ type rig struct {
 	events   []map[string]any
 	audits   []map[string]any
 	archived bool
+	// entities are the catalog's, by path, for reads as a person; nobody
+	// reads none.
+	entities map[string]any
 }
 
 // identities: alice holds everything, forwarder registry.event.create
@@ -134,7 +137,14 @@ func (g *rig) fakeCore(w http.ResponseWriter, r *http.Request) {
 		g.mu.Unlock()
 		w.WriteHeader(http.StatusAccepted)
 	default:
-		writeError(w, http.StatusNotFound, "not_found", r.URL.Path)
+		g.mu.Lock()
+		e, ok := g.entities[r.URL.Path]
+		g.mu.Unlock()
+		if !ok || r.Header.Get("X-Kigumi-Identity") == "nobody" {
+			writeError(w, http.StatusNotFound, "not_found", r.URL.Path)
+			return
+		}
+		writeJSON(w, http.StatusOK, e)
 	}
 }
 
@@ -341,4 +351,14 @@ func TestWebhookDrops(t *testing.T) {
 	}
 	g.settle()
 	g.waitEvents(0)
+}
+
+// TestNoEventsYet: a log with nothing in it yet answers an empty list,
+// which the contract checks take as an array, not null.
+func TestNoEventsYet(t *testing.T) {
+	g := newRig(t)
+	rec := g.do("GET", "/_kigumi/cap/registry.v1/events", "alice", nil, "")
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"items":[]`) {
+		t.Fatalf("events: %d %s", rec.Code, rec.Body)
+	}
 }
