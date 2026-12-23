@@ -77,9 +77,17 @@ function thead(...names) {
   return head;
 }
 
+// CHECKS are a pull request's checks, all its head commit's statuses
+// together, as the page says them.
+const CHECKS = {
+  success: { label: "Passing", tone: "k-tone-ok" },
+  failure: { label: "Failing", tone: "k-tone-danger" },
+  pending: { label: "Running", tone: "k-tone-warning" },
+};
+
 function prTable(items) {
   const table = el("table", null, { class: "k-middle" });
-  table.append(thead("Pull request", "State", "Branches", "Author", "Updated"));
+  table.append(thead("Pull request", "State", "Checks", "Branches", "Author", "Updated"));
   const tbody = el("tbody");
   for (const pr of items) {
     const title = el("td");
@@ -88,12 +96,18 @@ function prTable(items) {
     const state = el("td");
     state.append(el("span", pr.state, { class: `k-badge ${TONES[pr.state] ?? ""}`.trim() }));
     if (pr.draft) state.append(" ", el("span", "draft", { class: "k-badge" }));
+    const checks = el("td");
+    if (pr.checks && pr.checks !== "none") {
+      checks.append(el("span", CHECKS[pr.checks]?.label ?? pr.checks, { class: `k-badge ${CHECKS[pr.checks]?.tone ?? ""}`.trim() }));
+    } else {
+      checks.append(el("span", pr.checks === "none" ? "None" : "—", { class: "k-muted" }));
+    }
     const branches = el("td", null, { class: "k-small" });
     if (pr.source || pr.target) branches.append(el("code", pr.source || "?"), " → ", el("code", pr.target || "?"));
     const updated = el("td");
     updated.append(when(pr.updatedAt));
     const tr = el("tr");
-    tr.append(title, state, branches, el("td", pr.author ?? ""), updated);
+    tr.append(title, state, checks, branches, el("td", pr.author ?? ""), updated);
     tbody.append(tr);
   }
   table.append(tbody);
@@ -102,14 +116,19 @@ function prTable(items) {
 
 function branchTable(items) {
   const table = el("table", null, { class: "k-middle" });
-  table.append(thead("Branch"));
+  table.append(thead("Branch", "Last commit", ""));
   const tbody = el("tbody");
   for (const b of items) {
     const td = el("td");
     td.append(el("code", b.name));
     if (b.default) td.append(" ", el("span", "default", { class: "k-badge k-tone-info" }));
+    if (b.protected) td.append(" ", el("span", "protected", { class: "k-badge" }));
+    const changed = el("td");
+    changed.append(b.changedAt ? when(b.changedAt) : el("span", "—", { class: "k-muted" }));
+    const open = el("td");
+    if (web(b.href)) open.append(el("a", "Open on the git host ↗", { href: b.href, target: "_blank", rel: "noopener noreferrer" }));
     const tr = el("tr");
-    tr.append(td);
+    tr.append(td, changed, open);
     tbody.append(tr);
   }
   table.append(tbody);

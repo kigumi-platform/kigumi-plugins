@@ -181,6 +181,10 @@ type prItem struct {
 	Target    string     `json:"target,omitempty"`
 	UpdatedAt *time.Time `json:"updatedAt,omitempty"`
 	Href      string     `json:"href"`
+	// Checks are its head commit's statuses, all together: what CI and
+	// kigumi's own runs reported on it.
+	Checks string `json:"checks,omitempty"`
+	sha    string
 }
 
 type prAnswer struct {
@@ -267,13 +271,55 @@ func (s *server) handlePullRequests(w http.ResponseWriter, r *http.Request) {
 			ans.NextCursor = strconv.Itoa(page + 1)
 		}
 	}
+	for i := range ans.Items {
+		ans.Items[i].Checks = checksOf(r.Context(), client, repo, ans.Items[i].sha)
+	}
 	s.answers.put(key, ref, ans, s.now())
 	writeJSON(w, http.StatusOK, ans)
 }
 
+// checksOf is a commit's statuses all together: failure when the newest of
+// some context failed or erred, pending while one is, success when all
+// passed, none without any. "" when the host can't say, so the page shows
+// nothing rather than a guess.
+func checksOf(ctx context.Context, client *scm.Client, repo, sha string) string {
+	if sha == "" {
+		return ""
+	}
+	sts, _, err := client.Repositories.ListStatus(ctx, repo, sha, scm.ListOptions{Page: 1, Size: 100})
+	if err != nil {
+		return ""
+	}
+	return rollup(sts)
+}
+
+// rollup is statuses, newest first, all together.
+func rollup(sts []*scm.Status) string {
+	newest := map[string]scm.State{} // by context; the host lists newest first
+	for _, st := range sts {
+		if _, seen := newest[st.Label]; !seen {
+			newest[st.Label] = st.State
+		}
+	}
+	if len(newest) == 0 {
+		return "none"
+	}
+	ans := "success"
+	for _, state := range newest {
+		switch state {
+		case scm.StateFailure, scm.StateError, scm.StateCanceled:
+			return "failure"
+		case scm.StatePending, scm.StateRunning:
+			ans = "pending"
+		}
+	}
+	return ans
+}
+
 func toPRItem(pr *scm.PullRequest) prItem {
 	it := prItem{Number: pr.Number, Title: truncate(pr.Title, 256), State: "open", Draft: pr.Draft, Author: truncate(pr.Author.Login, 256),
-		Source: truncate(firstOf(pr.Source, pr.Head.Name), 512), Target: truncate(firstOf(pr.Target, pr.Base.Name), 512), Href: truncate(pr.Link, 2048)}
+		Source: truncate(firstOf(pr.Source, pr.Head.Name), 512), Target: truncate(firstOf(pr.Target, pr.Base.Name), 512), Href: truncate(pr.Link, 2048),
+		sha: firstOf(pr.Sha, pr.Head.Sha)}
 	switch {
 	case pr.Merged:
 		it.State = "merged"
@@ -288,8 +334,36 @@ func toPRItem(pr *scm.PullRequest) prItem {
 }
 
 type branchItem struct {
-	Name    string `json:"name"`
-	Default bool   `json:"default,omitempty"`
+	Name      string     `json:"name"`
+	Default   bool       `json:"default,omitempty"`
+	ChangedAt *time.Time `json:"changedAt,omitempty"`
+	Href      string     `json:"href,omitempty"`
+	sha       string
+}
+
+// branchHref is where the host shows a branch, by its web address and
+// type; "" for a host whose address for it isn't known.
+func branchHref(typ, link, name string) string {
+	if link == "" {
+		return ""
+	}
+	link = strings.TrimRight(link, "/")
+	b := url.PathEscape(name)
+	switch typ {
+	case typeGitHub:
+		return link + "/tree/" + b
+	case typeGitLab:
+		return link + "/-/tree/" + b
+	case typeGitea:
+		return link + "/src/branch/" + b
+	case typeBitbucketCloud:
+		return link + "/src/" + b
+	case typeBitbucketDataCenter:
+		return link + "/browse?at=" + url.QueryEscape("refs/heads/"+name)
+	case typeAzureDevOps:
+		return link + "?version=GB" + url.QueryEscape(name)
+	}
+	return ""
 }
 
 func (s *server) handleBranches(w http.ResponseWriter, r *http.Request) {
@@ -322,12 +396,26 @@ func (s *server) handleBranches(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	items := []branchItem{}
-	if page == 1 && info.Branch != "" {
-		items = append(items, branchItem{Name: info.Branch, Default: true})
-	}
+	var head string // the default branch's, when listed
 	for _, b := range refs {
 		if name := strings.TrimPrefix(b.Name, "refs/heads/"); name != info.Branch {
-			items = append(items, branchItem{Name: truncate(name, 512)})
+			items = append(items, branchItem{Name: truncate(name, 512), sha: b.Sha})
+		} else {
+			head = b.Sha
+		}
+	}
+	if page == 1 && info.Branch != "" {
+		items = append([]branchItem{{Name: info.Branch, Default: true, sha: head}}, items...)
+	}
+	for i := range items {
+		items[i].Href = truncate(branchHref(h.Type, info.Link, items[i].Name), 2048)
+		if items[i].sha == "" {
+			continue
+		}
+		// When its newest commit was made; left out when the host can't say.
+		if c, _, err := client.Git.FindCommit(r.Context(), repo, items[i].sha); err == nil && c.Committer.Date.Year() > 1970 {
+			t := c.Committer.Date.UTC()
+			items[i].ChangedAt = &t
 		}
 	}
 	ans := map[string]any{"items": items}
@@ -372,7 +460,7 @@ func (s *server) handleStatus(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "bad_request", "url is an http or https address of at most 2048 characters")
 		return
 	}
-	c, h, repoPath, _ := s.repoFor(w, r, permissions.ScmStatusCreate)
+	c, h, repoPath, ref := s.repoFor(w, r, permissions.ScmStatusCreate)
 	if h == nil {
 		return
 	}
@@ -392,6 +480,7 @@ func (s *server) handleStatus(w http.ResponseWriter, r *http.Request) {
 		hostFailed(w, r, h, res, err)
 		return
 	}
+	s.answers.drop([]string{ref}) // the pull requests' checks change
 	w.WriteHeader(http.StatusCreated)
 }
 

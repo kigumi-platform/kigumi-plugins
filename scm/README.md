@@ -51,8 +51,8 @@ Events hold paths and names only: no file contents, diffs or commit messages. Th
 
 A git Repository's page gets two tabs:
 
-- **Pull requests**: open ones by default, or closed and merged, or all, newest first, each with its branches, author and when it was last updated, linking to the host.
-- **Branches**: the default branch first.
+- **Pull requests**: open ones by default, or closed and merged, or all, newest first, each with its checks, branches, author and when it was last updated, linking to the host. Checks are the head commit's statuses together, the newest of each context: Failing when one failed, Running while one runs, Passing when all passed. They are commit statuses, such as kigumi's own (`reportStatus`) and most CI's; GitHub's check runs (GitHub Actions) aren't among them.
+- **Branches**: the default branch first, each with when its newest commit was made and a link to it on the host.
 
 An entity kept in repositories, such as a component in a monorepo, gets a **Pull requests** tab too: for each Repository in its `spec.repositories` (up to 5), the pull requests that change a file in its `path`, of the newest 100.
 

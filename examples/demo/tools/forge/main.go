@@ -59,7 +59,8 @@ type repo struct {
 	branches map[string]string // name -> head commit
 	order    []string          // branches, the default first
 	pulls    []*pull
-	files    map[string][]string // commit -> the files it changed
+	files    map[string][]string  // commit -> the files it changed
+	when     map[string]time.Time // commit -> when it was made
 }
 
 type forge struct {
@@ -71,10 +72,13 @@ type forge struct {
 	regHook  string
 	regKey   string
 	statuses []string
+	// byCommit are the statuses of each commit, owner/name@sha, newest
+	// first, as GitHub lists them.
+	byCommit map[string][]map[string]any
 }
 
 func main() {
-	f := &forge{repos: map[string]*repo{}}
+	f := &forge{repos: map[string]*repo{}, byCommit: map[string][]map[string]any{}}
 	flag.StringVar(&f.listen, "listen", "127.0.0.1:8097", "address to serve on")
 	flag.StringVar(&f.scmHook, "scm-hook", "", "where to send git webhooks, scm's hooks URL")
 	scmSecret := flag.String("scm-secret-file", "", "file with the git webhooks' signing secret")
@@ -99,6 +103,7 @@ func main() {
 	mux.HandleFunc("GET /api/v3/repos/{owner}/{name}/compare/{spec...}", f.repo(f.compare))
 	mux.HandleFunc("GET /api/v3/repos/{owner}/{name}/commits/{sha}", f.repo(f.commit))
 	mux.HandleFunc("POST /api/v3/repos/{owner}/{name}/statuses/{sha}", f.repo(f.status))
+	mux.HandleFunc("GET /api/v3/repos/{owner}/{name}/statuses/{sha}", f.repo(f.listStatuses))
 	mux.HandleFunc("POST /-/push", f.push)
 	mux.HandleFunc("POST /-/pull", f.openPull)
 	mux.HandleFunc("POST /-/image", f.pushImage)
@@ -158,12 +163,13 @@ func readSecret(file string) string {
 // seed is the monorepo the billing services are kept in, with a few pull
 // requests: one for each service's folder, a draft and one merged.
 func (f *forge) seed() {
-	r := &repo{branches: map[string]string{}, files: map[string][]string{}}
-	for _, b := range []string{"main", "fix-receipt-retry", "invoices-pdf", "lint-rules"} {
+	r := &repo{branches: map[string]string{}, files: map[string][]string{}, when: map[string]time.Time{}}
+	now := time.Now().UTC()
+	for i, b := range []string{"main", "fix-receipt-retry", "invoices-pdf", "lint-rules"} {
 		r.branches[b] = sha()
+		r.when[r.branches[b]] = now.Add(-time.Duration(i*20+1) * time.Hour)
 		r.order = append(r.order, b)
 	}
-	now := time.Now().UTC()
 	add := func(title, state, source, author string, draft bool, age time.Duration, files ...string) {
 		p := &pull{Number: len(r.pulls) + 1, Title: title, State: state, Draft: draft, Source: source, Target: "main",
 			Author: author, Files: files, SHA: r.branches[source], UpdatedAt: now.Add(-age)}
@@ -177,6 +183,13 @@ func (f *forge) seed() {
 	add("Stricter lint rules", "open", "lint-rules", "alice", false, 50*time.Hour, "tools/lint.sh")
 	add("Keep receipts for seven years", "merged", "receipts-retention", "bob", false, 5*24*time.Hour, "services/receipts/retention.go")
 	f.repos["acme/platform"] = r
+	// A check each, as CI would have left them.
+	status := func(branch, state, context, desc string) {
+		f.byCommit["acme/platform@"+r.branches[branch]] = []map[string]any{{"id": len(f.byCommit) + 1, "state": state, "context": context, "description": desc,
+			"created_at": now.Format(time.RFC3339), "updated_at": now.Format(time.RFC3339)}}
+	}
+	status("fix-receipt-retry", "success", "ci/test", "All tests passed")
+	status("lint-rules", "failure", "ci/lint", "3 files don't pass")
 }
 
 func sha() string {
@@ -317,13 +330,25 @@ func (f *forge) compare(w http.ResponseWriter, req *http.Request, _ string, r *r
 
 func (f *forge) commit(w http.ResponseWriter, req *http.Request, _ string, r *repo) {
 	s := req.PathValue("sha")
-	writeJSON(w, http.StatusOK, map[string]any{"sha": s, "files": filesJSON(r.files[s])})
+	at := r.when[s].Format(time.RFC3339)
+	who := map[string]any{"name": "forge", "email": "forge@example.com", "date": at}
+	writeJSON(w, http.StatusOK, map[string]any{"sha": s, "files": filesJSON(r.files[s]),
+		"commit": map[string]any{"message": "", "author": who, "committer": who}})
+}
+
+// listStatuses answers a commit's statuses, newest first.
+func (f *forge) listStatuses(w http.ResponseWriter, req *http.Request, full string, _ *repo) {
+	writeJSON(w, http.StatusOK, append([]map[string]any{}, f.byCommit[full+"@"+req.PathValue("sha")]...))
 }
 
 func (f *forge) status(w http.ResponseWriter, req *http.Request, full string, _ *repo) {
 	var b struct{ State, Context, Description string }
 	json.NewDecoder(io.LimitReader(req.Body, 1<<16)).Decode(&b)
 	f.statuses = append(f.statuses, fmt.Sprintf("%s@%s %s: %s %s", full, req.PathValue("sha"), b.Context, b.State, b.Description))
+	k := full + "@" + req.PathValue("sha")
+	st := map[string]any{"id": len(f.statuses), "state": b.State, "context": b.Context, "description": b.Description,
+		"created_at": time.Now().UTC().Format(time.RFC3339), "updated_at": time.Now().UTC().Format(time.RFC3339)}
+	f.byCommit[k] = append([]map[string]any{st}, f.byCommit[k]...)
 	log.Printf("status on %s@%s: %s %s", full, req.PathValue("sha"), b.Context, b.State)
 	writeJSON(w, http.StatusCreated, map[string]any{"id": len(f.statuses), "state": b.State, "context": b.Context})
 }
@@ -352,7 +377,7 @@ func (f *forge) push(w http.ResponseWriter, req *http.Request) {
 		r.order = append(r.order, in.Branch)
 	}
 	after := sha()
-	r.branches[in.Branch], r.files[after] = after, in.Files
+	r.branches[in.Branch], r.files[after], r.when[after] = after, in.Files, time.Now().UTC()
 	repoJSON := f.repoJSON(in.Repo, r)
 	f.mu.Unlock()
 	commit := map[string]any{"id": after, "distinct": true, "message": in.Message, "timestamp": time.Now().UTC().Format(time.RFC3339),
@@ -390,7 +415,7 @@ func (f *forge) openPull(w http.ResponseWriter, req *http.Request) {
 	if _, ok := r.branches[in.Source]; !ok {
 		r.order = append(r.order, in.Source)
 	}
-	r.branches[in.Source], r.files[head] = head, in.Files
+	r.branches[in.Source], r.files[head], r.when[head] = head, in.Files, time.Now().UTC()
 	p := &pull{Number: len(r.pulls) + 1, Title: in.Title, State: "open", Draft: in.Draft, Source: in.Source, Target: in.Target,
 		Author: in.Author, Files: in.Files, SHA: head, UpdatedAt: time.Now().UTC()}
 	r.pulls = append(r.pulls, p)
