@@ -147,13 +147,14 @@ paths:
                   engine:
                     type: object
                     required: [title]
-                    description: The engine the workflow runs on, by its plugin's title, such as Dagu (prod); href, a web address, where to see the workflow there.
+                    description: The engine the workflow runs on, by its plugin's title, such as "Engine (prod)"; href, a web address, where to see the workflow there.
                     properties:
                       title: { type: string }
                       href: { type: string }
+                  suspended: { type: boolean, description: "The engine has the workflow paused: its schedule and the Workflow's own triggers start nothing until it's resumed there. kigumi doesn't pause workflows." }
                   triggers:
                     type: array
-                    description: What starts runs without anyone pressing start, as the engine has it; left out without any.
+                    description: What starts runs without anyone pressing start, as the engine has it, then the Workflow's own spec.triggers; left out without any.
                     items: { $ref: "#/components/schemas/Trigger" }
                   suspend:
                     type: object
@@ -164,49 +165,11 @@ paths:
                       reason: { type: string }
                       until: { type: string, format: date-time }
                       active: { type: boolean }
+                  page: { type: string, description: "The Workflow's page in the catalog, whose Triggers and Runs tabs show what starts its runs and how they went; left out without a catalog." }
         "400": { $ref: "#/components/responses/Error" }
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
-        "422": { $ref: "#/components/responses/Error" }
-        "502": { $ref: "#/components/responses/Error" }
-        "503": { $ref: "#/components/responses/Error" }
-  /workflows/{namespace}/{name}/triggers/{id}/suspended:
-    parameters:
-      - $ref: "#/components/parameters/Namespace"
-      - $ref: "#/components/parameters/Name"
-      - { name: id, in: path, required: true, schema: { type: string, pattern: "^[A-Za-z0-9_.:-]{1,128}$" } }
-    put:
-      operationId: suspendWorkflowTrigger
-      summary: Pause or resume a trigger
-      description: >
-        Hands the change to the Workflow's engine, which checks the user.
-        The engine's answer, success or error, is passed on.
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [suspended]
-              properties:
-                suspended: { type: boolean }
-                reason: { type: string, minLength: 1, maxLength: 500, description: Why it is paused; required to pause, not taken to resume. }
-                until: { type: string, format: date-time, description: When the engine resumes it by itself, at most 90 days ahead; not taken to resume. }
-      responses:
-        "200":
-          description: The trigger as it is now.
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/Trigger" }
-        "400": { $ref: "#/components/responses/Error" }
-        "401": { $ref: "#/components/responses/Error" }
-        "403": { $ref: "#/components/responses/Error" }
-        "404": { $ref: "#/components/responses/Error" }
-        "409": { $ref: "#/components/responses/Error" }
-        "415":
-          description: The body is not JSON (bad_content_type).
-          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
         "422": { $ref: "#/components/responses/Error" }
         "502": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }
@@ -225,6 +188,13 @@ paths:
       parameters:
         - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 200, default: 50 } }
         - { name: cursor, in: query, description: The nextCursor of the page before., schema: { type: string, maxLength: 20 } }
+        - name: result
+          in: query
+          description: Only decisions with these results; repeat for more than one.
+          style: form
+          explode: true
+          schema: { type: array, maxItems: 4, items: { type: string, enum: [started, waiting, failed, skipped] } }
+        - { name: trigger, in: query, description: Only the decisions of this trigger, by name., schema: { type: string, maxLength: 63 } }
       responses:
         "200":
           description: The decisions.
@@ -251,15 +221,16 @@ paths:
       - $ref: "#/components/parameters/Name"
     get:
       operationId: listTriggerApprovals
-      summary: Changes waiting for approval
+      summary: Pull requests from forks waiting for approval
       description: >
-        The changes whose runs the Workflow's triggers wait to start, oldest
-        first, for anyone who can read the Workflow: pull requests from
-        forks (forks: approve, which takes
-        workflows.fork-pull-request.start) and changes of triggers with
-        approval: required (workflows.approval.use). Each item's canApprove
-        says whether the user holds what approving it takes; the top-level
-        one, whether they hold either.
+        The pull requests from forks whose runs the Workflow's triggers
+        (forks: approve) wait to start, oldest first, for anyone who can
+        read the Workflow. Nothing of theirs reaches the engine until
+        someone holding workflows.fork-pull-request.start approves. They
+        wait until decided: a newer commit replaces one, and the pull
+        request closed or merged withdraws it. canApprove says whether the
+        user holds that permission. Approvals inside a run are the
+        engine's: see a run's waits.
       responses:
         "200":
           description: The waiting approvals.
@@ -284,16 +255,14 @@ paths:
       - { name: id, in: path, required: true, schema: { type: string, pattern: "^[0-9a-f]{16}$" } }
     post:
       operationId: decideTriggerApproval
-      summary: Approve or refuse a waiting change
+      summary: Approve or refuse a pull request from a fork
       description: >
-        Needs what the approval takes on the Workflow:
-        workflows.fork-pull-request.start for a pull request from a fork,
-        workflows.approval.use for approval: required, both when the trigger
-        has both. The decision is recorded in the audit trail first
-        (workflows.fork_pull_request.approve or .deny, or
-        workflows.approval.approve or .deny); when the trail can't take it,
-        nothing happens (503 audit_unavailable) and the approval waits.
-        Approved, the trigger's runs start as its service account.
+        Needs workflows.fork-pull-request.start on the Workflow. The
+        decision is recorded in the audit trail first
+        (workflows.fork_pull_request.approve or .deny); when the trail can't
+        take it, nothing happens (503 audit_unavailable) and the approval
+        waits. Approved, the trigger's runs start as its service account.
+        409 when the Workflow or its trigger is gone.
       requestBody:
         required: true
         content:
@@ -317,6 +286,7 @@ paths:
                   id: { type: string }
                   decision: { type: string, enum: [approved, refused] }
         "400": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
@@ -331,7 +301,7 @@ paths:
       summary: Ask whether a run may go on
       description: >
         The run gate, which a run asks before any of its steps, such as from
-        a Dagu DAG's precondition, with `kigumi workflow gate`. The caller,
+        the engine workflow's first step, with `kigumi workflow gate`. The caller,
         usually a service account whose token the run holds, needs
         workflows.gate.use on the Workflow. With `run`, the run is read from
         the Workflow's engine as the caller (workflow.run.read): one started
@@ -348,7 +318,7 @@ paths:
       parameters:
         - name: run
           in: query
-          description: The run's id in its engine, as workflow.v1 has it, such as a Dagu DAG's `$DAG_NAME~$DAG_RUN_ID`. Either this or trigger.
+          description: The run's id in its engine, as workflow.v1 has it. Either this or trigger.
           schema: { type: string, pattern: "^[A-Za-z0-9_.:~-]{1,256}$" }
         - name: trigger
           in: query
@@ -470,6 +440,12 @@ paths:
         - $ref: "#/components/parameters/RunEntity"
         - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 20 }, description: How many runs at most. }
         - { name: cursor, in: query, schema: { type: string, maxLength: 8192 }, description: The nextCursor of the page before. }
+        - name: status
+          in: query
+          style: form
+          explode: true
+          schema: { type: array, maxItems: 6, items: { type: string, enum: [queued, waiting, running, succeeded, failed, cancelled] } }
+          description: Only runs in these statuses, such as waiting for the runs that wait for a person; the same on every page.
       responses:
         "200":
           description: A page of runs.
@@ -495,7 +471,7 @@ paths:
                   refresh:
                     $ref: "#/components/schemas/Refresh"
         "400":
-          description: A malformed entity (bad_entity), limit (bad_limit) or cursor (bad_cursor).
+          description: A malformed entity (bad_entity), limit (bad_limit), cursor (bad_cursor) or status (bad_status).
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
         "401": { $ref: "#/components/responses/Error" }
         "502": { $ref: "#/components/responses/Error" }
@@ -652,6 +628,49 @@ paths:
         "422": { $ref: "#/components/responses/Error" }
         "502": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }
+  /runs/{engine}/{id}/waits/{step}:
+    parameters:
+      - $ref: "#/components/parameters/Engine"
+      - $ref: "#/components/parameters/RunId"
+      - { name: step, in: path, required: true, schema: { type: string } }
+    post:
+      operationId: decideRunWait
+      summary: Approve or reject a step a run waits at
+      description: >
+        Passed to the engine (workflow.v1 decideWait), which checks
+        workflow.wait.use with the run's context, records the decision in
+        the audit trail first, and approves or rejects in the engine. 409
+        when the run no longer waits there, such as stopped or decided in
+        the engine. Only a JSON body is taken.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [entity, decision]
+              properties:
+                entity: { type: string, description: The ref of the entity the run is seen through. }
+                decision: { type: string, enum: [approve, reject] }
+                inputs: { type: object, additionalProperties: { type: string }, description: "The values approving asks for, by name." }
+                reason: { type: string, maxLength: 500 }
+      responses:
+        "200":
+          description: The run as it is now.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RunInfo" }
+        "400": { $ref: "#/components/responses/RunError" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "415":
+          description: The body is not JSON (bad_content_type).
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "422": { $ref: "#/components/responses/Error" }
+        "502": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
 components:
   parameters:
     Engine:
@@ -701,35 +720,21 @@ components:
   schemas:
     TriggerApproval:
       type: object
-      required: [id, kind, type, workflow, trigger, created, expires, canApprove]
+      required: [id, kind, type, workflow, trigger, created, canApprove]
       properties:
         id: { type: string }
-        kind:
-          type: string
-          enum: [fork, required]
-          description: "fork: a pull request from a fork (forks: approve); required: approval: required."
-        type: { type: string, enum: [push, pullRequest, tag, image, workflowRun], description: What the runs are for. }
-        canApprove: { type: boolean, description: "Whether the user holds the permissions approving it takes." }
+        kind: { type: string, enum: [fork], description: "A pull request from a fork (forks: approve)." }
+        type: { type: string, enum: [pullRequest], description: What the runs are for. }
+        canApprove: { type: boolean, description: "Whether the user holds workflows.fork-pull-request.start." }
         workflow: { type: string }
         trigger: { type: string }
         created: { type: string, format: date-time }
-        expires: { type: string, format: date-time }
-        entities: { type: array, items: { type: string }, description: "With matchedEntities, the entities the runs are for." }
-        run:
-          type: object
-          description: For workflowRun, the run it follows.
-          properties:
-            workflow: { type: string }
-            id: { type: string }
-            status: { type: string }
         pullRequest: { type: integer }
         title: { type: string }
         href: { type: string, description: The pull request on the git host. }
         source: { type: string, description: The branch it merges from. }
-        ref: { type: string, description: "The branch or tag; for a pull request, the branch it merges into." }
+        ref: { type: string, description: "The branch it merges into." }
         sha: { type: string, description: The commit to approve. }
-        image: { type: string, description: "For an image push, the image's oci:// URL." }
-        digest: { type: string, description: "And the digest pushed, where the registry sent one: what approving deploys." }
         actor: { type: string, description: "The git host's login of who pushed it." }
     TriggerDecision:
       type: object
@@ -748,6 +753,7 @@ components:
         pullRequest: { type: integer, description: "The pull request's number." }
         actor: { type: string, description: "The git host's login of who made the change, not a kigumi identity." }
         entity: { type: string, description: The entity the run is for, with target matchedEntities. }
+        entityHidden: { type: boolean, description: "True when the run is for an entity the caller can't read, which entity leaves out." }
         result: { type: string, enum: [started, skipped, failed, waiting] }
         reason: { type: string, description: "Started, or why not, as the README's Decisions table lists." }
         message: { type: string }
@@ -797,6 +803,10 @@ components:
           type: array
           description: What the user may do to the run now; offer these and no others.
           items: { type: string, enum: [stop, cancel, retry, rerun, delete] }
+        waits:
+          type: array
+          description: "The steps it waits at for a person, as the engine has them (workflow.v1's Wait): what is asked, the values approving takes, what to review, and whether the user can decide."
+          items: { type: object, additionalProperties: true, required: [step, decisions], properties: { step: { type: string }, decisions: { type: array, items: { type: string, enum: [approve, reject] } }, canDecide: { type: boolean } } }
     StepDetail:
       type: object
       required: [label, value]
@@ -857,18 +867,7 @@ components:
         description: { type: string }
         crons: { type: array, items: { type: string } }
         timezone: { type: string }
-        suspended: { type: boolean }
-        pause:
-          type: object
-          required: [outside]
-          description: Who paused it, when, why and until when, while it is paused (workflow.v1's Pause).
-          properties:
-            outside: { type: boolean, description: Paused in the engine, not through kigumi. }
-            by: { type: string }
-            at: { type: string, format: date-time }
-            reason: { type: string }
-            until: { type: string, format: date-time }
-        canSuspend: { type: boolean, description: The user may pause and resume it here. }
+        suspended: { type: boolean, description: "Paused in the engine; pause and resume it there." }
         gated:
           type: boolean
           description: >

@@ -44,6 +44,9 @@ const (
 	resultWaiting = "waiting"
 )
 
+// results is every result, as the API's result filter takes them.
+var results = []string{resultStarted, resultWaiting, resultFailed, resultSkipped}
+
 // decision is what one trigger decided about one change, for one entity
 // when it starts a run per entity.
 type decision struct {
@@ -60,11 +63,14 @@ type decision struct {
 	PullRequest int       `json:"pullRequest,omitempty"`
 	Actor       string    `json:"actor,omitempty"`
 	Entity      string    `json:"entity,omitempty"`
-	Result      string    `json:"result"`
-	Reason      string    `json:"reason"`
-	Message     string    `json:"message,omitempty"`
-	Run         string    `json:"run,omitempty"`
-	Engine      string    `json:"engine,omitempty"`
+	// EntityHidden says the reader can't read the entity, so it is left
+	// out of what they are answered.
+	EntityHidden bool   `json:"entityHidden,omitempty"`
+	Result       string `json:"result"`
+	Reason       string `json:"reason"`
+	Message      string `json:"message,omitempty"`
+	Run          string `json:"run,omitempty"`
+	Engine       string `json:"engine,omitempty"`
 }
 
 // resultOf is a reason's result.
@@ -72,7 +78,7 @@ func resultOf(reason string) string {
 	switch {
 	case reason == reasonStarted:
 		return resultStarted
-	case reason == reasonForkApproval, reason == reasonNeedsApproval, reason == reasonQueued, reason == reasonDebounced:
+	case reason == reasonForkApproval, reason == reasonQueued, reason == reasonDebounced:
 		return resultWaiting
 	case slices.Contains(problemReasons, reason):
 		return resultFailed
@@ -191,13 +197,13 @@ func (l *decisionLog) run(ctx context.Context) {
 
 // list answers a Workflow's decisions, newest first, those before seq when
 // it is not 0, at most limit, and the seq to read on from, 0 at the end.
-func (l *decisionLog) list(workflow string, before int64, limit int) ([]decision, int64) {
+func (l *decisionLog) list(workflow string, before int64, limit int, keep ...func(decision) bool) ([]decision, int64) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	out := []decision{}
 	for i := len(l.all) - 1; i >= 0; i-- {
 		d := l.all[i]
-		if d.Workflow != workflow || before != 0 && d.Seq >= before {
+		if d.Workflow != workflow || before != 0 && d.Seq >= before || len(keep) > 0 && !keep[0](d) {
 			continue
 		}
 		if len(out) == limit {
@@ -230,6 +236,14 @@ func (s *server) handleTriggerActivity(w http.ResponseWriter, r *http.Request, i
 		}
 		before = n
 	}
+	want := q["result"]
+	for _, v := range want {
+		if !slices.Contains(results, v) {
+			writeError(w, http.StatusBadRequest, "bad_result", "result is one of "+strings.Join(results, ", "))
+			return
+		}
+	}
+	trigger := q.Get("trigger")
 	ref := "workflow:" + ns + "/" + name
 	cat := &catalog.Client{Core: s.core, Token: s.coreToken, HTTP: s.client}
 	_, err := cat.ReadAs(r.Context(), ref, identity)
@@ -247,10 +261,43 @@ func (s *server) handleTriggerActivity(w http.ResponseWriter, r *http.Request, i
 		writeError(w, http.StatusServiceUnavailable, "triggers_off", "repository triggers are off: the plugin has no data directory")
 		return
 	}
-	items, next := ev.log.list(strings.ToLower(ref), before, limit)
+	items, next := ev.log.list(strings.ToLower(ref), before, limit, func(d decision) bool {
+		return (len(want) == 0 || slices.Contains(want, d.Result)) && (trigger == "" || d.Trigger == trigger)
+	})
+	refs := make([]string, 0, len(items))
+	for _, d := range items {
+		if d.Entity != "" {
+			refs = append(refs, d.Entity)
+		}
+	}
+	readable := s.readableRefs(r.Context(), identity, refs)
+	for i := range items {
+		if items[i].Message == "" {
+			items[i].Message = reasonText[items[i].Reason]
+		}
+		if items[i].Entity != "" && !readable[items[i].Entity] {
+			items[i].Entity, items[i].EntityHidden = "", true
+		}
+	}
 	ans := map[string]any{"items": items}
 	if next != 0 {
 		ans["nextCursor"] = strconv.FormatInt(next, 10)
 	}
 	writeJSON(w, http.StatusOK, ans)
+}
+
+// readableRefs says which of refs identity can read in full: an entity it
+// may only find, or not at all, is left out of what it is answered, as
+// the catalog leaves it out.
+func (s *server) readableRefs(ctx context.Context, identity string, refs []string) map[string]bool {
+	out := map[string]bool{}
+	cat := &catalog.Client{Core: s.core, Token: s.coreToken, HTTP: s.client}
+	for _, ref := range refs {
+		if _, seen := out[ref]; seen {
+			continue
+		}
+		raw, err := cat.ReadAs(ctx, ref, identity)
+		out[ref] = err == nil && !catalog.Limited(raw)
+	}
+	return out
 }

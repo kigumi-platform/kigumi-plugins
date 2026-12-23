@@ -84,7 +84,7 @@ $F/statuses   # the checks kigumi reported on commits
 
 - A push to main that changes `services/receipts/` runs **Build a service** for receipts only; a change to a Markdown file builds nothing (`build-on-main` in [`git-catalog/workflows.yaml`](git-catalog/workflows.yaml)).
 - A pull request runs its check (`check-pull-requests`): the commit gets `kigumi/build` pending, then success or failure.
-- An image tagged `v1.6.0` deploys receipts to development (`deploy-release`); `v1.7.0-rc.1` waits for an admin (`deploy-candidate`, approval required): as alice, approve it on **Deploy receipts to development**, **Triggers**. Bob sees it, but can't approve. `latest` deploys nothing.
+- An image tagged `v1.6.0` deploys receipts to development (`deploy-release`); `v1.7.0-rc.1` starts a deploy that waits at its `review` step for approval in Dagu (`deploy-candidate`). Its plan, and a ticket to give, show on the run in **Runs** of receipts-dev, whose badge counts what waits for you; dev hears of it under the bell. Alice or bob approves or rejects it there, but no one approves a run they started themselves (policy `four-eyes`). `latest` deploys nothing.
 - The runs are `release-bot`'s, a service account dev owns that the workflows plugin may act as ([`policies/triggers.yaml`](policies/triggers.yaml)). Each Workflow's **Triggers** tab shows what each change started, and why the others started nothing.
 - Open `acme-platform` in the catalog: its **Pull requests** and **Branches** tabs list forge's. On `receipts`, **Pull requests** shows only those that change its folder. As bob, `platform-gitops` (owned by admins) isn't there.
 

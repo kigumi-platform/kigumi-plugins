@@ -63,8 +63,6 @@ type trigger struct {
 	Crons       []string `json:"crons,omitempty"`
 	Timezone    string   `json:"timezone,omitempty"`
 	Suspended   bool     `json:"suspended"`
-	Pause       *pause   `json:"pause,omitempty"`
-	CanSuspend  bool     `json:"canSuspend"`
 	Gated       *bool    `json:"gated,omitempty"`
 	Upcoming    []string `json:"upcoming,omitempty"`
 }
@@ -74,15 +72,6 @@ type trigger struct {
 type suspendView struct {
 	suspend
 	Active bool `json:"active"`
-}
-
-// pause is workflow.v1's Pause, a paused trigger's.
-type pause struct {
-	Outside bool    `json:"outside"`
-	By      string  `json:"by,omitempty"`
-	At      *string `json:"at,omitempty"`
-	Reason  string  `json:"reason,omitempty"`
-	Until   *string `json:"until,omitempty"`
 }
 
 // engine is the engine a workflow runs on, for the page: its plugin's
@@ -150,8 +139,6 @@ func (s *server) serveAPI(w http.ResponseWriter, r *http.Request, rest string) {
 		s.handleDecideApproval(w, r, identity, segs[0], segs[1], segs[4])
 	case len(segs) == 3 && segs[2] == "gate" && r.Method == http.MethodGet && validRef(segs):
 		s.handleGate(w, r, identity, segs[0], segs[1])
-	case len(segs) == 5 && segs[2] == "triggers" && segs[4] == "suspended" && r.Method == http.MethodPut && validRef(segs) && triggerRE.MatchString(segs[3]):
-		s.handleSuspend(w, r, identity, segs[0], segs[1], segs[3])
 	default:
 		writeError(w, http.StatusNotFound, "not_found", "no such endpoint")
 	}
@@ -238,6 +225,9 @@ func (s *server) handlePresence(w http.ResponseWriter, r *http.Request) {
 		ask := s.askerFor(r.Context(), identity, t)
 		present := slices.ContainsFunc(all, func(e entity) bool { return e.appliesTo(t, ask) })
 		items["workflows"] = map[string]bool{"present": present}
+	}
+	if matches(triggersMatch, t) {
+		items[triggersTabID] = map[string]bool{"present": true}
 	}
 	wg.Wait()
 	if known {
@@ -343,6 +333,7 @@ func (s *server) handleWorkflow(w http.ResponseWriter, r *http.Request, identity
 		CanStart   bool      `json:"canStart"`
 		Triggers   []trigger `json:"triggers"`
 		EngineHref string    `json:"engineHref"`
+		Suspended  bool      `json:"suspended"`
 	}
 	if err := json.Unmarshal(body, &ans); err != nil {
 		slog.WarnContext(r.Context(), "malformed answer from the workflow engine", "err", err)
@@ -371,13 +362,19 @@ func (s *server) handleWorkflow(w http.ResponseWriter, r *http.Request, identity
 		en.Href = ans.EngineHref
 	}
 	form["engine"] = en
-	triggers := append(ans.Triggers[:min(len(ans.Triggers), maxTriggers)], s.ownTriggers(r.Context(), e, identity)...)
+	// Paused in the engine: its schedule and the Workflow's own triggers
+	// start nothing until it's resumed there.
+	form["suspended"] = ans.Suspended
+	triggers := append(ans.Triggers[:min(len(ans.Triggers), maxTriggers)], s.ownTriggers(e, ans.Suspended)...)
 	if len(triggers) > 0 {
 		form["triggers"] = triggers
 	}
 	if sp := e.Spec.Suspend; sp != nil {
 		active, _ := e.suspendedAt(s.now())
 		form["suspend"] = suspendView{suspend: *sp, Active: active}
+	}
+	if page := s.catalogPage(r.Context(), identity, ns, name); page != "" {
+		form["page"] = page
 	}
 	writeJSON(w, http.StatusOK, form)
 }
@@ -505,36 +502,6 @@ func (s *server) linkRun(ctx context.Context, identity, engine, ns, name string,
 		}
 	}
 	return ans
-}
-
-// handleSuspend hands a trigger's pause or resume to the engine, which
-// checks the user itself.
-func (s *server) handleSuspend(w http.ResponseWriter, r *http.Request, identity, ns, name, id string) {
-	if strings.HasPrefix(id, repoTriggerPrefix) {
-		s.handleOwnSuspend(w, r, identity, ns, name, id)
-		return
-	}
-	s.forward(w, r, identity, ns, name, http.MethodPut, "/triggers/"+url.PathEscape(id)+"/suspended")
-}
-
-// forward passes a change to the Workflow's engine, at sub below its path.
-// Only a JSON body is taken, which a form on another site cannot send.
-func (s *server) forward(w http.ResponseWriter, r *http.Request, identity, ns, name, method, sub string) {
-	body, ok := requireJSON(w, r)
-	if !ok {
-		return
-	}
-	e := s.workflowEntity(w, r, identity, ns, name)
-	if e == nil {
-		return
-	}
-	code, ans, err := s.coreCall(r.Context(), method, identity, enginePath(e, ns, name)+sub, body)
-	if err != nil {
-		slog.WarnContext(r.Context(), "workflow engine is unreachable", "err", err)
-		writeError(w, http.StatusBadGateway, "engine_error", "the workflow engine is unreachable")
-		return
-	}
-	relay(w, code, ans)
 }
 
 // relay passes on an answer of the engine, which is JSON.

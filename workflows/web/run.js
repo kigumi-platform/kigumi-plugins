@@ -6,6 +6,7 @@
 // so it brings its own styles, built on the kit's colours.
 
 import { LOG_STYLE, LogView } from "./logs.js";
+import { waitPanel } from "./waits.js";
 import { format } from "/_kigumi/ui/time.js";
 
 export const RUN = "workflows-run";
@@ -101,6 +102,10 @@ workflows-run { display: block; }
 .node.faded { opacity: .6; }
 .node.faded .name { font-weight: 400; color: var(--k-muted); }
 @keyframes spin { to { transform: rotate(360deg); } }
+.node.waits { border-color: var(--k-warning); animation: waits 1.6s ease-in-out infinite; }
+@keyframes waits { 50% { box-shadow: 0 0 0 4px color-mix(in oklab, var(--k-warning) 30%, transparent); } }
+@media (prefers-reduced-motion: reduce) { .node.waits, .node.spin .icon { animation: none; } }
+.wf-wait pre.wf-review { max-height: 16rem; overflow: auto; margin: .5rem 0; }
 .t-info { --tone: var(--k-info); } .t-ok { --tone: var(--k-ok); } .t-danger { --tone: var(--k-danger); } .t-warning { --tone: var(--k-warning); } .t-muted { --tone: color-mix(in oklab, var(--k-muted) 60%, transparent); }
 .handlers { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; padding: 0 0 1rem ${PAD}px; color: var(--k-muted); font-size: .8rem; }
 .handlers .node { position: static; width: auto; max-width: ${NODE_W}px; }
@@ -339,6 +344,8 @@ function edgePath(points) {
 }
 
 class Run extends HTMLElement {
+  #waitKey = "";
+  #waits = [];
   #run = null;
   #selected = null; // a step's name, or "handler:<kind>"
   #hovered = null; // the same, for the node under the pointer
@@ -571,14 +578,25 @@ class Run extends HTMLElement {
     };
     if (start) fact("Started", format(start), { title: start.toISOString() });
     if (start) fact("Duration", duration(start, end), { "data-clock": end ? null : "run" });
-    if (r.trigger) fact("Trigger", r.startedBy ? [`${r.trigger} by `, entityRef(this.kigumi, r.startedBy)] : r.trigger);
+    if (r.startedBy) fact("Started by", entityRef(this.kigumi, r.startedBy));
+    if (r.trigger) fact("Trigger", r.trigger);
+    // The latest decided approval; the details list them all.
+    const decided = (r.approvals ?? []).at(-1);
+    if (decided) fact(decided.decision === "approved" ? "Approved" : "Rejected", `${decided.title || decided.step}, ${format(date(decided.at))}`);
     const id = el("span", null, { class: "k-muted" });
     id.append("Run ", el("code", r.id));
     const title = el("b", r.title);
     const engine = el("span", r.engineTitle ?? r.engine, { class: "k-badge", title: "The engine the run is on" });
     const open = web(r.href) ? el("a", `Open in ${r.engineTitle ?? r.engine} ↗`, { href: r.href, target: "_blank", rel: "noopener" }) : null;
     head.replaceChildren(badge(r.status, r.statusLabel), title, engine, id, facts, el("span", null, { class: "spacer" }), ...(open ? [open] : []));
-    error.replaceChildren(...(r.error ? [el("div", r.error, { class: "k-banner k-tone-danger run-error" })] : []));
+    // The waits are drawn again only when they change, so what someone
+    // types into one survives the refreshes.
+    const waitKey = JSON.stringify((r.waits ?? []).map((w) => [w.step, w.since, w.canDecide]));
+    if (waitKey !== this.#waitKey) {
+      this.#waitKey = waitKey;
+      this.#waits = (r.waits ?? []).map((w) => waitPanel(this.kigumi, r, w, () => this.#refreshNow()));
+    }
+    error.replaceChildren(...(r.error ? [el("div", r.error, { class: "k-banner k-tone-danger run-error" })] : []), ...this.#waits);
   }
 
   // tickClock keeps running durations current between refreshes.
@@ -591,6 +609,11 @@ class Run extends HTMLElement {
       const target = n.querySelector("b") ?? n;
       if (target.textContent !== text) target.textContent = text;
     }
+  }
+
+  // waitsAt says the run waits at step s for a person.
+  #waitsAt(s) {
+    return s.status === "waiting" || (this.#run.waits ?? []).some((w) => w.step === s.id);
   }
 
   // step is the step a key names: a step's id, or handler: and a handler's.
@@ -756,7 +779,7 @@ class Run extends HTMLElement {
     const active = ACTIVE.has(s.status);
     const b = el("button", null, {
       type: "button",
-      class: `node t-${tone(s.status)}${s.status === "running" ? " spin" : ""}${s.status === "skipped" || s.status === "not_started" ? " faded" : ""} ${extra}`.trim(),
+      class: `node t-${tone(s.status)}${s.status === "running" ? " spin" : ""}${this.#waitsAt(s) ? " waits" : ""}${s.status === "skipped" || s.status === "not_started" ? " faded" : ""} ${extra}`.trim(),
       "aria-pressed": String(this.#selected === key),
       "data-key": key,
     });
@@ -934,9 +957,19 @@ class Run extends HTMLElement {
         ["Started", format(start)],
         ["Finished", format(end)],
         ["Duration", duration(start, end), { "data-clock": start && !end ? "run" : null }],
-        ["Trigger", r.startedBy ? [...(r.trigger ? [`${r.trigger} by `] : []), entityRef(this.kigumi, r.startedBy)] : r.trigger],
+        ["Started by", r.startedBy && entityRef(this.kigumi, r.startedBy)],
+        ["Trigger", r.trigger],
       ]),
     );
+    // Decided approvals, as the engine records them. Who decided is in the
+    // audit trail: the engine has only the plugin that called it.
+    if (r.approvals?.length) {
+      out.push(el("h4", "Approvals"), this.#pairs(r.approvals.map((a) => [a.title || a.step, [
+        `${a.decision === "approved" ? "Approved" : "Rejected"} ${format(date(a.at))}`,
+        ...Object.entries(a.inputs ?? {}).sort(([x], [y]) => x.localeCompare(y)).map(([k, v]) => `, ${k}: ${v}`),
+        ...(a.reason ? [`: ${a.reason}`] : []),
+      ].join("")])), el("p", "Who approved or rejected each is in the audit trail.", { class: "k-muted" }));
+    }
     const params = Object.entries(r.params).sort(([a], [b]) => a.localeCompare(b));
     if (params.length) out.push(el("h4", "Parameters"), this.#pairs(params));
     const labels = Object.entries(r.labels).sort(([a], [b]) => a.localeCompare(b));

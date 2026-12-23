@@ -34,12 +34,12 @@ const (
 
 // workflow.v1's, on the entity a run is of.
 const (
-	WorkflowRunRead       = "workflow.run.read"
-	WorkflowLogRead       = "workflow.log.read"
-	WorkflowRunStart      = "workflow.run.start"
-	WorkflowRunStop       = "workflow.run.stop"
-	WorkflowRunDelete     = "workflow.run.delete"
-	WorkflowTriggerManage = "workflow.trigger.manage"
+	WorkflowRunRead   = "workflow.run.read"
+	WorkflowLogRead   = "workflow.log.read"
+	WorkflowRunStart  = "workflow.run.start"
+	WorkflowRunStop   = "workflow.run.stop"
+	WorkflowRunDelete = "workflow.run.delete"
+	WorkflowWaitUse   = "workflow.wait.use"
 )
 
 // Contract is every permission above.
@@ -48,5 +48,5 @@ var Contract = []string{
 	DeploymentSourceHistoryRead,
 	ScmEventCreate, ScmEventRead, ScmPullRequestRead, ScmStatusCreate,
 	RegistryEventCreate, RegistryEventRead,
-	WorkflowRunRead, WorkflowLogRead, WorkflowRunStart, WorkflowRunStop, WorkflowRunDelete, WorkflowTriggerManage,
+	WorkflowRunRead, WorkflowLogRead, WorkflowRunStart, WorkflowRunStop, WorkflowRunDelete, WorkflowWaitUse,
 }

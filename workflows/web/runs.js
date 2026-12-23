@@ -6,6 +6,7 @@
 // says which it is of, and what may be done to it.
 
 import { RUN } from "./run.js";
+import { decidable, decideWait } from "./waits.js";
 import { Cursors, pager } from "/_kigumi/ui/pager.js";
 import { format } from "/_kigumi/ui/time.js";
 
@@ -158,7 +159,11 @@ function row(r, clocks, actions, open) {
     link = web(r.href) ? el("a", r.title, { href: r.href, target: "_blank", rel: "noopener" }) : el("span", r.title);
   }
   const engine = el("span", engineName(r), { class: "k-badge" });
-  const status = el("span", r.statusLabel || r.status, { class: `k-badge ${TONES[r.status] ?? ""}`.trim() });
+  // A run waiting for a person says so, in amber, glowing until decided.
+  const waits = r.status === "waiting" && r.waits?.length;
+  const status = waits
+    ? el("span", "Waiting for approval", { class: "k-badge k-tone-warning k-pulse", title: r.waits.map((w) => w.prompt || w.title || w.step).join("; ") })
+    : el("span", r.statusLabel || r.status, { class: `k-badge ${TONES[r.status] ?? ""}`.trim() });
   const started = start ? el("time", ago(start), { datetime: start.toISOString(), title: format(start) }) : "";
   const took = el("td", duration(start, end), end ? { title: `Ended ${format(end)}` } : {});
   const tr = el("tr");
@@ -171,7 +176,7 @@ function row(r, clocks, actions, open) {
   if (actions) {
     const td = el("td", null, { class: "k-actions" });
     const m = actions(r);
-    if (m) td.append(m);
+    if (m) td.append(...[m].flat());
     tr.append(td);
   }
   if (start) clocks?.push({ started, took: end ? null : took, start });
@@ -231,6 +236,7 @@ class Runs extends HTMLElement {
   #soon = 0;
   #clocks = [];
   #clock = 0;
+  #drawn = ""; // the runs the table shows, so an unchanged refresh keeps it
   #seen = null; // the pages seen, when paging
   #pager = null; // where the pager goes
 
@@ -297,6 +303,41 @@ class Runs extends HTMLElement {
     this.kigumi.dialog
       .open({ element: RUN, title: r.title, size: "full", data: { engine: r.engine, id: r.id } })
       .catch((err) => this.kigumi.notify?.(`Couldn't open the run: ${err.message}`, { tone: "danger" }));
+  }
+
+  // decideButtons are Approve and Reject for a run waiting at a step the
+  // user can decide. One that asks for values, or has something to review,
+  // opens the run, where they are.
+  #decideButtons(r) {
+    const w = decidable(r);
+    if (!w) return [];
+    const k = this.kigumi;
+    const full = Boolean(w.inputs?.length || w.review) && k.dialog?.open;
+    const button = (decision, label, cls) => {
+      if (!(w.decisions ?? []).includes(decision)) return null;
+      const b = el("button", label, { type: "button", class: `k-small${cls}` });
+      b.addEventListener("click", async () => {
+        if (full && decision === "approve") {
+          this.#open(r);
+          return;
+        }
+        const answer = await k.confirm(decision === "approve"
+          ? { title: "Approve this run?", message: w.prompt || `It goes on past ${w.title || w.step}.`, confirm: "Approve" }
+          : { title: "Reject this run?", message: `It stops at ${w.title || w.step} and doesn't go on.`, confirm: "Reject", tone: "danger" });
+        if (!(typeof answer === "boolean" ? answer : answer?.confirmed)) return;
+        b.disabled = true;
+        try {
+          await decideWait(k, r, w.step, { decision });
+          k.notify?.(`${decision === "approve" ? "Approved" : "Rejected"}: ${r.title}`, { tone: "ok" });
+          this.#tick();
+        } catch (err) {
+          b.disabled = false;
+          k.notify?.(`Couldn't ${decision} it: ${err.message}`, { tone: "danger" });
+        }
+      });
+      return b;
+    };
+    return [button("approve", full ? "Review" : "Approve", ""), button("reject", "Reject", " secondary")].filter(Boolean);
   }
 
   async #act(name, r) {
@@ -391,10 +432,18 @@ class Runs extends HTMLElement {
 
   // draw shows #runs, or says there are none.
   #draw() {
+    // Unchanged runs keep their rows, so a click or an open menu isn't
+    // lost to a refresh; only how long ago each started moves on.
+    const drawn = JSON.stringify(this.#runs);
+    if (drawn === this.#drawn && this.#tbody.childElementCount) {
+      for (const t of this.#tbody.querySelectorAll("time[datetime]")) t.textContent = ago(new Date(t.dateTime));
+      return;
+    }
+    this.#drawn = drawn;
     this.#none.hidden = this.#runs.length > 0;
     this.#tbody.closest("table").hidden = this.#runs.length === 0;
     this.#clocks = [];
-    const actions = (r) => menu(r, (name, run) => this.#act(name, run));
+    const actions = (r) => [...this.#decideButtons(r), menu(r, (name, run) => this.#act(name, run))].filter(Boolean);
     const open = this.kigumi.dialog?.open ? (r) => this.#open(r) : null;
     this.#tbody.replaceChildren(...this.#runs.map((r) => row(r, this.#clocks, actions, open)));
     this.#startClock();

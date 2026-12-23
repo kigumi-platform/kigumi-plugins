@@ -385,3 +385,38 @@ func TestDemoFieldUse(t *testing.T) {
 		}
 	}
 }
+
+// The demo's four-eyes policy keeps people from approving runs they
+// started; a run a trigger started, with no starter, anyone who may
+// approves.
+func TestDemoFourEyes(t *testing.T) {
+	f := newFakeCatalog(t)
+	f.set(groupEnt("default", "engineering"), groupEnt("default", "admins", "group:default/engineering"),
+		groupEnt("default", "dev", "group:default/engineering"), demoEntity(t, "schedules.yaml", "change-freeze"),
+		demoEntity(t, "environments.yaml", "prod"), demoEntity(t, "environments.yaml", "staging"), demoEntity(t, "environments.yaml", "dev"))
+	l := newLoader("examples/policies", "../examples/demo/policies")
+	l.core = f.client()
+	l.Reload(context.Background())
+	if probs := l.Problems(); len(probs) != 0 || l.Current() == nil {
+		t.Fatalf("problems: %v", probs)
+	}
+	ps := l.Current()
+	alice := Identity{Sub: "user:default/alice", Groups: []string{"group:default/admins"}}
+	approve := func(startedBy string) Check {
+		return Check{Permission: "workflow.wait.use", Resource: &Resource{Type: "catalog-entity", Ref: "workflow:default/receipts-deploy-dev"},
+			Context: map[string]any{"decision": "approve", "startedBy": startedBy}}
+	}
+	for name, c := range map[string]struct {
+		check Check
+		allow bool
+	}{
+		"their own run":     {approve("user:default/alice"), false},
+		"someone else's":    {approve("user:default/bob"), true},
+		"a trigger's run":   {approve(""), true},
+		"an engine without": {Check{Permission: "workflow.wait.use", Resource: &Resource{Type: "catalog-entity", Ref: "workflow:default/receipts-deploy-dev"}}, true},
+	} {
+		if got := ps.Decide(alice, c.check, nil); got.Allow != c.allow {
+			t.Errorf("%s: %+v, want allowed %v", name, got, c.allow)
+		}
+	}
+}

@@ -50,13 +50,8 @@ workflows-form .wf-triggers { max-width: none; }
 .wf-pause-form .k-toolbar { margin: .25rem 0 0; }
 
 /* What repository triggers did: approvals waiting, then the decisions. */
-.wf-repo[hidden] { display: none; }
-.wf-repo h3 { margin: .6rem 0 .3rem; font-size: .9rem; }
 .wf-approval { display: grid; gap: .35rem; margin: .4rem 0; }
 .wf-approval p { margin: 0; overflow-wrap: anywhere; }
 .wf-approval input { flex: 1 1 12rem; width: auto; }
-.wf-approval .wf-error:empty { display: none; }
-.wf-activity { margin: 0; padding: 0; list-style: none; font-size: .9rem; }
-.wf-activity li { padding: .25rem 0; overflow-wrap: anywhere; }
-.wf-activity li + li { border-top: 1px solid var(--k-line); }
-.wf-repo .wf-error:empty { display: none; }
+.wf-approval .k-error:empty { display: none; }
+.wf-automatic { margin: -.4rem 0 .8rem; font-size: .85rem; }

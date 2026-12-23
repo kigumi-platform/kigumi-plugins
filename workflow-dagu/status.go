@@ -19,13 +19,11 @@ import (
 
 // What the engine observes about each Workflow it runs shows on the
 // Workflow's page (entity-status.v1): Ready, whether Dagu has its DAG;
-// Scheduled, for a DAG with a schedule, whether it is paused, by whom and
-// why (see pauses.go); Labeled, for a scheduled DAG of a Workflow that names
+// Scheduled, for a DAG with a schedule, whether Dagu has it paused; Labeled, for a scheduled DAG of a Workflow that names
 // the entities it is for, whether the runs its schedule starts carry the
 // labels those entities' runs are found by; and LastRun, how its last
-// finished run went, as the watcher sees runs finish. A schedule found paused or resumed since the
-// last report, as in Dagu, is published as changed; one found resumed has
-// its pause forgotten.
+// finished run went, as the watcher sees runs finish. A DAG found paused
+// or resumed in Dagu since the last report is published as changed.
 
 const (
 	statusEvery = time.Minute
@@ -133,8 +131,7 @@ func (s *server) reportWorkflows(ctx context.Context) bool {
 			case len(a.d.dag.DAG.Schedule) == 0:
 				s.status.Remove(ref, "Scheduled")
 			case a.d.trigger().Suspended:
-				msg, severity := s.pauseMessage(dag)
-				s.status.Report(ref, catalog.Condition{Type: "Scheduled", Status: "False", Reason: "Paused", Message: msg, Severity: severity})
+				s.status.Report(ref, catalog.Condition{Type: "Scheduled", Status: "False", Reason: "Paused", Message: "It's paused in Dagu, so it runs only when started manually", Severity: catalog.SeverityInfo})
 			default:
 				s.status.Report(ref, catalog.Condition{Type: "Scheduled", Status: "True", Reason: "Active", Message: "It runs on its schedule"})
 			}
@@ -146,25 +143,26 @@ func (s *server) reportWorkflows(ctx context.Context) bool {
 	return complete && !unknown
 }
 
-// observeSuspended tells of dag's schedule found paused or resumed since
-// the last report, and forgets the pause of one found resumed.
+// observeSuspended tells of dag found paused or resumed in Dagu since the
+// last report: to the Workflows' teams and as an event.
 func (s *server) observeSuspended(ctx context.Context, dag string, d *described, err error) {
 	if err != nil || d == nil {
 		return
 	}
 	t := d.trigger()
-	now := t != nil && t.Suspended
-	if !now {
-		if had, err := s.pauses.forget(dag); had && err == nil {
-			slog.Info("a paused schedule was resumed outside kigumi; forgetting its pause", "dag", dag)
-		}
-	}
+	now := d.dag.Suspended || (t != nil && t.Suspended)
 	s.mu.Lock()
 	was, known := s.suspended[dag]
 	s.suspended[dag] = now
 	s.mu.Unlock()
 	if known && was != now {
-		s.triggerChanged(ctx, dag, now, "")
+		slog.InfoContext(ctx, "workflow paused or resumed in Dagu", "dag", dag, "suspended", now)
+		for _, e := range s.workflowsOf(ctx, dag) {
+			if err := s.tellTrigger(ctx, &e, dag, now); err != nil {
+				slog.WarnContext(ctx, "cannot tell of a paused or resumed workflow", "dag", dag, "err", err)
+			}
+		}
+		s.triggerChanged(ctx, dag)
 	}
 }
 

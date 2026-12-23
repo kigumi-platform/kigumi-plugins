@@ -322,7 +322,7 @@ func TestStatusTable(t *testing.T) {
 		"succeeded":           {"succeeded", "succeeded", ""},
 		"partially_succeeded": {"failed", "failed", "partially succeeded"},
 		"failed":              {"failed", "failed", ""},
-		"rejected":            {"failed", "failed", "rejected"},
+		"rejected":            {"cancelled", "cancelled", "rejected"},
 		"aborted":             {"cancelled", "cancelled", "aborted"},
 		"cancelled":           {"cancelled", "cancelled", ""},
 		"skipped":             {"failed", "skipped", "skipped"}, // a run is never skipped; it is unknown, as a run
@@ -713,16 +713,21 @@ func TestRunErrors(t *testing.T) {
 	}
 }
 
-// TestRunListChecks: the list asks each permission once, not once per run.
+// TestRunListChecks: the list asks each permission once, not once per run;
+// only a waiting run's approval is checked again, with its context, as
+// deciding it would be.
 func TestRunListChecks(t *testing.T) {
 	rw := newRunWorld(t)
 	rw.get(runsPath + "?" + rcpt + "&limit=100")
 	var asked []string
 	for _, c := range rw.checks {
+		if _, ok := c["context"]; ok && c["permission"] == permWaitUse {
+			continue
+		}
 		asked = append(asked, c["permission"].(string))
 	}
 	slices.Sort(asked)
-	if !reflect.DeepEqual(asked, []string{"workflow.run.delete", "workflow.run.read", "workflow.run.start", "workflow.run.stop"}) {
+	if !reflect.DeepEqual(asked, []string{"workflow.run.delete", "workflow.run.read", "workflow.run.start", "workflow.run.stop", "workflow.wait.use"}) {
 		t.Errorf("asked %v", asked)
 	}
 }
@@ -1138,12 +1143,13 @@ func TestActionContext(t *testing.T) {
 		}
 	}
 	rw.denyRun = false
-	// The plain reads carry no context.
+	// The plain reads carry no context, but whether a waiting run's
+	// approval can be decided, which is the decision's own check.
 	rw.checks = nil
 	rw.get(runsPath + "?" + rcpt)
 	rw.get(runsPath + "/deploy-receipts~r1?" + rcpt)
 	for _, c := range rw.checks {
-		if _, ok := c["context"]; ok {
+		if _, ok := c["context"]; ok && c["permission"] != permWaitUse {
 			t.Errorf("a read check has context: %v", c)
 		}
 	}
@@ -1583,11 +1589,12 @@ func TestListLearnsSkips(t *testing.T) {
 		return out
 	}
 	labels()
-	if n := lookups(); n != maxSkipLookups {
+	// And each list reads the waiting run's details for its waits.
+	if n := lookups(); n != maxSkipLookups+1 {
 		t.Errorf("first list looked up %d", n)
 	}
 	got := labels()
-	if n := lookups(); n != 6 { // the 5 left, k00 again
+	if n := lookups(); n != 7 { // the 5 left, k00 again, the waiting run
 		t.Errorf("second list looked up %d", n)
 	}
 	if got["deploy-receipts~k00"] != "aborted" || got["deploy-receipts~k01"] != "skipped" || got["deploy-receipts~a1"] != "aborted" {

@@ -107,8 +107,11 @@ func newFeeds() (scm, registry *feed) {
 
 // evaluator starts the runs of Workflows' repository triggers.
 type evaluator struct {
-	s       *server
-	dir     string
+	s   *server
+	dir string
+	// bg is the work started for a request or a decision that outlives
+	// it: approving and notifying. Tests wait for it.
+	bg      sync.WaitGroup
 	assume  *serviceaccount.Assumer
 	log     *decisionLog
 	retries []time.Duration
@@ -184,7 +187,7 @@ func (e *evaluator) run(ctx context.Context) {
 		for {
 			e.sweep(ctx)
 			e.releaseDue(ctx)
-			e.expireApprovals()
+			e.withdrawStale(ctx)
 			e.pruneChained()
 			select {
 			case <-ctx.Done():
@@ -423,6 +426,9 @@ func (e *evaluator) evaluate(ctx context.Context, ev scmEvent, wfs []triggerWork
 	for i, r := range c.Repositories {
 		repos[i] = strings.ToLower(r)
 	}
+	if pr := c.PullRequest; pr != nil && (pr.Action == "closed" || pr.Action == "merged") {
+		e.closePullRequest(ev, &c)
+	}
 	for _, w := range wfs {
 		for _, t := range w.triggers {
 			if t.Repository.Ref != "" && !slices.Contains(repos, repositoryRef(t.Repository.Ref)) {
@@ -437,12 +443,8 @@ func (e *evaluator) evaluate(ctx context.Context, ev scmEvent, wfs []triggerWork
 				d.Image, d.Digest = c.URL, c.Image.Digest
 			}
 			reason, files, known := match(&t, ev.Type, &c)
-			if (reason == reasonStarted || reason == reasonForkApproval) && e.paused(w.ref, t.Name) {
-				reason = reasonPaused
-				d.Message = "Someone paused the trigger"
-			}
 			if reason == reasonForkApproval {
-				e.awaitApproval(w, t, changeApproval(kindFork, ev, &c, nil), d)
+				e.awaitApproval(w, t, forkApproval(ev, &c), d)
 				continue
 			}
 			if reason != reasonStarted {
@@ -649,23 +651,17 @@ func (e *evaluator) start(ctx context.Context, ev scmEvent, c *change, repos []s
 			return
 		}
 	}
-	if t.Approval.Required && !approved {
-		var ents []string
-		for _, r := range runs {
-			if r.entity != nil {
-				ents = append(ents, strings.ToLower(r.entity.ref()))
-			}
-		}
-		e.awaitApproval(w, t, changeApproval(kindRequired, ev, c, ents), d)
+	types, paused, err := e.fieldTypes(ctx, w, token)
+	switch {
+	case err != nil && errors.Is(err, errRetry):
+		fail(reasonStartFailed, "Couldn't read the workflow's form: "+err.Error())
 		return
-	}
-	types, err := e.fieldTypes(ctx, w, token)
-	if err != nil {
-		if errors.Is(err, errRetry) {
-			fail(reasonStartFailed, "Couldn't read the workflow's form: "+err.Error())
-		} else {
-			fail(reasonWorkflowNotReady, err.Error())
-		}
+	case err != nil:
+		fail(reasonWorkflowNotReady, err.Error())
+		return
+	case paused:
+		// Pausing is the engine's: kigumi reads it and starts nothing.
+		fail(reasonPaused, "The workflow is paused in its engine, "+w.e.Spec.Engine+": nothing starts until it's resumed there")
 		return
 	}
 	for _, r := range runs {
@@ -760,7 +756,10 @@ func lookup(ctx context.Context, cat *catalog.Client, repoURL string, paths []st
 
 // fieldTypes reads the workflow's form as the account: each field's type,
 // so a with value is sent as the field takes it.
-func (e *evaluator) fieldTypes(ctx context.Context, w triggerWorkflow, token string) (map[string]string, error) {
+// fieldTypes reads the workflow from its engine, as the trigger's account:
+// its fields' types, and whether the engine has it paused, when a
+// trigger's runs start nothing.
+func (e *evaluator) fieldTypes(ctx context.Context, w triggerWorkflow, token string) (map[string]string, bool, error) {
 	path := "/_kigumi/cap/workflow.v1@" + w.e.Spec.Engine + "/workflows/" + url.PathEscape(namespace(&w.e)) + "/" + url.PathEscape(w.e.Metadata.Name)
 	var (
 		code int
@@ -778,13 +777,14 @@ func (e *evaluator) fieldTypes(ctx context.Context, w triggerWorkflow, token str
 		return nil
 	})
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	if code != http.StatusOK {
-		return nil, fmt.Errorf("The engine can't show the workflow to the service account (%d): %s", code, errorMessage(body))
+		return nil, false, fmt.Errorf("The engine can't show the workflow to the service account (%d): %s", code, errorMessage(body))
 	}
 	var ans struct {
-		Fields []struct {
+		Suspended bool `json:"suspended"`
+		Fields    []struct {
 			Name string `json:"name"`
 			Type string `json:"type"`
 		} `json:"fields"`
@@ -794,7 +794,7 @@ func (e *evaluator) fieldTypes(ctx context.Context, w triggerWorkflow, token str
 	for _, f := range ans.Fields {
 		types[f.Name] = f.Type
 	}
-	return types, nil
+	return types, ans.Suspended, nil
 }
 
 // startRun starts one run as the account, trying again while the engine

@@ -32,8 +32,8 @@ const usage = `usage:
   workflow-dagu -h                show this help
 
 Server environment: KIGUMI_TOKEN (required; or KIGUMI_TOKEN_FILE, a file holding it), KIGUMI_LISTEN (unix:<path>, overrides
---listen), KIGUMI_CONFIG, KIGUMI_DATA_DIR (where finished runs and pauses are
-remembered; without it, runs are not told of and schedules not paused).
+--listen), KIGUMI_CONFIG, KIGUMI_DATA_DIR (where finished runs are remembered; without it, runs
+are not told of).
 `
 
 func main() {
@@ -124,15 +124,6 @@ func runServer(addr, name, token, rawConfig, core, dataDir string) error {
 	} else {
 		slog.Info("no KIGUMI_DATA_DIR; finished runs are not told of")
 	}
-	if dataDir != "" {
-		p, err := openPauses(dataDir)
-		if err != nil {
-			return err
-		}
-		s.pauses = p
-	} else {
-		slog.Info("no KIGUMI_DATA_DIR; schedules cannot be paused here")
-	}
 
 	ln, cleanup, err := listener.Open(addr)
 	if err != nil {
@@ -154,14 +145,11 @@ func runServer(addr, name, token, rawConfig, core, dataDir string) error {
 		s.status = catalog.NewStatusReporter(s.core, token)
 		s.startStatus(ctx, w)
 		go w.Run(ctx)
-		// Runs that change, and schedules paused or resumed, are told to
-		// browsers through core's event hub.
+		// Runs that change, and workflows paused or resumed in Dagu, are
+		// told to browsers through core's event hub.
 		s.events = events.NewPublisher(s.core, token)
 		go s.events.Run(ctx)
 		go s.watchRuns(ctx)
-	}
-	if s.pauses != nil {
-		go s.resumePauses(ctx)
 	}
 	if s.watcher != nil {
 		go s.watch(ctx)

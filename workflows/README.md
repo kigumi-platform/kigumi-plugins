@@ -6,12 +6,16 @@ Self-service workflows for [kigumi](https://kigumi.sadman.xyz/kigumi). Teams pic
 
 - **Workflows page:** every workflow the user may read, grouped into categories you define.
 - **Guided forms:** fields split into steps, validated as you go, with a review before starting.
-- **Runs automatically:** a workflow the engine starts on its own, such as on a schedule, shows that above its form: the cron, the zone, whether it is paused and the next runs, in your own time. Who may (`workflow.trigger.manage`, checked by the engine) pauses and resumes it there, saying why and, unless they choose otherwise, until when; the page shows who paused it, why and until when, and the engine logs who and tells the team. Change the schedule itself where the engine keeps it, such as the DAG file.
+- **One job per page:** a workflow's page on the Workflows page is its form, for starting a run. Operating the workflow happens on its catalog page: the **Runs** tab for how its runs went, the **Triggers** tab for what starts them. The form only says, in a line, that the workflow also runs on its own, linking to the tab.
+- **Triggers tab:** on every Workflow's catalog page, one table: each trigger, what starts it, its state and its last decision. The engine's schedules show their cron, zone and next runs, in your own time; the Workflow's own repository, image and run triggers, what they listen to. Open a trigger for what it decided about each change, a week of it, the changes that started nothing first: why a push didn't deploy. Pull requests from forks waiting for approval are one line above it, and the tab's badge counts them.
+- **Pausing is the engine's:** pause a workflow in its engine. The tab shows it paused there, and its own triggers start nothing until it's resumed. kigumi keeps no pause of its own.
+- **Approvals are the engine's:** a step of the engine's workflow that waits for a person shows on the Runs tab with Approve and Reject, the prompt, the values it asks for and what to review. The waiting step pulses. The Runs tab's badge counts the runs waiting for your approval. See [Runs waiting for approval](#runs-waiting-for-approval).
 - **Entity fields:** a field that takes catalog entities, one or several, suggested as you type from those an entity selector selects and you may read, with `me` and `my-groups` as the user starting the run.
 - **Entity tab:** a Workflows tab on catalog entities, listing only the workflows meant for them, with fields filled in from the entity.
 - **Runs from every engine:** a Runs tab and a card on entity pages, with the runs of all engines merged, newest first, each marked with its engine; a run's steps as a graph or timeline, their outputs and logs, and stop, retry, run again and delete for who may.
-- **Any engine:** each workflow names its engine. [workflow-dagu](../workflow-dagu/README.md) runs them on Dagu, and other engines plug in the same way. The page says which, "Runs on Dagu", by the engine plugin's `title` in `kigumi.yml` (else its own), linked to the workflow in the engine.
-- **Told how it ended:** the engine notifies who started a run and the workflow's team, such as [workflow-dagu](../workflow-dagu/README.md#notifications); this plugin sends nothing itself.
+- **Any engine:** each workflow names its engine. Each engine is a workflow.v1 plugin, and they all plug in the same way. The page says which, "Runs on <engine>", by the engine plugin's `title` in `kigumi.yml` (else its own), linked to the workflow in the engine.
+- **Told how it ended:** the engine notifies who started a run and the workflow's team, as its own README says.
+- **Told what waits:** the workflow's team hears through notify.v1 when a pull request from a fork waits for approval (`fork-pull-request-waiting`), linked to the Triggers tab, and from the engine when a run waits at a step, as the engine's README says. Without notify.v1, the tabs and their badges still show them.
 - **Run gate:** a run asks first, from its engine, whether it may go on: one its schedule starts is skipped while the Workflow's `spec.suspend` holds, and any is skipped while a policy denies `workflow.run.start`, such as a change freeze. See [Run gate](#run-gate).
 
 ## Quick start
@@ -20,10 +24,8 @@ Self-service workflows for [kigumi](https://kigumi.sadman.xyz/kigumi). Teams pic
 plugins:
   - name: workflows
     run: ./kigumi-plugins/workflows/bin/workflows
-  - name: workflow-dagu
-    run: ./kigumi-plugins/workflow-dagu/bin/workflow-dagu
-    config:
-      url: http://dagu.internal:8080
+  - name: my-engine                 # any workflow.v1 engine plugin
+    run: ./bin/my-engine
 ```
 
 Then add a [`Workflow`](../catalog/docs/kinds.md#workflow) to the catalog:
@@ -37,8 +39,8 @@ metadata:
 spec:
   type: operations
   owner: platform
-  engine: workflow-dagu
-  workflow: restart-service      # the engine's own workflow, here a Dagu DAG
+  engine: my-engine
+  workflow: restart-service      # the engine's own workflow
   steps:
     - title: Details
       fields: [SERVICE, ENV, REASON]
@@ -198,8 +200,8 @@ the same way. The page cannot ask for it: the picker takes no `discover` paramet
 The engine takes such a value through the same question (`Resolve` of
 `sdk/go/workflowfields`), reads the entity in full only for the permission
 check, and gives the run its full ref, as for any value, and nothing more of
-it. workflow-dagu logs the run's start with the refs the user could only
-find (`discovered`). `requires` is refused with `discover`, as it is asked of
+it. An engine can log the run's start with the refs the user could only
+find. `requires` is refused with `discover`, as it is asked of
 the entity in full. This demo's Request access offers every component.
 
 A form in the entity page's dialog draws the picker as the workflow's own page
@@ -238,15 +240,15 @@ sequenceDiagram
     end
     box rgba(22,163,74,0.08) Workflows
         participant W as workflows
-        participant E as workflow-dagu
+        participant E as engine plugin
     end
     box rgba(100,116,139,0.08) External
-        participant D as Dagu
+        participant D as Engine
     end
 
     U->>W: open a workflow
     W->>E: fields (workflow.v1)
-    E->>D: DAG params
+    E->>D: workflow params
     E-->>W: form fields
     U->>W: fill in, review, start
     W->>E: start run with values (and entity)
@@ -310,6 +312,8 @@ curl -H "Authorization: Bearer $KIGUMI_API_TOKEN" \
   "$KIGUMI_SERVER/api/workflows/workflows/default/build-service/triggers/activity?limit=20"
 ```
 
+Add `result` (`started`, `waiting`, `failed` or `skipped`, repeated for several) and `trigger` (its name) to see only those. A decision without a message of its own gets one for its reason.
+
 The answer is `{items, nextCursor?}`; pass `cursor` for the next page.
 
 <!-- reasons: tied to reasons in triggers.go -->
@@ -325,9 +329,7 @@ The answer is `{items, nextCursor?}`; pass `cursor` for the next page.
 | `Draft` | skipped | A draft pull request, with `drafts: skip` |
 | `Fork` | skipped | A pull request from a fork, with `forks: ignore` |
 | `ForkNeedsApproval` | waiting | A pull request from a fork, with `forks: approve`: it waits for someone to approve it (see [Pull requests from forks](#pull-requests-from-forks)) |
-| `NeedsApproval` | waiting | `approval: required`: it waits for someone to approve it (see [Approvals](#approvals)) |
 | `ApprovalRefused` | skipped | Someone refused the runs |
-| `ApprovalExpired` | skipped | Nobody approved it within a week |
 | `SkipMarker` | skipped | The newest commit's message holds one of its `skipMarkers` |
 | `Paths` | skipped | None of the files changed match its `paths` |
 | `UnknownPaths` | skipped | The files changed aren't known in full, with `onUnknownPaths: skip` |
@@ -336,11 +338,12 @@ The answer is `{items, nextCursor?}`; pass `cursor` for the next page.
 | `RunStatus` | skipped | `workflowRun`: the run it follows ended as its `statuses` leave out |
 | `NoEntities` | skipped | `matchedEntities`, but no entity the Workflow targets holds a changed file |
 | `FanOut` | failed | More entities than `fanOut.max`: no runs started |
-| `Paused` | skipped | Someone paused the trigger on the Workflow's page |
+| `Paused` | skipped | The engine has the workflow paused |
 | `Suspended` | skipped | The Workflow's `spec.suspend` holds |
 | `Debounced` | waiting | It waits its `debounce` for newer changes |
 | `Queued` | waiting | `concurrency: queue`: a run of the same key, for an older change, is still going |
 | `Superseded` | skipped | A newer change came while it waited, within its `debounce` or for approval |
+| `Withdrawn` | skipped | The pull request from a fork closed or merged while it waited for approval; or what waited wasn't a fork's pull request |
 | `RateLimited` | failed | The trigger started its `rateLimit` of runs in the last minute |
 | `AccountNotAllowed` | failed | The account doesn't exist, can't be taken on (`assumableBy`, `assumeServiceAccounts`), or isn't the Workflow owner's |
 | `RepositoryNotReadable` | failed | The account can't read the Repository |
@@ -384,7 +387,6 @@ A `workflowRun` trigger starts a run when a run of another Workflow ends, to bui
       workflowRun:
         workflow: build-service
         statuses: [succeeded]           # the default
-      approval: {required: true}
       with:
         BUILD_RUN: "{trigger.run}"
 ```
@@ -411,13 +413,13 @@ triggers:
 
 A run gets `{trigger.image}` (the `oci://` URL), `{trigger.tag}`, `{trigger.digest}` and `{trigger.registry}`. Deploy by the digest: a tag pushed again can point somewhere else. Docker Hub and Quay send no digest, so resolve the tag in the run first.
 
-An image trigger needs `repository.ref`, starts one run, and isn't with `push`, `pullRequest`, `tag` or `target: matchedEntities`. `when`, `approval`, `debounce`, `rateLimit`, `concurrency` and pausing work as for any trigger; its concurrency key is the tag. A tag its `tags` leave out is `Tag`.
+An image trigger needs `repository.ref`, starts one run, and isn't with `push`, `pullRequest`, `tag` or `target: matchedEntities`. `when`, `debounce`, `rateLimit`, `concurrency` and pausing work as for any trigger; its concurrency key is the tag. A tag its `tags` leave out is `Tag`.
 
 The plugin reads the registry plugin's event log as itself, so it also needs `registry.event.read` (see [Argo Events and other forwarders](#argo-events-and-other-forwarders)).
 
-### Pausing a trigger
+### Pausing
 
-A trigger is listed on its Workflow's page with the engine's, and someone holding `workflow.trigger.manage` on the Workflow can pause it there, as in an incident, with a reason and, if they like, when it resumes by itself. A paused trigger starts nothing: its decisions say `Paused`. Each pause and resume is recorded in the audit trail (`workflows.trigger.suspend`). To stop a trigger for good, change the Workflow.
+Pause a workflow in its engine: the engine keeps it, and kigumi only reads it. Before a trigger starts a run, the plugin reads the workflow from its engine as the trigger's account; while the engine has it paused, the trigger starts nothing and its decision says `Paused`. The Triggers tab shows it paused in the engine. To stop a trigger for good, change the Workflow.
 
 ### Concurrency
 
@@ -437,11 +439,11 @@ With `reportStatus: {enabled: true}`, a run's commit shows its status on the git
 
 ### Approvals
 
-`approval: {required: true}` holds a trigger's runs until someone approves them, as for a release. The change waits on the Workflow's page (`NeedsApproval`); someone holding `workflows.approval.use` on the Workflow approves or refuses it, there, through the same API as forks' pull requests, or with `kigumi workflow approve`. Each decision is audited first (`workflows.approval.approve`, `workflows.approval.deny`). A newer change of the same branch, pull request or followed Workflow replaces the waiting approval, and one left a week expires. With `matchedEntities`, one approval covers the runs of every entity the change touches, after `when`.
+An approval before a deploy, as for a release, is a step of the engine's workflow: the run starts, waits at the gate, and goes on when someone approves it. The engine keeps the wait, so a run stopped or deleted there has nothing left to approve. See [Runs waiting for approval](#runs-waiting-for-approval).
 
 ### Pull requests from forks
 
-A pull request from a fork runs code nobody in the team reviewed. With `forks: ignore` (the default) it starts nothing. With `forks: approve` it waits (`ForkNeedsApproval`) until someone who holds `workflows.fork-pull-request.start` on the Workflow reads the change and approves it, on the Workflow's page or through the API:
+A pull request from a fork runs code nobody in the team reviewed. With `forks: ignore` (the default) it starts nothing. With `forks: approve` it waits (`ForkNeedsApproval`) until someone who holds `workflows.fork-pull-request.start` on the Workflow reads the change and approves it, on the Workflow's Triggers tab or through the API:
 
 ```sh
 curl -H "Authorization: Bearer $KIGUMI_API_TOKEN" \
@@ -459,7 +461,7 @@ kigumi workflow approve default/build-service <id> --reason "Read the change"
 kigumi workflow refuse default/build-service <id> --reason "Unknown author"
 ```
 
-Each decision is recorded in the audit trail first (`workflows.fork_pull_request.approve`, `workflows.fork_pull_request.deny`, with the pull request, the commit and the git host login of who pushed it); when the trail can't take it, nothing happens and the approval waits. A trigger that also has `approval: required` needs both permissions to approve a fork's pull request. An approved pull request starts its runs as the trigger would have, as its service account. A newer commit to the pull request replaces its waiting approval (`Superseded`), so an approval is always for the commit that was read, and one left a week expires (`ApprovalExpired`). kigumi can't tell which kigumi user pushed a commit, so keep `workflows.fork-pull-request.start` to reviewers.
+Each decision is recorded in the audit trail first (`workflows.fork_pull_request.approve`, `workflows.fork_pull_request.deny`, with the pull request, the commit and the git host login of who pushed it); when the trail can't take it, nothing happens and the approval waits. An approved pull request starts its runs as the trigger would have, as its service account. A newer commit to the pull request replaces its waiting approval (`Superseded`), so an approval is always for the commit that was read. The pull request closed or merged withdraws it (`Withdrawn`), as does its Workflow or trigger going (`WorkflowNotReady`). It never expires: it waits until someone decides. kigumi can't tell which kigumi user pushed a commit, so keep `workflows.fork-pull-request.start` to reviewers.
 
 ### Argo Events and other forwarders
 
@@ -520,7 +522,7 @@ Each target is an entity selector (kigumi's docs/catalog-entities.md, "Entity se
 
 On a matching entity, the form opens in a dialog with prefilled fields locked. A field the entity has no value for stays editable. Workflows without `targets` show only on the Workflows page. A target is matched here, except an entry with `tiers`, `problems`, `me`, `my-groups` or a `filter`, which only the catalog can tell: the plugin asks the catalog about that entity, as the user, with the whole entry, once a request and only when its `kinds` take the entity, as an entity field's value is asked. If the catalog cannot answer, the entry takes nothing. Prefills are [templates](../guides/expressions.md#templates) of the entity's fields; a template that does not parse, such as one with a misspelt field, prefills nothing and is logged.
 
-The lock is a convenience; the engine enforces it: workflow-dagu fills a prefilled field left out and refuses a run that gives it another value, so a run started for an entity through the API cannot get around it.
+The lock is a convenience; the engine enforces it: it fills a prefilled field left out and refuses a run that gives it another value, so a run started for an entity through the API cannot get around it.
 
 The tab shows only on entities with a workflow for them that the user may read, unless the catalog's [`empty`](../catalog/docs/entity-pages.md#empty-tabs-and-cards) says to show it anyway, such as when workflows come and go and an empty tab is clearer than one that appears and disappears.
 
@@ -538,7 +540,21 @@ config:
 
 The list and a run's dialog update as soon as an engine publishes that a run of the entity changed (workflow.v1's live updates, heard through the page's `events`); while events arrive they ask again only every minute, in case one was lost, and as the engine's `refresh` says otherwise.
 
-The Runs tab carries a [badge](../../kigumi/docs/plugin-development.md#badges) (badge.v1, `workflows/runs`): how many of the entity's latest runs (20 per engine) are queued, waiting or running, in blue, else `failed` in red when the newest run failed, else nothing. It counts only the runs the engines show the user, and is asked again a second after an event about the entity, such as a run changing. The catalog's layout may put it on another tab, or leave it out (`badge: none`).
+The Runs tab carries a [badge](../../kigumi/docs/plugin-development.md#badges) (badge.v1, `workflows/runs`): how many runs wait for the user's approval, in amber, asked apart however old they are; else how many of the entity's latest runs (20 per engine) are queued, waiting or running, in blue; else `failed` in red when the newest run failed; else nothing. It counts only the runs the engines show the user, and is asked again a second after an event about the entity, such as a run changing. The catalog's layout may put it on another tab, or leave it out (`badge: none`).
+
+### Runs waiting for approval
+
+A run that waits at a step for a person says so where it is listed and in its dialog: the waiting step pulses (still, for who asks for less motion), and the run shows what is asked, with the run's values filled in, what to review, such as a plan, for who may read its logs, and the values approving asks for. Who may (workflow.v1's `workflow.wait.use`) approves or rejects it from the row or the dialog, with a reason if they like. The plugin passes the decision to the run's engine (`POST /api/workflows/runs/<engine>/<id>/waits/<step>`), which checks the permission again with the run's context, so a policy can stop people approving their own runs, records it in the audit trail first and decides in the engine. A run no longer waiting there, stopped or decided in the engine, answers that it isn't waiting any more. kigumi keeps nothing of it: the engine has the wait, and when it gives up waiting, if it ever does.
+
+```sh
+curl -X POST -H "Authorization: Bearer $KIGUMI_API_TOKEN" -H "Content-Type: application/json" \
+  -d '{"entity": "workflow:default/receipts-deploy-dev", "decision": "approve", "inputs": {"ticket": "CHG-42"}}' \
+  "$KIGUMI_SERVER/api/workflows/runs/<engine>/<run id>/waits/plan"
+```
+
+`GET /api/workflows/runs?entity=<ref>&status=waiting` lists only the waiting runs.
+
+Once decided, the run's details list its approvals: each step, approved or rejected, when, the values given and a rejection's reason, as the engine records them. Who decided is in the audit trail (`workflow.run.decide`, correlated by the run's id), since an engine knows only the plugin that called it.
 
 By default the card and tab are on components and workflows. As with the catalog's [`empty`](../catalog/docs/entity-pages.md#empty-tabs-and-cards), they show only on entities some engine has runs of. A run opens in a dialog over the tab, at `#run=<engine>/<run id>`; starting a workflow from its form links there when the engine says how, rather than to the engine. There, who started it, the Workflow and each parameter that holds entity refs link to their catalog pages as [`<kigumi-entity-ref>`](../ui-shell/docs/plugin-pages.md#kigumi-entity-ref)s, which preview the entity on hover or focus with what the user may read.
 
@@ -546,12 +562,13 @@ By default the card and tab are on components and workflows. As with the catalog
 
 kigumi never changes the engine to hold runs back: the engine keeps its own settings, such as whether a schedule is paused, and something else may keep those, such as git or Argo CD. Instead each run asks the gate first, from its first step, and is skipped when the gate says so. It is cooperative: a run that does not ask is not held back. To enforce it, check that the engine's workflows ask it, for example with a Kubernetes admission policy (Kyverno, ValidatingAdmissionPolicy) on Argo's CronWorkflows.
 
-`GET /api/workflows/workflows/<namespace>/<name>/gate` answers `{allowed, reason, message, trigger, rule?, until?}`. [`kigumi workflow gate`](../../kigumi/cmd/kigumi/workflow.go) asks it and exits 0 to go on, 3 to skip, and 1 when kigumi cannot answer and `--on-error deny`; `--on-error allow` goes on then. `--on-error` has no default: each team says which way its runs fail. It tries three times, 5 seconds each. In a Dagu DAG, a precondition that fails skips the run (Dagu calls it aborted; [workflow-dagu](../workflow-dagu/README.md#skipped-runs) shows it skipped):
+`GET /api/workflows/workflows/<namespace>/<name>/gate` answers `{allowed, reason, message, trigger, rule?, until?}`. [`kigumi workflow gate`](../../kigumi/cmd/kigumi/workflow.go) asks it and exits 0 to go on, 3 to skip, and 1 when kigumi cannot answer and `--on-error deny`; `--on-error allow` goes on then. `--on-error` has no default: each team says which way its runs fail. It tries three times, 5 seconds each. The engine's workflow runs it first, such as a precondition that skips the run when it fails:
 
-```yaml
-preconditions:
-  - condition: kigumi workflow gate default/receipts-backup --run "$DAG_NAME~$DAG_RUN_ID" --on-error deny
+```sh
+kigumi workflow gate default/receipts-backup --run "$RUN_ID" --on-error deny
 ```
+
+How the engine's workflow runs it, and where it gets its run id, is the engine's to say in its README.
 
 The step needs `KIGUMI_SERVER` and the token of an account in `KIGUMI_API_TOKEN`, or in a file `KIGUMI_API_TOKEN_FILE` names, such as a mounted secret. In order, the gate:
 
@@ -560,7 +577,7 @@ The step needs `KIGUMI_SERVER` and the token of an account in `KIGUMI_API_TOKEN`
 3. Skips a run its schedule started while the Workflow's [`spec.suspend`](../../kigumi/docs/catalog-entities.md) holds: `enabled`, and `until` not passed (`Suspended`). Like a Kubernetes CronJob's suspend, people may still start it.
 4. Asks `workflow.run.start` about the caller, with `context.trigger`, `context.labels` and `context.entities` (each `entity=<ref>`, in full, read as the caller first): `Allowed` or `Denied`, with the deciding rule, such as `policy/change-freeze#0`. The engine asks the same permission about a person starting a run with `context.trigger` `manual` (`retry`, `rerun` for those), so one policy holds back both. permission.v1 not answering is 503, which `--on-error` decides on.
 
-Every answer is logged (`workflow run gate`, with the Workflow, the caller, the run, the trigger, the answer and the rule), and the last one is the Workflow's `Admitted` condition on its catalog page (kept in memory: after the plugin restarts it shows again with the next answer; the engine's `LastRun` still says a run was skipped), such as "Run receipts-backup~0352…, by schedule, was skipped at 2026-12-28 02:00 UTC: workflow.run.start is denied by policy/change-freeze#0". The workflow's page shows a `spec.suspend` while it holds, marks the next runs before its `until` as skipped, and says to remove it once its `until` has passed. A suspend only works if the runs ask the gate: an engine that can tell says so as the trigger's `gated`, and when they do not, the page warns that the suspend has no effect ([workflow-dagu](../workflow-dagu/README.md#suspended-workflows) also reports it as the condition `Suspend`, `NotGated`). The schedule itself is always the engine's: kigumi shows it and never keeps one of its own.
+Every answer is logged (`workflow run gate`, with the Workflow, the caller, the run, the trigger, the answer and the rule), and the last one is the Workflow's `Admitted` condition on its catalog page (kept in memory: after the plugin restarts it shows again with the next answer; the engine's `LastRun` still says a run was skipped), such as "Run receipts-backup~0352…, by schedule, was skipped at 2026-12-28 02:00 UTC: workflow.run.start is denied by policy/change-freeze#0". The workflow's page shows a `spec.suspend` while it holds, marks the next runs before its `until` as skipped, and says to remove it once its `until` has passed. A suspend only works if the runs ask the gate: an engine that can tell says so as the trigger's `gated`, and when they do not, the page warns that the suspend has no effect. The schedule itself is always the engine's: kigumi shows it and never keeps one of its own.
 
 The gate account gets only what it needs:
 
@@ -585,7 +602,7 @@ A deny with `subjects: ["*"]` matches service accounts too, so a change freeze o
 
 | Use | Field ownership |
 |---|---|
-| Stop a schedule now, as in an incident | Pause it on the Workflow's page: the engine's own pause, with a reason and an end ([workflow-dagu](../workflow-dagu/README.md#pausing)) |
+| Stop a schedule now, as in an incident | Pause it in the engine; the Triggers tab shows it paused, and the Workflow's own triggers start nothing |
 | Stop a schedule for a while, reviewed | `spec.suspend` in the Workflow, in git: the gate skips its scheduled runs |
 | Hold back runs organisation-wide, such as a change freeze | A policy on `workflow.run.start` with `activeDuring` a Schedule: the gate and the engine both ask it |
 
@@ -625,7 +642,7 @@ The plugin provides [`entity-validator.v1`](../../kigumi/spec/capabilities/entit
 | A `spec.suspend.until` while `enabled` is false, which is ignored | warning |
 | A `spec.suspend.until` that has passed: the gate no longer skips its scheduled runs, so remove `spec.suspend` | warning |
 
-The same code reads a Workflow for the form and for these checks, so a problem shown is exactly what the form does otherwise. The catalog reports a kind a selector names that it does not load (a warning, on every kind's selectors). The engine checks the rest, such as the form fields of `spec.steps` and the values a `where` takes: workflow-dagu reports a `{values.X}` naming a field the DAG has no param for.
+The same code reads a Workflow for the form and for these checks, so a problem shown is exactly what the form does otherwise. The catalog reports a kind a selector names that it does not load (a warning, on every kind's selectors). The engine checks the rest, such as the form fields of `spec.steps` and the values a `where` takes, such as a `{values.X}` naming a field the engine's workflow doesn't take.
 
 ## Configuration
 

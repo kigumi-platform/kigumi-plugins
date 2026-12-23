@@ -124,7 +124,7 @@ func (e *evaluator) followRun(ctx context.Context, c runChange) {
 // consider reads the followed run as the trigger's account and, once it
 // ended, decides about it, once.
 func (e *evaluator) consider(ctx context.Context, w triggerWorkflow, t catalogspec.Trigger, cause chainCause) {
-	k := pauseKey(w.ref, t.Name)
+	k := triggerKey(w.ref, t.Name)
 	e.mu.Lock()
 	_, done := e.state.Chained[k+"#"+cause.Run]
 	if e.state.ChainSince[k].IsZero() {
@@ -168,11 +168,8 @@ func (e *evaluator) consider(ctx context.Context, w triggerWorkflow, t catalogsp
 		d.Reason, d.Message = reasonRunStatus, "Run "+cause.Run+" of "+cause.Workflow+" ended "+status
 		e.record(w, t, d)
 		return
-	case e.paused(w.ref, t.Name):
-		fail(reasonPaused, "Someone paused the trigger")
-		return
 	}
-	e.chain(ctx, w, t, cause, d, false)
+	e.chain(ctx, w, t, cause, d)
 }
 
 // followedRun reads the followed run's status as the account; an error
@@ -212,7 +209,7 @@ func (e *evaluator) followedRun(ctx context.Context, cause *chainCause, token st
 
 // chain starts the trigger's run for an ended run it follows; approved
 // says someone approved it.
-func (e *evaluator) chain(ctx context.Context, w triggerWorkflow, t catalogspec.Trigger, cause chainCause, d decision, approved bool) {
+func (e *evaluator) chain(ctx context.Context, w triggerWorkflow, t catalogspec.Trigger, cause chainCause, d decision) {
 	fail := func(reason, msg string) {
 		d.Reason, d.Message = reason, msg
 		e.s.triggerDecisions.WithLabelValues(reason).Inc()
@@ -240,17 +237,17 @@ func (e *evaluator) chain(ctx context.Context, w triggerWorkflow, t catalogspec.
 			return
 		}
 	}
-	if t.Approval.Required && !approved {
-		e.awaitApproval(w, t, approval{Kind: kindRequired, Type: eventWorkflowRun, Chain: &cause, Event: scmEvent{ID: cause.Run}}, d)
+	types, paused, err := e.fieldTypes(ctx, w, token)
+	switch {
+	case err != nil && errors.Is(err, errRetry):
+		fail(reasonStartFailed, "Couldn't read the workflow's form: "+err.Error())
 		return
-	}
-	types, err := e.fieldTypes(ctx, w, token)
-	if err != nil {
-		if errors.Is(err, errRetry) {
-			fail(reasonStartFailed, "Couldn't read the workflow's form: "+err.Error())
-		} else {
-			fail(reasonWorkflowNotReady, err.Error())
-		}
+	case err != nil:
+		fail(reasonWorkflowNotReady, err.Error())
+		return
+	case paused:
+		// Pausing is the engine's: kigumi reads it and starts nothing.
+		fail(reasonPaused, "The workflow is paused in its engine, "+w.e.Spec.Engine+": nothing starts until it's resumed there")
 		return
 	}
 	body := map[string]any{"id": runID("run:"+cause.Workflow+"/"+cause.Run, w.ref, t.Name, nil), "values": withValues(t.With, nil, data, types),
@@ -263,7 +260,7 @@ func (e *evaluator) chain(ctx context.Context, w triggerWorkflow, t catalogspec.
 // Workflow's newest runs that ended since the last looked at.
 func (e *evaluator) catchUpChains(ctx context.Context) {
 	for _, ct := range e.chainTriggers(ctx) {
-		k := pauseKey(ct.w.ref, ct.t.Name)
+		k := triggerKey(ct.w.ref, ct.t.Name)
 		e.mu.Lock()
 		since := e.state.ChainSince[k]
 		if since.IsZero() {
@@ -336,3 +333,6 @@ func cmpOr(a, b string) string {
 	}
 	return b
 }
+
+// triggerKey names a Workflow's trigger in the plugin's state.
+func triggerKey(workflow, trigger string) string { return strings.ToLower(workflow) + "#" + trigger }

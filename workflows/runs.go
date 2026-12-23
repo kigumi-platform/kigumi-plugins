@@ -153,7 +153,10 @@ func decodeCursor(s string) (*runsCursor, bool) {
 
 // infoFields are the fields of workflow.v1's RunInfo; the rest an engine
 // might add is left out.
-var infoFields = []string{"id", "status", "statusLabel", "title", "workflow", "queuedAt", "startedAt", "finishedAt", "startedBy", "trigger", "labels", "href", "actions"}
+var infoFields = []string{"id", "status", "statusLabel", "title", "workflow", "queuedAt", "startedAt", "finishedAt", "startedBy", "trigger", "labels", "href", "actions", "waits"}
+
+// runStatuses are workflow.v1's RunStatus values, which the status filter takes.
+var runStatuses = []string{"queued", "waiting", "running", "succeeded", "failed", "cancelled"}
 
 // enginePage is what one engine answered for the page asked.
 type enginePage struct {
@@ -169,14 +172,18 @@ type enginePage struct {
 }
 
 // listEngine asks one engine for its page: from state's cursor, past the
-// runs already given, enough for limit more.
-func (s *server) listEngine(ctx context.Context, identity string, eng provider, entity string, limit int, st engineState, timeout time.Duration) *enginePage {
+// runs already given, enough for limit more; with statuses, only runs in
+// them.
+func (s *server) listEngine(ctx context.Context, identity string, eng provider, entity string, statuses []string, limit int, st engineState, timeout time.Duration) *enginePage {
 	p := &enginePage{eng: eng, asked: st}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	q := url.Values{"entity": {entity}, "limit": {strconv.Itoa(min(maxRunsLimit, st.Skip+limit))}}
 	if st.C != "" {
 		q.Set("cursor", st.C)
+	}
+	for _, v := range statuses {
+		q.Add("status", v)
 	}
 	code, body, err := s.coreCall(ctx, http.MethodGet, identity, "/_kigumi/cap/workflow.v1@"+eng.Name+"/runs?"+q.Encode(), nil)
 	switch {
@@ -212,6 +219,10 @@ func (s *server) listEngine(ctx context.Context, identity string, eng provider, 
 			}
 		}
 		if id, _ := it["id"].(string); !runIDRE.MatchString(id) {
+			continue
+		}
+		// An engine that doesn't filter answers every run: filtered again.
+		if st, _ := it["status"].(string); len(statuses) > 0 && !slices.Contains(statuses, st) {
 			continue
 		}
 		decorate(it, eng)
@@ -267,9 +278,9 @@ func newer(a, b map[string]any) bool {
 	}
 }
 
-// fanout asks every engine for its page, in parallel. A cursor's engines
-// that are done are not asked.
-func (s *server) fanout(ctx context.Context, identity string, engs []provider, entity string, limit int, cur *runsCursor, timeout time.Duration) []*enginePage {
+// fanout asks every engine for its page, in parallel, of runs in statuses
+// (all with none). A cursor's engines that are done are not asked.
+func (s *server) fanout(ctx context.Context, identity string, engs []provider, entity string, statuses []string, limit int, cur *runsCursor, timeout time.Duration) []*enginePage {
 	pages := make([]*enginePage, len(engs))
 	var wg sync.WaitGroup
 	for i, eng := range engs {
@@ -279,7 +290,7 @@ func (s *server) fanout(ctx context.Context, identity string, engs []provider, e
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			pages[i] = s.listEngine(ctx, identity, eng, entity, limit, cur.E[eng.Name], timeout)
+			pages[i] = s.listEngine(ctx, identity, eng, entity, statuses, limit, cur.E[eng.Name], timeout)
 		}()
 	}
 	wg.Wait()
@@ -397,13 +408,20 @@ func (s *server) handleRuns(w http.ResponseWriter, r *http.Request, identity str
 		writeError(w, http.StatusBadRequest, "bad_cursor", "malformed cursor")
 		return
 	}
+	statuses := q["status"]
+	for _, v := range statuses {
+		if !slices.Contains(runStatuses, v) {
+			writeError(w, http.StatusBadRequest, "bad_status", "status is one of "+strings.Join(runStatuses, ", "))
+			return
+		}
+	}
 	engs, err := s.engines(r.Context(), identity)
 	if err != nil {
 		slog.WarnContext(r.Context(), "cannot list the workflow engines", "err", err)
 		writeError(w, http.StatusBadGateway, "engine_error", "the workflow engines couldn't be listed")
 		return
 	}
-	pages := s.fanout(r.Context(), identity, engs, entity, limit, cur, s.engineTimeout)
+	pages := s.fanout(r.Context(), identity, engs, entity, statuses, limit, cur, s.engineTimeout)
 	ans := map[string]any{"items": mergeRuns(pages, limit)}
 	if c := nextCursor(pages, cur); c != "" {
 		ans["nextCursor"] = c
@@ -432,7 +450,7 @@ func (s *server) runsPresent(ctx context.Context, identity, entity string) (pres
 	if err != nil {
 		return false, false
 	}
-	pages := s.fanout(ctx, identity, engs, entity, 1, &runsCursor{}, s.presenceTimeout)
+	pages := s.fanout(ctx, identity, engs, entity, nil, 1, &runsCursor{}, s.presenceTimeout)
 	ok = true
 	for _, p := range pages {
 		if len(p.items) > 0 {
@@ -465,7 +483,13 @@ func (s *server) serveRuns(w http.ResponseWriter, r *http.Request, identity, res
 		}
 		s.runCall(w, r, identity, segs[0], segs[1], "/steps/"+url.PathEscape(segs[3])+"/outputs", false)
 	case len(segs) == 3 && segs[2] == "actions" && r.Method == http.MethodPost:
-		s.handleAction(w, r, identity, segs[0], segs[1])
+		s.handleAction(w, r, identity, segs[0], segs[1], "/actions")
+	case len(segs) == 4 && segs[2] == "waits" && r.Method == http.MethodPost:
+		if !stepRE.MatchString(segs[3]) {
+			writeError(w, http.StatusBadRequest, "bad_step", "malformed step")
+			return
+		}
+		s.handleAction(w, r, identity, segs[0], segs[1], "/waits/"+url.PathEscape(segs[3]))
 	default:
 		writeError(w, http.StatusNotFound, "not_found", "no such endpoint")
 	}
@@ -644,10 +668,11 @@ func requireJSON(w http.ResponseWriter, r *http.Request) ([]byte, bool) {
 	return body, true
 }
 
-// handleAction hands an action on a run to its engine, which checks the user
-// and the run itself. Its answer, the run as it is now, says which engine it
-// is of.
-func (s *server) handleAction(w http.ResponseWriter, r *http.Request, identity, engine, id string) {
+// handleAction hands an action on a run, or a decision about a step it
+// waits at (sub /waits/<step>), to its engine, which checks the user, the
+// run and records the decision. Its answer, the run as it is now, says
+// which engine it is of.
+func (s *server) handleAction(w http.ResponseWriter, r *http.Request, identity, engine, id, sub string) {
 	body, ok := requireJSON(w, r)
 	if !ok {
 		return
@@ -656,7 +681,7 @@ func (s *server) handleAction(w http.ResponseWriter, r *http.Request, identity, 
 	if !ok {
 		return
 	}
-	code, ans, err := s.coreCall(r.Context(), http.MethodPost, identity, "/_kigumi/cap/workflow.v1@"+eng.Name+"/runs/"+url.PathEscape(id)+"/actions", body)
+	code, ans, err := s.coreCall(r.Context(), http.MethodPost, identity, "/_kigumi/cap/workflow.v1@"+eng.Name+"/runs/"+url.PathEscape(id)+sub, body)
 	if err != nil {
 		slog.WarnContext(r.Context(), "workflow engine is unreachable", "engine", eng.Name, "err", err)
 		writeError(w, http.StatusBadGateway, "engine_error", "the workflow engine is unreachable")

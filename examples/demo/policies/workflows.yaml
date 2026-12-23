@@ -1,6 +1,7 @@
 # Workflow runs (workflows, workflow-dagu). Developers may see runs and, once there are
 # logs, their logs (workflow.*.read is every workflow permission ending in
-# .read), and stop, retry and run them again. Only admins, who have
+# .read), stop, retry and run them again, and approve or reject a run
+# waiting at an approval step (see four-eyes below). Only admins, who have
 # everything from the starter set, may delete runs. Developers may also use
 # any Environment but a production one for a Workflow's entity field that
 # requires workflows.field.use (restart-service's ENVIRONMENT): its form lists
@@ -10,7 +11,7 @@ apiVersion: rbac.kigumi/v1
 kind: Role
 metadata: {name: workflow-operator}
 spec:
-  permissions: ["workflow.*.read", workflow.run.start, workflow.run.stop]
+  permissions: ["workflow.*.read", workflow.run.start, workflow.run.stop, workflow.wait.use]
 ---
 apiVersion: rbac.kigumi/v1
 kind: RoleBinding
@@ -29,3 +30,15 @@ spec:
       permissions: [workflows.field.use]
       resources: {types: [catalog-entity], kinds: [environment]}
       when: tier(resource) != "production"
+---
+# Four eyes: nobody approves a run they started themselves. Runs a trigger
+# or a schedule started have no starter, so anyone who may approves them.
+apiVersion: rbac.kigumi/v1
+kind: Policy
+metadata: {name: four-eyes}
+spec:
+  rules:
+    - effect: deny
+      subjects: ["*"]
+      permissions: [workflow.wait.use]
+      when: context.?startedBy.orValue("") == user.sub

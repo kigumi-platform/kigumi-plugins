@@ -22,7 +22,7 @@ import (
 )
 
 // The run gate: the first thing a run does, before any of its steps, such
-// as a Dagu DAG's precondition, is ask whether it may go on (kigumi
+// as its engine workflow's first step, is ask whether it may go on (kigumi
 // workflow gate). It may not while its Workflow's spec.suspend holds, for a
 // run its schedule started, or while workflow.run.start is denied it, as a
 // change freeze does: the same policy holds back people starting it and

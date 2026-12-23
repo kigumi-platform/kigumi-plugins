@@ -280,10 +280,9 @@ const maxEventTo = 500
 // maxEventWorkflows is how many Workflows workflow.run.changed.v1 names.
 const maxEventWorkflows = 20
 
-// triggerChanged publishes that dag's schedule was paused or resumed, by
-// a user ref or "" (by itself, or outside kigumi), for each Workflow that
-// runs it, to its team.
-func (s *server) triggerChanged(ctx context.Context, dag string, suspended bool, by string) {
+// triggerChanged publishes that dag was paused or resumed in Dagu, for
+// each Workflow that runs it, to its team.
+func (s *server) triggerChanged(ctx context.Context, dag string) {
 	var evs []events.Event
 	for _, e := range s.workflowsOf(ctx, dag) {
 		if to := teams(&e); len(to) > 0 {

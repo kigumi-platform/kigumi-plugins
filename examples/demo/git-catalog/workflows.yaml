@@ -145,8 +145,8 @@ spec:
   deployment:
     version: VERSION
   # Each release of receipts' image pushed to forge's registry (registry)
-  # deploys it, its tag the version; a release candidate waits for someone
-  # to approve it on the Workflow's Triggers tab.
+  # deploys it, its tag the version. A release candidate asks for review:
+  # its run waits at the DAG's approval gate, on the Runs tab.
   triggers:
     - name: deploy-release
       serviceAccount: release-bot
@@ -162,9 +162,9 @@ spec:
         ref: receipts-image
         image:
           tags: {include: ["v*-rc*"]}
-      approval: {required: true}
       with:
         VERSION: "{trigger.tag}"
+        REVIEW: "yes"
 ---
 # Suspended: kigumi's run gate, which its DAG asks first, skips the runs
 # Dagu's schedule starts until spec.suspend goes; people may still start it.

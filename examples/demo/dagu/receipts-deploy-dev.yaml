@@ -2,13 +2,16 @@
 # receipts-dev instance (its service label) and of the receipts component
 # (its component label). Its Workflow (git-catalog/workflows.yaml) makes its
 # runs deployments of receipts-dev, so the receipts component's Deployments
-# tab shows development ahead of production.
+# tab shows development ahead of production. With REVIEW=yes, as for a
+# release candidate's trigger, the run waits at Dagu's approval gate after
+# the build, until someone approves or rejects it in kigumi.
 description: Deploy receipts' release candidate to development
 labels: [service=receipts-dev, component=receipts, env=dev]
 schedule: "*/10 * * * *"
 shell: bash
 params:
   - VERSION: "1.5.0-rc.1"
+  - REVIEW: "no"
 steps:
   - name: build
     description: Build the image
@@ -18,9 +21,26 @@ steps:
       echo registry.local/receipts:${VERSION}
     output: IMAGE
 
+  - name: review
+    description: Approve the release candidate
+    depends: [build]
+    preconditions:
+      - condition: "${REVIEW}"
+        expected: "yes"
+    continue_on: {skipped: true}         # without review, deploy all the same
+    script: |
+      echo "image:   ${IMAGE}"
+      echo "target:  receipts-dev (2 replicas)"
+      echo "change:  receipts ${VERSION}"
+    output: PLAN
+    approval:
+      prompt: Deploy receipts ${VERSION} to development?
+      input: [ticket]
+      required: [ticket]
+
   - name: deploy
     description: Roll it out to development
-    depends: [build]
+    depends: [review]
     script: |
       for i in 1 2; do
         echo "replica receipts-dev-${i}: ${IMAGE} ready (${i}/2)"

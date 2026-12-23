@@ -22,56 +22,41 @@ import (
 	catalogspec "kigumi.sadman.xyz/kigumi/spec/catalog"
 )
 
-// Some changes wait for a person before their runs start:
-//   - a pull request from a fork runs code nobody in the team reviewed: a
-//     trigger with forks: approve waits for someone who holds
-//     workflows.fork-pull-request.start on the Workflow to read the change;
-//   - a trigger with approval: required waits for someone who holds
-//     workflows.approval.use, as for a release.
-// Each approval or refusal is audited first. A newer change of the same
-// pull request, branch or followed Workflow replaces a waiting approval,
-// and one left a week expires.
-
-// The kinds of approval.
-const (
-	kindFork     = "fork"
-	kindRequired = "required"
-)
+// A pull request from a fork runs code nobody in the team reviewed: a
+// trigger with forks: approve waits for someone who holds
+// workflows.fork-pull-request.start on the Workflow to read the change,
+// before anything reaches the engine. Each approval or refusal is audited
+// first. It waits until decided: a newer commit to the pull request
+// replaces it, and the pull request closed or merged, or its Workflow or
+// trigger gone, withdraws it. Every other approval is a step of the
+// engine's workflow, which the engine keeps (workflow.v1 waits).
 
 const (
-	keepApprovals = 7 * 24 * time.Hour
-	maxApprovals  = 500
-	maxReason     = 500
+	maxApprovals = 500
+	maxReason    = 500
 )
 
 // approval is a fork's pull request waiting for someone to approve its runs.
 type approval struct {
 	ID string `json:"id"`
-	// Kind is fork or required; "" is a fork's, kept before there were
-	// others.
-	Kind string `json:"kind,omitempty"`
-	// Needs are the permissions approving it takes.
-	Needs []string `json:"needs,omitempty"`
-	// Type is the change's: push, pullRequest, tag or workflowRun.
+	// Type is the change's: pullRequest.
 	Type string `json:"type,omitempty"`
 	// Entities are those its runs are for, with matchedEntities.
-	Entities []string `json:"entities,omitempty"`
-	// Chain is the followed run, for a workflowRun trigger.
-	Chain       *chainCause `json:"chain,omitempty"`
-	Workflow    string      `json:"workflow"`
-	Trigger     string      `json:"trigger"`
-	Event       scmEvent    `json:"event"`
-	Created     time.Time   `json:"created"`
-	Expires     time.Time   `json:"expires"`
-	PullRequest int         `json:"pullRequest,omitempty"`
-	Title       string      `json:"title,omitempty"`
-	Href        string      `json:"href,omitempty"`
-	Source      string      `json:"source,omitempty"`
-	Ref         string      `json:"ref"`
-	SHA         string      `json:"sha"`
-	Image       string      `json:"image,omitempty"`
-	Digest      string      `json:"digest,omitempty"`
-	Actor       string      `json:"actor,omitempty"`
+	Entities    []string  `json:"entities,omitempty"`
+	Workflow    string    `json:"workflow"`
+	Trigger     string    `json:"trigger"`
+	Event       scmEvent  `json:"event"`
+	Created     time.Time `json:"created"`
+	PullRequest int       `json:"pullRequest,omitempty"`
+	Title       string    `json:"title,omitempty"`
+	Href        string    `json:"href,omitempty"`
+	Source      string    `json:"source,omitempty"`
+	Ref         string    `json:"ref"`
+	SHA         string    `json:"sha"`
+	// Owners are the Workflow's owners when it began to wait: told it
+	// waits.
+	Owners []string `json:"owners,omitempty"`
+	Actor  string   `json:"actor,omitempty"`
 }
 
 // auditTypes are the plugin's own audit types (manifest audit.types).
@@ -85,30 +70,7 @@ func (s *server) auditTypes() []map[string]any {
 		"event":       str("The scm.v1 event's id."),
 		"reason":      str("Why, as the approver wrote it."),
 	}}
-	general := map[string]any{"type": "object", "additionalProperties": false, "properties": map[string]any{
-		"trigger":  str("The Workflow's trigger."),
-		"change":   str("What the runs are for: push, pullRequest, tag, image or workflowRun."),
-		"ref":      str("The branch or tag."),
-		"sha":      str("The commit approved or refused."),
-		"image":    str("For an image push, the image's oci:// URL."),
-		"digest":   str("And the digest approved or refused, where the registry sent one."),
-		"run":      str("For workflowRun, the run it follows."),
-		"entities": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "The entities the runs are for."},
-		"event":    str("The event's id."),
-		"reason":   str("Why, as the approver wrote it."),
-	}}
 	return []map[string]any{
-		{"type": s.typeApprove(), "class": "api_activity", "severity": "medium", "activity": "execute", "resource": "entity", "schema": general,
-			"description": "Someone approved the runs a Workflow's trigger with approval: required waited to start."},
-		{"type": s.typeDeny(), "class": "api_activity", "severity": "low", "activity": "other", "resource": "entity", "schema": general,
-			"description": "Someone refused the runs a Workflow's trigger with approval: required waited to start."},
-		{"type": s.typeTriggerSuspend(), "class": "entity_management", "severity": "medium", "activity": "update", "resource": "entity",
-			"description": "Someone paused or resumed one of a Workflow's own triggers (spec.triggers).",
-			"schema": map[string]any{"type": "object", "additionalProperties": false, "properties": map[string]any{
-				"trigger":   str("The trigger's name."),
-				"suspended": map[string]any{"type": "boolean", "description": "True when paused, false when resumed."},
-				"reason":    str("Why, as they wrote it."),
-			}}},
 		{"type": s.typeForkApprove(), "class": "api_activity", "severity": "medium", "activity": "execute", "resource": "entity", "schema": schema,
 			"description": "Someone approved the runs of a Workflow's repository trigger for a pull request from a fork, whose code the team had not reviewed."},
 		{"type": s.typeForkDeny(), "class": "api_activity", "severity": "low", "activity": "other", "resource": "entity", "schema": schema,
@@ -117,29 +79,16 @@ func (s *server) auditTypes() []map[string]any {
 }
 
 func (s *server) permForkStart() string   { return s.name + ".fork-pull-request.start" }
-func (s *server) permApproval() string    { return s.name + ".approval.use" }
-func (s *server) typeApprove() string     { return s.name + ".approval.approve" }
-func (s *server) typeDeny() string        { return s.name + ".approval.deny" }
 func (s *server) typeForkApprove() string { return s.name + ".fork_pull_request.approve" }
 func (s *server) typeForkDeny() string    { return s.name + ".fork_pull_request.deny" }
 
-// awaitApproval keeps an approval for the trigger's runs of a change,
-// replacing one for an older change of the same pull request, branch or
-// followed Workflow.
+// awaitApproval keeps an approval for the trigger's runs of a fork's pull
+// request, replacing one for an older commit of it.
 func (e *evaluator) awaitApproval(w triggerWorkflow, t catalogspec.Trigger, a approval, d decision) {
 	now := e.s.now().UTC()
 	b := make([]byte, 8)
 	rand.Read(b)
-	a.ID, a.Workflow, a.Trigger, a.Created, a.Expires = hex.EncodeToString(b), strings.ToLower(w.ref), t.Name, now, now.Add(keepApprovals)
-	switch {
-	case a.Kind == kindFork:
-		a.Needs = []string{e.s.permForkStart()}
-		if t.Approval.Required {
-			a.Needs = append(a.Needs, e.s.permApproval())
-		}
-	default:
-		a.Needs = []string{e.s.permApproval()}
-	}
+	a.ID, a.Workflow, a.Trigger, a.Created, a.Owners = hex.EncodeToString(b), strings.ToLower(w.ref), t.Name, now, w.owners
 	e.mu.Lock()
 	var replaced []approval
 	e.state.Approvals = slices.DeleteFunc(e.state.Approvals, func(x approval) bool {
@@ -158,37 +107,50 @@ func (e *evaluator) awaitApproval(w triggerWorkflow, t catalogspec.Trigger, a ap
 	for _, x := range replaced {
 		e.recordApproval(x, reasonSuperseded, "A newer change came while it waited for approval")
 	}
-	if a.Kind == kindFork {
-		d.Reason, d.Message = reasonForkApproval, "Waits for someone to approve the runs of pull request #"+strconv.Itoa(a.PullRequest)+" from a fork"
-	} else {
-		d.Reason, d.Message = reasonNeedsApproval, "Waits for someone to approve its runs"
-	}
+	d.Reason, d.Message = reasonForkApproval, "Waits for someone to approve the runs of pull request #"+strconv.Itoa(a.PullRequest)+" from a fork"
 	e.s.triggerDecisions.WithLabelValues(d.Reason).Inc()
 	e.recordRef(w.ref, t.Name, d)
+	e.bg.Go(func() { e.s.notifyApproval(context.Background(), a, w.e.Metadata.Title) })
 }
 
-// subjectKey is what a newer change replaces an approval by: the pull
-// request, the branch or tag, or the followed Workflow.
+// subjectKey is what a newer commit replaces an approval by: its pull
+// request.
 func (a approval) subjectKey() string {
-	switch {
-	case a.Chain != nil:
-		return "run:" + a.Chain.Workflow
-	case a.PullRequest > 0:
-		return "pr:" + a.Event.Subject + "#" + strconv.Itoa(a.PullRequest)
-	}
-	return a.Type + ":" + a.Event.Subject + "#" + a.Ref
+	return "pr:" + a.Event.Subject + "#" + strconv.Itoa(a.PullRequest)
 }
 
-// changeApproval is the approval of a repository change's runs.
-func changeApproval(kind string, ev scmEvent, c *change, entities []string) approval {
-	a := approval{Kind: kind, Type: eventKind(ev.Type), Event: ev, Ref: shortRef(c.Ref), SHA: c.After, Actor: c.Actor.Login, Entities: entities}
+// forkApproval is the approval of a fork's pull request's runs.
+func forkApproval(ev scmEvent, c *change) approval {
+	a := approval{Type: eventKind(ev.Type), Event: ev, Ref: shortRef(c.Ref), SHA: c.After, Actor: c.Actor.Login}
 	if pr := c.PullRequest; pr != nil {
 		a.PullRequest, a.Title, a.Href, a.Source = pr.Number, pr.Title, pr.Href, pr.Source
 	}
-	if c.Image != nil {
-		a.Image, a.Digest = c.URL, c.Image.Digest
-	}
 	return a
+}
+
+// closePullRequest withdraws the approvals waiting for a pull request the
+// git host says was closed or merged: there is nothing left to run.
+func (e *evaluator) closePullRequest(ev scmEvent, c *change) {
+	if c.PullRequest == nil {
+		return
+	}
+	key := approval{Event: ev, PullRequest: c.PullRequest.Number}.subjectKey()
+	e.mu.Lock()
+	var gone []approval
+	e.state.Approvals = slices.DeleteFunc(e.state.Approvals, func(a approval) bool {
+		if a.subjectKey() == key {
+			gone = append(gone, a)
+			return true
+		}
+		return false
+	})
+	if len(gone) > 0 {
+		e.saveState()
+	}
+	e.mu.Unlock()
+	for _, a := range gone {
+		e.recordApproval(a, reasonWithdrawn, "The pull request was "+c.PullRequest.Action+" while it waited for approval")
+	}
 }
 
 // recordApproval keeps a decision about a waiting approval.
@@ -201,33 +163,8 @@ func (e *evaluator) recordApproval(a approval, reason, msg string) {
 
 // decision is a decision about the approval's change.
 func (a approval) decision() decision {
-	d := decision{Time: time.Now().UTC(), Workflow: a.Workflow, Trigger: a.Trigger, Event: a.Event.ID, Type: cmp.Or(a.Type, eventKind(a.Event.Type)),
-		Ref: a.Ref, SHA: a.SHA, Image: a.Image, Digest: a.Digest, PullRequest: a.PullRequest, Actor: a.Actor}
-	if a.Chain != nil {
-		d.Event = a.Chain.Run
-	}
-	return d
-}
-
-// expireApprovals drops the approvals left a week.
-func (e *evaluator) expireApprovals() {
-	now := e.s.now()
-	e.mu.Lock()
-	var gone []approval
-	e.state.Approvals = slices.DeleteFunc(e.state.Approvals, func(a approval) bool {
-		if now.After(a.Expires) {
-			gone = append(gone, a)
-			return true
-		}
-		return false
-	})
-	if len(gone) > 0 {
-		e.saveState()
-	}
-	e.mu.Unlock()
-	for _, a := range gone {
-		e.recordApproval(a, reasonApprovalExpired, "Nobody approved it within a week")
-	}
+	return decision{Time: time.Now().UTC(), Workflow: a.Workflow, Trigger: a.Trigger, Event: a.Event.ID, Type: cmp.Or(a.Type, eventKind(a.Event.Type)),
+		Ref: a.Ref, SHA: a.SHA, PullRequest: a.PullRequest, Actor: a.Actor}
 }
 
 // approvalsOf answers a Workflow's waiting approvals, oldest first.
@@ -286,10 +223,6 @@ func (e *evaluator) approve(ctx context.Context, a approval, by string) {
 	t := w.triggers[j]
 	d := a.decision()
 	d.Time, d.Message = e.s.now().UTC(), "Approved by "+by
-	if a.Chain != nil {
-		e.chain(ctx, w, t, *a.Chain, d, true)
-		return
-	}
 	c, err := readChange(a.Event)
 	if err != nil {
 		d.Reason, d.Message = reasonStartFailed, "The approved change can't be read: "+err.Error()
@@ -323,19 +256,12 @@ func (s *server) handleApprovals(w http.ResponseWriter, r *http.Request, identit
 		return
 	}
 	items := []map[string]any{}
-	allowed := map[string]bool{}
-	for _, p := range []string{s.permForkStart(), s.permApproval()} {
-		allowed[p] = s.mayApprove(r.Context(), identity, ref, []string{p}) == nil
-	}
+	may := s.mayApprove(r.Context(), identity, ref) == nil
 	for _, a := range s.evaluator.approvalsOf(ref) {
-		may := true
-		for _, p := range a.needs(s) {
-			may = may && allowed[p]
-		}
 		// The change itself stays in: its files are the git host's to show.
-		it := map[string]any{"id": a.ID, "kind": a.kind(), "type": a.decision().Type, "workflow": a.Workflow, "trigger": a.Trigger,
-			"created": a.Created, "expires": a.Expires, "canApprove": may}
-		for k, v := range map[string]string{"title": a.Title, "href": a.Href, "source": a.Source, "actor": a.Actor, "ref": a.Ref, "sha": a.SHA, "image": a.Image, "digest": a.Digest} {
+		it := map[string]any{"id": a.ID, "kind": "fork", "type": a.decision().Type, "workflow": a.Workflow, "trigger": a.Trigger,
+			"created": a.Created, "canApprove": may}
+		for k, v := range map[string]string{"title": a.Title, "href": a.Href, "source": a.Source, "actor": a.Actor, "ref": a.Ref, "sha": a.SHA} {
 			if v != "" {
 				it[k] = v
 			}
@@ -344,37 +270,29 @@ func (s *server) handleApprovals(w http.ResponseWriter, r *http.Request, identit
 			it["pullRequest"] = a.PullRequest
 		}
 		if len(a.Entities) > 0 {
-			it["entities"] = a.Entities
-		}
-		if a.Chain != nil {
-			it["run"] = map[string]string{"workflow": a.Chain.Workflow, "id": a.Chain.Run, "status": a.Chain.Status}
+			readable := s.readableRefs(r.Context(), identity, a.Entities)
+			shown := slices.DeleteFunc(slices.Clone(a.Entities), func(e string) bool { return !readable[e] })
+			if len(shown) > 0 {
+				it["entities"] = shown
+			}
+			if n := len(a.Entities) - len(shown); n > 0 {
+				it["hiddenEntities"] = n
+			}
 		}
 		items = append(items, it)
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"items": items, "canApprove": allowed[s.permForkStart()] || allowed[s.permApproval()]})
+	writeJSON(w, http.StatusOK, map[string]any{"items": items, "canApprove": may})
 }
 
-// kind is the approval's kind.
-func (a approval) kind() string { return cmp.Or(a.Kind, kindFork) }
-
-// needs are the permissions approving it takes.
-func (a approval) needs(s *server) []string {
-	if len(a.Needs) > 0 {
-		return a.Needs
-	}
-	return []string{s.permForkStart()}
-}
-
-// mayApprove is nil when identity holds every one of perms on the Workflow.
-func (s *server) mayApprove(ctx context.Context, identity, ref string, perms []string) error {
-	for _, p := range perms {
-		may, err := s.authz.Allowed(ctx, identity, authz.Check{Permission: p, Resource: &authz.Resource{Type: "catalog-entity", Ref: ref}})
-		switch {
-		case err != nil:
-			return err
-		case !may:
-			return fmt.Errorf("%w: it needs %s", errForbidden, p)
-		}
+// mayApprove is nil when identity may approve the runs of forks' pull
+// requests on the Workflow.
+func (s *server) mayApprove(ctx context.Context, identity, ref string) error {
+	may, err := s.authz.Allowed(ctx, identity, authz.Check{Permission: s.permForkStart(), Resource: &authz.Resource{Type: "catalog-entity", Ref: ref}})
+	switch {
+	case err != nil:
+		return err
+	case !may:
+		return fmt.Errorf("%w: it needs %s", errForbidden, s.permForkStart())
 	}
 	return nil
 }
@@ -400,10 +318,17 @@ func (s *server) handleDecideApproval(w http.ResponseWriter, r *http.Request, id
 	}
 	a, ok := s.evaluator.peek(ref, id)
 	if !ok {
-		writeError(w, http.StatusNotFound, "not_found", "no such approval: it was decided, replaced by a newer change or expired")
+		writeError(w, http.StatusNotFound, "not_found", "no such approval: it was decided, replaced by a newer commit or withdrawn")
 		return
 	}
-	switch err := s.mayApprove(r.Context(), identity, ref, a.needs(s)); {
+	if reason, why := s.evaluator.stale(r.Context(), a); why != "" {
+		if a, ok := s.evaluator.take(ref, id); ok {
+			s.evaluator.recordApproval(a, reason, why)
+		}
+		writeError(w, http.StatusConflict, "stale", why)
+		return
+	}
+	switch err := s.mayApprove(r.Context(), identity, ref); {
 	case errors.Is(err, errForbidden):
 		writeError(w, http.StatusForbidden, "forbidden", "You don't have permission to approve these runs: "+strings.TrimPrefix(err.Error(), errForbidden.Error()+": "))
 		return
@@ -413,30 +338,14 @@ func (s *server) handleDecideApproval(w http.ResponseWriter, r *http.Request, id
 		return
 	}
 	if a, ok = s.evaluator.take(ref, id); !ok {
-		writeError(w, http.StatusNotFound, "not_found", "no such approval: it was decided, replaced by a newer change or expired")
+		writeError(w, http.StatusNotFound, "not_found", "no such approval: it was decided, replaced by a newer commit or withdrawn")
 		return
 	}
-	typ, verb := s.typeDeny(), "Refused"
+	typ, verb := s.typeForkDeny(), "Refused"
 	if *in.Approve {
-		typ, verb = s.typeApprove(), "Approved"
+		typ, verb = s.typeForkApprove(), "Approved"
 	}
-	d := a.decision()
-	data := map[string]any{"trigger": a.Trigger, "change": d.Type, "ref": a.Ref, "event": d.Event}
-	for k, v := range map[string]string{"sha": a.SHA, "image": a.Image, "digest": a.Digest} {
-		if v != "" {
-			data[k] = v
-		}
-	}
-	if len(a.Entities) > 0 {
-		data["entities"] = a.Entities
-	}
-	if a.Chain != nil {
-		data["run"] = a.Chain.Run
-	}
-	if a.kind() == kindFork {
-		typ = map[bool]string{true: s.typeForkApprove(), false: s.typeForkDeny()}[*in.Approve]
-		data = map[string]any{"trigger": a.Trigger, "pullRequest": a.PullRequest, "sha": a.SHA, "author": a.Actor, "event": a.Event.ID}
-	}
+	data := map[string]any{"trigger": a.Trigger, "pullRequest": a.PullRequest, "sha": a.SHA, "author": a.Actor, "event": a.Event.ID}
 	if in.Reason != "" {
 		data["reason"] = in.Reason
 	}
@@ -454,7 +363,7 @@ func (s *server) handleDecideApproval(w http.ResponseWriter, r *http.Request, id
 	by := subject(identity)
 	if *in.Approve {
 		// The runs start aside: the engine may take a while.
-		go s.evaluator.approve(context.WithoutCancel(r.Context()), a, by)
+		s.evaluator.bg.Go(func() { s.evaluator.approve(context.WithoutCancel(r.Context()), a, by) })
 	} else {
 		msg := "Refused by " + by
 		if in.Reason != "" {
@@ -484,4 +393,43 @@ func (s *server) readableWorkflow(w http.ResponseWriter, r *http.Request, identi
 		return "", false
 	}
 	return strings.ToLower(ref), true
+}
+
+// stale says why an approval can no longer be approved, as a decision's
+// reason and message: it isn't a fork's pull request, or its Workflow or
+// trigger is gone. "" when it still
+// stands.
+func (e *evaluator) stale(ctx context.Context, a approval) (string, string) {
+	if a.PullRequest == 0 {
+		// Only forks' pull requests wait in kigumi: any other approval is a
+		// step of the engine's workflow.
+		return reasonWithdrawn, "Only pull requests from forks wait for approval here; approve a run at its engine's approval step"
+	}
+	wfs, complete := e.workflows.Load(ctx)
+	if !complete {
+		return "", "" // the catalog isn't all read: gone may be not yet read
+	}
+	i := slices.IndexFunc(wfs, func(w triggerWorkflow) bool { return strings.ToLower(w.ref) == a.Workflow })
+	if i < 0 {
+		return reasonWorkflowNotReady, "The Workflow is gone"
+	}
+	if !slices.ContainsFunc(wfs[i].triggers, func(t catalogspec.Trigger) bool { return t.Name == a.Trigger }) {
+		return reasonWorkflowNotReady, "The Workflow no longer has the trigger " + a.Trigger
+	}
+	return "", ""
+}
+
+// withdrawStale withdraws the approvals stale says can't stand, so none
+// waits, is counted or is told of for a Workflow that changed.
+func (e *evaluator) withdrawStale(ctx context.Context) {
+	e.mu.Lock()
+	all := slices.Clone(e.state.Approvals)
+	e.mu.Unlock()
+	for _, a := range all {
+		if reason, why := e.stale(ctx, a); why != "" {
+			if got, ok := e.take(a.Workflow, a.ID); ok {
+				e.recordApproval(got, reason, why)
+			}
+		}
+	}
 }

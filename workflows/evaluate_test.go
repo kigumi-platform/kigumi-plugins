@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -133,6 +134,8 @@ type trigWorld struct {
 	denied       []string // permissions refused even with mayApprove
 	auditDown    bool
 	audited      []string
+	notified     []map[string]any // notify.v1's notifications
+	unreadable   []string         // the entities the caller can't read
 }
 
 const triggeredWorkflow = `{"kind": "Workflow", "metadata": {"name": "build", "namespace": "default"},
@@ -155,6 +158,7 @@ func newTrigWorld(t *testing.T, triggers string) *trigWorld {
 	}
 	ev.retries = []time.Duration{time.Millisecond, time.Millisecond}
 	tw.s.evaluator, tw.ev = ev, ev
+	t.Cleanup(ev.bg.Wait) // before TempDir's removal, which was registered first
 	return tw
 }
 
@@ -218,6 +222,14 @@ func (tw *trigWorld) serve(w http.ResponseWriter, r *http.Request) {
 		json.NewDecoder(r.Body).Decode(&in)
 		tw.lookups = append(tw.lookups, id+": "+strings.Join(in.Paths, ","))
 		fmt.Fprintf(w, `{"identity": "github.com/acme/platform", "repositories": [], "entities": [%s], "complete": true}`, tw.lookupItems)
+	case strings.HasPrefix(r.URL.Path, "/_kigumi/cap/catalog.v1/entities/component/default/"):
+		name := strings.TrimPrefix(r.URL.Path, "/_kigumi/cap/catalog.v1/entities/component/default/")
+		if slices.Contains(tw.unreadable, "component:default/"+name) {
+			w.WriteHeader(http.StatusNotFound)
+			w.Write([]byte(`{"error": {"code": "not_found", "message": "no"}}`))
+			return
+		}
+		fmt.Fprintf(w, `{"kind": "Component", "metadata": {"name": %q, "namespace": "default"}, "spec": {}}`, name)
 	case r.URL.Path == "/_kigumi/cap/catalog.v1/entities/repository/default/acme":
 		if !tw.readableRepo || id != "as-ci" {
 			w.WriteHeader(http.StatusNotFound)
@@ -277,6 +289,13 @@ func (tw *trigWorld) serve(w http.ResponseWriter, r *http.Request) {
 			results[i] = map[string]bool{"allow": tw.mayApprove && !slices.Contains(tw.denied, p)}
 		}
 		json.NewEncoder(w).Encode(map[string]any{"results": results})
+	case r.URL.Path == "/_kigumi/providers/catalog.v1":
+		w.Write([]byte(`{"items": [{"name": "catalog", "mount": "/catalog", "status": "ready"}]}`))
+	case r.URL.Path == "/_kigumi/cap/notify.v1/notifications" && r.Method == http.MethodPost:
+		var n map[string]any
+		json.NewDecoder(r.Body).Decode(&n)
+		tw.notified = append(tw.notified, n)
+		w.WriteHeader(http.StatusAccepted)
 	case r.URL.Path == "/_kigumi/audit":
 		var b struct{ Events []map[string]any }
 		json.NewDecoder(r.Body).Decode(&b)
@@ -681,29 +700,38 @@ func TestTriggerForkApproval(t *testing.T) {
 	}
 }
 
-// A refused approval starts nothing; one left a week expires.
-func TestTriggerForkRefusedAndExpired(t *testing.T) {
+// A refused approval starts nothing; one whose pull request closes is
+// withdrawn. Neither expires.
+func TestTriggerForkRefusedAndWithdrawn(t *testing.T) {
 	tw := newTrigWorld(t, `{"name": "pr", "serviceAccount": "ci", "repository": {"ref": "acme", "pullRequest": {"forks": "approve"}}}`)
 	tw.mayApprove = true
 	ctx := context.Background()
 	tw.ev.setCursor(tw.ev.scm, "0")
 	fork := strings.Replace(mainPush, `"filesComplete": true`, `"filesComplete": true, "pullRequest": {"number": 9, "action": "opened", "fork": true}`, 1)
+	ten := strings.Replace(strings.Replace(fork, `"number": 9`, `"number": 10`, 1), "abc123", "def456", 1)
 	tw.push(eventPullRequest, fork)
-	tw.push(eventPullRequest, strings.Replace(strings.Replace(fork, `"number": 9`, `"number": 10`, 1), "abc123", "def456", 1))
+	tw.push(eventPullRequest, ten)
 	tw.ev.catchUp(ctx)
 	id := tw.ev.state.Approvals[0].ID
 	if rec := tw.call("POST", apiPath+"/default/build/triggers/approvals/"+id, `{"approve": false, "reason": "unknown author"}`); rec.Code != 200 {
 		t.Fatalf("%d %s", rec.Code, rec.Body)
 	}
+	// A month on, it still waits: nothing expires.
 	now := time.Now()
-	tw.s.now = func() time.Time { return now.Add(8 * 24 * time.Hour) }
-	tw.ev.expireApprovals()
+	tw.s.now = func() time.Time { return now.Add(30 * 24 * time.Hour) }
+	tw.ev.sweep(ctx)
+	tw.ev.withdrawStale(ctx)
+	if n := len(tw.ev.approvalsOf("workflow:default/build")); n != 1 {
+		t.Fatalf("%d waiting a month on", n)
+	}
+	tw.push(eventPullRequest, strings.Replace(ten, `"action": "opened"`, `"action": "closed"`, 1))
+	tw.ev.catchUp(ctx)
 	var got []string
 	for _, d := range tw.decisions() {
 		got = append(got, fmt.Sprint(d.PullRequest, " ", d.Reason))
 	}
-	if !slices.Equal(got, []string{"9 ForkNeedsApproval", "10 ForkNeedsApproval", "9 ApprovalRefused", "10 ApprovalExpired"}) || len(tw.starts) != 0 ||
-		!slices.Equal(tw.audited, []string{"workflows.fork_pull_request.deny"}) {
+	if !slices.Contains(got, "10 Withdrawn") || !slices.Contains(got, "9 ApprovalRefused") || len(tw.starts) != 0 ||
+		len(tw.ev.approvalsOf("workflow:default/build")) != 0 || !slices.Equal(tw.audited, []string{"workflows.fork_pull_request.deny"}) {
 		t.Errorf("decisions %v, %d runs, audited %v", got, len(tw.starts), tw.audited)
 	}
 }
@@ -813,41 +841,6 @@ func TestTriggerRateLimit(t *testing.T) {
 	}
 }
 
-// approval: required holds the runs until someone holding
-// workflows.approval.use approves; a fork's needs that too.
-func TestTriggerRequiredApproval(t *testing.T) {
-	tw := newTrigWorld(t, strings.Replace(buildOnMain, `"with":`, `"approval": {"required": true}, "with":`, 1))
-	ctx := context.Background()
-	tw.ev.setCursor(tw.ev.scm, "0")
-	tw.push(eventPush, mainPush)
-	tw.ev.catchUp(ctx)
-	if len(tw.starts) != 0 || len(tw.ev.state.Approvals) != 1 {
-		t.Fatalf("%d runs, approvals %+v", len(tw.starts), tw.ev.state.Approvals)
-	}
-	tw.ev.workflows.Load(ctx)
-	base := apiPath + "/default/build/triggers/approvals"
-	var list struct{ Items []map[string]any }
-	json.Unmarshal(tw.call("GET", base, "").Body.Bytes(), &list)
-	if len(list.Items) != 1 || list.Items[0]["kind"] != "required" || list.Items[0]["type"] != "push" || list.Items[0]["canApprove"] != false {
-		t.Fatalf("list %v", list.Items)
-	}
-	id := list.Items[0]["id"].(string)
-	tw.mayApprove, tw.denied = true, []string{"workflows.approval.use"}
-	if rec := tw.call("POST", base+"/"+id, `{"approve": true}`); rec.Code != 403 || !strings.Contains(rec.Body.String(), "workflows.approval.use") {
-		t.Errorf("without approval.use: %d %s", rec.Code, rec.Body)
-	}
-	tw.denied = nil
-	if rec := tw.call("POST", base+"/"+id, `{"approve": true}`); rec.Code != 200 {
-		t.Fatalf("%d %s", rec.Code, rec.Body)
-	}
-	waitFor(t, &tw.mu, func() bool { return len(tw.starts) == 1 })
-	tw.mu.Lock()
-	defer tw.mu.Unlock()
-	if !slices.Equal(tw.audited, []string{"workflows.approval.approve"}) {
-		t.Errorf("audited %v", tw.audited)
-	}
-}
-
 func waitFor(t *testing.T, mu *sync.Mutex, ok func() bool) {
 	t.Helper()
 	deadline := time.Now().Add(2 * time.Second)
@@ -862,49 +855,6 @@ func waitFor(t *testing.T, mu *sync.Mutex, ok func() bool) {
 			t.Fatal("timed out")
 		}
 		time.Sleep(5 * time.Millisecond)
-	}
-}
-
-// A Workflow's own trigger is paused on its page, audited, and starts
-// nothing until resumed.
-func TestTriggerPause(t *testing.T) {
-	tw := newTrigWorld(t, buildOnMain)
-	ctx := context.Background()
-	tw.ev.setCursor(tw.ev.scm, "0")
-	tw.ev.workflows.Load(ctx)
-	path := apiPath + "/default/build/triggers/kigumi:build-on-main/suspended"
-	if rec := tw.call("PUT", path, `{"suspended": true, "reason": "incident"}`); rec.Code != 403 {
-		t.Errorf("without trigger.manage: %d", rec.Code)
-	}
-	tw.mayApprove = true
-	for _, body := range []string{`{"suspended": true}`, `{"suspended": true, "reason": "x", "until": "2001-01-01T00:00:00Z"}`} {
-		if rec := tw.call("PUT", path, body); rec.Code != 400 {
-			t.Errorf("%s: %d", body, rec.Code)
-		}
-	}
-	if rec := tw.call("PUT", apiPath+"/default/build/triggers/kigumi:nope/suspended", `{"suspended": true, "reason": "x"}`); rec.Code != 404 {
-		t.Errorf("no such trigger: %d", rec.Code)
-	}
-	if rec := tw.call("PUT", path, `{"suspended": true, "reason": "incident"}`); rec.Code != 200 || !strings.Contains(rec.Body.String(), `"suspended":true`) {
-		t.Fatalf("%d %s", rec.Code, rec.Body)
-	}
-	if rec := tw.call("PUT", path, `{"suspended": true, "reason": "again"}`); rec.Code != 409 {
-		t.Errorf("paused twice: %d", rec.Code)
-	}
-	tw.push(eventPush, mainPush)
-	tw.ev.catchUp(ctx)
-	if rec := tw.call("PUT", path, `{"suspended": false}`); rec.Code != 200 {
-		t.Fatalf("resume: %d %s", rec.Code, rec.Body)
-	}
-	tw.push(eventPush, strings.Replace(mainPush, "abc123", "def456", 1))
-	tw.ev.catchUp(ctx)
-	if got := tw.reasons(); !slices.Equal(got, []string{"ev-1 Paused", "ev-2 Started"}) {
-		t.Errorf("decisions %v", got)
-	}
-	tw.mu.Lock()
-	defer tw.mu.Unlock()
-	if !slices.Equal(tw.audited, []string{"workflows.trigger.suspend", "workflows.trigger.suspend"}) {
-		t.Errorf("audited %v", tw.audited)
 	}
 }
 
@@ -1042,8 +992,8 @@ func TestDecisionTypesDocumented(t *testing.T) {
 			t.Errorf("openapi.yml lists %v, the plugin makes %v", got, want)
 		}
 	}
-	if enums != 2 {
-		t.Errorf("%d type enums in openapi.yml, want TriggerApproval's and TriggerDecision's", enums)
+	if enums != 1 {
+		t.Errorf("%d type enums in openapi.yml, want TriggerDecision's", enums)
 	}
 }
 
@@ -1080,41 +1030,6 @@ func (tw *trigWorld) auditInvalid(e map[string]any) string {
 		return ""
 	}
 	return "an undeclared type"
-}
-
-// An image push a trigger waits on is approved as it came: its run starts
-// with the image, tag and digest, which the list and the audit event give
-// the approver.
-func TestTriggerImageApproval(t *testing.T) {
-	tw := newTrigWorld(t, `{"name": "deploy", "serviceAccount": "ci", "repository": {"ref": "acme", "image": {"tags": {"include": ["v*"]}}},
-		"approval": {"required": true}, "with": {"TAG": "{trigger.tag}"}}`)
-	ctx := context.Background()
-	tw.images = []string{}
-	tw.ev.catchUp(ctx)
-	const digest = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
-	tw.pushImage("v1.3.0-rc.1", digest)
-	tw.ev.catchUp(ctx)
-	tw.ev.workflows.Load(ctx)
-	base := apiPath + "/default/build/triggers/approvals"
-	var list struct{ Items []map[string]any }
-	json.Unmarshal(tw.call("GET", base, "").Body.Bytes(), &list)
-	if len(list.Items) != 1 || list.Items[0]["type"] != "image" || list.Items[0]["digest"] != digest || list.Items[0]["ref"] != "v1.3.0-rc.1" {
-		t.Fatalf("list %v", list.Items)
-	}
-	tw.mayApprove = true
-	if rec := tw.call("POST", base+"/"+list.Items[0]["id"].(string), `{"approve": true}`); rec.Code != 200 {
-		t.Fatalf("%d %s", rec.Code, rec.Body)
-	}
-	waitFor(t, &tw.mu, func() bool { return len(tw.starts) == 1 })
-	tw.mu.Lock()
-	values, _ := tw.starts[0]["values"].(map[string]any)
-	tw.mu.Unlock()
-	if values["TAG"] != "v1.3.0-rc.1" {
-		t.Errorf("values %v", values)
-	}
-	if ds := tw.decisions(); len(ds) != 2 || ds[1].Reason != reasonStarted || ds[1].Digest != digest {
-		t.Errorf("decisions %+v", ds)
-	}
 }
 
 // A run's trigger is one of workflowruns.Triggers, which the API lists.
@@ -1156,5 +1071,88 @@ func TestTriggerChainCatchUp(t *testing.T) {
 	tw.ev.catchUpChains(ctx) // looked at already
 	if len(tw.starts) != 1 || tw.starts[0]["cause"] != "dag~after" {
 		t.Fatalf("starts %v", tw.starts)
+	}
+}
+
+// Every reason reads to people, and the result filter takes every result
+// the API documents.
+func TestReasonTextAndResults(t *testing.T) {
+	if got := slices.Sorted(maps.Keys(reasonText)); !slices.Equal(got, slices.Sorted(slices.Values(reasons))) {
+		t.Errorf("reasonText has %v, reasons are %v", got, reasons)
+	}
+	doc, _ := os.ReadFile("openapi.yml")
+	if line := "items: { type: string, enum: [" + strings.Join(results, ", ") + "] }"; !strings.Contains(string(doc), line) {
+		t.Errorf("openapi.yml has no %q", line)
+	}
+}
+
+// What starts a trigger's runs, said in a line, for every kind of change.
+func TestDescribeTrigger(t *testing.T) {
+	for want, spec := range map[string]string{
+		"On pushes to main but docs/* in the targets' repositories": `{"name": "a", "repository": {"fromTargets": true, "push": {"branches": {"include": ["main"], "exclude": ["docs/*"]}}}}`,
+		"On pull requests into any branch in acme":                  `{"name": "a", "repository": {"ref": "acme", "pullRequest": {}}}`,
+		"On tags v* in acme":                  `{"name": "a", "repository": {"ref": "acme", "tag": {"tags": {"include": ["v*"]}}}}`,
+		"On image tags v* but *-rc* in img":   `{"name": "a", "repository": {"ref": "img", "image": {"tags": {"include": ["v*"], "exclude": ["*-rc*"]}}}}`,
+		"When a run of build ends: succeeded": `{"name": "a", "workflowRun": {"workflow": "build", "statuses": ["succeeded"]}}`,
+	} {
+		var tr catalogspec.Trigger
+		if err := json.Unmarshal([]byte(spec), &tr); err != nil {
+			t.Fatal(err)
+		}
+		if got := describeTrigger(tr); got != want {
+			t.Errorf("%s: %q, want %q", spec, got, want)
+		}
+	}
+}
+
+// The Workflow's owners hear of a fork's pull request waiting for their
+// approval, with a link to its Triggers tab.
+func TestApprovalNotifications(t *testing.T) {
+	tw := newTrigWorld(t, `{"name": "pr", "serviceAccount": "ci", "repository": {"ref": "acme", "pullRequest": {"forks": "approve"}}}`)
+	ctx := context.Background()
+	tw.ev.setCursor(tw.ev.scm, "0")
+	tw.push(eventPullRequest, strings.Replace(mainPush, `"filesComplete": true`, `"filesComplete": true, "pullRequest": {"number": 9, "action": "opened", "fork": true}`, 1))
+	tw.ev.catchUp(ctx)
+	waitFor(t, &tw.mu, func() bool { return len(tw.notified) == 1 })
+	tw.mu.Lock()
+	defer tw.mu.Unlock()
+	if n := tw.notified[0]; n["topic"] != topicForkWaiting || fmt.Sprint(n["to"]) != "[group:default/dev]" || n["link"] != "/catalog/workflow/default/build/-/workflows/triggers" {
+		t.Errorf("notification: %v", n)
+	}
+}
+
+// Every topic the plugin sends is in its manifest.
+func TestNotifyTopicsDeclared(t *testing.T) {
+	declared := map[string]bool{}
+	for _, tp := range notifyTopics {
+		declared[tp["id"].(string)] = true
+	}
+	for _, topic := range []string{topicForkWaiting} {
+		if !declared[topic] {
+			t.Errorf("%s is not declared", topic)
+		}
+	}
+}
+
+// A reader is answered no entity they can't read: the decision says one
+// was there, and the catalog keeps which.
+func TestActivityHidesUnreadable(t *testing.T) {
+	tw := newTrigWorld(t, buildOnMain)
+	tw.unreadable = []string{"component:default/secret"}
+	for _, e := range []string{"component:default/pay", "component:default/secret"} {
+		tw.ev.log.add(decision{Workflow: "workflow:default/build", Trigger: "build-on-main", Type: "push", Entity: e, Reason: reasonStarted, Result: resultStarted})
+	}
+	tw.ev.log.add(decision{Workflow: "workflow:default/build", Trigger: "build-on-main", Type: "tag", Reason: reasonTag, Result: resultSkipped})
+	var ans struct{ Items []map[string]any }
+	json.Unmarshal(tw.call("GET", apiPath+"/default/build/triggers/activity?result=started", "").Body.Bytes(), &ans)
+	if len(ans.Items) != 2 || ans.Items[0]["entity"] != nil || ans.Items[0]["entityHidden"] != true || ans.Items[1]["entity"] != "component:default/pay" {
+		t.Errorf("items %v", ans.Items)
+	}
+	json.Unmarshal(tw.call("GET", apiPath+"/default/build/triggers/activity?result=skipped", "").Body.Bytes(), &ans)
+	if len(ans.Items) != 1 || ans.Items[0]["message"] != reasonText[reasonTag] {
+		t.Errorf("skipped %v", ans.Items)
+	}
+	if rec := tw.call("GET", apiPath+"/default/build/triggers/activity?result=bogus", ""); rec.Code != 400 {
+		t.Errorf("bad result: %d", rec.Code)
 	}
 }

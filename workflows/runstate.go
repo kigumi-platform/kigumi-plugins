@@ -99,9 +99,6 @@ type triggerState struct {
 	// run looked at, for catching up on runs that ended while the plugin
 	// was away.
 	ChainSince map[string]time.Time `json:"chainSince,omitempty"`
-	// Paused are the repository triggers someone paused, by
-	// workflow#trigger.
-	Paused map[string]pause `json:"paused,omitempty"`
 }
 
 func (e *evaluator) loadState() error {
@@ -123,9 +120,6 @@ func (e *evaluator) loadState() error {
 	}
 	if e.state.ChainSince == nil {
 		e.state.ChainSince = map[string]time.Time{}
-	}
-	if e.state.Paused == nil {
-		e.state.Paused = map[string]pause{}
 	}
 	return nil
 }

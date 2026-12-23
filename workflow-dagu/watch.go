@@ -31,6 +31,7 @@ const (
 	topicRecovered = "run-recovered"
 	topicSucceeded = "run-succeeded"
 	topicCancelled = "run-cancelled"
+	topicWaiting   = "run-waiting"
 )
 
 var topics = []map[string]any{
@@ -38,7 +39,8 @@ var topics = []map[string]any{
 	{"id": topicRecovered, "title": "Workflow works again", "description": "A workflow of your team's succeeded after its last run failed"},
 	{"id": topicSucceeded, "title": "Workflow run succeeded", "description": "A workflow run you started, or of your team's workflows, succeeded"},
 	{"id": topicCancelled, "title": "Workflow run cancelled", "description": "A workflow run you started, or of your team's workflows, was stopped"},
-	{"id": topicTrigger, "title": "Workflow schedule paused or resumed", "description": "Someone paused or resumed the schedule of one of your team's workflows"},
+	{"id": topicWaiting, "title": "Workflow run waits for approval", "description": "A run of your team's workflows waits at a step for someone to approve or reject it"},
+	{"id": topicTrigger, "title": "Workflow paused or resumed", "description": "One of your team's workflows was paused or resumed in Dagu"},
 }
 
 const (
@@ -121,6 +123,9 @@ type watchState struct {
 	Seen map[string]time.Time `json:"seen"`
 	// Last is each DAG's latest outcome, to tell when it recovers.
 	Last map[string]string `json:"last"`
+	// Waits are the waits told ("<dag>/<id>/<step>@<since>"), kept while
+	// they wait: a step pushed back and waiting again is told again.
+	Waits map[string]bool `json:"waits,omitempty"`
 }
 
 // watcher keeps the state.
@@ -191,7 +196,7 @@ func (r *daguRun) outcome() string {
 	switch r.Status {
 	case "succeeded":
 		return outcomeSucceeded
-	case "aborted":
+	case "aborted", "rejected":
 		return outcomeCancelled
 	}
 	return outcomeFailed
@@ -290,6 +295,9 @@ func (s *server) watchOnce(ctx context.Context) error {
 		if at.Before(now.Add(-c.Notify.lookback - time.Hour)) {
 			delete(w.state.Seen, key)
 		}
+	}
+	if tell {
+		s.tellWaits(ctx, c, now, w)
 	}
 	return w.save()
 }
@@ -390,6 +398,9 @@ func (s *server) tellRun(ctx context.Context, c *config, r *daguRun, outcome str
 	title, severity := what+" "+map[string]string{
 		outcomeFailed: "failed", outcomeRecovered: "works again", outcomeSucceeded: "succeeded", outcomeCancelled: "was cancelled",
 	}[outcome], "info"
+	if r.Status == "rejected" {
+		title = what + " was rejected"
+	}
 	if outcome == outcomeFailed {
 		severity = "warning"
 	}

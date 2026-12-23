@@ -295,9 +295,6 @@ type server struct {
 	skips skips
 	// unknownStatus remembers the Dagu statuses already warned about.
 	unknownStatus sync.Map
-	// pauses are the schedules paused through kigumi; nil without a data
-	// directory (see pauses.go).
-	pauses *pauses
 	// live follows runs to publish that they changed (see live.go);
 	// events publishes them, nil without core.
 	live   *live
@@ -331,13 +328,13 @@ func newServer(token string) *server {
 	s.mux.HandleFunc("PUT /_kigumi/config", s.handleConfig)
 	s.mux.HandleFunc("GET /_kigumi/cap/"+capability+"/workflows/{namespace}/{name}", s.handleDescribe)
 	s.mux.HandleFunc("POST /_kigumi/cap/"+capability+"/workflows/{namespace}/{name}/runs", s.handleStart)
-	s.mux.HandleFunc("PUT /_kigumi/cap/"+capability+"/workflows/{namespace}/{name}/triggers/{id}/suspended", s.handleSuspend)
 	s.mux.HandleFunc("GET /_kigumi/cap/"+capability+"/runs", s.handleRuns)
 	s.mux.HandleFunc("GET /_kigumi/cap/"+capability+"/runs/{id}", s.handleRun)
 	s.mux.HandleFunc("GET /_kigumi/cap/"+capability+"/runs/{id}/log", s.handleRunLog)
 	s.mux.HandleFunc("GET /_kigumi/cap/"+capability+"/runs/{id}/log/file", s.handleRunLogFile)
 	s.mux.HandleFunc("GET /_kigumi/cap/"+capability+"/runs/{id}/steps/{step}/outputs", s.handleStepOutputs)
 	s.mux.HandleFunc("POST /_kigumi/cap/"+capability+"/runs/{id}/actions", s.handleRunAction)
+	s.mux.HandleFunc("POST /_kigumi/cap/"+capability+"/runs/{id}/waits/{step}", s.handleDecide)
 	s.mux.HandleFunc("GET /_kigumi/cap/"+validatorCapability+"/kinds", s.handleValidatedKinds)
 	s.mux.HandleFunc("POST /_kigumi/cap/"+validatorCapability+"/validate", s.handleValidate)
 	s.mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {

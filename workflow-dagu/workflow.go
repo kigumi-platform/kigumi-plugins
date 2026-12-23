@@ -26,8 +26,8 @@ import (
 )
 
 const (
-	permRunStart      = workflowruns.PermRunStart
-	permTriggerManage = permissions.WorkflowTriggerManage
+	permRunStart = workflowruns.PermRunStart
+	permWaitUse  = permissions.WorkflowWaitUse
 
 	extensionCapability = "catalog-entity-ui.v1"
 	// runsPlugin shows a run on the catalog page, when it is installed, in
@@ -236,9 +236,18 @@ func (s *server) handleDescribe(w http.ResponseWriter, r *http.Request) {
 	may, err := s.mayStart(r.Context(), c)
 	ans := map[string]any{"fields": formFields(d.fields), "canStart": may && err == nil,
 		"engineHref": c.cfg.ExternalURL + "/dags/" + url.PathEscape(c.dag)}
-	if t := s.triggerOf(d, c.dag, c.entity); t != nil {
-		manage, err := s.may(r.Context(), c, permTriggerManage)
-		t.CanSuspend = manage && err == nil
+	if d.dag.Suspended {
+		ans["suspended"] = true
+	}
+	// Paused or resumed in Dagu since the status last looked: reported at
+	// once, rather than at the next minute's look.
+	s.mu.Lock()
+	was, known := s.suspended[c.dag]
+	s.mu.Unlock()
+	if known && was != d.dag.Suspended {
+		s.kickStatus(r.Context())
+	}
+	if t := s.triggerOf(d, c.entity); t != nil {
 		ans["triggers"] = []*trigger{t}
 	}
 	writeJSON(w, http.StatusOK, ans)
@@ -281,19 +290,14 @@ type trigger struct {
 	Crons       []string `json:"crons,omitempty"`
 	Timezone    string   `json:"timezone,omitempty"`
 	Suspended   bool     `json:"suspended"`
-	Pause       *pause   `json:"pause,omitempty"`
-	CanSuspend  bool     `json:"canSuspend"`
 	Gated       *bool    `json:"gated,omitempty"`
 	Upcoming    []string `json:"upcoming,omitempty"`
 }
 
-// triggerOf is d's trigger with its pause and whether its runs ask the
-// gate of the Workflow e, nil without a schedule.
-func (s *server) triggerOf(d *described, dag string, e *entity) *trigger {
+// triggerOf is d's trigger with whether its runs ask the gate of the
+// Workflow e, nil without a schedule.
+func (s *server) triggerOf(d *described, e *entity) *trigger {
 	t := d.trigger()
-	if t != nil && t.Suspended {
-		t.Pause = s.pauseOf(dag)
-	}
 	if t != nil && e != nil {
 		gated := d.gatedFor(e)
 		t.Gated = &gated

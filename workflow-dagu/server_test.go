@@ -17,7 +17,6 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/entitymatch"
 	"kigumi.sadman.xyz/kigumi-plugins/sdk/go/health"
@@ -366,11 +365,6 @@ func newWorld(t *testing.T) *world {
 	os.WriteFile(key, []byte("dagu-key\n"), 0o600)
 	wd.daguURL, wd.key = dagu.URL, key
 	wd.s = newServer(testToken)
-	if p, err := openPauses(t.TempDir()); err != nil {
-		t.Fatal(err)
-	} else {
-		wd.s.pauses = p
-	}
 	wd.s.core = core.URL
 	wd.s.authz.Core = core.URL
 	wd.s.catalog.Core = core.URL
@@ -1007,7 +1001,7 @@ func TestDescribeTriggers(t *testing.T) {
 		 {"kind": "at", "at": "2026-12-01T09:00:00+09:00"}], "upcomingRuns": ` + upcoming + extra + `}` + top + `}`
 	}
 	wd.dag = dag("", "")
-	want := map[string]any{"id": "schedule", "type": "cron", "title": "Schedule", "canSuspend": true,
+	want := map[string]any{"id": "schedule", "type": "cron", "title": "Schedule",
 		"description": "0 9 * * 1 fires on the business days of calendar jp. Once at 2026-12-01T09:00:00+09:00.",
 		"crons":       []any{"0 2 * * *", "0 9 * * 1"}, "timezone": "Asia/Tokyo", "suspended": false, "gated": false,
 		"upcoming": []any{"2026-11-17T02:00:00+09:00", "2026-11-18T02:00:00+09:00", "2026-11-19T02:00:00+09:00",
@@ -1021,15 +1015,15 @@ func TestDescribeTriggers(t *testing.T) {
 		t.Errorf("gated: %v", tr["gated"])
 	}
 	wd.dag = dag("", "")
-	wd.deny = permTriggerManage
-	if tr := describe()["triggers"].([]any)[0].(map[string]any); tr["canSuspend"] != false || describe()["canStart"] != true {
-		t.Errorf("without %s: %v", permTriggerManage, tr)
+	// Pausing is Dagu's: the answer says so, and kigumi offers no pause.
+	wd.suspended = true
+	if d := describe(); d["suspended"] != true || d["triggers"].([]any)[0].(map[string]any)["canSuspend"] != nil {
+		t.Errorf("suspended in Dagu: %v", d)
 	}
-	wd.deny, wd.noPerm = "", true
-	if tr := describe()["triggers"].([]any)[0].(map[string]any); tr["canSuspend"] != false {
-		t.Errorf("permissions down: %v", tr)
+	wd.suspended = false
+	if d := describe(); d["suspended"] != nil {
+		t.Errorf("not suspended: %v", d["suspended"])
 	}
-	wd.noPerm = false
 	// While none of the upcoming runs will start, none are told.
 	for name, c := range map[string][2]string{
 		"suspended":       {"", `, "suspended": true`},
@@ -1063,110 +1057,6 @@ func TestDescribeTriggers(t *testing.T) {
 	}
 }
 
-const suspendPath = describePath + "/triggers/schedule/suspended"
-
-// Pausing the schedule suspends the DAG in Dagu, for a user who may, and
-// tells the Workflow's team who did; setting what it is changes nothing.
-func TestSuspendTrigger(t *testing.T) {
-	wd := newWorld(t)
-	wd.entity = strings.Replace(workflowEntity, `"metadata": {`, `"metadata": {"title": "New service", `, 1)
-	wd.entity = strings.Replace(wd.entity, `"workflow": "create-service"`, `"workflow": "create-service", "owner": "dev"`, 1)
-	wd.dag = `{"dag": {"schedule": [{"expression": "0 2 * * *"}], "upcomingRuns": [{"time": "2026-11-17T02:00:00+09:00", "timezone": "Asia/Tokyo"}]}}`
-	rec := wd.call("PUT", suspendPath, `{"suspended": true, "reason": "deploy freeze"}`)
-	var tr map[string]any
-	if err := json.Unmarshal(rec.Body.Bytes(), &tr); err != nil || rec.Code != 200 {
-		t.Fatalf("%d %s", rec.Code, rec.Body)
-	}
-	if tr["suspended"] != true || tr["canSuspend"] != true || tr["upcoming"] != nil || !slices.Equal(wd.suspends, []bool{true}) {
-		t.Errorf("%v, Dagu asked %v", tr, wd.suspends)
-	}
-	if p, _ := tr["pause"].(map[string]any); p["outside"] != false || p["by"] != "user:default/alice" || p["reason"] != "deploy freeze" || p["at"] == nil || p["until"] != nil {
-		t.Errorf("pause %v", tr["pause"])
-	}
-	if len(wd.notified) != 1 {
-		t.Fatalf("notified %v", wd.notified)
-	}
-	n := wd.notified[0]
-	if n["topic"] != topicTrigger || n["title"] != "New service paused" || n["body"] != "Paused by alice until it is resumed: deploy freeze" ||
-		!reflect.DeepEqual(n["to"], []any{"group:default/dev"}) {
-		t.Errorf("notified %v", n)
-	}
-	// Paused again, with another reason and an until: kept and told, but
-	// Dagu is not asked again.
-	until := time.Now().Add(48 * time.Hour).UTC().Truncate(time.Second)
-	rec = wd.call("PUT", suspendPath, `{"suspended": true, "reason": "migration", "until": "`+until.Format(time.RFC3339)+`"}`)
-	if rec.Code != 200 || len(wd.suspends) != 1 || len(wd.notified) != 2 || wd.notified[1]["title"] != "New service pause changed" ||
-		wd.notified[1]["body"] != "Pause changed by alice until {until}: migration" ||
-		wd.notified[1]["timestamps"].(map[string]any)["until"] != until.Format(time.RFC3339) {
-		t.Errorf("again: %d %s, Dagu asked %v, notified %v", rec.Code, rec.Body, wd.suspends, wd.notified[1:])
-	}
-	if r, ok := wd.s.pauses.get("create-service"); !ok || r.Reason != "migration" || r.Until == nil || !r.Until.Equal(until) {
-		t.Errorf("kept %+v %v", r, ok)
-	}
-	rec = wd.call("PUT", suspendPath, `{"suspended": false}`)
-	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"suspended":false`) || strings.Contains(rec.Body.String(), `"pause"`) ||
-		!strings.Contains(rec.Body.String(), `"upcoming":["2026-11-17T02:00:00+09:00"]`) ||
-		len(wd.notified) != 3 || wd.notified[2]["title"] != "New service resumed" {
-		t.Errorf("resume: %d %s %v", rec.Code, rec.Body, wd.notified)
-	}
-	if _, ok := wd.s.pauses.get("create-service"); ok {
-		t.Error("a resumed pause is kept")
-	}
-	// Resumed again: no change, nobody told.
-	if rec := wd.call("PUT", suspendPath, `{"suspended": false}`); rec.Code != 200 || len(wd.suspends) != 2 || len(wd.notified) != 3 {
-		t.Errorf("resume again: %d %s, Dagu asked %v", rec.Code, rec.Body, wd.suspends)
-	}
-	pause := `{"suspended": true, "reason": "x"}`
-	ahead := func(d time.Duration) string { return time.Now().Add(d).UTC().Format(time.RFC3339) }
-	for name, c := range map[string]struct {
-		path, body string
-		setup      func()
-		code       int
-	}{
-		"no permission":    {suspendPath, pause, func() { wd.deny = permTriggerManage }, 403},
-		"permissions down": {suspendPath, pause, func() { wd.noPerm = true }, 503},
-		"other trigger":    {describePath + "/triggers/other/suspended", pause, func() {}, 404},
-		"no body":          {suspendPath, `{}`, func() {}, 400},
-		"extra field":      {suspendPath, `{"suspended": true, "reason": "x", "x": 1}`, func() {}, 400},
-		"no reason":        {suspendPath, `{"suspended": true}`, func() {}, 400},
-		"blank reason":     {suspendPath, `{"suspended": true, "reason": "  "}`, func() {}, 400},
-		"long reason":      {suspendPath, `{"suspended": true, "reason": "` + strings.Repeat("x", maxPauseReason+1) + `"}`, func() {}, 400},
-		"until past":       {suspendPath, `{"suspended": true, "reason": "x", "until": "` + ahead(-time.Minute) + `"}`, func() {}, 400},
-		"until far":        {suspendPath, `{"suspended": true, "reason": "x", "until": "` + ahead(91*24*time.Hour) + `"}`, func() {}, 400},
-		"resume reason":    {suspendPath, `{"suspended": false, "reason": "x"}`, func() {}, 400},
-		"resume until":     {suspendPath, `{"suspended": false, "until": "` + ahead(time.Hour) + `"}`, func() {}, 400},
-		"no schedule":      {suspendPath, pause, func() { wd.dag = daguDAG }, 404},
-		"unreadable":       {suspendPath, pause, func() { wd.entity = "" }, 404},
-		"dagu refuses":     {suspendPath, pause, func() { wd.suspendAns = 500 }, 502},
-		"no data dir":      {suspendPath, pause, func() { wd.s.pauses = nil }, 409},
-	} {
-		saved, entity, dag, pauses := len(wd.suspends), wd.entity, wd.dag, wd.s.pauses
-		c.setup()
-		if rec := wd.call("PUT", c.path, c.body); rec.Code != c.code {
-			t.Errorf("%s: %d %s", name, rec.Code, rec.Body)
-		}
-		if name != "dagu refuses" && len(wd.suspends) != saved {
-			t.Errorf("%s: Dagu asked", name)
-		}
-		if _, ok := pauses.get("create-service"); ok {
-			t.Errorf("%s: a pause is kept", name)
-		}
-		wd.deny, wd.noPerm, wd.entity, wd.dag, wd.suspendAns, wd.s.pauses = "", false, entity, dag, 200, pauses
-	}
-	if len(wd.notified) != 3 {
-		t.Errorf("told of a change that failed: %v", wd.notified[3:])
-	}
-	// Paused in Dagu, outside kigumi: shown so, who and why not known.
-	wd.suspended = true
-	rec = wd.call("GET", describePath, "")
-	if !strings.Contains(rec.Body.String(), `"pause":{"outside":true}`) {
-		t.Errorf("outside: %s", rec.Body)
-	}
-}
-
-// TestStartEntityFields: the Workflow's entity fields are read as the user,
-// sent as full refs, every one of them even when empty, and given to the
-// run's check as context.fields and in context.entities.
 func TestStartEntityFields(t *testing.T) {
 	const fieldsDAG = `{"dag": {"paramDefs": [
  {"name": "NAME", "type": "string", "required": true},

@@ -93,7 +93,7 @@ var daguStatuses = map[string]daguStatus{
 	"succeeded":           {workflowruns.StatusSucceeded, workflowruns.StatusSucceeded, ""},
 	"partially_succeeded": {workflowruns.StatusFailed, workflowruns.StatusFailed, "partially succeeded"},
 	"failed":              {workflowruns.StatusFailed, workflowruns.StatusFailed, ""},
-	"rejected":            {workflowruns.StatusFailed, workflowruns.StatusFailed, "rejected"},
+	"rejected":            {workflowruns.StatusCancelled, workflowruns.StatusCancelled, "rejected"},
 	"aborted":             {workflowruns.StatusCancelled, workflowruns.StatusCancelled, "aborted"},
 	"cancelled":           {workflowruns.StatusCancelled, workflowruns.StatusCancelled, ""},
 	"skipped":             {"", workflowruns.StepSkipped, ""},
@@ -213,6 +213,7 @@ type runInfo struct {
 	Labels      map[string]string `json:"labels,omitempty"`
 	Href        string            `json:"href,omitempty"`
 	Actions     []string          `json:"actions"`
+	Waits       []wait            `json:"waits,omitempty"`
 }
 
 // dagRun is a run as Dagu lists it, and the start of how it details it.
@@ -464,12 +465,19 @@ func (s *server) handleRuns(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	statuses := q["status"]
+	for _, st := range statuses {
+		if _, known := daguStatusCodes[st]; !known || len(statuses) > len(daguStatusCodes) {
+			writeError(w, http.StatusBadRequest, "bad_filter", "status must be queued, waiting, running, succeeded, failed or cancelled")
+			return
+		}
+	}
 	sc, ok := s.openScope(w, r, c, identity, q.Get("entity"))
 	if !ok {
 		return
 	}
 	// The actions are one check each of the permissions, for the whole list.
-	perms, ok := s.require(w, r, sc, workflowruns.PermRunRead, workflowruns.PermRunStop, workflowruns.PermRunStart, workflowruns.PermRunDelete)
+	perms, ok := s.require(w, r, sc, workflowruns.PermRunRead, workflowruns.PermRunStop, workflowruns.PermRunStart, workflowruns.PermRunDelete, permWaitUse)
 	if !ok {
 		return
 	}
@@ -498,6 +506,12 @@ func (s *server) handleRuns(w http.ResponseWriter, r *http.Request) {
 			dq.Set("name", dags[0])
 		}
 	}
+	// Dagu filters by its status codes: each a run status is, ORed.
+	for _, st := range statuses {
+		for _, code := range daguStatusCodes[st] {
+			dq.Add("status", code)
+		}
+	}
 	dq.Set("limit", strconv.Itoa(limit))
 	if cursor != "" {
 		dq.Set("cursor", cursor)
@@ -524,21 +538,43 @@ func (s *server) handleRuns(w http.ResponseWriter, r *http.Request) {
 	}
 	s.learnSkips(r.Context(), c, runs)
 	// Runs of another DAG are left out whatever Dagu answers.
+	detailed := 0
 	for i := range runs {
 		if pinned != "" && runs[i].Name != pinned {
 			continue
 		}
 		info, ok := s.info(r.Context(), c, &runs[i], perms)
-		if !ok || len(only) > 0 && !slices.Contains(only, info.Workflow) {
+		if !ok || len(only) > 0 && !slices.Contains(only, info.Workflow) || len(statuses) > 0 && !slices.Contains(statuses, info.Status) {
 			continue
 		}
 		if len(names) > 0 {
 			info.Params = s.namedParams(r.Context(), c, &runs[i], names)
 		}
+		// A waiting run's waits are in its details, which Dagu's list
+		// leaves out: read for the first few of the page.
+		if word(runs[i].StatusLabel) == "waiting" && detailed < waitingDetails {
+			detailed++
+			if nodes, params, err := s.runNodes(r.Context(), c, runs[i].Name, runs[i].DAGRunID); err == nil {
+				info.Waits = waitsOf(nodes, params, s.canDecide(r.Context(), identity, sc, &runs[i], info.StartedBy, perms[permWaitUse]))
+			}
+		}
 		ans.Items = append(ans.Items, info)
 	}
 	ans.NextCursor = next
 	writeJSON(w, http.StatusOK, ans)
+}
+
+// daguStatusCodes are Dagu's codes of each run status, as its list's
+// status filter takes them (Dagu 2.25: 0 not started, 1 running, 2 failed,
+// 3 aborted, 4 succeeded, 5 queued, 6 partially succeeded, 7 waiting,
+// 8 rejected), as daguStatuses maps their words.
+var daguStatusCodes = map[string][]string{
+	workflowruns.StatusQueued:    {"0", "5"},
+	workflowruns.StatusRunning:   {"1"},
+	workflowruns.StatusWaiting:   {"7"},
+	workflowruns.StatusSucceeded: {"4"},
+	workflowruns.StatusFailed:    {"2", "6"},
+	workflowruns.StatusCancelled: {"3", "8"},
 }
 
 // The most Workflows and params a listRuns may name.
@@ -732,14 +768,20 @@ type daguNode struct {
 			Eval      string `json:"eval"`
 			Expected  string `json:"expected"`
 		} `json:"preconditions"`
-		TimeoutSec int `json:"timeoutSec"`
+		TimeoutSec int           `json:"timeoutSec"`
+		Approval   *daguApproval `json:"approval"`
 	} `json:"step"`
 	StatusLabel string `json:"statusLabel"`
 	StartedAt   string `json:"startedAt"`
 	FinishedAt  string `json:"finishedAt"`
 	RetryCount  int    `json:"retryCount"`
 	Error       string `json:"error"`
-	SubRuns     []struct {
+	// An approval gate's decision, once made.
+	ApprovedAt      string            `json:"approvedAt"`
+	ApprovalInputs  map[string]string `json:"approvalInputs"`
+	RejectedAt      string            `json:"rejectedAt"`
+	RejectionReason string            `json:"rejectionReason"`
+	SubRuns         []struct {
 		DAGRunID string `json:"dagRunId"`
 		DAGName  string `json:"dagName"`
 	} `json:"subRuns"`
@@ -819,13 +861,14 @@ func shellLine(command string, args []string) string {
 // runDetail is workflow.v1's RunDetail.
 type runDetail struct {
 	runInfo
-	Params   map[string]string `json:"params,omitempty"`
-	Error    string            `json:"error,omitempty"`
-	Logs     *runLogs          `json:"logs,omitempty"`
-	Steps    []step            `json:"steps,omitempty"`
-	Handlers []step            `json:"handlers,omitempty"`
-	Outputs  map[string]string `json:"outputs,omitempty"`
-	Refresh  *refresh          `json:"refresh,omitempty"`
+	Params    map[string]string `json:"params,omitempty"`
+	Error     string            `json:"error,omitempty"`
+	Approvals []approval        `json:"approvals,omitempty"`
+	Logs      *runLogs          `json:"logs,omitempty"`
+	Steps     []step            `json:"steps,omitempty"`
+	Handlers  []step            `json:"handlers,omitempty"`
+	Outputs   map[string]string `json:"outputs,omitempty"`
+	Refresh   *refresh          `json:"refresh,omitempty"`
 }
 
 // runLogs says what logs the user may read and Dagu has.
@@ -848,7 +891,7 @@ func (s *server) handleRun(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	perms, ok := s.require(w, r, sc, workflowruns.PermRunRead, workflowruns.PermLogRead, workflowruns.PermRunStop, workflowruns.PermRunStart, workflowruns.PermRunDelete)
+	perms, ok := s.require(w, r, sc, workflowruns.PermRunRead, workflowruns.PermLogRead, workflowruns.PermRunStop, workflowruns.PermRunStart, workflowruns.PermRunDelete, permWaitUse)
 	if !ok {
 		return
 	}
@@ -890,6 +933,18 @@ func (s *server) handleRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ans := runDetail{runInfo: info, Params: parseParams(d.Params), Error: clip(d.Error, maxError), Refresh: c.hint()}
+	held := perms[permWaitUse]
+	if len(waitsOf(d.Nodes, ans.Params, false)) > 0 {
+		held = s.canDecide(r.Context(), identity, sc, &d.dagRun, info.StartedBy, held)
+	}
+	ans.Waits = waitsOf(d.Nodes, ans.Params, held)
+	ans.Approvals = approvalsOf(d.Nodes)
+	// What to review is a step's output: only for who may read them.
+	if perms[workflowruns.PermLogRead] {
+		for i := range ans.Waits {
+			ans.Waits[i].Review = s.reviewOf(r.Context(), c, dag, id, ans.Waits[i].Step)
+		}
+	}
 	names := map[string]string{}
 	for i := range d.Nodes {
 		if st := &d.Nodes[i].Step; st.ID != "" {

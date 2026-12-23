@@ -739,6 +739,11 @@ span.k-pager-link[aria-disabled="true"] {
   background: color-mix(in oklab, var(--k-tone) 12%, var(--k-surface));
   border-color: color-mix(in oklab, var(--k-tone) 40%, var(--k-line));
 }
+/* k-pulse: something waits for a person, such as a run waiting for
+   approval: a slow glow in its tone, still for who asks for less motion. */
+.k-pulse { animation: k-pulse 1.6s ease-in-out infinite; }
+@keyframes k-pulse { 50% { box-shadow: 0 0 0 4px color-mix(in oklab, var(--k-tone, var(--k-warning)) 30%, transparent); } }
+@media (prefers-reduced-motion: reduce) { .k-pulse { animation: none; } }
 
 /* <kigumi-picker> around an input: suggestions open below it. In a
    toolbar it takes the input's place. With multiple, a field holds the

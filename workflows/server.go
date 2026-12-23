@@ -50,7 +50,14 @@ const (
 	runsTabID = "runs"
 	// runsCardID is the card's; presence is answered for both.
 	runsCardID = "runs-card"
+	// triggersTabID is the Triggers tab's id, on Workflows: what starts
+	// their runs, the runs waiting for approval and what triggers decided.
+	triggersTabID = "triggers"
 )
+
+// triggersMatch is where the Triggers tab shows: on every Workflow, so its
+// page says what starts its runs, or that only people do.
+var triggersMatch = &entitymatch.Match{Kinds: []string{"workflow"}}
 
 // defaultRunsMatch is where the runs card and tab show unless config says.
 func defaultRunsMatch() *entitymatch.Match {
@@ -289,6 +296,7 @@ func extensionsFor(tab, runs *entitymatch.Match, withNot bool) extensionsAnswer 
 	add(tab, map[string]any{"id": "workflows", "title": "Workflows", "placement": "tab", "module": "/assets/tab.js", "element": "workflows-tab"})
 	add(runs, map[string]any{"id": runsCardID, "title": "Workflow runs", "placement": "card", "module": "/assets/runs.js", "element": "workflows-runs-card"})
 	add(runs, map[string]any{"id": runsTabID, "title": "Runs", "placement": "tab", "module": "/assets/runs.js", "element": "workflows-runs-tab", "badge": runsBadgeID})
+	add(triggersMatch, map[string]any{"id": triggersTabID, "title": "Triggers", "placement": "tab", "module": "/assets/triggers.js", "element": "workflows-triggers-tab", "badge": triggersBadgeID})
 	b, err := json.Marshal(map[string]any{"items": items})
 	if err != nil {
 		panic(err)
@@ -364,13 +372,14 @@ func (s *server) manifest() map[string]any {
 		"audit":  map[string]any{"types": s.auditTypes()},
 		// What it may make the provider do when it calls for a person; core
 		// withholds the contracts' other permissions.
-		"delegation": map[string][]string{"catalog.v1": {permissions.CatalogEntityRead, permissions.CatalogEntityDiscover}, "workflow.v1": {permissions.WorkflowRunRead, permissions.WorkflowLogRead, permissions.WorkflowRunStart, permissions.WorkflowRunStop, permissions.WorkflowRunDelete, permissions.WorkflowTriggerManage},
+		"delegation": map[string][]string{"catalog.v1": {permissions.CatalogEntityRead, permissions.CatalogEntityDiscover}, "workflow.v1": {permissions.WorkflowRunRead, permissions.WorkflowLogRead, permissions.WorkflowRunStart, permissions.WorkflowRunStop, permissions.WorkflowRunDelete, permissions.WorkflowWaitUse},
 			// A pull request's check, as the trigger's service account (reportStatus).
 			"scm.v1": {permissions.ScmStatusCreate}},
-		"optional": []string{"permission.v1", "entity-status.v1", pickerCapability, "scm.v1", "registry.v1"},
+		"optional": []string{"permission.v1", "entity-status.v1", pickerCapability, "scm.v1", "registry.v1", "notify.v1"},
+		// To a Workflow's owners, of a fork's pull request waiting for approval.
+		"notifications": notifyTopics,
 		"permissions": []map[string]string{
 			{"name": s.permFieldUse(), "description": "Use a catalog entity for an entity field whose requires names this permission, with context workflow, field and target (see README)", "resource": "catalog-entity"},
-			{"name": s.permApproval(), "description": "Approve the runs a Workflow's trigger with approval: required waits to start, as for a release (see README, Approvals)", "resource": "catalog-entity"},
 			{"name": s.permForkStart(), "description": "Approve the runs a Workflow's repository trigger starts for a pull request from a fork, after reading its change (forks: approve; see README)", "resource": "catalog-entity"},
 			{"name": s.permGateUse(), "description": "Ask the run gate of a Workflow whether one of its runs may go on, as kigumi workflow gate does from the run's first step; the answer is workflow.run.start asked about the caller (see README)", "resource": "catalog-entity"},
 		},

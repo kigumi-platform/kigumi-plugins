@@ -607,8 +607,8 @@ func entityEvents(alice *user) {
 }
 
 // liveWorkflows: workflow-dagu published that startRun's runs changed, for
-// their Workflow and their entity; a schedule paused with a reason and an
-// until resumes by itself then, told as changed; and Dagu hanging, as
+// their Workflow and their entity; a DAG paused in Dagu shows paused on its
+// Workflow, told as changed; and Dagu hanging, as
 // chaos, shows on a Workflow's page as EngineUnavailable until Dagu
 // answers again, when it is Ready once more.
 func liveWorkflows(alice *user) {
@@ -646,35 +646,21 @@ func liveWorkflows(alice *user) {
 			time.Sleep(time.Second)
 		}
 	}
-	suspend := wf + "/triggers/schedule/suspended"
-	put := func(body string, want ...int) []byte {
-		return alice.do(http.MethodPut, suspend, "application/json", strings.NewReader(body), want...)
-	}
-	put(`{"suspended": true}`, http.StatusBadRequest) // a pause says why
-	defer put(`{"suspended": false}`, http.StatusOK)
-	until := time.Now().Add(5 * time.Second).UTC().Format(time.RFC3339)
-	b := put(`{"suspended": true, "reason": "make smoke", "until": "`+until+`"}`, http.StatusOK)
-	var t struct {
+	// Paused in Dagu, as its operators do: kigumi only reads it. Reading
+	// the Workflow sees the change and has its status reported at once.
+	daguSuspend("receipts-backup", true)
+	defer func() {
+		daguSuspend("receipts-backup", false)
+		alice.getJSON(wf, &struct{}{})
+	}()
+	var d struct {
 		Suspended bool
-		Pause     struct{ By, Reason, Until string }
+		Triggers  []struct{ Suspended bool }
 	}
-	if b == nil || json.Unmarshal(b, &t) != nil || !t.Suspended || t.Pause.By != "user:default/alice" || t.Pause.Reason != "make smoke" || t.Pause.Until != until {
-		fail(alice, http.MethodPut, suspend, "not paused as asked: "+string(b))
+	if !alice.getJSON(wf, &d) || !d.Suspended || len(d.Triggers) != 1 || !d.Triggers[0].Suspended {
+		fail(alice, http.MethodGet, wf, fmt.Sprintf("not paused as Dagu has it: %+v", d))
 	}
-	// The pause has the Workflows' status reported at once.
-	shows("Scheduled: Paused</span> Paused by alice", 10*time.Second)
-	deadline := time.Now().Add(75 * time.Second)
-	for {
-		var d struct{ Triggers []struct{ Suspended bool } }
-		if alice.getJSON(wf, &d) && len(d.Triggers) == 1 && !d.Triggers[0].Suspended {
-			break
-		}
-		if time.Now().After(deadline) {
-			fail(alice, http.MethodGet, wf, "the schedule did not resume by itself at its until")
-			return
-		}
-		time.Sleep(time.Second)
-	}
+	shows("Scheduled: Paused</span>", 10*time.Second)
 	heard("workflow-dagu.trigger.changed.v1", "workflow:default/receipts-backup", 10*time.Second)
 
 	if runtime.GOOS != "linux" {
@@ -2632,6 +2618,26 @@ func triggers(alice, bob *user) {
 		fail(bob, http.MethodGet, p, fmt.Sprintf("no new pull request: %+v", prs.Items))
 	}
 	bob.get("/api/scm/pullrequests?ref="+q("repository:default/platform-gitops"), http.StatusNotFound)
+	// Each pull request with its checks; each branch with its newest commit.
+	var open struct {
+		Items []struct{ Title, Checks string }
+	}
+	p = "/api/scm/pullrequests?ref=" + q("repository:default/acme-platform")
+	if bob.getJSON(p, &open) && !slices.ContainsFunc(open.Items, func(i struct{ Title, Checks string }) bool {
+		return i.Title == "Stricter lint rules" && i.Checks == "failure"
+	}) {
+		fail(bob, http.MethodGet, p, fmt.Sprintf("no failing checks on Stricter lint rules: %+v", open.Items))
+	}
+	var branches struct {
+		Items []struct {
+			Name, Href string
+			ChangedAt  time.Time
+		}
+	}
+	p = "/api/scm/branches?ref=" + q("repository:default/acme-platform")
+	if bob.getJSON(p, &branches) && (len(branches.Items) == 0 || branches.Items[0].ChangedAt.IsZero() || branches.Items[0].Href != "https://127.0.0.1:8097/acme/platform/tree/main") {
+		fail(bob, http.MethodGet, p, fmt.Sprintf("branches %+v, want main first with its commit's time and link", branches.Items))
+	}
 	newUser("anonymous").get("/scm/assets/tab.js")
 	for page, tab := range map[string]string{"/catalog/repository/default/acme-platform": "/-/scm/pull-requests", "/catalog/component/default/receipts": "/-/scm/entity-pull-requests"} {
 		if b := bob.get(page); b != nil && !strings.Contains(string(b), tab) {
@@ -2649,25 +2655,149 @@ func triggers(alice, bob *user) {
 	if send("image", map[string]any{"repository": "acme/receipts", "tag": candidate}) == nil {
 		return
 	}
-	if d := decided("receipts-deploy-dev", func(d decision) bool { return d.Ref == candidate && d.Trigger == "deploy-candidate" }); d == nil || d.Reason != "NeedsApproval" {
-		failed(fmt.Sprintf("a release candidate: %+v, want it waiting", d))
+	// A release candidate starts its run, which waits at the DAG's approval
+	// gate: Dagu keeps the wait, kigumi shows it and decides it there.
+	d := decided("receipts-deploy-dev", func(d decision) bool { return d.Ref == candidate && d.Trigger == "deploy-candidate" })
+	if d == nil || d.Result != "started" || d.Run == "" {
+		failed(fmt.Sprintf("a release candidate: %+v, want its run started", d))
 		return
 	}
-	base := "/api/workflows/workflows/default/receipts-deploy-dev/triggers/approvals"
-	var waiting struct {
-		Items []struct{ ID, Ref, Digest string }
+	approvals(alice, bob, d.Run, candidate)
+}
+
+// approvals checks a run waiting at Dagu's approval gate: listed with
+// status=waiting and its prompt, plan and input, counted by the Runs tab's
+// badge, told to the Workflow's team, and approved by bob with the ticket
+// it asks for, after which it goes on in Dagu.
+func approvals(alice, bob *user, runID, version string) {
+	const wf = "workflow:default/receipts-deploy-dev"
+	list := "/api/workflows/runs?entity=" + q(wf) + "&status=waiting"
+	type wait struct {
+		Step, Prompt string
+		CanDecide    bool
+		Inputs       []struct{ Name string }
+		Review       *struct{ Name, Value string }
 	}
-	alice.getJSON(base, &waiting)
-	i := slices.IndexFunc(waiting.Items, func(a struct{ ID, Ref, Digest string }) bool { return a.Ref == candidate })
-	if i < 0 || waiting.Items[i].Digest == "" {
-		fail(alice, http.MethodGet, base, fmt.Sprintf("the release candidate isn't waiting with its digest: %+v", waiting.Items))
+	var w *wait
+	for deadline := time.Now().Add(20 * time.Second); w == nil && time.Now().Before(deadline); time.Sleep(250 * time.Millisecond) {
+		var out struct {
+			Items []struct {
+				ID, Status string
+				Waits      []wait
+			}
+		}
+		alice.getJSON(list, &out)
+		for _, r := range out.Items {
+			if r.ID == runID && r.Status == "waiting" && len(r.Waits) == 1 {
+				w = &r.Waits[0]
+			}
+		}
+	}
+	if w == nil {
+		fail(alice, http.MethodGet, list, "run "+runID+" isn't waiting at its approval gate")
 		return
 	}
-	id := waiting.Items[i].ID
-	bob.postJSON(base+"/"+id, map[string]any{"approve": true, "reason": "smoke"}, http.StatusForbidden)
-	alice.postJSON(base+"/"+id, map[string]any{"approve": true, "reason": "QA asked for it"})
-	if d := decided("receipts-deploy-dev", func(d decision) bool { return d.Ref == candidate && d.Result == "started" }); d == nil || d.Message != "Approved by user:default/alice" {
-		failed(fmt.Sprintf("the approved release candidate: %+v, want it started", d))
+	if w.Step != "review" || !strings.Contains(w.Prompt, version) || !w.CanDecide || len(w.Inputs) != 1 || w.Inputs[0].Name != "ticket" {
+		fail(alice, http.MethodGet, list, fmt.Sprintf("the wait %+v, want review asking about %s for a ticket", *w, version))
+	}
+	// The plan to review comes with the run itself, for who may read logs.
+	detail := "/api/workflows/runs/workflow-dagu/" + url.PathEscape(runID) + "?entity=" + q(wf)
+	var full struct{ Waits []wait }
+	if alice.getJSON(detail, &full) && (len(full.Waits) != 1 || full.Waits[0].Review == nil || !strings.Contains(full.Waits[0].Review.Value, version)) {
+		fail(alice, http.MethodGet, detail, fmt.Sprintf("waits %+v, want the plan to review", full.Waits))
+	}
+	var badges struct {
+		Items map[string]struct {
+			Count int
+			Tone  string
+		}
+	}
+	path := "/api/_cap/badge.v1@workflows/badges?entity=" + q(wf)
+	if alice.getJSON(path, &badges) && (badges.Items["runs"].Count < 1 || badges.Items["runs"].Tone != "warning") {
+		fail(alice, http.MethodGet, path, fmt.Sprintf("Runs badge %+v, want the waiting run counted", badges.Items))
+	}
+	told := false
+	for deadline := time.Now().Add(20 * time.Second); !told && time.Now().Before(deadline); time.Sleep(500 * time.Millisecond) {
+		told = strings.Contains(string(alice.get("/api/notifications/deliveries?scope=all&limit=50")), "run-waiting")
+	}
+	if !told {
+		failed("approvals: the Workflow's team wasn't told the run waits (run-waiting)")
+	}
+	decide := "/api/workflows/runs/workflow-dagu/" + url.PathEscape(runID) + "/waits/review"
+	body := map[string]any{"entity": wf, "decision": "approve", "inputs": map[string]string{"ticket": "CHG-42"}, "reason": "smoke"}
+	bob.postJSON(decide, map[string]any{"entity": wf, "decision": "approve"}, http.StatusBadRequest) // the ticket is asked for
+	if bob.postJSON(decide, body) == nil {
+		return
+	}
+	alice.postJSON(decide, body, http.StatusConflict) // decided: it no longer waits
+	defer fourEyes(alice, bob)
+	run := "/api/workflows/runs/workflow-dagu/" + url.PathEscape(runID) + "?entity=" + q(wf)
+	for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(250 * time.Millisecond) {
+		var r struct {
+			Status    string
+			Approvals []struct {
+				Step, Decision string
+				Inputs         map[string]string
+			}
+		}
+		if alice.getJSON(run, &r) && r.Status == "succeeded" {
+			// The decision as Dagu records it; who decided is the audit's.
+			if len(r.Approvals) != 1 || r.Approvals[0].Step != "review" || r.Approvals[0].Decision != "approved" ||
+				r.Approvals[0].Inputs["ticket"] != "CHG-42" {
+				fail(alice, http.MethodGet, run, fmt.Sprintf("approvals %+v, want review approved with CHG-42", r.Approvals))
+			}
+			break
+		}
+		if time.Now().After(deadline) {
+			fail(alice, http.MethodGet, run, "the approved run didn't go on to succeed")
+			return
+		}
+	}
+	// Development back on the version the demo keeps there, as the next
+	// smoke's deployments check expects.
+	alice.postJSON("/api/workflows/workflows/default/receipts-deploy-dev/runs", map[string]any{"id": fmt.Sprintf("smoke-%d", time.Now().UnixNano()),
+		"entity": "instance:default/receipts-dev", "values": map[string]string{"VERSION": "1.5.0-rc.1"}}, http.StatusCreated)
+}
+
+// fourEyes: a run alice started and that waits for approval can't be
+// approved by her (demo policy four-eyes): the page doesn't offer it, and
+// deciding is refused; bob rejects it.
+func fourEyes(alice, bob *user) {
+	const wf = "workflow:default/receipts-deploy-dev"
+	id := runID()
+	if alice.postJSON("/api/workflows/workflows/default/receipts-deploy-dev/runs", map[string]any{"id": id, "entity": "instance:default/receipts-dev",
+		"values": map[string]string{"VERSION": "1.5.0-rc.2", "REVIEW": "yes"}}, http.StatusCreated) == nil {
+		return
+	}
+	run := "/api/workflows/runs/workflow-dagu/receipts-deploy-dev~" + id + "?entity=" + q(wf)
+	var r struct {
+		Status string
+		Waits  []struct{ CanDecide bool }
+	}
+	for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(250 * time.Millisecond) {
+		if alice.getJSON(run, &r) && r.Status == "waiting" && len(r.Waits) == 1 {
+			break
+		}
+		if time.Now().After(deadline) {
+			fail(alice, http.MethodGet, run, "alice's run isn't waiting for approval")
+			return
+		}
+	}
+	if r.Waits[0].CanDecide {
+		fail(alice, http.MethodGet, run, "alice is offered approving her own run")
+	}
+	decide := "/api/workflows/runs/workflow-dagu/receipts-deploy-dev~" + id + "/waits/review"
+	alice.postJSON(decide, map[string]any{"entity": wf, "decision": "approve", "inputs": map[string]string{"ticket": "CHG-1"}}, http.StatusForbidden)
+	bob.postJSON(decide, map[string]any{"entity": wf, "decision": "reject", "reason": "smoke"})
+	for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(250 * time.Millisecond) {
+		var done struct{ Status, StatusLabel string }
+		if alice.getJSON(run, &done) && done.Status == "cancelled" && done.StatusLabel == "rejected" {
+			return
+		}
+		if time.Now().After(deadline) {
+			fail(alice, http.MethodGet, run, "bob's rejection didn't end the run as rejected")
+			return
+		}
 	}
 }
 
@@ -3127,20 +3257,24 @@ func sinkGet(path string, out any) {
 }
 
 // traceAcross checks that what a request sets going stays in its trace
-// after the request: alice pausing a schedule goes through core and
-// workflows to workflow-dagu, whose span of it, the event it publishes,
+// after the request: alice reading a Workflow paused in Dagu goes through
+// core and workflows to workflow-dagu, whose span of it, the event it publishes,
 // the status reconcile it kicks, its log lines and an exemplar of its
 // metrics all name the one trace. And that a notification's delivery
 // attempts, made later from a queue, are spans in the trace of the send
 // that made the delivery, with the channel's own span under them.
 func traceAcross(alice *user) {
 	const wf = "/api/workflows/workflows/default/receipts-backup"
-	suspend := wf + "/triggers/schedule/suspended"
 	rid := fmt.Sprintf("smoke-across-%d", time.Now().UnixNano())
+	alice.getJSON(wf, &struct{}{}) // the status knows it running
+	daguSuspend("receipts-backup", true)
 	alice.rid = rid
-	alice.do(http.MethodPut, suspend, "application/json", strings.NewReader(`{"suspended": true, "reason": "make smoke trace"}`), http.StatusOK)
+	alice.getJSON(wf, &struct{}{})
 	alice.rid = ""
-	defer alice.do(http.MethodPut, suspend, "application/json", strings.NewReader(`{"suspended": false}`), http.StatusOK)
+	defer func() {
+		daguSuspend("receipts-backup", false)
+		alice.getJSON(wf, &struct{}{})
+	}()
 	// At once, before later work takes the histograms' buckets over.
 	exemplars := scrapeOpenMetrics()
 
@@ -3157,10 +3291,10 @@ func traceAcross(alice *user) {
 	}
 	id := root[0].TraceID
 	checks := map[string]func(traceSpan) bool{
-		"workflow-dagu's span of the pause": func(s traceSpan) bool {
-			return s.Service == "workflow-dagu" && s.Kind == "SERVER" && strings.Contains(s.Name, "/suspended")
+		"workflow-dagu's span of the read": func(s traceSpan) bool {
+			return s.Service == "workflow-dagu" && s.Kind == "SERVER" && strings.Contains(s.Name, "/workflows/")
 		},
-		"the status reconcile the pause kicked": func(s traceSpan) bool {
+		"the status reconcile the read kicked": func(s traceSpan) bool {
 			return s.Service == "workflow-dagu" && s.Name == "reconcile workflow status"
 		},
 	}
@@ -3205,14 +3339,14 @@ func traceAcross(alice *user) {
 		var lines []otlpLine
 		sinkGet("/logs?trace="+id, &lines)
 		if logged = slices.ContainsFunc(lines, func(l otlpLine) bool {
-			return l.Service == "workflow-dagu" && l.Body == "schedule changed"
+			return l.Service == "workflow-dagu" && l.Body == "workflow paused or resumed in Dagu"
 		}); logged {
 			break
 		}
 		time.Sleep(time.Second)
 	}
 	if !logged {
-		failed("trace across: workflow-dagu's line of the pause is not in trace " + id)
+		failed("trace across: workflow-dagu's line of the pause it saw is not in trace " + id)
 	}
 
 	if !regexp.MustCompile(`(?m)^\w+_bucket\{[^}]*plugin="[a-z-]+"[^}]*\} \S+ # \{trace_id="` + id + `"\}`).MatchString(exemplars) {
@@ -3740,4 +3874,28 @@ func badges(u, guest *user) {
 	// A provider called by name needs access to it: a guest may not use
 	// notifications, so Home shows a guest no badge.
 	guest.get("/api/_cap/badge.v1@notifications/badges", http.StatusForbidden)
+}
+
+// daguSuspend pauses or resumes a DAG in Dagu itself, with the key run.sh
+// made for workflow-dagu, as an operator would there.
+func daguSuspend(dag string, suspend bool) {
+	key, err := os.ReadFile("../data/dagu-actions-token")
+	if err != nil {
+		failed("dagu: no API key: " + err.Error())
+		return
+	}
+	req, _ := http.NewRequest(http.MethodPost, "http://127.0.0.1:8090/api/v1/dags/"+url.PathEscape(dag)+"/suspend",
+		strings.NewReader(fmt.Sprintf(`{"suspend": %t}`, suspend)))
+	req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(string(key)))
+	req.Header.Set("Content-Type", "application/json")
+	r, err := http.DefaultClient.Do(req)
+	if err != nil {
+		failed("dagu suspend: " + err.Error())
+		return
+	}
+	defer r.Body.Close()
+	if r.StatusCode/100 != 2 {
+		b, _ := io.ReadAll(io.LimitReader(r.Body, 512))
+		failed(fmt.Sprintf("dagu suspend %s %t: %d %s", dag, suspend, r.StatusCode, b))
+	}
 }

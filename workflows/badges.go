@@ -4,12 +4,16 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
+	"strings"
 )
 
 const (
 	badgeCapability = "badge.v1"
 	// runsBadgeID is the entity badge of the runs tab.
 	runsBadgeID = "runs"
+	// triggersBadgeID is the Triggers tab's: pull requests from forks
+	// waiting for approval.
+	triggersBadgeID = "triggers"
 	// badgeRuns is how many of each engine's latest runs the badge looks at.
 	badgeRuns = 20
 )
@@ -40,6 +44,14 @@ func (s *server) handleBadges(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if matches(triggersMatch, t) && s.evaluator != nil {
+		switch n := len(s.evaluator.approvalsOf(strings.ToLower(ref))); {
+		case n == 1:
+			items[triggersBadgeID] = map[string]any{"count": 1, "tone": "warning", "label": "1 pull request from a fork waiting for approval"}
+		case n > 1:
+			items[triggersBadgeID] = map[string]any{"count": n, "tone": "warning", "label": fmt.Sprintf("%d pull requests from forks waiting for approval", n)}
+		}
+	}
 	if !matches(st.runs, t) {
 		writeJSON(w, http.StatusOK, map[string]any{"items": items})
 		return
@@ -50,9 +62,19 @@ func (s *server) handleBadges(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var runs []map[string]any
-	for _, p := range s.fanout(r.Context(), identity, engs, ref, badgeRuns, &runsCursor{}, s.presenceTimeout) {
+	for _, p := range s.fanout(r.Context(), identity, engs, ref, nil, badgeRuns, &runsCursor{}, s.presenceTimeout) {
 		if p != nil {
 			runs = append(runs, p.items...)
+		}
+	}
+	// Runs waiting at a step the user can approve come first, however old:
+	// asked apart, as they may be older than the latest runs.
+	waiting := 0
+	for _, p := range s.fanout(r.Context(), identity, engs, ref, []string{"waiting"}, badgeRuns, &runsCursor{}, s.presenceTimeout) {
+		for _, it := range p.items {
+			if decidable(it) {
+				waiting++
+			}
 		}
 	}
 	going := 0
@@ -71,6 +93,10 @@ func (s *server) handleBadges(w http.ResponseWriter, r *http.Request) {
 		return 0
 	})
 	switch {
+	case waiting == 1:
+		items[runsBadgeID] = map[string]any{"count": 1, "tone": "warning", "label": "1 run waiting for your approval"}
+	case waiting > 1:
+		items[runsBadgeID] = map[string]any{"count": waiting, "tone": "warning", "label": fmt.Sprintf("%d runs waiting for your approval", waiting)}
 	case going == 1:
 		items[runsBadgeID] = map[string]any{"count": 1, "tone": "info", "label": "1 run in progress"}
 	case going > 1:
@@ -79,4 +105,15 @@ func (s *server) handleBadges(w http.ResponseWriter, r *http.Request) {
 		items[runsBadgeID] = map[string]any{"text": "failed", "tone": "danger", "label": "The latest run failed"}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": items})
+}
+
+// decidable says a run waits at a step the user can approve or reject.
+func decidable(run map[string]any) bool {
+	waits, _ := run["waits"].([]any)
+	for _, w := range waits {
+		if m, _ := w.(map[string]any); m["canDecide"] == true {
+			return true
+		}
+	}
+	return false
 }

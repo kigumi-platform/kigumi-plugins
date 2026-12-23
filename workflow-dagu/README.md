@@ -10,10 +10,12 @@ Runs kigumi workflows on [Dagu](https://github.com/dagucloud/dagu). People start
 - **Runs of an entity:** its runs, newest first, one run with its steps, outputs and logs, and stop, cancel, retry, run again and delete, as [workflow.v1](#runs) answers them.
 - **Permission checked** on every start and every action.
 - **Engine named:** the workflow's page says it runs on Dagu, linked to the DAG in Dagu (`externalUrl`). Running two, such as prod and staging, give each a `title` in `kigumi.yml`, such as `Dagu (prod)`, and that is the name shown.
-- **Schedule shown, paused and resumed:** a DAG's `schedule` is the workflow's trigger, with its crons, zone, whether it is suspended and its next runs as Dagu works them out. One-off and calendar entries are told in words. Who may pauses and resumes it from the workflow's page, which suspends the DAG in Dagu, as Dagu's own suspend does; the DAG file keeps the schedule. Change the schedule itself in the DAG file. A pause is an override, as in an incident, with a reason and an end (see [Pausing](#pausing)).
+- **Schedule shown:** a DAG's `schedule` is the workflow's trigger, with its crons, zone and next runs as Dagu works them out. One-off and calendar entries are told in words. Change the schedule in the DAG file.
+- **Pausing is Dagu's:** suspend a DAG in Dagu. kigumi reads it and offers no pause of its own (see [Pausing](#pausing)).
+- **Approvals are Dagu's:** a step with an `approval` gate makes its run wait. kigumi shows the wait and approves or rejects it through Dagu (see [Approvals](#approvals)).
 - **Live runs:** runs that are queued, start, wait, finish or are deleted are published through core's event hub, so the Runs tab and a run's dialog update at once (see [Live runs](#live-runs)).
 - **Notifications of finished runs** to who started them and the Workflow's team, through [notifications](../notifications/README.md).
-- **Status on the workflow's page** (`entity-status.v1`): `Ready` (Dagu has its DAG, `NotFound`, or `EngineUnavailable`), `Scheduled` (`Active` or `Paused`, with who paused it and why, for a DAG with a schedule), `Labeled` (`Matched` or `MissingLabels`, a warning, for a scheduled DAG of a Workflow whose `spec.targets` name entities: whether the runs its schedule starts carry the labels those entities' runs are found by; see [Scheduled runs](#scheduled-runs)), read again at each change, every minute, and at once when a call finds Dagu gone or back (sooner, too, while Dagu cannot be asked); and `LastRun` (`Succeeded`, `Failed` or `Cancelled`, with the run and when), as finished runs are seen (with a data directory).
+- **Status on the workflow's page** (`entity-status.v1`): `Ready` (Dagu has its DAG, `NotFound`, or `EngineUnavailable`), `Scheduled` (`Active`, or `Paused` while Dagu has the DAG suspended, for a DAG with a schedule), `Labeled` (`Matched` or `MissingLabels`, a warning, for a scheduled DAG of a Workflow whose `spec.targets` name entities: whether the runs its schedule starts carry the labels those entities' runs are found by; see [Scheduled runs](#scheduled-runs)), read again at each change, every minute, and at once when a call finds Dagu gone or back (sooner, too, while Dagu cannot be asked); and `LastRun` (`Succeeded`, `Failed` or `Cancelled`, with the run and when), as finished runs are seen (with a data directory).
 - **Checks** of the Workflows it runs, on their catalog pages and in `kigumi catalog validate --server`: see [Checks](#checks).
 
 ## Quick start
@@ -206,14 +208,56 @@ The plugin serves [the SDK's metrics](../sdk/README.md#the-sdks-metrics) at `GET
 
 ## Pausing
 
-Dagu keeps whether a DAG's schedule is paused, apart from the DAG file, so pausing it here fights nothing that keeps the file, such as git. The plugin asks Dagu once and never sets it again: a pause is an override, as in an incident, not configuration.
+Pause a workflow in Dagu: suspend its DAG in Dagu's UI or API. Dagu keeps that, and kigumi only reads it:
 
-- A pause takes a **reason** (at most 500 characters, shown to everyone who may read the Workflow: keep secrets out of it) and may take an **until**, at most 90 days ahead. The page offers 1 hour, 4 hours, 24 hours, next Monday at 09:00, a time of your own, or until someone resumes it.
-- Who, when, why and until when are kept in `pauses.json` in the data directory; without one, schedules cannot be paused here (409). The trigger answers them as its `pause`; a schedule paused in Dagu itself is `outside`, its who and why not known.
-- **At its until** the plugin resumes the schedule, on time, and tells the team. If someone resumed it since, in kigumi or in Dagu, its pause is forgotten and nothing is resumed: only the plugin's own pause ends by itself. If Dagu cannot be reached then, it tries again every 30 seconds, and the status says the resume is late.
-- Pausing a paused schedule keeps the new reason and until, and tells the team again. Resuming takes no reason.
-- **Status:** `Scheduled` is `False`, `Paused`, with who, when, until when and why, severity Info; it warns when the pause has no end and is older than 7 days, or its resume is more than 2 minutes late.
-- Schedules paused before this plugin kept pauses show as paused outside kigumi.
+- The Workflow's page and Triggers tab show it as paused in Dagu, with a link to the DAG.
+- A paused DAG's schedule starts nothing, and the [workflows](../workflows/README.md) plugin starts nothing from the Workflow's repository triggers either: their decisions say `Paused`.
+- When the plugin sees a DAG paused or resumed, it tells the Workflow's team (`trigger-changed`).
+- **Status:** `Scheduled` is `False`, `Paused`, severity Info.
+
+kigumi has no pause of its own, so there is nothing to keep in step with Dagu.
+
+## Approvals
+
+A step that needs a person's go-ahead has an approval gate. Dagu runs the step, then holds the run until someone approves or rejects it:
+
+```yaml
+steps:
+  - id: plan
+    run: terraform plan -no-color
+    output: PLAN                       # what the approver reviews
+    approval:
+      prompt: Apply this plan to ${ENVIRONMENT}?
+      input: [ticket]                  # values approving asks for
+      required: [ticket]
+  - id: apply
+    depends: [plan]
+    run: terraform apply -auto-approve
+```
+
+- **Shown where runs are:** the run's `waits` say what it waits for, with the prompt (the run's params filled in), the values to give, and what to review: the step's output variable, up to 64 KiB, for who may read logs.
+- **Decided in kigumi:** Approve or Reject on the run calls Dagu's own approve or reject. It needs `workflow.wait.use`, checked again with the run's context. A wait's `canDecide` is that same check, so the page offers Approve only to who would be allowed. Each decision goes to kigumi's audit trail first (`workflow.run.decide`), with who, the step and the reason.
+- **Dagu keeps the wait:** a run stopped or deleted in Dagu has nothing to approve, and deciding one that no longer waits answers 409. Dagu's gates don't expire, so neither do they in kigumi.
+- **A rejected run** is `cancelled`, with the label `rejected`.
+- **Decided, then shown:** the run's `approvals` list each gate decided, as Dagu records it: when, the values given, and the reason for a rejection. Dagu records the decider as this plugin's own account, so who decided is in kigumi's audit trail (`workflow.run.decide`, correlated by the run's id), not on the run.
+- **Goes on as a retry:** Dagu resumes an approved run in place as a retry, so its `trigger` becomes `retry`. `startedBy` stays who started it.
+- **Told:** when a run starts to wait, the Workflow's teams hear of it (`run-waiting`), once per wait.
+
+**Keep people from approving their own runs.** The check has who started the run as `context.startedBy`, so a policy can refuse it:
+
+```yaml
+apiVersion: rbac.kigumi/v1
+kind: Policy
+metadata: { name: four-eyes }
+spec:
+  rules:
+    - effect: deny
+      subjects: ["*"]
+      permissions: [workflow.wait.use]
+      when: context.?startedBy.orValue("") == user.sub
+```
+
+**Make kigumi the only way in.** Anyone who can approve in Dagu itself skips kigumi's permissions and audit trail. In production, give the plugin's Dagu account the operator role, and people only Dagu's viewer role, or no Dagu access at all. Dagu records the plugin's account as the approver; kigumi's audit trail has the person. To have the name in Dagu too, give the gate an `approver` input and fill it in when you approve.
 
 ## Skipped runs
 
@@ -239,11 +283,12 @@ With [notifications](../notifications/README.md) (`notify.v1`) installed, the pl
 
 | Topic | Severity | When |
 |---|---|---|
-| `run-failed` | warning | The run failed, some of its steps failed, or Dagu rejected it |
+| `run-failed` | warning | The run failed, or some of its steps failed |
 | `run-recovered` | info | The DAG succeeded after its last run failed |
 | `run-succeeded` | info | The run succeeded |
-| `run-cancelled` | info | Someone stopped the run |
-| `trigger-changed` | info | Someone paused or resumed the DAG's schedule in kigumi, changed a pause's reason or until, or a pause ended at its until; told to the Workflow's teams, whatever `kigumi/notify-on` says |
+| `run-cancelled` | info | Someone stopped the run, or rejected it at an approval gate |
+| `run-waiting` | warning | The run waits at an approval gate; told to the Workflow's teams once per wait, whatever `kigumi/notify-on` says |
+| `trigger-changed` | info | The DAG was paused or resumed in Dagu; told to the Workflow's teams, whatever `kigumi/notify-on` says |
 
 **Who hears.** Who started the run in kigumi (its `started-by` [label](#run-labels)), of every outcome, unless `notify.starter` is off; they turn off topics they do not want in their settings. And the teams of the Workflows that run the DAG, for the outcomes they choose:
 
@@ -281,13 +326,13 @@ With [permission-rbac](../permission-rbac/README.md) or another permission plugi
 | `workflow.log.read` | Reading a run's logs |
 | `workflow.run.stop` | Stop and Cancel |
 | `workflow.run.delete` | Delete |
-| `workflow.trigger.manage` | Pausing and resuming a Workflow's schedule |
+| `workflow.wait.use` | Approving and rejecting a run's approval gate |
 
 The [workflows](../workflows/README.md#only-what-the-user-may-use) plugin declares `workflows.field.use`, which this plugin checks too, for each value of an entity field whose `requires` names it.
 
 A run is seen only through an entity the user can read and holds `workflow.run.read` on, and only if it is one of that entity's runs, found by its labels, or for a Workflow by its DAG (see [Runs](#runs)). Any other run is not found, the same answer as one that does not exist, so a permission on one entity never reaches another's runs. Users see only the actions they may take.
 
-Starting a run needs `workflow.run.start` on the Workflow entity, and pausing or resuming its schedule `workflow.trigger.manage`. Each pause and resume is logged with who did it, and the Workflow's team is told. A Workflow the user can't read can't be started or paused.
+Starting a run needs `workflow.run.start` on the Workflow entity. Approving or rejecting a waiting run needs `workflow.wait.use` on the entity the run is seen through, checked again with the run's context and `context.startedBy` (see [Approvals](#approvals)). A Workflow the user can't read can't be started.
 
 When a run starts, `workflow.run.start` is checked again with the run's labels (the Workflow's `spec.labels`, the configured labels, `started-by` and `kigumi-workflow`) as `context.labels`, `context.target`, the entity the run is for, `context.fields`, its [entity fields](../workflows/README.md#entity-fields), and `context.entities`, every entity it touches, the target and the fields' among them, so a [policy](../permission-rbac/docs/policies.md#conditions-cel) can tell production runs from others, for example to block them during a change freeze. A refused run is never sent to Dagu.
 

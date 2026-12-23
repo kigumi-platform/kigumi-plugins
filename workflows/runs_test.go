@@ -831,3 +831,53 @@ func TestRunsBadge(t *testing.T) {
 		t.Errorf("bad entity: %d", rec.Code)
 	}
 }
+
+// Runs waiting for a person: listed apart with status, decided through
+// their engine, and counted first by the badge, only where the user can
+// decide.
+func TestRunWaits(t *testing.T) {
+	rw := newRunsWorld(t, "a")
+	waiting := run("a2", 2)
+	waiting["status"], waiting["waits"] = "waiting", []map[string]any{{"step": "plan", "decisions": []string{"approve", "reject"}, "canDecide": true, "prompt": "Apply?"}}
+	rw.engines["a"].runs = []map[string]any{run("a1", 1), waiting}
+	rec := rw.call("GET", runsPath+"?entity="+runsEntity+"&status=waiting", "", "")
+	var ans struct{ Items []map[string]any }
+	json.Unmarshal(rec.Body.Bytes(), &ans)
+	// The fake engine doesn't filter: the plugin filters again.
+	if rec.Code != 200 || len(ans.Items) != 1 || ans.Items[0]["id"] != "a2" || ans.Items[0]["waits"] == nil {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+	if asked := rw.engines["a"].asked; !strings.Contains(asked[len(asked)-1], "status=waiting") {
+		t.Errorf("the engine wasn't asked for waiting runs: %v", asked)
+	}
+	if rec := rw.call("GET", runsPath+"?entity="+runsEntity+"&status=paused", "", ""); rec.Code != 400 || !strings.Contains(rec.Body.String(), "bad_status") {
+		t.Errorf("bad status: %d %s", rec.Code, rec.Body)
+	}
+	var sent, path string
+	rw.engines["a"].other = func(w http.ResponseWriter, r *http.Request, rest string) {
+		b, _ := io.ReadAll(r.Body)
+		sent, path = string(b), r.Method+" "+rest
+		w.Write([]byte(`{"id": "a2", "status": "running", "title": "T", "actions": []}`))
+	}
+	body := `{"entity": "` + runsEntity + `", "decision": "approve", "inputs": {"ticket": "CHG-1"}}`
+	if rec := rw.call("POST", runsPath+"/a/a2/waits/plan", body, "application/json"); rec.Code != 200 || sent != body || path != "POST /runs/a2/waits/plan" ||
+		!strings.Contains(rec.Body.String(), `"engine":"a"`) {
+		t.Errorf("%d %s, sent %s to %s", rec.Code, rec.Body, sent, path)
+	}
+	if rec := rw.call("POST", runsPath+"/a/a2/waits/plan", body, "text/plain"); rec.Code != 415 {
+		t.Errorf("not JSON: %d", rec.Code)
+	}
+	if rec := rw.call("POST", runsPath+"/a/a2/waits/"+strings.Repeat("x", 300), body, "application/json"); rec.Code != 400 {
+		t.Errorf("bad step: %d", rec.Code)
+	}
+	badge := func() string {
+		return strings.TrimSpace(rw.call("GET", "/_kigumi/cap/badge.v1/badges?entity="+runsEntity, "", "").Body.String())
+	}
+	if got := badge(); got != `{"items":{"runs":{"count":1,"label":"1 run waiting for your approval","tone":"warning"}}}` {
+		t.Errorf("badge: %s", got)
+	}
+	waiting["waits"] = []map[string]any{{"step": "plan", "decisions": []string{"approve"}, "canDecide": false}}
+	if got := badge(); got != `{"items":{"runs":{"count":1,"label":"1 run in progress","tone":"info"}}}` {
+		t.Errorf("badge without the permission: %s", got)
+	}
+}
