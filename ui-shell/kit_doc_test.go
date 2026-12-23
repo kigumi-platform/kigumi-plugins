@@ -9,8 +9,9 @@ import (
 )
 
 // kitOwnClasses are kit.css classes that components draw for themselves, so
-// pages never write them: the picker's parts and <kigumi-entity-ref>'s card.
-var kitOwnClasses = []string{"k-picker-", "k-entity-card"}
+// pages never write them: the picker's parts, <kigumi-entity-ref>'s card and
+// the More menu tabs.js puts on a .k-tabs row.
+var kitOwnClasses = []string{"k-picker-", "k-entity-card", "k-tabs-"}
 
 // TestKitClassesDocumented fails when kit.css has a class plugin-pages.md
 // does not tell plugin authors about, or the docs name one kit.css lacks:

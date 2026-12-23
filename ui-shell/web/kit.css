@@ -1440,9 +1440,14 @@ kigumi-shell[tone="danger"] {
   gap: 0.25rem;
   margin: 0 0 var(--k-gap);
   border-bottom: 1px solid var(--k-line);
+  /* Without the shell's tabs.js, a row too wide scrolls sideways. */
+  overflow-x: auto;
+  scrollbar-width: thin;
 }
 
 .k-tabs > a {
+  flex: none;
+  white-space: nowrap;
   margin-bottom: -1px;
   padding: 0.45rem 0.8rem;
   font-size: 0.875rem;
@@ -1453,6 +1458,38 @@ kigumi-shell[tone="danger"] {
 
 .k-tabs > a:hover { color: var(--k-fg); text-decoration: none; }
 .k-tabs > a[aria-current="page"] { color: var(--k-fg); border-bottom-color: var(--k-secondary, var(--k-primary)); }
+
+/* With tabs.js (the shell's): the tabs that don't fit are in a More menu
+   at the row's end, which shows a dot when one of them has a badge. */
+.k-tabs.k-tabs-fit { overflow: visible; }
+.k-tabs-more { flex: none; display: flex; }
+.k-tabs-more > summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  width: auto;
+  height: auto;
+  margin-bottom: -1px;
+  padding: 0.45rem 0.8rem;
+  font-size: 0.875rem;
+  font-weight: 500;
+  white-space: nowrap;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+}
+.k-tabs-more > summary:hover,
+.k-tabs-more[open] > summary { background: none; color: var(--k-fg); }
+.k-tabs-more > summary::after { content: "▾"; font-size: 0.75em; }
+.k-tabs-more.k-tabs-more-badged > summary::before {
+  content: "";
+  display: inline-block;
+  width: 0.45rem;
+  height: 0.45rem;
+  border-radius: 50%;
+  background: var(--k-primary);
+}
+.k-tabs-more > div > a[aria-current="page"] { font-weight: 600; }
 
 @media (max-width: 640px) {
   body { padding: 1.25rem 1rem 3rem; }

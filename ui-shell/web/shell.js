@@ -1,6 +1,7 @@
 // The picker element is its own module.
 import "./picker.js";
 import { highlightAll } from "./highlight.js";
+import { fitTabs } from "./tabs.js";
 import { Badges, ref as badgeRef } from "./badges.js";
 import { elsewhere, fresh, summary, where } from "./popups.js";
 import { formatter, remember as rememberZone, timeZone } from "./time.js";
@@ -1166,6 +1167,7 @@ class KigumiShell extends HTMLElement {
     this.#started = true;
     if (!this.#root) this.#render();
     highlightAll(this); // a server-rendered page's <code data-k-highlight>
+    fitTabs(); // its .k-tabs rows, and those drawn later
     if (this.hasAttribute("bare")) {
       // A bare page (the login page) is unauthenticated: whoever signs in next
       // must not see the previous user's chrome from this tab's cache.
